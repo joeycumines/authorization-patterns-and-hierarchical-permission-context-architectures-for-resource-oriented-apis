@@ -88,7 +88,29 @@ const mutants = [
     'scope_no_resurrection', 'ClientSafety'],
   ['T2', 'Descriptor', 'd.methods.any (·.disposition == .handlerPolicy) &&',
     'd.methods.any (·.disposition == .handlerPolicy) ||', 'Descriptor.nameless_pure_handler_policy'],
-  ['T6', 'Client', 'request.session != s.session || ', '', 'old_session_discard', 'SnapshotOrder']
+  ['T6', 'Client', 'request.session != s.session || ', '', 'old_session_discard', 'SnapshotOrder'],
+  ['T1', 'Direct', 'cs.all fun c => !strictDescendant g.site.path c.site.path ||', 'cs.all fun c => true ||', 'directGrants_exact'],
+  ['T1', 'Direct', 'gs.all (fun g => g.additive && g.ceiling.valid && ceilingSafe d cs g)\n  then some',
+    'gs.all (fun g => g.ceiling.valid && ceilingSafe d cs g)\n  then some', 'directGrants_rejects_nonadditive'],
+  ['T1', 'Direct', 'if cs.all (fun c => d.resourcePatterns.validSite c.site.path && c.ceiling.valid) &&',
+    'if cs.all (fun c => c.ceiling.valid) &&', 'directGrants_rejects_invalid_ceiling_site'],
+  ['T1', 'Direct', 'if cs.all (fun c => d.resourcePatterns.validSite c.site.path && c.ceiling.valid) &&',
+    'if cs.all (fun c => d.resourcePatterns.validSite c.site.path) &&', 'directGrants_rejects_invalid_ceiling'],
+  ['T1', 'Direct', 'gs.all (fun g => g.additive && g.ceiling.valid && ceilingSafe d cs g)\n  then some',
+    'gs.all (fun g => g.additive && ceilingSafe d cs g)\n  then some', 'directGrants_rejects_invalid_ceiling'],
+  ['T3', 'Direct', 'r.keys.contains key && (r.path.isPrefixOf anchor || anchor.isPrefixOf r.path) &&', 'r.keys.contains key &&',
+    'direct_claim_within'],
+  ['T6', 'SingleSnapshot', 't.session != s.session || s.pending != some t.generation', 't.session != s.session', 'rootFresh_step'],
+  ['T6', 'SingleSnapshot', '!r.reply.service.isEmpty && r.reply.service == service', 'r.reply.service == service', 'RootReply.complete_root'],
+  ['T6', 'SingleSnapshot', '!r.descendantsOmitted && r.contextsSent == 1 && ', 'r.contextsSent == 1 && ', 'RootReply.complete_root'],
+  ['T6', 'SingleSnapshot', '!r.descendantsOmitted && r.contextsSent == 1 && r.reply.uniqueContexts',
+    '!r.descendantsOmitted && r.reply.uniqueContexts', 'RootReply.complete_root'],
+  ['T6', 'SingleSnapshot', 'history := s.active.toList.filter (now < ·.reply.expires)', 'history := s.active.toList', 'root_expired_unloaded'],
+  ['T6', 'SingleSnapshot', 'def RootClient.denied (s : RootClient) : RootClient := { s with pending := none, active := none }',
+    'def RootClient.denied (s : RootClient) : RootClient := { s with pending := none, active := none, lastToken := none }',
+    'root_floor_retained_on_denied'],
+  ['T6', 'SingleSnapshot', 'else { s with pending := none, active := none }',
+    'else { s with pending := none, active := none, lastToken := none }', 'root_floor_retained_on_incomplete']
 ];
 
 function invoke(command, args, options = {}) {

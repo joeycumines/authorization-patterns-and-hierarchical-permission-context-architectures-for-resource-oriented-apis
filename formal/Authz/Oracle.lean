@@ -7,6 +7,8 @@ import Authz.RequestOracle
 import Authz.Client
 import Authz.Grants
 import Authz.Disclosure
+import Authz.Direct
+import Authz.SingleSnapshot
 
 namespace Authz.Oracle
 open Lean Disclosure
@@ -104,6 +106,74 @@ def trace (j : Json) : Except String Json := do
   let regions := listings.map fun q => regionsJson (usableRegions state keys q.key q.now q.maximum)
   return Json.mkObj [("actions", toJson actions), ("results", toJson results),
     ("scopes", toJson scopeResults), ("listings", toJson regions)]
+
+/-- Direct additive grant compilation: validate ceilings fail-closed, apply the
+delegated credential ceiling first, then run the scoped-ceiling guardrail; report
+the guardrail verdict, the decisions of the narrowed grants (or of naive narrowing
+when the guardrail rejects), and the intended credential-gated policy. -/
+private def directPolicy (j : Json) : Except String Json := do
+  let d : Descriptor ← field j "descriptor"
+  let gs : List Grant ← field j "grants"
+  let cs : List ScopedCeiling ← optional j "ceilings" []
+  let credential : Ceiling ← optional j "credential" none
+  let queries : List (String × Path) ← field j "queries"
+  let delegated := gs.map (·.underCeiling credential)
+  let accepted := if credential.valid && gs.all (·.ceiling.valid) then directGrants d cs delegated else none
+  let narrowed := accepted.getD (delegated.map (narrowGrant cs))
+  let rules := rulesFromGrants d narrowed none
+  let decisions := queries.map fun (key, x) => rules.elim Decision.deny fun rs => decide .failClosed {} rs key x
+  let intended := queries.map fun (key, x) =>
+    match d.requirements.find? (fun (r : Requirement) => r.key == key) with
+    | some r => scopedDecision d cs delegated r x
+    | none => false
+  return Json.mkObj [("accepted", toJson accepted.isSome), ("decisions", toJson decisions), ("intended", toJson intended)]
+
+private structure RootStep where
+  kind : String
+  ticket : Option RootTicket := none
+  reply : Option Json := none
+  now : Option Nat := none
+  session : Option String := none
+  deriving FromJson
+
+/-- A JSON boolean field set to true, under either ProtoJSON spelling. -/
+private def flagged (ctx : Json) : Bool :=
+  [ "descendantsOmitted", "descendants_omitted"].any fun name => (ctx.getObjVal? name).toOption == some (.bool true)
+
+/-- Single-Snapshot Client traces over raw model replies. -/
+private def rootTrace (j : Json) : Except String Json := do
+  let keys ← clientDomains j
+  let loadedEtag : Option String ← optional j "loadedEtag" none
+  let mut s : RootClient := { service := ← field j "service", session := ← field j "session", loadedEtag }
+  let mut steps := #[]
+  for e in (← field j "events" : List RootStep) do
+    match e.kind with
+    | "dispatch" =>
+      let (next, t) := s.dispatch
+      s := next
+      steps := steps.push (Json.mkObj [("generation", toJson t.generation), ("minToken", toJson t.minToken)])
+    | "receive" =>
+      let some t := e.ticket | throw "receive needs a ticket"
+      let raw := e.reply.getD .null
+      let sent := (raw.getObjValD "contexts").getArr?.toOption.getD #[]
+      let reply : RootReply := match GroupedReply.receive? keys raw none true with
+        | some r => ⟨r, sent.any flagged, sent.size⟩
+        | none => ⟨{ service := "", descriptorEtag := "", subject := "", token := "", expires := 0,
+                     profile := .grantShaped }, true, sent.size⟩
+      let now := e.now.getD 0
+      let refresh := s.refreshDescriptors keys t reply now
+      s := s.receive keys t reply now
+      steps := steps.push (Json.mkObj [("active", toJson (s.active.map (·.serial))), ("pending", toJson s.pending),
+        ("refreshDescriptors", toJson refresh)])
+    | "denied" =>
+      s := s.denied
+      steps := steps.push (Json.mkObj [("active", toJson (s.active.map (·.serial))), ("pending", toJson s.pending)])
+    | "signIn" =>
+      s := s.signIn (e.session.getD "")
+      steps := steps.push (Json.mkObj [("active", toJson (s.active.map (·.serial))), ("pending", toJson s.pending)])
+    | other => throw s!"unknown root event {other}"
+  let results := (← field j "queries" : List Query).map fun q => s.evaluate keys q.key q.q q.now
+  return Json.mkObj [("steps", toJson steps), ("results", toJson results)]
 
 structure AliasMapping where
   supplied : Path
@@ -322,6 +392,14 @@ def handle (j : Json) : Except String Json := do
     let rules ← field j "rules"
     unless (deploymentNames j).rulesAllowed resources rules do return toJson ({} : KeyProjection)
     return toJson (projectResourceKey rules (← field j "key") (← field j "path") domain options resources)
+  | "directPolicy" => directPolicy j
+  | "directClaims" =>
+    let rules : List Rule ← field j "rules"
+    let key : String ← field j "key"
+    let anchor : Path ← field j "path"
+    let domain : Domain ← field j "domain"
+    return toJson ((directRules rules).map fun rs => directClaims rs key anchor domain)
+  | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j
   | "evaluate" =>

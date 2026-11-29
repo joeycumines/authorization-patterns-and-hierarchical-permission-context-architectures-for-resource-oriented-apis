@@ -62,7 +62,7 @@ def ConformingReply (rank : String → Nat) (t : SnapshotTicket) (r : SnapshotRe
       ∃ floor, decodeSnapshotToken floorToken = some floor ∧ server.serves floor ∧
         (floor.authority ≠ server.revision.authority → rank floor.authority < rank server.revision.authority)
 
-private theorem served_later {s : RevisionServer} {floor : Revision}
+theorem served_later {s : RevisionServer} {floor : Revision}
     (ok : s.serves floor) (fenced : floor.authority ≠ s.revision.authority →
       rank floor.authority < rank s.revision.authority) : floor.le rank s.revision := by
   by_cases same : floor.authority = s.revision.authority

@@ -472,7 +472,7 @@ theorem unconditional_policy_exact {d : Descriptor} {r : Requirement} (consisten
     simp only [ite_true, Option.any_some, Bool.true_and, decide, path, paths, Bool.not_true, Bool.false_or]
     exact rule_fold ..
 
-private theorem narrowed_grants {d : Descriptor} (gs : List Grant) (c : Ceiling) (r : Requirement) (x : Path) :
+theorem decideGrants_underCeiling {d : Descriptor} (gs : List Grant) (c : Ceiling) (r : Requirement) (x : Path) :
     decideGrants d (gs.map (·.underCeiling c)) r x = (c.permits r.info && decideGrants d gs r x) := by
   have site (g : Grant) : (g.underCeiling c).site = g.site := by simp [Grant.underCeiling]; split <;> rfl
   have sels (g : Grant) : (g.underCeiling c).selectors = g.selectors := by simp [Grant.underCeiling]; split <;> rfl
@@ -500,7 +500,7 @@ theorem expanded_policy_under_ceiling {d : Descriptor} {r : Requirement} (consis
     (gs : List Grant) (c : Ceiling) (mode : Authority) (facts : Facts) :
     (unconditionalRulesFromGrants d (gs.map (·.underCeiling c))).any (fun rules => decide mode facts rules r.key x == .allow) =
       (c.permits r.info && (unconditionalRulesFromGrants d gs).any (fun rules => decide mode facts rules r.key x == .allow)) := by
-  simp only [unconditional_policy_exact consistent hr hm path, narrowed_grants]
+  simp only [unconditional_policy_exact consistent hr hm path, decideGrants_underCeiling]
 
 /-- The compiled rule retains the original condition and evaluator metadata.
 Credential narrowing affects only the keys selected by the originating grant. -/
@@ -518,6 +518,10 @@ def indexGrants (gs : List Grant) := gs.zipIdx.map fun (g, i) => { g with source
 
 def rulesFromGrants (d : Descriptor) (gs : List Grant) (c : Ceiling := none) :=
   compileGrants d (indexGrants gs) c
+
+theorem rulesFromGrants_eq (d : Descriptor) (gs : List Grant) (c : Ceiling) :
+    rulesFromGrants d gs c = if (indexGrants gs).all (Grant.valid d)
+      then some ((indexGrants gs).map fun g => g.toRule d c) else none := rfl
 
 /-- A grant with an empty selector list, an undeclared selector resource type, or a
 syntactically invalid operation invalidates grant compilation, so malformed or

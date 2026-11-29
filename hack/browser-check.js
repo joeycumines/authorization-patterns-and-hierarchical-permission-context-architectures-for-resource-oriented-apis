@@ -156,10 +156,14 @@ async function checkDocuments(page, url) {
     const headers = lines.flatMap((line, i) => /^\| (?:--- \| ?)+$/.test(line) ? [i - 1] : []);
     assert.equal(headers.length, tables.length, id + ' table count');
     for (const [i, h] of headers.entries()) {
-      const cells = plain(lines[h]).slice(1, -1).split('|').map(s => s.trim());
+      const cells = plain(lines[h]).slice(1, -1).split(/(?<!\\)\|/).map(s => s.trim());
       assert.deepEqual(cells, tables[i].header, id + ' table headers');
       let end = h + 2;
-      while (end < lines.length && lines[end].startsWith('|')) ++end;
+      while (end < lines.length && lines[end].startsWith('|')) {
+        const bodyCells = lines[end].slice(1, -1).split(/(?<!\\)\|/);
+        assert.equal(bodyCells.length, cells.length, `${id} table ${i} row ${end - h - 1} column count`);
+        ++end;
+      }
       assert.equal(end - h - 1, tables[i].rows, id + ' table row count');
     }
     assert.deepEqual(lines.filter(l => l.startsWith('PASS  ')),
@@ -294,6 +298,26 @@ async function check(browser, url) {
       sim.push(profile + ' private=' + enabled + ' -> ' + client + ' | ' + server);
     }
   }
+
+  // Direct additive projection: additive grants give one root snapshot; a forbid trips the guardrail and the server fails closed.
+  await page.locator('#pol-private-d').setChecked(false);
+  await page.selectOption('#sim-mode', 'direct');
+  for (const op of ops) {
+    await page.selectOption('#sim-rpc', op);
+    assert.equal(await page.locator('#sim-alert .callout-danger').count(), 0, 'direct mode flagged ' + op);
+  }
+  await page.selectOption('#sim-rpc', 'get_team_b');
+  const directServer = await page.locator('#sim-out-server').textContent();
+  assert.equal(directServer.split('\n\n').filter(ctx => ctx.startsWith('Anchor ')).length, 1, 'direct mode queries one anchor');
+  assert.match(directServer, /Single-Snapshot Client/);
+  assert.match(await page.locator('#sim-out-client').textContent(), /^Client result: ALLOW$/m);
+  assert.match(await page.locator('#sim-out-pep').textContent(), /^Authoritative result: ALLOW$/m);
+  await page.check('#pol-teamc-forbid');
+  assert.match(await page.locator('#sim-out-server').textContent(), /additive-only guardrail: FORBID/);
+  assert.match(await page.locator('#sim-out-client').textContent(), /^Client result: UNLOADED$/m);
+  assert.match(await page.locator('#sim-out-pep').textContent(), /^Authoritative result: DENY$/m);
+  assert.equal(await page.locator('#sim-alert .callout-warn').count(), 1, 'direct guardrail alert');
+  sim.push('direct forbid -> guardrail FORBID | DENY');
 
   await page.fill('#toc-search', 'requested_anchors');
   const search = await page.locator('.toc-item:not(.toc-hidden)').allTextContents();

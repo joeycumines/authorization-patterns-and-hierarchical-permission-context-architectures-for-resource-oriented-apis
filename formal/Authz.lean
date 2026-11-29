@@ -3,5 +3,7 @@ import Authz.Query
 import Authz.EndpointExample
 import Authz.AliasSoundness
 import Authz.Oracle
+import Authz.Direct
+import Authz.SingleSnapshot
 import Authz.ListingOrder
 import Authz.WireListExample

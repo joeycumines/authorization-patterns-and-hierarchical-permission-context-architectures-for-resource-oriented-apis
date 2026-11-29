@@ -46,9 +46,10 @@ message QueryPermissionContextsRequest {
   Profile max_profile = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // Opaque snapshot_token from a previously accepted snapshot (§3.8).
-  // The server answers from a snapshot at least as new, fails with
-  // UNAVAILABLE if lagging or on a superseded epoch, or fails with
-  // INVALID_ARGUMENT if the token is malformed.
+  // A server that orders snapshots answers from one at least as new,
+  // fails with UNAVAILABLE if lagging or on a superseded epoch, or fails
+  // with INVALID_ARGUMENT if the token is malformed. A server computing
+  // every snapshot from one current source ignores it (§3.5, §3.8).
   string min_snapshot_token = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 

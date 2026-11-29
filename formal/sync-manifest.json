@@ -3,10 +3,10 @@
   "version": "v1.8",
   "source": "../index.html",
   "hashes": {
-    "documentSha256": "f9a2b1338b7d4a8b61f7c8acaee9031157c583b22de79374dd844c333dd62a18",
-    "modelSha256": "5be344bc1729fb4478346cb2ad2d540a03250297fbfe06b90c885b74698a9329",
+    "documentSha256": "e5e5171d5cf631087808a3409578da5d2bd3a9f290382b89ff5038b55f2050ef",
+    "modelSha256": "e78e44202c1576230ed68c3b951259277f144ad145cf1be21d4a89b264e65d1f",
     "versionHeaderSha256": "24782a9b3dcd41d95c8b516c96edc207a19bd065af57663acafa9605f07325b9",
-    "leanSourcesSha256": "b6286ee1d76b6e5d18374414adc42bb527ecf7979a91095326314c85ccf2b996",
+    "leanSourcesSha256": "582f38869be0742e55ed1fa05e9db8c2ee61685ac7667bfc01780380c8fbf83e",
     "toolchainSha256": "651c41992ea41c7934cf0f6859bdc3d179ecb762e50d34569947c7fb3d82e1fc"
   },
   "sections": {
@@ -34,6 +34,7 @@
     ],
     "p3-granularity": [
       "Authz.KeyInfo",
+      "Authz.Ceiling.valid",
       "Authz.Ceiling.permits",
       "Authz.methodAvailable"
     ],
@@ -42,7 +43,13 @@
       "Authz.expanded_projection_exact",
       "Authz.expanded_policy_exact",
       "Authz.expanded_policy_under_ceiling",
-      "Authz.compiled_grant_ceiling"
+      "Authz.compiled_grant_ceiling",
+      "Authz.decideGrants_underCeiling",
+      "Authz.ScopedCeiling",
+      "Authz.narrowGrant",
+      "Authz.directGrants",
+      "Authz.directGrants_exact_under_ceiling",
+      "Authz.scopedDecision"
     ],
     "p3-hierarchy": [
       "Authz.PatternTrie",
@@ -57,7 +64,10 @@
     ],
     "p3-profiles": [
       "Authz.projectKey",
-      "Authz.grantShaped_publishes_child"
+      "Authz.grantShaped_publishes_child",
+      "Authz.directGrants",
+      "Authz.directRules",
+      "Authz.directClaims"
     ],
     "p3-claims": [
       "Authz.classify",
@@ -72,7 +82,9 @@
     "p3-caching": [
       "Authz.serveWithMinSnapshot",
       "Authz.acceptSnapshot",
-      "Authz.latestContexts"
+      "Authz.latestContexts",
+      "Authz.RootClient.dispatch",
+      "Authz.root_fenced_no_rollback"
     ],
     "p4-proto": [
       "Authz.Query.Response",
@@ -101,7 +113,16 @@
       "Authz.Query.queryPermissionContexts",
       "Authz.evaluateScope",
       "Authz.usableRegions",
-      "Authz.contextValid"
+      "Authz.contextValid",
+      "Authz.directClaims",
+      "Authz.RootClient",
+      "Authz.RootReply.complete",
+      "Authz.RootClient.refreshDescriptors",
+      "Authz.RootClient.receive",
+      "Authz.RootClient.denied",
+      "Authz.RootClient.signIn",
+      "Authz.RootClient.evaluate",
+      "Authz.RootClient.offer"
     ],
     "p4-extensions": [
       "Authz.FieldGuards.effectiveMask"
@@ -126,7 +147,20 @@
       "Authz.expanded_projection_exact",
       "Authz.grant_policy_monotone_iff_universal",
       "Authz.grant_policy_universal_singleton",
-      "Authz.additive_policy_allows_iff"
+      "Authz.additive_policy_allows_iff",
+      "Authz.Ceiling.permits_meet",
+      "Authz.decideGrants_underCeiling",
+      "Authz.narrowGrant_selects",
+      "Authz.directGrants_exact",
+      "Authz.directGrants_exact_under_ceiling",
+      "Authz.directGrants_additive",
+      "Authz.directGrants_rejects_nonadditive",
+      "Authz.directGrants_rejects_invalid_ceiling_site",
+      "Authz.directGrants_rejects_invalid_ceiling",
+      "Authz.directGrants_rejects_ceiling_above",
+      "Authz.naive_scoped_ceiling_unsound",
+      "Authz.scoped_decision_monotone",
+      "Authz.directGrants_rules_additive"
     ],
     "T2": [
       "Authz.Rule.unknown_fault_fails_closed",
@@ -225,7 +259,11 @@
       "Authz.mergeCells_nested_same_kind",
       "Authz.grantShaped_publishes_merged",
       "Authz.Query.shape_ordered_holes",
-      "Authz.grantShaped_publishes_after_absorption"
+      "Authz.grantShaped_publishes_after_absorption",
+      "Authz.direct_claim_within",
+      "Authz.direct_claim_sound",
+      "Authz.direct_claims_exact",
+      "Authz.directRules_rejects"
     ],
     "T4": [
       "Authz.context_private_twins",
@@ -307,7 +345,24 @@
       "Authz.grouped_reply_respects_maxProfile",
       "Authz.Query.response_stamp",
       "Authz.trace_bounds_frame_serial",
-      "Authz.usableRegions_no_resurrection"
+      "Authz.usableRegions_no_resurrection",
+      "Authz.RootReply.complete_root",
+      "Authz.RootClient.view_single",
+      "Authz.root_superseded_discard",
+      "Authz.root_incomplete_clears",
+      "Authz.root_cleared_unloaded",
+      "Authz.root_expired_unloaded",
+      "Authz.RootClient.evaluate_active",
+      "Authz.root_dispatch_uses_lastToken",
+      "Authz.root_floor_retained_on_denied",
+      "Authz.root_floor_retained_on_incomplete",
+      "Authz.root_floor_cleared_on_signIn",
+      "Authz.root_refresh_on_etag_change",
+      "Authz.root_trace_fresh",
+      "Authz.root_no_resurrection",
+      "Authz.root_fenced_no_rollback",
+      "Authz.root_allow_provenance",
+      "Authz.root_offer_provenance"
     ]
   },
   "outsideSemanticCore": {

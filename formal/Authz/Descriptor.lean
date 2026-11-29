@@ -565,6 +565,14 @@ def fullTypeOk (s : String) :=
     serviceCharsOk service && first.isUpper && rest.all Char.isAlphanum
   | _ => false
 
+/-- A ceiling entry names `*` (`none`), `{Service Name}/{Type}`, or `{Service Name}/service` (§3.2). -/
+def CeilingEntry.valid (e : CeilingEntry) : Bool :=
+  e.resourceType.all fun t =>
+    fullTypeOk t || (t.dropSuffix? "/service").any (fun s => serviceNameOk s.toString)
+
+def Ceiling.valid (c : Ceiling) : Bool :=
+  c.all (·.all CeilingEntry.valid)
+
 /-- A service whose declared RPCs are all handler policies (plus any
 unimplemented imported RPCs), with at least one handler policy and no
 requirement-bearing or undeclared RPCs. -/
