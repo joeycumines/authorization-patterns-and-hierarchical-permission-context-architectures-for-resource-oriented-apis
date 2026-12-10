@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joeycumines/authorization-patterns/conformance/corpus.schema.json",
+  "title": "Static conformance corpus index",
+  "description": "Entry point of the exported, zero-Lean corpus. Shards are JSON Lines files of case groups; index.json carries their SHA-256 manifest. Cases are derived by conformance/export-corpus.js, never hand-edited.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["corpusVersion", "specVersion", "manifest", "shards"],
+  "properties": {
+    "corpusVersion": { "type": "string", "pattern": "^[0-9]+$" },
+    "specVersion": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+$" },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "files"],
+      "properties": {
+        "algorithm": { "enum": ["sha256"] },
+        "files": {
+          "description": "Relative shard path to its SHA-256 hex digest. Verified before any case runs.",
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "shards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "groups", "acceptance"],
+        "properties": {
+          "path": { "type": "string" },
+          "groups": { "description": "V/I/O groups present in this shard.", "type": "array", "items": { "enum": ["V", "I", "O"] } },
+          "acceptance": { "description": "How each case is judged: exact, set-valued or relational.", "type": "array", "items": { "enum": ["exact", "set-valued", "relational"] } },
+          "oracleReplay": { "description": "False when the shard targets adapter-only inputs (such as raw FileDescriptorSet bytes) that the Lean oracle does not accept; corpus-check then requires the oracle to reject each case as an unknown operation instead of replaying it.", "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "case": {
+      "description": "One JSON line of a shard. A case group is a single line; relational groups carry paired worlds or a trace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "group", "acceptance", "inputs", "expectations", "metadata"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "group": { "enum": ["V", "I", "O"] },
+        "acceptance": { "enum": ["exact", "set-valued", "relational"] },
+        "inputs": {
+          "description": "Raw pre-codec inputs. {raw: ...} is a deliberately malformed byte/string input; otherwise the oracle request object (or a relational group's paired inputs).",
+          "type": "object"
+        },
+        "expectations": {
+          "description": "Per product class where verdicts diverge. {ok: value} pins an exact answer, {error: true} accepts any isolated error, {equivalent: true} judges set-valued output through conformance/equivalence.js.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["section", "productClasses", "profiles", "threats"],
+          "properties": {
+            "section": { "description": "Specification section anchor this case exercises.", "type": "string" },
+            "productClasses": { "type": "array", "items": { "type": "string" } },
+            "profiles": { "type": "array", "items": { "enum": ["DECLARATIONS", "GRANT_SHAPED", "SCOPED_CLAIMS"] } },
+            "engine": { "enum": ["direct-additive", "indexed"] },
+            "threats": { "type": "array", "items": { "type": "string", "pattern": "^TH-[0-9]+$" } }
+          }
+        }
+      }
+    }
+  }
+}

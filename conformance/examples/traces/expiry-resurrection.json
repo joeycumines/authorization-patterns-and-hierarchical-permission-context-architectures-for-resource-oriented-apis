@@ -1,0 +1,146 @@
+{
+  "service": "widgets.example",
+  "session": "s",
+  "keys": [
+    [
+      "widgets.get",
+      [
+        [
+          {
+            "lit": {
+              "value": "widgets"
+            }
+          },
+          {
+            "var": {
+              "name": "_"
+            }
+          }
+        ]
+      ]
+    ]
+  ],
+  "events": [
+    {
+      "kind": "receive",
+      "ticket": {
+        "session": "s",
+        "generation": 0,
+        "minToken": null,
+        "maxProfile": "PROFILE_SCOPED_CLAIMS"
+      },
+      "reply": {
+        "service": "widgets.example",
+        "descriptorEtag": "e",
+        "subjectContextId": "alice",
+        "snapshotToken": "A",
+        "expireTime": "2099-01-01T00:00:00.000Z",
+        "profile": "PROFILE_SCOPED_CLAIMS",
+        "keySets": [],
+        "contexts": [
+          {
+            "anchor": [],
+            "claims": [
+              {
+                "key": "widgets.get",
+                "kind": "ALLOW",
+                "path": [],
+                "holes": []
+              }
+            ],
+            "expires": 1000000,
+            "requestedAnchors": [
+              []
+            ]
+          }
+        ]
+      },
+      "now": 100,
+      "protoJson": true
+    },
+    {
+      "kind": "receive",
+      "ticket": {
+        "session": "s",
+        "generation": 0,
+        "minToken": "A",
+        "maxProfile": "PROFILE_SCOPED_CLAIMS"
+      },
+      "reply": {
+        "service": "widgets.example",
+        "descriptorEtag": "e",
+        "subjectContextId": "alice",
+        "snapshotToken": "B",
+        "expireTime": "2099-01-01T00:00:00.000Z",
+        "profile": "PROFILE_SCOPED_CLAIMS",
+        "keySets": [],
+        "contexts": [
+          {
+            "anchor": [],
+            "claims": [
+              {
+                "key": "widgets.get",
+                "kind": "DENY",
+                "path": [],
+                "holes": []
+              }
+            ],
+            "expires": 1000000,
+            "requestedAnchors": [
+              []
+            ]
+          }
+        ]
+      },
+      "now": 100,
+      "protoJson": true
+    },
+    {
+      "kind": "receive",
+      "ticket": {
+        "session": "s",
+        "generation": 0,
+        "minToken": "B",
+        "maxProfile": "PROFILE_SCOPED_CLAIMS"
+      },
+      "reply": {
+        "service": "widgets.example",
+        "descriptorEtag": "e",
+        "subjectContextId": "alice",
+        "snapshotToken": "C",
+        "expireTime": "2099-01-01T00:00:00.000Z",
+        "profile": "PROFILE_SCOPED_CLAIMS",
+        "keySets": [],
+        "contexts": [
+          {
+            "anchor": [],
+            "claims": [
+              {
+                "key": "widgets.get",
+                "kind": "ALLOW",
+                "path": [],
+                "holes": []
+              }
+            ],
+            "expires": 200,
+            "requestedAnchors": [
+              []
+            ]
+          }
+        ]
+      },
+      "now": 100,
+      "protoJson": true
+    }
+  ],
+  "queries": [
+    {
+      "key": "widgets.get",
+      "q": [
+        "widgets",
+        "w1"
+      ],
+      "now": 300
+    }
+  ]
+}

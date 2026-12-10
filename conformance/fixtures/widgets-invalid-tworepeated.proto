@@ -1,0 +1,32 @@
+// An Invalid-group fixture: a target path expands two repeated fields.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message Group {
+  repeated Widget names = 1;
+}
+message TagRequest {
+  repeated Group groups = 1;
+}
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc TagAll(TagRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: UPDATE operation: "tagAll" target_field: "groups[].names[]" }
+    };
+  }
+}

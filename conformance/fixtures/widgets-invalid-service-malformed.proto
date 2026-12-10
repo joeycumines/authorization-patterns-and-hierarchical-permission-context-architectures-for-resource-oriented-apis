@@ -1,0 +1,17 @@
+// An Invalid-group fixture (§4.2 build-rejection row 1): api_service outside rule 1's DNS name grammar.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+
+service WidgetService {
+  option (authz.v1.service) = { required: true api_service: "Widgets.example" };
+  rpc InspectPolicy(InspectPolicyRequest) returns (InspectPolicyResponse) {
+    option (authz.v1.method) = { handler_policy: "authenticated_subject_disclosure" };
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message InspectPolicyRequest {}
+message InspectPolicyResponse {}

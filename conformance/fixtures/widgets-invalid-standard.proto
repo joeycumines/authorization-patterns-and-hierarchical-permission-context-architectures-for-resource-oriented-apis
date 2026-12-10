@@ -1,0 +1,29 @@
+// An Invalid-group fixture: `standard` on a method that is not an AIP standard
+// or batch method (index.html 4.2 rule 3).
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message CountWidgetsRequest {
+  string parent = 1 [(google.api.resource_reference) = { child_type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc CountWidgets(CountWidgetsRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

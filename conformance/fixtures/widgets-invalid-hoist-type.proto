@@ -1,0 +1,46 @@
+// An Invalid-group fixture (§4.2 build-rejection row 10): a hoisted permission target has a
+// different type on the batch and child requests.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message Team {
+  option (google.api.resource) = {
+    type: "widgets.example/Team"
+    pattern: "companies/{company}/teams/{team}"
+    plural: "teams"
+    singular: "team"
+  };
+  string name = 1;
+}
+
+message ReviewWidgetRequest {
+  Widget review = 1;
+}
+
+message ReviewWidgetsRequest {
+  Team review = 1;
+  repeated ReviewWidgetRequest requests = 2;
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc ReviewWidgets(ReviewWidgetsRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: ADMIN operation: "approve" target_field: "requests[].review.name" }
+    };
+  }
+}

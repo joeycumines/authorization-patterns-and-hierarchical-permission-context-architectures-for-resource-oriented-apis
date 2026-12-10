@@ -1,0 +1,35 @@
+// An Invalid-group fixture: one key carries two access classes.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    singular: "widget",
+    plural: "widgets"
+  };
+  string name = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc ReadWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: READ operation: "inspect" target_field: "name" }
+    };
+  }
+  rpc AdminWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: ADMIN operation: "inspect" target_field: "name" }
+    };
+  }
+}

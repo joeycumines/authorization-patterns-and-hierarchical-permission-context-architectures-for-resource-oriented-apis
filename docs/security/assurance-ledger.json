@@ -1,0 +1,116 @@
+{
+  "format": 1,
+  "specVersion": "v1.8",
+  "premiseStructure": "threat-model.md 4.3 (P1-P6)",
+  "classification": [
+    "kernel-proved",
+    "iut-obligation",
+    "transfer",
+    "accept"
+  ],
+  "premises": {
+    "P1": [
+      {
+        "claim": "registration is well-formed against reflected descriptors",
+        "classification": "kernel-proved",
+        "evidence": {
+          "theorems": [
+            "Authz.Descriptor.registered_source_signature",
+            "Authz.Descriptor.registered_service_derived"
+          ]
+        }
+      },
+      {
+        "claim": "raw FileDescriptorSet ingestion agrees across two independent paths",
+        "classification": "iut-obligation",
+        "obligation": "TH-13 / 8.2:descriptors",
+        "evidence": {
+          "command": "node conformance/fds-crosscheck.js"
+        }
+      },
+      {
+        "claim": "guarded writers strip unhandled fields",
+        "classification": "transfer",
+        "obligation": "TH-21 / 8.2:field-guards"
+      }
+    ],
+    "P2": [
+      {
+        "claim": "a committed policy store stays admissible",
+        "classification": "kernel-proved",
+        "evidence": {
+          "theorems": [
+            "Authz.policy_trace_admissible"
+          ]
+        }
+      },
+      {
+        "claim": "Sight evidence is truthful (get/list visibility observations)",
+        "classification": "transfer",
+        "obligation": "TH-10 / 8.2:policy-store"
+      },
+      {
+        "claim": "enforcement is authoritative and contexts are advisory",
+        "classification": "transfer",
+        "obligation": "TH-01 / TH-07 / 8.2:enforcement"
+      }
+    ],
+    "P3": [
+      {
+        "claim": "canonical, ownsAlias, canReadNow, factsOf and faultsOf are truthful for the request",
+        "classification": "transfer",
+        "obligation": "TH-11 / TH-16 / 8.2:adapters"
+      }
+    ],
+    "P4": [
+      {
+        "claim": "the handler resolves every residual the interceptor hands over",
+        "classification": "iut-obligation",
+        "obligation": "TH-14 / TH-15 / 8.2:handlers"
+      }
+    ],
+    "P5": [
+      {
+        "claim": "a received envelope keeps the producer's stamp",
+        "classification": "kernel-proved",
+        "evidence": {
+          "theorems": [
+            "Authz.GroupedReply.canonical_received_envelope"
+          ]
+        }
+      },
+      {
+        "claim": "fenced replies never roll back a revision",
+        "classification": "kernel-proved",
+        "evidence": {
+          "theorems": [
+            "Authz.revocation_never_rolls_back",
+            "Authz.root_fenced_no_rollback"
+          ]
+        }
+      }
+    ],
+    "P6": [
+      {
+        "claim": "direct additive projection decides the intended policy",
+        "classification": "kernel-proved",
+        "evidence": {
+          "theorems": [
+            "Authz.directGrants_exact",
+            "Authz.directGrants_exact_under_ceiling"
+          ]
+        }
+      },
+      {
+        "claim": "one current entitlement source serves enforcement and contexts",
+        "classification": "transfer",
+        "obligation": "TH-25 / 8.2:direct-additive"
+      },
+      {
+        "claim": "a shared proof cache keys on every proof input",
+        "classification": "transfer",
+        "obligation": "TH-24 / 8.2:proof-cache"
+      }
+    ]
+  }
+}

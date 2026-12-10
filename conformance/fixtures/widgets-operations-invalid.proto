@@ -1,0 +1,40 @@
+// An Invalid-group fixture: imported_methods names an RPC the imported service does not define.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+import "google/longrunning/operations.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = {
+    required: true
+    imported_methods: [
+      { method: "google.longrunning.Operations/GetOperation" authz: { handler_policy: "operation_creator_recheck" } no_side_effects: true },
+      { method: "google.longrunning.Operations/ListOperations" authz: { handler_policy: "list_gettable_operations" } no_side_effects: true },
+      { method: "google.longrunning.Operations/WaitOperation" authz: { handler_policy: "operation_creator_recheck" } no_side_effects: true },
+      { method: "google.longrunning.Operations/CancelOperation" unimplemented: true },
+      { method: "google.longrunning.Operations/DeleteOperation" unimplemented: true },
+      { method: "google.longrunning.Operations/InventedOperation" unimplemented: true }
+    ]
+  };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

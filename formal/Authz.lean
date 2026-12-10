@@ -7,3 +7,4 @@ import Authz.Direct
 import Authz.SingleSnapshot
 import Authz.ListingOrder
 import Authz.WireListExample
+import Authz.Inhabitation

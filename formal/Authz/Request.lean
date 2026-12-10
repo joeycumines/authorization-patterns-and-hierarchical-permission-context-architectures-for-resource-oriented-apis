@@ -91,7 +91,16 @@ def requestField (request : Json) (field : String) := (request.getObjVal? field)
 def fieldArray (request : Json) (field : String) :=
   ((requestField request field).getArr?).toOption.getD #[]
 
-private def asPath (value : Json) : Option Path := (Lean.fromJson? value).toOption
+/-- Kernel-reducible path decoder: an array of strings, the same accepted
+language as the derived `FromJson` instance for `Path`. The derived instance for
+lists does not reduce reliably in the kernel, which blocks closed witnesses
+about supplied names. -/
+private def asPath (value : Json) : Option Path :=
+  match value with
+  | .arr values => values.toList.mapM fun
+    | .str s => some s
+    | _ => none
+  | _ => none
 
 private def countArrayFields (request : Json) (matchesField : String → Bool) : Nat :=
   ((request.getObj?).toOption.map (·.toList)).getD [] |>.foldl (fun n (k,v) =>

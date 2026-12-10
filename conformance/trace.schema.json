@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joeycumines/authorization-patterns/conformance/trace.schema.json",
+  "title": "Stateful conformance trace",
+  "description": "A stateful trace for the client, store or replica machines. Time is always virtual: every receive carries an explicit `now`, and no wall-clock value is ever a verdict input (index.html 4.4, 3.8).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "session", "keys", "events"],
+  "properties": {
+    "service": { "type": "string", "minLength": 1 },
+    "session": { "type": "string", "minLength": 1 },
+    "keys": {
+      "description": "Binding domains as [key, Atom-encoded patterns] pairs, the oracle's clientDomains shape.",
+      "type": "array",
+      "items": {
+        "type": "array", "minItems": 2, "maxItems": 2,
+        "items": [{ "type": "string" }, { "type": "array" }]
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["dispatch", "receive", "denied", "signIn"] },
+          "ticket": { "description": "Required for receive.", "type": "object" },
+          "reply": { "description": "Required for receive: the raw ProtoJSON envelope.", "type": "object" },
+          "now": { "description": "Required for receive: virtual time in milliseconds.", "type": "integer", "minimum": 0 },
+          "maxProfile": { "enum": ["PROFILE_GRANT_SHAPED", "PROFILE_SCOPED_CLAIMS", "grantShaped", "scopedClaims"] },
+          "expectedService": { "type": "string" },
+          "grouped": { "type": "object" },
+          "protoJson": { "type": "boolean" },
+          "session": { "description": "Required for signIn.", "type": "string" }
+        }
+      }
+    },
+    "queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "q", "now"],
+        "properties": {
+          "key": { "type": "string" },
+          "q": { "type": "array", "items": { "type": "string" } },
+          "now": { "type": "integer", "minimum": 0 },
+          "maximum": { "enum": ["PROFILE_GRANT_SHAPED", "PROFILE_SCOPED_CLAIMS"] }
+        }
+      }
+    }
+  }
+}

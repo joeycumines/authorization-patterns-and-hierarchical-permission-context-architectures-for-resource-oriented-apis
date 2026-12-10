@@ -1,0 +1,22 @@
+{
+  "specVersion": "v1.8",
+  "declaredBy": "example-projector-direct",
+  "productClasses": [
+    "projector-direct"
+  ],
+  "profiles": [
+    "DECLARATIONS",
+    "GRANT_SHAPED"
+  ],
+  "choices": {
+    "projectionEngine": "direct-additive",
+    "privateRules": "none",
+    "responseBudgets": "complete",
+    "entitlementSourcing": "one-current-source",
+    "snapshotTokens": "per-response-unique",
+    "proofCaching": "uncached",
+    "clientRetention": "single-snapshot",
+    "descriptorDelivery": "reflection",
+    "fieldGuards": "disabled"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "specVersion": "v1.8",
+  "declaredBy": "example-projector-indexed",
+  "productClasses": [
+    "projector-indexed"
+  ],
+  "profiles": [
+    "DECLARATIONS",
+    "GRANT_SHAPED",
+    "SCOPED_CLAIMS"
+  ],
+  "choices": {
+    "projectionEngine": "indexed",
+    "privateRules": "privacy-boundaries",
+    "responseBudgets": "budgeted",
+    "entitlementSourcing": "one-current-source",
+    "snapshotTokens": "monotonic-revision",
+    "proofCaching": "uncached",
+    "clientRetention": "multi-snapshot",
+    "descriptorDelivery": "reflection",
+    "fieldGuards": "disabled"
+  }
+}

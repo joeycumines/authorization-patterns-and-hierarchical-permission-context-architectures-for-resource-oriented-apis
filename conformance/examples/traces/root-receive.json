@@ -1,0 +1,55 @@
+{
+  "service": "widgets.example",
+  "session": "s",
+  "keys": [
+    [
+      "widgets.get",
+      [
+        [
+          {
+            "lit": {
+              "value": "widgets"
+            }
+          },
+          {
+            "var": {
+              "name": "_"
+            }
+          }
+        ]
+      ]
+    ]
+  ],
+  "events": [
+    {
+      "kind": "receive",
+      "ticket": {
+        "session": "s",
+        "generation": 0,
+        "maxProfile": "PROFILE_SCOPED_CLAIMS"
+      },
+      "reply": {
+        "service": "widgets.example",
+        "descriptorEtag": "e",
+        "subjectContextId": "alice",
+        "snapshotToken": "T1",
+        "expireTime": "2099-01-01T00:00:00.000Z",
+        "profile": "PROFILE_SCOPED_CLAIMS",
+        "keySets": [],
+        "contexts": []
+      },
+      "now": 100,
+      "protoJson": true
+    }
+  ],
+  "queries": [
+    {
+      "key": "widgets.get",
+      "q": [
+        "widgets",
+        "w1"
+      ],
+      "now": 100
+    }
+  ]
+}

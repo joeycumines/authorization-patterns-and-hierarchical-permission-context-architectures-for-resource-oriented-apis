@@ -1,0 +1,29 @@
+// An Invalid-group fixture: `standard` on an imported method.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+service WidgetService {
+  option (authz.v1.service) = { required: true imported_methods: [
+    { method: "google.longrunning.Operations/GetOperation" authz: { standard: {} } }
+  ] };
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

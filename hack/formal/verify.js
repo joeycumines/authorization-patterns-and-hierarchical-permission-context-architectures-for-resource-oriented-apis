@@ -35,6 +35,74 @@ function fresh(expected, actual) {
   const changed = Object.keys(actual).filter(k => expected[k] !== actual[k]);
   if (changed.length) throw new Error(`STALE FORMAL MANIFEST: ${changed.join(', ')}. Review the spec and proofs, then run gmake record-formal.`);
 }
+// The inhabitation classification is a required artifact: every theorem the
+// manifest inventories must have exactly one row, so the file cannot silently
+// vanish or drift (blueprint: "Reconcile the baseline").
+function inhabitation() {
+  const file = path.join(formal, 'INHABITATION.md');
+  assert.ok(fs.existsSync(file), 'formal/INHABITATION.md is missing; regenerate it from the artifact');
+  const section = read(file).split('## Per-theorem classification')[1] || '';
+  const rows = [...section.matchAll(/^- `([^`]+)`/gm)].map(m => m[1]);
+  const expected = Object.values(manifest.theorems).flat();
+  const counts = new Map();
+  for (const row of rows) counts.set(row, (counts.get(row) || 0) + 1);
+  for (const name of expected) assert.equal(counts.get(name), 1, 'INHABITATION.md needs exactly one row for ' + name);
+  assert.equal(rows.length, expected.length, 'INHABITATION.md has rows outside the manifest inventory');
+  console.log(`INHABITATION.md covers all ${expected.length} manifest theorems exactly once.`);
+}
+
+// The assurance ledger maps every premise group of the threat model to its
+// evidence. A missing premise, an unknown theorem or case citation, or a
+// transfer without a named obligation fails the gate.
+function ledger() {
+  const file = path.join(root, 'docs', 'security', 'assurance-ledger.json');
+  assert.ok(fs.existsSync(file), 'docs/security/assurance-ledger.json is missing');
+  const data = JSON.parse(read(file));
+  const classes = new Set(data.classification || []);
+  const theorems = new Set(Object.values(manifest.theorems).flat());
+  const cases = new Set();
+  const corpus = path.join(root, 'conformance', 'corpus', 'index.json');
+  if (fs.existsSync(corpus)) {
+    const index = JSON.parse(read(corpus));
+    for (const shard of index.shards) {
+      for (const line of read(path.join(root, 'conformance', 'corpus', shard.path)).split('\n')) {
+        if (line.trim()) cases.add(JSON.parse(line).id);
+      }
+    }
+  }
+  for (const premise of ['P1', 'P2', 'P3', 'P4', 'P5', 'P6']) {
+    assert.ok(Array.isArray(data.premises?.[premise]) && data.premises[premise].length,
+      `assurance ledger misses premise ${premise}`);
+    for (const row of data.premises[premise]) {
+      assert.ok(classes.has(row.classification), `${premise}: unknown classification ${row.classification}`);
+      for (const name of (row.evidence && row.evidence.theorems) || []) {
+        assert.ok(theorems.has(name), `${premise}: cites unknown theorem ${name}`);
+      }
+      for (const id of (row.evidence && row.evidence.cases) || []) {
+        assert.ok(cases.has(id), `${premise}: cites unknown corpus case ${id}`);
+      }
+      if (row.classification === 'transfer') assert.ok(row.obligation, `${premise}: transfer without an obligation`);
+    }
+  }
+  const rows = Object.values(data.premises).flat();
+  const model = read(path.join(root, 'docs', 'security', 'threat-model.md'))
+    .replace(/<!-- assurance-ledger:start -->[\s\S]*?<!-- assurance-ledger:end -->/, '');
+  const declared = new Set([...model.matchAll(/8\.2:[a-z-]+/g)].map((m) => m[0]));
+  const cited = new Set();
+  for (const row of rows) for (const token of String(row.obligation || '').split(/[\s/]+/)) if (token.startsWith('8.2:')) cited.add(token);
+  for (const id of cited) assert.ok(declared.has(id), `assurance ledger cites unknown obligation ${id}`);
+  for (const id of declared) assert.ok(cited.has(id), `threat-model obligation ${id} is not cited by the assurance ledger`);
+  // Teeth: corrupted copies must be rejected by the same predicates.
+  const copy = () => JSON.parse(JSON.stringify(data));
+  const unknownTheorem = copy(); unknownTheorem.premises.P1[0].evidence.theorems = ['Authz.NotATheorem'];
+  assert.ok(Object.values(unknownTheorem.premises).flat().some((r) => ((r.evidence && r.evidence.theorems) || []).some((n) => !theorems.has(n))));
+  const noObligation = copy(); noObligation.premises.P2[1].obligation = undefined;
+  assert.ok(Object.values(noObligation.premises).flat().some((r) => r.classification === 'transfer' && !r.obligation));
+  const orphan = copy(); orphan.premises.P6[0].obligation = '8.2:not-declared';
+  assert.ok(Object.values(orphan.premises).flat().flatMap((r) => String(r.obligation || '').split(/[\s/]+/)).some((id) => id.startsWith('8.2:') && !declared.has(id)));
+  console.log(`Assurance ledger: ${Object.keys(data.premises).length} premise groups, ${rows.length} rows, all citations resolve.`);
+}
+
 function command(binary, args, opts = {}) {
   const result = spawnSync(binary, args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
     stdio: opts.input == null ? 'inherit' : 'pipe', ...opts });
@@ -125,6 +193,11 @@ function main() {
   const html = read(probe ? args[1] : path.join(root, 'index.html'));
   const current = hashes(html);
   if (!record) fresh(manifest.hashes, current);
+  inhabitation();
+  ledger();
+  command('python3', ['hack/formal/gen-inhabitation.py', '--check']);
+  command('python3', ['hack/formal/gen-inhabitation.py', '--digests', '--check']);
+  command('python3', ['hack/formal/gen-ledger-table.py', '--check']);
   if (probe) return;
   command('lake', ['--wfail', 'build'], { cwd: formal });
   audit(html);

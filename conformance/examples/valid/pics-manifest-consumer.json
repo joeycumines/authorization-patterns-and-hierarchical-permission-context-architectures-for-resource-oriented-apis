@@ -1,0 +1,21 @@
+{
+  "specVersion": "v1.8",
+  "declaredBy": "example-manifest-consumer",
+  "productClasses": [
+    "manifest-consumer"
+  ],
+  "profiles": [
+    "DECLARATIONS"
+  ],
+  "choices": {
+    "projectionEngine": "indexed",
+    "privateRules": "none",
+    "responseBudgets": "complete",
+    "entitlementSourcing": "one-current-source",
+    "snapshotTokens": "per-response-unique",
+    "proofCaching": "uncached",
+    "clientRetention": "stateless",
+    "descriptorDelivery": "first-party-manifest",
+    "fieldGuards": "disabled"
+  }
+}

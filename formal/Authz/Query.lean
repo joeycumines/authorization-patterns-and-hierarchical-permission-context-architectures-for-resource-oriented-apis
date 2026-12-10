@@ -129,7 +129,7 @@ private def groupContext (v : View) (names : List (Path × Path)) (ctx : Context
     (form, ((ctx.claims.filter (fun c => shape v c == form)).map Claim.key).eraseDups.mergeSort (fun a b => utf16Units a ≤ utf16Units b))
   ⟨ctx.anchor, asked, groups, ctx.descendantsOmitted⟩
 
-private def answer (v : View) (w : World) (stamp : Stamp) (names : List (Path × Path)) : Response :=
+def answer (v : View) (w : World) (stamp : Stamp) (names : List (Path × Path)) : Response :=
   pack stamp v.profile (((names.map Prod.snd).eraseDups.mergeSort nameLE).map fun anchor =>
     groupContext v names (projectContext w.rules v.keys v.resources anchor v.profile (v.options anchor)))
 

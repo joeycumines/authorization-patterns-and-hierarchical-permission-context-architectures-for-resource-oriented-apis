@@ -469,7 +469,7 @@ def batchParent (m : MethodDecl) (decls : List Requirement) (request : Json) : O
     r.kind == .root || r.patterns.all (fun p => (if r.kind == .resource then Pattern.parent p else p).isEmpty))
   let v := suppliedBatchParent m request
   if rootOnly && (v == .null || v == .str "") then some []
-  else (Lean.fromJson? (α := Path) v).toOption.filter (fun t => rootOnly || !t.isEmpty)
+  else (decodePath v).filter (fun t => rootOnly || !t.isEmpty)
 
 inductive BatchParentError where
   | missing | resolverFault
@@ -539,7 +539,7 @@ private def outerAllowed (d : Descriptor) (rules : List Rule) (opts : ServerOpti
 
 private def validBatchParentShape (m : MethodDecl) (request : Json) (parent : Option Path) :=
   let raw := suppliedBatchParent m request
-  (raw == .null || raw == .str "" || (Lean.fromJson? (α := Path) raw).isOk) &&
+  (raw == .null || raw == .str "" || (decodePath raw).isSome) &&
     parent.all (fun p => (batchDeclarations m).all (hasParentShape m request · p))
 
 private def batchProofParent (d : Descriptor) (m : MethodDecl) (request : Json) (opts : ServerOptions) :=

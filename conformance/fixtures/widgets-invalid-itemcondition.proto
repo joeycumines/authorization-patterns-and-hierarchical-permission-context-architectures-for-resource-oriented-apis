@@ -1,0 +1,33 @@
+// An Invalid-group fixture (§4.2 build-rejection row 23): a per-item condition on a requirement
+// that does not expand that repeated field.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message ApproveWidgetRequest {
+  repeated string names = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+  bool approve = 2;
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc ApproveWidget(ApproveWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: UPDATE operation: "archive" target_field: "names[]" }
+      requirements { access_class: ADMIN operation: "approve" target_field: "names[]" condition: "approve[]" }
+    };
+  }
+}

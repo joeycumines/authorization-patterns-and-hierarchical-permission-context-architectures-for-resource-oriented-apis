@@ -1,0 +1,77 @@
+// Public rendering of the oracle line-JSON protocol v1
+// (conformance/oracle-v1.schema.json). The line-JSON form remains the v1 wire
+// used by the differential backend; this schema is the versioned contract that
+// an external adapter or a future binary framing implements.
+syntax = "proto3";
+
+package authz.conformance.v1;
+
+import "google/protobuf/struct.proto";
+
+// Every operation Authz.Oracle.handle dispatches. effectiveMask shares the
+// bindings arm in the reference implementation but is a distinct operation.
+enum Op {
+  OP_UNSPECIFIED = 0;
+  AUTHORIZE = 1;
+  BATCH = 2;
+  BATCH_REQUEST = 3;
+  BINDINGS = 4;
+  CONTEXT_VALID = 5;
+  CREATE = 6;
+  DECIDE = 7;
+  DECIDE_REQUEST = 8;
+  DESCRIPTOR = 9;
+  DIRECT_CLAIMS = 10;
+  DIRECT_POLICY = 11;
+  EFFECTIVE_MASK = 12;
+  ERROR = 13;
+  EVALUATE = 14;
+  EVALUATE_SCOPE = 15;
+  EXPAND = 16;
+  FIXTURE_OFFER = 17;
+  GRANT_POLICY = 18;
+  LOOKUP_REQUEST = 19;
+  METHOD_AVAILABLE = 20;
+  METHOD_OFFER = 21;
+  MIN_SNAPSHOT = 22;
+  OFFER = 23;
+  OFFER_PARTIAL = 24;
+  PROJECT = 25;
+  QUERY = 26;
+  READ = 27;
+  REGION = 28;
+  REGION_ALLOWED = 29;
+  RESOLVE = 30;
+  ROOT_TRACE = 31;
+  SEARCH_REFUSED_UP_FRONT = 32;
+  SEGMENT = 33;
+  STORE = 34;
+  TRACE = 35;
+  USABLE_REGIONS = 36;
+  VALIDATE_ROLE_SELECTORS = 37;
+  WIDEN_NAME = 38;
+  WILDCARD_GET = 39;
+  ZERO_MATCH = 40;
+}
+
+// One request line. `payload` carries exactly the line-JSON object's
+// op-specific fields, so the two encodings stay in lockstep by construction.
+message OracleRequest {
+  Op op = 1;
+  google.protobuf.Struct payload = 2;
+}
+
+// One response line: exactly one arm, mirroring {ok: ...} or {error: ...}.
+message OracleResponse {
+  oneof result {
+    google.protobuf.Value ok = 1;
+    string error = 2;
+  }
+}
+
+// The protocol is a stream of independent request/response pairs; a malformed
+// request yields an error response without losing later records.
+message OracleExchange {
+  OracleRequest request = 1;
+  OracleResponse response = 2;
+}

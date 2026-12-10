@@ -1,0 +1,37 @@
+// An Invalid-group fixture: a batch declares update_mask at the batch level
+// while its child request has no update_mask to hoist from.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+import "google/protobuf/field_mask.proto";
+import "google/longrunning/operations.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+  string display_name = 2;
+}
+
+message UpdateWidgetRequest {
+  Widget widget = 1;
+}
+
+message BatchUpdateWidgetsRequest {
+  string parent = 1 [(google.api.resource_reference) = { child_type: "widgets.example/Widget" }];
+  google.protobuf.FieldMask update_mask = 2;
+  repeated UpdateWidgetRequest requests = 3;
+}
+
+service WidgetService {
+  rpc BatchUpdateWidgets(BatchUpdateWidgetsRequest) returns (google.longrunning.Operation) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

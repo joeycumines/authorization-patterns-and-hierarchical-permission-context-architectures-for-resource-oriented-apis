@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joeycumines/authorization-patterns/conformance/pixit.schema.json",
+  "title": "Protocol Implementation eXtra Information for Testing (PIXIT)",
+  "description": "Runtime bindings a test harness needs that are not conformance claims: how to reach the adapter, the adopter's private extension numbers, and which test doubles supply the premises the spec treats as deployment inputs. PIXIT never carries expectations or oracle answers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "iut", "extensionNumbers"],
+  "properties": {
+    "specVersion": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+$" },
+    "iut": {
+      "description": "How to drive the implementation under test. v1 is line-delimited JSON over stdio.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "command"],
+      "properties": {
+        "adapter": { "enum": ["stdio-line-json"] },
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "extensionNumbers": {
+      "description": "Adopter-chosen private-range field numbers for the authz custom options (the reference schema's 51001/51002/51003 are examples, not wire guarantees).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "service"],
+      "properties": {
+        "method": { "type": "integer", "minimum": 50000, "maximum": 99999 },
+        "service": { "type": "integer", "minimum": 50000, "maximum": 99999 },
+        "field": { "type": "integer", "minimum": 50000, "maximum": 99999 }
+      }
+    },
+    "fixtures": {
+      "description": "Which declared test double supplies each deployment input. A double is configuration, never an expectation: it must behave like the real adapter it stands for.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sight": { "enum": ["none", "declared"] },
+        "aliasResolver": { "enum": ["identity", "static-map", "faulting"] },
+        "faultAdapter": { "enum": ["none", "by-path"] },
+        "rowFacts": { "enum": ["none", "by-path"] },
+        "clock": { "enum": ["virtual"] }
+      }
+    },
+    "limits": {
+      "description": "Resource limits of the run. Exceeding them yields the explicit inconclusive verdict, never a false pass.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxInputBytes": { "type": "integer", "minimum": 1 },
+        "timeoutMs": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

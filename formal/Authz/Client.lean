@@ -19,7 +19,7 @@ instance : Lean.FromJson ClientContext where
   fromJson? j := do
     let requested := match j.getObjVal? "requestedAnchors" with
       | .error _ => some []
-      | .ok value => (Lean.fromJson? (α := List Path) value).toOption
+      | .ok value => decodePaths value
     return {
       anchor := ← j.getObjValAs? Path "anchor"
       claims := ← Lean.fromJson? ((j.getObjVal? "claims").toOption.getD (.arr #[]))
@@ -274,7 +274,7 @@ private def timestamp (value : Json) : Option Nat := do
 A tagged arm retains its resource/collection assertion until its keys are known. -/
 def part (j : Json) (protoJson : Bool) : Option (Path × Option Scope) := do
   if !protoJson then
-    if let .ok path := fromJson? (α := Path) j then
+    if let some path := decodePath j then
       guard (pathOk path)
       return (path, none)
     if j == .str "serviceRoot" then return ([], some .serviceRoot)
@@ -335,7 +335,7 @@ def group (keys : KeyDomains) (sets : List (Nat × List String)) (profile : Prof
   let (path, arm) ← part (← ((j.getObjVal? "scope").toOption <|> (j.getObjVal? "path").toOption)) protoJson
   guard ((j.getObjVal? "scope").isOk == arm.isSome)
   if let .ok spelling := j.getObjVal? "path" then
-    guard ((fromJson? (α := Path) spelling).toOption == some path)
+    guard (decodePath spelling == some path)
   let holes ← (← (repeated (α := Json) j "holes" protoJson).toOption).mapM (part · protoJson)
   checkedGroupValues j keys profile anchor expanded selected kind path arm holes
   return ⟨selected, kind, path, holes.map Prod.fst⟩

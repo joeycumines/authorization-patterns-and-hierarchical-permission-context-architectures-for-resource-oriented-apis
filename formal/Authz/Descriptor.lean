@@ -402,13 +402,28 @@ def Requirement.itemContainer? (r : Requirement) : Option String := do
 def MethodDecl.itemContainers (m : MethodDecl) : List String :=
   ((m.requirements ++ m.writerBinding.toList ++ m.batchItemBinding.toList).filterMap Requirement.itemContainer?).eraseDups
 
+/-- Structural split of a character list on a separator, fuel-bounded so it is
+kernel-reducible. `String.splitOn` is built on an irreducible primitive. -/
+private def splitOnGo (sep : List Char) : Nat → List Char → List Char → List (List Char)
+  | 0, _, acc => [acc.reverse]
+  | _, [], acc => [acc.reverse]
+  | fuel + 1, c :: rest, acc =>
+    if (c :: rest).take sep.length == sep then
+      acc.reverse :: splitOnGo sep fuel (rest.drop (sep.length - 1)) []
+    else splitOnGo sep fuel rest (c :: acc)
+
+/-- Kernel-reducible analogue of `String.splitOn` for a nonempty separator. -/
+def splitOnString (sep s : String) : List String :=
+  if sep.isEmpty then [s]
+  else (splitOnGo sep.toList s.length s.toList []).map String.ofList
+
 private def batchFieldKey (container field : String) :=
   if container == "requests" then field else container ++ "[]." ++ field
 
 /-- The batch uses its enclosing parent separately from ordinary hoisted fields. -/
 def MethodDecl.hoistedItemField? (m : MethodDecl) (path : String) : Option String := do
-  let [container, name] := path.splitOn "[]." | none
-  let first := (name.splitOn ".").headD ""
+  let [container, name] := splitOnString "[]." path | none
+  let first := (splitOnString "." name).headD ""
   guard (!name.isEmpty && first != "parent" && m.itemContainers.contains container)
   let declared : Bool := match m.requestFields with
     | some fields => !m.itemContainers.contains first && (fields.lookup first).isSome &&
@@ -508,6 +523,19 @@ def Descriptor.namedDomain (d : Descriptor) (key : String) : Domain :=
 
 def Descriptor.domain (d : Descriptor) (key : String) : Domain :=
   ((d.namedDomain key).map Pattern.shape).eraseDups
+
+/-- Structural decoder for a relative resource name: an array of string segments.
+The derived `FromJson` instance for lists does not reduce reliably in the kernel. -/
+def decodePath : Lean.Json → Option Path
+  | .arr values => values.toList.mapM fun
+    | .str s => some s
+    | _ => none
+  | _ => none
+
+/-- Structural decoder for a repeated path field. -/
+def decodePaths : Lean.Json → Option (List Path)
+  | .arr values => values.toList.mapM decodePath
+  | _ => none
 
 def identifierOk (s : String) := match s.toList with
   | [] => false

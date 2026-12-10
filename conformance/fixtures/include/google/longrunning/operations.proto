@@ -1,0 +1,20 @@
+// Minimal google.longrunning.Operations stand-in for descriptor fixtures.
+syntax = "proto3";
+
+package google.longrunning;
+
+message Operation { string name = 1; }
+message GetOperationRequest { string name = 1; }
+message ListOperationsRequest { string name = 1; }
+message ListOperationsResponse { repeated Operation operations = 1; }
+message CancelOperationRequest { string name = 1; }
+message DeleteOperationRequest { string name = 1; }
+message WaitOperationRequest { string name = 1; }
+
+service Operations {
+  rpc GetOperation(GetOperationRequest) returns (Operation);
+  rpc ListOperations(ListOperationsRequest) returns (ListOperationsResponse);
+  rpc CancelOperation(CancelOperationRequest) returns (Operation);
+  rpc DeleteOperation(DeleteOperationRequest) returns (Operation);
+  rpc WaitOperation(WaitOperationRequest) returns (Operation);
+}

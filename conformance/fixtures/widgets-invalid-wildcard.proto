@@ -1,0 +1,35 @@
+// An Invalid-group fixture: wildcard_variables on a standard Create. index.html
+// 4.2 rejects it (a write check would authorize an arbitrary set of targets).
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+  string display_name = 2;
+}
+
+message CreateWidgetRequest {
+  string parent = 1 [(google.api.resource_reference) = { child_type: "widgets.example/Widget" }];
+  Widget widget = 2;
+  string widget_id = 3;
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc CreateWidget(CreateWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      standard { wildcard_variables: "team" }
+    };
+  }
+}
