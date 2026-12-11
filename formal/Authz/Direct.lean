@@ -679,7 +679,7 @@ when the derivation fails. -/
 def apiService? (d : Descriptor) : Option String :=
   let prefixes := (((d.resourceSources.getD []).filter (!·.2)).map
     (fun (t, _) => String.ofList (t.toList.takeWhile (· != '/')))).eraseDups
-  let explicit := d.sourceService
+  let explicit := d.sourceService.filter (fun s => s != "" && serviceNameOk s)
   match prefixes with
   | [service] => match explicit with
     | some e => if e == service then some service else none
@@ -706,7 +706,8 @@ def effectDiff (oldD newD : Descriptor) : List (String × MethodEffect × Method
     match newD.methods.find? (·.name == a.name) with
     | none => none
     | some b =>
-      if a.disposition == .unimplemented || b.disposition == .unimplemented || a.effect == b.effect then none
+      if a.disposition == .unimplemented || b.disposition == .unimplemented ||
+         a.disposition == .undeclared || b.disposition == .undeclared || a.effect == b.effect then none
       else some (a.name, a.effect, b.effect))
 
 end Authz

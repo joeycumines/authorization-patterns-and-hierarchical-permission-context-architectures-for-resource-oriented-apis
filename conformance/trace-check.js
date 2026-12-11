@@ -111,3 +111,11 @@ for (const expected of cases) {
     `${expected.file}: the corrupted trace must be rejected at step ${step}, got ${JSON.stringify(violation)}`);
   console.log(`${expected.file}: offline JS machine agrees, and the corrupted step ${step} is rejected`);
 }
+
+// The redaction gate must reject every planted leak class, so a regression to
+// always-accept cannot pass silently.
+const calibration = redaction.calibration();
+for (const [label, trace, mustReject] of calibration) {
+  assert.equal(redaction.problems(trace).length > 0, mustReject, `redaction calibration disagrees for ${label}`);
+}
+console.log(`redaction gate calibrated on ${calibration.length} examples`);

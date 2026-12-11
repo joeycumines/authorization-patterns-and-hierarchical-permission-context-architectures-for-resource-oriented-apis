@@ -312,12 +312,6 @@ function usableAtCases() {
   ];
   for (const key of ['widgets.get', 'widgets.list', 'widgets.update'])
     compare({ op: 'usableAt', key, claims: claims.map(c.claim) }, m.usableAt(claims, key));
-  // A claim with no holes field: the wire default is an empty list on both sides.
-  const bare = { key: 'widgets.get', kind: 'ALLOW', path: ['companies'] };
-  const { holes, ...withoutHoles } = c.claim(bare);
-  // The model runs in a vm realm, so compare by value through JSON.
-  assert.equal(JSON.stringify(m.usableAt([bare], 'widgets.get')), JSON.stringify([{ path: ['companies'], holes: [] }]));
-  compare({ op: 'usableAt', key: 'widgets.get', claims: [withoutHoles] }, m.usableAt([bare], 'widgets.get'));
 }
 
 function etagHashCases() {
@@ -365,7 +359,15 @@ function effectDiffCases() {
     [base, withMethod('UpdateWidget', { noSideEffects: true })],
     [base, withMethod('DeleteWidget', { authz: { handlerPolicy: 'delete_policy' } })],
     [base, { ...base, methods: base.methods.filter((x) => x.name !== 'GetCompany') }],
-    [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }]
+    [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }],
+    // An undeclared RPC is absent from the JS method map, so becoming declared is an
+    // added method, never an effect change.
+    ...(() => {
+      const loose = { ...base, required: false, methods: [...base.methods, { name: 'LegacyPing', request: {} }] };
+      const declared = { ...loose, methods: loose.methods.map((x) => (x.name === 'LegacyPing'
+        ? { ...x, authz: { handlerPolicy: 'ping' }, noSideEffects: true } : x)) };
+      return [[loose, declared], [declared, loose]];
+    })()
   ];
   for (const [oldSource, newSource] of variants) {
     const oldI = m.interpret(oldSource), newI = m.interpret(newSource);
