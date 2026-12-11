@@ -1,0 +1,42 @@
+// The same widgets API declared with Protobuf Editions (2023). Exercises
+// Edition FeatureSet inheritance: a file-level default, a message-level
+// override, field-level overrides for presence and UTF-8 validation, and a
+// closed enum.
+edition = "2023";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+
+  string name = 1;
+  string display_name = 2 [features.field_presence = IMPLICIT, features.utf8_validation = NONE];
+  Openness openness = 3;
+}
+
+enum Openness {
+  option features.enum_type = CLOSED;
+
+  OPENNESS_UNSPECIFIED = 0;
+  OPEN = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

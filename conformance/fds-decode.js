@@ -148,26 +148,41 @@ const TYPE_NAMES = { 1: 'double', 2: 'float', 3: 'int64', 4: 'uint64', 5: 'int32
   16: 'sfixed64', 17: 'sint32', 18: 'sint64' };
 
 function fieldProto(buf) {
-  const f = { name: '', number: 0, label: 1, type: 0, typeName: '', options: new Map() };
+  const f = { name: '', number: 0, label: 1, type: 0, typeName: '', options: new Map(),
+    defaultValue: null, oneofIndex: null, proto3Optional: false };
   for (const [field, wire, value] of fields(buf)) {
     if (field === 1 && wire === 2) f.name = text(value);
     else if (field === 3 && wire === 0) f.number = value;
     else if (field === 4 && wire === 0) f.label = value;
     else if (field === 5 && wire === 0) f.type = value;
     else if (field === 6 && wire === 2) f.typeName = text(value);
+    else if (field === 7 && wire === 2) f.defaultValue = text(value);
     else if (field === 8 && wire === 2) f.options = bagOf(value);
+    else if (field === 9 && wire === 0) f.oneofIndex = value;
+    else if (field === 17 && wire === 0) f.proto3Optional = value !== 0;
   }
   return f;
 }
 
 function messageProto(buf) {
-  const m = { name: '', fields: [], options: new Map() };
+  const m = { name: '', fields: [], messages: [], enums: [], options: new Map() };
   for (const [field, wire, value] of fields(buf)) {
     if (field === 1 && wire === 2) m.name = text(value);
     else if (field === 2 && wire === 2) m.fields.push(fieldProto(value));
+    else if (field === 3 && wire === 2) m.messages.push(messageProto(value));
+    else if (field === 4 && wire === 2) m.enums.push(enumProto(value));
     else if (field === 7 && wire === 2) m.options = bagOf(value);
   }
   return m;
+}
+
+function enumProto(buf) {
+  const e = { name: '', options: new Map() };
+  for (const [field, wire, value] of fields(buf)) {
+    if (field === 1 && wire === 2) e.name = text(value);
+    else if (field === 3 && wire === 2) e.options = bagOf(value);
+  }
+  return e;
 }
 
 function methodProto(buf) {
@@ -194,14 +209,18 @@ function serviceProto(buf) {
 }
 
 function fileProto(buf) {
-  const f = { name: '', package: '', dependencies: [], messages: [], services: [], options: new Map() };
+  const f = { name: '', package: '', dependencies: [], messages: [], enums: [], services: [], options: new Map(),
+    syntax: null, edition: null };
   for (const [field, wire, value] of fields(buf)) {
     if (field === 1 && wire === 2) f.name = text(value);
     else if (field === 2 && wire === 2) f.package = text(value);
     else if (field === 3 && wire === 2) f.dependencies.push(text(value));
     else if (field === 4 && wire === 2) f.messages.push(messageProto(value));
+    else if (field === 5 && wire === 2) f.enums.push(enumProto(value));
     else if (field === 6 && wire === 2) f.services.push(serviceProto(value));
     else if (field === 8 && wire === 2) f.options = bagOf(value);
+    else if (field === 12 && wire === 2) f.syntax = text(value);
+    else if (field === 14 && wire === 0) f.edition = value;
   }
   return f;
 }
@@ -212,6 +231,126 @@ function descriptorSet(buf) {
   return files;
 }
 
+// ---- protobuf revision and Edition FeatureSet resolution -------------------
+// FileDescriptorProto.syntax = 12 and .edition = 14. FeatureSet fields:
+// field_presence = 1, enum_type = 2, repeated_field_encoding = 3,
+// utf8_validation = 4, message_encoding = 5, json_format = 6. FeatureSet options:
+// FileOptions.features = 50, MessageOptions.features = 12, FieldOptions.features = 21,
+// EnumOptions.features = 7 (descriptor.proto, latest revision).
+const EDITION_PROTO2 = 998, EDITION_PROTO3 = 999, EDITION_2023 = 1000;
+const FEATURE_NAMES = ['fieldPresence', 'enumType', 'repeatedFieldEncoding', 'utf8Validation', 'messageEncoding', 'jsonFormat'];
+const FEATURE_VALUES = {
+  fieldPresence: ['UNKNOWN', 'EXPLICIT', 'IMPLICIT', 'LEGACY_REQUIRED'],
+  enumType: ['UNKNOWN', 'OPEN', 'CLOSED'],
+  repeatedFieldEncoding: ['UNKNOWN', 'PACKED', 'EXPANDED'],
+  utf8Validation: ['UNKNOWN', 'UNKNOWN', 'VERIFY', 'NONE'],
+  messageEncoding: ['UNKNOWN', 'LENGTH_PREFIXED', 'DELIMITED'],
+  jsonFormat: ['UNKNOWN', 'ALLOW', 'LEGACY_BEST_EFFORT']
+};
+
+/* descriptor.proto: an unset syntax and edition means proto2, the legacy default. */
+function revisionOf(file) {
+  if (file.edition != null && file.edition !== 0) {
+    if (file.edition === EDITION_PROTO2) return { syntax: 'proto2', edition: file.edition };
+    if (file.edition === EDITION_PROTO3) return { syntax: 'proto3', edition: file.edition };
+    return { syntax: 'editions', edition: file.edition };
+  }
+  if (file.syntax === 'proto3') return { syntax: 'proto3' };
+  if (file.syntax === 'editions') return { syntax: 'editions' };
+  return { syntax: 'proto2' };
+}
+
+function defaultFeatures(revision) {
+  const base = { fieldPresence: 1, enumType: 1, repeatedFieldEncoding: 1, utf8Validation: 2, messageEncoding: 1, jsonFormat: 1 };
+  return revision.syntax === 'proto3' ? { ...base, fieldPresence: 2 } : base;
+}
+
+function featuresFrom(options, number) {
+  const raw = (options.get(number) || [])[0], out = {};
+  if (!raw) return out;
+  for (const [field, wire, value] of fields(raw)) {
+    if (wire !== 0 || value === 0) continue;
+    const name = FEATURE_NAMES[field - 1];
+    if (name) out[name] = value;
+  }
+  return out;
+}
+
+const mergeFeatures = (base, over) => ({ ...base, ...over });
+
+/* Presence applies to singular fields: a real oneof member, a proto3_optional
+   field, and any message field always track presence; repeated fields never do. */
+function fieldPresence(field, features) {
+  if (field.proto3Optional || (field.oneofIndex !== null && !field.proto3Optional)) return 1;
+  if (field.type === 11 || field.type === 10) return 1;
+  if (field.label === 3) return 2;
+  return features.fieldPresence;
+}
+
+function resolveMessage(message, inherited) {
+  const features = mergeFeatures(inherited, featuresFrom(message.options, 12));
+  return {
+    name: message.name, features,
+    enums: message.enums.map((e) => ({ name: e.name, features: mergeFeatures(features, featuresFrom(e.options, 7)) })),
+    fields: message.fields.map((field) => {
+      const resolved = mergeFeatures(features, featuresFrom(field.options, 21));
+      return { name: field.name, number: field.number, features: resolved,
+        presence: fieldPresence(field, resolved), syntheticOneof: !!field.proto3Optional,
+        realOneof: field.oneofIndex !== null && !field.proto3Optional,
+        defaultValue: field.defaultValue, group: field.type === 10, required: field.label === 2 };
+    }),
+    messages: message.messages.map((nested) => resolveMessage(nested, features))
+  };
+}
+
+/* The full hierarchical resolution: FileDescriptorProto -> DescriptorProto -> FieldDescriptorProto. */
+function resolvedFeatures(files) {
+  return files.map((file) => {
+    const revision = revisionOf(file);
+    const fileFeatures = mergeFeatures(defaultFeatures(revision), featuresFrom(file.options, 50));
+    return { name: file.name, syntax: revision.syntax, edition: revision.edition ?? null, features: fileFeatures,
+      enums: file.enums.map((e) => ({ name: e.name, features: mergeFeatures(fileFeatures, featuresFrom(e.options, 7)) })),
+      messages: file.messages.map((message) => resolveMessage(message, fileFeatures)) };
+  });
+}
+
+/* Files that declare the API under interpretation: a service carrying the authz
+   option or a message carrying a resource annotation. Imported well-known proto2
+   files (descriptor.proto itself) are not part of the API's own declarations. */
+function revisionFiles(files, numbers = {}) {
+  const resource = numbers.resource ?? 1053, service = numbers.service ?? 51002;
+  return files.filter((f) => f.services.some((s) => (s.options.get(service) || []).length) ||
+    f.messages.some((m) => (m.options.get(resource) || []).length));
+}
+
+function messageEvidence(message, prefix, out) {
+  for (const field of message.fields) {
+    const path = `${prefix}.${field.name}`;
+    if (field.label === 2) out.push(`required field ${path}`);
+    if (field.defaultValue != null) out.push(`default value on field ${path}`);
+    if (field.type === 10) out.push(`group field ${path}`);
+  }
+  for (const nested of message.messages) messageEvidence(nested, prefix + '.' + nested.name, out);
+}
+
+/* The revision of the API's own files, normalized for the interpretation. */
+function descriptorRevision(files, numbers = {}) {
+  const own = revisionFiles(files, numbers);
+  const revisions = own.map((f) => ({ name: f.name, ...revisionOf(f) }));
+  const proto2 = revisions.filter((r) => r.syntax === 'proto2');
+  const editions = revisions.filter((r) => r.syntax === 'editions');
+  const syntax = proto2.length ? 'proto2' : editions.length ? 'editions'
+    : revisions.length ? 'proto3' : 'proto3';
+  const edition = editions.length ? Math.min(...editions.map((r) => r.edition)) : null;
+  const proto2Features = [];
+  for (const file of own) messageEvidence({ fields: [], messages: file.messages }, file.name || '', proto2Features);
+  for (const resolved of resolvedFeatures(own)) {
+    const walk = (m) => { for (const f of m.fields) if (f.presence === 3) proto2Features.push(`required presence on field ${resolved.name}.${m.name}.${f.name}`); m.messages.forEach(walk); };
+    resolved.messages.forEach(walk);
+  }
+  return { syntax, edition, proto2Features };
+}
+
 // ---- interpretation construction -------------------------------------------
 const shortName = (protoName) => protoName.split('.').pop();
 const trimDot = (name) => (name.startsWith('.') ? name.slice(1) : name);
@@ -219,6 +358,7 @@ const qualified = (file, service) => (file.package ? file.package + '.' : '') + 
 
 function interpretation(files, numbers = {}) {
   const N = { resource: 1053, reference: 1055, method: 51001, service: 51002, ...numbers };
+  const revision = descriptorRevision(files, N);
   const resources = {};
   const methods = [];
   const imported = [];
@@ -261,7 +401,10 @@ function interpretation(files, numbers = {}) {
       }
     }
   }
-  return { ...(apiService ? { apiService } : {}), required, resources, methods,
+  return { ...(apiService ? { apiService } : {}), required, ...(revision.syntax !== 'proto3' ? { syntax: revision.syntax } : {}),
+    ...(revision.edition != null ? { edition: revision.edition } : {}),
+    ...(revision.proto2Features.length ? { proto2Features: revision.proto2Features } : {}),
+    resources, methods,
     ...(imported.length ? { imported } : {}), ...(importedServices.length ? { importedServices } : {}) };
 }
 
@@ -487,12 +630,17 @@ function leanDescriptor(files, I, numbers = {}) {
     guardSources: [], fieldGuardsEnabled: false, rejectUnhandledFieldGuards: false,
     declaredMethods: names.map((n) => [n, [sourceMethodJson(I.methods[n])]])
       .concat(undeclared.map((n) => [n, [undeclaredSourceJson(I.required)]])),
-    requiredApi: true, resourceSources: resourceDecls.map((r) => [r.resourceType, false]) };
+    requiredApi: true, resourceSources: resourceDecls.map((r) => [r.resourceType, false]),
+    ...(() => { const revision = descriptorRevision(files, numbers);
+      return { protobufSyntax: revision.syntax,
+        ...(revision.edition != null ? { protobufEdition: revision.edition } : {}),
+        proto2Features: revision.proto2Features }; })() };
 }
 
 const descriptorSetBase64 = (text) => descriptorSet(Buffer.from(text, 'base64'));
 
-module.exports = { descriptorSet, descriptorSetBase64, interpretation, leanDescriptor, fields, varint };
+module.exports = { descriptorSet, descriptorSetBase64, interpretation, leanDescriptor, fields, varint,
+  revisionOf, resolvedFeatures, descriptorRevision, FEATURE_VALUES };
 
 if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 1; }

@@ -223,6 +223,19 @@ function serviceNameCases() {
     compare({ op: 'methodAvailable', descriptor, method: 'GetWidget', credential }, m.methodAvailable(I, 'GetWidget', credential).available);
   }
 }
+function protobufRevisionCases() {
+  const fixture = { resources: { Widget: { type: 'widgets.example/Widget', plural: 'widgets', patterns: ['widgets/{widget}'] } }, methods: [] };
+  for (const revision of [{ syntax: 'proto3' }, { syntax: 'editions', edition: 2023 },
+    { syntax: 'editions', edition: 2026 }, { syntax: 'proto2' }, { syntax: 'editions' },
+    { syntax: 'editions', edition: 998 }, { syntax: 'edition' }, { edition: 998 },
+    { edition: 2023 }, { syntax: 'proto3', edition: 2023 },
+    { proto2Features: ['required field widgets.v1.Widget.display_name'] }, { proto2Features: [] }]) {
+    const source = { ...fixture, ...revision };
+    const model = m.interpret(source);
+    compare({ op: 'descriptor', descriptor: c.descriptor(source, model) }, model.errors.length === 0);
+  }
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -434,6 +447,7 @@ suite = 'canonical fixture';
 fixtureCases();
 scopeCases();
 serviceNameCases();
+protobufRevisionCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

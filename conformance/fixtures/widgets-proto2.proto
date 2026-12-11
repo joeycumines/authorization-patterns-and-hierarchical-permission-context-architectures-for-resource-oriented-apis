@@ -1,0 +1,33 @@
+// A proto2 fixture: the revision ruling rejects it at descriptor build time.
+// It also carries a required field so the named proto2 evidence covers both
+// the file syntax and a proto2-only field construct.
+syntax = "proto2";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+
+  optional string name = 1;
+  required string display_name = 2;
+}
+
+message GetWidgetRequest {
+  optional string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

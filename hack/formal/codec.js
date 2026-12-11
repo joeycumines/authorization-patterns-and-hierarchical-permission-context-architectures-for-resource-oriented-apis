@@ -203,7 +203,9 @@ function descriptor(source, interpretation, opts = {}) {
   ]);
   return { service, sourceService, resourceSources, resources, methods, referencedTypes: [...interpretation.referencedTypes],
     fieldGuardsEnabled, rejectUnhandledFieldGuards: !!opts.rejectUnhandledFieldGuards, guardSources, signatureImports,
-    declaredMethods, requiredApi: services.some(s => s.required), importedServices };
+    declaredMethods, requiredApi: services.some(s => s.required), importedServices,
+    protobufSyntax: source.syntax ?? null, protobufEdition: source.edition ?? null,
+    proto2Features: source.proto2Features ?? [] };
 }
 
 const scope = path => path.length ? { resource: { first: path[0], rest: path.slice(1) } } : 'serviceRoot';

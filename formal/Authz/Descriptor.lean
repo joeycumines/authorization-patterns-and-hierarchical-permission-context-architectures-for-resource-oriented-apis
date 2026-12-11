@@ -393,6 +393,14 @@ structure Descriptor where
   sourceService : Option String := none
   /-- Every declared resource type and whether it was imported, including unused imports. -/
   resourceSources : Option (List (String × Bool)) := none
+  /-- Protobuf revision evidence from the descriptor set: `proto3` or `editions`.
+  Legacy proto2 is unsupported (§4.2). -/
+  protobufSyntax : Option String := none
+  /-- The released edition number when `protobufSyntax` is `editions`. -/
+  protobufEdition : Option Nat := none
+  /-- Proto2-only constructs found in the API's own files: required fields,
+  field defaults, groups, and `LEGACY_REQUIRED` presence. -/
+  proto2Features : List String := []
   deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
 
 def Requirement.itemContainer? (r : Requirement) : Option String := do
@@ -1188,8 +1196,19 @@ private def Descriptor.keyPatternsCompatible (d : Descriptor) (r : Requirement) 
     let parents := res.patterns.map Pattern.parent
     (List.contains res.patterns a && parents.contains b) || (List.contains res.patterns b && parents.contains a)
 
+/-- The descriptor set targets the latest Protobuf revision: proto3 or a released
+Edition, with no proto2-only constructs (§4.2). -/
+private def Descriptor.modernRevision (d : Descriptor) : Bool :=
+  (d.protobufSyntax.map (fun s => s == "proto3" || s == "editions")).getD true &&
+  (match d.protobufEdition, d.protobufSyntax with
+    | none, some "editions" => false
+    | some e, some "editions" => e >= 1000
+    | some _, _ => false
+    | none, _ => true) &&
+  d.proto2Features.isEmpty
+
 def Descriptor.valid (d : Descriptor) : Bool :=
-  d.sourceEvidence && (serviceNameOk d.service || (d.service.isEmpty && d.pureHandlerPolicy)) && d.distinctSingletonScopes &&
+  (d.sourceEvidence && d.modernRevision) && (serviceNameOk d.service || (d.service.isEmpty && d.pureHandlerPolicy)) && d.distinctSingletonScopes &&
   d.referencedTypes.all (fun t => (d.resourceFor t).isSome) &&
   (d.resources.map (·.resourceType)).Nodup &&
   (d.resources.filterMap (·.plural)).Nodup &&

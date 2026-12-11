@@ -15,7 +15,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadModel = require('../hack/load-model.js');
-const { descriptorSet, descriptorSetBase64, interpretation, leanDescriptor } = require('./fds-decode.js');
+const { descriptorSet, descriptorSetBase64, interpretation, leanDescriptor, resolvedFeatures, descriptorRevision } = require('./fds-decode.js');
 
 const root = path.resolve(__dirname);
 const oracle = path.join(root, '..', 'formal', '.lake', 'build', 'bin', 'authz-oracle');
@@ -106,6 +106,10 @@ const fixtures = [
   { name: 'widgets-invalid-hoist-allowmissing.fds.bin', valid: false, lean: false },
   { name: 'widgets-renumbered.fds.bin', valid: true,
     numbers: { method: 60001, service: 60002, field: 60003 }, sameAs: 'widgets.fds.bin' },
+  // Protobuf revision ruling: proto3 and released Editions are accepted; proto2 is rejected.
+  { name: 'widgets-editions.fds.bin', valid: true },
+  { name: 'widgets-proto3-optional.fds.bin', valid: true },
+  { name: 'widgets-proto2.fds.bin', valid: false },
 ];
 
 function decode(name, numbers) {
@@ -139,6 +143,30 @@ for (const { name, valid, numbers, sameAs, lean: leanCheck = true } of fixtures)
     console.log(`${name}: adopter-renumbered extensions reproduce the reference interpretation.`);
   }
 }
+
+// Protobuf revision and Edition FeatureSet resolution: hierarchical file -> message -> field,
+// synthetic oneofs distinguished from real ones, and proto2 evidence named.
+const fileOf = (name, file) => resolvedFeatures(decode(name).files).find((f) => f.name === file);
+const editions = fileOf('widgets-editions.fds.bin', 'widgets-editions.proto');
+const widget = editions.messages.find((m) => m.name === 'Widget');
+const field = (m, name) => m.fields.find((f) => f.name === name);
+assert.equal(editions.syntax, 'editions', 'an edition file reports the editions revision');
+assert.equal(editions.edition, 1000, 'Edition 2023 is carried through');
+assert.equal(field(widget, 'name').presence, 1, 'Edition 2023 defaults singular fields to EXPLICIT presence');
+assert.equal(field(widget, 'display_name').presence, 2, 'a field-level FeatureSet override resolves to IMPLICIT');
+assert.equal(field(widget, 'display_name').features.utf8Validation, 3, 'a field-level UTF-8 override resolves to NONE');
+assert.equal(editions.enums.find((e) => e.name === 'Openness').features.enumType, 2, 'an enum-level override resolves to CLOSED');
+const optional = fileOf('widgets-proto3-optional.fds.bin', 'widgets-proto3-optional.proto')
+  .messages.find((m) => m.name === 'GetWidgetRequest');
+assert.deepEqual([field(optional, 'name').syntheticOneof, field(optional, 'name').realOneof, field(optional, 'name').presence],
+  [true, false, 1], 'proto3_optional is a synthetic oneof with explicit presence, never a real arm');
+const proto3 = fileOf('widgets.fds.bin', 'widgets.proto');
+assert.equal(field(proto3.messages.find((m) => m.name === 'Widget'), 'name').presence, 2, 'proto3 singular fields default to IMPLICIT presence');
+const proto2Revision = descriptorRevision(decode('widgets-proto2.fds.bin').files);
+assert.equal(proto2Revision.syntax, 'proto2', 'the proto2 fixture is recognized as proto2');
+assert.ok(proto2Revision.proto2Features.some((e) => e.startsWith('required field ')),
+  'a required field is named as proto2-only evidence: ' + JSON.stringify(proto2Revision.proto2Features));
+console.log('Edition FeatureSet inheritance, proto3_optional synthetic oneofs, and proto2 evidence resolved.');
 
 // Shape assertions for the Valid fixture.
 const { I } = decode('widgets.fds.bin');
