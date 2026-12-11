@@ -44,7 +44,10 @@ const cases = [
   // A long-lived ALLOW must not come back after a short re-grant expires (3.8).
   { file: 'expiry-resurrection.json', actions: ['reset', 'advance', 'advance'], results: ['unloaded'] },
   { file: 'subject-change.json', actions: ['reset', 'discard', 'reset'], results: ['unloaded'] },
-  { file: 'duplicate-delivery.json', actions: ['reset', 'merge'], results: ['unloaded'] }
+  { file: 'duplicate-delivery.json', actions: ['reset', 'merge'], results: ['unloaded'] },
+  // A changed descriptor_etag does not stop evaluation: the client advances and
+  // flags a descriptor refresh (§3.7, §4.2).
+  { file: 'descriptor-etag.json', actions: ['reset', 'advance'], results: ['unloaded'] }
 ];
 
 for (const expected of cases) {
