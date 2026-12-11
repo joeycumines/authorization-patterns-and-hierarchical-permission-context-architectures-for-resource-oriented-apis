@@ -1,5 +1,6 @@
 import Authz.Grants
 import Authz.Projection
+import Authz.Client
 
 /-! Direct additive projection (§3.5): additive policies with scoped ceilings,
 evaluated directly from the caller's effective grants. -/
@@ -524,5 +525,23 @@ def cacheKey (k : ProofKey) : Except String String :=
   match k.parts.find? (fun (_, v) => v.isEmpty) with
   | some (name, _) => .error s!"cache key field missing: {name}"
   | none => .ok (jsonStringArray (k.parts.map (·.2)))
+
+/-- Response stamping (§3.8, TH-24): the caller's subject, the pinned snapshot and
+descriptor ETag, and the earlier of the proof and session expiry. -/
+def stamp (entry session : Json) : Except String Json := do
+  let some pe := GroupedReply.timestamp (entry.getObjValD "expiresAt") | throw "expiry missing"
+  let some se := GroupedReply.timestamp (session.getObjValD "expiresAt") | throw "expiry missing"
+  let required (name : String) : Except String String :=
+    match session.getObjVal? name with
+    | .ok (.str s) => if s.isEmpty then throw "session snapshot missing" else pure s
+    | _ => throw "session snapshot missing"
+  let subject ← required "subjectContextId"
+  let token ← required "snapshotToken"
+  let etag ← required "descriptorEtag"
+  let claims := match entry.getObjVal? "claims" with
+    | .ok value => [("claims", value)]
+    | .error _ => []
+  return Json.mkObj (claims ++ [("subjectContextId", Lean.toJson subject), ("snapshotToken", Lean.toJson token),
+    ("descriptorEtag", Lean.toJson etag), ("expireTime", Lean.toJson (min pe se))])
 
 end Authz

@@ -55,6 +55,7 @@ enum Op {
   // Appended so existing values stay stable; the enum order carries no meaning.
   DIRECT_SNAPSHOT_TOKEN = 41;
   CACHE_KEY = 42;
+  STAMP = 43;
 }
 
 // One request line. `payload` carries exactly the line-JSON object's

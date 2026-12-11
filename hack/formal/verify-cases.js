@@ -274,6 +274,26 @@ function cacheKeyCases() {
   reject({ op: 'cacheKey', key: { ...base, anchor: null } }, js({ ...base, anchor: null }).error);
 }
 
+function stampCases() {
+  // Response stamping (TH-24): the earlier of proof and session expiry, with the
+  // caller's subject and the pinned snapshot/descriptor identity.
+  const session = { subjectContextId: 'alice', snapshotToken: 'T1', descriptorEtag: '"d"', expiresAt: '2099-01-01T00:00:00Z' };
+  const entry = { claims: [], expiresAt: '2098-01-01T00:00:00.123456789Z' };
+  const js = (e, s) => { try { return { ok: m.stamp(e, s) }; } catch (err) { return { error: err.message }; } };
+  for (const [e, s] of [[entry, session], [{ ...entry, expiresAt: 9007199254740991 }, session],
+    [{ ...entry, expiresAt: '2099-01-01T00:00:00Z' }, session], [entry, { ...session, expiresAt: '2097-01-01T00:00:00Z' }],
+    [{ ...entry, claims: [{ key: 'widgets.get' }] }, session]]) {
+    const got = js(e, s);
+    if (got.error) reject({ op: 'stamp', entry: e, session: s }, got.error);
+    else compare({ op: 'stamp', entry: e, session: s }, got.ok);
+  }
+  for (const [e, s] of [[{ ...entry, expiresAt: 'nope' }, session], [entry, { ...session, subjectContextId: '' }],
+    [entry, { ...session, snapshotToken: undefined }], [entry, { ...session, descriptorEtag: null }]]) {
+    const got = js(e, s);
+    reject({ op: 'stamp', entry: e, session: s }, got.error);
+  }
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -488,6 +508,7 @@ serviceNameCases();
 protobufRevisionCases();
 directTokenCases();
 cacheKeyCases();
+stampCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

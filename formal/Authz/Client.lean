@@ -251,7 +251,7 @@ def responseKind (value : Json) (native : Bool) : Option Kind := do
 
 /-- Snapshot clocks have millisecond resolution. Parse the offset and validate
 calendar fields using the standard ISO 8601 implementation. -/
-private def timestamp (value : Json) : Option Nat := do
+def timestamp (value : Json) : Option Nat := do
   if let .str s := value then
     guard (s.length ≥ 20 && s.length ≤ 35 && s.take 4 != "0000")
     let base := (s.take 19).toString

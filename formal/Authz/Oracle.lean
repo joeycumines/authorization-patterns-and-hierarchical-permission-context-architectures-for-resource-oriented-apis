@@ -408,6 +408,12 @@ def handle (j : Json) : Except String Json := do
     match cacheKey key with
     | .ok value => return toJson value
     | .error message => throw message
+  | "stamp" =>
+    let entry : Json ← field j "entry"
+    let session : Json ← field j "session"
+    match stamp entry session with
+    | .ok value => return value
+    | .error message => throw message
   | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j
