@@ -5,7 +5,13 @@
     "PolicyStore.lean",
     "Query.lean",
     "Descriptor.lean",
-    "Client.lean"
+    "Client.lean",
+    "Request.lean",
+    "FieldGuards.lean",
+    "Grants.lean",
+    "Direct.lean",
+    "Oracle.lean",
+    "RequestOracle.lean"
   ],
   "allowed": [
     {
@@ -574,6 +580,664 @@
       "fallback": "toOption",
       "category": "refused-reply-is-none",
       "reason": "A refused context decode becomes none, so the reply is discarded; absent grouped claims fall back to the envelope itself."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "guard (!m.partialSource.any (fun source => source.clientStreaming.getD false || source.serverStreaming.getD false))",
+      "fallback": "getD",
+      "category": "reject-only-default",
+      "reason": "Absent streaming flags read as false and disable declarative requirements for streaming methods (stricter)."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "guard (!m.partialSource.any (fun source => source.clientStreaming.getD false || source.serverStreaming.getD false))",
+      "fallback": "getD",
+      "category": "reject-only-default",
+      "reason": "Absent streaming flags read as false and disable declarative requirements for streaming methods (stricter)."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "def requestField (request : Json) (field : String) := (request.getObjVal? field).toOption.getD .null",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "def requestField (request : Json) (field : String) := (request.getObjVal? field).toOption.getD .null",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "((requestField request field).getArr?).toOption.getD #[]",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "((requestField request field).getArr?).toOption.getD #[]",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "((request.getObj?).toOption.map (\u00b7.toList)).getD [] |>.foldl (fun n (k,v) =>",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "((request.getObj?).toOption.map (\u00b7.toList)).getD [] |>.foldl (fun n (k,v) =>",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "if matchesField k then max n (((v.getArr?).toOption.map (\u00b7.size)).getD 0) else n) 0",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "if matchesField k then max n (((v.getArr?).toOption.map (\u00b7.size)).getD 0) else n) 0",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "let child := (fieldArray request field)[i]?.getD .null",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "let field := r.field.getD \"\"",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "let condition := r.condition.getD \"\"",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "let key := r.condition.getD \"\"",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "let malformed := (mask.getD []).any (fun p => !maskPathOk p) || (populated.getD []).any (fun p => !maskPathOk p)",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent mask or populated list is empty; an empty mask falls back to the populated leaves, the documented AIP-161 semantics that selects at least as many guards."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "let malformed := (mask.getD []).any (fun p => !maskPathOk p) || (populated.getD []).any (fun p => !maskPathOk p)",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent mask or populated list is empty; an empty mask falls back to the populated leaves, the documented AIP-161 semantics that selects at least as many guards."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "(populated.isNone || touches (populatedLeaves fs (populated.getD [])) arm.path)",
+      "fallback": "getD",
+      "category": "short-circuit-default",
+      "reason": "An absent populated list skips the extra arm check; the written set already decided the arm."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "private def strings (v : Json) : Option (List String) := (Lean.fromJson? v).toOption",
+      "fallback": "toOption",
+      "category": "malformed-is-none",
+      "reason": "A malformed JSON value yields none, which makes the write set unknown (every guard selected)."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "((request.getObjVal? (\"requests[].\" ++ name)).toOption.bind (\u00b7.getArr?.toOption)).bind (\u00b7[i]?)",
+      "fallback": "toOption",
+      "category": "malformed-is-none",
+      "reason": "A missing item or array yields none, which makes the write set unknown (every guard selected)."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "((request.getObjVal? (\"requests[].\" ++ name)).toOption.bind (\u00b7.getArr?.toOption)).bind (\u00b7[i]?)",
+      "fallback": "toOption",
+      "category": "malformed-is-none",
+      "reason": "A missing item or array yields none, which makes the write set unknown (every guard selected)."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "else (request.getObjVal? name).toOption",
+      "fallback": "toOption",
+      "category": "malformed-is-none",
+      "reason": "A missing field yields none, which makes the write set unknown (every guard selected)."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "return effectiveMask m.guardFields (some ((mask.getD []) ++ top)) populated upsert",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent mask contributes no paths to the combined mask."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "((own.bind (fun o => (o.getObjVal? name).toOption)).bind strings).getD []",
+      "fallback": "toOption",
+      "category": "empty-default",
+      "reason": "An absent mask contributes no paths."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "((own.bind (fun o => (o.getObjVal? name).toOption)).bind strings).getD []",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent mask contributes no paths."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "((request.getObjVal? \"update_mask\").toOption.bind strings).getD [] else []",
+      "fallback": "toOption",
+      "category": "empty-default",
+      "reason": "An absent top-level mask contributes no paths."
+    },
+    {
+      "file": "Authz/FieldGuards.lean",
+      "code": "((request.getObjVal? \"update_mask\").toOption.bind strings).getD [] else []",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent top-level mask contributes no paths."
+    },
+    {
+      "file": "Authz/Grants.lean",
+      "code": "if (s.getObjVal? \"cls\").toOption.isSome then return false",
+      "fallback": "toOption",
+      "category": "reject-only-default",
+      "reason": "A malformed or absent value yields false/none in a validation predicate, so the selector is rejected."
+    },
+    {
+      "file": "Authz/Grants.lean",
+      "code": "return op.getStr?.toOption.any fun op => identifierOk op &&",
+      "fallback": "toOption",
+      "category": "reject-only-default",
+      "reason": "A malformed or absent value yields false/none in a validation predicate, so the selector is rejected."
+    },
+    {
+      "file": "Authz/Grants.lean",
+      "code": "let validGroup := fun (group : Lean.Json) => group.getArr?.toOption.any fun selectors =>",
+      "fallback": "toOption",
+      "category": "reject-only-default",
+      "reason": "A malformed or absent value yields false/none in a validation predicate, so the selector is rejected."
+    },
+    {
+      "file": "Authz/Grants.lean",
+      "code": "mayError := g.mayError, final := g.final, sourceIndex := some (g.sourceIndex.getD 0) }",
+      "fallback": "getD",
+      "category": "bookkeeping-default",
+      "reason": "A missing source index only affects diagnostic attribution; it is not an authorization decision."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "else if n < 0x20 then ['\\\\', 'u', '0', '0', hex.getD (n / 16) '0', hex.getD (n % 16) '0']",
+      "fallback": "getD",
+      "category": "unreachable-default",
+      "reason": "The index is bounded below 16 by construction, so the fallback nibble cannot be reached; the rendering is total."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "else if n < 0x20 then ['\\\\', 'u', '0', '0', hex.getD (n / 16) '0', hex.getD (n % 16) '0']",
+      "fallback": "getD",
+      "category": "unreachable-default",
+      "reason": "The index is bounded below 16 by construction, so the fallback nibble cannot be reached; the rendering is total."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "String.ofList ((List.range 16).map fun i => digits.getD ((n / 16 ^ (15 - i)) % 16) '0')",
+      "fallback": "getD",
+      "category": "unreachable-default",
+      "reason": "The index is bounded below 16 by construction, so the fallback nibble cannot be reached; the rendering is total."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "[(\"service\", (k.service.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"descriptorEtag\", (k.descriptorEtag.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"revisionAuthority\", (k.revisionAuthority.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"revisionEpoch\", (k.revisionEpoch.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"depRev\", (k.depRev.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"principal\", (k.principal.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"claimsDigest\", (k.claimsDigest.map jsScalar).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"anchor\", (k.anchor.map proofPathPart).getD \"\"),",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(\"profile\", (k.profile.map jsScalar).getD \"\")]",
+      "fallback": "getD",
+      "category": "presence-checked-part",
+      "reason": "The cache key refuses an absent part before rendering (present checks in both models); the default is the total rendering fallback."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "arr [str f.path, str (f.realOneof.getD \"\"), bool f.message, bool f.repeatedOrMap]",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent oneof name renders as the empty string in the metadata payload."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "strArr ((m.standardBatchWildcards.getD []).mergeSort utf16Le),",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent explicit wildcard list renders as the empty list in the payload."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "let prefixes := (((d.resourceSources.getD []).filter (!\u00b7.2)).map",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No resource sources renders as the empty list in the payload."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "bool (d.fieldGuardsEnabled.getD false), arr (methodsPayload d),",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "An absent Field Guards flag renders as false in the payload."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "def jsonField? (j : Json) (name : String) : Option Json := (j.getObjVal? name).toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing object member yields none; callers treat it as absent."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(if d.service.isEmpty then [] else [d.service ++ \"/service\"]) ++ (d.resourceSources.getD []).map (\u00b7.1)",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No resource sources contributes no selector types beyond the service root."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "[label ++ \": invalid selector operation `\" ++ (opText.getD \"undefined\") ++ \"`\"]",
+      "fallback": "getD",
+      "category": "diagnostic-rendering",
+      "reason": "The default is only the text of a selector diagnostic for an already-invalid value."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "(typeText == \"*\" || k.resourceType == typeText) && k.operation == (opText.getD \"\")) then",
+      "fallback": "getD",
+      "category": "diagnostic-rendering",
+      "reason": "The default is only the text of a selector diagnostic for an already-invalid value."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "[label ++ \": operation `\" ++ (opText.getD \"\") ++ \"` is not declared for selector resource type `\" ++ typeText ++ \"`\"]",
+      "fallback": "getD",
+      "category": "diagnostic-rendering",
+      "reason": "The default is only the text of a selector diagnostic for an already-invalid value."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "[label ++ \": invalid selector access class `\" ++ (c.map jsonText).getD \"undefined\" ++ \"`\"]",
+      "fallback": "getD",
+      "category": "diagnostic-rendering",
+      "reason": "The default is only the text of a selector diagnostic for an already-invalid value."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "checkGroup (\"grant[\" ++ toString i ++ \"]\") (jsonField? g \"selectors\" |>.getD .null)",
+      "fallback": "getD",
+      "category": "malformed-is-refused",
+      "reason": "An absent selector list becomes null, which the group checker reports as empty selectors (refused)."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "if selectors.getArr?.toOption.any (fun xs => xs.any (selectorSelects \u00b7 info .permit)) then some name else none)",
+      "fallback": "toOption",
+      "category": "no-keys-held",
+      "reason": "A non-array selector list holds no keys, so no permission is granted."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "grouped := (j.getObjVal? \"grouped\").toOption",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is none."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let contexts := (GroupedReply.contexts keys r.profile envelope true).toOption.getD []",
+      "fallback": "toOption",
+      "category": "refused-decode-drops-claims",
+      "reason": "A refused imported-history context decode yields no contexts: the frame carries no claims, never extra ones."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let contexts := (GroupedReply.contexts keys r.profile envelope true).toOption.getD []",
+      "fallback": "getD",
+      "category": "refused-decode-drops-claims",
+      "reason": "A refused imported-history context decode yields no contexts: the frame carries no claims, never extra ones."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let narrowed := accepted.getD (delegated.map (narrowGrant cs))",
+      "fallback": "getD",
+      "category": "reported-guardrail-fallback",
+      "reason": "When the scoped-ceiling guardrail rejects, the intended decisions use naive narrowing and the accepted flag is reported separately; it is not an authorization result."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "[ \"descendantsOmitted\", \"descendants_omitted\"].any fun name => (ctx.getObjVal? name).toOption == some (.bool true)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent flag field reads as false."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let raw := e.reply.getD .null",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent reply is null, which the decoder refuses (the event is discarded)."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let sent := (raw.getObjValD \"contexts\").getArr?.toOption.getD #[]",
+      "fallback": "toOption",
+      "category": "empty-default",
+      "reason": "No contexts member means no sent contexts were recorded."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let sent := (raw.getObjValD \"contexts\").getArr?.toOption.getD #[]",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No contexts member means no sent contexts were recorded."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let now := e.now.getD 0",
+      "fallback": "getD",
+      "category": "expired-default",
+      "reason": "An absent now reads as 0, so any non-zero expiry is still live and a missing expiry is expired; the trace step is a fixture input."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "s := s.signIn (e.session.getD \"\")",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent session is the empty string, which the client refuses as a session."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let some raw := (optional j \"asWritten\" ([] : Domain)).toOption | return {configured := false}",
+      "fallback": "toOption",
+      "category": "recorded-failure",
+      "reason": "An absent as-written domain sets configured := false, which rulesAllowed refuses."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let some types := (optional j \"asWrittenTypes\" ([] : List String)).toOption | return {configured := false}",
+      "fallback": "toOption",
+      "category": "recorded-failure",
+      "reason": "An absent as-written type list sets configured := false, which rulesAllowed refuses."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "checkObservations \"faultOutcomes\" (outcomes.getD [])",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No fault outcomes means no observed faults."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let wire := (opts.getObjVal? \"ceiling\").toOption.getD .null",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent ceiling wire value is null (unrestricted input is still parsed through the same decoder)."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let wire := (opts.getObjVal? \"ceiling\").toOption.getD .null",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent ceiling wire value is null (unrestricted input is still parsed through the same decoder)."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let hint := (opts.getObjVal? \"readOnlyCredential\").toOption.getD .null",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent hint flag reads as false."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let hint := (opts.getObjVal? \"readOnlyCredential\").toOption.getD .null",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent hint flag reads as false."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "checkObservations \"rowReads\" (reads.getD [])",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No row reads means no observations to check."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "checkObservations \"faultOutcomesByPath\" (outcomes.getD [])",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No per-path outcomes means no observations to check."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let globalFaults := [\"faults\", \"faultOutcomes\"].any fun k => (j.getObjVal? k).toOption.any (\u00b7 != Json.null)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "Neither fault field present means no global faults."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "ceiling := (callerCredential j).toOption.getD (some [])",
+      "fallback": "toOption",
+      "category": "empty-ceiling",
+      "reason": "An unparseable credential becomes the empty ceiling, which permits nothing."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "ceiling := (callerCredential j).toOption.getD (some [])",
+      "fallback": "getD",
+      "category": "empty-ceiling",
+      "reason": "An unparseable credential becomes the empty ceiling, which permits nothing."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let roles := rolesJson.getObj?.toOption.map (\u00b7.toList) |>.getD []",
+      "fallback": "toOption",
+      "category": "empty-default",
+      "reason": "Absent roles decode as no roles."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let roles := rolesJson.getObj?.toOption.map (\u00b7.toList) |>.getD []",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "Absent roles decode as no roles."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "ceiling (fun path => (mappings.lookup path).getD (some [])) (maximum := evaluationProfile j)",
+      "fallback": "getD",
+      "category": "no-unresolved-default",
+      "reason": "An absent mapping means no unresolved positions: the supplied path is concrete."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "ceiling (fun path => (mappings.lookup path).getD (some [])) (maximum := evaluationProfile j)",
+      "fallback": "getD",
+      "category": "no-unresolved-default",
+      "reason": "Same default for the detailed offer."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let count := (q.getObjVal? \"matches\").toOption.bind (fun v => v.getNat?.toOption)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent match count is none; only an explicit one and a target decide the status."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "let count := (q.getObjVal? \"matches\").toOption.bind (fun v => v.getNat?.toOption)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent match count is none; only an explicit one and a target decide the status."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "(body.getObjVal? key).toOption.mapM (fun v => fromJson? v)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member maps to none."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "let seq \u2190 (frame.getObjValAs? Nat \"seq\").toOption",
+      "fallback": "toOption",
+      "category": "refused-frame",
+      "reason": "An absent sequence refuses the frame (none), never accepting it with a default."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "(\"expires\", (frame.getObjVal? \"expireTime\").toOption.getD (toJson 9007199254740991)),",
+      "fallback": "toOption",
+      "category": "fixture-convenience",
+      "reason": "The fixture frame evaluator defaults an absent expiry to the maximum timestamp (TH-18 convenience); real envelopes carry expire_time."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "(\"expires\", (frame.getObjVal? \"expireTime\").toOption.getD (toJson 9007199254740991)),",
+      "fallback": "getD",
+      "category": "fixture-convenience",
+      "reason": "The fixture frame evaluator defaults an absent expiry to the maximum timestamp (TH-18 convenience); real envelopes carry expire_time."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "(\"profile\", (frame.getObjVal? \"profile\").toOption.getD \"SCOPED_CLAIMS\")]",
+      "fallback": "toOption",
+      "category": "lowest-profile",
+      "reason": "An absent profile is Scoped Claims, the least capable profile."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "(\"profile\", (frame.getObjVal? \"profile\").toOption.getD \"SCOPED_CLAIMS\")]",
+      "fallback": "getD",
+      "category": "lowest-profile",
+      "reason": "An absent profile is Scoped Claims, the least capable profile."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "let declared := (frame.getObjVal? \"profile\").toOption.map fun _ => reply.profile",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent profile member leaves no declared restriction."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "let contexts \u2190 (GroupedReply.contexts d.keyDomains declared frame).toOption",
+      "fallback": "toOption",
+      "category": "refused-frame",
+      "reason": "A refused context decode refuses the frame (none)."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "let defaultPositions : Option (List Nat) \u2190 fromJson? ((j.getObjVal? \"unresolvedDefault\").toOption.getD (.arr #[]))",
+      "fallback": "toOption",
+      "category": "no-unresolved-default",
+      "reason": "An absent default means no unresolved positions."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "let defaultPositions : Option (List Nat) \u2190 fromJson? ((j.getObjVal? \"unresolvedDefault\").toOption.getD (.arr #[]))",
+      "fallback": "getD",
+      "category": "no-unresolved-default",
+      "reason": "An absent default means no unresolved positions."
+    },
+    {
+      "file": "Authz/RequestOracle.lean",
+      "code": "(fun p => (mappings.lookup p).getD defaultPositions) (maximum := evaluationProfile j)",
+      "fallback": "getD",
+      "category": "no-unresolved-default",
+      "reason": "An absent mapping uses the default positions."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "else if count == some 1 && (q.getObjVal? \"target\").toOption == some (.str \"allow\") then Status.ok",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent target is not the allow marker, so the status is not ok (fail-closed)."
     }
   ]
 }
