@@ -35,20 +35,31 @@ function fresh(expected, actual) {
   const changed = Object.keys(actual).filter(k => expected[k] !== actual[k]);
   if (changed.length) throw new Error(`STALE FORMAL MANIFEST: ${changed.join(', ')}. Review the spec and proofs, then run gmake record-formal.`);
 }
-// The inhabitation classification is a required artifact: every theorem the
-// manifest inventories must have exactly one row, so the file cannot silently
-// vanish or drift (blueprint: "Reconcile the baseline").
+// Inhabitation completeness is audited directly against the manifest and the
+// Lean sources — no checked-in generated checklist (INHABITATION.md was
+// deleted as pointless meta-generation; see blueprint trashInventory). The
+// Node audit tool extracts every manifest theorem's signature and classifies
+// it in memory; a theorem with no extractable signature fails here.
 function inhabitation() {
-  const file = path.join(formal, 'INHABITATION.md');
-  assert.ok(fs.existsSync(file), 'formal/INHABITATION.md is missing; regenerate it from the artifact');
-  const section = read(file).split('## Per-theorem classification')[1] || '';
-  const rows = [...section.matchAll(/^- `([^`]+)`/gm)].map(m => m[1]);
-  const expected = Object.values(manifest.theorems).flat();
-  const counts = new Map();
-  for (const row of rows) counts.set(row, (counts.get(row) || 0) + 1);
-  for (const name of expected) assert.equal(counts.get(name), 1, 'INHABITATION.md needs exactly one row for ' + name);
-  assert.equal(rows.length, expected.length, 'INHABITATION.md has rows outside the manifest inventory');
-  console.log(`INHABITATION.md covers all ${expected.length} manifest theorems exactly once.`);
+  command('node', ['hack/formal/gen-inhabitation.js', '--audit']);
+  console.log(`Manifest inhabitation audit covers all ${Object.values(manifest.theorems).flat().length} theorems.`);
+}
+
+// Meta-generation slop must not regrow: no Python anywhere under hack/, and
+// no scratch tree (build/head-verify) ever tracked.
+function slopGate() {
+  const py = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.py')) py.push(path.relative(root, p));
+    }
+  })(path.join(root, 'hack'));
+  assert.deepEqual(py, [], 'Python meta-generators must not return to hack/: ' + py.join(', '));
+  const ls = spawnSync('git', ['ls-files', 'build/head-verify'], { cwd: root, encoding: 'utf8' });
+  assert.equal(ls.status, 0, 'git ls-files failed');
+  assert.equal(ls.stdout.trim(), '', 'scratch tree build/head-verify must never be tracked');
 }
 
 // The assurance ledger maps every premise group of the threat model to its
@@ -194,10 +205,10 @@ function main() {
   const current = hashes(html);
   if (!record) fresh(manifest.hashes, current);
   inhabitation();
+  slopGate();
   ledger();
-  command('python3', ['hack/formal/gen-inhabitation.py', '--check']);
-  command('python3', ['hack/formal/gen-inhabitation.py', '--digests', '--check']);
-  command('python3', ['hack/formal/gen-ledger-table.py', '--check']);
+  command('node', ['hack/formal/gen-inhabitation.js', '--digests', '--check']);
+  command('node', ['hack/formal/gen-ledger-table.js', '--check']);
   if (probe) return;
   command('lake', ['--wfail', 'build'], { cwd: formal });
   audit(html);

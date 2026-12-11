@@ -12,7 +12,6 @@ ifneq ($(filter clean,$(MAKECMDGOALS)),)
 endif
 
 NODE ?= node
-PYTHON ?= python3
 PROTOC ?= protoc
 API_LINTER ?= api-linter
 GOOGLEAPIS_DIR ?=
@@ -33,8 +32,8 @@ all: protos
 
 protos: $(proto_files)
 
-$(proto_files) &: index.html hack/extract-protos.py Makefile
-	"$(PYTHON)" hack/extract-protos.py $< $(proto_dir) $(contracts)
+$(proto_files) &: index.html hack/extract-protos.js Makefile
+	"$(NODE)" hack/extract-protos.js $< $(proto_dir) $(contracts)
 
 check: checks check-protos lint-protos browser-check verify-formal
 
