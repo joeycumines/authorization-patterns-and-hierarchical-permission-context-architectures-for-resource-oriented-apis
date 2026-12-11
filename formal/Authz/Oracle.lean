@@ -6,6 +6,7 @@ import Authz.StoreOracle
 import Authz.RequestOracle
 import Authz.Client
 import Authz.Grants
+import Authz.Mcp
 import Authz.Disclosure
 import Authz.Direct
 import Authz.SingleSnapshot
@@ -414,6 +415,9 @@ def handle (j : Json) : Except String Json := do
     match stamp entry session with
     | .ok value => return value
     | .error message => throw message
+  | "mcpToolAnnotations" =>
+    let effect : MethodEffect ← optional j "effect" .unknown
+    return toJson (mcpToolAnnotations effect)
   | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j

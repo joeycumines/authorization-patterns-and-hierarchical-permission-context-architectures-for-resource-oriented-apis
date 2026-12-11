@@ -56,6 +56,7 @@ enum Op {
   DIRECT_SNAPSHOT_TOKEN = 41;
   CACHE_KEY = 42;
   STAMP = 43;
+  MCP_TOOL_ANNOTATIONS = 44;
 }
 
 // One request line. `payload` carries exactly the line-JSON object's

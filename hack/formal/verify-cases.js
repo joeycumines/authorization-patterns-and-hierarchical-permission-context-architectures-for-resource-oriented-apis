@@ -294,6 +294,14 @@ function stampCases() {
   }
 }
 
+function mcpAnnotationCases() {
+  // MCP 2026-07-28 tool annotations: the derived effect seeds the hints, and the
+  // two hints descriptors cannot justify keep their fail-safe defaults.
+  for (const effect of ['READ_ONLY', 'MUTATING', 'DESTRUCTIVE', 'UNKNOWN'])
+    compare({ op: 'mcpToolAnnotations', effect: c.enumName(effect) }, m.mcpToolAnnotations(effect));
+  compare({ op: 'mcpToolAnnotations' }, m.mcpToolAnnotations(undefined));
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -509,6 +517,7 @@ protobufRevisionCases();
 directTokenCases();
 cacheKeyCases();
 stampCases();
+mcpAnnotationCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();
