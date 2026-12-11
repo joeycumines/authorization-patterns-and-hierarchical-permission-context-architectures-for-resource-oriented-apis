@@ -239,4 +239,83 @@ theorem List.merge_sorted (le : α → α → Bool)
         · exact hy z hys
       · exact List.merge_sorted le trans total sortedX ty
 
+/-- The two halves of a split concatenate back to the input. -/
+theorem splitInTwo_append {α : Type} {n : Nat} (l : { l : List α // l.length = n }) :
+    (List.MergeSort.Internal.splitInTwo l).fst.val ++ (List.MergeSort.Internal.splitInTwo l).snd.val = l.val := by
+  unfold List.MergeSort.Internal.splitInTwo
+  simp only
+  simp
+
+theorem List.mergeSort_perm (le : α → α → Bool) (xs : List α) : (xs.mergeSort le).Perm xs := by
+  refine List.mergeSort.induct (motive := fun (xs : List α) (le : α → α → Bool) => (xs.mergeSort le).Perm xs) ?_ ?_ ?_ xs le
+  · intro le
+    rw [List.mergeSort.eq_1]
+  · intro le a
+    rw [List.mergeSort.eq_2]
+  · intro a b xs le lr lenr lenl ihFst ihSnd
+    rw [List.mergeSort.eq_3]
+    have split : lr.fst.val ++ lr.snd.val = a :: b :: xs := by
+      simp [lr, List.MergeSort.Internal.splitInTwo]
+    exact (List.merge_perm le (lr.fst.val.mergeSort le) (lr.snd.val.mergeSort le)).trans
+      ((ihFst.append ihSnd).trans (by rw [split]))
+
+theorem List.mergeSort_sorted (le : α → α → Bool)
+    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
+    (total : ∀ a b, le a b = true ∨ le b a = true) (xs : List α) :
+    (xs.mergeSort le).Pairwise (fun a b => le a b = true) := by
+  refine List.mergeSort.induct (motive := fun (xs : List α) (le : α → α → Bool) =>
+      (∀ a b c, le a b = true → le b c = true → le a c = true) →
+      (∀ a b, le a b = true ∨ le b a = true) →
+      (xs.mergeSort le).Pairwise (fun a b => le a b = true)) ?_ ?_ ?_ xs le trans total
+  · intro le _ _
+    rw [List.mergeSort.eq_1]
+    exact List.Pairwise.nil
+  · intro le a _ _
+    rw [List.mergeSort.eq_2]
+    exact List.pairwise_singleton _ _
+  · intro a b xs le lr lenr lenl ihFst ihSnd
+    intro trans total
+    rw [List.mergeSort.eq_3]
+    exact List.merge_sorted le trans total (ihFst trans total) (ihSnd trans total)
+
+theorem head_le_of_pairwise (le : α → α → Bool) (total : ∀ a b, le a b = true ∨ le b a = true) :
+    ∀ {a : α} {as : List α}, (a :: as).Pairwise (fun a b => le a b = true) → ∀ z ∈ a :: as, le a z = true
+  | _, _, sorted, z, hz => by
+    rcases List.mem_cons.mp hz with rfl | hz
+    · rcases total z z with h | h <;> exact h
+    · exact List.rel_of_pairwise_cons sorted hz
+
+/-- Two sorted permutations of one list are equal under a total, transitive and
+antisymmetric comparator: the heads are each their list's least element. -/
+theorem List.eq_of_pairwise_perm (le : α → α → Bool)
+    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
+    (total : ∀ a b, le a b = true ∨ le b a = true)
+    (antisym : ∀ a b, le a b = true → le b a = true → a = b) :
+    ∀ {a b : List α}, a.Pairwise (fun a b => le a b = true) → b.Pairwise (fun a b => le a b = true) →
+      a.Perm b → a = b
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, perm => by simp at perm
+  | _ :: _, [], _, _, perm => by simp at perm
+  | x :: xs, y :: ys, sortedA, sortedB, perm => by
+    have hxy : le x y = true := head_le_of_pairwise le total sortedA y (perm.mem_iff.mpr (by simp))
+    have hyx : le y x = true := head_le_of_pairwise le total sortedB x (perm.symm.mem_iff.mpr (by simp))
+    have eq : x = y := antisym x y hxy hyx
+    subst eq
+    have tailPerm : xs.Perm ys := (List.Perm.cons_inv perm)
+    rw [List.eq_of_pairwise_perm le trans total antisym ((List.pairwise_cons.mp sortedA).2)
+      ((List.pairwise_cons.mp sortedB).2) tailPerm]
+
+/-- The structural insertion sort equals `List.mergeSort` under a total,
+transitive and antisymmetric comparator. This is the exact-equality lemma that
+lets a kernel-reducible path use the structural sort while the compiled oracle
+keeps the fast one. -/
+theorem insertionSort_eq_mergeSort (le : α → α → Bool)
+    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
+    (total : ∀ a b, le a b = true ∨ le b a = true)
+    (antisym : ∀ a b, le a b = true → le b a = true → a = b) (xs : List α) :
+    insertionSort le xs = List.mergeSort xs le :=
+  List.eq_of_pairwise_perm le trans total antisym (insertionSort_pairwise le trans total xs)
+    (List.mergeSort_sorted le trans total xs)
+    ((insertionSort_perm le xs).trans (List.mergeSort_perm le xs).symm)
+
 end Authz
