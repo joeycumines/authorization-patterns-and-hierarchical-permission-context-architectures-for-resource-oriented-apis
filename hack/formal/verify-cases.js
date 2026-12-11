@@ -376,6 +376,36 @@ function effectDiffCases() {
   }
 }
 
+function capabilityDiffCases() {
+  // §3.7: each role's gained/lost keys, derived effect changes, and the new
+  // interpretation's selector errors are reported together.
+  const base = api.FIXTURE;
+  const withoutExpunge = { ...base, methods: base.methods.filter((x) => x.name !== 'ExpungeWidget') };
+  const variants = [
+    [base, base],
+    [withoutExpunge, base],
+    [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }],
+    [base, { ...base, resources: { ...base.resources, Widget: { ...base.resources.Widget, plural: 'gadgets' } } }]
+  ];
+  const roles = (invalid) => ({
+    viewer: [{ type: '*', cls: 'READ' }],
+    writer: [{ type: 'widgets.example/Widget', cls: 'UPDATE' }],
+    expunger: [{ type: 'widgets.example/Widget', op: 'expunge' }],
+    ...invalid
+  });
+  // One invalid role at a time keeps the error order free of object-enumeration differences.
+  const invalids = [{}, { bad: [{ type: 'other.example/Thing', cls: 'READ' }] },
+    { bad: [{ type: 'widgets.example/Widget', op: 'NoSuchOp' }] },
+    { bad: [{ type: 'widgets.example/Widget', op: 'get', cls: 'READ' }] },
+    { bad: [{ type: 'widgets.example/Widget', cls: 'READONLY' }] },
+    { bad: [] }, { bad: [null] }];
+  for (const [oldSource, newSource] of variants) for (const invalid of invalids) {
+    const oldI = m.interpret(oldSource), newI = m.interpret(newSource), rs = roles(invalid);
+    compare({ op: 'capabilityDiff', old: c.descriptor(oldSource, oldI), new: c.descriptor(newSource, newI), roles: rs },
+      m.capabilityDiff(oldI, newI, rs));
+  }
+}
+
 function offerDetailedCases() {
   // The reason-bearing offer is compared exactly where the JS surface returns a
   // plain verdict object: available, declarative, non-partial methods.
@@ -621,6 +651,7 @@ usableAtCases();
 etagHashCases();
 descriptorEtagCases();
 effectDiffCases();
+capabilityDiffCases();
 offerDetailedCases();
 parentTargetCases();
 literalStarCases();

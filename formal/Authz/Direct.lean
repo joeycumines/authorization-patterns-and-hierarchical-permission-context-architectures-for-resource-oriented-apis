@@ -713,4 +713,119 @@ def effectDiff (oldD newD : Descriptor) : List (String × MethodEffect × Method
          a.disposition == .undeclared || b.disposition == .undeclared || a.effect == b.effect then none
       else some (a.name, a.effect, b.effect))
 
+/-! Capability diff (§3.7): the keys each role gains and loses between two
+interpretations, the method effect changes, and the role-selector errors of the
+new interpretation. The selector messages mirror index.html exactly. -/
+
+mutual
+/-- A JSON value rendered the way JavaScript string concatenation renders it in
+the selector messages. Non-integral numbers are outside the modeled fragment. -/
+def jsonText : Json → String
+  | .null => "null"
+  | .bool b => if b then "true" else "false"
+  | .str s => s
+  | .num n => toString n
+  | .arr xs => jsonTextList xs.toList
+  | .obj _ => "[object Object]"
+def jsonTextList : List Json → String
+  | [] => ""
+  | [x] => jsonText x
+  | x :: xs => jsonText x ++ "," ++ jsonTextList xs
+end
+
+def jsonField? (j : Json) (name : String) : Option Json := (j.getObjVal? name).toOption
+
+def accessClass? : Json → Option AccessClass
+  | .str s => match s with
+    | "READ" => some .read | "CREATE" => some .create | "UPDATE" => some .update
+    | "DELETE" => some .delete | "ADMIN" => some .admin | "EXECUTE" => some .execute
+    | _ => none
+  | _ => none
+
+def AccessClass.wireName : AccessClass → String
+  | .read => "READ" | .create => "CREATE" | .update => "UPDATE"
+  | .delete => "DELETE" | .admin => "ADMIN" | .execute => "EXECUTE"
+
+/-- The declared selector resource types of one interpretation: the resource
+catalog plus the reserved service-root type. -/
+def Descriptor.selectorTypes (d : Descriptor) : List String :=
+  (if d.service.isEmpty then [] else [d.service ++ "/service"]) ++ (d.resourceSources.getD []).map (·.1)
+
+def Descriptor.declaresSelectorType (d : Descriptor) (t : String) : Bool :=
+  t == "*" || d.selectorTypes.contains t
+
+/-- `KeyInfo` per permission key, as the JS interpretation's key map carries it. -/
+def Descriptor.keyInfos (d : Descriptor) : List (String × KeyInfo) :=
+  (d.requirements.map fun r => (r.key, r.info)).eraseDupsBy fun a b => a.1 == b.1
+
+def checkSelector (d : Descriptor) (keyInfos : List (String × KeyInfo))
+    (checkOperationExists : Bool) (label : String) (sel : Json) : List String :=
+  match sel with
+  | .str _ | .bool _ | .num _ | .null => [label ++ ": malformed selector"]
+  | _ =>
+    let typ := jsonField? sel "type"
+    let op := jsonField? sel "op"
+    let cls := jsonField? sel "cls"
+    let typeText := match typ with | some (.str t) => t | some v => jsonText v | none => "undefined"
+    let typeOk := match typ with | some (.str t) => d.declaresSelectorType t | _ => false
+    let typeError := if typeOk then [] else [label ++ ": undeclared or non-canonical selector resource type `" ++ typeText ++ "`"]
+    let opText := op.map jsonText
+    let opClassError :=
+      match op, cls with
+      | some _, some _ => [label ++ ": selector names both an access class and an operation"]
+      | some o, none =>
+        if !(match o with | .str s => identifierOk s | _ => false) then
+          [label ++ ": invalid selector operation `" ++ (opText.getD "undefined") ++ "`"]
+        else if checkOperationExists && !keyInfos.any (fun (_, k) =>
+            (typeText == "*" || k.resourceType == typeText) && k.operation == (opText.getD "")) then
+          [label ++ ": operation `" ++ (opText.getD "") ++ "` is not declared for selector resource type `" ++ typeText ++ "`"]
+        else []
+      | none, c =>
+        if c.any (fun v => (accessClass? v).isSome) then [] else
+          [label ++ ": invalid selector access class `" ++ (c.map jsonText).getD "undefined" ++ "`"]
+    typeError ++ opClassError
+
+def checkRoleSelectors (d : Descriptor) (input : Json) (checkOperationExists : Bool) : List String :=
+  let keyInfos := d.keyInfos
+  let checkGroup := fun (label : String) (sels : Json) =>
+    match sels with
+    | .arr xs => if xs.isEmpty then [label ++ ": empty selectors"]
+      else xs.toList.flatMap (checkSelector d keyInfos checkOperationExists label)
+    | _ => [label ++ ": empty selectors"]
+  match input with
+  | .arr grants => (grants.toList.zipIdx).flatMap fun (g, i) =>
+      checkGroup ("grant[" ++ toString i ++ "]") (jsonField? g "selectors" |>.getD .null)
+  | .obj roles => (roles.toList.mergeSort fun a b => utf16Le a.1 b.1).flatMap fun (role, sels) => checkGroup role sels
+  | _ => ["selectors: malformed input"]
+
+/-- A selector against a key, as `selects` in index.html. Only called after the
+selector list validated, so `op` is a non-empty string or absent. -/
+def selectorSelects (sel : Json) (k : KeyInfo) (effect : GrantEffect) : Bool :=
+  let typ := jsonField? sel "type"
+  let typeMatches := typ.any (fun v => v == .str "*" || v == .str k.resourceType)
+  let classMatches :=
+    (jsonField? sel "cls").any fun v => v == .str k.accessClass.wireName &&
+      (!k.explicitGrantOnly || effect == .forbid)
+  typeMatches && match jsonField? sel "op" with
+    | some (.str o) => if o.isEmpty then classMatches else o == k.operation
+    | some _ => false
+    | none => classMatches
+
+/-- The keys one role's selectors hold in an interpretation. An invalid selector
+list holds nothing. -/
+def roleHeld (selectors : Json) (d : Descriptor) : List String :=
+  if !(checkRoleSelectors d (.mkObj [("grant[0]", selectors)]) false).isEmpty then []
+  else (d.keyInfos.filterMap fun (name, info) =>
+    if selectors.getArr?.toOption.any (fun xs => xs.any (selectorSelects · info .permit)) then some name else none)
+
+structure RoleCapability where
+  gained : List String
+  lost : List String
+
+def roleCapability (selectors : Json) (oldD newD : Descriptor) : RoleCapability :=
+  let before := roleHeld selectors oldD
+  let after := roleHeld selectors newD
+  { gained := (after.filter fun k => !before.contains k).mergeSort utf16Le
+    lost := (before.filter fun k => !after.contains k).mergeSort utf16Le }
+
 end Authz

@@ -4841,7 +4841,8 @@ function checkRoleSelectors(I, rolesOrGrants, checkOperationExists) {
       else g.selectors.forEach((s) => checkSel('grant[' + idx + ']', s));
     });
   } else if (rolesOrGrants && typeof rolesOrGrants === 'object') {
-    for (const [role, sels] of Object.entries(rolesOrGrants)) {
+    /* Errors are enumerated in one deterministic role order (UTF-16 code units), not object insertion order. */
+    for (const [role, sels] of Object.entries(rolesOrGrants).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (!Array.isArray(sels) || !sels.length) errors.push(role + ': empty selectors');
       else sels.forEach((s) => checkSel(role, s));
     }

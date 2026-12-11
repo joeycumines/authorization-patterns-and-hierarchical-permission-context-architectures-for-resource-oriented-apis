@@ -435,6 +435,19 @@ def handle (j : Json) : Except String Json := do
   | "mcpToolAnnotations" =>
     let effect : MethodEffect ← optional j "effect" .unknown
     return toJson (mcpToolAnnotations effect)
+  | "capabilityDiff" =>
+    let oldD : Descriptor ← field j "old"
+    let newD : Descriptor ← field j "new"
+    let rolesJson : Json ← field j "roles"
+    let roles := rolesJson.getObj?.toOption.map (·.toList) |>.getD []
+    let rolesOut := roles.map fun (role, selectors) =>
+      let cap := roleCapability selectors oldD newD
+      (role, Json.mkObj [("gained", toJson cap.gained), ("lost", toJson cap.lost)])
+    let changes := (effectDiff oldD newD).map fun (name, before, after) =>
+      Json.mkObj [("method", toJson name), ("from", toJson (Etag.effectName before)),
+        ("to", toJson (Etag.effectName after)), ("breaking", toJson true)]
+    return Json.mkObj [("roles", Json.mkObj rolesOut), ("effectChanges", .arr changes.toArray),
+      ("selectorErrors", toJson (checkRoleSelectors newD rolesJson true))]
   | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j
