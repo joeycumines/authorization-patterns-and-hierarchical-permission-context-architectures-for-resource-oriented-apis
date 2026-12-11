@@ -1,4 +1,5 @@
 import Authz.Descriptor
+import Authz.Sort
 
 namespace Authz.FieldGuards
 open Lean (Json)
@@ -34,18 +35,39 @@ private def sameOneofSibling (f arm : FieldMeta) :=
   f.path != arm.path && f.realOneof == arm.realOneof &&
     (splitPath f.path).dropLast == (splitPath arm.path).dropLast
 
-def effectiveMask (fs : List FieldMeta) (mask populated : Option (List String)) (upsert : Bool) : List String :=
+def effectiveMaskRaw (fs : List FieldMeta) (mask populated : Option (List String)) (upsert : Bool) : List String :=
   let written := directWrites fs mask populated upsert
   let selected := fs.filter (selectedArm written fs populated)
   let siblings := fs.filter fun f => selected.any (sameOneofSibling f)
-  (writable fs (written ++ siblings.map (·.path))).eraseDups.mergeSort
+  (writable fs (written ++ siblings.map (·.path))).eraseDups
+
+def effectiveMask (fs : List FieldMeta) (mask populated : Option (List String)) (upsert : Bool) : List String :=
+  (effectiveMaskRaw fs mask populated upsert).mergeSort
+
+/-- Kernel-reducible variant: identical except that the final sort is the
+structural insertion sort. -/
+def effectiveMaskK (fs : List FieldMeta) (mask populated : Option (List String)) (upsert : Bool) : List String :=
+  insertionSort (fun a b : String => a ≤ b) (effectiveMaskRaw fs mask populated upsert)
+
+theorem effectiveMaskK_eq (fs mask populated upsert) :
+    effectiveMaskK fs mask populated upsert = effectiveMask fs mask populated upsert := by
+  unfold effectiveMaskK effectiveMask
+  exact insertionSort_eq_mergeSort (fun a b : String => a ≤ b)
+    (fun a b c hab hbc => by
+      exact decide_eq_true (Std.le_trans (of_decide_eq_true hab) (of_decide_eq_true hbc))
+    )
+    (fun a b => by
+      rcases Std.le_total (a := a) (b := b) with h | h
+      · exact Or.inl (decide_eq_true h)
+      · exact Or.inr (decide_eq_true h))
+    (fun a b hab hba => Std.le_antisymm (of_decide_eq_true hab) (of_decide_eq_true hba)) _
 
 private theorem mem_effectiveMask {fs mask populated upsert path} :
     path ∈ effectiveMask fs mask populated upsert ↔
       (path ∈ directWrites fs mask populated upsert ∨
         ∃ f ∈ fs, (∃ a ∈ fs, selectedArm (directWrites fs mask populated upsert) fs populated a ∧
           sameOneofSibling f a) ∧ f.path = path) ∧ FieldMeta.writablePath fs (splitPath path) := by
-  simp [effectiveMask, writable, List.any_eq_true, and_assoc, or_and_right]
+  simp [effectiveMask, effectiveMaskRaw, writable, List.any_eq_true, and_assoc, or_and_right]
 
 theorem effectiveMask_writable {p fs mask pop upsert}
     (mem : p ∈ effectiveMask fs mask pop upsert) : FieldMeta.writablePath fs (splitPath p) :=
@@ -136,7 +158,7 @@ as a request to protect zero fields. An omitted update mask has AIP-161 populate
 leaf semantics and differs from a present empty mask. -/
 def written (m : MethodDecl) (request : Json) (i : Nat) (upsert : Bool) : Option (List String) := do
   if m.writes == some "update" then
-    if m.replacesResource then return effectiveMask m.guardFields (some ["*"]) none upsert
+    if m.replacesResource then return effectiveMaskK m.guardFields (some ["*"]) none upsert
     let own ← writerField m request "update" i
     guard own.getObj?.isOk
     let readPaths (name : String) : Option (Option (List String)) :=
@@ -148,8 +170,8 @@ def written (m : MethodDecl) (request : Json) (i : Nat) (upsert : Bool) : Option
     if m.batchLevel.contains "update_mask" then
       if let .ok hoisted := request.getObjVal? "update_mask" then
         let top ← strings hoisted
-        return effectiveMask m.guardFields (some ((mask.getD []) ++ top)) populated upsert
-    return effectiveMask m.guardFields mask populated upsert
+        return effectiveMaskK m.guardFields (some ((mask.getD []) ++ top)) populated upsert
+    return effectiveMaskK m.guardFields mask populated upsert
   let supplied ← writerField m request "populated" i
   return writable m.guardFields (populatedLeaves m.guardFields (← strings supplied))
 
@@ -176,7 +198,7 @@ theorem unmasked_update_writes_all {m : MethodDecl} (update : m.writes = some "u
     | some fs =>
       simp only [source, Option.getD_some] at absent
       simp [MethodDecl.replacesResource, MethodDecl.updateMaskKind, MethodDecl.maskKindAt, source, absent]
-  simp [written, update, full]
+  simp [written, update, full, effectiveMaskK_eq]
 
 /-- Every known write set, including a per-item or hoisted mask, contains only
 writable fields. An unknown write set is handled separately by the guard binder. -/
@@ -187,18 +209,18 @@ theorem written_writable {m request i upsert paths p}
   split at known
   · split at known
     · cases known
-      exact effectiveMask_writable mem
+      exact effectiveMask_writable (by simpa [effectiveMaskK_eq] using mem)
     · iterate 4 obtain ⟨_, _, known⟩ := Option.bind_eq_some_iff.mp known
       dsimp only at known
       split at known
       · split at known
         · obtain ⟨_, _, known⟩ := Option.bind_eq_some_iff.mp known
           cases known
-          exact effectiveMask_writable mem
+          exact effectiveMask_writable (by simpa [effectiveMaskK_eq] using mem)
         · cases known
-          exact effectiveMask_writable mem
+          exact effectiveMask_writable (by simpa [effectiveMaskK_eq] using mem)
       · cases known
-        exact effectiveMask_writable mem
+        exact effectiveMask_writable (by simpa [effectiveMaskK_eq] using mem)
   · iterate 2 obtain ⟨_, _, known⟩ := Option.bind_eq_some_iff.mp known
     cases known
     exact (List.mem_filter.mp mem).2

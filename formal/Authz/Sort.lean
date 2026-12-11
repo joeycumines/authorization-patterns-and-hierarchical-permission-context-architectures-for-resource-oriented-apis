@@ -318,4 +318,12 @@ theorem insertionSort_eq_mergeSort (le : α → α → Bool)
     (List.mergeSort_sorted le trans total xs)
     ((insertionSort_perm le xs).trans (List.mergeSort_perm le xs).symm)
 
+@[simp] theorem List.mem_mergeSort (le : α → α → Bool) {a : α} {xs : List α} :
+    a ∈ xs.mergeSort le ↔ a ∈ xs :=
+  (List.mergeSort_perm le xs).mem_iff
+
+@[simp] theorem mem_insertionSort (le : α → α → Bool) {a : α} {xs : List α} :
+    a ∈ insertionSort le xs ↔ a ∈ xs :=
+  (insertionSort_perm le xs).mem_iff
+
 end Authz

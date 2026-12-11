@@ -736,7 +736,7 @@
     },
     {
       "file": "Authz/FieldGuards.lean",
-      "code": "return effectiveMask m.guardFields (some ((mask.getD []) ++ top)) populated upsert",
+      "code": "return effectiveMaskK m.guardFields (some ((mask.getD []) ++ top)) populated upsert",
       "fallback": "getD",
       "category": "empty-default",
       "reason": "An absent mask contributes no paths to the combined mask."

@@ -43,10 +43,6 @@
     ],
     [
       "Authz.Inhabitation.Minimal.store_admissible",
-      "List.mergeSort"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.store_admissible",
       "String.splitOn"
     ],
     [
@@ -64,10 +60,6 @@
     [
       "Authz.Inhabitation.demoRootReply_complete",
       "String.toByteArray"
-    ],
-    [
-      "Authz.PolicyStore.admissible",
-      "List.mergeSort"
     ],
     [
       "Authz.PolicyStore.admissible",
