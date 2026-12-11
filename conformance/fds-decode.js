@@ -17,6 +17,7 @@ const fs = require('node:fs');
 function varint(buf, i) {
   let value = 0, shift = 0;
   for (;;) {
+    if (i >= buf.length) throw new Error('truncated varint');
     const byte = buf[i++];
     value += (byte & 0x7f) * 2 ** shift;
     if (!(byte & 0x80)) return [value, i];
@@ -37,12 +38,15 @@ function* fields(buf) {
       yield [field, wire, value];
     } else if (wire === 2) {
       const [length, next] = varint(buf, i);
+      if (next + length > buf.length) throw new Error('truncated length-delimited field');
       yield [field, wire, buf.subarray(next, next + length)];
       i = next + length;
     } else if (wire === 5) {
+      if (i + 4 > buf.length) throw new Error('truncated fixed32 field');
       yield [field, wire, buf.readUInt32LE(i)];
       i += 4;
     } else if (wire === 1) {
+      if (i + 8 > buf.length) throw new Error('truncated fixed64 field');
       yield [field, wire, buf.subarray(i, i + 8)];
       i += 8;
     } else {
@@ -51,8 +55,20 @@ function* fields(buf) {
   }
 }
 
-const text = (buf) => buf.toString('utf8');
+// Protobuf string fields carry UTF-8 only; a lossy replacement would hide
+// corrupted bytes, so invalid sequences are refused.
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+const text = (buf) => {
+  try { return utf8.decode(buf); } catch { throw new Error('invalid UTF-8 in a string field'); }
+};
 const repeated = (bag, field) => bag.get(field) || [];
+// A singular custom option that appears twice is ambiguous: protobuf merges duplicate
+// message fields, but the interpretation has no schema to merge by, so it fails closed.
+const single = (bag, field) => {
+  const values = bag.get(field) || [];
+  if (values.length > 1) throw new Error(`duplicate singular option ${field}`);
+  return values[0];
+};
 
 function bagOf(buf) {
   const bag = new Map();
@@ -266,7 +282,7 @@ function defaultFeatures(revision) {
 }
 
 function featuresFrom(options, number) {
-  const raw = (options.get(number) || [])[0], out = {};
+  const raw = single(options, number), out = {};
   if (!raw) return out;
   for (const [field, wire, value] of fields(raw)) {
     if (wire !== 0 || value === 0) continue;
@@ -368,14 +384,14 @@ function interpretation(files, numbers = {}) {
   const anyAnnotated = files.flatMap((f) => f.services).some((s) => (s.options.get(N.service) || []).length > 0);
   for (const file of files) {
     for (const message of file.messages) {
-      const resourceOption = (message.options.get(N.resource) || [])[0];
+      const resourceOption = single(message.options, N.resource);
       if (resourceOption) {
         const r = resourceDescriptor(resourceOption);
         resources[message.name] = { type: r.type, plural: r.plural, patterns: r.patterns };
       }
     }
     for (const service of file.services) {
-      const authzOption = (service.options.get(N.service) || [])[0];
+      const authzOption = single(service.options, N.service);
       const primary = anyAnnotated ? authzOption !== undefined : true;
       if (!primary) {
         importedServices.push([qualified(file, service), service.methods.map((m) => m.name)]);
@@ -390,8 +406,8 @@ function interpretation(files, numbers = {}) {
           ...(im.noSideEffects ? { noSideEffects: true } : {}) });
       }
       for (const method of service.methods) {
-        const option = (method.options.get(N.method) || [])[0];
-        const idempotency = (method.options.get(34) || [])[0];
+        const option = single(method.options, N.method);
+        const idempotency = single(method.options, 34);
         const shape = { name: method.name, request: requestShape(files, method.inputType, N),
           returns: trimDot(method.outputType), ...(required ? { required: true } : {}),
           ...(method.clientStreaming ? { clientStreaming: true } : {}),
@@ -433,13 +449,13 @@ function requestShape(files, typeName, numbers = {}) {
   if (!message) return {};
   const out = {};
   for (const field of message.fields) {
-    const reference = (field.options.get(referenceNumber) || [])[0];
+    const reference = single(field.options, referenceNumber);
     if (reference) {
       const r = resourceReference(reference);
       out[field.name] = r.childType ? { childType: r.childType } : { type: r.type };
     } else if (field.type === 11) {
       const target = files.flatMap((f) => f.messages).find((m) => m.name === shortName(trimDot(field.typeName)));
-      const resourceOption = target && (target.options.get(numbers.resource ?? 1053) || []).length;
+      const resourceOption = target && single(target.options, numbers.resource ?? 1053) !== undefined;
       out[field.name] = resourceOption ? { resource: shortName(field.typeName) }
         : requestShape(files, field.typeName, numbers);
     } else if (field.type === 9) out[field.name] = 'string';
@@ -513,7 +529,7 @@ function requestFieldsFor(files, methodName, numbers = {}) {
     if (!message) return null;
     const out = [];
     for (const field of message.fields) {
-      const reference = (field.options.get(referenceNumber) || [])[0];
+      const reference = single(field.options, referenceNumber);
       if (reference) {
         const r = resourceReference(reference);
         out.push([field.name, r.childType ? 'childType:' + r.childType : 'type:' + r.type]);
@@ -611,7 +627,7 @@ function leanDescriptor(files, I, numbers = {}) {
   const resourceDecls = files.flatMap((f) => f.messages)
     .filter((m) => (m.options.get(resourceNumber) || []).length)
     .map((m) => {
-      const r = resourceDescriptor((m.options.get(resourceNumber))[0]);
+      const r = resourceDescriptor(single(m.options, resourceNumber));
       return { resourceType: r.type, plural: r.plural || null, protoMessage: m.name, patterns: patternsJson(r.patterns) };
     });
   const serviceNumber = numbers.service ?? 51002;
@@ -620,7 +636,7 @@ function leanDescriptor(files, I, numbers = {}) {
     .filter((s) => (s.options.get(serviceNumber) || []).length)
     .flatMap((s) => s.methods.map((m) => m.name));
   const importedNames = files.flatMap((f) => f.services)
-    .flatMap((s) => { const raw = (s.options.get(serviceNumber) || [])[0]; return raw ? serviceAuthz(raw).importedMethods.map((im) => im.method) : []; });
+    .flatMap((s) => { const raw = single(s.options, serviceNumber); return raw ? serviceAuthz(raw).importedMethods.map((im) => im.method) : []; });
   const undeclared = allNames.filter((n) => !I.methods[n])
     .concat(importedNames.filter((n) => !I.methods[n]));
   return { service: I.apiService || '', resources: resourceDecls,
