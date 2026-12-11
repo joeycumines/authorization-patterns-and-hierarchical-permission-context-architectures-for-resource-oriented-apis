@@ -207,7 +207,7 @@ function closureAudit() {
     'Authz.GroupedReply.receive?', 'Authz.decodeSnapshotToken', 'Authz.GroupedReply.part'];
   const oracleRoot = 'Authz.Oracle.handle';
   const banned = ['String.splitOn', 'String.splitOnAux', 'String.toNat?', 'String.toByteArray',
-    'Std.Time.DateTime.fromISO8601String', 'List.getLast!', 'List.head!'];
+    'Std.Time.DateTime.fromISO8601String', 'List.getLast!', 'List.head!', 'List.mergeSort'];
   const allowlist = JSON.parse(read(path.join(formal, 'closure-allowlist.json')));
   const allowed = new Set(allowlist.allowed.map(([root, name]) => root + ' ' + name));
   const nameList = (names) => names.map(name => '`' + name).join(', ');
