@@ -109,7 +109,14 @@ const protoJsonTraps = [
   ['unquoted fractional id', protoJsonEnvelope({ keySets: [{ id: 1.5, keys: ['widgets.get'] }] }), false, true],
   ['single value for repeated key sets', protoJsonEnvelope({ keySets: { id: 1, keys: ['widgets.get'] } }), false, true],
   ['null repeated key sets', protoJsonEnvelope({ keySets: null }), true, false],
-  ['lowercase profile name', protoJsonEnvelope({ profile: 'profile_scoped_claims' }), false, true]
+  ['lowercase profile name', protoJsonEnvelope({ profile: 'profile_scoped_claims' }), false, true],
+  // Cross-version evolution: a newer server may add fields and keys an older client ignores.
+  ['unknown context field', protoJsonEnvelope({ contexts: [{ anchor: { resource: 'widgets/w1' }, claims: [], futureField: 1 }] }), true, false],
+  ['unknown claim field', protoJsonEnvelope({ contexts: [{ anchor: { resource: 'widgets/w1' },
+    claims: [{ keySet: 1, kind: 'ALLOW', scope: { resource: 'widgets/w1' }, futureField: [1, 2] }] }] }), true, false],
+  ['unknown key set field', protoJsonEnvelope({ keySets: [{ id: 1, keys: ['widgets.get'], futureField: { x: 1 } }] }), true, false],
+  ['unknown permission key', protoJsonEnvelope({ keySets: [{ id: 1, keys: ['future.get'] }],
+    contexts: [{ anchor: { resource: 'widgets/w1' }, claims: [{ keySet: 1, kind: 'ALLOW', scope: { resource: 'widgets/w1' } }] }] }), true, false]
 ];
 
 module.exports = { segments, timestamps, malformedTimestamps, supplementaryPlane, maxSafeCounter,
