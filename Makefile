@@ -26,7 +26,7 @@ proto_files := $(addprefix $(proto_dir)/,$(contracts))
 md_files := $(addprefix build/md/,01-overview-and-model.md 02-architecture-and-semantics.md \
     03-contracts-and-enforcement.md 04-algorithms-and-checks.md 05-version-history.md authorization-architecture-reference.md)
 
-.PHONY: all protos check checks checks-all check-protos lint-protos browser-check export-md update-protos probe clean help conformance-check
+.PHONY: all protos check checks checks-all check-protos lint-protos browser-check export-md update-protos probe clean help conformance-check limits-slow
 
 all: protos
 
@@ -74,6 +74,8 @@ conformance-check:
 	"$(NODE)" conformance/fds-crosscheck.js
 	"$(NODE)" conformance/fds-wire.test.js
 	"$(NODE)" conformance/map-keys.test.js
+	"$(NODE)" conformance/descriptor-limits.test.js
+	"$(NODE)" conformance/response-limits.test.js
 	"$(NODE)" conformance/oracle-protocol.test.js
 	$(PROTOC) -I conformance/proto -o /dev/null conformance/proto/authz/conformance/v1/oracle.proto
 	"$(NODE)" conformance/scalars.test.js
@@ -85,6 +87,12 @@ conformance-check:
 	@if [ -x formal/.lake/build/bin/authz-oracle ]; then "$(NODE)" conformance/run.js --adapter "formal/.lake/build/bin/authz-oracle" --pics conformance/examples/valid/pics-wire-codec.json; else echo "authz-oracle not built; skipping runner self-conformance"; fi
 	"$(NODE)" conformance/run.js --adapter "node conformance/adapters/js-model.js" --pics conformance/examples/valid/pics-wire-codec.json
 	"$(NODE)" conformance/run.js --adapter "node conformance/adapters/js-model.js" --pics conformance/examples/valid/pics-descriptor-interpreter.json
+
+# The exact boundary of the two largest descriptor caps (a 4096-method roster
+# and an 8192-entry guarded-field map) takes minutes to validate in the Lean
+# oracle; the fast conformance gate runs every other boundary vector.
+limits-slow:
+	"$(NODE)" conformance/descriptor-limits.test.js --slow
 
 browser-check:
 	"$(NODE)" hack/browser-check.js

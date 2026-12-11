@@ -190,7 +190,7 @@ private theorem checked_names {v w} (subject : String) (valid : ValidMappings v 
 /-- Validate the request and its resolved resource anchors before projection. -/
 def requestedNames (v : View) (w : World) (subject : String) (asked : List Path) :
     Except Disclosure.Status (List (Path × Path)) :=
-  if asked.isEmpty || (asked.eraseDups.length != asked.length) ||
+  if asked.isEmpty || asked.length > 1024 || (asked.eraseDups.length != asked.length) ||
       !asked.all (fun p => pathOk p && (p.isEmpty || scopeTag v p == .resource p)) then .error .invalidArgument
   else if !w.rules.all (v.resources.validSite ·.path) then .error .serverFault
   else do

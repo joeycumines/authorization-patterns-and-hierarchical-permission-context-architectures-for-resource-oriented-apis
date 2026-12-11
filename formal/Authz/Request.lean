@@ -275,7 +275,10 @@ private def fieldGuardBindingsIn (d : Descriptor) (m : MethodDecl) (request : Js
     let mut targets := []
     let mut missing := []
     for i in indices do
-      let writeSet := FieldGuards.written m request i (upsertFor m request i)
+      -- Normative application limits (§4.4): an over-limit update mask is an
+      -- unknown write set, so every guard is selected rather than none.
+      let writeSet := if m.writes == some "update" && FieldGuards.maskOverLimit m request i then none
+        else FieldGuards.written m request i (upsertFor m request i)
       if !writeSet.all (fun ps => fields.any (FieldGuards.touches ps)) then continue
       let sources := base.targets.filter (·.1 == i)
       let parents := (upsert.toList.flatMap (·.targets)).filter (·.1 == i)

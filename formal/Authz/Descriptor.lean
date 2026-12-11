@@ -1157,34 +1157,47 @@ private def Descriptor.validExplicitPermissions (d : Descriptor) := d.declaredMe
     | .sources sources => (d.methods.find? (·.name == name)).any fun m =>
       sources.all fun src => src.requirements.all (m.matchesRequirements d)
 
-private def Descriptor.validMethodDeclarations (d : Descriptor) : Bool := Id.run do
-  unless d.validImportCatalog do return false
-  let some roster := d.declaredMethods | return false
-  if roster.length != d.methods.length || !(roster.map Prod.fst).Nodup then return false
-  let mut imports := (d.methods.filter fun m => m.disposition == .unimplemented ||
-    m.partialSource.any (·.imported == some true)).map (·.name)
-  let mut usesOperations := d.methods.any fun m => operationResponse m.standardReturn ||
-    m.partialSource.any (fun source => operationResponse source.response)
-  let mut required := d.requiredApi.getD false
-  for (name, evidence) in roster do
-    let some m := d.methods.find? (·.name == name) | return false
-    match evidence with
-    | .legacy _ => return false
-    | .sources entries =>
-      let first :: rest := entries | return false
-      unless !name.isEmpty && (entries.map (·.serviceIndex)).Nodup &&
-          entries.all (fun s => s.matches m d) do return false
-      unless rest.all (fun s => first.imported && s.imported && first.importSignature.isSome &&
-          first.importSignature == s.importSignature) do return false
-      if first.imported then imports := name :: imports
-      if entries.any (·.required) then required := true
-      if operationResponse first.response then usesOperations := true
-  -- A reflected service is implemented by listing one of its RPCs. An
-  -- Operation response also identifies Operations before any imports are listed.
-  let services := (imports.map (fun name => (name.splitOn "/").head!)).eraseDups
-  let implemented := if usesOperations then operationsService :: services else services
-  return !required || implemented.all fun service => (d.serviceRpcs service).any fun methods =>
-    methods.all (fun rpc => imports.contains (service ++ "/" ++ rpc))
+/-- Walk the declared roster while carrying the accumulated import, Operations,
+and required-API facts. Structural recursion keeps the cost linear in the roster;
+the equivalent `Id.run do` loop with mutable state compiled to quadratic code. -/
+private def MethodDeclarations.checkRoster (d : Descriptor) :
+    List (String × MethodDeclarations) → List String → Bool → Bool → Bool
+  | [], imports, usesOperations, required =>
+    -- A reflected service is implemented by listing one of its RPCs. An
+    -- Operation response also identifies Operations before any imports are listed.
+    let services := (imports.map (fun name => (name.splitOn "/").head!)).eraseDups
+    let implemented := if usesOperations then operationsService :: services else services
+    !required || implemented.all fun service => (d.serviceRpcs service).any fun methods =>
+      methods.all (fun rpc => imports.contains (service ++ "/" ++ rpc))
+  | (name, evidence) :: rest, imports, usesOperations, required =>
+    match d.methods.find? (·.name == name) with
+    | none => false
+    | some m =>
+      match evidence with
+      | .legacy _ => false
+      | .sources entries =>
+        match entries with
+        | [] => false
+        | first :: rest_entries =>
+          if !name.isEmpty && decide (entries.map (·.serviceIndex)).Nodup &&
+              entries.all (fun s => s.matches m d) &&
+              rest_entries.all (fun s => first.imported && s.imported && first.importSignature.isSome &&
+                first.importSignature == s.importSignature) then
+            MethodDeclarations.checkRoster d rest (if first.imported then name :: imports else imports)
+              (usesOperations || operationResponse first.response) (required || entries.any (·.required))
+          else false
+
+private def Descriptor.validMethodDeclarations (d : Descriptor) : Bool :=
+  d.validImportCatalog && match d.declaredMethods with
+    | none => false
+    | some roster =>
+      roster.length == d.methods.length && decide ((roster.map Prod.fst).Nodup) &&
+      MethodDeclarations.checkRoster d roster
+        ((d.methods.filter fun m => m.disposition == .unimplemented ||
+          m.partialSource.any (·.imported == some true)).map (·.name))
+        (d.methods.any fun m => operationResponse m.standardReturn ||
+          m.partialSource.any (fun source => operationResponse source.response))
+        (d.requiredApi.getD false)
 
 private def Descriptor.distinctResourcePatterns (d : Descriptor) :=
   d.resources.all (fun r => pairwiseBool (fun a b => !Pattern.overlaps a b) r.patterns) &&
@@ -1196,8 +1209,9 @@ private def Descriptor.keyPatternsCompatible (d : Descriptor) (r : Requirement) 
     let parents := res.patterns.map Pattern.parent
     (List.contains res.patterns a && parents.contains b) || (List.contains res.patterns b && parents.contains a)
 
-/-- The descriptor set targets the latest Protobuf revision: proto3 or a released
-Edition, with no proto2-only constructs (§4.2). -/
+/-- The descriptor set targets the latest Protobuf revision (proto3 or a released
+Edition, with no proto2-only constructs, §4.2) and stays within the normative
+application limits for one interpreted catalog (§4.4). -/
 private def Descriptor.modernRevision (d : Descriptor) : Bool :=
   (d.protobufSyntax.map (fun s => s == "proto3" || s == "editions")).getD true &&
   (match d.protobufEdition, d.protobufSyntax with
@@ -1205,7 +1219,11 @@ private def Descriptor.modernRevision (d : Descriptor) : Bool :=
     | some e, some "editions" => e >= 1000
     | some _, _ => false
     | none, _ => true) &&
-  d.proto2Features.isEmpty
+  d.proto2Features.isEmpty &&
+  d.resources.length ≤ 2048 &&
+  d.resources.all (fun r => r.patterns.length ≤ 64) &&
+  d.methods.length ≤ 4096 &&
+  d.guardSources.all (fun sources => sources.all fun s => s.guards.length ≤ 8192)
 
 def Descriptor.valid (d : Descriptor) : Bool :=
   (d.sourceEvidence && d.modernRevision) && (serviceNameOk d.service || (d.service.isEmpty && d.pureHandlerPolicy)) && d.distinctSingletonScopes &&

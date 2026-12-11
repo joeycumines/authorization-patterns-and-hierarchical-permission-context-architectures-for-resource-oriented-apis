@@ -423,8 +423,13 @@ private def checkedContexts (keys : KeyDomains) (declared : Option Profile) (inp
       ∀ cl ∈ c.claims, RawOrigin keys input nativeKinds protoJson c.anchor cl }) := do
   let ⟨wire,hw⟩ ← observedOk (groupedFields input protoJson)
   let ⟨table,ht⟩ ← observedOk (wireList wire "keySets" protoJson)
+  -- Normative application limits (§4.4): a response is refused before any
+  -- expansion work. The counts are the delivered wire entries.
+  if table.length > 4096 then throw "more than 4096 key sets in one response"
   let sets ← checkedTable table protoJson
+  if sets.val.any (fun (_, keys) => keys.length > 4096) then throw "more than 4096 keys in one key set"
   let ⟨entries,he⟩ ← observedOk (wireList wire "contexts" protoJson)
+  if entries.length > 4096 then throw "more than 4096 contexts in one response"
   let mut anchors : List Path := []
   let mut requested : List Path := []
   let mut result := #[]
@@ -449,6 +454,8 @@ private def checkedContexts (keys : KeyDomains) (declared : Option Profile) (inp
     if profile == .grantShaped && (c.getObjVal? "requiresScopedClaims").toOption == some (.bool true) then continue
     let some ⟨groups,hg⟩ := observedSome (raw.mapM (group keys sets.val profile anchor (wire.getObjVal? "keySets").isOk nativeKinds protoJson)) | continue
     let claims := groups.flatMap Group.expand
+    -- Normative application limit (§4.4): claims delivered in one context.
+    if claims.length > 8192 then throw "more than 8192 claims in one context"
     let expires := match c.getObjVal? "expireTime", c.getObjVal? "expires" with
       | .ok v, _ => some ((timestamp v).getD 0)
       | _, .ok .null => none

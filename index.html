@@ -3951,6 +3951,8 @@ function interpret(desc, opts = {}) {
     resByKey.set(key, rec);
     resByFull.set(fullType, rec);
   }
+  /* Normative application limits (§4.4): resource types in one interpreted catalog. */
+  if (resByFull.size > 2048) fail('descriptor', 'more than 2048 resource types in one API catalog');
   let explicitService = null;
   /* AIP-149: api_service has no presence tracking, so an empty string is the unset value. */
   if (desc.apiService !== undefined && desc.apiService !== '') {
@@ -3985,6 +3987,8 @@ function interpret(desc, opts = {}) {
   const parsedResources = new Map();
   const tokenOk = (s) => segmentOk(s) && !/[{}*]/.test(s);
   for (const { fullType, res } of resByFull.values()) {
+    /* Normative application limits (§4.4): binding patterns declared on one resource type. */
+    if (Array.isArray(res.patterns) && res.patterns.length > 64) { fail(fullType, 'more than 64 binding patterns on one resource type'); continue; }
     const patterns = Array.isArray(res.patterns) ? res.patterns.map((pattern) => {
       if (typeof pattern === 'string') return parsePattern(pattern);
       if (!Array.isArray(pattern)) return null;
@@ -4208,6 +4212,10 @@ function interpret(desc, opts = {}) {
   declared.push(...imports.values());
   /* Optional §4.5 extension: validate field guards only when enabled. Core ignores (authz.v1.field). */
   if (enableFieldGuards) {
+    /* Normative application limits (§4.4): guarded-field metadata entries on one resource type.
+       Refuse an over-limit catalog before the per-field validation below. */
+    for (const [type, res] of resEntries) if (res && typeof res === 'object' &&
+        Object.values(res.fields || {}).filter((f) => f && f.guard).length > 8192) fail(type, 'more than 8192 guarded-field metadata entries on one resource type');
     /* A guard is dead when no resource reaches its declaration through a path free of OUTPUT_ONLY fields. decl names the
        declaring field (default: this resource and path), so a guarded message reused inside an OUTPUT_ONLY field elsewhere,
        such as an AIP-162 revision snapshot, stays valid and is stripped there. */
@@ -4410,6 +4418,8 @@ function interpret(desc, opts = {}) {
       fieldGuards: fieldGuards.map((g) => ({ field: g.field, key: g.key, type: g.type, cls: g.cls })), guardFields: guarded || null, fullReplacement };
   }
   const methodList = Object.values(methods);
+  /* Normative application limits (§4.4): RPCs declared across one API's services. */
+  if (methodList.length > 4096) fail('descriptor', 'more than 4096 RPCs declared across the API services');
   const pureHandlerPolicy = resPrefixes.size === 0 && undeclared.size === 0 && methodList.length === declared.length &&
     methodList.some((m) => m.disposition === 'HANDLER_POLICY') &&
     methodList.every((m) => m.disposition === 'HANDLER_POLICY' || m.disposition === 'UNIMPLEMENTED');
@@ -4531,7 +4541,7 @@ function etagHash(payload) {
 const splitPath = (p) => { const out = []; let cur = '', quoted = false; for (const ch of String(p)) { if (ch === '`') { quoted = !quoted; continue; } if (ch === '.' && !quoted) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
 const segsMatch = (a, b) => a.length === b.length && a.every((x, i) => x === '*' || b[i] === '*' || x === b[i]);
 const maskPathOk = (p) => { let quoted = false; for (const ch of String(p)) if (ch === '`') quoted = !quoted;
-  return !quoted && splitPath(p).every((s) => s.length > 0); };
+  return !quoted && splitPath(p).every((s) => s.length > 0) && splitPath(p).filter((s) => s === '*').length <= 8; };
 const fieldMeta = (fields, segs) => { for (const k of Object.keys(fields)) { const ks = splitPath(k); if (ks.length === segs.length && ks.every((x, i) => x === '*' || x === segs[i])) return fields[k]; } return undefined; };
 const isStrArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const writable = (paths, fields) => (Array.isArray(paths) && fields && typeof fields === 'object' ? paths : []).filter((p) => {
@@ -4553,6 +4563,8 @@ function effectiveMask(req, fields) {
   /* Fail closed on malformed non-array or non-string mask/populated entries so bad inputs never bypass field guards. */
   if (req.mask !== undefined && !isStrArray(req.mask)) return allWritable();
   if (req.populated !== undefined && !isStrArray(req.populated)) return allWritable();
+  /* Normative application limit (§4.4): update-mask paths in one request. */
+  if ((req.mask || []).length > 1024 || (req.populated || []).length > 1024) return allWritable();
   // A malformed path (an empty segment or an unbalanced backtick) fails closed:
   // widening to every writable field only adds guard checks.
   if (req.mask !== undefined && !req.mask.every(maskPathOk)) return allWritable();
@@ -4594,6 +4606,11 @@ function extractFieldGuards(I, m, request, _boundRequirements, base, upsert) {
     const items = request['requests[].' + name];
     return Array.isArray(items) ? items[i] : undefined;
   };
+  /* Normative application limits (§4.4) for update-mask paths: at most 1024 paths and
+     at most 8 wildcard segments per path. An over-limit mask is never read as "protect
+     nothing": the write set becomes unknown, so every guard is selected. */
+  const masksOverLimit = (...masks) => masks.some((mask) => Array.isArray(mask) &&
+    (mask.length > 1024 || mask.some((p) => splitPath(p).filter((s) => s === '*').length > 8)));
   const guarded = new Map(m.fieldGuards.map((g) => [g.key, { g, targets: [], items: [], itemTargets: new Map(), unboundItems: new Set(), unbound: false }]));
   const count = requestItemCount(request, itemContainers([m.writerBinding]));
   /* Compute guards for unbindable batch items AND unbound singular Create/Update requests (so ceiling checks
@@ -4614,9 +4631,12 @@ function extractFieldGuards(I, m, request, _boundRequirements, base, upsert) {
       else if (hasTop) {
         if (own.mask !== undefined && !isStrArray(own.mask)) written = null;
         else if (own.populated !== undefined && !isStrArray(own.populated)) written = null;
-        else written = effectiveMask({ mask: [...new Set([...(own.mask || []), ...request.update_mask])], populated: own.populated, allow_missing: isUpsert }, m.guardFields);
+        else {
+          const mask = [...new Set([...(own.mask || []), ...request.update_mask])];
+          written = masksOverLimit(mask, own.populated) ? null : effectiveMask({ mask, populated: own.populated, allow_missing: isUpsert }, m.guardFields);
+        }
       } else {
-        written = effectiveMask({ mask: own.mask, populated: own.populated, allow_missing: isUpsert }, m.guardFields);
+        written = masksOverLimit(own.mask, own.populated) ? null : effectiveMask({ mask: own.mask, populated: own.populated, allow_missing: isUpsert }, m.guardFields);
       }
     } else {
       const p = writeField('populated', i);
@@ -6211,7 +6231,8 @@ function queryPermissionContexts(rules, I, request, snapshot, opts = {}) {
   if (!opts || typeof opts !== 'object') return { error: 'SERVER_FAULT' };
   request = wireFields(request, [['max_profile', 'maxProfile'], ['min_snapshot_token', 'minSnapshotToken']],
     ['anchors', 'service', 'minSnapshotToken', 'maxProfile']);
-  if (!request || !Array.isArray(request.anchors) || !present(request.service)) return { error: 'INVALID_ARGUMENT' };
+  /* Normative application limit (§4.4): requested anchors in one request. */
+  if (!request || !Array.isArray(request.anchors) || request.anchors.length > 1024 || !present(request.service)) return { error: 'INVALID_ARGUMENT' };
   const anchors = request.anchors.map(value => {
     const path = wireAnchor(value, true);
     return path && (path.length ? { name: path.join('/') } : { root: true });
@@ -6352,6 +6373,9 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
       (typeof resp.expireTime !== 'string' || parseExpireTime(resp.expireTime) === null)) return { error: 'malformed expiration timestamp' };
   if (resp.keySets !== undefined && !Array.isArray(resp.keySets)) return { error: 'malformed key sets' };
   if (resp.contexts !== undefined && !Array.isArray(resp.contexts)) return { error: 'malformed contexts' };
+  /* Normative application limits (§4.4): a response is refused before any expansion work. */
+  if ((resp.keySets || []).length > 4096) return { error: 'more than 4096 key sets in one response' };
+  if ((resp.contexts || []).length > 4096) return { error: 'more than 4096 contexts in one response' };
   const profile = resp.profile === undefined ? undefined : responseProfile(resp.profile);
   if (profile === null) return { error: 'unknown response profile' };
   const sets = new Map();
@@ -6361,6 +6385,7 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
     if (!id || sets.has(id)) return { error: 'malformed key set id' };
     if (ks.keys !== undefined && !Array.isArray(ks.keys)) return { error: 'malformed key set keys' };
     const keys = ks.keys || [];
+    if (keys.length > 4096) return { error: 'more than 4096 keys in one key set' };
     if (!keys.every((k, i) => typeof k === 'string' && (i === 0 || keys[i - 1] < k))) return { error: 'key set not sorted, or a key repeated' };
     sets.set(id, keys);
   }
@@ -6420,6 +6445,7 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
     }
     if (validated.length !== groups.length) continue;
     const claims = validated.flatMap(({ claim, keys }) => keys.map(key => ({ ...claim, key })));
+    if (claims.length > 8192) return { error: 'more than 8192 claims in one context' };
     const ctx = { ...c, anchor, requestedAnchors: requested, claims };
     if (localProfile !== undefined) ctx.profile = localProfile;
     // A caller can decode groups separately from the envelope carrying their profile.

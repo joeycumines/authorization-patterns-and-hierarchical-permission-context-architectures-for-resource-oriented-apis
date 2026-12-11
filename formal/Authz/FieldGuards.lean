@@ -153,6 +153,19 @@ def written (m : MethodDecl) (request : Json) (i : Nat) (upsert : Bool) : Option
   let supplied ← writerField m request "populated" i
   return writable m.guardFields (populatedLeaves m.guardFields (← strings supplied))
 
+/-- Application limits (§4.4) on update-mask paths: at most 1024 paths and at
+most 8 wildcard segments per path. An over-limit mask is an unknown write set,
+never a request to protect zero fields. -/
+def maskOverLimit (m : MethodDecl) (request : Json) (i : Nat) : Bool :=
+  let own := writerField m request "update" i
+  let read (name : String) : List String :=
+    ((own.bind (fun o => (o.getObjVal? name).toOption)).bind strings).getD []
+  let top := if m.batchLevel.contains "update_mask" then
+    ((request.getObjVal? "update_mask").toOption.bind strings).getD [] else []
+  let over (ps : List String) : Bool :=
+    ps.length > 1024 || ps.any (fun p => ((splitPath p).filter (· == "*")).length > 8)
+  over (((read "mask") ++ top).eraseDups) || over (read "populated")
+
 theorem unmasked_update_writes_all {m : MethodDecl} (update : m.writes = some "update")
     (absent : (m.requestFields.getD []).lookup
       (if m.writer?.any (·.perItem) then "requests.update_mask" else "update_mask") = none)
