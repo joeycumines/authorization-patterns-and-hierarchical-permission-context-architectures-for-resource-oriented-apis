@@ -95,4 +95,48 @@ theorem insertionSort_pairwise (le : α → α → Bool)
     (insertionSort le xs).Pairwise (fun a b => le a b = true) := by
   simpa [insertionSort] using List.foldl_insertStable_pairwise le trans total xs [] List.Pairwise.nil
 
+/-- An insert that passes no element leaves the list unchanged and appends. -/
+theorem List.insertStable_of_forall (le : α → α → Bool) {x : α} :
+    ∀ {ys : List α}, (∀ y ∈ ys, le y x = true) → List.insertStable le x ys = ys ++ [x]
+  | [], _ => rfl
+  | y :: ys, h => by
+    simp only [List.insertStable, h y (by simp), ite_true, List.cons_append]
+    rw [List.insertStable_of_forall le (fun z hz => h z (List.mem_cons_of_mem _ hz))]
+
+/-- Folding inserts over a sorted list reproduces it after the accumulator. -/
+theorem List.foldl_insertStable_of_sorted (le : α → α → Bool)
+    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true) :
+    ∀ {xs : List α}, xs.Pairwise (fun a b => le a b = true) → ∀ {acc : List α},
+      acc.Pairwise (fun a b => le a b = true) →
+      (∀ a ∈ acc, ∀ b ∈ xs, le a b = true) →
+      xs.foldl (fun acc x => List.insertStable le x acc) acc = acc ++ xs
+  | [], _, _, _, _ => by simp
+  | x :: xs, sorted, acc, accSorted, bounds => by
+    rw [List.foldl_cons]
+    have hx : ∀ a ∈ acc, le a x = true := fun a ha => bounds a ha x (by simp)
+    have inserted : List.insertStable le x acc = acc ++ [x] := List.insertStable_of_forall le hx
+    rw [inserted]
+    have step := List.foldl_insertStable_of_sorted le trans
+      ((List.pairwise_cons.mp sorted).2) (acc := acc ++ [x]) (by
+        rw [List.pairwise_append]
+        exact ⟨accSorted, List.pairwise_singleton _ _, by
+          intro a ha b hb
+          rw [List.mem_singleton.mp hb]
+          exact hx a ha⟩)
+      (by
+        intro a ha b hb
+        rcases List.mem_append.mp ha with ha | ha
+        · exact bounds a ha b (List.mem_cons_of_mem _ hb)
+        · rw [List.mem_singleton.mp ha]
+          exact (List.pairwise_cons.mp sorted).1 b hb)
+    rw [step, List.append_assoc]
+    simp
+
+theorem insertionSort_sorted_id (le : α → α → Bool)
+    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
+    {xs : List α} (sorted : xs.Pairwise (fun a b => le a b = true)) :
+    insertionSort le xs = xs := by
+  simpa [insertionSort] using List.foldl_insertStable_of_sorted le trans sorted
+    (acc := []) (by simp) (by simp)
+
 end Authz
