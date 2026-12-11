@@ -693,7 +693,10 @@ def payload (d : Descriptor) : String :=
     bool (d.fieldGuardsEnabled.getD false), arr (methodsPayload d),
     undeclaredPayload d, keysPayload d, scopesPayload d]
 
-/-- The opaque ETag: the hash of the canonical payload. -/
+/-- The opaque ETag: the hash of the canonical payload. Differentially meaningful
+only for error-free interpretations, where the normalized Descriptor carries the
+same declarations the JS interpretation keeps; a rejected descriptor may drop
+them on one side. -/
 def descriptorEtag (d : Descriptor) : String := etagHash (payload d)
 
 end Etag
