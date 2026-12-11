@@ -544,4 +544,8 @@ def stamp (entry session : Json) : Except String Json := do
   return Json.mkObj (claims ++ [("subjectContextId", Lean.toJson subject), ("snapshotToken", Lean.toJson token),
     ("descriptorEtag", Lean.toJson etag), ("expireTime", Lean.toJson (min pe se))])
 
+/-- Where a key is usable: every ALLOW claim for it, as a scope minus its holes. -/
+def usableAt (claims : List Claim) (key : String) : List (Path × List Path) :=
+  (claims.filter fun c => c.key == key && c.kind == .allow).map fun c => (c.path, c.holes)
+
 end Authz

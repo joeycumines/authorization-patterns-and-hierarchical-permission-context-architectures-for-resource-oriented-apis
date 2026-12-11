@@ -302,6 +302,18 @@ function mcpAnnotationCases() {
   compare({ op: 'mcpToolAnnotations' }, m.mcpToolAnnotations(undefined));
 }
 
+function usableAtCases() {
+  // Where a key is usable: ALLOW claims only, each as a scope minus its holes.
+  const claims = [
+    { key: 'widgets.get', kind: 'ALLOW', path: ['companies', 'A'], holes: [] },
+    { key: 'widgets.get', kind: 'ALLOW', path: ['companies', 'A', 'teams', 'B'], holes: [['companies', 'A', 'teams', 'C']] },
+    { key: 'widgets.get', kind: 'DENY', path: [], holes: [] },
+    { key: 'widgets.list', kind: 'ALLOW', path: [], holes: [] }
+  ];
+  for (const key of ['widgets.get', 'widgets.list', 'widgets.update'])
+    compare({ op: 'usableAt', key, claims: claims.map(c.claim) }, m.usableAt(claims, key));
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -518,6 +530,7 @@ directTokenCases();
 cacheKeyCases();
 stampCases();
 mcpAnnotationCases();
+usableAtCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

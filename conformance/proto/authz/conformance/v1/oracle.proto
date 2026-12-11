@@ -57,6 +57,7 @@ enum Op {
   CACHE_KEY = 42;
   STAMP = 43;
   MCP_TOOL_ANNOTATIONS = 44;
+  USABLE_AT = 45;
 }
 
 // One request line. `payload` carries exactly the line-JSON object's

@@ -415,6 +415,11 @@ def handle (j : Json) : Except String Json := do
     match stamp entry session with
     | .ok value => return value
     | .error message => throw message
+  | "usableAt" =>
+    let claims : List Claim ← field j "claims"
+    let key : String ← field j "key"
+    return toJson ((usableAt claims key).map fun (path, holes) =>
+      Json.mkObj [("path", toJson path), ("holes", toJson holes)])
   | "mcpToolAnnotations" =>
     let effect : MethodEffect ← optional j "effect" .unknown
     return toJson (mcpToolAnnotations effect)
