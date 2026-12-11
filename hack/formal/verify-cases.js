@@ -351,6 +351,29 @@ function descriptorEtagCases() {
   }
 }
 
+function effectDiffCases() {
+  // A derived effect change between two interpretations is reported once per method,
+  // sorted, and skipped for unimplemented, removed, or added methods (§3.7).
+  const base = api.FIXTURE;
+  const withMethod = (name, change) => ({ ...base,
+    methods: base.methods.map((x) => (x.name === name ? { ...x, ...change } : x)) });
+  const variants = [
+    [base, base],
+    [base, withMethod('GetWidget', { authz: { requirements: [
+      { accessClass: 'READ', operation: 'get', targetField: 'name' },
+      { accessClass: 'DELETE', operation: 'delete', targetField: 'name' }] } })],
+    [base, withMethod('UpdateWidget', { noSideEffects: true })],
+    [base, withMethod('DeleteWidget', { authz: { handlerPolicy: 'delete_policy' } })],
+    [base, { ...base, methods: base.methods.filter((x) => x.name !== 'GetCompany') }],
+    [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }]
+  ];
+  for (const [oldSource, newSource] of variants) {
+    const oldI = m.interpret(oldSource), newI = m.interpret(newSource);
+    compare({ op: 'effectDiff', old: c.descriptor(oldSource, oldI), new: c.descriptor(newSource, newI) },
+      m.effectDiff(oldI.methods, newI.methods));
+  }
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -570,6 +593,7 @@ mcpAnnotationCases();
 usableAtCases();
 etagHashCases();
 descriptorEtagCases();
+effectDiffCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

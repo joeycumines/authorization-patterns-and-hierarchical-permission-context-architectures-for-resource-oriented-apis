@@ -698,4 +698,15 @@ def descriptorEtag (d : Descriptor) : String := etagHash (payload d)
 
 end Etag
 
+/-- Effect changes between two interpretations (§3.7): a method present in both,
+implemented in both, whose derived effect changed. Sorted by method name.
+The JS surface returns `{method, from, to, breaking: true}` objects. -/
+def effectDiff (oldD newD : Descriptor) : List (String × MethodEffect × MethodEffect) :=
+  ((oldD.methods.mergeSort (fun a b => utf16Le a.name b.name)).filterMap fun a =>
+    match newD.methods.find? (·.name == a.name) with
+    | none => none
+    | some b =>
+      if a.disposition == .unimplemented || b.disposition == .unimplemented || a.effect == b.effect then none
+      else some (a.name, a.effect, b.effect))
+
 end Authz

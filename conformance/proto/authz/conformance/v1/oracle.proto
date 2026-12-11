@@ -60,6 +60,7 @@ enum Op {
   USABLE_AT = 45;
   ETAG_HASH = 46;
   DESCRIPTOR_ETAG = 47;
+  EFFECT_DIFF = 48;
 }
 
 // One request line. `payload` carries exactly the line-JSON object's

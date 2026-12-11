@@ -426,6 +426,12 @@ def handle (j : Json) : Except String Json := do
   | "etagHash" =>
     let payload : String ← field j "payload"
     return toJson (etagHash payload)
+  | "effectDiff" =>
+    let oldD : Descriptor ← field j "old"
+    let newD : Descriptor ← field j "new"
+    return Json.arr ((effectDiff oldD newD).map fun (name, before, after) =>
+      Json.mkObj [("method", toJson name), ("from", toJson (Etag.effectName before)),
+        ("to", toJson (Etag.effectName after)), ("breaking", toJson true)]).toArray
   | "mcpToolAnnotations" =>
     let effect : MethodEffect ← optional j "effect" .unknown
     return toJson (mcpToolAnnotations effect)
