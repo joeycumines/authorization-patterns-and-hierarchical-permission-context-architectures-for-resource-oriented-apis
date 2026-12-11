@@ -3,14 +3,6 @@
   "allowed": [
     [
       "Authz.Descriptor.valid",
-      "List.getLast!"
-    ],
-    [
-      "Authz.Descriptor.valid",
-      "List.head!"
-    ],
-    [
-      "Authz.Descriptor.valid",
       "String.splitOn"
     ],
     [
@@ -39,14 +31,6 @@
     ],
     [
       "Authz.Inhabitation.Minimal.descriptor_wellFormed",
-      "List.getLast!"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.descriptor_wellFormed",
-      "List.head!"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.descriptor_wellFormed",
       "String.splitOn"
     ],
     [
@@ -56,14 +40,6 @@
     [
       "Authz.Inhabitation.Minimal.descriptor_wellFormed",
       "String.toByteArray"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.store_admissible",
-      "List.getLast!"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.store_admissible",
-      "List.head!"
     ],
     [
       "Authz.Inhabitation.Minimal.store_admissible",
@@ -84,14 +60,6 @@
     [
       "Authz.Inhabitation.demoRootReply_complete",
       "String.toByteArray"
-    ],
-    [
-      "Authz.PolicyStore.admissible",
-      "List.getLast!"
-    ],
-    [
-      "Authz.PolicyStore.admissible",
-      "List.head!"
     ],
     [
       "Authz.PolicyStore.admissible",

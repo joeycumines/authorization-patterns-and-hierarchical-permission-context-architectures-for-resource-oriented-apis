@@ -439,6 +439,31 @@ def splitOnString (sep s : String) : List String :=
   if sep.isEmpty then [s]
   else (splitOnGo sep.toList s.length s.toList []).map String.ofList
 
+/-- `String.splitOn` always returns at least one part, so the partial accessors
+on its result are total. -/
+theorem splitOnAux_ne_nil (s sep : String) (b i j : String.Pos.Raw) (r : List String) :
+    String.splitOnAux s sep b i j r ≠ [] := by
+  fun_induction String.splitOnAux s sep b i j r
+  all_goals simp [*]
+
+theorem splitOn_ne_nil (s sep : String) : s.splitOn sep ≠ [] := by
+  unfold String.splitOn
+  split
+  · simp
+  · exact splitOnAux_ne_nil s sep 0 0 0 []
+
+theorem getLastD_eq_getLast! (l : List String) (d : String) (h : l ≠ []) :
+    l.getLastD d = l.getLast! := by
+  cases l with
+  | nil => contradiction
+  | cons x xs => rfl
+
+theorem headD_eq_head! (l : List String) (d : String) (h : l ≠ []) :
+    l.headD d = l.head! := by
+  cases l with
+  | nil => contradiction
+  | cons x xs => rfl
+
 private def batchFieldKey (container field : String) :=
   if container == "requests" then field else container ++ "[]." ++ field
 
@@ -854,7 +879,7 @@ private def protoResponse? (raw : String) : Option String := do
 
 private def responseShort (name : String) :=
   if name.contains '/' || ["google.longrunning.Operation", "google.protobuf.Empty"].contains name then name
-  else (name.splitOn ".").getLast!
+  else (name.splitOn ".").getLastD ""
 
 private def standardVerbs : List (String × AccessClass) := [("get",.read), ("list",.read), ("create",.create),
   ("update",.update), ("delete",.delete)]
@@ -869,12 +894,12 @@ private def MethodDecl.responseMatches (m : MethodDecl) (res : ResourceDecl)
   if result == "google.protobuf.Empty" then return op == "delete"
   let parts := m.name.splitOn "/"
   let wrapper := batch || op == "list"
-  let expected := if wrapper then parts.getLast! ++ "Response" else (res.resourceType.splitOn "/").getLast!
+  let expected := if wrapper then parts.getLastD "" ++ "Response" else (res.resourceType.splitOn "/").getLastD ""
   if result == expected || (!wrapper && result == res.resourceType) then return true
   if result.contains '/' || !result.contains '.' then return false
   if !wrapper then
     if let some message := res.protoMessage then return result == message
-  let pkg := if parts.length > 1 then String.intercalate "." ((parts.head!).splitOn ".").dropLast else ""
+  let pkg := if parts.length > 1 then String.intercalate "." ((parts.headD "").splitOn ".").dropLast else ""
   return if pkg.isEmpty then responseShort result == expected else result == pkg ++ "." ++ expected
 
 /-- A reflected response constrains standard RPCs and explicit Get/List signatures.
@@ -895,7 +920,7 @@ private def MethodDecl.validStandardReturn (m : MethodDecl) (d : Descriptor) : B
   let some target := m.resourceTarget | return m.standardReturn.isNone
   if raw.isNone && m.standardReturn.isNone then return true
   let some res := d.resourceFor target.resourceType | return false
-  let rpc := (m.name.splitOn "/").getLast!
+  let rpc := (m.name.splitOn "/").getLastD ""
   let batch := rpc.startsWith "Batch"
   let verb := standardVerbs.find? fun (op,_) => res.rpcName op batch == some rpc
   if !m.standardForm && source.isSome && !verb.any (fun (op,_) => op == "get" || op == "list") then return true
@@ -993,7 +1018,7 @@ An ambiguous item or writer is a registration error even for an explicit policy.
 private def MethodDecl.reflectedAddress (m : MethodDecl) (d : Descriptor) (source : PartialSource)
     (fields : List (String × String)) : Except Unit (Option ResourceTarget) := do
   if source.clientStreaming.getD false || source.serverStreaming.getD false then return none
-  let rpc := (m.name.splitOn "/").getLast!
+  let rpc := (m.name.splitOn "/").getLastD ""
   let batch := rpc.startsWith "Batch"
   let bare := (rpc.dropPrefix "Batch").toString
   let some (op,_) := standardVerbs.find? (fun (op,_) => bare.startsWith op.capitalize && bare != op.capitalize)
@@ -1063,7 +1088,7 @@ private def MethodDecl.validRegistration (m : MethodDecl) (d : Descriptor) : Boo
         source.handlerPolicy.isSome != (m.disposition == .handlerPolicy) then return false
   if source.handlerPolicy.any (fun policy => m.disposition != .handlerPolicy || m.handlerPolicy != some policy) then return false
   let streaming := source.clientStreaming.getD false || source.serverStreaming.getD false
-  let rpc := (m.name.splitOn "/").getLast!
+  let rpc := (m.name.splitOn "/").getLastD ""
   let verb := (rpc.dropPrefix "Batch").toString
   let checkGuards := d.rejectsUnhandledGuards && !streaming && m.disposition != .unimplemented &&
     (verb.startsWith "Create" || verb.startsWith "Update")
@@ -1087,7 +1112,7 @@ private def MethodDecl.validRegistration (m : MethodDecl) (d : Descriptor) : Boo
   let some target := m.resourceTarget | return false
   let some res := d.resourceFor target.resourceType | return false
   let some plural := res.plural | return false
-  let rpc := (m.name.splitOn "/").getLast!
+  let rpc := (m.name.splitOn "/").getLastD ""
   let batch := rpc.startsWith "Batch"
   let some (op, cls) := standardVerbs.find? (fun (op,_) => res.rpcName op batch == some rpc) | return false
   let parent := op == "list" || op == "create"
@@ -1180,7 +1205,7 @@ private def MethodDeclarations.checkRoster (d : Descriptor) :
   | [], imports, usesOperations, required =>
     -- A reflected service is implemented by listing one of its RPCs. An
     -- Operation response also identifies Operations before any imports are listed.
-    let services := (imports.map (fun name => (name.splitOn "/").head!)).eraseDups
+    let services := (imports.map (fun name => (name.splitOn "/").headD "")).eraseDups
     let implemented := if usesOperations then operationsService :: services else services
     !required || implemented.all fun service => (d.serviceRpcs service).any fun methods =>
       methods.all (fun rpc => imports.contains (service ++ "/" ++ rpc))
