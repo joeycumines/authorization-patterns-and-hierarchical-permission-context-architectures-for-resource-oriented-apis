@@ -147,6 +147,27 @@ for (const context of contexts) {
 }
 console.log(`context validation agrees on ${contexts.length} trap vectors`);
 
+// --- entry-point fencing: normalized-record boundary differences -------------
+// index.html 4.1: the public wire always carries requested_anchors on every
+// context. The difference previously recorded here for an absent field did not
+// reproduce: the Lean normalized record defaults it to `some []`, and `any` over
+// an empty list is vacuously true, so both validators accept the absent field.
+// The question stays fenced to normalized entry points because the wire always
+// carries the field.
+const fenceModel = MODEL.interpret({ resources: { Widget: { type: 'widgets.example/Widget', plural: 'widgets', patterns: ['widgets/{widget}'] } },
+  methods: [{ name: 'GetWidget', authz: { standard: {} }, request: { name: { type: 'Widget' } } }] });
+const fenceReply = MODEL.queryPermissionContexts([], fenceModel,
+  { service: 'widgets.example', anchors: [{ resource: 'widgets/w1' }], maxProfile: 'PROFILE_SCOPED_CLAIMS' },
+  { descriptorEtag: 'd', subjectContextId: 'u', snapshotToken: 't', expireTime: 1000000 });
+assert.ok(fenceReply.contexts.length > 0 && fenceReply.contexts.every((c) => Array.isArray(c.requestedAnchors)),
+  'every context the model produces records requested_anchors');
+const absentField = { anchor: ['widgets', 'w1'], claims: [] };
+assert.equal(MODEL.validateContext(absentField, domains), null, 'the JS validator skips an absent requested_anchors');
+const leanAbsent = ask({ op: 'contextValid', keys, resources: wireResources, profile: 'scopedClaims', context: absentField });
+assert.equal(leanAbsent.error === undefined ? leanAbsent.ok : false, true,
+  'the Lean normalized record also accepts an absent requested_anchors');
+console.log('entry-point fencing: requested_anchors agreement pinned, and the wire always carries it');
+
 // --- Supplementary-plane ordering (§4.4): names sort by UTF-16 code units -----
 // U+10000 encodes as the surrogate pair D800 DC00, so it precedes U+E000 even though
 // its code point is larger. Both models must implement the specification's UTF-16 rule,
