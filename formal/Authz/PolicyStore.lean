@@ -273,8 +273,11 @@ def PolicyStore.validSite (s : PolicyStore) : Scope → Bool
   | .collection _ => false
   | .resource p => !p.isEmpty && Domain.validSite (s.catalog.flatMap (·.patterns)) p
 
+/-- Normative application limit (§4.4): rules retained by one policy store snapshot. -/
+def PolicyStore.bounded (s : PolicyStore) : Bool := s.bindings.length ≤ 262144
+
 def PolicyStore.admissible (s : PolicyStore) :=
-  s.descriptor.all Descriptor.valid &&
+  (s.descriptor.all Descriptor.valid && s.bounded) &&
   s.nameResolver.rulesAllowed (s.catalog.flatMap (·.patterns)) (s.bindings.map s.effectiveRule) &&
   s.bindings.all fun b => s.validSite b.scope && (s.effectiveRule b).keys.all (s.acceptsKey b)
 

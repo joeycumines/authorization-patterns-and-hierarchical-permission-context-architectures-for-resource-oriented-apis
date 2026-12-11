@@ -5523,7 +5523,9 @@ function acceptPolicyTransaction(store, writes) {
   const capable = (key, path) => candidate.boundaries.some((b) => b.key === key && reach(b.pattern, path));
   const resources = candidate.descriptor?.resources ?? candidate.resources;
   const catalog = resources.flatMap(r => r.patterns), domain = asWrittenDomain(candidate.asWrittenTypes, resources);
-  const accepted = domain !== null && (!candidate.descriptor || candidate.descriptor.errors.length === 0) && candidate.bindings.every((b) => {
+  /* Normative application limit (§4.4): rules retained by one policy store snapshot. */
+  const accepted = domain !== null && (!candidate.descriptor || candidate.descriptor.errors.length === 0) &&
+    candidate.bindings.length <= 262144 && candidate.bindings.every((b) => {
     const kind = storeScopeKind(candidate, b.path);
     const tag = b.scopeKind || (Array.isArray(b.path) && b.path.length ? 'resource' : 'serviceRoot');
     if (!kind || !namePolicyAllows(domain, catalog, b.path) || (kind === 'serviceRoot' ? tag !== 'serviceRoot' : tag !== 'resource')) return false;
