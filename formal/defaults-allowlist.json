@@ -1,0 +1,101 @@
+{
+  "rule": "Every executable Option.getD / toOption in the audited modules is classified fail-closed. The audit is monotonic: a new unclassified occurrence fails, and a stale entry fails.",
+  "modules": [
+    "Server.lean",
+    "PolicyStore.lean",
+    "Query.lean"
+  ],
+  "allowed": [
+    {
+      "file": "Authz/Server.lean",
+      "code": "opts.extraGuards.getD (fun _ _ _ _ => [])",
+      "fallback": "getD",
+      "category": "absent-extension-default",
+      "reason": "No extra guard bindings: every guard still comes from the descriptor's own binding; adds no permission."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "m.standardBatchWildcards.getD",
+      "fallback": "getD",
+      "category": "derived-conservative-default",
+      "reason": "Absent explicit wildcard list falls back to the wildcards derived from the method's requirements, which is the stricter source."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "let id \u2190 v.getStr?.toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A non-string id aborts the decoder (the do-block fails); it never defaults to a value."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "(request.getObjVal? \"update_mask\").toOption",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent update_mask is the unset value; the write set then falls back to populated semantics (every writable field), which selects all guards, never fewer."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "let readMask (mask : Json) := (Lean.fromJson? (\u03b1 := List String) mask).toOption",
+      "fallback": "toOption",
+      "category": "malformed-is-unset",
+      "reason": "A malformed mask decodes to none and is treated as unset, which widens the guard set (fail-closed), and the agreement checks below reject on structural mismatch."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "entries.getArr?.toOption.any",
+      "fallback": "toOption",
+      "category": "reject-on-mismatch",
+      "reason": "This predicate only returns true when the entries are an array and every item agrees; any decode failure yields false, and the caller returns false (rejects)."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "(item.getObjVal? \"mask\").toOption.all agrees",
+      "fallback": "toOption",
+      "category": "reject-on-mismatch",
+      "reason": "A missing per-item mask is ignored by the agreement check only when the item is not an object or has no mask; a present malformed mask makes agrees fail."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "((request.getObj?).toOption.map (\u00b7.toList)).getD []",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "A non-object request has no fields to compare with hoisted values; every other layer rejects a non-object request before authorization."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "(resolvedBatchParent d m request opts).toOption.join",
+      "fallback": "toOption",
+      "category": "documented-fallback",
+      "reason": "A refused batch parent check falls back to per-item checks (each item is still authorized individually); it never skips an item."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "resolved.toOption.join",
+      "fallback": "toOption",
+      "category": "documented-fallback",
+      "reason": "Same fallback: an unresolvable parent leaves the parent constraint out while per-item authorization still runs."
+    },
+    {
+      "file": "Authz/PolicyStore.lean",
+      "code": "configured.getD []",
+      "fallback": "getD",
+      "category": "recorded-failure",
+      "reason": "An absent as-written domain contributes no patterns and sets configured := false, which rulesAllowed then refuses."
+    },
+    {
+      "file": "Authz/Query.lean",
+      "code": "(queryPermissionContexts view w stamp [p]).toOption",
+      "fallback": "toOption",
+      "category": "error-is-no-answer",
+      "reason": "A refused query yields none: no context, hence no claims and no allow."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "((request.getObj?).toOption.map (\u00b7.toList)).getD []",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "The same expression's toOption occurrence: a non-object request has no fields, and every other layer rejects a non-object request before authorization."
+    }
+  ]
+}

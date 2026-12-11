@@ -293,6 +293,7 @@ function main() {
   command('lake', ['--wfail', 'build'], { cwd: formal });
   audit(html);
   closureAudit();
+  command(process.execPath, ['hack/formal/audit-defaults.js']);
   command(process.execPath, ['hack/run-checks.js']);
   command(process.execPath, ['hack/formal/verify-cases.js']);
   mutations.run();
