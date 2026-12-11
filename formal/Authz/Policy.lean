@@ -41,7 +41,21 @@ structure Claim where
   kind : Kind
   path : Path
   holes : List Path := []
-  deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
+  deriving DecidableEq, Repr, Lean.ToJson
+
+open Lean (Json)
+
+/-- The derived decoder would demand `holes` even though it has a default; the
+JS boundary treats a missing or null field as the default value. -/
+instance : Lean.FromJson Claim where
+  fromJson? j := do
+    let key ← j.getObjValAs? String "key"
+    let kind ← j.getObjValAs? Kind "kind"
+    let path ← j.getObjValAs? Path "path"
+    let holes ← match j.getObjVal? "holes" with
+      | .ok .null | .error _ => pure []
+      | .ok value => Lean.fromJson? value
+    return { key, kind, path, holes }
 
 def Claim.covers (c : Claim) (t : Path) :=
   c.path.isPrefixOf t && !c.holes.any (·.isPrefixOf t)

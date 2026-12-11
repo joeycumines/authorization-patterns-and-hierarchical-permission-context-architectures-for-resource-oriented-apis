@@ -484,7 +484,9 @@ length-prefixed and joined, and the result is a JSON array of the parts.
 
 open Lean (Json)
 
-/-- JavaScript `String(value)` for the scalar JSON forms a proof key carries. -/
+/-- JavaScript `String(value)` for the scalar JSON forms a proof key carries.
+Matches ECMAScript for JSON strings and for integers in the safe range; extreme
+exponent formatting and array/object coercion sit outside this boundary. -/
 def jsScalar (v : Json) : String :=
   match v with
   | .str s => s
@@ -493,8 +495,10 @@ def jsScalar (v : Json) : String :=
   | .null => ""
   | _ => ""
 
+/-- Length-prefixed path part. The prefix counts UTF-16 code units, as ECMAScript's
+`String.length` does, so a supplementary-plane segment counts twice. -/
 def proofPathPart (p : Path) : String :=
-  "path:" ++ String.intercalate "/" (p.map fun s => toString s.length ++ ":" ++ s)
+  "path:" ++ String.intercalate "/" (p.map fun s => toString (utf16Units s).length ++ ":" ++ s)
 
 /-- Every component of the shared proof-cache key. Absent fields are missing. -/
 structure ProofKey where
@@ -559,7 +563,9 @@ def hex16 (n : Nat) : String :=
   let digits := "0123456789abcdef".toList
   String.ofList ((List.range 16).map fun i => digits.getD ((n / 16 ^ (15 - i)) % 16) '0')
 
-/-- The opaque RFC 7232 ETag the reference model formats from a canonical payload. -/
+/-- The opaque RFC 7232 ETag the reference model formats from a canonical payload.
+Surrogate pairs are exact; a lone surrogate cannot be represented in Lean's
+`String` and hashes as U+FFFD after JSON decoding, like `directSnapshotToken`. -/
 def etagHash (payload : String) : String :=
   let units := utf16Units payload
   "\"" ++ hex16 (fnv1a 0xcbf29ce484222325 units false) ++

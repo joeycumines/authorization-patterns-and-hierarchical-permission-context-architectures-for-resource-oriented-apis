@@ -265,7 +265,10 @@ def timestamp (value : Json) : Option Nat := do
     else pure (0, rest.toString)
     guard (zone == "Z" || (zone.length == 6 && (zone.startsWith "+" || zone.startsWith "-")))
     let parsed ← (Std.Time.DateTime.fromISO8601String (base ++ zone)).toOption
-    return (parsed.toTimestamp.toMillisecondsSinceUnixEpoch.val + (ms : Int)).toNat
+    let total := parsed.toTimestamp.toMillisecondsSinceUnixEpoch.val + (ms : Int)
+    -- Receipt clocks are non-negative milliseconds since the epoch (§3.8).
+    guard (total ≥ 0)
+    return total.toNat
   let n ← natural value
   guard (n ≤ 9007199254740991)
   return n

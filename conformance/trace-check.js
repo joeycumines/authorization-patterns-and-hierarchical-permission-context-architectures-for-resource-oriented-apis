@@ -15,6 +15,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname);
 const oracle = path.join(root, '..', 'formal', '.lake', 'build', 'bin', 'authz-oracle');
 const KINDS = ['dispatch', 'receive', 'denied', 'signIn'];
+const redaction = require('./traces/redaction-gate.js');
 
 function structural(trace) {
   const problems = [];
@@ -53,6 +54,7 @@ const cases = [
 for (const expected of cases) {
   const trace = JSON.parse(fs.readFileSync(path.join(root, 'examples', 'traces', expected.file), 'utf8'));
   assert.deepEqual(structural(trace), [], `${expected.file}: the trace must satisfy its structural invariants`);
+  assert.deepEqual(redaction.problems(trace), [], `${expected.file}: the trace must pass the redaction gate`);
   assert.notDeepEqual(structural({ ...trace, events: [{ kind: 'receive' }] }), [],
     'the invariant check must catch a receive without virtual time');
   if (!fs.existsSync(oracle)) {

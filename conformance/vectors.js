@@ -46,8 +46,9 @@ const timestamps = [
   '2026-11-23T12:00:00+01:00',
   '2026-11-23T12:00:00.123456+01:00'
 ];
-// Impossible calendar day, missing zone, and year zero are refused at both boundaries.
-const malformedTimestamps = ['2026-02-30T12:00:00Z', '2026-11-23T12:00:00', '0000-01-01T00:00:00Z'];
+// Impossible calendar day, missing zone, year zero, and a pre-epoch instant are
+// refused at both boundaries (receipt clocks are non-negative).
+const malformedTimestamps = ['2026-02-30T12:00:00Z', '2026-11-23T12:00:00', '0000-01-01T00:00:00Z', '1969-12-31T23:59:59Z'];
 
 // index.html 4.4: names sort by UTF-16 code units. U+10000 is the surrogate pair
 // D800 DC00, so it precedes U+E000 even though its code point is larger.

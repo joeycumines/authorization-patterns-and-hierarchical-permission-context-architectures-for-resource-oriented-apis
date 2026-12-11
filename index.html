@@ -4917,7 +4917,7 @@ function directGrants(grants, keys, ceilings = [], credential = null) {
   }
   return { ok: true, grants: narrowedList };
 }
-const usableAt = (claims, key) => claims.filter((c) => c.key === key && c.kind === 'ALLOW').map((c) => ({ path: c.path, holes: c.holes }));
+const usableAt = (claims, key) => claims.filter((c) => c.key === key && c.kind === 'ALLOW').map((c) => ({ path: c.path, holes: c.holes || [] }));
 
 /* ---------- 4. Decision and projection (§1.2, §3.6) ---------- */
 const PREDICATES = { owner: (attrs) => attrs?.owner == null ? 'UNRESOLVED' : attrs.owner === 'alice' };
@@ -6457,7 +6457,9 @@ function parseExpireTime(t) {
   if (!year || month < 1 || month > 12 || day < 1 || day > days[month - 1] ||
       hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return null;
   const ms = Date.parse(t);
-  return Number.isFinite(ms) ? ms : null;
+  // Receipt clocks are non-negative milliseconds since the epoch; a pre-epoch
+  // timestamp is malformed for this contract on both models.
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 function snapshotClock(opts) {
   return parseExpireTime(opts?.now === undefined ? Date.now() : opts.now);
