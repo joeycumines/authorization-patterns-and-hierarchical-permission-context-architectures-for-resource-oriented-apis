@@ -1172,8 +1172,9 @@ private def Descriptor.validExplicitPermissions (d : Descriptor) := d.declaredMe
       sources.all fun src => src.requirements.all (m.matchesRequirements d)
 
 /-- Walk the declared roster while carrying the accumulated import, Operations,
-and required-API facts. Structural recursion keeps the cost linear in the roster;
-the equivalent `Id.run do` loop with mutable state compiled to quadratic code. -/
+and required-API facts. Structural recursion avoids the quadratic code the
+equivalent `Id.run do` loop with mutable state compiled to; the per-entry
+method lookup is still a linear scan of the roster. -/
 private def MethodDeclarations.checkRoster (d : Descriptor) :
     List (String × MethodDeclarations) → List String → Bool → Bool → Bool
   | [], imports, usesOperations, required =>
@@ -1236,7 +1237,8 @@ private def Descriptor.modernRevision (d : Descriptor) : Bool :=
   d.proto2Features.isEmpty &&
   d.resources.length ≤ 2048 &&
   d.resources.all (fun r => r.patterns.length ≤ 64) &&
-  d.methods.length ≤ 4096 &&
+  -- Reflected methods with no declaration are not declared RPCs (§4.4).
+  (d.methods.filter (fun m => m.disposition != .undeclared)).length ≤ 4096 &&
   d.guardSources.all (fun sources => sources.all fun s => s.guards.length ≤ 8192)
 
 def Descriptor.valid (d : Descriptor) : Bool :=

@@ -3961,8 +3961,6 @@ function interpret(desc, opts = {}) {
     resByKey.set(key, rec);
     resByFull.set(fullType, rec);
   }
-  /* Normative application limits (§4.4): resource types in one interpreted catalog. */
-  if (resByFull.size > 2048) fail('descriptor', 'more than 2048 resource types in one API catalog');
   let explicitService = null;
   /* AIP-149: api_service has no presence tracking, so an empty string is the unset value. */
   if (desc.apiService !== undefined && desc.apiService !== '') {
@@ -3997,12 +3995,6 @@ function interpret(desc, opts = {}) {
   const parsedResources = new Map();
   const tokenOk = (s) => segmentOk(s) && !/[{}*]/.test(s);
   for (const { fullType, res } of resByFull.values()) {
-    /* Normative application limits (§4.4): binding patterns declared on one resource type,
-       and the name segment limit on each pattern (a pattern is a schema for names). */
-    if (Array.isArray(res.patterns) && res.patterns.length > 64) { fail(fullType, 'more than 64 binding patterns on one resource type'); continue; }
-    if (Array.isArray(res.patterns) && res.patterns.some((p) => (typeof p === 'string' ? p.split('/').length : Array.isArray(p) ? p.length : 0) > 256)) {
-      fail(fullType, 'more than 256 segments in a binding pattern'); continue;
-    }
     const patterns = Array.isArray(res.patterns) ? res.patterns.map((pattern) => {
       if (typeof pattern === 'string') return parsePattern(pattern);
       if (!Array.isArray(pattern)) return null;
@@ -4011,7 +4003,7 @@ function interpret(desc, opts = {}) {
         : Array.from({ length: count }, (_, i) => 'id' + i);
       return { segs: pattern, vars };
     }) : [];
-    if (patterns.length && patterns.every((p) => p && p.segs.length && p.segs.length <= 256 &&
+    if (patterns.length && patterns.every((p) => p && p.segs.length &&
         p.segs.every((s, i) => i % 2 ? s === '*' : tokenOk(s)) &&
         p.vars.length === Math.floor(p.segs.length / 2) && p.vars.every(tokenOk) &&
         new Set(p.vars).size === p.vars.length)) parsedResources.set(fullType, patterns);
@@ -4446,6 +4438,11 @@ function interpret(desc, opts = {}) {
     if (res.external && !referencedTypes.has(fullType)) continue;
     if (parsedResources.has(fullType)) {
       const parsed = parsedResources.get(fullType);
+      /* Normative application limits (§4.4) on the interpreted catalog: binding patterns
+         per resource type, and the name segment limit on each pattern (a pattern is a
+         schema for names). An unreferenced external import is not part of the catalog. */
+      if (parsed.length > 64) { fail(type, 'more than 64 binding patterns on one resource type'); continue; }
+      if (parsed.some((p) => p.segs.length > 256)) { fail(type, 'more than 256 segments in a binding pattern'); continue; }
       const patterns = parsed.map(p => p.segs);
       resources.push({ type: fullType, plural: res.plural, patterns, named: parsed.map(p => nameVars(p.segs, p.vars)) });
       resourcePatterns.push(...patterns);
@@ -4467,6 +4464,9 @@ function interpret(desc, opts = {}) {
     else if (typeof res.plural === 'string' && res.plural && plurals.has(res.plural)) fail(type, 'shares the plural `' + res.plural + '` with ' + plurals.get(res.plural));
     else if (typeof res.plural === 'string' && res.plural) plurals.set(res.plural, type);
   }
+  /* Normative application limits (§4.4): resource types in one interpreted catalog (an
+     unreferenced external import is not part of it). */
+  if (resources.length > 2048) fail('descriptor', 'more than 2048 resource types in one API catalog');
   const seenPatterns = new Set();
   for (const pattern of resourcePatterns) {
     const shape = pattern.join('/');
@@ -4555,7 +4555,7 @@ function etagHash(payload) {
 const splitPath = (p) => { const out = []; let cur = '', quoted = false; for (const ch of String(p)) { if (ch === '`') { quoted = !quoted; continue; } if (ch === '.' && !quoted) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
 const segsMatch = (a, b) => a.length === b.length && a.every((x, i) => x === '*' || b[i] === '*' || x === b[i]);
 const maskPathOk = (p) => { let quoted = false; for (const ch of String(p)) if (ch === '`') quoted = !quoted;
-  return !quoted && splitPath(p).every((s) => s.length > 0) && splitPath(p).filter((s) => s === '*').length <= 8; };
+  return !quoted && splitPath(p).every((s) => s.length > 0); };
 const fieldMeta = (fields, segs) => { for (const k of Object.keys(fields)) { const ks = splitPath(k); if (ks.length === segs.length && ks.every((x, i) => x === '*' || x === segs[i])) return fields[k]; } return undefined; };
 const isStrArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const writable = (paths, fields) => (Array.isArray(paths) && fields && typeof fields === 'object' ? paths : []).filter((p) => {
@@ -4577,8 +4577,6 @@ function effectiveMask(req, fields) {
   /* Fail closed on malformed non-array or non-string mask/populated entries so bad inputs never bypass field guards. */
   if (req.mask !== undefined && !isStrArray(req.mask)) return allWritable();
   if (req.populated !== undefined && !isStrArray(req.populated)) return allWritable();
-  /* Normative application limit (§4.4): update-mask paths in one request. */
-  if ((req.mask || []).length > 1024 || (req.populated || []).length > 1024) return allWritable();
   // A malformed path (an empty segment or an unbalanced backtick) fails closed:
   // widening to every writable field only adds guard checks.
   if (req.mask !== undefined && !req.mask.every(maskPathOk)) return allWritable();
@@ -6184,7 +6182,7 @@ function queryAnchors(req, resolve, access, isName, isIndirect, subject, validat
       return p && nameWithinLimits(p) && (p.length ? { name: p.join('/') } : { root: true });
     });
     const validName = name => {
-      if (typeof name !== 'string' || !name.split('/').every(segmentOk)) return false;
+      if (typeof name !== 'string' || !name.split('/').every(segmentOk) || !nameWithinLimits(name.split('/'))) return false;
       const valid = isName(name);
       if (typeof valid !== 'boolean') throw new TypeError('resource catalog must return a boolean');
       return valid;
@@ -6462,11 +6460,12 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
       validated.push({ claim, keys: sets.get(id) });
     }
     if (validated.length !== groups.length) continue;
-    const claims = validated.flatMap(({ claim, keys }) => keys.map(key => ({ ...claim, key })));
-    /* Normative application limits (§4.4): an over-limit name is discarded like a malformed one. */
+    /* Normative application limits (§4.4): an over-limit name is discarded like a malformed
+       one, and the claim count is refused before the expansion is built. */
     if (!nameWithinLimits(anchor) || !requested.every(nameWithinLimits) ||
-        claims.some((cl) => !nameWithinLimits(cl.path) || cl.holes.some((h) => !nameWithinLimits(h)))) continue;
-    if (claims.length > 8192) return { error: 'more than 8192 claims in one context' };
+        validated.some(({ claim }) => !nameWithinLimits(claim.path) || claim.holes.some((h) => !nameWithinLimits(h)))) continue;
+    if (validated.reduce((n, { keys }) => n + keys.length, 0) > 8192) return { error: 'more than 8192 claims in one context' };
+    const claims = validated.flatMap(({ claim, keys }) => keys.map(key => ({ ...claim, key })));
     const ctx = { ...c, anchor, requestedAnchors: requested, claims };
     if (localProfile !== undefined) ctx.profile = localProfile;
     // A caller can decode groups separately from the envelope carrying their profile.
@@ -6745,8 +6744,10 @@ function capabilityDiff(oldArg, newArg, roles) {
   if (oldIsInterp !== newIsInterp) throw Error('capabilityDiff requires both arguments to be interpretations or both to be key maps');
   const isInterp = oldIsInterp && newIsInterp;
   const oldKeys = isInterp ? oldArg.keys : oldArg, newKeys = isInterp ? newArg.keys : newArg;
-  const out = {};
-  for (const [name, selectors] of Object.entries(roles)) {
+  /* A null prototype keeps a role named __proto__ an ordinary own entry, and only an
+     object is a role map (matching the Lean model). */
+  const out = Object.create(null);
+  for (const [name, selectors] of roles && typeof roles === 'object' && !Array.isArray(roles) ? Object.entries(roles) : []) {
     const held = (ks) => !validGrantSelectors({ selectors }, ks) ? []
       : Object.values(ks).filter((k) => selectors.some((s) => selects(s, k))).map((k) => k.key);
     const before = held(oldKeys), after = held(newKeys);

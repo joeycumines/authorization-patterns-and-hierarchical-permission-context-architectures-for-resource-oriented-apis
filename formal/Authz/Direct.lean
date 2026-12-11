@@ -719,7 +719,10 @@ new interpretation. The selector messages mirror index.html exactly. -/
 
 mutual
 /-- A JSON value rendered the way JavaScript string concatenation renders it in
-the selector messages. Non-integral numbers are outside the modeled fragment. -/
+the selector messages: an array is Array.prototype.toString (null elements are
+empty and nested arrays flatten). Number formatting follows Lean's JsonNumber
+decimal form, which agrees with JavaScript for ordinary magnitudes but not for
+exponent notation - a recorded representation boundary. -/
 def jsonText : Json → String
   | .null => "null"
   | .bool b => if b then "true" else "false"
@@ -729,8 +732,8 @@ def jsonText : Json → String
   | .obj _ => "[object Object]"
 def jsonTextList : List Json → String
   | [] => ""
-  | [x] => jsonText x
-  | x :: xs => jsonText x ++ "," ++ jsonTextList xs
+  | [x] => if x == .null then "" else jsonText x
+  | x :: xs => (if x == .null then "" else jsonText x) ++ "," ++ jsonTextList xs
 end
 
 def jsonField? (j : Json) (name : String) : Option Json := (j.getObjVal? name).toOption

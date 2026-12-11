@@ -71,9 +71,15 @@ const SIZES = {
   keys: { cap: 4096, make: (n) => replyOf({ contexts: [contextOf(0, [claimOf(1, 0)])],
     keySets: [{ id: 1, keys: keysOf(n, 'k') }] }) },
   claims: { cap: 8192, make: (n) => {
-    const half = 4096, sets = [{ id: 1, keys: keysOf(half, 'a') }, { id: 2, keys: keysOf(half, 'b') }];
-    const claims = [claimOf(1, 0), claimOf(2, 0)];
-    if (n > 2 * half) sets.push({ id: 3, keys: keysOf(n - 2 * half, 'c') }), claims.push(claimOf(3, 0));
+    // Fill key sets to their own cap so the expanded claim count is exactly n.
+    const sets = [], claims = [];
+    let left = n;
+    for (let id = 1; left > 0; id++) {
+      const take = Math.min(left, 4096);
+      sets.push({ id, keys: keysOf(take, String.fromCharCode(96 + id)) });
+      claims.push(claimOf(id, 0));
+      left -= take;
+    }
     return replyOf({ contexts: [contextOf(0, claims)], keySets: sets });
   } },
 };

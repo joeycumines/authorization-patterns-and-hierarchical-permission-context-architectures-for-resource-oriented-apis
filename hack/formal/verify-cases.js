@@ -381,9 +381,14 @@ function capabilityDiffCases() {
   // interpretation's selector errors are reported together.
   const base = api.FIXTURE;
   const withoutExpunge = { ...base, methods: base.methods.filter((x) => x.name !== 'ExpungeWidget') };
+  const withMethod = (name, change) => ({ ...base, methods: base.methods.map((x) => (x.name === name ? { ...x, ...change } : x)) });
   const variants = [
     [base, base],
     [withoutExpunge, base],
+    // A real derived-effect change renders a non-empty effectChanges list.
+    [base, withMethod('GetWidget', { authz: { requirements: [
+      { accessClass: 'READ', operation: 'get', targetField: 'name' },
+      { accessClass: 'DELETE', operation: 'delete', targetField: 'name' }] } })],
     [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }],
     [base, { ...base, resources: { ...base.resources, Widget: { ...base.resources.Widget, plural: 'gadgets' } } }]
   ];

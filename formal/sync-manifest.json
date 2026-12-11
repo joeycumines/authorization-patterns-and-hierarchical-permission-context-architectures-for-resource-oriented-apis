@@ -3,10 +3,10 @@
   "version": "v1.8",
   "source": "../index.html",
   "hashes": {
-    "documentSha256": "d6cce42e80624d540642def173573530f2370459d88c20188ab6c777d284ba68",
-    "modelSha256": "f1bdc9a7d1f24cb4fd0b5b94377302ee56c2f645ac180acb65038578ad3c79f3",
+    "documentSha256": "cc94f8bcdaf407968378178e0aa958f1248fb4cde5f638f2e7be07ae14cef1f9",
+    "modelSha256": "acf6a2e3c88d90520ed02422e34126b55189ea1a7127ccff311c9c71b948e112",
     "versionHeaderSha256": "24782a9b3dcd41d95c8b516c96edc207a19bd065af57663acafa9605f07325b9",
-    "leanSourcesSha256": "ecead8eeda0c1b7d8aed525cd5fc0b92768e38e876714cb58a95b3f7f412d006",
+    "leanSourcesSha256": "d03518943e9e8abf35c16848a1ee87656315645c1d976df8a55ea89f800dbd93",
     "toolchainSha256": "651c41992ea41c7934cf0f6859bdc3d179ecb762e50d34569947c7fb3d82e1fc"
   },
   "sections": {

@@ -453,12 +453,12 @@ private def checkedContexts (keys : KeyDomains) (declared : Option Profile) (inp
     let .ok ⟨raw,hl⟩ := observedOk (wireList c "claims" protoJson) | continue
     if profile == .grantShaped && (c.getObjVal? "requiresScopedClaims").toOption == some (.bool true) then continue
     let some ⟨groups,hg⟩ := observedSome (raw.mapM (group keys sets.val profile anchor (wire.getObjVal? "keySets").isOk nativeKinds protoJson)) | continue
-    let claims := groups.flatMap Group.expand
-    -- Normative application limits (§4.4): an over-limit name is discarded like
-    -- a malformed one, then the claims count refuses the response.
+    -- Normative application limits (§4.4): an over-limit name is discarded like a
+    -- malformed one, and the claim count is refused before the expansion is built.
     if !nameWithinLimits anchor || !asks.all nameWithinLimits ||
-        claims.any (fun cl => !nameWithinLimits cl.path || cl.holes.any (!nameWithinLimits ·)) then continue
-    if claims.length > 8192 then throw "more than 8192 claims in one context"
+        groups.any (fun g => !nameWithinLimits g.path || g.holes.any (!nameWithinLimits ·)) then continue
+    if (groups.map (fun g => g.keys.length)).sum > 8192 then throw "more than 8192 claims in one context"
+    let claims := groups.flatMap Group.expand
     let expires := match c.getObjVal? "expireTime", c.getObjVal? "expires" with
       | .ok v, _ => some ((timestamp v).getD 0)
       | _, .ok .null => none
