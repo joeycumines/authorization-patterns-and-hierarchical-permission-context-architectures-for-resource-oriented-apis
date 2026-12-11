@@ -95,7 +95,21 @@ const protoJsonTraps = [
     { anchor: { resource: 'widgets/w2' }, requestedAnchors: [{ resource: 'widgets/A' }], claims: [] }] }), false, true],
   ['unknown claim kind', protoJsonEnvelope({ contexts: [{ anchor: { resource: 'widgets/w1' },
     claims: [{ keySet: 1, kind: 'FUTURE', scope: { resource: 'widgets/w1' } }] }] }), true, false],
-  ['unknown envelope field', protoJsonEnvelope({ futureField: { nested: true } }), true, false]
+  ['unknown envelope field', protoJsonEnvelope({ futureField: { nested: true } }), true, false],
+  // Quoted integer grammar follows the reference runtime: no surrounding whitespace,
+  // no leading plus or zeros, but integral float and exponent forms are accepted.
+  ['quoted id leading space', protoJsonEnvelope({ keySets: [{ id: ' 1', keys: ['widgets.get'] }] }), false, true],
+  ['quoted id trailing space', protoJsonEnvelope({ keySets: [{ id: '1 ', keys: ['widgets.get'] }] }), false, true],
+  ['quoted integral float id', protoJsonEnvelope({ keySets: [{ id: '1.0', keys: ['widgets.get'] }],
+    contexts: [{ anchor: { resource: 'widgets/w1' }, claims: [{ keySet: 1, kind: 'ALLOW', scope: { resource: 'widgets/w1' } }] }] }), true, false],
+  ['quoted leading zero id', protoJsonEnvelope({ keySets: [{ id: '01', keys: ['widgets.get'] }] }), false, true],
+  ['quoted plus id', protoJsonEnvelope({ keySets: [{ id: '+1', keys: ['widgets.get'] }] }), false, true],
+  ['quoted max int32 id', protoJsonEnvelope({ keySets: [{ id: '2147483647', keys: ['widgets.get'] }] }), true, false],
+  ['quoted over int32 id', protoJsonEnvelope({ keySets: [{ id: '2147483648', keys: ['widgets.get'] }] }), false, true],
+  ['unquoted fractional id', protoJsonEnvelope({ keySets: [{ id: 1.5, keys: ['widgets.get'] }] }), false, true],
+  ['single value for repeated key sets', protoJsonEnvelope({ keySets: { id: 1, keys: ['widgets.get'] } }), false, true],
+  ['null repeated key sets', protoJsonEnvelope({ keySets: null }), true, false],
+  ['lowercase profile name', protoJsonEnvelope({ profile: 'profile_scoped_claims' }), false, true]
 ];
 
 module.exports = { segments, timestamps, malformedTimestamps, supplementaryPlane, maxSafeCounter,
