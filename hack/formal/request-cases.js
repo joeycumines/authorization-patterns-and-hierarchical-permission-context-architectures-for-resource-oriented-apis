@@ -2756,6 +2756,15 @@ function requestCases(api, check, rng) {
       counts.nativeErrorBranches++;
     }
   }
+  // name.maxSegments/maxBytes at the request-binding boundary: a name at the
+  // limit binds, one byte more is unbound.
+  {
+    const fixed = 'companies/A/teams/B/widgets/'.length;
+    for (const bytes of [65535, 65536, 65537]) {
+      recorder.requirementsFor(I, 'GetWidget',
+        { name: ['companies', 'A', 'teams', 'B', 'widgets', 'x'.repeat(bytes - fixed)] });
+    }
+  }
   return counts;
 }
 

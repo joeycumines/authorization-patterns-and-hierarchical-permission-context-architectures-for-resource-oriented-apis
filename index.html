@@ -4723,7 +4723,7 @@ function hoistedItemField(method, path) {
 }
 
 function matchesRequestPattern(bindings, variables, target) {
-  return regionSegmentsOk(target) && bindings.some(({p, vars}) => {
+  return regionSegmentsOk(target) && nameWithinLimits(target) && bindings.some(({p, vars}) => {
     let index = -1;
     return p.length === target.length && p.every((part, i) => {
       if (part === '*') { index++; return target[i] !== '-' || variables.includes(vars[index]); }
@@ -4732,7 +4732,7 @@ function matchesRequestPattern(bindings, variables, target) {
   });
 }
 function bindRequirement(I, m, r, req, first, sources = null, resolvePrefix = null) {
-  const nameOk = (r, t) => nameSegmentsOk(t) && r.patterns.some((p) => p.length === t.length && p.every((s, i) => s === '*' || s === t[i]));
+  const nameOk = (r, t) => nameSegmentsOk(t) && nameWithinLimits(t) && r.patterns.some((p) => p.length === t.length && p.every((s, i) => s === '*' || s === t[i]));
   const itemCondition = r.condition && r.condition.includes('[]');
   if (r.condition && !itemCondition && req[r.condition] !== true) return null;
   let pairs = [], unbound = false;

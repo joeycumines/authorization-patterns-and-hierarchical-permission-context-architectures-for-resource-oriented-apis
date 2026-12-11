@@ -164,7 +164,8 @@ private def bindValue (d : Descriptor) (m : MethodDecl) (r : Requirement) {reque
   let supplied := if inheritParent && !emptyParent parent then suppliedPath parent (.field "parent")
     else if empty then some ⟨[], Or.inl rfl⟩ else suppliedPath raw origin
   let some ⟨supplied, suppliedHere⟩ := supplied | return none
-  if !supplied.all (fun s => s == "-" || segmentOk s) then return none
+  -- Normative application limits (§4.4): one resource name is at most 256 segments and 64 KiB.
+  if !nameWithinLimits supplied || !supplied.all (fun s => s == "-" || segmentOk s) then return none
   if (r.perItem || r.parentOf) && supplied.contains "-" then return none
   let patterns := if r.parentOf then (d.resourceFor r.info.resourceType).elim [] (·.patterns)
     else r.patterns
