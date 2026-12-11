@@ -388,4 +388,23 @@ def offerRequest (d : Descriptor) (state : ClientState) (methodName : String)
   if result.operation == .defer then return .single .defer
   return .partialBatch result
 
+/-- The reason-bearing counterpart of `offerRequest`, modeled exactly where the
+JS `offerDetailed` surface is a plain verdict object: a statically available,
+declarative, non-partial method. Other cases are refused (the JS surface has
+reasons for availability and per-item results that are not modeled yet). -/
+def offerRequestDetailed (d : Descriptor) (state : ClientState) (methodName : String)
+    (request : Json) (now : Nat) (ceiling : Ceiling := none)
+    (unresolved : Path → Option (List Nat) := fun _ => some [])
+    (guards : GuardBindings := fun _ _ _ _ => []) (maximum : Option Profile := some .scopedClaims) :
+    Except String DetailedVerdict := do
+  let method := d.method? methodName
+  unless methodAvailable method ceiling do throw "unavailable"
+  let some m := method | throw "defer"
+  unless m.disposition == .requirements do throw "defer"
+  if partialFor m request then throw "partial"
+  let reqs := offerBindings d m request unresolved guards
+  let domains := d.keyDomains
+  let state := if state.service = d.service then state else { state with history := [] }
+  return offerDetailed state domains ceiling (reqs.map (·.forClient none)) now maximum
+
 end Authz

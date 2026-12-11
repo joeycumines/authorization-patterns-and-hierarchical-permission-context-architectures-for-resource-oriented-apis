@@ -376,6 +376,31 @@ function effectDiffCases() {
   }
 }
 
+function offerDetailedCases() {
+  // The reason-bearing offer is compared exactly where the JS surface returns a
+  // plain verdict object: available, declarative, non-partial methods.
+  const { A, OPS } = api.simulatorFixtures();
+  const I = m.interpret(api.FIXTURE), d = c.descriptor(api.FIXTURE, I);
+  const domains = Object.fromEntries(Object.values(I.keys).map((k) => [k.key, k.patterns]));
+  const detail = (x) => ({ verdict: x.verdict.toLowerCase(), ...(x.reason ? { reason: x.reason.toLowerCase() } : {}) });
+  const profile = 'SCOPED_CLAIMS';
+  let compared = 0;
+  for (const selectors of Object.values(api.ROLES)) {
+    const rules = m.rulesFromGrants([{ scope: A, selectors }], I.keys);
+    const snap = { seq: 1, profile, contexts: [m.projectContext(rules, I.keys, [], { profile })] };
+    for (const { method, request } of Object.values(OPS)) {
+      if (!m.methodAvailable(I, method, {}).available) continue;
+      if (I.methods[method]?.disposition !== 'REQUIREMENTS') continue;
+      if (m.partialFor(I.methods[method], request)) continue;
+      const got = m.offerDetailed(I, [snap], domains, method, request, {});
+      if (got.partial) continue;
+      compare({ op: 'offerDetailed', descriptor: d, method, request, state: c.frameState(I.apiService, snap), now: 1 }, detail(got));
+      compared++;
+    }
+  }
+  assert.ok(compared > 0, 'the detailed offer parity must exercise at least one case');
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -596,6 +621,7 @@ usableAtCases();
 etagHashCases();
 descriptorEtagCases();
 effectDiffCases();
+offerDetailedCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

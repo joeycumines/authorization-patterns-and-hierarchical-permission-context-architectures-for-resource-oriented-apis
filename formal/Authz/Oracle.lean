@@ -472,6 +472,18 @@ def handle (j : Json) : Except String Json := do
     match result with
     | .single v => return toJson v
     | .partialBatch v => return toJson v
+  | "offerDetailed" =>
+    let .ok ceiling := callerCredential j | throw "unavailable"
+    let mappings : List (Path × Option (List Nat)) ← optional j "unresolved" []
+    let d : Descriptor ← field j "descriptor"
+    let detailed ← offerRequestDetailed d (← clientState j d.keyDomains)
+      (← field j "method") (← field j "request") (← field j "now")
+      ceiling (fun path => (mappings.lookup path).getD (some [])) (maximum := evaluationProfile j)
+    -- An unset optional reason is omitted, as ProtoJSON omits it on the JS side.
+    return Json.mkObj ([("verdict", toJson detailed.verdict)] ++
+      match detailed.reason with
+      | some reason => [("reason", toJson reason)]
+      | none => [])
   | "authorize" =>
     let d : Descriptor ← field j "descriptor"
     let method ← field j "method"

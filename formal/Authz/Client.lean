@@ -731,12 +731,44 @@ structure ActiveRequirement where
   deferBinding : Bool := false
   deriving Repr, Lean.FromJson, Lean.ToJson
 
+/-- The policy fold over every bound target. -/
+def offerFold (s : ClientState) (keys : KeyDomains) (requirements : List ActiveRequirement)
+    (now : Nat) (maximum : Option Profile) : Verdict :=
+  combine ((requirements.flatMap (·.targets)).map fun t => evaluateBinding s keys t now maximum)
+
 def offer (s : ClientState) (keys : KeyDomains) (ceiling : Ceiling)
     (requirements : List ActiveRequirement) (now : Nat) (maximum : Option Profile := some .scopedClaims) : Verdict :=
   if requirements.isEmpty then .defer
   else if requirements.any (fun r => !ceiling.permits r.info) then .deny
   else if requirements.any (fun r => r.deferBinding || r.targets.isEmpty) then .defer
-  else combine ((requirements.flatMap (·.targets)).map fun t => evaluateBinding s keys t now maximum)
+  else offerFold s keys requirements now maximum
+
+/-- Why a detailed offer refuses: the credential ceiling or the policy fold. -/
+inductive OfferReason where
+  | ceiling | policy
+  deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
+
+/-- A verdict with its justification, the model of the JS `offerDetailed`
+surface for singular and atomic offers. -/
+structure DetailedVerdict where
+  verdict : Verdict
+  reason : Option OfferReason := none
+  deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
+
+def offerDetailed (s : ClientState) (keys : KeyDomains) (ceiling : Ceiling)
+    (requirements : List ActiveRequirement) (now : Nat) (maximum : Option Profile := some .scopedClaims) : DetailedVerdict :=
+  if requirements.isEmpty then ⟨.defer, none⟩
+  else if requirements.any (fun r => !ceiling.permits r.info) then ⟨.deny, some .ceiling⟩
+  else if requirements.any (fun r => r.deferBinding || r.targets.isEmpty) then ⟨.defer, none⟩
+  else
+    let v := offerFold s keys requirements now maximum
+    ⟨v, if v == .deny then some .policy else none⟩
+
+theorem offerDetailed_verdict {s keys ceiling requirements now maximum} :
+    (offerDetailed s keys ceiling requirements now maximum).verdict =
+      offer s keys ceiling requirements now maximum := by
+  unfold offerDetailed offer
+  repeat (split <;> simp_all)
 
 structure PartialOffer where
   operation : Verdict
