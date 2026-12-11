@@ -11,7 +11,13 @@
     "Grants.lean",
     "Direct.lean",
     "Oracle.lean",
-    "RequestOracle.lean"
+    "RequestOracle.lean",
+    "ClientSoundness.lean",
+    "Domain.lean",
+    "ListingOrder.lean",
+    "Lookup.lean",
+    "Policy.lean",
+    "SingleSnapshot.lean"
   ],
   "allowed": [
     {
@@ -1238,6 +1244,405 @@
       "fallback": "toOption",
       "category": "absent-member-is-unset",
       "reason": "An absent target is not the allow marker, so the status is not ok (fail-closed)."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _ => throw \"invalid requested profile\"",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown requested profile is thrown, never defaulted."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "if protoJson && values.any (fun | .null => true | _ => false) then throw (\"null element in \" ++ name)",
+      "fallback": "wildcard",
+      "category": "neutral-arm",
+      "reason": "The wildcard arm only distinguishes non-null elements in a null-element scan."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _ => some raw",
+      "fallback": "wildcard",
+      "category": "neutral-arm",
+      "reason": "A non-string JSON value passes unchanged to the number decoder, which still has to accept it."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _ => match \u2190 natural value with",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown profile number decodes to none. An unknown claim-kind number decodes to none."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| 1 => some .grantShaped | 2 => some .scopedClaims | _ => none",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "Nested unknown profile number decodes to none."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| 1 => some .allow | 2 => some .deny | 3 => some .conditional | _ => none",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "Nested unknown claim-kind number decodes to none."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _ => do",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A non-string resource/collection value must decode as a path object or the scope is refused."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _ => none",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown scope tag yields no scope."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _ => false",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown saved scope kind disagrees, so the guard rejects."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "match a with | .var _ => true | _ => false)",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "At a wildcard position only a variable atom is accepted; a literal fails the check."
+    },
+    {
+      "file": "Authz/ClientSoundness.lean",
+      "code": "| _ => True",
+      "fallback": "wildcard",
+      "category": "statement-default",
+      "reason": "A non-receive event carries no projector obligation; this is a specification statement, not a runtime default."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => []",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "Pattern.literals returns the leading literals; a variable ends the prefix."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => p.dropLast",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "Pattern.parent drops the last segment; only a trailing variable drops two."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => .invalid",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown profile number is invalid."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => none",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown partial-success spelling decodes to none. A non-string array element yields no path. A non-array yields no path. A non-array yields no paths."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => .sources <$> Lean.fromJson? j",
+      "fallback": "wildcard",
+      "category": "decoder-default",
+      "reason": "A non-boolean MethodDeclarations payload is decoded as sources, and fromJson? still validates every entry."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => false",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A full type name that is not service/Type is rejected."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => d.sourceService",
+      "fallback": "wildcard",
+      "category": "neutral-arm",
+      "reason": "With no source service the wildcard keeps the declared sourceService."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "| _ => m.requirements.isEmpty) &&",
+      "fallback": "wildcard",
+      "category": "strict-default",
+      "reason": "A non-requirements disposition requires an empty requirement list."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ => \"\"",
+      "fallback": "wildcard",
+      "category": "neutral-arm",
+      "reason": "Scalar rendering for objects and arrays is empty in the cache-key part renderer; every key part is presence-checked before use."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ => throw \"session snapshot missing\"",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A missing or non-string session field throws."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ =>",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "The default arm renders non-handler-policy, non-unimplemented methods from their requirements. Scalars are reported malformed; the wildcard arm is the object or array selector case."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ => explicit",
+      "fallback": "wildcard",
+      "category": "neutral-arm",
+      "reason": "Both branches return the same explicit list."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ => none",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "An unknown access class string decodes to none. A non-string access class decodes to none."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "let typeOk := match typ with | some (.str t) => d.declaresSelectorType t | _ => false",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A non-string selector type is not a declared type."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "if !(match o with | .str s => identifierOk s | _ => false) then",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A non-string operation is not an identifier."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ => [label ++ \": empty selectors\"]",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A non-array selector group reports empty selectors."
+    },
+    {
+      "file": "Authz/Direct.lean",
+      "code": "| _ => [\"selectors: malformed input\"]",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A non-array, non-object input is malformed."
+    },
+    {
+      "file": "Authz/Domain.lean",
+      "code": "| .var _ => true | _ => false)",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "Only a variable atom is true."
+    },
+    {
+      "file": "Authz/Grants.lean",
+      "code": "| _ => return false",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A selector document that is neither array nor object is invalid."
+    },
+    {
+      "file": "Authz/ListingOrder.lean",
+      "code": "| _ => True",
+      "fallback": "wildcard",
+      "category": "statement-default",
+      "reason": "Non-receive events carry no retirement obligation."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "(p[i-1]?).any (fun a => match a with | .var _ => true | _ => false)))",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "At a wildcard position only a variable atom is accepted."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "| _ => none",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "singleName maps literals and refuses variables."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "| _ => opts.available name",
+      "fallback": "wildcard",
+      "category": "documented-fallback",
+      "reason": "Without exactly one row the configured availability applies."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "| _ => name",
+      "fallback": "wildcard",
+      "category": "documented-fallback",
+      "reason": "Without exactly one row the name is observed as written."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "| _ => Json.null",
+      "fallback": "wildcard",
+      "category": "neutral-arm",
+      "reason": "A non-object request renders as JSON null."
+    },
+    {
+      "file": "Authz/Oracle.lean",
+      "code": "| _ => do",
+      "fallback": "wildcard",
+      "category": "decoder-default",
+      "reason": "A non-string entry is decoded as a typed anchored entry, and its typed fields still validate."
+    },
+    {
+      "file": "Authz/Policy.lean",
+      "code": "| _ => false",
+      "fallback": "wildcard",
+      "category": "strict-default",
+      "reason": "Only a forbid or unresolved rule is a denial; an error rule is a denial under fail-closed; the wildcard arm is the non-denial cases."
+    },
+    {
+      "file": "Authz/Request.lean",
+      "code": "| _ => none",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "An operation that is neither get nor list derives no standard method name. A non-string array element yields no strings. A non-array yields no strings."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "| _ => false",
+      "fallback": "wildcard",
+      "category": "structural-exhaustive",
+      "reason": "Only a resolver fault is flagged; other parent outcomes are not."
+    },
+    {
+      "file": "Authz/Server.lean",
+      "code": "| _ =>",
+      "fallback": "wildcard",
+      "category": "documented-fallback",
+      "reason": "The concrete-target case still checks regionAllowed and throws POLICY when refused."
+    },
+    {
+      "file": "Authz/SingleSnapshot.lean",
+      "code": "| _ => false",
+      "fallback": "wildcard",
+      "category": "reject-only-default",
+      "reason": "A reply that is not exactly one context is refused."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "fixed.take (n.getD 0)",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No matching prefix length yields the empty prefix."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "decide opts.mode {faults := observed.getD (fun _ => none)} rules key site == .allow",
+      "fallback": "getD",
+      "category": "absent-callback-default",
+      "reason": "No observation callback means no faults are observed."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let some source := (opts.names.canonical d.resourcePatterns t.source).toOption.join | return true",
+      "fallback": "toOption",
+      "category": "deny-on-absence",
+      "reason": "When the resolver has no answer the target is denied (true means denied)."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let canonicalParent := (opts.names.canonical d.resourcePatterns supplied).toOption.join",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "No canonical parent answer leaves it none; the caller then treats the parent as unaliased."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let shape := addressed.getD \u27e8first.info.resourceType, first.kind, first.field, first.patterns\u27e9",
+      "fallback": "getD",
+      "category": "fallback-to-declaration",
+      "reason": "No addressed target falls back to the first requirement shape, which is the narrower source."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let decoded : Option Path := raw.bind fun value => (Lean.fromJson? value).toOption",
+      "fallback": "toOption",
+      "category": "malformed-is-none",
+      "reason": "A malformed name value decodes to none."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let supplied := decoded.getD []",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No decoded name is the empty supplied path, and a non-null raw value with no decode is then denied."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "r.field == shape.field && r.kind == shape.kind && r.info.resourceType == shape.resourceType)).getD first",
+      "fallback": "getD",
+      "category": "fallback-to-declaration",
+      "reason": "No matching primary requirement falls back to the first one."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let rawRange := if anyIndirect d.resourcePatterns opts supplied then (store.possibleNames.lookup supplied).getD res.patterns",
+      "fallback": "getD",
+      "category": "widest-range-default",
+      "reason": "No observed names falls back to every declared pattern, the widest range, so every candidate is still checked."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let mapped \u2190 (opts.names.canonical p.catalog p.supplied).toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "An absent resolver answer aborts the binding (none), and the caller rejects."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let resolved := (opts.names.canonical plan.catalog plan.supplied).toOption.join.getD plan.supplied",
+      "fallback": "toOption",
+      "category": "as-written-default",
+      "reason": "An unresolved canonical name falls back to the supplied path as written."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let resolved := (opts.names.canonical plan.catalog plan.supplied).toOption.join.getD plan.supplied",
+      "fallback": "getD",
+      "category": "as-written-default",
+      "reason": "An unresolved canonical name falls back to the supplied path as written."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let rpc := (p.method.name.splitOn \"/\").getLast?.getD \"\"",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "A method name without a slash has no short RPC name."
+    },
+    {
+      "file": "Authz/Lookup.lean",
+      "code": "let resource := (p.resource.resourceType.splitOn \"/\").getLast?.getD \"\"",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "A resource type without a slash has no short type name."
+    },
+    {
+      "file": "Authz/SingleSnapshot.lean",
+      "code": "{ service := s.service, session := s.session, serial := (s.active.map (\u00b7.serial)).getD 0,",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "No active frame yields serial 0 in the rebuilt ticket."
     }
   ]
 }

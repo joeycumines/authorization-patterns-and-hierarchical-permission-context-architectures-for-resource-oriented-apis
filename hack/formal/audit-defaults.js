@@ -36,6 +36,7 @@ for (const name of modules) {
     for (const match of line.matchAll(/\.(getD|toOption)\b/g)) {
       sites.push({ file: 'Authz/' + name, line: i + 1, code: line.trim(), fallback: match[1] });
     }
+    if (/\|\s*_\s*=>/.test(line)) sites.push({ file: 'Authz/' + name, line: i + 1, code: line.trim(), fallback: 'wildcard' });
   }
 }
 
