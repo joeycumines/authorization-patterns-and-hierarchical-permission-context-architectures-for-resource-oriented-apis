@@ -66,6 +66,43 @@ barrier. No winning snapshot also satisfies the property. -/
 private def selectedFrame (history : List Frame) (keys : KeyDomains) (hits : Path → Bool) :=
   history.find? fun f => !(f.selectContexts keys hits).isEmpty
 
+/-- The newest frame survives retention, so it is still the first hit. -/
+private theorem retain_head {f : Frame} {fs : List Frame} {p : Frame → Bool} (h : p f = true) :
+    (Frame.retain (f :: fs)).find? p = some f := by
+  have pos := Frame.retainedCount_pos f fs
+  obtain ⟨k, hk⟩ : ∃ k, Frame.retainedCount (f :: fs) = k + 1 := Nat.exists_eq_succ_of_ne_zero (by omega)
+  unfold Frame.retain
+  rw [hk, List.take_succ_cons]
+  simp [List.find?, h]
+
+/-- A hit in a prefix is a hit in the whole list: retention only drops older
+frames, so it never resurrects an older reply. -/
+private theorem selectedFrame_take {history : List Frame} {keys hits f}
+    (found : selectedFrame (history.take k) keys hits = some f) :
+    selectedFrame history keys hits = some f := by
+  have find?_take : ∀ {p : Frame → Bool} {xs : List Frame} {k x},
+      (xs.take k).find? p = some x → xs.find? p = some x := by
+    intro p xs
+    induction xs with
+    | nil => intro k x found; simp at found
+    | cons y ys ih =>
+      intro k x found
+      cases k with
+      | zero => simp at found
+      | succ k =>
+        simp only [List.take_succ_cons] at found
+        cases h : p y with
+        | true =>
+          rw [List.find?] at found ⊢
+          simp only [h] at found ⊢
+          cases found
+          rfl
+        | false =>
+          rw [List.find?] at found ⊢
+          simp only [h] at found ⊢
+          exact ih found
+  exact find?_take found
+
 private def MatchingFloor (floor : Nat) (keys : KeyDomains) (hits : Path → Bool) (s : ClientState) : Prop :=
   floor ≤ s.serial ∧ ∀ f, selectedFrame s.history keys hits = some f → floor ≤ f.serial
 
@@ -89,13 +126,21 @@ private theorem matchingFloor_step {floor keys hits s} (safe : MatchingFloor flo
   | elapse => exact ⟨bound, prior⟩
   | signIn => exact ⟨bound, by simp [ClientEvent.apply, selectedFrame]⟩
   | receive t r n p =>
-    dsimp [ClientEvent.apply, acceptSnapshot]
+    dsimp [ClientEvent.apply, acceptSnapshot, Frame.retain]
     split
     · exact ⟨bound, prior⟩
-    · refine ⟨Nat.le_succ_of_le bound, floor_cons (Nat.le_succ_of_le bound) ?_⟩
-      split
-      · simp [selectedFrame]
-      · exact prior
+    · refine ⟨Nat.le_succ_of_le bound, ?_⟩
+      intro x found
+      have inCons := selectedFrame_take found
+      rw [selectedFrame, List.find?_cons_eq_some] at inCons
+      rcases inCons with ⟨_, rfl⟩ | ⟨_, hx⟩
+      · exact Nat.le_succ_of_le bound
+      · have inHistory : selectedFrame s.history keys hits = some x := by
+          unfold selectedFrame
+          by_cases h : (snapshotAction s t r n p == ReplyAction.reset) = true
+          · simp [h] at hx
+          · simpa [h] using hx
+        exact prior x inHistory
 
 theorem selectionFloor_step {floor keys q s} (safe : SelectionFloor floor keys q s) (e : ClientEvent) :
     SelectionFloor floor keys q (e.apply s) :=
@@ -114,7 +159,18 @@ theorem covering_reply_establishes_floor (s : ClientState) (t r now profile keys
     (accept : snapshotAction s t r now profile ≠ .discard)
     (covers : (Frame.mk (s.serial + 1) r |>.intersecting keys q).isEmpty = false) :
     SelectionFloor (s.serial + 1) keys q (acceptSnapshot s t r now profile) := by
-  simp [SelectionFloor, acceptSnapshot, accept, winner, covers]
+  have head : winner (Frame.retain (Frame.mk (s.serial + 1) r :: (if snapshotAction s t r now profile == .reset then [] else s.history))) keys q =
+      some (Frame.mk (s.serial + 1) r) := by
+    unfold winner
+    exact retain_head (by simpa using covers)
+  refine ⟨by simp [acceptSnapshot, accept], ?_⟩
+  intro f found
+  have hist : (acceptSnapshot s t r now profile).history = Frame.retain (Frame.mk (s.serial + 1) r ::
+      (if snapshotAction s t r now profile == .reset then [] else s.history)) := by simp [acceptSnapshot, accept]
+  rw [hist, head] at found
+  injection found with eq
+  subst eq
+  exact Nat.le_refl _
 
 /-- A covering scope reply establishes a floor even if it subsequently expires. -/
 theorem scope_no_resurrection (s : ClientState) (t r now profile keys d scope)
@@ -124,7 +180,18 @@ theorem scope_no_resurrection (s : ClientState) (t r now profile keys d scope)
     ∀ f, scopeWinner (runTrace (acceptSnapshot s t r now profile) events).history keys d scope = some f →
       s.serial + 1 ≤ f.serial := by
   have start : MatchingFloor (s.serial + 1) keys (reachesScope d scope) (acceptSnapshot s t r now profile) := by
-    simp [MatchingFloor, selectedFrame, acceptSnapshot, accept, covers]
+    have head : selectedFrame (Frame.retain (Frame.mk (s.serial + 1) r :: (if snapshotAction s t r now profile == .reset then [] else s.history)))
+        keys (reachesScope d scope) = some (Frame.mk (s.serial + 1) r) := by
+      unfold selectedFrame
+      exact retain_head (by simpa using covers)
+    refine ⟨by simp [acceptSnapshot, accept], ?_⟩
+    intro f found
+    have hist : (acceptSnapshot s t r now profile).history = Frame.retain (Frame.mk (s.serial + 1) r ::
+        (if snapshotAction s t r now profile == .reset then [] else s.history)) := by simp [acceptSnapshot, accept]
+    rw [hist, head] at found
+    injection found with eq
+    subst eq
+    exact Nat.le_refl _
   have keep {state : ClientState} (h : MatchingFloor (s.serial + 1) keys (reachesScope d scope) state)
       (es : List ClientEvent) : MatchingFloor (s.serial + 1) keys (reachesScope d scope) (runTrace state es) := by
     induction es generalizing state with

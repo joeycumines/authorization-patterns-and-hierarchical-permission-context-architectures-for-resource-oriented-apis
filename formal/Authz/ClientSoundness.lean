@@ -512,13 +512,19 @@ theorem accepted_projection_origin {s keys policy t reply now profile}
   obtain ⟨service, sameSubject⟩ := accepted_identity ignored
   intro f hf
   have keep : (snapshotAction s t reply now profile == .discard) = false := beq_eq_false_iff_ne.mpr ignored
-  simp only [acceptSnapshot, keep, Bool.false_eq_true, ↓reduceIte, List.mem_cons] at hf ⊢
-  rcases hf with rfl | past
-  · exact ⟨service, rfl, hr⟩
+  have served : f ∈ ({ serial := s.serial + 1, reply := reply } : Frame) ::
+      (if snapshotAction s t reply now profile == .reset then [] else s.history) :=
+    Frame.mem_retain (by simpa [acceptSnapshot, keep] using hf)
+  simp only [List.mem_cons] at served
+  rcases served with rfl | past
+  · refine ⟨?_, ?_, hr⟩
+    · simp [acceptSnapshot, keep, service]
+    · simp [acceptSnapshot, keep]
   · split at past <;> try contradiction
     next retained =>
       have prior := hs f past
-      exact ⟨prior.1, (sameSubject (by simpa using retained)).symm.trans prior.2.1, prior.2.2⟩
+      exact ⟨by simpa [acceptSnapshot, keep] using prior.1,
+        by simpa [acceptSnapshot, keep] using (sameSubject (by simpa using retained)).symm.trans prior.2.1, prior.2.2⟩
 
 def ProjectedEvent (policy : PolicyHistory) (keys : KeyDomains) : ClientEvent → Prop
   | .receive _ r _ _ => FromProjector policy keys r

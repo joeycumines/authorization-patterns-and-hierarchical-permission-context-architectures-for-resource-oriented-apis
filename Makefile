@@ -76,6 +76,7 @@ conformance-check:
 	"$(NODE)" conformance/map-keys.test.js
 	"$(NODE)" conformance/descriptor-limits.test.js
 	"$(NODE)" conformance/response-limits.test.js
+	"$(NODE)" conformance/client-limits.test.js
 	"$(NODE)" conformance/oracle-protocol.test.js
 	$(PROTOC) -I conformance/proto -o /dev/null conformance/proto/authz/conformance/v1/oracle.proto
 	"$(NODE)" conformance/scalars.test.js

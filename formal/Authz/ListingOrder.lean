@@ -53,11 +53,43 @@ theorem trace_bounds_frame_serial (s : ClientState) (events : List ClientEvent)
       · simpa [ClientEvent.apply, acceptSnapshot, discard] using initial
       · simp only [ClientEvent.apply, acceptSnapshot, beq_iff_eq, discard, ↓reduceIte]
         intro f stored
-        rcases List.mem_cons.mp stored with rfl | past
+        have served := Frame.mem_retain stored
+        rcases List.mem_cons.mp served with rfl | past
         · exact Nat.le_refl _
         · split at past
           · exact False.elim (List.not_mem_nil past)
           · exact Nat.le_succ_of_le (initial f past)
+
+theorem take_append_right {α} (l₁ l₂ : List α) (n : Nat) :
+    (l₁ ++ l₂).take (l₁.length + n) = l₁ ++ l₂.take n := by
+  induction l₁ with
+  | nil => simp
+  | cons x xs ih => simp [ih, Nat.succ_add]
+
+/-- A finite prefix of a history keeps the retired-token invariant: before the
+barrier every frame is recent, and after it every old-token frame is too old. -/
+private theorem cover_take {xs : List Frame} {barrier : Frame} {old : String} {floor k : Nat}
+    (serials : ∀ f ∈ xs, f.reply.token = old → f.serial < floor)
+    (cover : (∀ f ∈ xs, f.reply.token ≠ old) ∨
+      ∃ pre post, xs = pre ++ barrier :: post ∧ ∀ f ∈ pre, floor ≤ f.serial) :
+    (∀ f ∈ xs.take k, f.reply.token ≠ old) ∨
+      ∃ pre post, xs.take k = pre ++ barrier :: post ∧ ∀ f ∈ pre, floor ≤ f.serial := by
+  rcases cover with gone | ⟨pre, post, rfl, recent⟩
+  · exact Or.inl fun f mem same => gone f (List.mem_of_mem_take mem) same
+  · by_cases hk : k ≤ pre.length
+    · left
+      intro f mem same
+      rw [List.take_append_of_le_length hk] at mem
+      have inPre : f ∈ pre := List.mem_of_mem_take mem
+      have bound := recent f inPre
+      have lt := serials f (List.mem_append_left _ inPre) same
+      omega
+    · right
+      have hk' : pre.length < k := Nat.lt_of_not_le hk
+      refine ⟨pre, post.take (k - pre.length - 1), ?_, recent⟩
+      rw [show k = pre.length + (k - pre.length) by omega, take_append_right]
+      rw [show k - pre.length = (k - pre.length - 1) + 1 by omega]
+      simp
 
 private def RetiredListing (floor : Nat) (old : String) (barrier : Frame) (s : ClientState) : Prop :=
   floor ≤ s.serial ∧
@@ -84,16 +116,48 @@ private theorem retired_step {old floor barrier s} (safe : RetiredListing floor 
     · simpa [ClientEvent.apply, acceptSnapshot, discard] using (show RetiredListing floor old barrier s from ⟨bound, serials, cover⟩)
     · have other := order.resolve_left discard
       simp only [ClientEvent.apply, acceptSnapshot, beq_iff_eq, discard, ↓reduceIte, RetiredListing]
-      refine ⟨Nat.le_succ_of_le bound, ?_, ?_⟩
-      · intro f mem same
-        rcases List.mem_cons.mp mem with rfl | past
+      have retained : ∀ f ∈ Frame.retain (({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r n p = .reset then [] else s.history)),
+          f.reply.token = old → f.serial < floor := by
+        intro f mem same
+        have inXs := Frame.mem_retain mem
+        rcases List.mem_cons.mp inXs with rfl | past
         · exact False.elim (other same)
-        · split at past <;> simp_all
-      · split
-        · exact Or.inl (by simpa using other)
-        · rcases cover with gone | ⟨pre, post, eq, recent⟩
-          · exact Or.inl (by simpa [other] using gone)
-          · exact Or.inr ⟨_ :: pre, post, congrArg (_ :: ·) eq, by simpa [Nat.le_succ_of_le bound] using recent⟩
+        · have inHistory : f ∈ s.history := by
+            by_cases h : snapshotAction s t r n p = .reset
+            · simp [h] at past
+            · simpa [h] using past
+          exact serials f inHistory same
+      refine ⟨Nat.le_succ_of_le bound, retained, ?_⟩
+      by_cases reset : snapshotAction s t r n p = .reset
+      · refine Or.inl ?_
+        intro f mem same
+        have inXs : f ∈ [({ serial := s.serial + 1, reply := r } : Frame)] := by
+          have h := Frame.mem_retain mem
+          simpa [reset] using h
+        rcases List.mem_cons.mp inXs with rfl | bad
+        · exact other same
+        · exact False.elim (List.not_mem_nil bad)
+      · have xs_serials : ∀ f ∈ ({ serial := s.serial + 1, reply := r } : Frame) :: s.history,
+            f.reply.token = old → f.serial < floor := by
+          intro f mem same
+          rcases List.mem_cons.mp mem with rfl | past
+          · exact False.elim (other same)
+          · exact serials f past same
+        have xs_cover : (∀ f ∈ ({ serial := s.serial + 1, reply := r } : Frame) :: s.history, f.reply.token ≠ old) ∨
+            ∃ pre post, (({ serial := s.serial + 1, reply := r } : Frame) :: s.history) = pre ++ barrier :: post ∧
+              ∀ f ∈ pre, floor ≤ f.serial := by
+          rcases cover with gone | ⟨pre, post, eq, recent⟩
+          · exact Or.inl fun f mem same => by
+              rcases List.mem_cons.mp mem with rfl | past
+              · exact other same
+              · exact gone f past same
+          · exact Or.inr ⟨_ :: pre, post, congrArg (_ :: ·) eq, by
+              intro f mem
+              rcases List.mem_cons.mp mem with rfl | inPre
+              · exact Nat.le_succ_of_le bound
+              · exact recent f inPre⟩
+        rw [Frame.retain, show (if snapshotAction s t r n p = .reset then ([] : List Frame) else s.history) = s.history from by simp [reset]]
+        exact cover_take xs_serials xs_cover
 
 /-- A retired token can appear in a late discarded reply. It must never be
 accepted as a fresh revision after the barrier. -/
@@ -123,13 +187,31 @@ theorem usableRegions_no_resurrection (s : ClientState) (t r now profile keys ke
     region ∉ usableRegions (runTrace (acceptSnapshot s t r now profile) events) keys key later maximum := by
   let barrier := Frame.mk (s.serial + 1) r
   have start : RetiredListing (s.serial + 1) old barrier (acceptSnapshot s t r now profile) := by
-    simp only [RetiredListing, acceptSnapshot, beq_iff_eq, accept, ↓reduceIte, Nat.le_refl, true_and]
-    constructor
+    have hret : (acceptSnapshot s t r now profile).history =
+        Frame.retain (({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r now profile == .reset then [] else s.history)) := by
+      simp [acceptSnapshot, accept]
+    have pos := Frame.retainedCount_pos ({ serial := s.serial + 1, reply := r } : Frame) (if snapshotAction s t r now profile = .reset then [] else s.history)
+    obtain ⟨k, hk⟩ : ∃ k, Frame.retainedCount (({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r now profile = .reset then [] else s.history)) = k + 1 :=
+      Nat.exists_eq_succ_of_ne_zero (by omega)
+    have hist : (acceptSnapshot s t r now profile).history =
+        (({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r now profile = .reset then [] else s.history)).take (k + 1) := by
+      rw [hret]
+      unfold Frame.retain
+      simp only [beq_iff_eq]
+      rw [hk]
+    refine ⟨by simp [acceptSnapshot, accept], ?_, ?_⟩
     · intro f mem same
+      rw [hist, List.take_succ_cons] at mem
       rcases List.mem_cons.mp mem with rfl | past
-      · contradiction
-      · split at past <;> simp_all [Nat.lt_succ_iff]
-    · exact Or.inr ⟨[], _, rfl, by simp⟩
+      · exact False.elim (changed same)
+      · have inList : f ∈ (if snapshotAction s t r now profile = .reset then [] else s.history) := List.mem_of_mem_take past
+        split at inList
+        · exact False.elim (List.not_mem_nil inList)
+        · have bounded := serials f inList
+          omega
+    · refine Or.inr ⟨[], (if snapshotAction s t r now profile = .reset then [] else s.history).take k, ?_, by simp⟩
+      rw [hist, List.take_succ_cons]
+      rfl
   let last := runTrace (acceptSnapshot s t r now profile) events
   obtain ⟨_, older, cover⟩ := retired_trace start events ordered
   intro listed

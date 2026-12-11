@@ -137,6 +137,32 @@ def snapshotAction (s : ClientState) (request : SnapshotTicket) (r : SnapshotRep
   else if same then .merge
   else .advance
 
+/-- How many of the newest frames are retained: at most 4096 frames, and frames
+of at most 256 snapshot tokens (§4.4). The history is newest first, so a prefix
+is kept and nothing older than the 257th newest token survives. -/
+def Frame.retainedCount.go (seen : List String) : List Frame → Nat
+  | [] => 0
+  | f :: fs =>
+    if seen.contains f.reply.token then 1 + go seen fs
+    else if seen.length < 256 then 1 + go (f.reply.token :: seen) fs
+    else 0
+
+def Frame.retainedCount : List Frame → Nat
+  | [] => 0
+  | f :: fs => min (1 + Frame.retainedCount.go [f.reply.token] fs) 4096
+
+theorem Frame.retainedCount_pos (f : Frame) (fs : List Frame) : 0 < Frame.retainedCount (f :: fs) := by
+  unfold Frame.retainedCount
+  have h : 0 < 1 + Frame.retainedCount.go [f.reply.token] fs := by omega
+  exact Nat.lt_min.mpr ⟨h, by decide⟩
+
+/-- The retained history is a prefix of the newest frames. -/
+def Frame.retain (frames : List Frame) : List Frame := frames.take (Frame.retainedCount frames)
+
+theorem Frame.mem_retain {f : Frame} {xs : List Frame} (h : f ∈ Frame.retain xs) : f ∈ xs := by
+  unfold Frame.retain at h
+  exact List.Sublist.subset (List.take_sublist _ _) h
+
 def acceptSnapshot (s : ClientState) (request : SnapshotTicket) (r : SnapshotReply)
     (now : Nat) (maxProfile : Profile := request.maxProfile) (expectedService : Option String := none) : ClientState :=
   let action := snapshotAction s request r now maxProfile expectedService
@@ -150,7 +176,7 @@ def acceptSnapshot (s : ClientState) (request : SnapshotTicket) (r : SnapshotRep
     token := some r.token
     loadedEtag := s.loadedEtag.or (some r.descriptorEtag)
     lastEtag := some r.descriptorEtag
-    history := frame :: (if reset then [] else s.history) }
+    history := Frame.retain (frame :: (if reset then [] else s.history)) }
 
 def intersectsTarget : Path → Path → Bool
   | [], _ => true

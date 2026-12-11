@@ -83,6 +83,9 @@ private def clientState (j : Json) (keys : KeyDomains) : Except String ClientSta
       throw "invalid client history"
     previous := some f.serial
     history := history.push f
+  -- The client application limits (§4.4) bound what a client may retain.
+  if history.size > 4096 || (history.toList.map (fun f => f.reply.token)).eraseDups.length > 256 then
+    throw "client history exceeds its limits"
   return { s with history := history.toList }
 
 private def regionsJson (regions : List ListedRegion) :=

@@ -136,8 +136,10 @@ theorem revisionBarrier_receive {s r t now p rank rev floor}
     have ordered := Revision.le_trans lower increasing
     refine ⟨⟨r.token, newer, by simp [acceptSnapshot, ignored], denotes, ordered⟩, ?_⟩
     intro f hf bound
-    simp only [acceptSnapshot, ignored, beq_iff_eq, ↓reduceIte, List.mem_cons] at hf
-    rcases hf with rfl | past
+    have served : f ∈ ({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r now p == .reset then [] else s.history) :=
+      Frame.mem_retain (by simpa [acceptSnapshot, ignored] using hf)
+    simp only [List.mem_cons] at served
+    rcases served with rfl | past
     · exact ⟨_, denotes, ordered⟩
     · split at past <;> try contradiction
       exact h.retained f past bound
@@ -180,8 +182,10 @@ theorem accepted_serials_bounded {s : ClientState} (hs : SerialsBounded s) (t r 
   split
   · exact hs
   · intro frame hf
-    simp only [List.mem_cons] at hf
-    rcases hf with rfl | past
+    have served : frame ∈ ({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r n p == .reset then [] else s.history) :=
+      Frame.mem_retain (by simpa [acceptSnapshot] using hf)
+    simp only [List.mem_cons] at served
+    rcases served with rfl | past
     · exact Nat.le_refl _
     · split at past <;> try contradiction
       exact Nat.le_succ_of_le (hs _ past)
@@ -203,8 +207,10 @@ theorem covering_revision_barrier {s : ClientState} (bounded : SerialsBounded s)
     RevisionBarrier rank rev (s.serial + 1) (acceptSnapshot s t r n p) := by
   refine ⟨⟨r.token, rev, by simp [acceptSnapshot, accept], decoded, Revision.le_refl ..⟩, ?_⟩
   intro f hf recent
-  simp only [acceptSnapshot, beq_iff_eq, accept, ↓reduceIte, List.mem_cons] at hf
-  rcases hf with rfl | past
+  have served : f ∈ ({ serial := s.serial + 1, reply := r } : Frame) :: (if snapshotAction s t r n p == .reset then [] else s.history) :=
+    Frame.mem_retain (by simpa [acceptSnapshot, accept] using hf)
+  simp only [List.mem_cons] at served
+  rcases served with rfl | past
   · exact ⟨_, decoded, Revision.le_refl ..⟩
   · split at past <;> try contradiction
     have := bounded _ past

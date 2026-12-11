@@ -6615,6 +6615,8 @@ function validSnapshotStore(state, domains) {
   const frames = state.snapshots === undefined ? [] : state.snapshots;
   if (!Array.isArray(frames) || (state.seq !== undefined && (!Number.isSafeInteger(state.seq) ||
       state.seq < 0 || state.seq === Number.MAX_SAFE_INTEGER))) return false;
+  /* Client application limits (§4.4): retained frames and retained snapshot tokens. */
+  if (frames.length > 4096 || new Set(frames.map((f) => f.snapshotToken)).size > 256) return false;
   if (!frames.length) return true;
   return present(state.service) && present(state.sessionId) && frames.every((f, i) => validSnapshotEnvelope(decodeResponse(f, domains), state.service) &&
     f.subjectContextId === state.subjectContextId && Number.isSafeInteger(f.seq) && f.seq > (i ? frames[i - 1].seq : 0)) &&
@@ -6627,6 +6629,19 @@ function validSnapshotStore(state, domains) {
    - Same snapshotToken: merge into current snapshot.
    - Different snapshotToken: advance ONLY if sentMinToken still equals state.currentToken (or state had no token yet).
    - Changed descriptorEtag: continue evaluating requests and flag refreshDescriptors: true. */
+/* The retained snapshots obey the client application limits (§4.4): at most 4096
+   frames, and frames of at most 256 snapshot tokens. Frames are newest last, so a
+   suffix is kept and nothing older than the 257th newest token survives. */
+function retainSnapshots(snapshots) {
+  const kept = [], seen = [];
+  for (let i = snapshots.length - 1; i >= 0 && kept.length < 4096; i--) {
+    const frame = snapshots[i], token = frame.snapshotToken;
+    if (seen.includes(token)) kept.push(frame);
+    else if (seen.length < 256) { seen.push(token); kept.push(frame); }
+    else break;
+  }
+  return kept.reverse();
+}
 function acceptNextSnapshot(state, resp, sentMinToken, opts = {}) {
   const safeOpts = opts && typeof opts === 'object' ? opts : {};
   resp = decodeResponse(resp, safeOpts.domains);
@@ -6663,11 +6678,11 @@ function acceptNextSnapshot(state, resp, sentMinToken, opts = {}) {
   }
   if (resp.snapshotToken === state.currentToken) {
     return { accepted: true, action: 'MERGE', refreshDescriptors,
-      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: [...(state.snapshots || []), stamped] } };
+      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: retainSnapshots([...(state.snapshots || []), stamped]) } };
   }
   if (!state.currentToken || sentMinToken === state.currentToken) {
     return { accepted: true, action: 'ADVANCE', refreshDescriptors,
-      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, currentToken: resp.snapshotToken, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: [...(state.snapshots || []), stamped] } };
+      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, currentToken: resp.snapshotToken, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: retainSnapshots([...(state.snapshots || []), stamped]) } };
   }
   return { accepted: false, reason: 'STALE_IN_FLIGHT', refreshDescriptors: false, state };
 }
