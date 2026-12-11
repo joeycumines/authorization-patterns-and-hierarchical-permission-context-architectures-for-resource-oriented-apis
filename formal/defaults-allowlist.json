@@ -3,7 +3,9 @@
   "modules": [
     "Server.lean",
     "PolicyStore.lean",
-    "Query.lean"
+    "Query.lean",
+    "Descriptor.lean",
+    "Client.lean"
   ],
   "allowed": [
     {
@@ -96,6 +98,482 @@
       "fallback": "toOption",
       "category": "absent-member-is-unset",
       "reason": "The same expression's toOption occurrence: a non-object request has no fields, and every other layer rejects a non-object request before authorization."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let flag (name : String) := Lean.fromJson? (\u03b1 := Bool) ((j.getObjVal? name).toOption.getD (.bool false))",
+      "fallback": "toOption",
+      "category": "absent-annotation-default",
+      "reason": "An absent OPTIONAL descriptor flag reads as false, its documented default; the annotation is authoritative metadata, not a runtime decision."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let flag (name : String) := Lean.fromJson? (\u03b1 := Bool) ((j.getObjVal? name).toOption.getD (.bool false))",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "Same site: a malformed flag also decodes to none and then false, the unset value."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "return ((r.field.getD \"requests[]\").splitOn \"[]\").headD \"requests\"",
+      "fallback": "getD",
+      "category": "documented-default",
+      "reason": "An absent target field is the default requests[] container; only a container name for hoist checks results."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let selector := (m.requestFields.getD []).lookup \"return_partial_success\"",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "No request fields means no declared selector, so the partial mode falls back to evidence or never."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "if (declared.isSome || selector.isSome || source.failedRequests.getD false) && (!m.partialCapable || source.serverStreaming.getD false) then return false",
+      "fallback": "getD",
+      "category": "reject-only-default",
+      "reason": "Absent booleans read as false and feed a rejection test; they can only make the guard stricter, never permit something."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let mode := declared.getD (if selector.isSome then .requestSelected else if source.failedRequests.getD false then .always else .never)",
+      "fallback": "getD",
+      "category": "derived-conservative-default",
+      "reason": "An absent declared mode is derived from the selector and failed-request evidence, defaulting to never."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "source.failedRequests.getD false || source.mode.any (\u00b7.decode != some none)",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "Absent failed-request evidence reads as false; the alternative arm then decides."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "g.declaration.getD (source.resourceType ++ \".\" ++ g.field)",
+      "fallback": "getD",
+      "category": "identity-default",
+      "reason": "An absent explicit declaration defaults to the source path identity used for liveness tracking."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "d.guardsDisabled && d.rejectUnhandledFieldGuards.getD d.guardSources.isSome",
+      "fallback": "getD",
+      "category": "conservative-default",
+      "reason": "An absent flag defaults to rejecting whenever guard sources exist, the stricter choice."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "guard (!field.outputOnly && !g.identifier.getD false && !source.underOutputOnly g.field)",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "An absent identifier flag means the field is not an identifier; the guard still checks output-only and reachability."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "if res.isNone && !source.external.getD false then return false",
+      "fallback": "getD",
+      "category": "stricter-default",
+      "reason": "An absent external flag means the resource must exist locally, so the check rejects more."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "if field.outputOnly || g.identifier.getD false || g.recursive.getD false ||",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "Absent identifier/recursive flags mean ordinary metadata; output-only and reachability are still checked."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "!(g.optionFields.getD []).any ([\"targetField\", \"serviceRoot\", \"parentTarget\", \"resourceType\", \"condition\", \"wildcardVariables\"].contains \u00b7)",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No option fields means none of the forbidden selectors are set."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "if service == operationsService then some operationMethods else (d.importedServices.getD []).lookup service",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No imported services means no reflected roster beyond Operations, so nothing is conjured."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "private def Descriptor.validImportCatalog (d : Descriptor) := (d.importedServices.getD []).all fun (service,rpcs) =>",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "No imported services means there is nothing to validate, and the list is not conjured."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "r.info.resourceType == sourceType.getD (d.service ++ \"/service\")",
+      "fallback": "getD",
+      "category": "conventional-default",
+      "reason": "An absent source type defaults to the conventional service-root type; it still has to match the requirement."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "if source.clientStreaming.getD false || source.serverStreaming.getD false then return none",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "Absent streaming flags read as false; a streaming method then simply takes the streaming path."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let streaming := source.clientStreaming.getD false || source.serverStreaming.getD false",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "Same: absent streaming flags read as false and are only used to reject or defer."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "return !(source.clientStreaming.getD false && m.disposition == .requirements) &&",
+      "fallback": "getD",
+      "category": "reject-only-default",
+      "reason": "Absent client streaming reads as false and appears only in a rejection guard."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "if streaming || source.imported.getD false || m.disposition != .requirements || m.itemFilter.isSome ||",
+      "fallback": "getD",
+      "category": "reject-only-default",
+      "reason": "Absent imported reads as false in a rejection guard."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let vars := source.wildcardVariables.getD (if batch then m.standardBatchWildcards.getD [] else base.wildcardVariables)",
+      "fallback": "getD",
+      "category": "derived-conservative-default",
+      "reason": "Absent wildcard variables fall back to the declared or bound ones; for a read the check is at least as strict."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "let src := m.partialSource.getD {}",
+      "fallback": "getD",
+      "category": "empty-default",
+      "reason": "An absent source is the empty annotation record, so every comparison is against the unset value."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "(d.requiredApi.getD false)",
+      "fallback": "getD",
+      "category": "absent-annotation-default",
+      "reason": "An absent required flag means not required."
+    },
+    {
+      "file": "Authz/Descriptor.lean",
+      "code": "(d.protobufSyntax.map (fun s => s == \"proto3\" || s == \"editions\")).getD true &&",
+      "fallback": "getD",
+      "category": "documented-default",
+      "reason": "An absent syntax is proto3, the documented default; edition consistency is still checked separately."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "claims := \u2190 Lean.fromJson? ((j.getObjVal? \"claims\").toOption.getD (.arr #[]))",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "claims := \u2190 Lean.fromJson? ((j.getObjVal? \"claims\").toOption.getD (.arr #[]))",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "expires := \u2190 Lean.fromJson? ((j.getObjVal? \"expires\").toOption.getD .null)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "expires := \u2190 Lean.fromJson? ((j.getObjVal? \"expires\").toOption.getD .null)",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "(requestedProfile j .scopedClaims false).toOption",
+      "fallback": "toOption",
+      "category": "lowest-profile",
+      "reason": "An absent profile is the lowest profile (Scoped Claims is the least capable), never a wider one."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "minToken := \u2190 Lean.fromJson? ((j.getObjVal? \"minToken\").toOption.getD .null)",
+      "fallback": "toOption",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "minToken := \u2190 Lean.fromJson? ((j.getObjVal? \"minToken\").toOption.getD .null)",
+      "fallback": "getD",
+      "category": "absent-member-is-unset",
+      "reason": "An absent optional member is its unset value; consumers treat it as absent."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "((request.minToken.getD \"\").isEmpty || request.minToken != s.token)) then .discard",
+      "fallback": "getD",
+      "category": "discard-guard",
+      "reason": "An absent min token is the empty string, used only inside a discard condition."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "(Json.parse s).toOption",
+      "fallback": "toOption",
+      "category": "parse-abort",
+      "reason": "Unparseable JSON yields none; the caller abandons the value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let n \u2190 value.getNum?.toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A non-numeric value yields none and aborts the decode."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| .str _ => if native then (fromJson? value).toOption else none",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A string that is not a native enum decodes to none and is rejected."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| .str _ => if native then (fromJson? value).toOption else none",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A string that is not a native enum decodes to none and is rejected."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let parsed \u2190 (Std.Time.DateTime.fromISO8601String (base ++ zone)).toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "An unparseable ISO timestamp yields none; the frame is refused, never timestamped permissively."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let raw \u2190 (fields j protoJson [(\"serviceRoot\", \"service_root\")] [\"serviceRoot\",\"collection\",\"resource\"]).toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let [(tag, value)] := (\u2190 raw.getObj?.toOption).toList | none",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "guard (value.getObj?.toOption.any (\u00b7.isEmpty))",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "(value.getObjValAs? Path \"path\").toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let tags \u2190 saved.getArr?.toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let j \u2190 (fields raw protoJson [(\"keySet\",\"key_set\")] [\"scope\",\"keySet\",\"kind\",\"holes\"]).toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let selected \u2190 if expanded then (j.getObjValAs? String \"key\").toOption.map ([\u00b7])",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "else sets.lookup (\u2190 natural (\u2190 (j.getObjVal? \"keySet\").toOption) protoJson)",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let kind \u2190 responseKind (\u2190 (j.getObjVal? \"kind\").toOption) (expanded && nativeKinds)",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let (path, arm) \u2190 part (\u2190 ((j.getObjVal? \"scope\").toOption <|> (j.getObjVal? \"path\").toOption)) protoJson",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let (path, arm) \u2190 part (\u2190 ((j.getObjVal? \"scope\").toOption <|> (j.getObjVal? \"path\").toOption)) protoJson",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let holes \u2190 (\u2190 (repeated (\u03b1 := Json) j \"holes\" protoJson).toOption).mapM (part \u00b7 protoJson)",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "(entry.getObjVal? \"anchor\").toOption.bind (anchorPath \u00b7 proto)",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "Except String (List { c : ClientContext // contextValid keys (declared.getD .scopedClaims) c \u2227",
+      "fallback": "getD",
+      "category": "lowest-profile",
+      "reason": "An absent profile is the lowest profile (Scoped Claims is the least capable), never a wider one."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let some localProfile := (c.getObjVal? \"profile\").toOption.mapM",
+      "fallback": "toOption",
+      "category": "lowest-profile",
+      "reason": "An absent profile is the lowest profile (Scoped Claims is the least capable), never a wider one."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let profile := (declared.or localProfile).getD .scopedClaims",
+      "fallback": "getD",
+      "category": "lowest-profile",
+      "reason": "An absent profile is the lowest profile (Scoped Claims is the least capable), never a wider one."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "if protoJson && (c.getObjVal? \"descendantsOmitted\").toOption.any (!\u00b7.getBool?.isOk) then continue",
+      "fallback": "toOption",
+      "category": "skip-guard",
+      "reason": "A malformed descendants_omitted flag skips the context (fail-closed)."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "if profile == .grantShaped && (c.getObjVal? \"requiresScopedClaims\").toOption == some (.bool true) then continue",
+      "fallback": "toOption",
+      "category": "skip-guard",
+      "reason": "requiresScopedClaims in the grant-shaped profile skips the context (fail-closed)."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| .ok v, _ => some ((timestamp v).getD 0)",
+      "fallback": "getD",
+      "category": "expired-default",
+      "reason": "A malformed expiry becomes timestamp 0, so the frame is expired, never live."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "| _, .ok v => some ((timestamp v).getD 0)",
+      "fallback": "getD",
+      "category": "expired-default",
+      "reason": "A malformed expiry becomes timestamp 0, so the frame is expired, never live."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "if valid : contextValid keys (declared.getD .scopedClaims) ctx then",
+      "fallback": "getD",
+      "category": "lowest-profile",
+      "reason": "An absent profile is the lowest profile (Scoped Claims is the least capable), never a wider one."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "(\"descriptorEtag\",\"descriptor_etag\"), (\"expireTime\",\"expire_time\")] []).toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let read (name legacy : String) := (j.getObjVal? name).toOption <|>",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "(if protoJson then none else (j.getObjVal? legacy).toOption)",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "return { service := \u2190 (j.getObjValAs? String \"service\").toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "descriptorEtag := \u2190 (j.getObjValAs? String \"descriptorEtag\").toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "subject := \u2190 (\u2190 read \"subjectContextId\" \"subject\").getStr?.toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "token := \u2190 (\u2190 read \"snapshotToken\" \"token\").getStr?.toOption",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "profile := \u2190 responseProfile (\u2190 (j.getObjVal? \"profile\").toOption) (!protoJson) }",
+      "fallback": "toOption",
+      "category": "decoder-abort",
+      "reason": "A missing or malformed member aborts the decoder (the do-block fails) or yields none; it never supplies a granting value."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let decoded \u2190 (contexts keys reply.profile (groups.getD envelope) groups.isNone protoJson).toOption",
+      "fallback": "getD",
+      "category": "refused-reply-is-none",
+      "reason": "A refused context decode becomes none, so the reply is discarded; absent grouped claims fall back to the envelope itself."
+    },
+    {
+      "file": "Authz/Client.lean",
+      "code": "let decoded \u2190 (contexts keys reply.profile (groups.getD envelope) groups.isNone protoJson).toOption",
+      "fallback": "toOption",
+      "category": "refused-reply-is-none",
+      "reason": "A refused context decode becomes none, so the reply is discarded; absent grouped claims fall back to the envelope itself."
     }
   ]
 }
