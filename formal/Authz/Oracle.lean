@@ -420,6 +420,9 @@ def handle (j : Json) : Except String Json := do
     let key : String ← field j "key"
     return toJson ((usableAt claims key).map fun (path, holes) =>
       Json.mkObj [("path", toJson path), ("holes", toJson holes)])
+  | "etagHash" =>
+    let payload : String ← field j "payload"
+    return toJson (etagHash payload)
   | "mcpToolAnnotations" =>
     let effect : MethodEffect ← optional j "effect" .unknown
     return toJson (mcpToolAnnotations effect)

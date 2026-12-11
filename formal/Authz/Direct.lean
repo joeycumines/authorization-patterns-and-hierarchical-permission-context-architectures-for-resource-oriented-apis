@@ -548,4 +548,21 @@ def stamp (entry session : Json) : Except String Json := do
 def usableAt (claims : List Claim) (key : String) : List (Path × List Path) :=
   (claims.filter fun c => c.key == key && c.kind == .allow).map fun c => (c.path, c.holes)
 
+/-- 64-bit FNV-1a over UTF-16 code units, matching the JS `etagHash`. The second
+half mixes the code-unit index, so a surrogate pair advances the index twice. -/
+def fnv1a (seed : Nat) (units : List Nat) (indexed : Bool) : Nat :=
+  units.zipIdx.foldl (fun h (ch, i) =>
+    ((h ^^^ (if indexed then ch + i else ch)) * 0x100000001b3) % 0x10000000000000000) seed
+
+/-- Sixteen lowercase hex digits, most significant first. -/
+def hex16 (n : Nat) : String :=
+  let digits := "0123456789abcdef".toList
+  String.ofList ((List.range 16).map fun i => digits.getD ((n / 16 ^ (15 - i)) % 16) '0')
+
+/-- The opaque RFC 7232 ETag the reference model formats from a canonical payload. -/
+def etagHash (payload : String) : String :=
+  let units := utf16Units payload
+  "\"" ++ hex16 (fnv1a 0xcbf29ce484222325 units false) ++
+    hex16 (fnv1a 0x84222325cbf29ce4 units true) ++ "\""
+
 end Authz

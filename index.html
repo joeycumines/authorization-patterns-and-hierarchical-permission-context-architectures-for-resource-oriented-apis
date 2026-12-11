@@ -4511,7 +4511,11 @@ function descriptorEtag(I) {
     : [...new Set((I.resourcePatterns || []).map(p => p.join('/')))].sort();
   const undeclared = [...(I.undeclared || [])].sort();
   const payload = JSON.stringify([I.apiService, !!I.fieldGuardsEnabled, methods, undeclared, keys, scopes]);
-  /* Deterministic 64-bit FNV-1a pair formatted as a strong RFC 7232 ETag. Production servers use SHA-256 or build IDs. */
+  return etagHash(payload);
+}
+/* Deterministic 64-bit FNV-1a pair formatted as a strong RFC 7232 ETag. Production servers use SHA-256 or build IDs.
+   The payload iterates UTF-16 code units, so a supplementary-plane character counts as its surrogate pair. */
+function etagHash(payload) {
   let h1 = 0xcbf29ce484222325n, h2 = 0x84222325cbf29ce4n;
   const mask = 0xffffffffffffffffn, prime = 0x100000001b3n;
   for (let i = 0; i < payload.length; i++) {
@@ -6703,7 +6707,7 @@ function capabilityDiff(oldArg, newArg, roles) {
 }
 
 const MODEL = { segmentOk, nameSegmentsOk, prefix, strictPrefix, sameName, inRegion, verdict, verdictRegion, verdictWildcard, isWildcard, wildcardAnchor, wildcardAnchorIntersects, domainNonEmpty, isSchemaPrefix, isResourceName, regionsOverlap, validateContext, usableClaims,
-  evaluate, evaluateScope, usableRegions, toGrantShaped, interpret, descriptorEtag, requirementsFor, extractFieldGuards, partialFor, parentPattern, reach, selects, validateRoleSelectors, keysFor, underCeiling, rulesFromGrants, usableAt, authorize, authorizeRequest, decideRequest,
+  evaluate, evaluateScope, usableRegions, toGrantShaped, interpret, descriptorEtag, etagHash, requirementsFor, extractFieldGuards, partialFor, parentPattern, reach, selects, validateRoleSelectors, keysFor, underCeiling, rulesFromGrants, usableAt, authorize, authorizeRequest, decideRequest,
   projectCell, projectAnchor, projectContext, regionAllowed, finalRegionDenial, searchRefusedUpFront, acceptPrivateRule, acceptPolicyTransaction, policyStoreRules, storeCanName, asWrittenDomain, handleResourceRequest, readStatus, createStatus, indirectUpsertStatus, zeroMatchStatus, wildcardGetStatus, deleteMissingStatus, batchRequestStatus, batchStatus, normalizeCeiling, fold, foldBatch,
   methodAvailable, offer, offerDetailed, mcpToolAnnotations, effectiveMask, derivedDenialTarget, widenName, evaluateFloatingAlias, errorPayload, queryAnchors, queryPermissionContexts, decodeResponse, decodeProtoJsonResponse, cacheKey, stamp, parseExpireTime, acceptExpireTime, acceptSnapshot,
   encodeSnapshotToken, decodeSnapshotToken, serveWithMinSnapshot, snapshotRequestTag, acceptNextSnapshot, effectDiff, capabilityDiff,

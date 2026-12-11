@@ -314,6 +314,14 @@ function usableAtCases() {
     compare({ op: 'usableAt', key, claims: claims.map(c.claim) }, m.usableAt(claims, key));
 }
 
+function etagHashCases() {
+  // The 64-bit FNV-1a pair over UTF-16 code units: non-ASCII, supplementary plane,
+  // controls, JSON punctuation, and a long payload.
+  for (const payload of ['', 'a', '["widgets.example",true]', 'é\u{10000}\uE000', 'ctrl\u0001"\\',
+    'x'.repeat(1000), '\u0000\u0000'])
+    compare({ op: 'etagHash', payload }, m.etagHash(payload));
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -531,6 +539,7 @@ cacheKeyCases();
 stampCases();
 mcpAnnotationCases();
 usableAtCases();
+etagHashCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();
