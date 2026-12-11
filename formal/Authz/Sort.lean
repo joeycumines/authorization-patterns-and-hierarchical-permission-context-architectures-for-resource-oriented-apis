@@ -139,4 +139,104 @@ theorem insertionSort_sorted_id (le : α → α → Bool)
   simpa [insertionSort] using List.foldl_insertStable_of_sorted le trans sorted
     (acc := []) (by simp) (by simp)
 
+/-- A singleton merged before a list whose elements are all above it is the cons. -/
+theorem List.merge_singleton_left (le : α → α → Bool) {y : α} :
+    ∀ {ys : List α}, (∀ z ∈ ys, le y z = true) → [y].merge ys le = y :: ys
+  | [], _ => by
+    rw [List.merge.eq_2]
+    simp
+  | z :: zs, h => by
+    rw [List.merge.eq_3]
+    simp [h z (by simp)]
+
+/-- Merging a singleton on the right is exactly the stable insert. -/
+theorem List.merge_singleton_right (le : α → α → Bool) :
+    ∀ (xs : List α) (y : α), xs.merge [y] le = List.insertStable le y xs
+  | [], y => by rw [List.merge.eq_1]; rfl
+  | x :: xs, y => by
+    rw [List.merge.eq_3]
+    by_cases h : le x y
+    · rw [List.merge_singleton_right le xs y]
+      simp only [List.insertStable, h, ite_true]
+    · rw [List.merge_singleton_right le xs y]
+      simp only [List.insertStable, h, Bool.false_eq_true, ite_false]
+      rw [List.merge.eq_2]
+      simp
+
+/-- Merging is a permutation of the concatenation. -/
+theorem List.merge_perm (le : α → α → Bool) :
+    ∀ (xs ys : List α), (xs.merge ys le).Perm (xs ++ ys)
+  | [], ys => by
+    rw [List.merge.eq_1]
+    exact List.Perm.refl _
+  | x :: xs, [] => by
+    rw [List.merge.eq_2]
+    · simp
+    · simp
+  | x :: xs, y :: ys => by
+    rw [List.merge.eq_3]
+    by_cases h : le x y
+    · simp only [h, ite_true]
+      exact (List.merge_perm le xs (y :: ys)).cons x
+    · have hf : le x y = false := by
+        cases hb : le x y
+        · rfl
+        · exact absurd hb h
+      simp only [hf, Bool.false_eq_true, ite_false]
+      refine (List.merge_perm le (x :: xs) ys).cons y |>.trans ?_
+      rw [List.cons_append]
+      refine (List.Perm.swap x y (xs ++ ys)).trans ?_
+      apply List.Perm.cons
+      have hgoal := List.Perm.append_right ys (List.perm_append_comm (l₁ := xs) (l₂ := [y])).symm
+      rw [List.append_assoc, List.append_assoc] at hgoal
+      exact hgoal
+
+/-- Merging two sorted lists is sorted. -/
+theorem List.merge_sorted (le : α → α → Bool)
+    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
+    (total : ∀ a b, le a b = true ∨ le b a = true) :
+    ∀ {xs ys : List α}, xs.Pairwise (fun a b => le a b = true) →
+      ys.Pairwise (fun a b => le a b = true) →
+      (xs.merge ys le).Pairwise (fun a b => le a b = true)
+  | [], ys, _, sorted => by rw [List.merge.eq_1]; exact sorted
+  | x :: xs, [], sorted, _ => by
+    rw [List.merge.eq_2]
+    · exact sorted
+    · simp
+  | x :: xs, y :: ys, sortedX, sortedY => by
+    rw [List.merge.eq_3]
+    have hx : ∀ a ∈ xs, le x a = true := fun a ha => List.rel_of_pairwise_cons sortedX ha
+    have hy : ∀ a ∈ ys, le y a = true := fun a ha => List.rel_of_pairwise_cons sortedY ha
+    have tx := (List.pairwise_cons.mp sortedX).2
+    have ty := (List.pairwise_cons.mp sortedY).2
+    by_cases h : le x y
+    · simp only [h, ite_true]
+      apply List.Pairwise.cons
+      · intro z hz
+        have z' := (List.merge_perm le xs (y :: ys)).mem_iff.mp hz
+        rcases List.mem_append.mp z' with hxs | hys
+        · exact hx z hxs
+        · rcases List.mem_cons.mp hys with rfl | hys
+          · exact h
+          · exact trans x y z h (hy z hys)
+      · exact List.merge_sorted le trans total tx sortedY
+    · have hyx : le y x = true := by
+        rcases total y x with h' | h'
+        · exact h'
+        · exact absurd h' h
+      have hf : le x y = false := by
+        cases hb : le x y
+        · rfl
+        · exact absurd hb h
+      simp only [hf, Bool.false_eq_true, ite_false]
+      apply List.Pairwise.cons
+      · intro z hz
+        have z' := (List.merge_perm le (x :: xs) ys).mem_iff.mp hz
+        rcases List.mem_append.mp z' with hxs | hys
+        · rcases List.mem_cons.mp hxs with rfl | hxs
+          · exact hyx
+          · exact trans y x z hyx (hx z hxs)
+        · exact hy z hys
+      · exact List.merge_sorted le trans total sortedX ty
+
 end Authz
