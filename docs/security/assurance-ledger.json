@@ -32,6 +32,14 @@
         "claim": "guarded writers strip unhandled fields",
         "classification": "transfer",
         "obligation": "TH-21 / 8.2:field-guards"
+      },
+      {
+        "claim": "every valid-input complexity cap is enforced at its boundary",
+        "classification": "iut-obligation",
+        "obligation": "TH-27 / 8.2:limits",
+        "evidence": {
+          "command": "node conformance/limits.test.js && node conformance/fds-wire.test.js"
+        }
       }
     ],
     "P2": [

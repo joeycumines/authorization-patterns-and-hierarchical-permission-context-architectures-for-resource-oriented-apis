@@ -85,5 +85,29 @@ assert.throws(() => descriptorSet(corrupted), /invalid UTF-8/, 'a corrupted stri
 const group = Buffer.concat([raw, Buffer.from([0x53])]); // field 10, wire type 3 (start group)
 assert.throws(() => descriptorSet(group), /unsupported wire type 3/, 'groups have no representation');
 
+// --- parser-layer caps: just below, exactly at, and just above --------------
+const { TEXT_LIMITS } = require('./fds-decode.js');
+const limitsTable = require('./limits-table.json');
+const capOf = (name) => limitsTable.limits.find((l) => l.name === name).maximum;
+assert.equal(TEXT_LIMITS.fdsMaxBytes, capOf('fds.maxBytes'), 'the decoder cap matches the normative table');
+assert.equal(TEXT_LIMITS.maxNestingDepth, capOf('descriptor.maxNestingDepth'));
+assert.equal(TEXT_LIMITS.maxFieldsPerMessage, capOf('descriptor.maxFieldsPerMessage'));
+assert.doesNotThrow(() => descriptorSet(Buffer.alloc(TEXT_LIMITS.fdsMaxBytes)), 'exactly at fds.maxBytes is accepted');
+assert.throws(() => descriptorSet(Buffer.alloc(TEXT_LIMITS.fdsMaxBytes + 1)), /fds\.maxBytes/, 'above fds.maxBytes is refused');
+const chain = (levels) => {
+  let payload = string(1, 'Leaf');
+  for (let i = 1; i < levels; i++) payload = field(3, payload); // nested_type
+  return field(1, Buffer.concat([string(1, 'n.proto'), string(12, 'proto3'), field(4, payload)]));
+};
+assert.doesNotThrow(() => descriptorSet(chain(TEXT_LIMITS.maxNestingDepth)), 'exactly at the nesting cap is accepted');
+assert.throws(() => descriptorSet(chain(TEXT_LIMITS.maxNestingDepth + 1)), /descriptor\.maxNestingDepth/, 'above the nesting cap is refused');
+const messageWith = (count) => {
+  const fields = Buffer.concat(Array.from({ length: count }, (_, i) => field(2, string(1, 'f' + i))));
+  return field(1, Buffer.concat([string(1, 'n.proto'), string(12, 'proto3'), field(4, fields)]));
+};
+assert.doesNotThrow(() => descriptorSet(messageWith(TEXT_LIMITS.maxFieldsPerMessage)), 'exactly at the field cap is accepted');
+assert.throws(() => descriptorSet(messageWith(TEXT_LIMITS.maxFieldsPerMessage + 1)), /descriptor\.maxFieldsPerMessage/, 'above the field cap is refused');
+
 console.log(`wire layer: non-canonical varint accepted, unknown field ignored, duplicate scalar last-wins, ` +
-  `duplicate option refused, ${cuts} truncation cuts refused, invalid UTF-8 refused, group rejected`);
+  `duplicate option refused, ${cuts} truncation cuts refused, invalid UTF-8 refused, group rejected, ` +
+  `parser caps enforced at their boundaries`);

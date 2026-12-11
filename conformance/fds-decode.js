@@ -180,12 +180,16 @@ function fieldProto(buf) {
   return f;
 }
 
-function messageProto(buf) {
+function messageProto(buf, depth = 0) {
+  if (depth >= TEXT_LIMITS.maxNestingDepth) throw new Error('message nesting exceeds descriptor.maxNestingDepth');
   const m = { name: '', fields: [], messages: [], enums: [], options: new Map() };
   for (const [field, wire, value] of fields(buf)) {
     if (field === 1 && wire === 2) m.name = text(value);
-    else if (field === 2 && wire === 2) m.fields.push(fieldProto(value));
-    else if (field === 3 && wire === 2) m.messages.push(messageProto(value));
+    else if (field === 2 && wire === 2) {
+      if (m.fields.length >= TEXT_LIMITS.maxFieldsPerMessage) throw new Error('fields exceed descriptor.maxFieldsPerMessage');
+      m.fields.push(fieldProto(value));
+    }
+    else if (field === 3 && wire === 2) m.messages.push(messageProto(value, depth + 1));
     else if (field === 4 && wire === 2) m.enums.push(enumProto(value));
     else if (field === 7 && wire === 2) m.options = bagOf(value);
   }
@@ -241,7 +245,10 @@ function fileProto(buf) {
   return f;
 }
 
+const TEXT_LIMITS = Object.freeze({ fdsMaxBytes: 16777216, maxNestingDepth: 64, maxFieldsPerMessage: 4096 });
+
 function descriptorSet(buf) {
+  if (buf.length > TEXT_LIMITS.fdsMaxBytes) throw new Error('descriptor set exceeds fds.maxBytes');
   const files = [];
   for (const [field, wire, value] of fields(buf)) if (field === 1 && wire === 2) files.push(fileProto(value));
   return files;
@@ -656,7 +663,7 @@ function leanDescriptor(files, I, numbers = {}) {
 const descriptorSetBase64 = (text) => descriptorSet(Buffer.from(text, 'base64'));
 
 module.exports = { descriptorSet, descriptorSetBase64, interpretation, leanDescriptor, fields, varint,
-  revisionOf, resolvedFeatures, descriptorRevision, FEATURE_VALUES };
+  revisionOf, resolvedFeatures, descriptorRevision, FEATURE_VALUES, TEXT_LIMITS };
 
 if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 1; }

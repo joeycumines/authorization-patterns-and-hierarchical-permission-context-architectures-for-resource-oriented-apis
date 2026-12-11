@@ -1904,7 +1904,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
           </div>
 
           <p>The remedy is that all matching, on server and client, parses a name into a service and a flat list of validated segments. A scope <span class="math"><i>s</i></span> covers a target <span class="math"><i>r</i></span> if and only if they belong to the same service, <span class="math">len(<i>s</i>) &le; len(<i>r</i>)</span>, and every segment of <span class="math"><i>s</i></span> equals the segment of <span class="math"><i>r</i></span> at the same index. The root's empty list is a prefix of every name, and no tenant scope can be a prefix of the root. Reject empty segments, <code>.</code> and <code>..</code>, the character <code>%</code>, a slash or backslash inside an identifier, and an ID that is just <code>-</code> outside a declared wildcard, since AIP-159 reserves <code>-</code> for wildcards. AIP-122 recommends RFC-1123 DNS characters for resource names, advises against characters that require URL-escaping, and prefers RFC-1034 lowercase characters for user-specified resource IDs <a class="cite" data-cite="2">[2]</a>. An API ingesting free-text external identifiers should assign a URL-safe resource ID or declare affected methods as handler policies.</p>
-          <p>That rejection list is the complete rule: every other segment string is accepted as written, including uppercase letters, <code>@</code>, spaces and non-ASCII text, and the RFC-1123/RFC-1034 character advice is a recommendation for APIs choosing IDs rather than a conformance requirement. This specification imposes no maximum segment count or segment length on resource names; transport and deployment message limits bound them, and the complexity surface of valid inputs is bounded separately (§4.4 limits, §5.1). A string that is not valid Unicode text (such as an unpaired surrogate) is accepted by the segment rule exactly like any other non-rejected string; APIs should not generate such names.</p>
+          <p>That rejection list is the complete per-segment rule: every other segment string is accepted as written, including uppercase letters, <code>@</code>, spaces and non-ASCII text, and the RFC-1123/RFC-1034 character advice is a recommendation for APIs choosing IDs rather than a conformance requirement. Whole names are bounded by the finite limits in §4.4 (at most 256 segments and 64 KiB), which transport and deployment limits may narrow further; a string that is not valid Unicode text (such as an unpaired surrogate) is accepted by the segment rule exactly like any other non-rejected string, and APIs should not generate such names.</p>
           <p>This segment rule governs every name bound to a requirement, every anchor, claim scope and hole, every grant scope, and every canonical name produced by resolving an alias. A malformed grant scope or resolved canonical name is a server fault: fail closed across the whole evaluation or projection. Never skip a malformed grant, because dropping a malformed forbid widens access. A service also may not rewrite a rejected request spelling to a canonical name before matching: because the client compares names segment by segment as written, a rewritten name would fall under one scope on the client and another on the server, causing the client to offer what the server refuses. Any service that must accept such spellings declares the affected methods as handler policies.</p>
 
           <p>An API that accepts a slash inside a terminal ID declares those methods as handler policies. For resource patterns (§4.2), although AIP-4231 permits multiple variables in one segment <a class="cite" data-cite="3">[3]</a>, this specification requires one variable for the entire ID segment, so a compound pattern such as <code>items/{a}_{b}</code> fails the build.</p>
@@ -3301,6 +3301,45 @@ combine(results, op_results = []):
                 <tr><td><span class="status status-cond">CONDITIONAL</span></td><td>Depends on an unresolved attribute predicate (such as resource ownership).</td><td>Inspect already-fetched resource fields locally, use a pointwise check or <code>validate_only</code>, or offer the action and handle refusal.</td></tr>
                 <tr><td><span class="status status-unknown">UNLOADED</span></td><td>The client lacks a proof. For example, the anchor is unqueried, the key is absent, the target is inside a hole, or every target returns ALLOW but the snapshot tokens differ.</td><td>Query a narrower anchor or refresh. Before a call, a client need not repeat a query for an anchor whose unexpired context it already holds at the current snapshot (refreshing after <code>PERMISSION_DENIED</code> per §3.8 still applies). For an agent host, attempting the call is also reasonable.</td></tr>
                 <tr><td><span class="status status-unknown">DEFER</span></td><td>Server-only decision: handler policy, undeclared or uninterpretable method, wildcard Search, wildcard Get, or unbindable targets.</td><td>Offer where the interface calls for it and let the server decide.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4 id="p4-limits">Complexity and size limits</h4>
+          <p>Valid inputs still cost work, so every parser and application hot spot carries a finite normative limit. An implementation MUST refuse input over a limit deterministically, before doing the unbounded work; MUST accept input at or below it; and a PIXIT may narrow a limit but never widen it. <code>conformance/limits-table.json</code> carries the same values for tooling and is drift-checked against this table. Declarative authorization data accepts no user-supplied regular expression or backtracking predicate: a condition is a read of a named bool request field, an item filter is a read of the item, and the only wildcard surface is the FieldMask path, whose <code>*</code> segments are capped by depth. These caps bound the valid-input complexity surface discussed in §5.1; they never turn a well-formed declaration into an invalid one below the cap.</p>
+          <div class="table-scroll">
+            <table>
+              <caption>Normative complexity and size limits</caption>
+              <thead>
+                <tr><th style="width:30%;">Limit</th><th style="width:14%;">Maximum</th><th style="width:12%;">Layer</th><th>What it bounds</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>fds.maxBytes</code></td><td>16777216 (16 MiB)</td><td>parser</td><td>One FileDescriptorSet frame, imports included.</td></tr>
+                <tr><td><code>descriptor.maxNestingDepth</code></td><td>64</td><td>parser</td><td>Nested message declarations in one descriptor set.</td></tr>
+                <tr><td><code>descriptor.maxFieldsPerMessage</code></td><td>4096</td><td>parser</td><td>Fields declared on one message (duplicate-member floods).</td></tr>
+                <tr><td><code>protojson.maxBytes</code></td><td>4194304 (4 MiB)</td><td>parser</td><td>One ProtoJSON text frame.</td></tr>
+                <tr><td><code>protojson.maxNestingDepth</code></td><td>64</td><td>parser</td><td>JSON nesting in one ProtoJSON frame.</td></tr>
+                <tr><td><code>protojson.maxMembersPerMessage</code></td><td>4096</td><td>parser</td><td>Members declared on one JSON object (duplicate-member floods).</td></tr>
+                <tr><td><code>request.maxBytes</code></td><td>4194304 (4 MiB)</td><td>parser</td><td>One binary or JSON authorization request.</td></tr>
+                <tr><td><code>response.maxBytes</code></td><td>4194304 (4 MiB)</td><td>parser</td><td>One QueryPermissionContexts response or oracle reply.</td></tr>
+                <tr><td><code>name.maxSegments</code></td><td>256</td><td>application</td><td>One resource name, anchor, scope, or hole.</td></tr>
+                <tr><td><code>name.maxBytes</code></td><td>65536 (64 KiB)</td><td>application</td><td>One resource name, anchor, scope, or hole (UTF-8).</td></tr>
+                <tr><td><code>mask.maxPaths</code></td><td>1024</td><td>application</td><td>Update-mask paths in one request.</td></tr>
+                <tr><td><code>mask.maxWildcardDepth</code></td><td>8</td><td>application</td><td>Nested '*' segments in one FieldMask path.</td></tr>
+                <tr><td><code>context.maxClaims</code></td><td>8192</td><td>application</td><td>Claims delivered in one context.</td></tr>
+                <tr><td><code>response.maxContexts</code></td><td>4096</td><td>application</td><td>Contexts delivered in one response.</td></tr>
+                <tr><td><code>response.maxKeySets</code></td><td>4096</td><td>application</td><td>Key-set table entries in one response.</td></tr>
+                <tr><td><code>keySet.maxKeys</code></td><td>4096</td><td>application</td><td>Permission keys in one key set.</td></tr>
+                <tr><td><code>query.maxAnchors</code></td><td>1024</td><td>application</td><td>Requested anchors in one QueryPermissionContexts request.</td></tr>
+                <tr><td><code>descriptor.maxResourceTypes</code></td><td>2048</td><td>application</td><td>Resource types in one interpreted API catalog.</td></tr>
+                <tr><td><code>descriptor.maxPatternsPerType</code></td><td>64</td><td>application</td><td>Binding patterns declared on one resource type.</td></tr>
+                <tr><td><code>descriptor.maxMethods</code></td><td>4096</td><td>application</td><td>RPCs declared across one API's services.</td></tr>
+                <tr><td><code>descriptor.maxFieldMeta</code></td><td>8192</td><td>application</td><td>Guarded-field metadata entries on one resource type.</td></tr>
+                <tr><td><code>store.maxRules</code></td><td>262144</td><td>application</td><td>Rules retained by one policy store snapshot.</td></tr>
+                <tr><td><code>batch.maxItems</code></td><td>1000</td><td>application</td><td>Items in one batch request.</td></tr>
+                <tr><td><code>request.maxRepeatedItems</code></td><td>10000</td><td>application</td><td>Elements in one repeated request field.</td></tr>
+                <tr><td><code>client.maxRetainedSnapshots</code></td><td>256</td><td>application</td><td>Snapshots retained per service by a Multi-Snapshot Client.</td></tr>
+                <tr><td><code>client.maxHistoryFrames</code></td><td>4096</td><td>application</td><td>Reply frames retained in one client's snapshot history.</td></tr>
               </tbody>
             </table>
           </div>

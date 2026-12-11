@@ -77,6 +77,7 @@ conformance-check:
 	$(PROTOC) -I conformance/proto -o /dev/null conformance/proto/authz/conformance/v1/oracle.proto
 	"$(NODE)" conformance/scalars.test.js
 	"$(NODE)" conformance/fieldmask.test.js
+	"$(NODE)" conformance/limits.test.js
 	"$(NODE)" conformance/trace-check.js
 	"$(NODE)" conformance/export-corpus.js --check
 	"$(NODE)" conformance/corpus-check.js
