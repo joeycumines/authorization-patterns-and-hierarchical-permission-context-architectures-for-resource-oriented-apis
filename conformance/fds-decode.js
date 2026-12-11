@@ -81,10 +81,6 @@ function mergeBag(bag, buf) {
   return bag;
 }
 
-function bagOf(buf) {
-  return mergeBag(new Map(), buf);
-}
-
 // ---- google.api.resource / resource_reference ------------------------------
 function resourceDescriptor(buf) {
   const r = { type: '', patterns: [], plural: '', singular: '', nameField: '' };

@@ -255,6 +255,25 @@ function directTokenCases() {
       m.directSnapshotToken(rules, descriptorEtag));
 }
 
+function cacheKeyCases() {
+  // The shared proof-cache key names every component (TH-24). Absent, null, or
+  // empty parts are refused by name; a path part keeps length-prefixed segments.
+  const base = { service: 'widgets.example', descriptorEtag: '"d"', revisionAuthority: 'auth', revisionEpoch: 7,
+    depRev: '3', principal: 'alice', claimsDigest: 'digest', anchor: ['companies', 'A'], profile: 'SCOPED_CLAIMS' };
+  const js = (key) => { try { return { ok: m.cacheKey(key) }; } catch (e) { return { error: e.message }; } };
+  for (const key of [base, { ...base, anchor: [] }, { ...base, revisionEpoch: 0 }, { ...base, profile: 'é' },
+    { ...base, anchor: ['items', 'a/b', ''] }]) {
+    const got = js(key);
+    if (got.error) reject({ op: 'cacheKey', key }, got.error);
+    else compare({ op: 'cacheKey', key }, got.ok);
+  }
+  for (const missing of Object.keys(base))
+    reject({ op: 'cacheKey', key: { ...base, [missing]: undefined } }, js({ ...base, [missing]: undefined }).error);
+  for (const empty of ['service', 'profile'])
+    reject({ op: 'cacheKey', key: { ...base, [empty]: '' } }, js({ ...base, [empty]: '' }).error);
+  reject({ op: 'cacheKey', key: { ...base, anchor: null } }, js({ ...base, anchor: null }).error);
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -468,6 +487,7 @@ scopeCases();
 serviceNameCases();
 protobufRevisionCases();
 directTokenCases();
+cacheKeyCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

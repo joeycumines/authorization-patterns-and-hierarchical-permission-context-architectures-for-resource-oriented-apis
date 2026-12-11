@@ -473,4 +473,56 @@ def directSnapshotToken (rules : List Rule) (descriptorEtag : String) : String :
   "d1:" ++ "[" ++ jsonEscape descriptorEtag ++ "," ++ jsonStringArray canonical ++ "]"
 
 
+/-! ## Shared proof-cache key (§3.8, TH-24)
+
+`cacheKey` in index.html builds a key from every input that can change a proof.
+The Lean model matches its JavaScript exactly: an absent, null, or empty part is
+missing (the key is refused, naming the first missing field), a path part is
+length-prefixed and joined, and the result is a JSON array of the parts.
+-/
+
+open Lean (Json)
+
+/-- JavaScript `String(value)` for the scalar JSON forms a proof key carries. -/
+def jsScalar (v : Json) : String :=
+  match v with
+  | .str s => s
+  | .num n => n.toString
+  | .bool b => if b then "true" else "false"
+  | .null => ""
+  | _ => ""
+
+def proofPathPart (p : Path) : String :=
+  "path:" ++ String.intercalate "/" (p.map fun s => toString s.length ++ ":" ++ s)
+
+/-- Every component of the shared proof-cache key. Absent fields are missing. -/
+structure ProofKey where
+  service : Option Json := none
+  descriptorEtag : Option Json := none
+  revisionAuthority : Option Json := none
+  revisionEpoch : Option Json := none
+  depRev : Option Json := none
+  principal : Option Json := none
+  claimsDigest : Option Json := none
+  anchor : Option Path := none
+  profile : Option Json := none
+  deriving Lean.FromJson
+
+def ProofKey.parts (k : ProofKey) : List (String × String) :=
+  [("service", (k.service.map jsScalar).getD ""),
+   ("descriptorEtag", (k.descriptorEtag.map jsScalar).getD ""),
+   ("revisionAuthority", (k.revisionAuthority.map jsScalar).getD ""),
+   ("revisionEpoch", (k.revisionEpoch.map jsScalar).getD ""),
+   ("depRev", (k.depRev.map jsScalar).getD ""),
+   ("principal", (k.principal.map jsScalar).getD ""),
+   ("claimsDigest", (k.claimsDigest.map jsScalar).getD ""),
+   ("anchor", (k.anchor.map proofPathPart).getD ""),
+   ("profile", (k.profile.map jsScalar).getD "")]
+
+/-- The key, or the name of the first missing component (the JS surface throws). -/
+def cacheKey (k : ProofKey) : Except String String :=
+  match k.parts.find? (fun (_, v) => v.isEmpty) with
+  | some (name, _) => .error s!"cache key field missing: {name}"
+  | none => .ok (jsonStringArray (k.parts.map (·.2)))
+
 end Authz

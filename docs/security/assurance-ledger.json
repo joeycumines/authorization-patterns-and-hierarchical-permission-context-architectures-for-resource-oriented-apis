@@ -34,7 +34,7 @@
         "obligation": "TH-21 / 8.2:field-guards"
       },
       {
-        "claim": "the parser-layer complexity caps are enforced at their boundaries",
+        "claim": "the FileDescriptorSet parser caps are enforced at their boundaries",
         "classification": "iut-obligation",
         "obligation": "TH-27 / 8.2:limits",
         "evidence": {

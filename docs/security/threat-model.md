@@ -275,7 +275,7 @@ Every declaration listed below is indexed in `formal/sync-manifest.json` and aud
 | P1 | registration is well-formed against reflected descriptors | kernel-proved | `Authz.Descriptor.registered_source_signature`; `Authz.Descriptor.registered_service_derived` |
 | P1 | raw FileDescriptorSet ingestion agrees across two independent paths | iut-obligation | `node conformance/fds-crosscheck.js`; TH-13 / 8.2:descriptors |
 | P1 | guarded writers strip unhandled fields | transfer | TH-21 / 8.2:field-guards |
-| P1 | the parser-layer complexity caps are enforced at their boundaries | iut-obligation | `node conformance/limits.test.js && node conformance/fds-wire.test.js`; TH-27 / 8.2:limits |
+| P1 | the FileDescriptorSet parser caps are enforced at their boundaries | iut-obligation | `node conformance/limits.test.js && node conformance/fds-wire.test.js`; TH-27 / 8.2:limits |
 | P2 | a committed policy store stays admissible | kernel-proved | `Authz.policy_trace_admissible` |
 | P2 | Sight evidence is truthful (get/list visibility observations) | transfer | TH-10 / 8.2:policy-store |
 | P2 | enforcement is authoritative and contexts are advisory | transfer | TH-01 / TH-07 / 8.2:enforcement |

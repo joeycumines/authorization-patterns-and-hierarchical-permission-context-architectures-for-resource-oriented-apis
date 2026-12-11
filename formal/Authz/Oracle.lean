@@ -403,6 +403,11 @@ def handle (j : Json) : Except String Json := do
     let rules : List Rule ← field j "rules"
     let descriptorEtag : String ← field j "descriptorEtag"
     return toJson (directSnapshotToken rules descriptorEtag)
+  | "cacheKey" =>
+    let key : ProofKey ← field j "key"
+    match cacheKey key with
+    | .ok value => return toJson value
+    | .error message => throw message
   | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j
