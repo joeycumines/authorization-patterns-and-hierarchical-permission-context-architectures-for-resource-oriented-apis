@@ -571,4 +571,131 @@ def etagHash (payload : String) : String :=
   "\"" ++ hex16 (fnv1a 0xcbf29ce484222325 units false) ++
     hex16 (fnv1a 0x84222325cbf29ce4 units true) ++ "\""
 
+/-! ## Descriptor ETag payload (§3.7, §4.2)
+
+The reference model's `descriptorEtag` serializes a canonical interpretation
+view. This section reconstructs that view from the normalized `Descriptor` and
+renders it with ECMAScript `JSON.stringify` semantics, so `descriptorEtag` is
+byte-exact with the JS surface.
+-/
+
+namespace Etag
+
+def str (s : String) : String := jsonEscape s
+
+def bool (b : Bool) : String := if b then "true" else "false"
+
+def optStr : Option String → String
+  | none => "null"
+  | some s => jsonEscape s
+
+def arr (xs : List String) : String := "[" ++ String.intercalate "," xs ++ "]"
+
+def strArr (xs : List String) : String := arr (xs.map jsonEscape)
+
+def accessClassName : AccessClass → String
+  | .read => "READ" | .create => "CREATE" | .update => "UPDATE"
+  | .delete => "DELETE" | .admin => "ADMIN" | .execute => "EXECUTE"
+
+def bindingKindName : BindingKind → String
+  | .resource => "resource" | .parent => "parent" | .root => "root"
+
+def effectName : MethodEffect → String
+  | .readOnly => "READ_ONLY" | .mutating => "MUTATING" | .destructive => "DESTRUCTIVE" | .unknown => "UNKNOWN"
+
+def partialName : PartialSuccess → String
+  | .never => "NEVER" | .always => "ALWAYS" | .requestSelected => "REQUEST_SELECTED"
+
+/-- A binding pattern as the JS interpretation spells it (`companies/{company}`). -/
+def patternName (p : Pattern) : String :=
+  String.intercalate "/" (p.map fun a => match a with
+    | .lit s => s
+    | .var n => "{" ++ n ++ "}")
+
+def requirementPayload (r : Requirement) : String :=
+  arr [str r.key, str (accessClassName r.info.accessClass), optStr r.field,
+    str (bindingKindName r.kind), bool r.parentOf, bool r.perItem, optStr r.condition,
+    bool r.info.explicitGrantOnly, strArr (r.wildcardVariables.mergeSort utf16Le)]
+
+def guardFieldEntry (f : FieldMeta) : String :=
+  arr [str f.path, str (f.realOneof.getD ""), bool f.message, bool f.repeatedOrMap]
+
+/-- An output-only path that no proper ancestor already marks output-only. -/
+def outputOnlyTop (fields : List FieldMeta) (f : FieldMeta) : Bool :=
+  f.outputOnly && !((List.range (FieldGuards.splitPath f.path).length).any fun i =>
+    i < (FieldGuards.splitPath f.path).length - 1 &&
+      ((FieldMeta.atPath fields ((FieldGuards.splitPath f.path).take (i + 1))).any (·.outputOnly)))
+
+def methodPayload (m : MethodDecl) : String :=
+  match m.disposition with
+  | .unimplemented => arr [str m.name, str "UNIMPLEMENTED"]
+  | .handlerPolicy =>
+    arr [str m.name, str "HANDLER_POLICY", optStr m.handlerPolicy, str (effectName m.effect)]
+  | _ =>
+    let head : List String :=
+      [str m.name, str "REQUIREMENTS", str (effectName m.effect), str (partialName m.partialSuccess),
+       optStr m.itemFilter,
+       strArr m.batchLevel,
+       strArr ((m.standardBatchWildcards.getD []).mergeSort utf16Le),
+       match m.resourceTarget with
+       | none => "null"
+       | some t => arr [str t.resourceType, str (bindingKindName t.kind), optStr t.field,
+           strArr ((t.patterns.map patternName).mergeSort utf16Le)],
+       match m.upsertBinding with
+       | none => "null"
+       | some u => arr [optStr u.field, optStr u.condition],
+       arr (m.requirements.map requirementPayload),
+       arr ((m.fieldGuards.mergeSort (fun a b => utf16Le a.field b.field)).map fun g =>
+         arr [str g.field, str g.key, str (accessClassName g.info.accessClass)]),
+       strArr (((m.guardFields.filter (outputOnlyTop m.guardFields)).map (·.path)).mergeSort utf16Le)]
+    let tail := (m.guardFields.filter fun f => f.realOneof.isSome || f.message || f.repeatedOrMap)
+      |>.mergeSort (fun a b => utf16Le a.path b.path) |>.map guardFieldEntry
+    let extra := if m.fullReplacement then [str "FULL_REPLACEMENT"] else []
+    arr (head ++ tail ++ extra)
+
+def methodsPayload (d : Descriptor) : List String :=
+  ((d.methods.filter (·.disposition != .undeclared)).mergeSort (fun a b => utf16Le a.name b.name)).map methodPayload
+
+def undeclaredPayload (d : Descriptor) : String :=
+  strArr (((d.methods.filter (·.disposition == .undeclared)).map (·.name)).mergeSort utf16Le)
+
+def keyRow (d : Descriptor) (r : Requirement) : String :=
+  arr [str r.key, str r.info.resourceType, str (accessClassName r.info.accessClass),
+    bool r.info.explicitGrantOnly, strArr ((d.namedDomain r.key).map patternName |>.mergeSort utf16Le)]
+
+def keysPayload (d : Descriptor) : String :=
+  let rows := (d.requirements.eraseDupsBy (fun a b => a.key == b.key)).map fun r => (r.key, keyRow d r)
+  arr ((rows.mergeSort (fun a b => utf16Le a.1 b.1)).map (·.2))
+
+def scopesPayload (d : Descriptor) : String :=
+  let rows := d.resources.map fun r =>
+    (r.resourceType, arr [str r.resourceType, optStr r.plural,
+      strArr ((r.patterns.map patternName).eraseDups.mergeSort utf16Le)])
+  arr ((rows.mergeSort (fun a b => utf16Le a.1 b.1)).map (·.2))
+
+/-- The logical API service name exactly as the JS interpretation derives it:
+the shared local resource prefix with the explicit override reconciled, or null
+when the derivation fails. -/
+def apiService? (d : Descriptor) : Option String :=
+  let prefixes := (((d.resourceSources.getD []).filter (!·.2)).map
+    (fun (t, _) => String.ofList (t.toList.takeWhile (· != '/')))).eraseDups
+  let explicit := d.sourceService
+  match prefixes with
+  | [service] => match explicit with
+    | some e => if e == service then some service else none
+    | none => some service
+  | [] => explicit
+  | _ => explicit
+
+/-- The canonical interpretation payload the ETag hashes. -/
+def payload (d : Descriptor) : String :=
+  arr [match apiService? d with | some s => jsonEscape s | none => "null",
+    bool (d.fieldGuardsEnabled.getD false), arr (methodsPayload d),
+    undeclaredPayload d, keysPayload d, scopesPayload d]
+
+/-- The opaque ETag: the hash of the canonical payload. -/
+def descriptorEtag (d : Descriptor) : String := etagHash (payload d)
+
+end Etag
+
 end Authz

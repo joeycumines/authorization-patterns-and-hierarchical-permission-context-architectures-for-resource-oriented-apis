@@ -328,6 +328,29 @@ function etagHashCases() {
     compare({ op: 'etagHash', payload }, m.etagHash(payload));
 }
 
+function descriptorEtagCases() {
+  // The opaque descriptor_etag covers the whole canonical interpretation: methods,
+  // keys, scopes, guard metadata and the revision. Compare it over varied inputs,
+  // including invalid ones (the function is total).
+  const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
+  const variants = [
+    [api.FIXTURE, {}], [api.FIXTURE, { fieldGuards: true }],
+    [{ ...api.FIXTURE, apiService: 'other.example' }, {}],
+    [{ resources: {}, methods: [{ name: 'QueryPermissionContexts', authz: { handlerPolicy: 'auth' }, noSideEffects: true, request: {} }] }, {}],
+    [{ ...api.FIXTURE, methods: [...api.FIXTURE.methods, { name: 'PurgeTenant', authz: { handlerPolicy: 'tenant_purge' }, request: {} }] }, {}],
+    [{ ...api.FIXTURE, resources: { ...api.FIXTURE.resources,
+      Widget: { ...api.FIXTURE.resources.Widget, fields: { ...api.FIXTURE.resources.Widget.fields, owner: { guard: need('ADMIN', 'setOwner') } } } } }, { fieldGuards: true }],
+    [{ ...api.FIXTURE, methods: [...api.FIXTURE.methods, { name: 'UpsertWidget', request: { widget: { resource: 'Widget' }, allow_missing: true },
+      authz: { requirements: [need('UPDATE', 'update', { targetField: 'widget.name' }), need('CREATE', 'create', { condition: 'allow_missing', parentTarget: true })] } }] }, {}],
+    [{ ...api.FIXTURE, resources: { ...api.FIXTURE.resources, Team: { ...api.FIXTURE.resources.Team, patterns: ['companies/{company}/teams/{team}', 'teams/{team}'] } } }, {}],
+    [{ ...api.FIXTURE, methods: api.FIXTURE.methods.filter((x) => !x.name.startsWith('Batch')) }, {}]
+  ];
+  for (const [source, opts] of variants) {
+    const I = m.interpret(source, opts);
+    compare({ op: 'descriptorEtag', descriptor: c.descriptor(source, I, opts) }, m.descriptorEtag(I));
+  }
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -546,6 +569,7 @@ stampCases();
 mcpAnnotationCases();
 usableAtCases();
 etagHashCases();
+descriptorEtagCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

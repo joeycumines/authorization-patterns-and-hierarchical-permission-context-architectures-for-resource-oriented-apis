@@ -358,6 +358,9 @@ def handle (j : Json) : Except String Json := do
   | "segment" => return toJson (segmentOk (← field j "value"))
   | "contextValid" => return toJson (contextValid (← clientDomains j) (← field j "profile") (← field j "context"))
   | "descriptor" => return toJson ((← field j "descriptor" : Descriptor).valid)
+  | "descriptorEtag" =>
+    let d : Descriptor ← field j "descriptor"
+    return toJson (Etag.descriptorEtag d)
   | "searchRefusedUpFront" =>
     let d : Descriptor ← field j "descriptor"
     let key : String ← field j "key"

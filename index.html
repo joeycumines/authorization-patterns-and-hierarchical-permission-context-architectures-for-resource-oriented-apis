@@ -4502,7 +4502,7 @@ function descriptorEtag(I) {
         Object.keys(m.guardFields || {}).filter((f) => m.guardFields[f].outputOnly && !splitPath(f).some((_, i, s) => i < s.length - 1 && (fieldMeta(m.guardFields, s.slice(0, i + 1)) || {}).outputOnly)).sort(),
         ...Object.entries(m.guardFields || {}).filter(([, f]) => realOneof(f) || f.message || f.repeatedOrMap).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
           .map(([path, f]) => [path, realOneof(f), !!f.message, !!f.repeatedOrMap]),
-        ...(m.guardFields && m.fullReplacement ? ['FULL_REPLACEMENT'] : [])];
+        ...(m.fullReplacement ? ['FULL_REPLACEMENT'] : [])];
   });
   const keys = Object.keys(I.keys).sort().map((k) => [k, I.keys[k].type, I.keys[k].cls, I.keys[k].explicitOnly, [...I.keys[k].named].sort()]);
   const scopes = I.resources ? I.resources.map(r => [r.type, r.plural,

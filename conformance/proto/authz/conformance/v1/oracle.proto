@@ -59,6 +59,7 @@ enum Op {
   MCP_TOOL_ANNOTATIONS = 44;
   USABLE_AT = 45;
   ETAG_HASH = 46;
+  DESCRIPTOR_ETAG = 47;
 }
 
 // One request line. `payload` carries exactly the line-JSON object's
