@@ -2857,7 +2857,7 @@ enum Profile {
 
           <h4>Wire compatibility</h4>
           <p>In ProtoJSON, <code>{"resource":"companies/A/teams/B/widgets/w1"}</code> names a resource, <code>{"serviceRoot":{}}</code> names the root, and claims may also name a collection such as <code>{"collection":"companies/A/teams/B/widgets"}</code>. Enum fields accept declared names or integer values: response profiles are <code>PROFILE_GRANT_SHAPED</code> (1) or <code>PROFILE_SCOPED_CLAIMS</code> (2), and claim kinds are <code>ALLOW</code> (1), <code>DENY</code> (2), or <code>CONDITIONAL</code> (3). A zero or unknown profile invalidates the reply; a zero or unknown kind invalidates its context.</p>
-          <p>Following the <a href="https://protobuf.dev/programming-guides/json/">Protocol Buffers JSON format</a>, the reference model's <code>decodeProtoJsonResponse</code> accepts either camelCase or snake_case field names (such as <code>keySets</code> or <code>key_sets</code>), rejects duplicate spellings of one field, treats JSON <code>null</code> as an unset field while rejecting <code>null</code> elements inside repeated fields, and requires positive signed <code>int32</code> key-set IDs (including decimal strings) before §3.8 receipt validation runs. Quoted integers follow the reference runtime's grammar exactly: surrounding whitespace, a leading plus sign, leading zeros, and a negative value on an unsigned field are refused, while any quoted form whose value is exactly integral (a zero fraction such as <code>"1.0"</code> or an exponent such as <code>"1e2"</code>) is accepted within the field's width (<code>int32</code> at 2<sup>31</sup>−1, <code>uint64</code> at 2<sup>64</sup>−1, and 64-bit values keep full precision beyond 2<sup>53</sup>). A repeated field accepts a JSON array or <code>null</code> (an empty list) but not a single scalar; an enum field accepts a declared name in its exact case or an integer, never a quoted integer or a differently cased name; and a JSON string is valid Unicode text, so unpaired surrogates and invalid UTF-8 are refused rather than replaced. A timestamp is RFC 3339 with an uppercase <code>T</code> and <code>Z</code> (a lowercase <code>t</code> or <code>z</code> is refused, while numeric offsets are accepted); an <code>Any</code> carries its <code>@type</code>, rejects an unresolvable type, and packs <code>Empty</code> as <code>{"@type":"type.googleapis.com/google.protobuf.Empty"}</code>; and <code>Infinity</code> and <code>NaN</code> are not JSON numbers, so a <code>double</code> field accepts them only as the quoted forms <code>"Infinity"</code>, <code>"-Infinity"</code>, and <code>"NaN"</code>, and a <code>google.protobuf.Value</code> never accepts them as numbers. <code>decodeResponse</code> decodes cached model frames carrying segment arrays and numeric IDs; both entry points also accept short profile names and <code>CLAIM_KIND_</code> enum aliases. A response supplies one profile for every context it delivers, so any cached context recording a profile must agree with its envelope, while a detached context inherits the envelope's profile on receipt.</p>
+          <p>Following the <a href="https://protobuf.dev/programming-guides/json/">Protocol Buffers JSON format</a>, the reference model's <code>decodeProtoJsonResponse</code> accepts either camelCase or snake_case field names (such as <code>keySets</code> or <code>key_sets</code>), rejects duplicate spellings of one field, treats JSON <code>null</code> as an unset field while rejecting <code>null</code> elements inside repeated fields, and requires positive signed <code>int32</code> key-set IDs (including decimal strings) before §3.8 receipt validation runs. Quoted integers follow the reference runtime's grammar exactly: surrounding whitespace, a leading plus sign, leading zeros, and a negative value on an unsigned field are refused, while any quoted form whose value is exactly integral (a zero fraction such as <code>"1.0"</code> or an exponent such as <code>"1e2"</code>) is accepted within the field's width (<code>int32</code> at 2<sup>31</sup>−1, <code>uint64</code> at 2<sup>64</sup>−1, and 64-bit values keep full precision beyond 2<sup>53</sup>). A repeated field accepts a JSON array or <code>null</code> (an empty list) but not a single scalar; an enum field accepts a declared name in its exact case or an integer, never a quoted integer or a differently cased name; and the raw text decoder refuses invalid UTF-8 and unpaired surrogate escapes rather than replacing them (the segment rule itself operates on already-decoded text and accepts a lone surrogate as written, §3.4). A timestamp is RFC 3339 with an uppercase <code>T</code> and <code>Z</code> (a lowercase <code>t</code> or <code>z</code> is refused, while numeric offsets are accepted); an <code>Any</code> carries its <code>@type</code>, rejects an unresolvable type, and packs <code>Empty</code> as <code>{"@type":"type.googleapis.com/google.protobuf.Empty"}</code>; and <code>Infinity</code> and <code>NaN</code> are not JSON numbers, so a <code>double</code> field accepts them only as the quoted forms <code>"Infinity"</code>, <code>"-Infinity"</code>, and <code>"NaN"</code>, and a <code>google.protobuf.Value</code> never accepts them as numbers. <code>decodeResponse</code> decodes cached model frames carrying segment arrays and numeric IDs; both entry points also accept short profile names and <code>CLAIM_KIND_</code> enum aliases. A response supplies one profile for every context it delivers, so any cached context recording a profile must agree with its envelope, while a detached context inherits the envelope's profile on receipt.</p>
           <p>These messages are not wire-compatible with earlier revisions of this report. A deployment that shipped an earlier revision publishes this contract under a new package version instead of changing the old one in place <a class="cite" data-cite="33">[33]</a>.</p>
 
           <h3 id="p4-interpretation">4.2 Descriptor Interpretation &amp; Method Declarations</h3>
@@ -3910,14 +3910,14 @@ function interpret(desc, opts = {}) {
   /* Protobuf revision (§4.2): target the latest revision. Proto3 and released
      Editions are supported; legacy proto2 syntax and proto2-only constructs are
      rejected at descriptor build time. */
-  if (desc.syntax !== undefined && desc.syntax !== 'proto2' && desc.syntax !== 'proto3' && desc.syntax !== 'editions')
+  if (desc.syntax != null && desc.syntax !== 'proto2' && desc.syntax !== 'proto3' && desc.syntax !== 'editions')
     fail('descriptor', 'unknown protobuf syntax `' + String(desc.syntax) + '`');
   else if (desc.syntax === 'proto2')
     fail('descriptor', 'proto2 syntax is unsupported; target the latest Protobuf revision (proto3 or Editions)');
-  if (desc.syntax === 'editions' ? !(Number.isInteger(desc.edition) && desc.edition >= 1000) : desc.edition !== undefined)
+  if (desc.syntax === 'editions' ? !(Number.isInteger(desc.edition) && desc.edition >= 1000) : desc.edition != null)
     fail('descriptor', desc.syntax === 'editions' ? 'Editions syntax requires a released edition (2023 or later)'
       : 'an edition requires editions syntax');
-  if (desc.proto2Features !== undefined) {
+  if (desc.proto2Features != null) {
     if (!Array.isArray(desc.proto2Features) || desc.proto2Features.length)
       fail('descriptor', 'proto2-only construct ' + (Array.isArray(desc.proto2Features) ? '`' + String(desc.proto2Features[0]) + '` ' : '') + 'is unsupported');
   }
@@ -4516,6 +4516,8 @@ function descriptorEtag(I) {
    AIP-161 classifies backtick-quoted map keys and mid-path '*' wildcards as non-standard extensions. */
 const splitPath = (p) => { const out = []; let cur = '', quoted = false; for (const ch of String(p)) { if (ch === '`') { quoted = !quoted; continue; } if (ch === '.' && !quoted) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
 const segsMatch = (a, b) => a.length === b.length && a.every((x, i) => x === '*' || b[i] === '*' || x === b[i]);
+const maskPathOk = (p) => { let quoted = false; for (const ch of String(p)) if (ch === '`') quoted = !quoted;
+  return !quoted && splitPath(p).every((s) => s.length > 0); };
 const fieldMeta = (fields, segs) => { for (const k of Object.keys(fields)) { const ks = splitPath(k); if (ks.length === segs.length && ks.every((x, i) => x === '*' || x === segs[i])) return fields[k]; } return undefined; };
 const isStrArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const writable = (paths, fields) => (Array.isArray(paths) && fields && typeof fields === 'object' ? paths : []).filter((p) => {
@@ -4537,6 +4539,10 @@ function effectiveMask(req, fields) {
   /* Fail closed on malformed non-array or non-string mask/populated entries so bad inputs never bypass field guards. */
   if (req.mask !== undefined && !isStrArray(req.mask)) return allWritable();
   if (req.populated !== undefined && !isStrArray(req.populated)) return allWritable();
+  // A malformed path (an empty segment or an unbalanced backtick) fails closed:
+  // widening to every writable field only adds guard checks.
+  if (req.mask !== undefined && !req.mask.every(maskPathOk)) return allWritable();
+  if (req.populated !== undefined && !req.populated.every(maskPathOk)) return allWritable();
   const populated = req.populated === undefined ? Object.keys(fields) : populatedLeaves(req.populated, fields);
   let m = req.mask === undefined ? [...populated] : req.mask.includes('*') ? Object.keys(fields) : [...req.mask];
   if (req.allow_missing === true) m = [...new Set([...m, ...populated])];
@@ -7013,8 +7019,9 @@ function checks(M) {
       ok({ syntax: 'editions', edition: 2026 }), rejects({ syntax: 'editions' }),
       rejects({ syntax: 'editions', edition: 998 }), rejects({ syntax: 'proto2' }), named({ syntax: 'proto2' }),
       named({ proto2Features: ['required field widgets.v1.Widget.display_name'] }), ok({ proto2Features: [] }),
-      rejects({ syntax: 42 }), rejects({ edition: 998 }), ok({ edition: 2023 }), rejects({ edition: '2023' })];
-  }, [true, true, true, true, true, true, true, true, true, true, true, true, false, true]);
+      rejects({ syntax: 42 }), rejects({ edition: 998 }), ok({ edition: 2023 }), rejects({ edition: '2023' }),
+      ok({ syntax: null }), ok({ edition: null }), ok({ proto2Features: null })];
+  }, [true, true, true, true, true, true, true, true, true, true, true, true, false, true, true, true, true]);
   expect('[FieldGuard] A proto3_optional synthetic oneof is never a real oneof arm', () => {
     const fields = (proto3Optional) => ({ plan: { message: true, oneof: 'kind', proto3Optional } });
     const synthetic = M.effectiveMask({ populated: ['plan'] }, fields(true));
@@ -10025,6 +10032,11 @@ function checks(M) {
     return [check(descriptor([custom('ADMIN')])).length, check({ ...FIXTURE, methods: [custom('UPDATE')] }).length > 0,
       check({ ...FIXTURE, methods: [], resources: { Widget: { ...FIXTURE.resources.Widget, plural: undefined } } }).length > 0];
   }, [0, true, true]);
+  expect('[FieldGuard] A malformed mask path fails closed to every writable field', () => {
+    const fields = { plan: { message: true }, 'plan.owner': { guard: need('ADMIN', 'setOwner') } };
+    return [M.effectiveMask({ mask: ['plan..owner'] }, fields), M.effectiveMask({ mask: ['plan.`owner'] }, fields),
+      M.effectiveMask({ mask: ['plan.owner'] }, fields), M.effectiveMask({}, fields)];
+  }, [['plan', 'plan.owner'], ['plan', 'plan.owner'], ['plan.owner'], ['plan', 'plan.owner']]);
   expect('[FieldGuard] Update protects the writable arm a oneof switch could clear; Create and an empty ordinary message have no such effect', () => {
     const fields = { plan: { message: true }, 'plan.personal': { oneof: 'kind', message: true }, 'plan.personal.owner': { guard: need('ADMIN', 'setOwner') },
       'plan.business': { oneof: 'kind', message: true }, note: { message: true }, 'note.owner': { guard: need('ADMIN', 'setNoteOwner') } };

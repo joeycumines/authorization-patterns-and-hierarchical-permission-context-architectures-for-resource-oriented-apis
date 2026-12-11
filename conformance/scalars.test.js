@@ -112,7 +112,11 @@ const requests = [
   // Presence: an empty proto3-optional submessage is not a populated leaf, while a
   // selected real oneof message counts even when empty.
   { populated: ['note'] },
-  { populated: ['plan.personal'] }
+  { populated: ['plan.personal'] },
+  // Malformed paths fail closed to every writable field.
+  { mask: ['owner..x'] },
+  { mask: ['owner.`unclosed'] },
+  { populated: ['.owner'] }
 ];
 // The JS model keys fields by path; the Lean oracle takes the typed list.
 const fieldMap = Object.fromEntries(fields.map((f) => [f.path, f]));

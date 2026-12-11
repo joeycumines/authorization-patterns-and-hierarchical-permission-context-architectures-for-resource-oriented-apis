@@ -229,6 +229,8 @@ function protobufRevisionCases() {
     { syntax: 'editions', edition: 2026 }, { syntax: 'proto2' }, { syntax: 'editions' },
     { syntax: 'editions', edition: 998 }, { syntax: 'edition' }, { edition: 998 },
     { edition: 2023 }, { syntax: 'proto3', edition: 2023 },
+    // ProtoJSON null means unset at both boundaries.
+    { syntax: null }, { edition: null }, { proto2Features: null }, { syntax: 'proto3', edition: null },
     { proto2Features: ['required field widgets.v1.Widget.display_name'] }, { proto2Features: [] }]) {
     const source = { ...fixture, ...revision };
     const model = m.interpret(source);

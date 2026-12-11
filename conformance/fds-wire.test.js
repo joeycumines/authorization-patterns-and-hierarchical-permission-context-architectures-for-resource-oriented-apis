@@ -12,7 +12,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { descriptorSet, interpretation } = require('./fds-decode.js');
+const { descriptorSet, interpretation, descriptorRevision } = require('./fds-decode.js');
 
 const raw = fs.readFileSync(path.join(__dirname, 'fixtures', 'widgets.fds.bin'));
 const reference = descriptorSet(raw);
@@ -125,6 +125,54 @@ for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', '0
 assert.equal({}.polluted, undefined, 'Object.prototype was never touched');
 assert.equal(Object.keys(interpreted.resources).length, 7);
 
+// --- a duplicated custom option across two options messages is refused -----
+{
+  const service = Buffer.concat([string(1, 'S'),
+    field(3, field(51002, serviceAuthz(true))), field(3, field(51002, serviceAuthz(false)))]);
+  const split = field(1, Buffer.concat([string(1, 'dup.proto'), string(12, 'proto3'), field(6, service)]));
+  assert.throws(() => interpretation(descriptorSet(split)), /duplicate singular option 51002/,
+    'two occurrences of one singular custom option are refused even across merged options messages');
+}
+
+// --- revision declarations are consistent or refused -----------------------
+const revisionResourceOption = Buffer.concat([string(1, 'widgets.example/Widget'), string(2, 'widgets/{widget}'), string(5, 'widgets')]);
+const revisionFile = ({ syntax, edition }) => {
+  const message = Buffer.concat([string(1, 'Widget'), field(7, field(1053, revisionResourceOption))]);
+  return field(1, Buffer.concat([
+    string(1, 'rev.proto'),
+    ...(syntax ? [string(12, syntax)] : []),
+    ...(edition ? [Buffer.from([0x70, ...varint(edition)])] : []),
+    field(4, message)]));
+};
+assert.equal(descriptorRevision(descriptorSet(revisionFile({ syntax: 'proto2', edition: 1000 }))).syntax, 'proto2',
+  'an explicit proto2 syntax is never overridden by an edition');
+assert.equal(descriptorRevision(descriptorSet(revisionFile({ syntax: 'editions', edition: 999 }))).syntax, 'invalid',
+  'the proto3 legacy edition is not a file edition');
+assert.equal(descriptorRevision(descriptorSet(revisionFile({ edition: 1000 }))).syntax, 'invalid',
+  'an edition requires editions syntax');
+assert.equal(descriptorRevision(descriptorSet(revisionFile({ syntax: 'editions', edition: 2023 }))).syntax, 'editions');
+
+// --- a leading BOM is data, not encoding noise ------------------------------
+{
+  const bomName = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('dup.proto')]);
+  const withBom = field(1, Buffer.concat([Buffer.from([0x0a, ...varint(bomName.length)]), bomName]));
+  assert.equal(descriptorSet(withBom)[0].name, '\uFEFFdup.proto', 'a leading BOM must be preserved');
+}
+
+// --- LEGACY_REQUIRED is evidence even on a message-typed field -------------
+{
+  const featureSet = Buffer.from([0x08, 0x03]); // field_presence = LEGACY_REQUIRED
+  const legacyField = Buffer.concat([string(1, 'msg'), Buffer.from([0x28, 0x0b]), // type = message
+    field(8, field(21, featureSet))]);
+  const message = Buffer.concat([string(1, 'Widget'), field(2, legacyField), field(7, field(1053, revisionResourceOption))]);
+  const file = field(1, Buffer.concat([string(1, 'legacy.proto'), string(12, 'editions'),
+    Buffer.from([0x70, ...varint(2023)]), field(4, message)]));
+  const evidence = descriptorRevision(descriptorSet(file)).proto2Features;
+  assert.ok(evidence.some((e) => e.includes('required presence') && e.includes('legacy.proto.Widget.msg')),
+    'message-typed LEGACY_REQUIRED is reported: ' + JSON.stringify(evidence));
+}
+
 console.log(`wire layer: non-canonical varint accepted, unknown field ignored, duplicate scalar last-wins, ` +
   `duplicate option refused, ${cuts} truncation cuts refused, invalid UTF-8 refused, group rejected, ` +
-  `parser caps enforced at their boundaries, prototype-collision keys kept as entries`);
+  `parser caps enforced at their boundaries, prototype-collision keys kept as entries, ` +
+  `revision declarations consistent, BOM preserved, LEGACY_REQUIRED reported`);

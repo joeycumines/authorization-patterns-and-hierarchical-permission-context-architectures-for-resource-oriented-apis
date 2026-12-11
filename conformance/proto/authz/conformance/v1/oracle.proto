@@ -52,6 +52,8 @@ enum Op {
   WIDEN_NAME = 38;
   WILDCARD_GET = 39;
   ZERO_MATCH = 40;
+  // Appended so existing values stay stable; the enum order carries no meaning.
+  DIRECT_SNAPSHOT_TOKEN = 41;
 }
 
 // One request line. `payload` carries exactly the line-JSON object's

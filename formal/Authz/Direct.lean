@@ -462,7 +462,10 @@ def utf16Le (a b : String) : Bool :=
     | x :: xs, y :: ys => if x == y then go xs ys else x < y
   go (utf16Units a) (utf16Units b)
 
-/-- The reference model's Grant-Shaped content-digest snapshot token. -/
+/-- The reference model's Grant-Shaped content-digest snapshot token. Byte-exact
+for valid Unicode text: Lean's `Char` is a Unicode scalar value, so a lone
+surrogate (which the JS surface would pass through) cannot be represented and is
+replaced at the JSON boundary. -/
 def directSnapshotToken (rules : List Rule) (descriptorEtag : String) : String :=
   let entry (r : Rule) :=
     "[" ++ jsonStringArray r.path ++ "," ++ jsonStringArray (r.keys.eraseDups.mergeSort utf16Le) ++ "]"

@@ -57,7 +57,7 @@ function* fields(buf) {
 
 // Protobuf string fields carry UTF-8 only; a lossy replacement would hide
 // corrupted bytes, so invalid sequences are refused.
-const utf8 = new TextDecoder('utf-8', { fatal: true });
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const text = (buf) => {
   try { return utf8.decode(buf); } catch { throw new Error('invalid UTF-8 in a string field'); }
 };
@@ -70,13 +70,19 @@ const single = (bag, field) => {
   return values[0];
 };
 
-function bagOf(buf) {
-  const bag = new Map();
+// One options message can appear more than once; protobuf merges duplicate message
+// fields, so the occurrences append into one bag and a duplicated singular option
+// is then refused by single().
+function mergeBag(bag, buf) {
   for (const [field, wire, value] of fields(buf)) {
     if (!bag.has(field)) bag.set(field, []);
-    bag.get(field).push(wire === 0 ? value : value);
+    bag.get(field).push(value);
   }
   return bag;
+}
+
+function bagOf(buf) {
+  return mergeBag(new Map(), buf);
 }
 
 // ---- google.api.resource / resource_reference ------------------------------
@@ -173,7 +179,7 @@ function fieldProto(buf) {
     else if (field === 5 && wire === 0) f.type = value;
     else if (field === 6 && wire === 2) f.typeName = text(value);
     else if (field === 7 && wire === 2) f.defaultValue = text(value);
-    else if (field === 8 && wire === 2) f.options = bagOf(value);
+    else if (field === 8 && wire === 2) f.options = mergeBag(f.options, value);
     else if (field === 9 && wire === 0) f.oneofIndex = value;
     else if (field === 17 && wire === 0) f.proto3Optional = value !== 0;
   }
@@ -191,7 +197,7 @@ function messageProto(buf, depth = 0) {
     }
     else if (field === 3 && wire === 2) m.messages.push(messageProto(value, depth + 1));
     else if (field === 4 && wire === 2) m.enums.push(enumProto(value));
-    else if (field === 7 && wire === 2) m.options = bagOf(value);
+    else if (field === 7 && wire === 2) m.options = mergeBag(m.options, value);
   }
   return m;
 }
@@ -200,7 +206,7 @@ function enumProto(buf) {
   const e = { name: '', options: new Map() };
   for (const [field, wire, value] of fields(buf)) {
     if (field === 1 && wire === 2) e.name = text(value);
-    else if (field === 3 && wire === 2) e.options = bagOf(value);
+    else if (field === 3 && wire === 2) e.options = mergeBag(e.options, value);
   }
   return e;
 }
@@ -213,7 +219,7 @@ function methodProto(buf) {
     else if (field === 3 && wire === 2) m.outputType = text(value);
     else if (field === 5 && wire === 0) m.clientStreaming = value !== 0;
     else if (field === 6 && wire === 0) m.serverStreaming = value !== 0;
-    else if (field === 4 && wire === 2) m.options = bagOf(value);
+    else if (field === 4 && wire === 2) m.options = mergeBag(m.options, value);
   }
   return m;
 }
@@ -223,7 +229,7 @@ function serviceProto(buf) {
   for (const [field, wire, value] of fields(buf)) {
     if (field === 1 && wire === 2) s.name = text(value);
     else if (field === 2 && wire === 2) s.methods.push(methodProto(value));
-    else if (field === 3 && wire === 2) s.options = bagOf(value);
+    else if (field === 3 && wire === 2) s.options = mergeBag(s.options, value);
   }
   return s;
 }
@@ -238,7 +244,7 @@ function fileProto(buf) {
     else if (field === 4 && wire === 2) f.messages.push(messageProto(value));
     else if (field === 5 && wire === 2) f.enums.push(enumProto(value));
     else if (field === 6 && wire === 2) f.services.push(serviceProto(value));
-    else if (field === 8 && wire === 2) f.options = bagOf(value);
+    else if (field === 8 && wire === 2) f.options = mergeBag(f.options, value);
     else if (field === 12 && wire === 2) f.syntax = text(value);
     else if (field === 14 && wire === 0) f.edition = value;
   }
@@ -271,15 +277,20 @@ const FEATURE_VALUES = {
   jsonFormat: ['UNKNOWN', 'ALLOW', 'LEGACY_BEST_EFFORT']
 };
 
-/* descriptor.proto: an unset syntax and edition means proto2, the legacy default. */
+/* descriptor.proto: an unset syntax and edition means proto2, the legacy default.
+   Inconsistent declarations are refused rather than normalized: an edition needs
+   editions syntax, proto3 never carries one, and the legacy editions are proto2. */
 function revisionOf(file) {
-  if (file.edition != null && file.edition !== 0) {
+  const hasEdition = file.edition != null && file.edition !== 0;
+  if (hasEdition) {
+    if (file.syntax === 'proto2') return { syntax: 'proto2', edition: file.edition };
+    if (file.syntax !== 'editions') return { syntax: 'invalid', edition: file.edition };
     if (file.edition === EDITION_PROTO2) return { syntax: 'proto2', edition: file.edition };
-    if (file.edition === EDITION_PROTO3) return { syntax: 'proto3', edition: file.edition };
+    if (file.edition === EDITION_PROTO3) return { syntax: 'invalid', edition: file.edition };
     return { syntax: 'editions', edition: file.edition };
   }
   if (file.syntax === 'proto3') return { syntax: 'proto3' };
-  if (file.syntax === 'editions') return { syntax: 'editions' };
+  if (file.syntax === 'editions') return { syntax: 'invalid' };
   return { syntax: 'proto2' };
 }
 
@@ -320,6 +331,7 @@ function resolveMessage(message, inherited) {
       return { name: field.name, number: field.number, features: resolved,
         presence: fieldPresence(field, resolved), syntheticOneof: !!field.proto3Optional,
         realOneof: field.oneofIndex !== null && !field.proto3Optional,
+        legacyRequired: resolved.fieldPresence === 3,
         defaultValue: field.defaultValue, group: field.type === 10, required: field.label === 2 };
     }),
     messages: message.messages.map((nested) => resolveMessage(nested, features))
@@ -362,13 +374,13 @@ function descriptorRevision(files, numbers = {}) {
   const revisions = own.map((f) => ({ name: f.name, ...revisionOf(f) }));
   const proto2 = revisions.filter((r) => r.syntax === 'proto2');
   const editions = revisions.filter((r) => r.syntax === 'editions');
-  const syntax = proto2.length ? 'proto2' : editions.length ? 'editions'
-    : revisions.length ? 'proto3' : 'proto3';
+  const syntax = proto2.length ? 'proto2' : revisions.some((r) => r.syntax === 'invalid') ? 'invalid'
+    : editions.length ? 'editions' : 'proto3';
   const edition = editions.length ? Math.min(...editions.map((r) => r.edition)) : null;
   const proto2Features = [];
   for (const file of own) messageEvidence({ fields: [], messages: file.messages }, file.name || '', proto2Features);
   for (const resolved of resolvedFeatures(own)) {
-    const walk = (m) => { for (const f of m.fields) if (f.presence === 3) proto2Features.push(`required presence on field ${resolved.name}.${m.name}.${f.name}`); m.messages.forEach(walk); };
+    const walk = (m) => { for (const f of m.fields) if (f.legacyRequired) proto2Features.push(`required presence on field ${resolved.name}.${m.name}.${f.name}`); m.messages.forEach(walk); };
     resolved.messages.forEach(walk);
   }
   return { syntax, edition, proto2Features };

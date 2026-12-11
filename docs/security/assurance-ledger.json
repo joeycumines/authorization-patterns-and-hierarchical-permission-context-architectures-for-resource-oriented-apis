@@ -34,7 +34,7 @@
         "obligation": "TH-21 / 8.2:field-guards"
       },
       {
-        "claim": "every valid-input complexity cap is enforced at its boundary",
+        "claim": "the parser-layer complexity caps are enforced at their boundaries",
         "classification": "iut-obligation",
         "obligation": "TH-27 / 8.2:limits",
         "evidence": {

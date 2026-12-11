@@ -14,10 +14,16 @@ def populatedLeaves (fs : List FieldMeta) (paths : List String) :=
   paths.filter (fun p => (FieldMeta.atPath fs (splitPath p)).all fun f =>
     !f.message || f.repeatedOrMap || f.realOneof.isSome)
 
+def maskPathOk (p : String) : Bool :=
+  ((p.toList.filter (· == '`')).length % 2 == 0) && !(splitPath p).any (·.isEmpty)
+
 def directWrites (fs : List FieldMeta) (mask populated : Option (List String)) (upsert : Bool) :=
-  let leaves := populated.elim (fs.map (·.path)) (populatedLeaves fs)
-  let base := mask.elim leaves (fun m => if m.contains "*" then fs.map (·.path) else m)
-  writable fs (base ++ (if upsert then leaves else []))
+  let malformed := (mask.getD []).any (fun p => !maskPathOk p) || (populated.getD []).any (fun p => !maskPathOk p)
+  if malformed then writable fs (fs.map (·.path))
+  else
+    let leaves := populated.elim (fs.map (·.path)) (populatedLeaves fs)
+    let base := mask.elim leaves (fun m => if m.contains "*" then fs.map (·.path) else m)
+    writable fs (base ++ (if upsert then leaves else []))
 
 private def selectedArm (written : List String) (fs : List FieldMeta)
     (populated : Option (List String)) (arm : FieldMeta) :=
@@ -56,7 +62,9 @@ theorem effectiveMask_unknown_population {fs f mask upsert}
   have declared : f.path ∈ fs.map (·.path) := List.mem_map.mpr ⟨f, field, rfl⟩
   rcases needsPopulation with rfl | rfl
   · simp [directWrites, writable, declared, canWrite]
-  · simp [directWrites, writable, declared, canWrite]
+  · by_cases h : (mask.getD []).any (fun p => !maskPathOk p) = true
+    · simp [directWrites, h, writable, declared, canWrite]
+    · simp [directWrites, h, writable, declared, canWrite]
 
 theorem populated_repeated_field {fs f paths p}
     (field : FieldMeta.atPath fs (splitPath p) = some f) (collection : f.repeatedOrMap = true)
@@ -101,9 +109,11 @@ theorem effectiveMask_upsert_mono (fs mask pop) :
     effectiveMask fs mask pop false ⊆ effectiveMask fs mask pop true := by
   have incl : directWrites fs mask pop false ⊆ directWrites fs mask pop true := by
     intro x hx
-    simp only [directWrites, writable, Bool.false_eq_true, ↓reduceIte, List.append_nil,
-      List.mem_filter, List.mem_append] at hx ⊢
-    exact ⟨Or.inl hx.1, hx.2⟩
+    by_cases h : ((mask.getD []).any (fun p => !maskPathOk p) || (pop.getD []).any (fun p => !maskPathOk p)) = true
+    · simp [directWrites, h] at hx ⊢
+      exact hx
+    · simp [directWrites, h, writable, List.mem_append] at hx ⊢
+      exact Or.inl ⟨hx.1, hx.2⟩
   intro path mem
   obtain ⟨h, writableField⟩ := mem_effectiveMask.mp mem
   apply mem_effectiveMask.mpr
