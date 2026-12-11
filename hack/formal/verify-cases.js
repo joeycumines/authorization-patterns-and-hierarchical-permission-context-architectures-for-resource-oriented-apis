@@ -236,6 +236,23 @@ function protobufRevisionCases() {
   }
 }
 
+function directTokenCases() {
+  // The content-digest snapshot token is a byte-exact JS surface: duplicate rules
+  // and keys collapse, and ordering is by UTF-16 code units (U+10000 precedes
+  // U+E000), not code points or UTF-8 bytes. ETags exercise JSON escaping.
+  const rules = [
+    { path: [], keys: ['widgets.list', 'widgets.get'], effect: 'permit' },
+    { path: ['companies', 'A'], keys: ['widgets.get'], effect: 'forbid' },
+    { path: ['companies', 'A'], keys: ['widgets.get'], effect: 'forbid' },
+    { path: ['companies', '\uE000', 'widgets', 'w'], keys: ['widgets.update'], effect: 'permit' },
+    { path: ['companies', '\u{10000}', 'widgets', 'w'], keys: ['widgets.get'], effect: 'permit' },
+    { path: ['companies', 'A', 'teams', 'B'], keys: ['widgets.get'], effect: 'permit' }
+  ];
+  for (const descriptorEtag of ['"d1"', '', 'quote"and\\backslash', 'ctrl\u0001char', 'é\u{10000}'])
+    compare({ op: 'directSnapshotToken', descriptorEtag, rules: rules.map(c.rule) },
+      m.directSnapshotToken(rules, descriptorEtag));
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -448,6 +465,7 @@ fixtureCases();
 scopeCases();
 serviceNameCases();
 protobufRevisionCases();
+directTokenCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

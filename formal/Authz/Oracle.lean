@@ -399,6 +399,10 @@ def handle (j : Json) : Except String Json := do
     let anchor : Path ← field j "path"
     let domain : Domain ← field j "domain"
     return toJson ((directRules rules).map fun rs => directClaims rs key anchor domain)
+  | "directSnapshotToken" =>
+    let rules : List Rule ← field j "rules"
+    let descriptorEtag : String ← field j "descriptorEtag"
+    return toJson (directSnapshotToken rules descriptorEtag)
   | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j

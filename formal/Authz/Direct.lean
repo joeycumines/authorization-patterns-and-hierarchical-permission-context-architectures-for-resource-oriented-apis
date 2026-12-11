@@ -422,4 +422,52 @@ theorem directRules_rejects {rules : List Rule} {r : Rule} (member : r ∈ rules
   have all : rules.all Rule.additive = false := List.all_eq_false.mpr ⟨r, member, by simp [this]⟩
   simp [directRules, all]
 
+/-! ## Content-digest snapshot token (§3.8, TH-09)
+
+The reference model derives a Grant-Shaped snapshot token from the canonical
+effective rules and `descriptor_etag`. This is a byte-exact model of
+`directSnapshotToken` in index.html: ECMAScript `JSON.stringify` escaping,
+UTF-16 code-unit ordering (not code-point or UTF-8 byte order), set semantics
+for keys and rule entries, and the `d1:` prefix. Production servers using
+content digests must account for the token-reuse hazards in §3.8.
+-/
+
+/-- ECMAScript JSON.stringify for one string: quote, escape quote and backslash,
+use the short escapes for \b \t \n \f \r, and \u00xx for other C0 controls.
+Every other character is emitted as written. -/
+def jsonEscape (s : String) : String :=
+  let hex := "0123456789abcdef".toList
+  let escape (c : Char) : List Char :=
+    let n := c.toNat
+    if c == '"' then ['\\', '"']
+    else if c == '\\' then ['\\', '\\']
+    else if n == 10 then ['\\', 'n']
+    else if n == 13 then ['\\', 'r']
+    else if n == 9 then ['\\', 't']
+    else if n == 8 then ['\\', 'b']
+    else if n == 12 then ['\\', 'f']
+    else if n < 0x20 then ['\\', 'u', '0', '0', hex.getD (n / 16) '0', hex.getD (n % 16) '0']
+    else [c]
+  "\"" ++ String.ofList (s.toList.flatMap escape) ++ "\""
+
+/-- ECMAScript JSON.stringify for an array of strings. -/
+def jsonStringArray (xs : List String) : String :=
+  "[" ++ String.intercalate "," (xs.map jsonEscape) ++ "]"
+
+/-- Lexicographic order on UTF-16 code units, as ECMAScript sorts strings. -/
+def utf16Le (a b : String) : Bool :=
+  let rec go : List Nat → List Nat → Bool
+    | [], _ => true
+    | _ :: _, [] => false
+    | x :: xs, y :: ys => if x == y then go xs ys else x < y
+  go (utf16Units a) (utf16Units b)
+
+/-- The reference model's Grant-Shaped content-digest snapshot token. -/
+def directSnapshotToken (rules : List Rule) (descriptorEtag : String) : String :=
+  let entry (r : Rule) :=
+    "[" ++ jsonStringArray r.path ++ "," ++ jsonStringArray (r.keys.eraseDups.mergeSort utf16Le) ++ "]"
+  let canonical := (rules.map entry).eraseDups.mergeSort utf16Le
+  "d1:" ++ "[" ++ jsonEscape descriptorEtag ++ "," ++ jsonStringArray canonical ++ "]"
+
+
 end Authz
