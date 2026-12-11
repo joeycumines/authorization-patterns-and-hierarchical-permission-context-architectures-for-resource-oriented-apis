@@ -48,6 +48,15 @@ for (const value of ['\uD800', 'a\uDC00b']) {
   assert.equal(MODEL.segmentOk(value), true, `the blacklist rule rejects ${JSON.stringify(value)}`);
 }
 console.log('unpaired-surrogate segments agree (the rejection list is complete)');
+// AIP-127 transcoding: path segments are validated after the final percent-decoding
+// step, so an encoded separator or dot segment can never become a different name.
+for (const encoded of ['A%2Fteams', 'A%5Cteams', '%2E%2E', '%2E', '%252F']) {
+  const decoded = decodeURIComponent(encoded);
+  assert.equal(MODEL.segmentOk(decoded), false, `a decoded segment ${JSON.stringify(decoded)} must be rejected`);
+}
+assert.equal(MODEL.segmentOk(decodeURIComponent('A%2Eteams')), true,
+  'an encoded dot inside one segment stays one accepted segment');
+console.log('AIP-127 transcoding vectors agree (decode once, then apply the segment rule)');
 
 // --- ProtoJSON receipt traps (§4.1, §4.4) -----------------------------------
 // One raw ProtoJSON reply is given to the JS decoder and to the Lean receipt

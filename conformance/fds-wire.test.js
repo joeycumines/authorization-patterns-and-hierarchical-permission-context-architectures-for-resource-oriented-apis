@@ -108,6 +108,23 @@ const messageWith = (count) => {
 assert.doesNotThrow(() => descriptorSet(messageWith(TEXT_LIMITS.maxFieldsPerMessage)), 'exactly at the field cap is accepted');
 assert.throws(() => descriptorSet(messageWith(TEXT_LIMITS.maxFieldsPerMessage + 1)), /descriptor\.maxFieldsPerMessage/, 'above the field cap is refused');
 
+// --- prototype-collision map keys are ordinary entries ---------------------
+// A message name is arbitrary wire text, so a crafted descriptor can carry
+// __proto__, constructor, toString, or an integer-like name. The interpretation
+// map must keep each as an own entry and never touch Object.prototype.
+const resourceOption = Buffer.concat([string(1, 'widgets.example/Widget'), string(2, 'widgets/{widget}'), string(5, 'widgets')]);
+const namedMessage = (name) => field(4, Buffer.concat([string(1, name), field(7, field(1053, resourceOption))]));
+const collisionSet = field(1, Buffer.concat([string(1, 'collide.proto'), string(12, 'proto3'),
+  ...['__proto__', 'constructor', 'toString', 'hasOwnProperty', '0', '42', '4294967296'].map(namedMessage)]));
+const interpreted = interpretation(descriptorSet(collisionSet));
+assert.equal(Object.getPrototypeOf(interpreted.resources), null, 'the resource map has no prototype to poison');
+for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', '0', '42', '4294967296']) {
+  assert.ok(Object.hasOwn(interpreted.resources, name), `the resource ${name} is an own entry`);
+  assert.equal(interpreted.resources[name].type, 'widgets.example/Widget');
+}
+assert.equal({}.polluted, undefined, 'Object.prototype was never touched');
+assert.equal(Object.keys(interpreted.resources).length, 7);
+
 console.log(`wire layer: non-canonical varint accepted, unknown field ignored, duplicate scalar last-wins, ` +
   `duplicate option refused, ${cuts} truncation cuts refused, invalid UTF-8 refused, group rejected, ` +
-  `parser caps enforced at their boundaries`);
+  `parser caps enforced at their boundaries, prototype-collision keys kept as entries`);

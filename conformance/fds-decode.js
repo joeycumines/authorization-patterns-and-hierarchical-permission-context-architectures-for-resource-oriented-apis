@@ -382,7 +382,7 @@ const qualified = (file, service) => (file.package ? file.package + '.' : '') + 
 function interpretation(files, numbers = {}) {
   const N = { resource: 1053, reference: 1055, method: 51001, service: 51002, ...numbers };
   const revision = descriptorRevision(files, N);
-  const resources = {};
+  const resources = Object.create(null);
   const methods = [];
   const imported = [];
   const importedServices = [];
@@ -454,7 +454,7 @@ function requestShape(files, typeName, numbers = {}) {
   const referenceNumber = numbers.reference ?? 1055;
   const message = files.flatMap((f) => f.messages).find((m) => m.name === shortName(trimDot(typeName)));
   if (!message) return {};
-  const out = {};
+  const out = Object.create(null);
   for (const field of message.fields) {
     const reference = single(field.options, referenceNumber);
     if (reference) {
