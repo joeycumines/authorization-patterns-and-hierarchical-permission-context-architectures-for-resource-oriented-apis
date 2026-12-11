@@ -73,6 +73,7 @@ conformance-check:
 	"$(NODE)" conformance/equivalence.test.js
 	"$(NODE)" conformance/fds-crosscheck.js
 	"$(NODE)" conformance/fds-wire.test.js
+	"$(NODE)" conformance/map-keys.test.js
 	"$(NODE)" conformance/oracle-protocol.test.js
 	$(PROTOC) -I conformance/proto -o /dev/null conformance/proto/authz/conformance/v1/oracle.proto
 	"$(NODE)" conformance/scalars.test.js
