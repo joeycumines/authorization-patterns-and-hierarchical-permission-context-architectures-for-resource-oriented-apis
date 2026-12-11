@@ -454,7 +454,10 @@ private def checkedContexts (keys : KeyDomains) (declared : Option Profile) (inp
     if profile == .grantShaped && (c.getObjVal? "requiresScopedClaims").toOption == some (.bool true) then continue
     let some ⟨groups,hg⟩ := observedSome (raw.mapM (group keys sets.val profile anchor (wire.getObjVal? "keySets").isOk nativeKinds protoJson)) | continue
     let claims := groups.flatMap Group.expand
-    -- Normative application limit (§4.4): claims delivered in one context.
+    -- Normative application limits (§4.4): an over-limit name is discarded like
+    -- a malformed one, then the claims count refuses the response.
+    if !nameWithinLimits anchor || !asks.all nameWithinLimits ||
+        claims.any (fun cl => !nameWithinLimits cl.path || cl.holes.any (!nameWithinLimits ·)) then continue
     if claims.length > 8192 then throw "more than 8192 claims in one context"
     let expires := match c.getObjVal? "expireTime", c.getObjVal? "expires" with
       | .ok v, _ => some ((timestamp v).getD 0)

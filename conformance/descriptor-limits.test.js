@@ -72,6 +72,13 @@ check('descriptor.maxResourceTypes below', resources(2047), {}, true, '');
 check('descriptor.maxResourceTypes at', resources(2048), {}, true, '');
 check('descriptor.maxResourceTypes above', resources(2049), {}, false, 'more than 2048 resource types');
 
+// A binding pattern is a schema for names, so it obeys name.maxSegments.
+const patternSegments = (n) => ({ resources: { 'widgets.example/R0': { type: 'widgets.example/R0', plural: 'things',
+  patterns: [Array.from({ length: n }, (_, i) => (i % 2 ? '*' : 'l' + i))] } } });
+check('name.maxSegments below', patternSegments(255), {}, true, '');
+check('name.maxSegments at', patternSegments(256), {}, true, '');
+check('name.maxSegments above', patternSegments(257), {}, false, 'more than 256 segments in a binding pattern');
+
 check('descriptor.maxPatternsPerType below', patterns(63), {}, true, '');
 check('descriptor.maxPatternsPerType at', patterns(64), {}, true, '');
 check('descriptor.maxPatternsPerType above', patterns(65), {}, false, 'more than 64 binding patterns');

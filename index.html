@@ -3541,6 +3541,16 @@ const uniq = (list) => list.filter((p, i) => list.findIndex((q) => q.join('/') =
    spellings are rejected, and so is a bare "-", which AIP-159 reserves for a wildcard the declaration allows. */
 const segmentOk = (s) => typeof s === 'string' && s !== '' && s !== '.' && s !== '..' && s !== '-' && !/[%/\\]/.test(s);
 const nameSegmentsOk = (n) => Array.isArray(n) && n.every(segmentOk);
+/* Normative application limits (§4.4) for one resource name, anchor, scope, or hole:
+   at most 256 segments and 64 KiB of UTF-8. An ingress check, not part of nameSegmentsOk:
+   a wildcard segment is a short label in a pattern but an arbitrary string in a name. */
+const stringUtf8Bytes = (s) => {
+  let n = 0;
+  for (const ch of s) { const cp = ch.codePointAt(0); n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; }
+  return n;
+};
+const nameWithinLimits = (p) => Array.isArray(p) && p.length <= 256 &&
+  p.reduce((n, s) => n + stringUtf8Bytes(s), 0) + Math.max(p.length - 1, 0) <= 65536;
 
 /* Precedence for one target and key inside ONE snapshot (§4.4). */
 function verdict(claims, key, target) {
@@ -3987,8 +3997,12 @@ function interpret(desc, opts = {}) {
   const parsedResources = new Map();
   const tokenOk = (s) => segmentOk(s) && !/[{}*]/.test(s);
   for (const { fullType, res } of resByFull.values()) {
-    /* Normative application limits (§4.4): binding patterns declared on one resource type. */
+    /* Normative application limits (§4.4): binding patterns declared on one resource type,
+       and the name segment limit on each pattern (a pattern is a schema for names). */
     if (Array.isArray(res.patterns) && res.patterns.length > 64) { fail(fullType, 'more than 64 binding patterns on one resource type'); continue; }
+    if (Array.isArray(res.patterns) && res.patterns.some((p) => (typeof p === 'string' ? p.split('/').length : Array.isArray(p) ? p.length : 0) > 256)) {
+      fail(fullType, 'more than 256 segments in a binding pattern'); continue;
+    }
     const patterns = Array.isArray(res.patterns) ? res.patterns.map((pattern) => {
       if (typeof pattern === 'string') return parsePattern(pattern);
       if (!Array.isArray(pattern)) return null;
@@ -3997,7 +4011,7 @@ function interpret(desc, opts = {}) {
         : Array.from({ length: count }, (_, i) => 'id' + i);
       return { segs: pattern, vars };
     }) : [];
-    if (patterns.length && patterns.every((p) => p && p.segs.length &&
+    if (patterns.length && patterns.every((p) => p && p.segs.length && p.segs.length <= 256 &&
         p.segs.every((s, i) => i % 2 ? s === '*' : tokenOk(s)) &&
         p.vars.length === Math.floor(p.segs.length / 2) && p.vars.every(tokenOk) &&
         new Set(p.vars).size === p.vars.length)) parsedResources.set(fullType, patterns);
@@ -6166,7 +6180,8 @@ function queryAnchors(req, resolve, access, isName, isIndirect, subject, validat
     req = req.map(a => {
       if (!a || typeof a !== 'object' || !['resource', 'serviceRoot', 'service_root', 'collection'].some(k => Object.hasOwn(a, k))) return a;
       const p = wireAnchor(a);
-      return p && (p.length ? { name: p.join('/') } : { root: true });
+      /* Normative application limits (§4.4): an over-limit anchor is refused like a malformed one. */
+      return p && nameWithinLimits(p) && (p.length ? { name: p.join('/') } : { root: true });
     });
     const validName = name => {
       if (typeof name !== 'string' || !name.split('/').every(segmentOk)) return false;
@@ -6448,6 +6463,9 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
     }
     if (validated.length !== groups.length) continue;
     const claims = validated.flatMap(({ claim, keys }) => keys.map(key => ({ ...claim, key })));
+    /* Normative application limits (§4.4): an over-limit name is discarded like a malformed one. */
+    if (!nameWithinLimits(anchor) || !requested.every(nameWithinLimits) ||
+        claims.some((cl) => !nameWithinLimits(cl.path) || cl.holes.some((h) => !nameWithinLimits(h)))) continue;
     if (claims.length > 8192) return { error: 'more than 8192 claims in one context' };
     const ctx = { ...c, anchor, requestedAnchors: requested, claims };
     if (localProfile !== undefined) ctx.profile = localProfile;

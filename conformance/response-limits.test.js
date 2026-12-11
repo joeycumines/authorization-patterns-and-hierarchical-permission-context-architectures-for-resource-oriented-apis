@@ -35,10 +35,10 @@ const contextOf = (i, claims = []) => ({ anchor: anchor(i), claims });
 const claimOf = (keySet, i) => ({ keySet, kind: 'ALLOW', path: anchor(Math.max(i, 0)) });
 const keysOf = (n, prefix) => Array.from({ length: n }, (_, i) => prefix + String(i).padStart(5, '0'));
 
-const leanTrace = (reply) => {
+const leanTrace = (reply, queries = []) => {
   if (!fs.existsSync(oracle)) return null;
   const request = { op: 'trace', service, session: 's1', keys: [[key, c.domain(patterns)]], resources: c.domain(patterns),
-    queries: [],
+    queries,
     events: [{ ticket: { session: 's1', generation: 0, minToken: null, service, maxProfile: 'scopedClaims' },
       reply, now: 1 }] };
   const run = spawnSync(oracle, [], { input: JSON.stringify(request) + '\n', encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
@@ -82,6 +82,32 @@ for (const [name, { cap, make }] of Object.entries(SIZES)) {
   check(`${name} just below`, make(cap - 1), true);
   check(`${name} exactly at`, make(cap), true);
   check(`${name} just above`, make(cap + 1), false);
+}
+
+// --- name.maxBytes at the wire ingress -------------------------------------
+// A wildcard pattern matches a very long segment, so the anchor is a valid
+// resource name: only the name byte cap can discard it. A proving claim plus a
+// query makes an accepted context observable as an allow and a discarded one as
+// unloaded.
+const fixedBytes = 'companies/A/teams/'.length;
+const longAnchor = (bytes) => ['companies', 'A', 'teams', 'x'.repeat(bytes - fixedBytes)];
+const nameReply = (bytes) => replyOf({
+  contexts: [{ anchor: longAnchor(bytes), claims: [{ keySet: 1, kind: 'ALLOW', path: longAnchor(bytes) }] }],
+  keySets: [{ id: 1, keys: [key] }] });
+for (const [bytes, accepted] of [[65535, true], [65536, true], [65537, false]]) {
+  const nameQueries = [{ key, q: longAnchor(bytes), now: 1 }];
+  const sent = m.snapshotRequestTag(null, 's1', { service, maxProfile: 'SCOPED_CLAIMS' });
+  const received = m.acceptNextSnapshot(null, nameReply(bytes), '', { ...sent, now: 1, domains });
+  assert.equal(received.accepted, true, `name bytes ${bytes}: the envelope still accepts`);
+  const kept = received.state.snapshots[0].contexts.length;
+  assert.equal(kept, accepted ? 1 : 0, `name bytes ${bytes}: the context is ${accepted ? 'kept' : 'discarded'}`);
+  const results = nameQueries.map(({ q, now }) => c.lower(m.evaluate(received.state.snapshots, domains, key, q, { now }).result));
+  assert.deepEqual(results, [accepted ? 'allow' : 'unloaded'], `name bytes ${bytes}: the query observes the context`);
+  const lean = leanTrace(nameReply(bytes), nameQueries);
+  if (lean !== null) {
+    assert.deepEqual(lean, { actions: ['reset'], results, scopes: [], listings: [] }, `name bytes ${bytes}: Lean trace`);
+    checked++;
+  }
 }
 
 console.log(`response-limits: ${checked} boundary vectors agree between index.html and the Lean oracle`);

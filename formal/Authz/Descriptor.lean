@@ -10,6 +10,19 @@ def segmentOk (s : String) : Bool :=
 
 def pathOk (p : Path) := p.all segmentOk
 
+/-- UTF-8 bytes of one character, structural for kernel reduction. -/
+def charUtf8Bytes (c : Char) : Nat :=
+  if c.val < 0x80 then 1 else if c.val < 0x800 then 2 else if c.val < 0x10000 then 3 else 4
+
+def stringUtf8Bytes (s : String) : Nat := (s.toList.map charUtf8Bytes).sum
+
+/-- Normative application limits (§4.4) for one resource name, anchor, scope, or
+hole: at most 256 segments and 64 KiB of UTF-8. This is an ingress check, not a
+property of pathOk: a wildcard segment is a short label in a pattern but an
+arbitrary-length string in the name it matches. -/
+def nameWithinLimits (p : Path) : Bool :=
+  p.length ≤ 256 && (p.map stringUtf8Bytes).sum + (p.length - 1) ≤ 65536
+
 inductive Scope where
   | serviceRoot
   | resource (path : Path)
@@ -43,7 +56,8 @@ def Pattern.alternates (p : Pattern) : Bool :=
 /-- A resource declaration consists of whole segments and has a distinct name
 for each variable. Its last segment may be a singleton literal. -/
 def Pattern.validResource (p : Pattern) : Bool :=
-  !p.isEmpty && p.alternates &&
+  -- A pattern is a schema for names, so it obeys the name segment limit (§4.4).
+  !p.isEmpty && p.length ≤ 256 && p.alternates &&
     p.all (fun a =>
       let s := match a with | .var n | .lit n => n
       segmentOk s && !s.toList.any (fun c => c == '{' || c == '}' || c == '*')) &&
