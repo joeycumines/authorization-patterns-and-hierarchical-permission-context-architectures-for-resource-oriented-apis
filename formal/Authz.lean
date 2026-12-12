@@ -1,5 +1,6 @@
 import Authz.StringSplit
 import Authz.Timestamp
+import Authz.StringOps
 import Authz.Trie
 import Authz.Query
 import Authz.EndpointExample

@@ -1,5 +1,6 @@
 import Lean
 import Authz.StringSplit
+import Authz.StringOps
 
 namespace Authz
 
@@ -945,11 +946,26 @@ private def MethodDecl.validWriter (m : MethodDecl) (d : Descriptor) : Bool := I
 
 def Descriptor.resourcePatterns (d : Descriptor) : Domain := d.resources.flatMap ResourceDecl.patterns
 
-private def reflectedType (fields : List (String × String)) (name role : String) : Option String := do
+private def reflectedTypeLegacy (fields : List (String × String)) (name role : String) : Option String := do
   let tag ← fields.lookup name
   let marker := role ++ ":"
   guard (tag.startsWith marker && tag != marker)
   return (tag.dropPrefix marker).toString
+
+/-- The kernel-reducible form of `reflectedTypeLegacy`: prefix checks and prefix
+removal over `List Char` (proved equal below). -/
+private def reflectedType (fields : List (String × String)) (name role : String) : Option String := do
+  let tag ← fields.lookup name
+  let marker := role ++ ":"
+  guard (StringOps.startsWithChars marker.toList tag.toList && tag != marker)
+  return String.ofList (StringOps.dropPrefixChars marker.toList tag.toList)
+
+private theorem reflectedType_eq (fields : List (String × String)) (name role : String) :
+    reflectedType fields name role = reflectedTypeLegacy fields name role := by
+  unfold reflectedType reflectedTypeLegacy
+  cases hl : fields.lookup name with
+  | none => rfl
+  | some tag => simp only [StringOps.startsWith_eq, StringOps.dropPrefix_eq]
 
 def RequirementSource.matches (s : RequirementSource) (r : Requirement) (d : Descriptor)
     (schema : Option (List (String × String))) : Bool := Id.run do
