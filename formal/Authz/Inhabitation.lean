@@ -20,8 +20,8 @@ Constructive witnesses are ordinary theorems below. `Descriptor.WellFormed` and
 `PolicyStore.admissible` are proved in the kernel for the minimal descriptor in
 this module. The larger endpoint-scale descriptor is recorded with an executable
 `#guard`, because the kernel leaves its `declared_methods` loop stuck.
-`decodeSnapshotToken` calls `String.splitOnAux`, which is `@[irreducible]`, so
-decoded-token premises are recorded with `#guard` as well. `native_decide` would
+`decodeSnapshotToken` is kernel-reducible since the structural splitter replaced
+`String.splitOnAux`, so decoded-token premises are kernel theorems. `native_decide` would
 discharge the stuck cases, but the repository's axiom audit forbids it (only
 `propext`, `Classical.choice` and `Quot.sound` are allowed). -/
 
@@ -181,15 +181,16 @@ theorem demoRootReply_complete : demoRootReply.complete demoKeys "widgets.exampl
 
 /-! ## Snapshot revisions (§3.8)
 
-The reference v1 codec is `v1:{authority}:{epoch}:{counter}`. Its decoding is an
-executable property only: the kernel cannot reduce `String.splitOnAux`. -/
+The reference v1 codec is `v1:{authority}:{epoch}:{counter}`. Its decoding is a
+kernel-checked property through the structural splitter. -/
 
 def demoRevision : Revision := ⟨"auth", 1, 5⟩
 def demoFloorRevision : Revision := ⟨"auth", 1, 3⟩
 def demoServer : RevisionServer := ⟨demoRevision, 0⟩
 
-#guard decodeSnapshotToken "v1:auth:1:5" == some demoRevision
-#guard decodeSnapshotToken "v1:auth:1:3" == some demoFloorRevision
+theorem demoDecode : decodeSnapshotToken "v1:auth:1:5" = some demoRevision := by decide
+
+theorem demoFloorDecode : decodeSnapshotToken "v1:auth:1:3" = some demoFloorRevision := by decide
 
 theorem demoServer_serves : demoServer.serves demoFloorRevision = true := by
   simp [RevisionServer.serves, demoServer, demoRevision, demoFloorRevision]
