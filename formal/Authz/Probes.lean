@@ -54,4 +54,13 @@ example : decodeSnapshotToken "v1:auth:1:5:extra" = none := by decide
 
 example : decodeSnapshotToken "v2:auth:1:5" = none := by decide
 
+-- Mint/decode round-trip through the v1 codec, closed by kernel decide.
+example : decodeSnapshotToken (⟨"auth", 1, 5⟩ : Revision).token = some ⟨"auth", 1, 5⟩ := by decide
+
+example : decodeSnapshotToken (⟨"authority", 42, 0⟩ : Revision).token
+    = some ⟨"authority", 42, 0⟩ := by decide
+
+example : decodeSnapshotToken (⟨"auth", 9007199254740991, 9007199254740991⟩ : Revision).token
+    = some ⟨"auth", 9007199254740991, 9007199254740991⟩ := by decide
+
 end Authz

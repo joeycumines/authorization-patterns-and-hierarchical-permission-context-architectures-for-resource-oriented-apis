@@ -10,6 +10,10 @@ structure Revision where
   counter : Nat
   deriving Repr, DecidableEq, Lean.FromJson, Lean.ToJson
 
+/-- Canonical mint for the v1 token codec: `v1:{authority}:{epoch}:{counter}`. -/
+def Revision.token (r : Revision) : String :=
+  "v1:" ++ r.authority ++ ":" ++ toString r.epoch ++ ":" ++ toString r.counter
+
 /-- Structural model of the Slice digit scan: an underscore is allowed only
 between digits, and the last character must be a digit. -/
 def isNatAux : Bool → List Char → Bool
