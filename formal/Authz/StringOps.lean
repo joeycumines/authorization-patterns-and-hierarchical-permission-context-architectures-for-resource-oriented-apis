@@ -159,6 +159,51 @@ theorem capitalize_eq (s : String) :
     rw [h]
     simp [capitalizeChars]
 
+def dropSuffixChars (pat s : List Char) : Option (List Char) :=
+  if pat.isSuffixOf s then some (s.take (s.length - pat.length)) else none
+
+theorem dropSuffix?_eq (s p : String) :
+    (s.dropSuffix? p).map Slice.toString = (dropSuffixChars p.toList s.toList).map String.ofList := by
+  rw [String.dropSuffix?_eq_dropSuffix?_toSlice]
+  by_cases h : p.toList <:+ s.toList
+  · have he : s.toSlice.endsWith p = true := by
+      rw [Slice.endsWith_string_iff, copy_toSlice]; exact h
+    have hne : s.toSlice.dropSuffix? p ≠ none := by
+      intro hn
+      have hf := Slice.dropSuffix?_eq_none_iff.mp hn
+      rw [he] at hf
+      exact Bool.noConfusion hf
+    obtain ⟨res, hres⟩ := Option.ne_none_iff_exists'.mp hne
+    have hcopy := Slice.eq_append_of_dropSuffix?_string_eq_some (s := s.toSlice) hres
+    rw [copy_toSlice] at hcopy
+    rw [hres]
+    simp only [Option.map_some]
+    have hreslen : res.copy.toList.length = s.toList.length - p.toList.length := by
+      have := congrArg String.toList hcopy
+      simp only [String.toList_append] at this
+      rw [this, List.length_append]
+      omega
+    have hreseq : res.toString
+        = String.ofList (s.toList.take (s.toList.length - p.toList.length)) := by
+      apply String.toList_inj.mp
+      rw [Slice.toString, String.toList_ofList]
+      have hto := congrArg String.toList hcopy
+      simp only [String.toList_append] at hto
+      rw [hto]
+      rw [show (res.copy.toList ++ p.toList).length - p.toList.length
+          = res.copy.toList.length by
+        rw [List.length_append]; omega]
+      rw [List.take_left]
+    rw [hreseq]
+    simp only [dropSuffixChars, List.isSuffixOf_iff_suffix, h, ite_true]
+    rfl
+  · have he : s.toSlice.endsWith p = false := by
+      rw [Slice.endsWith_string_eq_false_iff, copy_toSlice]; exact h
+    have hnone : s.toSlice.dropSuffix? p = none := by
+      rw [Slice.dropSuffix?_eq_none_iff]; exact he
+    rw [hnone]
+    simp [dropSuffixChars, List.isSuffixOf_iff_suffix, h]
+
 end StringOps
 
 end Authz
