@@ -29,6 +29,34 @@ def isNatAux : Bool → List Char → Bool
 
 def isNatSpec (cs : List Char) : Bool := isNatAux false cs
 
+theorem isInfix_double_underscore {c : Char} {cs : List Char} :
+    ['_', '_'] <:+: c :: cs ↔ (c = '_' ∧ cs.head? = some '_') ∨ ['_', '_'] <:+: cs := by
+  constructor
+  · rintro ⟨s₁, s₂, h⟩
+    cases s₁ with
+    | nil =>
+      left
+      simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+      exact ⟨h.1.symm, by rw [← h.2]; simp⟩
+    | cons d ds =>
+      right
+      simp only [List.cons_append, List.cons.injEq] at h
+      exact ⟨ds, s₂, h.2⟩
+  · rintro (⟨rfl, h⟩ | ⟨s₁, s₂, h⟩)
+    · cases cs with
+      | nil => simp at h
+      | cons y ys =>
+        have : y = '_' := by simpa using h
+        subst this
+        exact ⟨[], ys, rfl⟩
+    · exact ⟨c :: s₁, s₂, by simp [h]⟩
+
+theorem getLast?_ne_underscore_cons {c : Char} {cs : List Char} (hd : c ≠ '_') :
+    (c :: cs).getLast? ≠ some '_' ↔ cs.getLast? ≠ some '_' := by
+  cases cs with
+  | nil => simp [hd]
+  | cons y ys => simp [List.getLast?_cons_cons]
+
 /-- The fold half of the structural `String.toNat?` bridge: the Slice fold is a
 list fold over the slice's characters. The remaining gap is `Slice.isNat`. -/
 theorem toNat?_eq_foldl_chars (s : String) :
@@ -38,6 +66,7 @@ theorem toNat?_eq_foldl_chars (s : String) :
     else none) := by
   unfold String.toNat? String.Slice.toNat?
   rw [String.Slice.foldl_eq_foldl_toList]
+
 
 structure RevisionServer where
   revision : Revision
