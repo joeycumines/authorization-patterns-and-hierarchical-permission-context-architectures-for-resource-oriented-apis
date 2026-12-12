@@ -1,0 +1,27 @@
+// An Invalid-group fixture: a singleton name also names a collection in another
+// pattern (index.html 4.2 rule 6).
+syntax = "proto3";
+
+package widgets.v1;
+
+import "google/api/resource.proto";
+
+message CompanySettings {
+  option (google.api.resource) = {
+    type: "widgets.example/CompanySettings"
+    pattern: "companies/{company}/settings"
+    plural: "companySettings"
+    singular: "companySettings"
+  };
+  string name = 1;
+}
+
+message Setting {
+  option (google.api.resource) = {
+    type: "widgets.example/Setting"
+    pattern: "companies/{parent}/settings/{setting}"
+    plural: "settings"
+    singular: "setting"
+  };
+  string name = 1;
+}

@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joeycumines/authorization-patterns/conformance/pics.schema.json",
+  "title": "Protocol Implementation Conformance Statement (PICS)",
+  "description": "What an implementation under test claims to implement. Semantics follow ISO/IEC 9646 PICS plus the v1.8 specification's own profiles (index.html 3.5), product classes and composable choices. Cross-field constraints that JSON Schema cannot express are enforced by conformance/check.js.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "specVersion",
+    "declaredBy",
+    "productClasses",
+    "profiles",
+    "choices"
+  ],
+  "properties": {
+    "specVersion": {
+      "description": "Specification version this claim targets. The corpus version must certify it.",
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+$"
+    },
+    "declaredBy": {
+      "description": "Who files the claim (implementer, adapter, or deployment).",
+      "type": "string",
+      "minLength": 1
+    },
+    "productClasses": {
+      "description": "W3C classes-of-products claimed. A class is the unit of conformance; profiles and choices refine it.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "descriptor-interpreter",
+          "server-interceptor",
+          "projector-direct",
+          "projector-indexed",
+          "policy-store",
+          "client-single-snapshot",
+          "client-multi-snapshot",
+          "client-static-availability",
+          "wire-codec",
+          "field-guards",
+          "manifest-consumer",
+          "agent-effect-gating"
+        ]
+      }
+    },
+    "profiles": {
+      "description": "Wire conformance profiles claimed, highest last. They nest: Scoped Claims implies Grant-Shaped implies Declarations.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "DECLARATIONS",
+          "GRANT_SHAPED",
+          "SCOPED_CLAIMS"
+        ]
+      }
+    },
+    "choices": {
+      "description": "Composable architecture choices (index.html 3.5). Every cell is declared; unsupported behavior is a rejection, never an assumption.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectionEngine",
+        "privateRules",
+        "responseBudgets",
+        "entitlementSourcing",
+        "snapshotTokens",
+        "proofCaching",
+        "clientRetention",
+        "descriptorDelivery",
+        "fieldGuards"
+      ],
+      "properties": {
+        "projectionEngine": {
+          "enum": [
+            "direct-additive",
+            "indexed"
+          ]
+        },
+        "privateRules": {
+          "enum": [
+            "none",
+            "privacy-boundaries"
+          ]
+        },
+        "responseBudgets": {
+          "enum": [
+            "complete",
+            "budgeted"
+          ]
+        },
+        "entitlementSourcing": {
+          "enum": [
+            "one-current-source",
+            "native-federated-store",
+            "lagging-replicas"
+          ]
+        },
+        "snapshotTokens": {
+          "enum": [
+            "per-response-unique",
+            "non-repeating-token-bound",
+            "monotonic-revision",
+            "pure-content-digest"
+          ]
+        },
+        "proofCaching": {
+          "enum": [
+            "uncached",
+            "shared"
+          ]
+        },
+        "clientRetention": {
+          "enum": [
+            "stateless",
+            "single-snapshot",
+            "multi-snapshot"
+          ]
+        },
+        "descriptorDelivery": {
+          "enum": [
+            "bundled",
+            "first-party-manifest",
+            "http-file-descriptor-set",
+            "reflection"
+          ]
+        },
+        "fieldGuards": {
+          "enum": [
+            "disabled",
+            "enabled"
+          ]
+        }
+      }
+    },
+    "methodAxes": {
+      "description": "Method-declaration axes an interpreter/server claims to handle.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dispositions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "standard",
+              "requirements",
+              "handler_policy",
+              "undeclared"
+            ]
+          }
+        },
+        "authorityModes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "failClosed",
+              "skipErrors"
+            ]
+          }
+        },
+        "explicitGrantOnly": {
+          "type": "boolean"
+        },
+        "wildcardVariables": {
+          "type": "boolean"
+        },
+        "conditionalRequirements": {
+          "type": "boolean"
+        },
+        "parentTarget": {
+          "type": "boolean"
+        },
+        "importedMethods": {
+          "type": "boolean"
+        },
+        "partialSuccess": {
+          "enum": [
+            "never",
+            "always",
+            "request-selected"
+          ]
+        }
+      }
+    },
+    "extensions": {
+      "description": "Optional extensions claimed beyond Core.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "field-guards"
+        ]
+      }
+    },
+    "delegatedPhases": {
+      "description": "Phases the adapter delegates to the reference instead of implementing them. Descriptor interpretation is never delegable (index.html 4.2); only evaluator-only client phases may be delegated, and the runner labels them in its report.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "request-evaluation",
+          "client-evaluation"
+        ]
+      }
+    }
+  }
+}

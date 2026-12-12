@@ -6,6 +6,7 @@ import Authz.StoreOracle
 import Authz.RequestOracle
 import Authz.Client
 import Authz.Grants
+import Authz.Mcp
 import Authz.Disclosure
 import Authz.Direct
 import Authz.SingleSnapshot
@@ -82,6 +83,9 @@ private def clientState (j : Json) (keys : KeyDomains) : Except String ClientSta
       throw "invalid client history"
     previous := some f.serial
     history := history.push f
+  -- The client application limits (§4.4) bound what a client may retain.
+  if history.size > 4096 || (history.toList.map (fun f => f.reply.token)).eraseDups.length > 256 then
+    throw "client history exceeds its limits"
   return { s with history := history.toList }
 
 private def regionsJson (regions : List ListedRegion) :=
@@ -357,6 +361,9 @@ def handle (j : Json) : Except String Json := do
   | "segment" => return toJson (segmentOk (← field j "value"))
   | "contextValid" => return toJson (contextValid (← clientDomains j) (← field j "profile") (← field j "context"))
   | "descriptor" => return toJson ((← field j "descriptor" : Descriptor).valid)
+  | "descriptorEtag" =>
+    let d : Descriptor ← field j "descriptor"
+    return toJson (Etag.descriptorEtag d)
   | "searchRefusedUpFront" =>
     let d : Descriptor ← field j "descriptor"
     let key : String ← field j "key"
@@ -399,6 +406,55 @@ def handle (j : Json) : Except String Json := do
     let anchor : Path ← field j "path"
     let domain : Domain ← field j "domain"
     return toJson ((directRules rules).map fun rs => directClaims rs key anchor domain)
+  | "directSnapshotToken" =>
+    let rules : List Rule ← field j "rules"
+    let descriptorEtag : String ← field j "descriptorEtag"
+    return toJson (directSnapshotToken rules descriptorEtag)
+  | "cacheKey" =>
+    let key : ProofKey ← field j "key"
+    match cacheKey key with
+    | .ok value => return toJson value
+    | .error message => throw message
+  | "expireTime" =>
+    match GroupedReply.timestamp (← field j "value") with
+    | some ms => return toJson ms
+    | none => throw "malformed timestamp"
+  | "stamp" =>
+    let entry : Json ← field j "entry"
+    let session : Json ← field j "session"
+    match stamp entry session with
+    | .ok value => return value
+    | .error message => throw message
+  | "usableAt" =>
+    let claims : List Claim ← field j "claims"
+    let key : String ← field j "key"
+    return toJson ((usableAt claims key).map fun (path, holes) =>
+      Json.mkObj [("path", toJson path), ("holes", toJson holes)])
+  | "etagHash" =>
+    let payload : String ← field j "payload"
+    return toJson (etagHash payload)
+  | "effectDiff" =>
+    let oldD : Descriptor ← field j "old"
+    let newD : Descriptor ← field j "new"
+    return Json.arr ((effectDiff oldD newD).map fun (name, before, after) =>
+      Json.mkObj [("method", toJson name), ("from", toJson (Etag.effectName before)),
+        ("to", toJson (Etag.effectName after)), ("breaking", toJson true)]).toArray
+  | "mcpToolAnnotations" =>
+    let effect : MethodEffect ← optional j "effect" .unknown
+    return toJson (mcpToolAnnotations effect)
+  | "capabilityDiff" =>
+    let oldD : Descriptor ← field j "old"
+    let newD : Descriptor ← field j "new"
+    let rolesJson : Json ← field j "roles"
+    let roles := rolesJson.getObj?.toOption.map (·.toList) |>.getD []
+    let rolesOut := roles.map fun (role, selectors) =>
+      let cap := roleCapability selectors oldD newD
+      (role, Json.mkObj [("gained", toJson cap.gained), ("lost", toJson cap.lost)])
+    let changes := (effectDiff oldD newD).map fun (name, before, after) =>
+      Json.mkObj [("method", toJson name), ("from", toJson (Etag.effectName before)),
+        ("to", toJson (Etag.effectName after)), ("breaking", toJson true)]
+    return Json.mkObj [("roles", Json.mkObj rolesOut), ("effectChanges", .arr changes.toArray),
+      ("selectorErrors", toJson (checkRoleSelectors newD rolesJson true))]
   | "rootTrace" => rootTrace j
   | "minSnapshot" => return toJson (serveWithMinSnapshot (← field j "server") (← field j "floor"))
   | "trace" => trace j
@@ -436,6 +492,18 @@ def handle (j : Json) : Except String Json := do
     match result with
     | .single v => return toJson v
     | .partialBatch v => return toJson v
+  | "offerDetailed" =>
+    let .ok ceiling := callerCredential j | throw "unavailable"
+    let mappings : List (Path × Option (List Nat)) ← optional j "unresolved" []
+    let d : Descriptor ← field j "descriptor"
+    let detailed ← offerRequestDetailed d (← clientState j d.keyDomains)
+      (← field j "method") (← field j "request") (← field j "now")
+      ceiling (fun path => (mappings.lookup path).getD (some [])) (maximum := evaluationProfile j)
+    -- An unset optional reason is omitted, as ProtoJSON omits it on the JS side.
+    return Json.mkObj ([("verdict", toJson detailed.verdict)] ++
+      match detailed.reason with
+      | some reason => [("reason", toJson reason)]
+      | none => [])
   | "authorize" =>
     let d : Descriptor ← field j "descriptor"
     let method ← field j "method"

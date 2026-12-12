@@ -1,0 +1,33 @@
+// An Invalid-group fixture (§4.2 build-rejection row 5): an empty handler_policy.
+// On the wire an empty string is the unset value (AIP-149), so the decoder sees an
+// empty MethodAuthz and the build rejects its empty requirements arm.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message InspectPolicyRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+message InspectPolicyResponse {}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc InspectPolicy(InspectPolicyRequest) returns (InspectPolicyResponse) {
+    option (authz.v1.method) = { handler_policy: "" };
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}

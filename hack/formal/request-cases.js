@@ -2756,6 +2756,30 @@ function requestCases(api, check, rng) {
       counts.nativeErrorBranches++;
     }
   }
+  // mask.maxPaths / mask.maxWildcardDepth on the guard-write path: an over-limit
+  // mask is an unknown write set (every guard selected), never "protect nothing".
+  {
+    const masked = (mask) => ({ widget: { name: target }, update: { mask } });
+    const baseline = recorder.requirementsFor(I, 'UpdateWidget', masked([]));
+    const pathList = (n) => Array.from({ length: n }, (_, i) => 'nope' + i);
+    const atPaths = recorder.requirementsFor(I, 'UpdateWidget', masked(pathList(1024)));
+    const overPaths = recorder.requirementsFor(I, 'UpdateWidget', masked(pathList(1025)));
+    const wildcards = (n) => [Array(n).fill('*').join('.')];
+    const atDepth = recorder.requirementsFor(I, 'UpdateWidget', masked(wildcards(8)));
+    const overDepth = recorder.requirementsFor(I, 'UpdateWidget', masked(wildcards(9)));
+    assert.equal(JSON.stringify(atPaths), JSON.stringify(baseline), 'a mask at the path cap stays a known write set');
+    assert.notEqual(JSON.stringify(overPaths), JSON.stringify(atPaths), 'an over-limit mask is an unknown write set');
+    assert.notEqual(JSON.stringify(overDepth), JSON.stringify(atDepth), 'an over-depth mask is an unknown write set');
+  }
+  // name.maxSegments/maxBytes at the request-binding boundary: a name at the
+  // limit binds, one byte more is unbound.
+  {
+    const fixed = 'companies/A/teams/B/widgets/'.length;
+    for (const bytes of [65535, 65536, 65537]) {
+      recorder.requirementsFor(I, 'GetWidget',
+        { name: ['companies', 'A', 'teams', 'B', 'widgets', 'x'.repeat(bytes - fixed)] });
+    }
+  }
   return counts;
 }
 

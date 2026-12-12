@@ -1,6 +1,10 @@
 import Lean
+import Authz.StringSplit
+import Authz.StringOps
 
 namespace Authz
+
+open StringOps
 
 abbrev Path := List String
 
@@ -9,6 +13,19 @@ def segmentOk (s : String) : Bool :=
     s.toList.all (fun c => c != '%' && c != '/' && c != '\\')
 
 def pathOk (p : Path) := p.all segmentOk
+
+/-- UTF-8 bytes of one character, structural for kernel reduction. -/
+def charUtf8Bytes (c : Char) : Nat :=
+  if c.val < 0x80 then 1 else if c.val < 0x800 then 2 else if c.val < 0x10000 then 3 else 4
+
+def stringUtf8Bytes (s : String) : Nat := (s.toList.map charUtf8Bytes).sum
+
+/-- Normative application limits (§4.4) for one resource name, anchor, scope, or
+hole: at most 256 segments and 64 KiB of UTF-8. This is an ingress check, not a
+property of pathOk: a wildcard segment is a short label in a pattern but an
+arbitrary-length string in the name it matches. -/
+def nameWithinLimits (p : Path) : Bool :=
+  p.length ≤ 256 && (p.map stringUtf8Bytes).sum + (p.length - 1) ≤ 65536
 
 inductive Scope where
   | serviceRoot
@@ -43,7 +60,8 @@ def Pattern.alternates (p : Pattern) : Bool :=
 /-- A resource declaration consists of whole segments and has a distinct name
 for each variable. Its last segment may be a singleton literal. -/
 def Pattern.validResource (p : Pattern) : Bool :=
-  !p.isEmpty && p.alternates &&
+  -- A pattern is a schema for names, so it obeys the name segment limit (§4.4).
+  !p.isEmpty && p.length ≤ 256 && p.alternates &&
     p.all (fun a =>
       let s := match a with | .var n | .lit n => n
       segmentOk s && !s.toList.any (fun c => c == '{' || c == '}' || c == '*')) &&
@@ -393,22 +411,38 @@ structure Descriptor where
   sourceService : Option String := none
   /-- Every declared resource type and whether it was imported, including unused imports. -/
   resourceSources : Option (List (String × Bool)) := none
+  /-- Protobuf revision evidence from the descriptor set: `proto3` or `editions`.
+  Legacy proto2 is unsupported (§4.2). -/
+  protobufSyntax : Option String := none
+  /-- The released edition number when `protobufSyntax` is `editions`. -/
+  protobufEdition : Option Nat := none
+  /-- Proto2-only constructs found in the API's own files: required fields,
+  field defaults, groups, and `LEGACY_REQUIRED` presence. -/
+  proto2Features : List String := []
   deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
 
 def Requirement.itemContainer? (r : Requirement) : Option String := do
   guard r.perItem
-  return ((r.field.getD "requests[]").splitOn "[]").headD "requests"
+  return (splitOnString "[]" (r.field.getD "requests[]")).headD "requests"
 
 def MethodDecl.itemContainers (m : MethodDecl) : List String :=
   ((m.requirements ++ m.writerBinding.toList ++ m.batchItemBinding.toList).filterMap Requirement.itemContainer?).eraseDups
+
+/-- Structural split of a character list on a separator, fuel-bounded so it is
+kernel-reducible. `String.splitOn` is built on an irreducible primitive. -/
+theorem headD_eq_head! (l : List String) (d : String) (h : l ≠ []) :
+    l.headD d = l.head! := by
+  cases l with
+  | nil => contradiction
+  | cons x xs => rfl
 
 private def batchFieldKey (container field : String) :=
   if container == "requests" then field else container ++ "[]." ++ field
 
 /-- The batch uses its enclosing parent separately from ordinary hoisted fields. -/
 def MethodDecl.hoistedItemField? (m : MethodDecl) (path : String) : Option String := do
-  let [container, name] := path.splitOn "[]." | none
-  let first := (name.splitOn ".").headD ""
+  let [container, name] := splitOnString "[]." path | none
+  let first := (splitOnString "." name).headD ""
   guard (!name.isEmpty && first != "parent" && m.itemContainers.contains container)
   let declared : Bool := match m.requestFields with
     | some fields => !m.itemContainers.contains first && (fields.lookup first).isSome &&
@@ -467,14 +501,14 @@ private def MethodDecl.validReadAtomicity (m : MethodDecl) (d : Descriptor) := I
   let requested := m.partialSource.any fun source =>
     source.failedRequests.getD false || source.mode.any (·.decode != some none)
   if m.partialSuccess == .never && !requested && (fields.lookup "return_partial_success").isNone then return true
-  let rpc := (m.name.splitOn "/").getLast?
+  let rpc := (splitOnString "/" m.name).getLast?
   return !d.resources.any fun res =>
-    let short := (res.resourceType.splitOn "/").getLast?
+    let short := (splitOnString "/" res.resourceType).getLast?
     let nameRef := some ("type:" ++ res.resourceType)
     let get := rpc == short.map ("Get" ++ ·) && fields.lookup "name" == nameRef
-    let batchGet := rpc == res.plural.map (fun p => "BatchGet" ++ p.capitalize) &&
+    let batchGet := rpc == res.plural.map (fun p => "BatchGet" ++ capitalizeS p) &&
       (fields.lookup "names" == nameRef || fields.lookup "requests.name" == nameRef)
-    let list := rpc == res.plural.map (fun p => "List" ++ p.capitalize) &&
+    let list := rpc == res.plural.map (fun p => "List" ++ capitalizeS p) &&
       (fields.lookup "parent" == some ("childType:" ++ res.resourceType) ||
        ((fields.lookup "parent").isNone && (m.partialSource.bind (·.rootType)) == some res.resourceType &&
         res.patterns.any (·.parent.isEmpty)))
@@ -508,6 +542,19 @@ def Descriptor.namedDomain (d : Descriptor) (key : String) : Domain :=
 
 def Descriptor.domain (d : Descriptor) (key : String) : Domain :=
   ((d.namedDomain key).map Pattern.shape).eraseDups
+
+/-- Structural decoder for a relative resource name: an array of string segments.
+The derived `FromJson` instance for lists does not reduce reliably in the kernel. -/
+def decodePath : Lean.Json → Option Path
+  | .arr values => values.toList.mapM fun
+    | .str s => some s
+    | _ => none
+  | _ => none
+
+/-- Structural decoder for a repeated path field. -/
+def decodePaths : Lean.Json → Option (List Path)
+  | .arr values => values.toList.mapM decodePath
+  | _ => none
 
 def identifierOk (s : String) := match s.toList with
   | [] => false
@@ -568,7 +615,7 @@ def fullTypeOk (s : String) :=
 /-- A ceiling entry names `*` (`none`), `{Service Name}/{Type}`, or `{Service Name}/service` (§3.2). -/
 def CeilingEntry.valid (e : CeilingEntry) : Bool :=
   e.resourceType.all fun t =>
-    fullTypeOk t || (t.dropSuffix? "/service").any (fun s => serviceNameOk s.toString)
+    fullTypeOk t || (dropSuffixS? t "/service").any (fun s => serviceNameOk s)
 
 def Ceiling.valid (c : Ceiling) : Bool :=
   c.all (·.all CeilingEntry.valid)
@@ -623,7 +670,7 @@ def Requirement.valid (r : Requirement) (d : Descriptor) : Bool := Id.run do
   let bindings := r.bindings res
   return identifierOk r.info.operation && r.key == plural ++ "." ++ r.info.operation &&
     (r.kind == .root) == r.field.isNone && (!r.parentOf || r.kind == .parent) &&
-    r.field.all (fun field => !field.isEmpty && (field.splitOn "[]").length ≤ 2 && r.perItem == field.contains "[]") &&
+    r.field.all (fun field => !field.isEmpty && (splitOnString "[]" field).length ≤ 2 && r.perItem == containsS field "[]") &&
     (r.patterns.all (List.contains bindings ·) && bindings.all (List.contains r.patterns ·)) &&
     r.wildcardVariables.all (fun v => !r.perItem && r.info.accessClass == .read && r.kind != .root && res.hasParentVariable v)
 
@@ -678,8 +725,8 @@ private def MethodDecl.validConditionsAndHoists (m : MethodDecl) : Bool := Id.ru
   let children := fun (path : String) => fields.filterMap fun (field, kind) =>
     let stem := path ++ "."
     if field.startsWith stem then some ((field.dropPrefix stem).toString, kind) else none
-  let compatible := fun (container path : String) => (path.splitOn ".").zipIdx.all fun (_, i) =>
-    let name := ".".intercalate ((path.splitOn ".").take (i+1))
+  let compatible := fun (container path : String) => (splitOnString "." path).zipIdx.all fun (_, i) =>
+    let name := ".".intercalate ((splitOnString "." path).take (i+1))
     (fields.lookup name).any fun kind => kind != "invalid" && some kind == fields.lookup (container ++ "." ++ name) &&
       (kind != "message" || name != path ||
         let outer := children name
@@ -698,15 +745,15 @@ private def MethodDecl.validConditionsAndHoists (m : MethodDecl) : Bool := Id.ru
     match r.field with
     | none => unless r.kind == .root && !r.parentOf do return false
     | some path =>
-      unless (path.splitOn "[]").length ≤ 2 && r.acceptsField fields (path.replace "[]" "") do return false
+      unless (splitOnString "[]" path).length ≤ 2 && r.acceptsField fields (path.replace "[]" "") do return false
     if let some condition := r.condition then
       if fields.lookup (condition.replace "[]" "") != some "bool" then return false
-      let repeated := condition.splitOn "[]"
+      let repeated := splitOnString "[]" condition
       if repeated.length > 2 || (repeated.length == 2 && !(r.perItem &&
-          r.field.any (fun path => (path.splitOn "[]").head? == repeated.head? && path.contains "[]"))) then return false
+          r.field.any (fun path => (splitOnString "[]" path).head? == repeated.head? && containsS path "[]"))) then return false
     unless r.hoisted == r.condition.bind m.hoistedItemField? do return false
     unless [r.field, r.condition].all (fun field => field.all fun path =>
-      (m.hoistedItemField? path).all (compatible ((path.splitOn "[]").headD ""))) do return false
+      (m.hoistedItemField? path).all (compatible ((splitOnString "[]" path).headD ""))) do return false
     if let some target := r.field.bind m.hoistedItemField? then
       unless r.acceptsField fields target do return false
   return true
@@ -782,12 +829,12 @@ private def Descriptor.serviceRpcs (d : Descriptor) (service : String) : Option 
   if service == operationsService then some operationMethods else (d.importedServices.getD []).lookup service
 
 private def Descriptor.validImportCatalog (d : Descriptor) := (d.importedServices.getD []).all fun (service,rpcs) =>
-  (service.splitOn ".").all protoIdentifier && rpcs.all protoIdentifier && rpcs.Nodup &&
+  (splitOnString "." service).all protoIdentifier && rpcs.all protoIdentifier && rpcs.Nodup &&
     (d.serviceRpcs service).any (fun known => known.all rpcs.contains && rpcs.all known.contains)
 
 private def importedName? (name : String) : Option (String × String) := do
-  let [service, rpc] := name.splitOn "/" | none
-  guard ((service.splitOn ".").all protoIdentifier && protoIdentifier rpc)
+  let [service, rpc] := splitOnString "/" name | none
+  guard ((splitOnString "." service).all protoIdentifier && protoIdentifier rpc)
   return (service, rpc)
 
 private def Descriptor.validImportedName (d : Descriptor) (name : String) :=
@@ -797,34 +844,34 @@ private def protoResponse? (raw : String) : Option String := do
   if ["Operation", "google.longrunning.Operation", ".google.longrunning.Operation"].contains raw then
     return "google.longrunning.Operation"
   if ["Empty", "google.protobuf.Empty", ".google.protobuf.Empty"].contains raw then return "google.protobuf.Empty"
-  if raw.contains '/' then return raw
-  let name := (raw.dropPrefix ".").toString
-  guard ((name.splitOn ".").all protoIdentifier)
+  if containsCharS raw '/' then return raw
+  let name := dropPrefixS raw "."
+  guard ((splitOnString "." name).all protoIdentifier)
   return name
 
 private def responseShort (name : String) :=
-  if name.contains '/' || ["google.longrunning.Operation", "google.protobuf.Empty"].contains name then name
-  else (name.splitOn ".").getLast!
+  if containsCharS name '/' || ["google.longrunning.Operation", "google.protobuf.Empty"].contains name then name
+  else (splitOnString "." name).getLastD ""
 
 private def standardVerbs : List (String × AccessClass) := [("get",.read), ("list",.read), ("create",.create),
   ("update",.update), ("delete",.delete)]
 
 private def ResourceDecl.rpcName (res : ResourceDecl) (op : String) (batch : Bool) : Option String := do
-  let suffix ← if batch || op == "list" then res.plural.map String.capitalize else (res.resourceType.splitOn "/").getLast?
-  return (if batch then "Batch" else "") ++ op.capitalize ++ suffix
+  let suffix ← if batch || op == "list" then res.plural.map capitalizeS else (splitOnString "/" res.resourceType).getLast?
+  return (if batch then "Batch" else "") ++ capitalizeS op ++ suffix
 
 private def MethodDecl.responseMatches (m : MethodDecl) (res : ResourceDecl)
     (op : String) (batch : Bool) (result : String) : Bool := Id.run do
   if result == "google.longrunning.Operation" then return ["create","update","delete"].contains op
   if result == "google.protobuf.Empty" then return op == "delete"
-  let parts := m.name.splitOn "/"
+  let parts := splitOnString "/" m.name
   let wrapper := batch || op == "list"
-  let expected := if wrapper then parts.getLast! ++ "Response" else (res.resourceType.splitOn "/").getLast!
+  let expected := if wrapper then parts.getLastD "" ++ "Response" else (splitOnString "/" res.resourceType).getLastD ""
   if result == expected || (!wrapper && result == res.resourceType) then return true
-  if result.contains '/' || !result.contains '.' then return false
+  if containsCharS result '/' || !containsCharS result '.' then return false
   if !wrapper then
     if let some message := res.protoMessage then return result == message
-  let pkg := if parts.length > 1 then String.intercalate "." ((parts.head!).splitOn ".").dropLast else ""
+  let pkg := if parts.length > 1 then String.intercalate "." (splitOnString "." (parts.headD "")).dropLast else ""
   return if pkg.isEmpty then responseShort result == expected else result == pkg ++ "." ++ expected
 
 /-- A reflected response constrains standard RPCs and explicit Get/List signatures.
@@ -845,8 +892,8 @@ private def MethodDecl.validStandardReturn (m : MethodDecl) (d : Descriptor) : B
   let some target := m.resourceTarget | return m.standardReturn.isNone
   if raw.isNone && m.standardReturn.isNone then return true
   let some res := d.resourceFor target.resourceType | return false
-  let rpc := (m.name.splitOn "/").getLast!
-  let batch := rpc.startsWith "Batch"
+  let rpc := (splitOnString "/" m.name).getLastD ""
+  let batch := startsWithS rpc "Batch"
   let verb := standardVerbs.find? fun (op,_) => res.rpcName op batch == some rpc
   if !m.standardForm && source.isSome && !verb.any (fun (op,_) => op == "get" || op == "list") then return true
   let some (op, _) := verb | return false
@@ -858,9 +905,9 @@ private def MethodDecl.validBatchItem (m : MethodDecl) (d : Descriptor) : Bool :
   let some target := m.resourceTarget | return m.batchItemBinding.isNone
   let some res := d.resourceFor target.resourceType | return false
   let some plural := res.plural | return m.batchItemBinding.isNone
-  let rpc := (m.name.splitOn "/").getLast?
-  let get := rpc == some ("BatchGet" ++ plural.capitalize)
-  let delete := rpc == some ("BatchDelete" ++ plural.capitalize)
+  let rpc := (splitOnString "/" m.name).getLast?
+  let get := rpc == some ("BatchGet" ++ capitalizeS plural)
+  let delete := rpc == some ("BatchDelete" ++ capitalizeS plural)
   if !get && !delete then return m.batchItemBinding.isNone
   let some item := m.batchItemBinding | return false
   return m.disposition == .requirements && (!get || m.partialSuccess == .never) && target.kind == .resource && item.kind == .resource &&
@@ -872,16 +919,16 @@ private def MethodDecl.validBatchItem (m : MethodDecl) (d : Descriptor) : Bool :
 private def MethodDecl.validWriter (m : MethodDecl) (d : Descriptor) : Bool := Id.run do
   let expected := m.resourceTarget.any fun t => (d.resourceFor t.resourceType).any fun res =>
     let verb := if t.kind == .resource then "Update" else "Create"
-    let rpc := (m.name.splitOn "/").getLast?
-    rpc == (res.resourceType.splitOn "/").getLast?.map (verb ++ ·) ||
-      rpc == res.plural.map (fun p => "Batch" ++ verb ++ p.capitalize)
+    let rpc := (splitOnString "/" m.name).getLast?
+    rpc == (splitOnString "/" res.resourceType).getLast?.map (verb ++ ·) ||
+      rpc == res.plural.map (fun p => "Batch" ++ verb ++ capitalizeS p)
   let some writer := m.writer? | return m.fieldGuards.isEmpty && m.writes.isNone && !expected
   let some res := d.resourceFor writer.info.resourceType | return false
-  let some short := (res.resourceType.splitOn "/").getLast? | return false
+  let some short := (splitOnString "/" res.resourceType).getLast? | return false
   let some plural := res.plural | return false
   let op := writer.info.operation
-  let name := (if writer.perItem then "Batch" else "") ++ op.capitalize ++ (if writer.perItem then plural.capitalize else short)
-  unless m.disposition == .requirements && m.writes == some op && (m.name.splitOn "/").getLast? == some name &&
+  let name := (if writer.perItem then "Batch" else "") ++ capitalizeS op ++ (if writer.perItem then capitalizeS plural else short)
+  unless m.disposition == .requirements && m.writes == some op && (splitOnString "/" m.name).getLast? == some name &&
       !writer.parentOf && writer.condition.isNone && writer.valid d &&
       ((op == "update" && writer.info.accessClass == .update && writer.kind == .resource) ||
        (op == "create" && writer.info.accessClass == .create && writer.kind != .resource)) do return false
@@ -901,11 +948,26 @@ private def MethodDecl.validWriter (m : MethodDecl) (d : Descriptor) : Bool := I
 
 def Descriptor.resourcePatterns (d : Descriptor) : Domain := d.resources.flatMap ResourceDecl.patterns
 
-private def reflectedType (fields : List (String × String)) (name role : String) : Option String := do
+private def reflectedTypeLegacy (fields : List (String × String)) (name role : String) : Option String := do
   let tag ← fields.lookup name
   let marker := role ++ ":"
   guard (tag.startsWith marker && tag != marker)
   return (tag.dropPrefix marker).toString
+
+/-- The kernel-reducible form of `reflectedTypeLegacy`: prefix checks and prefix
+removal over `List Char` (proved equal below). -/
+private def reflectedType (fields : List (String × String)) (name role : String) : Option String := do
+  let tag ← fields.lookup name
+  let marker := role ++ ":"
+  guard (StringOps.startsWithChars marker.toList tag.toList && tag != marker)
+  return String.ofList (StringOps.dropPrefixChars marker.toList tag.toList)
+
+private theorem reflectedType_eq (fields : List (String × String)) (name role : String) :
+    reflectedType fields name role = reflectedTypeLegacy fields name role := by
+  unfold reflectedType reflectedTypeLegacy
+  cases hl : fields.lookup name with
+  | none => rfl
+  | some tag => simp only [StringOps.startsWith_eq, StringOps.dropPrefix_eq]
 
 def RequirementSource.matches (s : RequirementSource) (r : Requirement) (d : Descriptor)
     (schema : Option (List (String × String))) : Bool := Id.run do
@@ -919,7 +981,7 @@ def RequirementSource.matches (s : RequirementSource) (r : Requirement) (d : Des
   if r.kind == .root || r.parentOf != s.parentTarget then return false
   let some fields := schema | return s.targetField.all (fun target => r.field == some target)
   let field := s.targetField <|> (["name", "parent"].find? fun f => (fields.lookup f).isSome) <|>
-    (fields.find? fun (f, k) => !f.contains '.' && k.startsWith "resource:").map Prod.fst
+    (fields.find? fun (f, k) => !containsCharS f '.' && startsWithS k "resource:").map Prod.fst
   let some target := field | return false
   let path := target.replace "[]" ""
   if let some t := reflectedType fields path "resource" then
@@ -943,10 +1005,10 @@ An ambiguous item or writer is a registration error even for an explicit policy.
 private def MethodDecl.reflectedAddress (m : MethodDecl) (d : Descriptor) (source : PartialSource)
     (fields : List (String × String)) : Except Unit (Option ResourceTarget) := do
   if source.clientStreaming.getD false || source.serverStreaming.getD false then return none
-  let rpc := (m.name.splitOn "/").getLast!
-  let batch := rpc.startsWith "Batch"
-  let bare := (rpc.dropPrefix "Batch").toString
-  let some (op,_) := standardVerbs.find? (fun (op,_) => bare.startsWith op.capitalize && bare != op.capitalize)
+  let rpc := (splitOnString "/" m.name).getLastD ""
+  let batch := startsWithS rpc "Batch"
+  let bare := dropPrefixS rpc "Batch"
+  let some (op,_) := standardVerbs.find? (fun (op,_) => startsWithS bare (capitalizeS op) && bare != capitalizeS op)
     | return none
   if batch && op == "list" then return none
   let names := batch && (op == "get" || op == "delete")
@@ -966,7 +1028,7 @@ private def MethodDecl.reflectedAddress (m : MethodDecl) (d : Descriptor) (sourc
     let mut bodyType := none
     if op != "list" then
       let bodies := fields.filter fun (key,tag) =>
-        key.startsWith stem && !(key.dropPrefix stem).toString.contains '.' &&
+        startsWithS key stem && !(key.dropPrefix stem).toString.contains '.' &&
           resources.any (fun res => tag == "resource:" ++ res.resourceType && res.rpcName op batch == some rpc)
       if bodies.length > 1 then throw ()
       let some (key,_) := bodies.head? | return none
@@ -1013,10 +1075,10 @@ private def MethodDecl.validRegistration (m : MethodDecl) (d : Descriptor) : Boo
         source.handlerPolicy.isSome != (m.disposition == .handlerPolicy) then return false
   if source.handlerPolicy.any (fun policy => m.disposition != .handlerPolicy || m.handlerPolicy != some policy) then return false
   let streaming := source.clientStreaming.getD false || source.serverStreaming.getD false
-  let rpc := (m.name.splitOn "/").getLast!
-  let verb := (rpc.dropPrefix "Batch").toString
+  let rpc := (splitOnString "/" m.name).getLastD ""
+  let verb := dropPrefixS rpc "Batch"
   let checkGuards := d.rejectsUnhandledGuards && !streaming && m.disposition != .unimplemented &&
-    (verb.startsWith "Create" || verb.startsWith "Update")
+    (startsWithS verb "Create" || startsWithS verb "Update")
   if m.disposition == .requirements || checkGuards then
     let .ok reflected := m.reflectedAddress d source fields | return false
     if checkGuards && reflected.any (fun target => d.needsGuardCapability target.resourceType) then return false
@@ -1037,8 +1099,8 @@ private def MethodDecl.validRegistration (m : MethodDecl) (d : Descriptor) : Boo
   let some target := m.resourceTarget | return false
   let some res := d.resourceFor target.resourceType | return false
   let some plural := res.plural | return false
-  let rpc := (m.name.splitOn "/").getLast!
-  let batch := rpc.startsWith "Batch"
+  let rpc := (splitOnString "/" m.name).getLastD ""
+  let batch := startsWithS rpc "Batch"
   let some (op, cls) := standardVerbs.find? (fun (op,_) => res.rpcName op batch == some rpc) | return false
   let parent := op == "list" || op == "create"
   if (batch && op == "list") || (target.kind == .resource) == parent ||
@@ -1121,34 +1183,48 @@ private def Descriptor.validExplicitPermissions (d : Descriptor) := d.declaredMe
     | .sources sources => (d.methods.find? (·.name == name)).any fun m =>
       sources.all fun src => src.requirements.all (m.matchesRequirements d)
 
-private def Descriptor.validMethodDeclarations (d : Descriptor) : Bool := Id.run do
-  unless d.validImportCatalog do return false
-  let some roster := d.declaredMethods | return false
-  if roster.length != d.methods.length || !(roster.map Prod.fst).Nodup then return false
-  let mut imports := (d.methods.filter fun m => m.disposition == .unimplemented ||
-    m.partialSource.any (·.imported == some true)).map (·.name)
-  let mut usesOperations := d.methods.any fun m => operationResponse m.standardReturn ||
-    m.partialSource.any (fun source => operationResponse source.response)
-  let mut required := d.requiredApi.getD false
-  for (name, evidence) in roster do
-    let some m := d.methods.find? (·.name == name) | return false
-    match evidence with
-    | .legacy _ => return false
-    | .sources entries =>
-      let first :: rest := entries | return false
-      unless !name.isEmpty && (entries.map (·.serviceIndex)).Nodup &&
-          entries.all (fun s => s.matches m d) do return false
-      unless rest.all (fun s => first.imported && s.imported && first.importSignature.isSome &&
-          first.importSignature == s.importSignature) do return false
-      if first.imported then imports := name :: imports
-      if entries.any (·.required) then required := true
-      if operationResponse first.response then usesOperations := true
-  -- A reflected service is implemented by listing one of its RPCs. An
-  -- Operation response also identifies Operations before any imports are listed.
-  let services := (imports.map (fun name => (name.splitOn "/").head!)).eraseDups
-  let implemented := if usesOperations then operationsService :: services else services
-  return !required || implemented.all fun service => (d.serviceRpcs service).any fun methods =>
-    methods.all (fun rpc => imports.contains (service ++ "/" ++ rpc))
+/-- Walk the declared roster while carrying the accumulated import, Operations,
+and required-API facts. Structural recursion avoids the quadratic code the
+equivalent `Id.run do` loop with mutable state compiled to; the per-entry
+method lookup is still a linear scan of the roster. -/
+private def MethodDeclarations.checkRoster (d : Descriptor) :
+    List (String × MethodDeclarations) → List String → Bool → Bool → Bool
+  | [], imports, usesOperations, required =>
+    -- A reflected service is implemented by listing one of its RPCs. An
+    -- Operation response also identifies Operations before any imports are listed.
+    let services := (imports.map (fun name => (splitOnString "/" name).headD "")).eraseDups
+    let implemented := if usesOperations then operationsService :: services else services
+    !required || implemented.all fun service => (d.serviceRpcs service).any fun methods =>
+      methods.all (fun rpc => imports.contains (service ++ "/" ++ rpc))
+  | (name, evidence) :: rest, imports, usesOperations, required =>
+    match d.methods.find? (·.name == name) with
+    | none => false
+    | some m =>
+      match evidence with
+      | .legacy _ => false
+      | .sources entries =>
+        match entries with
+        | [] => false
+        | first :: rest_entries =>
+          if !name.isEmpty && decide (entries.map (·.serviceIndex)).Nodup &&
+              entries.all (fun s => s.matches m d) &&
+              rest_entries.all (fun s => first.imported && s.imported && first.importSignature.isSome &&
+                first.importSignature == s.importSignature) then
+            MethodDeclarations.checkRoster d rest (if first.imported then name :: imports else imports)
+              (usesOperations || operationResponse first.response) (required || entries.any (·.required))
+          else false
+
+private def Descriptor.validMethodDeclarations (d : Descriptor) : Bool :=
+  d.validImportCatalog && match d.declaredMethods with
+    | none => false
+    | some roster =>
+      roster.length == d.methods.length && decide ((roster.map Prod.fst).Nodup) &&
+      MethodDeclarations.checkRoster d roster
+        ((d.methods.filter fun m => m.disposition == .unimplemented ||
+          m.partialSource.any (·.imported == some true)).map (·.name))
+        (d.methods.any fun m => operationResponse m.standardReturn ||
+          m.partialSource.any (fun source => operationResponse source.response))
+        (d.requiredApi.getD false)
 
 private def Descriptor.distinctResourcePatterns (d : Descriptor) :=
   d.resources.all (fun r => pairwiseBool (fun a b => !Pattern.overlaps a b) r.patterns) &&
@@ -1160,8 +1236,25 @@ private def Descriptor.keyPatternsCompatible (d : Descriptor) (r : Requirement) 
     let parents := res.patterns.map Pattern.parent
     (List.contains res.patterns a && parents.contains b) || (List.contains res.patterns b && parents.contains a)
 
+/-- The descriptor set targets the latest Protobuf revision (proto3 or a released
+Edition, with no proto2-only constructs, §4.2) and stays within the normative
+application limits for one interpreted catalog (§4.4). -/
+private def Descriptor.modernRevision (d : Descriptor) : Bool :=
+  (d.protobufSyntax.map (fun s => s == "proto3" || s == "editions")).getD true &&
+  (match d.protobufEdition, d.protobufSyntax with
+    | none, some "editions" => false
+    | some e, some "editions" => e >= 1000
+    | some _, _ => false
+    | none, _ => true) &&
+  d.proto2Features.isEmpty &&
+  d.resources.length ≤ 2048 &&
+  d.resources.all (fun r => r.patterns.length ≤ 64) &&
+  -- Reflected methods with no declaration are not declared RPCs (§4.4).
+  (d.methods.filter (fun m => m.disposition != .undeclared)).length ≤ 4096 &&
+  d.guardSources.all (fun sources => sources.all fun s => s.guards.length ≤ 8192)
+
 def Descriptor.valid (d : Descriptor) : Bool :=
-  d.sourceEvidence && (serviceNameOk d.service || (d.service.isEmpty && d.pureHandlerPolicy)) && d.distinctSingletonScopes &&
+  (d.sourceEvidence && d.modernRevision) && (serviceNameOk d.service || (d.service.isEmpty && d.pureHandlerPolicy)) && d.distinctSingletonScopes &&
   d.referencedTypes.all (fun t => (d.resourceFor t).isSome) &&
   (d.resources.map (·.resourceType)).Nodup &&
   (d.resources.filterMap (·.plural)).Nodup &&
@@ -1238,7 +1331,7 @@ theorem Descriptor.nameless_pure_handler_policy {d : Descriptor} (wf : d.WellFor
           cases h1 : d.resourceFor w.info.resourceType with
           | none => simp [h1, Id.run] at writerOk
           | some res =>
-            cases h2 : (res.resourceType.splitOn "/").getLast? with
+            cases h2 : (splitOnString "/" res.resourceType).getLast? with
             | none => simp [h1, h2, Id.run] at writerOk
             | some _ =>
               cases h3 : res.plural <;> simp [h1, h2, h3, Id.run] at writerOk)

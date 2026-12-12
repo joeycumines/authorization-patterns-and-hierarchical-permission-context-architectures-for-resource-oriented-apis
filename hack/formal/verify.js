@@ -35,6 +35,85 @@ function fresh(expected, actual) {
   const changed = Object.keys(actual).filter(k => expected[k] !== actual[k]);
   if (changed.length) throw new Error(`STALE FORMAL MANIFEST: ${changed.join(', ')}. Review the spec and proofs, then run gmake record-formal.`);
 }
+// Inhabitation completeness is audited directly against the manifest and the
+// Lean sources — no checked-in generated checklist (INHABITATION.md was
+// deleted as pointless meta-generation; see blueprint trashInventory). The
+// Node audit tool extracts every manifest theorem's signature and classifies
+// it in memory; a theorem with no extractable signature fails here.
+function inhabitation() {
+  command('node', ['hack/formal/gen-inhabitation.js', '--audit']);
+  console.log(`Manifest inhabitation audit covers all ${Object.values(manifest.theorems).flat().length} theorems.`);
+}
+
+// Meta-generation slop must not regrow: no Python anywhere under hack/, and
+// no scratch tree (build/head-verify) ever tracked.
+function slopGate() {
+  const py = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.py')) py.push(path.relative(root, p));
+    }
+  })(path.join(root, 'hack'));
+  assert.deepEqual(py, [], 'Python meta-generators must not return to hack/: ' + py.join(', '));
+  const ls = spawnSync('git', ['ls-files', 'build/head-verify'], { cwd: root, encoding: 'utf8' });
+  assert.equal(ls.status, 0, 'git ls-files failed');
+  assert.equal(ls.stdout.trim(), '', 'scratch tree build/head-verify must never be tracked');
+}
+
+// The assurance ledger maps every premise group of the threat model to its
+// evidence. A missing premise, an unknown theorem or case citation, or a
+// transfer without a named obligation fails the gate.
+function ledger() {
+  const file = path.join(root, 'docs', 'security', 'assurance-ledger.json');
+  assert.ok(fs.existsSync(file), 'docs/security/assurance-ledger.json is missing');
+  const data = JSON.parse(read(file));
+  const classes = new Set(data.classification || []);
+  const theorems = new Set(Object.values(manifest.theorems).flat());
+  const cases = new Set();
+  const corpus = path.join(root, 'conformance', 'corpus', 'index.json');
+  if (fs.existsSync(corpus)) {
+    const index = JSON.parse(read(corpus));
+    for (const shard of index.shards) {
+      for (const line of read(path.join(root, 'conformance', 'corpus', shard.path)).split('\n')) {
+        if (line.trim()) cases.add(JSON.parse(line).id);
+      }
+    }
+  }
+  for (const premise of ['P1', 'P2', 'P3', 'P4', 'P5', 'P6']) {
+    assert.ok(Array.isArray(data.premises?.[premise]) && data.premises[premise].length,
+      `assurance ledger misses premise ${premise}`);
+    for (const row of data.premises[premise]) {
+      assert.ok(classes.has(row.classification), `${premise}: unknown classification ${row.classification}`);
+      for (const name of (row.evidence && row.evidence.theorems) || []) {
+        assert.ok(theorems.has(name), `${premise}: cites unknown theorem ${name}`);
+      }
+      for (const id of (row.evidence && row.evidence.cases) || []) {
+        assert.ok(cases.has(id), `${premise}: cites unknown corpus case ${id}`);
+      }
+      if (row.classification === 'transfer') assert.ok(row.obligation, `${premise}: transfer without an obligation`);
+    }
+  }
+  const rows = Object.values(data.premises).flat();
+  const model = read(path.join(root, 'docs', 'security', 'threat-model.md'))
+    .replace(/<!-- assurance-ledger:start -->[\s\S]*?<!-- assurance-ledger:end -->/, '');
+  const declared = new Set([...model.matchAll(/8\.2:[a-z-]+/g)].map((m) => m[0]));
+  const cited = new Set();
+  for (const row of rows) for (const token of String(row.obligation || '').split(/[\s/]+/)) if (token.startsWith('8.2:')) cited.add(token);
+  for (const id of cited) assert.ok(declared.has(id), `assurance ledger cites unknown obligation ${id}`);
+  for (const id of declared) assert.ok(cited.has(id), `threat-model obligation ${id} is not cited by the assurance ledger`);
+  // Teeth: corrupted copies must be rejected by the same predicates.
+  const copy = () => JSON.parse(JSON.stringify(data));
+  const unknownTheorem = copy(); unknownTheorem.premises.P1[0].evidence.theorems = ['Authz.NotATheorem'];
+  assert.ok(Object.values(unknownTheorem.premises).flat().some((r) => ((r.evidence && r.evidence.theorems) || []).some((n) => !theorems.has(n))));
+  const noObligation = copy(); noObligation.premises.P2[1].obligation = undefined;
+  assert.ok(Object.values(noObligation.premises).flat().some((r) => r.classification === 'transfer' && !r.obligation));
+  const orphan = copy(); orphan.premises.P6[0].obligation = '8.2:not-declared';
+  assert.ok(Object.values(orphan.premises).flat().flatMap((r) => String(r.obligation || '').split(/[\s/]+/)).some((id) => id.startsWith('8.2:') && !declared.has(id)));
+  console.log(`Assurance ledger: ${Object.keys(data.premises).length} premise groups, ${rows.length} rows, all citations resolve.`);
+}
+
 function command(binary, args, opts = {}) {
   const result = spawnSync(binary, args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
     stdio: opts.input == null ? 'inherit' : 'pipe', ...opts });
@@ -117,6 +196,86 @@ function audit(html) {
   for (const name of proofs) assert.ok(seen.has(name), 'missing manifest theorem ' + name);
   console.log(`Audited ${seen.size} compiled Lean theorems, including private and generated declarations. Axioms: ${[...used].sort().join(', ')}.`);
 }
+// Compiled-environment transitive-closure audit. Each named root is walked
+// through the constants of its type and value, following @[implemented_by]
+// overrides, and checked against the primitive blacklist. The allowlist is
+// monotonic: a new violation fails, and so does an allowlisted one that is gone.
+function closureAudit() {
+  const roots = ['Authz.Inhabitation.Minimal.store_admissible', 'Authz.Inhabitation.Minimal.descriptor_wellFormed',
+    'Authz.Inhabitation.demoContext_valid', 'Authz.Inhabitation.demoRootReply_complete',
+    'Authz.Descriptor.valid', 'Authz.PolicyStore.admissible', 'Authz.contextValid',
+    'Authz.GroupedReply.receive?', 'Authz.decodeSnapshotToken', 'Authz.GroupedReply.part'];
+  const oracleRoot = 'Authz.Oracle.handle';
+  const banned = ['String.splitOn', 'String.splitOnAux', 'String.toNat?', 'String.toByteArray',
+    'Std.Time.DateTime.fromISO8601String', 'List.getLast!', 'List.head!', 'List.mergeSort'];
+  const allowlist = JSON.parse(read(path.join(formal, 'closure-allowlist.json')));
+  const allowed = new Set(allowlist.allowed.map(([root, name]) => root + ' ' + name));
+  const nameList = (names) => names.map(name => '`' + name).join(', ');
+  const scan = (imports, rootNames) => ['import Lean', ...imports.map(name => 'import ' + name),
+    'set_option format.width 10000',
+    'open Lean Elab Command in', 'run_cmd do',
+    '  let env ← getEnv',
+    `  let roots : List Name := [${nameList(rootNames)}]`,
+    `  let banned : List Name := [${nameList(banned)}]`,
+    '  let rec walk (seen : NameSet) (todo : List Name) : NameSet :=',
+    '    match todo with',
+    '    | [] => seen',
+    '    | n :: rest =>',
+    '      if seen.contains n then walk seen rest',
+    '      else',
+    '        let seen := seen.insert n',
+    '        let todo := match env.find? n with',
+    '          | none => rest',
+    '          | some info =>',
+    '            let exprs := info.type :: info.value?.toList',
+    '            exprs.foldl (fun acc e => e.getUsedConstants.toList ++ acc) rest',
+    '        let todo := match Lean.Compiler.getImplementedBy? env n with',
+    '          | some impl => impl :: todo',
+    '          | none => todo',
+    '        walk seen todo',
+    '  for root in roots do',
+    '    unless (env.find? root).isSome do throwError "missing closure root {root}"',
+    '    let seen := walk {} [root]',
+    '    logInfo m!"CLOSURE {root} {seen.size}"',
+    '    for h in banned do if seen.contains h then logInfo m!"BANNED {root} {h}"'];
+  const observations = (stdout, skip) => {
+    const out = new Set();
+    for (const match of stdout.matchAll(/^BANNED (\S+) (\S+)$/gm)) if (match[1] !== skip) out.add(match[1] + ' ' + match[2]);
+    return out;
+  };
+  const result = command('lake', ['env', 'lean', '--stdin'], { cwd: formal, input: scan(['Authz'], [...roots, oracleRoot]).join('\n') });
+  const closures = new Map();
+  for (const match of result.matchAll(/^CLOSURE (\S+) (\d+)$/gm)) closures.set(match[1], Number(match[2]));
+  for (const root of [...roots, oracleRoot]) assert.ok(closures.has(root), 'missing closure result for ' + root);
+  // The compiled-oracle root is the fast-path root: its primitives are reported, never gated.
+  const observed = observations(result, oracleRoot);
+  const added = [...observed].filter(x => !allowed.has(x)).sort();
+  assert.equal(added.length, 0, 'banned primitives reachable from an audited root: ' + added.join('; '));
+  const stale = [...allowed].filter(x => !observed.has(x)).sort();
+  assert.equal(stale.length, 0, 'allowlisted closure violations are gone; shrink formal/closure-allowlist.json: ' + stale.join('; '));
+  // Planted relocation: the same scanner must find banned primitives moved into
+  // a new top-level module and into a new subdirectory module, and the gate must
+  // reject them.
+  // Lake only compiles sources inside the package root; the build tree is ignored and removed below.
+  const temp = fs.mkdtempSync(path.join(formal, '.lake', 'build', 'planted-'));
+  try {
+    fs.mkdirSync(path.join(temp, 'Planted'));
+    fs.writeFileSync(path.join(temp, 'Planted.lean'), 'namespace Planted\ndef leak := String.splitOn "a" "b"\nend Planted\n');
+    fs.writeFileSync(path.join(temp, 'Planted', 'Sub.lean'), 'namespace Planted.Sub\ndef leak2 : Option Nat := String.toNat? "12"\nend Planted.Sub\n');
+    const env = { ...process.env, LEAN_PATH: temp + path.delimiter + (process.env.LEAN_PATH || '') };
+    for (const [source, out] of [['Planted.lean', 'Planted.olean'], ['Planted/Sub.lean', 'Planted/Sub.olean']])
+      command('lake', ['env', 'lean', '-o', path.join(temp, out), path.join(temp, source)], { cwd: formal, env });
+    const planted = observations(command('lake', ['env', 'lean', '--stdin'],
+      { cwd: formal, env, input: scan(['Planted', 'Planted.Sub'], ['Planted.leak', 'Planted.Sub.leak2']).join('\n') }));
+    assert.ok(planted.has('Planted.leak String.splitOn'), 'a top-level planted primitive was not found');
+    assert.ok(planted.has('Planted.Sub.leak2 String.toNat?'), 'a subdirectory planted primitive was not found');
+    assert.ok([...planted].every(x => !allowed.has(x)), 'a planted relocation must fail the allowlist');
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+  console.log(`Closure audit: ${roots.length} gated roots (${[...closures].filter(([r]) => r !== oracleRoot).map(([, n]) => n).join('/')} constants); ` +
+    `${observed.size} allowlisted violations remain; compiled-oracle root walks ${closures.get(oracleRoot)} constants; planted modules are caught.`);
+}
 function main() {
   const args = process.argv.slice(2);
   const record = args[0] === '--record';
@@ -125,9 +284,16 @@ function main() {
   const html = read(probe ? args[1] : path.join(root, 'index.html'));
   const current = hashes(html);
   if (!record) fresh(manifest.hashes, current);
+  inhabitation();
+  slopGate();
+  ledger();
+  command('node', ['hack/formal/gen-inhabitation.js', '--digests', '--check']);
+  command('node', ['hack/formal/gen-ledger-table.js', '--check']);
   if (probe) return;
   command('lake', ['--wfail', 'build'], { cwd: formal });
   audit(html);
+  closureAudit();
+  command(process.execPath, ['hack/formal/audit-defaults.js']);
   command(process.execPath, ['hack/run-checks.js']);
   command(process.execPath, ['hack/formal/verify-cases.js']);
   mutations.run();

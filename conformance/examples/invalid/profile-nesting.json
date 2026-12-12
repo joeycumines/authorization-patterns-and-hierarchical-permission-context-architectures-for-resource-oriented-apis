@@ -1,0 +1,21 @@
+{
+  "specVersion": "v1.8",
+  "declaredBy": "bad",
+  "productClasses": [
+    "wire-codec"
+  ],
+  "profiles": [
+    "GRANT_SHAPED"
+  ],
+  "choices": {
+    "projectionEngine": "indexed",
+    "privateRules": "none",
+    "responseBudgets": "complete",
+    "entitlementSourcing": "one-current-source",
+    "snapshotTokens": "per-response-unique",
+    "proofCaching": "uncached",
+    "clientRetention": "stateless",
+    "descriptorDelivery": "reflection",
+    "fieldGuards": "disabled"
+  }
+}

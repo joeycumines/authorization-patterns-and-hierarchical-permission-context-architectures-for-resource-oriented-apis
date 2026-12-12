@@ -1,0 +1,34 @@
+// An Invalid-group fixture: a per-item condition on a requirement that does not expand the field.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message Item {
+  bool flag = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+  repeated Item requests = 2;
+}
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc InspectWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: READ operation: "inspect" target_field: "name" condition: "requests[].flag" }
+    };
+  }
+}

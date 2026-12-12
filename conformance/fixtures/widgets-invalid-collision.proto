@@ -1,0 +1,32 @@
+// An Invalid-group fixture: two resource types declare patterns that can match
+// the same name (index.html 4.2 rule 6).
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message Gadget {
+  option (google.api.resource) = {
+    type: "widgets.example/Gadget"
+    pattern: "companies/{company}/widgets/{widget}"
+    plural: "gadgets"
+    singular: "gadget"
+  };
+  string name = 1;
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+}

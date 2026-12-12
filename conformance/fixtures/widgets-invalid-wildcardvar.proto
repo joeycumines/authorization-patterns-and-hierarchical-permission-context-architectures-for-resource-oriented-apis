@@ -1,0 +1,36 @@
+// An Invalid-group fixture: the wildcard variable is not a parent ID of the target.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message InspectWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+message ListWidgetsRequest {
+  string parent = 1 [(google.api.resource_reference) = { child_type: "widgets.example/Widget" }];
+}
+
+message ListWidgetsResponse {
+  repeated Widget widgets = 1;
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
+    option (authz.v1.method) = { standard { wildcard_variables: "shelf" } };
+  }
+}

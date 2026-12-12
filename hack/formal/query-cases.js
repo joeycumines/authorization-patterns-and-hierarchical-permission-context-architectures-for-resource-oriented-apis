@@ -241,6 +241,12 @@ function queryCases(api, compare, rng) {
       }
     }
   }
+  // query.maxAnchors: a request at the cap is served, one more anchor is refused.
+  for (const n of [1024, 1025]) {
+    const asked = Array.from({ length: n }, (_, i) => ['companies', 'A', 'teams', 'T' + i]);
+    const result = checkQuery({ asked });
+    assert.equal(result.error === undefined, n === 1024, `query anchors ${n}: ${result.error}`);
+  }
   return { aliasEvidenceQueries: accessCases.length, privateWorldPairs: 384, fullResponses, nestedAliasResolutions: 4 };
 }
 module.exports = { queryCases };

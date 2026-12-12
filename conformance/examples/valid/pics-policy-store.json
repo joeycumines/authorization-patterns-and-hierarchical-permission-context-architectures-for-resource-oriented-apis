@@ -1,0 +1,21 @@
+{
+  "specVersion": "v1.8",
+  "declaredBy": "example-policy-store",
+  "productClasses": [
+    "policy-store"
+  ],
+  "profiles": [
+    "DECLARATIONS"
+  ],
+  "choices": {
+    "projectionEngine": "indexed",
+    "privateRules": "none",
+    "responseBudgets": "complete",
+    "entitlementSourcing": "one-current-source",
+    "snapshotTokens": "monotonic-revision",
+    "proofCaching": "uncached",
+    "clientRetention": "stateless",
+    "descriptorDelivery": "reflection",
+    "fieldGuards": "disabled"
+  }
+}

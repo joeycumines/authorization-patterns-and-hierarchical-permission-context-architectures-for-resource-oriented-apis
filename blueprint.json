@@ -1,0 +1,1081 @@
+{
+  "meta": {
+    "fileName": "blueprint.json",
+    "audienceAndLifecycle": "Internal living execution plan and compaction-surviving working memory for the executing agent (Takumi) during the active session only. This file is not persistent external storage, and Hana never reads blueprint.json as a deliverable. Every enduring specification ruling, report, conformance artifact, threat-model update, ledger, and residual-risk statement meant for Hana or downstream adopters belongs in real repository files and is summarized concisely to Hana in chat.",
+    "authoritativeSourcesInOrder": [
+      "index.html (normative prose, embedded JS reference MODEL / window.AuthzModel, embedded regression checks, and source protobuf contract blocks)",
+      "proto/authz/v1/*.proto (byte-identical extracted protobuf contracts)",
+      "formal/Authz/*.lean, formal/Main.lean, and formal/sync-manifest.json (Lean 4 semantic core, indexed theorem inventory, and SHA-256 sync gate)",
+      "docs/security/threat-model.md (security threats, trusted computing base limits, runtime premises, dispositions, exclusions, verification gates, and reviewer/deployer obligations)",
+      "hack/formal/* and Makefile (Node.js parity harness, proof mutation suite, and verification targets)",
+      "formal/README.md (proof scope and sole-builder discipline)"
+    ],
+    "baselineSnapshotCommit": "705f0e4 (Snapshot conformance stack, inhabitation audit, and assurance ledger)",
+    "maintenanceInstruction": "Keep this plan current as code evolves. Record material decisions, newly discovered model or specification defects, spike outcomes, deviations, and working memory in their authoritative homes under statusSection.knowledgeStore rather than duplicating prose across tasks. Prune completed tasks that add no future execution value after consolidating their standing invariants into knowledgeStore.",
+    "completionPolicy": "Complete every committed deliverable with honest, reproducible evidence written to repository artifacts. Expand scope whenever execution reveals real formal-model weaknesses, specification ambiguities, defects, or Hana-directed changes. Keep effort, cost, time, duration, story-point estimates, inventory counts, synthetic IDs, and invented priority systems out of this file."
+  },
+  "globalAlerts": [
+    {
+      "rule": "Treat blueprint.json strictly as internal session working memory, not as an output deliverable.",
+      "reason": "Hana never reads blueprint.json as a deliverable; anything meant to persist or inform Hana belongs in real repository files and concise chat reports."
+    },
+    {
+      "rule": "Read the entire blueprint to end-of-file before acting, edit as text (orchestrator only; subagents read only), and validate with python3 -m json.tool blueprint.json > /dev/null after every edit.",
+      "reason": "Fragment reads miss cross-section constraints, concurrent writers corrupt state, and malformed JSON breaks cold-start resumption."
+    },
+    {
+      "rule": "Identify every task exclusively by its task title and concrete outcome; exclude estimates, invented priorities, synthetic identifiers, and inventory counts.",
+      "reason": "Synthetic tags and item counts rot on every edit and obscure delivered behavior. Pair existing threat-model row keys (such as TH-03) with their plain-English threat names."
+    },
+    {
+      "rule": "Run Lean builds serially via GNU Make (gmake on macOS), placing local-only temporary targets in git-ignored config.mk.",
+      "reason": "Concurrent Lake/Lean builds alongside gmake verify-formal or gmake record-formal corrupt artifacts and invalidate manifest checks."
+    },
+    {
+      "rule": "Synchronize index.html prose, JS MODEL, proto/authz/v1/*.proto, formal/Authz/*.lean, hack/formal/*, formal/sync-manifest.json, and docs/security/threat-model.md together via gmake record-formal whenever semantics change.",
+      "reason": "index.html simultaneously defines normative prose, reference JS semantics, embedded checks, and protobuf blocks; partial edits cause silent drift."
+    },
+    {
+      "rule": "Target the latest Protobuf revision exclusively (existing proto3 wire contracts plus latest GA Protobuf Edition FeatureSet resolution) and reject legacy proto2 explicitly at descriptor build time.",
+      "reason": "Hana explicitly excluded proto2; modern protoc adopters emit Editions FeatureSet metadata that changes field presence for Field Guards."
+    },
+    {
+      "rule": "Deliver EVERY verification approach in knowledgeStore.mandatoryVerificationPortfolio and refuse lazy workarounds; act proactively like a principal engineer when uncatalogued flaws surface.",
+      "reason": "No one else is inspecting the tree alongside you. Skipping hard deliverables, weakening checks, or working around root-cause model flaws invalidates the entire assurance claim."
+    },
+    {
+      "rule": "Complete every task honestly at zero external procurement budget while preserving clean upgrade seams for future external contributors or commissioned auditors.",
+      "reason": "No contracting budget for external legal entities is assumed; honest provenance labels and zero-cost public cryptographic anchoring deliver real assurance without procurement deadlocks."
+    },
+    {
+      "rule": "Keep gate tooling strictly Node.js (no Python under hack/), keep formal/INHABITATION.md permanently absent (in-memory compiled audit plus docs/security/theorem-digests.json only), and keep scratch tree copies absent and git-ignored.",
+      "reason": "Secondary runtimes, heuristic markdown checklists, and scratch copies add drift and maintenance surface with no verification value."
+    }
+  ],
+  "mandatoryDirectives": {
+    "proactiveExpertMindset": "Act as a principal formal-methods and security engineer who owns the outcome end-to-end — not a passive checklist clerk. Expect uncatalogued model weaknesses, subtle proof gaps, edge-case divergences, and tooling flaws that this blueprint could not predict upfront. Interrogate every green check adversarially ('would a stub, always-refuse, pre-normalized, or subtly buggy implementation also pass this?'). You have engineering judgment over HOW to design clean code, proofs, and harnesses — improve upon designAndImplementation whenever live repository evidence reveals a cleaner, stronger, or more complete solution, while treating acceptance and acceptanceCriteria as non-negotiable floors on WHAT must be delivered.",
+    "unknownDefectDiscoveryAndReplan": "Whenever execution encounters an unexpected proof blockage, #guard-versus-kernel discrepancy, unexpected precondition narrowing, suspicious generator discard spike, non-trivial Aeneas or SMT refusal, checker timeout/OOM, or surprising cross-implementation divergence, treat it as a potential root-cause defect in the model, specification, or harness. Isolate a minimal failing reproducer, diagnose the root cause against knowledgeStore.expertFailureModesAndRecovery instead of taking a shortcut (#guard, permissive Option.getD, weaker theorem statement, skipped test, or silent boundary note), add the concrete remediation or bounded spike to blueprint.json via replanFocus before proceeding downstream, and escalate to Hana only when fixing the root cause requires changing normative specification intent or hits a proved infeasibility.",
+    "executionFlow": "Follow sequentialTasks strictly in order — the list is an acyclic dependency graph where every prerequisite lands before its consumers. Read every file in contextPointers before editing. Execute fragile proof, build, and gate sequences with exact commands; use spikeProtocol criteria to resolve open architectural branches. Persist through ordinary obstacles (compiler errors, tactic failures, failing tests, dependency snags) until the task actually works; never stop early to hand Hana an unfinished list of failures.",
+    "taskLifecycleAndPruning": "Keep sequentialTasks strictly flat (no nested subtasks). Keep tightly coupled implementation, proofs, tests, docs, generated artifacts, and focused checks inside one coherent, independently committable task. Set status to In Progress when starting and Done only after every clause in acceptance and acceptanceCriteria is backed by reproducible command output, kernel proof declarations, or checked-in artifacts. Prune Done tasks once their durable invariants live in knowledgeStore.",
+    "acceptanceSupremacyAndAntiCheating": "Every deliverable listed in knowledgeStore.mandatoryVerificationPortfolio is required — none is optional. No task may transition to Done while any clause in acceptance or acceptanceCriteria lacks reproducible evidence. Boundary notes, #guard-only checks, #eval-only validation, rationale-accepted semantic-core mutants, inconclusive deterministic verdicts, conditionally skipped missing-binary checks, or spike rejections lacking committed executable attempt code and captured failure output are unmet items, never completion. Weakening or removing any committed requirement demands a replanFocus entry quoting the clause, citing empirical failure evidence, and receiving explicit Hana approval; otherwise an unachievable task closes Abandoned-Infeasible with the unmet clause headlined in the residual-risk report.",
+    "honestProvenanceModel": "Achieve maximal mechanical independence without paid external legal entities through: hermetic container/worktree isolation (network disabled, scrubbed spec-only bundle mounts, access logging), separate CI jobs holding rotated fuzz seeds inaccessible to adapter jobs, language and compiler diversity (Lean kernel, Charon+Aeneas verified Rust, Go, Clean-Room Rust, JS/TS), public third-party witnessing (SLSA v1.2 + Sigstore Rekor v2 + C2SP Omniwitness), and bit-identical builds across distinct CI environments. Label any same-pool or agent-isolated clean-room implementation or audit verbatim as 'isolated clean-room (same-pool / affiliated)' or 'internal pre-audit (non-independent)' in provenance metadata, reports, and ledger; keep container, bundle, and open assurance-case interfaces clean so external contributors or commissioned auditors plug in later and upgrade provenance labels without redesign.",
+    "supplyChainAnchoring": "Anchor release digests via SLSA v1.2 (Build Level 3 isolated reusable signing workflow with no shared mutable build caches, plus Source Track attestations for branch protection and review integrity), emitting short-lived workflow-bound in-toto provenance (no long-lived CI signing keys) recorded in Sigstore Rekor v2 (rekor-tiles) with C2SP tlog-checkpoint / tlog-witness (Omniwitness) cosignatures and explicit RFC 3161 TSA timestamping (drive sunset clocks from TSA or witnessed checkpoint timestamps rather than unsigned Rekor v2 entry timestamps). Enforce deterministic rebuild recipes (SOURCE_DATE_EPOCH, --remap-path-prefix, locked/vendored dependencies, pinned OCI builder digests) corroborated across distinct CI build environments."
+  },
+  "statusSection": {
+    "currentState": "Snapshot baseline 705f0e4 is committed with blueprint.json tracked and repository hygiene clean (all gate tooling is Node.js, formal/INHABITATION.md is permanently absent in favor of an in-memory compiled theorem audit plus docs/security/theorem-digests.json, scratch tree copies are absent and git-ignored, and gmake verify-formal passes). Baseline work landed on tree includes: initial segment-grammar rejection list, initial FieldMask/ProtoJSON/UTF-16/timestamp scalar vectors, JS raw-descriptor cross-check fixtures, initial line-JSON v1 protocol schema and deterministic static corpus archive with drift check, initial runner self-conformance with input-size caps and timeout bisection, initial adversarial example traces with offline JS fold, completed Lean kernel-reducibility audits, and standalone macOS byte and kernel spikes. Execution of the full acyclic state-of-the-art plan starts from the normative specification rulings task.",
+    "goalState": "Any implementation claiming conformance to the v1.8 authorization specification (or any valid profile, projection engine, or extension variation under the latest Protobuf revision, with proto2 explicitly rejected) is mechanically, flexibly, and adversarially verifiable through the complete suite of mandatory approaches backed by a kernel-reducible, panic-free, fuel-safe, fail-closed Lean 4 formal model: (a) structural kernel reducibility across Descriptor.valid, decodeSnapshotToken, declared_methods, receipt/list codecs, and byte-level ingestion, isolating O(n log n) List.mergeSort to hot compiled-oracle paths behind kernel-proved forall-input exact list equality; (b) a versioned, zero-Lean static raw-boundary corpus with lossy-representation tier verification, Valid/Invalid/Inopportune groups, relational twin-pair and trace groups, and per-class expectations; (c) line-JSON v1 and binary Protobuf/FFI conformance protocols plus a hardened runner whose judge is directly bound to Lean-proved claim-region and trace-equivalence checkers with tie-preserving relational shrinking; (d) a signed deterministic wasm32-wasip2 WASI component and hermetic OCI live differential oracle verified on unseen custom adopter .proto APIs and custom extension numbers with no Lean installed; (e) a non-blind Charon+Aeneas formally refined Rust reference engine proved directly against formal/Authz/*.lean inside the Lean kernel (plus verified binary wire parsing where spike-adopted), translation-validated against compiled authz-oracle and direct kernel reduction; (f) a Lean-embedded SymCC/SymCert-style symbolic/SMT verifier plus Veil 2.0 / Lean temporal liveness verification proving unbounded equivalence, privacy non-interference, and vacuity witnesses beyond finite sampling; (g) clean-room Go and Rust implementations (plus UTF-16 runtime coverage) built from a scrubbed spec-only bundle and verified via one-shot sealed held-out runs, calibrated originality checks, containerized pairwise wire interop matrices, and statistically sound coincident-failure analysis; (h) coverage-guided native FFI/binary DRT (with realistic size-distribution coverage and cmin corpus graduation), multi-runtime containerized protocol soak, joint correlated generation, constrained covering arrays, schema-driven raw-byte mutators, and split structural-vs-sealed mutation adequacy (complete semantic-core/descriptor-rule/effect-derivation kill with no rationale waivers, Spec-Harness Hoare theorem adequacy, TrojanSpec-Bench atomic faithfulness screening, and SMART test-aware adversarial LLM mutation); (i) Protocol-Aware Deterministic Simulation Testing (Turmoil/MadSim, Go synthetic seams, Shuttle concurrency exploration, PObserve live Lean monitoring, Porcupine linearizability, Elle snapshot isolation), ioco-aligned symbolic traces (including hierarchy reparenting and rolling upgrades), partitioned real-process cluster falsification, MCP 2026-07-28 + OpenID AuthZEN / COAZ-MCP consent integrity, bounded valid-input complexity, storage-double + transport-envelope + advisory timing opacity, and canonical deployed-state drift read-back; (j) closed kernel-checked vacuity witnesses across every theorem in the frozen manifest denominator verified by independent statement comparators (lake comparator and con-leche --compare) and multiple external kernels (official export replay, consistency-proved family with ledgered conditional premises, and an independent third-party kernel from OxiLean / Tenet / tenet-jvm / patched nanoda >= v0.4.33) under split PR and hermetic Linux Release CI anchored with SLSA v1.2 and Rekor v2 / C2SP / RFC 3161 TSA; and (k) a gate-generated per-theorem assurance ledger, open machine-checked JSON assurance case, multi-effort benchmark comparison, implementer documentation, and machine-checked residual-risk declaration.",
+    "goalFocus": [
+      {
+        "stage": "Core conformance foundation",
+        "direction": "Layered ISO/IEC 9646 and W3C QA conformance architecture eliminating the codec.js raw-input trust gap, supporting relational twin/trace case groups and per-class normative divergence, shipping a zero-Lean static corpus floor, and separating kernel-proved guarantees from deployment transfers."
+      },
+      {
+        "stage": "Full state-of-the-art multi-approach verification stack and model-robustness hardening",
+        "direction": "Mandatory delivery of every approach in knowledgeStore.mandatoryVerificationPortfolio over a strictly acyclic execution DAG under zero external procurement budget: latest Protobuf revision only (proto2 rejected); full kernel-reducibility and safety refactor of Lean validation/token/codec/declared-methods closures behind proved equivalences (isolating hot compiled-oracle List.mergeSort behind exact list equality); early adversarial model-robustness audit and unknown-defect replan discipline; non-blind Charon+Aeneas direct Rust-to-Lean reference engine and portable WASI/OCI live oracle decoupled from clean-room Go/Rust/UTF-16 implementations; Lean-embedded SymCC symbolic SMT and Veil 2.0 liveness; proof-bound runner judge; split structural PR hits vs sealed mutant adequacy; native FFI/binary DRT (realistic size-distribution coverage) plus protocol soak; Protocol-Aware DST + Shuttle + PObserve + Porcupine/Elle + ioco-aligned traces (cluster nemesis partitioned outside deterministic gates); independent comparators and updated third-party kernels under split PR/Release CI anchored via SLSA v1.2 + Rekor v2/C2SP/TSA; MCP 2026-07-28 + AuthZEN/COAZ-MCP; open JSON assurance graph; and honest provenance labeling."
+      }
+    ],
+    "replanFocus": [
+      {
+        "trigger": "Architecture unification, model-robustness hardening, and deadlock removal before full execution.",
+        "changes": "Sequenced all remaining work as a strict acyclic DAG; restored the dedicated Lean-model kernel-reducibility and safety refactor task ahead of byte ingestion and vacuity; mandated every approach in knowledgeStore.mandatoryVerificationPortfolio with anti-cheating, mutant-backed acceptance gates; added expertFailureModesAndRecovery and proactive unknownDefectDiscoveryAndReplan protocols; eliminated procurement, Verus-vs-blind, throughput, PR-kernel, PREMIS, zero-marginal, spec-defect-cap, and cyclic-DAG deadlocks; purged inventory counts and historical sediment."
+      }
+    ],
+    "standingDirectives": [
+      "EVERY verification approach listed in knowledgeStore.mandatoryVerificationPortfolio is a mandatory committed deliverable — never treat any item in that portfolio as optional or interchangeable.",
+      "Harden the formal model itself wherever primitive irreducibility, partiality, fuel exhaustion, permissive defaults, or over-abstraction limits what the kernel can decide or prove; treat newly discovered model or spec weaknesses as mandatory replan triggers rather than papering over them.",
+      "Support exclusively the latest Protobuf revision (existing proto3 wire contracts plus latest GA Protobuf Edition FeatureSet resolution); reject proto2 completely.",
+      "Keep all provenance honest under zero external procurement budget: label isolated same-pool implementations and internal audits verbatim as affiliated/non-independent while keeping drop-in interfaces clean for external contributors and commissioned auditors.",
+      "Keep DIRECTIVE.txt as historical context only (Variant 2a split already landed as direct additive projection + Single-Snapshot Client in v1.8). Treat scratch/bridge-lean-implementation-gap.md as research framing only; where it conflicts with the repository tree, the repository tree governs."
+    ],
+    "knowledgeStore": {
+      "glossary": {
+        "implementationUnderTest": "Any authorization engine, interceptor, projector, policy store, client, wire codec, manifest consumer, or agent host being verified for compliance (ISO/IEC 9646 term: IUT).",
+        "capabilityDeclaration": "Machine-readable declaration filed by an implementation stating which product classes, wire profiles, projection engines, retention modes, and optional extensions it claims (ISO/IEC 9646 term: PICS).",
+        "runtimeTestParameters": "Machine-readable execution parameters binding endpoints, adapter doubles, adopter custom extension numbers, narrowing-only numeric caps, and timeouts (ISO/IEC 9646 term: PIXIT).",
+        "testSelectionPipeline": "Filtering the specification's language-agnostic Abstract Test Suite (ATS) through a capability declaration (PICS) into the Selected ATS (SATS), then driving an implementation via an adapter as the Executable Test Suite (ETS).",
+        "testGroups": "ISO/IEC 9646 / ITU-T Q.3946.2 classification: Valid (well-formed, legal state/order), Invalid (malformed bytes/syntax/schema), and Inopportune (well-formed message sent in an illegal protocol state or order).",
+        "iocoStatefulConformance": "Input-output conformance (Tretmans): used exclusively on stateful protocol surfaces (clients, stores, replicas) — trace inclusion modulo opaque-field masking and named TH-08/TH-09 latitude dispositions, where quiescence past a mandatory-response PIXIT deadline is a conformance failure. Never applied to pure functions.",
+        "deterministicSimulationTesting": "Executing real implementation logic over deterministic simulated clocks, networks, and disk faults (such as Rust Turmoil/MadSim or Go synthetic seams) so network partitions, packet drops/reordering, clock skew, and torn snapshot writes replay identically from a single seed (DST).",
+        "differentialRandomTesting": "High-throughput coverage-guided randomized execution comparing implementations against the formal reference oracle (DRT).",
+        "trustedComputingBase": "All kernels, compilers, generators, scripts, and operational assumptions whose failure could permit a false pass or unsound proof (TCB)."
+      },
+      "mandatoryVerificationPortfolio": {
+        "commitmentRule": "Every entry below is a REQUIRED deliverable of this blueprint, not an optional alternative. An implementation or specification variation gains real assurance precisely because these complementary approaches catch disjoint failure classes that no single technique catches alone.",
+        "requiredApproaches": [
+          {
+            "approach": "Kernel-reducible, panic-free, fuel-safe, fail-closed Lean 4 semantic core with total byte-level ingestion",
+            "failureClassCaught": "Shared JS normalization bugs (codec.js / MODEL.interpret), untrusted-input panics, silent fuel truncation, permissive defaults, and kernel-unreducible model blind spots.",
+            "owningTasks": "Lean-model kernel-reducibility and safety refactor; Total byte-level ingestion and conformance equivalence relations in Lean."
+          },
+          {
+            "approach": "Static zero-Lean portable raw-boundary conformance corpus",
+            "failureClassCaught": "Baseline cross-language compliance regressions for downstream consumers who cannot install Lean, including relational non-interference/opacity twins and per-class normative divergence.",
+            "owningTasks": "Freeze conformance protocols, build hardened runner with proof-bound judge, and export zero-Lean static corpus."
+          },
+          {
+            "approach": "Line-JSON v1 and binary Protobuf/FFI conformance protocols with hardened runner and proof-bound judge",
+            "failureClassCaught": "Judge-to-proof drift, adapter crashes/hangs, wire-vs-diagnostic leakage, invalid UTF-8 framing loss, PICS/PIXIT misclaims, and naive shrinking that destroys twin or tie invariants.",
+            "owningTasks": "Freeze conformance protocols, build hardened runner with proof-bound judge, and export zero-Lean static corpus."
+          },
+          {
+            "approach": "Portable zero-Lean live differential oracle (signed wasm32-wasip2 WASI component and hermetic OCI CLI)",
+            "failureClassCaught": "Divergences on adopter-specific proprietary .proto schemas, operator-chosen extension numbers, and profile/extension variations outside the static corpus.",
+            "owningTasks": "Deliver formally verified Rust reference engine and portable zero-Lean WASI/OCI live oracle."
+          },
+          {
+            "approach": "Direct Rust-to-Lean 4 formal refinement (Charon + Aeneas, plus Vest binary wire-parser spike)",
+            "failureClassCaught": "Lean-to-C/LLVM compiled-oracle compiler/override bugs and dual-specification translation drift (proving safe Rust directly against formal/Authz/*.lean inside the same Lean kernel, bounded honestly by component like AWS IAM Verus).",
+            "owningTasks": "Deliver formally verified Rust reference engine and portable zero-Lean WASI/OCI live oracle."
+          },
+          {
+            "approach": "Lean-embedded symbolic/SMT verification (SymCC/SymCert pattern) and protocol temporal liveness (Veil 2.0 / Lean induction)",
+            "failureClassCaught": "Unbounded claim-region, projection, scoped-ceiling, and privacy-twin violations missed by finite sampling, hard vacuity premise synthesis, and stateful liveness deadlocks (eventual refresh/failover recovery).",
+            "owningTasks": "Close theorem vacuity, run adversarial model-robustness audit, and add symbolic/SMT and protocol liveness analysis."
+          },
+          {
+            "approach": "Clean-room multi-ecosystem independent implementations (Go, Clean-Room Rust with Editions-capable stack, and UTF-16 runtime coverage)",
+            "failureClassCaught": "Shared-author prose misreadings, protobuf runtime divergences (Go vs Rust Buffa vs UTF-16 runtimes), and pairwise wire-interoperability defects.",
+            "owningTasks": "Build clean-room independent implementations and execute cross-implementation N-way differential and wire-interop verification."
+          },
+          {
+            "approach": "Coverage-guided native FFI/binary DRT, multi-runtime protocol soak, and multi-dimensional adequacy (vacuity, Spec-Harness Hoare, TrojanSpec-Bench faithfulness, systematic + SMART adversarial LLM mutation)",
+            "failureClassCaught": "Rare feature-interaction bugs, parser crash/hang traps, vacuous or over-constrained specs, spec trojans (implementation leaks, domain restrictions, predicate swaps), and weak tests that fail to kill semantic regressions.",
+            "owningTasks": "Close theorem vacuity and specification adequacy; Implement native FFI/binary DRT, protocol soak, raw-byte fuzzing, and mutation adequacy."
+          },
+          {
+            "approach": "ioco-aligned symbolic traces, Protocol-Aware DST (Turmoil/MadSim + Go seams + Shuttle + PObserve + Porcupine/Elle), partitioned cluster falsification, MCP 2026-07-28 + AuthZEN/COAZ-MCP consent, opacity telemetry, complexity scaling, and canonical deployed-state drift read-back",
+            "failureClassCaught": "Stateful ordering/ABA/reparenting/rolling-upgrade bugs, concurrent cache/merge races, distributed replica-fencing anomalies, MCP tool rug-pulls/consent bypasses, valid-input algorithmic exhaustion, existence-oracle envelope/timing leaks, and post-deployment PolicyStore drift.",
+            "owningTasks": "Verify stateful protocols via ioco-aligned traces, DST, MCP 2026-07-28 consent integrity, complexity scaling, opacity telemetry, and canonical deployed-state drift read-back."
+          },
+          {
+            "approach": "Independent statement comparators, multi-kernel export replay, SLSA v1.2 + Rekor v2 / C2SP / RFC 3161 TSA anchoring, per-theorem assurance ledger, and open machine-checked JSON assurance case",
+            "failureClassCaught": "Lean kernel/metaprogramming bypasses (lean4#16730, CVE-2026-72844), single-comparator SPOF, supply-chain/CI cache forgery (Mini Shai-Hulud), and presenting conditional transferred guarantees as unconditional.",
+            "owningTasks": "Harden kernel/toolchain verification and CI governance; Generate per-theorem assurance ledger, open assurance case, release packaging, docs, and final adversarial audit."
+          }
+        ]
+      },
+      "expertFailureModesAndRecovery": {
+        "purpose": "Defenses against the exact failure modes where executing models take sneaky shortcuts, rationalize around hard defects, or silently weaken invariants instead of fixing root causes.",
+        "patterns": [
+          {
+            "signature": "Lean kernel decide/rfl sticks on a concrete string, token, JSON, timestamp, or descriptor expression while #guard or #eval succeeds.",
+            "rootCause": "Definition reaches a ByteArray-backed string primitive (String.splitOnAux, String.toByteArray.toList, String.toNat?, Std.Time.DateTime.fromISO8601String), a well-founded fix (List.mergeSort), a derived partial JSON list codec, or an opaque/extern declaration. #guard/#eval run the compiled VM, NOT the kernel.",
+            "forbiddenShortcut": "Never claim #guard as proof credit, never label a fixable primitive as a permanent boundary, and never introduce native_decide.",
+            "expertRemediation": "Inspect the compiled-environment transitive constant closure to name the exact stuck constant. In validation, token, and ingestion closures, replace the primitive with a structural List Char / List UInt8 definition behind a kernel-proved equivalence lemma. In hot compiled-oracle sorting paths, keep O(n log n) List.mergeSort only in the compiled-oracle root behind a kernel-proved forall-input exact list equality lemma against upper-bound insertion sort (or prove the concrete witness propositionally using characterization lemmas if equality fails and record the spike)."
+          },
+          {
+            "signature": "A fuel-bounded recursive Lean function (string splitter, nested protobuf/JSON decoder, tree walk) returns a partial result, empty list, or Ok on fuel = 0.",
+            "rootCause": "Fuel exhaustion silently drops the unconsumed suffix or accepts truncated adversarial wire bytes.",
+            "forbiddenShortcut": "Never rely on callers passing 'enough fuel' without a proof, and never silently return partial/empty data on fuel = 0.",
+            "expertRemediation": "Either prove a fuel-sufficiency invariant covering every caller (such as chars.length <= fuel for splitOnString, proved by fuel induction) OR return an explicit fail-closed fuelExhausted error and add negative fixtures probing the fuel boundary."
+          },
+          {
+            "signature": "A validation, authorization, or decoding helper uses Option.getD, wildcard match '_ =>', or Except-to-Option collapsing with a permissive fallback (true, [], 0, ALLOW, empty name).",
+            "rootCause": "Malformed or adversarial inputs silently normalize into valid-looking records (the failure mode behind empty handler_policy presence bugs and absent requested_anchors defaults).",
+            "forbiddenShortcut": "Never normalize away a rejection reason or collapse a typed error into a bare false or default value.",
+            "expertRemediation": "Return explicit decidable error inductives naming the exact rejection reason; pair every negative rejection fixture with a valid twin differing solely in that arm's condition; prove reject-all and accept-all mutants fail."
+          },
+          {
+            "signature": "A refactor or proof becomes much easier if a theorem's precondition is tightened, a conclusion weakened, or an old rejection normalized away.",
+            "rootCause": "Silent specification weakening or evidence-erasing refactor — checks turn green by excluding valid inputs or dropping real rejections.",
+            "forbiddenShortcut": "Never alter a theorem signature, weaken a conclusion, or normalize away an old rejection without the formal replan procedure and Hana sign-off.",
+            "expertRemediation": "Verify docs/security/theorem-digests.json has no unintended signature diffs, check comparator transitive definition bodies against pre-declared expected changes, and verify discriminating negative fixtures pass old code and fail reject-all/accept-all mutants of the replacement before swapping any call site."
+          },
+          {
+            "signature": "A wire-observable sort replacement proves List.Perm + Pairwise sorted, and existing order-insensitive theorems (such as mergeCells_exact) still compile.",
+            "rootCause": "Order-insensitive theorems cannot catch tie-order drift, and foldl inserting after the FIRST equal element is anti-stable (reversing equal-length ties).",
+            "forbiddenShortcut": "Never swap a wire-observable sort on Perm + sorted alone.",
+            "expertRemediation": "Use exact upper-bound insertion sort (foldl inserting after the LAST equal element, or foldr inserting before the FIRST equal element), prove forall-input exact list equality against List.mergeSort under Total + Transitive comparator hypotheses, and test tie-pair inputs (equal-length cells; BMP vs supplementary-plane Unicode names)."
+          },
+          {
+            "signature": "Compiled oracle outputs are cross-checked against Lean #eval instead of direct kernel reduction or an independent verified implementation.",
+            "rootCause": "Lean's #eval VM executes @[extern] and @[implemented_by] overrides just like compiled code, masking compiler/override discrepancies.",
+            "forbiddenShortcut": "Never claim #eval agreement as translation validation of compiled execution.",
+            "expertRemediation": "Inventory every @[extern]/@[implemented_by]/opaque constant from the compiled environment, and cross-validate compiled authz-oracle against BOTH direct kernel reduction on kernel-reducible closures AND the Charon+Aeneas formally refined Rust engine across the raw-boundary corpus and mutated bytes."
+          },
+          {
+            "signature": "An in-process map-key test passes repeatedly in Rust, or a standard ProtoJSON FieldMask test mangles backtick / '*' paths.",
+            "rootCause": "Rust HashMap seeds RandomState once per process (not per iteration), and standard google.protobuf.FieldMask ProtoJSON rejects or mangles non-snake/camel paths before custom AIP-161 parsing runs.",
+            "forbiddenShortcut": "Never treat single-process loops as proof of iteration-order independence, and never test AIP-161 extended masks solely on pre-parsed path arrays.",
+            "expertRemediation": "Verify map-key determinism across separate process invocations / explicit seeds, and test AIP-161 extended masks at both the binary repeated-paths wire layer and the standard ProtoJSON rejection/mangling layer."
+          },
+          {
+            "signature": "A test suite passes suspiciously quickly on a new component, or an adapter returns generic errors/UNAVAILABLE everywhere.",
+            "rootCause": "Vacuous acceptance check, missing mutant verification, or unverified judge accepting always-refuse / wrong-reason outputs.",
+            "forbiddenShortcut": "Never mark Done based solely on positive tests passing.",
+            "expertRemediation": "Run deliberately broken mutants (reject-all, accept-all, always-true, hole-dropping, kind-ignoring, quiescence-ignoring, tie-reversing, unfaithful-double, blanket-fixture adapter, hash-memorizer, MODEL-embedder) through the exact same gate path and confirm every single mutant fails for the expected reason."
+          },
+          {
+            "signature": "Charon+Aeneas rejects an idiomatic Rust construct, an SMT solver returns unknown on a symbolic obligation, or a generator fails to hit a sparse interaction cell.",
+            "rootCause": "Translation boundary in Rust borrow/loop patterns, undecidable nonlinear arithmetic/quantifiers, or sampling sparsity.",
+            "forbiddenShortcut": "Never silently drop the component, weaken the property to 'tested', or inflate throughput with trivial minimal stubs.",
+            "expertRemediation": "Refactor Rust into Aeneas-clean pure/borrow-structured code (or decompose the SMT fragment / apply targeted enumeration or runtime-AI/solver-backed generation for sparse cells). Only if a bounded spike commits executable attempt code and captured failure output proving a hard blocker, file a replanFocus entry and execute the explicit fallback guardrail."
+          },
+          {
+            "signature": "A clean-room implementation diverges from the reference models, or a specification edge case proves ambiguous mid-execution.",
+            "rootCause": "Either an implementation bug or genuine ambiguity in index.html prose.",
+            "forbiddenShortcut": "Never silently patch one model to match another, never retroactively rewrite held-out verdicts, and never leave a divergence undispositioned.",
+            "expertRemediation": "Presume implementation bug first; if prose is genuinely ambiguous, quote the exact prose passage, analyze theorem/disposition impact, preserve pre-ruling held-out verdicts, obtain Hana approval for the normative ruling, and update index.html + JS + Lean + corpus in lockstep via gmake record-formal."
+          }
+        ]
+      },
+      "agentExecutionPlaybook": {
+        "rationale": "Distilled from Anthropic Context Engineering & Claude Fable 5.2, Google DeepMind Gemini 4 Neon context setup, Matt Pocock's writing-for-agents methodology, and DeepSeek V4.1-Flash agentic workflows so weaker or diverse models execute complex formal/systems tasks cleanly.",
+        "operatingHabits": [
+          "Inspect exact target files and symbols before editing; rely on live repository reads rather than assumptions.",
+          "Diagnose and push through ordinary obstacles (compile errors, tactic failures, failing tests) to full task completion instead of stopping early with a partial summary.",
+          "Run narrow focused checks while iterating on bytes, then run the full task verificationCommands on settled bytes before setting Done.",
+          "Keep every standing rule once inside knowledgeStore and reference it from tasks rather than copying prose across sections.",
+          "Redirect verbose build, fuzz, and kernel checker logs to untracked temporary files and read targeted slices to protect context quality.",
+          "Write summaries for Hana and implementer docs in self-contained Simplified Technical English (short sentences, active voice, conclusion first) without assuming readers saw tool outputs or blueprint.json."
+        ]
+      },
+      "domainAndSpecificationModel": {
+        "systemLayers": {
+          "layerA": "Specification repository: index.html (prose + embedded JS MODEL + embedded checks + protobuf blocks), proto/authz/v1/*.proto, Lean 4 semantic core (formal/Authz/*.lean), persistent stdio oracle (formal/Main.lean), Node.js verification harness (hack/formal/*), and conformance stack.",
+          "layerB": "Specified runtime: FileDescriptorSet interpreter (descriptor-interpretation rules in index.html §4.2), authoritative server interceptor authorizeRequest + handler residuals (ITEM_FILTER, RESOLVE_WILDCARD, PARTIAL_BATCH, ATOMIC_BATCH, PREDICATE, POLICY_EVALUATION), policy store (Sight, PrivacyBoundary, as-written rules), direct additive or indexed Grant-Shaped/Scoped Claims projector, advisory QueryPermissionContexts over grouped ProtoJSON, Single-Snapshot and Multi-Snapshot clients, and MCP 2026-07-28 agent hosts."
+        },
+        "wireProfilesAndEngines": {
+          "profileNesting": "Declarations (no proto enum value) < Grant-Shaped (PROFILE_GRANT_SHAPED = 1) < Scoped Claims (PROFILE_SCOPED_CLAIMS = 2).",
+          "engineDiscrimination": "Direct-additive and indexed projection are distinct server engines under Grant-Shaped that are wire-indistinguishable on complete additive responses (§3.5). Conformance requires behavioral discrimination probes (forbid, conditional, and private policy inputs must server-fault under direct-additive and project cleanly under indexed) alongside capability attestation."
+        },
+        "productClasses": [
+          { "name": "Descriptor interpreter and validator", "contract": "Parses raw FileDescriptorSet bytes into canonical interpretation and enforces the §4.2 build-rejection table (rejecting proto2)." },
+          { "name": "Authoritative server interceptor", "contract": "Executes authorizeRequest and enforces the handler residuals contract." },
+          { "name": "Policy projector server — direct additive engine", "contract": "Projects effective_grants(ctx) with additive-only guardrail and scoped ceilings; faults on forbid/conditional/private inputs." },
+          { "name": "Policy projector server — indexed Grant-Shaped / Scoped Claims engine", "contract": "Projects via descendant-rule index with privacy-twin non-interference and budgeted withholding." },
+          { "name": "Policy store and admin plane", "contract": "Enforces commit admissibility, Sight visibility, PrivacyBoundary rules, and as-written prohibitions." },
+          { "name": "Single-Snapshot client", "contract": "Maintains single-root snapshot state, fencing, and revocation ordering." },
+          { "name": "Multi-Snapshot client", "contract": "Maintains multi-snapshot cache, offer, evaluate, and usableRegions; forbids content-hash snapshot tokens (threat-model TH-09)." },
+          { "name": "Static-availability client surface", "contract": "Evaluates methodAvailable and offer purely over descriptor interpretations." },
+          { "name": "Grouped ProtoJSON wire codec", "contract": "Implements pack, receive, and CanonicalFields with int32 key-set bounds." },
+          { "name": "Field Guards extension", "contract": "Opt-in server and opt-in client extension (§4.5); the deliberate exception where a non-implementing Core client may ALLOW a guarded write that the server denies." },
+          { "name": "First-party interpretation-manifest consumer", "contract": "Browser-subset consumer handling static availability, segment matching, and offer over authenticated same-origin manifests." },
+          { "name": "Agent and MCP host effect-gating surface", "contract": "Maps derived method effects into MCP 2026-07-28 tool-annotation consent boundaries anchored to authenticated descriptor_etag serving." }
+        ],
+        "variabilityAxes": [
+          "wire profile and projection engine (direct additive / indexed Grant-Shaped / Scoped Claims)",
+          "private rules and disclosure (none / §3.6 privacy boundaries)",
+          "response budgets (complete descendants_omitted=false / budgeted withholding)",
+          "entitlement sourcing (single current source effective_grants / native federated store / lagging replicas with min_snapshot_token fencing)",
+          "snapshot token strategy (per-response unique / non-repeating token-bound / monotonic revision / pure content digest — content digest unsafe for Multi-Snapshot per threat-model TH-09)",
+          "server proof caching (uncached / shared keyed cache per §3.8, threat-model TH-24)",
+          "client retention mode (stateless / Single-Snapshot / Multi-Snapshot per §4.4)",
+          "descriptor delivery (bundled / first-party manifest / HTTP FileDescriptorSet / reflection)",
+          "Field Guards extension (§4.5 opt-in)",
+          "method dispositions (standard / requirements / handler_policy / undeclared; imported_methods with no_side_effects or unimplemented)",
+          "partial_success modes, authority modes (failClosed / skipErrors), explicit_grant_only, wildcard_variables, condition fields, parent_target",
+          "adopter custom extension numbers (51001/51002/51003 are reference private-range defaults only, never fixed wire packages; PIXIT binds adopter numbers and corpus includes renumbered-extension fixtures)",
+          "Protobuf schema revision (proto3 wire contracts and latest GA Protobuf Edition FeatureSet resolution; proto2 explicitly rejected)"
+        ],
+        "unspecifiedCellsToRuleUpFront": [
+          "normative finite complexity and size limits across parser and application layers (superseding unbounded-segments prose before corpus or clean-room bundles freeze)",
+          "authority-retirement procedure across epoch failover",
+          "interpretation-manifest schema and versioning beyond ETag plus authenticated same-origin transport",
+          "server profile-choice algorithm (choosing <= max_profile)",
+          "error code and payload for unregistered handler_policy name",
+          "runtime error code and wire codec layer for malformed and extended AIP-161 FieldMask paths",
+          "local non-represented-parent and unreachable-parent visibility rules (§3.6)",
+          "skipErrors deny-on-forbid-error mandatory vs default rule",
+          "ProtoJSON text-layer rules (exact-duplicate member last-wins vs dual camelCase/snake_case error, integral float acceptance, int64/uint64 bounds, enum-name case, single-value-for-repeated, RFC 3339 lowercase t/z, Any-packed Empty, Value Infinity/NaN, unpaired surrogates, quoted-number whitespace governing natural's trimAscii)",
+          "expire_time millisecond truncation rule (toward earlier instant) and normative lexicographic order above U+FFFF (UTF-16 code units vs Unicode code points)"
+        ],
+        "authoritativeFileMap": {
+          "specificationAndProtos": "index.html (§3.5 profiles/choices, §4.2 descriptor rules + build-rejection table, §4.3 status reference, §4.4 algorithms, §4.5 Field Guards, embedded JS MODEL including interpret/descriptorEtag/cacheKey/offer/evaluate); proto/authz/v1/{annotations,permission_context,field_guards}.proto.",
+          "leanFormalCore": "formal/Authz/{Descriptor,Domain,Trie,Grants,Policy,Projection,PolicyStore,Query,Disclosure,Lookup,Request,FieldGuards,Server,Client,GroupedWire,WireScalars,ClientSafety,ClientSoundness,AliasSoundness,SnapshotOrder,ListingOrder,Direct,SingleSnapshot,EndpointExample,WireListExample,Oracle,StoreOracle,RequestOracle,Inhabitation}.lean; formal/Main.lean (authz-oracle); formal/sync-manifest.json; formal/lakefile.toml; formal/lean-toolchain; formal/README.md.",
+          "harnessAndSecurity": "hack/formal/{verify,verify-cases,codec,mutations,gen-inhabitation,gen-ledger-table,request-cases,query-cases,lookup-cases,store-cases,direct-cases}.js; hack/{formal-client-cases,extract-protos,load-model,run-checks}.js; hack/lint-protos.sh; hack/probes/; docs/security/{threat-model.md,theorem-digests.json}; Makefile.",
+          "conformanceAndImplementations": "conformance/ (schemas, solver, matrices, protocol, corpus, clean-room bundle, interop, assurance, reports); hack/conformance/ (runner, judge, shrinker, adapters); verified-engine/ (Charon+Aeneas Rust + WASI/OCI live oracle); implementations/ (clean-room Go, Clean-Room Rust, UTF-16 ecosystem); example/workspace-1/."
+        },
+        "oracleOperationsAndBoundaries": {
+          "dispatchedOperations": [
+            "decide", "expand", "grantPolicy", "project", "query", "authorize", "batchRequest", "decideRequest",
+            "lookupRequest", "store", "trace", "rootTrace", "evaluate", "evaluateScope", "usableRegions",
+            "offer", "offerPartial", "methodAvailable", "methodOffer", "directPolicy", "directClaims",
+            "resolve", "minSnapshot", "bindings", "effectiveMask", "fixtureOffer", "widenName", "segment",
+            "contextValid", "descriptor", "searchRefusedUpFront", "region", "regionAllowed",
+            "validateRoleSelectors", "read", "create", "zeroMatch", "wildcardGet", "error", "batch"
+          ],
+          "nonObviousOracleGotchas": [
+            "bindings and effectiveMask share a single dispatch arm in Authz.Oracle.handle.",
+            "fixtureOffer is an envelope-free internal test helper (threat-model TH-18); exclude it from every public conformance schema and reject it at runtime in the public runner.",
+            "example/workspace-1 is a byte-faithful TypeScript port of JS MODEL (modulo export stripping): label it verbatim 'byte-faithful port, protocol-mechanics evidence only' (no independent-confirmation value) and track its parentless-pattern deviation in unclaimable-cells.json."
+          ],
+          "normalizedRecordBoundaryDifferences": [
+            "Lean ClientContext FromJson defaults absent requested_anchors to some [] (failing its any check) whereas JS validateContext skips absent fields; wire payloads always carry requested_anchors, so fence this difference to normalized entry points.",
+            "JS checks scope-arm agreement inside validateContext whereas Lean checks it inside wire group decoding (group/checkedGroupValues), not contextValid.",
+            "JS MODEL uses internal uppercase claim kinds (ALLOW/DENY) whereas the Lean oracle uses lowercase enums (allow/deny); vector adapters translate per boundary and unknown enums count as refusal."
+          ],
+          "previouslyJsOnlySurfacesMovingToLean": [
+            "descriptor_etag (FNV-1a over canonical interpretation in index.html)",
+            "capabilityDiff and effectDiff (§3.7)",
+            "shared proof-cache key construction (cacheKey / PROOF_KEY) and response stamping (threat-model TH-24)",
+            "direct-projection content-digest token (directSnapshotToken)",
+            "reason-bearing MODEL surfaces (offerDetailed CEILING/POLICY/EFFECT reasons and denial-echo targets; explicitly model or disposition embedded-only exports usableAt and evaluateFloatingAlias)"
+          ]
+        }
+      },
+      "protobufAndWireEngineering": {
+        "revisionPolicy": "Target strictly the latest Protobuf revision: existing proto3 wire contracts plus latest GA Protobuf Edition (Edition 2024 / current protoc FeatureSet inheritance across FileDescriptorProto -> DescriptorProto -> FieldDescriptorProto for field_presence EXPLICIT/IMPLICIT, message_encoding, enum_type OPEN/CLOSED, utf8_validation, and structure-size limits), distinguishing proto3_optional synthetic oneofs from real oneofs for FieldGuards populated-field computation. Reject legacy proto2 descriptors (required fields, defaults, groups) explicitly at descriptor build time.",
+        "ecosystemEditionsReality": "Go (google.golang.org/protobuf) and TypeScript (protobuf-es 2.0) support latest Protobuf Editions; in Rust, Buffa supports Editions (including protovalidate Editions suites) whereas prost and protox have historically lagged — require Editions support explicitly when choosing the Clean-Room Rust protobuf library.",
+        "wireAndAipTrapCatalog": [
+          { "surface": "AIP-161 FieldMask codec layer", "gotcha": "Standard google.protobuf.FieldMask ProtoJSON codecs cannot losslessly round-trip non-snake/camel paths such as backtick-escaped map keys, spaces, or mid-path '*' wildcards; rule extended masks over binary repeated paths strings and vector standard ProtoJSON rejection/mangling explicitly." },
+          { "surface": "AIP-127 HTTP/JSON transcoding", "gotcha": "Path-template extraction, %2F and %2E%2E percent-decoding before versus after route matching, additional_bindings, and HTTP query-string update_mask versus JSON body masks are primary authorization-bypass vectors." },
+          { "surface": "ProtoJSON text layer", "gotcha": "Exact-duplicate member names follow parser-layer last-occurrence-wins while dual camelCase/snake_case spellings of one field remain an error; float-formatted integers accepted iff exactly integral; int64/uint64 quoted/unquoted/exponent edges at 2^53 - 1 (9007199254740991) and 2^63; null vs omitted vs null-array-element; unknown enum discard; unknown fields; single-value-for-repeated rejection; enum-name case; RFC 3339 lowercase t/z; Any-packed Empty; Value Infinity/NaN non-round-trip; unpaired surrogates; quoted-number whitespace." },
+          { "surface": "Binary protobuf wire layer", "gotcha": "Non-canonical varints, duplicate singular fields (last-wins), unknown fields preserved or ignored per surface, truncation at every byte offset of reference messages, and invalid UTF-8 bytes." },
+          { "surface": "Timestamp precision", "gotcha": "google.protobuf.Timestamp carries nanosecond precision; Lean Client.lean converts via toMillisecondsSinceUnixEpoch. Rule truncation toward the earlier instant explicitly and vector 1ns, 499999ns, 999999ns, exact-ms, and overflow edges." },
+          { "surface": "Unicode string ordering", "gotcha": "Above U+FFFF, UTF-8 code-point order (U+E000 < U+10000) reverses UTF-16 code-unit order (U+10000 < U+E000). Pin normative order where server grouping and Lean nameLE diverge." },
+          { "surface": "Map keys & iteration randomization", "gotcha": "Test prototype-collision keys (__proto__, constructor, toString, hasOwnProperty) and integer-like keys (0, 00, 42, 4294967295, 4294967296). Rust HashMap randomizes per-process via RandomState rather than per-iteration, so determinism tests require separate process restarts or explicit seed variation." },
+          { "surface": "AIP-122/4231, AIP-211, AIP-217 & wire evolution", "gotcha": "Resource pattern variables/globstars/precedence; authorization-before-validation ordering (denied + invalid yields PERMISSION_DENIED); partial batch reachability; cross-version wire evolution (older client <-> newer server unknown enums/fields and graceful profile downgrade)." }
+        ]
+      },
+      "leanFormalizationAndKernelPlaybook": {
+        "asymmetricKernelReducibilityStrategy": {
+          "validationTokenAndIngestionRoots": "Single structural kernel-reducible definitions throughout Descriptor.valid, decodeSnapshotToken, declared_methods, receipt/list codecs, and byte-level ingestion. Build-time descriptor validation and short snapshot-token parsing carry negligible runtime cost, so replacing String.splitOn, String.toNat?, sibling ByteArray string primitives, derived list codecs, and partial accessors unlocks direct kernel reduction, clean endpoint-scale kernel witnesses, and genuine kernel-vs-compiled translation validation.",
+          "hotCompiledOracleSortingRoot": "Keep fast O(n log n) List.mergeSort strictly in the compiled-oracle root for hot per-request paths (Query.answer, Projection.mergeCells, FieldGuards.effectiveMask, RequestOracle writable lists, Client.usableRegions) behind a kernel-proved forall-input exact list equality lemma against structural upper-bound insertion sort (or prove concrete sorting witnesses propositionally if a comparator equality spike fails, recorded explicitly). Never degrade compiled-oracle throughput with quadratic sorting on hot paths, and never swap a wire-observable sort using Perm + sorted alone.",
+          "namedClosureRootsAuditedSeparately": "Audit transitive constant closures from the compiled environment across separate named roots — witness, validation, ingestion, and compiled-oracle — with planted-relocation tests per root so a compiled-oracle fast path never leaks silently into validation, ingestion, or witness closures."
+        },
+        "auditedCodebaseForensics": {
+          "stringSplitAndSiblingPrimitives": "List.splitOn on List Char (serviceCharsOk/fullTypeOk) is already structural and kernel-reduces cleanly. Every String.splitOn site uses a nonempty literal separator ('.', '/', '[]', '[].', ':'). The bridge lemma holds for sep != '' and fuel = s.length: splitOnString sep s = s.splitOn sep and splitOnString sep s != [] (proved by fuel induction carrying chars.length <= fuel; the fuel-0 arm discards suffix and is excluded by precondition — also harden against silent suffix discard). Retrofit already-landed hoistedItemField? with this bridge lemma first. Sibling primitives to replace structurally on List Char in validation/token/ingestion closures: String.split (Slice form), String.toNat? (structural digit fold with 2^53 - 1 / 9007199254740991 corollary), startsWith, dropPrefix, dropSuffix?, intercalate, replace, string contains, capitalize, trimAscii (once quoted-number whitespace is ruled), and Std.Time.DateTime.fromISO8601String (structural calendar parser). Probe FieldGuards.splitPath on a closed quoted-path decide first; migrate to a char-accumulator fold behind an all-inputs lemma if the probe fails. Hardest site: MethodDecl.reflectedAddress sits inside a private Except Unit helper with startsWith/dropPrefix chains.",
+          "declaredMethodsAndExcept": "The declared_methods loop is an Id.run accumulator fold (not WellFounded.fix) that sticks transitively because SourceMethod.matches calls validRegistration and validStandardReturn, whose helpers (reflectedAddress, responseMatches, reflectedType) call String.splitOn and getLast!/head!; the minimal descriptor closes only because its handler_policy method short-circuits first. Restate the loop as structural recursion on the roster list (keeping inner List.all checks) proved equal by accumulator-generalizing fold induction, with reflectedAddress over a decidable result inductive. Error types across Except sites are String (POLICY/SERVER_FAULT/DENY/RESOLVE_FIRST -> decidable error inductive mapped back at the Authorization boundary), Disclosure.Status (already derives DecidableEq), Unit (decidable result inductives), and BatchParentError; verified negative finding: no Except value is ever used as a dedup element or map key.",
+          "codecAndWireScalarsProofRecipe": "Replace derived FromJson/ToJson list codecs across every inventoried validation/ingestion/receipt/witness structure (Descriptor hierarchy, Rule/Claim, Grant/Selector/Ceiling, PolicyStore/PolicyEdit, half-migrated ClientContext anchor/claims, TargetBinding/BoundRequirement/ActiveRequirement/PartialOffer, unified decodeStrings for mask lists, receipt repeated using the verified WireScalars values.toList.any + List.map toJson xs = xs induction recipe, Query producer list_payload, and oracle list-field arms), preserving exposed error-string equality and supplying .arr [.str ...] literals directly in witness fixtures. Verified WireScalars.repeated_json proof hooks: toJson on Json is identity by rfl; List.map toJson xs = xs proves by induction with 'rw [List.map_cons, show toJson x = x from rfl, ih]' (plain simp leaves the head goal); null checks must use values.toList.any (matching List.any, not Array.any) and transport KeySet via the map-identity rewrite.",
+          "sortingAndTieSafety": "Definitional List.mergeSort sites live at Projection.lean (mergeCells length sort), Query.lean (nameLE/utf16Units sorts), FieldGuards.lean (effectiveMask default sort), RequestOracle.lean (writable-list sorts), and Client.lean (holes sort inside usableRegions dedup). List.mergeSort sticks due to well-founded recursion unfolding (termination_by xs.length), not an @[irreducible] attribute; every eraseDups/eraseDupsBy site already reduces structurally (except Client.lean's embedded holes sort replaced behind relation extensionality). Exact upper-bound insertion sort (foldl inserting after the LAST equal element, or foldr inserting before the FIRST equal — inserting after the first equal is anti-stable) is proved Perm, Pairwise-sorted, stable, and forall-input equal to List.mergeSort under Total + Transitive comparator hypotheses. Probe utf16Units on a closed BMP-vs-supplementary-plane list to decide between keeping nameLE verbatim over the structural sort versus a byte-structural UTF-16 comparator behind utf16Units_eq/nameLE'_iff.",
+          "panicFreedom": "Partial accessors (getLast!, head!) exist in descriptor validation paths (response matching, registration, import catalog checks) over split results whose non-emptiness is unproved; eliminate every partial accessor reachable from oracle/validator entry points.",
+          "byteSpike": "Standalone Lean v4.36.0 spike proved a fuel-free structural List UInt8 varint + tag/length/value walk kernel-reduces cleanly via decide/rfl (no axioms, multi-byte & 10-byte varints, unknown-field skip, length overrun, invalid tag/wire type, prefix truncation). String.toByteArray.toList sticks in kernel decide; ProtoJSON text decoding therefore operates over List Char ingress.",
+          "macOsKernelSpikeBaseline": "Local macOS arm64 spike (plausibility only — Linux bwrap sandbox unavailable on macOS) over Authz.Oracle export: official kernel, con-leche verified, con-ron verified, lean4lean --import, and leanchecker-paranoid all accepted; unsandboxed lake check axioms clean (propext, Classical.choice, Quot.sound); bundled nanoda_bin 0.4.17 hung under permitted axioms and panicked exit 101 under lake check's empty axiom list (known worker-stack bug ammkrn/nanoda_lib#80 plus pre-0.4.32 recursor unsoundness); Tenet was not bundled. Byte-corrupted export rejected by leanchecker --from-export at parse level."
+        },
+        "kernelValidationAndCheckerRoster": {
+          "oleanModeBanned": "On Lean v4.36.0, .olean-mode leanchecker accepts an axiom-free proof of False constructed by editing mutual-block InductiveVal numParams/numIndices plus Expr.proj (upstream lean4#16730; .olean modes removed upstream in PR #16690, shipped in v4.37.0-rc2). Use export-format replay exclusively as acceptance evidence.",
+          "independentStatementComparators": "Verify formal/challenge-statements.lean (matching every theorem signature, transitive definition body, and permitted axioms propext, Classical.choice, Quot.sound) using BOTH lake comparator AND con-leche --compare / con-ron --compare to eliminate single-comparator risk.",
+          "checkerClasses": [
+            { "class": "Official export replay", "checkers": ["leanchecker --from-export"], "notes": "Official C++ kernel replaying export outside Linux bwrap sandbox." },
+            { "class": "Consistency-proved family", "checkers": ["con-leche (verified mode)", "con-ron (verified mode, Aeneas-verified Rust port of con-leche)"], "notes": "con-ron provides compiler/runtime independence (Rust vs Lean/C++) while sharing con-leche's algorithm — never double-count it as algorithmically independent. Ledger con-leche's conditional consistency premises (ZF + omega-chain of Grothendieck universes / omega-many inaccessibles via lean4lean-model, IO model, Nat/bignum runtime) and con-ron's Aeneas refinement proof as named assumption leaves." },
+            { "class": "Independent third-party implementation kernels (required in CI)", "checkers": ["OxiLean (v0.1.6+, pure #![forbid(unsafe_code)] Rust kernel)", "Tenet (.NET) and tenet-jvm (zero-dep Java), plus optional Tenet.Olean direct .olean mmap ingestion to mitigate shared lean4export SPOF", "patched nanoda_lib >= v0.4.33 (commit 3a3b9bb+ recursor fix + ammkrn/nanoda_lib#80 1 GiB worker stack)"], "notes": "Exclude trepplein (pre-Lean-4 export format) and unpatched nanoda <= 0.4.31 (unsound recursor checking) up front with checked-in evidence. Record Linux ubuntu-24.04 wall time AND peak RSS (16 GB OOM guardrail)." },
+            { "class": "Ported reference kernel (supplementary only, never independent)", "checkers": ["lean4lean"], "notes": "Derived from Lean's C++ kernel per its own README." }
+          ],
+          "tamperBattery": [
+            "Edited mutual-inductive numParams/numIndices + Expr.proj (lean4#16730 — passes .olean on v4.36.0, must fail export replay)",
+            "Additional bypass lean4#16734",
+            "Sorry-free disproof specimen CVE-2026-72844 / lean4#14576",
+            "Public lean-kernel-arena invalid-proof specimens (including falseFromUnsafe, falseFromPartial, projProp)",
+            "Large-input kernel UAF specimens (lean4#15241, #15288, #15289)",
+            "Removed-mechanism escapes (Lean.reduceBool, Lean.reduceNat, trustCompiler per lean4#14953), unused-definition sorry, macro-generated axiom escape, and planted banned-primitive / sorry relocations per closure root",
+            "Byte-corrupted export (supplementary parse-level check only)"
+          ]
+        }
+      },
+      "sotaTechnicalReference": {
+        "purpose": "Self-contained reference for external 2025-2026 techniques used in this plan, since external research documents are not mounted during execution.",
+        "references": [
+          { "technique": "Cedar SymCC / SymCert (FMCAD 2026) & DRT (FSE 2024)", "application": "Lean-verified symbolic compiler translating authorization/projection fragments to SMT with proved soundness, completeness, and finite counterexample extraction; coverage-guided DRT with cmin-style corpus minimization and realistic payload size distributions avoiding trivial-input gaming." },
+          { "technique": "Charon + Aeneas Rust-to-Lean 4 & Vest (USENIX Security 2025)", "application": "Translate safe Rust directly into Lean 4 (as in Lean FRO con-ron, Microsoft SymCrypt, Linux Binder, DeepMind Signal, Anneal, Lusterna) to prove functional refinement directly against formal/Authz/*.lean inside the Lean kernel with no dual-spec gap; spike Vest for verified binary wire parsing; bound component scope honestly like AWS IAM Verus." },
+          { "technique": "Veil 2.0 (CAV 2025 / POPL 2026) & lean-smt / grind", "application": "Lean-embedded bounded + temporal liveness model checking for stateful refresh/failover recovery; SMT proof reconstruction and tactic automation." },
+          { "technique": "Basalt / Specimen (arXiv:2611.21058), Probabilistic Tuning (OOPSLA 2025), Fail Faster & Runtime AI PBT (OOPSLA 2026), Programmable PBT (ICFP 2026), PropCov (ISSTA 2026), Etna (JFP 2026)", "application": "Generator formalization laws (soundness, completeness, non-zero feature probability, expected-size/cost bounds, almost-sure termination, per-generator faithfulness), authored-only maintenance accounting, probabilistic weight tuning, runtime-AI/solver fallback for high discard rates, and shrinker quality measurement." },
+          { "technique": "IronSpec (OSDI 2024), Spec-Harness (arXiv:2604.00280), TrojanSpec-Bench (IACR ePrint 2026/192 & 2026/670), SMART & AdverTest (2026), LLMut (TOSEM DOI 10.1145/3805038)", "application": "Hoare precondition/postcondition adequacy applied directly to Lean theorem specs; decomposed atomic faithfulness screening catching implementation leaks, silent domain restrictions, and predicate swaps that static mutation misses; behavioral-signature mutant deduplication; test-aware adversarial LLM mutation reporting compilability, duplication, and equivalence separately." },
+          { "technique": "Protocol-Aware DST (Turmoil/MadSim, VOPR), Shuttle, PObserve, Porcupine, Elle, & Holt (arXiv:2612.15270)", "application": "Single-seed deterministic distributed fault injection, randomized concurrency schedule exploration, online Lean runtime transition monitoring, linearizability (Porcupine) and snapshot-isolation (Elle) history verification; Holt Go SCW noted as optional research ceiling." },
+          { "technique": "Four-Boundary Assurance (arXiv:2612.14398)", "application": "Canonical deployed-state read-back plus verifiable decision receipts catching out-of-band authorization-state drift invisible to pre-deployment model and request testing." },
+          { "technique": "Knight-Leveson Coding-Agent Replication (arXiv:2606.20158)", "application": "Coincident-failure measurement separating independent confirmation from shared prose ambiguity without penalizing zero-failure implementations." },
+          { "technique": "SLSA v1.2, Sigstore Rekor v2 / C2SP Omniwitness, RFC 3161 TSA, MCP 2026-07-28, OpenID AuthZEN 1.0 & COAZ-MCP 1.0", "application": "SLSA v1.2 Build L3 isolated workflows (preventing Mini Shai-Hulud cache/OIDC forgery) + Source Track; Rekor v2 tile log + C2SP witnessing + TSA timestamps driving sunset clocks; MCP 2026-07-28 stateless metadata, ToolAnnotations fail-safe defaults (including openWorldHint=true), untrusted-hint rule anchored to TH-26, full schema pinning against rug pulls, elicitation dual-confirmation, and OAuth 2.1 / RFC 8707 audience binding aligned with AuthZEN/COAZ-MCP." }
+        ]
+      },
+      "nonDeterminismAndAcceptanceContracts": {
+        "exactEqualityRequired": [
+          "decide, expand, and authorize verdicts and residuals",
+          "descriptor build-rejection outcomes and named error reasons",
+          "Field Guards effectiveMask",
+          "policy store commit accept/reject and retained state",
+          "snapshot acceptance actions on named traces",
+          "usableRegions content (modulo claim-region equivalence)",
+          "serialized ErrorInfo bytes on opaque denials (lookup opacity TH-03 and privacy twins TH-04)"
+        ],
+        "setValuedOrMaskedRelationalRequired": [
+          "QueryPermissionContexts responses (claim splitting/coarsening, key-set IDs/ordering, context ordering, budgeted withholding descendants_omitted=true with anchor-level claims present and withholding confined to strict descendants — judged by Lean-proved claim-region equivalence)",
+          "opaque values (descriptor_etag, snapshot_token, subject_context_id — change-where-required relational checks only)",
+          "cosmetic ProtoJSON formatting where binary wire is normative",
+          "concurrent equal-token client merges (bounded staleness TH-09 Accept latitude only)"
+        ],
+        "statefulIocoAligned": "Restricted exclusively to stateful clients, stores, and replicas: trace inclusion modulo opaque masking and named TH-08/TH-09 latitude dispositions, where mandatory-response quiescence past the PIXIT step deadline fails conformance.",
+        "perClassNormativeDivergence": "Same wire input legitimately yields class-specific verdicts (absent-key UNLOADED for generic clients vs usable-nowhere for first-party additive clients; Core client ALLOW vs server deny under Field Guards §4.5; content-hash token fatal for Multi-Snapshot vs Single-Snapshot)."
+      },
+      "complexityHotSpotInventory": {
+        "usabilityRequirement": "Normative finite caps for parser-layer limits (frame bytes, nesting depth, duplicate-member floods) and application-layer hot spots must accommodate realistic enterprise multi-service schemas without false refusal on legitimate production APIs (superseding unbounded-segments prose up front; PIXIT may only narrow, never widen), with deterministic just-below, exact-at, and just-above boundary vectors and explicit disposition of regex/backtracking predicates and nested FieldMask wildcards.",
+        "hotSpotsToCapAndScaleTest": [
+          "JS context validation pairwise ALLOW/DENY claim checks (quadratic in claims)",
+          "JS and Lean projection cell-rule filtering and parent cell merging (quadratic in bounds × rules)",
+          "Descriptor validation and interpretation pairwise pattern-collision checks (quadratic in patterns)",
+          "JS storedFrames full-history re-decode per call and Lean latestMatching full-history flat-map/dedup",
+          "Repeated request binding across phases plus physical-item and guard adapters",
+          "Lookup uniform-policy per-key candidate range partitioning",
+          "Unbounded append-only snapshot history retention",
+          "Grouped-receive keySets × contexts expansion against int32 keySet table bound",
+          "Parser-layer frame size, nesting depth, duplicate-member floods, backtracking regex predicates, and deeply nested FieldMask wildcards"
+        ]
+      },
+      "assuranceLedgerSupplyChainAndGovernance": {
+        "frozenTransferInventory": {
+          "rule": "Reconciled verbatim against docs/security/threat-model.md §5.3 and TH-21. Adding a deployment transfer requires a replan entry, Hana approval, and printed downgrade of affected headlines.",
+          "entries": [
+            "TH-10: Sight visibility inputs and policy-admin writes are truthful (canName / Sight premise).",
+            "TH-11: ownsAlias, canReadNow, and fault-evaluation callbacks are truthful and caller-bound.",
+            "TH-12: Privacy-boundary deployment order and per-caller revision/expiry/ETag metadata share a revision.",
+            "TH-13: Descriptor-to-server alignment: undeclared, handler_policy, no_side_effects, and Field Guards registration match deployed handlers.",
+            "TH-14: Handlers resolve interceptor residuals and enforce per-item authorization and atomicity for partial batches, wildcard Get, and filtered Search.",
+            "TH-15: Populated-field presence inputs are truthful and writes stay within the computed Field Guards written set.",
+            "TH-16: Single-snapshot consistent storage lookups so lookup opacity holds without canonical-name error leaks.",
+            "TH-17: Monotonic min_snapshot_token replica fencing and retired-authority ordering across failover.",
+            "TH-24: Shared proof-cache keying covers every proof input and preserves concurrency coherency.",
+            "TH-25: Entitlement token issuance, audience (including MCP OAuth 2.1 / RFC 8707 Resource Indicators), revocation lag, and subject-context derivation.",
+            "TH-26: Interpretation-manifest generation by the startup-verified interpreter, descriptor_etag binding, and authenticated same-origin serving (anchoring MCP untrusted-hint defense).",
+            "TH-21: Deployed AIP-161 FieldMask parsers match backtick and mid-path-wildcard semantics, or Field Guards are restricted to natively parsed paths."
+          ],
+          "explicitNonTransferDispositions": "Accept/Reduce dispositions: TH-03 chosen-ID Create collision inference, TH-08 bounded advisory staleness, TH-09 fixed-revision IdP shifts, TH-18 fixture-evaluator convenience, TH-19 ledgered TCB limits, and TH-22 upstream supply-chain residual.",
+          "technicalAssumptionLeaves": "Conditional consistency premises of con-leche (ZF + omega-inaccessibles + IO/Nat), con-ron Aeneas refinement, Lean-to-C/LLVM compiled-oracle chain (for any surface not discharged by kernel evaluation or Aeneas Rust translation validation), shared lean4export ingestion (mitigated where Tenet.Olean runs), measured coincident-failure residual, and honest provenance labels."
+        },
+        "assuranceCaseFormat": "Primary artifact: open, machine-checked Structured Assurance Case JSON Graph (schema + automated graph well-formedness verifier enforcing claim -> justified strategy -> closed evidence / explicit assumption leaf in subgraph). Optional informational OMG SACM 2.3 XMI (metamodel ptc/22-03-13; SACM 2.3's normative artifact is XMI, not an instance XSD) or GSN v3 XML export — no dependency on proprietary partial-SACM Argevide PREMIS round-tripping. Cite ISO/IEC/IEEE 15026-2:2022 for assurance-case terminology scope only.",
+        "supplyChainAndRegistry": "SLSA v1.2 (v1.0/v1.1 retired) Build Level 3 isolated reusable signing workflows (no shared mutable build caches) + SLSA v1.2 Source Track; Sigstore Rekor v2 (rekor-tiles) + C2SP tlog-checkpoint / tlog-witness (Omniwitness) + explicit RFC 3161 TSA timestamping driving sunset clocks (>=6 months server, >=18 months client) enforced by the runner; deterministic rebuild recipe (SOURCE_DATE_EPOCH, --remap-path-prefix, locked/vendored deps, pinned OCI digests).",
+        "benchmarkComparisonDesign": "Gate-computed multi-effort comparison table comparing honestly without vanity corpus padding against: Cedar (corpus dynamically recounted at runtime from pinned corpus-tests.tar.gz digest, DRT substrate and throughput, authored vs generated generator LOC, Verified Symbolic Compiler SymCC/SymCert, unaffiliated implementations), AWS IAM Verus (verified authorization component scope & proof:code ratio), seL4 (Verified Configurations per-configuration assumptions), Bowtie (ecosystem implementation breadth), and Vest/EverParse (verified wire parsing)."
+      },
+      "repositoryHygieneAndCuts": {
+        "ruledOutDoNotReintroduce": [
+          { "cut": "proto2 support of any kind", "reason": "Hana explicitly restricted scope to the latest Protobuf revision." },
+          { "cut": "ioco/LTS formalism on pure functions", "reason": "Core evaluator/projector/validator are pure functions; reserve ioco strictly for stateful client/store/replica traces with quiescence." },
+          { "cut": "CEL-style phased delegation of descriptor interpretation", "reason": "Delegating interpretation hides the highest-divergence §4.2 boundary; allow evaluator-only client delegation strictly." },
+          { "cut": "Unredacted production NDJSON traces as conformance input", "reason": "Production traces leak subject identifiers and private-rule scopes; accept synthetic and redaction-gated traces only." },
+          { "cut": "Proprietary PREMIS round-trip gating for SACM 2.3", "reason": "PREMIS only partially implements SACM 2.3; an open machine-checked JSON assurance graph delivers full structural integrity without vendor lock-in." },
+          { "cut": "Paid multi-legal-entity procurement walls", "reason": "Zero external procurement budget is assumed; honest provenance labels plus public cryptographic anchoring avoid deadlocks while keeping external upgrade seams open." },
+          { "cut": "Blind Verus refinement paradox, zero-marginal coincident-failure blocker, perverse spec-defect ratio cap, raw-count corpus padding, uncached PR external-kernel builds, and .olean-mode leanchecker replay", "reason": "Each creates a logical contradiction, punishes good engineering, breaks CI physics, or accepts known kernel soundness bypasses." }
+        ],
+        "standingHygieneInvariants": [
+          "No Python files anywhere under hack/ (enforced by slopGate in hack/formal/verify.js; all gate tooling is Node.js).",
+          "formal/INHABITATION.md stays permanently absent (replaced by in-memory compiled-environment theorem audit + docs/security/theorem-digests.json).",
+          "No scratch tree copies (such as build/head-verify/) on disk or in git ls-files; build/md/ and build/proto/ stay generated and git-ignored.",
+          "Owned checked-in generated files only: docs/security/theorem-digests.json, threat-model assurance table region (hack/formal/gen-ledger-table.js), and proto/authz/v1/*.proto (hack/extract-protos.js)."
+        ]
+      }
+    }
+  },
+  "sequentialTasks": [
+    {
+      "task": "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces",
+      "description": "Close every open specification edge case, finite complexity cap, orphan variability ruling, and missing Lean semantic surface up front — before model refactoring, byte decoders, conformance schemas, static corpus expectations, or clean-room bundles freeze — synchronizing index.html, JS MODEL, proto contracts, Lean modules, parity suites, and docs/security/threat-model.md via gmake record-formal.",
+      "prerequisites": [],
+      "contextPointers": [
+        "index.html (§3.2-§4.5, embedded JS MODEL: interpret, descriptorEtag, capabilityDiff, effectDiff, cacheKey, directSnapshotToken, offerDetailed, usableAt, evaluateFloatingAlias)",
+        "proto/authz/v1/{annotations,permission_context,field_guards}.proto",
+        "formal/Authz/{Descriptor,Client,WireScalars,FieldGuards,Direct,Oracle,Server}.lean plus new Lean modules for Etag, CapabilityDiff, ProofCache, DirectToken, and EffectMapping",
+        "hack/formal/{verify-cases,request-cases,query-cases,direct-cases,codec}.js",
+        "conformance/limits-table.json and docs/security/threat-model.md (new valid-input algorithmic exhaustion entry TH-27)",
+        "knowledgeStore.protobufAndWireEngineering, knowledgeStore.complexityHotSpotInventory, knowledgeStore.domainAndSpecificationModel"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Latest Protobuf revision and proto2 rejection ruling",
+          "work": "Rule in index.html §4.2 that legacy proto2 syntax, required fields, defaults, and groups are unsupported and rejected at descriptor build time. Specify support for proto3 wire contracts and latest GA Protobuf Edition hierarchical FeatureSet resolution (FileDescriptorProto -> DescriptorProto -> FieldDescriptorProto) for EXPLICIT/IMPLICIT field presence, delimited encoding, OPEN/CLOSED enums, and UTF-8 validation, distinguishing proto3_optional synthetic oneofs from real oneofs for FieldGuards presence."
+        },
+        {
+          "area": "Wire, ProtoJSON, AIP-161/127/122/4231/211/217, Timestamp, Unicode, and map-key rulings",
+          "work": "Freeze prose rulings and add raw vectors passing on both JS MODEL and Lean oracle for every trap cataloged in knowledgeStore.protobufAndWireEngineering.wireAndAipTrapCatalog, including binary repeated-paths transport for extended AIP-161 FieldMasks (with standard ProtoJSON rejection/mangling vectored), quoted-number whitespace (unblocking natural's trimAscii), expire_time millisecond truncation toward the earlier instant, normative string ordering above U+FFFF, AIP-127 HTTP/JSON transcoding bypasses, cross-version wire evolution, multi-process map-key randomization tests, and entry-point fencing regressions for normalized-record boundary differences."
+        },
+        {
+          "area": "Normative complexity limits and threat-model entry TH-27",
+          "work": "Publish conformance/limits-table.json and embed finite normative limits into index.html (superseding unbounded-segments prose up front) covering parser-layer limits (frame size, nesting depth, duplicate-member floods) and every hot spot in knowledgeStore.complexityHotSpotInventory, sized for realistic enterprise services (PIXIT may only narrow). Explicitly rule regex/backtracking predicates and nested FieldMask wildcard depth (capped or ruled absent). Emit deterministic boundary vectors just below, exactly at, and just above each limit and add docs/security/threat-model.md entry TH-27 (valid-input algorithmic exhaustion; disposition Reduce or Eliminate, never Transfer or Accept)."
+        },
+        {
+          "area": "Close unspecified variability cells",
+          "work": "Write normative rulings in index.html for every cell in knowledgeStore.domainAndSpecificationModel.unspecifiedCellsToRuleUpFront (authority retirement, interpretation-manifest schema/versioning, server profile-choice algorithm, unregistered handler_policy error, malformed FieldMask error code, local non-represented/unreachable parent visibility, and skipErrors deny-on-forbid-error)."
+        },
+        {
+          "area": "Lean modeling of previously JS-only surfaces and MCP 2026-07-28 effect mapping",
+          "work": "Implement Lean definitions and oracle ops with passing JS MODEL parity for descriptor_etag (FNV-1a), capabilityDiff and effectDiff, cacheKey and response stamping (TH-24), directSnapshotToken, and reason-bearing offerDetailed outputs (CEILING/POLICY/EFFECT and denial-echo targets; remove harness reason-stripping). Explicitly model or disposition usableAt and evaluateFloatingAlias. Pin MCP 2026-07-28 tool-annotation derivation (readOnlyHint, destructiveHint, idempotentHint, openWorldHint; fail-safe omitted defaults readOnlyHint=false, destructiveHint=true, idempotentHint=false, openWorldHint=true; untrusted-hint rule anchored to TH-26 authenticated serving) in prose and Lean."
+        }
+      ],
+      "verificationCommands": [
+        "gmake record-formal",
+        "gmake verify-formal",
+        "gmake -j check",
+        "gmake conformance-check"
+      ],
+      "acceptance": "Downstream implementers and the Lean formal core now share a single unambiguous normative specification with no open edge-case holes: proto2 descriptors are rejected at build time while latest GA Protobuf Edition FeatureSet and proto3_optional presence govern Field Guards; every wire/ProtoJSON/AIP-161/AIP-127/Timestamp/Unicode/map-key/evolution trap and every finite parser/application complexity limit produces deterministic verdicts on both JS MODEL and the Lean oracle; threat-model entry TH-27 bounds valid-input exhaustion; and descriptor_etag, capabilityDiff, effectDiff, cacheKey, response stamping, directSnapshotToken, offerDetailed reasons, and MCP 2026-07-28 fail-safe tool annotations execute with full Lean-vs-JS parity.",
+      "acceptanceCriteria": [
+        "index.html explicitly rejects proto2 and specifies latest GA Edition FeatureSet plus proto3_optional presence resolution; negative proto2 descriptor vectors reject for the named proto2-unsupported reason paired with valid proto3 and latest-Edition twins.",
+        "Every trap in knowledgeStore.protobufAndWireEngineering.wireAndAipTrapCatalog and every normalized-record entry-point boundary has discriminating vectors (refusal naming exact error category paired with valid twin) passing on both JS MODEL and Lean oracle, including separate-process map-key restarts and AIP-161 binary-vs-ProtoJSON codec vectors.",
+        "conformance/limits-table.json and index.html specify finite parser-layer and application-layer limits (with explicit regex/wildcard disposition) that accept realistic enterprise payloads and reject over-limit inputs deterministically on boundary vectors just below, at, and above every cap; TH-27 is recorded in docs/security/threat-model.md with Reduce or Eliminate disposition (never Transfer or Accept).",
+        "Every entry in knowledgeStore.domainAndSpecificationModel.unspecifiedCellsToRuleUpFront has an explicit normative ruling in index.html (no silent omissions or deferred TODOs) backed by parity cases.",
+        "descriptor_etag, capabilityDiff/effectDiff, cacheKey/stamping, directSnapshotToken, offerDetailed reasons (with harness reason-stripping removed), and MCP 2026-07-28 fail-safe annotation derivation pass Lean-vs-JS parity with rejecting mutant tests proving each newly modeled surface discriminates semantic changes; gmake verify-formal and gmake -j check exit 0 with no drift."
+      ],
+      "status": "In Progress",
+      "evidence": "Landed on tree: initial segment rejection list, FieldMask backtick/oneof-sibling paths, context-validation traps, decode-then-receipt ProtoJSON traps, UTF-16 ordering, millisecond timestamp boundaries, and token-counter boundary passing on both models. Remaining: latest-Protobuf Edition ruling & proto2 rejection, text-layer/AIP-161-codec/AIP-127/evolution rulings & vectors, finite normative complexity limits & TH-27, unspecified variability rulings, and Lean modeling of previously JS-only surfaces & MCP 2026-07-28."
+    },
+    {
+      "task": "Refactor the Lean model for kernel reducibility and safety: totalize validation/oracle paths, migrate string/token/codec/declared-methods closures behind proved equivalences, and isolate hot sorting paths",
+      "description": "Eliminate the kernel-reduction and safety deficiencies inside the Lean model itself rather than working around them: make Descriptor.valid, decodeSnapshotToken, declared_methods, and receipt/list codecs completely kernel-reducible, panic-free, fuel-safe, and fail-closed behind kernel-proved equivalence lemmas, while preserving fast O(n log n) List.mergeSort in hot compiled-oracle paths via a proved split-root equivalence boundary.",
+      "prerequisites": [
+        "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces"
+      ],
+      "contextPointers": [
+        "formal/Authz/{Descriptor,FieldGuards,WireScalars,GroupedWire,Client,Request,Projection,Query,Disclosure,Lookup,PolicyStore,Oracle,RequestOracle,StoreOracle,EndpointExample,WireListExample}.lean",
+        "hack/formal/verify.js (compiled-environment per-root closure scanner and planted-relocation gates)",
+        "docs/security/theorem-digests.json",
+        "knowledgeStore.leanFormalizationAndKernelPlaybook, knowledgeStore.expertFailureModesAndRecovery"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Compiled-environment site inventory and equivalence-first migration discipline",
+          "work": "Generate a compiled-environment site inventory classifying every String.splitOn/splitOnAux, String.split, String.toNat?, sibling ByteArray string primitive, List.mergeSort, derived FromJson/ToJson list codec, String.toByteArray conversion, Std.Time ISO8601 call, partial accessor (getLast!/head!), permissive default, and fuel-bounded loop reachable from witness, validation, ingestion, and compiled-oracle roots. Enforce equivalence-first swapping: prove forall-input equality to the old definition on the stated domain first, verify discriminating negative fixtures pass old code and fail reject-all/accept-all mutants of the replacement (preventing silent evidence erasure), verify docs/security/theorem-digests.json has no unintended diffs and compiled parity outputs stay byte-identical after each closure swap, and delete old definitions only when closure scans show no remaining call sites."
+        },
+        {
+          "area": "Full structural List Char string/token/timestamp/declared-methods migration and panic-freedom",
+          "work": "Retrofit already-landed hoistedItemField? with the proved nonempty-separator splitOnString bridge lemma first. Migrate every String.splitOn, String.split (Slice), String.toNat?, startsWith, dropPrefix, dropSuffix?, intercalate, replace, contains, capitalize, trimAscii (per the normative quoted-number whitespace ruling), and Std.Time.DateTime.fromISO8601String across Descriptor.valid, decodeSnapshotToken, declared_methods, and witness/validation/ingestion closures to structural List Char counterparts behind proved equivalence lemmas (proving fuel sufficiency on all inputs or returning explicit fail-closed fuelExhausted errors — never silently truncating). Probe FieldGuards.splitPath on a closed quoted-path instance first and migrate behind an all-inputs lemma if it sticks. Prove snapshot-token mint/decode round-trip over the authority/epoch/counter domain (2^53 - 1 Nat digit-fold corollary) and total Timestamp seconds/nanos -> millisecond-truncation theorem. Eliminate every partial accessor (getLast!, head!) reachable from oracle/validator entry points with empty and separator-only structured-oracle regressions. Restate declared_methods' Id.run accumulator fold as structural roster recursion with decidable result inductives for reflectedAddress, responseMatches, and reflectedType proved equal by fold induction; split Except closures cleanly by error type (decidable error inductive for String codes mapped at Authorization boundary; decidable result inductives for Unit; preserve Disclosure.Status and BatchParentError)."
+        },
+        {
+          "area": "Structural list codecs, WireScalars receipt transport, and asymmetric hot-sort isolation",
+          "work": "Replace derived FromJson/ToJson list codecs across every inventoried validation/ingestion/receipt/witness structure (Descriptor hierarchy, Rule/Claim, Grant/Selector/Ceiling, PolicyStore/PolicyEdit, half-migrated ClientContext anchor/claims, TargetBinding/BoundRequirement/ActiveRequirement/PartialOffer, unified decodeStrings for masks, receipt repeated using the verified WireScalars values.toList.any + List.map toJson xs = xs induction recipe, Query producer list_payload, and oracle list-field arms), preserving exposed error-string equality and supplying .arr [.str ...] literals directly in witness fixtures. For the definitional List.mergeSort sites (Projection mergeCells, Query nameLE/utf16Units, FieldGuards effectiveMask, RequestOracle writable lists, Client usableRegions holes), run the closed utf16Units BMP-vs-supplementary-plane probe (deciding verbatim nameLE vs byte-structural UTF-16 comparator) and build the shared upper-bound insertion sort (foldl inserting after the LAST equal element) with Perm, Pairwise-sorted, stability, and per-comparator forall-input exact list equality lemmas against List.mergeSort: use the structural sort in kernel-reducible witness/validation paths while keeping O(n log n) List.mergeSort strictly in the compiled-oracle root behind the proved equality lemma with published per-site timings proving no throughput regression (if any comparator equality spike fails, keep mergeSort in compiled-oracle and record the exact propositional characterization boundary)."
+        },
+        {
+          "area": "Fail-closed default audit and per-root closure blacklist gate",
+          "work": "Audit every Option.getD, wildcard match '_ =>', and Except-to-Option fallback in validation, authorization, and decoding paths to confirm fail-closed defaults or proved reachability invariants. Wire compiled-environment transitive-closure scanning into hack/formal/verify.js per named root (witness, validation, ingestion, compiled-oracle) with planted-relocation negative tests (banned primitive or sorry moved into a new top-level module AND a new subdirectory module per root), banning String.splitOn/splitOnAux, String.toNat?, String.toByteArray.toList, derived list codecs, Std.Time ISO8601, partial accessors, and unproved fuel-0 truncation in witness/validation/ingestion roots."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "formal/spikes/lean-reducibility-and-sort-spike.md",
+        "evaluate": "Committed Lean code and kernel results for closed FieldGuards.splitPath and utf16Units (BMP vs supplementary plane) probes, per-comparator exact list equality proofs against List.mergeSort, and before/after compiled-oracle timings on hot per-request functions (Query.answer, Projection.mergeCells, FieldGuards.effectiveMask, Client.usableRegions).",
+        "fallback": "Validation, token, declared-methods, and string/codec closures MUST achieve full kernel reducibility with single structural definitions; if a specific hot-path sort comparator cannot prove exact equality to mergeSort despite committed attempt code, keep mergeSort in compiled-oracle and close dependent witnesses propositionally (never swapping a wire-observable sort on Perm + sorted alone)."
+      },
+      "verificationCommands": [
+        "gmake record-formal",
+        "gmake verify-formal",
+        "node hack/formal/gen-inhabitation.js --digests --check",
+        "gmake conformance-check"
+      ],
+      "acceptance": "The Lean kernel itself now directly reduces endpoint-scale Descriptor.valid (including requirement-bearing methods through the full declaredMethods roster), PolicyStore.admissible, snapshot-token mint/decode, Timestamp millisecond truncation, and receipt/list codecs with no #guard fallbacks, no partial accessors, no silent fuel-0 truncation, no permissive fallback defaults, no unintended theorem-signature drift, and no compiled-oracle throughput regression on hot sorting paths.",
+      "acceptanceCriteria": [
+        "Compiled-environment per-root closure audit (with passing planted-relocation negative tests in new top-level and subdirectory modules per root) proves witness, validation, and ingestion roots contain no String.splitOn/splitOnAux, String.toNat?, String.toByteArray.toList, derived list codecs, Std.Time ISO8601, or partial accessors (getLast!/head!).",
+        "Endpoint-scale Descriptor.valid (requirement-bearing declaredMethods included), PolicyStore.admissible, snapshot-token mint/decode round-trip (including forged-token negatives: empty/zero/over-bound epoch and counter, leading zeros, whitespace/empty authority, extra segments), and Timestamp millisecond-truncation fixtures all close by kernel decide (no #guard credit).",
+        "Every replacement lands behind a kernel-proved forall-input equivalence lemma (including hoistedItemField? retrofit, declared_methods fold induction, WireScalars receipt transport, and upper-bound insertion sort exact equality where adopted), passes discriminating negative fixtures that fail reject-all and accept-all replacement mutants, preserves byte-identical compiled parity outputs, and leaves docs/security/theorem-digests.json free of unintended diffs.",
+        "Every fuel-bounded recursive definition either proves fuel sufficiency on all inputs or returns a fail-closed fuelExhausted error verified by boundary fixtures; every Option.getD / wildcard fallback in validation/authz/decoding is audited fail-closed; hot-path compiled-oracle timings are published confirming no quadratic slowdown."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Formalize total byte-level ingestion and conformance equivalence relations in Lean: FileDescriptorSet (latest Protobuf Edition), ProtoJSON text, binary requests, claim-region equivalence, and stateful trace conformance",
+      "description": "Own every raw-input boundary directly inside the kernel-reducible Lean core instead of JS harness code: implement total, fuel-safe byte-level Lean decoders for FileDescriptorSet (supporting latest GA Protobuf Edition FeatureSet and explicitly rejecting proto2), ProtoJSON text, and binary requests against a pre-committed independent derivation specification, execute the upstream Protobuf Conformance Runner against the Lean adapter, and formalize denotational claim-region and stateful ioco-aligned trace conformance relations in Lean with proved sound-and-complete executable checkers.",
+      "prerequisites": [
+        "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces",
+        "Refactor the Lean model for kernel reducibility and safety: totalize validation/oracle paths, migrate string/token/codec/declared-methods closures behind proved equivalences, and isolate hot sorting paths"
+      ],
+      "contextPointers": [
+        "formal/Authz/{WireDecode,ProtoJsonDecode,BinaryRequestDecode,Equivalence,TraceEquivalence}.lean (new modules, imported and lake-listed)",
+        "conformance/{derivation-spec.md,grammar-production-inventory.json,fds-crosscheck.js,fds-decode.js}",
+        "formal/spikes/byte-ingestion-spike.md and hack/formal/verify.js",
+        "knowledgeStore.protobufAndWireEngineering, knowledgeStore.leanFormalizationAndKernelPlaybook"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Pre-committed derivation specification and grammar-production inventory",
+          "work": "Commit and manifest-hash conformance/derivation-spec.md (descriptor-interpretation derivation rules stated independently of Descriptor.valid) and conformance/grammar-production-inventory.json (enumerating every external protobuf wire and JSON grammar production ruled in or out by section, mapped to fidelity statements, decoder clauses, and lemmas) BEFORE writing decoder code."
+        },
+        {
+          "area": "Total kernel-reducible Lean byte decoders and upstream Protobuf conformance",
+          "work": "Run formal/spikes/byte-ingestion-spike.md extending the verified fuel-free List UInt8 flat wire walk to layered nested message assembly (with explicit fail-closed depth/fuel errors, no silent truncation) and List Char ProtoJSON ingestion (no String.toByteArray.toList, obeying the full ingestion-closure primitive blacklist). Implement total decoders: (a) FileDescriptorSet (files, services, methods incl. streaming flags, adopter custom extension numbers, google.api resource/resource_reference/child_type, imported services incl. Operations, latest GA Edition FeatureSet inheritance, explicit proto2 build rejection) + executable derivation function proved sound and complete against derivation-spec.md over the inventoried subset; (b) ProtoJSON text implementing the normative text-layer rulings; (c) binary request decoding + FieldGuards populated-field presence (proto3 implicit/explicit-optional/oneof and latest-Edition FeatureSet EXPLICIT/IMPLICIT). Fix conformance/fds-decode.js empty handler_policy presence bug so every path rejects for the named empty-name reason; retire interim JS-only synthesis once Lean replays them. Verify every build-rejection arm via closed kernel proofs asserting its named rejection reason paired with a valid twin differing only in that condition, streaming/dual-form/unimplemented-import regressions, mandatory mutated-byte classes (non-canonical varints, duplicate singular last-wins, unknown fields, every-byte-offset truncation, invalid UTF-8), and upstream Protobuf Conformance Runner verdicts (configured for latest revision, excluding proto2) against the Lean oracle adapter."
+        },
+        {
+          "area": "Denotational claim-region and stateful trace equivalence relations",
+          "work": "Define claim-region equivalence denotationally in formal/Authz/Equivalence.lean (equality of covered resource-name sets per key and kind over the unbounded name space with explicit fresh-segment argument — never defined as the checker's own algorithm) and stateful ioco-aligned trace conformance in formal/Authz/TraceEquivalence.lean (trace inclusion modulo opaque masking, mandatory-response quiescence failure, and TH-08/TH-09 latitude). Prove both executable checkers sound and complete, verify they mechanically reject broken-checker mutants (always-true, hole-dropping, kind-ignoring, quiescence-ignoring, latitude-widening), and register both in formal/sync-manifest.json."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "formal/spikes/byte-ingestion-spike.md",
+        "evaluate": "Committed prototype Lean code and closed kernel proof reduction results on nested FileDescriptorSet fixtures (every build-rejection arm, renumbered extensions, FeatureSet inheritance, byte-offset truncations), List Char ProtoJSON traps, binary presence fixtures, and ingestion-closure blacklist compliance.",
+        "fallback": "If a nested decoder component exceeds practical kernel decide steps on large descriptors despite committed optimization attempts, discharge soundness, completeness, and concrete fixture proofs via propositional kernel tactics over the structural definition (still fully kernel-checked) — never downgrade to executable-only #eval evidence."
+      },
+      "verificationCommands": [
+        "gmake record-formal",
+        "gmake verify-formal",
+        "node conformance/fds-crosscheck.js",
+        "gmake conformance-check"
+      ],
+      "acceptance": "Raw FileDescriptorSet bytes (latest GA Protobuf Edition and proto3, with proto2 rejected), raw ProtoJSON text, and raw binary requests are decoded and derived entirely inside the kernel-reducible Lean core with proved soundness and completeness against a pre-committed independent derivation specification and grammar inventory, validated by the upstream Protobuf Conformance Runner, and accompanied by Lean-proved sound-and-complete claim-region and stateful trace equivalence checkers.",
+      "acceptanceCriteria": [
+        "conformance/derivation-spec.md and conformance/grammar-production-inventory.json are committed and manifest-hashed strictly before decoder implementation; every inventoried grammar production has soundness and completeness lemmas; proto2 rejects explicitly; reject-all and accept-all decoder mutants fail the gate.",
+        "Ingestion closure passes the compiled-environment per-root blacklist gate (no String.splitOn/splitOnAux, String.toByteArray.toList, derived list codecs, partial accessors, or silent fuel-0 truncation).",
+        "Closed kernel proofs verify every build-rejection arm (named rejection reason paired with valid twin differing only in that arm's condition), renumbered-extension fixture, streaming/dual-form/unimplemented-import/empty-handler_policy regressions (each caught by a mutant decoder that drops or collapses that field), ProtoJSON text traps, binary presence fixtures, and mandatory mutated-byte classes; upstream Protobuf Conformance Runner FailureSet table is published.",
+        "Equivalence.lean and TraceEquivalence.lean define claim-region and stateful trace conformance denotationally, prove soundness and completeness of their executable checkers, and mechanically reject always-true, hole-dropping, kind-ignoring, quiescence-ignoring, and latitude-widening checker mutants."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Close theorem vacuity across the frozen denominator, run the adversarial model-robustness audit, and add Lean-embedded symbolic/SMT verification and protocol liveness analysis",
+      "description": "Eliminate vacuity across every theorem in the frozen manifest denominator using closed kernel-checked witnesses (no #guard-only credit and no keyword heuristics), execute an early adversarial model-robustness audit catching subtle formal-model weaknesses before downstream artifacts freeze, build a Lean-verified SymCC-style symbolic/SMT verifier proving unbounded equivalence and non-interference with finite counterexample extraction, run a Veil 2.0 protocol temporal liveness spike, and harden proof/specification adequacy via Spec-Harness Hoare checks, TrojanSpec-Bench faithfulness screening, and unique proof/statement mutations.",
+      "prerequisites": [
+        "Refactor the Lean model for kernel reducibility and safety: totalize validation/oracle paths, migrate string/token/codec/declared-methods closures behind proved equivalences, and isolate hot sorting paths",
+        "Formalize total byte-level ingestion and conformance equivalence relations in Lean: FileDescriptorSet (latest Protobuf Edition), ProtoJSON text, binary requests, claim-region equivalence, and stateful trace conformance"
+      ],
+      "contextPointers": [
+        "formal/Authz/{Inhabitation,Symbolic,SymbolicCert,ProtocolLiveness}.lean",
+        "formal/spikes/veil-liveness-spike.md",
+        "hack/formal/{gen-inhabitation,mutations,spec-adequacy-audit,verify}.js",
+        "formal/sync-manifest.json, docs/security/theorem-digests.json, conformance/reports/model-robustness-audit.md",
+        "knowledgeStore.expertFailureModesAndRecovery, knowledgeStore.sotaTechnicalReference"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Closed kernel vacuity across every indexed theorem",
+          "work": "Freeze the complete theorem denominator (baseline manifest theorems plus all theorems added by normative modeling, model refactoring, byte ingestion, and equivalence formalization) in formal/sync-manifest.json and docs/security/theorem-digests.json. Replace every general quantified demo scheme, open/blocked/stuck row, and #guard-only check with either: a closed kernel-checked witness declaration (no free data binders; direct kernel decide over refactored structural definitions or closed propositional kernel proof) encoding concrete non-triviality conjuncts in its kernel-checked type (requirement-bearing and imported methods where quantified; non-root keyed store bindings; multi-step traces with a state-changing receive; non-constant rank for order conclusions) plus a kernel-verified boundary perturbation check showing mutating a conjunct falsifies the premise; or a proved impossibility triggering theorem correction and restated denominator. Delete all keyword-heuristic logic from hack/formal/gen-inhabitation.js (keep in-memory compiled-signature audit only; formal/INHABITATION.md stays absent). Enforce filesystem-globbed .lean inclusion with a planted-orphan test."
+        },
+        {
+          "area": "Early adversarial model-robustness audit (hunting unforeseen model weaknesses before freeze)",
+          "work": "Execute a dedicated adversarial review over the complete Lean model and JS MODEL (recorded in conformance/reports/model-robustness-audit.md), proactively hunting for subtle defects models normally miss: hidden non-reducible primitives, silent fuel exhaustion, permissive defaults, vacuous or over-constrained helper predicates, order-insensitive proofs hiding tie drift, unmodeled spec edge cases, and subtle Lean-vs-JS representation drift. Any defect discovered triggers an immediate replanFocus entry and root-cause fix in the model BEFORE downstream CI, corpus, Aeneas, or clean-room tasks begin."
+        },
+        {
+          "area": "Lean-verified symbolic/SMT analyzer (SymCC/SymCert style) and Veil 2.0 liveness spike",
+          "work": "Build formal/Authz/Symbolic.lean and SymbolicCert.lean translating core authorization, claim-region, direct-vs-indexed projection, scoped-ceiling, and privacy-twin fragments into SMT formulas (using lean-smt, grind, bv_decide as appropriate) with proved soundness, completeness, and finite counterexample extraction — checking unbounded equivalence/non-interference and synthesizing hard vacuity witnesses. Execute formal/spikes/veil-liveness-spike.md verifying stateful safety plus temporal liveness (eventual refresh after descriptor_etag rotation; recovery after transient authority failover) and graduate proved invariants into ProtocolLiveness.lean."
+        },
+        {
+          "area": "Proof-side and specification-side adequacy",
+          "work": "Extend hack/formal/mutations.js so every theorem in the frozen denominator has a unique killing proof mutant. Run hack/formal/spec-adequacy-audit.js applying Spec-Harness Hoare adequacy (precondition correctness, precondition completeness, postcondition correctness, postcondition completeness) directly to Lean theorem specifications, TrojanSpec-Bench decomposed atomic faithfulness screening (detecting implementation leaks, silent domain restrictions, and predicate swaps), and statement-side mutation tightness per theorem group (resolving any strengthened mutant that still holds against reference models or is symbolically indistinguishable)."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "formal/spikes/veil-liveness-spike.md",
+        "evaluate": "Committed Lean/Veil code, symbolic encoder fragment, soundness/completeness theorem names, SMT latency, synthesized counterexamples/witnesses, Veil 2.0 compatibility at the pinned Lean toolchain, bounded exploration depth, and concrete liveness proofs or counterexamples.",
+        "fallback": "If Veil 2.0 has a committed, reproduced toolchain incompatibility at the pinned Lean release, prove the exact refresh/failover liveness invariants directly via Lean + SMT/bounded-trace induction and record the Veil version pin gap; the SymCC-style symbolic analyzer over core authorization and claim-region equivalence is non-negotiable."
+      },
+      "verificationCommands": [
+        "gmake verify-formal",
+        "node hack/formal/gen-inhabitation.js --check",
+        "node hack/formal/gen-inhabitation.js --digests --check",
+        "node hack/formal/mutations.js",
+        "node hack/formal/spec-adequacy-audit.js"
+      ],
+      "acceptance": "Every theorem in the frozen denominator is proved non-vacuous by a closed, non-trivial, boundary-perturbed kernel witness (with no open, blocked, general-scheme, or #guard-only rows and no keyword heuristics), the early adversarial model-robustness audit resolves every discovered model defect before downstream work starts, a Lean-verified SymCC-style symbolic analyzer proves unbounded equivalence and non-interference with concrete counterexample extraction, protocol refresh/failover liveness is proved, and Spec-Harness Hoare adequacy, TrojanSpec-Bench faithfulness screening, and unique proof/statement mutations all pass.",
+      "acceptanceCriteria": [
+        "Every frozen-denominator theorem ends in a closed kernel-checked witness (passing boundary perturbation in kernel replay) or proved impossibility + theorem correction; no open, blocked, stuck, general-scheme, or #guard-only rows remain.",
+        "gen-inhabitation.js contains no keyword heuristics and verifies compiled signatures in memory (formal/INHABITATION.md stays absent); a planted orphan .lean file fails verify.js.",
+        "conformance/reports/model-robustness-audit.md documents the proactive adversarial model hunt across every category in knowledgeStore.expertFailureModesAndRecovery and confirms every discovered root-cause defect is fixed.",
+        "Symbolic.lean and SymbolicCert.lean pass kernel audit, prove symbolic soundness and completeness, and demonstrably extract concrete counterexamples on planted claim-region, scoped-ceiling, and privacy-twin violations; veil-liveness-spike.md commits verified refresh and failover liveness results.",
+        "Every frozen-denominator theorem has a unique killing proof mutant; Spec-Harness Hoare adequacy, TrojanSpec-Bench faithfulness screening (screening implementation leaks, domain restrictions, and predicate swaps), and statement-side tightness reports pass with no unresolved specification weaknesses."
+      ],
+      "status": "In Progress",
+      "evidence": "Landed: in-memory Node theorem completeness audit + docs/security/theorem-digests.json (formal/INHABITATION.md absent), initial Inhabitation.lean demos, and initial proof mutation suite. Remaining: close every open/blocked/stuck/general-scheme row with closed kernel witnesses after the Lean refactor, strip keyword heuristics, run the early adversarial model-robustness audit, build SymCC-style symbolic analyzer + Veil liveness spike, and complete Spec-Harness / TrojanSpec-Bench / statement-side adequacy."
+    },
+    {
+      "task": "Harden kernel and toolchain verification and establish split PR/Release CI governance with independent comparators, multi-kernel replay, SLSA v1.2, and Rekor v2 anchoring",
+      "description": "Execute the Linux toolchain and multi-kernel spike (evaluating Lean v4.37.0 GA/rc2, independent statement comparators, and independent third-party kernels OxiLean, Tenet/tenet-jvm/Tenet.Olean, and patched nanoda >= v0.4.33 with wall time and peak RSS telemetry), expand environment-wide axiom/override audits and tamper specimens, widen TCB hashes removing all conditional skips, and deploy split PR vs hermetic Linux Release CI lanes anchored with reproducible builds, SLSA v1.2 (Build L3 + Source Track), Sigstore Rekor v2 / C2SP Omniwitness + RFC 3161 TSA, and deterministic anti-gaming infrastructure.",
+      "prerequisites": [
+        "Close theorem vacuity across the frozen denominator, run the adversarial model-robustness audit, and add Lean-embedded symbolic/SMT verification and protocol liveness analysis"
+      ],
+      "contextPointers": [
+        "formal/{lean-toolchain,challenge-statements.lean,spikes/kernel-and-toolchain-spike.md}",
+        "hack/formal/{verify,tamper-battery}.js and hack/tool-versions.json",
+        "formal/sync-manifest.json, hack/repro-build-recipe.md, scripts/verify-reproducible-build.sh",
+        ".github/workflows/{pr-deterministic,release-assurance,browser-checks,rotated-seed-fuzz}.yml",
+        "knowledgeStore.leanFormalizationAndKernelPlaybook.kernelValidationAndCheckerRoster, knowledgeStore.assuranceLedgerSupplyChainAndGovernance.supplyChainAndRegistry"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Lean toolchain upgrade and Linux multi-kernel + independent-comparator spike",
+          "work": "Evaluate upgrading formal/lean-toolchain from v4.36.0 to v4.37.0 GA (or v4.37.0-rc2 carrying PR #16690's .olean removal). Benchmark every kernel class in knowledgeStore.leanFormalizationAndKernelPlaybook.kernelValidationAndCheckerRoster on Linux ubuntu-24.04 (16 GB RAM target) inside Linux bwrap sandbox over the full filesystem-globbed export, recording both wall-clock time and peak RSS. Wire both lake comparator and con-leche --compare / con-ron --compare against formal/challenge-statements.lean (matching theorem signatures AND transitive definition bodies under permitted axioms propext, Classical.choice, Quot.sound). Pre-build and digest-pin adopted checker binaries in a reproducible-builder workflow (SOURCE_DATE_EPOCH, --remap-path-prefix, locked/vendored dependencies, pinned OCI digests) so PR CI stays fast."
+        },
+        {
+          "area": "Environment-wide axiom/override audit, tamper battery, and widened TCB hashes",
+          "work": "Audit every constant enumerated directly from the compiled export (including defs and macro-generated declarations; assert audited count equals export count) and inventory every @[extern], @[implemented_by], native_decide, and opaque reachable in oracle/decoder closures. Build hack/formal/tamper-battery.js asserting every adopted checker individually rejects every specimen in knowledgeStore.leanFormalizationAndKernelPlaybook.kernelValidationAndCheckerRoster.tamperBattery. Widen manifest hashes to cover hack/package-lock.json, Makefile, hack/extract-protos.js, and hack/tool-versions.json (asserted via --version in CI); remove every conditional skip across Makefile and gates (demonstrated by a missing-binary negative fixture); enforce slopGate."
+        },
+        {
+          "area": "Split PR/Release CI, SLSA v1.2 + Rekor v2/C2SP anchoring, and determinism substrate",
+          "work": "Deploy pr-deterministic.yml (fast incremental Lean build, local/manifest/digest/version checks, leanchecker --from-export, digest-pinned pre-built con-ron, fastest adopted independent third-party kernel; browser-check isolated in browser-checks.yml) and release-assurance.yml (hermetic Linux bwrap cold full-glob build, independent comparators, full multi-kernel paranoid replay, tamper battery, bit-identical corroboration across distinct CI build environments, SLSA v1.2 Build L3 isolated reusable signing workflow with no mutable caches + SLSA v1.2 Source Track provenance recorded in Sigstore Rekor v2 with C2SP Omniwitness cosignatures and explicit RFC 3161 TSA timestamps). Establish the determinism/anti-gaming substrate now: canonical sorted JSON reports (diff-empty across repeated runs, virtual time only in deterministic gates), logged RNG seeds, monotonically shrinking <=90-day expected-failure allowlists (expired entry fails red), separate secret-seeded rotated-seed-fuzz.yml job, and a coherent-tree-weakening drill failing against the external Rekor v2 / SLSA v1.2 expectation."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "formal/spikes/kernel-and-toolchain-spike.md",
+        "evaluate": "Linux ubuntu-24.04 wall time and peak RSS for cold full-glob build, export, independent comparators, and every candidate checker, plus per-checker pass/fail verdicts across the complete tamper battery.",
+        "fallback": "Official export replay, consistency-proved family (with conditional premises ledgered), and an independent third-party kernel (OxiLean, Tenet/tenet-jvm, or patched nanoda >= v0.4.33) MUST all accept the full export and individually reject every tamper specimen; if a 16 GB runner OOMs, adopt streaming export or a larger Linux runner class rather than dropping independent third-party checking."
+      },
+      "verificationCommands": [
+        "gmake verify-formal",
+        "node hack/formal/tamper-battery.js",
+        "scripts/verify-reproducible-build.sh"
+      ],
+      "acceptance": "Every theorem and transitive definition body in the Lean environment is independently re-verified from export (no .olean credit) by both lake comparator and con-leche --compare across official, consistency-proved, and independent third-party kernels (every adopted checker individually rejecting the entire invalid-proof tamper battery with Linux wall time and peak RSS recorded), environment-wide axiom/override and widened TCB hash gates catch every mutation or missing binary, and split PR vs hermetic Linux Release CI lanes anchor bit-identical reproducible builds via SLSA v1.2 and Rekor v2 / C2SP Omniwitness + RFC 3161 TSA with deterministic diff-empty reporting.",
+      "acceptanceCriteria": [
+        "kernel-and-toolchain-spike.md records Linux wall time and peak RSS for every candidate; trepplein and pre-0.4.32 nanoda are excluded with evidence; con-ron is accurately classified without double-counting independence; official, consistency-proved, and independent third-party checkers all accept the full filesystem-globbed export under both lake comparator and con-leche --compare.",
+        "Every adopted checker individually rejects every specimen in hack/formal/tamper-battery.js (including lean4#16730 mutual-block numParams, #16734, CVE-2026-72844, lean-kernel-arena, #15241 UAF, #14953 removed mechanisms, unused-def/macro sorry, and planted relocations per closure root).",
+        "Full export constant axiom audit and extern/implemented_by inventory pass; mutating hack/package-lock.json, Makefile, hack/extract-protos.js, or hack/tool-versions.json fails verify.js; missing-binary negative fixture exits non-zero (no conditional skips); slopGate enforces no hack/**/*.py and no scratch tree copies.",
+        "Split PR, browser, rotated-seed, and hermetic Linux Release workflows pass; SLSA v1.2 Build L3 + Source Track + Rekor v2/C2SP/RFC 3161 TSA verification passes; distinct-environment builds match bit-identically; coherent-tree-weakening drill (editing verify.js, manifest, and in-repo anchors together) fails external verification; repeated gate runs produce diff-empty normalized reports; an expired expected-failure allowlist entry turns the gate red."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Build the spec-prose fidelity registry, machine-readable capability and runtime-parameter schemas (PICS/PIXIT), and variability/status matrices",
+      "description": "Create an auditable, drift-gated traceability registry linking every normative statement in index.html §3-§4 and every MODEL export to Lean theorems, required raw-boundary corpus surfaces, and required semantic mutants, alongside machine-readable capability declaration (PICS) and runtime parameter (PIXIT) schemas, an independently verified constraint-based axis permutation solver, wire-status and unsupported-feature matrices, direct-vs-indexed engine probes, and a monotonically shrinking unclaimable-cell list.",
+      "prerequisites": [
+        "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces",
+        "Close theorem vacuity across the frozen denominator, run the adversarial model-robustness audit, and add Lean-embedded symbolic/SMT verification and protocol liveness analysis",
+        "Harden kernel and toolchain verification and establish split PR/Release CI governance with independent comparators, multi-kernel replay, SLSA v1.2, and Rekor v2 anchoring"
+      ],
+      "contextPointers": [
+        "conformance/{fidelity-extractor-grammar,fidelity-extractor-rendered}.js and conformance/fidelity-registry.json",
+        "conformance/schemas/{pics,pixit}.schema.json",
+        "conformance/solver/{permutation-solver,constraint-enumerator}.js",
+        "conformance/matrices/{wire-status-matrix,unsupported-feature-matrix,unclaimable-cells,engine-probes}.json",
+        "hack/formal/verify.js and knowledgeStore.domainAndSpecificationModel"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Independent-method fidelity registry and complete MODEL export mapping",
+          "work": "Commit both a sentence-grammar extractor (covering indicative normatives, pseudocode imperatives, and RFC keywords) and a rendered-document table/build-rejection/pseudocode-block enumerator over index.html §3-§4 before building conformance/fidelity-registry.json. Reconcile disagreements into the adjudicated union, publish inter-extractor agreement, and verify against a held-out sample of prose fragments. Map every normative statement to Lean theorem(s), required raw-boundary corpus surface (with discriminating named-reason refusal paired with valid twin), runner check, or deployment obligation, plus its required semantic mutant arm. Require complete corpus/runner-backed target coverage for §4.2 descriptor interpretation, §4.4 algorithms, and §4.5 Field Guards, no unresolved tracked-clarification dispositions in semantic-core sections, explicit per-section rationales for outsideSemanticCore, and complete mapping of every export on index.html's MODEL object. Plant-test verify.js drift gates (unmapped normative statement, vacuous mapping, deleted theorem)."
+        },
+        {
+          "area": "Capability declaration (PICS), runtime parameters (PIXIT), independent constraint solver, and matrices",
+          "work": "Author pics.schema.json covering every product class, every §3.5 variability axis, latest-Protobuf Edition capability (explicitly disallowing proto2 claims), cited incompatible-axis rules, protocol handshake fields (capability spec version, corpus spec version, protocol version, proto package), and honest provenance metadata. Author pixit.schema.json binding endpoints, adapter doubles, adopter custom extension numbers, narrowing-only caps (<= conformance/limits-table.json), and per-case timeouts (>=30s floor). Cross-verify permutation-solver.js against an independently formulated constraint-enumerator.js over the complete axis product and randomized capability declarations. Author and gate-validate wire-status-matrix.json (exact-status, exact-bytes, status-only), unsupported-feature-matrix.json, engine-probes.json (direct-additive faults vs indexed projects on forbid/conditional/private inputs), and unclaimable-cells.json (monotonically shrinking, synced with fidelity-registry.json, recording the raw-inexpressible local-unimplemented RPC arm and example/workspace-1 parentless-pattern cells)."
+        }
+      ],
+      "verificationCommands": [
+        "node conformance/fidelity-extractor-grammar.js --check",
+        "node conformance/fidelity-extractor-rendered.js --check",
+        "node conformance/solver/permutation-solver.js --verify-against-constraints",
+        "gmake verify-formal",
+        "gmake conformance-check"
+      ],
+      "acceptance": "No normative requirement in index.html §3-§4 and no exported symbol on MODEL can drift without failing verification: fidelity-registry.json traces every statement and export to its formal/corpus/mutant obligations, PICS/PIXIT schemas cleanly separate valid specification variations from invalid or proto2 claims, the permutation solver is verified identically against an independent constraint enumerator across the entire axis product, and every claimable cell carries explicit wire-status, unsupported-feature, and engine-discrimination contracts.",
+      "acceptanceCriteria": [
+        "Sentence-grammar and rendered-document extractors produce fidelity-registry.json with published agreement metrics, held-out prose fragment hits, no unmapped normative statements or MODEL exports, complete corpus/runner target mapping on §4.2/§4.4/§4.5, no semantic-core tracked-clarifications, and required semantic mutant arms per statement.",
+        "Planted fidelity-gate negative tests (adding an unmapped normative sentence, mapping a statement to a vacuous case, or deleting a cited theorem) each fail hack/formal/verify.js.",
+        "pics.schema.json and pixit.schema.json pass positive and negative fixtures for every rule, explicitly reject proto2 claims, reject cap widening above conformance/limits-table.json, reject timeouts below 30s, and require provenance plus full protocol handshake fields.",
+        "permutation-solver.js agrees identically with independent constraint-enumerator.js across the complete axis product and randomized capability declarations; wire-status, unsupported-feature, engine-probe (demonstrated on both direct-additive and indexed engines), and monotonically shrinking unclaimable-cell matrices pass validation."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Freeze the line-JSON and binary/FFI conformance protocols, build the hardened runner with proof-bound judge, and export the versioned zero-Lean static corpus",
+      "description": "Freeze the external ConformanceService protocol across both line-JSON v1 and binary length-prefixed Protobuf / FFI transports, build the hardened conformance runner whose judge is directly bound to the Lean-proved claim-region and trace-equivalence checkers with tie-aware relation-preserving shrinking, pass JS MODEL, Lean oracle, and TypeScript workspace adapters, and export the complete, tier-verified, zero-Lean static corpus.",
+      "prerequisites": [
+        "Formalize total byte-level ingestion and conformance equivalence relations in Lean: FileDescriptorSet (latest Protobuf Edition), ProtoJSON text, binary requests, claim-region equivalence, and stateful trace conformance",
+        "Build the spec-prose fidelity registry, machine-readable capability and runtime-parameter schemas (PICS/PIXIT), and variability/status matrices"
+      ],
+      "contextPointers": [
+        "conformance/protocol/{oracle-v1.schema.json,conformance.proto,binary-framing-spec.md,internal-ops-registry.json}",
+        "hack/conformance/{runner,judge,shrinker,feature-probe,expected-failures,tier-checker}.js",
+        "hack/conformance/adapters/{js-model,lean-oracle,ts-workspace}-adapter.js",
+        "conformance/export-corpus.js and conformance/corpus/{index.json,manifest.sha256,shards/*.json,corpus-v1.8.tar.gz}",
+        "conformance/fixtures/negative-runner/* and knowledgeStore.mandatoryVerificationPortfolio"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Freeze line-JSON v1 and binary Protobuf/FFI ConformanceService protocols",
+          "work": "Generate oracle-v1.schema.json directly from Authz.Oracle.handle unioned with raw adapter ops and reason-bearing MODEL surfaces (diff-gated; raw fields bytes/base64; JSON-string arms reject invalid UTF-8 and unpaired surrogates). Compile conformance.proto defining binary length-prefixed Protobuf framing and C-ABI/FFI fast-path envelopes. Confine fixtureOffer and any envelope-synthesizing op to internal-ops-registry.json (grep-absent from all public files, runtime-rejected by the public runner). Enforce evaluator-only delegation (descriptor interpretation never delegable), required/recommended categories, strict-error/strict-message options, client-vs-server compat op families, and container unsupported-case exit convention."
+        },
+        {
+          "area": "Hardened runner, proof-bound judge, and tie-aware relation-preserving shrinker",
+          "work": "Implement runner.js: validate PICS/PIXIT (reject input cap below largest applicable corpus input or timeout <30s), verify corpus manifest and provenance anchor, emit protocol handshake metadata, compute SATS from fidelity-registry.json statement mappings matching solver intersection PICS, probe actually supported implementation features and report PICS mismatches as findings, enforce input caps and timeout bisection, isolate adapter crashes via automatic respawn (judging every subsequent record after a crash), firewall diagnostics from wire-visible bytes, enforce exit 0 iff fail, error, inconclusive, and skip are all empty and every claimed cell has passing raw-boundary coverage, and refuse expected-failure ledger rewrites on partial/sharded/filtered runs (keep performance ledgers separate). Bind judge.js directly to Lean Equivalence.lean and TraceEquivalence.lean checkers (either invoking compiled/verified checker directly or translation-validating judge.js across the full corpus plus broken-checker mutants failing through runner.js: always-true, hole-dropping, kind-ignoring, quiescence-ignoring, empty-budgeted-reply, snake_case opaque field, both-sides-wrong twin, tie-reversal). Implement shrinker.js preserving twins, admissibility edits, and sort ties (equal-length cells; BMP vs supplementary-plane pairs). Pass js-model, lean-oracle, and ts-workspace adapters (labeling example/workspace-1 verbatim 'byte-faithful port, protocol-mechanics evidence only')."
+        },
+        {
+          "area": "Export tier-verified zero-Lean static corpus",
+          "work": "Harvest every parity suite under hack/formal/ and hack/formal-client-cases.js, every diagnostic scenario under hack/probes/, embedded index.html checks, and all raw-boundary/Editions/AIP-127/evolution/complexity-boundary/effect-integrity vectors into conformance/corpus/ with gate-derived source accounting (unexplained shrinkage fails). Enforce independent tier-checker.js lossy-representation mutation test (every raw-boundary case contains an opaque byte/text feature inexpressible in structured ops whose verdict flips under a byte mutation erased by pre-parsing; no mixed shards; no raw credit through MODEL.interpret). Cover every claimed product class, every claimed variability cell, every build-rejection arm (named reason + valid twin), every FieldMask syntactic/codec trap, every ProtoJSON/binary/Timestamp/Unicode trap, every state-machine Inopportune transition, relational twin groups (lookup-opacity & chosen-ID collision including deterministic storage-double call-pattern equivalence and transport-envelope opacity, privacy twins, scoped ceilings with absolute output pinned), and per-class expectations. Link concrete case IDs into fidelity-registry.json (deleting any linked case fails verify.js) and prove clean Node-only runner --corpus replay with no Lean dependency."
+        }
+      ],
+      "verificationCommands": [
+        "node conformance/export-corpus.js --verify-diff",
+        "node hack/conformance/tier-checker.js",
+        "node hack/conformance/runner.js --self-test-negatives",
+        "gmake conformance-check",
+        "gmake verify-formal"
+      ],
+      "acceptance": "External implementations can now be evaluated end-to-end over either line-JSON v1 or binary Protobuf/FFI framing against a versioned, zero-Lean static raw-boundary corpus using a hardened runner whose judge is mechanically bound to Lean-proved equivalence checkers — proven on JS MODEL, Lean oracle, and TypeScript workspace adapters, reproducible on a clean Node-only machine, and verified against every broken-adapter and broken-judge negative mutant.",
+      "acceptanceCriteria": [
+        "oracle-v1.schema.json and conformance.proto pass diff/compile gates; invalid UTF-8 and unpaired surrogates reject on JSON-string arms; fixtureOffer is grep-absent from all public surfaces and demonstrably runtime-rejected by runner.js; descriptor-interpretation delegation is refused a report.",
+        "Every negative runner fixture demonstrably fails red through runner.js: all-inconclusive run, zero-applicable PICS, wrong-version PICS, crash-after-first-record (recording respawn and judging post-crash records), empty-budgeted-reply, snake_case opaque field, both-sides-wrong twin, feature-probe PICS mismatch, and planted tie-reversal adapter (preserving the tie pair after shrinking).",
+        "judge.js is directly bound or translation-validated to Equivalence.lean and TraceEquivalence.lean with every broken-checker mutant (always-true, hole-dropping, kind-ignoring, quiescence-ignoring) failing through runner.js.",
+        "tier-checker.js enforces the lossy-representation byte-mutation check with no mixed shards and no raw credit through MODEL.interpret; corpus achieves full source harvest accounting, complete class/cell/Valid/Invalid/Inopportune/relational-twin/per-class coverage, clean Node-only runner --corpus replay, and broken hack/formal/verify.js when any linked corpus case file is deleted."
+      ],
+      "status": "In Progress",
+      "evidence": "Landed: initial line-JSON v1 schema/registry, initial static corpus shards with manifest/archive/drift check, runner input caps and timeout bisection, initial shrinker, and initial JS/oracle self-conformance. Remaining: binary Protobuf/FFI protocol, fixtureOffer purge/test, PIXIT/handshake enforcement, crash respawn, proof-bound judge + negative mutant suite, tie-aware shrinking, TS workspace adapter, full source harvest, lossy-representation tier checker, and complete raw-boundary/relational coverage."
+    },
+    {
+      "task": "Deliver the formally verified Rust reference engine (Charon + Aeneas direct Lean 4 refinement + Vest parser spike) and portable zero-Lean WASI/OCI live oracle",
+      "description": "Close both the Lean-to-C/LLVM compiled-oracle compiler trust gap and the downstream zero-Lean live-oracle gap by building a non-blind safe Rust reference engine proved directly refined and panic-free against formal/Authz/*.lean inside the Lean 4 kernel via Charon + Aeneas (paired with a bounded Vest verified binary-parser spike), translation-validating the compiled Lean oracle against both direct kernel evaluation and the Aeneas-verified Rust engine, and packaging a signed deterministic wasm32-wasip2 WASI component and hermetic OCI CLI so downstream adopters can differentially test custom .proto APIs and spec variations with no Lean installed.",
+      "prerequisites": [
+        "Formalize total byte-level ingestion and conformance equivalence relations in Lean: FileDescriptorSet (latest Protobuf Edition), ProtoJSON text, binary requests, claim-region equivalence, and stateful trace conformance",
+        "Freeze the line-JSON and binary/FFI conformance protocols, build the hardened runner with proof-bound judge, and export the versioned zero-Lean static corpus"
+      ],
+      "contextPointers": [
+        "verified-engine/rust/ (safe Rust crate: evaluator, claim-region & trace equivalence checkers, descriptor validator/interpreter, projector, wire codecs)",
+        "formal/Aeneas/ (Charon+Aeneas Lean 4 translation and direct refinement + panic-freedom proofs against formal/Authz/*)",
+        "formal/spikes/aeneas-and-vest-spike.md",
+        "verified-engine/wasi/{build-wasi.sh,Dockerfile} and hack/conformance/translation-validation.js",
+        "knowledgeStore.mandatoryVerificationPortfolio, knowledgeStore.expertFailureModesAndRecovery"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Charon + Aeneas direct Lean 4 refinement and Vest wire-parser spike",
+          "work": "Execute formal/spikes/aeneas-and-vest-spike.md translating safe Rust via Charon + Aeneas into Lean 4, starting with the structured evaluator (decide, expand, authorize) and claim-region equivalence checker, discharging exact functional refinement to formal/Authz/*, forbid precedence, fail-closed invalid defaults, and totality/panic-freedom inside the Lean kernel. Expand component-by-component to descriptor validator/interpreter, projector, and client evaluator; evaluate Vest (USENIX Security 2025) or Aeneas-verified Rust parsers for raw binary wire layers. Record verified components vs unverified outer CLI/IPC wrapper boundaries honestly in the ledger."
+        },
+        {
+          "area": "Compiled-oracle translation validation (never relying on #eval VM)",
+          "work": "Run hack/conformance/translation-validation.js comparing the compiled Lean authz-oracle binary against both the Aeneas-verified Rust engine and direct kernel reduction across the kernel-reducible closures (never substituting Lean #eval VM) over the complete raw-boundary corpus and mandatory mutated-byte classes. Pass runner.js across both line-JSON and binary/FFI transports with provenance 'formally-refined-reference-engine (non-blind, Aeneas Lean 4)'."
+        },
+        {
+          "area": "Portable zero-Lean WASI/OCI live oracle",
+          "work": "Compile the verified Rust engine into a deterministic wasm32-wasip2 WASI component (verified-engine/wasi/authz-oracle.wasm) and hermetic OCI CLI image speaking the frozen conformance protocol. Demonstrate on a clean zero-Lean, zero-Rust environment that feeding an unseen custom adopter .proto service with non-default extension numbers and custom profile settings yields live authoritative verdicts matching authz-oracle."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "formal/spikes/aeneas-and-vest-spike.md",
+        "evaluate": "Committed Rust/Aeneas/Vest source code, verified component scope, proof-to-code ratio, kernel check time, axiom cleanliness, Vest vs Aeneas wire-parser throughput, and exact list of unverified outer transport wrappers.",
+        "fallback": "Core evaluator and claim-region equivalence checker MUST achieve direct Charon+Aeneas Lean 4 refinement; fallback to Verus for those bounded components is permitted only if Charon/Aeneas hits a committed, reproduced Lean toolchain incompatibility, with Hana replan sign-off and the Lean-to-Verus spec-translation residual recorded explicitly in the assurance ledger."
+      },
+      "verificationCommands": [
+        "gmake verify-formal",
+        "node hack/conformance/translation-validation.js",
+        "node hack/conformance/runner.js --adapter verified-rust",
+        "node hack/conformance/runner.js --adapter wasi-live-oracle --custom-proto-smoke"
+      ],
+      "acceptance": "A non-blind safe Rust reference engine is formally proved refined and panic-free directly against formal/Authz/*.lean inside Lean 4 via Charon + Aeneas across its verified components, discharges compiled-oracle trust via translation validation against both direct kernel evaluation and compiled authz-oracle over the raw-boundary corpus and mutated bytes, passes the conformance runner, and ships as a deterministic zero-Lean wasm32-wasip2 WASI component and hermetic OCI CLI proven live on an unseen custom adopter .proto schema with non-default extension numbers.",
+      "acceptanceCriteria": [
+        "aeneas-and-vest-spike.md commits executable attempt code and records exact component scope, proof-to-code ratio, Vest wire-parser decision, and unverified outer wrapper boundaries.",
+        "formal/Aeneas/ refinement, forbid-precedence, fail-closed, and panic-freedom theorems pass full multi-kernel and environment-wide axiom verification with no sorry or extra axioms.",
+        "hack/conformance/translation-validation.js confirms complete agreement between compiled Lean authz-oracle, direct kernel evaluation on kernel-reducible closures, and Aeneas-verified Rust across the full raw-boundary corpus and mandatory mutated-byte classes (with a planted compiler/wrapper discrepancy test demonstrably caught).",
+        "verified-engine/wasi/authz-oracle.wasm and the OCI image build reproducibly, pass runner.js, and evaluate an unseen custom adopter .proto service with custom operator extension numbers on a clean zero-Lean, zero-Rust environment identically to authz-oracle."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Build clean-room independent implementations across distinct ecosystems and execute cross-implementation N-way differential and wire-interop verification",
+      "description": "Catch shared-author prose misreadings by building clean-room implementations in distinct ecosystems (Go using google.golang.org/protobuf and Clean-Room Rust using an Editions-capable protobuf library separate from verified-engine/rust, plus native JVM/.NET UTF-16 coverage where installed or an explicit Node/TS UTF-16 harness) strictly from a scrubbed spec-only bundle, evaluated via one-shot sealed held-out cases, calibrated originality checks, containerized pairwise wire interop matrices, and statistically sound divergence and coincident-failure analysis.",
+      "prerequisites": [
+        "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces",
+        "Freeze the line-JSON and binary/FFI conformance protocols, build the hardened runner with proof-bound judge, and export the versioned zero-Lean static corpus",
+        "Deliver the formally verified Rust reference engine (Charon + Aeneas direct Lean 4 refinement + Vest parser spike) and portable zero-Lean WASI/OCI live oracle"
+      ],
+      "contextPointers": [
+        "conformance/clean-room/{generate-spec-bundle.js,held-out-commitment.sha256}",
+        "implementations/{go-cleanroom,rust-cleanroom,utf16-ecosystem}/",
+        "conformance/interop/{run-matrix,coincident-failure,originality-check}.js",
+        "conformance/reports/{divergences.json,coincident-failure-report.json,interop-matrix.json}",
+        "knowledgeStore.mandatoryVerificationPortfolio, knowledgeStore.sotaTechnicalReference"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Scrubbed spec-only bundle, isolation, and honest zero-budget provenance",
+          "work": "Generate a hash-committed spec-only bundle (index.html prose stripped of JS MODEL, embedded checks, simulator, examples, Lean sources, and codec.js; proto/authz/v1/*.proto; protocol docs; inputs-only public corpus) and commit the sealed held-out raw-boundary partition SHA-256 covering every product class before clean-room coding begins. Build each clean-room implementation inside an isolated worktree or hermetic container (network off, bundle-only mount, access logged; dev runner outputs pass/fail only). Label provenance verbatim as 'isolated clean-room (same-pool / affiliated)' unless authored by an unaffiliated external contributor."
+        },
+        {
+          "area": "Multi-ecosystem implementations and upstream Protobuf conformance",
+          "work": "Implement Go (google.golang.org/protobuf static + dynamic descriptor stack) and Clean-Room Rust (separate codebase from verified-engine/rust, choosing an Editions-capable library such as Buffa with documented risk rationale; reject proto2) covering every product class across the pair with full-scope end-to-end coverage at the highest supported profile. Add a JVM/Java or .NET/C# UTF-16 clean-room implementation where the runtime is available, or explicitly verify UTF-16 ordering divergence via Node/TS fixtures with honest coverage labeling. Run the upstream Protobuf Conformance Runner against each clean-room runtime's raw stack and publish per-runtime FailureSet tables."
+        },
+        {
+          "area": "Calibrated originality check, one-shot held-out evaluation, interop matrix, and sound divergence / coincident-failure analysis",
+          "work": "Freeze each source commit hash before first held-out exposure. Run originality-check.js (strip normative proto/spec vocabulary and §4.4 pseudocode terms, calibrate empirically against byte-port example/workspace-1 versus independent baselines, plus behavioral fingerprinting on edge cases). Run one-shot sealed held-out evaluation and gaming-mutant spot checks (hash memorizer and MODEL embedder detected -> record public-runner promotion milestone). Execute containerized pairwise wire interop matrix (implementation × class × profile × encoder-to-decoder exchange across descriptor, authorize, batch, and trace surfaces × adverse delivery: delay, duplication, reordering, loss, mid-trace descriptor_etag change) publishing container digests and unsupported-case exit verdicts. Divergence & coincident-failure rules: presume implementation bug until prose ambiguity is proved (requiring verbatim prose citation, affected-theorem/disposition impact note, preserved pre-ruling held-out verdicts, and Hana approval before updating index.html via gmake record-formal — no arbitrary spec-defect failure cap). On the pre-fix hard/ambiguous census: zero failures is a PASS; when failures occur across multiple implementations, publish raw failure vectors, Fisher's exact test, phi correlation, and per-section clusters; exact co-failure or phi >= 0.5 triggers mandatory root-cause triage, spec ruling, and fresh-census re-test (reporting statistical power limits honestly)."
+        }
+      ],
+      "verificationCommands": [
+        "node conformance/clean-room/generate-spec-bundle.js --verify",
+        "node conformance/interop/originality-check.js",
+        "node hack/conformance/runner.js --held-out --adapters go-cleanroom,rust-cleanroom",
+        "node conformance/interop/run-matrix.js",
+        "node conformance/interop/coincident-failure.js"
+      ],
+      "acceptance": "Clean-room Go and Rust implementations (plus UTF-16 runtime coverage) constructed strictly from the scrubbed spec-only bundle execute end-to-end across every product class with clean raw-boundary and one-shot sealed held-out verdicts, pass upstream Protobuf conformance and calibrated originality verification, interoperate pairwise in containers under adverse delivery, prove gaming adapters fail detection to unlock public-runner promotion, and publish complete divergence dispositions and coincident-failure statistics with honest provenance.",
+      "acceptanceCriteria": [
+        "Scrubbed spec-only bundle hash (verified stripped of MODEL, checks, Lean, and codec.js) and sealed held-out raw-boundary SHA-256 are committed pre-implementation; honest provenance is recorded verbatim in PICS and all reports.",
+        "Go and Clean-Room Rust pass calibrated originality checks (demonstrably separated from byte-port workspace-1), pass upstream Protobuf Conformance Runner on latest-revision surfaces, and achieve clean zero-fail, zero-error, zero-inconclusive verdicts across every product class on both the full raw-boundary corpus and the one-shot sealed held-out run.",
+        "Deliberately constructed gaming adapters (corpus hash memorizer and MODEL embedder) demonstrably fail detection checks; public-runner promotion milestone is recorded.",
+        "Containerized pairwise wire interop matrix (with image digests, encoder-to-decoder wire exchanges across descriptor/authorize/batch/trace, adverse-delivery cells, and unsupported-case exit conventions) and coincident-failure report (zero failures = PASS; Fisher/phi/section clustering on observed co-failures, with root-cause triage on exact co-failure or phi >= 0.5) publish with no unresolved divergences."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Implement native FFI/binary differential fuzzing, protocol soak fuzzing, schema-driven raw-byte fuzzing, and comprehensive mutation adequacy",
+      "description": "Build joint correlated generators, constrained covering arrays, and schema-driven raw-byte mutators informed by a per-surface formalization and probabilistic-tuning spike; split high-throughput nightly fuzzing cleanly into native in-process FFI/binary DRT (with realistic size-distribution coverage preventing trivial-stub gaming) plus multi-runtime containerized protocol soak; and separate deterministic PR structural feature hits from sealed mutant-effective adequacy across systematic operators, behavioral-signature deduplication, SMART test-aware adversarial LLM mutation, and per-class suite adequacy.",
+      "prerequisites": [
+        "Freeze the line-JSON and binary/FFI conformance protocols, build the hardened runner with proof-bound judge, and export the versioned zero-Lean static corpus",
+        "Deliver the formally verified Rust reference engine (Charon + Aeneas direct Lean 4 refinement + Vest parser spike) and portable zero-Lean WASI/OCI live oracle",
+        "Build clean-room independent implementations across distinct ecosystems and execute cross-implementation N-way differential and wire-interop verification"
+      ],
+      "contextPointers": [
+        "formal/spikes/generator-formalization-spike.md",
+        "hack/formal/generators/{joint-generator,covering-array,schema-mutator,probabilistic-tuner,feature-registry}.js",
+        "hack/conformance/{native-ffi-drt,protocol-soak,cmin-minimize,corpus-mutation,adversarial-llm-mutants}.js",
+        "conformance/crash-corpus/ and conformance/reports/{fuzz-coverage,mutation-adequacy}.json",
+        "knowledgeStore.mandatoryVerificationPortfolio, knowledgeStore.sotaTechnicalReference"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Per-surface generator formalization and probabilistic tuning spike",
+          "work": "Prototype both Lean-formalized generators (Basalt/Specimen laws: soundness, completeness, non-zero feature probability, expected-size/cost bounds, almost-sure termination, per-generator faithfulness + Fail Faster staging, counting authored relation lines separately from generated lines) and harness generators (OOPSLA 2025 probabilistic weight tuning + OOPSLA 2026 runtime-AI/solver fallback when discard rate exceeds threshold) across flagship surfaces (descriptors, grants/rules, requests, projection queries, traces). Check typed-vs-untyped conditional branch divergences (graduating a corpus regression per divergence class) and record push-forward distribution divergence."
+        },
+        {
+          "area": "Joint correlated generation, constrained covering arrays, and schema-driven raw-byte mutators",
+          "work": "Generate descriptors first, then dependent grants, rules, requests, and queries jointly (plus an explicit Invalid-group mode, reporting conforming-tuple and error-path fractions). Cover pairwise and key interaction covering arrays (including privacy × budget × profile and token-strategy × profile × retention) plus sort-tie cells (equal-length sibling cells; BMP vs supplementary-plane pairs). Build grammar-aware schema-driven custom mutators repairing cross-field bindings (extension numbers, imports, tokens) alongside raw-byte mutation. Verify deterministic PR structural feature hits across every atomic value, interaction cell, and mandatory raw-byte mutation class, and replay a committed crash corpus in the deterministic gate with no panics, hangs, or malformed allows."
+        },
+        {
+          "area": "Physically sound native FFI/binary DRT, multi-runtime protocol soak, and cmin graduation",
+          "work": "Run native in-process FFI/binary fast-path DRT (compiled Lean + verified/clean-room Rust and Go native cores) backed by a pre-freeze throughput benchmark at realistic payload sizes, enforcing realistic size-distribution coverage (including substantial payloads approaching normative usability caps so minimal trivial stubs cannot inflate throughput), coverage-guided edge/value retention, coverage-plateau stopping reporting, and daily cmin-style corpus minimization graduating coverage-increasing inputs into the static corpus. Run multi-runtime containerized protocol soak (JS MODEL, TS workspace, Go, Rust) maximizing behavioral asymmetry with root-cause deduplication, tie-preserving shrinking, and verified detection + minimal shrinking across a planted divergence battery covering every surface family."
+        },
+        {
+          "area": "Split deterministic PR hits vs sealed mutation adequacy and SMART adversarial LLM mutation",
+          "work": "Keep deterministic PR gates verifying structural feature coverage plus the signed digest of the sealed adequacy report; execute the sealed mutation battery over fidelity-registry.json's adjudicated statement arms (pre-registered as a git ancestor before killing cases; every mutant proved non-equivalent via a published corpus case passing on the unmutated reference). Apply systematic operators (negate, drop-conjunct, boundary +/-1, swap-kind) deduplicated by behavioral signature (publishing duplicate rate and per-operator productivity) plus SMART / AdverTest-style test-aware adversarial LLM mutation (feeding surviving corpus cases to craft blind-spot mutants; reporting compilability, duplication, and equivalence separately). Require complete kill (no surviving mutants, no rationale waivers) across semantic-core statements, every §4.2 descriptor-interpretation rule (coarse, boundary, interaction variants), and every effect-derivation class; enumerate any non-core rationale survivors transparently as unkilled; report per-class suite adequacy (valid-input accept, invalid-input reject, valid-output accept, mutated-output reject, excluding and reporting undecided checks)."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "formal/spikes/generator-formalization-spike.md",
+        "evaluate": "Committed Lean/harness prototype code, authored vs generated metrics, formal generator law proof status, feature-cell hit distributions, discard rates (triggering runtime-AI/solver prototype if excessive), typed-vs-untyped divergences, and native FFI/binary throughput at realistic usability-scale payloads.",
+        "fallback": "Where harness generators are adopted over formalized generators, record feature probabilities as measured (not proved) and discharge sparse interaction cells via targeted enumeration or formalized fragments rather than naive sampling."
+      },
+      "verificationCommands": [
+        "node hack/formal/generators/joint-generator.js --deterministic-gate",
+        "node hack/conformance/native-ffi-drt.js --smoke-benchmark",
+        "node hack/conformance/corpus-mutation.js --verify-adequacy",
+        "gmake conformance-check"
+      ],
+      "acceptance": "Coverage-guided native FFI/binary DRT (at realistic usability-scale payload distributions with daily cmin graduation) and multi-runtime containerized protocol soak continuously fuzz all reference and clean-room stacks over jointly generated correlated schemas, constrained covering arrays, and schema-driven raw-byte mutations — proven to detect and tie-preservingly minimize every planted divergence — while sealed mutation adequacy kills every semantic-core, descriptor-interpretation-rule, and effect-derivation mutant with no rationale waivers across deduplicated behavioral signatures and a SMART test-aware adversarial LLM lane.",
+      "acceptanceCriteria": [
+        "generator-formalization-spike.md commits executable prototype code and records authored vs generated metrics, formal generator law statuses, typed-vs-untyped regressions graduated into the corpus, probabilistic tuning divergence, and native FFI throughput at realistic sizes.",
+        "Deterministic gate hits every structural feature cell, constrained covering array cell, sort-tie cell, mandatory raw-byte mutation class, and non-empty committed crash-corpus replay with no panics, hangs, or malformed allows.",
+        "Native FFI/binary DRT enforces realistic size-distribution coverage (failing if throughput is met only with trivial minimal payloads), reports coverage-plateau metrics, and runs daily cmin minimization preserving every floor/cell/twin/crash; protocol soak detects and minimally shrinks every planted divergence across all surface families with tie preservation and root-cause deduplication.",
+        "Sealed mutation battery (pre-registered as a git ancestor before killing cases, proved non-equivalent via passing unmutated corpus cases) achieves complete kill with no rationale waivers across semantic-core statements, every §4.2 descriptor-interpretation rule (coarse/boundary/interaction), and every effect-derivation class, deduplicates by behavioral signature, reports SMART adversarial LLM compilability/duplication/equivalence separately, and publishes valid/invalid input/output suite adequacy per product class."
+      ],
+      "status": "Not Started"
+    },
+    {
+      "task": "Verify stateful protocols via ioco-aligned symbolic traces, protocol-aware deterministic simulation (DST), MCP 2026-07-28 consent integrity, complexity scaling, opacity telemetry, and canonical deployed-state drift read-back",
+      "description": "Close all stateful, distributed, agent-consent, complexity, opacity, and deployed-state drift gaps: run ioco-aligned symbolic traces directly against Lean ordering machines (including hierarchy reparenting and rolling upgrades), execute seed-reproducible Protocol-Aware DST (Turmoil/MadSim, Go synthetic seams, Shuttle concurrency exploration, PObserve live Lean monitoring, Porcupine/Elle checkers) with real-process cluster nemesis partitioned outside deterministic gates, verify MCP 2026-07-28 + OpenID AuthZEN / COAZ-MCP consent integrity, run CI complexity scaling and cost-model spikes, add transport-envelope and advisory timing opacity probes, and build a canonical deployed-state read-back drift verifier.",
+      "prerequisites": [
+        "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces",
+        "Formalize total byte-level ingestion and conformance equivalence relations in Lean: FileDescriptorSet (latest Protobuf Edition), ProtoJSON text, binary requests, claim-region equivalence, and stateful trace conformance",
+        "Freeze the line-JSON and binary/FFI conformance protocols, build the hardened runner with proof-bound judge, and export the versioned zero-Lean static corpus",
+        "Build clean-room independent implementations across distinct ecosystems and execute cross-implementation N-way differential and wire-interop verification"
+      ],
+      "contextPointers": [
+        "conformance/traces/{symbolic-driver,lean-offline-checker,redaction-gate}.js and conformance/traces/families/*",
+        "implementations/dst/{rust-turmoil-shuttle,go-synthetic-dst,pobserve-monitor,porcupine-elle-check}/",
+        "conformance/cluster-falsification/ (partitioned outside deterministic diff-empty gates)",
+        "conformance/mcp/{effect-truth-table.json,mcp-2026-07-28-vectors.json,authzen-coaz-mapping.md,host-rollout-driver.js}",
+        "conformance/complexity/{scaling-harness.js,cost-model-spike.md}",
+        "conformance/opacity/{envelope-opacity.js,advisory-timing-probe.js} and conformance/drift/state-readback-verifier.js",
+        "knowledgeStore.mandatoryVerificationPortfolio, knowledgeStore.sotaTechnicalReference"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Symbolic ioco-aligned interactive and offline trace conformance",
+          "work": "Build a reified symbolic-handle command generator (precondition-filtered; shrinking removes producers together with dependent uses; strictly virtual time; synthetic and redaction-gated traces only — redaction-gate blocks unredacted subjects and private scopes). Replay raw adapter stdio transcripts directly against Lean SnapshotOrder, ListingOrder, ClientSafety, and SingleSnapshot machines (labeling oracle-fold honestly if shared, or running an independent state-machine checker). Generate seeded grammar-driven adversarial interleavings across every mandatory family: concurrent and sequential content-digest ABA rollback, revoke-then-regrant expiry splicing, replica lag behind min_snapshot_token floors, epoch failover and authority retirement, subject change at fixed token, malformed context in a newer reply, duplicate/replayed deliveries, out-of-order serials, hierarchy reparenting / move / alias-rebind (AliasSoundness), mixed-descriptor_etag rolling-upgrade fleets, and adversarial faithful-to-interface doubles returning plausible but wrong visibility answers. Treat mandatory-response quiescence past the PIXIT deadline as a conformance failure."
+        },
+        {
+          "area": "Protocol-Aware DST, concurrency checking, live monitoring, and partitioned cluster falsification",
+          "work": "Implement single-seed reproducible DST in Rust (Turmoil/MadSim) and Go (deterministic clock, network, and disk seams) injecting partitions, packet drops/reordering, clock skew, authority failover, and torn snapshot writes; pair with Shuttle concurrency schedule exploration (targeting TH-09 merge races and TH-24 proof-cache single-flight coalescing races), live Lean runtime monitoring (PObserve pattern), and Porcupine (linearizability) plus Elle (snapshot isolation) checkers over invoke/ok/fail/indeterminate histories. Keep real-process multi-node cluster nemesis in conformance/cluster-falsification/ explicitly partitioned outside deterministic diff-empty gates and labeled falsification evidence only."
+        },
+        {
+          "area": "MCP 2026-07-28 consent integrity and OpenID AuthZEN / COAZ-MCP alignment",
+          "work": "Publish the complete Cartesian effect-derivation truth table (disposition × requirement-class × Field Guards × side-effect annotations) with complete row coverage and killing mutants. Prove descriptor_etag must-change, must-not-change, and declaration-reordering invariance over clean-room raw descriptor stacks; verify directSnapshotToken change/no-change and minted ABA replay. Vector MCP 2026-07-28 stateless consent: every ToolAnnotations hint (readOnlyHint, destructiveHint, idempotentHint, openWorldHint) and fail-safe omitted defaults, untrusted-hint defense anchored to TH-26 authenticated serving, full tool-definition schema pinning (inputSchema + outputSchema + annotations + description hash preventing rug pulls), elicitation dual-confirmation traces, cross-server tool shadowing, OAuth 2.1 + RFC 8707 Resource Indicators / anti-token-passthrough (TH-25), and a rollout withholding trace against a non-JS clean-room agent host. Author conformance/mcp/authzen-coaz-mapping.md mapping residual/obligation and MCP consent boundaries to OpenID AuthZEN 1.0 and COAZ-MCP 1.0."
+        },
+        {
+          "area": "Complexity scaling, opacity telemetry, and canonical deployed-state drift read-back",
+          "work": "Run CI scaling harnesses across progressive doubling input sizes for every hot spot in knowledgeStore.complexityHotSpotInventory (verifying fitted scaling exponents match declared complexity bounds with no in-limit inconclusive verdicts on reference adapters) and commit conformance/complexity/cost-model-spike.md evaluating manual Lean cost models against fetched precedents (RaML, TiML, Coq/CFML). Verify transport-envelope opacity (gRPC headers, trailers, status-detail ordering) and add a strictly advisory statistical timing-divergence probe (Welch t-test / dudect style on TH-03/TH-04 twin pairs, reported outside deterministic pass/fail). Implement conformance/drift/state-readback-verifier.js (Four-Boundary Assurance canonical deployed-state read-back pattern) plus checkable decision receipts to detect out-of-band PolicyStore and descriptor drift."
+        }
+      ],
+      "spikeProtocol": {
+        "artifact": "conformance/complexity/cost-model-spike.md",
+        "evaluate": "Committed cost-model prototypes per hot spot (abstract algorithm steps, kernel reduction steps, or compiled steps), empirical scaling fit across progressive doublings, and adoption decision against manual Lean cost models.",
+        "fallback": "Proved asymptotic bounds supplement the finite normative limits already embedded in index.html; never substitute asymptotic bounds for finite normative caps."
+      },
+      "verificationCommands": [
+        "node conformance/traces/symbolic-driver.js --all-families",
+        "node conformance/traces/lean-offline-checker.js --verify-corruptions",
+        "cargo test --manifest-path implementations/dst/rust-turmoil-shuttle/Cargo.toml",
+        "node conformance/mcp/host-rollout-driver.js",
+        "node conformance/complexity/scaling-harness.js",
+        "node conformance/drift/state-readback-verifier.js"
+      ],
+      "acceptance": "Stateful clients, policy stores, replicas, and MCP agent hosts are verified under both virtual-time ioco-aligned symbolic traces and seed-reproducible Protocol-Aware DST (with Shuttle concurrency checking, live Lean runtime monitoring, and Porcupine/Elle history verification), MCP 2026-07-28 consent and OpenID AuthZEN/COAZ-MCP bindings hold on a non-JS clean-room host, complexity hot spots scale predictably within normative caps, opacity checks cover transport envelopes plus advisory timing telemetry, and canonical deployed-state read-back catches out-of-band privilege drift.",
+      "acceptanceCriteria": [
+        "Seeded symbolic interleavings across every adversarial family (including reparenting/alias-rebind, mixed-ETag rolling upgrades, and adversarial faithful doubles) pass reference and clean-room stacks, fail planted stateful mutants at the exact violated transition during direct Lean offline transcript replay, and fail on mandatory-response quiescence; redaction-gate demonstrably rejects unredacted subject/private traces.",
+        "Rust (Turmoil/MadSim) and Go synthetic DST + Shuttle concurrency exploration + PObserve live monitoring + Porcupine/Elle checkers reproduce identically from a single seed and demonstrably detect planted TH-09 merge, TH-16 snapshot, TH-17 replica-fencing, and TH-24 proof-cache coalescing faults; real-cluster nemesis stays cleanly partitioned outside deterministic diff-empty gates and labeled falsification-only.",
+        "Complete Cartesian MCP 2026-07-28 effect truth table passes with every derivation mutant killed; descriptor_etag change/no-change/reordering invariance and minted directSnapshotToken ABA replay pass on clean-room stacks; openWorldHint, fail-safe omitted defaults, rug-pull schema pin, elicitation dual-confirmation, cross-server shadowing, RFC 8707 audience, non-JS clean-room host withholding trace, and authzen-coaz-mapping.md all pass.",
+        "Complexity scaling harness verifies expected growth across progressive doublings with no in-limit inconclusive verdicts; transport-envelope opacity passes and advisory timing telemetry publishes; canonical deployed-state read-back demonstrably catches planted out-of-band PolicyStore and descriptor drift."
+      ],
+      "status": "In Progress",
+      "evidence": "Landed: initial trace schema with virtual-time invariants, initial adversarial example traces replayed through oracle, and offline JS fold rejecting corrupted steps. Remaining: symbolic-handle driver across full family roster including reparenting and rolling upgrades, direct Lean offline transcript checking, redaction gate, DST + Shuttle + PObserve + Porcupine/Elle, partitioned cluster falsification, MCP 2026-07-28 suite, scaling/cost-model spike, opacity telemetry, and canonical deployed-state drift read-back."
+    },
+    {
+      "task": "Generate the per-theorem assurance ledger, open structured assurance case, nightly soak and release packaging, multi-effort benchmark comparison, implementer documentation, and final adversarial audit",
+      "description": "Synthesize the entire assurance stack into enduring repository deliverables: generate the per-theorem assurance ledger and open machine-checked Structured Assurance Case JSON Graph (optional informational SACM 2.3 XMI / GSN v3 export; no PREMIS dependency), stand up nightly soak and versioned release packaging (SLSA v1.2 + Rekor v2 / C2SP / RFC 3161 TSA sunset registry + honest multi-effort public benchmark comparison), author docs/conformance.md and fully synchronize docs/security/threat-model.md, validate fresh-context bundle usability, and execute the final adversarial audit with a machine-checked residual-risk declaration.",
+      "prerequisites": [
+        "Finalize normative specification rulings: latest-Protobuf wire/scalar boundaries, complexity caps, unspecified variability cells, and Lean models of previously JS-only surfaces",
+        "Refactor the Lean model for kernel reducibility and safety: totalize validation/oracle paths, migrate string/token/codec/declared-methods closures behind proved equivalences, and isolate hot sorting paths",
+        "Formalize total byte-level ingestion and conformance equivalence relations in Lean: FileDescriptorSet (latest Protobuf Edition), ProtoJSON text, binary requests, claim-region equivalence, and stateful trace conformance",
+        "Close theorem vacuity across the frozen denominator, run the adversarial model-robustness audit, and add Lean-embedded symbolic/SMT verification and protocol liveness analysis",
+        "Harden kernel and toolchain verification and establish split PR/Release CI governance with independent comparators, multi-kernel replay, SLSA v1.2, and Rekor v2 anchoring",
+        "Build the spec-prose fidelity registry, machine-readable capability and runtime-parameter schemas (PICS/PIXIT), and variability/status matrices",
+        "Freeze the line-JSON and binary/FFI conformance protocols, build the hardened runner with proof-bound judge, and export the versioned zero-Lean static corpus",
+        "Deliver the formally verified Rust reference engine (Charon + Aeneas direct Lean 4 refinement + Vest parser spike) and portable zero-Lean WASI/OCI live oracle",
+        "Build clean-room independent implementations across distinct ecosystems and execute cross-implementation N-way differential and wire-interop verification",
+        "Implement native FFI/binary differential fuzzing, protocol soak fuzzing, schema-driven raw-byte fuzzing, and comprehensive mutation adequacy",
+        "Verify stateful protocols via ioco-aligned symbolic traces, protocol-aware deterministic simulation (DST), MCP 2026-07-28 consent integrity, complexity scaling, opacity telemetry, and canonical deployed-state drift read-back"
+      ],
+      "contextPointers": [
+        "hack/formal/gen-ledger-table.js and conformance/assurance/{ledger.json,assurance-case.schema.json,assurance-case.json,verify-assurance-graph.js,export-sacm-xmi.js}",
+        ".github/workflows/nightly-soak.yml and conformance/release/{package-release.js,benchmark-comparison.js,registry.schema.json,sunset-policy.md}",
+        "docs/conformance.md, formal/README.md, docs/security/threat-model.md (§4.2-§8.2)",
+        "conformance/audit/{provenance-lineage.json,residual-risk-declaration.js,final-audit-report.md}",
+        "knowledgeStore.assuranceLedgerSupplyChainAndGovernance"
+      ],
+      "designAndImplementation": [
+        {
+          "area": "Per-theorem assurance ledger and open machine-checked JSON assurance case",
+          "work": "Upgrade Node generator hack/formal/gen-ledger-table.js (no Python) to extract premises directly from compiled Lean theorem types — emitting a distinct row per frozen-denominator theorem and per security disposition (no grouped-premise shortcuts). Classify every premise strictly as: kernel-proved (passed multi-kernel audit + closed vacuity witness quantifying over the claimed input class), implementation-tested obligation (named raw corpus case + killing semantic mutant + failing unfaithful-double demonstration), or deployment transfer (strictly from knowledgeStore.assuranceLedgerSupplyChainAndGovernance.frozenTransferInventory plus explicit technical assumption leaves for con-leche conditional consistency, con-ron Aeneas refinement, compiled-oracle C/LLVM trust where undischarged, lean4export SPOF where Tenet.Olean absent, measured coincident-failure residual, and honest provenance labels). Emit conformance/assurance/assurance-case.json validated by verify-assurance-graph.js (checking every claim has a justified strategy, every evidence node resolves to a closed row, and every conditioning transfer/assumption leaf sits in that claim's support subgraph and prints beside rendered headlines in threat-model.md, runner headers, and release notes). Provide optional informational SACM 2.3 XMI / GSN v3 XML export with no PREMIS round-trip dependency."
+        },
+        {
+          "area": "Nightly soak, versioned release bundle, sunset registry, and multi-effort public benchmark comparison",
+          "work": "Configure .github/workflows/nightly-soak.yml running multiple fuzzing engines over the shared minimized corpus, DST, sealed mutation battery, multi-kernel replay, and N-way interop matrix with hash-chained artifact retention and automatic commit-range bisection on regressions. Package the versioned release bundle (corpus archive, PICS/PIXIT schemas, runner, WASI/OCI live oracle, ledger + assurance graph, SLSA v1.2 + Rekor v2/C2SP/RFC 3161 TSA attestations, dialect/sunset policy >=6 months server / >=18 months client driven strictly by RFC 3161 TSA / witnessed checkpoint timestamps, and public conformance registry schema enforced by the runner). Run conformance/release/benchmark-comparison.js comparing honestly without vanity corpus padding against Cedar (recounting the pinned corpus-tests.tar.gz dynamically at runtime, DRT substrate & throughput, authored vs generated generator LOC, SymCC/SymCert symbolic compiler, unaffiliated implementations), AWS IAM Verus, seL4 Verified Configurations, Bowtie, and Vest/EverParse."
+        },
+        {
+          "area": "Implementer documentation, threat-model synchronization, and fresh-context bundle usability validation",
+          "work": "Write docs/conformance.md and update formal/README.md covering PICS/PIXIT walkthroughs, stdio and binary/FFI adapter guides, WASI live-oracle usage for custom adopter .proto APIs and spec variations, acceptance-relation and coarsening worked examples, raw-boundary duties (latest Protobuf Editions, no proto2, AIP-161, AIP-127, presence), DST/trace modes, complexity limits, MCP 2026-07-28 + AuthZEN/COAZ-MCP consent, clean-room bundle guide, registry/sunset enforcement, verbatim coincident-failure summary, and fixture-evaluator fencing backed by negative corpus cases per client class (missing envelope fields and expired frames discarded; blanket fixture mutant fails runner). Synchronize docs/security/threat-model.md §4.2-§8.2 completely (every §7.1 command verified passing; every §8.2 obligation linked to PICS/ledger). Validate usability through an isolated fresh-context adapter-building run from the release bundle alone (honestly recording provenance if agent-executed)."
+        },
+        {
+          "area": "Final adversarial audit and machine-checked residual-risk declaration",
+          "work": "Publish conformance/audit/provenance-lineage.json detailing authorship lineage, generation tooling, and honest provenance qualification for every repository artifact. Execute a thorough final adversarial audit inspecting adapter-trust boundaries, judge-to-proof binding, generator non-triviality, always-refuse vacuous adapters, divergence dispositions, multi-kernel CI logs, and SLSA v1.2 + Rekor v2 verification proofs — explicitly labeled 'internal pre-audit (non-independent)' when executed inside the agent pool, accompanied by a self-contained external-auditor handoff pack ready whenever Hana commissions an external audit. Verify every bundle-reproducible zero-Lean gate passes on a clean Node-only environment while full repository gates pass in CI. Run conformance/audit/residual-risk-declaration.js to machine-recompute every residual sink category (open/boundary rows, deployment transfers, manual statements, oracle-incomplete surfaces, survivors, unclaimable cells, single-pipeline artifacts) and headline any unmet clause verbatim in final-audit-report.md and the completion report to Hana."
+        }
+      ],
+      "verificationCommands": [
+        "node hack/formal/gen-ledger-table.js --check",
+        "node conformance/assurance/verify-assurance-graph.js",
+        "node conformance/release/package-release.js --verify-clean-node",
+        "node conformance/release/benchmark-comparison.js",
+        "node conformance/audit/residual-risk-declaration.js",
+        "gmake -j check && gmake verify-formal && gmake conformance-check"
+      ],
+      "acceptance": "Every security headline and theorem premise is transparently accounted for in a per-theorem ledger and open machine-checked JSON assurance graph (never presenting conditional transfers as unconditional), a clean Node-only consumer can download the signed versioned release bundle and reproduce every bundle-scoped conformance check plus live custom-.proto evaluation via the WASI oracle, docs/conformance.md enables a fresh-context adapter run without author help, docs/security/threat-model.md matches every live gate, and the final adversarial audit plus machine-checked residual-risk declaration report every remaining assumption and provenance boundary honestly.",
+      "acceptanceCriteria": [
+        "gen-ledger-table.js extracts premises mechanically from compiled Lean theorem types with no grouped-premise shortcuts, strictly bounded to the frozen transfer inventory plus ledgered technical assumptions; verify-assurance-graph.js passes (and fails planted negative graphs with unsupported claims, unlisted transfers, or missing subgraph assumption leaves); rendered threat-model headlines and runner headers print conditioning transfers/assumptions verbatim.",
+        "Release bundle reproduces every bundle-scoped zero-Lean gate on a clean Node-only environment; runner demonstrably rejects lapsed/revoked corpus or protocol versions using RFC 3161 TSA / witnessed checkpoint timestamps; benchmark-comparison.js dynamically recounts Cedar's pinned tarball and compares Cedar (including SymCC), AWS IAM Verus, seL4, Bowtie, and Vest honestly.",
+        "docs/conformance.md and docs/security/threat-model.md §4.2-§8.2 pass all listed gate commands and fixture-fencing negative cases (blanket fixture mutant demonstrably fails runner.js); isolated fresh-context adapter run from the release bundle succeeds with honest provenance recorded.",
+        "provenance-lineage.json, final-audit-report.md (honestly labeled + external-auditor handoff pack), and residual-risk-declaration.js machine-recomputed sink categories match live repository artifacts (tested against a planted stale-declaration mismatch) with no overstated assurance claims."
+      ],
+      "status": "Not Started"
+    }
+  ],
+  "continuousVerification": {
+    "task": "Run focused checks while bytes change and the full verification pipeline at every task boundary",
+    "description": "Use the narrowest relevant check (single parity suite, corpus shard, mutant, or Lean module) during active edits. At every task boundary on settled bytes — before marking Done or committing — run the complete task-relevant pipeline while honoring the Lean sole-builder rule (never run concurrent Lean builds alongside verify-formal or record-formal). Run gmake record-formal only after intentional spec/formal changes with full diff review.",
+    "failPolicy": "Stop immediately on any test failure, non-determinism in deterministic gates, missing-binary skip, timing flakiness, or race condition and fix before proceeding.",
+    "testCoverage": "Measure adequacy across concrete assurance dimensions rather than raw line coverage: compiled-environment per-root kernel-reducibility closures, fidelity-registry traceability, PICS/PIXIT axis and cell validity, raw-boundary lossy-representation tier verification, generator feature/size-distribution/covering-array coverage, deduplicated behavioral-signature mutation kill rates and valid/invalid input/output suite adequacy, Spec-Harness Hoare and TrojanSpec-Bench faithfulness outcomes, closed kernel vacuity across every frozen-denominator theorem, DST/Shuttle/PObserve/Porcupine/Elle outcomes, independent-comparator multi-kernel verdicts with Linux wall time and peak RSS, coincident-failure analysis, and distinct-environment reproducible-build digest equality.",
+    "commands": [
+      "gmake -j check",
+      "gmake verify-formal",
+      "gmake conformance-check"
+    ]
+  },
+  "finalEnforcementProtocol": [
+    {
+      "reminder": "Internal session working memory only: commit every enduring ruling, report, ledger, guide, and residual-risk statement to real repository files and summarize concisely to Hana in chat."
+    },
+    {
+      "reminder": "Every approach in knowledgeStore.mandatoryVerificationPortfolio is required — none is optional. Interrogate green checks adversarially, fix root-cause model deficiencies rather than rationalizing around them, and trigger a replanFocus entry whenever execution reveals an unforeseen weakness."
+    },
+    {
+      "reminder": "Lean sole-builder and single-file lockstep: run Lean builds serially via gmake, synchronize index.html with protos, Lean, harness, sync-manifest, and threat-model via gmake record-formal, and validate blueprint.json via python3 -m json.tool after every text edit."
+    },
+    {
+      "reminder": "Latest Protobuf revision only (reject proto2), no inventory-count slop, no estimates/priorities/arcane IDs, honest zero-budget provenance labeling, and conditional guarantees always stated alongside their premises."
+    }
+  ]
+}

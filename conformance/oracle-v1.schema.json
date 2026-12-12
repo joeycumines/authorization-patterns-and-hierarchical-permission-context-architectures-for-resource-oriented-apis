@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joeycumines/authorization-patterns/conformance/oracle-v1.schema.json",
+  "title": "Authz oracle line-JSON protocol v1",
+  "description": "One JSON request per line on stdin, exactly one JSON response per line on stdout. This is the internal differential backend of the specification repository, not yet a hardened public surface: a public runner must add input caps, per-case timeouts and crash isolation (see the oracle-protocol task in blueprint.json).",
+  "version": "v1",
+  "ops": [
+    "authorize",
+    "batch",
+    "batchRequest",
+    "bindings",
+    "cacheKey",
+    "contextValid",
+    "create",
+    "decide",
+    "decideRequest",
+    "descriptor",
+    "descriptorEtag",
+    "directClaims",
+    "directPolicy",
+    "directSnapshotToken",
+    "effectDiff",
+    "effectiveMask",
+    "error",
+    "etagHash",
+    "evaluate",
+    "evaluateScope",
+    "expand",
+    "expireTime",
+    "fixtureOffer",
+    "grantPolicy",
+    "lookupRequest",
+    "mcpToolAnnotations",
+    "capabilityDiff",
+    "methodAvailable",
+    "methodOffer",
+    "minSnapshot",
+    "offer",
+    "offerDetailed",
+    "offerPartial",
+    "project",
+    "query",
+    "read",
+    "region",
+    "regionAllowed",
+    "resolve",
+    "rootTrace",
+    "searchRefusedUpFront",
+    "segment",
+    "stamp",
+    "store",
+    "trace",
+    "usableAt",
+    "usableRegions",
+    "validateRoleSelectors",
+    "widenName",
+    "wildcardGet",
+    "zeroMatch"
+  ],
+  "request": {
+    "description": "The op discriminates the payload; op-specific fields are defined by Authz.Oracle.handle.",
+    "type": "object",
+    "required": [
+      "op"
+    ],
+    "properties": {
+      "op": {
+        "enum": [
+          "authorize",
+          "batch",
+          "batchRequest",
+          "bindings",
+          "cacheKey",
+          "contextValid",
+          "create",
+          "decide",
+          "decideRequest",
+          "descriptor",
+          "descriptorEtag",
+          "directClaims",
+          "directPolicy",
+          "directSnapshotToken",
+          "effectDiff",
+          "effectiveMask",
+          "error",
+          "etagHash",
+          "evaluate",
+          "evaluateScope",
+          "expand",
+          "expireTime",
+          "fixtureOffer",
+          "grantPolicy",
+          "lookupRequest",
+          "mcpToolAnnotations",
+          "capabilityDiff",
+          "methodAvailable",
+          "methodOffer",
+          "minSnapshot",
+          "offer",
+          "offerDetailed",
+          "offerPartial",
+          "project",
+          "query",
+          "read",
+          "region",
+          "regionAllowed",
+          "resolve",
+          "rootTrace",
+          "searchRefusedUpFront",
+          "segment",
+          "stamp",
+          "store",
+          "trace",
+          "usableAt",
+          "usableRegions",
+          "validateRoleSelectors",
+          "widenName",
+          "wildcardGet",
+          "zeroMatch"
+        ]
+      }
+    }
+  },
+  "response": {
+    "description": "Exactly one arm per record: a successful value or an isolated error.",
+    "type": "object",
+    "oneOf": [
+      {
+        "required": [
+          "ok"
+        ]
+      },
+      {
+        "required": [
+          "error"
+        ]
+      }
+    ],
+    "properties": {
+      "ok": {},
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "verdicts": [
+    "pass",
+    "fail",
+    "skip",
+    "not-applicable",
+    "inconclusive",
+    "error"
+  ],
+  "verdictSemantics": {
+    "pass": "the IUT's output satisfies the acceptance relation for the case",
+    "fail": "the IUT's output violates the acceptance relation",
+    "skip": "the case was not executed (PICS filtered or unavailable dependency)",
+    "not-applicable": "the case does not apply to the claimed PICS cells",
+    "inconclusive": "the case could not be decided: timeout, resource limit, or an environment failure; never a pass",
+    "error": "the harness or adapter errored; distinct from an IUT failure"
+  },
+  "limits": {
+    "source": "PIXIT limits (maxInputBytes, timeoutMs)",
+    "onExceed": "inconclusive"
+  },
+  "delegation": {
+    "phases": [
+      "descriptor-interpretation",
+      "target-binding",
+      "authorization-decision",
+      "projection",
+      "request-evaluation",
+      "client-evaluation",
+      "wire-codec"
+    ],
+    "never": [
+      "descriptor-interpretation"
+    ],
+    "evaluatorOnly": [
+      "request-evaluation",
+      "client-evaluation"
+    ],
+    "rule": "An adapter may delegate only phases it does not claim as an IUT. Descriptor interpretation is never delegable: it is the likeliest divergence point (index.html 4.2), and delegating it would manufacture false conformance. Evaluator-only client classes may delegate evaluation phases, labelled as delegated in the report."
+  }
+}

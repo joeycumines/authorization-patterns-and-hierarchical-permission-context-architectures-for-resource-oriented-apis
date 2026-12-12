@@ -19,11 +19,11 @@ the schema identified a custom or streaming RPC. -/
 def MethodDecl.addressedTarget? (m : MethodDecl) (d : Descriptor) : Option ResourceTarget := do
   guard (!m.partialSource.any (fun source => source.clientStreaming.getD false || source.serverStreaming.getD false))
   if m.requestFields.isSome || m.requestShapeKnown == some true || m.resourceTarget.isSome then return ← m.resourceTarget
-  let rpc ← (m.name.splitOn "/").getLast?
+  let rpc ← (splitOnString "/" m.name).getLast?
   m.requirements.findSome? fun r => do
     guard (!r.perItem && !r.parentOf && r.condition.isNone)
     let res ← d.resources.find? (·.resourceType == r.info.resourceType)
-    let singular ← (res.resourceType.splitOn "/").getLast?
+    let singular ← (splitOnString "/" res.resourceType).getLast?
     let singularName := r.kind == .resource && r.field == some "name" &&
       (rpc == "Get" ++ singular || rpc == "Delete" ++ singular)
     let list := res.plural.any (fun plural => rpc == "List" ++ plural.capitalize) &&
@@ -39,7 +39,7 @@ private def MethodDecl.readTargetFor (method : MethodDecl) (d : Descriptor)
     (resourceType rpc op : String) : Option ResourceTarget := do
   let target ← method.addressedTarget? d
   guard (target.resourceType == resourceType && target.valid d &&
-    (method.name.splitOn "/").getLast? == some rpc && method.disposition == .requirements &&
+    (splitOnString "/" method.name).getLast? == some rpc && method.disposition == .requirements &&
     method.writes.isNone && method.itemFilter.isNone && method.partialSuccess == .never &&
     !method.requirements.isEmpty && !method.requirements.any (·.perItem))
   guard (if op == "get" then target.kind == .resource && target.field == some "name"
@@ -49,7 +49,7 @@ private def MethodDecl.readTargetFor (method : MethodDecl) (d : Descriptor)
 private def Descriptor.readRpc? (d : Descriptor) (resourceType op : String) : Option String := do
   let res ← d.resourceFor resourceType
   match op with
-  | "get" => (resourceType.splitOn "/").getLast?.map ("Get" ++ ·)
+  | "get" => (splitOnString "/" resourceType).getLast?.map ("Get" ++ ·)
   | "list" => res.plural.map (fun p => "List" ++ p.capitalize)
   | _ => none
 
@@ -91,7 +91,16 @@ def requestField (request : Json) (field : String) := (request.getObjVal? field)
 def fieldArray (request : Json) (field : String) :=
   ((requestField request field).getArr?).toOption.getD #[]
 
-private def asPath (value : Json) : Option Path := (Lean.fromJson? value).toOption
+/-- Kernel-reducible path decoder: an array of strings, the same accepted
+language as the derived `FromJson` instance for `Path`. The derived instance for
+lists does not reduce reliably in the kernel, which blocks closed witnesses
+about supplied names. -/
+private def asPath (value : Json) : Option Path :=
+  match value with
+  | .arr values => values.toList.mapM fun
+    | .str s => some s
+    | _ => none
+  | _ => none
 
 private def countArrayFields (request : Json) (matchesField : String → Bool) : Nat :=
   ((request.getObj?).toOption.map (·.toList)).getD [] |>.foldl (fun n (k,v) =>
@@ -155,7 +164,8 @@ private def bindValue (d : Descriptor) (m : MethodDecl) (r : Requirement) {reque
   let supplied := if inheritParent && !emptyParent parent then suppliedPath parent (.field "parent")
     else if empty then some ⟨[], Or.inl rfl⟩ else suppliedPath raw origin
   let some ⟨supplied, suppliedHere⟩ := supplied | return none
-  if !supplied.all (fun s => s == "-" || segmentOk s) then return none
+  -- Normative application limits (§4.4): one resource name is at most 256 segments and 64 KiB.
+  if !nameWithinLimits supplied || !supplied.all (fun s => s == "-" || segmentOk s) then return none
   if (r.perItem || r.parentOf) && supplied.contains "-" then return none
   let patterns := if r.parentOf then (d.resourceFor r.info.resourceType).elim [] (·.patterns)
     else r.patterns
@@ -200,7 +210,7 @@ private def bindRequirement (d : Descriptor) (m : MethodDecl) (r : Requirement) 
   if r.condition.isSome && !byItem && requestField request condition != .bool true then return none
   let raw := requestField request field
   let malformedItems := r.perItem && raw != .null && !raw.getArr?.isOk
-  let container := ((field.splitOn "[]").headD "") ++ "[]"
+  let container := ((splitOnString "[]" field).headD "") ++ "[]"
   let flags := fieldArray request condition
   let useFlags := byItem && !((m.hoistedItemField? condition).any (fun k => requestField request k == .bool true))
   if useFlags && !flags.contains (.bool true) then return none
@@ -266,7 +276,10 @@ private def fieldGuardBindingsIn (d : Descriptor) (m : MethodDecl) (request : Js
     let mut targets := []
     let mut missing := []
     for i in indices do
-      let writeSet := FieldGuards.written m request i (upsertFor m request i)
+      -- Normative application limits (§4.4): an over-limit update mask is an
+      -- unknown write set, so every guard is selected rather than none.
+      let writeSet := if m.writes == some "update" && FieldGuards.maskOverLimit m request i then none
+        else FieldGuards.written m request i (upsertFor m request i)
       if !writeSet.all (fun ps => fields.any (FieldGuards.touches ps)) then continue
       let sources := base.targets.filter (·.1 == i)
       let parents := (upsert.toList.flatMap (·.targets)).filter (·.1 == i)
@@ -378,5 +391,24 @@ def offerRequest (d : Descriptor) (state : ClientState) (methodName : String)
   let result := offerPartial state domains ceiling outer items now maximum
   if result.operation == .defer then return .single .defer
   return .partialBatch result
+
+/-- The reason-bearing counterpart of `offerRequest`, modeled exactly where the
+JS `offerDetailed` surface is a plain verdict object: a statically available,
+declarative, non-partial method. Other cases are refused (the JS surface has
+reasons for availability and per-item results that are not modeled yet). -/
+def offerRequestDetailed (d : Descriptor) (state : ClientState) (methodName : String)
+    (request : Json) (now : Nat) (ceiling : Ceiling := none)
+    (unresolved : Path → Option (List Nat) := fun _ => some [])
+    (guards : GuardBindings := fun _ _ _ _ => []) (maximum : Option Profile := some .scopedClaims) :
+    Except String DetailedVerdict := do
+  let method := d.method? methodName
+  unless methodAvailable method ceiling do throw "unavailable"
+  let some m := method | throw "defer"
+  unless m.disposition == .requirements do throw "defer"
+  if partialFor m request then throw "partial"
+  let reqs := offerBindings d m request unresolved guards
+  let domains := d.keyDomains
+  let state := if state.service = d.service then state else { state with history := [] }
+  return offerDetailed state domains ceiling (reqs.map (·.forClient none)) now maximum
 
 end Authz

@@ -1,0 +1,32 @@
+// Proto3 explicit presence: `optional` fields carry proto3_optional and a
+// synthetic oneof that Field Guards presence must never treat as a real arm.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+
+  string name = 1;
+  optional string display_name = 2;
+}
+
+message GetWidgetRequest {
+  optional string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

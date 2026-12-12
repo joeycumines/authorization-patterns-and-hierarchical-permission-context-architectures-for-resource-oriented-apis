@@ -1,6 +1,6 @@
 import Authz.Policy
 import Authz.Trie
-import Std.Time.Format
+import Authz.Timestamp
 
 namespace Authz
 
@@ -19,7 +19,7 @@ instance : Lean.FromJson ClientContext where
   fromJson? j := do
     let requested := match j.getObjVal? "requestedAnchors" with
       | .error _ => some []
-      | .ok value => (Lean.fromJson? (α := List Path) value).toOption
+      | .ok value => decodePaths value
     return {
       anchor := ← j.getObjValAs? Path "anchor"
       claims := ← Lean.fromJson? ((j.getObjVal? "claims").toOption.getD (.arr #[]))
@@ -137,6 +137,32 @@ def snapshotAction (s : ClientState) (request : SnapshotTicket) (r : SnapshotRep
   else if same then .merge
   else .advance
 
+/-- How many of the newest frames are retained: at most 4096 frames, and frames
+of at most 256 snapshot tokens (§4.4). The history is newest first, so a prefix
+is kept and nothing older than the 257th newest token survives. -/
+def Frame.retainedCount.go (seen : List String) : List Frame → Nat
+  | [] => 0
+  | f :: fs =>
+    if seen.contains f.reply.token then 1 + go seen fs
+    else if seen.length < 256 then 1 + go (f.reply.token :: seen) fs
+    else 0
+
+def Frame.retainedCount : List Frame → Nat
+  | [] => 0
+  | f :: fs => min (1 + Frame.retainedCount.go [f.reply.token] fs) 4096
+
+theorem Frame.retainedCount_pos (f : Frame) (fs : List Frame) : 0 < Frame.retainedCount (f :: fs) := by
+  unfold Frame.retainedCount
+  have h : 0 < 1 + Frame.retainedCount.go [f.reply.token] fs := by omega
+  exact Nat.lt_min.mpr ⟨h, by decide⟩
+
+/-- The retained history is a prefix of the newest frames. -/
+def Frame.retain (frames : List Frame) : List Frame := frames.take (Frame.retainedCount frames)
+
+theorem Frame.mem_retain {f : Frame} {xs : List Frame} (h : f ∈ Frame.retain xs) : f ∈ xs := by
+  unfold Frame.retain at h
+  exact List.Sublist.subset (List.take_sublist _ _) h
+
 def acceptSnapshot (s : ClientState) (request : SnapshotTicket) (r : SnapshotReply)
     (now : Nat) (maxProfile : Profile := request.maxProfile) (expectedService : Option String := none) : ClientState :=
   let action := snapshotAction s request r now maxProfile expectedService
@@ -150,7 +176,7 @@ def acceptSnapshot (s : ClientState) (request : SnapshotTicket) (r : SnapshotRep
     token := some r.token
     loadedEtag := s.loadedEtag.or (some r.descriptorEtag)
     lastEtag := some r.descriptorEtag
-    history := frame :: (if reset then [] else s.history) }
+    history := Frame.retain (frame :: (if reset then [] else s.history)) }
 
 def intersectsTarget : Path → Path → Bool
   | [], _ => true
@@ -249,23 +275,12 @@ def responseKind (value : Json) (native : Bool) : Option Kind := do
   | _ => match ← natural value with
     | 1 => some .allow | 2 => some .deny | 3 => some .conditional | _ => none
 
-/-- Snapshot clocks have millisecond resolution. Parse the offset and validate
-calendar fields using the standard ISO 8601 implementation. -/
-private def timestamp (value : Json) : Option Nat := do
+/-- Snapshot clocks have millisecond resolution. The string form follows the
+normative RFC 3339 grammar (§3.8) through the structural parser in
+`Authz.Timestamp`; receipt clocks are non-negative milliseconds since the epoch. -/
+def timestamp (value : Json) : Option Nat := do
   if let .str s := value then
-    guard (s.length ≥ 20 && s.length ≤ 35 && s.take 4 != "0000")
-    let base := (s.take 19).toString
-    let rest := s.drop 19
-    let (ms, zone) ← if rest.startsWith "." then do
-      let sub := rest.drop 1
-      let fraction := (sub.takeWhile Char.isDigit).toString
-      guard (!fraction.isEmpty && fraction.length ≤ 9)
-      let ms ← ((fraction ++ "00").take 3).toString.toNat?
-      pure (ms, (sub.drop fraction.length).toString)
-    else pure (0, rest.toString)
-    guard (zone == "Z" || (zone.length == 6 && (zone.startsWith "+" || zone.startsWith "-")))
-    let parsed ← (Std.Time.DateTime.fromISO8601String (base ++ zone)).toOption
-    return (parsed.toTimestamp.toMillisecondsSinceUnixEpoch.val + (ms : Int)).toNat
+    return ← Timestamp.parse s.toList
   let n ← natural value
   guard (n ≤ 9007199254740991)
   return n
@@ -274,7 +289,7 @@ private def timestamp (value : Json) : Option Nat := do
 A tagged arm retains its resource/collection assertion until its keys are known. -/
 def part (j : Json) (protoJson : Bool) : Option (Path × Option Scope) := do
   if !protoJson then
-    if let .ok path := fromJson? (α := Path) j then
+    if let some path := decodePath j then
       guard (pathOk path)
       return (path, none)
     if j == .str "serviceRoot" then return ([], some .serviceRoot)
@@ -335,7 +350,7 @@ def group (keys : KeyDomains) (sets : List (Nat × List String)) (profile : Prof
   let (path, arm) ← part (← ((j.getObjVal? "scope").toOption <|> (j.getObjVal? "path").toOption)) protoJson
   guard ((j.getObjVal? "scope").isOk == arm.isSome)
   if let .ok spelling := j.getObjVal? "path" then
-    guard ((fromJson? (α := Path) spelling).toOption == some path)
+    guard (decodePath spelling == some path)
   let holes ← (← (repeated (α := Json) j "holes" protoJson).toOption).mapM (part · protoJson)
   checkedGroupValues j keys profile anchor expanded selected kind path arm holes
   return ⟨selected, kind, path, holes.map Prod.fst⟩
@@ -420,8 +435,13 @@ private def checkedContexts (keys : KeyDomains) (declared : Option Profile) (inp
       ∀ cl ∈ c.claims, RawOrigin keys input nativeKinds protoJson c.anchor cl }) := do
   let ⟨wire,hw⟩ ← observedOk (groupedFields input protoJson)
   let ⟨table,ht⟩ ← observedOk (wireList wire "keySets" protoJson)
+  -- Normative application limits (§4.4): a response is refused before any
+  -- expansion work. The counts are the delivered wire entries.
+  if table.length > 4096 then throw "more than 4096 key sets in one response"
   let sets ← checkedTable table protoJson
+  if sets.val.any (fun (_, keys) => keys.length > 4096) then throw "more than 4096 keys in one key set"
   let ⟨entries,he⟩ ← observedOk (wireList wire "contexts" protoJson)
+  if entries.length > 4096 then throw "more than 4096 contexts in one response"
   let mut anchors : List Path := []
   let mut requested : List Path := []
   let mut result := #[]
@@ -445,6 +465,11 @@ private def checkedContexts (keys : KeyDomains) (declared : Option Profile) (inp
     let .ok ⟨raw,hl⟩ := observedOk (wireList c "claims" protoJson) | continue
     if profile == .grantShaped && (c.getObjVal? "requiresScopedClaims").toOption == some (.bool true) then continue
     let some ⟨groups,hg⟩ := observedSome (raw.mapM (group keys sets.val profile anchor (wire.getObjVal? "keySets").isOk nativeKinds protoJson)) | continue
+    -- Normative application limits (§4.4): an over-limit name is discarded like a
+    -- malformed one, and the claim count is refused before the expansion is built.
+    if !nameWithinLimits anchor || !asks.all nameWithinLimits ||
+        groups.any (fun g => !nameWithinLimits g.path || g.holes.any (!nameWithinLimits ·)) then continue
+    if (groups.map (fun g => g.keys.length)).sum > 8192 then throw "more than 8192 claims in one context"
     let claims := groups.flatMap Group.expand
     let expires := match c.getObjVal? "expireTime", c.getObjVal? "expires" with
       | .ok v, _ => some ((timestamp v).getD 0)
@@ -728,12 +753,44 @@ structure ActiveRequirement where
   deferBinding : Bool := false
   deriving Repr, Lean.FromJson, Lean.ToJson
 
+/-- The policy fold over every bound target. -/
+def offerFold (s : ClientState) (keys : KeyDomains) (requirements : List ActiveRequirement)
+    (now : Nat) (maximum : Option Profile) : Verdict :=
+  combine ((requirements.flatMap (·.targets)).map fun t => evaluateBinding s keys t now maximum)
+
 def offer (s : ClientState) (keys : KeyDomains) (ceiling : Ceiling)
     (requirements : List ActiveRequirement) (now : Nat) (maximum : Option Profile := some .scopedClaims) : Verdict :=
   if requirements.isEmpty then .defer
   else if requirements.any (fun r => !ceiling.permits r.info) then .deny
   else if requirements.any (fun r => r.deferBinding || r.targets.isEmpty) then .defer
-  else combine ((requirements.flatMap (·.targets)).map fun t => evaluateBinding s keys t now maximum)
+  else offerFold s keys requirements now maximum
+
+/-- Why a detailed offer refuses: the credential ceiling or the policy fold. -/
+inductive OfferReason where
+  | ceiling | policy
+  deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
+
+/-- A verdict with its justification, the model of the JS `offerDetailed`
+surface for singular and atomic offers. -/
+structure DetailedVerdict where
+  verdict : Verdict
+  reason : Option OfferReason := none
+  deriving DecidableEq, Repr, Lean.FromJson, Lean.ToJson
+
+def offerDetailed (s : ClientState) (keys : KeyDomains) (ceiling : Ceiling)
+    (requirements : List ActiveRequirement) (now : Nat) (maximum : Option Profile := some .scopedClaims) : DetailedVerdict :=
+  if requirements.isEmpty then ⟨.defer, none⟩
+  else if requirements.any (fun r => !ceiling.permits r.info) then ⟨.deny, some .ceiling⟩
+  else if requirements.any (fun r => r.deferBinding || r.targets.isEmpty) then ⟨.defer, none⟩
+  else
+    let v := offerFold s keys requirements now maximum
+    ⟨v, if v == .deny then some .policy else none⟩
+
+theorem offerDetailed_verdict {s keys ceiling requirements now maximum} :
+    (offerDetailed s keys ceiling requirements now maximum).verdict =
+      offer s keys ceiling requirements now maximum := by
+  unfold offerDetailed offer
+  repeat (split <;> simp_all)
 
 structure PartialOffer where
   operation : Verdict

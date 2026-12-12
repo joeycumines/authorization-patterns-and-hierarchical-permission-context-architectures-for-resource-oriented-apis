@@ -1,0 +1,29 @@
+// An Invalid-group fixture: parent_target on a child_type field.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message CreateWidgetRequest {
+  string parent = 1 [(google.api.resource_reference) = { child_type: "widgets.example/Widget" }];
+}
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc MakeWidget(CreateWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements { access_class: CREATE operation: "make" parent_target: true target_field: "parent" }
+    };
+  }
+}

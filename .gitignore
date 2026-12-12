@@ -2,3 +2,4 @@
 /build/md/
 /config.mk
 /hack/node_modules/
+/example/workspace-*

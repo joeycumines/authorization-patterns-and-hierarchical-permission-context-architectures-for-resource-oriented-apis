@@ -1,0 +1,31 @@
+// Minimal stand-in for google/api/resource.proto so descriptor fixtures are
+// self-contained. Extension numbers match the published googleapis contract
+// (1053 resource, 1055 resource_reference); only the fields the fixtures use
+// are declared.
+syntax = "proto3";
+
+package google.api;
+
+import "google/protobuf/descriptor.proto";
+
+message ResourceDescriptor {
+  string type = 1;
+  repeated string pattern = 2;
+  string name_field = 3;
+  string history = 4;
+  string plural = 5;
+  string singular = 6;
+}
+
+message ResourceReference {
+  string type = 1;
+  string child_type = 2;
+}
+
+extend google.protobuf.MessageOptions {
+  ResourceDescriptor resource = 1053;
+}
+
+extend google.protobuf.FieldOptions {
+  ResourceReference resource_reference = 1055;
+}

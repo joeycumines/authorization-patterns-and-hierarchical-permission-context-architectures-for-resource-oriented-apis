@@ -1,0 +1,39 @@
+// An Invalid-group fixture: resources span two service prefixes and no
+// api_service is declared (index.html 4.2 rule 1).
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message Gadget {
+  option (google.api.resource) = {
+    type: "gadgets.example/Gadget"
+    pattern: "gadgets/{gadget}"
+    plural: "gadgets"
+    singular: "gadget"
+  };
+  string name = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

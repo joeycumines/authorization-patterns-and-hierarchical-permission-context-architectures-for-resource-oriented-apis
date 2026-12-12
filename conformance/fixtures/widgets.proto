@@ -1,0 +1,72 @@
+// A raw-descriptor fixture for the independent ingestion path. It exercises
+// AIP resource annotations, child_type parent fields, a standard AIP-131 Get,
+// a custom method with an explicit READ requirement, and a root-bound
+// operation, so the reference decoder must derive methods, requirements, keys
+// and effects from bytes alone.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+
+  string name = 1;
+  string display_name = 2;
+}
+
+message Team {
+  option (google.api.resource) = {
+    type: "widgets.example/Team"
+    pattern: "companies/{company}/teams/{team}"
+    plural: "teams"
+    singular: "team"
+  };
+
+  string name = 1;
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+message ListWidgetsRequest {
+  string parent = 1 [(google.api.resource_reference) = { child_type: "widgets.example/Widget" }];
+}
+
+message ListWidgetsResponse {
+  repeated Widget widgets = 1;
+}
+
+message InspectWidgetRequest {
+  string name = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
+    option (authz.v1.method) = { standard: {} };
+  }
+
+  rpc InspectWidget(InspectWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements: {
+        access_class: READ
+        operation: "inspect"
+        target_field: "name"
+      }
+    };
+  }
+}

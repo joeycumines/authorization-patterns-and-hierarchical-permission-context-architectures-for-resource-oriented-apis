@@ -129,7 +129,7 @@ private def groupContext (v : View) (names : List (Path × Path)) (ctx : Context
     (form, ((ctx.claims.filter (fun c => shape v c == form)).map Claim.key).eraseDups.mergeSort (fun a b => utf16Units a ≤ utf16Units b))
   ⟨ctx.anchor, asked, groups, ctx.descendantsOmitted⟩
 
-private def answer (v : View) (w : World) (stamp : Stamp) (names : List (Path × Path)) : Response :=
+def answer (v : View) (w : World) (stamp : Stamp) (names : List (Path × Path)) : Response :=
   pack stamp v.profile (((names.map Prod.snd).eraseDups.mergeSort nameLE).map fun anchor =>
     groupContext v names (projectContext w.rules v.keys v.resources anchor v.profile (v.options anchor)))
 
@@ -190,8 +190,8 @@ private theorem checked_names {v w} (subject : String) (valid : ValidMappings v 
 /-- Validate the request and its resolved resource anchors before projection. -/
 def requestedNames (v : View) (w : World) (subject : String) (asked : List Path) :
     Except Disclosure.Status (List (Path × Path)) :=
-  if asked.isEmpty || (asked.eraseDups.length != asked.length) ||
-      !asked.all (fun p => pathOk p && (p.isEmpty || scopeTag v p == .resource p)) then .error .invalidArgument
+  if asked.isEmpty || asked.length > 1024 || (asked.eraseDups.length != asked.length) ||
+      !asked.all (fun p => pathOk p && nameWithinLimits p && (p.isEmpty || scopeTag v p == .resource p)) then .error .invalidArgument
   else if !w.rules.all (v.resources.validSite ·.path) then .error .serverFault
   else do
     let names ← checkedNames v w subject asked

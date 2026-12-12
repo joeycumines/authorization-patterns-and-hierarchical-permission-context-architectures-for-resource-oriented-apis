@@ -1,0 +1,21 @@
+// An Invalid-group fixture (§4.2 build-rejection row 1): no local resource types and api_service unset,
+// outside a pure handler_policy service (this service leaves an RPC undeclared).
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+
+service WidgetService {
+  option (authz.v1.service) = { required: false };
+  rpc GetSomething(GetSomethingRequest) returns (GetSomethingResponse) {
+    option (authz.v1.method) = { handler_policy: "something" };
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc Legacy(LegacyRequest) returns (LegacyResponse);
+}
+
+message GetSomethingRequest {}
+message GetSomethingResponse {}
+message LegacyRequest {}
+message LegacyResponse {}

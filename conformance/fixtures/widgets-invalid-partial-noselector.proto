@@ -1,0 +1,33 @@
+// An Invalid-group fixture (§4.2 build-rejection row 5): REQUEST_SELECTED partial success on a
+// method whose request has no return_partial_success field.
+syntax = "proto3";
+
+package widgets.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+import "google/longrunning/operations.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message ReviewWidgetsRequest {
+  repeated string names = 1 [(google.api.resource_reference) = { type: "widgets.example/Widget" }];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+  rpc ReviewWidgets(ReviewWidgetsRequest) returns (google.longrunning.Operation) {
+    option (authz.v1.method) = {
+      requirements { access_class: UPDATE operation: "review" target_field: "names[]" }
+      partial_success: REQUEST_SELECTED
+    };
+  }
+}

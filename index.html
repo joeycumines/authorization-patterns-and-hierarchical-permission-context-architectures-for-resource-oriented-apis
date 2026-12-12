@@ -1904,6 +1904,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
           </div>
 
           <p>The remedy is that all matching, on server and client, parses a name into a service and a flat list of validated segments. A scope <span class="math"><i>s</i></span> covers a target <span class="math"><i>r</i></span> if and only if they belong to the same service, <span class="math">len(<i>s</i>) &le; len(<i>r</i>)</span>, and every segment of <span class="math"><i>s</i></span> equals the segment of <span class="math"><i>r</i></span> at the same index. The root's empty list is a prefix of every name, and no tenant scope can be a prefix of the root. Reject empty segments, <code>.</code> and <code>..</code>, the character <code>%</code>, a slash or backslash inside an identifier, and an ID that is just <code>-</code> outside a declared wildcard, since AIP-159 reserves <code>-</code> for wildcards. AIP-122 recommends RFC-1123 DNS characters for resource names, advises against characters that require URL-escaping, and prefers RFC-1034 lowercase characters for user-specified resource IDs <a class="cite" data-cite="2">[2]</a>. An API ingesting free-text external identifiers should assign a URL-safe resource ID or declare affected methods as handler policies.</p>
+          <p>That rejection list is the complete per-segment rule: every other segment string is accepted as written, including uppercase letters, <code>@</code>, spaces and non-ASCII text, and the RFC-1123/RFC-1034 character advice is a recommendation for APIs choosing IDs rather than a conformance requirement. Whole names are bounded by the finite limits in §4.4 (at most 256 segments and 64 KiB), which transport and deployment limits may narrow further; a string that is not valid Unicode text (such as an unpaired surrogate) is accepted by the segment rule exactly like any other non-rejected string, and APIs should not generate such names.</p>
           <p>This segment rule governs every name bound to a requirement, every anchor, claim scope and hole, every grant scope, and every canonical name produced by resolving an alias. A malformed grant scope or resolved canonical name is a server fault: fail closed across the whole evaluation or projection. Never skip a malformed grant, because dropping a malformed forbid widens access. A service also may not rewrite a rejected request spelling to a canonical name before matching: because the client compares names segment by segment as written, a rewritten name would fall under one scope on the client and another on the server, causing the client to offer what the server refuses. Any service that must accept such spellings declares the affected methods as handler policies.</p>
 
           <p>An API that accepts a slash inside a terminal ID declares those methods as handler policies. For resource patterns (§4.2), although AIP-4231 permits multiple variables in one segment <a class="cite" data-cite="3">[3]</a>, this specification requires one variable for the entire ID segment, so a compound pattern such as <code>items/{a}_{b}</code> fails the build.</p>
@@ -2085,7 +2086,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
             </table>
           </div>
 
-          <p>The profiles nest: a grant-shaped context is a scoped-claims context that happens to contain only hole-free ALLOW claims. In the other direction, a scoped-claims context is coarsened to a grant-shaped one by dropping every claim that is not a hole-free ALLOW, and dropping a claim is always sound. A client states the highest profile it implements (<code>max_profile</code>), the server never sends more, and a deployment can move between profiles without changing the meaning of anything it has already sent.</p>
+          <p>The profiles nest: a grant-shaped context is a scoped-claims context that happens to contain only hole-free ALLOW claims. In the other direction, a scoped-claims context is coarsened to a grant-shaped one by dropping every claim that is not a hole-free ALLOW, and dropping a claim is always sound. A client states the highest profile it implements (<code>max_profile</code>), the server never sends more, and a deployment can move between profiles without changing the meaning of anything it has already sent. Within that bound the server answers at one profile for the whole response: the highest profile it implements that is at or below <code>max_profile</code> (an omitted or <code>PROFILE_UNSPECIFIED</code> value means Grant-Shaped), never varying the profile per context, and a client MUST accept any profile at or below the one it sent.</p>
 
           <p>A grant-shaped context sends less, yet it proves the same universal guarantee. Every ALLOW claim states that the permission holds everywhere in its scope. Whenever a service supports forbids or conditions, an <strong>indexed Grant-Shaped</strong> or Scoped Claims server must know whether a blocking rule for the key exists anywhere below the claim's scope, including one attached to a single resource; that is the descendant-rule index of §3.6. If the service also enables private rules, omitting a key because of a rule reveals that the rule exists, so §3.6's privacy boundaries bind that server too. A policy of unconditional, non-private permits meets both obligations by construction, which is why Grant-Shaped starts with a direct additive server mode.</p>
 
@@ -2143,6 +2144,8 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
           </ul>
 
           <p>Because each boundary is explicit, systems evolve incrementally without wire breaks. Moving entitlements from an identity-provider session to a native policy store changes only <code>effective_grants(ctx)</code>, adding read replicas or a shared proof cache stays inside the service, and upgrading from direct additive projection to indexed Grant-Shaped or Scoped Claims leaves every declaration, permission key, grant, and wire message intact.</p>
+
+          <p>A deployment that claims one of these combinations can state it machine-readably: <code>conformance/</code> defines a PICS/PIXIT schema for product classes, the three wire profiles and every composable choice above, with a checker that rejects claims this specification cannot honour. A claim declares scope only; the corpus and runner in the same directory are what test it.</p>
 
           <h3 id="p3-claims">3.6 Scoped Claims and Disclosure</h3>
           <p>Services using direct additive projection can skip all of §3.6: an additive policy holds no forbids, conditions, or private rules (§3.5). Services with forbids or conditions and <em>no private rules</em> need only <em>Binding domains, regions, and claim kinds</em>, <em>Cell partitioning and merging</em>, and <em>Descendant-rule index</em> below, and can skip <em>Disclosure principle and privacy boundaries</em> and <em>Policy-plane authoring invariant</em>.</p>
@@ -2205,7 +2208,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
 
           <p>Derive durable visibility from the service root down: a caller can name a resource when they can invoke <code>Get</code> on it or <code>List</code> on its parent, with every active permission of that read backed by a disclosable, unconditional, error-free permit and blocked by no applicable forbid. Exclude hidden permits, and count a group or external-identifier permit only when it sits at a strict ancestor the caller can already name. Row-dependent rules (such as Team B ownership) cannot establish durable visibility because ownership can change without a policy write.</p>
 
-          <p>Under this rule, a direct <code>widgets.get</code> permit at Company A can make <code>companies/A/teams/B/widgets/w1</code> nameable even when the caller cannot list teams; deployments that keep team names confidential declare a team-level privacy boundary. For a local non-represented parent (§3.4), the deployment defines its own visibility rule. A collection is nameable if and only if its parent resource is, because <code>companies/A/teams/B/widgets</code> already names Team B.</p>
+          <p>Under this rule, a direct <code>widgets.get</code> permit at Company A can make <code>companies/A/teams/B/widgets/w1</code> nameable even when the caller cannot list teams; deployments that keep team names confidential declare a team-level privacy boundary. For a local non-represented parent (§3.4) there is no served Get or List to derive from, so the deployment declares its visibility rule as server-side configuration: by default such a parent is not nameable (fail closed), and a deployment may declare it nameable for every caller (a public tenant prefix) or for callers who can already name a served descendant. The declaration is never inferred from the caller's request, and it gates only naming in statuses and unreachable listings (such as AIP-217's <code>unreachable</code>, §4.3), never whether contexts are served for the parent's canonical name (§4.1: a canonical anchor's context reveals nothing about existence). A collection is nameable if and only if its parent resource is, because <code>companies/A/teams/B/widgets</code> already names Team B.</p>
 
           <p>Runtime withholding cannot prevent the one-bit leak of Counterexample 3. If an undeclared private rule appears on a key that previously projected ALLOW, withholding claims at runtime still tells a caller who saw ALLOW yesterday and nothing today that a rule was added. When an undeclared private rule is encountered at runtime, withholding claims for that key above the rule (and at and below it if the rule has a condition or can fail), raising an operator alert, and still returning the response serves only as a last-resort safety net.</p>
 
@@ -2275,7 +2278,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
           </div>
 
           <ul>
-            <li><em>Monotonicity via <code>min_snapshot_token</code>.</em> A client sends its latest retained token floor back as <code>min_snapshot_token</code> on subsequent queries. A server reading from one current source (an authenticated request context, token introspection, or a single primary) computes every reply from current inputs and ignores <code>min_snapshot_token</code> without returning <code>UNAVAILABLE</code>. A server reading from replicas or caches that can lag encodes its internal revision authority, epoch, and monotonic counter inside the opaque token: a replica behind <code>min_snapshot_token</code>, or serving a superseded epoch after failover, refuses with <code>UNAVAILABLE</code> (and a malformed token returns <code>INVALID_ARGUMENT</code>). Tokens from different authorities are not ordered, so a replica answers a floor from another authority normally; switching authorities relies on the policy store retiring the old one first. Replica fencing is independent of wire profile—it composes with direct additive projection, indexed Grant-Shaped, and Scoped Claims alike.</li>
+            <li><em>Monotonicity via <code>min_snapshot_token</code>.</em> A client sends its latest retained token floor back as <code>min_snapshot_token</code> on subsequent queries. A server reading from one current source (an authenticated request context, token introspection, or a single primary) computes every reply from current inputs and ignores <code>min_snapshot_token</code> without returning <code>UNAVAILABLE</code>. A server reading from replicas or caches that can lag encodes its internal revision authority, epoch, and monotonic counter inside the opaque token: a replica behind <code>min_snapshot_token</code>, or serving a superseded epoch after failover, refuses with <code>UNAVAILABLE</code> (and a malformed token returns <code>INVALID_ARGUMENT</code>). Tokens from different authorities are not ordered, so a replica answers a floor from another authority normally; switching authorities relies on the policy store retiring the old one first. Retirement is one-way and authority-driven, never inferred from token order: the policy store publishes its current revision authority, and a replica whose own authority has been retired refuses with <code>UNAVAILABLE</code> (exactly as a superseded epoch does) instead of answering from its stale counter. A retired authority is never reactivated under the same identity, and recovery from a lost authority starts a new epoch or a new authority. A deployment that intentionally runs several live authorities keeps them on one monotonic source, because their tokens are not ordered. Replica fencing is independent of wire profile—it composes with direct additive projection, indexed Grant-Shaped, and Scoped Claims alike.</li>
             <li><em>Multi-Snapshot Clients only — concurrent replies.</em> Stateless per-request and Single-Snapshot Clients skip this rule (§4.4). At dispatch, a Multi-Snapshot Client saves the sign-in session, requested service, effective <code>max_profile</code> (treating omitted or <code>PROFILE_UNSPECIFIED</code> as Grant-Shaped), local subject-reset generation, and sent <code>min_snapshot_token</code>. Every reply (including the first) must match the saved service, stay within the saved profile, and belong to the current session and generation. Within the same subject, a reply carrying the current token merges into it; advancing the token or switching an established subject requires the request's saved floor to equal the current token (even if the reply repeats that token), and a subject change clears the service's cache and increments the reset generation (§4.4). Because <code>snapshot_token</code> orders policy-store revisions rather than identity-provider updates, two requests sent at the same floor can observe different identity facts at a fixed revision; server enforcement always evaluates current identity on each call, and <code>PERMISSION_DENIED</code> triggers a refresh.</li>
             <li><em>Expiration via AIP-214 <code>expire_time</code>.</em> Every response carries a <code>google.protobuf.Timestamp expire_time</code> (AIP-214, AIP-148 <a class="cite" data-cite="34">[34]</a>), set to the earlier of the proof expiry and the caller's session or credential expiry. Clients reject responses with an absent or already-elapsed <code>expire_time</code>, and re-check <code>now &lt; expire_time</code> whenever they use a snapshot. Because contexts are advisory and clients already rely on wall-clock timestamps for TLS certificates and OAuth/JWT <code>exp</code> claims, clock skew creates no security hazard: a fast client clock fails safe into cache misses, and a slow clock only widens an advisory cache window while backend enforcement revokes immediately.</li>
           </ul>
@@ -2854,21 +2857,23 @@ enum Profile {
 
           <h4>Wire compatibility</h4>
           <p>In ProtoJSON, <code>{"resource":"companies/A/teams/B/widgets/w1"}</code> names a resource, <code>{"serviceRoot":{}}</code> names the root, and claims may also name a collection such as <code>{"collection":"companies/A/teams/B/widgets"}</code>. Enum fields accept declared names or integer values: response profiles are <code>PROFILE_GRANT_SHAPED</code> (1) or <code>PROFILE_SCOPED_CLAIMS</code> (2), and claim kinds are <code>ALLOW</code> (1), <code>DENY</code> (2), or <code>CONDITIONAL</code> (3). A zero or unknown profile invalidates the reply; a zero or unknown kind invalidates its context.</p>
-          <p>Following the <a href="https://protobuf.dev/programming-guides/json/">Protocol Buffers JSON format</a>, the reference model's <code>decodeProtoJsonResponse</code> accepts either camelCase or snake_case field names (such as <code>keySets</code> or <code>key_sets</code>), rejects duplicate spellings of one field, treats JSON <code>null</code> as an unset field while rejecting <code>null</code> elements inside repeated fields, and requires positive signed <code>int32</code> key-set IDs (including decimal strings) before §3.8 receipt validation runs. <code>decodeResponse</code> decodes cached model frames carrying segment arrays and numeric IDs; both entry points also accept short profile names and <code>CLAIM_KIND_</code> enum aliases. A response supplies one profile for every context it delivers, so any cached context recording a profile must agree with its envelope, while a detached context inherits the envelope's profile on receipt.</p>
+          <p>Following the <a href="https://protobuf.dev/programming-guides/json/">Protocol Buffers JSON format</a>, the reference model's <code>decodeProtoJsonResponse</code> accepts either camelCase or snake_case field names (such as <code>keySets</code> or <code>key_sets</code>), rejects duplicate spellings of one field, treats JSON <code>null</code> as an unset field while rejecting <code>null</code> elements inside repeated fields, and requires positive signed <code>int32</code> key-set IDs (including decimal strings) before §3.8 receipt validation runs. Quoted integers follow the reference runtime's grammar exactly: surrounding whitespace, a leading plus sign, leading zeros, and a negative value on an unsigned field are refused, while any quoted form whose value is exactly integral (a zero fraction such as <code>"1.0"</code> or an exponent such as <code>"1e2"</code>) is accepted within the field's width (<code>int32</code> at 2<sup>31</sup>−1, <code>uint64</code> at 2<sup>64</sup>−1, and 64-bit values keep full precision beyond 2<sup>53</sup>). A repeated field accepts a JSON array or <code>null</code> (an empty list) but not a single scalar; an enum field accepts a declared name in its exact case or an integer, never a quoted integer or a differently cased name; and the raw text decoder refuses invalid UTF-8 and unpaired surrogate escapes rather than replacing them (the segment rule itself operates on already-decoded text and accepts a lone surrogate as written, §3.4). A timestamp is RFC 3339 with an uppercase <code>T</code> and <code>Z</code> (a lowercase <code>t</code> or <code>z</code> is refused, while numeric offsets are accepted); an <code>Any</code> carries its <code>@type</code>, rejects an unresolvable type, and packs <code>Empty</code> as <code>{"@type":"type.googleapis.com/google.protobuf.Empty"}</code>; and <code>Infinity</code> and <code>NaN</code> are not JSON numbers, so a <code>double</code> field accepts them only as the quoted forms <code>"Infinity"</code>, <code>"-Infinity"</code>, and <code>"NaN"</code>, and a <code>google.protobuf.Value</code> never accepts them as numbers. <code>decodeResponse</code> decodes cached model frames carrying segment arrays and numeric IDs; both entry points also accept short profile names and <code>CLAIM_KIND_</code> enum aliases. A response supplies one profile for every context it delivers, so any cached context recording a profile must agree with its envelope, while a detached context inherits the envelope's profile on receipt.</p>
           <p>These messages are not wire-compatible with earlier revisions of this report. A deployment that shipped an earlier revision publishes this contract under a new package version instead of changing the old one in place <a class="cite" data-cite="33">[33]</a>.</p>
 
           <h3 id="p4-interpretation">4.2 Descriptor Interpretation &amp; Method Declarations</h3>
           <p>Direct interpretation of protobuf descriptors (a <code>FileDescriptorSet</code>) is the core norm: nothing in this architecture requires generated authorization glue code or a build-time JSON compiler. Server-side clients such as MCP tool hosts read descriptors through gRPC Server Reflection; browser clients either import protobuf descriptors already bundled with their generated RPC client (such as <code>protobuf-es</code>), fetch a <code>FileDescriptorSet</code> (or an optional server-cached equivalent carrying the same HTTP <code>ETag</code>) over HTTP, or consume the first-party manifest below. Any cached representation carries no authorization fact of its own and is valid only if it equals the interpretation. Descriptors are not secret under this design, because knowing an RPC or resource pattern exists grants no access; a deployment MAY still restrict descriptor access if it needs to hide API shape (noting that authenticated reflection requires per-credential descriptor caches or a host credential). A service hosted on the same gRPC server without <code>ServiceAuthz</code> (such as health checking or gRPC Server Reflection) is outside the API's declarations: the authorization interceptor denies it by default unless the server's own deployment policy explicitly admits it (for example, allowing health checks and reflection without credentials, or restricting reflection to authenticated hosts).</p>
-          <p><strong>Interpretation manifest for a first-party browser.</strong> A service MAY serve its own browser application a server-verified interpretation manifest instead of raw descriptors. The manifest is the interpretation the service's startup-verified interpreter derived from the same validated descriptors it enforces: methods and dispositions, requirements and their keys, binding patterns, effects, and enabled extensions. Serve it over the service's own authenticated HTTPS transport (same origin as the application, or the same deployment's authenticated API origin restricted to that application), tagged with an HTTP <code>ETag</code> equal to <code>descriptor_etag</code>; it is valid only if it equals the normative interpretation. A first-party browser consuming this manifest skips implementing Rules 1–12 below, implements only static availability, segment-prefix matching, and <code>offer</code> over the manifest, and refetches the manifest whenever a context reply carries a different <code>descriptor_etag</code> (§3.7). The application already executes code shipped by the same deployment, so serving the manifest from that deployment's authenticated transport introduces no new trust party. Reflection clients and third-party or generic clients, including MCP hosts, keep interpreting raw descriptors, which every conforming interpreter reads the same way; a manifest is a service-specific derived format that they cannot check against these rules.</p>
+          <p><strong>Interpretation manifest for a first-party browser.</strong> A service MAY serve its own browser application a server-verified interpretation manifest instead of raw descriptors. The manifest is the interpretation the service's startup-verified interpreter derived from the same validated descriptors it enforces: methods and dispositions, requirements and their keys, binding patterns, effects, and enabled extensions. Serve it over the service's own authenticated HTTPS transport (same origin as the application, or the same deployment's authenticated API origin restricted to that application), tagged with an HTTP <code>ETag</code> equal to <code>descriptor_etag</code>; it is valid only if it equals the normative interpretation. The manifest carries no schema version of its own: its content is the interpretation, and <code>descriptor_etag</code> identifies exactly which interpretation it is. A first-party browser ships with the deployment that serves the manifest, parses the schema it shipped with, ignores unknown members, treats a missing required member as unusable (refetching descriptors instead), and refetches rather than migrates whenever the ETag changes. A first-party browser consuming this manifest skips implementing Rules 1–12 below, implements only static availability, segment-prefix matching, and <code>offer</code> over the manifest, and refetches the manifest whenever a context reply carries a different <code>descriptor_etag</code> (§3.7). The application already executes code shipped by the same deployment, so serving the manifest from that deployment's authenticated transport introduces no new trust party. Reflection clients and third-party or generic clients, including MCP hosts, keep interpreting raw descriptors, which every conforming interpreter reads the same way; a manifest is a service-specific derived format that they cannot check against these rules.</p>
           <p>Implementations that register a cached interpretation verify it against the reflected service option, local and imported resource declarations, complete RPC roster, request and response signatures, and enabled field-guard annotations, preserving explicit empty lists where descriptors have no entries; reload the protobuf descriptors whenever any of this evidence is missing.</p>
           <p>What an interpreter derives from an API's descriptors (the <em>interpretation</em>) is normative: conforming interpreters MUST derive the same result from the same descriptors. Conforming interpreters apply the following rules:</p>
+           <p><strong>Protobuf revision.</strong> Interpretation accepts <code>FileDescriptorSet</code>s written in proto3 or in a released Protobuf Edition (Edition 2023 or later) and rejects legacy proto2 at descriptor build time: a file whose <code>syntax</code> is <code>proto2</code> (or that omits both <code>syntax</code> and <code>edition</code>, the proto2 default), an <code>edition</code> of <code>EDITION_PROTO2</code> or <code>EDITION_LEGACY</code>, and any use of a proto2-only construct (a required field, a field default value, a group, or <code>LEGACY_REQUIRED</code> field presence) all fail the build with a named proto2-unsupported reason. Edition features resolve hierarchically from <code>FileDescriptorProto</code> to <code>DescriptorProto</code> to <code>FieldDescriptorProto</code> (enum features from file to enum): <code>field_presence</code> resolves to <code>EXPLICIT</code> for a real oneof member, a message-typed field, or the resolved feature, to <code>IMPLICIT</code> (the proto3 default), or to <code>LEGACY_REQUIRED</code> (rejected); <code>enum_type</code> resolves <code>OPEN</code> or <code>CLOSED</code>, <code>message_encoding</code> resolves <code>LENGTH_PREFIXED</code> or <code>DELIMITED</code>, and <code>utf8_validation</code> resolves <code>VERIFY</code> or <code>NONE</code>. A <code>proto3_optional</code> field's synthetic oneof is never a real oneof: Field Guards presence applies the ordinary scalar or submessage rule to it, while a real oneof arm counts as populated even when empty (§4.5). A descriptor set is parsed as ordinary protobuf binary: non-canonical varints are accepted, unknown fields are ignored, a duplicated scalar field keeps its last value, and a singular custom option that appears twice is refused as ambiguous (protobuf would merge duplicate message fields, but no interpretation may depend on an unstated merge). Truncated input, invalid UTF-8 in a string field, and group wire types fail the build.</p>
+           <p><strong>HTTP/JSON transcoding (AIP-127).</strong> Transcoding is outside descriptor interpretation: a <code>google.api.http</code> binding selects the route and its <code>{field=pattern}</code> templates bind request fields, but a resource name taken from a URL path is validated only after the final percent-decoding step, never before. A service MUST decode exactly once and then apply §3.4's segment rule to every decoded segment, so an encoded separator or dot segment (<code>%2F</code>, <code>%5C</code>, <code>%2E</code>) is rejected rather than turned into a different name: <code>companies/A%2Fteams/B</code> must never become <code>companies/A/teams/B</code>, and double-encoded input (<code>%252F</code>) decodes to <code>%2F</code>, which the rule also rejects. <code>additional_bindings</code> are alternate routes to the same request and never a way around a requirement, and an <code>update_mask</code> supplied in the query string is merged with, never replaces, a JSON body mask, so no field escapes its guard. A path-template variable binds exactly one segment unless its template contains a <code>*</code> or <code>**</code>; a multi-segment binding is a parent, never an ID.</p>
           <ol>
             <li><p><em>API service name.</em> Every service other than a pure <code>handler_policy</code> service has one logical AIP-122 API service name (an AIP-9 RFC 1035-compatible DNS name such as <code>widgets.example</code>, written in lowercase as dot-separated labels of 1–63 letters, digits, or interior hyphens and at most 253 characters in total, where a label may begin with a digit as RFC 1123 permits), which clients send in <code>QueryPermissionContextsRequest.service</code> to isolate permission keys across services (§3.4). An interpreter derives it from the shared <code>{Service Name}</code> prefix of every message-level <code>google.api.resource</code> option defined in the service's own protobuf package (excluding file-level <code>google.api.resource_definition</code> imports), so <code>widgets.example/Widget</code> and <code>widgets.example/Team</code> share <code>widgets.example</code>.</p>
               <p>When a service defines no local resource types, declares at least one <code>handler_policy</code> RPC (local or imported), declares every local RPC with <code>handler_policy</code>, and lists every imported RPC as <code>handler_policy</code> or <code>unimplemented</code> (so it has no requirement-bearing or undeclared RPCs, as in <code>PermissionContextService</code>), <code>ServiceAuthz.api_service</code> is optional and normally omitted because such a service produces no permission keys, no <code>{api_service}/service</code> root keys, and is never queried via <code>QueryPermissionContextsRequest.service</code>. In every other case where a service defines no local resource types (including an empty service, one with undeclared RPCs, or one declaring <code>requirements</code> on <code>service_root</code> or imported types) or defines local resources under multiple service names, <code>ServiceAuthz.api_service</code> MUST be set explicitly; when set alongside local resources sharing one prefix, it must match that prefix or the build rejects it. Because <code>api_service</code> tracks no presence, an empty value is the omitted value (AIP-149).</p>
               <p>Never derive the API service name from <code>google.api.default_host</code>: AIP-122 permits one logical service to expose multiple regional, mTLS, or private endpoints while keeping a single resource-type service name <a class="cite" data-cite="2">[2]</a>. Public or cross-organization APIs use a globally unique DNS name under a domain the publisher controls, because AIP-123 resource types and the AIP-193 <code>ErrorInfo.domain</code> (typically the service name) must be globally unique, while illustrative examples in this specification use the RFC 2606 <code>.example</code> TLD. Strictly private APIs without a public domain SHOULD use the ICANN-reserved <code>.internal</code> TLD (such as <code>widgets.acme.internal</code>, reserved from global DNS delegation in July 2024) rather than <code>.local</code>, <code>.invalid</code>, <code>.test</code>, or unregistered public-TLD names, and MUST NOT use <code>.internal</code> in publicly published contracts where distinct organizations could collide. Protobuf services sharing one non-empty API service name are interpreted together, so key consistency, <code>plural</code> uniqueness, <code>item_filter</code> resolution, and <code>descriptor_etag</code> span all of them, while a pure <code>handler_policy</code> service that omits the name is interpreted alone.</p></li>
             <li><p><em>Disposition and imported methods.</em> In a service whose option sets <code>required</code>, every local RPC carries exactly one form of <code>MethodAuthz</code>, and every RPC of each imported service the API implements is listed in <code>imported_methods</code> with either a form or <code>unimplemented</code> (a field reserved for imported entries). Spell each imported RPC as the full protobuf service name, a single slash, and the RPC name (for example, <code>google.longrunning.Operations/GetOperation</code>), and resolve both in the imported descriptors.</p>
               <p>Collect <code>imported_methods</code> across sibling protobuf services sharing a non-empty logical API name: reject duplicates inside one service option, allow siblings to share one entry or repeat identical entries, and reject conflicting entries (including differing <code>no_side_effects</code> flags). An API implements <code>google.longrunning.Operations</code> whenever any sibling method returns an <code>Operation</code> (AIP-151 <a class="cite" data-cite="5">[5]</a>), and listing one RPC of any other imported service marks that service implemented; whenever any sibling sets <code>required</code>, check the combined imported entries against each implemented service's full RPC list so omissions fail the build (for example, in a buf lint plugin) instead of surfacing in production.</p>
-              <p>Where <code>required</code> is false, an undeclared RPC sits outside this contract: the service enforces it by other means and clients defer to the server. A <code>handler_policy</code> names an authoritative policy registered in code for intentionally public, authenticated-self, exempt, or non-decomposable methods. <code>item_filter</code> and <code>partial_success</code> accompany <code>requirements</code> only.</p></li>
+              <p>Where <code>required</code> is false, an undeclared RPC sits outside this contract: the service enforces it by other means and clients defer to the server. A <code>handler_policy</code> names an authoritative policy registered in code for intentionally public, authenticated-self, exempt, or non-decomposable methods. A server MUST refuse to serve a method whose named policy is not registered (failing at startup is preferred), and a request that nevertheless reaches an unregistered policy fails closed with the ordinary AIP-211 <code>PERMISSION_DENIED</code> status rather than an internal error that would confirm the gap. <code>item_filter</code> and <code>partial_success</code> accompany <code>requirements</code> only.</p></li>
             <li><em>Standard methods.</em> <code>standard</code> is valid only on a unary AIP standard or batch method of a resource: the RPC name is the standard verb followed by the resource's type name (or plural for List and batch methods), and its request and response match the shapes in AIP-131 through AIP-135 or AIP-231 through AIP-235 <a class="cite" data-cite="26">[26]</a> <a class="cite" data-cite="9">[9]</a>. A streaming RPC is never a standard method. A method named <code>GetAccessPolicy</code> taking a team name is a custom method because the noun is not the resource's type, and AIP-136 advises against standard verbs on custom RPCs. The table below gives the base permission for each standard method.</li>
             <li><p><em>Target binding.</em> Standard methods take their target from the table below, with standard batches binding each item at <code>names[]</code> or at the standard path inside <code>requests[]</code> (a <code>BatchGet</code> or <code>BatchDelete</code> must choose one of these two forms). When a custom requirement sets neither <code>target_field</code> nor <code>service_root</code>, its target defaults to <code>name</code>, then <code>parent</code>, then the name field of the first singular message field (in declaration order) whose message carries <code>google.api.resource</code>. Setting <code>parent_target</code> binds the parent of the resource the target field names (the service root for a top-level pattern), so an explicit upsert can require <code>create</code> on the parent of <code>widget.name</code>; it is valid only on a field naming a resource, because a <code>child_type</code> reference already binds the parent and <code>service_root</code> binds the root directly. Every target path expands at most one repeated field and ends at a singular string.</p>
               <p>An empty <code>parent</code> string binds to the service root if and only if the service root is among the requirement's derived binding patterns (such as a multi-pattern resource combining a top-level pattern with parented patterns, §3.4); everywhere else an absent, empty, malformed, or non-matching value binds no target, and zero targets never satisfy a requirement. On a batch, where proto3 cannot tell an empty <code>parent</code> from an omitted one, an empty top-level parent means none was supplied unless the service root is the items' only parent pattern; an empty <code>BatchCreate</code> item parent inherits a concrete top-level parent (AIP-233), fails to bind under a wildcard one, and binds the service root only when no top-level parent is set and the root matches its pattern. Other per-item parent fields bind their own values, including the empty default for omitted proto3 strings.</p></li>
@@ -2877,7 +2882,7 @@ enum Profile {
             <li><em>Permission key.</em> The permission key is the resource type's <code>plural</code>, a dot, and the lower-camel-case operation: <code>widgets.get</code>. AIP-123 defines <code>plural</code> and AIP-156 requires it for singletons <a class="cite" data-cite="3">[3]</a> <a class="cite" data-cite="6">[6]</a>; this specification requires <code>plural</code> on every resource type referenced by an authorization declaration (methods, requirements, and enabled §4.5 field guards), while unreferenced external <code>google.api.resource_definition</code> imports need not set or reserve one. Every operation, and the <code>plural</code> of every local type and referenced imported type, MUST match ASCII <code>[a-z][A-Za-z0-9]*</code> (aligning with AIP-122 collection identifiers and Google's API linter so case mapping in rule 3 never diverges across languages); anything else fails the build. The reserved service type has plural <code>service</code> (for example, <code>service.exportAuditLog</code>). Only a custom collection fetch such as Search may declare <code>item_filter</code>, whose first requirement must target a parent or the service root and whose filter must name a declared READ operation on that requirement's resource type.</li>
             <li><em>Access class and explicit grants.</em> A standard method's class is fixed by its kind. Every custom requirement states its <code>access_class</code>; unspecified or unknown values are rejected. All requirements sharing a key must agree on resource type, class, and <code>explicit_grant_only</code>. For soft-delete recovery (AIP-164 <a class="cite" data-cite="28">[28]</a>), <code>Undelete</code> is declared UPDATE class (so a delete forbid does not block recovery), while <code>Expunge</code> is declared DELETE class with <code>explicit_grant_only = true</code>.</li>
             <li><em>Conditional requirements and upserts.</em> A requirement with <code>condition</code> applies only when the named bool request field is true. On a <code>standard</code> <code>Update</code> or <code>BatchUpdate</code>, setting <code>allow_missing</code> activates <code>create</code> on the bound resource's parent (per item in a batch); an explicit <code>requirements</code> declaration defines its own upsert permissions (typically <code>create</code> with <code>condition: "allow_missing"</code> and <code>parent_target</code>), while both forms enforce field guards on the resource and its parent (§4.5). Any field hoisted to the top level of a batch request (AIP-233, AIP-234), including explicit permission targets and conditions, counts as set on every item, and when both levels supply a value the server authorizes both before checking that they agree (comparing hoisted <code>FieldMask</code> paths as sets even in Core). A <code>BatchCreate</code> item inherits the top-level parent only when the batch request declares that field.</li>
-            <li><em>Method effect.</em> A declarative method is <code>READ_ONLY</code> if every declared or derived requirement is READ, including conditional requirements and enabled Field Guards (§4.5), or if it declares <code>idempotency_level = NO_SIDE_EFFECTS</code> (or <code>no_side_effects</code> on an imported RPC) and none of its requirements is CREATE, UPDATE, DELETE, or EXECUTE. Otherwise it is <code>DESTRUCTIVE</code> if any requirement is DELETE, and <code>MUTATING</code> if none is. A <code>handler_policy</code> method is <code>READ_ONLY</code> when its descriptor sets <code>NO_SIDE_EFFECTS</code> or its <code>imported_methods</code> entry sets <code>no_side_effects</code>; otherwise its effect is <code>UNKNOWN</code>, and read-only credentials exclude it.</li>
+            <li><em>Method effect.</em> A declarative method is <code>READ_ONLY</code> if every declared or derived requirement is READ, including conditional requirements and enabled Field Guards (§4.5), or if it declares <code>idempotency_level = NO_SIDE_EFFECTS</code> (or <code>no_side_effects</code> on an imported RPC) and none of its requirements is CREATE, UPDATE, DELETE, or EXECUTE. Otherwise it is <code>DESTRUCTIVE</code> if any requirement is DELETE, and <code>MUTATING</code> if none is. A <code>handler_policy</code> method is <code>READ_ONLY</code> when its descriptor sets <code>NO_SIDE_EFFECTS</code> or its <code>imported_methods</code> entry sets <code>no_side_effects</code>; otherwise its effect is <code>UNKNOWN</code>, and read-only credentials exclude it. An agent host mapping an effect into MCP 2026-07-28 <code>ToolAnnotations</code> sets <code>readOnlyHint = true</code> and <code>destructiveHint = false</code> for <code>READ_ONLY</code>, <code>readOnlyHint = false</code> and <code>destructiveHint = false</code> for <code>MUTATING</code>, and <code>destructiveHint = true</code> for <code>DESTRUCTIVE</code> or <code>UNKNOWN</code>; <code>idempotentHint</code> stays <code>false</code> and <code>openWorldHint</code> stays <code>true</code> because descriptors carry no such evidence, and an omitted hint takes MCP's fail-safe default (<code>readOnlyHint = false</code>, <code>destructiveHint = true</code>, <code>idempotentHint = false</code>, <code>openWorldHint = true</code>). These hints are untrusted metadata from the server (TH-26 anchors descriptor authenticity): a host may shape consent UI with them but MUST NOT treat them as authorization, and the server remains the sole enforcer.</li>
             <li><em>Partial success.</em> Only Operation-returning batch-like methods can report per-item results; <code>BatchGet</code> and synchronous batches are always atomic (<code>NEVER</code>). When <code>partial_success</code> is unspecified, derive <code>REQUEST_SELECTED</code> if the request declares bool <code>return_partial_success</code>, else <code>ALWAYS</code> if the operation metadata declares <code>failed_requests</code>, and <code>NEVER</code> otherwise <a class="cite" data-cite="9">[9]</a>.</li>
             <li><p><em>Descriptor ETag.</em> The server computes an opaque RFC 7232 ETag (<code>descriptor_etag</code>, AIP-154 <a class="cite" data-cite="32">[32]</a>) over the active descriptors it interprets and stamps it on every <code>QueryPermissionContextsResponse</code> (and as the HTTP <code>ETag</code> header when serving a descriptor bundle or first-party manifest). Any change that alters the served method roster, dispositions, requirements, keys, binding patterns, effects, or enabled extension options MUST produce a new <code>descriptor_etag</code>.</p>
               <p>Clients do not compute <code>descriptor_etag</code> themselves: browser clients fetching a <code>FileDescriptorSet</code> or manifest compare <code>descriptor_etag</code> against that fetch's HTTP <code>ETag</code>, while gRPC reflection clients and bundled-descriptor apps without a build-stamped ETag record the <code>descriptor_etag</code> from their initial context reply and refresh (via reflection, fallback descriptor or manifest fetch, or an app reload) whenever a later reply reports a different <code>descriptor_etag</code> (§3.7). Because gRPC Server Reflection carries no ETag, a deploy finishing between a client's initial reflection and its first context reply can pair older descriptors with the newer ETag; a reflection client SHOULD reflect once more right after the initial context reply and keep the descriptors only if their canonicalized derived interpretation (or a deterministic digest of the descriptors) matches that of the first reflection, paired with periodic refresh to absorb rolling deployments. A host that gates user consent on declared effect SHOULD NOT send a call once a reply reports a changed <code>descriptor_etag</code> until it finishes refreshing descriptors (§3.7).</p></li>
@@ -2927,6 +2932,7 @@ enum Profile {
                 <tr><th style="width:46%;">Condition</th><th>Why it cannot be accepted</th></tr>
               </thead>
               <tbody>
+                <tr><td>A descriptor file in proto2 syntax or a legacy edition, or one using a required field, a field default value, a group, or <code>LEGACY_REQUIRED</code> presence</td><td>The latest Protobuf revision is targeted. Proto2 semantics (required fields, defaults, groups) have no representation in this contract.</td></tr>
                 <tr><td>Missing, malformed, or ambiguous <code>api_service</code>: a value outside rule 1's DNS name grammar; no local resource types defined and <code>api_service</code> unset outside a pure <code>handler_policy</code> service; multiple local resource service prefixes and <code>api_service</code> unset; or explicit <code>api_service</code> contradicting the shared resource prefix</td><td>Clients could not determine <code>QueryPermissionContextsRequest.service</code> reliably or isolate keys across services. A pure <code>handler_policy</code> service (no local resources, at least one <code>handler_policy</code> RPC, and no requirement-bearing or undeclared RPCs) has no keys to query and may omit <code>api_service</code>.</td></tr>
                 <tr><td>An imported method omits the service or RPC name, adds another slash, or contains an invalid protobuf identifier</td><td><code>google.longrunning.Operations/GetOperation/extra</code> cannot identify an RPC in the imported descriptor.</td></tr>
                 <tr><td>A required service omits a declaration on one of its own RPCs, or an API with a required service fails to list an RPC of an imported service it implements</td><td>Compare the combined declarations with the source descriptors so an omission cannot be mistaken for public access.</td></tr>
@@ -3300,6 +3306,45 @@ combine(results, op_results = []):
             </table>
           </div>
 
+          <h4 id="p4-limits">Complexity and size limits</h4>
+          <p>Valid inputs still cost work, so every parser and application hot spot carries a finite normative limit. An implementation MUST refuse input over a limit deterministically, before doing the unbounded work; MUST accept input at or below it; and a PIXIT may narrow a limit but never widen it. <code>conformance/limits-table.json</code> carries the same values for tooling and is drift-checked against this table. Declarative authorization data accepts no user-supplied regular expression or backtracking predicate: a condition is a read of a named bool request field, an item filter is a read of the item, and the only wildcard surface is the FieldMask path, whose <code>*</code> segments are capped by depth. These caps bound the valid-input complexity surface discussed in §5.1; they never turn a well-formed declaration into an invalid one below the cap.</p>
+          <div class="table-scroll">
+            <table>
+              <caption>Normative complexity and size limits</caption>
+              <thead>
+                <tr><th style="width:30%;">Limit</th><th style="width:14%;">Maximum</th><th style="width:12%;">Layer</th><th>What it bounds</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>fds.maxBytes</code></td><td>16777216 (16 MiB)</td><td>parser</td><td>One FileDescriptorSet frame, imports included.</td></tr>
+                <tr><td><code>descriptor.maxNestingDepth</code></td><td>64</td><td>parser</td><td>Nested message declarations in one descriptor set.</td></tr>
+                <tr><td><code>descriptor.maxFieldsPerMessage</code></td><td>4096</td><td>parser</td><td>Fields declared on one message (duplicate-member floods).</td></tr>
+                <tr><td><code>protojson.maxBytes</code></td><td>4194304 (4 MiB)</td><td>parser</td><td>One ProtoJSON text frame.</td></tr>
+                <tr><td><code>protojson.maxNestingDepth</code></td><td>64</td><td>parser</td><td>JSON nesting in one ProtoJSON frame.</td></tr>
+                <tr><td><code>protojson.maxMembersPerMessage</code></td><td>4096</td><td>parser</td><td>Members declared on one JSON object (duplicate-member floods).</td></tr>
+                <tr><td><code>request.maxBytes</code></td><td>4194304 (4 MiB)</td><td>parser</td><td>One binary or JSON authorization request.</td></tr>
+                <tr><td><code>response.maxBytes</code></td><td>4194304 (4 MiB)</td><td>parser</td><td>One QueryPermissionContexts response or oracle reply.</td></tr>
+                <tr><td><code>name.maxSegments</code></td><td>256</td><td>application</td><td>One resource name, anchor, scope, or hole.</td></tr>
+                <tr><td><code>name.maxBytes</code></td><td>65536 (64 KiB)</td><td>application</td><td>One resource name, anchor, scope, or hole (UTF-8).</td></tr>
+                <tr><td><code>mask.maxPaths</code></td><td>1024</td><td>application</td><td>Update-mask paths in one request.</td></tr>
+                <tr><td><code>mask.maxWildcardDepth</code></td><td>8</td><td>application</td><td>Nested '*' segments in one FieldMask path.</td></tr>
+                <tr><td><code>context.maxClaims</code></td><td>8192</td><td>application</td><td>Claims delivered in one context.</td></tr>
+                <tr><td><code>response.maxContexts</code></td><td>4096</td><td>application</td><td>Contexts delivered in one response.</td></tr>
+                <tr><td><code>response.maxKeySets</code></td><td>4096</td><td>application</td><td>Key-set table entries in one response.</td></tr>
+                <tr><td><code>keySet.maxKeys</code></td><td>4096</td><td>application</td><td>Permission keys in one key set.</td></tr>
+                <tr><td><code>query.maxAnchors</code></td><td>1024</td><td>application</td><td>Requested anchors in one QueryPermissionContexts request.</td></tr>
+                <tr><td><code>descriptor.maxResourceTypes</code></td><td>2048</td><td>application</td><td>Resource types in one interpreted API catalog.</td></tr>
+                <tr><td><code>descriptor.maxPatternsPerType</code></td><td>64</td><td>application</td><td>Binding patterns declared on one resource type.</td></tr>
+                <tr><td><code>descriptor.maxMethods</code></td><td>4096</td><td>application</td><td>RPCs declared across one API's services.</td></tr>
+                <tr><td><code>descriptor.maxFieldMeta</code></td><td>8192</td><td>application</td><td>Guarded-field metadata entries on one resource type.</td></tr>
+                <tr><td><code>store.maxRules</code></td><td>262144</td><td>application</td><td>Rules retained by one policy store snapshot.</td></tr>
+                <tr><td><code>batch.maxItems</code></td><td>1000</td><td>application</td><td>Items in one batch request.</td></tr>
+                <tr><td><code>request.maxRepeatedItems</code></td><td>10000</td><td>application</td><td>Elements in one repeated request field.</td></tr>
+                <tr><td><code>client.maxRetainedSnapshots</code></td><td>256</td><td>application</td><td>Snapshots retained per service by a Multi-Snapshot Client.</td></tr>
+                <tr><td><code>client.maxHistoryFrames</code></td><td>4096</td><td>application</td><td>Reply frames retained in one client's snapshot history.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
           <h3 id="p4-extensions">4.5 Optional Extensions: Field Guards</h3>
           <p>Core authorization works at the method level. Most resource-oriented APIs keep privileged mutations explicit by moving sensitive changes (transferring ownership, changing billing tiers, or approving releases) into dedicated custom RPCs such as <code>TransferWidget</code>. Dedicated RPCs keep write surfaces obvious in audit logs and spare clients from parsing protobuf update masks. When an API already exposes sensitive fields inside standard <code>Create</code> or <code>Update</code> messages and cannot break callers by splitting them out, it can opt into the Field Guards extension defined below.</p>
           <p>A standard Create or Update, including each item in its batch form, must enforce every guard on the fields it writes, even when the RPC declares its permissions explicitly. At method registration, a server that cannot enforce Field Guards MUST NOT serve any standard writer whose resource reaches a guard through a writable path. Core clients and MCP tool hosts that do not opt into Field Guards ignore <code>(authz.v1.field)</code> and skip update-mask and field traversal. That is a deliberate exception to §4.2's rule that unknown data never produces an allow: against a guard-enabled service, a Core client can return ALLOW for a write touching a guarded field the caller may not write and let the server refuse it, while clients needing exact answers opt in (capping every write on a guarded resource to DEFER would lose ALLOW on ordinary unguarded edits, §4.6).</p>
@@ -3374,6 +3419,7 @@ message FieldAuthz {
           <div class="callout callout-warn">
             <div class="callout-title">AIP-161 Compatibility Caveat for Map Keys and Wildcards</div>
             <p>As of October 2026, AIP-161 classifies backtick-quoted map keys (such as <code>items.`a.b`.owner</code>) and mid-path <code>*</code> wildcards over repeated fields or maps (<code>items.*.owner</code>) as non-standard extensions that standard protobuf <code>FieldMask</code> runtime libraries do not implement <a class="cite" data-cite="30">[30]</a>. Services placing field guards inside maps or repeated fields MUST ship matching custom mask parsers on the server and every opting-in client, or restrict field guards to top-level and singular nested message fields, which standard protobuf libraries parse natively. AIP-134 likewise notes that standard libraries reject the top-level <code>*</code> mask, so a service handles full replacement, and the rule that <code>*</code> writes every writable field, itself <a class="cite" data-cite="26">[26]</a>.</p>
+            <p>Extended masks travel at the binary repeated-paths wire layer (<code>repeated string paths = 1</code>), which round-trips every path exactly. A JSON codec that cannot represent a path losslessly (the standard FieldMask JSON form is one comma-joined string, so it splits on commas and its parsers reject backticks, <code>*</code>, and spaces) MUST reject the mask with <code>INVALID_ARGUMENT</code> rather than reinterpret, split, or drop a path, and a server MUST NOT infer a wildcard from a path it could not have received intact. A malformed path (an empty segment or an unbalanced backtick quote) is <code>INVALID_ARGUMENT</code> from the server after the §4.3 authorization ordering, and a <code>*</code> naming a field that is neither repeated nor a map is <code>INVALID_ARGUMENT</code> where the server's full descriptor decides it; a client that must evaluate such a mask selects every writable field instead of a smaller written set (it only adds guard checks, so it fails closed). A service whose standard mask parser cannot represent an extended path it declares must refuse to serve that method rather than authorize on a guessed mask.</p>
           </div>
 
           <div class="table-scroll">
@@ -3495,6 +3541,16 @@ const uniq = (list) => list.filter((p, i) => list.findIndex((q) => q.join('/') =
    spellings are rejected, and so is a bare "-", which AIP-159 reserves for a wildcard the declaration allows. */
 const segmentOk = (s) => typeof s === 'string' && s !== '' && s !== '.' && s !== '..' && s !== '-' && !/[%/\\]/.test(s);
 const nameSegmentsOk = (n) => Array.isArray(n) && n.every(segmentOk);
+/* Normative application limits (§4.4) for one resource name, anchor, scope, or hole:
+   at most 256 segments and 64 KiB of UTF-8. An ingress check, not part of nameSegmentsOk:
+   a wildcard segment is a short label in a pattern but an arbitrary string in a name. */
+const stringUtf8Bytes = (s) => {
+  let n = 0;
+  for (const ch of s) { const cp = ch.codePointAt(0); n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; }
+  return n;
+};
+const nameWithinLimits = (p) => Array.isArray(p) && p.length <= 256 &&
+  p.reduce((n, s) => n + stringUtf8Bytes(s), 0) + Math.max(p.length - 1, 0) <= 65536;
 
 /* Precedence for one target and key inside ONE snapshot (§4.4). */
 function verdict(claims, key, target) {
@@ -3813,6 +3869,16 @@ function partialCapable(method) {
   return item ? ['create', 'update', 'delete'].includes(item.op) :
     !method.resourceTarget && Array.isArray(method.requirements) && method.requirements.some(r => r.perItem);
 }
+/* MCP 2026-07-28 tool-annotation hints derived from a method's effect (§3.3, TH-26).
+   Omitted hints default fail-safe in MCP: readOnlyHint=false, destructiveHint=true,
+   idempotentHint=false, openWorldHint=true. Descriptors carry no idempotency or
+   open-world evidence, so those two keep their fail-safe defaults. The hints are
+   untrusted server metadata for consent UI, never authorization. */
+function mcpToolAnnotations(effect) {
+  const readOnly = effect === 'READ_ONLY';
+  return { readOnlyHint: readOnly, destructiveHint: readOnly ? false : effect !== 'MUTATING',
+    idempotentHint: false, openWorldHint: true };
+}
 const protoIdentifier = part => /^[A-Za-z_][A-Za-z0-9_]*$/.test(part);
 const protoFullName = name => name.split('.').every(protoIdentifier);
 function responseIdentity(type) {
@@ -3859,6 +3925,21 @@ function interpret(desc, opts = {}) {
   const fail = (m, why) => { errors.push(m + ': ' + why); return null; };
   if (!desc || typeof desc !== 'object') {
     return { apiService: null, required: false, fieldGuardsEnabled: enableFieldGuards, declaredTypes: new Set(), referencedTypes, undeclared, methods, keys, domains: {}, resourcePatterns: [], errors: ['descriptor: malformed'] };
+  }
+
+  /* Protobuf revision (§4.2): target the latest revision. Proto3 and released
+     Editions are supported; legacy proto2 syntax and proto2-only constructs are
+     rejected at descriptor build time. */
+  if (desc.syntax != null && desc.syntax !== 'proto2' && desc.syntax !== 'proto3' && desc.syntax !== 'editions')
+    fail('descriptor', 'unknown protobuf syntax `' + String(desc.syntax) + '`');
+  else if (desc.syntax === 'proto2')
+    fail('descriptor', 'proto2 syntax is unsupported; target the latest Protobuf revision (proto3 or Editions)');
+  if (desc.syntax === 'editions' ? !(Number.isInteger(desc.edition) && desc.edition >= 1000) : desc.edition != null)
+    fail('descriptor', desc.syntax === 'editions' ? 'Editions syntax requires a released edition (2023 or later)'
+      : 'an edition requires editions syntax');
+  if (desc.proto2Features != null) {
+    if (!Array.isArray(desc.proto2Features) || desc.proto2Features.length)
+      fail('descriptor', 'proto2-only construct ' + (Array.isArray(desc.proto2Features) ? '`' + String(desc.proto2Features[0]) + '` ' : '') + 'is unsupported');
   }
 
   /* Rule 1 (§4.2): derive the logical AIP-122 api_service from the shared {Service Name} prefix of the service's
@@ -4137,6 +4218,10 @@ function interpret(desc, opts = {}) {
   declared.push(...imports.values());
   /* Optional §4.5 extension: validate field guards only when enabled. Core ignores (authz.v1.field). */
   if (enableFieldGuards) {
+    /* Normative application limits (§4.4): guarded-field metadata entries on one resource type.
+       Refuse an over-limit catalog before the per-field validation below. */
+    for (const [type, res] of resEntries) if (res && typeof res === 'object' &&
+        Object.values(res.fields || {}).filter((f) => f && f.guard).length > 8192) fail(type, 'more than 8192 guarded-field metadata entries on one resource type');
     /* A guard is dead when no resource reaches its declaration through a path free of OUTPUT_ONLY fields. decl names the
        declaring field (default: this resource and path), so a guarded message reused inside an OUTPUT_ONLY field elsewhere,
        such as an AIP-162 revision snapshot, stays valid and is stripped there. */
@@ -4339,6 +4424,8 @@ function interpret(desc, opts = {}) {
       fieldGuards: fieldGuards.map((g) => ({ field: g.field, key: g.key, type: g.type, cls: g.cls })), guardFields: guarded || null, fullReplacement };
   }
   const methodList = Object.values(methods);
+  /* Normative application limits (§4.4): RPCs declared across one API's services. */
+  if (methodList.length > 4096) fail('descriptor', 'more than 4096 RPCs declared across the API services');
   const pureHandlerPolicy = resPrefixes.size === 0 && undeclared.size === 0 && methodList.length === declared.length &&
     methodList.some((m) => m.disposition === 'HANDLER_POLICY') &&
     methodList.every((m) => m.disposition === 'HANDLER_POLICY' || m.disposition === 'UNIMPLEMENTED');
@@ -4351,6 +4438,11 @@ function interpret(desc, opts = {}) {
     if (res.external && !referencedTypes.has(fullType)) continue;
     if (parsedResources.has(fullType)) {
       const parsed = parsedResources.get(fullType);
+      /* Normative application limits (§4.4) on the interpreted catalog: binding patterns
+         per resource type, and the name segment limit on each pattern (a pattern is a
+         schema for names). An unreferenced external import is not part of the catalog. */
+      if (parsed.length > 64) { fail(type, 'more than 64 binding patterns on one resource type'); continue; }
+      if (parsed.some((p) => p.segs.length > 256)) { fail(type, 'more than 256 segments in a binding pattern'); continue; }
       const patterns = parsed.map(p => p.segs);
       resources.push({ type: fullType, plural: res.plural, patterns, named: parsed.map(p => nameVars(p.segs, p.vars)) });
       resourcePatterns.push(...patterns);
@@ -4372,6 +4464,9 @@ function interpret(desc, opts = {}) {
     else if (typeof res.plural === 'string' && res.plural && plurals.has(res.plural)) fail(type, 'shares the plural `' + res.plural + '` with ' + plurals.get(res.plural));
     else if (typeof res.plural === 'string' && res.plural) plurals.set(res.plural, type);
   }
+  /* Normative application limits (§4.4): resource types in one interpreted catalog (an
+     unreferenced external import is not part of it). */
+  if (resources.length > 2048) fail('descriptor', 'more than 2048 resource types in one API catalog');
   const seenPatterns = new Set();
   for (const pattern of resourcePatterns) {
     const shape = pattern.join('/');
@@ -4431,7 +4526,7 @@ function descriptorEtag(I) {
         Object.keys(m.guardFields || {}).filter((f) => m.guardFields[f].outputOnly && !splitPath(f).some((_, i, s) => i < s.length - 1 && (fieldMeta(m.guardFields, s.slice(0, i + 1)) || {}).outputOnly)).sort(),
         ...Object.entries(m.guardFields || {}).filter(([, f]) => realOneof(f) || f.message || f.repeatedOrMap).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
           .map(([path, f]) => [path, realOneof(f), !!f.message, !!f.repeatedOrMap]),
-        ...(m.guardFields && m.fullReplacement ? ['FULL_REPLACEMENT'] : [])];
+        ...(m.fullReplacement ? ['FULL_REPLACEMENT'] : [])];
   });
   const keys = Object.keys(I.keys).sort().map((k) => [k, I.keys[k].type, I.keys[k].cls, I.keys[k].explicitOnly, [...I.keys[k].named].sort()]);
   const scopes = I.resources ? I.resources.map(r => [r.type, r.plural,
@@ -4440,7 +4535,11 @@ function descriptorEtag(I) {
     : [...new Set((I.resourcePatterns || []).map(p => p.join('/')))].sort();
   const undeclared = [...(I.undeclared || [])].sort();
   const payload = JSON.stringify([I.apiService, !!I.fieldGuardsEnabled, methods, undeclared, keys, scopes]);
-  /* Deterministic 64-bit FNV-1a pair formatted as a strong RFC 7232 ETag. Production servers use SHA-256 or build IDs. */
+  return etagHash(payload);
+}
+/* Deterministic 64-bit FNV-1a pair formatted as a strong RFC 7232 ETag. Production servers use SHA-256 or build IDs.
+   The payload iterates UTF-16 code units, so a supplementary-plane character counts as its surrogate pair. */
+function etagHash(payload) {
   let h1 = 0xcbf29ce484222325n, h2 = 0x84222325cbf29ce4n;
   const mask = 0xffffffffffffffffn, prime = 0x100000001b3n;
   for (let i = 0; i < payload.length; i++) {
@@ -4455,6 +4554,8 @@ function descriptorEtag(I) {
    AIP-161 classifies backtick-quoted map keys and mid-path '*' wildcards as non-standard extensions. */
 const splitPath = (p) => { const out = []; let cur = '', quoted = false; for (const ch of String(p)) { if (ch === '`') { quoted = !quoted; continue; } if (ch === '.' && !quoted) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
 const segsMatch = (a, b) => a.length === b.length && a.every((x, i) => x === '*' || b[i] === '*' || x === b[i]);
+const maskPathOk = (p) => { let quoted = false; for (const ch of String(p)) if (ch === '`') quoted = !quoted;
+  return !quoted && splitPath(p).every((s) => s.length > 0); };
 const fieldMeta = (fields, segs) => { for (const k of Object.keys(fields)) { const ks = splitPath(k); if (ks.length === segs.length && ks.every((x, i) => x === '*' || x === segs[i])) return fields[k]; } return undefined; };
 const isStrArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const writable = (paths, fields) => (Array.isArray(paths) && fields && typeof fields === 'object' ? paths : []).filter((p) => {
@@ -4476,6 +4577,10 @@ function effectiveMask(req, fields) {
   /* Fail closed on malformed non-array or non-string mask/populated entries so bad inputs never bypass field guards. */
   if (req.mask !== undefined && !isStrArray(req.mask)) return allWritable();
   if (req.populated !== undefined && !isStrArray(req.populated)) return allWritable();
+  // A malformed path (an empty segment or an unbalanced backtick) fails closed:
+  // widening to every writable field only adds guard checks.
+  if (req.mask !== undefined && !req.mask.every(maskPathOk)) return allWritable();
+  if (req.populated !== undefined && !req.populated.every(maskPathOk)) return allWritable();
   const populated = req.populated === undefined ? Object.keys(fields) : populatedLeaves(req.populated, fields);
   let m = req.mask === undefined ? [...populated] : req.mask.includes('*') ? Object.keys(fields) : [...req.mask];
   if (req.allow_missing === true) m = [...new Set([...m, ...populated])];
@@ -4513,6 +4618,11 @@ function extractFieldGuards(I, m, request, _boundRequirements, base, upsert) {
     const items = request['requests[].' + name];
     return Array.isArray(items) ? items[i] : undefined;
   };
+  /* Normative application limits (§4.4) for update-mask paths: at most 1024 paths and
+     at most 8 wildcard segments per path. An over-limit mask is never read as "protect
+     nothing": the write set becomes unknown, so every guard is selected. */
+  const masksOverLimit = (...masks) => masks.some((mask) => Array.isArray(mask) &&
+    (mask.length > 1024 || mask.some((p) => splitPath(p).filter((s) => s === '*').length > 8)));
   const guarded = new Map(m.fieldGuards.map((g) => [g.key, { g, targets: [], items: [], itemTargets: new Map(), unboundItems: new Set(), unbound: false }]));
   const count = requestItemCount(request, itemContainers([m.writerBinding]));
   /* Compute guards for unbindable batch items AND unbound singular Create/Update requests (so ceiling checks
@@ -4533,9 +4643,12 @@ function extractFieldGuards(I, m, request, _boundRequirements, base, upsert) {
       else if (hasTop) {
         if (own.mask !== undefined && !isStrArray(own.mask)) written = null;
         else if (own.populated !== undefined && !isStrArray(own.populated)) written = null;
-        else written = effectiveMask({ mask: [...new Set([...(own.mask || []), ...request.update_mask])], populated: own.populated, allow_missing: isUpsert }, m.guardFields);
+        else {
+          const mask = [...new Set([...(own.mask || []), ...request.update_mask])];
+          written = masksOverLimit(mask, own.populated) ? null : effectiveMask({ mask, populated: own.populated, allow_missing: isUpsert }, m.guardFields);
+        }
       } else {
-        written = effectiveMask({ mask: own.mask, populated: own.populated, allow_missing: isUpsert }, m.guardFields);
+        written = masksOverLimit(own.mask, own.populated) ? null : effectiveMask({ mask: own.mask, populated: own.populated, allow_missing: isUpsert }, m.guardFields);
       }
     } else {
       const p = writeField('populated', i);
@@ -4608,7 +4721,7 @@ function hoistedItemField(method, path) {
 }
 
 function matchesRequestPattern(bindings, variables, target) {
-  return regionSegmentsOk(target) && bindings.some(({p, vars}) => {
+  return regionSegmentsOk(target) && nameWithinLimits(target) && bindings.some(({p, vars}) => {
     let index = -1;
     return p.length === target.length && p.every((part, i) => {
       if (part === '*') { index++; return target[i] !== '-' || variables.includes(vars[index]); }
@@ -4617,7 +4730,7 @@ function matchesRequestPattern(bindings, variables, target) {
   });
 }
 function bindRequirement(I, m, r, req, first, sources = null, resolvePrefix = null) {
-  const nameOk = (r, t) => nameSegmentsOk(t) && r.patterns.some((p) => p.length === t.length && p.every((s, i) => s === '*' || s === t[i]));
+  const nameOk = (r, t) => nameSegmentsOk(t) && nameWithinLimits(t) && r.patterns.some((p) => p.length === t.length && p.every((s, i) => s === '*' || s === t[i]));
   const itemCondition = r.condition && r.condition.includes('[]');
   if (r.condition && !itemCondition && req[r.condition] !== true) return null;
   let pairs = [], unbound = false;
@@ -4740,7 +4853,8 @@ function checkRoleSelectors(I, rolesOrGrants, checkOperationExists) {
       else g.selectors.forEach((s) => checkSel('grant[' + idx + ']', s));
     });
   } else if (rolesOrGrants && typeof rolesOrGrants === 'object') {
-    for (const [role, sels] of Object.entries(rolesOrGrants)) {
+    /* Errors are enumerated in one deterministic role order (UTF-16 code units), not object insertion order. */
+    for (const [role, sels] of Object.entries(rolesOrGrants).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (!Array.isArray(sels) || !sels.length) errors.push(role + ': empty selectors');
       else sels.forEach((s) => checkSel(role, s));
     }
@@ -4836,7 +4950,7 @@ function directGrants(grants, keys, ceilings = [], credential = null) {
   }
   return { ok: true, grants: narrowedList };
 }
-const usableAt = (claims, key) => claims.filter((c) => c.key === key && c.kind === 'ALLOW').map((c) => ({ path: c.path, holes: c.holes }));
+const usableAt = (claims, key) => claims.filter((c) => c.key === key && c.kind === 'ALLOW').map((c) => ({ path: c.path, holes: c.holes || [] }));
 
 /* ---------- 4. Decision and projection (§1.2, §3.6) ---------- */
 const PREDICATES = { owner: (attrs) => attrs?.owner == null ? 'UNRESOLVED' : attrs.owner === 'alice' };
@@ -5422,7 +5536,9 @@ function acceptPolicyTransaction(store, writes) {
   const capable = (key, path) => candidate.boundaries.some((b) => b.key === key && reach(b.pattern, path));
   const resources = candidate.descriptor?.resources ?? candidate.resources;
   const catalog = resources.flatMap(r => r.patterns), domain = asWrittenDomain(candidate.asWrittenTypes, resources);
-  const accepted = domain !== null && (!candidate.descriptor || candidate.descriptor.errors.length === 0) && candidate.bindings.every((b) => {
+  /* Normative application limit (§4.4): rules retained by one policy store snapshot. */
+  const accepted = domain !== null && (!candidate.descriptor || candidate.descriptor.errors.length === 0) &&
+    candidate.bindings.length <= 262144 && candidate.bindings.every((b) => {
     const kind = storeScopeKind(candidate, b.path);
     const tag = b.scopeKind || (Array.isArray(b.path) && b.path.length ? 'resource' : 'serviceRoot');
     if (!kind || !namePolicyAllows(domain, catalog, b.path) || (kind === 'serviceRoot' ? tag !== 'serviceRoot' : tag !== 'resource')) return false;
@@ -6062,10 +6178,11 @@ function queryAnchors(req, resolve, access, isName, isIndirect, subject, validat
     req = req.map(a => {
       if (!a || typeof a !== 'object' || !['resource', 'serviceRoot', 'service_root', 'collection'].some(k => Object.hasOwn(a, k))) return a;
       const p = wireAnchor(a);
-      return p && (p.length ? { name: p.join('/') } : { root: true });
+      /* Normative application limits (§4.4): an over-limit anchor is refused like a malformed one. */
+      return p && nameWithinLimits(p) && (p.length ? { name: p.join('/') } : { root: true });
     });
     const validName = name => {
-      if (typeof name !== 'string' || !name.split('/').every(segmentOk)) return false;
+      if (typeof name !== 'string' || !name.split('/').every(segmentOk) || !nameWithinLimits(name.split('/'))) return false;
       const valid = isName(name);
       if (typeof valid !== 'boolean') throw new TypeError('resource catalog must return a boolean');
       return valid;
@@ -6130,7 +6247,8 @@ function queryPermissionContexts(rules, I, request, snapshot, opts = {}) {
   if (!opts || typeof opts !== 'object') return { error: 'SERVER_FAULT' };
   request = wireFields(request, [['max_profile', 'maxProfile'], ['min_snapshot_token', 'minSnapshotToken']],
     ['anchors', 'service', 'minSnapshotToken', 'maxProfile']);
-  if (!request || !Array.isArray(request.anchors) || !present(request.service)) return { error: 'INVALID_ARGUMENT' };
+  /* Normative application limit (§4.4): requested anchors in one request. */
+  if (!request || !Array.isArray(request.anchors) || request.anchors.length > 1024 || !present(request.service)) return { error: 'INVALID_ARGUMENT' };
   const anchors = request.anchors.map(value => {
     const path = wireAnchor(value, true);
     return path && (path.length ? { name: path.join('/') } : { root: true });
@@ -6271,6 +6389,9 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
       (typeof resp.expireTime !== 'string' || parseExpireTime(resp.expireTime) === null)) return { error: 'malformed expiration timestamp' };
   if (resp.keySets !== undefined && !Array.isArray(resp.keySets)) return { error: 'malformed key sets' };
   if (resp.contexts !== undefined && !Array.isArray(resp.contexts)) return { error: 'malformed contexts' };
+  /* Normative application limits (§4.4): a response is refused before any expansion work. */
+  if ((resp.keySets || []).length > 4096) return { error: 'more than 4096 key sets in one response' };
+  if ((resp.contexts || []).length > 4096) return { error: 'more than 4096 contexts in one response' };
   const profile = resp.profile === undefined ? undefined : responseProfile(resp.profile);
   if (profile === null) return { error: 'unknown response profile' };
   const sets = new Map();
@@ -6280,6 +6401,7 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
     if (!id || sets.has(id)) return { error: 'malformed key set id' };
     if (ks.keys !== undefined && !Array.isArray(ks.keys)) return { error: 'malformed key set keys' };
     const keys = ks.keys || [];
+    if (keys.length > 4096) return { error: 'more than 4096 keys in one key set' };
     if (!keys.every((k, i) => typeof k === 'string' && (i === 0 || keys[i - 1] < k))) return { error: 'key set not sorted, or a key repeated' };
     sets.set(id, keys);
   }
@@ -6338,6 +6460,11 @@ function decodeSnapshotResponse(resp, domains, protoJson) {
       validated.push({ claim, keys: sets.get(id) });
     }
     if (validated.length !== groups.length) continue;
+    /* Normative application limits (§4.4): an over-limit name is discarded like a malformed
+       one, and the claim count is refused before the expansion is built. */
+    if (!nameWithinLimits(anchor) || !requested.every(nameWithinLimits) ||
+        validated.some(({ claim }) => !nameWithinLimits(claim.path) || claim.holes.some((h) => !nameWithinLimits(h)))) continue;
+    if (validated.reduce((n, { keys }) => n + keys.length, 0) > 8192) return { error: 'more than 8192 claims in one context' };
     const claims = validated.flatMap(({ claim, keys }) => keys.map(key => ({ ...claim, key })));
     const ctx = { ...c, anchor, requestedAnchors: requested, claims };
     if (localProfile !== undefined) ctx.profile = localProfile;
@@ -6376,7 +6503,9 @@ function parseExpireTime(t) {
   if (!year || month < 1 || month > 12 || day < 1 || day > days[month - 1] ||
       hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return null;
   const ms = Date.parse(t);
-  return Number.isFinite(ms) ? ms : null;
+  // Receipt clocks are non-negative milliseconds since the epoch; a pre-epoch
+  // timestamp is malformed for this contract on both models.
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 function snapshotClock(opts) {
   return parseExpireTime(opts?.now === undefined ? Date.now() : opts.now);
@@ -6486,6 +6615,8 @@ function validSnapshotStore(state, domains) {
   const frames = state.snapshots === undefined ? [] : state.snapshots;
   if (!Array.isArray(frames) || (state.seq !== undefined && (!Number.isSafeInteger(state.seq) ||
       state.seq < 0 || state.seq === Number.MAX_SAFE_INTEGER))) return false;
+  /* Client application limits (§4.4): retained frames and retained snapshot tokens. */
+  if (frames.length > 4096 || new Set(frames.map((f) => f.snapshotToken)).size > 256) return false;
   if (!frames.length) return true;
   return present(state.service) && present(state.sessionId) && frames.every((f, i) => validSnapshotEnvelope(decodeResponse(f, domains), state.service) &&
     f.subjectContextId === state.subjectContextId && Number.isSafeInteger(f.seq) && f.seq > (i ? frames[i - 1].seq : 0)) &&
@@ -6498,6 +6629,19 @@ function validSnapshotStore(state, domains) {
    - Same snapshotToken: merge into current snapshot.
    - Different snapshotToken: advance ONLY if sentMinToken still equals state.currentToken (or state had no token yet).
    - Changed descriptorEtag: continue evaluating requests and flag refreshDescriptors: true. */
+/* The retained snapshots obey the client application limits (§4.4): at most 4096
+   frames, and frames of at most 256 snapshot tokens. Frames are newest last, so a
+   suffix is kept and nothing older than the 257th newest token survives. */
+function retainSnapshots(snapshots) {
+  const kept = [], seen = [];
+  for (let i = snapshots.length - 1; i >= 0 && kept.length < 4096; i--) {
+    const frame = snapshots[i], token = frame.snapshotToken;
+    if (seen.includes(token)) kept.push(frame);
+    else if (seen.length < 256) { seen.push(token); kept.push(frame); }
+    else break;
+  }
+  return kept.reverse();
+}
 function acceptNextSnapshot(state, resp, sentMinToken, opts = {}) {
   const safeOpts = opts && typeof opts === 'object' ? opts : {};
   resp = decodeResponse(resp, safeOpts.domains);
@@ -6534,11 +6678,11 @@ function acceptNextSnapshot(state, resp, sentMinToken, opts = {}) {
   }
   if (resp.snapshotToken === state.currentToken) {
     return { accepted: true, action: 'MERGE', refreshDescriptors,
-      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: [...(state.snapshots || []), stamped] } };
+      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: retainSnapshots([...(state.snapshots || []), stamped]) } };
   }
   if (!state.currentToken || sentMinToken === state.currentToken) {
     return { accepted: true, action: 'ADVANCE', refreshDescriptors,
-      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, currentToken: resp.snapshotToken, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: [...(state.snapshots || []), stamped] } };
+      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, currentToken: resp.snapshotToken, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: retainSnapshots([...(state.snapshots || []), stamped]) } };
   }
   return { accepted: false, reason: 'STALE_IN_FLIGHT', refreshDescriptors: false, state };
 }
@@ -6615,8 +6759,10 @@ function capabilityDiff(oldArg, newArg, roles) {
   if (oldIsInterp !== newIsInterp) throw Error('capabilityDiff requires both arguments to be interpretations or both to be key maps');
   const isInterp = oldIsInterp && newIsInterp;
   const oldKeys = isInterp ? oldArg.keys : oldArg, newKeys = isInterp ? newArg.keys : newArg;
-  const out = {};
-  for (const [name, selectors] of Object.entries(roles)) {
+  /* A null prototype keeps a role named __proto__ an ordinary own entry, and only an
+     object is a role map (matching the Lean model). */
+  const out = Object.create(null);
+  for (const [name, selectors] of roles && typeof roles === 'object' && !Array.isArray(roles) ? Object.entries(roles) : []) {
     const held = (ks) => !validGrantSelectors({ selectors }, ks) ? []
       : Object.values(ks).filter((k) => selectors.some((s) => selects(s, k))).map((k) => k.key);
     const before = held(oldKeys), after = held(newKeys);
@@ -6626,9 +6772,9 @@ function capabilityDiff(oldArg, newArg, roles) {
 }
 
 const MODEL = { segmentOk, nameSegmentsOk, prefix, strictPrefix, sameName, inRegion, verdict, verdictRegion, verdictWildcard, isWildcard, wildcardAnchor, wildcardAnchorIntersects, domainNonEmpty, isSchemaPrefix, isResourceName, regionsOverlap, validateContext, usableClaims,
-  evaluate, evaluateScope, usableRegions, toGrantShaped, interpret, descriptorEtag, requirementsFor, extractFieldGuards, partialFor, parentPattern, reach, selects, validateRoleSelectors, keysFor, underCeiling, rulesFromGrants, usableAt, authorize, authorizeRequest, decideRequest,
+  evaluate, evaluateScope, usableRegions, toGrantShaped, interpret, descriptorEtag, etagHash, requirementsFor, extractFieldGuards, partialFor, parentPattern, reach, selects, validateRoleSelectors, keysFor, underCeiling, rulesFromGrants, usableAt, authorize, authorizeRequest, decideRequest,
   projectCell, projectAnchor, projectContext, regionAllowed, finalRegionDenial, searchRefusedUpFront, acceptPrivateRule, acceptPolicyTransaction, policyStoreRules, storeCanName, asWrittenDomain, handleResourceRequest, readStatus, createStatus, indirectUpsertStatus, zeroMatchStatus, wildcardGetStatus, deleteMissingStatus, batchRequestStatus, batchStatus, normalizeCeiling, fold, foldBatch,
-  methodAvailable, offer, offerDetailed, effectiveMask, derivedDenialTarget, widenName, evaluateFloatingAlias, errorPayload, queryAnchors, queryPermissionContexts, decodeResponse, decodeProtoJsonResponse, cacheKey, stamp, parseExpireTime, acceptExpireTime, acceptSnapshot,
+  methodAvailable, offer, offerDetailed, mcpToolAnnotations, effectiveMask, derivedDenialTarget, widenName, evaluateFloatingAlias, errorPayload, queryAnchors, queryPermissionContexts, decodeResponse, decodeProtoJsonResponse, cacheKey, stamp, parseExpireTime, acceptExpireTime, acceptSnapshot,
   encodeSnapshotToken, decodeSnapshotToken, serveWithMinSnapshot, snapshotRequestTag, acceptNextSnapshot, effectDiff, capabilityDiff,
   narrowGrant, directGrants, additiveRule, directClaims, projectDirectContext, directSnapshotToken, rootSnapshotState, rootSnapshotDispatch, acceptRootSnapshot,
   evictRootSnapshot, rootSnapshotSignIn, rootSnapshotFrames };
@@ -6943,6 +7089,24 @@ function checks(M) {
     ];
   }, [[true, true, true, true], [false, false, false, false, false, false, false, false, false, false], [true, false, true, false],
     [[], 'widgets.example', [], null], [true, true], '']);
+  expect('[Interpret] The protobuf revision ruling rejects proto2 and legacy constructs while accepting proto3 and released Editions', () => {
+    const base = { resources: { Widget: { type: 'widgets.example/Widget', plural: 'widgets', patterns: ['widgets/{widget}'] } }, methods: [] };
+    const errors = (d) => M.interpret({ ...base, ...d }).errors;
+    const ok = (d) => errors(d).length === 0, rejects = (d) => errors(d).length > 0;
+    const named = (d) => errors(d).some(e => e.includes('proto2'));
+    return [ok({}), ok({ syntax: 'proto3' }), ok({ syntax: 'editions', edition: 2023 }),
+      ok({ syntax: 'editions', edition: 2026 }), rejects({ syntax: 'editions' }),
+      rejects({ syntax: 'editions', edition: 998 }), rejects({ syntax: 'proto2' }), named({ syntax: 'proto2' }),
+      named({ proto2Features: ['required field widgets.v1.Widget.display_name'] }), ok({ proto2Features: [] }),
+      rejects({ syntax: 42 }), rejects({ edition: 998 }), ok({ edition: 2023 }), rejects({ edition: '2023' }),
+      ok({ syntax: null }), ok({ edition: null }), ok({ proto2Features: null })];
+  }, [true, true, true, true, true, true, true, true, true, true, true, true, false, true, true, true, true]);
+  expect('[FieldGuard] A proto3_optional synthetic oneof is never a real oneof arm', () => {
+    const fields = (proto3Optional) => ({ plan: { message: true, oneof: 'kind', proto3Optional } });
+    const synthetic = M.effectiveMask({ populated: ['plan'] }, fields(true));
+    const real = M.effectiveMask({ populated: ['plan'] }, fields(false));
+    return [synthetic, real];
+  }, [[], ['plan']]);
   expect('[Interpret] parent_target binds the parent of the resource its field names, as an explicit upsert needs', () => {
     const upsert = (create, request = { widget: { resource: 'Widget' }, allow_missing: true }) => ({ name: 'UpsertWidget', request,
       authz: { requirements: [need('UPDATE', 'update', { targetField: 'widget.name' }), need('CREATE', 'create', { condition: 'allow_missing', ...create })] } });
@@ -9947,6 +10111,14 @@ function checks(M) {
     return [check(descriptor([custom('ADMIN')])).length, check({ ...FIXTURE, methods: [custom('UPDATE')] }).length > 0,
       check({ ...FIXTURE, methods: [], resources: { Widget: { ...FIXTURE.resources.Widget, plural: undefined } } }).length > 0];
   }, [0, true, true]);
+  expect('[Mcp] Tool annotations derive from the method effect with fail-safe defaults', () => ['READ_ONLY', 'MUTATING', 'DESTRUCTIVE', 'UNKNOWN', undefined]
+    .map(e => { const a = M.mcpToolAnnotations(e); return [a.readOnlyHint, a.destructiveHint, a.idempotentHint, a.openWorldHint]; }),
+  [[true, false, false, true], [false, false, false, true], [false, true, false, true], [false, true, false, true], [false, true, false, true]]);
+  expect('[FieldGuard] A malformed mask path fails closed to every writable field', () => {
+    const fields = { plan: { message: true }, 'plan.owner': { guard: need('ADMIN', 'setOwner') } };
+    return [M.effectiveMask({ mask: ['plan..owner'] }, fields), M.effectiveMask({ mask: ['plan.`owner'] }, fields),
+      M.effectiveMask({ mask: ['plan.owner'] }, fields), M.effectiveMask({}, fields)];
+  }, [['plan', 'plan.owner'], ['plan', 'plan.owner'], ['plan.owner'], ['plan', 'plan.owner']]);
   expect('[FieldGuard] Update protects the writable arm a oneof switch could clear; Create and an empty ordinary message have no such effect', () => {
     const fields = { plan: { message: true }, 'plan.personal': { oneof: 'kind', message: true }, 'plan.personal.owner': { guard: need('ADMIN', 'setOwner') },
       'plan.business': { oneof: 'kind', message: true }, note: { message: true }, 'note.owner': { guard: need('ADMIN', 'setNoteOwner') } };

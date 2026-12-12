@@ -223,6 +223,251 @@ function serviceNameCases() {
     compare({ op: 'methodAvailable', descriptor, method: 'GetWidget', credential }, m.methodAvailable(I, 'GetWidget', credential).available);
   }
 }
+function protobufRevisionCases() {
+  const fixture = { resources: { Widget: { type: 'widgets.example/Widget', plural: 'widgets', patterns: ['widgets/{widget}'] } }, methods: [] };
+  for (const revision of [{ syntax: 'proto3' }, { syntax: 'editions', edition: 2023 },
+    { syntax: 'editions', edition: 2026 }, { syntax: 'proto2' }, { syntax: 'editions' },
+    { syntax: 'editions', edition: 998 }, { syntax: 'edition' }, { edition: 998 },
+    { edition: 2023 }, { syntax: 'proto3', edition: 2023 },
+    // ProtoJSON null means unset at both boundaries.
+    { syntax: null }, { edition: null }, { proto2Features: null }, { syntax: 'proto3', edition: null },
+    { proto2Features: ['required field widgets.v1.Widget.display_name'] }, { proto2Features: [] }]) {
+    const source = { ...fixture, ...revision };
+    const model = m.interpret(source);
+    compare({ op: 'descriptor', descriptor: c.descriptor(source, model) }, model.errors.length === 0);
+  }
+}
+
+function directTokenCases() {
+  // The content-digest snapshot token is a byte-exact JS surface: duplicate rules
+  // and keys collapse, and ordering is by UTF-16 code units (U+10000 precedes
+  // U+E000), not code points or UTF-8 bytes. ETags exercise JSON escaping.
+  const rules = [
+    { path: [], keys: ['widgets.list', 'widgets.get'], effect: 'permit' },
+    { path: ['companies', 'A'], keys: ['widgets.get'], effect: 'forbid' },
+    { path: ['companies', 'A'], keys: ['widgets.get'], effect: 'forbid' },
+    { path: ['companies', '\uE000', 'widgets', 'w'], keys: ['widgets.update'], effect: 'permit' },
+    { path: ['companies', '\u{10000}', 'widgets', 'w'], keys: ['widgets.get'], effect: 'permit' },
+    { path: ['companies', 'A', 'teams', 'B'], keys: ['widgets.get'], effect: 'permit' }
+  ];
+  for (const descriptorEtag of ['"d1"', '', 'quote"and\\backslash', 'ctrl\u0001char', 'é\u{10000}'])
+    compare({ op: 'directSnapshotToken', descriptorEtag, rules: rules.map(c.rule) },
+      m.directSnapshotToken(rules, descriptorEtag));
+}
+
+function cacheKeyCases() {
+  // The shared proof-cache key names every component (TH-24). Absent, null, or
+  // empty parts are refused by name; a path part keeps length-prefixed segments.
+  const base = { service: 'widgets.example', descriptorEtag: '"d"', revisionAuthority: 'auth', revisionEpoch: 7,
+    depRev: '3', principal: 'alice', claimsDigest: 'digest', anchor: ['companies', 'A'], profile: 'SCOPED_CLAIMS' };
+  const js = (key) => { try { return { ok: m.cacheKey(key) }; } catch (e) { return { error: e.message }; } };
+  for (const key of [base, { ...base, anchor: [] }, { ...base, revisionEpoch: 0 }, { ...base, profile: 'é' },
+    { ...base, anchor: ['items', 'a/b', ''] }, { ...base, anchor: ['𝄞'] }]) {
+    const got = js(key);
+    if (got.error) reject({ op: 'cacheKey', key }, got.error);
+    else compare({ op: 'cacheKey', key }, got.ok);
+  }
+  for (const missing of Object.keys(base))
+    reject({ op: 'cacheKey', key: { ...base, [missing]: undefined } }, js({ ...base, [missing]: undefined }).error);
+  for (const empty of ['service', 'profile'])
+    reject({ op: 'cacheKey', key: { ...base, [empty]: '' } }, js({ ...base, [empty]: '' }).error);
+  reject({ op: 'cacheKey', key: { ...base, anchor: null } }, js({ ...base, anchor: null }).error);
+}
+
+function stampCases() {
+  // Response stamping (TH-24): the earlier of proof and session expiry, with the
+  // caller's subject and the pinned snapshot/descriptor identity.
+  const session = { subjectContextId: 'alice', snapshotToken: 'T1', descriptorEtag: '"d"', expiresAt: '2099-01-01T00:00:00Z' };
+  const entry = { claims: [], expiresAt: '2098-01-01T00:00:00.123456789Z' };
+  const js = (e, s) => { try { return { ok: m.stamp(e, s) }; } catch (err) { return { error: err.message }; } };
+  for (const [e, s] of [[entry, session], [{ ...entry, expiresAt: 9007199254740991 }, session],
+    [{ ...entry, expiresAt: '2099-01-01T00:00:00Z' }, session], [entry, { ...session, expiresAt: '2097-01-01T00:00:00Z' }],
+    [{ ...entry, claims: [{ key: 'widgets.get' }] }, session]]) {
+    const got = js(e, s);
+    if (got.error) reject({ op: 'stamp', entry: e, session: s }, got.error);
+    else compare({ op: 'stamp', entry: e, session: s }, got.ok);
+  }
+  for (const [e, s] of [[{ ...entry, expiresAt: 'nope' }, session], [entry, { ...session, subjectContextId: '' }],
+    [entry, { ...session, snapshotToken: undefined }], [entry, { ...session, descriptorEtag: null }]]) {
+    const got = js(e, s);
+    reject({ op: 'stamp', entry: e, session: s }, got.error);
+  }
+}
+
+function expireTimeCases() {
+  // Receipt clocks (§3.8): the structural Lean parser must agree with the
+  // normative parseExpireTime on grammar, calendar, zone, fraction, and epoch edges.
+  const values = [
+    '1970-01-01T00:00:00Z', '1970-01-01T00:00:00.001Z', '1969-12-31T23:59:59Z',
+    '1969-12-31T23:00:00-01:00', '1969-12-31T23:59:59+00:01', '1970-01-01T00:00:00+00:00',
+    '2024-02-29T12:34:56Z', '2023-02-29T12:34:56Z', '2024-02-30T00:00:00Z',
+    '2000-02-29T00:00:00Z', '2100-02-29T00:00:00Z', '2400-02-29T00:00:00Z',
+    '2024-13-01T00:00:00Z', '2024-00-01T00:00:00Z', '2024-01-00T00:00:00Z',
+    '2024-01-32T00:00:00Z', '2024-04-31T00:00:00Z', '2024-01-01T24:00:00Z',
+    '2024-01-01T00:60:00Z', '2024-01-01T00:00:60Z', '2024-01-01T00:00:00+24:00',
+    '2024-01-01T00:00:00+23:59', '2024-01-01T00:00:00-23:59', '2024-01-01T00:00:00+00:60',
+    '0099-01-01T00:00:00Z', '0100-02-29T00:00:00Z', '0000-01-01T00:00:00Z',
+    '0004-02-29T00:00:00Z', '0001-01-01T00:00:00Z', '9999-12-31T23:59:59.999999999-23:59',
+    '2024-1-01T00:00:00Z', '2024-01-1T00:00:00Z', '2024-01-01T0:00:00Z',
+    '2024-01-01t00:00:00Z', '2024-01-01T00:00:00z', '2024-01-01T00:00:00',
+    '2024-01-01T00:00:00.Z', '2024-01-01T00:00:00.123456789Z',
+    '2024-01-01T00:00:00.1234567891Z', '2024-01-01T00:00:00.9Z',
+    '2024-01-01T00:00:00.000000001Z', '2024-01-01T00:00:00+01:00',
+    '2024-01-01T00:00:00-01:00', '2024-01-01T00:00:00+0100',
+    '2024-01-01 00:00:00Z', ' 2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z ',
+    '2024-01-01T00:00:00ZZ', '2024-01-01T00:00:00+01:0', '2024-01-01T00:00:00+1:00',
+    '+024-01-01T00:00:00Z', '2024-01-01T00:00:00\u{10000}Z',
+    0, 123, 1.5, -1, 1e2, 9007199254740991, 9007199254740992,
+  ];
+  for (const value of values) {
+    const got = m.parseExpireTime(value);
+    if (got === null) reject({ op: 'expireTime', value }, 'malformed timestamp');
+    else compare({ op: 'expireTime', value }, got);
+  }
+}
+
+function mcpAnnotationCases() {
+  // MCP 2026-07-28 tool annotations: the derived effect seeds the hints, and the
+  // two hints descriptors cannot justify keep their fail-safe defaults.
+  for (const effect of ['READ_ONLY', 'MUTATING', 'DESTRUCTIVE', 'UNKNOWN'])
+    compare({ op: 'mcpToolAnnotations', effect: c.enumName(effect) }, m.mcpToolAnnotations(effect));
+  compare({ op: 'mcpToolAnnotations' }, m.mcpToolAnnotations(undefined));
+}
+
+function usableAtCases() {
+  // Where a key is usable: ALLOW claims only, each as a scope minus its holes.
+  const claims = [
+    { key: 'widgets.get', kind: 'ALLOW', path: ['companies', 'A'], holes: [] },
+    { key: 'widgets.get', kind: 'ALLOW', path: ['companies', 'A', 'teams', 'B'], holes: [['companies', 'A', 'teams', 'C']] },
+    { key: 'widgets.get', kind: 'DENY', path: [], holes: [] },
+    { key: 'widgets.list', kind: 'ALLOW', path: [], holes: [] }
+  ];
+  for (const key of ['widgets.get', 'widgets.list', 'widgets.update'])
+    compare({ op: 'usableAt', key, claims: claims.map(c.claim) }, m.usableAt(claims, key));
+}
+
+function etagHashCases() {
+  // The 64-bit FNV-1a pair over UTF-16 code units: non-ASCII, supplementary plane,
+  // controls, JSON punctuation, and a long payload.
+  for (const payload of ['', 'a', '["widgets.example",true]', 'é\u{10000}\uE000', 'ctrl\u0001"\\',
+    'x'.repeat(1000), '\u0000\u0000'])
+    compare({ op: 'etagHash', payload }, m.etagHash(payload));
+}
+
+function descriptorEtagCases() {
+  // The opaque descriptor_etag covers the whole canonical interpretation: methods,
+  // keys, scopes, guard metadata and the revision. Compare it over varied inputs,
+  // including invalid ones (the function is total).
+  const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
+  const variants = [
+    [api.FIXTURE, {}], [api.FIXTURE, { fieldGuards: true }],
+    [{ ...api.FIXTURE, apiService: 'other.example' }, {}],
+    [{ resources: {}, methods: [{ name: 'QueryPermissionContexts', authz: { handlerPolicy: 'auth' }, noSideEffects: true, request: {} }] }, {}],
+    [{ ...api.FIXTURE, methods: [...api.FIXTURE.methods, { name: 'PurgeTenant', authz: { handlerPolicy: 'tenant_purge' }, request: {} }] }, {}],
+    [{ ...api.FIXTURE, resources: { ...api.FIXTURE.resources,
+      Widget: { ...api.FIXTURE.resources.Widget, fields: { ...api.FIXTURE.resources.Widget.fields, owner: { guard: need('ADMIN', 'setOwner') } } } } }, { fieldGuards: true }],
+    [{ ...api.FIXTURE, methods: [...api.FIXTURE.methods, { name: 'UpsertWidget', request: { widget: { resource: 'Widget' }, allow_missing: true },
+      authz: { requirements: [need('UPDATE', 'update', { targetField: 'widget.name' }), need('CREATE', 'create', { condition: 'allow_missing', parentTarget: true })] } }] }, {}],
+    [{ ...api.FIXTURE, resources: { ...api.FIXTURE.resources, Team: { ...api.FIXTURE.resources.Team, patterns: ['companies/{company}/teams/{team}', 'teams/{team}'] } } }, {}],
+    [{ ...api.FIXTURE, methods: api.FIXTURE.methods.filter((x) => !x.name.startsWith('Batch')) }, {}]
+  ];
+  for (const [source, opts] of variants) {
+    const I = m.interpret(source, opts);
+    compare({ op: 'descriptorEtag', descriptor: c.descriptor(source, I, opts) }, m.descriptorEtag(I));
+  }
+}
+
+function effectDiffCases() {
+  // A derived effect change between two interpretations is reported once per method,
+  // sorted, and skipped for unimplemented, removed, or added methods (§3.7).
+  const base = api.FIXTURE;
+  const withMethod = (name, change) => ({ ...base,
+    methods: base.methods.map((x) => (x.name === name ? { ...x, ...change } : x)) });
+  const variants = [
+    [base, base],
+    [base, withMethod('GetWidget', { authz: { requirements: [
+      { accessClass: 'READ', operation: 'get', targetField: 'name' },
+      { accessClass: 'DELETE', operation: 'delete', targetField: 'name' }] } })],
+    [base, withMethod('UpdateWidget', { noSideEffects: true })],
+    [base, withMethod('DeleteWidget', { authz: { handlerPolicy: 'delete_policy' } })],
+    [base, { ...base, methods: base.methods.filter((x) => x.name !== 'GetCompany') }],
+    [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }],
+    // An undeclared RPC is absent from the JS method map, so becoming declared is an
+    // added method, never an effect change.
+    ...(() => {
+      const loose = { ...base, required: false, methods: [...base.methods, { name: 'LegacyPing', request: {} }] };
+      const declared = { ...loose, methods: loose.methods.map((x) => (x.name === 'LegacyPing'
+        ? { ...x, authz: { handlerPolicy: 'ping' }, noSideEffects: true } : x)) };
+      return [[loose, declared], [declared, loose]];
+    })()
+  ];
+  for (const [oldSource, newSource] of variants) {
+    const oldI = m.interpret(oldSource), newI = m.interpret(newSource);
+    compare({ op: 'effectDiff', old: c.descriptor(oldSource, oldI), new: c.descriptor(newSource, newI) },
+      m.effectDiff(oldI.methods, newI.methods));
+  }
+}
+
+function capabilityDiffCases() {
+  // §3.7: each role's gained/lost keys, derived effect changes, and the new
+  // interpretation's selector errors are reported together.
+  const base = api.FIXTURE;
+  const withoutExpunge = { ...base, methods: base.methods.filter((x) => x.name !== 'ExpungeWidget') };
+  const withMethod = (name, change) => ({ ...base, methods: base.methods.map((x) => (x.name === name ? { ...x, ...change } : x)) });
+  const variants = [
+    [base, base],
+    [withoutExpunge, base],
+    // A real derived-effect change renders a non-empty effectChanges list.
+    [base, withMethod('GetWidget', { authz: { requirements: [
+      { accessClass: 'READ', operation: 'get', targetField: 'name' },
+      { accessClass: 'DELETE', operation: 'delete', targetField: 'name' }] } })],
+    [base, { ...base, methods: [...base.methods, { name: 'ExtraWidget', authz: { handlerPolicy: 'extra' }, request: {} }] }],
+    [base, { ...base, resources: { ...base.resources, Widget: { ...base.resources.Widget, plural: 'gadgets' } } }]
+  ];
+  const roles = (invalid) => ({
+    viewer: [{ type: '*', cls: 'READ' }],
+    writer: [{ type: 'widgets.example/Widget', cls: 'UPDATE' }],
+    expunger: [{ type: 'widgets.example/Widget', op: 'expunge' }],
+    ...invalid
+  });
+  // One invalid role at a time keeps the error order free of object-enumeration differences.
+  const invalids = [{}, { bad: [{ type: 'other.example/Thing', cls: 'READ' }] },
+    { bad: [{ type: 'widgets.example/Widget', op: 'NoSuchOp' }] },
+    { bad: [{ type: 'widgets.example/Widget', op: 'get', cls: 'READ' }] },
+    { bad: [{ type: 'widgets.example/Widget', cls: 'READONLY' }] },
+    { bad: [] }, { bad: [null] }];
+  for (const [oldSource, newSource] of variants) for (const invalid of invalids) {
+    const oldI = m.interpret(oldSource), newI = m.interpret(newSource), rs = roles(invalid);
+    compare({ op: 'capabilityDiff', old: c.descriptor(oldSource, oldI), new: c.descriptor(newSource, newI), roles: rs },
+      m.capabilityDiff(oldI, newI, rs));
+  }
+}
+
+function offerDetailedCases() {
+  // The reason-bearing offer is compared exactly where the JS surface returns a
+  // plain verdict object: available, declarative, non-partial methods.
+  const { A, OPS } = api.simulatorFixtures();
+  const I = m.interpret(api.FIXTURE), d = c.descriptor(api.FIXTURE, I);
+  const domains = Object.fromEntries(Object.values(I.keys).map((k) => [k.key, k.patterns]));
+  const detail = (x) => ({ verdict: x.verdict.toLowerCase(), ...(x.reason ? { reason: x.reason.toLowerCase() } : {}) });
+  const profile = 'SCOPED_CLAIMS';
+  let compared = 0;
+  for (const selectors of Object.values(api.ROLES)) {
+    const rules = m.rulesFromGrants([{ scope: A, selectors }], I.keys);
+    const snap = { seq: 1, profile, contexts: [m.projectContext(rules, I.keys, [], { profile })] };
+    for (const { method, request } of Object.values(OPS)) {
+      if (!m.methodAvailable(I, method, {}).available) continue;
+      if (I.methods[method]?.disposition !== 'REQUIREMENTS') continue;
+      if (m.partialFor(I.methods[method], request)) continue;
+      const got = m.offerDetailed(I, [snap], domains, method, request, {});
+      if (got.partial) continue;
+      compare({ op: 'offerDetailed', descriptor: d, method, request, state: c.frameState(I.apiService, snap), now: 1 }, detail(got));
+      compared++;
+    }
+  }
+  assert.ok(compared > 0, 'the detailed offer parity must exercise at least one case');
+}
+
 function parentTargetCases() {
   const { FIXTURE } = api;
   const need = (accessClass, operation, extra = {}) => ({ accessClass, operation, ...extra });
@@ -434,6 +679,18 @@ suite = 'canonical fixture';
 fixtureCases();
 scopeCases();
 serviceNameCases();
+protobufRevisionCases();
+directTokenCases();
+cacheKeyCases();
+stampCases();
+expireTimeCases();
+mcpAnnotationCases();
+usableAtCases();
+etagHashCases();
+descriptorEtagCases();
+effectDiffCases();
+capabilityDiffCases();
+offerDetailedCases();
 parentTargetCases();
 literalStarCases();
 privateFaultCases();

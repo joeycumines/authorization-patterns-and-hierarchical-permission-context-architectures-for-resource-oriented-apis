@@ -1,0 +1,45 @@
+{
+  "rule": "Banned primitives reachable from a gated root's compiled-environment closure. Monotonic: entries must disappear as the kernel-reducibility refactor lands, and a new reachable primitive fails verify.js.",
+  "allowed": [
+    [
+      "Authz.Descriptor.valid",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.GroupedReply.part",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.GroupedReply.receive?",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.Inhabitation.Minimal.descriptor_wellFormed",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.Inhabitation.Minimal.store_admissible",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.Inhabitation.demoContext_valid",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.Inhabitation.demoRootReply_complete",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.PolicyStore.admissible",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.contextValid",
+      "String.toByteArray"
+    ],
+    [
+      "Authz.decodeSnapshotToken",
+      "String.toByteArray"
+    ]
+  ]
+}

@@ -1,5 +1,6 @@
 import Authz.Grants
 import Authz.Projection
+import Authz.Client
 
 /-! Direct additive projection (§3.5): additive policies with scoped ceilings,
 evaluated directly from the caller's effective grants. -/
@@ -421,5 +422,413 @@ theorem directRules_rejects {rules : List Rule} {r : Rule} (member : r ∈ rules
     rcases bad with h | h | h | h <;> cases effect <;> cases pred <;> simp_all [Rule.additive, Rule.surePermit]
   have all : rules.all Rule.additive = false := List.all_eq_false.mpr ⟨r, member, by simp [this]⟩
   simp [directRules, all]
+
+/-! ## Content-digest snapshot token (§3.8, TH-09)
+
+The reference model derives a Grant-Shaped snapshot token from the canonical
+effective rules and `descriptor_etag`. This is a byte-exact model of
+`directSnapshotToken` in index.html: ECMAScript `JSON.stringify` escaping,
+UTF-16 code-unit ordering (not code-point or UTF-8 byte order), set semantics
+for keys and rule entries, and the `d1:` prefix. Production servers using
+content digests must account for the token-reuse hazards in §3.8.
+-/
+
+/-- ECMAScript JSON.stringify for one string: quote, escape quote and backslash,
+use the short escapes for \b \t \n \f \r, and \u00xx for other C0 controls.
+Every other character is emitted as written. -/
+def jsonEscape (s : String) : String :=
+  let hex := "0123456789abcdef".toList
+  let escape (c : Char) : List Char :=
+    let n := c.toNat
+    if c == '"' then ['\\', '"']
+    else if c == '\\' then ['\\', '\\']
+    else if n == 10 then ['\\', 'n']
+    else if n == 13 then ['\\', 'r']
+    else if n == 9 then ['\\', 't']
+    else if n == 8 then ['\\', 'b']
+    else if n == 12 then ['\\', 'f']
+    else if n < 0x20 then ['\\', 'u', '0', '0', hex.getD (n / 16) '0', hex.getD (n % 16) '0']
+    else [c]
+  "\"" ++ String.ofList (s.toList.flatMap escape) ++ "\""
+
+/-- ECMAScript JSON.stringify for an array of strings. -/
+def jsonStringArray (xs : List String) : String :=
+  "[" ++ String.intercalate "," (xs.map jsonEscape) ++ "]"
+
+/-- Lexicographic order on UTF-16 code units, as ECMAScript sorts strings. -/
+def utf16Le (a b : String) : Bool :=
+  let rec go : List Nat → List Nat → Bool
+    | [], _ => true
+    | _ :: _, [] => false
+    | x :: xs, y :: ys => if x == y then go xs ys else x < y
+  go (utf16Units a) (utf16Units b)
+
+/-- The reference model's Grant-Shaped content-digest snapshot token. Byte-exact
+for valid Unicode text: Lean's `Char` is a Unicode scalar value, so a lone
+surrogate (which the JS surface would pass through) cannot be represented and is
+replaced at the JSON boundary. -/
+def directSnapshotToken (rules : List Rule) (descriptorEtag : String) : String :=
+  let entry (r : Rule) :=
+    "[" ++ jsonStringArray r.path ++ "," ++ jsonStringArray (r.keys.eraseDups.mergeSort utf16Le) ++ "]"
+  let canonical := (rules.map entry).eraseDups.mergeSort utf16Le
+  "d1:" ++ "[" ++ jsonEscape descriptorEtag ++ "," ++ jsonStringArray canonical ++ "]"
+
+
+/-! ## Shared proof-cache key (§3.8, TH-24)
+
+`cacheKey` in index.html builds a key from every input that can change a proof.
+The Lean model matches its JavaScript exactly: an absent, null, or empty part is
+missing (the key is refused, naming the first missing field), a path part is
+length-prefixed and joined, and the result is a JSON array of the parts.
+-/
+
+open Lean (Json)
+
+/-- JavaScript `String(value)` for the scalar JSON forms a proof key carries.
+Matches ECMAScript for JSON strings and for integers in the safe range; extreme
+exponent formatting and array/object coercion sit outside this boundary. -/
+def jsScalar (v : Json) : String :=
+  match v with
+  | .str s => s
+  | .num n => n.toString
+  | .bool b => if b then "true" else "false"
+  | .null => ""
+  | _ => ""
+
+/-- Length-prefixed path part. The prefix counts UTF-16 code units, as ECMAScript's
+`String.length` does, so a supplementary-plane segment counts twice. -/
+def proofPathPart (p : Path) : String :=
+  "path:" ++ String.intercalate "/" (p.map fun s => toString (utf16Units s).length ++ ":" ++ s)
+
+/-- Every component of the shared proof-cache key. Absent fields are missing. -/
+structure ProofKey where
+  service : Option Json := none
+  descriptorEtag : Option Json := none
+  revisionAuthority : Option Json := none
+  revisionEpoch : Option Json := none
+  depRev : Option Json := none
+  principal : Option Json := none
+  claimsDigest : Option Json := none
+  anchor : Option Path := none
+  profile : Option Json := none
+  deriving Lean.FromJson
+
+def ProofKey.parts (k : ProofKey) : List (String × String) :=
+  [("service", (k.service.map jsScalar).getD ""),
+   ("descriptorEtag", (k.descriptorEtag.map jsScalar).getD ""),
+   ("revisionAuthority", (k.revisionAuthority.map jsScalar).getD ""),
+   ("revisionEpoch", (k.revisionEpoch.map jsScalar).getD ""),
+   ("depRev", (k.depRev.map jsScalar).getD ""),
+   ("principal", (k.principal.map jsScalar).getD ""),
+   ("claimsDigest", (k.claimsDigest.map jsScalar).getD ""),
+   ("anchor", (k.anchor.map proofPathPart).getD ""),
+   ("profile", (k.profile.map jsScalar).getD "")]
+
+/-- The key, or the name of the first missing component (the JS surface throws). -/
+def cacheKey (k : ProofKey) : Except String String :=
+  match k.parts.find? (fun (_, v) => v.isEmpty) with
+  | some (name, _) => .error s!"cache key field missing: {name}"
+  | none => .ok (jsonStringArray (k.parts.map (·.2)))
+
+/-- Response stamping (§3.8, TH-24): the caller's subject, the pinned snapshot and
+descriptor ETag, and the earlier of the proof and session expiry. -/
+def stamp (entry session : Json) : Except String Json := do
+  let some pe := GroupedReply.timestamp (entry.getObjValD "expiresAt") | throw "expiry missing"
+  let some se := GroupedReply.timestamp (session.getObjValD "expiresAt") | throw "expiry missing"
+  let required (name : String) : Except String String :=
+    match session.getObjVal? name with
+    | .ok (.str s) => if s.isEmpty then throw "session snapshot missing" else pure s
+    | _ => throw "session snapshot missing"
+  let subject ← required "subjectContextId"
+  let token ← required "snapshotToken"
+  let etag ← required "descriptorEtag"
+  let claims := match entry.getObjVal? "claims" with
+    | .ok value => [("claims", value)]
+    | .error _ => []
+  return Json.mkObj (claims ++ [("subjectContextId", Lean.toJson subject), ("snapshotToken", Lean.toJson token),
+    ("descriptorEtag", Lean.toJson etag), ("expireTime", Lean.toJson (min pe se))])
+
+/-- Where a key is usable: every ALLOW claim for it, as a scope minus its holes. -/
+def usableAt (claims : List Claim) (key : String) : List (Path × List Path) :=
+  (claims.filter fun c => c.key == key && c.kind == .allow).map fun c => (c.path, c.holes)
+
+/-- 64-bit FNV-1a over UTF-16 code units, matching the JS `etagHash`. The second
+half mixes the code-unit index, so a surrogate pair advances the index twice. -/
+def fnv1a (seed : Nat) (units : List Nat) (indexed : Bool) : Nat :=
+  units.zipIdx.foldl (fun h (ch, i) =>
+    ((h ^^^ (if indexed then ch + i else ch)) * 0x100000001b3) % 0x10000000000000000) seed
+
+/-- Sixteen lowercase hex digits, most significant first. -/
+def hex16 (n : Nat) : String :=
+  let digits := "0123456789abcdef".toList
+  String.ofList ((List.range 16).map fun i => digits.getD ((n / 16 ^ (15 - i)) % 16) '0')
+
+/-- The opaque RFC 7232 ETag the reference model formats from a canonical payload.
+Surrogate pairs are exact; a lone surrogate cannot be represented in Lean's
+`String` and hashes as U+FFFD after JSON decoding, like `directSnapshotToken`. -/
+def etagHash (payload : String) : String :=
+  let units := utf16Units payload
+  "\"" ++ hex16 (fnv1a 0xcbf29ce484222325 units false) ++
+    hex16 (fnv1a 0x84222325cbf29ce4 units true) ++ "\""
+
+/-! ## Descriptor ETag payload (§3.7, §4.2)
+
+The reference model's `descriptorEtag` serializes a canonical interpretation
+view. This section reconstructs that view from the normalized `Descriptor` and
+renders it with ECMAScript `JSON.stringify` semantics, so `descriptorEtag` is
+byte-exact with the JS surface.
+-/
+
+namespace Etag
+
+def str (s : String) : String := jsonEscape s
+
+def bool (b : Bool) : String := if b then "true" else "false"
+
+def optStr : Option String → String
+  | none => "null"
+  | some s => jsonEscape s
+
+def arr (xs : List String) : String := "[" ++ String.intercalate "," xs ++ "]"
+
+def strArr (xs : List String) : String := arr (xs.map jsonEscape)
+
+def accessClassName : AccessClass → String
+  | .read => "READ" | .create => "CREATE" | .update => "UPDATE"
+  | .delete => "DELETE" | .admin => "ADMIN" | .execute => "EXECUTE"
+
+def bindingKindName : BindingKind → String
+  | .resource => "resource" | .parent => "parent" | .root => "root"
+
+def effectName : MethodEffect → String
+  | .readOnly => "READ_ONLY" | .mutating => "MUTATING" | .destructive => "DESTRUCTIVE" | .unknown => "UNKNOWN"
+
+def partialName : PartialSuccess → String
+  | .never => "NEVER" | .always => "ALWAYS" | .requestSelected => "REQUEST_SELECTED"
+
+/-- A binding pattern as the JS interpretation spells it (`companies/{company}`). -/
+def patternName (p : Pattern) : String :=
+  String.intercalate "/" (p.map fun a => match a with
+    | .lit s => s
+    | .var n => "{" ++ n ++ "}")
+
+def requirementPayload (r : Requirement) : String :=
+  arr [str r.key, str (accessClassName r.info.accessClass), optStr r.field,
+    str (bindingKindName r.kind), bool r.parentOf, bool r.perItem, optStr r.condition,
+    bool r.info.explicitGrantOnly, strArr (r.wildcardVariables.mergeSort utf16Le)]
+
+def guardFieldEntry (f : FieldMeta) : String :=
+  arr [str f.path, str (f.realOneof.getD ""), bool f.message, bool f.repeatedOrMap]
+
+/-- An output-only path that no proper ancestor already marks output-only. -/
+def outputOnlyTop (fields : List FieldMeta) (f : FieldMeta) : Bool :=
+  f.outputOnly && !((List.range (FieldGuards.splitPath f.path).length).any fun i =>
+    i < (FieldGuards.splitPath f.path).length - 1 &&
+      ((FieldMeta.atPath fields ((FieldGuards.splitPath f.path).take (i + 1))).any (·.outputOnly)))
+
+def methodPayload (m : MethodDecl) : String :=
+  match m.disposition with
+  | .unimplemented => arr [str m.name, str "UNIMPLEMENTED"]
+  | .handlerPolicy =>
+    arr [str m.name, str "HANDLER_POLICY", optStr m.handlerPolicy, str (effectName m.effect)]
+  | _ =>
+    let head : List String :=
+      [str m.name, str "REQUIREMENTS", str (effectName m.effect), str (partialName m.partialSuccess),
+       optStr m.itemFilter,
+       strArr m.batchLevel,
+       strArr ((m.standardBatchWildcards.getD []).mergeSort utf16Le),
+       match m.resourceTarget with
+       | none => "null"
+       | some t => arr [str t.resourceType, str (bindingKindName t.kind), optStr t.field,
+           strArr ((t.patterns.map patternName).mergeSort utf16Le)],
+       match m.upsertBinding with
+       | none => "null"
+       | some u => arr [optStr u.field, optStr u.condition],
+       arr (m.requirements.map requirementPayload),
+       arr ((m.fieldGuards.mergeSort (fun a b => utf16Le a.field b.field)).map fun g =>
+         arr [str g.field, str g.key, str (accessClassName g.info.accessClass)]),
+       strArr (((m.guardFields.filter (outputOnlyTop m.guardFields)).map (·.path)).mergeSort utf16Le)]
+    let tail := (m.guardFields.filter fun f => f.realOneof.isSome || f.message || f.repeatedOrMap)
+      |>.mergeSort (fun a b => utf16Le a.path b.path) |>.map guardFieldEntry
+    let extra := if m.fullReplacement then [str "FULL_REPLACEMENT"] else []
+    arr (head ++ tail ++ extra)
+
+def methodsPayload (d : Descriptor) : List String :=
+  ((d.methods.filter (·.disposition != .undeclared)).mergeSort (fun a b => utf16Le a.name b.name)).map methodPayload
+
+def undeclaredPayload (d : Descriptor) : String :=
+  strArr (((d.methods.filter (·.disposition == .undeclared)).map (·.name)).mergeSort utf16Le)
+
+def keyRow (d : Descriptor) (r : Requirement) : String :=
+  arr [str r.key, str r.info.resourceType, str (accessClassName r.info.accessClass),
+    bool r.info.explicitGrantOnly, strArr ((d.namedDomain r.key).map patternName |>.mergeSort utf16Le)]
+
+def keysPayload (d : Descriptor) : String :=
+  let rows := (d.requirements.eraseDupsBy (fun a b => a.key == b.key)).map fun r => (r.key, keyRow d r)
+  arr ((rows.mergeSort (fun a b => utf16Le a.1 b.1)).map (·.2))
+
+def scopesPayload (d : Descriptor) : String :=
+  let rows := d.resources.map fun r =>
+    (r.resourceType, arr [str r.resourceType, optStr r.plural,
+      strArr ((r.patterns.map patternName).eraseDups.mergeSort utf16Le)])
+  arr ((rows.mergeSort (fun a b => utf16Le a.1 b.1)).map (·.2))
+
+/-- The logical API service name exactly as the JS interpretation derives it:
+the shared local resource prefix with the explicit override reconciled, or null
+when the derivation fails. -/
+def apiService? (d : Descriptor) : Option String :=
+  let prefixes := (((d.resourceSources.getD []).filter (!·.2)).map
+    (fun (t, _) => String.ofList (t.toList.takeWhile (· != '/')))).eraseDups
+  let explicit := d.sourceService.filter (fun s => s != "" && serviceNameOk s)
+  match prefixes with
+  | [service] => match explicit with
+    | some e => if e == service then some service else none
+    | none => some service
+  | [] => explicit
+  | _ => explicit
+
+/-- The canonical interpretation payload the ETag hashes. -/
+def payload (d : Descriptor) : String :=
+  arr [match apiService? d with | some s => jsonEscape s | none => "null",
+    bool (d.fieldGuardsEnabled.getD false), arr (methodsPayload d),
+    undeclaredPayload d, keysPayload d, scopesPayload d]
+
+/-- The opaque ETag: the hash of the canonical payload. Differentially meaningful
+only for error-free interpretations, where the normalized Descriptor carries the
+same declarations the JS interpretation keeps; a rejected descriptor may drop
+them on one side. -/
+def descriptorEtag (d : Descriptor) : String := etagHash (payload d)
+
+end Etag
+
+/-- Effect changes between two interpretations (§3.7): a method present in both,
+implemented in both, whose derived effect changed. Sorted by method name.
+The JS surface returns `{method, from, to, breaking: true}` objects. -/
+def effectDiff (oldD newD : Descriptor) : List (String × MethodEffect × MethodEffect) :=
+  ((oldD.methods.mergeSort (fun a b => utf16Le a.name b.name)).filterMap fun a =>
+    match newD.methods.find? (·.name == a.name) with
+    | none => none
+    | some b =>
+      if a.disposition == .unimplemented || b.disposition == .unimplemented ||
+         a.disposition == .undeclared || b.disposition == .undeclared || a.effect == b.effect then none
+      else some (a.name, a.effect, b.effect))
+
+/-! Capability diff (§3.7): the keys each role gains and loses between two
+interpretations, the method effect changes, and the role-selector errors of the
+new interpretation. The selector messages mirror index.html exactly. -/
+
+mutual
+/-- A JSON value rendered the way JavaScript string concatenation renders it in
+the selector messages: an array is Array.prototype.toString (null elements are
+empty and nested arrays flatten). Number formatting follows Lean's JsonNumber
+decimal form, which agrees with JavaScript for ordinary magnitudes but not for
+exponent notation - a recorded representation boundary. -/
+def jsonText : Json → String
+  | .null => "null"
+  | .bool b => if b then "true" else "false"
+  | .str s => s
+  | .num n => toString n
+  | .arr xs => jsonTextList xs.toList
+  | .obj _ => "[object Object]"
+def jsonTextList : List Json → String
+  | [] => ""
+  | [x] => if x == .null then "" else jsonText x
+  | x :: xs => (if x == .null then "" else jsonText x) ++ "," ++ jsonTextList xs
+end
+
+def jsonField? (j : Json) (name : String) : Option Json := (j.getObjVal? name).toOption
+
+def accessClass? : Json → Option AccessClass
+  | .str s => match s with
+    | "READ" => some .read | "CREATE" => some .create | "UPDATE" => some .update
+    | "DELETE" => some .delete | "ADMIN" => some .admin | "EXECUTE" => some .execute
+    | _ => none
+  | _ => none
+
+def AccessClass.wireName : AccessClass → String
+  | .read => "READ" | .create => "CREATE" | .update => "UPDATE"
+  | .delete => "DELETE" | .admin => "ADMIN" | .execute => "EXECUTE"
+
+/-- The declared selector resource types of one interpretation: the resource
+catalog plus the reserved service-root type. -/
+def Descriptor.selectorTypes (d : Descriptor) : List String :=
+  (if d.service.isEmpty then [] else [d.service ++ "/service"]) ++ (d.resourceSources.getD []).map (·.1)
+
+def Descriptor.declaresSelectorType (d : Descriptor) (t : String) : Bool :=
+  t == "*" || d.selectorTypes.contains t
+
+/-- `KeyInfo` per permission key, as the JS interpretation's key map carries it. -/
+def Descriptor.keyInfos (d : Descriptor) : List (String × KeyInfo) :=
+  (d.requirements.map fun r => (r.key, r.info)).eraseDupsBy fun a b => a.1 == b.1
+
+def checkSelector (d : Descriptor) (keyInfos : List (String × KeyInfo))
+    (checkOperationExists : Bool) (label : String) (sel : Json) : List String :=
+  match sel with
+  | .str _ | .bool _ | .num _ | .null => [label ++ ": malformed selector"]
+  | _ =>
+    let typ := jsonField? sel "type"
+    let op := jsonField? sel "op"
+    let cls := jsonField? sel "cls"
+    let typeText := match typ with | some (.str t) => t | some v => jsonText v | none => "undefined"
+    let typeOk := match typ with | some (.str t) => d.declaresSelectorType t | _ => false
+    let typeError := if typeOk then [] else [label ++ ": undeclared or non-canonical selector resource type `" ++ typeText ++ "`"]
+    let opText := op.map jsonText
+    let opClassError :=
+      match op, cls with
+      | some _, some _ => [label ++ ": selector names both an access class and an operation"]
+      | some o, none =>
+        if !(match o with | .str s => identifierOk s | _ => false) then
+          [label ++ ": invalid selector operation `" ++ (opText.getD "undefined") ++ "`"]
+        else if checkOperationExists && !keyInfos.any (fun (_, k) =>
+            (typeText == "*" || k.resourceType == typeText) && k.operation == (opText.getD "")) then
+          [label ++ ": operation `" ++ (opText.getD "") ++ "` is not declared for selector resource type `" ++ typeText ++ "`"]
+        else []
+      | none, c =>
+        if c.any (fun v => (accessClass? v).isSome) then [] else
+          [label ++ ": invalid selector access class `" ++ (c.map jsonText).getD "undefined" ++ "`"]
+    typeError ++ opClassError
+
+def checkRoleSelectors (d : Descriptor) (input : Json) (checkOperationExists : Bool) : List String :=
+  let keyInfos := d.keyInfos
+  let checkGroup := fun (label : String) (sels : Json) =>
+    match sels with
+    | .arr xs => if xs.isEmpty then [label ++ ": empty selectors"]
+      else xs.toList.flatMap (checkSelector d keyInfos checkOperationExists label)
+    | _ => [label ++ ": empty selectors"]
+  match input with
+  | .arr grants => (grants.toList.zipIdx).flatMap fun (g, i) =>
+      checkGroup ("grant[" ++ toString i ++ "]") (jsonField? g "selectors" |>.getD .null)
+  | .obj roles => (roles.toList.mergeSort fun a b => utf16Le a.1 b.1).flatMap fun (role, sels) => checkGroup role sels
+  | _ => ["selectors: malformed input"]
+
+/-- A selector against a key, as `selects` in index.html. Only called after the
+selector list validated, so `op` is a non-empty string or absent. -/
+def selectorSelects (sel : Json) (k : KeyInfo) (effect : GrantEffect) : Bool :=
+  let typ := jsonField? sel "type"
+  let typeMatches := typ.any (fun v => v == .str "*" || v == .str k.resourceType)
+  let classMatches :=
+    (jsonField? sel "cls").any fun v => v == .str k.accessClass.wireName &&
+      (!k.explicitGrantOnly || effect == .forbid)
+  typeMatches && match jsonField? sel "op" with
+    | some (.str o) => if o.isEmpty then classMatches else o == k.operation
+    | some _ => false
+    | none => classMatches
+
+/-- The keys one role's selectors hold in an interpretation. An invalid selector
+list holds nothing. -/
+def roleHeld (selectors : Json) (d : Descriptor) : List String :=
+  if !(checkRoleSelectors d (.mkObj [("grant[0]", selectors)]) false).isEmpty then []
+  else (d.keyInfos.filterMap fun (name, info) =>
+    if selectors.getArr?.toOption.any (fun xs => xs.any (selectorSelects · info .permit)) then some name else none)
+
+structure RoleCapability where
+  gained : List String
+  lost : List String
+
+def roleCapability (selectors : Json) (oldD newD : Descriptor) : RoleCapability :=
+  let before := roleHeld selectors oldD
+  let after := roleHeld selectors newD
+  { gained := (after.filter fun k => !before.contains k).mergeSort utf16Le
+    lost := (before.filter fun k => !after.contains k).mergeSort utf16Le }
 
 end Authz

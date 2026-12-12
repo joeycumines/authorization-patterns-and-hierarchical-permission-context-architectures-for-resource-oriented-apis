@@ -1,0 +1,22 @@
+{
+  "specVersion": "v1.8",
+  "declaredBy": "example-client-single-snapshot",
+  "productClasses": [
+    "client-single-snapshot"
+  ],
+  "profiles": [
+    "DECLARATIONS",
+    "GRANT_SHAPED"
+  ],
+  "choices": {
+    "projectionEngine": "indexed",
+    "privateRules": "none",
+    "responseBudgets": "complete",
+    "entitlementSourcing": "one-current-source",
+    "snapshotTokens": "per-response-unique",
+    "proofCaching": "uncached",
+    "clientRetention": "single-snapshot",
+    "descriptorDelivery": "reflection",
+    "fieldGuards": "disabled"
+  }
+}

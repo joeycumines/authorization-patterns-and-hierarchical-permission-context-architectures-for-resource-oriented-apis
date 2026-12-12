@@ -1,0 +1,24 @@
+{
+  "specVersion": "v1.8",
+  "iut": {
+    "adapter": "stdio-line-json",
+    "command": "formal/.lake/build/bin/authz-oracle",
+    "args": []
+  },
+  "extensionNumbers": {
+    "method": 51001,
+    "service": 51002,
+    "field": 51003
+  },
+  "fixtures": {
+    "sight": "none",
+    "aliasResolver": "identity",
+    "faultAdapter": "none",
+    "rowFacts": "none",
+    "clock": "virtual"
+  },
+  "limits": {
+    "maxInputBytes": 1048576,
+    "timeoutMs": 30000
+  }
+}

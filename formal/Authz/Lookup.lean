@@ -552,7 +552,7 @@ def bindResourceLookup (d : Descriptor) (methodName : String) (request : Json)
   let all := requirementsFor d m request (fun _ => some []) opts.guards
   if all.isEmpty || all.any (·.unbound) then return .response (finish .denied)
   let create := addressed.any fun target => (target.kind == .parent || target.kind == .root) &&
-    (m.name.splitOn "/").getLast? == (target.resourceType.splitOn "/").getLast?.map ("Create" ++ ·)
+    (splitOnString "/" m.name).getLast? == (splitOnString "/" target.resourceType).getLast?.map ("Create" ++ ·)
   if m.writes == some "create" || create then
     let some target := store.createDestination | return .response (finish .denied)
     if decoded.isNone && raw.any (fun v => v != .null && v != .str "") then return .response (finish .denied)
@@ -642,8 +642,8 @@ def completeResourceLookup (d : Descriptor) (request : Json) (rules : List Rule)
     if let some failed := absentFailure d rules opts store p then return reject failed
     if p.method.itemFilter.isSome then return finish .denied
     let allowMissing := requestField request "allow_missing" == .bool true
-    let rpc := (p.method.name.splitOn "/").getLast?.getD ""
-    let resource := (p.resource.resourceType.splitOn "/").getLast?.getD ""
+    let rpc := (splitOnString "/" p.method.name).getLast?.getD ""
+    let resource := (splitOnString "/" p.resource.resourceType).getLast?.getD ""
     if allowMissing && rpc == "Delete" ++ resource && (p.method.addressedTarget? d).any
         (fun target => target.kind == .resource && target.field == some "name") then return finish .ok
     if p.upsert && !p.indirect then
