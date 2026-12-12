@@ -18,6 +18,27 @@ def decodeSnapshotToken (token : String) : Option Revision := do
   guard (epoch > 0 && epoch ≤ 9007199254740991 && seq ≤ 9007199254740991)
   return ⟨authority, epoch, seq⟩
 
+/-- Structural model of the Slice digit scan: an underscore is allowed only
+between digits, and the last character must be a digit. -/
+def isNatAux : Bool → List Char → Bool
+  | last, [] => last
+  | last, c :: cs =>
+    if c = '_' then (if last then isNatAux false cs else false)
+    else if c.isDigit then isNatAux true cs
+    else false
+
+def isNatSpec (cs : List Char) : Bool := isNatAux false cs
+
+/-- The fold half of the structural `String.toNat?` bridge: the Slice fold is a
+list fold over the slice's characters. The remaining gap is `Slice.isNat`. -/
+theorem toNat?_eq_foldl_chars (s : String) :
+    String.toNat? s = (if s.toSlice.isNat then
+      some (s.toSlice.copy.toList.foldl
+        (fun n c => if c = '_' then n else n * 10 + (c.toNat - '0'.toNat)) 0)
+    else none) := by
+  unfold String.toNat? String.Slice.toNat?
+  rw [String.Slice.foldl_eq_foldl_toList]
+
 structure RevisionServer where
   revision : Revision
   minKnownCounter : Nat := 0
