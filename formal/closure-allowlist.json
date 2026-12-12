@@ -3,14 +3,6 @@
   "allowed": [
     [
       "Authz.Descriptor.valid",
-      "String.splitOn"
-    ],
-    [
-      "Authz.Descriptor.valid",
-      "String.splitOnAux"
-    ],
-    [
-      "Authz.Descriptor.valid",
       "String.toByteArray"
     ],
     [
@@ -31,23 +23,7 @@
     ],
     [
       "Authz.Inhabitation.Minimal.descriptor_wellFormed",
-      "String.splitOn"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.descriptor_wellFormed",
-      "String.splitOnAux"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.descriptor_wellFormed",
       "String.toByteArray"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.store_admissible",
-      "String.splitOn"
-    ],
-    [
-      "Authz.Inhabitation.Minimal.store_admissible",
-      "String.splitOnAux"
     ],
     [
       "Authz.Inhabitation.Minimal.store_admissible",
@@ -63,27 +39,11 @@
     ],
     [
       "Authz.PolicyStore.admissible",
-      "String.splitOn"
-    ],
-    [
-      "Authz.PolicyStore.admissible",
-      "String.splitOnAux"
-    ],
-    [
-      "Authz.PolicyStore.admissible",
       "String.toByteArray"
     ],
     [
       "Authz.contextValid",
       "String.toByteArray"
-    ],
-    [
-      "Authz.decodeSnapshotToken",
-      "String.splitOn"
-    ],
-    [
-      "Authz.decodeSnapshotToken",
-      "String.splitOnAux"
     ],
     [
       "Authz.decodeSnapshotToken",

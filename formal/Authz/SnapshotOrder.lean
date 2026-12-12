@@ -27,7 +27,7 @@ def digitsValue (s : String) : Option Nat :=
   else none
 
 def decodeSnapshotToken (token : String) : Option Revision := do
-  let ["v1", authority, e, n] := token.splitOn ":" | none
+  let ["v1", authority, e, n] := splitOnString ":" token | none
   guard (!authority.isEmpty && !authority.toList.any Char.isWhitespace)
   let epoch ← digitsValue e
   let seq ← digitsValue n

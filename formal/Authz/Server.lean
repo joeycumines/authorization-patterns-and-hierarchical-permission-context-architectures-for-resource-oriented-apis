@@ -781,7 +781,7 @@ theorem batchRequestStatus_step3_private {d methodName request opts m}
 
 private def denied (reason : String) : Authorization := { decision := "DENY", reason := some reason }
 
-private def siblingKey (key op : String) := String.intercalate "." ((key.splitOn ".").dropLast ++ [op])
+private def siblingKey (key op : String) := String.intercalate "." ((splitOnString "." key).dropLast ++ [op])
 
 private def listNonprojecting (d : Descriptor) (resourceType : String) (anchor : Path) (opts : ServerOptions) :=
   let lists := d.readMethods resourceType "list"

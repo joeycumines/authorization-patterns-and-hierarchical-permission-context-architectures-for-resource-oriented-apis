@@ -127,7 +127,7 @@
     },
     {
       "file": "Authz/Descriptor.lean",
-      "code": "return ((r.field.getD \"requests[]\").splitOn \"[]\").headD \"requests\"",
+      "code": "return (splitOnString \"[]\" (r.field.getD \"requests[]\")).headD \"requests\"",
       "fallback": "getD",
       "category": "documented-default",
       "reason": "An absent target field is the default requests[] container; only a container name for hoist checks results."
@@ -1625,14 +1625,14 @@
     },
     {
       "file": "Authz/Lookup.lean",
-      "code": "let rpc := (p.method.name.splitOn \"/\").getLast?.getD \"\"",
+      "code": "let rpc := (splitOnString \"/\" p.method.name).getLast?.getD \"\"",
       "fallback": "getD",
       "category": "empty-default",
       "reason": "A method name without a slash has no short RPC name."
     },
     {
       "file": "Authz/Lookup.lean",
-      "code": "let resource := (p.resource.resourceType.splitOn \"/\").getLast?.getD \"\"",
+      "code": "let resource := (splitOnString \"/\" p.resource.resourceType).getLast?.getD \"\"",
       "fallback": "getD",
       "category": "empty-default",
       "reason": "A resource type without a slash has no short type name."

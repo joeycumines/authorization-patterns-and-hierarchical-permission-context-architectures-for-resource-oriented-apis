@@ -19,11 +19,11 @@ the schema identified a custom or streaming RPC. -/
 def MethodDecl.addressedTarget? (m : MethodDecl) (d : Descriptor) : Option ResourceTarget := do
   guard (!m.partialSource.any (fun source => source.clientStreaming.getD false || source.serverStreaming.getD false))
   if m.requestFields.isSome || m.requestShapeKnown == some true || m.resourceTarget.isSome then return ← m.resourceTarget
-  let rpc ← (m.name.splitOn "/").getLast?
+  let rpc ← (splitOnString "/" m.name).getLast?
   m.requirements.findSome? fun r => do
     guard (!r.perItem && !r.parentOf && r.condition.isNone)
     let res ← d.resources.find? (·.resourceType == r.info.resourceType)
-    let singular ← (res.resourceType.splitOn "/").getLast?
+    let singular ← (splitOnString "/" res.resourceType).getLast?
     let singularName := r.kind == .resource && r.field == some "name" &&
       (rpc == "Get" ++ singular || rpc == "Delete" ++ singular)
     let list := res.plural.any (fun plural => rpc == "List" ++ plural.capitalize) &&
@@ -39,7 +39,7 @@ private def MethodDecl.readTargetFor (method : MethodDecl) (d : Descriptor)
     (resourceType rpc op : String) : Option ResourceTarget := do
   let target ← method.addressedTarget? d
   guard (target.resourceType == resourceType && target.valid d &&
-    (method.name.splitOn "/").getLast? == some rpc && method.disposition == .requirements &&
+    (splitOnString "/" method.name).getLast? == some rpc && method.disposition == .requirements &&
     method.writes.isNone && method.itemFilter.isNone && method.partialSuccess == .never &&
     !method.requirements.isEmpty && !method.requirements.any (·.perItem))
   guard (if op == "get" then target.kind == .resource && target.field == some "name"
@@ -49,7 +49,7 @@ private def MethodDecl.readTargetFor (method : MethodDecl) (d : Descriptor)
 private def Descriptor.readRpc? (d : Descriptor) (resourceType op : String) : Option String := do
   let res ← d.resourceFor resourceType
   match op with
-  | "get" => (resourceType.splitOn "/").getLast?.map ("Get" ++ ·)
+  | "get" => (splitOnString "/" resourceType).getLast?.map ("Get" ++ ·)
   | "list" => res.plural.map (fun p => "List" ++ p.capitalize)
   | _ => none
 
@@ -210,7 +210,7 @@ private def bindRequirement (d : Descriptor) (m : MethodDecl) (r : Requirement) 
   if r.condition.isSome && !byItem && requestField request condition != .bool true then return none
   let raw := requestField request field
   let malformedItems := r.perItem && raw != .null && !raw.getArr?.isOk
-  let container := ((field.splitOn "[]").headD "") ++ "[]"
+  let container := ((splitOnString "[]" field).headD "") ++ "[]"
   let flags := fieldArray request condition
   let useFlags := byItem && !((m.hoistedItemField? condition).any (fun k => requestField request k == .bool true))
   if useFlags && !flags.contains (.bool true) then return none
