@@ -464,6 +464,87 @@ theorem headD_eq_head! (l : List String) (d : String) (h : l ≠ []) :
   | nil => contradiction
   | cons x xs => rfl
 
+/-- Character-level specification of splitting on a nonempty separator. -/
+def splitOnGoSpec (sep : List Char) (hsep : sep ≠ []) : List Char → List Char → List (List Char)
+  | [], acc => [acc.reverse]
+  | c :: rest, acc =>
+    if sep.isPrefixOf (c :: rest) then acc.reverse :: splitOnGoSpec sep hsep ((c :: rest).drop sep.length) []
+    else splitOnGoSpec sep hsep rest (c :: acc)
+termination_by chars _ => chars.length
+decreasing_by
+  · simp only [List.length_drop, List.length_cons]
+    have hpos : 0 < sep.length := by
+      have : sep.length ≠ 0 := fun h => hsep (List.eq_nil_of_length_eq_zero h)
+      omega
+    omega
+  · simp
+
+def splitOnSpec (sep : List Char) (hsep : sep ≠ []) (cs : List Char) : List (List Char) :=
+  splitOnGoSpec sep hsep cs []
+
+theorem take_eq_iff_isPrefixOf {sep : List Char} {l : List Char} :
+    (l.take sep.length == sep) = true ↔ sep.isPrefixOf l := by
+  rw [beq_iff_eq, List.isPrefixOf_iff_prefix]
+  constructor
+  · intro h
+    have := List.take_prefix sep.length l
+    rwa [h] at this
+  · rintro ⟨t, rfl⟩
+    simp
+
+theorem drop_length_cons {sep : List Char} {c : Char} {rest : List Char}
+    (hsep : sep ≠ []) (h : sep.isPrefixOf (c :: rest)) :
+    (c :: rest).drop sep.length = rest.drop (sep.length - 1) := by
+  cases sep with
+  | nil => contradiction
+  | cons x xs =>
+    have h' : x = c ∧ xs <+: rest := by simpa using h
+    have hx : x = c := h'.1
+    subst hx
+    rw [List.length_cons, show xs.length + 1 - 1 = xs.length by omega]
+    rfl
+
+theorem splitOnGo_eq_spec (sep : List Char) (hsep : sep ≠ []) :
+    ∀ (fuel : Nat) (chars acc : List Char), chars.length ≤ fuel →
+      splitOnGo sep fuel chars acc = splitOnGoSpec sep hsep chars acc := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro chars acc hlen
+    match chars with
+    | [] => simp [splitOnGo, splitOnGoSpec]
+    | c :: rest => simp at hlen
+  | succ f ih =>
+    intro chars acc hlen
+    match chars with
+    | [] => simp [splitOnGo, splitOnGoSpec]
+    | c :: rest =>
+      simp only [splitOnGo, splitOnGoSpec]
+      split
+      · rename_i htake
+        have hpre : sep.isPrefixOf (c :: rest) := take_eq_iff_isPrefixOf.mp htake
+        simp only [hpre, ite_true]
+        have hlen' : (rest.drop (sep.length - 1)).length ≤ f := by
+          simp only [List.length_cons] at hlen
+          simp only [List.length_drop]
+          omega
+        rw [drop_length_cons hsep hpre, ih _ _ hlen']
+      · rename_i htake
+        have hpre : ¬ sep.isPrefixOf (c :: rest) := fun h => htake (take_eq_iff_isPrefixOf.mpr h)
+        simp only [hpre]
+        exact ih _ _ (by simp only [List.length_cons] at hlen; omega)
+
+theorem splitOnString_eq_spec (sep s : String) (hsep : sep.toList ≠ []) :
+    splitOnString sep s = (splitOnSpec sep.toList hsep s.toList).map String.ofList := by
+  have empty : sep.isEmpty = false := by
+    cases eq : sep.isEmpty
+    · rfl
+    · exact absurd (String.isEmpty_iff.mp eq) fun h => hsep (by rw [h]; rfl)
+  unfold splitOnString
+  simp only [empty, Bool.false_eq_true, ite_false]
+  rw [splitOnGo_eq_spec sep.toList hsep s.length s.toList [] (by simp [String.length_toList])]
+  rfl
+
 private def batchFieldKey (container field : String) :=
   if container == "requests" then field else container ++ "[]." ++ field
 
