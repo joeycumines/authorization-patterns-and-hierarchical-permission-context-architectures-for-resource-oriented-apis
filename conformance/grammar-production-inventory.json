@@ -1,0 +1,182 @@
+{
+  "purpose": "Every external protobuf wire and ProtoJSON grammar production the ingestion decoders accept or refuse, mapped to its fidelity statement, decoder clause, and Lean lemma. Pre-committed before decoder code; the decoders are proved sound and complete over this inventoried subset.",
+  "sources": [
+    "index.html \u00a74.2 (Protobuf revision, binary wire layer, ProtoJSON text layer)",
+    "proto/authz/v1/*.proto (the contract messages)",
+    "knowledgeStore.protobufAndWireEngineering (rulings recorded in blueprint.json)"
+  ],
+  "protobufBinary": [
+    {
+      "production": "varint",
+      "ruling": "accepted, canonical or not (non-canonical encodings of one value are the same value)",
+      "section": "\u00a74.2 Protobuf revision; binary wire layer",
+      "decoder": "single-byte-continuation walk over List UInt8 with an explicit bound on continuation bytes",
+      "lemma": "varint soundness (decode \u2218 encode = id) and uniqueness over the bounded domain"
+    },
+    {
+      "production": "tag (field number, wire type)",
+      "ruling": "wire types 0 (varint), 1 (64-bit), 2 (length-delimited), 5 (32-bit) accepted; 3 and 4 (start/end group) rejected",
+      "section": "\u00a74.2 Protobuf revision",
+      "decoder": "tag split into field number and wire type; group wire types fail the build",
+      "lemma": "tag decode totality; no group arm in the decoder"
+    },
+    {
+      "production": "length-delimited field",
+      "ruling": "accepted; a length that overruns the remaining bytes is truncation and fails",
+      "section": "\u00a74.2 binary wire layer",
+      "decoder": "length prefix checked against the remaining suffix length before the payload is taken",
+      "lemma": "payload_exact: take len \u2218 drop len reconstructs the message at every cut"
+    },
+    {
+      "production": "fixed32 / fixed64 field",
+      "ruling": "accepted with an exact byte-count check",
+      "section": "\u00a74.2 binary wire layer",
+      "decoder": "fixed-width payloads with an overrun check",
+      "lemma": "fixed-width exactness"
+    },
+    {
+      "production": "unknown field",
+      "ruling": "ignored (skipped by wire type)",
+      "section": "\u00a74.2 Protobuf revision",
+      "decoder": "unknown fields skipped without decoding",
+      "lemma": "skip preserves the remaining suffix"
+    },
+    {
+      "production": "duplicate singular scalar field",
+      "ruling": "last value wins",
+      "section": "\u00a74.2 Protobuf revision",
+      "decoder": "field fold overwrites singular scalars",
+      "lemma": "fold_last_wins"
+    },
+    {
+      "production": "duplicate singular message-typed custom option",
+      "ruling": "refused as ambiguous (protobuf would merge, but no interpretation may depend on an unstated merge)",
+      "section": "\u00a74.2 Protobuf revision",
+      "decoder": "custom-option fold rejects a second occurrence",
+      "lemma": "no_merge: a duplicate custom option is an error, never a merged value"
+    },
+    {
+      "production": "truncated input at any byte offset",
+      "ruling": "fails the build with a named truncation reason",
+      "section": "\u00a74.2 binary wire layer",
+      "decoder": "every read checks the remaining length first",
+      "lemma": "every-byte-offset truncation is rejected (paired with the full message accepted)"
+    },
+    {
+      "production": "invalid UTF-8 in a string field",
+      "ruling": "fails the build",
+      "section": "\u00a74.2 binary wire layer",
+      "decoder": "UTF-8 validation over List UInt8 before constructing the String",
+      "lemma": "utf8_decode soundness; invalid sequences refuse"
+    },
+    {
+      "production": "proto2 constructs (required, default, group, LEGACY_REQUIRED)",
+      "ruling": "rejected at descriptor build time with a named proto2-unsupported reason",
+      "section": "\u00a74.2 Protobuf revision",
+      "decoder": "revision gate over the descriptor view",
+      "lemma": "modernRevision rejection arms, each paired with a valid twin"
+    },
+    {
+      "production": "Edition FeatureSet inheritance",
+      "ruling": "resolved file-to-message-to-field (enum features file-to-enum) for field_presence, enum_type, message_encoding, utf8_validation",
+      "section": "\u00a74.2 Protobuf revision",
+      "decoder": "feature resolution before interpretation",
+      "lemma": "feature_inherit: the resolved feature equals the nearest explicit ancestor value"
+    }
+  ],
+  "protoJsonText": [
+    {
+      "production": "object / member / array",
+      "ruling": "accepted; exact-duplicate member names follow the parser layer's last-occurrence-wins, while dual camelCase/snake_case spellings of one field are an error",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "ordered member list with per-field duplicate detection",
+      "lemma": "member decodes are last-wins per raw name; field-name normalization rejects two spellings of one field"
+    },
+    {
+      "production": "string",
+      "ruling": "accepted; invalid UTF-8 and unpaired surrogate escapes are refused",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "escape decoding with surrogate-pair validation",
+      "lemma": "string decode soundness; no replacement characters are invented"
+    },
+    {
+      "production": "number",
+      "ruling": "accepted; integral values may be quoted or unquoted within the field width; quoted integers reject surrounding whitespace, a leading plus, and leading zeros, and accept exactly integral fraction/exponent forms",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "JsonNumber (mantissa, exponent) normalized to Nat only when the value is an exact integer",
+      "lemma": "natural: a fractional value never rounds to an existing id"
+    },
+    {
+      "production": "true / false",
+      "ruling": "accepted for bool fields",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "literal match",
+      "lemma": "bool literal totality"
+    },
+    {
+      "production": "null",
+      "ruling": "treated as an unset field; a null element inside a repeated field is rejected",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "null arm per field shape",
+      "lemma": "null is absence, except inside repeated fields where it refuses"
+    },
+    {
+      "production": "enum value",
+      "ruling": "the exact declared name (case-sensitive) or an integer; a quoted integer and a differently cased name are refused",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "enum-name table plus integer arm",
+      "lemma": "enum decode: exact name or integer, unknown numeric values discard per surface"
+    },
+    {
+      "production": "unknown field",
+      "ruling": "discarded where the surface permits, rejected where it does not",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "unknown-member arm per surface",
+      "lemma": "unknown_member disposal matches the surface ruling"
+    },
+    {
+      "production": "single value for a repeated field",
+      "ruling": "rejected; null is accepted as the empty list",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "repeated arm requires an array or null",
+      "lemma": "array_or_null, never a scalar"
+    },
+    {
+      "production": "Infinity / NaN",
+      "ruling": "not JSON numbers: accepted only as the quoted forms \"Infinity\", \"-Infinity\", \"NaN\" for double fields, and never as numbers for google.protobuf.Value",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "quoted-float arms",
+      "lemma": "non-finite doubles only from the quoted forms"
+    },
+    {
+      "production": "RFC 3339 timestamp",
+      "ruling": "uppercase T and Z required (lowercase refused), numeric offsets accepted",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "Authz.Timestamp.parse",
+      "lemma": "timestamp parse boundary fixtures (kernel decide)"
+    },
+    {
+      "production": "Any",
+      "ruling": "requires @type; an unresolvable type is rejected; Empty packs as {\"@type\":\"type.googleapis.com/google.protobuf.Empty\"}",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "Any arm resolving @type against the descriptor set",
+      "lemma": "any_resolve: @type must name a known message"
+    }
+  ],
+  "canonicalization": [
+    {
+      "production": "field name spelling (camelCase / snake_case)",
+      "ruling": "both accepted on input; one canonical output spelling",
+      "section": "\u00a74.2 ProtoJSON text layer",
+      "decoder": "normalization table",
+      "lemma": "normalize is idempotent and injective on canonical names"
+    },
+    {
+      "production": "map keys and integer-like keys",
+      "ruling": "canonical and order-independent across processes (ECMAScript array-index order for integer-like keys)",
+      "section": "knowledgeStore.protobufAndWireEngineering (map keys)",
+      "decoder": "null-prototype ordered map",
+      "lemma": "separate-process restart determinism (conformance/map-keys.test.js)"
+    }
+  ]
+}
