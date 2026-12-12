@@ -4,6 +4,8 @@ import Authz.StringOps
 
 namespace Authz
 
+open StringOps
+
 abbrev Path := List String
 
 def segmentOk (s : String) : Bool :=
@@ -504,9 +506,9 @@ private def MethodDecl.validReadAtomicity (m : MethodDecl) (d : Descriptor) := I
     let short := (splitOnString "/" res.resourceType).getLast?
     let nameRef := some ("type:" ++ res.resourceType)
     let get := rpc == short.map ("Get" ++ ·) && fields.lookup "name" == nameRef
-    let batchGet := rpc == res.plural.map (fun p => "BatchGet" ++ p.capitalize) &&
+    let batchGet := rpc == res.plural.map (fun p => "BatchGet" ++ capitalizeS p) &&
       (fields.lookup "names" == nameRef || fields.lookup "requests.name" == nameRef)
-    let list := rpc == res.plural.map (fun p => "List" ++ p.capitalize) &&
+    let list := rpc == res.plural.map (fun p => "List" ++ capitalizeS p) &&
       (fields.lookup "parent" == some ("childType:" ++ res.resourceType) ||
        ((fields.lookup "parent").isNone && (m.partialSource.bind (·.rootType)) == some res.resourceType &&
         res.patterns.any (·.parent.isEmpty)))
@@ -613,7 +615,7 @@ def fullTypeOk (s : String) :=
 /-- A ceiling entry names `*` (`none`), `{Service Name}/{Type}`, or `{Service Name}/service` (§3.2). -/
 def CeilingEntry.valid (e : CeilingEntry) : Bool :=
   e.resourceType.all fun t =>
-    fullTypeOk t || (t.dropSuffix? "/service").any (fun s => serviceNameOk s.toString)
+    fullTypeOk t || (dropSuffixS? t "/service").any (fun s => serviceNameOk s)
 
 def Ceiling.valid (c : Ceiling) : Bool :=
   c.all (·.all CeilingEntry.valid)
@@ -668,7 +670,7 @@ def Requirement.valid (r : Requirement) (d : Descriptor) : Bool := Id.run do
   let bindings := r.bindings res
   return identifierOk r.info.operation && r.key == plural ++ "." ++ r.info.operation &&
     (r.kind == .root) == r.field.isNone && (!r.parentOf || r.kind == .parent) &&
-    r.field.all (fun field => !field.isEmpty && (splitOnString "[]" field).length ≤ 2 && r.perItem == field.contains "[]") &&
+    r.field.all (fun field => !field.isEmpty && (splitOnString "[]" field).length ≤ 2 && r.perItem == containsS field "[]") &&
     (r.patterns.all (List.contains bindings ·) && bindings.all (List.contains r.patterns ·)) &&
     r.wildcardVariables.all (fun v => !r.perItem && r.info.accessClass == .read && r.kind != .root && res.hasParentVariable v)
 
@@ -748,7 +750,7 @@ private def MethodDecl.validConditionsAndHoists (m : MethodDecl) : Bool := Id.ru
       if fields.lookup (condition.replace "[]" "") != some "bool" then return false
       let repeated := splitOnString "[]" condition
       if repeated.length > 2 || (repeated.length == 2 && !(r.perItem &&
-          r.field.any (fun path => (splitOnString "[]" path).head? == repeated.head? && path.contains "[]"))) then return false
+          r.field.any (fun path => (splitOnString "[]" path).head? == repeated.head? && containsS path "[]"))) then return false
     unless r.hoisted == r.condition.bind m.hoistedItemField? do return false
     unless [r.field, r.condition].all (fun field => field.all fun path =>
       (m.hoistedItemField? path).all (compatible ((splitOnString "[]" path).headD ""))) do return false
@@ -842,21 +844,21 @@ private def protoResponse? (raw : String) : Option String := do
   if ["Operation", "google.longrunning.Operation", ".google.longrunning.Operation"].contains raw then
     return "google.longrunning.Operation"
   if ["Empty", "google.protobuf.Empty", ".google.protobuf.Empty"].contains raw then return "google.protobuf.Empty"
-  if raw.contains '/' then return raw
-  let name := (raw.dropPrefix ".").toString
+  if containsCharS raw '/' then return raw
+  let name := dropPrefixS raw "."
   guard ((splitOnString "." name).all protoIdentifier)
   return name
 
 private def responseShort (name : String) :=
-  if name.contains '/' || ["google.longrunning.Operation", "google.protobuf.Empty"].contains name then name
+  if containsCharS name '/' || ["google.longrunning.Operation", "google.protobuf.Empty"].contains name then name
   else (splitOnString "." name).getLastD ""
 
 private def standardVerbs : List (String × AccessClass) := [("get",.read), ("list",.read), ("create",.create),
   ("update",.update), ("delete",.delete)]
 
 private def ResourceDecl.rpcName (res : ResourceDecl) (op : String) (batch : Bool) : Option String := do
-  let suffix ← if batch || op == "list" then res.plural.map String.capitalize else (splitOnString "/" res.resourceType).getLast?
-  return (if batch then "Batch" else "") ++ op.capitalize ++ suffix
+  let suffix ← if batch || op == "list" then res.plural.map capitalizeS else (splitOnString "/" res.resourceType).getLast?
+  return (if batch then "Batch" else "") ++ capitalizeS op ++ suffix
 
 private def MethodDecl.responseMatches (m : MethodDecl) (res : ResourceDecl)
     (op : String) (batch : Bool) (result : String) : Bool := Id.run do
@@ -866,7 +868,7 @@ private def MethodDecl.responseMatches (m : MethodDecl) (res : ResourceDecl)
   let wrapper := batch || op == "list"
   let expected := if wrapper then parts.getLastD "" ++ "Response" else (splitOnString "/" res.resourceType).getLastD ""
   if result == expected || (!wrapper && result == res.resourceType) then return true
-  if result.contains '/' || !result.contains '.' then return false
+  if containsCharS result '/' || !containsCharS result '.' then return false
   if !wrapper then
     if let some message := res.protoMessage then return result == message
   let pkg := if parts.length > 1 then String.intercalate "." (splitOnString "." (parts.headD "")).dropLast else ""
@@ -891,7 +893,7 @@ private def MethodDecl.validStandardReturn (m : MethodDecl) (d : Descriptor) : B
   if raw.isNone && m.standardReturn.isNone then return true
   let some res := d.resourceFor target.resourceType | return false
   let rpc := (splitOnString "/" m.name).getLastD ""
-  let batch := rpc.startsWith "Batch"
+  let batch := startsWithS rpc "Batch"
   let verb := standardVerbs.find? fun (op,_) => res.rpcName op batch == some rpc
   if !m.standardForm && source.isSome && !verb.any (fun (op,_) => op == "get" || op == "list") then return true
   let some (op, _) := verb | return false
@@ -904,8 +906,8 @@ private def MethodDecl.validBatchItem (m : MethodDecl) (d : Descriptor) : Bool :
   let some res := d.resourceFor target.resourceType | return false
   let some plural := res.plural | return m.batchItemBinding.isNone
   let rpc := (splitOnString "/" m.name).getLast?
-  let get := rpc == some ("BatchGet" ++ plural.capitalize)
-  let delete := rpc == some ("BatchDelete" ++ plural.capitalize)
+  let get := rpc == some ("BatchGet" ++ capitalizeS plural)
+  let delete := rpc == some ("BatchDelete" ++ capitalizeS plural)
   if !get && !delete then return m.batchItemBinding.isNone
   let some item := m.batchItemBinding | return false
   return m.disposition == .requirements && (!get || m.partialSuccess == .never) && target.kind == .resource && item.kind == .resource &&
@@ -919,13 +921,13 @@ private def MethodDecl.validWriter (m : MethodDecl) (d : Descriptor) : Bool := I
     let verb := if t.kind == .resource then "Update" else "Create"
     let rpc := (splitOnString "/" m.name).getLast?
     rpc == (splitOnString "/" res.resourceType).getLast?.map (verb ++ ·) ||
-      rpc == res.plural.map (fun p => "Batch" ++ verb ++ p.capitalize)
+      rpc == res.plural.map (fun p => "Batch" ++ verb ++ capitalizeS p)
   let some writer := m.writer? | return m.fieldGuards.isEmpty && m.writes.isNone && !expected
   let some res := d.resourceFor writer.info.resourceType | return false
   let some short := (splitOnString "/" res.resourceType).getLast? | return false
   let some plural := res.plural | return false
   let op := writer.info.operation
-  let name := (if writer.perItem then "Batch" else "") ++ op.capitalize ++ (if writer.perItem then plural.capitalize else short)
+  let name := (if writer.perItem then "Batch" else "") ++ capitalizeS op ++ (if writer.perItem then capitalizeS plural else short)
   unless m.disposition == .requirements && m.writes == some op && (splitOnString "/" m.name).getLast? == some name &&
       !writer.parentOf && writer.condition.isNone && writer.valid d &&
       ((op == "update" && writer.info.accessClass == .update && writer.kind == .resource) ||
@@ -979,7 +981,7 @@ def RequirementSource.matches (s : RequirementSource) (r : Requirement) (d : Des
   if r.kind == .root || r.parentOf != s.parentTarget then return false
   let some fields := schema | return s.targetField.all (fun target => r.field == some target)
   let field := s.targetField <|> (["name", "parent"].find? fun f => (fields.lookup f).isSome) <|>
-    (fields.find? fun (f, k) => !f.contains '.' && k.startsWith "resource:").map Prod.fst
+    (fields.find? fun (f, k) => !containsCharS f '.' && startsWithS k "resource:").map Prod.fst
   let some target := field | return false
   let path := target.replace "[]" ""
   if let some t := reflectedType fields path "resource" then
@@ -1004,9 +1006,9 @@ private def MethodDecl.reflectedAddress (m : MethodDecl) (d : Descriptor) (sourc
     (fields : List (String × String)) : Except Unit (Option ResourceTarget) := do
   if source.clientStreaming.getD false || source.serverStreaming.getD false then return none
   let rpc := (splitOnString "/" m.name).getLastD ""
-  let batch := rpc.startsWith "Batch"
-  let bare := (rpc.dropPrefix "Batch").toString
-  let some (op,_) := standardVerbs.find? (fun (op,_) => bare.startsWith op.capitalize && bare != op.capitalize)
+  let batch := startsWithS rpc "Batch"
+  let bare := dropPrefixS rpc "Batch"
+  let some (op,_) := standardVerbs.find? (fun (op,_) => startsWithS bare (capitalizeS op) && bare != capitalizeS op)
     | return none
   if batch && op == "list" then return none
   let names := batch && (op == "get" || op == "delete")
@@ -1026,7 +1028,7 @@ private def MethodDecl.reflectedAddress (m : MethodDecl) (d : Descriptor) (sourc
     let mut bodyType := none
     if op != "list" then
       let bodies := fields.filter fun (key,tag) =>
-        key.startsWith stem && !(key.dropPrefix stem).toString.contains '.' &&
+        startsWithS key stem && !(key.dropPrefix stem).toString.contains '.' &&
           resources.any (fun res => tag == "resource:" ++ res.resourceType && res.rpcName op batch == some rpc)
       if bodies.length > 1 then throw ()
       let some (key,_) := bodies.head? | return none
@@ -1074,9 +1076,9 @@ private def MethodDecl.validRegistration (m : MethodDecl) (d : Descriptor) : Boo
   if source.handlerPolicy.any (fun policy => m.disposition != .handlerPolicy || m.handlerPolicy != some policy) then return false
   let streaming := source.clientStreaming.getD false || source.serverStreaming.getD false
   let rpc := (splitOnString "/" m.name).getLastD ""
-  let verb := (rpc.dropPrefix "Batch").toString
+  let verb := dropPrefixS rpc "Batch"
   let checkGuards := d.rejectsUnhandledGuards && !streaming && m.disposition != .unimplemented &&
-    (verb.startsWith "Create" || verb.startsWith "Update")
+    (startsWithS verb "Create" || startsWithS verb "Update")
   if m.disposition == .requirements || checkGuards then
     let .ok reflected := m.reflectedAddress d source fields | return false
     if checkGuards && reflected.any (fun target => d.needsGuardCapability target.resourceType) then return false
@@ -1098,7 +1100,7 @@ private def MethodDecl.validRegistration (m : MethodDecl) (d : Descriptor) : Boo
   let some res := d.resourceFor target.resourceType | return false
   let some plural := res.plural | return false
   let rpc := (splitOnString "/" m.name).getLastD ""
-  let batch := rpc.startsWith "Batch"
+  let batch := startsWithS rpc "Batch"
   let some (op, cls) := standardVerbs.find? (fun (op,_) => res.rpcName op batch == some rpc) | return false
   let parent := op == "list" || op == "create"
   if (batch && op == "list") || (target.kind == .resource) == parent ||

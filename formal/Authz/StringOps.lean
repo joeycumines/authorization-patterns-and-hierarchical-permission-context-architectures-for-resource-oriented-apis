@@ -204,6 +204,51 @@ theorem dropSuffix?_eq (s p : String) :
     rw [hnone]
     simp [dropSuffixChars, List.isSuffixOf_iff_suffix, h]
 
+/-- Structural `String.startsWith`. -/
+def startsWithS (s p : String) : Bool := startsWithChars p.toList s.toList
+
+theorem startsWithS_eq (s p : String) : startsWithS s p = s.startsWith p :=
+  (startsWith_eq s p).symm
+
+/-- Structural `String.dropPrefix` (as the copied string). -/
+def dropPrefixS (s p : String) : String := String.ofList (dropPrefixChars p.toList s.toList)
+
+theorem dropPrefixS_eq (s p : String) : dropPrefixS s p = (s.dropPrefix p).toString :=
+  (dropPrefix_eq s p).symm
+
+/-- Structural `String.dropSuffix?`. -/
+def dropSuffixS? (s p : String) : Option String :=
+  (dropSuffixChars p.toList s.toList).map String.ofList
+
+theorem dropSuffixS?_eq (s p : String) :
+    dropSuffixS? s p = (s.dropSuffix? p).map Slice.toString :=
+  (dropSuffix?_eq s p).symm
+
+/-- Structural `String.contains` for a string pattern. -/
+def containsS (s p : String) : Bool := containsStringChars p.toList s.toList
+
+theorem containsS_eq (s p : String) : containsS s p = s.contains p :=
+  (containsString_eq s p).symm
+
+/-- Structural `String.contains` for a character. -/
+def containsCharS (s : String) (c : Char) : Bool := containsCharChars c s.toList
+
+theorem containsCharS_eq (s : String) (c : Char) : containsCharS s c = s.contains c :=
+  (containsChar_eq s c).symm
+
+/-- Structural `String.capitalize`. -/
+def capitalizeS (s : String) : String := String.ofList (capitalizeChars s.toList)
+
+theorem capitalizeS_eq (s : String) : capitalizeS s = s.capitalize :=
+  (capitalize_eq s).symm
+
+/-- Structural `String.intercalate`. -/
+def intercalateS (sep : String) (l : List String) : String :=
+  String.ofList (intercalateChars sep.toList (l.map String.toList))
+
+theorem intercalateS_eq (sep : String) (l : List String) : intercalateS sep l = sep.intercalate l :=
+  (intercalate_eq sep l).symm
+
 end StringOps
 
 end Authz
