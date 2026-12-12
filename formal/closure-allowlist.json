@@ -88,10 +88,6 @@
     [
       "Authz.decodeSnapshotToken",
       "String.toByteArray"
-    ],
-    [
-      "Authz.decodeSnapshotToken",
-      "String.toNat?"
     ]
   ]
 }
