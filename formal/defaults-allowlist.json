@@ -365,13 +365,6 @@
     },
     {
       "file": "Authz/Client.lean",
-      "code": "let parsed \u2190 (Std.Time.DateTime.fromISO8601String (base ++ zone)).toOption",
-      "fallback": "toOption",
-      "category": "decoder-abort",
-      "reason": "An unparseable ISO timestamp yields none; the frame is refused, never timestamped permissively."
-    },
-    {
-      "file": "Authz/Client.lean",
       "code": "let raw \u2190 (fields j protoJson [(\"serviceRoot\", \"service_root\")] [\"serviceRoot\",\"collection\",\"resource\"]).toOption",
       "fallback": "toOption",
       "category": "decoder-abort",

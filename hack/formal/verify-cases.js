@@ -294,6 +294,38 @@ function stampCases() {
   }
 }
 
+function expireTimeCases() {
+  // Receipt clocks (§3.8): the structural Lean parser must agree with the
+  // normative parseExpireTime on grammar, calendar, zone, fraction, and epoch edges.
+  const values = [
+    '1970-01-01T00:00:00Z', '1970-01-01T00:00:00.001Z', '1969-12-31T23:59:59Z',
+    '1969-12-31T23:00:00-01:00', '1969-12-31T23:59:59+00:01', '1970-01-01T00:00:00+00:00',
+    '2024-02-29T12:34:56Z', '2023-02-29T12:34:56Z', '2024-02-30T00:00:00Z',
+    '2000-02-29T00:00:00Z', '2100-02-29T00:00:00Z', '2400-02-29T00:00:00Z',
+    '2024-13-01T00:00:00Z', '2024-00-01T00:00:00Z', '2024-01-00T00:00:00Z',
+    '2024-01-32T00:00:00Z', '2024-04-31T00:00:00Z', '2024-01-01T24:00:00Z',
+    '2024-01-01T00:60:00Z', '2024-01-01T00:00:60Z', '2024-01-01T00:00:00+24:00',
+    '2024-01-01T00:00:00+23:59', '2024-01-01T00:00:00-23:59', '2024-01-01T00:00:00+00:60',
+    '0099-01-01T00:00:00Z', '0100-02-29T00:00:00Z', '0000-01-01T00:00:00Z',
+    '0004-02-29T00:00:00Z', '0001-01-01T00:00:00Z', '9999-12-31T23:59:59.999999999-23:59',
+    '2024-1-01T00:00:00Z', '2024-01-1T00:00:00Z', '2024-01-01T0:00:00Z',
+    '2024-01-01t00:00:00Z', '2024-01-01T00:00:00z', '2024-01-01T00:00:00',
+    '2024-01-01T00:00:00.Z', '2024-01-01T00:00:00.123456789Z',
+    '2024-01-01T00:00:00.1234567891Z', '2024-01-01T00:00:00.9Z',
+    '2024-01-01T00:00:00.000000001Z', '2024-01-01T00:00:00+01:00',
+    '2024-01-01T00:00:00-01:00', '2024-01-01T00:00:00+0100',
+    '2024-01-01 00:00:00Z', ' 2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z ',
+    '2024-01-01T00:00:00ZZ', '2024-01-01T00:00:00+01:0', '2024-01-01T00:00:00+1:00',
+    '+024-01-01T00:00:00Z', '2024-01-01T00:00:00\u{10000}Z',
+    0, 123, 1.5, -1, 1e2, 9007199254740991, 9007199254740992,
+  ];
+  for (const value of values) {
+    const got = m.parseExpireTime(value);
+    if (got === null) reject({ op: 'expireTime', value }, 'malformed timestamp');
+    else compare({ op: 'expireTime', value }, got);
+  }
+}
+
 function mcpAnnotationCases() {
   // MCP 2026-07-28 tool annotations: the derived effect seeds the hints, and the
   // two hints descriptors cannot justify keep their fail-safe defaults.
@@ -651,6 +683,7 @@ protobufRevisionCases();
 directTokenCases();
 cacheKeyCases();
 stampCases();
+expireTimeCases();
 mcpAnnotationCases();
 usableAtCases();
 etagHashCases();

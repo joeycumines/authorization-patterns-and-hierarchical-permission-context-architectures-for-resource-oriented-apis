@@ -415,6 +415,10 @@ def handle (j : Json) : Except String Json := do
     match cacheKey key with
     | .ok value => return toJson value
     | .error message => throw message
+  | "expireTime" =>
+    match GroupedReply.timestamp (← field j "value") with
+    | some ms => return toJson ms
+    | none => throw "malformed timestamp"
   | "stamp" =>
     let entry : Json ← field j "entry"
     let session : Json ← field j "session"

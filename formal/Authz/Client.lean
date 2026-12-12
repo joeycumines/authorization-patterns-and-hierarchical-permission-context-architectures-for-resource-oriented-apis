@@ -1,6 +1,6 @@
 import Authz.Policy
 import Authz.Trie
-import Std.Time.Format
+import Authz.Timestamp
 
 namespace Authz
 
@@ -275,26 +275,12 @@ def responseKind (value : Json) (native : Bool) : Option Kind := do
   | _ => match ← natural value with
     | 1 => some .allow | 2 => some .deny | 3 => some .conditional | _ => none
 
-/-- Snapshot clocks have millisecond resolution. Parse the offset and validate
-calendar fields using the standard ISO 8601 implementation. -/
+/-- Snapshot clocks have millisecond resolution. The string form follows the
+normative RFC 3339 grammar (§3.8) through the structural parser in
+`Authz.Timestamp`; receipt clocks are non-negative milliseconds since the epoch. -/
 def timestamp (value : Json) : Option Nat := do
   if let .str s := value then
-    guard (s.length ≥ 20 && s.length ≤ 35 && s.take 4 != "0000")
-    let base := (s.take 19).toString
-    let rest := s.drop 19
-    let (ms, zone) ← if rest.startsWith "." then do
-      let sub := rest.drop 1
-      let fraction := (sub.takeWhile Char.isDigit).toString
-      guard (!fraction.isEmpty && fraction.length ≤ 9)
-      let ms ← ((fraction ++ "00").take 3).toString.toNat?
-      pure (ms, (sub.drop fraction.length).toString)
-    else pure (0, rest.toString)
-    guard (zone == "Z" || (zone.length == 6 && (zone.startsWith "+" || zone.startsWith "-")))
-    let parsed ← (Std.Time.DateTime.fromISO8601String (base ++ zone)).toOption
-    let total := parsed.toTimestamp.toMillisecondsSinceUnixEpoch.val + (ms : Int)
-    -- Receipt clocks are non-negative milliseconds since the epoch (§3.8).
-    guard (total ≥ 0)
-    return total.toNat
+    return ← Timestamp.parse s.toList
   let n ← natural value
   guard (n ≤ 9007199254740991)
   return n
