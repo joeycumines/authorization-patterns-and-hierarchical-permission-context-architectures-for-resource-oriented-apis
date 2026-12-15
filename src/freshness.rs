@@ -341,61 +341,42 @@ pub(crate) struct CacheKey<'a> {
     pub profile: Option<&'a str>,
 }
 
-impl<'a> CacheKey<'a> {
-    pub fn build(&self) -> Option<Text> {
-        let mut bytes = Vec::new();
-        if !append_part(&mut bytes, self.service, b"service") {
-            return None;
-        }
-        if !append_part(&mut bytes, self.descriptor_etag, b"etag") {
-            return None;
-        }
-        if !append_part(&mut bytes, self.authority, b"authority") {
-            return None;
-        }
-        match self.epoch {
-            Some(value) => append_number(&mut bytes, value),
-            None => return None,
-        }
-        match self.dependency_revision {
-            Some(value) => append_number(&mut bytes, value),
-            None => return None,
-        }
-        if !append_part(&mut bytes, self.principal, b"principal") {
-            return None;
-        }
-        if !append_part(&mut bytes, self.claims_digest, b"digest") {
-            return None;
-        }
-        match self.anchor {
-            Some(name) => append_anchor(&mut bytes, name),
-            None => return None,
-        }
-        match self.profile {
-            Some(value) => {
-                bytes.push(b'|');
-                bytes.extend_from_slice(value.as_bytes());
-            }
-            None => return None,
-        }
-        match Text::parse(&bytes) {
-            Ok(text) => Some(text),
-            Err(_) => None,
-        }
-    }
-}
-
-fn append_part(out: &mut Vec<u8>, part: Option<&Text>, label: &[u8]) -> bool {
-    let Some(text) = part else {
-        return false;
-    };
+fn append_text_part(out: &mut Vec<u8>, text: &Text, label: &[u8]) {
     out.push(b'|');
     out.extend_from_slice(label);
     out.push(b'=');
     out.extend_from_slice(&decimal_bytes(text.as_bytes().len() as u64));
     out.push(b':');
     out.extend_from_slice(text.as_bytes());
-    true
+}
+
+impl<'a> CacheKey<'a> {
+    pub fn build(&self) -> Option<Text> {
+        let Some(service) = self.service else { return None; };
+        let Some(etag) = self.descriptor_etag else { return None; };
+        let Some(authority) = self.authority else { return None; };
+        let Some(epoch) = self.epoch else { return None; };
+        let Some(dep) = self.dependency_revision else { return None; };
+        let Some(principal) = self.principal else { return None; };
+        let Some(digest) = self.claims_digest else { return None; };
+        let Some(anchor) = self.anchor else { return None; };
+        let Some(profile) = self.profile else { return None; };
+        let mut bytes = Vec::new();
+        append_text_part(&mut bytes, service, b"service");
+        append_text_part(&mut bytes, etag, b"etag");
+        append_text_part(&mut bytes, authority, b"authority");
+        append_number(&mut bytes, epoch);
+        append_number(&mut bytes, dep);
+        append_text_part(&mut bytes, principal, b"principal");
+        append_text_part(&mut bytes, digest, b"digest");
+        append_anchor(&mut bytes, anchor);
+        bytes.push(b'|');
+        bytes.extend_from_slice(profile.as_bytes());
+        match Text::parse(&bytes) {
+            Ok(text) => Some(text),
+            Err(_) => None,
+        }
+    }
 }
 
 fn append_number(out: &mut Vec<u8>, value: u64) {

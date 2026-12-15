@@ -143,21 +143,11 @@ impl Schema {
         if !extension {
             return Ok(Vec::new());
         }
-        if !self
-            .extensions
-            .iter()
-            .any(|candidate| candidate.field.number == 1053)
-        {
+        if !has_extension_number(&self.extensions, 1053) {
             return Err(Error::InvalidExtension);
         }
         let _ = target_type;
-        let mut definitions = Vec::new();
-        for field in self.files[file].options.fields.iter() {
-            if field.payload(1053) {
-                definitions.push(Record::parse(super::record::bytes(field)?)?);
-            }
-        }
-        Ok(definitions)
+        parse_file_resource_records(&self.files[file].options.fields)
     }
 
     fn add_message_resources(&self, available: &mut Vec<Resource>) -> Result<(), Error> {
@@ -490,10 +480,10 @@ impl Schema {
                 )?;
             }
         }
-        if !matches!(method.disposition, Disposition::Requirements) {
-            return Err(Error::InvalidMethodShape);
+        match method.disposition {
+            Disposition::Requirements => Ok(method),
+            _ => Err(Error::InvalidMethodShape),
         }
-        Ok(method)
     }
 
     fn standard_output(
@@ -599,11 +589,10 @@ impl Schema {
             hoisted: batch_hoisted(),
             partial: PartialSuccess::Never,
         };
-        if operation == Standard::BatchGet || operation == Standard::BatchDelete {
-            batch.partial = PartialSuccess::Never;
-        } else {
-            batch.partial = self.derive_partial(service, rpc, input, output);
-        }
+        batch.partial = match operation {
+            Standard::BatchGet | Standard::BatchDelete => PartialSuccess::Never,
+            _ => self.derive_partial(service, rpc, input, output),
+        };
         let (verb, class, target, patterns, condition): (Text, AccessClass, Target, Vec<Pattern>, Option<Text>) = match operation {
             Standard::BatchGet => (
                 Text::from("get"),
@@ -868,10 +857,10 @@ impl Schema {
                     return Err(Error::InvalidMethodShape);
                 }
             }
-            if matches!(partial, PartialSuccess::RequestSelected)
-                && !input.bool_field(&Text::from("return_partial_success"))?
-            {
-                return Err(Error::InvalidMethodShape);
+            if matches!(partial, PartialSuccess::RequestSelected) {
+                if !input.bool_field(&Text::from("return_partial_success"))? {
+                    return Err(Error::InvalidMethodShape);
+                }
             }
             let Some(items) = repeated_message_name(input) else {
                 return Err(Error::InvalidMethodShape);
@@ -957,10 +946,15 @@ impl Schema {
             plural_patterns(resources, &resource_type)?
         };
         if !wildcard_variables.is_empty() {
-            if class != AccessClass::Read || path.is_empty() || parent_target {
+            if !matches!(class, AccessClass::Read) {
                 return Err(Error::InvalidWildcard);
             }
-            let resource = find_resource(resources, &resource_type).ok_or(Error::InvalidResource)?;
+            if path.is_empty() || parent_target {
+                return Err(Error::InvalidWildcard);
+            }
+            let Some(resource) = find_resource(resources, &resource_type) else {
+                return Err(Error::InvalidResource);
+            };
             validate_wildcards(resource, &wildcard_variables)?;
         }
         let target = if path.is_empty() {
@@ -1417,21 +1411,42 @@ fn parent_patterns(patterns: Vec<Pattern>) -> Vec<Pattern> {
     out
 }
 
+fn has_extension_number(extensions: &[super::schema::Extension], number: u32) -> bool {
+    for candidate in extensions.iter() {
+        if candidate.field.number == number {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_file_resource_records(fields: &[crate::wire::Field]) -> Result<Vec<Record>, Error> {
+    let mut definitions = Vec::new();
+    for field in fields.iter() {
+        if field.payload(1053) {
+            definitions.push(Record::parse(super::record::bytes(field)?)?);
+        }
+    }
+    Ok(definitions)
+}
+
 fn message_field_at_path<'a>(
-    schema: &Schema,
+    _schema: &Schema,
     input: &'a Message,
     path: &Text,
 ) -> Option<&'a Column> {
     let parts = path.parts();
-    let mut fields: Vec<&Column> = Vec::new();
+    if parts.is_empty() {
+        return None;
+    }
     let mut i = 0;
-    let mut current = input;
     while i < parts.len() {
-        let field = current.named(parts[i].as_bytes())?;
-        fields.push(field);
+        if input.named(parts[i].as_bytes()).is_none() {
+            return None;
+        }
         i += 1;
     }
-    fields.pop()
+    input.named(parts[parts.len() - 1].as_bytes())
 }
 
 fn validate_field_path(input: &Message, path: &Text) -> Result<(), Error> {
