@@ -1,0 +1,106 @@
+v1.8 authorization
+
+Build a Rust library Hana can be proud to put her name on.
+
+Start with the experience of the developer adding ListWidgets. They mark
+the method standard. The build shows which roles gain access. The server
+knows what to check, and the client knows what it can offer. The developer
+has written the authorization fact once. That should be the ordinary case.
+
+Write that library in safe Rust at Cargo.toml and src/. It is the sole
+executable specification. A Rust user should be able to understand the
+API from a short example without knowing how extraction works. Take real
+descriptors and requests. Derive the keys. Share one interpretation, one
+grant resolver and one set of binding rules. Make it obvious from the
+types which facts the host owes, which checks remain and which results
+are only advice. Adopters need neither Lean nor verification tools.
+
+Design from the call site inward. Show the simplest deployment first:
+one current source, additive grants and a root snapshot. Add a privacy
+boundary, a guarded writer or a lagging replica without making every
+caller carry that complexity. Read the finished code end to end. Remove
+every layer that merely passes data through. Keep the reason for a
+non-obvious rule beside the code and a small test that would fail if
+someone removed it.
+
+Read Hana's baseline scratch/v1.8.md, the corresponding index.html rules
+and all three proto/authz/v1/ contracts. Keep prose, wire declarations,
+Rust and laws in agreement. Derive expectations from those rules before
+running the tests. The published v1.8 JavaScript is a simplified
+illustration, not an oracle. Prior code is a source of reusable parts,
+not normative authority or proof. If two readings change an outcome,
+give Hana the smallest distinguishing input and both consequences.
+
+Use a single proof/ Lake project. Translate the exact library source,
+dependencies, target, features and compilation configuration afresh:
+
+  safe Rust -> rustc MIR -> Charon LLBC -> Aeneas Lean -> Lean kernel
+
+The actual unedited Rust-derived definitions are the subject of both
+proof and reduction. Handwrite independent mathematical laws, relations,
+invariants, representation and termination arguments, proofs and closed
+checks. Keep the algorithms in Rust alone. The proof uses the same code
+adopters run. Generated application outputs are disposable.
+
+What a complete result means
+
+Start at every public entry point, not after successful conversion.
+Cover every input, including malformed bytes and boundary sizes, explicit
+environment observations, initialization, failure paths, reachable states
+and arbitrary finite call histories. Account for acceptance, refusal,
+decision, status and disclosure in every field, obligations, observable
+read order, allowed effects, output bytes and next state. A specified
+refusal is an ordinary terminating result, never panic or divergence.
+Client offers confer no authority. PROCEED never discharges pending checks.
+
+For each rule prove termination, panic freedom and the full behavior.
+Prove necessity and sufficiency where exact, including refusal and
+non-vacuous acceptance. Where a choice is allowed prove membership in the
+permitted relation; a checker must accept exactly that relation. Establish
+each representation and state invariant initially and preserve it across
+successes and failures. Prove every bound, including resource limits and
+any internal recursion budget. Never assume the library performed a check.
+
+Independently require direct definitional reduction in the Lean kernel for
+every concrete input with concrete host facts. The generated entry point
+itself must compute the entire observable result and next state. Exercise
+closed terms against independently derived constructor values, including
+distinguishing successes, refusals and state changes. Inspect the actual
+normal forms. A projection, a theorem about an equivalent function, a
+rewrite using equations, or a termination proof alone does not establish
+reduction. Check transitive dependencies of statements and computations
+for admissions, extra axioms, opaque stand-ins and native shortcuts.
+Run real Rust tests as well. Neither tests nor examples prove a law.
+
+Toolchain ownership
+
+Use the parent gitlinks toolchain/aeneas and toolchain/charon at the
+compatible revisions in blueprint.json. Build from these same sources;
+the Lake backend, compiler, driver and builtins must agree. Record inputs
+and verify clean regeneration, not just binary version strings. Investigate
+support on representative idiomatic Rust first. Fix the owning translator
+or library model generically with a reproducer, tests and proofs. If no
+sound route is promising, simplify the private Rust or implement the needed
+operation in verifiable Rust. Preserve the outward contract and proof.
+
+Audit every reachable standard-library, intrinsic and third-party operation
+against the pinned Rust semantics, including failures, widths, capacity,
+mutation and ordering. Extract and verify it, or substantiate the exact
+reducible primitive model and its correspondence on the proved use domain.
+A model's own theorem does not establish that correspondence. Close gaps
+or replace the operation.
+
+Report what the kernel checked separately from assumptions about MIR,
+translation, primitive fidelity, compiler, target and runtime resources.
+Assess the risk for each pin. Separately state host duties: authentication,
+trusted descriptor delivery, coherent policy and row observations, time,
+revision fencing and actual transaction/effect enforcement. Kernel results
+concern the translation, not the compiler, deployed binary or host.
+
+Judge the result from both sides. An adopter can follow the §4.6 example
+through an update, a revocation and a refresh. A reviewer can start at
+any public operation and find the rule, the exact generated definition,
+the theorem that characterizes it and a concrete reduction that would
+expose a plausible mistake. Report tested behavior, checked laws and
+direct reduction separately, with the evidence for each claim and the
+first missing implication.
