@@ -248,7 +248,10 @@ impl Store {
 
     pub fn replace(&mut self, catalog: &Catalog, proposed: Policy) -> Result<u64, PolicyError> {
         policy::validate(catalog, &proposed, &self.mode)?;
-        let next = self.revision.checked_add(1).ok_or(PolicyError::Capacity)?;
+        if self.revision == u64::MAX {
+            return Err(PolicyError::Capacity);
+        }
+        let next = self.revision + 1;
         self.policy = proposed;
         self.revision = next;
         Ok(next)
@@ -256,17 +259,22 @@ impl Store {
 
     pub fn upsert_role(&mut self, catalog: &Catalog, role: Role) -> Result<u64, PolicyError> {
         let mut proposed = self.policy.clone_from();
+        let mut roles = Vec::new();
         let mut replaced = false;
-        for existing in proposed.roles.iter_mut() {
-            if existing.name == role.name {
-                *existing = role.clone();
+        let mut i = 0;
+        while i < proposed.roles.len() {
+            if !replaced && proposed.roles[i].name == role.name {
+                roles.push(role.clone());
                 replaced = true;
-                break;
+            } else {
+                roles.push(proposed.roles[i].clone());
             }
+            i += 1;
         }
         if !replaced {
-            proposed.roles.push(role);
+            roles.push(role);
         }
+        proposed.roles = roles;
         self.replace(catalog, proposed)
     }
 

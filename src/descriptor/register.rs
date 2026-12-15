@@ -42,7 +42,8 @@ impl Schema {
             b"authz.v1.ServiceAuthz",
         )?;
         let mut imported = Vec::new();
-        for entry in service.options.messages(3)? {
+        let imported_entries = service.options.messages(3)?;
+        for entry in imported_entries.iter() {
             let method = entry.string(1)?;
             let authz = entry.option(2)?;
             let no_side_effects = entry.number(3) != 0;
@@ -559,9 +560,9 @@ impl Schema {
             }
             Standard::BatchCreate => {
                 let child = input.repeated_message_field(&Text::from("requests"))?;
-                let child_message = self
-                    .message(&child)
-                    .ok_or(Error::UnresolvedType)?;
+                let Some(child_message) = self.message(&child) else {
+                    return Err(Error::UnresolvedType);
+                };
                 child_message.message_field(&resource.message)?;
                 if child_message.named(b"parent").is_some() {
                     let field = child_message.string_field(&Text::from("parent"))?;
@@ -571,9 +572,9 @@ impl Schema {
             }
             Standard::BatchUpdate => {
                 let child = input.repeated_message_field(&Text::from("requests"))?;
-                let child_message = self
-                    .message(&child)
-                    .ok_or(Error::UnresolvedType)?;
+                let Some(child_message) = self.message(&child) else {
+                    return Err(Error::UnresolvedType);
+                };
                 let body = child_message.message_field(&resource.message)?;
                 let nested = body.name.join(".", &resource.name_field);
                 self.resource_name_field(&resource.message, &resource.name_field)?;
@@ -604,19 +605,15 @@ impl Schema {
             Standard::BatchCreate => (
                 Text::from("create"),
                 AccessClass::Create,
-                if is_root_only(&resource.parents()) {
-                    Target::Root
-                } else {
-                    Target::Parent(item_parent_path(&items))
-                },
+                batch_create_target(resource, &items),
                 resource.parents(),
                 None,
             ),
             Standard::BatchUpdate => {
                 let body = input.repeated_message_field(&Text::from("requests"))?;
-                let child_message = self
-                    .message(&body)
-                    .ok_or(Error::UnresolvedType)?;
+                let Some(child_message) = self.message(&body) else {
+                    return Err(Error::UnresolvedType);
+                };
                 let field = child_message.message_field(&resource.message)?;
                 let nested = field.name.join(".", &resource.name_field);
                 let target = Target::Resource(item_request_path(&items, &nested));
@@ -650,33 +647,7 @@ impl Schema {
             condition,
         );
         if operation == Standard::BatchUpdate {
-            let child = input.repeated_message_field(&Text::from("requests"))?;
-            let child_message = self
-                .message(&child)
-                .ok_or(Error::UnresolvedType)?;
-            let field = child_message.message_field(&resource.message)?;
-            let nested = field.name.join(".", &resource.name_field);
-            let allow_child = child_message.bool_field(&Text::from("allow_missing"))?;
-            if allow_child {
-                let binding = Binding {
-                    target: Target::ParentOf(item_request_path(&items, &nested)),
-                    patterns: resource.parents(),
-                    per_item: true,
-                    wildcard_variables: Vec::new(),
-                };
-                let permission = Permission {
-                    key: resource.plural.qualified(&Text::from("create")),
-                    resource_type: resource.resource_type.clone(),
-                    operation: Text::from("create"),
-                    class: AccessClass::Create,
-                    explicit_only: false,
-                };
-                method.requirements.push(Requirement {
-                    permission,
-                    binding,
-                    condition: Some(item_request_path(&items, &Text::from("allow_missing"))),
-                });
-            }
+            self.maybe_push_batch_update_create(&mut method, input, resource, &items)?;
         }
         method.address = Some(Address {
             operation,
@@ -685,6 +656,44 @@ impl Schema {
         });
         method.batch = Some(batch);
         Ok(method)
+    }
+
+    fn maybe_push_batch_update_create(
+        &self,
+        method: &mut Method,
+        input: &Message,
+        resource: &Resource,
+        items: &Text,
+    ) -> Result<(), Error> {
+        let child = input.repeated_message_field(&Text::from("requests"))?;
+        let child_message = match self.message(&child) {
+            Some(msg) => msg,
+            None => return Err(Error::UnresolvedType),
+        };
+        let field = child_message.message_field(&resource.message)?;
+        let nested = field.name.join(".", &resource.name_field);
+        let allow_child = child_message.bool_field(&Text::from("allow_missing"))?;
+        if allow_child {
+            let binding = Binding {
+                target: Target::ParentOf(item_request_path(items, &nested)),
+                patterns: resource.parents(),
+                per_item: true,
+                wildcard_variables: Vec::new(),
+            };
+            let permission = Permission {
+                key: resource.plural.qualified(&Text::from("create")),
+                resource_type: resource.resource_type.clone(),
+                operation: Text::from("create"),
+                class: AccessClass::Create,
+                explicit_only: false,
+            };
+            method.requirements.push(Requirement {
+                permission,
+                binding,
+                condition: Some(item_request_path(items, &Text::from("allow_missing"))),
+            });
+        }
+        Ok(())
     }
 
     fn check_hoisted(
@@ -849,34 +858,83 @@ impl Schema {
                 explicit_only: false,
             });
         }
-        if let Some(raw_partial) = options.integer(5) {
-            let partial = partial_success_value(raw_partial)?;
-            if !matches!(partial, PartialSuccess::Never) {
-                let returning_operation = output_msg.name.is(b"google.longrunning.Operation");
-                if !returning_operation || rpc.server_streaming {
-                    return Err(Error::InvalidMethodShape);
-                }
-            }
-            if matches!(partial, PartialSuccess::RequestSelected) {
-                if !input.bool_field(&Text::from("return_partial_success"))? {
-                    return Err(Error::InvalidMethodShape);
-                }
-            }
-            let Some(items) = repeated_message_name(input) else {
-                return Err(Error::InvalidMethodShape);
-            };
-            method.batch = Some(Batch {
-                items,
-                parent: None,
-                hoisted: batch_hoisted(),
-                partial,
-            });
-        }
+        method.batch = match options.integer(5) {
+            Some(raw_partial) => Some(read_custom_partial(input, output_msg, rpc, raw_partial)?),
+            None => None,
+        };
         if rpc.options.number(34) == 1 && has_mutating_requirement(&method.requirements) {
             return Err(Error::InvalidMethodShape);
         }
         method.effect = derive_effect(&method.requirements, rpc.options.number(34) == 1);
         Ok(method)
+    }
+
+    fn resolve_requirement_target(
+        &self,
+        input: &Message,
+        service_root: bool,
+        target_field: Text,
+        stated_type: &Text,
+        parent_target: bool,
+        resources: &[Resource],
+    ) -> Result<(Text, Text), Error> {
+        if service_root {
+            let resource_type = required_plural_type(resources, stated_type)?;
+            Ok((resource_type, Text::from("")))
+        } else if !target_field.is_empty() {
+            validate_field_path(input, &target_field)?;
+            let reference = self.field_reference(input.file, input, &target_field)?;
+            let resource_type = if stated_type.is_empty() {
+                match reference {
+                    Some(found) => found,
+                    None => return Err(Error::InvalidReference),
+                }
+            } else {
+                if let Some(found) = reference {
+                    if found != *stated_type && !(parent_target && found == *stated_type) {
+                        return Err(Error::InvalidReference);
+                    }
+                }
+                required_plural_type(resources, stated_type)?
+            };
+            Ok((resource_type, target_field))
+        } else {
+            self.default_target(input, stated_type, resources)
+        }
+    }
+
+    fn resolve_requirement_patterns(
+        &self,
+        input: &Message,
+        resources: &[Resource],
+        resource_type: &Text,
+        path: &Text,
+        parent_target: bool,
+    ) -> Result<Vec<Pattern>, Error> {
+        if path.is_empty() {
+            root_only_patterns(resources, resource_type)
+        } else if !parent_target && is_parent_reference(self, input, path)? {
+            Ok(parent_patterns(plural_patterns(resources, resource_type)?))
+        } else {
+            plural_patterns(resources, resource_type)
+        }
+    }
+
+    fn resolve_requirement_target_kind(
+        &self,
+        input: &Message,
+        path: Text,
+        parent_target: bool,
+    ) -> Result<Target, Error> {
+        if path.is_empty() {
+            Ok(Target::Root)
+        } else if parent_target {
+            Ok(Target::ParentOf(path))
+        } else if is_child_reference(self, input, &path)? {
+            Ok(Target::Parent(path))
+        } else {
+            Ok(Target::Resource(path))
+        }
     }
 
     fn read_requirement(
@@ -885,16 +943,7 @@ impl Schema {
         option: &Record,
         resources: &[Resource],
     ) -> Result<Requirement, Error> {
-        let class_number = option.number(1);
-        let class = match class_number {
-            1 => AccessClass::Read,
-            2 => AccessClass::Create,
-            3 => AccessClass::Update,
-            4 => AccessClass::Delete,
-            5 => AccessClass::Admin,
-            6 => AccessClass::Execute,
-            _ => return Err(Error::InvalidMethodShape),
-        };
+        let class = read_access_class(option.number(1))?;
         let operation = option.string(2)?;
         if !lower_camel(&operation) {
             return Err(Error::InvalidMethodShape);
@@ -908,64 +957,31 @@ impl Schema {
         if parent_target && (service_root || target_field.is_empty()) {
             return Err(Error::InvalidMethodShape);
         }
-        let condition = if option.has_bytes(6) {
-            let value = option.string(6)?;
-            if value.is_empty() || !bool_field_path(input, &value) {
-                return Err(Error::InvalidMethodShape);
-            }
-            Some(value)
-        } else {
-            None
-        };
-        let (resource_type, path) = if service_root {
-            let resource_type = required_plural_type(resources, &stated_type)?;
-            (resource_type, Text::from(""))
-        } else if !target_field.is_empty() {
-            validate_field_path(input, &target_field)?;
-            let reference = self.field_reference(input.file, input, &target_field)?;
-            let resource_type = if stated_type.is_empty() {
-                reference.ok_or(Error::InvalidReference)?
-            } else {
-                if let Some(found) = reference {
-                    if found != stated_type && !(parent_target && found == stated_type) {
-                        return Err(Error::InvalidReference);
-                    }
-                }
-                required_plural_type(resources, &stated_type)?
-            };
-            (resource_type, target_field)
-        } else {
-            let (resource_type, path) = self.default_target(input, &stated_type, resources)?;
-            (resource_type, path)
-        };
-        let patterns = if path.is_empty() {
-            root_only_patterns(resources, &resource_type)?
-        } else if !parent_target && is_parent_reference(self, input, &path)? {
-            parent_patterns(plural_patterns(resources, &resource_type)?)
-        } else {
-            plural_patterns(resources, &resource_type)?
-        };
-        if !wildcard_variables.is_empty() {
-            if !matches!(class, AccessClass::Read) {
-                return Err(Error::InvalidWildcard);
-            }
-            if path.is_empty() || parent_target {
-                return Err(Error::InvalidWildcard);
-            }
-            let Some(resource) = find_resource(resources, &resource_type) else {
-                return Err(Error::InvalidResource);
-            };
-            validate_wildcards(resource, &wildcard_variables)?;
-        }
-        let target = if path.is_empty() {
-            Target::Root
-        } else if parent_target {
-            Target::ParentOf(path)
-        } else if is_child_reference(self, input, &path)? {
-            Target::Parent(path)
-        } else {
-            Target::Resource(path)
-        };
+        let condition = read_requirement_condition(input, option)?;
+        let (resource_type, path) = self.resolve_requirement_target(
+            input,
+            service_root,
+            target_field,
+            &stated_type,
+            parent_target,
+            resources,
+        )?;
+        let patterns = self.resolve_requirement_patterns(
+            input,
+            resources,
+            &resource_type,
+            &path,
+            parent_target,
+        )?;
+        validate_requirement_wildcards(
+            resources,
+            &resource_type,
+            &path,
+            parent_target,
+            class,
+            &wildcard_variables,
+        )?;
+        let target = self.resolve_requirement_target_kind(input, path, parent_target)?;
         let binding = Binding {
             target,
             patterns,
@@ -997,7 +1013,10 @@ impl Schema {
             let field = input.string_field(&Text::from("name"))?;
             let found = self.reference_text(input.file, field, false)?;
             let resource_type = if stated_type.is_empty() {
-                found.ok_or(Error::InvalidReference)?
+                match found {
+                    Some(v) => v,
+                    None => return Err(Error::InvalidReference),
+                }
             } else {
                 if let Some(reference) = found {
                     if reference != *stated_type {
@@ -1012,7 +1031,10 @@ impl Schema {
             let field = input.string_field(&Text::from("parent"))?;
             let found = self.reference_text(input.file, field, true)?;
             let resource_type = if stated_type.is_empty() {
-                found.ok_or(Error::InvalidReference)?
+                match found {
+                    Some(v) => v,
+                    None => return Err(Error::InvalidReference),
+                }
             } else {
                 if let Some(reference) = found {
                     if reference != *stated_type {
@@ -1156,7 +1178,10 @@ impl Message {
         if field.kind != 11 || !field.repeated {
             return Err(Error::InvalidMethodShape);
         }
-        field.type_name.clone().ok_or(Error::InvalidMethodShape)
+        match &field.type_name {
+            Some(name) => Ok(name.clone()),
+            None => Err(Error::InvalidMethodShape),
+        }
     }
 
     fn lists(&self, message: &Text) -> bool {
@@ -1268,7 +1293,9 @@ fn batch_names_or_requests(
         return Err(Error::InvalidMethodShape);
     }
     if names {
-        let field = input.named(b"names").unwrap();
+        let Some(field) = input.named(b"names") else {
+            return Err(Error::InvalidMethodShape);
+        };
         if field.kind != 9 || !field.repeated {
             return Err(Error::InvalidMethodShape);
         }
@@ -1276,7 +1303,9 @@ fn batch_names_or_requests(
         return Ok(Text::from("names"));
     }
     let child = input.repeated_message_field(&Text::from("requests"))?;
-    let message = schema.message(&child).ok_or(Error::UnresolvedType)?;
+    let Some(message) = schema.message(&child) else {
+        return Err(Error::UnresolvedType);
+    };
     let field = message.string_field(&Text::from("name"))?;
     schema.reference(message.file, field, &resource.resource_type, false)?;
     Ok(Text::from("requests"))
@@ -1367,7 +1396,9 @@ fn resource_for_message<'a>(resources: &'a [Resource], message: &Text) -> Option
 }
 
 fn plural_for(resources: &[Resource], name: &Text) -> Result<Text, Error> {
-    let resource = find_resource(resources, name).ok_or(Error::InvalidReference)?;
+    let Some(resource) = find_resource(resources, name) else {
+        return Err(Error::InvalidReference);
+    };
     if resource.plural.is_empty() {
         return Err(Error::ConflictingPlural);
     }
@@ -1375,17 +1406,23 @@ fn plural_for(resources: &[Resource], name: &Text) -> Result<Text, Error> {
 }
 
 fn plural_patterns(resources: &[Resource], name: &Text) -> Result<Vec<Pattern>, Error> {
-    let resource = find_resource(resources, name).ok_or(Error::InvalidReference)?;
+    let Some(resource) = find_resource(resources, name) else {
+        return Err(Error::InvalidReference);
+    };
     Ok(resource.patterns.clone())
 }
 
 fn root_only_patterns(resources: &[Resource], name: &Text) -> Result<Vec<Pattern>, Error> {
-    let resource = find_resource(resources, name).ok_or(Error::InvalidReference)?;
+    let Some(resource) = find_resource(resources, name) else {
+        return Err(Error::InvalidReference);
+    };
     Ok(resource.parents())
 }
 
 fn required_plural_type(resources: &[Resource], name: &Text) -> Result<Text, Error> {
-    let resource = find_resource(resources, name).ok_or(Error::InvalidReference)?;
+    let Some(resource) = find_resource(resources, name) else {
+        return Err(Error::InvalidReference);
+    };
     if resource.plural.is_empty() || !lower_camel(&resource.plural) {
         return Err(Error::ConflictingPlural);
     }
@@ -1617,17 +1654,19 @@ fn pure_handler(methods: &[Method]) -> bool {
 }
 
 fn add_key(keys: &mut Vec<Key>, requirement: &Requirement) -> Result<(), Error> {
-    for existing in keys.iter_mut() {
-        if existing.permission.key == requirement.permission.key {
-            if existing.permission.resource_type != requirement.permission.resource_type
-                || existing.permission.class != requirement.permission.class
-                || existing.permission.explicit_only != requirement.permission.explicit_only
+    let mut i = 0;
+    while i < keys.len() {
+        if keys[i].permission.key == requirement.permission.key {
+            if keys[i].permission.resource_type != requirement.permission.resource_type
+                || keys[i].permission.class != requirement.permission.class
+                || keys[i].permission.explicit_only != requirement.permission.explicit_only
             {
                 return Err(Error::ConflictingPermission);
             }
-            merge_patterns(&mut existing.patterns, &requirement.binding.patterns)?;
+            merge_patterns(&mut keys[i].patterns, &requirement.binding.patterns)?;
             return Ok(());
         }
+        i += 1;
     }
     keys.push(Key {
         permission: requirement.permission.clone(),
@@ -1707,6 +1746,90 @@ fn roster(
         )?);
     }
     Ok(methods)
+}
+
+fn batch_create_target(resource: &Resource, items: &Text) -> Target {
+    let parents = resource.parents();
+    if is_root_only(&parents) {
+        Target::Root
+    } else {
+        Target::Parent(item_parent_path(items))
+    }
+}
+
+fn read_custom_partial(
+    input: &Message,
+    output_msg: &Message,
+    rpc: &super::schema::Rpc,
+    raw_partial: u64,
+) -> Result<Batch, Error> {
+    let partial = partial_success_value(raw_partial)?;
+    if !matches!(partial, PartialSuccess::Never) {
+        let returning_operation = output_msg.name.is(b"google.longrunning.Operation");
+        if !returning_operation || rpc.server_streaming {
+            return Err(Error::InvalidMethodShape);
+        }
+    }
+    if matches!(partial, PartialSuccess::RequestSelected) {
+        if !input.bool_field(&Text::from("return_partial_success"))? {
+            return Err(Error::InvalidMethodShape);
+        }
+    }
+    let Some(items) = repeated_message_name(input) else {
+        return Err(Error::InvalidMethodShape);
+    };
+    Ok(Batch {
+        items,
+        parent: None,
+        hoisted: batch_hoisted(),
+        partial,
+    })
+}
+
+fn read_access_class(class_number: u64) -> Result<AccessClass, Error> {
+    match class_number {
+        1 => Ok(AccessClass::Read),
+        2 => Ok(AccessClass::Create),
+        3 => Ok(AccessClass::Update),
+        4 => Ok(AccessClass::Delete),
+        5 => Ok(AccessClass::Admin),
+        6 => Ok(AccessClass::Execute),
+        _ => Err(Error::InvalidMethodShape),
+    }
+}
+
+fn read_requirement_condition(input: &Message, option: &Record) -> Result<Option<Text>, Error> {
+    if !option.has_bytes(6) {
+        return Ok(None);
+    }
+    let value = option.string(6)?;
+    if value.is_empty() || !bool_field_path(input, &value) {
+        return Err(Error::InvalidMethodShape);
+    }
+    Ok(Some(value))
+}
+
+fn validate_requirement_wildcards(
+    resources: &[Resource],
+    resource_type: &Text,
+    path: &Text,
+    parent_target: bool,
+    class: AccessClass,
+    wildcard_variables: &[Text],
+) -> Result<(), Error> {
+    if wildcard_variables.is_empty() {
+        return Ok(());
+    }
+    if !matches!(class, AccessClass::Read) {
+        return Err(Error::InvalidWildcard);
+    }
+    if path.is_empty() || parent_target {
+        return Err(Error::InvalidWildcard);
+    }
+    let Some(resource) = find_resource(resources, resource_type) else {
+        return Err(Error::InvalidResource);
+    };
+    validate_wildcards(resource, wildcard_variables)
 }
 
 impl Catalog {

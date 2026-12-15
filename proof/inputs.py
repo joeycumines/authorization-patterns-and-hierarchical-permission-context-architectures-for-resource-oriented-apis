@@ -177,7 +177,7 @@ def check(out):
 
     # Every normal local function must have an actual exported definition.
     # Separately account for rustc-generated initializers and drop glue below.
-    declarations = set(re.findall(r"^(?:def|impl_def|structure|inductive|abbrev) ([^\s:{]+)", lean, re.M))
+    declarations = set(re.findall(r"^(?:@\[reducible\] )?(?:def|impl_def|structure|inductive|abbrev) ([^\s:{]+)", lean, re.M))
 
     def emitted(table):
         seen = set()

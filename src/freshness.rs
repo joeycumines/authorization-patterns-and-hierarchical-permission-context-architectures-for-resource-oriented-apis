@@ -90,35 +90,47 @@ fn max_safe() -> u64 {
     9_007_199_254_740_991
 }
 
+fn is_forbidden_authority_at(bytes: &[u8], i: usize) -> bool {
+    let b = bytes[i];
+    if b == b':' || b == 0x09 || b == 0x0a || b == 0x0c || b == 0x0d || b == 0x20 {
+        return true;
+    }
+    if b == 0xc2 && i + 1 < bytes.len() && bytes[i + 1] == 0xa0 {
+        return true;
+    }
+    if i + 2 >= bytes.len() {
+        return false;
+    }
+    let b1 = bytes[i + 1];
+    let b2 = bytes[i + 2];
+    if b == 0xe1 && b1 == 0x9a && b2 == 0x80 {
+        return true;
+    }
+    if b == 0xe2 {
+        if b1 >= 0x80 && b1 <= 0x89 && b2 == 0x80 {
+            return true;
+        }
+        if b1 == 0x80 && (b2 == 0xa8 || b2 == 0xa9 || b2 == 0xaf) {
+            return true;
+        }
+        if b1 == 0x81 && b2 == 0x9f {
+            return true;
+        }
+    }
+    if b == 0xe3 && b1 == 0x80 && b2 == 0x80 {
+        return true;
+    }
+    if b == 0xef && b1 == 0xbb && b2 == 0xbf {
+        return true;
+    }
+    false
+}
+
 /// Authority is nonempty and excludes ASCII colons and ECMAScript whitespace.
 fn authority_valid(bytes: &[u8]) -> bool {
     let mut i = 0;
     while i < bytes.len() {
-        let b = bytes[i];
-        if b == b':' || b == 0x09 || b == 0x0a || b == 0x0c || b == 0x0d || b == 0x20 {
-            return false;
-        }
-        if b == 0xc2 && i + 1 < bytes.len() && bytes[i + 1] == 0xa0 {
-            return false;
-        }
-        if b == 0xe1 && i + 2 < bytes.len() && bytes[i + 1] == 0x9a && bytes[i + 2] == 0x80 {
-            return false;
-        }
-        if b == 0xe2 && i + 2 < bytes.len() {
-            let b1 = bytes[i + 1];
-            let b2 = bytes[i + 2];
-            let en_space = b1 >= 0x80 && b1 <= 0x89 && b2 == 0x80;
-            let separators = (b1 == 0x80 && (b2 == 0xa8 || b2 == 0xa9))
-                || (b1 == 0x80 && b2 == 0xaf)
-                || (b1 == 0x81 && b2 == 0x9f);
-            if en_space || separators {
-                return false;
-            }
-        }
-        if b == 0xe3 && i + 2 < bytes.len() && bytes[i + 1] == 0x80 && bytes[i + 2] == 0x80 {
-            return false;
-        }
-        if b == 0xef && i + 2 < bytes.len() && bytes[i + 1] == 0xbb && bytes[i + 2] == 0xbf {
+        if is_forbidden_authority_at(bytes, i) {
             return false;
         }
         i += 1;
@@ -155,9 +167,11 @@ fn decimal_bytes(mut value: u64) -> Vec<u8> {
         digits.push(b'0');
         return digits;
     }
-    while value > 0 {
+    let mut steps = 0usize;
+    while value > 0 && steps < 24 {
         digits.push(b'0' + (value % 10) as u8);
         value /= 10;
+        steps += 1;
     }
     let mut out = Vec::new();
     let mut i = digits.len();
@@ -329,16 +343,16 @@ impl Source {
 /// Session-independent server-side shared proof cache key (§3.8). Every
 /// component must be present; `None` for any required component makes the
 /// answer `None`, which callers treat as a cache bypass rather than a hit.
-pub(crate) struct CacheKey<'a> {
-    pub service: Option<&'a Text>,
-    pub descriptor_etag: Option<&'a Text>,
-    pub authority: Option<&'a Text>,
+pub(crate) struct CacheKey {
+    pub service: Option<Text>,
+    pub descriptor_etag: Option<Text>,
+    pub authority: Option<Text>,
     pub epoch: Option<u64>,
     pub dependency_revision: Option<u64>,
-    pub principal: Option<&'a Text>,
-    pub claims_digest: Option<&'a Text>,
-    pub anchor: Option<&'a crate::Name>,
-    pub profile: Option<&'a str>,
+    pub principal: Option<Text>,
+    pub claims_digest: Option<Text>,
+    pub anchor: Option<crate::Name>,
+    pub profile: Option<Text>,
 }
 
 fn append_text_part(out: &mut Vec<u8>, text: &Text, label: &[u8]) {
@@ -350,17 +364,17 @@ fn append_text_part(out: &mut Vec<u8>, text: &Text, label: &[u8]) {
     out.extend_from_slice(text.as_bytes());
 }
 
-impl<'a> CacheKey<'a> {
+impl CacheKey {
     pub fn build(&self) -> Option<Text> {
-        let Some(service) = self.service else { return None; };
-        let Some(etag) = self.descriptor_etag else { return None; };
-        let Some(authority) = self.authority else { return None; };
+        let Some(service) = &self.service else { return None; };
+        let Some(etag) = &self.descriptor_etag else { return None; };
+        let Some(authority) = &self.authority else { return None; };
         let Some(epoch) = self.epoch else { return None; };
         let Some(dep) = self.dependency_revision else { return None; };
-        let Some(principal) = self.principal else { return None; };
-        let Some(digest) = self.claims_digest else { return None; };
-        let Some(anchor) = self.anchor else { return None; };
-        let Some(profile) = self.profile else { return None; };
+        let Some(principal) = &self.principal else { return None; };
+        let Some(digest) = &self.claims_digest else { return None; };
+        let Some(anchor) = &self.anchor else { return None; };
+        let Some(profile) = &self.profile else { return None; };
         let mut bytes = Vec::new();
         append_text_part(&mut bytes, service, b"service");
         append_text_part(&mut bytes, etag, b"etag");
@@ -409,40 +423,50 @@ pub(crate) struct SharedProof {
     pub proof_expiry: Timestamp,
 }
 
-pub(crate) struct SessionStamp<'a> {
-    pub subject_context: Option<&'a Text>,
-    pub snapshot_token: Option<&'a Text>,
-    pub descriptor_etag: Option<&'a Text>,
+pub(crate) struct SessionStamp {
+    pub subject_context: Option<Text>,
+    pub snapshot_token: Option<Text>,
+    pub descriptor_etag: Option<Text>,
     pub session_expiry: Timestamp,
 }
 
-pub(crate) fn restamp(proof: &SharedProof, session: &SessionStamp<'_>) -> Option<(Text, Text, Text, Timestamp)> {
-    let subject = match session.subject_context {
+fn choose_etag(session_etag: &Option<Text>, proof_etag: &Text) -> Text {
+    match session_etag {
+        Some(value) => {
+            if !value.is_empty() {
+                value.clone()
+            } else {
+                proof_etag.clone()
+            }
+        }
+        None => proof_etag.clone(),
+    }
+}
+
+fn is_empty_opt_text(value: &Option<Text>) -> bool {
+    match value {
+        Some(t) => t.is_empty(),
+        None => false,
+    }
+}
+
+pub(crate) fn restamp(proof: &SharedProof, session: &SessionStamp) -> Option<(Text, Text, Text, Timestamp)> {
+    let subject = match &session.subject_context {
         Some(value) => value,
         None => return None,
     };
-    let token = match session.snapshot_token {
+    let token = match &session.snapshot_token {
         Some(value) => value,
         None => return None,
     };
     if subject.is_empty() || token.is_empty() {
         return None;
     }
-    let etag = match session.descriptor_etag {
-        Some(value) if !value.is_empty() => value.clone(),
-        _ => proof.descriptor_etag.clone(),
-    };
-    let empty_proof_token = match &proof.snapshot_token {
-        Some(t) => t.is_empty(),
-        None => false,
-    };
-    if etag.is_empty() || empty_proof_token {
+    let etag = choose_etag(&session.descriptor_etag, &proof.descriptor_etag);
+    if etag.is_empty() || is_empty_opt_text(&proof.snapshot_token) {
         return None;
     }
     let expires = proof.proof_expiry.earlier(session.session_expiry);
-    if proof.proof_expiry.is_expired_at(session.session_expiry) {
-        // still valid mathematically; equality is just the earlier bound
-    }
     Some((subject.clone(), token.clone(), etag, expires))
 }
 
@@ -645,30 +669,29 @@ mod tests {
         let digest = t("d");
         let anchor = crate::Name::parse(b"companies/A").unwrap();
         let key = CacheKey {
-            service: Some(&service),
-            descriptor_etag: Some(&etag),
-            authority: Some(&authority),
+            service: Some(service.clone()),
+            descriptor_etag: Some(etag.clone()),
+            authority: Some(authority.clone()),
             epoch: Some(1),
             dependency_revision: Some(2),
-            principal: Some(&principal),
-            claims_digest: Some(&digest),
-            anchor: Some(&anchor),
-            profile: Some("ScopedClaims"),
+            principal: Some(principal.clone()),
+            claims_digest: Some(digest.clone()),
+            anchor: Some(anchor.clone()),
+            profile: Some(t("ScopedClaims")),
         };
         let first = key.build().unwrap();
         let second = key.build().unwrap();
         assert!(first == second);
-        // Rebuild explicitly; borrowed components are not Copy.
         let missing = CacheKey {
             service: None,
-            descriptor_etag: Some(&etag),
-            authority: Some(&authority),
+            descriptor_etag: Some(etag),
+            authority: Some(authority),
             epoch: Some(1),
             dependency_revision: Some(2),
-            principal: Some(&principal),
-            claims_digest: Some(&digest),
-            anchor: Some(&anchor),
-            profile: Some("ScopedClaims"),
+            principal: Some(principal),
+            claims_digest: Some(digest),
+            anchor: Some(anchor),
+            profile: Some(t("ScopedClaims")),
         };
         assert!(missing.build().is_none());
         let _ = missing;
@@ -684,9 +707,9 @@ mod tests {
         let subject = t("alice/session");
         let token = t("fresh-token");
         let session = SessionStamp {
-            subject_context: Some(&subject),
-            snapshot_token: Some(&token),
-            descriptor_etag: Some(&t("etag")),
+            subject_context: Some(subject.clone()),
+            snapshot_token: Some(token.clone()),
+            descriptor_etag: Some(t("etag")),
             session_expiry: ts(50, 0),
         };
         let (subj, tok, etag, exp) = restamp(&proof, &session).unwrap();

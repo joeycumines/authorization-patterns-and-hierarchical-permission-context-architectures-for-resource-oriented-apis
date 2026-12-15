@@ -143,19 +143,27 @@ fn generation_value(bytes: &[u8]) -> Option<u64> {
 }
 
 fn generation_bytes(value: u64) -> Vec<u8> {
-    let mut bytes: Vec<u8> = Vec::new();
+    let mut rev: Vec<u8> = Vec::new();
     if value < 256 {
         if value > 0 {
-            bytes.push(value as u8);
+            rev.push(value as u8);
         }
-        return bytes;
+        return rev;
     }
     let mut n = value;
-    while n > 0 {
-        bytes.insert(0, (n % 256) as u8);
+    let mut steps = 0usize;
+    while n > 0 && steps < 16 {
+        rev.push((n % 256) as u8);
         n /= 256;
+        steps += 1;
     }
-    bytes
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = rev.len();
+    while i > 0 {
+        i -= 1;
+        out.push(rev[i]);
+    }
+    out
 }
 
 fn max_key_sets() -> usize { 4096 }
@@ -172,22 +180,22 @@ fn utf16_unit(bytes: &[u8], at: usize) -> (u32, usize) {
     }
     if b < 0xe0 {
         return (
-            ((((b & 0x1f) as u32) << 6) | (bytes[at + 1] & 0x3f) as u32),
+            ((b % 32) as u32) * 64 + (bytes[at + 1] % 64) as u32,
             2,
         );
     }
     if b < 0xf0 {
         return (
-            (((b & 0x0f) as u32) << 12)
-                | (((bytes[at + 1] & 0x3f) as u32) << 6)
-                | (bytes[at + 2] & 0x3f) as u32,
+            ((b % 16) as u32) * 4096
+                + ((bytes[at + 1] % 64) as u32) * 64
+                + (bytes[at + 2] % 64) as u32,
             3,
         );
     }
-    let code = (((b & 0x07) as u32) << 18)
-        | (((bytes[at + 1] & 0x3f) as u32) << 12)
-        | (((bytes[at + 2] & 0x3f) as u32) << 6)
-        | (bytes[at + 3] & 0x3f) as u32;
+    let code = ((b % 8) as u32) * 262_144
+        + ((bytes[at + 1] % 64) as u32) * 4096
+        + ((bytes[at + 2] % 64) as u32) * 64
+        + (bytes[at + 3] % 64) as u32;
     (code, 4)
 }
 
@@ -201,8 +209,8 @@ fn utf16_units(text: &Text) -> Vec<u16> {
             out.push(code as u16);
         } else {
             let offset = code - 0x10000;
-            out.push((0xd800 + (offset >> 10)) as u16);
-            out.push((0xdc00 + (offset & 0x3ff)) as u16);
+            out.push((0xd800 + (offset / 1024)) as u16);
+            out.push((0xdc00 + (offset % 1024)) as u16);
         }
         i += width;
     }
@@ -592,7 +600,9 @@ fn expand_context(
     let mut g = 0;
     while g < context.claims.len() {
         let group = &context.claims[g];
-        let set = find_key_set(key_sets, group.key_set)?;
+        let Some(set) = find_key_set(key_sets, group.key_set) else {
+            return None;
+        };
         total += set.keys.len();
         if total > max_claims() {
             return None;
@@ -692,10 +702,10 @@ fn timestamp_after(expires: crate::freshness::Timestamp, now: crate::freshness::
     expires.nanos() > now.nanos()
 }
 
-fn token_in(tokens: &[&Text], token: &Text, start: usize) -> bool {
+fn token_in(tokens: &[Text], token: &Text, start: usize) -> bool {
     let mut t = start;
     while t < tokens.len() {
-        if *tokens[t] == *token {
+        if tokens[t] == *token {
             return true;
         }
         t += 1;
@@ -704,27 +714,74 @@ fn token_in(tokens: &[&Text], token: &Text, start: usize) -> bool {
 }
 
 fn distinct_tokens(history: &[Frame], from_end: usize, limit: usize) -> usize {
-    let mut tokens: Vec<&Text> = Vec::new();
+    let mut tokens: Vec<Text> = Vec::new();
     let mut i = from_end;
     while i > 0 && tokens.len() < limit {
         i -= 1;
         let token = &history[i].stamp.token;
         if !token_in(&tokens, token, 0) {
-            tokens.push(token);
+            tokens.push(token.clone());
         }
     }
     tokens.len()
 }
 
-fn trim_history(history: &mut Vec<Frame>) {
-    let mut trim = history.len() > max_frames();
-    if !trim {
-        trim = distinct_tokens(history, history.len(), max_tokens() + 1) > max_tokens();
+fn clone_projected(ctx: &Projected) -> Projected {
+    let mut claims = Vec::new();
+    let mut c = 0;
+    while c < ctx.claims.len() {
+        claims.push(clone_claim(&ctx.claims[c]));
+        c += 1;
     }
-    while trim {
-        history.remove(0);
-        trim = history.len() > max_frames()
+    Projected {
+        anchor: ctx.anchor.clone(),
+        requested: ctx.requested.clone(),
+        claims,
+        omitted: ctx.omitted,
+    }
+}
+
+fn clone_frame(frame: &Frame) -> Frame {
+    let mut contexts = Vec::new();
+    let mut i = 0;
+    while i < frame.contexts.len() {
+        contexts.push(clone_projected(&frame.contexts[i]));
+        i += 1;
+    }
+    Frame {
+        stamp: Stamp {
+            service: frame.stamp.service.clone(),
+            descriptor_etag: frame.stamp.descriptor_etag.clone(),
+            subject: frame.stamp.subject.clone(),
+            token: frame.stamp.token.clone(),
+            expires: frame.stamp.expires,
+        },
+        profile: frame.profile,
+        contexts,
+        sent: frame.sent,
+    }
+}
+
+fn drop_first_frame(history: &[Frame]) -> Vec<Frame> {
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < history.len() {
+        out.push(clone_frame(&history[i]));
+        i += 1;
+    }
+    out
+}
+
+fn trim_history(history: &mut Vec<Frame>) {
+    let mut steps = history.len();
+    while steps > 0 {
+        let too_many = history.len() > max_frames()
             || distinct_tokens(history, history.len(), max_tokens() + 1) > max_tokens();
+        if !too_many {
+            return;
+        }
+        *history = drop_first_frame(history);
+        steps -= 1;
     }
 }
 
@@ -747,14 +804,66 @@ fn frame_live(frame: &Frame, now: Timestamp, maximum: Option<Profile>) -> bool {
     }
 }
 
-fn as_refs(claims: &[crate::context::Claim]) -> Vec<&crate::context::Claim> {
-    let mut out: Vec<&crate::context::Claim> = Vec::new();
+fn same_opt_text(a: &Option<Text>, b: &Option<Text>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => *x == *y,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn is_multi_retention(r: &Retention) -> bool {
+    matches!(r, Retention::Multi)
+}
+
+fn is_single_retention(r: &Retention) -> bool {
+    matches!(r, Retention::Single)
+}
+
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
     let mut i = 0;
-    while i < claims.len() {
-        out.push(&claims[i]);
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
         i += 1;
     }
-    out
+    true
+}
+
+fn sat_sub(a: usize, b: usize) -> usize {
+    if a >= b { a - b } else { 0 }
+}
+
+fn subject_changed(current: &Option<Text>, incoming: &Text) -> bool {
+    match current {
+        Some(subject) => *subject != *incoming,
+        None => false,
+    }
+}
+
+fn multi_floor_ok(
+    subject_change: bool,
+    current_floor: &Option<Text>,
+    ticket_floor: &Option<Text>,
+    token: &Text,
+) -> bool {
+    if subject_change && current_floor.is_some() && !same_opt_text(ticket_floor, current_floor) {
+        return false;
+    }
+    match current_floor {
+        Some(floor) => {
+            if *floor == *token {
+                true
+            } else {
+                same_opt_text(ticket_floor, current_floor)
+            }
+        }
+        None => true,
+    }
 }
 
 fn clone_claim(claim: &crate::context::Claim) -> crate::context::Claim {
@@ -837,7 +946,7 @@ fn regions_overlap_domain(domain: &[Pattern], left: &Region, right: &Region) -> 
     pattern_region_has_name(domain, &inner, &holes)
 }
 
-fn allow_conflicts_with_denies(domain: &[Pattern], allow: &Claim, claims: &[&Claim], start: usize) -> bool {
+fn allow_conflicts_with_denies(domain: &[Pattern], allow: &Claim, claims: &[Claim], start: usize) -> bool {
     let mut j = start;
     while j < claims.len() {
         if claims[j].kind == Kind::Deny
@@ -850,11 +959,11 @@ fn allow_conflicts_with_denies(domain: &[Pattern], allow: &Claim, claims: &[&Cla
     false
 }
 
-fn claims_conflict(domain: &[Pattern], claims: &[&Claim]) -> bool {
+fn claims_conflict(domain: &[Pattern], claims: &[Claim]) -> bool {
     let mut i = 0;
     while i < claims.len() {
         if claims[i].kind == Kind::Allow
-            && allow_conflicts_with_denies(domain, claims[i], claims, 0)
+            && allow_conflicts_with_denies(domain, &claims[i], claims, 0)
         {
             return true;
         }
@@ -889,10 +998,10 @@ fn hole_covers_target(holes: &[Name], target: &Name, start: usize) -> bool {
     false
 }
 
-fn any_allowed_target(target: &Name, domain: &[Pattern], live: &[&Claim], start: usize) -> bool {
+fn any_allowed_target(target: &Name, domain: &[Pattern], live: &[Claim], start: usize) -> bool {
     let mut i = start;
     while i < live.len() {
-        if live[i].kind == Kind::Allow && covers_target(target, domain, live[i]) {
+        if live[i].kind == Kind::Allow && covers_target(target, domain, &live[i]) {
             return true;
         }
         i += 1;
@@ -900,7 +1009,7 @@ fn any_allowed_target(target: &Name, domain: &[Pattern], live: &[&Claim], start:
     false
 }
 
-fn any_conditional_target(target: &Name, live: &[&Claim], start: usize) -> bool {
+fn any_conditional_target(target: &Name, live: &[Claim], start: usize) -> bool {
     let mut i = start;
     while i < live.len() {
         if live[i].kind == Kind::Conditional
@@ -933,21 +1042,19 @@ fn key_reaches_patterns(domain: &[Pattern], anchor: &Name) -> bool {
     false
 }
 
-fn target_conflict(target: &Name, all: &[&Claim]) -> bool {
-    let mut allow = false;
-    let mut deny = false;
+fn target_has_kind(target: &Name, all: &[Claim], kind: Kind) -> bool {
     let mut i = 0;
     while i < all.len() {
-        if all[i].region.covers(target) {
-            if all[i].kind == Kind::Allow {
-                allow = true;
-            } else if all[i].kind == Kind::Deny {
-                deny = true;
-            }
+        if all[i].kind == kind && all[i].region.covers(target) {
+            return true;
         }
         i += 1;
     }
-    allow && deny
+    false
+}
+
+fn target_conflict(target: &Name, all: &[Claim]) -> bool {
+    target_has_kind(target, all, Kind::Allow) && target_has_kind(target, all, Kind::Deny)
 }
 
 fn deny_conflicts_scope(domain: &[Pattern], scope: &Name, left: &Claim, right: &Claim) -> bool {
@@ -981,10 +1088,10 @@ fn deny_conflicts_scope(domain: &[Pattern], scope: &Name, left: &Claim, right: &
     false
 }
 
-fn allow_conflicts_in_scope(domain: &[Pattern], scope: &Name, allow: &Claim, all: &[&Claim], start: usize) -> bool {
+fn allow_conflicts_in_scope(domain: &[Pattern], scope: &Name, allow: &Claim, all: &[Claim], start: usize) -> bool {
     let mut j = start;
     while j < all.len() {
-        if all[j].kind == Kind::Deny && deny_conflicts_scope(domain, scope, allow, all[j]) {
+        if all[j].kind == Kind::Deny && deny_conflicts_scope(domain, scope, allow, &all[j]) {
             return true;
         }
         j += 1;
@@ -992,11 +1099,11 @@ fn allow_conflicts_in_scope(domain: &[Pattern], scope: &Name, allow: &Claim, all
     false
 }
 
-fn scope_conflict(domain: &[Pattern], scope: &Name, all: &[&Claim]) -> bool {
+fn scope_conflict(domain: &[Pattern], scope: &Name, all: &[Claim]) -> bool {
     let mut i = 0;
     while i < all.len() {
         if all[i].kind == Kind::Allow
-            && allow_conflicts_in_scope(domain, scope, all[i], all, 0)
+            && allow_conflicts_in_scope(domain, scope, &all[i], all, 0)
         {
             return true;
         }
@@ -1165,7 +1272,7 @@ fn region_intersects_patterns(domain: &[Pattern], scope: &Name, holes: &[Name]) 
     region_has_name_patterns(domain, scope, holes)
 }
 
-fn any_denied_target(target: &Name, live: &[&Claim], start: usize) -> bool {
+fn any_denied_target(target: &Name, live: &[Claim], start: usize) -> bool {
     let mut i = start;
     while i < live.len() {
         if live[i].kind == Kind::Deny && live[i].region.covers(target) {
@@ -1178,8 +1285,8 @@ fn any_denied_target(target: &Name, live: &[&Claim], start: usize) -> bool {
 
 fn target_verdict(
     candidates: &[Pattern],
-    _all: &[&Claim],
-    live: &[&Claim],
+    _all: &[Claim],
+    live: &[Claim],
     target: &Name,
 ) -> Verdict {
     if any_allowed_target(target, candidates, live, 0) {
@@ -1267,8 +1374,22 @@ fn response_context_collision(contexts: &[Context]) -> bool {
     false
 }
 
-fn context_matches_anchor(context: &Projected, intersects: &impl Fn(&Name) -> bool) -> bool {
-    intersects(&context.anchor)
+enum AnchorFilter {
+    Any,
+    Target(QueryTarget),
+    Scope { scope: Name, domain: Vec<Pattern> },
+}
+
+fn anchor_matches_filter(anchor: &Name, filter: &AnchorFilter) -> bool {
+    match filter {
+        AnchorFilter::Any => true,
+        AnchorFilter::Target(target) => query_target_intersects(anchor, target),
+        AnchorFilter::Scope { scope, domain } => context_reaches_scope(anchor, scope, domain),
+    }
+}
+
+fn context_matches_anchor(context: &Projected, filter: &AnchorFilter) -> bool {
+    anchor_matches_filter(&context.anchor, filter)
 }
 
 fn token_seen(tokens: &[Text], token: &Text, start: usize) -> bool {
@@ -1315,9 +1436,9 @@ fn token_root_allowed(
     index: usize,
     tokens: &[Text],
 ) -> bool {
-    let latest = latest_contexts(history, token, |_| true);
-    let all = claims_for_latest(&latest, key);
-    let live = live_claims_for_latest(&latest, key, now);
+    let latest = latest_contexts(history, token, &AnchorFilter::Any);
+    let all = claims_for_latest(history, &latest, key);
+    let live = live_claims_for_latest(history, &latest, key, now);
     let mut i = 0;
     while i < live.len() {
         let claim = &live[i];
@@ -1336,14 +1457,16 @@ fn token_root_allowed(
 }
 
 fn newer_context_intersects_claim(
-    contexts: &[(&Frame, &Projected)],
+    history: &[Frame],
+    contexts: &[(usize, usize)],
     domain: &[Pattern],
     claim: &Claim,
     start: usize,
 ) -> bool {
     let mut c = start;
     while c < contexts.len() {
-        let anchor = &contexts[c].1.anchor;
+        let (fi, ci) = contexts[c];
+        let anchor = &history[fi].contexts[ci].anchor;
         if key_reaches_patterns(domain, anchor)
             && anchor_intersects_claim_region(domain, anchor, claim)
         {
@@ -1363,8 +1486,8 @@ fn root_claim_superseded(
 ) -> bool {
     let mut t = 0;
     while t < newer_index {
-        let newer = latest_contexts(history, &tokens[t], |_| true);
-        if newer_context_intersects_claim(&newer, domain, claim, 0) {
+        let newer = latest_contexts(history, &tokens[t], &AnchorFilter::Any);
+        if newer_context_intersects_claim(history, &newer, domain, claim, 0) {
             return true;
         }
         t += 1;
@@ -1372,29 +1495,36 @@ fn root_claim_superseded(
     false
 }
 
-fn claims_for_latest<'a>(latest: &[(&'a Frame, &'a Projected)], key: &Text) -> Vec<&'a Claim> {
-    let mut out: Vec<&Claim> = Vec::new();
+fn claims_for_latest(history: &[Frame], latest: &[(usize, usize)], key: &Text) -> Vec<Claim> {
+    let mut out: Vec<Claim> = Vec::new();
     let mut i = 0;
     while i < latest.len() {
-        claims_in_context(latest[i].1, key, &mut out, 0);
+        let (fi, ci) = latest[i];
+        live_claims_in_context(&history[fi].contexts[ci], key, &mut out, 0);
         i += 1;
     }
     out
 }
 
-fn live_claims_for_latest(latest: &[(&Frame, &Projected)], key: &Text, now: Timestamp) -> Vec<Claim> {
+fn live_claims_for_latest(
+    history: &[Frame],
+    latest: &[(usize, usize)],
+    key: &Text,
+    now: Timestamp,
+) -> Vec<Claim> {
     let mut out: Vec<Claim> = Vec::new();
     let mut i = 0;
     while i < latest.len() {
-        if frame_live(latest[i].0, now, Some(Profile::ScopedClaims)) {
-            live_claims_in_context(latest[i].1, key, &mut out, 0);
+        let (fi, ci) = latest[i];
+        if frame_live(&history[fi], now, Some(Profile::ScopedClaims)) {
+            live_claims_in_context(&history[fi].contexts[ci], key, &mut out, 0);
         }
         i += 1;
     }
     out
 }
 
-fn claim_denied_in(all: &[&Claim], claim: &Claim, domain: &[Pattern], start: usize) -> bool {
+fn claim_denied_in(all: &[Claim], claim: &Claim, domain: &[Pattern], start: usize) -> bool {
     let mut j = start;
     while j < all.len() {
         if all[j].kind == Kind::Deny
@@ -1489,10 +1619,10 @@ fn anchor_in(list: &[Name], anchor: &Name, start: usize) -> bool {
     false
 }
 
-fn frame_has_anchor(frame: &Frame, intersects: &impl Fn(&Name) -> bool) -> bool {
+fn frame_has_anchor(frame: &Frame, filter: &AnchorFilter) -> bool {
     let mut c = 0;
     while c < frame.contexts.len() {
-        if intersects(&frame.contexts[c].anchor) {
+        if anchor_matches_filter(&frame.contexts[c].anchor, filter) {
             return true;
         }
         c += 1;
@@ -1500,12 +1630,27 @@ fn frame_has_anchor(frame: &Frame, intersects: &impl Fn(&Name) -> bool) -> bool 
     false
 }
 
-fn add_latest_from_frame<'a>(
-    frame: &'a Frame,
-    token: &Text,
-    intersects: &impl Fn(&Name) -> bool,
+fn maybe_add_latest(
+    frame_index: usize,
+    c: usize,
+    context: &Projected,
+    filter: &AnchorFilter,
     anchors: &mut Vec<Name>,
-    out: &mut Vec<(&'a Frame, &'a Projected)>,
+    out: &mut Vec<(usize, usize)>,
+) {
+    if context_matches_anchor(context, filter) && !anchor_in(anchors, &context.anchor, 0) {
+        anchors.push(context.anchor.clone());
+        out.push((frame_index, c));
+    }
+}
+
+fn add_latest_from_frame(
+    frame_index: usize,
+    frame: &Frame,
+    token: &Text,
+    filter: &AnchorFilter,
+    anchors: &mut Vec<Name>,
+    out: &mut Vec<(usize, usize)>,
     start: usize,
 ) {
     if frame.stamp.token != *token {
@@ -1513,26 +1658,22 @@ fn add_latest_from_frame<'a>(
     }
     let mut c = start;
     while c < frame.contexts.len() {
-        let context = &frame.contexts[c];
-        if context_matches_anchor(context, intersects) && !anchor_in(anchors, &context.anchor, 0) {
-            anchors.push(context.anchor.clone());
-            out.push((frame, context));
-        }
+        maybe_add_latest(frame_index, c, &frame.contexts[c], filter, anchors, out);
         c += 1;
     }
 }
 
-fn latest_contexts<'a>(
-    history: &'a [Frame],
+fn latest_contexts(
+    history: &[Frame],
     token: &Text,
-    intersects: impl Fn(&Name) -> bool,
-) -> Vec<(&'a Frame, &'a Projected)> {
+    filter: &AnchorFilter,
+) -> Vec<(usize, usize)> {
     let mut anchors: Vec<Name> = Vec::new();
-    let mut out: Vec<(&'a Frame, &'a Projected)> = Vec::new();
+    let mut out: Vec<(usize, usize)> = Vec::new();
     let mut i = history.len();
     while i > 0 {
         i -= 1;
-        add_latest_from_frame(&history[i], token, &intersects, &mut anchors, &mut out, 0);
+        add_latest_from_frame(i, &history[i], token, filter, &mut anchors, &mut out, 0);
     }
     out
 }
@@ -1557,16 +1698,6 @@ fn wildcard_denied(claims: &[Claim], candidates: &[Pattern], start: usize) -> bo
         i += 1;
     }
     false
-}
-
-fn claims_in_context<'a>(context: &'a Projected, key: &Text, out: &mut Vec<&'a Claim>, start: usize) {
-    let mut c = start;
-    while c < context.claims.len() {
-        if context.claims[c].key == *key {
-            out.push(&context.claims[c]);
-        }
-        c += 1;
-    }
 }
 
 fn live_claims_in_context(context: &Projected, key: &Text, out: &mut Vec<Claim>, start: usize) {
@@ -1720,7 +1851,7 @@ impl Client {
         if !self.pending {
             return false;
         }
-        if ticket.session != self.session || ticket.generation != self.generation {
+        if ticket.session != self.session || !same_bytes(&ticket.generation, &self.generation) {
             return false;
         }
         let service = match self.catalog.service() {
@@ -1776,24 +1907,12 @@ impl Client {
 
         // Subject changes and cross-token advancement need the saved current
         // revision floor. The first snapshot is always allowed.
-        let subject_change = match &self.subject {
-            Some(subject) => *subject != stamp.subject,
-            None => false,
-        };
+        let subject_change = subject_changed(&self.subject, &stamp.subject);
         let current_floor = self.floor.clone();
-        if matches!(self.retention, Retention::Multi) {
-            if subject_change && current_floor.is_some() && ticket.floor != current_floor {
-                return self.reject_current_after_pending(ticket.maximum, response, now);
-            }
-            if let Some(floor) = &current_floor {
-                let matches_ticket = match &ticket.floor {
-                    Some(tf) => *tf == *floor,
-                    None => false,
-                };
-                if *floor != stamp.token && !matches_ticket {
-                    return self.reject_current_after_pending(ticket.maximum, response, now);
-                }
-            }
+        let is_multi = is_multi_retention(&self.retention);
+        let floor_ok = multi_floor_ok(subject_change, &current_floor, &ticket.floor, &stamp.token);
+        if is_multi && !floor_ok {
+            return self.reject_current_after_pending(ticket.maximum, response, now);
         }
 
         let contexts = expanded_contexts(
@@ -1816,33 +1935,50 @@ impl Client {
             sent,
         };
 
-        // A complete Single-Snapshot reply is the only shape that can replace
-        // active evidence. Any other accepted reply clears active evidence.
-        if matches!(self.retention, Retention::Single) {
-            let complete = frame.sent == 1
-                && frame.contexts.len() == 1
-                && frame.contexts[0].anchor.is_root()
-                && response.profile == Profile::GrantShaped
-                && !frame.contexts[0].omitted;
-            let discarded = sent.saturating_sub(frame.contexts.len());
-            if complete {
-                self.history = Vec::new();
-                self.history.push(frame);
-                self.subject = Some(stamp.subject.clone());
-                self.floor = Some(stamp.token.clone());
-            } else {
-                self.history = Vec::new();
-            }
-            let refresh = self.etag_refresh(stamp);
-            return Receipt {
-                accepted: true,
-                completed: true,
-                refresh,
-                discarded_contexts: discarded,
-            };
+        if is_single_retention(&self.retention) {
+            return self.receive_single(frame, stamp, response.profile, sent);
         }
+        self.receive_multi(frame, stamp, subject_change, sent)
+    }
 
-        let discarded = sent.saturating_sub(frame.contexts.len());
+    fn receive_single(
+        &mut self,
+        frame: Frame,
+        stamp: &Stamp,
+        profile: Profile,
+        sent: usize,
+    ) -> Receipt {
+        let complete = frame.sent == 1
+            && frame.contexts.len() == 1
+            && frame.contexts[0].anchor.is_root()
+            && matches!(profile, Profile::GrantShaped)
+            && !frame.contexts[0].omitted;
+        let discarded = sat_sub(sent, frame.contexts.len());
+        if complete {
+            self.history = Vec::new();
+            self.history.push(frame);
+            self.subject = Some(stamp.subject.clone());
+            self.floor = Some(stamp.token.clone());
+        } else {
+            self.history = Vec::new();
+        }
+        let refresh = self.etag_refresh(stamp);
+        Receipt {
+            accepted: true,
+            completed: true,
+            refresh,
+            discarded_contexts: discarded,
+        }
+    }
+
+    fn receive_multi(
+        &mut self,
+        frame: Frame,
+        stamp: &Stamp,
+        subject_change: bool,
+        sent: usize,
+    ) -> Receipt {
+        let discarded = sat_sub(sent, frame.contexts.len());
         if subject_change {
             self.history = Vec::new();
             self.subject = Some(stamp.subject.clone());
@@ -1912,11 +2048,11 @@ impl Client {
         }
     }
 
-    fn winning_token(&self, intersects: impl Fn(&Name) -> bool) -> Option<Text> {
+    fn winning_token(&self, filter: &AnchorFilter) -> Option<Text> {
         let mut i = self.history.len();
         while i > 0 {
             i -= 1;
-            if frame_has_anchor(&self.history[i], &intersects) {
+            if frame_has_anchor(&self.history[i], filter) {
                 return Some(self.history[i].stamp.token.clone());
             }
         }
@@ -1936,10 +2072,15 @@ impl Client {
         if candidates.is_empty() {
             return (Verdict::Unloaded, None);
         }
-        let Some(token) = self.winning_token(|anchor| query_target_intersects(anchor, target)) else {
+        let cloned_target = match target {
+            QueryTarget::Concrete(n) => QueryTarget::Concrete(n.clone()),
+            QueryTarget::Wildcard(p) => QueryTarget::Wildcard(p.clone()),
+        };
+        let filter = AnchorFilter::Target(cloned_target);
+        let Some(token) = self.winning_token(&filter) else {
             return (Verdict::Unloaded, None);
         };
-        let latest = latest_contexts(&self.history, &token, |anchor| query_target_intersects(anchor, target));
+        let latest = latest_contexts(&self.history, &token, &filter);
         let all = self.collect_claims(&latest, key);
         let wildcard = query_target_wildcard(target);
         if wildcard {
@@ -1965,27 +2106,21 @@ impl Client {
         let QueryTarget::Concrete(name) = target else {
             return (Verdict::Unloaded, Some(token));
         };
-        let live_refs: Vec<&Claim> = as_refs(&live);
-        let verdict = target_verdict(&candidates, &all, &live_refs, name);
+        let verdict = target_verdict(&candidates, &all, &live, name);
         (verdict, Some(token))
     }
 
-    fn collect_claims<'a>(&'a self, latest: &[(&'a Frame, &'a Projected)], key: &Text) -> Vec<&'a Claim> {
-        let mut out: Vec<&Claim> = Vec::new();
-        let mut i = 0;
-        while i < latest.len() {
-            claims_in_context(latest[i].1, key, &mut out, 0);
-            i += 1;
-        }
-        out
+    fn collect_claims(&self, latest: &[(usize, usize)], key: &Text) -> Vec<Claim> {
+        claims_for_latest(&self.history, latest, key)
     }
 
-    fn live_claims(&self, latest: &[(&Frame, &Projected)], key: &Text, now: Timestamp, maximum: Option<Profile>) -> Vec<Claim> {
+    fn live_claims(&self, latest: &[(usize, usize)], key: &Text, now: Timestamp, maximum: Option<Profile>) -> Vec<Claim> {
         let mut out: Vec<Claim> = Vec::new();
         let mut i = 0;
         while i < latest.len() {
-            if frame_live(latest[i].0, now, maximum) {
-                live_claims_in_context(latest[i].1, key, &mut out, 0);
+            let (fi, ci) = latest[i];
+            if frame_live(&self.history[fi], now, maximum) {
+                live_claims_in_context(&self.history[fi].contexts[ci], key, &mut out, 0);
             }
             i += 1;
         }
@@ -1996,8 +2131,8 @@ impl Client {
         if results.is_empty() {
             return Verdict::Defer;
         }
-        if combine_targets_immediate(&results, 0).is_some() {
-            return combine_targets_immediate(&results, 0).unwrap();
+        if let Some(immediate) = combine_targets_immediate(&results, 0) {
+            return immediate;
         }
         let mut token: Option<Text> = None;
         let mut unloaded = false;
@@ -2142,6 +2277,22 @@ impl Client {
         Ok(Offer::Partial { operation, items })
     }
 
+    fn partial_item_verdict(
+        &self,
+        method: &Method,
+        operation: &[Check],
+        item: &crate::request::Item,
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Verdict {
+        if item.invalid || item.checks.is_empty() {
+            Verdict::Defer
+        } else {
+            let combined = combined_checks(operation, &item.checks);
+            self.evaluate_checks(method, &combined, ceiling, now)
+        }
+    }
+
     fn partial_item_verdicts(
         &self,
         method: &Method,
@@ -2153,13 +2304,13 @@ impl Client {
         let mut items: Vec<Verdict> = Vec::new();
         let mut i = 0;
         while i < plan.items.len() {
-            let item = &plan.items[i];
-            if item.invalid || item.checks.is_empty() {
-                items.push(Verdict::Defer);
-            } else {
-                let combined = combined_checks(&plan.operation, &item.checks);
-                items.push(self.evaluate_checks(method, &combined, ceiling, now));
-            }
+            items.push(self.partial_item_verdict(
+                method,
+                &plan.operation,
+                &plan.items[i],
+                ceiling,
+                now,
+            ));
             i += 1;
         }
         items
@@ -2190,11 +2341,14 @@ impl Client {
     }
 
     fn scope_allowed(&self, key: &Text, scope: &Name, domain: &[Pattern], now: Timestamp) -> bool {
-        let reaches = |anchor: &Name| context_reaches_scope(anchor, scope, domain);
-        let Some(token) = self.winning_token(reaches) else {
+        let filter = AnchorFilter::Scope {
+            scope: scope.clone(),
+            domain: domain.to_vec(),
+        };
+        let Some(token) = self.winning_token(&filter) else {
             return false;
         };
-        let latest = latest_contexts(&self.history, &token, reaches);
+        let latest = latest_contexts(&self.history, &token, &filter);
         let all = self.collect_claims(&latest, key);
         if scope_conflict(domain, scope, &all) {
             return false;

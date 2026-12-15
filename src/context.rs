@@ -1,15 +1,16 @@
 //! Permission contexts (§§3.5–3.8, 4.1). Policy projection and receipt share
 //! the region geometry. Grouping is a wire concern, not a policy decision.
 
-use crate::descriptor::{Catalog, Key, Resource};
-use crate::freshness::{FenceError, Source, Timestamp};
-use crate::json::{self, Value as JVal};
+use crate::descriptor::{Catalog, Key};
+use crate::freshness::{Source, Timestamp};
+use crate::json;
 use crate::policy::{ErrorPolicy, Rule};
 use crate::server::Alias;
 use crate::wire::{self, Field, Value as WValue};
-use crate::{Atom, Name, Pattern, Region, Text};
+use crate::{Atom, Name, Region, Text};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Profile {
     GrantShaped,
     ScopedClaims,
@@ -24,7 +25,8 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Kind {
     Allow,
     Deny,
@@ -118,7 +120,8 @@ pub(crate) struct Frame {
     pub sent: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum ContextError {
     InvalidQuery,
     InvalidSnapshot,
@@ -206,35 +209,47 @@ fn name_order(left: &Name, right: &Name) -> core::cmp::Ordering {
 }
 
 fn insert_sorted_text(list: &mut Vec<Text>, value: &Text) {
+    let mut out = Vec::new();
+    let mut inserted = false;
     let mut i = 0;
     while i < list.len() {
         let order = text_order(&list[i], value);
-        if order == core::cmp::Ordering::Equal {
+        if matches!(order, core::cmp::Ordering::Equal) {
             return;
         }
-        if order == core::cmp::Ordering::Greater {
-            list.insert(i, value.clone());
-            return;
+        if !inserted && matches!(order, core::cmp::Ordering::Greater) {
+            out.push(value.clone());
+            inserted = true;
         }
+        out.push(list[i].clone());
         i += 1;
     }
-    list.push(value.clone());
+    if !inserted {
+        out.push(value.clone());
+    }
+    *list = out;
 }
 
 fn insert_sorted_name(list: &mut Vec<Name>, value: &Name) {
+    let mut out = Vec::new();
+    let mut inserted = false;
     let mut i = 0;
     while i < list.len() {
         let order = name_order(&list[i], value);
-        if order == core::cmp::Ordering::Equal {
+        if matches!(order, core::cmp::Ordering::Equal) {
             return;
         }
-        if order == core::cmp::Ordering::Greater {
-            list.insert(i, value.clone());
-            return;
+        if !inserted && matches!(order, core::cmp::Ordering::Greater) {
+            out.push(value.clone());
+            inserted = true;
         }
+        out.push(list[i].clone());
         i += 1;
     }
-    list.push(value.clone());
+    if !inserted {
+        out.push(value.clone());
+    }
+    *list = out;
 }
 
 fn contains_text(list: &[Text], value: &Text) -> bool {
@@ -261,7 +276,7 @@ fn scope_name_ok(name: &Name) -> bool {
     if name.is_root() {
         return true;
     }
-    Name::parse(&name.to_bytes()).is_ok()
+    matches!(Name::parse(&name.to_bytes()), Ok(_))
 }
 
 fn pattern_matches_collection(pattern: &crate::Pattern, name: &Name) -> bool {
@@ -462,6 +477,20 @@ fn path_belongs(scope: &Name, rule_scope: &Name) -> bool {
     rule_scope.covers(scope)
 }
 
+fn step_ancestor_evidence(
+    rule: &Rule,
+    key: &Text,
+    anchor: &Name,
+    permit: &mut bool,
+    sure: &mut bool,
+    forbid: &mut bool,
+    final_forbid: &mut bool,
+) {
+    if rule_active(rule, key, anchor) && path_belongs(anchor, &rule.scope) {
+        add_evidence(permit, sure, forbid, final_forbid, rule);
+    }
+}
+
 fn ancestor_evidence(
     rules: &[Rule],
     key: &Text,
@@ -473,11 +502,17 @@ fn ancestor_evidence(
 ) {
     let mut i = 0;
     while i < rules.len() {
-        let rule = &rules[i];
-        if rule_active(rule, key, anchor) && path_belongs(anchor, &rule.scope) {
-            add_evidence(permit, sure, forbid, final_forbid, rule);
-        }
+        step_ancestor_evidence(&rules[i], key, anchor, permit, sure, forbid, final_forbid);
         i += 1;
+    }
+}
+
+fn step_descendant_scope(out: &mut Vec<Name>, rule: &Rule, key: &Text, anchor: &Name) {
+    if rule_active(rule, key, anchor)
+        && !path_belongs(anchor, &rule.scope)
+        && anchor.covers(&rule.scope)
+    {
+        insert_sorted_name(out, &rule.scope);
     }
 }
 
@@ -485,13 +520,7 @@ fn descendant_scopes(rules: &[Rule], key: &Text, anchor: &Name) -> Vec<Name> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < rules.len() {
-        let rule = &rules[i];
-        if rule_active(rule, key, anchor)
-            && !path_belongs(anchor, &rule.scope)
-            && anchor.covers(&rule.scope)
-        {
-            insert_sorted_name(&mut out, &rule.scope);
-        }
+        step_descendant_scope(&mut out, &rules[i], key, anchor);
         i += 1;
     }
     out
@@ -700,7 +729,8 @@ fn project_key(
         // group children by kind
         let mut same: Vec<usize> = Vec::new();
         let mut diff: Vec<usize> = Vec::new();
-        for c in cells[p].children.clone().iter() {
+        let children_copy = copy_usize_vec(&cells[p].children);
+        for c in children_copy.iter() {
             if removed[*c] {
                 continue;
             }
@@ -739,35 +769,14 @@ fn project_key(
             idx += 1;
             continue;
         }
-        let mut holes: Vec<Scope> = Vec::new();
-        for c in cells[idx].children.iter() {
-            if !removed[*c] {
-                holes.push(scope_kind_for(catalog, &cells[*c].name));
-            }
-        }
-        // sort holes UTF-16 by name
-        let mut h = 1;
-        while h < holes.len() {
-            let mut q = h;
-            while q > 0 {
-                let left = scope_to_name(&holes[q - 1]);
-                let right = scope_to_name(&holes[q]);
-                if name_order(&left, &right) == core::cmp::Ordering::Greater {
-                    holes.swap(q - 1, q);
-                }
-                q -= 1;
-            }
-            h += 1;
-        }
+        let holes = collect_sorted_holes(catalog, &cells[idx].children, &cells, &removed);
         if profile == Profile::GrantShaped {
             if cells[idx].kind == Kind::Allow && holes.is_empty() {
                 out.push((cells[idx].kind, cells[idx].name.clone(), holes));
             }
-        } else {
-            if let Some(entry) = key_for(catalog, key) {
-                if region_nonempty(entry, &cells[idx].name, &holes) {
-                    out.push((cells[idx].kind, cells[idx].name.clone(), holes));
-                }
+        } else if let Some(entry) = key_for(catalog, key) {
+            if region_nonempty(entry, &cells[idx].name, &holes) {
+                out.push((cells[idx].kind, cells[idx].name.clone(), holes));
             }
         }
         idx += 1;
@@ -775,7 +784,87 @@ fn project_key(
     (out, omitted)
 }
 
-pub fn project(
+fn copy_usize_vec(src: &[usize]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        out.push(src[i]);
+        i += 1;
+    }
+    out
+}
+
+fn insert_sorted_hole(holes: &mut Vec<Scope>, hole: Scope) {
+    let target = scope_to_name(&hole);
+    let mut out = Vec::new();
+    let mut inserted = false;
+    let mut i = 0;
+    while i < holes.len() {
+        let existing = scope_to_name(&holes[i]);
+        if !inserted && matches!(name_order(&existing, &target), core::cmp::Ordering::Greater) {
+            out.push(hole.clone());
+            inserted = true;
+        }
+        out.push(holes[i].clone());
+        i += 1;
+    }
+    if !inserted {
+        out.push(hole);
+    }
+    *holes = out;
+}
+
+fn collect_sorted_holes(
+    catalog: &Catalog,
+    children: &[usize],
+    cells: &[Cell],
+    removed: &[bool],
+) -> Vec<Scope> {
+    let mut holes: Vec<Scope> = Vec::new();
+    let mut i = 0;
+    while i < children.len() {
+        let c = children[i];
+        if !removed[c] {
+            insert_sorted_hole(&mut holes, scope_kind_for(catalog, &cells[c].name));
+        }
+        i += 1;
+    }
+    holes
+}
+
+fn alias_matches(aliases: &[Alias], anchor: &Name) -> bool {
+    let mut i = 0;
+    while i < aliases.len() {
+        if aliases[i].supplied == *anchor {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn validate_query_anchors(
+    catalog: &Catalog,
+    anchors: &[Name],
+    aliases: &[Alias],
+) -> Result<(), ContextError> {
+    let mut seen: Vec<Name> = Vec::new();
+    let mut i = 0;
+    while i < anchors.len() {
+        let anchor = &anchors[i];
+        if !anchor.is_root() && !catalog.is_resource(anchor) && !alias_matches(aliases, anchor) {
+            return Err(ContextError::InvalidQuery);
+        }
+        if contains_name(&seen, anchor) {
+            return Err(ContextError::InvalidQuery);
+        }
+        seen.push(anchor.clone());
+        i += 1;
+    }
+    Ok(())
+}
+
+pub(crate) fn project(
     catalog: &Catalog,
     rules: &[Rule],
     query: &Query,
@@ -792,26 +881,12 @@ pub fn project(
     if query.service != *service || query.anchors.is_empty() || query.anchors.len() > 1024 {
         return Err(ContextError::InvalidQuery);
     }
-    let mut seen: Vec<Name> = Vec::new();
-    for anchor in query.anchors.iter() {
-        if !anchor.is_root() && !catalog.is_resource(anchor) {
-            let mut aliased = false;
-            for alias in aliases.iter() {
-                if alias.supplied == *anchor {
-                    aliased = true;
-                    break;
-                }
-            }
-            if !aliased {
-                return Err(ContextError::InvalidQuery);
-            }
-        }
-        if contains_name(&seen, anchor) {
-            return Err(ContextError::InvalidQuery);
-        }
-        seen.push(anchor.clone());
-    }
-    let token = match snapshot.source.fence(query.floor.as_ref()) {
+    validate_query_anchors(catalog, &query.anchors, aliases)?;
+    let floor_ref = match &query.floor {
+        Some(f) => Some(f),
+        None => None,
+    };
+    let token = match snapshot.source.fence(floor_ref) {
         Ok(token) => token,
         Err(_) => return Err(ContextError::InvalidSnapshot),
     };
@@ -903,21 +978,35 @@ fn resolve_anchors(
             }
         }
     }
-    // insertion sort by complete UTF-16 name order
-    let mut i = 1;
-    while i < out.len() {
-        let mut j = i;
-        while j > 0 {
-            let left = out[j - 1].0.clone();
-            let right = out[j].0.clone();
-            if name_order(&left, &right) == core::cmp::Ordering::Greater {
-                out.swap(j - 1, j);
-            }
-            j -= 1;
+    sort_resolved_anchors(out)
+}
+
+fn insert_resolved_anchor(sorted: &mut Vec<(Name, Vec<Name>)>, item: (Name, Vec<Name>)) {
+    let mut out = Vec::new();
+    let mut inserted = false;
+    let mut i = 0;
+    while i < sorted.len() {
+        if !inserted && matches!(name_order(&sorted[i].0, &item.0), core::cmp::Ordering::Greater) {
+            out.push((item.0.clone(), item.1.clone()));
+            inserted = true;
         }
+        out.push((sorted[i].0.clone(), sorted[i].1.clone()));
         i += 1;
     }
-    out
+    if !inserted {
+        out.push(item);
+    }
+    *sorted = out;
+}
+
+fn sort_resolved_anchors(items: Vec<(Name, Vec<Name>)>) -> Vec<(Name, Vec<Name>)> {
+    let mut sorted = Vec::new();
+    let mut i = 0;
+    while i < items.len() {
+        insert_resolved_anchor(&mut sorted, (items[i].0.clone(), items[i].1.clone()));
+        i += 1;
+    }
+    sorted
 }
 
 fn project_context(
@@ -1027,21 +1116,11 @@ fn holes_match(a: &[Scope], b: &[Scope]) -> bool {
 }
 
 fn sort_dedup_texts(keys: &mut Vec<Text>) {
-    // insertion sort by UTF-16
-    let mut i = 1;
-    while i < keys.len() {
-        let mut j = i;
-        while j > 0 && text_order(&keys[j - 1], &keys[j]) == core::cmp::Ordering::Greater {
-            keys.swap(j - 1, j);
-            j -= 1;
-        }
-        i += 1;
-    }
     let mut out: Vec<Text> = Vec::new();
-    for k in keys.iter() {
-        if !contains_text(&out, k) {
-            out.push(k.clone());
-        }
+    let mut i = 0;
+    while i < keys.len() {
+        insert_sorted_text(&mut out, &keys[i]);
+        i += 1;
     }
     *keys = out;
 }
@@ -1089,9 +1168,11 @@ fn key_has_private_rule(rules: &[Rule], key: &Text, anchor: &Name) -> bool {
 // ---------------------------------------------------------------- wire codec
 
 fn put_varint(out: &mut Vec<u8>, mut value: u64) {
-    while value >= 128 {
+    let mut steps = 0usize;
+    while value >= 128 && steps < 12 {
         out.push((value % 128) as u8 + 128);
         value /= 128;
+        steps += 1;
     }
     out.push(value as u8);
 }
@@ -1231,12 +1312,12 @@ pub fn encode_response_protobuf(response: &Response) -> Vec<u8> {
     out
 }
 
-fn decode_bytes<'a>(fields: &'a [Field], number: u32) -> Result<Vec<&'a [u8]>, ContextError> {
+fn decode_bytes(fields: &[Field], number: u32) -> Result<Vec<Vec<u8>>, ContextError> {
     let mut out = Vec::new();
     for field in fields.iter() {
         if field.number == number {
             match &field.value {
-                WValue::Bytes(bytes) => out.push(bytes.as_slice()),
+                WValue::Bytes(bytes) => out.push(bytes.clone()),
                 _ => return Err(ContextError::MalformedWire),
             }
         }
@@ -1251,7 +1332,9 @@ fn decode_string(fields: &[Field], number: u32) -> Result<Option<Text>, ContextE
             let WValue::Bytes(bytes) = &field.value else {
                 return Err(ContextError::MalformedWire);
             };
-            let text = Text::parse(bytes).map_err(|_| ContextError::InvalidUtf8)?;
+            let Ok(text) = Text::parse(bytes) else {
+                return Err(ContextError::InvalidUtf8);
+            };
             if found.is_some() {
                 return Err(ContextError::MalformedWire);
             }
@@ -1282,22 +1365,37 @@ fn decode_timestamp_field(fields: &[Field]) -> Result<Timestamp, ContextError> {
     if bytes.len() != 1 {
         return Err(ContextError::MalformedWire);
     }
-    let inner = wire::decode(bytes[0], wire::Frame::Message).map_err(|_| ContextError::MalformedWire)?;
-    let seconds_raw = decode_varint(&inner, 1)?.unwrap_or(0);
-    let nanos_raw = decode_varint(&inner, 2)?.unwrap_or(0);
+    let Ok(inner) = wire::decode(&bytes[0], wire::Frame::Message) else {
+        return Err(ContextError::MalformedWire);
+    };
+    let seconds_raw = match decode_varint(&inner, 1)? {
+        Some(v) => v,
+        None => 0,
+    };
+    let nanos_raw = match decode_varint(&inner, 2)? {
+        Some(v) => v,
+        None => 0,
+    };
     let seconds = seconds_raw as i64;
     if nanos_raw > u32::MAX as u64 {
         return Err(ContextError::MalformedWire);
     }
-    Timestamp::new(seconds, nanos_raw as u32).ok_or(ContextError::MalformedWire)
+    match Timestamp::new(seconds, nanos_raw as u32) {
+        Some(ts) => Ok(ts),
+        None => Err(ContextError::MalformedWire),
+    }
 }
 
 fn decode_scope_bytes(bytes: &[u8]) -> Result<Scope, ContextError> {
-    let fields = wire::decode(bytes, wire::Frame::Message).map_err(|_| ContextError::MalformedWire)?;
+    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
+        return Err(ContextError::MalformedWire);
+    };
     let has_root = decode_bytes(&fields, 1)?.len();
     let resource = decode_string(&fields, 2)?;
     let collection = decode_string(&fields, 3)?;
-    let arms = has_root + if resource.is_some() { 1 } else { 0 } + if collection.is_some() { 1 } else { 0 };
+    let arms = has_root
+        + if resource.is_some() { 1 } else { 0 }
+        + if collection.is_some() { 1 } else { 0 };
     if arms != 1 {
         return Err(ContextError::MalformedWire);
     }
@@ -1309,21 +1407,30 @@ fn decode_scope_bytes(bytes: &[u8]) -> Result<Scope, ContextError> {
         return Ok(Scope::Root);
     }
     if let Some(name) = resource {
-        return parse_name(&name).map(Scope::Resource);
+        let parsed = parse_name(&name)?;
+        return Ok(Scope::Resource(parsed));
     }
-    let name = collection.ok_or(ContextError::MalformedWire)?;
-    parse_name(&name).map(Scope::Collection)
+    let Some(name) = collection else {
+        return Err(ContextError::MalformedWire);
+    };
+    let parsed = parse_name(&name)?;
+    Ok(Scope::Collection(parsed))
 }
 
 fn parse_name(text: &Text) -> Result<Name, ContextError> {
     if text.is_empty() {
         return Ok(Name::root());
     }
-    Name::parse(text.as_bytes()).map_err(|_| ContextError::MalformedWire)
+    match Name::parse(text.as_bytes()) {
+        Ok(name) => Ok(name),
+        Err(_) => Err(ContextError::MalformedWire),
+    }
 }
 
 fn decode_anchor_bytes(bytes: &[u8]) -> Result<Name, ContextError> {
-    let fields = wire::decode(bytes, wire::Frame::Message).map_err(|_| ContextError::MalformedWire)?;
+    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
+        return Err(ContextError::MalformedWire);
+    };
     let roots = decode_bytes(&fields, 1)?;
     let resources = decode_bytes(&fields, 2)?;
     if roots.len() + resources.len() != 1 {
@@ -1335,7 +1442,9 @@ fn decode_anchor_bytes(bytes: &[u8]) -> Result<Name, ContextError> {
         }
         return Ok(Name::root());
     }
-    let text = Text::parse(resources[0]).map_err(|_| ContextError::InvalidUtf8)?;
+    let Ok(text) = Text::parse(&resources[0]) else {
+        return Err(ContextError::InvalidUtf8);
+    };
     parse_name(&text)
 }
 
@@ -1349,18 +1458,29 @@ fn decode_kind(value: u64) -> Result<Kind, ContextError> {
 }
 
 fn decode_group(bytes: &[u8]) -> Result<Group, ContextError> {
-    let fields = wire::decode(bytes, wire::Frame::Message).map_err(|_| ContextError::MalformedWire)?;
+    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
+        return Err(ContextError::MalformedWire);
+    };
     let scopes = decode_bytes(&fields, 1)?;
     if scopes.len() != 1 {
         return Err(ContextError::MalformedWire);
     }
-    let scope = decode_scope_bytes(scopes[0])?;
-    let key_set = decode_varint(&fields, 2)?.unwrap_or(0) as i32;
-    let kind_raw = decode_varint(&fields, 3)?.unwrap_or(0);
+    let scope = decode_scope_bytes(&scopes[0])?;
+    let key_set = match decode_varint(&fields, 2)? {
+        Some(v) => v as i32,
+        None => 0,
+    };
+    let kind_raw = match decode_varint(&fields, 3)? {
+        Some(v) => v,
+        None => 0,
+    };
     let kind = decode_kind(kind_raw)?;
+    let raw_holes = decode_bytes(&fields, 4)?;
     let mut holes = Vec::new();
-    for hole in decode_bytes(&fields, 4)? {
-        holes.push(decode_scope_bytes(hole)?);
+    let mut i = 0;
+    while i < raw_holes.len() {
+        holes.push(decode_scope_bytes(&raw_holes[i])?);
+        i += 1;
     }
     Ok(Group {
         scope,
@@ -1370,21 +1490,21 @@ fn decode_group(bytes: &[u8]) -> Result<Group, ContextError> {
     })
 }
 
-fn decode_groups_list(raw: &[&[u8]]) -> Result<Vec<Group>, ContextError> {
+fn decode_groups_list(raw: &[Vec<u8>]) -> Result<Vec<Group>, ContextError> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < raw.len() {
-        out.push(decode_group(raw[i])?);
+        out.push(decode_group(&raw[i])?);
         i += 1;
     }
     Ok(out)
 }
 
-fn decode_anchors_list(raw: &[&[u8]]) -> Result<Vec<Name>, ContextError> {
+fn decode_anchors_list(raw: &[Vec<u8>]) -> Result<Vec<Name>, ContextError> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < raw.len() {
-        out.push(decode_anchor_bytes(raw[i])?);
+        out.push(decode_anchor_bytes(&raw[i])?);
         i += 1;
     }
     Ok(out)
@@ -1398,7 +1518,7 @@ fn decode_context(bytes: &[u8]) -> Result<Context, ContextError> {
     if anchors.len() != 1 {
         return Err(ContextError::MalformedWire);
     }
-    let anchor = decode_anchor_bytes(anchors[0])?;
+    let anchor = decode_anchor_bytes(&anchors[0])?;
     let claim_bytes = decode_bytes(&fields, 2)?;
     let claims = decode_groups_list(&claim_bytes)?;
     let omitted = match decode_varint(&fields, 3)? {
@@ -1423,31 +1543,34 @@ fn decode_key_set(bytes: &[u8]) -> Result<KeySet, ContextError> {
         Some(v) => v as i32,
         None => 0,
     };
+    let raw_keys = decode_bytes(&fields, 2)?;
     let mut keys = Vec::new();
-    for key in decode_bytes(&fields, 2)? {
-        let Ok(t) = Text::parse(key) else {
+    let mut i = 0;
+    while i < raw_keys.len() {
+        let Ok(t) = Text::parse(&raw_keys[i]) else {
             return Err(ContextError::InvalidUtf8);
         };
         keys.push(t);
+        i += 1;
     }
     Ok(KeySet { id, keys })
 }
 
-fn decode_key_sets_list(raw: &[&[u8]]) -> Result<Vec<KeySet>, ContextError> {
+fn decode_key_sets_list(raw: &[Vec<u8>]) -> Result<Vec<KeySet>, ContextError> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < raw.len() {
-        out.push(decode_key_set(raw[i])?);
+        out.push(decode_key_set(&raw[i])?);
         i += 1;
     }
     Ok(out)
 }
 
-fn decode_contexts_list(raw: &[&[u8]]) -> Result<Vec<Context>, ContextError> {
+fn decode_contexts_list(raw: &[Vec<u8>]) -> Result<Vec<Context>, ContextError> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < raw.len() {
-        out.push(decode_context(raw[i])?);
+        out.push(decode_context(&raw[i])?);
         i += 1;
     }
     Ok(out)
@@ -1491,54 +1614,10 @@ pub fn decode_response_protobuf(input: &[u8]) -> Result<Response, ContextError> 
 
 // ---------------------------------------------------------------- ProtoJSON
 
-fn obj_member<'a>(doc: &'a json::Document, idx: usize, name: &[u8]) -> Option<&'a json::Value> {
-    match &doc.nodes[idx] {
-        json::Value::Object(members) => {
-            for (key, value) in members.iter() {
-                if key.is(name) {
-                    return Some(&doc.nodes[*value]);
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-fn obj_member_alias<'a>(
-    doc: &'a json::Document,
-    idx: usize,
-    camel: &[u8],
-    snake: &[u8],
-) -> Result<Option<&'a json::Value>, ContextError> {
-    let mut found: Option<&'a json::Value> = None;
-    if let json::Value::Object(members) = &doc.nodes[idx] {
-        for (key, value) in members.iter() {
-            if key.is(camel) || key.is(snake) {
-                if found.is_some() || (key.is(camel) && key.is(snake) && camel != snake) {
-                    return Err(ContextError::MalformedWire);
-                }
-                found = Some(&doc.nodes[*value]);
-            }
-        }
-    } else {
-        return Err(ContextError::MalformedWire);
-    }
-    Ok(found)
-}
-
 fn json_text<'a>(value: &'a json::Value) -> Result<&'a Text, ContextError> {
     match value {
         json::Value::String(text) => Ok(text),
         _ => Err(ContextError::MalformedWire),
-    }
-}
-
-fn json_string(doc: &json::Document, idx: usize, camel: &[u8], snake: &[u8]) -> Result<Option<Text>, ContextError> {
-    match obj_member_alias(doc, idx, camel, snake)? {
-        None => Ok(None),
-        Some(json::Value::Null) => Ok(None),
-        Some(value) => Ok(Some(json_text(value)?.clone())),
     }
 }
 
@@ -1565,29 +1644,6 @@ fn parse_decimal(raw: &[u8]) -> Option<u64> {
         acc = acc * 10 + d;
     }
     Some(acc)
-}
-
-fn json_profile(doc: &json::Document, idx: usize, camel: &[u8], snake: &[u8]) -> Result<Option<Profile>, ContextError> {
-    match obj_member_alias(doc, idx, camel, snake)? {
-        None => Ok(None),
-        Some(json::Value::Null) => Ok(Some(Profile::GrantShaped)),
-        Some(json::Value::String(text)) => {
-            if text.is(b"PROFILE_GRANT_SHAPED") || text.is(b"GRANT_SHAPED") || text.is(b"grantShaped") {
-                Ok(Some(Profile::GrantShaped))
-            } else if text.is(b"PROFILE_SCOPED_CLAIMS") || text.is(b"SCOPED_CLAIMS") || text.is(b"scopedClaims") {
-                Ok(Some(Profile::ScopedClaims))
-            } else if text.is(b"PROFILE_UNSPECIFIED") || text.is(b"UNSPECIFIED") {
-                Ok(Some(Profile::GrantShaped))
-            } else {
-                Err(ContextError::UnknownProfile)
-            }
-        }
-        Some(value) => match json_enum_number(value) {
-            Some(0) | Some(1) => Ok(Some(Profile::GrantShaped)),
-            Some(2) => Ok(Some(Profile::ScopedClaims)),
-            _ => Err(ContextError::UnknownProfile),
-        },
-    }
 }
 
 fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
@@ -1636,7 +1692,7 @@ fn json_i32_bytes(bytes: &[u8]) -> Result<i32, ContextError> {
         return Err(ContextError::MalformedWire);
     }
     if neg {
-        Ok(-(acc as i64) as i32)
+        Ok((0i64 - acc as i64) as i32)
     } else {
         Ok(acc as i32)
     }
@@ -1645,7 +1701,7 @@ fn json_i32_bytes(bytes: &[u8]) -> Result<i32, ContextError> {
 fn json_i32(value: &json::Value) -> Result<i32, ContextError> {
     match value {
         json::Value::String(text) => json_i32_bytes(text.as_bytes()),
-        json::Value::Number(raw) => json_i32_bytes(raw.as_slice()),
+        json::Value::Number(raw) => json_i32_bytes(raw),
         _ => Err(ContextError::MalformedWire),
     }
 }
@@ -1693,8 +1749,9 @@ fn scale_ts_nanos(mut n: u32, len: usize) -> u32 {
 
 fn sum_ts_month_days(month: i64, feb: i64) -> i64 {
     let mut month_days = 0i64;
-    let mut m = 1i64;
-    while m < month {
+    let limit = if month > 1 { (month - 1) as usize } else { 0 };
+    let mut m = 1usize;
+    while m <= limit && m <= 12 {
         month_days += match m {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
@@ -1773,11 +1830,69 @@ fn format_ts(ts: Timestamp) -> Vec<u8> {
     let month = mp + if mp < 10 { 3 } else { -9 };
     let day = doy - (153 * mp + 2) / 5 + 1;
     let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    let out = format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, month, day, hour, minute, second
-    );
-    out.into_bytes()
+    let mut out = Vec::new();
+    push_four_digits(&mut out, year);
+    out.push(b'-');
+    push_two_digits(&mut out, month);
+    out.push(b'-');
+    push_two_digits(&mut out, day);
+    out.push(b'T');
+    push_two_digits(&mut out, hour);
+    out.push(b':');
+    push_two_digits(&mut out, minute);
+    out.push(b':');
+    push_two_digits(&mut out, second);
+    out.push(b'Z');
+    out
+}
+
+fn push_digit(out: &mut Vec<u8>, value: i64) {
+    out.push(b'0' + (value % 10) as u8);
+}
+
+fn push_two_digits(out: &mut Vec<u8>, value: i64) {
+    push_digit(out, value / 10);
+    push_digit(out, value % 10);
+}
+
+fn push_four_digits(out: &mut Vec<u8>, value: i64) {
+    push_digit(out, value / 1000);
+    push_digit(out, (value / 100) % 10);
+    push_digit(out, (value / 10) % 10);
+    push_digit(out, value % 10);
+}
+
+fn hex_nibble(n: u8) -> u8 {
+    if n < 10 {
+        b'0' + n
+    } else {
+        b'a' + (n - 10)
+    }
+}
+
+fn push_i32_decimal(out: &mut Vec<u8>, value: i32) {
+    let mut mag: u64 = if value < 0 {
+        out.push(b'-');
+        (0i64 - value as i64) as u64
+    } else {
+        value as u64
+    };
+    if mag == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits = Vec::new();
+    let mut steps = 0usize;
+    while mag > 0 && steps < 12 {
+        digits.push(b'0' + (mag % 10) as u8);
+        mag /= 10;
+        steps += 1;
+    }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
 }
 
 fn push_json_string(out: &mut Vec<u8>, text: &[u8]) {
@@ -1792,7 +1907,9 @@ fn push_json_string(out: &mut Vec<u8>, text: &[u8]) {
             b'\r' => out.extend_from_slice(b"\\r"),
             b'\t' => out.extend_from_slice(b"\\t"),
             0..=31 => {
-                out.extend_from_slice(format!("\\u{:04x}", b).as_bytes());
+                out.extend_from_slice(b"\\u00");
+                out.push(hex_nibble(b / 16));
+                out.push(hex_nibble(b % 16));
             }
             _ => out.push(b),
         }
@@ -1863,7 +1980,7 @@ fn emit_scope_array(out: &mut Vec<u8>, scopes: &[Scope]) {
 
 fn emit_claim(out: &mut Vec<u8>, group: &Group) {
     out.extend_from_slice(b"{\"keySet\":");
-    out.extend_from_slice(group.key_set.to_string().as_bytes());
+    push_i32_decimal(out, group.key_set);
     out.extend_from_slice(b",\"kind\":");
     out.extend_from_slice(emit_kind(group.kind));
     out.extend_from_slice(b",\"scope\":");
@@ -1892,6 +2009,46 @@ fn emit_context(out: &mut Vec<u8>, context: &Context) {
     out.push(b'}');
 }
 
+fn emit_key_set(out: &mut Vec<u8>, set: &KeySet) {
+    out.extend_from_slice(b"{\"id\":");
+    push_i32_decimal(out, set.id);
+    out.extend_from_slice(b",\"keys\":[");
+    let mut k = 0;
+    while k < set.keys.len() {
+        if k != 0 {
+            out.push(b',');
+        }
+        push_json_string(out, set.keys[k].as_bytes());
+        k += 1;
+    }
+    out.extend_from_slice(b"]}");
+}
+
+fn emit_key_sets(out: &mut Vec<u8>, key_sets: &[KeySet]) {
+    out.extend_from_slice(b",\"keySets\":[");
+    let mut s = 0;
+    while s < key_sets.len() {
+        if s != 0 {
+            out.push(b',');
+        }
+        emit_key_set(out, &key_sets[s]);
+        s += 1;
+    }
+}
+
+fn emit_contexts(out: &mut Vec<u8>, contexts: &[Context]) {
+    out.extend_from_slice(b"],\"contexts\":[");
+    let mut c = 0;
+    while c < contexts.len() {
+        if c != 0 {
+            out.push(b',');
+        }
+        emit_context(out, &contexts[c]);
+        c += 1;
+    }
+    out.extend_from_slice(b"]}");
+}
+
 pub fn encode_response_protojson(response: &Response) -> Vec<u8> {
     let mut out = Vec::new();
     out.push(b'{');
@@ -1910,44 +2067,15 @@ pub fn encode_response_protojson(response: &Response) -> Vec<u8> {
         Profile::GrantShaped => b"\"PROFILE_GRANT_SHAPED\"" as &[u8],
         Profile::ScopedClaims => b"\"PROFILE_SCOPED_CLAIMS\"",
     });
-    out.extend_from_slice(b",\"keySets\":[");
-    let mut s = 0;
-    while s < response.key_sets.len() {
-        if s != 0 {
-            out.push(b',');
-        }
-        let set = &response.key_sets[s];
-        out.extend_from_slice(b"{\"id\":");
-        out.extend_from_slice(set.id.to_string().as_bytes());
-        out.extend_from_slice(b",\"keys\":[");
-        let mut k = 0;
-        while k < set.keys.len() {
-            if k != 0 {
-                out.push(b',');
-            }
-            push_json_string(&mut out, set.keys[k].as_bytes());
-            k += 1;
-        }
-        out.extend_from_slice(b"]}");
-        s += 1;
-    }
-    out.extend_from_slice(b"],\"contexts\":[");
-    let mut c = 0;
-    while c < response.contexts.len() {
-        if c != 0 {
-            out.push(b',');
-        }
-        emit_context(&mut out, &response.contexts[c]);
-        c += 1;
-    }
-    out.extend_from_slice(b"]}");
+    emit_key_sets(&mut out, &response.key_sets);
+    emit_contexts(&mut out, &response.contexts);
     out
 }
 
-fn json_array<'a>(doc: &'a json::Document, value: &'a json::Value, required: bool) -> Result<&'a [usize], ContextError> {
+fn json_array<'a>(value: &'a json::Value, required: bool) -> Result<&'a [usize], ContextError> {
     match value {
         json::Value::Null if !required => Ok(&[]),
-        json::Value::Array(items) => Ok(items.as_slice()),
+        json::Value::Array(items) => Ok(items),
         _ => Err(ContextError::MalformedWire),
     }
 }
@@ -1955,16 +2083,23 @@ fn json_array<'a>(doc: &'a json::Document, value: &'a json::Value, required: boo
 fn parse_anchor_json(doc: &json::Document, value: &json::Value) -> Result<Name, ContextError> {
     match value {
         json::Value::String(name) => {
-            let text = Text::parse(name.as_bytes()).map_err(|_| ContextError::InvalidUtf8)?;
+            let Ok(text) = Text::parse(name.as_bytes()) else {
+                return Err(ContextError::InvalidUtf8);
+            };
             if text.is_empty() {
                 Ok(Name::root())
             } else {
-                Name::parse(text.as_bytes()).map_err(|_| ContextError::MalformedWire)
+                match Name::parse(text.as_bytes()) {
+                    Ok(parsed) => Ok(parsed),
+                    Err(_) => Err(ContextError::MalformedWire),
+                }
             }
         }
-        json::Value::Object(_) => {
+        json::Value::Object(pairs) => {
             let mut arm: Option<Name> = None;
-            for (key, idx) in obj_pairs(doc, value)? {
+            let mut i = 0;
+            while i < pairs.len() {
+                let (key, idx) = &pairs[i];
                 if key.is(b"serviceRoot") || key.is(b"service_root") {
                     match &doc.nodes[*idx] {
                         json::Value::Object(m) if m.is_empty() => {}
@@ -1975,104 +2110,172 @@ fn parse_anchor_json(doc: &json::Document, value: &json::Value) -> Result<Name, 
                     }
                     arm = Some(Name::root());
                 } else if key.is(b"resource") {
-                    let text = match &doc.nodes[*idx] {
-                        json::Value::Null => continue,
-                        json::Value::String(text) => text,
-                        _ => return Err(ContextError::MalformedWire),
-                    };
-                    if arm.is_some() || text.is_empty() {
-                        return Err(ContextError::MalformedWire);
+                    if let json::Value::Null = &doc.nodes[*idx] {
+                    } else {
+                        let json::Value::String(text) = &doc.nodes[*idx] else {
+                            return Err(ContextError::MalformedWire);
+                        };
+                        if arm.is_some() || text.is_empty() {
+                            return Err(ContextError::MalformedWire);
+                        }
+                        let Ok(parsed) = Name::parse(text.as_bytes()) else {
+                            return Err(ContextError::MalformedWire);
+                        };
+                        arm = Some(parsed);
                     }
-                    arm = Some(Name::parse(text.as_bytes()).map_err(|_| ContextError::MalformedWire)?);
-                } else if key.is(b"collection") || key.is(b"resource") {
+                } else if key.is(b"collection") {
                     return Err(ContextError::MalformedWire);
-                } else if key.is(b"serviceRoot") {
-                    return Err(ContextError::MalformedWire);
-                } else {
-                    // unknown field ignored
                 }
+                i += 1;
             }
-            arm.ok_or(ContextError::MalformedWire)
+            match arm {
+                Some(name) => Ok(name),
+                None => Err(ContextError::MalformedWire),
+            }
         }
         _ => Err(ContextError::MalformedWire),
     }
 }
 
-fn obj_pairs<'a>(doc: &'a json::Document, value: &'a json::Value) -> Result<&'a [(Text, usize)], ContextError> {
+fn obj_pairs<'a>(value: &'a json::Value) -> Result<&'a [(Text, usize)], ContextError> {
     match value {
-        json::Value::Object(pairs) => Ok(pairs.as_slice()),
+        json::Value::Object(pairs) => Ok(pairs),
         _ => Err(ContextError::MalformedWire),
     }
 }
 
-fn parse_scope_json(doc: &json::Document, value: &json::Value) -> Result<Scope, ContextError> {
-    let mut arm: Option<Scope> = None;
-    for (key, idx) in obj_pairs(doc, value)? {
-        if key.is(b"serviceRoot") || key.is(b"service_root") {
-            match &doc.nodes[*idx] {
-                json::Value::Object(m) if m.is_empty() => {}
-                json::Value::Null => continue,
-                _ => return Err(ContextError::MalformedWire),
-            }
-            if arm.is_some() {
-                return Err(ContextError::MalformedWire);
-            }
-            arm = Some(Scope::Root);
-        } else if key.is(b"resource") || key.is(b"collection") {
-            let text = match &doc.nodes[*idx] {
-                json::Value::Null => continue,
-                json::Value::String(text) => text,
-                _ => return Err(ContextError::MalformedWire),
-            };
-            let name = Name::parse(text.as_bytes()).map_err(|_| ContextError::MalformedWire)?;
-            let chosen = if key.is(b"resource") {
-                Scope::Resource(name)
-            } else {
-                Scope::Collection(name)
-            };
-            if arm.is_some() {
-                return Err(ContextError::MalformedWire);
-            }
-            arm = Some(chosen);
-        }
+fn make_scope(is_resource: bool, name: Name) -> Scope {
+    if is_resource {
+        Scope::Resource(name)
+    } else {
+        Scope::Collection(name)
     }
-    arm.ok_or(ContextError::MalformedWire)
 }
 
-fn parse_holes_json(doc: &json::Document, list: &[usize], holes: &mut Vec<Scope>) -> Result<(), ContextError> {
-    for item in list.iter() {
-        holes.push(parse_scope_json(doc, &doc.nodes[*item])?);
+fn parse_scope_pair(
+    doc: &json::Document,
+    key: &Text,
+    idx: usize,
+    arm: &mut Option<Scope>,
+) -> Result<(), ContextError> {
+    if key.is(b"serviceRoot") || key.is(b"service_root") {
+        match &doc.nodes[idx] {
+            json::Value::Object(m) if m.is_empty() => {}
+            json::Value::Null => return Ok(()),
+            _ => return Err(ContextError::MalformedWire),
+        }
+        if arm.is_some() {
+            return Err(ContextError::MalformedWire);
+        }
+        *arm = Some(Scope::Root);
+    } else if key.is(b"resource") || key.is(b"collection") {
+        let text = match &doc.nodes[idx] {
+            json::Value::Null => return Ok(()),
+            json::Value::String(text) => text,
+            _ => return Err(ContextError::MalformedWire),
+        };
+        let Ok(name) = Name::parse(text.as_bytes()) else {
+            return Err(ContextError::MalformedWire);
+        };
+        let chosen = make_scope(key.is(b"resource"), name);
+        if arm.is_some() {
+            return Err(ContextError::MalformedWire);
+        }
+        *arm = Some(chosen);
     }
     Ok(())
 }
 
-fn parse_group_json(doc: &json::Document, value: &json::Value) -> Result<Group, ContextError> {
+fn obj_pair_count(doc: &json::Document, node_idx: usize) -> Result<usize, ContextError> {
+    match &doc.nodes[node_idx] {
+        json::Value::Object(pairs) => Ok(pairs.len()),
+        _ => Err(ContextError::MalformedWire),
+    }
+}
+
+fn obj_pair_at(doc: &json::Document, node_idx: usize, i: usize) -> (Text, usize) {
+    match &doc.nodes[node_idx] {
+        json::Value::Object(pairs) => (pairs[i].0.clone(), pairs[i].1),
+        _ => (Text::from(""), 0),
+    }
+}
+
+fn parse_scope_json(doc: &json::Document, node_idx: usize) -> Result<Scope, ContextError> {
+    let len = obj_pair_count(doc, node_idx)?;
+    let mut arm: Option<Scope> = None;
+    let mut i = 0;
+    while i < len {
+        let (key, val_idx) = obj_pair_at(doc, node_idx, i);
+        parse_scope_pair(doc, &key, val_idx, &mut arm)?;
+        i += 1;
+    }
+    match arm {
+        Some(scope) => Ok(scope),
+        None => Err(ContextError::MalformedWire),
+    }
+}
+
+fn parse_holes_json(doc: &json::Document, list: &[usize], holes: &mut Vec<Scope>) -> Result<(), ContextError> {
+    for item in list.iter() {
+        holes.push(parse_scope_json(doc, *item)?);
+    }
+    Ok(())
+}
+
+fn parse_group_pair(
+    doc: &json::Document,
+    name: &Text,
+    idx: usize,
+    scope: &mut Option<Scope>,
+    seen_key_set: &mut bool,
+    key_set: &mut i32,
+    kind: &mut Option<Kind>,
+    holes: &mut Vec<Scope>,
+) -> Result<(), ContextError> {
+    if name.is(b"scope") {
+        if scope.is_some() {
+            return Err(ContextError::MalformedWire);
+        }
+        *scope = Some(parse_scope_json(doc, idx)?);
+    } else if name.is(b"keySet") || name.is(b"key_set") {
+        if *seen_key_set {
+            return Err(ContextError::MalformedWire);
+        }
+        *seen_key_set = true;
+        *key_set = json_i32(&doc.nodes[idx])?;
+    } else if name.is(b"kind") {
+        if kind.is_some() {
+            return Err(ContextError::MalformedWire);
+        }
+        *kind = Some(json_kind(&doc.nodes[idx])?);
+    } else if name.is(b"holes") {
+        let list = json_array(&doc.nodes[idx], false)?;
+        parse_holes_json(doc, list, holes)?;
+    }
+    Ok(())
+}
+
+fn parse_group_json(doc: &json::Document, node_idx: usize) -> Result<Group, ContextError> {
+    let len = obj_pair_count(doc, node_idx)?;
     let mut scope: Option<Scope> = None;
     let mut seen_key_set = false;
     let mut key_set = 0i32;
     let mut kind: Option<Kind> = None;
     let mut holes = Vec::new();
-    for (name, idx) in obj_pairs(doc, value)? {
-        if name.is(b"scope") {
-            if scope.is_some() {
-                return Err(ContextError::MalformedWire);
-            }
-            scope = Some(parse_scope_json(doc, &doc.nodes[*idx])?);
-        } else if name.is(b"keySet") || name.is(b"key_set") {
-            if seen_key_set {
-                return Err(ContextError::MalformedWire);
-            }
-            seen_key_set = true;
-            key_set = json_i32(&doc.nodes[*idx])?;
-        } else if name.is(b"kind") {
-            if kind.is_some() {
-                return Err(ContextError::MalformedWire);
-            }
-            kind = Some(json_kind(&doc.nodes[*idx])?);
-        } else if name.is(b"holes") {
-            let list = json_array(doc, &doc.nodes[*idx], false)?;
-            parse_holes_json(doc, list, &mut holes)?;
-        }
+    let mut i = 0;
+    while i < len {
+        let (name, val_idx) = obj_pair_at(doc, node_idx, i);
+        parse_group_pair(
+            doc,
+            &name,
+            val_idx,
+            &mut scope,
+            &mut seen_key_set,
+            &mut key_set,
+            &mut kind,
+            &mut holes,
+        )?;
+        i += 1;
     }
     let Some(scope) = scope else {
         return Err(ContextError::MalformedWire);
@@ -2090,7 +2293,7 @@ fn parse_group_json(doc: &json::Document, value: &json::Value) -> Result<Group, 
 
 fn parse_groups_json(doc: &json::Document, list: &[usize], claims: &mut Vec<Group>) -> Result<(), ContextError> {
     for item in list.iter() {
-        claims.push(parse_group_json(doc, &doc.nodes[*item])?);
+        claims.push(parse_group_json(doc, *item)?);
     }
     Ok(())
 }
@@ -2102,26 +2305,51 @@ fn parse_anchors_json(doc: &json::Document, list: &[usize], requested: &mut Vec<
     Ok(())
 }
 
-fn parse_context_json(doc: &json::Document, value: &json::Value) -> Result<Context, ContextError> {
+fn parse_context_pair(
+    doc: &json::Document,
+    name: &Text,
+    idx: usize,
+    anchor: &mut Option<Name>,
+    claims: &mut Vec<Group>,
+    omitted: &mut bool,
+    requested: &mut Vec<Name>,
+) -> Result<(), ContextError> {
+    if name.is(b"anchor") {
+        *anchor = Some(parse_anchor_json(doc, &doc.nodes[idx])?);
+    } else if name.is(b"claims") {
+        let list = json_array(&doc.nodes[idx], false)?;
+        parse_groups_json(doc, list, claims)?;
+    } else if name.is(b"descendantsOmitted") || name.is(b"descendants_omitted") {
+        *omitted = match &doc.nodes[idx] {
+            json::Value::Bool(b) => *b,
+            _ => return Err(ContextError::MalformedWire),
+        };
+    } else if name.is(b"requestedAnchors") || name.is(b"requested_anchors") {
+        let list = json_array(&doc.nodes[idx], false)?;
+        parse_anchors_json(doc, list, requested)?;
+    }
+    Ok(())
+}
+
+fn parse_context_json(doc: &json::Document, node_idx: usize) -> Result<Context, ContextError> {
+    let len = obj_pair_count(doc, node_idx)?;
     let mut anchor: Option<Name> = None;
     let mut claims = Vec::new();
     let mut omitted = false;
     let mut requested = Vec::new();
-    for (name, idx) in obj_pairs(doc, value)? {
-        if name.is(b"anchor") {
-            anchor = Some(parse_anchor_json(doc, &doc.nodes[*idx])?);
-        } else if name.is(b"claims") {
-            let list = json_array(doc, &doc.nodes[*idx], false)?;
-            parse_groups_json(doc, list, &mut claims)?;
-        } else if name.is(b"descendantsOmitted") || name.is(b"descendants_omitted") {
-            omitted = match &doc.nodes[*idx] {
-                json::Value::Bool(b) => *b,
-                _ => return Err(ContextError::MalformedWire),
-            };
-        } else if name.is(b"requestedAnchors") || name.is(b"requested_anchors") {
-            let list = json_array(doc, &doc.nodes[*idx], false)?;
-            parse_anchors_json(doc, list, &mut requested)?;
-        }
+    let mut i = 0;
+    while i < len {
+        let (name, val_idx) = obj_pair_at(doc, node_idx, i);
+        parse_context_pair(
+            doc,
+            &name,
+            val_idx,
+            &mut anchor,
+            &mut claims,
+            &mut omitted,
+            &mut requested,
+        )?;
+        i += 1;
     }
     let Some(anchor) = anchor else {
         return Err(ContextError::MalformedWire);
@@ -2135,22 +2363,26 @@ fn parse_context_json(doc: &json::Document, value: &json::Value) -> Result<Conte
 }
 
 fn canonical_field(name: &Text) -> Result<Text, ContextError> {
-    let spellings: [(&[u8], &[u8]); 7] = [
-        (b"service", b"service"),
-        (b"descriptorEtag", b"descriptor_etag"),
-        (b"subjectContextId", b"subject_context_id"),
-        (b"snapshotToken", b"snapshot_token"),
-        (b"expireTime", b"expire_time"),
-        (b"profile", b"profile"),
-        (b"keySets", b"key_sets"),
-    ];
-    for (camel, snake) in spellings.iter() {
-        if name.is(camel) || name.is(snake) {
-            return Ok(Text::from(core::str::from_utf8(*camel).unwrap_or("field")));
-        }
+    if name.is(b"service") {
+        return Ok(Text::from("service"));
     }
-    if name.is(b"contexts") {
-        return Ok(Text::from("contexts"));
+    if name.is(b"descriptorEtag") || name.is(b"descriptor_etag") {
+        return Ok(Text::from("descriptorEtag"));
+    }
+    if name.is(b"subjectContextId") || name.is(b"subject_context_id") {
+        return Ok(Text::from("subjectContextId"));
+    }
+    if name.is(b"snapshotToken") || name.is(b"snapshot_token") {
+        return Ok(Text::from("snapshotToken"));
+    }
+    if name.is(b"expireTime") || name.is(b"expire_time") {
+        return Ok(Text::from("expireTime"));
+    }
+    if name.is(b"profile") {
+        return Ok(Text::from("profile"));
+    }
+    if name.is(b"keySets") || name.is(b"key_sets") {
+        return Ok(Text::from("keySets"));
     }
     if name.is(b"contexts") {
         return Ok(Text::from("contexts"));
@@ -2187,30 +2419,45 @@ fn parse_key_set_keys_json(doc: &json::Document, arr: &[usize], keys: &mut Vec<T
     Ok(())
 }
 
-fn parse_one_key_set_json(doc: &json::Document, val: &json::Value) -> Result<KeySet, ContextError> {
+fn parse_key_set_pair(
+    doc: &json::Document,
+    kn: &Text,
+    ki: usize,
+    id: &mut i32,
+    keys: &mut Vec<Text>,
+) -> Result<(), ContextError> {
+    if kn.is(b"id") {
+        *id = json_i32(&doc.nodes[ki])?;
+    } else if kn.is(b"keys") {
+        let arr = json_array(&doc.nodes[ki], false)?;
+        parse_key_set_keys_json(doc, arr, keys)?;
+    }
+    Ok(())
+}
+
+fn parse_one_key_set_json(doc: &json::Document, node_idx: usize) -> Result<KeySet, ContextError> {
+    let len = obj_pair_count(doc, node_idx)?;
     let mut id = 0i32;
     let mut keys = Vec::new();
-    for (kn, ki) in obj_pairs(doc, val)? {
-        if kn.is(b"id") {
-            id = json_i32(&doc.nodes[*ki])?;
-        } else if kn.is(b"keys") {
-            let arr = json_array(doc, &doc.nodes[*ki], false)?;
-            parse_key_set_keys_json(doc, arr, &mut keys)?;
-        }
+    let mut i = 0;
+    while i < len {
+        let (kn, ki) = obj_pair_at(doc, node_idx, i);
+        parse_key_set_pair(doc, &kn, ki, &mut id, &mut keys)?;
+        i += 1;
     }
     Ok(KeySet { id, keys })
 }
 
 fn parse_key_sets_json(doc: &json::Document, list: &[usize], key_sets: &mut Vec<KeySet>) -> Result<(), ContextError> {
     for item in list.iter() {
-        key_sets.push(parse_one_key_set_json(doc, &doc.nodes[*item])?);
+        key_sets.push(parse_one_key_set_json(doc, *item)?);
     }
     Ok(())
 }
 
 fn parse_contexts_json(doc: &json::Document, list: &[usize], contexts: &mut Vec<Context>) -> Result<(), ContextError> {
     for item in list.iter() {
-        contexts.push(parse_context_json(doc, &doc.nodes[*item])?);
+        contexts.push(parse_context_json(doc, *item)?);
     }
     Ok(())
 }
@@ -2241,7 +2488,7 @@ pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError>
     let mut key_sets = Vec::new();
     let mut contexts = Vec::new();
     let mut seen_fields: Vec<Text> = Vec::new();
-    let pairs = obj_pairs(&doc, &doc.nodes[root])?;
+    let pairs = obj_pairs(&doc.nodes[root])?;
     for (name, idx) in pairs.iter() {
         let canonical = canonical_field(name)?;
         if contains_seen_field(&seen_fields, &canonical) {
@@ -2262,10 +2509,10 @@ pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError>
         } else if name.is(b"profile") {
             profile = parse_profile_value(&doc.nodes[*idx])?;
         } else if name.is(b"keySets") || name.is(b"key_sets") {
-            let list = json_array(&doc, &doc.nodes[*idx], false)?;
+            let list = json_array(&doc.nodes[*idx], false)?;
             parse_key_sets_json(&doc, list, &mut key_sets)?;
         } else if name.is(b"contexts") {
-            let list = json_array(&doc, &doc.nodes[*idx], false)?;
+            let list = json_array(&doc.nodes[*idx], false)?;
             parse_contexts_json(&doc, list, &mut contexts)?;
         }
     }

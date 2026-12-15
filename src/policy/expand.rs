@@ -295,6 +295,24 @@ fn resource_patterns_match(resource: &crate::descriptor::Resource, scope: &Name)
     patterns_match_name(&resource.patterns, scope)
 }
 
+fn any_pattern_covers(patterns: &[Pattern], scope: &Name) -> bool {
+    for pattern in patterns.iter() {
+        if covered_by_pattern(pattern, scope) {
+            return true;
+        }
+    }
+    false
+}
+
+fn key_patterns_overlap_level(patterns: &[Pattern], level: &Pattern) -> bool {
+    for pattern in patterns.iter() {
+        if level.atoms.len() <= pattern.atoms.len() && patterns_overlap(level, pattern) {
+            return true;
+        }
+    }
+    false
+}
+
 fn boundary_level_ok(catalog: &Catalog, boundary: &Boundary) -> bool {
     let Some(key) = catalog.lookup_key(&boundary.key) else {
         return false;
@@ -302,14 +320,7 @@ fn boundary_level_ok(catalog: &Catalog, boundary: &Boundary) -> bool {
     if !valid_resource_pattern(&boundary.level) {
         return false;
     }
-    for pattern in key.patterns.iter() {
-        if boundary.level.atoms.len() <= pattern.atoms.len()
-            && patterns_overlap(&boundary.level, pattern)
-        {
-            return true;
-        }
-    }
-    false
+    key_patterns_overlap_level(&key.patterns, &boundary.level)
 }
 
 fn as_written_pattern_covers(pattern: &Pattern, scope: &Name) -> bool {
@@ -632,10 +643,8 @@ impl Policy {
             return false;
         }
         for resource in catalog.resources.iter() {
-            for pattern in resource.patterns.iter() {
-                if covered_by_pattern(pattern, scope) {
-                    return true;
-                }
+            if any_pattern_covers(&resource.patterns, scope) {
+                return true;
             }
         }
         false

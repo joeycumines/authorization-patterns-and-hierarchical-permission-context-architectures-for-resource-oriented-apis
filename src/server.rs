@@ -1339,6 +1339,32 @@ impl Server {
         &self.catalog
     }
 
+    /// Project coherent permission contexts from policy alone (§§3.5–3.8).
+    pub fn query_permission_contexts(
+        &self,
+        caller: &Caller,
+        query: &crate::context::Query,
+        snapshot: &crate::context::Snapshot,
+        aliases: &[Alias],
+    ) -> Result<crate::context::Response, crate::context::ContextError> {
+        let rules = match policy::effective_grants(&self.catalog, &self.policy, caller, &self.projection) {
+            Ok(rules) => rules,
+            Err(_) => return Err(crate::context::ContextError::InvalidQuery),
+        };
+        let etag = self.catalog.etag();
+        crate::context::project(
+            &self.catalog,
+            &rules,
+            query,
+            snapshot,
+            &etag,
+            &caller.subject_context,
+            aliases,
+            &self.projection,
+            self.errors,
+        )
+    }
+
     fn may_report_missing(&self, rules: &[Rule], check: &Check, target: &Name) -> bool {
         for method in self.catalog.methods() {
             if let Some(address) = &method.address {
@@ -1421,132 +1447,20 @@ impl Server {
             return Err(status);
         }
         let Some(chosen) = pending_index(method, &plan, &rules, self.errors) else {
-            let Some(address) = &method.address else {
-                return Err(Status::denied(&domain, &key, &empty));
-            };
-            let source = &plan.operation[0];
-            let kind = match address.operation {
-                Standard::Get | Standard::BatchGet => ReadKind::Read,
-                Standard::Create
-                | Standard::Update
-                | Standard::BatchCreate
-                | Standard::BatchUpdate => ReadKind::Write,
-                Standard::Delete | Standard::BatchDelete => ReadKind::Delete,
-                Standard::List => ReadKind::List,
-            };
-            if method.server_streaming {
-                return Ok(Proceed {
-                    obligations: Vec::new(),
-                    next: Step::Complete(Outcome::one(Effect::OpenStream)),
-                });
-            }
-            if address.operation == Standard::List {
-                let mut obligations = Vec::new();
-                let effect = match &source.address {
-                    Address::Concrete(parent) => Effect::List(parent.clone()),
-                    Address::Wildcard(range) => {
-                        if method.item_filter.is_some() {
-                            obligations.push(Obligation::FilterParents {
-                                key: source.permission.key.clone(),
-                                candidates: range.clone(),
-                            });
-                        }
-                        Effect::ListRange(range.clone())
-                    }
-                    Address::Unbound => return Err(check_denial(&domain, source)),
-                };
-                if let Some(filter) = &method.item_filter {
-                    obligations.push(Obligation::FilterItems {
-                        key: filter.key.clone(),
-                    });
-                }
-                return Ok(Proceed {
-                    obligations,
-                    next: Step::Complete(Outcome::one(effect)),
-                });
-            }
-            if let Address::Wildcard(pattern) = &source.address {
-                let allow_wildcard = matches!(source.target, crate::descriptor::Target::Resource(_));
-                if !allow_wildcard {
-                    return Err(check_denial(&domain, source));
-                }
-                if !contains_rpc(method, &self.handlers.wildcard_gets) {
-                    return Err(check_denial(&domain, source));
-                }
-                let mut obligations = Vec::new();
-                obligations.push(Obligation::Resolve {
-                    key: source.permission.key.clone(),
-                    candidates: pattern.clone(),
-                });
-                if let Some(filter) = &method.item_filter {
-                    obligations.push(Obligation::FilterItems {
-                        key: filter.key.clone(),
-                    });
-                }
-                return Ok(Proceed {
-                    obligations,
-                    next: Step::Complete(Outcome::one(Effect::NoChange)),
-                });
-            }
-            let target = match &source.address {
-                Address::Concrete(name) => name.clone(),
-                Address::Wildcard(_) => return Err(check_denial(&domain, source)),
-                Address::Unbound => return Err(check_denial(&domain, source)),
-            };
-            let read = Read {
-                revision: Text::from(revision),
-                subject: caller.subject_context.clone(),
-                name: target.clone(),
+            return self.authorize_without_pending(
+                method,
+                &plan,
                 rules,
-                errors: self.errors,
-                denial: check_denial(&domain, source),
-                predicates: Vec::new(),
-                evaluations: Vec::new(),
-                disclose_missing: true,
-                kind,
-                allow_missing: plan.allow_missing,
-                validate_only: plan.validate_only,
-                invalid: plan.invalid,
-                extra_keys: Vec::new(),
-            };
-            return Ok(Proceed {
-                obligations: Vec::new(),
-                next: Step::Read(read),
-            });
+                caller,
+                revision,
+                &domain,
+                &key,
+                &empty,
+            );
         };
         let check = &plan.operation[chosen];
         if let Address::Wildcard(pattern) = &check.address {
-            if search_filter_check(method, check) && chosen == 0 {
-                let mut obligations = Vec::new();
-                obligations.push(Obligation::FilterParents {
-                    key: check.permission.key.clone(),
-                    candidates: pattern.clone(),
-                });
-                if let Some(filter) = &method.item_filter {
-                    obligations.push(Obligation::FilterItems {
-                        key: filter.key.clone(),
-                    });
-                }
-                return Ok(Proceed {
-                    obligations,
-                    next: Step::Complete(Outcome::one(Effect::ListRange(pattern.clone()))),
-                });
-            }
-            if matches!(check.target, crate::descriptor::Target::Resource(_)) {
-                if !contains_rpc(method, &self.handlers.wildcard_gets) {
-                    return Err(check_denial(&domain, check));
-                }
-                let mut obligations = Vec::new();
-                obligations.push(Obligation::Resolve {
-                    key: check.permission.key.clone(),
-                    candidates: pattern.clone(),
-                });
-                return Ok(Proceed {
-                    obligations,
-                    next: Step::Complete(Outcome::one(Effect::NoChange)),
-                });
-            }
-            return Err(check_denial(&domain, check));
+            return self.authorize_pending_wildcard(method, check, chosen, pattern, &domain);
         }
         if !all_pending_share_target(method, &plan, chosen, &rules, self.errors) {
             return Err(check_denial(&domain, check));
@@ -1558,19 +1472,7 @@ impl Server {
         let Some(address) = &method.address else {
             return Err(check_denial(&domain, check));
         };
-        let kind = if method.server_streaming {
-            ReadKind::OpenStream
-        } else {
-            match address.operation {
-                Standard::Get | Standard::BatchGet => ReadKind::Read,
-                Standard::Create
-                | Standard::Update
-                | Standard::BatchCreate
-                | Standard::BatchUpdate => ReadKind::Write,
-                Standard::Delete | Standard::BatchDelete => ReadKind::Delete,
-                Standard::List => ReadKind::List,
-            }
-        };
+        let kind = read_kind_for_method(method.server_streaming, address.operation);
         let extra = extra_pending_keys(method, &plan, chosen, &rules, self.errors);
         let denial = check_denial(&domain, check);
         let disclose_missing = self.may_report_missing(&rules, check, &target);
@@ -1598,6 +1500,121 @@ impl Server {
             key: check.permission.key.clone(),
             target,
         });
+        maybe_push_item_filter(&mut obligations, &method.item_filter);
+        Ok(Proceed {
+            obligations,
+            next: Step::Read(read),
+        })
+    }
+
+    fn authorize_pending_wildcard(
+        &self,
+        method: &Method,
+        check: &Check,
+        chosen: usize,
+        pattern: &Pattern,
+        domain: &Text,
+    ) -> Result<Proceed, Status> {
+        if search_filter_check(method, check) && chosen == 0 {
+            let mut obligations = Vec::new();
+            obligations.push(Obligation::FilterParents {
+                key: check.permission.key.clone(),
+                candidates: pattern.clone(),
+            });
+            maybe_push_item_filter(&mut obligations, &method.item_filter);
+            return Ok(Proceed {
+                obligations,
+                next: Step::Complete(Outcome::one(Effect::ListRange(pattern.clone()))),
+            });
+        }
+        if matches!(check.target, crate::descriptor::Target::Resource(_)) {
+            if !contains_rpc(method, &self.handlers.wildcard_gets) {
+                return Err(check_denial(domain, check));
+            }
+            let mut obligations = Vec::new();
+            obligations.push(Obligation::Resolve {
+                key: check.permission.key.clone(),
+                candidates: pattern.clone(),
+            });
+            return Ok(Proceed {
+                obligations,
+                next: Step::Complete(Outcome::one(Effect::NoChange)),
+            });
+        }
+        Err(check_denial(domain, check))
+    }
+
+    fn authorize_without_pending(
+        &self,
+        method: &Method,
+        plan: &request::Plan,
+        rules: Vec<Rule>,
+        caller: &Caller,
+        revision: &str,
+        domain: &Text,
+        key: &Text,
+        empty: &Text,
+    ) -> Result<Proceed, Status> {
+        let Some(address) = &method.address else {
+            return Err(Status::denied(domain, key, empty));
+        };
+        let source = &plan.operation[0];
+        let kind = read_kind_for(address.operation);
+        if method.server_streaming {
+            return Ok(Proceed {
+                obligations: Vec::new(),
+                next: Step::Complete(Outcome::one(Effect::OpenStream)),
+            });
+        }
+        if address.operation == Standard::List {
+            return authorize_list_without_pending(method, source, domain);
+        }
+        if let Address::Wildcard(pattern) = &source.address {
+            return self.authorize_wildcard_without_pending(method, source, pattern, domain);
+        }
+        let target = match &source.address {
+            Address::Concrete(name) => name.clone(),
+            Address::Wildcard(_) => return Err(check_denial(domain, source)),
+            Address::Unbound => return Err(check_denial(domain, source)),
+        };
+        let read = Read {
+            revision: Text::from(revision),
+            subject: caller.subject_context.clone(),
+            name: target,
+            rules,
+            errors: self.errors,
+            denial: check_denial(domain, source),
+            predicates: Vec::new(),
+            evaluations: Vec::new(),
+            disclose_missing: true,
+            kind,
+            allow_missing: plan.allow_missing,
+            validate_only: plan.validate_only,
+            invalid: plan.invalid,
+            extra_keys: Vec::new(),
+        };
+        Ok(Proceed {
+            obligations: Vec::new(),
+            next: Step::Read(read),
+        })
+    }
+
+    fn authorize_wildcard_without_pending(
+        &self,
+        method: &Method,
+        source: &Check,
+        pattern: &Pattern,
+        domain: &Text,
+    ) -> Result<Proceed, Status> {
+        let allow_wildcard = matches!(source.target, crate::descriptor::Target::Resource(_));
+        if !allow_wildcard || !contains_rpc(method, &self.handlers.wildcard_gets) {
+            return Err(check_denial(domain, source));
+        }
+        let mut obligations = Vec::new();
+        obligations.push(Obligation::Resolve {
+            key: source.permission.key.clone(),
+            candidates: pattern.clone(),
+        });
         if let Some(filter) = &method.item_filter {
             obligations.push(Obligation::FilterItems {
                 key: filter.key.clone(),
@@ -1605,9 +1622,70 @@ impl Server {
         }
         Ok(Proceed {
             obligations,
-            next: Step::Read(read),
+            next: Step::Complete(Outcome::one(Effect::NoChange)),
         })
     }
+}
+
+fn maybe_push_item_filter(
+    obligations: &mut Vec<Obligation>,
+    filter: &Option<crate::descriptor::Permission>,
+) {
+    if let Some(perm) = filter {
+        obligations.push(Obligation::FilterItems {
+            key: perm.key.clone(),
+        });
+    }
+}
+
+fn read_kind_for_method(server_streaming: bool, operation: Standard) -> ReadKind {
+    if server_streaming {
+        ReadKind::OpenStream
+    } else {
+        read_kind_for(operation)
+    }
+}
+
+fn read_kind_for(operation: Standard) -> ReadKind {
+    match operation {
+        Standard::Get | Standard::BatchGet => ReadKind::Read,
+        Standard::Create
+        | Standard::Update
+        | Standard::BatchCreate
+        | Standard::BatchUpdate => ReadKind::Write,
+        Standard::Delete | Standard::BatchDelete => ReadKind::Delete,
+        Standard::List => ReadKind::List,
+    }
+}
+
+fn authorize_list_without_pending(
+    method: &Method,
+    source: &Check,
+    domain: &Text,
+) -> Result<Proceed, Status> {
+    let mut obligations = Vec::new();
+    let effect = match &source.address {
+        Address::Concrete(parent) => Effect::List(parent.clone()),
+        Address::Wildcard(range) => {
+            if method.item_filter.is_some() {
+                obligations.push(Obligation::FilterParents {
+                    key: source.permission.key.clone(),
+                    candidates: range.clone(),
+                });
+            }
+            Effect::ListRange(range.clone())
+        }
+        Address::Unbound => return Err(check_denial(domain, source)),
+    };
+    if let Some(filter) = &method.item_filter {
+        obligations.push(Obligation::FilterItems {
+            key: filter.key.clone(),
+        });
+    }
+    Ok(Proceed {
+        obligations,
+        next: Step::Complete(Outcome::one(effect)),
+    })
 }
 
 fn rule_selects_any(rule: &Rule, keys: &[Text]) -> bool {

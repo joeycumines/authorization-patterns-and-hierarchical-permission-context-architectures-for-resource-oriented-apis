@@ -253,4 +253,136 @@ impl Catalog {
         }
         false
     }
+
+    /// Canonical, injective descriptor ETag over the interpreted catalog's
+    /// semantic content (service, resources, methods, requirements, and keys).
+    pub fn etag(&self) -> Text {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"v1:");
+        if let Some(service) = &self.service {
+            push_len_prefixed(&mut out, service.as_bytes());
+        } else {
+            out.push(b'-');
+        }
+        push_etag_resources(&mut out, &self.resources);
+        push_etag_methods(&mut out, &self.methods);
+        match Text::parse(&out) {
+            Ok(text) => text,
+            Err(_) => Text::from("v1:invalid"),
+        }
+    }
+}
+
+fn push_usize_dec(out: &mut Vec<u8>, mut value: usize) {
+    if value == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits = Vec::new();
+    let mut steps = 0usize;
+    while value > 0 && steps < 24 {
+        digits.push(b'0' + (value % 10) as u8);
+        value /= 10;
+        steps += 1;
+    }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
+}
+
+fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
+    push_usize_dec(out, bytes.len());
+    out.push(b':');
+    out.extend_from_slice(bytes);
+    out.push(b';');
+}
+
+fn push_etag_pattern(out: &mut Vec<u8>, pattern: &Pattern) {
+    push_usize_dec(out, pattern.atoms.len());
+    out.push(b'(');
+    let mut i = 0;
+    while i < pattern.atoms.len() {
+        match &pattern.atoms[i] {
+            crate::Atom::Literal(seg) => {
+                out.push(b'L');
+                push_len_prefixed(out, seg.as_bytes());
+            }
+            crate::Atom::Id(var) => {
+                out.push(b'V');
+                push_len_prefixed(out, var.as_bytes());
+            }
+        }
+        i += 1;
+    }
+    out.push(b')');
+}
+
+fn push_etag_patterns(out: &mut Vec<u8>, patterns: &[Pattern]) {
+    push_usize_dec(out, patterns.len());
+    out.push(b'[');
+    let mut i = 0;
+    while i < patterns.len() {
+        push_etag_pattern(out, &patterns[i]);
+        i += 1;
+    }
+    out.push(b']');
+}
+
+fn push_etag_resources(out: &mut Vec<u8>, resources: &[Resource]) {
+    out.push(b'R');
+    push_usize_dec(out, resources.len());
+    out.push(b'[');
+    let mut i = 0;
+    while i < resources.len() {
+        let r = &resources[i];
+        push_len_prefixed(out, r.resource_type.as_bytes());
+        push_len_prefixed(out, r.plural.as_bytes());
+        push_etag_patterns(out, &r.patterns);
+        i += 1;
+    }
+    out.push(b']');
+}
+
+fn push_etag_requirements(out: &mut Vec<u8>, reqs: &[Requirement]) {
+    push_usize_dec(out, reqs.len());
+    out.push(b'[');
+    let mut i = 0;
+    while i < reqs.len() {
+        let req = &reqs[i];
+        push_len_prefixed(out, req.permission.key.as_bytes());
+        out.push(match req.permission.class {
+            AccessClass::Read => b'r',
+            AccessClass::Create => b'c',
+            AccessClass::Update => b'u',
+            AccessClass::Delete => b'd',
+            AccessClass::Admin => b'a',
+            AccessClass::Execute => b'x',
+        });
+        out.push(if req.permission.explicit_only { b'1' } else { b'0' });
+        i += 1;
+    }
+    out.push(b']');
+}
+
+fn push_etag_methods(out: &mut Vec<u8>, methods: &[Method]) {
+    out.push(b'M');
+    push_usize_dec(out, methods.len());
+    out.push(b'[');
+    let mut i = 0;
+    while i < methods.len() {
+        let m = &methods[i];
+        push_len_prefixed(out, m.rpc.as_bytes());
+        out.push(match m.effect {
+            MethodEffect::ReadOnly => b'R',
+            MethodEffect::Mutating => b'W',
+            MethodEffect::Destructive => b'D',
+            MethodEffect::Unknown => b'U',
+        });
+        out.push(if m.server_streaming { b'S' } else { b'U' });
+        push_etag_requirements(out, &m.requirements);
+        i += 1;
+    }
+    out.push(b']');
 }
