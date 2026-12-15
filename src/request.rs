@@ -7,6 +7,7 @@ use crate::descriptor::{Binding, Method, Permission, Target};
 use crate::{Atom, Name, Pattern, Text};
 
 mod binary;
+mod json;
 
 pub enum Body {
     Protobuf(Vec<u8>),
@@ -23,6 +24,13 @@ impl Call {
         Self {
             rpc: Text::from(rpc),
             body: Body::Protobuf(body),
+        }
+    }
+
+    pub fn proto_json(rpc: &str, body: Vec<u8>) -> Self {
+        Self {
+            rpc: Text::from(rpc),
+            body: Body::ProtoJson(body),
         }
     }
 }
@@ -199,7 +207,7 @@ fn root_parent(patterns: &[Pattern]) -> Address {
 pub(crate) fn bind(schema: &Schema, method: &Method, body: &Body) -> Result<Plan, DecodeError> {
     let message = match body {
         Body::Protobuf(bytes) => binary::decode(schema, method, bytes)?,
-        Body::ProtoJson(_) => return Err(DecodeError::Malformed),
+        Body::ProtoJson(bytes) => json::decode(schema, method, bytes)?,
     };
     let row = &message.rows[0];
     let mut operation = Vec::new();

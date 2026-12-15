@@ -157,7 +157,7 @@ theorem length_total (input : Slice Std.U8) :
     have hk := (hs.consumption (by decide)).2.1
     let remaining : Std.Usize := ⟨input.val.length - k.val, Nat.lt_of_le_of_lt
       (Nat.sub_le ..) input.bound⟩
-    have sub : input.len - k = Result.ok remaining := UScalar.sub_eq_ok_iff.mpr ⟨hk, rfl⟩
+    have sub : input.len - k = Result.ok remaining := UScalar.sub_of_le input.len k hk
     have count : (UScalar.cast .U64 remaining).val = input.val.length - k.val :=
       UScalar.cast_val_of_bits_le remaining (by decide)
     simp only [bind_ok, core.result.Result.Insts.CoreOpsTry.branch, sub, lift]

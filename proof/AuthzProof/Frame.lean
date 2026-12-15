@@ -599,18 +599,20 @@ private theorem below_descriptor_limit :
   large_blob .Descriptor _ _ _ (by decide) (by decide) (by decide) (by decide)
 
 private def overLimit (frame : wire.Frame) : Slice Std.U8 :=
-  let high := match frame with
-    | .Descriptor => (⟨7, by decide⟩ : Std.U8)
+  let high : Std.U8 := match frame with
+    | .Descriptor => ⟨7, by decide⟩
     | .Message => ⟨1, by decide⟩
   ⟨⟨0, by decide⟩ :: ⟨252, by decide⟩ :: ⟨255, by decide⟩ :: ⟨255, by decide⟩ ::
-    high :: zeros (limit frame - 4),
-    by cases frame <;> simp only [List.length_cons, zeros, List.length_replicate, limit] <;> decide⟩
+    high :: zeros (limit frame - 4), by
+    simp only [List.length_cons, zeros, List.length_replicate]
+    cases frame <;> simp only [limit] <;> decide⟩
 
 private theorem above_limits (frame : wire.Frame) :
     wire.decode (overLimit frame) frame = .ok (.Err .TooLarge) :=
   (exact_result _ _ _).mpr (.oversized (by
-    simp only [overLimit, List.length_cons, zeros, List.length_replicate]
-    cases frame <;> decide))
+    dsimp only [overLimit]
+    simp only [List.length_cons, zeros, List.length_replicate]
+    cases frame <;> simp only [limit] <;> decide))
 
 end Closed
 
