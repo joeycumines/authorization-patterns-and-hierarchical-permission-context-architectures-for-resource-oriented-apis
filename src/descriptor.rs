@@ -120,6 +120,10 @@ pub enum Standard {
     Create,
     Update,
     Delete,
+    BatchGet,
+    BatchCreate,
+    BatchUpdate,
+    BatchDelete,
 }
 
 /// Physical shape is independent of the permissions declared on the RPC.
@@ -150,6 +154,7 @@ pub struct Method {
     pub(crate) writer: Option<crate::guards::Writer>,
 }
 
+#[derive(Clone)]
 pub struct Resource {
     pub(crate) message: Text,
     pub(crate) service: Text,

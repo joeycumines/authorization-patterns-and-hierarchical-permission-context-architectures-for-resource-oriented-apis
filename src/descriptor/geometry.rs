@@ -156,6 +156,7 @@ impl Pattern {
         let mut atoms = self.atoms.clone();
         if let Some(Atom::Id(_)) = atoms.pop() {
             atoms.pop();
+        } else if let Some(Atom::Literal(_)) = atoms.pop() {
         }
         Pattern { atoms }
     }
@@ -200,13 +201,24 @@ fn check_domains(existing: &[Pattern], proposed: &[Pattern]) -> Result<(), Error
 
 impl Resource {
     pub(super) fn read(message: &Text, option: &Record) -> Result<Self, Error> {
+        Self::read_optional(message, option, true)
+    }
+
+    pub(super) fn read_optional(
+        message: &Text,
+        option: &Record,
+        require_plural: bool,
+    ) -> Result<Self, Error> {
         let resource_type = option.string(1)?;
         let parts = resource_type.parts();
         if parts.len() != 2 || !service_name(&parts[0]) || !type_noun(parts[1].as_bytes()) {
             return Err(Error::InvalidResource);
         }
         let plural = option.string(5)?;
-        if !lower_camel(&plural) || plural.is(b"service") {
+        if require_plural && (!lower_camel(&plural) || plural.is(b"service")) {
+            return Err(Error::ConflictingPlural);
+        }
+        if !plural.is_empty() && (!lower_camel(&plural) || plural.is(b"service")) {
             return Err(Error::ConflictingPlural);
         }
         let name_field = option.string(3)?;
