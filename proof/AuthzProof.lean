@@ -5,6 +5,7 @@ public import AuthzProof.Fixed
 public import AuthzProof.Field
 public import AuthzProof.Frame
 public import AuthzProof.Json
+public import AuthzProof.ProtoJson
 public import AuthzProof.Binary
 public import AuthzProof.Segments
 public import AuthzProof.Utf8

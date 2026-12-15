@@ -8,6 +8,7 @@ import all AuthzProof.Fixed
 import all AuthzProof.Field
 import all AuthzProof.Frame
 import all AuthzProof.Json
+import all AuthzProof.ProtoJson
 import all AuthzProof.Binary
 import all AuthzProof.Segments
 import all AuthzProof.Laws
