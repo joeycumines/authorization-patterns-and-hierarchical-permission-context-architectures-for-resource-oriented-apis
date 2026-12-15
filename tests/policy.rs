@@ -393,3 +393,126 @@ fn one_annotation_extends_the_existing_role() {
             .is_ok()
     );
 }
+
+
+#[test]
+fn late_known_denial_short_circuits_before_any_row_read() {
+    let policy = viewer(Name::root());
+    let mut caller = alice();
+    caller.grants.push(Grant {
+        predicate: Some(Text::from("owner")),
+        ..Grant::permit(Name::root(), Selection::Selectors(vec![Selector::operation(TYPE, "get")]))
+    });
+    let deny = deny_get();
+    caller.grants.push(deny);
+    let server = indexed(policy, ErrorPolicy::FailClosed);
+    let status = server
+        .authorize(&caller, &call(GET, CHILD), "r1")
+        .err()
+        .unwrap();
+    assert_eq!(status.code, Code::PermissionDenied);
+}
+
+#[test]
+fn exact_status_message_keeps_supplied_aliases_verbatim() {
+    let server = Server::new(
+        Catalog::interpret(API, SERVICE).unwrap(),
+        viewer(name(TEAM)),
+    )
+    .unwrap();
+    let supplied = "companies/A/teams/../widgets/w1";
+    let status = server
+        .authorize(&alice(), &call(GET, supplied), "r1")
+        .err()
+        .unwrap();
+    assert_eq!(status.code, Code::PermissionDenied);
+    assert_eq!(status.permission.as_bytes(), b"widgets.get");
+    assert_eq!(status.resource.as_bytes(), supplied.as_bytes());
+    assert_eq!(status.domain.as_bytes(), b"widgets.example");
+    assert_eq!(status.reason.as_bytes(), b"PERMISSION_DENIED");
+    assert_eq!(
+        status.message.as_bytes(),
+        format!("Permission 'widgets.get' denied on resource '{supplied}' (or it might not exist).").as_bytes()
+    );
+}
+
+#[test]
+fn row_dependent_rules_request_facts_only_after_static_screening() {
+    let mut policy = viewer(Name::root());
+    let mut predicate_forbid = Grant::forbid(
+        Name::root(),
+        Selection::Selectors(vec![Selector::operation(TYPE, "get")]),
+    );
+    predicate_forbid.predicate = Some(Text::from("owner"));
+    policy.assign("alice", predicate_forbid);
+    let mut handlers = Handlers::none();
+    handlers.predicates.push(Text::from("owner"));
+    let server = Server::register(
+        Catalog::interpret(API, SERVICE).unwrap(),
+        policy,
+        Projection::Indexed {
+            maximum: Profile::GrantShaped,
+            descendant_budget: None,
+        },
+        handlers,
+        ErrorPolicy::FailClosed,
+    )
+    .unwrap();
+    let gate = server.authorize(&alice(), &call(GET, CHILD), "r1").unwrap();
+    assert_eq!(gate.obligations().len(), 1);
+    let Step::Read(read) = gate.begin() else {
+        panic!("predicate requires a read demand");
+    };
+    assert_eq!(read.predicates().len(), 1);
+    assert_eq!(read.predicates()[0].as_bytes(), b"owner");
+}
+
+#[test]
+fn unbindable_and_malformed_requests_never_emit_a_row_read() {
+    let server = Server::new(
+        Catalog::interpret(API, SERVICE).unwrap(),
+        viewer(Name::root()),
+    )
+    .unwrap();
+    for request in [
+        Call::protobuf(GET, vec![10, 255]),
+        Call::protobuf(GET, vec![10, 0]),
+        call(GET, "companies/A/teams/B/widgets/-"),
+        call(GET, "companies/A/teams/B/widgets/%2F"),
+    ] {
+        let status = server.authorize(&alice(), &request, "r1").err().unwrap();
+        assert_eq!(status.code, Code::PermissionDenied);
+    }
+}
+
+
+#[test]
+fn status_codes_have_stable_reason_and_empty_resource() {
+    let domain = Text::from("widgets.example");
+    for (code, reason) in [
+        (Code::InvalidArgument, "INVALID_ARGUMENT"),
+        (Code::NotFound, "NOT_FOUND"),
+        (Code::AlreadyExists, "ALREADY_EXISTS"),
+        (Code::FailedPrecondition, "FAILED_PRECONDITION"),
+        (Code::Aborted, "ABORTED"),
+        (Code::Unimplemented, "UNIMPLEMENTED"),
+        (Code::Unavailable, "UNAVAILABLE"),
+    ] {
+        let status = match code {
+            Code::InvalidArgument => authz::server::Status::invalid_argument(&domain),
+            Code::NotFound => authz::server::Status::not_found(&domain),
+            Code::AlreadyExists => authz::server::Status::already_exists(&domain),
+            Code::FailedPrecondition => authz::server::Status::failed_precondition(&domain),
+            Code::Aborted => authz::server::Status::aborted(&domain),
+            Code::Unimplemented => authz::server::Status::unimplemented(&domain),
+            Code::Unavailable => authz::server::Status::unavailable(&domain),
+            _ => unreachable!(),
+        };
+        assert_eq!(status.code, code);
+        assert_eq!(status.reason.as_bytes(), reason.as_bytes());
+        assert_eq!(status.domain.as_bytes(), domain.as_bytes());
+        assert!(status.permission.is_empty());
+        assert!(status.resource.is_empty());
+        assert!(!status.message.is_empty());
+    }
+}
