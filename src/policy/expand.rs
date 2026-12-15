@@ -208,7 +208,6 @@ fn valid_resource_pattern(pattern: &Pattern) -> bool {
     true
 }
 
-
 /// `scope` is a prefix-compatible prefix of the pattern's completions.
 fn covered_by_pattern(pattern: &Pattern, scope: &Name) -> bool {
     if scope.segments().len() > pattern.atoms.len() {
@@ -574,7 +573,12 @@ impl Policy {
         true
     }
 
-    fn grant_has_readable_key_reaching(&self, catalog: &Catalog, grant: &Grant, scope: &Name) -> bool {
+    fn grant_has_readable_key_reaching(
+        &self,
+        catalog: &Catalog,
+        grant: &Grant,
+        scope: &Name,
+    ) -> bool {
         for name in self.selected_keys(catalog, grant).iter() {
             if let Some(key) = catalog.lookup_key(name) {
                 if key_reaches_name(key, scope)
@@ -627,7 +631,9 @@ impl Policy {
     }
 
     fn local_parent(catalog: &Catalog, scope: &Name) -> bool {
-        scope.is_root() || !catalog.is_resource(scope) || !Self::resource_matches_exact(catalog, scope)
+        scope.is_root()
+            || !catalog.is_resource(scope)
+            || !Self::resource_matches_exact(catalog, scope)
     }
 
     fn resource_matches_exact(catalog: &Catalog, scope: &Name) -> bool {
@@ -699,7 +705,9 @@ impl Policy {
         if assignment.grant.effect == Effect::Forbid {
             return false;
         }
-        if assignment.grant.private || assignment.grant.predicate.is_some() || assignment.grant.may_error
+        if assignment.grant.private
+            || assignment.grant.predicate.is_some()
+            || assignment.grant.may_error
         {
             return false;
         }
@@ -733,7 +741,8 @@ impl Policy {
             if !self.subject_member(subject, &assignment.recipient) {
                 continue;
             }
-            if !assignment.grant.scope.covers(target) || !self.matches(&assignment.grant, &key.permission)
+            if !assignment.grant.scope.covers(target)
+                || !self.matches(&assignment.grant, &key.permission)
             {
                 continue;
             }
@@ -907,6 +916,7 @@ impl Policy {
         visible
     }
 
+    #[allow(dead_code)]
     pub(crate) fn is_visible(&self, catalog: &Catalog, subject: &Text, scope: &Name) -> bool {
         if scope.is_root() {
             return true;
@@ -928,12 +938,7 @@ impl Policy {
         !self.is_visible(catalog, subject, &assignment.grant.scope)
     }
 
-    fn any_group_member_unnameable(
-        &self,
-        catalog: &Catalog,
-        group: &Text,
-        scope: &Name,
-    ) -> bool {
+    fn any_group_member_unnameable(&self, catalog: &Catalog, group: &Text, scope: &Name) -> bool {
         for membership in self.memberships.iter() {
             if membership.group == *group && !self.is_visible(catalog, &membership.subject, scope) {
                 return true;
@@ -1028,6 +1033,7 @@ fn check_assignment(
     policy.check_assignment_privacy(catalog, assignment, direct)
 }
 
+#[allow(dead_code)]
 pub(crate) fn is_visible(catalog: &Catalog, policy: &Policy, subject: &Text, scope: &Name) -> bool {
     policy.is_visible(catalog, subject, scope)
 }
@@ -1054,11 +1060,7 @@ fn check_grant(
         Selection::Selectors(selectors) => catalog.selectors(selectors, authoring)?,
         Selection::Roles(names) => policy.validate_names(names)?,
     }
-    if direct
-        && (grant.effect == Effect::Forbid
-            || grant.predicate.is_some()
-            || grant.may_error)
-    {
+    if direct && (grant.effect == Effect::Forbid || grant.predicate.is_some() || grant.may_error) {
         return Err(PolicyError::NotAdditive);
     }
     if let Some(predicate) = &grant.predicate {

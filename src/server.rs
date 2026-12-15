@@ -239,6 +239,7 @@ enum ReadKind {
     Delete,
     OpenStream,
     List,
+    #[allow(dead_code)]
     NoChange,
 }
 
@@ -287,6 +288,7 @@ pub struct Read {
 }
 
 pub enum Effect {
+    #[allow(dead_code)]
     NoChange,
     Read(Name),
     List(Name),
@@ -554,9 +556,7 @@ fn in_domain(patterns: &[Pattern], name: &Name) -> bool {
 
 fn check_preview(check: &Check, rules: &[Rule], errors: ErrorPolicy) -> Preview {
     match &check.address {
-        Address::Concrete(target) => {
-            policy::preview(rules, &check.permission.key, target, errors)
-        }
+        Address::Concrete(target) => policy::preview(rules, &check.permission.key, target, errors),
         Address::Wildcard(pattern) => {
             if universal(rules, &check.permission.key, pattern) {
                 Preview::Allowed
@@ -578,7 +578,12 @@ fn search_filter_check(method: &Method, check: &Check) -> bool {
     matches!(check.address, Address::Wildcard(_))
 }
 
-fn campaign_forbid_covers(rules: &[Rule], key: &Text, pattern: &Pattern, errors: ErrorPolicy) -> bool {
+fn campaign_forbid_covers(
+    rules: &[Rule],
+    key: &Text,
+    pattern: &Pattern,
+    errors: ErrorPolicy,
+) -> bool {
     for rule in rules {
         if rule.selects(key)
             && rule.effect == policy::Effect::Forbid
@@ -593,7 +598,6 @@ fn campaign_forbid_covers(rules: &[Rule], key: &Text, pattern: &Pattern, errors:
 }
 
 fn scopes_touch(left: &Pattern, right: &Name) -> bool {
-    let mut touched = false;
     let mut i = 0;
     while i < left.atoms.len() && i < right.segments().len() {
         if let crate::Atom::Literal(value) = &left.atoms[i] {
@@ -603,14 +607,7 @@ fn scopes_touch(left: &Pattern, right: &Name) -> bool {
         }
         i += 1;
     }
-    if left.atoms.len() == right.segments().len() {
-        touched = true;
-    } else if i == left.atoms.len() {
-        touched = true;
-    } else if i == right.segments().len() {
-        touched = true;
-    }
-    touched
+    true
 }
 
 fn private_touches(rules: &[Rule], check: &Check) -> bool {
@@ -622,9 +619,7 @@ fn private_touches(rules: &[Rule], check: &Check) -> bool {
         _ => return false,
     };
     for rule in rules.iter() {
-        if rule.private
-            && rule.selects(&check.permission.key)
-            && scopes_touch(pattern, &rule.scope)
+        if rule.private && rule.selects(&check.permission.key) && scopes_touch(pattern, &rule.scope)
         {
             return true;
         }
@@ -732,7 +727,10 @@ fn first_static_denial(
         if matches!(check.address, Address::Unbound) {
             return Some(check_denial(domain, check));
         }
-        if matches!(method_check_preview(method, check, rules, errors), Preview::Refuse) {
+        if matches!(
+            method_check_preview(method, check, rules, errors),
+            Preview::Refuse
+        ) {
             return Some(check_denial(domain, check));
         }
     }
@@ -795,8 +793,10 @@ fn all_pending_share_target(
 ) -> bool {
     let reference = &plan.operation[chosen].address;
     for check in plan.operation.iter() {
-        if matches!(method_check_preview(method, check, rules, errors), Preview::Pending)
-            && !same_target(reference, &check.address)
+        if matches!(
+            method_check_preview(method, check, rules, errors),
+            Preview::Pending
+        ) && !same_target(reference, &check.address)
         {
             return false;
         }
@@ -894,11 +894,7 @@ fn pattern_diagnostic(pattern: &Pattern) -> Text {
     joined
 }
 
-fn batch_denial(
-    domain: &Text,
-    plan: &request::Plan,
-    key: &Text,
-) -> Status {
+fn batch_denial(domain: &Text, plan: &request::Plan, key: &Text) -> Status {
     let parent = match &plan.parent {
         Some(Address::Concrete(name)) => match Text::parse(&name.to_bytes()) {
             Ok(value) => value,
@@ -1012,11 +1008,7 @@ fn item_supplied(item: &request::Item) -> Text {
     Text::from("")
 }
 
-fn batch_item_denial(
-    domain: &Text,
-    item: &request::Item,
-    key: &Text,
-) -> Status {
+fn batch_item_denial(domain: &Text, item: &request::Item, key: &Text) -> Status {
     let supplied = item_supplied(item);
     Status::denied(domain, key, &supplied)
 }
@@ -1087,11 +1079,7 @@ fn batch_scan_static(
     (refused, pending, unbound)
 }
 
-fn batch_all_authorized(
-    items: &[request::Item],
-    rules: &[Rule],
-    errors: ErrorPolicy,
-) -> bool {
+fn batch_all_authorized(items: &[request::Item], rules: &[Rule], errors: ErrorPolicy) -> bool {
     for item in items.iter() {
         if !item_allowed_static(item, rules, errors) {
             return false;
@@ -1146,8 +1134,7 @@ fn partial_batch_outcome(
             } else {
                 Some(batch_item_denial(domain, item, key))
             }
-        } else if item_credential_denied(item, caller)
-            || !item_allowed_static(item, rules, errors)
+        } else if item_credential_denied(item, caller) || !item_allowed_static(item, rules, errors)
         {
             Some(batch_item_denial(domain, item, key))
         } else {
@@ -1163,7 +1150,7 @@ fn partial_batch_outcome(
         }
         index += 1;
     }
-    if plan.items.len() > 0 && failed.len() == plan.items.len() {
+    if !plan.items.is_empty() && failed.len() == plan.items.len() {
         return Err(Status::aborted(domain));
     }
     Ok(Outcome {
@@ -1196,8 +1183,7 @@ fn authorize_batch(
         return Err(batch_denial(domain, plan, &key));
     }
     if !partial {
-        let (refused, pending, unbound) =
-            batch_scan_static(&plan.items, caller, rules, errors);
+        let (refused, pending, unbound) = batch_scan_static(&plan.items, caller, rules, errors);
         if refused || pending {
             return Err(batch_denial(domain, plan, &key));
         }
@@ -1247,8 +1233,10 @@ fn authorize_batch(
 
 fn wildcard_get(method: &Method) -> bool {
     for requirement in method.requirements.iter() {
-        if matches!(requirement.binding.target, crate::descriptor::Target::Resource(_))
-            && !requirement.binding.wildcard_variables.is_empty()
+        if matches!(
+            requirement.binding.target,
+            crate::descriptor::Target::Resource(_)
+        ) && !requirement.binding.wildcard_variables.is_empty()
         {
             return true;
         }
@@ -1316,9 +1304,7 @@ impl Server {
             if matches!(method.disposition, Disposition::Undeclared) {
                 return Err(PolicyError::MissingHandler);
             }
-            if method.item_filter.is_some()
-                && !contains_rpc(method, &self.handlers.item_filters)
-            {
+            if method.item_filter.is_some() && !contains_rpc(method, &self.handlers.item_filters) {
                 return Err(PolicyError::MissingHandler);
             }
             if let Some(batch) = &method.batch {
@@ -1347,10 +1333,11 @@ impl Server {
         snapshot: &crate::context::Snapshot,
         aliases: &[Alias],
     ) -> Result<crate::context::Response, crate::context::ContextError> {
-        let rules = match policy::effective_grants(&self.catalog, &self.policy, caller, &self.projection) {
-            Ok(rules) => rules,
-            Err(_) => return Err(crate::context::ContextError::InvalidQuery),
-        };
+        let rules =
+            match policy::effective_grants(&self.catalog, &self.policy, caller, &self.projection) {
+                Ok(rules) => rules,
+                Err(_) => return Err(crate::context::ContextError::InvalidQuery),
+            };
         let etag = self.catalog.etag();
         crate::context::project(
             &self.catalog,
@@ -1415,6 +1402,7 @@ impl Server {
         if method.requirements.is_empty() {
             return Err(Status::denied(&domain, &key, &empty));
         }
+        #[allow(clippy::needless_as_bytes)]
         if revision.as_bytes().is_empty() {
             return Err(Status::fault(&domain));
         }
@@ -1430,14 +1418,20 @@ impl Server {
             return Err(Status::denied(&domain, &key, &empty));
         };
         if is_batch(method, &plan) || is_partial(method, &plan) {
-            return authorize_batch(method, &plan, caller, &rules, self.errors, &self.handlers, &domain);
+            return authorize_batch(
+                method,
+                &plan,
+                caller,
+                &rules,
+                self.errors,
+                &self.handlers,
+                &domain,
+            );
         }
         if plan.operation.is_empty() {
             return Err(Status::denied(&domain, &key, &empty));
         }
-        if method.item_filter.is_some()
-            && !contains_rpc(method, &self.handlers.item_filters)
-        {
+        if method.item_filter.is_some() && !contains_rpc(method, &self.handlers.item_filters) {
             return Err(check_denial(&domain, &plan.operation[0]));
         }
         if let Some(status) = first_bound_credential_denial(&plan, caller, &domain) {
@@ -1448,14 +1442,7 @@ impl Server {
         }
         let Some(chosen) = pending_index(method, &plan, &rules, self.errors) else {
             return self.authorize_without_pending(
-                method,
-                &plan,
-                rules,
-                caller,
-                revision,
-                &domain,
-                &key,
-                &empty,
+                method, &plan, rules, caller, revision, &domain, &key, &empty,
             );
         };
         let check = &plan.operation[chosen];
@@ -1649,10 +1636,9 @@ fn read_kind_for_method(server_streaming: bool, operation: Standard) -> ReadKind
 fn read_kind_for(operation: Standard) -> ReadKind {
     match operation {
         Standard::Get | Standard::BatchGet => ReadKind::Read,
-        Standard::Create
-        | Standard::Update
-        | Standard::BatchCreate
-        | Standard::BatchUpdate => ReadKind::Write,
+        Standard::Create | Standard::Update | Standard::BatchCreate | Standard::BatchUpdate => {
+            ReadKind::Write
+        }
         Standard::Delete | Standard::BatchDelete => ReadKind::Delete,
         Standard::List => ReadKind::List,
     }

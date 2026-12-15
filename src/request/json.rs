@@ -653,7 +653,10 @@ fn decode_scalar(schema: &Schema, column: &Column, val: &JVal) -> Result<(Value,
         1 | 2 => {
             let nonzero = validate_float(val)?;
             let word = if nonzero { 1_u64 } else { 0_u64 };
-            Ok((Value::Word(word), column.explicit || column.repeated || nonzero))
+            Ok((
+                Value::Word(word),
+                column.explicit || column.repeated || nonzero,
+            ))
         }
         8 => {
             let JVal::Bool(b) = val else {
@@ -836,12 +839,7 @@ fn decode_map_entries(
             let (sv, sp) = decode_scalar(schema, val_col, v_node)?;
             push_field(&mut rows[entry_row_idx], val_col, sv, sp);
         }
-        push_field(
-            &mut rows[row_idx],
-            col,
-            Value::Message(entry_row_idx),
-            true,
-        );
+        push_field(&mut rows[row_idx], col, Value::Message(entry_row_idx), true);
     }
     Ok(())
 }
@@ -871,12 +869,7 @@ fn decode_array_items(
                 fields: Vec::new(),
                 unknown: false,
             });
-            push_field(
-                &mut rows[row_idx],
-                col,
-                Value::Message(child_row_idx),
-                true,
-            );
+            push_field(&mut rows[row_idx], col, Value::Message(child_row_idx), true);
             work.push(Task {
                 message_idx: cid,
                 row_idx: child_row_idx,
@@ -967,12 +960,24 @@ fn decode_object_fields(
                 let JVal::Object(map_entries) = val else {
                     return Err(Error::Malformed);
                 };
-                decode_map_entries(schema, doc, rows, work, row_idx, col, cid, map_entries, limit)?;
+                decode_map_entries(
+                    schema,
+                    doc,
+                    rows,
+                    work,
+                    row_idx,
+                    col,
+                    cid,
+                    map_entries,
+                    limit,
+                )?;
             } else {
                 let JVal::Array(items) = val else {
                     return Err(Error::Malformed);
                 };
-                decode_array_items(schema, doc, rows, work, row_idx, col, child_msg, items, limit)?;
+                decode_array_items(
+                    schema, doc, rows, work, row_idx, col, child_msg, items, limit,
+                )?;
             }
         } else if col.kind == 11 {
             let Some(tn) = &col.type_name else {
@@ -984,12 +989,7 @@ fn decode_object_fields(
                 fields: Vec::new(),
                 unknown: false,
             });
-            push_field(
-                &mut rows[row_idx],
-                col,
-                Value::Message(child_row_idx),
-                true,
-            );
+            push_field(&mut rows[row_idx], col, Value::Message(child_row_idx), true);
             work.push(Task {
                 message_idx: cid,
                 row_idx: child_row_idx,
@@ -1273,14 +1273,29 @@ mod tests {
 
     #[test]
     fn protojson_timestamp_and_field_mask_rules() {
-        assert_eq!(parse_timestamp(b"2026-12-15T00:00:00Z").unwrap(), (1797292800, 0));
-        assert_eq!(parse_timestamp(b"2026-12-15t00:00:00Z").err(), Some(Error::Malformed));
-        assert_eq!(parse_timestamp(b"2026-12-15T00:00:00z").err(), Some(Error::Malformed));
-        assert_eq!(parse_timestamp(b"2026-02-29T00:00:00Z").err(), Some(Error::Malformed));
-        assert_eq!(parse_timestamp(b"2024-02-29T00:00:00Z").is_ok(), true);
+        assert_eq!(
+            parse_timestamp(b"2026-12-15T00:00:00Z").unwrap(),
+            (1797292800, 0)
+        );
+        assert_eq!(
+            parse_timestamp(b"2026-12-15t00:00:00Z").err(),
+            Some(Error::Malformed)
+        );
+        assert_eq!(
+            parse_timestamp(b"2026-12-15T00:00:00z").err(),
+            Some(Error::Malformed)
+        );
+        assert_eq!(
+            parse_timestamp(b"2026-02-29T00:00:00Z").err(),
+            Some(Error::Malformed)
+        );
+        assert!(parse_timestamp(b"2024-02-29T00:00:00Z").is_ok());
 
         let paths = parse_field_mask(b"displayName,nested.ownerId").unwrap();
-        assert_eq!(paths, vec![b"display_name".to_vec(), b"nested.owner_id".to_vec()]);
+        assert_eq!(
+            paths,
+            vec![b"display_name".to_vec(), b"nested.owner_id".to_vec()]
+        );
         assert_eq!(parse_field_mask(b"BadName").err(), Some(Error::InvalidMask));
         assert_eq!(parse_field_mask(b"a..b").err(), Some(Error::InvalidMask));
     }

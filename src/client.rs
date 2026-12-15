@@ -2,7 +2,9 @@
 //! snapshot before either expiry or the current profile is considered.
 
 use crate::Text;
-use crate::context::{Claim, Context, Group, KeySet, Kind, Profile, Projected, Query, Response, Scope, Stamp};
+use crate::context::{
+    Claim, Context, Group, KeySet, Kind, Profile, Projected, Query, Response, Scope, Stamp,
+};
 use crate::descriptor::{Catalog, Disposition, Method, MethodEffect};
 use crate::freshness::Timestamp;
 use crate::policy::Ceiling;
@@ -125,8 +127,12 @@ pub struct Client {
     pub(crate) history: Vec<Frame>,
 }
 
-fn max_anchors() -> usize { 1024 }
-fn max_generation() -> u64 { 9_007_199_254_740_991 }
+fn max_anchors() -> usize {
+    1024
+}
+fn max_generation() -> u64 {
+    9_007_199_254_740_991
+}
 
 fn generation_value(bytes: &[u8]) -> Option<u64> {
     let mut value = 0_u64;
@@ -166,12 +172,24 @@ fn generation_bytes(value: u64) -> Vec<u8> {
     out
 }
 
-fn max_key_sets() -> usize { 4096 }
-fn max_keys() -> usize { 4096 }
-fn max_contexts() -> usize { 4096 }
-fn max_claims() -> usize { 8192 }
-fn max_frames() -> usize { 4096 }
-fn max_tokens() -> usize { 256 }
+fn max_key_sets() -> usize {
+    4096
+}
+fn max_keys() -> usize {
+    4096
+}
+fn max_contexts() -> usize {
+    4096
+}
+fn max_claims() -> usize {
+    8192
+}
+fn max_frames() -> usize {
+    4096
+}
+fn max_tokens() -> usize {
+    256
+}
 
 fn utf16_unit(bytes: &[u8], at: usize) -> (u32, usize) {
     let b = bytes[at];
@@ -179,10 +197,7 @@ fn utf16_unit(bytes: &[u8], at: usize) -> (u32, usize) {
         return (b as u32, 1);
     }
     if b < 0xe0 {
-        return (
-            ((b % 32) as u32) * 64 + (bytes[at + 1] % 64) as u32,
-            2,
-        );
+        return (((b % 32) as u32) * 64 + (bytes[at + 1] % 64) as u32, 2);
     }
     if b < 0xf0 {
         return (
@@ -360,7 +375,13 @@ fn hole_within_name(hole: &Name, scope: &Name) -> bool {
     hole.covers(scope) || scope.covers(hole)
 }
 
-fn region_constrained(_scope: &Name, holes: &[Name], clip: &Name, out: &mut Vec<Name>, start: usize) {
+fn region_constrained(
+    _scope: &Name,
+    holes: &[Name],
+    clip: &Name,
+    out: &mut Vec<Name>,
+    start: usize,
+) {
     let mut i = start;
     while i < holes.len() {
         if hole_within_name(&holes[i], clip) {
@@ -430,10 +451,23 @@ fn region_overlaps(catalog: &Catalog, key: &Text, left: &Region, right: &Region)
         holes.push(right.holes[i].clone());
         i += 1;
     }
-    region_has_name(catalog, key, &Region { scope: inner, holes })
+    region_has_name(
+        catalog,
+        key,
+        &Region {
+            scope: inner,
+            holes,
+        },
+    )
 }
 
-fn key_reaches_holes(catalog: &Catalog, key: &Text, holes: &[Scope], scope: &Name, start: usize) -> bool {
+fn key_reaches_holes(
+    catalog: &Catalog,
+    key: &Text,
+    holes: &[Scope],
+    scope: &Name,
+    start: usize,
+) -> bool {
     if !key_reaches(catalog, key, scope) {
         return false;
     }
@@ -447,7 +481,13 @@ fn key_reaches_holes(catalog: &Catalog, key: &Text, holes: &[Scope], scope: &Nam
     true
 }
 
-fn keys_valid_for_group(catalog: &Catalog, scope: &Name, holes: &[Scope], keys: &[Text], start: usize) -> bool {
+fn keys_valid_for_group(
+    catalog: &Catalog,
+    scope: &Name,
+    holes: &[Scope],
+    keys: &[Text],
+    start: usize,
+) -> bool {
     let mut k = start;
     while k < keys.len() {
         let key = &keys[k];
@@ -518,7 +558,12 @@ fn context_group_valid(
     keys_valid_for_group(catalog, &scope, &group.holes, keys, 0)
 }
 
-fn duplicate_claim_conflict(catalog: &Catalog, claims: &[Claim], claim: &Claim, start: usize) -> bool {
+fn duplicate_claim_conflict(
+    catalog: &Catalog,
+    claims: &[Claim],
+    claim: &Claim,
+    start: usize,
+) -> bool {
     let mut prior = start;
     while prior < claims.len() {
         if claims[prior].key == claim.key
@@ -680,7 +725,11 @@ fn requested_claimed(contexts: &[Context], index: usize) -> bool {
     let context = &contexts[index];
     let mut i = 0;
     while i < index {
-        if requested_lists_collide(&context.requested_anchors, &contexts[i].requested_anchors, 0) {
+        if requested_lists_collide(
+            &context.requested_anchors,
+            &contexts[i].requested_anchors,
+            0,
+        ) {
             return true;
         }
         i += 1;
@@ -784,7 +833,6 @@ fn trim_history(history: &mut Vec<Frame>) {
         steps -= 1;
     }
 }
-
 
 fn expires_live(expires: Timestamp, now: Timestamp) -> bool {
     if expires.seconds() != now.seconds() {
@@ -946,7 +994,12 @@ fn regions_overlap_domain(domain: &[Pattern], left: &Region, right: &Region) -> 
     pattern_region_has_name(domain, &inner, &holes)
 }
 
-fn allow_conflicts_with_denies(domain: &[Pattern], allow: &Claim, claims: &[Claim], start: usize) -> bool {
+fn allow_conflicts_with_denies(
+    domain: &[Pattern],
+    allow: &Claim,
+    claims: &[Claim],
+    start: usize,
+) -> bool {
     let mut j = start;
     while j < claims.len() {
         if claims[j].kind == Kind::Deny
@@ -1068,15 +1121,31 @@ fn deny_conflicts_scope(domain: &[Pattern], scope: &Name, left: &Claim, right: &
     } else {
         right.region.scope.clone()
     };
-    let clip = if outer.covers(scope) { scope.clone() } else { outer };
+    let clip = if outer.covers(scope) {
+        scope.clone()
+    } else {
+        outer
+    };
     if region_has_in_scope(domain, &left.region.scope, &left.region.holes, &clip)
         && region_has_in_scope(domain, &right.region.scope, &right.region.holes, &clip)
     {
         // overlap check on the constrained intersection handles shared targetable names
         let mut left_holes: Vec<Name> = Vec::new();
         let mut right_holes: Vec<Name> = Vec::new();
-        region_constrained(&left.region.scope, &left.region.holes, &clip, &mut left_holes, 0);
-        region_constrained(&right.region.scope, &right.region.holes, &clip, &mut right_holes, 0);
+        region_constrained(
+            &left.region.scope,
+            &left.region.holes,
+            &clip,
+            &mut left_holes,
+            0,
+        );
+        region_constrained(
+            &right.region.scope,
+            &right.region.holes,
+            &clip,
+            &mut right_holes,
+            0,
+        );
         let mut both = left_holes;
         let mut b = 0;
         while b < right_holes.len() {
@@ -1088,7 +1157,13 @@ fn deny_conflicts_scope(domain: &[Pattern], scope: &Name, left: &Claim, right: &
     false
 }
 
-fn allow_conflicts_in_scope(domain: &[Pattern], scope: &Name, allow: &Claim, all: &[Claim], start: usize) -> bool {
+fn allow_conflicts_in_scope(
+    domain: &[Pattern],
+    scope: &Name,
+    allow: &Claim,
+    all: &[Claim],
+    start: usize,
+) -> bool {
     let mut j = start;
     while j < all.len() {
         if all[j].kind == Kind::Deny && deny_conflicts_scope(domain, scope, allow, &all[j]) {
@@ -1102,9 +1177,7 @@ fn allow_conflicts_in_scope(domain: &[Pattern], scope: &Name, allow: &Claim, all
 fn scope_conflict(domain: &[Pattern], scope: &Name, all: &[Claim]) -> bool {
     let mut i = 0;
     while i < all.len() {
-        if all[i].kind == Kind::Allow
-            && allow_conflicts_in_scope(domain, scope, &all[i], all, 0)
-        {
+        if all[i].kind == Kind::Allow && allow_conflicts_in_scope(domain, scope, &all[i], all, 0) {
             return true;
         }
         i += 1;
@@ -1663,11 +1736,7 @@ fn add_latest_from_frame(
     }
 }
 
-fn latest_contexts(
-    history: &[Frame],
-    token: &Text,
-    filter: &AnchorFilter,
-) -> Vec<(usize, usize)> {
+fn latest_contexts(history: &[Frame], token: &Text, filter: &AnchorFilter) -> Vec<(usize, usize)> {
     let mut anchors: Vec<Name> = Vec::new();
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut i = history.len();
@@ -1883,7 +1952,10 @@ impl Client {
         let service = match self.catalog.service() {
             Some(service) => service.clone(),
             None => {
-                return Receipt { completed: true, ..rejected };
+                return Receipt {
+                    completed: true,
+                    ..rejected
+                };
             }
         };
         let stamp = &response.stamp;
@@ -2059,11 +2131,23 @@ impl Client {
         None
     }
 
-    fn evaluate_key(&self, key: &Text, target: &Name, now: Timestamp, maximum: Profile) -> (Verdict, Option<Text>) {
+    fn evaluate_key(
+        &self,
+        key: &Text,
+        target: &Name,
+        now: Timestamp,
+        maximum: Profile,
+    ) -> (Verdict, Option<Text>) {
         self.evaluate_target(key, &QueryTarget::Concrete(target.clone()), now, maximum)
     }
 
-    fn evaluate_target(&self, key: &Text, target: &QueryTarget, now: Timestamp, maximum: Profile) -> (Verdict, Option<Text>) {
+    fn evaluate_target(
+        &self,
+        key: &Text,
+        target: &QueryTarget,
+        now: Timestamp,
+        maximum: Profile,
+    ) -> (Verdict, Option<Text>) {
         let domain = target_patterns(&self.catalog, key);
         if !key_exists(&self.catalog, key) {
             return (Verdict::Unloaded, None);
@@ -2114,7 +2198,13 @@ impl Client {
         claims_for_latest(&self.history, latest, key)
     }
 
-    fn live_claims(&self, latest: &[(usize, usize)], key: &Text, now: Timestamp, maximum: Option<Profile>) -> Vec<Claim> {
+    fn live_claims(
+        &self,
+        latest: &[(usize, usize)],
+        key: &Text,
+        now: Timestamp,
+        maximum: Option<Profile>,
+    ) -> Vec<Claim> {
         let mut out: Vec<Claim> = Vec::new();
         let mut i = 0;
         while i < latest.len() {
@@ -2169,7 +2259,13 @@ impl Client {
         filtered || resource_target
     }
 
-    fn evaluate_checks(&self, method: &Method, checks: &[Check], ceiling: &Ceiling, now: Timestamp) -> Verdict {
+    fn evaluate_checks(
+        &self,
+        method: &Method,
+        checks: &[Check],
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Verdict {
         if ceiling_denies(checks, ceiling, 0) {
             return Verdict::DenyCeiling;
         }
@@ -2217,7 +2313,12 @@ impl Client {
         self.combine_targets(results)
     }
 
-    pub fn offer(&self, call: &Call, ceiling: &Ceiling, now: Timestamp) -> Result<Offer, Unavailable> {
+    pub fn offer(
+        &self,
+        call: &Call,
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Result<Offer, Unavailable> {
         let Some(method) = self.catalog.lookup(call.rpc.as_bytes()) else {
             if ceiling.read_only() {
                 return Err(Unavailable::Effect);
@@ -2384,11 +2485,7 @@ mod tests {
     const SERVICE: &str = "widgets.v1.WidgetService";
 
     fn catalog() -> Catalog {
-        Catalog::interpret(
-            include_bytes!("../tests/fixtures/widgets.pb"),
-            SERVICE,
-        )
-        .unwrap()
+        Catalog::interpret(include_bytes!("../tests/fixtures/widgets.pb"), SERVICE).unwrap()
     }
 
     fn name(value: &str) -> Name {
@@ -2435,7 +2532,12 @@ mod tests {
         }
     }
 
-    fn response_with_keys(stamp: Stamp, profile: Profile, contexts: Vec<Context>, keys: Vec<&str>) -> Response {
+    fn response_with_keys(
+        stamp: Stamp,
+        profile: Profile,
+        contexts: Vec<Context>,
+        keys: Vec<&str>,
+    ) -> Response {
         let mut texts: Vec<Text> = Vec::new();
         let mut i = 0;
         while i < keys.len() {
@@ -2468,12 +2570,16 @@ mod tests {
     fn dispatch_advances_generation_and_rejects_bad_anchors() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let root = Name::root();
-        let (query, ticket) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
+        let (query, ticket) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
         assert_eq!(query.service.as_bytes(), b"widgets.example");
         assert_eq!(query.anchors.len(), 1);
         assert!(query.floor.is_none());
         assert_eq!(ticket.generation, vec![1]);
-        let (_, ticket2) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket2) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
         assert_eq!(ticket2.generation, vec![2]);
         let bad = name("companies/A/teams");
         assert_eq!(
@@ -2490,11 +2596,17 @@ mod tests {
     fn receive_consumes_ticket_and_evaluates_concrete_target() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let response = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         let receipt = client.receive(ticket, &response, now());
         assert!(receipt.accepted);
@@ -2507,7 +2619,9 @@ mod tests {
             _ => panic!("expected allow"),
         }
 
-        let (_, ticket2) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket2) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let receipt2 = client.receive(ticket2, &response, now());
         assert!(receipt2.accepted);
     }
@@ -2516,24 +2630,43 @@ mod tests {
     fn expired_newer_snapshot_does_not_resurrect_older_allow() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, t1) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t1) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let first = response(
             stamp("alice", "t1", "e1", 5_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(t1, &first, now()).accepted);
 
-        let (_, t2) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t2) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let second = response(
             stamp("alice", "t2", "e1", 1_500),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(t2, &second, now()).accepted);
 
         let call = get_call("companies/A/teams/B/widgets/w1");
-        match client.offer(&call, &Ceiling::Unrestricted, Timestamp::new(2_000, 0).unwrap()).unwrap() {
+        match client
+            .offer(
+                &call,
+                &Ceiling::Unrestricted,
+                Timestamp::new(2_000, 0).unwrap(),
+            )
+            .unwrap()
+        {
             Offer::Atomic(Verdict::Unloaded) => {}
             _ => panic!("expired newer snapshot must not fall back"),
         }
@@ -2543,18 +2676,33 @@ mod tests {
     fn etag_drift_and_sign_in_reset() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let root = Name::root();
-        let (_, t1) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
+        let (_, t1) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
         let first = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
-        assert_eq!(client.receive(t1, &first, now()).refresh, RefreshAction::None);
-        let (_, t2) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
+        assert_eq!(
+            client.receive(t1, &first, now()).refresh,
+            RefreshAction::None
+        );
+        let (_, t2) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
         let drift = response(
             stamp("alice", "t2", "e2", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert_eq!(
             client.receive(t2, &drift, now()).refresh,
@@ -2570,7 +2718,9 @@ mod tests {
     fn single_retention_requires_complete_root() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Single);
         let root = Name::root();
-        let (_, t1) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
+        let (_, t1) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
         let mut ctx = team_context("companies/A/teams/B", Kind::Allow, "widgets.get");
         ctx.anchor = Name::root();
         ctx.scope_set_root();
@@ -2599,12 +2749,18 @@ mod tests {
     fn sign_in_invalidates_older_ticket() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let root = Name::root();
-        let (_, ticket) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
         client.sign_in(Text::from("s2"));
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(!client.receive(ticket, &resp, now()).accepted);
     }
@@ -2613,28 +2769,46 @@ mod tests {
     fn multi_subject_change_requires_floor() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, t1) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t1) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let r1 = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(t1, &r1, now()).accepted);
         // Dispatch before allowing a subject change: floor is t1.
-        let (_, t2) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t2) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let r2 = response(
             stamp("bob", "t2", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(t2, &r2, now()).accepted);
         assert_eq!(client.subject.as_ref().unwrap().as_bytes(), b"bob");
         // Repeating the current token with the wrong saved floor is rejected.
-        let (_, t3) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t3) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let r3 = response(
             stamp("carol", "t3", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         // The ticket was built with floor t2, so this is accepted.
         assert!(client.receive(t3, &r3, now()).accepted);
@@ -2669,7 +2843,9 @@ mod tests {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let good = name("companies/A/teams/B");
         let bad = name("companies/A/teams/C");
-        let (_, ticket) = client.dispatch(vec![good.clone(), bad.clone()], Profile::ScopedClaims).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![good.clone(), bad.clone()], Profile::ScopedClaims)
+            .unwrap();
         let mut invalid = team_context("companies/A/teams/C", Kind::Allow, "widgets.get");
         invalid.claims[0].key_set = 99;
         let resp = response(
@@ -2684,16 +2860,26 @@ mod tests {
         assert!(receipt.accepted);
         assert_eq!(receipt.discarded_contexts, 1);
         let call = get_call("companies/A/teams/B/widgets/w1");
-        assert!(matches!(client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Allow)));
+        assert!(matches!(
+            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            Offer::Atomic(Verdict::Allow)
+        ));
         let call_c = get_call("companies/A/teams/C/widgets/w1");
-        assert!(matches!(client.offer(&call_c, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Unloaded)));
+        assert!(matches!(
+            client
+                .offer(&call_c, &Ceiling::Unrestricted, now())
+                .unwrap(),
+            Offer::Atomic(Verdict::Unloaded)
+        ));
     }
 
     #[test]
     fn duplicate_anchor_rejects_whole_response() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let ctx = team_context("companies/A/teams/B", Kind::Allow, "widgets.get");
         let mut ctx2 = team_context("companies/A/teams/B", Kind::Allow, "widgets.get");
         ctx2.requested_anchors = vec![name("companies/A/teams/C")];
@@ -2710,7 +2896,9 @@ mod tests {
     fn same_token_conflict_is_unloaded() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::ScopedClaims).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::ScopedClaims)
+            .unwrap();
         let allow = team_context("companies/A/teams/B", Kind::Allow, "widgets.get");
         let mut deny = team_context("companies/A/teams/B/widgets/w1", Kind::Deny, "widgets.get");
         deny.requested_anchors = vec![name("companies/A/teams/B/widgets/w1")];
@@ -2721,14 +2909,19 @@ mod tests {
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         let call = get_call("companies/A/teams/B/widgets/w1");
-        assert!(matches!(client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Unloaded)));
+        assert!(matches!(
+            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            Offer::Atomic(Verdict::Unloaded)
+        ));
     }
 
     #[test]
     fn wildcard_allow_and_deny() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::ScopedClaims).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::ScopedClaims)
+            .unwrap();
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::ScopedClaims,
@@ -2749,25 +2942,36 @@ mod tests {
         body.push(20);
         body.extend_from_slice(b"companies/A/teams/-");
         let call = Call::protobuf("widgets.v1.WidgetService/GetWidget", body);
-        assert!(matches!(client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Defer)));
+        assert!(matches!(
+            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            Offer::Atomic(Verdict::Defer)
+        ));
     }
 
     #[test]
     fn scope_listing_requires_covering_allow() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         let keys = client.allowed_keys(&team, now());
         let mut found = false;
         let mut i = 0;
         while i < keys.len() {
-            if keys[i].as_bytes() == b"widgets.get" { found = true; }
+            if keys[i].as_bytes() == b"widgets.get" {
+                found = true;
+            }
             i += 1;
         }
         assert!(found);
@@ -2775,12 +2979,13 @@ mod tests {
         assert!(empty.is_empty());
     }
 
-
     #[test]
     fn wildcard_list_allow_and_root_listing() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let company = name("companies/A");
-        let (_, ticket) = client.dispatch(vec![company.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![company.clone()], Profile::GrantShaped)
+            .unwrap();
         let mut ctx = team_context("companies/A", Kind::Allow, "widgets.list");
         ctx.claims[0].scope = Scope::Resource(company.clone());
         let resp = response_with_keys(
@@ -2791,14 +2996,26 @@ mod tests {
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         let wildcard = list_call("companies/A/teams/-");
-        assert!(matches!(client.offer(&wildcard, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Allow)));
+        assert!(matches!(
+            client
+                .offer(&wildcard, &Ceiling::Unrestricted, now())
+                .unwrap(),
+            Offer::Atomic(Verdict::Allow)
+        ));
         let wildcard_other = list_call("companies/B/teams/-");
-        assert!(matches!(client.offer(&wildcard_other, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Unloaded)));
+        assert!(matches!(
+            client
+                .offer(&wildcard_other, &Ceiling::Unrestricted, now())
+                .unwrap(),
+            Offer::Atomic(Verdict::Unloaded)
+        ));
         let keys = client.allowed_keys(&Name::root(), now());
         let mut found = false;
         let mut i = 0;
         while i < keys.len() {
-            if keys[i].as_bytes() == b"widgets.list" { found = true; }
+            if keys[i].as_bytes() == b"widgets.list" {
+                found = true;
+            }
             i += 1;
         }
         assert!(found);
@@ -2808,11 +3025,17 @@ mod tests {
     fn note_authoritative_denial_evicts_evidence_but_keeps_floor() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         assert_eq!(client.floor.as_ref().unwrap().as_bytes(), b"t1");
@@ -2820,25 +3043,40 @@ mod tests {
         assert!(client.history.is_empty());
         assert_eq!(client.floor.as_ref().unwrap().as_bytes(), b"t1");
         let call = get_call("companies/A/teams/B/widgets/w1");
-        assert!(matches!(client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Unloaded)));
+        assert!(matches!(
+            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            Offer::Atomic(Verdict::Unloaded)
+        ));
     }
 
     #[test]
     fn response_profile_and_key_set_errors_reject() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, t1) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t1) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let scoped = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::ScopedClaims,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(!client.receive(t1, &scoped, now()).accepted);
-        let (_, t2) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t2) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let mut bad = response(
             stamp("alice", "t2", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         bad.key_sets[0].keys = vec![Text::from("widgets.get"), Text::from("widgets.get")];
         assert!(!client.receive(t2, &bad, now()).accepted);
@@ -2848,7 +3086,9 @@ mod tests {
     fn per_context_bad_scope_and_grant_shaped_deny_discard_context() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let bad = team_context("companies/A/teams/B", Kind::Deny, "widgets.get");
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
@@ -2864,31 +3104,50 @@ mod tests {
     fn expiry_equality_is_expired() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         let call = get_call("companies/A/teams/B/widgets/w1");
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, Timestamp::new(2_000, 0).unwrap()).unwrap(),
+            client
+                .offer(
+                    &call,
+                    &Ceiling::Unrestricted,
+                    Timestamp::new(2_000, 0).unwrap()
+                )
+                .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, Timestamp::new(1_999, 0).unwrap()).unwrap(),
+            client
+                .offer(
+                    &call,
+                    &Ceiling::Unrestricted,
+                    Timestamp::new(1_999, 0).unwrap()
+                )
+                .unwrap(),
             Offer::Atomic(Verdict::Allow)
         ));
     }
-
 
     #[test]
     fn wildcard_deny_from_interior_context() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let company = name("companies/A");
         let team_c = name("companies/A/teams/C");
-        let (_, ticket) = client.dispatch(vec![company.clone(), team_c.clone()], Profile::ScopedClaims).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![company.clone(), team_c.clone()], Profile::ScopedClaims)
+            .unwrap();
         let deny = team_context("companies/A/teams/C", Kind::Deny, "widgets.list");
         let mut allow = team_context("companies/A", Kind::Allow, "widgets.list");
         allow.claims[0].scope = Scope::Resource(company.clone());
@@ -2901,7 +3160,12 @@ mod tests {
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         let wildcard = list_call("companies/A/teams/-");
-        assert!(matches!(client.offer(&wildcard, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::DenyPolicy)));
+        assert!(matches!(
+            client
+                .offer(&wildcard, &Ceiling::Unrestricted, now())
+                .unwrap(),
+            Offer::Atomic(Verdict::DenyPolicy)
+        ));
     }
 
     #[test]
@@ -2917,7 +3181,9 @@ mod tests {
         // U+10000 (surrogate D800 DC00) sorts before U+E000.
         resp.key_sets[0].keys = vec![Text::from("\u{e000}"), Text::from("\u{10000}")];
         assert!(!client.receive(ticket, &resp, now()).accepted);
-        let (_, ticket2) = client.dispatch(vec![Name::root()], Profile::GrantShaped).unwrap();
+        let (_, ticket2) = client
+            .dispatch(vec![Name::root()], Profile::GrantShaped)
+            .unwrap();
         let mut good = response(
             stamp("alice", "t2", "e1", 2_000),
             Profile::GrantShaped,
@@ -2949,52 +3215,80 @@ mod tests {
     fn nodes_outside_known_scope_are_unloaded() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(client.receive(ticket, &resp, now()).accepted);
         let call = get_call("companies/A/teams/C/widgets/w1");
-        assert!(matches!(client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(), Offer::Atomic(Verdict::Unloaded)));
+        assert!(matches!(
+            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            Offer::Atomic(Verdict::Unloaded)
+        ));
     }
 
     #[test]
     fn malformed_key_set_id_invalidates_whole_response() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, ticket) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let mut resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         resp.key_sets[0].id = 0;
         assert!(!client.receive(ticket, &resp, now()).accepted);
     }
 
-
     #[test]
     fn wrong_service_or_empty_token_rejects_envelope() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let team = name("companies/A/teams/B");
-        let (_, t1) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t1) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let mut wrong = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         wrong.stamp.service = Text::from("other.example");
         assert!(!client.receive(t1, &wrong, now()).accepted);
-        let (_, t2) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t2) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         let mut empty = response(
             stamp("alice", "", "e1", 2_000),
             Profile::GrantShaped,
-            vec![team_context("companies/A/teams/B", Kind::Allow, "widgets.get")],
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
         );
         assert!(!client.receive(t2, &empty, now()).accepted);
-        let (_, t3) = client.dispatch(vec![team.clone()], Profile::GrantShaped).unwrap();
+        let (_, t3) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
         empty.stamp.token = Text::from("t3");
         assert!(client.receive(t3, &empty, now()).accepted);
     }
@@ -3003,8 +3297,10 @@ mod tests {
     fn root_listing_withholds_superseded_claim() {
         let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
         let root = Name::root();
-        let (_, t1) = client.dispatch(vec![root.clone()], Profile::GrantShaped).unwrap();
-        let mut old = response_with_keys(
+        let (_, t1) = client
+            .dispatch(vec![root.clone()], Profile::GrantShaped)
+            .unwrap();
+        let old = response_with_keys(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
             vec![Context {
@@ -3025,14 +3321,18 @@ mod tests {
         let mut found = false;
         let mut i = 0;
         while i < first_keys.len() {
-            if first_keys[i].as_bytes() == b"widgets.get" { found = true; }
+            if first_keys[i].as_bytes() == b"widgets.get" {
+                found = true;
+            }
             i += 1;
         }
         assert!(found);
         // A newer snapshot containing a valid context that intersects the
         // older claim region supersedes it even if the new snapshot has no
         // ALLOW for this key.
-        let (_, t2) = client.dispatch(vec![name("companies/A/teams/B")], Profile::ScopedClaims).unwrap();
+        let (_, t2) = client
+            .dispatch(vec![name("companies/A/teams/B")], Profile::ScopedClaims)
+            .unwrap();
         let newer_ctx = team_context("companies/A/teams/B", Kind::Deny, "widgets.list");
         let newer = response_with_keys(
             stamp("alice", "t2", "e1", 2_000),
@@ -3045,10 +3345,11 @@ mod tests {
         let mut found = false;
         let mut z = 0;
         while z < ks.len() {
-            if ks[z].as_bytes() == b"widgets.get" { found = true; }
+            if ks[z].as_bytes() == b"widgets.get" {
+                found = true;
+            }
             z += 1;
         }
         assert!(!found);
     }
-
 }

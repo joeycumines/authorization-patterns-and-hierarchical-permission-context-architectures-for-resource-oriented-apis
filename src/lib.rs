@@ -1,4 +1,30 @@
 #![forbid(unsafe_code)]
+// Aeneas `-lean-bounded` extraction requires explicit indexed loops, first-order
+// control flow without closures or unmodeled nightly std helpers, and flat value
+// layouts without `Box` indirection. Allow only the clippy style lints that
+// conflict with those extraction invariants.
+#![allow(
+    clippy::collapsible_if,
+    clippy::explicit_counter_loop,
+    clippy::implicit_saturating_sub,
+    clippy::large_enum_variant,
+    clippy::manual_find,
+    clippy::manual_is_ascii_check,
+    clippy::manual_is_multiple_of,
+    clippy::manual_map,
+    clippy::manual_ok_err,
+    clippy::manual_range_contains,
+    clippy::manual_unwrap_or,
+    clippy::manual_unwrap_or_default,
+    clippy::match_like_matches_macro,
+    clippy::needless_lifetimes,
+    clippy::ptr_arg,
+    clippy::question_mark,
+    clippy::redundant_pattern_matching,
+    clippy::result_large_err,
+    clippy::too_many_arguments,
+    clippy::vec_init_then_push
+)]
 
 //! Descriptor-based authorization for resource-oriented APIs.
 //!

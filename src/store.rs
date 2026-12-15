@@ -6,7 +6,6 @@ use crate::descriptor::Catalog;
 use crate::policy::{self, Ceiling, Grant, PolicyError, ScopedCeiling, Selector};
 use crate::{Atom, Name, Pattern, Text};
 
-
 fn pattern_below(pattern: &Pattern, scope: &Name) -> bool {
     if scope.segments().len() <= pattern.atoms.len() {
         return false;
@@ -225,11 +224,7 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(
-        catalog: &Catalog,
-        policy: Policy,
-        mode: Projection,
-    ) -> Result<Self, PolicyError> {
+    pub fn new(catalog: &Catalog, policy: Policy, mode: Projection) -> Result<Self, PolicyError> {
         policy::validate(catalog, &policy, &mode)?;
         Ok(Self {
             policy,
@@ -372,9 +367,9 @@ mod tests {
     use super::*;
     use crate::context::Projection;
     use crate::descriptor::AccessClass;
+    use crate::descriptor::Catalog;
     use crate::policy::{Grant, Selection};
     use crate::store::Role;
-    use crate::descriptor::Catalog;
 
     const GET: &[u8] = include_bytes!("../tests/fixtures/get.pb");
     const WIDGETS: &[u8] = include_bytes!("../tests/fixtures/widgets.pb");
@@ -414,7 +409,10 @@ mod tests {
         let mut bad = invalid.clone_from();
         bad.assign(
             "alice",
-            Grant::permit(Name::root(), Selection::Selectors(vec![Selector::operation("widgets.example/Widget", "get")])),
+            Grant::permit(
+                Name::root(),
+                Selection::Selectors(vec![Selector::operation("widgets.example/Widget", "get")]),
+            ),
         );
         // Using a forbid in Direct mode must fail and preserve the old state.
         let mut bad = store.policy().clone_from();
@@ -432,7 +430,8 @@ mod tests {
     #[test]
     fn convenience_edits_are_transactional() {
         let cat = catalog(GET);
-        let mut store = Store::new(&cat, viewer("companies/A/teams/B"), Projection::Direct).unwrap();
+        let mut store =
+            Store::new(&cat, viewer("companies/A/teams/B"), Projection::Direct).unwrap();
         let role = Role::new("reader", vec![Selector::class(TYPE, AccessClass::Read)]);
         assert_eq!(store.upsert_role(&cat, role).unwrap(), 1);
         assert_eq!(store.revision(), 1);
@@ -571,7 +570,15 @@ mod tests {
             grant,
         });
         assert_eq!(
-            Store::new(&cat, policy.clone_from_policy(), Projection::Indexed { maximum: crate::context::Profile::ScopedClaims, descendant_budget: None }).err(),
+            Store::new(
+                &cat,
+                policy.clone_from_policy(),
+                Projection::Indexed {
+                    maximum: crate::context::Profile::ScopedClaims,
+                    descendant_budget: None
+                }
+            )
+            .err(),
             Some(PolicyError::InvalidPrivacy)
         );
     }
@@ -591,7 +598,10 @@ mod tests {
         assert_eq!(store.revision(), 0);
         let mut bad = store.policy().clone_from_policy();
         bad.bindings[0].grant.scope = name("nowhere/x");
-        assert_eq!(store.replace(&cat, bad).unwrap_err(), PolicyError::InvalidScope);
+        assert_eq!(
+            store.replace(&cat, bad).unwrap_err(),
+            PolicyError::InvalidScope
+        );
         assert_eq!(store.revision(), 0);
     }
 

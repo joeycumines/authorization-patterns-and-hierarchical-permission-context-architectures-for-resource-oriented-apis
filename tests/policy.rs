@@ -1,12 +1,19 @@
-use authz::context::{Profile, Projection};
+#![allow(clippy::result_large_err)]
+
+use authz::client::{Client, Offer, Retention, Verdict};
+use authz::context::{
+    Profile, Projection, Snapshot, decode_response_protobuf, decode_response_protojson,
+    encode_response_protobuf, encode_response_protojson,
+};
 use authz::descriptor::{AccessClass, Catalog};
+use authz::freshness::{Source, Timestamp};
 use authz::policy::{
     Ceiling, ErrorPolicy, Facts, Fault, Grant, Limit, PolicyError, ResourceType, Selection,
     Selector, SelectorIssue,
 };
 use authz::request::Call;
 use authz::server::{Caller, Code, Effect, Handlers, Observation, Presence, Read, Server, Step};
-use authz::store::{Policy, Role};
+use authz::store::{Policy, Role, Store};
 use authz::{Name, Text};
 
 const API: &[u8] = include_bytes!("fixtures/get.pb");
@@ -394,14 +401,16 @@ fn one_annotation_extends_the_existing_role() {
     );
 }
 
-
 #[test]
 fn late_known_denial_short_circuits_before_any_row_read() {
     let policy = viewer(Name::root());
     let mut caller = alice();
     caller.grants.push(Grant {
         predicate: Some(Text::from("owner")),
-        ..Grant::permit(Name::root(), Selection::Selectors(vec![Selector::operation(TYPE, "get")]))
+        ..Grant::permit(
+            Name::root(),
+            Selection::Selectors(vec![Selector::operation(TYPE, "get")]),
+        )
     });
     let deny = deny_get();
     caller.grants.push(deny);
@@ -432,7 +441,10 @@ fn exact_status_message_keeps_supplied_aliases_verbatim() {
     assert_eq!(status.reason.as_bytes(), b"PERMISSION_DENIED");
     assert_eq!(
         status.message.as_bytes(),
-        format!("Permission 'widgets.get' denied on resource '{supplied}' (or it might not exist).").as_bytes()
+        format!(
+            "Permission 'widgets.get' denied on resource '{supplied}' (or it might not exist)."
+        )
+        .as_bytes()
     );
 }
 
@@ -485,7 +497,6 @@ fn unbindable_and_malformed_requests_never_emit_a_row_read() {
     }
 }
 
-
 #[test]
 fn status_codes_have_stable_reason_and_empty_resource() {
     let domain = Text::from("widgets.example");
@@ -515,4 +526,134 @@ fn status_codes_have_stable_reason_and_empty_resource() {
         assert!(status.resource.is_empty());
         assert!(!status.message.is_empty());
     }
+}
+
+#[test]
+fn alice_end_to_end_walkthrough_from_descriptors_to_revocation() {
+    // 1. Descriptor interpretation, canonical ETag, and upgrade capability diff (§§3.7, 4.1, 4.6).
+    let v1 = Catalog::interpret(API, SERVICE).unwrap();
+    let v2 = Catalog::interpret(WIDGETS, SERVICE).unwrap();
+    assert_ne!(v1.etag().as_bytes(), v2.etag().as_bytes());
+    let policy = viewer(name(TEAM));
+    let diff = v2.capability_diff(&v1, &policy.roles);
+    assert_eq!(diff.roles.len(), 1);
+    assert_eq!(diff.roles[0].gained.len(), 1);
+    assert_eq!(diff.roles[0].gained[0].as_bytes(), b"widgets.list");
+    assert!(diff.roles[0].lost.is_empty());
+
+    // 2. Transactional policy store validation and revision monotonicity (§3.6).
+    let mut store = Store::new(&v2, policy, Projection::Direct).unwrap();
+    assert_eq!(store.revision(), 0);
+    let rev1 = store.replace(&v2, viewer(name(TEAM))).unwrap();
+    assert_eq!(rev1, 1);
+
+    // 3. Server registration and enforcement for GetWidget and ListWidgets (§4.3).
+    let server = Server::register(
+        Catalog::interpret(WIDGETS, SERVICE).unwrap(),
+        viewer(name(TEAM)),
+        Projection::Direct,
+        Handlers::none(),
+        ErrorPolicy::FailClosed,
+    )
+    .unwrap();
+    let get_read = read(&server);
+    let get_out = get_read
+        .finish(observation(Presence::Member(Facts::unknown())))
+        .unwrap();
+    assert!(matches!(get_out.effects(), [Effect::Read(n)] if *n == name(CHILD)));
+
+    let list_proceed = server.authorize(&alice(), &call(LIST, TEAM), "r1").unwrap();
+    let Step::Complete(list_out) = list_proceed.begin() else {
+        panic!("expected direct completion for ListWidgets on permitted parent");
+    };
+    assert!(matches!(list_out.effects(), [Effect::List(n)] if *n == name(TEAM)));
+
+    // 4. Permission context projection + protobuf/ProtoJSON wire round-trip (§§3.5, 3.8).
+    let mut client = Client::new(
+        Catalog::interpret(WIDGETS, SERVICE).unwrap(),
+        Text::from("session-1"),
+        Retention::Multi,
+    );
+    let (query, ticket) = client
+        .dispatch(vec![name(TEAM)], Profile::GrantShaped)
+        .ok()
+        .expect("dispatch");
+    let now = Timestamp::new(1_700_000_000, 0).unwrap();
+    let exp = Timestamp::new(1_700_000_300, 0).unwrap();
+    let snapshot = Snapshot {
+        source: Source::Current {
+            token: Text::from("v1:widgets:1:1"),
+        },
+        proof_expiry: exp,
+        session_expiry: exp,
+    };
+    let resp = server
+        .query_permission_contexts(&alice(), &query, &snapshot, &[])
+        .ok()
+        .expect("query_permission_contexts");
+    assert_eq!(resp.stamp.descriptor_etag.as_bytes(), v2.etag().as_bytes());
+    let pb = encode_response_protobuf(&resp);
+    let decoded_pb = decode_response_protobuf(&pb).ok().expect("decode pb");
+    assert_eq!(
+        decoded_pb.stamp.token.as_bytes(),
+        resp.stamp.token.as_bytes()
+    );
+    let pj = encode_response_protojson(&resp);
+    let decoded_pj = decode_response_protojson(&pj).ok().expect("decode pj");
+    assert_eq!(
+        decoded_pj.stamp.token.as_bytes(),
+        resp.stamp.token.as_bytes()
+    );
+
+    // 5. Advisory client receipt, offer evaluation, and allowed_keys (§4.4).
+    let receipt = client.receive(ticket, &decoded_pb, now);
+    assert!(receipt.accepted && receipt.completed);
+    let offer_ok = client
+        .offer(&call(GET, CHILD), &Ceiling::Unrestricted, now)
+        .ok()
+        .expect("offer_ok");
+    assert!(matches!(offer_ok, Offer::Atomic(Verdict::Allow)));
+    let offer_other = client
+        .offer(&call(GET, OTHER), &Ceiling::Unrestricted, now)
+        .ok()
+        .expect("offer_other");
+    assert!(matches!(offer_other, Offer::Atomic(Verdict::Unloaded)));
+    let keys = client.allowed_keys(&name(CHILD), now);
+    assert!(keys.iter().any(|k| k.as_bytes() == b"widgets.get"));
+
+    // 6. Revocation: empty grants deny on server; client evicts cached history while preserving floor.
+    let mut revoked_policy = Policy::empty();
+    revoked_policy.roles.push(Role::new(
+        "viewer",
+        vec![Selector::class(TYPE, AccessClass::Read)],
+    ));
+    let rev2 = store.replace(&v2, revoked_policy).unwrap();
+    assert_eq!(rev2, 2);
+    let mut revoked_for_server = Policy::empty();
+    revoked_for_server.roles.push(Role::new(
+        "viewer",
+        vec![Selector::class(TYPE, AccessClass::Read)],
+    ));
+    let revoked_server = Server::new(v2, revoked_for_server).unwrap();
+    let denied = revoked_server
+        .authorize(&alice(), &call(GET, CHILD), "r2")
+        .err()
+        .unwrap();
+    assert_eq!(denied.code, Code::PermissionDenied);
+
+    client.note_authoritative_denial(Some(&name(TEAM)));
+    assert!(matches!(
+        client
+            .offer(&call(GET, CHILD), &Ceiling::Unrestricted, now)
+            .ok(),
+        Some(Offer::Atomic(Verdict::Unloaded))
+    ));
+    let (next_query, _next_ticket) = client
+        .dispatch(vec![name(TEAM)], Profile::GrantShaped)
+        .ok()
+        .expect("post-denial dispatch");
+    assert_eq!(
+        next_query.floor.as_ref().map(|t| t.as_bytes()),
+        Some(b"v1:widgets:1:1".as_slice())
+    );
 }

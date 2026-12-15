@@ -1,8 +1,8 @@
 //! Registration starts with wire declarations, not caller-provided keys.
 
+use super::geometry::lower_camel;
 use super::geometry::service_name;
 use super::record::Record;
-use super::geometry::lower_camel;
 use super::schema::{Column, Message, Rpc, Schema, Service};
 use super::{
     AccessClass, Address, Batch, Binding, Catalog, Disposition, Key, Method, MethodEffect,
@@ -14,9 +14,11 @@ use crate::{Pattern, Text};
 struct ServiceOptions {
     api: Text,
     required: bool,
+    #[allow(dead_code)]
     imported: Vec<ImportedEntry>,
 }
 
+#[allow(dead_code)]
 struct ImportedEntry {
     method: Text,
     authz: Option<Record>,
@@ -24,6 +26,7 @@ struct ImportedEntry {
     unimplemented: bool,
 }
 
+#[allow(dead_code)]
 struct ImportedRecord {
     path: Text,
     authz: Option<Record>,
@@ -48,9 +51,7 @@ impl Schema {
             let authz = entry.option(2)?;
             let no_side_effects = entry.number(3) != 0;
             let unimplemented = entry.number(4) != 0;
-            if method.is_empty()
-                || unimplemented && (authz.is_some() || no_side_effects)
-            {
+            if method.is_empty() || unimplemented && (authz.is_some() || no_side_effects) {
                 return Err(Error::InvalidReference);
             }
             let mut duplicate = false;
@@ -123,7 +124,7 @@ impl Schema {
     fn file_resource_definitions(&self, file: usize) -> Result<Vec<Record>, Error> {
         let visible = self.visible(file, true)?;
         let mut extension = false;
-        let mut target_type = false;
+        let target_type = false;
         for candidate in self.extensions.iter() {
             let column = &candidate.field;
             if column.number == 1053
@@ -159,7 +160,8 @@ impl Schema {
                 b"google.protobuf.MessageOptions",
                 1053,
                 b"google.api.ResourceDescriptor",
-            )? else {
+            )?
+            else {
                 continue;
             };
             let resource = Resource::read_optional(&message.name, &option, false)?;
@@ -170,7 +172,11 @@ impl Schema {
         Ok(())
     }
 
-    fn add_file_resources_at(&self, index: usize, available: &mut Vec<Resource>) -> Result<(), Error> {
+    fn add_file_resources_at(
+        &self,
+        index: usize,
+        available: &mut Vec<Resource>,
+    ) -> Result<(), Error> {
         let defs = self.file_resource_definitions(index)?;
         let empty = Text::from("");
         for option in defs.iter() {
@@ -244,14 +250,7 @@ impl Schema {
                 return Err(Error::InvalidMethodShape);
             }
             let derived = options.merged(1)?;
-            return self.read_standard(
-                service,
-                rpc,
-                path,
-                &derived,
-                standard_resources,
-                available,
-            );
+            return self.read_standard(service, rpc, path, &derived, standard_resources, available);
         }
         if has_handler {
             if handler.is_empty() || has_requirements || has_filter || has_partial {
@@ -282,7 +281,7 @@ impl Schema {
         path: Text,
         option: &Record,
         resources: &[Resource],
-        available: &[Resource],
+        _available: &[Resource],
     ) -> Result<Method, Error> {
         let package = &self.files[service.file].package;
         let request_name = rpc.name.join("", &Text::from("Request"));
@@ -501,9 +500,7 @@ impl Schema {
         match operation {
             Standard::Get => output.name == resource.message,
             Standard::List => output.name == response && output.lists(&resource.message),
-            Standard::Create | Standard::Update => {
-                output.name == resource.message || is_operation
-            }
+            Standard::Create | Standard::Update => output.name == resource.message || is_operation,
             Standard::Delete => {
                 output.name == resource.message
                     || output.name.is(b"google.protobuf.Empty")
@@ -535,7 +532,7 @@ impl Schema {
         operation: Standard,
         wildcard_variables: &[Text],
     ) -> Result<Method, Error> {
-        let package = &self.files[service.file].package;
+        let _package = &self.files[service.file].package;
         let top_parent = if input.named(b"parent").is_some() {
             let field = input.string_field(&Text::from("parent"))?;
             self.reference(input.file, field, &resource.resource_type, true)?;
@@ -576,7 +573,7 @@ impl Schema {
                     return Err(Error::UnresolvedType);
                 };
                 let body = child_message.message_field(&resource.message)?;
-                let nested = body.name.join(".", &resource.name_field);
+                let _nested = body.name.join(".", &resource.name_field);
                 self.resource_name_field(&resource.message, &resource.name_field)?;
                 self.check_hoisted(input, child_message, b"update_mask")?;
                 self.check_hoisted(input, child_message, b"allow_missing")?;
@@ -594,7 +591,13 @@ impl Schema {
             Standard::BatchGet | Standard::BatchDelete => PartialSuccess::Never,
             _ => self.derive_partial(service, rpc, input, output),
         };
-        let (verb, class, target, patterns, condition): (Text, AccessClass, Target, Vec<Pattern>, Option<Text>) = match operation {
+        let (verb, class, target, patterns, condition): (
+            Text,
+            AccessClass,
+            Target,
+            Vec<Pattern>,
+            Option<Text>,
+        ) = match operation {
             Standard::BatchGet => (
                 Text::from("get"),
                 AccessClass::Read,
@@ -696,12 +699,7 @@ impl Schema {
         Ok(())
     }
 
-    fn check_hoisted(
-        &self,
-        input: &Message,
-        child: &Message,
-        name: &[u8],
-    ) -> Result<(), Error> {
+    fn check_hoisted(&self, input: &Message, child: &Message, name: &[u8]) -> Result<(), Error> {
         if input.named(name).is_some() {
             if child.named(name).is_none() {
                 return Err(Error::InvalidMethodShape);
@@ -740,11 +738,7 @@ impl Schema {
         PartialSuccess::Never
     }
 
-    fn operation_metadata_has_failed_requests(
-        &self,
-        service: &Service,
-        rpc: &Rpc,
-    ) -> bool {
+    fn operation_metadata_has_failed_requests(&self, service: &Service, rpc: &Rpc) -> bool {
         let visible = match self.visible(service.file, true) {
             Ok(value) => value,
             Err(_) => return false,
@@ -830,12 +824,8 @@ impl Schema {
         if records.is_empty() {
             return Err(Error::AmbiguousDeclaration);
         }
-        let mut method = Method::residual(
-            path,
-            rpc,
-            Disposition::Requirements,
-            MethodEffect::Unknown,
-        );
+        let mut method =
+            Method::residual(path, rpc, Disposition::Requirements, MethodEffect::Unknown);
         method.requirements = self.read_requirements_list(input, &records, available)?;
         if all_conditional(&method.requirements) {
             return Err(Error::InvalidMethodShape);
@@ -1059,7 +1049,10 @@ impl Schema {
             i += 1;
         }
         if !stated_type.is_empty() {
-            return Ok((required_plural_type(resources, stated_type)?, Text::from("name")));
+            return Ok((
+                required_plural_type(resources, stated_type)?,
+                Text::from("name"),
+            ));
         }
         Err(Error::InvalidMethodShape)
     }
@@ -1088,7 +1081,8 @@ impl Schema {
             b"google.protobuf.FieldOptions",
             1055,
             b"google.api.ResourceReference",
-        )? else {
+        )?
+        else {
             return Ok(None);
         };
         let direct = reference.string(1)?;
@@ -1115,7 +1109,8 @@ impl Schema {
             b"google.protobuf.FieldOptions",
             1055,
             b"google.api.ResourceReference",
-        )? else {
+        )?
+        else {
             return Err(Error::InvalidReference);
         };
         let direct = reference.string(1)?;
@@ -1486,7 +1481,7 @@ fn message_field_at_path<'a>(
     input.named(parts[parts.len() - 1].as_bytes())
 }
 
-fn validate_field_path(input: &Message, path: &Text) -> Result<(), Error> {
+fn validate_field_path(_input: &Message, path: &Text) -> Result<(), Error> {
     let parts = path.parts();
     if parts.is_empty() || parts.len() > 32 {
         return Err(Error::InvalidMethodShape);
@@ -1505,6 +1500,7 @@ fn bool_field_path(input: &Message, path: &Text) -> bool {
     field.kind == 8 && !field.repeated
 }
 
+#[allow(dead_code)]
 fn bool_field(input: &Message, path: &Text) -> bool {
     bool_field_path(input, path)
 }
@@ -1553,10 +1549,7 @@ fn derive_effect(requirements: &[Requirement], no_side_effects: bool) -> MethodE
         }
         if matches!(
             requirement.permission.class,
-            AccessClass::Create
-                | AccessClass::Update
-                | AccessClass::Delete
-                | AccessClass::Execute
+            AccessClass::Create | AccessClass::Update | AccessClass::Delete | AccessClass::Execute
         ) {
             unreadable = true;
         }
@@ -1580,7 +1573,8 @@ fn is_parent_reference(schema: &Schema, input: &Message, path: &Text) -> Result<
         b"google.protobuf.FieldOptions",
         1055,
         b"google.api.ResourceReference",
-    )? else {
+    )?
+    else {
         return Ok(false);
     };
     let direct = reference.string(1)?;
@@ -1679,10 +1673,7 @@ fn has_mutating_requirement(requirements: &[Requirement]) -> bool {
     for requirement in requirements.iter() {
         if matches!(
             requirement.permission.class,
-            AccessClass::Create
-                | AccessClass::Update
-                | AccessClass::Delete
-                | AccessClass::Execute
+            AccessClass::Create | AccessClass::Update | AccessClass::Delete | AccessClass::Execute
         ) {
             return true;
         }
@@ -1737,13 +1728,7 @@ fn roster(
     }
     let mut methods = Vec::new();
     for rpc in service.methods.iter() {
-        methods.push(schema.method(
-            service,
-            rpc,
-            required,
-            standard_resources,
-            available,
-        )?);
+        methods.push(schema.method(service, rpc, required, standard_resources, available)?);
     }
     Ok(methods)
 }
@@ -1845,13 +1830,7 @@ impl Catalog {
         let resources = schema.local_resources(&schema.files[selected.file].package)?;
         let available = schema.available_resources(&resources)?;
         let service = api_name(&resources, options.api)?;
-        let methods = roster(
-            &schema,
-            selected,
-            &resources,
-            &available,
-            options.required,
-        )?;
+        let methods = roster(&schema, selected, &resources, &available, options.required)?;
         if service.is_none() && !pure_handler(&methods) {
             return Err(Error::InvalidServiceName);
         }

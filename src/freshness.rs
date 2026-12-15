@@ -62,11 +62,7 @@ impl Timestamp {
 
     /// The earlier of two instants (AIP-214 `expire_time`).
     pub fn earlier(self, other: Self) -> Self {
-        if self.less_than(other) {
-            self
-        } else {
-            other
-        }
+        if self.less_than(other) { self } else { other }
     }
 
     /// Equality with `now` means expired (AIP-214).
@@ -245,7 +241,9 @@ fn token_parts(token: &Text) -> Option<(Text, u64, u64)> {
 
 impl Revision {
     pub fn valid(&self) -> bool {
-        authority_valid(self.authority.as_bytes()) && self.epoch > 0 && self.epoch <= max_safe()
+        authority_valid(self.authority.as_bytes())
+            && self.epoch > 0
+            && self.epoch <= max_safe()
             && self.counter <= max_safe()
     }
 
@@ -343,7 +341,7 @@ impl Source {
 /// Session-independent server-side shared proof cache key (§3.8). Every
 /// component must be present; `None` for any required component makes the
 /// answer `None`, which callers treat as a cache bypass rather than a hit.
-pub(crate) struct CacheKey {
+pub struct CacheKey {
     pub service: Option<Text>,
     pub descriptor_etag: Option<Text>,
     pub authority: Option<Text>,
@@ -366,15 +364,33 @@ fn append_text_part(out: &mut Vec<u8>, text: &Text, label: &[u8]) {
 
 impl CacheKey {
     pub fn build(&self) -> Option<Text> {
-        let Some(service) = &self.service else { return None; };
-        let Some(etag) = &self.descriptor_etag else { return None; };
-        let Some(authority) = &self.authority else { return None; };
-        let Some(epoch) = self.epoch else { return None; };
-        let Some(dep) = self.dependency_revision else { return None; };
-        let Some(principal) = &self.principal else { return None; };
-        let Some(digest) = &self.claims_digest else { return None; };
-        let Some(anchor) = &self.anchor else { return None; };
-        let Some(profile) = &self.profile else { return None; };
+        let Some(service) = &self.service else {
+            return None;
+        };
+        let Some(etag) = &self.descriptor_etag else {
+            return None;
+        };
+        let Some(authority) = &self.authority else {
+            return None;
+        };
+        let Some(epoch) = self.epoch else {
+            return None;
+        };
+        let Some(dep) = self.dependency_revision else {
+            return None;
+        };
+        let Some(principal) = &self.principal else {
+            return None;
+        };
+        let Some(digest) = &self.claims_digest else {
+            return None;
+        };
+        let Some(anchor) = &self.anchor else {
+            return None;
+        };
+        let Some(profile) = &self.profile else {
+            return None;
+        };
         let mut bytes = Vec::new();
         append_text_part(&mut bytes, service, b"service");
         append_text_part(&mut bytes, etag, b"etag");
@@ -417,13 +433,13 @@ fn append_anchor(out: &mut Vec<u8>, name: &crate::Name) {
 
 /// A response is stamped with the caller's session facts on every reply,
 /// including shared-cache hits. Shared entries never retain these fields.
-pub(crate) struct SharedProof {
+pub struct SharedProof {
     pub snapshot_token: Option<Text>,
     pub descriptor_etag: Text,
     pub proof_expiry: Timestamp,
 }
 
-pub(crate) struct SessionStamp {
+pub struct SessionStamp {
     pub subject_context: Option<Text>,
     pub snapshot_token: Option<Text>,
     pub descriptor_etag: Option<Text>,
@@ -450,7 +466,10 @@ fn is_empty_opt_text(value: &Option<Text>) -> bool {
     }
 }
 
-pub(crate) fn restamp(proof: &SharedProof, session: &SessionStamp) -> Option<(Text, Text, Text, Timestamp)> {
+pub fn restamp(
+    proof: &SharedProof,
+    session: &SessionStamp,
+) -> Option<(Text, Text, Text, Timestamp)> {
     let subject = match &session.subject_context {
         Some(value) => value,
         None => return None,

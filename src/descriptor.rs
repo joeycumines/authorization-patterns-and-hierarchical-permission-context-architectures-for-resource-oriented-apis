@@ -360,7 +360,11 @@ fn push_etag_requirements(out: &mut Vec<u8>, reqs: &[Requirement]) {
             AccessClass::Admin => b'a',
             AccessClass::Execute => b'x',
         });
-        out.push(if req.permission.explicit_only { b'1' } else { b'0' });
+        out.push(if req.permission.explicit_only {
+            b'1'
+        } else {
+            b'0'
+        });
         i += 1;
     }
     out.push(b']');

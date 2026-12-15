@@ -268,7 +268,11 @@ pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
     if !valid_utf8(bytes) {
         return Err(Error::InvalidUtf8);
     }
-    let array_limit = if response { max_bytes() } else { max_array_items() };
+    let array_limit = if response {
+        max_bytes()
+    } else {
+        max_array_items()
+    };
     let mut nodes: Vec<Value> = Vec::new();
     let mut stack: Vec<Container> = Vec::new();
     let mut at = skip_space(bytes, 0);
@@ -464,7 +468,10 @@ mod tests {
         ] {
             assert!(parse(bad, false).is_err(), "expected error for {:?}", bad);
         }
-        assert_eq!(parse(&[b'"', 0xff, b'"'], false).err(), Some(Error::InvalidUtf8));
+        assert_eq!(
+            parse(&[b'"', 0xff, b'"'], false).err(),
+            Some(Error::InvalidUtf8)
+        );
     }
 
     #[test]
@@ -472,7 +479,10 @@ mod tests {
         let ok_depth = format!("{}{}", "[".repeat(64), "]".repeat(64));
         assert!(parse(ok_depth.as_bytes(), false).is_ok());
         let bad_depth = format!("{}{}", "[".repeat(65), "]".repeat(65));
-        assert_eq!(parse(bad_depth.as_bytes(), false).err(), Some(Error::TooDeep));
+        assert_eq!(
+            parse(bad_depth.as_bytes(), false).err(),
+            Some(Error::TooDeep)
+        );
 
         let mut ok_obj = String::from("{");
         for i in 0..4096 {
@@ -492,7 +502,10 @@ mod tests {
             bad_obj.push_str(&format!("\"k{}\":0", i));
         }
         bad_obj.push('}');
-        assert_eq!(parse(bad_obj.as_bytes(), false).err(), Some(Error::TooManyMembers));
+        assert_eq!(
+            parse(bad_obj.as_bytes(), false).err(),
+            Some(Error::TooManyMembers)
+        );
 
         let big = vec![b' '; max_bytes() + 1];
         assert_eq!(parse(&big, false).err(), Some(Error::TooLarge));

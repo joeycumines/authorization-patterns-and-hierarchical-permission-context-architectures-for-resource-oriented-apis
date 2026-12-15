@@ -1,7 +1,7 @@
 //! Writer metadata and request-only Field Guard selection (§4.5).
 
-use crate::descriptor::{Binding, Permission};
 use crate::Text;
+use crate::descriptor::{Binding, Permission};
 use core::cmp::Ordering;
 
 fn mask_limit() -> usize {
@@ -14,6 +14,7 @@ fn wildcard_depth_limit() -> usize {
     8
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) enum Write {
@@ -47,6 +48,7 @@ pub(crate) struct Selection {
 }
 
 pub(crate) struct Writes {
+    #[allow(dead_code)]
     pub paths: Vec<Text>,
     pub guards: Vec<Permission>,
     pub invalid: bool,
@@ -613,7 +615,12 @@ fn population_known(fields: &[Field], selection: &Selection) -> Option<Vec<Text>
     }
 }
 
-fn base_written(fields: &[Field], selection: &Selection, invalid_mask: bool, population: &Option<Vec<Text>>) -> Vec<Text> {
+fn base_written(
+    fields: &[Field],
+    selection: &Selection,
+    invalid_mask: bool,
+    population: &Option<Vec<Text>>,
+) -> Vec<Text> {
     if invalid_mask {
         return all_writable(fields);
     }
@@ -750,7 +757,14 @@ mod tests {
         }
     }
 
-    fn field(path: &str, message: bool, collection: bool, output_only: bool, oneof: Option<&str>, guard: Option<Permission>) -> Field {
+    fn field(
+        path: &str,
+        message: bool,
+        collection: bool,
+        output_only: bool,
+        oneof: Option<&str>,
+        guard: Option<Permission>,
+    ) -> Field {
         Field {
             path: text(path),
             message,
@@ -818,27 +832,83 @@ mod tests {
         vec![
             field("name", false, false, true, None, None),
             field("title", false, false, false, None, None),
-            field("owner", false, false, false, None, Some(permission("widgets.setOwner", "setOwner"))),
+            field(
+                "owner",
+                false,
+                false,
+                false,
+                None,
+                Some(permission("widgets.setOwner", "setOwner")),
+            ),
             field("config", true, false, false, None, None),
-            field("config.owner", false, false, false, None, Some(permission("widgets.setOwner", "setOwner"))),
-            field("config.secret", false, false, true, None, Some(permission("widgets.setSecret", "setSecret"))),
+            field(
+                "config.owner",
+                false,
+                false,
+                false,
+                None,
+                Some(permission("widgets.setOwner", "setOwner")),
+            ),
+            field(
+                "config.secret",
+                false,
+                false,
+                true,
+                None,
+                Some(permission("widgets.setSecret", "setSecret")),
+            ),
             field("items", true, true, false, None, None),
-            field("items.*.owner", false, false, false, None, Some(permission("widgets.setItemOwner", "setItemOwner"))),
+            field(
+                "items.*.owner",
+                false,
+                false,
+                false,
+                None,
+                Some(permission("widgets.setItemOwner", "setItemOwner")),
+            ),
             field("selection", true, false, false, Some("choice"), None),
-            field("selection.owner", false, false, false, Some("choice"), Some(permission("widgets.setOwner", "setOwner"))),
+            field(
+                "selection.owner",
+                false,
+                false,
+                false,
+                Some("choice"),
+                Some(permission("widgets.setOwner", "setOwner")),
+            ),
             field("alternate", true, false, false, Some("choice"), None),
-            field("alternate.owner", false, false, false, Some("choice"), Some(permission("widgets.setAlternateOwner", "setAlternateOwner"))),
+            field(
+                "alternate.owner",
+                false,
+                false,
+                false,
+                Some("choice"),
+                Some(permission("widgets.setAlternateOwner", "setAlternateOwner")),
+            ),
             field("snapshot", true, false, true, None, None),
-            field("snapshot.owner", false, false, false, None, Some(permission("widgets.setSnapshotOwner", "setSnapshotOwner"))),
+            field(
+                "snapshot.owner",
+                false,
+                false,
+                false,
+                None,
+                Some(permission("widgets.setSnapshotOwner", "setSnapshotOwner")),
+            ),
         ]
     }
 
     #[test]
     fn create_uses_populated_non_output_only_fields() {
         let w = writer(Write::Create, sample_fields());
-        let writes = w.select(&selection(Some(vec!["title", "owner", "config.owner"]), None, false));
+        let writes = w.select(&selection(
+            Some(vec!["title", "owner", "config.owner"]),
+            None,
+            false,
+        ));
         assert!(!writes.invalid);
-        assert_eq!(path_strings(&writes.paths), vec!["config.owner", "owner", "title"]);
+        assert_eq!(
+            path_strings(&writes.paths),
+            vec!["config.owner", "owner", "title"]
+        );
         assert_eq!(guard_keys(&writes.guards), vec!["widgets.setOwner"]);
     }
 
@@ -851,8 +921,8 @@ mod tests {
         assert!(keys.contains(&"widgets.setOwner".to_string()));
         assert!(keys.contains(&"widgets.setItemOwner".to_string()));
         assert!(keys.contains(&"widgets.setAlternateOwner".to_string()));
-        assert!(keys.contains(&"widgets.setSnapshotOwner".to_string()) == false);
-        assert!(keys.contains(&"widgets.setSecret".to_string()) == false);
+        assert!(!keys.contains(&"widgets.setSnapshotOwner".to_string()));
+        assert!(!keys.contains(&"widgets.setSecret".to_string()));
     }
 
     #[test]
@@ -862,14 +932,18 @@ mod tests {
         assert_eq!(path_strings(&omitted.paths), vec!["owner", "title"]);
         assert_eq!(guard_keys(&omitted.guards), vec!["widgets.setOwner"]);
 
-        let empty = w.select(&selection(Some(vec!["title", "owner"]), Some(vec![]), false));
+        let empty = w.select(&selection(
+            Some(vec!["title", "owner"]),
+            Some(vec![]),
+            false,
+        ));
         assert!(empty.paths.is_empty());
         assert!(empty.guards.is_empty());
 
         let wildcard = w.select(&selection(None, Some(vec!["*"]), false));
         assert!(path_strings(&wildcard.paths).contains(&"items.*.owner".to_string()));
         assert!(path_strings(&wildcard.paths).contains(&"title".to_string()));
-        assert!(path_strings(&wildcard.paths).contains(&"snapshot.owner".to_string()) == false);
+        assert!(!path_strings(&wildcard.paths).contains(&"snapshot.owner".to_string()));
 
         let explicit = w.select(&selection(None, Some(vec!["title"]), false));
         assert_eq!(path_strings(&explicit.paths), vec!["title"]);
@@ -882,7 +956,7 @@ mod tests {
         let writes = w.select(&selection(Some(vec!["title"]), None, false));
         assert!(path_strings(&writes.paths).contains(&"items.*.owner".to_string()));
         assert!(path_strings(&writes.paths).contains(&"owner".to_string()));
-        assert!(path_strings(&writes.paths).contains(&"snapshot.owner".to_string()) == false);
+        assert!(!path_strings(&writes.paths).contains(&"snapshot.owner".to_string()));
     }
 
     #[test]
@@ -927,14 +1001,17 @@ mod tests {
         ));
         let paths = path_strings(&writes.paths);
         assert!(paths.contains(&"alternate".to_string()));
-        assert!(paths.contains(&"alternate.owner".to_string()) == false);
+        assert!(!paths.contains(&"alternate.owner".to_string()));
         assert!(guard_keys(&writes.guards).contains(&"widgets.setAlternateOwner".to_string()));
         assert!(guard_keys(&writes.guards).contains(&"widgets.setOwner".to_string()));
 
-        let create = writer(Write::Create, sample_fields())
-            .select(&selection(Some(vec!["selection", "selection.owner"]), None, false));
+        let create = writer(Write::Create, sample_fields()).select(&selection(
+            Some(vec!["selection", "selection.owner"]),
+            None,
+            false,
+        ));
         let create_paths = path_strings(&create.paths);
-        assert!(create_paths.contains(&"alternate".to_string()) == false);
+        assert!(!create_paths.contains(&"alternate".to_string()));
     }
 
     #[test]
@@ -958,7 +1035,12 @@ mod tests {
     #[test]
     fn invalid_masks_are_flagged_and_fail_closed() {
         let w = writer(Write::Update, sample_fields());
-        for bad in [vec!["items..owner"], vec!["`items.owner"], vec!["title.*.owner"], vec!["items.*.*.*.*.*.*.*.*.*"]] {
+        for bad in [
+            vec!["items..owner"],
+            vec!["`items.owner"],
+            vec!["title.*.owner"],
+            vec!["items.*.*.*.*.*.*.*.*.*"],
+        ] {
             let writes = w.select(&selection(None, Some(bad), false));
             assert!(writes.invalid);
             assert!(path_strings(&writes.paths).contains(&"owner".to_string()));

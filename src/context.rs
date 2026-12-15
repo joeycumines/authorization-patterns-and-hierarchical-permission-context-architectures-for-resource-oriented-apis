@@ -113,6 +113,7 @@ pub(crate) struct Projected {
 
 /// `sent` counts all contexts, even if some failed validation. A single
 /// root reply cannot be made complete by dropping malformed siblings.
+#[allow(dead_code)]
 pub(crate) struct Frame {
     pub stamp: Stamp,
     pub profile: Profile,
@@ -272,6 +273,7 @@ fn contains_name(list: &[Name], value: &Name) -> bool {
 
 // --------------------------------------------------------- name validity
 
+#[allow(dead_code)]
 fn scope_name_ok(name: &Name) -> bool {
     if name.is_root() {
         return true;
@@ -328,6 +330,7 @@ fn key_for<'a>(catalog: &'a Catalog, name: &Text) -> Option<&'a Key> {
     None
 }
 
+#[allow(dead_code)]
 fn allowed_text(name: &[u8]) -> bool {
     crate::name::valid_utf8(name)
 }
@@ -388,6 +391,7 @@ fn rule_matches(rule: &Rule, key: &Text) -> bool {
     false
 }
 
+#[allow(dead_code)]
 fn pattern_reaches_any(key: &Key, scope: &Name) -> bool {
     let mut i = 0;
     while i < key.patterns.len() {
@@ -420,9 +424,7 @@ fn region_nonempty(key: &Key, scope: &Name, holes: &[Scope]) -> bool {
             let mut excluded = false;
             for hole in holes.iter() {
                 let hole_name = scope_to_name(hole);
-                if hole_name.segments().len() <= segments.len()
-                    && hole_name.covers(&candidate)
-                {
+                if hole_name.segments().len() <= segments.len() && hole_name.covers(&candidate) {
                     excluded = true;
                 }
             }
@@ -526,13 +528,8 @@ fn descendant_scopes(rules: &[Rule], key: &Text, anchor: &Name) -> Vec<Name> {
     out
 }
 
-fn claim_cover(
-    key: &Text,
-    kind: Kind,
-    scope: &Name,
-    holes: &[Scope],
-    out: &mut Vec<Claim>,
-) {
+#[allow(dead_code)]
+fn claim_cover(key: &Text, kind: Kind, scope: &Name, holes: &[Scope], out: &mut Vec<Claim>) {
     if holes.is_empty() {
         out.push(Claim {
             key: key.clone(),
@@ -560,10 +557,12 @@ fn claim_cover(
 
 // ---------------------------------------------------------------- projection
 
+#[allow(dead_code)]
 fn key_at_scope(key: &Key, scope: &Name) -> bool {
     pattern_reaches_any(key, scope)
 }
 
+#[allow(dead_code)]
 fn shape_covers_inner(outer_scope: &Name, outer_holes: &[Scope], inner_scope: &Name) -> bool {
     if !outer_scope.covers(inner_scope) {
         return false;
@@ -577,6 +576,7 @@ fn shape_covers_inner(outer_scope: &Name, outer_holes: &[Scope], inner_scope: &N
     true
 }
 
+#[allow(dead_code)]
 fn claim_regions_overlap(
     key: &Key,
     left_scope: &Name,
@@ -601,6 +601,7 @@ fn claim_regions_overlap(
     region_nonempty(key, &scope, &holes)
 }
 
+#[allow(dead_code)]
 fn clone_scope(scope: &Scope) -> Scope {
     match scope {
         Scope::Root => Scope::Root,
@@ -986,7 +987,12 @@ fn insert_resolved_anchor(sorted: &mut Vec<(Name, Vec<Name>)>, item: (Name, Vec<
     let mut inserted = false;
     let mut i = 0;
     while i < sorted.len() {
-        if !inserted && matches!(name_order(&sorted[i].0, &item.0), core::cmp::Ordering::Greater) {
+        if !inserted
+            && matches!(
+                name_order(&sorted[i].0, &item.0),
+                core::cmp::Ordering::Greater
+            )
+        {
             out.push((item.0.clone(), item.1.clone()));
             inserted = true;
         }
@@ -1209,6 +1215,7 @@ fn put_varint_field_always(out: &mut Vec<u8>, number: u32, value: u64) {
     put_varint(out, value);
 }
 
+#[allow(dead_code)]
 fn encode_service_root(out: &mut Vec<u8>) {
     put_tag(out, 1, 2);
     put_varint(out, 0);
@@ -1583,12 +1590,27 @@ pub fn decode_response_protobuf(input: &[u8]) -> Result<Response, ContextError> 
     let Ok(fields) = wire::decode(input, wire::Frame::Message) else {
         return Err(ContextError::MalformedWire);
     };
-    let service = match decode_string(&fields, 1)? { Some(s) => s, None => Text::from("") };
-    let etag = match decode_string(&fields, 2)? { Some(s) => s, None => Text::from("") };
-    let subject = match decode_string(&fields, 3)? { Some(s) => s, None => Text::from("") };
-    let token = match decode_string(&fields, 4)? { Some(s) => s, None => Text::from("") };
+    let service = match decode_string(&fields, 1)? {
+        Some(s) => s,
+        None => Text::from(""),
+    };
+    let etag = match decode_string(&fields, 2)? {
+        Some(s) => s,
+        None => Text::from(""),
+    };
+    let subject = match decode_string(&fields, 3)? {
+        Some(s) => s,
+        None => Text::from(""),
+    };
+    let token = match decode_string(&fields, 4)? {
+        Some(s) => s,
+        None => Text::from(""),
+    };
     let expires = decode_timestamp_field(&fields)?;
-    let profile_raw = match decode_varint(&fields, 6)? { Some(v) => v, None => 0 };
+    let profile_raw = match decode_varint(&fields, 6)? {
+        Some(v) => v,
+        None => 0,
+    };
     let profile = match profile_raw {
         1 => Profile::GrantShaped,
         2 => Profile::ScopedClaims,
@@ -1653,7 +1675,10 @@ fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
                 Ok(Kind::Allow)
             } else if text.is(b"DENY") || text.is(b"CLAIM_KIND_DENY") || text.is(b"deny") {
                 Ok(Kind::Deny)
-            } else if text.is(b"CONDITIONAL") || text.is(b"CLAIM_KIND_CONDITIONAL") || text.is(b"conditional") {
+            } else if text.is(b"CONDITIONAL")
+                || text.is(b"CLAIM_KIND_CONDITIONAL")
+                || text.is(b"conditional")
+            {
                 Ok(Kind::Conditional)
             } else {
                 Err(ContextError::UnknownKind)
@@ -1687,7 +1712,11 @@ fn json_i32_bytes(bytes: &[u8]) -> Result<i32, ContextError> {
         acc = acc * 10 + (b - b'0') as u64;
         i += 1;
     }
-    let limit = if neg { 2_147_483_648u64 } else { 2_147_483_647u64 };
+    let limit = if neg {
+        2_147_483_648u64
+    } else {
+        2_147_483_647u64
+    };
     if acc > limit {
         return Err(ContextError::MalformedWire);
     }
@@ -1764,7 +1793,13 @@ fn sum_ts_month_days(month: i64, feb: i64) -> i64 {
 
 fn parse_ts_text(text: &Text) -> Result<Timestamp, ContextError> {
     let raw = text.as_bytes();
-    if raw.len() < 20 || raw[4] != b'-' || raw[7] != b'-' || raw[10] != b'T' || raw[13] != b':' || raw[16] != b':' {
+    if raw.len() < 20
+        || raw[4] != b'-'
+        || raw[7] != b'-'
+        || raw[10] != b'T'
+        || raw[13] != b':'
+        || raw[16] != b':'
+    {
         return Err(ContextError::MalformedWire);
     }
     let year = parse_ts_digits(raw, 0, 4)?;
@@ -1804,7 +1839,8 @@ fn parse_ts_text(text: &Text) -> Result<Timestamp, ContextError> {
         return Err(ContextError::MalformedWire);
     }
     let n = year - 1;
-    let days = (n * 365 + n / 4 - n / 100 + n / 400) - (1969 * 365 + 1969 / 4 - 1969 / 100 + 1969 / 400);
+    let days =
+        (n * 365 + n / 4 - n / 100 + n / 400) - (1969 * 365 + 1969 / 4 - 1969 / 100 + 1969 / 400);
     let month_days = sum_ts_month_days(month, feb);
     let total_days = days + month_days + day - 1;
     let seconds = total_days * 86_400 + hour * 3600 + minute * 60 + second;
@@ -1816,13 +1852,21 @@ fn parse_ts_text(text: &Text) -> Result<Timestamp, ContextError> {
 
 fn format_ts(ts: Timestamp) -> Vec<u8> {
     let total = ts.seconds();
-    let days = if total >= 0 { total / 86_400 } else { (total - 86_399) / 86_400 };
+    let days = if total >= 0 {
+        total / 86_400
+    } else {
+        (total - 86_399) / 86_400
+    };
     let rem = total - days * 86_400;
     let hour = rem / 3600;
     let minute = (rem / 60) % 60;
     let second = rem % 60;
     let z = days + 719_468;
-    let era = if z >= 0 { z / 146_097 } else { (z - 146_096) / 146_097 };
+    let era = if z >= 0 {
+        z / 146_097
+    } else {
+        (z - 146_096) / 146_097
+    };
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
@@ -1863,11 +1907,7 @@ fn push_four_digits(out: &mut Vec<u8>, value: i64) {
 }
 
 fn hex_nibble(n: u8) -> u8 {
-    if n < 10 {
-        b'0' + n
-    } else {
-        b'a' + (n - 10)
-    }
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
 }
 
 fn push_i32_decimal(out: &mut Vec<u8>, value: i32) {
@@ -2003,7 +2043,11 @@ fn emit_context(out: &mut Vec<u8>, context: &Context) {
         i += 1;
     }
     out.extend_from_slice(b"],\"descendantsOmitted\":");
-    out.extend_from_slice(if context.descendants_omitted { b"true" } else { b"false" });
+    out.extend_from_slice(if context.descendants_omitted {
+        b"true"
+    } else {
+        b"false"
+    });
     out.extend_from_slice(b",\"requestedAnchors\":");
     emit_anchor_array(out, &context.requested_anchors);
     out.push(b'}');
@@ -2215,7 +2259,11 @@ fn parse_scope_json(doc: &json::Document, node_idx: usize) -> Result<Scope, Cont
     }
 }
 
-fn parse_holes_json(doc: &json::Document, list: &[usize], holes: &mut Vec<Scope>) -> Result<(), ContextError> {
+fn parse_holes_json(
+    doc: &json::Document,
+    list: &[usize],
+    holes: &mut Vec<Scope>,
+) -> Result<(), ContextError> {
     for item in list.iter() {
         holes.push(parse_scope_json(doc, *item)?);
     }
@@ -2291,14 +2339,22 @@ fn parse_group_json(doc: &json::Document, node_idx: usize) -> Result<Group, Cont
     })
 }
 
-fn parse_groups_json(doc: &json::Document, list: &[usize], claims: &mut Vec<Group>) -> Result<(), ContextError> {
+fn parse_groups_json(
+    doc: &json::Document,
+    list: &[usize],
+    claims: &mut Vec<Group>,
+) -> Result<(), ContextError> {
     for item in list.iter() {
         claims.push(parse_group_json(doc, *item)?);
     }
     Ok(())
 }
 
-fn parse_anchors_json(doc: &json::Document, list: &[usize], requested: &mut Vec<Name>) -> Result<(), ContextError> {
+fn parse_anchors_json(
+    doc: &json::Document,
+    list: &[usize],
+    requested: &mut Vec<Name>,
+) -> Result<(), ContextError> {
     for item in list.iter() {
         requested.push(parse_anchor_json(doc, &doc.nodes[*item])?);
     }
@@ -2394,9 +2450,15 @@ fn parse_profile_value(value: &json::Value) -> Result<Profile, ContextError> {
     match value {
         json::Value::Null => Ok(Profile::GrantShaped),
         json::Value::String(text) => {
-            if text.is(b"PROFILE_GRANT_SHAPED") || text.is(b"GRANT_SHAPED") || text.is(b"grantShaped") {
+            if text.is(b"PROFILE_GRANT_SHAPED")
+                || text.is(b"GRANT_SHAPED")
+                || text.is(b"grantShaped")
+            {
                 Ok(Profile::GrantShaped)
-            } else if text.is(b"PROFILE_SCOPED_CLAIMS") || text.is(b"SCOPED_CLAIMS") || text.is(b"scopedClaims") {
+            } else if text.is(b"PROFILE_SCOPED_CLAIMS")
+                || text.is(b"SCOPED_CLAIMS")
+                || text.is(b"scopedClaims")
+            {
                 Ok(Profile::ScopedClaims)
             } else if text.is(b"PROFILE_UNSPECIFIED") || text.is(b"UNSPECIFIED") {
                 Ok(Profile::GrantShaped)
@@ -2412,7 +2474,11 @@ fn parse_profile_value(value: &json::Value) -> Result<Profile, ContextError> {
     }
 }
 
-fn parse_key_set_keys_json(doc: &json::Document, arr: &[usize], keys: &mut Vec<Text>) -> Result<(), ContextError> {
+fn parse_key_set_keys_json(
+    doc: &json::Document,
+    arr: &[usize],
+    keys: &mut Vec<Text>,
+) -> Result<(), ContextError> {
     for k in arr.iter() {
         keys.push(json_text(&doc.nodes[*k])?.clone());
     }
@@ -2448,14 +2514,22 @@ fn parse_one_key_set_json(doc: &json::Document, node_idx: usize) -> Result<KeySe
     Ok(KeySet { id, keys })
 }
 
-fn parse_key_sets_json(doc: &json::Document, list: &[usize], key_sets: &mut Vec<KeySet>) -> Result<(), ContextError> {
+fn parse_key_sets_json(
+    doc: &json::Document,
+    list: &[usize],
+    key_sets: &mut Vec<KeySet>,
+) -> Result<(), ContextError> {
     for item in list.iter() {
         key_sets.push(parse_one_key_set_json(doc, *item)?);
     }
     Ok(())
 }
 
-fn parse_contexts_json(doc: &json::Document, list: &[usize], contexts: &mut Vec<Context>) -> Result<(), ContextError> {
+fn parse_contexts_json(
+    doc: &json::Document,
+    list: &[usize],
+    contexts: &mut Vec<Context>,
+) -> Result<(), ContextError> {
     for item in list.iter() {
         contexts.push(parse_context_json(doc, *item)?);
     }
@@ -2662,7 +2736,10 @@ mod tests {
     fn invalid_queries_are_rejected() {
         let catalog = Catalog::interpret(WIDGETS, SERVICE).unwrap();
         let rules = [permit("companies/A", "widgets.get")];
-        let q = query(&["companies/A/teams/B", "companies/A/teams/B"], Profile::ScopedClaims);
+        let q = query(
+            &["companies/A/teams/B", "companies/A/teams/B"],
+            Profile::ScopedClaims,
+        );
         let result = project(
             &catalog,
             &rules,
@@ -2778,14 +2855,20 @@ mod tests {
         for claim in context.claims.iter() {
             if claim.kind == Kind::Allow {
                 saw_allow = true;
-                assert!(scope_matches(&claim.scope, &Scope::Resource(nm("companies/A"))));
+                assert!(scope_matches(
+                    &claim.scope,
+                    &Scope::Resource(nm("companies/A"))
+                ));
                 assert!(claim.holes.len() == 1);
                 let hole = scope_to_name(&claim.holes[0]);
                 assert!(hole == nm("companies/A/teams/B"));
             }
             if claim.kind == Kind::Deny {
                 saw_deny = true;
-                assert!(scope_matches(&claim.scope, &Scope::Resource(nm("companies/A/teams/B"))));
+                assert!(scope_matches(
+                    &claim.scope,
+                    &Scope::Resource(nm("companies/A/teams/B"))
+                ));
             }
         }
         assert!(saw_allow && saw_deny);
@@ -2808,7 +2891,12 @@ mod tests {
             Profile::ScopedClaims,
             &mode(Profile::ScopedClaims),
         );
-        assert!(scoped.contexts[0].claims.iter().any(|c| c.kind == Kind::Conditional));
+        assert!(
+            scoped.contexts[0]
+                .claims
+                .iter()
+                .any(|c| c.kind == Kind::Conditional)
+        );
         let grant = project_sample(
             &rules,
             &["companies/A"],
@@ -2851,10 +2939,13 @@ mod tests {
         for context in response.contexts.iter() {
             if context.anchor == nm(anchor) {
                 for claim in context.claims.iter() {
-                    let scope = String::from_utf8_lossy(&scope_to_name(&claim.scope).to_bytes()).into_owned();
+                    let scope = String::from_utf8_lossy(&scope_to_name(&claim.scope).to_bytes())
+                        .into_owned();
                     let mut holes = Vec::new();
                     for hole in claim.holes.iter() {
-                        holes.push(String::from_utf8_lossy(&scope_to_name(hole).to_bytes()).into_owned());
+                        holes.push(
+                            String::from_utf8_lossy(&scope_to_name(hole).to_bytes()).into_owned(),
+                        );
                     }
                     out.push((claim.kind, scope, holes));
                 }
@@ -3071,13 +3162,31 @@ mod tests {
 
     #[test]
     fn malformed_wire_is_rejected() {
-        assert!(matches!(decode_response_protobuf(&[0]), Err(ContextError::MalformedWire)));
-        assert!(matches!(decode_response_protobuf(&[8, 0x80]), Err(ContextError::MalformedWire)));
+        assert!(matches!(
+            decode_response_protobuf(&[0]),
+            Err(ContextError::MalformedWire)
+        ));
+        assert!(matches!(
+            decode_response_protobuf(&[8, 0x80]),
+            Err(ContextError::MalformedWire)
+        ));
         let oversized = vec![0u8; 4_194_305];
-        assert!(matches!(decode_response_protobuf(&oversized), Err(ContextError::TooLarge)));
-        assert!(matches!(decode_response_protojson(&oversized), Err(ContextError::TooLarge)));
-        assert!(matches!(decode_response_protojson(b"{"), Err(ContextError::MalformedWire)));
-        assert!(matches!(decode_response_protojson(b"[]"), Err(ContextError::MalformedWire)));
+        assert!(matches!(
+            decode_response_protobuf(&oversized),
+            Err(ContextError::TooLarge)
+        ));
+        assert!(matches!(
+            decode_response_protojson(&oversized),
+            Err(ContextError::TooLarge)
+        ));
+        assert!(matches!(
+            decode_response_protojson(b"{"),
+            Err(ContextError::MalformedWire)
+        ));
+        assert!(matches!(
+            decode_response_protojson(b"[]"),
+            Err(ContextError::MalformedWire)
+        ));
     }
 
     #[test]
@@ -3102,8 +3211,7 @@ mod tests {
     fn timestamp_formatting_negative_and_fractional() {
         assert!(format_ts(ts(-1)) == b"1969-12-31T23:59:59Z".to_vec());
         assert!(
-            format_ts(Timestamp::new(0, 123_000_000).unwrap())
-                == b"1970-01-01T00:00:00Z".to_vec()
+            format_ts(Timestamp::new(0, 123_000_000).unwrap()) == b"1970-01-01T00:00:00Z".to_vec()
         );
     }
 
