@@ -24,7 +24,8 @@ pub enum Source {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum FenceError {
     InvalidFloor,
     Unavailable,
@@ -167,37 +168,62 @@ fn decimal_bytes(mut value: u64) -> Vec<u8> {
     out
 }
 
-fn token_parts(token: &Text) -> Option<(Text, u64, u64)> {
-    let bytes = token.as_bytes();
-    let mut fields: Vec<&[u8]> = Vec::new();
+fn subslice(bytes: &[u8], start: usize, end: usize) -> &[u8] {
+    let (_, tail) = bytes.split_at(start);
+    let (part, _) = tail.split_at(end - start);
+    part
+}
+
+fn is_v1_bytes(b: &[u8]) -> bool {
+    if b.len() != 2 {
+        return false;
+    }
+    b[0] == b'v' && b[1] == b'1'
+}
+
+fn parse_token_ranges(bytes: &[u8]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
     let mut start = 0;
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b':' {
-            fields.push(&bytes[start..i]);
+            ranges.push((start, i));
             start = i + 1;
         }
         i += 1;
     }
-    fields.push(&bytes[start..]);
-    if fields.len() != 4 || fields[0] != b"v1" {
+    ranges.push((start, bytes.len()));
+    ranges
+}
+
+fn token_parts(token: &Text) -> Option<(Text, u64, u64)> {
+    let bytes = token.as_bytes();
+    let ranges = parse_token_ranges(bytes);
+    if ranges.len() != 4 {
         return None;
     }
-    if !authority_valid(fields[1]) {
+    let f0 = subslice(bytes, ranges[0].0, ranges[0].1);
+    if !is_v1_bytes(f0) {
         return None;
     }
-    let epoch = match decimal_component(fields[2]) {
+    let f1 = subslice(bytes, ranges[1].0, ranges[1].1);
+    if !authority_valid(f1) {
+        return None;
+    }
+    let f2 = subslice(bytes, ranges[2].0, ranges[2].1);
+    let epoch = match decimal_component(f2) {
         Some(value) => value,
         None => return None,
     };
     if epoch == 0 {
         return None;
     }
-    let counter = match decimal_component(fields[3]) {
+    let f3 = subslice(bytes, ranges[3].0, ranges[3].1);
+    let counter = match decimal_component(f3) {
         Some(value) => value,
         None => return None,
     };
-    match Text::parse(fields[1]) {
+    match Text::parse(f1) {
         Ok(authority) => Some((authority, epoch, counter)),
         Err(_) => None,
     }
@@ -425,7 +451,11 @@ pub(crate) fn restamp(proof: &SharedProof, session: &SessionStamp<'_>) -> Option
         Some(value) if !value.is_empty() => value.clone(),
         _ => proof.descriptor_etag.clone(),
     };
-    if etag.is_empty() || proof.snapshot_token.as_ref().is_some_and(|t| t.is_empty()) {
+    let empty_proof_token = match &proof.snapshot_token {
+        Some(t) => t.is_empty(),
+        None => false,
+    };
+    if etag.is_empty() || empty_proof_token {
         return None;
     }
     let expires = proof.proof_expiry.earlier(session.session_expiry);

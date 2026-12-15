@@ -9,7 +9,8 @@ use crate::policy::Ceiling;
 use crate::request::{Address, Call, Check};
 use crate::{Atom, Name, Pattern, Region};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Unavailable {
     Unimplemented,
     Ceiling,
@@ -38,7 +39,8 @@ impl Method {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Verdict {
     Allow,
     DenyPolicy,
@@ -56,7 +58,8 @@ pub enum Offer {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum ClientError {
     NoService,
     EmptyAnchors,
@@ -66,7 +69,8 @@ pub enum ClientError {
     GenerationExhausted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum RefreshAction {
     None,
     RefreshDescriptors,
@@ -75,7 +79,8 @@ pub enum RefreshAction {
 /// Outcome of one `receive` delivery. `accepted` means the envelope and
 /// dispatch identity matched; `completed` records whether this delivery
 /// finalized the one in-flight request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Receipt {
     pub accepted: bool,
     pub completed: bool,
@@ -120,15 +125,15 @@ pub struct Client {
     pub(crate) history: Vec<Frame>,
 }
 
-const MAX_ANCHORS: usize = 1024;
-const MAX_GENERATION: u64 = 9_007_199_254_740_991;
+fn max_anchors() -> usize { 1024 }
+fn max_generation() -> u64 { 9_007_199_254_740_991 }
 
 fn generation_value(bytes: &[u8]) -> Option<u64> {
     let mut value = 0_u64;
     let mut i = 0;
     while i < bytes.len() {
         let byte = bytes[i] as u64;
-        if value > (MAX_GENERATION - byte) / 256 {
+        if value > (max_generation() - byte) / 256 {
             return None;
         }
         value = value * 256 + byte;
@@ -153,13 +158,12 @@ fn generation_bytes(value: u64) -> Vec<u8> {
     bytes
 }
 
-
-const MAX_KEY_SETS: usize = 4096;
-const MAX_KEYS: usize = 4096;
-const MAX_CONTEXTS: usize = 4096;
-const MAX_CLAIMS: usize = 8192;
-const MAX_FRAMES: usize = 4096;
-const MAX_TOKENS: usize = 256;
+fn max_key_sets() -> usize { 4096 }
+fn max_keys() -> usize { 4096 }
+fn max_contexts() -> usize { 4096 }
+fn max_claims() -> usize { 8192 }
+fn max_frames() -> usize { 4096 }
+fn max_tokens() -> usize { 256 }
 
 fn utf16_unit(bytes: &[u8], at: usize) -> (u32, usize) {
     let b = bytes[at];
@@ -317,12 +321,12 @@ fn key_set_duplicate(sets: &[KeySet], index: usize) -> bool {
 }
 
 fn valid_key_sets(sets: &[KeySet]) -> bool {
-    if sets.len() > MAX_KEY_SETS {
+    if sets.len() > max_key_sets() {
         return false;
     }
     let mut i = 0;
     while i < sets.len() {
-        if sets[i].id <= 0 || sets[i].keys.len() > MAX_KEYS || key_set_duplicate(sets, i) {
+        if sets[i].id <= 0 || sets[i].keys.len() > max_keys() || key_set_duplicate(sets, i) {
             return false;
         }
         if !key_set_sorted(&sets[i].keys) {
@@ -580,7 +584,7 @@ fn expand_context(
     profile: Profile,
     context: &Context,
 ) -> Option<Projected> {
-    if context.claims.len() > MAX_CLAIMS {
+    if context.claims.len() > max_claims() {
         return None;
     }
     let mut claims: Vec<Claim> = Vec::new();
@@ -590,7 +594,7 @@ fn expand_context(
         let group = &context.claims[g];
         let set = find_key_set(key_sets, group.key_set)?;
         total += set.keys.len();
-        if total > MAX_CLAIMS {
+        if total > max_claims() {
             return None;
         }
         if !expand_group(
@@ -713,14 +717,14 @@ fn distinct_tokens(history: &[Frame], from_end: usize, limit: usize) -> usize {
 }
 
 fn trim_history(history: &mut Vec<Frame>) {
-    let mut trim = history.len() > MAX_FRAMES;
+    let mut trim = history.len() > max_frames();
     if !trim {
-        trim = distinct_tokens(history, history.len(), MAX_TOKENS + 1) > MAX_TOKENS;
+        trim = distinct_tokens(history, history.len(), max_tokens() + 1) > max_tokens();
     }
     while trim {
         history.remove(0);
-        trim = history.len() > MAX_FRAMES
-            || distinct_tokens(history, history.len(), MAX_TOKENS + 1) > MAX_TOKENS;
+        trim = history.len() > max_frames()
+            || distinct_tokens(history, history.len(), max_tokens() + 1) > max_tokens();
     }
 }
 
@@ -1606,7 +1610,7 @@ impl Client {
             Some(value) => value,
             None => return Err(ClientError::GenerationExhausted),
         };
-        if value >= MAX_GENERATION {
+        if value >= max_generation() {
             return Err(ClientError::GenerationExhausted);
         }
         self.generation = generation_bytes(value + 1);
@@ -1657,7 +1661,7 @@ impl Client {
         if anchors.is_empty() {
             return Err(ClientError::EmptyAnchors);
         }
-        if anchors.len() > MAX_ANCHORS {
+        if anchors.len() > max_anchors() {
             return Err(ClientError::TooManyAnchors);
         }
         self.validate_anchors(&anchors)?;
@@ -1688,9 +1692,12 @@ impl Client {
         self.subject = None;
         self.floor = None;
         self.pending = false;
-        self.history.clear();
-        let value = generation_value(&self.generation).unwrap_or(0);
-        if value < MAX_GENERATION {
+        self.history = Vec::new();
+        let value = match generation_value(&self.generation) {
+            Some(v) => v,
+            None => 0,
+        };
+        if value < max_generation() {
             self.generation = generation_bytes(value + 1);
         }
     }
@@ -1704,7 +1711,7 @@ impl Client {
         };
         self.catalog = catalog;
         if changed {
-            self.history.clear();
+            self.history = Vec::new();
         }
         self.loaded_etag = Some(etag);
     }
@@ -1756,7 +1763,7 @@ impl Client {
             || stamp.service != ticket.service
             || !profile_within(response.profile, ticket.maximum)
             || !timestamp_after(stamp.expires, now)
-            || response.contexts.len() > MAX_CONTEXTS
+            || response.contexts.len() > max_contexts()
             || !valid_key_sets(&response.key_sets)
         {
             return self.reject_current_after_pending(ticket.maximum, response, now);
@@ -1779,7 +1786,11 @@ impl Client {
                 return self.reject_current_after_pending(ticket.maximum, response, now);
             }
             if let Some(floor) = &current_floor {
-                if *floor != stamp.token && ticket.floor.as_ref() != Some(floor) {
+                let matches_ticket = match &ticket.floor {
+                    Some(tf) => *tf == *floor,
+                    None => false,
+                };
+                if *floor != stamp.token && !matches_ticket {
                     return self.reject_current_after_pending(ticket.maximum, response, now);
                 }
             }
@@ -1815,12 +1826,12 @@ impl Client {
                 && !frame.contexts[0].omitted;
             let discarded = sent.saturating_sub(frame.contexts.len());
             if complete {
-                self.history.clear();
+                self.history = Vec::new();
                 self.history.push(frame);
                 self.subject = Some(stamp.subject.clone());
                 self.floor = Some(stamp.token.clone());
             } else {
-                self.history.clear();
+                self.history = Vec::new();
             }
             let refresh = self.etag_refresh(stamp);
             return Receipt {
@@ -1833,12 +1844,15 @@ impl Client {
 
         let discarded = sent.saturating_sub(frame.contexts.len());
         if subject_change {
-            self.history.clear();
+            self.history = Vec::new();
             self.subject = Some(stamp.subject.clone());
             self.floor = Some(stamp.token.clone());
             self.history.push(frame);
-            let value = generation_value(&self.generation).unwrap_or(0);
-            if value < MAX_GENERATION {
+            let value = match generation_value(&self.generation) {
+                Some(v) => v,
+                None => 0,
+            };
+            if value < max_generation() {
                 self.generation = generation_bytes(value + 1);
             }
             trim_history(&mut self.history);
@@ -1888,7 +1902,7 @@ impl Client {
         _now: crate::freshness::Timestamp,
     ) -> Receipt {
         if matches!(self.retention, Retention::Single) {
-            self.history.clear();
+            self.history = Vec::new();
         }
         Receipt {
             accepted: false,
@@ -2093,7 +2107,7 @@ impl Client {
         if plan.invalid {
             return Ok(Offer::Atomic(Verdict::Defer));
         }
-        let always_partial = match method.batch.as_ref() {
+        let always_partial = match &method.batch {
             Some(batch) => matches!(batch.partial, crate::descriptor::PartialSuccess::Always),
             None => false,
         };
@@ -2200,7 +2214,7 @@ impl Client {
     /// refresh without retrying a mutation. `floor` is retained for fencing.
     pub fn note_authoritative_denial(&mut self, _scope: Option<&Name>) {
         self.pending = false;
-        self.history.clear();
+        self.history = Vec::new();
     }
 }
 #[cfg(test)]

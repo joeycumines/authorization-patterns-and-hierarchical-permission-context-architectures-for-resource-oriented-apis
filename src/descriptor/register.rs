@@ -708,12 +708,16 @@ impl Schema {
             if child.named(name).is_none() {
                 return Err(Error::InvalidMethodShape);
             }
-            let top = input.named(name).unwrap();
-            let down = child.named(name).unwrap();
+            let Some(top) = input.named(name) else {
+                return Err(Error::InvalidMethodShape);
+            };
+            let Some(down) = child.named(name) else {
+                return Err(Error::InvalidMethodShape);
+            };
             if top.kind != down.kind || top.repeated || down.repeated {
                 return Err(Error::InvalidMethodShape);
             }
-            if name == b"allow_missing" && top.kind != 8 {
+            if Text::from("allow_missing").is(name) && top.kind != 8 {
                 return Err(Error::InvalidMethodShape);
             }
         }
@@ -747,24 +751,29 @@ impl Schema {
             Ok(value) => value,
             Err(_) => return false,
         };
-        let mut name = None;
+        let mut found_ext = false;
         for extension in self.extensions.iter() {
             let field = &extension.field;
+            let matches_op_info = match &field.type_name {
+                Some(n) => n.is(b"google.longrunning.OperationInfo"),
+                None => false,
+            };
             if field.number == 1049
                 && extension.target.is(b"google.protobuf.MethodOptions")
                 && field.kind == 11
                 && !field.repeated
-                && field.type_name.as_ref().is_some_and(|n| n.is(b"google.longrunning.OperationInfo"))
+                && matches_op_info
                 && contains(&visible, &self.files[extension.file].name)
             {
-                name = Some(());
+                found_ext = true;
             }
         }
-        if name.is_none() {
+        if !found_ext {
             return false;
         }
-        let Some(option) = rpc.options.option(1049).ok().flatten() else {
-            return false;
+        let option = match rpc.options.option(1049) {
+            Ok(Some(value)) => value,
+            _ => return false,
         };
         let metadata = match option.string(2) {
             Ok(value) => value,
@@ -1131,17 +1140,19 @@ impl Message {
     }
 
     fn message_field(&self, message: &Text) -> Result<&Column, Error> {
-        let mut found = None;
-        for field in self.fields.iter() {
-            if field.kind == 11
-                && !field.repeated
-                && field.type_name.as_ref().is_some_and(|name| name == message)
-            {
-                found = Some(field);
-                break;
+        let mut i = 0;
+        while i < self.fields.len() {
+            let field = &self.fields[i];
+            let matches_msg = match &field.type_name {
+                Some(name) => *name == *message,
+                None => false,
+            };
+            if field.kind == 11 && !field.repeated && matches_msg {
+                return Ok(&self.fields[i]);
             }
+            i += 1;
         }
-        found.ok_or(Error::InvalidMethodShape)
+        Err(Error::InvalidMethodShape)
     }
 
     fn repeated_message_field(&self, name: &Text) -> Result<Text, Error> {
