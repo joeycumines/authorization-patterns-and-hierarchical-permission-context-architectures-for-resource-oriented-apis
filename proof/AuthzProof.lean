@@ -12,6 +12,7 @@ public import AuthzProof.Utf8
 public import AuthzProof.NameBytes
 public import AuthzProof.NameParse
 public import AuthzProof.Pattern
+public import AuthzProof.Region
 public import AuthzProof.Hierarchy
 public import AuthzProof.Policy
 public import AuthzProof.Selection

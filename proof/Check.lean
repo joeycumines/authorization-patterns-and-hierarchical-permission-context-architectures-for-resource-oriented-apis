@@ -16,6 +16,7 @@ import all AuthzProof.Utf8
 import all AuthzProof.NameBytes
 import all AuthzProof.NameParse
 import all AuthzProof.Pattern
+import all AuthzProof.Region
 import all AuthzProof.Evidence
 import all AuthzProof.Decision
 import all AuthzProof.Preview
