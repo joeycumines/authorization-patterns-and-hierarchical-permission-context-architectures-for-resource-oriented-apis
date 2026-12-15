@@ -7,6 +7,8 @@ import all AuthzProof.Varint
 import all AuthzProof.Fixed
 import all AuthzProof.Field
 import all AuthzProof.Frame
+import all AuthzProof.Json
+import all AuthzProof.Binary
 import all AuthzProof.Segments
 import all AuthzProof.Laws
 import all AuthzProof.Utf8
