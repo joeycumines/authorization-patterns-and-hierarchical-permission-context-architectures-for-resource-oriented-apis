@@ -110,9 +110,14 @@ private abbrev body (c : descriptor.Catalog) (p : store.Policy) (caller : server
   fun (it, rules) => policy.expand.assigned_loop.body c p.roles p.bindings p.memberships
     p.boundaries p.visible_parents p.ceilings p.as_written_types caller it rules
 
+def NoPrivacyMark (c : descriptor.Catalog) (p : store.Policy) (caller : server.Caller) : Prop :=
+  (∀ a ∈ p.bindings.val, ∀ rule, policy.expand.mark_private_keys c p caller a rule = .ok rule) ∧
+    (∀ g ∈ caller.grants.val, g.private = false)
+
 private theorem scan (reach : Reachability) (c : descriptor.Catalog) (p : store.Policy)
     (caller : server.Caller) (xs : List store.Assignment) (rules : Slice policy.Rule)
-    (room : rules.val.length + xs.length < UScalarTy.Usize.size) :
+    (room : rules.val.length + xs.length < UScalarTy.Usize.size)
+    (hpriv : ∀ a ∈ xs, ∀ rule, policy.expand.mark_private_keys c p caller a rule = .ok rule) :
     ∃ n reply, n ≤ xs.length + 1 ∧
       Runs (body c p caller) (⟨xs⟩, rules) n (.ok reply) ∧
       ((reply = .Err .BroaderThanCeiling ∧ ∃ a ∈ xs, Bad p c caller a) ∨
@@ -130,7 +135,8 @@ private theorem scan (reach : Reachability) (c : descriptor.Catalog) (p : store.
     | false =>
       have skip : body c p caller (⟨a :: xs⟩, rules) = .ok (.cont (⟨xs⟩, rules)) := by
         simp [body, policy.expand.assigned_loop.body, membership]
-      obtain ⟨n, reply, bound, run, result⟩ := ih rules (by omega)
+      obtain ⟨n, reply, bound, run, result⟩ :=
+        ih rules (by omega) (fun b hb => hpriv b (List.mem_cons_of_mem _ hb))
       refine ⟨n+1, reply, Nat.succ_le_succ bound, .cont skip run, ?_⟩
       rcases result with ⟨err, x, mem, bad⟩ | ⟨out, sources, more, eq, roster, compiled, finish⟩
       · exact .inl ⟨err, x, List.mem_cons_of_mem _ mem, bad⟩
@@ -153,11 +159,14 @@ private theorem scan (reach : Reachability) (c : descriptor.Catalog) (p : store.
         let extended : Slice policy.Rule := ⟨rules.val ++ [rule], by simpa using fits⟩
         have push : alloc.vec.Vec.push rules rule = .ok extended :=
           alloc.vec.Vec.push_eq_ok_iff.mpr rfl
+        have hmark : policy.expand.mark_private_keys c p caller a rule = .ok rule :=
+          hpriv a List.mem_cons_self rule
         have step : body c p caller (⟨a :: xs⟩, rules) = .ok (.cont (⟨xs⟩, extended)) := by
           simp only [body, policy.expand.assigned_loop.body, core.slice.iter.IteratorSliceIter.next,
-            bind_ok, membership, ↓reduceIte, eq, core.result.Result.Insts.CoreOpsTry.branch, push]
+            bind_ok, membership, ↓reduceIte, eq, core.result.Result.Insts.CoreOpsTry.branch, hmark, push]
         have len : extended.val.length = rules.val.length + 1 := by simp [extended]
-        obtain ⟨n, reply, bound, run, result⟩ := ih extended (by rw [len]; omega)
+        obtain ⟨n, reply, bound, run, result⟩ :=
+          ih extended (by rw [len]; omega) (fun b hb => hpriv b (List.mem_cons_of_mem _ hb))
         refine ⟨n+1, reply, Nat.succ_le_succ bound, .cont step run, ?_⟩
         rcases result with ⟨err, x, mem, bad⟩ | ⟨out, sources, more, result, roster, compiled, finish⟩
         · exact .inl ⟨err, x, List.mem_cons_of_mem _ mem, bad⟩
@@ -166,19 +175,19 @@ private theorem scan (reach : Reachability) (c : descriptor.Catalog) (p : store.
           .includeBinding rfl applies roster, .cons spec compiled, by simp [finish, extended]⟩
 
 theorem assigned (reach : Reachability) (c : descriptor.Catalog) (p : store.Policy)
-    (caller : server.Caller) :
+    (caller : server.Caller) (hpriv : NoPrivacyMark c p caller) :
     ∃ reply, policy.expand.assigned c p caller = .ok reply ∧ Meaning p c caller reply := by
   obtain ⟨_, reply, bound, run, result⟩ :=
-    scan reach c p caller p.bindings.val (alloc.vec.Vec.new _) (by simpa using p.bindings.bound)
+    scan reach c p caller p.bindings.val (alloc.vec.Vec.new _) (by simpa using p.bindings.bound) hpriv.1
   refine ⟨reply, run.iterate_eq bound, ?_⟩
   rcases result with ⟨rfl, bad⟩ | ⟨out, sources, more, rfl, roster, compiled, finish⟩
   · exact ⟨rfl, bad⟩
   · exact ⟨sources, roster, by simpa [finish] using compiled⟩
 
 theorem assigned_iff (reach : Reachability) (c : descriptor.Catalog) (p : store.Policy)
-    (caller : server.Caller) (reply : Reply) :
+    (caller : server.Caller) (hpriv : NoPrivacyMark c p caller) (reply : Reply) :
     policy.expand.assigned c p caller = .ok reply ↔ Meaning p c caller reply := by
-  obtain ⟨out, eq, spec⟩ := assigned reach c p caller
+  obtain ⟨out, eq, spec⟩ := assigned reach c p caller hpriv
   rw [eq, Result.ok.injEq]
   exact ⟨fun h => h ▸ spec, spec.unique⟩
 

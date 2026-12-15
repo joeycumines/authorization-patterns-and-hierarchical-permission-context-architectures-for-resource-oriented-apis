@@ -41,7 +41,7 @@ def Choice (c : descriptor.Catalog) (p : store.Policy) (authoring : Bool) :
   | .Selectors xs => Authoring.SelectorMeaning c xs authoring
 
 def Additive (g : policy.Grant) : Prop :=
-  g.effect = .Permit ∧ g.predicate = none ∧ g.may_error = false ∧ g.private = false
+  g.effect = .Permit ∧ g.predicate = none ∧ g.may_error = false
 
 def PredicateOK (g : policy.Grant) : Prop :=
   ∀ pred, g.predicate = some pred → pred.val ≠ []

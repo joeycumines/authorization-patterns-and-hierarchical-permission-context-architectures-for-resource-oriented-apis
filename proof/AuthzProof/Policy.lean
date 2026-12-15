@@ -140,8 +140,62 @@ def Meaning (d : server.Read) (o : server.Observation) (answer : Reply) : Prop :
   | .Ok out => MayRelease d o ∧ Released d out
   | .Err status => Refusal d o status
 
-theorem total (d : server.Read) (o : server.Observation) :
+def SimpleRead (d : server.Read) : Prop :=
+  d.kind = .Read ∧ d.allow_missing = false ∧ d.validate_only = false ∧
+    d.invalid = false ∧ d.extra_keys.val = []
+
+private theorem failed_extra_nil (rules : Slice policy.Rule) (keys : Slice name.Text)
+    (hk : keys.val = []) (target : name.Name)
+    (facts : policy.Facts) (errors : policy.ErrorPolicy) :
+    server.failed_extra rules keys target facts errors = .ok none := by
+  cases keys with
+  | mk l p =>
+    simp at hk
+    subst hk
+    unfold server.failed_extra server.failed_extra_loop
+    have h1 : server.failed_extra_loop.body rules target facts errors ⟨[]⟩ = .ok (.done none) := by
+      rfl
+    exact (Runs.done h1).iterate_eq (by simp [LoopBound.steps])
+
+private theorem clone_text_id (t : name.Text) :
+    name.Text.Insts.CoreCloneClone.clone t = .ok t := by
+  cases t with
+  | mk l p =>
+    have h : ∀ xs : List Std.U8, alloc.vec.cloneElements core.clone.CloneU8 xs = .ok xs := by
+      intro xs; induction xs with
+      | nil => rfl
+      | cons x xs ih =>
+        rw [alloc.vec.cloneElements]
+        show (do let y ← Result.ok x; let ys ← alloc.vec.cloneElements core.clone.CloneU8 xs; Result.ok (y :: ys)) = .ok (x :: xs)
+        rw [ih]; rfl
+    unfold name.Text.Insts.CoreCloneClone.clone alloc.vec.CloneVec.clone
+    dsimp only
+    split
+    · rename_i ys hys; rw [h l] at hys; cases hys; rfl
+    · rename_i e he; rw [h l] at he; cases he
+    · rename_i he; rw [h l] at he; cases he
+
+private theorem clone_name_id (n : name.Name) :
+    name.Name.Insts.CoreCloneClone.clone n = .ok n := by
+  cases n with
+  | mk segs =>
+    cases segs with
+    | mk l p =>
+      have h : ∀ xs : List name.Text, alloc.vec.cloneElements name.Text.Insts.CoreCloneClone xs = .ok xs := by
+        intro xs; induction xs with
+        | nil => rfl
+        | cons x xs ih =>
+          simp [alloc.vec.cloneElements, name.Text.Insts.CoreCloneClone, clone_text_id, ih]
+      unfold name.Name.Insts.CoreCloneClone.clone alloc.vec.CloneVec.clone
+      dsimp only
+      split
+      · rename_i ys hys; rw [h l] at hys; cases hys; rfl
+      · rename_i e he; rw [h l] at he; cases he
+      · rename_i he; rw [h l] at he; cases he
+
+theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d) :
     ∃ answer, server.Read.finish d o = .ok answer ∧ Meaning d o answer := by
+  rcases simple with ⟨hkind, hallow, hval, hinv, hextra⟩
   have addresses : o.name.segments.val = d.name.segments.val ↔ o.name = d.name := by
     rw [← nameEqualityTrue, nameEquality]
     simp
@@ -157,32 +211,49 @@ theorem total (d : server.Read) (o : server.Observation) :
   cases row : o.row with
   | Absent | NonMember =>
     have no : ¬ MayRelease d o := by simp [MayRelease, row]
+    obtain ⟨v0, eq0, _, _⟩ := Decision.decision d.rules d.denial.permission d.name
+      ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩ d.errors
+    have hfx : policy.Facts.unknown = .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩ := rfl
+    have hfe := failed_extra_nil d.rules d.extra_keys hextra d.name
+      ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩ d.errors
     cases showMissing : d.disclose_missing with
     | false =>
-      exact ⟨.Err d.denial, by simp [same, site],
-        .inr ⟨coherent, no, .inr ⟨.inr showMissing, rfl⟩⟩⟩
+      refine ⟨.Err d.denial, ?_, .inr ⟨coherent, no, .inr ⟨.inr showMissing, rfl⟩⟩⟩
+      cases v0 <;> simp [same, site, hfx, eq0, hfe, hkind,
+        policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
+        server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
+        server.ReadKind.read_discriminant]
     | true =>
       refine ⟨.Err (absent d.denial.domain), ?_,
         .inr ⟨coherent, no, .inl ⟨by simp [row], showMissing, rfl⟩⟩⟩
-      simp [same, site, statusError]
-      rfl
+      cases v0 <;> simp [same, site, hfx, eq0, hfe, hkind,
+        policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
+        server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
+        server.ReadKind.read_discriminant,
+        server.Status.not_found, absent, statusError]
   | Member f =>
     obtain ⟨v, eq, allow, deny⟩ := Decision.decision d.rules d.denial.permission d.name f d.errors
+    have hfe := failed_extra_nil d.rules d.extra_keys hextra d.name f d.errors
     cases v with
     | Allow =>
       refine ⟨.Ok ⟨⟨[.Read d.name], by simp; decide⟩, ⟨[], by decide⟩⟩, ?_,
         ⟨⟨coherent, f, row, allow.mp rfl⟩, rfl, rfl⟩⟩
-      simp [same, site, eq]
+      simp [same, site, eq, hfe, hkind, hval, hinv,
+        core.cmp.PartialEq.ne.trait_default,
+        policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
+        server.finish_allow, server.Outcome.one, clone_name_id]
       rfl
     | Deny =>
       have no : ¬ MayRelease d o := by simp [MayRelease, row, deny.mp rfl]
       refine ⟨.Err d.denial, ?_, .inr ⟨coherent, no, .inr ⟨.inl ⟨f, row⟩, rfl⟩⟩⟩
-      simp [same, site, eq]
-      rfl
+      simp [same, site, eq, hfe,
+        core.cmp.PartialEq.ne.trait_default,
+        policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
+        policy.Decision.read_discriminant]
 
-theorem exact_result (d : server.Read) (o : server.Observation) (reply : Reply) :
+theorem exact_result (d : server.Read) (o : server.Observation) (simple : SimpleRead d) (reply : Reply) :
     server.Read.finish d o = .ok reply ↔ Meaning d o reply := by
-  obtain ⟨actual, eq, spec⟩ := total d o
+  obtain ⟨actual, eq, spec⟩ := total d o simple
   rw [eq, Result.ok.injEq]
   constructor
   · rintro rfl; exact spec

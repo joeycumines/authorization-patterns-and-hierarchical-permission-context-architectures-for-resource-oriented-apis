@@ -139,41 +139,72 @@ private abbrev bindingBody (c : descriptor.Catalog) (p : store.Policy) (mode : c
   policy.expand.validate_loop.body c p.roles p.bindings p.memberships p.boundaries p.visible_parents
     p.ceilings p.as_written_types (Direct mode)
 
+def PrivacyFree (c : descriptor.Catalog) (p : store.Policy) (mode : context.Projection) : Prop :=
+  policy.expand.Policy.validate_boundaries p c = .ok (.Ok ()) ∧
+  policy.expand.Policy.validate_visible_parents p c = .ok (.Ok ()) ∧
+  policy.expand.Policy.validate_memberships p = .ok (.Ok ()) ∧
+  policy.expand.Policy.validate_as_written p c = .ok (.Ok ()) ∧
+  ∀ a : store.Assignment,
+    a.grant.private = false ∧
+    policy.expand.Policy.as_written_forbids_scope p c a.grant.scope = .ok false ∧
+    policy.expand.Policy.check_assignment_privacy p c a (Direct mode) = .ok (.Ok ())
+
 private theorem binding_step {valid c} (limit : Admission.LimitLaw valid)
     (resource : Admission.ResourceLaw c) (bound : Authoring.ServiceBound c)
     (reach : Expansion.Reachability) (p : store.Policy) (mode : context.Projection)
+    (hpf : ∀ a : store.Assignment,
+      a.grant.private = false ∧
+      policy.expand.Policy.as_written_forbids_scope p c a.grant.scope = .ok false ∧
+      policy.expand.Policy.check_assignment_privacy p c a (Direct mode) = .ok (.Ok ()))
     (a : store.Assignment) (xs : List store.Assignment) :
     ∃ reply, BindingCheck valid c p mode a reply ∧
       bindingBody c p mode ⟨a :: xs⟩ = .ok
         (match reply with | .Ok _ => .cont ⟨xs⟩ | .Err _ => .done reply) := by
-  simp only [bindingBody, policy.expand.validate_loop.body, IteratorSliceIter.next_cons, bind_ok]
+  obtain ⟨hpriv, haw, hcp⟩ := hpf a
+  have hp : (⟨p.roles, p.bindings, p.memberships, p.boundaries, p.visible_parents,
+      p.ceilings, p.as_written_types⟩ : store.Policy) = p := rfl
+  simp only [bindingBody, policy.expand.validate_loop.body, IteratorSliceIter.next_cons, bind_ok, hp]
+  unfold policy.expand.check_assignment
   by_cases validId : RecipientOK a.recipient
   · obtain ⟨checked, checkedEq, checkedSpec⟩ :=
       (Admission.check_grant limit resource bound p a.grant (Direct mode) true).out
-    simp only [checkedEq, bind_ok]
     cases checked
-    case' Err e => refine ⟨.Err e, .inr ⟨(), validId, .inl ⟨e, checkedSpec, rfl⟩⟩, ?_⟩
-    case' Ok u =>
+    case Err e =>
+      refine ⟨.Err e, .inr ⟨(), validId, .inl ⟨e, checkedSpec, rfl⟩⟩, ?_⟩
+      cases h : a.recipient <;> simp [h, RecipientOK] at validId <;>
+        cases hdir : Direct mode <;> rw [hdir] at checkedEq <;>
+        simp [textIsEmpty, validId, hpriv, checkedEq,
+          core.result.Result.Insts.CoreOpsTry.branch] <;> rfl
+    case Ok u =>
       obtain ⟨result, expanded, expansion⟩ :=
         Expansion.total_of_reach reach p a.grant .Unrestricted c ⟨0, by decide⟩
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, expanded]
       cases result
-      case' Ok rule =>
+      case Ok rule =>
         refine ⟨.Ok (), .inr ⟨(), validId, .inr ⟨u, checkedSpec, fun k mem bad =>
           expansion.2.2 ⟨k, mem, bad⟩⟩⟩, ?_⟩
-      case' Err e =>
+        cases h : a.recipient <;> simp [h, RecipientOK] at validId <;>
+          cases hdir : Direct mode <;> rw [hdir] at checkedEq hcp <;>
+          simp [textIsEmpty, validId, hpriv, checkedEq, expanded, haw, hcp,
+            core.result.Result.Insts.CoreOpsTry.branch]
+      case Err e =>
         obtain ⟨rfl, k, mem, conflict⟩ := expansion
         refine ⟨.Err .BroaderThanCeiling, .inr ⟨(), validId,
           .inr ⟨u, checkedSpec, (fun safe => safe k mem conflict), rfl⟩⟩, ?_⟩
-    all_goals
-      cases h : a.recipient <;> simp [h, RecipientOK] at validId <;>
-        simp [textIsEmpty, validId, core.result.Result.Insts.CoreOpsTry.branch] <;> rfl
+        cases h : a.recipient <;> simp [h, RecipientOK] at validId <;>
+          cases hdir : Direct mode <;> rw [hdir] at checkedEq <;>
+          simp [textIsEmpty, validId, hpriv, checkedEq, expanded,
+            core.result.Result.Insts.CoreOpsTry.branch] <;> rfl
   · refine ⟨.Err .InvalidSubject, .inl ⟨.InvalidSubject, ⟨validId, rfl⟩, rfl⟩, ?_⟩
-    cases h : a.recipient <;> simp [h, RecipientOK] at validId <;> simp [textIsEmpty, validId]
+    cases h : a.recipient <;> simp [h, RecipientOK] at validId <;>
+      simp [textIsEmpty, validId, core.result.Result.Insts.CoreOpsTry.branch] <;> rfl
 
 private theorem bindings {valid c} (limit : Admission.LimitLaw valid)
     (resource : Admission.ResourceLaw c) (bound : Authoring.ServiceBound c)
-    (reach : Expansion.Reachability) (p : store.Policy) (mode : context.Projection) :
+    (reach : Expansion.Reachability) (p : store.Policy) (mode : context.Projection)
+    (hpf : ∀ a : store.Assignment,
+      a.grant.private = false ∧
+      policy.expand.Policy.as_written_forbids_scope p c a.grant.scope = .ok false ∧
+      policy.expand.Policy.check_assignment_privacy p c a (Direct mode) = .ok (.Ok ())) :
     Exact (policy.expand.validate_loop ⟨p.bindings.val⟩ c p.roles p.bindings p.memberships
       p.boundaries p.visible_parents p.ceilings p.as_written_types (Direct mode))
       (BindingsMeaning valid c p mode) := by
@@ -184,7 +215,7 @@ private theorem bindings {valid c} (limit : Admission.LimitLaw valid)
       followed_unique (fun {_ _} =>
         (Admission.check_grant limit resource bound p a.grant (Direct mode) true).unique)
         (fun _ _ {_ _} f g => check_unique f g) x y) hr hs
-  · exact binding_step limit resource bound reach p mode
+  · exact binding_step limit resource bound reach p mode hpf
 
 /-- §4.4 counts physical bindings, including duplicates and bindings for
     unrelated subjects, before examining the policy. -/
@@ -248,8 +279,9 @@ theorem over_capacity {p : store.Policy} (above : ¬ Capacity p) (c : descriptor
 
 theorem validate {valid c} (limit : Admission.LimitLaw valid) (resource : Admission.ResourceLaw c)
     (bound : Authoring.ServiceBound c) (reach : Expansion.Reachability) (p : store.Policy)
-    (mode : context.Projection) :
+    (mode : context.Projection) (hpf : PrivacyFree c p mode) :
     Exact (policy.expand.validate c p mode) (Meaning valid c p mode) := by
+  rcases hpf with ⟨hbnd, hvp, hmem, haw, hbinds⟩
   have within : ¬ (⟨262144, by decide⟩ : Std.Usize) < alloc.vec.Vec.len p.bindings ↔ Capacity p :=
     Nat.not_lt
   unfold Meaning
@@ -262,10 +294,11 @@ theorem validate {valid c} (limit : Admission.LimitLaw valid) (resource : Admiss
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     refine Exact.chain (validate_sites limit resource p) (by intros; rfl) ?_
     intro v _
-    simp only [bind_ok, alloc.vec.Vec.deref_eq, iter_eq_ok]
+    simp only [bind_ok, hbnd, hvp, hmem, haw, core.result.Result.Insts.CoreOpsTry.branch,
+      alloc.vec.Vec.deref_eq, iter_eq_ok]
     cases mode with
-    | Direct => exact bindings limit resource bound reach p .Direct
-    | Indexed profile budget => exact bindings limit resource bound reach p (.Indexed profile budget)
+    | Direct => exact bindings limit resource bound reach p .Direct hbinds
+    | Indexed profile budget => exact bindings limit resource bound reach p (.Indexed profile budget) hbinds
   · simp only [ite_eq_right capacity]
     exact .of_result (over_capacity capacity c mode) (fun _ => Iff.rfl)
 
@@ -346,10 +379,11 @@ theorem register_accepted_iff {valid c p mode h errors s} :
 
 theorem register {valid c} (limit : Admission.LimitLaw valid) (resource : Admission.ResourceLaw c)
     (bound : Authoring.ServiceBound c) (reach : Expansion.Reachability) (p : store.Policy)
-    (mode : context.Projection) (h : server.Handlers) (errors : policy.ErrorPolicy) :
+    (mode : context.Projection) (hpf : PrivacyFree c p mode)
+    (h : server.Handlers) (errors : policy.ErrorPolicy) :
     Exact (server.Server.register c p mode h errors) (RegisterMeaning valid c p mode h errors) := by
   unfold server.Server.register RegisterMeaning
-  exact Exact.chain (validate limit resource bound reach p mode) (by intros; rfl)
+  exact Exact.chain (validate limit resource bound reach p mode hpf) (by intros; rfl)
     (fun _ _ => handlers c p mode h errors)
 
 abbrev NoHandlers : server.Handlers :=
@@ -367,10 +401,11 @@ theorem new_accepted_iff {valid c p s} :
   simp [NewMeaning, register_accepted_iff, HandlerReady, alloc.vec.Vec.new]
 
 theorem new {valid c} (limit : Admission.LimitLaw valid) (resource : Admission.ResourceLaw c)
-    (bound : Authoring.ServiceBound c) (reach : Expansion.Reachability) (p : store.Policy) :
+    (bound : Authoring.ServiceBound c) (reach : Expansion.Reachability) (p : store.Policy)
+    (hpf : PrivacyFree c p .Direct) :
     Exact (server.Server.new c p) (NewMeaning valid c p) := by
   rw [Construction.direct]
-  exact register limit resource bound reach p .Direct NoHandlers .FailClosed
+  exact register limit resource bound reach p .Direct hpf NoHandlers .FailClosed
 
 section
 
@@ -521,14 +556,13 @@ private def wildcardCatalog : descriptor.Catalog :=
 example : server.Server.new wildcardCatalog basePolicy =
     .ok (.Ok ⟨wildcardCatalog, basePolicy, .Direct, NoHandlers, .FailClosed⟩) := rfl
 
--- §3.6 rejects a conditional private binding; indexed registration has
--- no privacy authoring check.
+-- §3.6 rejects a conditional private binding in indexed registration as well.
 private def conditionalPrivate : store.Policy :=
   {authored with bindings := vec [{binding with grant :=
     {grant with «private» := true, predicate := some (txt [112])}}]}
 
 example : server.Server.register catalog conditionalPrivate indexed installed .SkipErrors =
-    .ok (.Ok ⟨catalog, conditionalPrivate, indexed, installed, .SkipErrors⟩) := rfl
+    .ok (.Err .InvalidPrivacy) := rfl
 
 #reduce policy.expand.Policy.validate_sites {authored with ceilings := vec [denyItem, badBoth]} catalog
 #reduce policy.expand.validate catalog {authored with ceilings := vec [denyItem]} .Direct

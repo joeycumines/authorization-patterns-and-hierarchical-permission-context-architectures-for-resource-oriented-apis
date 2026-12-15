@@ -276,111 +276,140 @@ private def Screened (outside blockedEffect : Prop)
     | .Ceiling => outside
     | .Effect => ¬ outside ∧ blockedEffect
 
-private theorem availability_runs (eq : TextEquality) (ceiling : policy.Ceiling)
-    (effect : descriptor.MethodEffect) (requirements : List descriptor.Requirement) :
-    ∃ n outcome, n ≤ requirements.length + 1 ∧
-      Runs (client.Method.availability_loop.body effect ceiling) ⟨requirements⟩ n (.ok outcome) ∧
-      Screened (OutsideCeiling requirements ceiling) (EffectExcluded effect ceiling) outcome := by
-  induction requirements with
-  | nil =>
-    obtain ⟨ro, readEq, readSpec⟩ := read_only ceiling
-    obtain ⟨other, effectNe, effectSpec⟩ := method_effect_ne effect .ReadOnly
-    have blocked : (ro && other) = true ↔ EffectExcluded effect ceiling := by
-      simp [EffectExcluded, readSpec, effectSpec]
-    cases h : ro && other with
-    | false =>
-      refine ⟨1, .Ok (), Nat.le_refl _, .done ?_, ?_⟩
-      · cases ro <;> cases other <;>
-          simp_all [client.Method.availability_loop.body]
-      · intro reason
-        cases reason <;> simp [OutsideCeiling, ← blocked, h]
-    | true =>
-      refine ⟨1, .Err .Effect, Nat.le_refl _, .done ?_, ?_⟩
-      · cases ro <;> cases other <;>
-          simp_all [client.Method.availability_loop.body]
-      · intro reason
-        cases reason <;> simp [OutsideCeiling, ← blocked, h]
-  | cons req requirements ih =>
+private theorem unconditional_runs (eq : TextEquality) (method : descriptor.Method)
+    (ceiling : policy.Ceiling) :
+    ∀ k (r : Std.Usize), method.requirements.val.length - r.val = k →
+      ∃ n b, n ≤ k + 1 ∧
+        Runs (client.unconditional_ceiling_denies_loop.body method ceiling) r n (.ok b) ∧
+        (b = true ↔ OutsideCeiling (method.requirements.val.drop r.val) ceiling) := by
+  intro k
+  induction k with
+  | zero =>
+    intro r hk
+    have hge : method.requirements.val.length ≤ r.val := by omega
+    have hlt : ¬ (r < alloc.vec.Vec.len method.requirements) := by
+      show ¬ (r.val < method.requirements.val.length); omega
+    have hdrop : method.requirements.val.drop r.val = [] := List.drop_eq_nil_of_le hge
+    refine ⟨1, false, Nat.le_refl _, .done ?_, ?_⟩
+    · simp [client.unconditional_ceiling_denies_loop.body, hlt]
+    · simp [OutsideCeiling, hdrop]
+  | succ k ih =>
+    intro r hk
+    have hltNat : r.val < method.requirements.val.length := by omega
+    have hlt : r < alloc.vec.Vec.len method.requirements := hltNat
+    have hroom : r.val + 1 < UScalarTy.Usize.size := by
+      have := method.requirements.bound
+      omega
+    let r1 : Std.Usize := ⟨r.val + 1, hroom⟩
+    have hadd := UScalar.add_of_lt r (⟨1, by decide⟩ : Std.Usize) hroom
+    have hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.Requirement)
+        method.requirements r = .ok (method.requirements.val[r.val]'hltNat) := by
+      rw [alloc.vec.Vec.index_usize_eq, alloc.vec.Vec.deref_eq]
+      exact Slice.index_usize_of_lt _ _ hltNat
+    let req := method.requirements.val[r.val]'hltNat
+    have hdrop : method.requirements.val.drop r.val = req :: method.requirements.val.drop r1.val :=
+      List.drop_eq_getElem_cons hltNat
     obtain ⟨b, permitEq, permitSpec⟩ := permits eq ceiling req.permission
     by_cases passes : req.condition = none → Permits ceiling req.permission
-    · obtain ⟨n, outcome, bound, run, spec⟩ := ih
-      have step : client.Method.availability_loop.body effect ceiling ⟨req :: requirements⟩ =
-          .ok (.cont ⟨requirements⟩) := by
+    · obtain ⟨n, res, bound, run, spec⟩ := ih r1 (by simp [r1]; omega)
+      have step : client.unconditional_ceiling_denies_loop.body method ceiling r = .ok (.cont r1) := by
         by_cases unconditional : req.condition = none
-        · simp [client.Method.availability_loop.body, unconditional, permitEq,
-            permitSpec.mpr (passes unconditional)]
+        · simp [client.unconditional_ceiling_denies_loop.body, hlt, hidx, req, unconditional,
+            permitEq, permitSpec.mpr (passes unconditional), hadd, r1]
         · have conditional : core.option.Option.is_none req.condition = false := by
             cases h : req.condition <;> simp_all
-          simp [client.Method.availability_loop.body, conditional]
-      refine ⟨n + 1, outcome, Nat.succ_le_succ bound, .cont step run, ?_⟩
+          simp [client.unconditional_ceiling_denies_loop.body, hlt, hidx, req, conditional, hadd, r1]
+      refine ⟨n + 1, res, Nat.succ_le_succ bound, .cont step run, ?_⟩
       have headPasses : ¬ (req.condition = none ∧ ¬ Permits ceiling req.permission) :=
         fun ⟨unconditional, denied⟩ => denied (passes unconditional)
-      simpa [OutsideCeiling, exists_mem_cons, headPasses] using spec
+      simpa [hdrop, OutsideCeiling, exists_mem_cons, headPasses] using spec
     · have unconditional : req.condition = none :=
         Classical.byContradiction fun h => passes (fun h' => (h h').elim)
       have denied : ¬ Permits ceiling req.permission := fun h => passes (fun _ => h)
       have isFalse : b = false := by cases b <;> simp_all
-      refine ⟨1, .Err .Ceiling, Nat.succ_le_succ (Nat.zero_le _), .done ?_, ?_⟩
-      · simp [client.Method.availability_loop.body, unconditional, permitEq, isFalse]
-      · intro reason
-        cases reason <;> simp [OutsideCeiling, unconditional, denied]
+      refine ⟨1, true, Nat.succ_le_succ (Nat.zero_le _), .done ?_, ?_⟩
+      · simp [client.unconditional_ceiling_denies_loop.body, hlt, hidx, req, unconditional,
+          permitEq, isFalse]
+      · simp [hdrop, OutsideCeiling, unconditional, denied]
 
-private theorem availability_scan (eq : TextEquality) (ceiling : policy.Ceiling)
-    (effect : descriptor.MethodEffect) (reqs : List descriptor.Requirement) :
-    ∃ outcome, client.Method.availability_loop ⟨reqs⟩ effect ceiling = .ok outcome ∧
-      Screened (OutsideCeiling reqs ceiling) (EffectExcluded effect ceiling) outcome := by
-  obtain ⟨n, outcome, bound, run, spec⟩ := availability_runs eq ceiling effect reqs
-  exact ⟨outcome, run.iterate_eq bound, spec⟩
+private theorem unconditional_spec (eq : TextEquality) (method : descriptor.Method)
+    (ceiling : policy.Ceiling) :
+    ∃ b, client.unconditional_ceiling_denies method ceiling (⟨0, by decide⟩ : Std.Usize) = .ok b ∧
+      (b = true ↔ OutsideCeiling method.requirements.val ceiling) := by
+  obtain ⟨n, b, bound, run, spec⟩ :=
+    unconditional_runs eq method ceiling method.requirements.val.length ⟨0, by decide⟩ (by simp)
+  have hloop : client.unconditional_ceiling_denies_loop method ceiling ⟨0, by decide⟩ = .ok b := by
+    unfold client.unconditional_ceiling_denies_loop
+    have hbound : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
+      have := method.requirements.bound
+      simp [LoopBound.steps]
+      omega
+    exact run.iterate_eq hbound
+  exact ⟨b, hloop, by simpa using spec⟩
 
 private theorem availability_witness (eq : TextEquality) (method : descriptor.Method)
     (ceiling : policy.Ceiling) :
     ∃ outcome, client.Method.availability method ceiling = .ok outcome ∧
       ∀ reason, outcome = .Err reason ↔ ExclusionReason method ceiling reason := by
+  obtain ⟨ro, readEq, readSpec⟩ := read_only ceiling
+  obtain ⟨other, effectNe, effectSpec⟩ := method_effect_ne method.effect .ReadOnly
   cases h : method.disposition with
   | Unimplemented =>
     refine ⟨.Err .Unimplemented, by simp [client.Method.availability, h], ?_⟩
     intro reason
     cases reason <;> simp [ExclusionReason, CeilingExcluded, h]
   | Requirements =>
-    obtain ⟨outcome, result, spec⟩ := availability_scan eq ceiling method.effect
-      method.requirements.val
-    refine ⟨outcome, by simpa [client.Method.availability, h] using result, ?_⟩
-    intro reason
-    cases reason with
-    | Unimplemented => simpa [ExclusionReason, CeilingExcluded, h] using spec .Unimplemented
-    | Ceiling => simpa [ExclusionReason, CeilingExcluded, h] using spec .Ceiling
-    | Effect =>
-      simpa [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, EffectExcluded, h] using spec .Effect
+    obtain ⟨denied, deniedEq, deniedSpec⟩ := unconditional_spec eq method ceiling
+    cases denied with
+    | true =>
+      refine ⟨.Err .Ceiling, by simp [client.Method.availability, h, deniedEq], ?_⟩
+      intro reason
+      cases reason <;> simp [ExclusionReason, CeilingExcluded, h, deniedSpec.mp rfl]
+    | false =>
+      have notOutside : ¬ OutsideCeiling method.requirements.val ceiling := by
+        intro hc; exact Bool.false_ne_true (deniedSpec.mpr hc)
+      cases ro with
+      | false =>
+        refine ⟨.Ok (), by simp [client.Method.availability, h, deniedEq, readEq], ?_⟩
+        intro reason
+        cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, notOutside, ← readSpec]
+      | true =>
+        cases other with
+        | false =>
+          refine ⟨.Ok (), by simp [client.Method.availability, h, deniedEq, readEq, effectNe], ?_⟩
+          intro reason
+          cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, notOutside, ← effectSpec]
+        | true =>
+          refine ⟨.Err .Effect, by simp [client.Method.availability, h, deniedEq, readEq, effectNe], ?_⟩
+          intro reason
+          cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, notOutside, ← readSpec, ← effectSpec]
   | Undeclared =>
-    obtain ⟨ro, readEq, readSpec⟩ := read_only ceiling
-    obtain ⟨other, effectNe, _⟩ := method_effect_ne method.effect .ReadOnly
-    cases ro
-    · refine ⟨.Ok (), by simp [client.Method.availability, h, readEq], ?_⟩
+    cases ro with
+    | false =>
+      refine ⟨.Ok (), by simp [client.Method.availability, h, readEq], ?_⟩
       intro reason
       cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, ← readSpec]
-    · refine ⟨.Err .Effect, by cases other <;>
+    | true =>
+      refine ⟨.Err .Effect, by cases other <;>
         simp [client.Method.availability, h, readEq, effectNe], ?_⟩
       intro reason
       cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, ← readSpec]
   | HandlerPolicy _ =>
-    obtain ⟨outcome, result, spec⟩ := availability_scan eq ceiling method.effect []
-    refine ⟨outcome, ?_, ?_⟩
-    · obtain ⟨ro, readEq, _⟩ := read_only ceiling
-      obtain ⟨other, effectNe, _⟩ := method_effect_ne method.effect .ReadOnly
-      change iterate (client.Method.availability_loop.body method.effect ceiling) 1 ⟨[]⟩ =
-        .ok outcome at result
-      cases ro <;> cases other <;>
-        simp [iterate, client.Method.availability_loop.body, readEq, effectNe] at result <;>
-        simp [client.Method.availability, h, readEq, effectNe, result]
-    · intro reason
-      cases reason with
-      | Unimplemented =>
-        simpa [ExclusionReason, CeilingExcluded, OutsideCeiling, h] using spec .Unimplemented
-      | Ceiling =>
-        simpa [ExclusionReason, CeilingExcluded, OutsideCeiling, h] using spec .Ceiling
-      | Effect =>
-        simpa [ExclusionReason, CeilingExcluded, OutsideCeiling, UnknownOrUnsafe,
-          EffectExcluded, h] using spec .Effect
+    cases ro with
+    | false =>
+      refine ⟨.Ok (), by simp [client.Method.availability, h, readEq], ?_⟩
+      intro reason
+      cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, ← readSpec]
+    | true =>
+      cases other with
+      | false =>
+        refine ⟨.Ok (), by simp [client.Method.availability, h, readEq, effectNe], ?_⟩
+        intro reason
+        cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, ← effectSpec]
+      | true =>
+        refine ⟨.Err .Effect, by simp [client.Method.availability, h, readEq, effectNe], ?_⟩
+        intro reason
+        cases reason <;> simp [ExclusionReason, CeilingExcluded, UnknownOrUnsafe, h, ← readSpec, ← effectSpec]
 
 private theorem exclusion_reason_iff (method : descriptor.Method) (ceiling : policy.Ceiling) :
     (∃ reason, ExclusionReason method ceiling reason) ↔ Excluded method ceiling := by

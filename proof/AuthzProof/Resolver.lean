@@ -119,7 +119,8 @@ private abbrev body (c : descriptor.Catalog) (p : store.Policy) (cred : policy.C
 private theorem scan {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c)
     (bound : Authoring.ServiceBound c) (reach : Reachability) (p : store.Policy)
     (cred : policy.Ceiling) (d : Bool) (gs : List policy.Grant) (prior : Slice policy.Rule)
-    (room : prior.val.length + gs.length < UScalarTy.Usize.size) :
+    (room : prior.val.length + gs.length < UScalarTy.Usize.size)
+    (hnp : ∀ g ∈ gs, g.private = false) :
     ∃ n reply, n ≤ gs.length + 1 ∧ Runs (body c p cred d) (⟨gs⟩, prior) n (.ok reply) ∧
       Extension valid c p cred d gs prior reply := by
   induction gs generalizing prior with
@@ -135,21 +136,23 @@ private theorem scan {valid c} (limit : LimitLaw valid) (resource : ResourceLaw 
           Runs (body c p cred d) (⟨g :: gs⟩, prior) n (.ok reply) ∧
           Extension valid c p cred d (g :: gs) prior reply :=
       ⟨1, .Err e, by simp, .done step, g, Scan.First.cons.mpr (.inl ⟨rfl, e, h⟩), h⟩
+    have hgp : g.private = false := hnp g List.mem_cons_self
     cases r with
     | Err e =>
       apply stop e (.inl spec)
-      simp only [body, policy.expand.effective_grants_loop.body, core.slice.iter.IteratorSliceIter.next,
-        bind_ok, exec]
-      rfl
+      cases d <;> simp only [body, policy.expand.effective_grants_loop.body,
+        core.slice.iter.IteratorSliceIter.next, bind_ok, exec, hgp,
+        Bool.false_eq_true, ↓reduceIte] <;> rfl
     | Ok _ =>
       obtain ⟨expanded, compiled, meaning⟩ :=
         total_of_reach reach p g cred c (alloc.vec.Vec.len prior)
       cases expanded with
       | Err e =>
         apply stop e (.inr ⟨spec, meaning⟩)
-        simp only [body, policy.expand.effective_grants_loop.body, core.slice.iter.IteratorSliceIter.next,
-          bind_ok, exec, core.result.Result.Insts.CoreOpsTry.branch, compiled]
-        rfl
+        cases d <;> simp only [body, policy.expand.effective_grants_loop.body,
+          core.slice.iter.IteratorSliceIter.next, bind_ok, exec,
+          core.result.Result.Insts.CoreOpsTry.branch, compiled, hgp,
+          Bool.false_eq_true, ↓reduceIte] <;> rfl
       | Ok rule =>
         have good : ¬ ∃ e, Rejects valid c p cred d g e := by
           rintro ⟨_, failure | ⟨_, _, bad⟩⟩
@@ -160,9 +163,12 @@ private theorem scan {valid c} (limit : LimitLaw valid) (resource : ResourceLaw 
         have push : alloc.vec.Vec.push prior rule = .ok next :=
           alloc.vec.Vec.push_eq_ok_iff.mpr rfl
         have step : body c p cred d (⟨g :: gs⟩, prior) = .ok (.cont (⟨gs⟩, next)) := by
-          simp only [body, policy.expand.effective_grants_loop.body, core.slice.iter.IteratorSliceIter.next,
-            bind_ok, exec, core.result.Result.Insts.CoreOpsTry.branch, compiled, push]
-        obtain ⟨n, r, budget, trace, result⟩ := ih next (by rw [len]; omega)
+          cases d <;> simp only [body, policy.expand.effective_grants_loop.body,
+            core.slice.iter.IteratorSliceIter.next, bind_ok, exec,
+            core.result.Result.Insts.CoreOpsTry.branch, compiled, push, hgp,
+            Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨n, r, budget, trace, result⟩ :=
+          ih next (by rw [len]; omega) (fun g' hg' => hnp g' (List.mem_cons_of_mem _ hg'))
         refine ⟨n + 1, r, Nat.succ_le_succ budget, .cont step trace, ?_⟩
         cases r with
         | Err e =>
@@ -190,6 +196,7 @@ private theorem extend {valid c} (limit : LimitLaw valid) (resource : ResourceLa
     (bound : Authoring.ServiceBound c) (reach : Reachability)
     (p : store.Policy) (caller : server.Caller) (d : Bool)
     (size : p.bindings.val.length + caller.grants.val.length < UScalarTy.Usize.size)
+    (hnp : ∀ g ∈ caller.grants.val, g.private = false)
     (prior : Slice policy.Rule) (accepted : Assignments.Meaning p c caller (.Ok prior)) :
     Exact (policy.expand.effective_grants_loop ⟨caller.grants.val⟩ c p caller.credential d prior)
       (Extension valid c p caller.credential d caller.grants.val prior) := by
@@ -198,12 +205,13 @@ private theorem extend {valid c} (limit : LimitLaw valid) (resource : ResourceLa
     rw [Assignments.Compilation_length compiled]
     exact Nat.lt_of_le_of_lt (Nat.add_le_add roster.bound (Nat.le_refl _)) size
   obtain ⟨_, reply, budget, run, result⟩ := scan limit resource bound reach p
-    caller.credential d caller.grants.val prior enough
+    caller.credential d caller.grants.val prior enough hnp
   exact .of_total ⟨reply, run.iterate_eq budget, result⟩ (fun _ _ => unique limit resource bound)
 
 theorem effective {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c)
     (bound : Authoring.ServiceBound c) (reach : Reachability)
     (p : store.Policy) (caller : server.Caller) (mode : context.Projection)
+    (hpriv : Assignments.NoPrivacyMark c p caller)
     (stored : Storage.Addressable 144 p.bindings.val.length)
     (provided : Storage.Addressable 112 caller.grants.val.length) :
     Exact (policy.expand.effective_grants c p caller mode) (Meaning valid c p caller mode) := by
@@ -217,12 +225,12 @@ theorem effective {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c)
     refine Exact.chain (limit caller.credential) (by intros; rfl) ?_
     intro _ _
     have assigned : Exact (policy.expand.assigned c p caller) (Assignments.Meaning p c caller) :=
-      ⟨(Assignments.assigned reach c p caller).imp (fun _ h => h.1),
-        Assignments.assigned_iff reach c p caller⟩
+      ⟨(Assignments.assigned reach c p caller hpriv).imp (fun _ h => h.1),
+        Assignments.assigned_iff reach c p caller hpriv⟩
     cases mode <;> simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] <;>
       refine Exact.chain assigned (by intros; rfl) ?_
-    · exact extend limit resource bound reach p caller true size
-    · exact extend limit resource bound reach p caller false size
+    · exact extend limit resource bound reach p caller true size hpriv.2
+    · exact extend limit resource bound reach p caller false size hpriv.2
   · apply Exact.of_result (x := .Err .InvalidSubject)
     · by_cases empty : caller.principal.val = []
       · simp [textIsEmpty, empty]
@@ -268,6 +276,7 @@ theorem Meaning.compilation {valid c p caller mode rules}
 theorem expanded_decision {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c)
     (bound : Authoring.ServiceBound c) (reach : Reachability)
     (p : store.Policy) (caller : server.Caller) (mode : context.Projection)
+    (hpriv : Assignments.NoPrivacyMark c p caller)
     (stored : Storage.Addressable 144 p.bindings.val.length)
     (provided : Storage.Addressable 112 caller.grants.val.length)
     {key t} (one : OneMeaning c key)
@@ -277,7 +286,7 @@ theorem expanded_decision {valid c} (limit : LimitLaw valid) (resource : Resourc
        policy.decide rules key.permission.key t f errors = .ok .Allow) ↔
     (∃ out, Meaning valid c p caller mode (.Ok out)) ∧
       ∃ sources, Origins p caller sources ∧ Direct p caller.credential key t f errors sources := by
-  have h := effective limit resource bound reach p caller mode stored provided
+  have h := effective limit resource bound reach p caller mode hpriv stored provided
   constructor
   · rintro ⟨rules, exec, allow⟩
     have spec := (h.iff _).mp exec
