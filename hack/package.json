@@ -1,7 +1,0 @@
-{
-  "name": "spec-verification",
-  "private": true,
-  "devDependencies": {
-    "playwright": "1.59.1"
-  }
-}

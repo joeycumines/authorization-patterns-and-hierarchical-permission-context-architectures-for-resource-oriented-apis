@@ -41,14 +41,15 @@ message QueryPermissionContextsRequest {
   // One or more anchors: the service root or resource names.
   repeated Anchor anchors = 2 [(google.api.field_behavior) = REQUIRED];
 
-  // Highest profile the client implements. The server never sends more.
-  // Unspecified means PROFILE_GRANT_SHAPED.
+  // Highest profile the client implements. An omitted or unspecified value
+  // means PROFILE_GRANT_SHAPED.
   Profile max_profile = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // Opaque snapshot_token from a previously accepted snapshot (§3.8).
   // A server that orders snapshots answers from one at least as new,
   // fails with UNAVAILABLE if lagging or on a superseded epoch, or fails
-  // with INVALID_ARGUMENT if the token is malformed. A server computing
+  // with INVALID_ARGUMENT if the token is malformed. A retired replica
+  // cannot serve even when the caller supplies no floor. A server computing
   // every snapshot from one current source ignores it (§3.5, §3.8).
   string min_snapshot_token = 4 [(google.api.field_behavior) = OPTIONAL];
 }
@@ -73,10 +74,12 @@ message QueryPermissionContextsResponse {
 
   // Absolute expiration time of this snapshot (AIP-214, AIP-148): the
   // earliest expiry across every underlying proof and the caller's
-  // session or credential.
+  // session or credential. Millisecond conversions round down, including
+  // for instants before the Unix epoch. Equality with now means expired.
   google.protobuf.Timestamp expire_time = 5;
 
-  // The profile actually used; never above max_profile.
+  // Highest profile the server supports at or below max_profile. A client
+  // accepts either known profile within its requested bound.
   Profile profile = 6;
 
   // Each distinct set of permission keys, once.

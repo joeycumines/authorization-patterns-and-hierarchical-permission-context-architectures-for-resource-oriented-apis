@@ -1,0 +1,81 @@
+#!/bin/sh
+# Use the same Aeneas checkout for the translator and Lake's Lean backend.
+set -eu
+CDPATH='' cd -- "$(dirname "$0")/.."
+die() { printf '%s\n' "$*" >&2; exit 1; }
+[ "$#" = 0 ] || die 'usage: proof/extract.sh'
+
+aeneas=toolchain/aeneas
+charon=toolchain/charon
+for repo in "$aeneas" "$charon"; do
+    [ -f "$repo/.git" ] && [ "$(git -C "$repo" rev-parse HEAD)" = "$(git rev-parse ":$repo")" ] ||
+        die "Initialize $repo at its staged gitlink"
+done
+pin=$(tail -n 1 "$aeneas/charon-pin")
+[ "$pin" = "$(git -C "$charon" rev-parse HEAD)" ] || die 'Charon pin mismatch'
+[ "$pin" = "$(jq -er '.nodes.charon.locked.rev' "$aeneas/flake.lock")" ] || die 'Charon lock mismatch'
+[ "$aeneas/src/charon" -ef "$charon" ] || die 'Link toolchain/aeneas/charon to ../charon'
+for exe in charon charon-driver; do
+    cmp "$charon/bin/$exe" "$charon/charon/target/release/$exe" || die "Rebuild $exe from source"
+done
+cmp "$aeneas/bin/aeneas" "$aeneas/src/_build/default/main.exe" || die 'Rebuild Aeneas from source'
+
+export RUSTUP_TOOLCHAIN=nightly-2026-11-25 RUSTUP_AUTO_INSTALL=0 RUSTUP_NO_UPDATE_CHECK=1
+export CARGO_NET_OFFLINE=true
+if env | grep -Eq '^(RUSTFLAGS|RUSTC[^=]*|CARGO_(ENCODED_RUSTFLAGS|PROFILE_[^=]+|BUILD_[^=]+|TARGET_[^=]+_RUSTFLAGS)|CHARON_TOOLCHAIN_IS_IN_PATH|MIRI_SYSROOT)='; then
+    die 'Remove compiler, profile and sysroot overrides before extracting'
+fi
+[ "$("$charon/bin/charon" version)" = "0.1.341 ($pin)" ] || die 'Wrong Charon build'
+[ "$("$charon/bin/charon" toolchain-version)" = "$RUSTUP_TOOLCHAIN" ] || die 'Wrong Rust toolchain'
+[ "$("$aeneas/bin/aeneas" -version)" = "aeneas $(git -C "$aeneas" describe --always --dirty)" ] ||
+    die 'Rebuild Aeneas from this checkout'
+compiler=$(rustup run "$RUSTUP_TOOLCHAIN" rustc -vV)
+printf '%s\n' "$compiler" | grep -qx 'commit-hash: 739adecd444342128b4ef32cbbd8352856cb1651' ||
+    die 'Wrong rustc build'
+target=$(printf '%s\n' "$compiler" | sed -n 's/^host: //p')
+[ "$target" = aarch64-apple-darwin ] || die 'Review the target model before changing targets'
+# Storage.lean derives a bound for every real (non-ZST) input interval
+# from the system-wide address ceiling, not an assumed process RAM limit.
+printf '%s\n' '#include <mach/vm_param.h>' \
+    '_Static_assert(MACH_VM_MAX_ADDRESS_RAW == 0x00007FFFFE000000ULL, "Review user address limit");' |
+    xcrun clang -arch arm64 -x c -fsyntax-only - || die 'Unexpected Darwin user address space'
+
+out="$(pwd -P)/proof/.lake/translation"
+mkdir -p proof/.lake
+mkdir "$out" || die 'Use a fresh proof build directory'
+sysroot=$(MIRI_SYSROOT="$out/sysroot" rustup run "$RUSTUP_TOOLCHAIN" cargo miri setup --target "$target" --print-sysroot)
+[ "$sysroot" -ef "$out/sysroot" ] && [ -d "$sysroot/lib/rustlib/$target/lib" ] ||
+    die 'Expected a fresh Miri sysroot for the extraction target'
+printf '%s\n' "$compiler" "profile: dev; target: $target; sysroot: $sysroot"
+shasum -a 256 "$charon/bin/charon" "$charon/bin/charon-driver" "$aeneas/bin/aeneas" \
+    "$sysroot/lib/rustlib/$target/.rustc-build-sysroot-hash"
+
+export CARGO_ENCODED_RUSTFLAGS=''
+CARGO_TARGET_DIR="$out/ordinary" cargo build --locked --offline --lib --profile dev \
+    --target "$target" -v --message-format=json-render-diagnostics >"$out/cargo.jsonl"
+metadata=$(jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "authz")
+                     | .filenames[] | select(endswith(".rmeta"))] | unique
+                   | if length == 1 then .[0] else error("Expected one authz rmeta") end' "$out/cargo.jsonl")
+rustc --crate-type lib --edition 2024 --emit metadata --target "$target" \
+    --extern "authz=$metadata" --out-dir "$out" proof/layouts.rs
+export CARGO_TARGET_DIR="$out/target"
+"$charon/bin/charon" cargo --sysroot "$sysroot" --preset aeneas --error-on-warnings \
+    --no-dedup-serialized-ast \
+    --dest-file "$out/authz.llbc" -- --locked --offline --lib --target "$target" --profile dev -v
+jq -e --arg target "$target" '
+    .has_errors == false and .charon_version == "0.1.341" and
+    .translated.crate_name == "authz" and .translated.preset == "Aeneas" and
+    [.translated.target_information[].key] == [$target] and
+    (.translated.target_information[0].value |
+        .target_pointer_size == 8 and .is_little_endian and .panic_strategy == "Unwind") and
+    .translated.runtime_checks == {overflow_checks: true, ub_checks: true, contract_checks: false}
+' "$out/authz.llbc" >/dev/null || die 'Incomplete or mismatched LLBC'
+
+"$aeneas/bin/aeneas" -backend lean -lean-bounded -sequential -emit-json -print-error-emitters -warnings-as-errors \
+    -dest "$out" "$out/authz.llbc"
+# Aeneas can report unknown external definitions without a failing exit code.
+test -s "$out/Authz.lean" || die 'No translation'
+awk '/^[[:space:]]*(axiom|opaque|sorry|noncomputable section|partial_fixpoint)([[:space:]]|$)/ {print; bad=1}
+     END {exit bad}' "$out/Authz.lean" || die 'Unresolved definitions in translation'
+python3 proof/inputs.py "$out"
+mv "$out/Authz.lean" "$out/Generated.lean"

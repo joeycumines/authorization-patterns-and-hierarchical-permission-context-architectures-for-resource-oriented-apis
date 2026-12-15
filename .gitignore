@@ -1,4 +1,4 @@
-/build/proto/
-/build/md/
 /config.mk
-/hack/node_modules/
+/proof/.lake/
+/target/
+/tests/adopter/target/

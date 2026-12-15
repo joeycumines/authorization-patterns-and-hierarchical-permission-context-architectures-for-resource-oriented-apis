@@ -1,0 +1,58 @@
+edition = "2023";
+
+package wire.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard {} };
+  }
+}
+
+message Widget {
+  option (google.api.resource) = {
+    type: "wire.example/Widget"
+    pattern: "widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+enum Closed {
+  option features.enum_type = CLOSED;
+  CLOSED_ZERO = 0;
+  CLOSED_ONE = 1;
+}
+
+enum Open {
+  OPEN_ZERO = 0;
+  OPEN_ONE = 1;
+}
+
+message Child {
+  string label = 1;
+  repeated sint32 values = 2;
+  Child next = 3 [features.message_encoding = DELIMITED];
+}
+
+message GetWidgetRequest {
+  string name = 1 [(google.api.resource_reference).type = "wire.example/Widget"];
+  Child child = 2;
+  Child delimited = 3 [features.message_encoding = DELIMITED];
+  repeated Closed codes = 4;
+  oneof choice {
+    Closed selection = 5;
+    Child alternate = 6;
+  }
+  Open open = 7;
+  string raw = 8 [features.utf8_validation = NONE];
+  fixed32 implicit = 9 [features.field_presence = IMPLICIT];
+  fixed32 explicit = 10;
+  repeated fixed64 words = 11;
+  map<string, Child> by_name = 12;
+}

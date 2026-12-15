@@ -1,0 +1,6 @@
+[submodule "toolchain/aeneas"]
+	path = toolchain/aeneas
+	url = https://github.com/AeneasVerif/aeneas.git
+[submodule "toolchain/charon"]
+	path = toolchain/charon
+	url = https://github.com/AeneasVerif/charon.git

@@ -1,0 +1,8 @@
+[package]
+name = "authz"
+version = "1.8.0"
+edition = "2024"
+license = "MIT"
+description = "Descriptor-based authorization and scoped permission contexts for resource-oriented APIs"
+repository = "https://github.com/joeycumines/authorization-patterns-and-hierarchical-permission-context-architectures-for-resource-oriented-apis"
+include = ["/src", "/tests", "/LICENSE", "/README.md"]
