@@ -31,3 +31,8 @@ public import AuthzProof.Storage
 public import AuthzProof.Construction
 public import AuthzProof.Evolution
 public import AuthzProof.Resolver
+public import AuthzProof.Freshness
+public import AuthzProof.Context
+public import AuthzProof.StorePrivacy
+public import AuthzProof.Server
+public import AuthzProof.Client
