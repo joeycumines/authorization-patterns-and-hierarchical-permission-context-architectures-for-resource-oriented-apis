@@ -6,10 +6,18 @@
 use crate::Text;
 use crate::name::valid_utf8;
 
-pub(crate) const MAX_BYTES: usize = 4_194_304;
-pub(crate) const MAX_DEPTH: usize = 64;
-pub(crate) const MAX_MEMBERS: usize = 4096;
-pub(crate) const MAX_ARRAY_ITEMS: usize = 10_000;
+pub(crate) fn max_bytes() -> usize {
+    4_194_304
+}
+pub(crate) fn max_depth() -> usize {
+    64
+}
+pub(crate) fn max_members() -> usize {
+    4096
+}
+pub(crate) fn max_array_items() -> usize {
+    10_000
+}
 
 pub(crate) struct Document {
     pub nodes: Vec<Value>,
@@ -231,34 +239,36 @@ fn match_literal(bytes: &[u8], at: usize, lit: &[u8]) -> bool {
 }
 
 fn attach(stack: &mut Vec<Container>, node: usize) -> Result<Option<usize>, Error> {
-    let Some(mut parent) = stack.pop() else {
+    let Some(parent) = stack.pop() else {
         return Ok(Some(node));
     };
-    match &mut parent {
-        Container::Array(items) => {
+    let updated = match parent {
+        Container::Array(mut items) => {
             items.push(node);
+            Container::Array(items)
         }
-        Container::Object { members, key } => {
-            let Some(name) = key.take() else {
+        Container::Object { mut members, key } => {
+            let Some(name) = key else {
                 return Err(Error::Syntax);
             };
             members.push((name, node));
+            Container::Object { members, key: None }
         }
-    }
-    stack.push(parent);
+    };
+    stack.push(updated);
     Ok(None)
 }
 
 /// Parse one UTF-8 JSON document with physical byte, depth, member and
 /// array-item limits enforced before schema interpretation.
 pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
-    if bytes.len() > MAX_BYTES {
+    if bytes.len() > max_bytes() {
         return Err(Error::TooLarge);
     }
     if !valid_utf8(bytes) {
         return Err(Error::InvalidUtf8);
     }
-    let array_limit = if response { MAX_BYTES } else { MAX_ARRAY_ITEMS };
+    let array_limit = if response { max_bytes() } else { max_array_items() };
     let mut nodes: Vec<Value> = Vec::new();
     let mut stack: Vec<Container> = Vec::new();
     let mut at = skip_space(bytes, 0);
@@ -272,7 +282,7 @@ pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
             }
             let b = bytes[at];
             if b == b'{' {
-                if stack.len() >= MAX_DEPTH {
+                if stack.len() >= max_depth() {
                     return Err(Error::TooDeep);
                 }
                 at = skip_space(bytes, at + 1);
@@ -298,7 +308,7 @@ pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
                     });
                 }
             } else if b == b'[' {
-                if stack.len() >= MAX_DEPTH {
+                if stack.len() >= max_depth() {
                     return Err(Error::TooDeep);
                 }
                 at = skip_space(bytes, at + 1);
@@ -380,7 +390,7 @@ pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
                         nodes.push(Value::Object(members));
                         root = attach(&mut stack, idx)?;
                     } else if b == b',' {
-                        if members.len() >= MAX_MEMBERS {
+                        if members.len() >= max_members() {
                             return Err(Error::TooManyMembers);
                         }
                         at = skip_space(bytes, at + 1);
@@ -484,7 +494,7 @@ mod tests {
         bad_obj.push('}');
         assert_eq!(parse(bad_obj.as_bytes(), false).err(), Some(Error::TooManyMembers));
 
-        let big = vec![b' '; MAX_BYTES + 1];
+        let big = vec![b' '; max_bytes() + 1];
         assert_eq!(parse(&big, false).err(), Some(Error::TooLarge));
     }
 }

@@ -143,7 +143,7 @@ fn parse_integer(raw: &[u8], width: u8, unsigned: bool) -> Result<u64, Error> {
             false
         };
         let e_acc = scan_exponent(raw, at);
-        exp = if exp_neg { -e_acc } else { e_acc };
+        exp = if exp_neg { 0 - e_acc } else { e_acc };
     }
     let first = trim_leading_zeros(&digits);
     if first == digits.len() {
@@ -171,7 +171,11 @@ fn parse_integer(raw: &[u8], width: u8, unsigned: bool) -> Result<u64, Error> {
             if mag > 2_147_483_648 {
                 return Err(Error::Malformed);
             }
-            let signed = (0_u64.wrapping_sub(mag)) as u32 as u64;
+            let signed = if mag == 0 {
+                0
+            } else {
+                ((u64::MAX - mag) + 1) as u32 as u64
+            };
             Ok(signed)
         } else {
             if mag > 2_147_483_647 {
@@ -183,7 +187,11 @@ fn parse_integer(raw: &[u8], width: u8, unsigned: bool) -> Result<u64, Error> {
         if mag > 9_223_372_036_854_775_808 {
             return Err(Error::Malformed);
         }
-        Ok(0_u64.wrapping_sub(mag))
+        if mag == 0 {
+            Ok(0)
+        } else {
+            Ok((u64::MAX - mag) + 1)
+        }
     } else {
         if mag > 9_223_372_036_854_775_807 {
             return Err(Error::Malformed);
@@ -275,32 +283,34 @@ fn decode_base64(input: &[u8]) -> Result<Vec<u8>, Error> {
         let b = vals[j + 1];
         let c = vals[j + 2];
         let d = vals[j + 3];
-        out.push((a << 2) | (b >> 4));
-        out.push(((b & 15) << 4) | (c >> 2));
-        out.push(((c & 3) << 6) | d);
+        out.push(a * 4 + b / 16);
+        out.push((b % 16) * 16 + c / 4);
+        out.push((c % 4) * 64 + d);
         j += 4;
     }
     let rem = vals.len() - j;
     if rem == 2 {
         let a = vals[j];
         let b = vals[j + 1];
-        out.push((a << 2) | (b >> 4));
+        out.push(a * 4 + b / 16);
     } else if rem == 3 {
         let a = vals[j];
         let b = vals[j + 1];
         let c = vals[j + 2];
-        out.push((a << 2) | (b >> 4));
-        out.push(((b & 15) << 4) | (c >> 2));
+        out.push(a * 4 + b / 16);
+        out.push((b % 16) * 16 + c / 4);
     }
-    if out.len() > json::MAX_BYTES {
+    if out.len() > json::max_bytes() {
         return Err(Error::TooLarge);
     }
     Ok(out)
 }
 
 fn parse_digits_i64(bytes: &[u8]) -> Option<i64> {
-    let n = parse_u64_digits(bytes)?;
-    if n > i64::MAX as u64 {
+    let Some(n) = parse_u64_digits(bytes) else {
+        return None;
+    };
+    if n > 9_223_372_036_854_775_807 {
         return None;
     }
     Some(n as i64)
@@ -310,7 +320,9 @@ fn parse_nanos(bytes: &[u8]) -> Option<i64> {
     if bytes.is_empty() || bytes.len() > 9 {
         return None;
     }
-    let mut v = parse_digits_i64(bytes)?;
+    let Some(mut v) = parse_digits_i64(bytes) else {
+        return None;
+    };
     let mut k = bytes.len();
     while k < 9 {
         v *= 10;
@@ -357,15 +369,16 @@ fn parse_zone(zone: &[u8]) -> Result<i64, Error> {
             return Err(Error::Malformed);
         }
         let total = oh * 3600 + om * 60;
-        return Ok(if zone[0] == b'-' { -total } else { total });
+        return Ok(if zone[0] == b'-' { 0 - total } else { total });
     }
     Err(Error::Malformed)
 }
 
 fn sum_month_days(month: i64, feb: i64) -> i64 {
     let mut month_days = 0_i64;
-    let mut m = 1_i64;
-    while m < month {
+    let mut m: usize = 1;
+    let limit = month as usize;
+    while m < limit {
         month_days += match m {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
@@ -430,26 +443,28 @@ fn find_dot(bytes: &[u8]) -> usize {
     bytes.len()
 }
 
+fn parse_duration_frac(tail: &[u8]) -> Result<i64, Error> {
+    if tail.is_empty() {
+        return Ok(0);
+    }
+    let (_, frac) = tail.split_at(1);
+    match parse_nanos(frac) {
+        Some(n) => Ok(n),
+        None => Err(Error::Malformed),
+    }
+}
+
 fn parse_duration(raw: &[u8]) -> Result<(i64, i64), Error> {
     if raw.len() < 2 || raw[raw.len() - 1] != b's' {
         return Err(Error::Malformed);
     }
-    let (body, _) = raw.split_at(raw.len() - 1);
-    let neg = body[0] == b'-';
-    let sign = if neg { -1_i64 } else { 1_i64 };
+    let neg = raw[0] == b'-';
     let start = if neg { 1 } else { 0 };
+    let (body, _) = raw.split_at(raw.len() - 1);
     let (_, rest) = body.split_at(start);
     let dot = find_dot(rest);
     let (sec_bytes, tail) = rest.split_at(dot);
-    let ns = if tail.is_empty() {
-        0
-    } else {
-        let (_, frac) = tail.split_at(1);
-        let Some(n) = parse_nanos(frac) else {
-            return Err(Error::Malformed);
-        };
-        n
-    };
+    let ns = parse_duration_frac(tail)?;
     if sec_bytes.len() > 12 {
         return Err(Error::Malformed);
     }
@@ -459,7 +474,11 @@ fn parse_duration(raw: &[u8]) -> Result<(i64, i64), Error> {
     if secs > 315_576_000_000 {
         return Err(Error::Malformed);
     }
-    Ok((sign * secs, sign * ns))
+    if neg {
+        Ok((0 - secs, 0 - ns))
+    } else {
+        Ok((secs, ns))
+    }
 }
 
 fn normalize_mask_segment(seg: &[u8]) -> Result<Vec<u8>, Error> {
@@ -505,7 +524,7 @@ fn parse_field_mask(raw: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
     let mut i = 0;
     while i <= raw.len() {
         if i == raw.len() || raw[i] == b',' {
-            if paths.len() == json::MAX_ARRAY_ITEMS {
+            if paths.len() == json::max_array_items() {
                 return Err(Error::TooManyItems);
             }
             let (pre, _) = raw.split_at(i);
@@ -518,21 +537,20 @@ fn parse_field_mask(raw: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
     Ok(paths)
 }
 
-fn resolve_column<'a>(
-    fields: &'a [Column],
-    spelling: &Text,
-) -> Result<&'a Column, Error> {
-    let mut found: Option<&Column> = None;
-    for col in fields {
-        if col.name == *spelling || col.json_name == *spelling {
+fn resolve_column(fields: &[Column], spelling: &Text) -> Result<usize, Error> {
+    let mut found: Option<usize> = None;
+    let mut i = 0;
+    while i < fields.len() {
+        if fields[i].name == *spelling || fields[i].json_name == *spelling {
             if found.is_some() {
                 return Err(Error::Malformed);
             }
-            found = Some(col);
+            found = Some(i);
         }
+        i += 1;
     }
     match found {
-        Some(col) => Ok(col),
+        Some(idx) => Ok(idx),
         None => Err(Error::Malformed),
     }
 }
@@ -575,6 +593,61 @@ fn is_wrapper(name: &Text) -> bool {
         || name.is(b"google.protobuf.BytesValue")
 }
 
+fn enum_by_name(values: &[(Text, i32)], name: &Text) -> Option<i32> {
+    for (entry_name, entry_val) in values.iter() {
+        if *entry_name == *name {
+            return Some(*entry_val);
+        }
+    }
+    None
+}
+
+fn enum_has_value(values: &[(Text, i32)], n: i32) -> bool {
+    for (_, entry_val) in values.iter() {
+        if *entry_val == n {
+            return true;
+        }
+    }
+    false
+}
+
+fn decode_enum(schema: &Schema, column: &Column, val: &JVal) -> Result<(Value, bool), Error> {
+    let Some(type_name) = &column.type_name else {
+        return Err(Error::UnknownType);
+    };
+    let Some(enumeration) = schema.enumeration(type_name) else {
+        return Err(Error::UnknownType);
+    };
+    match val {
+        JVal::Null => {
+            if type_name.is(b"google.protobuf.NullValue") {
+                Ok((Value::Word(0), column.explicit || column.repeated))
+            } else {
+                Err(Error::Malformed)
+            }
+        }
+        JVal::String(name) => {
+            let Some(entry_val) = enum_by_name(&enumeration.values, name) else {
+                return Err(Error::Malformed);
+            };
+            let w = (entry_val as u32) as u64;
+            Ok((
+                Value::Word(w),
+                column.explicit || column.repeated || entry_val != 0,
+            ))
+        }
+        JVal::Number(raw) => {
+            let w = parse_integer(raw, 32, false)?;
+            let n = w as u32 as i32;
+            if enumeration.closed && !enum_has_value(&enumeration.values, n) {
+                return Err(Error::Malformed);
+            }
+            Ok((Value::Word(w), column.explicit || column.repeated || n != 0))
+        }
+        _ => Err(Error::Malformed),
+    }
+}
+
 fn decode_scalar(schema: &Schema, column: &Column, val: &JVal) -> Result<(Value, bool), Error> {
     match column.kind {
         1 | 2 => {
@@ -610,47 +683,7 @@ fn decode_scalar(schema: &Schema, column: &Column, val: &JVal) -> Result<(Value,
                 column.explicit || column.repeated || nonempty,
             ))
         }
-        14 => {
-            let Some(type_name) = &column.type_name else {
-                return Err(Error::UnknownType);
-            };
-            let Some(enumeration) = schema.enumeration(type_name) else {
-                return Err(Error::UnknownType);
-            };
-            if matches!(val, JVal::Null) && type_name.is(b"google.protobuf.NullValue") {
-                return Ok((Value::Word(0), column.explicit || column.repeated));
-            }
-            if let JVal::String(name) = val {
-                for (entry_name, entry_val) in enumeration.values.iter() {
-                    if *entry_name == *name {
-                        let w = (*entry_val as u32) as u64;
-                        return Ok((
-                            Value::Word(w),
-                            column.explicit || column.repeated || *entry_val != 0,
-                        ));
-                    }
-                }
-                return Err(Error::Malformed);
-            }
-            if let JVal::Number(raw) = val {
-                let w = parse_integer(raw, 32, false)?;
-                let n = w as u32 as i32;
-                if enumeration.closed {
-                    let mut found = false;
-                    for (_, entry_val) in enumeration.values.iter() {
-                        if *entry_val == n {
-                            found = true;
-                            break;
-                        }
-                    }
-                    if !found {
-                        return Err(Error::Malformed);
-                    }
-                }
-                return Ok((Value::Word(w), column.explicit || column.repeated || n != 0));
-            }
-            Err(Error::Malformed)
-        }
+        14 => decode_enum(schema, column, val),
         3..=7 | 13 | 15..=18 => {
             let width = if matches!(column.kind, 5 | 7 | 13 | 15 | 17) {
                 32
@@ -658,12 +691,11 @@ fn decode_scalar(schema: &Schema, column: &Column, val: &JVal) -> Result<(Value,
                 64
             };
             let unsigned = matches!(column.kind, 4 | 6 | 7 | 13);
-            let raw = match val {
-                JVal::Number(b) => b.as_slice(),
-                JVal::String(s) => s.as_bytes(),
+            let w = match val {
+                JVal::Number(b) => parse_integer(b, width, unsigned)?,
+                JVal::String(s) => parse_integer(s.as_bytes(), width, unsigned)?,
                 _ => return Err(Error::Malformed),
             };
-            let w = parse_integer(raw, width, unsigned)?;
             Ok((Value::Word(w), column.explicit || column.repeated || w != 0))
         }
         _ => Err(Error::UnknownType),
@@ -711,16 +743,15 @@ struct Task {
     node_idx: usize,
 }
 
-fn rsplit_slash(bytes: &[u8]) -> Option<&[u8]> {
+fn rsplit_slash(bytes: &[u8]) -> Option<usize> {
     let mut i = bytes.len();
     while i > 0 {
         i -= 1;
         if bytes[i] == b'/' {
-            let (_, tail) = bytes.split_at(i + 1);
-            if tail.is_empty() {
+            if i + 1 >= bytes.len() {
                 return None;
             }
-            return Some(tail);
+            return Some(i + 1);
         }
     }
     None
@@ -859,21 +890,28 @@ fn decode_array_items(
     Ok(())
 }
 
-fn find_any_type<'a>(doc: &'a json::Document, entries: &[(Text, usize)]) -> Result<&'a Text, Error> {
-    let mut type_url: Option<&Text> = None;
-    for (k, v_idx) in entries.iter() {
-        if k.is(b"@type") {
+fn is_json_string(doc: &json::Document, idx: usize) -> bool {
+    matches!(&doc.nodes[idx], JVal::String(_))
+}
+
+fn find_any_type(doc: &json::Document, entries: &[(Text, usize)]) -> Result<usize, Error> {
+    let mut type_url: Option<usize> = None;
+    let mut i = 0;
+    while i < entries.len() {
+        if entries[i].0.is(b"@type") {
             if type_url.is_some() {
                 return Err(Error::Malformed);
             }
-            let JVal::String(url) = &doc.nodes[*v_idx] else {
+            let v_idx = entries[i].1;
+            if !is_json_string(doc, v_idx) {
                 return Err(Error::Malformed);
-            };
-            type_url = Some(url);
+            }
+            type_url = Some(v_idx);
         }
+        i += 1;
     }
     match type_url {
-        Some(url) => Ok(url),
+        Some(idx) => Ok(idx),
         None => Err(Error::Malformed),
     }
 }
@@ -892,7 +930,8 @@ fn decode_object_fields(
     let mut seen_fields: Vec<u32> = Vec::new();
     let mut seen_oneofs: Vec<Text> = Vec::new();
     for (spelling, val_idx) in entries.iter() {
-        let col = resolve_column(&msg.fields, spelling)?;
+        let col_idx = resolve_column(&msg.fields, spelling)?;
+        let col = &msg.fields[col_idx];
         if contains_u32(&seen_fields, col.number) {
             return Err(Error::Malformed);
         }
@@ -964,6 +1003,62 @@ fn decode_object_fields(
     Ok(())
 }
 
+fn value_arm_name(node: &JVal) -> Text {
+    match node {
+        JVal::Null => Text::from("null_value"),
+        JVal::Bool(_) => Text::from("bool_value"),
+        JVal::Number(_) => Text::from("number_value"),
+        JVal::String(_) => Text::from("string_value"),
+        JVal::Array(_) => Text::from("list_value"),
+        JVal::Object(_) => Text::from("struct_value"),
+    }
+}
+
+fn push_synthetic_text_field(row: &mut Row, name: Text, values: Vec<Value>, populated: bool) {
+    let count = values.len();
+    row.fields.push(Field {
+        name,
+        values,
+        populated,
+        oneof: None,
+        occurrences: count,
+    });
+}
+
+enum Wkt {
+    Timestamp,
+    Duration,
+    FieldMask,
+    Wrapper,
+    Any,
+    Value,
+    ListValue,
+    Struct,
+    Ordinary,
+}
+
+fn classify_wkt(name: &Text) -> Wkt {
+    if name.is(b"google.protobuf.Timestamp") {
+        Wkt::Timestamp
+    } else if name.is(b"google.protobuf.Duration") {
+        Wkt::Duration
+    } else if name.is(b"google.protobuf.FieldMask") {
+        Wkt::FieldMask
+    } else if is_wrapper(name) {
+        Wkt::Wrapper
+    } else if name.is(b"google.protobuf.Any") {
+        Wkt::Any
+    } else if name.is(b"google.protobuf.Value") {
+        Wkt::Value
+    } else if name.is(b"google.protobuf.ListValue") {
+        Wkt::ListValue
+    } else if name.is(b"google.protobuf.Struct") {
+        Wkt::Struct
+    } else {
+        Wkt::Ordinary
+    }
+}
+
 fn decode_task(
     schema: &Schema,
     method: &Method,
@@ -975,110 +1070,106 @@ fn decode_task(
     let msg = &schema.messages[task.message_idx];
     let node = &doc.nodes[task.node_idx];
 
-    if msg.name.is(b"google.protobuf.Timestamp") {
-        let JVal::String(s) = node else {
-            return Err(Error::Malformed);
-        };
-        let (secs, ns) = parse_timestamp(s.as_bytes())?;
-        let mut sv = Vec::new();
-        sv.push(Value::Word(secs as u64));
-        push_synthetic_field(&mut rows[task.row_idx], "seconds", sv, secs != 0);
-        let mut nv = Vec::new();
-        nv.push(Value::Word(ns as u32 as u64));
-        push_synthetic_field(&mut rows[task.row_idx], "nanos", nv, ns != 0);
-        return Ok(());
-    }
-    if msg.name.is(b"google.protobuf.Duration") {
-        let JVal::String(s) = node else {
-            return Err(Error::Malformed);
-        };
-        let (secs, ns) = parse_duration(s.as_bytes())?;
-        let mut sv = Vec::new();
-        sv.push(Value::Word(secs as u64));
-        push_synthetic_field(&mut rows[task.row_idx], "seconds", sv, secs != 0);
-        let mut nv = Vec::new();
-        nv.push(Value::Word(ns as u32 as u64));
-        push_synthetic_field(&mut rows[task.row_idx], "nanos", nv, ns != 0);
-        return Ok(());
-    }
-    if msg.name.is(b"google.protobuf.FieldMask") {
-        let JVal::String(s) = node else {
-            return Err(Error::Malformed);
-        };
-        let paths = parse_field_mask(s.as_bytes())?;
-        let mut pv = Vec::new();
-        for p in paths {
-            pv.push(Value::Bytes(p));
+    match classify_wkt(&msg.name) {
+        Wkt::Timestamp => {
+            let JVal::String(s) = node else {
+                return Err(Error::Malformed);
+            };
+            let (secs, ns) = parse_timestamp(s.as_bytes())?;
+            let mut sv = Vec::new();
+            sv.push(Value::Word(secs as u64));
+            push_synthetic_field(&mut rows[task.row_idx], "seconds", sv, secs != 0);
+            let mut nv = Vec::new();
+            nv.push(Value::Word(ns as u32 as u64));
+            push_synthetic_field(&mut rows[task.row_idx], "nanos", nv, ns != 0);
+            Ok(())
         }
-        let populated = !pv.is_empty();
-        push_synthetic_field(&mut rows[task.row_idx], "paths", pv, populated);
-        return Ok(());
-    }
-    if is_wrapper(&msg.name) {
-        let Some(col) = msg.field(1) else {
-            return Err(Error::UnknownType);
-        };
-        let (val, pop) = decode_scalar(schema, col, node)?;
-        push_field(&mut rows[task.row_idx], col, val, pop);
-        return Ok(());
-    }
-    if msg.name.is(b"google.protobuf.Any") {
-        let JVal::Object(entries) = node else {
-            return Err(Error::Malformed);
-        };
-        let url = find_any_type(doc, entries)?;
-        let Some(type_suffix) = rsplit_slash(url.as_bytes()) else {
-            return Err(Error::Malformed);
-        };
-        let Ok(target_name) = Text::parse(type_suffix) else {
-            return Err(Error::Malformed);
-        };
-        let _ = message_id(schema, &target_name)?;
-        let mut tv = Vec::new();
-        tv.push(Value::Bytes(url.as_bytes().to_vec()));
-        push_synthetic_field(&mut rows[task.row_idx], "type_url", tv, true);
-        return Ok(());
-    }
-    if msg.name.is(b"google.protobuf.Value") {
-        let arm = match node {
-            JVal::Null => "null_value",
-            JVal::Bool(_) => "bool_value",
-            JVal::Number(_) => "number_value",
-            JVal::String(_) => "string_value",
-            JVal::Array(_) => "list_value",
-            JVal::Object(_) => "struct_value",
-        };
-        let mut v = Vec::new();
-        v.push(Value::Word(1));
-        push_synthetic_field(&mut rows[task.row_idx], arm, v, true);
-        return Ok(());
-    }
-    if msg.name.is(b"google.protobuf.ListValue") {
-        if !matches!(node, JVal::Array(_)) {
-            return Err(Error::Malformed);
+        Wkt::Duration => {
+            let JVal::String(s) = node else {
+                return Err(Error::Malformed);
+            };
+            let (secs, ns) = parse_duration(s.as_bytes())?;
+            let mut sv = Vec::new();
+            sv.push(Value::Word(secs as u64));
+            push_synthetic_field(&mut rows[task.row_idx], "seconds", sv, secs != 0);
+            let mut nv = Vec::new();
+            nv.push(Value::Word(ns as u32 as u64));
+            push_synthetic_field(&mut rows[task.row_idx], "nanos", nv, ns != 0);
+            Ok(())
         }
-        return Ok(());
-    }
-    if msg.name.is(b"google.protobuf.Struct") {
-        if !matches!(node, JVal::Object(_)) {
-            return Err(Error::Malformed);
+        Wkt::FieldMask => {
+            let JVal::String(s) = node else {
+                return Err(Error::Malformed);
+            };
+            let paths = parse_field_mask(s.as_bytes())?;
+            let mut pv = Vec::new();
+            for p in paths.iter() {
+                pv.push(Value::Bytes(p.clone()));
+            }
+            let populated = !pv.is_empty();
+            push_synthetic_field(&mut rows[task.row_idx], "paths", pv, populated);
+            Ok(())
         }
-        return Ok(());
+        Wkt::Wrapper => {
+            let Some(col) = msg.field(1) else {
+                return Err(Error::UnknownType);
+            };
+            let (val, pop) = decode_scalar(schema, col, node)?;
+            push_field(&mut rows[task.row_idx], col, val, pop);
+            Ok(())
+        }
+        Wkt::Any => {
+            let JVal::Object(entries) = node else {
+                return Err(Error::Malformed);
+            };
+            let url_idx = find_any_type(doc, entries)?;
+            let JVal::String(url) = &doc.nodes[url_idx] else {
+                return Err(Error::Malformed);
+            };
+            let Some(slash_after) = rsplit_slash(url.as_bytes()) else {
+                return Err(Error::Malformed);
+            };
+            let (_, type_suffix) = url.as_bytes().split_at(slash_after);
+            let Ok(target_name) = Text::parse(type_suffix) else {
+                return Err(Error::Malformed);
+            };
+            let _ = message_id(schema, &target_name)?;
+            let mut tv = Vec::new();
+            tv.push(Value::Bytes(url.as_bytes().to_vec()));
+            push_synthetic_field(&mut rows[task.row_idx], "type_url", tv, true);
+            Ok(())
+        }
+        Wkt::Value => {
+            let arm = value_arm_name(node);
+            let mut v = Vec::new();
+            v.push(Value::Word(1));
+            push_synthetic_text_field(&mut rows[task.row_idx], arm, v, true);
+            Ok(())
+        }
+        Wkt::ListValue => match node {
+            JVal::Array(_) => Ok(()),
+            _ => Err(Error::Malformed),
+        },
+        Wkt::Struct => match node {
+            JVal::Object(_) => Ok(()),
+            _ => Err(Error::Malformed),
+        },
+        Wkt::Ordinary => {
+            let JVal::Object(entries) = node else {
+                return Err(Error::Malformed);
+            };
+            decode_object_fields(
+                schema,
+                method,
+                doc,
+                rows,
+                work,
+                task.message_idx,
+                task.row_idx,
+                entries,
+            )
+        }
     }
-
-    let JVal::Object(entries) = node else {
-        return Err(Error::Malformed);
-    };
-    decode_object_fields(
-        schema,
-        method,
-        doc,
-        rows,
-        work,
-        task.message_idx,
-        task.row_idx,
-        entries,
-    )
 }
 
 pub(super) fn decode(schema: &Schema, method: &Method, bytes: &[u8]) -> Result<Message, Error> {
@@ -1099,8 +1190,15 @@ pub(super) fn decode(schema: &Schema, method: &Method, bytes: &[u8]) -> Result<M
         node_idx: doc.root,
     });
 
-    while let Some(task) = work.pop() {
+    let mut idx = 0;
+    while idx < work.len() {
+        let task = Task {
+            message_idx: work[idx].message_idx,
+            row_idx: work[idx].row_idx,
+            node_idx: work[idx].node_idx,
+        };
         decode_task(schema, method, &doc, &mut rows, &mut work, task)?;
+        idx += 1;
     }
 
     Ok(Message { rows })
