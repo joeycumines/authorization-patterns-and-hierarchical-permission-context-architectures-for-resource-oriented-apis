@@ -23,7 +23,7 @@ theorem consumed_ticket_rejected (c : client.Client) (t : client.Ticket)
     ∃ r c', client.Client.receive c t resp now = .ok (r, c') ∧
       r.accepted = false ∧ r.completed = false ∧ c' = c := by
   unfold client.Client.receive
-  rw [if_pos hconsumed]
+  rw [hconsumed]
   exact ⟨_, c, rfl, rfl, rfl, rfl⟩
 
 theorem profile_within_iff (p maxP : context.Profile) :

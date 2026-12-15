@@ -93,7 +93,7 @@ EXTERNALS = {
 }
 
 
-def element(ty, layouts):
+def element(ty, layouts, crate=None):
     """Concrete type arguments at allocation and mutation sites. Scalars
     and anonymous tuples have no local LLBC type declaration; layouts.rs
     checks those separately against the ordinary Cargo library build."""
@@ -103,19 +103,50 @@ def element(ty, layouts):
         if scalar == "Bool":
             return "bool", 1, 1
         [kind] = scalar["Integer"].values()
-        width = {"U8": 1, "U32": 4, "I32": 4, "Usize": 8}[kind]
+        width = {
+            "U8": 1,
+            "I8": 1,
+            "U16": 2,
+            "I16": 2,
+            "U32": 4,
+            "I32": 4,
+            "U64": 8,
+            "I64": 8,
+            "Usize": 8,
+            "Isize": 8,
+        }[kind]
         return kind.lower(), width, width
     adt = node["Adt"]
     args = adt["generics"]["types"]
     if adt["builtin"] == "Tuple":
-        parts = tuple(element(arg, layouts)[0] for arg in args)
-        size = {
-            ("authz::name::Text", "bool"): 32,
-            ("authz::name::Text", "i32"): 32,
-            ("usize", "authz::policy::Fault"): 16,
-            ("usize", "authz::server::Status"): 136,
-        }[parts]
-        return "(" + ", ".join(parts) + ")", size, 8
+        elems = [element(arg, layouts, crate) for arg in args]
+        parts = tuple(e[0] for e in elems)
+        known = {
+            ("authz::name::Text", "bool"): (32, 8),
+            ("authz::name::Text", "i32"): (32, 8),
+            ("usize", "authz::policy::Fault"): (16, 8),
+            ("usize", "authz::server::Status"): (136, 8),
+        }
+        if parts in known:
+            size, align = known[parts]
+        else:
+            align = max((e[2] for e in elems), default=1)
+            # Conservative upper bound (field-order aligned sum); exact Rust
+            # repr(Rust) may pack smaller, never larger.
+            offset = 0
+            for _, s, a in elems:
+                offset = ((offset + a - 1) // a) * a + s
+            size = ((offset + align - 1) // align) * align if elems else 0
+        return "(" + ", ".join(parts) + ")", size, align
+    if args and crate is not None:
+        tdecl = crate["type_decls"][adt["id"]]
+        tname = path(tdecl["item_meta"]["name"])
+        if tname == "alloc::vec::Vec":
+            inner = element(args[0], layouts, crate)[0]
+            return f"alloc::vec::Vec<{inner}>", 24, 8
+        if tname == "core::option::Option":
+            inner, s, a = element(args[0], layouts, crate)
+            return f"core::option::Option<{inner}>", s + a, a
     require(not args, f"Unreviewed generic element {ty}")
     return layouts[adt["id"]]
 
@@ -142,7 +173,7 @@ def operations(out, crate, functions, mapping, layouts):
             ty, *extra = call["generics"]["types"]
             if method == "index_mut":
                 index, allocator, result = extra
-                require(element(index, layouts)[0] == "usize" and result == ty,
+                require(element(index, layouts, crate)[0] == "usize" and result == ty,
                         f"Only scalar mutable indexing is modeled: {caller}")
                 extra = [allocator]
             if extra:
@@ -150,7 +181,7 @@ def operations(out, crate, functions, mapping, layouts):
                 decl = crate["type_decls"][allocator["Untagged"]["Adt"]["id"]]
                 require(path(decl["item_meta"]["name"]) == "alloc::alloc::Global",
                         f"Custom allocator in {caller}")
-            name, size, align = element(ty, layouts)
+            name, size, align = element(ty, layouts, crate)
             require(0 < size <= 1024, f"Review element growth for {name} in {caller}")
             storage[caller, method, name, size, align] += 1
     for file, header, counts in [

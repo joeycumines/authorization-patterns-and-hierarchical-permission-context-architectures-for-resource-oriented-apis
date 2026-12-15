@@ -294,7 +294,7 @@ theorem validate {valid c} (limit : Admission.LimitLaw valid) (resource : Admiss
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     refine Exact.chain (validate_sites limit resource p) (by intros; rfl) ?_
     intro v _
-    simp only [bind_ok, hbnd, hvp, hmem, haw, core.result.Result.Insts.CoreOpsTry.branch,
+    simp only [bind_ok, hbnd, hvp, hmem, haw,
       alloc.vec.Vec.deref_eq, iter_eq_ok]
     cases mode with
     | Direct => exact bindings limit resource bound reach p .Direct hbinds

@@ -82,7 +82,8 @@ def denial : server.Status :=
    (utf8% "companies/A/teams/B/widgets/w1").bytes⟩
 def gate : server.Proceed :=
   ⟨⟨[], by decide⟩, .Read ⟨child, (utf8% "r42").bytes, (utf8% "alice/session-1").bytes,
-    ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[rule], by decide⟩, .FailClosed, denial, true⟩⟩
+    ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[rule], by decide⟩, .FailClosed, denial, true,
+    .Read, false, false, false, ⟨[], by decide⟩⟩⟩
 
 theorem from_wire :
     execution = .ok (.read gate (.Ok ⟨⟨[.Read child], by decide⟩, ⟨[], by decide⟩⟩)) := rfl
