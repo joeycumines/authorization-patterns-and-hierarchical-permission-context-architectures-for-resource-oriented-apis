@@ -10,6 +10,8 @@ import all AuthzProof.Frame
 import all AuthzProof.Json
 import all AuthzProof.ProtoJson
 import all AuthzProof.Binary
+import all AuthzProof.Guards
+import all AuthzProof.RequestBind
 import all AuthzProof.Segments
 import all AuthzProof.Laws
 import all AuthzProof.Utf8

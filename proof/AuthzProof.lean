@@ -7,6 +7,8 @@ public import AuthzProof.Frame
 public import AuthzProof.Json
 public import AuthzProof.ProtoJson
 public import AuthzProof.Binary
+public import AuthzProof.Guards
+public import AuthzProof.RequestBind
 public import AuthzProof.Segments
 public import AuthzProof.Utf8
 public import AuthzProof.NameBytes
