@@ -8,6 +8,11 @@ public import Generated
 open Aeneas.Bounded authz
 namespace AuthzProof.Server
 
+theorem authorize_uses_empty_aliases (service : server.Server) (caller : server.Caller)
+    (call : request.Call) (revision : Str) :
+    server.Server.authorize service caller call revision =
+      server.Server.authorize_with_aliases service caller call revision ⟨[], by decide⟩ := rfl
+
 theorem read_kind_for_total (op : descriptor.Standard) :
     ∃ k, server.read_kind_for op = .ok k ∧
       (op = .Get ∨ op = .BatchGet → k = .Read) ∧
@@ -99,18 +104,40 @@ private theorem unknown_rpc_denied_zero_reads :
       | .Ok _ => Result.ok server.Code.NotFound) =
     .ok server.Code.PermissionDenied := rfl
 
+private def rootName : name.Name := ⟨⟨[], by decide⟩⟩
+
+private def rawName : name.Name := ⟨⟨[txt [97]], by decide⟩⟩
+
+private def malformedAlias : alias.Alias :=
+  ⟨rootName, some rawName, true, true⟩
+
+private theorem malformed_alias_fault_reduce :
+    (do
+      let result ← server.Server.authorize_with_aliases emptyServer alice unknownCall
+        (Str.ofBytes [114, 49] (by decide) (by decide))
+        ⟨[malformedAlias], by decide⟩
+      match result with
+      | .Err status =>
+        Result.ok (status.code, status.message, status.reason, status.domain,
+          status.permission, status.resource)
+      | .Ok _ =>
+        Result.ok (server.Code.PermissionDenied, txt [], txt [], txt [], txt [], txt [])) =
+    .ok (server.Code.ServerFault, txt [65, 117, 116, 104, 111, 114, 105, 122, 97, 116, 105, 111, 110, 32, 117, 110, 97, 118, 97, 105, 108, 97, 98, 108, 101, 46], txt [65, 85, 84, 72, 79, 82, 73, 90, 65, 84, 73, 79, 78, 95, 69, 82, 82, 79, 82], txt [], txt [], txt []) := rfl
+
 private theorem catalog_etag_reduce :
     descriptor.Catalog.etag emptyCatalog =
-      .ok (txt [118, 49, 58, 45, 82, 48, 91, 93, 77, 48, 91, 93]) := rfl
+      .ok (txt [34, 118, 49, 45, 82, 48, 91, 93, 75, 48, 91, 93, 77, 48, 91, 93, 34]) := rfl
 
 #reduce descriptor.Catalog.etag emptyCatalog
 #reduce server.Server.authorize emptyServer alice unknownCall (Str.ofBytes [114, 49] (by decide) (by decide))
 
+#print axioms authorize_uses_empty_aliases
 #print axioms read_kind_for_total
 #print axioms read_kind_for_method_streaming
 #print axioms finish_allow_invalid_refuses
 #print axioms finish_allow_validate_only_no_effect
 #print axioms unknown_rpc_denied_zero_reads
+#print axioms malformed_alias_fault_reduce
 #print axioms catalog_etag_reduce
 end
 

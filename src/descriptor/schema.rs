@@ -56,6 +56,7 @@ pub(crate) struct Message {
     pub options: Record,
 }
 
+#[derive(Clone)]
 pub(crate) struct Column {
     pub name: Text,
     pub json_name: Text,

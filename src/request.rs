@@ -2,9 +2,10 @@
 //! The decoder preserves field presence. Binding keeps failed targets and
 //! original item positions so validation cannot hide a policy denial.
 
+use crate::alias::{self, Alias};
 use crate::descriptor::schema::Schema;
 use crate::descriptor::{Binding, Method, Permission, Target};
-use crate::guards::{Selection, Writer};
+use crate::guards::{Selection, Write, Writer};
 use crate::{Atom, Name, Pattern, Text};
 
 mod binary;
@@ -639,13 +640,23 @@ fn bind_one(
     binding: &Binding,
     permission: &Permission,
     supplied: &Text,
+    aliases: &[Alias],
 ) -> Check {
+    let mut effective = supplied.clone();
+    if let Some(found) = alias::find_text(aliases, supplied.as_bytes()) {
+        if let Some(canonical) = &found.resolved {
+            if let Ok(text) = Text::parse(&canonical.to_bytes()) {
+                effective = text;
+            }
+        }
+    }
     let located = match &binding.target {
+        Target::Root => Address::Concrete(Name::root()),
         Target::ParentOf(_) => {
             let patterns = parent_patterns(&binding.patterns);
-            parent_of_address(&locate(binding, supplied), &patterns)
+            parent_of_address(&locate(binding, &effective), &patterns)
         }
-        _ => locate(binding, supplied),
+        _ => locate(binding, &effective),
     };
     Check {
         permission: permission.clone(),
@@ -662,7 +673,12 @@ fn row_string_or_empty(message: &Message, row: usize, path: &Text) -> Text {
     }
 }
 
-fn collect_permission(message: &Message, binding: &Binding, permission: &Permission) -> Check {
+fn collect_permission(
+    message: &Message,
+    binding: &Binding,
+    permission: &Permission,
+    aliases: &[Alias],
+) -> Check {
     match &binding.target {
         Target::Root => Check {
             permission: permission.clone(),
@@ -672,7 +688,7 @@ fn collect_permission(message: &Message, binding: &Binding, permission: &Permiss
         },
         Target::Resource(path) | Target::Parent(path) | Target::ParentOf(path) => {
             let supplied = row_string_or_empty(message, 0, path);
-            bind_one(message, binding, permission, &supplied)
+            bind_one(message, binding, permission, &supplied, aliases)
         }
     }
 }
@@ -699,6 +715,7 @@ fn bind_item_check(
     index: usize,
     items: &mut Vec<Item>,
     parent_items: &mut Vec<Option<Address>>,
+    aliases: &[Alias],
 ) {
     let supplied = binding_supplied(
         message,
@@ -713,6 +730,7 @@ fn bind_item_check(
         &requirement.binding,
         &requirement.permission,
         &supplied,
+        aliases,
     );
     if index < parent_items.len() {
         parent_items[index] = Some(check.address.clone());
@@ -734,6 +752,7 @@ fn bind_per_item(
     path: &Text,
     items: &mut Vec<Item>,
     parent_items: &mut Vec<Option<Address>>,
+    aliases: &[Alias],
 ) {
     let count = count_items(message, container);
     let mut i = 0;
@@ -748,6 +767,7 @@ fn bind_per_item(
             i,
             items,
             parent_items,
+            aliases,
         );
         i += 1;
     }
@@ -760,19 +780,52 @@ fn collect_requirement(
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
     parent_items: &mut Vec<Option<Address>>,
+    aliases: &[Alias],
 ) {
     let path = match &requirement.binding.target {
         Target::Root => {
-            let active = match &requirement.condition {
-                None => true,
-                Some(condition) => condition_true(message, 0, condition),
+            if !requirement.binding.per_item {
+                let active = match &requirement.condition {
+                    None => true,
+                    Some(condition) => condition_true(message, 0, condition),
+                };
+                if active {
+                    operation.push(collect_permission(
+                        message,
+                        &requirement.binding,
+                        &requirement.permission,
+                        aliases,
+                    ));
+                }
+                return;
+            }
+            let container = match batch_container(method) {
+                Some(value) => value,
+                None => Text::from("requests"),
             };
-            if active && !requirement.binding.per_item {
-                operation.push(collect_permission(
-                    message,
-                    &requirement.binding,
-                    &requirement.permission,
-                ));
+            let count = count_items(message, &container);
+            let mut i = 0;
+            while i < count {
+                ensure_item(items, i);
+                let active = match &requirement.condition {
+                    None => true,
+                    Some(condition) => condition_active(message, method, condition, i),
+                };
+                if active {
+                    let check = collect_permission(
+                        message,
+                        &requirement.binding,
+                        &requirement.permission,
+                        aliases,
+                    );
+                    if i < parent_items.len() {
+                        parent_items[i] = Some(check.address.clone());
+                    }
+                    if i < items.len() {
+                        items[i].checks.push(check);
+                    }
+                }
+                i += 1;
             }
             return;
         }
@@ -801,6 +854,7 @@ fn collect_requirement(
                     i,
                     items,
                     parent_items,
+                    aliases,
                 );
             }
             i += 1;
@@ -816,6 +870,7 @@ fn collect_requirement(
             message,
             &requirement.binding,
             &requirement.permission,
+            aliases,
         ));
     }
 }
@@ -1008,6 +1063,180 @@ fn writer_target_supplied(message: &Message, writer: &Writer, index: usize) -> T
     }
 }
 
+fn join_path_text(prefix: &Text, name: &Text) -> Text {
+    let mut bytes = prefix.as_bytes().to_vec();
+    if !bytes.is_empty() {
+        bytes.push(b'.');
+    }
+    bytes.extend_from_slice(name.as_bytes());
+    match Text::parse(&bytes) {
+        Ok(value) => value,
+        Err(_) => Text::from(""),
+    }
+}
+
+fn writer_path_flags(writer: &Writer, path: &Text) -> (bool, bool, bool, bool) {
+    let mut i = 0;
+    while i < writer.fields.len() {
+        if writer.fields[i].path == *path {
+            let message = writer.fields[i].message;
+            let collection = writer.fields[i].collection;
+            let oneof = writer.fields[i].oneof.is_some();
+            let map = writer.fields[i].map;
+            let singular = message && !collection;
+            let grouped = message && collection;
+            return (singular, oneof, grouped, map);
+        }
+        i += 1;
+    }
+    (false, false, false, false)
+}
+
+fn row_has_populated(message: &Message, row: usize) -> bool {
+    let mut i = 0;
+    while i < message.rows[row].fields.len() {
+        if message.rows[row].fields[i].populated {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn star_path(path: &Text) -> Text {
+    let mut bytes = path.as_bytes().to_vec();
+    bytes.extend_from_slice(b".*");
+    match Text::parse(&bytes) {
+        Ok(value) => value,
+        Err(_) => Text::from(""),
+    }
+}
+
+fn first_message_row(field: &Field) -> Option<usize> {
+    if field.values.is_empty() {
+        return None;
+    }
+    if let Value::Message(child) = &field.values[0] {
+        return Some(*child);
+    }
+    None
+}
+
+fn map_value_row(message: &Message, entry_row: usize) -> Option<usize> {
+    let mut i = 0;
+    while i < message.rows[entry_row].fields.len() {
+        let field = &message.rows[entry_row].fields[i];
+        if field.name.is(b"value") && field.populated {
+            if let Some(child) = first_message_row(field) {
+                return Some(child);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn collect_collection_populated(
+    message: &Message,
+    field: &Field,
+    wildcard: &Text,
+    is_map: bool,
+    stack: &mut Vec<(usize, Text)>,
+    out: &mut Vec<Text>,
+) -> bool {
+    let mut v = 0;
+    let mut pushed = false;
+    while v < field.values.len() {
+        if let Value::Message(child) = field.values[v] {
+            if is_map {
+                if let Some(value_row) = map_value_row(message, child) {
+                    if row_has_populated(message, value_row) {
+                        stack.push((value_row, wildcard.clone()));
+                        pushed = true;
+                    } else {
+                        out.push(wildcard.clone());
+                        pushed = true;
+                    }
+                }
+            } else if row_has_populated(message, child) {
+                stack.push((child, wildcard.clone()));
+                pushed = true;
+            } else {
+                out.push(wildcard.clone());
+                pushed = true;
+            }
+        }
+        v += 1;
+    }
+    pushed
+}
+
+fn process_populated_field(
+    message: &Message,
+    current_row: usize,
+    index: usize,
+    prefix: &Text,
+    writer: &Writer,
+    stack: &mut Vec<(usize, Text)>,
+    out: &mut Vec<Text>,
+) {
+    let field = &message.rows[current_row].fields[index];
+    if !field.populated {
+        return;
+    }
+    let path = join_path_text(prefix, &field.name);
+    let (singular_message, oneof, collection_message, is_map) = writer_path_flags(writer, &path);
+    if singular_message {
+        if let Some(child) = first_message_row(field) {
+            if !row_has_populated(message, child) {
+                if oneof {
+                    out.push(path);
+                }
+            } else {
+                stack.push((child, path));
+            }
+        } else {
+            out.push(path);
+        }
+    } else if collection_message {
+        out.push(path.clone());
+        let wildcard = star_path(&path);
+        if !collect_collection_populated(message, field, &wildcard, is_map, stack, out) {
+            out.push(path);
+        }
+    } else {
+        out.push(path);
+    }
+}
+
+fn collect_row_populated(
+    message: &Message,
+    row: usize,
+    prefix: &Text,
+    writer: &Writer,
+    stack: &mut Vec<(usize, Text)>,
+    out: &mut Vec<Text>,
+) {
+    let mut i = message.rows[row].fields.len();
+    while i > 0 {
+        i -= 1;
+        process_populated_field(message, row, i, prefix, writer, stack, out);
+    }
+}
+
+fn collect_populated(message: &Message, row: usize, writer: &Writer, out: &mut Vec<Text>) {
+    let empty = Text::from("");
+    let mut stack: Vec<(usize, Text)> = Vec::new();
+    stack.push((row, empty));
+    let mut at = 0;
+    while at < stack.len() {
+        let current_row = stack[at].0;
+        let prefix = stack[at].1.clone();
+        at += 1;
+        collect_row_populated(message, current_row, &prefix, writer, &mut stack, out);
+    }
+}
+
 fn writer_selection(
     message: &Message,
     method: &Method,
@@ -1022,19 +1251,34 @@ fn writer_selection(
         };
     };
     let mut populated = Vec::new();
-    let resource = &message.rows[row_index];
-    let mut i = 0;
-    while i < resource.fields.len() {
-        let field = &resource.fields[i];
-        if field.populated {
-            populated.push(field.name.clone());
-        }
-        i += 1;
-    }
+    collect_populated(message, row_index, writer, &mut populated);
     Selection {
         populated: Some(populated),
         mask: writer_mask(message, method, writer, index),
         upsert: writer_upsert(message, method, writer, index),
+    }
+}
+
+fn push_writer_check(
+    writer: &Writer,
+    is_per_item_req: bool,
+    index: usize,
+    check: Check,
+    operation: &mut Vec<Check>,
+    items: &mut Vec<Item>,
+    parent_items: &mut Vec<Option<Address>>,
+) {
+    if writer.binding.per_item {
+        ensure_item(items, index);
+        if index < parent_items.len() {
+            parent_items[index] = Some(check.address.clone());
+        }
+        items[index].checks.push(check);
+    } else if is_per_item_req {
+        ensure_item(items, index);
+        items[index].checks.push(check);
+    } else {
+        operation.push(check);
     }
 }
 
@@ -1043,11 +1287,13 @@ fn apply_writer_guards(
     method: &Method,
     writer: &Writer,
     index: usize,
+    upsert: bool,
     guards: &[Permission],
     supplied: &Text,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
     parent_items: &mut Vec<Option<Address>>,
+    aliases: &[Alias],
 ) {
     let is_per_item_req = matches!(
         method.disposition,
@@ -1056,18 +1302,36 @@ fn apply_writer_guards(
         && has_per_item_requirement(method);
     let mut j = 0;
     while j < guards.len() {
-        let check = bind_one(message, &writer.binding, &guards[j], supplied);
-        if writer.binding.per_item {
-            ensure_item(items, index);
-            if index < parent_items.len() {
-                parent_items[index] = Some(check.address.clone());
+        let check = bind_one(message, &writer.binding, &guards[j], supplied, aliases);
+        push_writer_check(
+            writer,
+            is_per_item_req,
+            index,
+            check,
+            operation,
+            items,
+            parent_items,
+        );
+        if upsert && matches!(writer.operation, Write::Update | Write::Replace) {
+            if let Target::Resource(path) = &writer.binding.target {
+                let parent_binding = Binding {
+                    target: Target::ParentOf(path.clone()),
+                    patterns: writer.binding.patterns.clone(),
+                    per_item: writer.binding.per_item,
+                    wildcard_variables: writer.binding.wildcard_variables.clone(),
+                };
+                let parent_check =
+                    bind_one(message, &parent_binding, &guards[j], supplied, aliases);
+                push_writer_check(
+                    writer,
+                    is_per_item_req,
+                    index,
+                    parent_check,
+                    operation,
+                    items,
+                    parent_items,
+                );
             }
-            items[index].checks.push(check);
-        } else if is_per_item_req {
-            ensure_item(items, index);
-            items[index].checks.push(check);
-        } else {
-            operation.push(check);
         }
         j += 1;
     }
@@ -1089,11 +1353,13 @@ fn apply_writer_step(
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
     parent_items: &mut Vec<Option<Address>>,
+    aliases: &[Alias],
 ) -> bool {
     let Some(writer) = &method.writer else {
         return false;
     };
     let selection = writer_selection(message, method, writer, index);
+    let upsert = selection.upsert;
     let writes = writer.select(&selection);
     let supplied = writer_target_supplied(message, writer, index);
     apply_writer_guards(
@@ -1101,11 +1367,13 @@ fn apply_writer_step(
         method,
         writer,
         index,
+        upsert,
         &writes.guards,
         &supplied,
         operation,
         items,
         parent_items,
+        aliases,
     );
     writes.invalid
 }
@@ -1116,6 +1384,7 @@ fn apply_writer(
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
     parent_items: &mut Vec<Option<Address>>,
+    aliases: &[Alias],
 ) -> bool {
     let count = match &method.writer {
         Some(writer) => writer_item_count(message, writer),
@@ -1124,7 +1393,15 @@ fn apply_writer(
     let mut invalid = false;
     let mut index = 0;
     while index < count {
-        if apply_writer_step(message, method, index, operation, items, parent_items) {
+        if apply_writer_step(
+            message,
+            method,
+            index,
+            operation,
+            items,
+            parent_items,
+            aliases,
+        ) {
             invalid = true;
         }
         index += 1;
@@ -1336,7 +1613,9 @@ fn batch_items_invalid(message: &Message, method: &Method) -> bool {
     let has_top_parent = has_top_parent_field(message, batch.parent.is_some());
     let mut i = 0;
     while i < count {
-        if item_row(message, &container, i).is_none() {
+        if item_row(message, &container, i).is_none()
+            && scalar_item(message, &container, i).is_none()
+        {
             return true;
         }
         if batch.parent.is_some() && !has_top_parent && !item_has_parent(message, &container, i) {
@@ -1380,15 +1659,25 @@ fn flag(message: &Message, name: &[u8]) -> bool {
     false
 }
 
-pub(crate) fn bind(schema: &Schema, method: &Method, body: &Body) -> Result<Plan, DecodeError> {
+pub(crate) fn bind_with_aliases(
+    schema: &Schema,
+    method: &Method,
+    body: &Body,
+    aliases: &[Alias],
+) -> Result<Plan, DecodeError> {
     let message = match body {
         Body::Protobuf(bytes) => binary::decode(schema, method, bytes)?,
         Body::ProtoJson(bytes) => json::decode(schema, method, bytes)?,
     };
-    Ok(bind_message(method, &message))
+    Ok(bind_message_with_aliases(method, &message, aliases))
 }
 
+#[allow(dead_code)]
 fn bind_message(method: &Method, message: &Message) -> Plan {
+    bind_message_with_aliases(method, message, &[])
+}
+
+fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alias]) -> Plan {
     let mut operation = Vec::new();
     let mut items = Vec::new();
     let mut parent_items = Vec::new();
@@ -1402,6 +1691,7 @@ fn bind_message(method: &Method, message: &Message) -> Plan {
             &mut operation,
             &mut items,
             &mut parent_items,
+            aliases,
         );
         i += 1;
     }
@@ -1411,6 +1701,7 @@ fn bind_message(method: &Method, message: &Message) -> Plan {
         &mut operation,
         &mut items,
         &mut parent_items,
+        aliases,
     ) {
         invalid = true;
     }
@@ -1418,8 +1709,12 @@ fn bind_message(method: &Method, message: &Message) -> Plan {
     if let Some(batch) = &method.batch {
         if let Some(binding) = &batch.parent {
             if !method.requirements.is_empty() {
-                let check =
-                    collect_permission(message, binding, &method.requirements[0].permission);
+                let check = collect_permission(
+                    message,
+                    binding,
+                    &method.requirements[0].permission,
+                    aliases,
+                );
                 parent = Some(check.address);
             }
         }
@@ -2681,10 +2976,12 @@ mod tests {
                 path: text("owner"),
                 message: false,
                 collection: false,
+                map: false,
                 output_only: false,
                 oneof: None,
                 guard: Some(guard),
             }],
+            upsert_declared: false,
         };
         let mut m = method(
             "widgets.v1.WidgetService/UpdateWidget",

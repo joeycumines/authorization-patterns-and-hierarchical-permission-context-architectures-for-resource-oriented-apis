@@ -12,8 +12,17 @@ for repo in "$aeneas" "$charon"; do
         die "Initialize $repo at its staged gitlink"
 done
 pin=$(tail -n 1 "$aeneas/charon-pin")
-[ "$pin" = "$(git -C "$charon" rev-parse HEAD)" ] || die 'Charon pin mismatch'
-[ "$pin" = "$(jq -er '.nodes.charon.locked.rev' "$aeneas/flake.lock")" ] || die 'Charon lock mismatch'
+[ "$pin" = "$(jq -er '.nodes.charon.locked.rev' "$aeneas/flake.lock")" ] || die 'Charon pin/lock mismatch'
+charon_head=$(git -C "$charon" rev-parse HEAD)
+[ "$charon_head" = "$pin" ] || die 'Charon pin/gitlink mismatch'
+[ "$(git -C "$charon" rev-parse HEAD^)" = "f981ec142c425fd41aa6b1087112af0cb55c9409" ] ||
+    die 'Charon local delta is not on the declared upstream base'
+git -C "$charon" format-patch -1 --stdout HEAD |
+    cmp - "$charon/../patches/charon-bfaa28653-borrowed-arrays.patch" ||
+    die 'Charon local delta differs from toolchain/patches'
+git -C "$aeneas" format-patch -1 --stdout HEAD |
+    cmp - "$aeneas/../patches/aeneas-2cf291f3-lean-bounded.patch" ||
+    die 'Aeneas local delta differs from toolchain/patches'
 [ "$aeneas/src/charon" -ef "$charon" ] || die 'Link toolchain/aeneas/charon to ../charon'
 for exe in charon charon-driver; do
     cmp "$charon/bin/$exe" "$charon/charon/target/release/$exe" || die "Rebuild $exe from source"
@@ -25,7 +34,7 @@ export CARGO_NET_OFFLINE=true
 if env | grep -Eq '^(RUSTFLAGS|RUSTC[^=]*|CARGO_(ENCODED_RUSTFLAGS|PROFILE_[^=]+|BUILD_[^=]+|TARGET_[^=]+_RUSTFLAGS)|CHARON_TOOLCHAIN_IS_IN_PATH|MIRI_SYSROOT)='; then
     die 'Remove compiler, profile and sysroot overrides before extracting'
 fi
-[ "$("$charon/bin/charon" version)" = "0.1.341 ($pin)" ] || die 'Wrong Charon build'
+[ "$("$charon/bin/charon" version)" = "0.1.341 ($charon_head)" ] || die 'Wrong Charon build'
 [ "$("$charon/bin/charon" toolchain-version)" = "$RUSTUP_TOOLCHAIN" ] || die 'Wrong Rust toolchain'
 [ "$("$aeneas/bin/aeneas" -version)" = "aeneas $(git -C "$aeneas" describe --always --dirty)" ] ||
     die 'Rebuild Aeneas from this checkout'

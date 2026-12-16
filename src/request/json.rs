@@ -212,9 +212,180 @@ fn decimal_is_zero(raw: &[u8]) -> bool {
     true
 }
 
+fn compare_over_threshold(digit: u8, at: &mut usize, threshold: &[u8]) -> u8 {
+    let index = *at;
+    if index < threshold.len() {
+        *at = index + 1;
+        let limit = threshold[index] - b'0';
+        if digit != limit {
+            if digit > limit {
+                return 1;
+            }
+            return 2;
+        }
+        0
+    } else if digit != 0 {
+        1
+    } else {
+        0
+    }
+}
+
+fn compare_threshold_digits(
+    raw: &[u8],
+    start: usize,
+    end: usize,
+    at: &mut usize,
+    threshold: &[u8],
+) -> u8 {
+    let mut p = start;
+    while p < end {
+        let outcome = compare_over_threshold(raw[p] - b'0', at, threshold);
+        if outcome != 0 {
+            return outcome;
+        }
+        p += 1;
+    }
+    0
+}
+
+struct DoubleParts {
+    int_start: usize,
+    int_end: usize,
+    frac_start: usize,
+    frac_end: usize,
+    exponent: i64,
+    valid: bool,
+}
+
+fn scan_digit_run(raw: &[u8], mut at: usize) -> usize {
+    while at < raw.len() && raw[at] >= b'0' && raw[at] <= b'9' {
+        at += 1;
+    }
+    at
+}
+
+fn scan_float_exponent(raw: &[u8], start: usize) -> (bool, i64) {
+    let mut at = start;
+    let mut any = false;
+    let mut exp: i64 = 0;
+    while at < raw.len() && raw[at] >= b'0' && raw[at] <= b'9' {
+        any = true;
+        if exp < 100_000 {
+            exp = exp * 10 + (raw[at] - b'0') as i64;
+        }
+        at += 1;
+    }
+    (any, exp)
+}
+
+fn json_double_parts(raw: &[u8]) -> DoubleParts {
+    let len = raw.len();
+    let mut i = 0;
+    if raw[0] == b'-' {
+        i = 1;
+    }
+    let int_start = i;
+    i = scan_digit_run(raw, i);
+    let int_end = i;
+    let mut frac_start = i;
+    if i < len && raw[i] == b'.' {
+        i += 1;
+        frac_start = i;
+        i = scan_digit_run(raw, i);
+    }
+    let frac_end = i;
+    let mut exponent: i64 = 0;
+    let mut valid = true;
+    if i < len && (raw[i] == b'e' || raw[i] == b'E') {
+        i += 1;
+        let mut negative = false;
+        if i < len && (raw[i] == b'+' || raw[i] == b'-') {
+            if raw[i] == b'-' {
+                negative = true;
+            }
+            i += 1;
+        }
+        let parsed = scan_float_exponent(raw, i);
+        if !parsed.0 {
+            valid = false;
+        } else if negative {
+            exponent = 0 - parsed.1;
+        } else {
+            exponent = parsed.1;
+        }
+    }
+    DoubleParts {
+        int_start,
+        int_end,
+        frac_start,
+        frac_end,
+        exponent,
+        valid,
+    }
+}
+
+fn skip_zero_digits(raw: &[u8], mut at: usize, end: usize) -> usize {
+    while at < end && raw[at] == b'0' {
+        at += 1;
+    }
+    at
+}
+
+fn json_number_overflows_double(raw: &[u8]) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    let parts = json_double_parts(raw);
+    if !parts.valid {
+        return false;
+    }
+    let int_significant = skip_zero_digits(raw, parts.int_start, parts.int_end);
+    let mut sig_int_start = parts.int_end;
+    let mut sig_int_end = parts.int_end;
+    let mut sig_frac_start = parts.frac_start;
+    let mut sig_frac_end = parts.frac_end;
+    let effective_exp: i64;
+    if int_significant < parts.int_end {
+        sig_int_start = int_significant;
+        sig_int_end = parts.int_end;
+        effective_exp = (parts.int_end - int_significant) as i64 - 1 + parts.exponent;
+    } else {
+        let frac_significant = skip_zero_digits(raw, parts.frac_start, parts.frac_end);
+        if frac_significant == parts.frac_end {
+            return false;
+        }
+        sig_frac_start = frac_significant;
+        sig_frac_end = parts.frac_end;
+        effective_exp = 0 - ((frac_significant - parts.frac_start) as i64) - 1 + parts.exponent;
+    }
+    if effective_exp > 308 {
+        return true;
+    }
+    if effective_exp < 308 {
+        return false;
+    }
+    let threshold: &[u8] = b"179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792";
+    let mut at = 0usize;
+    let int_cmp = compare_threshold_digits(raw, sig_int_start, sig_int_end, &mut at, threshold);
+    if int_cmp != 0 {
+        return int_cmp == 1;
+    }
+    let frac_cmp = compare_threshold_digits(raw, sig_frac_start, sig_frac_end, &mut at, threshold);
+    if frac_cmp != 0 {
+        return frac_cmp == 1;
+    }
+    at == threshold.len()
+}
+
 fn validate_float(val: &JVal) -> Result<bool, Error> {
     match val {
-        JVal::Number(raw) => Ok(!decimal_is_zero(raw)),
+        JVal::Number(raw) => {
+            if json_number_overflows_double(raw) {
+                return Err(Error::Malformed);
+            }
+            Ok(!decimal_is_zero(raw))
+        }
         JVal::String(s) => {
             if s.is(b"NaN") || s.is(b"Infinity") || s.is(b"-Infinity") {
                 return Ok(true);
@@ -222,7 +393,7 @@ fn validate_float(val: &JVal) -> Result<bool, Error> {
             let Ok(end) = json::scan_number(s.as_bytes(), 0) else {
                 return Err(Error::Malformed);
             };
-            if end != s.as_bytes().len() {
+            if end != s.as_bytes().len() || json_number_overflows_double(s.as_bytes()) {
                 return Err(Error::Malformed);
             }
             Ok(!decimal_is_zero(s.as_bytes()))
@@ -1134,12 +1305,20 @@ fn decode_task(
                 return Err(Error::Malformed);
             };
             let _ = message_id(schema, &target_name)?;
+            if target_name.is(b"google.protobuf.Empty") && entries.len() != 1 {
+                return Err(Error::Malformed);
+            }
             let mut tv = Vec::new();
             tv.push(Value::Bytes(url.as_bytes().to_vec()));
             push_synthetic_field(&mut rows[task.row_idx], "type_url", tv, true);
             Ok(())
         }
         Wkt::Value => {
+            if let JVal::Number(raw) = node {
+                if json_number_overflows_double(raw) {
+                    return Err(Error::Malformed);
+                }
+            }
             let arm = value_arm_name(node);
             let mut v = Vec::new();
             v.push(Value::Word(1));
@@ -1298,5 +1477,20 @@ mod tests {
         );
         assert_eq!(parse_field_mask(b"BadName").err(), Some(Error::InvalidMask));
         assert_eq!(parse_field_mask(b"a..b").err(), Some(Error::InvalidMask));
+    }
+    #[test]
+    fn double_overflow_threshold_is_exact() {
+        assert!(!json_number_overflows_double(b"1e308"));
+        assert!(!json_number_overflows_double(b"1.7976931348623158e308"));
+        assert!(!json_number_overflows_double(b"1.7976931348623158079e308"));
+        assert!(json_number_overflows_double(b"1.7976931348623159e308"));
+        assert!(json_number_overflows_double(
+            b"1.7976931348623158079372897140531e308"
+        ));
+        assert!(json_number_overflows_double(
+            b"179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792"
+        ));
+        assert!(!json_number_overflows_double(b"0e999999"));
+        assert!(!json_number_overflows_double(b"-1.5e308"));
     }
 }

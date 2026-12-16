@@ -41,6 +41,7 @@
 //! Names and identifiers enter as UTF-8 bytes. No normalization, implicit
 //! service selection or caller-assigned symbol numbers are involved.
 
+mod alias;
 pub mod client;
 pub mod context;
 pub mod descriptor;

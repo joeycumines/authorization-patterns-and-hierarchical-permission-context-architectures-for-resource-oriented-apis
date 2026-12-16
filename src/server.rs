@@ -1,6 +1,7 @@
 //! Registration, the interceptor and the handler boundary (§§4.2–4.4).
 //! Client snapshots never enter this module.
 
+use crate::alias;
 use crate::context::Projection;
 use crate::descriptor::{Catalog, Disposition, Method, Standard};
 use crate::policy::{
@@ -58,14 +59,7 @@ pub struct Server {
     pub(crate) errors: ErrorPolicy,
 }
 
-/// One recognized indirect prefix. Unknown and hidden resolutions both
-/// omit an anchor. A malformed canonical result is a server fault.
-pub struct Alias {
-    pub supplied: Name,
-    pub resolved: Option<Name>,
-    pub own_resource: bool,
-    pub readable_now: bool,
-}
+pub use crate::alias::Alias;
 
 pub struct Observation {
     pub name: Name,
@@ -534,7 +528,7 @@ fn can_disclose(rules: &[Rule], list: &Method, target: &Name, errors: ErrorPolic
             crate::descriptor::Target::Root => Name::root(),
             _ => parent.clone(),
         };
-        if !site.is_root() && !in_domain(&requirement.binding.patterns, &site) {
+        if !site.is_root() && !in_domain(&requirement.binding.target_patterns(), &site) {
             return false;
         }
         let view = policy::preview(rules, &requirement.permission.key, &site, errors);
@@ -692,15 +686,6 @@ fn method_key(method: &Method) -> Text {
     } else {
         Text::from("")
     }
-}
-
-fn credential_allows(caller: &Caller, method: &Method) -> bool {
-    for requirement in method.requirements.iter() {
-        if requirement.condition.is_none() && !caller.credential.permits(&requirement.permission) {
-            return false;
-        }
-    }
-    true
 }
 
 fn first_bound_credential_denial(
@@ -1374,10 +1359,26 @@ impl Server {
         call: &Call,
         revision: &str,
     ) -> Result<Proceed, Status> {
+        self.authorize_with_aliases(caller, call, revision, &[])
+    }
+
+    /// Authorize with host-supplied symbolic-alias resolutions (§3.4). Aliases
+    /// are resolved before policy evaluation and keying while denials echo
+    /// the supplied spelling. Malformed canonical resolutions fail closed.
+    pub fn authorize_with_aliases(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        revision: &str,
+        aliases: &[Alias],
+    ) -> Result<Proceed, Status> {
         let domain = match &self.catalog.service {
             Some(service) => service.clone(),
             None => Text::from(""),
         };
+        if !alias::valid_for_catalog(&self.catalog, aliases) {
+            return Err(Status::fault(&domain));
+        }
         let empty = Text::from("");
         let Some(method) = self.catalog.lookup(call.rpc.as_bytes()) else {
             return Err(Status::denied(&domain, &empty, &empty));
@@ -1411,10 +1412,9 @@ impl Server {
         else {
             return Err(Status::fault(&domain));
         };
-        if !credential_allows(caller, method) {
-            return Err(Status::denied(&domain, &key, &empty));
-        }
-        let Ok(plan) = request::bind(&self.catalog.schema, method, &call.body) else {
+        let Ok(plan) =
+            request::bind_with_aliases(&self.catalog.schema, method, &call.body, aliases)
+        else {
             return Err(Status::denied(&domain, &key, &empty));
         };
         if is_batch(method, &plan) || is_partial(method, &plan) {
@@ -1441,9 +1441,7 @@ impl Server {
             return Err(status);
         }
         let Some(chosen) = pending_index(method, &plan, &rules, self.errors) else {
-            return self.authorize_without_pending(
-                method, &plan, rules, caller, revision, &domain, &key, &empty,
-            );
+            return self.authorize_without_pending(method, &plan, rules, caller, revision, &domain);
         };
         let check = &plan.operation[chosen];
         if let Address::Wildcard(pattern) = &check.address {
@@ -1456,10 +1454,7 @@ impl Server {
             Address::Concrete(name) => name.clone(),
             _ => return Err(check_denial(&domain, check)),
         };
-        let Some(address) = &method.address else {
-            return Err(check_denial(&domain, check));
-        };
-        let kind = read_kind_for_method(method.server_streaming, address.operation);
+        let kind = read_kind_for_maybe_custom(method);
         let extra = extra_pending_keys(method, &plan, chosen, &rules, self.errors);
         let denial = check_denial(&domain, check);
         let disclose_missing = self.may_report_missing(&rules, check, &target);
@@ -1539,11 +1534,10 @@ impl Server {
         caller: &Caller,
         revision: &str,
         domain: &Text,
-        key: &Text,
-        empty: &Text,
     ) -> Result<Proceed, Status> {
         let Some(address) = &method.address else {
-            return Err(Status::denied(domain, key, empty));
+            return self
+                .authorize_custom_without_pending(method, plan, rules, caller, revision, domain);
         };
         let source = &plan.operation[0];
         let kind = read_kind_for(address.operation);
@@ -1582,6 +1576,90 @@ impl Server {
         };
         Ok(Proceed {
             obligations: Vec::new(),
+            next: Step::Read(read),
+        })
+    }
+
+    fn authorize_custom_without_pending(
+        &self,
+        method: &Method,
+        plan: &request::Plan,
+        rules: Vec<Rule>,
+        caller: &Caller,
+        revision: &str,
+        domain: &Text,
+    ) -> Result<Proceed, Status> {
+        if method.server_streaming {
+            return Ok(Proceed {
+                obligations: Vec::new(),
+                next: Step::Complete(Outcome::one(Effect::OpenStream)),
+            });
+        }
+        if plan.operation.is_empty() {
+            return Err(Status::denied(domain, &method_key(method), &Text::from("")));
+        }
+        let source = &plan.operation[0];
+        if let Address::Wildcard(pattern) = &source.address {
+            if method.item_filter.is_some() {
+                let mut obligations = Vec::new();
+                obligations.push(Obligation::FilterParents {
+                    key: source.permission.key.clone(),
+                    candidates: pattern.clone(),
+                });
+                maybe_push_item_filter(&mut obligations, &method.item_filter);
+                return Ok(Proceed {
+                    obligations,
+                    next: Step::Complete(Outcome::one(Effect::ListRange(pattern.clone()))),
+                });
+            }
+            if matches!(source.target, crate::descriptor::Target::Resource(_)) {
+                let mut obligations = Vec::new();
+                obligations.push(Obligation::Resolve {
+                    key: source.permission.key.clone(),
+                    candidates: pattern.clone(),
+                });
+                return Ok(Proceed {
+                    obligations,
+                    next: Step::Complete(Outcome::one(Effect::NoChange)),
+                });
+            }
+            return Err(check_denial(domain, source));
+        }
+        let Address::Concrete(target_name) = &source.address else {
+            return Err(check_denial(domain, source));
+        };
+        let target = target_name.clone();
+        let mut obligations = Vec::new();
+        maybe_push_item_filter(&mut obligations, &method.item_filter);
+        if method.item_filter.is_some()
+            && matches!(
+                source.target,
+                crate::descriptor::Target::Parent(_) | crate::descriptor::Target::Root
+            )
+        {
+            return Ok(Proceed {
+                obligations,
+                next: Step::Complete(Outcome::one(Effect::NoChange)),
+            });
+        }
+        let read = Read {
+            revision: Text::from(revision),
+            subject: caller.subject_context.clone(),
+            name: target,
+            rules,
+            errors: self.errors,
+            denial: check_denial(domain, source),
+            predicates: Vec::new(),
+            evaluations: Vec::new(),
+            disclose_missing: false,
+            kind: custom_read_kind(method),
+            allow_missing: plan.allow_missing,
+            validate_only: plan.validate_only,
+            invalid: plan.invalid,
+            extra_keys: Vec::new(),
+        };
+        Ok(Proceed {
+            obligations,
             next: Step::Read(read),
         })
     }
@@ -1631,6 +1709,53 @@ fn read_kind_for_method(server_streaming: bool, operation: Standard) -> ReadKind
     } else {
         read_kind_for(operation)
     }
+}
+
+fn has_delete_requirement(requirements: &[crate::descriptor::Requirement]) -> bool {
+    let mut i = 0;
+    while i < requirements.len() {
+        if requirements[i].permission.class == crate::descriptor::AccessClass::Delete {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn has_write_requirement(requirements: &[crate::descriptor::Requirement]) -> bool {
+    let mut i = 0;
+    while i < requirements.len() {
+        let class = requirements[i].permission.class;
+        if class == crate::descriptor::AccessClass::Create
+            || class == crate::descriptor::AccessClass::Update
+            || class == crate::descriptor::AccessClass::Admin
+            || class == crate::descriptor::AccessClass::Execute
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn custom_read_kind(method: &Method) -> ReadKind {
+    if method.server_streaming {
+        return ReadKind::OpenStream;
+    }
+    if has_delete_requirement(&method.requirements) {
+        return ReadKind::Delete;
+    }
+    if has_write_requirement(&method.requirements) {
+        return ReadKind::Write;
+    }
+    ReadKind::Read
+}
+
+fn read_kind_for_maybe_custom(method: &Method) -> ReadKind {
+    if let Some(address) = &method.address {
+        return read_kind_for_method(method.server_streaming, address.operation);
+    }
+    custom_read_kind(method)
 }
 
 fn read_kind_for(operation: Standard) -> ReadKind {

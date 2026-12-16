@@ -13,6 +13,16 @@ test "$(git -C toolchain/charon rev-parse HEAD)" = "$(tail -1 toolchain/aeneas/c
 ln -s ../charon toolchain/aeneas/charon
 ```
 
+The staged toolchain pins Aeneas at `2cf291f3` (parent `b89ab1eb`) and
+Charon at `bfaa28653` (parent `f981ec142`). Both are one documented local
+delta commit beyond the upstream parents; the exact deltas are kept in
+`toolchain/patches/aeneas-2cf291f3-lean-bounded.patch` and
+`toolchain/patches/charon-bfaa28653-borrowed-arrays.patch` and verified
+byte-for-byte by `proof/extract.sh` against `git format-patch -1 HEAD` in
+each submodule. `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
+same Charon commit. Rebuild both tools from these sources before extracting;
+the version check in `extract.sh` rejects mismatched binaries.
+
 Aeneas builds against Charon's OCaml reader through `src/charon`. The
 relative link is local to the checkout; create it once. `make setup-charon`
 would manage a different checkout. Lake uses `toolchain/aeneas/backends/lean`
@@ -69,6 +79,10 @@ proof/extract.sh
   lake --no-cache env lean -s 262144 DescriptorCheck.lean
   lake --no-cache env lean -s 262144 GetWidget.lean
   lake --no-cache env lean -s 262144 ListWidgets.lean
+  for f in ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck \
+           ArchetypeOpsCheck WalkthroughCheck; do
+    lake --no-cache env lean -s 262144 "$f.lean"
+  done
 )
 ```
 
@@ -107,3 +121,105 @@ compares the whole wire result with five independently delimited files.
 example. `ListWidgets.lean` compares the two releases and checks the
 new permission and List effect. These checks use `rfl`; they do not
 establish universal laws.
+
+## Recorded final extraction and build evidence
+
+The final extraction was run from this source tree with the pinned toolchain
+(`Aeneas 2cf291f3`, `Charon bfaa28653`; local delta patches verified byte for
+byte by `proof/extract.sh`; both binaries rebuilt from those checkouts):
+
+- `Generated.lean` (translation output) sha256
+  `25dce8374c8ad0415de77b45629f513765068e1f8a0132f0aecc37627c5c251a`
+- `authz.llbc` sha256
+  `1ad54e46423eab4c70ca4b42c28dadac0c591b437559120594f45759d37a1d6c`
+- `translation.json` sha256
+  `1641ef4f210925938f6c504dd131c917677b2db6e5d7c8c482059a181400d463`
+- tool binaries: `charon` `441288dfa9e152340b9fe638a4a4954b64448895a8a335dd78a6dd361ad12c6`,
+  `charon-driver` `4f4b30c3f6fa3e2b3dc5c5795723b940fcf5c669baa9658f7d5f19bb21b90ec5`,
+  `aeneas` `82db8c3c312d1910b80314c4192a7a106a40deed9a3d4c3bfd48004142f4646e`
+- `inputs.py` cross-check: 27 Rust files matched byte for byte; 8,325 direct
+  external calls; 1,526 collection sites; 1,247 functions; 153 concrete types;
+  205 trait implementations; 103 drop bodies; 557 promoted constants (71
+  initializer bodies); 4 erased aliases.
+- `lake -R --no-cache --rehash --wfail build Generated AuthzProof` passes;
+  `Check.lean` reports 12,441 declarations including 3,000 proof theorems,
+  6,002 computational roots, 8,043 dependencies and 215 bounded model
+  declarations, with only `propext`, `Classical.choice`, `Quot.sound`.
+- Closed checks: `DescriptorCheck` (full descriptor decoder), `GetWidget`
+  (full authorization/read trace), `ListWidgets` (capability diff + full
+  authorization trace), `Archetype{Core,Custom,Batch,Ops}Check` (the §4.1
+  twelve archetypes across four real lite descriptor sets), and
+  `WalkthroughCheck` (the §4.6 update/revocation/refresh walkthrough on
+  `tests/fixtures/walkthrough.pb`, plus `query_permission_contexts`
+  success/refusal reductions). Each completes with only the reviewed axioms.
+- Primitive/upstream checks: `PRIMITIVES.md` records the 33 reachable external
+  operations, 153 layouts / 83 storage element types, models, laws and
+  assumptions. `Aeneas.Bounded.Simulation` and the upstream use-site proofs
+  (`Bounded`, `BoundedSlices`, `LoopPrefix`, `LoopExits`, `BorrowedArrays`)
+  were built from the pinned toolchain sources and passed.
+
+`WalkthroughCheck` uses a minimal protoc-compiled descriptor set
+(`tests/fixtures/walkthrough.pb`) with the same `suite.v1.WidgetService`
+Get/List/Update `Widget` schema and §4.6 policy/requests. A kernel reduction of
+the much larger `suite.pb` `interpret` plus four `Catalog.etag` projections
+exceeded 11 GB RSS without finishing; `suite.pb` remains exercised by the
+Rust adopter and supplemental tests. This is an explicit first missing
+implication, not a claimed kernel result. `COVERAGE.md` enumerates the public
+entry points and the remaining partial surfaces (full universal
+`Catalog::interpret`/`etag`, projection/authorization/advice branch matrices,
+and full Gateway/record-schema universal laws).
+
+## Trust, assumptions and host duties
+
+Kernel-checked facts are the Lean theorems and `rfl` reductions in
+`AuthzProof` and the check files, over the exact `Generated.lean` produced by
+the pinned translator. They are facts about that translation, not about a
+compiler binary, deployed native binary or host. Separately:
+
+**Translation/compiler/target assumptions (pins and risk):**
+
+- Rust `nightly-2026-11-25`, rustc `739adecd444342128b4ef32cbbd8352856cb1651`,
+  Miri sysroot freshly built per extraction, `aarch64-apple-darwin`, 8-byte
+  pointers, little-endian, dev profile with overflow and UB checks, panic
+  `Unwind`. Risk: the nightly toolchain and Miri sysroot can change codegen/MIR;
+  extraction rejects mismatched commits, target flags and fresh sysroot use.
+  Release-mode optimization is a separate unproved configuration.
+- Charon `bfaa28653` over upstream `f981ec142` (one local delta commit promoting
+  borrowed constant arrays; patch `toolchain/patches/charon-bfaa28653-borrowed-arrays.patch`).
+  Risk: local delta not in a public upstream release; verified by exact patch
+  bytes and binary build comparison; rerun extraction after any rebase.
+- Aeneas `2cf291f3` over upstream `b89ab1eb` (bounded Lean backend and fixes;
+  patch `toolchain/patches/aeneas-2cf291f3-lean-bounded.patch`; pins Charon
+  revision). Risk: same local-delta risk; verification requires exact patch,
+  rebuilt binary and clean extraction.
+- Lean `v4.36.0`, mathlib manifest `fc4f59...`, OCaml 5.3.0/opam export
+  `proof/ocaml.export`; pinned in lockfiles. Risk: Lean kernel version and
+  mathlib dependency drift; rebuilt with no cache.
+- Translation assumptions include Charon/Aeneas lowering of `?`, checked
+  arithmetic, loops with explicit bounded fuel, static arrays, elided drops,
+  and erasure of the blanket `IntoIterator::into_iter` identity conversion.
+  The bounded backend models Rust overflow/panic as `.fail`; the extracted
+  subset is safe Rust with `#![forbid(unsafe_code)]`, zero runtime dependencies,
+  and only compiler-generated drop glue.
+
+**Primitive/model assumptions:** `Slice`/`Vec` are live-element lists with a
+`usize` length bound, not addresses/capacity; allocation failure, OOM, abort,
+unwinding, deallocation and old-element drops are not modelled. Capacity
+arithmetic and layouts are checked separately (`PRIMITIVES.md`), and runtime
+resource success remains an assumption. `Str` carries bytes without a Lean
+UTF-8 invariant; `Formatter` records host replies/calls; scalar panic vs
+`.fail` correspondence is stated in `PRIMITIVES.md`.
+
+**Host duties (outside the kernel):** authentication of the caller and
+subject context; trusted descriptor delivery and service selection; coherent
+policy and row observations at the claimed revision; an authoritative time
+source for `now`/expiry comparisons; revision fencing and snapshot authority;
+and actual transaction/effect enforcement and audit logging. The library's
+client offers confer no authority, and `PROCEED` never discharges pending
+obligations without the host's row facts and effects.
+
+**Tested Rust behavior:** `cargo test --locked --offline --lib` (93 passed),
+supplemental 107 passed / 3 failed / 0 ignored where all three failures are
+Hana triage items 09/12 (`scratch/aca-1/`), and the outside-consumer adopter
+run. Tests and examples do not establish laws; kernel checks do not establish
+native compilation or host behavior.

@@ -88,17 +88,17 @@ private def perm (k op : name.Text) : descriptor.Permission :=
   ⟨k, txt [119, 105, 100, 103, 101, 116], op, .Admin, false⟩
 
 private def ownerField : guards.Field :=
-  ⟨txt [111, 119, 110, 101, 114], false, false, false, none,
+  ⟨txt [111, 119, 110, 101, 114], false, false, false, false, none,
     some (perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116]))⟩
 
 private def secretField : guards.Field :=
-  ⟨txt [115, 101, 99, 114, 101, 116], false, false, true, none,
+  ⟨txt [115, 101, 99, 114, 101, 116], false, false, false, true, none,
     some (perm (txt [119, 46, 115, 101, 116, 83, 101, 99, 114, 101, 116]) (txt [115, 101, 99]))⟩
 
 private def writer (op : guards.Write) : guards.Writer :=
   ⟨op, txt [119, 105, 100, 103, 101, 116],
     ⟨.Root, ⟨[], by decide⟩, false, ⟨[], by decide⟩⟩,
-    ⟨[ownerField, secretField], by decide⟩⟩
+    ⟨[ownerField, secretField], by decide⟩, false⟩
 
 private theorem split_path_reduce :
     -- "a.b" -> ["a", "b"]

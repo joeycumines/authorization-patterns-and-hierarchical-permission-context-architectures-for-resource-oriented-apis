@@ -88,7 +88,7 @@ fn max_safe() -> u64 {
 
 fn is_forbidden_authority_at(bytes: &[u8], i: usize) -> bool {
     let b = bytes[i];
-    if b == b':' || b == 0x09 || b == 0x0a || b == 0x0c || b == 0x0d || b == 0x20 {
+    if b == b':' || b == 0x09 || b == 0x0a || b == 0x0b || b == 0x0c || b == 0x0d || b == 0x20 {
         return true;
     }
     if b == 0xc2 && i + 1 < bytes.len() && bytes[i + 1] == 0xa0 {
@@ -103,7 +103,7 @@ fn is_forbidden_authority_at(bytes: &[u8], i: usize) -> bool {
         return true;
     }
     if b == 0xe2 {
-        if b1 >= 0x80 && b1 <= 0x89 && b2 == 0x80 {
+        if b1 == 0x80 && b2 >= 0x80 && b2 <= 0x8a {
             return true;
         }
         if b1 == 0x80 && (b2 == 0xa8 || b2 == 0xa9 || b2 == 0xaf) {

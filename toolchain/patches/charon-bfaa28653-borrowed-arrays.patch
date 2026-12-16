@@ -1,0 +1,986 @@
+From bfaa28653c1e443cfb4f701e9adcb3c2202e9831 Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Tue, 15 Dec 2026 16:16:05 +1000
+Subject: [PATCH] Promote borrowed constant arrays to globals
+
+Previously, simplify_constants only lifted unsized borrowed constant
+values (such as string literals) into promoted globals, while sized
+constant values were materialized in local temporaries. Borrows of
+constant arrays, such as byte string literals, can outlive the
+enclosing function just like string literals, so backing them with a
+local temporary leaves a dangling reference once StorageDead runs.
+
+Promote borrowed constant arrays (both explicit arrays and constant
+repeats, such as b"000") into globals instead of local temporaries.
+Only closed values are promoted, because promoted globals created by
+this pass are non-generic.
+
+Add a UI test covering escaping borrows of array, repeated, and empty
+byte string literals, and update existing test snapshots for the newly
+promoted constants.
+---
+ .../simplify_output/simplify_constants.rs     | 14 +++++
+ charon/tests/cargo/issue-396-lib-bin.out      |  8 +--
+ charon/tests/ui/const-array-borrow.out        | 62 +++++++++++++++++++
+ charon/tests/ui/const-array-borrow.rs         | 15 +++++
+ charon/tests/ui/gosim-demo.out                | 13 +---
+ .../regressions/issue-1067-filename-ice.out   | 26 +++-----
+ charon/tests/ui/simple/const-subslice.out     | 13 ++--
+ charon/tests/ui/simple/slice_index_range.out  | 44 ++++---------
+ charon/tests/ui/slice-index-range.out         | 44 ++++---------
+ charon/tests/ui/string-literal.out            |  7 +--
+ .../ui/type_inference_is_order_dependent.out  | 27 +++-----
+ 11 files changed, 149 insertions(+), 124 deletions(-)
+ create mode 100644 charon/tests/ui/const-array-borrow.out
+ create mode 100644 charon/tests/ui/const-array-borrow.rs
+
+diff --git a/charon/src/transform/simplify_output/simplify_constants.rs b/charon/src/transform/simplify_output/simplify_constants.rs
+index 6b1395a13..dd83c1b31 100644
+--- a/charon/src/transform/simplify_output/simplify_constants.rs
++++ b/charon/src/transform/simplify_output/simplify_constants.rs
+@@ -139,6 +139,20 @@ fn transform_constant_expr(
+                     let global_ref = new_promoted_global(ctx, bval.clone(), meta.clone());
+                     Place::new_global(global_ref, bval.ty().clone())
+                 }
++                // The backing array of a byte string is sized, but a borrow of it can
++                // escape the function just like a borrow of a string literal. Materializing
++                // it in a temporary would leave a dangling reference at StorageDead.
++                // Only closed values can be lifted into a non-generic global.
++                GlobalPlaceKind::Value(bval)
++                    if matches!(
++                        bval.kind(),
++                        ConstantExprKind::Array(_) | ConstantExprKind::Repeat { .. }
++                    ) && bval.type_info().is_closed() =>
++                {
++                    let global_ref =
++                        new_promoted_global(ctx, bval.clone(), ConstantExpr::mk_unit());
++                    Place::new_global(global_ref, bval.ty().clone())
++                }
+                 GlobalPlaceKind::Value(bval) => {
+                     // Recurse on the borrowed value
+                     let bval = transform_constant_expr(ctx, bval.clone());
+diff --git a/charon/tests/cargo/issue-396-lib-bin.out b/charon/tests/cargo/issue-396-lib-bin.out
+index 728d660d6..ecb51d6c9 100644
+--- a/charon/tests/cargo/issue-396-lib-bin.out
++++ b/charon/tests/cargo/issue-396-lib-bin.out
+@@ -110,6 +110,9 @@ struct (_,)<A> {
+     _0: A,
+ }
+ 
++// Full name: issue_396_lib_bin::main::{promoted_const}
++pub const {promoted_const}: [u8; 4usize] = [192u8, 1u8, 10u8, 0u8]
++
+ // Full name: issue_396_lib_bin::main
+ fn main()
+ {
+@@ -126,7 +129,6 @@ fn main()
+     let _10: &'25 [u8; 4usize]; // anonymous local
+     let mut _11: &'31 [Argument<'32>; 1usize]; // anonymous local
+     let _12: &'36 [Argument<'37>; 1usize]; // anonymous local
+-    let mut _13: [u8; 4usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_1)
+@@ -152,9 +154,7 @@ fn main()
+     fake_read(args_6)
+     storage_live(_9)
+     storage_live(_10)
+-    storage_live(_13)
+-    _13 = [const 192u8, const 1u8, const 10u8, const 0u8]
+-    _10 = &_13
++    _10 = &{promoted_const}
+     _9 = &(*_10)
+     storage_live(_11)
+     storage_live(_12)
+diff --git a/charon/tests/ui/const-array-borrow.out b/charon/tests/ui/const-array-borrow.out
+new file mode 100644
+index 000000000..b202ff3f8
+--- /dev/null
++++ b/charon/tests/ui/const-array-borrow.out
+@@ -0,0 +1,62 @@
++# Final LLBC before serialization:
++
++// Full name: core::marker::MetaSized
++#[fundamental]
++#[lang_item(MetaSized)]
++pub trait MetaSized<Self>
++
++// Full name: core::marker::Sized
++#[fundamental]
++#[lang_item(Sized)]
++pub trait Sized<Self>
++{
++    proof ImpliedClause0: (Self: MetaSized)
++    non-dyn-compatible
++}
++
++pub const test_crate::array::{promoted_const}: [u8; 3usize] = [103u8, 101u8, 116u8]
++
++// Full name: test_crate::array
++pub fn array() -> &'static [u8; 3usize]
++{
++    let mut _0: &'1 [u8; 3usize]; // return
++
++    storage_live(_0)
++    _0 = &test_crate::array::{promoted_const}
++    return
++}
++
++pub const test_crate::repeated::{promoted_const}: [u8; 3usize] = [48u8; 3usize]
++
++// Full name: test_crate::repeated
++pub fn repeated() -> &'static [u8]
++{
++    let mut _0: &'1 [u8]; // return
++    let mut _1: &'3 [u8; 3usize]; // anonymous local
++    let _2: &'4 [u8; 3usize]; // anonymous local
++
++    storage_live(_0)
++    storage_live(_1)
++    storage_live(_2)
++    _2 = &test_crate::repeated::{promoted_const}
++    _1 = &(*_2)
++    _0 = unsize_cast<&'6 [u8], 3usize>(move _1)
++    storage_dead(_1)
++    storage_dead(_2)
++    return
++}
++
++pub const test_crate::empty::{promoted_const}: [u8; 0usize] = []
++
++// Full name: test_crate::empty
++pub fn empty() -> &'static [u8; 0usize]
++{
++    let mut _0: &'1 [u8; 0usize]; // return
++
++    storage_live(_0)
++    _0 = &test_crate::empty::{promoted_const}
++    return
++}
++
++
++
+diff --git a/charon/tests/ui/const-array-borrow.rs b/charon/tests/ui/const-array-borrow.rs
+new file mode 100644
+index 000000000..62c442400
+--- /dev/null
++++ b/charon/tests/ui/const-array-borrow.rs
+@@ -0,0 +1,15 @@
++//@ no-default-options
++//@ charon-args=--deallocate-all-locals
++// A literal's allocation outlives the call, including when every element
++// is the same and the array is represented by a constant repeat.
++pub fn array() -> &'static [u8; 3] {
++    b"get"
++}
++
++pub fn repeated() -> &'static [u8] {
++    b"000"
++}
++
++pub fn empty() -> &'static [u8; 0] {
++    b""
++}
+diff --git a/charon/tests/ui/gosim-demo.out b/charon/tests/ui/gosim-demo.out
+index 1ad2f9ba8..4100d2998 100644
+--- a/charon/tests/ui/gosim-demo.out
++++ b/charon/tests/ui/gosim-demo.out
+@@ -66,6 +66,8 @@ struct (_,)<A> {
+     _0: A,
+ }
+ 
++pub const test_crate::debug_slice::{promoted_const}: [u8; 7usize] = [2u8, 45u8, 32u8, 192u8, 1u8, 10u8, 0u8]
++
+ // Full name: test_crate::debug_slice
+ fn debug_slice<'_0, T>(slice: &'_0 [T])
+ where
+@@ -93,7 +95,6 @@ where
+     let _17: &'58 [u8; 7usize]; // anonymous local
+     let mut _18: &'64 [Argument<'65>; 1usize]; // anonymous local
+     let _19: &'69 [Argument<'70>; 1usize]; // anonymous local
+-    let mut _20: [u8; 7usize]; // anonymous local
+ 
+     storage_live(_0)
+     set T: '4
+@@ -102,7 +103,6 @@ where
+     _3 = copy slice
+     _2 = into_iter<'78, T>[TraitClause0](move _3)
+     ↳⚡ storage_dead(slice)
+-        storage_dead(_20)
+         unwind_continue
+     storage_dead(_3)
+     storage_live(iter)
+@@ -115,7 +115,6 @@ where
+         _6 = &two-phase-mut (*_7)
+         _5 = next<'83, '87, T>[TraitClause0](move _6)
+         ↳⚡ storage_dead(slice)
+-            storage_dead(_20)
+             unwind_continue
+         storage_dead(_6)
+         match _5 {
+@@ -141,7 +140,6 @@ where
+         _15 = &(*args_11._0)
+         _14 = new_debug<'3, '134, &'4 T>[{built_in impl Sized for &'4 T}, impl_Debug_for_ref<'2, T>[TraitClause1]](move _15)
+         ↳⚡ storage_dead(slice)
+-            storage_dead(_20)
+             unwind_continue
+         storage_dead(_15)
+         args_13 = [move _14]
+@@ -149,9 +147,7 @@ where
+         fake_read(args_13)
+         storage_live(_16)
+         storage_live(_17)
+-        storage_live(_20)
+-        _20 = [const 2u8, const 45u8, const 32u8, const 192u8, const 1u8, const 10u8, const 0u8]
+-        _17 = &_20
++        _17 = &test_crate::debug_slice::{promoted_const}
+         _16 = &(*_17)
+         storage_live(_18)
+         storage_live(_19)
+@@ -159,7 +155,6 @@ where
+         _18 = &(*_19)
+         _10 = new<'5, 7usize, 1usize>(move _16, move _18)
+         ↳⚡ storage_dead(slice)
+-            storage_dead(_20)
+             unwind_continue
+         storage_dead(_19)
+         storage_dead(_18)
+@@ -167,7 +162,6 @@ where
+         storage_dead(_16)
+         _9 = _eprint<'147>(move _10)
+         ↳⚡ storage_dead(slice)
+-            storage_dead(_20)
+             unwind_continue
+         storage_dead(_10)
+         storage_dead(args_13)
+@@ -184,7 +178,6 @@ where
+     storage_dead(iter)
+     storage_dead(_2)
+     storage_dead(slice)
+-    storage_dead(_20)
+     return
+ }
+ 
+diff --git a/charon/tests/ui/regressions/issue-1067-filename-ice.out b/charon/tests/ui/regressions/issue-1067-filename-ice.out
+index 89ded71bb..bfc2a9411 100644
+--- a/charon/tests/ui/regressions/issue-1067-filename-ice.out
++++ b/charon/tests/ui/regressions/issue-1067-filename-ice.out
+@@ -99,6 +99,9 @@ where
+     TraitClause0: (T: Sized),
+ = <opaque>
+ 
++// Full name: test_crate::main::{promoted_const}
++pub const {promoted_const}: [u8; 5usize] = [104u8, 101u8, 108u8, 108u8, 111u8]
++
+ // Full name: test_crate::main
+ fn main()
+ {
+@@ -112,13 +115,11 @@ fn main()
+     let mut _5: &'3 [u8]; // anonymous local
+     let mut _6: &'5 [u8; 5usize]; // anonymous local
+     let _7: &'6 [u8; 5usize]; // anonymous local
+-    let mut _8: [u8; 5usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(buf)
+     buf = new<u8>[{built_in impl Sized for u8}]()
+-    ↳⚡ storage_dead(_8)
+-        unwind_continue
++    ↳⚡ unwind_continue
+     fake_read(buf)
+     storage_live(_2)
+     storage_live(_3)
+@@ -127,39 +128,30 @@ fn main()
+     storage_live(_5)
+     storage_live(_6)
+     storage_live(_7)
+-    storage_live(_8)
+-    _8 = [const 104u8, const 101u8, const 108u8, const 108u8, const 111u8]
+-    _7 = &_8
++    _7 = &{promoted_const}
+     _6 = &(*_7)
+     _5 = as_slice<'_, u8, 5usize>[{built_in impl Sized for u8}](move _6)
+     ↳⚡ undefined_behavior
+     storage_dead(_6)
+     _3 = impl_Write_for_Vec_u8::write_all<'15, '16, Global>[{built_in impl Sized for Global}](move _4, move _5)
+     ↳⚡ conditional_drop[impl_Destruct_for_Vec::drop_glue<'17, u8, Global>[{built_in impl Sized for u8}, {built_in impl Sized for Global}]] buf
+-        ↳⚡ storage_dead(_8)
+-            unwind_terminate(in_cleanup)
+-        storage_dead(_8)
++        ↳⚡ unwind_terminate(in_cleanup)
+         unwind_continue
+     storage_dead(_5)
+     storage_dead(_4)
+     _2 = unwrap<(), Error>[{built_in impl Sized for ()}, {built_in impl Sized for Error}, impl_Debug_for_Error](move _3)
+     ↳⚡ conditional_drop[impl_Destruct_for_Result::drop_glue<'18, (), Error>[{built_in impl Sized for ()}, {built_in impl Sized for Error}]] _3
+-        ↳⚡ storage_dead(_8)
+-            unwind_terminate(in_cleanup)
++        ↳⚡ unwind_terminate(in_cleanup)
+         conditional_drop[impl_Destruct_for_Vec::drop_glue<'17, u8, Global>[{built_in impl Sized for u8}, {built_in impl Sized for Global}]] buf
+-        ↳⚡ storage_dead(_8)
+-            unwind_terminate(in_cleanup)
+-        storage_dead(_8)
++        ↳⚡ unwind_terminate(in_cleanup)
+         unwind_continue
+     storage_dead(_3)
+     storage_dead(_7)
+     storage_dead(_2)
+     _0 = ()
+     conditional_drop[impl_Destruct_for_Vec::drop_glue<'19, u8, Global>[{built_in impl Sized for u8}, {built_in impl Sized for Global}]] buf
+-    ↳⚡ storage_dead(_8)
+-        unwind_continue
++    ↳⚡ unwind_continue
+     storage_dead(buf)
+-    storage_dead(_8)
+     return
+ }
+ 
+diff --git a/charon/tests/ui/simple/const-subslice.out b/charon/tests/ui/simple/const-subslice.out
+index 7c20d25fd..16b3cce1e 100644
+--- a/charon/tests/ui/simple/const-subslice.out
++++ b/charon/tests/ui/simple/const-subslice.out
+@@ -23,6 +23,9 @@ where
+ 
+ struct () {}
+ 
++// Full name: test_crate::main::{promoted_const}
++pub const {promoted_const}: [u8; 3usize] = [0u8, 1u8, 2u8]
++
+ // Full name: test_crate::main
+ fn main()
+ {
+@@ -32,16 +35,13 @@ fn main()
+     let mut _3: *const [u8]; // anonymous local
+     let mut _4: usize; // anonymous local
+     let mut _5: *const u8; // anonymous local
+-    let mut _6: [u8; 3usize]; // anonymous local
+-    let mut _7: &'_ [u8; 3usize]; // anonymous local
++    let mut _6: &'_ [u8; 3usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(y)
+     storage_live(_6)
+-    _6 = [const 0u8, const 1u8, const 2u8]
+-    storage_live(_7)
+-    _7 = &_6
+-    y = as_slice<'_, u8, 3usize>[{built_in impl Sized for u8}](move _7)
++    _6 = &{promoted_const}
++    y = as_slice<'_, u8, 3usize>[{built_in impl Sized for u8}](move _6)
+     ↳⚡ undefined_behavior
+     storage_live(z)
+     storage_live(_3)
+@@ -57,7 +57,6 @@ fn main()
+     _0 = ()
+     storage_dead(z)
+     storage_dead(y)
+-    storage_dead(_7)
+     storage_dead(_6)
+     return
+ }
+diff --git a/charon/tests/ui/simple/slice_index_range.out b/charon/tests/ui/simple/slice_index_range.out
+index 5303dba03..760ee18a0 100644
+--- a/charon/tests/ui/simple/slice_index_range.out
++++ b/charon/tests/ui/simple/slice_index_range.out
+@@ -75,6 +75,8 @@ where
+ 
+ struct () {}
+ 
++pub const core::slice::index::slice_index_fail::do_panic#3::runtime::{promoted_const}: [u8; 55usize] = [16u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 101u8, 110u8, 100u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 192u8, 34u8, 32u8, 111u8, 117u8, 116u8, 32u8, 111u8, 102u8, 32u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 102u8, 111u8, 114u8, 32u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 111u8, 102u8, 32u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: usize) -> !
+ {
+@@ -95,7 +97,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+     let _14: &'36 [u8; 55usize]; // anonymous local
+     let mut _15: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _16: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _17: [u8; 55usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -119,7 +120,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_10)
+     storage_live(_11)
+@@ -132,7 +132,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_12)
+     args_8 = [move _9, move _11]
+@@ -140,9 +139,7 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+     storage_dead(_9)
+     storage_live(_13)
+     storage_live(_14)
+-    storage_live(_17)
+-    _17 = [const 16u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 101u8, const 110u8, const 100u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 192u8, const 34u8, const 32u8, const 111u8, const 117u8, const 116u8, const 32u8, const 111u8, const 102u8, const 32u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 102u8, const 111u8, const 114u8, const 32u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 111u8, const 102u8, const 32u8, const 108u8, const 101u8, const 110u8, const 103u8, const 116u8, const 104u8, const 32u8, const 192u8, const 0u8]
+-    _14 = &_17
++    _14 = &core::slice::index::slice_index_fail::do_panic#3::runtime::{promoted_const}
+     _13 = &(*_14)
+     storage_live(_15)
+     storage_live(_16)
+@@ -155,7 +152,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_16)
+     storage_dead(_15)
+@@ -168,7 +164,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+ }
+ 
+@@ -198,6 +193,8 @@ fn core::slice::index::slice_index_fail::do_panic#3(end: usize, len: usize) -> !
+         unwind_continue
+ }
+ 
++pub const core::slice::index::slice_index_fail::do_panic#2::runtime::{promoted_const}: [u8; 40usize] = [22u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 115u8, 116u8, 97u8, 114u8, 116u8, 115u8, 32u8, 97u8, 116u8, 32u8, 192u8, 13u8, 32u8, 98u8, 117u8, 116u8, 32u8, 101u8, 110u8, 100u8, 115u8, 32u8, 97u8, 116u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end: usize) -> !
+ {
+@@ -218,7 +215,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+     let _14: &'36 [u8; 40usize]; // anonymous local
+     let mut _15: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _16: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _17: [u8; 40usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -242,7 +238,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_10)
+     storage_live(_11)
+@@ -255,7 +250,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_12)
+     args_8 = [move _9, move _11]
+@@ -263,9 +257,7 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+     storage_dead(_9)
+     storage_live(_13)
+     storage_live(_14)
+-    storage_live(_17)
+-    _17 = [const 22u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 115u8, const 116u8, const 97u8, const 114u8, const 116u8, const 115u8, const 32u8, const 97u8, const 116u8, const 32u8, const 192u8, const 13u8, const 32u8, const 98u8, const 117u8, const 116u8, const 32u8, const 101u8, const 110u8, const 100u8, const 115u8, const 32u8, const 97u8, const 116u8, const 32u8, const 192u8, const 0u8]
+-    _14 = &_17
++    _14 = &core::slice::index::slice_index_fail::do_panic#2::runtime::{promoted_const}
+     _13 = &(*_14)
+     storage_live(_15)
+     storage_live(_16)
+@@ -278,7 +270,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_16)
+     storage_dead(_15)
+@@ -291,7 +282,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+ }
+ 
+@@ -321,6 +311,8 @@ fn core::slice::index::slice_index_fail::do_panic#2(start: usize, end: usize) ->
+         unwind_continue
+ }
+ 
++pub const core::slice::index::slice_index_fail::do_panic#1::runtime::{promoted_const}: [u8; 55usize] = [16u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 101u8, 110u8, 100u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 192u8, 34u8, 32u8, 111u8, 117u8, 116u8, 32u8, 111u8, 102u8, 32u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 102u8, 111u8, 114u8, 32u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 111u8, 102u8, 32u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: usize) -> !
+ {
+@@ -341,7 +333,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+     let _14: &'36 [u8; 55usize]; // anonymous local
+     let mut _15: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _16: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _17: [u8; 55usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -365,7 +356,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_10)
+     storage_live(_11)
+@@ -378,7 +368,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_12)
+     args_8 = [move _9, move _11]
+@@ -386,9 +375,7 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+     storage_dead(_9)
+     storage_live(_13)
+     storage_live(_14)
+-    storage_live(_17)
+-    _17 = [const 16u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 101u8, const 110u8, const 100u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 192u8, const 34u8, const 32u8, const 111u8, const 117u8, const 116u8, const 32u8, const 111u8, const 102u8, const 32u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 102u8, const 111u8, const 114u8, const 32u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 111u8, const 102u8, const 32u8, const 108u8, const 101u8, const 110u8, const 103u8, const 116u8, const 104u8, const 32u8, const 192u8, const 0u8]
+-    _14 = &_17
++    _14 = &core::slice::index::slice_index_fail::do_panic#1::runtime::{promoted_const}
+     _13 = &(*_14)
+     storage_live(_15)
+     storage_live(_16)
+@@ -401,7 +388,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_16)
+     storage_dead(_15)
+@@ -414,7 +400,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_17)
+         unwind_continue
+ }
+ 
+@@ -444,6 +429,8 @@ fn core::slice::index::slice_index_fail::do_panic#1(end: usize, len: usize) -> !
+         unwind_continue
+ }
+ 
++pub const core::slice::index::slice_index_fail::do_panic::runtime::{promoted_const}: [u8; 57usize] = [18u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 115u8, 116u8, 97u8, 114u8, 116u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 192u8, 34u8, 32u8, 111u8, 117u8, 116u8, 32u8, 111u8, 102u8, 32u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 102u8, 111u8, 114u8, 32u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 111u8, 102u8, 32u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: usize) -> !
+ {
+@@ -464,7 +451,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+     let _14: &'36 [u8; 57usize]; // anonymous local
+     let mut _15: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _16: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _17: [u8; 57usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -488,7 +474,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_10)
+     storage_live(_11)
+@@ -501,7 +486,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_12)
+     args_8 = [move _9, move _11]
+@@ -509,9 +493,7 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+     storage_dead(_9)
+     storage_live(_13)
+     storage_live(_14)
+-    storage_live(_17)
+-    _17 = [const 18u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 115u8, const 116u8, const 97u8, const 114u8, const 116u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 192u8, const 34u8, const 32u8, const 111u8, const 117u8, const 116u8, const 32u8, const 111u8, const 102u8, const 32u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 102u8, const 111u8, const 114u8, const 32u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 111u8, const 102u8, const 32u8, const 108u8, const 101u8, const 110u8, const 103u8, const 116u8, const 104u8, const 32u8, const 192u8, const 0u8]
+-    _14 = &_17
++    _14 = &core::slice::index::slice_index_fail::do_panic::runtime::{promoted_const}
+     _13 = &(*_14)
+     storage_live(_15)
+     storage_live(_16)
+@@ -524,7 +506,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+     storage_dead(_16)
+     storage_dead(_15)
+@@ -537,7 +518,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_17)
+         unwind_continue
+ }
+ 
+diff --git a/charon/tests/ui/slice-index-range.out b/charon/tests/ui/slice-index-range.out
+index e67c24284..aba27292d 100644
+--- a/charon/tests/ui/slice-index-range.out
++++ b/charon/tests/ui/slice-index-range.out
+@@ -177,6 +177,8 @@ where
+ 
+ struct () {}
+ 
++pub const core::slice::index::slice_index_fail::do_panic#3::runtime::{promoted_const}: [u8; 55usize] = [16u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 101u8, 110u8, 100u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 192u8, 34u8, 32u8, 111u8, 117u8, 116u8, 32u8, 111u8, 102u8, 32u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 102u8, 111u8, 114u8, 32u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 111u8, 102u8, 32u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: usize) -> !
+ {
+@@ -196,7 +198,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+     let _13: &'36 [u8; 55usize]; // anonymous local
+     let mut _14: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _15: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _16: [u8; 55usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -218,7 +219,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_9)
+     storage_live(_10)
+@@ -230,7 +230,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_11)
+     args_7 = [move _8, move _10]
+@@ -238,9 +237,7 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+     storage_dead(_8)
+     storage_live(_12)
+     storage_live(_13)
+-    storage_live(_16)
+-    _16 = [const 16u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 101u8, const 110u8, const 100u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 192u8, const 34u8, const 32u8, const 111u8, const 117u8, const 116u8, const 32u8, const 111u8, const 102u8, const 32u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 102u8, const 111u8, const 114u8, const 32u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 111u8, const 102u8, const 32u8, const 108u8, const 101u8, const 110u8, const 103u8, const 116u8, const 104u8, const 32u8, const 192u8, const 0u8]
+-    _13 = &_16
++    _13 = &core::slice::index::slice_index_fail::do_panic#3::runtime::{promoted_const}
+     _12 = &(*_13)
+     storage_live(_14)
+     storage_live(_15)
+@@ -252,7 +249,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_15)
+     storage_dead(_14)
+@@ -264,7 +260,6 @@ fn core::slice::index::slice_index_fail::do_panic#3::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+ }
+ 
+@@ -294,6 +289,8 @@ fn core::slice::index::slice_index_fail::do_panic#3(end: usize, len: usize) -> !
+         unwind_continue
+ }
+ 
++pub const core::slice::index::slice_index_fail::do_panic#2::runtime::{promoted_const}: [u8; 40usize] = [22u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 115u8, 116u8, 97u8, 114u8, 116u8, 115u8, 32u8, 97u8, 116u8, 32u8, 192u8, 13u8, 32u8, 98u8, 117u8, 116u8, 32u8, 101u8, 110u8, 100u8, 115u8, 32u8, 97u8, 116u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end: usize) -> !
+ {
+@@ -313,7 +310,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+     let _13: &'36 [u8; 40usize]; // anonymous local
+     let mut _14: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _15: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _16: [u8; 40usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -335,7 +331,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_9)
+     storage_live(_10)
+@@ -347,7 +342,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_11)
+     args_7 = [move _8, move _10]
+@@ -355,9 +349,7 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+     storage_dead(_8)
+     storage_live(_12)
+     storage_live(_13)
+-    storage_live(_16)
+-    _16 = [const 22u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 115u8, const 116u8, const 97u8, const 114u8, const 116u8, const 115u8, const 32u8, const 97u8, const 116u8, const 32u8, const 192u8, const 13u8, const 32u8, const 98u8, const 117u8, const 116u8, const 32u8, const 101u8, const 110u8, const 100u8, const 115u8, const 32u8, const 97u8, const 116u8, const 32u8, const 192u8, const 0u8]
+-    _13 = &_16
++    _13 = &core::slice::index::slice_index_fail::do_panic#2::runtime::{promoted_const}
+     _12 = &(*_13)
+     storage_live(_14)
+     storage_live(_15)
+@@ -369,7 +361,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_15)
+     storage_dead(_14)
+@@ -381,7 +372,6 @@ fn core::slice::index::slice_index_fail::do_panic#2::runtime(start: usize, end:
+         storage_dead(_3)
+         storage_dead(end)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+ }
+ 
+@@ -411,6 +401,8 @@ fn core::slice::index::slice_index_fail::do_panic#2(start: usize, end: usize) ->
+         unwind_continue
+ }
+ 
++pub const core::slice::index::slice_index_fail::do_panic#1::runtime::{promoted_const}: [u8; 55usize] = [16u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 101u8, 110u8, 100u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 192u8, 34u8, 32u8, 111u8, 117u8, 116u8, 32u8, 111u8, 102u8, 32u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 102u8, 111u8, 114u8, 32u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 111u8, 102u8, 32u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: usize) -> !
+ {
+@@ -430,7 +422,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+     let _13: &'36 [u8; 55usize]; // anonymous local
+     let mut _14: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _15: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _16: [u8; 55usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -452,7 +443,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_9)
+     storage_live(_10)
+@@ -464,7 +454,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_11)
+     args_7 = [move _8, move _10]
+@@ -472,9 +461,7 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+     storage_dead(_8)
+     storage_live(_12)
+     storage_live(_13)
+-    storage_live(_16)
+-    _16 = [const 16u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 101u8, const 110u8, const 100u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 192u8, const 34u8, const 32u8, const 111u8, const 117u8, const 116u8, const 32u8, const 111u8, const 102u8, const 32u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 102u8, const 111u8, const 114u8, const 32u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 111u8, const 102u8, const 32u8, const 108u8, const 101u8, const 110u8, const 103u8, const 116u8, const 104u8, const 32u8, const 192u8, const 0u8]
+-    _13 = &_16
++    _13 = &core::slice::index::slice_index_fail::do_panic#1::runtime::{promoted_const}
+     _12 = &(*_13)
+     storage_live(_14)
+     storage_live(_15)
+@@ -486,7 +473,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_15)
+     storage_dead(_14)
+@@ -498,7 +484,6 @@ fn core::slice::index::slice_index_fail::do_panic#1::runtime(end: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(end)
+-        storage_dead(_16)
+         unwind_continue
+ }
+ 
+@@ -528,6 +513,8 @@ fn core::slice::index::slice_index_fail::do_panic#1(end: usize, len: usize) -> !
+         unwind_continue
+ }
+ 
++pub const core::slice::index::slice_index_fail::do_panic::runtime::{promoted_const}: [u8; 57usize] = [18u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 115u8, 116u8, 97u8, 114u8, 116u8, 32u8, 105u8, 110u8, 100u8, 101u8, 120u8, 32u8, 192u8, 34u8, 32u8, 111u8, 117u8, 116u8, 32u8, 111u8, 102u8, 32u8, 114u8, 97u8, 110u8, 103u8, 101u8, 32u8, 102u8, 111u8, 114u8, 32u8, 115u8, 108u8, 105u8, 99u8, 101u8, 32u8, 111u8, 102u8, 32u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8, 32u8, 192u8, 0u8]
++
+ #[track_caller]
+ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: usize) -> !
+ {
+@@ -547,7 +534,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+     let _13: &'36 [u8; 57usize]; // anonymous local
+     let mut _14: &'42 [Argument<'43>; 2usize]; // anonymous local
+     let _15: &'47 [Argument<'48>; 2usize]; // anonymous local
+-    let mut _16: [u8; 57usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_3)
+@@ -569,7 +555,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_9)
+     storage_live(_10)
+@@ -581,7 +566,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_11)
+     args_7 = [move _8, move _10]
+@@ -589,9 +573,7 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+     storage_dead(_8)
+     storage_live(_12)
+     storage_live(_13)
+-    storage_live(_16)
+-    _16 = [const 18u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 115u8, const 116u8, const 97u8, const 114u8, const 116u8, const 32u8, const 105u8, const 110u8, const 100u8, const 101u8, const 120u8, const 32u8, const 192u8, const 34u8, const 32u8, const 111u8, const 117u8, const 116u8, const 32u8, const 111u8, const 102u8, const 32u8, const 114u8, const 97u8, const 110u8, const 103u8, const 101u8, const 32u8, const 102u8, const 111u8, const 114u8, const 32u8, const 115u8, const 108u8, const 105u8, const 99u8, const 101u8, const 32u8, const 111u8, const 102u8, const 32u8, const 108u8, const 101u8, const 110u8, const 103u8, const 116u8, const 104u8, const 32u8, const 192u8, const 0u8]
+-    _13 = &_16
++    _13 = &core::slice::index::slice_index_fail::do_panic::runtime::{promoted_const}
+     _12 = &(*_13)
+     storage_live(_14)
+     storage_live(_15)
+@@ -603,7 +585,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+     storage_dead(_15)
+     storage_dead(_14)
+@@ -615,7 +596,6 @@ fn core::slice::index::slice_index_fail::do_panic::runtime(start: usize, len: us
+         storage_dead(_3)
+         storage_dead(len)
+         storage_dead(start)
+-        storage_dead(_16)
+         unwind_continue
+ }
+ 
+diff --git a/charon/tests/ui/string-literal.out b/charon/tests/ui/string-literal.out
+index 933f88d66..4fc6faad5 100644
+--- a/charon/tests/ui/string-literal.out
++++ b/charon/tests/ui/string-literal.out
+@@ -58,20 +58,19 @@ fn FOO() -> &'static str
+ // Full name: test_crate::FOO
+ static FOO: &'static str = FOO()
+ 
++pub const test_crate::BAR::{promoted_const}: [u8; 5usize] = [104u8, 101u8, 108u8, 108u8, 111u8]
++
+ // Full name: test_crate::BAR
+ fn BAR() -> &'static [u8]
+ {
+     let mut _0: &'1 [u8]; // return
+     let mut _1: &'3 [u8; 5usize]; // anonymous local
+     let _2: &'4 [u8; 5usize]; // anonymous local
+-    let mut _3: [u8; 5usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_1)
+     storage_live(_2)
+-    storage_live(_3)
+-    _3 = [const 104u8, const 101u8, const 108u8, const 108u8, const 111u8]
+-    _2 = &_3
++    _2 = &test_crate::BAR::{promoted_const}
+     _1 = &(*_2)
+     _0 = as_slice<'_, u8, 5usize>[{built_in impl Sized for u8}](move _1)
+     ↳⚡ undefined_behavior
+diff --git a/charon/tests/ui/type_inference_is_order_dependent.out b/charon/tests/ui/type_inference_is_order_dependent.out
+index a9e075713..b08aebd6d 100644
+--- a/charon/tests/ui/type_inference_is_order_dependent.out
++++ b/charon/tests/ui/type_inference_is_order_dependent.out
+@@ -82,6 +82,9 @@ trait Join<Self, U>
+     non-dyn-compatible
+ }
+ 
++// Full name: test_crate::{impl Join<U> for T}::test::{promoted_const}
++pub const {promoted_const}: [u8; 4usize] = [192u8, 1u8, 10u8, 0u8]
++
+ // Full name: test_crate::{impl Join<U> for T}::test
+ fn test<T, U>()
+ where
+@@ -105,7 +108,6 @@ where
+     let _10: &'25 [u8; 4usize]; // anonymous local
+     let mut _11: &'31 [Argument<'32>; 1usize]; // anonymous local
+     let _12: &'36 [Argument<'37>; 1usize]; // anonymous local
+-    let mut _13: [u8; 4usize]; // anonymous local
+ 
+     storage_live(_0)
+     storage_live(_1)
+@@ -114,8 +116,7 @@ where
+     storage_live(_4)
+     storage_live(_5)
+     _5 = TraitClause4::default()
+-    ↳⚡ storage_dead(_13)
+-        unwind_continue
++    ↳⚡ unwind_continue
+     _4 = &_5
+     args_3 = (move _4,)
+     storage_dead(_4)
+@@ -126,9 +127,7 @@ where
+     _8 = &(*args_3._0)
+     _7 = new_debug<'1, '50, U>[TraitClause1, TraitClause5](move _8)
+     ↳⚡ conditional_drop[{built_in impl Destruct for U}::drop_glue<'51>] _5
+-        ↳⚡ storage_dead(_13)
+-            unwind_terminate(in_cleanup)
+-        storage_dead(_13)
++        ↳⚡ unwind_terminate(in_cleanup)
+         unwind_continue
+     storage_dead(_8)
+     args_6 = [move _7]
+@@ -136,9 +135,7 @@ where
+     fake_read(args_6)
+     storage_live(_9)
+     storage_live(_10)
+-    storage_live(_13)
+-    _13 = [const 192u8, const 1u8, const 10u8, const 0u8]
+-    _10 = &_13
++    _10 = &{promoted_const}
+     _9 = &(*_10)
+     storage_live(_11)
+     storage_live(_12)
+@@ -146,9 +143,7 @@ where
+     _11 = &(*_12)
+     _2 = new<'2, 4usize, 1usize>(move _9, move _11)
+     ↳⚡ conditional_drop[{built_in impl Destruct for U}::drop_glue<'51>] _5
+-        ↳⚡ storage_dead(_13)
+-            unwind_terminate(in_cleanup)
+-        storage_dead(_13)
++        ↳⚡ unwind_terminate(in_cleanup)
+         unwind_continue
+     storage_dead(_12)
+     storage_dead(_11)
+@@ -156,20 +151,16 @@ where
+     storage_dead(_9)
+     _1 = _print<'64>(move _2)
+     ↳⚡ conditional_drop[{built_in impl Destruct for U}::drop_glue<'51>] _5
+-        ↳⚡ storage_dead(_13)
+-            unwind_terminate(in_cleanup)
+-        storage_dead(_13)
++        ↳⚡ unwind_terminate(in_cleanup)
+         unwind_continue
+     storage_dead(_2)
+     storage_dead(args_6)
+     conditional_drop[{built_in impl Destruct for U}::drop_glue<'65>] _5
+-    ↳⚡ storage_dead(_13)
+-        unwind_continue
++    ↳⚡ unwind_continue
+     storage_dead(_5)
+     storage_dead(args_3)
+     storage_dead(_1)
+     _0 = ()
+-    storage_dead(_13)
+     return
+ }
+ 
+-- 
+2.56.1
+

@@ -8,7 +8,7 @@ use authz::Name;
 use authz::freshness::{Revision, Source};
 use authz::policy::{Ceiling, ErrorPolicy, Grant, Selection, Selector};
 use authz::server::{Alias, Handlers, Server};
-use authz::store::{Boundary, Policy};
+use authz::store::{Boundary, Policy, Role, VisibleParent};
 
 use crate::support::*;
 
@@ -920,4 +920,249 @@ fn client_offer_atomic_batch_checks_every_item() {
             .ok(),
         Some(Offer::Atomic(Verdict::Unloaded))
     ));
+}
+
+#[test]
+fn client_offer_enforces_field_guards_without_conferring_authority() {
+    let mut client = client_for(suite_catalog(), Retention::Multi);
+    let (_, ticket) = client
+        .dispatch(vec![nm(TEAM)], Profile::ScopedClaims)
+        .ok()
+        .expect("dispatch");
+    let reply = response(
+        stamp("alice", "v1:auth:1:1", "e1", 2_000),
+        Profile::ScopedClaims,
+        vec![KeySet {
+            id: 1,
+            keys: vec![text("widgets.setDisplayName"), text("widgets.update")],
+        }],
+        vec![Context {
+            anchor: nm(TEAM),
+            requested_anchors: vec![nm(TEAM)],
+            claims: vec![group(Scope::Resource(nm(TEAM)), 1, Kind::Allow, vec![])],
+            descendants_omitted: false,
+        }],
+    );
+    assert!(client.receive(ticket, &reply, ts(1_000, 0)).accepted);
+    let now = ts(1_000, 0);
+    let guarded = update_body(CHILD, &[bytes_field(2, b"display")], None, false);
+    assert!(matches!(
+        client
+            .offer(
+                &call(SUITE_UPDATE, guarded.clone()),
+                &Ceiling::Unrestricted,
+                now
+            )
+            .ok(),
+        Some(Offer::Atomic(Verdict::Allow))
+    ));
+
+    let mut no_guard_key = client_for(suite_catalog(), Retention::Multi);
+    let (_, ticket) = no_guard_key
+        .dispatch(vec![nm(TEAM)], Profile::ScopedClaims)
+        .ok()
+        .expect("dispatch");
+    let reply = response(
+        stamp("alice", "v1:auth:1:1", "e1", 2_000),
+        Profile::ScopedClaims,
+        vec![KeySet {
+            id: 1,
+            keys: vec![text("widgets.update")],
+        }],
+        vec![Context {
+            anchor: nm(TEAM),
+            requested_anchors: vec![nm(TEAM)],
+            claims: vec![group(Scope::Resource(nm(TEAM)), 1, Kind::Allow, vec![])],
+            descendants_omitted: false,
+        }],
+    );
+    assert!(no_guard_key.receive(ticket, &reply, ts(1_000, 0)).accepted);
+    assert!(!matches!(
+        no_guard_key
+            .offer(&call(SUITE_UPDATE, guarded), &Ceiling::Unrestricted, now)
+            .ok(),
+        Some(Offer::Atomic(Verdict::Allow))
+    ));
+    let unguarded = update_body(CHILD, &[bytes_field(2, b"display")], Some(&[]), false);
+    assert!(matches!(
+        no_guard_key
+            .offer(&call(SUITE_UPDATE, unguarded), &Ceiling::Unrestricted, now)
+            .ok(),
+        Some(Offer::Atomic(Verdict::Allow))
+    ));
+}
+
+#[test]
+fn client_offer_resolves_aliases_like_the_server() {
+    let client = client_with_suite_snapshot();
+    let now = ts(1_000, 0);
+    let alias = "aliases/w1";
+    let resolution = Alias {
+        supplied: nm(alias),
+        resolved: Some(nm(CHILD)),
+        own_resource: false,
+        readable_now: true,
+    };
+    let request = call(SUITE_GET, bytes_field(1, alias.as_bytes()));
+    assert!(matches!(
+        client.offer(&request, &Ceiling::Unrestricted, now).ok(),
+        Some(Offer::Atomic(Verdict::Defer)) | Some(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert!(matches!(
+        client
+            .offer_with_aliases(&request, &Ceiling::Unrestricted, now, &[resolution])
+            .ok(),
+        Some(Offer::Atomic(Verdict::Allow))
+    ));
+    let malformed = Alias {
+        supplied: nm("aliases/bad"),
+        resolved: Some(nm("companies/A/teams")),
+        own_resource: true,
+        readable_now: true,
+    };
+    assert!(matches!(
+        client
+            .offer_with_aliases(
+                &call(SUITE_GET, bytes_field(1, b"aliases/bad")),
+                &Ceiling::Unrestricted,
+                now,
+                &[malformed]
+            )
+            .ok(),
+        Some(Offer::Atomic(Verdict::Defer))
+    ));
+}
+
+#[test]
+fn root_grant_shaped_projection_supports_client_method_discovery() {
+    let company = nm("companies/A");
+    let team = nm(TEAM);
+    let confidential = nm("companies/A/teams/C");
+    let mut policy = Policy::empty();
+    policy
+        .roles
+        .push(Role::new("viewer", vec![read_selector()]));
+    policy.roles.push(Role::new(
+        "widget-writer",
+        vec![operation_selector("update"), operation_selector("create")],
+    ));
+    policy.assign(
+        "alice",
+        Grant::permit(company.clone(), Selection::Roles(vec![text("viewer")])),
+    );
+    policy.assign(
+        "alice",
+        Grant::permit(team.clone(), Selection::Roles(vec![text("widget-writer")])),
+    );
+    policy.assign(
+        "alice",
+        forbid(
+            confidential.clone(),
+            vec![Selector::class(TYPE, authz::descriptor::AccessClass::Read)],
+        ),
+    );
+    for scope in [company, team.clone(), confidential] {
+        policy.visible_parents.push(VisibleParent {
+            subject: text("alice"),
+            scope,
+        });
+    }
+    let server = Server::register(
+        suite_catalog(),
+        policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+        Handlers::none(),
+        ErrorPolicy::FailClosed,
+    )
+    .unwrap_or_else(|_| panic!("indexed suite server"));
+    let mut client = client_for(suite_catalog(), Retention::Multi);
+    let now = ts(1_000, 0);
+    let (query, ticket) = client
+        .dispatch(vec![Name::root()], Profile::GrantShaped)
+        .ok()
+        .expect("root dispatch");
+    let response = server
+        .query_permission_contexts(
+            &caller(),
+            &query,
+            &snapshot_current("v1:auth:1:1", 2_000),
+            &[],
+        )
+        .ok()
+        .expect("root projection");
+    let receipt = client.receive(ticket, &response, now);
+    assert!(receipt.accepted && receipt.completed);
+    let root = client.usable_methods(None, &Ceiling::Unrestricted, now);
+    let update = root
+        .iter()
+        .find(|entry| entry.rpc.as_bytes() == SUITE_UPDATE.as_bytes())
+        .expect("root listing discovers UpdateWidget");
+    assert!(
+        update
+            .regions
+            .iter()
+            .any(|region| region.scope == team && region.holes.is_empty())
+    );
+}
+
+#[test]
+fn usable_methods_lists_scopes_and_root_regions() {
+    let client = client_with_suite_snapshot();
+    let now = ts(1_000, 0);
+    let team = nm(TEAM);
+    let child = nm(CHILD);
+    let at_team = client.usable_methods(Some(&team), &Ceiling::Unrestricted, now);
+    let team_rpcs: Vec<Vec<u8>> = at_team
+        .iter()
+        .map(|entry| entry.rpc.as_bytes().to_vec())
+        .collect();
+    for rpc in [
+        SUITE_GET,
+        SUITE_LIST,
+        SUITE_CREATE,
+        SUITE_UPDATE,
+        SUITE_BATCH_GET,
+        SUITE_BATCH_UPDATE,
+    ] {
+        assert!(
+            team_rpcs.iter().any(|found| found == rpc.as_bytes()),
+            "missing {rpc} in {team_rpcs:?}"
+        );
+    }
+    assert!(
+        !team_rpcs
+            .iter()
+            .any(|found| found == SUITE_SEARCH.as_bytes())
+    );
+
+    let at_child = client.usable_methods(Some(&child), &Ceiling::Unrestricted, now);
+    let child_rpcs: Vec<Vec<u8>> = at_child
+        .iter()
+        .map(|entry| entry.rpc.as_bytes().to_vec())
+        .collect();
+    assert!(child_rpcs.iter().any(|found| found == SUITE_GET.as_bytes()));
+    assert!(
+        !child_rpcs
+            .iter()
+            .any(|found| found == SUITE_CREATE.as_bytes())
+    );
+    assert!(
+        !child_rpcs
+            .iter()
+            .any(|found| found == SUITE_LIST.as_bytes())
+    );
+
+    let root = client.usable_methods(None, &Ceiling::Unrestricted, now);
+    let get = root
+        .iter()
+        .find(|entry| entry.rpc.as_bytes() == SUITE_GET.as_bytes())
+        .expect("root listing includes GetWidget");
+    assert!(
+        get.regions
+            .iter()
+            .any(|region| { region.scope == team && region.holes.is_empty() })
+    );
 }

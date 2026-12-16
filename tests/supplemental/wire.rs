@@ -358,3 +358,146 @@ fn public_response_error_variants_cover_malformed_and_oversized() {
         Err(ContextError::MalformedWire)
     ));
 }
+
+fn key_set_bytes(id: u64, keys: &[&str]) -> Vec<u8> {
+    let mut parts = vec![int_field(1, id)];
+    for key in keys {
+        parts.push(bytes_field(2, key.as_bytes()));
+    }
+    concat(&parts)
+}
+
+fn raw_context(anchor: &str, requested: &[&str], groups: &[Vec<u8>]) -> Vec<u8> {
+    let mut parts = vec![message_field(1, &bytes_field(2, anchor.as_bytes()))];
+    for group in groups {
+        parts.push(message_field(2, group));
+    }
+    for name in requested {
+        parts.push(message_field(4, &bytes_field(2, name.as_bytes())));
+    }
+    concat(&parts)
+}
+
+fn raw_group(scope: &str, key_set: Option<u64>, kind: Option<u64>) -> Vec<u8> {
+    let mut parts = vec![message_field(1, &bytes_field(2, scope.as_bytes()))];
+    if let Some(id) = key_set {
+        parts.push(int_field(2, id));
+    }
+    if let Some(kind) = kind {
+        parts.push(int_field(3, kind));
+    }
+    concat(&parts)
+}
+
+fn response_with(key_sets: &[Vec<u8>], contexts: &[Vec<u8>]) -> Vec<u8> {
+    let mut extras = Vec::new();
+    for set in key_sets {
+        extras.push(message_field(7, set));
+    }
+    for context in contexts {
+        extras.push(message_field(8, context));
+    }
+    raw_response(&extras)
+}
+
+#[test]
+fn response_decoders_validate_key_sets_and_anchor_tables() {
+    let valid_set = key_set_bytes(1, &["widgets.get"]);
+    let valid_ctx = raw_context(CHILD, &[CHILD], &[]);
+    assert!(
+        decode_response_protobuf(&response_with(
+            std::slice::from_ref(&valid_set),
+            std::slice::from_ref(&valid_ctx)
+        ))
+        .is_ok()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            &[key_set_bytes(0, &[])],
+            std::slice::from_ref(&valid_ctx)
+        ))
+        .is_err()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            &[concat(&[bytes_field(2, b"widgets.get")])],
+            std::slice::from_ref(&valid_ctx)
+        ))
+        .is_err()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            &[key_set_bytes(1, &["widgets.list", "widgets.get"])],
+            std::slice::from_ref(&valid_ctx)
+        ))
+        .is_err()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            &[key_set_bytes(1, &["widgets.get", "widgets.get"])],
+            std::slice::from_ref(&valid_ctx)
+        ))
+        .is_err()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            &[valid_set.clone(), valid_set.clone()],
+            std::slice::from_ref(&valid_ctx)
+        ))
+        .is_err()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            std::slice::from_ref(&valid_set),
+            &[valid_ctx.clone(), raw_context(CHILD, &[TEAM], &[])]
+        ))
+        .is_err()
+    );
+    assert!(
+        decode_response_protobuf(&response_with(
+            std::slice::from_ref(&valid_set),
+            &[
+                raw_context(CHILD, &[TEAM], &[]),
+                raw_context(OTHER, &[TEAM], &[])
+            ]
+        ))
+        .is_err()
+    );
+    let repeated_requested = decode_response_protobuf(&response_with(
+        std::slice::from_ref(&valid_set),
+        &[raw_context(CHILD, &[CHILD, CHILD], &[])],
+    ))
+    .ok()
+    .expect("duplicate requested anchor in one context is not across contexts");
+    assert_eq!(repeated_requested.contexts[0].requested_anchors.len(), 2);
+
+    let missing_group_key_set = raw_context(CHILD, &[CHILD], &[raw_group(CHILD, None, Some(1))]);
+    match decode_response_protobuf(&response_with(
+        std::slice::from_ref(&valid_set),
+        &[missing_group_key_set],
+    )) {
+        Err(_) => {}
+        Ok(response) => assert!(response.contexts.is_empty()),
+    }
+    let zero_group_key_set = raw_context(CHILD, &[CHILD], &[raw_group(CHILD, Some(0), Some(1))]);
+    match decode_response_protobuf(&response_with(
+        std::slice::from_ref(&valid_set),
+        &[zero_group_key_set],
+    )) {
+        Err(_) => {}
+        Ok(response) => assert!(response.contexts.is_empty()),
+    }
+
+    let valid_json = br#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"]}],"contexts":[{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[]}]}"#;
+    assert!(decode_response_protojson(valid_json).is_ok());
+    let missing_claim_key_set = br#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"]}],"contexts":[{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[{"scope":{"resource":"companies/A/teams/B/widgets/w1"},"kind":"ALLOW"}]}]}"#;
+    match decode_response_protojson(missing_claim_key_set) {
+        Err(_) => {}
+        Ok(response) => assert!(response.contexts.is_empty()),
+    }
+    let zero_claim_key_set = br#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"]}],"contexts":[{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[{"scope":{"resource":"companies/A/teams/B/widgets/w1"},"keySet":0,"kind":"ALLOW"}]}]}"#;
+    match decode_response_protojson(zero_claim_key_set) {
+        Err(_) => {}
+        Ok(response) => assert!(response.contexts.is_empty()),
+    }
+}

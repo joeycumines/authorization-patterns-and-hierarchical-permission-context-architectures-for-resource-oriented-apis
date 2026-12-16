@@ -800,6 +800,33 @@ pub mod desc {
         deps: &[&str],
         service_option_record: Vec<u8>,
     ) -> Vec<u8> {
+        build_service_with_widget(
+            widget_message(),
+            rpc_name,
+            method_authz,
+            input_fields,
+            output_name,
+            extra_messages,
+            method_options_extra,
+            extra_files,
+            deps,
+            service_option_record,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_service_with_widget(
+        widget: Vec<u8>,
+        rpc_name: &str,
+        method_authz: Vec<u8>,
+        input_fields: &[Vec<u8>],
+        output_name: &str,
+        extra_messages: &[Vec<u8>],
+        method_options_extra: &[Vec<u8>],
+        extra_files: Vec<Vec<u8>>,
+        deps: &[&str],
+        service_option_record: Vec<u8>,
+    ) -> Vec<u8> {
         let request_name = format!("{rpc_name}Request");
         let request = message_def(&request_name, input_fields, &[]);
         let mut method_options_fields = vec![rec(51001, &method_authz)];
@@ -817,7 +844,7 @@ pub mod desc {
         files.extend(extra_files);
         let mut file_deps = vec!["authz/v1/annotations.proto", "google/api/resource.proto"];
         file_deps.extend_from_slice(deps);
-        let mut file_parts = vec![rec(4, &widget_message()), rec(4, &request)];
+        let mut file_parts = vec![rec(4, &widget), rec(4, &request)];
         for message in extra_messages {
             file_parts.push(rec(4, message));
         }

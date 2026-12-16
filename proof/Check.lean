@@ -2,6 +2,11 @@ module
 meta import Lean
 import all Generated
 import all AuthzProof
+import all AuthzProof.Alias
+import all AuthzProof.FreshnessLaws
+import all AuthzProof.ContextLaws
+import all AuthzProof.ArchetypeSummary
+import all AuthzProof.FieldGuards
 import all AuthzProof.Reduction
 import all AuthzProof.Varint
 import all AuthzProof.Fixed
@@ -49,6 +54,10 @@ import all AuthzProof.RoleDiff
 import all AuthzProof.Evolution
 import all AuthzProof.Admission
 import all AuthzProof.Resolver
+import all AuthzProof.StoreLaws
+import all AuthzProof.ClientLaws
+import all AuthzProof.ServerLaws
+import all AuthzProof.Primitives
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

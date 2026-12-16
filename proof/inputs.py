@@ -29,7 +29,11 @@ def path(name, *, impls=False):
     while name:
         link = name["Untagged"]
         elem = link["elem"]
-        parts.append("_" if impls and "Impl" in elem else elem["Ident"][0])
+        if "Ident" in elem:
+            part = elem["Ident"][0]
+        else:
+            part = "_" + "_".join(str(x) for x in elem.get("Builtin", ["builtin"]))
+        parts.append("_" if impls and "Impl" in elem else part)
         name = link["parent"]
     return "::".join(reversed(parts))
 
@@ -208,7 +212,7 @@ def check(out):
 
     # Every normal local function must have an actual exported definition.
     # Separately account for rustc-generated initializers and drop glue below.
-    declarations = set(re.findall(r"^(?:@\[reducible\] )?(?:def|impl_def|structure|inductive|abbrev) ([^\s:{]+)", lean, re.M))
+    declarations = set(re.findall(r"^(?:@\[[^\n]*\]\s*)*(?:def|impl_def|structure|inductive|abbrev) ([^\s:{]+)", lean, re.M))
 
     def emitted(table):
         seen = set()
@@ -224,6 +228,7 @@ def check(out):
 
     functions = local(crate, "fun_decls")
     promoted = set()
+    named_initializers = set()
     glue = set()
     destruct = set()
     for fid, function in functions.items():
@@ -238,7 +243,10 @@ def check(out):
             require(not function["signature"]["is_unsafe"], f"Unsafe function {fid}")
             if builtin(function) == "PromotedConst":
                 promoted.add(fid)
-    require(emitted("functions") == functions.keys() - glue - promoted, "Function map mismatch")
+            elif "GlobalInitializer" in function["src"]:
+                named_initializers.add(fid)
+    require(emitted("functions") == functions.keys() - glue - promoted - named_initializers,
+            "Function map mismatch")
     impls = local(crate, "trait_impls")
     require(all(impls[i]["src"] == "Builtin" for i in destruct), "User-defined destructor")
     require(emitted("trait_impls") == impls.keys() - destruct, "Trait impl map mismatch")
@@ -247,9 +255,10 @@ def check(out):
             "Drop effects require separate verification")
 
     initializers = set()
+    named_globals = set()
     globals_ = local(crate, "global_decls")
     for gid, item in globals_.items():
-        require(item["global_kind"] == "AnonConst", f"Review global {gid}")
+        require(item["global_kind"] in {"AnonConst", "NamedConst"}, f"Review global {gid}")
         kind = item["value"]["Untagged"]["kind"]
         require(len(kind) == 1 and set(kind) <= {"Str", "Array", "Repeat", "Call"},
                 f"Review constant {gid}")
@@ -258,8 +267,19 @@ def check(out):
             fid = fn["kind"]["Fun"]
             require(not args and functions[fid]["src"]["GlobalInitializer"]["id"] == gid,
                     f"Unexpected promotion {gid}")
-            initializers.add(fid)
-    require(promoted == initializers and not emitted("globals"), "Initializer map mismatch")
+            if item["global_kind"] == "NamedConst":
+                require(builtin(functions[fid]) is None, f"Named const builtin {gid}")
+                named_globals.add(gid)
+                named_initializers.discard(fid)  # validated below against mapping globals
+            else:
+                require(builtin(functions[fid]) == "PromotedConst", f"Promotion builtin {gid}")
+                initializers.add(fid)
+        else:
+            require(item["global_kind"] == "AnonConst", f"Review named global {gid}")
+    require(promoted == initializers, "Initializer map mismatch")
+    mapped_globals = emitted("globals")
+    require(mapped_globals == named_globals, "Global map mismatch")
+    require(named_initializers == set(), "Unmapped named initializer")
 
     layouts = {}
     # Numeric instantiations used in Storage.lean. Changing the physical

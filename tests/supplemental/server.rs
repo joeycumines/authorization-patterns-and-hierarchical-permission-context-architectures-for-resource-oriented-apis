@@ -5,6 +5,7 @@ use authz::request::Gateway;
 use authz::server::{Code, Effect, Handlers, Obligation, Presence, Server, Status, Step};
 use authz::store::{Policy, Role};
 
+use crate::support::desc::*;
 use crate::support::*;
 
 fn handful(grant: Grant) -> Policy {
@@ -676,7 +677,10 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
             Some(Code::PermissionDenied),
             "map item owner requires setItemOwner"
         );
-        let owner_guard = server_with(suite_catalog(), writer_policy(&["update", "setItemOwner"]));
+        let owner_guard = server_with(
+            suite_catalog(),
+            writer_policy(&["update", "setItemOwner", "setItemLabel"]),
+        );
         assert!(
             owner_guard
                 .authorize(&caller(), &call(SUITE_UPDATE, body), "r1")
@@ -697,10 +701,37 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
         "map item label requires setItemLabel"
     );
     let label_guard = server_with(suite_catalog(), writer_policy(&["update", "setItemLabel"]));
-    assert!(
+    assert_eq!(
         label_guard
+            .authorize(&caller(), &call(SUITE_UPDATE, labeled.clone()), "r1")
+            .err()
+            .map(|status| status.code),
+        Some(Code::PermissionDenied),
+        "replacing the map also requires setItemOwner"
+    );
+    let both_item_guards = server_with(
+        suite_catalog(),
+        writer_policy(&["update", "setItemLabel", "setItemOwner"]),
+    );
+    assert!(
+        both_item_guards
             .authorize(&caller(), &call(SUITE_UPDATE, labeled), "r1")
             .is_ok()
+    );
+
+    let masked_item = update_body(
+        CHILD,
+        &[message_field(6, &labeled_entry)],
+        Some(&["items"]),
+        false,
+    );
+    assert_eq!(
+        label_guard
+            .authorize(&caller(), &call(SUITE_UPDATE, masked_item), "r1")
+            .err()
+            .map(|status| status.code),
+        Some(Code::PermissionDenied),
+        "masked populated collection replacement still triggers element guards"
     );
 
     let access_policy = message_field(1, &bytes_field(1, b"reader owner"));
@@ -750,5 +781,237 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
         full_guard
             .authorize(&caller(), &call(SUITE_UPDATE, upsert), "r1")
             .is_ok()
+    );
+}
+
+#[test]
+fn create_with_a_guarded_field_allows_when_the_guard_is_granted() {
+    let request = concat(&[
+        bytes_field(1, TEAM.as_bytes()),
+        message_field(
+            2,
+            &concat(&[bytes_field(1, CHILD.as_bytes()), bytes_field(5, b"owner")]),
+        ),
+    ]);
+    let policy = handful(permit(
+        Name::root(),
+        vec![
+            Selector::operation(TYPE, "create"),
+            Selector::operation(TYPE, "setOwner"),
+        ],
+    ));
+    let server = server_with(suite_catalog(), policy);
+    assert!(
+        server
+            .authorize(&caller(), &call(SUITE_CREATE, request), "r1")
+            .is_ok()
+    );
+}
+
+#[test]
+fn aliases_resolve_before_enforcement_and_echo_the_supplied_spelling() {
+    let alias = "aliases/w1";
+    let alias_resolution = authz::server::Alias {
+        supplied: nm(alias),
+        resolved: Some(nm(CHILD)),
+        own_resource: false,
+        readable_now: true,
+    };
+    let allowed = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
+    let gate = allowed
+        .authorize_with_aliases(
+            &caller(),
+            &call(SUITE_GET, bytes_field(1, alias.as_bytes())),
+            "r1",
+            std::slice::from_ref(&alias_resolution),
+        )
+        .expect("resolved alias should authorize at its canonical target");
+    match gate.begin() {
+        Step::Read(read) => assert_eq!(read.target().to_bytes(), CHILD.as_bytes()),
+        Step::Complete(_) => panic!("Get requires a read demand"),
+    }
+    assert!(
+        allowed
+            .authorize(
+                &caller(),
+                &call(SUITE_GET, bytes_field(1, alias.as_bytes())),
+                "r1"
+            )
+            .is_err()
+    );
+
+    let denied = server_with(suite_catalog(), viewer_policy(nm("companies/Z")));
+    let status = denied
+        .authorize_with_aliases(
+            &caller(),
+            &call(SUITE_GET, bytes_field(1, alias.as_bytes())),
+            "r1",
+            std::slice::from_ref(&alias_resolution),
+        )
+        .err()
+        .unwrap();
+    assert_eq!(status.code, Code::PermissionDenied);
+    assert_eq!(status.resource.as_bytes(), alias.as_bytes());
+
+    // Upsert parent derivation and field-guard parent checks use the resolved
+    // canonical name, while a malformed canonical alias fails closed.
+    let both = handful(permit(
+        Name::root(),
+        vec![
+            Selector::operation(TYPE, "update"),
+            Selector::operation(TYPE, "create"),
+            Selector::operation(TYPE, "setDisplayName"),
+        ],
+    ));
+    let upsert_server = server_with(suite_catalog(), both);
+    let body = update_body(alias, &[bytes_field(2, b"display")], None, true);
+    assert!(
+        upsert_server
+            .authorize_with_aliases(
+                &caller(),
+                &call(SUITE_UPDATE, body),
+                "r1",
+                std::slice::from_ref(&alias_resolution)
+            )
+            .is_ok()
+    );
+    let malformed = authz::server::Alias {
+        supplied: nm("aliases/bad"),
+        resolved: Some(nm("companies/A/teams")),
+        own_resource: true,
+        readable_now: true,
+    };
+    assert_eq!(
+        upsert_server
+            .authorize_with_aliases(
+                &caller(),
+                &call(SUITE_GET, bytes_field(1, b"aliases/bad")),
+                "r1",
+                &[malformed]
+            )
+            .err()
+            .map(|status| status.code),
+        Some(Code::ServerFault)
+    );
+}
+
+#[test]
+fn custom_per_item_requirements_bind_and_condition_each_item() {
+    let item = message_def(
+        "Item",
+        &[
+            field_def("name", 1, 9, &[rec(8, &resource_reference(TYPE))]),
+            field_def("flag", 2, 8, &[]),
+        ],
+        &[],
+    );
+    let input_fields = vec![
+        parent_request_field(),
+        repeated_field_def("requests", 2, 11, &[str_field(6, ".etag.v1.Item")]),
+    ];
+    let authz = requirements(&[
+        requirement(1, "inspect", Some("parent"), Some(TYPE), &[]),
+        requirement(
+            1,
+            "get",
+            Some("requests[].name"),
+            Some(TYPE),
+            &[str_field(6, "requests[].flag")],
+        ),
+    ]);
+    let descriptor = build_service(
+        "GetWidget",
+        authz,
+        &input_fields,
+        "Widget",
+        std::slice::from_ref(&item),
+        &[],
+        vec![],
+        &[],
+    );
+    {
+        let catalog = Catalog::interpret(&descriptor, "etag.v1.WidgetService")
+            .expect("custom per-item descriptor");
+        let method = catalog
+            .method("etag.v1.WidgetService/GetWidget")
+            .expect("custom method");
+        assert!(method.requirements[1].binding.per_item);
+    }
+
+    let item_bytes = |name: &str, flag: bool| {
+        let mut parts = vec![bytes_field(1, name.as_bytes())];
+        if flag {
+            parts.push(int_field(2, 1));
+        }
+        concat(&parts)
+    };
+    let body = |first_flag: bool, second_flag: bool| {
+        concat(&[
+            bytes_field(1, TEAM.as_bytes()),
+            message_field(2, &item_bytes(CHILD, first_flag)),
+            message_field(2, &item_bytes(OTHER, second_flag)),
+        ])
+    };
+    let inspect_only = {
+        let mut policy = Policy::empty();
+        policy.assign(
+            "alice",
+            Grant::permit(
+                Name::root(),
+                Selection::Selectors(vec![Selector::operation(TYPE, "inspect")]),
+            ),
+        );
+        let catalog = Catalog::interpret(&descriptor, "etag.v1.WidgetService")
+            .expect("custom per-item descriptor");
+        server_with(catalog, policy)
+    };
+    let with_child_get = {
+        let mut policy = Policy::empty();
+        policy.assign(
+            "alice",
+            Grant::permit(
+                Name::root(),
+                Selection::Selectors(vec![Selector::operation(TYPE, "inspect")]),
+            ),
+        );
+        policy.assign(
+            "alice",
+            Grant::permit(
+                nm(CHILD),
+                Selection::Selectors(vec![Selector::operation(TYPE, "get")]),
+            ),
+        );
+        let catalog = Catalog::interpret(&descriptor, "etag.v1.WidgetService")
+            .expect("custom per-item descriptor");
+        server_with(catalog, policy)
+    };
+    let rpc = "etag.v1.WidgetService/GetWidget";
+
+    assert_eq!(
+        inspect_only
+            .authorize(&caller(), &call(rpc, body(true, false)), "r1")
+            .err()
+            .map(|status| status.code),
+        Some(Code::PermissionDenied)
+    );
+    assert!(
+        inspect_only
+            .authorize(&caller(), &call(rpc, body(false, false)), "r1")
+            .is_ok(),
+        "inactive per-item condition suppresses the conditional target"
+    );
+    assert_eq!(
+        with_child_get
+            .authorize(&caller(), &call(rpc, body(true, true)), "r1")
+            .err()
+            .map(|status| status.code),
+        Some(Code::PermissionDenied),
+        "each active item binds its own target"
+    );
+    assert!(
+        with_child_get
+            .authorize(&caller(), &call(rpc, body(true, false)), "r1")
+            .is_ok(),
+        "active CHILD item is covered while OTHER remains inactive"
     );
 }

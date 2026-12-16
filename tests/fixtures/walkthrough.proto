@@ -1,0 +1,64 @@
+// Minimal real descriptor set exercising the §4.6 update/revocation/refresh
+// walkthrough: one Widget resource, Get/List/Update standard methods.
+syntax = "proto3";
+
+package suite.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/field_mask.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "companies/{company}/teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string display_name = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message GetWidgetRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "widgets.example/Widget"
+  ];
+}
+
+message ListWidgetsRequest {
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).child_type = "widgets.example/Widget"
+  ];
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message ListWidgetsResponse {
+  repeated Widget widgets = 1;
+  string next_page_token = 2;
+}
+
+message UpdateWidgetRequest {
+  Widget widget = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = OPTIONAL];
+  bool allow_missing = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc GetWidget(GetWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
+    option (authz.v1.method) = {
+      standard: { wildcard_variables: "team" }
+    };
+  }
+  rpc UpdateWidget(UpdateWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}

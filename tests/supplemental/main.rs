@@ -7,6 +7,7 @@
 //! Rust contract and its proof are the reference and the disagreement is a
 //! finding to check. See `tests/supplemental/README.md`.
 
+mod archetypes;
 mod context_client;
 mod corpus;
 mod descriptors;

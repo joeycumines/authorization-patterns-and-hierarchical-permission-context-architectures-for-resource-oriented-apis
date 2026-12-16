@@ -282,7 +282,8 @@ fn strict_descendant(parent: &Name, child: &Name) -> bool {
 }
 
 fn binding_matches_target(binding: &Binding, target: &Name) -> bool {
-    for pattern in binding.patterns.iter() {
+    let patterns = binding.target_patterns();
+    for pattern in patterns.iter() {
         if pattern_matches_name(pattern, target) {
             return true;
         }

@@ -232,6 +232,31 @@ pub const REQUEST_JSON_CASES: &[(&str, &str, bool)] = &[
         true,
     ),
     (
+        "double just below overflow threshold",
+        r#"{"name":"companies/A/teams/B/widgets/w1","ratio":1.7976931348623158e308}"#,
+        true,
+    ),
+    (
+        "double detailed below overflow threshold",
+        r#"{"name":"companies/A/teams/B/widgets/w1","ratio":1.7976931348623158079e308}"#,
+        true,
+    ),
+    (
+        "double at overflow threshold",
+        r#"{"name":"companies/A/teams/B/widgets/w1","ratio":1.7976931348623159e308}"#,
+        false,
+    ),
+    (
+        "Value double below overflow threshold",
+        r#"{"name":"companies/A/teams/B/widgets/w1","value":1.7976931348623158e308}"#,
+        true,
+    ),
+    (
+        "Value double at overflow threshold",
+        r#"{"name":"companies/A/teams/B/widgets/w1","value":1.7976931348623159e308}"#,
+        false,
+    ),
+    (
         "structured events in Value",
         r#"{"name":"companies/A/teams/B/widgets/w1","value":{"events":[{"ok":true,"sequence":1,"previous":null}]},"signedCount":"7"}"#,
         true,
@@ -554,8 +579,45 @@ pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
     ));
     out.push((
         "unsorted key set",
+        with(&|v| v["keySets"][0]["keys"] = json!(["widgets.list", "widgets.get"])),
+        false,
+    ));
+    out.push((
+        "duplicate key set key",
         with(&|v| v["keySets"][0]["keys"] = json!(["widgets.get", "widgets.get"])),
-        true,
+        false,
+    ));
+    out.push((
+        "zero key set id",
+        with(&|v| v["keySets"][0]["id"] = json!(0)),
+        false,
+    ));
+    out.push((
+        "duplicate key set id",
+        with(&|v| {
+            v["keySets"] = json!([
+                {"id": 1, "keys": ["widgets.get"]},
+                {"id": 1, "keys": []}
+            ]);
+        }),
+        false,
+    ));
+    out.push((
+        "missing key set id",
+        with(&|v| {
+            v["keySets"] = json!([{"keys": ["widgets.get"]}]);
+        }),
+        false,
+    ));
+    out.push((
+        "duplicate key-set id member",
+        r#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"id":2,"keys":["widgets.get"]}],"contexts":[]}"#.to_owned(),
+        false,
+    ));
+    out.push((
+        "duplicate key-set keys member",
+        r#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"],"keys":[]}],"contexts":[]}"#.to_owned(),
+        false,
     ));
     out.push((
         "duplicate anchor",
@@ -563,7 +625,7 @@ pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
             let first = v["contexts"][0].clone();
             v["contexts"] = json!([first.clone(), first]);
         }),
-        true,
+        false,
     ));
     out.push((
         "requested anchor in two contexts",
@@ -573,7 +635,7 @@ pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
                 {"anchor":{"resource":"widgets/w2"},"requestedAnchors":[{"resource":"widgets/A"}],"claims":[]}
             ]);
         }),
-        true,
+        false,
     ));
     out.push((
         "unknown claim kind",

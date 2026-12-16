@@ -441,8 +441,113 @@ theorem api_name_bound {resources : Slice descriptor.Resource} {explicit selecte
 
 /-- The local roster consists exclusively of handler-policy RPCs and is nonempty.
 Imported RPCs may be unimplemented under §4.2; those are outside this helper. -/
+def Accepts (m : descriptor.Method) : Prop :=
+  (∃ p, m.disposition = .HandlerPolicy p) ∨ m.disposition = .Unimplemented
+
+def HasHandler (xs : List descriptor.Method) : Prop :=
+  ∃ m ∈ xs, ∃ p, m.disposition = .HandlerPolicy p
+
 def PureHandler (methods : List descriptor.Method) : Prop :=
-  methods ≠ [] ∧ ∀ m ∈ methods, ∃ p, m.disposition = .HandlerPolicy p
+  methods ≠ [] ∧ HasHandler methods ∧ ∀ m ∈ methods, Accepts m
+
+private abbrev pureBody (state : core.slice.iter.Iter descriptor.Method × Bool) :=
+  descriptor.register.pure_handler_loop.body state.1 state.2
+
+private theorem pure_handler_runs (xs : List descriptor.Method) (has : Bool) :
+    ∃ n b, n ≤ xs.length + 1 ∧
+      Runs pureBody (⟨xs⟩, has) n (.ok b) ∧
+      (b = true ↔ (has = true ∨ HasHandler xs) ∧ ∀ m ∈ xs, Accepts m) := by
+  induction xs generalizing has with
+  | nil =>
+    refine ⟨1, has, Nat.le_refl _, .done ?_, ?_⟩
+    · simp [pureBody, descriptor.register.pure_handler_loop.body]
+    · cases has <;> simp [HasHandler, Accepts]
+  | cons m rest ih =>
+    cases d : m.disposition with
+    | HandlerPolicy p =>
+      obtain ⟨n, b, bound, run, spec⟩ := ih true
+      have spec' : b = true ↔ ∀ x ∈ rest, Accepts x := by
+        have h := spec
+        simp only [true_or, true_and] at h
+        exact h
+      refine ⟨n + 1, b, Nat.succ_le_succ bound, ?_, ?_⟩
+      · have step : pureBody (⟨m :: rest⟩, has) =
+            .ok (.cont (⟨rest⟩, true)) := by
+          simp [pureBody, descriptor.register.pure_handler_loop.body, IteratorSliceIter.next_cons, d]
+        exact .cont step run
+      · constructor
+        · intro hb
+          have all := spec'.mp hb
+          refine ⟨?_, ?_⟩
+          · exact Or.inr ⟨m, List.mem_cons_self, p, d⟩
+          · intro x hx
+            rcases List.mem_cons.mp hx with rfl | hx
+            · exact Or.inl ⟨p, d⟩
+            · exact all x hx
+        · rintro ⟨_, all⟩
+          apply spec'.mpr
+          intro x hx
+          exact all x (List.mem_cons_of_mem m hx)
+    | Unimplemented =>
+      obtain ⟨n, b, bound, run, spec⟩ := ih has
+      have spec' : b = true ↔ (has = true ∨ HasHandler rest) ∧ ∀ x ∈ rest, Accepts x := by
+        have h := spec
+        have noHandler : ¬ ∃ p, m.disposition = .HandlerPolicy p := by
+          rintro ⟨p, hp⟩; rw [d] at hp; cases hp
+        have hasEq : (∃ x ∈ m :: rest, ∃ p, x.disposition = .HandlerPolicy p) ↔ HasHandler rest := by
+          constructor
+          · rintro ⟨x, hx, p, hp⟩
+            rcases List.mem_cons.mp hx with rfl | hx
+            · exact (noHandler ⟨p, hp⟩).elim
+            · exact ⟨x, hx, p, hp⟩
+          · rintro ⟨x, hx, p, hp⟩
+            exact ⟨x, List.mem_cons_of_mem m hx, p, hp⟩
+        simpa [HasHandler, hasEq] using h
+      refine ⟨n + 1, b, Nat.succ_le_succ bound, ?_, ?_⟩
+      · have step : pureBody (⟨m :: rest⟩, has) =
+            .ok (.cont (⟨rest⟩, has)) := by
+          simp [pureBody, descriptor.register.pure_handler_loop.body, IteratorSliceIter.next_cons, d]
+        exact .cont step run
+      · constructor
+        · intro hb
+          have h := spec'.mp hb
+          refine ⟨?_, ?_⟩
+          · rcases h.1 with hh | ⟨x, hx, p, hp⟩
+            · exact Or.inl hh
+            · exact Or.inr ⟨x, List.mem_cons_of_mem m hx, p, hp⟩
+          · intro x hx
+            rcases List.mem_cons.mp hx with rfl | hx
+            · exact Or.inr d
+            · exact h.2 x hx
+        · rintro ⟨h1, all⟩
+          apply spec'.mpr
+          refine ⟨?_, fun x hx => all x (List.mem_cons_of_mem m hx)⟩
+          rcases h1 with hh | ⟨x, hx, p, hp⟩
+          · exact Or.inl hh
+          · rcases List.mem_cons.mp hx with rfl | hx
+            · rw [d] at hp
+              cases hp
+            · exact Or.inr ⟨x, hx, p, hp⟩
+    | Requirements =>
+      refine ⟨1, false, Nat.succ_le_succ (Nat.zero_le _), .done ?_, ?_⟩
+      · simp [pureBody, descriptor.register.pure_handler_loop.body, IteratorSliceIter.next_cons, d]
+      · constructor
+        · intro h; cases h
+        · rintro ⟨_, all⟩
+          have hx := all m List.mem_cons_self
+          rcases hx with ⟨p, hp⟩ | h
+          · rw [d] at hp; cases hp
+          · rw [d] at h; cases h
+    | Undeclared =>
+      refine ⟨1, false, Nat.succ_le_succ (Nat.zero_le _), .done ?_, ?_⟩
+      · simp [pureBody, descriptor.register.pure_handler_loop.body, IteratorSliceIter.next_cons, d]
+      · constructor
+        · intro h; cases h
+        · rintro ⟨_, all⟩
+          have hx := all m List.mem_cons_self
+          rcases hx with ⟨p, hp⟩ | h
+          · rw [d] at hp; cases hp
+          · rw [d] at h; cases h
 
 theorem pure_handler (methods : Slice descriptor.Method) :
     ∃ b, descriptor.register.pure_handler methods = .ok b ∧
@@ -452,14 +557,12 @@ theorem pure_handler (methods : Slice descriptor.Method) :
   by_cases empty : methods.val = []
   · exact ⟨false, by simp [empty], by simp [PureHandler, empty]⟩
   · simp only [empty, decide_false, Bool.false_eq_true, ite_false, into_iter_eq_ok, bind_ok]
-    obtain ⟨b, run, meaning⟩ := Scan.all descriptor.register.pure_handler_loop.body
-      (fun m => ∃ p, m.disposition = .HandlerPolicy p) rfl
-      (by
-        intro m xs
-        cases eq : m.disposition <;>
-          simp [descriptor.register.pure_handler_loop.body, IteratorSliceIter.next_cons, eq])
-      methods.val
-    exact ⟨b, run, by simpa [PureHandler, empty] using meaning⟩
+    obtain ⟨n, b, bound, run, meaning⟩ := pure_handler_runs methods.val false
+    refine ⟨b, run.iterate_eq bound, ?_⟩
+    have hfalse : (false = true ∨ HasHandler methods.val) ↔ HasHandler methods.val := by simp
+    have hfin := meaning
+    simp only [hfalse] at hfin
+    simpa [PureHandler, Accepts, HasHandler, empty] using hfin
 
 section ClosedChecks
 
@@ -545,7 +648,9 @@ example : descriptor.register.pure_handler
 example : descriptor.register.pure_handler
     ⟨[handler, method .Undeclared], by decide⟩ = .ok false := rfl
 example : descriptor.register.pure_handler
-    ⟨[handler, method .Unimplemented], by decide⟩ = .ok false := rfl
+    ⟨[handler, method .Unimplemented], by decide⟩ = .ok true := rfl
+example : descriptor.register.pure_handler
+    ⟨[method .Unimplemented], by decide⟩ = .ok false := rfl
 
 #reduce descriptor.geometry.service_name (nameOfTailLength 61)
 #reduce descriptor.register.service_prefix uniform

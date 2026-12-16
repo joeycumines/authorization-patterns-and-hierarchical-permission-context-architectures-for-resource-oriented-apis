@@ -2,6 +2,7 @@
 //! snapshot before either expiry or the current profile is considered.
 
 use crate::Text;
+use crate::alias::Alias;
 use crate::context::{
     Claim, Context, Group, KeySet, Kind, Profile, Projected, Query, Response, Scope, Stamp,
 };
@@ -58,6 +59,14 @@ pub enum Offer {
         operation: Verdict,
         items: Vec<Verdict>,
     },
+}
+
+/// One statically available method in a usable listing (§4.4). `regions` are
+/// the live supporting ALLOW regions for the root listing; they are empty for
+/// a chosen-scope listing and for handler-policy methods left to the server.
+pub struct UsableMethod {
+    pub rpc: Text,
+    pub regions: Vec<Region>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -914,6 +923,57 @@ fn multi_floor_ok(
     }
 }
 
+fn same_name_slice(left: &[Name], right: &[Name]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !same_name(&left[i], &right[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn same_region(left: &Region, right: &Region) -> bool {
+    same_name(&left.scope, &right.scope) && same_name_slice(&left.holes, &right.holes)
+}
+
+fn push_unique_region(regions: &mut Vec<Region>, candidate: &Region) {
+    let mut i = 0;
+    while i < regions.len() {
+        if same_region(&regions[i], candidate) {
+            return;
+        }
+        i += 1;
+    }
+    regions.push(candidate.clone());
+}
+
+fn token_claim_selected(
+    history: &[Frame],
+    tokens: &[Text],
+    t: usize,
+    domain: &[Pattern],
+    all: &[Claim],
+    claim: &Claim,
+) -> bool {
+    claim.kind == Kind::Allow
+        && region_has_name_patterns(domain, &claim.region.scope, &claim.region.holes)
+        && !claim_denied_in(all, claim, domain, 0)
+        && !root_claim_superseded(history, tokens, t, domain, claim)
+}
+
+fn push_unique_regions(out: &mut Vec<Region>, items: &[Region]) {
+    let mut i = 0;
+    while i < items.len() {
+        push_unique_region(out, &items[i]);
+        i += 1;
+    }
+}
+
 fn clone_claim(claim: &crate::context::Claim) -> crate::context::Claim {
     crate::context::Claim {
         key: claim.key.clone(),
@@ -1327,18 +1387,6 @@ fn claim_covers_query(candidates: &[Pattern], fixed: &Name, claim: &Claim) -> bo
 
 fn claim_hits_wildcard_region(candidates: &[Pattern], claim: &Claim) -> bool {
     region_intersects_patterns(candidates, &claim.region.scope, &claim.region.holes)
-}
-
-fn parent_pattern(pattern: &Pattern) -> Pattern {
-    let mut atoms = pattern.atoms.clone();
-    if let Some(Atom::Id(_)) = atoms.pop() {
-        if !atoms.is_empty() {
-            atoms.pop();
-        }
-    } else if !atoms.is_empty() {
-        atoms.pop();
-    }
-    Pattern { atoms }
 }
 
 fn region_intersects_patterns(domain: &[Pattern], scope: &Name, holes: &[Name]) -> bool {
@@ -2273,18 +2321,12 @@ impl Client {
         let mut i = 0;
         while i < checks.len() {
             let check = &checks[i];
-            let parent_of = matches!(check.target, crate::descriptor::Target::ParentOf(_));
             match &check.address {
                 Address::Unbound => return Verdict::Defer,
                 Address::Concrete(target) => {
-                    let effective = if parent_of {
-                        target.parent()
-                    } else {
-                        target.clone()
-                    };
                     results.push(self.evaluate_key(
                         &check.permission.key,
-                        &effective,
+                        target,
                         now,
                         Profile::ScopedClaims,
                     ));
@@ -2295,14 +2337,9 @@ impl Client {
                     if self.wildcard_shorthand(method, check, first) {
                         return Verdict::Defer;
                     }
-                    let effective = if parent_of {
-                        QueryTarget::Wildcard(parent_pattern(pattern))
-                    } else {
-                        QueryTarget::Wildcard(pattern.clone())
-                    };
                     results.push(self.evaluate_target(
                         &check.permission.key,
-                        &effective,
+                        &QueryTarget::Wildcard(pattern.clone()),
                         now,
                         Profile::ScopedClaims,
                     ));
@@ -2318,6 +2355,19 @@ impl Client {
         call: &Call,
         ceiling: &Ceiling,
         now: Timestamp,
+    ) -> Result<Offer, Unavailable> {
+        self.offer_with_aliases(call, ceiling, now, &[])
+    }
+
+    /// Advisory request evaluation with the same symbolic-alias resolutions
+    /// the server resolves before policy (§3.4). Malformed canonical results
+    /// fail closed to DEFER.
+    pub fn offer_with_aliases(
+        &self,
+        call: &Call,
+        ceiling: &Ceiling,
+        now: Timestamp,
+        aliases: &[Alias],
     ) -> Result<Offer, Unavailable> {
         let Some(method) = self.catalog.lookup(call.rpc.as_bytes()) else {
             if ceiling.read_only() {
@@ -2336,7 +2386,12 @@ impl Client {
         if unconditional_ceiling_denies(method, ceiling, 0) {
             return Ok(Offer::Atomic(Verdict::DenyCeiling));
         }
-        let plan = match crate::request::bind(&self.catalog.schema, method, &call.body) {
+        let plan = match crate::request::bind_with_aliases(
+            &self.catalog.schema,
+            method,
+            &call.body,
+            aliases,
+        ) {
             Ok(plan) => plan,
             Err(_) => return Ok(Offer::Atomic(Verdict::Defer)),
         };
@@ -2347,17 +2402,12 @@ impl Client {
             Some(batch) => matches!(batch.partial, crate::descriptor::PartialSuccess::Always),
             None => false,
         };
-        let partial = plan.partial || always_partial;
+        let plan_partial = plan.partial;
+        let partial = if plan_partial { true } else { always_partial };
         if !partial {
-            if plan.operation.is_empty() {
-                return Ok(Offer::Atomic(Verdict::Defer));
-            }
-            return Ok(Offer::Atomic(self.evaluate_checks(
-                method,
-                &plan.operation,
-                ceiling,
-                now,
-            )));
+            return Ok(Offer::Atomic(
+                self.atomic_batch_verdict(method, &plan, ceiling, now),
+            ));
         }
         let operation = if plan.operation.is_empty() {
             Verdict::Allow
@@ -2376,6 +2426,30 @@ impl Client {
         }
         let items = self.partial_item_verdicts(method, &plan, operation, ceiling, now);
         Ok(Offer::Partial { operation, items })
+    }
+
+    fn atomic_batch_verdict(
+        &self,
+        method: &Method,
+        plan: &crate::request::Plan,
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Verdict {
+        let mut checks: Vec<Check> = Vec::new();
+        push_checks(&mut checks, &plan.operation, 0);
+        let mut item_index = 0;
+        while item_index < plan.items.len() {
+            let item = &plan.items[item_index];
+            if item.invalid || item.checks.is_empty() {
+                return Verdict::Defer;
+            }
+            push_checks(&mut checks, &item.checks, 0);
+            item_index += 1;
+        }
+        if checks.is_empty() {
+            return Verdict::Defer;
+        }
+        self.evaluate_checks(method, &checks, ceiling, now)
     }
 
     fn partial_item_verdict(
@@ -2417,6 +2491,186 @@ impl Client {
         items
     }
 
+    /// Method-level usable listing (§4.4). With `scope = Some(s)`, returns
+    /// statically available methods whose unconditional requirements all bind
+    /// at or below `s` and hold from one shared unexpired snapshot over the
+    /// whole scope. With `scope = None` (root listing), returns an upper-bound
+    /// listing paired with the live ALLOW regions supporting each method's
+    /// requirements, withholding DENY-overlapped and superseded claims.
+    /// Handler-policy methods remain listed for the server to decide.
+    pub fn usable_methods(
+        &self,
+        scope: Option<&Name>,
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Vec<UsableMethod> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.catalog.methods().len() {
+            let method = &self.catalog.methods()[i];
+            i += 1;
+            if let Err(_) = method.availability(ceiling) {
+                continue;
+            }
+            match &method.disposition {
+                Disposition::Unimplemented | Disposition::Undeclared => continue,
+                Disposition::HandlerPolicy(_) => {
+                    out.push(UsableMethod {
+                        rpc: method.rpc.clone(),
+                        regions: Vec::new(),
+                    });
+                    continue;
+                }
+                Disposition::Requirements => {}
+            }
+            match scope {
+                Some(chosen) => {
+                    if self.method_usable_at_scope(method, chosen, now) {
+                        out.push(UsableMethod {
+                            rpc: method.rpc.clone(),
+                            regions: Vec::new(),
+                        });
+                    }
+                }
+                None => {
+                    let mut regions = Vec::new();
+                    if self.method_usable_at_root(method, now, &mut regions) {
+                        out.push(UsableMethod {
+                            rpc: method.rpc.clone(),
+                            regions,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn method_usable_at_scope(&self, method: &Method, scope: &Name, now: Timestamp) -> bool {
+        let mut shared: Option<Text> = None;
+        let mut checked = false;
+        let mut i = 0;
+        while i < method.requirements.len() {
+            let requirement = &method.requirements[i];
+            i += 1;
+            if requirement.condition.is_some() {
+                continue;
+            }
+            checked = true;
+            let key = &requirement.permission.key;
+            if lookup_key(&self.catalog, key).is_none() {
+                return false;
+            }
+            let targets = requirement.binding.target_patterns();
+            let mut binds = false;
+            let mut j = 0;
+            while j < targets.len() {
+                if targets[j].reaches(scope) {
+                    binds = true;
+                    break;
+                }
+                j += 1;
+            }
+            if !binds {
+                return false;
+            }
+            let domain = target_patterns(&self.catalog, key);
+            if domain.is_empty() {
+                return false;
+            }
+            let Some(token) = self.scope_token(key, scope, domain, now) else {
+                return false;
+            };
+            match &shared {
+                None => shared = Some(token),
+                Some(prior) => {
+                    if *prior != token {
+                        return false;
+                    }
+                }
+            }
+        }
+        checked
+    }
+
+    fn key_root_regions(&self, key: &Text, domain: &[Pattern], now: Timestamp) -> Vec<Region> {
+        let mut out: Vec<Region> = Vec::new();
+        let mut tokens: Vec<Text> = Vec::new();
+        collect_tokens_back(&self.history, &mut tokens, self.history.len());
+        let mut t = 0;
+        while t < tokens.len() {
+            let extra = self.token_root_regions(key, domain, now, &tokens, t);
+            push_unique_regions(&mut out, &extra);
+            t += 1;
+        }
+        out
+    }
+
+    fn token_root_regions(
+        &self,
+        key: &Text,
+        domain: &[Pattern],
+        now: Timestamp,
+        tokens: &[Text],
+        t: usize,
+    ) -> Vec<Region> {
+        let mut out: Vec<Region> = Vec::new();
+        let latest = latest_contexts(&self.history, &tokens[t], &AnchorFilter::Any);
+        let all = claims_for_latest(&self.history, &latest, key);
+        let live = live_claims_for_latest(&self.history, &latest, key, now);
+        let mut i = 0;
+        while i < live.len() {
+            let claim = &live[i];
+            if token_claim_selected(&self.history, tokens, t, domain, &all, claim) {
+                let region = claim.region.clone();
+                push_unique_region(&mut out, &region);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn method_usable_at_root(
+        &self,
+        method: &Method,
+        now: Timestamp,
+        regions: &mut Vec<Region>,
+    ) -> bool {
+        let mut checked = false;
+        let mut found_regions: Vec<Region> = Vec::new();
+        let mut i = 0;
+        while i < method.requirements.len() {
+            let requirement = &method.requirements[i];
+            i += 1;
+            if requirement.condition.is_some() {
+                continue;
+            }
+            checked = true;
+            let key = &requirement.permission.key;
+            if lookup_key(&self.catalog, key).is_none() {
+                return false;
+            }
+            let domain = target_patterns(&self.catalog, key);
+            if domain.is_empty() {
+                return false;
+            }
+            let found = self.key_root_regions(key, domain, now);
+            if found.is_empty() {
+                return false;
+            }
+            let mut j = 0;
+            while j < found.len() {
+                push_unique_region(&mut found_regions, &found[j]);
+                j += 1;
+            }
+        }
+        if !checked {
+            return false;
+        }
+        *regions = found_regions;
+        true
+    }
+
     pub fn allowed_keys(&self, target: &Name, now: Timestamp) -> Vec<Text> {
         let mut out: Vec<Text> = Vec::new();
         if !target.is_root() && !self.catalog.is_resource(target) {
@@ -2442,27 +2696,37 @@ impl Client {
     }
 
     fn scope_allowed(&self, key: &Text, scope: &Name, domain: &[Pattern], now: Timestamp) -> bool {
+        self.scope_token(key, scope, domain, now).is_some()
+    }
+
+    fn scope_token(
+        &self,
+        key: &Text,
+        scope: &Name,
+        domain: &[Pattern],
+        now: Timestamp,
+    ) -> Option<Text> {
         let filter = AnchorFilter::Scope {
             scope: scope.clone(),
             domain: domain.to_vec(),
         };
         let Some(token) = self.winning_token(&filter) else {
-            return false;
+            return None;
         };
         let latest = latest_contexts(&self.history, &token, &filter);
         let all = self.collect_claims(&latest, key);
         if scope_conflict(domain, scope, &all) {
-            return false;
+            return None;
         }
         let live = self.live_claims(&latest, key, now, Some(Profile::ScopedClaims));
         let mut i = 0;
         while i < live.len() {
             if live[i].kind == Kind::Allow && region_covers_scope(scope, &live[i]) {
-                return true;
+                return Some(token);
             }
             i += 1;
         }
-        false
+        None
     }
 
     /// Authoritative `PERMISSION_DENIED` evicts stale advice so the host can

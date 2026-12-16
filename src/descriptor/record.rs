@@ -6,6 +6,7 @@ use super::RegistrationError as Error;
 use crate::Text;
 use crate::wire::{self, Field, Frame, Value};
 
+#[derive(Clone)]
 pub(crate) struct Record {
     pub fields: Vec<Field>,
 }

@@ -1,6 +1,7 @@
 module
 public import Generated
 public import AuthzProof.Laws
+public import AuthzProof.Prefix
 
 /-! Advisory client state machine (§4.4): initialization, authoritative denial
     eviction preserving the freshness floor, ticket consumption and rejection,
@@ -8,6 +9,34 @@ public import AuthzProof.Laws
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.Client
+
+theorem dispatch_no_service (c : client.Client) (anchors : alloc.vec.Vec name.Name)
+    (maximum : context.Profile) (h : c.catalog.service = none) :
+    client.Client.dispatch c anchors maximum = .ok (.Err .NoService, c) := by
+  unfold client.Client.dispatch
+  have hs : descriptor.Catalog.impl.service c.catalog = .ok none := by
+    simp [descriptor.Catalog.impl.service, core.option.Option.as_ref, h]
+  simp only [hs, bind_ok]
+
+theorem dispatch_empty_anchors (c : client.Client) (anchors : alloc.vec.Vec name.Name)
+    (maximum : context.Profile) (service : name.Text)
+    (h : c.catalog.service = some service) (hempty : anchors.val = []) :
+    client.Client.dispatch c anchors maximum = .ok (.Err .EmptyAnchors, c) := by
+  unfold client.Client.dispatch
+  have hs : descriptor.Catalog.impl.service c.catalog = .ok (some service) := by
+    simp [descriptor.Catalog.impl.service, core.option.Option.as_ref, h]
+  have hve : alloc.vec.Vec.is_empty anchors = .ok true := by
+    simp [alloc.vec.Vec.is_empty, hempty]
+  simp only [hs, bind_ok, textClone, hve, ite_true]
+
+theorem new_initializes (catalog : descriptor.Catalog) (session : name.Text)
+    (retention : client.Retention) :
+    ∃ c, client.Client.new catalog session retention = .ok c ∧
+      c.catalog = catalog ∧ c.session = session ∧ c.retention = retention ∧
+      c.generation.val = [] ∧ c.pending = false ∧ c.subject = none ∧
+      c.floor = none ∧ c.loaded_etag = none ∧ c.history.val = [] := by
+  unfold client.Client.new
+  exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem note_authoritative_denial_clears_history_keeps_floor
     (c : client.Client) (scope : Option name.Name) :
@@ -89,8 +118,28 @@ private theorem client_new_offer_unknown_read_only :
       client.Client.offer c unknownCall (.Restricted ⟨[], by decide⟩) t10) =
     .ok (.Err .Effect) := rfl
 
+private theorem client_sign_in_reduce :
+    (do
+      let c ← client.Client.new emptyCatalog (txt [115, 49]) .Multi
+      let c1 ← client.Client.sign_in c (txt [115, 50])
+      return (c1.pending, c1.subject, c1.floor, c1.history.val)) =
+    .ok (false, none, none, []) := rfl
+
+private theorem client_new_initial_reduce :
+    (do
+      let c ← client.Client.new emptyCatalog (txt [115, 49]) .Multi
+      let keys ← client.Client.allowed_keys c ⟨⟨[], by decide⟩⟩ t10
+      let methods ← client.Client.usable_methods c none .Unrestricted t10
+      return (keys.val, methods.val)) =
+    .ok ([], []) := rfl
+
 #reduce client.Client.new emptyCatalog (txt [115, 49]) .Multi
 
+#print axioms dispatch_no_service
+#print axioms dispatch_empty_anchors
+#print axioms new_initializes
+#print axioms client_sign_in_reduce
+#print axioms client_new_initial_reduce
 #print axioms note_authoritative_denial_clears_history_keeps_floor
 #print axioms consumed_ticket_rejected
 #print axioms profile_within_iff

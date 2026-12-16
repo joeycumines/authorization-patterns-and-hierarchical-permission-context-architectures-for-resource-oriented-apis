@@ -272,13 +272,10 @@ fn descriptor_etag_is_quoted_and_changes_for_every_semantic_edit() {
     let first_condition = interpret(&build_service(
         "GetWidget",
         method_authz_custom(
-            vec![requirement(
-                1,
-                "get",
-                Some("name"),
-                Some(TYPE),
-                &[str_field(6, "flag")],
-            )],
+            vec![
+                requirement(1, "get", Some("name"), Some(TYPE), &[str_field(6, "flag")]),
+                requirement(1, "get", Some("name"), Some(TYPE), &[]),
+            ],
             vec![],
         ),
         &[name_request_field(), field_def("flag", 2, 8, &[])],
@@ -292,13 +289,10 @@ fn descriptor_etag_is_quoted_and_changes_for_every_semantic_edit() {
     let second_condition = interpret(&build_service(
         "GetWidget",
         method_authz_custom(
-            vec![requirement(
-                1,
-                "get",
-                Some("name"),
-                Some(TYPE),
-                &[str_field(6, "other")],
-            )],
+            vec![
+                requirement(1, "get", Some("name"), Some(TYPE), &[str_field(6, "other")]),
+                requirement(1, "get", Some("name"), Some(TYPE), &[]),
+            ],
             vec![],
         ),
         &[
@@ -368,13 +362,16 @@ fn nested_bool_condition_paths_are_accepted() {
     let descriptor = build_service(
         "GetWidget",
         method_authz_custom(
-            vec![requirement(
-                1,
-                "get",
-                Some("name"),
-                Some(TYPE),
-                &[str_field(6, "options.flag")],
-            )],
+            vec![
+                requirement(
+                    1,
+                    "get",
+                    Some("name"),
+                    Some(TYPE),
+                    &[str_field(6, "options.flag")],
+                ),
+                requirement(1, "get", Some("name"), Some(TYPE), &[]),
+            ],
             vec![],
         ),
         &[
@@ -510,7 +507,7 @@ fn imported_methods_are_read_from_the_service_payload_and_resolved() {
 }
 
 #[test]
-fn custom_partial_success_unspecified_is_derived_from_the_request_shape() {
+fn custom_partial_success_unspecified_stays_atomic_without_operation_output() {
     let descriptor = build_service(
         "GetWidget",
         method_authz_custom(
@@ -531,7 +528,31 @@ fn custom_partial_success_unspecified_is_derived_from_the_request_shape() {
     let method = catalog.method("etag.v1.WidgetService/GetWidget").unwrap();
     assert_eq!(
         method.batch.as_ref().unwrap().partial,
-        PartialSuccess::RequestSelected
+        PartialSuccess::Never
+    );
+}
+
+#[test]
+fn custom_explicit_partial_success_requires_operation_output() {
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![service_root_requirement(1, "get", TYPE)],
+            vec![partial_success(3)],
+        ),
+        &[
+            repeated_field_def("requests", 1, 11, &[str_field(6, ".etag.v1.Widget")]),
+            field_def("return_partial_success", 2, 8, &[]),
+        ],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    assert_eq!(
+        interpret(&descriptor).err(),
+        Some(RegistrationError::InvalidMethodShape)
     );
 }
 
@@ -553,7 +574,12 @@ fn imported_resource_plurals_must_be_unique_when_referenced() {
             &resource_options("other.example/B", "others/{other}", "things"),
         )],
     );
-    let ext_file = proto3_file("ext.proto", "ext", &[], &[rec(4, &a), rec(4, &b)]);
+    let ext_file = proto3_file(
+        "ext.proto",
+        "ext",
+        &["google/api/resource.proto"],
+        &[rec(4, &a), rec(4, &b)],
+    );
     let descriptor = build_service(
         "GetWidget",
         method_authz_custom(
@@ -570,8 +596,9 @@ fn imported_resource_plurals_must_be_unique_when_referenced() {
         vec![ext_file],
         &["ext.proto"],
     );
-    assert!(
-        interpret(&descriptor).is_err(),
+    assert_eq!(
+        interpret(&descriptor).err(),
+        Some(RegistrationError::ConflictingPlural),
         "duplicate plural across referenced imported resources was accepted"
     );
 }
@@ -694,4 +721,255 @@ fn custom_method_requirements_parse_into_the_method() {
         b"widgets.inspect"
     );
     assert_eq!(method.effect, MethodEffect::ReadOnly);
+}
+
+#[test]
+fn unreferenced_file_level_resource_definition_does_not_fail_interpretation() {
+    let resource = msg(&[
+        str_field(1, "other.example/External"),
+        str_field(2, "externals/{external}"),
+        str_field(5, "externals"),
+    ]);
+    let mut parts = vec![
+        str_field(1, "ext.proto"),
+        str_field(2, "ext"),
+        str_field(3, "google/api/resource.proto"),
+        str_field(12, "proto3"),
+    ];
+    parts.push(rec(8, &rec(1053, &resource)));
+    let ext_file = msg(&parts);
+    let descriptor = build_service(
+        "GetWidget",
+        standard(&[]),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![ext_file],
+        &["ext.proto"],
+    );
+    assert!(interpret(&descriptor).is_ok());
+}
+
+#[test]
+fn custom_repeated_target_is_per_item_and_rejects_foreign_condition_container() {
+    let item = message_def(
+        "Item",
+        &[
+            field_def("name", 1, 9, &[rec(8, &resource_reference(TYPE))]),
+            field_def("flag", 2, 8, &[]),
+        ],
+        &[],
+    );
+    let field = repeated_field_def("requests", 1, 11, &[str_field(6, ".etag.v1.Item")]);
+    let other = repeated_field_def("other", 2, 11, &[str_field(6, ".etag.v1.Item")]);
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![
+                requirement(
+                    1,
+                    "get",
+                    Some("requests[].name"),
+                    None,
+                    &[str_field(6, "requests[].flag")],
+                ),
+                requirement(1, "get", Some("requests[].name"), None, &[]),
+            ],
+            vec![],
+        ),
+        &[field.clone(), other.clone()],
+        "Widget",
+        std::slice::from_ref(&item),
+        &[],
+        vec![],
+        &[],
+    );
+    let catalog = interpret(&descriptor).expect("per-item custom requirement");
+    let method = catalog.method("etag.v1.WidgetService/GetWidget").unwrap();
+    let parsed_requirement = &method.requirements[0];
+    assert!(parsed_requirement.binding.per_item);
+    assert!(matches!(
+        &parsed_requirement.binding.target,
+        Target::Resource(path) if path.as_bytes() == b"requests[].name"
+    ));
+    assert_eq!(
+        parsed_requirement
+            .condition
+            .as_ref()
+            .expect("condition")
+            .as_bytes(),
+        b"requests[].flag"
+    );
+
+    let mismatched = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![
+                requirement(
+                    1,
+                    "get",
+                    Some("requests[].name"),
+                    None,
+                    &[str_field(6, "other[].flag")],
+                ),
+                requirement(1, "get", Some("requests[].name"), None, &[]),
+            ],
+            vec![],
+        ),
+        &[field, other],
+        "Widget",
+        &[item],
+        &[],
+        vec![],
+        &[],
+    );
+    assert_eq!(
+        interpret(&mismatched).err(),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+}
+
+fn guarded_widget() -> Vec<u8> {
+    message_def(
+        "Widget",
+        &[
+            field_def("name", 1, 9, &[]),
+            field_def(
+                "owner",
+                2,
+                9,
+                &[rec(8, &msg(&[field_authz(1, "setOwner")]))],
+            ),
+        ],
+        &[rec(
+            7,
+            &resource_options(
+                TYPE,
+                "companies/{company}/teams/{team}/widgets/{widget}",
+                "widgets",
+            ),
+        )],
+    )
+}
+
+#[test]
+fn custom_explicit_writer_guard_marks_method_mutating() {
+    let widget = guarded_widget();
+    let fields = vec![
+        parent_request_field(),
+        field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+    ];
+    let requirements = || vec![requirement(1, "inspect", Some("parent"), Some(TYPE), &[])];
+    let descriptor = build_service_with_widget(
+        widget.clone(),
+        "CreateWidget",
+        method_authz_custom(requirements(), vec![]),
+        &fields,
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+        rec(3, &service_options(DOMAIN, true)),
+    );
+    let catalog = interpret(&descriptor).expect("custom explicit writer");
+    let method = catalog
+        .method("etag.v1.WidgetService/CreateWidget")
+        .unwrap();
+    assert_eq!(method.effect, MethodEffect::Mutating);
+    assert!(catalog.key("widgets.setOwner").is_some());
+
+    let no_side_effects = build_service_with_widget(
+        widget,
+        "CreateWidget",
+        method_authz_custom(requirements(), vec![]),
+        &fields,
+        "Widget",
+        &[],
+        &[num(34, 1)],
+        vec![],
+        &[],
+        rec(3, &service_options(DOMAIN, true)),
+    );
+    assert_eq!(
+        interpret(&no_side_effects).err(),
+        Some(RegistrationError::InvalidMethodShape),
+        "NO_SIDE_EFFECTS must be rejected when an explicit writer has a mutating guard"
+    );
+}
+
+#[test]
+fn imported_explicit_writer_guard_marks_method_mutating() {
+    let widget = guarded_widget();
+    let request = message_def(
+        "CreateWidgetRequest",
+        &[
+            parent_request_field(),
+            field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+        ],
+        &[],
+    );
+    let operations = service_def(
+        "Operations",
+        &[],
+        &[rpc_def(
+            "CreateWidget",
+            ".ops.v1.CreateWidgetRequest",
+            ".etag.v1.Widget",
+            &[],
+            &[],
+        )],
+    );
+    let imported_file = proto3_file(
+        "ops.proto",
+        "ops.v1",
+        &["google/api/resource.proto", "authz/v1/annotations.proto"],
+        &[rec(4, &request), rec(6, &operations)],
+    );
+    let build = |side_effect_free: bool| {
+        let service_option = rec(
+            3,
+            &service_imported(
+                DOMAIN,
+                &[(
+                    "ops.v1.Operations/CreateWidget",
+                    Some(requirements(&[requirement(
+                        1,
+                        "inspect",
+                        Some("parent"),
+                        Some(TYPE),
+                        &[],
+                    )])),
+                    side_effect_free,
+                    false,
+                )],
+            ),
+        );
+        build_service_with_widget(
+            widget.clone(),
+            "GetWidget",
+            standard(&[]),
+            &[name_request_field()],
+            "Widget",
+            &[],
+            &[],
+            vec![imported_file.clone()],
+            &["ops.proto"],
+            service_option,
+        )
+    };
+    let descriptor = build(false);
+    let catalog = interpret(&descriptor).expect("imported explicit writer");
+    let method = catalog
+        .method("ops.v1.Operations/CreateWidget")
+        .expect("imported method");
+    assert_eq!(method.effect, MethodEffect::Mutating);
+    assert!(catalog.key("widgets.setOwner").is_some());
+
+    assert_eq!(
+        interpret(&build(true)).err(),
+        Some(RegistrationError::InvalidMethodShape),
+        "imported no_side_effects must be rejected beside a mutating writer guard"
+    );
 }

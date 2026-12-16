@@ -14,7 +14,6 @@ fn wildcard_depth_limit() -> usize {
     8
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) enum Write {
@@ -28,12 +27,14 @@ pub(crate) struct Writer {
     pub body: Text,
     pub binding: Binding,
     pub fields: Vec<Field>,
+    pub upsert_declared: bool,
 }
 
 pub(crate) struct Field {
     pub path: Text,
     pub message: bool,
     pub collection: bool,
+    pub map: bool,
     pub output_only: bool,
     pub oneof: Option<Text>,
     pub guard: Option<Permission>,
@@ -653,6 +654,64 @@ fn push_all_texts(dst: &mut Vec<Text>, src: &[Text]) {
     }
 }
 
+fn path_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
+    if bytes.len() <= prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < prefix.len() {
+        if bytes[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    bytes[prefix.len()] == b'.'
+}
+
+fn collection_prefix(path: &Text) -> Option<Vec<u8>> {
+    let prefix = path.as_bytes().to_vec();
+    if prefix.is_empty() {
+        return None;
+    }
+    Some(prefix)
+}
+
+fn expand_collection(fields: &[Field], paths: Vec<Text>, population: Option<&[Text]>) -> Vec<Text> {
+    let Some(pop) = population else {
+        return paths;
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < paths.len() {
+        let path = &paths[i];
+        let mut collection = false;
+        let mut f = 0;
+        while f < fields.len() {
+            if fields[f].path == *path && fields[f].message && fields[f].collection {
+                collection = true;
+                break;
+            }
+            f += 1;
+        }
+        if collection {
+            out.push(path.clone());
+            if let Some(prefix) = collection_prefix(path) {
+                let mut k = 0;
+                while k < pop.len() {
+                    if path_prefix(pop[k].as_bytes(), &prefix) {
+                        out.push(pop[k].clone());
+                    }
+                    k += 1;
+                }
+            }
+        } else {
+            out.push(path.clone());
+        }
+        i += 1;
+    }
+    out
+}
+
 fn final_written(
     fields: &[Field],
     operation: Write,
@@ -673,6 +732,7 @@ fn final_written(
             None => all_writable(fields),
             Some(_) => {
                 let mut written = base_written(fields, selection, false, population);
+                written = expand_collection(fields, written, pop_slice);
                 if selection.upsert {
                     let create = match population {
                         Some(paths) => clone_texts(paths),
@@ -685,6 +745,7 @@ fn final_written(
         },
         Write::Update => {
             let mut written = base_written(fields, selection, false, population);
+            written = expand_collection(fields, written, pop_slice);
             if selection.upsert {
                 let create = match population {
                     Some(paths) => clone_texts(paths),
@@ -769,6 +830,7 @@ mod tests {
             path: text(path),
             message,
             collection,
+            map: false,
             output_only,
             oneof: match oneof {
                 Some(value) => Some(text(value)),
@@ -789,6 +851,7 @@ mod tests {
                 wildcard_variables: Vec::new(),
             },
             fields,
+            upsert_declared: false,
         }
     }
 
