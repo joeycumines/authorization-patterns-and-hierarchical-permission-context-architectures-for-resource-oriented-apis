@@ -1,0 +1,697 @@
+use authz::descriptor::{
+    AccessClass, Catalog, Disposition, MethodEffect, PartialSuccess, RegistrationError, Standard,
+    Target,
+};
+
+use crate::support::desc::*;
+use crate::support::*;
+
+fn interpret(bytes: &[u8]) -> Result<Catalog, RegistrationError> {
+    Catalog::interpret(bytes, "etag.v1.WidgetService")
+}
+
+fn method_authz_custom(reqs: Vec<Vec<u8>>, extra: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut parts = vec![requirements(&reqs)];
+    parts.extend(extra);
+    msg(&parts)
+}
+
+fn service_root_requirement(class: u64, operation: &str, resource_type: &str) -> Vec<u8> {
+    requirement(
+        class,
+        operation,
+        None,
+        Some(resource_type),
+        &[rec(4, &msg(&[]))],
+    )
+}
+
+#[test]
+fn real_fixtures_have_the_expected_interpretations() {
+    let get = get_catalog();
+    assert_eq!(get.service().unwrap().as_bytes(), b"widgets.example");
+    assert_eq!(get.methods().len(), 1);
+    assert_eq!(get.keys().len(), 1);
+    let method = get.method(GET).unwrap();
+    assert_eq!(method.effect, MethodEffect::ReadOnly);
+    assert!(matches!(&method.disposition, Disposition::Requirements));
+    assert_eq!(method.address.as_ref().unwrap().operation, Standard::Get);
+    assert_eq!(
+        method.requirements[0].permission.key.as_bytes(),
+        b"widgets.get"
+    );
+    assert_eq!(method.requirements[0].permission.class, AccessClass::Read);
+    assert_eq!(
+        method.requirements[0].permission.resource_type.as_bytes(),
+        b"widgets.example/Widget"
+    );
+    assert!(
+        matches!(&method.requirements[0].binding.target, Target::Resource(p) if p.as_bytes() == b"name")
+    );
+    assert!(get.is_resource(&nm(TEAM)));
+    assert!(get.is_resource(&nm(CHILD)));
+    assert!(!get.is_resource(&nm("companies/A/teams")));
+
+    let widgets = widgets_catalog();
+    assert_eq!(widgets.methods().len(), 2);
+    assert_eq!(widgets.keys().len(), 2);
+    let list = widgets.method(LIST).unwrap();
+    assert_eq!(list.effect, MethodEffect::ReadOnly);
+    assert_eq!(
+        list.requirements[0].permission.key.as_bytes(),
+        b"widgets.list"
+    );
+    assert!(
+        matches!(&list.requirements[0].binding.target, Target::Parent(p) if p.as_bytes() == b"parent")
+    );
+    assert_eq!(
+        list.requirements[0].binding.wildcard_variables[0].as_bytes(),
+        b"team"
+    );
+    let list_key = widgets.key("widgets.list").unwrap();
+    assert!(list_key.patterns[0].matches(&nm(TEAM)));
+    assert!(!list_key.patterns[0].matches(&nm(CHILD)));
+
+    let edition = edition_catalog();
+    assert_eq!(edition.methods().len(), 1);
+    assert_eq!(edition.keys().len(), 1);
+    assert_eq!(edition.keys()[0].permission.key.as_bytes(), b"widgets.get");
+    assert!(edition.is_resource(&nm("widgets/w1")));
+    assert!(!edition.is_resource(&nm("companies/A/teams/B")));
+
+    let suite = suite_catalog();
+    assert_eq!(suite.service().unwrap().as_bytes(), b"widgets.example");
+    let expected = [
+        (SUITE_GET, MethodEffect::ReadOnly, Some(Standard::Get)),
+        (SUITE_LIST, MethodEffect::ReadOnly, Some(Standard::List)),
+        (SUITE_CREATE, MethodEffect::Mutating, Some(Standard::Create)),
+        (SUITE_UPDATE, MethodEffect::Mutating, Some(Standard::Update)),
+        (SUITE_SEARCH, MethodEffect::ReadOnly, None),
+    ];
+    for (rpc, effect, address) in expected {
+        let method = suite.method(rpc).unwrap();
+        assert_eq!(method.effect, effect, "{rpc}");
+        assert_eq!(
+            method.address.as_ref().map(|a| a.operation),
+            address,
+            "{rpc}"
+        );
+    }
+    let inspect = suite.method(SUITE_INSPECT).unwrap();
+    assert_eq!(inspect.requirements.len(), 2);
+    assert_eq!(
+        inspect.requirements[0].permission.key.as_bytes(),
+        b"widgets.inspect"
+    );
+    assert_eq!(
+        inspect.requirements[1].permission.key.as_bytes(),
+        b"widgets.compare"
+    );
+    assert!(suite.method(SUITE_BATCH_GET).unwrap().batch.is_some());
+    assert!(suite.method(SUITE_BATCH_UPDATE).unwrap().batch.is_some());
+    for key in [
+        "widgets.get",
+        "widgets.list",
+        "widgets.create",
+        "widgets.update",
+        "widgets.inspect",
+        "widgets.compare",
+        "widgets.search",
+    ] {
+        assert!(suite.key(key).is_some(), "{key}");
+    }
+}
+
+#[test]
+fn field_guards_are_interpreted_into_keys() {
+    // §4.5: a standard Create/Update writing a guarded field also requires the
+    // guard operation on the target. Those guard keys must be part of the
+    // interpreted catalog and its ETag.
+    let suite = suite_catalog();
+    for (key, class) in [
+        ("widgets.setDisplayName", AccessClass::Update),
+        ("widgets.setSummary", AccessClass::Update),
+        ("widgets.setOwner", AccessClass::Admin),
+        ("widgets.setItemOwner", AccessClass::Admin),
+        ("widgets.setItemLabel", AccessClass::Update),
+        ("widgets.setReviewer", AccessClass::Update),
+        ("widgets.setReaderOwner", AccessClass::Admin),
+    ] {
+        let found = suite
+            .key(key)
+            .unwrap_or_else(|| panic!("missing guard key {key}"));
+        assert_eq!(found.permission.class, class, "{key}");
+        assert_eq!(
+            found.permission.operation.as_bytes(),
+            key.split('.').nth(1).unwrap().as_bytes()
+        );
+        assert_eq!(found.permission.resource_type.as_bytes(), TYPE.as_bytes());
+    }
+}
+
+fn descriptor_with_widget_fields(widget_fields: Vec<Vec<u8>>) -> Vec<u8> {
+    let widget = message_def(
+        "Widget",
+        &widget_fields,
+        &[rec(
+            7,
+            &resource_options(
+                TYPE,
+                "companies/{company}/teams/{team}/widgets/{widget}",
+                "widgets",
+            ),
+        )],
+    );
+    let request = message_def("GetWidgetRequest", &[name_request_field()], &[]);
+    let service = service_def(
+        "WidgetService",
+        &[rec(3, &service_options(DOMAIN, true))],
+        &[rpc_def(
+            "GetWidget",
+            ".etag.v1.GetWidgetRequest",
+            ".etag.v1.Widget",
+            &[rec(4, &method_options(standard(&[])))],
+            &[],
+        )],
+    );
+    let mut files = base_files();
+    files.push(proto3_file(
+        "api.proto",
+        "etag.v1",
+        &["authz/v1/annotations.proto", "google/api/resource.proto"],
+        &[rec(4, &widget), rec(4, &request), rec(6, &service)],
+    ));
+    file_set(&files)
+}
+
+#[test]
+fn field_guards_reject_output_only_and_identifier_fields() {
+    let field_behavior = rec(1052, &num(0, 3)); // google.api.field_behavior OUTPUT_ONLY
+    for (label, fields) in [
+        (
+            "output-only",
+            vec![
+                field_def("name", 1, 9, &[]),
+                field_def(
+                    "owner",
+                    2,
+                    9,
+                    &[rec(
+                        8,
+                        &msg(&[field_behavior.clone(), field_authz(2, "setOwner")]),
+                    )],
+                ),
+            ],
+        ),
+        (
+            "identifier",
+            vec![field_def(
+                "name",
+                1,
+                9,
+                &[rec(
+                    8,
+                    &msg(&[rec(1052, &num(0, 8)), field_authz(1, "setName")]),
+                )],
+            )],
+        ),
+    ] {
+        let result = interpret(&descriptor_with_widget_fields(fields));
+        assert!(result.is_err(), "{label} guard accepted");
+    }
+}
+
+#[test]
+fn descriptor_etag_is_quoted_and_changes_for_every_semantic_edit() {
+    let base = interpret(&build_service(
+        "GetWidget",
+        standard(&[]),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    ))
+    .unwrap();
+    let quoted = base.etag();
+    assert_eq!(
+        quoted.as_bytes().first(),
+        Some(&b'"'),
+        "etag not RFC 7232 quoted"
+    );
+    assert_eq!(quoted.as_bytes().last(), Some(&b'"'));
+
+    // Two catalogs whose only difference is the handler policy name must have
+    // different descriptor ETags (§4.2 rule 12).
+    let first = interpret(&build_service(
+        "GetWidget",
+        handler_policy("policy_a"),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    ))
+    .unwrap();
+    let second = interpret(&build_service(
+        "GetWidget",
+        handler_policy("policy_b"),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    ))
+    .unwrap();
+    assert_ne!(first.etag().as_bytes(), second.etag().as_bytes());
+
+    // A condition edit changes the requirement semantics as well.
+    let first_condition = interpret(&build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(
+                1,
+                "get",
+                Some("name"),
+                Some(TYPE),
+                &[str_field(6, "flag")],
+            )],
+            vec![],
+        ),
+        &[name_request_field(), field_def("flag", 2, 8, &[])],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    ))
+    .unwrap();
+    let second_condition = interpret(&build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(
+                1,
+                "get",
+                Some("name"),
+                Some(TYPE),
+                &[str_field(6, "other")],
+            )],
+            vec![],
+        ),
+        &[
+            name_request_field(),
+            field_def("flag", 2, 8, &[]),
+            field_def("other", 3, 8, &[]),
+        ],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    ))
+    .unwrap();
+    assert_ne!(
+        first_condition.etag().as_bytes(),
+        second_condition.etag().as_bytes()
+    );
+}
+
+#[test]
+fn item_filter_must_name_a_declared_read_operation() {
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(1, "search", Some("parent"), Some(TYPE), &[])],
+            vec![item_filter("create")],
+        ),
+        &[parent_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    let result = interpret(&descriptor);
+    assert!(
+        result.is_err(),
+        "an item_filter naming no declared READ operation was accepted"
+    );
+}
+
+#[test]
+fn no_side_effects_is_rejected_on_standard_mutating_methods() {
+    let descriptor = build_service(
+        "CreateWidget",
+        standard(&[]),
+        &[
+            parent_request_field(),
+            field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+        ],
+        "Widget",
+        &[],
+        &[num(34, 1)],
+        vec![],
+        &[],
+    );
+    assert!(
+        interpret(&descriptor).is_err(),
+        "NO_SIDE_EFFECTS on a standard Create was accepted"
+    );
+}
+
+#[test]
+fn nested_bool_condition_paths_are_accepted() {
+    let options = message_def("Options", &[field_def("flag", 1, 8, &[])], &[]);
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(
+                1,
+                "get",
+                Some("name"),
+                Some(TYPE),
+                &[str_field(6, "options.flag")],
+            )],
+            vec![],
+        ),
+        &[
+            name_request_field(),
+            field_def("options", 2, 11, &[str_field(6, ".etag.v1.Options")]),
+        ],
+        "Widget",
+        &[options],
+        &[],
+        vec![],
+        &[],
+    );
+    let catalog = interpret(&descriptor).expect("nested bool condition should be accepted");
+    let method = catalog.method("etag.v1.WidgetService/GetWidget").unwrap();
+    assert_eq!(
+        method.requirements[0]
+            .condition
+            .as_ref()
+            .unwrap()
+            .as_bytes(),
+        b"options.flag"
+    );
+}
+
+#[test]
+fn parent_target_on_child_type_is_rejected() {
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(
+                1,
+                "get",
+                Some("parent"),
+                Some(TYPE),
+                &[num(9, 1)],
+            )],
+            vec![],
+        ),
+        &[parent_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    assert!(
+        interpret(&descriptor).is_err(),
+        "parent_target on a child_type field was accepted"
+    );
+}
+
+#[test]
+fn target_path_ending_at_a_message_is_rejected() {
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(1, "get", Some("widget"), Some(TYPE), &[])],
+            vec![],
+        ),
+        &[field_def(
+            "widget",
+            1,
+            11,
+            &[
+                str_field(6, ".etag.v1.Widget"),
+                rec(8, &resource_reference(TYPE)),
+            ],
+        )],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    assert!(
+        interpret(&descriptor).is_err(),
+        "target path ending at a singular message was accepted"
+    );
+}
+
+#[test]
+fn imported_methods_are_read_from_the_service_payload_and_resolved() {
+    let input = message_def("Input", &[], &[]);
+    let output = message_def("Output", &[], &[]);
+    let operations = service_def(
+        "Operations",
+        &[],
+        &[rpc_def(
+            "GetOperation",
+            ".ops.v1.Input",
+            ".ops.v1.Output",
+            &[],
+            &[],
+        )],
+    );
+    let imported_file = proto3_file(
+        "ops.proto",
+        "ops.v1",
+        &[],
+        &[rec(4, &input), rec(4, &output), rec(6, &operations)],
+    );
+    let service_option = rec(
+        3,
+        &service_imported(
+            DOMAIN,
+            &[(
+                "ops.v1.Operations/GetOperation",
+                Some(handler_policy("operation_creator_recheck")),
+                false,
+                false,
+            )],
+        ),
+    );
+    let descriptor = build_service_with_options(
+        "GetWidget",
+        standard(&[]),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![imported_file],
+        &["ops.proto"],
+        service_option,
+    );
+    let catalog = interpret(&descriptor).expect("imported_methods should be supported");
+    let method = catalog
+        .method("ops.v1.Operations/GetOperation")
+        .expect("imported method should be in the catalog");
+    assert!(matches!(
+        &method.disposition,
+        Disposition::HandlerPolicy(name) if name.as_bytes() == b"operation_creator_recheck"
+    ));
+}
+
+#[test]
+fn custom_partial_success_unspecified_is_derived_from_the_request_shape() {
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![service_root_requirement(1, "get", TYPE)],
+            vec![partial_success(0)],
+        ),
+        &[
+            repeated_field_def("requests", 1, 11, &[str_field(6, ".etag.v1.Widget")]),
+            field_def("return_partial_success", 2, 8, &[]),
+        ],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    let catalog = interpret(&descriptor).expect("custom batch-shaped method");
+    let method = catalog.method("etag.v1.WidgetService/GetWidget").unwrap();
+    assert_eq!(
+        method.batch.as_ref().unwrap().partial,
+        PartialSuccess::RequestSelected
+    );
+}
+
+#[test]
+fn imported_resource_plurals_must_be_unique_when_referenced() {
+    let a = message_def(
+        "A",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options("other.example/A", "things/{thing}", "things"),
+        )],
+    );
+    let b = message_def(
+        "B",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options("other.example/B", "others/{other}", "things"),
+        )],
+    );
+    let ext_file = proto3_file("ext.proto", "ext", &[], &[rec(4, &a), rec(4, &b)]);
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![
+                service_root_requirement(1, "a", "other.example/A"),
+                service_root_requirement(1, "b", "other.example/B"),
+            ],
+            vec![],
+        ),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![ext_file],
+        &["ext.proto"],
+    );
+    assert!(
+        interpret(&descriptor).is_err(),
+        "duplicate plural across referenced imported resources was accepted"
+    );
+}
+
+#[test]
+fn malformed_and_unsupported_descriptor_frames_are_refused() {
+    assert_eq!(
+        Catalog::interpret(&[], "etag.v1.WidgetService").err(),
+        Some(RegistrationError::MissingService)
+    );
+    assert_eq!(
+        Catalog::interpret(&[10, 5, 10, 1], "etag.v1.WidgetService").err(),
+        Some(RegistrationError::MalformedDescriptor)
+    );
+    assert_eq!(
+        Catalog::interpret(b"", "widgets.example").err(),
+        Some(RegistrationError::MissingService)
+    );
+    let base = base_api();
+    assert!(Catalog::interpret(&base[..base.len() - 1], "etag.v1.WidgetService").is_err());
+
+    let proto2 = {
+        let mut files = base_files();
+        let widget = widget_message();
+        let request = message_def("GetWidgetRequest", &[name_request_field()], &[]);
+        let service = service_def(
+            "WidgetService",
+            &[rec(3, &service_options(DOMAIN, true))],
+            &[rpc_def(
+                "GetWidget",
+                ".etag.v1.GetWidgetRequest",
+                ".etag.v1.Widget",
+                &[rec(4, &method_options(standard(&[])))],
+                &[],
+            )],
+        );
+        let file = msg(&[
+            str_field(1, "api.proto"),
+            str_field(2, "etag.v1"),
+            str_field(3, "authz/v1/annotations.proto"),
+            str_field(3, "google/api/resource.proto"),
+            rec(4, &widget),
+            rec(4, &request),
+            rec(6, &service),
+            str_field(12, "proto2"),
+        ]);
+        files.push(file);
+        file_set(&files)
+    };
+    assert_eq!(
+        interpret(&proto2).err(),
+        Some(RegistrationError::UnsupportedProto2)
+    );
+
+    let bad_edition = {
+        let mut files = base_files();
+        let api = proto3_file(
+            "api.proto",
+            "etag.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[str_field(12, "editions"), num(14, 1003)],
+        );
+        files.push(api);
+        file_set(&files)
+    };
+    assert_eq!(
+        interpret(&bad_edition).err(),
+        Some(RegistrationError::UnsupportedEdition)
+    );
+
+    let duplicate = {
+        let files = base_files();
+        let api_file = proto3_file(
+            "api.proto",
+            "etag.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[rec(4, &widget_message())],
+        );
+        let mut files = files;
+        files.push(api_file.clone());
+        files.push(api_file);
+        file_set(&files)
+    };
+    assert_eq!(
+        interpret(&duplicate).err(),
+        Some(RegistrationError::InvalidImport)
+    );
+}
+
+#[test]
+fn timeout_prone_limits_are_checked_before_work() {
+    let oversized = vec![0u8; 16_777_217];
+    assert_eq!(
+        Catalog::interpret(&oversized, "etag.v1.WidgetService").err(),
+        Some(RegistrationError::TooLarge)
+    );
+    assert!(Catalog::interpret(&[], "etag.v1.WidgetService").is_err());
+}
+
+#[test]
+fn custom_method_requirements_parse_into_the_method() {
+    let descriptor = build_service(
+        "GetWidget",
+        method_authz_custom(
+            vec![requirement(1, "inspect", Some("name"), Some(TYPE), &[])],
+            vec![],
+        ),
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    let catalog = interpret(&descriptor).unwrap();
+    let method = catalog.method("etag.v1.WidgetService/GetWidget").unwrap();
+    assert_eq!(method.requirements.len(), 1);
+    assert_eq!(
+        method.requirements[0].permission.key.as_bytes(),
+        b"widgets.inspect"
+    );
+    assert_eq!(method.effect, MethodEffect::ReadOnly);
+}

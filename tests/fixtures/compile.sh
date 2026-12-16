@@ -20,6 +20,8 @@ compile "$tmp" get
 compile . widgets
 protoc -I . -I ../../proto -I "$GOOGLEAPIS" -I "$PROTOBUF_INCLUDE" \
     --include_imports --descriptor_set_out="$out/edition.pb" edition.proto
+protoc -I . -I ../../proto -I "$GOOGLEAPIS" -I "$PROTOBUF_INCLUDE" \
+    --include_imports --descriptor_set_out="$out/suite.pb" suite.proto
 
 # Independently establish the file order and byte ranges in DescriptorCheck.
 single() {
