@@ -8,7 +8,7 @@ target, allocator and host supply.
 
 ## Reachable external operations
 
-`inputs.py` found 8,325 direct external call sites in 33 distinct operations
+`inputs.py` found 8,431 direct external call sites in 33 distinct operations
 (`external.tsv`). Every operation is in the explicit `EXTERNALS` whitelist in
 `proof/inputs.py`; no unknown external operation is accepted. Models and laws
 live in `toolchain/aeneas/backends/lean/Aeneas/Bounded/` and the companion laws
@@ -44,10 +44,10 @@ Inline (non-`external.tsv`) primitives audited separately:
 
 ## Storage, layouts and capacities
 
-- `layouts.tsv` records 153 concrete types; the largest is
+- `layouts.tsv` records 154 concrete types; the largest is
   `authz::descriptor::Method` (592 bytes, 8-byte alignment). Every local type
   is `≤ 1024` bytes (`inputs.py` rejects anything larger).
-- `storage.tsv` records 727 rows / 1,526 collection sites across 83 distinct
+- `storage.tsv` records 737 rows / 1,507 collection sites across 83 distinct
   element types; every element layout is `≤ 592` bytes. Frozen numeric layouts
   in `inputs.py` (`Field 32`, `Text 24`, `Role 48`, `Assignment 144`,
   `Grant 112`, `Rule 88`) and scalar/tuple layouts in `layouts.rs` are checked

@@ -253,6 +253,14 @@ private theorem validJoined {parts : List name.Text} (valid : ∀ part ∈ parts
       simpa only [joinedCons, List.singleton_append] using
         utf8Append headValid (Utf8Valid.cons (.ascii (by decide : Slash.val < 128)) restValid)
 
+theorem validBytes (path : name.Name) (h : Canonical path) {out : Vec Std.U8}
+    (serialized : name.Name.to_bytes path = .ok out) : Utf8Valid out.val := by
+  obtain ⟨actual, ran, val⟩ := bytes path h
+  have same := Result.ok.inj (serialized.symm.trans ran)
+  subst actual
+  rw [val]
+  exact validJoined (fun part member => segmentUtf8 h member)
+
 private theorem joinedPrefix {parts full : List name.Text} (h : parts <+: full) :
     joined parts <+: joined full := by
   induction parts generalizing full with

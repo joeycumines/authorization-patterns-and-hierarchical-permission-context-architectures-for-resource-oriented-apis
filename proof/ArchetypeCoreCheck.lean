@@ -11,7 +11,6 @@ open ArchetypeSummary
 set_option maxRecDepth 200000
 set_option maxHeartbeats 600000000
 namespace ArchetypeCoreCheck
-set_option maxRecDepth 10000
 
 open Lean Elab Term in
 elab "archetypeDescriptors" : term => do

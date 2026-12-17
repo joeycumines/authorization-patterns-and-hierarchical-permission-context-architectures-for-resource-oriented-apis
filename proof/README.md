@@ -80,7 +80,7 @@ proof/extract.sh
   lake --no-cache env lean -s 262144 GetWidget.lean
   lake --no-cache env lean -s 262144 ListWidgets.lean
   for f in ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck \
-           ArchetypeOpsCheck WalkthroughCheck; do
+           ArchetypeOpsCheck WalkthroughCheck ServerFlowCheck; do
     lake --no-cache env lean -s 262144 "$f.lean"
   done
 )
@@ -119,8 +119,53 @@ checks use a larger stack for the actual byte lists. `DescriptorCheck.lean`
 compares the whole wire result with five independently delimited files.
 `GetWidget.lean` checks the demand and completion in the outside consumer's
 example. `ListWidgets.lean` compares the two releases and checks the
-new permission and List effect. These checks use `rfl`; they do not
-establish universal laws.
+new permission and List effect. `ServerFlowCheck.lean` adds closed `rfl`
+reductions of generated `Server.authorize`, `Server.authorize_with_aliases`
+and `Read.finish` for direct custom streaming, read demand, batch/partial
+batch, alias validation, handler-policy refusal and finish outcome/effect/
+refusal/disclosure/extra-key cases. `AuthzProof.ServerFlow` states branch
+equations for `authorize_with_aliases`/`authorize_without_pending` (and its
+custom, list and wildcard helpers) plus batch loop laws; most branches take
+helper results as hypotheses, so they are conditional step laws rather than a
+totality/panic-freedom theorem for `Server::authorize`. `ServerHelpers` proves
+exact equations for `contains`, `is_batch`, `is_partial`, `failed_extra`,
+outcome/status constructors, denied-diagnostic/with-permission joins,
+`finish_allow`, `finish_absent_allow`, `method_key`, `batch_primary_key`,
+the `custom_read_kind`/`read_kind_for_maybe_custom` dispatch branches,
+unconditional `policy.Ceiling.permits` totality, first-event
+`first_bound_credential_denial`/`first_static_denial` laws conditional on
+their per-check permit/preview and `check_denial` results, exact
+`pending_index` none/first-index laws conditional on per-check preview
+results, and exact `pattern_same`/`same_target`,
+`all_pending_share_target` and `extra_pending_keys` laws (the last two
+conditional on per-check preview results; the extra-key law
+characterizes the exact filtered key list). `Alias.valid_for_catalog_iff`
+proves exact acceptance for the shared alias validator. `CheckPreview`
+proves totality and exact semantics for `scopes_touch`, `private_touches`,
+`search_filter_check`, `campaign_forbid_covers`, `universal`, `check_preview`,
+`method_check_preview` and `universal_parent_ok` (including exact preview
+classification against `Refused`/`Established` and the wildcard
+forbid/permit rule predicates). `ServerScans` proves exact laws for
+`in_domain`, `wildcard_get`, `rule_selects_any`, `has_delete_requirement`,
+`has_write_requirement`, `item_target`, `item_effect`, `item_supplied`,
+`item_unbound`, `item_credential_denied`, `item_has_refusal`,
+`item_has_pending`, `item_allowed_static`, `batch_scan_static` and
+`batch_all_authorized` (with preview/scan hypotheses discharged through the
+exact preview and total credential laws). `Diagnostic` proves totality and
+the output-size bound for `Text::diagnostic` and `pattern_diagnostic`;
+`Denial` proves total denial/diagnostic status field construction, batch
+denial for empty/canonical/wildcard parents, `canonicalParent` and
+`check_denial_total` with `CheckDenialResourceSpec`; `Rpc` proves
+`rpc_short_total` and exact `contains_rpc_exact`. These theorems state their
+explicit word-capacity room premises. `ReadFinish` states the exact
+member/absent-like finish laws and `finish_total` under the `ReadRoom`
+capacity premise for `with_permission` joins; a theorem connecting every
+server-produced `Read` to `ReadRoom` is still missing. `FlowSupport` states
+query dispatch, client availability/dispatch/target checks, first-failure
+key-set validation and empty query/context validation laws; full acceptance
+iff laws for the response validators, `Catalog::interpret`/`etag`, projection,
+Gateway and record schema remain open. The closed checks use `rfl`; they do
+not replace universal laws.
 
 ## Recorded final extraction and build evidence
 
@@ -129,31 +174,35 @@ The final extraction was run from this source tree with the pinned toolchain
 byte by `proof/extract.sh`; both binaries rebuilt from those checkouts):
 
 - `Generated.lean` (translation output) sha256
-  `25dce8374c8ad0415de77b45629f513765068e1f8a0132f0aecc37627c5c251a`
+  `675e6f3b8b490ce2514f01ac93e2dfc7e34b574b132310ad51a64e90a676e8a1`
 - `authz.llbc` sha256
-  `1ad54e46423eab4c70ca4b42c28dadac0c591b437559120594f45759d37a1d6c`
+  `3755c4a5ba7984f1ce9bffcac3bd6e990e02101cac0518bcdf1a5cffd41c740f`
 - `translation.json` sha256
-  `1641ef4f210925938f6c504dd131c917677b2db6e5d7c8c482059a181400d463`
+  `7f01ca839a3413ec19b644e14b3dc83f34d1e1551e39b6e4af4854bb9eecb343`
 - tool binaries: `charon` `441288dfa9e152340b9fe638a4a4954b64448895a8a335dd78a6dd361ad12c6`,
   `charon-driver` `4f4b30c3f6fa3e2b3dc5c5795723b940fcf5c669baa9658f7d5f19bb21b90ec5`,
   `aeneas` `82db8c3c312d1910b80314c4192a7a106a40deed9a3d4c3bfd48004142f4646e`
-- `inputs.py` cross-check: 27 Rust files matched byte for byte; 8,325 direct
-  external calls; 1,526 collection sites; 1,247 functions; 153 concrete types;
-  205 trait implementations; 103 drop bodies; 557 promoted constants (71
-  initializer bodies); 4 erased aliases.
+- `inputs.py` cross-check: 27 Rust files matched byte for byte; 8,431 direct
+  external calls; 1,507 collection sites (737 storage rows); 1,268 functions;
+  154 concrete types; 205 trait implementations; 103 drop bodies; 571
+  promoted constants (73 initializer bodies); 4 erased aliases.
 - `lake -R --no-cache --rehash --wfail build Generated AuthzProof` passes;
-  `Check.lean` reports 12,441 declarations including 3,000 proof theorems,
-  6,002 computational roots, 8,043 dependencies and 215 bounded model
+  `Check.lean` reports 13,380 declarations including 3,843 proof theorems,
+  5,827 computational roots, 7,874 dependencies and 215 bounded model
   declarations, with only `propext`, `Classical.choice`, `Quot.sound`.
 - Closed checks: `DescriptorCheck` (full descriptor decoder), `GetWidget`
   (full authorization/read trace), `ListWidgets` (capability diff + full
   authorization trace), `Archetype{Core,Custom,Batch,Ops}Check` (the §4.1
-  twelve archetypes across four real lite descriptor sets), and
-  `WalkthroughCheck` (the §4.6 update/revocation/refresh walkthrough on
-  `tests/fixtures/walkthrough.pb`, plus `query_permission_contexts`
-  success/refusal reductions). Each completes with only the reviewed axioms.
+  twelve archetypes across four real lite descriptor sets), `ServerFlowCheck`
+  (custom/read/batch/partial/valid-alias/handler-policy/finish entry-point
+  reductions; malformed-alias fault reduction is in `Server.lean`, and the
+  unregistered handler-policy state is an internal defensive reduction not
+  reachable through `Server::register`), and `WalkthroughCheck` (the §4.6
+  update/revocation/refresh walkthrough on `tests/fixtures/walkthrough.pb`,
+  plus `query_permission_contexts` success/refusal reductions). Each
+  completes with only the reviewed axioms.
 - Primitive/upstream checks: `PRIMITIVES.md` records the 33 reachable external
-  operations, 153 layouts / 83 storage element types, models, laws and
+  operations, 154 layouts / 83 storage element types, models, laws and
   assumptions. `Aeneas.Bounded.Simulation` and the upstream use-site proofs
   (`Bounded`, `BoundedSlices`, `LoopPrefix`, `LoopExits`, `BorrowedArrays`)
   were built from the pinned toolchain sources and passed.
@@ -164,10 +213,15 @@ Get/List/Update `Widget` schema and §4.6 policy/requests. A kernel reduction of
 the much larger `suite.pb` `interpret` plus four `Catalog.etag` projections
 exceeded 11 GB RSS without finishing; `suite.pb` remains exercised by the
 Rust adopter and supplemental tests. This is an explicit first missing
-implication, not a claimed kernel result. `COVERAGE.md` enumerates the public
-entry points and the remaining partial surfaces (full universal
-`Catalog::interpret`/`etag`, projection/authorization/advice branch matrices,
-and full Gateway/record-schema universal laws).
+implication, not a claimed kernel result. The delivered universal laws cover
+the conditional server-flow branch equations and helper subset above, the
+read lifecycle with its `ReadRoom` premise, and the existing
+policy/registration/store, freshness, wire/parser/name/pattern/privacy and
+client state/availability laws; a full totality/panic-freedom proof for
+`Server::authorize` (including exact laws for its remaining helper scans), a
+reachable `ReadRoom` bound, and full universal models of
+`Catalog::interpret`/`etag`, projection, Gateway, response-decoder and
+record-schema internals remain proof obligations, not asserted results.
 
 ## Trust, assumptions and host duties
 

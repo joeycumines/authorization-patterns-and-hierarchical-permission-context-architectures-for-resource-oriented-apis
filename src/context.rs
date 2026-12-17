@@ -1634,7 +1634,9 @@ fn validate_response_key_sets(sets: &[KeySet]) -> Result<(), ContextError> {
 }
 
 fn same_name(left: &Name, right: &Name) -> bool {
-    left.to_bytes() == right.to_bytes()
+    let left_bytes = left.to_bytes();
+    let right_bytes = right.to_bytes();
+    crate::name::equal(&left_bytes, &right_bytes)
 }
 
 fn name_occurred(names: &[Name], target: &Name) -> bool {
