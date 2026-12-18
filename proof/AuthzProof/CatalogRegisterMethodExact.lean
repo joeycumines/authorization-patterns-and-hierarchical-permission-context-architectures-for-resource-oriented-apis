@@ -385,17 +385,17 @@ private theorem iterSnd_loop_cons_cont {α β σ : Type}
 -- ---------------------------------------------------------------------------
 -- `Schema.service_options`
 
-private abbrev emptyText : name.Text :=
-  name.Text.Insts.CoreConvertFromShared0Str.from (Str.ofBytes [])
+abbrev emptyText : name.Text :=
+  (Str.ofBytes []).bytes
 
 def RawEntry (entry : descriptor.record.Record)
     (e : descriptor.register.ImportedEntry) : Prop :=
-  AuthzProof.Record.StringMeaning entry 1 (.Ok e.method) ∧
-  AuthzProof.ClientGatewayLaws.RecordOption.Meaning entry 2 (.Ok e.authz) ∧
+  AuthzProof.Record.StringMeaning entry (⟨1, by decide⟩ : Std.U32) (.Ok e.method) ∧
+  AuthzProof.ClientGatewayLaws.RecordOption.Meaning entry (⟨2, by decide⟩ : Std.U32) (.Ok e.authz) ∧
   e.no_side_effects =
-    (SchemaDecodeFieldsExact.numberVal entry 3 != (⟨0, by decide⟩ : Std.U64)) ∧
+    (SchemaDecodeFieldsExact.numberVal entry (⟨3, by decide⟩ : Std.U32) != (⟨0, by decide⟩ : Std.U64)) ∧
   e.unimplemented =
-    (SchemaDecodeFieldsExact.numberVal entry 4 != (⟨0, by decide⟩ : Std.U64))
+    (SchemaDecodeFieldsExact.numberVal entry (⟨4, by decide⟩ : Std.U32) != (⟨0, by decide⟩ : Std.U64))
 
 def EntryInvalidReference (e : descriptor.register.ImportedEntry) : Prop :=
   e.method.val = [] ∨
@@ -421,29 +421,29 @@ inductive ImportedLoopRel (value : descriptor.record.Record) :
       Result (Answer descriptor.register.ServiceOptions) → Prop
   | finish (imported : alloc.vec.Vec descriptor.register.ImportedEntry)
       (api : name.Text)
-      (hs : AuthzProof.Record.StringMeaning value 1 (.Ok api)) :
+      (hs : AuthzProof.Record.StringMeaning value (⟨1, by decide⟩ : Std.U32) (.Ok api)) :
       ImportedLoopRel value [] imported
         (.ok (.Ok { api := api,
                     required :=
-                      (SchemaDecodeFieldsExact.numberVal value 2 !=
+                      (SchemaDecodeFieldsExact.numberVal value (⟨2, by decide⟩ : Std.U32) !=
                         (⟨0, by decide⟩ : Std.U64)),
                     imported := imported }))
   | finishErr (imported : alloc.vec.Vec descriptor.register.ImportedEntry)
       (error : descriptor.RegistrationError)
-      (hs : AuthzProof.Record.StringMeaning value 1 (.Err error)) :
+      (hs : AuthzProof.Record.StringMeaning value (⟨1, by decide⟩ : Std.U32) (.Err error)) :
       ImportedLoopRel value [] imported (.ok (.Err error))
   | stringErr (entry : descriptor.record.Record)
       (rest : List descriptor.record.Record)
       (imported : alloc.vec.Vec descriptor.register.ImportedEntry)
       (error : descriptor.RegistrationError)
-      (hs : AuthzProof.Record.StringMeaning entry 1 (.Err error)) :
+      (hs : AuthzProof.Record.StringMeaning entry (⟨1, by decide⟩ : Std.U32) (.Err error)) :
       ImportedLoopRel value (entry :: rest) imported (.ok (.Err error))
   | optionErr (entry : descriptor.record.Record)
       (rest : List descriptor.record.Record)
       (imported : alloc.vec.Vec descriptor.register.ImportedEntry)
       (method : name.Text) (error : descriptor.RegistrationError)
-      (hs : AuthzProof.Record.StringMeaning entry 1 (.Ok method))
-      (ho : AuthzProof.ClientGatewayLaws.RecordOption.Meaning entry 2 (.Err error)) :
+      (hs : AuthzProof.Record.StringMeaning entry (⟨1, by decide⟩ : Std.U32) (.Ok method))
+      (ho : AuthzProof.ClientGatewayLaws.RecordOption.Meaning entry (⟨2, by decide⟩ : Std.U32) (.Err error)) :
       ImportedLoopRel value (entry :: rest) imported (.ok (.Err error))
   | invalidRef (entry : descriptor.record.Record)
       (rest : List descriptor.record.Record)
@@ -513,12 +513,11 @@ def ServiceOptionsMeaning (schema : descriptor.schema.Schema)
         imported := alloc.vec.Vec.new descriptor.register.ImportedEntry })
   | .ok (.Ok (some value)) =>
       ∃ msgAnswer : Answer (alloc.vec.Vec descriptor.record.Record),
-        AuthzProof.ClientGatewayLaws.RecordMessages.Meaning value 3 msgAnswer ∧
+        AuthzProof.ClientGatewayLaws.RecordMessages.Meaning value (⟨3, by decide⟩ : Std.U32) msgAnswer ∧
           match msgAnswer with
           | .Err e => result = .ok (.Err e)
           | .Ok entries =>
               ImportedLoopRel value entries.val
                 (alloc.vec.Vec.new descriptor.register.ImportedEntry) result
 
-end AuthzProof.CatalogRegisterMethodExact
 end AuthzProof.CatalogRegisterMethodExact

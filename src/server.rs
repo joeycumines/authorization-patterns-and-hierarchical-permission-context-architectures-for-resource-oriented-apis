@@ -728,7 +728,17 @@ fn pending_index(
     rules: &[Rule],
     errors: ErrorPolicy,
 ) -> Option<usize> {
-    let mut index = 0;
+    pending_index_after(method, plan, 0, rules, errors)
+}
+
+fn pending_index_after(
+    method: &Method,
+    plan: &request::Plan,
+    start: usize,
+    rules: &[Rule],
+    errors: ErrorPolicy,
+) -> Option<usize> {
+    let mut index = start;
     while index < plan.operation.len() {
         if matches!(
             method_check_preview(method, &plan.operation[index], rules, errors),
@@ -1445,6 +1455,12 @@ impl Server {
         };
         let check = &plan.operation[chosen];
         if let Address::Wildcard(pattern) = &check.address {
+            // A wildcard has no single row to read, so nothing could settle a
+            // second open requirement, and its obligation would be lost.
+            if let Some(open) = pending_index_after(method, &plan, chosen + 1, &rules, self.errors)
+            {
+                return Err(check_denial(&domain, &plan.operation[open]));
+            }
             return self.authorize_pending_wildcard(method, check, chosen, pattern, &domain);
         }
         if !all_pending_share_target(method, &plan, chosen, &rules, self.errors) {
@@ -1651,7 +1667,7 @@ impl Server {
             denial: check_denial(domain, source),
             predicates: Vec::new(),
             evaluations: Vec::new(),
-            disclose_missing: false,
+            disclose_missing: true,
             kind: custom_read_kind(method),
             allow_missing: plan.allow_missing,
             validate_only: plan.validate_only,

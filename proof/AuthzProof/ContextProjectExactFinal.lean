@@ -135,7 +135,7 @@ private theorem insertNameSemAux_total
       | true =>
         simp only [hlt1, ite_true]
         have hinvT : out.length + (tail.length + 1) = orig.length + 1 := by
-          simpa only [List.length_cons] using hinv
+          simpa [List.length_cons] using hinv
         have hinv' : (out ++ [x]).length + tail.length = orig.length + 1 := by
           simp only [List.length_append, List.length_singleton]
           omega
@@ -143,7 +143,7 @@ private theorem insertNameSemAux_total
       | false =>
         simp only [Bool.false_eq_true, ite_false, hlt2, ite_true]
         have hinvF : out.length + (tail.length + 1) = orig.length := by
-          simpa only [List.length_cons] using hinv
+          simpa [List.length_cons] using hinv
         have hinv' : (out ++ [value] ++ [x]).length + tail.length = orig.length + 1 := by
           simp only [List.length_append, List.length_singleton]
           omega
@@ -266,8 +266,7 @@ private theorem findCanonicalAux_some (base : Nat)
         simp only [List.length_cons]
         omega
       have heqget : (p :: rest)[j - base]'hlt' = rest[j - (base + 1)]'hlt := by
-        have hsucc := List.getElem_cons_succ (a := p) (l := rest)
-          (i := j - (base + 1)) (h := hlt)
+        have hsucc := List.getElem_cons_succ p rest (j - (base + 1)) (by omega)
         simpa [hsub] using hsucc
       refine ⟨by omega, ⟨hlt', ?_⟩⟩
       rw [heqget]

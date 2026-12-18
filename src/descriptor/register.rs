@@ -793,12 +793,12 @@ impl Schema {
         if method.requirements.is_empty() {
             return Err(Error::InvalidMethodShape);
         }
-        let fields = field_guards::fields_for(self, resource)?;
+        let shape = field_guards::shape(self, resource)?;
         method.writer = Some(Writer {
             operation,
             body,
             binding: method.requirements[0].binding.clone(),
-            fields,
+            shape,
             upsert_declared,
         });
         Ok(())
@@ -1329,12 +1329,12 @@ impl Schema {
                     per_item: false,
                     wildcard_variables: Vec::new(),
                 };
-                let fields = field_guards::fields_for(self, resource)?;
+                let shape = field_guards::shape(self, resource)?;
                 method.writer = Some(Writer {
                     operation: Write::Create,
                     body: body.name.clone(),
                     binding,
-                    fields,
+                    shape,
                     upsert_declared: false,
                 });
             }
@@ -1353,12 +1353,12 @@ impl Schema {
                     wildcard_variables: Vec::new(),
                 };
                 let writer_operation = update_writer_operation(input);
-                let fields = field_guards::fields_for(self, resource)?;
+                let shape = field_guards::shape(self, resource)?;
                 method.writer = Some(Writer {
                     operation: writer_operation,
                     body: body.name.clone(),
                     binding,
-                    fields,
+                    shape,
                     upsert_declared: input.named(b"allow_missing").is_some(),
                 });
             }
@@ -1378,12 +1378,12 @@ impl Schema {
                     per_item: true,
                     wildcard_variables: Vec::new(),
                 };
-                let fields = field_guards::fields_for(self, resource)?;
+                let shape = field_guards::shape(self, resource)?;
                 method.writer = Some(Writer {
                     operation: Write::Create,
                     body: item_request_path(&Text::from("requests"), &field.name),
                     binding,
-                    fields,
+                    shape,
                     upsert_declared: false,
                 });
             }
@@ -1406,12 +1406,12 @@ impl Schema {
                 };
                 let writer_operation = update_writer_operation(child);
                 let upsert_declared = upsert_declared(child, input);
-                let fields = field_guards::fields_for(self, resource)?;
+                let shape = field_guards::shape(self, resource)?;
                 method.writer = Some(Writer {
                     operation: writer_operation,
                     body: item_request_path(&Text::from("requests"), &field.name),
                     binding,
-                    fields,
+                    shape,
                     upsert_declared,
                 });
             }
@@ -2373,10 +2373,7 @@ fn derive_effect(
         }
     }
     if let Some(writer) = writer {
-        for field in writer.fields.iter() {
-            let Some(guard) = &field.guard else {
-                continue;
-            };
+        for guard in writer.shape.guards() {
             if guard.class != AccessClass::Read {
                 all_read = false;
             }
@@ -2532,14 +2529,10 @@ fn writer_guards_mutate(writer: &Option<Writer>) -> bool {
     let Some(writer) = writer else {
         return false;
     };
-    let mut i = 0;
-    while i < writer.fields.len() {
-        if let Some(guard) = &writer.fields[i].guard {
-            if class_mutates(&guard.class) {
-                return true;
-            }
+    for guard in writer.shape.guards() {
+        if class_mutates(&guard.class) {
+            return true;
         }
-        i += 1;
     }
     false
 }
@@ -2582,15 +2575,11 @@ fn collect_writer_keys(keys: &mut Vec<Key>, method: &Method) -> Result<(), Error
     let upsert =
         writer.upsert_declared && matches!(writer.operation, Write::Update | Write::Replace);
     let parents = parent_patterns(writer.binding.patterns.clone());
-    let mut i = 0;
-    while i < writer.fields.len() {
-        if let Some(guard) = &writer.fields[i].guard {
-            add_key_value(keys, guard, &writer.binding.patterns)?;
-            if upsert {
-                add_key_value(keys, guard, &parents)?;
-            }
+    for guard in writer.shape.guards() {
+        add_key_value(keys, guard, &writer.binding.patterns)?;
+        if upsert {
+            add_key_value(keys, guard, &parents)?;
         }
-        i += 1;
     }
     Ok(())
 }

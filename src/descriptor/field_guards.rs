@@ -9,7 +9,7 @@
 use super::schema::{Column, Message, Schema};
 use super::{AccessClass, Key, Permission, RegistrationError as Error, Resource};
 use crate::Text;
-use crate::guards::Field;
+use crate::guards::{Member, Shape};
 use crate::wire::Value;
 
 fn unpack_behaviors(bytes: &[u8]) -> Result<Vec<u64>, Error> {
@@ -296,166 +296,103 @@ pub(super) fn validate(schema: &Schema, resources: &[Resource]) -> Result<(), Er
     Ok(())
 }
 
-fn push_path(prefix: &Text, name: &Text) -> Text {
-    let mut bytes = prefix.as_bytes().to_vec();
-    if !bytes.is_empty() && bytes[bytes.len() - 1] != b'.' {
-        bytes.push(b'.');
-    }
-    bytes.extend_from_slice(name.as_bytes());
-    match Text::parse(&bytes) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
-}
-
-fn star_prefix(prefix: &Text) -> Text {
-    let mut bytes = prefix.as_bytes().to_vec();
-    bytes.extend_from_slice(b".*");
-    match Text::parse(&bytes) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
-}
-
-fn push_writer_child(
-    schema: &Schema,
-    column: &Column,
-    target: &Message,
-    target_name: &Text,
-    path: &Text,
-    work: &mut Vec<(Text, Text)>,
-) -> Result<(), Error> {
-    if is_recursive(schema, target_name)? {
-        return Ok(());
-    }
-    if target.map_entry {
-        if let Some(value) = target.field(2) {
-            if value.kind == 11 {
-                let Some(value_name) = &value.type_name else {
-                    return Err(Error::InvalidField);
-                };
-                if schema.message(value_name).is_none() {
-                    return Err(Error::UnresolvedType);
-                }
-                if field_authz(schema, target.file, value)?.is_some() {
-                    return Err(Error::InvalidField);
-                }
-                work.push((value_name.clone(), star_prefix(path)));
-            } else if field_authz(schema, target.file, value)?.is_some() {
-                return Err(Error::InvalidField);
-            }
+/// The index of a message type in the shape, reserving the next one when the
+/// type is new. `names` doubles as the queue of types still to be read.
+fn intern(names: &mut Vec<Text>, name: &Text) -> usize {
+    let mut i = 0;
+    while i < names.len() {
+        if names[i] == *name {
+            return i;
         }
-    } else if column.repeated {
-        work.push((target_name.clone(), star_prefix(path)));
-    } else {
-        let child = push_path(path, &Text::from(""));
-        work.push((target_name.clone(), child));
+        i += 1;
     }
-    Ok(())
+    names.push(name.clone());
+    i
 }
 
-fn message_target_info(schema: &Schema, column: &Column) -> Result<(Text, bool), Error> {
+/// The message type that a written field leads into. A map leads to its
+/// value type; the entry message itself is a wire artifact.
+fn written_type<'a>(schema: &'a Schema, column: &'a Column) -> Result<Option<&'a Text>, Error> {
     if column.kind != 11 {
-        return Ok((Text::from(""), false));
+        return Ok(None);
     }
-    let name = match &column.type_name {
-        Some(name) => name.clone(),
-        None => return Err(Error::InvalidField),
+    let Some(name) = &column.type_name else {
+        return Err(Error::InvalidField);
     };
-    let entry = match schema.message(&name) {
-        Some(target) => target.map_entry,
-        None => return Err(Error::UnresolvedType),
+    let Some(target) = schema.message(name) else {
+        return Err(Error::UnresolvedType);
     };
-    let is_map = column.repeated && entry;
-    Ok((name, is_map))
+    if !target.map_entry {
+        return Ok(Some(name));
+    }
+    let Some(value) = target.field(2) else {
+        return Err(Error::InvalidField);
+    };
+    // A guard on the synthetic value field would name no writable path.
+    if field_authz(schema, target.file, value)?.is_some() {
+        return Err(Error::InvalidField);
+    }
+    if value.kind != 11 {
+        return Ok(None);
+    }
+    let Some(name) = &value.type_name else {
+        return Err(Error::InvalidField);
+    };
+    if schema.message(name).is_none() {
+        return Err(Error::UnresolvedType);
+    }
+    Ok(Some(name))
 }
 
-fn process_writer_field(
+fn member(
     schema: &Schema,
     resource: &Resource,
     message: &Message,
     column: &Column,
-    prefix: &Text,
-    fields: &mut Vec<Field>,
-    work: &mut Vec<(Text, Text)>,
-) -> Result<(), Error> {
-    let is_output_only = output_only(column)?;
-    let is_identifier = identifier(column)?;
-    let path = push_path(prefix, &column.name);
+    names: &mut Vec<Text>,
+) -> Result<Member, Error> {
+    let output_only = output_only(column)?;
     let guard = match field_authz(schema, message.file, column)? {
         Some(authz) => {
-            if is_output_only || is_identifier {
+            if output_only || identifier(column)? {
                 return Err(Error::InvalidField);
             }
             Some(permission_for(&authz, resource)?)
         }
         None => None,
     };
-    let is_message = column.kind == 11;
-    let (target_name_text, is_map) = message_target_info(schema, column)?;
-    fields.push(Field {
-        path: path.clone(),
-        message: is_message,
+    let child = match written_type(schema, column)? {
+        Some(name) if !output_only => Some(intern(names, name)),
+        _ => None,
+    };
+    Ok(Member {
+        name: column.name.clone(),
+        child,
         collection: column.repeated,
-        map: is_map,
-        output_only: is_output_only,
+        output_only,
         oneof: column.real_oneof.clone(),
         guard,
-    });
-    if is_message && !is_output_only {
-        let target_name = target_name_text.clone();
-        let Some(target) = schema.message(&target_name) else {
-            return Err(Error::UnresolvedType);
-        };
-        push_writer_child(schema, column, target, &target_name, &path, work)?;
-    }
-    Ok(())
+    })
 }
 
-fn process_writer_message(
-    schema: &Schema,
-    resource: &Resource,
-    message: &Message,
-    prefix: &Text,
-    fields: &mut Vec<Field>,
-    work: &mut Vec<(Text, Text)>,
-) -> Result<(), Error> {
-    let mut j = 0;
-    while j < message.fields.len() {
-        process_writer_field(
-            schema,
-            resource,
-            message,
-            &message.fields[j],
-            prefix,
-            fields,
-            work,
-        )?;
-        j += 1;
+/// Read the writable shape of one resource message type.
+pub(super) fn shape(schema: &Schema, resource: &Resource) -> Result<Shape, Error> {
+    let mut messages: Vec<Vec<Member>> = Vec::new();
+    let mut names: Vec<Text> = Vec::new();
+    if !resource.message.is_empty() {
+        names.push(resource.message.clone());
     }
-    Ok(())
-}
-
-/// Build the flattened writable-path metadata for one resource message type.
-pub(super) fn fields_for(schema: &Schema, resource: &Resource) -> Result<Vec<Field>, Error> {
-    let mut fields: Vec<Field> = Vec::new();
-    if resource.message.is_empty() {
-        return Ok(fields);
-    }
-    let empty = Text::from("");
-    let mut work: Vec<(Text, Text)> = Vec::new();
-    work.push((resource.message.clone(), empty));
-    let mut at = 0;
-    while at < work.len() {
-        let message_name = work[at].0.clone();
-        let prefix = work[at].1.clone();
-        at += 1;
-        let Some(message) = schema.message(&message_name) else {
+    while messages.len() < names.len() {
+        let Some(message) = schema.message(&names[messages.len()]) else {
             return Err(Error::UnresolvedType);
         };
-        process_writer_message(schema, resource, message, &prefix, &mut fields, &mut work)?;
+        let mut members = Vec::new();
+        for column in message.fields.iter() {
+            members.push(member(schema, resource, message, column, &mut names)?);
+        }
+        messages.push(members);
     }
-    Ok(fields)
+    Ok(Shape { messages })
 }
 
 fn same_permission(left: &Permission, right: &Permission) -> bool {
@@ -480,17 +417,6 @@ fn add_guard_definition(out: &mut Vec<Permission>, guard: &Permission) -> Result
     Ok(())
 }
 
-fn collect_field_definitions(fields: &[Field], out: &mut Vec<Permission>) -> Result<(), Error> {
-    let mut j = 0;
-    while j < fields.len() {
-        if let Some(guard) = &fields[j].guard {
-            add_guard_definition(out, guard)?;
-        }
-        j += 1;
-    }
-    Ok(())
-}
-
 /// All writable guard definitions across the descriptor set, checked for
 /// agreement even when no standard writer supplies a binding domain.
 pub(super) fn definitions(
@@ -500,8 +426,9 @@ pub(super) fn definitions(
     let mut out: Vec<Permission> = Vec::new();
     let mut i = 0;
     while i < resources.len() {
-        let fields = fields_for(schema, &resources[i])?;
-        collect_field_definitions(&fields, &mut out)?;
+        for guard in shape(schema, &resources[i])?.guards() {
+            add_guard_definition(&mut out, guard)?;
+        }
         i += 1;
     }
     Ok(out)

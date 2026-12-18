@@ -1075,23 +1075,6 @@ fn join_path_text(prefix: &Text, name: &Text) -> Text {
     }
 }
 
-fn writer_path_flags(writer: &Writer, path: &Text) -> (bool, bool, bool, bool) {
-    let mut i = 0;
-    while i < writer.fields.len() {
-        if writer.fields[i].path == *path {
-            let message = writer.fields[i].message;
-            let collection = writer.fields[i].collection;
-            let oneof = writer.fields[i].oneof.is_some();
-            let map = writer.fields[i].map;
-            let singular = message && !collection;
-            let grouped = message && collection;
-            return (singular, oneof, grouped, map);
-        }
-        i += 1;
-    }
-    (false, false, false, false)
-}
-
 fn row_has_populated(message: &Message, row: usize) -> bool {
     let mut i = 0;
     while i < message.rows[row].fields.len() {
@@ -1101,15 +1084,6 @@ fn row_has_populated(message: &Message, row: usize) -> bool {
         i += 1;
     }
     false
-}
-
-fn star_path(path: &Text) -> Text {
-    let mut bytes = path.as_bytes().to_vec();
-    bytes.extend_from_slice(b".*");
-    match Text::parse(&bytes) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
 }
 
 fn first_message_row(field: &Field) -> Option<usize> {
@@ -1122,119 +1096,66 @@ fn first_message_row(field: &Field) -> Option<usize> {
     None
 }
 
-fn map_value_row(message: &Message, entry_row: usize) -> Option<usize> {
-    let mut i = 0;
-    while i < message.rows[entry_row].fields.len() {
-        let field = &message.rows[entry_row].fields[i];
-        if field.name.is(b"value") && field.populated {
-            if let Some(child) = first_message_row(field) {
-                return Some(child);
-            }
-        }
-        i += 1;
-    }
-    None
+/// A populated message that is still to be read: its row, its type in the
+/// writer's shape, and the path that leads to it.
+struct Populated {
+    row: usize,
+    message: usize,
+    path: Text,
 }
 
-fn collect_collection_populated(
+/// Add the paths a populated field writes, or queue the message holding them.
+/// A collection is replaced as a whole. An empty ordinary submessage writes
+/// nothing, while an empty oneof member still selects itself (§4.5).
+fn collect_populated_field(
     message: &Message,
     field: &Field,
-    wildcard: &Text,
-    is_map: bool,
-    stack: &mut Vec<(usize, Text)>,
-    out: &mut Vec<Text>,
-) -> bool {
-    let mut v = 0;
-    let mut pushed = false;
-    while v < field.values.len() {
-        if let Value::Message(child) = field.values[v] {
-            if is_map {
-                if let Some(value_row) = map_value_row(message, child) {
-                    if row_has_populated(message, value_row) {
-                        stack.push((value_row, wildcard.clone()));
-                        pushed = true;
-                    } else {
-                        out.push(wildcard.clone());
-                        pushed = true;
-                    }
-                }
-            } else if row_has_populated(message, child) {
-                stack.push((child, wildcard.clone()));
-                pushed = true;
-            } else {
-                out.push(wildcard.clone());
-                pushed = true;
-            }
-        }
-        v += 1;
-    }
-    pushed
-}
-
-fn process_populated_field(
-    message: &Message,
-    current_row: usize,
-    index: usize,
-    prefix: &Text,
+    current: &Populated,
     writer: &Writer,
-    stack: &mut Vec<(usize, Text)>,
+    queue: &mut Vec<Populated>,
     out: &mut Vec<Text>,
 ) {
-    let field = &message.rows[current_row].fields[index];
     if !field.populated {
         return;
     }
-    let path = join_path_text(prefix, &field.name);
-    let (singular_message, oneof, collection_message, is_map) = writer_path_flags(writer, &path);
-    if singular_message {
-        if let Some(child) = first_message_row(field) {
-            if !row_has_populated(message, child) {
-                if oneof {
-                    out.push(path);
-                }
-            } else {
-                stack.push((child, path));
-            }
-        } else {
+    let Some(member) = writer.shape.member(current.message, &field.name) else {
+        return;
+    };
+    if member.output_only {
+        return;
+    }
+    let path = join_path_text(&current.path, &field.name);
+    if !member.collection
+        && let Some(child) = member.child
+        && let Some(row) = first_message_row(field)
+    {
+        if row_has_populated(message, row) {
+            queue.push(Populated {
+                row,
+                message: child,
+                path,
+            });
+        } else if member.oneof.is_some() {
             out.push(path);
         }
-    } else if collection_message {
-        out.push(path.clone());
-        let wildcard = star_path(&path);
-        if !collect_collection_populated(message, field, &wildcard, is_map, stack, out) {
-            out.push(path);
+        return;
+    }
+    out.push(path);
+}
+
+fn collect_populated(message: &Message, row: usize, writer: &Writer) -> Vec<Text> {
+    let mut out = Vec::new();
+    let mut queue = vec![Populated {
+        row,
+        message: 0,
+        path: Text::from(""),
+    }];
+    while let Some(current) = queue.pop() {
+        for field in message.rows[current.row].fields.iter() {
+            collect_populated_field(message, field, &current, writer, &mut queue, &mut out);
         }
-    } else {
-        out.push(path);
     }
-}
-
-fn collect_row_populated(
-    message: &Message,
-    row: usize,
-    prefix: &Text,
-    writer: &Writer,
-    stack: &mut Vec<(usize, Text)>,
-    out: &mut Vec<Text>,
-) {
-    let mut i = message.rows[row].fields.len();
-    while i > 0 {
-        i -= 1;
-        process_populated_field(message, row, i, prefix, writer, stack, out);
-    }
-}
-
-fn collect_populated(message: &Message, row: usize, writer: &Writer, out: &mut Vec<Text>) {
-    let empty = Text::from("");
-    let mut stack: Vec<(usize, Text)> = Vec::new();
-    stack.push((row, empty));
-    let mut at = 0;
-    while at < stack.len() {
-        let current_row = stack[at].0;
-        let prefix = stack[at].1.clone();
-        at += 1;
-        collect_row_populated(message, current_row, &prefix, writer, &mut stack, out);
-    }
+    out
 }
 
 fn writer_selection(
@@ -1250,10 +1171,8 @@ fn writer_selection(
             upsert: writer_upsert(message, method, writer, index),
         };
     };
-    let mut populated = Vec::new();
-    collect_populated(message, row_index, writer, &mut populated);
     Selection {
-        populated: Some(populated),
+        populated: Some(collect_populated(message, row_index, writer)),
         mask: writer_mask(message, method, writer, index),
         upsert: writer_upsert(message, method, writer, index),
     }
@@ -2610,7 +2529,7 @@ mod tests {
         AccessClass, Binding, Catalog, Disposition, MethodEffect, PartialSuccess, Requirement,
         Target,
     };
-    use crate::guards::{Field as GuardField, Write, Writer};
+    use crate::guards::{Member, Shape, Write, Writer};
 
     fn text(value: &str) -> Text {
         Text::from(value)
@@ -2972,15 +2891,16 @@ mod tests {
                 "widgets/{widget}",
                 false,
             ),
-            fields: vec![GuardField {
-                path: text("owner"),
-                message: false,
-                collection: false,
-                map: false,
-                output_only: false,
-                oneof: None,
-                guard: Some(guard),
-            }],
+            shape: Shape {
+                messages: vec![vec![Member {
+                    name: text("owner"),
+                    child: None,
+                    collection: false,
+                    output_only: false,
+                    oneof: None,
+                    guard: Some(guard),
+                }]],
+            },
             upsert_declared: false,
         };
         let mut m = method(

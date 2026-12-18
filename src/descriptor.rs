@@ -506,31 +506,40 @@ fn push_etag_writer(out: &mut Vec<u8>, writer: &Option<crate::guards::Writer>) {
     out.push(if writer.upsert_declared { b'1' } else { b'0' });
     push_len_prefixed(out, writer.body.as_bytes());
     push_etag_binding(out, &writer.binding);
-    push_usize_dec(out, writer.fields.len());
-    out.push(b'{');
-    let mut f = 0;
-    while f < writer.fields.len() {
-        let field = &writer.fields[f];
-        push_len_prefixed(out, field.path.as_bytes());
-        out.push(if field.message { b'm' } else { b's' });
-        out.push(if field.collection { b'c' } else { b'1' });
-        out.push(if field.map { b'm' } else { b'1' });
-        out.push(if field.output_only { b'o' } else { b'w' });
-        if let Some(oneof) = &field.oneof {
-            out.push(b'1');
-            push_len_prefixed(out, oneof.as_bytes());
-        } else {
-            out.push(b'0');
+    push_usize_dec(out, writer.shape.messages.len());
+    for message in writer.shape.messages.iter() {
+        push_usize_dec(out, message.len());
+        out.push(b'{');
+        for member in message.iter() {
+            push_etag_member(out, member);
         }
-        if let Some(guard) = &field.guard {
-            out.push(b'g');
-            push_etag_permission(out, guard);
-        } else {
-            out.push(b'-');
-        }
-        f += 1;
+        out.push(b'}');
     }
-    out.push(b'}');
+}
+
+fn push_etag_member(out: &mut Vec<u8>, member: &crate::guards::Member) {
+    push_len_prefixed(out, member.name.as_bytes());
+    out.push(if member.collection { b'c' } else { b'1' });
+    out.push(if member.output_only { b'o' } else { b'w' });
+    if let Some(child) = member.child {
+        out.push(b'm');
+        push_usize_dec(out, child);
+        out.push(b';');
+    } else {
+        out.push(b's');
+    }
+    if let Some(oneof) = &member.oneof {
+        out.push(b'1');
+        push_len_prefixed(out, oneof.as_bytes());
+    } else {
+        out.push(b'0');
+    }
+    if let Some(guard) = &member.guard {
+        out.push(b'g');
+        push_etag_permission(out, guard);
+    } else {
+        out.push(b'-');
+    }
 }
 
 fn push_etag_disposition(out: &mut Vec<u8>, disposition: &Disposition) {

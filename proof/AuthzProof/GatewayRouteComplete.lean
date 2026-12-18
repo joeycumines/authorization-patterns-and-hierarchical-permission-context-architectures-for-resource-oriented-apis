@@ -266,6 +266,7 @@ theorem splitSegmentCost_antitone (segments : Slice name.Text) (a b : Nat) (hab 
   have hsplit := List.take_append_drop (b - a) l
   have hsum := congrArg (fun xs : List name.Text => (xs.map f).sum) hsplit
   simp only [List.map_append, List.sum_append] at hsum
+  dsimp only [l, f] at hsum
   omega
 
 def fieldCost (fields : List request.GatewayField) : Nat :=
@@ -277,6 +278,7 @@ theorem fieldCost_ge_length (fields : List request.GatewayField) :
   | nil => simp [fieldCost]
   | cons f fs ih =>
     simp only [List.length_cons, fieldCost, List.map_cons, List.sum_cons]
+    simp only [fieldCost] at ih
     have hterm : 1 ≤ f.path.val.length + 1 := by omega
     omega
 
@@ -291,8 +293,7 @@ theorem field_path_term_le_cost {f : request.GatewayField}
     · have hrest : 0 ≤ (gs.map fun x => x.path.val.length + 1).sum := Nat.zero_le _
       omega
     · have h := ih htail
-      change f.path.val.length + 1 ≤ (g.path.val.length + 1) +
-        (gs.map fun x => x.path.val.length + 1).sum at h
+      simp only [fieldCost] at h
       omega
 
 end AuthzProof.GatewayRouteComplete

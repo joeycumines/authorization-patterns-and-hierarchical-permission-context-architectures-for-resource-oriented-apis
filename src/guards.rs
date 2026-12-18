@@ -2,7 +2,6 @@
 
 use crate::Text;
 use crate::descriptor::{Binding, Permission};
-use core::cmp::Ordering;
 
 fn mask_limit() -> usize {
     1024
@@ -26,15 +25,26 @@ pub(crate) struct Writer {
     pub operation: Write,
     pub body: Text,
     pub binding: Binding,
-    pub fields: Vec<Field>,
+    pub shape: Shape,
     pub upsert_declared: bool,
 }
 
-pub(crate) struct Field {
-    pub path: Text,
-    pub message: bool,
+/// The writable part of a resource. Each message type appears once, however
+/// many field paths reach it: listing the paths instead doubles the work for
+/// every level of a message that names the next one twice, and never ends for
+/// a recursive one. Types are in breadth-first order from the resource at
+/// index zero, and fields in declaration order, which is the guard order.
+pub(crate) struct Shape {
+    pub messages: Vec<Vec<Member>>,
+}
+
+pub(crate) struct Member {
+    pub name: Text,
+    /// The message a write can continue into: the field's own type, or the
+    /// element or map value type of a collection. An output-only field has
+    /// none, because nothing below it is ever written.
+    pub child: Option<usize>,
     pub collection: bool,
-    pub map: bool,
     pub output_only: bool,
     pub oneof: Option<Text>,
     pub guard: Option<Permission>,
@@ -49,8 +59,6 @@ pub(crate) struct Selection {
 }
 
 pub(crate) struct Writes {
-    #[allow(dead_code)]
-    pub paths: Vec<Text>,
     pub guards: Vec<Permission>,
     pub invalid: bool,
 }
@@ -126,675 +134,376 @@ fn split_path(raw: &Text) -> Option<Vec<Text>> {
     Some(parts)
 }
 
-fn segment_matches(a: &Text, b: &Text) -> bool {
-    if *a == *b {
-        return true;
-    }
-    if is_star_bytes(a.as_bytes()) {
-        return true;
-    }
-    is_star_bytes(b.as_bytes())
-}
-
-/// Segment equality with a wildcard in the metadata or the mask.
-fn segments_match(left: &[Text], right: &[Text]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < left.len() {
-        if !segment_matches(&left[i], &right[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn segments_equal(left: &[Text], right: &[Text]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < left.len() {
-        if left[i] != right[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// A path touches a guarded field when one names the other, or both agree
-/// down to the shorter path, with `*` matching any collection element/key.
-fn touches_parts(left: &[Text], right: &[Text]) -> bool {
-    let n = if left.len() < right.len() {
-        left.len()
-    } else {
-        right.len()
-    };
-    let mut i = 0;
-    while i < n {
-        if !segment_matches(&left[i], &right[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn touches_path(path: &Text, field: &Text) -> bool {
-    let Some(a) = split_path(path) else {
-        return false;
-    };
-    let Some(b) = split_path(field) else {
-        return false;
-    };
-    touches_parts(&a, &b)
-}
-
-fn matching_field(fields: &[Field], parts: &[Text]) -> Option<usize> {
-    let mut i = 0;
-    while i < fields.len() {
-        let Some(candidate) = split_path(&fields[i].path) else {
-            i += 1;
-            continue;
-        };
-        if segments_match(&candidate, parts) {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn prefix_is_output_only(fields: &[Field], parts: &[Text], len: usize) -> bool {
-    let mut prefix = Vec::new();
-    let mut i = 0;
-    while i < len {
-        prefix.push(parts[i].clone());
-        if let Some(index) = matching_field(fields, &prefix) {
-            if fields[index].output_only {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-fn path_writable(fields: &[Field], path: &Text) -> bool {
-    let Some(parts) = split_path(path) else {
-        return false;
-    };
-    if parts.is_empty() {
-        return false;
-    }
-    let mut root = Vec::new();
-    root.push(parts[0].clone());
-    if matching_field(fields, &root).is_none() {
-        return false;
-    }
-    !prefix_is_output_only(fields, &parts, parts.len())
-}
-
-fn valid_path(fields: &[Field], path: &Text) -> bool {
-    let Some(parts) = split_path(path) else {
-        return false;
-    };
-    if parts.is_empty() {
-        return false;
-    }
-    let mut wildcards = 0;
-    let mut i = 0;
-    while i < parts.len() {
-        if parts[i].is(b"*") {
-            wildcards += 1;
-            if wildcards > wildcard_depth_limit() {
-                return false;
-            }
-            if i > 0 {
-                let mut parent = Vec::new();
-                let mut j = 0;
-                while j < i {
-                    parent.push(parts[j].clone());
-                    j += 1;
-                }
-                if let Some(index) = matching_field(fields, &parent) {
-                    if !fields[index].collection {
-                        return false;
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    true
-}
-
-fn valid_paths(fields: &[Field], paths: &[Text], maximum: usize) -> bool {
-    if paths.len() > maximum {
-        return false;
-    }
-    let mut i = 0;
-    while i < paths.len() {
-        if !valid_path(fields, &paths[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn populated_is_leaf(fields: &[Field], path: &Text) -> bool {
-    let Some(parts) = split_path(path) else {
-        return false;
-    };
-    match matching_field(fields, &parts) {
-        Some(index) => {
-            let field = &fields[index];
-            !field.message || field.collection || field.oneof.is_some()
-        }
-        None => true,
-    }
-}
-
-fn populated_leaves(fields: &[Field], paths: &[Text]) -> Vec<Text> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < paths.len() {
-        if populated_is_leaf(fields, &paths[i]) && path_writable(fields, &paths[i]) {
-            out.push(paths[i].clone());
-        }
-        i += 1;
-    }
-    out
-}
-
-fn maybe_push_writable(fields: &[Field], index: usize, out: &mut Vec<Text>) {
-    if !fields[index].output_only && path_writable(fields, &fields[index].path) {
-        out.push(fields[index].path.clone());
-    }
-}
-
-fn all_writable(fields: &[Field]) -> Vec<Text> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < fields.len() {
-        maybe_push_writable(fields, i, &mut out);
-        i += 1;
-    }
-    out
-}
-
-fn utf16_units(text: &Text) -> Vec<u16> {
-    let bytes = text.as_bytes();
-    let mut units = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b0 = bytes[i];
-        if b0 < 0x80 {
-            units.push(b0 as u16);
-            i += 1;
-        } else if b0 < 0xE0 && i + 1 < bytes.len() {
-            let cp = ((b0 % 32) as u32) * 64 + ((bytes[i + 1] % 64) as u32);
-            units.push(cp as u16);
-            i += 2;
-        } else if b0 < 0xF0 && i + 2 < bytes.len() {
-            let cp = ((b0 % 16) as u32) * 4096
-                + ((bytes[i + 1] % 64) as u32) * 64
-                + ((bytes[i + 2] % 64) as u32);
-            if cp < 0x1_0000 {
-                units.push(cp as u16);
-            } else {
-                let rest = cp - 0x1_0000;
-                units.push((0xD800 + (rest / 1024)) as u16);
-                units.push((0xDC00 + (rest % 1024)) as u16);
-            }
-            i += 3;
-        } else if i + 3 < bytes.len() {
-            let cp = ((b0 % 8) as u32) * 262_144
-                + ((bytes[i + 1] % 64) as u32) * 4096
-                + ((bytes[i + 2] % 64) as u32) * 64
-                + ((bytes[i + 3] % 64) as u32);
-            let rest = cp - 0x1_0000;
-            units.push((0xD800 + (rest / 1024)) as u16);
-            units.push((0xDC00 + (rest % 1024)) as u16);
-            i += 4;
-        } else {
-            units.push(0xFFFD);
-            i += 1;
-        }
-    }
-    units
-}
-
-fn compare_text(left: &Text, right: &Text) -> Ordering {
-    let a = utf16_units(left);
-    let b = utf16_units(right);
-    let n = if a.len() < b.len() { a.len() } else { b.len() };
-    let mut i = 0;
-    while i < n {
-        if a[i] < b[i] {
-            return Ordering::Less;
-        }
-        if a[i] > b[i] {
-            return Ordering::Greater;
-        }
-        i += 1;
-    }
-    if a.len() < b.len() {
-        Ordering::Less
-    } else if a.len() > b.len() {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
-}
-
-fn insert_ordered(paths: &mut Vec<Text>, at: usize) {
-    let mut i = at;
-    while i > 0 && matches!(compare_text(&paths[i], &paths[i - 1]), Ordering::Less) {
-        let a = paths[i].clone();
-        let b = paths[i - 1].clone();
-        paths[i] = b;
-        paths[i - 1] = a;
-        i -= 1;
-    }
-}
-
-fn sort_paths(paths: &mut Vec<Text>) {
-    let mut i = 1;
-    while i < paths.len() {
-        insert_ordered(paths, i);
-        i += 1;
-    }
-}
-
-fn dedup_paths(paths: Vec<Text>) -> Vec<Text> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < paths.len() {
-        if i == 0 || paths[i] != paths[i - 1] {
-            out.push(paths[i].clone());
-        }
-        i += 1;
-    }
-    out
-}
-
-fn normalized(fields: &[Field], paths: Vec<Text>) -> Vec<Text> {
-    let mut kept = Vec::new();
-    let mut i = 0;
-    while i < paths.len() {
-        if path_writable(fields, &paths[i]) {
-            kept.push(paths[i].clone());
-        }
-        i += 1;
-    }
-    sort_paths(&mut kept);
-    dedup_paths(kept)
-}
-
-fn mask_has_wildcard(paths: &[Text]) -> bool {
-    let mut i = 0;
-    while i < paths.len() {
-        if paths[i].is(b"*") {
+fn contains_index(values: &[usize], index: usize) -> bool {
+    for value in values {
+        if *value == index {
             return true;
         }
-        i += 1;
     }
     false
 }
 
-fn split_mask_paths(mask: &[Text]) -> Option<Vec<Text>> {
-    let mut paths = Vec::new();
-    let mut i = 0;
-    while i < mask.len() {
-        if split_path(&mask[i]).is_none() {
-            return None;
-        }
-        paths.push(mask[i].clone());
-        i += 1;
-    }
-    Some(paths)
-}
-
-fn touches_any(paths: &[Text], field: &Text) -> bool {
-    let mut i = 0;
-    while i < paths.len() {
-        if touches_path(&paths[i], field) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn same_parent(left: &[Text], right: &[Text]) -> bool {
-    if left.len() != right.len() || left.is_empty() {
-        return false;
-    }
-    let (l_head, _) = left.split_at(left.len() - 1);
-    let (r_head, _) = right.split_at(right.len() - 1);
-    segments_equal(l_head, r_head)
-}
-
-fn clone_texts(items: &[Text]) -> Vec<Text> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        out.push(items[i].clone());
-        i += 1;
-    }
-    out
-}
-
-fn maybe_push_oneof_sibling(
-    fields: &[Field],
-    arm_index: usize,
-    other_index: usize,
-    group: &Text,
-    arm_parts: &[Text],
-    out: &mut Vec<Text>,
-) {
-    if other_index == arm_index {
-        return;
-    }
-    let Some(other_group) = &fields[other_index].oneof else {
-        return;
-    };
-    if *other_group != *group || fields[other_index].path == fields[arm_index].path {
-        return;
-    }
-    if let Some(parts) = split_path(&fields[other_index].path) {
-        if same_parent(arm_parts, &parts) {
-            out.push(fields[other_index].path.clone());
-        }
+fn insert_index(values: &mut Vec<usize>, index: usize) {
+    if !contains_index(values, index) {
+        values.push(index);
     }
 }
 
-fn push_oneof_siblings(
-    fields: &[Field],
-    arm_index: usize,
-    group: &Text,
-    arm_parts: &[Text],
-    out: &mut Vec<Text>,
-) {
-    let mut j = 0;
-    while j < fields.len() {
-        maybe_push_oneof_sibling(fields, arm_index, j, group, arm_parts, out);
-        j += 1;
-    }
+/// What a request writes. A field in `fields` is written itself or encloses
+/// a written one. Every field of a message in `whole` is written.
+struct Written {
+    fields: Vec<(usize, usize)>,
+    whole: Vec<usize>,
 }
 
-fn maybe_add_oneof_arm(
-    fields: &[Field],
-    index: usize,
-    written: &[Text],
-    population: Option<&[Text]>,
-    check_population: bool,
-    out: &mut Vec<Text>,
-) {
-    let Some(group) = &fields[index].oneof else {
-        return;
-    };
-    let Some(arm_parts) = split_path(&fields[index].path) else {
-        return;
-    };
-    if !touches_any(written, &fields[index].path) {
-        return;
-    }
-    if check_population {
-        if let Some(known) = population {
-            if !touches_any(known, &fields[index].path) {
+impl Written {
+    fn add_field(&mut self, message: usize, member: usize) {
+        for field in self.fields.iter() {
+            if field.0 == message && field.1 == member {
                 return;
             }
         }
+        self.fields.push((message, member));
     }
-    push_oneof_siblings(fields, index, group, &arm_parts, out);
+
+    fn has_field(&self, message: usize, member: usize) -> bool {
+        for field in self.fields.iter() {
+            if field.0 == message && field.1 == member {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn add_member(&mut self, message: usize, member: usize, value: &Member) {
+        if !value.output_only {
+            self.add_field(message, member);
+            if let Some(child) = value.child {
+                insert_index(&mut self.whole, child);
+            }
+        }
+    }
 }
 
-fn add_oneof_siblings(
-    fields: &[Field],
-    written: &[Text],
-    population: Option<&[Text]>,
-    check_population: bool,
-) -> Vec<Text> {
-    let mut out = clone_texts(written);
-    let mut i = 0;
-    while i < fields.len() {
-        maybe_add_oneof_arm(fields, i, written, population, check_population, &mut out);
-        i += 1;
+/// Where a path may stand after some of its segments. A wildcard can leave
+/// it in several messages at once.
+struct Position {
+    /// Messages in which the next segment names a field.
+    messages: Vec<usize>,
+    /// Element messages of collections in which the next segment is a key.
+    elements: Vec<usize>,
+    /// The previous segment named a singular field.
+    singular: bool,
+}
+
+fn no_position() -> Position {
+    Position {
+        messages: Vec::new(),
+        elements: Vec::new(),
+        singular: false,
     }
-    out
+}
+
+fn names(segment: &Text, member: &Member) -> bool {
+    segment.is(b"*") || member.name == *segment
+}
+
+impl Shape {
+    pub(crate) fn guards(&self) -> Vec<&Permission> {
+        let mut guards = Vec::new();
+        for message in self.messages.iter() {
+            for member in message.iter() {
+                if let Some(guard) = &member.guard {
+                    guards.push(guard);
+                }
+            }
+        }
+        guards
+    }
+
+    pub(crate) fn member(&self, message: usize, name: &Text) -> Option<&Member> {
+        if message >= self.messages.len() {
+            return None;
+        }
+        for member in self.messages[message].iter() {
+            if member.name == *name {
+                return Some(member);
+            }
+        }
+        None
+    }
+
+    /// Setting one oneof member clears the others, which is also a write.
+    /// Naming an output-only member still counts as setting it.
+    fn clear_siblings(&self, message: usize, member: usize, written: &mut Written) -> bool {
+        let Some(group) = &self.messages[message][member].oneof else {
+            return false;
+        };
+        let mut cleared = false;
+        let mut at = 0;
+        while at < self.messages[message].len() {
+            let sibling = &self.messages[message][at];
+            if at != member
+                && !sibling.output_only
+                && let Some(other) = &sibling.oneof
+                && *other == *group
+            {
+                written.add_member(message, at, sibling);
+                cleared = true;
+            }
+            at += 1;
+        }
+        cleared
+    }
+
+    fn step(&self, position: &Position, segment: &Text) -> Position {
+        let mut next = no_position();
+        for element in position.elements.iter() {
+            insert_index(&mut next.messages, *element);
+        }
+        for message in position.messages.iter() {
+            for member in self.messages[*message].iter() {
+                if names(segment, member) {
+                    if !member.collection {
+                        next.singular = true;
+                    }
+                    if let Some(child) = member.child {
+                        if member.collection {
+                            insert_index(&mut next.elements, child);
+                        } else {
+                            insert_index(&mut next.messages, child);
+                        }
+                    }
+                }
+            }
+        }
+        next
+    }
+
+    /// Whether `segment` and the rest of the path after it write anything in
+    /// `message`, recording what they do. `after` holds the positions from
+    /// which the rest of the path does write something.
+    ///
+    /// Every field the segment names is followed, and only the output-only
+    /// ones are skipped: `*.owner` still writes `config.owner` when another
+    /// field matched by `*` is output-only. A name the message does not have
+    /// keeps the guards above it, so a path cannot escape them.
+    fn writes_in(
+        &self,
+        message: usize,
+        segment: &Text,
+        after: &Position,
+        clears: bool,
+        written: &mut Written,
+    ) -> bool {
+        let mut named = false;
+        let mut writes = false;
+        let mut at = 0;
+        while at < self.messages[message].len() {
+            let member = &self.messages[message][at];
+            if names(segment, member) {
+                named = true;
+                if clears && self.clear_siblings(message, at, written) {
+                    writes = true;
+                }
+                let continues = match member.child {
+                    Some(child) if member.collection => contains_index(&after.elements, child),
+                    Some(child) => contains_index(&after.messages, child),
+                    None => true,
+                };
+                if !member.output_only && continues {
+                    written.add_field(message, at);
+                    writes = true;
+                }
+            }
+            at += 1;
+        }
+        writes || !named
+    }
+
+    /// Record everything one path writes. `false` means the path is malformed
+    /// or uses `*` below a singular field, which has no elements to match.
+    fn write_path(&self, path: &Text, clears: bool, written: &mut Written) -> bool {
+        let Some(segments) = split_path(path) else {
+            return false;
+        };
+        let mut start = no_position();
+        if !self.messages.is_empty() {
+            start.messages.push(0);
+        }
+        let mut positions = vec![start];
+        let mut wildcards = 0;
+        for segment in segments.iter() {
+            let position = &positions[positions.len() - 1];
+            if segment.is(b"*") {
+                wildcards += 1;
+                if position.singular || wildcards > wildcard_depth_limit() {
+                    return false;
+                }
+            }
+            let next = self.step(position, segment);
+            positions.push(next);
+        }
+        // A path ending at a message writes all of it. From there, walk back
+        // to learn which routes reached something writable.
+        let mut at = segments.len();
+        let end = &positions[at];
+        for message in end.messages.iter() {
+            insert_index(&mut written.whole, *message);
+        }
+        for element in end.elements.iter() {
+            insert_index(&mut written.whole, *element);
+        }
+        let mut after = Position {
+            messages: end.messages.clone(),
+            elements: end.elements.clone(),
+            singular: false,
+        };
+        while at > 0 {
+            at -= 1;
+            let mut before = no_position();
+            for element in positions[at].elements.iter() {
+                if contains_index(&after.messages, *element) {
+                    before.elements.push(*element);
+                }
+            }
+            for message in positions[at].messages.iter() {
+                if self.writes_in(*message, &segments[at], &after, clears, written) {
+                    before.messages.push(*message);
+                }
+            }
+            after = before;
+        }
+        true
+    }
+
+    fn write_paths(&self, paths: &[Text], clears: bool, written: &mut Written) -> bool {
+        for path in paths {
+            if !self.write_path(path, clears, written) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn write_all(&self, written: &mut Written) {
+        if !self.messages.is_empty() {
+            insert_index(&mut written.whole, 0);
+        }
+    }
+
+    /// A whole message includes the whole of every message below it.
+    fn close(&self, written: &mut Written) {
+        let mut at = 0;
+        while at < written.whole.len() {
+            let message = written.whole[at];
+            for member in self.messages[message].iter() {
+                if let Some(child) = member.child {
+                    insert_index(&mut written.whole, child);
+                }
+            }
+            at += 1;
+        }
+    }
+
+    fn triggered(&self, written: &Written) -> Vec<Permission> {
+        let mut guards: Vec<Permission> = Vec::new();
+        let mut message = 0;
+        while message < self.messages.len() {
+            let whole = contains_index(&written.whole, message);
+            let mut at = 0;
+            while at < self.messages[message].len() {
+                if let Some(guard) = &self.messages[message][at].guard
+                    && (whole || written.has_field(message, at))
+                    && !contains_permission(&guards, guard)
+                {
+                    guards.push(guard.clone());
+                }
+                at += 1;
+            }
+            message += 1;
+        }
+        guards
+    }
 }
 
 fn contains_permission(guards: &[Permission], candidate: &Permission) -> bool {
-    let mut i = 0;
-    while i < guards.len() {
-        if guards[i].key == candidate.key {
+    for guard in guards {
+        if guard.key == candidate.key {
             return true;
         }
-        i += 1;
     }
     false
 }
 
-fn maybe_push_guard(fields: &[Field], index: usize, paths: &[Text], guards: &mut Vec<Permission>) {
-    if fields[index].output_only || !path_writable(fields, &fields[index].path) {
-        return;
-    }
-    let Some(permission) = &fields[index].guard else {
-        return;
-    };
-    if touches_any(paths, &fields[index].path) && !contains_permission(guards, permission) {
-        guards.push(permission.clone());
-    }
-}
-
-fn triggered_guards(fields: &[Field], paths: &[Text]) -> Vec<Permission> {
-    let mut guards = Vec::new();
-    let mut i = 0;
-    while i < fields.len() {
-        maybe_push_guard(fields, i, paths, &mut guards);
-        i += 1;
-    }
-    guards
-}
-
-fn population_known(fields: &[Field], selection: &Selection) -> Option<Vec<Text>> {
-    match &selection.populated {
-        Some(paths) => {
-            if valid_paths(fields, paths, populated_limit()) {
-                Some(populated_leaves(fields, paths))
-            } else {
-                None
-            }
-        }
-        None => None,
-    }
-}
-
-fn base_written(
-    fields: &[Field],
-    selection: &Selection,
-    invalid_mask: bool,
-    population: &Option<Vec<Text>>,
-) -> Vec<Text> {
-    if invalid_mask {
-        return all_writable(fields);
-    }
-    match &selection.mask {
-        None => {
-            if selection.upsert || matches!(&selection.mask, None) {
-                match population {
-                    Some(paths) => paths.clone(),
-                    None => all_writable(fields),
-                }
-            } else {
-                Vec::new()
-            }
-        }
-        Some(mask) => {
-            if mask_has_wildcard(mask) {
-                all_writable(fields)
-            } else {
-                mask.clone()
-            }
+fn replaces_everything(mask: &[Text]) -> bool {
+    for path in mask {
+        if path.is(b"*") {
+            return true;
         }
     }
+    false
 }
 
-fn push_all_texts(dst: &mut Vec<Text>, src: &[Text]) {
-    let mut i = 0;
-    while i < src.len() {
-        dst.push(src[i].clone());
-        i += 1;
-    }
-}
-
-fn path_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
-    if bytes.len() <= prefix.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < prefix.len() {
-        if bytes[i] != prefix[i] {
-            return false;
-        }
-        i += 1;
-    }
-    bytes[prefix.len()] == b'.'
-}
-
-fn collection_prefix(path: &Text) -> Option<Vec<u8>> {
-    let prefix = path.as_bytes().to_vec();
-    if prefix.is_empty() {
-        return None;
-    }
-    Some(prefix)
-}
-
-fn expand_collection(fields: &[Field], paths: Vec<Text>, population: Option<&[Text]>) -> Vec<Text> {
-    let Some(pop) = population else {
-        return paths;
-    };
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < paths.len() {
-        let path = &paths[i];
-        let mut collection = false;
-        let mut f = 0;
-        while f < fields.len() {
-            if fields[f].path == *path && fields[f].message && fields[f].collection {
-                collection = true;
-                break;
-            }
-            f += 1;
-        }
-        if collection {
-            out.push(path.clone());
-            if let Some(prefix) = collection_prefix(path) {
-                let mut k = 0;
-                while k < pop.len() {
-                    if path_prefix(pop[k].as_bytes(), &prefix) {
-                        out.push(pop[k].clone());
-                    }
-                    k += 1;
-                }
-            }
-        } else {
-            out.push(path.clone());
-        }
-        i += 1;
-    }
-    out
-}
-
-fn final_written(
-    fields: &[Field],
-    operation: Write,
-    selection: &Selection,
-    population: &Option<Vec<Text>>,
-    mask: &Option<Vec<Text>>,
-) -> Vec<Text> {
-    let pop_slice: Option<&[Text]> = match population {
-        Some(v) => Some(&**v),
-        None => None,
-    };
-    match operation {
-        Write::Create => match population {
-            Some(paths) => clone_texts(paths),
-            None => all_writable(fields),
-        },
-        Write::Replace => match mask {
-            None => all_writable(fields),
-            Some(_) => {
-                let mut written = base_written(fields, selection, false, population);
-                written = expand_collection(fields, written, pop_slice);
-                if selection.upsert {
-                    let create = match population {
-                        Some(paths) => clone_texts(paths),
-                        None => all_writable(fields),
-                    };
-                    push_all_texts(&mut written, &create);
-                }
-                add_oneof_siblings(fields, &written, pop_slice, mask.is_none())
-            }
-        },
-        Write::Update => {
-            let mut written = base_written(fields, selection, false, population);
-            written = expand_collection(fields, written, pop_slice);
-            if selection.upsert {
-                let create = match population {
-                    Some(paths) => clone_texts(paths),
-                    None => all_writable(fields),
-                };
-                push_all_texts(&mut written, &create);
-            }
-            add_oneof_siblings(fields, &written, pop_slice, mask.is_none())
-        }
+fn nothing_written() -> Written {
+    Written {
+        fields: Vec::new(),
+        whole: Vec::new(),
     }
 }
 
 impl Writer {
-    pub(crate) fn select(&self, selection: &Selection) -> Writes {
-        let (invalid, mask_valid) = match &selection.mask {
-            Some(paths) => {
-                let bad = !valid_paths(&self.fields, paths, mask_limit());
-                (bad, if bad { None } else { split_mask_paths(paths) })
-            }
-            None => (false, None),
-        };
-        let population = population_known(&self.fields, selection);
-        let mask_for_effective = match &mask_valid {
-            Some(v) => Some(clone_texts(v)),
-            None => match &selection.mask {
-                Some(v) => Some(clone_texts(v)),
-                None => None,
-            },
-        };
-        let mut paths = if invalid {
-            all_writable(&self.fields)
-        } else {
-            final_written(
-                &self.fields,
-                self.operation,
-                selection,
-                &population,
-                &mask_for_effective,
-            )
-        };
-        if invalid {
-            paths = all_writable(&self.fields);
+    fn write_mask(&self, mask: &[Text], written: &mut Written) -> bool {
+        if mask.len() > mask_limit() {
+            return false;
         }
-        let normalized_paths = normalized(&self.fields, paths);
-        let guards = triggered_guards(&self.fields, &normalized_paths);
+        // A whole-resource mask may sit beside other paths, so check them all.
+        let valid = self.shape.write_paths(mask, true, written);
+        if replaces_everything(mask) {
+            self.shape.write_all(written);
+        }
+        valid
+    }
+
+    /// Unavailable or excessive population writes everything.
+    fn write_population(&self, populated: &Option<Vec<Text>>, written: &mut Written) {
+        // Creation has no earlier oneof member to clear.
+        let clears = !matches!(self.operation, Write::Create);
+        let known = match populated {
+            Some(paths) => {
+                paths.len() <= populated_limit() && self.shape.write_paths(paths, clears, written)
+            }
+            None => false,
+        };
+        if !known {
+            self.shape.write_all(written);
+        }
+    }
+
+    /// The guards a request triggers (§4.5). An invalid mask triggers every
+    /// guard, so reporting it later cannot reveal more than a full write would.
+    pub(crate) fn select(&self, selection: &Selection) -> Writes {
+        let mut written = nothing_written();
+        let valid = match &selection.mask {
+            Some(mask) => self.write_mask(mask, &mut written),
+            None => true,
+        };
+        if matches!(self.operation, Write::Create) {
+            // A mask never narrows or extends a Create.
+            written = nothing_written();
+            self.write_population(&selection.populated, &mut written);
+        } else if selection.mask.is_none() && matches!(self.operation, Write::Replace) {
+            self.shape.write_all(&mut written);
+        } else if selection.mask.is_none() || selection.upsert {
+            self.write_population(&selection.populated, &mut written);
+        }
+        if !valid {
+            self.shape.write_all(&mut written);
+        }
+        self.shape.close(&mut written);
         Writes {
-            paths: normalized_paths,
-            guards,
-            invalid,
+            guards: self.shape.triggered(&written),
+            invalid: !valid,
         }
     }
 }
@@ -808,40 +517,95 @@ mod tests {
         Text::from(value)
     }
 
-    fn permission(key: &str, operation: &str) -> Permission {
-        Permission {
-            key: text(key),
-            resource_type: text("widgets.example/Widget"),
-            operation: text(operation),
-            class: AccessClass::Admin,
-            explicit_only: false,
+    fn plain(name: &str) -> Member {
+        Member {
+            name: text(name),
+            child: None,
+            collection: false,
+            output_only: false,
+            oneof: None,
+            guard: None,
         }
     }
 
-    fn field(
-        path: &str,
-        message: bool,
-        collection: bool,
-        output_only: bool,
-        oneof: Option<&str>,
-        guard: Option<Permission>,
-    ) -> Field {
-        Field {
-            path: text(path),
-            message,
-            collection,
-            map: false,
-            output_only,
-            oneof: match oneof {
-                Some(value) => Some(text(value)),
-                None => None,
-            },
-            guard,
+    fn guarded(name: &str, operation: &str) -> Member {
+        Member {
+            guard: Some(Permission {
+                key: text(&format!("widgets.{operation}")),
+                resource_type: text("widgets.example/Widget"),
+                operation: text(operation),
+                class: AccessClass::Admin,
+                explicit_only: false,
+            }),
+            ..plain(name)
         }
     }
 
-    fn writer(operation: Write, fields: Vec<Field>) -> Writer {
-        Writer {
+    fn message(name: &str, child: usize) -> Member {
+        Member {
+            child: Some(child),
+            ..plain(name)
+        }
+    }
+
+    fn output_only(name: &str) -> Member {
+        Member {
+            output_only: true,
+            ..plain(name)
+        }
+    }
+
+    /// ```text
+    /// name (output only), title, owner, config { owner, secret (output only) },
+    /// items[] { owner }, oneof choice { selection { owner } alternate { owner } },
+    /// snapshot { .. } (output only)
+    /// ```
+    fn sample() -> Shape {
+        let items = Member {
+            collection: true,
+            ..message("items", 2)
+        };
+        let choice = |name, child| Member {
+            oneof: Some(text("choice")),
+            ..message(name, child)
+        };
+        Shape {
+            messages: vec![
+                vec![
+                    output_only("name"),
+                    plain("title"),
+                    guarded("owner", "setOwner"),
+                    message("config", 1),
+                    items,
+                    choice("selection", 3),
+                    choice("alternate", 4),
+                    output_only("snapshot"),
+                ],
+                vec![guarded("owner", "setConfigOwner"), output_only("secret")],
+                vec![guarded("owner", "setItemOwner")],
+                vec![guarded("owner", "setSelectionOwner")],
+                vec![guarded("owner", "setAlternateOwner")],
+            ],
+        }
+    }
+
+    const ALL: [&str; 5] = [
+        "setOwner",
+        "setConfigOwner",
+        "setItemOwner",
+        "setSelectionOwner",
+        "setAlternateOwner",
+    ];
+
+    fn select(
+        shape: Shape,
+        operation: Write,
+        populated: Option<&[&str]>,
+        mask: Option<&[&str]>,
+        upsert: bool,
+    ) -> (Vec<String>, bool) {
+        let texts = |values: &[&str]| values.iter().map(|value| text(value)).collect();
+        let writer = Writer {
             operation,
             body: text("widget"),
             binding: Binding {
@@ -850,277 +614,171 @@ mod tests {
                 per_item: false,
                 wildcard_variables: Vec::new(),
             },
-            fields,
+            shape,
             upsert_declared: false,
-        }
-    }
-
-    fn selection(populated: Option<Vec<&str>>, mask: Option<Vec<&str>>, upsert: bool) -> Selection {
-        Selection {
-            populated: populated.map(|values| {
-                let mut out = Vec::new();
-                for value in values.iter() {
-                    out.push(text(value));
-                }
-                out
-            }),
-            mask: mask.map(|values| {
-                let mut out = Vec::new();
-                for value in values.iter() {
-                    out.push(text(value));
-                }
-                out
-            }),
+        };
+        let writes = writer.select(&Selection {
+            populated: populated.map(texts),
+            mask: mask.map(texts),
             upsert,
-        }
+        });
+        let guards = writes
+            .guards
+            .iter()
+            .map(|guard| String::from_utf8(guard.operation.as_bytes().to_vec()).unwrap())
+            .collect();
+        (guards, writes.invalid)
     }
 
-    fn path_strings(paths: &[Text]) -> Vec<String> {
-        let mut out = Vec::new();
-        for path in paths.iter() {
-            out.push(String::from_utf8(path.as_bytes().to_vec()).unwrap());
-        }
-        out
+    fn update(mask: &[&str]) -> (Vec<String>, bool) {
+        select(sample(), Write::Update, None, Some(mask), false)
     }
 
-    fn guard_keys(guards: &[Permission]) -> Vec<String> {
-        let mut out = Vec::new();
-        for guard in guards.iter() {
-            out.push(String::from_utf8(guard.key.as_bytes().to_vec()).unwrap());
-        }
-        out
-    }
-
-    fn sample_fields() -> Vec<Field> {
-        vec![
-            field("name", false, false, true, None, None),
-            field("title", false, false, false, None, None),
-            field(
-                "owner",
-                false,
-                false,
-                false,
-                None,
-                Some(permission("widgets.setOwner", "setOwner")),
-            ),
-            field("config", true, false, false, None, None),
-            field(
-                "config.owner",
-                false,
-                false,
-                false,
-                None,
-                Some(permission("widgets.setOwner", "setOwner")),
-            ),
-            field(
-                "config.secret",
-                false,
-                false,
-                true,
-                None,
-                Some(permission("widgets.setSecret", "setSecret")),
-            ),
-            field("items", true, true, false, None, None),
-            field(
-                "items.*.owner",
-                false,
-                false,
-                false,
-                None,
-                Some(permission("widgets.setItemOwner", "setItemOwner")),
-            ),
-            field("selection", true, false, false, Some("choice"), None),
-            field(
-                "selection.owner",
-                false,
-                false,
-                false,
-                Some("choice"),
-                Some(permission("widgets.setOwner", "setOwner")),
-            ),
-            field("alternate", true, false, false, Some("choice"), None),
-            field(
-                "alternate.owner",
-                false,
-                false,
-                false,
-                Some("choice"),
-                Some(permission("widgets.setAlternateOwner", "setAlternateOwner")),
-            ),
-            field("snapshot", true, false, true, None, None),
-            field(
-                "snapshot.owner",
-                false,
-                false,
-                false,
-                None,
-                Some(permission("widgets.setSnapshotOwner", "setSnapshotOwner")),
-            ),
-        ]
+    fn guards(mask: &[&str]) -> Vec<String> {
+        let (guards, invalid) = update(mask);
+        assert!(!invalid, "{mask:?}");
+        guards
     }
 
     #[test]
-    fn create_uses_populated_non_output_only_fields() {
-        let w = writer(Write::Create, sample_fields());
-        let writes = w.select(&selection(
-            Some(vec!["title", "owner", "config.owner"]),
-            None,
-            false,
-        ));
-        assert!(!writes.invalid);
+    fn create_uses_populated_fields_and_no_mask() {
+        let create = |populated, mask| select(sample(), Write::Create, populated, mask, false);
+        let (guards, invalid) = create(Some(&["title", "owner", "config.owner"]), None);
+        assert_eq!(guards, ["setOwner", "setConfigOwner"]);
+        assert!(!invalid);
+        assert!(create(Some(&["title"]), Some(&["owner"])).0.is_empty());
+        assert_eq!(create(None, None).0, ALL);
+        // There is no earlier member for a new resource to clear.
         assert_eq!(
-            path_strings(&writes.paths),
-            vec!["config.owner", "owner", "title"]
+            create(Some(&["selection.owner"]), None).0,
+            ["setSelectionOwner"]
         );
-        assert_eq!(guard_keys(&writes.guards), vec!["widgets.setOwner"]);
-    }
-
-    #[test]
-    fn create_unknown_population_fails_closed() {
-        let w = writer(Write::Create, sample_fields());
-        let writes = w.select(&selection(None, None, false));
-        assert!(!writes.invalid);
-        let keys = guard_keys(&writes.guards);
-        assert!(keys.contains(&"widgets.setOwner".to_string()));
-        assert!(keys.contains(&"widgets.setItemOwner".to_string()));
-        assert!(keys.contains(&"widgets.setAlternateOwner".to_string()));
-        assert!(!keys.contains(&"widgets.setSnapshotOwner".to_string()));
-        assert!(!keys.contains(&"widgets.setSecret".to_string()));
     }
 
     #[test]
     fn update_distinguishes_omitted_empty_wildcard_and_explicit_masks() {
-        let w = writer(Write::Update, sample_fields());
-        let omitted = w.select(&selection(Some(vec!["title", "owner"]), None, false));
-        assert_eq!(path_strings(&omitted.paths), vec!["owner", "title"]);
-        assert_eq!(guard_keys(&omitted.guards), vec!["widgets.setOwner"]);
-
-        let empty = w.select(&selection(
-            Some(vec!["title", "owner"]),
-            Some(vec![]),
-            false,
-        ));
-        assert!(empty.paths.is_empty());
-        assert!(empty.guards.is_empty());
-
-        let wildcard = w.select(&selection(None, Some(vec!["*"]), false));
-        assert!(path_strings(&wildcard.paths).contains(&"items.*.owner".to_string()));
-        assert!(path_strings(&wildcard.paths).contains(&"title".to_string()));
-        assert!(!path_strings(&wildcard.paths).contains(&"snapshot.owner".to_string()));
-
-        let explicit = w.select(&selection(None, Some(vec!["title"]), false));
-        assert_eq!(path_strings(&explicit.paths), vec!["title"]);
-        assert!(explicit.guards.is_empty());
+        let populated: Option<&[&str]> = Some(&["title", "owner"]);
+        let with = |mask| select(sample(), Write::Update, populated, mask, false).0;
+        assert_eq!(with(None), ["setOwner"]);
+        assert!(with(Some(&[])).is_empty());
+        assert!(with(Some(&["title"])).is_empty());
+        assert_eq!(with(Some(&["*"])), ALL);
     }
 
     #[test]
     fn replace_without_mask_writes_everything_writable() {
-        let w = writer(Write::Replace, sample_fields());
-        let writes = w.select(&selection(Some(vec!["title"]), None, false));
-        assert!(path_strings(&writes.paths).contains(&"items.*.owner".to_string()));
-        assert!(path_strings(&writes.paths).contains(&"owner".to_string()));
-        assert!(!path_strings(&writes.paths).contains(&"snapshot.owner".to_string()));
+        let (guards, _) = select(sample(), Write::Replace, Some(&["title"]), None, false);
+        assert_eq!(guards, ALL);
     }
 
     #[test]
     fn output_only_fields_are_stripped_at_every_depth() {
-        let w = writer(Write::Update, sample_fields());
-        let writes = w.select(&selection(
-            None,
-            Some(vec![
-                "name",
-                "config.secret",
-                "snapshot",
-                "snapshot.owner",
-                "config",
-            ]),
-            false,
-        ));
-        assert_eq!(path_strings(&writes.paths), vec!["config"]);
-        assert_eq!(guard_keys(&writes.guards), vec!["widgets.setOwner"]);
+        assert!(guards(&["config.secret"]).is_empty());
+        assert_eq!(guards(&["config"]), ["setConfigOwner"]);
+        assert!(guards(&["name", "snapshot", "snapshot.owner"]).is_empty());
     }
 
     #[test]
-    fn collection_and_map_replacement_triggers_element_guards() {
-        let w = writer(Write::Update, sample_fields());
-        let writes = w.select(&selection(None, Some(vec!["items"]), false));
-        assert_eq!(path_strings(&writes.paths), vec!["items"]);
-        assert_eq!(guard_keys(&writes.guards), vec!["widgets.setItemOwner"]);
-
-        let entry = w.select(&selection(None, Some(vec!["items.foo.owner"]), false));
-        assert_eq!(guard_keys(&entry.guards), vec!["widgets.setItemOwner"]);
-
-        let wildcard = w.select(&selection(None, Some(vec!["items.*.owner"]), false));
-        assert_eq!(guard_keys(&wildcard.guards), vec!["widgets.setItemOwner"]);
+    fn a_wildcard_still_writes_the_fields_beside_an_output_only_match() {
+        assert_eq!(
+            guards(&["*.owner"]),
+            [
+                "setOwner",
+                "setConfigOwner",
+                "setItemOwner",
+                "setSelectionOwner",
+                "setAlternateOwner"
+            ]
+        );
     }
 
     #[test]
-    fn oneof_selection_clears_siblings_and_triggers_their_guards() {
-        let w = writer(Write::Update, sample_fields());
-        let writes = w.select(&selection(
-            Some(vec!["selection", "selection.owner"]),
-            Some(vec!["selection.owner"]),
-            false,
-        ));
-        let paths = path_strings(&writes.paths);
-        assert!(paths.contains(&"alternate".to_string()));
-        assert!(!paths.contains(&"alternate.owner".to_string()));
-        assert!(guard_keys(&writes.guards).contains(&"widgets.setAlternateOwner".to_string()));
-        assert!(guard_keys(&writes.guards).contains(&"widgets.setOwner".to_string()));
+    fn collections_and_their_elements_trigger_element_guards() {
+        for mask in [
+            "items",
+            "items.*",
+            "items.foo",
+            "items.*.owner",
+            "items.foo.owner",
+        ] {
+            assert_eq!(guards(&[mask]), ["setItemOwner"], "{mask}");
+        }
+        // Quoting makes `*` and a dot part of one map key.
+        assert_eq!(guards(&["items.`*`.owner"]), ["setItemOwner"]);
+        assert_eq!(guards(&["items.`a.b`.owner"]), ["setItemOwner"]);
+        assert!(guards(&["items.foo.other"]).is_empty());
+    }
 
-        let create = writer(Write::Create, sample_fields()).select(&selection(
-            Some(vec!["selection", "selection.owner"]),
-            None,
-            false,
-        ));
-        let create_paths = path_strings(&create.paths);
-        assert!(!create_paths.contains(&"alternate".to_string()));
+    #[test]
+    fn a_guard_on_a_message_covers_unknown_names_but_not_output_only_ones() {
+        // profile[guard] { bio, score (output only) }
+        let shape = || Shape {
+            messages: vec![
+                vec![Member {
+                    child: Some(1),
+                    ..guarded("profile", "setProfile")
+                }],
+                vec![plain("bio"), output_only("score")],
+            ],
+        };
+        let with = |mask: &str| select(shape(), Write::Update, None, Some(&[mask]), false).0;
+        for mask in ["profile", "profile.bio", "profile.unknown"] {
+            assert_eq!(with(mask), ["setProfile"], "{mask}");
+        }
+        assert!(with("profile.score").is_empty());
+    }
+
+    #[test]
+    fn selecting_a_oneof_member_clears_its_siblings() {
+        assert_eq!(
+            guards(&["selection.owner"]),
+            ["setSelectionOwner", "setAlternateOwner"]
+        );
+        let omitted = select(sample(), Write::Update, Some(&["selection"]), None, false);
+        assert_eq!(omitted.0, ["setSelectionOwner", "setAlternateOwner"]);
     }
 
     #[test]
     fn upsert_unions_populated_fields_and_fails_closed_when_unknown() {
-        let w = writer(Write::Update, sample_fields());
-        let known = w.select(&selection(
-            Some(vec!["title", "owner"]),
-            Some(vec!["items.owner"]),
-            true,
-        ));
-        let paths = path_strings(&known.paths);
-        assert!(paths.contains(&"title".to_string()));
-        assert!(paths.contains(&"owner".to_string()));
-        assert!(paths.contains(&"items.owner".to_string()));
-
-        let unknown = w.select(&selection(None, Some(vec!["title"]), true));
-        assert!(path_strings(&unknown.paths).contains(&"items.*.owner".to_string()));
-        assert!(path_strings(&unknown.paths).contains(&"owner".to_string()));
+        let upsert =
+            |populated| select(sample(), Write::Update, populated, Some(&["items"]), true).0;
+        assert_eq!(
+            upsert(Some(&["title", "owner"])),
+            ["setOwner", "setItemOwner"]
+        );
+        assert_eq!(upsert(None), ALL);
     }
 
     #[test]
     fn invalid_masks_are_flagged_and_fail_closed() {
-        let w = writer(Write::Update, sample_fields());
-        for bad in [
-            vec!["items..owner"],
-            vec!["`items.owner"],
-            vec!["title.*.owner"],
-            vec!["items.*.*.*.*.*.*.*.*.*"],
+        for mask in [
+            "items..owner",
+            "`items.owner",
+            "title.*.owner",
+            "snapshot.*",
+            "items.*.*.*.*.*.*.*.*.*",
         ] {
-            let writes = w.select(&selection(None, Some(bad), false));
-            assert!(writes.invalid);
-            assert!(path_strings(&writes.paths).contains(&"owner".to_string()));
-            assert!(guard_keys(&writes.guards).contains(&"widgets.setOwner".to_string()));
+            let (guards, invalid) = update(&[mask]);
+            assert!(invalid, "{mask}");
+            assert_eq!(guards, ALL, "{mask}");
         }
-        let too_many: Vec<&str> = vec!["title"; 1025];
-        let writes = w.select(&selection(None, Some(too_many), false));
-        assert!(writes.invalid);
+        assert!(!update(&["title"; 1024]).1);
+        assert!(update(&["title"; 1025]).1);
     }
 
     #[test]
-    fn quoted_star_is_a_literal_map_key_and_long_parent_paths_touch_guards() {
-        let w = writer(Write::Update, sample_fields());
-        let literal = w.select(&selection(None, Some(vec!["items.`*`.owner"]), false));
-        assert!(!literal.invalid);
-        assert_eq!(guard_keys(&literal.guards), vec!["widgets.setItemOwner"]);
-        let parent = w.select(&selection(None, Some(vec!["config"]), false));
-        assert_eq!(guard_keys(&parent.guards), vec!["widgets.setOwner"]);
+    fn a_recursive_message_reaches_every_guard_below_it() {
+        // tree { tree, detail { owner } }
+        let shape = || Shape {
+            messages: vec![
+                vec![message("tree", 1)],
+                vec![message("tree", 1), message("detail", 2)],
+                vec![guarded("owner", "setDetailOwner")],
+            ],
+        };
+        let with = |mask| select(shape(), Write::Update, None, Some(mask), false).0;
+        assert_eq!(with(&["tree"]), ["setDetailOwner"]);
+        assert_eq!(with(&["tree.tree.tree.detail.owner"]), ["setDetailOwner"]);
+        assert!(with(&["tree.other"]).is_empty());
     }
 }

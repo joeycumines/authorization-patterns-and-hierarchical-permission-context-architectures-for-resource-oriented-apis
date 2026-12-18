@@ -973,3 +973,72 @@ fn imported_explicit_writer_guard_marks_method_mutating() {
         "imported no_side_effects must be rejected beside a mutating writer guard"
     );
 }
+
+fn message_field(name: &str, number: u64, message: &str) -> Vec<u8> {
+    field_def(name, number, 11, &[str_field(6, message)])
+}
+
+/// `UpdateWidget`, the standard writer, over a widget with these fields.
+fn update_widget(fields: &[Vec<u8>], messages: &[Vec<u8>]) -> Vec<u8> {
+    let options = resource_options(
+        TYPE,
+        "companies/{company}/teams/{team}/widgets/{widget}",
+        "widgets",
+    );
+    let mut widget = vec![field_def("name", 1, 9, &[])];
+    widget.extend_from_slice(fields);
+    build_service_with_widget(
+        message_def("Widget", &widget, &[rec(7, &options)]),
+        "UpdateWidget",
+        standard(&[]),
+        &[message_field("widget", 1, ".etag.v1.Widget")],
+        "Widget",
+        messages,
+        &[],
+        vec![],
+        &[],
+        rec(3, &service_options(DOMAIN, true)),
+    )
+}
+
+#[test]
+fn shared_message_types_are_read_once_however_many_paths_reach_them() {
+    // Each level names the next one twice, so 200 levels hold 2^200 paths.
+    let depth = 200;
+    let mut messages = Vec::new();
+    for level in 0..depth {
+        let next = format!(".etag.v1.M{}", level + 1);
+        messages.push(message_def(
+            &format!("M{level}"),
+            &[message_field("a", 1, &next), message_field("b", 2, &next)],
+            &[],
+        ));
+    }
+    let owner = field_def("owner", 1, 9, &[rec(8, &field_authz(2, "setOwner"))]);
+    messages.push(message_def(&format!("M{depth}"), &[owner], &[]));
+    let descriptor = update_widget(&[message_field("root", 2, ".etag.v1.M0")], &messages);
+    let catalog = interpret(&descriptor).unwrap();
+    assert!(catalog.key("widgets.setOwner").is_some());
+    assert!(!catalog.etag().as_bytes().is_empty());
+}
+
+#[test]
+fn a_guard_below_a_recursive_message_is_enforced() {
+    // Only `Tree` is recursive, so the guard on `Detail` is valid (§4.5).
+    let tree = message_def(
+        "Tree",
+        &[
+            message_field("child", 1, ".etag.v1.Tree"),
+            message_field("detail", 2, ".etag.v1.Detail"),
+        ],
+        &[],
+    );
+    let owner = field_def("owner", 1, 9, &[rec(8, &field_authz(2, "setOwner"))]);
+    let detail = message_def("Detail", &[owner], &[]);
+    let descriptor = update_widget(
+        &[message_field("tree", 2, ".etag.v1.Tree")],
+        &[tree, detail],
+    );
+    let catalog = interpret(&descriptor).unwrap();
+    assert!(catalog.key("widgets.setOwner").is_some());
+}

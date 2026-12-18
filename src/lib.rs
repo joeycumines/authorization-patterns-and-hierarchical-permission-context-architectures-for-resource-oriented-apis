@@ -2,7 +2,8 @@
 // Aeneas `-lean-bounded` extraction requires explicit indexed loops, first-order
 // control flow without closures or unmodeled nightly std helpers, and flat value
 // layouts without `Box` indirection. Allow only the clippy style lints that
-// conflict with those extraction invariants.
+// conflict with those extraction invariants. `new_instead_of_clear` is one:
+// the pinned translator has no model of `Vec::clear`.
 #![allow(
     clippy::collapsible_if,
     clippy::explicit_counter_loop,
@@ -18,6 +19,7 @@
     clippy::manual_unwrap_or_default,
     clippy::match_like_matches_macro,
     clippy::needless_lifetimes,
+    clippy::new_instead_of_clear,
     clippy::ptr_arg,
     clippy::question_mark,
     clippy::redundant_pattern_matching,

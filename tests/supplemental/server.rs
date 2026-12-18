@@ -1015,3 +1015,99 @@ fn custom_per_item_requirements_bind_and_condition_each_item() {
         "active CHILD item is covered while OTHER remains inactive"
     );
 }
+
+#[test]
+fn a_wildcard_search_does_not_drop_another_unresolved_requirement() {
+    // §4.3: a residual no handler resolves MUST be denied. Row facts cannot
+    // be read for a search over many parents, so the owner rule stays open.
+    let rpc = "etag.v1.WidgetService/SearchWidgets";
+    let wildcard = str_field(8, "team");
+    let response = message_def(
+        "SearchWidgetsResponse",
+        &[repeated_field_def(
+            "widgets",
+            1,
+            11,
+            &[str_field(6, ".etag.v1.Widget")],
+        )],
+        &[],
+    );
+    let descriptor = build_service(
+        "SearchWidgets",
+        concat(&[
+            requirements(&[
+                requirement(1, "search", Some("parent"), None, &[wildcard]),
+                requirement(1, "inspect", Some("other"), None, &[]),
+            ]),
+            item_filter("search"),
+        ]),
+        &[
+            field_def("parent", 1, 9, &[rec(8, &child_reference(TYPE))]),
+            field_def("other", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+        ],
+        "SearchWidgetsResponse",
+        &[response],
+        &[],
+        vec![],
+        &[],
+    );
+    let refusal = |owner_only: bool, parent: &str| {
+        let mut policy = Policy::empty();
+        policy.assign(
+            "alice",
+            permit(nm("companies/A"), vec![operation_selector("search")]),
+        );
+        let mut inspect = permit(nm(TEAM), vec![operation_selector("inspect")]);
+        if owner_only {
+            inspect.predicate = Some(text("owner"));
+        }
+        policy.assign("alice", inspect);
+        let mut handlers = Handlers::none();
+        handlers.item_filters.push(text(rpc));
+        handlers.predicates.push(text("owner"));
+        let projection = authz::context::Projection::Indexed {
+            maximum: authz::context::Profile::ScopedClaims,
+            descendant_budget: None,
+        };
+        let catalog = Catalog::interpret(&descriptor, "etag.v1.WidgetService").unwrap();
+        let server = Server::register(
+            catalog,
+            policy,
+            projection,
+            handlers,
+            ErrorPolicy::FailClosed,
+        )
+        .unwrap();
+        let body = concat(&[
+            bytes_field(1, parent.as_bytes()),
+            bytes_field(2, CHILD.as_bytes()),
+        ]);
+        let status = server.authorize(&caller(), &call(rpc, body), "r1").err()?;
+        Some((status.code, status.permission))
+    };
+    assert!(
+        refusal(true, "companies/A/teams/-")
+            == Some((Code::PermissionDenied, text("widgets.inspect")))
+    );
+    // Neither a settled requirement nor one concrete parent is affected.
+    assert!(refusal(false, "companies/A/teams/-").is_none());
+    assert!(refusal(true, TEAM).is_none());
+}
+
+#[test]
+fn an_allowed_custom_method_reports_an_absent_row_as_not_found() {
+    // §4.3: when the grants already allow the name, its absence is NOT_FOUND.
+    let body = concat(&[
+        message_field(2, &bytes_field(1, CHILD.as_bytes())),
+        bytes_field(3, CHILD.as_bytes()),
+    ]);
+    let server = server_with(suite_catalog(), viewer_policy(Name::root()));
+    let gate = server
+        .authorize(&caller(), &call(SUITE_INSPECT, body), "r1")
+        .unwrap();
+    let Step::Read(read) = gate.begin() else {
+        panic!("the row decides existence");
+    };
+    let absent = observation(&nm(CHILD), "r1", Presence::Absent);
+    assert_eq!(read.finish(absent).err().unwrap().code, Code::NotFound);
+}
