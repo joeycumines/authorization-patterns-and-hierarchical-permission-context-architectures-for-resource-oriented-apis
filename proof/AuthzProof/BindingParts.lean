@@ -20,28 +20,28 @@ def pathOf : descriptor.Target → Option name.Text
   | .Resource p | .Parent p | .ParentOf p => some p
 
 /-- A binding whose path is short. -/
-def Bound (b : descriptor.Binding) : Prop := ∀ p, pathOf b.target = some p → p.val.length ≤ 33554432
+def Bound (b : descriptor.Binding) : Prop := ∀ p, pathOf b.target = some p → p.val.length ≤ 67108864
 
 def Key (p : descriptor.Permission) : Prop := p.key.val.length ≤ 1073741824
 
 /-- What binding needs of a write: short names, and members that refer only to
     messages the shape has. -/
 structure WriterReady (w : guards.Writer) : Prop where
-  body : w.body.val.length ≤ 33554432
+  body : w.body.val.length ≤ 67108864
   binding : Bound w.binding
   named : Named w
   shape : Grounded w.shape.messages.val
   keys : ∀ g, Declared w.shape.messages.val g → Key g
 
 structure BatchReady (b : descriptor.Batch) : Prop where
-  items : b.items.val.length ≤ 33554432
+  items : b.items.val.length ≤ 67108864
   parent : ∀ p, b.parent = some p → Bound p
-  id : ∀ i, b.item_id = some i → i.val.length ≤ 33554432
+  id : ∀ i, b.item_id = some i → i.val.length ≤ 67108864
 
 structure RequirementReady (r : descriptor.Requirement) : Prop where
   binding : Bound r.binding
   key : Key r.permission
-  condition : ∀ c, r.condition = some c → c.val.length ≤ 33554432
+  condition : ∀ c, r.condition = some c → c.val.length ≤ 67108864
 
 /-- What binding needs of a method. Interpretation must establish it. -/
 structure Ready (m : descriptor.Method) : Prop where
@@ -87,13 +87,13 @@ grind_pattern fits => Fits (n + 1)
   mvcgen
 
 @[spec] theorem hoisted_field_spec (m : descriptor.Method) (p : name.Text) :
-    ⦃⌜p.val.length ≤ 33554432⌝⦄ request.hoisted_field m p
+    ⦃⌜p.val.length ≤ 67108864⌝⦄ request.hoisted_field m p
     ⦃⇓ r => ⌜∀ t, r = some t → t.val.length ≤ p.val.length⌝⦄ := by
   unfold request.hoisted_field
   mvcgen <;> grind
 
 @[spec] theorem binding_container_spec (b : descriptor.Binding) :
-    ⦃⌜Bound b⌝⦄ request.binding_container b ⦃⇓ t => ⌜t.val.length ≤ 33554432⌝⦄ := by
+    ⦃⌜Bound b⌝⦄ request.binding_container b ⦃⇓ t => ⌜t.val.length ≤ 67108864⌝⦄ := by
   unfold request.binding_container
   mvcgen <;> grind [Bound]
 
@@ -110,7 +110,7 @@ grind_pattern fits => Fits (n + 1)
   mvcgen <;> grind [BatchReady]
 
 @[spec] theorem items_to_bind_spec (m : request.Message) (d : descriptor.Method) (c : name.Text) :
-    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → BatchReady b) ∧ c.val.length ≤ 33554432⌝⦄
+    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → BatchReady b) ∧ c.val.length ≤ 67108864⌝⦄
     request.items_to_bind m d c ⦃⇓ n => ⌜n.val ≤ 268435456⌝⦄ := by
   unfold request.items_to_bind
   mvcgen <;> grind
@@ -118,13 +118,13 @@ grind_pattern fits => Fits (n + 1)
 /-! ## Masks and flags for one write -/
 
 @[spec] theorem child_mask_spec (m : request.Message) (c : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432⌝⦄ request.item_child_mask m c i
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.item_child_mask m c i
     ⦃⇓ r => ⌜∀ p, r = some p → Paths p.val⌝⦄ := by
   unfold request.item_child_mask
   mvcgen <;> grind
 
 @[spec] theorem child_missing_spec (m : request.Message) (c : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432⌝⦄ request.item_child_allow_missing m c i ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.item_child_allow_missing m c i ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.item_child_allow_missing
   mvcgen <;> grind
 
@@ -139,7 +139,7 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
   omega
 
 @[spec] theorem writer_masks_spec (m : request.Message) (d : descriptor.Method) (w : guards.Writer) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ w.body.val.length ≤ 33554432⌝⦄ request.writer_masks m d w i
+    ⦃⌜Sound m ∧ w.body.val.length ≤ 67108864⌝⦄ request.writer_masks m d w i
     ⦃⇓ r => ⌜∀ p ∈ r.val, Short p.val⌝⦄ := by
   have size := big
   have none : (alloc.vec.Vec.new (alloc.vec.Vec name.Text)).val = [] := rfl
@@ -147,12 +147,12 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
   mvcgen <;> grind [Paths.short]
 
 @[spec] theorem writer_upsert_spec (m : request.Message) (d : descriptor.Method) (w : guards.Writer) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ w.body.val.length ≤ 33554432⌝⦄ request.writer_upsert m d w i ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜Sound m ∧ w.body.val.length ≤ 67108864⌝⦄ request.writer_upsert m d w i ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.writer_upsert
   mvcgen <;> grind
 
 @[spec] theorem writer_count_spec (m : request.Message) (d : descriptor.Method) (w : guards.Writer) :
-    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → BatchReady b) ∧ w.body.val.length ≤ 33554432⌝⦄
+    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → BatchReady b) ∧ w.body.val.length ≤ 67108864⌝⦄
     request.writer_item_count m d w
     ⦃⇓ n => ⌜n.val ≤ 268435456 ∧ (w.binding.per_item = false → n.val = 1)⌝⦄ := by
   unfold request.writer_item_count
@@ -161,11 +161,11 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
 /-! ## The resource a write names -/
 
 @[spec] theorem resource_row_spec (m : request.Message) (w : guards.Writer) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ w.body.val.length ≤ 33554432⌝⦄ request.resource_row m w i
+    ⦃⌜Sound m ∧ w.body.val.length ≤ 67108864⌝⦄ request.resource_row m w i
     ⦃⇓ r => ⌜∀ x, r = some x → Under m x⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, short⟩ => total (P := True) ?_ trivial
   have size := big
-  have one (segments : alloc.vec.Vec request.Segment) (few : segments.val.length ≤ 33554433) (start : Std.Usize) (under : Under m start) := loop_total
+  have one (segments : alloc.vec.Vec request.Segment) (few : segments.val.length ≤ 67108865) (start : Std.Usize) (under : Under m start) := loop_total
     (body := fun (s : Std.Usize × Std.Usize) => request.resource_row_loop0.body m segments s.1 s.2)
     (fun s => Under m s.1 ∧ s.2.val ≤ segments.val.length) (fun s => segments.val.length - s.2.val)
     (fun r => ∀ x, r = some x → Under m x)
@@ -177,7 +177,7 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
       mvcgen <;> grind [Held])
     (start, ⟨0, by decide⟩) ⟨under, by simp⟩
     (by simp only [LoopBound.steps]; grind)
-  have two (segments : alloc.vec.Vec request.Segment) (few : segments.val.length ≤ 33554433) (start : Std.Usize) (under : Under m start) := loop_total
+  have two (segments : alloc.vec.Vec request.Segment) (few : segments.val.length ≤ 67108865) (start : Std.Usize) (under : Under m start) := loop_total
     (body := fun (s : Std.Usize × Std.Usize) => request.resource_row_loop1.body m segments s.1 s.2)
     (fun s => Under m s.1 ∧ s.2.val ≤ segments.val.length) (fun s => segments.val.length - s.2.val)
     (fun r => ∀ x, r = some x → Under m x)
@@ -208,7 +208,7 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
 
 @[spec] theorem item_values_spec (m : request.Message) (d : descriptor.Method) (b : descriptor.Binding)
     (c : name.Text) (i : Std.Usize) (p : name.Text) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432 ∧ p.val.length ≤ 33554432⌝⦄ request.item_values m d b c i p
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864 ∧ p.val.length ≤ 67108864⌝⦄ request.item_values m d b c i p
     ⦃⇓ r => ⌜(r.val.length = 1 ∨ r.val.length = 2) ∧ ∀ t ∈ r.val, t.val.length ≤ 16777216⌝⦄ := by
   have size := big
   have none : (alloc.vec.Vec.new name.Text).val = [] := rfl
@@ -251,7 +251,7 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
   mvcgen [walk] <;> grind
 
 @[spec] theorem condition_true_spec (m : request.Message) (start : Std.Usize) (p : name.Text) :
-    ⦃⌜Sound m ∧ Under m start ∧ p.val.length ≤ 33554432⌝⦄ request.condition_true m start p ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜Sound m ∧ Under m start ∧ p.val.length ≤ 67108864⌝⦄ request.condition_true m start p ⦃⇓ _ => ⌜True⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, under, short⟩ => total (P := True) ?_ trivial
   have size := big
   have some_part : ∀ l : List request.Segment, ¬l.isEmpty = true → 0 < l.length := by intro l; cases l <;> simp
@@ -269,7 +269,7 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
   mvcgen [walk] <;> grind
 
 @[spec] theorem condition_active_spec (m : request.Message) (d : descriptor.Method) (p : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ p.val.length ≤ 33554432⌝⦄ request.condition_active m d p i ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜Sound m ∧ p.val.length ≤ 67108864⌝⦄ request.condition_active m d p i ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.condition_active
   mvcgen <;> grind
 
@@ -316,7 +316,7 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
   mvcgen <;> grind
 
 @[spec] theorem conflict_spec (m : request.Message) (b : descriptor.Batch) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ b.items.val.length ≤ 33554432⌝⦄ request.hoisted_conflict m b i ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜Sound m ∧ b.items.val.length ≤ 67108864⌝⦄ request.hoisted_conflict m b i ⦃⇓ _ => ⌜True⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, short⟩ => total (P := True) ?_ trivial
   have walk (row : Std.Usize) (under : Under m row) := loop_total
     (body := fun it => request.hoisted_conflict_loop.body m row it)
@@ -341,7 +341,7 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
   mvcgen <;> grind
 
 @[spec] theorem chosen_id_spec (m : request.Message) (b : descriptor.Batch) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ b.items.val.length ≤ 33554432 ∧ ∀ i, b.item_id = some i → i.val.length ≤ 33554432⌝⦄
+    ⦃⌜Sound m ∧ b.items.val.length ≤ 67108864 ∧ ∀ i, b.item_id = some i → i.val.length ≤ 67108864⌝⦄
     request.chosen_id m b i ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.chosen_id
   mvcgen <;> grind
@@ -368,7 +368,7 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
 
 @[spec] theorem same_resource_spec (m : request.Message) (d : descriptor.Method) (b : descriptor.Batch)
     (items : Slice request.Item) (l r : Std.Usize) :
-    ⦃⌜Sound m ∧ b.items.val.length ≤ 33554432 ∧ (∀ i, b.item_id = some i → i.val.length ≤ 33554432) ∧
+    ⦃⌜Sound m ∧ b.items.val.length ≤ 67108864 ∧ (∀ i, b.item_id = some i → i.val.length ≤ 67108864) ∧
       l.val < items.val.length ∧ r.val < items.val.length⌝⦄
     request.same_resource m d b items l r ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.same_resource descriptor.Method.is_standard descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq
@@ -376,7 +376,7 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
 
 @[spec] theorem duplicate_spec (m : request.Message) (d : descriptor.Method) (b : descriptor.Batch)
     (items : Slice request.Item) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ b.items.val.length ≤ 33554432 ∧ (∀ i, b.item_id = some i → i.val.length ≤ 33554432) ∧
+    ⦃⌜Sound m ∧ b.items.val.length ≤ 67108864 ∧ (∀ i, b.item_id = some i → i.val.length ≤ 67108864) ∧
       i.val < items.val.length⌝⦄
     request.is_duplicate m d b items i ⦃⇓ _ => ⌜True⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, short, ids, inside⟩ => total (P := True) ?_ trivial
@@ -389,8 +389,8 @@ def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=
 
 @[spec] theorem invalid_spec (m : request.Message) (d : descriptor.Method) (p : Option request.Check)
     (items : Slice request.Item) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → b.items.val.length ≤ 33554432 ∧
-      ∀ i, b.item_id = some i → i.val.length ≤ 33554432) ∧ i.val < items.val.length⌝⦄
+    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → b.items.val.length ≤ 67108864 ∧
+      ∀ i, b.item_id = some i → i.val.length ≤ 67108864) ∧ i.val < items.val.length⌝⦄
     request.item_invalid m d p items i ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.item_invalid
   mvcgen <;> grind

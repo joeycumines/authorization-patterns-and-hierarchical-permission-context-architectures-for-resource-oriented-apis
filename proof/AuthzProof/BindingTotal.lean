@@ -329,7 +329,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
 
 @[spec] theorem item_checks_spec (m : request.Message) (d : descriptor.Method) (r : descriptor.Requirement)
     (c : name.Text) (i : Std.Usize) (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias) :
-    ⦃⌜Sound m ∧ RequirementReady r ∧ Aliases aliases.val ∧ c.val.length ≤ 33554432 ∧ i.val < items.val.length ∧
+    ⦃⌜Sound m ∧ RequirementReady r ∧ Aliases aliases.val ∧ c.val.length ≤ 67108864 ∧ i.val < items.val.length ∧
       load items.val i.val + 3 < UScalarTy.Usize.size⌝⦄
     request.bind_item_checks m d r c i items aliases ⦃⇓ o => ⌜Step i.val 2 items.val o.val⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, ready, names, short, inside, light⟩ => total (P := True) ?_ trivial
@@ -338,7 +338,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
   have bound := ready.binding
   have key := ready.key
   dsimp only at bound key
-  have path : ∀ p, pathOf target = some p → p.val.length ≤ 33554432 := bound
+  have path : ∀ p, pathOf target = some p → p.val.length ≤ 67108864 := bound
   have onto : ∀ n (l : List request.Item) it (v : alloc.vec.Vec request.Check) c, Step i.val n items.val l →
       l[i.val]? = some it → Capped c → v.val = it.checks.val ++ [c] →
       Step i.val (n + 1) items.val (l.set i.val { it with checks := v }) := by
@@ -408,7 +408,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
   have bound := ready.binding
   have key := ready.key
   dsimp only at bound key
-  have walk (c : name.Text) (short : c.val.length ≤ 33554432) (count : Std.Usize) (limit : count.val ≤ 268435456) :=
+  have walk (c : name.Text) (short : c.val.length ≤ 67108864) (count : Std.Usize) (limit : count.val ≤ 268435456) :=
     loop_total
     (body := fun (s : alloc.vec.Vec request.Item × Std.Usize) =>
       request.collect_requirement_loop.body m d permission target patterns per
@@ -469,7 +469,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
 
 @[spec] theorem item_address_spec (m : request.Message) (d : descriptor.Method) (b : descriptor.Binding)
     (c : name.Text) (i : Std.Usize) (aliases : Slice alias.Alias) :
-    ⦃⌜Sound m ∧ Bound b ∧ c.val.length ≤ 33554432 ∧ Aliases aliases.val ∧ 0 < d.requirements.val.length⌝⦄
+    ⦃⌜Sound m ∧ Bound b ∧ c.val.length ≤ 67108864 ∧ Aliases aliases.val ∧ 0 < d.requirements.val.length⌝⦄
     request.item_address m d b c i aliases ⦃⇓ _ => ⌜True⌝⦄ := by
   have size := big
   unfold request.item_address
@@ -477,7 +477,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
 
 @[spec] theorem name_items_spec (m : request.Message) (d : descriptor.Method) (b : descriptor.Binding)
     (c : name.Text) (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias) :
-    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → BatchReady b) ∧ Bound b ∧ c.val.length ≤ 33554432 ∧
+    ⦃⌜Sound m ∧ (∀ b, d.batch = some b → BatchReady b) ∧ Bound b ∧ c.val.length ≤ 67108864 ∧
       Aliases aliases.val ∧ 0 < d.requirements.val.length ∧ items.val.length ≤ 268435456⌝⦄
     request.name_items m d b c items aliases ⦃⇓ r => ⌜Spread 268435456 0 items.val r.val⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, batch, bound, short, names, some_req, few⟩ => total (P := True) ?_ trivial
@@ -579,7 +579,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
   have size := big
   have keys := fun r h => (ready.requirements r h).key
   have bodies := fun w h => (ready.writer w h).body
-  have walk (w : guards.Writer) (body : w.body.val.length ≤ 33554432) := loop_total
+  have walk (w : guards.Writer) (body : w.body.val.length ≤ 67108864) := loop_total
     (body := fun (s : alloc.vec.Vec request.Item × Std.Usize) =>
       request.report_each_update_loop.body m d w s.1 s.2)
     (fun s => s.1.val.length = items.val.length ∧ s.2.val ≤ items.val.length ∧ Spread s.2.val 0 items.val s.1.val)
@@ -682,8 +682,8 @@ theorem mark_items_spec (d : descriptor.Method) (m : request.Message) (parent : 
       d.item_filter d.server_streaming d.writer m items bad parent ⟨0, by decide⟩
     ⦃⇓ r => ⌜(ItemsCapped items.val → ItemsCapped r.1.val) ∧ r.1.val.length = items.val.length⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, ready⟩ => total (P := True) ?_ trivial
-  have batch : ∀ b, d.batch = some b → b.items.val.length ≤ 33554432 ∧
-      ∀ i, b.item_id = some i → i.val.length ≤ 33554432 := fun b h => ⟨(ready.batch b h).items, (ready.batch b h).id⟩
+  have batch : ∀ b, d.batch = some b → b.items.val.length ≤ 67108864 ∧
+      ∀ i, b.item_id = some i → i.val.length ≤ 67108864 := fun b h => ⟨(ready.batch b h).items, (ready.batch b h).id⟩
   have len := items.bound
   have walk := loop_total
     (body := fun (s : alloc.vec.Vec request.Item × Bool × Std.Usize) =>

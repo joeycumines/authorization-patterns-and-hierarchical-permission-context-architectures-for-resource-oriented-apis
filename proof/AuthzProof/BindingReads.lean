@@ -169,7 +169,7 @@ theorem big : UScalarTy.Usize.size = 18446744073709551616 := rfl
 /-! ## Paths -/
 
 @[spec] theorem row_string_spec (m : request.Message) (start : Std.Usize) (path : name.Text) :
-    ⦃⌜Sound m ∧ Under m start ∧ path.val.length ≤ 33554432⌝⦄ request.row_string m start path
+    ⦃⌜Sound m ∧ Under m start ∧ path.val.length ≤ 67108864⌝⦄ request.row_string m start path
     ⦃⇓ o => ⌜∀ t, o = .Ok t → t.val.length ≤ 16777216⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, under, short⟩ => total (P := True) ?_ trivial
   have size := big
@@ -179,17 +179,17 @@ theorem big : UScalarTy.Usize.size = 18446744073709551616 := rfl
   mvcgen <;> grind [→ List.mem_of_getElem?]
 
 @[spec] theorem row_string_or_empty_spec (m : request.Message) (start : Std.Usize) (path : name.Text) :
-    ⦃⌜Sound m ∧ Under m start ∧ path.val.length ≤ 33554432⌝⦄ request.row_string_or_empty m start path
+    ⦃⌜Sound m ∧ Under m start ∧ path.val.length ≤ 67108864⌝⦄ request.row_string_or_empty m start path
     ⦃⇓ t => ⌜t.val.length ≤ 16777216⌝⦄ := by
   unfold request.row_string_or_empty
   mvcgen <;> grind
 
 @[spec] theorem container_field_spec (m : request.Message) (c : name.Text) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432⌝⦄ request.container_field m c
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.container_field m c
     ⦃⇓ r => ⌜∀ f, r = some f → Held m f⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, short⟩ => total (P := True) ?_ trivial
   have size := big
-  have walk (parts : alloc.vec.Vec name.Text) (few : parts.val.length ≤ 33554433) := loop_total
+  have walk (parts : alloc.vec.Vec name.Text) (few : parts.val.length ≤ 67108865) := loop_total
     (body := fun (s : Std.Usize × Std.Usize) => request.container_field_loop.body m parts s.1 s.2)
     (fun s => Under m s.1 ∧ s.2.val ≤ parts.val.length) (fun s => parts.val.length - s.2.val)
     (fun r => ∀ f, r = some f → Held m f)
@@ -203,19 +203,19 @@ theorem big : UScalarTy.Usize.size = 18446744073709551616 := rfl
   mvcgen [walk] <;> grind
 
 @[spec] theorem item_row_spec (m : request.Message) (c : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432⌝⦄ request.item_row m c i
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.item_row m c i
     ⦃⇓ r => ⌜∀ x, r = some x → Under m x⌝⦄ := by
   unfold request.item_row
   mvcgen <;> grind [Held, → List.mem_of_getElem?]
 
 @[spec] theorem scalar_item_spec (m : request.Message) (c : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432⌝⦄ request.scalar_item m c i
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.scalar_item m c i
     ⦃⇓ r => ⌜∀ t, r = some t → t.val.length ≤ 16777216⌝⦄ := by
   unfold request.scalar_item
   mvcgen <;> grind [Held, → List.mem_of_getElem?]
 
 @[spec] theorem count_items_spec (m : request.Message) (c : name.Text) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 33554432⌝⦄ request.count_items m c ⦃⇓ n => ⌜n.val ≤ 268435456⌝⦄ := by
+    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.count_items m c ⦃⇓ n => ⌜n.val ≤ 268435456⌝⦄ := by
   unfold request.count_items
   mvcgen <;> grind
 
@@ -305,7 +305,7 @@ theorem Sound.light {m} (h : Sound m) {x : Std.Usize} {r} (here : m.rows.val[x.v
 /-! ## Text taken from a declared path -/
 
 @[spec] theorem per_item_container_spec (p : name.Text) :
-    ⦃⌜p.val.length ≤ 33554432⌝⦄ request.per_item_container p
+    ⦃⌜p.val.length ≤ 67108864⌝⦄ request.per_item_container p
     ⦃⇓ r => ⌜∀ t, r = some t → t.val.length ≤ p.val.length⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
   have size := big
@@ -324,8 +324,8 @@ theorem requests_len (a b) : (Str.ofBytes [114, 101, 113, 117, 101, 115, 116, 11
 attribute [grind =] requests_len
 
 @[spec] theorem writer_container_spec (p : name.Text) :
-    ⦃⌜p.val.length ≤ 33554432⌝⦄ request.writer_container p
-    ⦃⇓ t => ⌜t.val.length ≤ 33554432⌝⦄ := by
+    ⦃⌜p.val.length ≤ 67108864⌝⦄ request.writer_container p
+    ⦃⇓ t => ⌜t.val.length ≤ 67108864⌝⦄ := by
   unfold request.writer_container
   mvcgen <;> grind
 
@@ -345,7 +345,7 @@ attribute [grind =] requests_len
   mvcgen [walk] <;> grind
 
 @[spec] theorem item_field_spec (p c : name.Text) :
-    ⦃⌜p.val.length ≤ 33554432 ∧ c.val.length ≤ 33554432⌝⦄ request.item_field p c
+    ⦃⌜p.val.length ≤ 67108864 ∧ c.val.length ≤ 67108864⌝⦄ request.item_field p c
     ⦃⇓ t => ⌜t.val.length ≤ p.val.length⌝⦄ := by
   refine total_iff.mpr fun ⟨short, small⟩ => total (P := True) ?_ trivial
   have size := big
@@ -419,7 +419,7 @@ attribute [grind =] requests_len
 
 /-- Every name a writer's shape declares is short. -/
 def Named (w : guards.Writer) : Prop :=
-  ∀ ms ∈ w.shape.messages.val, ∀ x ∈ ms.val, x.name.val.length ≤ 33554432
+  ∀ ms ∈ w.shape.messages.val, ∀ x ∈ ms.val, x.name.val.length ≤ 67108864
 
 /-- What one field adds: at most one row to read, which it refers to, or one path. -/
 structure Grown (f : request.Field) (most : Nat) (queue : List request.Populated) (out : List name.Text)
@@ -430,10 +430,10 @@ structure Grown (f : request.Field) (most : Nat) (queue : List request.Populated
 
 @[spec] theorem collect_field_spec (m : request.Message) (f : request.Field) (cur : request.Populated)
     (w : guards.Writer) (queue : alloc.vec.Vec request.Populated) (out : alloc.vec.Vec name.Text) :
-    ⦃⌜Sound m ∧ Held m f ∧ Named w ∧ cur.path.val.length + 33554433 < UScalarTy.Usize.size ∧
+    ⦃⌜Sound m ∧ Held m f ∧ Named w ∧ cur.path.val.length + 67108865 < UScalarTy.Usize.size ∧
       queue.val.length + 1 < UScalarTy.Usize.size ∧ out.val.length + 1 < UScalarTy.Usize.size⌝⦄
     request.collect_populated_field m f cur w queue out
-    ⦃⇓ r => ⌜Grown f (cur.path.val.length + 33554433) queue.val out.val r⌝⦄ := by
+    ⦃⇓ r => ⌜Grown f (cur.path.val.length + 67108865) queue.val out.val r⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, held, named, path, more, room⟩ => total (P := True) ?_ trivial
   unfold Named at named
   have under := held.under
@@ -516,7 +516,7 @@ theorem Queue.next {m n done xs} {cur : Std.Usize} {row : request.Row} {part}
     rw [List.take_add_one, at_cur]; simp
 
 /-- Every path is short when `k` rows have been read. -/
-def Near (k : Nat) (paths : List name.Text) : Prop := ∀ t ∈ paths, t.val.length ≤ k * 33554433
+def Near (k : Nat) (paths : List name.Text) : Prop := ∀ t ∈ paths, t.val.length ≤ k * 67108865
 
 abbrev rowsOf (q : alloc.vec.Vec request.Populated) : List Std.Usize := q.val.map (·.row)
 abbrev pathsOf (q : alloc.vec.Vec request.Populated) : List name.Text := q.val.map (·.path)
@@ -530,7 +530,7 @@ structure Reading (m : request.Message) (n at_ : Nat) (row : request.Row)
 
 theorem Reading.more {m n at_ row f rest out q} (tree : Tree m) (h : Reading m n at_ row (f :: rest) out q)
     {cur : Std.Usize} (at_cur : (rowsOf q)[at_]? = some cur) (here : m.rows.val[cur.val]? = some row) {most}
-    (le : most ≤ (at_ + 2) * 33554433) {r} (g : Grown f most q.val out.val r) :
+    (le : most ≤ (at_ + 2) * 67108865) {r} (g : Grown f most q.val out.val r) :
     Reading m n at_ row rest r.2 r.1 := by
   obtain ⟨⟨part, split, queue, count⟩, near, nears⟩ := h
   refine ⟨⟨part ++ [f], by simp [split], ?_, ?_⟩, ?_, ?_⟩
@@ -560,7 +560,7 @@ theorem Near.mono {a b l} (h : Near a l) (le : a ≤ b) : Near b l := fun t ht =
 
 theorem one_row (m : request.Message) (w : guards.Writer) (sound : Sound m) (named : Named w) {n : Nat}
     (k : Nat) (hk : k < 268435456) (p : request.Populated) (row : request.Row)
-    (here : m.rows.val[p.row.val]? = some row) (short : p.path.val.length ≤ (k + 1) * 33554433)
+    (here : m.rows.val[p.row.val]? = some row) (short : p.path.val.length ≤ (k + 1) * 67108865)
     (out : alloc.vec.Vec name.Text) (q : alloc.vec.Vec request.Populated)
     (at_cur : (rowsOf q)[k]? = some p.row) (start : Reading m n k row row.fields.val out q) :
     ⦃⌜True⌝⦄ loop (fun (s : core.slice.iter.Iter request.Field × alloc.vec.Vec name.Text × alloc.vec.Vec request.Populated) =>
@@ -592,7 +592,7 @@ theorem one_row (m : request.Message) (w : guards.Writer) (sound : Sound m) (nam
         obtain ⟨part, split, _, _⟩ := reading.part
         exact fun f hf => sound.held under here (by rw [split]; exact List.mem_append_right _ hf)
       have more := fun f rest (e : it.remaining = f :: rest) r =>
-        Reading.more (r := r) (most := p.path.val.length + 33554433) sound.tree (e ▸ reading) at_cur here (by omega)
+        Reading.more (r := r) (most := p.path.val.length + 67108865) sound.tree (e ▸ reading) at_cur here (by omega)
       have keep : ∀ f r most, Grown f most q.val out.val r → (rowsOf r.1)[k]? = some p.row := by
         intro f r most g
         rcases g.queue with e | ⟨x, e, _⟩
