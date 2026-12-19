@@ -44,34 +44,22 @@ private theorem small_room (extra x : Nat) (hx : x ≤ flowBound) (hextra : extr
   omega
 
 def CheckBound (c : request.Check) : Prop :=
-  c.supplied.val.length ≤ flowBound ∧ c.permission.key.val.length ≤ flowBound
-
-def PatternBound (p : domain.Pattern) : Prop :=
-  (p.atoms.val.map atomTextLen).sum + p.atoms.val.length ≤ flowBound
+  c.supplied.val.length ≤ flowBound ∧ c.permission.key.val.length ≤ flowBound ∧
+    c.reported.val.length ≤ flowBound
 
 def PlanBound (plan : request.Plan) (key : name.Text) : Prop :=
   (∀ c ∈ plan.operation.val, CheckBound c) ∧
   (∀ item ∈ plan.items.val, ∀ c ∈ item.checks.val, CheckBound c) ∧
   plan.operation.val.length + 1 < UScalarTy.Usize.size ∧
   key.val.length ≤ flowBound ∧
-  (∀ pattern, plan.parent = some (.Wildcard pattern) → PatternBound pattern) ∧
-  (∀ path, plan.parent = some (.Concrete path) → Canonical path)
+  (∀ check, plan.parent = some check → CheckBound check)
 
 private theorem check_cap_of_bound {c : request.Check} (h : CheckBound c) : CheckCap c := by
-  rcases h with ⟨hs, hk⟩
+  rcases h with ⟨hs, _, hr⟩
   unfold CheckCap
-  rw [prefix_len, sep_len, tail_len]
-  have h1 : c.supplied.val.length * 2 + 2 < UScalarTy.Usize.size := by
-    rw [usize_eq]; unfold flowBound at hs; omega
-  have h2 : permPrefix.val.length + c.permission.key.val.length +
-      resourceSep.bytes.val.length + c.supplied.val.length * 2 +
-      resourceTail.val.length < UScalarTy.Usize.size := by
-    rw [prefix_len, sep_len, tail_len, usize_eq]; unfold flowBound at hs hk; omega
-  have h3 : permPrefix.val.length + c.permission.key.val.length +
-      resourceSep.bytes.val.length + 65536 + resourceTail.val.length <
-      UScalarTy.Usize.size := by
-    rw [prefix_len, sep_len, tail_len, usize_eq]; unfold flowBound at hk; omega
-  exact ⟨h1, h2, h3⟩
+  rw [prefix_len, sep_len, tail_len, usize_eq]
+  unfold flowBound at hs hr
+  refine ⟨?_, ?_, ?_⟩ <;> omega
 
 theorem key_status_cap_of_bound {key : name.Text} (hk : key.val.length ≤ flowBound) :
     KeyStatusCap key := by
@@ -81,44 +69,22 @@ theorem key_status_cap_of_bound {key : name.Text} (hk : key.val.length ≤ flowB
 
 private theorem batch_denial_cap_of_bound {plan : request.Plan} {key : name.Text}
     (hk : key.val.length ≤ flowBound)
-    (hpat : ∀ pattern, plan.parent = some (.Wildcard pattern) → PatternBound pattern)
-    (hcanon : ∀ path, plan.parent = some (.Concrete path) → Canonical path) :
+    (hparent : ∀ check, plan.parent = some check → CheckBound check) :
     BatchDenialCap plan key := by
   unfold BatchDenialCap
-  refine ⟨?_, ?_, ?_, hcanon⟩
-  · rw [prefix_len, sep_len, tail_len]; rw [usize_eq]; unfold flowBound at hk; omega
-  · rw [prefix_len, sep_len, tail_len]; rw [usize_eq]; unfold flowBound at hk; omega
-  · intro pattern hp
-    have hb := hpat pattern hp
-    unfold PatternBound at hb
-    rw [prefix_len, sep_len, tail_len]
-    rw [usize_eq]; unfold flowBound at hk hb
-    refine ⟨?_, ?_, ?_⟩ <;> omega
-
-private theorem firstSupplied_len_le (checks : List request.Check) (bound : Nat)
-    (h : ∀ c ∈ checks, c.supplied.val.length ≤ bound) :
-    (firstSupplied checks).val.length ≤ bound := by
-  induction checks with
-  | nil =>
-    have hempty : (Str.ofBytes []).bytes.val.length = 0 := rfl
-    show (Str.ofBytes []).bytes.val.length ≤ bound
-    omega
-  | cons c rest ih =>
-    have hc : c.supplied.val.length ≤ bound := h c List.mem_cons_self
-    have ht : ∀ d ∈ rest, d.supplied.val.length ≤ bound :=
-      fun d hd => h d (List.mem_cons_of_mem c hd)
-    have hrest := ih ht
-    cases hs : c.supplied.val with
-    | nil =>
-      simpa [firstSupplied, hs] using hrest
-    | cons b bs =>
-      simpa [firstSupplied, hs] using hc
+  rw [prefix_len, sep_len, tail_len, usize_eq]
+  unfold flowBound at hk
+  refine ⟨by omega, ?_⟩
+  intro check hp
+  have hs := (hparent check hp).1
+  unfold flowBound at hs
+  exact ⟨by omega, by omega⟩
 
 private theorem checking_resource_len {check : request.Check} {resource : name.Text}
     (hb : CheckBound check) (hspec : CheckDenialResourceSpec check resource) :
     resource.val.length ≤ 2 * flowBound := by
   rcases hb with ⟨hs, _⟩
-  rcases hspec with ⟨_, hlen⟩ | ⟨_, path, parent, bytes, _, hparse, hparent, hbytes, hcase⟩
+  rcases hspec with ⟨_, hlen⟩ | ⟨_, path, parent, bytes, _, _, hparse, hparent, hbytes, hres⟩
   · omega
   · have hspells : Spells check.supplied.val path :=
       (NameParse.success utf8Test check.supplied path).mp hparse
@@ -128,9 +94,7 @@ private theorem checking_resource_len {check : request.Check} {resource : name.T
       Result.ok.inj (hp.symm.trans hparent)
     subst parent
     have hlenparent := (NameBytes.length hcanonParent hbytes).2.1
-    rcases hcase with ⟨_, hres⟩ | ⟨_, hres⟩
-    · rw [hres]; simp
-    · rw [hres]; unfold flowBound; omega
+    rw [hres]; unfold flowBound; omega
 
 private theorem room_for_of_bound {key : name.Text} {resource : name.Text}
     (hres : resource.val.length ≤ 2 * flowBound)
@@ -147,18 +111,15 @@ private theorem plan_room_of_bound {plan : request.Plan}
   have hcb := hcaps c hc
   have hdb := hcaps d hd
   have hres := checking_resource_len hcb hspec
-  exact room_for_of_bound hres hdb.2
+  exact room_for_of_bound hres hdb.2.1
 
 private theorem item_denial_cap_of_bound {item : request.Item} {key : name.Text}
     (hitem : ∀ c ∈ item.checks.val, CheckBound c)
     (hk : key.val.length ≤ flowBound) : ItemDenialCap item key := by
-  unfold ItemDenialCap
-  have hsup : (firstSupplied item.checks.val).val.length ≤ flowBound :=
-    firstSupplied_len_le item.checks.val flowBound (fun c hc => (hitem c hc).1)
-  rw [prefix_len, sep_len, tail_len]
-  rw [usize_eq]; unfold flowBound at hsup hk
-  constructor <;> omega
-
+  refine ⟨fun c hc => check_cap_of_bound (hitem c hc), ?_⟩
+  rw [prefix_len, sep_len, tail_len, usize_eq]
+  unfold flowBound at hk
+  omega
 
 def shapeMemberCount (sh : guards.Shape) : Nat :=
   (sh.messages.val.map (fun ms => ms.val.length)).sum
@@ -227,10 +188,10 @@ theorem methodKeySpec_bound (method : descriptor.Method)
 
 theorem flowCap_of_planBound {plan : request.Plan} {key : name.Text}
     (h : PlanBound plan key) : FlowCap plan key := by
-  rcases h with ⟨hop, hitems, hopLen, hkey, hpat, hcanon⟩
+  rcases h with ⟨hop, hitems, hopLen, hkey, hparent⟩
   refine ⟨?_, plan_room_of_bound hop, ?_, ?_, ?_, ?_⟩
   · intro c hc; exact check_cap_of_bound (hop c hc)
-  · exact batch_denial_cap_of_bound hkey hpat hcanon
+  · exact batch_denial_cap_of_bound hkey hparent
   · intro item hit; exact item_denial_cap_of_bound (hitems item hit) hkey
   · exact hopLen
   · exact key_status_cap_of_bound hkey
