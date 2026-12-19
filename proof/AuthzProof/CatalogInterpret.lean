@@ -1,5 +1,5 @@
 module
-public import AuthzProof.CatalogExtraLaws
+public import AuthzProof.CatalogSize
 public import AuthzProof.Symbol
 
 /-!

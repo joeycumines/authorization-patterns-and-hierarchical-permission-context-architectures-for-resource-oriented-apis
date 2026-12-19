@@ -1,5 +1,5 @@
 module
-public import AuthzProof.FlowInvariants
+public import AuthzProof.ServerCapacity
 public import AuthzProof.Binary
 public import AuthzProof.ProtoJson
 
