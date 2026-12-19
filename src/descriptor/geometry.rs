@@ -152,11 +152,15 @@ impl Pattern {
         Ok(result)
     }
 
+    /// The resource above drops a collection and its ID, or only the literal
+    /// of a singleton (§4.2). A range holds supplied IDs as literals, so the
+    /// depth tells the two apart, as it does for a name.
     pub(crate) fn parent(&self) -> Pattern {
         let mut atoms = self.atoms.clone();
-        if let Some(Atom::Id(_)) = atoms.pop() {
+        let singleton = atoms.len() % 2 == 1;
+        atoms.pop();
+        if !singleton {
             atoms.pop();
-        } else if let Some(Atom::Literal(_)) = atoms.pop() {
         }
         Pattern { atoms }
     }

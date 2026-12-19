@@ -2719,6 +2719,30 @@ mod tests {
     }
 
     #[test]
+    fn a_parent_drops_a_collection_and_its_id_or_a_singleton_literal() {
+        let shown = |pattern: &Pattern| -> Vec<String> {
+            let utf8 = |value: &Text| String::from_utf8(value.as_bytes().to_vec()).unwrap();
+            let atom = |atom: &Atom| match atom {
+                Atom::Literal(value) => utf8(value),
+                Atom::Id(value) => format!("{{{}}}", utf8(value)),
+            };
+            pattern.atoms.iter().map(atom).collect()
+        };
+        for (child, parent) in [
+            ("companies/{c}/teams/{t}", "companies/{c}"),
+            ("companies/{c}/settings", "companies/{c}"),
+            // A range holds the IDs the caller supplied as literals.
+            ("companies/{c}/teams/B", "companies/{c}"),
+            ("companies/A/teams/B/settings", "companies/A/teams/B"),
+            ("companies/{c}", ""),
+            ("settings", ""),
+        ] {
+            let found = shown(&pattern(child).parent()).join("/");
+            assert_eq!(found, parent, "{child}");
+        }
+    }
+
+    #[test]
     fn dotted_target_binds_nested_widget_name_and_parent_of() {
         let catalog = schema_with_simple_message();
         let mut message = crate::request::Message { rows: Vec::new() };

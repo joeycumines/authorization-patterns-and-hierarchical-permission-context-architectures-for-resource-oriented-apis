@@ -895,6 +895,63 @@ fn aliases_resolve_before_enforcement_and_echo_the_supplied_spelling() {
     );
 }
 
+/// A parent requirement drops a pattern's trailing collection and ID, or only
+/// the trailing literal of an AIP-156 singleton (§4.2).
+#[test]
+fn the_parent_of_a_singleton_is_the_resource_above_its_literal() {
+    let widget = message_def(
+        "Widget",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options(TYPE, "companies/{company}/teams/{team}/settings", "widgets"),
+        )],
+    );
+    let descriptor = build_service_with_widget(
+        widget,
+        "InspectWidget",
+        requirements(&[requirement(1, "inspect", Some("parent"), Some(TYPE), &[])]),
+        &[parent_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+        rec(3, &service_options(DOMAIN, true)),
+    );
+    let catalog =
+        Catalog::interpret(&descriptor, "etag.v1.WidgetService").expect("singleton descriptor");
+    let patterns = &catalog
+        .key("widgets.inspect")
+        .expect("declared key")
+        .patterns;
+    assert_eq!(patterns.len(), 1);
+    assert!(patterns[0].matches(&nm(TEAM)));
+    assert!(!patterns[0].matches(&nm("companies/A/teams/B/settings")));
+
+    let mut policy = Policy::empty();
+    policy.assign(
+        "alice",
+        Grant::permit(
+            nm(TEAM),
+            Selection::Selectors(vec![Selector::operation(TYPE, "inspect")]),
+        ),
+    );
+    let server = server_with(catalog, policy);
+    let inspect = |parent: &str| {
+        server.authorize(
+            &caller(),
+            &call(
+                "etag.v1.WidgetService/InspectWidget",
+                bytes_field(1, parent.as_bytes()),
+            ),
+            "r1",
+        )
+    };
+    assert!(inspect(TEAM).is_ok(), "the granted team");
+    assert!(inspect("companies/A/teams/C").is_err(), "another team");
+}
+
 #[test]
 fn custom_per_item_requirements_bind_and_condition_each_item() {
     let item = message_def(
