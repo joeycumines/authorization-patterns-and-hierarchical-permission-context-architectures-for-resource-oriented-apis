@@ -20,6 +20,94 @@ theorem lawful {α : Type} {f : Aeneas.Bounded.Result α} {Q : α → Prop} (h :
 theorem contains_spec (v : Slice name.Text) (n) : ⦃⌜True⌝⦄ server.contains v n ⦃⇓? b => ⌜b = true ↔ n ∈ v.val⌝⦄ :=
   lawful (by simpa using ServerHelpers.contains_exact v n)
 
+theorem Short.unique {rpc t t'} (h : Short rpc t) (h' : Short rpc t') : t = t' := by
+  obtain ⟨b, u, e, cut, no, yes, bad⟩ := h
+  obtain ⟨b', u', e', cut', no', yes', bad'⟩ := h'
+  have shorter : ∀ {a x a' x' : List Std.U8}, a ++ x = a' ++ x' → (a' = [] ∨ ∃ i, a' = i ++ [Slash]) → Slash ∉ x →
+      a'.length ≤ a.length := by
+    intro a x a' x' e cut no
+    rcases cut with rfl | ⟨i, rfl⟩
+    · simp
+    · refine Classical.byContradiction fun h => no ?_
+      have l : a.length ≤ i.length := by simp at h; omega
+      have at' := congrArg (·[i.length]?) e
+      simp only [List.getElem?_append_right l, List.append_assoc, List.getElem?_append_right (Nat.le_refl _)] at at'
+      exact List.mem_of_getElem? (by simpa using at')
+  have len := Nat.le_antisymm (shorter (e'.symm.trans e) cut no') (shorter (e.symm.trans e') cut' no)
+  obtain ⟨rfl, rfl⟩ := List.append_inj (e.symm.trans e') len
+  apply Slice.val_inj
+  by_cases v : Utf8Valid u
+  · rw [yes v, yes' v]
+  · rw [bad v, bad' v]
+
+theorem parse_spec (s : Slice Std.U8) : ⦃⌜True⌝⦄ name.Text.parse s
+    ⦃⇓? r => ⌜match r with | .Ok t => Utf8Valid s.val ∧ t.val = s.val | .Err _ => ¬ Utf8Valid s.val⌝⦄ := by
+  refine partial_iff.mpr fun _ r e => ?_
+  have same := of_ok (text_parsed s) trivial e
+  obtain ⟨b, eb, ib⟩ := utf8Test s
+  cases b with
+  | true => cases same (ib.mp rfl); exact ⟨ib.mp rfl, rfl⟩
+  | false =>
+    unfold name.Text.parse at e
+    rw [eb, bind_ok] at e
+    cases e; exact fun h => Bool.false_ne_true (ib.mpr h)
+
+section
+attribute [local spec high] parse_spec
+
+theorem short_spec (rpc) : ⦃⌜True⌝⦄ server.rpc_short rpc ⦃⇓? t => ⌜Short rpc t⌝⦄ := by
+  have cut := loop_partial (body := fun (x : Std.Usize × Std.Usize) => server.rpc_short_loop0.body rpc x.1 x.2)
+    (fun x => x.2.val ≤ x.1.val ∧ x.1.val ≤ rpc.val.length ∧ (x.2.val = 0 ∨ ∃ j, x.2.val = j + 1 ∧ rpc.val[j]? = some Slash) ∧
+      ∀ j, x.2.val ≤ j → j < x.1.val → rpc.val[j]? ≠ some Slash)
+    (fun s => s.val ≤ rpc.val.length ∧ (s.val = 0 ∨ ∃ j, s.val = j + 1 ∧ rpc.val[j]? = some Slash) ∧
+      ∀ j, s.val ≤ j → j < rpc.val.length → rpc.val[j]? ≠ some Slash)
+    (by
+      rintro ⟨i, s⟩ ⟨a, b, d, e⟩
+      dsimp only at a b d e ⊢
+      unfold server.rpc_short_loop0.body
+      returned
+      all_goals grind [Slice.len, Slash])
+  have copy : ∀ start : Std.Usize, ⦃⌜True⌝⦄ loop (fun (x : Std.Usize × alloc.vec.Vec Std.U8) =>
+      server.rpc_short_loop1.body rpc x.1 x.2) (start, alloc.vec.Vec.new Std.U8)
+      ⦃⇓? v => ⌜start.val ≤ rpc.val.length → v.val = rpc.val.drop start.val⌝⦄ := fun start =>
+    partial_iff.mpr fun _ _ run le => by
+      refine of_ok (loop_partial (fun x => start.val ≤ x.1.val ∧ x.1.val ≤ rpc.val.length ∧ x.2.val = (rpc.val.take x.1.val).drop start.val) (fun v => v.val = rpc.val.drop start.val) ?_ _ ?_) trivial run
+      · rintro ⟨i, v⟩ ⟨low, high, copied⟩
+        dsimp only at low high copied ⊢
+        unfold server.rpc_short_loop1.body
+        returned
+        · have next := ‹rpc.val[_]? = some _›
+          have grown := ‹_ = v.val ++ [_]›
+          have step := ‹_ = i.val + 1›
+          have more := (List.getElem?_eq_some_iff.mp next).1
+          refine ⟨by omega, by omega, ?_⟩
+          rw [grown, copied, step, List.take_add_one, next, Option.toList_some, List.drop_append_of_le_length (by
+            rw [List.length_take]; omega)]
+        · have stop : ¬ i.val < rpc.val.length := ‹¬ i < _›
+          rw [copied, List.take_of_length_le (by omega)]
+      · exact ⟨Nat.le_refl _, le, by simp [alloc.vec.Vec.new]⟩
+  unfold server.rpc_short server.rpc_short_loop0 server.rpc_short_loop1
+  have cut := cut ((⟨0, by decide⟩ : Std.Usize), (⟨0, by decide⟩ : Std.Usize)) ⟨Nat.le_refl _, Nat.zero_le _, .inl rfl, fun j _ h => absurd h (Nat.not_lt_zero j)⟩
+  have split : ∀ {s : Nat} {t : name.Text}, (s ≤ rpc.val.length ∧ (s = 0 ∨ ∃ j, s = j + 1 ∧ rpc.val[j]? = some Slash) ∧
+      ∀ j, s ≤ j → j < rpc.val.length → rpc.val[j]? ≠ some Slash) → (Utf8Valid (rpc.val.drop s) → t.val = rpc.val.drop s) →
+      (¬ Utf8Valid (rpc.val.drop s) → t.val = []) → Short rpc t := by
+    rintro s t ⟨le, start, quiet⟩ yes no
+    refine ⟨rpc.val.take s, rpc.val.drop s, (List.take_append_drop _ _).symm, ?_, fun h => ?_, yes, no⟩
+    · rcases start with rfl | ⟨j, rfl, slash⟩
+      · exact .inl rfl
+      · exact .inr ⟨rpc.val.take j, by rw [List.take_add_one, slash]; rfl⟩
+    · obtain ⟨j, l, e⟩ := List.mem_iff_getElem.mp h
+      rw [List.length_drop] at l
+      rw [List.getElem_drop] at e
+      exact quiet (s + j) (Nat.le_add_right _ _) (by omega) (by rw [← e]; exact List.getElem?_eq_getElem _)
+  returned [cut, copy]
+  all_goals
+    rename (_ ≤ rpc.val.length) ∧ _ => found
+    rename _ → _ = _ => tail
+    replace tail := tail found.1
+    refine split found.1 found.2.1 found.2.2 ?_ ?_ <;> first | exact fun _ => rfl | (simp_all; done)
+end
+
 theorem same_target_spec (a b) : ⦃⌜True⌝⦄ server.same_target a b
     ⦃⇓? r => ⌜r = true ↔ ServerHelpers.SameRequestTarget a b⌝⦄ := lawful (ServerHelpers.same_target_exact a b)
 
@@ -59,7 +147,15 @@ theorem kind_eq_spec (a b : server.ReadKind) : ⦃⌜True⌝⦄ server.ReadKind.
   partial_iff.mpr fun _ _ e => by cases a <;> cases b <;> cases e <;> simp [server.ReadKind.read_discriminant]
 
 theorem serves_spec (v : alloc.vec.Vec name.Text) : ⦃⌜True⌝⦄ server.contains_rpc k.method v.deref
-    ⦃⇓? b => ⌜b = true ↔ k.Serves v⌝⦄ := lawful (Rpc.contains_rpc_exact k.method v.deref)
+    ⦃⇓? b => ⌜b = true ↔ k.Serves v⌝⦄ := by
+  unfold server.contains_rpc Case.Serves
+  returned [contains_spec, short_spec]
+  · exact iff_of_true (by trivial) (.inl (‹_ ↔ k.method.rpc ∈ _›.mp ‹_›))
+  · rename_i no full t short b
+    refine fun h => h.trans ⟨fun m => .inr ⟨t, short, m⟩, ?_⟩
+    rintro (m | ⟨t', short', m⟩)
+    · exact (no (full.mpr m)).elim
+    · exact short'.unique short ▸ m
 
 theorem filter_spec (os : alloc.vec.Vec server.Obligation) : ⦃⌜True⌝⦄ server.maybe_push_item_filter os k.method.item_filter
     ⦃⇓? r => ⌜r.val = os.val ++ k.filter⌝⦄ := by

@@ -7,6 +7,7 @@ public import AuthzProof.Selectors
 public import AuthzProof.Preview
 public import AuthzProof.NameParse
 public import AuthzProof.ServerFlow
+public import AuthzProof.GrantRules
 
 /-! What a call must be answered, in the order the contract gives its rules (§4.3, §4.4).
 
@@ -100,6 +101,11 @@ structure Case where
   method : descriptor.Method
   rules : alloc.vec.Vec policy.Rule
 
+/-- The name after an RPC's last slash, or nothing when that is not UTF-8. -/
+def Short (rpc t : name.Text) : Prop :=
+  ∃ before tail, rpc.val = before ++ tail ∧ (before = [] ∨ ∃ init, before = init ++ [Slash]) ∧ Slash ∉ tail ∧
+    (Utf8Valid tail → t.val = tail) ∧ (¬ Utf8Valid tail → t.val = [])
+
 namespace Case
 variable (k : Case)
 
@@ -118,7 +124,7 @@ def domain : name.Text := ServerFlow.domainOf k.srv
 def key : name.Text := ServerHelpers.methodKeySpec k.method
 
 def Serves (handled : alloc.vec.Vec name.Text) : Prop :=
-  k.method.rpc ∈ handled.val ∨ ∃ t, server.rpc_short k.method.rpc = .ok t ∧ t ∈ handled.val
+  k.method.rpc ∈ handled.val ∨ ∃ t, Short k.method.rpc t ∧ t ∈ handled.val
 
 /-! ### Private rules and proofs over a range -/
 
@@ -452,15 +458,13 @@ def Answered (srv : server.Server) (caller : server.Caller) (call : request.Call
         When (policy ∈ srv.handlers.policies.val) (Case.Does [.HandlerPolicy policy] .NoChange) denied r
       | .Requirements =>
         (When (m.requirements.val = []) (Refuse (Denial domain (ServerHelpers.methodKeySpec m) [])) <|
-         When (revision.bytes.val = []) (Refuse (Fault domain)) fun r =>
-          ∃ granted, policy.expand.effective_grants srv.catalog srv.policy caller srv.projection = .ok granted ∧
-            match granted with
-            | .Err _ => Refuse (Fault domain) r
-            | .Ok rules =>
-              ∃ bound, request.bind_with_aliases srv.catalog.schema m call.body aliases = .ok bound ∧
-                match bound with
-                | .Err _ => Refuse (Denial domain (ServerHelpers.methodKeySpec m) []) r
-                | .Ok plan => Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) r
+         When (revision.bytes.val = []) (Refuse (Fault domain)) <|
+         When (Grants.Faulty srv.policy srv.catalog caller srv.projection) (Refuse (Fault domain)) fun r =>
+          ∃ rules : alloc.vec.Vec policy.Rule, Grants.Rules srv.policy srv.catalog caller rules.val ∧
+            ∃ bound, request.bind_with_aliases srv.catalog.schema m call.body aliases = .ok bound ∧
+              match bound with
+              | .Err _ => Refuse (Denial domain (ServerHelpers.methodKeySpec m) []) r
+              | .Ok plan => Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) r
 
 /-! ## At most one answer -/
 
@@ -735,15 +739,11 @@ theorem Answered.unique {srv caller call revision aliases} :
   case HandlerPolicy => exact Unique.when (fun _ => Case.Does.unique) (fun _ => .refuse Denial.unique) x y hx hy
   case Requirements =>
     refine Unique.when (fun _ => .refuse Denial.unique) (fun _ => .when (fun _ => .refuse Fixed.unique)
-      fun _ => ?_) x y hx hy
-    rintro x y ⟨g, hg, hx⟩ ⟨g', hg', hy⟩
-    cases hg.symm.trans hg'
+      fun _ => .when (fun _ => .refuse Fixed.unique) fun _ => ?_) x y hx hy
+    rintro x y ⟨g, hg, b, hb, hx⟩ ⟨g', hg', b', hb', hy⟩
+    cases Slice.val_inj (hg.unique hg')
+    cases hb.symm.trans hb'
     split at hx
-    · exact Unique.refuse Fixed.unique x y hx hy
-    · obtain ⟨b, hb, hx⟩ := hx
-      obtain ⟨b', hb', hy⟩ := hy
-      cases hb.symm.trans hb'
-      split at hx
-      · exact Unique.refuse Denial.unique x y hx hy
-      · exact Unique.when (fun _ => Case.Batch.unique) (fun _ => Case.Singular.unique) x y hx hy
+    · exact Unique.refuse Denial.unique x y hx hy
+    · exact Unique.when (fun _ => Case.Batch.unique) (fun _ => Case.Singular.unique) x y hx hy
 end AuthzProof.Answer

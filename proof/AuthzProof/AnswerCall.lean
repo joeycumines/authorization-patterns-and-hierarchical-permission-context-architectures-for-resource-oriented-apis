@@ -1,5 +1,6 @@
 module
 public import AuthzProof.AnswerBatch
+public import AuthzProof.GrantRulesExact
 
 /-! Any call is answered as the contract says (§4.3, §4.4). -/
 
@@ -16,8 +17,6 @@ attribute [local spec 1] RequestTree.any
 /-- The value a step returned, kept as an equation. -/
 theorem ran {α : Type} (f : Aeneas.Bounded.Result α) : ⦃⌜True⌝⦄ f ⦃⇓? r => ⌜f = .ok r⌝⦄ := partial_iff.mpr fun _ _ e => e
 
-theorem grants_ran (a b c d) : ⦃⌜True⌝⦄ policy.expand.effective_grants a b c d
-    ⦃⇓? r => ⌜policy.expand.effective_grants a b c d = .ok r⌝⦄ := ran _
 theorem bind_ran (a b c d) : ⦃⌜True⌝⦄ request.bind_with_aliases a b c d
     ⦃⇓? r => ⌜request.bind_with_aliases a b c d = .ok r⌝⦄ := ran _
 theorem alias_spec (c as) : ⦃⌜True⌝⦄ alias.valid_for_catalog c as
@@ -95,12 +94,12 @@ variable {k : Case} {plan : request.Plan} {revision : Str} {c : request.Check} {
 theorem planned {srv caller call revision aliases m rules plan r} (valid : ∀ a ∈ aliases.val, Alias.ValidAlias srv.catalog a)
     (found : First (fun m => m.rpc = call.rpc) srv.catalog.methods.val m) (kept : m.disposition = .Requirements)
     (some' : ¬ m.requirements.val.isEmpty = true) (rev : ¬ revision.bytes.val.isEmpty = true)
-    (granted : policy.expand.effective_grants srv.catalog srv.policy caller srv.projection = .ok (.Ok rules))
+    (granted : ¬ Grants.Faulty srv.policy srv.catalog caller srv.projection ∧ Grants.Rules srv.policy srv.catalog caller rules.val)
     (bound : request.bind_with_aliases srv.catalog.schema m call.body aliases = .ok (.Ok plan))
     (h : Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) : Answered srv caller call revision aliases r := by
   refine .no (not_not_intro valid) <| .no (fun no => no m found.mem found.1) ⟨m, found, ?_⟩
   rw [kept]
-  exact .no (by simpa using some') <| .no (by simpa using rev) ⟨_, granted, _, bound, h⟩
+  exact .no (by simpa using some') <| .no (by simpa using rev) <| .no granted.1 ⟨_, granted.2, _, bound, h⟩
 
 theorem keyed {d key key' : name.Text} {s : List Std.U8} {st} (same : key' = key) (none : s = [])
     (h : ∃ r, Shown s r ∧ Denial d key' r st) : Denial d key [] st := same ▸ nameless none h
@@ -182,7 +181,8 @@ theorem row {rest : List request.Check} {target : name.Name} {d : server.Read} {
 end
 
 theorem answered_spec (srv : server.Server) (caller : server.Caller) (call : request.Call) (revision : Str) (aliases)
-    (regular : ∀ m ∈ srv.catalog.methods.val, ∀ r ∈ m.requirements.val, Alternation.Regular r.binding.patterns.val) :
+    (regular : ∀ m ∈ srv.catalog.methods.val, ∀ r ∈ m.requirements.val, Alternation.Regular r.binding.patterns.val)
+    (service : Authoring.ServiceBound srv.catalog) :
     ⦃⌜True⌝⦄ server.Server.authorize_with_aliases srv caller call revision aliases
     ⦃⇓? r => ⌜Answered srv caller call revision aliases r⌝⦄ := by
   let K := fun (m : descriptor.Method) (rules : alloc.vec.Vec policy.Rule) => Case.mk srv caller m rules
@@ -230,10 +230,11 @@ theorem answered_spec (srv : server.Server) (caller : server.Caller) (call : req
   have facts : ∀ d : server.Read, ⦃⌜True⌝⦄ server.Read.require_facts d srv.handlers
       ⦃⇓? x => ⌜∀ m, Facts (K m d.rules) d x⌝⦄ :=
     fun d => partial_iff.mpr fun _ _ e m clear => of_ok (facts_spec (K m d.rules) d rfl clear) trivial e
+  have grants := Grants.effective_spec srv.policy srv.catalog regular service caller srv.projection
   unfold server.Server.authorize_with_aliases
   dsimp only
   refine in_domain ?_
-  returned [bounds, zero, settled, batch, grants_ran, bind_ran, alias_spec, key_spec, is_batch_spec, missing_spec, lookup_spec,
+  returned [bounds, zero, settled, batch, grants, bind_ran, alias_spec, key_spec, is_batch_spec, missing_spec, lookup_spec,
     fault_spec, denied_spec, unimplemented_spec, deny, credential, static, open', open0, shared, extra, report, wild, serves, filt,
     kind, facts, acted_spec, malformed_spec, update_only_spec, contains_spec, revision_spec, one_spec]
   all_goals clear deny credential static open' open0 shared extra report wild serves filt kind facts bounds zero settled batch
@@ -258,10 +259,10 @@ theorem answered_spec (srv : server.Server) (caller : server.Caller) (call : req
           | (refine .no (by simpa using ‹¬ (descriptor.Method.requirements _).val.isEmpty = true›) ?_
              first
              | exact .yes (by simpa using ‹revision.bytes.val.isEmpty = true›) ⟨_, ‹Fault _ _›, rfl⟩
-             | (refine .no (by simpa using ‹¬ revision.bytes.val.isEmpty = true›) ⟨_, ‹policy.expand.effective_grants _ _ _ _ = _›, ?_⟩
+             | (refine .no (by simpa using ‹¬ revision.bytes.val.isEmpty = true›) ?_
                 first
-                | exact ⟨_, ‹Fault _ _›, rfl⟩
-                | exact ⟨.Err _, ‹request.bind_with_aliases _ _ _ _ = _›, ⟨_, nameless rfl (‹_ = ServerHelpers.methodKeySpec _› ▸ ‹∃ r, _›), rfl⟩⟩))))
+                | exact .yes ‹Grants.Faulty ..› ⟨_, ‹Fault _ _›, rfl⟩
+                | exact .no (‹¬ Grants.Faulty .. ∧ _›).1 ⟨_, (‹¬ Grants.Faulty .. ∧ _›).2, .Err _, ‹request.bind_with_aliases _ _ _ _ = _›, ⟨_, nameless rfl (‹_ = ServerHelpers.methodKeySpec _› ▸ ‹∃ r, _›), rfl⟩⟩))))
     | trace_state
   -- A batch.
   all_goals first
