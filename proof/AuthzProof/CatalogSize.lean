@@ -38,33 +38,33 @@ theorem serviceBound_iff (c : descriptor.Catalog) :
 def RequirementKeyBound (method : descriptor.Method) : Prop :=
   ∀ r ∈ method.requirements.val, r.permission.key.val.length ≤ flowBound
 
-/-- Every guarded field in a writer's flattened field table carries a
+/-- Every guarded member in a writer's message shape carries a
     permission key fitting the flow budget. -/
 def WriterGuardBound (w : guards.Writer) : Prop :=
-  ∀ field ∈ w.fields.val, ∀ guard : descriptor.Permission,
-    field.guard = some guard → guard.key.val.length ≤ flowBound
+  ∀ ms ∈ w.shape.messages.val, ∀ member ∈ ms.val, ∀ guard : descriptor.Permission,
+    member.guard = some guard → guard.key.val.length ≤ flowBound
 
 theorem writerGuardBound_of_fields {w : guards.Writer}
-    (h : ∀ field ∈ w.fields.val,
-      match field.guard with
+    (h : ∀ ms ∈ w.shape.messages.val, ∀ member ∈ ms.val,
+      match member.guard with
       | none => True
       | some permission => permission.key.val.length ≤ flowBound) :
     WriterGuardBound w := by
-  intro field hf guard hg
-  have := h field hf
+  intro ms hms member hf guard hg
+  have := h ms hms member hf
   rw [hg] at this
   exact this
 
 theorem writerGuardBound_fields {w : guards.Writer}
     (h : WriterGuardBound w) :
-    ∀ field ∈ w.fields.val,
-      match field.guard with
+    ∀ ms ∈ w.shape.messages.val, ∀ member ∈ ms.val,
+      match member.guard with
       | none => True
       | some permission => permission.key.val.length ≤ flowBound := by
-  intro field hf
-  cases hg : field.guard with
+  intro ms hms member hf
+  cases hg : member.guard with
   | none => trivial
-  | some permission => exact h field hf permission hg
+  | some permission => exact h ms hms member hf permission hg
 
 /-- Structural method facts that follow from descriptor provenance alone:
     requirement keys and writer field-guard keys fit the byte budget. -/
@@ -81,28 +81,19 @@ def StructuralCatalogBound (c : descriptor.Catalog) : Prop :=
   Authoring.ServiceBound c ∧
     ∀ method ∈ c.methods.val, MethodStructuralBound method
 
-/-- The exact operation-count inequality currently required by
-    `ServerCapacity.MethodBound`.  It is *not* proved from interpretation:
-    `field_guards::fields_for` expands every path of an acyclic message DAG,
-    so a binary `M0 → M1 → … → M_d` descriptor of a few kilobytes yields
-    `2^(d+2)-1` writer fields, exceeding this bound at `d = 28`.  This is a
-    runtime memory/address-space premise until the Rust path expansion is
-    capped or deduplicated. -/
+/-- Operation-count inequality over the deduplicated writer shape (`ShapeBound`). -/
 def MethodOperationBudget (method : descriptor.Method) : Prop :=
   method.requirements.val.length +
       (match method.writer with
-       | some w => 2 * w.fields.val.length
+       | some w => 2 * ServerCapacity.shapeMemberCount w.shape
        | none => 0) ≤ flowBound
 
 /-- Runtime address-space room for the operation arithmetic, independent of
-    the coarse `flowBound`.  The generated `Vec` bounds only require lengths
-    below `UScalarTy.Usize.size`; this predicate leaves half the address
-    space as headroom for downstream `prefix + key + resource + suffix`
-    concatenations. -/
+    the coarse `flowBound`. -/
 def MethodOperationRoom (method : descriptor.Method) : Prop :=
   method.requirements.val.length +
       (match method.writer with
-       | some w => 2 * w.fields.val.length
+       | some w => 2 * ServerCapacity.shapeMemberCount w.shape
        | none => 0) + 1 < UScalarTy.Usize.size / 2
 
 def CatalogOperationBudget (c : descriptor.Catalog) : Prop :=
@@ -133,7 +124,7 @@ theorem operationRoom_of_budget {method : descriptor.Method}
   unfold MethodOperationBudget at h
   change method.requirements.val.length +
       (match method.writer with
-       | some w => 2 * w.fields.val.length
+       | some w => 2 * ServerCapacity.shapeMemberCount w.shape
        | none => 0) ≤ 1073741824 at h
   unfold MethodOperationRoom
   have hsize : UScalarTy.Usize.size = 18446744073709551616 := rfl

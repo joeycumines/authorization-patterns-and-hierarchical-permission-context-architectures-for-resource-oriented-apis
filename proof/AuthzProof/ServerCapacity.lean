@@ -160,13 +160,16 @@ private theorem item_denial_cap_of_bound {item : request.Item} {key : name.Text}
   constructor <;> omega
 
 
+def shapeMemberCount (sh : guards.Shape) : Nat :=
+  (sh.messages.val.map (fun ms => ms.val.length)).sum
+
 def MethodBound (method : descriptor.Method) : Prop :=
   (∀ r ∈ method.requirements.val, r.permission.key.val.length ≤ flowBound) ∧
   (match method.writer with
    | none => True
    | some writer =>
-      ∀ field ∈ writer.fields.val,
-        match field.guard with
+      ∀ ms ∈ writer.shape.messages.val, ∀ member ∈ ms.val,
+        match member.guard with
         | none => True
         | some permission => permission.key.val.length ≤ flowBound)
 
@@ -174,7 +177,7 @@ def MethodRoom (method : descriptor.Method) : Prop :=
   match method.writer with
   | none => method.requirements.val.length + 1 < UScalarTy.Usize.size
   | some writer =>
-      method.requirements.val.length + 2 * writer.fields.val.length + 1 <
+      method.requirements.val.length + 2 * shapeMemberCount writer.shape + 1 <
         UScalarTy.Usize.size
 
 def CatalogBound (c : descriptor.Catalog) : Prop :=

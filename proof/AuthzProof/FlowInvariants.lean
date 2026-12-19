@@ -66,11 +66,12 @@ theorem effective_grants_exact (valid : policy.Ceiling → Prop)
     (p : store.Policy) (caller : server.Caller)
     (mode : context.Projection)
     (hpriv : Assignments.NoPrivacyMark c p caller)
+    (hcaller : Resolver.NoCallerPrivacy c p caller mode)
     (stored : Storage.Addressable 144 p.bindings.val.length)
     (provided : Storage.Addressable 112 caller.grants.val.length) :
     Exact (policy.expand.effective_grants c p caller mode)
       (Resolver.Meaning valid c p caller mode) := by
-  exact Resolver.effective limit resource bound reach p caller mode hpriv stored provided
+  exact Resolver.effective limit resource bound reach p caller mode hpriv hcaller stored provided
 
 theorem effective_grants_total (valid : policy.Ceiling → Prop)
     (limit : Admission.LimitLaw valid)
@@ -80,6 +81,7 @@ theorem effective_grants_total (valid : policy.Ceiling → Prop)
     (p : store.Policy) (caller : server.Caller)
     (mode : context.Projection)
     (hpriv : Assignments.NoPrivacyMark c p caller)
+    (hcaller : Resolver.NoCallerPrivacy c p caller mode)
     (stored : Storage.Addressable 144 p.bindings.val.length)
     (provided : Storage.Addressable 112 caller.grants.val.length) :
     ∃ result, policy.expand.effective_grants c p caller mode = .ok result := by
