@@ -15,47 +15,6 @@ set_option linter.deprecated.syntax false
 namespace AuthzProof.RequestBinaryTree
 open Triple RequestPaths RequestTree
 
-/-! ## What the operations return, when they return -/
-
-section
-variable {α β : Type} {t : UScalarTy}
-
-theorem weaken {r : Aeneas.Bounded.Result α} {P : Prop} {Q : α → Prop}
-    (h : ⦃⌜P⌝⦄ r ⦃⇓ a => ⌜Q a⌝⦄) (p : P) : ⦃⌜True⌝⦄ r ⦃⇓? a => ⌜Q a⌝⦄ := by
-  obtain ⟨a, e, q⟩ := total h p
-  exact partial_iff.mpr fun _ b e' => by cases e.symm.trans e'; exact q
-
-theorem any (r : Aeneas.Bounded.Result α) : ⦃⌜True⌝⦄ r ⦃⇓? _ => ⌜True⌝⦄ :=
-  partial_iff.mpr fun _ _ _ => trivial
-
-theorem add_any (a b : UScalar t) : ⦃⌜True⌝⦄ (a + b : Aeneas.Bounded.Result (UScalar t))
-    ⦃⇓? c => ⌜c.val = a.val + b.val⌝⦄ :=
-  partial_iff.mpr fun _ _ e => UScalar.add_eq_ok_iff.mp e
-
-theorem sub_any (a b : UScalar t) : ⦃⌜True⌝⦄ (a - b : Aeneas.Bounded.Result (UScalar t))
-    ⦃⇓? _ => ⌜True⌝⦄ := any _
-
-theorem push_any (v : alloc.vec.Vec α) (x : α) : ⦃⌜True⌝⦄ alloc.vec.Vec.push v x
-    ⦃⇓? w => ⌜w.val = v.val ++ [x]⌝⦄ :=
-  partial_iff.mpr fun _ _ e => alloc.vec.Vec.push_eq_ok_iff.mp e
-
-theorem index_any (v : alloc.vec.Vec α) (i : Std.Usize) :
-    ⦃⌜True⌝⦄ alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i
-    ⦃⇓? x => ⌜v.val[i.val]? = some x⌝⦄ :=
-  partial_iff.mpr fun _ _ e => by
-    obtain ⟨h, rfl⟩ := Slice.index_usize_eq_ok_iff.mp e
-    exact List.getElem?_eq_getElem h
-
-theorem index_mut_any (v : alloc.vec.Vec α) (i : Std.Usize) :
-    ⦃⌜True⌝⦄ alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i
-    ⦃⇓? r => ⌜v.val[i.val]? = some r.1 ∧ ∀ y, (r.2 y).val = v.val.set i.val y⌝⦄ := by
-  by_cases h : i.val < v.val.length
-  · exact weaken (vec_index_mut_spec v i) h
-  · refine partial_iff.mpr fun _ _ e => ?_
-    have := Slice.index_mut_usize_eq_fail_iff (s := v) (i := i) (e := .arrayOutOfBounds)
-    simp_all [alloc.vec.Vec.index_mut_usize_eq]
-end
-
 /-! Helpers whose answers do not affect which rows are referred to. -/
 
 @[local spec] theorem recognized_any (s c n) : ⦃⌜True⌝⦄ request.binary.recognized s c n ⦃⇓? _ => ⌜True⌝⦄ := any _
@@ -73,13 +32,6 @@ end
 @[local spec] theorem split_any (s : Slice Std.U8) (i) : ⦃⌜True⌝⦄ core.slice.Slice.split_at s i ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem oneof_clone_any (o : Option name.Text) :
     ⦃⌜True⌝⦄ core.option.Option.clone name.Text.Insts.CoreCloneClone o ⦃⇓? _ => ⌜True⌝⦄ := any _
-attribute [local spec] add_any sub_any push_any index_any index_mut_any
-
-/-- Reason about the values returned, leaving aside whether the step returns. -/
-macro "returned" : tactic => `(tactic|
-  mvcgen [-Triple.add_spec, -Triple.sub_spec, -Triple.push_spec, -Triple.vec_index_spec,
-    -Triple.vec_index_mut_spec, -Triple.split_at_spec])
-
 /-! ## Rows -/
 
 @[local spec] theorem empty_spec : ⦃⌜True⌝⦄ request.binary.Row.empty ⦃⇓? r => ⌜r.fields.val = []⌝⦄ :=
@@ -189,34 +141,18 @@ macro "returned" : tactic => `(tactic|
 
 /-! ## The decoder -/
 
-theorem keep_back {rows : List request.Row} (once : Once rows) {i : Nat}
-    {m : request.Row × (request.Row → alloc.vec.Vec request.Row)}
-    (h : rows[i]? = some m.1 ∧ ∀ y, (m.2 y).val = rows.set i y) {s : request.Row}
-    (le : ∀ x, inRow s x ≤ inRow m.1 x) : Once (m.2 s).val := by
-  rw [h.2]; exact once.keep h.1 le
-
-theorem refer_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r : request.Row}
-    (none : r.fields.val = []) {grown : alloc.vec.Vec request.Row} (g : grown.val = base.val ++ [r])
-    {i : Nat} {m : request.Row × (request.Row → alloc.vec.Vec request.Row)}
-    (h : grown.val[i]? = some m.1 ∧ ∀ y, (m.2 y).val = grown.val.set i y) {s : request.Row}
-    (le : ∀ x, inRow s x ≤ inRow m.1 x + refers (.Message base.len) x) : Once (m.2 s).val := by
-  have len : base.len.val = base.val.length := by simp
-  have more := once.make (r := r) (inRow_empty none)
-  rw [← g] at more
-  rw [h.2]
-  refine more.refer h.1 (by rw [g, len]; simp) ?_ le
-  have := inRows_push base.val r base.len
-  rw [g, this, inRow_empty none, once.made _ (Nat.le_of_eq len.symm)]
-
 @[local spec] theorem skip_spec (d : request.binary.Decoder) (f i) (once : Once d.rows.val) :
     ⦃⌜True⌝⦄ request.binary.Decoder.skip d f i ⦃⇓? o => ⌜Once o.2.rows.val⌝⦄ := by
   unfold request.binary.Decoder.skip
   returned
-  all_goals exact keep_back once (by assumption) fun x => Nat.le_of_eq (inRow_same rfl x)
+  all_goals
+    refine (keep_back once (by assumption) ?_).1
+    exact fun x => Nat.le_of_eq (inRow_same rfl x)
 
 @[local spec] theorem child_spec (d : request.binary.Decoder) (row : Std.Usize) (c l)
     (once : Once d.rows.val) :
     ⦃⌜True⌝⦄ request.binary.Decoder.child d row c l ⦃⇓? o => ⌜Once o.2.rows.val⌝⦄ := by
+  have make := @make_back
   have keep := @keep_back
   have refer := @refer_back
   unfold request.binary.Decoder.child
@@ -260,7 +196,7 @@ theorem decode_tree {schema : descriptor.schema.Schema} {method : descriptor.Met
       ⦃⇓? r => ⌜∀ m, r = .Ok m → Once m.rows.val⌝⦄ := by
     have first := @Once.first
     unfold request.binary.decode
-    mvcgen [walk, -Triple.push_spec] <;> grind
+    returned [walk] <;> grind
   exact (partial_iff.mp all trivial _ accepted m rfl).tree
 
 end AuthzProof.RequestBinaryTree

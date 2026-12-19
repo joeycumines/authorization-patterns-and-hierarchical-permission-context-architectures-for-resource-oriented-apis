@@ -7,10 +7,12 @@ public import AuthzProof.RequestPaths
     adds at most one reference, and only to the row it has just made. -/
 
 @[expose] public section
-open Aeneas.Bounded authz
+open Aeneas.Bounded authz Std.Do
+
+set_option linter.deprecated.syntax false
 
 namespace AuthzProof.RequestTree
-open RequestPaths
+open Triple RequestPaths
 
 /-- How often a field, a row, or a list of rows refers to row `x`. -/
 def inField (f : request.Field) (x : Std.Usize) : Nat := (children f).count x
@@ -127,5 +129,95 @@ theorem Once.refer {rows : List request.Row} (h : Once rows) {i : Nat} {r s : re
     have c := h.made x (by simpa using hx)
     rw [refers_message, if_neg (by rintro rfl; simp at hx; omega)] at b
     omega
+
+/-! ## What the operations return, when they return -/
+
+section
+variable {α β : Type} {t : UScalarTy}
+
+theorem weaken {r : Aeneas.Bounded.Result α} {P : Prop} {Q : α → Prop}
+    (h : ⦃⌜P⌝⦄ r ⦃⇓ a => ⌜Q a⌝⦄) (p : P) : ⦃⌜True⌝⦄ r ⦃⇓? a => ⌜Q a⌝⦄ := by
+  obtain ⟨a, e, q⟩ := total h p
+  exact partial_iff.mpr fun _ b e' => by cases e.symm.trans e'; exact q
+
+theorem any (r : Aeneas.Bounded.Result α) : ⦃⌜True⌝⦄ r ⦃⇓? _ => ⌜True⌝⦄ :=
+  partial_iff.mpr fun _ _ _ => trivial
+
+theorem add_any (a b : UScalar t) : ⦃⌜True⌝⦄ (a + b : Aeneas.Bounded.Result (UScalar t))
+    ⦃⇓? c => ⌜c.val = a.val + b.val⌝⦄ :=
+  partial_iff.mpr fun _ _ e => UScalar.add_eq_ok_iff.mp e
+
+theorem sub_any (a b : UScalar t) : ⦃⌜True⌝⦄ (a - b : Aeneas.Bounded.Result (UScalar t))
+    ⦃⇓? _ => ⌜True⌝⦄ := any _
+
+theorem push_any (v : alloc.vec.Vec α) (x : α) : ⦃⌜True⌝⦄ alloc.vec.Vec.push v x
+    ⦃⇓? w => ⌜w.val = v.val ++ [x]⌝⦄ :=
+  partial_iff.mpr fun _ _ e => alloc.vec.Vec.push_eq_ok_iff.mp e
+
+theorem index_any (v : alloc.vec.Vec α) (i : Std.Usize) :
+    ⦃⌜True⌝⦄ alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i
+    ⦃⇓? x => ⌜v.val[i.val]? = some x⌝⦄ :=
+  partial_iff.mpr fun _ _ e => by
+    obtain ⟨h, rfl⟩ := Slice.index_usize_eq_ok_iff.mp e
+    exact List.getElem?_eq_getElem h
+
+theorem index_mut_any (v : alloc.vec.Vec α) (i : Std.Usize) :
+    ⦃⌜True⌝⦄ alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i
+    ⦃⇓? r => ⌜v.val[i.val]? = some r.1 ∧ ∀ y, (r.2 y).val = v.val.set i.val y⌝⦄ := by
+  by_cases h : i.val < v.val.length
+  · exact weaken (vec_index_mut_spec v i) h
+  · refine partial_iff.mpr fun _ _ e => ?_
+    have := Slice.index_mut_usize_eq_fail_iff (s := v) (i := i) (e := .arrayOutOfBounds)
+    simp_all [alloc.vec.Vec.index_mut_usize_eq]
+end
+
+/-- Reason about the values a step returns, leaving aside whether it returns. -/
+syntax "returned" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
+macro_rules
+  | `(tactic| returned) => `(tactic| returned [])
+  | `(tactic| returned [$more,*]) => `(tactic|
+    mvcgen [-Triple.add_spec, -Triple.sub_spec, -Triple.push_spec, -Triple.vec_index_spec,
+      -Triple.vec_index_mut_spec, -Triple.split_at_spec,
+      add_any, sub_any, push_any, index_any, index_mut_any, $more,*])
+
+/-! ## Writing rows back -/
+
+/-- A row that exists and that nothing refers to yet. -/
+def Fresh (rows : List request.Row) (x : Std.Usize) : Prop := x.val < rows.length ∧ inRows rows x = 0
+
+/-- A new empty row is fresh, and older fresh rows stay fresh. -/
+theorem make_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r : request.Row}
+    (none : r.fields.val = []) {grown : alloc.vec.Vec request.Row} (g : grown.val = base.val ++ [r]) :
+    Once grown.val ∧ Fresh grown.val base.len ∧
+      ∀ x, Fresh base.val x → Fresh grown.val x ∧ x ≠ base.len := by
+  have len : base.len.val = base.val.length := by simp
+  have more := fun x => inRows_push base.val r x
+  rw [← g] at more
+  refine ⟨g ▸ once.make (inRow_empty none), ⟨by rw [g, len]; simp, ?_⟩, fun x h => ⟨⟨?_, ?_⟩, ?_⟩⟩
+  · rw [more, inRow_empty none, once.made _ (Nat.le_of_eq len.symm)]
+  · rw [g]; simp; exact Nat.lt_succ_of_lt h.1
+  · rw [more, inRow_empty none, h.2]
+  · rintro rfl; have := h.1; omega
+
+/-- Writing back a row without a new reference. -/
+theorem keep_back {rows : List request.Row} (once : Once rows) {i : Nat}
+    {m : request.Row × (request.Row → alloc.vec.Vec request.Row)}
+    (h : rows[i]? = some m.1 ∧ ∀ y, (m.2 y).val = rows.set i y) {s : request.Row}
+    (le : ∀ x, inRow s x ≤ inRow m.1 x) :
+    Once (m.2 s).val ∧ ∀ x, Fresh rows x → Fresh (m.2 s).val x := by
+  rw [h.2]
+  refine ⟨once.keep h.1 le, fun x f => ⟨by simpa using f.1, ?_⟩⟩
+  have := inRows_set h.1 (s := s) x; have := le x; have := f.2; omega
+
+/-- Writing back a row that now refers to a fresh row. -/
+theorem refer_back {rows : List request.Row} (once : Once rows) {new : Std.Usize}
+    (fresh : Fresh rows new) {i : Nat} {m : request.Row × (request.Row → alloc.vec.Vec request.Row)}
+    (h : rows[i]? = some m.1 ∧ ∀ y, (m.2 y).val = rows.set i y) {s : request.Row}
+    (le : ∀ x, inRow s x ≤ inRow m.1 x + refers (.Message new) x) :
+    Once (m.2 s).val ∧ ∀ x, Fresh rows x → x ≠ new → Fresh (m.2 s).val x := by
+  rw [h.2]
+  refine ⟨once.refer h.1 fresh.1 fresh.2 le, fun x f ne => ⟨by simpa using f.1, ?_⟩⟩
+  have := inRows_set h.1 (s := s) x; have := le x; have := f.2
+  rw [refers_message, if_neg (Ne.symm ne)] at *; omega
 
 end AuthzProof.RequestTree
