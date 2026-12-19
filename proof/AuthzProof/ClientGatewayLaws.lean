@@ -78,8 +78,7 @@ theorem total (bytes : Slice Std.U8) :
   | Err error =>
     cases error with
     | TooLarge => exact ⟨.Err .TooLarge, rfl, .tooLarge spec⟩
-    | Truncated | Overflow | InvalidTag | InvalidGroup | InvalidUtf8 | WrongType |
-        DuplicateOption =>
+    | Truncated | Overflow | InvalidTag | InvalidGroup =>
       exact ⟨.Err .MalformedDescriptor, rfl, .malformed (by intro h; cases h) spec⟩
 
 theorem exact (bytes : Slice Std.U8) (answer : Answer descriptor.record.Record) :
@@ -1198,12 +1197,24 @@ theorem offer_with_aliases_invalid_plan_defer (c : client.Client)
       (⟨0, by decide⟩ : Std.Usize) = .ok false)
     (hbind : request.bind_with_aliases c.catalog.schema method call.body aliases =
       .ok (.Ok plan))
-    (hinvalid : plan.invalid = true) :
+    (hbatch : method.batch = none)
+    (hpartial : plan.partial = false)
+    (hinvalid : plan.invalid = true)
+    (checks checks1 : alloc.vec.Vec request.Check)
+    (hpush : client.push_checks (alloc.vec.Vec.new request.Check)
+      (alloc.vec.Vec.deref plan.operation) (⟨0, by decide⟩ : Std.Usize) = .ok checks)
+    (hloop : client.Client.atomic_batch_verdict_loop plan.items checks false
+      (⟨0, by decide⟩ : Std.Usize) = .ok (checks1, false))
+    (hceil : client.ceiling_denies (alloc.vec.Vec.deref checks1) ceiling
+      (⟨0, by decide⟩ : Std.Usize) = .ok false) :
     client.Client.offer_with_aliases c call ceiling now aliases =
       .ok (.Ok (.Atomic .Defer)) := by
   unfold client.Client.offer_with_aliases
-  simp [AuthzProof.textAsBytes, hlookup, havail, hdisp, hdeny, hbind, hinvalid,
-    AuthzProof.Primitives.branch_exact, bind_ok]
+  simp only [AuthzProof.textAsBytes, hlookup, havail, hdisp, hdeny, hbind, hbatch, hpartial,
+    hinvalid, client.Client.atomic_batch_verdict, alloc.vec.Vec.deref_eq,
+    AuthzProof.Primitives.branch_exact, bind_ok, Bool.not_true, Bool.false_eq_true, ite_false] at *
+  rw [hpush, bind_ok, hloop, bind_ok, hceil, bind_ok]
+  rfl
 
 theorem dispatch_invalid_anchor (c : client.Client)
     (anchors : alloc.vec.Vec name.Name) (maximum : context.Profile)
