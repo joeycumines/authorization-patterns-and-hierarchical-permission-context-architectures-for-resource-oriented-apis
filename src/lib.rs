@@ -40,6 +40,61 @@
 //! - [`context`] projects from policy, never application rows. [`client`]
 //!   accepts those snapshots for advice, never for server authorization.
 //!
+//! # The simplest deployment
+//!
+//! One current policy, additive grants, and a service whose RPCs carry their
+//! own declarations. `ListWidgets` needs nothing here beyond its annotation.
+//!
+//! ```
+//! use authz::descriptor::{AccessClass, Catalog};
+//! use authz::policy::{Grant, Selection, Selector};
+//! use authz::request::Call;
+//! use authz::server::{Caller, Code, Effect, Server, Step};
+//! use authz::store::{Policy, Role};
+//! use authz::{Name, Text};
+//!
+//! # let descriptors: &[u8] =
+//! #     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/widgets.pb"));
+//! // `descriptors` is the service's FileDescriptorSet, with its imports.
+//! let catalog = Catalog::interpret(descriptors, "widgets.v1.WidgetService").unwrap();
+//!
+//! // Alice views everything in company A.
+//! let read_widgets = Selector::class("widgets.example/Widget", AccessClass::Read);
+//! let mut policy = Policy::empty();
+//! policy.roles.push(Role::new("viewer", vec![read_widgets]));
+//! policy.assign(
+//!     "alice",
+//!     Grant::permit(
+//!         Name::parse(b"companies/A").unwrap(),
+//!         Selection::Roles(vec![Text::from("viewer")]),
+//!     ),
+//! );
+//! let server = Server::new(catalog, policy).unwrap();
+//! let alice = Caller::new("alice", "alice/session-1");
+//!
+//! // The protobuf body of ListWidgetsRequest { parent }.
+//! let list = |parent: &str| {
+//!     let mut body = vec![0x0a, parent.len() as u8];
+//!     body.extend_from_slice(parent.as_bytes());
+//!     Call::protobuf("widgets.v1.WidgetService/ListWidgets", body)
+//! };
+//!
+//! let allowed = server.authorize(&alice, &list("companies/A/teams/B"), "revision-7");
+//! let Step::Complete(outcome) = allowed.unwrap().begin() else {
+//!     panic!("a List is decided without reading a row");
+//! };
+//! assert!(matches!(outcome.effects(), [Effect::List(_)]));
+//!
+//! let denied = server.authorize(&alice, &list("companies/Z/teams/B"), "revision-7");
+//! assert_eq!(denied.err().unwrap().code, Code::PermissionDenied);
+//! ```
+//!
+//! A `Get` or a write returns [`server::Step::Read`] instead. The handler
+//! reads the named row at the same revision and passes what it saw to
+//! [`server::Read::finish`], which gives the final status.
+//! `tests/adopter` carries the §4.6 walkthrough through an update, a
+//! revocation and the client's refresh.
+//!
 //! Names and identifiers enter as UTF-8 bytes. No normalization, implicit
 //! service selection or caller-assigned symbol numbers are involved.
 

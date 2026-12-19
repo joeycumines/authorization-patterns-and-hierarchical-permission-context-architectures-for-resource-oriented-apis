@@ -144,6 +144,21 @@ fn patterns_overlap(left: &Pattern, right: &Pattern) -> bool {
     }
     true
 }
+/// Whether the deployment permits private rules for `key` below part of
+/// `region`. This reads the declaration and never the rules, so a universal
+/// answer withheld here says nothing about whether one exists (§3.6).
+pub(crate) fn private_below(boundaries: &[Boundary], key: &Text, region: &Pattern) -> bool {
+    for boundary in boundaries {
+        if boundary.key == *key
+            && boundary.level.atoms.len() > region.fixed()
+            && patterns_overlap(&boundary.level, region)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn valid_pattern_token(segment: &Text) -> bool {
     if segment.is_empty() || !crate::name::valid_segment(segment.as_bytes()) {
         return false;
@@ -539,14 +554,15 @@ impl Policy {
                 keys.push(key.permission.key.clone());
             }
         }
+        let final_rule = is_final(grant);
         Ok(Rule {
             scope: grant.scope.clone(),
             keys,
             effect: grant.effect,
             predicate: grant.predicate.clone(),
             may_error: grant.may_error,
-            final_rule: grant.final_rule && grant.predicate.is_none() && !grant.may_error,
-            private: grant.private,
+            final_rule,
+            hidden: Vec::new(),
             source: origin,
         })
     }
@@ -574,48 +590,17 @@ impl Policy {
         true
     }
 
-    fn grant_has_readable_key_reaching(
-        &self,
-        catalog: &Catalog,
-        grant: &Grant,
-        scope: &Name,
-    ) -> bool {
-        for name in self.selected_keys(catalog, grant).iter() {
-            if let Some(key) = catalog.lookup_key(name) {
-                if key_reaches_name(key, scope)
-                    && matches!(key.permission.class, crate::descriptor::AccessClass::Read)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    /// A caller can always name the scope of a permit they hold directly when
-    /// that direct, unconditional, disclosable permit covers the scope on a
-    /// resource-readable key that can bind there. Group and conditional permits
-    /// cannot bootstrap their own scope.
-    fn direct_visibility(&self, catalog: &Catalog, subject: &Text, scope: &Name) -> bool {
-        if scope.is_root() {
-            return true;
-        }
+    /// A caller can always name the scope of a permit they hold directly. A
+    /// group permit shows its scope only to members who can see it otherwise.
+    fn direct_visibility(&self, subject: &Text, scope: &Name) -> bool {
         for assignment in self.bindings.iter() {
-            let Recipient::Subject(id) = &assignment.recipient else {
-                continue;
-            };
-            if id != subject
-                || assignment.grant.effect != Effect::Permit
-                || assignment.grant.private
-                || assignment.grant.predicate.is_some()
-                || assignment.grant.may_error
+            let grant = &assignment.grant;
+            if let Recipient::Subject(id) = &assignment.recipient
+                && id == subject
+                && names_own_scope(grant, true)
+                && !grant.private
+                && same_name(&grant.scope, scope)
             {
-                continue;
-            }
-            if !same_name(&assignment.grant.scope, scope) {
-                continue;
-            }
-            if self.grant_has_readable_key_reaching(catalog, &assignment.grant, scope) {
                 return true;
             }
         }
@@ -687,50 +672,37 @@ impl Policy {
         false
     }
 
-    fn grant_requirement_permit(
+    /// Whether one assignment proves a read for visibility. Its permit must
+    /// survive every stored ceiling, and a group's must come from a strict
+    /// ancestor the subject can already name (§3.6).
+    fn proves_read(
         &self,
-        _catalog: &Catalog,
-        subject: &Text,
         assignment: &Assignment,
         key: &Key,
         candidate: &Name,
-        target: &Name,
         visible_prefixes: &[Name],
     ) -> bool {
-        if !assignment.grant.scope.covers(target) {
+        let grant = &assignment.grant;
+        if grant.private || grant.predicate.is_some() || grant.may_error {
             return false;
         }
-        if !self.matches(&assignment.grant, &key.permission) {
+        if self.is_private_rule_for_key(&key.permission.key, &grant.scope, false) {
             return false;
         }
-        if assignment.grant.effect == Effect::Forbid {
+        if !matches!(self.permitted(grant, key, &Ceiling::Unrestricted), Ok(true)) {
             return false;
         }
-        if assignment.grant.private
-            || assignment.grant.predicate.is_some()
-            || assignment.grant.may_error
-        {
-            return false;
-        }
-        if self.is_private_rule_for_key(&key.permission.key, &assignment.grant.scope, false) {
-            return false;
-        }
-        let direct = matches!(assignment.recipient, Recipient::Subject(_));
-        if !direct {
-            if !strict_descendant(&assignment.grant.scope, candidate) {
-                return false;
-            }
-            if !contains_name(visible_prefixes, &assignment.grant.scope) {
-                return false;
+        match &assignment.recipient {
+            Recipient::Subject(_) => true,
+            Recipient::Group(_) => {
+                strict_descendant(&grant.scope, candidate)
+                    && contains_name(visible_prefixes, &grant.scope)
             }
         }
-        let _ = subject;
-        true
     }
 
     fn requirement_readable(
         &self,
-        catalog: &Catalog,
         subject: &Text,
         candidate: &Name,
         target: &Name,
@@ -750,15 +722,7 @@ impl Policy {
             if assignment.grant.effect == Effect::Forbid {
                 return false;
             }
-            if self.grant_requirement_permit(
-                catalog,
-                subject,
-                assignment,
-                key,
-                candidate,
-                target,
-                visible_prefixes,
-            ) {
+            if self.proves_read(assignment, key, candidate, visible_prefixes) {
                 permit = true;
             }
         }
@@ -787,14 +751,7 @@ impl Policy {
             if !binding_matches_target(&requirement.binding, &target) {
                 return false;
             }
-            if !self.requirement_readable(
-                catalog,
-                subject,
-                candidate,
-                &target,
-                key,
-                visible_prefixes,
-            ) {
+            if !self.requirement_readable(subject, candidate, &target, key, visible_prefixes) {
                 return false;
             }
         }
@@ -885,7 +842,7 @@ impl Policy {
         scope: &Name,
         visible_prefixes: &[Name],
     ) -> bool {
-        if self.direct_visibility(catalog, subject, scope) {
+        if self.direct_visibility(subject, scope) {
             return true;
         }
         if self.declared_visible(subject, scope) {
@@ -917,8 +874,7 @@ impl Policy {
         visible
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn is_visible(&self, catalog: &Catalog, subject: &Text, scope: &Name) -> bool {
+    fn is_visible(&self, catalog: &Catalog, subject: &Text, scope: &Name) -> bool {
         if scope.is_root() {
             return true;
         }
@@ -926,17 +882,20 @@ impl Policy {
         contains_name(&visible, scope)
     }
 
+    /// Whether this rule must be hidden from its subject: it is declared
+    /// private, crosses a boundary, or sits where the subject may not look.
     fn is_private_for_subject_and_key(
         &self,
         catalog: &Catalog,
         subject: &Text,
-        assignment: &Assignment,
+        grant: &Grant,
+        held_directly: bool,
         key: &Text,
     ) -> bool {
-        if self.is_private_rule_for_key(key, &assignment.grant.scope, assignment.grant.private) {
+        if self.is_private_rule_for_key(key, &grant.scope, grant.private) {
             return true;
         }
-        !self.is_visible(catalog, subject, &assignment.grant.scope)
+        !names_own_scope(grant, held_directly) && !self.is_visible(catalog, subject, &grant.scope)
     }
 
     fn any_group_member_unnameable(&self, catalog: &Catalog, group: &Text, scope: &Name) -> bool {
@@ -954,51 +913,45 @@ impl Policy {
         assignment: &Assignment,
         direct_mode: bool,
     ) -> Checked<()> {
-        if !self.keys_valid_for_scope(catalog, &assignment.grant, &assignment.grant.scope) {
+        let grant = &assignment.grant;
+        if !self.keys_valid_for_scope(catalog, grant, &grant.scope) {
             return Err(PolicyError::InvalidScope);
         }
-        for key in self.selected_keys(catalog, &assignment.grant).iter() {
-            if self.check_key_privacy(catalog, assignment, key, direct_mode)? {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    fn check_key_privacy(
-        &self,
-        catalog: &Catalog,
-        assignment: &Assignment,
-        key: &Text,
-        direct_mode: bool,
-    ) -> Checked<bool> {
-        let scope = &assignment.grant.scope;
-        let explicit = assignment.grant.private;
-        let crossing = self.below_boundary(key, scope);
-        let conditional = assignment.grant.predicate.is_some() || assignment.grant.may_error;
-        let permit = assignment.grant.effect == Effect::Permit;
         let (visible, group) = match &assignment.recipient {
-            Recipient::Subject(id) => (self.is_visible(catalog, id, scope), false),
+            Recipient::Subject(id) => (self.is_visible(catalog, id, &grant.scope), false),
             Recipient::Group(group) => (
-                !self.any_group_member_unnameable(catalog, group, scope),
+                !self.any_group_member_unnameable(catalog, group, &grant.scope),
                 true,
             ),
         };
+        self.check_grant_privacy(catalog, grant, visible, group, direct_mode)
+    }
+
+    /// A private rule sits at or above a declared boundary of each key it
+    /// selects, and is unconditional and error-free (§3.6). An individual rule
+    /// its subject cannot name is accepted here and withheld from contexts.
+    fn check_grant_privacy(
+        &self,
+        catalog: &Catalog,
+        grant: &Grant,
+        visible: bool,
+        group: bool,
+        direct_mode: bool,
+    ) -> Checked<()> {
+        let conditional = grant.predicate.is_some() || grant.may_error;
         let unnameable_group = group && !visible;
-        let private = explicit || crossing || unnameable_group;
-        if !private {
-            return Ok(false);
+        for key in self.selected_keys(catalog, grant).iter() {
+            if !grant.private && !self.below_boundary(key, &grant.scope) && !unnameable_group {
+                continue;
+            }
+            if direct_mode || conditional || !self.private_capable(key, &grant.scope) {
+                return Err(PolicyError::InvalidPrivacy);
+            }
+            if grant.private && grant.effect == Effect::Permit && !group && !visible {
+                return Err(PolicyError::InvalidPrivacy);
+            }
         }
-        if direct_mode || conditional {
-            return Err(PolicyError::InvalidPrivacy);
-        }
-        if !self.private_capable(key, scope) {
-            return Err(PolicyError::InvalidPrivacy);
-        }
-        if explicit && permit && !group && !visible {
-            return Err(PolicyError::InvalidPrivacy);
-        }
-        Ok(false)
+        Ok(())
     }
 
     fn as_written_forbids_scope(&self, catalog: &Catalog, scope: &Name) -> bool {
@@ -1032,11 +985,6 @@ fn check_assignment(
         return Err(PolicyError::InvalidScope);
     }
     policy.check_assignment_privacy(catalog, assignment, direct)
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_visible(catalog: &Catalog, policy: &Policy, subject: &Text, scope: &Name) -> bool {
-    policy.is_visible(catalog, subject, scope)
 }
 
 pub(super) fn already_named(names: &[Text], candidate: &Text) -> bool {
@@ -1089,18 +1037,38 @@ pub(crate) fn validate(catalog: &Catalog, policy: &Policy, mode: &Projection) ->
     Ok(())
 }
 
-fn mark_private_keys(
+/// A caller can always name the scope of a permit they hold directly.
+fn names_own_scope(grant: &Grant, held_directly: bool) -> bool {
+    held_directly && grant.effect == Effect::Permit
+}
+
+/// Only an unconditional, error-free rule can settle a request by itself.
+fn is_final(grant: &Grant) -> bool {
+    grant.final_rule && grant.predicate.is_none() && !grant.may_error
+}
+
+/// The keys of a rule that its subject may not learn it applies to.
+fn hidden_keys(
     catalog: &Catalog,
     policy: &Policy,
     caller: &Caller,
-    assignment: &Assignment,
-    rule: &mut Rule,
-) {
-    for key in rule.keys.iter() {
-        if policy.is_private_for_subject_and_key(catalog, &caller.principal, assignment, key) {
-            rule.private = true;
+    grant: &Grant,
+    held_directly: bool,
+    keys: &[Text],
+) -> Vec<Text> {
+    let mut hidden = Vec::new();
+    for key in keys {
+        if policy.is_private_for_subject_and_key(
+            catalog,
+            &caller.principal,
+            grant,
+            held_directly,
+            key,
+        ) {
+            hidden.push(key.clone());
         }
     }
+    hidden
 }
 
 fn assigned(catalog: &Catalog, policy: &Policy, caller: &Caller) -> Checked<Vec<Rule>> {
@@ -1109,7 +1077,15 @@ fn assigned(catalog: &Catalog, policy: &Policy, caller: &Caller) -> Checked<Vec<
         if policy.member(&assignment.recipient, &caller.principal) {
             let mut rule =
                 policy.expand(catalog, &assignment.grant, &caller.credential, rules.len())?;
-            mark_private_keys(catalog, policy, caller, assignment, &mut rule);
+            let direct = matches!(assignment.recipient, Recipient::Subject(_));
+            rule.hidden = hidden_keys(
+                catalog,
+                policy,
+                caller,
+                &assignment.grant,
+                direct,
+                &rule.keys,
+            );
             rules.push(rule);
         }
     }
@@ -1133,7 +1109,10 @@ pub(crate) fn effective_grants(
             return Err(PolicyError::InvalidPrivacy);
         }
         check_grant(catalog, policy, grant, direct, false)?;
-        let rule = policy.expand(catalog, grant, &caller.credential, rules.len())?;
+        let visible = policy.is_visible(catalog, &caller.principal, &grant.scope);
+        policy.check_grant_privacy(catalog, grant, visible, false, direct)?;
+        let mut rule = policy.expand(catalog, grant, &caller.credential, rules.len())?;
+        rule.hidden = hidden_keys(catalog, policy, caller, grant, true, &rule.keys);
         rules.push(rule);
     }
     Ok(rules)

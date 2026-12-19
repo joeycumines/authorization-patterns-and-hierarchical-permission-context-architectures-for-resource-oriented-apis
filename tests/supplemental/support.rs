@@ -343,6 +343,7 @@ pub fn response(
         profile,
         key_sets,
         contexts,
+        discarded: 0,
     }
 }
 
@@ -687,6 +688,17 @@ pub mod desc {
                 1055,
                 ".google.api.ResourceReference",
             ),
+        ));
+        parts.push(rec(
+            7,
+            &msg(&[
+                str_field(1, "resource_definition"),
+                str_field(2, "google.protobuf.FileOptions"),
+                num(3, 1053),
+                num(4, 3),
+                num(5, 11),
+                str_field(6, ".google.api.ResourceDescriptor"),
+            ]),
         ));
         msg(&parts)
     }

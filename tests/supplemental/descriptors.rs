@@ -1042,3 +1042,63 @@ fn a_guard_below_a_recursive_message_is_enforced() {
     let catalog = interpret(&descriptor).unwrap();
     assert!(catalog.key("widgets.setOwner").is_some());
 }
+
+/// An API that imports one resource whose pattern no request can name.
+fn importing_odd_resource(pattern: &str, referenced: bool) -> Vec<u8> {
+    let odd = "other.example/Odd";
+    let definition = msg(&[
+        str_field(1, odd),
+        str_field(2, pattern),
+        str_field(5, "odds"),
+    ]);
+    let annotated = message_def(
+        "Annotated",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options("other.example/Annotated", pattern, "annotateds"),
+        )],
+    );
+    let ext_file = msg(&[
+        str_field(1, "ext.proto"),
+        str_field(2, "ext"),
+        str_field(3, "google/api/resource.proto"),
+        rec(4, &annotated),
+        rec(8, &rec(1053, &definition)),
+        str_field(12, "proto3"),
+    ]);
+    let mut fields = vec![name_request_field()];
+    let mut list = vec![requirement(1, "get", Some("name"), None, &[])];
+    if referenced {
+        fields.push(field_def("odd", 2, 9, &[rec(8, &resource_reference(odd))]));
+        list.push(requirement(1, "peek", Some("odd"), None, &[]));
+    }
+    build_service(
+        "GetWidget",
+        requirements(&list),
+        &fields,
+        "Widget",
+        &[],
+        &[],
+        vec![ext_file],
+        &["ext.proto"],
+    )
+}
+
+#[test]
+fn only_a_referenced_import_must_follow_the_pattern_rules() {
+    for pattern in ["*", "_deleted-topic_/{a}_{b}", "odds/fixed"] {
+        assert!(
+            interpret(&importing_odd_resource(pattern, false)).is_ok(),
+            "{pattern} is never bound"
+        );
+        assert!(
+            interpret(&importing_odd_resource(pattern, true)).is_err(),
+            "{pattern} cannot be bound"
+        );
+    }
+    assert_eq!(
+        interpret(&importing_odd_resource("odds/{odd}", true)).err(),
+        None
+    );
+}

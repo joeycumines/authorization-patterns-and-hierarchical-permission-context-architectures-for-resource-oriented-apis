@@ -1249,12 +1249,15 @@ fn clone_check(check: &Check) -> Check {
     Check {
         permission: check.permission.clone(),
         target: check.target.clone(),
+        reported: check.reported.clone(),
         supplied: check.supplied.clone(),
         address: match &check.address {
             Address::Unbound => Address::Unbound,
             Address::Concrete(n) => Address::Concrete(n.clone()),
             Address::Wildcard(p) => Address::Wildcard(p.clone()),
+            Address::Missing(ranges) => Address::Missing(ranges.clone()),
         },
+        indirect: check.indirect,
     }
 }
 
@@ -2041,7 +2044,7 @@ impl Client {
             response.profile,
             &response.contexts,
         );
-        let sent = response.contexts.len();
+        let sent = response.contexts.len() + response.discarded;
         let frame = Frame {
             stamp: Stamp {
                 service: stamp.service.clone(),
@@ -2307,6 +2310,26 @@ impl Client {
         filtered || resource_target
     }
 
+    /// Only an ALLOW over every name an unresolved segment could stand for
+    /// proves anything about it (§3.4).
+    fn push_candidates(
+        &self,
+        key: &Text,
+        ranges: &[Pattern],
+        now: Timestamp,
+        results: &mut Vec<(Verdict, Option<Text>)>,
+    ) {
+        for range in ranges {
+            let target = QueryTarget::Wildcard(range.clone());
+            let (verdict, token) = self.evaluate_target(key, &target, now, Profile::ScopedClaims);
+            if verdict == Verdict::Allow {
+                results.push((verdict, token));
+            } else {
+                results.push((Verdict::Unloaded, token));
+            }
+        }
+    }
+
     fn evaluate_checks(
         &self,
         method: &Method,
@@ -2330,6 +2353,9 @@ impl Client {
                         now,
                         Profile::ScopedClaims,
                     ));
+                }
+                Address::Missing(ranges) => {
+                    self.push_candidates(&check.permission.key, ranges, now, &mut results);
                 }
                 Address::Wildcard(pattern) => {
                     let first = !method.requirements.is_empty()
@@ -2395,9 +2421,6 @@ impl Client {
             Ok(plan) => plan,
             Err(_) => return Ok(Offer::Atomic(Verdict::Defer)),
         };
-        if plan.invalid {
-            return Ok(Offer::Atomic(Verdict::Defer));
-        }
         let always_partial = match &method.batch {
             Some(batch) => matches!(batch.partial, crate::descriptor::PartialSuccess::Always),
             None => false,
@@ -2437,19 +2460,29 @@ impl Client {
     ) -> Verdict {
         let mut checks: Vec<Check> = Vec::new();
         push_checks(&mut checks, &plan.operation, 0);
+        let mut bindable = !plan.invalid;
         let mut item_index = 0;
         while item_index < plan.items.len() {
             let item = &plan.items[item_index];
-            if item.invalid || item.checks.is_empty() {
-                return Verdict::Defer;
+            if item.is_unnamed() {
+                bindable = false;
             }
             push_checks(&mut checks, &item.checks, 0);
             item_index += 1;
         }
-        if checks.is_empty() {
+        // The ceiling is static, so it decides before anything is bound.
+        if ceiling_denies(&checks, ceiling, 0) {
+            return Verdict::DenyCeiling;
+        }
+        if !bindable || checks.is_empty() {
             return Verdict::Defer;
         }
-        self.evaluate_checks(method, &checks, ceiling, now)
+        let verdict = self.evaluate_checks(method, &checks, ceiling, now);
+        // The server refuses an empty batch, so never advise it.
+        if plan.blank.is_some() && verdict == Verdict::Allow {
+            return Verdict::Defer;
+        }
+        verdict
     }
 
     fn partial_item_verdict(
@@ -2460,12 +2493,14 @@ impl Client {
         ceiling: &Ceiling,
         now: Timestamp,
     ) -> Verdict {
-        if item.invalid || item.checks.is_empty() {
-            Verdict::Defer
-        } else {
-            let combined = combined_checks(operation, &item.checks);
-            self.evaluate_checks(method, &combined, ceiling, now)
+        let combined = combined_checks(operation, &item.checks);
+        if ceiling_denies(&combined, ceiling, 0) {
+            return Verdict::DenyCeiling;
         }
+        if item.invalid || item.is_unnamed() || item.checks.is_empty() {
+            return Verdict::Defer;
+        }
+        self.evaluate_checks(method, &combined, ceiling, now)
     }
 
     fn partial_item_verdicts(
@@ -2793,6 +2828,7 @@ mod tests {
                 keys: vec![Text::from("widgets.get")],
             }],
             contexts,
+            discarded: 0,
         }
     }
 
@@ -2813,6 +2849,7 @@ mod tests {
             profile,
             key_sets: vec![KeySet { id: 1, keys: texts }],
             contexts,
+            discarded: 0,
         }
     }
 

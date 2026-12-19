@@ -3,12 +3,12 @@
 
 use crate::alias;
 use crate::context::Projection;
-use crate::descriptor::{Catalog, Disposition, Method, Standard};
+use crate::descriptor::{Binding, Catalog, Disposition, Method, Standard, Target};
 use crate::policy::{
     self, Ceiling, Decision, ErrorPolicy, Evaluation, Facts, Grant, PolicyError, Preview, Rule,
 };
 use crate::request::{self, Address, Call, Check};
-use crate::store::Policy;
+use crate::store::{Boundary, Policy};
 use crate::{Name, Pattern, Text};
 
 impl Caller {
@@ -104,6 +104,7 @@ pub type StatusCode = Code;
 
 /// All fields are observable. In particular the resource stays empty on
 /// root denials; it cannot be populated from a resolved alias.
+#[derive(Clone)]
 pub struct Status {
     pub code: Code,
     pub message: Text,
@@ -233,8 +234,6 @@ enum ReadKind {
     Delete,
     OpenStream,
     List,
-    #[allow(dead_code)]
-    NoChange,
 }
 
 /// The interceptor has not authorized a write. The handler still needs
@@ -265,14 +264,24 @@ pub enum Step {
 /// Return one coherent observation at the requested revision.
 #[must_use]
 pub struct Read {
+    /// The row to observe.
     name: Name,
+    /// What the method acts on. It differs when a requirement on another
+    /// request field is the one that needs a row.
+    effect: Name,
+    /// Every requirement already holds without row facts.
+    settled: bool,
     revision: Text,
     subject: Text,
     predicates: Vec<Text>,
     evaluations: Vec<Evaluation>,
     rules: Vec<Rule>,
     errors: ErrorPolicy,
+    /// The key that needs the row, beside `extra_keys` on the same target.
+    key: Text,
     denial: Status,
+    /// Every failure reports `denial` as it stands.
+    opaque: bool,
     disclose_missing: bool,
     kind: ReadKind,
     allow_missing: bool,
@@ -282,7 +291,6 @@ pub struct Read {
 }
 
 pub enum Effect {
-    #[allow(dead_code)]
     NoChange,
     Read(Name),
     List(Name),
@@ -365,7 +373,6 @@ fn finish_allow(
         ReadKind::Delete => Effect::Delete(target.clone()),
         ReadKind::OpenStream => Effect::OpenStream,
         ReadKind::List => Effect::List(target.clone()),
-        ReadKind::NoChange => Effect::NoChange,
         ReadKind::Read => Effect::Read(target.clone()),
     };
     Ok(Outcome::one(effect))
@@ -392,6 +399,14 @@ impl Read {
         &self.evaluations
     }
 
+    fn refuse(&self, key: &Text) -> Status {
+        if self.opaque {
+            self.denial.clone()
+        } else {
+            self.denial.with_permission(key)
+        }
+    }
+
     pub fn finish(self, observation: Observation) -> Result<Outcome, Status> {
         if observation.revision != self.revision || observation.name != self.name {
             return Err(Status::fault(&self.denial.domain));
@@ -399,13 +414,9 @@ impl Read {
         match observation.row {
             Presence::Absent | Presence::NonMember => {
                 let unknown = Facts::unknown();
-                let primary_ok = policy::decide(
-                    &self.rules,
-                    &self.denial.permission,
-                    &self.name,
-                    &unknown,
-                    self.errors,
-                ) == Decision::Allow;
+                let primary_ok = self.settled
+                    || policy::decide(&self.rules, &self.key, &self.name, &unknown, self.errors)
+                        == Decision::Allow;
                 let extra_fail = failed_extra(
                     &self.rules,
                     &self.extra_keys,
@@ -421,11 +432,11 @@ impl Read {
                             self.validate_only,
                             self.invalid,
                             &self.denial.domain,
-                            &self.name,
+                            &self.effect,
                         );
                     }
                     if let Some(key) = extra_fail {
-                        return Err(self.denial.with_permission(&key));
+                        return Err(self.refuse(&key));
                     }
                     return Err(self.denial);
                 }
@@ -436,31 +447,27 @@ impl Read {
                             self.validate_only,
                             self.invalid,
                             &self.denial.domain,
-                            &self.name,
+                            &self.effect,
                         );
                     }
                     if let Some(key) = extra_fail {
-                        return Err(self.denial.with_permission(&key));
+                        return Err(self.refuse(&key));
                     }
                     return Err(self.denial);
                 }
                 if self.disclose_missing {
                     Err(Status::not_found(&self.denial.domain))
                 } else if let Some(key) = extra_fail {
-                    Err(self.denial.with_permission(&key))
+                    Err(self.refuse(&key))
                 } else {
                     Err(self.denial)
                 }
             }
             Presence::Member(facts) => {
-                let decision = policy::decide(
-                    &self.rules,
-                    &self.denial.permission,
-                    &self.name,
-                    &facts,
-                    self.errors,
-                );
-                if decision != Decision::Allow {
+                let primary_ok = self.settled
+                    || policy::decide(&self.rules, &self.key, &self.name, &facts, self.errors)
+                        == Decision::Allow;
+                if !primary_ok {
                     return Err(self.denial);
                 }
                 let extra = failed_extra(
@@ -471,14 +478,14 @@ impl Read {
                     self.errors,
                 );
                 if let Some(key) = extra {
-                    return Err(self.denial.with_permission(&key));
+                    return Err(self.refuse(&key));
                 }
                 finish_allow(
                     self.kind,
                     self.validate_only,
                     self.invalid,
                     &self.denial.domain,
-                    &self.name,
+                    &self.effect,
                 )
             }
         }
@@ -501,7 +508,7 @@ fn universal(rules: &[Rule], key: &Text, pattern: &Pattern) -> bool {
             if rule.effect == policy::Effect::Forbid {
                 return false;
             }
-            if !rule.private
+            if !rule.is_hidden(key)
                 && !rule.may_error
                 && rule.predicate.is_none()
                 && pattern.covered_by(&rule.scope)
@@ -525,7 +532,7 @@ fn can_disclose(rules: &[Rule], list: &Method, target: &Name, errors: ErrorPolic
         }
         checked = true;
         let site = match requirement.binding.target {
-            crate::descriptor::Target::Root => Name::root(),
+            Target::Root => Name::root(),
             _ => parent.clone(),
         };
         if !site.is_root() && !in_domain(&requirement.binding.target_patterns(), &site) {
@@ -548,30 +555,18 @@ fn in_domain(patterns: &[Pattern], name: &Name) -> bool {
     false
 }
 
-fn check_preview(check: &Check, rules: &[Rule], errors: ErrorPolicy) -> Preview {
-    match &check.address {
-        Address::Concrete(target) => policy::preview(rules, &check.permission.key, target, errors),
-        Address::Wildcard(pattern) => {
-            if universal(rules, &check.permission.key, pattern) {
-                Preview::Allowed
-            } else {
-                Preview::Refuse
-            }
-        }
-        Address::Unbound => Preview::Refuse,
-    }
-}
-
 fn search_filter_check(method: &Method, check: &Check) -> bool {
     if method.item_filter.is_none() {
         return false;
     }
-    if matches!(check.target, crate::descriptor::Target::Resource(_)) {
+    if check.target.is_resource() {
         return false;
     }
     matches!(check.address, Address::Wildcard(_))
 }
 
+/// A disclosable forbid that settles every matching parent. A private one
+/// would reveal itself by refusing up front (§4.3).
 fn campaign_forbid_covers(
     rules: &[Rule],
     key: &Text,
@@ -581,6 +576,7 @@ fn campaign_forbid_covers(
     for rule in rules {
         if rule.selects(key)
             && rule.effect == policy::Effect::Forbid
+            && !rule.is_hidden(key)
             && rule.predicate.is_none()
             && (!rule.may_error || errors == ErrorPolicy::FailClosed)
             && pattern.covered_by(&rule.scope)
@@ -604,21 +600,17 @@ fn scopes_touch(left: &Pattern, right: &Name) -> bool {
     true
 }
 
-fn private_touches(rules: &[Rule], check: &Check) -> bool {
-    if !matches!(check.address, Address::Wildcard(_)) {
+/// Whether a wildcard needs a proof over every match that private rules the
+/// deployment permits could falsify. The refusal is the same whether or not
+/// such a rule exists (§3.6).
+fn is_withheld(method: &Method, check: &Check, boundaries: &[Boundary]) -> bool {
+    let Address::Wildcard(pattern) = &check.address else {
+        return false;
+    };
+    if search_filter_check(method, check) || check.target.is_resource() {
         return false;
     }
-    let pattern = match &check.address {
-        Address::Wildcard(value) => value,
-        _ => return false,
-    };
-    for rule in rules.iter() {
-        if rule.private && rule.selects(&check.permission.key) && scopes_touch(pattern, &rule.scope)
-        {
-            return true;
-        }
-    }
-    false
+    policy::private_below(boundaries, &check.permission.key, pattern)
 }
 
 fn method_check_preview(
@@ -628,16 +620,13 @@ fn method_check_preview(
     errors: ErrorPolicy,
 ) -> Preview {
     if let Address::Wildcard(pattern) = &check.address {
-        if private_touches(rules, check) {
-            return Preview::Pending;
-        }
         if search_filter_check(method, check) {
             if campaign_forbid_covers(rules, &check.permission.key, pattern, errors) {
                 return Preview::Refuse;
             }
             return Preview::Pending;
         }
-        if matches!(check.target, crate::descriptor::Target::Resource(_)) {
+        if check.target.is_resource() {
             return Preview::Pending;
         }
         if !universal(rules, &check.permission.key, pattern) {
@@ -645,26 +634,26 @@ fn method_check_preview(
         }
         return Preview::Allowed;
     }
-    check_preview(check, rules, errors)
+    match &check.address {
+        Address::Concrete(target) => policy::preview(rules, &check.permission.key, target, errors),
+        _ => Preview::Refuse,
+    }
 }
 
 fn check_denial(domain: &Text, check: &Check) -> Status {
-    if matches!(check.target, crate::descriptor::Target::ParentOf(_)) {
-        if let Ok(name) = Name::parse(check.supplied.as_bytes()) {
-            let parent = name.parent();
-            let bytes = parent.to_bytes();
-            if bytes.is_empty() {
-                return Status::denied_diagnostic(domain, &check.permission.key, &Text::from(""));
-            }
-            if let Ok(prefix) = Text::parse(&bytes) {
-                return Status::denied_diagnostic(domain, &check.permission.key, &prefix);
-            }
-        }
+    // A name that was resolved is echoed whole, so that the status never
+    // shows where or at what depth it resolved (§4.3).
+    if !check.indirect
+        && let Target::ParentOf(_) = &check.target
+        && let Ok(name) = Name::parse(check.supplied.as_bytes())
+        && let Ok(prefix) = Text::parse(&name.parent().to_bytes())
+    {
+        return Status::denied_diagnostic(domain, &check.reported, &prefix);
     }
-    Status::denied(domain, &check.permission.key, &check.supplied)
+    Status::denied(domain, &check.reported, &check.supplied)
 }
 
-fn method_key(method: &Method) -> Text {
+pub(crate) fn method_key(method: &Method) -> Text {
     let mut fallback = Text::from("");
     let mut has_fallback = false;
     let mut chosen = Text::from("");
@@ -688,13 +677,35 @@ fn method_key(method: &Method) -> Text {
     }
 }
 
-fn first_bound_credential_denial(
-    plan: &request::Plan,
-    caller: &Caller,
+fn first_credential_denial(checks: &[Check], caller: &Caller, domain: &Text) -> Option<Status> {
+    for check in checks {
+        if !caller.credential.permits(&check.permission) {
+            return Some(check_denial(domain, check));
+        }
+    }
+    None
+}
+
+/// The first bound check that policy refuses without reading a row. An
+/// unbindable one is left for the caller to settle.
+fn first_bound_denial(
+    method: &Method,
+    checks: &[Check],
+    rules: &[Rule],
+    boundaries: &[Boundary],
+    errors: ErrorPolicy,
     domain: &Text,
 ) -> Option<Status> {
-    for check in plan.operation.iter() {
-        if !caller.credential.permits(&check.permission) {
+    for check in checks {
+        if matches!(check.address, Address::Unbound) {
+            continue;
+        }
+        if is_withheld(method, check, boundaries)
+            || matches!(
+                method_check_preview(method, check, rules, errors),
+                Preview::Refuse
+            )
+        {
             return Some(check_denial(domain, check));
         }
     }
@@ -703,19 +714,20 @@ fn first_bound_credential_denial(
 
 fn first_static_denial(
     method: &Method,
-    plan: &request::Plan,
+    checks: &[Check],
     rules: &[Rule],
+    boundaries: &[Boundary],
     errors: ErrorPolicy,
     domain: &Text,
 ) -> Option<Status> {
-    for check in plan.operation.iter() {
-        if matches!(check.address, Address::Unbound) {
-            return Some(check_denial(domain, check));
-        }
-        if matches!(
-            method_check_preview(method, check, rules, errors),
-            Preview::Refuse
-        ) {
+    for check in checks {
+        if matches!(check.address, Address::Unbound)
+            || is_withheld(method, check, boundaries)
+            || matches!(
+                method_check_preview(method, check, rules, errors),
+                Preview::Refuse
+            )
+        {
             return Some(check_denial(domain, check));
         }
     }
@@ -724,24 +736,24 @@ fn first_static_denial(
 
 fn pending_index(
     method: &Method,
-    plan: &request::Plan,
+    checks: &[Check],
     rules: &[Rule],
     errors: ErrorPolicy,
 ) -> Option<usize> {
-    pending_index_after(method, plan, 0, rules, errors)
+    pending_index_after(method, checks, 0, rules, errors)
 }
 
 fn pending_index_after(
     method: &Method,
-    plan: &request::Plan,
+    checks: &[Check],
     start: usize,
     rules: &[Rule],
     errors: ErrorPolicy,
 ) -> Option<usize> {
     let mut index = start;
-    while index < plan.operation.len() {
+    while index < checks.len() {
         if matches!(
-            method_check_preview(method, &plan.operation[index], rules, errors),
+            method_check_preview(method, &checks[index], rules, errors),
             Preview::Pending
         ) {
             return Some(index);
@@ -854,7 +866,7 @@ fn contains_rpc(method: &Method, values: &[Text]) -> bool {
 }
 
 fn is_batch(method: &Method, plan: &request::Plan) -> bool {
-    !plan.items.is_empty() || plan.partial || method.batch.is_some()
+    !plan.items.is_empty() || method.batch.is_some()
 }
 
 fn is_partial(method: &Method, plan: &request::Plan) -> bool {
@@ -867,285 +879,348 @@ fn is_partial(method: &Method, plan: &request::Plan) -> bool {
     }
 }
 
-fn batch_primary_key(method: &Method) -> Text {
-    method_key(method)
-}
-
-fn pattern_diagnostic(pattern: &Pattern) -> Text {
-    let mut joined = Text::from("");
-    let mut i = 0;
-    while i < pattern.atoms.len() {
-        let part = match &pattern.atoms[i] {
-            crate::Atom::Literal(value) => value.clone(),
-            crate::Atom::Id(_) => Text::from("-"),
-        };
-        if i > 0 {
-            joined = joined.join("/", &part);
-        } else {
-            joined = part;
-        }
-        i += 1;
-    }
-    joined
-}
-
+/// An atomic refusal names the batch's parent as supplied, never an item.
 fn batch_denial(domain: &Text, plan: &request::Plan, key: &Text) -> Status {
-    let parent = match &plan.parent {
-        Some(Address::Concrete(name)) => match Text::parse(&name.to_bytes()) {
-            Ok(value) => value,
-            Err(_) => Text::from(""),
-        },
-        Some(Address::Wildcard(pattern)) => pattern_diagnostic(pattern),
-        _ => Text::from(""),
-    };
-    Status::denied(domain, key, &parent)
+    match &plan.parent {
+        Some(check) => Status::denied(domain, key, &check.supplied),
+        None => Status::denied(domain, key, &Text::from("")),
+    }
 }
 
-fn universal_parent_ok(
-    method: &Method,
-    plan: &request::Plan,
-    rules: &[Rule],
-    errors: ErrorPolicy,
-) -> bool {
-    let parent = match &plan.parent {
-        Some(Address::Concrete(name)) => name.clone(),
-        Some(Address::Wildcard(_)) => Name::root(),
-        _ => Name::root(),
-    };
-    for requirement in method.requirements.iter() {
-        let site = match requirement.binding.target {
-            crate::descriptor::Target::Root => Name::root(),
-            _ => parent.clone(),
+/// Whether a binding can only name the service root or a child of it.
+fn binds_at_root(binding: &Binding) -> bool {
+    for pattern in binding.patterns.iter() {
+        let at_root = match binding.target {
+            Target::Root => true,
+            Target::Parent(_) => pattern.atoms.is_empty(),
+            Target::Resource(_) | Target::ParentOf(_) => pattern.parent().atoms.is_empty(),
         };
-        let view = policy::preview(rules, &requirement.permission.key, &site, errors);
-        if !matches!(view, Preview::Allowed) {
+        if !at_root {
             return false;
         }
     }
     true
 }
 
+/// Whether the caller's grants settle `key` one way for every candidate,
+/// whatever private rules exist.
+fn holds_everywhere(
+    rules: &[Rule],
+    boundaries: &[Boundary],
+    key: &Text,
+    candidates: &[Pattern],
+) -> bool {
+    for range in candidates {
+        if !universal(rules, key, range) || policy::private_below(boundaries, key, range) {
+            return false;
+        }
+    }
+    !candidates.is_empty()
+}
+
+fn denied_everywhere(
+    rules: &[Rule],
+    key: &Text,
+    candidates: &[Pattern],
+    errors: ErrorPolicy,
+) -> bool {
+    for range in candidates {
+        if !campaign_forbid_covers(rules, key, range, errors) {
+            return false;
+        }
+    }
+    !candidates.is_empty()
+}
+
+/// Whether a served read observes every name a range matches, so that the
+/// absence of one tells the caller nothing new (§4.3).
+fn observes_range(
+    method: &Method,
+    range: &Pattern,
+    rules: &[Rule],
+    boundaries: &[Boundary],
+) -> bool {
+    let mut proved = false;
+    for requirement in method.requirements.iter() {
+        if requirement.condition.is_some() {
+            continue;
+        }
+        let key = &requirement.permission.key;
+        let site = match &requirement.binding.target {
+            Target::Root => Pattern { atoms: Vec::new() },
+            Target::Resource(_) => range.clone(),
+            Target::Parent(_) | Target::ParentOf(_) => range.parent(),
+        };
+        if !binds_range(&requirement.binding, &site)
+            || !universal(rules, key, &site)
+            || policy::private_below(boundaries, key, &site)
+        {
+            return false;
+        }
+        proved = true;
+    }
+    proved
+}
+
+fn binds_range(binding: &Binding, site: &Pattern) -> bool {
+    for pattern in binding.target_patterns().iter() {
+        if pattern.overlaps(site) {
+            return true;
+        }
+    }
+    binding.target.is_root()
+}
+
+/// Whether every item the method could take has the service root as its
+/// parent: it is root-bound or names a top-level resource.
+fn items_at_root(method: &Method) -> bool {
+    if let Some(address) = &method.address {
+        return address.binding.per_item && binds_at_root(&address.binding);
+    }
+    let mut seen = false;
+    for requirement in method.requirements.iter() {
+        if requirement.binding.per_item {
+            if !binds_at_root(&requirement.binding) {
+                return false;
+            }
+            seen = true;
+        }
+    }
+    seen
+}
+
+/// Where a batch's items all live: its parent, or the service root when they
+/// can live nowhere else. A malformed parent bounds nothing.
+fn batch_region(method: &Method, plan: &request::Plan) -> Option<Pattern> {
+    match &plan.parent {
+        Some(check) => match &check.address {
+            Address::Concrete(name) => Some(Pattern::exactly(name)),
+            Address::Wildcard(pattern) => Some(pattern.clone()),
+            Address::Missing(_) | Address::Unbound => None,
+        },
+        None if items_at_root(method) => Some(Pattern { atoms: Vec::new() }),
+        None => None,
+    }
+}
+
+/// Whether a key holds at the region and at everything below it, whatever
+/// private rules the deployment permits there.
+fn holds_below(rules: &[Rule], boundaries: &[Boundary], key: &Text, region: &Pattern) -> bool {
+    for rule in rules {
+        if rule.effect == policy::Effect::Forbid
+            && rule.selects(key)
+            && scopes_touch(region, &rule.scope)
+        {
+            return false;
+        }
+    }
+    universal(rules, key, region) && !policy::private_below(boundaries, key, region)
+}
+
+/// An item that cannot be bound is reported as malformed only to a caller who
+/// holds every key it would require throughout the batch's region (§4.3).
+fn may_report_unbindable(
+    region: &Option<Pattern>,
+    item: &request::Item,
+    rules: &[Rule],
+    boundaries: &[Boundary],
+) -> bool {
+    let Some(region) = region else {
+        return false;
+    };
+    for check in item.checks.iter() {
+        let key = &check.permission.key;
+        let holds = if check.target.is_root() {
+            universal(rules, key, &Pattern { atoms: Vec::new() })
+        } else {
+            holds_below(rules, boundaries, key, region)
+        };
+        if !holds {
+            return false;
+        }
+    }
+    !item.checks.is_empty() || item.address.is_some()
+}
+
 fn item_target(item: &request::Item) -> Option<Name> {
+    if let Some(Address::Concrete(name)) = &item.address {
+        return Some(name.clone());
+    }
     for check in item.checks.iter() {
         if let Address::Concrete(name) = &check.address {
             return Some(name.clone());
         }
     }
-    match &item.address {
-        Address::Concrete(name) => Some(name.clone()),
-        _ => None,
-    }
-}
-
-fn operation_of_item(method: &Method, item: &request::Item) -> Option<Standard> {
-    let address = match &method.address {
-        Some(value) => value,
-        None => return None,
-    };
-    let _ = item;
-    Some(address.operation)
+    None
 }
 
 fn item_effect(method: &Method, item: &request::Item) -> Option<Effect> {
-    let target = match item_target(item) {
-        Some(value) => value,
-        None => return None,
+    let Some(target) = item_target(item) else {
+        return None;
     };
-    let operation = operation_of_item(method, item);
-    match operation {
-        Some(Standard::Get) | Some(Standard::BatchGet) => Some(Effect::Read(target)),
-        Some(Standard::Create)
-        | Some(Standard::Update)
-        | Some(Standard::BatchCreate)
-        | Some(Standard::BatchUpdate) => Some(Effect::Write(target)),
-        Some(Standard::Delete) | Some(Standard::BatchDelete) => Some(Effect::Delete(target)),
-        Some(Standard::List) => Some(Effect::List(target)),
+    match read_kind(method) {
+        ReadKind::Read => Some(Effect::Read(target)),
+        ReadKind::Write => Some(Effect::Write(target)),
+        ReadKind::Delete => Some(Effect::Delete(target)),
+        ReadKind::List => Some(Effect::List(target)),
+        ReadKind::OpenStream => None,
+    }
+}
+
+fn item_unbound(item: &request::Item) -> bool {
+    if item.is_unnamed() {
+        return true;
+    }
+    for check in item.checks.iter() {
+        if matches!(check.address, Address::Unbound) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Why an item is denied on the targets it binds, as its singular method
+/// would report it. Nothing resolves an item's open predicate later.
+fn item_denial(
+    method: &Method,
+    item: &request::Item,
+    caller: &Caller,
+    rules: &[Rule],
+    boundaries: &[Boundary],
+    errors: ErrorPolicy,
+    domain: &Text,
+) -> Option<Status> {
+    if let Some(status) = first_credential_denial(&item.checks, caller, domain) {
+        return Some(status);
+    }
+    if let Some(status) =
+        first_bound_denial(method, &item.checks, rules, boundaries, errors, domain)
+    {
+        return Some(status);
+    }
+    match pending_index(method, &item.checks, rules, errors) {
+        Some(open) => Some(check_denial(domain, &item.checks[open])),
         None => None,
     }
 }
 
-fn item_has_refusal(item: &request::Item, rules: &[Rule], errors: ErrorPolicy) -> bool {
-    for check in item.checks.iter() {
-        if matches!(check.address, Address::Unbound) {
-            return true;
-        }
-        if matches!(check_preview(check, rules, errors), Preview::Refuse) {
-            return true;
-        }
-    }
-    false
-}
-
-fn item_has_pending(item: &request::Item, rules: &[Rule], errors: ErrorPolicy) -> bool {
-    for check in item.checks.iter() {
-        if matches!(check_preview(check, rules, errors), Preview::Pending) {
-            return true;
-        }
-    }
-    false
-}
-
-fn item_allowed_static(item: &request::Item, rules: &[Rule], errors: ErrorPolicy) -> bool {
-    for check in item.checks.iter() {
-        if !matches!(check_preview(check, rules, errors), Preview::Allowed) {
-            return false;
-        }
-    }
-    true
-}
-
-fn item_supplied(item: &request::Item) -> Text {
-    for check in item.checks.iter() {
-        if !check.supplied.is_empty() {
-            return check.supplied.clone();
-        }
-    }
-    Text::from("")
-}
-
-fn batch_item_denial(domain: &Text, item: &request::Item, key: &Text) -> Status {
-    let supplied = item_supplied(item);
-    Status::denied(domain, key, &supplied)
-}
-
-fn batch_outer_gate(
+/// The status of one item, in the order of §4.3: authorization of what it
+/// binds, then whether it binds at all, then its validity.
+fn item_status(
+    catalog: &Catalog,
     method: &Method,
-    plan: &request::Plan,
+    region: &Option<Pattern>,
+    item: &request::Item,
     caller: &Caller,
     rules: &[Rule],
+    boundaries: &[Boundary],
     errors: ErrorPolicy,
     domain: &Text,
     key: &Text,
-) -> Result<(), Status> {
-    for check in plan.operation.iter() {
-        if matches!(check.address, Address::Unbound) {
-            return Err(check_denial(domain, check));
+) -> Option<Status> {
+    if has_missing(&item.checks) {
+        if let Some(status) = first_credential_denial(&item.checks, caller, domain) {
+            return Some(status);
         }
-        if !caller.credential.permits(&check.permission) {
-            return Err(check_denial(domain, check));
+        if let Some(status) = miss_denial(
+            catalog,
+            method,
+            &item.checks,
+            rules,
+            boundaries,
+            errors,
+            domain,
+        ) {
+            return Some(status);
         }
-        match method_check_preview(method, check, rules, errors) {
-            Preview::Refuse => return Err(check_denial(domain, check)),
-            Preview::Pending => return Err(batch_denial(domain, plan, key)),
-            Preview::Allowed => {}
-        }
+        return Some(Status::not_found(domain));
     }
-    Ok(())
+    if let Some(status) = item_denial(method, item, caller, rules, boundaries, errors, domain) {
+        return Some(status);
+    }
+    if item_unbound(item) {
+        if may_report_unbindable(region, item, rules, boundaries) {
+            return Some(Status::invalid_argument(domain));
+        }
+        for check in item.checks.iter() {
+            if matches!(check.address, Address::Unbound) {
+                return Some(check_denial(domain, check));
+            }
+        }
+        return Some(Status::denied(domain, key, &Text::from("")));
+    }
+    if item.invalid {
+        return Some(Status::invalid_argument(domain));
+    }
+    None
 }
 
-fn item_unbound(item: &request::Item) -> bool {
-    for check in item.checks.iter() {
-        if matches!(check.address, Address::Unbound) {
-            return true;
-        }
-    }
-    false
-}
-
-fn item_credential_denied(item: &request::Item, caller: &Caller) -> bool {
-    for check in item.checks.iter() {
-        if !caller.credential.permits(&check.permission) {
-            return true;
-        }
-    }
-    false
-}
-
-fn batch_scan_static(
-    items: &[request::Item],
-    caller: &Caller,
-    rules: &[Rule],
-    errors: ErrorPolicy,
-) -> (bool, bool, bool) {
-    let mut refused = false;
-    let mut pending = false;
-    let mut unbound = false;
-    for item in items.iter() {
-        if item_unbound(item) {
-            unbound = true;
-        }
-        if item_credential_denied(item, caller) || item_has_refusal(item, rules, errors) {
-            refused = true;
-        }
-        if item_has_pending(item, rules, errors) {
-            pending = true;
-        }
-    }
-    (refused, pending, unbound)
-}
-
-fn batch_all_authorized(items: &[request::Item], rules: &[Rule], errors: ErrorPolicy) -> bool {
-    for item in items.iter() {
-        if !item_allowed_static(item, rules, errors) {
-            return false;
-        }
-    }
-    true
-}
-
-fn atomic_batch_effects(
+/// Every item must pass. A denial anywhere outranks a malformed item, and
+/// neither says which item it was.
+fn atomic_batch_outcome(
     method: &Method,
+    statuses: &[Option<Status>],
     plan: &request::Plan,
-    rules: &[Rule],
-    errors: ErrorPolicy,
     domain: &Text,
     key: &Text,
-) -> Result<Vec<Effect>, Status> {
+) -> Result<Outcome, Status> {
+    let mut malformed = plan.invalid;
+    let mut missing = false;
+    let mut index = 0;
+    while index < statuses.len() {
+        if let Some(status) = &statuses[index] {
+            match status.code {
+                Code::PermissionDenied => return Err(batch_denial(domain, plan, key)),
+                Code::NotFound => missing = true,
+                _ => malformed = true,
+            }
+        }
+        index += 1;
+    }
+    if malformed {
+        return Err(Status::invalid_argument(domain));
+    }
+    if missing {
+        return Err(Status::not_found(domain));
+    }
+    Ok(Outcome {
+        effects: batch_effects(method, &plan.items),
+        failed_requests: Vec::new(),
+    })
+}
+
+fn batch_effects(method: &Method, items: &[request::Item]) -> Vec<Effect> {
     let mut effects = Vec::new();
-    for item in plan.items.iter() {
-        if item.invalid {
-            return Err(Status::invalid_argument(domain));
-        }
-        if !item_allowed_static(item, rules, errors) {
-            return Err(batch_denial(domain, plan, key));
-        }
+    for item in items.iter() {
         if let Some(effect) = item_effect(method, item) {
             effects.push(effect);
         }
     }
-    Ok(effects)
+    effects
 }
 
+/// Each failure is reported at its request index.
 fn partial_batch_outcome(
     method: &Method,
+    statuses: &[Option<Status>],
     plan: &request::Plan,
-    caller: &Caller,
-    rules: &[Rule],
-    errors: ErrorPolicy,
     domain: &Text,
-    key: &Text,
 ) -> Result<Outcome, Status> {
     let mut effects = Vec::new();
     let mut failed = Vec::new();
-    let universal = universal_parent_ok(method, plan, rules, errors);
     let mut index = 0;
-    while index < plan.items.len() {
-        let item = &plan.items[index];
-        let status = if item.invalid {
-            Some(Status::invalid_argument(domain))
-        } else if item_unbound(item) {
-            if universal {
-                Some(Status::invalid_argument(domain))
-            } else {
-                Some(batch_item_denial(domain, item, key))
-            }
-        } else if item_credential_denied(item, caller) || !item_allowed_static(item, rules, errors)
-        {
-            Some(batch_item_denial(domain, item, key))
-        } else {
-            None
-        };
-        match status {
-            Some(code) => failed.push((index, code)),
+    while index < statuses.len() {
+        match &statuses[index] {
+            Some(status) => failed.push((index, status.clone())),
             None => {
-                if let Some(effect) = item_effect(method, item) {
+                if let Some(effect) = item_effect(method, &plan.items[index]) {
                     effects.push(effect);
                 }
             }
         }
         index += 1;
     }
-    if !plan.items.is_empty() && failed.len() == plan.items.len() {
+    if failed.len() == plan.items.len() {
         return Err(Status::aborted(domain));
     }
     Ok(Outcome {
@@ -1154,72 +1229,58 @@ fn partial_batch_outcome(
     })
 }
 
+/// The batch steps of §4.3.
 fn authorize_batch(
+    catalog: &Catalog,
     method: &Method,
     plan: &request::Plan,
     caller: &Caller,
     rules: &[Rule],
+    boundaries: &[Boundary],
     errors: ErrorPolicy,
     handlers: &Handlers,
     domain: &Text,
 ) -> Result<Proceed, Status> {
-    let key = batch_primary_key(method);
-    if let Err(status) = batch_outer_gate(method, plan, caller, rules, errors, domain, &key) {
+    let key = method_key(method);
+    if let Some(status) = first_credential_denial(&plan.operation, caller, domain) {
         return Err(status);
+    }
+    if let Some(status) =
+        first_static_denial(method, &plan.operation, rules, boundaries, errors, domain)
+    {
+        return Err(status);
+    }
+    if pending_index(method, &plan.operation, rules, errors).is_some() {
+        return Err(batch_denial(domain, plan, &key));
     }
     let partial = is_partial(method, plan);
     if partial && !contains_rpc(method, &handlers.partial_batches) {
         return Err(batch_denial(domain, plan, &key));
     }
+    let region = batch_region(method, plan);
     if plan.items.is_empty() {
-        if universal_parent_ok(method, plan, rules, errors) {
+        let disclose = match &plan.blank {
+            Some(blank) => may_report_unbindable(&region, blank, rules, boundaries),
+            None => false,
+        };
+        if disclose {
             return Err(Status::invalid_argument(domain));
         }
         return Err(batch_denial(domain, plan, &key));
     }
-    if !partial {
-        let (refused, pending, unbound) = batch_scan_static(&plan.items, caller, rules, errors);
-        if refused || pending {
-            return Err(batch_denial(domain, plan, &key));
-        }
-        if unbound {
-            if universal_parent_ok(method, plan, rules, errors) {
-                return Err(Status::invalid_argument(domain));
-            }
-            return Err(batch_denial(domain, plan, &key));
-        }
-        if plan.invalid {
-            if !batch_all_authorized(&plan.items, rules, errors) {
-                return Err(batch_denial(domain, plan, &key));
-            }
-            return Err(Status::invalid_argument(domain));
-        }
-        for item in plan.items.iter() {
-            if item.invalid {
-                if !batch_all_authorized(&plan.items, rules, errors) {
-                    return Err(batch_denial(domain, plan, &key));
-                }
-                return Err(Status::invalid_argument(domain));
-            }
-        }
-        let effects = match atomic_batch_effects(method, plan, rules, errors, domain, &key) {
-            Ok(value) => value,
-            Err(status) => return Err(status),
-        };
-        return Ok(Proceed {
-            obligations: Vec::new(),
-            next: Step::Complete(Outcome {
-                effects,
-                failed_requests: Vec::new(),
-            }),
-        });
+    let mut statuses = Vec::new();
+    for item in plan.items.iter() {
+        statuses.push(item_status(
+            catalog, method, &region, item, caller, rules, boundaries, errors, domain, &key,
+        ));
     }
-    let outcome = match partial_batch_outcome(method, plan, caller, rules, errors, domain, &key) {
-        Ok(value) => value,
-        Err(status) => return Err(status),
-    };
     let mut obligations = Vec::new();
-    obligations.push(Obligation::PartialBatch);
+    let outcome = if partial {
+        obligations.push(Obligation::PartialBatch);
+        partial_batch_outcome(method, &statuses, plan, domain)?
+    } else {
+        atomic_batch_outcome(method, &statuses, plan, domain, &key)?
+    };
     Ok(Proceed {
         obligations,
         next: Step::Complete(outcome),
@@ -1228,10 +1289,8 @@ fn authorize_batch(
 
 fn wildcard_get(method: &Method) -> bool {
     for requirement in method.requirements.iter() {
-        if matches!(
-            requirement.binding.target,
-            crate::descriptor::Target::Resource(_)
-        ) && !requirement.binding.wildcard_variables.is_empty()
+        if matches!(requirement.binding.target, Target::Resource(_))
+            && !requirement.binding.wildcard_variables.is_empty()
         {
             return true;
         }
@@ -1316,6 +1375,14 @@ impl Server {
         Ok(())
     }
 
+    /// Where private rules may sit. Direct deployments cannot hold any.
+    fn boundaries(&self) -> &[Boundary] {
+        match self.projection {
+            Projection::Direct => &[],
+            Projection::Indexed { .. } => &self.policy.boundaries,
+        }
+    }
+
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
     }
@@ -1328,11 +1395,13 @@ impl Server {
         snapshot: &crate::context::Snapshot,
         aliases: &[Alias],
     ) -> Result<crate::context::Response, crate::context::ContextError> {
-        let rules =
-            match policy::effective_grants(&self.catalog, &self.policy, caller, &self.projection) {
-                Ok(rules) => rules,
-                Err(_) => return Err(crate::context::ContextError::InvalidQuery),
-            };
+        let Ok(rules) =
+            policy::effective_grants(&self.catalog, &self.policy, caller, &self.projection)
+        else {
+            // A bad query is the caller's error even while the server is at fault.
+            crate::context::validate_query(&self.catalog, query, aliases)?;
+            return Err(crate::context::ContextError::Fault);
+        };
         let etag = self.catalog.etag();
         crate::context::project(
             &self.catalog,
@@ -1343,8 +1412,36 @@ impl Server {
             &caller.subject_context,
             aliases,
             &self.projection,
-            self.errors,
+            self.boundaries(),
         )
+    }
+
+    /// The status of a request whose indirect name resolved to nothing.
+    fn zero_match(
+        &self,
+        method: &Method,
+        plan: &request::Plan,
+        rules: &[Rule],
+        domain: &Text,
+    ) -> Result<Proceed, Status> {
+        if let Some(status) = miss_denial(
+            &self.catalog,
+            method,
+            &plan.operation,
+            rules,
+            self.boundaries(),
+            self.errors,
+            domain,
+        ) {
+            return Err(status);
+        }
+        if method.item_filter.is_some() {
+            return Err(check_denial(domain, &plan.operation[0]));
+        }
+        if plan.allow_missing && read_kind(method) == ReadKind::Delete {
+            return Ok(complete(Vec::new(), Effect::NoChange));
+        }
+        Err(Status::not_found(domain))
     }
 
     fn may_report_missing(&self, rules: &[Rule], check: &Check, target: &Name) -> bool {
@@ -1427,12 +1524,14 @@ impl Server {
         else {
             return Err(Status::denied(&domain, &key, &empty));
         };
-        if is_batch(method, &plan) || is_partial(method, &plan) {
+        if is_batch(method, &plan) {
             return authorize_batch(
+                &self.catalog,
                 method,
                 &plan,
                 caller,
                 &rules,
+                self.boundaries(),
                 self.errors,
                 &self.handlers,
                 &domain,
@@ -1444,20 +1543,31 @@ impl Server {
         if method.item_filter.is_some() && !contains_rpc(method, &self.handlers.item_filters) {
             return Err(check_denial(&domain, &plan.operation[0]));
         }
-        if let Some(status) = first_bound_credential_denial(&plan, caller, &domain) {
+        if let Some(status) = first_credential_denial(&plan.operation, caller, &domain) {
             return Err(status);
         }
-        if let Some(status) = first_static_denial(method, &plan, &rules, self.errors, &domain) {
+        if has_missing(&plan.operation) {
+            return self.zero_match(method, &plan, &rules, &domain);
+        }
+        if let Some(status) = first_static_denial(
+            method,
+            &plan.operation,
+            &rules,
+            self.boundaries(),
+            self.errors,
+            &domain,
+        ) {
             return Err(status);
         }
-        let Some(chosen) = pending_index(method, &plan, &rules, self.errors) else {
-            return self.authorize_without_pending(method, &plan, rules, caller, revision, &domain);
+        let Some(chosen) = pending_index(method, &plan.operation, &rules, self.errors) else {
+            return self.authorize_settled(method, &plan, rules, caller, revision, &domain);
         };
         let check = &plan.operation[chosen];
         if let Address::Wildcard(pattern) = &check.address {
             // A wildcard has no single row to read, so nothing could settle a
             // second open requirement, and its obligation would be lost.
-            if let Some(open) = pending_index_after(method, &plan, chosen + 1, &rules, self.errors)
+            if let Some(open) =
+                pending_index_after(method, &plan.operation, chosen + 1, &rules, self.errors)
             {
                 return Err(check_denial(&domain, &plan.operation[open]));
             }
@@ -1470,7 +1580,6 @@ impl Server {
             Address::Concrete(name) => name.clone(),
             _ => return Err(check_denial(&domain, check)),
         };
-        let kind = read_kind_for_maybe_custom(method);
         let extra = extra_pending_keys(method, &plan, chosen, &rules, self.errors);
         let denial = check_denial(&domain, check);
         let disclose_missing = self.may_report_missing(&rules, check, &target);
@@ -1478,16 +1587,20 @@ impl Server {
             revision: Text::from(revision),
             subject: caller.subject_context.clone(),
             name: target.clone(),
+            effect: acted_on(&plan, &target),
+            settled: false,
             rules,
             errors: self.errors,
+            key: check.permission.key.clone(),
             denial,
+            opaque: reports_update_only(&plan, check),
             predicates: Vec::new(),
             evaluations: Vec::new(),
             disclose_missing,
-            kind,
+            kind: pending_kind(method),
             allow_missing: plan.allow_missing,
             validate_only: plan.validate_only,
-            invalid: plan.invalid,
+            invalid: is_malformed(&plan),
             extra_keys: extra,
         };
         let mut obligations = Vec::new();
@@ -1525,7 +1638,7 @@ impl Server {
                 next: Step::Complete(Outcome::one(Effect::ListRange(pattern.clone()))),
             });
         }
-        if matches!(check.target, crate::descriptor::Target::Resource(_)) {
+        if check.target.is_resource() {
             if !contains_rpc(method, &self.handlers.wildcard_gets) {
                 return Err(check_denial(domain, check));
             }
@@ -1542,7 +1655,9 @@ impl Server {
         Err(check_denial(domain, check))
     }
 
-    fn authorize_without_pending(
+    /// Every requirement holds. What remains is the handler's filter, and the
+    /// row itself where the method acts on one.
+    fn authorize_settled(
         &self,
         method: &Method,
         plan: &request::Plan,
@@ -1551,160 +1666,206 @@ impl Server {
         revision: &str,
         domain: &Text,
     ) -> Result<Proceed, Status> {
-        let Some(address) = &method.address else {
-            return self
-                .authorize_custom_without_pending(method, plan, rules, caller, revision, domain);
-        };
-        let source = &plan.operation[0];
-        let kind = read_kind_for(address.operation);
-        if method.server_streaming {
-            return Ok(Proceed {
-                obligations: Vec::new(),
-                next: Step::Complete(Outcome::one(Effect::OpenStream)),
-            });
-        }
-        if address.operation == Standard::List {
-            return authorize_list_without_pending(method, source, domain);
-        }
-        if let Address::Wildcard(pattern) = &source.address {
-            return self.authorize_wildcard_without_pending(method, source, pattern, domain);
-        }
-        let target = match &source.address {
-            Address::Concrete(name) => name.clone(),
-            Address::Wildcard(_) => return Err(check_denial(domain, source)),
-            Address::Unbound => return Err(check_denial(domain, source)),
-        };
-        let read = Read {
-            revision: Text::from(revision),
-            subject: caller.subject_context.clone(),
-            name: target,
-            rules,
-            errors: self.errors,
-            denial: check_denial(domain, source),
-            predicates: Vec::new(),
-            evaluations: Vec::new(),
-            disclose_missing: true,
-            kind,
-            allow_missing: plan.allow_missing,
-            validate_only: plan.validate_only,
-            invalid: plan.invalid,
-            extra_keys: Vec::new(),
-        };
-        Ok(Proceed {
-            obligations: Vec::new(),
-            next: Step::Read(read),
-        })
-    }
-
-    fn authorize_custom_without_pending(
-        &self,
-        method: &Method,
-        plan: &request::Plan,
-        rules: Vec<Rule>,
-        caller: &Caller,
-        revision: &str,
-        domain: &Text,
-    ) -> Result<Proceed, Status> {
-        if method.server_streaming {
-            return Ok(Proceed {
-                obligations: Vec::new(),
-                next: Step::Complete(Outcome::one(Effect::OpenStream)),
-            });
-        }
-        if plan.operation.is_empty() {
-            return Err(Status::denied(domain, &method_key(method), &Text::from("")));
-        }
-        let source = &plan.operation[0];
-        if let Address::Wildcard(pattern) = &source.address {
-            if method.item_filter.is_some() {
-                let mut obligations = Vec::new();
-                obligations.push(Obligation::FilterParents {
-                    key: source.permission.key.clone(),
-                    candidates: pattern.clone(),
-                });
-                maybe_push_item_filter(&mut obligations, &method.item_filter);
-                return Ok(Proceed {
-                    obligations,
-                    next: Step::Complete(Outcome::one(Effect::ListRange(pattern.clone()))),
-                });
-            }
-            if matches!(source.target, crate::descriptor::Target::Resource(_)) {
-                let mut obligations = Vec::new();
-                obligations.push(Obligation::Resolve {
-                    key: source.permission.key.clone(),
-                    candidates: pattern.clone(),
-                });
-                return Ok(Proceed {
-                    obligations,
-                    next: Step::Complete(Outcome::one(Effect::NoChange)),
-                });
-            }
-            return Err(check_denial(domain, source));
-        }
-        let Address::Concrete(target_name) = &source.address else {
-            return Err(check_denial(domain, source));
-        };
-        let target = target_name.clone();
         let mut obligations = Vec::new();
         maybe_push_item_filter(&mut obligations, &method.item_filter);
-        if method.item_filter.is_some()
-            && matches!(
-                source.target,
-                crate::descriptor::Target::Parent(_) | crate::descriptor::Target::Root
-            )
-        {
-            return Ok(Proceed {
-                obligations,
-                next: Step::Complete(Outcome::one(Effect::NoChange)),
-            });
+        if method.server_streaming {
+            return Ok(complete(obligations, Effect::OpenStream));
         }
-        let read = Read {
-            revision: Text::from(revision),
-            subject: caller.subject_context.clone(),
-            name: target,
-            rules,
-            errors: self.errors,
-            denial: check_denial(domain, source),
-            predicates: Vec::new(),
-            evaluations: Vec::new(),
-            disclose_missing: true,
-            kind: custom_read_kind(method),
-            allow_missing: plan.allow_missing,
-            validate_only: plan.validate_only,
-            invalid: plan.invalid,
-            extra_keys: Vec::new(),
+        // The caller holds the key at every match, so the range needs no row.
+        if let Some(range) = first_range(&plan.operation) {
+            return Ok(complete(obligations, Effect::ListRange(range)));
+        }
+        if method.item_filter.is_some() {
+            return Ok(complete(obligations, Effect::NoChange));
+        }
+        let source = &plan.operation[0];
+        let address = match &plan.target {
+            Some(address) => address,
+            None => &source.address,
         };
+        // A name no permission depends on is still validated, after them all.
+        let Address::Concrete(target) = address else {
+            return Err(Status::invalid_argument(domain));
+        };
+        let kind = read_kind(method);
+        if kind == ReadKind::List {
+            return Ok(complete(obligations, Effect::List(target.clone())));
+        }
         Ok(Proceed {
             obligations,
-            next: Step::Read(read),
+            next: Step::Read(Read {
+                revision: Text::from(revision),
+                subject: caller.subject_context.clone(),
+                name: target.clone(),
+                effect: target.clone(),
+                settled: true,
+                rules,
+                errors: self.errors,
+                key: source.permission.key.clone(),
+                denial: check_denial(domain, source),
+                opaque: source.reported != source.permission.key,
+                predicates: Vec::new(),
+                evaluations: Vec::new(),
+                disclose_missing: true,
+                kind,
+                allow_missing: plan.allow_missing,
+                validate_only: plan.validate_only,
+                invalid: plan.invalid,
+                extra_keys: Vec::new(),
+            }),
         })
     }
+}
 
-    fn authorize_wildcard_without_pending(
-        &self,
-        method: &Method,
-        source: &Check,
-        pattern: &Pattern,
-        domain: &Text,
-    ) -> Result<Proceed, Status> {
-        let allow_wildcard = matches!(source.target, crate::descriptor::Target::Resource(_));
-        if !allow_wildcard || !contains_rpc(method, &self.handlers.wildcard_gets) {
-            return Err(check_denial(domain, source));
+/// Whether a served Get or List observes every candidate of one range.
+fn range_observable(
+    catalog: &Catalog,
+    range: &Pattern,
+    rules: &[Rule],
+    boundaries: &[Boundary],
+) -> bool {
+    for method in catalog.methods() {
+        if (method.is_standard(Standard::Get) || method.is_standard(Standard::List))
+            && reads_range(catalog, method, range)
+            && observes_range(method, range, rules, boundaries)
+        {
+            return true;
         }
-        let mut obligations = Vec::new();
-        obligations.push(Obligation::Resolve {
-            key: source.permission.key.clone(),
-            candidates: pattern.clone(),
-        });
-        if let Some(filter) = &method.item_filter {
-            obligations.push(Obligation::FilterItems {
-                key: filter.key.clone(),
-            });
+    }
+    false
+}
+
+fn all_observable(
+    catalog: &Catalog,
+    ranges: &[Pattern],
+    rules: &[Rule],
+    boundaries: &[Boundary],
+) -> bool {
+    for range in ranges {
+        if !range.atoms.is_empty() && !range_observable(catalog, range, rules, boundaries) {
+            return false;
         }
-        Ok(Proceed {
-            obligations,
-            next: Step::Complete(Outcome::one(Effect::NoChange)),
-        })
+    }
+    !ranges.is_empty()
+}
+
+/// Whether one check leaves the caller free to learn that an indirect name
+/// resolved to nothing (§4.3).
+fn discloses_miss(
+    catalog: &Catalog,
+    method: &Method,
+    check: &Check,
+    rules: &[Rule],
+    boundaries: &[Boundary],
+    errors: ErrorPolicy,
+) -> bool {
+    let key = &check.permission.key;
+    let Address::Missing(ranges) = &check.address else {
+        if is_withheld(method, check, boundaries) {
+            return false;
+        }
+        return matches!(
+            method_check_preview(method, check, rules, errors),
+            Preview::Allowed
+        );
+    };
+    if denied_everywhere(rules, key, ranges, errors) {
+        return false;
+    }
+    if holds_everywhere(rules, boundaries, key, ranges) {
+        return true;
+    }
+    all_observable(catalog, ranges, rules, boundaries)
+}
+
+/// The first check that forbids reporting the miss, if any does.
+fn miss_denial(
+    catalog: &Catalog,
+    method: &Method,
+    checks: &[Check],
+    rules: &[Rule],
+    boundaries: &[Boundary],
+    errors: ErrorPolicy,
+    domain: &Text,
+) -> Option<Status> {
+    for check in checks {
+        if !discloses_miss(catalog, method, check, rules, boundaries, errors) {
+            return Some(check_denial(domain, check));
+        }
+    }
+    None
+}
+
+fn has_missing(checks: &[Check]) -> bool {
+    for check in checks {
+        if let Address::Missing(_) = &check.address {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a Get or List returns resources this range could name.
+fn reads_range(catalog: &Catalog, method: &Method, range: &Pattern) -> bool {
+    let Some(address) = &method.address else {
+        return false;
+    };
+    for resource in catalog.resources.iter() {
+        if resource.resource_type == address.resource_type {
+            return overlaps_any(&resource.patterns, range);
+        }
+    }
+    false
+}
+
+fn overlaps_any(patterns: &[Pattern], range: &Pattern) -> bool {
+    for pattern in patterns {
+        if pattern.overlaps(range) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What a singular method acts on, when a requirement on another request
+/// field is the one that needs `row`.
+fn acted_on(plan: &request::Plan, row: &Name) -> Name {
+    match &plan.target {
+        Some(Address::Concrete(name)) => name.clone(),
+        _ => row.clone(),
+    }
+}
+
+/// An upsert through an indirect name names its update in every refusal.
+fn reports_update_only(plan: &request::Plan, check: &Check) -> bool {
+    if plan.allow_missing {
+        return check.indirect;
+    }
+    false
+}
+
+fn pending_kind(method: &Method) -> ReadKind {
+    if method.server_streaming {
+        return ReadKind::OpenStream;
+    }
+    read_kind(method)
+}
+
+/// Whether the request is refused once every permission holds.
+fn is_malformed(plan: &request::Plan) -> bool {
+    if plan.invalid {
+        return true;
+    }
+    match &plan.target {
+        Some(Address::Unbound) => true,
+        _ => false,
+    }
+}
+
+fn complete(obligations: Vec<Obligation>, effect: Effect) -> Proceed {
+    Proceed {
+        obligations,
+        next: Step::Complete(Outcome::one(effect)),
     }
 }
 
@@ -1716,14 +1877,6 @@ fn maybe_push_item_filter(
         obligations.push(Obligation::FilterItems {
             key: perm.key.clone(),
         });
-    }
-}
-
-fn read_kind_for_method(server_streaming: bool, operation: Standard) -> ReadKind {
-    if server_streaming {
-        ReadKind::OpenStream
-    } else {
-        read_kind_for(operation)
     }
 }
 
@@ -1767,11 +1920,11 @@ fn custom_read_kind(method: &Method) -> ReadKind {
     ReadKind::Read
 }
 
-fn read_kind_for_maybe_custom(method: &Method) -> ReadKind {
-    if let Some(address) = &method.address {
-        return read_kind_for_method(method.server_streaming, address.operation);
+fn read_kind(method: &Method) -> ReadKind {
+    match &method.address {
+        Some(address) => read_kind_for(address.operation),
+        None => custom_read_kind(method),
     }
-    custom_read_kind(method)
 }
 
 fn read_kind_for(operation: Standard) -> ReadKind {
@@ -1785,34 +1938,13 @@ fn read_kind_for(operation: Standard) -> ReadKind {
     }
 }
 
-fn authorize_list_without_pending(
-    method: &Method,
-    source: &Check,
-    domain: &Text,
-) -> Result<Proceed, Status> {
-    let mut obligations = Vec::new();
-    let effect = match &source.address {
-        Address::Concrete(parent) => Effect::List(parent.clone()),
-        Address::Wildcard(range) => {
-            if method.item_filter.is_some() {
-                obligations.push(Obligation::FilterParents {
-                    key: source.permission.key.clone(),
-                    candidates: range.clone(),
-                });
-            }
-            Effect::ListRange(range.clone())
+fn first_range(checks: &[Check]) -> Option<Pattern> {
+    for check in checks {
+        if let Address::Wildcard(range) = &check.address {
+            return Some(range.clone());
         }
-        Address::Unbound => return Err(check_denial(domain, source)),
-    };
-    if let Some(filter) = &method.item_filter {
-        obligations.push(Obligation::FilterItems {
-            key: filter.key.clone(),
-        });
     }
-    Ok(Proceed {
-        obligations,
-        next: Step::Complete(Outcome::one(effect)),
-    })
+    None
 }
 
 fn rule_selects_any(rule: &Rule, keys: &[Text]) -> bool {
@@ -1824,9 +1956,9 @@ fn rule_selects_any(rule: &Rule, keys: &[Text]) -> bool {
     false
 }
 
-fn collect_keys(denial: &Status, extra_keys: &[Text]) -> Vec<Text> {
+fn collect_keys(key: &Text, extra_keys: &[Text]) -> Vec<Text> {
     let mut keys = Vec::new();
-    keys.push(denial.permission.clone());
+    keys.push(key.clone());
     for extra in extra_keys.iter() {
         if !contains(&keys, extra) {
             keys.push(extra.clone());
@@ -1837,7 +1969,7 @@ fn collect_keys(denial: &Status, extra_keys: &[Text]) -> Vec<Text> {
 
 impl Read {
     fn require_facts(&mut self, handlers: &Handlers) -> bool {
-        let keys = collect_keys(&self.denial, &self.extra_keys);
+        let keys = collect_keys(&self.key, &self.extra_keys);
         for rule in self.rules.iter() {
             if !rule.scope.covers(&self.name) || !rule_selects_any(rule, &keys) {
                 continue;

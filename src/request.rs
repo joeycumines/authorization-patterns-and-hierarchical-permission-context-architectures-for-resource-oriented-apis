@@ -4,7 +4,7 @@
 
 use crate::alias::{self, Alias};
 use crate::descriptor::schema::Schema;
-use crate::descriptor::{Binding, Method, Permission, Target};
+use crate::descriptor::{Batch, Binding, Method, Permission, Requirement, Standard, Target};
 use crate::guards::{Selection, Write, Writer};
 use crate::{Atom, Name, Pattern, Text};
 
@@ -113,17 +113,6 @@ impl Row {
             Err(_) => Err(DecodeError::InvalidUtf8),
         }
     }
-
-    #[allow(dead_code)]
-    fn bind(&self, binding: &Binding) -> Result<(Text, Address), DecodeError> {
-        let path = match &binding.target {
-            Target::Root => return Ok((Text::from(""), Address::Concrete(Name::root()))),
-            Target::Resource(path) | Target::Parent(path) | Target::ParentOf(path) => path,
-        };
-        let supplied = self.string(path)?;
-        let address = locate(binding, &supplied);
-        Ok((supplied, address))
-    }
 }
 
 fn allowed(variables: &[Text], name: &Text) -> bool {
@@ -226,6 +215,13 @@ fn parent_of_address(address: &Address, patterns: &[Pattern]) -> Address {
                 Address::Unbound
             }
         }
+        Address::Missing(ranges) => {
+            let mut parents = Vec::new();
+            for range in ranges.iter() {
+                parents.push(range.parent());
+            }
+            Address::Missing(parents)
+        }
         Address::Unbound => Address::Unbound,
     }
 }
@@ -273,8 +269,6 @@ fn split_dotted(path: &Text) -> Vec<Text> {
 
 struct Segment {
     name: Text,
-    #[allow(dead_code)]
-    repeated: bool,
 }
 
 fn parse_segment(part: &Text) -> Segment {
@@ -285,15 +279,9 @@ fn parse_segment(part: &Text) -> Segment {
             Ok(value) => value,
             Err(_) => part.clone(),
         };
-        Segment {
-            name,
-            repeated: true,
-        }
+        Segment { name }
     } else {
-        Segment {
-            name: part.clone(),
-            repeated: false,
-        }
+        Segment { name: part.clone() }
     }
 }
 
@@ -461,31 +449,57 @@ fn item_field(path: &Text, container: &Text) -> Text {
     path.clone()
 }
 
-fn root_field_idx(message: &Message, name: &Text) -> Option<usize> {
-    let row = &message.rows[0];
+/// The repeated field holding the items. It may sit inside singular messages.
+fn container_field<'a>(message: &'a Message, container: &Text) -> Option<&'a Field> {
+    let parts = split_dotted(container);
+    let mut row = 0;
     let mut i = 0;
-    while i < row.fields.len() {
-        if row.fields[i].name == *name {
-            return Some(i);
-        }
+    while i + 1 < parts.len() {
+        let Some(field) = message.rows[row].field(parts[i].as_bytes()) else {
+            return None;
+        };
+        let Some(next) = first_message_row(field) else {
+            return None;
+        };
+        row = next;
         i += 1;
     }
-    None
+    if i >= parts.len() {
+        return None;
+    }
+    message.rows[row].field(parts[i].as_bytes())
 }
 
 fn count_items(message: &Message, container: &Text) -> usize {
-    match root_field_idx(message, container) {
-        Some(idx) => message.rows[0].fields[idx].values.len(),
+    match container_field(message, container) {
+        Some(field) => field.values.len(),
         None => 0,
     }
 }
 
+fn is_empty_batch(message: &Message, method: &Method) -> bool {
+    match &method.batch {
+        Some(batch) => count_items(message, &batch.items) == 0,
+        None => false,
+    }
+}
+
+/// The items to bind. An empty batch binds one blank item, because its
+/// hoisted fields still decide which keys its items would require (§4.3).
+fn items_to_bind(message: &Message, method: &Method, container: &Text) -> usize {
+    if let Some(batch) = &method.batch
+        && batch.items == *container
+        && is_empty_batch(message, method)
+    {
+        return 1;
+    }
+    count_items(message, container)
+}
+
 fn item_row(message: &Message, container: &Text, index: usize) -> Option<usize> {
-    let idx = match root_field_idx(message, container) {
-        Some(value) => value,
-        None => return None,
+    let Some(field) = container_field(message, container) else {
+        return None;
     };
-    let field = &message.rows[0].fields[idx];
     if index >= field.values.len() {
         return None;
     }
@@ -496,11 +510,9 @@ fn item_row(message: &Message, container: &Text, index: usize) -> Option<usize> 
 }
 
 fn scalar_item(message: &Message, container: &Text, index: usize) -> Option<Text> {
-    let idx = match root_field_idx(message, container) {
-        Some(value) => value,
-        None => return None,
+    let Some(field) = container_field(message, container) else {
+        return None;
     };
-    let field = &message.rows[0].fields[idx];
     if index >= field.values.len() {
         return None;
     }
@@ -530,27 +542,23 @@ fn contains_text(list: &[Text], target: &Text) -> bool {
     false
 }
 
+/// The batch-level path whose value also counts for every item's `path`.
 fn hoisted_field(method: &Method, path: &Text) -> Option<Text> {
-    let container = match per_item_container(path) {
-        Some(value) => value,
-        None => return None,
-    };
-    let item_path = item_field(path, &container);
-    let top = first_segment_bytes(item_path.as_bytes());
-    let name = match Text::parse(&top) {
-        Ok(value) => value,
-        Err(_) => return None,
-    };
-    let candidate = if container.is(b"requests") {
-        name.clone()
-    } else {
-        container.join("[]", &name)
+    let Some(container) = per_item_container(path) else {
+        return None;
     };
     let Some(batch) = &method.batch else {
         return None;
     };
-    if contains_text(&batch.hoisted, &candidate) {
-        Some(name)
+    if batch.items != container {
+        return None;
+    }
+    let item_path = item_field(path, &container);
+    let Ok(name) = Text::parse(&first_segment_bytes(item_path.as_bytes())) else {
+        return None;
+    };
+    if contains_text(&batch.hoisted, &name) {
+        Some(item_path)
     } else {
         None
     }
@@ -584,36 +592,57 @@ fn top_parent_text(message: &Message) -> Option<Text> {
     field_text(field)
 }
 
-fn binding_supplied(
+/// Whether an empty item parent takes the batch's. Only a BatchCreate item
+/// inherits, and only where the batch declares a parent (§4.2).
+fn inherits_parent(method: &Method, binding: &Binding) -> bool {
+    let Some(batch) = &method.batch else {
+        return false;
+    };
+    if !method.is_standard(Standard::BatchCreate) || batch.parent.is_none() {
+        return false;
+    }
+    match &binding.target {
+        Target::Parent(path) => path.is(b"requests[].parent"),
+        _ => false,
+    }
+}
+
+/// The names one item supplies for a target: its own, and any value the
+/// batch hoists. Both are authorized before they are compared (§4.2).
+fn item_values(
     message: &Message,
     method: &Method,
     binding: &Binding,
     container: &Text,
     index: usize,
     path: &Text,
-) -> Text {
+) -> Vec<Text> {
     let item_path = item_field(path, container);
+    let mut own = Text::from("");
     if item_path.is_empty() {
         if let Some(value) = scalar_item(message, container, index) {
-            return value;
+            own = value;
         }
     } else if let Some(row) = item_row(message, container, index) {
-        if let Ok(value) = row_string(message, row, &item_path) {
-            if !value.is_empty() {
-                return value;
-            }
+        own = row_string_or_empty(message, row, &item_path);
+    }
+    let mut values = Vec::new();
+    if let Some(top_path) = hoisted_field(method, path) {
+        let top = row_string_or_empty(message, 0, &top_path);
+        if !top.is_empty() && top != own {
+            values.push(top);
         }
     }
-    if matches!(binding.target, Target::Parent(_)) {
-        if let Some(batch) = &method.batch {
-            if batch.parent.is_some() {
-                if let Some(top) = top_parent_text(message) {
-                    return top;
-                }
-            }
-        }
+    if own.is_empty()
+        && inherits_parent(method, binding)
+        && let Some(top) = top_parent_text(message)
+    {
+        own = top;
     }
-    Text::from("")
+    if !own.is_empty() || values.is_empty() {
+        values.push(own);
+    }
+    values
 }
 
 fn has_per_item_requirement(method: &Method) -> bool {
@@ -627,11 +656,79 @@ fn has_per_item_requirement(method: &Method) -> bool {
     false
 }
 
-fn batch_container(method: &Method) -> Option<Text> {
-    if let Some(batch) = &method.batch {
-        Some(batch.items.clone())
-    } else {
-        None
+struct Located {
+    address: Address,
+    indirect: bool,
+}
+
+/// Replace indirect prefixes before locating a name. A name longer than any
+/// valid one resolves to nothing it could bind.
+fn resolve_name(binding: &Binding, supplied: &Text, aliases: &[Alias]) -> Located {
+    let parts = supplied.parts();
+    if aliases.is_empty() || parts.len() > 256 {
+        return Located {
+            address: locate(binding, supplied),
+            indirect: false,
+        };
+    }
+    let resolution = alias::resolve(aliases, &parts);
+    let address = match resolution.missing {
+        Some(at) => candidates(binding, &resolution.segments, at),
+        None => locate(binding, &alias::join(&resolution.segments)),
+    };
+    Located {
+        address,
+        indirect: resolution.indirect,
+    }
+}
+
+/// The names an unresolved segment could stand for: its siblings in the same
+/// collection, or any name at all when it stands elsewhere.
+fn candidates(binding: &Binding, segments: &[Text], missing: usize) -> Address {
+    let mut widened = Vec::new();
+    let mut i = 0;
+    while i < segments.len() {
+        if i == missing {
+            widened.push(Text::from("-"));
+        } else if crate::name::valid_segment(segments[i].as_bytes()) {
+            widened.push(segments[i].clone());
+        } else {
+            return Address::Unbound;
+        }
+        i += 1;
+    }
+    let mut ranges = Vec::new();
+    for pattern in binding.patterns.iter() {
+        if let Some(range) = widen(pattern, &widened, missing) {
+            ranges.push(range);
+        }
+    }
+    if ranges.is_empty() {
+        for pattern in binding.patterns.iter() {
+            ranges.push(pattern.clone());
+        }
+    }
+    Address::Missing(ranges)
+}
+
+fn widen(pattern: &Pattern, segments: &[Text], missing: usize) -> Option<Pattern> {
+    if missing >= pattern.atoms.len() {
+        return None;
+    }
+    let Atom::Id(variable) = &pattern.atoms[missing] else {
+        return None;
+    };
+    let mut open = Vec::new();
+    open.push(variable.clone());
+    restrict(pattern, segments, &open)
+}
+
+/// What a requirement checks, given the name its field holds.
+fn target_address(binding: &Binding, named: Address) -> Address {
+    match &binding.target {
+        Target::Root => Address::Concrete(Name::root()),
+        Target::ParentOf(_) => parent_of_address(&named, &parent_patterns(&binding.patterns)),
+        Target::Resource(_) | Target::Parent(_) => named,
     }
 }
 
@@ -642,27 +739,16 @@ fn bind_one(
     supplied: &Text,
     aliases: &[Alias],
 ) -> Check {
-    let mut effective = supplied.clone();
-    if let Some(found) = alias::find_text(aliases, supplied.as_bytes()) {
-        if let Some(canonical) = &found.resolved {
-            if let Ok(text) = Text::parse(&canonical.to_bytes()) {
-                effective = text;
-            }
-        }
-    }
-    let located = match &binding.target {
-        Target::Root => Address::Concrete(Name::root()),
-        Target::ParentOf(_) => {
-            let patterns = parent_patterns(&binding.patterns);
-            parent_of_address(&locate(binding, &effective), &patterns)
-        }
-        _ => locate(binding, &effective),
-    };
+    let named = resolve_name(binding, supplied, aliases);
+    let indirect = named.indirect;
+    let address = target_address(binding, named.address);
     Check {
         permission: permission.clone(),
         target: binding.target.clone(),
+        reported: permission.key.clone(),
         supplied: supplied.clone(),
-        address: located,
+        indirect,
+        address,
     }
 }
 
@@ -683,7 +769,9 @@ fn collect_permission(
         Target::Root => Check {
             permission: permission.clone(),
             target: Target::Root,
+            reported: permission.key.clone(),
             supplied: Text::from(""),
+            indirect: false,
             address: Address::Concrete(Name::root()),
         },
         Target::Resource(path) | Target::Parent(path) | Target::ParentOf(path) => {
@@ -698,7 +786,7 @@ fn ensure_item(items: &mut Vec<Item>, index: usize) -> bool {
     while cur <= index {
         items.push(Item {
             checks: Vec::new(),
-            address: Address::Unbound,
+            address: None,
             invalid: false,
         });
         cur += 1;
@@ -706,18 +794,25 @@ fn ensure_item(items: &mut Vec<Item>, index: usize) -> bool {
     true
 }
 
-fn bind_item_check(
+fn bind_item_checks(
     message: &Message,
     method: &Method,
-    requirement: &crate::descriptor::Requirement,
+    requirement: &Requirement,
     container: &Text,
-    path: &Text,
     index: usize,
     items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
     aliases: &[Alias],
 ) {
-    let supplied = binding_supplied(
+    let Some(path) = requirement.binding.target.path() else {
+        items[index].checks.push(collect_permission(
+            message,
+            &requirement.binding,
+            &requirement.permission,
+            aliases,
+        ));
+        return;
+    };
+    let values = item_values(
         message,
         method,
         &requirement.binding,
@@ -725,154 +820,204 @@ fn bind_item_check(
         index,
         path,
     );
-    let check = bind_one(
-        message,
-        &requirement.binding,
-        &requirement.permission,
-        &supplied,
-        aliases,
-    );
-    if index < parent_items.len() {
-        parent_items[index] = Some(check.address.clone());
-    }
-    if index < items.len() {
-        if items[index].address.is_unbound() {
-            items[index].address = check.address.clone();
-        }
-        items[index].checks.push(check);
+    for supplied in values.iter() {
+        items[index].checks.push(bind_one(
+            message,
+            &requirement.binding,
+            &requirement.permission,
+            supplied,
+            aliases,
+        ));
     }
 }
 
-#[allow(dead_code)]
-fn bind_per_item(
+fn requirement_active(
     message: &Message,
     method: &Method,
-    requirement: &crate::descriptor::Requirement,
-    container: &Text,
-    path: &Text,
-    items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
-    aliases: &[Alias],
-) {
-    let count = count_items(message, container);
-    let mut i = 0;
-    while i < count {
-        ensure_item(items, i);
-        bind_item_check(
-            message,
-            method,
-            requirement,
-            container,
-            path,
-            i,
-            items,
-            parent_items,
-            aliases,
-        );
-        i += 1;
+    requirement: &Requirement,
+    index: usize,
+) -> bool {
+    match &requirement.condition {
+        None => true,
+        Some(condition) => condition_active(message, method, condition, index),
     }
+}
+
+/// The repeated field a per-item binding expands.
+fn binding_container(binding: &Binding) -> Text {
+    if let Some(path) = binding.target.path()
+        && let Some(container) = per_item_container(path)
+    {
+        return container;
+    }
+    Text::from("requests")
 }
 
 fn collect_requirement(
     message: &Message,
     method: &Method,
-    requirement: &crate::descriptor::Requirement,
+    requirement: &Requirement,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
     aliases: &[Alias],
 ) {
-    let path = match &requirement.binding.target {
-        Target::Root => {
-            if !requirement.binding.per_item {
-                let active = match &requirement.condition {
-                    None => true,
-                    Some(condition) => condition_true(message, 0, condition),
-                };
-                if active {
-                    operation.push(collect_permission(
-                        message,
-                        &requirement.binding,
-                        &requirement.permission,
-                        aliases,
-                    ));
-                }
-                return;
-            }
-            let container = match batch_container(method) {
-                Some(value) => value,
-                None => Text::from("requests"),
-            };
-            let count = count_items(message, &container);
-            let mut i = 0;
-            while i < count {
-                ensure_item(items, i);
-                let active = match &requirement.condition {
-                    None => true,
-                    Some(condition) => condition_active(message, method, condition, i),
-                };
-                if active {
-                    let check = collect_permission(
-                        message,
-                        &requirement.binding,
-                        &requirement.permission,
-                        aliases,
-                    );
-                    if i < parent_items.len() {
-                        parent_items[i] = Some(check.address.clone());
-                    }
-                    if i < items.len() {
-                        items[i].checks.push(check);
-                    }
-                }
-                i += 1;
-            }
-            return;
-        }
-        Target::Resource(path) | Target::Parent(path) | Target::ParentOf(path) => path.clone(),
-    };
-    if requirement.binding.per_item {
-        let container = match per_item_container(&path) {
-            Some(value) => value,
-            None => Text::from("requests"),
-        };
-        let count = count_items(message, &container);
-        let mut i = 0;
-        while i < count {
-            ensure_item(items, i);
-            let active = match &requirement.condition {
-                None => true,
-                Some(condition) => condition_active(message, method, condition, i),
-            };
-            if active {
-                bind_item_check(
-                    message,
-                    method,
-                    requirement,
-                    &container,
-                    &path,
-                    i,
-                    items,
-                    parent_items,
-                    aliases,
-                );
-            }
-            i += 1;
+    if !requirement.binding.per_item {
+        if requirement_active(message, method, requirement, 0) {
+            operation.push(collect_permission(
+                message,
+                &requirement.binding,
+                &requirement.permission,
+                aliases,
+            ));
         }
         return;
     }
-    let active = match &requirement.condition {
-        None => true,
-        Some(condition) => condition_true(message, 0, condition),
-    };
-    if active {
-        operation.push(collect_permission(
-            message,
-            &requirement.binding,
-            &requirement.permission,
-            aliases,
-        ));
+    let container = binding_container(&requirement.binding);
+    let count = items_to_bind(message, method, &container);
+    if count == 0 {
+        // Zero targets never satisfy a requirement (§4.2).
+        if requirement_active(message, method, requirement, 0) {
+            operation.push(Check {
+                permission: requirement.permission.clone(),
+                target: requirement.binding.target.clone(),
+                reported: requirement.permission.key.clone(),
+                supplied: Text::from(""),
+                indirect: false,
+                address: Address::Unbound,
+            });
+        }
+        return;
     }
+    let mut i = 0;
+    while i < count {
+        ensure_item(items, i);
+        if requirement_active(message, method, requirement, i) {
+            bind_item_checks(message, method, requirement, &container, i, items, aliases);
+        }
+        i += 1;
+    }
+}
+
+fn any_indirect(checks: &[Check]) -> bool {
+    for check in checks {
+        if check.indirect {
+            return true;
+        }
+    }
+    false
+}
+
+/// Naming the derived parent or a guard would show that an indirect name
+/// resolved, so the refusal of an upsert names the update alone (§4.3).
+fn report_update(method: &Method, checks: &mut Vec<Check>) {
+    if !any_indirect(checks) {
+        return;
+    }
+    let key = crate::server::method_key(method);
+    let mut i = 0;
+    while i < checks.len() {
+        checks[i].reported = key.clone();
+        i += 1;
+    }
+}
+
+fn report_item_update(method: &Method, items: &mut Vec<Item>, index: usize, upsert: bool) {
+    if !upsert {
+        return;
+    }
+    report_update(method, &mut items[index].checks);
+}
+
+fn report_item_updates(message: &Message, method: &Method, items: &mut Vec<Item>) {
+    if !method.is_standard(Standard::BatchUpdate) {
+        return;
+    }
+    if let Some(writer) = &method.writer {
+        report_each_update(message, method, writer, items);
+    }
+}
+
+fn report_each_update(message: &Message, method: &Method, writer: &Writer, items: &mut Vec<Item>) {
+    let mut i = 0;
+    while i < items.len() {
+        let upsert = writer_upsert(message, method, writer, i);
+        report_item_update(method, items, i, upsert);
+        i += 1;
+    }
+}
+
+/// Keep a slot for every item, even one that no active permission names.
+fn reserve_items(message: &Message, method: &Method, items: &mut Vec<Item>) {
+    if let Some(batch) = &method.batch {
+        let count = items_to_bind(message, method, &batch.items);
+        if count > 0 {
+            ensure_item(items, count - 1);
+        }
+    }
+}
+
+/// Bind the names an AIP batch gives its items, whatever its permissions.
+fn bind_item_addresses(
+    message: &Message,
+    method: &Method,
+    items: &mut Vec<Item>,
+    aliases: &[Alias],
+) {
+    let Some(address) = &method.address else {
+        return;
+    };
+    if !address.binding.per_item || method.requirements.is_empty() {
+        return;
+    }
+    let container = binding_container(&address.binding);
+    name_items(
+        message,
+        method,
+        &address.binding,
+        &container,
+        items,
+        aliases,
+    );
+}
+
+fn name_items(
+    message: &Message,
+    method: &Method,
+    binding: &Binding,
+    container: &Text,
+    items: &mut Vec<Item>,
+    aliases: &[Alias],
+) {
+    let count = items_to_bind(message, method, container);
+    let mut i = 0;
+    while i < count {
+        let bound = item_address(message, method, binding, container, i, aliases);
+        name_item(items, i, bound);
+        i += 1;
+    }
+}
+
+fn name_item(items: &mut Vec<Item>, index: usize, address: Address) {
+    ensure_item(items, index);
+    items[index].address = Some(address);
+}
+
+fn item_address(
+    message: &Message,
+    method: &Method,
+    binding: &Binding,
+    container: &Text,
+    index: usize,
+    aliases: &[Alias],
+) -> Address {
+    let Some(path) = binding.target.path() else {
+        return Address::Concrete(Name::root());
+    };
+    let permission = &method.requirements[0].permission;
+    let values = item_values(message, method, binding, container, index, path);
+    // The item's own value comes last.
+    let own = &values[values.len() - 1];
+    bind_one(message, binding, permission, own, aliases).address
 }
 
 fn maybe_push_mask_value(val: &Value, paths: &mut Vec<Text>) {
@@ -907,129 +1052,70 @@ fn mask_from_field(message: &Message, field: &Field) -> Option<Vec<Text>> {
     if saw_mask { Some(paths) } else { None }
 }
 
+/// The message holding the resource a writer stores, if the request has one.
 fn resource_row(message: &Message, writer: &Writer, index: usize) -> Option<usize> {
+    let mut current = 0;
+    let mut body = writer.body.clone();
     if writer.binding.per_item {
-        let container = match per_item_container(&writer.body) {
-            Some(value) => value,
-            None => Text::from("requests"),
+        let container = writer_container(&writer.body);
+        let Some(item) = item_row(message, &container, index) else {
+            return None;
         };
-        let item = match item_row(message, &container, index) {
-            Some(value) => value,
-            None => return None,
-        };
-        let body = item_field(&writer.body, &container);
-        let segments = split_segments(&body);
-        if segments.is_empty() {
-            Some(item)
-        } else {
-            let mut current = item;
-            let mut i = 0;
-            while i < segments.len() && i + 1 < segments.len() {
-                let row = &message.rows[current];
-                let Some(field) = row.field(segments[i].name.as_bytes()) else {
-                    return None;
-                };
-                if field.values.len() != 1 {
-                    return None;
-                }
-                let Value::Message(next) = field.values[0] else {
-                    return None;
-                };
-                current = next;
-                i += 1;
-            }
-            if segments.is_empty() {
-                Some(current)
-            } else if let Some(field) =
-                message.rows[current].field(segments[segments.len() - 1].name.as_bytes())
-            {
-                if field.values.len() == 1 {
-                    if let Value::Message(next) = field.values[0] {
-                        return Some(next);
-                    }
-                }
-                None
-            } else {
-                None
-            }
-        }
-    } else {
-        let segments = split_segments(&writer.body);
-        if segments.is_empty() {
-            return Some(0);
-        }
-        let mut current = 0;
-        let mut i = 0;
-        while i < segments.len() {
-            let row = &message.rows[current];
-            let Some(field) = row.field(segments[i].name.as_bytes()) else {
-                return Some(current);
-            };
-            if field.values.len() != 1 {
-                return None;
-            }
-            let Value::Message(next) = field.values[0] else {
-                return None;
-            };
-            current = next;
-            i += 1;
-        }
-        Some(current)
+        current = item;
+        body = item_field(&writer.body, &container);
     }
+    let segments = split_segments(&body);
+    let mut i = 0;
+    while i < segments.len() {
+        let Some(field) = message.rows[current].field(segments[i].name.as_bytes()) else {
+            return None;
+        };
+        let Some(next) = first_message_row(field) else {
+            return None;
+        };
+        current = next;
+        i += 1;
+    }
+    Some(current)
 }
 
-fn writer_mask(
+/// Every mask that applies to one write. A batch mask counts for each item
+/// beside the item's own, and both are authorized before they are compared.
+fn writer_masks(
     message: &Message,
     method: &Method,
     writer: &Writer,
     index: usize,
-) -> Option<Vec<Text>> {
-    if writer.binding.per_item {
-        let container = match per_item_container(&writer.body) {
-            Some(value) => value,
-            None => Text::from("requests"),
-        };
-        if let Some(row_index) = item_row(message, &container, index) {
-            if let Some(field) = message.rows[row_index].field(b"update_mask") {
-                if let Some(mask) = mask_from_field(message, field) {
-                    return Some(mask);
-                }
-            }
+) -> Vec<Vec<Text>> {
+    let mut masks = Vec::new();
+    let own = if writer.binding.per_item {
+        item_child_mask(message, &writer_container(&writer.body), index)
+    } else {
+        match message.rows[0].field(b"update_mask") {
+            Some(field) => mask_from_field(message, field),
+            None => None,
         }
-    } else if let Some(field) = message.rows[0].field(b"update_mask") {
-        if let Some(mask) = mask_from_field(message, field) {
-            return Some(mask);
-        }
+    };
+    if let Some(mask) = own {
+        masks.push(mask);
     }
-    hoisted_mask(message, method)
+    if let Some(mask) = hoisted_mask(message, method) {
+        masks.push(mask);
+    }
+    masks
 }
 
+/// Either level asking for an upsert makes the write one.
 fn writer_upsert(message: &Message, method: &Method, writer: &Writer, index: usize) -> bool {
-    if writer.binding.per_item {
-        let container = match per_item_container(&writer.body) {
-            Some(value) => value,
-            None => Text::from("requests"),
-        };
-        if let Some(row_index) = item_row(message, &container, index) {
-            if let Some(field) = message.rows[row_index].field(b"allow_missing") {
-                if field.values.len() == 1 {
-                    if let Value::Word(word) = field.values[0] {
-                        return word != 0;
-                    }
-                }
-            }
-        }
-    } else if let Some(field) = message.rows[0].field(b"allow_missing") {
-        if field.values.len() == 1 {
-            if let Value::Word(word) = field.values[0] {
-                return word != 0;
-            }
-        }
+    let own = if writer.binding.per_item {
+        item_child_allow_missing(message, &writer_container(&writer.body), index)
+    } else {
+        header_bool(message, b"allow_missing")
+    };
+    if let Some(true) = own {
+        return true;
     }
-    if let Some(hoisted) = hoisted_allow_missing(message, method) {
-        return hoisted;
-    }
-    false
+    is_hoisted(method, b"allow_missing") && flag(message, b"allow_missing")
 }
 
 fn writer_container(body: &Text) -> Text {
@@ -1145,15 +1231,23 @@ fn collect_populated_field(
 
 fn collect_populated(message: &Message, row: usize, writer: &Writer) -> Vec<Text> {
     let mut out = Vec::new();
-    let mut queue = vec![Populated {
+    let mut queue = Vec::new();
+    queue.push(Populated {
         row,
         message: 0,
         path: Text::from(""),
-    }];
-    while let Some(current) = queue.pop() {
+    });
+    let mut at = 0;
+    while at < queue.len() {
+        let current = Populated {
+            row: queue[at].row,
+            message: queue[at].message,
+            path: queue[at].path.clone(),
+        };
         for field in message.rows[current.row].fields.iter() {
             collect_populated_field(message, field, &current, writer, &mut queue, &mut out);
         }
+        at += 1;
     }
     out
 }
@@ -1164,16 +1258,14 @@ fn writer_selection(
     writer: &Writer,
     index: usize,
 ) -> Selection {
-    let Some(row_index) = resource_row(message, writer, index) else {
-        return Selection {
-            populated: None,
-            mask: writer_mask(message, method, writer, index),
-            upsert: writer_upsert(message, method, writer, index),
-        };
+    // A request without the resource populates none of its fields.
+    let populated = match resource_row(message, writer, index) {
+        Some(row) => collect_populated(message, row, writer),
+        None => Vec::new(),
     };
     Selection {
-        populated: Some(collect_populated(message, row_index, writer)),
-        mask: writer_mask(message, method, writer, index),
+        populated: Some(populated),
+        masks: writer_masks(message, method, writer, index),
         upsert: writer_upsert(message, method, writer, index),
     }
 }
@@ -1185,15 +1277,8 @@ fn push_writer_check(
     check: Check,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
 ) {
-    if writer.binding.per_item {
-        ensure_item(items, index);
-        if index < parent_items.len() {
-            parent_items[index] = Some(check.address.clone());
-        }
-        items[index].checks.push(check);
-    } else if is_per_item_req {
+    if writer.binding.per_item || is_per_item_req {
         ensure_item(items, index);
         items[index].checks.push(check);
     } else {
@@ -1211,7 +1296,6 @@ fn apply_writer_guards(
     supplied: &Text,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
     aliases: &[Alias],
 ) {
     let is_per_item_req = matches!(
@@ -1222,15 +1306,7 @@ fn apply_writer_guards(
     let mut j = 0;
     while j < guards.len() {
         let check = bind_one(message, &writer.binding, &guards[j], supplied, aliases);
-        push_writer_check(
-            writer,
-            is_per_item_req,
-            index,
-            check,
-            operation,
-            items,
-            parent_items,
-        );
+        push_writer_check(writer, is_per_item_req, index, check, operation, items);
         if upsert && matches!(writer.operation, Write::Update | Write::Replace) {
             if let Target::Resource(path) = &writer.binding.target {
                 let parent_binding = Binding {
@@ -1248,7 +1324,6 @@ fn apply_writer_guards(
                     parent_check,
                     operation,
                     items,
-                    parent_items,
                 );
             }
         }
@@ -1256,10 +1331,10 @@ fn apply_writer_guards(
     }
 }
 
-fn writer_item_count(message: &Message, writer: &Writer) -> usize {
+fn writer_item_count(message: &Message, method: &Method, writer: &Writer) -> usize {
     if writer.binding.per_item {
         let container = writer_container(&writer.body);
-        count_items(message, &container)
+        items_to_bind(message, method, &container)
     } else {
         1
     }
@@ -1271,7 +1346,6 @@ fn apply_writer_step(
     index: usize,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
     aliases: &[Alias],
 ) -> bool {
     let Some(writer) = &method.writer else {
@@ -1291,7 +1365,6 @@ fn apply_writer_step(
         &supplied,
         operation,
         items,
-        parent_items,
         aliases,
     );
     writes.invalid
@@ -1302,45 +1375,24 @@ fn apply_writer(
     method: &Method,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    parent_items: &mut Vec<Option<Address>>,
     aliases: &[Alias],
 ) -> bool {
     let count = match &method.writer {
-        Some(writer) => writer_item_count(message, writer),
+        Some(writer) => writer_item_count(message, method, writer),
         None => return false,
     };
     let mut invalid = false;
     let mut index = 0;
     while index < count {
-        if apply_writer_step(
-            message,
-            method,
-            index,
-            operation,
-            items,
-            parent_items,
-            aliases,
-        ) {
+        if apply_writer_step(message, method, index, operation, items, aliases) {
             invalid = true;
+            if index < items.len() {
+                items[index].invalid = true;
+            }
         }
         index += 1;
     }
     invalid
-}
-
-#[allow(dead_code)]
-fn header_string(message: &Message, name: &[u8]) -> Option<Text> {
-    let field = match message.rows[0].field(name) {
-        Some(value) => value,
-        None => return None,
-    };
-    if field.values.len() != 1 {
-        return None;
-    }
-    let Value::Bytes(bytes) = &field.values[0] else {
-        return None;
-    };
-    parse_text_opt(bytes)
 }
 
 fn header_bool(message: &Message, name: &[u8]) -> Option<bool> {
@@ -1368,11 +1420,15 @@ fn has_hoisted_name(names: &[Text], target: &[u8]) -> bool {
     false
 }
 
+fn is_hoisted(method: &Method, name: &[u8]) -> bool {
+    match &method.batch {
+        Some(batch) => has_hoisted_name(&batch.hoisted, name),
+        None => false,
+    }
+}
+
 fn hoisted_mask(message: &Message, method: &Method) -> Option<Vec<Text>> {
-    let Some(batch) = &method.batch else {
-        return None;
-    };
-    if !has_hoisted_name(&batch.hoisted, b"update_mask") {
+    if !is_hoisted(method, b"update_mask") {
         return None;
     }
     match message.rows[0].field(b"update_mask") {
@@ -1391,16 +1447,6 @@ fn item_child_mask(message: &Message, container: &Text, index: usize) -> Option<
         None => return None,
     };
     mask_from_field(message, field)
-}
-
-fn hoisted_allow_missing(message: &Message, method: &Method) -> Option<bool> {
-    let Some(batch) = &method.batch else {
-        return None;
-    };
-    if !has_hoisted_name(&batch.hoisted, b"allow_missing") {
-        return None;
-    }
-    header_bool(message, b"allow_missing")
 }
 
 fn item_child_allow_missing(message: &Message, container: &Text, index: usize) -> Option<bool> {
@@ -1436,65 +1482,191 @@ fn masks_agree(left: &[Text], right: &[Text]) -> bool {
     all_texts_in(left, right) && all_texts_in(right, left)
 }
 
-fn common_parent(left: &Text, right: &Text) -> bool {
-    if left.is_empty() || right.is_empty() {
-        return left == right;
-    }
-    if left == right {
-        return true;
-    }
-    left.is(b"-") || right.is(b"-")
-}
-
-fn batch_top_parent_text(message: &Message, has_parent: bool) -> Option<Text> {
-    if !has_parent {
-        return None;
-    }
-    match message.rows[0].field(b"parent") {
-        Some(field) => field_text(field),
-        None => None,
+fn same_value(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Bytes(a), Value::Bytes(b)) => crate::name::equal(a, b),
+        (Value::Word(a), Value::Word(b)) => *a == *b,
+        (Value::Message(_), Value::Message(_)) => true,
+        _ => false,
     }
 }
 
-fn batch_hoisted_conflict(message: &Message, method: &Method) -> bool {
-    let Some(container) = batch_container(method) else {
+fn same_values(left: &[Value], right: &[Value]) -> bool {
+    if left.len() != right.len() {
         return false;
-    };
-    let Some(batch) = &method.batch else {
-        return false;
-    };
-    let count = count_items(message, &container);
-    let top_mask = hoisted_mask(message, method);
-    let top_allow = hoisted_allow_missing(message, method);
-    let top_parent = batch_top_parent_text(message, batch.parent.is_some());
+    }
     let mut i = 0;
-    while i < count {
-        if let (Some(top), Some(child)) = (&top_mask, &item_child_mask(message, &container, i)) {
-            if !masks_agree(top, child) {
-                return true;
-            }
-        }
-        if let (Some(top), Some(child)) =
-            (top_allow, item_child_allow_missing(message, &container, i))
-        {
-            if top != child {
-                return true;
-            }
-        }
-        if let Some(top) = &top_parent {
-            if let Some(row_index) = item_row(message, &container, i) {
-                if let Some(item_parent) = message.rows[row_index].field(b"parent") {
-                    if let Some(child) = field_text(item_parent) {
-                        if !common_parent(top, &child) {
-                            return true;
-                        }
-                    }
-                }
-            }
+    while i < left.len() {
+        if !same_value(&left[i], &right[i]) {
+            return false;
         }
         i += 1;
     }
+    true
+}
+
+/// Two values of one hoisted field. Masks are sets of paths. The contents of
+/// any other message are the handler's to compare.
+fn hoisted_values_agree(message: &Message, top: &Field, own: &Field) -> bool {
+    if let (Some(left), Some(right)) = (
+        &mask_from_field(message, top),
+        &mask_from_field(message, own),
+    ) {
+        return masks_agree(left, right);
+    }
+    same_values(&top.values, &own.values)
+}
+
+/// An item that supplies a different value from the batch's for a hoisted
+/// field. An implicit default supplies nothing.
+fn hoisted_conflict(message: &Message, batch: &Batch, index: usize) -> bool {
+    let Some(row) = item_row(message, &batch.items, index) else {
+        return false;
+    };
+    for name in batch.hoisted.iter() {
+        if let Some(top) = message.rows[0].field(name.as_bytes())
+            && let Some(own) = message.rows[row].field(name.as_bytes())
+            && top.populated
+            && own.populated
+            && !hoisted_values_agree(message, top, own)
+        {
+            return true;
+        }
+    }
     false
+}
+
+fn holds_item(parent: &Address, own: &Name) -> bool {
+    match parent {
+        Address::Concrete(top) => own == top,
+        Address::Wildcard(pattern) => pattern.matches(own),
+        Address::Missing(_) | Address::Unbound => false,
+    }
+}
+
+/// A BatchCreate item names its parent. Any other names the resource.
+fn direct_parent(method: &Method, name: &Name) -> Name {
+    if method.is_standard(Standard::BatchCreate) {
+        return name.clone();
+    }
+    name.parent()
+}
+
+/// An item whose direct parent is not the batch's. A malformed parent has
+/// no items of its own.
+fn outside_parent(method: &Method, parent: &Address, item: &Item) -> bool {
+    if parent.is_unbound() {
+        return true;
+    }
+    let Some(Address::Concrete(name)) = &item.address else {
+        return false;
+    };
+    !holds_item(parent, &direct_parent(method, name))
+}
+
+/// The ID a BatchCreate item chooses for its resource, if it chooses one.
+fn chosen_id(message: &Message, batch: &Batch, index: usize) -> Text {
+    if let Some(field) = &batch.item_id
+        && let Some(row) = item_row(message, &batch.items, index)
+    {
+        return row_string_or_empty(message, row, field);
+    }
+    Text::from("")
+}
+
+/// Two items naming one resource. Creates without a chosen ID never collide.
+fn same_resource(
+    message: &Message,
+    method: &Method,
+    batch: &Batch,
+    items: &[Item],
+    left: usize,
+    right: usize,
+) -> bool {
+    if method.is_standard(Standard::BatchCreate) {
+        let id = chosen_id(message, batch, left);
+        if id.is_empty() || id != chosen_id(message, batch, right) {
+            return false;
+        }
+    }
+    match (&items[left].address, &items[right].address) {
+        (Some(Address::Concrete(a)), Some(Address::Concrete(b))) => a == b,
+        _ => false,
+    }
+}
+
+fn is_duplicate(
+    message: &Message,
+    method: &Method,
+    batch: &Batch,
+    items: &[Item],
+    index: usize,
+) -> bool {
+    let mut other = 0;
+    while other < items.len() {
+        if other != index && same_resource(message, method, batch, items, index, other) {
+            return true;
+        }
+        other += 1;
+    }
+    false
+}
+
+/// What §4.3 rejects once a batch is authorized. A custom batch declares no
+/// rule that its items are distinct or share a parent.
+fn item_invalid(
+    message: &Message,
+    method: &Method,
+    parent: &Option<Check>,
+    items: &[Item],
+    index: usize,
+) -> bool {
+    let Some(batch) = &method.batch else {
+        return false;
+    };
+    if hoisted_conflict(message, batch, index) {
+        return true;
+    }
+    if method.address.is_none() {
+        return false;
+    }
+    if let Some(check) = parent
+        && outside_parent(method, &check.address, &items[index])
+    {
+        return true;
+    }
+    is_duplicate(message, method, batch, items, index)
+}
+
+fn singular_target(message: &Message, method: &Method, aliases: &[Alias]) -> Option<Address> {
+    let Some(address) = &method.address else {
+        return None;
+    };
+    if address.binding.per_item || method.requirements.is_empty() {
+        return None;
+    }
+    let permission = &method.requirements[0].permission;
+    Some(collect_permission(message, &address.binding, permission, aliases).address)
+}
+
+/// The top-level parent, if one is supplied. An empty string supplies none
+/// unless the service root is the items' only parent (§4.2).
+fn batch_parent(message: &Message, method: &Method, aliases: &[Alias]) -> Option<Check> {
+    let Some(batch) = &method.batch else {
+        return None;
+    };
+    let Some(binding) = &batch.parent else {
+        return None;
+    };
+    if method.requirements.is_empty() {
+        return None;
+    }
+    let permission = &method.requirements[0].permission;
+    let check = collect_permission(message, binding, permission, aliases);
+    if check.supplied.is_empty() && !crate::descriptor::only_root(&binding.patterns) {
+        return None;
+    }
+    Some(check)
 }
 
 fn field_text(field: &Field) -> Option<Text> {
@@ -1505,44 +1677,6 @@ fn field_text(field: &Field) -> Option<Text> {
         return None;
     };
     parse_text_opt(bytes)
-}
-
-fn item_has_parent(message: &Message, container: &Text, index: usize) -> bool {
-    if let Some(row_index) = item_row(message, container, index) {
-        if message.rows[row_index].field(b"parent").is_some() {
-            return true;
-        }
-    }
-    false
-}
-
-fn has_top_parent_field(message: &Message, has_parent: bool) -> bool {
-    if !has_parent {
-        return false;
-    }
-    message.rows[0].field(b"parent").is_some()
-}
-
-fn batch_items_invalid(message: &Message, method: &Method) -> bool {
-    let Some(batch) = &method.batch else {
-        return false;
-    };
-    let container = batch.items.clone();
-    let count = count_items(message, &container);
-    let has_top_parent = has_top_parent_field(message, batch.parent.is_some());
-    let mut i = 0;
-    while i < count {
-        if item_row(message, &container, i).is_none()
-            && scalar_item(message, &container, i).is_none()
-        {
-            return true;
-        }
-        if batch.parent.is_some() && !has_top_parent && !item_has_parent(message, &container, i) {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 fn batch_partial(method: &Method, message: &Message) -> bool {
@@ -1591,7 +1725,7 @@ pub(crate) fn bind_with_aliases(
     Ok(bind_message_with_aliases(method, &message, aliases))
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn bind_message(method: &Method, message: &Message) -> Plan {
     bind_message_with_aliases(method, message, &[])
 }
@@ -1599,7 +1733,6 @@ fn bind_message(method: &Method, message: &Message) -> Plan {
 fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alias]) -> Plan {
     let mut operation = Vec::new();
     let mut items = Vec::new();
-    let mut parent_items = Vec::new();
     let mut invalid = false;
     let mut i = 0;
     while i < method.requirements.len() {
@@ -1609,48 +1742,41 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
             &method.requirements[i],
             &mut operation,
             &mut items,
-            &mut parent_items,
             aliases,
         );
         i += 1;
     }
-    if apply_writer(
-        message,
-        method,
-        &mut operation,
-        &mut items,
-        &mut parent_items,
-        aliases,
-    ) {
+    if apply_writer(message, method, &mut operation, &mut items, aliases) {
         invalid = true;
     }
-    let mut parent = None;
-    if let Some(batch) = &method.batch {
-        if let Some(binding) = &batch.parent {
-            if !method.requirements.is_empty() {
-                let check = collect_permission(
-                    message,
-                    binding,
-                    &method.requirements[0].permission,
-                    aliases,
-                );
-                parent = Some(check.address);
-            }
-        }
+    if flag(message, b"allow_missing") && method.is_standard(Standard::Update) {
+        report_update(method, &mut operation);
     }
-    if batch_hoisted_conflict(message, method) || batch_items_invalid(message, method) {
-        invalid = true;
-    }
-    let allow_missing = match hoisted_allow_missing(message, method) {
-        Some(value) => value,
-        None => flag(message, b"allow_missing"),
+    report_item_updates(message, method, &mut items);
+    reserve_items(message, method, &mut items);
+    bind_item_addresses(message, method, &mut items, aliases);
+    let blank = if is_empty_batch(message, method) {
+        items.pop()
+    } else {
+        None
     };
+    let parent = batch_parent(message, method, aliases);
+    let mut index = 0;
+    while index < items.len() {
+        if item_invalid(message, method, &parent, &items, index) {
+            items[index].invalid = true;
+            invalid = true;
+        }
+        index += 1;
+    }
     Plan {
         operation,
         items,
+        blank,
+        target: singular_target(message, method, aliases),
         parent,
         partial: batch_partial(method, message),
-        allow_missing,
+        allow_missing: flag(message, b"allow_missing"),
         validate_only: flag(message, b"validate_only"),
         invalid,
     }
@@ -1974,6 +2100,9 @@ pub(crate) enum Address {
     Unbound,
     Concrete(Name),
     Wildcard(Pattern),
+    /// An indirect name that resolved to nothing. It could have been any name
+    /// these patterns match.
+    Missing(Vec<Pattern>),
 }
 
 impl Address {
@@ -1987,20 +2116,38 @@ impl Address {
 pub(crate) struct Check {
     pub permission: Permission,
     pub target: Target,
+    /// The key a refusal names. An upsert through an indirect name reports
+    /// its update key for every requirement (§4.3).
+    pub reported: Text,
     pub supplied: Text,
+    /// A prefix of the supplied name was resolved before policy.
+    pub indirect: bool,
     pub address: Address,
 }
 
 pub(crate) struct Item {
     pub checks: Vec<Check>,
-    pub address: Address,
+    /// The name an AIP batch gives this item, whatever its permissions.
+    pub address: Option<Address>,
     pub invalid: bool,
+}
+
+impl Item {
+    /// The item names nothing its batch could act on.
+    pub fn is_unnamed(&self) -> bool {
+        matches!(&self.address, Some(Address::Unbound))
+    }
 }
 
 pub(crate) struct Plan {
     pub operation: Vec<Check>,
     pub items: Vec<Item>,
-    pub parent: Option<Address>,
+    /// What an item naming nothing would require, for an empty batch.
+    pub blank: Option<Item>,
+    /// What an AIP singular request names, whatever its permissions.
+    pub target: Option<Address>,
+    /// The supplied top-level parent of a batch.
+    pub parent: Option<Check>,
     pub partial: bool,
     pub allow_missing: bool,
     pub validate_only: bool,
@@ -2158,15 +2305,11 @@ impl Gateway {
         let Some(fields) = parse_gateway_fields(stem) else {
             return None;
         };
-        let body = match match_raw_body(template) {
-            Some(value) => value,
-            None => return None,
-        };
         Some(Self {
             rpc: rpc.clone(),
             path: template.clone(),
             method: method.clone(),
-            body,
+            body: default_body(template),
             suffix,
             fields,
         })
@@ -2369,30 +2512,14 @@ fn parse_gateway_path(raw: &[u8]) -> Option<Vec<GatewaySegment>> {
     Some(out)
 }
 
-fn match_raw_body(template: &Text) -> Option<Option<Text>> {
+/// A route without a custom verb sends its whole body. One with a verb names
+/// its body field separately, through `with_body`.
+fn default_body(template: &Text) -> Option<Text> {
     let raw = template.as_bytes();
-    let mut suffix_start = raw.len();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b':' {
-            suffix_start = i;
-            break;
-        }
-        i += 1;
+    if find_byte(raw, b':') < raw.len() {
+        return None;
     }
-    if suffix_start == raw.len() {
-        return Some(Some(Text::from("*")));
-    }
-    let mut stem_end = suffix_start;
-    // A custom verb suffix (":search") is not a body selector. The body
-    // selector is carried separately by the caller when configured; an empty
-    // colon tail selects no body.
-    if stem_end > 0 {
-        let _ = stem_end;
-        stem_end = 0;
-        let _ = stem_end;
-    }
-    Some(None)
+    Some(Text::from("*"))
 }
 
 fn is_dash_bytes(part: &[u8]) -> bool {
@@ -2794,6 +2921,7 @@ mod tests {
             parent: None,
             hoisted: vec![text("update_mask")],
             partial: PartialSuccess::RequestSelected,
+            item_id: None,
         });
         let plan = bind_message(&m, &message);
         assert_eq!(plan.items.len(), 2);

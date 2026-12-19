@@ -426,3 +426,64 @@ fn an_empty_policy_denies_a_declared_method() {
         .unwrap();
     assert_eq!(status.code, Code::PermissionDenied);
 }
+
+/// Alice belongs to a group that is forbidden to update one widget. The rule
+/// is nameable, and so needs no boundary, only if she can see that widget.
+fn group_forbid_accepted(configure: impl Fn(&mut Policy)) -> bool {
+    use authz::store::{Assignment, Membership, Recipient};
+    let mut policy = Policy::empty();
+    policy.memberships.push(Membership {
+        group: text("ops"),
+        subject: text("alice"),
+    });
+    policy.bindings.push(Assignment {
+        recipient: Recipient::Group(text("ops")),
+        grant: forbid(nm(CHILD), vec![operation_selector("update")]),
+    });
+    configure(&mut policy);
+    Store::new(
+        &suite_catalog(),
+        policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .is_ok()
+}
+
+#[test]
+fn a_read_stripped_by_a_ceiling_makes_nothing_nameable() {
+    use authz::policy::{Limit, ScopedCeiling};
+    let update_only = || {
+        Ceiling::Restricted(vec![Limit {
+            resource: ResourceType::Exact(text(TYPE)),
+            class: AccessClass::Update,
+        }])
+    };
+    let reader = || permit(nm("companies/A"), vec![read_selector()]);
+    assert!(!group_forbid_accepted(|_| {}));
+    assert!(group_forbid_accepted(
+        |policy| policy.assign("alice", reader())
+    ));
+    assert!(!group_forbid_accepted(|policy| {
+        let mut grant = reader();
+        grant.ceiling = update_only();
+        policy.assign("alice", grant);
+    }));
+    assert!(!group_forbid_accepted(|policy| {
+        policy.assign("alice", reader());
+        policy.ceilings.push(ScopedCeiling {
+            scope: nm("companies/A"),
+            ceiling: update_only(),
+        });
+    }));
+}
+
+#[test]
+fn a_directly_held_permit_names_its_own_scope() {
+    assert!(group_forbid_accepted(|policy| policy.assign(
+        "alice",
+        permit(nm(CHILD), vec![operation_selector("update")])
+    )));
+}

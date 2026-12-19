@@ -7,7 +7,7 @@ mod evolution;
 mod expand;
 pub use evolution::{CapabilityDiff, EffectChange, RoleChange, SelectorIssue};
 pub use expand::PolicyError;
-pub(crate) use expand::{effective_grants, validate};
+pub(crate) use expand::{effective_grants, private_below, validate};
 
 /// An authority can ignore a reported error, never a missing observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,13 +262,23 @@ pub(crate) struct Rule {
     pub predicate: Option<Text>,
     pub may_error: bool,
     pub final_rule: bool,
-    pub private: bool,
+    /// The keys for which the caller may not learn that this rule exists.
+    pub hidden: Vec<Text>,
     pub source: usize,
 }
 
 impl Rule {
     pub(crate) fn selects(&self, key: &Text) -> bool {
         for candidate in self.keys.iter() {
+            if *candidate == *key {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn is_hidden(&self, key: &Text) -> bool {
+        for candidate in self.hidden.iter() {
             if *candidate == *key {
                 return true;
             }

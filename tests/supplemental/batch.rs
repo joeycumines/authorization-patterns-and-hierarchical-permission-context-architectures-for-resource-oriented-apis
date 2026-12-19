@@ -1,0 +1,944 @@
+//! Batch steps (§4.3), hoisted fields (§4.5) and the disclosure rule for
+//! universal checks (§3.6).
+
+use authz::Name;
+use authz::context::{Profile, Projection};
+use authz::descriptor::Catalog;
+use authz::policy::{ErrorPolicy, Grant, Selection, Selector};
+use authz::server::{Code, Effect, Handlers, Obligation, Server, Status, Step};
+use authz::store::{Boundary, Policy};
+
+use crate::support::desc::*;
+use crate::support::*;
+
+const SECOND: &str = "companies/A/teams/B/widgets/w2";
+/// `BatchUpdateWidgets` with an optional top-level parent and one field
+/// guard, `setOwner`.
+const PARENTED: &str = "widgets.v1.WidgetService/BatchUpdateWidgets";
+
+fn parented_catalog() -> Catalog {
+    catalog(
+        include_bytes!("../fixtures/archetypes_batch_admin.pb"),
+        SERVICE,
+    )
+}
+
+fn operations(names: &[&str]) -> Vec<Selector> {
+    names.iter().map(|name| operation_selector(name)).collect()
+}
+
+fn holding(scope: Name, names: &[&str]) -> Policy {
+    let mut policy = Policy::empty();
+    policy.assign("alice", permit(scope, operations(names)));
+    policy
+}
+
+fn indexed(catalog: Catalog, policy: Policy) -> Server {
+    indexed_server_with(catalog, policy, ErrorPolicy::FailClosed)
+}
+
+fn refusal(server: &Server, rpc: &str, body: Vec<u8>) -> Option<Status> {
+    server.authorize(&caller(), &call(rpc, body), "r1").err()
+}
+
+fn code(server: &Server, rpc: &str, body: Vec<u8>) -> Option<Code> {
+    refusal(server, rpc, body).map(|status| status.code)
+}
+
+/// A `BatchUpdateWidgetsRequest` of the parented fixture.
+fn parented(parent: &str, items: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = Vec::new();
+    if !parent.is_empty() {
+        body.extend(bytes_field(1, parent.as_bytes()));
+    }
+    for item in items {
+        body.extend(message_field(2, item));
+    }
+    body
+}
+
+fn private_forbid(scope: &str, operation: &str) -> Grant {
+    let mut grant = Grant::forbid(nm(scope), Selection::Selectors(operations(&[operation])));
+    grant.private = true;
+    grant
+}
+
+fn team_boundary(key: &str) -> Boundary {
+    Boundary {
+        key: text(key),
+        level: pattern(&["companies", "{company}", "teams", "{team}"]),
+    }
+}
+
+#[test]
+fn an_empty_batch_without_a_parent_is_denied() {
+    let server = server_with(suite_catalog(), viewer_policy(Name::root()));
+    assert_eq!(
+        code(&server, SUITE_BATCH_GET, Vec::new()),
+        Some(Code::PermissionDenied)
+    );
+    let mut policy = viewer_policy(Name::root());
+    policy.assign("alice", forbid(nm(TEAM), vec![read_selector()]));
+    let server = indexed(suite_catalog(), policy);
+    assert_eq!(
+        code(&server, SUITE_BATCH_GET, Vec::new()),
+        Some(Code::PermissionDenied)
+    );
+}
+
+#[test]
+fn an_empty_batch_is_invalid_only_when_its_key_holds_below_the_whole_parent() {
+    let allowed = server_with(parented_catalog(), holding(nm(TEAM), &["update"]));
+    assert_eq!(
+        code(&allowed, PARENTED, parented(TEAM, &[])),
+        Some(Code::InvalidArgument)
+    );
+    assert_eq!(
+        code(&allowed, PARENTED, parented("companies/A/teams/C", &[])),
+        Some(Code::PermissionDenied)
+    );
+    // No parent supplied leaves no region to prove, whoever asks.
+    let everywhere = server_with(parented_catalog(), holding(Name::root(), &["update"]));
+    assert_eq!(
+        code(&everywhere, PARENTED, Vec::new()),
+        Some(Code::PermissionDenied)
+    );
+    let mut policy = holding(Name::root(), &["update"]);
+    policy.assign("alice", forbid(nm(CHILD), operations(&["update"])));
+    let interrupted = indexed(parented_catalog(), policy);
+    assert_eq!(
+        code(&interrupted, PARENTED, parented(TEAM, &[])),
+        Some(Code::PermissionDenied),
+        "a forbid on one widget below the parent fails the universal check"
+    );
+}
+
+#[test]
+fn an_unbindable_item_needs_every_key_it_would_require() {
+    // The second item names no widget but populates the guarded owner.
+    let nameless = message_field(1, &bytes_field(3, b"bob"));
+    let body = parented(TEAM, &[update_body(CHILD, &[], None, false), nameless]);
+    let update_only = server_with(parented_catalog(), holding(nm(TEAM), &["update"]));
+    assert_eq!(
+        code(&update_only, PARENTED, body.clone()),
+        Some(Code::PermissionDenied)
+    );
+    let both = server_with(
+        parented_catalog(),
+        holding(nm(TEAM), &["update", "setOwner"]),
+    );
+    assert_eq!(
+        code(&both, PARENTED, body),
+        Some(Code::InvalidArgument),
+        "the item is malformed and the caller may know it"
+    );
+}
+
+#[test]
+fn a_denied_item_outweighs_an_unbindable_one() {
+    let body = parented(TEAM, &[Vec::new(), update_body(OTHER, &[], None, false)]);
+    let server = server_with(parented_catalog(), holding(nm(TEAM), &["update"]));
+    assert_eq!(code(&server, PARENTED, body), Some(Code::PermissionDenied));
+}
+
+#[test]
+fn an_item_outside_the_top_level_parent_is_invalid_once_authorized() {
+    let body = parented(TEAM, &[update_body(OTHER, &[], None, false)]);
+    let wide = server_with(parented_catalog(), holding(Name::root(), &["update"]));
+    assert_eq!(
+        code(&wide, PARENTED, body.clone()),
+        Some(Code::InvalidArgument)
+    );
+    let narrow = server_with(parented_catalog(), holding(nm(TEAM), &["update"]));
+    assert_eq!(code(&narrow, PARENTED, body), Some(Code::PermissionDenied));
+}
+
+#[test]
+fn a_batch_may_omit_its_optional_parent() {
+    let body = parented("", &[update_body(CHILD, &[], None, false)]);
+    let server = server_with(parented_catalog(), holding(nm(TEAM), &["update"]));
+    assert_eq!(code(&server, PARENTED, body), None);
+}
+
+#[test]
+fn a_malformed_top_level_parent_is_invalid_once_the_items_are_authorized() {
+    let body = parented("companies/A", &[update_body(CHILD, &[], None, false)]);
+    let allowed = server_with(parented_catalog(), holding(nm(TEAM), &["update"]));
+    assert_eq!(
+        code(&allowed, PARENTED, body.clone()),
+        Some(Code::InvalidArgument)
+    );
+    let denied = server_with(parented_catalog(), holding(nm(TEAM), &["setOwner"]));
+    assert_eq!(code(&denied, PARENTED, body), Some(Code::PermissionDenied));
+}
+
+#[test]
+fn duplicate_items_are_invalid_after_authorization() {
+    let twice = |name: &str| {
+        let item = message_field(1, &bytes_field(1, name.as_bytes()));
+        concat(&[item.clone(), item])
+    };
+    let server = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
+    assert_eq!(
+        code(&server, SUITE_BATCH_GET, twice(CHILD)),
+        Some(Code::InvalidArgument)
+    );
+    assert_eq!(
+        code(&server, SUITE_BATCH_GET, twice(OTHER)),
+        Some(Code::PermissionDenied)
+    );
+}
+
+#[test]
+fn both_the_hoisted_and_the_item_mask_are_authorized_before_they_are_compared() {
+    let body = batch_update_body(
+        &[update_body(CHILD, &[], Some(&["slot"]), false)],
+        Some(&["display_name"]),
+        false,
+    );
+    // `slot` shares a oneof with the guarded `owner`.
+    let without = server_with(suite_catalog(), holding(nm(TEAM), &["update", "setOwner"]));
+    assert_eq!(
+        code(&without, SUITE_BATCH_UPDATE, body.clone()),
+        Some(Code::PermissionDenied),
+        "the hoisted mask writes display_name"
+    );
+    let with = server_with(
+        suite_catalog(),
+        holding(nm(TEAM), &["update", "setOwner", "setDisplayName"]),
+    );
+    assert_eq!(
+        code(&with, SUITE_BATCH_UPDATE, body),
+        Some(Code::InvalidArgument),
+        "the masks differ"
+    );
+}
+
+#[test]
+fn a_batch_denial_echoes_the_parent_as_supplied() {
+    let server = server_with(parented_catalog(), holding(nm(SECOND), &["update"]));
+    let status = refusal(
+        &server,
+        PARENTED,
+        parented(TEAM, &[update_body(CHILD, &[], None, false)]),
+    )
+    .unwrap();
+    assert_eq!(status.code, Code::PermissionDenied);
+    assert_eq!(status.resource.as_bytes(), TEAM.as_bytes());
+    let status = refusal(
+        &server,
+        PARENTED,
+        parented("", &[update_body(CHILD, &[], None, false)]),
+    )
+    .unwrap();
+    assert!(status.resource.is_empty(), "no item is identified");
+}
+
+#[test]
+fn universal_checks_do_not_depend_on_whether_a_private_rule_exists() {
+    let open = || {
+        let mut policy = viewer_policy(Name::root());
+        policy.assign("alice", permit(Name::root(), operations(&["update"])));
+        policy.boundaries.push(team_boundary("widgets.list"));
+        policy.boundaries.push(team_boundary("widgets.update"));
+        policy
+    };
+    let hidden = || {
+        let mut policy = open();
+        policy.assign("alice", private_forbid("companies/A/teams/D", "list"));
+        policy.assign("alice", private_forbid("companies/A/teams/D", "update"));
+        policy
+    };
+    // Above the boundary both deployments give the same refusal.
+    let wildcard = bytes_field(1, b"companies/A/teams/-");
+    for policy in [open(), hidden()] {
+        let server = indexed(widgets_catalog_with_update(), policy);
+        assert_eq!(
+            code(&server, SUITE_LIST, wildcard.clone()),
+            Some(Code::PermissionDenied)
+        );
+        // At the boundary the key is decided as usual.
+        assert_eq!(
+            code(&server, SUITE_LIST, bytes_field(1, TEAM.as_bytes())),
+            None
+        );
+    }
+    // A key without a boundary admits no private rule.
+    let server = indexed(suite_catalog(), viewer_policy(Name::root()));
+    assert_eq!(code(&server, SUITE_LIST, wildcard), None);
+
+    for (policy, expected) in [
+        (open(), Code::InvalidArgument),
+        (hidden(), Code::InvalidArgument),
+    ] {
+        let server = indexed(parented_catalog(), without_list(policy));
+        assert_eq!(
+            code(&server, PARENTED, parented(TEAM, &[])),
+            Some(expected),
+            "a private rule at the boundary is not below this parent"
+        );
+    }
+}
+
+/// The suite declares both `widgets.list` and `widgets.update`.
+fn widgets_catalog_with_update() -> Catalog {
+    suite_catalog()
+}
+
+/// The batch fixture serves no reads, so drop what it cannot select.
+fn without_list(mut policy: Policy) -> Policy {
+    policy.roles.clear();
+    policy
+        .boundaries
+        .retain(|boundary| boundary.key == text("widgets.update"));
+    let update = operation_selector("update").action;
+    policy.bindings.retain(|binding| {
+        matches!(&binding.grant.selection, Selection::Selectors(selectors)
+            if selectors.iter().all(|selector| same_action(&selector.action, &update)))
+    });
+    policy
+}
+
+fn same_action(left: &authz::policy::Action, right: &authz::policy::Action) -> bool {
+    use authz::policy::Action;
+    matches!((left, right), (Action::Operation(a), Action::Operation(b)) if a == b)
+}
+
+#[test]
+fn a_context_above_a_privacy_boundary_says_nothing_about_the_key() {
+    let open = || {
+        let mut policy = viewer_policy(Name::root());
+        policy.boundaries.push(team_boundary("widgets.get"));
+        policy
+    };
+    let mut hidden = open();
+    hidden.assign("alice", private_forbid("companies/A/teams/D", "get"));
+    let answer = |policy: Policy, anchor: &str| {
+        let server = indexed(widgets_catalog(), policy);
+        let response = server
+            .query_permission_contexts(
+                &caller(),
+                &query_for(&[anchor], Profile::ScopedClaims),
+                &snapshot_current("v1:auth:1:1", 100),
+                &[],
+            )
+            .ok()
+            .unwrap();
+        let names_get = response
+            .key_sets
+            .iter()
+            .flat_map(|set| set.keys.iter())
+            .any(|key| key.as_bytes() == b"widgets.get");
+        (
+            names_get,
+            authz::context::encode_response_protobuf(&response),
+        )
+    };
+    let (claimed, without) = answer(open(), "companies/A");
+    let (_, with) = answer(hidden, "companies/A");
+    assert!(!claimed, "the key is nonprojecting above its boundary");
+    assert_eq!(without, with);
+    assert!(answer(open(), TEAM).0, "claims project at the boundary");
+}
+
+#[test]
+fn a_credential_grant_obeys_the_privacy_rules_of_a_stored_one() {
+    let mut bearer = caller();
+    bearer
+        .grants
+        .push(private_forbid("companies/A/teams/D", "list"));
+    let server = indexed(suite_catalog(), viewer_policy(Name::root()));
+    let status = server
+        .authorize(
+            &bearer,
+            &call(SUITE_LIST, bytes_field(1, TEAM.as_bytes())),
+            "r1",
+        )
+        .err()
+        .map(|status| status.code);
+    assert_ne!(status, None, "no boundary permits a private list rule");
+}
+
+#[test]
+fn registration_with_handlers_refuses_what_no_handler_serves() {
+    let register = |handlers| {
+        Server::register_with_handlers(
+            suite_catalog(),
+            Policy::empty(),
+            Projection::Direct,
+            handlers,
+            ErrorPolicy::FailClosed,
+        )
+        .is_ok()
+    };
+    assert!(
+        !register(Handlers::none()),
+        "Search declares an item_filter"
+    );
+    let mut handlers = Handlers::none();
+    handlers.item_filters.push(text(SUITE_SEARCH));
+    assert!(register(handlers));
+}
+
+const API: &str = "etag.v1.WidgetService";
+
+/// A one-method API. `streaming` is the server-streaming flag of its RPC.
+fn api(rpc: &str, authz: Vec<u8>, output: &str, streaming: bool, messages: &[Vec<u8>]) -> Catalog {
+    let mut extras = Vec::new();
+    if streaming {
+        extras.push(num(6, 1));
+    }
+    let method = rpc_def(
+        rpc,
+        &format!(".etag.v1.{rpc}Request"),
+        output,
+        &[rec(4, &method_options(authz))],
+        &extras,
+    );
+    let service = service_def(
+        "WidgetService",
+        &[rec(3, &service_options(DOMAIN, true))],
+        &[method],
+    );
+    let mut parts = vec![rec(4, &widget_message())];
+    parts.extend(messages.iter().map(|message| rec(4, message)));
+    parts.push(rec(6, &service));
+    let mut files = base_files();
+    files.push(proto3_file(
+        "google/longrunning/operations.proto",
+        "google.longrunning",
+        &[],
+        &[rec(4, &message_def("Operation", &[], &[]))],
+    ));
+    files.push(proto3_file(
+        "api.proto",
+        "etag.v1",
+        &[
+            "authz/v1/annotations.proto",
+            "google/api/resource.proto",
+            "google/longrunning/operations.proto",
+        ],
+        &parts,
+    ));
+    catalog(&file_set(&files), API)
+}
+
+fn obligations_and_effects(
+    server: &Server,
+    rpc: &str,
+    body: Vec<u8>,
+) -> (Vec<&'static str>, String) {
+    let proceed = server
+        .authorize(&caller(), &call(rpc, body), "r1")
+        .unwrap_or_else(|status| panic!("refused: {:?}", status.code));
+    let obligations = proceed
+        .obligations()
+        .iter()
+        .map(|obligation| match obligation {
+            Obligation::FilterItems { .. } => "items",
+            Obligation::FilterParents { .. } => "parents",
+            Obligation::PartialBatch => "partial",
+            _ => "other",
+        })
+        .collect();
+    let Step::Complete(outcome) = proceed.begin() else {
+        panic!("no row can change this decision")
+    };
+    let effect = match outcome.effects() {
+        [Effect::ListRange(range)] => format!("range {}", range.atoms.len()),
+        [Effect::OpenStream] => "stream".to_string(),
+        [Effect::NoChange] => "none".to_string(),
+        [Effect::Write(name)] => format!("write {}", String::from_utf8(name.to_bytes()).unwrap()),
+        _ => "other".to_string(),
+    };
+    (obligations, effect)
+}
+
+#[test]
+fn explicit_permissions_on_a_wildcard_parent_need_every_parent() {
+    let list = || {
+        let observe = requirement(1, "observe", None, None, &[rec(4, &[])]);
+        let parents = requirement(1, "list", Some("parent"), None, &[str_field(8, "team")]);
+        api(
+            "ListWidgets",
+            requirements(&[observe, parents]),
+            ".etag.v1.ListWidgetsResponse",
+            false,
+            &[
+                message_def("ListWidgetsRequest", &[parent_request_field()], &[]),
+                message_def(
+                    "ListWidgetsResponse",
+                    &[repeated_field_def(
+                        "widgets",
+                        1,
+                        11,
+                        &[str_field(6, ".etag.v1.Widget")],
+                    )],
+                    &[],
+                ),
+            ],
+        )
+    };
+    let rpc = "etag.v1.WidgetService/ListWidgets";
+    let body = || bytes_field(1, b"companies/A/teams/-");
+    let observer = |scope| {
+        let mut policy = holding(scope, &["list"]);
+        policy.assign(
+            "alice",
+            permit(
+                Name::root(),
+                vec![Selector::operation("widgets.example/service", "observe")],
+            ),
+        );
+        policy
+    };
+    let everywhere = server_with(list(), observer(nm("companies/A")));
+    assert_eq!(
+        obligations_and_effects(&everywhere, rpc, body()),
+        (vec![], "range 4".to_string())
+    );
+    let one_team = server_with(list(), observer(nm(TEAM)));
+    assert_eq!(code(&one_team, rpc, body()), Some(Code::PermissionDenied));
+}
+
+#[test]
+fn a_streaming_search_still_owes_its_item_filter() {
+    let search = requirement(1, "search", Some("parent"), None, &[]);
+    let get = requirement(1, "get", Some("sample"), None, &[num(9, 0)]);
+    let authz = concat(&[requirements(&[search, get]), item_filter("get")]);
+    let catalog = api(
+        "SearchWidgets",
+        authz,
+        ".etag.v1.SearchWidgetsResponse",
+        true,
+        &[
+            message_def(
+                "SearchWidgetsRequest",
+                &[
+                    parent_request_field(),
+                    field_def("sample", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+                ],
+                &[],
+            ),
+            message_def("SearchWidgetsResponse", &[], &[]),
+        ],
+    );
+    let rpc = "etag.v1.WidgetService/SearchWidgets";
+    let mut handlers = Handlers::none();
+    handlers.item_filters.push(text(rpc));
+    let server = Server::register(
+        catalog,
+        holding(Name::root(), &["search", "get"]),
+        Projection::Direct,
+        handlers,
+        ErrorPolicy::FailClosed,
+    )
+    .unwrap();
+    let body = concat(&[
+        bytes_field(1, TEAM.as_bytes()),
+        bytes_field(2, CHILD.as_bytes()),
+    ]);
+    assert_eq!(
+        obligations_and_effects(&server, rpc, body),
+        (vec!["items"], "stream".to_string())
+    );
+}
+
+#[test]
+fn a_partial_batch_reports_each_item_at_its_index() {
+    let catalog = || {
+        api(
+            "BatchUpdateWidgets",
+            standard(&[]),
+            ".google.longrunning.Operation",
+            false,
+            &[
+                message_def(
+                    "UpdateWidgetRequest",
+                    &[field_def(
+                        "widget",
+                        1,
+                        11,
+                        &[str_field(6, ".etag.v1.Widget")],
+                    )],
+                    &[],
+                ),
+                message_def(
+                    "BatchUpdateWidgetsRequest",
+                    &[
+                        parent_request_field(),
+                        repeated_field_def(
+                            "requests",
+                            2,
+                            11,
+                            &[str_field(6, ".etag.v1.UpdateWidgetRequest")],
+                        ),
+                        field_def("return_partial_success", 3, 8, &[]),
+                    ],
+                    &[],
+                ),
+            ],
+        )
+    };
+    let rpc = "etag.v1.WidgetService/BatchUpdateWidgets";
+    let outside = "companies/A/teams/C/widgets/w1";
+    let named = |name: &str| message_field(1, &bytes_field(1, name.as_bytes()));
+    let run = |scope: &str, items: &[Vec<u8>]| {
+        let mut handlers = Handlers::none();
+        handlers.partial_batches.push(text(rpc));
+        let server = Server::register(
+            catalog(),
+            holding(nm(scope), &["update"]),
+            Projection::Direct,
+            handlers,
+            ErrorPolicy::FailClosed,
+        )
+        .unwrap();
+        let mut body = parented(TEAM, items);
+        body.extend(int_field(3, 1));
+        server
+            .authorize(&caller(), &call(rpc, body), "r1")
+            .map(|proceed| {
+                let Step::Complete(outcome) = proceed.begin() else {
+                    panic!("a batch reads no row here")
+                };
+                let failures: Vec<(usize, Code)> = outcome
+                    .failed_requests()
+                    .iter()
+                    .map(|(index, status)| (*index, status.code))
+                    .collect();
+                (outcome.effects().len(), failures)
+            })
+            .map_err(|status| status.code)
+    };
+    let items = [
+        named(CHILD),
+        named(outside),
+        Vec::new(),
+        named(SECOND),
+        named(SECOND),
+    ];
+    let invalid = Code::InvalidArgument;
+    let denied = Code::PermissionDenied;
+    assert_eq!(
+        run("companies/A", &items).unwrap(),
+        (
+            1,
+            vec![(1, invalid), (2, invalid), (3, invalid), (4, invalid)]
+        )
+    );
+    assert_eq!(
+        run(TEAM, &items).unwrap(),
+        (
+            1,
+            vec![(1, denied), (2, invalid), (3, invalid), (4, invalid)]
+        )
+    );
+    assert_eq!(
+        run(CHILD, &items).unwrap(),
+        (1, vec![(1, denied), (2, denied), (3, denied), (4, denied)])
+    );
+    assert_eq!(run(CHILD, &items[1..]).err(), Some(Code::Aborted));
+}
+
+/// An AIP `BatchGetWidgets` over `names`, with a top-level parent.
+fn batch_get(requirement_list: &[Vec<u8>]) -> Catalog {
+    api(
+        "BatchGetWidgets",
+        requirements(requirement_list),
+        ".etag.v1.BatchGetWidgetsResponse",
+        false,
+        &[
+            message_def(
+                "BatchGetWidgetsRequest",
+                &[
+                    parent_request_field(),
+                    repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+                ],
+                &[],
+            ),
+            message_def(
+                "BatchGetWidgetsResponse",
+                &[repeated_field_def(
+                    "widgets",
+                    1,
+                    11,
+                    &[str_field(6, ".etag.v1.Widget")],
+                )],
+                &[],
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_batch_authorized_at_the_root_still_validates_its_item_names() {
+    let rpc = "etag.v1.WidgetService/BatchGetWidgets";
+    let inventory = || batch_get(&[requirement(1, "readInventory", None, None, &[rec(4, &[])])]);
+    let reader = |operation: &str| {
+        let mut policy = Policy::empty();
+        policy.assign(
+            "alice",
+            permit(
+                Name::root(),
+                vec![Selector::operation("widgets.example/service", operation)],
+            ),
+        );
+        policy
+    };
+    let body = |parent: &str, names: &[&str]| {
+        let mut body = Vec::new();
+        if !parent.is_empty() {
+            body.extend(bytes_field(1, parent.as_bytes()));
+        }
+        for name in names {
+            body.extend(bytes_field(2, name.as_bytes()));
+        }
+        body
+    };
+    let server = server_with(inventory(), reader("readInventory"));
+    let run = |body| code(&server, rpc, body);
+    assert_eq!(run(body("", &[CHILD, SECOND])), None);
+    assert_eq!(run(body(TEAM, &[CHILD, SECOND])), None);
+    for (parent, names) in [
+        (TEAM, &[CHILD, CHILD][..]),
+        (TEAM, &[OTHER][..]),
+        (TEAM, &[CHILD, "widgets/w1"][..]),
+        (TEAM, &[][..]),
+    ] {
+        assert_eq!(
+            run(body(parent, names)),
+            Some(Code::InvalidArgument),
+            "{parent} {names:?}"
+        );
+    }
+    // Without a parent nothing proves the caller may learn an item is bad.
+    assert_eq!(
+        run(body("", &[CHILD, "widgets/w1"])),
+        Some(Code::PermissionDenied)
+    );
+    let nobody = server_with(inventory(), Policy::empty());
+    assert_eq!(
+        code(&nobody, rpc, body(TEAM, &[CHILD, CHILD])),
+        Some(Code::PermissionDenied)
+    );
+}
+
+#[test]
+fn an_explicit_batch_parent_must_be_the_parent_of_its_items() {
+    let catalog = |reference: Vec<u8>| {
+        let method = rpc_def(
+            "BatchDeleteWidgets",
+            ".etag.v1.BatchDeleteWidgetsRequest",
+            ".etag.v1.BatchDeleteWidgetsResponse",
+            &[rec(
+                4,
+                &method_options(requirements(&[requirement(
+                    4,
+                    "delete",
+                    Some("names[]"),
+                    None,
+                    &[],
+                )])),
+            )],
+            &[],
+        );
+        let service = service_def(
+            "WidgetService",
+            &[rec(3, &service_options(DOMAIN, true))],
+            &[method],
+        );
+        let request = message_def(
+            "BatchDeleteWidgetsRequest",
+            &[
+                field_def("parent", 1, 9, &[rec(8, &reference)]),
+                repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+            ],
+            &[],
+        );
+        let mut files = base_files();
+        files.push(proto3_file(
+            "api.proto",
+            "etag.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[
+                rec(4, &widget_message()),
+                rec(4, &request),
+                rec(4, &message_def("BatchDeleteWidgetsResponse", &[], &[])),
+                rec(6, &service),
+            ],
+        ));
+        Catalog::interpret(&file_set(&files), API)
+    };
+    assert!(catalog(child_reference(TYPE)).is_ok());
+    assert!(catalog(resource_reference(TYPE)).is_err());
+}
+
+#[test]
+fn hoisted_targets_and_conditions_count_for_every_item() {
+    let catalog = || {
+        api(
+            "ArchiveWidgets",
+            requirements(&[
+                requirement(3, "archive", Some("requests[].name"), None, &[]),
+                requirement(
+                    6,
+                    "notify",
+                    Some("requests[].name"),
+                    None,
+                    &[str_field(6, "requests[].loud")],
+                ),
+                requirement(3, "fill", Some("requests[].destination"), None, &[]),
+            ]),
+            ".etag.v1.ArchiveWidgetsResponse",
+            false,
+            &[
+                message_def(
+                    "ArchiveWidgetRequest",
+                    &[
+                        name_request_field(),
+                        field_def("loud", 2, 8, &[]),
+                        field_def("destination", 3, 9, &[rec(8, &resource_reference(TYPE))]),
+                    ],
+                    &[],
+                ),
+                message_def(
+                    "ArchiveWidgetsRequest",
+                    &[
+                        repeated_field_def(
+                            "requests",
+                            1,
+                            11,
+                            &[str_field(6, ".etag.v1.ArchiveWidgetRequest")],
+                        ),
+                        field_def("loud", 2, 8, &[]),
+                        field_def("destination", 3, 9, &[rec(8, &resource_reference(TYPE))]),
+                    ],
+                    &[],
+                ),
+                message_def("ArchiveWidgetsResponse", &[], &[]),
+            ],
+        )
+    };
+    let rpc = "etag.v1.WidgetService/ArchiveWidgets";
+    let item = |destination: &str| {
+        let mut item = bytes_field(1, CHILD.as_bytes());
+        if !destination.is_empty() {
+            item.extend(bytes_field(3, destination.as_bytes()));
+        }
+        message_field(1, &item)
+    };
+    let run = |policy: Policy, parts: &[Vec<u8>]| {
+        code(&server_with(catalog(), policy), rpc, concat(parts))
+    };
+    let team = || holding(nm(TEAM), &["archive", "fill"]);
+    let loud = int_field(2, 1);
+    let hoisted = |name: &str| bytes_field(3, name.as_bytes());
+
+    assert_eq!(run(team(), &[item(SECOND)]), None);
+    assert_eq!(run(team(), &[item(""), hoisted(SECOND)]), None);
+    assert_eq!(
+        run(team(), &[item(SECOND), loud.clone()]),
+        Some(Code::PermissionDenied),
+        "the hoisted condition activates notify"
+    );
+    assert_eq!(
+        run(team(), &[item(SECOND), hoisted(OTHER)]),
+        Some(Code::PermissionDenied),
+        "the hoisted destination is authorized too"
+    );
+    let wide = holding(nm("companies/A"), &["archive", "fill", "notify"]);
+    assert_eq!(
+        run(wide, &[item(SECOND), hoisted(OTHER), loud]),
+        Some(Code::InvalidArgument),
+        "the destinations differ"
+    );
+    assert_eq!(
+        run(team(), &[]),
+        Some(Code::PermissionDenied),
+        "no items leave nothing to authorize"
+    );
+}
+
+#[test]
+fn an_explicit_get_acts_on_its_own_name_and_proves_absence_through_list() {
+    use authz::server::Presence;
+    let observe = requirement(1, "observe", None, None, &[rec(4, &[])]);
+    let get = requirement(1, "get", Some("name"), None, &[]);
+    let catalog = api(
+        "GetWidget",
+        requirements(&[observe, get]),
+        ".etag.v1.Widget",
+        false,
+        &[message_def(
+            "GetWidgetRequest",
+            &[name_request_field()],
+            &[],
+        )],
+    );
+    let mut policy = holding(nm(TEAM), &["get"]);
+    policy.assign(
+        "alice",
+        permit(
+            Name::root(),
+            vec![Selector::operation("widgets.example/service", "observe")],
+        ),
+    );
+    let server = server_with(catalog, policy);
+    let rpc = "etag.v1.WidgetService/GetWidget";
+    let proceed = server
+        .authorize(
+            &caller(),
+            &call(rpc, bytes_field(1, CHILD.as_bytes())),
+            "r1",
+        )
+        .unwrap();
+    let Step::Read(read) = proceed.begin() else {
+        panic!("Get reads its row")
+    };
+    assert!(*read.target() == nm(CHILD));
+    let status = read
+        .finish(observation(&nm(CHILD), "r1", Presence::Absent))
+        .err()
+        .unwrap();
+    assert_eq!(status.code, Code::NotFound);
+}
+
+#[test]
+fn one_private_key_does_not_hide_the_other_keys_of_its_rule() {
+    // The forbid crosses the boundary of widgets.get only.
+    let mut policy = viewer_policy(Name::root());
+    policy.assign("alice", permit(Name::root(), operations(&["update"])));
+    for level in [4, 6] {
+        let all = [
+            "companies",
+            "{company}",
+            "teams",
+            "{team}",
+            "widgets",
+            "{widget}",
+        ];
+        policy.boundaries.push(Boundary {
+            key: text("widgets.get"),
+            level: pattern(&all[..level]),
+        });
+    }
+    policy.assign("alice", forbid(nm(CHILD), operations(&["get", "update"])));
+    let response = indexed(suite_catalog(), policy)
+        .query_permission_contexts(
+            &caller(),
+            &query_for(&[TEAM], Profile::ScopedClaims),
+            &snapshot_current("v1:auth:1:1", 100),
+            &[],
+        )
+        .ok()
+        .unwrap();
+    let claimed = |name: &[u8]| {
+        response
+            .key_sets
+            .iter()
+            .any(|set| set.keys.iter().any(|key| key.as_bytes() == name))
+    };
+    assert!(claimed(b"widgets.update"), "this forbid is disclosable");
+    assert!(!claimed(b"widgets.get"), "this one is not");
+}

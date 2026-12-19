@@ -7,7 +7,9 @@
 //! Rust contract and its proof are the reference and the disagreement is a
 //! finding to check. See `tests/supplemental/README.md`.
 
+mod aliases;
 mod archetypes;
+mod batch;
 mod context_client;
 mod corpus;
 mod descriptors;
@@ -15,6 +17,7 @@ mod gateway;
 mod names;
 mod policy_store;
 mod properties;
+mod rejections;
 mod server;
 mod support;
 mod wire;

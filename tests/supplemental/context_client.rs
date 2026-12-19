@@ -1166,3 +1166,84 @@ fn usable_methods_lists_scopes_and_root_regions() {
             .any(|region| { region.scope == team && region.holes.is_empty() })
     );
 }
+
+#[test]
+fn a_ceiling_refusal_is_reported_before_binding_problems() {
+    let client = client_with_suite_snapshot();
+    let now = ts(1_000, 0);
+    let update_only = Ceiling::Restricted(vec![authz::policy::Limit {
+        resource: authz::policy::ResourceType::Exact(text(TYPE)),
+        class: authz::descriptor::AccessClass::Update,
+    }]);
+    // `owner` is guarded by an ADMIN operation, outside this credential.
+    let bad_mask = update_body(CHILD, &[], Some(&["items..owner"]), false);
+    let nameless = batch_update_body(&[message_field(1, &bytes_field(5, b"bob"))], None, false);
+    for (rpc, body) in [(SUITE_UPDATE, bad_mask), (SUITE_BATCH_UPDATE, nameless)] {
+        assert!(
+            matches!(
+                client.offer(&call(rpc, body), &update_only, now).ok(),
+                Some(Offer::Atomic(Verdict::DenyCeiling))
+            ),
+            "{rpc}"
+        );
+    }
+}
+
+#[test]
+fn a_server_fault_is_not_blamed_on_the_query() {
+    let server = direct_query_server();
+    let snap = snapshot_current("v1:auth:1:1", 100);
+    let mut broken = caller();
+    broken.grants.push(Grant::permit(
+        nm("nowhere/x"),
+        Selection::Selectors(vec![read_selector()]),
+    ));
+    let ask = |anchors: &[&str]| {
+        server
+            .query_permission_contexts(
+                &broken,
+                &query_for(anchors, Profile::GrantShaped),
+                &snap,
+                &[],
+            )
+            .err()
+    };
+    assert!(matches!(ask(&[TEAM]), Some(ContextError::Fault)));
+    assert!(matches!(
+        ask(&[TEAM, TEAM]),
+        Some(ContextError::InvalidQuery)
+    ));
+}
+
+#[test]
+fn a_single_snapshot_client_rejects_a_root_reply_that_lost_a_context() {
+    let offer = |discarded| {
+        let mut client = client_for(widgets_catalog(), Retention::Single);
+        let (_, ticket) = client
+            .dispatch(vec![Name::root()], Profile::GrantShaped)
+            .ok()
+            .expect("dispatch");
+        let mut reply = response(
+            stamp("alice", "v1:auth:1:1", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![KeySet {
+                id: 1,
+                keys: vec![text("widgets.get")],
+            }],
+            vec![Context {
+                anchor: Name::root(),
+                requested_anchors: vec![Name::root()],
+                claims: vec![group(Scope::Root, 1, Kind::Allow, vec![])],
+                descendants_omitted: false,
+            }],
+        );
+        reply.discarded = discarded;
+        let receipt = client.receive(ticket, &reply, ts(1_000, 0));
+        assert_eq!(receipt.discarded_contexts, discarded);
+        client
+            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .ok()
+    };
+    assert!(matches!(offer(0), Some(Offer::Atomic(Verdict::Allow))));
+    assert!(matches!(offer(1), Some(Offer::Atomic(Verdict::Unloaded))));
+}

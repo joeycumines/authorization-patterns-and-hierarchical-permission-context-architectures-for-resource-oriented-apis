@@ -7,7 +7,6 @@ pub(crate) struct Field {
     pub value: Value,
 }
 
-#[allow(dead_code)]
 #[derive(Clone)]
 pub(crate) enum Value {
     Varint(u64),
@@ -18,7 +17,6 @@ pub(crate) enum Value {
     Fixed32(u32),
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Error {
     TooLarge,
@@ -26,9 +24,6 @@ pub(crate) enum Error {
     Overflow,
     InvalidTag,
     InvalidGroup,
-    InvalidUtf8,
-    WrongType,
-    DuplicateOption,
 }
 
 #[derive(Clone, Copy)]

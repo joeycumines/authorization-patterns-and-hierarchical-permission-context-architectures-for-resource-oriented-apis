@@ -652,49 +652,88 @@ fn parse_duration(raw: &[u8]) -> Result<(i64, i64), Error> {
     }
 }
 
-fn normalize_mask_segment(seg: &[u8]) -> Result<Vec<u8>, Error> {
-    if seg.is_empty() {
-        return Err(Error::InvalidMask);
-    }
-    let mut normalized = Vec::new();
-    let mut seg_start = true;
-    for &b in seg {
-        if b == b'.' {
-            if seg_start {
+/// What may follow the bytes of a mask path read so far.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MaskState {
+    /// A segment must begin here.
+    Start,
+    /// Inside a camelCase field name.
+    Name,
+    /// Inside a backtick-quoted map key, which is copied as written.
+    Quoted,
+    /// After a `*` or a closing backtick: only a dot may follow.
+    Closed,
+}
+
+fn step_mask(state: MaskState, b: u8, out: &mut Vec<u8>) -> Result<MaskState, Error> {
+    match state {
+        MaskState::Quoted => {
+            out.push(b);
+            if b == b'`' {
+                return Ok(MaskState::Closed);
+            }
+            Ok(MaskState::Quoted)
+        }
+        MaskState::Start => {
+            let next = match b {
+                b'a'..=b'z' => MaskState::Name,
+                b'*' => MaskState::Closed,
+                b'`' => MaskState::Quoted,
+                _ => return Err(Error::InvalidMask),
+            };
+            out.push(b);
+            Ok(next)
+        }
+        MaskState::Name | MaskState::Closed => {
+            if b == b'.' {
+                out.push(b);
+                return Ok(MaskState::Start);
+            }
+            if state == MaskState::Closed {
                 return Err(Error::InvalidMask);
             }
-            normalized.push(b'.');
-            seg_start = true;
-        } else if seg_start {
-            if b < b'a' || b > b'z' {
+            if b >= b'A' && b <= b'Z' {
+                out.push(b'_');
+                out.push(b + 32);
+            } else if (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') {
+                out.push(b);
+            } else {
                 return Err(Error::InvalidMask);
             }
-            normalized.push(b);
-            seg_start = false;
-        } else if b >= b'A' && b <= b'Z' {
-            normalized.push(b'_');
-            normalized.push(b + 32);
-        } else if (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') {
-            normalized.push(b);
-        } else {
-            return Err(Error::InvalidMask);
+            Ok(MaskState::Name)
         }
     }
-    if seg_start {
+}
+
+/// Convert one path to the spelling a binary FieldMask carries. Besides
+/// camelCase names this accepts `*` and quoted map keys, which a service
+/// with Field Guards reads itself because protobuf libraries do not (§4.5).
+fn normalize_mask_segment(seg: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut normalized = Vec::new();
+    let mut state = MaskState::Start;
+    for &b in seg {
+        state = step_mask(state, b, &mut normalized)?;
+    }
+    if state == MaskState::Start || state == MaskState::Quoted {
         return Err(Error::InvalidMask);
     }
     Ok(normalized)
 }
 
+/// Split a mask at the commas between its paths, not at those inside a key.
 fn parse_field_mask(raw: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
     if raw.is_empty() {
         return Ok(Vec::new());
     }
     let mut paths = Vec::new();
     let mut start = 0;
+    let mut quoted = false;
     let mut i = 0;
     while i <= raw.len() {
-        if i == raw.len() || raw[i] == b',' {
+        if i < raw.len() && raw[i] == b'`' {
+            quoted = !quoted;
+        }
+        if i == raw.len() || (raw[i] == b',' && !quoted) {
             if paths.len() == json::max_array_items() {
                 return Err(Error::TooManyItems);
             }

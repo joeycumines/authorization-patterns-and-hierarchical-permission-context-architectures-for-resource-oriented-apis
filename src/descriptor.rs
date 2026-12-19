@@ -99,6 +99,34 @@ pub enum Target {
     ParentOf(Text),
 }
 
+impl Target {
+    /// The request field that names the target. The root has none.
+    pub(crate) fn path(&self) -> Option<&Text> {
+        match self {
+            Self::Root => None,
+            Self::Resource(path) | Self::Parent(path) | Self::ParentOf(path) => Some(path),
+        }
+    }
+
+    pub(crate) fn is_root(&self) -> bool {
+        matches!(self, Self::Root)
+    }
+
+    pub(crate) fn is_resource(&self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+
+    pub(crate) fn is_same(&self, other: &Target) -> bool {
+        match (self, other) {
+            (Self::Root, Self::Root) => true,
+            (Self::Resource(a), Self::Resource(b))
+            | (Self::Parent(a), Self::Parent(b))
+            | (Self::ParentOf(a), Self::ParentOf(b)) => *a == *b,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Binding {
     pub target: Target,
@@ -165,11 +193,26 @@ pub struct Address {
     pub binding: Binding,
 }
 
+/// Whether the service root is the only parent these patterns allow.
+pub(crate) fn only_root(patterns: &[Pattern]) -> bool {
+    for pattern in patterns {
+        if !pattern.atoms.is_empty() {
+            return false;
+        }
+    }
+    !patterns.is_empty()
+}
+
+/// What the items of one repeated request field share.
 pub struct Batch {
     pub items: Text,
     pub parent: Option<Binding>,
+    /// Batch fields that the child request also declares. Their values count
+    /// for every item (§4.2).
     pub hoisted: Vec<Text>,
     pub partial: PartialSuccess,
+    /// The field in which a BatchCreate item chooses its resource ID.
+    pub(crate) item_id: Option<Text>,
 }
 
 pub struct Method {
@@ -183,6 +226,16 @@ pub struct Method {
     pub item_filter: Option<Permission>,
     pub server_streaming: bool,
     pub(crate) writer: Option<crate::guards::Writer>,
+}
+
+impl Method {
+    /// Whether the RPC has this AIP shape, whatever permissions it declares.
+    pub(crate) fn is_standard(&self, operation: Standard) -> bool {
+        match &self.address {
+            Some(address) => address.operation == operation,
+            None => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -591,6 +644,13 @@ fn push_etag_batch(out: &mut Vec<u8>, batch: &Option<Batch>) {
         PartialSuccess::Always => b'A',
         PartialSuccess::RequestSelected => b'Q',
     });
+    match &batch.item_id {
+        Some(name) => {
+            out.push(b'I');
+            push_len_prefixed(out, name.as_bytes());
+        }
+        None => out.push(b'-'),
+    }
 }
 
 fn push_etag_address(out: &mut Vec<u8>, address: &Option<Address>) {

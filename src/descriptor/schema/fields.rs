@@ -214,7 +214,7 @@ impl Schema {
         base: Features,
         proto3: bool,
     ) -> Result<(), Error> {
-        self.read_enums(file, package, record, 5, base)?;
+        self.read_enums(package, record, 5, base)?;
         self.read_extensions(file, record, 7, base, proto3)?;
         let mut level = Vec::new();
         enqueue(&mut level, package, base, record, 4)?;
@@ -248,7 +248,7 @@ impl Schema {
             let features = declaration.features.inherit(&options, 12)?;
             let fields = columns(r, features, proto3)?;
             enqueue(&mut next, &name, features, r, 3)?;
-            self.read_enums(file, &name, r, 4, base)?;
+            self.read_enums(&name, r, 4, base)?;
             self.read_extensions(file, r, 6, features, proto3)?;
             self.messages.push(Message {
                 file,
@@ -263,7 +263,6 @@ impl Schema {
 
     fn read_enums(
         &mut self,
-        file: usize,
         parent: &Text,
         record: &Record,
         tag: u32,
@@ -274,7 +273,6 @@ impl Schema {
             self.check_symbol(&name)?;
             let features = base.inherit(&r.merged(3)?, 7)?;
             self.enums.push(Enum {
-                file,
                 name,
                 values: enum_values(r)?,
                 closed: features.closed,

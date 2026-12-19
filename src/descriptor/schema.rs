@@ -73,8 +73,6 @@ pub(crate) struct Column {
 }
 
 pub(crate) struct Enum {
-    #[allow(dead_code)]
-    pub file: usize,
     pub name: Text,
     pub values: Vec<(Text, i32)>,
     pub closed: bool,

@@ -375,6 +375,19 @@ fn member(
     })
 }
 
+fn members(
+    schema: &Schema,
+    resource: &Resource,
+    message: &Message,
+    names: &mut Vec<Text>,
+) -> Result<Vec<Member>, Error> {
+    let mut members = Vec::new();
+    for column in message.fields.iter() {
+        members.push(member(schema, resource, message, column, names)?);
+    }
+    Ok(members)
+}
+
 /// Read the writable shape of one resource message type.
 pub(super) fn shape(schema: &Schema, resource: &Resource) -> Result<Shape, Error> {
     let mut messages: Vec<Vec<Member>> = Vec::new();
@@ -382,15 +395,13 @@ pub(super) fn shape(schema: &Schema, resource: &Resource) -> Result<Shape, Error
     if !resource.message.is_empty() {
         names.push(resource.message.clone());
     }
-    while messages.len() < names.len() {
-        let Some(message) = schema.message(&names[messages.len()]) else {
+    let mut at = 0;
+    while at < names.len() {
+        let Some(message) = schema.message(&names[at]) else {
             return Err(Error::UnresolvedType);
         };
-        let mut members = Vec::new();
-        for column in message.fields.iter() {
-            members.push(member(schema, resource, message, column, &mut names)?);
-        }
-        messages.push(members);
+        messages.push(members(schema, resource, message, &mut names)?);
+        at += 1;
     }
     Ok(Shape { messages })
 }
@@ -417,6 +428,13 @@ fn add_guard_definition(out: &mut Vec<Permission>, guard: &Permission) -> Result
     Ok(())
 }
 
+fn add_guard_definitions(out: &mut Vec<Permission>, shape: &Shape) -> Result<(), Error> {
+    for guard in shape.guards().iter() {
+        add_guard_definition(out, guard)?;
+    }
+    Ok(())
+}
+
 /// All writable guard definitions across the descriptor set, checked for
 /// agreement even when no standard writer supplies a binding domain.
 pub(super) fn definitions(
@@ -426,9 +444,7 @@ pub(super) fn definitions(
     let mut out: Vec<Permission> = Vec::new();
     let mut i = 0;
     while i < resources.len() {
-        for guard in shape(schema, &resources[i])?.guards() {
-            add_guard_definition(&mut out, guard)?;
-        }
+        add_guard_definitions(&mut out, &shape(schema, &resources[i])?)?;
         i += 1;
     }
     Ok(out)

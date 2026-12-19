@@ -16,6 +16,27 @@ pub struct Pattern {
 }
 
 impl Pattern {
+    /// The pattern that only this name matches.
+    pub(crate) fn exactly(name: &Name) -> Self {
+        let mut atoms = Vec::new();
+        for segment in name.segments() {
+            atoms.push(Atom::Literal(segment.clone()));
+        }
+        Self { atoms }
+    }
+
+    /// How many leading segments are the same in every matching name.
+    pub(crate) fn fixed(&self) -> usize {
+        let mut i = 0;
+        while i < self.atoms.len() {
+            if let Atom::Id(_) = self.atoms[i] {
+                return i;
+            }
+            i += 1;
+        }
+        i
+    }
+
     /// Every matching name is at or below `scope`. An open ID in
     /// the prefix cannot be covered by one concrete grant site.
     pub(crate) fn covered_by(&self, scope: &Name) -> bool {

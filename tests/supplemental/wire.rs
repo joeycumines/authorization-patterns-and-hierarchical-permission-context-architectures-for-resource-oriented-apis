@@ -501,3 +501,151 @@ fn response_decoders_validate_key_sets_and_anchor_tables() {
         Ok(response) => assert!(response.contexts.is_empty()),
     }
 }
+
+#[test]
+fn a_json_update_mask_reaches_what_a_binary_one_can() {
+    use authz::policy::Selector;
+    use authz::server::Code;
+    let run = |operations: &[&str], mask: &str| {
+        let selectors = operations
+            .iter()
+            .map(|name| Selector::operation(TYPE, name))
+            .collect();
+        let mut policy = authz::store::Policy::empty();
+        policy.assign("alice", permit(nm(TEAM), selectors));
+        let body = format!(r#"{{"widget":{{"name":"{CHILD}"}},"updateMask":"{mask}"}}"#);
+        server_with(suite_catalog(), policy)
+            .authorize(&caller(), &json_call(SUITE_UPDATE, &body), "r1")
+            .err()
+            .map(|status| status.code)
+    };
+    let every = [
+        "update",
+        "setDisplayName",
+        "setSummary",
+        "setOwner",
+        "setItemOwner",
+        "setItemLabel",
+        "setReviewer",
+        "setReaderOwner",
+    ];
+    for (mask, needed) in [
+        ("displayName", &["update", "setDisplayName"][..]),
+        ("*", &every[..]),
+        ("items.*.owner", &["update", "setItemOwner"][..]),
+        ("items.`a.b,c`.owner", &["update", "setItemOwner"][..]),
+    ] {
+        assert_eq!(run(needed, mask), None, "{mask}");
+        assert_eq!(
+            run(&["update"], mask),
+            Some(Code::PermissionDenied),
+            "{mask} writes a guarded field"
+        );
+    }
+    for mask in [
+        "items.`a.owner",
+        "items.`a`b.owner",
+        "items.**.owner",
+        "items..owner",
+    ] {
+        assert_eq!(run(&every, mask), Some(Code::PermissionDenied), "{mask}");
+    }
+}
+
+#[test]
+fn a_malformed_context_is_dropped_and_counted_without_losing_the_rest() {
+    let sets = [key_set_bytes(1, &["widgets.get"])];
+    let good = raw_context(CHILD, &[CHILD], &[raw_group(CHILD, Some(1), Some(1))]);
+    let group = |parts: &[Vec<u8>]| raw_context(OTHER, &[OTHER], &[concat(parts)]);
+    let scope = message_field(1, &bytes_field(2, OTHER.as_bytes()));
+    let bad = [
+        ("no scope", group(&[int_field(2, 1), int_field(3, 1)])),
+        (
+            "unset scope arm",
+            group(&[message_field(1, &[]), int_field(2, 1), int_field(3, 1)]),
+        ),
+        (
+            "malformed scope",
+            raw_context(OTHER, &[OTHER], &[raw_group("a//b", Some(1), Some(1))]),
+        ),
+        ("no key set", group(&[scope.clone(), int_field(3, 1)])),
+        ("no kind", group(&[scope, int_field(2, 1)])),
+        ("unset anchor arm", message_field(1, &[])),
+        ("no anchor", Vec::new()),
+        ("malformed anchor", raw_context("a//b", &[], &[])),
+        (
+            "malformed requested anchor",
+            raw_context(OTHER, &["a//b"], &[]),
+        ),
+    ];
+    for (label, context) in bad {
+        let Ok(response) =
+            decode_response_protobuf(&response_with(&sets, &[good.clone(), context]))
+        else {
+            panic!("{label} must cost only its own context");
+        };
+        assert_eq!(response.contexts.len(), 1, "{label}");
+        assert_eq!(response.discarded, 1, "{label}");
+    }
+}
+
+/// A response whose second context and envelope additions the caller chooses.
+fn json_response(second: &str, envelope: &str) -> String {
+    format!(
+        r#"{{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z"{envelope},"keySets":[{{"id":1,"keys":["widgets.get"]}}],"contexts":[{{"anchor":{{"resource":"{CHILD}"}}}}{second}]}}"#
+    )
+}
+
+#[test]
+fn protojson_confines_context_errors_and_reads_null_as_unset() {
+    let scoped = r#","profile":"PROFILE_SCOPED_CLAIMS""#;
+    let anchor = format!(r#""anchor":{{"resource":"{OTHER}"}}"#);
+    let claim = |fields: &str| format!(r#",{{{anchor},"claims":[{{{fields}}}]}}"#);
+    let scope = format!(r#""scope":{{"resource":"{OTHER}"}}"#);
+    for second in [
+        claim(r#""keySet":1,"kind":"ALLOW""#),
+        claim(r#""scope":{},"keySet":1,"kind":"ALLOW""#),
+        claim(r#""scope":{"resource":"a//b"},"keySet":1,"kind":"ALLOW""#),
+        claim(&format!(r#"{scope},"keySet":0,"kind":"ALLOW""#)),
+        claim(&format!(r#"{scope},"keySet":1,"kind":null"#)),
+        r#",{"anchor":null}"#.to_string(),
+        r#",{"anchor":{"resource":"a//b"}}"#.to_string(),
+    ] {
+        let Ok(response) = decode_response_protojson(json_response(&second, scoped).as_bytes())
+        else {
+            panic!("{second} must cost only its own context");
+        };
+        assert_eq!(
+            (response.contexts.len(), response.discarded),
+            (1, 1),
+            "{second}"
+        );
+    }
+    let nulls =
+        format!(r#",{{{anchor},"claims":null,"descendantsOmitted":null,"requestedAnchors":null}}"#);
+    let response = decode_response_protojson(json_response(&nulls, scoped).as_bytes())
+        .ok()
+        .expect("null leaves a field unset");
+    assert_eq!((response.contexts.len(), response.discarded), (2, 0));
+
+    // One field spelled twice invalidates the document wherever it sits.
+    for second in [
+        format!(r#",{{{anchor},{anchor}}}"#),
+        format!(r#",{{{anchor},"descendantsOmitted":false,"descendants_omitted":true}}"#),
+        claim(&format!(r#"{scope},"keySet":1,"key_set":1,"kind":"ALLOW""#)),
+    ] {
+        assert!(
+            decode_response_protojson(json_response(&second, scoped).as_bytes()).is_err(),
+            "{second}"
+        );
+    }
+    for envelope in ["", r#","profile":null"#, r#","profile":0"#] {
+        assert!(
+            matches!(
+                decode_response_protojson(json_response("", envelope).as_bytes()),
+                Err(ContextError::UnknownProfile)
+            ),
+            "{envelope:?}"
+        );
+    }
+}

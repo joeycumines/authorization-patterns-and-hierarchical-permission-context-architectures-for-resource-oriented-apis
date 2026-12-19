@@ -50,11 +50,12 @@ pub(crate) struct Member {
     pub guard: Option<Permission>,
 }
 
-/// `None` means unavailable population or omitted mask, respectively.
-/// `Some([])` is positive evidence of an empty set in either case.
+/// `None` means unavailable population, while `Some([])` is positive evidence
+/// that nothing is populated. No mask at all means an omitted one, and an
+/// empty mask writes nothing.
 pub(crate) struct Selection {
     pub populated: Option<Vec<Text>>,
-    pub mask: Option<Vec<Text>>,
+    pub masks: Vec<Vec<Text>>,
     pub upsert: bool,
 }
 
@@ -149,6 +150,12 @@ fn insert_index(values: &mut Vec<usize>, index: usize) {
     }
 }
 
+fn insert_indices(values: &mut Vec<usize>, indices: &[usize]) {
+    for index in indices {
+        insert_index(values, *index);
+    }
+}
+
 /// What a request writes. A field in `fields` is written itself or encloses
 /// a written one. Every field of a message in `whole` is written.
 struct Written {
@@ -208,13 +215,33 @@ fn names(segment: &Text, member: &Member) -> bool {
     segment.is(b"*") || member.name == *segment
 }
 
+fn in_oneof(member: &Member, group: &Text) -> bool {
+    match &member.oneof {
+        Some(oneof) => *oneof == *group,
+        None => false,
+    }
+}
+
+/// Whether the rest of a path, which writes something from the positions in
+/// `after`, does so through `member`.
+fn continues(member: &Member, after: &Position) -> bool {
+    let Some(child) = member.child else {
+        return true;
+    };
+    if member.collection {
+        contains_index(&after.elements, child)
+    } else {
+        contains_index(&after.messages, child)
+    }
+}
+
 impl Shape {
-    pub(crate) fn guards(&self) -> Vec<&Permission> {
+    pub(crate) fn guards(&self) -> Vec<Permission> {
         let mut guards = Vec::new();
         for message in self.messages.iter() {
             for member in message.iter() {
                 if let Some(guard) = &member.guard {
-                    guards.push(guard);
+                    guards.push(guard.clone());
                 }
             }
         }
@@ -243,11 +270,7 @@ impl Shape {
         let mut at = 0;
         while at < self.messages[message].len() {
             let sibling = &self.messages[message][at];
-            if at != member
-                && !sibling.output_only
-                && let Some(other) = &sibling.oneof
-                && *other == *group
-            {
+            if at != member && !sibling.output_only && in_oneof(sibling, group) {
                 written.add_member(message, at, sibling);
                 cleared = true;
             }
@@ -306,12 +329,7 @@ impl Shape {
                 if clears && self.clear_siblings(message, at, written) {
                     writes = true;
                 }
-                let continues = match member.child {
-                    Some(child) if member.collection => contains_index(&after.elements, child),
-                    Some(child) => contains_index(&after.messages, child),
-                    None => true,
-                };
-                if !member.output_only && continues {
+                if !member.output_only && continues(member, after) {
                     written.add_field(message, at);
                     writes = true;
                 }
@@ -321,59 +339,87 @@ impl Shape {
         writes || !named
     }
 
-    /// Record everything one path writes. `false` means the path is malformed
-    /// or uses `*` below a singular field, which has no elements to match.
-    fn write_path(&self, path: &Text, clears: bool, written: &mut Written) -> bool {
-        let Some(segments) = split_path(path) else {
-            return false;
-        };
+    /// The part of `position` from which `segment` and the rest of the path
+    /// after it write anything, recording what they do.
+    fn step_back(
+        &self,
+        position: &Position,
+        segment: &Text,
+        after: &Position,
+        clears: bool,
+        written: &mut Written,
+    ) -> Position {
+        let mut before = no_position();
+        for element in position.elements.iter() {
+            if contains_index(&after.messages, *element) {
+                before.elements.push(*element);
+            }
+        }
+        for message in position.messages.iter() {
+            if self.writes_in(*message, segment, after, clears, written) {
+                before.messages.push(*message);
+            }
+        }
+        before
+    }
+
+    /// Where a path stands before each of its segments and after the last.
+    /// `None` means it uses `*` too often, or below a singular field, which
+    /// has no elements to match.
+    fn positions(&self, segments: &[Text]) -> Option<Vec<Position>> {
         let mut start = no_position();
         if !self.messages.is_empty() {
             start.messages.push(0);
         }
-        let mut positions = vec![start];
+        let mut positions = Vec::new();
+        positions.push(start);
         let mut wildcards = 0;
-        for segment in segments.iter() {
+        for segment in segments {
             let position = &positions[positions.len() - 1];
             if segment.is(b"*") {
                 wildcards += 1;
                 if position.singular || wildcards > wildcard_depth_limit() {
-                    return false;
+                    return None;
                 }
             }
             let next = self.step(position, segment);
             positions.push(next);
         }
-        // A path ending at a message writes all of it. From there, walk back
-        // to learn which routes reached something writable.
+        Some(positions)
+    }
+
+    /// Walk back from the end of a path to learn which of its routes reached
+    /// something writable, recording what they write.
+    fn walk_back(
+        &self,
+        segments: &[Text],
+        positions: &[Position],
+        clears: bool,
+        written: &mut Written,
+    ) {
         let mut at = segments.len();
-        let end = &positions[at];
-        for message in end.messages.iter() {
-            insert_index(&mut written.whole, *message);
-        }
-        for element in end.elements.iter() {
-            insert_index(&mut written.whole, *element);
-        }
-        let mut after = Position {
-            messages: end.messages.clone(),
-            elements: end.elements.clone(),
-            singular: false,
-        };
+        let mut after = no_position();
+        insert_indices(&mut after.messages, &positions[at].messages);
+        insert_indices(&mut after.elements, &positions[at].elements);
         while at > 0 {
             at -= 1;
-            let mut before = no_position();
-            for element in positions[at].elements.iter() {
-                if contains_index(&after.messages, *element) {
-                    before.elements.push(*element);
-                }
-            }
-            for message in positions[at].messages.iter() {
-                if self.writes_in(*message, &segments[at], &after, clears, written) {
-                    before.messages.push(*message);
-                }
-            }
-            after = before;
+            after = self.step_back(&positions[at], &segments[at], &after, clears, written);
         }
+    }
+
+    /// Record everything one path writes. `false` means the path is malformed
+    /// or uses `*` where nothing can match it.
+    fn write_path(&self, path: &Text, clears: bool, written: &mut Written) -> bool {
+        let Some(segments) = split_path(path) else {
+            return false;
+        };
+        let Some(positions) = self.positions(&segments) else {
+            return false;
+        };
+        // A path ending at a message writes all of it.
+        insert_indices(&mut written.whole, &positions[segments.len()].messages);
+        insert_indices(&mut written.whole, &positions[segments.len()].elements);
+        self.walk_back(&segments, &positions, clears, written);
         true
     }
 
@@ -484,17 +530,19 @@ impl Writer {
     /// guard, so reporting it later cannot reveal more than a full write would.
     pub(crate) fn select(&self, selection: &Selection) -> Writes {
         let mut written = nothing_written();
-        let valid = match &selection.mask {
-            Some(mask) => self.write_mask(mask, &mut written),
-            None => true,
-        };
+        let mut valid = true;
+        for mask in selection.masks.iter() {
+            if !self.write_mask(mask, &mut written) {
+                valid = false;
+            }
+        }
         if matches!(self.operation, Write::Create) {
             // A mask never narrows or extends a Create.
             written = nothing_written();
             self.write_population(&selection.populated, &mut written);
-        } else if selection.mask.is_none() && matches!(self.operation, Write::Replace) {
+        } else if selection.masks.is_empty() && matches!(self.operation, Write::Replace) {
             self.shape.write_all(&mut written);
-        } else if selection.mask.is_none() || selection.upsert {
+        } else if selection.masks.is_empty() || selection.upsert {
             self.write_population(&selection.populated, &mut written);
         }
         if !valid {
@@ -619,7 +667,7 @@ mod tests {
         };
         let writes = writer.select(&Selection {
             populated: populated.map(texts),
-            mask: mask.map(texts),
+            masks: mask.map(texts).into_iter().collect(),
             upsert,
         });
         let guards = writes

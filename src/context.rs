@@ -5,9 +5,10 @@ use crate::alias::{self, Alias};
 use crate::descriptor::{Catalog, Key};
 use crate::freshness::{Source, Timestamp};
 use crate::json;
-use crate::policy::{ErrorPolicy, Rule};
+use crate::policy::{self, Rule};
+use crate::store::Boundary;
 use crate::wire::{self, Field, Value as WValue};
-use crate::{Atom, Name, Region, Text};
+use crate::{Atom, Name, Pattern, Region, Text};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
@@ -96,6 +97,9 @@ pub struct Response {
     pub profile: Profile,
     pub key_sets: Vec<KeySet>,
     pub contexts: Vec<Context>,
+    /// Contexts that were received but dropped as malformed. A snapshot with
+    /// any is incomplete, whatever the others say.
+    pub discarded: usize,
 }
 
 pub(crate) struct Claim {
@@ -113,18 +117,13 @@ pub(crate) struct Projected {
 
 /// `sent` counts all contexts, even if some failed validation. A single
 /// root reply cannot be made complete by dropping malformed siblings.
-#[allow(dead_code)]
-pub(crate) struct Frame {
-    pub stamp: Stamp,
-    pub profile: Profile,
-    pub contexts: Vec<Projected>,
-    pub sent: usize,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub enum ContextError {
     InvalidQuery,
+    /// The server's own policy or alias data is malformed. Nothing about the
+    /// request caused this, so it is not the caller's error.
+    Fault,
     InvalidSnapshot,
     Unrepresentable,
     MalformedWire,
@@ -132,7 +131,9 @@ pub enum ContextError {
     TooManyItems,
     InvalidUtf8,
     UnknownProfile,
-    UnknownKind,
+    /// One context is malformed. Decoders drop it and count it, so this never
+    /// fails a whole response (§4.4).
+    InvalidContext,
 }
 
 // ---------------------------------------------------------------- UTF-16
@@ -273,14 +274,6 @@ fn contains_name(list: &[Name], value: &Name) -> bool {
 
 // --------------------------------------------------------- name validity
 
-#[allow(dead_code)]
-fn scope_name_ok(name: &Name) -> bool {
-    if name.is_root() {
-        return true;
-    }
-    matches!(Name::parse(&name.to_bytes()), Ok(_))
-}
-
 fn pattern_matches_collection(pattern: &crate::Pattern, name: &Name) -> bool {
     let n = name.segments().len();
     if pattern.atoms.len() < n || n == 0 || n % 2 != 0 {
@@ -330,11 +323,6 @@ fn key_for<'a>(catalog: &'a Catalog, name: &Text) -> Option<&'a Key> {
     None
 }
 
-#[allow(dead_code)]
-fn allowed_text(name: &[u8]) -> bool {
-    crate::name::valid_utf8(name)
-}
-
 // -------------------------------------------------------------- projection
 
 fn add_evidence(
@@ -370,32 +358,10 @@ fn classify(permit: bool, sure: bool, forbid: bool, final_forbid: bool) -> Kind 
     Kind::Conditional
 }
 
-fn rule_active(rule: &Rule, key: &Text, anchor: &Name) -> bool {
-    if !rule_matches(rule, key) {
-        return false;
-    }
-    if rule.private && anchor.covers(&rule.scope) && !rule.scope.covers(anchor) {
-        return false;
-    }
-    true
-}
-
 fn rule_matches(rule: &Rule, key: &Text) -> bool {
     let mut i = 0;
     while i < rule.keys.len() {
         if rule.keys[i] == *key {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-#[allow(dead_code)]
-fn pattern_reaches_any(key: &Key, scope: &Name) -> bool {
-    let mut i = 0;
-    while i < key.patterns.len() {
-        if key.patterns[i].reaches(scope) {
             return true;
         }
         i += 1;
@@ -488,7 +454,7 @@ fn step_ancestor_evidence(
     forbid: &mut bool,
     final_forbid: &mut bool,
 ) {
-    if rule_active(rule, key, anchor) && path_belongs(anchor, &rule.scope) {
+    if rule_matches(rule, key) && path_belongs(anchor, &rule.scope) {
         add_evidence(permit, sure, forbid, final_forbid, rule);
     }
 }
@@ -510,10 +476,7 @@ fn ancestor_evidence(
 }
 
 fn step_descendant_scope(out: &mut Vec<Name>, rule: &Rule, key: &Text, anchor: &Name) {
-    if rule_active(rule, key, anchor)
-        && !path_belongs(anchor, &rule.scope)
-        && anchor.covers(&rule.scope)
-    {
+    if rule_matches(rule, key) && !path_belongs(anchor, &rule.scope) && anchor.covers(&rule.scope) {
         insert_sorted_name(out, &rule.scope);
     }
 }
@@ -528,87 +491,7 @@ fn descendant_scopes(rules: &[Rule], key: &Text, anchor: &Name) -> Vec<Name> {
     out
 }
 
-#[allow(dead_code)]
-fn claim_cover(key: &Text, kind: Kind, scope: &Name, holes: &[Scope], out: &mut Vec<Claim>) {
-    if holes.is_empty() {
-        out.push(Claim {
-            key: key.clone(),
-            kind,
-            region: Region {
-                scope: scope.clone(),
-                holes: Vec::new(),
-            },
-        });
-        return;
-    }
-    let mut hole_names = Vec::new();
-    for hole in holes.iter() {
-        hole_names.push(scope_to_name(hole));
-    }
-    out.push(Claim {
-        key: key.clone(),
-        kind,
-        region: Region {
-            scope: scope.clone(),
-            holes: hole_names,
-        },
-    });
-}
-
 // ---------------------------------------------------------------- projection
-
-#[allow(dead_code)]
-fn key_at_scope(key: &Key, scope: &Name) -> bool {
-    pattern_reaches_any(key, scope)
-}
-
-#[allow(dead_code)]
-fn shape_covers_inner(outer_scope: &Name, outer_holes: &[Scope], inner_scope: &Name) -> bool {
-    if !outer_scope.covers(inner_scope) {
-        return false;
-    }
-    for hole in outer_holes.iter() {
-        let h = scope_to_name(hole);
-        if h.covers(inner_scope) {
-            return false;
-        }
-    }
-    true
-}
-
-#[allow(dead_code)]
-fn claim_regions_overlap(
-    key: &Key,
-    left_scope: &Name,
-    left_holes: &[Scope],
-    right_scope: &Name,
-    right_holes: &[Scope],
-) -> bool {
-    let scope = if left_scope.covers(right_scope) {
-        right_scope.clone()
-    } else if right_scope.covers(left_scope) {
-        left_scope.clone()
-    } else {
-        return false;
-    };
-    let mut holes: Vec<Scope> = Vec::new();
-    for hole in left_holes.iter() {
-        holes.push(clone_scope(hole));
-    }
-    for hole in right_holes.iter() {
-        holes.push(clone_scope(hole));
-    }
-    region_nonempty(key, &scope, &holes)
-}
-
-#[allow(dead_code)]
-fn clone_scope(scope: &Scope) -> Scope {
-    match scope {
-        Scope::Root => Scope::Root,
-        Scope::Resource(name) => Scope::Resource(name.clone()),
-        Scope::Collection(name) => Scope::Collection(name.clone()),
-    }
-}
 
 fn scope_kind_for(catalog: &Catalog, name: &Name) -> Scope {
     if name.is_root() {
@@ -833,8 +716,8 @@ fn collect_sorted_holes(
     holes
 }
 
-fn alias_matches(aliases: &[Alias], anchor: &Name) -> bool {
-    alias::find(aliases, anchor).is_some()
+fn is_indirect(aliases: &[Alias], anchor: &Name) -> bool {
+    alias::resolve(aliases, anchor.segments()).indirect
 }
 
 fn validate_query_anchors(
@@ -846,7 +729,7 @@ fn validate_query_anchors(
     let mut i = 0;
     while i < anchors.len() {
         let anchor = &anchors[i];
-        if !anchor.is_root() && !catalog.is_resource(anchor) && !alias_matches(aliases, anchor) {
+        if !anchor.is_root() && !catalog.is_resource(anchor) && !is_indirect(aliases, anchor) {
             return Err(ContextError::InvalidQuery);
         }
         if contains_name(&seen, anchor) {
@@ -858,6 +741,22 @@ fn validate_query_anchors(
     Ok(())
 }
 
+/// Check a query against the service alone, and return the service it names.
+pub(crate) fn validate_query(
+    catalog: &Catalog,
+    query: &Query,
+    aliases: &[Alias],
+) -> Result<Text, ContextError> {
+    let Some(service) = catalog.service() else {
+        return Err(ContextError::InvalidQuery);
+    };
+    if query.service != *service || query.anchors.is_empty() || query.anchors.len() > 1024 {
+        return Err(ContextError::InvalidQuery);
+    }
+    validate_query_anchors(catalog, &query.anchors, aliases)?;
+    Ok(service.clone())
+}
+
 pub(crate) fn project(
     catalog: &Catalog,
     rules: &[Rule],
@@ -867,15 +766,9 @@ pub(crate) fn project(
     subject: &Text,
     aliases: &[Alias],
     mode: &Projection,
-    _errors: ErrorPolicy,
+    boundaries: &[Boundary],
 ) -> Result<Response, ContextError> {
-    let Some(service) = catalog.service() else {
-        return Err(ContextError::InvalidQuery);
-    };
-    if query.service != *service || query.anchors.is_empty() || query.anchors.len() > 1024 {
-        return Err(ContextError::InvalidQuery);
-    }
-    validate_query_anchors(catalog, &query.anchors, aliases)?;
+    let service = validate_query(catalog, query, aliases)?;
     let floor_ref = match &query.floor {
         Some(f) => Some(f),
         None => None,
@@ -899,6 +792,7 @@ pub(crate) fn project(
         let context = project_context(
             catalog,
             rules,
+            boundaries,
             anchor,
             requested,
             profile,
@@ -909,7 +803,7 @@ pub(crate) fn project(
     }
     Ok(Response {
         stamp: Stamp {
-            service: service.clone(),
+            service,
             descriptor_etag: etag.clone(),
             subject: subject.clone(),
             token,
@@ -918,7 +812,28 @@ pub(crate) fn project(
         profile,
         key_sets,
         contexts,
+        discarded: 0,
     })
+}
+
+/// The canonical anchor, or none when a prefix resolves to nothing or to a
+/// resource the caller cannot see (§3.4).
+fn resolve_anchor(
+    catalog: &Catalog,
+    requested: &Name,
+    aliases: &[Alias],
+) -> Result<Option<Name>, ContextError> {
+    let resolution = alias::resolve(aliases, requested.segments());
+    if resolution.missing.is_some() || !resolution.visible {
+        return Ok(None);
+    }
+    if !resolution.indirect {
+        return Ok(Some(requested.clone()));
+    }
+    match Name::parse(alias::join(&resolution.segments).as_bytes()) {
+        Ok(name) if alias::valid_canonical(catalog, &name) => Ok(Some(name)),
+        _ => Err(ContextError::Fault),
+    }
 }
 
 fn resolve_anchors(
@@ -928,26 +843,9 @@ fn resolve_anchors(
 ) -> Result<Vec<(Name, Vec<Name>)>, ContextError> {
     let mut out: Vec<(Name, Vec<Name>)> = Vec::new();
     for requested in anchors.iter() {
-        let mut canonical: Name = requested.clone();
-        let mut omit = false;
-        if let Some(found) = alias::find(aliases, requested) {
-            match &found.resolved {
-                Some(target) => {
-                    if !alias::valid_canonical(catalog, target) {
-                        return Err(ContextError::InvalidQuery);
-                    }
-                    if found.own_resource || found.readable_now {
-                        canonical = target.clone();
-                    } else {
-                        omit = true;
-                    }
-                }
-                None => omit = true,
-            }
-        }
-        if omit || (!canonical.is_root() && !catalog.is_resource(&canonical)) {
+        let Some(canonical) = resolve_anchor(catalog, requested, aliases)? else {
             continue;
-        }
+        };
         let mut found: Option<usize> = None;
         let mut idx = 0;
         while idx < out.len() {
@@ -1011,6 +909,7 @@ fn sort_resolved_anchors(items: Vec<(Name, Vec<Name>)>) -> Vec<(Name, Vec<Name>)
 fn project_context(
     catalog: &Catalog,
     rules: &[Rule],
+    boundaries: &[Boundary],
     anchor: &Name,
     requested: &[Name],
     profile: Profile,
@@ -1021,12 +920,15 @@ fn project_context(
     let mut forms: Vec<(Scope, Kind, Vec<Scope>)> = Vec::new();
     let mut form_keys: Vec<Vec<Text>> = Vec::new();
     let mut omitted = false;
+    let region = Pattern::exactly(anchor);
     for key in catalog.keys().iter() {
         let name = &key.permission.key;
         if !key.reaches(anchor) {
             continue;
         }
-        if key_has_private_rule(rules, name, anchor) {
+        if policy::private_below(boundaries, name, &region)
+            || key_has_private_rule(rules, name, anchor)
+        {
             continue;
         }
         let (projected, key_omitted) = project_key(catalog, rules, name, anchor, profile, budget);
@@ -1151,13 +1053,19 @@ fn key_set_id(key_sets: &mut Vec<KeySet>, keys: &[Text]) -> i32 {
     id
 }
 
+/// A rule the caller may not name without a declared boundary is an invalid
+/// policy state. Claim nothing above it, nor below it when its answer can
+/// change with a row (§3.6).
 fn key_has_private_rule(rules: &[Rule], key: &Text, anchor: &Name) -> bool {
     for rule in rules.iter() {
-        if rule.private
-            && rule_matches(rule, key)
-            && anchor.covers(&rule.scope)
-            && rule.scope != *anchor
-        {
+        if !rule.is_hidden(key) || !rule_matches(rule, key) {
+            continue;
+        }
+        if rule.scope.covers(anchor) {
+            if rule.predicate.is_some() || rule.may_error {
+                return true;
+            }
+        } else if anchor.covers(&rule.scope) {
             return true;
         }
     }
@@ -1206,12 +1114,6 @@ fn put_varint_field(out: &mut Vec<u8>, number: u32, value: u64) {
 fn put_varint_field_always(out: &mut Vec<u8>, number: u32, value: u64) {
     put_tag(out, number, 0);
     put_varint(out, value);
-}
-
-#[allow(dead_code)]
-fn encode_service_root(out: &mut Vec<u8>) {
-    put_tag(out, 1, 2);
-    put_varint(out, 0);
 }
 
 fn encode_anchor(out: &mut Vec<u8>, anchor: &Name) {
@@ -1397,7 +1299,7 @@ fn decode_scope_bytes(bytes: &[u8]) -> Result<Scope, ContextError> {
         + if resource.is_some() { 1 } else { 0 }
         + if collection.is_some() { 1 } else { 0 };
     if arms != 1 {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     }
     if has_root == 1 {
         let root_bytes = decode_bytes(&fields, 1)?;
@@ -1418,12 +1320,9 @@ fn decode_scope_bytes(bytes: &[u8]) -> Result<Scope, ContextError> {
 }
 
 fn parse_name(text: &Text) -> Result<Name, ContextError> {
-    if text.is_empty() {
-        return Ok(Name::root());
-    }
     match Name::parse(text.as_bytes()) {
         Ok(name) => Ok(name),
-        Err(_) => Err(ContextError::MalformedWire),
+        Err(_) => Err(ContextError::InvalidContext),
     }
 }
 
@@ -1434,7 +1333,7 @@ fn decode_anchor_bytes(bytes: &[u8]) -> Result<Name, ContextError> {
     let roots = decode_bytes(&fields, 1)?;
     let resources = decode_bytes(&fields, 2)?;
     if roots.len() + resources.len() != 1 {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     }
     if roots.len() == 1 {
         if !roots[0].is_empty() {
@@ -1450,7 +1349,7 @@ fn decode_anchor_bytes(bytes: &[u8]) -> Result<Name, ContextError> {
     };
     match Name::parse(text.as_bytes()) {
         Ok(name) => Ok(name),
-        Err(_) => Err(ContextError::MalformedWire),
+        Err(_) => Err(ContextError::InvalidContext),
     }
 }
 
@@ -1459,7 +1358,7 @@ fn decode_kind(value: u64) -> Result<Kind, ContextError> {
         1 => Ok(Kind::Allow),
         2 => Ok(Kind::Deny),
         3 => Ok(Kind::Conditional),
-        _ => Err(ContextError::UnknownKind),
+        _ => Err(ContextError::InvalidContext),
     }
 }
 
@@ -1469,17 +1368,17 @@ fn decode_group(bytes: &[u8]) -> Result<Group, ContextError> {
     };
     let scopes = decode_bytes(&fields, 1)?;
     if scopes.len() != 1 {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     }
     let scope = decode_scope_bytes(&scopes[0])?;
     let key_set = match decode_varint(&fields, 2)? {
         Some(v) => {
             if v == 0 || v > 2_147_483_647u64 {
-                return Err(ContextError::MalformedWire);
+                return Err(ContextError::InvalidContext);
             }
             v as i32
         }
-        None => return Err(ContextError::MalformedWire),
+        None => return Err(ContextError::InvalidContext),
     };
     let kind_raw = match decode_varint(&fields, 3)? {
         Some(v) => v,
@@ -1527,7 +1426,7 @@ fn decode_context(bytes: &[u8]) -> Result<Context, ContextError> {
     };
     let anchors = decode_bytes(&fields, 1)?;
     if anchors.len() != 1 {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     }
     let anchor = decode_anchor_bytes(&anchors[0])?;
     let claim_bytes = decode_bytes(&fields, 2)?;
@@ -1582,18 +1481,20 @@ fn decode_key_sets_list(raw: &[Vec<u8>]) -> Result<Vec<KeySet>, ContextError> {
     Ok(out)
 }
 
-fn decode_contexts_list(raw: &[Vec<u8>]) -> Result<Vec<Context>, ContextError> {
+/// The well-formed contexts, and how many were dropped.
+fn decode_contexts_list(raw: &[Vec<u8>]) -> Result<(Vec<Context>, usize), ContextError> {
     let mut out = Vec::new();
+    let mut discarded = 0;
     let mut i = 0;
     while i < raw.len() {
         match decode_context(&raw[i]) {
             Ok(context) => out.push(context),
-            Err(ContextError::UnknownKind) => {}
+            Err(ContextError::InvalidContext) => discarded += 1,
             Err(error) => return Err(error),
         }
         i += 1;
     }
-    Ok(out)
+    Ok((out, discarded))
 }
 
 fn response_key_set_sorted(keys: &[Text]) -> bool {
@@ -1723,7 +1624,7 @@ pub fn decode_response_protobuf(input: &[u8]) -> Result<Response, ContextError> 
     let key_sets = decode_key_sets_list(&ks_bytes)?;
     validate_response_key_sets(&key_sets)?;
     let ctx_bytes = decode_bytes(&fields, 8)?;
-    let contexts = decode_contexts_list(&ctx_bytes)?;
+    let (contexts, discarded) = decode_contexts_list(&ctx_bytes)?;
     validate_response_contexts(&contexts)?;
     Ok(Response {
         stamp: Stamp {
@@ -1736,6 +1637,7 @@ pub fn decode_response_protobuf(input: &[u8]) -> Result<Response, ContextError> 
         profile,
         key_sets,
         contexts,
+        discarded,
     })
 }
 
@@ -1786,14 +1688,14 @@ fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
             {
                 Ok(Kind::Conditional)
             } else {
-                Err(ContextError::UnknownKind)
+                Err(ContextError::InvalidContext)
             }
         }
         _ => match json_enum_number(value) {
             Some(1) => Ok(Kind::Allow),
             Some(2) => Ok(Kind::Deny),
             Some(3) => Ok(Kind::Conditional),
-            _ => Err(ContextError::UnknownKind),
+            _ => Err(ContextError::InvalidContext),
         },
     }
 }
@@ -2229,60 +2131,30 @@ fn json_array<'a>(value: &'a json::Value, required: bool) -> Result<&'a [usize],
     }
 }
 
-fn parse_anchor_json(doc: &json::Document, value: &json::Value) -> Result<Name, ContextError> {
-    match value {
-        json::Value::String(name) => {
-            let Ok(text) = Text::parse(name.as_bytes()) else {
-                return Err(ContextError::InvalidUtf8);
-            };
-            if text.is_empty() {
-                Ok(Name::root())
-            } else {
-                match Name::parse(text.as_bytes()) {
-                    Ok(parsed) => Ok(parsed),
-                    Err(_) => Err(ContextError::MalformedWire),
-                }
-            }
+/// Reject two spellings of one field in an object (§4.1). Both spellings of a
+/// protobuf name share its camelCase form.
+fn check_distinct_fields(pairs: &[(Text, usize)]) -> Result<(), ContextError> {
+    let mut seen: Vec<Text> = Vec::new();
+    for (name, _) in pairs.iter() {
+        let canonical = name.json_name();
+        if contains_seen_field(&seen, &canonical) {
+            return Err(ContextError::MalformedWire);
         }
-        json::Value::Object(pairs) => {
-            let mut arm: Option<Name> = None;
-            let mut i = 0;
-            while i < pairs.len() {
-                let (key, idx) = &pairs[i];
-                if key.is(b"serviceRoot") || key.is(b"service_root") {
-                    match &doc.nodes[*idx] {
-                        json::Value::Object(m) if m.is_empty() => {}
-                        _ => return Err(ContextError::MalformedWire),
-                    }
-                    if arm.is_some() {
-                        return Err(ContextError::MalformedWire);
-                    }
-                    arm = Some(Name::root());
-                } else if key.is(b"resource") {
-                    if let json::Value::Null = &doc.nodes[*idx] {
-                    } else {
-                        let json::Value::String(text) = &doc.nodes[*idx] else {
-                            return Err(ContextError::MalformedWire);
-                        };
-                        if arm.is_some() || text.is_empty() {
-                            return Err(ContextError::MalformedWire);
-                        }
-                        let Ok(parsed) = Name::parse(text.as_bytes()) else {
-                            return Err(ContextError::MalformedWire);
-                        };
-                        arm = Some(parsed);
-                    }
-                } else if key.is(b"collection") {
-                    return Err(ContextError::MalformedWire);
-                }
-                i += 1;
-            }
-            match arm {
-                Some(name) => Ok(name),
-                None => Err(ContextError::MalformedWire),
-            }
-        }
-        _ => Err(ContextError::MalformedWire),
+        seen.push(canonical);
+    }
+    Ok(())
+}
+
+fn is_json_null(doc: &json::Document, idx: usize) -> bool {
+    matches!(&doc.nodes[idx], json::Value::Null)
+}
+
+/// An anchor is a scope without the collection arm.
+fn parse_anchor_json(doc: &json::Document, node_idx: usize) -> Result<Name, ContextError> {
+    match parse_scope_json(doc, node_idx)? {
+        Scope::Root => Ok(Name::root()),
+        Scope::Resource(name) => Ok(name),
+        Scope::Collection(_) => Err(ContextError::InvalidContext),
     }
 }
 
@@ -2324,7 +2196,7 @@ fn parse_scope_pair(
             _ => return Err(ContextError::MalformedWire),
         };
         let Ok(name) = Name::parse(text.as_bytes()) else {
-            return Err(ContextError::MalformedWire);
+            return Err(ContextError::InvalidContext);
         };
         let chosen = make_scope(key.is(b"resource"), name);
         if arm.is_some() {
@@ -2335,9 +2207,13 @@ fn parse_scope_pair(
     Ok(())
 }
 
+/// The number of fields in an object whose fields are all distinct.
 fn obj_pair_count(doc: &json::Document, node_idx: usize) -> Result<usize, ContextError> {
     match &doc.nodes[node_idx] {
-        json::Value::Object(pairs) => Ok(pairs.len()),
+        json::Value::Object(pairs) => {
+            check_distinct_fields(pairs)?;
+            Ok(pairs.len())
+        }
         _ => Err(ContextError::MalformedWire),
     }
 }
@@ -2360,7 +2236,7 @@ fn parse_scope_json(doc: &json::Document, node_idx: usize) -> Result<Scope, Cont
     }
     match arm {
         Some(scope) => Ok(scope),
-        None => Err(ContextError::MalformedWire),
+        None => Err(ContextError::InvalidContext),
     }
 }
 
@@ -2385,6 +2261,9 @@ fn parse_group_pair(
     kind: &mut Option<Kind>,
     holes: &mut Vec<Scope>,
 ) -> Result<(), ContextError> {
+    if is_json_null(doc, idx) {
+        return Ok(());
+    }
     if name.is(b"scope") {
         if scope.is_some() {
             return Err(ContextError::MalformedWire);
@@ -2397,7 +2276,7 @@ fn parse_group_pair(
         *seen_key_set = true;
         *key_set = json_i32(&doc.nodes[idx])?;
         if *key_set <= 0 {
-            return Err(ContextError::MalformedWire);
+            return Err(ContextError::InvalidContext);
         }
     } else if name.is(b"kind") {
         if kind.is_some() {
@@ -2434,13 +2313,13 @@ fn parse_group_json(doc: &json::Document, node_idx: usize) -> Result<Group, Cont
         i += 1;
     }
     if !seen_key_set || key_set <= 0 {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     }
     let Some(scope) = scope else {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     };
     let Some(kind) = kind else {
-        return Err(ContextError::UnknownKind);
+        return Err(ContextError::InvalidContext);
     };
     Ok(Group {
         scope,
@@ -2467,7 +2346,7 @@ fn parse_anchors_json(
     requested: &mut Vec<Name>,
 ) -> Result<(), ContextError> {
     for item in list.iter() {
-        requested.push(parse_anchor_json(doc, &doc.nodes[*item])?);
+        requested.push(parse_anchor_json(doc, *item)?);
     }
     Ok(())
 }
@@ -2481,8 +2360,11 @@ fn parse_context_pair(
     omitted: &mut bool,
     requested: &mut Vec<Name>,
 ) -> Result<(), ContextError> {
+    if is_json_null(doc, idx) {
+        return Ok(());
+    }
     if name.is(b"anchor") {
-        *anchor = Some(parse_anchor_json(doc, &doc.nodes[idx])?);
+        *anchor = Some(parse_anchor_json(doc, idx)?);
     } else if name.is(b"claims") {
         let list = json_array(&doc.nodes[idx], false)?;
         parse_groups_json(doc, list, claims)?;
@@ -2519,7 +2401,7 @@ fn parse_context_json(doc: &json::Document, node_idx: usize) -> Result<Context, 
         i += 1;
     }
     let Some(anchor) = anchor else {
-        return Err(ContextError::MalformedWire);
+        return Err(ContextError::InvalidContext);
     };
     Ok(Context {
         anchor,
@@ -2527,34 +2409,6 @@ fn parse_context_json(doc: &json::Document, node_idx: usize) -> Result<Context, 
         claims,
         descendants_omitted: omitted,
     })
-}
-
-fn canonical_field(name: &Text) -> Result<Text, ContextError> {
-    if name.is(b"service") {
-        return Ok(Text::from("service"));
-    }
-    if name.is(b"descriptorEtag") || name.is(b"descriptor_etag") {
-        return Ok(Text::from("descriptorEtag"));
-    }
-    if name.is(b"subjectContextId") || name.is(b"subject_context_id") {
-        return Ok(Text::from("subjectContextId"));
-    }
-    if name.is(b"snapshotToken") || name.is(b"snapshot_token") {
-        return Ok(Text::from("snapshotToken"));
-    }
-    if name.is(b"expireTime") || name.is(b"expire_time") {
-        return Ok(Text::from("expireTime"));
-    }
-    if name.is(b"profile") {
-        return Ok(Text::from("profile"));
-    }
-    if name.is(b"keySets") || name.is(b"key_sets") {
-        return Ok(Text::from("keySets"));
-    }
-    if name.is(b"contexts") {
-        return Ok(Text::from("contexts"));
-    }
-    Ok(name.clone())
 }
 
 fn parse_profile_value(value: &json::Value) -> Result<Profile, ContextError> {
@@ -2603,6 +2457,9 @@ fn parse_key_set_pair(
     keys: &mut Vec<Text>,
     seen_keys: &mut bool,
 ) -> Result<(), ContextError> {
+    if is_json_null(doc, ki) {
+        return Ok(());
+    }
     if kn.is(b"id") {
         if *seen_id {
             return Err(ContextError::MalformedWire);
@@ -2665,11 +2522,12 @@ fn parse_contexts_json(
     doc: &json::Document,
     list: &[usize],
     contexts: &mut Vec<Context>,
+    discarded: &mut usize,
 ) -> Result<(), ContextError> {
     for item in list.iter() {
         match parse_context_json(doc, *item) {
             Ok(context) => contexts.push(context),
-            Err(ContextError::UnknownKind) => {}
+            Err(ContextError::InvalidContext) => *discarded += 1,
             Err(error) => return Err(error),
         }
     }
@@ -2698,17 +2556,16 @@ pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError>
     let mut subject = Text::from("");
     let mut token = Text::from("");
     let mut expires: Option<Timestamp> = None;
-    let mut profile = Profile::GrantShaped;
+    let mut profile: Option<Profile> = None;
     let mut key_sets = Vec::new();
     let mut contexts = Vec::new();
-    let mut seen_fields: Vec<Text> = Vec::new();
+    let mut discarded = 0usize;
     let pairs = obj_pairs(&doc.nodes[root])?;
+    check_distinct_fields(pairs)?;
     for (name, idx) in pairs.iter() {
-        let canonical = canonical_field(name)?;
-        if contains_seen_field(&seen_fields, &canonical) {
-            return Err(ContextError::MalformedWire);
+        if is_json_null(&doc, *idx) {
+            continue;
         }
-        seen_fields.push(canonical);
         if name.is(b"service") {
             service = json_text(&doc.nodes[*idx])?.clone();
         } else if name.is(b"descriptorEtag") || name.is(b"descriptor_etag") {
@@ -2721,17 +2578,21 @@ pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError>
             let text = json_text(&doc.nodes[*idx])?;
             expires = Some(parse_ts_text(text)?);
         } else if name.is(b"profile") {
-            profile = parse_profile_value(&doc.nodes[*idx])?;
+            profile = Some(parse_profile_value(&doc.nodes[*idx])?);
         } else if name.is(b"keySets") || name.is(b"key_sets") {
             let list = json_array(&doc.nodes[*idx], false)?;
             parse_key_sets_json(&doc, list, &mut key_sets)?;
         } else if name.is(b"contexts") {
             let list = json_array(&doc.nodes[*idx], false)?;
-            parse_contexts_json(&doc, list, &mut contexts)?;
+            parse_contexts_json(&doc, list, &mut contexts, &mut discarded)?;
         }
     }
     let Some(expires) = expires else {
         return Err(ContextError::MalformedWire);
+    };
+    // Only a request may leave its profile out (§4.1).
+    let Some(profile) = profile else {
+        return Err(ContextError::UnknownProfile);
     };
     validate_response_key_sets(&key_sets)?;
     validate_response_contexts(&contexts)?;
@@ -2746,6 +2607,7 @@ pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError>
         profile,
         key_sets,
         contexts,
+        discarded,
     })
 }
 
@@ -2754,7 +2616,7 @@ mod tests {
     use super::*;
     use crate::descriptor::Catalog;
     use crate::freshness::{Revision, Source, Timestamp};
-    use crate::policy::{Effect, ErrorPolicy, Rule};
+    use crate::policy::{Effect, Rule};
 
     const WIDGETS: &[u8] = include_bytes!("../tests/fixtures/get.pb");
     const SERVICE: &str = "widgets.v1.WidgetService";
@@ -2805,12 +2667,12 @@ mod tests {
         }
         Rule {
             scope: nm(scope),
+            hidden: if private { list.clone() } else { Vec::new() },
             keys: list,
             effect,
             predicate: predicate.map(Text::from),
             may_error,
             final_rule,
-            private,
             source: 0,
         }
     }
@@ -2846,7 +2708,7 @@ mod tests {
             &Text::from("alice/ctx"),
             &[],
             mode,
-            ErrorPolicy::FailClosed,
+            &[],
         )
         .unwrap()
     }
@@ -2868,7 +2730,7 @@ mod tests {
             &Text::from("s"),
             &[],
             &Projection::Direct,
-            ErrorPolicy::FailClosed,
+            &[],
         )
         .unwrap();
         assert!(response.profile == Profile::GrantShaped);
@@ -2891,7 +2753,7 @@ mod tests {
             &Text::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
-            ErrorPolicy::FailClosed,
+            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let mut q = query(&["companies/A/teams/B"], Profile::ScopedClaims);
@@ -2905,7 +2767,7 @@ mod tests {
             &Text::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
-            ErrorPolicy::FailClosed,
+            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let empty = Query {
@@ -2923,7 +2785,7 @@ mod tests {
             &Text::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
-            ErrorPolicy::FailClosed,
+            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let fenced = Snapshot {
@@ -2951,7 +2813,7 @@ mod tests {
             &Text::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
-            ErrorPolicy::FailClosed,
+            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidSnapshot)));
     }
@@ -3067,7 +2929,7 @@ mod tests {
                 maximum: Profile::ScopedClaims,
                 descendant_budget: Some(0),
             },
-            ErrorPolicy::FailClosed,
+            &[],
         )
         .unwrap();
         assert!(response.contexts[0].descendants_omitted);
@@ -3171,7 +3033,7 @@ mod tests {
             &Text::from("s"),
             &aliases,
             &mode(Profile::ScopedClaims),
-            ErrorPolicy::FailClosed,
+            &[],
         )
         .unwrap();
         assert!(response.contexts.len() == 1);
@@ -3233,6 +3095,7 @@ mod tests {
                 }],
                 descendants_omitted: false,
             }],
+            discarded: 0,
         }
     }
 
