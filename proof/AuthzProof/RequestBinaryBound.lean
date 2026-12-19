@@ -2746,13 +2746,14 @@ private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (metho
         2 * (bytes.val.length - st'.2.val) + st'.1.frames.val.length <
           2 * (bytes.val.length - off.val) + d.frames.val.length) ∧
       (∀ r, flow = .done r → ∀ msg, r = .Ok msg →
-        0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length) := by
+        0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length ∧
+          rowsWeight msg.rows ≤ 2 + 5 * bytes.val.length) := by
   obtain ⟨hmax', hoff_le, hrows_pos, hw, hrowsOk, hframesOk, hchain, htop_le⟩ := hinv
   unfold request.binary.decode_loop.body
   by_cases hemp : d.frames.val.isEmpty
   · refine ⟨.done (core.result.Result.Ok { rows := d.rows }), by simp [alloc.vec.Vec.is_empty, hemp],
       (fun _ h => by cases h),
-      (fun _ h msg hm => by cases h; cases hm; exact ⟨hrows_pos, hrowsOk⟩)⟩
+      (fun _ h msg hm => by cases h; cases hm; exact ⟨hrows_pos, hrowsOk, by unfold decoderWeight at hw; dsimp only; omega⟩)⟩
   · have hfr_pos : 0 < d.frames.val.length := by
       cases h : d.frames.val with
       | nil => simp [h] at hemp
@@ -2841,7 +2842,8 @@ private theorem decode_loop_spec (schema : descriptor.schema.Schema) (method : d
         method.effect method.requirements method.address method.batch method.item_filter
         method.server_streaming method.writer bytes { rows := initRows, frames := initFrames }
         ⟨0, by decide⟩ = .ok r ∧
-      ∀ msg, r = .Ok msg → 0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length := by
+      ∀ msg, r = .Ok msg → 0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length ∧
+          rowsWeight msg.rows ≤ 2 + 5 * bytes.val.length := by
   intro row0 frame0 initRows initFrames
   unfold request.binary.decode_loop
   let body := fun (d, off) =>
@@ -2864,12 +2866,14 @@ private theorem decode_loop_spec (schema : descriptor.schema.Schema) (method : d
           2 * (bytes.val.length - st'.2.val) + st'.1.frames.val.length <
             2 * (bytes.val.length - st.2.val) + st.1.frames.val.length) ∧
         (∀ r, flow = .done r → ∀ msg, r = .Ok msg →
-          0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length) :=
+          0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length ∧
+          rowsWeight msg.rows ≤ 2 + 5 * bytes.val.length) :=
     fun ⟨d, off⟩ hinv => decode_loop_step_spec schema method bytes d off hinv
   exact loop_total_post body
     (fun st => DecodeInv schema.messages.val.length bytes.val.length st.1 st.2)
     (fun st => 2 * (bytes.val.length - st.2.val) + st.1.frames.val.length)
-    (fun r => ∀ msg, r = .Ok msg → 0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length)
+    (fun r => ∀ msg, r = .Ok msg → 0 < msg.rows.val.length ∧ RowsOk msg.rows bytes.val.length ∧
+          rowsWeight msg.rows ≤ 2 + 5 * bytes.val.length)
     (x := ({ rows := initRows, frames := initFrames }, ⟨0, by decide⟩))
     (fun st st' hst hc => by
       obtain ⟨flow, hf, hcont, _⟩ := hstep st hst
@@ -2895,6 +2899,7 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
     ∃ r, request.binary.decode schema method bytes = .ok r ∧
       ∀ msg, r = .Ok msg →
         0 < msg.rows.val.length ∧
+        rowsWeight msg.rows ≤ 2 + 5 * bytes.val.length ∧
         (∀ row ∈ msg.rows.val, ∀ f ∈ row.fields.val, ∀ v ∈ f.values.val,
           (∀ idx, v = .Message idx → idx.val < msg.rows.val.length) ∧
           (∀ b, v = .Bytes b → b.val.length ≤ bytes.val.length ∧ b.val.length ≤ 4194304)) := by
@@ -2920,8 +2925,8 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
       simp only [request.binary.Row.empty, bind_ok, hpush_f]
       obtain ⟨res, hloop, hpost⟩ := decode_loop_spec schema method bytes root hmax hroot_lt
       refine ⟨res, hloop, fun msg hm => ?_⟩
-      obtain ⟨hpos, hok⟩ := hpost msg hm
-      refine ⟨hpos, fun row hr f hf v hv => ⟨fun idx hvi => ?_, fun b hvb => ?_⟩⟩
+      obtain ⟨hpos, hok, weight⟩ := hpost msg hm
+      refine ⟨hpos, weight, fun row hr f hf v hv => ⟨fun idx hvi => ?_, fun b hvb => ?_⟩⟩
       · subst hvi; exact hok row hr f hf (.Message idx) hv
       · subst hvb
         have := hok row hr f hf (.Bytes b) hv
@@ -2939,15 +2944,12 @@ theorem decode_ok_bounds (schema : descriptor.schema.Schema) (method : descripto
     (bytes : Slice Std.U8) (msg : request.Message)
     (h : request.binary.decode schema method bytes = .ok (.Ok msg)) :
     0 < msg.rows.val.length ∧
+    rowsWeight msg.rows ≤ 2 + 5 * bytes.val.length ∧
     (∀ row ∈ msg.rows.val, ∀ f ∈ row.fields.val, ∀ v ∈ f.values.val,
       (∀ idx, v = .Message idx → idx.val < msg.rows.val.length) ∧
       (∀ b, v = .Bytes b → b.val.length ≤ bytes.val.length ∧ b.val.length ≤ 4194304)) := by
   obtain ⟨r, hr, hpost⟩ := decode_spec schema method bytes
   rw [hr] at h; cases h
   exact hpost msg rfl
-
-#print axioms decode_spec
-#print axioms decode_total
-#print axioms decode_ok_bounds
 
 end AuthzProof.RequestBinaryBound
