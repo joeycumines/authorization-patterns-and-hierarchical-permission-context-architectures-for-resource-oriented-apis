@@ -74,11 +74,11 @@ theorem inRows_set {rows : List request.Row} {i : Nat} {r s : request.Row}
 theorem inRows_push (rows : List request.Row) (r) (x) : inRows (rows ++ [r]) x = inRows rows x + inRow r x := by
   simp [inRows, inRow, references, List.count_append]
 
-/-- At most one reference to any row, and none to a row not made yet. -/
+/-- At most one reference to any row, and none to the root or a row not made yet. -/
 structure Once (rows : List request.Row) : Prop where
   root : 0 < rows.length
   single : ∀ x, inRows rows x ≤ 1
-  made : ∀ x : Std.Usize, rows.length ≤ x.val → inRows rows x = 0
+  made : ∀ x : Std.Usize, x.val = 0 ∨ rows.length ≤ x.val → inRows rows x = 0
 
 theorem Once.tree {m : request.Message} (h : Once m.rows.val) : Tree m where
   root := h.root
@@ -88,6 +88,11 @@ theorem Once.tree {m : request.Message} (h : Once m.rows.val) : Tree m where
     simp only [inRows] at this
     omega
   single := List.nodup_iff_count.mpr h.single
+  top c hc zero := by
+    have := List.count_pos_iff.mpr hc
+    have := h.made c (.inl zero)
+    simp only [inRows] at this
+    omega
 
 theorem Once.first {r : request.Row} (h : r.fields.val = []) : Once [r] where
   root := by simp
@@ -115,7 +120,7 @@ theorem Once.make {rows : List request.Row} (h : Once rows) {r : request.Row}
 /-- A step that refers once to a row nothing refers to yet. -/
 theorem Once.refer {rows : List request.Row} (h : Once rows) {i : Nat} {r s : request.Row}
     {new : Std.Usize} (hr : rows[i]? = some r) (inside : new.val < rows.length)
-    (fresh : inRows rows new = 0)
+    (below : new.val ≠ 0) (fresh : inRows rows new = 0)
     (le : ∀ x, inRow s x ≤ inRow r x + refers (.Message new) x) : Once (rows.set i s) where
   root := by simpa using h.root
   single x := by
@@ -183,7 +188,8 @@ macro_rules
 /-! ## Writing rows back -/
 
 /-- A row that exists and that nothing refers to yet. -/
-def Fresh (rows : List request.Row) (x : Std.Usize) : Prop := x.val < rows.length ∧ inRows rows x = 0
+def Fresh (rows : List request.Row) (x : Std.Usize) : Prop :=
+  (x.val ≠ 0 ∧ x.val < rows.length) ∧ inRows rows x = 0
 
 /-- A new empty row is fresh, and older fresh rows stay fresh. -/
 theorem make_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r : request.Row}
@@ -193,11 +199,13 @@ theorem make_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r :
   have len : base.len.val = base.val.length := by simp
   have more := fun x => inRows_push base.val r x
   rw [← g] at more
-  refine ⟨g ▸ once.make (inRow_empty none), ⟨by rw [g, len]; simp, ?_⟩, fun x h => ⟨⟨?_, ?_⟩, ?_⟩⟩
-  · rw [more, inRow_empty none, once.made _ (Nat.le_of_eq len.symm)]
-  · rw [g]; simp; exact Nat.lt_succ_of_lt h.1
+  have some := once.root
+  refine ⟨g ▸ once.make (inRow_empty none), ⟨⟨by omega, by rw [g, len]; simp⟩, ?_⟩,
+    fun x h => ⟨⟨⟨h.1.1, ?_⟩, ?_⟩, ?_⟩⟩
+  · rw [more, inRow_empty none, once.made _ (.inr (Nat.le_of_eq len.symm))]
+  · rw [g]; simp; exact Nat.lt_succ_of_lt h.1.2
   · rw [more, inRow_empty none, h.2]
-  · rintro rfl; have := h.1; omega
+  · rintro rfl; have := h.1.2; omega
 
 /-- Writing back a row without a new reference. -/
 theorem keep_back {rows : List request.Row} (once : Once rows) {i : Nat}
@@ -206,7 +214,7 @@ theorem keep_back {rows : List request.Row} (once : Once rows) {i : Nat}
     (le : ∀ x, inRow s x ≤ inRow m.1 x) :
     Once (m.2 s).val ∧ ∀ x, Fresh rows x → Fresh (m.2 s).val x := by
   rw [h.2]
-  refine ⟨once.keep h.1 le, fun x f => ⟨by simpa using f.1, ?_⟩⟩
+  refine ⟨once.keep h.1 le, fun x f => ⟨⟨f.1.1, by simpa using f.1.2⟩, ?_⟩⟩
   have := inRows_set h.1 (s := s) x; have := le x; have := f.2; omega
 
 /-- Writing back a row that now refers to a fresh row. -/
@@ -216,7 +224,7 @@ theorem refer_back {rows : List request.Row} (once : Once rows) {new : Std.Usize
     (le : ∀ x, inRow s x ≤ inRow m.1 x + refers (.Message new) x) :
     Once (m.2 s).val ∧ ∀ x, Fresh rows x → x ≠ new → Fresh (m.2 s).val x := by
   rw [h.2]
-  refine ⟨once.refer h.1 fresh.1 fresh.2 le, fun x f ne => ⟨by simpa using f.1, ?_⟩⟩
+  refine ⟨once.refer h.1 fresh.1.2 fresh.1.1 fresh.2 le, fun x f ne => ⟨⟨f.1.1, by simpa using f.1.2⟩, ?_⟩⟩
   have := inRows_set h.1 (s := s) x; have := le x; have := f.2
   rw [refers_message, if_neg (Ne.symm ne)] at *; omega
 

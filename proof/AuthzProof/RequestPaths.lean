@@ -25,12 +25,13 @@ def children (f : request.Field) : List Std.Usize := f.values.val.filterMap chil
 def references (rows : List request.Row) : List Std.Usize :=
   rows.flatMap fun row => row.fields.val.flatMap children
 
-/-- A decoded message has a root row, refers only to rows it has, and refers to
-    each from one place. -/
+/-- A decoded message has a root row, refers only to rows it has, refers to each
+    from one place, and never to the root. So nothing under the root leads back. -/
 structure Tree (m : request.Message) : Prop where
   root : 0 < m.rows.val.length
   inside : ∀ c ∈ references m.rows.val, c.val < m.rows.val.length
   single : (references m.rows.val).Nodup
+  top : ∀ c ∈ references m.rows.val, c.val ≠ 0
 
 /-- Distinct rows of the message. -/
 structure Rows (m : request.Message) (xs : List Std.Usize) : Prop where
