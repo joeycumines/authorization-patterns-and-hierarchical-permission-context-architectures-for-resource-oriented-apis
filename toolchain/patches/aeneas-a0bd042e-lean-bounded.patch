@@ -1,4 +1,4 @@
-From 2cf291f325fb90167f192d796712a36ae8e71ca1 Mon Sep 17 00:00:00 2001
+From a0bd042e31e1cbdf12cac376b204619612fd403a Mon Sep 17 00:00:00 2001
 From: Joseph Cumines <joeycumines@gmail.com>
 Date: Tue, 15 Dec 2026 16:16:27 +1000
 Subject: [PATCH] Add -lean-bounded mode and supporting fixes
@@ -3653,29 +3653,29 @@ index cddd2760..59c98ab9 100644
  @[expose] def Vec.index_usize {α : Type u} (v: Vec α) (i: Usize) : Result α :=
    match v[i.val]? with
 diff --git a/charon-pin b/charon-pin
-index 45eca983..e43d43cd 100644
+index 07af3cbf..e264fdb2 100644
 --- a/charon-pin
 +++ b/charon-pin
 @@ -1,2 +1,2 @@
  # This is the commit from https://github.com/AeneasVerif/charon that should be used with this version of aeneas.
--f981ec142c425fd41aa6b1087112af0cb55c9409
-+bfaa28653c1e443cfb4f701e9adcb3c2202e9831
+-bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9
++e9543fedb57aa8b9ceb4d7547b93260482691c63
 diff --git a/flake.lock b/flake.lock
-index 045a8636..7940c768 100644
+index 08213491..05401aaf 100644
 --- a/flake.lock
 +++ b/flake.lock
 @@ -11,11 +11,11 @@
          "rust-overlay": "rust-overlay"
        },
        "locked": {
--        "lastModified": 1796990102,
--        "narHash": "sha256-jBDn/gNqiB7K6iG8S0Og0xouV07Rtq/FB1+M5qyk6xQ=",
-+        "lastModified": 1797315365,
-+        "narHash": "sha256-cnjVI7SXYjPVg9keDkHJkT+UumiLFyi5uRg5oieRXY8=",
+-        "lastModified": 1797349652,
+-        "narHash": "sha256-L6IP8tzGGNhD4yDSKB7bmOSeQORakJFwhR0qRVqWCTE=",
++        "lastModified": 1797566505,
++        "narHash": "sha256-NE/XBplpdzgi0EuQptKfHYRyusAIK7PJPhFDhdLtRek=",
          "owner": "AeneasVerif",
          "repo": "charon",
--        "rev": "f981ec142c425fd41aa6b1087112af0cb55c9409",
-+        "rev": "bfaa28653c1e443cfb4f701e9adcb3c2202e9831",
+-        "rev": "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9",
++        "rev": "e9543fedb57aa8b9ceb4d7547b93260482691c63",
          "type": "github"
        },
        "original": {
@@ -3695,7 +3695,7 @@ index 87e3469c..d6b18991 100644
      the model of the trait declaration (its builtin info).
  
 diff --git a/src/Main.ml b/src/Main.ml
-index 3ec9bc92..b8135b6a 100644
+index fb447054..32b5dde8 100644
 --- a/src/Main.ml
 +++ b/src/Main.ml
 @@ -227,6 +227,10 @@ let () =
@@ -3738,7 +3738,7 @@ index 3ec9bc92..b8135b6a 100644
        (* Clear short names to make printing more deterministic. *)
        let m = { m with short_names = Meta.AnyDeclIdHashMap.of_list [] } in
        (* Logging *)
-@@ -680,13 +699,20 @@ let () =
+@@ -681,13 +700,20 @@ let () =
          in
          (* Print *)
          let fmt_env = Print.crate_to_fmt_env m in
@@ -3762,8 +3762,8 @@ index 3ec9bc92..b8135b6a 100644
 +              let pattern = show_name d.item_meta in
                "Type decl (pattern: [" ^ pattern ^ "]]):\n"
                ^ Print.type_decl_to_string fmt_env d)
-             (Types.TypeDeclId.Map.values type_decls)
-@@ -694,10 +720,7 @@ let () =
+             (Charon.GAstUtils.TypeDecls.values type_decls)
+@@ -695,10 +721,7 @@ let () =
          let fun_decls =
            List.map
              (fun (d : LlbcAst.fun_decl) ->
@@ -3775,7 +3775,7 @@ index 3ec9bc92..b8135b6a 100644
                let d =
                  (* FIXME: there is a bug in the formatter when splitting the predicates
                     and trait clauses between the inherited ones and the others (the
-@@ -713,10 +736,7 @@ let () =
+@@ -714,10 +737,7 @@ let () =
          let global_decls =
            List.map
              (fun (d : LlbcAst.global_decl) ->
@@ -3786,8 +3786,8 @@ index 3ec9bc92..b8135b6a 100644
 +              let pattern = show_name d.item_meta in
                "Global decl (pattern: [" ^ pattern ^ "]]):\n"
                ^ Print.global_decl_to_string fmt_env "" "  " d)
-             (LlbcAst.GlobalDeclId.Map.values global_decls)
-@@ -724,10 +744,7 @@ let () =
+             (Charon.GAstUtils.GlobalDecls.values global_decls)
+@@ -725,10 +745,7 @@ let () =
          let trait_decls =
            List.map
              (fun (d : LlbcAst.trait_decl) ->
@@ -3798,8 +3798,8 @@ index 3ec9bc92..b8135b6a 100644
 +              let pattern = show_name d.item_meta in
                "Trait decl (pattern: [" ^ pattern ^ "]]):\n"
                ^ Print.trait_decl_to_string fmt_env "" "  " d)
-             (LlbcAst.TraitDeclId.Map.values trait_decls)
-@@ -774,6 +791,9 @@ let () =
+             (Charon.GAstUtils.TraitDecls.values trait_decls)
+@@ -775,6 +792,9 @@ let () =
  
        (* Print a warning if we had to extract opaque definitions and the option
           [-split-file] is not on *)
@@ -3810,7 +3810,7 @@ index 3ec9bc92..b8135b6a 100644
          log#lwarning
            (lazy
 diff --git a/src/PrePasses.ml b/src/PrePasses.ml
-index 4bbc0b33..14aa683c 100644
+index 115262aa..7cefef03 100644
 --- a/src/PrePasses.ml
 +++ b/src/PrePasses.ml
 @@ -523,11 +523,76 @@ let update_loops (crate : crate) (f : fun_decl) : fun_decl =
@@ -3967,10 +3967,10 @@ index 4bbc0b33..14aa683c 100644
          [%cassert] span (i = 0) "Breaks to outer loops are not supported yet";
          super#visit_Break depth i
 diff --git a/src/Translate.ml b/src/Translate.ml
-index 52e846ba..46505820 100644
+index d6ec22d4..cee706b1 100644
 --- a/src/Translate.ml
 +++ b/src/Translate.ml
-@@ -817,6 +817,9 @@ let export_types_group (fmt : Format.formatter) (config : gen_config)
+@@ -818,6 +818,9 @@ let export_types_group (fmt : Format.formatter) (config : gen_config)
      been checked by the caller. *)
  let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
      (ctx : gen_ctx) (is_rec : bool) (decls : Pure.fun_decl list) : unit =
@@ -3980,7 +3980,7 @@ index 52e846ba..46505820 100644
    (* Utility to check whether a function has a decrease clause *)
    let has_decreases_clause (def : Pure.fun_decl) : bool =
      PureUtils.FunLoopIdSet.mem (def.def_id, def.loop_id)
-@@ -1003,9 +1006,6 @@ let export_global (fmt : Format.formatter) (config : gen_config) (ctx : gen_ctx)
+@@ -1004,9 +1007,6 @@ let export_global (fmt : Format.formatter) (config : gen_config) (ctx : gen_ctx)
  
    let is_opaque = Option.is_none body.Pure.body in
  
@@ -3990,7 +3990,7 @@ index 52e846ba..46505820 100644
    (* Check if it is a builtin global - if yes, we ignore it (together with the
       auxiliary functions introduced for the loops it may contain) because we
       map the definition to one in the standard library *)
-@@ -1030,6 +1030,9 @@ let export_global (fmt : Format.formatter) (config : gen_config) (ctx : gen_ctx)
+@@ -1031,6 +1031,9 @@ let export_global (fmt : Format.formatter) (config : gen_config) (ctx : gen_ctx)
      && (not is_builtin) && not is_anon_const
    in
    if extract then (
@@ -4000,7 +4000,7 @@ index 52e846ba..46505820 100644
      (* We don't wrap global declaration groups between calls to functions
         [{start, end}_global_decl_group] (which don't exist): global declaration
         groups are always singletons, so the [extract_global_decl] function
-@@ -1370,7 +1373,8 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
+@@ -1371,7 +1374,8 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
        let import_kw =
          if !Config.use_lean_modules then "public import" else "import"
        in
@@ -4010,7 +4010,7 @@ index 52e846ba..46505820 100644
        (* Add the custom imports *)
        List.iter
          (fun m -> Printf.fprintf out "%s %s\n" import_kw m)
-@@ -1382,19 +1386,22 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
+@@ -1383,19 +1387,22 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
        if !Config.use_lean_modules then
          Printf.fprintf out "@[expose] public section\n";
        (* Always open the Primitives namespace *)
@@ -4043,7 +4043,7 @@ index 52e846ba..46505820 100644
        (* Max heart beats *)
        Printf.fprintf out
          "\n\
-@@ -1431,8 +1438,13 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
+@@ -1432,8 +1439,13 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
        (* Initialize the theory *)
        Printf.fprintf out "val _ = new_theory \"%s\"\n\n" fi.module_name);
    (* From now onwards, we use the formatter *)
@@ -4059,7 +4059,7 @@ index 52e846ba..46505820 100644
  
    (* Create a vertical box *)
    Format.pp_open_vbox fmt 0;
-@@ -1539,6 +1551,7 @@ let extract_translated_crate (filename : string) (dest_dir : string)
+@@ -1540,6 +1552,7 @@ let extract_translated_crate (filename : string) (dest_dir : string)
        ExtractBase.crate;
        trans_ctx;
        names_maps;
@@ -4067,7 +4067,7 @@ index 52e846ba..46505820 100644
        indent_incr = 2;
        use_dep_ite =
          Config.backend () = Lean && !Config.extract_decreases_clauses;
-@@ -1714,6 +1727,7 @@ let extract_translated_crate (filename : string) (dest_dir : string)
+@@ -1715,6 +1728,7 @@ let extract_translated_crate (filename : string) (dest_dir : string)
        ctx trans_trait_impls
    in
  
@@ -4076,7 +4076,7 @@ index 52e846ba..46505820 100644
      match Config.backend () with
      | FStar -> "."
 diff --git a/src/extract/Extract.ml b/src/extract/Extract.ml
-index 018541a6..9a6f06c9 100644
+index bc1e79df..c93873d5 100644
 --- a/src/extract/Extract.ml
 +++ b/src/extract/Extract.ml
 @@ -765,8 +765,20 @@ and extract_App (span : Meta.span) (ctx : extraction_ctx) (fmt : F.formatter)
@@ -4101,7 +4101,7 @@ index 018541a6..9a6f06c9 100644
        | Proj proj, _ ->
            extract_field_projector span ctx fmt ~inside ~inside_do app proj
              qualif.generics args out_ty
-@@ -2110,7 +2122,7 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
+@@ -2113,7 +2125,7 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
    F.pp_open_hvbox fmt 0;
    (* Extract the attributes *)
    let rust_attributes =
@@ -4111,7 +4111,7 @@ index 018541a6..9a6f06c9 100644
        | None -> []
        | Some (_, false) -> [ "rust_loop" ]
 diff --git a/src/extract/ExtractBase.ml b/src/extract/ExtractBase.ml
-index f81e6f99..d5bd07c2 100644
+index 977bbd8a..f587afbc 100644
 --- a/src/extract/ExtractBase.ml
 +++ b/src/extract/ExtractBase.ml
 @@ -580,6 +580,9 @@ type extraction_ctx = {
@@ -4156,7 +4156,7 @@ index f81e6f99..d5bd07c2 100644
            | None -> "¬"
            | Some _ -> "~~~"
          end
-@@ -2246,6 +2265,22 @@ let ctx_reserve_names (names : string list) (ctx : extraction_ctx) :
+@@ -2252,6 +2271,22 @@ let ctx_reserve_names (names : string list) (ctx : extraction_ctx) :
    let names_map = { names_map with names_set } in
    { ctx with names_maps = { ctx.names_maps with names_map } }
  

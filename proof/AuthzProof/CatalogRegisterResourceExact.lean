@@ -7,16 +7,12 @@ public import AuthzProof.Ceiling
 public import AuthzProof.Service
 public import AuthzProof.Pattern
 
-/-! # Exact resource, geometry and member registration semantics
+/-! # Consistency of the resource-pattern specification
 
-Independent relational specifications and exactness proofs for the generated
-pattern-geometry, resource-reading, resource-collection and member-combining
-phases.  Every statement concerns the unedited translated definitions in
-`Generated.lean`; the predicates below are specification-level relations, not
-Lean replacements for the Rust algorithms.
-
-Capacity premises are explicit wherever the bounded model can fail an
-allocation or an unsigned increment on an out-of-range live vector.
+`PatternOK` accepts at most one pattern for a text, and no text is both
+accepted by `PatternOK` and refused by `PatternRefusal`. These are laws about
+the specification relations alone. They say nothing about the generated
+`descriptor.geometry.Pattern.parse`.
 -/
 
 @[expose] public section
@@ -157,8 +153,7 @@ private theorem splits_tail_intercalate {p : List Std.U8} {ps : List (List Std.U
     | nil =>
       have hb : b = p := by
         have h' := h.2.2
-        simp only [List.intercalate, List.singleton_append] at h'
-        exact h'.symm
+        simpa using h'.symm
       rw [hb]; exact List.prefix_refl _
     | cons q qs =>
       have hb : b = p ++ slashByte :: List.intercalate [slashByte] (q :: qs) := by
@@ -187,12 +182,10 @@ private theorem splits_unique {b : List Std.U8} {xs ys : List (List Std.U8)}
       · rcases htailQ with hqsNil | ⟨s, ss, hqsEq, hbQ⟩
         · have hbP' : b = p := by
             have h' := hx.2.2
-            simp only [List.intercalate, List.singleton_append] at h'
-            exact h'.symm
+            simpa [hpsNil] using h'.symm
           have hbQ' : b = q := by
             have h' := hy.2.2
-            simp only [List.intercalate, List.singleton_append] at h'
-            exact h'.symm
+            simpa [hqsNil] using h'.symm
           have hpq : p = q := hbP'.symm.trans hbQ'
           subst p
           subst q
@@ -202,8 +195,7 @@ private theorem splits_unique {b : List Std.U8} {xs ys : List (List Std.U8)}
             exact List.mem_append.mpr (Or.inr (List.mem_cons_self))
           have hbP' : b = p := by
             have h' := hx.2.2
-            simp only [List.intercalate, List.singleton_append] at h'
-            exact h'.symm
+            simpa [hpsNil] using h'.symm
           rw [hbP'] at hmem
           exact False.elim (hxhead hmem)
       · rcases htailQ with hqsNil | ⟨s, ss, hqsEq, hbQ⟩
@@ -212,8 +204,7 @@ private theorem splits_unique {b : List Std.U8} {xs ys : List (List Std.U8)}
             exact List.mem_append.mpr (Or.inr (List.mem_cons_self))
           have hbQ' : b = q := by
             have h' := hy.2.2
-            simp only [List.intercalate, List.singleton_append] at h'
-            exact h'.symm
+            simpa [hqsNil] using h'.symm
           rw [hbQ'] at hmem
           exact False.elim (hyhead hmem)
         · have hpq : p = q := eq_of_prefix_of_slash_at hbP hbQ hxhead hyhead
@@ -241,8 +232,8 @@ private theorem splits_unique {b : List Std.U8} {xs ys : List (List Std.U8)}
             ⟨List.cons_ne_nil _ _, hnoR, rfl⟩
           have hsplitS : Splits (List.intercalate [slashByte] (r :: rs)) (s :: ss) := by
             refine ⟨List.cons_ne_nil _ _, ?_, ?_⟩
-            · rw [hrest]; exact hnoS
-            · rw [hrest]; rfl
+            · exact hnoS
+            · exact hrest.symm
           have htail := ih hsplitR hsplitS
           rw [htail]
 
@@ -376,6 +367,19 @@ private theorem brace_inner_unique' {segment : name.Text} {a b : List Std.U8}
   injection hcons with _ htail
   exact List.append_cancel_right htail
 
+private theorem braceBytes_unique {bytes a b : List Std.U8}
+    (ha : BraceBytes bytes a) (hb : BraceBytes bytes b) : a = b := by
+  unfold BraceBytes at ha hb
+  have hcons := ha.symm.trans hb
+  injection hcons with _ htail
+  exact List.append_cancel_right htail
+
+private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α} (h : a.val = b.val) : a = b := by
+  cases a with | mk av ah =>
+  cases b with | mk bv bh =>
+  simp only [Slice.mk.injEq]
+  exact h
+
 private theorem variable_bytes_unique {segment : List Std.U8} {a b : Answer name.Text}
     (ha : VariableBytesMeaning segment a) (hb : VariableBytesMeaning segment b) : a = b := by
   cases a with
@@ -438,9 +442,7 @@ private theorem segmentAtomStep_injective {segs : List (List Std.U8)}
         have h1 := List.getElem?_eq_getElem hyi
         rw [htY] at h1
         exact (Option.some.inj h1).symm
-      have hv : domain.Atom.Literal tX = domain.Atom.Literal tY := by
-        rw [← hxval, ← hyval]
-      injection hv with htval
+      have htv : tX = tY := Slice.val_inj (hvalX.trans hvalY.symm)
       subst tY
       rw [hxval, hyval]
     · exact False.elim (by omega)
@@ -454,11 +456,10 @@ private theorem segmentAtomStep_injective {segs : List (List Std.U8)}
         have h1 := List.getElem?_eq_getElem hyi
         rw [hvY] at h1
         exact (Option.some.inj h1).symm
-      have hv : domain.Atom.Id vX = domain.Atom.Id vY := by
-        rw [← hxval, ← hyval]
-      injection hv with hvval
-      subst vY
-      rw [hxval, hyval]
+      have hvv : vX = vY := by
+        have h := variable_bytes_unique hresX hresY
+        injection h with h
+      rw [hxval, hyval, hvv]
 
 private theorem prefix_valid_determined {segs : List (List Std.U8)}
     {xs ys : List domain.Atom}
@@ -469,7 +470,7 @@ private theorem prefix_valid_determined {segs : List (List Std.U8)}
   · intro i hxi hyi
     exact segmentAtomStep_injective hx.2.2.1 hy.2.2.1 hxi (by omega)
 
-private theorem patternOK_unique {text : name.Text} {p q : domain.Pattern}
+theorem patternOK_unique {text : name.Text} {p q : domain.Pattern}
     (hp : PatternOK text p) (hq : PatternOK text q) : p = q := by
   obtain ⟨segP, hsplitP, hlenP, _, hstepP, _⟩ := hp
   obtain ⟨segQ, hsplitQ, hlenQ, _, hstepQ, _⟩ := hq
@@ -484,7 +485,7 @@ private theorem patternOK_unique {text : name.Text} {p q : domain.Pattern}
   cases p
   cases q
   simp only [domain.Pattern.mk.injEq]
-  exact hatoms
+  exact slice_eq_of_val_eq hatoms
 
 private theorem segmentStep_take {segs : List (List Std.U8)}
     {atoms : List domain.Atom} {k i : Nat}
@@ -492,8 +493,7 @@ private theorem segmentStep_take {segs : List (List Std.U8)}
     SegmentAtomStep segs (atoms.take k) i := by
   obtain ⟨hi, seg, hseg, hstep⟩ := h
   have hikLen : i < (atoms.take k).length := by rw [List.length_take]; omega
-  refine ⟨hikLen, seg, ?_, ?_⟩
-  · rw [List.getElem?_take_of_lt hik, hseg]
+  refine ⟨hikLen, seg, hseg, ?_⟩
   · rcases hstep with ⟨heven, t, ht, hval, htok⟩ | ⟨hodd, v, hv, hres, hnodup⟩
     · left
       refine ⟨heven, t, ?_, hval, htok⟩
@@ -502,11 +502,9 @@ private theorem segmentStep_take {segs : List (List Std.U8)}
       refine ⟨hodd, v, ?_, hres, ?_⟩
       · rw [List.getElem?_take_of_lt hik, hv]
       · intro j hj w hw
-        have hjk : j < k := by
-          rw [List.length_take] at hj
-          omega
+        have hjk : j < k := by omega
         rw [List.getElem?_take_of_lt hjk] at hw
-        exact hnodup j (by rw [List.length_take] at hj; omega) w hw
+        exact hnodup j hj w hw
 
 private theorem weightsOK_take {atoms : List domain.Atom} (h : PatternWeightsOK atoms)
     {k : Nat} : PatternWeightsOK (atoms.take k) := by
@@ -515,9 +513,7 @@ private theorem weightsOK_take {atoms : List domain.Atom} (h : PatternWeightsOK 
     rw [List.length_take] at hj
     omega
   have htake : (atoms.take k).take j = atoms.take j := by
-    rw [List.take_take]
-    congr 1
-    omega
+    rw [List.take_take, Nat.min_eq_left (by rw [List.length_take] at hj; omega)]
   rw [htake]
   exact h j hjLe
 
@@ -546,15 +542,9 @@ private theorem take_succ_eq_append_getElem {α : Type} {xs : List α} {i : Nat}
     | cons x xs =>
       simp only [List.take_succ_cons, List.getElem_cons_succ]
       rw [ih (by simp at hi; omega)]
+      simp
 
-private theorem braceBytes_unique {bytes a b : List Std.U8}
-    (ha : BraceBytes bytes a) (hb : BraceBytes bytes b) : a = b := by
-  unfold BraceBytes at ha hb
-  have hcons := ha.symm.trans hb
-  injection hcons with _ htail
-  exact List.append_cancel_right htail
-
-private theorem refusal_prefix_aligns {text : name.Text} {p : domain.Pattern} {e : descriptor.RegistrationError}
+private theorem refusal_prefix_aligns {text : name.Text} {p : domain.Pattern}
     (hp : PatternOK text p)
     {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
     (hsplit : Splits text.val segs) (hpre : pre.length = i)
@@ -563,149 +553,145 @@ private theorem refusal_prefix_aligns {text : name.Text} {p : domain.Pattern} {e
   obtain ⟨segP, hsplitP, hlenP, hl256P, hstepP, hweightsP⟩ := hp
   have hs := splits_unique hsplitP hsplit
   subst hs
-  have hsegLen : p.atoms.val.length = segs.length := by omega
+  have hsegLen : p.atoms.val.length = segP.length := by omega
   have hpreLenLe : pre.length ≤ p.atoms.val.length := by omega
   have htakeLen : (p.atoms.val.take i).length = pre.length := by
     rw [hpre, List.length_take]; omega
-  have hprefixP : PatternPrefixValid segs (p.atoms.val.take i) :=
-    prefixTakeValid hlenP hl256P hstepP hweightsP
+  have hprefixP : PatternPrefixValid segP (p.atoms.val.take i) :=
+    prefixTakeValid (by omega) hl256P hstepP hweightsP
   have hpreEq : pre = p.atoms.val.take i := by
     have h := prefix_valid_determined hpreValid hprefixP (by omega)
     exact h
   exact ⟨hpreEq, by omega⟩
 
-private theorem patternOK_not_refusal {text : name.Text} {p : domain.Pattern} {e : descriptor.RegistrationError}
+theorem patternOK_not_refusal {text : name.Text} {p : domain.Pattern} {e : descriptor.RegistrationError}
     (hp : PatternOK text p) (hr : PatternRefusal text e) : False := by
+  have hp' := hp
   obtain ⟨segP, hsplitP, hlenP, hl256P, hstepP, hweightsP⟩ := hp
+  have hcommon : ∀ (segs : List (List Std.U8)) (i : Nat),
+      Splits text.val segs → i < segs.length →
+      ∃ hiP : i < p.atoms.val.length, SegmentAtomStep segP p.atoms.val i := by
+    intro segs i hsplit hi
+    have hsegEq : segP = segs := splits_unique hsplitP hsplit
+    rw [← hsegEq] at hi
+    have hiP : i < p.atoms.val.length := by omega
+    exact ⟨hiP, hstepP i hiP⟩
+  have hindex : ∀ (segs : List (List Std.U8)) (i : Nat) (a b : List Std.U8),
+      Splits text.val segs →
+      segP[i]? = some a → segs[i]? = some b → a = b := by
+    intro segs i a b hsplit ha hb
+    have hsegEq : segP = segs := splits_unique hsplitP hsplit
+    rw [hsegEq] at ha
+    rw [ha] at hb
+    exact Option.some.inj hb
   rcases hr with
-    ⟨segs, hsplit, hpre, hi, h256, hpreValid⟩ |
-    ⟨segs, hsplit, hpre, hi, hlt, hseg, heven, hbad, hpreValid⟩ |
-    ⟨segs, hsplit, hpre, hi, hlt, hseg, heven, htok, hbig, hpreValid⟩ |
-    ⟨segs, hsplit, hpre, hi, hlt, hseg, hodd, hbad, hpreValid⟩ |
-    ⟨segs, hsplit, hpre, hi, hlt, hseg, hodd, hbad, hpreValid⟩ |
-    ⟨segs, hsplit, hpre, hi, hlt, hseg, hodd, hok, hdup, hpreValid⟩ |
-    ⟨segs, hsplit, hpre, hi, hlt, hseg, hodd, hok, hnodup, hbig, hpreValid⟩
+    ⟨segs, i, pre, hsplit, hpre, hi, h256, hpreValid⟩ |
+    ⟨segs, i, pre, seg, hsplit, hpre, hi, hlt, hseg, heven, hbad, hpreValid⟩ |
+    ⟨segs, i, pre, seg, hsplit, hpre, hi, hlt, hseg, heven, htok, hbig, hpreValid⟩ |
+    ⟨segs, i, pre, seg, hsplit, hpre, hi, hlt, hseg, hodd, hbad, hpreValid⟩ |
+    ⟨segs, i, pre, seg, hsplit, hpre, hi, hlt, hseg, hodd, hbad, hpreValid⟩ |
+    ⟨segs, i, pre, seg, v, hsplit, hpre, hi, hlt, hseg, hodd, hok, hdup, hpreValid⟩ |
+    ⟨segs, i, pre, seg, v, hsplit, hpre, hi, hlt, hseg, hodd, hok, hnodup, hbig, hpreValid⟩
   · -- tooMany
-    obtain ⟨_, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
+    obtain ⟨hiP, _⟩ := hcommon segs i hsplit hi
     omega
   · -- literalToken
-    obtain ⟨hpreEq, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
-    have hstepAt := hstepP pre.length hiP
-    rw [← hpreEq] at hstepAt
-    rcases hstepAt with ⟨heven', t, ht, hval, htok⟩ | ⟨hodd', _, _, _, _⟩
-    · rw [heven] at heven'
-      have hprev := hpreValid.2.2.1 pre.length (by omega)
-      rcases hprev with ⟨heven2, t2, ht2, hval2, htok2⟩ | ⟨hodd2, _, _, _, _⟩
-      · -- both literals; token bad contradicts token from hstepAt
-        have htEq : t = t2 := by
-          have h1 : p.atoms.val[pre.length]? = some (.Literal t) := ht
-          have h2 : pre[pre.length]? = some (.Literal t2) := ht2
-          rw [List.getElem?_eq_getElem hiP] at h1
-          have hlenPre : pre.length < pre.length := by
-            -- impossible: hpreValid has length pre.length = i, and pre[pre.length]? is none
-            -- use hpre : pre.length = i and List.getElem?_eq_getElem requires < pre.length
-            exact absurd hpre (by omega)
-          exact False.elim (by omega)
-        exact False.elim (by omega)
-      · rw [heven] at hodd2; omega
+    obtain ⟨hiP, hstepAt⟩ := hcommon segs i hsplit hi
+    obtain ⟨_, seg', hseg', hstep'⟩ := hstepAt
+    have hsame : seg' = seg := hindex segs i seg' seg hsplit hseg' hseg
+    rw [hsame] at hstep'
+    rcases hstep' with ⟨_, t, ht, hval, htok⟩ | ⟨hodd', _, _, _, _⟩
+    · exact hbad htok
     · rw [heven] at hodd'; omega
   · -- literalLarge
-    obtain ⟨hpreEq, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
-    have hstepAt := hstepP pre.length hiP
-    rw [← hpreEq] at hstepAt
-    rcases hstepAt with ⟨heven', t, ht, hval, htok⟩ | ⟨hodd', _, _, _, _⟩
-    · have hget : p.atoms.val[pre.length]'hiP = domain.Atom.Literal t := by
+    obtain ⟨hiP, hstepAt⟩ := hcommon segs i hsplit hi
+    obtain ⟨_, seg', hseg', hstep'⟩ := hstepAt
+    have hsame : seg' = seg := hindex segs i seg' seg hsplit hseg' hseg
+    rw [hsame] at hstep'
+    rcases hstep' with ⟨heven', t, ht, hval, htok⟩ | ⟨hodd', _, _, _, _⟩
+    · rw [heven] at heven'
+      have hpreEq : pre = p.atoms.val.take i :=
+        (refusal_prefix_aligns hp' hsplit hpre hi hpreValid).1
+      have hget : p.atoms.val[i]'hiP = domain.Atom.Literal t := by
         have hh := List.getElem?_eq_getElem hiP
         rw [ht] at hh
         exact (Option.some.inj hh).symm
-      have hweight := hweightsP (pre.length + 1) (by omega)
-      have htakeEq : p.atoms.val.take (pre.length + 1) =
-          pre ++ [p.atoms.val[pre.length]'hiP] := by
+      have hweight := hweightsP (i + 1) (by omega)
+      have htakeEq : p.atoms.val.take (i + 1) =
+          pre ++ [p.atoms.val[i]'hiP] := by
         rw [take_succ_eq_append_getElem hiP, ← hpreEq]
       rw [htakeEq, patternWeight_append'] at hweight
-      have hw : atomWeight p.atoms.val[pre.length]'hiP = seg.length := by
+      have hw : atomWeight (p.atoms.val[i]'hiP) = seg.length := by
         simp [atomWeight, hget, hval]
       rw [hw] at hweight
       omega
     · rw [heven] at hodd'; omega
   · -- idShape
-    obtain ⟨hpreEq, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
-    have hstepAt := hstepP pre.length hiP
-    rw [← hpreEq] at hstepAt
-    rcases hstepAt with ⟨heven', _, _, _, _⟩ | ⟨hodd', v, hv, hres, _⟩
+    obtain ⟨hiP, hstepAt⟩ := hcommon segs i hsplit hi
+    obtain ⟨_, seg', hseg', hstep'⟩ := hstepAt
+    have hsame : seg' = seg := hindex segs i seg' seg hsplit hseg' hseg
+    rw [hsame] at hstep'
+    rcases hstep' with ⟨heven', _, _, _, _⟩ | ⟨hodd', v', hv', hres, _⟩
     · rw [hodd] at heven'; omega
-    · rw [variableMeaning_eq_bytes] at hres
-      rcases hres with ⟨inner, hbrace, htok, hutf, hval⟩
+    · rcases hres with ⟨inner, hbrace, htok, hutf, hval⟩
       exact hbad ⟨inner, hbrace, htok⟩
   · -- idUtf8
-    obtain ⟨hpreEq, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
-    have hstepAt := hstepP pre.length hiP
-    rw [← hpreEq] at hstepAt
-    rcases hstepAt with ⟨heven', _, _, _, _⟩ | ⟨hodd', v, hv, hres, _⟩
+    obtain ⟨hiP, hstepAt⟩ := hcommon segs i hsplit hi
+    obtain ⟨_, seg', hseg', hstep'⟩ := hstepAt
+    have hsame : seg' = seg := hindex segs i seg' seg hsplit hseg' hseg
+    rw [hsame] at hstep'
+    rcases hstep' with ⟨heven', _, _, _, _⟩ | ⟨hodd', v', hv', hres, _⟩
     · rw [hodd] at heven'; omega
-    · rw [variableMeaning_eq_bytes] at hres
-      rcases hres with ⟨inner, hbrace, htok, hutf, hval⟩
+    · rcases hres with ⟨inner, hbrace, htok, hutf, hval⟩
       obtain ⟨inner2, hbrace2, htok2, hnotUtf⟩ := hbad
-      have hsame := braceBytes_unique hbrace2 hbrace
-      subst hsame
+      have hbean := braceBytes_unique hbrace2 hbrace
+      subst hbean
       exact hnotUtf hutf
   · -- idDuplicate
-    obtain ⟨hpreEq, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
-    have hstepAt := hstepP pre.length hiP
-    rw [← hpreEq] at hstepAt
-    rcases hstepAt with ⟨heven', _, _, _, _⟩ | ⟨hodd', v', hv', hres, hnodup⟩
+    obtain ⟨hiP, hstepAt⟩ := hcommon segs i hsplit hi
+    obtain ⟨_, seg', hseg', hstep'⟩ := hstepAt
+    have hsame : seg' = seg := hindex segs i seg' seg hsplit hseg' hseg
+    rw [hsame] at hstep'
+    rcases hstep' with ⟨heven', _, _, _, _⟩ | ⟨hodd', v', hv', hres, hnodup'⟩
     · rw [hodd] at heven'; omega
-    · rw [variableMeaning_eq_bytes] at hres
-      have hres' : VariableBytesMeaning seg (.Ok v) := by simpa using hok
-      have hsame := variable_bytes_unique hres hres'
-      injection hsame with hvEq
-      subst hvEq
+    · have hveq : v' = v := by
+        have h := variable_bytes_unique hres hok
+        injection h with h
+      rw [hveq] at hnodup'
       obtain ⟨j, hj, hjam⟩ := hdup
       have hj' : j < pre.length := hj
-      rw [hpreEq] at hj'
-      have hjTake : j < (p.atoms.val.take pre.length).length := by
-        rw [List.length_take]; exact hj'
-      have htakeGet : (p.atoms.val.take pre.length)[j]'hjTake = domain.Atom.Id v := by
-        have h := hjam
-        -- hjam is in terms of vector indexing on pre
-        have hq : pre[j]? = some (domain.Atom.Id v) := by
-          have := List.getElem?_eq_getElem hj
-          rw [hjam] at this
-          exact this
-        rw [hpreEq, List.getElem?_take_of_lt (by rw [hpreEq] at hj'; exact hj')] at hq
-        have hlen := List.length_take (l := p.atoms.val) (n := pre.length)
-        have hjAtoms : j < p.atoms.val.length := by
-          rw [← hpreEq] at hj'
-          rw [List.length_take] at hj'
-          omega
-        rw [List.getElem?_eq_getElem hjTake] at hq
-        exact Option.some.inj hq
-      have hjAtoms : j < p.atoms.val.length := by
-        rw [List.length_take] at hjTake; omega
-      have htakeEq : p.atoms.val[j]'hjAtoms = domain.Atom.Id v := by
-        have := htakeGet
-        rw [List.getElem_take] at this
-        exact this
-      have hmemSome : p.atoms.val[j]? = some (domain.Atom.Id v) := by
-        rw [List.getElem?_eq_getElem hjAtoms]
-        exact congrArg some htakeEq
-      exact hnodup j hjAtoms v hmemSome rfl
+      rw [hpre] at hj'
+      have hpreEq : pre = p.atoms.val.take i :=
+        (refusal_prefix_aligns hp' hsplit hpre hi hpreValid).1
+      have hq : pre[j]? = some (domain.Atom.Id v) := by
+        have hjj := List.getElem?_eq_getElem hj
+        rw [hjam] at hjj
+        exact hjj
+      rw [hpreEq, List.getElem?_take_of_lt (by omega)] at hq
+      exact (hnodup' j hj' v hq) rfl
   · -- idLarge
-    obtain ⟨hpreEq, hiP⟩ := refusal_prefix_aligns hp hsplit hpre hi hpreValid
-    have hstepAt := hstepP pre.length hiP
-    rw [← hpreEq] at hstepAt
-    rcases hstepAt with ⟨heven', _, _, _, _⟩ | ⟨hodd', v, hv, hres, _⟩
+    obtain ⟨hiP, hstepAt⟩ := hcommon segs i hsplit hi
+    obtain ⟨_, seg', hseg', hstep'⟩ := hstepAt
+    have hsame : seg' = seg := hindex segs i seg' seg hsplit hseg' hseg
+    rw [hsame] at hstep'
+    rcases hstep' with ⟨heven', _, _, _, _⟩ | ⟨hodd', v', hv', hres, hnodup'⟩
     · rw [hodd] at heven'; omega
-    · have hget : p.atoms.val[pre.length]'hiP = domain.Atom.Id v := by
+    · have hveq : v' = v := by
+        have h := variable_bytes_unique hres hok
+        injection h with h
+      rw [hveq] at hnodup'
+      have hpreEq : pre = p.atoms.val.take i :=
+        (refusal_prefix_aligns hp' hsplit hpre hi hpreValid).1
+      have hget : p.atoms.val[i]'hiP = domain.Atom.Id v' := by
         have hh := List.getElem?_eq_getElem hiP
-        rw [hv] at hh
+        rw [hv'] at hh
         exact (Option.some.inj hh).symm
-      have hweight := hweightsP (pre.length + 1) (by omega)
-      have htakeEq : p.atoms.val.take (pre.length + 1) =
-          pre ++ [p.atoms.val[pre.length]'hiP] := by
+      have hweight := hweightsP (i + 1) (by omega)
+      have htakeEq : p.atoms.val.take (i + 1) =
+          pre ++ [p.atoms.val[i]'hiP] := by
         rw [take_succ_eq_append_getElem hiP, ← hpreEq]
       rw [htakeEq, patternWeight_append'] at hweight
-      have hw : atomWeight p.atoms.val[pre.length]'hiP = 1 := by simp [atomWeight, hget]
+      have hw : atomWeight (p.atoms.val[i]'hiP) = 1 := by simp [atomWeight, hget]
       rw [hw] at hweight
       omega
 

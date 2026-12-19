@@ -117,3 +117,10 @@ public import AuthzProof.ServerInvariants
 public import AuthzProof.ReadFinishExact
 public import AuthzProof.FlowSupport
 public import AuthzProof.Primitives
+public import AuthzProof.ContextProjectExactFinal
+public import AuthzProof.GatewayRouteComplete
+public import AuthzProof.GatewayTemplateIff
+public import AuthzProof.CatalogRegisterMethodExact
+public import AuthzProof.CatalogRegisterResourceExact
+public import AuthzProof.SchemaDecodeColumnExact
+public import AuthzProof.RequestJsonParserComplete

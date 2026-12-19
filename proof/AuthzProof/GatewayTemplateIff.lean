@@ -566,7 +566,7 @@ theorem TemplatePartSomeSpec_unique
     · exact absurd h1232 hne1
     · exact Option.some.inj (LiteralOutcome_unique hlit1 hlit2)
 
-private theorem parse_gateway_template_part_brace_iff
+theorem parse_gateway_template_part_brace_iff
     (stem : Slice Std.U8) (start finish : Std.Usize)
     (hstartLt : start.val < finish.val)
     (hfinish : finish.val ≤ stem.val.length)
@@ -715,9 +715,9 @@ private theorem parse_gateway_template_part_brace_iff
           .ok (SnakeOutcome.snakeExpected fieldName) :=
         SnakeOutcome.snake_eq_expected fieldName hsnakeCap
       simp only [hsnakeEq, bind_ok]
-      set name1 : name.Text := SnakeOutcome.snakeExpected fieldName with hname1Def
+      generalize hname1Def : SnakeOutcome.snakeExpected fieldName = name1
       have hsnakeSpec : SnakeListSpec fieldName.val name1 := by
-        rw [hname1Def]
+        rw [← hname1Def]
         exact snakeExpected_spec fieldName hsnakeCap
       have hdotCap : fieldName.val.length + 1 < UScalarTy.Usize.size := by
         have : fieldName.val.length ≤ stem.val.length :=
@@ -813,6 +813,9 @@ private theorem parse_gateway_template_part_brace_iff
             simp only [hpathEq, bind_ok]
             have hlistSliceEq : rawPath = listSlice tailPath := by
               apply slice_eq_of_val_eq
+              have htailLe : tailPath.length ≤ stem.val.length := by
+                rw [← hrawTail]
+                exact Nat.le_trans hrawLePart hpartLeStem
               rw [hrawTail, listSlice_val (by omega)]
             have hpathSpecList : PathExact.GatewayPathSpec
                 (listSlice tailPath) pathRes := by
@@ -860,5 +863,57 @@ private theorem parse_gateway_template_part_brace_iff
           hlastSome hlastne
       simp [AuthzProof.Primitives.uscalar_eq_iff, hlast]
       exact option_none_eq_iff_braceOutcome hnone
+
+def TemplatePartOptionSpec (stem : Slice Std.U8) (start finish : Std.Usize)
+    (o : Option request.GatewayField) : Prop :=
+  match o with
+  | none => TemplatePartNoneSpec stem start finish
+  | some f => TemplatePartSomeSpec stem start finish f
+
+/-- The generated parser's result on every in-bounds part: empty, literal
+    and brace parts, accepted or refused. -/
+theorem parse_gateway_template_part_iff
+    (stem : Slice Std.U8) (start finish : Std.Usize)
+    (hstart : start.val ≤ finish.val)
+    (hfinish : finish.val ≤ stem.val.length)
+    (hcap : 2 * stem.val.length + 2 < UScalarTy.Usize.size)
+    (o : Option request.GatewayField) :
+    request.parse_gateway_template_part stem start finish = .ok o ↔
+      TemplatePartOptionSpec stem start finish o := by
+  by_cases heq : finish.val = start.val
+  · have hfs : finish = start := UScalar.val_inj heq
+    rw [hfs, (parse_gateway_template_part_finish_eq_start_exact stem start).1]
+    cases o with
+    | none => exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+    | some f =>
+      constructor
+      · intro h
+        injection h with h
+        cases h
+      · intro h
+        exact absurd h.1 (Nat.lt_irrefl _)
+  · have hlt : start.val < finish.val := by omega
+    cases hpart : PartList stem start finish with
+    | nil =>
+      have hlen := congrArg List.length hpart
+      unfold PartList at hlen
+      rw [List.length_take, List.length_drop, List.length_nil] at hlen
+      omega
+    | cons first rest =>
+      by_cases hfirst : first.val = 123
+      · rw [parse_gateway_template_part_brace_iff stem start finish hlt hfinish hcap
+          first rest hpart hfirst]
+        cases o with
+        | none => exact (templatePartNoneSpec_iff_brace stem start finish hlt hfinish
+            first rest hpart hfirst).symm
+        | some f => exact (templatePartSomeSpec_iff_brace stem start finish hlt hfinish
+            first rest hpart hfirst f).symm
+      · rw [parse_gateway_template_part_literal_iff stem start finish o hlt hfinish hcap
+          first rest hpart hfirst]
+        cases o with
+        | none => exact (templatePartNoneSpec_iff_literal stem start finish hlt hfinish
+            first rest hpart hfirst).symm
+        | some f => exact (templatePartSomeSpec_iff_literal stem start finish hlt hfinish
+            first rest hpart hfirst f).symm
 
 end AuthzProof.GatewayTemplateIff

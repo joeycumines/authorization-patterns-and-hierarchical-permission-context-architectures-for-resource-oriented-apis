@@ -911,52 +911,52 @@ def PatternOK (text : name.Text) (p : domain.Pattern) : Prop :=
     PatternWeightsOK p.atoms.val
 
 inductive PatternRefusal (text : name.Text) : descriptor.RegistrationError → Prop
-  | tooMany {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
+  | tooMany (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (h256 : i = 256)
       (preValid : PatternPrefixValid segs pre) :
       PatternRefusal text .InvalidPattern
-  | literalToken {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
-      {seg : List Std.U8}
+  | literalToken (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
+      (seg : List Std.U8)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (hlt : i < 256) (hseg : segs[i]? = some seg)
       (heven : i % 2 = 0) (bad : ¬ TokenBytes seg)
       (preValid : PatternPrefixValid segs pre) :
       PatternRefusal text .InvalidPattern
-  | literalLarge {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
-      {seg : List Std.U8}
+  | literalLarge (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
+      (seg : List Std.U8)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (hlt : i < 256) (hseg : segs[i]? = some seg)
       (heven : i % 2 = 0) (tok : TokenBytes seg)
       (big : 65536 < stepWeight pre seg.length)
       (preValid : PatternPrefixValid segs pre) :
       PatternRefusal text .InvalidPattern
-  | idShape {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
-      {seg : List Std.U8}
+  | idShape (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
+      (seg : List Std.U8)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (hlt : i < 256) (hseg : segs[i]? = some seg)
       (hodd : i % 2 = 1)
       (bad : ¬ ∃ inner, BraceBytes seg inner ∧ TokenBytes inner)
       (preValid : PatternPrefixValid segs pre) :
       PatternRefusal text .InvalidPattern
-  | idUtf8 {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
-      {seg : List Std.U8}
+  | idUtf8 (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
+      (seg : List Std.U8)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (hlt : i < 256) (hseg : segs[i]? = some seg)
       (hodd : i % 2 = 1)
       (bad : ∃ inner, BraceBytes seg inner ∧ TokenBytes inner ∧ ¬ Utf8Valid inner)
       (preValid : PatternPrefixValid segs pre) :
       PatternRefusal text .InvalidUtf8
-  | idDuplicate {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
-      {seg : List Std.U8} {v : name.Text}
+  | idDuplicate (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
+      (seg : List Std.U8) (v : name.Text)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (hlt : i < 256) (hseg : segs[i]? = some seg)
       (hodd : i % 2 = 1) (ok : VariableBytesMeaning seg (.Ok v))
       (dup : DuplicateId pre v)
       (preValid : PatternPrefixValid segs pre) :
       PatternRefusal text .InvalidPattern
-  | idLarge {segs : List (List Std.U8)} {i : Nat} {pre : List domain.Atom}
-      {seg : List Std.U8} {v : name.Text}
+  | idLarge (segs : List (List Std.U8)) (i : Nat) (pre : List domain.Atom)
+      (seg : List Std.U8) (v : name.Text)
       (splits : Splits text.val segs) (hpre : pre.length = i)
       (hi : i < segs.length) (hlt : i < 256) (hseg : segs[i]? = some seg)
       (hodd : i % 2 = 1) (ok : VariableBytesMeaning seg (.Ok v))

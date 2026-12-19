@@ -14,14 +14,17 @@ done
 pin=$(tail -n 1 "$aeneas/charon-pin")
 [ "$pin" = "$(jq -er '.nodes.charon.locked.rev' "$aeneas/flake.lock")" ] || die 'Charon pin/lock mismatch'
 charon_head=$(git -C "$charon" rev-parse HEAD)
-[ "$charon_head" = "$pin" ] || die 'Charon pin/gitlink mismatch'
-[ "$(git -C "$charon" rev-parse HEAD^)" = "f981ec142c425fd41aa6b1087112af0cb55c9409" ] ||
+# The gitlink may add commits to the pin, but only in Charon's own tests.
+git -C "$charon" merge-base --is-ancestor "$pin" "$charon_head" &&
+    git -C "$charon" diff --quiet "$pin" "$charon_head" -- . ':!charon/tests' ||
+    die 'Charon pin/gitlink mismatch'
+[ "$(git -C "$charon" rev-parse "$pin^")" = "a6031c2cc17e5e9612bcaa7257c715e2d3d49a61" ] ||
     die 'Charon local delta is not on the declared upstream base'
-git -C "$charon" format-patch -1 --stdout HEAD |
-    cmp - "$charon/../patches/charon-bfaa28653-borrowed-arrays.patch" ||
+git -C "$charon" format-patch -1 --stdout "$pin" |
+    cmp - "$charon/../patches/charon-e9543fedb-borrowed-arrays.patch" ||
     die 'Charon local delta differs from toolchain/patches'
 git -C "$aeneas" format-patch -1 --stdout HEAD |
-    cmp - "$aeneas/../patches/aeneas-2cf291f3-lean-bounded.patch" ||
+    cmp - "$aeneas/../patches/aeneas-a0bd042e-lean-bounded.patch" ||
     die 'Aeneas local delta differs from toolchain/patches'
 [ "$aeneas/src/charon" -ef "$charon" ] || die 'Link toolchain/aeneas/charon to ../charon'
 for exe in charon charon-driver; do
@@ -34,7 +37,7 @@ export CARGO_NET_OFFLINE=true
 if env | grep -Eq '^(RUSTFLAGS|RUSTC[^=]*|CARGO_(ENCODED_RUSTFLAGS|PROFILE_[^=]+|BUILD_[^=]+|TARGET_[^=]+_RUSTFLAGS)|CHARON_TOOLCHAIN_IS_IN_PATH|MIRI_SYSROOT)='; then
     die 'Remove compiler, profile and sysroot overrides before extracting'
 fi
-[ "$("$charon/bin/charon" version)" = "0.1.341 ($charon_head)" ] || die 'Wrong Charon build'
+[ "$("$charon/bin/charon" version)" = "0.1.343 ($pin)" ] || die 'Wrong Charon build'
 [ "$("$charon/bin/charon" toolchain-version)" = "$RUSTUP_TOOLCHAIN" ] || die 'Wrong Rust toolchain'
 [ "$("$aeneas/bin/aeneas" -version)" = "aeneas $(git -C "$aeneas" describe --always --dirty)" ] ||
     die 'Rebuild Aeneas from this checkout'
@@ -72,7 +75,7 @@ export CARGO_TARGET_DIR="$out/target"
     --no-dedup-serialized-ast \
     --dest-file "$out/authz.llbc" -- --locked --offline --lib --target "$target" --profile dev -v
 jq -e --arg target "$target" '
-    .has_errors == false and .charon_version == "0.1.341" and
+    .has_errors == false and .charon_version == "0.1.343" and
     .translated.crate_name == "authz" and .translated.preset == "Aeneas" and
     [.translated.target_information[].key] == [$target] and
     (.translated.target_information[0].value |

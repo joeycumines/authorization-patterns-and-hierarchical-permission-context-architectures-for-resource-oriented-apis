@@ -1,4 +1,4 @@
-From bfaa28653c1e443cfb4f701e9adcb3c2202e9831 Mon Sep 17 00:00:00 2001
+From e9543fedb57aa8b9ceb4d7547b93260482691c63 Mon Sep 17 00:00:00 2001
 From: Joseph Cumines <joeycumines@gmail.com>
 Date: Tue, 15 Dec 2026 16:16:05 +1000
 Subject: [PATCH] Promote borrowed constant arrays to globals
@@ -35,10 +35,10 @@ promoted constants.
  create mode 100644 charon/tests/ui/const-array-borrow.rs
 
 diff --git a/charon/src/transform/simplify_output/simplify_constants.rs b/charon/src/transform/simplify_output/simplify_constants.rs
-index 6b1395a13..dd83c1b31 100644
+index 18228029d..951697c00 100644
 --- a/charon/src/transform/simplify_output/simplify_constants.rs
 +++ b/charon/src/transform/simplify_output/simplify_constants.rs
-@@ -139,6 +139,20 @@ fn transform_constant_expr(
+@@ -137,6 +137,20 @@ fn transform_constant_expr(
                      let global_ref = new_promoted_global(ctx, bval.clone(), meta.clone());
                      Place::new_global(global_ref, bval.ty().clone())
                  }

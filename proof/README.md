@@ -9,18 +9,19 @@ checkout. Use GNU Make (`gmake` on macOS).
 ```sh
 set -eu
 git submodule update --init --recursive
-test "$(git -C toolchain/charon rev-parse HEAD)" = "$(tail -1 toolchain/aeneas/charon-pin)"
+git -C toolchain/charon merge-base --is-ancestor "$(tail -1 toolchain/aeneas/charon-pin)" HEAD
 ln -s ../charon toolchain/aeneas/charon
 ```
 
-The staged toolchain pins Aeneas at `2cf291f3` (parent `b89ab1eb`) and
-Charon at `bfaa28653` (parent `f981ec142`). Both are one documented local
+The staged toolchain pins Aeneas at `a0bd042e` (parent `ab0f2177`) and
+Charon at `e9543fedb` (parent `a6031c2cc`). Both are one documented local
 delta commit beyond the upstream parents; the exact deltas are kept in
-`toolchain/patches/aeneas-2cf291f3-lean-bounded.patch` and
-`toolchain/patches/charon-bfaa28653-borrowed-arrays.patch` and verified
-byte-for-byte by `proof/extract.sh` against `git format-patch -1 HEAD` in
-each submodule. `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
-same Charon commit. Rebuild both tools from these sources before extracting;
+`toolchain/patches/aeneas-a0bd042e-lean-bounded.patch` and
+`toolchain/patches/charon-e9543fedb-borrowed-arrays.patch` and verified
+byte-for-byte by `proof/extract.sh` against `git format-patch -1` of each
+pinned commit. `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
+same Charon commit. The Charon submodule may sit ahead of that pin only by
+changes to Charon's own tests, which the script also checks. Rebuild both tools from these sources before extracting;
 the version check in `extract.sh` rejects mismatched binaries.
 
 Aeneas builds against Charon's OCaml reader through `src/charon`. The
@@ -167,11 +168,12 @@ iff laws for the response validators, `Catalog::interpret`/`etag`, projection,
 Gateway and record schema remain open. The closed checks use `rfl`; they do
 not replace universal laws.
 
-## Recorded final extraction and build evidence
+## Recorded extraction and build evidence
 
-The final extraction was run from this source tree with the pinned toolchain
-(`Aeneas 2cf291f3`, `Charon bfaa28653`; local delta patches verified byte for
-byte by `proof/extract.sh`; both binaries rebuilt from those checkouts):
+These results are for an earlier source tree, extracted with the earlier pins
+`Aeneas 2cf291f3` and `Charon bfaa28653` (local delta patches verified byte for
+byte by `proof/extract.sh`; both binaries rebuilt from those checkouts). They do
+not cover later changes to `src/`:
 
 - `Generated.lean` (translation output) sha256
   `675e6f3b8b490ce2514f01ac93e2dfc7e34b574b132310ad51a64e90a676e8a1`
@@ -238,12 +240,12 @@ compiler binary, deployed native binary or host. Separately:
   `Unwind`. Risk: the nightly toolchain and Miri sysroot can change codegen/MIR;
   extraction rejects mismatched commits, target flags and fresh sysroot use.
   Release-mode optimization is a separate unproved configuration.
-- Charon `bfaa28653` over upstream `f981ec142` (one local delta commit promoting
-  borrowed constant arrays; patch `toolchain/patches/charon-bfaa28653-borrowed-arrays.patch`).
+- Charon `e9543fedb` over upstream `a6031c2cc` (one local delta commit promoting
+  borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `2cf291f3` over upstream `b89ab1eb` (bounded Lean backend and fixes;
-  patch `toolchain/patches/aeneas-2cf291f3-lean-bounded.patch`; pins Charon
+- Aeneas `a0bd042e` over upstream `ab0f2177` (bounded Lean backend and fixes;
+  patch `toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`; pins Charon
   revision). Risk: same local-delta risk; verification requires exact patch,
   rebuilt binary and clean extraction.
 - Lean `v4.36.0`, mathlib manifest `fc4f59...`, OCaml 5.3.0/opam export

@@ -2,8 +2,7 @@ module
 public import AuthzProof.RequestJsonComplete
 public import AuthzProof.Utf8
 
-/-! Complete laws for the raw JSON parser (`json.parse`, `json.scan_number`,
-    `json.parse_string` and `json.parse_loop`) over all input bytes. -/
+/-! Exact laws for the digit loops of the generated `json.scan_number`. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -56,12 +55,12 @@ private theorem digitRun_unique {bytes : List Std.U8} {lo hi1 hi2 : Nat}
   · rcases Nat.lt_or_gt_of_ne heq with hlt | hgt
     · have hltLen : hi1 < bytes.length := Nat.lt_of_lt_of_le hlt h2.2.1
       have hsome : bytes[hi1]? = some bytes[hi1] := List.getElem?_eq_getElem hltLen
-      have hd := h2.2.2.1 hi1 bytes[hi1] hsome (by omega) hlt
+      have hd := h2.2.2.1 hi1 bytes[hi1] hsome h1.1 hlt
       have hs := h1.2.2.2 bytes[hi1] hsome
       exact absurd hd (hs)
     · have hltLen : hi2 < bytes.length := Nat.lt_of_lt_of_le hgt h1.2.1
       have hsome : bytes[hi2]? = some bytes[hi2] := List.getElem?_eq_getElem hltLen
-      have hd := h1.2.2.1 hi2 bytes[hi2] hsome (by omega) hgt
+      have hd := h1.2.2.1 hi2 bytes[hi2] hsome h2.1 hgt
       have hs := h2.2.2.2 bytes[hi2] hsome
       exact absurd hd (hs)
 
@@ -121,121 +120,87 @@ private theorem scan0_runs_exact (bytes : Slice Std.U8) (start : Std.Usize) :
       Runs (fun p => json.scan_number_loop0.body bytes p) pos n r →
       ∀ endp, r = Result.ok endp → DigitRun bytes.val start.val endp.val := by
   intro pos n r hst hbound hdigits run
-  revert endp
   induction run with
-  | done hbody =>
+  | @done x y hbody =>
     intro endp heq
-    obtain ⟨flow, hflow, hspec⟩ := scan0_body_spec bytes pos
-    have hdEq : flow = ControlFlow.done pos := by
-      have h1 : Result.ok flow = Result.ok (ControlFlow.done _) := by
-        rw [← hflow, hbody]
-      injection h1 with h2
-      rcases hspec with ⟨next, hc, _, _, _, _, _⟩ | ⟨hdone, _⟩
-      · rw [h1] at hc; cases hc
-      · rw [h1]; exact hdone
-    have heq' : Result.ok (ControlFlow.done pos) = Result.ok endp := by
-      rw [← hdEq, ← hbody, hflow]
-    injection heq' with h2
-    injection h2 with h2'
-    subst h2'
-    rcases hspec with ⟨next, hc, _, _, _, _, _⟩ | ⟨hdone, hstop⟩
-    · rw [hdEq] at hc; cases hc
-    · refine ⟨hst, hbound, ?_, ?_⟩
-      · obtain ⟨hle, hlen, hd⟩ := hdigits
-        exact ⟨hle, hlen, hd⟩
-      · intro b hb hdigit
-        rcases hstop with hend | ⟨b', hb', hnot⟩
-        · have hnone : bytes.val[pos.val]? = none := List.getElem?_eq_none (by omega)
-          rw [hnone] at hb
-          cases hb
-        · rw [hb'] at hb
-          injection hb with hbeq
-          subst hbeq
-          exact hnot hdigit
-  | cont hbody rest ih =>
+    injection heq with heq
+    subst heq
+    obtain ⟨flow, hflow, hspec⟩ := scan0_body_spec bytes x
+    have hflowEq : flow = ControlFlow.done y := by
+      injection hflow.symm.trans hbody
+    subst hflowEq
+    rcases hspec with ⟨next, hc, _⟩ | ⟨hdone, hstop⟩
+    · cases hc
+    · injection hdone with hy
+      subst hy
+      refine ⟨hdigits.1, hdigits.2.1, hdigits.2.2, ?_⟩
+      intro b hb hdigit
+      rcases hstop with hend | ⟨b', hb', hnot⟩
+      · rw [List.getElem?_eq_none hend] at hb
+        cases hb
+      · rw [hb'] at hb
+        injection hb with hbeq
+        subst hbeq
+        exact hnot hdigit
+  | @cont x x' n r hbody rest ih =>
     intro endp heq
-    obtain ⟨flow, hflow, hspec⟩ := scan0_body_spec bytes pos
-    have hcEq : flow = ControlFlow.cont _ := by
-      have h1 : Result.ok flow = Result.ok (ControlFlow.cont _) := by
-        rw [← hflow, hbody]
-      injection h1 with h2
-      rcases hspec with ⟨next, hc, _, _, _, _, _⟩ | ⟨hdone, _⟩
-      · rw [h2]; exact hc
-      · rw [h2] at hdone; cases hdone
+    obtain ⟨flow, hflow, hspec⟩ := scan0_body_spec bytes x
+    have hflowEq : flow = ControlFlow.cont x' := by
+      injection hflow.symm.trans hbody
+    subst hflowEq
     rcases hspec with ⟨next, hc, hlt, hval, b, hb, hdig⟩ | ⟨hdone, _⟩
-    · have hnextEq : _ = next := by
-        have h1 : Result.ok flow = Result.ok (ControlFlow.cont _) := by
-          rw [← hflow, hbody]
-        injection h1 with h2
-        injection h2 with h3
-        rw [hc] at h3
-        injection h3
-      -- substitute the continuation state
-      have hbodyNext : json.scan_number_loop0.body bytes next = Result.ok (ControlFlow.cont _) := by
-        -- hbody states body pos = cont state; rewrite pos? use hval relation with state=next
-        rw [← hnextEq]
-        exact hbody
-      have hstep : json.scan_number_loop0.body bytes pos = Result.ok (ControlFlow.cont next) := by
-        rw [hflow, hc]
-      have hrest : Runs (fun p => json.scan_number_loop0.body bytes p) next _
-          (Result.ok endp) := by
-        -- rest is on the state from hbody, which equals next
-        have hnextState : next = _ := hnextEq.symm
-        -- easier: use hbody to identify state
-        convert rest using 1
-        · exact hnextEq.symm
-      have hnextBound : next.val ≤ bytes.val.length := by
-        rw [hval]; exact Nat.succ_le_of_lt hlt
-      have hnextDigits : DigitsBetween bytes.val start.val next.val := by
-        obtain ⟨hle, hlen, hd⟩ := hdigits
-        refine ⟨?_, hnextBound, ?_⟩
-        · rw [hval]; omega
-        · intro i b' hbi hi hilt
-          by_cases hix : i < pos.val
-          · exact hd i b' hbi hi hix
-          · have hixeq : i = pos.val := by rw [hval] at hilt; omega
-            subst hixeq
-            have hsome := List.getElem?_eq_getElem hlt
-            rw [hsome] at hbi
-            injection hbi with hbeq
-            subst hbeq
-            exact hdig
-      apply ih (start := start)
-      · rw [hval]; omega
-      · exact hnextBound
-      · exact hnextDigits
-      · exact hrest
-    · rw [hbody] at hdone; cases hdone
+    · injection hc with hnext
+      subst hnext
+      refine ih (by omega) (by omega) ⟨by omega, by omega, ?_⟩ endp heq
+      intro i b' hbi hi hilt
+      by_cases hix : i < x.val
+      · exact hdigits.2.2 i b' hbi hi hix
+      · have hixeq : i = x.val := by omega
+        subst hixeq
+        rw [hb] at hbi
+        injection hbi with hbeq
+        subst hbeq
+        exact hdig
+    · cases hdone
   | fail hbody =>
     intro endp heq
-    have : Result.fail _ = Result.ok endp := heq.symm
-    cases this
+    cases heq
 
-private theorem scan_number_loop0_exact (bytes : Slice Std.U8) :
-    ∀ start pos : Std.Usize, start.val ≤ pos.val → pos.val ≤ bytes.val.length →
-      ∃ endp : Std.Usize,
-        json.scan_number_loop0 bytes pos = Result.ok endp ∧
-        DigitRun bytes.val start.val endp.val := by
-  intro start pos hlo hhi
-  obtain ⟨endp, hloop, hle, hend⟩ :=
-    json_scan_number_loop0_bounded bytes start pos hlo hhi
+theorem scan_number_loop0_exact (bytes : Slice Std.U8) (pos : Std.Usize)
+    (hpos : pos.val ≤ bytes.val.length) :
+    ∃ endp : Std.Usize,
+      json.scan_number_loop0 bytes pos = Result.ok endp ∧
+      DigitRun bytes.val pos.val endp.val := by
+  obtain ⟨endp, hloop, _, _⟩ :=
+    json_scan_number_loop0_bounded bytes pos pos (Nat.le_refl _) hpos
   have hiter : iterate (fun p => json.scan_number_loop0.body bytes p)
       (LoopBound.steps pos) pos = Result.ok endp := by
     unfold json.scan_number_loop0 at hloop
     unfold loop at hloop
     exact hloop
-  obtain ⟨n, hn, run⟩ := iterate_sound hiter (by simp)
-  have hres := scan0_runs_exact bytes start pos n (Result.ok endp)
-    hlo hhi ⟨Nat.le_refl _, hhi, fun i b _ hi hilt => by omega⟩ run endp rfl
-  exact ⟨endp, hloop, hres⟩
+  obtain ⟨n, _, run⟩ := iterate_sound hiter (by simp)
+  exact ⟨endp, hloop, scan0_runs_exact bytes pos pos n (Result.ok endp)
+    (Nat.le_refl _) hpos ⟨Nat.le_refl _, hpos, fun i b _ hi hilt => by omega⟩ run endp rfl⟩
 
--- All translated digit loops are extensionally the same loop.
-private theorem scan_number_loop1_eq_loop0 (bytes : Slice Std.U8) (pos : Std.Usize) :
+/-- The first digit loop stops at `endp` exactly when `endp` ends the maximal
+    digit run from `pos`. -/
+theorem scan_number_loop0_iff (bytes : Slice Std.U8) (pos endp : Std.Usize)
+    (hpos : pos.val ≤ bytes.val.length) :
+    json.scan_number_loop0 bytes pos = Result.ok endp ↔
+      DigitRun bytes.val pos.val endp.val := by
+  obtain ⟨found, hloop, hrun⟩ := scan_number_loop0_exact bytes pos hpos
+  constructor
+  · intro h
+    rw [hloop] at h
+    injection h with h
+    subst h
+    exact hrun
+  · intro h
+    rw [hloop, UScalar.val_inj (digitRun_unique hrun h)]
+
+theorem scan_number_loop1_eq_loop0 (bytes : Slice Std.U8) (pos : Std.Usize) :
     json.scan_number_loop1 bytes pos = json.scan_number_loop0 bytes pos := by
   unfold json.scan_number_loop1 json.scan_number_loop0
-  congr 1
-  funext x
-  unfold json.scan_number_loop1.body json.scan_number_loop0.body
   rfl
 
 end AuthzProof.RequestJsonParserComplete

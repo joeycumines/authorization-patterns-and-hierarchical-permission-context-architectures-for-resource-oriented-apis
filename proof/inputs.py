@@ -12,6 +12,20 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+TABLES = ("type_decls", "fun_decls", "global_decls", "trait_decls", "trait_impls")
+
+
+def unwrap(crate):
+    """Replace each declaration Charon left out with None."""
+    for table in TABLES:
+        for index, entry in enumerate(crate[table]):
+            if "Err" in entry:
+                reason = entry["Err"]["reason"]
+                require(reason in ("NotUsed", "Removed", "Excluded"),
+                        f"{table}: {index} not translated: {reason}")
+            crate[table][index] = entry.get("Ok")
+
+
 def local(crate, table):
     result = {}
     for index, item in enumerate(crate[table]):
@@ -209,6 +223,7 @@ def check(out):
     require(mapping["charon_version"] == data["charon_version"], "LLBC version mismatch")
     require(not data["has_errors"], "Incomplete translation")
     check_sources(crate)
+    unwrap(crate)
 
     # Every normal local function must have an actual exported definition.
     # Separately account for rustc-generated initializers and drop glue below.
