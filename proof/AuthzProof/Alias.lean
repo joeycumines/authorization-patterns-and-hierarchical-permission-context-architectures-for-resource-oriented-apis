@@ -201,11 +201,8 @@ private theorem valid_canonical_nonresource_reduce :
     alias.valid_canonical emptyCatalog rawName = .ok false := rfl
 
 private theorem find_reduce :
-    alias.find ⟨[firstAlias, malformedAlias], by decide⟩ rootName =
+    alias.find ⟨[firstAlias, malformedAlias], by decide⟩ rootName.segments rootName.segments =
       .ok (some firstAlias) := rfl
-
-private theorem find_text_malformed_reduce :
-    alias.find_text ⟨[firstAlias], by decide⟩ ⟨[⟨128, by decide⟩], by decide⟩ = .ok none := rfl
 
 private theorem valid_for_catalog_malformed_reduce :
     alias.valid_for_catalog emptyCatalog ⟨[malformedAlias], by decide⟩ = .ok false := rfl
@@ -213,14 +210,13 @@ private theorem valid_for_catalog_malformed_reduce :
 private theorem valid_for_catalog_unresolved_reduce :
     alias.valid_for_catalog emptyCatalog ⟨[firstAlias], by decide⟩ = .ok true := rfl
 
-#reduce alias.find ⟨[firstAlias, malformedAlias], by decide⟩ rootName
+#reduce alias.find ⟨[firstAlias, malformedAlias], by decide⟩ rootName.segments rootName.segments
 #reduce alias.valid_for_catalog emptyCatalog ⟨[malformedAlias], by decide⟩
 
 #print axioms valid_canonical_iff
 #print axioms valid_canonical_root_reduce
 #print axioms valid_canonical_nonresource_reduce
 #print axioms find_reduce
-#print axioms find_text_malformed_reduce
 #print axioms valid_for_catalog_malformed_reduce
 #print axioms valid_for_catalog_unresolved_reduce
 end Closed

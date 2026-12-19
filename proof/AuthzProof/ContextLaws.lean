@@ -39,7 +39,7 @@ private def sampleTs : freshness.Timestamp :=
 
 private def sampleResponse : context.Response :=
   ⟨⟨txt [97, 46, 105, 111], txt [101], txt [115], txt [116], sampleTs⟩,
-   .GrantShaped, ⟨[], by decide⟩, ⟨[], by decide⟩⟩
+   .GrantShaped, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨0, by decide⟩⟩
 
 private def expectedProtobuf : List Nat :=
   [10, 4, 97, 46, 105, 111, 18, 1, 101, 26, 1, 115, 34, 1, 116,

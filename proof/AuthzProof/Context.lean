@@ -81,7 +81,8 @@ private def sampleResponse : context.Response :=
                expires := ⟨⟨100, by decide⟩, ⟨0, by decide⟩⟩ },
     profile := .GrantShaped,
     key_sets := ⟨[], by decide⟩,
-    contexts := ⟨[], by decide⟩ }
+    contexts := ⟨[], by decide⟩,
+    discarded := ⟨0, by decide⟩ }
 
 #reduce context.encode_response_protobuf sampleResponse
 

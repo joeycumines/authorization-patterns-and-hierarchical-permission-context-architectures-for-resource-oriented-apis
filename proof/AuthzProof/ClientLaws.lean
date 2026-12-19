@@ -87,7 +87,7 @@ private theorem consumed_ticket_reduce :
       let c ← client.Client.new emptyCatalog (txt [115, 49]) .Multi
       let resp : context.Response :=
         ⟨⟨txt [97], txt [98], txt [99], txt [100], ⟨⟨0, by decide⟩, ⟨0, by decide⟩⟩⟩,
-         .GrantShaped, ⟨[], by decide⟩, ⟨[], by decide⟩⟩
+         .GrantShaped, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨0, by decide⟩⟩
       let ticket : client.Ticket :=
         ⟨txt [97], txt [115, 49], ⟨[], by decide⟩, .GrantShaped, none, true⟩
       let (r, c1) ← client.Client.receive c ticket resp ⟨⟨0, by decide⟩, ⟨0, by decide⟩⟩

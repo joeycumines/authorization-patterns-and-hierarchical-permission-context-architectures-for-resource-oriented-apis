@@ -20,23 +20,28 @@ theorem query_permission_contexts_policy_error
     (snapshot : context.Snapshot) (aliases : Slice alias.Alias)
     (err : policy.expand.PolicyError)
     (h : policy.expand.effective_grants srv.catalog srv.policy caller srv.projection =
-      .ok (.Err err)) :
+      .ok (.Err err))
+    (svc : name.Text)
+    (hval : context.validate_query srv.catalog query aliases = .ok (.Ok svc)) :
     server.Server.query_permission_contexts srv caller query snapshot aliases =
-      .ok (.Err context.ContextError.InvalidQuery) := by
-  simp [server.Server.query_permission_contexts, h, bind_ok]
+      .ok (.Err context.ContextError.Fault) := by
+  simp [server.Server.query_permission_contexts, h, hval,
+    core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
 
 theorem query_permission_contexts_dispatch
     (srv : server.Server) (caller : server.Caller) (query : context.Query)
     (snapshot : context.Snapshot) (aliases : Slice alias.Alias)
     (rules : alloc.vec.Vec policy.Rule) (etag : name.Text)
+    (boundaries : Slice store.Boundary)
     (projected : Result (core.result.Result context.Response context.ContextError))
     (hgrants : policy.expand.effective_grants srv.catalog srv.policy caller srv.projection =
       .ok (.Ok rules))
     (hetag : descriptor.Catalog.etag srv.catalog = .ok etag)
+    (hbnd : server.Server.boundaries srv = .ok boundaries)
     (hproject : context.project srv.catalog rules query snapshot etag
-      caller.subject_context aliases srv.projection srv.errors = projected) :
+      caller.subject_context aliases srv.projection boundaries = projected) :
     server.Server.query_permission_contexts srv caller query snapshot aliases = projected := by
-  simp [server.Server.query_permission_contexts, hgrants, hetag, hproject, bind_ok]
+  simp [server.Server.query_permission_contexts, hgrants, hetag, hbnd, hproject, bind_ok]
 
 -- Client availability decisions and exact target rejection.
 

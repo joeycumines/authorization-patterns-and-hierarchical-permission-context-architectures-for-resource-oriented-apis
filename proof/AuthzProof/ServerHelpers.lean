@@ -74,22 +74,17 @@ theorem is_batch_nonempty (method : descriptor.Method) (plan : request.Plan)
     server.is_batch method plan = .ok true := by
   simp [server.is_batch, h, bind_ok]
 
-theorem is_batch_empty_partial (method : descriptor.Method) (plan : request.Plan)
-    (h : alloc.vec.Vec.is_empty plan.items = .ok true) (hp : plan.partial = true) :
-    server.is_batch method plan = .ok true := by
-  simp [server.is_batch, h, hp, bind_ok]
-
 theorem is_batch_empty_no_batch (method : descriptor.Method) (plan : request.Plan)
-    (h : alloc.vec.Vec.is_empty plan.items = .ok true) (hp : plan.partial = false)
+    (h : alloc.vec.Vec.is_empty plan.items = .ok true)
     (hb : method.batch = none) :
     server.is_batch method plan = .ok false := by
-  simp [server.is_batch, h, hp, hb, bind_ok]
+  simp [server.is_batch, h, hb, bind_ok]
 
 theorem is_batch_empty_batch (method : descriptor.Method) (plan : request.Plan)
-    (h : alloc.vec.Vec.is_empty plan.items = .ok true) (hp : plan.partial = false)
+    (h : alloc.vec.Vec.is_empty plan.items = .ok true)
     (batch : descriptor.Batch) (hb : method.batch = some batch) :
     server.is_batch method plan = .ok true := by
-  simp [server.is_batch, h, hp, hb, bind_ok]
+  simp [server.is_batch, h, hb, bind_ok]
 
 theorem is_partial_false (method : descriptor.Method) (plan : request.Plan)
     (hp : plan.partial = false) :
@@ -253,7 +248,6 @@ def effectForKind (kind : server.ReadKind) (target : name.Name) : server.Effect 
   | .Delete => .Delete target
   | .OpenStream => .OpenStream
   | .List => .List target
-  | .NoChange => .NoChange
 
 theorem finish_allow_exact (kind : server.ReadKind) (validateOnly invalid : Bool)
     (domain : name.Text) (target : name.Name) :
@@ -515,9 +509,6 @@ theorem method_key_exact (method : descriptor.Method) :
   rcases st with ⟨fb, hfb, ch, hc⟩
   cases hc <;> cases hfb <;> simp
 
-theorem batch_primary_key_exact (method : descriptor.Method) :
-    server.batch_primary_key method = server.method_key method := rfl
-
 theorem custom_read_kind_streaming (method : descriptor.Method)
     (h : method.server_streaming = true) :
     server.custom_read_kind method = .ok .OpenStream := by
@@ -542,21 +533,6 @@ theorem custom_read_kind_read (method : descriptor.Method)
     (hw : server.has_write_requirement method.requirements = .ok false) :
     server.custom_read_kind method = .ok .Read := by
   simp [server.custom_read_kind, hs, hd, hw, bind_ok]
-
-theorem read_kind_for_maybe_custom_custom (method : descriptor.Method)
-    (kind : server.ReadKind)
-    (haddr : method.address = none)
-    (hkind : server.custom_read_kind method = .ok kind) :
-    server.read_kind_for_maybe_custom method = .ok kind := by
-  simp [server.read_kind_for_maybe_custom, haddr, hkind]
-
-theorem read_kind_for_maybe_custom_standard (method : descriptor.Method)
-    (address : descriptor.Address)
-    (haddr : method.address = some address) :
-    server.read_kind_for_maybe_custom method =
-      server.read_kind_for_method method.server_streaming address.operation := by
-  simp [server.read_kind_for_maybe_custom, haddr]
-
 
 theorem access_class_eq_result (a b : descriptor.AccessClass) :
     ∃ r : Bool,
@@ -630,135 +606,59 @@ theorem permits_total (ceiling : policy.Ceiling)
         alloc.vec.Vec.deref_eq] at exec ⊢
       exact exec⟩
 
-private theorem firstBoundLoop_none_aux (checks : List request.Check)
-    (caller : server.Caller) (domain : name.Text)
-    (h : ∀ c ∈ checks,
-      policy.Ceiling.permits caller.credential c.permission = .ok true) :
-    ∃ n, n ≤ checks.length + 1 ∧
-      Runs (fun iter => server.first_bound_credential_denial_loop.body
-          caller domain iter)
-        ⟨checks⟩ n (.ok none) := by
-  induction checks with
-  | nil =>
-    exact ⟨1, Nat.le_refl _, .done (by
-      simp [server.first_bound_credential_denial_loop.body,
-        IteratorSliceIter.next_nil])⟩
-  | cons check tail ih =>
-    have hhead := h check List.mem_cons_self
-    have htail : ∀ c ∈ tail,
-        policy.Ceiling.permits caller.credential c.permission = .ok true := by
-      intro c hc; exact h c (List.mem_cons_of_mem _ hc)
-    obtain ⟨n, bound, run⟩ := ih htail
-    refine ⟨n + 1, Nat.succ_le_succ bound, ?_⟩
-    have step : server.first_bound_credential_denial_loop.body caller domain
-        ⟨check :: tail⟩ = .ok (.cont ⟨tail⟩) := by
-      simp [server.first_bound_credential_denial_loop.body,
-        IteratorSliceIter.next_cons, hhead]
-    exact .cont step run
-
-theorem first_bound_credential_denial_none (plan : request.Plan)
-    (caller : server.Caller) (domain : name.Text)
-    (h : ∀ c ∈ plan.operation.val,
-      policy.Ceiling.permits caller.credential c.permission = .ok true) :
-    server.first_bound_credential_denial plan caller domain = .ok none := by
-  obtain ⟨n, bound, run⟩ := firstBoundLoop_none_aux plan.operation.val caller domain h
-  have exec : server.first_bound_credential_denial_loop ⟨plan.operation.val⟩
-      caller domain = .ok none := run.iterate_eq bound
-  simp only [server.first_bound_credential_denial, alloc.vec.Vec.deref_eq,
-    core.slice.iter.iter_eq_ok, bind_ok]
-  simpa [server.first_bound_credential_denial_loop] using exec
-
-private theorem firstBoundLoop_first_aux (before after : List request.Check)
-    (c : request.Check) (caller : server.Caller) (domain : name.Text)
-    (st : server.Status)
-    (hbefore : ∀ x ∈ before,
-      policy.Ceiling.permits caller.credential x.permission = .ok true)
-    (hc : policy.Ceiling.permits caller.credential c.permission = .ok false)
-    (hdenial : server.check_denial domain c = .ok st) :
-    ∃ n, n ≤ (before ++ c :: after).length + 1 ∧
-      Runs (fun iter => server.first_bound_credential_denial_loop.body
-          caller domain iter)
-        ⟨before ++ c :: after⟩ n (.ok (some st)) := by
-  induction before with
-  | nil =>
-    refine ⟨1, by simp, .done ?_⟩
-    simp [server.first_bound_credential_denial_loop.body,
-      IteratorSliceIter.next_cons, hc, hdenial]
-  | cons x xs ih =>
-    have hx := hbefore x List.mem_cons_self
-    have hxs : ∀ y ∈ xs,
-        policy.Ceiling.permits caller.credential y.permission = .ok true := by
-      intro y hy; exact hbefore y (List.mem_cons_of_mem _ hy)
-    obtain ⟨n, bound, run⟩ := ih hxs
-    refine ⟨n + 1, Nat.succ_le_succ (by simpa [List.length_cons] using bound), ?_⟩
-    have step : server.first_bound_credential_denial_loop.body caller domain
-        ⟨x :: (xs ++ c :: after)⟩ = .ok (.cont ⟨xs ++ c :: after⟩) := by
-      simp [server.first_bound_credential_denial_loop.body,
-        IteratorSliceIter.next_cons, hx]
-    exact .cont step run
-
-theorem first_bound_credential_denial_first (plan : request.Plan)
-    (caller : server.Caller) (domain : name.Text)
-    (before after : List request.Check) (c : request.Check) (st : server.Status)
-    (hsplit : plan.operation.val = before ++ c :: after)
-    (hbefore : ∀ x ∈ before,
-      policy.Ceiling.permits caller.credential x.permission = .ok true)
-    (hc : policy.Ceiling.permits caller.credential c.permission = .ok false)
-    (hdenial : server.check_denial domain c = .ok st) :
-    server.first_bound_credential_denial plan caller domain = .ok (some st) := by
-  obtain ⟨n, bound, run⟩ := firstBoundLoop_first_aux before after c caller domain st
-    hbefore hc hdenial
-  have exec : server.first_bound_credential_denial_loop
-      ⟨before ++ c :: after⟩ caller domain = .ok (some st) := run.iterate_eq bound
-  simp only [server.first_bound_credential_denial, alloc.vec.Vec.deref_eq,
-    core.slice.iter.iter_eq_ok, bind_ok]
-  rw [hsplit]
-  simpa [server.first_bound_credential_denial_loop] using exec
-
-
 def StaticCheckPasses (method : descriptor.Method) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (check : request.Check) : Prop :=
+    (boundaries : Slice store.Boundary) (errors : policy.ErrorPolicy)
+    (check : request.Check) : Prop :=
   check.address ≠ .Unbound ∧
+    server.is_withheld method check boundaries = .ok false ∧
     ∃ p, server.method_check_preview method check rules errors = .ok p ∧
       (p = .Pending ∨ p = .Allowed)
 
 def StaticCheckDenies (method : descriptor.Method) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (domain : name.Text) (check : request.Check)
-    (st : server.Status) : Prop :=
+    (boundaries : Slice store.Boundary) (errors : policy.ErrorPolicy)
+    (domain : name.Text) (check : request.Check) (st : server.Status) : Prop :=
   (check.address = .Unbound ∧ server.check_denial domain check = .ok st) ∨
   (check.address ≠ .Unbound ∧
+    server.is_withheld method check boundaries = .ok true ∧
+    server.check_denial domain check = .ok st) ∨
+  (check.address ≠ .Unbound ∧
+    server.is_withheld method check boundaries = .ok false ∧
     ∃ p, server.method_check_preview method check rules errors = .ok p ∧
       p = .Refuse ∧ server.check_denial domain check = .ok st)
 
 private theorem static_cont_step (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy) (domain : name.Text)
+    (rules : Slice policy.Rule) (boundaries : Slice store.Boundary)
+    (errors : policy.ErrorPolicy) (domain : name.Text)
     (check : request.Check) (tail : List request.Check)
-    (h : StaticCheckPasses method rules errors check) :
-    server.first_static_denial_loop.body method rules errors domain
+    (h : StaticCheckPasses method rules boundaries errors check) :
+    server.first_static_denial_loop.body method rules boundaries errors domain
       ⟨check :: tail⟩ = .ok (.cont ⟨tail⟩) := by
-  rcases check with ⟨permission, target, supplied, address⟩
-  rcases h with ⟨hne, p, hp, hpcase⟩
+  rcases check with ⟨permission, target, reported, supplied, indirect, address⟩
+  rcases h with ⟨hne, hw, p, hp, hpcase⟩
   cases address with
   | Unbound => exact (hne rfl).elim
   | Concrete value =>
     simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
-      bind_ok, Bool.false_eq_true, ite_false, ite_true]
-    rw [hp]
+      bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hp]
     rcases hpcase with rfl | rfl <;> simp
   | Wildcard value =>
     simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
-      bind_ok, Bool.false_eq_true, ite_false, ite_true]
-    rw [hp]
+      bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hp]
+    rcases hpcase with rfl | rfl <;> simp
+  | Missing value =>
+    simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
+      bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hp]
     rcases hpcase with rfl | rfl <;> simp
 
 private theorem static_done_step (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy) (domain : name.Text)
+    (rules : Slice policy.Rule) (boundaries : Slice store.Boundary)
+    (errors : policy.ErrorPolicy) (domain : name.Text)
     (check : request.Check) (tail : List request.Check) (st : server.Status)
-    (h : StaticCheckDenies method rules errors domain check st) :
-    server.first_static_denial_loop.body method rules errors domain
+    (h : StaticCheckDenies method rules boundaries errors domain check st) :
+    server.first_static_denial_loop.body method rules boundaries errors domain
       ⟨check :: tail⟩ = .ok (.done (some st)) := by
-  rcases check with ⟨permission, target, supplied, address⟩
-  rcases h with ⟨haddr, hdenial⟩ | ⟨hne, p, hp, hpcase, hdenial⟩
+  rcases check with ⟨permission, target, reported, supplied, indirect, address⟩
+  rcases h with ⟨haddr, hdenial⟩ | ⟨hne, hw, hdenial⟩ | ⟨hne, hw, p, hp, hpcase, hdenial⟩
   · subst haddr
     simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
       bind_ok, Bool.false_eq_true, ite_false, ite_true]
@@ -767,24 +667,39 @@ private theorem static_done_step (method : descriptor.Method)
     | Unbound => exact (hne rfl).elim
     | Concrete value =>
       simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
-        bind_ok, Bool.false_eq_true, ite_false, ite_true]
-      rw [hp]
+        bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hdenial]
+    | Wildcard value =>
+      simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
+        bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hdenial]
+    | Missing value =>
+      simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
+        bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hdenial]
+  · cases address with
+    | Unbound => exact (hne rfl).elim
+    | Concrete value =>
+      simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
+        bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hp]
       rcases hpcase with rfl
       simp [hdenial]
     | Wildcard value =>
       simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
-        bind_ok, Bool.false_eq_true, ite_false, ite_true]
-      rw [hp]
+        bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hp]
+      rcases hpcase with rfl
+      simp [hdenial]
+    | Missing value =>
+      simp only [server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
+        bind_ok, Bool.false_eq_true, ite_false, ite_true, hw, hp]
       rcases hpcase with rfl
       simp [hdenial]
 
 private theorem firstStaticLoop_none_aux (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy) (domain : name.Text)
+    (rules : Slice policy.Rule) (boundaries : Slice store.Boundary)
+    (errors : policy.ErrorPolicy) (domain : name.Text)
     (checks : List request.Check)
-    (h : ∀ c ∈ checks, StaticCheckPasses method rules errors c) :
+    (h : ∀ c ∈ checks, StaticCheckPasses method rules boundaries errors c) :
     ∃ n, n ≤ checks.length + 1 ∧
       Runs (fun iter => server.first_static_denial_loop.body
-          method rules errors domain iter)
+          method rules boundaries errors domain iter)
         ⟨checks⟩ n (.ok none) := by
   induction checks with
   | nil =>
@@ -792,126 +707,61 @@ private theorem firstStaticLoop_none_aux (method : descriptor.Method)
       simp [server.first_static_denial_loop.body, IteratorSliceIter.next_nil])⟩
   | cons check tail ih =>
     have hhead := h check List.mem_cons_self
-    have htail : ∀ c ∈ tail, StaticCheckPasses method rules errors c := by
+    have htail : ∀ c ∈ tail, StaticCheckPasses method rules boundaries errors c := by
       intro c hc; exact h c (List.mem_cons_of_mem _ hc)
     obtain ⟨n, bound, run⟩ := ih htail
     refine ⟨n + 1, Nat.succ_le_succ bound, ?_⟩
-    exact .cont (static_cont_step method rules errors domain check tail hhead) run
+    exact .cont (static_cont_step method rules boundaries errors domain check tail hhead) run
 
 theorem first_static_denial_none (method : descriptor.Method)
-    (plan : request.Plan) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (domain : name.Text)
-    (h : ∀ c ∈ plan.operation.val, StaticCheckPasses method rules errors c) :
-    server.first_static_denial method plan rules errors domain = .ok none := by
-  obtain ⟨n, bound, run⟩ := firstStaticLoop_none_aux method rules errors domain
-    plan.operation.val h
-  have exec : server.first_static_denial_loop ⟨plan.operation.val⟩
-      method rules errors domain = .ok none := run.iterate_eq bound
-  simp only [server.first_static_denial, alloc.vec.Vec.deref_eq,
-    core.slice.iter.iter_eq_ok, bind_ok]
+    (checks : Slice request.Check) (rules : Slice policy.Rule) (boundaries : Slice store.Boundary)
+    (errors : policy.ErrorPolicy) (domain : name.Text)
+    (h : ∀ c ∈ checks.val, StaticCheckPasses method rules boundaries errors c) :
+    server.first_static_denial method checks rules boundaries errors domain = .ok none := by
+  obtain ⟨n, bound, run⟩ := firstStaticLoop_none_aux method rules boundaries errors domain
+    checks.val h
+  have exec : server.first_static_denial_loop ⟨checks.val⟩
+      method rules boundaries errors domain = .ok none := run.iterate_eq bound
+  simp only [server.first_static_denial, core.slice.iter.into_iter_eq_ok, bind_ok]
   simpa [server.first_static_denial_loop] using exec
 
 private theorem firstStaticLoop_first_aux (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy) (domain : name.Text)
+    (rules : Slice policy.Rule) (boundaries : Slice store.Boundary)
+    (errors : policy.ErrorPolicy) (domain : name.Text)
     (before after : List request.Check) (c : request.Check) (st : server.Status)
-    (hbefore : ∀ x ∈ before, StaticCheckPasses method rules errors x)
-    (hc : StaticCheckDenies method rules errors domain c st) :
+    (hbefore : ∀ x ∈ before, StaticCheckPasses method rules boundaries errors x)
+    (hc : StaticCheckDenies method rules boundaries errors domain c st) :
     ∃ n, n ≤ (before ++ c :: after).length + 1 ∧
       Runs (fun iter => server.first_static_denial_loop.body
-          method rules errors domain iter)
+          method rules boundaries errors domain iter)
         ⟨before ++ c :: after⟩ n (.ok (some st)) := by
   induction before with
   | nil =>
     refine ⟨1, by simp, .done ?_⟩
-    exact static_done_step method rules errors domain c after st hc
+    exact static_done_step method rules boundaries errors domain c after st hc
   | cons x xs ih =>
     have hx := hbefore x List.mem_cons_self
-    have hxs : ∀ y ∈ xs, StaticCheckPasses method rules errors y := by
+    have hxs : ∀ y ∈ xs, StaticCheckPasses method rules boundaries errors y := by
       intro y hy; exact hbefore y (List.mem_cons_of_mem _ hy)
     obtain ⟨n, bound, run⟩ := ih hxs
     refine ⟨n + 1, Nat.succ_le_succ (by simpa [List.length_cons] using bound), ?_⟩
-    exact .cont (static_cont_step method rules errors domain x (xs ++ c :: after) hx) run
+    exact .cont (static_cont_step method rules boundaries errors domain x (xs ++ c :: after) hx) run
 
 theorem first_static_denial_first (method : descriptor.Method)
-    (plan : request.Plan) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (domain : name.Text) (before after : List request.Check)
+    (checks : Slice request.Check) (rules : Slice policy.Rule) (boundaries : Slice store.Boundary)
+    (errors : policy.ErrorPolicy) (domain : name.Text) (before after : List request.Check)
     (c : request.Check) (st : server.Status)
-    (hsplit : plan.operation.val = before ++ c :: after)
-    (hbefore : ∀ x ∈ before, StaticCheckPasses method rules errors x)
-    (hc : StaticCheckDenies method rules errors domain c st) :
-    server.first_static_denial method plan rules errors domain = .ok (some st) := by
-  obtain ⟨n, bound, run⟩ := firstStaticLoop_first_aux method rules errors domain
+    (hsplit : checks.val = before ++ c :: after)
+    (hbefore : ∀ x ∈ before, StaticCheckPasses method rules boundaries errors x)
+    (hc : StaticCheckDenies method rules boundaries errors domain c st) :
+    server.first_static_denial method checks rules boundaries errors domain = .ok (some st) := by
+  obtain ⟨n, bound, run⟩ := firstStaticLoop_first_aux method rules boundaries errors domain
     before after c st hbefore hc
   have exec : server.first_static_denial_loop ⟨before ++ c :: after⟩
-      method rules errors domain = .ok (some st) := run.iterate_eq bound
-  simp only [server.first_static_denial, alloc.vec.Vec.deref_eq,
-    core.slice.iter.iter_eq_ok, bind_ok]
+      method rules boundaries errors domain = .ok (some st) := run.iterate_eq bound
+  simp only [server.first_static_denial, core.slice.iter.into_iter_eq_ok, bind_ok]
   rw [hsplit]
   simpa [server.first_static_denial_loop] using exec
-
-
-def PendingAt (method : descriptor.Method) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (check : request.Check) : Prop :=
-  ∃ p, server.method_check_preview method check rules errors = .ok p ∧
-    p = .Pending
-
-def NotPendingAt (method : descriptor.Method) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (check : request.Check) : Prop :=
-  ∃ p, server.method_check_preview method check rules errors = .ok p ∧
-    p ≠ .Pending
-
-private theorem pending_step_cont (method : descriptor.Method)
-    (plan : request.Plan) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (index next : Std.Usize)
-    (check : request.Check)
-    (hstart : index.val < plan.operation.val.length)
-    (hget : plan.operation.val[index.val] = check)
-    (hpass : NotPendingAt method rules errors check)
-    (hnext : index + (⟨1, by decide⟩ : Std.Usize) = Result.ok next) :
-    server.pending_index_loop.body method plan rules errors index =
-      .ok (.cont next) := by
-  obtain ⟨p, hp, hne⟩ := hpass
-  have hless : index < alloc.vec.Vec.len plan.operation := by
-    show index.val < plan.operation.val.length
-    exact hstart
-  have hindex : alloc.vec.Vec.index
-      (core.slice.index.SliceIndexUsizeSlice request.Check) plan.operation index =
-      .ok check := by
-    apply Slice.index_usize_eq_ok_iff.mpr
-    refine ⟨hstart, ?_⟩
-    simpa using hget
-  simp only [server.pending_index_loop.body, hless, ite_true]
-  rw [hindex]
-  simp only [bind_ok, hp]
-  cases p with
-  | Refuse => simp [hnext]
-  | Pending => exact (hne rfl).elim
-  | Allowed => simp [hnext]
-
-private theorem pending_step_done (method : descriptor.Method)
-    (plan : request.Plan) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (index : Std.Usize)
-    (check : request.Check)
-    (hstart : index.val < plan.operation.val.length)
-    (hget : plan.operation.val[index.val] = check)
-    (hhit : PendingAt method rules errors check) :
-    server.pending_index_loop.body method plan rules errors index =
-      .ok (.done (some index)) := by
-  rcases hhit with ⟨p, hp, hpending⟩
-  subst hpending
-  have hless : index < alloc.vec.Vec.len plan.operation := by
-    show index.val < plan.operation.val.length
-    exact hstart
-  have hindex : alloc.vec.Vec.index
-      (core.slice.index.SliceIndexUsizeSlice request.Check) plan.operation index =
-      .ok check := by
-    apply Slice.index_usize_eq_ok_iff.mpr
-    refine ⟨hstart, ?_⟩
-    simpa using hget
-  simp only [server.pending_index_loop.body, hless, ite_true]
-  rw [hindex]
-  simp only [bind_ok, hp]
-  simp
 
 private theorem drop_head_eq {α : Type} {value : List α} {start : Std.Usize}
     {x : α} {rest : List α} (h : start.val < value.length)
@@ -920,142 +770,6 @@ private theorem drop_head_eq {α : Type} {value : List α} {start : Std.Usize}
   rw [List.drop_eq_getElem_cons h] at hd
   injection hd with hval htail
   exact ⟨hval, htail⟩
-
-private theorem pending_index_none_aux (method : descriptor.Method)
-    (plan : request.Plan) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (start : Std.Usize)
-    (xs : List request.Check)
-    (hd : plan.operation.val.drop start.val = xs)
-    (hfit : start.val + xs.length = plan.operation.val.length)
-    (hpass : ∀ c ∈ xs, NotPendingAt method rules errors c) :
-    ∃ n, n ≤ xs.length + 1 ∧
-      Runs (fun idx => server.pending_index_loop.body method plan rules errors idx)
-        start n (.ok none) := by
-  induction xs generalizing start with
-  | nil =>
-    have hnot : ¬ start.val < plan.operation.val.length := by
-      simp at hfit; omega
-    have hless : ¬ start < alloc.vec.Vec.len plan.operation := by
-      show ¬ start.val < plan.operation.val.length
-      exact hnot
-    refine ⟨1, Nat.le_refl _, .done ?_⟩
-    simp [server.pending_index_loop.body, hless]
-  | cons c cs ih =>
-    have hstart : start.val < plan.operation.val.length := by
-      simp at hfit; omega
-    have hhead := drop_head_eq hstart hd
-    let next : Std.Usize := ⟨start.val + 1, by
-      have := plan.operation.bound; omega⟩
-    have hnext : start + (⟨1, by decide⟩ : Std.Usize) = Result.ok next :=
-      UScalar.add_of_lt start (⟨1, by decide⟩ : Std.Usize) (by
-        show start.val + 1 < UScalarTy.Usize.size
-        have := plan.operation.bound; omega)
-    have hstep := pending_step_cont method plan rules errors start next c hstart
-      hhead.1 (hpass c List.mem_cons_self) hnext
-    have htailPass : ∀ x ∈ cs, NotPendingAt method rules errors x := by
-      intro x hx; exact hpass x (List.mem_cons_of_mem _ hx)
-    have hfitTail : next.val + cs.length = plan.operation.val.length := by
-      simp [next] at hfit ⊢; omega
-    have hdTail : plan.operation.val.drop next.val = cs := by
-      simpa [next] using hhead.2
-    obtain ⟨n, bound, run⟩ := ih next hdTail hfitTail htailPass
-    refine ⟨n + 1, Nat.succ_le_succ (by simpa [List.length_cons] using bound), ?_⟩
-    exact .cont hstep run
-
-theorem pending_index_none (method : descriptor.Method) (plan : request.Plan)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (hpass : ∀ c ∈ plan.operation.val, NotPendingAt method rules errors c) :
-    server.pending_index method plan rules errors = .ok none := by
-  obtain ⟨n, bound, run⟩ := pending_index_none_aux method plan rules errors
-    (⟨0, by decide⟩ : Std.Usize) plan.operation.val
-    (by simp) (by simp) hpass
-  have steps : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
-    show n ≤ UScalarTy.Usize.size - 0
-    have := plan.operation.bound
-    omega
-  have exec : server.pending_index_loop method plan rules errors
-      (⟨0, by decide⟩ : Std.Usize) = .ok none := by
-    unfold server.pending_index_loop loop
-    exact run.iterate_eq steps
-  simpa [server.pending_index] using exec
-
-private theorem pending_index_first_aux (method : descriptor.Method)
-    (plan : request.Plan) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (start : Std.Usize)
-    (before after : List request.Check) (c : request.Check)
-    (hd : plan.operation.val.drop start.val = before ++ c :: after)
-    (hfit : start.val + (before ++ c :: after).length =
-      plan.operation.val.length)
-    (hpass : ∀ x ∈ before, NotPendingAt method rules errors x)
-    (hhit : PendingAt method rules errors c) :
-    ∃ idx, idx.val = start.val + before.length ∧
-      ∃ n, n ≤ before.length + 1 ∧
-        Runs (fun idx => server.pending_index_loop.body method plan rules errors idx)
-          start n (.ok (some idx)) := by
-  induction before generalizing start with
-  | nil =>
-    have hstart : start.val < plan.operation.val.length := by
-      simp at hfit; omega
-    have hhead := drop_head_eq hstart hd
-    have hstep := pending_step_done method plan rules errors start c hstart
-      hhead.1 hhit
-    exact ⟨start, by simp, 1, Nat.le_refl _, .done hstep⟩
-  | cons x xs ih =>
-    have hstart : start.val < plan.operation.val.length := by
-      simp at hfit; omega
-    have hhead := drop_head_eq hstart hd
-    let next : Std.Usize := ⟨start.val + 1, by
-      have := plan.operation.bound; omega⟩
-    have hnext : start + (⟨1, by decide⟩ : Std.Usize) = Result.ok next :=
-      UScalar.add_of_lt start (⟨1, by decide⟩ : Std.Usize) (by
-        show start.val + 1 < UScalarTy.Usize.size
-        have := plan.operation.bound; omega)
-    have hstep := pending_step_cont method plan rules errors start next x hstart
-      hhead.1 (hpass x List.mem_cons_self) hnext
-    have hpassTail : ∀ y ∈ xs, NotPendingAt method rules errors y := by
-      intro y hy; exact hpass y (List.mem_cons_of_mem _ hy)
-    have hfitTail : next.val + (xs ++ c :: after).length =
-        plan.operation.val.length := by
-      simp [next] at hfit ⊢; omega
-    have hdTail : plan.operation.val.drop next.val = xs ++ c :: after := by
-      simpa [next] using hhead.2
-    obtain ⟨idx, hidx, n, bound, run⟩ :=
-      ih next hdTail hfitTail hpassTail
-    refine ⟨idx, ?_, n + 1, ?_, ?_⟩
-    · simp [next] at hidx ⊢; omega
-    · simpa [List.length_cons] using Nat.succ_le_succ bound
-    · exact .cont hstep run
-
-theorem pending_index_first (method : descriptor.Method) (plan : request.Plan)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (before after : List request.Check) (c : request.Check)
-    (hsplit : plan.operation.val = before ++ c :: after)
-    (hpass : ∀ x ∈ before, NotPendingAt method rules errors x)
-    (hhit : PendingAt method rules errors c) :
-    ∃ idx, idx.val = before.length ∧
-      server.pending_index method plan rules errors = .ok (some idx) := by
-  have hd : plan.operation.val.drop (⟨0, by decide⟩ : Std.Usize).val =
-      before ++ c :: after := by
-    simp [hsplit]
-  have hfit : (⟨0, by decide⟩ : Std.Usize).val +
-      (before ++ c :: after).length = plan.operation.val.length := by
-    simp [hsplit]
-  obtain ⟨idx, hidx, n, bound, run⟩ := pending_index_first_aux method plan
-    rules errors (⟨0, by decide⟩ : Std.Usize) before after c hd hfit hpass hhit
-  have steps : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
-    show n ≤ UScalarTy.Usize.size - 0
-    have hlen := plan.operation.bound
-    have hbound : n ≤ before.length + 1 := bound
-    have hlist := hsplit
-    have hless : before.length + 1 ≤ plan.operation.val.length := by
-      rw [hlist]; simp [List.length_append]
-    omega
-  have exec : server.pending_index_loop method plan rules errors
-      (⟨0, by decide⟩ : Std.Usize) = .ok (some idx) := by
-    unfold server.pending_index_loop loop
-    exact run.iterate_eq steps
-  refine ⟨idx, by simpa using hidx, ?_⟩
-  simpa [server.pending_index] using exec
 
 def SameAtom (a b : domain.Atom) : Prop :=
   match a, b with
@@ -1283,6 +997,7 @@ theorem same_target_exact (left right : request.Address) :
         · simp [server.same_target, heqtrue]
         · simp [SameRequestTarget, hab]
     | Wildcard p => exact ⟨false, rfl, by simp [SameRequestTarget]⟩
+    | Missing _ => exact ⟨false, rfl, by simp [SameRequestTarget]⟩
   | Wildcard a =>
     cases right with
     | Unbound => exact ⟨false, rfl, by simp [SameRequestTarget]⟩
@@ -1291,413 +1006,9 @@ theorem same_target_exact (left right : request.Address) :
       obtain ⟨b0, hb, hiff⟩ := pattern_same_exact a b
       exact ⟨b0, by simpa [server.same_target] using hb,
         by simpa [SameRequestTarget] using hiff⟩
+    | Missing _ => exact ⟨false, rfl, by simp [SameRequestTarget]⟩
+  | Missing _ =>
+    cases right <;> exact ⟨false, rfl, by simp [SameRequestTarget]⟩
 
--- Pending-target agreement and extra pending keys.
-
-private theorem pendingAt_not_notPendingAt {method : descriptor.Method}
-    {rules : Slice policy.Rule} {errors : policy.ErrorPolicy}
-    {check : request.Check} (hp : PendingAt method rules errors check)
-    (hn : NotPendingAt method rules errors check) : False := by
-  obtain ⟨p, hp, hpending⟩ := hp
-  obtain ⟨q, hq, hqne⟩ := hn
-  rw [hp] at hq
-  have hpq : p = q := Result.ok.inj hq
-  subst hpq
-  exact hqne hpending
-
-private theorem all_pending_step_notPending (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (c : request.Check) (rest : List request.Check)
-    (hnp : NotPendingAt method rules errors c) :
-    server.all_pending_share_target_loop.body method rules errors reference
-      ⟨c :: rest⟩ = .ok (.cont ⟨rest⟩) := by
-  obtain ⟨p, hp, hne⟩ := hnp
-  cases p with
-  | Refuse =>
-    simp [server.all_pending_share_target_loop.body, IteratorSliceIter.next_cons, hp]
-  | Pending => exact (hne rfl).elim
-  | Allowed =>
-    simp [server.all_pending_share_target_loop.body, IteratorSliceIter.next_cons, hp]
-
-private theorem all_pending_step_cont (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (c : request.Check) (rest : List request.Check)
-    (hpend : PendingAt method rules errors c)
-    (hsame : SameRequestTarget reference c.address) :
-    server.all_pending_share_target_loop.body method rules errors reference
-      ⟨c :: rest⟩ = .ok (.cont ⟨rest⟩) := by
-  obtain ⟨p, hp, hpending⟩ := hpend
-  subst hpending
-  obtain ⟨b, hb, hiff⟩ := same_target_exact reference c.address
-  have hb1 : b = true := hiff.mpr hsame
-  simp [server.all_pending_share_target_loop.body, IteratorSliceIter.next_cons, hp, hb, hb1]
-
-private theorem all_pending_step_done (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (c : request.Check) (rest : List request.Check)
-    (hpend : PendingAt method rules errors c)
-    (hdiff : ¬ SameRequestTarget reference c.address) :
-    server.all_pending_share_target_loop.body method rules errors reference
-      ⟨c :: rest⟩ = .ok (.done false) := by
-  obtain ⟨p, hp, hpending⟩ := hpend
-  subst hpending
-  obtain ⟨b, hb, hiff⟩ := same_target_exact reference c.address
-  have hb0 : b = false := by
-    cases b with
-    | false => rfl
-    | true => exact absurd (hiff.mp rfl) hdiff
-  simp [server.all_pending_share_target_loop.body, IteratorSliceIter.next_cons, hp, hb, hb0]
-
-private theorem all_pending_loop_aux (method : descriptor.Method)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) :
-    ∀ (rest : List request.Check),
-      (∀ c ∈ rest, ∃ p, server.method_check_preview method c rules errors = .ok p) →
-      ∃ n b, n ≤ rest.length + 1 ∧
-        Runs (fun iter => server.all_pending_share_target_loop.body method rules errors reference iter)
-          ⟨rest⟩ n (.ok b) ∧
-        (b = true ↔ ∀ c ∈ rest, PendingAt method rules errors c →
-          SameRequestTarget reference c.address) := by
-  intro rest
-  induction rest with
-  | nil =>
-    intro _
-    refine ⟨1, true, Nat.le_refl _, .done ?_, by simp⟩
-    simp [server.all_pending_share_target_loop.body, IteratorSliceIter.next_nil]
-  | cons c rest ih =>
-    intro hprev
-    obtain ⟨p, hp⟩ := hprev c List.mem_cons_self
-    have htailPrev : ∀ x ∈ rest, ∃ q,
-        server.method_check_preview method x rules errors = .ok q :=
-      fun x hx => hprev x (List.mem_cons_of_mem _ hx)
-    by_cases hpP : p = .Pending
-    · have hpendC : PendingAt method rules errors c := ⟨p, hp, hpP⟩
-      by_cases hs : SameRequestTarget reference c.address
-      · have step := all_pending_step_cont method rules errors reference c rest hpendC hs
-        obtain ⟨n, b, bound, run, meaning⟩ := ih htailPrev
-        refine ⟨n + 1, b, Nat.succ_le_succ bound, .cont step run, ?_⟩
-        constructor
-        · intro hb x hx hpx
-          cases List.mem_cons.mp hx with
-          | inl hxc => subst hxc; exact hs
-          | inr hxr => exact (meaning.mp hb) x hxr hpx
-        · intro all
-          exact meaning.mpr (fun x hx hpx =>
-            all x (List.mem_cons_of_mem _ hx) hpx)
-      · have step := all_pending_step_done method rules errors reference c rest hpendC hs
-        refine ⟨1, false, Nat.succ_le_succ (Nat.zero_le _), .done step, ?_⟩
-        constructor
-        · intro h; cases h
-        · intro all
-          exact False.elim (hs (all c List.mem_cons_self hpendC))
-    · have hnpC : NotPendingAt method rules errors c := ⟨p, hp, hpP⟩
-      have step := all_pending_step_notPending method rules errors reference c rest hnpC
-      obtain ⟨n, b, bound, run, meaning⟩ := ih htailPrev
-      refine ⟨n + 1, b, Nat.succ_le_succ bound, .cont step run, ?_⟩
-      constructor
-      · intro hb x hx hpx
-        cases List.mem_cons.mp hx with
-        | inl hxc =>
-          subst hxc
-          exact False.elim (pendingAt_not_notPendingAt hpx hnpC)
-        | inr hxr => exact (meaning.mp hb) x hxr hpx
-      · intro all
-        exact meaning.mpr (fun x hx hpx =>
-          all x (List.mem_cons_of_mem _ hx) hpx)
-
-theorem all_pending_share_target_exact
-    (method : descriptor.Method) (plan : request.Plan) (chosen : Std.Usize)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (hchosen : chosen.val < plan.operation.val.length)
-    (hprev : ∀ c ∈ plan.operation.val, ∃ p,
-      server.method_check_preview method c rules errors = .ok p) :
-    ∃ b, server.all_pending_share_target method plan chosen rules errors = .ok b ∧
-      (b = true ↔ ∀ c ∈ plan.operation.val,
-        PendingAt method rules errors c →
-          SameRequestTarget (plan.operation.val[chosen.val]).address c.address) := by
-  obtain ⟨n, b, bound, run, meaning⟩ :=
-    all_pending_loop_aux method rules errors
-      (plan.operation.val[chosen.val]).address plan.operation.val hprev
-  have loopEq : server.all_pending_share_target_loop
-      ⟨plan.operation.val⟩ method rules errors
-      (plan.operation.val[chosen.val]).address = .ok b := by
-    unfold server.all_pending_share_target_loop loop
-    exact run.iterate_eq bound
-  have hidxChosen : alloc.vec.Vec.index
-      (core.slice.index.SliceIndexUsizeSlice request.Check) plan.operation chosen =
-      .ok (plan.operation.val[chosen.val]) := by
-    apply Slice.index_usize_eq_ok_iff.mpr
-    exact ⟨hchosen, rfl⟩
-  refine ⟨b, ?_, meaning⟩
-  simp only [server.all_pending_share_target, hidxChosen, bind_ok, alloc.vec.Vec.deref_eq,
-    core.slice.iter.iter_eq_ok, loopEq]
-
--- Extra pending keys: exact filtered key list for pending checks sharing the
--- chosen reference target, excluding the chosen index.
-
-def ExtraPendingAt (method : descriptor.Method) (chosen : Std.Usize)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (index : Nat) (c : request.Check) : Prop :=
-  index ≠ chosen.val ∧ SameRequestTarget reference c.address ∧
-    PendingAt method rules errors c
-
-inductive PendingKeyList (P : Nat → request.Check → Prop) :
-    Nat → List request.Check → List name.Text → Prop
-  | nil (idx) : PendingKeyList P idx [] []
-  | keep (idx) (c) (cs) (keys) :
-      P idx c → PendingKeyList P (idx + 1) cs keys →
-      PendingKeyList P idx (c :: cs) (c.permission.key :: keys)
-  | skip (idx) (c) (cs) (keys) :
-      ¬ P idx c → PendingKeyList P (idx + 1) cs keys →
-      PendingKeyList P idx (c :: cs) keys
-
-theorem PendingKeyList.length_le {P} {idx xs keys} (h : PendingKeyList P idx xs keys) :
-    keys.length ≤ xs.length := by
-  induction h <;> simp_all [List.length_cons] <;> omega
-
-private theorem extra_step_cont_eq_chosen
-    (method : descriptor.Method) (v : alloc.vec.Vec request.Check)
-    (chosen : Std.Usize) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (keys : alloc.vec.Vec name.Text)
-    (index next : Std.Usize)
-    (hlt : index.val < v.val.length)
-    (hnext : index + (⟨1, by decide⟩ : Std.Usize) = Result.ok next)
-    (hEq : index.val = chosen.val) :
-    server.extra_pending_keys_loop.body method v chosen rules errors reference keys index =
-      .ok (.cont (keys, next)) := by
-  have hcond : index < alloc.vec.Vec.len v := hlt
-  have hbeq : (index != chosen) = false := by
-    apply bne_eq_false_iff_eq.mpr
-    exact UScalar.val_inj hEq
-  simp [server.extra_pending_keys_loop.body, hcond, hbeq, hnext]
-
-private theorem extra_step_cont_not_same
-    (method : descriptor.Method) (v : alloc.vec.Vec request.Check)
-    (chosen : Std.Usize) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (keys : alloc.vec.Vec name.Text)
-    (index next : Std.Usize) (c : request.Check)
-    (hlt : index.val < v.val.length)
-    (hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.Check)
-      v index = .ok c)
-    (hnext : index + (⟨1, by decide⟩ : Std.Usize) = Result.ok next)
-    (hne : index.val ≠ chosen.val)
-    (hdiff : ¬ SameRequestTarget reference c.address) :
-    server.extra_pending_keys_loop.body method v chosen rules errors reference keys index =
-      .ok (.cont (keys, next)) := by
-  have hcond : index < alloc.vec.Vec.len v := hlt
-  have hbne : (index != chosen) = true := by
-    apply bne_iff_ne.mpr
-    intro h
-    exact hne (congrArg UScalar.val h)
-  obtain ⟨b, hb, hiff⟩ := same_target_exact reference c.address
-  have hb0 : b = false := by
-    cases b with
-    | false => rfl
-    | true => exact absurd (hiff.mp rfl) hdiff
-  simp [server.extra_pending_keys_loop.body, hcond, hbne, hidx, hb, hb0, hnext]
-
-private theorem extra_step_cont_not_pending
-    (method : descriptor.Method) (v : alloc.vec.Vec request.Check)
-    (chosen : Std.Usize) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (keys : alloc.vec.Vec name.Text)
-    (index next : Std.Usize) (c : request.Check)
-    (hlt : index.val < v.val.length)
-    (hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.Check)
-      v index = .ok c)
-    (hnext : index + (⟨1, by decide⟩ : Std.Usize) = Result.ok next)
-    (hne : index.val ≠ chosen.val)
-    (hsame : SameRequestTarget reference c.address)
-    (hnp : NotPendingAt method rules errors c) :
-    server.extra_pending_keys_loop.body method v chosen rules errors reference keys index =
-      .ok (.cont (keys, next)) := by
-  have hcond : index < alloc.vec.Vec.len v := hlt
-  have hbne : (index != chosen) = true := by
-    apply bne_iff_ne.mpr
-    intro h
-    exact hne (congrArg UScalar.val h)
-  obtain ⟨b, hb, hiff⟩ := same_target_exact reference c.address
-  have hb1 : b = true := hiff.mpr hsame
-  obtain ⟨p, hp, hpne⟩ := hnp
-  cases p with
-  | Refuse =>
-    simp [server.extra_pending_keys_loop.body, hcond, hbne, hidx, hb, hb1, hp, hnext]
-  | Pending => exact (hpne rfl).elim
-  | Allowed =>
-    simp [server.extra_pending_keys_loop.body, hcond, hbne, hidx, hb, hb1, hp, hnext]
-
-private theorem extra_step_cont_push
-    (method : descriptor.Method) (v : alloc.vec.Vec request.Check)
-    (chosen : Std.Usize) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) (keys out : alloc.vec.Vec name.Text)
-    (index next : Std.Usize) (c : request.Check)
-    (hlt : index.val < v.val.length)
-    (hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.Check)
-      v index = .ok c)
-    (hnext : index + (⟨1, by decide⟩ : Std.Usize) = Result.ok next)
-    (hne : index.val ≠ chosen.val)
-    (hsame : SameRequestTarget reference c.address)
-    (hpend : PendingAt method rules errors c)
-    (hpush : alloc.vec.Vec.push keys c.permission.key = .ok out) :
-    server.extra_pending_keys_loop.body method v chosen rules errors reference keys index =
-      .ok (.cont (out, next)) := by
-  have hcond : index < alloc.vec.Vec.len v := hlt
-  have hbne : (index != chosen) = true := by
-    apply bne_iff_ne.mpr
-    intro h
-    exact hne (congrArg UScalar.val h)
-  obtain ⟨b, hb, hiff⟩ := same_target_exact reference c.address
-  have hb1 : b = true := hiff.mpr hsame
-  obtain ⟨p, hp, hpending⟩ := hpend
-  subst hpending
-  have hclone : name.Text.Insts.CoreCloneClone.clone c.permission.key =
-      .ok c.permission.key := textClone c.permission.key
-  simp [server.extra_pending_keys_loop.body, hcond, hbne, hidx, hb, hb1, hp,
-    hclone, hpush, hnext]
-
-private theorem extra_pending_keys_loop_aux
-    (method : descriptor.Method) (v : alloc.vec.Vec request.Check)
-    (chosen : Std.Usize) (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (reference : request.Address) :
-    ∀ (rest : List request.Check) (keys : alloc.vec.Vec name.Text)
-      (index : Std.Usize),
-      keys.val.length ≤ index.val →
-      index.val ≤ v.val.length →
-      v.val.drop index.val = rest →
-      (∀ c ∈ rest, ∃ p, server.method_check_preview method c rules errors = .ok p) →
-      ∃ keysOut exp n,
-        n ≤ rest.length + 1 ∧
-        Runs (fun state => server.extra_pending_keys_loop.body method v chosen rules errors
-            reference state.1 state.2)
-          (keys, index) n (.ok keysOut) ∧
-        PendingKeyList (ExtraPendingAt method chosen rules errors reference)
-          index.val rest exp ∧
-        keysOut.val = keys.val ++ exp := by
-  intro rest
-  induction rest with
-  | nil =>
-    intro keys index hlen hi hdrop _
-    have hnot : ¬ index < alloc.vec.Vec.len v := by
-      show ¬ index.val < v.val.length
-      have h := List.drop_eq_nil_iff.mp hdrop
-      omega
-    refine ⟨keys, [], 1, Nat.le_refl _, .done ?_, .nil _, by simp⟩
-    simp [server.extra_pending_keys_loop.body, hnot]
-  | cons c rest ih =>
-    intro keys index hlen hi hdrop hprev
-    have hlt : index.val < v.val.length := by
-      have hl := congrArg List.length hdrop
-      simp at hl
-      omega
-    have hget : v.val[index.val] = c := (drop_head_eq hlt hdrop).1
-    have htail : v.val.drop (index.val + 1) = rest := (drop_head_eq hlt hdrop).2
-    have hidx : alloc.vec.Vec.index
-        (core.slice.index.SliceIndexUsizeSlice request.Check) v index = .ok c := by
-      apply Slice.index_usize_eq_ok_iff.mpr
-      exact ⟨hlt, by simpa using hget⟩
-    have hbound : index.val + 1 < UScalarTy.Usize.size := by
-      have := v.bound; omega
-    let next : Std.Usize := ⟨index.val + 1, hbound⟩
-    have hnext : index + (⟨1, by decide⟩ : Std.Usize) = Result.ok next :=
-      UScalar.add_of_lt index _ hbound
-    have hprevTail : ∀ x ∈ rest, ∃ p,
-        server.method_check_preview method x rules errors = .ok p :=
-      fun x hx => hprev x (List.mem_cons_of_mem _ hx)
-    have hfitNext : next.val ≤ v.val.length := by
-      show index.val + 1 ≤ v.val.length
-      omega
-    have hdropNext : v.val.drop next.val = rest := by
-      show v.val.drop (index.val + 1) = rest
-      exact htail
-    have hlenNext : keys.val.length ≤ next.val := by
-      show keys.val.length ≤ index.val + 1
-      omega
-    by_cases hP : ExtraPendingAt method chosen rules errors reference index.val c
-    · rcases hP with ⟨hne, hsame, hpend⟩
-      have hpushRoom : keys.val.length + 1 < UScalarTy.Usize.size := by omega
-      let out : alloc.vec.Vec name.Text :=
-        ⟨keys.val ++ [c.permission.key], by simpa using hpushRoom⟩
-      have hpush : alloc.vec.Vec.push keys c.permission.key = .ok out :=
-        alloc.vec.Vec.push_of_lt keys c.permission.key hpushRoom
-      have step := extra_step_cont_push method v chosen rules errors reference keys out
-        index next c hlt hidx hnext hne hsame hpend hpush
-      have hlenOut : out.val.length ≤ next.val := by
-        show (keys.val ++ [c.permission.key]).length ≤ index.val + 1
-        simp
-        omega
-      obtain ⟨keysOut, expTail, n, bound, run, pkl, valEq⟩ :=
-        ih out next hlenOut hfitNext hdropNext hprevTail
-      refine ⟨keysOut, c.permission.key :: expTail, n + 1, Nat.succ_le_succ bound, ?_, ?_, ?_⟩
-      · exact .cont step run
-      · exact PendingKeyList.keep index.val c rest expTail ⟨hne, hsame, hpend⟩ pkl
-      · rw [valEq]
-        simp [out, List.append_assoc]
-    · by_cases hEq : index.val = chosen.val
-      · have step := extra_step_cont_eq_chosen method v chosen rules errors reference
-          keys index next hlt hnext hEq
-        obtain ⟨keysOut, expTail, n, bound, run, pkl, valEq⟩ :=
-          ih keys next hlenNext hfitNext hdropNext hprevTail
-        refine ⟨keysOut, expTail, n + 1, Nat.succ_le_succ bound, ?_, ?_, ?_⟩
-        · exact .cont step run
-        · exact PendingKeyList.skip index.val c rest expTail hP pkl
-        · exact valEq
-      · by_cases hsame : SameRequestTarget reference c.address
-        · obtain ⟨p, hp⟩ := hprev c List.mem_cons_self
-          have hpne : p ≠ .Pending := by
-            intro hpeq
-            exact hP ⟨hEq, hsame, p, hp, hpeq⟩
-          have hnp : NotPendingAt method rules errors c := ⟨p, hp, hpne⟩
-          have step := extra_step_cont_not_pending method v chosen rules errors reference
-            keys index next c hlt hidx hnext hEq hsame hnp
-          obtain ⟨keysOut, expTail, n, bound, run, pkl, valEq⟩ :=
-            ih keys next hlenNext hfitNext hdropNext hprevTail
-          refine ⟨keysOut, expTail, n + 1, Nat.succ_le_succ bound, ?_, ?_, ?_⟩
-          · exact .cont step run
-          · exact PendingKeyList.skip index.val c rest expTail hP pkl
-          · exact valEq
-        · have step := extra_step_cont_not_same method v chosen rules errors reference
-            keys index next c hlt hidx hnext hEq hsame
-          obtain ⟨keysOut, expTail, n, bound, run, pkl, valEq⟩ :=
-            ih keys next hlenNext hfitNext hdropNext hprevTail
-          refine ⟨keysOut, expTail, n + 1, Nat.succ_le_succ bound, ?_, ?_, ?_⟩
-          · exact .cont step run
-          · exact PendingKeyList.skip index.val c rest expTail hP pkl
-          · exact valEq
-
-theorem extra_pending_keys_exact
-    (method : descriptor.Method) (plan : request.Plan) (chosen : Std.Usize)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy)
-    (hchosen : chosen.val < plan.operation.val.length)
-    (hprev : ∀ c ∈ plan.operation.val, ∃ p,
-      server.method_check_preview method c rules errors = .ok p) :
-    ∃ keys exp,
-      server.extra_pending_keys method plan chosen rules errors = .ok keys ∧
-      PendingKeyList (ExtraPendingAt method chosen rules errors
-        (plan.operation.val[chosen.val]).address) 0 plan.operation.val exp ∧
-      keys.val = exp := by
-  have hidxChosen : alloc.vec.Vec.index
-      (core.slice.index.SliceIndexUsizeSlice request.Check) plan.operation chosen =
-      .ok (plan.operation.val[chosen.val]) := by
-    apply Slice.index_usize_eq_ok_iff.mpr
-    exact ⟨hchosen, rfl⟩
-  obtain ⟨keysOut, exp, n, bound, run, pkl, valEq⟩ :=
-    extra_pending_keys_loop_aux method plan.operation chosen rules errors
-      (plan.operation.val[chosen.val]).address plan.operation.val
-      (alloc.vec.Vec.new name.Text) (⟨0, by decide⟩ : Std.Usize)
-      (by simp) (by simp) (by simp) hprev
-  have steps : n ≤ LoopBound.steps
-      (((alloc.vec.Vec.new name.Text), (⟨0, by decide⟩ : Std.Usize)) :
-        alloc.vec.Vec name.Text × Std.Usize) := by
-    show n ≤ UScalarTy.Usize.size - 0
-    have := plan.operation.bound
-    have hbound : n ≤ plan.operation.val.length + 1 := bound
-    omega
-  have loopEq : server.extra_pending_keys_loop method plan.operation chosen rules errors
-      (alloc.vec.Vec.new name.Text) (plan.operation.val[chosen.val]).address
-      (⟨0, by decide⟩ : Std.Usize) = .ok keysOut := by
-    unfold server.extra_pending_keys_loop loop
-    exact run.iterate_eq steps
-  refine ⟨keysOut, exp, ?_, pkl, ?_⟩
-  · simp only [server.extra_pending_keys, hidxChosen, bind_ok, loopEq]
-  · simpa using valEq
 
 end AuthzProof.ServerHelpers

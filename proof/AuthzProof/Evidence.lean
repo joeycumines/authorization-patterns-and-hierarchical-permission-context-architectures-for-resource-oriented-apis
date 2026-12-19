@@ -390,7 +390,8 @@ private def source : Std.Usize := ⟨7, by decide⟩
 private def maxSource : Std.Usize := ⟨18446744073709551615, by decide⟩
 
 private def checkRule : policy.Rule :=
-  ⟨root, ⟨[other, owner, owner], by decide⟩, .Forbid, some owner, true, false, false, source⟩
+  ⟨root, ⟨[other, owner, owner], by decide⟩, .Forbid, some owner, true, false,
+    ⟨[], by decide⟩, source⟩
 
 private def report : policy.Evaluation := ⟨source, root, some owner, .Forbid⟩
 private def ownerFalse : policy.Facts := ⟨⟨[(owner, false)], by decide⟩, ⟨[], by decide⟩⟩

@@ -111,13 +111,15 @@ private abbrev body (c : descriptor.Catalog) (p : store.Policy) (caller : server
     p.boundaries p.visible_parents p.ceilings p.as_written_types caller it rules
 
 def NoPrivacyMark (c : descriptor.Catalog) (p : store.Policy) (caller : server.Caller) : Prop :=
-  (∀ a ∈ p.bindings.val, ∀ rule, policy.expand.mark_private_keys c p caller a rule = .ok rule) ∧
+  (∀ a ∈ p.bindings.val, ∀ direct keys,
+    policy.expand.hidden_keys c p caller a.grant direct keys = .ok (alloc.vec.Vec.new name.Text)) ∧
     (∀ g ∈ caller.grants.val, g.private = false)
 
 private theorem scan (reach : Reachability) (c : descriptor.Catalog) (p : store.Policy)
     (caller : server.Caller) (xs : List store.Assignment) (rules : Slice policy.Rule)
     (room : rules.val.length + xs.length < UScalarTy.Usize.size)
-    (hpriv : ∀ a ∈ xs, ∀ rule, policy.expand.mark_private_keys c p caller a rule = .ok rule) :
+    (hpriv : ∀ a ∈ xs, ∀ direct keys,
+      policy.expand.hidden_keys c p caller a.grant direct keys = .ok (alloc.vec.Vec.new name.Text)) :
     ∃ n reply, n ≤ xs.length + 1 ∧
       Runs (body c p caller) (⟨xs⟩, rules) n (.ok reply) ∧
       ((reply = .Err .BroaderThanCeiling ∧ ∃ a ∈ xs, Bad p c caller a) ∨
@@ -156,14 +158,27 @@ private theorem scan (reach : Reachability) (c : descriptor.Catalog) (p : store.
         rfl
       | Ok rule =>
         have fits : rules.val.length + 1 < UScalarTy.Usize.size := by omega
+        let direct : Bool := match a.recipient with | .Subject _ => true | .Group _ => false
+        have hmark : ∀ d, policy.expand.hidden_keys c
+            { roles := p.roles, bindings := p.bindings, memberships := p.memberships,
+              boundaries := p.boundaries, visible_parents := p.visible_parents,
+              ceilings := p.ceilings, as_written_types := p.as_written_types } caller a.grant d
+            (alloc.vec.Vec.deref rule.keys) = .ok (alloc.vec.Vec.new name.Text) :=
+          fun d => hpriv a List.mem_cons_self d _
+        have hval_empty : rule.hidden = alloc.vec.Vec.new name.Text := by
+          cases rule with | mk sc ks ef pr me fr hi so =>
+          have : hi.val = [] := spec.1.2.2.2.2.1
+          apply Slice.val_inj
+          simpa [alloc.vec.Vec.new] using this
+        have hrule_eq : { rule with hidden := alloc.vec.Vec.new name.Text } = rule := by
+          cases rule; simpa using hval_empty.symm
         let extended : Slice policy.Rule := ⟨rules.val ++ [rule], by simpa using fits⟩
         have push : alloc.vec.Vec.push rules rule = .ok extended :=
           alloc.vec.Vec.push_eq_ok_iff.mpr rfl
-        have hmark : policy.expand.mark_private_keys c p caller a rule = .ok rule :=
-          hpriv a List.mem_cons_self rule
         have step : body c p caller (⟨a :: xs⟩, rules) = .ok (.cont (⟨xs⟩, extended)) := by
           simp only [body, policy.expand.assigned_loop.body, core.slice.iter.IteratorSliceIter.next,
-            bind_ok, membership, ↓reduceIte, eq, core.result.Result.Insts.CoreOpsTry.branch, hmark, push]
+            bind_ok, membership, ↓reduceIte, eq, core.result.Result.Insts.CoreOpsTry.branch]
+          cases a.recipient <;> simp only [bind_ok, hmark, hrule_eq, push]
         have len : extended.val.length = rules.val.length + 1 := by simp [extended]
         obtain ⟨n, reply, bound, run, result⟩ :=
           ih extended (by rw [len]; omega) (fun b hb => hpriv b (List.mem_cons_of_mem _ hb))

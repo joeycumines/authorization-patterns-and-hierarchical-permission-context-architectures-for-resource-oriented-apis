@@ -21,14 +21,6 @@ theorem read_kind_for_total (op : descriptor.Standard) :
       (op = .List → k = .List) := by
   cases op <;> simp [server.read_kind_for]
 
-theorem read_kind_for_method_streaming (op : descriptor.Standard) :
-    server.read_kind_for_method true op = .ok .OpenStream := by
-  rfl
-
-theorem read_kind_for_method_unary (op : descriptor.Standard) :
-    server.read_kind_for_method false op = server.read_kind_for op := by
-  rfl
-
 theorem finish_allow_invalid_refuses (kind : server.ReadKind) (validateOnly : Bool)
     (domain : name.Text) (target : name.Name) :
     ∃ st, server.finish_allow kind validateOnly true domain target = .ok (.Err st) ∧
@@ -133,7 +125,6 @@ private theorem catalog_etag_reduce :
 
 #print axioms authorize_uses_empty_aliases
 #print axioms read_kind_for_total
-#print axioms read_kind_for_method_streaming
 #print axioms finish_allow_invalid_refuses
 #print axioms finish_allow_validate_only_no_effect
 #print axioms unknown_rpc_denied_zero_reads

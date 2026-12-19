@@ -71,7 +71,7 @@ def Coherent (d : server.Read) (o : server.Observation) : Prop :=
 
 def MayRelease (d : server.Read) (o : server.Observation) : Prop :=
   Coherent d o ∧ ∃ facts, o.row = .Member facts ∧
-    Decision.Allows d.rules.val d.denial.permission d.name facts d.errors
+    Decision.Allows d.rules.val d.key d.name facts d.errors
 
 def Released (d : server.Read) (out : server.Outcome) : Prop :=
   out.effects.val = [.Read d.name] ∧ out.failed_requests.val = []
@@ -142,7 +142,7 @@ def Meaning (d : server.Read) (o : server.Observation) (answer : Reply) : Prop :
 
 def SimpleRead (d : server.Read) : Prop :=
   d.kind = .Read ∧ d.allow_missing = false ∧ d.validate_only = false ∧
-    d.invalid = false ∧ d.extra_keys.val = []
+    d.invalid = false ∧ d.extra_keys.val = [] ∧ d.settled = false ∧ d.effect = d.name
 
 private theorem failed_extra_nil (rules : Slice policy.Rule) (keys : Slice name.Text)
     (hk : keys.val = []) (target : name.Name)
@@ -195,7 +195,7 @@ private theorem clone_name_id (n : name.Name) :
 
 theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d) :
     ∃ answer, server.Read.finish d o = .ok answer ∧ Meaning d o answer := by
-  rcases simple with ⟨hkind, hallow, hval, hinv, hextra⟩
+  rcases simple with ⟨hkind, hallow, hval, hinv, hextra, hsettled, heffect⟩
   have addresses : o.name.segments.val = d.name.segments.val ↔ o.name = d.name := by
     rw [← nameEqualityTrue, nameEquality]
     simp
@@ -211,7 +211,7 @@ theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d)
   cases row : o.row with
   | Absent | NonMember =>
     have no : ¬ MayRelease d o := by simp [MayRelease, row]
-    obtain ⟨v0, eq0, _, _⟩ := Decision.decision d.rules d.denial.permission d.name
+    obtain ⟨v0, eq0, _, _⟩ := Decision.decision d.rules d.key d.name
       ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩ d.errors
     have hfx : policy.Facts.unknown = .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩ := rfl
     have hfe := failed_extra_nil d.rules d.extra_keys hextra d.name
@@ -219,26 +219,26 @@ theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d)
     cases showMissing : d.disclose_missing with
     | false =>
       refine ⟨.Err d.denial, ?_, .inr ⟨coherent, no, .inr ⟨.inr showMissing, rfl⟩⟩⟩
-      cases v0 <;> simp [same, site, hfx, eq0, hfe, hkind,
+      cases v0 <;> simp [same, site, hfx, eq0, hfe, hkind, hsettled,
         policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
         server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
         server.ReadKind.read_discriminant]
     | true =>
       refine ⟨.Err (absent d.denial.domain), ?_,
         .inr ⟨coherent, no, .inl ⟨by simp [row], showMissing, rfl⟩⟩⟩
-      cases v0 <;> simp [same, site, hfx, eq0, hfe, hkind,
+      cases v0 <;> simp [same, site, hfx, eq0, hfe, hkind, hsettled,
         policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
         server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
         server.ReadKind.read_discriminant,
         server.Status.not_found, absent, statusError]
   | Member f =>
-    obtain ⟨v, eq, allow, deny⟩ := Decision.decision d.rules d.denial.permission d.name f d.errors
+    obtain ⟨v, eq, allow, deny⟩ := Decision.decision d.rules d.key d.name f d.errors
     have hfe := failed_extra_nil d.rules d.extra_keys hextra d.name f d.errors
     cases v with
     | Allow =>
       refine ⟨.Ok ⟨⟨[.Read d.name], by simp; decide⟩, ⟨[], by decide⟩⟩, ?_,
         ⟨⟨coherent, f, row, allow.mp rfl⟩, rfl, rfl⟩⟩
-      simp [same, site, eq, hfe, hkind, hval, hinv,
+      simp [same, site, eq, hfe, hkind, hval, hinv, hsettled, heffect,
         core.cmp.PartialEq.ne.trait_default,
         policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
         server.finish_allow, server.Outcome.one, clone_name_id]
@@ -246,7 +246,7 @@ theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d)
     | Deny =>
       have no : ¬ MayRelease d o := by simp [MayRelease, row, deny.mp rfl]
       refine ⟨.Err d.denial, ?_, .inr ⟨coherent, no, .inr ⟨.inl ⟨f, row⟩, rfl⟩⟩⟩
-      simp [same, site, eq, hfe,
+      simp [same, site, eq, hfe, hsettled,
         core.cmp.PartialEq.ne.trait_default,
         policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
         policy.Decision.read_discriminant]

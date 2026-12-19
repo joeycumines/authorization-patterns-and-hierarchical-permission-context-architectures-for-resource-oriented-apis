@@ -43,39 +43,6 @@ theorem is_star_bytes_true_iff (b : Slice Std.U8) :
   rw [eq, Result.ok.injEq]
   exact iff
 
-theorem segment_matches_total (a b : name.Text) :
-    ∃ r, guards.segment_matches a b = .ok r ∧
-      (r = true ↔ a = b ∨ a.val = [⟨42, by decide⟩] ∨ b.val = [⟨42, by decide⟩]) := by
-  unfold guards.segment_matches
-  obtain ⟨sa, hsa, hiff_sa⟩ := is_star_bytes_total a
-  obtain ⟨sb, hsb, hiff_sb⟩ := is_star_bytes_total b
-  rw [textEquality a b]
-  simp only [bind_ok]
-  by_cases hab : a = b
-  · subst hab
-    simp only [decide_true, ite_true]
-    exact ⟨true, rfl, ⟨fun _ => .inl trivial, fun _ => rfl⟩⟩
-  · simp only [decide_eq_false hab, Bool.false_eq_true, ite_false, textAsBytes, hsa, bind_ok]
-    cases sa
-    · simp only [Bool.false_eq_true, ite_false, hsb]
-      refine ⟨sb, rfl, ?_⟩
-      rw [hiff_sb]
-      constructor
-      · intro h; exact .inr (.inr h)
-      · rintro (heq | ha | hb)
-        · exact (hab heq).elim
-        · exact absurd (hiff_sa.mpr ha) Bool.noConfusion
-        · exact hb
-    · simp only [ite_true]
-      exact ⟨true, rfl, ⟨fun _ => .inr (.inl (hiff_sa.mp rfl)), fun _ => rfl⟩⟩
-
-theorem valid_paths_over_limit (fields : Slice guards.Field) (paths : Slice name.Text)
-    (maximum : Std.Usize) (over : maximum.val < paths.val.length) :
-    guards.valid_paths fields paths maximum = .ok false := by
-  unfold guards.valid_paths
-  have hgt : Slice.len paths > maximum := over
-  rw [ite_eq_left hgt]
-
 section Closed
 
 set_option maxRecDepth 8192
@@ -87,18 +54,18 @@ private def txt (xs : List Nat) (h : ∀ x ∈ xs, x < 256 := by decide)
 private def perm (k op : name.Text) : descriptor.Permission :=
   ⟨k, txt [119, 105, 100, 103, 101, 116], op, .Admin, false⟩
 
-private def ownerField : guards.Field :=
-  ⟨txt [111, 119, 110, 101, 114], false, false, false, false, none,
+private def ownerMember : guards.Member :=
+  ⟨txt [111, 119, 110, 101, 114], none, false, false, none,
     some (perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116]))⟩
 
-private def secretField : guards.Field :=
-  ⟨txt [115, 101, 99, 114, 101, 116], false, false, false, true, none,
+private def secretMember : guards.Member :=
+  ⟨txt [115, 101, 99, 114, 101, 116], none, false, true, none,
     some (perm (txt [119, 46, 115, 101, 116, 83, 101, 99, 114, 101, 116]) (txt [115, 101, 99]))⟩
 
 private def writer (op : guards.Write) : guards.Writer :=
   ⟨op, txt [119, 105, 100, 103, 101, 116],
     ⟨.Root, ⟨[], by decide⟩, false, ⟨[], by decide⟩⟩,
-    ⟨[ownerField, secretField], by decide⟩, false⟩
+    ⟨⟨[⟨[ownerMember, secretMember], by decide⟩], by decide⟩⟩, false⟩
 
 private theorem split_path_reduce :
     -- "a.b" -> ["a", "b"]
@@ -116,32 +83,31 @@ private theorem split_path_reduce :
 private theorem writer_select_reduce :
     -- Create with populated ["owner", "secret"]: output_only "secret" is stripped, only setOwner triggers
     guards.Writer.select (writer .Create)
-      ⟨some ⟨[txt [111, 119, 110, 101, 114], txt [115, 101, 99, 114, 101, 116]], by decide⟩, none, false⟩ =
-      .ok ⟨⟨[txt [111, 119, 110, 101, 114]], by decide⟩,
-           ⟨[perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116])], by decide⟩,
+      ⟨some ⟨[txt [111, 119, 110, 101, 114], txt [115, 101, 99, 114, 101, 116]], by decide⟩,
+       ⟨[], by decide⟩, false⟩ =
+      .ok ⟨⟨[perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116])], by decide⟩,
            false⟩ ∧
-    -- Update with empty explicit mask Some([]): zero writes, zero guards, valid
+    -- Update with empty explicit mask Some([]): zero guards, valid
     guards.Writer.select (writer .Update)
-      ⟨some ⟨[txt [111, 119, 110, 101, 114]], by decide⟩, some ⟨[], by decide⟩, false⟩ =
-      .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
-    -- Update with invalid mask ["bad..path"]: invalid = true, fails closed to all writable guards
+      ⟨some ⟨[txt [111, 119, 110, 101, 114]], by decide⟩,
+       ⟨[⟨[], by decide⟩], by decide⟩, false⟩ =
+      .ok ⟨⟨[], by decide⟩, false⟩ ∧
+    -- Update with invalid mask ["bad..path"]: invalid = true, fails closed to all declared guards
     guards.Writer.select (writer .Update)
-      ⟨none, some ⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩, false⟩ =
-      .ok ⟨⟨[txt [111, 119, 110, 101, 114]], by decide⟩,
-           ⟨[perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116])], by decide⟩,
+      ⟨none, ⟨[⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩], by decide⟩, false⟩ =
+      .ok ⟨⟨[perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116]),
+             perm (txt [119, 46, 115, 101, 116, 83, 101, 99, 114, 101, 116]) (txt [115, 101, 99])], by decide⟩,
            true⟩ :=
   ⟨rfl, rfl, rfl⟩
 
 #reduce guards.split_path (txt [97, 46, 96, 42, 96])
 #reduce guards.Writer.select (writer .Update)
-  ⟨none, some ⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩, false⟩
+  ⟨none, ⟨[⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩], by decide⟩, false⟩
 
 end Closed
 
 #print axioms is_star_bytes_total
 #print axioms is_star_bytes_true_iff
-#print axioms segment_matches_total
-#print axioms valid_paths_over_limit
 #print axioms split_path_reduce
 #print axioms writer_select_reduce
 
