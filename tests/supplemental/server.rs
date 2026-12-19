@@ -938,18 +938,15 @@ fn the_parent_of_a_singleton_is_the_resource_above_its_literal() {
         ),
     );
     let server = server_with(catalog, policy);
-    let inspect = |parent: &str| {
-        server.authorize(
-            &caller(),
-            &call(
-                "etag.v1.WidgetService/InspectWidget",
-                bytes_field(1, parent.as_bytes()),
-            ),
-            "r1",
-        )
+    let allowed = |parent: &str| {
+        let request = call(
+            "etag.v1.WidgetService/InspectWidget",
+            bytes_field(1, parent.as_bytes()),
+        );
+        server.authorize(&caller(), &request, "r1").is_ok()
     };
-    assert!(inspect(TEAM).is_ok(), "the granted team");
-    assert!(inspect("companies/A/teams/C").is_err(), "another team");
+    assert!(allowed(TEAM), "the granted team");
+    assert!(!allowed("companies/A/teams/C"), "another team");
 }
 
 #[test]
