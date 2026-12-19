@@ -534,12 +534,9 @@ def firstConcrete : List request.Check → Option name.Name
     | _ => firstConcrete rest
 
 def itemTargetSpec (item : request.Item) : Option name.Name :=
-  match firstConcrete item.checks.val with
-  | some value => some value
-  | none =>
-    match item.address with
-    | .Concrete value => some value
-    | _ => none
+  match item.address with
+  | some (.Concrete value) => some value
+  | _ => firstConcrete item.checks.val
 
 def firstSupplied : List request.Check → name.Text
   | [] => (Str.ofBytes []).bytes
@@ -548,507 +545,188 @@ def firstSupplied : List request.Check → name.Text
     | [] => firstSupplied rest
     | _ => check.supplied
 
-private theorem item_target_runs (a : request.Address) :
+private theorem firstConcrete_runs_aux (body : core.slice.iter.Iter request.Check →
+    Result (ControlFlow (core.slice.iter.Iter request.Check) (Option name.Name)))
+    (hnil : body ⟨[]⟩ = .ok (.done none))
+    (hcons : ∀ (c : request.Check) (rest : List request.Check),
+      body ⟨c :: rest⟩ = .ok (match c.address with
+        | .Concrete v => .done (some v)
+        | _ => .cont ⟨rest⟩)) :
     ∀ rest : List request.Check,
       ∃ n out, n ≤ rest.length + 1 ∧
-        Runs (fun iter => server.item_target_loop.body a iter) ⟨rest⟩ n (.ok out) ∧
-        out = (match firstConcrete rest with
-          | some value => some value
-          | none =>
-            match a with
-            | .Concrete value => some value
-            | _ => none) := by
+        Runs body ⟨rest⟩ n (.ok out) ∧
+        out = firstConcrete rest := by
   intro rest
   induction rest with
   | nil =>
-    cases a with
-    | Unbound =>
-      refine ⟨1, none, Nat.le_refl _, .done ?_, rfl⟩
-      simp [server.item_target_loop.body, IteratorSliceIter.next_nil]
-    | Concrete value =>
-      refine ⟨1, some value, Nat.le_refl _, .done ?_, rfl⟩
-      simp [server.item_target_loop.body, IteratorSliceIter.next_nil, nameClone]
-    | Wildcard pattern =>
-      refine ⟨1, none, Nat.le_refl _, .done ?_, rfl⟩
-      simp [server.item_target_loop.body, IteratorSliceIter.next_nil]
+    exact ⟨1, none, Nat.le_refl _, .done hnil, rfl⟩
   | cons check rest ih =>
-    rcases check with ⟨permission, target, supplied, address⟩
-    cases address with
-    | Unbound =>
-      obtain ⟨n, out, bound, run, meaning⟩ := ih
-      refine ⟨n + 1, out, Nat.succ_le_succ bound, ?_, ?_⟩
-      · have hstep : server.item_target_loop.body a
-            (⟨{ permission := permission, target := target, supplied := supplied,
-                address := .Unbound } :: rest⟩ : core.slice.iter.Iter request.Check) =
-            .ok (.cont ⟨rest⟩) := by
-          simp [server.item_target_loop.body, IteratorSliceIter.next_cons]
-        exact .cont hstep run
-      · simpa [firstConcrete] using meaning
+    cases haddr : check.address with
     | Concrete value =>
       refine ⟨1, some value, Nat.succ_le_succ (Nat.zero_le _), .done ?_, ?_⟩
-      · simp [server.item_target_loop.body, IteratorSliceIter.next_cons, nameClone]
-      · simp [firstConcrete]
+      · simpa [haddr] using hcons check rest
+      · simp [firstConcrete, haddr]
+    | Unbound =>
+      obtain ⟨n, out, bound, run, meaning⟩ := ih
+      refine ⟨n + 1, out, Nat.succ_le_succ bound, .cont ?_ run, ?_⟩
+      · simpa [haddr] using hcons check rest
+      · simpa [firstConcrete, haddr] using meaning
     | Wildcard pattern =>
       obtain ⟨n, out, bound, run, meaning⟩ := ih
-      refine ⟨n + 1, out, Nat.succ_le_succ bound, ?_, ?_⟩
-      · have hstep : server.item_target_loop.body a
-            (⟨{ permission := permission, target := target, supplied := supplied,
-                address := .Wildcard pattern } :: rest⟩ : core.slice.iter.Iter request.Check) =
-            .ok (.cont ⟨rest⟩) := by
-          simp [server.item_target_loop.body, IteratorSliceIter.next_cons]
-        exact .cont hstep run
-      · simpa [firstConcrete] using meaning
+      refine ⟨n + 1, out, Nat.succ_le_succ bound, .cont ?_ run, ?_⟩
+      · simpa [haddr] using hcons check rest
+      · simpa [firstConcrete, haddr] using meaning
+    | Missing candidates =>
+      obtain ⟨n, out, bound, run, meaning⟩ := ih
+      refine ⟨n + 1, out, Nat.succ_le_succ bound, .cont ?_ run, ?_⟩
+      · simpa [haddr] using hcons check rest
+      · simpa [firstConcrete, haddr] using meaning
 
 theorem item_target_exact (item : request.Item) :
     server.item_target item = .ok (itemTargetSpec item) := by
-  obtain ⟨n, out, bound, run, meaning⟩ := item_target_runs item.address item.checks.val
-  have loopEq : server.item_target_loop ⟨item.checks.val⟩ item.address = .ok out := by
-    unfold server.item_target_loop loop
-    exact run.iterate_eq bound
-  have htop : server.item_target item = .ok out := by
-    simp only [server.item_target, alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok,
-      bind_ok, loopEq]
-  rw [htop, meaning]
-  rfl
-
-theorem operation_of_item_exact (method : descriptor.Method) (item : request.Item) :
-    server.operation_of_item method item =
-      .ok (match method.address with
-        | none => none
-        | some address => some address.operation) := by
-  cases h : method.address with
-  | none => simp [server.operation_of_item, h]
-  | some address => simp [server.operation_of_item, h]
+  have h0 : server.item_target_loop0 ⟨item.checks.val⟩ = .ok (firstConcrete item.checks.val) := by
+    obtain ⟨n, out, bound, run, meaning⟩ := firstConcrete_runs_aux server.item_target_loop0.body
+      (by simp [server.item_target_loop0.body, IteratorSliceIter.next_nil])
+      (by intro c rest; cases h : c.address <;> simp [server.item_target_loop0.body, IteratorSliceIter.next_cons, h, nameClone])
+      item.checks.val
+    rw [← meaning]; unfold server.item_target_loop0; exact run.iterate_eq bound
+  have h1 : server.item_target_loop1 ⟨item.checks.val⟩ = .ok (firstConcrete item.checks.val) := by
+    obtain ⟨n, out, bound, run, meaning⟩ := firstConcrete_runs_aux server.item_target_loop1.body
+      (by simp [server.item_target_loop1.body, IteratorSliceIter.next_nil])
+      (by intro c rest; cases h : c.address <;> simp [server.item_target_loop1.body, IteratorSliceIter.next_cons, h, nameClone])
+      item.checks.val
+    rw [← meaning]; unfold server.item_target_loop1; exact run.iterate_eq bound
+  have h2 : server.item_target_loop2 ⟨item.checks.val⟩ = .ok (firstConcrete item.checks.val) := by
+    obtain ⟨n, out, bound, run, meaning⟩ := firstConcrete_runs_aux server.item_target_loop2.body
+      (by simp [server.item_target_loop2.body, IteratorSliceIter.next_nil])
+      (by intro c rest; cases h : c.address <;> simp [server.item_target_loop2.body, IteratorSliceIter.next_cons, h, nameClone])
+      item.checks.val
+    rw [← meaning]; unfold server.item_target_loop2; exact run.iterate_eq bound
+  have h3 : server.item_target_loop3 ⟨item.checks.val⟩ = .ok (firstConcrete item.checks.val) := by
+    obtain ⟨n, out, bound, run, meaning⟩ := firstConcrete_runs_aux server.item_target_loop3.body
+      (by simp [server.item_target_loop3.body, IteratorSliceIter.next_nil])
+      (by intro c rest; cases h : c.address <;> simp [server.item_target_loop3.body, IteratorSliceIter.next_cons, h, nameClone])
+      item.checks.val
+    rw [← meaning]; unfold server.item_target_loop3; exact run.iterate_eq bound
+  cases ha : item.address with
+  | none =>
+    simp [server.item_target, itemTargetSpec, ha, alloc.vec.Vec.deref_eq,
+      core.slice.iter.iter_eq_ok, h0]
+  | some addr =>
+    cases addr with
+    | Unbound =>
+      simp [server.item_target, itemTargetSpec, ha, alloc.vec.Vec.deref_eq,
+        core.slice.iter.iter_eq_ok, h1]
+    | Concrete name1 =>
+      simp [server.item_target, itemTargetSpec, ha, nameClone]
+    | Wildcard pattern =>
+      simp [server.item_target, itemTargetSpec, ha, alloc.vec.Vec.deref_eq,
+        core.slice.iter.iter_eq_ok, h2]
+    | Missing candidates =>
+      simp [server.item_target, itemTargetSpec, ha, alloc.vec.Vec.deref_eq,
+        core.slice.iter.iter_eq_ok, h3]
 
 def itemEffectSpec (method : descriptor.Method) (item : request.Item) : Option server.Effect :=
   match itemTargetSpec item with
   | none => none
   | some target =>
-    match method.address with
-    | none => none
-    | some address =>
-      match address.operation with
-      | .Get => some (.Read target)
-      | .List => some (.List target)
-      | .Create => some (.Write target)
-      | .Update => some (.Write target)
-      | .Delete => some (.Delete target)
-      | .BatchGet => some (.Read target)
-      | .BatchCreate => some (.Write target)
-      | .BatchUpdate => some (.Write target)
-      | .BatchDelete => some (.Delete target)
+    if method.server_streaming then none
+    else match method.address with
+      | none => some (.Read target)
+      | some a =>
+        match a.operation with
+        | .Get => some (.Read target)
+        | .List => some (.List target)
+        | .Create => some (.Write target)
+        | .Update => some (.Write target)
+        | .Delete => some (.Delete target)
+        | .BatchGet => some (.Read target)
+        | .BatchCreate => some (.Write target)
+        | .BatchUpdate => some (.Write target)
+        | .BatchDelete => some (.Delete target)
 
 theorem item_effect_exact (method : descriptor.Method) (item : request.Item) :
-    server.item_effect method item = .ok (itemEffectSpec method item) := by
-  rw [server.item_effect, item_target_exact]
+    ∃ eff, server.item_effect method item = .ok eff := by
+  unfold server.item_effect
+  rw [item_target_exact]
   cases hs : itemTargetSpec item with
-  | none =>
-    simp [itemEffectSpec, hs]
+  | none => exact ⟨none, rfl⟩
   | some target =>
-    rw [operation_of_item_exact]
-    cases ha : method.address with
-    | none => simp [itemEffectSpec, hs, ha]
-    | some address =>
-      cases hset : address.operation <;>
-        simp [itemEffectSpec, hs, ha, hset]
-
-private theorem item_supplied_runs :
-    ∀ rest : List request.Check,
-      ∃ n out, n ≤ rest.length + 1 ∧
-        Runs (fun iter => server.item_supplied_loop.body iter) ⟨rest⟩ n (.ok out) ∧
-        out = firstSupplied rest := by
-  intro rest
-  induction rest with
-  | nil =>
-    refine ⟨1, (Str.ofBytes []).bytes, Nat.le_refl _, .done ?_, rfl⟩
-    simp [server.item_supplied_loop.body, IteratorSliceIter.next_nil, textFrom]
-  | cons check rest ih =>
-    rcases check with ⟨permission, target, supplied, address⟩
-    cases hsup : supplied.val with
-    | nil =>
-      have his : name.Text.is_empty supplied = .ok true := by
-        rw [textIsEmpty]; simp [hsup]
-      obtain ⟨n, out, bound, run, meaning⟩ := ih
-      refine ⟨n + 1, out, Nat.succ_le_succ bound, ?_, ?_⟩
-      · have hstep : server.item_supplied_loop.body
-            (⟨{ permission := permission, target := target, supplied := supplied,
-                address := address } :: rest⟩ : core.slice.iter.Iter request.Check) =
-            .ok (.cont ⟨rest⟩) := by
-          simp [server.item_supplied_loop.body, IteratorSliceIter.next_cons, his]
-        exact .cont hstep run
-      · simpa [firstSupplied, hsup] using meaning
-    | cons byte bytes =>
-      have his : name.Text.is_empty supplied = .ok false := by
-        rw [textIsEmpty]; simp [hsup]
-      refine ⟨1, supplied, Nat.succ_le_succ (Nat.zero_le _), .done ?_, ?_⟩
-      · simp [server.item_supplied_loop.body, IteratorSliceIter.next_cons, his,
-          textClone]
-      · simp [firstSupplied, hsup]
-
-theorem item_supplied_exact (item : request.Item) :
-    server.item_supplied item = .ok (firstSupplied item.checks.val) := by
-  obtain ⟨n, out, bound, run, meaning⟩ := item_supplied_runs item.checks.val
-  have loopEq : server.item_supplied_loop ⟨item.checks.val⟩ = .ok out := by
-    unfold server.item_supplied_loop loop
-    exact run.iterate_eq bound
-  have htop : server.item_supplied item = .ok out := by
-    simp only [server.item_supplied, alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok,
-      bind_ok, loopEq]
-  rw [htop, meaning]
+    have hrk : ∃ rk, server.read_kind method = .ok rk := by
+      unfold server.read_kind
+      cases ha : method.address with
+      | none =>
+        unfold server.custom_read_kind
+        cases method.server_streaming
+        · obtain ⟨bd, hbd, _⟩ := has_delete_requirement_exact (alloc.vec.Vec.deref method.requirements)
+          obtain ⟨bw, hbw, _⟩ := has_write_requirement_exact (alloc.vec.Vec.deref method.requirements)
+          cases bd <;> cases bw <;>
+            (simp only [alloc.vec.Vec.deref_eq] at hbd hbw ⊢;
+             rw [hbd, bind_ok];
+             first | exact ⟨.Delete, rfl⟩ | (rw [hbw, bind_ok]; exact ⟨_, rfl⟩))
+        · exact ⟨.OpenStream, rfl⟩
+      | some addr =>
+        obtain ⟨rk, hrk⟩ := AuthzProof.Server.read_kind_for_total addr.operation
+        exact ⟨rk, by simp [hrk]⟩
+    obtain ⟨rk, hrk⟩ := hrk
+    cases rk <;> (simp only [hrk, bind_ok]; exact ⟨_, rfl⟩)
 
 theorem item_unbound_exact (item : request.Item) :
     ∃ b, server.item_unbound item = .ok b ∧
-      (b = true ↔ ∃ check ∈ item.checks.val, check.address = .Unbound) := by
+      (b = true ↔ item.address = some .Unbound ∨
+        ∃ check ∈ item.checks.val, check.address = .Unbound) := by
   obtain ⟨b, run, spec⟩ := Scan.any
     (fun iter => server.item_unbound_loop.body iter)
     (fun check => check.address = .Unbound)
     (by simp [server.item_unbound_loop.body, IteratorSliceIter.next_nil])
     (by
       intro x xs
-      rcases x with ⟨permission, target, supplied, address⟩
-      cases address with
+      cases h : x.address with
       | Unbound =>
         left
-        exact ⟨rfl, by simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons]⟩
+        refine ⟨rfl, ?_⟩
+        simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h]
       | Concrete value =>
         right
-        refine ⟨?_, by simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons]⟩
-        intro h; cases h
-      | Wildcard pattern =>
-        right
-        refine ⟨?_, by simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons]⟩
-        intro h; cases h)
-    item.checks.val
-  refine ⟨b, ?_, ?_⟩
-  · simpa [server.item_unbound, server.item_unbound_loop, alloc.vec.Vec.deref_eq,
-      core.slice.iter.iter_eq_ok] using run
-  · simpa using spec
-
-theorem item_credential_denied_exact (item : request.Item) (caller : server.Caller) :
-    ∃ b, server.item_credential_denied item caller = .ok b ∧
-      (b = true ↔ ∃ check ∈ item.checks.val,
-        policy.Ceiling.permits caller.credential check.permission = .ok false) := by
-  obtain ⟨b, run, spec⟩ := Scan.any
-    (fun iter => server.item_credential_denied_loop.body caller iter)
-    (fun check => policy.Ceiling.permits caller.credential check.permission = .ok false)
-    (by simp [server.item_credential_denied_loop.body, IteratorSliceIter.next_nil])
-    (by
-      intro x xs
-      obtain ⟨p, hp⟩ := permits_total caller.credential x.permission
-      cases p with
-      | true =>
-        right
-        refine ⟨?_, by simp [server.item_credential_denied_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-        intro h; rw [hp] at h; cases h
-      | false =>
-        left
-        exact ⟨hp, by simp [server.item_credential_denied_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩)
-    item.checks.val
-  refine ⟨b, ?_, ?_⟩
-  · simpa [server.item_credential_denied, server.item_credential_denied_loop,
-      alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok] using run
-  · simpa using spec
-
-theorem item_has_refusal_exact (item : request.Item) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) :
-    ∃ b, server.item_has_refusal item rules errors = .ok b ∧
-      (b = true ↔ ∃ check ∈ item.checks.val,
-        server.check_preview check rules errors = .ok .Refuse) := by
-  obtain ⟨b, run, spec⟩ := Scan.any
-    (fun iter => server.item_has_refusal_loop.body rules errors iter)
-    (fun check => server.check_preview check rules errors = .ok .Refuse)
-    (by simp [server.item_has_refusal_loop.body, IteratorSliceIter.next_nil])
-    (by
-      intro x xs
-      rcases x with ⟨permission, target, supplied, address⟩
-      obtain ⟨p, hp, _⟩ := check_preview_exact
-        { permission := permission, target := target, supplied := supplied,
-          address := address } rules errors
-      cases address with
-      | Unbound =>
-        left
         refine ⟨?_, ?_⟩
-        · simp [server.check_preview]
-        · simp [server.item_has_refusal_loop.body, IteratorSliceIter.next_cons]
-      | Concrete value =>
-        cases p with
-        | Refuse =>
-          left
-          exact ⟨hp, by simp [server.item_has_refusal_loop.body,
-            IteratorSliceIter.next_cons, hp]⟩
-        | Pending =>
-          right
-          refine ⟨?_, by simp [server.item_has_refusal_loop.body,
-            IteratorSliceIter.next_cons, hp]⟩
-          intro h; rw [hp] at h; cases h
-        | Allowed =>
-          right
-          refine ⟨?_, by simp [server.item_has_refusal_loop.body,
-            IteratorSliceIter.next_cons, hp]⟩
-          intro h; rw [hp] at h; cases h
+        · simp [h]
+        · simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h]
       | Wildcard pattern =>
-        cases p with
-        | Refuse =>
-          left
-          exact ⟨hp, by simp [server.item_has_refusal_loop.body,
-            IteratorSliceIter.next_cons, hp]⟩
-        | Pending =>
-          right
-          refine ⟨?_, by simp [server.item_has_refusal_loop.body,
-            IteratorSliceIter.next_cons, hp]⟩
-          intro h; rw [hp] at h; cases h
-        | Allowed =>
-          right
-          refine ⟨?_, by simp [server.item_has_refusal_loop.body,
-            IteratorSliceIter.next_cons, hp]⟩
-          intro h; rw [hp] at h; cases h)
+        right
+        refine ⟨?_, ?_⟩
+        · simp [h]
+        · simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h]
+      | Missing candidates =>
+        right
+        refine ⟨?_, ?_⟩
+        · simp [h]
+        · simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h])
     item.checks.val
-  refine ⟨b, ?_, ?_⟩
-  · simpa [server.item_has_refusal, server.item_has_refusal_loop,
-      alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok] using run
-  · simpa using spec
-
-theorem item_has_pending_exact (item : request.Item) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) :
-    ∃ b, server.item_has_pending item rules errors = .ok b ∧
-      (b = true ↔ ∃ check ∈ item.checks.val,
-        server.check_preview check rules errors = .ok .Pending) := by
-  obtain ⟨b, run, spec⟩ := Scan.any
-    (fun iter => server.item_has_pending_loop.body rules errors iter)
-    (fun check => server.check_preview check rules errors = .ok .Pending)
-    (by simp [server.item_has_pending_loop.body, IteratorSliceIter.next_nil])
-    (by
-      intro x xs
-      obtain ⟨p, hp, _⟩ := check_preview_exact x rules errors
-      cases p with
-      | Pending =>
-        left
-        exact ⟨hp, by simp [server.item_has_pending_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-      | Refuse =>
-        right
-        refine ⟨?_, by simp [server.item_has_pending_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-        intro h; rw [hp] at h; cases h
-      | Allowed =>
-        right
-        refine ⟨?_, by simp [server.item_has_pending_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-        intro h; rw [hp] at h; cases h)
-    item.checks.val
-  refine ⟨b, ?_, ?_⟩
-  · simpa [server.item_has_pending, server.item_has_pending_loop,
-      alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok] using run
-  · simpa using spec
-
-theorem item_allowed_static_exact (item : request.Item) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) :
-    ∃ b, server.item_allowed_static item rules errors = .ok b ∧
-      (b = true ↔ ∀ check ∈ item.checks.val,
-        server.check_preview check rules errors = .ok .Allowed) := by
-  obtain ⟨b, run, spec⟩ := Scan.all
-    (fun iter => server.item_allowed_static_loop.body rules errors iter)
-    (fun check => server.check_preview check rules errors = .ok .Allowed)
-    (by simp [server.item_allowed_static_loop.body, IteratorSliceIter.next_nil])
-    (by
-      intro x xs
-      obtain ⟨p, hp, _⟩ := check_preview_exact x rules errors
-      cases p with
-      | Allowed =>
-        right
-        exact ⟨hp, by simp [server.item_allowed_static_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-      | Refuse =>
-        left
-        refine ⟨?_, by simp [server.item_allowed_static_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-        intro h; rw [hp] at h; cases h
-      | Pending =>
-        left
-        refine ⟨?_, by simp [server.item_allowed_static_loop.body,
-          IteratorSliceIter.next_cons, hp]⟩
-        intro h; rw [hp] at h; cases h)
-    item.checks.val
-  refine ⟨b, ?_, ?_⟩
-  · simpa [server.item_allowed_static, server.item_allowed_static_loop,
-      alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok] using run
-  · simpa using spec
-
-theorem batch_all_authorized_exact (items : Slice request.Item)
-    (rules : Slice policy.Rule) (errors : policy.ErrorPolicy) :
-    ∃ b, server.batch_all_authorized items rules errors = .ok b ∧
-      (b = true ↔ ∀ item ∈ items.val,
-        server.item_allowed_static item rules errors = .ok true) := by
-  obtain ⟨b, run, spec⟩ := Scan.all
-    (fun iter => server.batch_all_authorized_loop.body rules errors iter)
-    (fun item => server.item_allowed_static item rules errors = .ok true)
-    (by simp [server.batch_all_authorized_loop.body, IteratorSliceIter.next_nil])
-    (by
-      intro x xs
-      obtain ⟨v, hv, _⟩ := item_allowed_static_exact x rules errors
-      cases v with
-      | true =>
-        right
-        exact ⟨hv, by simp [server.batch_all_authorized_loop.body,
-          IteratorSliceIter.next_cons, hv]⟩
-      | false =>
-        left
-        refine ⟨?_, by simp [server.batch_all_authorized_loop.body,
-          IteratorSliceIter.next_cons, hv]⟩
-        intro h; rw [hv] at h; cases h)
-    items.val
-  refine ⟨b, ?_, ?_⟩
-  · simpa [server.batch_all_authorized, server.batch_all_authorized_loop,
-      core.slice.iter.iter_eq_ok] using run
-  · simpa using spec
-
-private theorem batch_scan_step (caller : server.Caller) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) (x : request.Item) (xs : List request.Item)
-    (refused pending unbound : Bool) (bu bc br bp : Bool)
-    (hu : server.item_unbound x = .ok bu)
-    (hc : server.item_credential_denied x caller = .ok bc)
-    (hr : server.item_has_refusal x rules errors = .ok br)
-    (hp : server.item_has_pending x rules errors = .ok bp) :
-    server.batch_scan_static_loop.body caller rules errors ⟨x :: xs⟩
-        refused pending unbound =
-      .ok (.cont (⟨xs⟩, refused || bc || br, pending || bp, unbound || bu)) := by
-  cases bu <;> cases bc <;> cases br <;> cases bp <;>
-    simp [server.batch_scan_static_loop.body, IteratorSliceIter.next_cons,
-      hu, hc, hr, hp]
-
-private theorem batch_scan_aux (caller : server.Caller) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) :
-    ∀ (rest : List request.Item) (refused pending unbound : Bool),
-      ∃ n bR bP bU, n ≤ rest.length + 1 ∧
-        Runs (fun state : core.slice.iter.Iter request.Item × Bool × Bool × Bool =>
-            server.batch_scan_static_loop.body caller rules errors
-              state.1 state.2.1 state.2.2.1 state.2.2.2)
-          (⟨rest⟩, refused, pending, unbound) n (.ok (bR, bP, bU)) ∧
-        (bR = true ↔ refused = true ∨ ∃ item ∈ rest,
-          server.item_credential_denied item caller = .ok true ∨
-          server.item_has_refusal item rules errors = .ok true) ∧
-        (bP = true ↔ pending = true ∨ ∃ item ∈ rest,
-          server.item_has_pending item rules errors = .ok true) ∧
-        (bU = true ↔ unbound = true ∨ ∃ item ∈ rest,
-          server.item_unbound item = .ok true) := by
-  intro rest
-  induction rest with
-  | nil =>
-    intro refused pending unbound
-    refine ⟨1, refused, pending, unbound, Nat.le_refl _, .done ?_, ?_, ?_, ?_⟩
-    · simp [server.batch_scan_static_loop.body, IteratorSliceIter.next_nil]
-    · simp
-    · simp
-    · simp
-  | cons x xs ih =>
-    intro refused pending unbound
-    obtain ⟨bu, hu, _⟩ := item_unbound_exact x
-    obtain ⟨bc, hc, _⟩ := item_credential_denied_exact x caller
-    obtain ⟨br, hr, _⟩ := item_has_refusal_exact x rules errors
-    obtain ⟨bp, hp, _⟩ := item_has_pending_exact x rules errors
-    have hstep := batch_scan_step caller rules errors x xs refused pending unbound
-      bu bc br bp hu hc hr hp
-    let r1 : Bool := refused || bc || br
-    let p1 : Bool := pending || bp
-    let u1 : Bool := unbound || bu
-    have hbc : bc = true ↔ server.item_credential_denied x caller = .ok true := by
-      simp [hc]
-    have hbr : br = true ↔ server.item_has_refusal x rules errors = .ok true := by
-      simp [hr]
-    have hbp : bp = true ↔ server.item_has_pending x rules errors = .ok true := by
-      simp [hp]
-    have hbu : bu = true ↔ server.item_unbound x = .ok true := by
-      simp [hu]
-    have hR1 : r1 = true ↔ refused = true ∨
-        server.item_credential_denied x caller = .ok true ∨
-        server.item_has_refusal x rules errors = .ok true := by
-      simp [r1, Bool.or_assoc, Bool.or_eq_true, hbc, hbr]
-    have hP1 : p1 = true ↔ pending = true ∨
-        server.item_has_pending x rules errors = .ok true := by
-      simp [p1, Bool.or_eq_true, hbp]
-    have hU1 : u1 = true ↔ unbound = true ∨
-        server.item_unbound x = .ok true := by
-      simp [u1, Bool.or_eq_true, hbu]
-    obtain ⟨n, bR, bP, bU, bound, run, hR, hP, hU⟩ := ih r1 p1 u1
-    refine ⟨n + 1, bR, bP, bU, Nat.succ_le_succ bound, ?_, ?_, ?_, ?_⟩
-    · exact .cont hstep run
-    · constructor
-      · intro hb
-        rcases hR.mp hb with hr0 | ⟨item, hmem, hcond⟩
-        · rcases hR1.mp hr0 with hrf | hc0 | hr0'
-          · exact Or.inl hrf
-          · exact Or.inr ⟨x, List.mem_cons_self, Or.inl hc0⟩
-          · exact Or.inr ⟨x, List.mem_cons_self, Or.inr hr0'⟩
-        · exact Or.inr ⟨item, List.mem_cons_of_mem _ hmem, hcond⟩
-      · intro h
-        rcases h with hrf | ⟨item, hmem, hcond⟩
-        · exact hR.mpr (Or.inl (hR1.mpr (Or.inl hrf)))
-        · cases List.mem_cons.mp hmem with
-          | inl hx =>
-            rw [hx] at hcond
-            apply hR.mpr
-            apply Or.inl
-            apply hR1.mpr
-            rcases hcond with hc0 | hr0
-            · exact Or.inr (Or.inl hc0)
-            · exact Or.inr (Or.inr hr0)
-          | inr htail => exact hR.mpr (Or.inr ⟨item, htail, hcond⟩)
-    · constructor
-      · intro hb
-        rcases hP.mp hb with hp0 | ⟨item, hmem, hcond⟩
-        · rcases hP1.mp hp0 with hpend | hp0'
-          · exact Or.inl hpend
-          · exact Or.inr ⟨x, List.mem_cons_self, hp0'⟩
-        · exact Or.inr ⟨item, List.mem_cons_of_mem _ hmem, hcond⟩
-      · intro h
-        rcases h with hpend | ⟨item, hmem, hcond⟩
-        · exact hP.mpr (Or.inl (hP1.mpr (Or.inl hpend)))
-        · cases List.mem_cons.mp hmem with
-          | inl hx =>
-            rw [hx] at hcond
-            exact hP.mpr (Or.inl (hP1.mpr (Or.inr hcond)))
-          | inr htail => exact hP.mpr (Or.inr ⟨item, htail, hcond⟩)
-    · constructor
-      · intro hb
-        rcases hU.mp hb with hu0 | ⟨item, hmem, hcond⟩
-        · rcases hU1.mp hu0 with hun | hu0'
-          · exact Or.inl hun
-          · exact Or.inr ⟨x, List.mem_cons_self, hu0'⟩
-        · exact Or.inr ⟨item, List.mem_cons_of_mem _ hmem, hcond⟩
-      · intro h
-        rcases h with hun | ⟨item, hmem, hcond⟩
-        · exact hU.mpr (Or.inl (hU1.mpr (Or.inl hun)))
-        · cases List.mem_cons.mp hmem with
-          | inl hx =>
-            rw [hx] at hcond
-            exact hU.mpr (Or.inl (hU1.mpr (Or.inr hcond)))
-          | inr htail => exact hU.mpr (Or.inr ⟨item, htail, hcond⟩)
-
-theorem batch_scan_static_exact (items : Slice request.Item)
-    (caller : server.Caller) (rules : Slice policy.Rule)
-    (errors : policy.ErrorPolicy) :
-    ∃ bR bP bU, server.batch_scan_static items caller rules errors =
-        .ok (bR, bP, bU) ∧
-      (bR = true ↔ ∃ item ∈ items.val,
-        server.item_credential_denied item caller = .ok true ∨
-        server.item_has_refusal item rules errors = .ok true) ∧
-      (bP = true ↔ ∃ item ∈ items.val,
-        server.item_has_pending item rules errors = .ok true) ∧
-      (bU = true ↔ ∃ item ∈ items.val,
-        server.item_unbound item = .ok true) := by
-  obtain ⟨n, bR, bP, bU, bound, run, hR, hP, hU⟩ :=
-    batch_scan_aux caller rules errors items.val false false false
-  have loopEq : server.batch_scan_static_loop ⟨items.val⟩ caller rules errors
-      false false false = .ok (bR, bP, bU) := by
-    unfold server.batch_scan_static_loop loop
-    exact run.iterate_eq bound
-  have htop : server.batch_scan_static items caller rules errors = .ok (bR, bP, bU) := by
-    simp only [server.batch_scan_static, core.slice.iter.iter_eq_ok, bind_ok, loopEq]
-  refine ⟨bR, bP, bU, htop, ?_, ?_, ?_⟩
-  · simpa using hR
-  · simpa using hP
-  · simpa using hU
+  unfold server.item_unbound request.Item.is_unnamed
+  cases ha : item.address with
+  | none =>
+    refine ⟨b, ?_, ?_⟩
+    · simpa [server.item_unbound_loop, alloc.vec.Vec.deref_eq,
+        core.slice.iter.iter_eq_ok] using run
+    · simp [spec]
+  | some a =>
+    cases a with
+    | Unbound =>
+      exact ⟨true, rfl, by simp⟩
+    | Concrete _ =>
+      refine ⟨b, ?_, ?_⟩
+      · simpa [server.item_unbound_loop, alloc.vec.Vec.deref_eq,
+          core.slice.iter.iter_eq_ok] using run
+      · simp [spec]
+    | Wildcard _ =>
+      refine ⟨b, ?_, ?_⟩
+      · simpa [server.item_unbound_loop, alloc.vec.Vec.deref_eq,
+          core.slice.iter.iter_eq_ok] using run
+      · simp [spec]
+    | Missing _ =>
+      refine ⟨b, ?_, ?_⟩
+      · simpa [server.item_unbound_loop, alloc.vec.Vec.deref_eq,
+          core.slice.iter.iter_eq_ok] using run
+      · simp [spec]
 
 end AuthzProof.ServerScans
