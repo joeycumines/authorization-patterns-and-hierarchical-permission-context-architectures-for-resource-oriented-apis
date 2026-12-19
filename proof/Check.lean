@@ -69,7 +69,6 @@ import all AuthzProof.Denial
 import all AuthzProof.Rpc
 import all AuthzProof.BatchGate
 import all AuthzProof.BatchEffects
-import all AuthzProof.BatchExact
 import all AuthzProof.DescriptorHelpers
 import all AuthzProof.ReadFinish
 import all AuthzProof.ServerComposition
@@ -120,11 +119,9 @@ import all AuthzProof.GatewayTemplateFull
 import all AuthzProof.GatewayTemplateLiteral
 import all AuthzProof.GatewayTemplateBrace
 import all AuthzProof.AuthorizeExact
-import all AuthzProof.AuthorizeExactIndependent
 import all AuthzProof.ClientComplete
 import all AuthzProof.ClientRemaining
 import all AuthzProof.ClientFinal
-import all AuthzProof.AuthorizeBoundsExact
 import all AuthzProof.ResolverPrivacy
 import all AuthzProof.ServerInvariants
 import all AuthzProof.ReadFinishExact
