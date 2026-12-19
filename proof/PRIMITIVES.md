@@ -50,7 +50,7 @@ Inline (non-`external.tsv`) primitives audited separately:
 - `storage.tsv` records 737 rows / 1,507 collection sites across 83 distinct
   element types; every element layout is `≤ 592` bytes. Frozen numeric layouts
   in `inputs.py` (`Field 32`, `Text 24`, `Role 48`, `Assignment 144`,
-  `Grant 112`, `Rule 88`) and scalar/tuple layouts in `layouts.rs` are checked
+  `Grant 112`, `Rule 112`) and scalar/tuple layouts in `layouts.rs` are checked
   against the ordinary Cargo metadata.
 - `Storage.lean` derives `userEnd = 0x00007FFFFE000000` from the arm64 Darwin
   `MACH_VM_MAX_ADDRESS_RAW` check in `extract.sh`, and proves

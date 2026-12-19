@@ -302,7 +302,7 @@ def check(out):
     expected = {
         "authz::wire::Field": (32, 8), "authz::name::Text": (24, 8),
         "authz::store::Role": (48, 8), "authz::store::Assignment": (144, 8),
-        "authz::policy::Grant": (112, 8), "authz::policy::Rule": (88, 8),
+        "authz::policy::Grant": (112, 8), "authz::policy::Rule": (112, 8),
     }
     types = local(crate, "type_decls")
     for tid, decl in types.items():

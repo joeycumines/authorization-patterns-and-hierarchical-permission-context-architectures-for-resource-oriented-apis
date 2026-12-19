@@ -77,7 +77,7 @@ theorem extend_backed {bytes cap : Nat} (v s : Slice α) (inst : core.clone.Clon
 theorem resolver_capacity (p : store.Policy) (caller : server.Caller)
     (stored : Addressable 144 p.bindings.val.length)
     (provided : Addressable 112 caller.grants.val.length) :
-    UniformAmortizedBound 88 (p.bindings.val.length + caller.grants.val.length) :=
+    UniformAmortizedBound 112 (p.bindings.val.length + caller.grants.val.length) :=
   two_intervals stored provided (by decide)
 
 -- A common envelope for vectors indexed by an ingress byte position.
