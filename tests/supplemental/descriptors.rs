@@ -1102,3 +1102,60 @@ fn only_a_referenced_import_must_follow_the_pattern_rules() {
         None
     );
 }
+
+/// A condition is off in a plain Get, so only the permissions the Get always
+/// needs decide whether a caller can name the resource (§3.6).
+#[test]
+fn a_conditional_requirement_does_not_make_a_readable_resource_unnameable() {
+    use authz::context::{Profile, Projection};
+    use authz::store::{Assignment, Membership, Policy, Recipient, Store};
+    let catalog = |always: &str, when_flagged: &str| {
+        interpret(&build_service(
+            "GetWidget",
+            method_authz_custom(
+                vec![
+                    requirement(1, always, Some("name"), Some(TYPE), &[]),
+                    requirement(
+                        1,
+                        when_flagged,
+                        Some("name"),
+                        Some(TYPE),
+                        &[str_field(6, "flag")],
+                    ),
+                ],
+                vec![],
+            ),
+            &[name_request_field(), field_def("flag", 2, 8, &[])],
+            "Widget",
+            &[],
+            &[],
+            vec![],
+            &[],
+        ))
+        .unwrap()
+    };
+    // Alice reads every widget of company A. Her group may not `reveal` one
+    // of them: a rule about a widget she can already see needs no boundary.
+    let accepted = |catalog: Catalog| {
+        let mut policy = Policy::empty();
+        policy.memberships.push(Membership {
+            group: text("ops"),
+            subject: text("alice"),
+        });
+        policy.bindings.push(Assignment {
+            recipient: Recipient::Group(text("ops")),
+            grant: forbid(nm(CHILD), vec![operation_selector("reveal")]),
+        });
+        policy.assign(
+            "alice",
+            permit(nm("companies/A"), vec![operation_selector("get")]),
+        );
+        let mode = Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        };
+        Store::new(&catalog, policy, mode).is_ok()
+    };
+    assert!(accepted(catalog("get", "reveal")));
+    assert!(!accepted(catalog("reveal", "get")));
+}

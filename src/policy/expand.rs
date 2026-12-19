@@ -729,6 +729,7 @@ impl Policy {
         permit
     }
 
+    /// Whether the subject can invoke this read without setting a condition.
     fn method_observes_read(
         &self,
         catalog: &Catalog,
@@ -737,12 +738,10 @@ impl Policy {
         method: &Method,
         visible_prefixes: &[Name],
     ) -> bool {
-        if method.requirements.is_empty() {
-            return false;
-        }
+        let mut proved = false;
         for requirement in method.requirements.iter() {
             if requirement.condition.is_some() {
-                return false;
+                continue;
             }
             let Some(key) = catalog.lookup_key(&requirement.permission.key) else {
                 return false;
@@ -754,8 +753,9 @@ impl Policy {
             if !self.requirement_readable(subject, candidate, &target, key, visible_prefixes) {
                 return false;
             }
+            proved = true;
         }
-        true
+        proved
     }
 
     fn any_read_method_allowed(

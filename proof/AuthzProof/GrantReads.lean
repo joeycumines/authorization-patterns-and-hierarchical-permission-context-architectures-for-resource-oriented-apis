@@ -690,11 +690,11 @@ attribute [local grind →] List.mem_of_getElem?
   unfold policy.expand.Policy.requirement_readable
   mvcgen <;> grind
 
-@[spec] theorem policy_expand_Policy_method_observes_read_loop_returns (iter : core.slice.iter.Iter descriptor.Requirement) (self : store.Policy) (catalog : descriptor.Catalog) (subject : name.Text) (candidate : name.Name) (visible_prefixes : Slice name.Name) :
-    ⦃⌜True⌝⦄ policy.expand.Policy.method_observes_read_loop iter self catalog subject candidate visible_prefixes ⦃⇓ _ => ⌜True⌝⦄ := by
+@[spec] theorem policy_expand_Policy_method_observes_read_loop_returns (iter : core.slice.iter.Iter descriptor.Requirement) (self : store.Policy) (catalog : descriptor.Catalog) (subject : name.Text) (candidate : name.Name) (visible_prefixes : Slice name.Name) (proved : Bool) :
+    ⦃⌜True⌝⦄ policy.expand.Policy.method_observes_read_loop iter self catalog subject candidate visible_prefixes proved ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold policy.expand.Policy.method_observes_read_loop
-  refine loop_total (body := fun x => policy.expand.Policy.method_observes_read_loop.body self catalog subject candidate visible_prefixes x) (fun _ => True)
-    (fun x => x.remaining.length) (fun _ => True) ?_ _ trivial ?_
+  refine loop_total (body := fun x => policy.expand.Policy.method_observes_read_loop.body self catalog subject candidate visible_prefixes x.1 x.2) (fun _ => True)
+    (fun x => x.1.remaining.length) (fun _ => True) ?_ _ trivial ?_
   · intro x _
     unfold policy.expand.Policy.method_observes_read_loop.body
     mvcgen <;> grind
