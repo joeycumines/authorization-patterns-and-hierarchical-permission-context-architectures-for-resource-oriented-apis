@@ -1439,40 +1439,7 @@ private theorem declared_visible_ok (self : store.Policy) (subject : name.Text) 
     alloc.vec.Vec.deref_eq] using hy
 
 private theorem patternParent_ok (p : domain.Pattern) :
-    ∃ out, descriptor.geometry.Pattern.parent p = .ok out := by
-  cases p with
-  | mk atoms =>
-    have hc : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone atoms = .ok atoms :=
-      alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun a _ => atomClone a)
-    let out : domain.Pattern := ⟨⟨atoms.val.dropLast.dropLast, by
-      change (List.dropLast (List.dropLast atoms.val)).length < UScalarTy.Usize.size
-      rw [List.length_dropLast, List.length_dropLast]
-      have h := atoms.bound
-      omega⟩⟩
-    cases h1 : atoms.val.getLast? with
-    | none =>
-      cases h2 : atoms.val.dropLast.getLast? with
-      | none =>
-        exact ⟨out, by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-          alloc.vec.Vec.pop, h1, h2, out]⟩
-      | some a =>
-        cases a <;>
-          exact ⟨out, by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-            alloc.vec.Vec.pop, h1, h2, out]⟩
-    | some a =>
-      cases a with
-      | Literal x =>
-        cases h2 : atoms.val.dropLast.getLast? with
-        | none =>
-          exact ⟨out, by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-            alloc.vec.Vec.pop, h1, h2, out]⟩
-        | some b =>
-          cases b <;>
-            exact ⟨out, by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-              alloc.vec.Vec.pop, h1, h2, out]⟩
-      | Id x =>
-        exact ⟨out, by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-          alloc.vec.Vec.pop, h1, out]⟩
+    ∃ out, descriptor.geometry.Pattern.parent p = .ok out := ⟨_, pattern_parent p⟩
 
 private theorem store_is_private_rule_ok (p : store.Policy) (key : name.Text)
     (scope : name.Name) (explicit : Bool) :

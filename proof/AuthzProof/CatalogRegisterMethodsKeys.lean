@@ -1226,7 +1226,8 @@ theorem add_key_value_exact_iff (keys : alloc.vec.Vec descriptor.Key)
 -- Parent patterns: `Pattern.parent` and `parent_patterns`.
 
 def ParentOf (p q : domain.Pattern) : Prop :=
-  q.atoms.val = p.atoms.val.dropLast.dropLast
+  q.atoms.val =
+    p.atoms.val.take (p.atoms.val.length - if p.atoms.val.length % 2 = 0 then 2 else 1)
 
 private theorem parentOf_unique {p q1 q2 : domain.Pattern}
     (h1 : ParentOf p q1) (h2 : ParentOf p q2) : q1 = q2 := by
@@ -1234,28 +1235,9 @@ private theorem parentOf_unique {p q1 q2 : domain.Pattern}
   have ha : q1.atoms = q2.atoms := Slice.val_inj hv
   cases q1; cases q2; simp only at ha; subst ha; rfl
 
-private theorem parentOf_take {p q : domain.Pattern} (h : ParentOf p q) :
-    q.atoms.val = p.atoms.val.take (p.atoms.val.length - 2) := by
-  rw [h, List.dropLast_eq_take, List.dropLast_eq_take, List.take_take, List.length_take]
-  have : min (min (p.atoms.val.length - 1) p.atoms.val.length - 1)
-      (p.atoms.val.length - 1) = p.atoms.val.length - 2 := by omega
-  rw [this]
-
 private theorem pattern_parent_exact (p : domain.Pattern) :
-    ∃ q, descriptor.geometry.Pattern.parent p = .ok q ∧ ParentOf p q := by
-  have hbound : p.atoms.val.dropLast.dropLast.length < UScalarTy.Usize.size := by
-    have h := p.atoms.bound
-    rw [List.length_dropLast, List.length_dropLast]
-    omega
-  let q : domain.Pattern := ⟨⟨p.atoms.val.dropLast.dropLast, hbound⟩⟩
-  refine ⟨q, ?_, rfl⟩
-  unfold descriptor.geometry.Pattern.parent
-  have hclone : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms = .ok p.atoms :=
-    alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun a _ => atomClone a)
-  simp only [hclone, bind_ok]
-  unfold alloc.vec.Vec.pop
-  simp only [bind_ok]
-  repeat (split <;> try simp [q])
+    ∃ q, descriptor.geometry.Pattern.parent p = .ok q ∧ ParentOf p q :=
+  ⟨_, pattern_parent p, rfl⟩
 
 private theorem parent_dup_loop_spec (parent : domain.Pattern) (xs : List domain.Pattern) :
     ∃ b, descriptor.register.parent_patterns_loop0_loop0 ⟨xs⟩ parent = .ok b ∧

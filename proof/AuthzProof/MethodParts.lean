@@ -8,7 +8,7 @@ public import AuthzProof.ShapeReady
 open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 namespace AuthzProof.MethodParts
-open Triple RequestTree Follow DescriptorSize ShapeReady
+open Triple RequestTree Follow DescriptorSize ShapeReady Alternation
 open GuardsTotal (Grounded Declared size)
 open BindingParts (Key Bound WriterReady BatchReady RequirementReady pathOf target_path_spec)
 
@@ -159,6 +159,51 @@ theorem find_spec (rs : Slice descriptor.Resource) (n) : ⦃⌜True⌝⦄ descri
   unfold descriptor.register.find_resource descriptor.register.find_resource_loop
   returned [walk] <;> grind
 
+theorem patterns_clone_spec (v : alloc.vec.Vec domain.Pattern) {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 v⦄ alloc.vec.CloneVec.clone domain.Pattern.Insts.CoreCloneClone v ⦃Q⦄ := by
+  rw [patterns_same]; exact fun h => h
+
+attribute [local spec high] patterns_clone_spec
+
+theorem pattern_parent_spec (p : domain.Pattern) : ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parent p
+    ⦃⇓? q => ⌜Alternates p.atoms.val → Alternates q.atoms.val⌝⦄ :=
+  partial_iff.mpr fun _ _ e h => by rw [pattern_parent] at e; cases e; exact h.take _
+
+attribute [local spec high] pattern_parent_spec
+
+/-- Deriving parents keeps the shape of declared patterns. -/
+theorem parents_spec (r : descriptor.Resource) :
+    ⦃⌜True⌝⦄ descriptor.geometry.Resource.parents r ⦃⇓? v => ⌜Regular r.patterns.val → Regular v.val⌝⦄ := by
+  refine partial_iff.mpr fun _ v e regular => of_ok (Q := fun v => Regular v.val) ?_ trivial e
+  have walk := loop_partial
+    (body := fun (x : core.slice.iter.Iter domain.Pattern × alloc.vec.Vec domain.Pattern) =>
+      descriptor.geometry.Resource.parents_loop.body x.1 x.2)
+    (fun x => Regular x.1.remaining ∧ Regular x.2.val) (fun v => Regular v.val)
+    (by
+      rintro ⟨iter, out⟩ ⟨rest, ok⟩
+      dsimp only at rest ok ⊢
+      unfold descriptor.geometry.Resource.parents_loop.body
+      returned <;> grind [Regular])
+  unfold descriptor.geometry.Resource.parents descriptor.geometry.Resource.parents_loop
+  returned [walk] <;> grind [Regular]
+
+theorem parent_patterns_spec (v : alloc.vec.Vec domain.Pattern) :
+    ⦃⌜True⌝⦄ descriptor.register.parent_patterns v ⦃⇓? w => ⌜Regular v.val → Regular w.val⌝⦄ := by
+  refine partial_iff.mpr fun _ w e regular => of_ok (Q := fun w => Regular w.val) ?_ trivial e
+  have walk := loop_partial
+    (body := fun (x : core.slice.iter.Iter domain.Pattern × alloc.vec.Vec domain.Pattern) =>
+      descriptor.register.parent_patterns_loop0.body x.1 x.2)
+    (fun x => Regular x.1.remaining ∧ Regular x.2.val) (fun v => Regular v.val)
+    (by
+      rintro ⟨iter, out⟩ ⟨rest, ok⟩
+      dsimp only at rest ok ⊢
+      unfold descriptor.register.parent_patterns_loop0.body
+      returned <;> grind [Regular])
+  unfold descriptor.register.parent_patterns descriptor.register.parent_patterns_loop0
+  returned [walk] <;> grind [Regular]
+
+attribute [local spec] parents_spec
+
 theorem resource_clone_spec (r : descriptor.Resource) (fair : Fair r) :
     ⦃⌜True⌝⦄ descriptor.Resource.Insts.CoreCloneClone.clone r ⦃⇓? x => ⌜Fair x⌝⦄ := by
   have make := @Fair.mk
@@ -177,7 +222,7 @@ theorem target_clone_spec (t : descriptor.Target) {Q : PostCond _ Triple.Shape} 
 attribute [local spec] find_spec standard_permission_spec target_clone_spec
 
 theorem binding_clone_spec (b : descriptor.Binding) :
-    ⦃⌜True⌝⦄ descriptor.Binding.Insts.CoreCloneClone.clone b ⦃⇓? x => ⌜x.target = b.target⌝⦄ := by
+    ⦃⌜True⌝⦄ descriptor.Binding.Insts.CoreCloneClone.clone b ⦃⇓? x => ⌜x.target = b.target ∧ x.patterns = b.patterns⌝⦄ := by
   unfold descriptor.Binding.Insts.CoreCloneClone.clone
   returned
 
@@ -209,8 +254,9 @@ attribute [local spec] chosen_id_spec create_target_spec names_or_requests_spec 
 
 theorem address_spec (s m r o) (neat : Neat m) (modest : Modest s) (fair : Fair r) :
     ⦃⌜True⌝⦄ descriptor.register.Schema.shape_address s m r o
-    ⦃⇓? o => ⌜∀ a, o = .Ok a → Bound a.binding⌝⦄ := by
+    ⦃⇓? o => ⌜∀ a, o = .Ok a → Bound a.binding ∧ Regular a.binding.patterns.val⌝⦄ := by
   have all := modest.messages
+  have regular := fair.patterns
   unfold descriptor.register.Schema.shape_address
   returned <;> grind [Bound, pathOf, Short]
 
@@ -252,6 +298,7 @@ theorem upsert_spec (m r) (a : descriptor.Address) (fair : Fair r) (bound : Boun
     ⦃⌜True⌝⦄ descriptor.register.Schema.standard_upsert s m r a
     ⦃⇓? o => ⌜∀ q, o = .Ok (some q) → RequirementReady q⌝⦄ := by
   have make := @RequirementReady.mk
+  have regular := fair.patterns
   unfold descriptor.register.Schema.standard_upsert
   returned <;> grind (gen := 40) [Bound, pathOf]
 

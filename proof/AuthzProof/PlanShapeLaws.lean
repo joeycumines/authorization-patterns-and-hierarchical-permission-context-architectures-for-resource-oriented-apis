@@ -2582,54 +2582,11 @@ private theorem atom_clone_id (a : domain.Atom) :
   | Id label =>
     simp only [domain.Atom.Insts.CoreCloneClone.clone, AuthzProof.textClone, bind_ok]
 
-private theorem pattern_parent_atoms (p q : domain.Pattern)
-    (h : descriptor.geometry.Pattern.parent p = .ok q) :
-    q.atoms.val = p.atoms.val.dropLast.dropLast := by
-  have hc : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms = .ok p.atoms :=
-    alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun a _ => atom_clone_id a)
-  let out : domain.Pattern := ⟨⟨p.atoms.val.dropLast.dropLast, by
-    change (List.dropLast (List.dropLast p.atoms.val)).length < UScalarTy.Usize.size
-    rw [List.length_dropLast, List.length_dropLast]
-    have hb := p.atoms.bound
-    omega⟩⟩
-  have finish (hout : descriptor.geometry.Pattern.parent p = .ok out) :
-      q.atoms.val = p.atoms.val.dropLast.dropLast := by
-    have hq : out = q := Result.ok.inj (hout.symm.trans h)
-    rw [← hq]
-  cases h1 : p.atoms.val.getLast? with
-  | none =>
-    cases h2 : p.atoms.val.dropLast.getLast? with
-    | none =>
-      exact finish (by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-        alloc.vec.Vec.pop, h1, h2, out])
-    | some a =>
-      cases a <;>
-        exact finish (by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-          alloc.vec.Vec.pop, h1, h2, out])
-  | some a =>
-    cases a with
-    | Literal x =>
-      cases h2 : p.atoms.val.dropLast.getLast? with
-      | none =>
-        exact finish (by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-          alloc.vec.Vec.pop, h1, h2, out])
-      | some b =>
-        cases b <;>
-          exact finish (by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-            alloc.vec.Vec.pop, h1, h2, out])
-    | Id x =>
-      exact finish (by simp [descriptor.geometry.Pattern.parent, hc, bind_ok,
-        alloc.vec.Vec.pop, h1, out])
-
 theorem pattern_parent_bound {p q : domain.Pattern}
     (h : descriptor.geometry.Pattern.parent p = .ok q)
     (hp : PatternBound p) : PatternBound q := by
-  have hq := pattern_parent_atoms p q h
-  unfold PatternBound at hp ⊢
-  rw [hq]
-  have hpre : p.atoms.val.dropLast.dropLast <+: p.atoms.val :=
-    (List.dropLast_prefix p.atoms.val.dropLast).trans (List.dropLast_prefix p.atoms.val)
-  exact Nat.le_trans (prefix_metric_le atomTextLen hpre) hp
+  cases Result.ok.inj ((pattern_parent p).symm.trans h)
+  exact Nat.le_trans (prefix_metric_le atomTextLen (List.take_prefix ..)) hp
 
 
 theorem text_parts_cost_bound (supplied : name.Text)

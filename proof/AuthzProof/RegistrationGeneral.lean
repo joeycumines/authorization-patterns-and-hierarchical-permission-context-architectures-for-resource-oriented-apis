@@ -1843,10 +1843,9 @@ private theorem as_written_forbids_scope_exact (p : store.Policy)
 
 /-! ## Pattern parents and binding target matching -/
 
-def patternParent (pattern : domain.Pattern) : domain.Pattern :=
-  ⟨⟨pattern.atoms.val.take (pattern.atoms.val.length - 2),
-    Nat.lt_of_le_of_lt (by rw [List.length_take]; exact Nat.min_le_right ..)
-      pattern.atoms.bound⟩⟩
+def patternParent (p : domain.Pattern) : domain.Pattern :=
+  ⟨⟨p.atoms.val.take (p.atoms.val.length - if p.atoms.val.length % 2 = 0 then 2 else 1),
+    Nat.lt_of_le_of_lt (List.length_take_le' ..) p.atoms.bound⟩⟩
 
 private theorem atom_clone_identity (a : domain.Atom) :
     domain.Atom.Insts.CoreCloneClone.clone a = .ok a := by
@@ -1869,44 +1868,7 @@ private theorem dropLast_eq_take_pred (xs : List domain.Atom) :
   List.dropLast_eq_take
 
 private theorem pattern_parent_exact (p : domain.Pattern) :
-    descriptor.geometry.Pattern.parent p = .ok (patternParent p) := by
-  rcases p with ⟨atoms⟩
-  rcases atoms with ⟨xs, hbound⟩
-  have hcloneAtoms : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone
-      (⟨xs, hbound⟩ : alloc.vec.Vec domain.Atom) = .ok ⟨xs, hbound⟩ :=
-    alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun a _ => atom_clone_identity a)
-  unfold descriptor.geometry.Pattern.parent
-  simp only [hcloneAtoms, bind_ok, alloc.vec.Vec.pop]
-  cases hlast : xs.getLast? with
-  | none =>
-    have hnil : xs = [] := List.getLast?_eq_none_iff.mp hlast
-    subst hnil
-    simp [patternParent]
-  | some last =>
-    obtain ⟨before, rfl⟩ := List.getLast?_eq_some_iff.mp hlast
-    simp only [List.dropLast_concat]
-    cases last with
-    | Id label =>
-      cases hb : before.getLast? with
-      | none =>
-        have hnil : before = [] := List.getLast?_eq_none_iff.mp hb
-        subst hnil
-        simp [patternParent]
-      | some prev =>
-        obtain ⟨pre, rfl⟩ := List.getLast?_eq_some_iff.mp hb
-        simp only [List.dropLast_concat]
-        cases prev <;> simp [patternParent]
-    | Literal value =>
-      cases hb : before.getLast? with
-      | none =>
-        have hnil : before = [] := List.getLast?_eq_none_iff.mp hb
-        subst hnil
-        simp [patternParent]
-      | some prev =>
-        obtain ⟨pre, rfl⟩ := List.getLast?_eq_some_iff.mp hb
-        simp only [List.dropLast_concat]
-        cases prev <;> simp [patternParent]
-
+    descriptor.geometry.Pattern.parent p = .ok (patternParent p) := pattern_parent p
 
 def TargetPatternFold : List domain.Pattern → List domain.Pattern → List domain.Pattern → Prop
   | [], out, final => final = out

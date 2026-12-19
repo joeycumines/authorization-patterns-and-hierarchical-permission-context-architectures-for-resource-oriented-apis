@@ -31,15 +31,7 @@ private theorem patternClone_exact (p : domain.Pattern) :
   simp [domain.Pattern.Insts.CoreCloneClone.clone, hc]
 
 private theorem patternParent_total (p : domain.Pattern) :
-    ∃ out, descriptor.geometry.Pattern.parent p = .ok out := by
-  unfold descriptor.geometry.Pattern.parent
-  have hcAtoms : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms =
-      .ok p.atoms :=
-    alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun a _ => atomClone_exact a)
-  simp only [hcAtoms, bind_ok]
-  simp only [alloc.vec.Vec.pop, bind_ok]
-  repeat' (first | split | simp only [bind_ok])
-  all_goals exact ⟨_, rfl⟩
+    ∃ out, descriptor.geometry.Pattern.parent p = .ok out := ⟨_, pattern_parent p⟩
 
 private theorem drop_head_eq {α : Type} {value : List α} {start : Std.Usize}
     {x : α} {rest : List α} (h : start.val < value.length)

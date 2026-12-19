@@ -11,6 +11,7 @@ open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 namespace AuthzProof.CatalogReady
 open Triple RequestTree Follow DescriptorSize ShapeReady MethodParts MethodReady
+open Alternation (pattern_same)
 open BindingParts (Ready)
 
 /-! ## Patterns -/
@@ -22,23 +23,9 @@ attribute [local spec 1] whatever
 /-- Patterns no longer than the parser allows. -/
 def Brief (ps : alloc.vec.Vec domain.Pattern) : Prop := ∀ q ∈ ps.val, q.atoms.val.length ≤ 256
 
-theorem usize_eq (i j : Std.Usize) : (i = j) ↔ i.val = j.val := ⟨fun h => h ▸ rfl, UScalar.val_inj⟩
-
 theorem pattern_spec (t) : ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parse t
-    ⦃⇓? o => ⌜∀ q, o = .Ok q → q.atoms.val.length ≤ 256⌝⦄ := by
-  have walk := loop_partial
-    (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Atom × Std.Usize) =>
-      descriptor.geometry.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
-    (fun x => x.2.1.val.length ≤ 256) (fun o => ∀ q, o = .Ok q → q.atoms.val.length ≤ 256)
-    (by
-      rintro ⟨iter, v, n⟩ ok
-      dsimp only at ok ⊢
-      unfold descriptor.geometry.Pattern.parse_loop.body
-      returned
-      all_goals try simp only [usize_eq] at *
-      all_goals grind)
-  unfold descriptor.geometry.Pattern.parse descriptor.geometry.Pattern.parse_loop
-  returned [walk] <;> grind
+    ⦃⇓? o => ⌜∀ q, o = .Ok q → q.atoms.val.length ≤ 256⌝⦄ :=
+  partial_iff.mpr fun _ _ e q h => (of_ok (DescriptorSize.pattern_spec t) trivial e q h).1
 
 syntax "brief_walk" ident ident : tactic
 macro_rules
@@ -229,13 +216,6 @@ theorem read_optional_good (m o b) (small : Small o) : ⦃⌜True⌝⦄ descript
 
 theorem read_good (m o) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read m o
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Good x⌝⦄ := read_optional_good m o true small
-
-theorem atom_same (a : domain.Atom) : domain.Atom.Insts.CoreCloneClone.clone a = .ok a := by
-  cases a <;> simp [domain.Atom.Insts.CoreCloneClone.clone, AuthzProof.textClone]
-
-theorem pattern_same (a : domain.Pattern) : domain.Pattern.Insts.CoreCloneClone.clone a = .ok a := by
-  unfold domain.Pattern.Insts.CoreCloneClone.clone
-  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr fun x _ => atom_same x]; rfl
 
 theorem resource_same (r : descriptor.Resource) : descriptor.Resource.Insts.CoreCloneClone.clone r = .ok r := by
   unfold descriptor.Resource.Insts.CoreCloneClone.clone

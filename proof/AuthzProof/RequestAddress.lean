@@ -127,9 +127,8 @@ theorem target_clone (t : descriptor.Target) :
 
 @[spec] theorem pattern_parent_spec (p : domain.Pattern) :
     ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parent p
-    ⦃⇓ q => ⌜q.atoms.val.length ≤ p.atoms.val.length⌝⦄ := by
-  unfold descriptor.geometry.Pattern.parent
-  mvcgen <;> grind
+    ⦃⇓ q => ⌜q.atoms.val.length ≤ p.atoms.val.length⌝⦄ :=
+  total_iff.mpr fun _ => ⟨_, pattern_parent p, List.length_take_le' ..⟩
 
 @[spec] theorem text_join_spec (a : name.Text) (s : Str) (b : name.Text) :
     ⦃⌜a.val.length + s.bytes.val.length + b.val.length < UScalarTy.Usize.size⌝⦄

@@ -743,55 +743,8 @@ private theorem may_report_unbindable_total (region : Option domain.Pattern)
       exact run.iterate_eq bound
     simp [alloc.vec.Vec.deref, core.slice.iter.iter_eq_ok, hrun]
 
-private theorem vec_pop_total {α : Type} (v : alloc.vec.Vec α) :
-    ∃ (o : Option α) (v' : alloc.vec.Vec α), alloc.vec.Vec.pop v = .ok (o, v') := by
-  by_cases h : 0 < v.val.length
-  · have hlist : ∀ (xs : List α), xs ≠ [] → ∃ front last, xs = front ++ [last] := by
-      intro xs
-      induction xs with
-      | nil => intro hn; exact False.elim (hn rfl)
-      | cons x rest ih =>
-        intro _
-        cases rest with
-        | nil => exact ⟨[], x, rfl⟩
-        | cons y ys =>
-          obtain ⟨front, last, hfl⟩ := ih (List.cons_ne_nil _ _)
-          exact ⟨x :: front, last, by rw [hfl]; rfl⟩
-    obtain ⟨front, last, hsplit⟩ := hlist v.val (List.ne_nil_of_length_pos h)
-    have hlen : front.length < UScalarTy.Usize.size := by
-      have := v.bound
-      have : v.val.length = front.length + 1 := by rw [hsplit]; simp
-      omega
-    exact ⟨some last, ⟨front, hlen⟩, by simp [alloc.vec.Vec.pop, hsplit]⟩
-  · have hempty : v.val = [] := List.eq_nil_of_length_eq_zero (by omega)
-    exact ⟨none, v, by cases v; dsimp at hempty; subst hempty; simp [alloc.vec.Vec.pop]⟩
-
 private theorem pattern_parent_total (p : domain.Pattern) :
-    ∃ out, descriptor.geometry.Pattern.parent p = .ok out := by
-  have hcopy : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms = .ok p.atoms := by
-    apply alloc.vec.CloneVec.clone_eq_self_iff.mpr
-    intro x _
-    cases x <;> simp [domain.Atom.Insts.CoreCloneClone.clone, textClone, bind_ok]
-  unfold descriptor.geometry.Pattern.parent
-  simp only [hcopy, bind_ok]
-  obtain ⟨o, atoms1, hp⟩ := vec_pop_total p.atoms
-  simp only [hp, bind_ok]
-  cases o with
-  | none =>
-    obtain ⟨o1, atoms2, hp2⟩ := vec_pop_total atoms1
-    simp only [hp2, bind_ok]
-    cases o1 with
-    | none => exact ⟨{ atoms := atoms2 }, rfl⟩
-    | some a => cases a <;> exact ⟨{ atoms := atoms2 }, rfl⟩
-  | some a =>
-    obtain ⟨o1, atoms2, hp2⟩ := vec_pop_total atoms1
-    simp only [hp2, bind_ok]
-    cases a with
-    | Id _ => exact ⟨{ atoms := atoms2 }, rfl⟩
-    | Literal _ =>
-      cases o1 with
-      | none => exact ⟨{ atoms := atoms2 }, rfl⟩
-      | some b => cases b <;> exact ⟨{ atoms := atoms2 }, rfl⟩
+    ∃ out, descriptor.geometry.Pattern.parent p = .ok out := ⟨_, pattern_parent p⟩
 
 private theorem items_at_root_total (method : descriptor.Method) :
     ∃ b, server.items_at_root method = .ok b := by

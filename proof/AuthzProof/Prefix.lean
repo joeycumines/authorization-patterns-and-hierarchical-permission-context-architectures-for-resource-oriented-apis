@@ -296,6 +296,38 @@ theorem nameParent (value : name.Name) :
       simp only [ite_eq_right remainder, UScalar.sub_of_le n one enough, bind_ok, namePrefix,
         ite_eq_right parity] <;> rfl
 
+/-- The same rule for a declared pattern, or for a range of names whose known
+IDs are literals. -/
+theorem pattern_parent (p : domain.Pattern) :
+    descriptor.geometry.Pattern.parent p = .ok
+      ⟨⟨p.atoms.val.take (p.atoms.val.length - if p.atoms.val.length % 2 = 0 then 2 else 1),
+        Nat.lt_of_le_of_lt (List.length_take_le' ..) p.atoms.bound⟩⟩ := by
+  have pop (v : Vec domain.Atom) : ∃ o w, Vec.pop v = .ok (o, w) ∧ w.val = v.val.take (v.val.length - 1) := by
+    exact ⟨_, _, rfl, List.dropLast_eq_take⟩
+  have copy : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms = .ok p.atoms :=
+    alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => by
+      cases a <;> simp [domain.Atom.Insts.CoreCloneClone.clone, textClone]
+  obtain ⟨o, v, once, hv⟩ := pop p.atoms
+  obtain ⟨o', w, twice, hw⟩ := pop v
+  let one : Std.Usize := ⟨1, by decide⟩
+  let two : Std.Usize := ⟨2, by decide⟩
+  have rem : p.atoms.len % two =
+      Result.ok ⟨p.atoms.val.length % 2, Nat.lt_of_le_of_lt (Nat.mod_le ..) p.atoms.bound⟩ :=
+    UScalar.mod_eq_ok_iff.mpr ⟨by decide, rfl⟩
+  unfold descriptor.geometry.Pattern.parent
+  simp only [copy, bind_ok, once, twice]
+  change (do
+    let i ← p.atoms.len % two
+    if i = one then Result.ok (domain.Pattern.mk v) else Result.ok (domain.Pattern.mk w)) = _
+  rw [rem, bind_ok]
+  by_cases even : p.atoms.val.length % 2 = 0
+  · rw [ite_eq_right fun e => absurd (even.symm.trans (congrArg UScalar.val e)) (by decide)]
+    refine congrArg (fun a => Result.ok (domain.Pattern.mk a)) (Slice.val_inj ?_)
+    rw [hw, hv, List.take_take, List.length_take]; simp only [ite_eq_left even]; congr 1; omega
+  · rw [ite_eq_left (UScalar.val_inj (show p.atoms.val.length % 2 = 1 by omega))]
+    refine congrArg (fun a => Result.ok (domain.Pattern.mk a)) (Slice.val_inj ?_)
+    simp only [ite_eq_right even]; exact hv
+
 section
 
 private def octets (values : List Nat) (fits : values.length < UScalarTy.Usize.size := by decide) :

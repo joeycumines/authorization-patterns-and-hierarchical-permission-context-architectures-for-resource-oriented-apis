@@ -1,5 +1,6 @@
 module
 public import AuthzProof.SchemaSize
+public import AuthzProof.Alternation
 
 /-! The texts and records interpretation reads out of a schema, and the
     resources it declares, stay within the descriptor limit. -/
@@ -8,7 +9,7 @@ public import AuthzProof.SchemaSize
 open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 namespace AuthzProof.DescriptorSize
-open Triple RequestTree Follow
+open Triple RequestTree Follow Alternation
 
 /-! ## Text -/
 
@@ -120,49 +121,72 @@ theorem named_spec (m n) : ⦃⌜True⌝⦄ descriptor.schema.Message.named m n
 
 /-! ## Resources -/
 
-/-- A resource whose declared texts are short. -/
+theorem pattern_usize (i j : Std.Usize) : (i = j) ↔ i.val = j.val := ⟨fun h => h ▸ rfl, UScalar.val_inj⟩
+
+/-- A declared pattern is at most 256 segments of literals and IDs in turn (§4.2). -/
+theorem pattern_spec (t) : ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parse t
+    ⦃⇓? o => ⌜∀ q, o = .Ok q → q.atoms.val.length ≤ 256 ∧ Alternates q.atoms.val⌝⦄ := by
+  have snoc := @Alternates.snoc
+  have walk := loop_partial
+    (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Atom × Std.Usize) =>
+      descriptor.geometry.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
+    (fun x => x.2.1.val.length ≤ 256 ∧ Alternates x.2.1.val)
+    (fun o => ∀ q, o = .Ok q → q.atoms.val.length ≤ 256 ∧ Alternates q.atoms.val)
+    (by
+      rintro ⟨iter, v, n⟩ ⟨ok, turn⟩
+      dsimp only at ok turn ⊢
+      unfold descriptor.geometry.Pattern.parse_loop.body
+      returned
+      all_goals try simp only [pattern_usize] at *
+      all_goals grind)
+  unfold descriptor.geometry.Pattern.parse descriptor.geometry.Pattern.parse_loop
+  returned [walk] <;> grind [Alternates]
+
+/-- A resource whose declared texts are short and whose patterns alternate. -/
 structure Fair (r : descriptor.Resource) : Prop where
   noun : Short r.noun
   field : Short r.name_field
   plural : Short r.plural
+  patterns : Regular r.patterns.val
 
 theorem name_text (h) : (Str.ofBytes [110, 97, 109, 101] h).bytes.val.length = 4 := rfl
 
 syntax "resource_walk" ident ident : tactic
 macro_rules
   | `(tactic| resource_walk $f $g) => `(tactic| (
-      intro iter m ty parts pl nf ps hp hl hn
+      intro iter m ty parts pl nf ps hp hl hn regular
       exact loop_partial
         (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Pattern) =>
           $f m ty parts pl nf x.1 x.2)
-        (fun _ => True) (fun o => ∀ r, o = .Ok r → Fair r)
+        (fun x => Regular x.2.val) (fun o => ∀ r, o = .Ok r → Fair r)
         (by
-          rintro ⟨iter, ps⟩ _
+          rintro ⟨iter, ps⟩ turn
+          dsimp only at turn ⊢
           have make := @Fair.mk
           unfold $f
-          returned <;> grind [Short, name_text, → List.mem_of_getElem?]) (iter, ps) trivial))
+          returned [pattern_spec] <;> grind [Short, Regular, name_text, → List.mem_of_getElem?]) (iter, ps) regular))
 
 theorem read_optional_spec (m : name.Text) (o : descriptor.record.Record) (b) (small : Small o) :
     ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional m o b
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Fair x⌝⦄ := by
   have walk0 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
-      Short nf → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop0 iter m ty parts pl nf ps
+      Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop0 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop0.body x
   have walk1 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
-      Short nf → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop1 iter m ty parts pl nf ps
+      Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop1 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop1.body x
   have walk2 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
-      Short nf → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop2 iter m ty parts pl nf ps
+      Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop2 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop2.body x
   have walk3 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
-      Short nf → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop3 iter m ty parts pl nf ps
+      Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop3 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop3.body x
   unfold descriptor.geometry.Resource.read_optional
-  returned [walk0, walk1, walk2, walk3] <;> grind [Short]
+  returned [walk0, walk1, walk2, walk3] <;> grind [Short, Regular]
 
 theorem read_spec (m o) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read m o
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Fair x⌝⦄ := read_optional_spec m o true small

@@ -1,5 +1,6 @@
 module
 public import AuthzProof.BindingReads
+public import AuthzProof.Alternation
 
 /-! What a method's bindings read: supplied names, masks, conditions, and the
     guards a write triggers. -/
@@ -42,6 +43,7 @@ structure RequirementReady (r : descriptor.Requirement) : Prop where
   binding : Bound r.binding
   key : Key r.permission
   condition : ∀ c, r.condition = some c → c.val.length ≤ 67108864
+  regular : Alternation.Regular r.binding.patterns.val
 
 /-- What binding needs of a method. Interpretation must establish it. -/
 structure Ready (m : descriptor.Method) : Prop where

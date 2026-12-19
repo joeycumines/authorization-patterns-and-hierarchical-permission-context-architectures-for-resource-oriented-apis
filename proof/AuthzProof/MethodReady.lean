@@ -7,7 +7,7 @@ public import AuthzProof.MethodParts
 open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 namespace AuthzProof.MethodReady
-open Triple RequestTree Follow DescriptorSize ShapeReady MethodParts
+open Triple RequestTree Follow DescriptorSize ShapeReady MethodParts Alternation
 open GuardsTotal (Grounded Declared size)
 open BindingParts (Key Bound WriterReady BatchReady RequirementReady Ready pathOf target_path_spec)
 
@@ -84,7 +84,23 @@ theorem target_kind_spec (m) (p : name.Text) (b) (short : p.val.length ≤ 67108
   unfold descriptor.register.Schema.resolve_requirement_target_kind
   returned <;> grind [pathOf]
 
-attribute [local spec] requirement_target_spec target_kind_spec
+attribute [local spec high] patterns_clone_spec
+
+theorem plural_patterns_spec (rs : Slice descriptor.Resource) (n) (fair : ∀ r ∈ rs.val, Fair r) :
+    ⦃⌜True⌝⦄ descriptor.register.plural_patterns rs n ⦃⇓? o => ⌜∀ v, o = .Ok v → Regular v.val⌝⦄ := by
+  have regular := fun r h => (fair r h).patterns
+  unfold descriptor.register.plural_patterns
+  returned <;> grind
+
+theorem requirement_patterns_spec (m) (rs : Slice descriptor.Resource) (n p b) (fair : ∀ r ∈ rs.val, Fair r) :
+    ⦃⌜True⌝⦄ descriptor.register.Schema.resolve_requirement_patterns s m rs n p b
+    ⦃⇓? o => ⌜∀ v, o = .Ok v → Regular v.val⌝⦄ := by
+  have plural := fun n => plural_patterns_spec rs n fair
+  have root := Alternates.nil
+  unfold descriptor.register.Schema.resolve_requirement_patterns descriptor.register.root_only_patterns
+  returned [plural, parent_patterns_spec] <;> grind [Regular]
+
+attribute [local spec] requirement_target_spec target_kind_spec requirement_patterns_spec
 
 set_option maxHeartbeats 4000000 in
 theorem requirement_spec (m) (o : descriptor.record.Record) (rs : Slice descriptor.Resource) (a) (small : Small o)
@@ -201,7 +217,10 @@ theorem Made.built {m : descriptor.Method} {q : alloc.vec.Vec descriptor.Require
   Made.ready (m := { m with requirements := q, address := some a, batch := b, writer := w })
     ⟨ready, by rintro _ ⟨⟩; exact bound, writer, Nat.le_trans few (by decide)⟩ batch
 
-theorem Rebind {b : descriptor.Binding} {v} (h : Bound b) : Bound { b with wildcard_variables := v } := h
+/-- What a requirement takes from the address it is made at. -/
+abbrev Sited (b : descriptor.Binding) : Prop := Bound b ∧ Regular b.patterns.val
+
+theorem Rebind {b : descriptor.Binding} {v} (h : Sited b) : Sited { b with wildcard_variables := v } := h
 
 section
 variable (decoded : descriptor.schema.Schema.decode bytes = .ok (.Ok s)) (modest : Modest s)
@@ -225,14 +244,15 @@ theorem standard_upsert_fact {i r a w} (e : descriptor.register.Schema.standard_
   rintro x rfl; exact of_ok (upsert_spec i r a f b) trivial e x rfl
 
 theorem shape_address_fact {i r o a} (e : descriptor.register.Schema.shape_address s i r o = .ok (.Ok a))
-    (n : Neat i) (modest : Modest s) (f : Fair r) : Bound a.binding := of_ok (address_spec s i r o n modest f) trivial e a rfl
+    (n : Neat i) (modest : Modest s) (f : Fair r) : Sited a.binding := of_ok (address_spec s i r o n modest f) trivial e a rfl
 
 theorem standard_permission_fact {r o p} (e : descriptor.register.standard_permission r o = .ok p)
     (f : Fair r) : Key p := of_ok (standard_permission_spec r o f) trivial e
 
 theorem binding_clone_fact {b x : descriptor.Binding} (e : descriptor.Binding.Insts.CoreCloneClone.clone b = .ok x)
-    (h : Bound b) : Bound x := by
-  have := of_ok (binding_clone_spec b) trivial e; unfold Bound; rw [this]; exact h
+    (h : Sited b) : Sited x := by
+  obtain ⟨t, p⟩ := of_ok (binding_clone_spec b) trivial e
+  unfold Sited Bound; rw [t, p]; exact h
 
 theorem residual_fact {p r d e m} (h : descriptor.register.Method.residual p r d e = .ok m) : m.requirements.val = [] :=
   (of_ok (residual_spec p r d e) trivial h).1
@@ -246,8 +266,8 @@ theorem index_fact' {α : Type} {s : Slice α} {i x} (e : Slice.index_usize s i 
 theorem push_fact' {α : Type} {v w : alloc.vec.Vec α} {x} (e : alloc.vec.Vec.push v x = .ok w) : w.val = v.val ++ [x] :=
   of_ok (push_any v x) trivial e
 
-theorem one {p : descriptor.Permission} {b} (k : Key p) (h : Bound b) :
-    RequirementReady { permission := p, binding := b, condition := none } := ⟨h, k, by simp⟩
+theorem one {p : descriptor.Permission} {b} (k : Key p) (h : Sited b) :
+    RequirementReady { permission := p, binding := b, condition := none } := ⟨h.1, k, by simp, h.2⟩
 
 /-- The requirements of a standard method: its own, and at most one for a missing resource. -/
 local instance : Carry (alloc.vec.Vec descriptor.Requirement) :=

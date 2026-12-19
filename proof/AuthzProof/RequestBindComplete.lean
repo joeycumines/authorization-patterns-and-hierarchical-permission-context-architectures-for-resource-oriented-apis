@@ -52,13 +52,7 @@ private theorem pattern_clone_eq (p : domain.Pattern) :
   simp [domain.Pattern.Insts.CoreCloneClone.clone, hc]
 
 theorem geometry_pattern_parent_total (p : domain.Pattern) :
-    Total (descriptor.geometry.Pattern.parent p) := by
-  unfold descriptor.geometry.Pattern.parent
-  have hc : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms =
-      .ok p.atoms :=
-    alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun a _ => atom_clone_eq a)
-  simp only [hc, bind_ok, alloc.vec.Vec.pop, bind_ok]
-  repeat' (first | split | simp only [bind_ok] | exact ⟨_, rfl⟩)
+    Total (descriptor.geometry.Pattern.parent p) := ⟨_, pattern_parent p⟩
 
 theorem name_Name_parent_total (value : name.Name) :
     Total (name.Name.parent value) := by
