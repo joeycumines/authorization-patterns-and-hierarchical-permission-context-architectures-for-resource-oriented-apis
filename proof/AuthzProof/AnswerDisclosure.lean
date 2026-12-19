@@ -144,7 +144,7 @@ theorem lands_spec (b site) : ⦃⌜True⌝⦄ server.binds_range b site
     ⦃⇓? r => ⌜Regular b.patterns.val → (r = true ↔ Lands b site)⌝⦄ := binds_range_spec b site
 
 /-- One unconditional requirement of a read holds over all of `range`. -/
-def Covers (range : domain.Pattern) (r : descriptor.Requirement) : Prop :=
+def HoldsOver (range : domain.Pattern) (r : descriptor.Requirement) : Prop :=
   ∃ site, Case.ReadSite r.binding range site ∧
     Lands r.binding site ∧ k.Proven r.permission.key site
 
@@ -154,7 +154,7 @@ theorem pattern_clone_spec (p : domain.Pattern) {Q : PostCond _ Triple.Shape} :
 attribute [local spec high] pattern_clone_spec
 
 /-- A read's site is unique, so the requirement holds there or nowhere. -/
-theorem covers_at {k : Case} {range site r} (at' : Case.ReadSite r.binding range site) : Covers k range r ↔
+theorem holds_at {k : Case} {range site r} (at' : Case.ReadSite r.binding range site) : HoldsOver k range r ↔
     Lands r.binding site ∧ k.Universal r.permission.key site ∧ ¬ k.Private r.permission.key site := by
   constructor
   · rintro ⟨s, h, rest⟩
@@ -182,30 +182,30 @@ theorem at_parent_of {b : descriptor.Binding} {range n q} (h : b.target = .Paren
     (e : q.atoms.val = above range.atoms.val) : Case.ReadSite b range q := by simpa [Case.ReadSite, h] using e
 
 section
-variable {k} {m : descriptor.Method} {range : domain.Pattern} {before rest : List descriptor.Requirement}
+variable {m : descriptor.Method} {before rest : List descriptor.Requirement} {P : descriptor.Requirement → Prop}
   {r : descriptor.Requirement} (same : m.requirements.val = before ++ r :: rest) (must : ¬ r.condition.isSome = true)
 include same must
 
-theorem unobserved (no : ¬ Covers k range r) : false = true ↔ k.Observes m range :=
+/-- One unconditional requirement that fails decides for the method. -/
+theorem unobserved (no : ¬ P r) : false = true ↔ Case.unconditional m ≠ [] ∧ ∀ r ∈ Case.unconditional m, P r :=
   ⟨nofun, fun h => (no (h.2 r (by simp [Case.unconditional, same] at must ⊢; simp [must]))).elim⟩
 
 omit must in
 theorem passed_over {proved : Bool} (given : r.condition.isSome = true)
     (flag : proved = true ↔ before.filter (fun r => r.condition.isNone) ≠ [])
-    (ok : ∀ r ∈ before.filter (fun r => r.condition.isNone), Covers k range r) :
+    (ok : ∀ r ∈ before.filter (fun r => r.condition.isNone), P r) :
     ∃ before, m.requirements.val = before ++ rest ∧
       (proved = true ↔ before.filter (fun r => r.condition.isNone) ≠ []) ∧
-      ∀ r ∈ before.filter (fun r => r.condition.isNone), Covers k range r := by
+      ∀ r ∈ before.filter (fun r => r.condition.isNone), P r := by
   have skip : [r].filter (fun r => r.condition.isNone) = [] := by
     cases h : r.condition <;> simp [h] at given ⊢
   refine ⟨before ++ [r], by simp [same], ?_⟩
   rw [List.filter_append, skip, List.append_nil]; exact ⟨flag, ok⟩
 
-theorem observed
-    (ok : ∀ r ∈ before.filter (fun r => r.condition.isNone), Covers k range r) (yes : Covers k range r) :
+theorem observed (ok : ∀ r ∈ before.filter (fun r => r.condition.isNone), P r) (yes : P r) :
     ∃ before, m.requirements.val = before ++ rest ∧
       (true = true ↔ before.filter (fun r => r.condition.isNone) ≠ []) ∧
-      ∀ r ∈ before.filter (fun r => r.condition.isNone), Covers k range r := by
+      ∀ r ∈ before.filter (fun r => r.condition.isNone), P r := by
   have none : r.condition = none := by simpa using must
   refine ⟨before ++ [r], by simp [same], by simp [List.filter_append, none], fun x hx => ?_⟩
   simp only [List.filter_append, List.mem_append] at hx
@@ -223,7 +223,7 @@ theorem observes_spec (m : descriptor.Method) (range) (regular : ∀ r ∈ m.req
     (body := fun (x : Iter descriptor.Requirement × Bool) => server.observes_range_loop.body range k.rules B x.1 x.2)
     (fun x => ∃ before, m.requirements.val = before ++ x.1.remaining ∧
       (x.2 = true ↔ before.filter (fun r => r.condition.isNone) ≠ []) ∧
-      ∀ r ∈ before.filter (fun r => r.condition.isNone), Covers k range r)
+      ∀ r ∈ before.filter (fun r => r.condition.isNone), HoldsOver k range r)
     (fun b => b = true ↔ k.Observes m range)
     (by
       rintro ⟨it, proved⟩ ⟨before, same, flag, ok⟩
@@ -237,7 +237,7 @@ theorem observes_spec (m : descriptor.Method) (range) (regular : ∀ r ∈ m.req
         rw [flag]; exact ⟨fun h => ⟨h, ok⟩, fun h => h.1⟩
       case vc2.success.h_2.isTrue =>
         rw [Next.more ‹_› ‹_›] at same
-        exact passed_over same (by assumption) flag ok
+        exact passed_over (P := HoldsOver k range) same (by assumption) flag ok
       all_goals
         rw [Next.more ‹_› ‹_›] at same
         have turn := regular _ (by rw [same]; exact List.mem_append_right _ (List.mem_cons_self ..))
@@ -247,19 +247,19 @@ theorem observes_spec (m : descriptor.Method) (range) (regular : ∀ r ∈ m.req
           | exact bound_at turn rfl ‹Regular _ → (_ ↔ Lands _ _)›
         have here := by
           first
-          | exact covers_at (k := k) (at_root (range := range) ‹_›)
-          | exact covers_at (k := k) (at_resource (range := range) ‹_›)
-          | exact covers_at (k := k) (at_parent ‹_› ‹_›)
-          | exact covers_at (k := k) (at_parent_of ‹_› ‹_›)
+          | exact holds_at (k := k) (at_root (range := range) ‹_›)
+          | exact holds_at (k := k) (at_resource (range := range) ‹_›)
+          | exact holds_at (k := k) (at_parent ‹_› ‹_›)
+          | exact holds_at (k := k) (at_parent_of ‹_› ‹_›)
         first
-        | exact unobserved same ‹_› fun h => by
+        | exact unobserved (P := HoldsOver k range) same ‹_› fun h => by
             have := bound.mpr (here.mp h).1; contradiction
-        | exact unobserved same ‹_› fun h => by
+        | exact unobserved (P := HoldsOver k range) same ‹_› fun h => by
             have := ‹_ ↔ k.Universal _ _›.mpr (here.mp h).2.1; contradiction
-        | exact unobserved same ‹_› fun h => (here.mp h).2.2 (‹_ ↔ k.Private _ _›.mp ‹_›)
-        | exact observed same ‹_› ok (here.mpr ⟨bound.mp ‹_›, ‹_ ↔ k.Universal _ _›.mp ‹_›,
+        | exact unobserved (P := HoldsOver k range) same ‹_› fun h => (here.mp h).2.2 (‹_ ↔ k.Private _ _›.mp ‹_›)
+        | exact observed (P := HoldsOver k range) same ‹_› ok (here.mpr ⟨bound.mp ‹_›, ‹_ ↔ k.Universal _ _›.mp ‹_›,
             mt ‹_ ↔ k.Private _ _›.mpr ‹_›⟩)
-        | simpa only [true_iff] using observed same ‹_› ok (here.mpr ⟨bound.mp ‹_›, ‹_ ↔ k.Universal _ _›.mp ‹_›,
+        | simpa only [true_iff] using observed (P := HoldsOver k range) same ‹_› ok (here.mpr ⟨bound.mp ‹_›, ‹_ ↔ k.Universal _ _›.mp ‹_›,
             mt ‹_ ↔ k.Private _ _›.mpr ‹_›⟩))
   unfold server.observes_range server.observes_range_loop
   returned [walk]
