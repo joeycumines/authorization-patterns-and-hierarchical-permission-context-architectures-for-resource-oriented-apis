@@ -2,3 +2,4 @@
 /proof/.lake/
 /target/
 /tests/adopter/target/
+__pycache__/
