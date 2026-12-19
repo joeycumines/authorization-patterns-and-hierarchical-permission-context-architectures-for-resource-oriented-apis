@@ -26,7 +26,7 @@ theorem ready_bound {m : descriptor.Method} (ready : Ready m) : ServerCapacity.M
 /-- **Bounds.** An interpreted catalog is bounded. -/
 theorem interpret_bound {bytes : Slice Std.U8} {service : Str} {c : descriptor.Catalog}
     (interpreted : descriptor.register.Catalog.interpret bytes service = .ok (.Ok c)) : ServerCapacity.CatalogBound c :=
-  have ⟨ready, named⟩ := interpret_ready interpreted
+  have ⟨ready, named, _⟩ := interpret_ready interpreted
   ⟨named, fun m h => ready_bound (ready m h)⟩
 
 /-- **Termination and bounds.** For every method of an interpreted catalog and every body, binding returns

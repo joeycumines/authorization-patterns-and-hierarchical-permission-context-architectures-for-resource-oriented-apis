@@ -13,6 +13,70 @@ namespace AuthzProof.CatalogReady
 open Triple RequestTree Follow DescriptorSize ShapeReady MethodParts MethodReady
 open BindingParts (Ready)
 
+/-! ## Patterns -/
+
+section
+attribute [local spec high] extend_any split_any slice_any DescriptorSize.parts_spec
+attribute [local spec 1] whatever
+
+/-- Patterns no longer than the parser allows. -/
+def Brief (ps : alloc.vec.Vec domain.Pattern) : Prop := ∀ q ∈ ps.val, q.atoms.val.length ≤ 256
+
+theorem usize_eq (i j : Std.Usize) : (i = j) ↔ i.val = j.val := ⟨fun h => h ▸ rfl, UScalar.val_inj⟩
+
+theorem pattern_spec (t) : ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parse t
+    ⦃⇓? o => ⌜∀ q, o = .Ok q → q.atoms.val.length ≤ 256⌝⦄ := by
+  have walk := loop_partial
+    (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Atom × Std.Usize) =>
+      descriptor.geometry.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
+    (fun x => x.2.1.val.length ≤ 256) (fun o => ∀ q, o = .Ok q → q.atoms.val.length ≤ 256)
+    (by
+      rintro ⟨iter, v, n⟩ ok
+      dsimp only at ok ⊢
+      unfold descriptor.geometry.Pattern.parse_loop.body
+      returned
+      all_goals try simp only [usize_eq] at *
+      all_goals grind)
+  unfold descriptor.geometry.Pattern.parse descriptor.geometry.Pattern.parse_loop
+  returned [walk] <;> grind
+
+syntax "brief_walk" ident ident : tactic
+macro_rules
+  | `(tactic| brief_walk $f $g) => `(tactic| (
+      intro iter m ty parts pl nf ps hp
+      exact loop_partial
+        (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Pattern) =>
+          $f m ty parts pl nf x.1 x.2)
+        (fun x => Brief x.2) (fun o => ∀ r, o = .Ok r → Brief r.patterns)
+        (by
+          rintro ⟨iter, ps⟩ ok
+          dsimp only at ok ⊢
+          unfold $f
+          returned [pattern_spec] <;> grind [Brief]) (iter, ps) hp))
+
+theorem patterns_spec (m o b) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional m o b
+    ⦃⇓? r => ⌜∀ x, r = .Ok x → Brief x.patterns⌝⦄ := by
+  have walk0 : ∀ iter m ty parts pl nf ps, Brief ps →
+      ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop0 iter m ty parts pl nf ps
+      ⦃⇓? o => ⌜∀ r, o = .Ok r → Brief r.patterns⌝⦄ := by
+    brief_walk descriptor.geometry.Resource.read_optional_loop0.body x
+  have walk1 : ∀ iter m ty parts pl nf ps, Brief ps →
+      ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop1 iter m ty parts pl nf ps
+      ⦃⇓? o => ⌜∀ r, o = .Ok r → Brief r.patterns⌝⦄ := by
+    brief_walk descriptor.geometry.Resource.read_optional_loop1.body x
+  have walk2 : ∀ iter m ty parts pl nf ps, Brief ps →
+      ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop2 iter m ty parts pl nf ps
+      ⦃⇓? o => ⌜∀ r, o = .Ok r → Brief r.patterns⌝⦄ := by
+    brief_walk descriptor.geometry.Resource.read_optional_loop2.body x
+  have walk3 : ∀ iter m ty parts pl nf ps, Brief ps →
+      ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop3 iter m ty parts pl nf ps
+      ⦃⇓? o => ⌜∀ r, o = .Ok r → Brief r.patterns⌝⦄ := by
+    brief_walk descriptor.geometry.Resource.read_optional_loop3.body x
+  unfold descriptor.geometry.Resource.read_optional
+  returned [walk0, walk1, walk2, walk3] <;> grind [Brief]
+
+end
+
 attribute [local spec high] extend_any split_any slice_any string_spec strings_spec annotation_spec
   messages_spec option_spec merged_spec message_spec service_spec qualified_spec join_spec named_spec
 attribute [local spec] MethodReady.residual_spec
@@ -149,32 +213,38 @@ theorem vec_kept {α : Type} {i : core.clone.Clone α} {P : α → Prop} (keep :
 
 /-! ## Resources -/
 
-/-- A resource as read from a descriptor: every text fits, and so does its service name. -/
+/-- A resource as read from a descriptor: every text fits, and so do its service name and patterns. -/
 structure Good (r : descriptor.Resource) : Prop where
   fair : Fair r
   service : r.service.val.length ≤ 253
+  patterns : Brief r.patterns
 
 theorem good_service {r : descriptor.Resource} (h : Good r) : r.service.val.length ≤ 253 := h.service
 grind_pattern good_service => r.service
 
-theorem read_good (m o) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read m o
-    ⦃⇓? r => ⌜∀ x, r = .Ok x → Good x⌝⦄ :=
-  partial_iff.mpr fun _ _ e x same => ⟨of_ok (read_spec m o small) trivial e x same,
-    CatalogSize.resource_read_service_bound (same ▸ e)⟩
-
 theorem read_optional_good (m o b) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional m o b
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Good x⌝⦄ :=
   partial_iff.mpr fun _ _ e x same => ⟨of_ok (read_optional_spec m o b small) trivial e x same,
-    CatalogSize.resource_service_bound (same ▸ e)⟩
+    CatalogSize.resource_service_bound (same ▸ e), of_ok (patterns_spec m o b) trivial e x same⟩
+
+theorem read_good (m o) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read m o
+    ⦃⇓? r => ⌜∀ x, r = .Ok x → Good x⌝⦄ := read_optional_good m o true small
+
+theorem atom_same (a : domain.Atom) : domain.Atom.Insts.CoreCloneClone.clone a = .ok a := by
+  cases a <;> simp [domain.Atom.Insts.CoreCloneClone.clone, AuthzProof.textClone]
+
+theorem pattern_same (a : domain.Pattern) : domain.Pattern.Insts.CoreCloneClone.clone a = .ok a := by
+  unfold domain.Pattern.Insts.CoreCloneClone.clone
+  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr fun x _ => atom_same x]; rfl
+
+theorem resource_same (r : descriptor.Resource) : descriptor.Resource.Insts.CoreCloneClone.clone r = .ok r := by
+  unfold descriptor.Resource.Insts.CoreCloneClone.clone
+  simp only [AuthzProof.textClone, bind_ok]
+  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr fun x _ => pattern_same x]; rfl
 
 theorem good_clone (r : descriptor.Resource) (good : Good r) :
-    ⦃⌜True⌝⦄ descriptor.Resource.Insts.CoreCloneClone.clone r ⦃⇓? x => ⌜Good x⌝⦄ := by
-  have make := @Good.mk
-  have fair := resource_clone_spec r good.fair
-  have service : ⦃⌜True⌝⦄ descriptor.Resource.Insts.CoreCloneClone.clone r ⦃⇓? x => ⌜x.service = r.service⌝⦄ := by
-    unfold descriptor.Resource.Insts.CoreCloneClone.clone
-    returned <;> grind
-  exact partial_iff.mpr fun _ _ e => ⟨of_ok fair trivial e, by rw [of_ok service trivial e]; exact good.service⟩
+    ⦃⌜True⌝⦄ descriptor.Resource.Insts.CoreCloneClone.clone r ⦃⇓? x => ⌜Good x⌝⦄ :=
+  partial_iff.mpr fun _ _ e => by rw [resource_same] at e; cases e; exact good
 
 theorem good_to_vec (rs : Slice descriptor.Resource) (good : ∀ r ∈ rs.val, Good r) :
     ⦃⌜True⌝⦄ alloc.slice.Slice.to_vec descriptor.Resource.Insts.CoreCloneClone rs ⦃⇓? x => ⌜∀ r ∈ x.val, Good r⌝⦄ :=
@@ -483,10 +553,11 @@ theorem imports_fact {es rs a ms o os} (decoded : descriptor.schema.Schema.decod
   of_ok (imports_spec decoded (modest_fact decoded) es rs a ms entries (good_fair good) ready) trivial e
 
 set_option maxHeartbeats 4000000 in
-/-- Every method of an interpreted catalog is ready for binding, and its service name is bounded. -/
+/-- Every method of an interpreted catalog is ready for binding, its service name is bounded, and its
+    resources are as read. -/
 theorem interpret_ready {service : Str} {c : descriptor.Catalog}
     (interpreted : descriptor.register.Catalog.interpret bytes service = .ok (.Ok c)) :
-    (∀ m ∈ c.methods.val, Ready m) ∧ Authoring.ServiceBound c := by
+    (∀ m ∈ c.methods.val, Ready m) ∧ Authoring.ServiceBound c ∧ ∀ r ∈ c.resources.val, Good r := by
   have h := interpreted
   unfold descriptor.register.Catalog.interpret at h
   follow h
