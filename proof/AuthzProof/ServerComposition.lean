@@ -2467,7 +2467,7 @@ theorem authorize_batch_total
               rw [ho3]; simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ite_false, bind_ok]
               rw [hisPart]; simp only [ite_true, bind_ok]
               rw [hcr]; simp only [Bool.false_eq_true, ite_false, bind_ok]
-              rw [hbs],
+              rw [hbs]; rfl,
               answerRoom_err bs⟩
 
 /-! ## `authorize_settled` and `authorize_pending_wildcard` -/
@@ -2539,15 +2539,7 @@ private theorem authorize_settled_total
             plan.operation ⟨0, by decide⟩ = .ok src :=
           vec_index_usize_eq_ok plan.operation ⟨0, by decide⟩ hnonempty
         let addr := match plan.target with | none => src.address | some a => a
-        have haddr : (match plan.target with
-            | none => Result.ok (src, src.address)
-            | some a => Result.ok (src, a)) = Result.ok (src, addr) := by
-          cases hpt : plan.target <;> simp [addr, hpt]
-        have hstep_addr :
-            (match plan.target with
-              | none => Result.ok (src, src.address)
-              | some a => Result.ok (src, a)) = Result.ok (src, addr) := haddr
-        have hconcr : ∀ (target : name.Name), addr = .Concrete target →
+        have key : ∃ answer,
             (match addr with
               | .Unbound | .Wildcard _ | .Missing _ => do
                   let s1 ← server.Status.invalid_argument domain1
@@ -2579,96 +2571,70 @@ private theorem authorize_settled_total
                         allow_missing := plan.allow_missing,
                         validate_only := plan.validate_only,
                         invalid := plan.invalid,
-                        extra_keys := alloc.vec.Vec.new name.Text } })) =
-            (do
-              let kind ← server.read_kind method
-              let b1 ← server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq kind server.ReadKind.List
-              if b1 = true then do
-                let n ← name.Name.Insts.CoreCloneClone.clone target
-                let p ← server.complete obs (server.Effect.List n)
-                Result.ok (core.result.Result.Ok p)
-              else do
-                let rev ← name.Text.Insts.CoreConvertFromShared0Str.from revision
-                let sub ← name.Text.Insts.CoreCloneClone.clone caller.subject_context
-                let n ← name.Name.Insts.CoreCloneClone.clone target
-                let key ← name.Text.Insts.CoreCloneClone.clone src.permission.key
-                let den ← server.check_denial domain1 src
-                let opq ← core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText src.reported src.permission.key
-                Result.ok (core.result.Result.Ok {
-                  obligations := obs,
-                  next := .Read {
-                    «name» := n, effect := n, settled := true,
-                    revision := rev, subject := sub,
-                    predicates := alloc.vec.Vec.new name.Text,
-                    evaluations := alloc.vec.Vec.new policy.Evaluation,
-                    rules, errors := srv.errors, key := key,
-                    denial := den, «opaque» := opq,
-                    disclose_missing := true, kind := kind,
-                    allow_missing := plan.allow_missing,
-                    validate_only := plan.validate_only,
-                    invalid := plan.invalid,
-                    extra_keys := alloc.vec.Vec.new name.Text } })) := by
-          intro target ht; rw [ht]
+                        extra_keys := alloc.vec.Vec.new name.Text } })) = .ok answer ∧ AnswerHasRoom answer := by
+          cases ha_v : addr with
+          | Unbound | Wildcard _ | Missing _ =>
+            exact ⟨.Err (invalidArgument domain1),
+              by simp [ServerHelpers.invalid_argument_exact], answerRoom_err _⟩
+          | Concrete target =>
+            dsimp only
+            have hkind : ∃ k, server.read_kind method = .ok k := by
+              unfold server.read_kind
+              cases hm : method.address with
+              | some a =>
+                obtain ⟨rk, hrk⟩ := AuthzProof.Server.read_kind_for_total a.operation
+                exact ⟨rk, by simp [hrk]⟩
+              | none =>
+                unfold server.custom_read_kind
+                cases method.server_streaming
+                · obtain ⟨bd, hbd, _⟩ := has_delete_requirement_exact (alloc.vec.Vec.deref method.requirements)
+                  obtain ⟨bw, hbw, _⟩ := has_write_requirement_exact (alloc.vec.Vec.deref method.requirements)
+                  cases bd <;> cases bw <;>
+                    (simp only [alloc.vec.Vec.deref_eq] at hbd hbw ⊢;
+                     rw [hbd, bind_ok];
+                     first | exact ⟨.Delete, rfl⟩ | (rw [hbw, bind_ok]; exact ⟨_, rfl⟩))
+                · exact ⟨.OpenStream, rfl⟩
+            obtain ⟨k, hk⟩ := hkind
+            cases hkv : k with
+            | List =>
+              rw [hkv] at hk
+              exact ⟨.Ok { obligations := obs, next := .Complete ⟨vec1 (.List target), vec0⟩ },
+                by simp [hk, server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
+                  nameClone, server.complete, ServerHelpers.outcome_one_exact, ServerHelpers.vecOne, ServerHelpers.vecZero, vec1, vec0],
+                answerRoom_complete _ _⟩
+            | Read | Write | Delete | OpenStream =>
+              obtain ⟨denSt, _, hdenSt, _⟩ := check_denial_ok domain1 src (hcheckCap src (List.getElem_mem hnonempty))
+              refine ⟨.Ok {
+                obligations := obs,
+                next := .Read {
+                  «name» := target, effect := target, settled := true,
+                  revision := revision.bytes, subject := caller.subject_context,
+                  predicates := alloc.vec.Vec.new name.Text,
+                  evaluations := alloc.vec.Vec.new policy.Evaluation,
+                  rules, errors := srv.errors, key := src.permission.key,
+                  denial := denSt,
+                  «opaque» := decide (src.reported ≠ src.permission.key),
+                  disclose_missing := true, kind := k,
+                  allow_missing := plan.allow_missing,
+                  validate_only := plan.validate_only,
+                  invalid := plan.invalid,
+                  extra_keys := alloc.vec.Vec.new name.Text } }, ?_, ?_⟩
+              · simp [hk, server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq, server.ReadKind.read_discriminant,
+                  nameClone, textFrom, textClone, hdenSt, textNe_eq_ok, hkv]
+              · apply answerRoom_read
+                intro key hk'
+                simp [alloc.vec.Vec.new] at hk'
         simp only [Bool.false_eq_true, ite_false, alloc.vec.Vec.deref, hrng,
           core.option.Option.is_some, Option.isSome, hf, bind_ok]
         rw [hsrc]; dsimp only [bind_ok]
-        have haddr_rw : (match plan.target with
-          | none => Result.ok (src, src.address)
-          | some a => Result.ok (src, a)) = Result.ok (src, addr) := by
-          cases hpt : plan.target <;> simp [addr, hpt]
-        rw [haddr_rw]; dsimp only [bind_ok]
-        cases ha_v : addr with
-        | Unbound | Wildcard _ | Missing _ =>
-          exact ⟨.Err (invalidArgument domain1),
-            by simp [ServerHelpers.invalid_argument_exact], answerRoom_err _⟩
-        | Concrete target =>
-          rw [hconcr target ha_v]
-          have hkind : ∃ k, server.read_kind method = .ok k := by
-            unfold server.read_kind
-            cases hm : method.address with
-            | some a =>
-              obtain ⟨rk, hrk⟩ := AuthzProof.Server.read_kind_for_total a.operation
-              exact ⟨rk, by simp [hrk]⟩
-            | none =>
-              unfold server.custom_read_kind
-              cases method.server_streaming
-              · obtain ⟨bd, hbd, _⟩ := has_delete_requirement_exact (alloc.vec.Vec.deref method.requirements)
-                obtain ⟨bw, hbw, _⟩ := has_write_requirement_exact (alloc.vec.Vec.deref method.requirements)
-                cases bd <;> cases bw <;>
-                  (simp only [alloc.vec.Vec.deref_eq] at hbd hbw ⊢;
-                   rw [hbd, bind_ok];
-                   first | exact ⟨.Delete, rfl⟩ | (rw [hbw, bind_ok]; exact ⟨_, rfl⟩))
-              · exact ⟨.OpenStream, rfl⟩
-          obtain ⟨k, hk⟩ := hkind
-          cases hkv : k with
-          | List =>
-            rw [hkv] at hk
-            exact ⟨.Ok { obligations := obs, next := .Complete ⟨vec1 (.List target), vec0⟩ },
-              by simp [hk, server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
-                nameClone, server.complete, ServerHelpers.outcome_one_exact, ServerHelpers.vecOne, ServerHelpers.vecZero, vec1, vec0],
-              answerRoom_complete _ _⟩
-          | Read | Write | Delete | OpenStream =>
-            obtain ⟨denSt, _, hdenSt, _⟩ := check_denial_ok domain1 src (hcheckCap src (List.getElem_mem hnonempty))
-            refine ⟨.Ok {
-              obligations := obs,
-              next := .Read {
-                «name» := target, effect := target, settled := true,
-                revision := revision.bytes, subject := caller.subject_context,
-                predicates := alloc.vec.Vec.new name.Text,
-                evaluations := alloc.vec.Vec.new policy.Evaluation,
-                rules, errors := srv.errors, key := src.permission.key,
-                denial := denSt,
-                «opaque» := decide (src.reported ≠ src.permission.key),
-                disclose_missing := true, kind := k,
-                allow_missing := plan.allow_missing,
-                validate_only := plan.validate_only,
-                invalid := plan.invalid,
-                extra_keys := alloc.vec.Vec.new name.Text } }, ?_, ?_⟩
-            · simp [hk, server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq,
-                nameClone, textFrom, textClone, hdenSt, textNe_eq_ok, hkv]
-            · apply answerRoom_read
-              intro key hk'
-              simp [alloc.vec.Vec.new] at hk'
+        cases hpt : plan.target with
+        | none =>
+          simp only [addr, hpt, bind_ok] at key ⊢
+          generalize src.address = a at key ⊢
+          cases a <;> exact key
+        | some a =>
+          simp only [addr, hpt, bind_ok] at key ⊢
+          cases a <;> exact key
 
 theorem authorize_pending_wildcard_total
     (srv : server.Server) (method : descriptor.Method) (check : request.Check)
