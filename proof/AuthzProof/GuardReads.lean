@@ -867,6 +867,30 @@ theorem identifier_gives (column : descriptor.schema.Column) (fit : Fit column.o
   unfold descriptor.field_guards.identifier
   exact has_behavior_gives column fit _
 
+/-! ## The optional guard option -/
+
+def FieldAuthzDecl (s : Schema) (f : descriptor.schema.File) (column : descriptor.schema.Column) :
+    Ans (Option descriptor.field_guards.FieldAuthz) → Prop :=
+  Then (Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
+      (ascii "authz.v1.FieldAuthz")) fun o =>
+  match o with
+  | none => Ok none
+  | some record =>
+    Then (Ok (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1))) fun i =>
+    if i.val = 1 then
+      Then (Record.StringMeaning record (tag 2)) fun op =>
+        Pick (AuthzProof.Authoring.LowerCamel op)
+          (Ok (some { «class» := descriptor.AccessClass.Update, operation := op
+                      explicit_only := decide (num record (tag 3) ≠ 0) }))
+          (Refuse .InvalidField)
+    else if i.val = 2 then
+      Then (Record.StringMeaning record (tag 2)) fun op =>
+        Pick (AuthzProof.Authoring.LowerCamel op)
+          (Ok (some { «class» := descriptor.AccessClass.Admin, operation := op
+                      explicit_only := decide (num record (tag 3) ≠ 0) }))
+          (Refuse .InvalidField)
+    else Refuse .InvalidField
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
