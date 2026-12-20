@@ -1768,6 +1768,50 @@ theorem targets_length {s : Schema} {out : Vec Text} {xs : List descriptor.schem
       simp only [List.length_cons]
       omega
 
+theorem recursive_skip_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i j : Std.Usize}
+    {f : Text}
+    (here : queue.val[i.val]? = some f) (lt : i.val < queue.val.length)
+    (jv : j.val = i.val + 1) (notName : f ≠ name1) (mem : f ∈ seen.val) :
+    descriptor.field_guards.is_recursive_loop.body s name1 queue seen i =
+      .ok (.cont (queue, seen, j)) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Text) queue i = .ok f :=
+    index_known here
+  have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
+  have textEq : name.Text.Insts.CoreCmpPartialEqText.eq f name1 = .ok false := by
+    rw [AuthzProof.textEquality]
+    simp [notName]
+  obtain ⟨found, srun, sspec⟩ :=
+    CatalogRegisterMethodExact.field_text_contains_exact (alloc.vec.Vec.deref seen) f
+  have hf : found = true := sspec.mpr mem
+  unfold descriptor.field_guards.is_recursive_loop.body
+  dsimp only
+  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from lt), idx]
+  simp only [bind_ok, textClone]
+  rw [textEq]
+  simp only [Bool.false_eq_true, ite_false, bind_ok]
+  have srun' : descriptor.field_guards.text_contains seen f = .ok found := by
+    rwa [alloc.vec.Vec.deref_eq] at srun
+  rw [alloc.vec.Vec.deref_eq, srun', hf]
+  simp only [bind_ok, ↓reduceIte, Pure.pure, add]
+
+theorem recursive_found_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i : Std.Usize}
+    {f : Text}
+    (here : queue.val[i.val]? = some f) (lt : i.val < queue.val.length) (hit : f = name1) :
+    descriptor.field_guards.is_recursive_loop.body s name1 queue seen i = .ok (.done (.Ok true)) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Text) queue i = .ok f :=
+    index_known here
+  have textEq : name.Text.Insts.CoreCmpPartialEqText.eq f name1 = .ok true := by
+    rw [AuthzProof.textEquality]
+    simp [hit]
+  have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val + 1, by have := queue.bound; omega⟩ :=
+    UScalar.add_eq_ok_iff.mpr rfl
+  unfold descriptor.field_guards.is_recursive_loop.body
+  dsimp only
+  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from lt), idx]
+  simp only [bind_ok, textClone]
+  rw [textEq]
+  simp [add]
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
