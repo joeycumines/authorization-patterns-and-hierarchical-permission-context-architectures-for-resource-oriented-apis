@@ -1678,6 +1678,60 @@ theorem List.take_succ_getElem {α : Type} {l : List α} {n : Nat} (h : n < l.le
       rw [ih (by simpa using h)]
       rfl
 
+theorem nodup_length_le {l : List Text} {ms : List Message}
+    (nodup : l.Nodup) (wit : ∀ x ∈ l, ∃ m ∈ ms, m.name = x) : l.length ≤ ms.length := by
+  induction ms generalizing l with
+  | nil =>
+    cases l with
+    | nil => simp
+    | cons x xs =>
+      obtain ⟨m, hm, _⟩ := wit x (by simp)
+      cases hm
+  | cons m ms ih =>
+    by_cases h : m.name ∈ l
+    · obtain ⟨p, q, rfl⟩ := List.append_of_mem h
+      have parts := List.nodup_append.mp nodup
+      have nd : (p ++ q).Nodup := List.nodup_append.mpr
+        ⟨parts.1, (List.nodup_cons.mp parts.2.1).2,
+          fun a ha b hb => parts.2.2 a ha b (List.mem_cons_of_mem m.name hb)⟩
+      have notM : m.name ∉ p ++ q := by
+        rw [List.mem_append]
+        rintro (hp | hq)
+        · exact (parts.2.2 _ hp _ (by simp)) rfl
+        · exact (List.nodup_cons.mp parts.2.1).1 hq
+      have wit' : ∀ x ∈ p ++ q, ∃ m' ∈ ms, m'.name = x := by
+        intro x hx
+        rcases List.mem_append.mp hx with hp | hq
+        · obtain ⟨m', hm', hmn⟩ := wit x (List.mem_append_left _ hp)
+          refine ⟨m', ?_, hmn⟩
+          cases List.mem_cons.mp hm' with
+          | inl same =>
+            exfalso
+            have inside : m.name ∈ p := same ▸ (hmn.symm ▸ hp)
+            exact notM (List.mem_append_left _ inside)
+          | inr rest => exact rest
+        · obtain ⟨m', hm', hmn⟩ := wit x (List.mem_append_right _ (List.mem_cons_of_mem _ hq))
+          refine ⟨m', ?_, hmn⟩
+          cases List.mem_cons.mp hm' with
+          | inl same =>
+            exfalso
+            have inside : m.name ∈ q := same ▸ (hmn.symm ▸ hq)
+            exact (List.nodup_cons.mp parts.2.1).1 inside
+          | inr rest => exact rest
+      have len := ih nd wit'
+      simp only [List.length_append, List.length_cons] at len ⊢
+      omega
+    · have wit' : ∀ x ∈ l, ∃ m' ∈ ms, m'.name = x := by
+        intro x hx
+        obtain ⟨m', hm', hmn⟩ := wit x hx
+        refine ⟨m', ?_, hmn⟩
+        cases List.mem_cons.mp hm' with
+        | inl same => exact absurd (same ▸ hmn.symm ▸ hx) h
+        | inr rest => exact rest
+      have len := ih nodup wit'
+      simp only [List.length_cons]
+      omega
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
