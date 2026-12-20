@@ -933,15 +933,12 @@ impl Schema {
             }
             Standard::BatchGet => output.name == response && output.lists(&resource.message),
             Standard::BatchCreate | Standard::BatchUpdate => {
-                output.name == resource.message
-                    || is_operation
-                    || output.name == response && output.lists(&resource.message)
+                is_operation || output.name == response && output.lists(&resource.message)
             }
             Standard::BatchDelete => {
-                output.name == resource.message
-                    || output.name.is(b"google.protobuf.Empty")
+                output.name.is(b"google.protobuf.Empty")
                     || is_operation
-                    || output.name == response
+                    || output.name == response && output.lists(&resource.message)
             }
         }
     }

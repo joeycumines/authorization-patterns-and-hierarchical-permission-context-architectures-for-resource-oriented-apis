@@ -56,11 +56,14 @@ message Widget {
     (authz.v1.field) = { access_class: ADMIN operation: "setOwner" }
   ];
 }
+message BatchUpdateWidgetsResponse {
+  repeated Widget widgets = 1;
+}
 service WidgetService {
   option (authz.v1.service) = { required: true };
 
   rpc BatchUpdateWidgets(BatchUpdateWidgetsRequest)
-      returns (Widget) {
+      returns (BatchUpdateWidgetsResponse) {
     option (authz.v1.method) = { standard: {} };
   }
   rpc InspectAccessPolicy(InspectAccessPolicyRequest)

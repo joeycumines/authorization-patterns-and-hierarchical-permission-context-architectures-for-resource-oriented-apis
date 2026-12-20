@@ -1027,7 +1027,19 @@ fn an_explicit_batch_parent_must_be_the_parent_of_its_items() {
             &[
                 rec(4, &widget_message()),
                 rec(4, &request),
-                rec(4, &message_def("BatchDeleteWidgetsResponse", &[], &[])),
+                rec(
+                    4,
+                    &message_def(
+                        "BatchDeleteWidgetsResponse",
+                        &[repeated_field_def(
+                            "widgets",
+                            1,
+                            11,
+                            &[str_field(6, ".etag.v1.Widget")],
+                        )],
+                        &[],
+                    ),
+                ),
                 rec(6, &service),
             ],
         ));

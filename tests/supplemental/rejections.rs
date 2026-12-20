@@ -433,6 +433,46 @@ fn concat(parts: &[Vec<u8>]) -> Vec<u8> {
     parts.concat()
 }
 
+/// AIP-233 to AIP-235 fix the synchronous batch shapes: a batch create or
+/// update returns its resources in a repeated field, and a batch delete
+/// returns Empty, or that field when it soft-deletes. A bare resource, or a
+/// response without the field, is not a batch shape.
+#[test]
+fn synchronous_batch_responses_are_the_aip_shapes() {
+    let bare = |api: &mut Api| api.output = ".etag.v1.Widget";
+    rejects(
+        "a batch update returning a bare resource",
+        &batch_update(standard(&[])),
+        bare,
+    );
+    let names = repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]);
+    let delete = Api::get().with(|api| {
+        api.rpc = "BatchDeleteWidgets";
+        api.output = ".etag.v1.BatchDeleteWidgetsResponse";
+        api.messages = vec![child(
+            "BatchDeleteWidgetsResponse",
+            &[repeated_field_def(
+                "widgets",
+                1,
+                11,
+                &[of(".etag.v1.Widget")],
+            )],
+        )];
+        api.fields = vec![parent_request_field(), names];
+    });
+    rejects("a batch delete returning a bare resource", &delete, bare);
+    rejects(
+        "a batch delete response without the repeated field",
+        &delete,
+        |api| {
+            api.messages = vec![child(
+                "BatchDeleteWidgetsResponse",
+                &[field_def("note", 1, 9, &[])],
+            )];
+        },
+    );
+}
+
 #[test]
 fn streaming_requests_carry_no_requirements() {
     let custom = Api::custom(&[get_requirement()]);
