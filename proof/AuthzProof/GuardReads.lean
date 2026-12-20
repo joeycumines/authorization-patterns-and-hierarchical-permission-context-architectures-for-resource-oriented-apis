@@ -1111,6 +1111,35 @@ def DirectTargets (s : Schema) (name1 : Text) : Ans (Vec Text) → Prop :=
     (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
       o = .Err .UnresolvedType)
 
+theorem FirstMatch.mem {p : α → Prop} {xs : List α} {x : α}
+    (h : CatalogInterpret.FirstMatch p xs (some x)) : x ∈ xs := by
+  induction xs generalizing x with
+  | nil => exact h.elim
+  | cons y ys ih =>
+    simp only [CatalogInterpret.FirstMatch] at h
+    rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
+    · simp
+    · exact List.mem_cons_of_mem _ (ih h)
+
+theorem FirstMatch.some_name {p : α → Prop} {xs : List α} {x : α}
+    (h : CatalogInterpret.FirstMatch p xs (some x)) : p x := by
+  induction xs generalizing x with
+  | nil => exact h.elim
+  | cons y ys ih =>
+    simp only [CatalogInterpret.FirstMatch] at h
+    rcases h with ⟨py, rfl⟩ | ⟨_, h⟩
+    · exact py
+    · exact ih h
+
+theorem DirectTargets.message {s : Schema} {name1 : Text} {ts : Vec Text}
+    (h : DirectTargets s name1 (.Ok ts)) : ∃ m ∈ s.messages.val, m.name = name1 := by
+  rcases h with ⟨message, first, _⟩ | ⟨noneFirst, same⟩
+  · refine ⟨message, ?_, ?_⟩
+    · exact FirstMatch.mem (p := fun m : Message => m.name = name1) first
+    · exact FirstMatch.some_name (p := fun m : Message => m.name = name1) first
+  · cases same
+
+
 theorem FirstMatch.some_unique {p : α → Prop} {xs : List α} {x y : α}
     (h : CatalogInterpret.FirstMatch p xs (some x)) (k : CatalogInterpret.FirstMatch p xs (some y)) :
     x = y := by
@@ -1890,6 +1919,26 @@ theorem recursive_finish_body {s : Schema} {name1 : Text} {queue seen : Vec Text
   unfold descriptor.field_guards.is_recursive_loop.body
   dsimp only
   rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len queue from Nat.not_lt_of_le over)]
+
+theorem List.take_append_of_le {α : Type} {l₁ l₂ : List α} {n : Nat} (h : n ≤ l₁.length) :
+    (l₁ ++ l₂).take n = l₁.take n := by
+  induction l₁ generalizing n with
+  | nil => simp at h; simp [h]
+  | cons a as ih =>
+    cases n with
+    | zero => simp
+    | succ k =>
+      simp only [List.cons_append, List.take_succ_cons]
+      rw [ih (by simpa using h)]
+
+def SearchInv (s : Schema) (name1 : Text) (queue seen : Vec Text) (i : Std.Usize) : Prop :=
+  i.val ≤ queue.val.length ∧
+  name1 ∉ seen.val ∧
+  name1 ∉ queue.val.take i.val ∧
+  seen.val.Nodup ∧
+  (∀ x ∈ seen.val, ∃ m ∈ s.messages.val, m.name = x) ∧
+  queue.val.length + (s.messages.val.length - seen.val.length + 1) * 4096 < UScalarTy.Usize.size
+
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
