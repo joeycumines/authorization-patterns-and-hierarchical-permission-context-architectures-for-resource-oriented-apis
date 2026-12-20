@@ -1042,6 +1042,48 @@ theorem field_authz_gives {s : Schema} (linked : Linked s) {file : Std.Usize} {f
       rw [h]
       exact .inr ⟨err, errp, rfl⟩
 
+def Qualifies (a b : Text) : Ans Text → Prop :=
+  fun o => ∃ out, o = .Ok out ∧ AuthzProof.SchemaDecodeExact.Qualified a b out
+
+def PermissionFor (a : descriptor.field_guards.FieldAuthz) (r : Resource) : Ans descriptor.Permission → Prop :=
+  Pick (r.plural.val = []) (Refuse .ConflictingPlural) <|
+  Then (Qualifies r.plural a.operation) fun key =>
+  Ok (⟨key, r.resource_type, a.operation, a.class, a.explicit_only⟩ : descriptor.Permission)
+
+theorem permission_for_gives (a : descriptor.field_guards.FieldAuthz) (r : Resource)
+    (room : r.plural.val.length + 1 + a.operation.val.length < UScalarTy.Usize.size) :
+    Gives Eq (descriptor.field_guards.permission_for a r) (PermissionFor a r) := by
+  unfold descriptor.field_guards.permission_for PermissionFor
+  rw [textIsEmpty]
+  cases hb : decide (r.plural.val = []) with
+  | true =>
+    rw [pick_true (of_decide_eq_true hb)]
+    exact ret rfl
+  | false =>
+    have e : r.plural.val ≠ [] := of_decide_eq_false hb
+    rw [pick_false e]
+    obtain ⟨q, run, spec⟩ := AuthzProof.SchemaDecodeExact.qualified_total r.plural a.operation
+      (by simpa using room)
+    rw [run]
+    simp only [bind_ok, textClone]
+    let value : descriptor.Permission := ⟨q, r.resource_type, a.operation, a.class, a.explicit_only⟩
+    have base : Gives Eq (.ok (.Ok value : Ans descriptor.Permission))
+        (· = (.Ok value : Ans descriptor.Permission)) := ret rfl
+    refine base.same ?_
+    intro b'
+    constructor
+    · rintro (⟨key, p, qq⟩ | ⟨err, p, bad⟩)
+      · obtain ⟨out, e, spec'⟩ := p
+        cases e
+        have keq : key = q := AuthzProof.SchemaDecodeExact.Qualified.unique spec' spec
+        cases keq
+        exact qq
+      · obtain ⟨out, e, _⟩ := p
+        cases e
+    · intro h
+      rw [h]
+      exact Or.inl ⟨q, ⟨q, rfl, spec⟩, rfl⟩
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
@@ -1050,4 +1092,5 @@ end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.output_only_gives
 #print axioms AuthzProof.SchemaRules.identifier_gives
 #print axioms AuthzProof.SchemaRules.field_authz_gives
+#print axioms AuthzProof.SchemaRules.permission_for_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
