@@ -123,6 +123,7 @@ public import AuthzProof.CombineReads
 public import AuthzProof.AvailableReads
 public import AuthzProof.GuardReads
 public import AuthzProof.GuardCycles
+public import AuthzProof.GuardValidation
 public import AuthzProof.CatalogRegisterResourceExact
 public import AuthzProof.SchemaDecodeColumnExact
 public import AuthzProof.RequestJsonParserComplete
