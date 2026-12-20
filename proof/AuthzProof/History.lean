@@ -18,9 +18,23 @@ inductive Trace (step : S → I → O × S → Prop) : S → List I → List (O 
   | cons {s i o is os last} : step s i o → Trace step o.2 is os last →
       Trace step s (i :: is) (o :: os) last
 
+theorem Trace.append {step : S → I → O × S → Prop} {s is os mid js ps last}
+    (left : Trace step s is os mid) (right : Trace step mid js ps last) :
+    Trace step s (is ++ js) (os ++ ps) last := by
+  induction left with
+  | nil => exact right
+  | cons first _ ih => exact .cons first (ih right)
+
 def Executes (call : S → I → Result (O × S)) (s : S) (i : I) (o : O × S) :=
   call s i = .ok o
 
+/-- To extend a protocol, add its input and observable reply to the call
+wrapper, then describe each allowed result and state by a law constructor.
+Prove that some constructor applies, each constructor executes, and
+each preserves the invariant. Determinism of the generated call gives
+uniqueness and the converse for free. For a protocol allowing several
+outcomes, include the choice in the explicit environment before using
+this exact theorem. See ClientHistory.client_history for the instantiation. -/
 theorem compose (call : S → I → Result (O × S)) (law : S → I → O × S → Prop) (inv : S → Prop)
     (enabled : ∀ s, inv s → ∀ i, ∃ o, law s i o)
     (sound : ∀ {s i o}, law s i o → inv s → call s i = .ok o)

@@ -1,7 +1,6 @@
 module
 public import AuthzProof.ClientLaws
 public import AuthzProof.Pattern
-public import AuthzProof.ShapeBound
 public import AuthzProof.History
 
 /-! §4.4. The client generation is a mathematical counter. Its private
@@ -94,7 +93,8 @@ private theorem copy_digits (v : alloc.vec.Vec Std.U8) (xs : Bytes)
       rw [UScalar.sub_of_le _ _ (show 1 ≤ i.val by omega)]
       exact congrArg Result.ok (UScalar.val_inj (by change i.val - 1 = xs.length; omega))
     have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v j = .ok b := by
-      rw [ShapeBound.index_eq _ _ (by simp [eq,j])]
+      change Slice.index_usize v j = .ok b
+      rw [Slice.index_usize_of_lt v j (by simp [eq,j])]
       have atB : v.val[j.val]? = some b := by
         rw [eq, List.getElem?_append_right (by simp [j])]
         simp [j]
@@ -678,6 +678,7 @@ theorem cancelled_receive {c as p q ticket next inputs outputs last}
     exact (stable hp (by unfold counter; rw [he])).2 cancelled
 
 #print axioms cancelled_receive
+
 /-- Compose both sides of the issue point, starting at the public constructor.
 The premises record the observed calls and the intervening cancellation.
 In particular the host owes no generation or ticket invariant. -/
@@ -697,4 +698,72 @@ theorem late_reply {cat session retention start before prior c as p q ticket nex
   exact cancelled_receive (eq.symm ▸ ready) issued suffixTrace cancelled response now
 
 #print axioms late_reply
+
+/-- An unconditional public scenario. A fetch is attempted between arbitrary
+histories. The host then reports an authoritative denial, may run any
+further calls, and delivers the old response if a ticket was issued.
+The denial can concern any scope. Even a subsequent successful fetch
+cannot let the old reply replace the new pending request. -/
+theorem denial_history (cat : descriptor.Catalog) (session : name.Text) (retention : client.Retention)
+    (before : List Input) (anchors : Anchors) (maximum : context.Profile)
+    (intervening : List Input) (scope : Option name.Name) (after : List Input)
+    (response : context.Response) (now : freshness.Timestamp) :
+    ∃ start prior c reply next middle current cleared later last,
+      client.Client.new cat session retention = .ok start ∧
+      Trace (Executes call) start before prior c ∧ Trace Law start before prior c ∧
+      client.Client.dispatch c anchors maximum = .ok (reply,next) ∧
+      (∀ r t, client.Client.dispatch c anchors maximum = .ok (r,t) ↔
+        Law c (.dispatch anchors maximum) (some r,t)) ∧
+      Trace (Executes call) next intervening middle current ∧ Trace Law next intervening middle current ∧
+      client.Client.note_authoritative_denial current scope = .ok cleared ∧
+      cleared = {current with pending := false,history := alloc.vec.Vec.new _} ∧
+      Trace (Executes call) cleared after later last ∧ Trace Law cleared after later last ∧ Ready last ∧
+      match reply with
+      | .Err _ => next = c
+      | .Ok (_,ticket) => client.Client.receive last ticket response now =
+          .ok (⟨false,false,.None,⟨0,by decide⟩⟩,last) := by
+  obtain ⟨start,prior,c,init,_,pre,hc,exactPre⟩ := client_history cat session retention before
+  obtain ⟨⟨opt,next⟩,law⟩ := enabled c hc (.dispatch anchors maximum)
+  have run := law.exec hc
+  have actual : ∃ r, client.Client.dispatch c anchors maximum = .ok (r,next) ∧ opt = some r := by
+    simp only [call] at run
+    cases eq : client.Client.dispatch c anchors maximum with
+    | ok pair =>
+      obtain ⟨r,t⟩ := pair
+      rw [eq,bind_ok] at run
+      change Result.ok (some r,t) = Result.ok (opt,next) at run
+      cases Result.ok.inj run
+      exact ⟨r,rfl,rfl⟩
+    | _ => rw [eq] at run; cases run
+  obtain ⟨reply,dispatch,rfl⟩ := actual
+  have exactDispatch : ∀ r t, client.Client.dispatch c anchors maximum = .ok (r,t) ↔
+      Law c (.dispatch anchors maximum) (some r,t) := by
+    intro r t
+    rw [dispatch]
+    constructor
+    · intro eq; cases Result.ok.inj eq; exact law
+    · intro valid
+      have eq := Result.ok.inj (run.symm.trans (valid.exec hc))
+      cases eq
+      rfl
+  have hn : Ready next := (law.preserves hc).1
+  obtain ⟨middle,current,mid,hm,exactMid⟩ := compose call Law Ready enabled Law.exec
+    (fun step h => (step.preserves h).1) next hn intervening
+  let cleared := {current with pending := false,history := alloc.vec.Vec.new _}
+  have clearedReady : Ready cleared := hm
+  obtain ⟨later,last,post,hl,exactPost⟩ := compose call Law Ready enabled Law.exec
+    (fun step h => (step.preserves h).1) cleared clearedReady after
+  refine ⟨start,prior,c,reply,next,middle,current,cleared,later,last,init,pre,
+    (exactPre _ _).1.mp pre,dispatch,exactDispatch,mid,(exactMid _ _).1.mp mid,
+    rfl,rfl,post,(exactPost _ _).1.mp post,hl,?_⟩
+  cases reply with
+  | Err => cases law <;> rfl
+  | Ok pair =>
+    obtain ⟨q,ticket⟩ := pair
+    have tail : Trace (Executes call) current (.deny scope :: after) ((none,cleared) :: later) last :=
+      .cons rfl post
+    exact cancelled_receive hc dispatch (mid.append tail)
+      (.inr (.inl ⟨scope, List.mem_append_right _ (List.mem_cons_self ..)⟩)) response now
+
+#print axioms denial_history
 end AuthzProof.ClientHistory

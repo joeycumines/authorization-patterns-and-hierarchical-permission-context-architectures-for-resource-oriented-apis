@@ -3,7 +3,7 @@ import AuthzProof.KernelReduction
 import AuthzProof.ComputationAudit
 
 /-! §4.4. A refused duplicate preserves the first pending request.
-A second successful fetch replaces it. A late response to the first
+An authoritative denial cancels it before the next fetch. A late response to the first
 must leave the second pending. Include all replies and client states. -/
 open Aeneas.Bounded authz
 namespace ClientHistoryCheck
@@ -26,16 +26,17 @@ def response : context.Response :=
 abbrev Fetch := AuthzProof.ClientHistory.Reply × client.Client
 abbrev Received := client.Receipt × client.Client
 
-def execution : Result (client.Client × Fetch × Fetch × Fetch × Option Received) := do
+def execution : Result (client.Client × Fetch × Fetch × client.Client × Fetch × Option Received) := do
   let initial ← client.Client.new catalog session .Multi
   let first ← client.Client.dispatch initial anchors .GrantShaped
   let refused ← client.Client.dispatch first.2 ⟨[root,root],by decide⟩ .GrantShaped
-  let second ← client.Client.dispatch refused.2 anchors .GrantShaped
+  let cleared ← client.Client.note_authoritative_denial refused.2 none
+  let second ← client.Client.dispatch cleared anchors .GrantShaped
   match first.1 with
-  | .Err _ => return (initial,first,refused,second,none)
+  | .Err _ => return (initial,first,refused,cleared,second,none)
   | .Ok (_,ticket) =>
     let receipt ← client.Client.receive second.2 ticket response now
-    return (initial,first,refused,second,some receipt)
+    return (initial,first,refused,cleared,second,some receipt)
 
 def initial : client.Client :=
   ⟨catalog,session,.Multi,⟨[],by decide⟩,false,none,none,none,⟨[],by decide⟩⟩
@@ -47,7 +48,8 @@ def sent (v : alloc.vec.Vec Std.U8) : Fetch :=
   (.Ok (⟨service,anchors,.GrantShaped,none⟩, ⟨service,session,v,.GrantShaped,none,false⟩),pending v)
 
 kernel_reduction late :
-    execution = .ok (initial,sent one,(.Err .DuplicateAnchor,pending one),sent two,
+    execution = .ok (initial,sent one,(.Err .DuplicateAnchor,pending one),
+      {initial with generation := one},sent two,
       some (⟨false,false,.None,⟨0,by decide⟩⟩,pending two))
 
 def carry := client.Client.dispatch (pending ⟨[⟨255,by decide⟩],by decide⟩) anchors .GrantShaped
@@ -60,13 +62,19 @@ def exhausted := client.Client.dispatch maximum anchors .GrantShaped
 kernel_reduction exhausted_checked :
     exhausted = .ok (.Err .GenerationExhausted,maximum)
 
+def switched := client.Client.sign_in maximum service
+kernel_reduction switched_checked :
+    switched = .ok {maximum with session := service, pending := false}
+
+#print axioms switched_checked
 #print axioms late
 #print axioms carry_checked
 #print axioms exhausted_checked
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
-  #[``execution, ``carry, ``exhausted, ``sent, ``client.Client.sign_in,
+  #[``execution, ``carry, ``exhausted, ``sent, ``switched,
     ``client.Client.refresh_catalog, ``client.Client.note_authoritative_denial])
 #reduce execution
 #reduce carry
 #reduce exhausted
+#reduce switched
 end ClientHistoryCheck
