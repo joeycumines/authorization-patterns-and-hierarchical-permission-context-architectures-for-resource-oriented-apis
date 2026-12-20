@@ -1355,6 +1355,26 @@ theorem direct_targets_gives (s : Schema) (name1 : Text) :
         exact Or.inl ⟨m, spec, go⟩
     exact scan.same same
 
+/-- A message type one writable field leads into. -/
+def Target (s : Schema) (a b : Text) : Prop :=
+  ∃ m, CatalogInterpret.FirstMatch (fun m : Message => m.name = a) s.messages.val (some m) ∧
+    ∃ column ∈ m.fields.val, column.kind.val = 11 ∧ column.type_name = some b ∧
+      ∃ m', CatalogInterpret.FirstMatch (fun m : Message => m.name = b) s.messages.val (some m')
+
+/-- Reachability through writable message fields. -/
+inductive Reaches (s : Schema) : Text → Text → Prop
+  | refl (n) : Reaches s n n
+  | step {a b c} : Target s a b → Reaches s b c → Reaches s a c
+
+theorem Reaches.trans {s : Schema} {a b c : Text} (h : Reaches s a b) (k : Reaches s b c) :
+    Reaches s a c := by
+  induction h with
+  | refl => exact k
+  | step one rest ih => exact .step one (ih k)
+
+/-- A message type can reach itself through at least one field. -/
+def Recursive (s : Schema) (name1 : Text) : Prop := ∃ b, Target s name1 b ∧ Reaches s b name1
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
