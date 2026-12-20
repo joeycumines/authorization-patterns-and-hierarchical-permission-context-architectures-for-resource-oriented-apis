@@ -640,7 +640,106 @@ theorem bytes_turn_err {column : descriptor.schema.Column} {out : Vec Std.U64} {
         rw [BehaviorStep, ite_eq_left hnum, hv]
         exact Or.inr ⟨err, fin, rfl⟩)
 
+theorem behaviors_scan (column : descriptor.schema.Column) (fuel : Nat) (i : Std.Usize) (out : Vec Std.U64)
+    (le : i.val ≤ column.options.fields.val.length)
+    (room : out.val.length + FieldsWeight (column.options.fields.val.drop i.val) < UScalarTy.Usize.size)
+    (budget : column.options.fields.val.length - i.val < fuel) :
+    Gives Eq (iterate (fun x : Vec Std.U64 × Std.Usize =>
+      descriptor.field_guards.behaviors_loop.body column x.1 x.2) fuel (out, i))
+      (Goes BehaviorStep Ok out (column.options.fields.val.drop i.val)) := by
+  induction fuel generalizing i out with
+  | zero => omega
+  | succ n ih =>
+    by_cases lt : i.val < column.options.fields.val.length
+    · generalize hf : column.options.fields.val[i.val] = f
+      have here : column.options.fields.val[i.val]? = some f := by rw [← hf]; exact List.getElem?_eq_getElem lt
+      let j : Std.Usize := ⟨i.val + 1, by have := column.options.fields.bound; omega⟩
+      have jv : j.val = i.val + 1 := rfl
+      have drop : column.options.fields.val.drop i.val =
+          f :: column.options.fields.val.drop j.val := by
+        rw [← hf, List.drop_eq_getElem_cons lt]
+      have weight : FieldsWeight (f :: column.options.fields.val.drop j.val) =
+          FieldWeight f + FieldsWeight (column.options.fields.val.drop j.val) := rfl
+      have roomAt : out.val.length + FieldsWeight (f :: column.options.fields.val.drop j.val) <
+          UScalarTy.Usize.size := by rw [← drop]; exact room
+      have finish (next : Vec Std.U64)
+          (body : descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)))
+          (rel : Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
+            Goes BehaviorStep Ok next (column.options.fields.val.drop j.val))
+          (grow : next.val.length ≤ out.val.length + FieldWeight f) : Gives Eq
+            (iterate (fun x : Vec Std.U64 × Std.Usize =>
+              descriptor.field_guards.behaviors_loop.body column x.1 x.2) (n + 1) (out, i))
+            (Goes BehaviorStep Ok out (column.options.fields.val.drop i.val)) := by
+        rw [iterate_step (x := (out, i)) (x' := (next, j)) body, drop, rel]
+        exact ih j next (by rw [jv]; omega) (by
+          have keep := roomAt
+          rw [weight] at keep
+          omega) (by rw [jv]; omega)
+      cases hv : f.value with
+      | Varint value =>
+        by_cases hnum : f.number = tag 1052
+        · exact finish _ (varint_turn here lt hv jv hnum roomAt).choose_spec.1
+            (varint_turn here lt hv jv hnum roomAt).choose_spec.2.1
+            (varint_turn here lt hv jv hnum roomAt).choose_spec.2.2
+        · obtain ⟨next, body, rel, grow⟩ := number_skip here lt jv hnum
+          exact finish next body rel grow
+      | Bytes bytes =>
+        by_cases hnum : f.number = tag 1052
+        · obtain ⟨c, b, e, v, q⟩ := unpack_gives bytes
+          cases c with
+          | Ok vals =>
+            obtain ⟨next, body, rel, grow⟩ := bytes_turn_ok here lt hv jv hnum roomAt e ((q (.Ok vals)).mpr v)
+            exact finish next body rel grow
+          | Err err =>
+            obtain ⟨body, rel⟩ := bytes_turn_err here lt hv jv hnum e ((q (.Err err)).mpr v)
+            rw [iterate_done body, drop, rel]
+            exact ret rfl
+        · obtain ⟨next, body, rel, grow⟩ := number_skip here lt jv hnum
+          exact finish next body rel grow
+      | Fixed64 x =>
+        obtain ⟨next, body, rel, grow⟩ := skip_turn here lt jv hv (by simp) (by simp)
+        exact finish next body rel grow
+      | Start =>
+        obtain ⟨next, body, rel, grow⟩ := skip_turn here lt jv hv (by simp) (by simp)
+        exact finish next body rel grow
+      | End =>
+        obtain ⟨next, body, rel, grow⟩ := skip_turn here lt jv hv (by simp) (by simp)
+        exact finish next body rel grow
+      | Fixed32 x =>
+        obtain ⟨next, body, rel, grow⟩ := skip_turn here lt jv hv (by simp) (by simp)
+        exact finish next body rel grow
+    · have drop : column.options.fields.val.drop i.val = [] := by rw [List.drop_eq_nil_iff]; omega
+      have body : descriptor.field_guards.behaviors_loop.body column out i = .ok (.done (.Ok out)) := by
+        unfold descriptor.field_guards.behaviors_loop.body
+        dsimp only
+        rw [ite_eq_right (show ¬ i < column.options.fields.len from lt)]
+      rw [iterate_done body, drop]
+      exact (ret rfl).same fun o =>
+        ⟨fun h => by cases h with | nil h => exact h, fun h => Goes.nil h⟩
+
+theorem behaviors_gives (column : descriptor.schema.Column) (fit : Fit column.options) :
+    Gives Eq (descriptor.field_guards.behaviors column)
+      (Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val) := by
+  unfold descriptor.field_guards.behaviors
+  have room : (alloc.vec.Vec.new Std.U64).val.length +
+      FieldsWeight (column.options.fields.val.drop (⟨0, by decide⟩ : Std.Usize).val) < UScalarTy.Usize.size := by
+    have small := weight_le_cost column.options.fields.val
+    have fitted : SchemaTotalBound.allCost column.options.fields.val ≤ 16777216 := fit
+    have bound := column.options.fields.bound
+    simp only [alloc.vec.Vec.new, List.length_nil, Nat.zero_add, List.drop_zero]
+    have big : 16777216 < UScalarTy.Usize.size := by decide
+    omega
+  have run := behaviors_scan column UScalarTy.Usize.size (⟨0, by decide⟩ : Std.Usize)
+    (alloc.vec.Vec.new Std.U64) (by simp) room (by simpa using column.options.fields.bound)
+  show Gives Eq (iterate (fun x : Vec Std.U64 × Std.Usize =>
+    descriptor.field_guards.behaviors_loop.body column x.1 x.2)
+    (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val)
+    (alloc.vec.Vec.new Std.U64, ⟨0, by decide⟩)) _
+  simpa using run
+
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
+#print axioms AuthzProof.SchemaRules.behaviors_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
