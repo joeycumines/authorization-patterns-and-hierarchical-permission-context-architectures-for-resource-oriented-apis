@@ -8,6 +8,7 @@ public import AuthzProof.Preview
 public import AuthzProof.NameParse
 public import AuthzProof.ServerFlow
 public import AuthzProof.GrantRules
+public import AuthzProof.PlanRules
 
 /-! What a call must be answered, in the order the contract gives its rules (§4.3, §4.4).
 
@@ -442,6 +443,20 @@ end Case
 
 /-! ## Any call -/
 
+/-- What the request's bytes decode to, or the error they decode with. -/
+def Decodes (s : descriptor.schema.Schema) (m : descriptor.Method) (body : request.Body)
+    (o : core.result.Result request.Message request.DecodeError) : Prop :=
+  match body with
+  | .Protobuf b => request.binary.decode s m (alloc.vec.Vec.deref b) = .ok o
+  | .ProtoJson b => request.json.decode s m (alloc.vec.Vec.deref b) = .ok o
+
+/-- The plan a body asks for, by the rules of §§4.1 to 4.5. A body that does not decode has none. -/
+def BodyPlan (s : descriptor.schema.Schema) (m : descriptor.Method) (body : request.Body) (aliases : List alias.Alias)
+    (r : core.result.Result request.Plan request.DecodeError) : Prop :=
+  ∃ o, Decodes s m body o ∧ match o with
+    | .Err e => r = .Err e
+    | .Ok message => ∃ plan, r = .Ok plan ∧ PlanRules.Plans message m aliases plan
+
 /-- Every way the server may answer a call. -/
 def Answered (srv : server.Server) (caller : server.Caller) (call : request.Call) (revision : Str)
     (aliases : Slice alias.Alias) : Reply → Prop :=
@@ -460,7 +475,7 @@ def Answered (srv : server.Server) (caller : server.Caller) (call : request.Call
          When (revision.bytes.val = []) (Refuse (Fault domain)) <|
          When (Grants.Faulty srv.policy srv.catalog caller srv.projection) (Refuse (Fault domain)) fun r =>
           ∃ rules : alloc.vec.Vec policy.Rule, Grants.Rules srv.policy srv.catalog caller rules.val ∧
-            ∃ bound, request.bind_with_aliases srv.catalog.schema m call.body aliases = .ok bound ∧
+            ∃ bound, BodyPlan srv.catalog.schema m call.body aliases.val bound ∧
               match bound with
               | .Err _ => Refuse (Denial domain (ServerHelpers.methodKeySpec m) []) r
               | .Ok plan => Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) r
@@ -726,7 +741,8 @@ theorem Batch.unique {plan} : Unique (k.Batch plan) := by
 end Case
 
 /-- **Functionality.** The contract's rules never admit two answers to one call. -/
-theorem Answered.unique {srv caller call revision aliases} :
+theorem Answered.unique {srv caller call revision aliases}
+    (one : ∀ m, Unique (BodyPlan srv.catalog.schema m call.body aliases.val)) :
     Unique (Answered srv caller call revision aliases) := by
   refine .when (fun _ => .refuse Fixed.unique) fun _ => .when (fun _ => .refuse Denial.unique) fun _ => ?_
   rintro x y ⟨m, hm, hx⟩ ⟨n, hn, hy⟩
@@ -741,7 +757,7 @@ theorem Answered.unique {srv caller call revision aliases} :
       fun _ => .when (fun _ => .refuse Fixed.unique) fun _ => ?_) x y hx hy
     rintro x y ⟨g, hg, b, hb, hx⟩ ⟨g', hg', b', hb', hy⟩
     cases Slice.val_inj (hg.unique hg')
-    cases hb.symm.trans hb'
+    cases one m _ _ hb hb'
     split at hx
     · exact Unique.refuse Denial.unique x y hx hy
     · exact Unique.when (fun _ => Case.Batch.unique) (fun _ => Case.Singular.unique) x y hx hy

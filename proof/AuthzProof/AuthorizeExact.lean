@@ -1,6 +1,7 @@
 module
 public import AuthzProof.AnswerCall
 public import AuthzProof.AuthorizeReturns
+public import AuthzProof.PlanLaw
 
 /-! Authorization answers every call, and answers it as the contract says.
 
@@ -93,11 +94,12 @@ theorem authorize_exact {bytes : Slice Std.U8} {service : Str} {c : descriptor.C
     rw [(Triple.of_ok (Registered.register_spec bound (Registered.interpret_patterns interpreted) p m h e) trivial registered srv rfl).1]
   have regular : ∀ m ∈ srv.catalog.methods.val, ∀ r ∈ m.requirements.val, Alternation.Regular r.binding.patterns.val :=
     same ▸ fun m hm r hr => (((CatalogReady.interpret_ready interpreted).1 m hm).requirements r hr).regular
+  have ready : ∀ m ∈ srv.catalog.methods.val, BindingParts.Ready m := same ▸ (CatalogReady.interpret_ready interpreted).1
   have service : Authoring.ServiceBound srv.catalog := same ▸ (CatalogReady.interpret_ready interpreted).2.1
   obtain ⟨answer, run⟩ := Registered.authorize_returns interpreted registered caller call revision aliases
     (fun a ha n hn => (names a ha n hn).light) memory
   have sound := fun {r} (run : server.Server.authorize_with_aliases srv caller call revision aliases = .ok r) =>
-    Triple.of_ok (Answer.answered_spec srv caller call revision aliases regular service) trivial run
-  exact ⟨answer, run, fun r => ⟨sound, fun right => Answer.Answered.unique _ _ (sound run) right ▸ run⟩⟩
+    Triple.of_ok (Answer.answered_spec srv caller call revision aliases regular service fun m hm _ => PlanLaw.binds (ready m hm)) trivial run
+  exact ⟨answer, run, fun r => ⟨sound, fun right => Answer.Answered.unique (fun _ => PlanLaw.BodyPlan.unique) _ _ (sound run) right ▸ run⟩⟩
 
 end AuthzProof
