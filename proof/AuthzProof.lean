@@ -133,3 +133,4 @@ public import AuthzProof.StandardReads
 public import AuthzProof.ImplementedReads
 public import AuthzProof.RpcReads
 public import AuthzProof.LocalMethodDeclared
+public import AuthzProof.ShapeReads
