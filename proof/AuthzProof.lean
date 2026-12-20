@@ -46,6 +46,7 @@ public import AuthzProof.Client
 public import AuthzProof.StoreLaws
 public import AuthzProof.StoreComplete
 public import AuthzProof.ClientLaws
+public import AuthzProof.ClientHistory
 public import AuthzProof.ServerLaws
 public import AuthzProof.ServerFlow
 public import AuthzProof.ServerHelpers
