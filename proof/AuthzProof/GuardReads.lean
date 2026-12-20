@@ -362,6 +362,39 @@ theorem goes_cons {step : σ → α → Ans σ → Prop} {s s' : σ} {x xs o}
     exact .on ((all _).mpr rfl) h
 
 
+theorem behavior_fixed64 (s : Vec Std.U64) (f : wire.Field) (x : Std.U64)
+    (hv : f.value = .Fixed64 x) : BehaviorStep s f = Ok s := by
+  by_cases hnum : f.number = tag 1052 <;> simp [BehaviorStep, hnum, hv]
+theorem behavior_start (s : Vec Std.U64) (f : wire.Field)
+    (hv : f.value = .Start) : BehaviorStep s f = Ok s := by
+  by_cases hnum : f.number = tag 1052 <;> simp [BehaviorStep, hnum, hv]
+theorem behavior_end (s : Vec Std.U64) (f : wire.Field)
+    (hv : f.value = .End) : BehaviorStep s f = Ok s := by
+  by_cases hnum : f.number = tag 1052 <;> simp [BehaviorStep, hnum, hv]
+theorem behavior_fixed32 (s : Vec Std.U64) (f : wire.Field) (x : Std.U32)
+    (hv : f.value = .Fixed32 x) : BehaviorStep s f = Ok s := by
+  by_cases hnum : f.number = tag 1052 <;> simp [BehaviorStep, hnum, hv]
+
+theorem behavior_skip (s : Vec Std.U64) (f : wire.Field) (v : wire.Value)
+    (hv : f.value = v) (kvarint : ∀ r, v ≠ .Varint r) (kbytes : ∀ b, v ≠ .Bytes b) :
+    BehaviorStep s f = Ok s := by
+  by_cases hnum : f.number = tag 1052
+  · rw [BehaviorStep, ite_eq_left hnum, hv]
+    cases v with
+    | Varint r => exact absurd rfl (kvarint r)
+    | Bytes b => exact absurd rfl (kbytes b)
+    | _ => rfl
+  · rw [BehaviorStep, ite_eq_right hnum]
+
+theorem iterate_step {body : σ → Result (ControlFlow σ γ)} {x x' : σ} {n : Nat}
+    (h : body x = .ok (.cont x')) : iterate body (n + 1) x = iterate body n x' := by
+  rw [iterate, h]
+
+theorem iterate_done {body : σ → Result (ControlFlow σ γ)} {x : σ} {y : γ} {n : Nat}
+    (h : body x = .ok (.done y)) : iterate body (n + 1) x = .ok y := by
+  rw [iterate, h]
+
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
