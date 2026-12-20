@@ -1103,6 +1103,193 @@ def DirectTargets (s : Schema) (name1 : Text) : Ans (Vec Text) → Prop :=
     (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
       o = .Err .UnresolvedType)
 
+theorem FirstMatch.some_unique {p : α → Prop} {xs : List α} {x y : α}
+    (h : CatalogInterpret.FirstMatch p xs (some x)) (k : CatalogInterpret.FirstMatch p xs (some y)) :
+    x = y := by
+  induction xs generalizing x y with
+  | nil => simp [CatalogInterpret.FirstMatch] at h
+  | cons z zs ih =>
+    simp only [CatalogInterpret.FirstMatch] at h k
+    rcases h with ⟨pz, rfl⟩ | ⟨npz, h⟩
+    · rcases k with ⟨pz', rfl⟩ | ⟨npz', _⟩
+      · rfl
+      · exact absurd pz npz'
+    · rcases k with ⟨pz', _⟩ | ⟨_, k⟩
+      · exact absurd pz' npz
+      · exact ih h k
+
+theorem firstMatch_none_not_some {p : α → Prop} {xs : List α} {x : α}
+    (h : CatalogInterpret.FirstMatch p xs none) (k : CatalogInterpret.FirstMatch p xs (some x)) : False := by
+  induction xs generalizing x with
+  | nil => exact k
+  | cons y ys ih =>
+    simp only [CatalogInterpret.FirstMatch] at h k
+    rcases h with ⟨hy, h⟩
+    rcases k with ⟨ky, rfl⟩ | ⟨ky, k⟩
+    · exact hy ky
+    · exact ih h k
+
+theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (out : Vec Text)
+    (le : i.val ≤ ms.fields.val.length)
+    (small : out.val.length ≤ i.val)
+    (budget : ms.fields.val.length - i.val < fuel) :
+    Gives Eq (iterate (fun x : Vec Text × Std.Usize =>
+      descriptor.field_guards.direct_targets_loop.body s ms x.1 x.2) fuel (out, i))
+      (Goes (TargetField s) Ok out (ms.fields.val.drop i.val)) := by
+  induction fuel generalizing i out with
+  | zero => omega
+  | succ n ih =>
+    by_cases lt : i.val < ms.fields.val.length
+    · have here : ms.fields.val[i.val]? = some ms.fields.val[i.val] := List.getElem?_eq_getElem lt
+      let j : Std.Usize := ⟨i.val + 1, by have := ms.fields.bound; omega⟩
+      have jv : j.val = i.val + 1 := rfl
+      have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := advance_known i j rfl
+      have drop : ms.fields.val.drop i.val = ms.fields.val[i.val] :: ms.fields.val.drop j.val := by
+        rw [List.drop_eq_getElem_cons lt]
+      let column := ms.fields.val[i.val]
+      have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.Column)
+          ms.fields i = .ok column := index_known (x := column) here
+      by_cases kind : column.kind.val = 11
+      · have hk : column.kind = (⟨11, by decide⟩ : Std.U8) := UScalar.val_inj kind
+        cases tn : column.type_name with
+        | none =>
+          have body : descriptor.field_guards.direct_targets_loop.body s ms out i =
+              .ok (.done (.Err .InvalidField)) := by
+            unfold descriptor.field_guards.direct_targets_loop.body
+            dsimp only
+            rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+            simp only [bind_ok]
+            rw [hk, tn]
+            rfl
+          rw [iterate_done body, drop]
+          refine ⟨_, _, rfl, rfl, fun o => ⟨fun h => ?_, fun h => ?_⟩⟩
+          · cases h with
+            | err hstep =>
+              have step : TargetField s out column = Refuse .InvalidField := by
+                unfold TargetField
+                rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+              rw [step] at hstep
+              exact hstep
+            | on hstep hrest =>
+              have step : TargetField s out column = Refuse .InvalidField := by
+                unfold TargetField
+                rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+              rw [step] at hstep
+              exact absurd hstep (by intro c; cases c)
+          · rw [h]
+            exact Goes.err (by
+              unfold TargetField
+              rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+              dsimp only
+              rfl)
+        | some name1 =>
+          obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s name1
+          cases found with
+          | none =>
+            have body : descriptor.field_guards.direct_targets_loop.body s ms out i =
+                .ok (.done (.Err .UnresolvedType)) := by
+              unfold descriptor.field_guards.direct_targets_loop.body
+              dsimp only
+              rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+              simp only [bind_ok]
+              rw [hk, tn]
+              simp only [run, bind_ok]
+              rw [show core.option.Option.is_none none = true from rfl]
+              rfl
+            rw [iterate_done body, drop]
+            refine ⟨_, _, rfl, rfl, fun o => ⟨fun h => ?_, fun h => ?_⟩⟩
+            · cases h with
+              | err hstep =>
+                have step : TargetField s out column =
+                    Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none)
+                      (Refuse .UnresolvedType) (Adds out name1 Ok) := by
+                  unfold TargetField
+                  rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+                rw [step, pick_true spec] at hstep
+                exact hstep
+              | on hstep hrest =>
+                have step : TargetField s out column =
+                    Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none)
+                      (Refuse .UnresolvedType) (Adds out name1 Ok) := by
+                  unfold TargetField
+                  rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+                rw [step, pick_true spec] at hstep
+                exact absurd hstep (by intro c; cases c)
+            · rw [h]
+              exact Goes.err (by
+                unfold TargetField
+                rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+                dsimp only
+                rw [pick_true spec]
+                rfl)
+          | some m =>
+            have room : out.val.length + 1 < UScalarTy.Usize.size := by
+              have one := ms.fields.bound
+              have two := small
+              omega
+            let next : Vec Text := ⟨out.val ++ [name1], by
+              simp only [List.length_append, List.length_singleton]; omega⟩
+            have push : alloc.vec.Vec.push out name1 = .ok next := alloc.vec.Vec.push_of_lt out _ room
+            have body : descriptor.field_guards.direct_targets_loop.body s ms out i =
+                .ok (.cont (next, j)) := by
+              unfold descriptor.field_guards.direct_targets_loop.body
+              dsimp only
+              rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+              simp only [bind_ok]
+              rw [hk, tn]
+              simp only [↓reduceIte, bind_ok]
+              simp only [run, bind_ok]
+              rw [show core.option.Option.is_none (some m) = false from rfl]
+              simp only [Bool.false_eq_true, ite_false, textClone, bind_ok, push, add]
+            rw [iterate_step (x := (out, i)) (x' := (next, j)) body, drop]
+            rw [show Goes (TargetField s) Ok out (column :: ms.fields.val.drop j.val) =
+                Goes (TargetField s) Ok next (ms.fields.val.drop j.val) from by
+              funext o
+              apply propext
+              apply goes_cons
+              intro o
+              have step : TargetField s out column = Adds out name1 Ok := by
+                unfold TargetField
+                rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
+                dsimp only
+                rw [pick_false (fun h => firstMatch_none_not_some h spec)]
+              rw [step]
+              exact ⟨fun h => by
+                rcases h with ⟨w, hw, e⟩
+                rw [e, show w = next from Slice.val_inj hw], fun h => ⟨next, rfl, h⟩⟩]
+            exact ih j next (by omega) (by
+              dsimp [next]
+              simp only [List.length_append, List.length_singleton]
+              omega) (by omega)
+      · have hnk : ¬ column.kind = (⟨11, by decide⟩ : Std.U8) := fun h => kind (by rw [h])
+        have body : descriptor.field_guards.direct_targets_loop.body s ms out i = .ok (.cont (out, j)) := by
+          unfold descriptor.field_guards.direct_targets_loop.body
+          dsimp only
+          rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+          simp only [bind_ok]
+          rw [ite_eq_right hnk, add]
+          simp only [bind_ok, Pure.pure]
+        rw [iterate_step (x := (out, i)) (x' := (out, j)) body, drop]
+        rw [show Goes (TargetField s) Ok out (column :: ms.fields.val.drop j.val) =
+            Goes (TargetField s) Ok out (ms.fields.val.drop j.val) from by
+          funext o
+          apply propext
+          exact goes_cons (s' := out) fun o => by
+            unfold TargetField
+            rw [ite_eq_right (show ¬ column.kind.val = 11 from fun h => kind h)]
+            exact ⟨id, id⟩]
+        exact ih j out (by omega) (by omega) (by omega)
+    · have drop : ms.fields.val.drop i.val = [] := by rw [List.drop_eq_nil_iff]; omega
+      have body : descriptor.field_guards.direct_targets_loop.body s ms out i =
+          .ok (.done (.Ok out)) := by
+        unfold descriptor.field_guards.direct_targets_loop.body
+        dsimp only
+        rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len ms.fields from lt)]
+      rw [iterate_done body, drop]
+      exact (ret rfl).same fun o =>
+        ⟨fun h => by cases h with | nil h => exact h, fun h => Goes.nil h⟩
+
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
