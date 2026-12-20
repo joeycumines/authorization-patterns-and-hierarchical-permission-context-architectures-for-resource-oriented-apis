@@ -75,5 +75,69 @@ theorem append_gives (out : Vec Std.U64) (values : Slice Std.U64)
     (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val) (out, ⟨0, by decide⟩)) _
   simpa using run
 
+/-! ## Packed behavior values
+
+`unpack_behaviors` reads the packed varints of one `google.api.field_behavior`
+option and stops at the first malformed one. `Parses` is that reading,
+independent of the code: the values read and the bytes not yet read. -/
+
+theorem Meaning.unique {bs} {a b : AuthzProof.Varint.Decoded}
+    (ha : AuthzProof.Varint.Meaning bs a) (hb : AuthzProof.Varint.Meaning bs b) : a = b := by
+  cases a with
+  | Ok p =>
+    cases b with
+    | Ok q =>
+      obtain ⟨w, v⟩ := p
+      obtain ⟨w', v'⟩ := q
+      simp only [AuthzProof.Varint.Meaning] at ha hb
+      have same := AuthzProof.Varint.Spelling.unique ha hb
+      simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at same
+      rw [UScalar.val_inj same.1, UScalar.val_inj same.2]
+    | Err e => simp only [AuthzProof.Varint.Meaning] at ha hb; cases AuthzProof.Varint.Spelling.unique ha hb
+  | Err e =>
+    cases b with
+    | Ok q => simp only [AuthzProof.Varint.Meaning] at ha hb; cases AuthzProof.Varint.Spelling.unique ha hb
+    | Err e' =>
+      simp only [AuthzProof.Varint.Meaning] at ha hb
+      exact congrArg core.result.Result.Err
+        (core.result.Result.Err.inj (AuthzProof.Varint.Spelling.unique ha hb))
+
+inductive Parses : List Std.U8 → List Std.U64 → List Std.U8 → Prop
+  | stop {bs err} : AuthzProof.Varint.Meaning bs (.Err err) → Parses bs [] bs
+  | ok {bs width value ws rest} : AuthzProof.Varint.Meaning bs (.Ok (width, value)) →
+      Parses (bs.drop width.val) ws rest → Parses bs (value :: ws) rest
+
+theorem Parses.unique {bs ws rest ws' rest'} (a : Parses bs ws rest) (b : Parses bs ws' rest') :
+    ws = ws' ∧ rest = rest' := by
+  induction a generalizing ws' rest' with
+  | stop w =>
+    cases b with
+    | stop w' => exact ⟨rfl, rfl⟩
+    | ok w' tail => exact nomatch Meaning.unique w w'
+  | ok w tail ih =>
+    cases b with
+    | stop w' => exact nomatch Meaning.unique w w'
+    | ok w' tail' =>
+      have same := Meaning.unique w w'
+      cases same
+      obtain ⟨one, two⟩ := ih tail'
+      exact ⟨by simp [one], two⟩
+
+theorem Parses.length {bs ws rest} (h : Parses bs ws rest) : ws.length ≤ bs.length := by
+  induction h with
+  | stop => simp
+  | ok w tail ih =>
+    rename_i bs width value ws rest
+    simp only [List.length_cons]
+    have use := AuthzProof.Varint.Spelling.consumption w (by decide)
+    have drop := List.length_drop (i := width.val) (l := bs)
+    omega
+
+theorem Parses.append {bs ws rest ws' rest'} (a : Parses bs ws rest) (b : Parses rest ws' rest') :
+    Parses bs (ws ++ ws') rest' := by
+  induction a generalizing ws' rest' with
+  | stop w => exact b
+  | ok w tail ih => exact .ok w (ih b)
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
