@@ -280,7 +280,8 @@ theorem shape_spec (decoded : descriptor.schema.Schema.decode bytes = .ok (.Ok s
 
 set_option maxHeartbeats 2000000 in
 theorem writer_spec (decoded : descriptor.schema.Schema.decode bytes = .ok (.Ok s)) (m r) (a : descriptor.Address)
-    (neat : Neat m) (modest : Modest s) (fair : Fair r) (bound : Bound a.binding) :
+    (neat : Neat m) (modest : Modest s) (fair : Fair r) (bound : Bound a.binding)
+    (regular : Regular a.binding.patterns.val) :
     ⦃⌜True⌝⦄ descriptor.register.Schema.shape_writer s m r a
     ⦃⇓? o => ⌜∀ w, o = .Ok (some w) → Writes w⌝⦄ := by
   have all := modest.messages
@@ -306,8 +307,9 @@ attribute [local spec] upsert_spec item_containers_spec
 
 /-! ## Batches -/
 
-theorem batch_parent_spec (m i rs v) : ⦃⌜True⌝⦄ descriptor.register.Schema.batch_parent s m i rs v
-    ⦃⇓? o => ⌜∀ b, o = .Ok (some b) → Bound b⌝⦄ := by
+theorem batch_parent_spec (m i) (rs : Slice descriptor.Resource) (v) (fair : ∀ r ∈ rs.val, Fair r) : ⦃⌜True⌝⦄ descriptor.register.Schema.batch_parent s m i rs v
+    ⦃⇓? o => ⌜∀ b, o = .Ok (some b) → Bound b ∧ Regular b.patterns.val⌝⦄ := by
+  have regular := fun r h => (fair r h).patterns
   unfold descriptor.register.Schema.batch_parent
   returned <;> grind [Bound, pathOf]
 

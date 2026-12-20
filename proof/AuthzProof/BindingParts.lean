@@ -33,11 +33,13 @@ structure WriterReady (w : guards.Writer) : Prop where
   named : Named w
   shape : Grounded w.shape.messages.val
   keys : ∀ g, Declared w.shape.messages.val g → Key g
+  regular : Alternation.Regular w.binding.patterns.val
 
 structure BatchReady (b : descriptor.Batch) : Prop where
   items : b.items.val.length ≤ 67108864
   parent : ∀ p, b.parent = some p → Bound p
   id : ∀ i, b.item_id = some i → i.val.length ≤ 67108864
+  regular : ∀ p, b.parent = some p → Alternation.Regular p.patterns.val
 
 structure RequirementReady (r : descriptor.Requirement) : Prop where
   binding : Bound r.binding
@@ -53,6 +55,7 @@ structure Ready (m : descriptor.Method) : Prop where
   writer : ∀ w, m.writer = some w → WriterReady w
   few : 2 * m.requirements.val.length + (m.writer.elim 0 fun w => 4 * size w.shape.messages.val) + 2 <
     UScalarTy.Usize.size
+  regular : ∀ a, m.address = some a → Alternation.Regular a.binding.patterns.val
 
 @[spec] theorem target_path_spec (t : descriptor.Target) {Q : PostCond _ Triple.Shape} :
     ⦃Q.1 (pathOf t)⦄ descriptor.Target.path t ⦃Q⦄ := by cases t <;> exact fun h => h

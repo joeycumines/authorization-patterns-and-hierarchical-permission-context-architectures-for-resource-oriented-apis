@@ -141,9 +141,10 @@ structure Made (m : descriptor.Method) : Prop where
   address : ∀ a, m.address = some a → Bound a.binding
   writer : ∀ w, m.writer = some w → Writes w
   few : m.requirements.val.length ≤ 16777216
+  regular : ∀ a, m.address = some a → Regular a.binding.patterns.val
 
 theorem Made.ready {m : descriptor.Method} (h : Made m) (b : ∀ b, m.batch = some b → BatchReady b) : Ready m := by
-  refine ⟨h.requirements, b, h.address, fun w e => (h.writer w e).ready, ?_⟩
+  refine ⟨h.requirements, b, h.address, fun w e => (h.writer w e).ready, ?_, h.regular⟩
   have big : 6 * 16777216 + 2 < UScalarTy.Usize.size := by decide
   have few := h.few
   cases e : m.writer with
@@ -158,17 +159,17 @@ theorem residual_spec (p r d e) : ⦃⌜True⌝⦄ descriptor.register.Method.re
 theorem Made.residual {m : descriptor.Method} (h : m.requirements.val = [] ∧ m.address = none ∧ m.writer = none ∧
     m.batch = none) : Made m ∧ Ready m := by
   obtain ⟨r, a, w, b⟩ := h
-  have made : Made m := ⟨by simp [r], by simp [a], by simp [w], by simp [r]⟩
+  have made : Made m := ⟨by simp [r], by simp [a], by simp [w], by simp [r], by simp [a]⟩
   exact ⟨made, made.ready (by simp [b])⟩
 
 theorem Made.fill {m : descriptor.Method} (h : m.requirements.val = [] ∧ m.address = none ∧ m.writer = none ∧
     m.batch = none) {q : alloc.vec.Vec descriptor.Requirement} {f} (ready : ∀ r ∈ q.val, RequirementReady r)
     (few : q.val.length ≤ 16777216) : Made { m with requirements := q, item_filter := f } :=
-  ⟨ready, by simp [h.2.1], by simp [h.2.2.1], few⟩
+  ⟨ready, by simp [h.2.1], by simp [h.2.2.1], few, by simp [h.2.1]⟩
 
 theorem Made.finish {m : descriptor.Method} (h : Made m) {b e} (k : ∀ x, b = some x → BatchReady x) :
     Ready { m with effect := e, batch := b } :=
-  ready (m := { m with effect := e, batch := b }) ⟨h.requirements, h.address, h.writer, h.few⟩ k
+  ready (m := { m with effect := e, batch := b }) ⟨h.requirements, h.address, h.writer, h.few, h.regular⟩ k
 
 section
 variable (decoded : descriptor.schema.Schema.decode bytes = .ok (.Ok s)) (modest : Modest s)
@@ -181,9 +182,9 @@ theorem attach_spec (v r) (m : descriptor.Method) (i o) (rs : Slice descriptor.R
     ⦃⇓? o => ⌜Made o.2 ∧ o.2.batch = m.batch⌝⦄ := by
   have make := @Made.mk
   have made' := made
-  obtain ⟨f1, f2, f3, f4⟩ := made'
-  have writer := fun r (a : descriptor.Address) (f : Fair r) (b : Bound a.binding) =>
-    writer_spec decoded i r a neat modest f b
+  obtain ⟨f1, f2, f3, f4, f5⟩ := made'
+  have writer := fun r (a : descriptor.Address) (f : Fair r) (b : Bound a.binding)
+      (g : Regular a.binding.patterns.val) => writer_spec decoded i r a neat modest f b g
   unfold descriptor.register.Schema.attach_shape
   returned [writer] <;> grind [Bound]
 
@@ -206,16 +207,16 @@ attribute [local spec] permission_spec binding_clone_spec residual_spec
 
 theorem Made.build {m : descriptor.Method} {q : alloc.vec.Vec descriptor.Requirement} {a : descriptor.Address}
     {w : Option guards.Writer} (ready : ∀ r ∈ q.val, RequirementReady r) (few : q.val.length ≤ 2)
-    (bound : Bound a.binding) (writer : ∀ x, w = some x → Writes x) :
+    (bound : Bound a.binding ∧ Regular a.binding.patterns.val) (writer : ∀ x, w = some x → Writes x) :
     Made { m with requirements := q, address := some a, writer := w } :=
-  ⟨ready, by rintro _ ⟨⟩; exact bound, writer, Nat.le_trans few (by decide)⟩
+  ⟨ready, by rintro _ ⟨⟩; exact bound.1, writer, Nat.le_trans few (by decide), by rintro _ ⟨⟩; exact bound.2⟩
 
 theorem Made.built {m : descriptor.Method} {q : alloc.vec.Vec descriptor.Requirement} {a : descriptor.Address}
     {w : Option guards.Writer} {b} (ready : ∀ r ∈ q.val, RequirementReady r) (few : q.val.length ≤ 2)
-    (bound : Bound a.binding) (writer : ∀ x, w = some x → Writes x) (batch : ∀ x, b = some x → BatchReady x) :
+    (bound : Bound a.binding ∧ Regular a.binding.patterns.val) (writer : ∀ x, w = some x → Writes x) (batch : ∀ x, b = some x → BatchReady x) :
     Ready { m with requirements := q, address := some a, batch := b, writer := w } :=
   Made.ready (m := { m with requirements := q, address := some a, batch := b, writer := w })
-    ⟨ready, by rintro _ ⟨⟩; exact bound, writer, Nat.le_trans few (by decide)⟩ batch
+    ⟨ready, by rintro _ ⟨⟩; exact bound.1, writer, Nat.le_trans few (by decide), by rintro _ ⟨⟩; exact bound.2⟩ batch
 
 /-- What a requirement takes from the address it is made at. -/
 abbrev Sited (b : descriptor.Binding) : Prop := Bound b ∧ Regular b.patterns.val
@@ -228,8 +229,8 @@ include decoded modest
 
 omit modest in
 theorem shape_writer_fact {i r a w} (modest : Modest s) (e : descriptor.register.Schema.shape_writer s i r a = .ok (.Ok w))
-    (n : Neat i) (f : Fair r) (b : Bound a.binding) : ∀ x, w = some x → Writes x := by
-  rintro x rfl; exact of_ok (writer_spec decoded i r a n modest f b) trivial e x rfl
+    (n : Neat i) (f : Fair r) (b : Sited a.binding) : ∀ x, w = some x → Writes x := by
+  rintro x rfl; exact of_ok (writer_spec decoded i r a n modest f b.1 b.2) trivial e x rfl
 
 end
 
