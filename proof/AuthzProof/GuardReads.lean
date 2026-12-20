@@ -1396,6 +1396,121 @@ inductive Walk (s : Schema) (name1 : Text) : List Text → List Text → Nat →
       (noQueue : name1 ∉ queue) : Walk s name1 queue seen i (.Ok false)
 
 
+theorem Goes.unique {step : σ → α → Ans σ → Prop} {stop : σ → Ans τ → Prop}
+    (hstep : ∀ s x o o', step s x o → step s x o' → o = o')
+    (hstop : ∀ s o o', stop s o → stop s o' → o = o') :
+    Goes step stop s xs o → Goes step stop s xs o' → o = o' := by
+  intro h
+  induction h with
+  | nil one =>
+    intro k
+    cases k with
+    | nil two => exact hstop _ _ _ one two
+  | err bad =>
+    intro k
+    cases k with
+    | err two =>
+      have errEq := core.result.Result.Err.inj (hstep _ _ _ _ bad two)
+      cases errEq
+      rfl
+    | on two rest =>
+      have same := hstep _ _ _ _ bad two
+      cases same
+  | on good rest ih =>
+    intro k
+    cases k with
+    | err two =>
+      have same := hstep _ _ _ _ good two
+      cases same
+    | on two rest' =>
+      have same := hstep _ _ _ _ good two
+      cases same
+      exact ih rest'
+
+theorem TargetField.unique (s : Schema) (out : Vec Text) (column : descriptor.schema.Column) {a b}
+    (h : TargetField s out column a) (k : TargetField s out column b) : a = b := by
+  unfold TargetField at h k
+  by_cases kind : column.kind.val = 11
+  · rw [ite_eq_left kind] at h k
+    cases tn : column.type_name with
+    | none =>
+      rw [tn] at h k
+      exact h.trans k.symm
+    | some name1 =>
+      rw [tn] at h k
+      rcases h with ⟨_, h⟩ | ⟨hn, h⟩ <;> rcases k with ⟨_, k⟩ | ⟨hn', k⟩
+      · exact h.trans k.symm
+      · exact absurd ‹_› hn'
+      · exact absurd ‹_› hn
+      · obtain ⟨w, hw, rfl⟩ := h
+        obtain ⟨w', hw', hb⟩ := k
+        rw [show w = w' from Slice.val_inj (by rw [hw, hw'])]
+        exact hb.symm
+  · rw [ite_eq_right kind] at h k
+    exact h.trans k.symm
+
+theorem DirectTargets.unique {s : Schema} {name1 : Text} {a b} (h : DirectTargets s name1 a)
+    (k : DirectTargets s name1 b) : a = b := by
+  rcases h with ⟨message, first, go⟩ | ⟨first, rfl⟩
+  · rcases k with ⟨message', first', go'⟩ | ⟨noneFirst, bad⟩
+    · have same := FirstMatch.some_unique first first'
+      cases same
+      exact Goes.unique (fun st x o o' h k => TargetField.unique s st x h k)
+        (fun s o o' h k => h.trans k.symm) go go'
+    · exact (firstMatch_none_not_some noneFirst first).elim
+  · rcases k with ⟨message', first', go'⟩ | ⟨noneFirst, rfl⟩
+    · exact (firstMatch_none_not_some first first').elim
+    · rfl
+
+theorem Walk.unique {s : Schema} {name1 : Text} {queue seen i} {a b : Ans Bool}
+    (h : Walk s name1 queue seen i a) (k : Walk s name1 queue seen i b) : a = b := by
+  induction h generalizing b with
+  | found lt hit =>
+    cases k with
+    | found => rfl
+    | skip _ n _ _ => exact absurd hit n
+    | visit _ n _ _ _ => exact absurd hit n
+    | fail _ n _ _ => exact absurd hit n
+    | finish over => omega
+  | skip lt notName mem rest ih =>
+    cases k with
+    | found _ hit => exact absurd hit notName
+    | skip _ _ _ k => exact ih k
+    | visit _ _ fresh _ _ => exact absurd mem fresh
+    | fail _ _ fresh _ => exact absurd mem fresh
+    | finish over => omega
+  | visit lt notName fresh targets rest ih =>
+    cases k with
+    | found _ hit => exact absurd hit notName
+    | skip _ _ mem _ => exact absurd mem fresh
+    | visit _ _ _ targets' k =>
+      have same := DirectTargets.unique targets targets'
+      cases same
+      exact ih k
+    | fail _ _ _ bad =>
+      have same := DirectTargets.unique targets bad
+      cases same
+    | finish over => omega
+  | fail lt notName fresh bad =>
+    cases k with
+    | found _ hit => exact absurd hit notName
+    | skip _ _ mem _ => exact absurd mem fresh
+    | visit _ _ _ targets _ =>
+      have same := DirectTargets.unique targets bad
+      cases same
+    | fail _ _ _ bad' =>
+      have same := DirectTargets.unique bad bad'
+      cases same
+      rfl
+    | finish over => omega
+  | finish over noSeen noQueue =>
+    cases k with
+    | found lt _ => omega
+    | skip lt _ _ _ => omega
+    | visit lt _ _ _ _ => omega
+    | fail lt _ _ _ => omega
+    | finish => rfl
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
