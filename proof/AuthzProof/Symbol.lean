@@ -244,7 +244,8 @@ theorem WithoutLeadingDot.length_le {input out : List Std.U8}
 
 theorem without_leading_dot (t : name.Text) :
     ∃ out, name.Text.without_leading_dot t = .ok out ∧ WithoutLeadingDot t.val out.val := by
-  obtain ⟨xs, fits⟩ := t
+  obtain @⟨xs, fits, view⟩ := t
+  cases Subsingleton.elim view (instReverseView xs)
   cases xs with
   | nil =>
     exact ⟨⟨[], fits⟩, rfl, .inr ⟨by simp, rfl⟩⟩
