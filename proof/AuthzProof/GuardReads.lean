@@ -387,6 +387,14 @@ theorem behavior_skip (s : Vec Std.U64) (f : wire.Field) (v : wire.Value)
     | _ => rfl
   · rw [BehaviorStep, ite_eq_right hnum]
 
+/-- More fuel than a run needs changes nothing, so a loop proved at a small
+fuel holds at the translated loop bound too. -/
+theorem iterate_same_of_le {body : σ → Result (ControlFlow σ γ)} {k x r}
+    (h : iterate body k x = r) (notEx : r ≠ .exhausted) {m : Nat} :
+    iterate body (k + m) x = r := by
+  obtain ⟨n, hn, run⟩ := Aeneas.Bounded.iterate_sound h notEx
+  exact run.iterate_eq (by omega)
+
 theorem iterate_step {body : σ → Result (ControlFlow σ γ)} {x x' : σ} {n : Nat}
     (h : body x = .ok (.cont x')) : iterate body (n + 1) x = iterate body n x' := by
   rw [iterate, h]
