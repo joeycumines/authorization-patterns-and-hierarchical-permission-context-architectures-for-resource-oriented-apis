@@ -397,6 +397,20 @@ theorem iterate_done {body : σ → Result (ControlFlow σ γ)} {x : σ} {y : γ
 
 /-- One varint field of `behaviors` that carries the behavior option: the
 loop pushes its value and moves to the next field. -/
+theorem Finishes.unique {bytes : Slice Std.U8} {out : Vec Std.U64} {offset : Std.Usize}
+    {a b : Ans (Vec Std.U64)} (h : Finishes bytes out offset a) (k : Finishes bytes out offset b) :
+    a = b := by
+  rcases h with ⟨ws, w, p, rfl, hw⟩ | ⟨ws, rest, err, p, ne, mean, rfl⟩
+  · rcases k with ⟨ws', w', p', rfl, hw'⟩ | ⟨ws', rest', err', p', ne', mean', rfl⟩
+    · obtain ⟨same, _⟩ := Parses.unique p p'
+      exact congrArg core.result.Result.Ok (Slice.val_inj (by rw [hw, hw', same]))
+    · obtain ⟨_, empty⟩ := Parses.unique p p'
+      exact absurd empty.symm ne'
+  · rcases k with ⟨ws', w', p', rfl, hw'⟩ | ⟨ws', rest', err', p', ne', mean', rfl⟩
+    · obtain ⟨_, empty⟩ := Parses.unique p p'
+      exact absurd empty ne
+    · rfl
+
 theorem goes_skip {s : Vec Std.U64} {f : wire.Field} {tail : List wire.Field}
     (hstep : BehaviorStep s f = Ok s) :
     Goes BehaviorStep Ok s (f :: tail) = Goes BehaviorStep Ok s tail := by
@@ -500,6 +514,120 @@ theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
     exact ⟨fun h => by
       rcases h with ⟨w, hw, e⟩
       rw [e, show w = next from Slice.val_inj hw], fun h => ⟨next, rfl, h⟩⟩
+
+theorem bytes_turn_ok {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
+    {f : wire.Field} {bytes : Slice Std.U8} {vals : Vec Std.U64}
+    (here : column.options.fields.val[i.val]? = some f)
+    (lt : i.val < column.options.fields.val.length)
+    (hv : f.value = .Bytes bytes) (jv : j.val = i.val + 1)
+    (hnum : f.number = tag 1052)
+    (room : out.val.length + FieldsWeight (f :: column.options.fields.val.drop j.val) <
+      UScalarTy.Usize.size)
+    (unpack : descriptor.field_guards.unpack_behaviors bytes = .ok (.Ok vals))
+    (fin : Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩ (.Ok vals)) :
+    ∃ next : Vec Std.U64,
+      descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
+      Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
+      column.options.fields i = .ok f := index_known (x := f) here
+  have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
+  have parsed : Parses bytes.val vals.val [] := by
+    rcases fin with ⟨ws, w, parse, same, hw⟩ | ⟨ws, rest, err, parse, ne, mean, bad⟩
+    · cases same
+      have wsv : ws = vals.val := by rw [hw]; rfl
+      rw [wsv] at parse
+      exact parse
+    · exact absurd bad (by simp)
+  have room' : out.val.length + vals.val.length < UScalarTy.Usize.size := by
+    have len := Parses.length parsed
+    have bound : vals.val.length ≤ FieldsWeight (f :: column.options.fields.val.drop j.val) := by
+      rw [weight_cons]; simp only [FieldWeight, hv]; omega
+    omega
+  obtain ⟨cw, bw, ew, vw, qw⟩ := append_gives out vals.deref room'
+  have cval : cw.val = out.val ++ vals.val := (qw cw).mpr vw
+  refine ⟨cw, ?_, ?_⟩
+  · unfold descriptor.field_guards.behaviors_loop.body
+    dsimp only
+    rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+    simp only [bind_ok, hnum, ite_true, hv]
+    rw [alloc.vec.Vec.deref_eq, unpack]
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+    rw [ew]
+    simp only [bind_ok, add, Pure.pure]
+  · funext o
+    apply propext
+    apply goes_cons
+    intro o
+    have step : BehaviorStep out f =
+        Then (Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩) (fun vals => Appends out vals) := by
+      simp [BehaviorStep, hnum, hv]
+    rw [step]
+    constructor
+    · rintro (⟨a, p, qq⟩ | ⟨err, p, h⟩)
+      · have same : a = vals := core.result.Result.Ok.inj (Finishes.unique p fin)
+        subst same
+        obtain ⟨x, xo, xv⟩ := qq
+        rw [xo]
+        exact congrArg core.result.Result.Ok (Slice.val_inj (by rw [xv, cval]))
+      · exact absurd (Finishes.unique p fin) (by simp)
+    · intro h
+      subst h
+      exact Or.inl ⟨vals, fin, ⟨cw, rfl, cval⟩⟩
+
+theorem bytes_turn_err {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
+    {f : wire.Field} {bytes : Slice Std.U8} {err : descriptor.RegistrationError}
+    (here : column.options.fields.val[i.val]? = some f)
+    (lt : i.val < column.options.fields.val.length)
+    (hv : f.value = .Bytes bytes) (jv : j.val = i.val + 1)
+    (hnum : f.number = tag 1052)
+    (unpack : descriptor.field_guards.unpack_behaviors bytes = .ok (.Err err))
+    (fin : Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩ (.Err err)) :
+    descriptor.field_guards.behaviors_loop.body column out i = .ok (.done (.Err err)) ∧
+      Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
+        (fun o => o = .Err err) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
+      column.options.fields i = .ok f := index_known (x := f) here
+  constructor
+  · unfold descriptor.field_guards.behaviors_loop.body
+    dsimp only
+    rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+    simp only [bind_ok, hnum, ite_true, hv]
+    rw [alloc.vec.Vec.deref_eq, unpack]
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+    simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame, bind_ok, Pure.pure]
+  · funext o
+    apply propext
+    constructor
+    · intro h
+      cases h with
+      | err hstep =>
+        have hstep' := hstep
+        rw [BehaviorStep, ite_eq_left hnum, hv] at hstep'
+        have keep : Then (Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩)
+            (fun vals => Appends out vals) (.Err _) := hstep' 
+        rcases keep with ⟨a, p, qq⟩ | ⟨err0, p, he⟩
+        · exact absurd (Finishes.unique p fin) (by simp)
+        · have same : err0 = err := by
+            have := Finishes.unique p fin
+            cases this
+            rfl
+          cases same
+          exact he
+      | on hstep hrest =>
+        have hstep' := hstep
+        rw [BehaviorStep, ite_eq_left hnum, hv] at hstep'
+        have keep : Then (Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩)
+            (fun vals => Appends out vals) (.Ok _) := hstep' 
+        rcases keep with ⟨a, p, qq⟩ | ⟨err0, p, he⟩
+        · exact absurd (Finishes.unique p fin) (by simp)
+        · cases he
+    · intro h
+      subst h
+      exact Goes.err (show BehaviorStep out f (.Err err) from by
+        rw [BehaviorStep, ite_eq_left hnum, hv]
+        exact Or.inr ⟨err, fin, rfl⟩)
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
