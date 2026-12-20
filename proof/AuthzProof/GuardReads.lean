@@ -1375,6 +1375,27 @@ theorem Reaches.trans {s : Schema} {a b c : Text} (h : Reaches s a b) (k : Reach
 /-- A message type can reach itself through at least one field. -/
 def Recursive (s : Schema) (name1 : Text) : Prop := ∃ b, Target s name1 b ∧ Reaches s b name1
 
+/-- The recursion search, stated over lists: the message at the cursor decides,
+a message already seen is skipped, a fresh one is recorded and its targets are
+appended, and the search ends at the cursor bound, on the queried name, or on a
+target read error. -/
+inductive Walk (s : Schema) (name1 : Text) : List Text → List Text → Nat → Ans Bool → Prop
+  | found {queue seen i} (lt : i < queue.length) (hit : List.get queue ⟨i, lt⟩ = name1) :
+      Walk s name1 queue seen i (.Ok true)
+  | skip {queue seen i out} (lt : i < queue.length) (notName : List.get queue ⟨i, lt⟩ ≠ name1)
+      (mem : List.get queue ⟨i, lt⟩ ∈ seen) (rest : Walk s name1 queue seen (i + 1) out) :
+      Walk s name1 queue seen i out
+  | visit {queue seen i ts out} (lt : i < queue.length) (notName : List.get queue ⟨i, lt⟩ ≠ name1)
+      (fresh : List.get queue ⟨i, lt⟩ ∉ seen) (targets : DirectTargets s (List.get queue ⟨i, lt⟩) (.Ok ts))
+      (rest : Walk s name1 (queue ++ ts.val) (seen ++ [List.get queue ⟨i, lt⟩]) (i + 1) out) :
+      Walk s name1 queue seen i out
+  | fail {queue seen i e} (lt : i < queue.length) (notName : List.get queue ⟨i, lt⟩ ≠ name1)
+      (fresh : List.get queue ⟨i, lt⟩ ∉ seen) (bad : DirectTargets s (List.get queue ⟨i, lt⟩) (.Err e)) :
+      Walk s name1 queue seen i (.Err e)
+  | finish {queue seen i} (over : queue.length ≤ i) (noSeen : name1 ∉ seen)
+      (noQueue : name1 ∉ queue) : Walk s name1 queue seen i (.Ok false)
+
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
