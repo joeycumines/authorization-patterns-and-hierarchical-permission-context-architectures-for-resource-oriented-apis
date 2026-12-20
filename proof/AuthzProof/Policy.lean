@@ -159,39 +159,15 @@ private theorem failed_extra_nil (rules : Slice policy.Rule) (keys : Slice name.
 
 private theorem clone_text_id (t : name.Text) :
     name.Text.Insts.CoreCloneClone.clone t = .ok t := by
-  cases t with
-  | mk l p =>
-    have h : ∀ xs : List Std.U8, alloc.vec.cloneElements core.clone.CloneU8 xs = .ok xs := by
-      intro xs; induction xs with
-      | nil => rfl
-      | cons x xs ih =>
-        rw [alloc.vec.cloneElements]
-        show (do let y ← Result.ok x; let ys ← alloc.vec.cloneElements core.clone.CloneU8 xs; Result.ok (y :: ys)) = .ok (x :: xs)
-        rw [ih]; rfl
-    unfold name.Text.Insts.CoreCloneClone.clone alloc.vec.CloneVec.clone
-    dsimp only
-    split
-    · rename_i ys hys; rw [h l] at hys; cases hys; rfl
-    · rename_i e he; rw [h l] at he; cases he
-    · rename_i he; rw [h l] at he; cases he
+  unfold name.Text.Insts.CoreCloneClone.clone
+  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun _ _ => rfl)]
+  rfl
 
 private theorem clone_name_id (n : name.Name) :
     name.Name.Insts.CoreCloneClone.clone n = .ok n := by
-  cases n with
-  | mk segs =>
-    cases segs with
-    | mk l p =>
-      have h : ∀ xs : List name.Text, alloc.vec.cloneElements name.Text.Insts.CoreCloneClone xs = .ok xs := by
-        intro xs; induction xs with
-        | nil => rfl
-        | cons x xs ih =>
-          simp [alloc.vec.cloneElements, name.Text.Insts.CoreCloneClone, clone_text_id, ih]
-      unfold name.Name.Insts.CoreCloneClone.clone alloc.vec.CloneVec.clone
-      dsimp only
-      split
-      · rename_i ys hys; rw [h l] at hys; cases hys; rfl
-      · rename_i e he; rw [h l] at he; cases he
-      · rename_i he; rw [h l] at he; cases he
+  unfold name.Name.Insts.CoreCloneClone.clone
+  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun x _ => clone_text_id x)]
+  rfl
 
 theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d) :
     ∃ answer, server.Read.finish d o = .ok answer ∧ Meaning d o answer := by

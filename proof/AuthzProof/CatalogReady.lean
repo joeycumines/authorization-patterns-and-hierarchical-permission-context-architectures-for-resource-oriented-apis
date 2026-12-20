@@ -192,11 +192,8 @@ theorem vec_kept {α : Type} {i : core.clone.Clone α} {P : α → Prop} (keep :
       rcases List.mem_cons.mp m with rfl | m
       · exact keep _ _ (h a (by simp)) ea
       · exact ih t' et (fun x m => h x (by simp [m])) x m
-  unfold alloc.vec.CloneVec.clone at e
-  split at e
-  · cases e; exact all _ _ ‹_› h
-  · cases e
-  · cases e
+  exact all _ _ (alloc.vec.cloneElements_eq_ok_iff.mpr
+    (alloc.vec.CloneVec.clone_eq_ok_iff.mp e)) h
 
 /-! ## Resources -/
 

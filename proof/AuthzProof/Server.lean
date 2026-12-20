@@ -1,5 +1,6 @@
 module
 public import Generated
+public import Aeneas.Bounded.CollectionLaws
 
 /-! Server enforcement and projection entry points (§§4.3–4.5):
     unknown RPC refusal with zero reads, read-kind mapping, dry-run/invalid
@@ -26,21 +27,9 @@ theorem finish_allow_invalid_refuses (kind : server.ReadKind) (validateOnly : Bo
     ∃ st, server.finish_allow kind validateOnly true domain target = .ok (.Err st) ∧
       st.code = .InvalidArgument := by
   have hclone : name.Text.Insts.CoreCloneClone.clone domain = .ok domain := by
-    cases domain with
-    | mk l p =>
-      have h : ∀ xs : List Std.U8, alloc.vec.cloneElements core.clone.CloneU8 xs = .ok xs := by
-        intro xs; induction xs with
-        | nil => rfl
-        | cons x xs ih =>
-          rw [alloc.vec.cloneElements]
-          show (do let y ← Result.ok x; let ys ← alloc.vec.cloneElements core.clone.CloneU8 xs; Result.ok (y :: ys)) = .ok (x :: xs)
-          rw [ih]; rfl
-      unfold name.Text.Insts.CoreCloneClone.clone alloc.vec.CloneVec.clone
-      dsimp only
-      split
-      · rename_i ys hys; rw [h l] at hys; cases hys; rfl
-      · rename_i e he; rw [h l] at he; cases he
-      · rename_i he; rw [h l] at he; cases he
+    unfold name.Text.Insts.CoreCloneClone.clone
+    rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun _ _ => rfl)]
+    rfl
   unfold server.finish_allow server.Status.invalid_argument server.Status.error
   have hm : name.Text.Insts.CoreConvertFromShared0Str.from
       (Str.ofBytes [73, 110, 118, 97, 108, 105, 100, 32, 97, 114, 103, 117, 109, 101, 110, 116, 46]) =

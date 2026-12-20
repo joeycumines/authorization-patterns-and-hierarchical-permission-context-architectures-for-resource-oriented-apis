@@ -98,3 +98,44 @@ before being stopped at 94.53 s with `-M 22000`. Adding the reverse view
 and shared indexing completed that same projection probe in 41.75 s at
 8,665,726,976 bytes with `-M 20000`. These intermediate probes exclude
 normal-form printing.
+
+The standalone test above hit Lean's kernel memory limit on the scan at
+`a0bd042e` (45.19 s, 4,295,245,824 bytes RSS). With the same test file,
+`-M 4096`, stack and timeout, `bd4f5e26` passed in 0.76 s at 340,557,824
+bytes RSS.
+
+## Fresh translation results
+
+With `CI=1 LEAN_NUM_THREADS=1`, the per-file command from `proof/` is
+
+```sh
+gtimeout -k 5 600 lake --no-cache env /usr/bin/time -l lean -s 262144 -M 16000 FILE.lean
+```
+
+The wall times below include elaboration, kernel equality, axiom inspection,
+the computational audit and full-depth `#reduce` printing. RSS is the
+maximum resident set size in bytes reported by Darwin `time -l`.
+
+| File | Wall seconds | Peak RSS bytes | Dependencies inspected |
+| --- | ---: | ---: | ---: |
+| SuiteCatalogCheck.lean | 76.23 | 6,917,210,112 | 3,048 |
+| SuiteEtagCheck.lean | 107.25 | 8,631,091,200 | 2,153 |
+| SuiteReadCheck.lean | 73.49 | 6,889,799,680 | 4,043 |
+
+All three theorems list `propext`, `Classical.choice` and `Quot.sound`
+through supporting proofs. All three data dependency audits passed with
+zero axiom or opaque roots reached. The printed catalog has 13 files, 46
+messages, seven extensions, one resource, eight methods, 14 keys and three
+writers. The printed 7,842 bytes match the expected tag, with `K14[` at
+offset 185 and `M8[` at 2,235. The trace shows a settled Get permission,
+an empty obligation vector, the row step at `r42`, one read effect and
+no failed requests.
+
+For the comparison, I compiled the same extracted source and Suite input
+module against the original `a0bd042e` backend in a separate olean tree,
+first on `LEAN_PATH`. I ran the same `SuiteEtagCheck.lean` with
+`/usr/bin/time -l lean -s 262144 -M 16000 SuiteEtagCheck.lean` and an
+external 600 s, 16,000 MiB guard. The guard stopped the process after
+108.85 s. Peak RSS was 10,528,636,928 bytes and peak memory footprint
+was 16,788,630,504 bytes. macOS compressed memory, so footprint and RSS
+differ significantly. Patched peak footprint was 7,555,240,456 bytes.

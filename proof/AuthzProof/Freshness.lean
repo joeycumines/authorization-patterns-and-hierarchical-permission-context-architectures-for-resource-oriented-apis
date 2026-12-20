@@ -114,21 +114,9 @@ theorem current_nonempty_ignores_floor (tok : name.Text) (hne : tok.val ≠ [])
       simp at hne
       simp [hne]
   have hclone : name.Text.Insts.CoreCloneClone.clone tok = .ok tok := by
-    cases tok with
-    | mk l p =>
-      have h : ∀ xs : List Std.U8, alloc.vec.cloneElements core.clone.CloneU8 xs = .ok xs := by
-        intro xs; induction xs with
-        | nil => rfl
-        | cons x xs ih =>
-          rw [alloc.vec.cloneElements]
-          show (do let y ← Result.ok x; let ys ← alloc.vec.cloneElements core.clone.CloneU8 xs; Result.ok (y :: ys)) = .ok (x :: xs)
-          rw [ih]; rfl
-      unfold name.Text.Insts.CoreCloneClone.clone alloc.vec.CloneVec.clone
-      dsimp only
-      split
-      · rename_i ys hys; rw [h l] at hys; cases hys; rfl
-      · rename_i e he; rw [h l] at he; cases he
-      · rename_i he; rw [h l] at he; cases he
+    unfold name.Text.Insts.CoreCloneClone.clone
+    rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun _ _ => rfl)]
+    rfl
   exact ⟨tok, by simp [hemp, hclone], rfl⟩
 
 section

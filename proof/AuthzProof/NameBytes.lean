@@ -384,7 +384,7 @@ example : name.Name.to_bytes
 
 private def oneBytePart : name.Text := ⟨[u8(65)], by decide⟩
 
-set_option maxRecDepth 4096 in
+set_option maxRecDepth 32768 in
 set_option maxHeartbeats 2000000 in
 example : name.Name.to_bytes ⟨⟨List.replicate 256 oneBytePart, by decide⟩⟩ =
     .ok ⟨(List.replicate 255 [u8(65), u8(47)]).flatten ++ [u8(65)], by decide⟩ := rfl

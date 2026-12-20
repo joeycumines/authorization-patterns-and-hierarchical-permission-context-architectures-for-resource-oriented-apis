@@ -70,12 +70,13 @@ private theorem double (x y : Std.U8) (h : [x,y].length < UScalarTy.Usize.size) 
     exact ⟨b, eq, by simp [spec, Ordinary, Segment, not_dot]⟩
 
 theorem segmentTest : SegmentTest := by
-  rintro ⟨xs, h⟩
-  match xs with
-  | [] => exact ⟨false, rfl, by simp [Segment]⟩
-  | [x] => exact single x h
-  | [x, y] => exact double x y h
-  | x :: y :: z :: tail =>
+  rintro @⟨xs, h, view⟩
+  cases Subsingleton.elim view (instReverseView xs)
+  match xs, h with
+  | [], h => exact ⟨false, rfl, by simp [Segment]⟩
+  | [x], h => exact single x h
+  | [x, y], h => exact double x y h
+  | x :: y :: z :: tail, h =>
     obtain ⟨b, eq, spec⟩ := scan (x :: y :: z :: tail)
     exact ⟨b, eq, by simpa [Segment, Ordinary] using spec⟩
 

@@ -275,7 +275,10 @@ theorem nameParent (value : name.Name) :
   by_cases empty : n.val = 0
   · have h : n = zero := UScalar.val_inj empty
     have size : value.segments.val.length = 0 := empty
-    simp [h, nameRoot, size, Vec.new]
+    rw [ite_eq_left h, nameRoot]
+    congr 2
+    apply Slice.val_inj
+    simp [size, Vec.new]
   · have nonzero : n ≠ zero := fun eq => empty (congrArg UScalar.val eq)
     let rem : Std.Usize := ⟨n.val % 2, Nat.lt_of_le_of_lt (Nat.mod_le ..) n.bound⟩
     have modulo : n % two = Result.ok rem := UScalar.mod_eq_ok_iff.mpr ⟨by decide, rfl⟩
@@ -289,12 +292,12 @@ theorem nameParent (value : name.Name) :
         exact empty ((Nat.mod_eq_of_lt small).symm.trans even)
       have parity : value.segments.val.length % 2 = 0 := even
       simp only [ite_eq_left remainder, UScalar.sub_of_le n two enough, bind_ok, namePrefix,
-        ite_eq_left parity] <;> rfl
+        Result.ok.injEq, name.Name.mk.injEq, Slice.eq_iff_val_eq, ite_eq_left parity] <;> rfl
     · have remainder : rem ≠ zero := fun eq => even (congrArg UScalar.val eq)
       have enough : one.val ≤ n.val := Nat.pos_of_ne_zero empty
       have parity : value.segments.val.length % 2 ≠ 0 := even
       simp only [ite_eq_right remainder, UScalar.sub_of_le n one enough, bind_ok, namePrefix,
-        ite_eq_right parity] <;> rfl
+        Result.ok.injEq, name.Name.mk.injEq, Slice.eq_iff_val_eq, ite_eq_right parity] <;> rfl
 
 /-- The same rule for a declared pattern, or for a range of names whose known
 IDs are literals. -/
