@@ -30,16 +30,16 @@ open Triple JsonText JsonDigits
 
 @[spec] theorem scan_float_exponent_spec (raw : Slice Std.U8) (start : Std.Usize) :
     ⦃⌜Short raw ∧ start.val ≤ raw.val.length⌝⦄ request.json.scan_float_exponent raw start
-    ⦃⇓ r => ⌜0 ≤ r.2.val ∧ r.2.val < 1000000⌝⦄ := by
+    ⦃⇓ r => ⌜0 ≤ r.2.val ∧ r.2.val < 100000000⌝⦄ := by
   refine total_iff.mpr fun ⟨short, le⟩ => total (P := True) ?_ trivial
   exact loop_total (body := fun (s : Std.Usize × Bool × Std.I64) =>
       request.json.scan_float_exponent_loop.body raw s.1 s.2.1 s.2.2)
-    (fun s => s.1.val ≤ raw.val.length ∧ 0 ≤ s.2.2.val ∧ s.2.2.val < 1000000)
+    (fun s => s.1.val ≤ raw.val.length ∧ 0 ≤ s.2.2.val ∧ s.2.2.val < 100000000)
     (fun s => raw.val.length - s.1.val) _
     (by
       rintro ⟨i, a, e⟩ ⟨_, _, _⟩
       dsimp only at *
-      unfold request.json.scan_float_exponent_loop.body
+      unfold request.json.scan_float_exponent_loop.body request.json.max_exponent
       mvcgen <;> grind [signed_val])
     (start, false, ⟨0, by decide⟩) ⟨le, by simp, by simp⟩ (by simp only [LoopBound.steps]; grind)
 
@@ -65,7 +65,7 @@ set_option maxHeartbeats 4000000 in
 @[spec] theorem json_double_parts_spec (raw : Slice Std.U8) :
     ⦃⌜Short raw ∧ 0 < raw.val.length⌝⦄ request.json.json_double_parts raw
     ⦃⇓ p => ⌜Run raw p.int_start p.int_end ∧ Run raw p.frac_start p.frac_end ∧
-      -1000000 < p.exponent.val ∧ p.exponent.val < 1000000⌝⦄ := by
+      -100000000 < p.exponent.val ∧ p.exponent.val < 100000000⌝⦄ := by
   unfold request.json.json_double_parts Run
   mvcgen <;> grind
 
@@ -108,6 +108,11 @@ set_option maxHeartbeats 4000000 in
   unfold request.json.decimal_is_zero
   mvcgen [walk]
 
+@[spec] theorem is_default_float_spec (raw : Slice Std.U8) :
+    ⦃⌜True⌝⦄ request.json.is_default_float raw ⦃⇓ _ => ⌜True⌝⦄ := by
+  unfold request.json.is_default_float
+  mvcgen <;> grind
+
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 20000 in
 @[spec] theorem json_number_overflows_double_spec (raw : Slice Std.U8) :
@@ -123,7 +128,7 @@ set_option maxRecDepth 20000 in
   refine arms (fun _ => by mvcgen) fun some => ?_
   have full := full (by simpa using some)
   refine cut (fun p => Run raw p.int_start p.int_end ∧ Run raw p.frac_start p.frac_end ∧
-      -1000000 < p.exponent.val ∧ p.exponent.val < 1000000)
+      -100000000 < p.exponent.val ∧ p.exponent.val < 100000000)
     (by steps) fun p ⟨whole, part, lo, hi⟩ => ?_
   refine arms (fun _ => ?_) fun _ => by mvcgen
   have runs := whole; have runs' := part

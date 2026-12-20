@@ -261,7 +261,6 @@ impl Shape {
     }
 
     /// Setting one oneof member clears the others, which is also a write.
-    /// Naming an output-only member still counts as setting it.
     fn clear_siblings(&self, message: usize, member: usize, written: &mut Written) -> bool {
         let Some(group) = &self.messages[message][member].oneof else {
             return false;
@@ -307,10 +306,10 @@ impl Shape {
     /// `message`, recording what they do. `after` holds the positions from
     /// which the rest of the path does write something.
     ///
-    /// Every field the segment names is followed, and only the output-only
-    /// ones are skipped: `*.owner` still writes `config.owner` when another
-    /// field matched by `*` is output-only. A name the message does not have
-    /// keeps the guards above it, so a path cannot escape them.
+    /// Every field the segment names is followed, except that naming an
+    /// output-only one sets nothing: `*.owner` still writes `config.owner`
+    /// when another field matched by `*` is output-only. A name the message
+    /// does not have keeps the guards above it, so a path cannot escape them.
     fn writes_in(
         &self,
         message: usize,
@@ -326,12 +325,14 @@ impl Shape {
             let member = &self.messages[message][at];
             if names(segment, member) {
                 named = true;
-                if clears && self.clear_siblings(message, at, written) {
-                    writes = true;
-                }
-                if !member.output_only && continues(member, after) {
-                    written.add_field(message, at);
-                    writes = true;
+                if !member.output_only {
+                    if clears && self.clear_siblings(message, at, written) {
+                        writes = true;
+                    }
+                    if continues(member, after) {
+                        written.add_field(message, at);
+                        writes = true;
+                    }
                 }
             }
             at += 1;
@@ -784,6 +785,36 @@ mod tests {
         );
         let omitted = select(sample(), Write::Update, Some(&["selection"]), None, false);
         assert_eq!(omitted.0, ["setSelectionOwner", "setAlternateOwner"]);
+    }
+
+    #[test]
+    fn naming_an_output_only_oneof_member_clears_nothing() {
+        // oneof state { draft[guard], seal (output only) { mark } }
+        let shape = || {
+            let state = |member| Member {
+                oneof: Some(text("state")),
+                ..member
+            };
+            Shape {
+                messages: vec![
+                    vec![
+                        state(guarded("draft", "setDraft")),
+                        state(Member {
+                            child: Some(1),
+                            ..output_only("seal")
+                        }),
+                    ],
+                    vec![plain("mark")],
+                ],
+            }
+        };
+        let with = |mask: &str| select(shape(), Write::Update, None, Some(&[mask]), false);
+        for mask in ["seal", "seal.mark"] {
+            assert_eq!(with(mask), (Vec::new(), false), "{mask}");
+        }
+        assert_eq!(with("draft").0, ["setDraft"]);
+        let populated = select(shape(), Write::Update, Some(&["seal"]), None, false);
+        assert!(populated.0.is_empty());
     }
 
     #[test]

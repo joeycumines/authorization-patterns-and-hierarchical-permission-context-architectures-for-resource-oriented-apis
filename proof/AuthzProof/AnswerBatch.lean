@@ -541,7 +541,10 @@ theorem partial_spec (plan : request.Plan) (ss : Slice (Option server.Status)) (
     have all := (dropped_length ss.val 0).2
   · refine .yes (all.mp ?_) ⟨_, ‹Aborted _ _›, rfl⟩
     rw [← count, len, ← same]; exact congrArg UScalar.val ‹alloc.vec.Vec.len _ = _›
-  · refine .no (fun none => ?_) ⟨_, _, rfl, only, rfl, ?_, ?_⟩
+  · refine .no (fun none => ?_) (.yes (same ▸ ‹_ = true›) ⟨_, ‹Invalid _ _›, rfl⟩)
+    exact ‹¬ alloc.vec.Vec.len _ = _› (UScalar.val_inj (by
+      show _ = List.length _; rw [same, ← len, ← all.mpr none, ← count]; rfl))
+  · refine .no (fun none => ?_) (.no (same ▸ ‹¬ _ = true›) ⟨_, _, rfl, only, rfl, ?_, ?_⟩)
     · exact ‹¬ alloc.vec.Vec.len _ = _› (UScalar.val_inj (by
         show _ = List.length _; rw [same, ← len, ← all.mpr none, ← count]; rfl))
     · rw [kept]; congr 1; funext ⟨item, s⟩; cases s <;> simp [Kept]

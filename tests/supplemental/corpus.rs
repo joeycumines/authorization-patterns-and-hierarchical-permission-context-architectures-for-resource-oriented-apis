@@ -668,6 +668,11 @@ pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
         false,
     ));
     out.push((
+        "unquoted exponent id",
+        r#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1e2,"keys":["widgets.get"]}],"contexts":[]}"#.to_owned(),
+        true,
+    ));
+    out.push((
         "quoted plus id",
         with(&|v| v["keySets"][0]["id"] = json!("+1")),
         false,

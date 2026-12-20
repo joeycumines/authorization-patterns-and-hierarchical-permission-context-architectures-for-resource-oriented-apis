@@ -2,9 +2,9 @@
 //! and the zero-match rule when one resolves to nothing (§4.3).
 
 use authz::Name;
-use authz::context::{Profile, encode_response_protobuf};
-use authz::policy::{Ceiling, ErrorPolicy, Grant, Selection};
-use authz::server::{Alias, Code, Server, Status, Step};
+use authz::context::{Profile, Projection, encode_response_protobuf};
+use authz::policy::{Ceiling, ErrorPolicy, Grant, PolicyError, Selection};
+use authz::server::{Alias, Code, Handlers, Server, Status, Step};
 use authz::store::{Boundary, Policy};
 
 use crate::support::*;
@@ -99,11 +99,21 @@ fn a_miss_is_reported_only_to_a_caller_who_could_see_every_candidate() {
     assert_eq!(get(viewer_policy(nm(TEAM))), Some(Code::NotFound));
     assert_eq!(get(Policy::empty()), Some(Code::PermissionDenied));
 
-    // One hidden candidate is enough to withhold the absence.
+    // One hidden candidate is enough to withhold the absence. A stored rule
+    // like this would need a boundary, so it comes with the request (§3.6).
     let mut partial = Policy::empty();
     partial.assign("alice", permit(nm(TEAM), vec![operation_selector("get")]));
-    partial.assign("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
-    assert_eq!(get(partial), Some(Code::PermissionDenied));
+    let mut barred_from_one = caller();
+    barred_from_one
+        .grants
+        .push(forbid(nm(WIDGET), vec![operation_selector("get")]));
+    assert_eq!(
+        indexed(partial)
+            .authorize_with_aliases(&barred_from_one, &call(SUITE_GET, body()), "r1", &latest())
+            .err()
+            .map(|status| status.code),
+        Some(Code::PermissionDenied)
+    );
 
     // Listing the parent shows which children exist, whatever Get would say.
     let mut lister = viewer_policy(nm(TEAM));
@@ -215,23 +225,48 @@ fn an_anchor_below_an_alias_is_canonical_and_needs_every_step_visible() {
 
 #[test]
 fn a_conditional_rule_its_subject_cannot_name_shows_nowhere() {
-    let answer = |hidden: bool| {
+    let updater = || {
         let mut policy = Policy::empty();
         policy.assign(
             "alice",
             permit(Name::root(), vec![operation_selector("update")]),
         );
+        policy
+    };
+    let suspended = || {
+        let mut rule = Grant::forbid(
+            nm("companies/A"),
+            Selection::Selectors(vec![operation_selector("update")]),
+        );
+        rule.predicate = Some(text("suspended"));
+        rule
+    };
+    // A policy write refuses the rule: its condition would reveal it (§3.6).
+    let mut stored = updater();
+    stored.assign("alice", suspended());
+    assert_eq!(
+        Server::register(
+            suite_catalog(),
+            stored,
+            Projection::Indexed {
+                maximum: Profile::ScopedClaims,
+                descendant_budget: None,
+            },
+            Handlers::none(),
+            ErrorPolicy::FailClosed,
+        )
+        .err(),
+        Some(PolicyError::InvalidPrivacy)
+    );
+    // One that comes with the request is withheld instead.
+    let answer = |hidden: bool| {
+        let mut caller = caller();
         if hidden {
-            let mut rule = Grant::forbid(
-                nm("companies/A"),
-                Selection::Selectors(vec![operation_selector("update")]),
-            );
-            rule.predicate = Some(text("suspended"));
-            policy.assign("alice", rule);
+            caller.grants.push(suspended());
         }
-        let response = indexed(policy)
+        let response = indexed(updater())
             .query_permission_contexts(
-                &caller(),
+                &caller,
                 &query_for(&["companies/A/teams/B/widgets/w1"], Profile::ScopedClaims),
                 &snapshot_current("v1:auth:1:1", 100),
                 &[],

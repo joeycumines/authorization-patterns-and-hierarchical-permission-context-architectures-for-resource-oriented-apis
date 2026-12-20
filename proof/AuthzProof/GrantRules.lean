@@ -145,9 +145,9 @@ def Selectable (p : store.Policy) (c : descriptor.Catalog) : policy.Selection �
     from its holder. A rule below a boundary is private whether or not it says so. -/
 def Improper (p : store.Policy) (c : descriptor.Catalog) (subject : name.Text) (additive : Prop) (g : policy.Grant) :
     Prop :=
+  (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c subject g.scope) ∨
   ∃ k ∈ c.keys.val, Selected p g k.permission ∧ (g.private = true ∨ Crosses p k.permission.key g.scope) ∧
-    (additive ∨ g.predicate ≠ none ∨ g.may_error = true ∨ ¬ MayBePrivate p k.permission.key g.scope ∨
-      (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c subject g.scope))
+    (additive ∨ g.predicate ≠ none ∨ g.may_error = true ∨ ¬ MayBePrivate p k.permission.key g.scope)
 
 /-- A grant the caller arrives with that no deployment may act on. -/
 def Unfit (p : store.Policy) (c : descriptor.Catalog) (caller : server.Caller) (additive : Prop) (g : policy.Grant) :

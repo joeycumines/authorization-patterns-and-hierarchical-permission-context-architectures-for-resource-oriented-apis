@@ -6,7 +6,7 @@ use authz::context::{Profile, Projection};
 use authz::descriptor::Catalog;
 use authz::policy::{ErrorPolicy, Grant, Selection, Selector};
 use authz::server::{Code, Effect, Handlers, Obligation, Server, Status, Step};
-use authz::store::{Boundary, Policy};
+use authz::store::{Boundary, Policy, VisibleParent};
 
 use crate::support::desc::*;
 use crate::support::*;
@@ -78,6 +78,10 @@ fn an_empty_batch_without_a_parent_is_denied() {
         Some(Code::PermissionDenied)
     );
     let mut policy = viewer_policy(Name::root());
+    policy.visible_parents.push(VisibleParent {
+        subject: text("alice"),
+        scope: nm(TEAM),
+    });
     policy.assign("alice", forbid(nm(TEAM), vec![read_selector()]));
     let server = indexed(suite_catalog(), policy);
     assert_eq!(
@@ -104,6 +108,8 @@ fn an_empty_batch_is_invalid_only_when_its_key_holds_below_the_whole_parent() {
         Some(Code::PermissionDenied)
     );
     let mut policy = holding(Name::root(), &["update"]);
+    // Nothing here reads a widget, so only her own permit lets Alice name one.
+    policy.assign("alice", permit(nm(CHILD), operations(&["update"])));
     policy.assign("alice", forbid(nm(CHILD), operations(&["update"])));
     let interrupted = indexed(parented_catalog(), policy);
     assert_eq!(
@@ -384,6 +390,18 @@ const API: &str = "etag.v1.WidgetService";
 
 /// A one-method API. `streaming` is the server-streaming flag of its RPC.
 fn api(rpc: &str, authz: Vec<u8>, output: &str, streaming: bool, messages: &[Vec<u8>]) -> Catalog {
+    api_over(widget_message(), rpc, authz, output, streaming, messages)
+}
+
+/// The same, over a `Widget` message of the caller's choosing.
+fn api_over(
+    widget: Vec<u8>,
+    rpc: &str,
+    authz: Vec<u8>,
+    output: &str,
+    streaming: bool,
+    messages: &[Vec<u8>],
+) -> Catalog {
     let mut extras = Vec::new();
     if streaming {
         extras.push(num(6, 1));
@@ -400,7 +418,7 @@ fn api(rpc: &str, authz: Vec<u8>, output: &str, streaming: bool, messages: &[Vec
         &[rec(3, &service_options(DOMAIN, true))],
         &[method],
     );
-    let mut parts = vec![rec(4, &widget_message())];
+    let mut parts = vec![rec(4, &widget)];
     parts.extend(messages.iter().map(|message| rec(4, message)));
     parts.push(rec(6, &service));
     let mut files = base_files();
@@ -411,9 +429,19 @@ fn api(rpc: &str, authz: Vec<u8>, output: &str, streaming: bool, messages: &[Vec
         &[rec(4, &message_def("Operation", &[], &[]))],
     ));
     files.push(proto3_file(
+        "google/protobuf/field_mask.proto",
+        "google.protobuf",
+        &[],
+        &[rec(
+            4,
+            &message_def("FieldMask", &[repeated_field_def("paths", 1, 9, &[])], &[]),
+        )],
+    ));
+    files.push(proto3_file(
         "api.proto",
         "etag.v1",
         &[
+            "google/protobuf/field_mask.proto",
             "authz/v1/annotations.proto",
             "google/api/resource.proto",
             "google/longrunning/operations.proto",
@@ -639,6 +667,241 @@ fn a_partial_batch_reports_each_item_at_its_index() {
         (1, vec![(1, denied), (2, denied), (3, denied), (4, denied)])
     );
     assert_eq!(run(CHILD, &items[1..]).err(), Some(Code::Aborted));
+}
+
+/// A `Widget` whose `owner` takes `setOwner` to write.
+fn guarded_widget() -> Vec<u8> {
+    message_def(
+        "Widget",
+        &[
+            field_def("name", 1, 9, &[]),
+            field_def("owner", 2, 9, &[rec(8, &field_authz(1, "setOwner"))]),
+        ],
+        &[rec(
+            7,
+            &resource_options(
+                TYPE,
+                "companies/{company}/teams/{team}/widgets/{widget}",
+                "widgets",
+            ),
+        )],
+    )
+}
+
+/// §4.2: an empty BatchCreate item parent is the batch's. The guards of the
+/// item's fields are checked there too.
+#[test]
+fn a_guard_on_a_batch_create_item_uses_the_parent_it_inherits() {
+    let catalog = api_over(
+        guarded_widget(),
+        "BatchCreateWidgets",
+        standard(&[]),
+        ".google.longrunning.Operation",
+        false,
+        &[
+            message_def(
+                "CreateWidgetRequest",
+                &[
+                    parent_request_field(),
+                    field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+                ],
+                &[],
+            ),
+            message_def(
+                "BatchCreateWidgetsRequest",
+                &[
+                    parent_request_field(),
+                    repeated_field_def(
+                        "requests",
+                        2,
+                        11,
+                        &[str_field(6, ".etag.v1.CreateWidgetRequest")],
+                    ),
+                ],
+                &[],
+            ),
+        ],
+    );
+    let server = server_with(catalog, holding(nm(TEAM), &["create", "setOwner"]));
+    let rpc = "etag.v1.WidgetService/BatchCreateWidgets";
+    let item = |parent: &str| {
+        let mut item = message_field(2, &bytes_field(2, b"alice"));
+        if !parent.is_empty() {
+            item.extend(bytes_field(1, parent.as_bytes()));
+        }
+        item
+    };
+    assert_eq!(code(&server, rpc, parented(TEAM, &[item(TEAM)])), None);
+    assert_eq!(code(&server, rpc, parented(TEAM, &[item("")])), None);
+    assert_eq!(
+        code(&server, rpc, parented("companies/A/teams/C", &[item("")])),
+        Some(Code::PermissionDenied)
+    );
+}
+
+/// §4.3: a guard is item-level only when an item's field triggers it. The
+/// widget below is written once, whatever the names beside it are.
+#[test]
+fn a_top_level_write_in_a_partial_batch_belongs_to_the_whole_request() {
+    let rpc = "etag.v1.WidgetService/UpdateWidget";
+    let catalog = api_over(
+        guarded_widget(),
+        "UpdateWidget",
+        requirements(&[
+            requirement(3, "update", Some("widget.name"), Some(TYPE), &[]),
+            requirement(3, "relabel", Some("names[]"), None, &[]),
+        ]),
+        ".google.longrunning.Operation",
+        false,
+        &[message_def(
+            "UpdateWidgetRequest",
+            &[
+                field_def("widget", 1, 11, &[str_field(6, ".etag.v1.Widget")]),
+                repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+                field_def("return_partial_success", 3, 8, &[]),
+                field_def(
+                    "update_mask",
+                    4,
+                    11,
+                    &[str_field(6, ".google.protobuf.FieldMask")],
+                ),
+            ],
+            &[],
+        )],
+    );
+    let mut handlers = Handlers::none();
+    handlers.partial_batches.push(text(rpc));
+    let mut policy = holding(Name::root(), &["update", "relabel"]);
+    policy.assign(
+        "bob",
+        permit(Name::root(), operations(&["update", "relabel", "setOwner"])),
+    );
+    let server = Server::register(
+        catalog,
+        policy,
+        Projection::Direct,
+        handlers,
+        ErrorPolicy::FailClosed,
+    )
+    .unwrap();
+    let body = |owner: &[u8]| {
+        let mut widget = bytes_field(1, CHILD.as_bytes());
+        if !owner.is_empty() {
+            widget.extend(bytes_field(2, owner));
+        }
+        concat(&[
+            message_field(1, &widget),
+            bytes_field(2, CHILD.as_bytes()),
+            bytes_field(2, SECOND.as_bytes()),
+            int_field(3, 1),
+        ])
+    };
+    assert_eq!(code(&server, rpc, body(b"")), None);
+    let status = refusal(&server, rpc, body(b"mallory")).expect("setOwner is not granted");
+    assert_eq!(status.code, Code::PermissionDenied);
+    assert!(status.permission == text("widgets.setOwner"));
+
+    // The same holds of a mask no one can read: it is the request's defect.
+    let mut bob = caller();
+    bob.principal = text("bob");
+    let allowed = |body| server.authorize(&bob, &call(rpc, body), "r1").err();
+    assert!(allowed(body(b"mallory")).is_none());
+    let unreadable = concat(&[body(b""), message_field(4, &field_mask(&["owner..x"]))]);
+    let status = allowed(unreadable).expect("the mask is malformed");
+    assert_eq!(status.code, Code::InvalidArgument);
+}
+
+/// An item keeps its own defect even when no permission is checked per item.
+#[test]
+fn an_unreadable_item_mask_fails_only_its_item_of_a_partial_batch() {
+    let rpc = "etag.v1.WidgetService/BatchUpdateWidgets";
+    let catalog = api(
+        "BatchUpdateWidgets",
+        requirements(&[requirement(
+            3,
+            "rewriteInventory",
+            None,
+            None,
+            &[rec(4, &[])],
+        )]),
+        ".google.longrunning.Operation",
+        false,
+        &[
+            message_def(
+                "UpdateWidgetRequest",
+                &[
+                    field_def("widget", 1, 11, &[str_field(6, ".etag.v1.Widget")]),
+                    field_def(
+                        "update_mask",
+                        2,
+                        11,
+                        &[str_field(6, ".google.protobuf.FieldMask")],
+                    ),
+                ],
+                &[],
+            ),
+            message_def(
+                "BatchUpdateWidgetsRequest",
+                &[
+                    repeated_field_def(
+                        "requests",
+                        1,
+                        11,
+                        &[str_field(6, ".etag.v1.UpdateWidgetRequest")],
+                    ),
+                    field_def("return_partial_success", 2, 8, &[]),
+                ],
+                &[],
+            ),
+        ],
+    );
+    let mut policy = Policy::empty();
+    policy.assign(
+        "alice",
+        permit(
+            Name::root(),
+            vec![Selector::operation(
+                "widgets.example/service",
+                "rewriteInventory",
+            )],
+        ),
+    );
+    let mut handlers = Handlers::none();
+    handlers.partial_batches.push(text(rpc));
+    let server = Server::register(
+        catalog,
+        policy,
+        Projection::Direct,
+        handlers,
+        ErrorPolicy::FailClosed,
+    )
+    .unwrap();
+    let item = |name: &str, path: &str| {
+        message_field(
+            1,
+            &concat(&[
+                message_field(1, &bytes_field(1, name.as_bytes())),
+                message_field(2, &field_mask(&[path])),
+            ]),
+        )
+    };
+    let body = concat(&[
+        item(CHILD, "name"),
+        item(SECOND, "name..x"),
+        int_field(2, 1),
+    ]);
+    let Ok(proceed) = server.authorize(&caller(), &call(rpc, body), "r1") else {
+        panic!("the first item is sound")
+    };
+    let Step::Complete(outcome) = proceed.begin() else {
+        panic!("a batch reads no row here")
+    };
+    let failures: Vec<(usize, Code)> = outcome
+        .failed_requests()
+        .iter()
+        .map(|(index, status)| (*index, status.code))
+        .collect();
+    assert_eq!(failures, vec![(1, Code::InvalidArgument)]);
 }
 
 /// An AIP `BatchGetWidgets` over `names`, with a top-level parent.

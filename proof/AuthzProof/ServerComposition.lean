@@ -2192,7 +2192,9 @@ private theorem partial_batch_outcome_total (method : descriptor.Method)
         (utf8% "ABORTED").bytes, domain1,
         (Str.ofBytes []).bytes, (Str.ofBytes []).bytes⟩, by
       simp only [hloop, bind_ok, heq, ite_true, ServerLaws.aborted_exact]⟩
-  · exact ⟨.Ok { effects := effs, failed_requests := failed }, by simp [hloop, heq]⟩
+  · by_cases bad : plan1.invalid = true
+    · exact ⟨_, by simp only [hloop, bind_ok, heq, ite_false, bad, ite_true, ServerLaws.invalid_argument_exact]; rfl⟩
+    · exact ⟨.Ok { effects := effs, failed_requests := failed }, by simp [hloop, heq, bad]⟩
 
 private theorem authorize_batch_loop_runs (catalog : descriptor.Catalog)
     (method : descriptor.Method) (caller : server.Caller) (rules : Slice policy.Rule)

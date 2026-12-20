@@ -254,11 +254,11 @@ fn response_protobuf_per_context_wire_errors_only_discard_that_context() {
         message_field(
             8,
             &concat(&[
-                message_field(1, &bytes_field(2, CHILD.as_bytes())),
+                message_field(1, &bytes_field(2, OTHER.as_bytes())),
                 message_field(
                     2,
                     &concat(&[
-                        message_field(1, &bytes_field(2, CHILD.as_bytes())),
+                        message_field(1, &bytes_field(2, OTHER.as_bytes())),
                         int_field(2, 1),
                         int_field(3, 99),
                     ]),
@@ -274,7 +274,47 @@ fn response_protobuf_per_context_wire_errors_only_discard_that_context() {
 }
 
 #[test]
-fn response_protobuf_rejects_empty_resource_anchor_and_truncated_key_id() {
+fn anchors_are_distinct_even_when_one_of_their_contexts_is_dropped() {
+    // The second context names an unknown claim kind, which costs only itself
+    // (§4.4), but its anchors still count.
+    let sets = [key_set_bytes(1, &["widgets.get"])];
+    let good = raw_context(CHILD, &[CHILD], &[]);
+    let broken = |anchor, requested| {
+        raw_context(
+            anchor,
+            &[requested],
+            &[raw_group(anchor, Some(1), Some(99))],
+        )
+    };
+    let protobuf =
+        |second| decode_response_protobuf(&response_with(&sets, &[good.clone(), second]));
+    assert!(protobuf(broken(CHILD, OTHER)).is_err(), "one anchor twice");
+    assert!(
+        protobuf(broken(OTHER, CHILD)).is_err(),
+        "one requested anchor twice"
+    );
+    let kept = protobuf(broken(OTHER, OTHER))
+        .ok()
+        .expect("distinct anchors");
+    assert_eq!((kept.contexts.len(), kept.discarded), (1, 1));
+
+    // ProtoJSON agrees, whatever order the fields come in.
+    let scoped = r#","profile":"PROFILE_SCOPED_CLAIMS""#;
+    let anchor = |name| format!(r#""anchor":{{"resource":"{name}"}}"#);
+    let claims = r#""claims":[{"keySet":1,"kind":"FUTURE"}]"#;
+    for (name, accepted) in [(CHILD, false), (OTHER, true)] {
+        for second in [
+            format!(r#",{{{},{claims}}}"#, anchor(name)),
+            format!(r#",{{{claims},{}}}"#, anchor(name)),
+        ] {
+            let result = decode_response_protojson(json_response(&second, scoped).as_bytes());
+            assert_eq!(result.is_ok(), accepted, "{second}");
+        }
+    }
+}
+
+#[test]
+fn response_protobuf_drops_an_empty_resource_anchor_and_rejects_a_wide_key_id() {
     let empty_anchor = raw_response(&[
         message_field(
             7,
@@ -288,8 +328,12 @@ fn response_protobuf_rejects_empty_resource_anchor_and_truncated_key_id() {
             ]),
         ),
     ]);
-    assert!(
-        decode_response_protobuf(&empty_anchor).is_err(),
+    let response = decode_response_protobuf(&empty_anchor)
+        .ok()
+        .expect("a bad anchor costs only its own context");
+    assert_eq!(
+        (response.contexts.len(), response.discarded),
+        (0, 1),
         "protobuf resource arm with empty string was accepted as root"
     );
 

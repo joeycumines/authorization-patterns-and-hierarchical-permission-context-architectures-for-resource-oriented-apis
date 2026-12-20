@@ -14,6 +14,9 @@ namespace AuthzProof.Hierarchy
 
 abbrev Path := List (List Std.U8)
 
+/-- The path above a resource: a collection and its ID shorter, or only a singleton's literal (§4.2). -/
+def above (xs : List α) : List α := xs.take (xs.length - if xs.length % 2 = 0 then 2 else 1)
+
 def Denotes (n : name.Name) (p : Path) : Prop :=
   p = n.segments.val.map Slice.val
 

@@ -47,9 +47,4 @@ the §4.6 root-snapshot, update, revocation and refresh walkthrough. The
 supplemental end-to-end tests in `tests/supplemental/README.md`
 (`cargo test --locked --offline --test supplemental`) exercise the public API
 with a consolidated corpus, property tests and deterministic mutation testing;
-they are not the source of truth. They currently report 107 passed, 3 failed and
-0 ignored: the three failures are expectations that depend on draft
-`index.html` clarifications awaiting Hana's triage under `scratch/aca-1/`
-(items 09 and 12 in `scratch/aca-1/index-triage.md`). Clear implementation gaps
-found there have been fixed. Every `index.html` difference accumulated in
-wip-2 is isolated there; `index.html` itself is restored to `main`.
+they are not the source of truth.

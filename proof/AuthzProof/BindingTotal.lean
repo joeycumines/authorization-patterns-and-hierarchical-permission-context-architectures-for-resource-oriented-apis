@@ -164,22 +164,13 @@ theorem load_le_of_step {i n a b} (h : Step i n a b) (k : Nat) : load b k ≤ lo
 
 /-! ## Guards a write triggers -/
 
-@[spec] theorem any_item_spec (d : descriptor.Method) :
-    ⦃⌜True⌝⦄ request.has_per_item_requirement d ⦃⇓ _ => ⌜True⌝⦄ := by
-  have len := d.requirements.bound
-  have walk := loop_total (body := fun i => request.has_per_item_requirement_loop.body d i)
-    (fun i => i.val ≤ d.requirements.val.length) (fun i => d.requirements.val.length - i.val) (fun _ => True)
-    (by intro i hi; unfold request.has_per_item_requirement_loop.body; mvcgen <;> grind)
-    ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind)
-  exact walk
-
-@[spec] theorem push_writer_spec (w : guards.Writer) (each : Bool) (i : Std.Usize) (c : request.Check)
+@[spec] theorem push_writer_spec (w : guards.Writer) (i : Std.Usize) (c : request.Check)
     (op : alloc.vec.Vec request.Check) (items : alloc.vec.Vec request.Item) :
     ⦃⌜Capped c ∧ op.val.length + 1 < UScalarTy.Usize.size ∧ items.val.length + 1 < UScalarTy.Usize.size ∧
       i.val + 2 < UScalarTy.Usize.size ∧ load items.val i.val + 1 < UScalarTy.Usize.size⌝⦄
-    request.push_writer_check w each i c op items
+    request.push_writer_check w i c op items
     ⦃⇓ r => ⌜Extends 1 op.val r.1.val ∧ Step i.val 1 items.val r.2.val ∧
-      (w.binding.per_item = true → r.1 = op)⌝⦄ := by
+      (w.binding.per_item = true → r.1 = op) ∧ (w.binding.per_item = false → r.2 = items)⌝⦄ := by
   refine total_iff.mpr fun ⟨capped, room, few, small, light⟩ => total (P := True) ?_ trivial
   have push := fun a => Extends.push (a := a) capped
   have onto : ∀ (l : List request.Item) it (v : alloc.vec.Vec request.Check), Step i.val 0 items.val l →
@@ -197,32 +188,32 @@ theorem load_le_of_step {i n a b} (h : Step i n a b) (k : Nat) : load b k ≤ lo
   unfold request.push_writer_check
   mvcgen <;> grind
 
-@[spec] theorem writer_guards_spec (m : request.Message) (d : descriptor.Method) (w : guards.Writer) (i : Std.Usize)
+@[spec] theorem writer_guards_spec (m : request.Message) (w : guards.Writer) (i : Std.Usize)
     (upsert : Bool) (gs : Slice descriptor.Permission) (t : name.Text) (op : alloc.vec.Vec request.Check)
     (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias) :
     ⦃⌜(∀ g ∈ gs.val, Key g) ∧ t.val.length ≤ 16777216 ∧ Aliases aliases.val ∧
       op.val.length + 2 * gs.val.length + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
       i.val ≤ 268435456 ∧ load items.val i.val + 2 * gs.val.length + 1 < UScalarTy.Usize.size⌝⦄
-    request.apply_writer_guards m d w i upsert gs t op items aliases
+    request.apply_writer_guards m w i upsert gs t op items aliases
     ⦃⇓ r => ⌜Extends (2 * gs.val.length) op.val r.1.val ∧ Step i.val (2 * gs.val.length) items.val r.2.val ∧
-      (w.binding.per_item = true → r.1 = op)⌝⦄ := by
+      (w.binding.per_item = true → r.1 = op) ∧ (w.binding.per_item = false → r.2 = items)⌝⦄ := by
   refine total_iff.mpr fun ⟨keys, short, names, room, few, small, light⟩ => total (P := True) ?_ trivial
   have size := big
   have capped : ∀ p c, p ∈ gs.val → Made p t.val c → Capped c := by
     intro p c hp made
     exact Fresh.capped ⟨made.1, made.2.1, by rw [made.2.2]; exact short⟩ (keys p hp)
-  have walk (each : Bool) := loop_total
+  have walk := loop_total
     (body := fun (s : guards.Writer × alloc.vec.Vec request.Check × alloc.vec.Vec request.Item × Std.Usize) =>
-      request.apply_writer_guards_loop.body m i upsert gs t aliases each s.1 s.2.1 s.2.2.1 s.2.2.2)
+      request.apply_writer_guards_loop.body m i upsert gs t aliases s.1 s.2.1 s.2.2.1 s.2.2.2)
     (fun s => s.2.2.2.val ≤ gs.val.length ∧ s.1.binding.per_item = w.binding.per_item ∧
       Extends (2 * s.2.2.2.val) op.val s.2.1.val ∧ Step i.val (2 * s.2.2.2.val) items.val s.2.2.1.val ∧
-      (w.binding.per_item = true → s.2.1 = op))
+      (w.binding.per_item = true → s.2.1 = op) ∧ (w.binding.per_item = false → s.2.2.1 = items))
     (fun s => gs.val.length - s.2.2.2.val)
     (fun r => Extends (2 * gs.val.length) op.val r.1.val ∧ Step i.val (2 * gs.val.length) items.val r.2.val ∧
-      (w.binding.per_item = true → r.1 = op))
+      (w.binding.per_item = true → r.1 = op) ∧ (w.binding.per_item = false → r.2 = items))
     (by
-      rintro ⟨w', op', items', j⟩ ⟨hj, per, ext, step, same⟩
-      dsimp only at hj per ext step same ⊢
+      rintro ⟨w', op', items', j⟩ ⟨hj, per, ext, step, same, still⟩
+      dsimp only at hj per ext step same still ⊢
       have l1 := ext.length
       have l2 := step.length
       have l3 := load_le_of_step step i.val
@@ -239,10 +230,69 @@ theorem load_le_of_step {i n a b} (h : Step i n a b) (k : Nat) : load b k ≤ lo
         exact ⟨((ext.trans e).trans e').mono (by omega), ((step.trans s).trans s').mono (by omega)⟩
       unfold request.apply_writer_guards_loop.body
       mvcgen <;> grind [→ List.mem_of_getElem?])
-    (w, op, items, ⟨0, by decide⟩) ⟨by simp, rfl, .refl .., .refl .., fun _ => rfl⟩
+    (w, op, items, ⟨0, by decide⟩) ⟨by simp, rfl, .refl .., .refl .., fun _ => rfl, fun _ => rfl⟩
     (by simp only [LoopBound.steps]; grind)
   unfold request.apply_writer_guards request.apply_writer_guards_loop
   mvcgen [walk] <;> grind
+
+/-- The guards of one write, for each name it supplies. -/
+theorem writer_names_total (m : request.Message) (w : guards.Writer) (i : Std.Usize)
+    (upsert : Bool) (gs : Slice descriptor.Permission) (ts : Slice name.Text) (op : alloc.vec.Vec request.Check)
+    (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias) (n : Nat) :
+    ⦃⌜(∀ g ∈ gs.val, Key g) ∧ (∀ t ∈ ts.val, t.val.length ≤ 16777216) ∧ Aliases aliases.val ∧
+      ts.val.length * (2 * gs.val.length) ≤ n ∧
+      op.val.length + n + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
+      i.val < 268435456 ∧ load items.val i.val + n + 1 < UScalarTy.Usize.size⌝⦄
+    request.apply_writer_names m w i upsert gs ts op items aliases
+    ⦃⇓ r => ⌜Extends n op.val r.1.val ∧ Step i.val n items.val r.2.val ∧
+      (w.binding.per_item = true → r.1 = op) ∧ (w.binding.per_item = false → r.2 = items)⌝⦄ := by
+  refine total_iff.mpr fun ⟨keys, short, names, much, room, few, small, light⟩ => total (P := True) ?_ trivial
+  have size := big
+  generalize hg : 2 * gs.val.length = g at much
+  have walk := loop_total
+    (body := fun (s : core.slice.iter.Iter name.Text × alloc.vec.Vec request.Check × alloc.vec.Vec request.Item) =>
+      request.apply_writer_names_loop.body m w i upsert gs aliases s.1 s.2.1 s.2.2)
+    (fun s => ∃ k, k + s.1.remaining.length = ts.val.length ∧ (∀ t ∈ s.1.remaining, t ∈ ts.val) ∧
+      Extends (k * g) op.val s.2.1.val ∧ Step i.val (k * g) items.val s.2.2.val ∧
+      (w.binding.per_item = true → s.2.1 = op) ∧ (w.binding.per_item = false → s.2.2 = items))
+    (fun s => s.1.remaining.length)
+    (fun r => Extends n op.val r.1.val ∧ Step i.val n items.val r.2.val ∧
+      (w.binding.per_item = true → r.1 = op) ∧ (w.binding.per_item = false → r.2 = items))
+    (by
+      rintro ⟨it, op', items'⟩ ⟨k, count, among, ext, step, same, still⟩
+      dsimp only at count among ext step same still ⊢
+      have le : k * g ≤ n := Nat.le_trans (Nat.mul_le_mul_right g (by omega)) much
+      have more : k < ts.val.length → k * g + g ≤ n := fun h => by
+        have := Nat.mul_le_mul_right g (show k + 1 ≤ ts.val.length from h)
+        rw [Nat.add_mul, Nat.one_mul] at this; omega
+      have l1 := ext.length
+      have l2 := step.length
+      have l3 := load_le_of_step step i.val
+      have next : ∀ a b, Extends (2 * gs.val.length) op'.val a → Step i.val (2 * gs.val.length) items'.val b →
+          Extends ((k + 1) * g) op.val a ∧ Step i.val ((k + 1) * g) items.val b := by
+        intro a b e s
+        rw [hg] at e s
+        rw [Nat.add_mul, Nat.one_mul]; exact ⟨ext.trans e, step.trans s⟩
+      have done := ext.mono le
+      have done' := step.mono le
+      unfold request.apply_writer_names_loop.body
+      mvcgen <;> grind)
+    (⟨ts.val⟩, op, items) ⟨0, by simp, fun _ h => h, by simpa using .refl .., by simpa using .refl .., fun _ => rfl, fun _ => rfl⟩
+    (Nat.lt_succ_self _)
+  unfold request.apply_writer_names request.apply_writer_names_loop
+  mvcgen [walk] <;> grind
+
+@[spec] theorem apply_names_spec (m : request.Message) (w : guards.Writer) (i : Std.Usize)
+    (upsert : Bool) (gs : Slice descriptor.Permission) (ts : Slice name.Text) (op : alloc.vec.Vec request.Check)
+    (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias) :
+    ⦃⌜(∀ g ∈ gs.val, Key g) ∧ (∀ t ∈ ts.val, t.val.length ≤ 16777216) ∧ Aliases aliases.val ∧
+      op.val.length + ts.val.length * (2 * gs.val.length) + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
+      i.val < 268435456 ∧ load items.val i.val + ts.val.length * (2 * gs.val.length) + 1 < UScalarTy.Usize.size⌝⦄
+    request.apply_writer_names m w i upsert gs ts op items aliases
+    ⦃⇓ r => ⌜Extends (ts.val.length * (2 * gs.val.length)) op.val r.1.val ∧
+      Step i.val (ts.val.length * (2 * gs.val.length)) items.val r.2.val ∧
+      (w.binding.per_item = true → r.1 = op) ∧ (w.binding.per_item = false → r.2 = items)⌝⦄ :=
+  total_iff.mpr fun ⟨a, b, c, d⟩ => total (writer_names_total m w i upsert gs ts op items aliases _) ⟨a, b, c, Nat.le_refl _, d⟩
 
 /-- At most this many guards are declared for a method's write. -/
 def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.shape.messages.val
@@ -251,17 +301,22 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
     (op : alloc.vec.Vec request.Check) (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias)
     (w : guards.Writer) (here : d.writer = some w) :
     ⦃⌜Sound m ∧ WriterReady w ∧ Aliases aliases.val ∧
-      op.val.length + 2 * size w.shape.messages.val + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
-      i.val ≤ 268435456 ∧ load items.val i.val + 2 * size w.shape.messages.val + 1 < UScalarTy.Usize.size⌝⦄
+      op.val.length + 4 * size w.shape.messages.val + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
+      i.val < 268435456 ∧ load items.val i.val + 4 * size w.shape.messages.val + 1 < UScalarTy.Usize.size⌝⦄
     request.apply_writer_step m d i op items aliases
     ⦃⇓ r => ⌜Extends (2 * size w.shape.messages.val) op.val r.2.1.val ∧
-      Step i.val (2 * size w.shape.messages.val) items.val r.2.2.val ∧
-      (w.binding.per_item = true → r.2.1 = op)⌝⦄ := by
+      Step i.val (4 * size w.shape.messages.val) items.val r.2.2.val ∧
+      (w.binding.per_item = true → r.2.1 = op) ∧ (w.binding.per_item = false → r.2.2 = items)⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, ready, names, room, few, small, light⟩ => total (P := True) ?_ trivial
   have shape := ready.shape
   have keys := ready.keys
   have ext := fun n a b (h : Extends n a b) (le : n ≤ 2 * size w.shape.messages.val) => h.mono le
-  have step := fun n a b (h : Step i.val n a b) (le : n ≤ 2 * size w.shape.messages.val) => h.mono le
+  have step := fun n a b (h : Step i.val n a b) (le : n ≤ 4 * size w.shape.messages.val) => h.mono le
+  have none := Extends.refl (2 * size w.shape.messages.val) op.val
+  have once : ∀ a b : Nat, a = 1 → b ≤ size w.shape.messages.val → a * (2 * b) ≤ 2 * size w.shape.messages.val := by
+    intro a b h le; subst h; omega
+  have most : ∀ a b : Nat, a = 1 ∨ a = 2 → b ≤ size w.shape.messages.val → a * (2 * b) ≤ 4 * size w.shape.messages.val := by
+    intro a b h le; rcases h with rfl | rfl <;> omega
   unfold request.apply_writer_step
   simp only [here]
   mvcgen <;> grind
@@ -269,11 +324,11 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
 @[spec] theorem apply_writer_spec (m : request.Message) (d : descriptor.Method)
     (op : alloc.vec.Vec request.Check) (items : alloc.vec.Vec request.Item) (aliases : Slice alias.Alias) :
     ⦃⌜Sound m ∧ Ready d ∧ Aliases aliases.val ∧
-      op.val.length + 2 * guardCount d + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
-      ∀ k, load items.val k + 2 * guardCount d + 1 < UScalarTy.Usize.size⌝⦄
+      op.val.length + 4 * guardCount d + 1 < UScalarTy.Usize.size ∧ items.val.length ≤ 268435456 ∧
+      ∀ k, load items.val k + 4 * guardCount d + 1 < UScalarTy.Usize.size⌝⦄
     request.apply_writer m d op items aliases
     ⦃⇓ r => ⌜Extends (2 * guardCount d) op.val r.2.1.val ∧
-      Spread 268435456 (2 * guardCount d) items.val r.2.2.val⌝⦄ := by
+      Spread 268435456 (4 * guardCount d) items.val r.2.2.val⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, ready, names, room, few, light⟩ => total (P := True) ?_ trivial
   have size := big
   have batch := ready.batch
@@ -282,7 +337,7 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
   | none =>
     simp only
     have a := Extends.refl (2 * guardCount d) op.val
-    have b := (Spread.refl 0 items.val).wide (j := 268435456) (m := 2 * guardCount d) (by omega) (by omega)
+    have b := (Spread.refl 0 items.val).wide (j := 268435456) (m := 4 * guardCount d) (by omega) (by omega)
     mvcgen
   | some w =>
     simp only
@@ -297,29 +352,36 @@ def guardCount (d : descriptor.Method) : Nat := d.writer.elim 0 fun w => size w.
       loop_total
       (body := fun (s : alloc.vec.Vec request.Check × alloc.vec.Vec request.Item × Bool × Std.Usize) =>
         request.apply_writer_loop.body m d.rpc d.input d.disposition d.effect d.requirements d.address d.batch
-          d.item_filter d.server_streaming (some w) aliases count s.1 s.2.1 s.2.2.1 s.2.2.2)
+          d.item_filter d.server_streaming (some w) aliases count w.binding.per_item s.1 s.2.1 s.2.2.1 s.2.2.2)
       (fun s => s.2.2.2.val ≤ count.val ∧ Extends (2 * g) op.val s.1.val ∧
-        (s.2.2.2.val = 0 ∨ w.binding.per_item = true → s.1 = op) ∧ Spread s.2.2.2.val (2 * g) items.val s.2.1.val)
+        (s.2.2.2.val = 0 ∨ w.binding.per_item = true → s.1 = op) ∧ Spread s.2.2.2.val (4 * g) items.val s.2.1.val)
       (fun s => count.val - s.2.2.2.val)
-      (fun r => Extends (2 * g) op.val r.2.1.val ∧ Spread 268435456 (2 * g) items.val r.2.2.val)
+      (fun r => Extends (2 * g) op.val r.2.1.val ∧ Spread 268435456 (4 * g) items.val r.2.2.val)
       (by
         rintro ⟨op', items', bad, i⟩ ⟨hi, ext, still, spread⟩
         dsimp only at hi ext still spread ⊢
         have one := one i op' items' aliases
         rw [← here]
-        change ∀ _, _ at one
         have l1 := spread.length
         have l2 := spread.load i.val
         have l3 := light i.val
-        have next : ∀ it (l : List request.Item), l[i.val]? = some it → Step i.val (2 * g) items'.val l →
-            Spread (i.val + 1) (2 * g) items.val (l.set i.val { it with invalid := true }) := by
+        have next : ∀ it (l : List request.Item), l[i.val]? = some it → Step i.val (4 * g) items'.val l →
+            Spread (i.val + 1) (4 * g) items.val (l.set i.val { it with invalid := true }) := by
           intro it l h s
-          exact spread.step (Step.mono (n := 2 * g + 0) (s.trans (Step.set (n := 0) h (.refl ..))) (by omega))
-        have next' : ∀ l : List request.Item, Step i.val (2 * g) items'.val l → Spread (i.val + 1) (2 * g) items.val l :=
+          exact spread.step (Step.mono (n := 4 * g + 0) (s.trans (Step.set (n := 0) h (.refl ..))) (by omega))
+        have marked : ∀ it (l l' : List request.Item), Step i.val (4 * g) items'.val l → Step i.val 0 l l' → l'[i.val]? = some it →
+            Spread (i.val + 1) (4 * g) items.val (l'.set i.val { it with invalid := true }) :=
+          fun it l l' s s' h => next it l' h (s.trans s')
+        have next' : ∀ l : List request.Item, Step i.val (4 * g) items'.val l → Spread (i.val + 1) (4 * g) items.val l :=
           fun l s => spread.step s
-        have last := spread.wide (j := 268435456) (m := 2 * g) (by omega) (by omega)
+        have last := spread.wide (j := 268435456) (m := 4 * g) (by omega) (by omega)
+        have grown : ∀ l : List request.Item, Step i.val (4 * g) items'.val l → l.length ≤ 268435457 := by
+          intro l s; have := s.length; omega
+        have whole : (⟨d.rpc, d.input, d.disposition, d.effect, d.requirements, d.address, d.batch, d.item_filter,
+            d.server_streaming, d.writer⟩ : descriptor.Method) = d := rfl
         unfold request.apply_writer_loop.body
-        mvcgen [one] <;> grind)
+        simp only [whole]
+        mvcgen [one, -writer_step_spec] <;> grind)
       (op, items, false, ⟨0, by decide⟩)
       ⟨by simp, .refl .., fun _ => rfl, Spread.wide (Spread.refl 0 _) (by simp) (by omega)⟩
       (by simp only [LoopBound.steps]; grind)
@@ -676,10 +738,10 @@ theorem requirements_spec (m : request.Message) (d : descriptor.Method) (aliases
 
 /-- Every item, checked against the batch. -/
 theorem mark_items_spec (d : descriptor.Method) (m : request.Message) (parent : Option request.Check)
-    (items : alloc.vec.Vec request.Item) (bad : Bool) :
+    (items : alloc.vec.Vec request.Item) (bad some_of_it : Bool) :
     ⦃⌜Sound m ∧ Ready d⌝⦄
     request.bind_message_with_aliases_loop1 d.rpc d.input d.disposition d.effect d.requirements d.address d.batch
-      d.item_filter d.server_streaming d.writer m items bad parent ⟨0, by decide⟩
+      d.item_filter d.server_streaming d.writer m items bad parent some_of_it ⟨0, by decide⟩
     ⦃⇓ r => ⌜(ItemsCapped items.val → ItemsCapped r.1.val) ∧ r.1.val.length = items.val.length⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, ready⟩ => total (P := True) ?_ trivial
   have batch : ∀ b, d.batch = some b → b.items.val.length ≤ 67108864 ∧
@@ -688,7 +750,7 @@ theorem mark_items_spec (d : descriptor.Method) (m : request.Message) (parent : 
   have walk := loop_total
     (body := fun (s : alloc.vec.Vec request.Item × Bool × Std.Usize) =>
       request.bind_message_with_aliases_loop1.body d.rpc d.input d.disposition d.effect d.requirements d.address d.batch
-        d.item_filter d.server_streaming d.writer m parent s.1 s.2.1 s.2.2)
+        d.item_filter d.server_streaming d.writer m parent some_of_it s.1 s.2.1 s.2.2)
     (fun s => s.2.2.val ≤ items.val.length ∧ (ItemsCapped items.val → ItemsCapped s.1.val) ∧
       s.1.val.length = items.val.length)
     (fun s => items.val.length - s.2.2.val)
@@ -711,7 +773,7 @@ theorem mark_items_spec (d : descriptor.Method) (m : request.Message) (parent : 
   refine total_iff.mpr fun ⟨sound, ready, names⟩ => total (P := True) ?_ trivial
   have size := big
   obtain ⟨op, items, eq, capped, count, spread⟩ := requirements_spec m d aliases sound ready names
-  have few : 2 * d.requirements.val.length + 2 * guardCount d + 2 < UScalarTy.Usize.size := by
+  have few : 2 * d.requirements.val.length + 4 * guardCount d + 2 < UScalarTy.Usize.size := by
     have := ready.few; unfold guardCount; cases h : d.writer <;> simp_all
   have keys := fun r h => (ready.requirements r h).key
   have batch := ready.batch
@@ -748,7 +810,7 @@ theorem mark_items_spec (d : descriptor.Method) (m : request.Message) (parent : 
 /-- A plan for a ready method keeps within what the flow needs. -/
 theorem Planned.bound {d : descriptor.Method} {p : request.Plan} (h : Planned d p) (ready : Ready d)
     {key : name.Text} (keyed : server.method_key d = .ok key) : ServerCapacity.PlanBound p key := by
-  have few : 2 * d.requirements.val.length + 2 * guardCount d + 2 < UScalarTy.Usize.size := by
+  have few : 2 * d.requirements.val.length + 4 * guardCount d + 2 < UScalarTy.Usize.size := by
     have := ready.few; unfold guardCount; cases h : d.writer <;> simp_all
   have count := h.count
   obtain ⟨k, eq, small⟩ := total_iff.mp (method_key_spec d) fun r hr => (ready.requirements r hr).key

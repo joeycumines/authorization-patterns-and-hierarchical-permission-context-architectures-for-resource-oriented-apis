@@ -22,6 +22,7 @@ open scoped Classical
 namespace AuthzProof.Answer
 open Scan (First)
 open CheckPreview Selectors Hierarchy Decision
+export Hierarchy (above)
 
 abbrev Reply := core.result.Result server.Proceed server.Status
 
@@ -79,9 +80,6 @@ def Shown (s r : List Std.U8) : Prop :=
     (∀ before b after, kept = before ++ b :: after →
       (before.flatMap shown).length < 65536 ∨ (128 ≤ b.val ∧ b.val < 192)) ∧
     ∀ b after, rest = b :: after → 65536 ≤ (kept.flatMap shown).length ∧ (b.val < 128 ∨ 192 ≤ b.val)
-
-/-- The path above a resource: a collection and its ID shorter, or only a singleton's literal (§4.2). -/
-def above (xs : List α) : List α := xs.take (xs.length - if xs.length % 2 = 0 then 2 else 1)
 
 def Above (n p : name.Name) : Prop := p.segments.val = above n.segments.val
 
@@ -411,9 +409,10 @@ def Atomic (plan : request.Plan) (statuses : List (Option server.Status)) : Repl
     ∃ p o, r = .Ok p ∧ p.obligations.val = [] ∧ p.next = .Complete o ∧
       o.effects.val = plan.items.val.filterMap k.effect ∧ o.failed_requests.val = []
 
-/-- Each failure is reported at its request index, unless every item failed. -/
+/-- Each failure is reported at its request index, unless every item failed or the request itself is malformed. -/
 def Partial (plan : request.Plan) (statuses : List (Option server.Status)) : Reply → Prop :=
-  When (none ∉ statuses) (Refuse (Aborted k.domain)) fun r =>
+  When (none ∉ statuses) (Refuse (Aborted k.domain)) <|
+  When (plan.invalid = true) (Refuse (Invalid k.domain)) fun r =>
     ∃ p o, r = .Ok p ∧ p.obligations.val = [.PartialBatch] ∧ p.next = .Complete o ∧
       o.effects.val = (plan.items.val.zip statuses).filterMap
         (fun (item, s) => if s = none then k.effect item else none) ∧
@@ -700,7 +699,7 @@ theorem Atomic.unique {plan ss} : Unique (k.Atomic plan ss) := by
   rw [proceed_eq (ho.trans ho'.symm) (hn.trans hn'.symm)]
 
 theorem Partial.unique {plan ss} : Unique (k.Partial plan ss) := by
-  refine .when (fun _ => .refuse Fixed.unique) fun _ => ?_
+  refine .when (fun _ => .refuse Fixed.unique) fun _ => .when (fun _ => .refuse Fixed.unique) fun _ => ?_
   rintro x y ⟨p, o, rfl, ho, hn, he, hf⟩ ⟨q, u, rfl, ho', hn', he', hf'⟩
   have same : o.failed_requests.val = u.failed_requests.val :=
     List.map_inj_right (fun a b h => by

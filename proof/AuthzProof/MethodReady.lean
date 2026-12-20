@@ -144,7 +144,7 @@ structure Made (m : descriptor.Method) : Prop where
 
 theorem Made.ready {m : descriptor.Method} (h : Made m) (b : ∀ b, m.batch = some b → BatchReady b) : Ready m := by
   refine ⟨h.requirements, b, h.address, fun w e => (h.writer w e).ready, ?_⟩
-  have big : 4 * 16777216 + 2 < UScalarTy.Usize.size := by decide
+  have big : 6 * 16777216 + 2 < UScalarTy.Usize.size := by decide
   have few := h.few
   cases e : m.writer with
   | none => simp only [Option.elim]; omega

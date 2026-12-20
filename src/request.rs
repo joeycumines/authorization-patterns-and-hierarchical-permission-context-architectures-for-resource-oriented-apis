@@ -9,7 +9,7 @@ use crate::guards::{Selection, Write, Writer};
 use crate::{Atom, Name, Pattern, Text};
 
 mod binary;
-mod json;
+pub(crate) mod json;
 
 pub enum Body {
     Protobuf(Vec<u8>),
@@ -645,17 +645,6 @@ fn item_values(
     values
 }
 
-fn has_per_item_requirement(method: &Method) -> bool {
-    let mut i = 0;
-    while i < method.requirements.len() {
-        if method.requirements[i].binding.per_item {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 struct Located {
     address: Address,
     indirect: bool,
@@ -1126,27 +1115,19 @@ fn writer_container(body: &Text) -> Text {
     }
 }
 
-fn writer_target_supplied(message: &Message, writer: &Writer, index: usize) -> Text {
-    let empty = Text::from("");
-    let path = match &writer.binding.target {
-        Target::Resource(path) | Target::Parent(path) | Target::ParentOf(path) => path,
-        Target::Root => return empty,
-    };
-    if writer.binding.per_item {
-        let container = writer_container(&writer.body);
-        if let Some(row) = item_row(message, &container, index) {
-            let item_path = item_field(path, &container);
-            return match row_string(message, row, &item_path) {
-                Ok(value) => value,
-                Err(_) => empty,
-            };
+/// The names one write supplies for its target: the same ones a requirement
+/// on that target would check.
+fn writer_names(message: &Message, method: &Method, writer: &Writer, index: usize) -> Vec<Text> {
+    let mut names = Vec::new();
+    match writer.binding.target.path() {
+        None => names.push(Text::from("")),
+        Some(path) if writer.binding.per_item => {
+            let container = writer_container(&writer.body);
+            return item_values(message, method, &writer.binding, &container, index, path);
         }
-        return empty;
+        Some(path) => names.push(row_string_or_empty(message, 0, path)),
     }
-    match row_string(message, 0, path) {
-        Ok(value) => value,
-        Err(_) => empty,
-    }
+    names
 }
 
 fn join_path_text(prefix: &Text, name: &Text) -> Text {
@@ -1270,15 +1251,16 @@ fn writer_selection(
     }
 }
 
+/// A guard belongs to the item that triggers it, or else to the request. A
+/// partial batch beside a top-level write does not make its guards an item's.
 fn push_writer_check(
     writer: &Writer,
-    is_per_item_req: bool,
     index: usize,
     check: Check,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
 ) {
-    if writer.binding.per_item || is_per_item_req {
+    if writer.binding.per_item {
         ensure_item(items, index);
         items[index].checks.push(check);
     } else {
@@ -1288,7 +1270,6 @@ fn push_writer_check(
 
 fn apply_writer_guards(
     message: &Message,
-    method: &Method,
     writer: &Writer,
     index: usize,
     upsert: bool,
@@ -1298,15 +1279,10 @@ fn apply_writer_guards(
     items: &mut Vec<Item>,
     aliases: &[Alias],
 ) {
-    let is_per_item_req = matches!(
-        method.disposition,
-        crate::descriptor::Disposition::Requirements
-    ) && !method.requirements.is_empty()
-        && has_per_item_requirement(method);
     let mut j = 0;
     while j < guards.len() {
         let check = bind_one(message, &writer.binding, &guards[j], supplied, aliases);
-        push_writer_check(writer, is_per_item_req, index, check, operation, items);
+        push_writer_check(writer, index, check, operation, items);
         if upsert && matches!(writer.operation, Write::Update | Write::Replace) {
             if let Target::Resource(path) = &writer.binding.target {
                 let parent_binding = Binding {
@@ -1317,17 +1293,28 @@ fn apply_writer_guards(
                 };
                 let parent_check =
                     bind_one(message, &parent_binding, &guards[j], supplied, aliases);
-                push_writer_check(
-                    writer,
-                    is_per_item_req,
-                    index,
-                    parent_check,
-                    operation,
-                    items,
-                );
+                push_writer_check(writer, index, parent_check, operation, items);
             }
         }
         j += 1;
+    }
+}
+
+fn apply_writer_names(
+    message: &Message,
+    writer: &Writer,
+    index: usize,
+    upsert: bool,
+    guards: &[Permission],
+    names: &[Text],
+    operation: &mut Vec<Check>,
+    items: &mut Vec<Item>,
+    aliases: &[Alias],
+) {
+    for supplied in names {
+        apply_writer_guards(
+            message, writer, index, upsert, guards, supplied, operation, items, aliases,
+        );
     }
 }
 
@@ -1354,15 +1341,14 @@ fn apply_writer_step(
     let selection = writer_selection(message, method, writer, index);
     let upsert = selection.upsert;
     let writes = writer.select(&selection);
-    let supplied = writer_target_supplied(message, writer, index);
-    apply_writer_guards(
+    let names = writer_names(message, method, writer, index);
+    apply_writer_names(
         message,
-        method,
         writer,
         index,
         upsert,
         &writes.guards,
-        &supplied,
+        &names,
         operation,
         items,
         aliases,
@@ -1370,6 +1356,8 @@ fn apply_writer_step(
     writes.invalid
 }
 
+/// Add the checks of every write, and mark an item whose own write is
+/// malformed. Returns whether a write of the request itself is.
 fn apply_writer(
     message: &Message,
     method: &Method,
@@ -1377,17 +1365,22 @@ fn apply_writer(
     items: &mut Vec<Item>,
     aliases: &[Alias],
 ) -> bool {
-    let count = match &method.writer {
-        Some(writer) => writer_item_count(message, method, writer),
+    let (count, per_item) = match &method.writer {
+        Some(writer) => (
+            writer_item_count(message, method, writer),
+            writer.binding.per_item,
+        ),
         None => return false,
     };
     let mut invalid = false;
     let mut index = 0;
     while index < count {
         if apply_writer_step(message, method, index, operation, items, aliases) {
-            invalid = true;
-            if index < items.len() {
+            if per_item {
+                ensure_item(items, index);
                 items[index].invalid = true;
+            } else {
+                invalid = true;
             }
         }
         index += 1;
@@ -1761,10 +1754,14 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
         None
     };
     let parent = batch_parent(message, method, aliases);
+    let partial = batch_partial(method, message);
     let mut index = 0;
     while index < items.len() {
         if item_invalid(message, method, &parent, &items, index) {
             items[index].invalid = true;
+        }
+        // A partial batch reports an item's defect as that item's status.
+        if items[index].invalid && !partial {
             invalid = true;
         }
         index += 1;
@@ -1775,7 +1772,7 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
         blank,
         target: singular_target(message, method, aliases),
         parent,
-        partial: batch_partial(method, message),
+        partial,
         allow_missing: flag(message, b"allow_missing"),
         validate_only: flag(message, b"validate_only"),
         invalid,
@@ -2151,6 +2148,8 @@ pub(crate) struct Plan {
     pub partial: bool,
     pub allow_missing: bool,
     pub validate_only: bool,
+    /// The whole request is refused once it is authorized. A partial batch
+    /// counts only a defect of the request itself; each item keeps its own.
     pub invalid: bool,
 }
 
@@ -2529,16 +2528,19 @@ fn is_dash_bytes(part: &[u8]) -> bool {
     part[0] == b'-'
 }
 
+/// Percent-encoding belongs to the URL, not the name: each raw segment is
+/// decoded once, and the segment rule reads the result (§3.4). A separator,
+/// dot segment or percent sign that was encoded is therefore still refused.
 fn push_gateway_segment(path: &[u8], start: usize, end: usize, segments: &mut Vec<Text>) -> bool {
     let (_, tail) = path.split_at(start);
     let (part, _) = tail.split_at(end - start);
-    if part.is_empty() {
+    let Some(part) = percent_decode(part, false) else {
+        return false;
+    };
+    if !crate::name::valid_segment(&part) && !is_dash_bytes(&part) {
         return false;
     }
-    if !crate::name::valid_segment(part) && !is_dash_bytes(part) {
-        return false;
-    }
-    let Ok(text) = Text::parse(part) else {
+    let Ok(text) = Text::parse(&part) else {
         return false;
     };
     segments.push(text);

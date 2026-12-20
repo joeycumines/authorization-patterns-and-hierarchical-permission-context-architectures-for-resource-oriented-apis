@@ -228,6 +228,21 @@ fn path_segments_are_decoded_once_then_validated() {
         let result = gateway.normalize(&text("GET"), &text(&target), &[], &[]);
         assert!(!result.ok, "accepted invalid segment {encoded:?}");
     }
+
+    // A name of several segments is decoded the same way, so an encoded slash
+    // never moves a request to another resource.
+    let (_, ok) = get("/v1/companies/A/teams/%C3%A9/widgets/a+b");
+    assert_eq!(
+        field(&ok, "name").unwrap().as_bytes(),
+        "companies/A/teams/é/widgets/a+b".as_bytes()
+    );
+    for target in [
+        "/v1/companies/A%2Fteams/B/widgets/w1",
+        "/v1/companies/A/teams/B%2Fwidgets%2Fw1",
+        "/v1/companies/A/teams/B%252Fwidgets/w1",
+    ] {
+        assert!(!get(target).1.ok, "{target}");
+    }
 }
 
 #[test]

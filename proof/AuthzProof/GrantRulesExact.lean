@@ -227,21 +227,23 @@ theorem check_spec (p : store.Policy) (c : descriptor.Catalog) (bound : Authorin
       have := of_ok (selectors_spec c bound ss) trivial e
       subst same; unfold Selectable; rw [sel]; exact this)
 
-theorem privacy_spec (p : store.Policy) (c : descriptor.Catalog) (subject : name.Text) (g) (visible direct : Bool)
-    (named : visible = true ↔ Nameable p c subject g.scope) : ⦃⌜True⌝⦄
-    policy.expand.Policy.check_grant_privacy p c g visible false direct
+/-- With no key left to judge by name, only the keys a private rule selects can spoil it. -/
+theorem privacy_spec (p : store.Policy) (c : descriptor.Catalog) (subject : name.Text) (g) (direct : Bool)
+    (kept : ¬ (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c subject g.scope)) : ⦃⌜True⌝⦄
+    policy.expand.Policy.check_grant_privacy p c g false direct
     ⦃⇓? r => ⌜match r with
       | .Ok _ => ¬ Improper p c subject (direct = true) g | .Err _ => Improper p c subject (direct = true) g⌝⦄ := by
   let Bar : name.Text → Prop := fun k => (g.private = true ∨ Crosses p k g.scope) ∧
-    (direct = true ∨ g.predicate ≠ none ∨ g.may_error = true ∨ ¬ MayBePrivate p k g.scope ∨
-      (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c subject g.scope))
+    (direct = true ∨ g.predicate ≠ none ∨ g.may_error = true ∨ ¬ MayBePrivate p k g.scope)
   have flat : Improper p c subject (direct = true) g ↔
       ∃ t, (∃ k ∈ c.keys.val, k.permission.key = t ∧ Selected p g k.permission) ∧ Bar t := by
     constructor
-    · rintro ⟨k, hk, s, a, b⟩; exact ⟨_, ⟨k, hk, rfl, s⟩, a, b⟩
-    · rintro ⟨_, ⟨k, hk, rfl, s⟩, a, b⟩; exact ⟨k, hk, s, a, b⟩
+    · rintro (bad | ⟨k, hk, s, a, b⟩)
+      · exact (kept bad).elim
+      · exact ⟨_, ⟨k, hk, rfl, s⟩, a, b⟩
+    · rintro ⟨_, ⟨k, hk, rfl, s⟩, a, b⟩; exact .inr ⟨k, hk, s, a, b⟩
   have walk : ∀ conditional xs, ⦃⌜True⌝⦄ loop (fun it => policy.expand.Policy.check_grant_privacy_loop.body p g.scope
-      g.effect g.private visible false direct conditional false it) ⟨xs⟩
+      g.private false direct conditional it) ⟨xs⟩
       ⦃⇓? r => ⌜(conditional = true ↔ g.predicate ≠ none ∨ g.may_error = true) →
         ((∀ t ∈ xs, ¬ Bar t) ∧ r = .Ok ()) ∨ ∃ t, First Bar xs t ∧ ∃ e, r = .Err e⌝⦄ := by
     intro conditional xs
@@ -402,11 +404,13 @@ theorem provided_spec (bound : Authoring.ServiceBound c) (caller : server.Caller
     hidden_spec p c caller.principal regular caller rfl
   have named := nameable_spec p c caller.principal regular
   have sound := check_spec p c bound
-  have proper : ∀ g visible direct, ⦃⌜True⌝⦄ policy.expand.Policy.check_grant_privacy p c g visible false direct
-      ⦃⇓? r => ⌜(visible = true ↔ Nameable p c caller.principal g.scope) → match r with
+  have proper : ∀ g direct, ⦃⌜True⌝⦄ policy.expand.Policy.check_grant_privacy p c g false direct
+      ⦃⇓? r => ⌜¬ (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c caller.principal g.scope) → match r with
         | .Ok _ => ¬ Improper p c caller.principal (direct = true) g
-        | .Err _ => Improper p c caller.principal (direct = true) g⌝⦄ := fun g visible direct =>
-    partial_iff.mpr fun _ _ e same => of_ok (privacy_spec p c caller.principal g visible direct same) trivial e
+        | .Err _ => Improper p c caller.principal (direct = true) g⌝⦄ := fun g direct =>
+    partial_iff.mpr fun _ _ e kept => of_ok (privacy_spec p c caller.principal g direct kept) trivial e
+  have hidden_permit : ∀ g, g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c caller.principal g.scope →
+      Improper p c caller.principal (direct = true) g := fun _ bad => .inl bad
   have made' := fun g i => expand_spec p c g caller.credential i
   refine loop_partial (fun x => ∃ before, caller.grants.val = before ++ x.1.remaining ∧
       (∀ g ∈ before, ¬ Unfit p c caller (direct = true) g) ∧
@@ -415,7 +419,7 @@ theorem provided_spec (bound : Authoring.ServiceBound c) (caller : server.Caller
   rintro ⟨it, rules⟩ ⟨before, all, fine, made⟩
   dsimp only at all fine made ⊢
   unfold policy.expand.effective_grants_loop.body
-  returned [sound, named, proper, made', secret]
+  returned [sound, named, effect_spec, proper, made', secret]
   all_goals first
     | (have e := Answer.Next.last ‹_› ‹_›
        rw [e, List.append_nil] at all
@@ -429,8 +433,8 @@ theorem provided_spec (bound : Authoring.ServiceBound c) (caller : server.Caller
        all_goals try dsimp only at *
        all_goals try contradiction
        all_goals try
-         (rename (_ ↔ Nameable ..) → _ => told
-          replace told := told (by assumption)
+         (rename (¬ (_ ∧ _ ∧ _)) → _ => told
+          replace told := told (by simp_all)
           dsimp only at told)
        all_goals first
          | (rename Expansion.Meaning p _ _ c _ (.Ok _) => mean

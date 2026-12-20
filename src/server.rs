@@ -1223,6 +1223,9 @@ fn partial_batch_outcome(
     if failed.len() == plan.items.len() {
         return Err(Status::aborted(domain));
     }
+    if plan.invalid {
+        return Err(Status::invalid_argument(domain));
+    }
     Ok(Outcome {
         effects,
         failed_requests: failed,

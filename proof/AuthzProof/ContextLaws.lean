@@ -1,6 +1,7 @@
 module
 public import AuthzProof.Context
 public import AuthzProof.FreshnessLaws
+import AuthzProof.KernelReduction
 
 /-! Permission-context wire codecs (§§3.5–3.8): explicit protobuf and
     ProtoJSON encodings, accepted round trips, early size/UTF-8/malformed
@@ -72,9 +73,9 @@ private theorem encode_protojson_reduce :
     context.encode_response_protojson sampleResponse =
       .ok (bytesOf expectedJsonBytes) := rfl
 
-private theorem decode_protojson_round_trip :
+kernel_reduction decode_protojson_round_trip :
     context.decode_response_protojson (bytesOf expectedJsonBytes) =
-      .ok (.Ok sampleResponse) := rfl
+      Result.ok (.Ok sampleResponse)
 
 private theorem decode_protobuf_truncated_reduce :
     context.decode_response_protobuf (bytesOf [10, 5, 97]) =

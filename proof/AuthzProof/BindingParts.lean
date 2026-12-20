@@ -51,7 +51,7 @@ structure Ready (m : descriptor.Method) : Prop where
   batch : ∀ b, m.batch = some b → BatchReady b
   address : ∀ a, m.address = some a → Bound a.binding
   writer : ∀ w, m.writer = some w → WriterReady w
-  few : 2 * m.requirements.val.length + (m.writer.elim 0 fun w => 2 * size w.shape.messages.val) + 2 <
+  few : 2 * m.requirements.val.length + (m.writer.elim 0 fun w => 4 * size w.shape.messages.val) + 2 <
     UScalarTy.Usize.size
 
 @[spec] theorem target_path_spec (t : descriptor.Target) {Q : PostCond _ Triple.Shape} :
@@ -200,12 +200,6 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
   unfold request.writer_selection
   mvcgen <;> grind [WriterReady, Fitting]
 
-@[spec] theorem writer_supplied_spec (m : request.Message) (w : guards.Writer) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ WriterReady w⌝⦄ request.writer_target_supplied m w i
-    ⦃⇓ t => ⌜t.val.length ≤ 16777216⌝⦄ := by
-  unfold request.writer_target_supplied
-  mvcgen <;> grind [WriterReady, Bound, pathOf]
-
 /-! ## Names supplied for one item -/
 
 @[spec] theorem item_values_spec (m : request.Message) (d : descriptor.Method) (b : descriptor.Binding)
@@ -216,6 +210,14 @@ theorem Paths.short {l} (h : Paths l) : Short l := fun t ht => by
   have none : (alloc.vec.Vec.new name.Text).val = [] := rfl
   unfold request.item_values
   mvcgen <;> grind
+
+@[spec] theorem writer_names_spec (m : request.Message) (d : descriptor.Method) (w : guards.Writer) (i : Std.Usize) :
+    ⦃⌜Sound m ∧ WriterReady w⌝⦄ request.writer_names m d w i
+    ⦃⇓ r => ⌜(r.val.length = 1 ∨ w.binding.per_item = true ∧ r.val.length = 2) ∧ ∀ t ∈ r.val, t.val.length ≤ 16777216⌝⦄ := by
+  have size := big
+  have none : (alloc.vec.Vec.new name.Text).val = [] := rfl
+  unfold request.writer_names
+  mvcgen <;> grind [WriterReady, Bound, pathOf]
 
 /-- A check made for a permission, from a name the request supplied. -/
 def Fresh (p : descriptor.Permission) (c : request.Check) : Prop :=

@@ -917,37 +917,37 @@ impl Policy {
         if !self.keys_valid_for_scope(catalog, grant, &grant.scope) {
             return Err(PolicyError::InvalidScope);
         }
-        let (visible, group) = match &assignment.recipient {
-            Recipient::Subject(id) => (self.is_visible(catalog, id, &grant.scope), false),
+        let (visible, direct) = match &assignment.recipient {
+            Recipient::Subject(id) => (self.is_visible(catalog, id, &grant.scope), true),
             Recipient::Group(group) => (
                 !self.any_group_member_unnameable(catalog, group, &grant.scope),
-                true,
+                false,
             ),
         };
-        self.check_grant_privacy(catalog, grant, visible, group, direct_mode)
+        let unnameable = !visible && !names_own_scope(grant, direct);
+        if grant.private && grant.effect == Effect::Permit && direct && !visible {
+            return Err(PolicyError::InvalidPrivacy);
+        }
+        self.check_grant_privacy(catalog, grant, unnameable, direct_mode)
     }
 
     /// A private rule sits at or above a declared boundary of each key it
-    /// selects, and is unconditional and error-free (§3.6). An individual rule
-    /// its subject cannot name is accepted here and withheld from contexts.
+    /// selects, and is unconditional and error-free. So does a rule its
+    /// subject cannot name, even one that is unnameable only because it
+    /// forbids the subject's own read (§3.6).
     fn check_grant_privacy(
         &self,
         catalog: &Catalog,
         grant: &Grant,
-        visible: bool,
-        group: bool,
+        unnameable: bool,
         direct_mode: bool,
     ) -> Checked<()> {
         let conditional = grant.predicate.is_some() || grant.may_error;
-        let unnameable_group = group && !visible;
         for key in self.selected_keys(catalog, grant).iter() {
-            if !grant.private && !self.below_boundary(key, &grant.scope) && !unnameable_group {
+            if !grant.private && !self.below_boundary(key, &grant.scope) && !unnameable {
                 continue;
             }
             if direct_mode || conditional || !self.private_capable(key, &grant.scope) {
-                return Err(PolicyError::InvalidPrivacy);
-            }
-            if grant.private && grant.effect == Effect::Permit && !group && !visible {
                 return Err(PolicyError::InvalidPrivacy);
             }
         }
@@ -1109,8 +1109,15 @@ pub(crate) fn effective_grants(
             return Err(PolicyError::InvalidPrivacy);
         }
         check_grant(catalog, policy, grant, direct, false)?;
-        let visible = policy.is_visible(catalog, &caller.principal, &grant.scope);
-        policy.check_grant_privacy(catalog, grant, visible, false, direct)?;
+        if grant.private
+            && grant.effect == Effect::Permit
+            && !policy.is_visible(catalog, &caller.principal, &grant.scope)
+        {
+            return Err(PolicyError::InvalidPrivacy);
+        }
+        // This grant came with the request, not from a policy write, so one its
+        // subject cannot name is withheld from contexts instead (§3.6).
+        policy.check_grant_privacy(catalog, grant, false, direct)?;
         let mut rule = policy.expand(catalog, grant, &caller.credential, rules.len())?;
         rule.hidden = hidden_keys(catalog, policy, caller, grant, true, &rule.keys);
         rules.push(rule);

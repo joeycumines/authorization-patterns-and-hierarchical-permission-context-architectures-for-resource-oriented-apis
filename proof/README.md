@@ -274,8 +274,7 @@ and actual transaction/effect enforcement and audit logging. The library's
 client offers confer no authority, and `PROCEED` never discharges pending
 obligations without the host's row facts and effects.
 
-**Tested Rust behavior:** `cargo test --locked --offline --lib` (93 passed),
-supplemental 107 passed / 3 failed / 0 ignored where all three failures are
-Hana triage items 09/12 (`scratch/aca-1/`), and the outside-consumer adopter
+**Tested Rust behavior:** the library, integration, supplemental and
+documentation tests (`cargo test --locked --offline`) and the outside-consumer
 run. Tests and examples do not establish laws; kernel checks do not establish
 native compilation or host behavior.

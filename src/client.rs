@@ -2488,16 +2488,16 @@ impl Client {
     fn partial_item_verdict(
         &self,
         method: &Method,
-        operation: &[Check],
+        plan: &crate::request::Plan,
         item: &crate::request::Item,
         ceiling: &Ceiling,
         now: Timestamp,
     ) -> Verdict {
-        let combined = combined_checks(operation, &item.checks);
+        let combined = combined_checks(&plan.operation, &item.checks);
         if ceiling_denies(&combined, ceiling, 0) {
             return Verdict::DenyCeiling;
         }
-        if item.invalid || item.is_unnamed() || item.checks.is_empty() {
+        if plan.invalid || item.invalid || item.is_unnamed() || item.checks.is_empty() {
             return Verdict::Defer;
         }
         self.evaluate_checks(method, &combined, ceiling, now)
@@ -2514,13 +2514,7 @@ impl Client {
         let mut items: Vec<Verdict> = Vec::new();
         let mut i = 0;
         while i < plan.items.len() {
-            items.push(self.partial_item_verdict(
-                method,
-                &plan.operation,
-                &plan.items[i],
-                ceiling,
-                now,
-            ));
+            items.push(self.partial_item_verdict(method, plan, &plan.items[i], ceiling, now));
             i += 1;
         }
         items

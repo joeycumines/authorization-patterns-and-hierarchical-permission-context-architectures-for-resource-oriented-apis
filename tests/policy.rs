@@ -13,8 +13,8 @@ use authz::policy::{
 };
 use authz::request::Call;
 use authz::server::{Caller, Code, Effect, Handlers, Observation, Presence, Read, Server, Step};
-use authz::store::{Policy, Role, Store};
-use authz::{Name, Text};
+use authz::store::{Boundary, Policy, Role, Store, VisibleParent};
+use authz::{Atom, Name, Pattern, Text};
 
 const API: &[u8] = include_bytes!("fixtures/get.pb");
 const WIDGETS: &[u8] = include_bytes!("fixtures/widgets.pb");
@@ -209,6 +209,70 @@ fn deny_get() -> Grant {
     )
 }
 
+/// The service has no Get or List for teams, so the deployment says who may
+/// name one (§3.6).
+fn team_visible_to_alice() -> VisibleParent {
+    VisibleParent {
+        subject: Text::from("alice"),
+        scope: name(TEAM),
+    }
+}
+
+fn widget_level() -> Pattern {
+    let mut atoms = Vec::new();
+    for (collection, id) in [
+        ("companies", "company"),
+        ("teams", "team"),
+        ("widgets", "widget"),
+    ] {
+        atoms.push(Atom::Literal(Text::from(collection)));
+        atoms.push(Atom::Id(Text::from(id)));
+    }
+    Pattern { atoms }
+}
+
+#[test]
+fn a_forbid_that_hides_its_own_scope_needs_a_boundary() {
+    // Alice can name a widget only by reading it, and this rule stops that.
+    let policy = |level: Option<Pattern>, may_error: bool| {
+        let mut policy = viewer(Name::root());
+        let mut forbid = deny_get();
+        forbid.scope = name(CHILD);
+        forbid.may_error = may_error;
+        policy.assign("alice", forbid);
+        if let Some(level) = level {
+            policy.boundaries.push(Boundary {
+                key: Text::from("widgets.get"),
+                level,
+            });
+        }
+        policy
+    };
+    let register = |policy| {
+        Server::register(
+            Catalog::interpret(API, SERVICE).unwrap(),
+            policy,
+            Projection::Indexed {
+                maximum: Profile::GrantShaped,
+                descendant_budget: None,
+            },
+            Handlers::none(),
+            ErrorPolicy::FailClosed,
+        )
+        .err()
+    };
+    assert_eq!(
+        register(policy(None, false)),
+        Some(PolicyError::InvalidPrivacy)
+    );
+    assert_eq!(register(policy(Some(widget_level()), false)), None);
+    // A rule that can fail would show itself, so no boundary admits it.
+    assert_eq!(
+        register(policy(Some(widget_level()), true)),
+        Some(PolicyError::InvalidPrivacy)
+    );
+}
+
 #[test]
 fn a_foreign_limit_is_not_an_undeclared_selector() {
     let server = Server::new(
@@ -261,6 +325,7 @@ fn indexed(policy: Policy, errors: ErrorPolicy) -> Server {
 fn a_late_forbid_blocks_a_root_permit_and_cannot_enter_direct_mode() {
     let policy = || {
         let mut grants = viewer(Name::root());
+        grants.visible_parents.push(team_visible_to_alice());
         grants.assign("alice", deny_get());
         grants
     };
@@ -284,6 +349,7 @@ fn only_a_reported_failure_can_be_skipped() {
         let mut grants = viewer(Name::root());
         let mut forbid = deny_get();
         forbid.may_error = true;
+        grants.visible_parents.push(team_visible_to_alice());
         grants.assign("alice", forbid);
         grants
     };

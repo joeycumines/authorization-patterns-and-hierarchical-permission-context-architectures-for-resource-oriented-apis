@@ -3,9 +3,10 @@
 
 use crate::alias::{self, Alias};
 use crate::descriptor::{Catalog, Key};
-use crate::freshness::{Source, Timestamp};
+use crate::freshness::{FenceError, Source, Timestamp};
 use crate::json;
 use crate::policy::{self, Rule};
+use crate::request::json::{parse_integer, parse_timestamp};
 use crate::store::Boundary;
 use crate::wire::{self, Field, Value as WValue};
 use crate::{Atom, Name, Pattern, Region, Text};
@@ -124,7 +125,12 @@ pub enum ContextError {
     /// The server's own policy or alias data is malformed. Nothing about the
     /// request caused this, so it is not the caller's error.
     Fault,
+    /// The caller's snapshot floor is not a token this server issues. The
+    /// request is wrong (`INVALID_ARGUMENT`).
     InvalidSnapshot,
+    /// This replica is retired, on a superseded epoch, or behind the caller's
+    /// snapshot floor. Another replica may answer (`UNAVAILABLE`, §3.8).
+    Unavailable,
     Unrepresentable,
     MalformedWire,
     TooLarge,
@@ -775,7 +781,9 @@ pub(crate) fn project(
     };
     let token = match snapshot.source.fence(floor_ref) {
         Ok(token) => token,
-        Err(_) => return Err(ContextError::InvalidSnapshot),
+        Err(FenceError::InvalidFloor) => return Err(ContextError::InvalidSnapshot),
+        Err(FenceError::Unavailable) => return Err(ContextError::Unavailable),
+        Err(FenceError::InvalidSource) => return Err(ContextError::Fault),
     };
     let expires = snapshot.proof_expiry.earlier(snapshot.session_expiry);
     let (profile, budget) = match mode {
@@ -1341,9 +1349,6 @@ fn decode_anchor_bytes(bytes: &[u8]) -> Result<Name, ContextError> {
         }
         return Ok(Name::root());
     }
-    if resources[0].is_empty() {
-        return Err(ContextError::MalformedWire);
-    }
     let Ok(text) = Text::parse(&resources[0]) else {
         return Err(ContextError::InvalidUtf8);
     };
@@ -1420,23 +1425,32 @@ fn decode_anchors_list(raw: &[Vec<u8>]) -> Result<Vec<Name>, ContextError> {
     Ok(out)
 }
 
-fn decode_context(bytes: &[u8]) -> Result<Context, ContextError> {
+/// Anchors must be distinct across a response even when another error drops
+/// one of their contexts, so each is recorded before its claims are read
+/// (§4.4).
+fn decode_context(
+    bytes: &[u8],
+    anchors: &mut Vec<Name>,
+    requested_anchors: &mut Vec<Name>,
+) -> Result<Context, ContextError> {
     let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
         return Err(ContextError::MalformedWire);
     };
-    let anchors = decode_bytes(&fields, 1)?;
-    if anchors.len() != 1 {
+    let raw_anchors = decode_bytes(&fields, 1)?;
+    if raw_anchors.len() != 1 {
         return Err(ContextError::InvalidContext);
     }
-    let anchor = decode_anchor_bytes(&anchors[0])?;
+    let anchor = decode_anchor_bytes(&raw_anchors[0])?;
+    record_anchor(&anchor, anchors)?;
+    let req_bytes = decode_bytes(&fields, 4)?;
+    let requested = decode_anchors_list(&req_bytes)?;
+    record_requested_anchors(&requested, requested_anchors)?;
     let claim_bytes = decode_bytes(&fields, 2)?;
     let claims = decode_groups_list(&claim_bytes)?;
     let omitted = match decode_varint(&fields, 3)? {
         Some(v) => v != 0,
         None => false,
     };
-    let req_bytes = decode_bytes(&fields, 4)?;
-    let requested = decode_anchors_list(&req_bytes)?;
     Ok(Context {
         anchor,
         requested_anchors: requested,
@@ -1485,9 +1499,11 @@ fn decode_key_sets_list(raw: &[Vec<u8>]) -> Result<Vec<KeySet>, ContextError> {
 fn decode_contexts_list(raw: &[Vec<u8>]) -> Result<(Vec<Context>, usize), ContextError> {
     let mut out = Vec::new();
     let mut discarded = 0;
+    let mut anchors = Vec::new();
+    let mut requested = Vec::new();
     let mut i = 0;
     while i < raw.len() {
-        match decode_context(&raw[i]) {
+        match decode_context(&raw[i], &mut anchors, &mut requested) {
             Ok(context) => out.push(context),
             Err(ContextError::InvalidContext) => discarded += 1,
             Err(error) => return Err(error),
@@ -1551,14 +1567,23 @@ fn name_occurred(names: &[Name], target: &Name) -> bool {
     false
 }
 
+fn record_anchor(anchor: &Name, seen: &mut Vec<Name>) -> Result<(), ContextError> {
+    if name_occurred(seen, anchor) {
+        return Err(ContextError::MalformedWire);
+    }
+    seen.push(anchor.clone());
+    Ok(())
+}
+
+/// One context may repeat a requested anchor; two contexts may not share one.
 fn record_requested_anchors(
-    context: &Context,
+    anchors: &[Name],
     seen_requested: &mut Vec<Name>,
 ) -> Result<(), ContextError> {
     let mut local: Vec<Name> = Vec::new();
     let mut r = 0;
-    while r < context.requested_anchors.len() {
-        let requested = context.requested_anchors[r].clone();
+    while r < anchors.len() {
+        let requested = anchors[r].clone();
         if !name_occurred(&local, &requested) {
             if name_occurred(seen_requested, &requested) {
                 return Err(ContextError::MalformedWire);
@@ -1567,22 +1592,6 @@ fn record_requested_anchors(
             seen_requested.push(requested);
         }
         r += 1;
-    }
-    Ok(())
-}
-
-fn validate_response_contexts(contexts: &[Context]) -> Result<(), ContextError> {
-    let mut seen_anchors: Vec<Name> = Vec::new();
-    let mut seen_requested: Vec<Name> = Vec::new();
-    let mut i = 0;
-    while i < contexts.len() {
-        let anchor = contexts[i].anchor.clone();
-        if name_occurred(&seen_anchors, &anchor) {
-            return Err(ContextError::MalformedWire);
-        }
-        seen_anchors.push(anchor);
-        record_requested_anchors(&contexts[i], &mut seen_requested)?;
-        i += 1;
     }
     Ok(())
 }
@@ -1625,7 +1634,6 @@ pub fn decode_response_protobuf(input: &[u8]) -> Result<Response, ContextError> 
     validate_response_key_sets(&key_sets)?;
     let ctx_bytes = decode_bytes(&fields, 8)?;
     let (contexts, discarded) = decode_contexts_list(&ctx_bytes)?;
-    validate_response_contexts(&contexts)?;
     Ok(Response {
         stamp: Stamp {
             service,
@@ -1654,25 +1662,10 @@ fn json_enum_number(value: &json::Value) -> Option<u64> {
     let json::Value::Number(raw) = value else {
         return None;
     };
-    parse_decimal(raw)
-}
-
-fn parse_decimal(raw: &[u8]) -> Option<u64> {
-    if raw.is_empty() || raw.len() > 20 {
-        return None;
+    match parse_integer(raw, 32, false) {
+        Ok(number) => Some(number),
+        Err(_) => None,
     }
-    let mut acc = 0u64;
-    for &b in raw {
-        if b < b'0' || b > b'9' {
-            return None;
-        }
-        let d = (b - b'0') as u64;
-        if acc > (u64::MAX - d) / 10 {
-            return None;
-        }
-        acc = acc * 10 + d;
-    }
-    Some(acc)
 }
 
 fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
@@ -1700,158 +1693,24 @@ fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
     }
 }
 
-fn json_i32_bytes(bytes: &[u8]) -> Result<i32, ContextError> {
-    if bytes.is_empty() || bytes.len() > 11 {
-        return Err(ContextError::MalformedWire);
-    }
-    let neg = bytes[0] == b'-';
-    let start = if neg { 1 } else { 0 };
-    if start >= bytes.len() {
-        return Err(ContextError::MalformedWire);
-    }
-    let mut acc = 0u64;
-    let mut i = start;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b < b'0' || b > b'9' {
-            return Err(ContextError::MalformedWire);
-        }
-        acc = acc * 10 + (b - b'0') as u64;
-        i += 1;
-    }
-    let limit = if neg {
-        2_147_483_648u64
-    } else {
-        2_147_483_647u64
-    };
-    if acc > limit {
-        return Err(ContextError::MalformedWire);
-    }
-    if neg {
-        Ok((0i64 - acc as i64) as i32)
-    } else {
-        Ok(acc as i32)
-    }
-}
-
+/// Quoted and unquoted integers share the request decoder's grammar (§4.1).
 fn json_i32(value: &json::Value) -> Result<i32, ContextError> {
-    match value {
-        json::Value::String(text) => json_i32_bytes(text.as_bytes()),
-        json::Value::Number(raw) => json_i32_bytes(raw),
-        _ => Err(ContextError::MalformedWire),
+    let raw = match value {
+        json::Value::String(text) => text.as_bytes(),
+        json::Value::Number(raw) => raw,
+        _ => return Err(ContextError::MalformedWire),
+    };
+    match parse_integer(raw, 32, false) {
+        Ok(word) => Ok(word as u32 as i32),
+        Err(_) => Err(ContextError::MalformedWire),
     }
-}
-
-fn parse_ts_digits(raw: &[u8], start: usize, end: usize) -> Result<i64, ContextError> {
-    let mut value = 0i64;
-    let mut i = start;
-    while i < end {
-        let b = raw[i];
-        if b < b'0' || b > b'9' {
-            return Err(ContextError::MalformedWire);
-        }
-        value = value * 10 + (b - b'0') as i64;
-        i += 1;
-    }
-    Ok(value)
-}
-
-fn scan_ts_frac_end(raw: &[u8], start: usize) -> usize {
-    let mut pos = start;
-    while pos < raw.len() && raw[pos] >= b'0' && raw[pos] <= b'9' {
-        pos += 1;
-    }
-    pos
-}
-
-fn parse_ts_nanos(raw: &[u8], start: usize, len: usize) -> Result<u32, ContextError> {
-    let mut n = 0u32;
-    let mut i = 0;
-    while i < len {
-        n = n * 10 + (raw[start + i] - b'0') as u32;
-        i += 1;
-    }
-    Ok(n)
-}
-
-fn scale_ts_nanos(mut n: u32, len: usize) -> u32 {
-    let mut k = len;
-    while k < 9 {
-        n *= 10;
-        k += 1;
-    }
-    n
-}
-
-fn sum_ts_month_days(month: i64, feb: i64) -> i64 {
-    let mut month_days = 0i64;
-    let limit = if month > 1 { (month - 1) as usize } else { 0 };
-    let mut m = 1usize;
-    while m <= limit && m <= 12 {
-        month_days += match m {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            _ => feb,
-        };
-        m += 1;
-    }
-    month_days
 }
 
 fn parse_ts_text(text: &Text) -> Result<Timestamp, ContextError> {
-    let raw = text.as_bytes();
-    if raw.len() < 20
-        || raw[4] != b'-'
-        || raw[7] != b'-'
-        || raw[10] != b'T'
-        || raw[13] != b':'
-        || raw[16] != b':'
-    {
+    let Ok((seconds, nanos)) = parse_timestamp(text.as_bytes()) else {
         return Err(ContextError::MalformedWire);
-    }
-    let year = parse_ts_digits(raw, 0, 4)?;
-    let month = parse_ts_digits(raw, 5, 7)?;
-    let day = parse_ts_digits(raw, 8, 10)?;
-    let hour = parse_ts_digits(raw, 11, 13)?;
-    let minute = parse_ts_digits(raw, 14, 16)?;
-    let second = parse_ts_digits(raw, 17, 19)?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let feb = if leap { 29 } else { 28 };
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => feb,
-        _ => return Err(ContextError::MalformedWire),
     };
-    if year == 0 || day < 1 || day > max_day || hour > 23 || minute > 59 || second > 59 {
-        return Err(ContextError::MalformedWire);
-    }
-    let mut pos = 19;
-    let mut nanos = 0u32;
-    if pos < raw.len() && raw[pos] == b'.' {
-        pos += 1;
-        let start = pos;
-        pos = scan_ts_frac_end(raw, start);
-        let len = pos - start;
-        if len == 0 || len > 9 {
-            return Err(ContextError::MalformedWire);
-        }
-        let n = parse_ts_nanos(raw, start, len)?;
-        nanos = scale_ts_nanos(n, len);
-    }
-    if pos >= raw.len() || raw[pos] != b'Z' {
-        return Err(ContextError::MalformedWire);
-    }
-    if pos + 1 != raw.len() {
-        return Err(ContextError::MalformedWire);
-    }
-    let n = year - 1;
-    let days =
-        (n * 365 + n / 4 - n / 100 + n / 400) - (1969 * 365 + 1969 / 4 - 1969 / 100 + 1969 / 400);
-    let month_days = sum_ts_month_days(month, feb);
-    let total_days = days + month_days + day - 1;
-    let seconds = total_days * 86_400 + hour * 3600 + minute * 60 + second;
-    match Timestamp::new(seconds, nanos) {
+    match Timestamp::new(seconds, nanos as u32) {
         Some(ts) => Ok(ts),
         None => Err(ContextError::MalformedWire),
     }
@@ -2351,57 +2210,61 @@ fn parse_anchors_json(
     Ok(())
 }
 
-fn parse_context_pair(
-    doc: &json::Document,
-    name: &Text,
-    idx: usize,
-    anchor: &mut Option<Name>,
-    claims: &mut Vec<Group>,
-    omitted: &mut bool,
-    requested: &mut Vec<Name>,
-) -> Result<(), ContextError> {
-    if is_json_null(doc, idx) {
-        return Ok(());
+/// The value of a field, or `None` when it is absent or `null`. The object's
+/// fields are distinct, so at most one spelling is present.
+fn set_field(doc: &json::Document, node_idx: usize, camel: &[u8], snake: &[u8]) -> Option<usize> {
+    match &doc.nodes[node_idx] {
+        json::Value::Object(pairs) => find_set_field(doc, pairs, camel, snake),
+        _ => None,
     }
-    if name.is(b"anchor") {
-        *anchor = Some(parse_anchor_json(doc, idx)?);
-    } else if name.is(b"claims") {
-        let list = json_array(&doc.nodes[idx], false)?;
-        parse_groups_json(doc, list, claims)?;
-    } else if name.is(b"descendantsOmitted") || name.is(b"descendants_omitted") {
-        *omitted = match &doc.nodes[idx] {
-            json::Value::Bool(b) => *b,
-            _ => return Err(ContextError::MalformedWire),
-        };
-    } else if name.is(b"requestedAnchors") || name.is(b"requested_anchors") {
-        let list = json_array(&doc.nodes[idx], false)?;
-        parse_anchors_json(doc, list, requested)?;
-    }
-    Ok(())
 }
 
-fn parse_context_json(doc: &json::Document, node_idx: usize) -> Result<Context, ContextError> {
-    let len = obj_pair_count(doc, node_idx)?;
-    let mut anchor: Option<Name> = None;
-    let mut claims = Vec::new();
-    let mut omitted = false;
-    let mut requested = Vec::new();
-    let mut i = 0;
-    while i < len {
-        let (name, val_idx) = obj_pair_at(doc, node_idx, i);
-        parse_context_pair(
-            doc,
-            &name,
-            val_idx,
-            &mut anchor,
-            &mut claims,
-            &mut omitted,
-            &mut requested,
-        )?;
-        i += 1;
+fn find_set_field(
+    doc: &json::Document,
+    pairs: &[(Text, usize)],
+    camel: &[u8],
+    snake: &[u8],
+) -> Option<usize> {
+    for pair in pairs.iter() {
+        let named = pair.0.is(camel) || pair.0.is(snake);
+        if named && !is_json_null(doc, pair.1) {
+            return Some(pair.1);
+        }
     }
-    let Some(anchor) = anchor else {
+    None
+}
+
+/// Reads fields in the same order as `decode_context`, whatever order the
+/// document gives them.
+fn parse_context_json(
+    doc: &json::Document,
+    node_idx: usize,
+    anchors: &mut Vec<Name>,
+    requested_anchors: &mut Vec<Name>,
+) -> Result<Context, ContextError> {
+    obj_pair_count(doc, node_idx)?;
+    let Some(anchor_idx) = set_field(doc, node_idx, b"anchor", b"anchor") else {
         return Err(ContextError::InvalidContext);
+    };
+    let anchor = parse_anchor_json(doc, anchor_idx)?;
+    record_anchor(&anchor, anchors)?;
+    let mut requested = Vec::new();
+    if let Some(idx) = set_field(doc, node_idx, b"requestedAnchors", b"requested_anchors") {
+        let list = json_array(&doc.nodes[idx], false)?;
+        parse_anchors_json(doc, list, &mut requested)?;
+    }
+    record_requested_anchors(&requested, requested_anchors)?;
+    let mut claims = Vec::new();
+    if let Some(idx) = set_field(doc, node_idx, b"claims", b"claims") {
+        let list = json_array(&doc.nodes[idx], false)?;
+        parse_groups_json(doc, list, &mut claims)?;
+    }
+    let omitted = match set_field(doc, node_idx, b"descendantsOmitted", b"descendants_omitted") {
+        None => false,
+        Some(idx) => match &doc.nodes[idx] {
+            json::Value::Bool(value) => *value,
+            _ => return Err(ContextError::MalformedWire),
+        },
     };
     Ok(Context {
         anchor,
@@ -2524,8 +2387,10 @@ fn parse_contexts_json(
     contexts: &mut Vec<Context>,
     discarded: &mut usize,
 ) -> Result<(), ContextError> {
+    let mut anchors = Vec::new();
+    let mut requested = Vec::new();
     for item in list.iter() {
-        match parse_context_json(doc, *item) {
+        match parse_context_json(doc, *item, &mut anchors, &mut requested) {
             Ok(context) => contexts.push(context),
             Err(ContextError::InvalidContext) => *discarded += 1,
             Err(error) => return Err(error),
@@ -2595,7 +2460,6 @@ pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError>
         return Err(ContextError::UnknownProfile);
     };
     validate_response_key_sets(&key_sets)?;
-    validate_response_contexts(&contexts)?;
     Ok(Response {
         stamp: Stamp {
             service,

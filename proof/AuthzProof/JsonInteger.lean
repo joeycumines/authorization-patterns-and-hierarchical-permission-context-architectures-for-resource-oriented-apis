@@ -42,7 +42,7 @@ set_option maxHeartbeats 4000000 in
   · mvcgen -trivial [every]; all_goals first | grind [signed_val, - UScalar.val_inj] | grind [signed_val]
   rintro ⟨i, digits, frac⟩ ⟨hi, hd, few, lo, hi'⟩
   tidy
-  join exponent every : fun e : Std.I64 => -10000000 < e.val ∧ e.val < 10000000
+  join exponent every : fun e : Std.I64 => -100000000 < e.val ∧ e.val < 100000000
   · mvcgen -trivial [every]; all_goals first | grind [signed_val, - UScalar.val_inj] | grind [signed_val]
   rintro exp ⟨elo, ehi⟩
   tidy

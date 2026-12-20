@@ -51,11 +51,17 @@ fn collect_digits(raw: &[u8], mut at: usize, digits: &mut Vec<u8>) -> usize {
     at
 }
 
+/// An exponent this large outweighs every digit a 4 MiB document can hold, so
+/// its exact value no longer matters.
+fn max_exponent() -> i64 {
+    10_000_000
+}
+
 fn scan_exponent(raw: &[u8], mut at: usize) -> i64 {
     let mut e_acc = 0_i64;
     while at < raw.len() && raw[at] >= b'0' && raw[at] <= b'9' {
         let d = (raw[at] - b'0') as i64;
-        if e_acc < 1_000_000 {
+        if e_acc < max_exponent() {
             e_acc = e_acc * 10 + d;
         }
         at += 1;
@@ -107,7 +113,7 @@ fn scale_magnitude(mut mag: u64, scale: usize) -> Result<u64, Error> {
 
 /// Parse an exact JSON decimal (number token or quoted string) into a signed
 /// or unsigned 32/64-bit integer stored in its two's-complement `u64` word.
-fn parse_integer(raw: &[u8], width: u8, unsigned: bool) -> Result<u64, Error> {
+pub(crate) fn parse_integer(raw: &[u8], width: u8, unsigned: bool) -> Result<u64, Error> {
     let Ok(end) = json::scan_number(raw, 0) else {
         return Err(Error::Malformed);
     };
@@ -271,7 +277,7 @@ fn scan_float_exponent(raw: &[u8], start: usize) -> (bool, i64) {
     let mut exp: i64 = 0;
     while at < raw.len() && raw[at] >= b'0' && raw[at] <= b'9' {
         any = true;
-        if exp < 100_000 {
+        if exp < max_exponent() {
             exp = exp * 10 + (raw[at] - b'0') as i64;
         }
         at += 1;
@@ -378,13 +384,19 @@ fn json_number_overflows_double(raw: &[u8]) -> bool {
     at == threshold.len()
 }
 
+/// Negative zero counts as a value, as it does in the binary encoding.
+fn is_default_float(raw: &[u8]) -> bool {
+    raw.is_empty() || (decimal_is_zero(raw) && raw[0] != b'-')
+}
+
+/// Whether the number is anything but the default of its type.
 fn validate_float(val: &JVal) -> Result<bool, Error> {
     match val {
         JVal::Number(raw) => {
             if json_number_overflows_double(raw) {
                 return Err(Error::Malformed);
             }
-            Ok(!decimal_is_zero(raw))
+            Ok(!is_default_float(raw))
         }
         JVal::String(s) => {
             if s.is(b"NaN") || s.is(b"Infinity") || s.is(b"-Infinity") {
@@ -396,7 +408,7 @@ fn validate_float(val: &JVal) -> Result<bool, Error> {
             if end != s.as_bytes().len() || json_number_overflows_double(s.as_bytes()) {
                 return Err(Error::Malformed);
             }
-            Ok(!decimal_is_zero(s.as_bytes()))
+            Ok(!is_default_float(s.as_bytes()))
         }
         _ => Err(Error::Malformed),
     }
@@ -560,7 +572,8 @@ fn sum_month_days(month: i64, feb: i64) -> i64 {
     month_days
 }
 
-fn parse_timestamp(raw: &[u8]) -> Result<(i64, i64), Error> {
+/// Seconds since the epoch and nanoseconds of an RFC 3339 timestamp.
+pub(crate) fn parse_timestamp(raw: &[u8]) -> Result<(i64, i64), Error> {
     if raw.len() < 20
         || raw[4] != b'-'
         || raw[7] != b'-'
@@ -1531,5 +1544,45 @@ mod tests {
         ));
         assert!(!json_number_overflows_double(b"0e999999"));
         assert!(!json_number_overflows_double(b"-1.5e308"));
+    }
+
+    #[test]
+    fn a_long_exponent_keeps_its_value() {
+        let number = |zeros: usize, exponent: &[u8]| {
+            let mut raw = b"0.".to_vec();
+            raw.resize(2 + zeros, b'0');
+            raw.extend_from_slice(b"1e");
+            raw.extend_from_slice(exponent);
+            raw
+        };
+        // Ten to the 11_111_111 is no 64-bit integer, and no double.
+        assert_eq!(
+            parse_integer(&number(1_234_566, b"12345678"), 64, false),
+            Err(Error::Malformed)
+        );
+        assert!(json_number_overflows_double(&number(999_999, b"9999999")));
+        assert!(json_number_overflows_double(&number(
+            4_000_000,
+            b"99999999999"
+        )));
+        // A fraction as long as its exponent is one.
+        assert_eq!(
+            parse_integer(&number(1_234_566, b"1234567"), 64, false),
+            Ok(1)
+        );
+        let mut tiny = b"1".to_vec();
+        tiny.resize(1_000_001, b'0');
+        tiny.extend_from_slice(b"e-10000000");
+        assert!(!json_number_overflows_double(&tiny));
+    }
+
+    #[test]
+    fn negative_zero_is_populated_as_in_the_binary_encoding() {
+        let number = |raw: &[u8]| validate_float(&JVal::Number(raw.to_vec()));
+        assert_eq!(number(b"-0.0"), Ok(true));
+        assert_eq!(number(b"-0"), Ok(true));
+        assert_eq!(number(b"0.0e7"), Ok(false));
+        assert_eq!(validate_float(&JVal::String("-0".into())), Ok(true));
+        assert_eq!(validate_float(&JVal::String("0".into())), Ok(false));
     }
 }

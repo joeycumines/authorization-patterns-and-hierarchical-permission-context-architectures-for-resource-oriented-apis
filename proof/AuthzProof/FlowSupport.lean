@@ -298,8 +298,8 @@ theorem validate_query_anchors_empty (catalog : descriptor.Catalog)
     context.validate_query_anchors catalog (⟨[], by decide⟩ : Slice name.Name) aliases =
       .ok (.Ok ()) := rfl
 
-theorem validate_response_contexts_empty :
-    context.validate_response_contexts (⟨[], by decide⟩ : Slice context.Context) =
-      .ok (.Ok ()) := rfl
+theorem decode_contexts_list_empty :
+    context.decode_contexts_list (⟨[], by decide⟩ : Slice (alloc.vec.Vec Std.U8)) =
+      .ok (.Ok (⟨[], by decide⟩, ⟨0, by decide⟩)) := rfl
 
 end AuthzProof.FlowSupport

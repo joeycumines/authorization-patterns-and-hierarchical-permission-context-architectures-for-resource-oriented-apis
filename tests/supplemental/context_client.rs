@@ -221,7 +221,18 @@ fn context_query_validation_bounds_and_snapshot_fencing() {
             &retired,
             &[]
         ),
+        Err(ContextError::Unavailable)
+    ));
+    // The request is checked first: no replica could place a malformed floor.
+    assert!(matches!(
+        server.query_permission_contexts(&caller(), &bad_floor, &retired, &[]),
         Err(ContextError::InvalidSnapshot)
+    ));
+    let mut ahead = query_for(&[TEAM], Profile::GrantShaped);
+    ahead.floor = Some(text("v1:auth:1:6"));
+    assert!(matches!(
+        server.query_permission_contexts(&caller(), &ahead, &replica, &[]),
+        Err(ContextError::Unavailable)
     ));
     // A current source still ignores a malformed floor.
     assert!(

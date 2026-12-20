@@ -130,16 +130,16 @@ theorem Digits.push {l : List Std.U8} (h : Digits l) {x : Std.U8} (a : 48 ≤ x.
 
 @[spec] theorem scan_exponent_spec (raw : Slice Std.U8) (start : Std.Usize) :
     ⦃⌜Short raw ∧ start.val ≤ raw.val.length⌝⦄ request.json.scan_exponent raw start
-    ⦃⇓ r => ⌜0 ≤ r.val ∧ r.val < 10000000⌝⦄ := by
+    ⦃⇓ r => ⌜0 ≤ r.val ∧ r.val < 100000000⌝⦄ := by
   refine total_iff.mpr fun ⟨short, le⟩ => total (P := True) ?_ trivial
   exact loop_total (body := fun (s : Std.Usize × Std.I64) =>
       request.json.scan_exponent_loop.body raw s.1 s.2)
-    (fun s => s.1.val ≤ raw.val.length ∧ 0 ≤ s.2.val ∧ s.2.val < 10000000)
+    (fun s => s.1.val ≤ raw.val.length ∧ 0 ≤ s.2.val ∧ s.2.val < 100000000)
     (fun s => raw.val.length - s.1.val) _
     (by
       rintro ⟨i, e⟩ ⟨_, _, _⟩
       dsimp only at *
-      unfold request.json.scan_exponent_loop.body
+      unfold request.json.scan_exponent_loop.body request.json.max_exponent
       mvcgen <;> grind [signed_val])
     (start, ⟨0, by decide⟩) ⟨le, by simp, by simp⟩ (by simp only [LoopBound.steps]; grind)
 

@@ -1007,18 +1007,18 @@ attribute [local grind →] List.mem_of_getElem?
   unfold policy.expand.Policy.below_boundary
   mvcgen <;> grind
 
-@[spec] theorem policy_expand_Policy_check_grant_privacy_loop_returns (iter : core.slice.iter.Iter name.Text) (self : store.Policy) (n : name.Name) (e : policy.Effect) (b : Bool) (visible : Bool) (group : Bool) (direct_mode : Bool) (conditional : Bool) (unnameable_group : Bool) :
-    ⦃⌜True⌝⦄ policy.expand.Policy.check_grant_privacy_loop iter self n e b visible group direct_mode conditional unnameable_group ⦃⇓ _ => ⌜True⌝⦄ := by
+@[spec] theorem policy_expand_Policy_check_grant_privacy_loop_returns (iter : core.slice.iter.Iter name.Text) (self : store.Policy) (n : name.Name) (b : Bool) (unnameable : Bool) (direct_mode : Bool) (conditional : Bool) :
+    ⦃⌜True⌝⦄ policy.expand.Policy.check_grant_privacy_loop iter self n b unnameable direct_mode conditional ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold policy.expand.Policy.check_grant_privacy_loop
-  refine loop_total (body := fun x => policy.expand.Policy.check_grant_privacy_loop.body self n e b visible group direct_mode conditional unnameable_group x) (fun _ => True)
+  refine loop_total (body := fun x => policy.expand.Policy.check_grant_privacy_loop.body self n b unnameable direct_mode conditional x) (fun _ => True)
     (fun x => x.remaining.length) (fun _ => True) ?_ _ trivial ?_
   · intro x _
     unfold policy.expand.Policy.check_grant_privacy_loop.body
     mvcgen <;> grind
   · exact Nat.lt_succ_self _
 
-@[spec] theorem policy_expand_Policy_check_grant_privacy_returns (self : store.Policy) (catalog : descriptor.Catalog) (grant : policy.Grant) (visible : Bool) (group : Bool) (direct_mode : Bool) :
-    ⦃⌜True⌝⦄ policy.expand.Policy.check_grant_privacy self catalog grant visible group direct_mode ⦃⇓ _ => ⌜True⌝⦄ := by
+@[spec] theorem policy_expand_Policy_check_grant_privacy_returns (self : store.Policy) (catalog : descriptor.Catalog) (grant : policy.Grant) (unnameable : Bool) (direct_mode : Bool) :
+    ⦃⌜True⌝⦄ policy.expand.Policy.check_grant_privacy self catalog grant unnameable direct_mode ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold policy.expand.Policy.check_grant_privacy
   mvcgen <;> grind
 
