@@ -1663,6 +1663,21 @@ theorem walk_finish {s : Schema} {name1 : Text} {queue seen : List Text} {i : Na
     rw [h]
     exact .finish over noSeen noQueue
 
+theorem List.take_succ_getElem {α : Type} {l : List α} {n : Nat} (h : n < l.length) :
+    l.take (n + 1) = l.take n ++ [l.get ⟨n, h⟩] := by
+  induction n generalizing l with
+  | zero =>
+    cases l with
+    | nil => cases h
+    | cons a as => simp
+  | succ n ih =>
+    cases l with
+    | nil => cases h
+    | cons a as =>
+      rw [List.take_succ_cons, List.get_cons_succ]
+      rw [ih (by simpa using h)]
+      rfl
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
