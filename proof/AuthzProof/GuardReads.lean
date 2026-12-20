@@ -869,27 +869,178 @@ theorem identifier_gives (column : descriptor.schema.Column) (fit : Fit column.o
 
 /-! ## The optional guard option -/
 
+def AuthzOf (record : Record) : Ans (Option descriptor.field_guards.FieldAuthz) → Prop :=
+  Then (Ok (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1))) fun i =>
+  if i.val = 1 then
+    Then (Record.StringMeaning record (tag 2)) fun op =>
+      Pick (AuthzProof.Authoring.LowerCamel op)
+        (Ok (some { «class» := descriptor.AccessClass.Update, operation := op
+                    explicit_only := decide (num record (tag 3) ≠ 0) }))
+        (Refuse .InvalidField)
+  else if i.val = 2 then
+    Then (Record.StringMeaning record (tag 2)) fun op =>
+      Pick (AuthzProof.Authoring.LowerCamel op)
+        (Ok (some { «class» := descriptor.AccessClass.Admin, operation := op
+                    explicit_only := decide (num record (tag 3) ≠ 0) }))
+        (Refuse .InvalidField)
+  else Refuse .InvalidField
+
 def FieldAuthzDecl (s : Schema) (f : descriptor.schema.File) (column : descriptor.schema.Column) :
     Ans (Option descriptor.field_guards.FieldAuthz) → Prop :=
   Then (Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
       (ascii "authz.v1.FieldAuthz")) fun o =>
   match o with
   | none => Ok none
-  | some record =>
-    Then (Ok (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1))) fun i =>
-    if i.val = 1 then
-      Then (Record.StringMeaning record (tag 2)) fun op =>
-        Pick (AuthzProof.Authoring.LowerCamel op)
-          (Ok (some { «class» := descriptor.AccessClass.Update, operation := op
-                      explicit_only := decide (num record (tag 3) ≠ 0) }))
-          (Refuse .InvalidField)
-    else if i.val = 2 then
-      Then (Record.StringMeaning record (tag 2)) fun op =>
-        Pick (AuthzProof.Authoring.LowerCamel op)
-          (Ok (some { «class» := descriptor.AccessClass.Admin, operation := op
-                      explicit_only := decide (num record (tag 3) ≠ 0) }))
-          (Refuse .InvalidField)
-    else Refuse .InvalidField
+  | some record => AuthzOf record
+
+theorem then_ok_exact {Q : α → Ans β → Prop} {a : α} : Then (Ok a) Q = Q a := by
+  funext o; apply propext; constructor
+  · rintro (⟨a', p, q⟩ | ⟨e, p, h⟩)
+    · rw [show a' = a from core.result.Result.Ok.inj p] at q
+      exact q
+    · cases p
+  · intro q
+    exact .inl ⟨a, rfl, q⟩
+
+theorem field_authz_gives {s : Schema} (linked : Linked s) {file : Std.Usize} {f : descriptor.schema.File}
+    (here : s.files.val[file.val]? = some f) (column : descriptor.schema.Column) :
+    Gives Eq (descriptor.field_guards.field_authz s file column) (FieldAuthzDecl s f column) := by
+  unfold descriptor.field_guards.field_authz FieldAuthzDecl
+  simp only [Array.to_slice, Array.make, lift, bind_ok]
+  obtain ⟨ann, bann, eann, vann, qann⟩ := annotation_gives linked here column.options _ (tag 51003) _
+  rw [eann]
+  cases ann with
+  | Ok val =>
+    have spec : ∀ r, Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
+        (ascii "authz.v1.FieldAuthz") r ↔ r = .Ok val := by
+      intro r
+      rw [← vann] at qann
+      exact qann r
+    rw [then_of_unique spec]
+    cases val with
+    | none =>
+      simp only [bind_ok]
+      rw [show core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok none) =
+          Result.ok (core.ops.control_flow.ControlFlow.Continue none) from rfl]
+      exact ret rfl
+    | some record =>
+      simp only [bind_ok]
+      unfold AuthzOf
+      rw [show core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok (some record)) =
+          Result.ok (core.ops.control_flow.ControlFlow.Continue (some record)) from rfl]
+      simp only [bind_ok]
+      refine known (number_known record (tag 1)) ?_
+      rw [then_ok_exact]
+      split
+      · rename_i num
+        have one : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val = 1 := by
+          rw [num]
+        rw [ite_eq_left one]
+        obtain ⟨txt, btxt, etxt, vtxt, qtxt⟩ := string_gives record (tag 2)
+        rw [etxt]
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+        cases txt with
+        | Ok text =>
+          dsimp only
+          simp only [bind_ok]
+          have tspec : ∀ r, AuthzProof.Record.StringMeaning record (tag 2) r ↔ r = .Ok text := by
+            intro r
+            rw [← vtxt] at qtxt
+            exact qtxt r
+          rw [then_of_unique tspec]
+          obtain ⟨lb, elb, hlb⟩ := AuthzProof.Authoring.lower_camel_total text
+          rw [elb]
+          cases lb with
+          | true =>
+            simp only [bind_ok]
+            rw [pick_true (hlb.mp rfl)]
+            exact known (number_known record (tag 3)) (ret (by
+              rw [AuthzProof.SchemaRules.flag]))
+          | false =>
+            simp only [bind_ok]
+            rw [pick_false (fun h => by rw [← hlb] at h; cases h)]
+            exact ret rfl
+        | Err err =>
+          refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
+          · rintro (⟨a, p, qq⟩ | ⟨e, p, h⟩)
+            · have := (qtxt _).mp p
+              rw [← vtxt] at this
+              cases this
+            · have same := (qtxt _).mp p
+              rw [← vtxt] at same
+              cases same
+              exact h
+          · intro h
+            rw [h]
+            exact .inr ⟨err, (qtxt _).mpr vtxt, rfl⟩
+      · rename_i num
+        have two : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val = 2 := by
+          rw [num]
+        have none : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val ≠ 1 := by omega
+        rw [ite_eq_right none, ite_eq_left two]
+        obtain ⟨txt, btxt, etxt, vtxt, qtxt⟩ := string_gives record (tag 2)
+        rw [etxt]
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+        cases txt with
+        | Ok text =>
+          dsimp only
+          simp only [bind_ok]
+          have tspec : ∀ r, AuthzProof.Record.StringMeaning record (tag 2) r ↔ r = .Ok text := by
+            intro r
+            rw [← vtxt] at qtxt
+            exact qtxt r
+          rw [then_of_unique tspec]
+          obtain ⟨lb, elb, hlb⟩ := AuthzProof.Authoring.lower_camel_total text
+          rw [elb]
+          cases lb with
+          | true =>
+            simp only [bind_ok]
+            rw [pick_true (hlb.mp rfl)]
+            exact known (number_known record (tag 3)) (ret (by
+              rw [AuthzProof.SchemaRules.flag]))
+          | false =>
+            simp only [bind_ok]
+            rw [pick_false (fun h => by rw [← hlb] at h; cases h)]
+            exact ret rfl
+        | Err err =>
+          refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
+          · rintro (⟨a, p, qq⟩ | ⟨e, p, h⟩)
+            · have := (qtxt _).mp p
+              rw [← vtxt] at this
+              cases this
+            · have same := (qtxt _).mp p
+              rw [← vtxt] at same
+              cases same
+              exact h
+          · intro h
+            rw [h]
+            exact .inr ⟨err, (qtxt _).mpr vtxt, rfl⟩
+      · rename_i num1 num2
+        have n1 : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val ≠ 1 := by
+          intro h
+          have bnd : 1 < UScalarTy.U64.size := by rw [← h]; exact (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).bound
+          exact num1 bnd (UScalar.val_inj (b := ⟨1, bnd⟩) h)
+        have n2 : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val ≠ 2 := by
+          intro h
+          have bnd : 2 < UScalarTy.U64.size := by rw [← h]; exact (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).bound
+          exact num2 bnd (UScalar.val_inj (b := ⟨2, bnd⟩) h)
+        rw [ite_eq_right n1, ite_eq_right n2]
+        exact ret rfl
+  | Err err =>
+    have errp : Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
+        (ascii "authz.v1.FieldAuthz") (.Err err) := (qann _).mpr vann
+    refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
+    · rintro (⟨a, p, qq⟩ | ⟨e, p, h⟩)
+      · have := (qann _).mp p
+        rw [← vann] at this
+        cases this
+      · have := (qann _).mp p
+        rw [← vann] at this
+        cases this
+        exact h
+    · intro h
+      rw [h]
+      exact .inr ⟨err, errp, rfl⟩
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
@@ -898,4 +1049,5 @@ end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.has_behavior_gives
 #print axioms AuthzProof.SchemaRules.output_only_gives
 #print axioms AuthzProof.SchemaRules.identifier_gives
+#print axioms AuthzProof.SchemaRules.field_authz_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
