@@ -1,0 +1,94 @@
+From 2e0d312ad2d6d9a2e117da788d29bc75bbd3f60a Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Mon, 21 Dec 2026 02:11:20 +1000
+Subject: [PATCH] Drain bounded vectors through shared reverse tails and prove
+ full pop equivalence
+
+---
+ backends/lean/Aeneas/Bounded/Capacity.lean       |  2 +-
+ backends/lean/Aeneas/Bounded/CollectionLaws.lean |  8 +++++++-
+ backends/lean/Aeneas/Bounded/Collections.lean    |  8 ++++----
+ backends/lean/Aeneas/Bounded/Reduction.lean      | 11 +++++++++++
+ 4 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/backends/lean/Aeneas/Bounded/Capacity.lean b/backends/lean/Aeneas/Bounded/Capacity.lean
+index 6d9dccd1..fa4b15c0 100644
+--- a/backends/lean/Aeneas/Bounded/Capacity.lean
++++ b/backends/lean/Aeneas/Bounded/Capacity.lean
+@@ -447,7 +447,7 @@ theorem vec_pop {elemBytes capacity : Nat} (v : Vec α)
+   have shortened : v.val.dropLast.length ≤ v.val.length := by
+     rw [List.length_dropLast]
+     exact Nat.sub_le ..
+-  refine ⟨⟨v.val.dropLast, Nat.lt_of_le_of_lt shortened v.bound⟩, rfl, rfl, state.shorten shortened, ?_⟩
++  refine ⟨⟨v.val.dropLast, Nat.lt_of_le_of_lt shortened v.bound⟩, Vec.pop_eq v, rfl, state.shorten shortened, ?_⟩
+   intro nonempty
+   rw [List.length_dropLast]
+   exact Nat.lt_of_lt_of_le (Nat.sub_lt nonempty (by decide)) state.1
+diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+index 109b810a..d0a51b65 100644
+--- a/backends/lean/Aeneas/Bounded/CollectionLaws.lean
++++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+@@ -169,13 +169,19 @@ end core.option.Option
+ 
+ namespace alloc.vec
+ 
++theorem Vec.pop_eq (v : Vec α) :
++    v.pop = .ok (v.val.getLast?, ⟨v.val.dropLast, by
++      rw [List.length_dropLast]
++      exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) v.bound⟩) := by
++  simp [Vec.pop, Slice.eq_iff_val_eq]
++
+ @[simp] theorem Vec.pop_empty (α : Type u) :
+     (Vec.new α).pop = .ok (none, Vec.new α) := rfl
+ 
+ theorem Vec.pop_snoc (v : Vec α) (x : α)
+     (h : (v.val ++ [x]).length < UScalarTy.Usize.size) :
+     Vec.pop ⟨v.val ++ [x], h⟩ = .ok (some x, v) := by
+-  simp [Vec.pop, Slice.eq_iff_val_eq]
++  simp [Vec.pop_eq, Slice.eq_iff_val_eq]
+ 
+ @[simp] theorem Vec.new_val (α : Type u) : (Vec.new α).val = [] := rfl
+ @[simp] theorem Vec.deref_eq (v : Vec α) : v.deref = v := rfl
+diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
+index 346e3e34..6e8ca8e0 100644
+--- a/backends/lean/Aeneas/Bounded/Collections.lean
++++ b/backends/lean/Aeneas/Bounded/Collections.lean
+@@ -138,11 +138,11 @@ def Vec.push (v : Vec α) (x : α) : Result (Vec α) :=
+   else .fail .maximumSizeExceeded
+ 
+ /-- `Vec::pop` reads the old last element after decrementing the length.
+-    The empty branch, in contrast, does not even decrement the length. -/
++    Consume the reverse view directly so a stack drain shares each tail. -/
+ def Vec.pop (v : Vec α) : Result (Option α × Vec α) :=
+-  .ok (v.val.getLast?, ⟨v.val.dropLast, by
+-    rw [List.length_dropLast]
+-    exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) v.bound⟩)
++  .ok (v.view.items.head?, Slice.ofReverse v.view.items.tail (by
++    rw [Slice.view_items, List.length_tail, List.length_reverse]
++    exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) v.bound))
+ 
+ -- Do not use List.mapM here: element cloning can fail, and the first
+ -- failure in forward order is observable.
+diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
+index 9873c9e1..1ce9b2d4 100644
+--- a/backends/lean/Aeneas/Bounded/Reduction.lean
++++ b/backends/lean/Aeneas/Bounded/Reduction.lean
+@@ -38,4 +38,15 @@ example : (build 3 >>= fun v => core.slice.Slice.split_at v ⟨4, by decide⟩)
+ 
+ example (xs : Slice Std.U8) : alloc.slice.Slice.to_vec core.clone.CloneU8 xs = .ok xs := by
+   exact alloc.slice.Slice.to_vec_eq_self_iff.mpr (fun _ _ => rfl)
++-- Force each observation in order, including the final empty vector.
++private def drain : Nat → Vec Nat → Result (List (Option Nat) × Vec Nat)
++  | 0, v => .ok ([], v)
++  | n + 1, v => do
++    let (x, rest) ← v.pop
++    let (xs, final) ← drain n rest
++    return (x :: xs, final)
++
++theorem drained : (build 512 >>= drain 513) =
++    .ok (((List.range 512).reverse.map some) ++ [none], Vec.new Nat) := by
++  exact Eq.refl (build 512 >>= drain 513)
+ end Reduction
+-- 
+2.56.1
+

@@ -195,7 +195,7 @@ variable {t : UScalarTy}
   · have : v = alloc.vec.Vec.new α := Slice.val_inj h
     subst this
     exact ⟨_, alloc.vec.Vec.pop_empty α, rfl, rfl⟩
-  · refine ⟨_, alloc.vec.Vec.pop.eq_1 v, ?_⟩
+  · refine ⟨_, alloc.vec.Vec.pop_eq v, ?_⟩
     simp [h]
 
 @[spec] theorem vec_is_empty_spec (v : alloc.vec.Vec α) {Q : PostCond _ Shape} :

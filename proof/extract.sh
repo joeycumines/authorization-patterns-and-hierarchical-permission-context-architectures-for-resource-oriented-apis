@@ -23,14 +23,17 @@ git -C "$charon" merge-base --is-ancestor "$pin" "$charon_head" &&
 git -C "$charon" format-patch -1 --stdout "$pin" |
     cmp - "$charon/../patches/charon-e9543fedb-borrowed-arrays.patch" ||
     die 'Charon local delta differs from toolchain/patches'
-[ "$(git -C "$aeneas" rev-parse HEAD^)" = "a0bd042e31e1cbdf12cac376b204619612fd403a" ] ||
+[ "$(git -C "$aeneas" rev-parse HEAD^^)" = "a0bd042e31e1cbdf12cac376b204619612fd403a" ] ||
     die 'Unexpected Aeneas reduction patch base'
-git -C "$aeneas" format-patch -1 --stdout HEAD^ |
+git -C "$aeneas" format-patch -1 --stdout HEAD^^ |
     cmp - "$aeneas/../patches/aeneas-a0bd042e-lean-bounded.patch" ||
     die 'Aeneas local delta differs from toolchain/patches'
-git -C "$aeneas" format-patch -1 --stdout HEAD |
+git -C "$aeneas" format-patch -1 --stdout HEAD^ |
     cmp - "$aeneas/../patches/aeneas-reduction-scale.patch" ||
     die 'Aeneas reduction delta differs from toolchain/patches'
+git -C "$aeneas" format-patch -1 --stdout HEAD |
+    cmp - "$aeneas/../patches/aeneas-stack-reduction.patch" ||
+    die 'Aeneas stack reduction delta differs from toolchain/patches'
 [ "$aeneas/src/charon" -ef "$charon" ] || die 'Link toolchain/aeneas/charon to ../charon'
 for exe in charon charon-driver; do
     cmp "$charon/bin/$exe" "$charon/charon/target/release/$exe" || die "Rebuild $exe from source"

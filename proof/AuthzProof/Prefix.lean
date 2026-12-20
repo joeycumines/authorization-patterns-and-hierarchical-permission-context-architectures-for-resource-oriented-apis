@@ -306,7 +306,7 @@ theorem pattern_parent (p : domain.Pattern) :
       ⟨⟨p.atoms.val.take (p.atoms.val.length - if p.atoms.val.length % 2 = 0 then 2 else 1),
         Nat.lt_of_le_of_lt (List.length_take_le' ..) p.atoms.bound⟩⟩ := by
   have pop (v : Vec domain.Atom) : ∃ o w, Vec.pop v = .ok (o, w) ∧ w.val = v.val.take (v.val.length - 1) := by
-    exact ⟨_, _, rfl, List.dropLast_eq_take⟩
+    exact ⟨_, _, Vec.pop_eq v, List.dropLast_eq_take⟩
   have copy : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms = .ok p.atoms :=
     alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => by
       cases a <;> simp [domain.Atom.Insts.CoreCloneClone.clone, textClone]

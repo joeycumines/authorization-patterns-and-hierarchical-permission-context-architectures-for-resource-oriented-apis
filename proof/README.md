@@ -13,10 +13,11 @@ git -C toolchain/charon merge-base --is-ancestor "$(tail -1 toolchain/aeneas/cha
 ln -s ../charon toolchain/aeneas/charon
 ```
 
-The staged Aeneas gitlink is `bd4f5e26` over `a0bd042e` and upstream
-`ab0f2177`. Its two patches in order are
-`toolchain/patches/aeneas-a0bd042e-lean-bounded.patch` and
-`toolchain/patches/aeneas-reduction-scale.patch`. The Charon translator pin
+The staged Aeneas gitlink is `2e0d312a` over `bd4f5e26`, `a0bd042e` and upstream
+`ab0f2177`. Its three patches in order are
+`toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`,
+`toolchain/patches/aeneas-reduction-scale.patch` and
+`toolchain/patches/aeneas-stack-reduction.patch`. The Charon translator pin
 is `e9543fedb` over `a6031c2cc`, with delta
 `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
 `proof/extract.sh` compares each patch byte-for-byte with `git format-patch -1`.
@@ -244,7 +245,9 @@ compiler binary, deployed native binary or host. Separately:
   borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `bd4f5e26` adds bounded collection sharing to `a0bd042e`.
+- Aeneas `2e0d312a` uses the reverse view for stack pops. `Vec.pop_eq` proves
+  equality with the former forward-list result for every vector.
+  Its parent `bd4f5e26` adds bounded collection sharing to `a0bd042e`.
   Both local changes require patch verification, a rebuilt binary and
   clean extraction. The sharing change also requires rebuilding the Lean
   backend and every proof that imports it.

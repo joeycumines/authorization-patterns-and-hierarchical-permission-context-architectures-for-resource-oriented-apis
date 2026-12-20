@@ -227,7 +227,7 @@ theorem nested_any {m : descriptor.schema.Message} (c : descriptor.schema.Column
 /-! ## One record -/
 
 theorem pop_any {α : Type} (v : alloc.vec.Vec α) : ⦃⌜True⌝⦄ alloc.vec.Vec.pop v ⦃⇓? o => ⌜o.2.val = v.val.dropLast⌝⦄ :=
-  partial_iff.mpr fun _ _ e => by simp only [alloc.vec.Vec.pop, Result.ok.injEq] at e; subst e; rfl
+  partial_iff.mpr fun _ _ e => by simp only [alloc.vec.Vec.pop_eq, Result.ok.injEq] at e; subst e; rfl
 
 theorem encoding_any (k : Std.U8) : ⦃⌜True⌝⦄ request.binary.encoding k ⦃⇓? r => ⌜Binary.WireEncoding k.val r⌝⦄ :=
   partial_iff.mpr fun _ r e => (Binary.encoding_iff k r).mp e

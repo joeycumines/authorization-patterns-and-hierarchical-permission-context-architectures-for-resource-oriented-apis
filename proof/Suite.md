@@ -1,7 +1,7 @@
 # Closed reductions on suite.pb
 
 Run `proof/reduce-suite.sh` on macOS after the [toolchain build and clean
-extraction](README.md). It needs GNU timeout (`gtimeout`). Each check reads
+extraction](README.md). It needs GNU timeout (`gtimeout`). Each suite check reads
 the 24,375 bytes from disk and runs in a fresh process. The expected values
 never supply arguments to the calls under test.
 
@@ -26,6 +26,23 @@ notation so the implicit reverse view does not obscure the live bytes.
 `Check.lean` rejects unsafe, opaque and axiomatic data dependencies on both
 sides of each check. The meta code embeds literals or inspects declarations.
 It never evaluates a Rust call.
+
+## Nested stack regression
+
+`GroupStackCheck.lean` separately exercises the generated wire decoder under
+`-M 4096`. The 512 opening tags and 512 closing tags require linear stack
+work in Rust. Previously each pop traversed the forward list to find its
+last element and rebuilt the prefix. Draining a stack of depth d exposed
+prefixes of lengths d through 1, for a total of d(d+1)/2 positions.
+
+Aeneas `2e0d312a` takes the head and tail of the reverse view. Each pop
+constructs the next reverse view directly from that tail. `Vec.pop_eq`
+proves the observation and remaining vector agree with the previous
+definition for every vector. `Capacity.vec_pop` preserves the capacity
+argument. The regression checks all 1,024 fields in order and a refusal
+when only the last field number changes. This addresses the stack path.
+It leaves open the cost of forcing forward views of successive versions
+and the cost of kernel conversion across the full program.
 
 ## Why the earlier run grew
 

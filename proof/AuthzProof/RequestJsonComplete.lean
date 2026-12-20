@@ -665,7 +665,7 @@ private theorem attach_spec (stack : alloc.vec.Vec json.Container) (node : Std.U
       rw [List.length_dropLast]
       exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) stack.bound⟩
   have hpop : alloc.vec.Vec.pop stack = Result.ok (stack.val.getLast?, stack1) := by
-    simp [alloc.vec.Vec.pop, stack1]
+    simp [alloc.vec.Vec.pop_eq, stack1]
   rw [hpop]
   simp only [bind_ok]
   have hstack1mem : ∀ c ∈ stack1.val, c ∈ stack.val := by
