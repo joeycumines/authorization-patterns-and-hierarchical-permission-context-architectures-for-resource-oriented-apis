@@ -9,6 +9,7 @@ public import AuthzProof.NameParse
 public import AuthzProof.ServerFlow
 public import AuthzProof.GrantRules
 public import AuthzProof.PlanRules
+public import AuthzProof.BinaryRules
 
 /-! What a call must be answered, in the order the contract gives its rules (§4.3, §4.4).
 
@@ -443,19 +444,23 @@ end Case
 
 /-! ## Any call -/
 
-/-- What the request's bytes decode to, or the error they decode with. -/
-def Decodes (s : descriptor.schema.Schema) (m : descriptor.Method) (body : request.Body)
-    (o : core.result.Result request.Message request.DecodeError) : Prop :=
+/-- The body is a request of this method, and means this message. Protobuf bytes mean what the wire format says. -/
+def Means (s : descriptor.schema.Schema) (m : descriptor.Method) (body : request.Body) (message : request.Message) : Prop :=
   match body with
-  | .Protobuf b => request.binary.decode s m (alloc.vec.Vec.deref b) = .ok o
-  | .ProtoJson b => request.json.decode s m (alloc.vec.Vec.deref b) = .ok o
+  | .Protobuf b => BinaryRules.Reads s m b.val message
+  | .ProtoJson b => request.json.decode s m (alloc.vec.Vec.deref b) = .ok (.Ok message)
 
-/-- The plan a body asks for, by the rules of §§4.1 to 4.5. A body that does not decode has none. -/
-def BodyPlan (s : descriptor.schema.Schema) (m : descriptor.Method) (body : request.Body) (aliases : List alias.Alias)
-    (r : core.result.Result request.Plan request.DecodeError) : Prop :=
-  ∃ o, Decodes s m body o ∧ match o with
-    | .Err e => r = .Err e
-    | .Ok message => ∃ plan, r = .Ok plan ∧ PlanRules.Plans message m aliases plan
+/-- The plan a body asks for, by the rules of §§4.1 to 4.5. A body that means no message has none. -/
+def BodyPlan (s : descriptor.schema.Schema) (m : descriptor.Method) (body : request.Body) (aliases : List alias.Alias) :
+    Option request.Plan → Prop
+  | some plan => ∃ message, Means s m body message ∧ PlanRules.Plans message m aliases plan
+  | none => ∀ message, ¬ Means s m body message
+
+/-- The plan a binding returned, if any. Which error it gave is not the caller's to learn. -/
+def bound (r : core.result.Result request.Plan request.DecodeError) : Option request.Plan :=
+  match r with
+  | .Ok plan => some plan
+  | .Err _ => none
 
 /-- Every way the server may answer a call. -/
 def Answered (srv : server.Server) (caller : server.Caller) (call : request.Call) (revision : Str)
@@ -477,8 +482,8 @@ def Answered (srv : server.Server) (caller : server.Caller) (call : request.Call
           ∃ rules : alloc.vec.Vec policy.Rule, Grants.Rules srv.policy srv.catalog caller rules.val ∧
             ∃ bound, BodyPlan srv.catalog.schema m call.body aliases.val bound ∧
               match bound with
-              | .Err _ => Refuse (Denial domain (ServerHelpers.methodKeySpec m) []) r
-              | .Ok plan => Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) r
+              | none => Refuse (Denial domain (ServerHelpers.methodKeySpec m) []) r
+              | some plan => Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) r
 
 /-! ## At most one answer -/
 

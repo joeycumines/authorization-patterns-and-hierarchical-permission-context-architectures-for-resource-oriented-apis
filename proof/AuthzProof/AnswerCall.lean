@@ -95,7 +95,7 @@ theorem planned {srv caller call revision aliases m rules plan r} (valid : ∀ a
     (found : First (fun m => m.rpc = call.rpc) srv.catalog.methods.val m) (kept : m.disposition = .Requirements)
     (some' : ¬ m.requirements.val.isEmpty = true) (rev : ¬ revision.bytes.val.isEmpty = true)
     (granted : ¬ Grants.Faulty srv.policy srv.catalog caller srv.projection ∧ Grants.Rules srv.policy srv.catalog caller rules.val)
-    (bound : BodyPlan srv.catalog.schema m call.body aliases.val (.Ok plan))
+    (bound : BodyPlan srv.catalog.schema m call.body aliases.val (some plan))
     (h : Case.Planned ⟨srv, caller, m, rules⟩ plan revision r) : Answered srv caller call revision aliases r := by
   refine .no (not_not_intro valid) <| .no (fun no => no m found.mem found.1) ⟨m, found, ?_⟩
   rw [kept]
@@ -184,7 +184,7 @@ theorem answered_spec (srv : server.Server) (caller : server.Caller) (call : req
     (regular : ∀ m ∈ srv.catalog.methods.val, ∀ r ∈ m.requirements.val, Alternation.Regular r.binding.patterns.val)
     (service : Authoring.ServiceBound srv.catalog)
     (binds : ∀ m ∈ srv.catalog.methods.val, ∀ r, request.bind_with_aliases srv.catalog.schema m call.body aliases = .ok r →
-      BodyPlan srv.catalog.schema m call.body aliases.val r) :
+      BodyPlan srv.catalog.schema m call.body aliases.val (bound r)) :
     ⦃⌜True⌝⦄ server.Server.authorize_with_aliases srv caller call revision aliases
     ⦃⇓? r => ⌜Answered srv caller call revision aliases r⌝⦄ := by
   let K := fun (m : descriptor.Method) (rules : alloc.vec.Vec policy.Rule) => Case.mk srv caller m rules
@@ -264,7 +264,7 @@ theorem answered_spec (srv : server.Server) (caller : server.Caller) (call : req
              | (refine .no (by simpa using ‹¬ revision.bytes.val.isEmpty = true›) ?_
                 first
                 | exact .yes ‹Grants.Faulty ..› ⟨_, ‹Fault _ _›, rfl⟩
-                | exact .no (‹¬ Grants.Faulty .. ∧ _›).1 ⟨_, (‹¬ Grants.Faulty .. ∧ _›).2, .Err _, binds _ found.mem _ ‹request.bind_with_aliases _ _ _ _ = _›, ⟨_, nameless rfl (‹_ = ServerHelpers.methodKeySpec _› ▸ ‹∃ r, _›), rfl⟩⟩))))
+                | exact .no (‹¬ Grants.Faulty .. ∧ _›).1 ⟨_, (‹¬ Grants.Faulty .. ∧ _›).2, none, binds _ found.mem (.Err _) ‹request.bind_with_aliases _ _ _ _ = _›, ⟨_, nameless rfl (‹_ = ServerHelpers.methodKeySpec _› ▸ ‹∃ r, _›), rfl⟩⟩))))
     | trace_state
   -- A batch.
   all_goals first
