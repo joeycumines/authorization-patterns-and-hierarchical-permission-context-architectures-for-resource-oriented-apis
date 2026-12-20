@@ -738,8 +738,140 @@ theorem behaviors_gives (column : descriptor.schema.Column) (fit : Fit column.op
   simpa using run
 
 
+theorem search_scan (wanted : Std.U64) (values : Vec Std.U64) (fuel : Nat) (i : Std.Usize)
+    (le : i.val ≤ values.val.length) (budget : values.val.length - i.val < fuel) :
+    Gives Eq (iterate (fun k => descriptor.field_guards.has_behavior_loop.body wanted values k) fuel i)
+      (fun b => b = decide (wanted ∈ values.val.drop i.val)) := by
+  induction fuel generalizing i with
+  | zero => omega
+  | succ n ih =>
+    by_cases lt : i.val < values.val.length
+    · have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) values i =
+          .ok values.val[i.val] := index_known (List.getElem?_eq_getElem lt)
+      have drop : values.val.drop i.val = values.val[i.val] :: values.val.drop (i.val + 1) :=
+        List.drop_eq_getElem_cons lt
+      let j : Std.Usize := ⟨i.val + 1, by have := values.bound; omega⟩
+      have jv : j.val = i.val + 1 := rfl
+      have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := advance_known i j rfl
+      by_cases found : values.val[i.val] = wanted
+      · have body : descriptor.field_guards.has_behavior_loop.body wanted values i = .ok (.done true) := by
+          unfold descriptor.field_guards.has_behavior_loop.body
+          dsimp only
+          rw [ite_eq_left (show i < alloc.vec.Vec.len values from lt), idx, found]
+          simp only [ite_true, bind_ok]
+        have mem : wanted ∈ values.val.drop i.val := by rw [drop, found]; simp
+        rw [iterate_done body]
+        refine ⟨true, true, rfl, rfl, fun b' => ⟨?_, fun h => ?_⟩⟩
+        · intro h
+          rw [h]
+          exact decide_eq_true_eq.mpr mem
+        · rw [h]
+          exact (decide_eq_true_eq.mpr mem).symm
+      · have body : descriptor.field_guards.has_behavior_loop.body wanted values i = .ok (.cont j) := by
+          unfold descriptor.field_guards.has_behavior_loop.body
+          dsimp only
+          rw [ite_eq_left (show i < alloc.vec.Vec.len values from lt), idx]
+          simp only [bind_ok]
+          rw [ite_eq_right found]
+          simp only [bind_ok, add]
+        rw [iterate_step (x := i) (x' := j) body]
+        have same : (fun b => b = decide (wanted ∈ values.val.drop i.val)) =
+            (fun b => b = decide (wanted ∈ values.val.drop j.val)) := by
+          rw [drop, jv]
+          have mem : (wanted ∈ values.val[i.val] :: values.val.drop (i.val + 1)) ↔
+              wanted ∈ values.val.drop (i.val + 1) := by
+            rw [List.mem_cons]
+            exact ⟨fun h => h.elim (fun e => absurd e.symm found) id, Or.inr⟩
+          simp only [mem]
+        rw [same]
+        exact ih j (by omega) (by omega)
+    · have drop : values.val.drop i.val = [] := by rw [List.drop_eq_nil_iff]; omega
+      have body : descriptor.field_guards.has_behavior_loop.body wanted values i = .ok (.done false) := by
+        unfold descriptor.field_guards.has_behavior_loop.body
+        dsimp only
+        rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len values from lt)]
+      rw [iterate_done body, drop]
+      exact ret rfl
+
+theorem search_gives (wanted : Std.U64) (values : Vec Std.U64) :
+    Gives Eq (descriptor.field_guards.has_behavior_loop wanted values ⟨0, by decide⟩)
+      (fun b => b = decide (wanted ∈ values.val)) := by
+  unfold descriptor.field_guards.has_behavior_loop
+  have run := search_scan wanted values UScalarTy.Usize.size ⟨0, by decide⟩ (by simp)
+    (by simpa using values.bound)
+  show Gives Eq (iterate (fun k => descriptor.field_guards.has_behavior_loop.body wanted values k)
+    (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val) ⟨0, by decide⟩) _
+  simpa using run
+
+theorem has_behavior_gives (column : descriptor.schema.Column) (fit : Fit column.options)
+    (wanted : Std.U64) :
+    Gives Eq (descriptor.field_guards.has_behavior column wanted)
+      (fun o =>
+        (∃ values, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val (.Ok values) ∧
+          o = .Ok (decide (wanted ∈ values.val))) ∨
+        (∃ e, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val (.Err e) ∧
+          o = .Err e)) := by
+  unfold descriptor.field_guards.has_behavior
+  obtain ⟨c, b, e, v, q⟩ := behaviors_gives column fit
+  rw [e]
+  cases c with
+  | Ok values =>
+    cases v
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+    obtain ⟨sb, tb, srun, sv, sspec⟩ := search_gives wanted values
+    rw [srun]
+    have mem : sb = decide (wanted ∈ values.val) := sv.trans ((sspec tb).mpr rfl)
+    refine ⟨_, _, rfl, rfl, fun b' => ⟨?_, ?_⟩⟩
+    · rintro (⟨vals, go, he⟩ | ⟨err, go, bad⟩)
+      · have same : vals.val = values.val := congrArg Slice.val (core.result.Result.Ok.inj ((q _).mp go))
+        rw [he]
+        have decide : decide (wanted ∈ vals.val) = sb := by rw [same, ← mem]
+        rw [decide]
+      · have := (q _).mp go
+        cases this
+    · intro h
+      refine Or.inl ⟨values, (q _).mpr rfl, ?_⟩
+      rw [h, mem]
+  | Err err =>
+    cases v
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame, Pure.pure]
+    refine ⟨_, _, rfl, rfl, fun b' => ⟨?_, ?_⟩⟩
+    · rintro (⟨vals, go, he⟩ | ⟨err', go, he⟩)
+      · have := (q _).mp go
+        cases this
+      · have same := core.result.Result.Err.inj ((q _).mp go)
+        rw [he]
+        exact congrArg core.result.Result.Err same
+    · intro h
+      exact Or.inr ⟨err, (q _).mpr rfl, h⟩
+
+theorem output_only_gives (column : descriptor.schema.Column) (fit : Fit column.options) :
+    Gives Eq (descriptor.field_guards.output_only column)
+      (fun o =>
+        (∃ values, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val (.Ok values) ∧
+          o = .Ok (decide ((⟨3, by decide⟩ : Std.U64) ∈ values.val))) ∨
+        (∃ e, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val (.Err e) ∧
+          o = .Err e)) := by
+  unfold descriptor.field_guards.output_only
+  exact has_behavior_gives column fit _
+
+theorem identifier_gives (column : descriptor.schema.Column) (fit : Fit column.options) :
+    Gives Eq (descriptor.field_guards.identifier column)
+      (fun o =>
+        (∃ values, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val (.Ok values) ∧
+          o = .Ok (decide ((⟨8, by decide⟩ : Std.U64) ∈ values.val))) ∨
+        (∃ e, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) column.options.fields.val (.Err e) ∧
+          o = .Err e)) := by
+  unfold descriptor.field_guards.identifier
+  exact has_behavior_gives column fit _
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
 #print axioms AuthzProof.SchemaRules.behaviors_gives
+#print axioms AuthzProof.SchemaRules.has_behavior_gives
+#print axioms AuthzProof.SchemaRules.output_only_gives
+#print axioms AuthzProof.SchemaRules.identifier_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
