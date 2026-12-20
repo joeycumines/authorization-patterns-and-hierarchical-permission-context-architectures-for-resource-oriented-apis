@@ -91,7 +91,7 @@ private theorem vec_pop_eq_of_nonempty {α : Type} (v : alloc.vec.Vec α)
     have : v.val.length = restList.length + 1 := by rw [hsplit]; simp
     omega
   refine ⟨top, ⟨restList, hlen⟩, ?_, ?_, ?_, hsplit⟩
-  · simp [alloc.vec.Vec.pop, hsplit]
+  · simp [alloc.vec.Vec.pop, hsplit]; rw [hsplit, List.dropLast_concat]
   · change restList = v.val.dropLast; rw [hsplit, List.dropLast_concat]
   · change restList.length = v.val.length - 1; rw [hsplit]; simp
 
