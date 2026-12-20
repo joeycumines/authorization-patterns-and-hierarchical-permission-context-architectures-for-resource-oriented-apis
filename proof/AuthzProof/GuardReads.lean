@@ -1940,6 +1940,167 @@ def SearchInv (s : Schema) (name1 : Text) (queue seen : Vec Text) (i : Std.Usize
   queue.val.length + (s.messages.val.length - seen.val.length + 1) * 4096 < UScalarTy.Usize.size
 
 
+set_option maxRecDepth 4096 in
+theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Vec Text) (i : Std.Usize)
+    (few : s.messages.val.length ≤ 1099511627776)
+    (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
+    (inv : SearchInv s name1 queue seen i)
+    (budget : i.val + fuel = UScalarTy.Usize.size) :
+    Gives Eq (iterate (fun x : Vec Text × Vec Text × Std.Usize =>
+      descriptor.field_guards.is_recursive_loop.body s name1 x.1 x.2.1 x.2.2) fuel (queue, seen, i))
+      (Walk s name1 queue.val seen.val i.val) := by
+  induction fuel generalizing queue seen i with
+  | zero =>
+    obtain ⟨le, noSeen, noQueue, nodup, wit, room⟩ := inv
+    have bound := queue.bound
+    omega
+  | succ n ih =>
+    obtain ⟨le, noSeen, noQueue, nodup, wit, room⟩ := inv
+    by_cases lt : i.val < queue.val.length
+    · have here : queue.val[i.val]? = some queue.val[i.val] := List.getElem?_eq_getElem lt
+      let j : Std.Usize := ⟨i.val + 1, by have := queue.bound; omega⟩
+      have jv : j.val = i.val + 1 := rfl
+      have takeSucc : queue.val.take j.val = queue.val.take i.val ++ [queue.val[i.val]] := by
+        rw [jv]; exact List.take_succ_getElem lt
+      by_cases eq : queue.val[i.val] = name1
+      · rw [iterate_done (recursive_found_body here lt eq)]
+        rw [show Walk s name1 queue.val seen.val i.val = (fun o => o = .Ok true) from by
+          funext o; apply propext; exact walk_found lt eq o]
+        exact ret rfl
+      · by_cases mem : queue.val[i.val] ∈ seen.val
+        · rw [iterate_step (x := (queue, seen, i)) (x' := (queue, seen, j))
+            (recursive_skip_body here lt jv eq mem)]
+          rw [show Walk s name1 queue.val seen.val i.val = Walk s name1 queue.val seen.val j.val from by
+            rw [jv]; exact walk_skip lt eq mem]
+          refine ih queue seen j ⟨by rw [jv]; omega, noSeen, ?_, nodup, wit, room⟩ (by omega)
+          rw [takeSucc]
+          intro h
+          rcases List.mem_append.mp h with h | h
+          · exact noQueue h
+          · simp only [List.mem_singleton] at h
+            exact eq h.symm
+        · have pushRoom : seen.val.length + 1 < UScalarTy.Usize.size := by
+            have count := nodup_length_le nodup wit
+            have big : 1099511627777 < UScalarTy.Usize.size := by decide
+            omega
+          let seen' : Vec Text := ⟨seen.val ++ [queue.val[i.val]], by simpa using pushRoom⟩
+          have pushSeen : alloc.vec.Vec.push seen queue.val[i.val] = .ok seen' :=
+            alloc.vec.Vec.push_of_lt seen _ pushRoom
+          obtain ⟨c, b, e, v, q⟩ := direct_targets_gives s (queue.val[i.val])
+          cases c with
+          | Ok ts =>
+            cases v
+            have declared : DirectTargets s queue.val[i.val] (.Ok ts) := (q _).mpr rfl
+            have short : ts.val.length ≤ 4096 := by
+              rcases declared with ⟨message, first, go⟩ | ⟨noneFirst, same⟩
+              · have len := targets_length ts go
+                have ms := FirstMatch.mem first
+                have := small message ms
+                have bound : ts.val.length ≤ message.fields.val.length := by simpa using len
+                omega
+              · cases same
+            have extendRoom : queue.val.length + ts.val.length < UScalarTy.Usize.size := by
+              have h1 : 4096 ≤ (s.messages.val.length - seen.val.length + 1) * 4096 := by
+                have pos : 1 ≤ s.messages.val.length - seen.val.length + 1 := by omega
+                calc 4096 = 1 * 4096 := by rw [Nat.one_mul]
+                  _ ≤ (s.messages.val.length - seen.val.length + 1) * 4096 := Nat.mul_le_mul_right _ pos
+              have h2 : queue.val.length + ts.val.length ≤
+                  queue.val.length + (s.messages.val.length - seen.val.length + 1) * 4096 :=
+                Nat.add_le_add_left (Nat.le_trans short h1) _
+              exact Nat.lt_of_le_of_lt h2 room
+            let queue' : Vec Text := ⟨queue.val ++ ts.val, by
+              simp only [List.length_append]
+              have := queue.bound
+              omega⟩
+            have extend : descriptor.field_guards.extend_texts queue (alloc.vec.Vec.deref ts) = .ok queue' := by
+              obtain ⟨c1, b1, e1, v1, q1⟩ := extends_gives queue ts extendRoom
+              have e1' : descriptor.field_guards.extend_texts queue (alloc.vec.Vec.deref ts) = Result.ok c1 := by
+                simpa using e1
+              rw [e1']
+              have cv : c1.val = queue.val ++ ts.val := (q1 c1).mpr v1
+              exact (show c1 = queue' from Slice.val_inj (by simpa [queue'] using cv)) ▸ rfl
+            rw [iterate_step (x := (queue, seen, i)) (x' := (queue', seen', j))
+              (recursive_visit_ok_body here lt jv eq mem e pushSeen extend)]
+            rw [show Walk s name1 queue.val seen.val i.val =
+                Walk s name1 (queue.val ++ ts.val) (seen.val ++ [queue.val[i.val]]) j.val from by
+              rw [jv]
+              exact walk_visit lt eq mem declared]
+            refine ih queue' seen' j ⟨by dsimp [queue', j]; exact Nat.le_trans (Nat.succ_le_of_lt lt) (by rw [List.length_append]; exact Nat.le_add_right _ _), ?_, ?_, ?_, ?_, ?_⟩ (by dsimp [j]; omega)
+            · simp only [seen', List.mem_append, List.mem_singleton, not_or]
+              exact ⟨noSeen, fun h => eq h.symm⟩
+            · rw [show queue'.val.take j.val = queue.val.take i.val ++ [queue.val[i.val]] from by
+                dsimp [queue', j]
+                rw [List.take_append_of_le (by omega)]
+                rw [List.take_succ_getElem lt]
+                simp]
+              intro h
+              rcases List.mem_append.mp h with h | h
+              · exact noQueue h
+              · simp only [List.mem_singleton] at h
+                exact eq h.symm
+            · exact List.nodup_append.mpr ⟨nodup, by simp, by
+                intro a ha b hb
+                simp only [List.mem_singleton] at hb
+                subst hb
+                exact fun same => mem (same ▸ ha)⟩
+            · intro x hx
+              rw [List.mem_append] at hx
+              rcases hx with hx | hx
+              · exact wit x hx
+              · simp only [List.mem_singleton] at hx
+                subst hx
+                exact DirectTargets.message declared
+            · have msgf := DirectTargets.message declared
+              have count' : seen.val.length + 1 ≤ s.messages.val.length := by
+                have nd : (seen.val ++ [queue.val[i.val]]).Nodup :=
+                  List.nodup_append.mpr ⟨nodup, by simp, by
+                    intro a ha b hb
+                    simp only [List.mem_singleton] at hb
+                    subst hb
+                    exact fun same => mem (same ▸ ha)⟩
+                have wt : ∀ x ∈ seen.val ++ [queue.val[i.val]],
+                    ∃ m ∈ s.messages.val, m.name = x := by
+                  intro x hx
+                  rw [List.mem_append] at hx
+                  rcases hx with hx | hx
+                  · exact wit x hx
+                  · simp only [List.mem_singleton] at hx
+                    subst hx
+                    exact msgf
+                simpa using nodup_length_le nd wt
+              have eqn : s.messages.val.length - (seen.val.length + 1) + 1 =
+                  s.messages.val.length - seen.val.length := by omega
+              rw [show (⟨seen.val ++ [queue.val[i.val]], _⟩ : Vec Text).val.length =
+                  seen.val.length + 1 from by simp only [List.length_append, List.length_singleton]]
+              rw [show (⟨queue.val ++ ts.val, _⟩ : Vec Text).val.length =
+                  queue.val.length + ts.val.length from by simp only [List.length_append]]
+              rw [eqn]
+              have split : (s.messages.val.length - seen.val.length) * 4096 + 4096 =
+                  (s.messages.val.length - seen.val.length + 1) * 4096 := by
+                rw [show s.messages.val.length - seen.val.length + 1 =
+                    (s.messages.val.length - seen.val.length) + 1 from by omega,
+                  Nat.add_mul, Nat.one_mul]
+              have step : queue.val.length + ts.val.length +
+                    (s.messages.val.length - seen.val.length) * 4096 ≤
+                  queue.val.length + ((s.messages.val.length - seen.val.length) * 4096 + 4096) := by
+                have one := Nat.add_le_add_right short ((s.messages.val.length - seen.val.length) * 4096)
+                omega
+              rw [split] at step
+              exact Nat.lt_of_le_of_lt step room
+          | Err err =>
+            cases v
+            have bad : DirectTargets s queue.val[i.val] (.Err err) := (q _).mpr rfl
+            rw [iterate_done (recursive_visit_err_body here lt eq mem e pushSeen)]
+            exact (ret rfl).same (walk_fail lt eq mem bad)
+    · have over : queue.val.length ≤ i.val := by omega
+      have take : queue.val.take i.val = queue.val := List.take_of_length_le over
+      rw [iterate_done (recursive_finish_body over)]
+      rw [show Walk s name1 queue.val seen.val i.val = (fun o => o = .Ok false) from by
+        funext o
+        apply propext
+        exact walk_finish over noSeen (by rw [← take]; exact noQueue) o]
+      exact ret rfl
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
