@@ -339,9 +339,8 @@ theorem nest_gives {file base p3} {s : Schema} {ds : Vec Declaration} (depth : S
   exact this.same fun b => by rw [zero]
 
 theorem types_gives (file) {p : Text} {r : Record} (base p3) {s : Schema} (hp : p.val.length ≤ 16777217) (fit : Fit r)
-    (w : Wide s (allCost r.fields.val)) :
+    (w : Wide s (allCostAt (tag 4) r.fields.val + allCostAt (tag 5) r.fields.val + allCostAt (tag 7) r.fields.val)) :
     Gives Settled (descriptor.schema.fields.Schema.read_types s file p r base p3) (Types file p r base p3 s) := by
-  have a := apart (a := tag 4) (b := tag 5) (c := tag 7) (d := tag 0) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) r.fields.val
   refine tries_state (enums_gives base (tag 5) (by omega) fit (w.less (by omega))) (fun s1 h1 => ?_) (by passes)
   have w1 := enums_wide (k := allCostAt (tag 7) r.fields.val + allCostAt (tag 4) r.fields.val) h1 (w.less (by omega))
   refine tries_state (extensions_gives file base p3 (tag 7) fit (w1.less (by omega))) (fun s2 h2 => ?_) (by passes)
@@ -351,8 +350,7 @@ theorem types_gives (file) {p : Text} {r : Record} (base p3) {s : Schema} (hp : 
   exact nest_gives ⟨0, by decide⟩ rfl w3 good
 
 theorem types_wide {file} {p : Text} {r : Record} {base p3 k} {s s' : Schema} (h : Types file p r base p3 s (.Ok s')) (hp : p.val.length ≤ 16777217)
-    (fit : Fit r) (w : Wide s (allCost r.fields.val + k)) : Wide s' k := by
-  have a := apart (a := tag 4) (b := tag 5) (c := tag 7) (d := tag 0) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) r.fields.val
+    (fit : Fit r) (w : Wide s (allCostAt (tag 4) r.fields.val + allCostAt (tag 5) r.fields.val + allCostAt (tag 7) r.fields.val + k)) : Wide s' k := by
   obtain ⟨_, h1, h⟩ := Then.ok h
   obtain ⟨_, h2, h⟩ := Then.ok h
   obtain ⟨ds, h3, h⟩ := Then.ok h

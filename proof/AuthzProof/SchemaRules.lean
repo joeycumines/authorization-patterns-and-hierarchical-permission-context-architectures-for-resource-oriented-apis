@@ -226,4 +226,52 @@ def Types (file : Std.Usize) (package : Text) (r : Record) (base : Features) (pr
   Then (Nested (alloc.vec.Vec.new _) package base r (tag 4)) fun ds =>
   Levels file base proto3 0 s ds.val
 
+/-! ## Files -/
+
+/-- The package protobuf's own descriptor file declares: `google.protobuf`. -/
+def protobuf : List Std.U8 := (Str.ofBytes [103, 111, 111, 103, 108, 101, 46, 112, 114, 111, 116, 111, 98, 117, 102]).bytes.val
+
+/-- The name of that file: `google/protobuf/descriptor.proto`. -/
+def descriptorProto : List Std.U8 := SchemaDecodeExact.descriptorProtoText.val
+
+/-- That file may stand in a descriptor set, but it declares nothing to applications. It imports nothing, has no services or
+extensions, and declares the messages it is known for, each once. -/
+def Metamodel (f : descriptor.schema.File) (r : Record) : Ans Unit → Prop :=
+  Pick (f.package.val ≠ protobuf ∨ f.dependencies.val ≠ [] ∨ f.option_dependencies.val ≠ [] ∨ Has r (tag 6) ∨ Has r (tag 7))
+    (Refuse .InvalidMetamodel) <|
+  Then (Kids r (tag 4)) fun ds =>
+    Goes (fun names d => Then (Local d) fun n => Pick (n ∈ names.val) (Refuse .InvalidMetamodel) (Adds names n Ok))
+      (fun names => CheckMetamodelNamesMeaning names) (alloc.vec.Vec.new _) ds.val
+
+/-- One file of the set. -/
+def FileDecl (s : Schema) (bytes : Slice Std.U8) : Ans Schema → Prop :=
+  Then (ClientGatewayLaws.RecordParse.Meaning bytes) fun r =>
+  Then (FileMeaning r) fun f =>
+  Pick (∃ g ∈ s.files.val, g.name = f.name) (Refuse .InvalidImport) <|
+  Pick (f.name.val = descriptorProto) (Then (Metamodel f r) fun _ => Adds s.files f fun v => Ok { s with files := v }) <|
+  Then (RevisionMeaning r) fun proto3 =>
+  Then (FeaturesFileMeaning f.options proto3) fun base =>
+  Then (Types (alloc.vec.Vec.len s.files) f.package r base proto3 s) fun s' =>
+  Then (Services (alloc.vec.Vec.len s.files) f.package r s') fun s' =>
+  Adds s'.files f fun v => Ok { s' with files := v }
+
+/-- A file rests on the files given: all it imports is there and rests on them too. So no import is missing, and none is circular. -/
+inductive Rests (files : List descriptor.schema.File) : Text → Prop
+  | file {f} : f ∈ files → (∀ d ∈ f.dependencies.val, Rests files d) → (∀ d ∈ f.option_dependencies.val, Rests files d) →
+      Rests files f.name
+
+/-- Every file has its own name and rests on the others. -/
+def Complete (files : List descriptor.schema.File) : Prop := (files.map (·.name)).Nodup ∧ ∀ f ∈ files, Rests files f.name
+
+/-- What one field of a descriptor set adds: a file if it is field 1, and otherwise nothing. -/
+def SetField (s : Schema) (field : wire.Field) : Ans Schema → Prop := match field.value with
+  | .Bytes data => Pick (field.number = tag 1) (FileDecl s data) (Ok s)
+  | _ => Ok s
+
+/-- The schema that a descriptor set declares, or the first thing wrong with it. -/
+def Declares (bytes : Slice Std.U8) : Ans Schema → Prop :=
+  Then (ClientGatewayLaws.RecordParse.Meaning bytes) fun set =>
+    Goes SetField (fun s => Pick (Complete s.files.val) (Ok s) (Refuse .InvalidImport))
+      { files := .new _, messages := .new _, enums := .new _, services := .new _, extensions := .new _ } set.fields.val
+
 end AuthzProof.SchemaRules
