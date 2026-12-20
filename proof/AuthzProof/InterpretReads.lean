@@ -1,5 +1,6 @@
 module
-public import AuthzProof.AvailableReads
+public import AuthzProof.InterpretBounds
+public import AuthzProof.WritableReads
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -13,10 +14,28 @@ def Supplies (bytes : Slice Std.U8) (service : Str) :
   Then (Combines bytes service) fun (p, ms, own) =>
     Then (AvailableResources p.schema own) fun available => Ok (p, ms, own, available)
 
+def ValidGuards (s : Schema) (available : Vec Resource) : Ans Unit → Prop :=
+  Then (Writable s available) fun reachable => GuardMessages s reachable.val
+
+theorem validate_gives {bytes s} (decl : Declares bytes (.Ok s)) (available : Vec Resource)
+    (room : available.val.length + s.messages.val.length + 1 < UScalarTy.Usize.size) :
+    Gives Eq (descriptor.field_guards.validate s (alloc.vec.Vec.deref available))
+      (ValidGuards s available) := by
+  have linked := declared_linked decl
+  obtain ⟨small, fit⟩ := declared_guard_bounds decl
+  unfold descriptor.field_guards.validate ValidGuards
+  refine tries (writable_gives linked fit _ room) (fun reachable _ => ?_) (fun _ => ⟨_, rfl, rfl⟩)
+  exact guard_messages_give linked small fit reachable
+
+def Guarded (bytes : Slice Std.U8) (service : Str) :
+    Ans (Selection × Vec Member × Vec Resource × Vec Resource) → Prop :=
+  Then (Supplies bytes service) fun (p, ms, own, available) =>
+    Then (ValidGuards p.schema available) fun _ => Ok (p, ms, own, available)
+
 set_option maxRecDepth 4096 in
 theorem interpret_combined (bytes : Slice Std.U8) (service : Str) :
-    PrefixOf (descriptor.register.Catalog.interpret bytes service) (Supplies bytes service) := by
-  unfold descriptor.register.Catalog.interpret Supplies Combines Collects Selects
+    PrefixOf (descriptor.register.Catalog.interpret bytes service) (Guarded bytes service) := by
+  unfold descriptor.register.Catalog.interpret Guarded Supplies Combines Collects Selects
   simp only [then_then]
   refine prefix_then (decode_gives bytes) (fun s hs => ?_) (fun _ => rfl)
   have linked := declared_linked hs
@@ -48,6 +67,9 @@ theorem interpret_combined (bytes : Slice Std.U8) (service : Str) :
     have bound := Nat.le_trans (combined_limit small combined) (Nat.mul_le_mul_left 2048 few)
     conv => arg 2; unfold Ok; rw [then_ok]
     refine prefix_then (available_gives linked own bound) (fun available hav => ?_) (fun _ => rfl)
+    have room := available_room linked bound hav
+    conv => arg 2; unfold Ok; rw [then_ok]
+    refine prefix_then (validate_gives hs available room) (fun _ _ => ?_) (fun _ => rfl)
     exact ⟨_, fun _ => Iff.rfl, fun _ h => by cases h⟩
 
 #print axioms interpret_combined
