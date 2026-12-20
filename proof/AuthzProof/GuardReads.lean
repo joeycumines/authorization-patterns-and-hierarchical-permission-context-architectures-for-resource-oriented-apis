@@ -395,6 +395,45 @@ theorem iterate_done {body : σ → Result (ControlFlow σ γ)} {x : σ} {y : γ
   rw [iterate, h]
 
 
+/-- One varint field of `behaviors` that carries the behavior option: the
+loop pushes its value and moves to the next field. -/
+theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
+    {f : wire.Field} {value : Std.U64}
+    (here : column.options.fields.val[i.val]? = some f)
+    (lt : i.val < column.options.fields.val.length)
+    (hv : f.value = .Varint value) (jv : j.val = i.val + 1)
+    (hnum : f.number = tag 1052)
+    (room : out.val.length + FieldsWeight (f :: column.options.fields.val.drop j.val) <
+      UScalarTy.Usize.size) :
+    ∃ next : Vec Std.U64,
+      descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
+      Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
+      column.options.fields i = .ok f := index_known (x := f) here
+  have fits : out.val.length + 1 < UScalarTy.Usize.size := by
+    have h1 : 1 ≤ FieldsWeight (f :: column.options.fields.val.drop j.val) := by
+      rw [weight_cons]; simp [FieldWeight, hv]
+    omega
+  let next : Vec Std.U64 := ⟨out.val ++ [value], by simpa using fits⟩
+  have push : alloc.vec.Vec.push out value = .ok next := alloc.vec.Vec.push_of_lt out _ fits
+  have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j :=
+    UScalar.add_eq_ok_iff.mpr (by rw [jv])
+  refine ⟨next, ?_, ?_⟩
+  · unfold descriptor.field_guards.behaviors_loop.body
+    dsimp only
+    rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+    simp only [bind_ok, hnum, ite_true, hv, push, add, Pure.pure]
+  · funext o
+    apply propext
+    apply goes_cons
+    intro o
+    rw [show BehaviorStep out f = Adds out value Ok from by simp [BehaviorStep, hnum, hv]]
+    exact ⟨fun h => by
+      rcases h with ⟨w, hw, e⟩
+      rw [e, show w = next from Slice.val_inj hw], fun h => ⟨next, rfl, h⟩⟩
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
+#print axioms AuthzProof.SchemaRules.varint_turn
 #print axioms AuthzProof.SchemaRules.unpack_gives
