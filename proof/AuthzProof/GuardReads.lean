@@ -449,11 +449,11 @@ theorem body_skip_other {column : descriptor.schema.Column} {out : Vec Std.U64} 
     cases v with
     | Varint r => exact absurd rfl (kvarint r)
     | Bytes b => exact absurd rfl (kbytes b)
-    | Fixed64 x => simp only [bind_ok, add, Pure.pure]
-    | Start => simp only [bind_ok, add, Pure.pure]
-    | End => simp only [bind_ok, add, Pure.pure]
-    | Fixed32 x => simp only [bind_ok, add, Pure.pure]
-  · simp only [hnum, ite_false, bind_ok, add, Pure.pure]
+    | Fixed64 x => simp only [bind_ok, add]
+    | Start => simp only [bind_ok, add]
+    | End => simp only [bind_ok, add]
+    | Fixed32 x => simp only [bind_ok, add]
+  · simp only [hnum, ite_false, bind_ok, add]
 
 theorem skip_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
     {f : wire.Field} {v : wire.Value}
@@ -488,7 +488,7 @@ theorem number_skip {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
   unfold descriptor.field_guards.behaviors_loop.body
   dsimp only
   rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
-  simp only [bind_ok, hnum, ite_false, add, Pure.pure]
+  simp only [bind_ok, hnum, ite_false, add]
 
 theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
     {f : wire.Field} {value : Std.U64}
@@ -518,7 +518,7 @@ theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
   · unfold descriptor.field_guards.behaviors_loop.body
     dsimp only
     rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
-    simp only [bind_ok, hnum, ite_true, hv, push, add, Pure.pure]
+    simp only [bind_ok, hnum, ite_true, hv, push, add]
   · funext o
     apply propext
     apply goes_cons
@@ -574,7 +574,7 @@ theorem bytes_turn_ok {column : descriptor.schema.Column} {out : Vec Std.U64} {i
     rw [alloc.vec.Vec.deref_eq, unpack]
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     rw [ew]
-    simp only [bind_ok, add, Pure.pure]
+    simp only [bind_ok, add]
   · funext o
     apply propext
     apply goes_cons
@@ -599,7 +599,7 @@ theorem bytes_turn_err {column : descriptor.schema.Column} {out : Vec Std.U64} {
     {f : wire.Field} {bytes : Slice Std.U8} {err : descriptor.RegistrationError}
     (here : column.options.fields.val[i.val]? = some f)
     (lt : i.val < column.options.fields.val.length)
-    (hv : f.value = .Bytes bytes) (jv : j.val = i.val + 1)
+    (hv : f.value = .Bytes bytes) (_jv : j.val = i.val + 1)
     (hnum : f.number = tag 1052)
     (unpack : descriptor.field_guards.unpack_behaviors bytes = .ok (.Err err))
     (fin : Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩ (.Err err)) :
@@ -1274,7 +1274,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
               rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
               simp only [bind_ok]
               rw [hk, tn]
-              simp only [↓reduceIte, bind_ok]
+              simp only [↓reduceIte]
               simp only [run, bind_ok]
               rw [show core.option.Option.is_none (some m) = false from rfl]
               simp only [Bool.false_eq_true, ite_false, textClone, bind_ok, push, add]
@@ -1305,7 +1305,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
           rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
           simp only [bind_ok]
           rw [ite_eq_right hnk, add]
-          simp only [bind_ok, Pure.pure]
+          simp only [bind_ok]
         rw [iterate_step (x := (out, i)) (x' := (out, j)) body, drop]
         rw [show Goes (TargetField s) Ok out (column :: ms.fields.val.drop j.val) =
             Goes (TargetField s) Ok out (ms.fields.val.drop j.val) from by
@@ -1821,7 +1821,7 @@ theorem recursive_skip_body {s : Schema} {name1 : Text} {queue seen : Vec Text} 
   have srun' : descriptor.field_guards.text_contains seen f = .ok found := by
     rwa [alloc.vec.Vec.deref_eq] at srun
   rw [alloc.vec.Vec.deref_eq, srun', hf]
-  simp only [bind_ok, ↓reduceIte, Pure.pure, add]
+  simp only [bind_ok, ↓reduceIte, add]
 
 theorem recursive_found_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i : Std.Usize}
     {f : Text}
@@ -1871,11 +1871,11 @@ theorem recursive_visit_ok_body {s : Schema} {name1 : Text} {queue seen : Vec Te
   have srun' : descriptor.field_guards.text_contains seen f = .ok found := by
     rwa [alloc.vec.Vec.deref_eq] at srun
   rw [alloc.vec.Vec.deref_eq, srun', hf]
-  simp only [Bool.false_eq_true, ite_false, bind_ok, Pure.pure]
+  simp only [Bool.false_eq_true, ite_false, bind_ok]
   rw [pushSeen, unpack]
   simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   rw [extend, add]
-  simp only [bind_ok, Pure.pure]
+  simp only [bind_ok]
 
 theorem recursive_visit_err_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i : Std.Usize}
     {f : Text} {e : descriptor.RegistrationError} {seen' : Vec Text}
@@ -1904,7 +1904,7 @@ theorem recursive_visit_err_body {s : Schema} {name1 : Text} {queue seen : Vec T
   rw [textEq]
   simp only [Bool.false_eq_true, ite_false, bind_ok]
   rw [alloc.vec.Vec.deref_eq, srun', hf]
-  simp only [Bool.false_eq_true, ite_false, bind_ok, Pure.pure]
+  simp only [Bool.false_eq_true, ite_false, bind_ok]
   rw [pushSeen, unpack]
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val + 1, by have := queue.bound; omega⟩ :=
     UScalar.add_eq_ok_iff.mpr rfl
@@ -2101,6 +2101,60 @@ theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Ve
         exact walk_finish over noSeen (by rw [← take]; exact noQueue) o]
       exact ret rfl
 
+set_option maxRecDepth 4096 in
+theorem is_recursive_gives (s : Schema) (name1 : Text)
+    (few : s.messages.val.length ≤ 1099511627776)
+    (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) :
+    Gives Eq (descriptor.field_guards.is_recursive s name1)
+      (fun o =>
+        (∃ ts, DirectTargets s name1 (.Ok ts) ∧ Walk s name1 ts.val [] 0 o) ∨
+        (∃ e, DirectTargets s name1 (.Err e) ∧ o = .Err e)) := by
+  unfold descriptor.field_guards.is_recursive
+  obtain ⟨c, b, e, v, q⟩ := direct_targets_gives s name1
+  rw [e]
+  cases c with
+  | Ok ts =>
+    cases v
+    have declared : DirectTargets s name1 (.Ok ts) := (q _).mpr rfl
+    have tsLen : ts.val.length ≤ 4096 := by
+      rcases declared with ⟨message, first, go⟩ | ⟨noneFirst, same⟩
+      · have len := targets_length ts go
+        have ms := FirstMatch.mem first
+        have := small message ms
+        have bound : ts.val.length ≤ message.fields.val.length := by simpa using len
+        omega
+      · cases same
+    have inv : SearchInv s name1 ts (alloc.vec.Vec.new Text) ⟨0, by decide⟩ := by
+      unfold SearchInv
+      refine ⟨by simp, by simp, by simp, by simp, by simp, ?_⟩
+      have big : (4096 : Nat) + (1099511627776 + 1) * 4096 < UScalarTy.Usize.size := by decide
+      omega
+    have start : ∀ i : Std.Usize, SearchInv s name1 ts (alloc.vec.Vec.new Text) i →
+        Gives Eq (descriptor.field_guards.is_recursive_loop s name1 ts (alloc.vec.Vec.new Text) i)
+          (Walk s name1 ts.val [] i.val) := by
+      intro i h
+      exact recursive_scan s name1 (UScalarTy.Usize.size - i.val) ts _ i few small h
+        (Nat.add_sub_of_le (Nat.le_of_lt i.bound))
+    refine (start ⟨0, by decide⟩ inv).same fun o => ⟨?_, ?_⟩
+    · rintro (⟨ts', first, walk⟩ | ⟨err, first, h⟩)
+      · cases DirectTargets.unique first declared
+        exact walk
+      · cases DirectTargets.unique first declared
+    · exact fun h => Or.inl ⟨ts, declared, h⟩
+  | Err err =>
+    cases v
+    have bad : DirectTargets s name1 (.Err err) := (q _).mpr rfl
+    refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
+    · rintro (⟨ts', first, walk⟩ | ⟨e', first, h⟩)
+      · have same := DirectTargets.unique first bad
+        cases same
+      · have same := DirectTargets.unique first bad
+        cases same
+        exact h
+    · intro h
+      rw [h]
+      exact Or.inr ⟨err, bad, rfl⟩
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
@@ -2112,3 +2166,4 @@ end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.permission_for_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
 #print axioms AuthzProof.SchemaRules.direct_targets_gives
+#print axioms AuthzProof.SchemaRules.is_recursive_gives
