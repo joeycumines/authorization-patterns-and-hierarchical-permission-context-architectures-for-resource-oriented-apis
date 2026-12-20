@@ -1732,6 +1732,42 @@ theorem nodup_length_le {l : List Text} {ms : List Message}
       simp only [List.length_cons]
       omega
 
+theorem target_length {s : Schema} {out : Vec Text} {column : descriptor.schema.Column} {w : Vec Text}
+    (h : TargetField s out column (.Ok w)) : w.val.length ≤ out.val.length + 1 := by
+  unfold TargetField at h
+  by_cases kind : column.kind.val = 11
+  · rw [ite_eq_left kind] at h
+    cases tn : column.type_name with
+    | none =>
+      rw [tn] at h
+      cases h
+    | some name1 =>
+      rw [tn] at h
+      rcases h with ⟨_, h⟩ | ⟨_, h⟩
+      · cases h
+      · obtain ⟨v, hv, same⟩ := h
+        cases same
+        rw [hv]; simp
+  · rw [ite_eq_right kind] at h
+    cases h
+    simp
+
+theorem targets_length {s : Schema} {out : Vec Text} {xs : List descriptor.schema.Column} :
+    ∀ w, Goes (TargetField s) Ok out xs (.Ok w) → w.val.length ≤ out.val.length + xs.length := by
+  induction xs generalizing out with
+  | nil =>
+    intro w h
+    cases h with
+    | nil h => cases h; simp
+  | cons x xs ih =>
+    intro w h
+    cases h with
+    | on step rest =>
+      have one := target_length step
+      have tail := ih _ rest
+      simp only [List.length_cons]
+      omega
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
