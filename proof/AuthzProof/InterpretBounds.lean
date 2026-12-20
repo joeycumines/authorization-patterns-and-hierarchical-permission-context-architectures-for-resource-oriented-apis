@@ -70,6 +70,16 @@ theorem service_import_bound {s svc opts} (decl : ServiceDeclares s svc (.Ok opt
     simp at bound
     exact Nat.le_trans bound count
 
+theorem members_valid {s : Schema} {ms : Vec Member}
+    (services : s.services.val.length ≤ 16777216)
+    (count : ms.val.length ≤ s.services.val.length) (facts : MemberFacts s ms.val) :
+    ms.val.length ≤ 16777216 ∧ ∀ m ∈ ms.val,
+      m.1.val < s.services.val.length ∧ m.2.1.imported.val.length ≤ 16777216 := by
+  refine ⟨Nat.le_trans count services, fun m hm => ?_⟩
+  obtain ⟨_, svc, here, opts⟩ := facts m hm
+  obtain ⟨lt, _⟩ := List.getElem?_eq_some_iff.mp here
+  exact ⟨lt, service_import_bound opts⟩
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.available_room
 #print axioms AuthzProof.SchemaRules.service_import_bound

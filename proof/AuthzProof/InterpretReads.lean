@@ -55,13 +55,15 @@ theorem interpret_combined (bytes : Slice Std.U8) (service : Str) :
     have file := List.getElem?_eq_getElem placed
     simp only [index_known here, index_known file, bind_ok, textClone]
     conv => arg 2; simp only [Within, here, file, Option.some.injEq, exists_eq_left', then_then]
-    refine prefix_then (service_options_give linked placed) (fun opts _ => ?_) (fun _ => rfl)
+    refine prefix_then (service_options_give linked placed) (fun opts decl => ?_) (fun _ => rfl)
     refine prefix_then (local_gives' linked _) (fun rs loc => ?_) (fun _ => rfl)
     refine prefix_then (of_iff (CatalogRegisterPhases.api_name_total_exact _ _) (CatalogRegisterPhases.api_name_exact _ _)) (fun logical _ => ?_) (fun _ => rfl)
     let p : Selection := ⟨s, j, s.files.val[s.services.val[j.val].file.val].package, opts, rs, logical⟩
     conv => arg 2; unfold Ok; rw [then_ok]
     refine prefix_then (members_give p linked lt) (fun ms hm => ?_) (fun _ => rfl)
-    obtain ⟨few, small⟩ := members_limits linked lt loc hm
+    obtain ⟨count, facts⟩ := members_limits (p := p) here decl loc hm
+    have few : ms.val.length ≤ 1099511627776 := Nat.le_trans count linked.wide.services
+    have small : Limited ms.val := fun m h => (facts m h).1
     conv => arg 2; unfold Ok; rw [then_ok]
     refine prefix_then (combine_gives ms few small) (fun own combined => ?_) (fun _ => rfl)
     have bound := Nat.le_trans (combined_limit small combined) (Nat.mul_le_mul_left 2048 few)

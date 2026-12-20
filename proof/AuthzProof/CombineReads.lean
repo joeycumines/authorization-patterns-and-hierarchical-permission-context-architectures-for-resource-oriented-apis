@@ -149,11 +149,18 @@ private theorem local_limit {s pkg rs} (h : LocalResources s pkg (.Ok rs)) : rs.
           rw [eq, List.length_append]; simp; omega
       · cases h; exact le
 
+def MemberFacts (s : Schema) (ms : List Member) : Prop :=
+  ∀ m ∈ ms, m.2.2.2.val.length ≤ 2048 ∧
+    ∃ svc, s.services.val[m.1.val]? = some svc ∧ ServiceDeclares s svc (.Ok m.2.1)
+
 private theorem sibling_limit {p t ms i w} (h : Sibling p t ms i (.Ok w))
-    (small : Limited ms.val) : Limited w.val := by
-  have cand : ∀ (m : Member) rs a, Candidate t ms m rs a (.Ok w) →
-      m.2.2.2.val.length ≤ 2048 → Limited w.val := by
-    intro m rs a g cap
+    (small : MemberFacts p.schema ms.val) : MemberFacts p.schema w.val := by
+  obtain ⟨svc, here, _, _, g⟩ := h
+  obtain ⟨opts, decl, g⟩ := Then.ok g
+  have cand : ∀ pkg resources rs a, let m : Member := (i, opts, pkg, resources)
+     Candidate t ms m rs a (.Ok w) →
+      m.2.2.2.val.length ≤ 2048 → MemberFacts p.schema w.val := by
+    intro pkg resources rs a m g cap
     obtain ⟨_, _, g⟩ := Then.ok g
     rcases g with ⟨_, _, eq, e⟩ | ⟨_, e⟩
     · cases e
@@ -161,35 +168,40 @@ private theorem sibling_limit {p t ms i w} (h : Sibling p t ms i (.Ok w))
       intro x hx
       rcases List.mem_append.mp hx with mem | mem
       · exact small x mem
-      · cases List.mem_singleton.mp mem; exact cap
+      · cases List.mem_singleton.mp mem; exact ⟨cap, svc, here, decl⟩
     · cases e; exact small
-  obtain ⟨_, _, _, _, g⟩ := h
-  obtain ⟨_, _, g⟩ := Then.ok g
   rcases g with ⟨_, g⟩ | ⟨_, ⟨_, g⟩ | ⟨_, ⟨_, g⟩ | ⟨_, e⟩⟩⟩
-  · exact cand _ _ _ g (by simp)
+  · exact cand _ _ _ _ g (by simp)
   · obtain ⟨_, loc, g⟩ := Then.ok g
     rcases g with ⟨_, e⟩ | ⟨_, g⟩
     · cases e; exact small
-    · exact cand _ _ _ g (local_limit loc)
+    · exact cand _ _ _ _ g (local_limit loc)
   · obtain ⟨_, loc, g⟩ := Then.ok g
-    exact cand _ _ _ g (local_limit loc)
+    exact cand _ _ _ _ g (local_limit loc)
   · cases e; exact small
 
-theorem members_limits {p ms} (linked : Linked p.schema) (selected : p.index.val < p.schema.services.val.length)
+theorem members_limits {p ms} {svc}
+    (here : p.schema.services.val[p.index.val]? = some svc)
+    (decl : ServiceDeclares p.schema svc (.Ok p.options))
     (loc : LocalResources p.schema p.package (.Ok p.resources)) (h : Members p (.Ok ms)) :
-    ms.val.length ≤ 1099511627776 ∧ Limited ms.val := by
+    ms.val.length ≤ p.schema.services.val.length ∧ MemberFacts p.schema ms.val := by
   obtain ⟨v, eq, g⟩ := h
-  have first : Limited v.val := by simp [Limited, eq, local_limit loc]
+  have first : MemberFacts p.schema v.val := by
+    rw [eq]
+    intro x hx
+    simp at hx
+    subst x
+    exact ⟨local_limit loc, svc, here, decl⟩
   have len : v.val.length = 1 := by simp [eq]
-  have few := linked.wide.services
+  obtain ⟨selected, _⟩ := List.getElem?_eq_some_iff.mp here
   cases logical : p.logical with
   | none => rw [logical] at g; cases g; exact ⟨by omega, first⟩
   | some t =>
     rw [logical] at g
     change MembersFrom p t 0 v (.Ok ms) at g
-    suffices aux : ∀ n w, MembersFrom p t n w (.Ok ms) → Limited w.val →
+    suffices aux : ∀ n w, MembersFrom p t n w (.Ok ms) → MemberFacts p.schema w.val →
         w.val.length ≤ n + (if n ≤ p.index.val then 1 else 0) →
-        ms.val.length ≤ 1099511627776 ∧ Limited ms.val from
+        ms.val.length ≤ p.schema.services.val.length ∧ MemberFacts p.schema ms.val from
       aux _ _ g first (by simp [len])
     intro n w run
     generalize out : (core.result.Result.Ok ms : Ans (Vec Member)) = r at run
