@@ -1,5 +1,6 @@
 module
-public import AuthzProof.GatewaySchemaFull
+public import AuthzProof.ClientGatewayLaws
+public import AuthzProof.Segments
 public import AuthzProof.CatalogInterpret
 public import AuthzProof.CatalogSize
 
