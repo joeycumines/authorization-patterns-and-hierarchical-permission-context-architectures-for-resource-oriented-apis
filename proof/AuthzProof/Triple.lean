@@ -108,10 +108,10 @@ theorem loop_partial [LoopBound σ] {body : σ → Aeneas.Bounded.Result (Contro
         | .done b => Q b⌝⦄)
     (s : σ) (start : I s) :
     ⦃⌜True⌝⦄ loop body s ⦃⇓? b => ⌜Q b⌝⦄ :=
-  partial_iff.mpr fun _ b h =>
+  partial_iff.mpr fun _ _b h =>
     ShapeBound.loop_invariant I Q
-      (fun x y hx e => of_ok (step x hx) trivial e)
-      (fun x r hx e => of_ok (step x hx) trivial e) start h
+      (fun x _y hx e => of_ok (step x hx) trivial e)
+      (fun x _r hx e => of_ok (step x hx) trivial e) start h
 
 /-! ## Values -/
 

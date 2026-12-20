@@ -276,7 +276,7 @@ theorem shape_spec (decoded : descriptor.schema.Schema.decode bytes = .ok (.Ok s
     ⦃⇓? o => ⌜∀ h, o = .Ok h → Grounded h.messages.val ∧
       (∀ ms ∈ h.messages.val, ∀ x ∈ ms.val, x.name.val.length ≤ 67108864) ∧
       (∀ g, Declared h.messages.val g → Key g) ∧ size h.messages.val ≤ 16777216⌝⦄ :=
-  partial_iff.mpr fun _ _ e h same => shape_fact decoded fair (same ▸ e)
+  partial_iff.mpr fun _ _ e _h same => shape_fact decoded fair (same ▸ e)
 
 set_option maxHeartbeats 2000000 in
 theorem writer_spec (decoded : descriptor.schema.Schema.decode bytes = .ok (.Ok s)) (m r) (a : descriptor.Address)

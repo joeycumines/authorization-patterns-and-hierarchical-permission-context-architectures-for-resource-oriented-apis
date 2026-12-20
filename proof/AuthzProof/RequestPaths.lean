@@ -9,6 +9,8 @@ public import AuthzProof.Prefix
     without that a short path could name more rows than memory can hold. -/
 
 @[expose] public section
+-- The pinned Aeneas triples use Std.Do. The replacement vcgen expects Std.WP.
+set_option linter.deprecated.syntax false
 open Aeneas.Bounded authz Std.Do
 
 namespace AuthzProof.RequestPaths
@@ -110,7 +112,7 @@ theorem Rows.step {m : request.Message} (tree : Tree m) {xs} (h : Rows m xs) (n 
       rename_i f' hf'
       have hm := List.mem_of_find?_eq_some hf
       have hm' := List.mem_of_find?_eq_some hf'
-      simp only [Bool.false_eq_true, if_false] at hc hc'
+      simp only [Bool.false_eq_true, ite_false] at hc hc'
       apply UScalar.val_inj
       have hp := (List.pairwise_flatMap.mp tree.single).2
       rw [List.pairwise_iff_getElem] at hp

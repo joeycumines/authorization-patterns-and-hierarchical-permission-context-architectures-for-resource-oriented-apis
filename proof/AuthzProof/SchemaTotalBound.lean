@@ -317,13 +317,12 @@ theorem wire_field_cost_and_width {input : Slice Std.U8} {width : Std.Usize} {f 
         obtain ⟨rv, hrv, h⟩ := bind_ok_iff.mp h
         cases rv with
         | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame] at h
         | Ok val1 =>
           rcases val1 with ⟨n, value⟩
           have hn := varint_width_bounds hrv
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+          simp only [bind_ok] at h
           obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
           have hpair := core.result.Result.Ok.inj (Result.ok.inj h)
           have hw_eq : i2 = width := congrArg Prod.fst hpair
@@ -341,12 +340,11 @@ theorem wire_field_cost_and_width {input : Slice Std.U8} {width : Std.Usize} {f 
         obtain ⟨rv, hrv, h⟩ := bind_ok_iff.mp h
         cases rv with
         | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame] at h
         | Ok val1 =>
           have h8 : 8 ≤ rest.val.length := wire_fixed_le hrv
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+          simp only [bind_ok] at h
           obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
           cases h
           have hw := UScalar.add_eq_ok_iff.mp hi2
@@ -357,13 +355,12 @@ theorem wire_field_cost_and_width {input : Slice Std.U8} {width : Std.Usize} {f 
         obtain ⟨rl, hrl, h⟩ := bind_ok_iff.mp h
         cases rl with
         | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame] at h
         | Ok val1 =>
           rcases val1 with ⟨n, size⟩
           have hn := length_head_bounds hrl
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+          simp only [bind_ok] at h
           obtain ⟨p_sb, hsb, h⟩ := bind_ok_iff.mp h
           have hbody : p_sb.2.val.length = rest.val.length - n.val := (split_at_len_snd hsb).2.2
           let body := p_sb.2
@@ -407,12 +404,11 @@ theorem wire_field_cost_and_width {input : Slice Std.U8} {width : Std.Usize} {f 
         obtain ⟨rv, hrv, h⟩ := bind_ok_iff.mp h
         cases rv with
         | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame] at h
         | Ok val1 =>
           have h4 : 4 ≤ rest.val.length := wire_fixed_le hrv
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+          simp only [bind_ok] at h
           obtain ⟨number, _, h⟩ := bind_ok_iff.mp h
           obtain ⟨i3, hi3, h⟩ := bind_ok_iff.mp h
           cases h
@@ -628,10 +624,10 @@ theorem allCostAt_disjoint_add {a b : Std.U32} (hne : a ≠ b) (fs : List wire.F
     unfold fieldCostAt
     by_cases ha : f.number = a
     · have hb : f.number ≠ b := fun h => hne (ha.symm.trans h)
-      rw [if_pos ha, if_neg hb]; omega
+      rw [ite_eq_left ha, ite_eq_right hb]; omega
     · by_cases hb : f.number = b
-      · rw [if_neg ha, if_pos hb]; omega
-      · rw [if_neg ha, if_neg hb]; omega
+      · rw [ite_eq_right ha, ite_eq_left hb]; omega
+      · rw [ite_eq_right ha, ite_eq_right hb]; omega
 
 theorem field_payload_true {field : wire.Field} {num : Std.U32}
     (h : descriptor.record.Field.payload field num = .ok true) :
@@ -700,11 +696,10 @@ theorem record_messages_count {self : descriptor.record.Record} {num : Std.U32}
             obtain ⟨rr, _, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok val =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨recs1, hpush, hb⟩ := bind_ok_iff.mp hb
               have htuple := ControlFlow.cont.inj (Result.ok.inj hb)
               have hx_eq : ({ remaining := fs } : core.slice.iter.Iter wire.Field) = ⟨xs'⟩ :=
@@ -747,12 +742,11 @@ theorem record_messages_count {self : descriptor.record.Record} {num : Std.U32}
             obtain ⟨rr, _, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               cases hb; cases heq
             | Ok val =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
               cases hb
   exact all (.Ok out) h out rfl
@@ -777,13 +771,12 @@ theorem columns_length_le {record : descriptor.record.Record}
       obtain ⟨rm, hrm, h⟩ := bind_ok_iff.mp h
       cases rm with
       | Err _ =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame] at h
       | Ok decls =>
         have hdecls : decls.val.length ≤ allCostAt (⟨2, by decide⟩ : Std.U32) record.fields.val :=
           record_messages_count hrm
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, alloc.vec.Vec.deref_eq,
+        simp only [alloc.vec.Vec.deref_eq,
           core.slice.Slice.iter, bind_ok] at h
         unfold descriptor.schema.fields.columns_loop at h
         have hcols : cols.val.length ≤ decls.val.length := by
@@ -814,11 +807,10 @@ theorem columns_length_le {record : descriptor.record.Record}
                   obtain ⟨rsyn, _, hb⟩ := bind_ok_iff.mp hb
                   cases rsyn with
                   | Err _ =>
-                    simp [core.result.Result.Insts.CoreOpsTry.branch,
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                       core.convert.FromSame] at hb
                   | Ok _ =>
-                    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                    simp only [bind_ok] at hb
                     obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
                     split at hb
                     · cases hb
@@ -877,12 +869,11 @@ theorem columns_length_le {record : descriptor.record.Record}
                   obtain ⟨rsyn, _, hb⟩ := bind_ok_iff.mp hb
                   cases rsyn with
                   | Err _ =>
-                    simp [core.result.Result.Insts.CoreOpsTry.branch,
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                       core.convert.FromSame] at hb
                     cases hb; cases heq
                   | Ok _ =>
-                    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                    simp only [bind_ok] at hb
                     obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
                     split at hb
                     · cases hb; cases heq
@@ -969,12 +960,11 @@ theorem enqueue_budget_le
             obtain ⟨rr, hrr, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok child =>
               have hchild := (record_parse_bound hrr).2
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨q1, hpush, hb⟩ := bind_ok_iff.mp hb
               have ht := ControlFlow.cont.inj (Result.ok.inj hb)
               have hx : ({ remaining := fs } : core.slice.iter.Iter wire.Field) = ⟨xs'⟩ :=
@@ -1018,12 +1008,11 @@ theorem enqueue_budget_le
             obtain ⟨rr, _, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               cases hb; cases heq
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
               cases hb
   exact all (.Ok (), next') h rfl
@@ -1077,35 +1066,31 @@ theorem read_enums_messages
             obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
             cases r2 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨r3, _, hb⟩ := bind_ok_iff.mp hb
               cases r3 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at hb
               | Ok val1 =>
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                simp only [bind_ok] at hb
                 obtain ⟨r4, _, hb⟩ := bind_ok_iff.mp hb
                 cases r4 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at hb
                 | Ok val2 =>
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                  simp only [bind_ok] at hb
                   obtain ⟨r5, _, hb⟩ := bind_ok_iff.mp hb
                   cases r5 with
                   | Err _ =>
-                    simp [core.result.Result.Insts.CoreOpsTry.branch,
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                       core.convert.FromSame] at hb
                   | Ok val3 =>
-                    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                    simp only [bind_ok] at hb
                     obtain ⟨v, _, hb⟩ := bind_ok_iff.mp hb
                     have ht := congrArg Prod.snd (ControlFlow.cont.inj (Result.ok.inj hb))
                     rw [← ht]; exact hinv)
@@ -1132,39 +1117,35 @@ theorem read_enums_messages
             obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
             cases r2 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← (congrArg Prod.snd hb)]; exact hinv
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨r3, _, hb⟩ := bind_ok_iff.mp hb
               cases r3 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at hb
                 rw [← (congrArg Prod.snd hb)]; exact hinv
               | Ok val1 =>
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                simp only [bind_ok] at hb
                 obtain ⟨r4, _, hb⟩ := bind_ok_iff.mp hb
                 cases r4 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at hb
                   rw [← (congrArg Prod.snd hb)]; exact hinv
                 | Ok val2 =>
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                  simp only [bind_ok] at hb
                   obtain ⟨r5, _, hb⟩ := bind_ok_iff.mp hb
                   cases r5 with
                   | Err _ =>
-                    simp [core.result.Result.Insts.CoreOpsTry.branch,
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                       core.convert.FromSame] at hb
                     rw [← (congrArg Prod.snd hb)]; exact hinv
                   | Ok val3 =>
-                    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                    simp only [bind_ok] at hb
                     obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
                     cases hb)
       rfl h
@@ -1212,11 +1193,10 @@ theorem read_extensions_messages
             obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
             cases r2 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok val1 =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨v, _, hb⟩ := bind_ok_iff.mp hb
               have ht := congrArg Prod.snd (ControlFlow.cont.inj (Result.ok.inj hb))
               rw [← ht]; exact hinv)
@@ -1243,12 +1223,11 @@ theorem read_extensions_messages
             obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
             cases r2 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← (congrArg Prod.snd hb)]; exact hinv
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
               cases hb)
       rfl h
@@ -1362,63 +1341,56 @@ private theorem read_level_decl_cont
     obtain ⟨r1, _, hb⟩ := bind_ok_iff.mp hb
     cases r1 with
     | Err _ =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame] at hb
     | Ok _ =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+      simp only [bind_ok] at hb
       obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
       cases r2 with
       | Err _ =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame] at hb
       | Ok val1 =>
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+        simp only [bind_ok] at hb
         obtain ⟨r3, _, hb⟩ := bind_ok_iff.mp hb
         cases r3 with
         | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame] at hb
         | Ok val2 =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+          simp only [bind_ok] at hb
           obtain ⟨r4, hcols, hb⟩ := bind_ok_iff.mp hb
           cases r4 with
           | Err _ =>
-            simp [core.result.Result.Insts.CoreOpsTry.branch,
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
               core.convert.FromSame] at hb
           | Ok val3 =>
             have hc := columns_length_le hcols
-            simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+            simp only [bind_ok] at hb
             obtain ⟨⟨r5, next1⟩, henq, hb⟩ := bind_ok_iff.mp hb
             cases r5 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok _ =>
               have he := enqueue_budget_le henq
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨⟨r6, self1⟩, henum, hb⟩ := bind_ok_iff.mp hb
               cases r6 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at hb
               | Ok _ =>
                 have hm1 := read_enums_messages henum
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                simp only [bind_ok] at hb
                 obtain ⟨⟨r7, self2⟩, hext, hb⟩ := bind_ok_iff.mp hb
                 cases r7 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at hb
                 | Ok _ =>
                   have hm2 := read_extensions_messages hext
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                  simp only [bind_ok] at hb
                   obtain ⟨i, _, hb⟩ := bind_ok_iff.mp hb
                   obtain ⟨msgs, hpush, hb⟩ := bind_ok_iff.mp hb
                   have ht := ControlFlow.cont.inj (Result.ok.inj hb)
@@ -1542,66 +1514,59 @@ private theorem read_level_decl_done
     obtain ⟨r1, _, hb⟩ := bind_ok_iff.mp hb
     cases r1 with
     | Err _ =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame] at hb
       rw [← (congrArg Prod.fst hb)] at heq; cases heq
     | Ok _ =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+      simp only [bind_ok] at hb
       obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
       cases r2 with
       | Err _ =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame] at hb
         rw [← (congrArg Prod.fst hb)] at heq; cases heq
       | Ok _ =>
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+        simp only [bind_ok] at hb
         obtain ⟨r3, _, hb⟩ := bind_ok_iff.mp hb
         cases r3 with
         | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame] at hb
           rw [← (congrArg Prod.fst hb)] at heq; cases heq
         | Ok _ =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+          simp only [bind_ok] at hb
           obtain ⟨r4, _, hb⟩ := bind_ok_iff.mp hb
           cases r4 with
           | Err _ =>
-            simp [core.result.Result.Insts.CoreOpsTry.branch,
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
               core.convert.FromSame] at hb
             rw [← (congrArg Prod.fst hb)] at heq; cases heq
           | Ok _ =>
-            simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+            simp only [bind_ok] at hb
             obtain ⟨⟨r5, _⟩, _, hb⟩ := bind_ok_iff.mp hb
             cases r5 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← (congrArg Prod.fst hb)] at heq; cases heq
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨⟨r6, _⟩, _, hb⟩ := bind_ok_iff.mp hb
               cases r6 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at hb
                 rw [← (congrArg Prod.fst hb)] at heq; cases heq
               | Ok _ =>
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                simp only [bind_ok] at hb
                 obtain ⟨⟨r7, _⟩, _, hb⟩ := bind_ok_iff.mp hb
                 cases r7 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at hb
                   rw [← (congrArg Prod.fst hb)] at heq; cases heq
                 | Ok _ =>
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                  simp only [bind_ok] at hb
                   obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
                   obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
                   cases hb
@@ -1755,23 +1720,21 @@ theorem read_types_budget_le
     have hm2 := read_extensions_messages hext
     cases r2 with
     | Err _ =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame] at h
     | Ok _ =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+      simp only [bind_ok] at h
       obtain ⟨⟨r3, level0⟩, henq, h⟩ := bind_ok_iff.mp h
       cases r3 with
       | Err _ =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame] at h
       | Ok _ =>
         have hlev0 : levelBudget level0.val ≤ allCost record.fields.val := by
           have := enqueue_budget_le henq
           simp only [alloc.vec.Vec.new, levelBudget_nil, Nat.zero_add] at this
           exact Nat.le_trans this (allCostAt_le_allCost _ _)
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+        simp only [bind_ok] at h
         have hsb2 : schemaBudget self2 = schemaBudget self := by
           simp [schemaBudget, schemaFields, hm2, hm1]
         have hstart : schemaBudget self2 + levelBudget level0.val ≤
@@ -1828,27 +1791,24 @@ theorem read_services_messages
             obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
             cases r2 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨r3, _, hb⟩ := bind_ok_iff.mp hb
               cases r3 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at hb
               | Ok val1 =>
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                simp only [bind_ok] at hb
                 obtain ⟨r4, _, hb⟩ := bind_ok_iff.mp hb
                 cases r4 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at hb
                 | Ok val2 =>
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                  simp only [bind_ok] at hb
                   obtain ⟨v, _, hb⟩ := bind_ok_iff.mp hb
                   have ht := congrArg Prod.snd (ControlFlow.cont.inj (Result.ok.inj hb))
                   rw [← ht]; exact hinv)
@@ -1875,30 +1835,27 @@ theorem read_services_messages
             obtain ⟨r2, _, hb⟩ := bind_ok_iff.mp hb
             cases r2 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← (congrArg Prod.snd hb)]; exact hinv
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨r3, _, hb⟩ := bind_ok_iff.mp hb
               cases r3 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at hb
                 rw [← (congrArg Prod.snd hb)]; exact hinv
               | Ok val1 =>
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                simp only [bind_ok] at hb
                 obtain ⟨r4, _, hb⟩ := bind_ok_iff.mp hb
                 cases r4 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at hb
                   rw [← (congrArg Prod.snd hb)]; exact hinv
                 | Ok val2 =>
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+                  simp only [bind_ok] at hb
                   obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
                   cases hb)
       rfl h
@@ -1920,11 +1877,10 @@ theorem read_file_budget_le
     obtain ⟨r1, _, h⟩ := bind_ok_iff.mp h
     cases r1 with
     | Err _ =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame] at h
     | Ok file =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+      simp only [bind_ok] at h
       obtain ⟨o, _, h⟩ := bind_ok_iff.mp h
       split at h
       · cases h
@@ -1934,11 +1890,10 @@ theorem read_file_budget_le
         · obtain ⟨r2, _, h⟩ := bind_ok_iff.mp h
           cases r2 with
           | Err _ =>
-            simp [core.result.Result.Insts.CoreOpsTry.branch,
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
               core.convert.FromSame] at h
           | Ok _ =>
-            simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+            simp only [bind_ok] at h
             obtain ⟨v, _, h⟩ := bind_ok_iff.mp h
             have ht := congrArg Prod.snd (Result.ok.inj h)
             subst ht
@@ -1947,37 +1902,33 @@ theorem read_file_budget_le
         · obtain ⟨r2, _, h⟩ := bind_ok_iff.mp h
           cases r2 with
           | Err _ =>
-            simp [core.result.Result.Insts.CoreOpsTry.branch,
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
               core.convert.FromSame] at h
           | Ok proto3 =>
-            simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+            simp only [bind_ok] at h
             obtain ⟨r3, _, h⟩ := bind_ok_iff.mp h
             cases r3 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at h
             | Ok base =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+              simp only [bind_ok] at h
               obtain ⟨⟨r4, self1⟩, hrt, h⟩ := bind_ok_iff.mp h
               cases r4 with
               | Err _ =>
-                simp [core.result.Result.Insts.CoreOpsTry.branch,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame] at h
               | Ok _ =>
                 have ht1 := read_types_budget_le hrt
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+                simp only [bind_ok] at h
                 obtain ⟨⟨r5, self2⟩, hrs, h⟩ := bind_ok_iff.mp h
                 cases r5 with
                 | Err _ =>
-                  simp [core.result.Result.Insts.CoreOpsTry.branch,
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+                  simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                     core.convert.FromSame] at h
                 | Ok _ =>
                   have hm2 := read_services_messages hrs
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+                  simp only [bind_ok] at h
                   obtain ⟨v, _, h⟩ := bind_ok_iff.mp h
                   have ht := congrArg Prod.snd (Result.ok.inj h)
                   subst ht
@@ -2035,12 +1986,11 @@ private theorem schema_decode_loop_budget_le
             obtain ⟨⟨r1, sc1⟩, hrf, hb⟩ := bind_ok_iff.mp hb
             cases r1 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok _ =>
               have hstep := read_file_budget_le hrf
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               have ht := ControlFlow.cont.inj (Result.ok.inj hb)
               have hx : ({ remaining := fs } : core.slice.iter.Iter wire.Field) = ⟨xs'⟩ :=
                 congrArg Prod.fst ht
@@ -2087,12 +2037,11 @@ private theorem schema_decode_loop_budget_le
             obtain ⟨⟨r1, _⟩, _, hb⟩ := bind_ok_iff.mp hb
             cases r1 with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← hb] at heq; cases heq
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               cases hb)
     hstart h schema' rfl
 

@@ -490,7 +490,7 @@ theorem Queue.push {m n done part xs} (tree : Tree m) (h : Queue m n done part x
         have hi' : i < (r :: tail).length := by omega
         have same : (r :: tail)[i]? = (r :: tail)[done]? := by
           rw [at_cur, List.getElem?_eq_getElem hi', e]
-        have := (List.getElem?_inj hi' once).mp same
+        have := (List.Nodup.getElem?_inj hi' once).mp same
         omega
       · have single : (row.fields.val.flatMap children).Nodup :=
           (List.pairwise_flatMap.mp tree.single).1 row (List.mem_of_getElem? here)

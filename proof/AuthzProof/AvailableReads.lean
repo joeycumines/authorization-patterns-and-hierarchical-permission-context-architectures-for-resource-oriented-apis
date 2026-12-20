@@ -521,8 +521,7 @@ theorem available_gives {s : Schema} (linked : Linked s) (own : Vec Resource)
     rw [← then_ok_state (P := Goes (FileResource s) Ok rs s.files.val)]
     refine tries_state (V := Eq) (files_give linked rs froom) (fun rs' hfile => ?_) (fun e st => ?_)
     · exact known rfl (ret rfl)
-    · exact ⟨.Err e, by simp only [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+    · exact ⟨.Err e, by simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame, bind_ok, Pure.pure], rfl⟩
   · exact ⟨.Err e, by simp only [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,

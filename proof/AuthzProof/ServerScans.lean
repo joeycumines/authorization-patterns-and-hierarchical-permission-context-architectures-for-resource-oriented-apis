@@ -689,17 +689,17 @@ theorem item_unbound_exact (item : request.Item) :
       | Concrete value =>
         right
         refine ⟨?_, ?_⟩
-        · simp [h]
+        · simp
         · simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h]
       | Wildcard pattern =>
         right
         refine ⟨?_, ?_⟩
-        · simp [h]
+        · simp
         · simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h]
       | Missing candidates =>
         right
         refine ⟨?_, ?_⟩
-        · simp [h]
+        · simp
         · simp [server.item_unbound_loop.body, IteratorSliceIter.next_cons, h])
     item.checks.val
   unfold server.item_unbound request.Item.is_unnamed

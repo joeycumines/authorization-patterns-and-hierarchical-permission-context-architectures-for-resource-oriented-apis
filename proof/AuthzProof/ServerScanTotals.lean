@@ -22,7 +22,7 @@ theorem is_batch_exact (method : descriptor.Method) (plan : request.Plan) :
   · have he : alloc.vec.Vec.is_empty plan.items = .ok true := by
       simp [alloc.vec.Vec.is_empty, h]
     cases hb : method.batch <;>
-      simp [he, h, hb, core.option.Option.is_some]
+      simp [he, h, core.option.Option.is_some]
   · have he : alloc.vec.Vec.is_empty plan.items = .ok false :=
       alloc.vec.Vec.is_empty_eq_ok_false_iff.mpr (List.length_pos_iff.mpr h)
     simp [he, h]

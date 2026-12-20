@@ -1635,7 +1635,7 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
     | some g => exact row_clear_siblings_spec self idx g
   obtain ⟨s1, hs1, hfl1, hrw1, hok1⟩ := hstep1
   have hidx1 : idx.val < s1.fields.val.length := by omega
-  simp only [hs1, bind_ok, vec_index_mut_eq _ _ hidx1]
+  simp only [bind_ok]
   let f0 := s1.fields.val[idx.val]'hidx1
   let f1 := if col.repeated then f0 else { f0 with values := alloc.vec.Vec.new request.Value }
   have hf1_le : f1.values.val.length ≤ f0.values.val.length := by
@@ -1701,7 +1701,7 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
       simp only [bind_ok, vec_index_mut_eq _ _ hidx1]
       cases hrep : col.repeated <;> cases hexp : col.explicit <;>
         cases val <;>
-        simp only [hrep, hexp, Bool.false_eq_true, ite_true, ite_false,
+        simp only [Bool.false_eq_true, ite_true, ite_false,
           alloc.vec.Vec.is_empty, bind_ok]
       all_goals
         simp only [f1, hrep, Bool.false_eq_true, ite_true, ite_false] at hpush
@@ -1715,7 +1715,7 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
       simp only [h1, bind_ok, vec_index_mut_eq _ _ hidx1]
       cases hrep : col.repeated <;> cases hexp : col.explicit <;>
         cases val <;>
-        simp only [hrep, hexp, Bool.false_eq_true, ite_true, ite_false,
+        simp only [Bool.false_eq_true, ite_true, ite_false,
           alloc.vec.Vec.is_empty, bind_ok]
       all_goals
         simp only [f1, hrep, Bool.false_eq_true, ite_true, ite_false] at hpush
@@ -1773,7 +1773,7 @@ private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schem
     | Ok _ =>
       obtain ⟨val, hval⟩ := normalized_total col.kind n
       obtain ⟨rr, hrec⟩ := recognized_total schema col val
-      simp only [hval, bind_ok, hrec, branch_eq]
+      simp only [hval, bind_ok, hrec]
       cases rr with
       | Err e =>
         exact ⟨.Err e, s2, by simp only [bind_ok, from_residual_eq], by omega,
@@ -1929,7 +1929,7 @@ private theorem row_packed_spec (self : request.Row) (schema : descriptor.schema
         obtain ⟨width, nval⟩ := p
         have ⟨hw_pos, hw_le⟩ := hwb width nval rfl
         obtain ⟨rn, s1, hnum, hwn, hokn⟩ := row_numeric_spec s schema col nval lim (by omega)
-        simp only [hnum, bind_ok, branch_eq]
+        simp only [hnum, bind_ok]
         cases rn with
         | Err e =>
           refine ⟨.done (core.result.Result.Err e, s1), by simp only [bind_ok, from_residual_eq],
@@ -2313,7 +2313,7 @@ private theorem decoder_nested_spec (self : request.binary.Decoder)
       | false =>
         have hmis' : (item.encoding != (⟨2, by decide⟩ : Std.U8)) = true := by
           simpa using hmis
-        simp only [ite_false, bind_ok, hmis', ite_true, hskip]
+        simp only [bind_ok, hmis', ite_true, hskip]
         rfl
     · have hmatch_enc : (item.encoding != if group then (⟨3, by decide⟩ : Std.U8) else ⟨2, by decide⟩) = false := by
         cases h : (item.encoding != if group then (⟨3, by decide⟩ : Std.U8) else ⟨2, by decide⟩) <;> simp_all
@@ -2339,12 +2339,12 @@ private theorem decoder_nested_spec (self : request.binary.Decoder)
         cases group with
         | true =>
           simp only [ite_true] at hmatch_enc ⊢
-          simp only [bind_ok, hmatch_enc, Bool.false_eq_true, ite_false, hchild, branch_eq, from_residual_eq]
+          simp only [bind_ok, hmatch_enc, Bool.false_eq_true, ite_false, hchild, from_residual_eq]
           rfl
         | false =>
           have hme' : (item.encoding != (⟨2, by decide⟩ : Std.U8)) = false := by
             simpa using hmatch_enc
-          simp only [ite_false, bind_ok, hme', Bool.false_eq_true, ite_false, hchild, branch_eq, from_residual_eq]
+          simp only [ite_false, bind_ok, hme', Bool.false_eq_true, ite_false, hchild, from_residual_eq]
       | Ok childRow =>
         have hcr_lt := hval1 childRow rfl
         let newF : request.binary.Frame :=
@@ -2376,14 +2376,14 @@ private theorem decoder_nested_spec (self : request.binary.Decoder)
         · cases group with
           | true =>
             simp only [ite_true] at hmatch_enc ⊢
-            simp only [bind_ok, hmatch_enc, Bool.false_eq_true, ite_false, hchild, branch_eq, ite_true]
+            simp only [bind_ok, hmatch_enc, Bool.false_eq_true, ite_false, hchild, ite_true]
             dsimp only [newF] at hpush ⊢
             simp only [ite_true] at hpush ⊢
             rw [hpush]; rfl
           | false =>
             have hme' : (item.encoding != (⟨2, by decide⟩ : Std.U8)) = false := by
               simpa using hmatch_enc
-            simp only [ite_false, bind_ok, hme', Bool.false_eq_true, hchild, branch_eq]
+            simp only [ite_false, bind_ok, hme', Bool.false_eq_true, hchild]
             dsimp only [newF] at hpush ⊢
             simp only [Bool.false_eq_true, ite_false] at hpush ⊢
             rw [hpush]; rfl
@@ -2816,7 +2816,7 @@ private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (metho
         obtain ⟨rc, d', hcons, hcons_ok, _⟩ :=
           decoder_consume_spec d schema method bytes top item off h1 h2 h3
             ⟨hmax', hoff_le, hrows_pos, hw, hrowsOk, hframesOk, hchain, htop_le⟩ htop
-        simp only [bind_ok, hcons, branch_eq]
+        simp only [bind_ok, hcons]
         cases rc with
         | Err e =>
           refine ⟨.done (core.result.Result.Err e), ?_,
@@ -2922,7 +2922,7 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
       let initFrames : alloc.vec.Vec request.binary.Frame := ⟨[frame0], by simp [usize_size]⟩
       have hpush_f : alloc.vec.Vec.push (alloc.vec.Vec.new request.binary.Frame) frame0 = .ok initFrames :=
         alloc.vec.Vec.push_eq_ok_iff.mpr rfl
-      simp only [request.binary.Row.empty, bind_ok, hpush_f]
+      simp only [request.binary.Row.empty, bind_ok]
       obtain ⟨res, hloop, hpost⟩ := decode_loop_spec schema method bytes root hmax hroot_lt
       refine ⟨res, hloop, fun msg hm => ?_⟩
       obtain ⟨hpos, hok, weight⟩ := hpost msg hm

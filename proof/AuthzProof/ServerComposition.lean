@@ -182,7 +182,7 @@ private theorem textNe_eq_ok (a b : name.Text) :
     core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText a b =
       .ok (decide (a ≠ b)) := by
   unfold core.cmp.PartialEq.ne.trait_default
-  simp [textEquality a b, bind_ok]
+  simp [textEquality a b]
 
 private theorem pattern_fixed_runs (p : domain.Pattern) :
     ∀ (rest : List domain.Atom) (i : Std.Usize),
@@ -540,7 +540,7 @@ private theorem universal_total (rules : Slice policy.Rule) (key : name.Text)
                   obtain ⟨n, b, bound, run⟩ := ih perm
                   exact ⟨n + 1, b, Nat.succ_le_succ bound,
                     .cont (by simp [server.universal_loop.body, IteratorSliceIter.next_cons, hselT, hreach,
-                      hre, heffect_eq, hhid, hp, hme]) run⟩
+                      hre, heffect_eq, hhid, hme]) run⟩
                 | false =>
                   obtain ⟨cb, hcb⟩ := hcovered_total pattern r.scope hreach
                   cases cb with
@@ -619,13 +619,13 @@ private theorem scopes_touch_total (region : domain.Pattern) (scope : name.Name)
         | Literal l =>
           by_cases heq : l = scope.segments.val[i.val]
           · obtain ⟨n, b, bound, run⟩ := ih next (by dsimp [next]; omega)
-            exact ⟨n + 1, b, Nat.succ_le_succ bound, .cont (by rw [hstep_body, ha]; dsimp only; rw [if_pos heq]) run⟩
-          · exact ⟨1, false, Nat.succ_le_succ (Nat.zero_le _), .done (by rw [hstep_body, ha]; dsimp only; rw [if_neg heq])⟩
+            exact ⟨n + 1, b, Nat.succ_le_succ bound, .cont (by rw [hstep_body, ha]; dsimp only; rw [ite_eq_left heq]) run⟩
+          · exact ⟨1, false, Nat.succ_le_succ (Nat.zero_le _), .done (by rw [hstep_body, ha]; dsimp only; rw [ite_eq_right heq])⟩
       · have hnotR : ¬ i < Slice.len (alloc.vec.Vec.deref scope.segments) := hltR
         refine ⟨1, true, Nat.succ_le_succ (Nat.zero_le _), .done ?_⟩
         rw [server.scopes_touch_loop.body]
         simp only [hltL', name.Name.impl.segments, ite_true, bind_ok]
-        rw [if_neg hnotR]
+        rw [ite_eq_right hnotR]
   obtain ⟨n, b, bound, run⟩ := hruns region.atoms.val.length ⟨0, by decide⟩ (by simp)
   have hsteps : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
     show n ≤ UScalarTy.Usize.size - 0
@@ -913,7 +913,7 @@ private theorem first_bound_denial_total (method : descriptor.Method)
           cases c with
           | mk perm targ rep sup ind adr =>
             dsimp at ha; subst ha
-            simp only [Bool.false_eq_true, ite_false, bind_ok]
+            simp only [Bool.false_eq_true, ite_false]
             rfl
         cases bw with
         | true =>
@@ -1031,7 +1031,7 @@ private theorem extra_pending_keys_total (method : descriptor.Method)
         · refine ⟨acc, ?_, Nat.le_succ _, hmem⟩
           rw [server.extra_pending_keys_loop.body]
           simp only [hne, bne_self_eq_false, Bool.false_eq_true, ite_false, bind_ok]
-          rw [← hne, if_pos hlt', hadd]; rfl
+          rw [← hne, ite_eq_left hlt', hadd]; rfl
         · have hidx : Slice.index_usize plan.operation idx = .ok c := by
             rw [Slice.index_usize_of_lt plan.operation idx hlt, hget]
           obtain ⟨same, hsame, _⟩ := same_target_exact ref.address c.address
@@ -1331,12 +1331,12 @@ private theorem campaign_forbid_covers_total (rules : Slice policy.Rule) (key : 
                   | true =>
                     exact ⟨1, true, Nat.succ_le_succ (Nat.zero_le _),
                       .done (by simp [server.campaign_forbid_covers_loop.body, IteratorSliceIter.next_cons,
-                        hselT, hre, heffect_eq, hhid, hp, core.option.Option.is_none, hme, hfc, herr_eq, hcb])⟩
+                        hselT, hre, heffect_eq, hhid, hp, core.option.Option.is_none, hfc, herr_eq, hcb])⟩
                   | false =>
                     obtain ⟨n, b, bound, run⟩ := ih
                     exact ⟨n + 1, b, Nat.succ_le_succ bound,
                       .cont (by simp [server.campaign_forbid_covers_loop.body, IteratorSliceIter.next_cons,
-                        hselT, hre, heffect_eq, hhid, hp, core.option.Option.is_none, hme, hfc, herr_eq, hcb]) run⟩
+                        hselT, hre, heffect_eq, hhid, hp, core.option.Option.is_none, hfc, herr_eq, hcb]) run⟩
       · have hselF : policy.Rule.selects r key = .ok false := by simpa [hk] using hsel
         obtain ⟨n, b, bound, run⟩ := ih
         exact ⟨n + 1, b, Nat.succ_le_succ bound,
@@ -1464,14 +1464,14 @@ private theorem target_patterns_total (binding : descriptor.Binding) :
             cases ov with
             | true =>
               exact ⟨1, true, Nat.succ_le_succ (Nat.zero_le _),
-                .done (by rw [hstep0, if_pos hlen, hov]; simp only [ite_true, bind_ok])⟩
+                .done (by rw [hstep0, ite_eq_left hlen, hov]; simp only [ite_true, bind_ok])⟩
             | false =>
               obtain ⟨n, dup, bound, run⟩ := ih next (by dsimp [next]; omega)
               exact ⟨n + 1, dup, Nat.succ_le_succ bound,
-                .cont (by rw [hstep0, if_pos hlen, hov]; simp only [Bool.false_eq_true, ite_false, bind_ok]) run⟩
+                .cont (by rw [hstep0, ite_eq_left hlen, hov]; simp only [Bool.false_eq_true, ite_false, bind_ok]) run⟩
           · obtain ⟨n, dup, bound, run⟩ := ih next (by dsimp [next]; omega)
             exact ⟨n + 1, dup, Nat.succ_le_succ bound,
-              .cont (by rw [hstep0, if_neg hlen]) run⟩
+              .cont (by rw [hstep0, ite_eq_right hlen]) run⟩
       obtain ⟨n, dup, bound, run⟩ := hruns out.val.length ⟨0, by decide⟩ (by simp)
       have hsteps : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
         show n ≤ UScalarTy.Usize.size - 0; have := out.bound; omega
@@ -1512,7 +1512,7 @@ private theorem target_patterns_total (binding : descriptor.Binding) :
         cases dup with
         | true =>
           obtain ⟨n, res, bound, run⟩ := ih out next (by dsimp [next]; omega) (by dsimp [next]; omega)
-          exact ⟨n + 1, res, Nat.succ_le_succ bound, .cont (by rw [hstep1, if_pos rfl]) run⟩
+          exact ⟨n + 1, res, Nat.succ_le_succ bound, .cont (by rw [hstep1, ite_eq_left rfl]) run⟩
         | false =>
           have hpush_lt : out.val.length + 1 < UScalarTy.Usize.size := by
             have := binding.patterns.bound; omega
@@ -1523,7 +1523,7 @@ private theorem target_patterns_total (binding : descriptor.Binding) :
           obtain ⟨n, res, bound, run⟩ := ih out' next (by dsimp [next]; omega)
             (by dsimp [out', next]; rw [List.length_append]; simp; omega)
           exact ⟨n + 1, res, Nat.succ_le_succ bound,
-            .cont (by rw [hstep1, if_neg Bool.false_ne_true]; simp only [hpush, bind_ok]) run⟩
+            .cont (by rw [hstep1, ite_eq_right Bool.false_ne_true]; simp only [hpush, bind_ok]) run⟩
     obtain ⟨n, res, bound, run⟩ := hruns binding.patterns.val.length (alloc.vec.Vec.new domain.Pattern)
       ⟨0, by decide⟩ (by simp) (by simp [alloc.vec.Vec.new])
     have hsteps : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
@@ -1807,7 +1807,7 @@ private theorem discloses_miss_total (catalog : descriptor.Catalog)
     have hrun : server.range_observable_loop ⟨catalog.methods.val⟩ catalog rng rules boundaries = .ok b := by
       unfold server.range_observable_loop; exact run.iterate_eq bound
     simp [server.range_observable, descriptor.Catalog.impl.methods, alloc.vec.Vec.deref,
-      core.slice.iter.iter_eq_ok, hrun]
+      hrun]
   have hall_obs : ∀ (cands : Slice domain.Pattern),
       ∃ b, server.all_observable catalog cands rules boundaries = .ok b := by
     intro cands
@@ -2324,7 +2324,7 @@ theorem authorize_batch_total
                 exact ⟨.Err bs, by
                   have hp : { plan with blank := some blank } = plan := by cases plan; simp_all
                   simp [hd, hp, hbs], answerRoom_err bs⟩
-          · simp only [hemp, ↓reduceIte]
+          · simp only [hemp]
             obtain ⟨n, statuses, bound, run, hslen⟩ := authorize_batch_loop_runs catalog method
               caller rules boundaries errors domain1 key reg hkeyCap plan.items.val
               (alloc.vec.Vec.new _) hdenItem (by simp [alloc.vec.Vec.new]; exact plan.items.bound)
@@ -2375,7 +2375,7 @@ theorem authorize_batch_total
             funext iter cat m c r b e d k rg acc
             rfl
           refine ⟨ans, ?_, hroom⟩
-          simp only [alloc.vec.Vec.deref, bind_ok]
+          simp only [alloc.vec.Vec.deref]
           rw [ho1]; dsimp only [bind_ok]
           rw [ho2]; dsimp only [bind_ok]
           rw [ho3]; simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ite_false, bind_ok]
@@ -2397,7 +2397,7 @@ theorem authorize_batch_total
           | true =>
             obtain ⟨ans, hans, hroom⟩ := hrun_items true reg
             refine ⟨ans, ?_, hroom⟩
-            simp only [alloc.vec.Vec.deref, bind_ok]
+            simp only [alloc.vec.Vec.deref]
             rw [ho1]; simp only [bind_ok]
             rw [ho2]; simp only [bind_ok]
             rw [ho3]; simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ite_false, bind_ok]
@@ -2416,7 +2416,7 @@ theorem authorize_batch_total
           | false =>
             obtain ⟨bs, _, hbs, _⟩ := batch_denial_ok domain1 plan key hbatchCap
             exact ⟨.Err bs, by
-              simp only [alloc.vec.Vec.deref, bind_ok]
+              simp only [alloc.vec.Vec.deref]
               rw [ho1]; simp only [bind_ok]
               rw [ho2]; simp only [bind_ok]
               rw [ho3]; simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ite_false, bind_ok]
@@ -2433,7 +2433,7 @@ private theorem authorize_settled_total
     (domain1 : name.Text)
     (hnonempty : 0 < plan.operation.val.length)
     (hcheckCap : PlanCheckCap plan)
-    (hroom : PlanRoom plan) :
+    (_hroom : PlanRoom plan) :
     ∃ answer, server.Server.authorize_settled srv method plan rules caller revision domain1 =
       .ok answer ∧ AnswerHasRoom answer := by
   have hobs : ∃ obs, server.maybe_push_item_filter (alloc.vec.Vec.new server.Obligation)
@@ -2580,15 +2580,15 @@ private theorem authorize_settled_total
                 intro key hk'
                 simp [alloc.vec.Vec.new] at hk'
         simp only [Bool.false_eq_true, ite_false, alloc.vec.Vec.deref, hrng,
-          core.option.Option.is_some, Option.isSome, hf, bind_ok]
+          core.option.Option.is_some, Option.isSome, bind_ok]
         rw [hsrc]; dsimp only [bind_ok]
         cases hpt : plan.target with
         | none =>
-          simp only [addr, hpt, bind_ok] at key ⊢
+          simp only [addr, hpt] at key ⊢
           generalize src.address = a at key ⊢
           cases a <;> exact key
         | some a =>
-          simp only [addr, hpt, bind_ok] at key ⊢
+          simp only [addr, hpt] at key ⊢
           cases a <;> exact key
 
 theorem authorize_pending_wildcard_total
@@ -2666,24 +2666,24 @@ private theorem zero_match_total (srv : server.Server) (method : descriptor.Meth
       have hsrc : Slice.index_usize plan.operation ⟨0, by decide⟩ = .ok plan.operation.val[0] :=
         Slice.index_usize_of_lt plan.operation ⟨0, by decide⟩ hnonempty
       obtain ⟨st, hst⟩ := hdenOp plan.operation.val[0] (List.getElem_mem hnonempty)
-      exact ⟨.Err st, by simp [hmd, hf, core.option.Option.is_some, hsrc, hst], answerRoom_err st⟩
+      exact ⟨.Err st, by simp [hmd, core.option.Option.is_some, hsrc, hst], answerRoom_err st⟩
     | none =>
       cases ham : plan.allow_missing with
       | false =>
-        exact ⟨.Err (notFound domain1), by simp [alloc.vec.Vec.deref, hmd, hf, core.option.Option.is_some, ham, ServerHelpers.not_found_exact],
+        exact ⟨.Err (notFound domain1), by simp [alloc.vec.Vec.deref, hmd, core.option.Option.is_some, ServerHelpers.not_found_exact],
           answerRoom_err _⟩
       | true =>
         obtain ⟨rk, hrk⟩ := read_kind_total method
         cases rk with
         | Delete =>
           exact ⟨.Ok { obligations := alloc.vec.Vec.new _, next := .Complete ⟨vec1 .NoChange, vec0⟩ },
-            by simp [alloc.vec.Vec.deref, hmd, hf, core.option.Option.is_some, ham, hrk,
+            by simp [alloc.vec.Vec.deref, hmd, core.option.Option.is_some, hrk,
               server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq, server.ReadKind.read_discriminant,
               server.complete,
               ServerHelpers.outcome_one_exact, ServerHelpers.vecOne, ServerHelpers.vecZero, vec1, vec0], answerRoom_complete _ _⟩
         | Read | Write | List | OpenStream =>
           exact ⟨.Err (notFound domain1), by
-            simp [alloc.vec.Vec.deref, hmd, hf, core.option.Option.is_some, ham, hrk,
+            simp [alloc.vec.Vec.deref, hmd, core.option.Option.is_some, hrk,
               server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq, server.ReadKind.read_discriminant,
               ServerHelpers.not_found_exact], answerRoom_err _⟩
 
@@ -2861,7 +2861,7 @@ private theorem may_report_missing_total (srv : server.Server) (rules : Slice po
   have hrun : server.Server.may_report_missing_loop ⟨srv.catalog.methods.val⟩ srv.errors rules check target = .ok b := by
     unfold server.Server.may_report_missing_loop; exact run.iterate_eq bound
   simp [server.Server.may_report_missing, descriptor.Catalog.impl.methods, alloc.vec.Vec.deref,
-    core.slice.iter.iter_eq_ok, hrun]
+    hrun]
 
 private theorem collect_keys_total (key : name.Text) (extra : Slice name.Text)
     (hfit : extra.val.length + 1 < UScalarTy.Usize.size) :
@@ -3257,8 +3257,8 @@ private theorem authorize_nonbatch_total
                 extra_keys := extra }
               obtain ⟨b11, read1, hreq⟩ := read_require_facts_total read0 srv.handlers
                 (by dsimp [read0]; omega)
-                (by dsimp [read0]; simp [alloc.vec.Vec.new]; exact rules.bound)
-                (by dsimp [read0]; simp [alloc.vec.Vec.new]; exact rules.bound)
+                (by dsimp [read0]; simp; exact rules.bound)
+                (by dsimp [read0]; simp; exact rules.bound)
               cases b11 with
               | false =>
                 exact ⟨.Err read1.denial,
@@ -3425,14 +3425,14 @@ theorem authorize_with_aliases_total
                     | false =>
                       by_cases hop_empty : plan.operation.val.length = 0
                       · have hemp : alloc.vec.Vec.is_empty plan.operation = .ok true := by
-                          simp [alloc.vec.Vec.is_empty, List.isEmpty_iff, List.eq_nil_of_length_eq_zero hop_empty]
+                          simp [alloc.vec.Vec.is_empty, List.eq_nil_of_length_eq_zero hop_empty]
                         obtain ⟨st, _, hst, _⟩ := denied_empty_supplied_ok (domainOf srv) key hkeyCap
                         exact ⟨.Err st, authorize_empty_operation srv caller call revision aliases
                           method key rules plan st hv ho hdisp hkey he_req hrev hgr hbr hisB hemp hst,
                           answerRoom_err st⟩
                       · have hnonempty : 0 < plan.operation.val.length := Nat.pos_of_ne_zero hop_empty
                         have hempF : alloc.vec.Vec.is_empty plan.operation = .ok false := by
-                          simp [alloc.vec.Vec.is_empty, List.isEmpty_iff]
+                          simp [alloc.vec.Vec.is_empty]
                           intro hnil; rw [hnil] at hop_empty; exact hop_empty rfl
                         obtain ⟨ans, hans, hroomA⟩ := authorize_nonbatch_total srv method plan rules
                           caller revision (domainOf srv) hnonempty hflow.1 hflow.2.1 hflow.2.2.2.2.1

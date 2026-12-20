@@ -11,6 +11,8 @@ public import AuthzProof.Text
     the result weighs little more than what was supplied. -/
 
 @[expose] public section
+-- The pinned Aeneas triples use Std.Do. The replacement vcgen expects Std.WP.
+set_option linter.deprecated.syntax false
 open Aeneas.Bounded authz Std.Do
 
 namespace AuthzProof.RequestAddress

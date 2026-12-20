@@ -132,7 +132,7 @@ theorem Once.refer {rows : List request.Row} (h : Once rows) {i : Nat} {r s : re
   made x hx := by
     have a := inRows_set hr (s := s) x; have b := le x
     have c := h.made x (by simpa using hx)
-    rw [refers_message, if_neg (by rintro rfl; simp at hx; omega)] at b
+    rw [refers_message, ite_eq_right (by rintro rfl; simp at hx; omega)] at b
     omega
 
 /-! ## What the operations return, when they return -/
@@ -226,6 +226,6 @@ theorem refer_back {rows : List request.Row} (once : Once rows) {new : Std.Usize
   rw [h.2]
   refine ⟨once.refer h.1 fresh.1.2 fresh.1.1 fresh.2 le, fun x f ne => ⟨⟨f.1.1, by simpa using f.1.2⟩, ?_⟩⟩
   have := inRows_set h.1 (s := s) x; have := le x; have := f.2
-  rw [refers_message, if_neg (Ne.symm ne)] at *; omega
+  rw [refers_message, ite_eq_right (Ne.symm ne)] at *; omega
 
 end AuthzProof.RequestTree

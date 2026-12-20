@@ -153,7 +153,7 @@ theorem name_text (h) : (Str.ofBytes [110, 97, 109, 101] h).bytes.val.length = 4
 
 syntax "resource_walk" ident ident : tactic
 macro_rules
-  | `(tactic| resource_walk $f $g) => `(tactic| (
+  | `(tactic| resource_walk $f $_g) => `(tactic| (
       intro iter m ty parts pl nf ps hp hl hn regular
       exact loop_partial
         (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Pattern) =>

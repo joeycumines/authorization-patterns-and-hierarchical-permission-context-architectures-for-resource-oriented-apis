@@ -499,8 +499,8 @@ inductive ImportedLoopRel (value : descriptor.record.Record) :
       ImportedLoopRel value (entry :: rest) imported
         (.fail .maximumSizeExceeded)
 
-def ServiceOptionsMeaning (schema : descriptor.schema.Schema)
-    (service : descriptor.schema.Service)
+def ServiceOptionsMeaning (_schema : descriptor.schema.Schema)
+    (_service : descriptor.schema.Service)
     (ann : Result (Answer (Option descriptor.record.Record)))
     (result : Result (Answer descriptor.register.ServiceOptions)) : Prop :=
   match ann with

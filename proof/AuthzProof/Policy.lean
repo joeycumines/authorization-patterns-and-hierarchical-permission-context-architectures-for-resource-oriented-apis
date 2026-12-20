@@ -215,7 +215,6 @@ theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d)
       refine ⟨.Ok ⟨⟨[.Read d.name], by simp; decide⟩, ⟨[], by decide⟩⟩, ?_,
         ⟨⟨coherent, f, row, allow.mp rfl⟩, rfl, rfl⟩⟩
       simp [same, site, eq, hfe, hkind, hval, hinv, hsettled, heffect,
-        core.cmp.PartialEq.ne.trait_default,
         policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
         server.finish_allow, server.Outcome.one, clone_name_id]
       rfl
@@ -223,7 +222,6 @@ theorem total (d : server.Read) (o : server.Observation) (simple : SimpleRead d)
       have no : ¬ MayRelease d o := by simp [MayRelease, row, deny.mp rfl]
       refine ⟨.Err d.denial, ?_, .inr ⟨coherent, no, .inr ⟨.inl ⟨f, row⟩, rfl⟩⟩⟩
       simp [same, site, eq, hfe, hsettled,
-        core.cmp.PartialEq.ne.trait_default,
         policy.Decision.Insts.CoreCmpPartialEqDecision.eq,
         policy.Decision.read_discriminant]
 

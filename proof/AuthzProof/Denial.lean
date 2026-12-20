@@ -154,7 +154,7 @@ private theorem check_denial_fallback (domain : name.Text) (check : request.Chec
     · cases ht : check.target with
       | ParentOf value => exact False.elim (hnt value ht)
       | Root | Resource _ | Parent _ =>
-        simp [ht, hden]
+        simp [hden]
     · simp [hden]
 
 theorem check_denial_total (domain : name.Text) (check : request.Check)

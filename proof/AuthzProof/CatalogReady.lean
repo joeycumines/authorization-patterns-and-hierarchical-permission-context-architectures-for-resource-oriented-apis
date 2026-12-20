@@ -29,7 +29,7 @@ theorem pattern_spec (t) : ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parse t
 
 syntax "brief_walk" ident ident : tactic
 macro_rules
-  | `(tactic| brief_walk $f $g) => `(tactic| (
+  | `(tactic| brief_walk $f $_g) => `(tactic| (
       intro iter m ty parts pl nf ps hp
       exact loop_partial
         (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Pattern) =>

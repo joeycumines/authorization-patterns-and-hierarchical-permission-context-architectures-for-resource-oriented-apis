@@ -100,12 +100,11 @@ theorem record_merged_allCost_le {self out : descriptor.record.Record} {num : St
             obtain ⟨rr, hrr, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok sub =>
               have hsub := (record_parse_bound hrr).2
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, alloc.vec.Vec.deref_eq,
+              simp only [alloc.vec.Vec.deref_eq,
                 bind_ok] at hb
               obtain ⟨acc1, hext, hb⟩ := bind_ok_iff.mp hb
               have ht := ControlFlow.cont.inj (Result.ok.inj hb)
@@ -147,12 +146,11 @@ theorem record_merged_allCost_le {self out : descriptor.record.Record} {num : St
             obtain ⟨rr, _, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← hb] at heq; cases heq
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, alloc.vec.Vec.deref_eq,
+              simp only [alloc.vec.Vec.deref_eq,
                 bind_ok] at hb
               obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
               cases hb
@@ -204,11 +202,10 @@ theorem record_messages_allCost_le {self : descriptor.record.Record} {num : Std.
             obtain ⟨rr, hrr, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
             | Ok val =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨recs1, hpush, hb⟩ := bind_ok_iff.mp hb
               have ht := ControlFlow.cont.inj (Result.ok.inj hb)
               have hx : ({ remaining := fs } : core.slice.iter.Iter wire.Field) = ⟨xs'⟩ :=
@@ -251,12 +248,11 @@ theorem record_messages_allCost_le {self : descriptor.record.Record} {num : Std.
             obtain ⟨rr, _, hb⟩ := bind_ok_iff.mp hb
             cases rr with
             | Err _ =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                 core.convert.FromSame] at hb
               rw [← hb] at heq; cases heq
             | Ok _ =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at hb
+              simp only [bind_ok] at hb
               obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
               cases hb
   exact all (.Ok out) h out rfl
