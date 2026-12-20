@@ -1569,6 +1569,100 @@ theorem extends_gives (target : Vec Text) (values : Slice Text)
     (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val) (target, ⟨0, by decide⟩)) _
   simpa using run
 
+theorem walk_found {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
+    (lt : i < queue.length) (hit : queue.get ⟨i, lt⟩ = name1) :
+    ∀ o, Walk s name1 queue seen i o ↔ o = .Ok true := by
+  intro o
+  constructor
+  · intro h
+    cases h with
+    | found => rfl
+    | skip _ notName => exact absurd hit notName
+    | visit _ notName => exact absurd hit notName
+    | fail _ notName => exact absurd hit notName
+    | finish over => omega
+  · intro h
+    rw [h]
+    exact .found lt hit
+
+theorem walk_skip {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
+    (lt : i < queue.length) (notName : queue.get ⟨i, lt⟩ ≠ name1)
+    (mem : queue.get ⟨i, lt⟩ ∈ seen) :
+    Walk s name1 queue seen i = Walk s name1 queue seen (i + 1) := by
+  funext o
+  apply propext
+  constructor
+  · intro h
+    cases h with
+    | found _ hit => exact absurd hit notName
+    | skip _ _ _ rest => exact rest
+    | visit _ _ fresh _ => exact absurd mem fresh
+    | fail _ _ fresh _ => exact absurd mem fresh
+    | finish over => omega
+  · intro h
+    exact .skip lt notName mem h
+
+theorem walk_visit {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat} {ts : Vec Text}
+    (lt : i < queue.length) (notName : queue.get ⟨i, lt⟩ ≠ name1)
+    (fresh : queue.get ⟨i, lt⟩ ∉ seen) (targets : DirectTargets s (queue.get ⟨i, lt⟩) (.Ok ts)) :
+    Walk s name1 queue seen i =
+      Walk s name1 (queue ++ ts.val) (seen ++ [queue.get ⟨i, lt⟩]) (i + 1) := by
+  funext o
+  apply propext
+  constructor
+  · intro h
+    cases h with
+    | found _ hit => exact absurd hit notName
+    | skip _ _ mem _ => exact absurd mem fresh
+    | visit _ _ _ targets' rest =>
+      have same := DirectTargets.unique targets targets'
+      cases same
+      exact rest
+    | fail _ _ _ bad =>
+      have same := DirectTargets.unique targets bad
+      cases same
+    | finish over => omega
+  · intro h
+    exact .visit lt notName fresh targets h
+
+theorem walk_fail {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat} {e}
+    (lt : i < queue.length) (notName : queue.get ⟨i, lt⟩ ≠ name1)
+    (fresh : queue.get ⟨i, lt⟩ ∉ seen) (bad : DirectTargets s (queue.get ⟨i, lt⟩) (.Err e)) :
+    ∀ o, Walk s name1 queue seen i o ↔ o = .Err e := by
+  intro o
+  constructor
+  · intro h
+    cases h with
+    | found _ hit => exact absurd hit notName
+    | skip _ _ mem _ => exact absurd mem fresh
+    | visit _ _ _ targets _ =>
+      have same := DirectTargets.unique targets bad
+      cases same
+    | fail _ _ _ bad' =>
+      have same := DirectTargets.unique bad bad'
+      cases same
+      rfl
+    | finish over => omega
+  · intro h
+    rw [h]
+    exact .fail lt notName fresh bad
+
+theorem walk_finish {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
+    (over : queue.length ≤ i) (noSeen : name1 ∉ seen) (noQueue : name1 ∉ queue) :
+    ∀ o, Walk s name1 queue seen i o ↔ o = .Ok false := by
+  intro o
+  constructor
+  · intro h
+    cases h with
+    | found lt _ => omega
+    | skip lt _ _ _ => omega
+    | visit lt _ _ _ _ => omega
+    | fail lt _ _ _ => omega
+    | finish => rfl
+  · intro h
+    rw [h]
+    exact .finish over noSeen noQueue
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
