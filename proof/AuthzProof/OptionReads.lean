@@ -193,7 +193,7 @@ theorem visible_known {s : Schema} (linked : Linked s) {file : Std.Usize} {f} (h
     ∃ w, descriptor.schema.imports.Schema.visible s file true = .ok (.Ok w) ∧ ∀ n, n ∈ w.val ↔ Visible s.files.val f n := by
   have hf := List.mem_of_getElem? here
   obtain ⟨lt, e⟩ := List.getElem?_eq_some_iff.mp here
-  have small := (linked.sound f hf).2
+  have small := (linked.sound f hf).2.1
   have files : s.files.val.length ≤ 1099511627776 := linked.wide.files
   obtain ⟨v, ev, hv⟩ := SchemaDecodeFilesImportsExact.direct_imports_total f true (Nat.lt_of_le_of_lt small (by decide))
   simp only [SchemaDecodeFilesImportsExact.DirectImportsMeaning, ite_true] at hv

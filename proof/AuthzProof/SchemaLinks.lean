@@ -17,14 +17,15 @@ structure Placed (n : Nat) (s : Schema) : Prop where
   services : ∀ v ∈ s.services.val, v.file.val < n
   extensions : ∀ e ∈ s.extensions.val, e.file.val < n
 
-/-- A file whose public imports are among its imports, with no more imports than a descriptor has room for. -/
+/-- A file whose public imports are among its imports, with no more imports or options than a descriptor has room for. -/
 def Sound (f : descriptor.schema.File) : Prop :=
   (∀ i ∈ f.public_dependencies.val, i.val < f.dependencies.val.length) ∧
-  f.dependencies.val.length + f.option_dependencies.val.length ≤ 33554432
+  f.dependencies.val.length + f.option_dependencies.val.length ≤ 33554432 ∧ Fit f.options
 
 /-- What a decoded schema refers to is there. -/
 structure Linked (s : Schema) : Prop where
   wide : Wide s 0
+  few : s.files.val.length ≤ 16777216
   complete : Complete s.files.val
   sound : ∀ f ∈ s.files.val, Sound f
   placed : Placed s.files.val.length s
@@ -129,14 +130,15 @@ theorem header_sound {r : Record} {f} (fit : Fit r) (h : FileMeaning r (.Ok f)) 
   cases h with
   | success m1 m2 valid m3 m10 m11 m15 m8 =>
     have := strings_few m3; have := strings_few m15
-    refine ⟨?_, by dsimp only; omega⟩
+    refine ⟨?_, by dsimp only; omega, merged_fit fit m8⟩
     cases m10 with
     | ok h => exact imported_within h (by simp) _ rfl
 
 /-! ## The set -/
 
 theorem file_links {s s' : Schema} {bytes : Slice Std.U8} (h : FileDecl s bytes (.Ok s')) (sound : ∀ f ∈ s.files.val, Sound f)
-    (placed : Placed s.files.val.length s) : (∀ f ∈ s'.files.val, Sound f) ∧ Placed s'.files.val.length s' := by
+    (placed : Placed s.files.val.length s) :
+    s'.files.val.length = s.files.val.length + 1 ∧ (∀ f ∈ s'.files.val, Sound f) ∧ Placed s'.files.val.length s' := by
   obtain ⟨r, hr, h⟩ := Then.ok h
   have ⟨most, cost⟩ := parse_cost hr
   have fit : Fit r := Nat.le_trans cost most
@@ -152,7 +154,7 @@ theorem file_links {s s' : Schema} {bytes : Slice Std.U8} (h : FileDecl s bytes 
     cases e
     obtain ⟨a, b, c⟩ := placed
     have len : v.val.length = s.files.val.length + 1 := by rw [hv]; simp
-    exact ⟨grown hv, fun m h => by have := a m h; dsimp only; omega, fun m h => by have := b m h; dsimp only; omega,
+    exact ⟨len, grown hv, fun m h => by have := a m h; dsimp only; omega, fun m h => by have := b m h; dsimp only; omega,
       fun m h => by have := c m h; dsimp only; omega⟩
   · obtain ⟨_, _, h⟩ := Then.ok h
     obtain ⟨_, _, h⟩ := Then.ok h
@@ -165,40 +167,41 @@ theorem file_links {s s' : Schema} {bytes : Slice Std.U8} (h : FileDecl s bytes 
     obtain ⟨a, b, c⟩ := place ⟨fun m h => Nat.lt_succ_of_lt (placed.messages m h), fun m h => Nat.lt_succ_of_lt (placed.services m h),
       fun m h => Nat.lt_succ_of_lt (placed.extensions m h)⟩
     have len : v.val.length = s.files.val.length + 1 := by rw [hv]; simp
-    refine ⟨grown hv, ?_⟩
+    refine ⟨len, grown hv, ?_⟩
     dsimp only; rw [len]; exact ⟨a, b, c⟩
 
 theorem fields_link : ∀ {fs : List wire.Field} {s s' : Schema},
     Goes SetField (fun s => Pick (Complete s.files.val) (Ok s) (Refuse .InvalidImport)) s fs (.Ok s') →
-    Wide s (allCost fs) → (∀ f ∈ s.files.val, Sound f) → Placed s.files.val.length s → Linked s' := by
+    Wide s (allCost fs) → s.files.val.length + allCost fs ≤ 16777216 → (∀ f ∈ s.files.val, Sound f) → Placed s.files.val.length s → Linked s' := by
   intro fs
   induction fs with
   | nil =>
-    intro s s' h w sound placed
+    intro s s' h w few sound placed
     cases h with
     | nil h =>
       rcases h with ⟨c, h⟩ | ⟨_, h⟩
-      · cases h; exact ⟨w.less (by omega), c, sound, placed⟩
+      · cases h; exact ⟨w.less (by omega), by omega, c, sound, placed⟩
       · cases h
   | cons f fs ih =>
-    intro s s' h w sound placed
-    rw [SchemaTotalBound.allCost_cons] at w
+    intro s s' h w few sound placed
+    rw [SchemaTotalBound.allCost_cons] at w few
     cases h with
     | on h rest =>
       obtain ⟨number, value⟩ := f
       cases value with
       | Bytes data =>
         rcases h with ⟨_, h⟩ | ⟨_, h⟩
-        · obtain ⟨sound, placed⟩ := file_links h sound placed
-          exact ih rest (file_wide h (w.less (by simp [SchemaTotalBound.fieldCost]; omega))) sound placed
-        · cases h; exact ih rest (w.less (by omega)) sound placed
-      | _ => cases h; exact ih rest (w.less (by omega)) sound placed
+        · obtain ⟨one, sound, placed⟩ := file_links h sound placed
+          exact ih rest (file_wide h (w.less (by simp [SchemaTotalBound.fieldCost]; omega)))
+            (by simp [SchemaTotalBound.fieldCost] at few; omega) sound placed
+        · cases h; exact ih rest (w.less (by omega)) (by omega) sound placed
+      | _ => cases h; exact ih rest (w.less (by omega)) (by omega) sound placed
 
 /-- What any descriptor bytes declare is complete. -/
 theorem declared_linked {bytes : Slice Std.U8} {s} (h : Declares bytes (.Ok s)) : Linked s := by
   obtain ⟨set, hset, h⟩ := Then.ok h
   have ⟨most, cost⟩ := parse_cost hset
-  refine fields_link h ?_ (by simp) ⟨by simp, by simp, by simp⟩
+  refine fields_link h ?_ (by simp; omega) (by simp) ⟨by simp, by simp, by simp⟩
   constructor <;> simp <;> omega
 
 end AuthzProof.SchemaRules
