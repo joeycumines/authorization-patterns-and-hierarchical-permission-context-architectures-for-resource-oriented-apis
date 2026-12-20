@@ -311,6 +311,57 @@ theorem unpack_gives (bytes : Slice Std.U8) :
     (Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩)
   simpa using run
 
+/-! ## Behavior values of one column -/
+
+def FieldWeight (f: wire.Field) : Nat :=
+  match f.value with
+  | .Bytes b => b.val.length
+  | .Varint _ => 1
+  | _ => 0
+
+def FieldsWeight (fs : List wire.Field) : Nat := (fs.map FieldWeight).sum
+
+theorem field_weight_le (f : wire.Field) : FieldWeight f ≤ SchemaTotalBound.fieldCost f := by
+  obtain ⟨number, value⟩ := f
+  cases value <;> simp [FieldWeight, SchemaTotalBound.fieldCost]
+
+theorem weight_le_cost (fs : List wire.Field) : FieldsWeight fs ≤ SchemaTotalBound.allCost fs := by
+  induction fs with
+  | nil => simp [FieldsWeight, SchemaTotalBound.allCost]
+  | cons f fs ih =>
+    rw [show FieldsWeight (f :: fs) = FieldWeight f + FieldsWeight fs from rfl,
+      SchemaTotalBound.allCost_cons]
+    exact Nat.add_le_add (field_weight_le f) ih
+
+theorem weight_cons (f : wire.Field) (fs : List wire.Field) :
+    FieldsWeight (f :: fs) = FieldWeight f + FieldsWeight fs := rfl
+
+def Appends (s : Vec Std.U64) (vals : Vec Std.U64) : Ans (Vec Std.U64) → Prop :=
+  fun o => ∃ w, o = .Ok w ∧ w.val = s.val ++ vals.val
+
+def BehaviorStep (s : Vec Std.U64) (f : wire.Field) : Ans (Vec Std.U64) → Prop :=
+  if f.number = tag 1052 then
+    match f.value with
+    | .Varint value => Adds s value Ok
+    | .Bytes bytes => Then (Finishes bytes (alloc.vec.Vec.new _) ⟨0, by decide⟩) fun vals => Appends s vals
+    | _ => Ok s
+  else Ok s
+
+theorem goes_cons {step : σ → α → Ans σ → Prop} {s s' : σ} {x xs o}
+    (all : ∀ o, step s x o ↔ o = .Ok s') :
+    Goes step Ok s (x :: xs) o ↔ Goes step Ok s' xs o := by
+  constructor
+  · intro h
+    cases h with
+    | err bad => have := (all _).mp bad; cases this
+    | on good rest =>
+      have same := (all _).mp good
+      cases same
+      exact rest
+  · intro h
+    exact .on ((all _).mpr rfl) h
+
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
