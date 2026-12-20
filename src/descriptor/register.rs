@@ -406,6 +406,7 @@ impl Schema {
             path,
             &options,
             side_effect_free,
+            standard_resources,
             available,
             api_service,
         )
@@ -667,7 +668,7 @@ impl Schema {
         method: &mut Method,
         input: &Message,
         output: &Message,
-        available: &[Resource],
+        standard_resources: &[Resource],
     ) -> Result<(), Error> {
         let package = &self.files[service.file].package;
         let request_name = rpc.name.join("", &Text::from("Request"));
@@ -677,10 +678,10 @@ impl Schema {
         {
             return Ok(());
         }
-        let Ok((index, operation)) = read_shape(rpc, available) else {
+        let Ok((index, operation)) = read_shape(rpc, standard_resources) else {
             return Ok(());
         };
-        let resource = &available[index];
+        let resource = &standard_resources[index];
         if !self.standard_output(operation, rpc, resource, output, package) {
             return Ok(());
         }
@@ -1056,6 +1057,7 @@ impl Schema {
         path: Text,
         options: &Record,
         side_effect_free: bool,
+        standard_resources: &[Resource],
         available: &[Resource],
         api_service: &Option<Text>,
     ) -> Result<Method, Error> {
@@ -1077,7 +1079,7 @@ impl Schema {
             return Err(Error::InvalidMethodShape);
         }
         if options.has_bytes(4) {
-            if let Ok(_) = read_shape(rpc, available) {
+            if let Ok(_) = read_shape(rpc, standard_resources) {
                 return Err(Error::InvalidMethodShape);
             }
             let first = &method.requirements[0];
@@ -1088,7 +1090,7 @@ impl Schema {
                 api_service,
             )?);
         }
-        self.attach_shape(service, rpc, &mut method, input, output, available)?;
+        self.attach_shape(service, rpc, &mut method, input, output, standard_resources)?;
         let parent = Target::Parent(Text::from("parent"));
         let variables = declared_wildcards(&method.requirements, &parent);
         method.batch = self.read_batch(
@@ -1108,9 +1110,13 @@ impl Schema {
         Ok(method)
     }
 
+    /// An imported RPC is an explicit declaration of the API that implements
+    /// it, so its shape binds to the API's resource roster. Standard forms
+    /// are rejected on imported methods (§4.2).
     fn resolve_imported_method(
         &self,
         entry: &ImportedEntry,
+        roster: &[Resource],
         available: &[Resource],
         api_service: &Option<Text>,
     ) -> Result<Method, Error> {
@@ -1170,6 +1176,7 @@ impl Schema {
             entry.method.clone(),
             options,
             imported_method_side_effect_free(rpc, entry),
+            roster,
             available,
             api_service,
         )
@@ -2662,22 +2669,25 @@ fn combine_resources(members: &[Member]) -> Result<Vec<Resource>, Error> {
     Ok(resources)
 }
 
+/// A standard method binds only to a resource its service's own protobuf
+/// package defines (§4.2, ServiceAuthz). A sibling package's Widget is not
+/// this service's resource, even when both packages serve one API.
 fn add_service_methods(
     schema: &Schema,
     svc: &Service,
     required: bool,
-    resources: &[Resource],
     available: &[Resource],
     api_service: &Option<Text>,
     methods: &mut Vec<Method>,
 ) -> Result<(), Error> {
+    let own = schema.local_resources(&schema.files[svc.file].package)?;
     let mut r = 0;
     while r < svc.methods.len() {
         methods.push(schema.method(
             svc,
             &svc.methods[r],
             required,
-            resources,
+            &own,
             available,
             api_service,
         )?);
@@ -2727,7 +2737,6 @@ fn add_service_imports(
 fn collect_local_methods(
     schema: &Schema,
     members: &[Member],
-    resources: &[Resource],
     available: &[Resource],
     api_service: &Option<Text>,
     methods: &mut Vec<Method>,
@@ -2745,7 +2754,6 @@ fn collect_local_methods(
             schema,
             svc,
             member.1.required,
-            resources,
             available,
             api_service,
             methods,
@@ -2841,6 +2849,7 @@ fn check_imported_completeness(
 fn resolve_imports(
     schema: &Schema,
     imported_entries: &[ImportedEntry],
+    roster: &[Resource],
     available: &[Resource],
     api_service: &Option<Text>,
     methods: &mut Vec<Method>,
@@ -2849,6 +2858,7 @@ fn resolve_imports(
     while entry_index < imported_entries.len() {
         methods.push(schema.resolve_imported_method(
             &imported_entries[entry_index],
+            roster,
             available,
             api_service,
         )?);
@@ -2986,7 +2996,6 @@ impl Catalog {
         let required_any = collect_local_methods(
             &schema,
             &members,
-            &resources,
             &available,
             &logical,
             &mut methods,
@@ -3001,6 +3010,7 @@ impl Catalog {
         resolve_imports(
             &schema,
             &imported_entries,
+            &resources,
             &available,
             &logical,
             &mut methods,

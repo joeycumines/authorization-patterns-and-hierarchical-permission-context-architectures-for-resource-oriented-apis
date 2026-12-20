@@ -429,6 +429,83 @@ fn the_standard_form_fits_only_the_aip_method_of_its_resource() {
     });
 }
 
+/// `GetWidget` on `etag.v1` returning a `Widget` declared in `etag.v1`, or,
+/// when `remote`, in `remote.v1`: a sibling package of the same API that
+/// hosts a service, so its resource is in the API's roster.
+fn get_returning_widget(remote: bool, authz: Vec<u8>) -> Result<Catalog, RegistrationError> {
+    let mut files = base_files();
+    let mut parts = Vec::new();
+    let output = if remote {
+        files.push(proto3_file(
+            "remote.proto",
+            "remote.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[
+                rec(4, &widget_message()),
+                rec(
+                    6,
+                    &service_def(
+                        "Catalog",
+                        &[rec(3, &service_options("widgets.example", false))],
+                        &[],
+                    ),
+                ),
+            ],
+        ));
+        ".remote.v1.Widget"
+    } else {
+        parts.push(rec(4, &widget_message()));
+        ".etag.v1.Widget"
+    };
+    let method = rpc_def(
+        "GetWidget",
+        ".etag.v1.GetWidgetRequest",
+        output,
+        &[rec(4, &msg(&[rec(51001, &authz)]))],
+        &[],
+    );
+    parts.push(rec(
+        4,
+        &message_def("GetWidgetRequest", &[name_request_field()], &[]),
+    ));
+    parts.push(rec(
+        6,
+        &service_def(
+            "WidgetService",
+            &[rec(3, &service_options("widgets.example", true))],
+            &[method],
+        ),
+    ));
+    let mut deps = vec!["authz/v1/annotations.proto", "google/api/resource.proto"];
+    if remote {
+        deps.push("remote.proto");
+    }
+    files.push(proto3_file("api.proto", "etag.v1", &deps, &parts));
+    Catalog::interpret(&file_set(&files), SERVICE)
+}
+
+#[test]
+fn a_standard_response_is_a_resource_of_the_services_own_package() {
+    assert!(
+        get_returning_widget(false, standard(&[])).is_ok(),
+        "control: the Widget of this package interprets"
+    );
+    assert_eq!(
+        get_returning_widget(true, standard(&[])).err(),
+        Some(RegistrationError::InvalidMethodShape),
+        "a sibling package's Widget is not this service's standard response"
+    );
+    let custom = get_returning_widget(true, requirements(&[get_requirement()]))
+        .expect("an explicit method may return a sibling package's Widget");
+    let method = custom
+        .method("etag.v1.WidgetService/GetWidget")
+        .expect("the declared method");
+    assert!(
+        method.address.is_none(),
+        "a custom method binds no standard shape to a sibling package's Widget"
+    );
+}
+
 fn concat(parts: &[Vec<u8>]) -> Vec<u8> {
     parts.concat()
 }
