@@ -32,9 +32,7 @@ private theorem index_of_drop_cons {α : Type} (seen : Slice α) (i : Std.Usize)
     rw [← List.head?_drop, hdrop]
     rfl
   obtain ⟨hlt, heq⟩ := List.getElem?_eq_some_iff.mp hhead
-  unfold Slice.index_usize
-  rw [dite_eq_left_of_eq_true (eq_true hlt)]
-  exact congrArg (fun y => Result.ok y) heq
+  exact Slice.index_usize_eq_ok_iff.mpr ⟨hlt, heq⟩
 
 private theorem step_cont_of_valid (catalog : descriptor.Catalog)
     (aliases : Slice alias.Alias) (i : Std.Usize) (a : alias.Alias)

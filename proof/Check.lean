@@ -1,5 +1,6 @@
 module
 meta import Lean
+meta import AuthzProof.ComputationAudit
 import all Generated
 import all AuthzProof
 import all AuthzProof.Alias
@@ -144,41 +145,6 @@ private def moduleOf (env : Environment) (n : Name) : Name := Id.run do
 private def foundation (n : Name) : Bool :=
   [``propext, ``Quot.sound, ``Classical.choice].contains n
 
--- `autoParam P syntax` reduces to `P`. The second argument is the tactic's
--- syntax, not its result; check the actual proof at the call site.
-private def dependencies (e : Expr) : Array Name :=
-  (e.replace fun t =>
-    if t.isAppOfArity ``autoParam 2 then some t.appFn!.appArg! else none).getUsedConstants
-
-private def inspect (roots : Array Name) : MetaM Unit := do
-  let env ← getEnv
-  let mut work := roots.map fun root => (root, ([] : List Name))
-  let mut seen : NameSet := {}
-  let mut blocked : NameSet := {}
-  let mut models : NameSet := {}
-  while let some (n, path) := work.back? do
-    work := work.pop
-    if seen.contains n then continue
-    seen := seen.insert n
-    let some d := env.find? n | throwError "missing declaration {n}"
-    if d.isUnsafe then throwError "unsafe dependency {n} reached from {path.reverse}"
-    if ← isProp d.type then continue
-    if (`Aeneas.Bounded).isPrefixOf n && !n.isInternal then
-      models := models.insert n
-    let deps ← match d with
-      | .defnInfo v => pure (dependencies v.value ++ dependencies v.type)
-      | .axiomInfo _ | .opaqueInfo _ =>
-        logInfo m!"{n} reached from {path.reverse}"
-        blocked := blocked.insert n
-        pure #[]
-      | .thmInfo _ => throwError "non-propositional theorem {n}"
-      | _ => pure (dependencies d.type)
-    work := work ++ deps.map fun dep => (dep, n :: path)
-  logInfo m!"{roots.size} computational roots, {seen.size} dependencies (including roots), \
-    {models.size} bounded model declarations"
-  unless blocked.isEmpty do
-    throwError "opaque or axiomatic computation dependencies: {blocked.toList}"
-
 run_cmd do
   let env ← getEnv
   let mut roots : Array Name := #[]
@@ -200,4 +166,4 @@ run_cmd do
   unless roots.size > 0 && theorems > 0 do
     throwError "empty verification closure: {roots.size} roots, {theorems} laws, {inspected} declarations"
   logInfo m!"{inspected} declarations including {theorems} proof theorems"
-  liftTermElabM (inspect roots)
+  liftTermElabM (AuthzProof.inspectComputations roots)

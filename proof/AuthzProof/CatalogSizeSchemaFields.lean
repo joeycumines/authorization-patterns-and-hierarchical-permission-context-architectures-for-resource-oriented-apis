@@ -49,11 +49,7 @@ def ReadLevelStateBound (L : Nat) (self : descriptor.schema.Schema)
 
 theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = .ok v') : v'.val = v.val ++ [x] := by
-  unfold alloc.vec.Vec.push at h
-  split at h
-  · cases h
-    rfl
-  · cases h
+  exact alloc.vec.Vec.push_eq_ok_iff.mp h
 
 theorem recordBounded_and_allBytes_of_parse {L : Nat} {parent : descriptor.record.Record}
     {field : wire.Field} {data : Slice Std.U8} {child : descriptor.record.Record}

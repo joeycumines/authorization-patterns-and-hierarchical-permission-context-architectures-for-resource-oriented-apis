@@ -375,10 +375,7 @@ private theorem braceBytes_unique {bytes a b : List Std.U8}
   exact List.append_cancel_right htail
 
 private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α} (h : a.val = b.val) : a = b := by
-  cases a with | mk av ah =>
-  cases b with | mk bv bh =>
-  simp only [Slice.mk.injEq]
-  exact h
+  exact Slice.val_inj h
 
 private theorem variable_bytes_unique {segment : List Std.U8} {a b : Answer name.Text}
     (ha : VariableBytesMeaning segment a) (hb : VariableBytesMeaning segment b) : a = b := by

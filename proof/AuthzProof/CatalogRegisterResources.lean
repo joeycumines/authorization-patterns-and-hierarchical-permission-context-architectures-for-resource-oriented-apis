@@ -248,7 +248,7 @@ private theorem split_at_exact {α : Type} (xs : Slice α) (i : Std.Usize)
       left.val = xs.val.take i.val ∧ right.val = xs.val.drop i.val := by
   unfold core.slice.Slice.split_at
   rw [ite_eq_left h]
-  exact ⟨_, _, rfl, rfl, rfl⟩
+  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
 
 def BraceInner (segment : name.Text) (inner : List Std.U8) : Prop :=
   segment.val = openBrace :: (inner ++ [closeBrace])

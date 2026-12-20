@@ -226,7 +226,7 @@ variable {t : UScalarTy}
     ⦃⇓ r => ⌜r.1.val = s.val.take i.val ∧ r.2.val = s.val.drop i.val⌝⦄ := by
   refine total_iff.mpr fun h => ?_
   rw [core.slice.Slice.split_at, ite_eq_left h]
-  exact ⟨_, rfl, rfl, rfl⟩
+  exact ⟨_, rfl, rfl, suffix_eq_drop _ _⟩
 
 @[spec] theorem extend_u8_spec (v : alloc.vec.Vec Std.U8) (s : Slice Std.U8) :
     ⦃⌜v.val.length + s.val.length < UScalarTy.Usize.size⌝⦄

@@ -31,11 +31,7 @@ theorem recordBounded_mono {L L' : Nat} (hle : L ≤ L')
 
 theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = .ok v') : v'.val = v.val ++ [x] := by
-  unfold alloc.vec.Vec.push at h
-  split at h
-  · cases h
-    rfl
-  · cases h
+  exact alloc.vec.Vec.push_eq_ok_iff.mp h
 
 theorem schemaOptionsBounded_add_file {L : Nat} {schema : descriptor.schema.Schema}
     {file : descriptor.schema.File} {v : alloc.vec.Vec descriptor.schema.File}

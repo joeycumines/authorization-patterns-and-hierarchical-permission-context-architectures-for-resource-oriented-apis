@@ -16,10 +16,7 @@ namespace SemanticOutcomes
 
 private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α}
     (h : a.val = b.val) : a = b := by
-  cases a with | mk av ah =>
-  cases b with | mk bv bh =>
-  simp only [Slice.mk.injEq]
-  exact h
+  exact Slice.val_inj h
 
 noncomputable def textParseExpected (part : Slice Std.U8) :
     core.result.Result name.Text name.NameError := by

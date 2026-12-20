@@ -1,0 +1,368 @@
+From bd4f5e26b9e206d92387f7e62969c73b11844146 Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Sun, 20 Dec 2026 14:50:12 +1000
+Subject: [PATCH] Share bounded suffixes, identity clones and vector prefixes
+ during kernel reduction
+
+---
+ .../lean/Aeneas/Bounded/CollectionLaws.lean   | 41 ++++-----
+ backends/lean/Aeneas/Bounded/Collections.lean | 83 +++++++++++++++++--
+ backends/lean/Aeneas/Bounded/FormatLaws.lean  |  2 +-
+ backends/lean/Aeneas/Bounded/Reduction.lean   | 41 +++++++++
+ backends/lean/Aeneas/Bounded/Slice.lean       |  6 +-
+ 5 files changed, 140 insertions(+), 33 deletions(-)
+ create mode 100644 backends/lean/Aeneas/Bounded/Reduction.lean
+
+diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+index 9ce84392..109b810a 100644
+--- a/backends/lean/Aeneas/Bounded/CollectionLaws.lean
++++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+@@ -62,7 +62,8 @@ theorem val_inj {s t : Slice α} (h : s.val = t.val) : s = t := by
+   cases s
+   cases t
+   cases h
+-  rfl
++  congr 1
++  apply Subsingleton.elim
+ 
+ theorem eq_iff_val_eq {s t : Slice α} : s = t ↔ s.val = t.val :=
+   ⟨congrArg Slice.val, val_inj⟩
+@@ -174,7 +175,7 @@ namespace alloc.vec
+ theorem Vec.pop_snoc (v : Vec α) (x : α)
+     (h : (v.val ++ [x]).length < UScalarTy.Usize.size) :
+     Vec.pop ⟨v.val ++ [x], h⟩ = .ok (some x, v) := by
+-  simp [Vec.pop]
++  simp [Vec.pop, Slice.eq_iff_val_eq]
+ 
+ @[simp] theorem Vec.new_val (α : Type u) : (Vec.new α).val = [] := rfl
+ @[simp] theorem Vec.deref_eq (v : Vec α) : v.deref = v := rfl
+@@ -230,13 +231,12 @@ theorem Vec.push_eq_ok_iff {v out : Vec α} {x : α} :
+   · intro h
+     unfold push at h
+     split at h
+-    · exact congrArg Slice.val (Result.ok.inj h).symm
++    · simpa using congrArg Slice.val (Result.ok.inj h).symm
+     · contradiction
+   · intro h
+     have fits : v.val.length + 1 < UScalarTy.Usize.size := by
+       simpa [h] using out.bound
+-    simp only [push, dite_eq_left fits]
+-    exact congrArg Result.ok (Slice.val_inj h.symm)
++    simp [push, fits, Slice.eq_iff_val_eq, h]
+ 
+ theorem Vec.push_of_lt (v : Vec α) (x : α)
+     (h : v.val.length + 1 < UScalarTy.Usize.size) :
+@@ -386,26 +386,27 @@ theorem CloneVec.clone_eq_ok_iff {inst : core.clone.Clone α} {v out : Vec α} :
+     CloneVec.clone inst v = .ok out ↔ ClonesTo inst v.val out.val := by
+   rw [← cloneElements_eq_ok_iff]
+   unfold CloneVec.clone
+-  split <;> simp_all [Slice.eq_iff_val_eq]
++  split <;> simp_all [← copyElements_eq, Slice.eq_iff_val_eq]
+ 
+ theorem CloneVec.clone_eq_fail_iff {inst : core.clone.Clone α} {v : Vec α} {e : Error} :
+     CloneVec.clone inst v = .fail e ↔ CloneStopsAt inst v.val (.fail e) := by
+   rw [← cloneElements_eq_fail_iff]
+   unfold CloneVec.clone
+-  split <;> simp_all
++  split <;> simp_all [← copyElements_eq]
+ 
+ theorem CloneVec.clone_eq_exhausted_iff {inst : core.clone.Clone α} {v : Vec α} :
+     CloneVec.clone inst v = .exhausted ↔ CloneStopsAt inst v.val .exhausted := by
+   rw [← cloneElements_eq_exhausted_iff]
+   unfold CloneVec.clone
+-  split <;> simp_all
++  split <;> simp_all [← copyElements_eq]
+ 
+ theorem CloneVec.clone_eq_self_iff {inst : core.clone.Clone α} {v : Vec α} :
+     CloneVec.clone inst v = .ok v ↔ ∀ x ∈ v.val, inst.clone x = .ok x :=
+   clone_eq_ok_iff.trans ClonesTo.self_iff
+ 
+ @[simp] theorem CloneVec.clone_new (inst : core.clone.Clone α) :
+-    CloneVec.clone inst (Vec.new α) = .ok (Vec.new α) := rfl
++    CloneVec.clone inst (Vec.new α) = .ok (Vec.new α) := by
++  exact clone_eq_self_iff.mpr (by simp [Vec.new])
+ 
+ theorem Vec.extend_from_slice_eq_ok_iff {inst : core.clone.Clone α} {v out : Vec α}
+     {s : Slice α} :
+@@ -414,11 +415,11 @@ theorem Vec.extend_from_slice_eq_ok_iff {inst : core.clone.Clone α} {v out : Ve
+       ∃ ys, ClonesTo inst s.val ys ∧ out.val = v.val ++ ys := by
+   simp only [← cloneElements_eq_ok_iff]
+   by_cases fits : v.val.length + s.val.length < UScalarTy.Usize.size
+-  · simp only [extend_from_slice, dite_eq_left fits]
++  · simp only [extend_from_slice, Slice.view_items, List.length_reverse, dite_eq_left fits]
+     split
+-    · simp_all [Slice.eq_iff_val_eq, eq_comm]
+-    · simp_all
+-    · simp_all
++    · simp_all [← copyElements_eq, Slice.eq_iff_val_eq, eq_comm]
++    · simp_all [← copyElements_eq]
++    · simp_all [← copyElements_eq]
+   · simp [extend_from_slice, fits]
+ 
+ theorem Vec.extend_from_slice_eq_fail_iff {inst : core.clone.Clone α} {v : Vec α}
+@@ -428,9 +429,9 @@ theorem Vec.extend_from_slice_eq_fail_iff {inst : core.clone.Clone α} {v : Vec
+       (v.val.length + s.val.length < UScalarTy.Usize.size ∧ CloneStopsAt inst s.val (.fail e)) := by
+   rw [← cloneElements_eq_fail_iff]
+   by_cases fits : v.val.length + s.val.length < UScalarTy.Usize.size
+-  · simp only [extend_from_slice, dite_eq_left fits, Nat.not_le_of_lt fits,
++  · simp only [extend_from_slice, Slice.view_items, List.length_reverse, dite_eq_left fits, Nat.not_le_of_lt fits,
+       false_and, false_or]
+-    split <;> simp_all
++    split <;> simp_all [← copyElements_eq]
+   · simp [extend_from_slice, fits, Nat.le_of_not_gt fits, eq_comm]
+ 
+ theorem Vec.extend_from_slice_eq_exhausted_iff {inst : core.clone.Clone α} {v : Vec α}
+@@ -439,8 +440,8 @@ theorem Vec.extend_from_slice_eq_exhausted_iff {inst : core.clone.Clone α} {v :
+       v.val.length + s.val.length < UScalarTy.Usize.size ∧ CloneStopsAt inst s.val .exhausted := by
+   rw [← cloneElements_eq_exhausted_iff]
+   by_cases fits : v.val.length + s.val.length < UScalarTy.Usize.size
+-  · simp only [extend_from_slice, dite_eq_left fits]
+-    split <;> simp_all
++  · simp only [extend_from_slice, Slice.view_items, List.length_reverse, dite_eq_left fits]
++    split <;> simp_all [← copyElements_eq]
+   · simp [extend_from_slice, fits]
+ 
+ theorem Vec.extend_from_slice_of_identity {inst : core.clone.Clone α} {v out : Vec α}
+@@ -643,13 +644,13 @@ section
+ open alloc.vec
+ open core.slice.iter
+ 
+-private def successorClone : core.clone.Clone Nat := ⟨fun n => .ok (n + 1)⟩
++private def successorClone : core.clone.Clone Nat := { clone := fun n => .ok (n + 1) }
+ 
+ private def interruptedClone : core.clone.Clone Nat :=
+-  ⟨fun n => match n with
++  { clone := fun n => match n with
+     | 1 => .fail .panic
+     | 2 => .exhausted
+-    | _ => .ok n⟩
++    | _ => .ok n }
+ 
+ example : Vec.new Nat = ⟨[], by decide⟩ := rfl
+ example : (Vec.new Nat).len = ⟨0, by decide⟩ := rfl
+diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
+index 1700b936..346e3e34 100644
+--- a/backends/lean/Aeneas/Bounded/Collections.lean
++++ b/backends/lean/Aeneas/Bounded/Collections.lean
+@@ -6,6 +6,8 @@ namespace Aeneas.Bounded
+ 
+ structure core.clone.Clone (α : Type u) where
+   clone : α → Result α
++  /-- Only identity clones may share immutable list storage. -/
++  identity : Option (PLift (∀ x, clone x = .ok x)) := none
+ 
+ structure core.marker.Copy (α : Type u) where
+   cloneInst : core.clone.Clone α
+@@ -16,7 +18,7 @@ def core.clone.impls.CloneBool.clone (x : Bool) := x
+ def core.clone.impls.CloneU8.clone (x : Std.U8) := x
+ def core.clone.impls.CloneU32.clone (x : Std.U32) := x
+ def core.clone.impls.CloneU64.clone (x : Std.U64) := x
+-def core.clone.CloneU8 : core.clone.Clone Std.U8 := ⟨.ok⟩
++def core.clone.CloneU8 : core.clone.Clone Std.U8 := ⟨.ok, some ⟨fun _ => rfl⟩⟩
+ 
+ inductive core.result.Result (α : Type u) (ε : Type v) where
+   | Ok (value : α)
+@@ -32,18 +34,58 @@ def core.option.Option.clone (inst : core.clone.Clone α) (x : Option α) : Resu
+   | none => .ok none
+   | some y => do return some (← inst.clone y)
+ 
++/-- Successive splits at increasing offsets share the reductions of earlier
++    suffixes. Keep the list fixed in the recursive call. -/
++def suffix (xs : List α) : Nat → List α
++  | 0 => xs
++  | n + 1 => (suffix xs n).tail
++
++@[simp] theorem suffix_eq_drop (xs : List α) (n : Nat) : suffix xs n = xs.drop n := by
++  induction n with
++  | zero => rfl
++  | succ n ih => rw [suffix, ih, List.tail_drop]
++
++/-- A canonical reverse view of live storage, so that repeated pushes can
++    share the old prefix. The instance argument keeps list literals usable. -/
++class ReverseView (xs : List α) where
++  items : List α
++  correct : items = xs.reverse
++deriving DecidableEq, Repr
++
++instance (xs : List α) : ReverseView xs := ⟨_, rfl⟩
++
++instance (xs : List α) : Subsingleton (ReverseView xs) where
++  allEq a b := by
++    rcases a with ⟨_, rfl⟩
++    rcases b with ⟨_, rfl⟩
++    rfl
++
+ /-- A logical view of live elements, not a promise that every such list
+     can be allocated. Users of this model must justify the byte layout
+     and the growth policy on their use domain independently. -/
+ structure Slice (α : Type u) where
+   val : List α
+   bound : val.length < UScalarTy.Usize.size
++  [view : ReverseView val]
+ deriving DecidableEq, Repr
+ 
++def Slice.ofReverse (xs : List α) (h : xs.length < UScalarTy.Usize.size) : Slice α :=
++  @Slice.mk α xs.reverse (by simpa using h) ⟨xs, (List.reverse_reverse xs).symm⟩
++
++@[simp] theorem Slice.ofReverse_val (xs : List α) (h) :
++    (Slice.ofReverse xs h).val = xs.reverse := rfl
++
++@[simp] theorem Slice.view_items (s : Slice α) : s.view.items = s.val.reverse :=
++  s.view.correct
++
+ def Slice.len (xs : Slice α) : Std.Usize := ⟨xs.val.length, xs.bound⟩
+ 
+ def Slice.index_usize (xs : Slice α) (i : Std.Usize) : Result α :=
+-  if h : i.val < xs.val.length then .ok xs.val[i.val] else .fail .arrayOutOfBounds
++  if h : i.val < xs.val.length then
++    .ok ((suffix xs.val i.val).head (by
++      simp only [suffix_eq_drop, ne_eq, List.drop_eq_nil_iff]
++      exact Nat.not_le_of_lt h))
++  else .fail .arrayOutOfBounds
+ 
+ def Slice.set (xs : Slice α) (i : Std.Usize) (value : α) : Slice α :=
+   ⟨xs.val.set i.val value, by simpa using xs.bound⟩
+@@ -91,8 +133,8 @@ def Vec.index_mut (inst : core.slice.index.SliceIndex α ι β) (v : Vec α) (i
+   inst.index_mut v i
+ 
+ def Vec.push (v : Vec α) (x : α) : Result (Vec α) :=
+-  if h : v.val.length + 1 < UScalarTy.Usize.size then
+-    .ok ⟨v.val ++ [x], by simpa using h⟩
++  if h : v.view.items.length + 1 < UScalarTy.Usize.size then
++    .ok (Slice.ofReverse (x :: v.view.items) h)
+   else .fail .maximumSizeExceeded
+ 
+ /-- `Vec::pop` reads the old last element after decrementing the length.
+@@ -121,17 +163,40 @@ theorem cloneElements_length {inst : core.clone.Clone α} {xs ys}
+     subst ys
+     simp [ih hxs]
+ 
++/-- Bulk copying is sound only with a witness for every element. Otherwise
++    retain the original forward traversal, including the first failure. -/
++def copyElements (inst : core.clone.Clone α) (xs : List α) : Result (List α) :=
++  match inst.identity with
++  | some _ => .ok xs
++  | none => cloneElements inst xs
++
++theorem copyElements_eq (inst : core.clone.Clone α) (xs : List α) :
++    copyElements inst xs = cloneElements inst xs := by
++  unfold copyElements
++  split
++  · rename_i h _
++    induction xs with
++    | nil => rfl
++    | cons x xs ih => rw [cloneElements, h.down, ← ih]; rfl
++  · rfl
++
++theorem copyElements_length {inst : core.clone.Clone α} {xs ys}
++    (h : copyElements inst xs = .ok ys) : ys.length = xs.length :=
++  cloneElements_length ((copyElements_eq inst xs).symm.trans h)
++
+ def CloneVec.clone (inst : core.clone.Clone α) (v : Vec α) : Result (Vec α) :=
+-  match h : cloneElements inst v.val with
+-  | .ok ys => .ok ⟨ys, by rw [cloneElements_length h]; exact v.bound⟩
++  match h : copyElements inst v.val with
++  | .ok ys => .ok ⟨ys, by rw [copyElements_length h]; exact v.bound⟩
+   | .fail e => .fail e
+   | .exhausted => .exhausted
+ 
+ def Vec.extend_from_slice (inst : core.clone.Clone α) (v : Vec α) (s : Slice α) :
+     Result (Vec α) :=
+-  if h : v.val.length + s.val.length < UScalarTy.Usize.size then
+-    match hc : cloneElements inst s.val with
+-    | .ok ys => .ok ⟨v.val ++ ys, by rw [List.length_append, cloneElements_length hc]; exact h⟩
++  if h : v.view.items.length + s.val.length < UScalarTy.Usize.size then
++    match hc : copyElements inst s.val with
++    | .ok ys => .ok (Slice.ofReverse (ys.reverse ++ v.view.items) (by
++      rw [List.length_append, List.length_reverse, copyElements_length hc, Nat.add_comm]
++      exact h))
+     | .fail e => .fail e
+     | .exhausted => .exhausted
+   else .fail .maximumSizeExceeded
+diff --git a/backends/lean/Aeneas/Bounded/FormatLaws.lean b/backends/lean/Aeneas/Bounded/FormatLaws.lean
+index ccb0474d..0857a321 100644
+--- a/backends/lean/Aeneas/Bounded/FormatLaws.lean
++++ b/backends/lean/Aeneas/Bounded/FormatLaws.lean
+@@ -270,7 +270,7 @@ theorem debug_c_like_enum_write_str_of_field (f : Formatter) (s field : Str)
+       rcases field with ⟨⟨fieldBytes, _⟩⟩
+       change actualBytes = fieldBytes at hbytes
+       cases hbytes
+-      rfl
++      congr 2; apply Subsingleton.elim
+     rw [he, heq, write_str_eq_ok]
+ 
+ theorem debug_c_like_enum_write_str_eq_ok_iff (f : Formatter) (s : Str)
+diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
+new file mode 100644
+index 00000000..9873c9e1
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/Reduction.lean
+@@ -0,0 +1,41 @@
++module
++import Aeneas.Bounded.Slice
++import Aeneas.Bounded.CollectionLaws
++
++/-! Standalone kernel regression for an append-heavy producer followed by
++    sequential reads. Run with lean -s 262144 -M 4096. -/
++open Aeneas.Bounded
++open alloc.vec
++
++namespace Reduction
++set_option maxRecDepth 50000
++set_option maxHeartbeats 100000000
++
++private def build : Nat → Result (Vec Nat)
++  | 0 => .ok (Vec.new Nat)
++  | n + 1 => do (← build n).push n
++
++private def scan (xs : Slice Nat) : Nat → Result Nat
++  | 0 => .ok 0
++  | n + 1 => do
++    let i := UScalar.wrap .Usize n
++    let (_, rest) ← core.slice.Slice.split_at xs i
++    let x ← xs.index_usize i
++    return (← scan xs n) + x + rest.len.val
++
++-- Each summand is i + (512 - i). Reversed order alone
++-- is caught by the independent list equality.
++theorem ordered : build 512 = .ok ⟨List.range 512, by decide +kernel⟩ := by
++  exact Eq.refl (build 512)
++
++theorem scanned : (build 512 >>= fun v => scan v 512) = .ok 262144 := by
++  exact Eq.refl (build 512 >>= fun v => scan v 512)
++
++example : (build 3 >>= fun v => v.index_usize ⟨3, by decide⟩) =
++    .fail .arrayOutOfBounds := rfl
++example : (build 3 >>= fun v => core.slice.Slice.split_at v ⟨4, by decide⟩) =
++    .fail .arrayOutOfBounds := rfl
++
++example (xs : Slice Std.U8) : alloc.slice.Slice.to_vec core.clone.CloneU8 xs = .ok xs := by
++  exact alloc.slice.Slice.to_vec_eq_self_iff.mpr (fun _ _ => rfl)
++end Reduction
+diff --git a/backends/lean/Aeneas/Bounded/Slice.lean b/backends/lean/Aeneas/Bounded/Slice.lean
+index 77874815..33c25a8c 100644
+--- a/backends/lean/Aeneas/Bounded/Slice.lean
++++ b/backends/lean/Aeneas/Bounded/Slice.lean
+@@ -11,8 +11,8 @@ def core.slice.Slice.split_at (xs : Slice α) (i : Std.Usize) : Result (Slice α
+     .ok (⟨xs.val.take i.val, by
+             rw [List.length_take]
+             exact Nat.lt_of_le_of_lt (Nat.min_le_right _ _) xs.bound⟩,
+-         ⟨xs.val.drop i.val, by
+-            rw [List.length_drop]
++         ⟨suffix xs.val i.val, by
++            rw [suffix_eq_drop, List.length_drop]
+             exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) xs.bound⟩)
+   else .fail .arrayOutOfBounds
+ 
+@@ -20,7 +20,7 @@ theorem split_at_spec (xs : Slice α) (i : Std.Usize) (h : i.val ≤ xs.val.leng
+     ∃ left right, core.slice.Slice.split_at xs i = .ok (left, right) ∧
+       left.val ++ right.val = xs.val ∧ left.val.length = i.val := by
+   rw [core.slice.Slice.split_at, ite_eq_left h]
+-  refine ⟨_, _, rfl, List.take_append_drop _ _, ?_⟩
++  refine ⟨_, _, rfl, by simp, ?_⟩
+   exact (List.length_take (i := i.val) (l := xs.val)).trans (Nat.min_eq_left h)
+ 
+ theorem split_at_fail (xs : Slice α) (i : Std.Usize) (e : Error) :
+-- 
+2.56.1
+

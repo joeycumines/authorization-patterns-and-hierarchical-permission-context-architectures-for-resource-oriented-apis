@@ -625,7 +625,7 @@ private theorem slice_split_at_exact {α : Type} (xs : Slice α) (i : Std.Usize)
     ∃ left right, core.slice.Slice.split_at xs i = .ok (left, right) ∧
       left.val = xs.val.take i.val ∧ right.val = xs.val.drop i.val := by
   rw [core.slice.Slice.split_at, ite_eq_left h]
-  exact ⟨_, _, rfl, rfl, rfl⟩
+  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
 
 /-- `slice_between` returns an empty slice outside the range, and otherwise
 the exact `[start, end)` byte range. -/

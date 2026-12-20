@@ -13,13 +13,14 @@ git -C toolchain/charon merge-base --is-ancestor "$(tail -1 toolchain/aeneas/cha
 ln -s ../charon toolchain/aeneas/charon
 ```
 
-The staged toolchain pins Aeneas at `a0bd042e` (parent `ab0f2177`) and
-Charon at `e9543fedb` (parent `a6031c2cc`). Both are one documented local
-delta commit beyond the upstream parents; the exact deltas are kept in
+The staged Aeneas gitlink is `bd4f5e26` over `a0bd042e` and upstream
+`ab0f2177`. Its two patches in order are
 `toolchain/patches/aeneas-a0bd042e-lean-bounded.patch` and
-`toolchain/patches/charon-e9543fedb-borrowed-arrays.patch` and verified
-byte-for-byte by `proof/extract.sh` against `git format-patch -1` of each
-pinned commit. `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
+`toolchain/patches/aeneas-reduction-scale.patch`. The Charon translator pin
+is `e9543fedb` over `a6031c2cc`, with delta
+`toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
+`proof/extract.sh` compares each patch byte-for-byte with `git format-patch -1`.
+`toolchain/aeneas/charon-pin` and its `flake.lock` pin the
 same Charon commit. The Charon submodule may sit ahead of that pin only by
 changes to Charon's own tests, which the script also checks. Rebuild both tools from these sources before extracting;
 the version check in `extract.sh` rejects mismatched binaries.
@@ -211,11 +212,10 @@ not cover later changes to `src/`:
 
 `WalkthroughCheck` uses a minimal protoc-compiled descriptor set
 (`tests/fixtures/walkthrough.pb`) with the same `suite.v1.WidgetService`
-Get/List/Update `Widget` schema and §4.6 policy/requests. A kernel reduction of
-the much larger `suite.pb` `interpret` plus four `Catalog.etag` projections
-exceeded 11 GB RSS without finishing; `suite.pb` remains exercised by the
-Rust adopter and supplemental tests. This is an explicit first missing
-implication, not a claimed kernel result. The delivered universal laws cover
+Get/List/Update `Widget` schema and §4.6 policy/requests. The historical attempt
+at the larger `suite.pb` exceeded 11 GB RSS. See [the suite reduction
+checks](Suite.md) for the separate experiment on the current translation.
+The delivered universal laws cover
 the conditional server-flow branch equations and helper subset above, the
 read lifecycle with its `ReadRoom` premise, and the existing
 policy/registration/store, freshness, wire/parser/name/pattern/privacy and
@@ -244,10 +244,10 @@ compiler binary, deployed native binary or host. Separately:
   borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `a0bd042e` over upstream `ab0f2177` (bounded Lean backend and fixes;
-  patch `toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`; pins Charon
-  revision). Risk: same local-delta risk; verification requires exact patch,
-  rebuilt binary and clean extraction.
+- Aeneas `bd4f5e26` adds bounded collection sharing to `a0bd042e`.
+  Both local changes require patch verification, a rebuilt binary and
+  clean extraction. The sharing change also requires rebuilding the Lean
+  backend and every proof that imports it.
 - Lean `v4.36.0`, mathlib manifest `fc4f59...`, OCaml 5.3.0/opam export
   `proof/ocaml.export`; pinned in lockfiles. Risk: Lean kernel version and
   mathlib dependency drift; rebuilt with no cache.

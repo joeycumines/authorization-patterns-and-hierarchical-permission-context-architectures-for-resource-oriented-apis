@@ -211,7 +211,7 @@ private theorem split_at (input : Slice Std.U8) (offset : Std.Usize)
     ∃ front rest, core.slice.Slice.split_at input offset = .ok (front, rest) ∧
       rest.val = input.val.drop offset.val := by
   rw [core.slice.Slice.split_at, ite_eq_left fits]
-  exact ⟨_, _, rfl, rfl⟩
+  exact ⟨_, _, rfl, suffix_eq_drop _ _⟩
 
 set_option maxRecDepth 8192
 set_option maxHeartbeats 4000000

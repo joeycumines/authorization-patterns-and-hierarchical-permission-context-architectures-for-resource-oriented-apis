@@ -679,10 +679,7 @@ private theorem uscalar_eq_of_val_eq {t : UScalarTy} {a b : UScalar t}
 
 private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α}
     (h : a.val = b.val) : a = b := by
-  cases a with | mk av ah =>
-  cases b with | mk bv bh =>
-  simp only [Slice.mk.injEq]
-  exact h
+  exact Slice.val_inj h
 
 theorem u8_add32_lt {b : Std.U8} (h1 : 65 ≤ b.val) (h2 : b.val ≤ 90) :
     b.val + 32 < UScalarTy.U8.size := by
@@ -2072,10 +2069,7 @@ theorem parse_gateway_path_total (raw : Slice Std.U8)
 
 private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α}
     (h : a.val = b.val) : a = b := by
-  cases a with | mk av ah =>
-  cases b with | mk bv bh =>
-  simp only [Slice.mk.injEq]
-  exact h
+  exact Slice.val_inj h
 
 private theorem uscalar_bne_eq_true_iff {t : UScalarTy} (a b : UScalar t) :
     (a != b) = true ↔ a.val ≠ b.val := by

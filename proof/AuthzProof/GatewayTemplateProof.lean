@@ -21,10 +21,7 @@ namespace AuthzProof.GatewayTemplateProof
 
 private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α}
     (h : a.val = b.val) : a = b := by
-  cases a with | mk av ah =>
-  cases b with | mk bv bh =>
-  simp only [Slice.mk.injEq]
-  exact h
+  exact Slice.val_inj h
 
 private def ListFirstAt (xs : List Std.U8) (idx : Nat) : Prop :=
   idx ≤ xs.length ∧

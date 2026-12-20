@@ -1030,7 +1030,7 @@ private theorem slice_split_at_local {α : Type} (xs : Slice α) (i : Std.Usize)
     ∃ left right, core.slice.Slice.split_at xs i = .ok (left, right) ∧
       left.val = xs.val.take i.val ∧ right.val = xs.val.drop i.val := by
   rw [core.slice.Slice.split_at, ite_eq_left h]
-  exact ⟨_, _, rfl, rfl, rfl⟩
+  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
 
 private theorem splitWitness_unique_components {method service rpc : name.Text}
     (w : SplitWitness method service rpc) {pre post : List Std.U8}

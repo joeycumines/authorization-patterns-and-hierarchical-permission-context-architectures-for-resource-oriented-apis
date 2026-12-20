@@ -9,3 +9,6 @@ require aeneas from "../toolchain/aeneas/backends/lean"
   srcDir := ".lake/translation"
 
 @[default_target] lean_lib AuthzProof
+
+-- Fixture data only. Run the expensive closed checks in separate Lean processes.
+lean_lib Suite

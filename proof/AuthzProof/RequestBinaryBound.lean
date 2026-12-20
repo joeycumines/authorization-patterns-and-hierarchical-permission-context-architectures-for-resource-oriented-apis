@@ -52,7 +52,7 @@ private theorem split_at_of_le {α : Type} (xs : Slice α) (i : Std.Usize)
     ∃ left right, core.slice.Slice.split_at xs i = .ok (left, right) ∧
       left.val = xs.val.take i.val ∧ right.val = xs.val.drop i.val := by
   rw [core.slice.Slice.split_at, ite_eq_left h]
-  exact ⟨_, _, rfl, rfl, rfl⟩
+  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
 
 private theorem split_at_val {α : Type} {xs left right : Slice α} {i : Std.Usize}
     (h : core.slice.Slice.split_at xs i = .ok (left, right)) :
@@ -61,7 +61,7 @@ private theorem split_at_val {α : Type} {xs left right : Slice α} {i : Std.Usi
   split at h
   · rename_i hle
     cases h
-    exact ⟨hle, rfl, rfl⟩
+    exact ⟨hle, rfl, suffix_eq_drop _ _⟩
   · cases h
 
 private theorem vec_index_mut_eq {α : Type} (v : alloc.vec.Vec α) (i : Std.Usize)

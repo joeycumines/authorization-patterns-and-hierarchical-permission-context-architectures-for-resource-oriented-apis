@@ -24,10 +24,7 @@ namespace AuthzProof.GatewayTemplateLiteral
 
 private theorem slice_eq_of_val_eq {α : Type} {a b : Slice α}
     (h : a.val = b.val) : a = b := by
-  cases a with | mk av ah =>
-  cases b with | mk bv bh =>
-  simp only [Slice.mk.injEq]
-  exact h
+  exact Slice.val_inj h
 
 private theorem gatewayField_eq_of_val_eq {f g : request.GatewayField}
     (hn : f.name.val = g.name.val) (hp : f.path.val = g.path.val) : f = g := by

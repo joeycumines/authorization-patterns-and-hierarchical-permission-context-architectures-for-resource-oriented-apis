@@ -1621,6 +1621,7 @@ private theorem split_at_exact {α : Type} (xs : Slice α) (i : Std.Usize)
               exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) xs.bound⟩) := by
   unfold core.slice.Slice.split_at
   rw [ite_eq_left h]
+  exact congrArg (fun t => Result.ok (_, t)) (Slice.val_inj (suffix_eq_drop _ _))
 
 private theorem take_prefix_eq {α : Type} (l : List α) (a : Slice α) (b : Slice α)
     (happ : a.val ++ b.val = l) (hlen : a.val.length = a.val.length) :

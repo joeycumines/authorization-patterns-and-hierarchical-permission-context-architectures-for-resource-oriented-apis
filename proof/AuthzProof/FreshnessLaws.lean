@@ -137,9 +137,7 @@ private theorem index_of_drop_cons (seen : Slice name.Text) (i : Std.Usize)
     rw [← List.head?_drop, hdrop]
     rfl
   obtain ⟨hlt, heq⟩ := List.getElem?_eq_some_iff.mp hhead
-  unfold Slice.index_usize
-  rw [dite_eq_left_of_eq_true (eq_true hlt)]
-  exact congrArg (fun y => Result.ok y) heq
+  exact Slice.index_usize_eq_ok_iff.mpr ⟨hlt, heq⟩
 
 private theorem body_done_true (seen : Slice name.Text) (candidate : name.Text) (i : Std.Usize)
     (h : ¬ i.val < seen.val.length) :

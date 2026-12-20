@@ -1405,7 +1405,7 @@ private theorem split_at_drop (input : Slice Std.U8) (pos : Std.Usize)
     ∃ front rest, core.slice.Slice.split_at input pos = Result.ok (front, rest) ∧
       rest.val = input.val.drop pos.val := by
   rw [core.slice.Slice.split_at, ite_eq_left h]
-  exact ⟨_, _, rfl, rfl⟩
+  exact ⟨_, _, rfl, suffix_eq_drop _ _⟩
 
 private theorem unpack_body_done (input : Slice Std.U8) (count : Std.Usize)
     (indices : alloc.vec.Vec Std.Usize) (pos : Std.Usize)
