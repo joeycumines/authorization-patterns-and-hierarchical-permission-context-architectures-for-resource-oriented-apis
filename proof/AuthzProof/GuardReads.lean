@@ -1,5 +1,6 @@
 module
 public import AuthzProof.AvailableReads
+public import AuthzProof.CatalogInterpret
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -1083,6 +1084,24 @@ theorem permission_for_gives (a : descriptor.field_guards.FieldAuthz) (r : Resou
     · intro h
       rw [h]
       exact Or.inl ⟨q, ⟨q, rfl, spec⟩, rfl⟩
+
+/-! ## Writable message graph -/
+
+def TargetField (s : Schema) (out : Vec Text) (column: descriptor.schema.Column) : Ans (Vec Text) → Prop :=
+  if column.kind.val = 11 then
+    match column.type_name with
+    | none => Refuse .InvalidField
+    | some name1 =>
+      Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none)
+        (Refuse .UnresolvedType) (Adds out name1 Ok)
+  else Ok out
+
+def DirectTargets (s : Schema) (name1 : Text) : Ans (Vec Text) → Prop :=
+  fun o =>
+    (∃ message, CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val (some message) ∧
+      Goes (TargetField s) Ok (alloc.vec.Vec.new Text) message.fields.val o) ∨
+    (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
+      o = .Err .UnresolvedType)
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
