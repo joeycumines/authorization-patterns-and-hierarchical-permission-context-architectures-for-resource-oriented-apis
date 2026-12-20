@@ -506,7 +506,7 @@ def OnlyRoot (ps : List domain.Pattern) : Prop := ps ≠ [] ∧ ∀ p ∈ ps, p.
 def BatchParent (aliases : List alias.Alias) (o : Option request.Check) : Prop :=
   match d.batch.bind (·.parent), d.requirements.val with
   | some b, r :: _ =>
-    if supplied m top ((pathOf b.target).elim [] Slice.val) = [] ∧ ¬ OnlyRoot b.patterns.val then o = none
+    if (pathOf b.target).elim [] (supplied m top ·.val) = [] ∧ ¬ OnlyRoot b.patterns.val then o = none
     else ∃ c, o = some c ∧ Made d aliases False [direct m b r.permission] [c]
   | _, _ => o = none
 
