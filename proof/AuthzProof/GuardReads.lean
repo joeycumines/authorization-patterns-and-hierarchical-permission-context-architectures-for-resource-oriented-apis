@@ -397,6 +397,74 @@ theorem iterate_done {body : σ → Result (ControlFlow σ γ)} {x : σ} {y : γ
 
 /-- One varint field of `behaviors` that carries the behavior option: the
 loop pushes its value and moves to the next field. -/
+theorem goes_skip {s : Vec Std.U64} {f : wire.Field} {tail : List wire.Field}
+    (hstep : BehaviorStep s f = Ok s) :
+    Goes BehaviorStep Ok s (f :: tail) = Goes BehaviorStep Ok s tail := by
+  funext o
+  apply propext
+  exact goes_cons fun o => by rw [hstep]; exact ⟨id, id⟩
+
+/-- The body of `behaviors` for a field whose value kind is neither a varint
+nor bytes: it only advances the index. -/
+theorem body_skip_other {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
+    {f : wire.Field} {v : wire.Value}
+    (here : column.options.fields.val[i.val]? = some f)
+    (lt : i.val < column.options.fields.val.length)
+    (jv : j.val = i.val + 1) (hv : f.value = v)
+    (kvarint : ∀ r, v ≠ .Varint r) (kbytes : ∀ b, v ≠ .Bytes b) :
+    descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (out, j)) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
+      column.options.fields i = .ok f := index_known (x := f) here
+  have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
+  unfold descriptor.field_guards.behaviors_loop.body
+  dsimp only
+  rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+  simp only [bind_ok]
+  rw [hv]
+  by_cases hnum : f.number = tag 1052
+  · simp only [hnum, ite_true]
+    cases v with
+    | Varint r => exact absurd rfl (kvarint r)
+    | Bytes b => exact absurd rfl (kbytes b)
+    | Fixed64 x => simp only [bind_ok, add, Pure.pure]
+    | Start => simp only [bind_ok, add, Pure.pure]
+    | End => simp only [bind_ok, add, Pure.pure]
+    | Fixed32 x => simp only [bind_ok, add, Pure.pure]
+  · simp only [hnum, ite_false, bind_ok, add, Pure.pure]
+
+theorem skip_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
+    {f : wire.Field} {v : wire.Value}
+    (here : column.options.fields.val[i.val]? = some f)
+    (lt : i.val < column.options.fields.val.length)
+    (jv : j.val = i.val + 1) (hv : f.value = v)
+    (kvarint : ∀ r, v ≠ .Varint r) (kbytes : ∀ b, v ≠ .Bytes b) :
+    ∃ next : Vec Std.U64,
+      descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
+      Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) :=
+  ⟨out, body_skip_other here lt jv hv kvarint kbytes,
+    goes_skip (behavior_skip out f v hv kvarint kbytes)⟩
+
+/-- A field that does not carry the behavior option: the body only advances. -/
+theorem number_skip {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
+    {f : wire.Field}
+    (here : column.options.fields.val[i.val]? = some f)
+    (lt : i.val < column.options.fields.val.length)
+    (jv : j.val = i.val + 1) (hnum : f.number ≠ tag 1052) :
+    ∃ next : Vec Std.U64,
+      descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
+      Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) := by
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
+      column.options.fields i = .ok f := index_known (x := f) here
+  have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
+  have hstep : BehaviorStep out f = Ok out := by rw [BehaviorStep, ite_eq_right hnum]
+  refine ⟨out, ?_, goes_skip hstep⟩
+  unfold descriptor.field_guards.behaviors_loop.body
+  dsimp only
+  rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+  simp only [bind_ok, hnum, ite_false, add, Pure.pure]
+
 theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
     {f : wire.Field} {value : Std.U64}
     (here : column.options.fields.val[i.val]? = some f)
