@@ -139,5 +139,178 @@ theorem Parses.append {bs ws rest ws' rest'} (a : Parses bs ws rest) (b : Parses
   | stop w => exact b
   | ok w tail ih => exact .ok w (ih b)
 
+theorem Parses.ok_iff {bs width value ws rest}
+    (word : AuthzProof.Varint.Meaning bs (.Ok (width, value))) :
+    Parses bs ws rest ↔ ∃ ws', ws = value :: ws' ∧ Parses (bs.drop width.val) ws' rest := by
+  constructor
+  · intro h
+    cases h with
+    | stop w => exact nomatch Meaning.unique w word
+    | ok w tail =>
+      cases Meaning.unique w word
+      exact ⟨_, rfl, tail⟩
+  · rintro ⟨ws', rfl, tail⟩
+    exact .ok word tail
+
+theorem Parses.not_err {bs ws err} (h : Parses bs ws []) (bad : AuthzProof.Varint.Meaning bs (.Err err))
+    (ne : bs ≠ []) : False := by
+  cases h with
+  | stop w => exact ne rfl
+  | ok w tail => exact nomatch Meaning.unique w bad
+
+theorem Parses.nil {bs ws rest} (h : Parses bs ws rest) (empty : bs = []) : ws = [] ∧ rest = [] := by
+  subst empty
+  cases h with
+  | stop _ => exact ⟨rfl, rfl⟩
+  | ok w _ => exact nomatch w
+
+/-- What the reader can still return from a state: the rest reads cleanly to
+the end, or it starts with a malformed varint after a clean prefix. -/
+def Finishes (bytes : Slice Std.U8) (out : Vec Std.U64) (offset : Std.Usize) :
+    Ans (Vec Std.U64) → Prop :=
+  fun o =>
+    (∃ ws w, Parses (bytes.val.drop offset.val) ws [] ∧ o = .Ok w ∧ w.val = out.val ++ ws) ∨
+    (∃ ws rest err, Parses (bytes.val.drop offset.val) ws rest ∧ rest ≠ [] ∧
+      AuthzProof.Varint.Meaning rest (.Err err) ∧ o = .Err .MalformedDescriptor)
+
+theorem Finishes.step {bytes : Slice Std.U8} {out : Vec Std.U64} {offset j : Std.Usize}
+    {width : Std.Usize} {value : Std.U64} {next : Vec Std.U64}
+    (word : AuthzProof.Varint.Meaning (bytes.val.drop offset.val) (.Ok (width, value)))
+    (jv : j.val = offset.val + width.val) (nv : next.val = out.val ++ [value]) :
+    Finishes bytes next j = Finishes bytes out offset := by
+  have drop : bytes.val.drop j.val = (bytes.val.drop offset.val).drop width.val := by
+    rw [jv, List.drop_drop]
+  funext o
+  apply propext
+  constructor
+  · rintro (⟨ws, w, parse, rfl, hw⟩ | ⟨ws, rest, err, parse, ne, mean, rfl⟩)
+    · have parse' : Parses ((bytes.val.drop offset.val).drop width.val) ws [] := by
+        rw [← drop]; exact parse
+      refine .inl ⟨value :: ws, w, .ok word parse', rfl, ?_⟩
+      rw [hw, nv]
+      simp only [List.append_assoc, List.singleton_append]
+    · have parse' : Parses ((bytes.val.drop offset.val).drop width.val) ws rest := by
+        rw [← drop]; exact parse
+      exact .inr ⟨value :: ws, rest, err, .ok word parse', ne, mean, rfl⟩
+  · rintro (⟨ws, w, parse, rfl, hw⟩ | ⟨ws, rest, err, parse, ne, mean, rfl⟩)
+    · obtain ⟨ws', rfl, tail⟩ := (Parses.ok_iff word).mp parse
+      refine .inl ⟨ws', w, ?_, rfl, ?_⟩
+      · rw [drop]; exact tail
+      · rw [hw, nv]
+        simp only [List.append_assoc, List.singleton_append]
+    · obtain ⟨ws', rfl, tail⟩ := (Parses.ok_iff word).mp parse
+      exact .inr ⟨ws', rest, err, by rw [drop]; exact tail, ne, mean, rfl⟩
+
+theorem unpack_scan (bytes : Slice Std.U8) (fuel : Nat) (offset : Std.Usize) (out : Vec Std.U64)
+    (le : offset.val ≤ bytes.val.length)
+    (room : out.val.length + (bytes.val.length - offset.val) < UScalarTy.Usize.size)
+    (budget : bytes.val.length - offset.val < fuel) :
+    Gives Eq (iterate (fun x : Vec Std.U64 × Std.Usize =>
+      descriptor.field_guards.unpack_behaviors_loop.body bytes x.1 x.2) fuel (out, offset))
+      (Finishes bytes out offset) := by
+  induction fuel generalizing offset out with
+  | zero => omega
+  | succ n ih =>
+    rw [iterate]
+    by_cases lt : offset.val < bytes.val.length
+    · have le' : offset.val ≤ bytes.val.length := Nat.le_of_lt lt
+      let rest : Slice Std.U8 := ⟨bytes.val.drop offset.val, by
+        have := bytes.bound
+        simp only [List.length_drop]
+        omega⟩
+      have rest_val : rest.val = bytes.val.drop offset.val := rfl
+      obtain ⟨r, run, meaning⟩ := AuthzProof.Varint.total rest
+      have split : ∃ left right : Slice Std.U8,
+          core.slice.Slice.split_at bytes offset = .ok (left, right) :=
+        ⟨_, _, by rw [core.slice.Slice.split_at, ite_eq_left le']⟩
+      obtain ⟨left, right, splitrun⟩ := split
+      have rightval : right.val = bytes.val.drop offset.val := by
+        have pairE := splitrun
+        rw [core.slice.Slice.split_at, ite_eq_left le'] at pairE
+        have pair := Result.ok.inj pairE
+        have same : suffix bytes.val offset.val = right.val := congrArg (fun p => p.2.val) pair
+        rw [suffix_eq_drop] at same
+        exact same.symm
+      have right_eq : right = rest := Slice.val_inj (by rw [rightval, rest_val])
+      unfold descriptor.field_guards.unpack_behaviors_loop.body
+      rw [ite_eq_left (show offset < Slice.len bytes from lt), splitrun]
+      simp only [bind_ok]
+      rw [right_eq, run]
+      simp only [bind_ok]
+      cases r with
+      | Ok pv =>
+        obtain ⟨width, value⟩ := pv
+        dsimp only
+        have word : AuthzProof.Varint.Meaning (bytes.val.drop offset.val) (.Ok (width, value)) := by
+          rwa [rest_val] at meaning
+        have fit := AuthzProof.Varint.Spelling.consumption word (by decide)
+        have room' : out.val.length + 1 < UScalarTy.Usize.size := by omega
+        let next : Vec Std.U64 := ⟨out.val ++ [value], by simpa using room'⟩
+        have push : alloc.vec.Vec.push out value = .ok next := alloc.vec.Vec.push_of_lt out _ room'
+        have eqlen : (bytes.val.drop offset.val).length = bytes.val.length - offset.val :=
+          List.length_drop
+        have short : width.val ≤ bytes.val.length - offset.val := by rw [← eqlen]; exact fit.2.1
+        have jbound : offset.val + width.val < UScalarTy.Usize.size := by
+          have bound := bytes.bound
+          omega
+        let j : Std.Usize := ⟨offset.val + width.val, jbound⟩
+        have add : offset + width = Result.ok j := UScalar.add_of_lt offset width jbound
+        rw [push, add]
+        simp only [bind_ok]
+        show Gives Eq (iterate (fun x : Vec Std.U64 × Std.Usize =>
+          descriptor.field_guards.unpack_behaviors_loop.body bytes x.1 x.2) n (next, j)) _
+        rw [← Finishes.step (next := next) (j := j) (jv := rfl) (nv := rfl) word]
+        exact ih j next (by dsimp [j]; omega) (by
+          dsimp [next, j]
+          simp only [List.length_append, List.length_singleton]
+          omega) (by dsimp [j]; omega)
+      | Err err =>
+        have hne : bytes.val.drop offset.val ≠ [] := by
+          intro h
+          rw [List.drop_eq_nil_iff] at h
+          omega
+        have me : AuthzProof.Varint.Meaning (bytes.val.drop offset.val) (.Err err) := by
+          rwa [rest_val] at meaning
+        show Gives Eq (.ok (.Err (.MalformedDescriptor) : Ans (Vec Std.U64))) (Finishes bytes out offset)
+        refine ⟨_, _, rfl, rfl, fun b' => ⟨?_, fun h => ?_⟩⟩
+        · rintro (⟨ws, w, parse, rfl, hw⟩ | ⟨ws, rest', err', parse, ne, mean, rfl⟩)
+          · exact (Parses.not_err parse me hne).elim
+          · rfl
+        · rw [h]
+          exact .inr ⟨[], bytes.val.drop offset.val, err, .stop me, hne, me, rfl⟩
+    · have drop : bytes.val.drop offset.val = [] := by rw [List.drop_eq_nil_iff]; omega
+      unfold descriptor.field_guards.unpack_behaviors_loop.body
+      rw [ite_eq_right (show ¬ offset < Slice.len bytes from lt)]
+      show Gives Eq (.ok (.Ok out : Ans (Vec Std.U64))) (Finishes bytes out offset)
+      have target : Finishes bytes out offset = (fun o => o = .Ok out) := by
+        funext o; apply propext; constructor
+        · rintro (⟨ws, w, parse, rfl, hw⟩ | ⟨ws, rest', err', parse, ne, mean, rfl⟩)
+          · rw [drop] at parse
+            obtain ⟨empty, _⟩ := Parses.nil parse rfl
+            rw [empty, List.append_nil] at hw
+            rw [Slice.val_inj hw]
+          · rw [drop] at parse
+            obtain ⟨empty, restEmpty⟩ := Parses.nil parse rfl
+            exact absurd restEmpty ne
+        · intro h
+          cases h
+          exact .inl ⟨[], out, (by rw [drop]; exact .stop .truncated), rfl, by rw [List.append_nil]⟩
+      rw [target]
+      exact ret rfl
+
+theorem unpack_gives (bytes : Slice Std.U8) :
+    Gives Eq (descriptor.field_guards.unpack_behaviors bytes)
+      (Finishes bytes (alloc.vec.Vec.new Std.U64) (⟨0, by decide⟩ : Std.Usize)) := by
+  unfold descriptor.field_guards.unpack_behaviors
+  have run := unpack_scan bytes UScalarTy.Usize.size ⟨0, by decide⟩ (alloc.vec.Vec.new Std.U64)
+    (by simp) (by simpa using bytes.bound) (by simpa using bytes.bound)
+  show Gives Eq (iterate (fun x : Vec Std.U64 × Std.Usize =>
+    descriptor.field_guards.unpack_behaviors_loop.body bytes x.1 x.2)
+    (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val)
+    (alloc.vec.Vec.new Std.U64, ⟨0, by decide⟩))
+    (Finishes bytes (alloc.vec.Vec.new Std.U64) ⟨0, by decide⟩)
+  simpa using run
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
+#print axioms AuthzProof.SchemaRules.unpack_gives
