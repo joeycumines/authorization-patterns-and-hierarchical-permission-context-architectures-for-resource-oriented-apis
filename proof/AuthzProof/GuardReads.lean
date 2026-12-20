@@ -1511,6 +1511,64 @@ theorem Walk.unique {s : Schema} {name1 : Text} {queue seen i} {a b : Ans Bool}
     | fail lt _ _ _ => omega
     | finish => rfl
 
+theorem extend_scan (values : Slice Text) (target : Vec Text) (i : Std.Usize) (fuel : Nat)
+    (le : i.val ≤ values.val.length)
+    (room : target.val.length + (values.val.length - i.val) < UScalarTy.Usize.size)
+    (budget : values.val.length - i.val < fuel) :
+    Gives Eq
+      (iterate (fun x : Vec Text × Std.Usize =>
+        descriptor.field_guards.extend_texts_loop.body values x.1 x.2) fuel (target, i))
+      (fun w => w.val = target.val ++ values.val.drop i.val) := by
+  induction fuel generalizing i target with
+  | zero => omega
+  | succ n ih =>
+    by_cases lt : i.val < values.val.length
+    · have idx : values.index_usize i = .ok values.val[i.val] := Slice.index_usize_of_lt values i lt
+      have room' : target.val.length + 1 < UScalarTy.Usize.size := by omega
+      let next : Vec Text := ⟨target.val ++ [values.val[i.val]], by simpa using room'⟩
+      have push : alloc.vec.Vec.push target values.val[i.val] = .ok next :=
+        alloc.vec.Vec.push_of_lt target _ room'
+      let j : Std.Usize := ⟨i.val + 1, by have := values.bound; omega⟩
+      have jv : j.val = i.val + 1 := rfl
+      have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := advance_known i j rfl
+      have body : descriptor.field_guards.extend_texts_loop.body values target i = .ok (.cont (next, j)) := by
+        unfold descriptor.field_guards.extend_texts_loop.body
+        dsimp only
+        rw [ite_eq_left (show i < Slice.len values from lt), idx]
+        simp only [bind_ok, textClone, push, add]
+      rw [iterate_step (x := (target, i)) (x' := (next, j)) body]
+      have rel : (fun (w : Vec Text) => w.val = next.val ++ values.val.drop j.val) =
+          (fun (w : Vec Text) => w.val = target.val ++ values.val.drop i.val) := by
+        rw [List.drop_eq_getElem_cons lt]
+        simp only [next, jv, List.append_assoc, List.singleton_append]
+      exact rel ▸ ih next j (by rw [jv]; omega) (by
+        dsimp [next, j]
+        simp only [List.length_append, List.length_singleton]
+        omega) (by rw [jv]; omega)
+    · have drop : values.val.drop i.val = [] := by rw [List.drop_eq_nil_iff]; omega
+      have body : descriptor.field_guards.extend_texts_loop.body values target i = .ok (.done target) := by
+        unfold descriptor.field_guards.extend_texts_loop.body
+        dsimp only
+        rw [ite_eq_right (show ¬ i < Slice.len values from lt)]
+      rw [iterate_done body]
+      refine ⟨target, target, rfl, rfl, fun b' => ⟨?_, fun h => ?_⟩⟩
+      · intro h
+        rw [drop, List.append_nil] at h
+        exact Slice.val_inj h
+      · rw [h, drop, List.append_nil]
+
+theorem extends_gives (target : Vec Text) (values : Slice Text)
+    (room : target.val.length + values.val.length < UScalarTy.Usize.size) :
+    Gives Eq (descriptor.field_guards.extend_texts target values)
+      (fun w => w.val = target.val ++ values.val) := by
+  unfold descriptor.field_guards.extend_texts
+  have run := extend_scan values target ⟨0, by decide⟩ UScalarTy.Usize.size (by simp)
+    (by simpa using room) (by simpa using values.bound)
+  show Gives Eq (iterate (fun x : Vec Text × Std.Usize =>
+    descriptor.field_guards.extend_texts_loop.body values x.1 x.2)
+    (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val) (target, ⟨0, by decide⟩)) _
+  simpa using run
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
