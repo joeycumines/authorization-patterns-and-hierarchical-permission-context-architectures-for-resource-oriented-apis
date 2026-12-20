@@ -128,3 +128,8 @@ public import AuthzProof.GuardValidation
 public import AuthzProof.CatalogRegisterResourceExact
 public import AuthzProof.SchemaDecodeColumnExact
 public import AuthzProof.RequestJsonParserComplete
+public import AuthzProof.StandardReadsShape
+public import AuthzProof.StandardReads
+public import AuthzProof.ImplementedReads
+public import AuthzProof.RpcReads
+public import AuthzProof.LocalMethodDeclared
