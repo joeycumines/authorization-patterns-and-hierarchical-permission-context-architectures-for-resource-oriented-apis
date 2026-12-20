@@ -1298,6 +1298,63 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
         ⟨fun h => by cases h with | nil h => exact h, fun h => Goes.nil h⟩
 
 
+set_option maxRecDepth 4096 in
+theorem direct_targets_gives (s : Schema) (name1 : Text) :
+    Gives Eq (descriptor.field_guards.direct_targets s name1) (DirectTargets s name1) := by
+  unfold descriptor.field_guards.direct_targets DirectTargets
+  obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s name1
+  rw [run]
+  cases found with
+  | none =>
+    simp only [bind_ok]
+    have same : ∀ o, ((∃ message, CatalogInterpret.FirstMatch (fun m : Message => m.name = name1)
+        s.messages.val (some message) ∧ Goes (TargetField s) Ok (alloc.vec.Vec.new Text) message.fields.val o) ∨
+        (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
+          o = .Err .UnresolvedType)) ↔ o = .Err .UnresolvedType := by
+      intro o
+      constructor
+      · rintro (⟨message, first, _⟩ | ⟨_, h⟩)
+        · exact (firstMatch_none_not_some spec first).elim
+        · exact h
+      · intro h
+        exact Or.inr ⟨spec, h⟩
+    exact (ret rfl).same same
+  | some m =>
+    simp only [bind_ok]
+    have scan := targets_scan (s := s) m (m.fields.val.length + 1) ⟨0, by decide⟩
+      (alloc.vec.Vec.new Text) (by simp) (by simp) (by have := m.fields.bound; omega)
+    obtain ⟨c, e⟩ := Gives.total scan
+    have notEx : Aeneas.Bounded.Result.ok c ≠ .exhausted := by simp
+    have lift : iterate (fun x : Vec Text × Std.Usize =>
+        descriptor.field_guards.direct_targets_loop.body s m x.1 x.2)
+        (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val)
+        (alloc.vec.Vec.new Text, ⟨0, by decide⟩) = .ok c := by
+      have same := iterate_same_of_le e notEx
+        (m := UScalarTy.Usize.size - (m.fields.val.length + 1))
+      rwa [Nat.add_sub_of_le (Nat.succ_le_of_lt m.fields.bound)] at same
+    rw [e] at scan
+    rw [← lift] at scan
+    have rel : Goes (TargetField s) Ok (alloc.vec.Vec.new Text)
+        (List.drop (⟨0, by decide⟩ : Std.Usize).val m.fields.val) =
+        Goes (TargetField s) Ok (alloc.vec.Vec.new Text) m.fields.val := by
+      simp
+    rw [rel] at scan
+    have same : ∀ o, ((∃ message, CatalogInterpret.FirstMatch (fun m : Message => m.name = name1)
+        s.messages.val (some message) ∧ Goes (TargetField s) Ok (alloc.vec.Vec.new Text) message.fields.val o) ∨
+        (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
+          o = .Err .UnresolvedType)) ↔
+        Goes (TargetField s) Ok (alloc.vec.Vec.new Text) m.fields.val o := by
+      intro o
+      constructor
+      · rintro (⟨message, first, go⟩ | ⟨first, _⟩)
+        · have same : message = m := FirstMatch.some_unique first spec
+          cases same
+          exact go
+        · exact (firstMatch_none_not_some first spec).elim
+      · intro go
+        exact Or.inl ⟨m, spec, go⟩
+    exact scan.same same
+
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.append_gives
 #print axioms AuthzProof.SchemaRules.varint_turn
@@ -1308,3 +1365,4 @@ end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.field_authz_gives
 #print axioms AuthzProof.SchemaRules.permission_for_gives
 #print axioms AuthzProof.SchemaRules.unpack_gives
+#print axioms AuthzProof.SchemaRules.direct_targets_gives
