@@ -455,9 +455,10 @@ theorem skip_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j :
     ∃ next : Vec Std.U64,
       descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
       Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
-        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) :=
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) ∧
+      next.val.length ≤ out.val.length + FieldWeight f :=
   ⟨out, body_skip_other here lt jv hv kvarint kbytes,
-    goes_skip (behavior_skip out f v hv kvarint kbytes)⟩
+    goes_skip (behavior_skip out f v hv kvarint kbytes), Nat.le_add_right _ _⟩
 
 /-- A field that does not carry the behavior option: the body only advances. -/
 theorem number_skip {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
@@ -468,12 +469,13 @@ theorem number_skip {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
     ∃ next : Vec Std.U64,
       descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
       Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
-        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) := by
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) ∧
+      next.val.length ≤ out.val.length + FieldWeight f := by
   have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
       column.options.fields i = .ok f := index_known (x := f) here
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
   have hstep : BehaviorStep out f = Ok out := by rw [BehaviorStep, ite_eq_right hnum]
-  refine ⟨out, ?_, goes_skip hstep⟩
+  refine ⟨out, ?_, goes_skip hstep, Nat.le_add_right _ _⟩
   unfold descriptor.field_guards.behaviors_loop.body
   dsimp only
   rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
@@ -490,7 +492,8 @@ theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
     ∃ next : Vec Std.U64,
       descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
       Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
-        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) := by
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) ∧
+      next.val.length ≤ out.val.length + FieldWeight f := by
   have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
       column.options.fields i = .ok f := index_known (x := f) here
   have fits : out.val.length + 1 < UScalarTy.Usize.size := by
@@ -501,7 +504,8 @@ theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
   have push : alloc.vec.Vec.push out value = .ok next := alloc.vec.Vec.push_of_lt out _ fits
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j :=
     UScalar.add_eq_ok_iff.mpr (by rw [jv])
-  refine ⟨next, ?_, ?_⟩
+  have nlen : next.val.length = out.val.length + 1 := by simp [next]
+  refine ⟨next, ?_, ?_, ?_⟩
   · unfold descriptor.field_guards.behaviors_loop.body
     dsimp only
     rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
@@ -514,6 +518,7 @@ theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
     exact ⟨fun h => by
       rcases h with ⟨w, hw, e⟩
       rw [e, show w = next from Slice.val_inj hw], fun h => ⟨next, rfl, h⟩⟩
+  · rw [nlen]; simp [FieldWeight, hv]
 
 theorem bytes_turn_ok {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
     {f : wire.Field} {bytes : Slice Std.U8} {vals : Vec Std.U64}
@@ -528,7 +533,8 @@ theorem bytes_turn_ok {column : descriptor.schema.Column} {out : Vec Std.U64} {i
     ∃ next : Vec Std.U64,
       descriptor.field_guards.behaviors_loop.body column out i = .ok (.cont (next, j)) ∧
       Goes BehaviorStep Ok out (f :: column.options.fields.val.drop j.val) =
-        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) := by
+        Goes BehaviorStep Ok next (column.options.fields.val.drop j.val) ∧
+      next.val.length ≤ out.val.length + FieldWeight f := by
   have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice wire.Field)
       column.options.fields i = .ok f := index_known (x := f) here
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
@@ -546,7 +552,12 @@ theorem bytes_turn_ok {column : descriptor.schema.Column} {out : Vec Std.U64} {i
     omega
   obtain ⟨cw, bw, ew, vw, qw⟩ := append_gives out vals.deref room'
   have cval : cw.val = out.val ++ vals.val := (qw cw).mpr vw
-  refine ⟨cw, ?_, ?_⟩
+  have clen : cw.val.length ≤ out.val.length + FieldWeight f := by
+    have plen := Parses.length parsed
+    rw [cval]
+    simp only [List.length_append, FieldWeight, hv]
+    omega
+  refine ⟨cw, ?_, ?_, clen⟩
   · unfold descriptor.field_guards.behaviors_loop.body
     dsimp only
     rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
