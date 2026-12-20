@@ -119,6 +119,7 @@ public import AuthzProof.ContextProjectExactFinal
 public import AuthzProof.GatewayRouteComplete
 public import AuthzProof.GatewayTemplateIff
 public import AuthzProof.CatalogRegisterMethodExact
+public import AuthzProof.CombineReads
 public import AuthzProof.CatalogRegisterResourceExact
 public import AuthzProof.SchemaDecodeColumnExact
 public import AuthzProof.RequestJsonParserComplete
