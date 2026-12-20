@@ -489,7 +489,7 @@ theorem files_give {s : Schema} (linked : Linked s) (available : Vec Resource)
   · simpa using room
 
 theorem available_gives {s : Schema} (linked : Linked s) (own : Vec Resource)
-    (small : own.val.length ≤ 2048) :
+    (small : own.val.length ≤ 2048 * 1099511627776) :
     Gives Eq (descriptor.register.Schema.available_resources s (alloc.vec.Vec.deref own))
       (AvailableResources s own) := by
   unfold descriptor.register.Schema.available_resources AvailableResources
@@ -507,13 +507,13 @@ theorem available_gives {s : Schema} (linked : Linked s) (own : Vec Resource)
   rw [run]
   simp only [bind_ok]
   have mroom : own.val.length + s.messages.val.length < UScalarTy.Usize.size := by
-    have big : 2048 + 1099511627776 < UScalarTy.Usize.size := by decide
+    have big : 2048 * 1099511627776 + 1099511627776 < UScalarTy.Usize.size := by decide
     have := linked.wide.messages
     omega
   refine tries_state (V := Eq) (messages_give linked own mroom) (fun rs hmsg => ?_) (fun e st => ?_)
   · simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     have froom : rs.val.length + s.files.val.length * 16777216 < UScalarTy.Usize.size := by
-      have big : (2048 + 1099511627776) + 16777216 * 16777216 < UScalarTy.Usize.size := by decide
+      have big : (2048 * 1099511627776 + 1099511627776) + 16777216 * 16777216 < UScalarTy.Usize.size := by decide
       have mlen := messages_length rs hmsg
       have few := linked.few
       have wide := linked.wide.messages
