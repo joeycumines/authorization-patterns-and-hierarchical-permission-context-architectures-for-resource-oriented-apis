@@ -103,4 +103,127 @@ def ServiceDecl (file : Std.Usize) (package : Text) (s : Schema) (d : Record) : 
 def Services (file : Std.Usize) (package : Text) (r : Record) (s : Schema) : Ans Schema → Prop :=
   Then (Kids r (tag 6)) fun ds => Goes (ServiceDecl file package) Ok s ds.val
 
+/-! ## Fields -/
+
+/-- The number that field `n` of a record holds, or 0. -/
+def num (r : Record) (n : Std.U32) : Nat := (numberVal r n).val
+
+/-- 1 for a single field, 2 for a required one, 3 for a repeated one. -/
+def label (r : Record) : Nat := match integerVal r (tag 4) with
+  | none => 1
+  | some n => n.val
+
+/-- Groups, required fields and defaults belong to proto2. -/
+def Proto2Only (r : Record) : Prop := num r (tag 5) = 10 ∨ label r = 2 ∨ Has r (tag 7)
+
+/-- A field number out of range or reserved, an unknown label or type, or an extendee where none belongs. -/
+def Malformed (r : Record) (extension : Bool) : Prop :=
+  num r (tag 3) = 0 ∨ 536870911 < num r (tag 3) ∨ (19000 ≤ num r (tag 3) ∧ num r (tag 3) ≤ 19999) ∨
+  ¬ (label r = 1 ∨ label r = 3) ∨ num r (tag 5) = 0 ∨ 18 < num r (tag 5) ∨ ¬ (extension = true ↔ Has r (tag 2))
+
+/-- Messages and enums name their type, and other fields name none. -/
+def FieldType (r : Record) : Ans (Option Text) → Prop :=
+  Pick (num r (tag 5) = 11 ∨ num r (tag 5) = 14) (Then (TypeName r (tag 6)) fun t => Ok (some t)) <|
+  Then (Record.StringMeaning r (tag 6)) fun t => Pick (t.val = []) (Ok none) (Refuse .InvalidField)
+
+/-- A field that stands alone in a group made up for it. -/
+def Synthetic (r : Record) : Prop := num r (tag 17) ≠ 0
+
+/-- A field in a group that cannot be. -/
+def BadGroup (r : Record) (groups : List Text) (extension : Bool) : Prop :=
+  match integerVal r (tag 9) with
+  | none => False
+  | some n => groups.length ≤ n.val ∨ label r ≠ 1 ∨ extension = true
+
+/-- The group a field is in, unless it was made up. -/
+def group (r : Record) (groups : List Text) : Option Text :=
+  if num r (tag 17) = 0 then (integerVal r (tag 9)).bind fun n => groups[n.val]? else none
+
+/-- The JSON name given, or else the one made from the field's name. -/
+def JsonName (r : Record) (name : Text) : Ans Text → Prop :=
+  Pick (Has r (tag 10)) (Record.StringMeaning r (tag 10)) fun o => ∃ j, SchemaDecodeExact.JsonNameMeaning name j ∧ Ok j o
+
+def FieldDecl (base : Features) (groups : List Text) (proto3 extension : Bool) (r : Record) : Ans descriptor.schema.Column → Prop :=
+  Then (Local r) fun name =>
+  Pick (Proto2Only r) (Refuse .UnsupportedProto2) <|
+  Pick (Malformed r extension) (Refuse .InvalidField) <|
+  Then (FieldType r) fun type_name =>
+  Then (Merged r (tag 8)) fun options =>
+  Then (InheritMeaning base options (tag 21)) fun features =>
+  Pick (Synthetic r ∧ (proto3 = false ∨ integerVal r (tag 9) = none)) (Refuse .InvalidField) <|
+  Pick (BadGroup r groups extension) (Refuse .InvalidField) <|
+  Then (JsonName r name) fun json_name => Ok {
+    «name» := name, json_name, type_name, options
+    number := UScalar.cast .U32 (numberVal r (tag 3)), kind := UScalar.cast .U8 (numberVal r (tag 5))
+    repeated := decide (label r = 3), real_oneof := group r groups
+    explicit := decide (label r = 1) && (decide (num r (tag 5) = 11) || (integerVal r (tag 9)).isSome || features.explicit)
+    verify_utf8 := features.verify_utf8, delimited := decide (num r (tag 5) = 11) && features.delimited }
+
+/-- The groups a message declares, each named once. -/
+def Groups (r : Record) : Ans (Vec Text) → Prop :=
+  Then (Kids r (tag 8)) fun ds =>
+    Goes (fun names d => Then (Local d) fun n => Pick (n ∈ names.val) (Refuse .DuplicateSymbol) (Adds names n Ok)) Ok (alloc.vec.Vec.new _) ds.val
+
+/-- A field has its own name and number, and a made-up group has one member. -/
+def NextField (base : Features) (proto3 : Bool) (groups : Vec Text) (all : Vec Record) (fs : Vec descriptor.schema.Column) (d : Record) :
+    Ans (Vec descriptor.schema.Column) → Prop :=
+  Then (FieldDecl base groups.val proto3 false d) fun f =>
+  Then (Pick (Synthetic d) (SyntheticMeaning all (numberVal d (tag 9))) (Ok ())) fun _ =>
+  Pick ((∃ g ∈ fs.val, g.name = f.name ∨ g.number = f.number) ∨ f.name ∈ groups.val) (Refuse .DuplicateSymbol) <|
+  Adds fs f Ok
+
+/-- The fields a message declares. -/
+def Fields (base : Features) (proto3 : Bool) (r : Record) : Ans (Vec descriptor.schema.Column) → Prop :=
+  Pick (4096 < (Record.occurrences r.fields.val (tag 2)).length) (Refuse .TooManyFields) <|
+  Then (Groups r) fun groups => Then (Kids r (tag 2)) fun ds => Goes (NextField base proto3 groups ds) Ok (alloc.vec.Vec.new _) ds.val
+
+/-- One extension, of the message it names. -/
+def ExtensionDecl (file : Std.Usize) (base : Features) (proto3 : Bool) (s : Schema) (d : Record) : Ans Schema → Prop :=
+  Then (TypeName d (tag 2)) fun target => Then (FieldDecl base [] proto3 true d) fun field =>
+  Adds s.extensions { file, target, field } fun v => Ok { s with extensions := v }
+
+/-- The extensions that field `n` of a file or message declares. -/
+def Extensions (file : Std.Usize) (base : Features) (proto3 : Bool) (r : Record) (n : Std.U32) (s : Schema) : Ans Schema → Prop :=
+  Then (Kids r n) fun ds => Goes (ExtensionDecl file base proto3) Ok s ds.val
+
+/-! ## Messages -/
+
+/-- The messages that field `n` of a record declares wait behind those already waiting. -/
+def Nested (waiting : Vec Declaration) (parent : Text) (features : Features) (r : Record) (n : Std.U32) : Ans (Vec Declaration) → Prop :=
+  Then (Kids r n) fun ds o => ∃ w : Vec Declaration, w.val = waiting.val ++ ds.val.map (fun record => { parent := parent, features := features, record := record }) ∧ Ok w o
+
+/-- One message. Those inside it wait for the next level, and none may be inside the 64th. -/
+def MessageDecl (file : Std.Usize) (base : Features) (proto3 : Bool) (depth : Nat) (s : Schema × Vec Declaration) (d : Declaration) :
+    Ans (Schema × Vec Declaration) → Prop :=
+  Pick (depth = 64 ∧ Has d.record (tag 3)) (Refuse .TooDeep) <|
+  Then (Local d.record) fun n => Named d.parent n fun name =>
+  Then (CheckSymbolMeaning s.1 name) fun _ =>
+  Then (Merged d.record (tag 7)) fun options =>
+  Then (InheritMeaning d.features options (tag 12)) fun features =>
+  Then (Fields features proto3 d.record) fun fields =>
+  Then (Nested s.2 name features d.record (tag 3)) fun waiting =>
+  Then (Enums name base d.record (tag 4) s.1) fun s =>
+  Then (Extensions file features proto3 d.record (tag 6) s) fun s =>
+  Adds s.messages { file, «name» := name, fields, map_entry := numberVal options (tag 7) != ⟨0, by decide⟩, options } fun v =>
+  Ok ({ s with messages := v }, waiting)
+
+/-- The messages at one depth, in order. -/
+def Level (file : Std.Usize) (base : Features) (proto3 : Bool) (depth : Nat) (s : Schema) (ds : List Declaration) :
+    Ans (Schema × Vec Declaration) → Prop :=
+  Goes (MessageDecl file base proto3 depth) Ok (s, alloc.vec.Vec.new _) ds
+
+/-- Level after level, until no message is waiting. -/
+inductive Levels (file : Std.Usize) (base : Features) (proto3 : Bool) : Nat → Schema → List Declaration → Ans Schema → Prop
+  | nil {depth s} : Levels file base proto3 depth s [] (.Ok s)
+  | err {depth s d ds e} : Level file base proto3 (depth + 1) s (d :: ds) (.Err e) → Levels file base proto3 depth s (d :: ds) (.Err e)
+  | next {depth s s' d ds waiting o} : Level file base proto3 (depth + 1) s (d :: ds) (.Ok (s', waiting)) →
+      Levels file base proto3 (depth + 1) s' waiting.val o → Levels file base proto3 depth s (d :: ds) o
+
+/-- The enums, extensions and messages of a file. -/
+def Types (file : Std.Usize) (package : Text) (r : Record) (base : Features) (proto3 : Bool) (s : Schema) : Ans Schema → Prop :=
+  Then (Enums package base r (tag 5) s) fun s =>
+  Then (Extensions file base proto3 r (tag 7) s) fun s =>
+  Then (Nested (alloc.vec.Vec.new _) package base r (tag 4)) fun ds =>
+  Levels file base proto3 0 s ds.val
+
 end AuthzProof.SchemaRules

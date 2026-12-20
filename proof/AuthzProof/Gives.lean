@@ -158,3 +158,48 @@ theorem each {body : Iter α × σ → Result (ControlFlow (Iter α × σ) γ)} 
       | on h g => cases (q _).mp h
 end Gives
 end AuthzProof
+
+/-! ## Rewriting rules, so that a rule given in parts matches a call that repeats what follows -/
+namespace AuthzProof.Gives
+variable {α β γ δ ε : Type}
+
+theorem then_then (P : core.result.Result α ε → Prop) (Q : α → core.result.Result β ε → Prop) (R : β → core.result.Result γ ε → Prop) :
+    Then (Then P Q) R = Then P fun a => Then (Q a) R := by
+  funext o; apply propext; constructor
+  · rintro (⟨b, ⟨a, p, q⟩ | ⟨e, _, h⟩, r⟩ | ⟨e, ⟨a, p, q⟩ | ⟨e', p, h⟩, rfl⟩)
+    · exact .inl ⟨a, p, .inl ⟨b, q, r⟩⟩
+    · cases h
+    · exact .inl ⟨a, p, .inr ⟨e, q, rfl⟩⟩
+    · cases h; exact .inr ⟨e, p, rfl⟩
+  · rintro (⟨a, p, ⟨b, q, r⟩ | ⟨e, q, rfl⟩⟩ | ⟨e, p, rfl⟩)
+    · exact .inl ⟨b, .inl ⟨a, p, q⟩, r⟩
+    · exact .inr ⟨e, .inl ⟨a, p, q⟩, rfl⟩
+    · exact .inr ⟨e, .inr ⟨e, p, rfl⟩, rfl⟩
+
+theorem then_pick (p : Prop) (P Q : core.result.Result α ε → Prop) (R : α → core.result.Result β ε → Prop) :
+    Then (Pick p P Q) R = Pick p (Then P R) (Then Q R) := by
+  funext o; apply propext
+  by_cases h : p <;> simp [Then, Pick, h]
+
+theorem then_ok (a : α) (R : α → core.result.Result β ε → Prop) : Then (fun o => o = .Ok a) R = R a := by
+  funext o; apply propext; simp [Then]
+theorem then_err (e : ε) (R : α → core.result.Result β ε → Prop) : Then (fun o => o = .Err e) R = fun o => o = .Err e := by
+  funext o; apply propext; simp [Then]
+
+variable {V : γ → β → Prop} {c p q : Prop} [Decidable c] {x y : Result γ} {P Q : β → Prop}
+
+theorem pick_iff (i : c ↔ p) (hx : p → Gives V x P) (hy : ¬ p → Gives V y Q) : Gives V (if c then x else y) (Pick p P Q) := by
+  cases propext i; exact pick hx hy
+/-- The same, with the branches the other way round. -/
+theorem pick_not (i : c ↔ ¬ p) (hx : p → Gives V x P) (hy : ¬ p → Gives V y Q) : Gives V (if c then y else x) (Pick p P Q) := by
+  split
+  · rename_i h; exact (hy (i.mp h)).same fun b => ⟨fun | .inl k => (i.mp h k.1).elim | .inr k => k.2, fun k => .inr ⟨i.mp h, k⟩⟩
+  · rename_i h
+    have h' : p := Classical.byContradiction fun n => h (i.mpr n)
+    exact (hx h').same fun b => ⟨fun | .inl k => k.2 | .inr k => (k.1 h').elim, fun k => .inl ⟨h', k⟩⟩
+
+theorem pick_or : Pick (p ∨ q) P Q = Pick p P (Pick q P Q) := by
+  funext o; apply propext; by_cases h : p <;> by_cases h' : q <;> simp [Pick, h, h']
+theorem pick_true (h : p) : Pick p P Q = P := by funext o; apply propext; simp [Pick, h]
+theorem pick_false (h : ¬ p) : Pick p P Q = Q := by funext o; apply propext; simp [Pick, h]
+end AuthzProof.Gives

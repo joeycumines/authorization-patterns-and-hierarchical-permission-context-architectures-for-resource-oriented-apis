@@ -68,8 +68,8 @@ theorem merged_fit {r o : Record} {n} (fit : Fit r) (h : Merged r n (.Ok o)) : F
 
 theorem kids_fit {r : Record} {n ds} (fit : Fit r) (h : Kids r n (.Ok ds)) : ∀ d ∈ ds.val, Fit d := fun d mem =>
   Nat.le_trans (SchemaOptionsBound.record_messages_allCost_le (((kids_gives r n).iff _).mpr h) d mem) fit.bytes
-theorem kids_count {r : Record} {n ds} (h : Kids r n (.Ok ds)) : ds.val.length ≤ SchemaTotalBound.allCost r.fields.val :=
-  Nat.le_trans (SchemaTotalBound.record_messages_count (((kids_gives r n).iff _).mpr h)) (SchemaTotalBound.allCostAt_le_allCost _ _)
+theorem kids_count {r : Record} {n ds} (h : Kids r n (.Ok ds)) : ds.val.length ≤ SchemaTotalBound.allCostAt n r.fields.val :=
+  SchemaTotalBound.record_messages_count (((kids_gives r n).iff _).mpr h)
 
 theorem local_short {r : Record} {t} (fit : Fit r) (h : Local r (.Ok t)) : Short t :=
   local_fact (((local_gives r).iff _).mpr h) fit.small
@@ -172,7 +172,7 @@ theorem enum_wide {p b s d s' k} (h : EnumDecl p b s d (.Ok s')) (w : Wide s (k 
   constructor <;> simp [hv] <;> omega
 
 theorem enums_gives {p : Text} (b : Features) {r : Record} (n) {s : Schema} (hp : p.val.length ≤ 4294967296) (fit : Fit r)
-    (w : Wide s (SchemaTotalBound.allCost r.fields.val)) :
+    (w : Wide s (SchemaTotalBound.allCostAt n r.fields.val)) :
     Gives Settled (descriptor.schema.fields.Schema.read_enums s p r n b) (Enums p b r n s) := by
   refine tries (kids_gives r n) (fun ds hds => ?_) (by passes)
   refine each (body := fun x => descriptor.schema.fields.Schema.read_enums_loop.body p b x.1 x.2)
@@ -188,7 +188,7 @@ theorem enums_gives {p : Text} (b : Features) {r : Record} (n) {s : Schema} (hp 
     have := inv.1.enums; simp only [List.length_cons] at this; exact room (by dsimp only; omega)
   · exact fun s' h => ⟨enum_wide h inv.1, fun d m => inv.2 d (by simp [m])⟩
 
-theorem enums_wide {p b r n s s' k} (h : Enums p b r n s (.Ok s')) (w : Wide s (SchemaTotalBound.allCost r.fields.val + k)) :
+theorem enums_wide {p b r n s s' k} (h : Enums p b r n s (.Ok s')) (w : Wide s (SchemaTotalBound.allCostAt n r.fields.val + k)) :
     Wide s' k := by
   obtain ⟨ds, hds, h⟩ := Then.ok h
   have := Goes.keeps (fun xs s => Wide s (xs.length + k))
@@ -228,7 +228,7 @@ theorem service_wide {f p s d s' k} (h : ServiceDecl f p s d (.Ok s')) (w : Wide
   constructor <;> simp [hv] <;> omega
 
 theorem services_gives (f) {p : Text} {r : Record} {s : Schema} (hp : p.val.length ≤ 4294967296) (fit : Fit r)
-    (w : Wide s (SchemaTotalBound.allCost r.fields.val)) :
+    (w : Wide s (SchemaTotalBound.allCostAt (tag 6) r.fields.val)) :
     Gives Settled (descriptor.schema.files.Schema.read_services s f p r) (Services f p r s) := by
   refine tries (kids_gives r _) (fun ds hds => ?_) (by passes)
   refine each (body := fun x => descriptor.schema.files.Schema.read_services_loop.body f p x.1 x.2)
@@ -242,7 +242,7 @@ theorem services_gives (f) {p : Text} {r : Record} {s : Schema} (hp : p.val.leng
     have := inv.1.services; simp only [List.length_cons] at this; exact room (by dsimp only; omega)
   · exact fun s' h => ⟨service_wide h inv.1, fun d m => inv.2 d (by simp [m])⟩
 
-theorem services_wide {f p r s s' k} (h : Services f p r s (.Ok s')) (w : Wide s (SchemaTotalBound.allCost r.fields.val + k)) :
+theorem services_wide {f p r s s' k} (h : Services f p r s (.Ok s')) (w : Wide s (SchemaTotalBound.allCostAt (tag 6) r.fields.val + k)) :
     Wide s' k := by
   obtain ⟨ds, hds, h⟩ := Then.ok h
   have := Goes.keeps (fun xs s => Wide s (xs.length + k))
