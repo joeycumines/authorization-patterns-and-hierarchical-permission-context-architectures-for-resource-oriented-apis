@@ -91,6 +91,67 @@ theorem binding_container_iff (b : descriptor.Binding) (c : name.Text) :
       simp only [Names, hT, descriptor.Target.path, bind_ok]
       exact of_path p c
 
+/-- A path has at most one container: its scan gives one outcome. -/
+private theorem names_path {p c c' : List Std.U8}
+    (h : Scan p 0 (some c) ∨ (Scan p 0 none ∧ c = requestsBytes))
+    (h' : Scan p 0 (some c') ∨ (Scan p 0 none ∧ c' = requestsBytes)) : c = c' := by
+  rcases h with h | ⟨hn, rfl⟩ <;> rcases h' with h' | ⟨hn', rfl⟩
+  · exact Option.some.inj (scan_unique h h')
+  · exact absurd (scan_unique h hn') (by simp)
+  · exact absurd (scan_unique hn h') (by simp)
+  · rfl
+
+/-- A binding names at most one container. -/
+theorem names_unique {b : descriptor.Binding} {c c' : List Std.U8}
+    (h : Names b c) (h' : Names b c') : c = c' := by
+  cases hT : b.target with
+  | Root =>
+      simp only [Names, hT] at h h'
+      exact h.trans h'.symm
+  | Resource p =>
+      simp only [Names, hT] at h h'
+      exact names_path h h'
+  | Parent p =>
+      simp only [Names, hT] at h h'
+      exact names_path h h'
+  | ParentOf p =>
+      simp only [Names, hT] at h h'
+      exact names_path h h'
+
+/-- A path target always yields a container. -/
+theorem of_path_total (p : name.Text) :
+    ∃ c : name.Text, (do
+        let o1 ← descriptor.register.repeated_path_container p
+        match o1 with
+          | none => name.Text.Insts.CoreConvertFromShared0Str.from (Str.ofBytes [114, 101, 113, 117, 101, 115, 116, 115])
+          | some container => Result.ok container) = Result.ok c := by
+  obtain ⟨r, eq, _⟩ := repeated_path_container_exact p
+  rw [eq, bind_ok]
+  rcases r with _ | t
+  · rw [requests_text]
+    dsimp only
+    exact ⟨_, rfl⟩
+  · exact ⟨t, rfl⟩
+
+/-- Every binding yields a container: the binding names one, so `binding_container` succeeds. -/
+theorem binding_container_total (b : descriptor.Binding) :
+    ∃ c : name.Text, descriptor.register.binding_container b = Result.ok c := by
+  unfold descriptor.register.binding_container
+  cases b.target with
+  | Root =>
+      exact ⟨(Str.ofBytes [114, 101, 113, 117, 101, 115, 116, 115]).bytes,
+        by simp only [descriptor.Target.path, bind_ok, requests_text]⟩
+  | Resource p =>
+      simp only [descriptor.Target.path, bind_ok]
+      exact of_path_total p
+  | Parent p =>
+      simp only [descriptor.Target.path, bind_ok]
+      exact of_path_total p
+  | ParentOf p =>
+      simp only [descriptor.Target.path, bind_ok]
+      exact of_path_total p
+
+
 #print axioms binding_container_iff
 
 end AuthzProof.BindingContainer
