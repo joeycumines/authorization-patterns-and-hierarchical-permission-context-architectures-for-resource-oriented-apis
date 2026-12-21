@@ -96,6 +96,65 @@ theorem declares_bool_field_gives (m : descriptor.schema.Message) (n : name.Text
         cases h
         exact kd kd2
 
+/-! ## `repeated_message_name`
+
+The first repeated message field: the container of a batch's items (index.html §4.2, batch
+items are indexed from one repeated field, such as `records`). -/
+
+/-- A column is a repeated message field (kind 11, TYPE_MESSAGE). -/
+def IsRepMsg (c : descriptor.schema.Column) : Bool := c.repeated && decide (c.kind.val = 11)
+
+private theorem rep_hit {c : descriptor.schema.Column} {cs : List descriptor.schema.Column}
+    (hit : IsRepMsg c = true) :
+    descriptor.register.repeated_message_name_loop.body ⟨c :: cs⟩ = .ok (.done (some c.name)) := by
+  have both : c.repeated = true ∧ c.kind.val = 11 := by simpa [IsRepMsg] using hit
+  obtain ⟨rep, kd⟩ := both
+  have kd' : c.kind = (⟨11, by decide⟩ : Std.U8) := UScalar.val_inj kd
+  unfold descriptor.register.repeated_message_name_loop.body
+  simp [IteratorSliceIter.next_cons, rep, kd', textClone]
+
+private theorem rep_miss {c : descriptor.schema.Column} {cs : List descriptor.schema.Column}
+    (miss : IsRepMsg c = false) :
+    descriptor.register.repeated_message_name_loop.body ⟨c :: cs⟩ = .ok (.cont ⟨cs⟩) := by
+  unfold descriptor.register.repeated_message_name_loop.body
+  simp only [IteratorSliceIter.next_cons, bind_ok]
+  by_cases rep : c.repeated = true
+  · have ne : c.kind ≠ (⟨11, by decide⟩ : Std.U8) := fun h => by
+      have : IsRepMsg c = true := by simp [IsRepMsg, rep, h]
+      rw [miss] at this
+      cases this
+    simp [rep, ne]
+  · simp [rep]
+
+private theorem rep_run : ∀ (xs : List descriptor.schema.Column),
+    ∃ n, n ≤ xs.length + 1 ∧
+      Runs (fun it => descriptor.register.repeated_message_name_loop.body it) ⟨xs⟩ n
+        (.ok ((xs.find? IsRepMsg).map fun c => c.name))
+  | [] =>
+      ⟨1, by simp, Runs.done (by simp [descriptor.register.repeated_message_name_loop.body,
+        IteratorSliceIter.next_nil])⟩
+  | c :: cs => by
+      by_cases hit : IsRepMsg c = true
+      · refine ⟨1, by simp, ?_⟩
+        simp only [List.find?_cons, hit, Option.map_some]
+        exact Runs.done (rep_hit hit)
+      · have miss' : IsRepMsg c = false := by simpa using hit
+        obtain ⟨n, bound, run⟩ := rep_run cs
+        refine ⟨n + 1, by simpa using Nat.succ_le_succ bound, ?_⟩
+        simp only [List.find?_cons, miss']
+        exact Runs.cont (rep_miss miss') run
+
+/-- `Message::repeated_message_name` returns the name of the first repeated message field. -/
+theorem repeated_message_name_ok (m : descriptor.schema.Message) :
+    descriptor.register.repeated_message_name m = .ok ((m.fields.val.find? IsRepMsg).map fun c => c.name) := by
+  obtain ⟨n, bound, run⟩ := rep_run m.fields.val
+  unfold descriptor.register.repeated_message_name
+  have iter : core.slice.Slice.iter (alloc.vec.Vec.deref m.fields) = .ok ⟨m.fields.val⟩ := rfl
+  simp only [iter, bind_ok]
+  unfold descriptor.register.repeated_message_name_loop
+  exact run.iterate_eq bound
+
+#print axioms repeated_message_name_ok
 #print axioms declares_bool_field_gives
 #print axioms named_ok
 
