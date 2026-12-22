@@ -2,6 +2,7 @@ module
 public import AuthzProof.Admission
 public import AuthzProof.AdvanceClosed
 public import AuthzProof.ArchetypeSummary
+public import AuthzProof.BinderConditions
 public import AuthzProof.BinderFinalItems
 public import AuthzProof.BinderItemChecks
 public import AuthzProof.BinderWriteNames

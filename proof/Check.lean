@@ -41,6 +41,7 @@ import all AuthzProof.BinderBatch
 import all AuthzProof.BinderBody
 import all AuthzProof.BinderChecks
 import all AuthzProof.BinderChosen
+import all AuthzProof.BinderConditions
 import all AuthzProof.BinderContainer
 import all AuthzProof.BinderDefects
 import all AuthzProof.BinderDuplicates
