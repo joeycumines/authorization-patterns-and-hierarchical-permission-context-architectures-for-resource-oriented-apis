@@ -10,6 +10,7 @@ public import AuthzProof.BinderWriteTrace
 public import AuthzProof.BinderWriterExact
 public import AuthzProof.BinderWriterInput
 public import AuthzProof.CatalogEtagNested
+public import AuthzProof.CatalogMethodInputs
 public import AuthzProof.ClientHistory
 public import AuthzProof.Collect
 public import AuthzProof.ContextCodecOrdering

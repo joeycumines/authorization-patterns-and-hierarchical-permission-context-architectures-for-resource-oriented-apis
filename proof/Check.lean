@@ -73,6 +73,7 @@ import all AuthzProof.CatalogEtagNested
 import all AuthzProof.CatalogExtraLaws
 import all AuthzProof.CatalogFacts
 import all AuthzProof.CatalogFinish
+import all AuthzProof.CatalogMethodInputs
 import all AuthzProof.CatalogRegisterMethods
 import all AuthzProof.CatalogRegisterMethodsKeys
 import all AuthzProof.Ceiling
