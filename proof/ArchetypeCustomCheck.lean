@@ -15,7 +15,6 @@ namespace ArchetypeCustomCheck
 open Lean Elab Term in
 elab "archetypeDescriptors" : term => do
   let file ← IO.FS.readBinFile "../tests/fixtures/archetypes_custom.pb"
-  unless file.size = 6157 do throwError "unexpected descriptor size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 

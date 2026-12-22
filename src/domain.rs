@@ -197,18 +197,55 @@ impl Pattern {
         true
     }
 
-    /// Can this pattern name anything at or below `scope`?
-    pub fn reaches(&self, scope: &Name) -> bool {
-        if self.atoms.len() < scope.segments().len() {
+    /// Whether `scope` is structurally compatible with this pattern's prefix.
+    /// This checks segment positions only; it does not require a legal
+    /// completion within the name bounds.
+    pub(crate) fn prefix_compatible(&self, scope: &Name) -> bool {
+        if scope.segments().len() > self.atoms.len() {
             return false;
         }
         let mut i = 0;
-        for segment in scope.segments() {
+        while i < scope.segments().len() {
             if let Atom::Literal(value) = &self.atoms[i] {
-                if *segment != *value {
+                if *value != scope.segments()[i] {
                     return false;
                 }
             }
+            i += 1;
+        }
+        true
+    }
+
+    /// Can this pattern name anything at or below `scope` within the name
+    /// byte and segment limits?
+    pub fn reaches(&self, scope: &Name) -> bool {
+        if self.atoms.len() > 256 || scope.segments().len() > 256 {
+            return false;
+        }
+        if !self.prefix_compatible(scope) {
+            return false;
+        }
+        let length = scope.as_str().len();
+        if length > 65_536 {
+            return false;
+        }
+        let mut remaining = 65_536 - length;
+        let mut i = scope.segments().len();
+        while i < self.atoms.len() {
+            if i != 0 {
+                if remaining == 0 {
+                    return false;
+                }
+                remaining -= 1;
+            }
+            let need = match &self.atoms[i] {
+                Atom::Literal(value) => value.len(),
+                Atom::Id(_) => 1,
+            };
+            if need > remaining {
+                return false;
+            }
+            remaining -= need;
             i += 1;
         }
         true
@@ -300,29 +337,364 @@ impl Region {
         true
     }
 
-    /// Under a fixed prefix, a finite set of holes cannot exhaust an open
-    /// identifier. Only a hole ending before the next variable can do so.
+    /// Does the region contain at least one legal name in the pattern's
+    /// binding domain? Holes may exhaust even an open ID when the name
+    /// byte budget leaves only finitely many admissible completions.
     pub fn intersects(&self, pattern: &Pattern) -> bool {
-        if !pattern.reaches(&self.scope) {
+        let scope_depth = self.scope.segments().len();
+        let depth = pattern.atoms.len();
+        let (possible, budget, ids) = completion_budget(pattern, &self.scope);
+        if !possible {
             return false;
         }
-        let mut fixed = self.scope.segments().len();
-        while fixed < pattern.atoms.len() {
-            if let Atom::Id(_) = pattern.atoms[fixed] {
-                break;
-            }
-            fixed += 1;
-        }
-        for hole in self.holes.iter() {
-            if hole.segments().len() <= fixed
-                && (hole.covers(&self.scope) || self.scope.covers(hole))
-                && pattern.reaches(hole)
+        let mut nodes: Vec<RegionNode> = Vec::new();
+        nodes.push(RegionNode {
+            depth: 0,
+            children: Vec::new(),
+            terminal: false,
+        });
+        let mut h = 0;
+        while h < self.holes.len() {
+            let hole = &self.holes[h];
+            h += 1;
+            let hole_depth = hole.segments().len();
+            if hole_depth <= scope_depth {
+                if common_prefix(&self.scope, hole, hole_depth) {
+                    return false;
+                }
+            } else if hole_depth <= depth
+                && common_prefix(&self.scope, hole, scope_depth)
+                && hole_pattern_compatible(pattern, hole, scope_depth, hole_depth)
             {
-                return false;
+                let fixed_ids = hole_id_count(pattern, scope_depth, hole_depth);
+                if fixed_ids == 0 {
+                    return false;
+                }
+                if hole_cost(pattern, hole, scope_depth, hole_depth, budget) <= budget {
+                    insert_hole_prefix(&mut nodes, pattern, hole, scope_depth, hole_depth);
+                }
             }
         }
-        true
+        if ids == 0 {
+            return true;
+        }
+        completion_cost(&nodes, budget, ids) <= budget
     }
+}
+
+fn common_prefix(left: &Name, right: &Name, length: usize) -> bool {
+    let mut i = 0;
+    while i < length {
+        let a = &left.segments()[i];
+        let b = &right.segments()[i];
+        if a != b {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn completion_budget(pattern: &Pattern, scope: &Name) -> (bool, usize, usize) {
+    if !pattern.reaches(scope) {
+        return (false, 0, 0);
+    }
+    let mut remaining = 65_536 - scope.as_str().len();
+    let mut ids = 0usize;
+    let mut i = scope.segments().len();
+    while i < pattern.atoms.len() {
+        if i != 0 {
+            if remaining == 0 {
+                return (false, 0, 0);
+            }
+            remaining -= 1;
+        }
+        match &pattern.atoms[i] {
+            Atom::Literal(value) => {
+                if value.len() > remaining {
+                    return (false, 0, 0);
+                }
+                remaining -= value.len();
+            }
+            Atom::Id(_) => {
+                if remaining == 0 {
+                    return (false, 0, 0);
+                }
+                remaining -= 1;
+                ids += 1;
+            }
+        }
+        i += 1;
+    }
+    (true, remaining, ids)
+}
+
+fn hole_pattern_compatible(pattern: &Pattern, hole: &Name, from: usize, to: usize) -> bool {
+    let mut i = from;
+    while i < to {
+        let hole_segment = &hole.segments()[i];
+        match &pattern.atoms[i] {
+            Atom::Literal(value) => {
+                if value != hole_segment {
+                    return false;
+                }
+            }
+            Atom::Id(_) => {
+                if hole_segment.is_empty() {
+                    return false;
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+fn hole_id_count(pattern: &Pattern, from: usize, to: usize) -> usize {
+    let mut count = 0usize;
+    let mut i = from;
+    while i < to {
+        if let Atom::Id(_) = &pattern.atoms[i] {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
+
+fn hole_cost(pattern: &Pattern, hole: &Name, from: usize, to: usize, budget: usize) -> usize {
+    let mut cost = 0usize;
+    let mut i = from;
+    while i < to {
+        if let Atom::Id(_) = &pattern.atoms[i] {
+            let length = hole.segments()[i].len();
+            if length == 0 {
+                return budget + 1;
+            }
+            let extra = length - 1;
+            if extra > budget - cost {
+                return budget + 1;
+            }
+            cost += extra;
+        }
+        i += 1;
+    }
+    cost
+}
+
+fn ensure_child(nodes: &mut Vec<RegionNode>, parent: usize, label: &String) -> usize {
+    let mut child = 0;
+    while child < nodes[parent].children.len() {
+        let existing = &nodes[parent].children[child];
+        if existing.label == *label {
+            return existing.child;
+        }
+        child += 1;
+    }
+    let next = nodes.len();
+    let next_depth = nodes[parent].depth + 1;
+    nodes.push(RegionNode {
+        depth: next_depth,
+        children: Vec::new(),
+        terminal: false,
+    });
+    nodes[parent].children.push(RegionEdge {
+        label: label.clone(),
+        length: label.len(),
+        child: next,
+    });
+    next
+}
+
+fn insert_hole_prefix(
+    nodes: &mut Vec<RegionNode>,
+    pattern: &Pattern,
+    hole: &Name,
+    from: usize,
+    to: usize,
+) {
+    let mut node = 0usize;
+    let mut i = from;
+    while i < to {
+        if nodes[node].terminal {
+            return;
+        }
+        if let Atom::Id(_) = &pattern.atoms[i] {
+            let label = &hole.segments()[i];
+            node = ensure_child(nodes, node, label);
+        }
+        i += 1;
+    }
+    nodes[node].terminal = true;
+}
+
+fn node_best(
+    nodes: &[RegionNode],
+    index: usize,
+    dp: &[usize],
+    budget: usize,
+    ids: usize,
+    inf: usize,
+) -> usize {
+    if nodes[index].terminal {
+        return inf;
+    }
+    if nodes[index].depth >= ids {
+        return 0;
+    }
+    let children = &nodes[index].children;
+    let mut best = escape_cost(children, budget, inf);
+    let mut e = 0;
+    while e < children.len() {
+        let length = children[e].length;
+        if length != 0 {
+            let edge_cost = length - 1;
+            if edge_cost <= budget && edge_cost < best {
+                let child = children[e].child;
+                let tail = dp[child];
+                if tail <= budget - edge_cost {
+                    let total = edge_cost + tail;
+                    if total < best {
+                        best = total;
+                    }
+                }
+            }
+        }
+        e += 1;
+    }
+    best
+}
+
+fn completion_cost(nodes: &[RegionNode], budget: usize, ids: usize) -> usize {
+    let inf = budget + 1;
+    let mut dp: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < nodes.len() {
+        dp.push(inf);
+        k += 1;
+    }
+    let mut index = nodes.len();
+    while index > 0 {
+        index -= 1;
+        dp[index] = node_best(nodes, index, &dp, budget, ids, inf);
+    }
+    dp[0]
+}
+
+struct RegionEdge {
+    label: String,
+    length: usize,
+    child: usize,
+}
+
+struct RegionNode {
+    depth: usize,
+    children: Vec<RegionEdge>,
+    terminal: bool,
+}
+
+fn escape_cost(children: &[RegionEdge], budget: usize, inf: usize) -> usize {
+    let cap = children.len() + 3;
+    let max_length = budget + 1;
+    if max_length >= 1 {
+        let mut used = 0usize;
+        let mut i = 0;
+        while i < children.len() {
+            if children[i].length == 1 {
+                used += 1;
+            }
+            i += 1;
+        }
+        if used < 123 {
+            return 0;
+        }
+    }
+    if max_length >= 2 {
+        let mut used = 0usize;
+        let mut i = 0;
+        while i < children.len() {
+            if children[i].length == 2 {
+                used += 1;
+            }
+            i += 1;
+        }
+        if used < 17_544 {
+            return 1;
+        }
+    }
+    let mut wm3 = 0usize;
+    let mut wm2 = 1usize;
+    let mut wm1 = 125usize;
+    let mut w0 = 17_545usize;
+    let mut length = 3usize;
+    while length <= max_length {
+        let mut next = 0usize;
+        if w0 != 0 && next < cap {
+            if w0 > cap / 125 {
+                next = cap;
+            } else {
+                let product = w0 * 125;
+                if product > cap - next {
+                    next = cap;
+                } else {
+                    next += product;
+                }
+            }
+        }
+        if wm1 != 0 && next < cap {
+            if wm1 > cap / 1920 {
+                next = cap;
+            } else {
+                let product = wm1 * 1920;
+                if product > cap - next {
+                    next = cap;
+                } else {
+                    next += product;
+                }
+            }
+        }
+        if wm2 != 0 && next < cap {
+            if wm2 > cap / 61_440 {
+                next = cap;
+            } else {
+                let product = wm2 * 61_440;
+                if product > cap - next {
+                    next = cap;
+                } else {
+                    next += product;
+                }
+            }
+        }
+        if wm3 != 0 && next < cap {
+            if wm3 > cap / 1_048_576 {
+                next = cap;
+            } else {
+                let product = wm3 * 1_048_576;
+                if product > cap - next {
+                    next = cap;
+                } else {
+                    next += product;
+                }
+            }
+        }
+        wm3 = wm2;
+        wm2 = wm1;
+        wm1 = w0;
+        w0 = next;
+        let mut used = 0usize;
+        let mut i = 0;
+        while i < children.len() {
+            if children[i].length == length {
+                used += 1;
+            }
+            i += 1;
+        }
+        if used < next {
+            return length - 1;
+        }
+        length += 1;
+    }
+    inf
 }
 
 /// A region that cannot express the requested exclusions.

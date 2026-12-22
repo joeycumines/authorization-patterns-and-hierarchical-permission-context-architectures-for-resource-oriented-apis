@@ -34,8 +34,19 @@ Nevertheless, I caution any reader to heed the following: The AI went ham, above
 
 ## Development verification
 
-Adopters need only Rust. The proof and tooling setup lives in `proof/README.md`.
-The library in `src/` is the executable specification:
+Adopters need only Rust; Lean is never a runtime dependency. The library in
+`src/` is the executable specification. The repository's build and release
+interface is GNU Make 4.x (`gmake` on macOS):
+
+```sh
+gmake help       # complete target catalog
+gmake adopter    # build and run the outside-consumer example
+gmake test       # locked, offline Rust tests
+gmake check      # Rust, Buf/api-linter, Playwright spec checks and proof build
+gmake release    # check plus closed kernel-reduction checks
+```
+
+Adopters can also use Cargo directly:
 
 ```sh
 cargo test --locked --offline --lib
@@ -47,4 +58,6 @@ the §4.6 root-snapshot, update, revocation and refresh walkthrough. The
 supplemental end-to-end tests in `tests/supplemental/README.md`
 (`cargo test --locked --offline --test supplemental`) exercise the public API
 with a consolidated corpus, property tests and deterministic mutation testing;
-they are not the source of truth.
+they are not the source of truth. Pinned toolchain setup, fresh translation,
+proof and reduction instructions live in `proof/README.md`; the browser
+regression checks in `index.html` run through `gmake spec-check`.

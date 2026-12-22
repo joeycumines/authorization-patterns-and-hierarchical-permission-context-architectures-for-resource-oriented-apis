@@ -695,6 +695,17 @@ impl Key {
         }
         false
     }
+
+    /// Is `scope` structurally compatible with some binding pattern? This
+    /// checks the binding hierarchy without requiring a legal completion.
+    pub(crate) fn prefix_compatible(&self, scope: &Name) -> bool {
+        for pattern in self.patterns.iter() {
+            if pattern.prefix_compatible(scope) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// Exactly one logical API, including its sibling services and imports.

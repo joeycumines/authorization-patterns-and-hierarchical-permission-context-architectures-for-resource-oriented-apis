@@ -1,5 +1,14 @@
 /config.mk
 /proof/.lake/
-/target/
 /tests/adopter/target/
 __pycache__/
+target/
+.rust-out/
+*.ldflags
+*.lcov
+*.profdata
+*.profraw
+node_modules/
+tests/spec/test-results/
+tests/spec/playwright-report/
+.rust-out/fixtures/

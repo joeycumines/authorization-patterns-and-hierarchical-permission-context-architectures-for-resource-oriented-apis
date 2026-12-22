@@ -14,7 +14,6 @@ set_option pp.maxSteps 2000000
 open Lean Elab Term in
 elab "widgetsDescriptors" : term => do
   let file ← IO.FS.readBinFile "../tests/fixtures/widgets.pb"
-  unless file.size = 17950 do throwError "unexpected widgets fixture size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 

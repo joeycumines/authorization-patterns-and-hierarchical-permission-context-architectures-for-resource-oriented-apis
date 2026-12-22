@@ -1,6 +1,6 @@
 # Primitive and standard-library fidelity audit
 
-`proof/extract.sh` compares the files seen by Charon with the library sources.
+`gmake extract` (through `proof/inputs.py`) compares the files seen by Charon with the library sources.
 `proof/inputs.py` joins the LLBC declaration IDs to the Lean names in the
 translation map. Its inventory is in `proof/.lake/translation/`. A complete
 map rules out missing local bodies, not incorrect translations. In particular
@@ -96,7 +96,7 @@ the models must preserve, independently of the model proofs.
   exported scalar and tuple instantiations against ordinary Cargo metadata,
   including `(Evaluation, Fault)` at 240 and `(usize, Status)` at 128 bytes.
 - `Storage.lean` derives `userEnd = 0x00007FFFFE000000` from the arm64 Darwin
-  `MACH_VM_MAX_ADDRESS_RAW` check in `extract.sh`, and proves
+  `MACH_VM_MAX_ADDRESS_RAW` check in `gmake extract`, and proves
   `two_intervals`, `push_backed`, `extend_backed`, `frame_growth`,
   `field_copy`, `field_capacity` and `expanded_key_capacity`. `Capacity.lean`
   proves amortized-growth arithmetic and `vec_new/vec_clone/slice_to_vec/

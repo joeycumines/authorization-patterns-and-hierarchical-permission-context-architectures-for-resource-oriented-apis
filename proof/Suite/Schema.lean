@@ -1,7 +1,8 @@
 import Suite
 
 /-! Expected schema data for suite.proto and its imports. File order, field numbers,
-JSON names and options are from the protobuf FileDescriptorSet (protoc 37).
+JSON names and options are from the Buf-generated FileDescriptorSet with the pinned
+googleapis dependency.
 The metamodel contributes a file but no application symbols. Messages are
 in breadth-first declaration order. The suite uses Editions explicit presence
 except for summary and repeated fields. The imports use proto3. -/
@@ -157,19 +158,19 @@ def google_protobuf_BytesValueFields : Slice Column :=
 
 def suite_v1_WidgetFields : Slice Column :=
   ⟨[
-    ⟨t%"name", t%"name", ⟨1, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Varint ⟨8, by decide⟩⟩], by decide⟩⟩⟩,
+    ⟨t%"name", t%"name", ⟨1, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Bytes (Str.ofBytes [8]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"display_name", t%"displayName", ⟨2, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨51003, by decide⟩, .Bytes (Str.ofBytes [8, 1, 18, 14, 115, 101, 116, 68, 105, 115, 112, 108, 97, 121, 78, 97, 109, 101]).bytes⟩], by decide⟩⟩⟩,
-    ⟨t%"summary", t%"summary", ⟨3, by decide⟩, ⟨9, by decide⟩, none, false, none, false, true, false, ⟨⟨[⟨⟨21, by decide⟩, .Bytes (Str.ofBytes [8, 2]).bytes⟩, ⟨⟨51003, by decide⟩, .Bytes (Str.ofBytes [8, 1, 18, 10, 115, 101, 116, 83, 117, 109, 109, 97, 114, 121]).bytes⟩], by decide⟩⟩⟩,
+    ⟨t%"summary", t%"summary", ⟨3, by decide⟩, ⟨9, by decide⟩, none, false, none, false, true, false, ⟨⟨[⟨⟨51003, by decide⟩, .Bytes (Str.ofBytes [8, 1, 18, 10, 115, 101, 116, 83, 117, 109, 109, 97, 114, 121]).bytes⟩, ⟨⟨21, by decide⟩, .Bytes (Str.ofBytes [8, 2]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"slot", t%"slot", ⟨4, by decide⟩, ⟨9, by decide⟩, none, false, (some t%"placement"), true, true, false, noOpts⟩,
     ⟨t%"owner", t%"owner", ⟨5, by decide⟩, ⟨9, by decide⟩, none, false, (some t%"placement"), true, true, false, ⟨⟨[⟨⟨51003, by decide⟩, .Bytes (Str.ofBytes [8, 2, 18, 8, 115, 101, 116, 79, 119, 110, 101, 114]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"items", t%"items", ⟨6, by decide⟩, ⟨11, by decide⟩, (some t%"suite.v1.Widget.ItemsEntry"), true, none, false, true, false, noOpts⟩,
-    ⟨t%"create_time", t%"createTime", ⟨7, by decide⟩, ⟨11, by decide⟩, (some t%"google.protobuf.Timestamp"), false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Varint ⟨3, by decide⟩⟩], by decide⟩⟩⟩,
+    ⟨t%"create_time", t%"createTime", ⟨7, by decide⟩, ⟨11, by decide⟩, (some t%"google.protobuf.Timestamp"), false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Bytes (Str.ofBytes [3]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"metadata", t%"metadata", ⟨8, by decide⟩, ⟨11, by decide⟩, (some t%"suite.v1.Widget.Metadata"), false, none, true, true, false, noOpts⟩,
     ⟨t%"policy", t%"policy", ⟨9, by decide⟩, ⟨11, by decide⟩, (some t%"suite.v1.Widget.AccessPolicy"), false, none, true, true, false, noOpts⟩], by decide⟩
 
 def suite_v1_GetWidgetRequestFields : Slice Column :=
   ⟨[
-    ⟨t%"name", t%"name", ⟨1, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Varint ⟨2, by decide⟩⟩, ⟨⟨1055, by decide⟩, .Bytes (Str.ofBytes [10, 22, 119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 97, 109, 112, 108, 101, 47, 87, 105, 100, 103, 101, 116]).bytes⟩], by decide⟩⟩⟩,
+    ⟨t%"name", t%"name", ⟨1, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Bytes (Str.ofBytes [2]).bytes⟩, ⟨⟨1055, by decide⟩, .Bytes (Str.ofBytes [10, 22, 119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 97, 109, 112, 108, 101, 47, 87, 105, 100, 103, 101, 116]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"signed_count", t%"signedCount", ⟨2, by decide⟩, ⟨3, by decide⟩, none, false, none, true, true, false, noOpts⟩,
     ⟨t%"unsigned_count", t%"unsignedCount", ⟨3, by decide⟩, ⟨4, by decide⟩, none, false, none, true, true, false, noOpts⟩,
     ⟨t%"counts", t%"counts", ⟨4, by decide⟩, ⟨5, by decide⟩, none, true, none, false, true, false, noOpts⟩,
@@ -192,7 +193,7 @@ def suite_v1_GetWidgetRequestFields : Slice Column :=
 
 def suite_v1_ListWidgetsRequestFields : Slice Column :=
   ⟨[
-    ⟨t%"parent", t%"parent", ⟨1, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Varint ⟨2, by decide⟩⟩, ⟨⟨1055, by decide⟩, .Bytes (Str.ofBytes [18, 22, 119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 97, 109, 112, 108, 101, 47, 87, 105, 100, 103, 101, 116]).bytes⟩], by decide⟩⟩⟩,
+    ⟨t%"parent", t%"parent", ⟨1, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, ⟨⟨[⟨⟨1052, by decide⟩, .Bytes (Str.ofBytes [2]).bytes⟩, ⟨⟨1055, by decide⟩, .Bytes (Str.ofBytes [18, 22, 119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 97, 109, 112, 108, 101, 47, 87, 105, 100, 103, 101, 116]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"page_size", t%"pageSize", ⟨2, by decide⟩, ⟨5, by decide⟩, none, false, none, true, true, false, noOpts⟩,
     ⟨t%"page_token", t%"pageToken", ⟨3, by decide⟩, ⟨9, by decide⟩, none, false, none, true, true, false, noOpts⟩], by decide⟩
 
@@ -356,7 +357,7 @@ def services : Slice Service :=
     ⟨t%"ListWidgets", t%"suite.v1.ListWidgetsRequest", t%"suite.v1.ListWidgetsResponse", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [10, 6, 10, 4, 116, 101, 97, 109]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"CreateWidget", t%"suite.v1.CreateWidgetRequest", t%"suite.v1.Widget", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [10, 0]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"UpdateWidget", t%"suite.v1.UpdateWidgetRequest", t%"suite.v1.Widget", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [10, 0]).bytes⟩], by decide⟩⟩⟩,
-    ⟨t%"InspectWidget", t%"suite.v1.InspectWidgetRequest", t%"suite.v1.Widget", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [26, 11, 8, 1, 18, 7, 105, 110, 115, 112, 101, 99, 116, 26, 42, 8, 1, 18, 7, 99, 111, 109, 112, 97, 114, 101, 26, 5, 111, 116, 104, 101, 114, 42, 22, 119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 97, 109, 112, 108, 101, 47, 87, 105, 100, 103, 101, 116]).bytes⟩], by decide⟩⟩⟩,
+    ⟨t%"InspectWidget", t%"suite.v1.InspectWidgetRequest", t%"suite.v1.Widget", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [26, 11, 8, 1, 18, 7, 105, 110, 115, 112, 101, 99, 116, 26, 42, 8, 1, 18, 7, 99, 111, 109, 112, 97, 114, 101, 42, 22, 119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 97, 109, 112, 108, 101, 47, 87, 105, 100, 103, 101, 116, 26, 5, 111, 116, 104, 101, 114]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"SearchWidgets", t%"suite.v1.SearchWidgetsRequest", t%"suite.v1.ListWidgetsResponse", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [26, 18, 8, 1, 18, 6, 115, 101, 97, 114, 99, 104, 26, 6, 112, 97, 114, 101, 110, 116, 34, 3, 103, 101, 116]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"BatchGetWidgets", t%"suite.v1.BatchGetWidgetsRequest", t%"suite.v1.BatchGetWidgetsResponse", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [10, 0]).bytes⟩], by decide⟩⟩⟩,
     ⟨t%"BatchUpdateWidgets", t%"suite.v1.BatchUpdateWidgetsRequest", t%"suite.v1.BatchUpdateWidgetsResponse", false, false, ⟨⟨[⟨⟨51001, by decide⟩, .Bytes (Str.ofBytes [10, 0]).bytes⟩], by decide⟩⟩⟩], by decide⟩, ⟨⟨[⟨⟨51002, by decide⟩, .Bytes (Str.ofBytes [16, 1]).bytes⟩], by decide⟩⟩⟩], by decide⟩
@@ -366,7 +367,7 @@ def extensions : Slice Extension :=
     ⟨⟨1, by decide⟩, t%"authz.v1.method", t%"google.protobuf.MethodOptions", ⟨t%"method", t%"method", ⟨51001, by decide⟩, ⟨11, by decide⟩, (some t%"authz.v1.MethodAuthz"), false, none, true, true, false, noOpts⟩⟩,
     ⟨⟨1, by decide⟩, t%"authz.v1.service", t%"google.protobuf.ServiceOptions", ⟨t%"service", t%"service", ⟨51002, by decide⟩, ⟨11, by decide⟩, (some t%"authz.v1.ServiceAuthz"), false, none, true, true, false, noOpts⟩⟩,
     ⟨⟨2, by decide⟩, t%"authz.v1.field", t%"google.protobuf.FieldOptions", ⟨t%"field", t%"field", ⟨51003, by decide⟩, ⟨11, by decide⟩, (some t%"authz.v1.FieldAuthz"), false, none, true, true, false, noOpts⟩⟩,
-    ⟨⟨3, by decide⟩, t%"google.api.field_behavior", t%"google.protobuf.FieldOptions", ⟨t%"field_behavior", t%"fieldBehavior", ⟨1052, by decide⟩, ⟨14, by decide⟩, (some t%"google.api.FieldBehavior"), true, none, false, true, false, ⟨⟨[⟨⟨2, by decide⟩, .Varint ⟨0, by decide⟩⟩], by decide⟩⟩⟩⟩,
+    ⟨⟨3, by decide⟩, t%"google.api.field_behavior", t%"google.protobuf.FieldOptions", ⟨t%"field_behavior", t%"fieldBehavior", ⟨1052, by decide⟩, ⟨14, by decide⟩, (some t%"google.api.FieldBehavior"), true, none, false, true, false, noOpts⟩⟩,
     ⟨⟨4, by decide⟩, t%"google.api.resource_reference", t%"google.protobuf.FieldOptions", ⟨t%"resource_reference", t%"resourceReference", ⟨1055, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceReference"), false, none, true, true, false, noOpts⟩⟩,
     ⟨⟨4, by decide⟩, t%"google.api.resource_definition", t%"google.protobuf.FileOptions", ⟨t%"resource_definition", t%"resourceDefinition", ⟨1053, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceDescriptor"), true, none, false, true, false, noOpts⟩⟩,
     ⟨⟨4, by decide⟩, t%"google.api.resource", t%"google.protobuf.MessageOptions", ⟨t%"resource", t%"resource", ⟨1053, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceDescriptor"), false, none, true, true, false, noOpts⟩⟩], by decide⟩

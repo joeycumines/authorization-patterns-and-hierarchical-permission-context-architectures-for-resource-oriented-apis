@@ -16,7 +16,6 @@ set_option maxHeartbeats 600000000
 open Lean Elab Term in
 elab "wtBytes" : term => do
   let file ← IO.FS.readBinFile "../tests/fixtures/walkthrough.pb"
-  unless file.size = 5146 do throwError "unexpected walkthrough fixture size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 

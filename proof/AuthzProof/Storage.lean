@@ -19,7 +19,7 @@ namespace AuthzProof.Storage
    for the user map. Addresses below it need not be mapped. The proof only
    needs that a nonempty slice of nonzero-sized elements occupies a
    contiguous interval in that map. It does not use total free memory or
-   impose a smaller policy limit on the host. `extract.sh` checks the SDK. -/
+   impose a smaller policy limit on the host. `gmake extract` checks the SDK. -/
 abbrev userEnd : Nat := 0x00007FFFFE000000
 
 def Addressable (bytes n : Nat) : Prop :=

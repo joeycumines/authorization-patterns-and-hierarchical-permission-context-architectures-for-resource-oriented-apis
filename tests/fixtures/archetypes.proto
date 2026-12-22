@@ -142,12 +142,24 @@ service WidgetService {
     required: true
     imported_methods: [
       {
+        method: "google.longrunning.Operations/ListOperations"
+        unimplemented: true
+      },
+      {
         method: "google.longrunning.Operations/GetOperation"
         authz: { handler_policy: "operation_creator_recheck" }
         no_side_effects: true
       },
       {
+        method: "google.longrunning.Operations/DeleteOperation"
+        unimplemented: true
+      },
+      {
         method: "google.longrunning.Operations/CancelOperation"
+        unimplemented: true
+      },
+      {
+        method: "google.longrunning.Operations/WaitOperation"
         unimplemented: true
       }
     ]

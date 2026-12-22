@@ -13,28 +13,26 @@ git -C toolchain/charon merge-base --is-ancestor "$(tail -1 toolchain/aeneas/cha
 ln -s ../charon toolchain/aeneas/charon
 ```
 
-The staged Aeneas gitlink is `2e0d312a` over `bd4f5e26`, `a0bd042e` and upstream
-`ab0f2177`. Its three patches in order are
+The pinned Aeneas gitlink is `448b26f4` over `2e0d312a`, `bd4f5e26`,
+`a0bd042e` and upstream `ab0f2177`. Its four patches in order are
 `toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`,
-`toolchain/patches/aeneas-reduction-scale.patch` and
-`toolchain/patches/aeneas-stack-reduction.patch`. The Charon translator pin
-is `e9543fedb` over `a6031c2cc`, with delta
+`toolchain/patches/aeneas-reduction-scale.patch`,
+`toolchain/patches/aeneas-stack-reduction.patch` and
+`toolchain/patches/aeneas-bounded-collections.patch`. The last records the
+full indexed diff of `448b26f4` against `2e0d312a`, including bounded
+strings, UTF-8 operations, membership and skew-list storage. The Charon
+translator pin is `e9543fedb` over `a6031c2cc`, with delta
 `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
-`proof/extract.sh` compares each of those patches byte-for-byte with `git format-patch -1`.
-The bounded collection, string and trait changes are an additional source
-overlay, not part of `2e0d312a`. Apply it **once**, before building, in a
-fresh checkout:
+`gmake toolchain.check` compares every patch byte-for-byte with its commit
+diff and rejects any local source change or untracked file in either checkout.
+The bounded backend is part of the pinned commits; do not apply the patch
+again.
 
-```sh
-patch -d toolchain/aeneas -p1 < toolchain/patches/aeneas-bounded-collections.patch
-```
-
-Extraction compares the complete working-tree delta with the overlay,
-including its new files, without requiring that any changes be staged.
 `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
 same Charon commit. The Charon submodule may sit ahead of that pin only by
-changes to Charon's own tests, which the script also checks. Rebuild both tools from these sources before extracting;
-the version check in `extract.sh` rejects mismatched binaries.
+changes to Charon's own tests, which `gmake toolchain.check` also checks.
+Rebuild both tools from these sources before extracting; `gmake toolchain.check`
+rejects mismatched binaries.
 
 Aeneas builds against Charon's OCaml reader through `src/charon`. The
 relative link is local to the checkout; create it once. `make setup-charon`
@@ -79,36 +77,23 @@ distinguish edits at the same revision.
 ## Translation
 
 ```sh
-set -eu
-cargo fetch --locked
-unset MIRI_SYSROOT
-cargo miri setup --print-sysroot
-proof/extract.sh
-(
-  cd proof
-  export CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1
-  lake -R --no-cache --rehash --wfail build Generated AuthzProof
-  lake --no-cache env lean Check.lean
-  lake --no-cache env lean -s 262144 DescriptorCheck.lean
-  lake --no-cache env lean -s 262144 GetWidget.lean
-  lake --no-cache env lean -s 262144 ListWidgets.lean
-  for f in ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck \
-           ArchetypeOpsCheck WalkthroughCheck ServerFlowCheck; do
-    lake --no-cache env lean -s 262144 "$f.lean"
-  done
-)
+gmake extract
+gmake proof
+gmake proof.audit
+gmake proof.checks
 ```
 
-The first Miri setup fetches dependencies. `extract.sh` builds a fresh
-sysroot offline in `proof/.lake/translation/` and refuses to reuse it.
+The first Miri setup fetches dependencies. `gmake extract` builds a fresh
+sysroot offline in `proof/.lake/translation/` and refuses to reuse one.
 It compares the installed tools with the compiler and driver build outputs
 and prints their digests, the sysroot build fingerprint and the Rust command.
 Use a clean Cargo home and check the verbose flags against the ordinary
-library build. The script checks the LLBC header and screens for external
-stubs; checking the Lean dependency closure is a separate proof obligation.
-`authz.llbc` and `Generated.lean` are build outputs. Recreate them after
-changes rather than editing them. The script selects the host target and
-default Cargo build profile; other configurations need their own extraction.
+library build. The extraction target checks the LLBC header and screens for
+unresolved definitions; checking the Lean dependency closure is a separate
+proof obligation. `authz.llbc` and `Generated.lean` are build outputs.
+Recreate them after changes rather than editing them. The target selects the
+host target and default Cargo build profile; other configurations need their
+own extraction.
 
 `inputs.py` compares the embedded sources with `src/` and Aeneas's
 `translation.json` with Charon's local declaration IDs. The map refers to
@@ -182,10 +167,9 @@ not replace universal laws.
 
 ## Recorded extraction and build evidence
 
-These results are for an earlier source tree, extracted with the earlier pins
-`Aeneas 2cf291f3` and `Charon bfaa28653` (local delta patches verified byte for
-byte by `proof/extract.sh`; both binaries rebuilt from those checkouts). They do
-not cover later changes to `src/`:
+These results are for an earlier source tree, extracted with earlier pins
+(`Aeneas 2cf291f3` and `Charon bfaa28653`). They do not cover later changes to
+`src/`:
 
 - `Generated.lean` (translation output) sha256
   `675e6f3b8b490ce2514f01ac93e2dfc7e34b574b132310ad51a64e90a676e8a1`
@@ -221,8 +205,8 @@ not cover later changes to `src/`:
   (`Bounded`, `BoundedSlices`, `LoopPrefix`, `LoopExits`, `BorrowedArrays`)
   were built from the pinned toolchain sources and passed.
 
-`WalkthroughCheck` uses a minimal protoc-compiled descriptor set
-(`tests/fixtures/walkthrough.pb`) with the same `suite.v1.WidgetService`
+`WalkthroughCheck` uses a minimal Buf-generated descriptor set
+(`tests/fixtures/walkthrough.pb`, from `tests/fixtures/walkthrough.proto`) with the same `suite.v1.WidgetService`
 Get/List/Update `Widget` schema and §4.6 policy/requests. The historical attempt
 at the larger `suite.pb` exceeded 11 GB RSS. See [the suite reduction
 checks](Suite.md) for the separate experiment on the current translation.

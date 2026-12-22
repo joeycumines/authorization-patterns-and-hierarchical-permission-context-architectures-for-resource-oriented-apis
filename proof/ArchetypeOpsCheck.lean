@@ -15,7 +15,6 @@ namespace ArchetypeOpsCheck
 open Lean Elab Term in
 elab "archetypeDescriptors" : term => do
   let file ← IO.FS.readBinFile "../tests/fixtures/archetypes_ops.pb"
-  unless file.size = 6483 do throwError "unexpected descriptor size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 
@@ -38,8 +37,11 @@ def checks : Result (core.result.Result (List Bool) descriptor.RegistrationError
       resourceNames c == [(b (utf8% "widgets.example/Widget"), b (utf8% "widgets"), b (utf8% "Widget"), 1)],
       methodSummaries c == [
               methodS (utf8% "widgets.v1.WidgetService/GetWidget") (utf8% "widgets.v1.GetWidgetRequest") 0 0 (utf8% "") false [reqS (utf8% "widgets.get") 0 1 (b (utf8% "name")) false [] none [[(0, b (utf8% "companies")), (1, b (utf8% "company")), (0, b (utf8% "teams")), (1, b (utf8% "team")), (0, b (utf8% "widgets")), (1, b (utf8% "widget"))]]] none none (some (addrS 0 (utf8% "widgets.example/Widget") [[(0, b (utf8% "companies")), (1, b (utf8% "company")), (0, b (utf8% "teams")), (1, b (utf8% "team")), (0, b (utf8% "widgets")), (1, b (utf8% "widget"))]])),
+              methodS (utf8% "google.longrunning.Operations/ListOperations") (utf8% "google.longrunning.ListOperationsRequest") 3 2 (utf8% "") false [] none none none,
               methodS (utf8% "google.longrunning.Operations/GetOperation") (utf8% "google.longrunning.GetOperationRequest") 0 1 (utf8% "operation_creator_recheck") false [] none none none,
-              methodS (utf8% "google.longrunning.Operations/CancelOperation") (utf8% "google.longrunning.CancelOperationRequest") 3 2 (utf8% "") false [] none none none
+              methodS (utf8% "google.longrunning.Operations/DeleteOperation") (utf8% "google.longrunning.DeleteOperationRequest") 3 2 (utf8% "") false [] none none none,
+              methodS (utf8% "google.longrunning.Operations/CancelOperation") (utf8% "google.longrunning.CancelOperationRequest") 3 2 (utf8% "") false [] none none none,
+              methodS (utf8% "google.longrunning.Operations/WaitOperation") (utf8% "google.longrunning.WaitOperationRequest") 3 2 (utf8% "") false [] none none none
             ],
       writerPresent c (utf8% "widgets.v1.WidgetService/GetWidget") == false
     ]

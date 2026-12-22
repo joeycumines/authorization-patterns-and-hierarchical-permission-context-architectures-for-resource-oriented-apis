@@ -32,6 +32,156 @@ fn pattern_and_region_construction_enforce_hierarchy() {
 }
 
 #[test]
+fn reachability_requires_a_completion_within_the_name_limits() {
+    use authz::{Pattern, Region};
+    let pattern = Pattern::parse("a/{id}/b").unwrap();
+    let prefix = |count: usize| {
+        let value = format!("a/{}", "x".repeat(count));
+        Name::parse(&value).unwrap()
+    };
+    let impossible = prefix(65_533);
+    assert_eq!(impossible.as_str().len(), 65_535);
+    assert!(!pattern.reaches(&impossible));
+    assert!(!pattern.matches(&impossible));
+    assert!(
+        !Region::new(impossible, vec![])
+            .unwrap()
+            .intersects(&pattern)
+    );
+
+    let last = prefix(65_532);
+    assert_eq!(last.as_str().len(), 65_534);
+    assert!(pattern.reaches(&last));
+    assert!(!pattern.matches(&last));
+    assert!(
+        Region::new(last.clone(), vec![])
+            .unwrap()
+            .intersects(&pattern)
+    );
+
+    let completion = Name::parse(&format!("a/{}/b", "x".repeat(65_532))).unwrap();
+    assert_eq!(completion.as_str().len(), 65_536);
+    assert!(pattern.matches(&completion));
+    assert!(
+        Region::new(completion.clone(), vec![])
+            .unwrap()
+            .intersects(&pattern)
+    );
+    let excluded = Region::new(last.clone(), vec![completion]).unwrap();
+    assert!(!excluded.intersects(&pattern));
+
+    let too_long_prefix = prefix(65_534);
+    assert_eq!(too_long_prefix.as_str().len(), 65_536);
+    assert!(!pattern.reaches(&too_long_prefix));
+
+    let short_scope = Name::parse("a/x").unwrap();
+    let deeper_hole = Name::parse("a/x/b/extra").unwrap();
+    assert!(
+        Region::new(short_scope, vec![deeper_hole])
+            .unwrap()
+            .intersects(&pattern)
+    );
+}
+
+#[test]
+fn open_id_holes_can_exhaust_finite_remaining_choices() {
+    use authz::{Pattern, Region};
+    let pattern = Pattern::parse("a/{x}/b/{y}").unwrap();
+    let scope_count = 65_530;
+    let scope_text = format!("a/{}", "x".repeat(scope_count));
+    let scope = Name::parse(&scope_text).unwrap();
+    assert_eq!(scope.as_str().len(), 65_532);
+    let holes: Vec<Name> = (0u32..128)
+        .filter_map(char::from_u32)
+        .filter(|ch| !matches!(*ch, '.' | '-' | '%' | '/' | '\\'))
+        .map(|ch| {
+            let value = format!("{scope_text}/b/{ch}");
+            assert_eq!(value.len(), 65_536);
+            Name::parse(&value).unwrap()
+        })
+        .collect();
+    assert_eq!(holes.len(), 123);
+    assert!(pattern.reaches(&scope));
+    assert!(
+        Region::new(scope.clone(), holes[..122].to_vec())
+            .unwrap()
+            .intersects(&pattern)
+    );
+    assert!(
+        !Region::new(scope.clone(), holes.clone())
+            .unwrap()
+            .intersects(&pattern)
+    );
+
+    let roomy_text = format!("a/{}", "x".repeat(scope_count - 1));
+    let roomy = Name::parse(&roomy_text).unwrap();
+    assert_eq!(roomy.as_str().len(), 65_531);
+    let roomy_holes = holes
+        .iter()
+        .map(|hole| {
+            let segment = hole.segments()[3].clone();
+            Name::parse(&format!("{roomy_text}/b/{segment}")).unwrap()
+        })
+        .collect();
+    assert!(
+        Region::new(roomy, roomy_holes)
+            .unwrap()
+            .intersects(&pattern)
+    );
+}
+
+#[test]
+fn segment_limit_and_prefix_compatibility_are_checked_together() {
+    use authz::{Pattern, Region};
+    let mut pattern_parts = Vec::new();
+    for i in 0..128 {
+        pattern_parts.push("c".to_string());
+        pattern_parts.push(format!("{{id{i}}}"));
+    }
+    let pattern = Pattern::parse(&pattern_parts.join("/")).unwrap();
+    assert_eq!(pattern.atoms().len(), 256);
+    let mut segments = Vec::new();
+    for i in 0..255 {
+        if i % 2 == 0 {
+            segments.push("c".to_string());
+        } else if i == 1 {
+            segments.push("x".repeat(65_535 - 128 - 126 - 254));
+        } else {
+            segments.push("a".to_string());
+        }
+    }
+    let max_scope = Name::parse(&segments.join("/")).unwrap();
+    assert_eq!(max_scope.segments().len(), 255);
+    assert_eq!(max_scope.as_str().len(), 65_535);
+    assert!(!pattern.reaches(&max_scope));
+    assert!(
+        !Region::new(max_scope.clone(), vec![])
+            .unwrap()
+            .intersects(&pattern)
+    );
+    let mut smaller = segments.clone();
+    smaller[1] = "x".repeat(smaller[1].len() - 1);
+    let fitting = Name::parse(&smaller.join("/")).unwrap();
+    assert_eq!(fitting.as_str().len(), 65_534);
+    assert!(pattern.reaches(&fitting));
+    assert!(
+        Region::new(fitting.clone(), vec![])
+            .unwrap()
+            .intersects(&pattern)
+    );
+    let mut completed = smaller.clone();
+    completed.push("z".to_string());
+    let complete = Name::parse(&completed.join("/")).unwrap();
+    assert_eq!(complete.as_str().len(), 65_536);
+    assert!(pattern.matches(&complete));
+    assert!(
+        Region::new(fitting, vec![complete])
+            .unwrap()
+            .intersects(&pattern)
+    );
+}
+
+#[test]
 fn authority_stops_at_segment_boundaries() {
     let root = Name::root();
     let team = Name::parse("companies/A/teams/B").unwrap();

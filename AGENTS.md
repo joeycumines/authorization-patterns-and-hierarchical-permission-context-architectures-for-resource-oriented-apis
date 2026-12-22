@@ -1,17 +1,107 @@
-Handwritten safe Rust is the sole executable specification of v1.8 and the library adopters run. No Lean runtime.
-Read `index.html`. Derive laws and test expectations from the contracts, never from observed output.
-If readings disagree, show the user the smallest distinguishing input and both outcomes.
+# AGENTS.md
 
-Keep the public API idiomatic. Check extraction support first; if necessary, use simpler verifiable Rust internally.
-Check every reachable standard-library and dependency operation, including failure behavior. A translator model is not proof of the Rust operation.
-Verify unsupported behavior or replace it in Rust. Never assume it away or exclude it from extraction.
+## Authority and sources of truth
 
-Generate Lean afresh with pinned Charon and Aeneas from the exact library, dependencies, target and build configuration.
-In `proof/`, handwrite laws, invariants and proofs about the unedited translation. Do not reimplement the algorithms in Lean.
-Prove termination, panic freedom and the full public contract from real inputs through successive calls, including malformed bytes.
-Prove both directions for exact rules, permitted outcomes for choices, and exact acceptance for checkers.
+- This repository is the v1.8 authorization library for Google AIP-style
+  resource-oriented APIs. Adopters use the Rust crate alone; Lean is never a
+  runtime dependency.
+- Handwritten safe Rust in `Cargo.toml` and `src/` is the sole executable
+  specification. `scratch/spec.md` is the saved normative product spec,
+  `proto/authz/v1/*.proto` are the wire contracts, and `index.html` contains the
+  rules and browser regression checks. Read all of them before changing
+  behavior.
+- Keep the spec prose, inline schemas, `proto/authz/v1`, Rust and Lean laws in
+  agreement. Derive laws and test expectations from those contracts, never from
+  observed output. When readings disagree, stop and show the user the smallest
+  distinguishing input and both outcomes; only the user makes specification or
+  policy rulings.
+- Use neutral examples and configurable numeric extension numbers. Never embed
+  organization-specific names, messages or option numbers in code, tests or
+  docs; `AuthzExtensions` carries literal method/service/field numbers and the
+  package is derived from the supplied descriptors.
 
-For every concrete input and explicit environment, the Lean kernel must directly reduce the Rust-derived computation to the full result, remaining obligations, permitted effects and next state.
-Prove every bound. Exercise closed successes, refusals and boundary cases. Tests and proofs by rewriting do not substitute for reduction.
-No `sorry`, added axioms, opaque stand-ins, `native_decide`, VM results or precomputed answers.
-Identify translation, library-model, compiler and runtime assumptions separately from facts the host supplies.
+## Rust implementation and translation constraints
+
+- Keep the public API idiomatic and suitable for an outside caller. Check how
+  the exact pinned Charon/Aeneas pipeline handles an operation before relying
+  on it; if necessary, use simpler verifiable Rust internally without changing
+  the outward contract.
+- Ship `#![no_std]` + `alloc` library code with no test or verification-harness
+  dependency. Keep private layers minimal and remove pass-through abstractions.
+- Audit every reachable standard-library, intrinsic and dependency operation,
+  including failure, panic, allocation, mutation, ordering and capacity
+  behavior. A translator model's theorem is not correspondence to Rust. Verify
+  unsupported behavior or replace it in Rust; never assume it away or exclude
+  it from extraction.
+- Fix defects at their root with the smallest sound change; do not paper over
+  gaps with duplicate rule logic or compatibility wrappers. Before removing or
+  relaxing a check, guard or workaround, identify the contract, extraction
+  constraint or proof obligation it protects and preserve coverage for every
+  real invariant.
+- Never edit generated Lean. Any change to `src/`, Cargo inputs, extraction
+  flags or the pinned translators invalidates the translation and all
+  downstream proof and reduction evidence.
+
+## Build and verification
+
+- GNU Make 4.x (`gmake` on macOS) is the authoritative build, verification and
+  release interface; run `gmake help` for the target catalog. `make` on macOS
+  may be GNU Make 3.81 and is rejected. Put durable project configuration in
+  `project.mk` and machine-local overrides only in gitignored `config.mk`.
+- Do not add ad hoc shell scripts for build, extraction, fixture generation or
+  proof workflows. Put those steps in the `make/*.mk` modules. Use Buf (not
+  protoc) with the repository configs for protobuf lint/build/fixtures, and
+  run Google api-linter against the local `~/dev/google.aip.dev` checkout.
+- Run Cargo locked and offline unless fetching a newly agreed dependency. Use
+  the real browser regression checks in `index.html` through Playwright
+  (`gmake spec-check`), not by copying their logic into another harness.
+- Build and verify Lean from the pinned `toolchain/aeneas` and
+  `toolchain/charon` sources (clean checkouts; patches belong in
+  `toolchain/patches` and must match the recorded commits). Use standard host
+  tool homes; do not create project-private tool cache directories. Record
+  concrete pins, digests and fresh extraction output for any verification
+  claim.
+- `proof/` is one Lake project. Extract Lean afresh from the exact library,
+  target, dependencies and build configuration into `proof/.lake/translation/`,
+  treat it as disposable generated output, and never reimplement algorithms in
+  Lean. Handwrite laws, invariants, representation and termination proofs about
+  the unedited translation.
+- Prove termination, panic freedom, every bound and the full public contract
+  from real inputs through successive calls, including malformed bytes and
+  boundary sizes. Prove both directions for exact rules, permitted outcomes for
+  choices and exact acceptance for checkers.
+- For every concrete input and explicit environment, require direct kernel
+  reduction of the generated entry point to the complete observable result,
+  remaining obligations, permitted effects and next state. Exercise closed
+  successes, refusals and boundary cases and inspect actual normal forms.
+  Projects about an equivalent function, rewriting proofs, tests, VM evaluation
+  or precomputed answers do not substitute for reduction.
+- No `sorry`, added axioms, opaque stand-ins, `native_decide`, VM shortcuts or
+  excluded reachable behavior. Validate transitive theorem and computational
+  dependencies. Separate facts the kernel checked from assumptions about MIR,
+  translation, library models, compiler, target, runtime resources and host
+  duties (authentication, trusted descriptors, coherent observations, time,
+  revision fencing, transaction/effect enforcement).
+
+## Tests, claims and repository hygiene
+
+- Tests verify contracts; they do not define them. Never contort production
+  code to satisfy a test asserting a bug or unspecified accidental detail.
+  Modify or remove an existing test only when it demonstrably contradicts the
+  spec, a proto contract or an invariant; otherwise fix the implementation.
+- Every test or proof must fail when the Rust implementation violates its
+  contract. Use minimal, self-contained inputs and assert observable behavior.
+  Do not add meta-tests over docs, source text, other tests or internal
+  declarations to pad coverage (soundness, axiom and extraction-freshness checks
+  are distinct).
+- Never reference session-scoped artifacts (task numbers, review-round IDs,
+  finding numbers, ephemeral nicknames) in code, proofs, tests, docs or
+  commits; cite the spec clause, invariant, behavior or commit instead.
+- Keep probes, experiment notes, progress inventories and other session scratch
+  work out of tracked repository files, and keep generated outputs and build
+  products untracked. Do not modify Git history, branches, tags or toolchain
+  submodules unless the user directs it.
+- Claims such as "proven", "verified", "covered" or "supported" in docs,
+  comments or reports must reflect what is reproducible right now against the
+  current Rust source, fresh extraction and proofs. State what was run and what
+  was not.

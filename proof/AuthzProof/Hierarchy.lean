@@ -71,13 +71,18 @@ def Realizes (p : domain.Pattern) (x : Path) : Prop :=
 def Domain (patterns : List domain.Pattern) (x : Path) : Prop :=
   ∃ p ∈ patterns, Realizes p x
 
-/-- Literal agreement is meaningful even for arbitrary in-memory paths.
-    Instantiating a variable with a *legal* identifier additionally needs
-    the canonical spelling invariant. -/
+/-- Total spelling bytes of a path: segment bytes plus one slash between segments. -/
+def PathBytes (x : Path) : Nat :=
+  (x.map List.length).sum + if x.isEmpty then 0 else x.length - 1
+
+def BoundedPath (x : Path) : Prop :=
+  x.length ≤ 256 ∧ PathBytes x ≤ 65536
+
+/-- A pattern can name at least one legal completion at or below `s` within
+    the name byte and segment bounds. Instantiating a variable with a *legal*
+    identifier additionally needs the canonical spelling invariant. -/
 def Reaches (p : domain.Pattern) (s : name.Name) : Prop :=
-  s.segments.val.length ≤ p.atoms.val.length ∧
-    ∀ (i : Nat) (hi : i < s.segments.val.length) (hj : i < p.atoms.val.length) v,
-      (p.atoms.val[i]'hj) = .Literal v → (s.segments.val[i]'hi) = v
+  ∃ x : Path, Realizes p x ∧ s.segments.val.map NameFields.octets <+: x ∧ BoundedPath x
 
 def Binds (p : domain.Pattern) (x : name.Name) : Prop :=
   Reaches p x ∧ x.segments.val.length = p.atoms.val.length

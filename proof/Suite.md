@@ -1,9 +1,9 @@
 # Closed reductions on suite.pb
 
-Run `proof/reduce-suite.sh` on macOS after the [toolchain build and clean
-extraction](README.md). It needs GNU timeout (`gtimeout`). Each suite check reads
-the 24,375 bytes from disk and runs in a fresh process. The expected values
-never supply arguments to the calls under test.
+Run `gmake proof.checks` on macOS after the [toolchain build and clean
+extraction](README.md). Each suite check reads the fixture from disk and runs in
+a fresh process. The expected values never supply arguments to the calls under
+test.
 
 * `SuiteCatalogCheck.lean` compares the entire interpreted catalog with
   constructor data in `Suite/Catalog.lean` and `Suite/Schema.lean`. The schema

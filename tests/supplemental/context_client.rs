@@ -3,6 +3,7 @@ use authz::context::{
     Context, ContextError, Group, KeySet, Kind, Profile, Projection, Query, Response, Scope,
     Snapshot,
 };
+use authz::descriptor::{AccessClass, Catalog};
 
 use authz::Name;
 use authz::freshness::{ReplicaState, Revision, Source};
@@ -33,6 +34,223 @@ fn grant_policy(grant: Grant) -> Policy {
 
 fn direct_query_server() -> Server {
     server_with(widgets_catalog(), viewer_policy(nm(TEAM)))
+}
+
+fn near_limit_catalog() -> Catalog {
+    use crate::support::desc::*;
+    let widget = message_def(
+        "Widget",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(7, &resource_options(TYPE, "a/{widget}/b", "widgets"))],
+    );
+    let box_resource = message_def(
+        "Box",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options("widgets.example/Box", "a/{box}", "boxes"),
+        )],
+    );
+    let request = message_def(
+        "InspectWidgetRequest",
+        &[field_def(
+            "name",
+            1,
+            9,
+            &[rec(8, &resource_reference(TYPE))],
+        )],
+        &[],
+    );
+    let authz = requirements(&[requirement(1, "get", Some("name"), Some(TYPE), &[])]);
+    let rpc = rpc_def(
+        "InspectWidget",
+        ".etag.v1.InspectWidgetRequest",
+        ".etag.v1.Widget",
+        &[rec(4, &method_options(authz))],
+        &[],
+    );
+    let service = service_def(
+        "WidgetService",
+        &[rec(3, &service_options(DOMAIN, true))],
+        &[rpc],
+    );
+    let mut files = base_files();
+    files.push(proto3_file(
+        "api.proto",
+        "etag.v1",
+        &["authz/v1/annotations.proto", "google/api/resource.proto"],
+        &[
+            rec(4, &widget),
+            rec(4, &box_resource),
+            rec(4, &request),
+            rec(6, &service),
+        ],
+    ));
+    catalog(&file_set(&files), "etag.v1.WidgetService")
+}
+
+fn near_limit_server(anchor: &str) -> Server {
+    let scope = Name::parse(anchor).expect("near-limit anchor");
+    let mut policy = Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(scope, vec![Selector::class(TYPE, AccessClass::Read)]),
+    );
+    authz::store::Store::new(
+        near_limit_catalog(),
+        policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .and_then(|store| Server::register(store, suite_handlers(), ErrorPolicy::FailClosed))
+    .expect("near-limit server")
+}
+
+#[test]
+fn impossible_regions_emit_no_claim_and_no_discovery_witness() {
+    let impossible = format!("a/{}", "x".repeat(65_533));
+    assert_eq!(impossible.len(), 65_535);
+    let server = near_limit_server(&impossible);
+    let snap = snapshot_current("v1:auth:1:1", 2_000);
+    let at_anchor = Query {
+        service: text(DOMAIN),
+        anchors: vec![nb(&impossible)],
+        maximum: Profile::ScopedClaims,
+        floor: None,
+    };
+    let response = server
+        .query_permission_contexts(&caller(), &at_anchor, &snap)
+        .expect("Box makes the anchor a resource")
+        .into_parts()
+        .0;
+    assert!(response.key_sets.is_empty());
+    assert!(
+        response
+            .contexts
+            .iter()
+            .all(|context| context.claims.is_empty())
+    );
+
+    let mut client = client_for(near_limit_catalog(), Retention::Single);
+    let (query, ticket) = client.dispatch_root().expect("root dispatch");
+    let root_response = server
+        .query_permission_contexts(&caller(), &query, &snap)
+        .expect("root projection")
+        .into_parts()
+        .0;
+    assert!(root_response.key_sets.is_empty());
+    assert!(
+        client
+            .receive(ticket, &root_response, ts(1_000, 0))
+            .accepted()
+    );
+    assert!(
+        client
+            .at(ts(1_000, 0))
+            .discover(&Ceiling::Unrestricted)
+            .is_empty()
+    );
+
+    let mut ceiling_policy = Policy::new();
+    ceiling_policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![Selector::class(TYPE, AccessClass::Read)]),
+    );
+    ceiling_policy.ceilings.push(authz::policy::ScopedCeiling {
+        scope: nb(&impossible),
+        ceiling: Ceiling::Restricted(vec![]),
+    });
+    assert!(
+        authz::store::Store::new(
+            near_limit_catalog(),
+            ceiling_policy,
+            Projection::Indexed {
+                maximum: Profile::ScopedClaims,
+                descendant_budget: None,
+            },
+        )
+        .is_ok(),
+        "a ceiling that cannot bind the key does not conflict with a broader permit"
+    );
+
+    let fitting = format!("a/{}", "x".repeat(65_532));
+    assert_eq!(fitting.len(), 65_534);
+    let mut fitting_ceiling = Policy::new();
+    fitting_ceiling.assign_subject(
+        "alice",
+        permit(Name::root(), vec![Selector::class(TYPE, AccessClass::Read)]),
+    );
+    fitting_ceiling.ceilings.push(authz::policy::ScopedCeiling {
+        scope: nb(&fitting),
+        ceiling: Ceiling::Restricted(vec![]),
+    });
+    assert!(
+        authz::store::Store::new(
+            near_limit_catalog(),
+            fitting_ceiling,
+            Projection::Indexed {
+                maximum: Profile::ScopedClaims,
+                descendant_budget: None,
+            },
+        )
+        .is_err(),
+        "a reachable narrower ceiling rejects a broader permit"
+    );
+    let fitting_server = near_limit_server(&fitting);
+    let fitting_response = fitting_server
+        .query_permission_contexts(
+            &caller(),
+            &Query {
+                service: text(DOMAIN),
+                anchors: vec![nb(&fitting)],
+                maximum: Profile::ScopedClaims,
+                floor: None,
+            },
+            &snap,
+        )
+        .expect("valid near-limit anchor")
+        .into_parts()
+        .0;
+    assert!(
+        fitting_response
+            .contexts
+            .iter()
+            .flat_map(|context| context.claims.iter())
+            .any(|claim| claim.kind == Kind::Allow)
+    );
+    assert!(
+        fitting_response
+            .key_sets
+            .iter()
+            .flat_map(|set| set.keys.iter())
+            .any(|key| key.as_bytes() == b"widgets.get")
+    );
+
+    let mut fitting_client = client_for(near_limit_catalog(), Retention::Single);
+    let (root, fitting_ticket) = fitting_client.dispatch_root().expect("root dispatch");
+    let fitting_root = fitting_server
+        .query_permission_contexts(&caller(), &root, &snap)
+        .expect("root projection")
+        .into_parts()
+        .0;
+    assert!(
+        fitting_client
+            .receive(fitting_ticket, &fitting_root, ts(1_000, 0))
+            .accepted()
+    );
+    assert!(
+        fitting_client
+            .at(ts(1_000, 0))
+            .discover(&Ceiling::Unrestricted)
+            .iter()
+            .any(|entry| entry.rpc() == "etag.v1.WidgetService/InspectWidget")
+    );
+}
+
+fn nb(value: &str) -> Name {
+    Name::parse(value).expect("valid test name")
 }
 
 #[test]

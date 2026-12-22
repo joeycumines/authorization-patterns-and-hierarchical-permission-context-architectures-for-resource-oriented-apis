@@ -284,11 +284,11 @@ fn max_contexts() -> usize {
 fn max_claims() -> usize {
     8192
 }
-fn key_reaches(catalog: &Catalog, key: &String, scope: &Name) -> bool {
+fn key_in_hierarchy(catalog: &Catalog, key: &String, scope: &Name) -> bool {
     let Some(entry) = catalog.key(key) else {
         return true;
     };
-    entry.reaches(scope)
+    entry.prefix_compatible(scope)
 }
 
 fn key_exists(catalog: &Catalog, key: &String) -> bool {
@@ -396,12 +396,12 @@ fn key_reaches_holes(
     scope: &Name,
     start: usize,
 ) -> bool {
-    if !key_reaches(catalog, key, scope) {
+    if !key_in_hierarchy(catalog, key, scope) {
         return false;
     }
     let mut h = start;
     while h < holes.len() {
-        if !key_reaches(catalog, key, &scope_name(&holes[h])) {
+        if !key_in_hierarchy(catalog, key, &scope_name(&holes[h])) {
             return false;
         }
         h += 1;

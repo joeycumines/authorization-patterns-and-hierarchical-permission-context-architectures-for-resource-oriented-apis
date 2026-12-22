@@ -490,13 +490,15 @@ fn project_key(
             continue;
         }
         let holes = collect_sorted_holes(catalog, &cells[idx].children, &cells, &removed);
-        if profile == Profile::GrantShaped {
-            if cells[idx].kind == Kind::Allow && holes.is_empty() {
-                out.push((cells[idx].kind, cells[idx].name.clone(), holes));
-            }
-        } else if let Some(entry) = catalog.key(key) {
+        if let Some(entry) = catalog.key(key) {
             if region_nonempty(entry, &cells[idx].name, &holes) {
-                out.push((cells[idx].kind, cells[idx].name.clone(), holes));
+                if profile == Profile::GrantShaped {
+                    if cells[idx].kind == Kind::Allow && holes.is_empty() {
+                        out.push((cells[idx].kind, cells[idx].name.clone(), holes));
+                    }
+                } else {
+                    out.push((cells[idx].kind, cells[idx].name.clone(), holes));
+                }
             }
         }
         idx += 1;

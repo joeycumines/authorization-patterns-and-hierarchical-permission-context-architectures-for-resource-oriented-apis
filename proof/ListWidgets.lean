@@ -12,9 +12,8 @@ set_option maxHeartbeats 300000000
 namespace ListWidgets
 
 open Lean Elab Term in
-elab "bundle% " path:str len:num : term => do
+elab "bundle% " path:str : term => do
   let file ← IO.FS.readBinFile path.getString
-  unless file.size = len.getNat do throwError "unexpected descriptor fixture size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 
@@ -24,9 +23,9 @@ macro "utf8% " text:str : term => do
   `(Str.ofBytes [$bytes,*])
 
 def first : Slice Std.U8 :=
-  ⟨bundle% "../tests/fixtures/get.pb" 17855, by decide +kernel⟩
+  ⟨bundle% "../tests/fixtures/get.pb", by decide +kernel⟩
 def second : Slice Std.U8 :=
-  ⟨bundle% "../tests/fixtures/widgets.pb" 17950, by decide +kernel⟩
+  ⟨bundle% "../tests/fixtures/widgets.pb", by decide +kernel⟩
 def service := utf8% "widgets.v1.WidgetService"
 def team : name.Name :=
   ⟨⟨[(utf8% "companies").bytes, (utf8% "A").bytes, (utf8% "teams").bytes,

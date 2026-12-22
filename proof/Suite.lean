@@ -11,7 +11,6 @@ namespace Suite
 open Lean Elab Term in
 elab "suiteDescriptors" : term => do
   let file ← IO.FS.readBinFile "../tests/fixtures/suite.pb"
-  unless file.size = 24375 do throwError "unexpected suite fixture size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 

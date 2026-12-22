@@ -1,0 +1,7 @@
+# NEVER ADD IGNORES. Keep googleapis dependency protos out of this package's lint;
+# all repository schemas under authz/ are checked.
+---
+- included_paths:
+    - 'google/**/*.proto'
+  disabled_rules:
+    - 'all'

@@ -268,10 +268,12 @@ private theorem intersects_loop1_runs (scope : name.Name) (p : domain.Pattern) (
       · intro all x hx
         exact all x (List.mem_cons_of_mem h hx)
 
+/-- The region contains at least one legal pattern completion at or below its
+    scope that is outside every hole. -/
 def Intersects (r : domain.Region) (p : domain.Pattern) : Prop :=
-  Reaches p r.scope ∧
-    ∃ k, FixedEnd p r.scope.segments.val.length k ∧
-      ∀ h ∈ r.holes.val, ¬ BlockedHole r.scope p k h
+  ∃ x : Path, Realizes p x ∧ BoundedPath x ∧
+    r.scope.segments.val.map NameFields.octets <+: x ∧
+    ∀ h ∈ r.holes.val, ¬ h.segments.val.map NameFields.octets <+: x
 
 theorem intersects_total (r : domain.Region) (p : domain.Pattern) :
     ∃ b, domain.Region.intersects r p = .ok b ∧ (b = true ↔ Intersects r p) := by

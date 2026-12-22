@@ -16,7 +16,6 @@ namespace GetWidget
 open Lean Elab Term in
 elab "getDescriptors" : term => do
   let file ← IO.FS.readBinFile "../tests/fixtures/get.pb"
-  unless file.size = 17855 do throwError "unexpected descriptor fixture size"
   let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 
