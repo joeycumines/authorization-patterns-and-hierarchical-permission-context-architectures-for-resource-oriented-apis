@@ -1,8 +1,8 @@
 module
-public import AuthzProof.ClientGatewayLaws
+public import AuthzProof.DescriptorFrames
 public import AuthzProof.Segments
-public import AuthzProof.CatalogInterpret
-public import AuthzProof.CatalogSize
+public import AuthzProof.DescriptorBounds
+public import AuthzProof.Symbol
 
 /-!
 # Exact semantics of descriptor schema decoding
@@ -102,21 +102,21 @@ private def decAnswer (r : Result (Answer α)) (x : α) : Prop := r = .ok (.Ok x
 -- ---------------------------------------------------------------------------
 -- `qualified` and `json_name`.
 
-def Qualified (a b out : name.Text) : Prop :=
-  (a.val = [] ∧ out = b) ∨
-  (a.val ≠ [] ∧ out.val = a.val ++ (⟨46, by decide⟩ : Std.U8) :: b.val)
+def Qualified (a b out : Str) : Prop :=
+  (a.bytes.val = [] ∧ out = b) ∨
+  (a.bytes.val ≠ [] ∧ out.bytes.val = a.bytes.val ++ (⟨46, by decide⟩ : Std.U8) :: b.bytes.val)
 
-theorem Qualified.unique {a b out₁ out₂ : name.Text}
+theorem Qualified.unique {a b out₁ out₂ : Str}
     (h₁ : Qualified a b out₁) (h₂ : Qualified a b out₂) : out₁ = out₂ := by
   rcases h₁ with ⟨e₁, rfl⟩ | ⟨n₁, v₁⟩ <;> rcases h₂ with ⟨e₂, rfl⟩ | ⟨n₂, v₂⟩
   · rfl
   · exact (n₂ e₁).elim
   · exact (n₁ e₂).elim
-  · exact Slice.val_inj (v₁.trans v₂.symm)
+  · exact NameParse.str_ext (v₁.trans v₂.symm)
 
-theorem qualified_ok_iff (a b out : name.Text)
-    (room : a.val.length + 1 + b.val.length < UScalarTy.Usize.size) :
-    name.Text.qualified a b = .ok out ↔ Qualified a b out := by
+theorem qualified_ok_iff (a b out : Str)
+    (room : a.bytes.val.length + 1 + b.bytes.val.length < UScalarTy.Usize.size) :
+    descriptor.qualified a b = .ok out ↔ Qualified a b out := by
   obtain ⟨expected, eq, spec⟩ := AuthzProof.Text.qualified a b room
   rw [eq, Result.ok.injEq]
   constructor
@@ -130,15 +130,15 @@ theorem qualified_ok_iff (a b out : name.Text)
     | inr right =>
       rcases other with ⟨empty, _⟩ | ⟨_, bytes⟩
       · exact (right.1 empty).elim
-      · exact Slice.val_inj (right.2.trans bytes.symm)
+      · exact NameParse.str_ext (right.2.trans bytes.symm)
 
-theorem qualified_total (a b : name.Text)
-    (room : a.val.length + 1 + b.val.length < UScalarTy.Usize.size) :
-    ∃ out, name.Text.qualified a b = .ok out ∧ Qualified a b out := by
+theorem qualified_total (a b : Str)
+    (room : a.bytes.val.length + 1 + b.bytes.val.length < UScalarTy.Usize.size) :
+    ∃ out, descriptor.qualified a b = .ok out ∧ Qualified a b out := by
   obtain ⟨out, eq, spec⟩ := AuthzProof.Text.qualified a b room
   exact ⟨out, eq, spec⟩
 
--- `json_name`: underscore suppresses output and uppercases a following ASCII
+-- `field_name`: underscore suppresses output and uppercases a following ASCII
 -- lower-case byte once.
 
 theorem sub32_lt (b : Std.U8) : b.val - 32 < UScalarTy.U8.size := by
@@ -204,61 +204,61 @@ theorem JsonBytes.unique {upper : Bool} {xs a b : List Std.U8}
       | plain h2 notu2 t2 =>
         exact congrArg (List.cons x) (ih t1 t2)
 
-def JsonNameMeaning (t out : name.Text) : Prop :=
-  JsonBytes false t.val out.val
+def JsonNameMeaning (t out : Str) : Prop :=
+  JsonBytes false t.bytes.val out.bytes.val
 
 private theorem json_body_underscore (b : Std.U8) (rest : List Std.U8)
     (word : alloc.vec.Vec Std.U8) (upper : Bool) (h : b.val = 95) :
-    name.Text.json_name_loop.body ⟨b :: rest⟩ word upper =
+    json.field_name_loop.body ⟨b :: rest⟩ word upper =
       .ok (.cont (⟨rest⟩, word, true)) := by
   have hb : b = (⟨95, by decide⟩ : Std.U8) := UScalar.val_inj h
   subst hb
-  simp [name.Text.json_name_loop.body, IteratorSliceIter.next_cons]
+  simp [json.field_name_loop.body, IteratorSliceIter.next_cons]
 
 private theorem json_body_upper (b : Std.U8) (rest : List Std.U8)
     (word word' : alloc.vec.Vec Std.U8)
     (hne : b.val ≠ 95) (lo : 97 ≤ b.val) (hi : b.val ≤ 122)
     (push : word.push (sub32 b) = Result.ok word') :
-    name.Text.json_name_loop.body ⟨b :: rest⟩ word true =
+    json.field_name_loop.body ⟨b :: rest⟩ word true =
       .ok (.cont (⟨rest⟩, word', false)) := by
   have hne' : b ≠ (⟨95, by decide⟩ : Std.U8) := fun h => hne (congrArg UScalar.val h)
   have ge : b ≥ (⟨97, by decide⟩ : Std.U8) := lo
   have le : b ≤ (⟨122, by decide⟩ : Std.U8) := hi
   have sub : b - (⟨32, by decide⟩ : Std.U8) = Result.ok (sub32 b) :=
     u8_sub32_ok b ⟨lo, hi⟩
-  simp [name.Text.json_name_loop.body, IteratorSliceIter.next_cons, hne', ge, le, sub, push]
+  simp [json.field_name_loop.body, IteratorSliceIter.next_cons, hne', ge, le, sub, push]
 
 private theorem json_body_plain (b : Std.U8) (rest : List Std.U8)
     (word word' : alloc.vec.Vec Std.U8) (upper : Bool)
     (hne : b.val ≠ 95)
     (notup : ¬ (upper = true ∧ 97 ≤ b.val ∧ b.val ≤ 122))
     (push : word.push b = Result.ok word') :
-    name.Text.json_name_loop.body ⟨b :: rest⟩ word upper =
+    json.field_name_loop.body ⟨b :: rest⟩ word upper =
       .ok (.cont (⟨rest⟩, word', false)) := by
   have hne' : b ≠ (⟨95, by decide⟩ : Std.U8) := fun h => hne (congrArg UScalar.val h)
   cases upper with
   | false =>
-    simp [name.Text.json_name_loop.body, IteratorSliceIter.next_cons, hne', push]
+    simp [json.field_name_loop.body, IteratorSliceIter.next_cons, hne', push]
   | true =>
     by_cases ge : 97 ≤ b.val
     · by_cases le : b.val ≤ 122
       · exact (notup ⟨rfl, ge, le⟩).elim
       · have le' : ¬ b ≤ (⟨122, by decide⟩ : Std.U8) := le
-        simp [name.Text.json_name_loop.body, IteratorSliceIter.next_cons, hne', le', push]
+        simp [json.field_name_loop.body, IteratorSliceIter.next_cons, hne', le', push]
     · have ge' : ¬ b ≥ (⟨97, by decide⟩ : Std.U8) := ge
-      simp [name.Text.json_name_loop.body, IteratorSliceIter.next_cons, hne', ge', push]
+      simp [json.field_name_loop.body, IteratorSliceIter.next_cons, hne', ge', push]
 
 theorem json_loop_runs (xs : List Std.U8) (word : alloc.vec.Vec Std.U8) (upper : Bool)
     (fits : word.val.length + xs.length < UScalarTy.Usize.size) :
     ∃ steps out, steps ≤ xs.length + 1 ∧
       Runs (fun (st : core.slice.iter.Iter Std.U8 × alloc.vec.Vec Std.U8 × Bool) =>
-        name.Text.json_name_loop.body st.1 st.2.1 st.2.2)
+        json.field_name_loop.body st.1 st.2.1 st.2.2)
         (⟨xs⟩, word, upper) steps (.ok out) ∧
       ∃ suffix, JsonBytes upper xs suffix ∧ out.val = word.val ++ suffix := by
   induction xs generalizing word upper with
   | nil =>
     refine ⟨1, word, by simp, .done ?_, [], .nil _, by simp⟩
-    simp [name.Text.json_name_loop.body, IteratorSliceIter.next_nil]
+    simp [json.field_name_loop.body, IteratorSliceIter.next_nil]
   | cons b rest ih =>
     by_cases under : b.val = 95
     · have fits' : word.val.length + rest.length < UScalarTy.Usize.size := by
@@ -314,37 +314,62 @@ theorem json_loop_runs (xs : List Std.U8) (word : alloc.vec.Vec Std.U8) (upper :
         change word'.val ++ suffix = word.val ++ (b :: suffix)
         simp [word']
 
-theorem json_name_total (t : name.Text) :
-    ∃ out, name.Text.json_name t = .ok out ∧ JsonNameMeaning t out := by
+private theorem JsonBytes.high {u x xs out} (h : JsonBytes u (x :: xs) out)
+    (hi : 128 ≤ x.val) : ∃ ys, out = x :: ys ∧ JsonBytes false xs ys := by
+  cases h with
+  | underscore _ | upper _ _ _ _ => omega
+  | plain _ _ tail => exact ⟨_,rfl,tail⟩
+
+private theorem JsonBytes.unchanged {u xs ys out} (h : JsonBytes u (xs ++ ys) out)
+    (hi : ∀ x ∈ xs, 128 ≤ x.val) :
+    ∃ v rest, out = xs ++ rest ∧ JsonBytes v ys rest := by
+  induction xs generalizing u out with
+  | nil => exact ⟨u,out,rfl,h⟩
+  | cons x xs ih =>
+    obtain ⟨_,rfl,tail⟩ := JsonBytes.high h (hi x List.mem_cons_self)
+    obtain ⟨v,rest,rfl,more⟩ := ih tail (fun _ hx => hi _ (List.mem_cons_of_mem x hx))
+    exact ⟨v,rest,rfl,more⟩
+
+theorem JsonBytes.valid {u xs out} (h : JsonBytes u xs out)
+    (valid : Utf8Valid xs) : Utf8Valid out := by
+  induction valid generalizing u out with
+  | nil => cases h; exact .nil
+  | @cons unit rest scalar _ ih =>
+    by_cases hi : ∀ x ∈ unit, 128 ≤ x.val
+    · obtain ⟨_,_,rfl,more⟩ := h.unchanged hi
+      exact .cons scalar (ih more)
+    cases scalar with
+    | ascii small =>
+      cases h with
+      | underscore _ tail => exact ih tail
+      | upper _ lo le tail =>
+        exact .cons (.ascii (by simp [sub32]; omega)) (ih tail)
+      | plain _ _ tail => exact .cons (.ascii small) (ih tail)
+    | two _ _ | three _ _ _ _ _ | four _ _ _ _ _ _ =>
+      simp [Utf8Continuation] at *
+      omega
+
+theorem json_name_total (t : Str) (valid : Utf8Valid t.bytes.val) :
+    ∃ out, json.field_name t = .ok out ∧ JsonNameMeaning t out := by
   obtain ⟨steps, out, bound, run, suffix, spec, outv⟩ :=
-    json_loop_runs t.val (alloc.vec.Vec.new Std.U8) false (by simpa using t.bound)
-  have loopEq : name.Text.json_name_loop ⟨t.val⟩ (alloc.vec.Vec.new Std.U8) false = .ok out := by
-    unfold name.Text.json_name_loop
-    exact run.iterate_eq bound
-  have eq : name.Text.json_name t = .ok out := by
-    unfold name.Text.json_name
-    have hab : name.Text.as_bytes t = .ok t := rfl
-    have hiter : SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter t =
-        .ok ⟨t.val⟩ := rfl
-    simp only [hab, hiter, bind_ok, loopEq, bind_ok]
-  refine ⟨out, eq, ?_⟩
+    json_loop_runs t.bytes.val (alloc.vec.Vec.new Std.U8) false (by simpa using t.bytes.bound)
+  have loopEq : json.field_name_loop ⟨t.bytes.val⟩ (alloc.vec.Vec.new Std.U8) false = .ok out :=
+    run.iterate_eq bound
   have same : out.val = suffix := by simpa using outv
-  show JsonBytes false t.val out.val
-  rw [same]; exact spec
+  have ok : alloc.string.String.from_utf8 out = .ok (.Ok ⟨out⟩) :=
+    alloc.string.String.from_utf8_ok_iff.mpr ⟨rfl, same.symm ▸ spec.valid valid⟩
+  refine ⟨⟨out⟩,?_,?_⟩
+  · simp only [json.field_name,core.str.Str.as_bytes_eq_ok,bind_ok,into_iter_eq_ok,loopEq,ok]
+  · change JsonBytes false t.bytes.val out.val
+    rw [same]; exact spec
 
-theorem json_name_exact (t out : name.Text) :
-    name.Text.json_name t = .ok out ↔ JsonNameMeaning t out := by
-  obtain ⟨actual, eq, spec⟩ := json_name_total t
-  rw [eq]
-  constructor
-  · intro same
-    injection same with same
-    exact same ▸ spec
-  · intro other
-    apply congrArg Result.ok
-    exact Slice.val_inj (JsonBytes.unique spec other)
+theorem json_name_exact (t out : Str) (valid : Utf8Valid t.bytes.val) :
+    json.field_name t = .ok out ↔ JsonNameMeaning t out := by
+  obtain ⟨actual, eq, spec⟩ := json_name_total t valid
+  rw [eq,Result.ok.injEq]
+  exact ⟨fun same => same ▸ spec, fun other => NameParse.str_ext (JsonBytes.unique spec other)⟩
 
--- ---------------------------------------------------------------------------
+
 -- Feature settings and inheritance.
 
 def SettingMeaning (record : descriptor.record.Record) (field : Std.U32)
@@ -601,7 +626,7 @@ def InheritSettings (self : descriptor.schema.fields.Features)
 
 def InheritMeaning (self : descriptor.schema.fields.Features)
     (options : descriptor.record.Record) (tag : Std.U32) : Rel descriptor.schema.fields.Features :=
-  Bind (fun r => AuthzProof.ClientGatewayLaws.RecordMerged.Meaning options tag r)
+  Bind (fun r => AuthzProof.DescriptorFrames.RecordMerged.Meaning options tag r)
     (fun values =>
       match (AuthzProof.Record.Integers values.fields.val tag1).getLast? with
       | some n => if n = u64 3 then Fail .UnsupportedProto2 else InheritSettings self values
@@ -631,11 +656,11 @@ theorem setting_bind_exact (record : descriptor.record.Record) (field : Std.U32)
 
 theorem recordMerged_meaning_unique {options : descriptor.record.Record} {tag : Std.U32}
     {a b : Answer descriptor.record.Record}
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size)
-    (left : AuthzProof.ClientGatewayLaws.RecordMerged.Meaning options tag a)
-    (right : AuthzProof.ClientGatewayLaws.RecordMerged.Meaning options tag b) : a = b := by
-  have ha := (AuthzProof.ClientGatewayLaws.RecordMerged.exact options tag a room).mpr left
-  have hb := (AuthzProof.ClientGatewayLaws.RecordMerged.exact options tag b room).mpr right
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size)
+    (left : AuthzProof.DescriptorFrames.RecordMerged.Meaning options tag a)
+    (right : AuthzProof.DescriptorFrames.RecordMerged.Meaning options tag b) : a = b := by
+  have ha := (AuthzProof.DescriptorFrames.RecordMerged.exact options tag a room).mpr left
+  have hb := (AuthzProof.DescriptorFrames.RecordMerged.exact options tag b room).mpr right
   exact Result.ok.inj (ha.symm.trans hb)
 
 def InheritAfterMerged (self : descriptor.schema.fields.Features)
@@ -764,7 +789,7 @@ theorem inheritSettings_unique (self : descriptor.schema.fields.Features)
 
 theorem inheritMeaning_unique (self : descriptor.schema.fields.Features)
     (options : descriptor.record.Record) (tag : Std.U32)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size) :
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size) :
     ∀ a b, InheritMeaning self options tag a → InheritMeaning self options tag b → a = b := by
   unfold InheritMeaning
   intro a b ha hb
@@ -983,11 +1008,11 @@ private theorem inheritAfterMerged_settings_iff (self : descriptor.schema.fields
 
 theorem inherit_total (self : descriptor.schema.fields.Features)
     (options : descriptor.record.Record) (tag : Std.U32)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size) :
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size) :
     ∃ r, descriptor.schema.fields.Features.inherit self options tag = .ok r ∧
       InheritMeaning self options tag r := by
   obtain ⟨mres, meq, mspec⟩ :=
-    AuthzProof.ClientGatewayLaws.RecordMerged.total options tag room
+    AuthzProof.DescriptorFrames.RecordMerged.total options tag room
   unfold descriptor.schema.fields.Features.inherit
   cases mres with
   | Err e =>
@@ -1057,7 +1082,7 @@ theorem inherit_total (self : descriptor.schema.fields.Features)
 
 theorem inherit_exact (self : descriptor.schema.fields.Features)
     (options : descriptor.record.Record) (tag : Std.U32)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size)
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size)
     (result : Answer descriptor.schema.fields.Features) :
     descriptor.schema.fields.Features.inherit self options tag = .ok result ↔
       InheritMeaning self options tag result := by
@@ -1067,14 +1092,14 @@ theorem inherit_exact (self : descriptor.schema.fields.Features)
     fun other => inheritMeaning_unique self options tag room actual result spec other⟩
 
 theorem features_file_total (options : descriptor.record.Record) (proto3 : Bool)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size) :
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size) :
     ∃ r, descriptor.schema.fields.Features.file options proto3 = .ok r ∧
       FeaturesFileMeaning options proto3 r := by
   unfold descriptor.schema.fields.Features.file FeaturesFileMeaning
   exact inherit_total _ options tag50 room
 
 theorem features_file_exact (options : descriptor.record.Record) (proto3 : Bool)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size)
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes options.fields.val < UScalarTy.Usize.size)
     (result : Answer descriptor.schema.fields.Features) :
     descriptor.schema.fields.Features.file options proto3 = .ok result ↔
       FeaturesFileMeaning options proto3 result := by
@@ -1405,7 +1430,7 @@ private theorem split_at_drop (input : Slice Std.U8) (pos : Std.Usize)
     (h : pos.val ≤ input.val.length) :
     ∃ front rest, core.slice.Slice.split_at input pos = Result.ok (front, rest) ∧
       rest.val = input.val.drop pos.val := by
-  rw [core.slice.Slice.split_at, ite_eq_left h]
+  rw [core.slice.Slice.split_at, dite_eq_left (by simpa using h)]
   exact ⟨_, _, rfl, suffix_eq_drop _ _⟩
 
 private theorem unpack_body_done (input : Slice Std.U8) (count : Std.Usize)
@@ -1415,7 +1440,8 @@ private theorem unpack_body_done (input : Slice Std.U8) (count : Std.Usize)
       Result.ok (.done (.Ok (), indices)) := by
   have hnot : ¬ pos < Slice.len input := by
     intro hlt
-    change pos.val < input.val.length at hlt
+    change pos.val < input.len.val at hlt
+    rw [Slice.len_val] at hlt
     omega
   simp [descriptor.schema.files.unpack_loop.body, hnot]
 
@@ -1428,8 +1454,8 @@ private theorem unpack_body_varint_error (input : Slice Std.U8) (count : Std.Usi
     descriptor.schema.files.unpack_loop.body input count indices pos =
       Result.ok (.done (.Err .InvalidImport, indices)) := by
   have hltU : pos < Slice.len input := by
-    change pos.val < input.val.length
-    exact hlt
+    change pos.val < input.len.val
+    simpa using hlt
   unfold descriptor.schema.files.unpack_loop.body
   simp only [hltU, ite_true, hsplit, bind_ok, word]
 
@@ -1444,8 +1470,8 @@ private theorem unpack_body_index_error (input : Slice Std.U8) (count : Std.Usiz
     descriptor.schema.files.unpack_loop.body input count indices pos =
       Result.ok (.done (.Err err, indices)) := by
   have hltU : pos < Slice.len input := by
-    change pos.val < input.val.length
-    exact hlt
+    change pos.val < input.len.val
+    simpa using hlt
   unfold descriptor.schema.files.unpack_loop.body
   simp [hltU, hsplit, bind_ok, word, bad,
     core.result.Result.Insts.CoreOpsTry.branch,
@@ -1465,8 +1491,8 @@ private theorem unpack_body_step (input : Slice Std.U8) (count : Std.Usize)
     descriptor.schema.files.unpack_loop.body input count indices pos =
       Result.ok (.cont (indices1, pos1)) := by
   have hltU : pos < Slice.len input := by
-    change pos.val < input.val.length
-    exact hlt
+    change pos.val < input.len.val
+    simpa using hlt
   unfold descriptor.schema.files.unpack_loop.body
   simp only [hltU, ite_true, hsplit, bind_ok, word, good,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
@@ -2144,7 +2170,7 @@ theorem import_indices_exact (r : descriptor.record.Record) (tag : Std.U32)
 -- File.read
 
 theorem recordStringMeaning_unique {r : descriptor.record.Record} {number : Std.U32}
-    {a b : Answer name.Text}
+    {a b : Answer Str}
     (left : AuthzProof.Record.StringMeaning r number a)
     (right : AuthzProof.Record.StringMeaning r number b) : a = b := by
   have ha := (AuthzProof.Record.string_exact r number a).mpr left
@@ -2152,7 +2178,7 @@ theorem recordStringMeaning_unique {r : descriptor.record.Record} {number : Std.
   exact Result.ok.inj (ha.symm.trans hb)
 
 theorem recordStringsMeaning_unique {r : descriptor.record.Record} {number : Std.U32}
-    {a b : Answer (alloc.vec.Vec _root_.authz.name.Text)}
+    {a b : Answer (alloc.vec.Vec Str)}
     (left : AuthzProof.Record.StringsMeaning r number a)
     (right : AuthzProof.Record.StringsMeaning r number b) : a = b := by
   have ha := (AuthzProof.Record.strings_exact r number a).mpr left
@@ -2164,88 +2190,88 @@ inductive FileMeaning (r : descriptor.record.Record) :
   | nameError {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Err e)) :
       FileMeaning r (.Err e)
-  | packageError {name : _root_.authz.name.Text} {e : descriptor.RegistrationError}
+  | packageError {name : Str} {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Err e)) :
       FileMeaning r (.Err e)
-  | identifierError {name package : _root_.authz.name.Text}
+  | identifierError {name package : Str}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (bad : ¬ (name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))) :
+      (bad : ¬ (name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))) :
       FileMeaning r (.Err .InvalidIdentifier)
-  | dependenciesError {name package : _root_.authz.name.Text} {e : descriptor.RegistrationError}
+  | dependenciesError {name package : Str} {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (valid : name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))
+      (valid : name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))
       (m3 : AuthzProof.Record.StringsMeaning r tag3 (.Err e)) :
       FileMeaning r (.Err e)
-  | publicError {name package : _root_.authz.name.Text} {deps : alloc.vec.Vec _root_.authz.name.Text}
+  | publicError {name package : Str} {deps : alloc.vec.Vec Str}
       {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (valid : name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))
+      (valid : name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))
       (m3 : AuthzProof.Record.StringsMeaning r tag3 (.Ok deps))
       (m10 : ImportMeaning r tag10 (alloc.vec.Vec.len deps) (.Err e)) :
       FileMeaning r (.Err e)
-  | implicitError {name package : _root_.authz.name.Text} {deps : alloc.vec.Vec _root_.authz.name.Text}
+  | implicitError {name package : Str} {deps : alloc.vec.Vec Str}
       {pub : alloc.vec.Vec Std.Usize} {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (valid : name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))
+      (valid : name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))
       (m3 : AuthzProof.Record.StringsMeaning r tag3 (.Ok deps))
       (m10 : ImportMeaning r tag10 (alloc.vec.Vec.len deps) (.Ok pub))
       (m11 : ImportMeaning r tag11 (alloc.vec.Vec.len deps) (.Err e)) :
       FileMeaning r (.Err e)
-  | optionDependenciesError {name package : _root_.authz.name.Text} {deps : alloc.vec.Vec _root_.authz.name.Text}
+  | optionDependenciesError {name package : Str} {deps : alloc.vec.Vec Str}
       {pub : alloc.vec.Vec Std.Usize} {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (valid : name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))
+      (valid : name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))
       (m3 : AuthzProof.Record.StringsMeaning r tag3 (.Ok deps))
       (m10 : ImportMeaning r tag10 (alloc.vec.Vec.len deps) (.Ok pub))
       (m11 : ∃ ignored : alloc.vec.Vec Std.Usize,
         ImportMeaning r tag11 (alloc.vec.Vec.len deps) (.Ok ignored))
       (m15 : AuthzProof.Record.StringsMeaning r tag15 (.Err e)) :
       FileMeaning r (.Err e)
-  | optionsError {name package : _root_.authz.name.Text} {deps : alloc.vec.Vec _root_.authz.name.Text}
-      {pub : alloc.vec.Vec Std.Usize} {optdeps : alloc.vec.Vec _root_.authz.name.Text}
+  | optionsError {name package : Str} {deps : alloc.vec.Vec Str}
+      {pub : alloc.vec.Vec Std.Usize} {optdeps : alloc.vec.Vec Str}
       {e : descriptor.RegistrationError}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (valid : name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))
+      (valid : name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))
       (m3 : AuthzProof.Record.StringsMeaning r tag3 (.Ok deps))
       (m10 : ImportMeaning r tag10 (alloc.vec.Vec.len deps) (.Ok pub))
       (m11 : ∃ ignored : alloc.vec.Vec Std.Usize,
         ImportMeaning r tag11 (alloc.vec.Vec.len deps) (.Ok ignored))
       (m15 : AuthzProof.Record.StringsMeaning r tag15 (.Ok optdeps))
-      (m8 : AuthzProof.ClientGatewayLaws.RecordMerged.Meaning r tag8 (.Err e)) :
+      (m8 : AuthzProof.DescriptorFrames.RecordMerged.Meaning r tag8 (.Err e)) :
       FileMeaning r (.Err e)
-  | success {name package : _root_.authz.name.Text} {deps : alloc.vec.Vec _root_.authz.name.Text}
-      {pub : alloc.vec.Vec Std.Usize} {optdeps : alloc.vec.Vec _root_.authz.name.Text}
+  | success {name package : Str} {deps : alloc.vec.Vec Str}
+      {pub : alloc.vec.Vec Std.Usize} {optdeps : alloc.vec.Vec Str}
       {options : descriptor.record.Record}
       (m1 : AuthzProof.Record.StringMeaning r tag1 (.Ok name))
       (m2 : AuthzProof.Record.StringMeaning r tag2 (.Ok package))
-      (valid : name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))
+      (valid : name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))
       (m3 : AuthzProof.Record.StringsMeaning r tag3 (.Ok deps))
       (m10 : ImportMeaning r tag10 (alloc.vec.Vec.len deps) (.Ok pub))
       (m11 : ∃ ignored : alloc.vec.Vec Std.Usize,
         ImportMeaning r tag11 (alloc.vec.Vec.len deps) (.Ok ignored))
       (m15 : AuthzProof.Record.StringsMeaning r tag15 (.Ok optdeps))
-      (m8 : AuthzProof.ClientGatewayLaws.RecordMerged.Meaning r tag8 (.Ok options)) :
+      (m8 : AuthzProof.DescriptorFrames.RecordMerged.Meaning r tag8 (.Ok options)) :
       FileMeaning r (.Ok
         { name := name, package := package, dependencies := deps,
           public_dependencies := pub, option_dependencies := optdeps,
           options := options })
 
-private theorem valid_of_not_bad {name package : _root_.authz.name.Text}
-    (bad : ¬ (name.val ≠ [] ∧ (package.val = [] ∨ AuthzProof.Symbol.Identifier package true))) :
-    name.val = [] ∨ (name.val ≠ [] ∧ package.val ≠ [] ∧
+private theorem valid_of_not_bad {name package : Str}
+    (bad : ¬ (name.bytes.val ≠ [] ∧ (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true))) :
+    name.bytes.val = [] ∨ (name.bytes.val ≠ [] ∧ package.bytes.val ≠ [] ∧
       ¬ AuthzProof.Symbol.Identifier package true) := by
-  by_cases hn : name.val = []
+  by_cases hn : name.bytes.val = []
   · exact Or.inl hn
   · right
     refine ⟨hn, ?_, ?_⟩
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · exact (bad ⟨hn, Or.inl hp⟩).elim
       · exact hp
     · intro hid
@@ -2256,7 +2282,7 @@ private theorem valid_of_not_bad {name package : _root_.authz.name.Text}
 
 theorem fileMeaning_complete (r : descriptor.record.Record)
     (cap : importWeight r.fields.val < UScalarTy.Usize.size)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val <
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val <
       UScalarTy.Usize.size)
     (result : Answer descriptor.schema.File) (h : FileMeaning r result) :
     descriptor.schema.files.File.read r = .ok result := by
@@ -2273,7 +2299,7 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
       (AuthzProof.Record.string_exact r tag1 _).mpr m1
     have eq2 : descriptor.record.Record.string r tag2 = Result.ok (.Err e) :=
       (AuthzProof.Record.string_exact r tag2 _).mpr m2
-    simp [descriptor.schema.files.File.read, eq1, eq2, AuthzProof.textIsEmpty,
+    simp [descriptor.schema.files.File.read, eq1, eq2, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty,
       core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
       core.convert.FromSame]
@@ -2283,14 +2309,14 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
     have eq2 : descriptor.record.Record.string r tag2 = Result.ok (.Ok package) :=
       (AuthzProof.Record.string_exact r tag2 _).mpr m2
     rcases valid_of_not_bad bad with hname | ⟨hname, hpkg, hnotid⟩
-    · simp [descriptor.schema.files.File.read, eq1, eq2, AuthzProof.textIsEmpty, hname,
+    · simp [descriptor.schema.files.File.read, eq1, eq2, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty, hname,
         core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     · obtain ⟨ib, eqib, hib⟩ := AuthzProof.Symbol.identifier package true
       have hfalse : ib = false := by
         cases ib with
         | false => rfl
         | true => exact (hnotid (hib.mp rfl)).elim
-      simp [descriptor.schema.files.File.read, eq1, eq2, AuthzProof.textIsEmpty,
+      simp [descriptor.schema.files.File.read, eq1, eq2, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty,
         hpkg, eqib, hfalse,
         core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
@@ -2304,12 +2330,12 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
       (AuthzProof.Record.strings_exact r tag3 _).mpr m3
     unfold descriptor.schema.files.File.read
     rw [eq1, eq2]
-    simp only [AuthzProof.textIsEmpty]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases valid.2 with hp | hid
     · simp [valid.1, hp, eq3, core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame, bind_ok]
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · simp [valid.1, hp, eq3, core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame, bind_ok]
@@ -2331,12 +2357,12 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
       (import_indices_exact r tag10 (alloc.vec.Vec.len deps) cap _).mpr m10
     unfold descriptor.schema.files.File.read
     rw [eq1, eq2]
-    simp only [AuthzProof.textIsEmpty]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases valid.2 with hp | hid
     · simp [valid.1, hp, eq3, eq10, core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame, bind_ok]
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · simp [valid.1, hp, eq3, eq10, core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame, bind_ok]
@@ -2361,13 +2387,13 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
       (import_indices_exact r tag11 (alloc.vec.Vec.len deps) cap _).mpr m11
     unfold descriptor.schema.files.File.read
     rw [eq1, eq2]
-    simp only [AuthzProof.textIsEmpty]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases valid.2 with hp | hid
     · simp [valid.1, hp, eq3, eq10, eq11,
         core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame, bind_ok]
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · simp [valid.1, hp, eq3, eq10, eq11,
           core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
@@ -2396,13 +2422,13 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
       (AuthzProof.Record.strings_exact r tag15 _).mpr m15
     unfold descriptor.schema.files.File.read
     rw [eq1, eq2]
-    simp only [AuthzProof.textIsEmpty]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases valid.2 with hp | hid
     · simp [valid.1, hp, eq3, eq10, eq11, eq15,
         core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame, bind_ok]
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · simp [valid.1, hp, eq3, eq10, eq11, eq15,
           core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
@@ -2430,16 +2456,16 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
     have eq15 : descriptor.record.Record.strings r tag15 = Result.ok (.Ok optdeps) :=
       (AuthzProof.Record.strings_exact r tag15 _).mpr m15
     have eq8 : descriptor.record.Record.merged r tag8 = Result.ok (.Err e) :=
-      (AuthzProof.ClientGatewayLaws.RecordMerged.exact r tag8 _ room).mpr m8
+      (AuthzProof.DescriptorFrames.RecordMerged.exact r tag8 _ room).mpr m8
     unfold descriptor.schema.files.File.read
     rw [eq1, eq2]
-    simp only [AuthzProof.textIsEmpty]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases valid.2 with hp | hid
     · simp [valid.1, hp, eq3, eq10, eq11, eq15, eq8,
         core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame, bind_ok]
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · simp [valid.1, hp, eq3, eq10, eq11, eq15, eq8,
           core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
@@ -2467,14 +2493,14 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
     have eq15 : descriptor.record.Record.strings r tag15 = Result.ok (.Ok optdeps) :=
       (AuthzProof.Record.strings_exact r tag15 _).mpr m15
     have eq8 : descriptor.record.Record.merged r tag8 = Result.ok (.Ok options) :=
-      (AuthzProof.ClientGatewayLaws.RecordMerged.exact r tag8 _ room).mpr m8
+      (AuthzProof.DescriptorFrames.RecordMerged.exact r tag8 _ room).mpr m8
     unfold descriptor.schema.files.File.read
     rw [eq1, eq2]
-    simp only [AuthzProof.textIsEmpty]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases valid.2 with hp | hid
     · simp [valid.1, hp, eq3, eq10, eq11, eq15, eq8,
         core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-    · by_cases hp : package.val = []
+    · by_cases hp : package.bytes.val = []
       · simp [valid.1, hp, eq3, eq10, eq11, eq15, eq8,
           core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
       · obtain ⟨ib, eqib, hib⟩ := AuthzProof.Symbol.identifier package true
@@ -2484,7 +2510,7 @@ theorem fileMeaning_complete (r : descriptor.record.Record)
 
 theorem file_read_total (r : descriptor.record.Record)
     (cap : importWeight r.fields.val < UScalarTy.Usize.size)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val <
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val <
       UScalarTy.Usize.size) :
     ∃ result, descriptor.schema.files.File.read r = .ok result ∧ FileMeaning r result := by
   obtain ⟨a1, eq1, m1⟩ := AuthzProof.Record.string_total r tag1
@@ -2498,8 +2524,8 @@ theorem file_read_total (r : descriptor.record.Record)
       refine ⟨.Err e, fileMeaning_complete r cap room (.Err e) (.packageError m1 m2),
         .packageError m1 m2⟩
     | Ok package =>
-      by_cases valid : name.val ≠ [] ∧
-          (package.val = [] ∨ AuthzProof.Symbol.Identifier package true)
+      by_cases valid : name.bytes.val ≠ [] ∧
+          (package.bytes.val = [] ∨ AuthzProof.Symbol.Identifier package true)
       · obtain ⟨a3, eq3, m3⟩ := AuthzProof.Record.strings_total r tag3
         cases a3 with
         | Err e =>
@@ -2528,7 +2554,7 @@ theorem file_read_total (r : descriptor.record.Record)
                   (.optionDependenciesError m1 m2 valid m3 m10 ⟨ignored, m11⟩ m15),
                   .optionDependenciesError m1 m2 valid m3 m10 ⟨ignored, m11⟩ m15⟩
               | Ok optdeps =>
-                obtain ⟨a8, eq8, m8⟩ := AuthzProof.ClientGatewayLaws.RecordMerged.total r tag8 room
+                obtain ⟨a8, eq8, m8⟩ := AuthzProof.DescriptorFrames.RecordMerged.total r tag8 room
                 cases a8 with
                 | Err e =>
                   refine ⟨.Err e, fileMeaning_complete r cap room (.Err e)
@@ -2550,7 +2576,7 @@ theorem file_read_total (r : descriptor.record.Record)
 
 theorem file_read_exact (r : descriptor.record.Record)
     (cap : importWeight r.fields.val < UScalarTy.Usize.size)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val <
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val <
       UScalarTy.Usize.size)
     (result : Answer descriptor.schema.File) :
     descriptor.schema.files.File.read r = .ok result ↔ FileMeaning r result := by
@@ -2565,18 +2591,18 @@ theorem file_read_exact (r : descriptor.record.Record)
 
 theorem importWeight_eq (fields : List wire.Field) :
     importWeight fields = fields.length +
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes fields := by
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes fields := by
   induction fields with
   | nil => rfl
   | cons field rest ih =>
     cases field with
     | mk number value =>
-      cases value <;> simp [importWeight, AuthzProof.ClientGatewayLaws.RecordMerged.allBytes,
+      cases value <;> simp [importWeight, AuthzProof.DescriptorFrames.RecordMerged.allBytes,
         ih] <;> omega
 
 theorem importWeight_le_of_bounded {L : Nat} {r : descriptor.record.Record}
     (hb : AuthzProof.CatalogSize.RecordBounded L r)
-    (hall : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val ≤ L) :
+    (hall : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val ≤ L) :
     importWeight r.fields.val ≤ 2 * L := by
   rw [importWeight_eq]
   have hlen := hb.1
@@ -2585,30 +2611,11 @@ theorem importWeight_le_of_bounded {L : Nat} {r : descriptor.record.Record}
 -- ---------------------------------------------------------------------------
 -- FileDescriptorProto syntax/edition selection.
 
-def proto2Text : name.Text :=
-  ⟨[⟨112, by decide⟩, ⟨114, by decide⟩, ⟨111, by decide⟩,
-    ⟨116, by decide⟩, ⟨111, by decide⟩, ⟨50, by decide⟩], by decide⟩
-def proto3Text : name.Text :=
-  ⟨[⟨112, by decide⟩, ⟨114, by decide⟩, ⟨111, by decide⟩,
-    ⟨116, by decide⟩, ⟨111, by decide⟩, ⟨51, by decide⟩], by decide⟩
-def editionsText : name.Text :=
-  ⟨[⟨101, by decide⟩, ⟨100, by decide⟩, ⟨105, by decide⟩, ⟨116, by decide⟩,
-    ⟨105, by decide⟩, ⟨111, by decide⟩, ⟨110, by decide⟩, ⟨115, by decide⟩], by decide⟩
-def descriptorProtoText : name.Text :=
-  ⟨[⟨103, by decide⟩, ⟨111, by decide⟩, ⟨111, by decide⟩, ⟨103, by decide⟩,
-    ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨47, by decide⟩, ⟨112, by decide⟩,
-    ⟨114, by decide⟩, ⟨111, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩,
-    ⟨98, by decide⟩, ⟨117, by decide⟩, ⟨102, by decide⟩, ⟨47, by decide⟩,
-    ⟨100, by decide⟩, ⟨101, by decide⟩, ⟨115, by decide⟩, ⟨99, by decide⟩,
-    ⟨114, by decide⟩, ⟨105, by decide⟩, ⟨112, by decide⟩, ⟨116, by decide⟩,
-    ⟨111, by decide⟩, ⟨114, by decide⟩, ⟨46, by decide⟩, ⟨112, by decide⟩,
-    ⟨114, by decide⟩, ⟨111, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩],
-    by decide⟩
-def googleProtobufText : name.Text :=
-  ⟨[⟨103, by decide⟩, ⟨111, by decide⟩, ⟨111, by decide⟩, ⟨103, by decide⟩,
-    ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨46, by decide⟩, ⟨112, by decide⟩,
-    ⟨114, by decide⟩, ⟨111, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩,
-    ⟨98, by decide⟩, ⟨117, by decide⟩, ⟨102, by decide⟩], by decide⟩
+def proto2Text := Str.ofBytes [112, 114, 111, 116, 111, 50]
+def proto3Text := Str.ofBytes [112, 114, 111, 116, 111, 51]
+def editionsText := Str.ofBytes [101, 100, 105, 116, 105, 111, 110, 115]
+def descriptorProtoText := Str.ofBytes [103, 111, 111, 103, 108, 101, 47, 112, 114, 111, 116, 111, 98, 117, 102, 47, 100, 101, 115, 99, 114, 105, 112, 116, 111, 114, 46, 112, 114, 111, 116, 111]
+def googleProtobufText := Str.ofBytes [103, 111, 111, 103, 108, 101, 46, 112, 114, 111, 116, 111, 98, 117, 102]
 
 def Edition900 (o : Option Std.U64) : Prop :=
   match o with
@@ -2708,97 +2715,60 @@ inductive RevisionMeaning (r : descriptor.record.Record) : Answer Bool → Prop
   | syntaxError {e : descriptor.RegistrationError}
       (m : AuthzProof.Record.StringMeaning r tag12 (.Err e)) :
       RevisionMeaning r (.Err e)
-  | proto2 {syn : name.Text} {o : Option Std.U64}
+  | proto2 {syn : Str} {o : Option Std.U64}
       (m : AuthzProof.Record.StringMeaning r tag12 (.Ok syn))
       (ev : (AuthzProof.Record.Integers r.fields.val tag14).getLast? = o)
-      (cond : syn.val = proto2Text.val ∨
-        (syn.val = [] ∧ o = none) ∨ Edition900 o) :
+      (cond : syn.bytes.val = proto2Text.bytes.val ∨
+        (syn.bytes.val = [] ∧ o = none) ∨ Edition900 o) :
       RevisionMeaning r (.Err .UnsupportedProto2)
-  | proto3 {syn : name.Text} {o : Option Std.U64}
+  | proto3 {syn : Str} {o : Option Std.U64}
       (m : AuthzProof.Record.StringMeaning r tag12 (.Ok syn))
       (ev : (AuthzProof.Record.Integers r.fields.val tag14).getLast? = o)
-      (syntaxEq : syn.val = proto3Text.val) (none : o = none) :
+      (syntaxEq : syn.bytes.val = proto3Text.bytes.val) (none : o = none) :
       RevisionMeaning r (.Ok true)
-  | editions {syn : name.Text} {o : Option Std.U64}
+  | editions {syn : Str} {o : Option Std.U64}
       (m : AuthzProof.Record.StringMeaning r tag12 (.Ok syn))
       (ev : (AuthzProof.Record.Integers r.fields.val tag14).getLast? = o)
-      (syntaxEq : syn.val = editionsText.val) (range : EditionRange o) :
+      (syntaxEq : syn.bytes.val = editionsText.bytes.val) (range : EditionRange o) :
       RevisionMeaning r (.Ok false)
-  | unsupported {syn : name.Text} {o : Option Std.U64}
+  | unsupported {syn : Str} {o : Option Std.U64}
       (m : AuthzProof.Record.StringMeaning r tag12 (.Ok syn))
       (ev : (AuthzProof.Record.Integers r.fields.val tag14).getLast? = o)
-      (notProto2 : ¬ (syn.val = proto2Text.val ∨
-        (syn.val = [] ∧ o = none) ∨ Edition900 o))
-      (notProto3 : ¬ (syn.val = proto3Text.val ∧ o = none))
-      (notEditions : ¬ (syn.val = editionsText.val ∧ EditionRange o)) :
+      (notProto2 : ¬ (syn.bytes.val = proto2Text.bytes.val ∨
+        (syn.bytes.val = [] ∧ o = none) ∨ Edition900 o))
+      (notProto3 : ¬ (syn.bytes.val = proto3Text.bytes.val ∧ o = none))
+      (notEditions : ¬ (syn.bytes.val = editionsText.bytes.val ∧ EditionRange o)) :
       RevisionMeaning r (.Err .UnsupportedEdition)
 
-private theorem proto2_slice_val :
-    (Array.to_slice (Array.make (⟨6, by decide⟩ : Std.Usize) [
-      (⟨112, by decide⟩ : Std.U8), (⟨114, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8), (⟨50, by decide⟩ : Std.U8)]
-      (by decide))).val = proto2Text.val := rfl
+private theorem compare (a b : Str) :
+    Str.eq a b = .ok (decide (a.bytes.val = b.bytes.val)) := by
+  by_cases h : a.bytes.val = b.bytes.val
+  · simp [Str.eq, h]
+  · simp [Str.eq, h]
 
-private theorem proto3_slice_val :
-    (Array.to_slice (Array.make (⟨6, by decide⟩ : Std.Usize) [
-      (⟨112, by decide⟩ : Std.U8), (⟨114, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8), (⟨51, by decide⟩ : Std.U8)]
-      (by decide))).val = proto3Text.val := rfl
+private theorem proto2_dec_true {syn : Str} (h : syn.bytes.val = proto2Text.bytes.val) :
+    decide (syn.bytes.val = (Str.ofBytes [112, 114, 111, 116, 111, 50]).bytes.val) = true :=
+  decide_eq_true h
 
-private theorem editions_slice_val :
-    (Array.to_slice (Array.make (⟨8, by decide⟩ : Std.Usize) [
-      (⟨101, by decide⟩ : Std.U8), (⟨100, by decide⟩ : Std.U8), (⟨105, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨105, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨110, by decide⟩ : Std.U8), (⟨115, by decide⟩ : Std.U8)]
-      (by decide))).val = editionsText.val := rfl
+private theorem proto2_dec_false {syn : Str} (h : syn.bytes.val ≠ proto2Text.bytes.val) :
+    decide (syn.bytes.val = (Str.ofBytes [112, 114, 111, 116, 111, 50]).bytes.val) = false :=
+  decide_eq_false h
 
+private theorem proto3_dec_true {syn : Str} (h : syn.bytes.val = proto3Text.bytes.val) :
+    decide (syn.bytes.val = (Str.ofBytes [112, 114, 111, 116, 111, 51]).bytes.val) = true :=
+  decide_eq_true h
 
-@[simp] theorem bool_decide_false : decide False = false := rfl
-@[simp] theorem bool_decide_true : decide True = true := rfl
+private theorem proto3_dec_false {syn : Str} (h : syn.bytes.val ≠ proto3Text.bytes.val) :
+    decide (syn.bytes.val = (Str.ofBytes [112, 114, 111, 116, 111, 51]).bytes.val) = false :=
+  decide_eq_false h
 
-private theorem proto2_dec_true {syn : name.Text} (h : syn.val = proto2Text.val) :
-    decide (syn.val = (Array.to_slice (Array.make (⟨6, by decide⟩ : Std.Usize) [
-      (⟨112, by decide⟩ : Std.U8), (⟨114, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8), (⟨50, by decide⟩ : Std.U8)]
-      (by decide))).val) = true :=
-  decide_eq_true (h.trans proto2_slice_val.symm)
+private theorem editions_dec_true {syn : Str} (h : syn.bytes.val = editionsText.bytes.val) :
+    decide (syn.bytes.val = (Str.ofBytes [101, 100, 105, 116, 105, 111, 110, 115]).bytes.val) = true :=
+  decide_eq_true h
 
-private theorem proto2_dec_false {syn : name.Text} (h : syn.val ≠ proto2Text.val) :
-    decide (syn.val = (Array.to_slice (Array.make (⟨6, by decide⟩ : Std.Usize) [
-      (⟨112, by decide⟩ : Std.U8), (⟨114, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8), (⟨50, by decide⟩ : Std.U8)]
-      (by decide))).val) = false :=
-  decide_eq_false (fun hEq => h (hEq.trans proto2_slice_val))
-
-private theorem proto3_dec_true {syn : name.Text} (h : syn.val = proto3Text.val) :
-    decide (syn.val = (Array.to_slice (Array.make (⟨6, by decide⟩ : Std.Usize) [
-      (⟨112, by decide⟩ : Std.U8), (⟨114, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8), (⟨51, by decide⟩ : Std.U8)]
-      (by decide))).val) = true :=
-  decide_eq_true (h.trans proto3_slice_val.symm)
-
-private theorem proto3_dec_false {syn : name.Text} (h : syn.val ≠ proto3Text.val) :
-    decide (syn.val = (Array.to_slice (Array.make (⟨6, by decide⟩ : Std.Usize) [
-      (⟨112, by decide⟩ : Std.U8), (⟨114, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8), (⟨51, by decide⟩ : Std.U8)]
-      (by decide))).val) = false :=
-  decide_eq_false (fun hEq => h (hEq.trans proto3_slice_val))
-
-private theorem editions_dec_true {syn : name.Text} (h : syn.val = editionsText.val) :
-    decide (syn.val = (Array.to_slice (Array.make (⟨8, by decide⟩ : Std.Usize) [
-      (⟨101, by decide⟩ : Std.U8), (⟨100, by decide⟩ : Std.U8), (⟨105, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨105, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨110, by decide⟩ : Std.U8), (⟨115, by decide⟩ : Std.U8)]
-      (by decide))).val) = true :=
-  decide_eq_true (h.trans editions_slice_val.symm)
-
-private theorem editions_dec_false {syn : name.Text} (h : syn.val ≠ editionsText.val) :
-    decide (syn.val = (Array.to_slice (Array.make (⟨8, by decide⟩ : Std.Usize) [
-      (⟨101, by decide⟩ : Std.U8), (⟨100, by decide⟩ : Std.U8), (⟨105, by decide⟩ : Std.U8),
-      (⟨116, by decide⟩ : Std.U8), (⟨105, by decide⟩ : Std.U8), (⟨111, by decide⟩ : Std.U8),
-      (⟨110, by decide⟩ : Std.U8), (⟨115, by decide⟩ : Std.U8)]
-      (by decide))).val) = false :=
-  decide_eq_false (fun hEq => h (hEq.trans editions_slice_val))
+private theorem editions_dec_false {syn : Str} (h : syn.bytes.val ≠ editionsText.bytes.val) :
+    decide (syn.bytes.val = (Str.ofBytes [101, 100, 105, 116, 105, 111, 110, 115]).bytes.val) = false :=
+  decide_eq_false h
 
 theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer Bool)
     (h : RevisionMeaning r result) :
@@ -2818,14 +2788,14 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
       (AuthzProof.Record.integer_exact r tag14 o).mpr ev
     unfold descriptor.schema.files.revision
     rw [eq12, eq14]
-    simp only [bool_decide_false, bool_decide_true, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
-      AuthzProof.textIs, AuthzProof.textIsEmpty]
+    simp only [decide_true, decide_false, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
+      alloc.string.String.as_str, compare, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     rcases cond with h2 | ⟨hempty, hnone⟩ | h900
-    · simp only [bool_decide_false, bool_decide_true, proto2_dec_true h2, ite_true]
+    · simp only [decide_true, decide_false, proto2_dec_true h2, ite_true]
     · subst hnone
-      have h2 : syn.val ≠ proto2Text.val := by
+      have h2 : syn.bytes.val ≠ proto2Text.bytes.val := by
         rw [hempty]; intro h; cases h
-      simp only [bool_decide_false, bool_decide_true, proto2_dec_false h2, Bool.false_eq_true, ite_false,
+      simp only [decide_true, decide_false, proto2_dec_false h2, Bool.false_eq_true, ite_false,
         hempty, decide_eq_true hempty, ite_true]
       rfl
     · cases o with
@@ -2835,32 +2805,32 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
         rcases hn with hv | hv
         · have hnEq : n = (⟨900, by decide⟩ : Std.U64) := UScalar.val_inj hv
           subst hnEq
-          by_cases h2 : syn.val = proto2Text.val
-          · simp only [bool_decide_false, bool_decide_true, proto2_dec_true h2, ite_true]
-          · by_cases he : syn.val = []
+          by_cases h2 : syn.bytes.val = proto2Text.bytes.val
+          · simp only [decide_true, decide_false, proto2_dec_true h2, ite_true]
+          · by_cases he : syn.bytes.val = []
             · have h2f := proto2_dec_false h2
               rw [h2f]
-              simp only [bool_decide_false, bool_decide_true, Bool.false_eq_true, ite_false,
+              simp only [decide_true, decide_false, Bool.false_eq_true, ite_false,
                 he, decide_eq_true he, ite_true,
                 core.option.Option.is_none_some]
             · have h2f := proto2_dec_false h2
               rw [h2f]
-              simp only [bool_decide_false, bool_decide_true, he, decide_eq_false he,
+              simp only [decide_true, decide_false, he, decide_eq_false he,
                 Bool.false_eq_true, ite_false, ite_true,
                 core.option.Option.is_none_some]
         · have hnEq : n = (⟨998, by decide⟩ : Std.U64) := UScalar.val_inj hv
           subst hnEq
-          by_cases h2 : syn.val = proto2Text.val
-          · simp only [bool_decide_false, bool_decide_true, proto2_dec_true h2, ite_true]
-          · by_cases he : syn.val = []
+          by_cases h2 : syn.bytes.val = proto2Text.bytes.val
+          · simp only [decide_true, decide_false, proto2_dec_true h2, ite_true]
+          · by_cases he : syn.bytes.val = []
             · have h2f := proto2_dec_false h2
               rw [h2f]
-              simp only [bool_decide_false, bool_decide_true, Bool.false_eq_true, ite_false,
+              simp only [decide_true, decide_false, Bool.false_eq_true, ite_false,
                 he, decide_eq_true he, ite_true,
                 core.option.Option.is_none_some]
             · have h2f := proto2_dec_false h2
               rw [h2f]
-              simp only [bool_decide_false, bool_decide_true, he, decide_eq_false he,
+              simp only [decide_true, decide_false, he, decide_eq_false he,
                 Bool.false_eq_true, ite_false, ite_true,
                 core.option.Option.is_none_some]
   | @proto3 syn o m ev syntaxEq hnone =>
@@ -2870,14 +2840,14 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
       (AuthzProof.Record.integer_exact r tag14 o).mpr ev
     unfold descriptor.schema.files.revision
     rw [eq12, eq14]
-    simp only [bool_decide_false, bool_decide_true, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
-      AuthzProof.textIs, AuthzProof.textIsEmpty]
+    simp only [decide_true, decide_false, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
+      alloc.string.String.as_str, compare, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
     subst hnone
-    have hp2 : syn.val ≠ proto2Text.val := by
+    have hp2 : syn.bytes.val ≠ proto2Text.bytes.val := by
       rw [syntaxEq]; intro h; cases h
-    have he : syn.val ≠ [] := by
+    have he : syn.bytes.val ≠ [] := by
       rw [syntaxEq]; intro h; cases h
-    simp only [bool_decide_false, bool_decide_true, proto2_dec_false hp2, Bool.false_eq_true, ite_false,
+    simp only [decide_true, decide_false, proto2_dec_false hp2, Bool.false_eq_true, ite_false,
       he, decide_eq_false he, proto3_dec_true syntaxEq, ite_true,
       core.option.Option.is_none_none]
   | @editions syn o m ev syntaxEq range =>
@@ -2887,15 +2857,15 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
       (AuthzProof.Record.integer_exact r tag14 o).mpr ev
     unfold descriptor.schema.files.revision
     rw [eq12, eq14]
-    simp only [bool_decide_false, bool_decide_true, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
-      AuthzProof.textIs, AuthzProof.textIsEmpty]
-    have hp2 : syn.val ≠ proto2Text.val := by
+    simp only [decide_true, decide_false, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
+      alloc.string.String.as_str, compare, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
+    have hp2 : syn.bytes.val ≠ proto2Text.bytes.val := by
       rw [syntaxEq]; intro h; cases h
-    have he : syn.val ≠ [] := by
+    have he : syn.bytes.val ≠ [] := by
       rw [syntaxEq]; intro h; cases h
-    have hp3 : syn.val ≠ proto3Text.val := by
+    have hp3 : syn.bytes.val ≠ proto3Text.bytes.val := by
       rw [syntaxEq]; intro h; cases h
-    simp only [bool_decide_false, bool_decide_true, proto2_dec_false hp2, Bool.false_eq_true, ite_false, he, decide_eq_false he,
+    simp only [decide_true, decide_false, proto2_dec_false hp2, Bool.false_eq_true, ite_false, he, decide_eq_false he,
       proto3_dec_false hp3, editions_dec_true syntaxEq, ite_true]
     rcases o with _ | n
     · simp [EditionRange] at range
@@ -2911,7 +2881,7 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
         intro h; exact hp998 (congrArg UScalar.val h)
       have hle1 : (⟨1000, by decide⟩ : Std.U64) ≤ (⟨v, hv⟩ : Std.U64) := hvRange.1
       have hle2 : (⟨v, hv⟩ : Std.U64) ≤ (⟨1002, by decide⟩ : Std.U64) := hvRange.2
-      simp only [ite_eq_left hle1, ite_eq_left hle2]
+      simp only [decide_true, decide_false, ite_eq_left hle1, ite_eq_left hle2]
       split
       · rename_i hpat; exact (hne900 hpat).elim
       · rename_i hpat; exact (hne998 hpat).elim
@@ -2923,17 +2893,17 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
       (AuthzProof.Record.integer_exact r tag14 o).mpr ev
     unfold descriptor.schema.files.revision
     rw [eq12, eq14]
-    simp only [bool_decide_false, bool_decide_true, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
-      AuthzProof.textIs, AuthzProof.textIsEmpty]
-    have hp2 : syn.val ≠ proto2Text.val := fun h => notProto2 (Or.inl h)
-    have hempty : ¬ (syn.val = [] ∧ o = none) := fun h => notProto2 (Or.inr (Or.inl h))
+    simp only [decide_true, decide_false, lift, bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
+      alloc.string.String.as_str, compare, alloc.string.String.deref, alloc.string.String.as_str, AuthzProof.textIsEmpty]
+    have hp2 : syn.bytes.val ≠ proto2Text.bytes.val := fun h => notProto2 (Or.inl h)
+    have hempty : ¬ (syn.bytes.val = [] ∧ o = none) := fun h => notProto2 (Or.inr (Or.inl h))
     have h90 : ¬ Edition900 o := fun h => notProto2 (Or.inr (Or.inr h))
     have hp2f := proto2_dec_false hp2
     rcases o with _ | n
-    · have he : syn.val ≠ [] := fun h => hempty ⟨h, rfl⟩
-      have hp3 : syn.val ≠ proto3Text.val := by
+    · have he : syn.bytes.val ≠ [] := fun h => hempty ⟨h, rfl⟩
+      have hp3 : syn.bytes.val ≠ proto3Text.bytes.val := by
         intro h; apply notProto3; exact ⟨h, rfl⟩
-      simp only [bool_decide_false, bool_decide_true, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he,
+      simp only [decide_true, decide_false, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he,
         proto3_dec_false hp3]
       split <;> rfl
     · obtain ⟨v, hv⟩ := n
@@ -2952,37 +2922,37 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
         intro h; exact hp900 (congrArg UScalar.val h)
       have hne998 : (⟨v, hv⟩ : Std.U64) ≠ (⟨998, by decide⟩ : Std.U64) := by
         intro h; exact hp998 (congrArg UScalar.val h)
-      by_cases he : syn.val = []
-      · have hp3ne : syn.val ≠ proto3Text.val := by
+      by_cases he : syn.bytes.val = []
+      · have hp3ne : syn.bytes.val ≠ proto3Text.bytes.val := by
           rw [he]; intro h; cases h
-        have hedne : syn.val ≠ editionsText.val := by
+        have hedne : syn.bytes.val ≠ editionsText.bytes.val := by
           rw [he]; intro h; cases h
         have hp3f := proto3_dec_false hp3ne
         have hedF := editions_dec_false hedne
         rw [hp2f, hp3f, hedF]
-        simp only [bool_decide_false, bool_decide_true, Bool.false_eq_true, ite_false,
+        simp only [decide_true, decide_false, Bool.false_eq_true, ite_false,
           he, decide_eq_true he, ite_true, core.option.Option.is_none_some]
         split
         · rename_i hpat; exact (hne900 hpat).elim
         · rename_i hpat; exact (hne998 hpat).elim
         · rfl
-      · by_cases hp3eq : syn.val = proto3Text.val
-        · have hedne : syn.val ≠ editionsText.val := by
+      · by_cases hp3eq : syn.bytes.val = proto3Text.bytes.val
+        · have hedne : syn.bytes.val ≠ editionsText.bytes.val := by
             intro h; rw [hp3eq] at h; cases h
           have hp3T := proto3_dec_true hp3eq
           have hedF := editions_dec_false hedne
-          simp only [bool_decide_false, bool_decide_true, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he, hp3T, ite_true,
+          simp only [decide_true, decide_false, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he, hp3T, ite_true,
             hedF]
           split
           · rename_i hpat; exact (hne900 hpat).elim
           · rename_i hpat; exact (hne998 hpat).elim
           · rfl
-        · by_cases hed : syn.val = editionsText.val
+        · by_cases hed : syn.bytes.val = editionsText.bytes.val
           · have hrange : ¬ EditionRange (some (⟨v, hv⟩ : Std.U64)) :=
               fun rng => notEditions ⟨hed, rng⟩
             have hnrange : ¬ (1000 ≤ v ∧ v ≤ 1002) := by
               simpa [EditionRange] using hrange
-            simp only [bool_decide_false, bool_decide_true, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he,
+            simp only [decide_true, decide_false, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he,
               editions_dec_true hed, ite_true]
             split
             · rename_i hpat; exact (hne900 hpat).elim
@@ -2993,13 +2963,13 @@ theorem revisionMeaning_complete (r : descriptor.record.Record) (result : Answer
                 have hle2 : ¬ (⟨v, hv⟩ : Std.U64) ≤ (⟨1002, by decide⟩ : Std.U64) := by
                   change ¬ v ≤ 1002; exact hhi
                 rw [ite_eq_left hle1, ite_eq_right hle2]
-                simp only [core.option.Option.is_none_some]
+                simp only [decide_true, decide_false, core.option.Option.is_none_some]
                 split <;> rfl
               · have hle1 : ¬ (⟨1000, by decide⟩ : Std.U64) ≤ (⟨v, hv⟩ : Std.U64) := by
                   change ¬ 1000 ≤ v; exact hlo
                 rw [ite_eq_right hle1]
                 split <;> rfl
-          · simp only [bool_decide_false, bool_decide_true, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he,
+          · simp only [decide_true, decide_false, hp2f, Bool.false_eq_true, ite_false, he, decide_eq_false he,
               proto3_dec_false hp3eq, editions_dec_false hed]
             split
             · rename_i hpat; exact (hne900 hpat).elim
@@ -3016,18 +2986,18 @@ theorem revision_total (r : descriptor.record.Record) :
     let edition : Option Std.U64 :=
       (AuthzProof.Record.Integers r.fields.val tag14).getLast?
     have ev : (AuthzProof.Record.Integers r.fields.val tag14).getLast? = edition := rfl
-    by_cases cond1 : syn.val = proto2Text.val ∨
-        (syn.val = [] ∧ edition = none) ∨ Edition900 edition
+    by_cases cond1 : syn.bytes.val = proto2Text.bytes.val ∨
+        (syn.bytes.val = [] ∧ edition = none) ∨ Edition900 edition
     · refine ⟨.Err .UnsupportedProto2,
         revisionMeaning_complete r (.Err .UnsupportedProto2)
           (.proto2 m12 ev cond1),
         .proto2 m12 ev cond1⟩
-    · by_cases cond2 : syn.val = proto3Text.val ∧ edition = none
+    · by_cases cond2 : syn.bytes.val = proto3Text.bytes.val ∧ edition = none
       · refine ⟨.Ok true,
           revisionMeaning_complete r (.Ok true)
             (.proto3 m12 ev cond2.1 cond2.2),
           .proto3 m12 ev cond2.1 cond2.2⟩
-      · by_cases cond3 : syn.val = editionsText.val ∧ EditionRange edition
+      · by_cases cond3 : syn.bytes.val = editionsText.bytes.val ∧ EditionRange edition
         · refine ⟨.Ok false,
             revisionMeaning_complete r (.Ok false)
               (.editions m12 ev cond3.1 cond3.2),
@@ -3047,3 +3017,8 @@ theorem revision_exact (r : descriptor.record.Record) (result : Answer Bool) :
     exact spec
   · intro h
     exact revisionMeaning_complete r result h
+
+#print axioms json_name_exact
+#print axioms file_read_exact
+#print axioms revision_exact
+end AuthzProof.SchemaDecodeExact

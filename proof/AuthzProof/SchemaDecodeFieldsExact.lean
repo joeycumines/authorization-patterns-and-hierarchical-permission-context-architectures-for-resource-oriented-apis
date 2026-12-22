@@ -90,7 +90,7 @@ theorem record_string_total (r : descriptor.record.Record) (n : Std.U32) :
   AuthzProof.Record.string_total r n
 
 theorem record_string_exact (r : descriptor.record.Record) (n : Std.U32)
-    (a : Answer name.Text) :
+    (a : Answer Str) :
     descriptor.record.Record.string r n = .ok a ↔
       AuthzProof.Record.StringMeaning r n a :=
   AuthzProof.Record.string_exact r n a
@@ -101,43 +101,43 @@ theorem record_strings_total (r : descriptor.record.Record) (n : Std.U32) :
   AuthzProof.Record.strings_total r n
 
 theorem record_strings_exact (r : descriptor.record.Record) (n : Std.U32)
-    (a : Answer (alloc.vec.Vec name.Text)) :
+    (a : Answer (alloc.vec.Vec Str)) :
     descriptor.record.Record.strings r n = .ok a ↔
       AuthzProof.Record.StringsMeaning r n a :=
   AuthzProof.Record.strings_exact r n a
 
 theorem record_messages_total (r : descriptor.record.Record) (n : Std.U32) :
     ∃ a, descriptor.record.Record.messages r n = .ok a ∧
-      AuthzProof.ClientGatewayLaws.RecordMessages.Meaning r n a :=
-  AuthzProof.ClientGatewayLaws.RecordMessages.total r n
+      AuthzProof.DescriptorFrames.RecordMessages.Meaning r n a :=
+  AuthzProof.DescriptorFrames.RecordMessages.total r n
 
 theorem record_messages_exact (r : descriptor.record.Record) (n : Std.U32)
     (a : Answer (alloc.vec.Vec descriptor.record.Record)) :
     descriptor.record.Record.messages r n = .ok a ↔
-      AuthzProof.ClientGatewayLaws.RecordMessages.Meaning r n a :=
-  AuthzProof.ClientGatewayLaws.RecordMessages.exact r n a
+      AuthzProof.DescriptorFrames.RecordMessages.Meaning r n a :=
+  AuthzProof.DescriptorFrames.RecordMessages.exact r n a
 
 theorem record_merged_total (r : descriptor.record.Record) (n : Std.U32)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val <
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val <
       UScalarTy.Usize.size) :
     ∃ a, descriptor.record.Record.merged r n = .ok a ∧
-      AuthzProof.ClientGatewayLaws.RecordMerged.Meaning r n a :=
-  AuthzProof.ClientGatewayLaws.RecordMerged.total r n room
+      AuthzProof.DescriptorFrames.RecordMerged.Meaning r n a :=
+  AuthzProof.DescriptorFrames.RecordMerged.total r n room
 
 theorem record_merged_exact (r : descriptor.record.Record) (n : Std.U32)
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val <
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val <
       UScalarTy.Usize.size)
     (a : Answer descriptor.record.Record) :
     descriptor.record.Record.merged r n = .ok a ↔
-      AuthzProof.ClientGatewayLaws.RecordMerged.Meaning r n a :=
-  AuthzProof.ClientGatewayLaws.RecordMerged.exact r n a room
+      AuthzProof.DescriptorFrames.RecordMerged.Meaning r n a :=
+  AuthzProof.DescriptorFrames.RecordMerged.exact r n a room
 
 theorem local_total (r : descriptor.record.Record) :
     ∃ a, descriptor.schema.local r = .ok a ∧
       AuthzProof.Symbol.LocalMeaning r a :=
   AuthzProof.Symbol.local_total r
 
-theorem local_exact (r : descriptor.record.Record) (a : Answer name.Text) :
+theorem local_exact (r : descriptor.record.Record) (a : Answer Str) :
     descriptor.schema.local r = .ok a ↔
       AuthzProof.Symbol.LocalMeaning r a :=
   AuthzProof.Symbol.local_iff r a
@@ -148,30 +148,12 @@ theorem type_name_total (r : descriptor.record.Record) (n : Std.U32) :
   AuthzProof.Symbol.type_total r n
 
 theorem type_name_exact (r : descriptor.record.Record) (n : Std.U32)
-    (a : Answer name.Text) :
+    (a : Answer Str) :
     descriptor.schema.type_name r n = .ok a ↔
       AuthzProof.Symbol.TypeMeaning r n a :=
   AuthzProof.Symbol.type_iff r n a
 
-theorem contains_decide (names : Slice name.Text) (target : name.Text) :
-    descriptor.schema.contains names target =
-      Result.ok (decide (target ∈ names.val)) := by
-  obtain ⟨b, eq, spec⟩ := AuthzProof.CatalogInterpret.schema_contains_exact names target
-  cases b with
-  | false =>
-    have hnot : target ∉ names.val := fun mem => by
-      have : false = true := (spec).mpr mem
-      cases this
-    rw [eq]
-    congr 2
-    exact (decide_eq_false hnot).symm
-  | true =>
-    have hmem : target ∈ names.val := spec.mp rfl
-    rw [eq]
-    congr 2
-    exact (decide_eq_true hmem).symm
-
-def CheckSymbolMeaning (schema : descriptor.schema.Schema) (name1 : name.Text) :
+def CheckSymbolMeaning (schema : descriptor.schema.Schema) (name1 : Str) :
     Answer Unit → Prop
   | .Ok () =>
       (∀ m ∈ schema.messages.val, m.name ≠ name1) ∧
@@ -183,12 +165,31 @@ def CheckSymbolMeaning (schema : descriptor.schema.Schema) (name1 : name.Text) :
          (∃ s ∈ schema.services.val, s.name = name1) ∨
          (∃ e ∈ schema.enums.val, e.name = name1))
 
-theorem check_symbol_total (schema : descriptor.schema.Schema) (name1 : name.Text) :
+theorem check_symbol_total (schema : descriptor.schema.Schema) (name1 : Str) :
     ∃ a, descriptor.schema.Schema.check_symbol schema name1 = .ok a ∧
-      CheckSymbolMeaning schema name1 a :=
-  AuthzProof.CatalogInterpret.schema_check_symbol_exact schema name1
+      CheckSymbolMeaning schema name1 a := by
+  obtain ⟨m,me,hm⟩ := Lookup.message schema name1
+  obtain ⟨s,se,hs⟩ := Lookup.service schema name1
+  obtain ⟨e,ee,he⟩ := Lookup.enumeration schema name1
+  unfold descriptor.schema.Schema.check_symbol
+  cases m with
+  | some x =>
+    rw [Scan.Lookup] at hm
+    exact ⟨.Err .DuplicateSymbol,by rw [me]; rfl,rfl,.inl ⟨x,Scan.First.mem hm,hm.1⟩⟩
+  | none =>
+    cases s with
+    | some x =>
+      rw [Scan.Lookup] at hs
+      exact ⟨.Err .DuplicateSymbol,by rw [me,se]; rfl,rfl,.inr (.inl ⟨x,Scan.First.mem hs,hs.1⟩)⟩
+    | none =>
+      cases e with
+      | some x =>
+        rw [Scan.Lookup] at he
+        exact ⟨.Err .DuplicateSymbol,by rw [me,se,ee]; rfl,rfl,.inr (.inr ⟨x,Scan.First.mem he,he.1⟩)⟩
+      | none =>
+        exact ⟨.Ok (),by rw [me,se,ee]; rfl,hm,hs,he⟩
 
-theorem checkSymbolMeaning_unique (schema : descriptor.schema.Schema) (name1 : name.Text)
+theorem checkSymbolMeaning_unique (schema : descriptor.schema.Schema) (name1 : Str)
     {a b : Answer Unit} (ha : CheckSymbolMeaning schema name1 a)
     (hb : CheckSymbolMeaning schema name1 b) : a = b := by
   cases a with
@@ -226,7 +227,7 @@ theorem checkSymbolMeaning_unique (schema : descriptor.schema.Schema) (name1 : n
       rcases hb with ⟨he2, _⟩
       rw [he1, he2]
 
-theorem check_symbol_exact (schema : descriptor.schema.Schema) (name1 : name.Text)
+theorem check_symbol_exact (schema : descriptor.schema.Schema) (name1 : Str)
     (a : Answer Unit) :
     descriptor.schema.Schema.check_symbol schema name1 = .ok a ↔
       CheckSymbolMeaning schema name1 a :=
@@ -277,7 +278,7 @@ private theorem dup_loop_runs (xs : List descriptor.schema.Column)
       · rintro ⟨prior, mem, _⟩; simp at mem
   | cons prior rest ih =>
     by_cases sameName : prior.name = field.name
-    · have heq : name.Text.Insts.CoreCmpPartialEqText.eq prior.name field.name = .ok true := by
+    · have heq : alloc.string.String.eq prior.name field.name = .ok true := by
         rw [AuthzProof.textEquality]
         simp [sameName]
       refine ⟨1, true, by simp, .done ?_, ?_⟩
@@ -287,7 +288,7 @@ private theorem dup_loop_runs (xs : List descriptor.schema.Column)
         constructor
         · intro _; exact ⟨prior, List.mem_cons_self, Or.inl sameName⟩
         · intro _; rfl
-    · have heq : name.Text.Insts.CoreCmpPartialEqText.eq prior.name field.name = .ok false := by
+    · have heq : alloc.string.String.eq prior.name field.name = .ok false := by
         rw [AuthzProof.textEquality]
         simp [sameName]
       by_cases sameNum : prior.number = field.number

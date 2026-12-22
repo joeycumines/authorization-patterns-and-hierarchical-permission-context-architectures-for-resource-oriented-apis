@@ -1,13 +1,70 @@
 //! Role selectors, ceilings and pointwise decisions (§§1.2, 3.2–3.3).
 
+use crate::Name;
 use crate::descriptor::{AccessClass, Permission};
-use crate::{Name, Text};
+use alloc::string::String;
+use alloc::vec::Vec;
 
+mod document;
 mod evolution;
 mod expand;
+pub use document::{Assignment, Boundary, Membership, Policy, Recipient, Role, VisibleParent};
 pub use evolution::{CapabilityDiff, EffectChange, RoleChange, SelectorIssue};
 pub use expand::PolicyError;
 pub(crate) use expand::{effective_grants, private_below, validate};
+
+/// A policy problem for the operator, never for a wire response or an RPC
+/// error detail. The key and scope may themselves be confidential.
+#[derive(Clone)]
+pub struct Alert {
+    key: String,
+    scope: Name,
+    kind: AlertKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertKind {
+    PrivateRule,
+    NonUniqueResource,
+}
+
+impl Alert {
+    pub fn kind(&self) -> AlertKind {
+        self.kind
+    }
+
+    pub(crate) fn non_unique(key: &str, prefix: Name) -> Self {
+        Self {
+            key: String::from(key),
+            scope: prefix,
+            kind: AlertKind::NonUniqueResource,
+        }
+    }
+    /// The permission affected by the undeclared or unsafe private rule.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Where the rule is attached, not necessarily the requested anchor.
+    pub fn scope(&self) -> &Name {
+        &self.scope
+    }
+}
+
+impl core::fmt::Display for Alert {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self.kind {
+            AlertKind::PrivateRule => "private rule outside the disclosure policy",
+            AlertKind::NonUniqueResource => "resource ID is not unique across parents",
+        })
+    }
+}
+
+impl core::fmt::Debug for Alert {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.kind.fmt(f)
+    }
+}
 
 /// An authority can ignore a reported error, never a missing observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,8 +88,8 @@ pub enum Fault {
 /// Observations at one target in one snapshot. A fault belongs to the
 /// originating grant, not a key produced by expanding that grant.
 pub struct Facts {
-    predicates: Vec<(Text, bool)>,
-    evaluations: Vec<(usize, Fault)>,
+    predicates: Vec<(String, bool)>,
+    evaluations: Vec<(Evaluation, Fault)>,
 }
 
 impl Facts {
@@ -44,14 +101,14 @@ impl Facts {
     }
 
     pub fn predicate_result(&mut self, name: &str, value: bool) {
-        self.predicates.push((Text::from(name), value));
+        self.predicates.push((String::from(name), value));
     }
 
     pub fn evaluation_result(&mut self, grant: &Evaluation, result: Fault) {
-        self.evaluations.push((grant.source, result));
+        self.evaluations.push((grant.clone(), result));
     }
 
-    pub(crate) fn predicate(&self, name: &Text) -> Option<bool> {
+    pub(crate) fn predicate(&self, name: &String) -> Option<bool> {
         let mut seen = None;
         for (key, value) in self.predicates.iter() {
             if *key == *name {
@@ -66,10 +123,24 @@ impl Facts {
         seen
     }
 
-    pub(crate) fn evaluation(&self, source: usize) -> Option<Fault> {
+    fn evaluation(
+        &self,
+        rule: &Rule,
+        key: &str,
+        target: &Name,
+        subject: &str,
+        revision: &str,
+    ) -> Option<Fault> {
         let mut seen = None;
-        for (index, value) in self.evaluations.iter() {
-            if *index == source {
+        for (evaluation, value) in self.evaluations.iter() {
+            if evaluation.rule.source == rule.source
+                && evaluation.subject == subject
+                && evaluation.revision == revision
+                && evaluation.target == *target
+                && evaluation.rule.scope == rule.scope
+                && evaluation.rule.effect == rule.effect
+                && evaluation.rule.selects(key)
+            {
                 if let Some(prior) = seen {
                     if prior != *value {
                         return None;
@@ -83,12 +154,32 @@ impl Facts {
 }
 
 /// Identifies one grant evaluation in the current read demand. Its keys
-/// share a single observation, even if the grant names several roles.
+/// share a single observation, even if the grant names several roles. A
+/// result cannot be carried to another target, subject context or revision.
+#[derive(Clone)]
 pub struct Evaluation {
-    pub(crate) source: usize,
-    pub scope: Name,
-    pub predicate: Option<Text>,
-    pub effect: Effect,
+    pub(crate) subject: String,
+    pub(crate) revision: String,
+    pub(crate) target: Name,
+    pub(crate) rule: Rule,
+}
+
+impl Evaluation {
+    pub fn scope(&self) -> &Name {
+        &self.rule.scope
+    }
+    pub fn predicate(&self) -> Option<&str> {
+        match &self.rule.predicate {
+            Some(name) => Some(name),
+            None => None,
+        }
+    }
+    pub fn effect(&self) -> Effect {
+        self.rule.effect
+    }
+    pub fn keys(&self) -> &[String] {
+        &self.rule.keys
+    }
 }
 
 /// The two selector arms are exclusive. Neither an access class nor a
@@ -96,17 +187,17 @@ pub struct Evaluation {
 #[derive(Clone)]
 pub enum Action {
     Class(AccessClass),
-    Operation(Text),
+    Operation(String),
 }
 
 #[derive(Clone)]
 pub enum ResourceType {
     Any,
-    Exact(Text),
+    Exact(String),
 }
 
 impl ResourceType {
-    fn matches(&self, name: &Text) -> bool {
+    fn matches(&self, name: &String) -> bool {
         match self {
             Self::Any => true,
             Self::Exact(value) => *value == *name,
@@ -123,15 +214,15 @@ pub struct Selector {
 impl Selector {
     pub fn class(resource_type: &str, class: AccessClass) -> Self {
         Self {
-            resource: ResourceType::Exact(Text::from(resource_type)),
+            resource: ResourceType::Exact(String::from(resource_type)),
             action: Action::Class(class),
         }
     }
 
     pub fn operation(resource_type: &str, operation: &str) -> Self {
         Self {
-            resource: ResourceType::Exact(Text::from(resource_type)),
-            action: Action::Operation(Text::from(operation)),
+            resource: ResourceType::Exact(String::from(resource_type)),
+            action: Action::Operation(String::from(operation)),
         }
     }
 
@@ -189,6 +280,7 @@ impl Ceiling {
     }
 }
 
+#[derive(Clone)]
 pub struct ScopedCeiling {
     pub scope: Name,
     pub ceiling: Ceiling,
@@ -196,20 +288,21 @@ pub struct ScopedCeiling {
 
 #[derive(Clone)]
 pub enum Selection {
-    Roles(Vec<Text>),
+    Roles(Vec<String>),
     Selectors(Vec<Selector>),
 }
 
+/// A candidate grant. Its selection is resolved against a live catalog at
+/// registration (durable policy) or pin time (credential grants).
 #[derive(Clone)]
 pub struct Grant {
-    pub scope: Name,
-    pub selection: Selection,
-    pub effect: Effect,
-    pub ceiling: Ceiling,
-    pub predicate: Option<Text>,
-    pub may_error: bool,
-    pub final_rule: bool,
-    pub private: bool,
+    pub(crate) scope: Name,
+    selection: Selection,
+    pub(crate) effect: Effect,
+    ceiling: Ceiling,
+    pub(crate) predicate: Option<String>,
+    may_error: bool,
+    pub(crate) private: bool,
 }
 
 impl Grant {
@@ -221,7 +314,6 @@ impl Grant {
             ceiling: Ceiling::Unrestricted,
             predicate: None,
             may_error: false,
-            final_rule: false,
             private: false,
         }
     }
@@ -229,8 +321,47 @@ impl Grant {
     pub fn forbid(scope: Name, selection: Selection) -> Self {
         let mut grant = Self::permit(scope, selection);
         grant.effect = Effect::Forbid;
-        grant.final_rule = true;
         grant
+    }
+
+    pub fn scope(&self) -> &Name {
+        &self.scope
+    }
+    pub fn effect(&self) -> Effect {
+        self.effect
+    }
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    /// Require an observed predicate before this grant applies.
+    pub fn when(mut self, predicate: &str) -> Result<Self, PolicyError> {
+        if predicate.is_empty() {
+            return Err(PolicyError::InvalidPredicate);
+        }
+        self.predicate = Some(String::from(predicate));
+        Ok(self)
+    }
+
+    /// The authority cannot establish that evaluating this rule is error-free.
+    #[must_use]
+    pub fn fallible(mut self) -> Self {
+        self.may_error = true;
+        self
+    }
+
+    /// Withhold the rule under the deployment's disclosure boundaries.
+    #[must_use]
+    pub fn private(mut self) -> Self {
+        self.private = true;
+        self
+    }
+
+    /// Validate even a forbid's raw ceiling, but attenuate only permits.
+    #[must_use]
+    pub fn with_ceiling(mut self, ceiling: Ceiling) -> Self {
+        self.ceiling = ceiling;
+        self
     }
 }
 
@@ -255,40 +386,39 @@ pub(crate) enum Preview {
 }
 
 /// Kept private: only grant expansion can issue permission keys.
+#[derive(Clone)]
 pub(crate) struct Rule {
     pub scope: Name,
-    pub keys: Vec<Text>,
+    pub keys: Vec<String>,
     pub effect: Effect,
-    pub predicate: Option<Text>,
+    pub predicate: Option<String>,
     pub may_error: bool,
     pub final_rule: bool,
     /// The keys for which the caller may not learn that this rule exists.
-    pub hidden: Vec<Text>,
+    pub hidden: Vec<String>,
     pub source: usize,
 }
 
 impl Rule {
-    pub(crate) fn selects(&self, key: &Text) -> bool {
+    pub(crate) fn selects(&self, key: &str) -> bool {
         for candidate in self.keys.iter() {
-            if *candidate == *key {
+            if candidate == key {
                 return true;
             }
         }
         false
     }
 
-    pub(crate) fn is_hidden(&self, key: &Text) -> bool {
-        for candidate in self.hidden.iter() {
-            if *candidate == *key {
-                return true;
-            }
-        }
-        false
-    }
-
-    pub(crate) fn observe(&self, facts: &Facts) -> Evidence {
+    fn observe(
+        &self,
+        facts: &Facts,
+        key: &str,
+        target: &Name,
+        subject: &str,
+        revision: &str,
+    ) -> Evidence {
         if self.may_error {
-            match facts.evaluation(self.source) {
+            match facts.evaluation(self, key, target, subject, revision) {
                 Some(Fault::Succeeded) => {}
                 Some(Fault::Failed) => return Evidence::Error,
                 None => return Evidence::Unresolved,
@@ -307,7 +437,7 @@ impl Rule {
 
 /// Separate impossibility from an unresolved check. This walk does not
 /// read storage and cannot turn a missing fault observation into success.
-pub(crate) fn preview(rules: &[Rule], key: &Text, target: &Name, errors: ErrorPolicy) -> Preview {
+pub(crate) fn preview(rules: &[Rule], key: &str, target: &Name, errors: ErrorPolicy) -> Preview {
     let mut possible = false;
     let mut certain = false;
     let mut blocker = false;
@@ -343,17 +473,22 @@ pub(crate) fn preview(rules: &[Rule], key: &Text, target: &Name, errors: ErrorPo
 /// Decide one key against a single set of observations.
 pub(crate) fn decide(
     rules: &[Rule],
-    key: &Text,
+    key: &str,
     target: &Name,
     facts: &Facts,
     errors: ErrorPolicy,
+    subject: &str,
+    revision: &str,
 ) -> Decision {
     let mut decision = Decision::Deny;
     for rule in rules {
         if !rule.scope.covers(target) || !rule.selects(key) {
             continue;
         }
-        match (rule.effect, rule.observe(facts)) {
+        match (
+            rule.effect,
+            rule.observe(facts, key, target, subject, revision),
+        ) {
             (_, Evidence::Unsatisfied) => {}
             (_, Evidence::Error) if errors == ErrorPolicy::SkipErrors => {}
             (Effect::Forbid, _) => return Decision::Deny,

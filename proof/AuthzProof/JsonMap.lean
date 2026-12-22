@@ -14,7 +14,7 @@ open Triple JsonText JsonDigits JsonParse JsonLookup JsonRows JsonItems
 variable {s : Site} {d : Nat}
 
 abbrev Flow := ControlFlow (core.slice.iter.Iter Entry × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task)
-  (core.result.Result Unit request.DecodeError × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task)
+  (core.result.Result Unit wire.DecodeError × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task)
 
 theorem entry_step {k low old : Nat} {l : List Entry} {e} {rest : core.slice.iter.Iter Entry}
     (inside : Entries s l) (split : l = e :: rest.remaining) (le : low ≤ old) {x : Aeneas.Bounded.Result Flow}
@@ -115,13 +115,13 @@ theorem map_entries_spec (good : Site.Good s) (schema : descriptor.schema.Schema
     (inside : Entries s entries.val) :
     ⦃⌜True⌝⦄ request.json.decode_map_entries schema doc rows work row col child entries limit
     ⦃⇓ o => ⌜Leaves s d k rows.val.length o⌝⦄ := by
-  have walk : ∀ key val, ⦃⌜True⌝⦄ request.json.decode_map_entries_loop ⟨entries.val⟩ schema.files schema.messages
+  have walk : ∀ key val, ⦃⌜True⌝⦄ request.json.decode_map_entries_loop ⟨entries.val⟩ schema.extension_package schema.tags schema.core_client schema.files schema.messages
       schema.enums schema.services schema.extensions doc rows work row col key val
       ⦃⇓ o => ⌜Leaves s d k rows.val.length o⌝⦄ := by
     intro key val
     refine loop_total (body := fun (t : core.slice.iter.Iter Entry × alloc.vec.Vec request.Row ×
         alloc.vec.Vec request.json.Task) =>
-      request.json.decode_map_entries_loop.body schema.files schema.messages schema.enums schema.services
+      request.json.decode_map_entries_loop.body schema.extension_package schema.tags schema.core_client schema.files schema.messages schema.enums schema.services
         schema.extensions doc row col key val t.1 t.2.1 t.2.2)
       (fun t => Room s d t.2.1.val t.2.2.val (spend s (t.1.remaining.map (·.2)) + k) ∧
         rows.val.length ≤ t.2.1.val.length ∧ Entries s t.1.remaining)
@@ -141,7 +141,7 @@ theorem map_entries_spec (good : Site.Good s) (schema : descriptor.schema.Schema
     rw [List.map_cons, spend_cons, Nat.add_assoc] at room
     have ⟨n, short⟩ := inside (text, node) (e ▸ List.mem_cons_self)
     dsimp only at n short
-    have tiny : text.val.length < 2 ^ 40 := by have := good.most; omega
+    have tiny : text.bytes.val.length < 2 ^ 40 := by have := good.most; omega
     refine entry_step inside e low ?_
     have ⟨few, queued, light⟩ := room.small (Nat.lt_trans good.cap (by decide))
     replace light : Low (2 ^ 39) rows'.val := light

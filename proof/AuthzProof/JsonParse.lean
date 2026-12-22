@@ -32,8 +32,8 @@ def kids : json.Value → List Nat
 /-- What a value weighs without the nodes it contains. -/
 def own : json.Value → Nat
   | .Number raw => 1 + raw.val.length
-  | .String text => 1 + text.val.length
-  | .Object members => 1 + (members.val.map fun m => 1 + m.1.val.length).sum
+  | .String text => 1 + text.bytes.val.length
+  | .Object members => 1 + (members.val.map fun m => 1 + m.1.bytes.val.length).sum
   | _ => 1
 
 def weights (nodes : List json.Value) : List Nat :=
@@ -105,8 +105,8 @@ def held : json.Container → List Nat
 
 def base : json.Container → Nat
   | .Array _ => 1
-  | .Object members key => 1 + (members.val.map fun m => 1 + m.1.val.length).sum +
-      (key.elim 0 fun k => 1 + k.val.length)
+  | .Object members key => 1 + (members.val.map fun m => 1 + m.1.bytes.val.length).sum +
+      (key.elim 0 fun k => 1 + k.bytes.val.length)
 
 def load (nodes : List json.Value) (c : json.Container) : Nat :=
   base c + ((held c).map (weight nodes)).sum
@@ -323,7 +323,7 @@ theorem parse_step (bytes : Slice Std.U8) (short : bytes.val.length < 2 ^ 36) (l
        case attached => assumption
        case ok => grind
        case inside => simp [kids]
-       case cost => simp [kids, own]; grind
+       case cost => simp [kids, own]; grind [List.length_take]
        case next => grind
        case stop => grind [literal_bytes])
     | (refine ⟨?_, by grind⟩

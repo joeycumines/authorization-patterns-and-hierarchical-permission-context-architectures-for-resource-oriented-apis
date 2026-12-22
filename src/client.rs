@@ -1,19 +1,19 @@
 //! Advisory-only evaluation (§4.4). Receipt order chooses the winning
 //! snapshot before either expiry or the current profile is considered.
 
-use crate::Text;
-use crate::alias::Alias;
-use crate::context::{
-    Claim, Context, Group, KeySet, Kind, Profile, Projected, Query, Response, Scope, Stamp,
-};
+pub use crate::alias::AliasHint;
+use crate::context::{Context, Group, KeySet, Kind, Profile, Query, Response, Scope, Stamp};
 use crate::descriptor::{Catalog, Disposition, Method, MethodEffect};
+use crate::domain::in_domain;
 use crate::freshness::Timestamp;
 use crate::policy::Ceiling;
 use crate::request::{Address, Call, Check};
 use crate::{Atom, Name, Pattern, Region};
+use alloc::string::String;
+use alloc::vec::Vec;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+/// A static restriction, independent of what claims the client has loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unavailable {
     Unimplemented,
     Ceiling,
@@ -42,8 +42,20 @@ impl Method {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+impl core::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Unimplemented => "method is not implemented",
+            Self::Ceiling => "credential excludes a required permission",
+            Self::Effect => "method may write under a read-only credential",
+        })
+    }
+}
+
+impl core::error::Error for Unavailable {}
+
+/// Local advice, never a credential or an authoritative denial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
     DenyPolicy,
@@ -53,6 +65,8 @@ pub enum Verdict {
     Defer,
 }
 
+/// One prediction, or separate operation and per-item predictions for a
+/// partial-success batch.
 pub enum Offer {
     Atomic(Verdict),
     Partial {
@@ -61,18 +75,47 @@ pub enum Offer {
     },
 }
 
-/// One statically available method in a usable listing (§4.4). `regions` are
-/// the live supporting ALLOW regions for the root listing; they are empty for
-/// a chosen-scope listing and for handler-policy methods left to the server.
+/// A discovery result, not a prediction that any one call will succeed.
+/// Each unconditional requirement has evidence somewhere. These places
+/// need not intersect or come from a shared token.
 pub struct UsableMethod {
-    pub rpc: Text,
-    pub regions: Vec<Region>,
+    rpc: String,
+    requirements: Vec<Coverage>,
 }
 
+impl UsableMethod {
+    pub fn rpc(&self) -> &str {
+        &self.rpc
+    }
+    pub fn requirements(&self) -> &[Coverage] {
+        &self.requirements
+    }
+}
+
+/// The live, conflict-free regions supporting one required permission.
+pub struct Coverage {
+    key: String,
+    regions: Vec<Region>,
+}
+
+impl Coverage {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+}
+
+/// A local setup or dispatch failure. No ticket or state change on failure.
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+#[non_exhaustive]
 pub enum ClientError {
+    Descriptors(crate::descriptor::RegistrationError),
     NoService,
+    EmptySession,
+    EmptyEtag,
+    SingleRequiresRoot,
     EmptyAnchors,
     TooManyAnchors,
     DuplicateAnchor,
@@ -80,112 +123,160 @@ pub enum ClientError {
     GenerationExhausted,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+impl core::fmt::Display for ClientError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Descriptors(_) => "cannot interpret client descriptors",
+            Self::NoService => "catalog has no logical API service",
+            Self::EmptySession => "empty sign-in session",
+            Self::EmptyEtag => "empty descriptor ETag",
+            Self::SingleRequiresRoot => "single snapshots require a Grant-Shaped root query",
+            Self::EmptyAnchors => "no anchors requested",
+            Self::TooManyAnchors => "more than 1024 anchors",
+            Self::DuplicateAnchor => "duplicate anchor",
+            Self::InvalidAnchor => "anchor is not a local resource",
+            Self::GenerationExhausted => "dispatch counter exhausted",
+        })
+    }
+}
+
+impl core::fmt::Debug for ClientError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Descriptors(reason) => reason.fmt(f),
+            _ => core::fmt::Display::fmt(self, f),
+        }
+    }
+}
+
+impl core::error::Error for ClientError {}
+
+/// What to do about the descriptor version, not a signal to retry a write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefreshAction {
     None,
     RefreshDescriptors,
 }
 
-/// Outcome of one `receive` delivery. `accepted` means the envelope and
-/// dispatch identity matched; `completed` records whether this delivery
-/// finalized the one in-flight request.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
-pub struct Receipt {
-    pub accepted: bool,
-    pub completed: bool,
-    pub refresh: RefreshAction,
-    pub discarded_contexts: usize,
+/// Why a current reply could not be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rejection {
+    Malformed,
+    WrongService,
+    WrongProfile,
+    Expired,
+    StaleFloor,
+}
+
+/// Outcome of delivering a reply. A rejected multi-snapshot reply leaves
+/// evidence alone. A bad reply to the current single fetch clears it.
+#[derive(Clone, Copy)]
+#[must_use = "handle descriptor drift and discarded contexts"]
+pub enum Receipt {
+    /// Stale dispatch or wrong session. No state change.
+    Ignored,
+    /// The current single snapshot was dropped. Its floor is retained.
+    Cleared(Rejection),
+    /// A valid envelope, but not one complete Grant-Shaped root snapshot.
+    Incomplete { discarded: usize },
+    /// A multi-snapshot reply was rejected as a whole.
+    Rejected(Rejection),
+    /// The valid contexts were installed, including any empty contexts.
+    Accepted {
+        refresh: RefreshAction,
+        discarded: usize,
+    },
+}
+
+impl Receipt {
+    /// Did this reply install evidence?
+    pub fn accepted(self) -> bool {
+        matches!(self, Self::Accepted { .. })
+    }
+
+    /// Total dropped by decoding and catalog validation.
+    pub fn discarded_contexts(self) -> usize {
+        match self {
+            Self::Accepted { discarded, .. } | Self::Incomplete { discarded } => discarded,
+            _ => 0,
+        }
+    }
+
+    /// Refresh in the background on drift. Do not clear the floor.
+    pub fn refresh(self) -> RefreshAction {
+        match self {
+            Self::Accepted { refresh, .. } => refresh,
+            _ => RefreshAction::None,
+        }
+    }
 }
 
 /// A dispatch ticket is consumed on delivery. It belongs to one service
-/// and sign-in even before the first reply establishes a subject.
+/// and sign-in even before the first reply establishes a subject. Deliver
+/// it to the client that issued it; drop it on a transport error.
 pub struct Ticket {
-    pub(crate) service: Text,
-    pub(crate) session: Text,
-    pub(crate) generation: Vec<u8>,
-    pub(crate) maximum: Profile,
-    pub(crate) floor: Option<Text>,
-    pub(crate) consumed: bool,
+    service: String,
+    session: String,
+    generation: u64,
+    maximum: Profile,
+    floor: Option<String>,
+    retention: Retention,
 }
 
+/// Choose by the answers the client needs, not by server implementation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Retention {
+    /// Only the last complete root reply. One outstanding fetch at a time.
     Single,
+    /// Concurrent anchor queries. Expired contexts still supersede older ones.
     Multi,
 }
 
-/// A validated response snapshot retained by the client. `sent` counts every
-/// context delivered, including contexts discarded during validation.
-pub(crate) struct Frame {
-    pub(crate) stamp: Stamp,
-    pub(crate) profile: Profile,
-    pub(crate) contexts: Vec<crate::context::Projected>,
-    pub(crate) sent: usize,
+/// Descriptor features understood by this advisory client. A Core client
+/// cannot infer the additional keys a guarded writer may check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Features {
+    Core,
+    FieldGuards,
 }
 
+/// Evidence from a single delivery. Never store requested alias mappings.
+struct Frame {
+    stamp: Stamp,
+    profile: Profile,
+    contexts: Vec<Projected>,
+}
+
+#[derive(Clone)]
+struct Claim {
+    key: String,
+    kind: Kind,
+    region: Region,
+}
+
+struct Projected {
+    anchor: Name,
+    claims: Vec<Claim>,
+}
+
+/// Advisory state for one logical service and sign-in session.
+///
+/// The host must associate each authenticated reply with its dispatch
+/// ticket and give different clients distinct local session identifiers.
 pub struct Client {
-    pub(crate) catalog: Catalog,
-    pub(crate) session: Text,
-    pub(crate) retention: Retention,
-    pub(crate) generation: Vec<u8>,
-    pub(crate) pending: bool,
-    pub(crate) subject: Option<Text>,
-    pub(crate) floor: Option<Text>,
-    pub(crate) loaded_etag: Option<Text>,
-    pub(crate) history: Vec<Frame>,
+    catalog: Catalog,
+    session: String,
+    retention: Retention,
+    issued: u64,
+    invalid_through: u64,
+    subject: Option<String>,
+    floor: Option<String>,
+    loaded_etag: Option<String>,
+    history: Vec<Frame>,
 }
 
 fn max_anchors() -> usize {
     1024
-}
-fn max_generation() -> u64 {
-    9_007_199_254_740_991
-}
-
-fn generation_value(bytes: &[u8]) -> Option<u64> {
-    let mut value = 0_u64;
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = bytes[i] as u64;
-        if value > (max_generation() - byte) / 256 {
-            return None;
-        }
-        value = value * 256 + byte;
-        i += 1;
-    }
-    Some(value)
-}
-
-fn generation_bytes(value: u64) -> Vec<u8> {
-    let mut rev: Vec<u8> = Vec::new();
-    if value < 256 {
-        if value > 0 {
-            rev.push(value as u8);
-        }
-        return rev;
-    }
-    let mut n = value;
-    let mut steps = 0usize;
-    while n > 0 && steps < 16 {
-        rev.push((n % 256) as u8);
-        n /= 256;
-        steps += 1;
-    }
-    let mut out: Vec<u8> = Vec::new();
-    let mut i = rev.len();
-    while i > 0 {
-        i -= 1;
-        out.push(rev[i]);
-    }
-    out
-}
-
-fn max_key_sets() -> usize {
-    4096
-}
-fn max_keys() -> usize {
-    4096
 }
 fn max_contexts() -> usize {
     4096
@@ -193,128 +284,22 @@ fn max_contexts() -> usize {
 fn max_claims() -> usize {
     8192
 }
-fn max_frames() -> usize {
-    4096
-}
-fn max_tokens() -> usize {
-    256
-}
-
-fn utf16_unit(bytes: &[u8], at: usize) -> (u32, usize) {
-    let b = bytes[at];
-    if b < 0x80 {
-        return (b as u32, 1);
-    }
-    if b < 0xe0 {
-        return (((b % 32) as u32) * 64 + (bytes[at + 1] % 64) as u32, 2);
-    }
-    if b < 0xf0 {
-        return (
-            ((b % 16) as u32) * 4096
-                + ((bytes[at + 1] % 64) as u32) * 64
-                + (bytes[at + 2] % 64) as u32,
-            3,
-        );
-    }
-    let code = ((b % 8) as u32) * 262_144
-        + ((bytes[at + 1] % 64) as u32) * 4096
-        + ((bytes[at + 2] % 64) as u32) * 64
-        + (bytes[at + 3] % 64) as u32;
-    (code, 4)
-}
-
-fn utf16_units(text: &Text) -> Vec<u16> {
-    let bytes = text.as_bytes();
-    let mut out: Vec<u16> = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let (code, width) = utf16_unit(bytes, i);
-        if code < 0x10000 {
-            out.push(code as u16);
-        } else {
-            let offset = code - 0x10000;
-            out.push((0xd800 + (offset / 1024)) as u16);
-            out.push((0xdc00 + (offset % 1024)) as u16);
-        }
-        i += width;
-    }
-    out
-}
-
-fn utf16_less(left: &Text, right: &Text) -> bool {
-    let a = utf16_units(left);
-    let b = utf16_units(right);
-    let mut i = 0;
-    while i < a.len() && i < b.len() {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-        i += 1;
-    }
-    a.len() < b.len()
-}
-
-fn same_name(left: &Name, right: &Name) -> bool {
-    left == right
-}
-
-fn lookup_key<'a>(catalog: &'a Catalog, key: &Text) -> Option<&'a crate::descriptor::Key> {
-    let mut i = 0;
-    while i < catalog.keys().len() {
-        if catalog.keys()[i].permission.key == *key {
-            return Some(&catalog.keys()[i]);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn key_reaches(catalog: &Catalog, key: &Text, scope: &Name) -> bool {
-    let Some(entry) = lookup_key(catalog, key) else {
+fn key_reaches(catalog: &Catalog, key: &String, scope: &Name) -> bool {
+    let Some(entry) = catalog.key(key) else {
         return true;
     };
     entry.reaches(scope)
 }
 
-fn key_exists(catalog: &Catalog, key: &Text) -> bool {
-    lookup_key(catalog, key).is_some()
-}
-
-fn patterns_reach_collection(patterns: &[Pattern], name: &Name) -> bool {
-    let depth = name.segments().len();
-    let mut j = 0;
-    while j < patterns.len() {
-        if patterns[j].reaches(name) && depth < patterns[j].atoms.len() {
-            return true;
-        }
-        j += 1;
-    }
-    false
-}
-
-fn collection_pattern_reaches(catalog: &Catalog, name: &Name, resource_index: usize) -> bool {
-    if name.segments().len() % 2 == 0 {
-        return false;
-    }
-    let mut i = resource_index;
-    while i < catalog.resources.len() {
-        if patterns_reach_collection(&catalog.resources[i].patterns, name) {
-            return true;
-        }
-        i += 1;
-    }
-    false
+fn key_exists(catalog: &Catalog, key: &String) -> bool {
+    catalog.key(key).is_some()
 }
 
 fn scope_valid(catalog: &Catalog, scope: &Scope) -> bool {
     match scope {
         Scope::Root => true,
-        Scope::Resource(name) => !name.is_root() && catalog.is_resource(name),
-        Scope::Collection(name) => {
-            !name.is_root()
-                && !catalog.is_resource(name)
-                && collection_pattern_reaches(catalog, name, 0)
-        }
+        Scope::Resource(name) => catalog.is_resource(name),
+        Scope::Collection(name) => catalog.is_collection(name),
     }
 }
 
@@ -328,45 +313,6 @@ fn scope_name(scope: &Scope) -> Name {
 
 fn hole_strictly_under(scope: &Name, hole: &Name) -> bool {
     hole.segments().len() > scope.segments().len() && scope.covers(hole)
-}
-
-fn key_set_sorted(keys: &[Text]) -> bool {
-    let mut i = 1;
-    while i < keys.len() {
-        if !utf16_less(&keys[i - 1], &keys[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn key_set_duplicate(sets: &[KeySet], index: usize) -> bool {
-    let mut i = 0;
-    while i < index {
-        if sets[i].id == sets[index].id {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn valid_key_sets(sets: &[KeySet]) -> bool {
-    if sets.len() > max_key_sets() {
-        return false;
-    }
-    let mut i = 0;
-    while i < sets.len() {
-        if sets[i].id <= 0 || sets[i].keys.len() > max_keys() || key_set_duplicate(sets, i) {
-            return false;
-        }
-        if !key_set_sorted(&sets[i].keys) {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 fn find_key_set<'a>(sets: &'a [KeySet], id: i32) -> Option<&'a KeySet> {
@@ -439,40 +385,13 @@ fn region_has_name_patterns(patterns: &[Pattern], scope: &Name, holes: &[Name]) 
     false
 }
 
-fn region_has_name(catalog: &Catalog, key: &Text, region: &Region) -> bool {
-    let Some(entry) = lookup_key(catalog, key) else {
-        return true;
-    };
-    region_has_name_patterns(&entry.patterns, &region.scope, &region.holes)
-}
-
-fn region_overlaps(catalog: &Catalog, key: &Text, left: &Region, right: &Region) -> bool {
-    let inner = if left.scope.covers(&right.scope) {
-        right.scope.clone()
-    } else if right.scope.covers(&left.scope) {
-        left.scope.clone()
-    } else {
-        return false;
-    };
-    let mut holes = left.holes.clone();
-    let mut i = 0;
-    while i < right.holes.len() {
-        holes.push(right.holes[i].clone());
-        i += 1;
-    }
-    region_has_name(
-        catalog,
-        key,
-        &Region {
-            scope: inner,
-            holes,
-        },
-    )
+fn region_overlaps(catalog: &Catalog, key: &String, left: &Region, right: &Region) -> bool {
+    regions_overlap_domain(target_patterns(catalog, key), left, right)
 }
 
 fn key_reaches_holes(
     catalog: &Catalog,
-    key: &Text,
+    key: &String,
     holes: &[Scope],
     scope: &Name,
     start: usize,
@@ -494,7 +413,7 @@ fn keys_valid_for_group(
     catalog: &Catalog,
     scope: &Name,
     holes: &[Scope],
-    keys: &[Text],
+    keys: &[String],
     start: usize,
 ) -> bool {
     let mut k = start;
@@ -508,7 +427,7 @@ fn keys_valid_for_group(
     true
 }
 
-fn any_known_key(catalog: &Catalog, keys: &[Text], start: usize) -> bool {
+fn any_known_key(catalog: &Catalog, keys: &[String], start: usize) -> bool {
     let mut i = start;
     while i < keys.len() {
         if key_exists(catalog, &keys[i]) {
@@ -549,7 +468,7 @@ fn context_group_valid(
     profile: Profile,
     anchor: &Name,
     group: &Group,
-    keys: &[Text],
+    keys: &[String],
 ) -> bool {
     let scope = scope_name(&group.scope);
     if !anchor.covers(&scope) {
@@ -599,7 +518,7 @@ fn group_holes(group: &Group) -> Vec<Name> {
 fn expand_group_keys(
     catalog: &Catalog,
     group: &Group,
-    keys: &[Text],
+    keys: &[String],
     region: &Region,
     claims: &mut Vec<Claim>,
     start: usize,
@@ -627,7 +546,7 @@ fn expand_group(
     profile: Profile,
     anchor: &Name,
     group: &Group,
-    keys: &[Text],
+    keys: &[String],
     claims: &mut Vec<Claim>,
 ) -> bool {
     if !context_group_valid(catalog, profile, anchor, group, keys) {
@@ -657,10 +576,10 @@ fn expand_context(
         let Some(set) = find_key_set(key_sets, group.key_set) else {
             return None;
         };
-        total += set.keys.len();
-        if total > max_claims() {
+        if set.keys.len() > max_claims() - total {
             return None;
         }
+        total += set.keys.len();
         if !expand_group(
             catalog,
             profile,
@@ -675,9 +594,7 @@ fn expand_context(
     }
     Some(Projected {
         anchor: context.anchor.clone(),
-        requested: context.requested_anchors.clone(),
         claims,
-        omitted: context.descendants_omitted,
     })
 }
 
@@ -700,7 +617,7 @@ fn valid_context_in_catalog(catalog: &Catalog, context: &Context) -> bool {
 fn anchor_claimed(contexts: &[Context], index: usize) -> bool {
     let mut i = 0;
     while i < index {
-        if same_name(&contexts[i].anchor, &contexts[index].anchor) {
+        if contexts[i].anchor == contexts[index].anchor {
             return true;
         }
         i += 1;
@@ -711,7 +628,7 @@ fn anchor_claimed(contexts: &[Context], index: usize) -> bool {
 fn requested_in_prior(a: &[Name], b: &[Name], p: usize) -> bool {
     let mut q = 0;
     while q < a.len() {
-        if same_name(&a[q], &b[p]) {
+        if a[q] == b[p] {
             return true;
         }
         q += 1;
@@ -753,105 +670,8 @@ fn profile_within(profile: Profile, maximum: Profile) -> bool {
     }
 }
 
-fn timestamp_after(expires: crate::freshness::Timestamp, now: crate::freshness::Timestamp) -> bool {
-    if expires.seconds() != now.seconds() {
-        return expires.seconds() > now.seconds();
-    }
-    expires.nanos() > now.nanos()
-}
-
-fn token_in(tokens: &[Text], token: &Text, start: usize) -> bool {
-    let mut t = start;
-    while t < tokens.len() {
-        if tokens[t] == *token {
-            return true;
-        }
-        t += 1;
-    }
-    false
-}
-
-fn distinct_tokens(history: &[Frame], from_end: usize, limit: usize) -> usize {
-    let mut tokens: Vec<Text> = Vec::new();
-    let mut i = from_end;
-    while i > 0 && tokens.len() < limit {
-        i -= 1;
-        let token = &history[i].stamp.token;
-        if !token_in(&tokens, token, 0) {
-            tokens.push(token.clone());
-        }
-    }
-    tokens.len()
-}
-
-fn clone_projected(ctx: &Projected) -> Projected {
-    let mut claims = Vec::new();
-    let mut c = 0;
-    while c < ctx.claims.len() {
-        claims.push(clone_claim(&ctx.claims[c]));
-        c += 1;
-    }
-    Projected {
-        anchor: ctx.anchor.clone(),
-        requested: ctx.requested.clone(),
-        claims,
-        omitted: ctx.omitted,
-    }
-}
-
-fn clone_frame(frame: &Frame) -> Frame {
-    let mut contexts = Vec::new();
-    let mut i = 0;
-    while i < frame.contexts.len() {
-        contexts.push(clone_projected(&frame.contexts[i]));
-        i += 1;
-    }
-    Frame {
-        stamp: Stamp {
-            service: frame.stamp.service.clone(),
-            descriptor_etag: frame.stamp.descriptor_etag.clone(),
-            subject: frame.stamp.subject.clone(),
-            token: frame.stamp.token.clone(),
-            expires: frame.stamp.expires,
-        },
-        profile: frame.profile,
-        contexts,
-        sent: frame.sent,
-    }
-}
-
-fn drop_first_frame(history: &[Frame]) -> Vec<Frame> {
-    let mut out = Vec::new();
-    let mut i = 1;
-    while i < history.len() {
-        out.push(clone_frame(&history[i]));
-        i += 1;
-    }
-    out
-}
-
-fn trim_history(history: &mut Vec<Frame>) {
-    let mut steps = history.len();
-    while steps > 0 {
-        let too_many = history.len() > max_frames()
-            || distinct_tokens(history, history.len(), max_tokens() + 1) > max_tokens();
-        if !too_many {
-            return;
-        }
-        *history = drop_first_frame(history);
-        steps -= 1;
-    }
-}
-
-fn expires_live(expires: Timestamp, now: Timestamp) -> bool {
-    if expires.seconds() != now.seconds() {
-        return expires.seconds() > now.seconds();
-    }
-    expires.nanos() > now.nanos()
-}
-
 fn frame_live(frame: &Frame, now: Timestamp, maximum: Option<Profile>) -> bool {
-    if !expires_live(frame.stamp.expires, now) {
+    if frame.stamp.expires.is_expired_at(now) {
         return false;
     }
     match maximum {
@@ -861,7 +681,7 @@ fn frame_live(frame: &Frame, now: Timestamp, maximum: Option<Profile>) -> bool {
     }
 }
 
-fn same_opt_text(a: &Option<Text>, b: &Option<Text>) -> bool {
+fn same_opt_text(a: &Option<String>, b: &Option<String>) -> bool {
     match (a, b) {
         (Some(x), Some(y)) => *x == *y,
         (None, None) => true,
@@ -869,33 +689,7 @@ fn same_opt_text(a: &Option<Text>, b: &Option<Text>) -> bool {
     }
 }
 
-fn is_multi_retention(r: &Retention) -> bool {
-    matches!(r, Retention::Multi)
-}
-
-fn is_single_retention(r: &Retention) -> bool {
-    matches!(r, Retention::Single)
-}
-
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn sat_sub(a: usize, b: usize) -> usize {
-    if a >= b { a - b } else { 0 }
-}
-
-fn subject_changed(current: &Option<Text>, incoming: &Text) -> bool {
+fn subject_changed(current: &Option<String>, incoming: &String) -> bool {
     match current {
         Some(subject) => *subject != *incoming,
         None => false,
@@ -904,9 +698,9 @@ fn subject_changed(current: &Option<Text>, incoming: &Text) -> bool {
 
 fn multi_floor_ok(
     subject_change: bool,
-    current_floor: &Option<Text>,
-    ticket_floor: &Option<Text>,
-    token: &Text,
+    current_floor: &Option<String>,
+    ticket_floor: &Option<String>,
+    token: &String,
 ) -> bool {
     if subject_change && current_floor.is_some() && !same_opt_text(ticket_floor, current_floor) {
         return false;
@@ -929,7 +723,7 @@ fn same_name_slice(left: &[Name], right: &[Name]) -> bool {
     }
     let mut i = 0;
     while i < left.len() {
-        if !same_name(&left[i], &right[i]) {
+        if left[i] != right[i] {
             return false;
         }
         i += 1;
@@ -938,7 +732,7 @@ fn same_name_slice(left: &[Name], right: &[Name]) -> bool {
 }
 
 fn same_region(left: &Region, right: &Region) -> bool {
-    same_name(&left.scope, &right.scope) && same_name_slice(&left.holes, &right.holes)
+    left.scope == right.scope && same_name_slice(&left.holes, &right.holes)
 }
 
 fn push_unique_region(regions: &mut Vec<Region>, candidate: &Region) {
@@ -954,7 +748,7 @@ fn push_unique_region(regions: &mut Vec<Region>, candidate: &Region) {
 
 fn token_claim_selected(
     history: &[Frame],
-    tokens: &[Text],
+    tokens: &[String],
     t: usize,
     domain: &[Pattern],
     all: &[Claim],
@@ -974,67 +768,11 @@ fn push_unique_regions(out: &mut Vec<Region>, items: &[Region]) {
     }
 }
 
-fn clone_claim(claim: &crate::context::Claim) -> crate::context::Claim {
-    crate::context::Claim {
-        key: claim.key.clone(),
-        kind: claim.kind,
-        region: Region {
-            scope: claim.region.scope.clone(),
-            holes: claim.region.holes.clone(),
-        },
-    }
-}
-
-fn target_patterns<'a>(catalog: &'a Catalog, key: &Text) -> &'a [Pattern] {
-    match lookup_key(catalog, key) {
+fn target_patterns<'a>(catalog: &'a Catalog, key: &String) -> &'a [Pattern] {
+    match catalog.key(key) {
         Some(entry) => &entry.patterns,
         None => &[],
     }
-}
-
-fn restrict_pattern(pattern: &Pattern, target: &Name) -> Option<Pattern> {
-    if pattern.atoms.len() != target.segments().len() {
-        return None;
-    }
-    let mut atoms: Vec<Atom> = Vec::new();
-    let mut i = 0;
-    while i < pattern.atoms.len() {
-        let segment = &target.segments()[i];
-        if segment.is(b"-") {
-            match &pattern.atoms[i] {
-                Atom::Id(variable) => atoms.push(Atom::Id(variable.clone())),
-                Atom::Literal(_) => return None,
-            }
-        } else {
-            match &pattern.atoms[i] {
-                Atom::Literal(literal) => {
-                    if *literal != *segment {
-                        return None;
-                    }
-                    atoms.push(Atom::Literal(segment.clone()));
-                }
-                Atom::Id(_) => atoms.push(Atom::Literal(segment.clone())),
-            }
-        }
-        i += 1;
-    }
-    Some(Pattern { atoms })
-}
-
-fn target_candidates(patterns: &[Pattern], target: &Name) -> Vec<Pattern> {
-    let mut out: Vec<Pattern> = Vec::new();
-    let mut i = 0;
-    while i < patterns.len() {
-        if let Some(pattern) = restrict_pattern(&patterns[i], target) {
-            out.push(pattern);
-        }
-        i += 1;
-    }
-    out
-}
-
-fn pattern_region_has_name(domain: &[Pattern], scope: &Name, holes: &[Name]) -> bool {
-    region_has_name_patterns(domain, scope, holes)
 }
 
 fn regions_overlap_domain(domain: &[Pattern], left: &Region, right: &Region) -> bool {
@@ -1051,7 +789,7 @@ fn regions_overlap_domain(domain: &[Pattern], left: &Region, right: &Region) -> 
         holes.push(right.holes[i].clone());
         i += 1;
     }
-    pattern_region_has_name(domain, &inner, &holes)
+    region_has_name_patterns(domain, &inner, &holes)
 }
 
 fn allow_conflicts_with_denies(
@@ -1085,63 +823,8 @@ fn claims_conflict(domain: &[Pattern], claims: &[Claim]) -> bool {
     false
 }
 
-fn covers_target(target: &Name, _domain: &[Pattern], claim: &Claim) -> bool {
-    claim.region.covers(target)
-}
-
-fn has_wildcard_segment(target: &Name) -> bool {
-    let mut i = 0;
-    while i < target.segments().len() {
-        if target.segments()[i].is(b"-") {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn hole_covers_target(holes: &[Name], target: &Name, start: usize) -> bool {
-    let mut h = start;
-    while h < holes.len() {
-        if holes[h].covers(target) {
-            return true;
-        }
-        h += 1;
-    }
-    false
-}
-
-fn any_allowed_target(target: &Name, domain: &[Pattern], live: &[Claim], start: usize) -> bool {
-    let mut i = start;
-    while i < live.len() {
-        if live[i].kind == Kind::Allow && covers_target(target, domain, &live[i]) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn any_conditional_target(target: &Name, live: &[Claim], start: usize) -> bool {
-    let mut i = start;
-    while i < live.len() {
-        if live[i].kind == Kind::Conditional
-            && live[i].region.scope.covers(target)
-            && !hole_covers_target(&live[i].region.holes, target, 0)
-        {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 fn anchor_intersects_claim_region(domain: &[Pattern], anchor: &Name, claim: &Claim) -> bool {
-    if claim.region.scope.covers(anchor) {
-        return true;
-    }
-    anchor.covers(&claim.region.scope)
-        && region_has_name_patterns(domain, anchor, &claim.region.holes)
+    region_has_in_scope(domain, &claim.region.scope, &claim.region.holes, anchor)
 }
 
 fn key_reaches_patterns(domain: &[Pattern], anchor: &Name) -> bool {
@@ -1245,22 +928,6 @@ fn scope_conflict(domain: &[Pattern], scope: &Name, all: &[Claim]) -> bool {
     false
 }
 
-fn clone_check(check: &Check) -> Check {
-    Check {
-        permission: check.permission.clone(),
-        target: check.target.clone(),
-        reported: check.reported.clone(),
-        supplied: check.supplied.clone(),
-        address: match &check.address {
-            Address::Unbound => Address::Unbound,
-            Address::Concrete(n) => Address::Concrete(n.clone()),
-            Address::Wildcard(p) => Address::Wildcard(p.clone()),
-            Address::Missing(ranges) => Address::Missing(ranges.clone()),
-        },
-        indirect: check.indirect,
-    }
-}
-
 #[derive(Clone)]
 enum QueryTarget {
     Concrete(Name),
@@ -1320,57 +987,16 @@ fn pattern_fixed_prefix(pattern: &Pattern) -> Name {
     if bytes.is_empty() {
         return Name::root();
     }
-    match Name::parse(&bytes) {
+    match Name::from_bytes(&bytes) {
         Ok(name) => name,
         Err(_) => Name::root(),
-    }
-}
-
-fn anchor_intersects_pattern(anchor: &Name, pattern: &Pattern) -> bool {
-    let a = anchor.segments();
-    if a.len() > pattern.atoms.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        match &pattern.atoms[i] {
-            Atom::Literal(literal) => {
-                if *literal != a[i] {
-                    return false;
-                }
-            }
-            Atom::Id(_) => {}
-        }
-        i += 1;
-    }
-    true
-}
-
-fn query_target_candidates(domain: &[Pattern], target: &QueryTarget) -> Vec<Pattern> {
-    match target {
-        QueryTarget::Concrete(name) => target_candidates(domain, name),
-        QueryTarget::Wildcard(pattern) => restrict_domain(domain, pattern),
     }
 }
 
 fn query_target_intersects(anchor: &Name, target: &QueryTarget) -> bool {
     match target {
         QueryTarget::Concrete(name) => anchor.covers(name),
-        QueryTarget::Wildcard(pattern) => anchor_intersects_pattern(anchor, pattern),
-    }
-}
-
-fn query_target_wildcard(target: &QueryTarget) -> bool {
-    match target {
-        QueryTarget::Concrete(_) => false,
-        QueryTarget::Wildcard(_) => true,
-    }
-}
-
-fn query_target_fixed_prefix(target: &QueryTarget) -> Name {
-    match target {
-        QueryTarget::Concrete(name) => name.clone(),
-        QueryTarget::Wildcard(pattern) => pattern_fixed_prefix(pattern),
+        QueryTarget::Wildcard(pattern) => pattern.reaches(anchor),
     }
 }
 
@@ -1396,30 +1022,14 @@ fn region_intersects_patterns(domain: &[Pattern], scope: &Name, holes: &[Name]) 
     region_has_name_patterns(domain, scope, holes)
 }
 
-fn any_denied_target(target: &Name, live: &[Claim], start: usize) -> bool {
-    let mut i = start;
-    while i < live.len() {
-        if live[i].kind == Kind::Deny && live[i].region.covers(target) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn target_verdict(
-    candidates: &[Pattern],
-    _all: &[Claim],
-    live: &[Claim],
-    target: &Name,
-) -> Verdict {
-    if any_allowed_target(target, candidates, live, 0) {
+fn target_verdict(live: &[Claim], target: &Name) -> Verdict {
+    if target_has_kind(target, live, Kind::Allow) {
         return Verdict::Allow;
     }
-    if any_denied_target(target, live, 0) {
+    if target_has_kind(target, live, Kind::Deny) {
         return Verdict::DenyPolicy;
     }
-    if !has_wildcard_segment(target) && any_conditional_target(target, live, 0) {
+    if target_has_kind(target, live, Kind::Conditional) {
         return Verdict::Conditional;
     }
     Verdict::Unloaded
@@ -1512,11 +1122,7 @@ fn anchor_matches_filter(anchor: &Name, filter: &AnchorFilter) -> bool {
     }
 }
 
-fn context_matches_anchor(context: &Projected, filter: &AnchorFilter) -> bool {
-    anchor_matches_filter(&context.anchor, filter)
-}
-
-fn token_seen(tokens: &[Text], token: &Text, start: usize) -> bool {
+fn token_seen(tokens: &[String], token: &String, start: usize) -> bool {
     let mut t = start;
     while t < tokens.len() {
         if tokens[t] == *token {
@@ -1527,7 +1133,7 @@ fn token_seen(tokens: &[Text], token: &Text, start: usize) -> bool {
     false
 }
 
-fn collect_tokens_back(history: &[Frame], tokens: &mut Vec<Text>, start: usize) {
+fn collect_tokens_back(history: &[Frame], tokens: &mut Vec<String>, start: usize) {
     let mut i = start;
     while i > 0 {
         i -= 1;
@@ -1536,48 +1142,6 @@ fn collect_tokens_back(history: &[Frame], tokens: &mut Vec<Text>, start: usize) 
             tokens.push(token.clone());
         }
     }
-}
-
-fn root_key_allowed(history: &[Frame], key: &Text, domain: &[Pattern], now: Timestamp) -> bool {
-    let mut tokens: Vec<Text> = Vec::new();
-    collect_tokens_back(history, &mut tokens, history.len());
-    let mut t = 0;
-    while t < tokens.len() {
-        if token_root_allowed(history, key, domain, now, &tokens[t], t, &tokens) {
-            return true;
-        }
-        t += 1;
-    }
-    false
-}
-
-fn token_root_allowed(
-    history: &[Frame],
-    key: &Text,
-    domain: &[Pattern],
-    now: Timestamp,
-    token: &Text,
-    index: usize,
-    tokens: &[Text],
-) -> bool {
-    let latest = latest_contexts(history, token, &AnchorFilter::Any);
-    let all = claims_for_latest(history, &latest, key);
-    let live = live_claims_for_latest(history, &latest, key, now);
-    let mut i = 0;
-    while i < live.len() {
-        let claim = &live[i];
-        if claim.kind == Kind::Allow
-            && region_has_name_patterns(domain, &claim.region.scope, &claim.region.holes)
-        {
-            if !claim_denied_in(&all, claim, domain, 0)
-                && !root_claim_superseded(history, tokens, index, domain, claim)
-            {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
 }
 
 fn newer_context_intersects_claim(
@@ -1603,7 +1167,7 @@ fn newer_context_intersects_claim(
 
 fn root_claim_superseded(
     history: &[Frame],
-    tokens: &[Text],
+    tokens: &[String],
     newer_index: usize,
     domain: &[Pattern],
     claim: &Claim,
@@ -1619,30 +1183,12 @@ fn root_claim_superseded(
     false
 }
 
-fn claims_for_latest(history: &[Frame], latest: &[(usize, usize)], key: &Text) -> Vec<Claim> {
+fn claims_for_latest(history: &[Frame], latest: &[(usize, usize)], key: &String) -> Vec<Claim> {
     let mut out: Vec<Claim> = Vec::new();
     let mut i = 0;
     while i < latest.len() {
         let (fi, ci) = latest[i];
         live_claims_in_context(&history[fi].contexts[ci], key, &mut out, 0);
-        i += 1;
-    }
-    out
-}
-
-fn live_claims_for_latest(
-    history: &[Frame],
-    latest: &[(usize, usize)],
-    key: &Text,
-    now: Timestamp,
-) -> Vec<Claim> {
-    let mut out: Vec<Claim> = Vec::new();
-    let mut i = 0;
-    while i < latest.len() {
-        let (fi, ci) = latest[i];
-        if frame_live(&history[fi], now, Some(Profile::ScopedClaims)) {
-            live_claims_in_context(&history[fi].contexts[ci], key, &mut out, 0);
-        }
         i += 1;
     }
     out
@@ -1661,7 +1207,10 @@ fn claim_denied_in(all: &[Claim], claim: &Claim, domain: &[Pattern], start: usiz
     false
 }
 
-fn combine_targets_immediate(results: &[(Verdict, Option<Text>)], start: usize) -> Option<Verdict> {
+fn combine_targets_immediate(
+    results: &[(Verdict, Option<String>)],
+    start: usize,
+) -> Option<Verdict> {
     let mut i = start;
     while i < results.len() {
         match results[i].0 {
@@ -1676,9 +1225,9 @@ fn combine_targets_immediate(results: &[(Verdict, Option<Text>)], start: usize) 
 }
 
 fn combine_target_allowed(
-    results: &[(Verdict, Option<Text>)],
+    results: &[(Verdict, Option<String>)],
     index: usize,
-    token: &mut Option<Text>,
+    token: &mut Option<String>,
 ) -> bool {
     if results[index].0 != Verdict::Allow {
         return false;
@@ -1720,7 +1269,7 @@ fn filled_items(verdict: Verdict, count: usize, start: usize) -> Vec<Verdict> {
 fn push_checks(out: &mut Vec<Check>, checks: &[Check], start: usize) {
     let mut k = start;
     while k < checks.len() {
-        out.push(clone_check(&checks[k]));
+        out.push(checks[k].clone());
         k += 1;
     }
 }
@@ -1762,7 +1311,7 @@ fn maybe_add_latest(
     anchors: &mut Vec<Name>,
     out: &mut Vec<(usize, usize)>,
 ) {
-    if context_matches_anchor(context, filter) && !anchor_in(anchors, &context.anchor, 0) {
+    if anchor_matches_filter(&context.anchor, filter) && !anchor_in(anchors, &context.anchor, 0) {
         anchors.push(context.anchor.clone());
         out.push((frame_index, c));
     }
@@ -1771,7 +1320,7 @@ fn maybe_add_latest(
 fn add_latest_from_frame(
     frame_index: usize,
     frame: &Frame,
-    token: &Text,
+    token: &String,
     filter: &AnchorFilter,
     anchors: &mut Vec<Name>,
     out: &mut Vec<(usize, usize)>,
@@ -1787,7 +1336,11 @@ fn add_latest_from_frame(
     }
 }
 
-fn latest_contexts(history: &[Frame], token: &Text, filter: &AnchorFilter) -> Vec<(usize, usize)> {
+fn latest_contexts(
+    history: &[Frame],
+    token: &String,
+    filter: &AnchorFilter,
+) -> Vec<(usize, usize)> {
     let mut anchors: Vec<Name> = Vec::new();
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut i = history.len();
@@ -1820,11 +1373,11 @@ fn wildcard_denied(claims: &[Claim], candidates: &[Pattern], start: usize) -> bo
     false
 }
 
-fn live_claims_in_context(context: &Projected, key: &Text, out: &mut Vec<Claim>, start: usize) {
+fn live_claims_in_context(context: &Projected, key: &String, out: &mut Vec<Claim>, start: usize) {
     let mut c = start;
     while c < context.claims.len() {
         if context.claims[c].key == *key {
-            out.push(clone_claim(&context.claims[c]));
+            out.push(context.claims[c].clone());
         }
         c += 1;
     }
@@ -1842,39 +1395,77 @@ fn ceiling_denies(checks: &[Check], ceiling: &Ceiling, start: usize) -> bool {
 }
 
 impl Client {
-    pub fn new(catalog: Catalog, session: Text, retention: Retention) -> Self {
-        Self {
+    /// Load a client-only interpretation. An unsupported RPC declaration
+    /// becomes unknown, not an empty allow. Neither this interpretation nor
+    /// a Core client's ignored guards can be passed to server registration.
+    pub fn from_descriptors(
+        descriptors: &[u8],
+        service: &str,
+        extensions: crate::descriptor::AuthzExtensions,
+        features: Features,
+        session: &str,
+        retention: Retention,
+    ) -> Result<Self, ClientError> {
+        let catalog = match Catalog::read(
+            descriptors,
+            service,
+            extensions,
+            true,
+            features == Features::Core,
+        ) {
+            Ok(catalog) => catalog,
+            Err(error) => return Err(ClientError::Descriptors(error)),
+        };
+        Self::new(catalog, session, retention)
+    }
+
+    /// Start without cached evidence. Use a fresh session identifier for each
+    /// sign-in and client instance; the service comes from trusted descriptors.
+    pub fn new(catalog: Catalog, session: &str, retention: Retention) -> Result<Self, ClientError> {
+        if catalog.api_service().is_none() {
+            return Err(ClientError::NoService);
+        }
+        if session.is_empty() {
+            return Err(ClientError::EmptySession);
+        }
+        Ok(Self {
             catalog,
-            session,
+            session: String::from(session),
             retention,
-            generation: Vec::new(),
-            pending: false,
+            issued: 0,
+            invalid_through: 0,
             subject: None,
             floor: None,
             loaded_etag: None,
             history: Vec::new(),
+        })
+    }
+
+    /// The descriptors against which claims and calls are interpreted.
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// The subject established by the first accepted reply of this sign-in.
+    pub fn subject_context(&self) -> Option<&str> {
+        match &self.subject {
+            Some(value) => Some(value),
+            None => None,
         }
     }
 
-    fn advance_generation(&mut self) -> Result<(), ClientError> {
-        let value = match generation_value(&self.generation) {
-            Some(value) => value,
-            None => return Err(ClientError::GenerationExhausted),
-        };
-        if value >= max_generation() {
-            return Err(ClientError::GenerationExhausted);
+    /// The tag of the loaded descriptors, not necessarily the last reply.
+    pub fn loaded_etag(&self) -> Option<&str> {
+        match &self.loaded_etag {
+            Some(value) => Some(value),
+            None => None,
         }
-        self.generation = generation_bytes(value + 1);
-        Ok(())
     }
 
     fn valid_anchor(&self, anchor: &Name) -> bool {
         anchor.is_root() || self.catalog.is_resource(anchor)
     }
 
-    /// Start one fetch for `anchors`, advancing the generation and replacing
-    /// any in-flight request. Anchors are the root or local resources; exact
-    /// duplicates and anchors outside that set are rejected.
     fn validate_anchor_at(&self, anchors: &[Name], index: usize) -> Result<(), ClientError> {
         if !self.valid_anchor(&anchors[index]) {
             return Err(ClientError::InvalidAnchor);
@@ -1900,14 +1491,23 @@ impl Client {
         Ok(())
     }
 
+    /// Fetch the Grant-Shaped service root. A single-snapshot client
+    /// supersedes its previous fetch; a multi-snapshot client may overlap them.
+    pub fn dispatch_root(&mut self) -> Result<(Query, Ticket), ClientError> {
+        let mut anchors = Vec::new();
+        anchors.push(Name::root());
+        self.dispatch(anchors, Profile::GrantShaped)
+    }
+
+    /// Start a fetch with the last accepted snapshot as a freshness floor.
+    /// In single mode only one Grant-Shaped root anchor is valid.
     pub fn dispatch(
         &mut self,
         anchors: Vec<Name>,
         maximum: Profile,
     ) -> Result<(Query, Ticket), ClientError> {
-        let service = match self.catalog.service() {
-            Some(service) => service.clone(),
-            None => return Err(ClientError::NoService),
+        let Some(service) = self.catalog.api_service() else {
+            return Err(ClientError::NoService);
         };
         if anchors.is_empty() {
             return Err(ClientError::EmptyAnchors);
@@ -1915,263 +1515,313 @@ impl Client {
         if anchors.len() > max_anchors() {
             return Err(ClientError::TooManyAnchors);
         }
+        if self.retention == Retention::Single
+            && (maximum != Profile::GrantShaped || anchors.len() != 1 || !anchors[0].is_root())
+        {
+            return Err(ClientError::SingleRequiresRoot);
+        }
         self.validate_anchors(&anchors)?;
-        self.advance_generation()?;
-        self.pending = true;
-        let floor = self.floor.clone();
-        let ticket = Ticket {
-            service: service.clone(),
-            session: self.session.clone(),
-            generation: self.generation.clone(),
-            maximum,
-            floor: floor.clone(),
-            consumed: false,
-        };
+        if self.issued == u64::MAX {
+            return Err(ClientError::GenerationExhausted);
+        }
+        if self.retention == Retention::Single {
+            self.invalid_through = self.issued;
+        }
+        self.issued += 1;
         let query = Query {
-            service,
+            service: String::from(service),
             anchors,
             maximum,
-            floor,
+            floor: self.floor.clone(),
+        };
+        let ticket = Ticket {
+            service: query.service.clone(),
+            session: self.session.clone(),
+            generation: self.issued,
+            maximum,
+            floor: query.floor.clone(),
+            retention: self.retention,
         };
         Ok((query, ticket))
     }
 
-    /// Switch sign-in identity. Refresh generation, discard all retained
-    /// policy evidence and the pending request; keep descriptor tracking.
-    pub fn sign_in(&mut self, session: Text) {
-        self.session = session;
+    /// Discard advice and abandon every in-flight fetch on authoritative
+    /// denial. Retain the floor so a refresh cannot roll back a revocation.
+    pub fn invalidate(&mut self) {
+        self.invalid_through = self.issued;
+        self.history = Vec::new();
+    }
+
+    /// Switch sign-in. Only descriptor tracking survives.
+    pub fn sign_in(&mut self, session: &str) -> Result<(), ClientError> {
+        if session.is_empty() {
+            return Err(ClientError::EmptySession);
+        }
+        self.invalidate();
+        self.session = String::from(session);
         self.subject = None;
         self.floor = None;
-        self.pending = false;
-        self.history = Vec::new();
-        let value = match generation_value(&self.generation) {
-            Some(v) => v,
-            None => 0,
-        };
-        if value < max_generation() {
-            self.generation = generation_bytes(value + 1);
-        }
+        Ok(())
     }
 
-    /// Install refreshed descriptors. A changed ETag invalidates evidence
-    /// computed under the previous binding domains.
-    pub fn refresh_catalog(&mut self, catalog: Catalog, etag: Text) {
-        let changed = match &self.loaded_etag {
-            Some(old) => *old != etag,
-            None => false,
+    /// Install a trusted descriptor bundle with its HTTP or build tag.
+    /// An interpretation change invalidates old evidence, not the floor.
+    /// Switching services requires a new client.
+    pub fn refresh_catalog(&mut self, catalog: Catalog, etag: &str) -> Result<(), ClientError> {
+        if etag.is_empty() {
+            return Err(ClientError::EmptyEtag);
+        }
+        let Some(service) = self.catalog.api_service() else {
+            return Err(ClientError::NoService);
         };
+        let Some(next) = catalog.api_service() else {
+            return Err(ClientError::NoService);
+        };
+        if service != next {
+            return Err(ClientError::NoService);
+        }
+        self.invalidate();
         self.catalog = catalog;
-        if changed {
-            self.history = Vec::new();
-        }
-        self.loaded_etag = Some(etag);
+        self.loaded_etag = Some(String::from(etag));
+        Ok(())
     }
 
-    fn current_ticket(&self, ticket: &Ticket) -> bool {
-        if !self.pending {
-            return false;
-        }
-        if ticket.session != self.session || !same_bytes(&ticket.generation, &self.generation) {
-            return false;
-        }
-        let service = match self.catalog.service() {
-            Some(service) => service,
-            None => return false,
-        };
-        ticket.service == *service
-    }
-
-    /// Validate and retain one response against a previously dispatched
-    /// ticket. Envelope failures discard the response wholesale; context
-    /// failures discard only that context while keeping `sent` intact.
-    pub fn receive(&mut self, mut ticket: Ticket, response: &Response, now: Timestamp) -> Receipt {
-        let rejected = Receipt {
-            accepted: false,
-            completed: false,
-            refresh: RefreshAction::None,
-            discarded_contexts: 0,
-        };
-        if ticket.consumed {
-            return rejected;
-        }
-        ticket.consumed = true;
-        if !self.current_ticket(&ticket) {
-            return rejected;
-        }
-        self.pending = false;
-
-        let service = match self.catalog.service() {
-            Some(service) => service.clone(),
-            None => {
-                return Receipt {
-                    completed: true,
-                    ..rejected
-                };
-            }
-        };
-        let stamp = &response.stamp;
-        if stamp.token.is_empty()
-            || stamp.subject.is_empty()
-            || stamp.descriptor_etag.is_empty()
-            || stamp.service != service
-            || stamp.service != ticket.service
-            || !profile_within(response.profile, ticket.maximum)
-            || !timestamp_after(stamp.expires, now)
-            || response.contexts.len() > max_contexts()
-            || !valid_key_sets(&response.key_sets)
+    fn take(&mut self, ticket: &Ticket) -> bool {
+        if ticket.generation <= self.invalid_through
+            || ticket.generation > self.issued
+            || ticket.session != self.session
+            || ticket.retention != self.retention
         {
-            return self.reject_current_after_pending(ticket.maximum, response, now);
+            return false;
         }
-        // Duplicate canonical anchors and requested-anchor collisions are
-        // response-wide errors, even when the context would fail later.
-        if response_context_collision(&response.contexts) {
-            return self.reject_current_after_pending(ticket.maximum, response, now);
+        let Some(service) = self.catalog.api_service() else {
+            return false;
+        };
+        if ticket.service != service {
+            return false;
         }
+        if self.retention == Retention::Single {
+            self.invalid_through = self.issued;
+        }
+        true
+    }
 
-        // Subject changes and cross-token advancement need the saved current
-        // revision floor. The first snapshot is always allowed.
-        let subject_change = subject_changed(&self.subject, &stamp.subject);
-        let current_floor = self.floor.clone();
-        let is_multi = is_multi_retention(&self.retention);
-        let floor_ok = multi_floor_ok(subject_change, &current_floor, &ticket.floor, &stamp.token);
-        if is_multi && !floor_ok {
-            return self.reject_current_after_pending(ticket.maximum, response, now);
+    fn reject(&mut self, reason: Rejection) -> Receipt {
+        match self.retention {
+            Retention::Single => {
+                self.history = Vec::new();
+                Receipt::Cleared(reason)
+            }
+            Retention::Multi => Receipt::Rejected(reason),
         }
+    }
 
+    /// A reply arrived but failed wire decoding. For a transport failure
+    /// instead, drop the ticket without calling this method.
+    pub fn receive_malformed(&mut self, ticket: Ticket) -> Receipt {
+        if !self.take(&ticket) {
+            return Receipt::Ignored;
+        }
+        self.reject(Rejection::Malformed)
+    }
+
+    /// Consume one ticket. The newest intersecting context wins *before*
+    /// expiry checks, so an expired revocation cannot revive an older allow.
+    pub fn receive(&mut self, ticket: Ticket, response: &Response, now: Timestamp) -> Receipt {
+        if !self.take(&ticket) {
+            return Receipt::Ignored;
+        }
+        if let Err(reason) = envelope(response, &ticket.service, ticket.maximum, now) {
+            return self.reject(reason);
+        }
+        let stamp = &response.stamp;
+        let switched = subject_changed(&self.subject, &stamp.subject);
+        if self.retention == Retention::Multi
+            && !multi_floor_ok(switched, &self.floor, &ticket.floor, &stamp.token)
+        {
+            return self.reject(Rejection::StaleFloor);
+        }
         let contexts = expanded_contexts(
             &self.catalog,
             &response.key_sets,
             response.profile,
             &response.contexts,
         );
-        let sent = response.contexts.len() + response.discarded;
-        let frame = Frame {
-            stamp: Stamp {
-                service: stamp.service.clone(),
-                descriptor_etag: stamp.descriptor_etag.clone(),
-                subject: stamp.subject.clone(),
-                token: stamp.token.clone(),
-                expires: stamp.expires,
-            },
+        let discarded = response.discarded + (response.contexts.len() - contexts.len());
+        let single = self.retention == Retention::Single;
+        if single && !complete_root(response, &contexts) {
+            self.history = Vec::new();
+            return Receipt::Incomplete { discarded };
+        }
+        if single {
+            return self.replace_snapshot(response, contexts, discarded);
+        }
+        if switched {
+            return self.replace_snapshot(response, contexts, discarded);
+        }
+        self.install(response, contexts, discarded)
+    }
+
+    // Even overlapping replies with the same token must not switch the
+    // subject back after this point (§3.8).
+    fn replace_snapshot(
+        &mut self,
+        response: &Response,
+        contexts: Vec<Projected>,
+        discarded: usize,
+    ) -> Receipt {
+        self.invalidate();
+        self.install(response, contexts, discarded)
+    }
+
+    fn install(
+        &mut self,
+        response: &Response,
+        contexts: Vec<Projected>,
+        discarded: usize,
+    ) -> Receipt {
+        let stamp = &response.stamp;
+        self.subject = Some(stamp.subject.clone());
+        self.floor = Some(stamp.token.clone());
+        self.history.push(Frame {
+            stamp: stamp.clone(),
             profile: response.profile,
             contexts,
-            sent,
-        };
-
-        if is_single_retention(&self.retention) {
-            return self.receive_single(frame, stamp, response.profile, sent);
-        }
-        self.receive_multi(frame, stamp, subject_change, sent)
-    }
-
-    fn receive_single(
-        &mut self,
-        frame: Frame,
-        stamp: &Stamp,
-        profile: Profile,
-        sent: usize,
-    ) -> Receipt {
-        let complete = frame.sent == 1
-            && frame.contexts.len() == 1
-            && frame.contexts[0].anchor.is_root()
-            && matches!(profile, Profile::GrantShaped)
-            && !frame.contexts[0].omitted;
-        let discarded = sat_sub(sent, frame.contexts.len());
-        if complete {
-            self.history = Vec::new();
-            self.history.push(frame);
-            self.subject = Some(stamp.subject.clone());
-            self.floor = Some(stamp.token.clone());
-        } else {
-            self.history = Vec::new();
-        }
-        let refresh = self.etag_refresh(stamp);
-        Receipt {
-            accepted: true,
-            completed: true,
-            refresh,
-            discarded_contexts: discarded,
-        }
-    }
-
-    fn receive_multi(
-        &mut self,
-        frame: Frame,
-        stamp: &Stamp,
-        subject_change: bool,
-        sent: usize,
-    ) -> Receipt {
-        let discarded = sat_sub(sent, frame.contexts.len());
-        if subject_change {
-            self.history = Vec::new();
-            self.subject = Some(stamp.subject.clone());
-            self.floor = Some(stamp.token.clone());
-            self.history.push(frame);
-            let value = match generation_value(&self.generation) {
-                Some(v) => v,
-                None => 0,
-            };
-            if value < max_generation() {
-                self.generation = generation_bytes(value + 1);
-            }
-            trim_history(&mut self.history);
-            let refresh = self.etag_refresh(stamp);
-            return Receipt {
-                accepted: true,
-                completed: true,
-                refresh,
-                discarded_contexts: discarded,
-            };
-        }
-        if self.subject.is_none() {
-            self.subject = Some(stamp.subject.clone());
-        }
-        self.floor = Some(stamp.token.clone());
-        self.history.push(frame);
-        trim_history(&mut self.history);
-        let refresh = self.etag_refresh(stamp);
-        Receipt {
-            accepted: true,
-            completed: true,
-            refresh,
-            discarded_contexts: discarded,
-        }
-    }
-
-    fn etag_refresh(&mut self, stamp: &Stamp) -> RefreshAction {
-        match &self.loaded_etag {
-            Some(loaded) => {
-                if *loaded != stamp.descriptor_etag {
-                    RefreshAction::RefreshDescriptors
-                } else {
-                    RefreshAction::None
-                }
-            }
+        });
+        let refresh = match &self.loaded_etag {
             None => {
                 self.loaded_etag = Some(stamp.descriptor_etag.clone());
                 RefreshAction::None
             }
-        }
+            Some(tag) if *tag != stamp.descriptor_etag => RefreshAction::RefreshDescriptors,
+            Some(_) => RefreshAction::None,
+        };
+        Receipt::Accepted { refresh, discarded }
     }
 
-    fn reject_current_after_pending(
-        &mut self,
-        _maximum: Profile,
-        _response: &Response,
-        _now: crate::freshness::Timestamp,
-    ) -> Receipt {
-        if matches!(self.retention, Retention::Single) {
-            self.history = Vec::new();
-        }
-        Receipt {
-            accepted: false,
-            completed: true,
-            refresh: RefreshAction::None,
-            discarded_contexts: 0,
+    /// Evaluate against one explicit clock reading. The view borrows all
+    /// evidence, so a refresh cannot change it during an evaluation.
+    pub fn at(&self, now: Timestamp) -> Advice<'_> {
+        Advice {
+            catalog: &self.catalog,
+            history: &self.history,
+            now,
+            maximum: Profile::ScopedClaims,
         }
     }
+}
 
-    fn winning_token(&self, filter: &AnchorFilter) -> Option<Text> {
+fn envelope(
+    response: &Response,
+    service: &str,
+    maximum: Profile,
+    now: Timestamp,
+) -> Result<(), Rejection> {
+    let stamp = &response.stamp;
+    if stamp.service != service {
+        return Err(Rejection::WrongService);
+    }
+    if !profile_within(response.profile, maximum) {
+        return Err(Rejection::WrongProfile);
+    }
+    if stamp.expires.is_expired_at(now) {
+        return Err(Rejection::Expired);
+    }
+    if stamp.token.is_empty()
+        || stamp.subject.is_empty()
+        || stamp.descriptor_etag.is_empty()
+        || response.contexts.len() > max_contexts()
+        || response.discarded > max_contexts() - response.contexts.len()
+        || response_context_collision(&response.contexts)
+    {
+        return Err(Rejection::Malformed);
+    }
+    match crate::context::validate_response_key_sets(&response.key_sets) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(Rejection::Malformed),
+    }
+}
+
+fn complete_root(response: &Response, contexts: &[Projected]) -> bool {
+    response.discarded == 0
+        && response.contexts.len() == 1
+        && contexts.len() == 1
+        && contexts[0].anchor.is_root()
+        && !response.contexts[0].descendants_omitted
+}
+
+impl Catalog {
+    /// Stateless advice from a single authenticated Grant-Shaped root
+    /// response. A malformed, partial, expired or mismatched reply provides
+    /// no evidence. Static restrictions still apply. No tokens are saved.
+    pub fn offer_from_root(
+        &self,
+        response: &Response,
+        call: Call<'_>,
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Result<Offer, Unavailable> {
+        let mut history = Vec::new();
+        if let Some(service) = self.api_service()
+            && let Ok(()) = envelope(response, service, Profile::GrantShaped, now)
+        {
+            let contexts = expanded_contexts(
+                self,
+                &response.key_sets,
+                response.profile,
+                &response.contexts,
+            );
+            if complete_root(response, &contexts) {
+                history.push(Frame {
+                    stamp: response.stamp.clone(),
+                    profile: response.profile,
+                    contexts,
+                });
+            }
+        }
+        let view = Advice {
+            catalog: self,
+            history: &history,
+            now,
+            maximum: Profile::GrantShaped,
+        };
+        view.offer(call, ceiling)
+    }
+}
+
+fn has_live(
+    history: &[Frame],
+    latest: &[(usize, usize)],
+    now: Timestamp,
+    maximum: Profile,
+) -> bool {
+    for pair in latest {
+        if frame_live(&history[pair.0], now, Some(maximum)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A read-only view of the client's evidence at a host-supplied time.
+#[derive(Clone, Copy)]
+pub struct Advice<'a> {
+    catalog: &'a Catalog,
+    history: &'a [Frame],
+    now: Timestamp,
+    maximum: Profile,
+}
+
+impl Advice<'_> {
+    /// Cap the claims used to prove an offer without undoing supersession
+    /// or hiding a conflicting denial from a higher profile.
+    #[must_use]
+    pub fn with_profile(mut self, maximum: Profile) -> Self {
+        self.maximum = maximum;
+        self
+    }
+
+    fn winning_token(self, filter: &AnchorFilter) -> Option<String> {
         let mut i = self.history.len();
         while i > 0 {
             i -= 1;
@@ -2183,76 +1833,73 @@ impl Client {
     }
 
     fn evaluate_key(
-        &self,
-        key: &Text,
+        self,
+        key: &String,
         target: &Name,
         now: Timestamp,
         maximum: Profile,
-    ) -> (Verdict, Option<Text>) {
+    ) -> (Verdict, Option<String>) {
         self.evaluate_target(key, &QueryTarget::Concrete(target.clone()), now, maximum)
     }
 
     fn evaluate_target(
-        &self,
-        key: &Text,
+        self,
+        key: &String,
         target: &QueryTarget,
         now: Timestamp,
         maximum: Profile,
-    ) -> (Verdict, Option<Text>) {
-        let domain = target_patterns(&self.catalog, key);
-        if !key_exists(&self.catalog, key) {
-            return (Verdict::Unloaded, None);
-        }
-        let candidates = query_target_candidates(domain, target);
-        if candidates.is_empty() {
-            return (Verdict::Unloaded, None);
-        }
-        let cloned_target = match target {
-            QueryTarget::Concrete(n) => QueryTarget::Concrete(n.clone()),
-            QueryTarget::Wildcard(p) => QueryTarget::Wildcard(p.clone()),
+    ) -> (Verdict, Option<String>) {
+        let domain = target_patterns(self.catalog, key);
+        let candidates = match target {
+            QueryTarget::Concrete(name) => {
+                if !in_domain(domain, name) {
+                    return (Verdict::Unloaded, None);
+                }
+                Vec::new()
+            }
+            QueryTarget::Wildcard(pattern) => {
+                let candidates = restrict_domain(domain, pattern);
+                if candidates.is_empty() {
+                    return (Verdict::Unloaded, None);
+                }
+                candidates
+            }
         };
-        let filter = AnchorFilter::Target(cloned_target);
+        let filter = AnchorFilter::Target(target.clone());
         let Some(token) = self.winning_token(&filter) else {
             return (Verdict::Unloaded, None);
         };
-        let latest = latest_contexts(&self.history, &token, &filter);
-        let all = self.collect_claims(&latest, key);
-        let wildcard = query_target_wildcard(target);
-        if wildcard {
-            if claims_conflict(&candidates, &all) {
-                return (Verdict::Unloaded, Some(token));
-            }
-        } else if let QueryTarget::Concrete(name) = target {
-            if target_conflict(name, &all) {
-                return (Verdict::Unloaded, Some(token));
-            }
+        let latest = latest_contexts(self.history, &token, &filter);
+        // Expired and higher-profile claims can still contradict a live proof.
+        let all = claims_for_latest(self.history, &latest, key);
+        let conflict = match target {
+            QueryTarget::Concrete(name) => target_conflict(name, &all),
+            QueryTarget::Wildcard(_) => claims_conflict(&candidates, &all),
+        };
+        if conflict {
+            return (Verdict::Unloaded, Some(token));
         }
         let live = self.live_claims(&latest, key, now, Some(maximum));
-        if wildcard {
-            let fixed = query_target_fixed_prefix(target);
-            if wildcard_allowed(&live, &candidates, &fixed, 0) {
-                return (Verdict::Allow, Some(token));
+        let verdict = match target {
+            QueryTarget::Concrete(name) => target_verdict(&live, name),
+            QueryTarget::Wildcard(pattern) => {
+                let fixed = pattern_fixed_prefix(pattern);
+                if wildcard_allowed(&live, &candidates, &fixed, 0) {
+                    Verdict::Allow
+                } else if wildcard_denied(&live, &candidates, 0) {
+                    Verdict::DenyPolicy
+                } else {
+                    Verdict::Unloaded
+                }
             }
-            if wildcard_denied(&live, &candidates, 0) {
-                return (Verdict::DenyPolicy, Some(token));
-            }
-            return (Verdict::Unloaded, Some(token));
-        }
-        let QueryTarget::Concrete(name) = target else {
-            return (Verdict::Unloaded, Some(token));
         };
-        let verdict = target_verdict(&candidates, &all, &live, name);
         (verdict, Some(token))
     }
 
-    fn collect_claims(&self, latest: &[(usize, usize)], key: &Text) -> Vec<Claim> {
-        claims_for_latest(&self.history, latest, key)
-    }
-
     fn live_claims(
-        &self,
+        self,
         latest: &[(usize, usize)],
-        key: &Text,
+        key: &String,
         now: Timestamp,
         maximum: Option<Profile>,
     ) -> Vec<Claim> {
@@ -2268,14 +1915,14 @@ impl Client {
         out
     }
 
-    fn combine_targets(&self, results: Vec<(Verdict, Option<Text>)>) -> Verdict {
+    fn combine_targets(self, results: Vec<(Verdict, Option<String>)>) -> Verdict {
         if results.is_empty() {
             return Verdict::Defer;
         }
         if let Some(immediate) = combine_targets_immediate(&results, 0) {
             return immediate;
         }
-        let mut token: Option<Text> = None;
+        let mut token: Option<String> = None;
         let mut unloaded = false;
         let mut conditional = false;
         let mut i = 0;
@@ -2304,8 +1951,10 @@ impl Client {
         }
     }
 
-    fn wildcard_shorthand(&self, method: &Method, check: &Check, first: bool) -> bool {
-        let filtered = method.item_filter.is_some() && first;
+    fn wildcard_shorthand(method: &Method, check: &Check) -> bool {
+        let filtered = method.item_filter.is_some()
+            && !method.requirements.is_empty()
+            && method.requirements[0].permission.key == check.permission.key;
         let resource_target = matches!(check.target, crate::descriptor::Target::Resource(_));
         filtered || resource_target
     }
@@ -2313,15 +1962,15 @@ impl Client {
     /// Only an ALLOW over every name an unresolved segment could stand for
     /// proves anything about it (§3.4).
     fn push_candidates(
-        &self,
-        key: &Text,
+        self,
+        key: &String,
         ranges: &[Pattern],
         now: Timestamp,
-        results: &mut Vec<(Verdict, Option<Text>)>,
+        results: &mut Vec<(Verdict, Option<String>)>,
     ) {
         for range in ranges {
             let target = QueryTarget::Wildcard(range.clone());
-            let (verdict, token) = self.evaluate_target(key, &target, now, Profile::ScopedClaims);
+            let (verdict, token) = self.evaluate_target(key, &target, now, self.maximum);
             if verdict == Verdict::Allow {
                 results.push((verdict, token));
             } else {
@@ -2331,7 +1980,7 @@ impl Client {
     }
 
     fn evaluate_checks(
-        &self,
+        self,
         method: &Method,
         checks: &[Check],
         ceiling: &Ceiling,
@@ -2340,34 +1989,38 @@ impl Client {
         if ceiling_denies(checks, ceiling, 0) {
             return Verdict::DenyCeiling;
         }
-        let mut results: Vec<(Verdict, Option<Text>)> = Vec::new();
+        let mut results: Vec<(Verdict, Option<String>)> = Vec::new();
         let mut i = 0;
         while i < checks.len() {
             let check = &checks[i];
             match &check.address {
                 Address::Unbound => return Verdict::Defer,
+                Address::Unknown => results.push((Verdict::Unloaded, None)),
                 Address::Concrete(target) => {
                     results.push(self.evaluate_key(
                         &check.permission.key,
                         target,
                         now,
-                        Profile::ScopedClaims,
+                        self.maximum,
                     ));
                 }
                 Address::Missing(ranges) => {
+                    // Widening an in-place hint must not turn an actual
+                    // wildcard Get or Search into a universal client check.
+                    if Self::wildcard_shorthand(method, check) && check.has_wildcard() {
+                        return Verdict::Defer;
+                    }
                     self.push_candidates(&check.permission.key, ranges, now, &mut results);
                 }
                 Address::Wildcard(pattern) => {
-                    let first = !method.requirements.is_empty()
-                        && method.requirements[0].permission.key == check.permission.key;
-                    if self.wildcard_shorthand(method, check, first) {
+                    if Self::wildcard_shorthand(method, check) {
                         return Verdict::Defer;
                     }
                     results.push(self.evaluate_target(
                         &check.permission.key,
                         &QueryTarget::Wildcard(pattern.clone()),
                         now,
-                        Profile::ScopedClaims,
+                        self.maximum,
                     ));
                 }
             }
@@ -2376,26 +2029,22 @@ impl Client {
         self.combine_targets(results)
     }
 
-    pub fn offer(
-        &self,
-        call: &Call,
-        ceiling: &Ceiling,
-        now: Timestamp,
-    ) -> Result<Offer, Unavailable> {
-        self.offer_with_aliases(call, ceiling, now, &[])
+    /// Predict one request, including guards, dynamic checks and batch items.
+    pub fn offer(self, call: Call<'_>, ceiling: &Ceiling) -> Result<Offer, Unavailable> {
+        self.offer_with_aliases(call, ceiling, &[])
     }
 
-    /// Advisory request evaluation with the same symbolic-alias resolutions
-    /// the server resolves before policy (§3.4). Malformed canonical results
-    /// fail closed to DEFER.
+    /// Use current client-side alias knowledge (§3.4). A range that can
+    /// change parent or depth gives `Unloaded`, even under a broad allow.
+    /// A malformed or ambiguous hint list yields [`Verdict::Defer`].
     pub fn offer_with_aliases(
-        &self,
-        call: &Call,
+        self,
+        call: Call<'_>,
         ceiling: &Ceiling,
-        now: Timestamp,
-        aliases: &[Alias],
+        aliases: &[AliasHint],
     ) -> Result<Offer, Unavailable> {
-        let Some(method) = self.catalog.lookup(call.rpc.as_bytes()) else {
+        let now = self.now;
+        let Some(method) = self.catalog.method(call.rpc) else {
             if ceiling.read_only() {
                 return Err(Unavailable::Effect);
             }
@@ -2409,15 +2058,11 @@ impl Client {
             Disposition::Unimplemented => return Err(Unavailable::Unimplemented),
             Disposition::Requirements => {}
         }
-        if unconditional_ceiling_denies(method, ceiling, 0) {
-            return Ok(Offer::Atomic(Verdict::DenyCeiling));
+        let aliases = crate::alias::Aliases::Advisory(aliases);
+        if !aliases.valid_for_catalog(self.catalog) {
+            return Ok(Offer::Atomic(Verdict::Defer));
         }
-        let plan = match crate::request::bind_with_aliases(
-            &self.catalog.schema,
-            method,
-            &call.body,
-            aliases,
-        ) {
+        let plan = match crate::request::bind_with_aliases(self.catalog, method, call, aliases) {
             Ok(plan) => plan,
             Err(_) => return Ok(Offer::Atomic(Verdict::Defer)),
         };
@@ -2447,12 +2092,12 @@ impl Client {
         if plan.items.is_empty() {
             return Ok(Offer::Atomic(Verdict::Defer));
         }
-        let items = self.partial_item_verdicts(method, &plan, operation, ceiling, now);
+        let items = self.partial_item_verdicts(method, &plan, ceiling, now);
         Ok(Offer::Partial { operation, items })
     }
 
     fn atomic_batch_verdict(
-        &self,
+        self,
         method: &Method,
         plan: &crate::request::Plan,
         ceiling: &Ceiling,
@@ -2486,7 +2131,7 @@ impl Client {
     }
 
     fn partial_item_verdict(
-        &self,
+        self,
         method: &Method,
         plan: &crate::request::Plan,
         item: &crate::request::Item,
@@ -2504,10 +2149,9 @@ impl Client {
     }
 
     fn partial_item_verdicts(
-        &self,
+        self,
         method: &Method,
         plan: &crate::request::Plan,
-        _operation: Verdict,
         ceiling: &Ceiling,
         now: Timestamp,
     ) -> Vec<Verdict> {
@@ -2520,63 +2164,46 @@ impl Client {
         items
     }
 
-    /// Method-level usable listing (§4.4). With `scope = Some(s)`, returns
-    /// statically available methods whose unconditional requirements all bind
-    /// at or below `s` and hold from one shared unexpired snapshot over the
-    /// whole scope. With `scope = None` (root listing), returns an upper-bound
-    /// listing paired with the live ALLOW regions supporting each method's
-    /// requirements, withholding DENY-overlapped and superseded claims.
-    /// Handler-policy methods remain listed for the server to decide.
-    pub fn usable_methods(
-        &self,
-        scope: Option<&Name>,
-        ceiling: &Ceiling,
-        now: Timestamp,
-    ) -> Vec<UsableMethod> {
+    /// Universal listing for a chosen scope. Require one shared snapshot
+    /// and a covering, hole-free proof for each unconditional requirement.
+    pub fn usable_methods_at(self, scope: &Name, ceiling: &Ceiling) -> Vec<String> {
         let mut out = Vec::new();
-        let mut i = 0;
-        while i < self.catalog.methods().len() {
-            let method = &self.catalog.methods()[i];
-            i += 1;
-            if let Err(_) = method.availability(ceiling) {
-                continue;
-            }
-            match &method.disposition {
-                Disposition::Unimplemented | Disposition::Undeclared => continue,
-                Disposition::HandlerPolicy(_) => {
-                    out.push(UsableMethod {
-                        rpc: method.rpc.clone(),
-                        regions: Vec::new(),
-                    });
-                    continue;
-                }
-                Disposition::Requirements => {}
-            }
-            match scope {
-                Some(chosen) => {
-                    if self.method_usable_at_scope(method, chosen, now) {
-                        out.push(UsableMethod {
-                            rpc: method.rpc.clone(),
-                            regions: Vec::new(),
-                        });
-                    }
-                }
-                None => {
-                    let mut regions = Vec::new();
-                    if self.method_usable_at_root(method, now, &mut regions) {
-                        out.push(UsableMethod {
-                            rpc: method.rpc.clone(),
-                            regions,
-                        });
-                    }
-                }
+        for method in self.catalog.methods() {
+            if matches!(method.disposition, Disposition::Requirements)
+                && let Ok(()) = method.availability(ceiling)
+                && self.method_usable_at_scope(method, scope, self.now)
+            {
+                out.push(method.rpc.clone());
             }
         }
         out
     }
 
-    fn method_usable_at_scope(&self, method: &Method, scope: &Name, now: Timestamp) -> bool {
-        let mut shared: Option<Text> = None;
+    /// Existential discovery. For each unconditional key return the regions
+    /// in which the client has a live ALLOW. A narrower, newer context can
+    /// supersede an old region even if the newer proof has already expired.
+    pub fn discover(self, ceiling: &Ceiling) -> Vec<UsableMethod> {
+        let mut out = Vec::new();
+        for method in self.catalog.methods() {
+            if !matches!(method.disposition, Disposition::Requirements) {
+                continue;
+            }
+            if let Err(_) = method.availability(ceiling) {
+                continue;
+            }
+            let mut requirements = Vec::new();
+            if self.method_usable_at_root(method, self.now, &mut requirements) {
+                out.push(UsableMethod {
+                    rpc: method.rpc.clone(),
+                    requirements,
+                });
+            }
+        }
+        out
+    }
+
+    fn method_usable_at_scope(self, method: &Method, scope: &Name, now: Timestamp) -> bool {
+        let mut shared: Option<String> = None;
         let mut checked = false;
         let mut i = 0;
         while i < method.requirements.len() {
@@ -2587,7 +2214,7 @@ impl Client {
             }
             checked = true;
             let key = &requirement.permission.key;
-            if lookup_key(&self.catalog, key).is_none() {
+            if self.catalog.key(key).is_none() {
                 return false;
             }
             let targets = requirement.binding.target_patterns();
@@ -2603,7 +2230,7 @@ impl Client {
             if !binds {
                 return false;
             }
-            let domain = target_patterns(&self.catalog, key);
+            let domain = target_patterns(self.catalog, key);
             if domain.is_empty() {
                 return false;
             }
@@ -2622,10 +2249,10 @@ impl Client {
         checked
     }
 
-    fn key_root_regions(&self, key: &Text, domain: &[Pattern], now: Timestamp) -> Vec<Region> {
+    fn key_root_regions(self, key: &String, domain: &[Pattern], now: Timestamp) -> Vec<Region> {
         let mut out: Vec<Region> = Vec::new();
-        let mut tokens: Vec<Text> = Vec::new();
-        collect_tokens_back(&self.history, &mut tokens, self.history.len());
+        let mut tokens: Vec<String> = Vec::new();
+        collect_tokens_back(self.history, &mut tokens, self.history.len());
         let mut t = 0;
         while t < tokens.len() {
             let extra = self.token_root_regions(key, domain, now, &tokens, t);
@@ -2636,21 +2263,21 @@ impl Client {
     }
 
     fn token_root_regions(
-        &self,
-        key: &Text,
+        self,
+        key: &String,
         domain: &[Pattern],
         now: Timestamp,
-        tokens: &[Text],
+        tokens: &[String],
         t: usize,
     ) -> Vec<Region> {
         let mut out: Vec<Region> = Vec::new();
-        let latest = latest_contexts(&self.history, &tokens[t], &AnchorFilter::Any);
-        let all = claims_for_latest(&self.history, &latest, key);
-        let live = live_claims_for_latest(&self.history, &latest, key, now);
+        let latest = latest_contexts(self.history, &tokens[t], &AnchorFilter::Any);
+        let all = claims_for_latest(self.history, &latest, key);
+        let live = self.live_claims(&latest, key, now, Some(self.maximum));
         let mut i = 0;
         while i < live.len() {
             let claim = &live[i];
-            if token_claim_selected(&self.history, tokens, t, domain, &all, claim) {
+            if token_claim_selected(self.history, tokens, t, domain, &all, claim) {
                 let region = claim.region.clone();
                 push_unique_region(&mut out, &region);
             }
@@ -2660,13 +2287,12 @@ impl Client {
     }
 
     fn method_usable_at_root(
-        &self,
+        self,
         method: &Method,
         now: Timestamp,
-        regions: &mut Vec<Region>,
+        requirements: &mut Vec<Coverage>,
     ) -> bool {
         let mut checked = false;
-        let mut found_regions: Vec<Region> = Vec::new();
         let mut i = 0;
         while i < method.requirements.len() {
             let requirement = &method.requirements[i];
@@ -2676,10 +2302,10 @@ impl Client {
             }
             checked = true;
             let key = &requirement.permission.key;
-            if lookup_key(&self.catalog, key).is_none() {
+            if self.catalog.key(key).is_none() {
                 return false;
             }
-            let domain = target_patterns(&self.catalog, key);
+            let domain = target_patterns(self.catalog, key);
             if domain.is_empty() {
                 return false;
             }
@@ -2687,54 +2313,60 @@ impl Client {
             if found.is_empty() {
                 return false;
             }
-            let mut j = 0;
-            while j < found.len() {
-                push_unique_region(&mut found_regions, &found[j]);
-                j += 1;
-            }
+            requirements.push(Coverage {
+                key: key.clone(),
+                regions: found,
+            });
         }
-        if !checked {
-            return false;
-        }
-        *regions = found_regions;
-        true
+        checked
     }
 
-    pub fn allowed_keys(&self, target: &Name, now: Timestamp) -> Vec<Text> {
-        let mut out: Vec<Text> = Vec::new();
+    /// Proven keys in UTF-16 order. `None` means the winning snapshot has
+    /// no usable context; `Some([])` means evidence exists but proves no
+    /// keys. At the service root this reports existential coverage.
+    pub fn allowed_keys(self, target: &Name) -> Option<Vec<String>> {
         if !target.is_root() && !self.catalog.is_resource(target) {
-            return out;
+            return None;
         }
-        let mut i = 0;
-        while i < self.catalog.keys().len() {
-            let key = &self.catalog.keys()[i].permission.key;
-            let domain = target_patterns(&self.catalog, key);
+        let filter = if target.is_root() {
+            AnchorFilter::Any
+        } else {
+            AnchorFilter::Target(QueryTarget::Concrete(target.clone()))
+        };
+        let Some(token) = self.winning_token(&filter) else {
+            return None;
+        };
+        let latest = latest_contexts(self.history, &token, &filter);
+        let mut out = Vec::new();
+        for entry in self.catalog.keys() {
+            let key = &entry.permission.key;
+            let domain = &entry.patterns;
             let allowed = if target.is_root() {
-                !domain.is_empty() && root_key_allowed(&self.history, key, domain, now)
+                !self.key_root_regions(key, domain, self.now).is_empty()
             } else {
-                !domain.is_empty()
-                    && key_reaches_patterns(domain, target)
-                    && self.scope_allowed(key, target, domain, now)
+                entry.reaches(target) && self.scope_allowed(key, target, domain, self.now)
             };
             if allowed {
-                out.push(key.clone());
+                crate::context::insert_sorted_text(&mut out, key);
             }
-            i += 1;
         }
-        out
+        if out.is_empty() && !has_live(self.history, &latest, self.now, self.maximum) {
+            return None;
+        }
+        Some(out)
     }
 
-    fn scope_allowed(&self, key: &Text, scope: &Name, domain: &[Pattern], now: Timestamp) -> bool {
+    fn scope_allowed(self, key: &String, scope: &Name, domain: &[Pattern], now: Timestamp) -> bool {
         self.scope_token(key, scope, domain, now).is_some()
     }
 
     fn scope_token(
-        &self,
-        key: &Text,
+        self,
+        key: &String,
         scope: &Name,
         domain: &[Pattern],
         now: Timestamp,
-    ) -> Option<Text> {
+    ) -> Option<String> {
         let filter = AnchorFilter::Scope {
             scope: scope.clone(),
             domain: domain.to_vec(),
@@ -2742,12 +2374,12 @@ impl Client {
         let Some(token) = self.winning_token(&filter) else {
             return None;
         };
-        let latest = latest_contexts(&self.history, &token, &filter);
-        let all = self.collect_claims(&latest, key);
+        let latest = latest_contexts(self.history, &token, &filter);
+        let all = claims_for_latest(self.history, &latest, key);
         if scope_conflict(domain, scope, &all) {
             return None;
         }
-        let live = self.live_claims(&latest, key, now, Some(Profile::ScopedClaims));
+        let live = self.live_claims(&latest, key, now, Some(self.maximum));
         let mut i = 0;
         while i < live.len() {
             if live[i].kind == Kind::Allow && region_covers_scope(scope, &live[i]) {
@@ -2757,23 +2389,16 @@ impl Client {
         }
         None
     }
-
-    /// Authoritative `PERMISSION_DENIED` evicts stale advice so the host can
-    /// refresh without retrying a mutation. `floor` is retained for fencing.
-    pub fn note_authoritative_denial(&mut self, _scope: Option<&Name>) {
-        self.pending = false;
-        self.history = Vec::new();
-    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Name;
     use crate::context::{Context, Group, KeySet, Kind, Response, Scope, Stamp};
     use crate::descriptor::Catalog;
     use crate::freshness::Timestamp;
     use crate::policy::{Ceiling, Limit, ResourceType};
-    use crate::request::Call;
-    use crate::{Name, Text};
+    use crate::request::{EncodedCall, Encoding};
 
     const SERVICE: &str = "widgets.v1.WidgetService";
 
@@ -2782,7 +2407,7 @@ mod tests {
     }
 
     fn name(value: &str) -> Name {
-        Name::parse(value.as_bytes()).unwrap()
+        Name::parse(value).unwrap()
     }
 
     fn now() -> Timestamp {
@@ -2791,10 +2416,10 @@ mod tests {
 
     fn stamp(subject: &str, token: &str, etag: &str, expires: i64) -> Stamp {
         Stamp {
-            service: Text::from("widgets.example"),
-            descriptor_etag: Text::from(etag),
-            subject: Text::from(subject),
-            token: Text::from(token),
+            service: String::from("widgets.example"),
+            descriptor_etag: String::from(etag),
+            subject: String::from(subject),
+            token: String::from(token),
             expires: Timestamp::new(expires, 0).unwrap(),
         }
     }
@@ -2819,7 +2444,7 @@ mod tests {
             profile,
             key_sets: vec![KeySet {
                 id: 1,
-                keys: vec![Text::from("widgets.get")],
+                keys: vec![String::from("widgets.get")],
             }],
             contexts,
             discarded: 0,
@@ -2832,10 +2457,10 @@ mod tests {
         contexts: Vec<Context>,
         keys: Vec<&str>,
     ) -> Response {
-        let mut texts: Vec<Text> = Vec::new();
+        let mut texts: Vec<String> = Vec::new();
         let mut i = 0;
         while i < keys.len() {
-            texts.push(Text::from(keys[i]));
+            texts.push(String::from(keys[i]));
             i += 1;
         }
         Response {
@@ -2847,23 +2472,31 @@ mod tests {
         }
     }
 
-    fn list_call(parent: &str) -> Call {
+    fn list_call(parent: &str) -> EncodedCall {
         let mut body = vec![0x0a];
         body.push(parent.len() as u8);
         body.extend_from_slice(parent.as_bytes());
-        Call::protobuf("widgets.v1.WidgetService/ListWidgets", body)
+        EncodedCall {
+            rpc: ("widgets.v1.WidgetService/ListWidgets").into(),
+            encoding: Encoding::Protobuf,
+            body,
+        }
     }
 
-    fn get_call(target: &str) -> Call {
+    fn get_call(target: &str) -> EncodedCall {
         let mut body = vec![0x0a];
         body.push(target.len() as u8);
         body.extend_from_slice(target.as_bytes());
-        Call::protobuf("widgets.v1.WidgetService/GetWidget", body)
+        EncodedCall {
+            rpc: ("widgets.v1.WidgetService/GetWidget").into(),
+            encoding: Encoding::Protobuf,
+            body,
+        }
     }
 
     #[test]
     fn dispatch_advances_generation_and_rejects_bad_anchors() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let root = Name::root();
         let (query, ticket) = client
             .dispatch(vec![root.clone()], Profile::GrantShaped)
@@ -2871,11 +2504,11 @@ mod tests {
         assert_eq!(query.service.as_bytes(), b"widgets.example");
         assert_eq!(query.anchors.len(), 1);
         assert!(query.floor.is_none());
-        assert_eq!(ticket.generation, vec![1]);
+        assert_eq!(ticket.generation, 1);
         let (_, ticket2) = client
             .dispatch(vec![root.clone()], Profile::GrantShaped)
             .unwrap();
-        assert_eq!(ticket2.generation, vec![2]);
+        assert_eq!(ticket2.generation, 2);
         let bad = name("companies/A/teams");
         assert_eq!(
             client.dispatch(vec![bad], Profile::GrantShaped).err(),
@@ -2889,7 +2522,7 @@ mod tests {
 
     #[test]
     fn receive_consumes_ticket_and_evaluates_concrete_target() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -2904,11 +2537,14 @@ mod tests {
             )],
         );
         let receipt = client.receive(ticket, &response, now());
-        assert!(receipt.accepted);
-        assert_eq!(receipt.refresh, RefreshAction::None);
+        assert!(receipt.accepted());
+        assert_eq!(receipt.refresh(), RefreshAction::None);
 
         let call = get_call("companies/A/teams/B/widgets/w1");
-        let offer = client.offer(&call, &Ceiling::Unrestricted, now()).unwrap();
+        let offer = client
+            .at(now())
+            .offer(call.as_call(), &Ceiling::Unrestricted)
+            .unwrap();
         match offer {
             Offer::Atomic(Verdict::Allow) => {}
             _ => panic!("expected allow"),
@@ -2918,12 +2554,12 @@ mod tests {
             .dispatch(vec![team.clone()], Profile::GrantShaped)
             .unwrap();
         let receipt2 = client.receive(ticket2, &response, now());
-        assert!(receipt2.accepted);
+        assert!(receipt2.accepted());
     }
 
     #[test]
     fn expired_newer_snapshot_does_not_resurrect_older_allow() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, t1) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -2937,7 +2573,7 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(t1, &first, now()).accepted);
+        assert!(client.receive(t1, &first, now()).accepted());
 
         let (_, t2) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -2951,15 +2587,12 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(t2, &second, now()).accepted);
+        assert!(client.receive(t2, &second, now()).accepted());
 
         let call = get_call("companies/A/teams/B/widgets/w1");
         match client
-            .offer(
-                &call,
-                &Ceiling::Unrestricted,
-                Timestamp::new(2_000, 0).unwrap(),
-            )
+            .at(Timestamp::new(2_000, 0).unwrap())
+            .offer(call.as_call(), &Ceiling::Unrestricted)
             .unwrap()
         {
             Offer::Atomic(Verdict::Unloaded) => {}
@@ -2969,7 +2602,7 @@ mod tests {
 
     #[test]
     fn etag_drift_and_sign_in_reset() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let root = Name::root();
         let (_, t1) = client
             .dispatch(vec![root.clone()], Profile::GrantShaped)
@@ -2984,7 +2617,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            client.receive(t1, &first, now()).refresh,
+            client.receive(t1, &first, now()).refresh(),
             RefreshAction::None
         );
         let (_, t2) = client
@@ -3000,10 +2633,10 @@ mod tests {
             )],
         );
         assert_eq!(
-            client.receive(t2, &drift, now()).refresh,
+            client.receive(t2, &drift, now()).refresh(),
             RefreshAction::RefreshDescriptors
         );
-        client.sign_in(Text::from("s2"));
+        client.sign_in("s2").unwrap();
         assert!(client.history.is_empty());
         assert!(client.subject.is_none());
         assert!(client.floor.is_none());
@@ -3011,7 +2644,7 @@ mod tests {
 
     #[test]
     fn single_retention_requires_complete_root() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Single);
+        let mut client = Client::new(catalog(), "s1", Retention::Single).unwrap();
         let root = Name::root();
         let (_, t1) = client
             .dispatch(vec![root.clone()], Profile::GrantShaped)
@@ -3024,7 +2657,7 @@ mod tests {
             Profile::GrantShaped,
             vec![ctx],
         );
-        assert!(client.receive(t1, &complete, now()).accepted);
+        assert!(client.receive(t1, &complete, now()).accepted());
         assert_eq!(client.history.len(), 1);
 
         let (_, t2) = client.dispatch(vec![root], Profile::GrantShaped).unwrap();
@@ -3036,18 +2669,21 @@ mod tests {
                 team_context("companies/A/teams/C", Kind::Allow, "widgets.get"),
             ],
         );
-        assert!(client.receive(t2, &incomplete, now()).accepted);
+        assert!(matches!(
+            client.receive(t2, &incomplete, now()),
+            Receipt::Incomplete { discarded: 0 }
+        ));
         assert!(client.history.is_empty());
     }
 
     #[test]
     fn sign_in_invalidates_older_ticket() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let root = Name::root();
         let (_, ticket) = client
             .dispatch(vec![root.clone()], Profile::GrantShaped)
             .unwrap();
-        client.sign_in(Text::from("s2"));
+        client.sign_in("s2").unwrap();
         let resp = response(
             stamp("alice", "t1", "e1", 2_000),
             Profile::GrantShaped,
@@ -3057,12 +2693,12 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(!client.receive(ticket, &resp, now()).accepted);
+        assert!(!client.receive(ticket, &resp, now()).accepted());
     }
 
     #[test]
     fn multi_subject_change_requires_floor() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, t1) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3076,7 +2712,7 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(t1, &r1, now()).accepted);
+        assert!(client.receive(t1, &r1, now()).accepted());
         // Dispatch before allowing a subject change: floor is t1.
         let (_, t2) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3090,7 +2726,7 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(t2, &r2, now()).accepted);
+        assert!(client.receive(t2, &r2, now()).accepted());
         assert_eq!(client.subject.as_ref().unwrap().as_bytes(), b"bob");
         // Repeating the current token with the wrong saved floor is rejected.
         let (_, t3) = client
@@ -3106,19 +2742,19 @@ mod tests {
             )],
         );
         // The ticket was built with floor t2, so this is accepted.
-        assert!(client.receive(t3, &r3, now()).accepted);
+        assert!(client.receive(t3, &r3, now()).accepted());
     }
 
     #[test]
     fn availability_blocks_before_snapshots() {
-        let client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let call = get_call("companies/A/teams/B/widgets/w1");
         let denied = Ceiling::Restricted(vec![Limit {
-            resource: ResourceType::Exact(Text::from("other/Thing")),
+            resource: ResourceType::Exact(String::from("other/Thing")),
             class: crate::descriptor::AccessClass::Read,
         }]);
         assert_eq!(
-            client.offer(&call, &denied, now()).err(),
+            client.at(now()).offer(call.as_call(), &denied).err(),
             Some(Unavailable::Ceiling)
         );
     }
@@ -3135,7 +2771,7 @@ mod tests {
 
     #[test]
     fn per_context_error_discards_only_context() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let good = name("companies/A/teams/B");
         let bad = name("companies/A/teams/C");
         let (_, ticket) = client
@@ -3152,17 +2788,21 @@ mod tests {
             ],
         );
         let receipt = client.receive(ticket, &resp, now());
-        assert!(receipt.accepted);
-        assert_eq!(receipt.discarded_contexts, 1);
+        assert!(receipt.accepted());
+        assert_eq!(receipt.discarded_contexts(), 1);
         let call = get_call("companies/A/teams/B/widgets/w1");
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            client
+                .at(now())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
+                .unwrap(),
             Offer::Atomic(Verdict::Allow)
         ));
         let call_c = get_call("companies/A/teams/C/widgets/w1");
         assert!(matches!(
             client
-                .offer(&call_c, &Ceiling::Unrestricted, now())
+                .at(now())
+                .offer(call_c.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
@@ -3170,7 +2810,7 @@ mod tests {
 
     #[test]
     fn duplicate_anchor_rejects_whole_response() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3184,12 +2824,12 @@ mod tests {
             vec![ctx, ctx2],
         );
         let receipt = client.receive(ticket, &resp, now());
-        assert!(!receipt.accepted);
+        assert!(!receipt.accepted());
     }
 
     #[test]
     fn same_token_conflict_is_unloaded() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::ScopedClaims)
@@ -3202,17 +2842,20 @@ mod tests {
             Profile::ScopedClaims,
             vec![allow, deny],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         let call = get_call("companies/A/teams/B/widgets/w1");
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            client
+                .at(now())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
+                .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
     }
 
     #[test]
     fn wildcard_allow_and_deny() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::ScopedClaims)
@@ -3232,20 +2875,27 @@ mod tests {
                 descendants_omitted: false,
             }],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         let mut body = vec![0x0a];
         body.push(20);
         body.extend_from_slice(b"companies/A/teams/-");
-        let call = Call::protobuf("widgets.v1.WidgetService/GetWidget", body);
+        let call = EncodedCall {
+            rpc: ("widgets.v1.WidgetService/GetWidget").into(),
+            encoding: Encoding::Protobuf,
+            body,
+        };
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            client
+                .at(now())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
+                .unwrap(),
             Offer::Atomic(Verdict::Defer)
         ));
     }
 
     #[test]
     fn scope_listing_requires_covering_allow() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3259,8 +2909,8 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
-        let keys = client.allowed_keys(&team, now());
+        assert!(client.receive(ticket, &resp, now()).accepted());
+        let keys = client.at(now()).allowed_keys(&team).unwrap();
         let mut found = false;
         let mut i = 0;
         while i < keys.len() {
@@ -3270,13 +2920,13 @@ mod tests {
             i += 1;
         }
         assert!(found);
-        let empty = client.allowed_keys(&name("companies/A/teams/C"), now());
-        assert!(empty.is_empty());
+        let empty = client.at(now()).allowed_keys(&name("companies/A/teams/C"));
+        assert!(empty.is_none());
     }
 
     #[test]
     fn wildcard_list_allow_and_root_listing() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let company = name("companies/A");
         let (_, ticket) = client
             .dispatch(vec![company.clone()], Profile::GrantShaped)
@@ -3289,22 +2939,24 @@ mod tests {
             vec![ctx],
             vec!["widgets.list"],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         let wildcard = list_call("companies/A/teams/-");
         assert!(matches!(
             client
-                .offer(&wildcard, &Ceiling::Unrestricted, now())
+                .at(now())
+                .offer(wildcard.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::Allow)
         ));
         let wildcard_other = list_call("companies/B/teams/-");
         assert!(matches!(
             client
-                .offer(&wildcard_other, &Ceiling::Unrestricted, now())
+                .at(now())
+                .offer(wildcard_other.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
-        let keys = client.allowed_keys(&Name::root(), now());
+        let keys = client.at(now()).allowed_keys(&Name::root()).unwrap();
         let mut found = false;
         let mut i = 0;
         while i < keys.len() {
@@ -3318,7 +2970,7 @@ mod tests {
 
     #[test]
     fn note_authoritative_denial_evicts_evidence_but_keeps_floor() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3332,21 +2984,24 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         assert_eq!(client.floor.as_ref().unwrap().as_bytes(), b"t1");
-        client.note_authoritative_denial(Some(&team));
+        client.invalidate();
         assert!(client.history.is_empty());
         assert_eq!(client.floor.as_ref().unwrap().as_bytes(), b"t1");
         let call = get_call("companies/A/teams/B/widgets/w1");
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            client
+                .at(now())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
+                .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
     }
 
     #[test]
     fn response_profile_and_key_set_errors_reject() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, t1) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3360,7 +3015,7 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(!client.receive(t1, &scoped, now()).accepted);
+        assert!(!client.receive(t1, &scoped, now()).accepted());
         let (_, t2) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
             .unwrap();
@@ -3373,13 +3028,13 @@ mod tests {
                 "widgets.get",
             )],
         );
-        bad.key_sets[0].keys = vec![Text::from("widgets.get"), Text::from("widgets.get")];
-        assert!(!client.receive(t2, &bad, now()).accepted);
+        bad.key_sets[0].keys = vec![String::from("widgets.get"), String::from("widgets.get")];
+        assert!(!client.receive(t2, &bad, now()).accepted());
     }
 
     #[test]
     fn per_context_bad_scope_and_grant_shaped_deny_discard_context() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3391,13 +3046,13 @@ mod tests {
             vec![bad],
         );
         let receipt = client.receive(ticket, &resp, now());
-        assert!(receipt.accepted);
-        assert_eq!(receipt.discarded_contexts, 1);
+        assert!(receipt.accepted());
+        assert_eq!(receipt.discarded_contexts(), 1);
     }
 
     #[test]
     fn expiry_equality_is_expired() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3411,25 +3066,19 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         let call = get_call("companies/A/teams/B/widgets/w1");
         assert!(matches!(
             client
-                .offer(
-                    &call,
-                    &Ceiling::Unrestricted,
-                    Timestamp::new(2_000, 0).unwrap()
-                )
+                .at(Timestamp::new(2_000, 0).unwrap())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
         assert!(matches!(
             client
-                .offer(
-                    &call,
-                    &Ceiling::Unrestricted,
-                    Timestamp::new(1_999, 0).unwrap()
-                )
+                .at(Timestamp::new(1_999, 0).unwrap())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::Allow)
         ));
@@ -3437,7 +3086,7 @@ mod tests {
 
     #[test]
     fn wildcard_deny_from_interior_context() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let company = name("companies/A");
         let team_c = name("companies/A/teams/C");
         let (_, ticket) = client
@@ -3453,11 +3102,12 @@ mod tests {
             vec![allow, deny],
             vec!["widgets.list"],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         let wildcard = list_call("companies/A/teams/-");
         assert!(matches!(
             client
-                .offer(&wildcard, &Ceiling::Unrestricted, now())
+                .at(now())
+                .offer(wildcard.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::DenyPolicy)
         ));
@@ -3465,7 +3115,7 @@ mod tests {
 
     #[test]
     fn utf16_surrogate_order_is_enforced() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let root = Name::root();
         let (_, ticket) = client.dispatch(vec![root], Profile::GrantShaped).unwrap();
         let mut resp = response(
@@ -3474,8 +3124,8 @@ mod tests {
             vec![],
         );
         // U+10000 (surrogate D800 DC00) sorts before U+E000.
-        resp.key_sets[0].keys = vec![Text::from("\u{e000}"), Text::from("\u{10000}")];
-        assert!(!client.receive(ticket, &resp, now()).accepted);
+        resp.key_sets[0].keys = vec![String::from("\u{e000}"), String::from("\u{10000}")];
+        assert!(!client.receive(ticket, &resp, now()).accepted());
         let (_, ticket2) = client
             .dispatch(vec![Name::root()], Profile::GrantShaped)
             .unwrap();
@@ -3484,13 +3134,13 @@ mod tests {
             Profile::GrantShaped,
             vec![],
         );
-        good.key_sets[0].keys = vec![Text::from("\u{10000}"), Text::from("\u{e000}")];
-        assert!(client.receive(ticket2, &good, now()).accepted);
+        good.key_sets[0].keys = vec![String::from("\u{10000}"), String::from("\u{e000}")];
+        assert!(client.receive(ticket2, &good, now()).accepted());
     }
 
     #[test]
     fn escaped_punctuation_and_multibyte_keyset_sort() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let root = Name::root();
         let (_, ticket) = client.dispatch(vec![root], Profile::GrantShaped).unwrap();
         let mut resp = response(
@@ -3499,16 +3149,16 @@ mod tests {
             vec![],
         );
         // U+10000 begins with D800, which sorts before U+E000.
-        resp.key_sets[0].keys = vec![Text::from("widgets.get"), Text::from("widgets.list")];
+        resp.key_sets[0].keys = vec![String::from("widgets.get"), String::from("widgets.list")];
         let mut bad = resp;
-        bad.key_sets[0].keys = vec![Text::from("widgets.list"), Text::from("widgets.get")];
+        bad.key_sets[0].keys = vec![String::from("widgets.list"), String::from("widgets.get")];
         let receipt = client.receive(ticket, &bad, now());
-        assert!(!receipt.accepted);
+        assert!(!receipt.accepted());
     }
 
     #[test]
     fn nodes_outside_known_scope_are_unloaded() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3522,17 +3172,20 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(client.receive(ticket, &resp, now()).accepted);
+        assert!(client.receive(ticket, &resp, now()).accepted());
         let call = get_call("companies/A/teams/C/widgets/w1");
         assert!(matches!(
-            client.offer(&call, &Ceiling::Unrestricted, now()).unwrap(),
+            client
+                .at(now())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
+                .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
         ));
     }
 
     #[test]
     fn malformed_key_set_id_invalidates_whole_response() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, ticket) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3547,12 +3200,12 @@ mod tests {
             )],
         );
         resp.key_sets[0].id = 0;
-        assert!(!client.receive(ticket, &resp, now()).accepted);
+        assert!(!client.receive(ticket, &resp, now()).accepted());
     }
 
     #[test]
     fn wrong_service_or_empty_token_rejects_envelope() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let team = name("companies/A/teams/B");
         let (_, t1) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
@@ -3566,8 +3219,8 @@ mod tests {
                 "widgets.get",
             )],
         );
-        wrong.stamp.service = Text::from("other.example");
-        assert!(!client.receive(t1, &wrong, now()).accepted);
+        wrong.stamp.service = String::from("other.example");
+        assert!(!client.receive(t1, &wrong, now()).accepted());
         let (_, t2) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
             .unwrap();
@@ -3580,17 +3233,17 @@ mod tests {
                 "widgets.get",
             )],
         );
-        assert!(!client.receive(t2, &empty, now()).accepted);
+        assert!(!client.receive(t2, &empty, now()).accepted());
         let (_, t3) = client
             .dispatch(vec![team.clone()], Profile::GrantShaped)
             .unwrap();
-        empty.stamp.token = Text::from("t3");
-        assert!(client.receive(t3, &empty, now()).accepted);
+        empty.stamp.token = String::from("t3");
+        assert!(client.receive(t3, &empty, now()).accepted());
     }
 
     #[test]
     fn root_listing_withholds_superseded_claim() {
-        let mut client = Client::new(catalog(), Text::from("s1"), Retention::Multi);
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
         let root = Name::root();
         let (_, t1) = client
             .dispatch(vec![root.clone()], Profile::GrantShaped)
@@ -3611,8 +3264,8 @@ mod tests {
             }],
             vec!["widgets.get"],
         );
-        assert!(client.receive(t1, &old, now()).accepted);
-        let first_keys = client.allowed_keys(&Name::root(), now());
+        assert!(client.receive(t1, &old, now()).accepted());
+        let first_keys = client.at(now()).allowed_keys(&Name::root()).unwrap();
         let mut found = false;
         let mut i = 0;
         while i < first_keys.len() {
@@ -3635,8 +3288,8 @@ mod tests {
             vec![newer_ctx],
             vec!["widgets.list"],
         );
-        assert!(client.receive(t2, &newer, now()).accepted);
-        let ks = client.allowed_keys(&Name::root(), now());
+        assert!(client.receive(t2, &newer, now()).accepted());
+        let ks = client.at(now()).allowed_keys(&Name::root()).unwrap();
         let mut found = false;
         let mut z = 0;
         while z < ks.len() {

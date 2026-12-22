@@ -1,5 +1,6 @@
 module
 public import AuthzProof.JsonDigits
+public import AuthzProof.ProtoJsonPresence
 
 /-! Checking that a JSON number fits a double returns on every input. -/
 
@@ -9,12 +10,12 @@ open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.JsonDouble
-open Triple JsonText JsonDigits
+open Triple JsonDigits
 
 /-! ## Doubles -/
 
 @[spec] theorem scan_digit_run_spec (raw : Slice Std.U8) (start : Std.Usize) :
-    ⦃⌜Short raw ∧ start.val ≤ raw.val.length⌝⦄ request.json.scan_digit_run raw start
+    ⦃⌜Short raw ∧ start.val ≤ raw.val.length⌝⦄ request.json.scan_digit_run_loop raw start
     ⦃⇓ r => ⌜start.val ≤ r.val ∧ r.val ≤ raw.val.length ∧
       ∀ (i : Nat) x, start.val ≤ i → i < r.val → raw.val[i]? = some x → 48 ≤ x.val ∧ x.val ≤ 57⌝⦄ := by
   refine total_iff.mpr fun ⟨short, le⟩ => total (P := True) ?_ trivial
@@ -39,7 +40,7 @@ open Triple JsonText JsonDigits
     (by
       rintro ⟨i, a, e⟩ ⟨_, _, _⟩
       dsimp only at *
-      unfold request.json.scan_float_exponent_loop.body request.json.max_exponent
+      unfold request.json.scan_float_exponent_loop.body json.scalar.max_exponent
       mvcgen <;> grind [signed_val])
     (start, false, ⟨0, by decide⟩) ⟨le, by simp, by simp⟩ (by simp only [LoopBound.steps]; grind)
 
@@ -96,22 +97,58 @@ set_option maxHeartbeats 4000000 in
       mvcgen <;> grind)
     (i, start) ⟨Nat.le_refl _, first⟩ (by simp only [LoopBound.steps]; grind)
 
+/-- Zero depends only on the significant digits before the exponent marker.
+    The same predicate applies to the bytes of a quoted number. -/
+def ZeroMantissa (raw : List Std.U8) : Prop :=
+  ∀ b ∈ raw.takeWhile (fun b => b.val != 101 && b.val != 69), ¬ (49 ≤ b.val ∧ b.val ≤ 57)
+
+private theorem zeroMantissa_cons (b : Std.U8) (tail : List Std.U8) :
+    ZeroMantissa (b :: tail) ↔
+      b.val = 101 ∨ b.val = 69 ∨ (¬ (49 ≤ b.val ∧ b.val ≤ 57) ∧ ZeroMantissa tail) := by
+  by_cases e : b.val = 101
+  · simp [ZeroMantissa, e]
+  by_cases E : b.val = 69
+  · simp [ZeroMantissa, E]
+  simp [ZeroMantissa, e, E, or_imp, forall_and]
+
 @[spec] theorem decimal_is_zero_spec (raw : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.decimal_is_zero raw ⦃⇓ _ => ⌜True⌝⦄ := by
-  have walk : ∀ iter, ⦃⌜True⌝⦄ request.json.decimal_is_zero_loop iter ⦃⇓ _ => ⌜True⌝⦄ :=
-    fun iter => loop_total (fun _ => True) (fun s => s.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨remaining⟩ _
-      unfold request.json.decimal_is_zero_loop.body
-      cases remaining <;> mvcgen <;> grind)
-    iter trivial (by simp [LoopBound.steps])
+    ⦃⌜True⌝⦄ request.json.decimal_is_zero raw ⦃⇓ b => ⌜b = true ↔ ZeroMantissa raw.val⌝⦄ := by
+  have walk : ∀ iter : core.slice.iter.Iter Std.U8, iter.remaining = raw.val →
+      ⦃⌜True⌝⦄ request.json.decimal_is_zero_loop iter
+      ⦃⇓ b => ⌜b = true ↔ ZeroMantissa raw.val⌝⦄ := fun iter same =>
+    loop_total (fun (s : core.slice.iter.Iter Std.U8) => ZeroMantissa s.remaining ↔ ZeroMantissa raw.val)
+      (fun s => s.remaining.length) (fun b => b = true ↔ ZeroMantissa raw.val)
+      (by
+        rintro ⟨remaining⟩ inv
+        unfold request.json.decimal_is_zero_loop.body
+        cases remaining with
+        | nil =>
+          simp only [core.slice.iter.IteratorSliceIter.next_nil, bind_ok]
+          exact total_iff.mpr fun _ => ⟨.done true, rfl, by simpa [ZeroMantissa] using inv.symm⟩
+        | cons b tail =>
+          dsimp only at inv
+          rw [zeroMantissa_cons] at inv
+          simp only [core.slice.iter.IteratorSliceIter.next_cons, bind_ok]
+          mvcgen <;> simp only [Primitives.uscalar_eq_iff] at * <;> grind)
+      iter (by rw [same]) (by simp [LoopBound.steps])
   unfold request.json.decimal_is_zero
-  mvcgen [walk]
+  mvcgen [walk] <;> grind
+
+/-- A negative zero retains presence. The sign is independent of the zero
+    mantissa test, including when the spelling has a fraction or exponent. -/
+def DefaultFloat (raw : List Std.U8) : Prop :=
+  ZeroMantissa raw ∧ ∀ b, raw[0]? = some b → b.val ≠ 45
 
 @[spec] theorem is_default_float_spec (raw : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.is_default_float raw ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜True⌝⦄ request.json.is_default_float raw ⦃⇓ b => ⌜b = true ↔ DefaultFloat raw.val⌝⦄ := by
+  have empty : DefaultFloat [] := by simp [DefaultFloat, ZeroMantissa]
   unfold request.json.is_default_float
-  mvcgen <;> grind
+  mvcgen -trivial
+  all_goals try grind [DefaultFloat]
+  rename_i read
+  have zero : ZeroMantissa raw.val := by grind
+  simp [DefaultFloat, zero, read, Primitives.uscalar_eq_iff]
+  grind
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 20000 in
@@ -180,7 +217,7 @@ set_option maxRecDepth 20000 in
 @[spec] theorem validate_float_spec (v : json.Value) :
     ⦃⌜match v with
       | .Number r => r.val.length < 2 ^ 40
-      | .String r => r.val.length < 2 ^ 40
+      | .String r => r.bytes.val.length < 2 ^ 40
       | _ => True⌝⦄ request.json.validate_float v ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold request.json.validate_float
   cases v <;> steps

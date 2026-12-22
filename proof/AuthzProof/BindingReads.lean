@@ -1,8 +1,9 @@
 module
 public import AuthzProof.GuardsTotal
 public import AuthzProof.RequestBinaryBound
+public import AuthzProof.RequestPaths
 
-/-! Everything binding reads from a decoded message.
+/-! Capacity and termination of mask and population reads (§4.5).
 
     Rows reached from the root are never reached twice, so no walk through a
     message repeats, and what it collects is bounded by the message. -/
@@ -13,7 +14,7 @@ open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.BindingReads
-open Triple RequestPaths RequestAddress GuardsTotal
+open Triple RequestPaths GuardsTotal
 open RequestBinaryBound (rowWeight fieldWeight)
 
 /-! ## Rows reached from the root -/
@@ -136,17 +137,22 @@ attribute [grind =] no_bytes
 
 @[grind ←] theorem under_zero (m : request.Message) (h) : Under m ⟨0, h⟩ := ⟨0, .root rfl⟩
 
-@[spec] theorem equal_spec (a b : Slice Std.U8) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 (decide (a = b))⦄ name.equal a b ⦃Q⦄ := text_eq_spec a b
-
 theorem big : UScalarTy.Usize.size = 18446744073709551616 := rfl
 
 /-! ## One value -/
 
-@[spec] theorem parse_opt_spec (b : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.parse_text_opt b ⦃⇓ r => ⌜∀ t, r = some t → t.val = b.val⌝⦄ := by
-  unfold request.parse_text_opt
-  mvcgen <;> grind
+@[spec] theorem owned_parse (bs : Slice Std.U8) :
+    ⦃⌜True⌝⦄ alloc.string.String.from_utf8 bs
+    ⦃⇓ result => ⌜match result with
+      | .Ok t => t.bytes.val = bs.val ∧ Utf8Valid bs.val
+      | .Err _ => ¬ Utf8Valid bs.val⌝⦄ := by
+  refine total_iff.mpr fun _ => ?_
+  rcases StringBytes.parse_total bs with ⟨valid,run⟩ | ⟨invalid,_,run⟩
+  · exact ⟨_,run,rfl,valid⟩
+  exact ⟨_,run,invalid⟩
+
+@[spec] theorem empty_string {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 (Str.ofBytes [])⦄ alloc.string.String.new ⦃Q⦄ := fun h => h
 
 @[spec] theorem first_message_spec (f : request.Field) :
     ⦃⌜True⌝⦄ request.first_message_row f ⦃⇓ r => ⌜∀ c, r = some c → .Message c ∈ f.values.val⌝⦄ := by
@@ -154,99 +160,19 @@ theorem big : UScalarTy.Usize.size = 18446744073709551616 := rfl
   unfold request.first_message_row
   mvcgen <;> grind [→ List.mem_of_getElem?]
 
-@[spec] theorem field_text_spec (f : request.Field) :
-    ⦃⌜True⌝⦄ request.field_text f ⦃⇓ r => ⌜∀ t, r = some t → ∃ b, .Bytes b ∈ f.values.val ∧ t.val = b.val⌝⦄ := by
-  unfold request.field_text
-  mvcgen <;> grind [→ List.mem_of_getElem?]
-
-@[spec] theorem string_spec (r : request.Row) (n : name.Text) :
-    ⦃⌜True⌝⦄ request.Row.string r n
-    ⦃⇓ o => ⌜∀ t, o = .Ok t → t.val = [] ∨ ∃ f ∈ r.fields.val, ∃ b, .Bytes b ∈ f.values.val ∧ t.val = b.val⌝⦄ := by
-  have from_row := fun k f => @named_mem r k f
-  unfold request.Row.string
-  mvcgen <;> grind [→ List.mem_of_getElem?]
-
-/-! ## Paths -/
-
-@[spec] theorem row_string_spec (m : request.Message) (start : Std.Usize) (path : name.Text) :
-    ⦃⌜Sound m ∧ Under m start ∧ path.val.length ≤ 67108864⌝⦄ request.row_string m start path
-    ⦃⇓ o => ⌜∀ t, o = .Ok t → t.val.length ≤ 16777216⌝⦄ := by
-  refine total_iff.mpr fun ⟨sound, under, short⟩ => total (P := True) ?_ trivial
-  have size := big
-  have slim := fun x r => @Sound.slim_at m sound x r
-  have some_part : ∀ l : List request.Segment, ¬l.isEmpty = true → 0 < l.length := by intro l; cases l <;> simp
-  unfold request.row_string
-  mvcgen <;> grind [→ List.mem_of_getElem?]
-
-@[spec] theorem row_string_or_empty_spec (m : request.Message) (start : Std.Usize) (path : name.Text) :
-    ⦃⌜Sound m ∧ Under m start ∧ path.val.length ≤ 67108864⌝⦄ request.row_string_or_empty m start path
-    ⦃⇓ t => ⌜t.val.length ≤ 16777216⌝⦄ := by
-  unfold request.row_string_or_empty
-  mvcgen <;> grind
-
-@[spec] theorem container_field_spec (m : request.Message) (c : name.Text) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.container_field m c
-    ⦃⇓ r => ⌜∀ f, r = some f → Held m f⌝⦄ := by
-  refine total_iff.mpr fun ⟨sound, short⟩ => total (P := True) ?_ trivial
-  have size := big
-  have walk (parts : alloc.vec.Vec name.Text) (few : parts.val.length ≤ 67108865) := loop_total
-    (body := fun (s : Std.Usize × Std.Usize) => request.container_field_loop.body m parts s.1 s.2)
-    (fun s => Under m s.1 ∧ s.2.val ≤ parts.val.length) (fun s => parts.val.length - s.2.val)
-    (fun r => ∀ f, r = some f → Held m f)
-    (by
-      rintro ⟨row, i⟩ ⟨under, hi⟩
-      dsimp only at under hi ⊢
-      unfold request.container_field_loop.body
-      mvcgen <;> grind [Held])
-    (⟨0, by decide⟩, ⟨0, by decide⟩) ⟨.root m, by simp⟩ (by simp only [LoopBound.steps]; grind)
-  unfold request.container_field request.container_field_loop
-  mvcgen [walk] <;> grind
-
-@[spec] theorem item_row_spec (m : request.Message) (c : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.item_row m c i
-    ⦃⇓ r => ⌜∀ x, r = some x → Under m x⌝⦄ := by
-  unfold request.item_row
-  mvcgen <;> grind [Held, → List.mem_of_getElem?]
-
-@[spec] theorem scalar_item_spec (m : request.Message) (c : name.Text) (i : Std.Usize) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.scalar_item m c i
-    ⦃⇓ r => ⌜∀ t, r = some t → t.val.length ≤ 16777216⌝⦄ := by
-  unfold request.scalar_item
-  mvcgen <;> grind [Held, → List.mem_of_getElem?]
-
-@[spec] theorem count_items_spec (m : request.Message) (c : name.Text) :
-    ⦃⌜Sound m ∧ c.val.length ≤ 67108864⌝⦄ request.count_items m c ⦃⇓ n => ⌜n.val ≤ 268435456⌝⦄ := by
-  unfold request.count_items
-  mvcgen <;> grind
-
-@[spec] theorem flag_spec (m : request.Message) (n : Slice Std.U8) :
-    ⦃⌜Sound m⌝⦄ request.flag m n ⦃⇓ _ => ⌜True⌝⦄ := by
-  unfold request.flag
-  mvcgen <;> grind
-
-@[spec] theorem header_bool_spec (m : request.Message) (n : Slice Std.U8) :
-    ⦃⌜Sound m⌝⦄ request.header_bool m n ⦃⇓ _ => ⌜True⌝⦄ := by
-  unfold request.header_bool
-  mvcgen <;> grind
-
-@[spec] theorem top_parent_spec (m : request.Message) :
-    ⦃⌜Sound m⌝⦄ request.top_parent_text m ⦃⇓ r => ⌜∀ t, r = some t → t.val.length ≤ 16777216⌝⦄ := by
-  unfold request.top_parent_text
-  mvcgen <;> grind [Held]
-
 /-! ## Masks -/
 
-@[spec] theorem push_mask_value_spec (v : request.Value) (paths : alloc.vec.Vec name.Text) :
+@[spec] theorem push_mask_value_spec (v : request.Value) (paths : alloc.vec.Vec Str) :
     ⦃⌜paths.val.length + 1 < UScalarTy.Usize.size⌝⦄ request.maybe_push_mask_value v paths
     ⦃⇓ r => ⌜r.val.length ≤ paths.val.length + 1 ∧
-      ∀ t ∈ r.val, t ∈ paths.val ∨ ∃ b, v = .Bytes b ∧ t.val = b.val⌝⦄ := by
+      ∀ t ∈ r.val, t ∈ paths.val ∨ ∃ b, v = .Bytes b ∧ t.bytes.val = b.val⌝⦄ := by
   unfold request.maybe_push_mask_value
   mvcgen <;> grind
 
 /-- Every path in a mask is one value of the message. -/
-def Paths (l : List name.Text) : Prop := ∀ t ∈ l, t.val.length ≤ 16777216
+def Paths (l : List Str) : Prop := ∀ t ∈ l, t.bytes.val.length ≤ 16777216
 
-@[spec] theorem append_paths_spec (r : request.Row) (paths : alloc.vec.Vec name.Text) :
+@[spec] theorem append_paths_spec (r : request.Row) (paths : alloc.vec.Vec Str) :
     ⦃⌜(∀ f ∈ r.fields.val, f.values.val.length ≤ 268435456 ∧
         ∀ b, .Bytes b ∈ f.values.val → b.val.length ≤ 16777216) ∧
       Paths paths.val ∧ paths.val.length + 268435456 < UScalarTy.Usize.size⌝⦄
@@ -257,11 +183,11 @@ def Paths (l : List name.Text) : Prop := ∀ t ∈ l, t.val.length ≤ 16777216
   unfold Paths at *
   have from_row := fun k f => @named_mem r k f
   have walk (f : request.Field) (hf : f ∈ r.fields.val) := loop_total
-    (body := fun (s : alloc.vec.Vec name.Text × Std.Usize) => request.append_mask_paths_loop.body f s.1 s.2)
+    (body := fun (s : alloc.vec.Vec Str × Std.Usize) => request.append_mask_paths_loop.body f s.1 s.2)
     (fun s => s.2.val ≤ f.values.val.length ∧ s.1.val.length ≤ paths.val.length + s.2.val ∧
-      ∀ t ∈ s.1.val, t.val.length ≤ 16777216)
+      ∀ t ∈ s.1.val, t.bytes.val.length ≤ 16777216)
     (fun s => f.values.val.length - s.2.val)
-    (fun o => (∀ t ∈ o.val, t.val.length ≤ 16777216) ∧ o.val.length ≤ paths.val.length + 268435456)
+    (fun o => (∀ t ∈ o.val, t.bytes.val.length ≤ 16777216) ∧ o.val.length ≤ paths.val.length + 268435456)
     (by
       rintro ⟨ps, j⟩ ⟨hj, few, short⟩
       have ⟨a, b⟩ := light f hf
@@ -285,7 +211,7 @@ theorem Sound.light {m} (h : Sound m) {x : Std.Usize} {r} (here : m.rows.val[x.v
   have size := big
   have few := held.few
   have walk := loop_total
-    (body := fun (s : request.Message × alloc.vec.Vec name.Text × Bool × Std.Usize) =>
+    (body := fun (s : request.Message × alloc.vec.Vec Str × Bool × Std.Usize) =>
       request.mask_from_field_loop.body f s.1 s.2.1 s.2.2.1 s.2.2.2)
     (fun s => s.1 = m ∧ s.2.2.2.val ≤ f.values.val.length ∧
       s.2.1.val.length ≤ s.2.2.2.val * 268435456 ∧ Paths s.2.1.val)
@@ -302,91 +228,9 @@ theorem Sound.light {m} (h : Sound m) {x : Std.Usize} {r} (here : m.rows.val[x.v
   unfold request.mask_from_field request.mask_from_field_loop
   mvcgen [walk] <;> grind
 
-/-! ## Text taken from a declared path -/
-
-@[spec] theorem per_item_container_spec (p : name.Text) :
-    ⦃⌜p.val.length ≤ 67108864⌝⦄ request.per_item_container p
-    ⦃⇓ r => ⌜∀ t, r = some t → t.val.length ≤ p.val.length⌝⦄ := by
-  refine total_iff.mpr fun short => total (P := True) ?_ trivial
-  have size := big
-  have walk := loop_total (body := fun i => request.per_item_container_loop.body p i)
-    (fun i => i.val ≤ p.val.length) (fun i => p.val.length - i.val)
-    (fun r => ∀ t, r = some t → t.val.length ≤ p.val.length)
-    (by
-      intro i hi
-      unfold request.per_item_container_loop.body
-      mvcgen <;> grind)
-    ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind)
-  unfold request.per_item_container request.per_item_container_loop
-  mvcgen [walk]
-
-theorem requests_len (a b) : (Str.ofBytes [114, 101, 113, 117, 101, 115, 116, 115] a b).bytes.val.length = 8 := rfl
-attribute [grind =] requests_len
-
-@[spec] theorem writer_container_spec (p : name.Text) :
-    ⦃⌜p.val.length ≤ 67108864⌝⦄ request.writer_container p
-    ⦃⇓ t => ⌜t.val.length ≤ 67108864⌝⦄ := by
-  unfold request.writer_container
-  mvcgen <;> grind
-
-@[spec] theorem match_at_spec (h : Slice Std.U8) (i : Std.Usize) (n : Slice Std.U8) :
-    ⦃⌜i.val + n.val.length < UScalarTy.Usize.size⌝⦄ request.bytes_match_at h i n ⦃⇓ _ => ⌜True⌝⦄ := by
-  refine total_iff.mpr fun room => total (P := True) ?_ trivial
-  have len := n.bound
-  have walk (fits : i.val + n.val.length ≤ h.val.length) := loop_total
-    (body := fun k => request.bytes_match_at_loop.body h i n k)
-    (fun k => k.val ≤ n.val.length) (fun k => n.val.length - k.val) (fun _ => True)
-    (by
-      intro k hk
-      unfold request.bytes_match_at_loop.body
-      mvcgen <;> grind)
-    ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind)
-  unfold request.bytes_match_at request.bytes_match_at_loop
-  mvcgen [walk] <;> grind
-
-@[spec] theorem item_field_spec (p c : name.Text) :
-    ⦃⌜p.val.length ≤ 67108864 ∧ c.val.length ≤ 67108864⌝⦄ request.item_field p c
-    ⦃⇓ t => ⌜t.val.length ≤ p.val.length⌝⦄ := by
-  refine total_iff.mpr fun ⟨short, small⟩ => total (P := True) ?_ trivial
-  have size := big
-  have walk := loop_total (body := fun i => request.item_field_loop.body p p c i)
-    (fun i => i.val ≤ p.val.length) (fun i => p.val.length - i.val)
-    (fun t => t.val.length ≤ p.val.length)
-    (by
-      intro i hi
-      unfold request.item_field_loop.body
-      mvcgen <;> grind)
-    ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind)
-  unfold request.item_field request.item_field_loop
-  mvcgen [walk]
-
-@[spec] theorem first_segment_spec (b : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.first_segment_bytes b ⦃⇓ _ => ⌜True⌝⦄ := by
-  have len := b.bound
-  have walk := loop_total
-    (body := fun (s : core.slice.iter.Iter Std.U8 × alloc.vec.Vec Std.U8) =>
-      request.first_segment_bytes_loop.body s.1 s.2)
-    (fun s => s.2.val.length + s.1.remaining.length = b.val.length)
-    (fun s => s.1.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨it, t⟩ inv
-      dsimp only at inv ⊢
-      unfold request.first_segment_bytes_loop.body
-      mvcgen <;> grind)
-    (⟨b.val⟩, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem contains_text_spec (l : Slice name.Text) (t : name.Text) :
-    ⦃⌜True⌝⦄ request.contains_text l t ⦃⇓ _ => ⌜True⌝⦄ := by
-  have walk := loop_total (body := fun it => request.contains_text_loop.body t it)
-    (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
-    (by intro it _; unfold request.contains_text_loop.body; mvcgen <;> grind)
-    ⟨l.val⟩ trivial (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem join_path_spec (a b : name.Text) :
-    ⦃⌜a.val.length + b.val.length + 1 < UScalarTy.Usize.size⌝⦄ request.join_path_text a b
-    ⦃⇓ t => ⌜t.val.length ≤ a.val.length + b.val.length + 1⌝⦄ := by
+@[spec] theorem join_path_spec (a b : Str) :
+    ⦃⌜a.bytes.val.length + b.bytes.val.length + 1 < UScalarTy.Usize.size⌝⦄ request.join_path_text a b
+    ⦃⇓ t => ⌜t.bytes.val.length ≤ a.bytes.val.length + b.bytes.val.length + 1⌝⦄ := by
   unfold request.join_path_text
   mvcgen <;> grind
 
@@ -406,34 +250,34 @@ attribute [grind =] requests_len
     ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind)
   exact walk
 
-@[spec] theorem member_spec (sh : guards.Shape) (i : Std.Usize) (n : name.Text) :
-    ⦃⌜True⌝⦄ guards.Shape.member sh i n
+@[spec] theorem member_spec (sh : descriptor.Shape) (i : Std.Usize) (n : Str) :
+    ⦃⌜True⌝⦄ descriptor.Shape.member sh i n
     ⦃⇓ r => ⌜∀ x, r = some x → ∃ ms ∈ sh.messages.val, x ∈ ms.val ∧ x.name = n⌝⦄ := by
-  have walk (ms : Members) := loop_total (body := fun it => guards.Shape.member_loop.body n it)
+  have walk (ms : Members) := loop_total (body := fun it => descriptor.Shape.member_loop.body n it)
     (fun it => ∀ x ∈ it.remaining, x ∈ ms.val) (fun it => it.remaining.length)
     (fun r => ∀ x, r = some x → x ∈ ms.val ∧ x.name = n)
-    (by intro it inv; unfold guards.Shape.member_loop.body; mvcgen <;> grind)
+    (by intro it inv; unfold descriptor.Shape.member_loop.body; mvcgen <;> grind)
     ⟨ms.deref.val⟩ (fun _ h => h) (Nat.lt_succ_self _)
-  unfold guards.Shape.member guards.Shape.member_loop
+  unfold descriptor.Shape.member descriptor.Shape.member_loop
   mvcgen [walk] <;> grind [→ List.mem_of_getElem?]
 
 /-- Every name a writer's shape declares is short. -/
-def Named (w : guards.Writer) : Prop :=
-  ∀ ms ∈ w.shape.messages.val, ∀ x ∈ ms.val, x.name.val.length ≤ 67108864
+def Named (w : descriptor.Writer) : Prop :=
+  ∀ ms ∈ w.shape.messages.val, ∀ x ∈ ms.val, x.name.bytes.val.length ≤ 67108864
 
 /-- What one field adds: at most one row to read, which it refers to, or one path. -/
-structure Grown (f : request.Field) (most : Nat) (queue : List request.Populated) (out : List name.Text)
-    (r : alloc.vec.Vec request.Populated × alloc.vec.Vec name.Text) : Prop where
+structure Grown (f : request.Field) (most : Nat) (queue : List request.Populated) (out : List Str)
+    (r : alloc.vec.Vec request.Populated × alloc.vec.Vec Str) : Prop where
   queue : r.1.val = queue ∨ ∃ p, r.1.val = queue ++ [p] ∧ .Message p.row ∈ f.values.val ∧
-    p.path.val.length ≤ most
-  out : r.2.val = out ∨ ∃ t, r.2.val = out ++ [t] ∧ t.val.length ≤ most
+    p.path.bytes.val.length ≤ most
+  out : r.2.val = out ∨ ∃ t, r.2.val = out ++ [t] ∧ t.bytes.val.length ≤ most
 
 @[spec] theorem collect_field_spec (m : request.Message) (f : request.Field) (cur : request.Populated)
-    (w : guards.Writer) (queue : alloc.vec.Vec request.Populated) (out : alloc.vec.Vec name.Text) :
-    ⦃⌜Sound m ∧ Held m f ∧ Named w ∧ cur.path.val.length + 67108865 < UScalarTy.Usize.size ∧
+    (w : descriptor.Writer) (queue : alloc.vec.Vec request.Populated) (out : alloc.vec.Vec Str) :
+    ⦃⌜Sound m ∧ Held m f ∧ Named w ∧ cur.path.bytes.val.length + 67108865 < UScalarTy.Usize.size ∧
       queue.val.length + 1 < UScalarTy.Usize.size ∧ out.val.length + 1 < UScalarTy.Usize.size⌝⦄
     request.collect_populated_field m f cur w queue out
-    ⦃⇓ r => ⌜Grown f (cur.path.val.length + 67108865) queue.val out.val r⌝⦄ := by
+    ⦃⇓ r => ⌜Grown f (cur.path.bytes.val.length + 67108865) queue.val out.val r⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, held, named, path, more, room⟩ => total (P := True) ?_ trivial
   unfold Named at named
   have under := held.under
@@ -516,14 +360,14 @@ theorem Queue.next {m n done xs} {cur : Std.Usize} {row : request.Row} {part}
     rw [List.take_add_one, at_cur]; simp
 
 /-- Every path is short when `k` rows have been read. -/
-def Near (k : Nat) (paths : List name.Text) : Prop := ∀ t ∈ paths, t.val.length ≤ k * 67108865
+def Near (k : Nat) (paths : List Str) : Prop := ∀ t ∈ paths, t.bytes.val.length ≤ k * 67108865
 
 abbrev rowsOf (q : alloc.vec.Vec request.Populated) : List Std.Usize := q.val.map (·.row)
-abbrev pathsOf (q : alloc.vec.Vec request.Populated) : List name.Text := q.val.map (·.path)
+abbrev pathsOf (q : alloc.vec.Vec request.Populated) : List Str := q.val.map (·.path)
 
 /-- The state while one row's fields are read. -/
 structure Reading (m : request.Message) (n at_ : Nat) (row : request.Row)
-    (it : List request.Field) (out : alloc.vec.Vec name.Text) (q : alloc.vec.Vec request.Populated) : Prop where
+    (it : List request.Field) (out : alloc.vec.Vec Str) (q : alloc.vec.Vec request.Populated) : Prop where
   part : ∃ part, row.fields.val = part ++ it ∧ Queue m n at_ part (rowsOf q) ∧
     out.val.length ≤ at_ * 268435456 + part.length
   near : Near (at_ + 2) (pathsOf q) ∧ Near (at_ + 2) out.val
@@ -558,12 +402,12 @@ theorem rowsOf_at {q : alloc.vec.Vec request.Populated} {i : Nat} {p} (h : q.val
 theorem Near.mono {a b l} (h : Near a l) (le : a ≤ b) : Near b l := fun t ht =>
   Nat.le_trans (h t ht) (Nat.mul_le_mul_right _ le)
 
-theorem one_row (m : request.Message) (w : guards.Writer) (sound : Sound m) (named : Named w) {n : Nat}
+theorem one_row (m : request.Message) (w : descriptor.Writer) (sound : Sound m) (named : Named w) {n : Nat}
     (k : Nat) (hk : k < 268435456) (p : request.Populated) (row : request.Row)
-    (here : m.rows.val[p.row.val]? = some row) (short : p.path.val.length ≤ (k + 1) * 67108865)
-    (out : alloc.vec.Vec name.Text) (q : alloc.vec.Vec request.Populated)
+    (here : m.rows.val[p.row.val]? = some row) (short : p.path.bytes.val.length ≤ (k + 1) * 67108865)
+    (out : alloc.vec.Vec Str) (q : alloc.vec.Vec request.Populated)
     (at_cur : (rowsOf q)[k]? = some p.row) (start : Reading m n k row row.fields.val out q) :
-    ⦃⌜True⌝⦄ loop (fun (s : core.slice.iter.Iter request.Field × alloc.vec.Vec name.Text × alloc.vec.Vec request.Populated) =>
+    ⦃⌜True⌝⦄ loop (fun (s : core.slice.iter.Iter request.Field × alloc.vec.Vec Str × alloc.vec.Vec request.Populated) =>
         request.collect_populated_loop0_loop0.body m.rows w p.row p.message p.path s.1 s.2.1 s.2.2)
       (⟨row.fields.deref.val⟩, out, q)
     ⦃⇓ r => ⌜Reading m n k row [] r.1 r.2 ∧ (rowsOf r.2)[k]? = some p.row⌝⦄ := by
@@ -572,7 +416,7 @@ theorem one_row (m : request.Message) (w : guards.Writer) (sound : Sound m) (nam
   obtain ⟨all⟩ := m
   dsimp only at *
   exact loop_total
-    (body := fun (s : core.slice.iter.Iter request.Field × alloc.vec.Vec name.Text × alloc.vec.Vec request.Populated) =>
+    (body := fun (s : core.slice.iter.Iter request.Field × alloc.vec.Vec Str × alloc.vec.Vec request.Populated) =>
       request.collect_populated_loop0_loop0.body all w p.row p.message p.path s.1 s.2.1 s.2.2)
     (fun s => Reading ⟨all⟩ n k row s.1.remaining s.2.1 s.2.2 ∧ (rowsOf s.2.2)[k]? = some p.row)
     (fun s => s.1.remaining.length) (fun r => Reading ⟨all⟩ n k row [] r.1 r.2 ∧ (rowsOf r.2)[k]? = some p.row)
@@ -592,7 +436,7 @@ theorem one_row (m : request.Message) (w : guards.Writer) (sound : Sound m) (nam
         obtain ⟨part, split, _, _⟩ := reading.part
         exact fun f hf => sound.held under here (by rw [split]; exact List.mem_append_right _ hf)
       have more := fun f rest (e : it.remaining = f :: rest) r =>
-        Reading.more (r := r) (most := p.path.val.length + 67108865) sound.tree (e ▸ reading) at_cur here (by omega)
+        Reading.more (r := r) (most := p.path.bytes.val.length + 67108865) sound.tree (e ▸ reading) at_cur here (by omega)
       have keep : ∀ f r most, Grown f most q.val out.val r → (rowsOf r.1)[k]? = some p.row := by
         intro f r most g
         rcases g.queue with e | ⟨x, e, _⟩
@@ -606,7 +450,7 @@ theorem one_row (m : request.Message) (w : guards.Writer) (sound : Sound m) (nam
 
 theorem row_read {m : request.Message} (sound : Sound m) {n : Nat} {i : Std.Usize}
     {k : Nat} (e : k = i.val) : ∀ (p : request.Populated) row, m.rows.val[p.row.val]? = some row →
-    ∀ r : alloc.vec.Vec name.Text × alloc.vec.Vec request.Populated, Reading m n k row [] r.1 r.2 →
+    ∀ r : alloc.vec.Vec Str × alloc.vec.Vec request.Populated, Reading m n k row [] r.1 r.2 →
       (rowsOf r.2)[k]? = some p.row →
       Queue m n (k + 1) [] (rowsOf r.2) ∧ k + 1 ≤ r.2.val.length ∧
         r.1.val.length ≤ (k + 1) * 268435456 ∧ Near (k + 1 + 1) (pathsOf r.2) ∧ Near (k + 1 + 1) r.1.val := by
@@ -619,7 +463,7 @@ theorem row_read {m : request.Message} (sound : Sound m) {n : Nat} {i : Std.Usiz
 
 /-- **Termination and bounds.** Collecting what a request populates visits each
     row under the resource once. -/
-@[spec] theorem collect_populated_spec (m : request.Message) (start : Std.Usize) (w : guards.Writer) :
+@[spec] theorem collect_populated_spec (m : request.Message) (start : Std.Usize) (w : descriptor.Writer) :
     ⦃⌜Sound m ∧ Under m start ∧ Named w⌝⦄ request.collect_populated m start w
     ⦃⇓ out => ⌜Short out.val⌝⦄ := by
   refine total_iff.mpr fun ⟨sound, ⟨n, top⟩, named⟩ => total (P := True) ?_ trivial
@@ -628,7 +472,7 @@ theorem row_read {m : request.Message} (sound : Sound m) {n : Nat} {i : Std.Usiz
   have inner := @one_row m w sound named n
   have walk (q : alloc.vec.Vec request.Populated) (first : Queue m n 0 [] (rowsOf q)) (near : Near 1 (pathsOf q)) :=
     loop_total
-    (body := fun (s : alloc.vec.Vec name.Text × alloc.vec.Vec request.Populated × Std.Usize) =>
+    (body := fun (s : alloc.vec.Vec Str × alloc.vec.Vec request.Populated × Std.Usize) =>
       request.collect_populated_loop0.body m w s.1 s.2.1 s.2.2)
     (fun s => Queue m n s.2.2.val [] (rowsOf s.2.1) ∧ s.2.2.val ≤ s.2.1.val.length ∧
       s.1.val.length ≤ s.2.2.val * 268435456 ∧ Near (s.2.2.val + 1) (pathsOf s.2.1) ∧ Near (s.2.2.val + 1) s.1.val)
@@ -654,13 +498,13 @@ theorem row_read {m : request.Message} (sound : Sound m) {n : Nat} {i : Std.Usiz
         mvcgen <;> grind)
     (alloc.vec.Vec.new _, q, ⟨0, by decide⟩) ⟨first, by simp, by simp, near, by simp [Near]⟩
     (by simp only [LoopBound.steps]; grind)
-  have start : ∀ q : alloc.vec.Vec request.Populated, ∀ t : name.Text, t.val = [] →
+  have start : ∀ q : alloc.vec.Vec request.Populated, ∀ t : Str, t.bytes.val = [] →
       q.val = (alloc.vec.Vec.new request.Populated).val ++ [⟨start, ⟨0, by decide⟩, t⟩] →
       Queue m n 0 [] (rowsOf q) ∧ Near 1 (pathsOf q) := by
     intro q t none e
     simp only [rowsOf, pathsOf, e]
     exact ⟨⟨by simp, start, [], by simp, top, by simp⟩, by simp [Near, none]⟩
-  have finish : ∀ out : alloc.vec.Vec name.Text, Near (m.rows.val.length + 1) out.val → Short out.val := by
+  have finish : ∀ out : alloc.vec.Vec Str, Near (m.rows.val.length + 1) out.val → Short out.val := by
     intro out h t ht; have := h t ht; omega
   unfold request.collect_populated request.collect_populated_loop0
   mvcgen [walk] <;> grind

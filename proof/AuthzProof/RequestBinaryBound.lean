@@ -1,5 +1,6 @@
 module
 public import AuthzProof.ShapeBound
+public import AuthzProof.Field
 
 /-! Standalone totality and output-shape bounds for `request.binary.decode`.
 
@@ -51,8 +52,8 @@ private theorem split_at_of_le {α : Type} (xs : Slice α) (i : Std.Usize)
     (h : i.val ≤ xs.val.length) :
     ∃ left right, core.slice.Slice.split_at xs i = .ok (left, right) ∧
       left.val = xs.val.take i.val ∧ right.val = xs.val.drop i.val := by
-  rw [core.slice.Slice.split_at, ite_eq_left h]
-  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
+  rw [core.slice.Slice.split_at, dite_eq_left (by simpa using h)]
+  exact ⟨_, _, rfl, rfl, by simp⟩
 
 private theorem split_at_val {α : Type} {xs left right : Slice α} {i : Std.Usize}
     (h : core.slice.Slice.split_at xs i = .ok (left, right)) :
@@ -61,7 +62,7 @@ private theorem split_at_val {α : Type} {xs left right : Slice α} {i : Std.Usi
   split at h
   · rename_i hle
     cases h
-    exact ⟨hle, rfl, suffix_eq_drop _ _⟩
+    exact ⟨by simpa using hle, rfl, by simp⟩
   · cases h
 
 private theorem vec_index_mut_eq {α : Type} (v : alloc.vec.Vec α) (i : Std.Usize)
@@ -95,8 +96,10 @@ private theorem vec_pop_eq_of_nonempty {α : Type} (v : alloc.vec.Vec α)
   · change restList = v.val.dropLast; rw [hsplit, List.dropLast_concat]
   · change restList.length = v.val.length - 1; rw [hsplit]; simp
 
-private theorem slice_set_val {α : Type} (v : Slice α) (i : Std.Usize) (x : α) :
-    (Slice.set v i x).val = v.val.set i.val x := rfl
+private theorem empty_list (v : alloc.vec.Vec α) :
+    alloc.vec.Vec.is_empty v = .ok v.val.isEmpty := by
+  rw [alloc.vec.Vec.is_empty,alloc.vec.Vec.len_val]
+  cases v.val <;> rfl
 
 private theorem mem_list_set {α : Type} {l : List α} {i : Nat} {x y : α}
     (h : y ∈ l.set i x) : y = x ∨ y ∈ l := by
@@ -237,7 +240,7 @@ private theorem rowsWeight_set_le_add (rows : alloc.vec.Vec request.Row) (i : St
     (hr : rowWeight r ≤ rowWeight (rows.val[i.val]'hi) + k) :
     rowsWeight (rows.set i r) ≤ rowsWeight rows + k := by
   unfold rowsWeight
-  rw [slice_set_val]
+  rw [Slice.set_val]
   exact list_map_sum_set_le_add rowWeight rows.val i.val r hi k hr
 
 private theorem rowWeight_set_field_le_add (r : request.Row) (i : Std.Usize)
@@ -245,7 +248,7 @@ private theorem rowWeight_set_field_le_add (r : request.Row) (i : Std.Usize)
     (hf : fieldWeight f ≤ fieldWeight (r.fields.val[i.val]'hi) + k) :
     rowWeight { r with fields := r.fields.set i f } ≤ rowWeight r + k := by
   unfold rowWeight
-  simp only [slice_set_val]
+  simp only [Slice.set_val]
   have := list_map_sum_set_le_add fieldWeight r.fields.val i.val f hi k hf
   omega
 
@@ -289,9 +292,9 @@ private theorem rowsOk_set {rows : alloc.vec.Vec request.Row} {m : Nat}
     (hrows : RowsOk rows m) (hr : RowOk rows.val.length m r) :
     RowsOk (rows.set i r) m := by
   intro x hx
-  have hlen : (rows.set i r).val.length = rows.val.length := by simp [slice_set_val]
+  have hlen : (rows.set i r).val.length = rows.val.length := by simp
   rw [hlen]
-  rw [slice_set_val] at hx
+  rw [Slice.set_val] at hx
   rcases mem_list_set hx with rfl | hmem
   · exact hr
   · exact hrows x hmem
@@ -366,7 +369,7 @@ def DecodeInv (numMsgs bytesLen : Nat) (d : request.binary.Decoder) (off : Std.U
 
 /-! ## Section 3: Leaf helper totality -/
 
-private theorem message_id_total (schema : descriptor.schema.Schema) (target : name.Text) :
+private theorem message_id_total (schema : descriptor.schema.Schema) (target : Str) :
     ∃ r, request.binary.message_id schema target = .ok r ∧
       ∀ idx, r = .Ok idx → idx.val < schema.messages.val.length := by
   refine loop_total_post
@@ -379,7 +382,8 @@ private theorem message_id_total (schema : descriptor.schema.Schema) (target : n
     unfold request.binary.message_id_loop.body at hb
     simp only at hb
     split at hb
-    · rename_i hlt
+    · rename_i more
+      have hlt := ShapeBound.below.mp more
       simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
       split at hb
       · cases hb
@@ -397,20 +401,21 @@ private theorem message_id_total (schema : descriptor.schema.Schema) (target : n
     unfold request.binary.message_id_loop.body
     simp only
     by_cases hlt : i.val < schema.messages.val.length
-    · have hlt' : i < alloc.vec.Vec.len schema.messages := hlt
+    · have hlt' : i < alloc.vec.Vec.len schema.messages := ShapeBound.below.mpr hlt
       simp only [ite_eq_left hlt', index_eq _ _ hlt, bind_ok, Lookup.equal]
       split
       · exact ⟨_, rfl⟩
       · have hsafe : i.val + 1 < UScalarTy.Usize.size := by have := schema.messages.bound; omega
         refine ⟨.cont ⟨i.val + 1, hsafe⟩, ?_⟩
         simp [UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) hsafe]
-    · have hge : ¬ i < alloc.vec.Vec.len schema.messages := hlt
+    · have hge : ¬ i < alloc.vec.Vec.len schema.messages := mt ShapeBound.below.mp hlt
       simp [ite_eq_right hge]
   · intro i j hi hb
     unfold request.binary.message_id_loop.body at hb
     simp only at hb
     split at hb
-    · rename_i hlt
+    · rename_i more
+      have hlt := ShapeBound.below.mp more
       simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
       split at hb
       · cases hb
@@ -424,7 +429,8 @@ private theorem message_id_total (schema : descriptor.schema.Schema) (target : n
     unfold request.binary.message_id_loop.body at hb
     simp only at hb
     split at hb
-    · rename_i hlt
+    · rename_i more
+      have hlt := ShapeBound.below.mp more
       simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
       split at hb
       · cases hb; cases hr; exact hlt
@@ -533,14 +539,14 @@ private theorem normalized_total (kind : Std.U8) (raw : Std.U64) :
               · subst h8; exact ⟨_, rfl⟩
               · exact ⟨raw, by split <;> (try simp_all); try (split <;> simp_all)⟩
 
-private theorem declared_total (values : Slice (name.Text × Std.I32)) (n : Std.I32) :
+private theorem declared_total (values : Slice (Str × Std.I32)) (n : Std.I32) :
     ∃ b, request.binary.declared values n = .ok b := by
   unfold request.binary.declared request.binary.declared_loop
   simp only [core.slice.iter.into_iter_eq_ok, bind_ok]
   refine loop_total
     (body := fun it => request.binary.declared_loop.body n it)
-    (Inv := fun (it : Iter (name.Text × Std.I32)) => it.remaining.length ≤ values.val.length)
-    (rank := fun (it : Iter (name.Text × Std.I32)) => it.remaining.length)
+    (Inv := fun (it : Iter (Str × Std.I32)) => it.remaining.length ≤ values.val.length)
+    (rank := fun (it : Iter (Str × Std.I32)) => it.remaining.length)
     (x := ⟨values.val⟩) ?_ ?_ ?_ ?_ (Nat.le_refl _)
   · rintro ⟨xs⟩ ⟨ys⟩ _ hb
     cases xs with
@@ -588,7 +594,7 @@ private theorem recognized_total (schema : descriptor.schema.Schema)
           obtain ⟨b, hb⟩ := declared_total e.values (UScalar.hcast .I32 n)
           exact ⟨core.result.Result.Ok b, by simp [hc, lift, hb]⟩
 
-private theorem item_limit_total (method : descriptor.Method) (row : Std.Usize) (field : name.Text) :
+private theorem item_limit_total (method : descriptor.Method) (row : Std.Usize) (field : Str) :
     ∃ lim, request.Method.item_limit method row field = .ok lim := by
   unfold request.Method.item_limit
   split
@@ -599,466 +605,25 @@ private theorem item_limit_total (method : descriptor.Method) (row : Std.Usize) 
       split <;> exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
 
-private theorem if_ok_exists {α : Type} (c : Prop) [Decidable c] {t e : Result α}
-    (ht : ∃ x, t = .ok x) (he : ∃ x, e = .ok x) : ∃ x, (if c then t else e) = .ok x := by
-  by_cases hc : c
-  · simpa [hc] using ht
-  · simpa [hc] using he
-
-private theorem if_cont_eq {α β : Type} (c : Prop) [Decidable c] {t e : Result (ControlFlow α β)}
-    {P : α → Prop} (ht : ∀ s, t = .ok (.cont s) → P s) (he : ∀ s, e = .ok (.cont s) → P s)
-    {s : α} (h : (if c then t else e) = .ok (.cont s)) : P s := by
-  by_cases hc : c
-  · exact ht s (by simpa [hc] using h)
-  · exact he s (by simpa [hc] using h)
-
-private theorem valid_utf8_total (bytes : Slice Std.U8) :
-    ∃ b, name.valid_utf8 bytes = .ok b := by
-  unfold name.valid_utf8 name.valid_utf8_loop
-  simp only [core.slice.iter.into_iter_eq_ok, bind_ok]
-  have hcont_ys : ∀ (xs : List Std.U8) (x rem lo hi : Std.U8) (s' : Iter Std.U8 × Std.U8 × Std.U8 × Std.U8),
-      name.valid_utf8_loop.body ⟨x :: xs⟩ rem lo hi = .ok (.cont s') → s'.1.remaining = xs := by
-    intro xs x rem lo hi s' hb
-    unfold name.valid_utf8_loop.body at hb
-    simp only [IteratorSliceIter.next_cons, bind_ok] at hb
-    refine if_cont_eq (P := fun s => s.1.remaining = xs) _ ?_ ?_ hb
-    · intro s hs
-      refine if_cont_eq (P := fun s => s.1.remaining = xs) _ (fun _ h => by cases h) ?_ hs
-      intro s hs
-      refine if_cont_eq (P := fun s => s.1.remaining = xs) _ (fun _ h => by cases h) ?_ hs
-      intro s hs
-      obtain ⟨_, _, hs⟩ := bind_ok_iff.mp hs; cases hs; rfl
-    · intro s hs
-      have htree : ∀ {α β : Type} {c : Prop} [Decidable c] {t e : Result (ControlFlow α β)}
-          {P : α → Prop} {s : α},
-          (if c then t else e) = .ok (.cont s) →
-          (∀ s, t = .ok (.cont s) → P s) → (∀ s, e = .ok (.cont s) → P s) → P s := by
-        intro _ _ c _ t e P s h ht he
-        by_cases hc : c
-        · exact ht s (by simpa [hc] using h)
-        · exact he s (by simpa [hc] using h)
-      have hstep : ∀ {α β : Type} {c : Prop} [Decidable c] {t e : Result (ControlFlow α β)}
-          {P : α → Prop},
-          (∀ s, t = .ok (.cont s) → P s) → (∀ s, e = .ok (.cont s) → P s) →
-          ∀ s, (if c then t else e) = .ok (.cont s) → P s := fun ht he s h => htree h ht he
-      revert s hs
-      repeat' (first
-        | exact fun _ h => by cases h; rfl
-        | exact fun _ h => by cases h
-        | apply hstep)
-  have hstep_ok : ∀ (xs : List Std.U8) (rem lo hi : Std.U8),
-      ∃ flow, name.valid_utf8_loop.body ⟨xs⟩ rem lo hi = .ok flow := by
-    intro xs rem lo hi
-    cases xs with
-    | nil => exact ⟨_, rfl⟩
-    | cons x xs =>
-      unfold name.valid_utf8_loop.body
-      simp only [IteratorSliceIter.next_cons, bind_ok]
-      by_cases hrem : (rem != (⟨0, by decide⟩ : Std.U8)) = true
-      · have hpos : 1 ≤ rem.val := by
-          have : rem.val ≠ 0 := by
-            intro h0
-            have : rem = (⟨0, by decide⟩ : Std.U8) := UScalar.val_inj h0
-            simp [this] at hrem
-          omega
-        simp only [hrem, ite_true]
-        apply if_ok_exists _ ⟨_, rfl⟩
-        apply if_ok_exists _ ⟨_, rfl⟩
-        have hsub := UScalar.sub_of_le rem (⟨1, by decide⟩ : Std.U8) hpos
-        simp only [hsub, bind_ok]
-        exact ⟨_, rfl⟩
-      · simp only [hrem, Bool.false_eq_true, ite_false]
-        repeat' (first | (apply if_ok_exists _) | exact ⟨_, rfl⟩)
-  refine loop_total
-    (body := fun (it, rem, lo, hi) => name.valid_utf8_loop.body it rem lo hi)
-    (Inv := fun (s : Iter Std.U8 × Std.U8 × Std.U8 × Std.U8) =>
-      s.1.remaining.length ≤ bytes.val.length)
-    (rank := fun (s : Iter Std.U8 × Std.U8 × Std.U8 × Std.U8) => s.1.remaining.length)
-    (x := (⟨bytes.val⟩, ⟨0, by decide⟩, ⟨128, by decide⟩, ⟨191, by decide⟩))
-    ?_ ?_ ?_ ?_ (Nat.le_refl _)
-  · rintro ⟨⟨xs⟩, rem, lo, hi⟩ s' hle hb
-    cases xs with
-    | nil => simp [name.valid_utf8_loop.body] at hb
-    | cons x xs =>
-      have := hcont_ys xs x rem lo hi s' hb
-      dsimp only at hle ⊢; rw [this]; simp only [List.length_cons] at hle; omega
-  · rintro ⟨⟨xs⟩, _, _, _⟩ _
-    simp only [LoopBound.steps]; omega
-  · rintro ⟨⟨xs⟩, rem, lo, hi⟩ _
-    exact hstep_ok xs rem lo hi
-  · rintro ⟨⟨xs⟩, rem, lo, hi⟩ s' _ hb
-    cases xs with
-    | nil => simp [name.valid_utf8_loop.body] at hb
-    | cons x xs =>
-      have := hcont_ys xs x rem lo hi s' hb
-      dsimp only; rw [this]; simp
-
 /-! ## Section 3b: Wire decoding totality and bounds -/
 
 private theorem wire_fixed_total (input : Slice Std.U8) (width : Std.Usize)
     (hw : width.val ≤ 8) :
     ∃ r, wire.fixed input width = .ok r ∧
       ∀ n, r = .Ok n → width.val ≤ input.val.length := by
-  unfold wire.fixed
-  by_cases hgt : input.val.length < width.val
-  · exact ⟨core.result.Result.Err wire.Error.Truncated,
-      by simp [show width > Slice.len input from hgt], fun _ h => by cases h⟩
-  · have hle : width.val ≤ input.val.length := Nat.le_of_not_gt hgt
-    have hloop : ∃ v, wire.fixed_loop input width ⟨0, by decide⟩ ⟨0, by decide⟩ = .ok v := by
-      unfold wire.fixed_loop
-      refine loop_total
-        (body := fun (i, val) => wire.fixed_loop.body input width i val)
-        (Inv := fun (s : Std.Usize × Std.U64) =>
-          s.1.val ≤ width.val ∧ s.2.val < 256 ^ s.1.val)
-        (rank := fun (s : Std.Usize × Std.U64) => width.val - s.1.val)
-        (x := (⟨0, by decide⟩, ⟨0, by decide⟩)) ?_ ?_ ?_ ?_ ⟨Nat.zero_le _, by simp⟩
-      · rintro ⟨i, val⟩ ⟨i', val'⟩ ⟨hi, hval⟩ hb
-        unfold wire.fixed_loop.body at hb
-        simp only at hb
-        split at hb
-        · rename_i hlt
-          have hlt' : i.val < width.val := hlt
-          obtain ⟨i1, hi1, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨i2, hi2, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨i3, hi3, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨i4, hi4, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨i5, hi5, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨v1, hv1, hb⟩ := bind_ok_iff.mp hb
-          cases hb
-          have h1 : i'.val = i.val + 1 := UScalar.add_eq_ok_iff.mp hi1
-          have h2 : i2.val = val.val * 256 := UScalar.mul_eq_ok_iff.mp hi2
-          have h5 : i5.val = i4.val := by
-            have : i5 = UScalar.cast .U64 i4 := by simpa [lift] using hi5.symm
-            subst this
-            have hb4 : i4.val < 256 := i4.bound
-            change i4.val % 18446744073709551616 = i4.val
-            omega
-          have hv : val'.val = i2.val + i5.val := UScalar.add_eq_ok_iff.mp hv1
-          have hb4 : i4.val < 256 := i4.bound
-          dsimp only at hi hval ⊢
-          refine ⟨by omega, ?_⟩
-          rw [hv, h2, h5, h1, Nat.pow_succ]
-          have hstep : (val.val + 1) * 256 ≤ 256 ^ i.val * 256 := Nat.mul_le_mul_right 256 hval
-          rw [Nat.add_mul] at hstep
-          omega
-        · cases hb
-      · rintro ⟨i, val⟩ ⟨hi, _⟩
-        dsimp only at hi
-        simp only [LoopBound.steps]
-        have := width.bound
-        omega
-      · rintro ⟨i, val⟩ ⟨hi, hval⟩
-        unfold wire.fixed_loop.body
-        dsimp only at hi hval ⊢
-        by_cases hlt : i.val < width.val
-        · have hi1_safe : i.val + 1 < UScalarTy.Usize.size := by rw [usize_size]; omega
-          have hi1 := UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) hi1_safe
-          have hpow : 256 ^ i.val ≤ 256 ^ 7 := Nat.pow_le_pow_right (by decide) (by omega)
-          have hval7 : val.val < 256 ^ 7 := Nat.lt_of_lt_of_le hval hpow
-          have hval_mul : val.val * 256 < UScalarTy.U64.size := by
-            have : UScalarTy.U64.size = 18446744073709551616 := rfl
-            have : 256 ^ 7 = 72057594037927936 := by decide
-            omega
-          have hi2 := UScalar.mul_of_lt val (⟨256, by decide⟩ : Std.U64) hval_mul
-          have hsub_le : (⟨i.val + 1, hi1_safe⟩ : Std.Usize).val ≤ width.val := by
-            change i.val + 1 ≤ width.val; omega
-          have hi3 := UScalar.sub_of_le width ⟨i.val + 1, hi1_safe⟩ hsub_le
-          have idx_lt : width.val - (i.val + 1) < input.val.length := by omega
-          have hlt_b : width.val - (i.val + 1) < UScalarTy.Usize.size := by
-            have := input.bound; omega
-          let idxU : Std.Usize := ⟨width.val - (i.val + 1), hlt_b⟩
-          have hi4 := Slice.index_usize_of_lt input idxU idx_lt
-          let bval : Std.U8 := input.val[width.val - (i.val + 1)]'idx_lt
-          have hcast_eq : (UScalar.cast .U64 bval).val = bval.val := by
-            have := bval.bound; rw [u8_size] at this
-            change bval.val % 18446744073709551616 = bval.val
-            omega
-          have hadd_safe : (⟨val.val * 256, hval_mul⟩ : Std.U64).val +
-              (UScalar.cast .U64 bval).val < UScalarTy.U64.size := by
-            have hb_lt : bval.val < 256 := by have := bval.bound; rw [u8_size] at this; exact this
-            have hv_lt : val.val ≤ 72057594037927935 := by
-              have h256 : (256 : Nat) ^ 7 = 72057594037927936 := by decide
-              exact Nat.le_pred_of_lt (Nat.lt_of_lt_of_le hval (h256 ▸ hpow))
-            have hmul_le : val.val * 256 ≤ 72057594037927935 * 256 := Nat.mul_le_mul_right 256 hv_lt
-            rw [show (⟨val.val * 256, hval_mul⟩ : Std.U64).val = val.val * 256 from rfl,
-              hcast_eq, u64_size]
-            have hmax : 72057594037927935 * 256 + 256 ≤ 18446744073709551616 := by decide
-            exact Nat.lt_of_lt_of_le (Nat.add_lt_add_of_le_of_lt hmul_le hb_lt) hmax
-          have hv1 := UScalar.add_of_lt ⟨val.val * 256, hval_mul⟩ (UScalar.cast .U64 bval) hadd_safe
-          have hlt' : i < width := hlt
-          have h1 : wire.fixed_loop.body input width i val =
-              (do
-                let i1 ← i + (⟨1, by decide⟩ : Std.Usize)
-                let i2 ← val * (⟨256, by decide⟩ : Std.U64)
-                let i3 ← width - i1
-                let i4 ← Slice.index_usize input i3
-                let i5 ← lift (UScalar.cast .U64 i4)
-                let value1 ← i2 + i5
-                Result.ok (ControlFlow.cont (i1, value1))) := by
-            unfold wire.fixed_loop.body
-            rw [ite_eq_left hlt']
-          have hstep : (do
-                let i1 ← i + (⟨1, by decide⟩ : Std.Usize)
-                let i2 ← val * (⟨256, by decide⟩ : Std.U64)
-                let i3 ← width - i1
-                let i4 ← Slice.index_usize input i3
-                let i5 ← lift (UScalar.cast .U64 i4)
-                let value1 ← i2 + i5
-                (Result.ok (ControlFlow.cont (i1, value1)) :
-                  Result (ControlFlow (Std.Usize × Std.U64) Std.U64))) =
-              (Result.ok (ControlFlow.cont (⟨i.val + 1, hi1_safe⟩,
-                ⟨val.val * 256 + (UScalar.cast .U64 bval).val, hadd_safe⟩)) :
-                Result (ControlFlow (Std.Usize × Std.U64) Std.U64)) := by
-            rw [hi1]; dsimp only [bind_ok]
-            rw [hi2]; dsimp only [bind_ok]
-            rw [hi3]; dsimp only [bind_ok]
-            rw [hi4]; dsimp only [bind_ok, lift]
-            exact congrArg (fun x => x >>= fun v =>
-              (Result.ok (ControlFlow.cont (⟨i.val + 1, hi1_safe⟩, v)) :
-                Result (ControlFlow (Std.Usize × Std.U64) Std.U64))) hv1
-          exact ⟨_, h1.trans hstep⟩
-        · have hge' : ¬ i < width := hlt
-          exact ⟨.done val, by simp [ite_eq_right hge']⟩
-      · rintro ⟨i, val⟩ ⟨i', val'⟩ ⟨hi, _⟩ hb
-        unfold wire.fixed_loop.body at hb
-        simp only at hb
-        split at hb
-        · rename_i hlt
-          have hlt' : i.val < width.val := hlt
-          obtain ⟨i1, hi1, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          cases hb
-          dsimp only at hi ⊢
-          have : i'.val = i.val + 1 := UScalar.add_eq_ok_iff.mp hi1
-          omega
-        · cases hb
-    obtain ⟨v, hv⟩ := hloop
-    exact ⟨core.result.Result.Ok v, by simp [show ¬ width > Slice.len input from hgt, hv],
-      fun _ _ => hle⟩
+  obtain ⟨r,run,meaning⟩ := Fixed.total input width hw
+  refine ⟨r,run,?_⟩
+  rintro n rfl
+  exact meaning.1
 
 private theorem wire_varint_total (input : Slice Std.U8) :
     ∃ r, wire.varint input = .ok r ∧
       ∀ width value, r = .Ok (width, value) → 1 ≤ width.val ∧ width.val ≤ input.val.length := by
-  unfold wire.varint wire.varint_loop
-  simp only [core.slice.iter.into_iter_eq_ok, bind_ok]
-  refine loop_total_post
-    (body := fun (it, w, p, v) => wire.varint_loop.body it w p v)
-    (Inv := fun (s : Iter Std.U8 × Std.Usize × Std.U64 × Std.U64) =>
-      s.2.1.val ≤ 9 ∧
-      s.2.1.val + s.1.remaining.length = input.val.length ∧
-      s.2.2.1.val = 128 ^ s.2.1.val ∧
-      s.2.2.2.val < 128 ^ s.2.1.val)
-    (rank := fun (s : Iter Std.U8 × Std.Usize × Std.U64 × Std.U64) => s.1.remaining.length)
-    (Post := fun r => ∀ width value, r = .Ok (width, value) →
-      1 ≤ width.val ∧ width.val ≤ input.val.length)
-    (x := (⟨input.val⟩, ⟨0, by decide⟩, ⟨1, by decide⟩, ⟨0, by decide⟩))
-    ?_ ?_ ?_ ?_ ?_
-    ⟨by change 0 ≤ 9; decide, by change 0 + input.val.length = input.val.length; omega,
-     by change 1 = 128 ^ 0; decide, by change 0 < 128 ^ 0; decide⟩
-  · rintro ⟨⟨xs⟩, w, p, v⟩ ⟨⟨ys⟩, w', p', v'⟩ ⟨hw, hlen, hp, hv⟩ hb
-    cases xs with
-    | nil => simp [wire.varint_loop.body] at hb
-    | cons byte rest =>
-      unfold wire.varint_loop.body at hb
-      simp only [IteratorSliceIter.next_cons, bind_ok] at hb
-      split at hb
-      · rename_i hw9
-        split at hb
-        · cases hb
-        · rename_i hb1
-          obtain ⟨i, hi, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨i1, hi1, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨i2, hi2, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨v1, hv1, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨w1, hw1, hb⟩ := bind_ok_iff.mp hb
-          split at hb
-          · cases hb
-          · rename_i hge128
-            have hb_le : byte.val ≤ 1 := Nat.le_of_not_gt hb1
-            have : ¬ byte.val < 128 := hge128
-            omega
-      · rename_i hne9
-        obtain ⟨i, hi, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨i1, hi1, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨i2, hi2, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨v1, hv1, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨w1, hw1, hb⟩ := bind_ok_iff.mp hb
-        split at hb
-        · cases hb
-        · obtain ⟨p1, hp1, hb⟩ := bind_ok_iff.mp hb
-          cases hb
-          have hw_lt : w.val < 9 := by
-            dsimp only at hw
-            have : w.val ≠ 9 := fun h => hne9 (UScalar.val_inj h)
-            omega
-          have hi_val : i.val = byte.val % 128 := (UScalar.mod_eq_ok_iff.mp hi).2
-          have hi1_val : i1.val = i.val := by
-            have : i1 = UScalar.cast .U64 i := by simpa [lift] using hi1.symm
-            subst this
-            have := i.bound
-            change i.val % 18446744073709551616 = i.val
-            omega
-          have hi2_val : i2.val = i1.val * p.val := UScalar.mul_eq_ok_iff.mp hi2
-          have hv1_val : v'.val = v.val + i2.val := UScalar.add_eq_ok_iff.mp hv1
-          have hw1_val : w'.val = w.val + 1 := UScalar.add_eq_ok_iff.mp hw1
-          have hp1_val : p'.val = p.val * 128 := UScalar.mul_eq_ok_iff.mp hp1
-          dsimp only at hlen hp hv ⊢
-          refine ⟨by omega, ?_, ?_, ?_⟩
-          · simp only [List.length_cons] at hlen; omega
-          · rw [hp1_val, hp, hw1_val, Nat.pow_succ]
-          · rw [hv1_val, hi2_val, hi1_val, hi_val, hp, hw1_val, Nat.pow_succ]
-            have hb_mod : byte.val % 128 ≤ 127 := by omega
-            have hmul_le : (byte.val % 128) * 128 ^ w.val ≤ 127 * 128 ^ w.val :=
-              Nat.mul_le_mul_right _ hb_mod
-            have h128 : 128 ^ w.val * 128 = 128 ^ w.val + 127 * 128 ^ w.val := by
-              rw [Nat.mul_comm (128 ^ w.val) 128]
-              calc 128 * 128 ^ w.val = (1 + 127) * 128 ^ w.val := rfl
-                _ = 1 * 128 ^ w.val + 127 * 128 ^ w.val := Nat.add_mul ..
-                _ = 128 ^ w.val + 127 * 128 ^ w.val := by rw [Nat.one_mul]
-            omega
-  · rintro ⟨⟨xs⟩, w, p, v⟩ ⟨hw, _, _, _⟩
-    dsimp only at hw
-    simp only [LoopBound.steps]
-    omega
-  · rintro ⟨⟨xs⟩, w, p, v⟩ ⟨hw, hlen, hp, hv⟩
-    cases xs with
-    | nil => exact ⟨.done (core.result.Result.Err wire.Error.Truncated), rfl⟩
-    | cons byte rest =>
-      unfold wire.varint_loop.body
-      simp only [IteratorSliceIter.next_cons, bind_ok]
-      have hpow_le : 128 ^ w.val ≤ 128 ^ 9 := Nat.pow_le_pow_right (by decide) hw
-      have hpow9 : 128 ^ 9 = 9223372036854775808 := by decide
-      have hu64 : UScalarTy.U64.size = 18446744073709551616 := rfl
-      have hrem : byte % (⟨128, by decide⟩ : Std.U8) =
-          Result.ok ⟨byte.val % 128, by have := byte.bound; omega⟩ :=
-        UScalar.mod_eq_ok_iff.mpr ⟨by decide, rfl⟩
-      have hcast_mod : (UScalar.cast .U64 (⟨byte.val % 128, by have := byte.bound; omega⟩ : Std.U8)).val =
-          byte.val % 128 := by
-        change (byte.val % 128) % 18446744073709551616 = byte.val % 128; omega
-      by_cases hw9 : w = (⟨9, by decide⟩ : Std.Usize)
-      · simp only [ite_eq_left hw9]
-        by_cases hb1 : byte > (⟨1, by decide⟩ : Std.U8)
-        · exact ⟨.done (core.result.Result.Err wire.Error.Overflow), by simp [ite_eq_left hb1]⟩
-        · have hbv : byte.val ≤ 1 := Nat.le_of_not_gt hb1
-          have hwv : w.val = 9 := congrArg UScalar.val hw9
-          have hbv_mod : byte.val % 128 = byte.val := Nat.mod_eq_of_lt (by omega)
-          have hmul_ok : (UScalar.cast .U64 (⟨byte.val % 128, by have := byte.bound; omega⟩ : Std.U8)).val *
-              p.val < UScalarTy.U64.size := by
-            rw [hcast_mod, hp, hwv, hbv_mod, hu64, hpow9]
-            have : byte.val * 9223372036854775808 ≤ 1 * 9223372036854775808 :=
-              Nat.mul_le_mul_right _ hbv
-            omega
-          have hadd_ok : v.val +
-              (⟨(UScalar.cast .U64 (⟨byte.val % 128, by have := byte.bound; omega⟩ : Std.U8)).val * p.val, hmul_ok⟩ : Std.U64).val <
-              UScalarTy.U64.size := by
-            have hv9 : v.val < 128 ^ 9 := by simpa [hwv] using hv
-            change v.val + _ * p.val < _
-            rw [hcast_mod, hp, hwv, hbv_mod, hu64, hpow9]
-            have : byte.val * 9223372036854775808 ≤ 1 * 9223372036854775808 :=
-              Nat.mul_le_mul_right _ hbv
-            omega
-          have hw_ok : w.val + 1 < UScalarTy.Usize.size := by rw [usize_size, hwv]; omega
-          have hlt128 : byte < (⟨128, by decide⟩ : Std.U8) := by change byte.val < 128; omega
-          simp only [ite_eq_right hb1, hrem, bind_ok, lift,
-            UScalar.mul_of_lt _ _ hmul_ok, UScalar.add_of_lt _ _ hadd_ok,
-            UScalar.add_of_lt w (⟨1, by decide⟩ : Std.Usize) hw_ok,
-            ite_eq_left hlt128]
-          exact ⟨_, rfl⟩
-      · dsimp only at hw hp hv
-        have hw_lt : w.val < 9 := by
-          have : w.val ≠ 9 := fun h => hw9 (UScalar.val_inj h)
-          omega
-        have hp_le8 : p.val ≤ 72057594037927936 := by
-          rw [hp]
-          have : 128 ^ w.val ≤ 128 ^ 8 := Nat.pow_le_pow_right (by decide) (by omega)
-          have : 128 ^ 8 = 72057594037927936 := by decide
-          omega
-        have hv_lt8 : v.val < 72057594037927936 := by
-          have : 128 ^ w.val ≤ 128 ^ 8 := Nat.pow_le_pow_right (by decide) (by omega)
-          have : 128 ^ 8 = 72057594037927936 := by decide
-          omega
-        have hb_le127 : byte.val % 128 ≤ 127 := by omega
-        have hmul_le : (byte.val % 128) * p.val ≤ 127 * 72057594037927936 :=
-          Nat.mul_le_mul hb_le127 hp_le8
-        have hmul_ok : (UScalar.cast .U64 (⟨byte.val % 128, by have := byte.bound; omega⟩ : Std.U8)).val *
-            p.val < UScalarTy.U64.size := by
-          rw [hcast_mod, hu64]; omega
-        have hadd_ok : v.val +
-            (⟨(UScalar.cast .U64 (⟨byte.val % 128, by have := byte.bound; omega⟩ : Std.U8)).val * p.val, hmul_ok⟩ : Std.U64).val <
-            UScalarTy.U64.size := by
-          change v.val + _ * p.val < _
-          rw [hcast_mod, hu64]; omega
-        have hw_ok : w.val + 1 < UScalarTy.Usize.size := by rw [usize_size]; omega
-        have hp_mul_ok : p.val * 128 < UScalarTy.U64.size := by rw [hu64]; omega
-        simp only [ite_eq_right hw9, hrem, bind_ok, lift,
-          UScalar.mul_of_lt _ _ hmul_ok, UScalar.add_of_lt _ _ hadd_ok,
-          UScalar.add_of_lt w (⟨1, by decide⟩ : Std.Usize) hw_ok]
-        split
-        · exact ⟨_, rfl⟩
-        · simp only [UScalar.mul_of_lt p (⟨128, by decide⟩ : Std.U64) hp_mul_ok]
-          exact ⟨_, rfl⟩
-  · rintro ⟨⟨xs⟩, w, p, v⟩ ⟨⟨ys⟩, w', p', v'⟩ ⟨hw, _, _, _⟩ hb
-    cases xs with
-    | nil => simp [wire.varint_loop.body] at hb
-    | cons byte rest =>
-      unfold wire.varint_loop.body at hb
-      simp only [IteratorSliceIter.next_cons, bind_ok] at hb
-      split at hb
-      · split at hb
-        · cases hb
-        · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨w1, hw1, hb⟩ := bind_ok_iff.mp hb
-          split at hb
-          · cases hb
-          · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-            cases hb
-            simp
-      · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨w1, hw1, hb⟩ := bind_ok_iff.mp hb
-        split at hb
-        · cases hb
-        · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          cases hb
-          simp
-  · rintro ⟨⟨xs⟩, w, p, v⟩ r ⟨hw, hlen, _, _⟩ hb width value hr
-    cases xs with
-    | nil => simp [wire.varint_loop.body] at hb; cases hb; cases hr
-    | cons byte rest =>
-      unfold wire.varint_loop.body at hb
-      simp only [IteratorSliceIter.next_cons, bind_ok] at hb
-      split at hb
-      · split at hb
-        · cases hb; cases hr
-        · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-          obtain ⟨w1, hw1, hb⟩ := bind_ok_iff.mp hb
-          split at hb
-          · cases hb; cases hr
-            have : width.val = w.val + 1 := UScalar.add_eq_ok_iff.mp hw1
-            simp only [List.length_cons] at hlen; omega
-          · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb; cases hb
-      · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
-        obtain ⟨w1, hw1, hb⟩ := bind_ok_iff.mp hb
-        split at hb
-        · cases hb; cases hr
-          have : width.val = w.val + 1 := UScalar.add_eq_ok_iff.mp hw1
-          simp only [List.length_cons] at hlen; omega
-        · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb; cases hb
+  obtain ⟨r,run,meaning⟩ := Varint.total input
+  refine ⟨r,run,?_⟩
+  rintro width value rfl
+  have h := Varint.Spelling.consumption (p := 0) (bs := input.val) (n := width.val) (v := value.val) meaning (by decide)
+  exact ⟨h.1,h.2.1⟩
 
 private theorem word_total (bytes : Slice Std.U8) (enc : Std.U8) :
     ∃ r, request.binary.word bytes enc = .ok r ∧
@@ -1093,63 +658,27 @@ private theorem word_total (bytes : Slice Std.U8) (enc : Std.U8) :
             have hle := hrb n rfl
             exact ⟨_, rfl, fun w _ h => by cases h; exact ⟨by decide, hle⟩⟩
           | Err _ => exact ⟨_, rfl, fun _ _ h => by cases h⟩
-        · exact ⟨core.result.Result.Err request.DecodeError.Malformed,
+        · exact ⟨core.result.Result.Err wire.DecodeError.Malformed,
             by split <;> simp_all, fun _ _ h => by cases h⟩
 
 private theorem wire_length_total (input : Slice Std.U8) :
     ∃ r, wire.length input = .ok r ∧
       ∀ n count, r = .Ok (n, count) → n.val + count.val ≤ input.val.length := by
-  unfold wire.length
-  obtain ⟨r, hr, hb⟩ := wire_varint_total input
-  simp only [hr, bind_ok, branch_eq]
-  cases r with
-  | Err e =>
-    exact ⟨core.result.Result.Err e, by simp only [bind_ok, from_residual_eq],
-      fun _ _ h => by cases h⟩
-  | Ok p =>
-    obtain ⟨n, size⟩ := p
-    have ⟨hn1, hn_le⟩ := hb n size rfl
-    have hsub : Slice.len input - n =
-        Result.ok (⟨input.val.length - n.val, by have := input.bound; omega⟩ : Std.Usize) :=
-      UScalar.sub_of_le (Slice.len input) n hn_le
-    simp only [hsub, bind_ok, lift]
-    let rem : Std.Usize := ⟨input.val.length - n.val, by have := input.bound; omega⟩
-    by_cases hgt : size > UScalar.cast .U64 rem
-    · exact ⟨core.result.Result.Err wire.Error.Truncated,
-        by rw [ite_eq_left hgt], fun _ _ h => by cases h⟩
-    · have hle : size.val ≤ input.val.length - n.val := by
-        have := Nat.le_of_not_gt hgt
-        have hlen_lt : input.val.length - n.val < 18446744073709551616 := by
-          have := input.bound; rw [usize_size] at this; omega
-        change size.val ≤ ((input.val.length - n.val) % 18446744073709551616) at this
-        omega
-      refine ⟨core.result.Result.Ok (n, UScalar.cast .Usize size),
-        by rw [ite_eq_right hgt], fun _ _ h => ?_⟩
-      cases h
-      have hcast : (UScalar.cast .Usize size).val = size.val := by
-        change size.val % 18446744073709551616 = size.val
-        have := input.bound
-        rw [usize_size] at this
-        omega
-      omega
+  obtain ⟨r,run,meaning⟩ := Field.length_total input
+  refine ⟨r,run,?_⟩
+  rintro n count rfl
+  cases meaning with | valid _ room => exact room
 
 private theorem wire_tag_total (input : Slice Std.U8) :
     ∃ r, wire.tag input = .ok r ∧
       ∀ width tag, r = .Ok (width, tag) → 1 ≤ width.val ∧ width.val ≤ input.val.length := by
-  unfold wire.tag
-  obtain ⟨r, hr, hb⟩ := wire_varint_total input
-  simp only [hr, bind_ok, branch_eq]
-  cases r with
-  | Err e =>
-    exact ⟨core.result.Result.Err e, by simp only [bind_ok, from_residual_eq],
-      fun _ _ h => by cases h⟩
-  | Ok p =>
-    obtain ⟨head, tag⟩ := p
-    have hbound := hb head tag rfl
-    simp only [bind_ok, lift]
-    repeat' first
-      | (split; try exact ⟨_, rfl, fun _ _ h => by cases h⟩)
-      | exact ⟨_, rfl, fun _ _ h => by cases h; exact hbound⟩
+  obtain ⟨r,run,meaning⟩ := Field.tag_total input
+  refine ⟨r,run,?_⟩
+  rintro n value rfl
+  cases meaning with
+  | valid spelling _ =>
+    have h := spelling.consumption (by decide)
+    exact ⟨h.1,h.2.1⟩
 
 private theorem occurrence_total (bytes : Slice Std.U8) (off endPos : Std.Usize)
     (hoff : off.val ≤ endPos.val) (hend : endPos.val ≤ bytes.val.length) :
@@ -1157,13 +686,17 @@ private theorem occurrence_total (bytes : Slice Std.U8) (off endPos : Std.Usize)
       ∀ item, r = .Ok item →
         off.val < item.start.val ∧ item.start.val ≤ item.end.val ∧ item.end.val ≤ endPos.val := by
   unfold request.binary.occurrence
-  obtain ⟨msg, _, hsp1, hmsg_val, _⟩ := split_at_of_le bytes endPos hend
-  have hmsg_len : msg.val.length = endPos.val := by rw [hmsg_val, List.length_take]; omega
-  obtain ⟨_, rem, hsp2, _, hrem_val⟩ := split_at_of_le msg off (by omega)
+  obtain ⟨_, tail, hsp1, _, suffix⟩ := split_at_of_le bytes off (by omega)
+  let size : Std.Usize := ⟨endPos.val - off.val,by have := bytes.bound; omega⟩
+  have sub : endPos - off = Result.ok size :=
+    UScalar.sub_eq_ok_iff.mpr (Nat.sub_add_cancel hoff)
+  obtain ⟨rem, _, hsp2, hrem_val, _⟩ :=
+    split_at_of_le tail size (by rw [suffix,List.length_drop];dsimp [size];omega)
   have hrem_len : rem.val.length = endPos.val - off.val := by
-    rw [hrem_val, List.length_drop, hmsg_len]
+    rw [hrem_val, List.length_take,suffix,List.length_drop]
+    dsimp [size];omega
   obtain ⟨r, hr, hrb⟩ := wire_tag_total rem
-  simp only [hsp1, bind_ok, hsp2, hr]
+  simp only [hsp1, bind_ok, sub, hsp2, hr]
   cases r with
   | Err _ => exact ⟨_, rfl, fun _ h => by cases h⟩
   | Ok p =>
@@ -1199,7 +732,7 @@ private theorem occurrence_total (bytes : Slice Std.U8) (off endPos : Std.Usize)
           Result.ok (core.result.Result.Ok
             ({ number := i2, encoding := ⟨2, ehv⟩, start := start1, «end» := i3,
                word := (⟨0, by decide⟩ : Std.U64) } : request.binary.Occurrence))
-        | .Err _ => Result.ok (core.result.Result.Err request.DecodeError.Malformed)) = .ok r ∧ _
+        | .Err _ => Result.ok (core.result.Result.Err wire.DecodeError.Malformed)) = .ok r ∧ _
       rw [hr1]; simp only [bind_ok]
       cases r1 with
       | Err _ => exact ⟨_, rfl, fun _ h => by cases h⟩
@@ -1264,7 +797,7 @@ private theorem occurrence_total (bytes : Slice Std.U8) (off endPos : Std.Usize)
                       request.binary.Occurrence))
                 | .Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    request.binary.Occurrence (core.convert.FromSame request.DecodeError) residual) = .ok r ∧
+                    request.binary.Occurrence (core.convert.FromSame wire.DecodeError) residual) = .ok r ∧
               ∀ item, r = .Ok item →
                 off.val < item.start.val ∧ item.start.val ≤ item.end.val ∧ item.end.val ≤ endPos.val := by
             intro ev' hehv' ⟨r0, hr0, hr0b⟩
@@ -1286,14 +819,14 @@ private theorem occurrence_total (bytes : Slice Std.U8) (off endPos : Std.Usize)
 
 /-! ## Section 4: Row and Decoder helpers -/
 
-private theorem clear_siblings_step_ok (r : request.Row) (selected : Std.Usize) (group : name.Text)
+private theorem clear_siblings_step_ok (r : request.Row) (selected : Std.Usize) (group : Str)
     (i : Std.Usize) (hlt : i.val < r.fields.val.length) :
     ∃ v, (if i != selected then do
         let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.Field) r.fields i
         match f.oneof with
         | none => Result.ok r.fields
         | some other => do
-          let b ← name.Text.Insts.CoreCmpPartialEqText.eq other group
+          let b ← alloc.string.String.eq other group
           if b then do
             let (f1, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Field) r.fields i
             let v1 := back { f1 with values := alloc.vec.Vec.new request.Value }
@@ -1313,7 +846,7 @@ private theorem clear_siblings_step_ok (r : request.Row) (selected : Std.Usize) 
       by_cases heq : other = group
       · simp only [decide_eq_true heq, ite_true, vec_index_mut_eq _ _ hlt, bind_ok]
         let v1 := r.fields.set i { r.fields.val[i.val]'hlt with values := alloc.vec.Vec.new request.Value }
-        have hlt1 : i.val < v1.val.length := by simp [v1, slice_set_val, hlt]
+        have hlt1 : i.val < v1.val.length := by simp [v1, hlt]
         rw [vec_index_mut_eq _ _ hlt1]; simp only [bind_ok]
         have hv1_w : rowWeight { r with fields := v1 } ≤ rowWeight r := by
           have := rowWeight_set_field_le_add r i
@@ -1326,14 +859,14 @@ private theorem clear_siblings_step_ok (r : request.Row) (selected : Std.Usize) 
             { v1.val[i.val]'hlt1 with populated := false } hlt1 0
             (by unfold fieldWeight; simp)
           omega
-        refine ⟨_, rfl, by simp [v1, slice_set_val], Nat.le_trans hv2_w hv1_w, fun n m h x hx => ?_⟩
+        refine ⟨_, rfl, by simp [v1], Nat.le_trans hv2_w hv1_w, fun n m h x hx => ?_⟩
         have h1ok : RowOk n m { r with fields := v1 } := by
           intro y hy
-          simp only [v1, slice_set_val] at hy
+          simp only [v1, Slice.set_val] at hy
           rcases mem_list_set hy with rfl | hmem
           · intro z hz; simp [alloc.vec.Vec.new] at hz
           · exact h y hmem
-        simp only [slice_set_val] at hx
+        simp only [Slice.set_val] at hx
         rcases mem_list_set hx with rfl | hmem
         · exact h1ok (v1.val[i.val]'hlt1) (List.getElem_mem hlt1)
         · exact h1ok x hmem
@@ -1342,7 +875,7 @@ private theorem clear_siblings_step_ok (r : request.Row) (selected : Std.Usize) 
   · simp only [hne, Bool.false_eq_true, ite_false]
     exact ⟨r.fields, rfl, rfl, Nat.le_refl _, fun _ _ h => h⟩
 
-private theorem row_clear_siblings_spec (self : request.Row) (selected : Std.Usize) (group : name.Text) :
+private theorem row_clear_siblings_spec (self : request.Row) (selected : Std.Usize) (group : Str) :
     ∃ r, request.binary.Row.clear_siblings self selected group = .ok r ∧
       r.fields.val.length = self.fields.val.length ∧
       rowWeight r ≤ rowWeight self ∧
@@ -1364,7 +897,7 @@ private theorem row_clear_siblings_spec (self : request.Row) (selected : Std.Usi
         rowWeight { fields := v, unknown := r.unknown } ≤ rowWeight r ∧
         ∀ n m, RowOk n m r → RowOk n m { fields := v, unknown := r.unknown } := by
     intro r i hlt hi_safe
-    have hlt' : i < alloc.vec.Vec.len r.fields := hlt
+    have hlt' : i < alloc.vec.Vec.len r.fields := ShapeBound.below.mpr hlt
     have hadd := UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) hi_safe
     unfold request.binary.Row.clear_siblings_loop.body
     by_cases hne : (i != selected) = true
@@ -1376,7 +909,7 @@ private theorem row_clear_siblings_spec (self : request.Row) (selected : Std.Usi
         by_cases heq : other = group
         · simp only [decide_eq_true heq, ite_true, vec_index_mut_eq _ _ hlt, bind_ok]
           let v1 := r.fields.set i { r.fields.val[i.val]'hlt with values := alloc.vec.Vec.new request.Value }
-          have hlt1 : i.val < v1.val.length := by simp [v1, slice_set_val, hlt]
+          have hlt1 : i.val < v1.val.length := by simp [v1, hlt]
           rw [vec_index_mut_eq _ _ hlt1]; simp only [bind_ok]
           have hv1_w : rowWeight { r with fields := v1 } ≤ rowWeight r := by
             have := rowWeight_set_field_le_add r i
@@ -1389,14 +922,14 @@ private theorem row_clear_siblings_spec (self : request.Row) (selected : Std.Usi
               { v1.val[i.val]'hlt1 with populated := false } hlt1 0
               (by unfold fieldWeight; simp)
             omega
-          refine ⟨_, by simp [hadd], by simp [v1, slice_set_val], Nat.le_trans hv2_w hv1_w, fun n m h x hx => ?_⟩
+          refine ⟨_, by simp [hadd], by simp [v1], Nat.le_trans hv2_w hv1_w, fun n m h x hx => ?_⟩
           have h1ok : RowOk n m { r with fields := v1 } := by
             intro y hy
-            simp only [v1, slice_set_val] at hy
+            simp only [v1, Slice.set_val] at hy
             rcases mem_list_set hy with rfl | hmem
             · intro z hz; simp [alloc.vec.Vec.new] at hz
             · exact h y hmem
-          simp only [slice_set_val] at hx
+          simp only [Slice.set_val] at hx
           rcases mem_list_set hx with rfl | hmem
           · exact h1ok (v1.val[i.val]'hlt1) (List.getElem_mem hlt1)
           · exact h1ok x hmem
@@ -1407,7 +940,7 @@ private theorem row_clear_siblings_spec (self : request.Row) (selected : Std.Usi
   have hbody_done : ∀ (r : request.Row) (i : Std.Usize), ¬ i.val < r.fields.val.length →
       request.binary.Row.clear_siblings_loop.body selected group r i = .ok (.done (r.fields, r.unknown)) := by
     intro r i hge
-    have hge' : ¬ i < alloc.vec.Vec.len r.fields := hge
+    have hge' : ¬ i < alloc.vec.Vec.len r.fields := mt ShapeBound.below.mp hge
     unfold request.binary.Row.clear_siblings_loop.body
     simp only [ite_eq_right hge']
   refine loop_total_post
@@ -1488,7 +1021,8 @@ private theorem row_slot_spec (self : request.Row) (col : descriptor.schema.Colu
     unfold request.binary.Row.slot_loop.body at hb
     simp only at hb
     split at hb
-    · rename_i hlt
+    · rename_i more
+      have hlt := ShapeBound.below.mp more
       simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
       split at hb
       · cases hb
@@ -1509,19 +1043,19 @@ private theorem row_slot_spec (self : request.Row) (col : descriptor.schema.Colu
     unfold request.binary.Row.slot_loop.body
     simp only
     by_cases hlt : i.val < self.fields.val.length
-    · have hlt' : i < alloc.vec.Vec.len self.fields := hlt
+    · have hlt' : i < alloc.vec.Vec.len self.fields := ShapeBound.below.mpr hlt
       simp only [ite_eq_left hlt', index_eq _ _ hlt, bind_ok, Lookup.equal]
       split
       · exact ⟨_, rfl⟩
       · have hsafe : i.val + 1 < UScalarTy.Usize.size := by omega
         refine ⟨.cont ⟨i.val + 1, hsafe⟩, ?_⟩
         simp [UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) hsafe]
-    · have hge : ¬ i < alloc.vec.Vec.len self.fields := hlt
-      have ho : core.option.Option.clone name.Text.Insts.CoreCloneClone col.real_oneof =
+    · have hge : ¬ i < alloc.vec.Vec.len self.fields := mt ShapeBound.below.mp hlt
+      have ho : core.option.Option.clone alloc.string.CloneString col.real_oneof =
           .ok col.real_oneof := by
         cases col.real_oneof with
         | none => rfl
-        | some t => simp [core.option.Option.clone, textClone]
+        | some t => rfl
       simp only [ite_eq_right hge, textClone, bind_ok, ho]
       let newF : request.Field :=
         { «name» := col.name, values := alloc.vec.Vec.new request.Value,
@@ -1535,7 +1069,8 @@ private theorem row_slot_spec (self : request.Row) (col : descriptor.schema.Colu
     unfold request.binary.Row.slot_loop.body at hb
     simp only at hb
     split at hb
-    · rename_i hlt
+    · rename_i more
+      have hlt := ShapeBound.below.mp more
       simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
       split at hb
       · cases hb
@@ -1552,7 +1087,8 @@ private theorem row_slot_spec (self : request.Row) (col : descriptor.schema.Colu
     unfold request.binary.Row.slot_loop.body at hb
     simp only at hb
     split at hb
-    · rename_i hlt
+    · rename_i more
+      have hlt := ShapeBound.below.mp more
       simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
       split at hb
       · cases hb
@@ -1560,7 +1096,7 @@ private theorem row_slot_spec (self : request.Row) (col : descriptor.schema.Colu
       · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb; cases hb
     · rename_i hge
       have hieq : i.val = self.fields.val.length := by
-        have hge' : ¬ i.val < self.fields.val.length := hge
+        have hge' : ¬ i.val < self.fields.val.length := mt ShapeBound.below.mpr hge
         omega
       obtain ⟨t, ht, hb⟩ := bind_ok_iff.mp hb
       obtain ⟨o, ho, hb⟩ := bind_ok_iff.mp hb
@@ -1596,7 +1132,7 @@ private theorem row_count_spec (self : request.Row) (idx lim : Std.Usize)
     · have := rowWeight_set_field_le_add self idx (self.fields.val[idx.val]'hidx) hidx 1 (by omega)
       omega
     · intro n m h f hf
-      simp only [slice_set_val] at hf
+      simp only [Slice.set_val] at hf
       rcases mem_list_set hf with rfl | hmem
       · intro v hv
         exact h (self.fields.val[idx.val]'hidx) (List.getElem_mem hidx) v hv
@@ -1610,7 +1146,7 @@ private theorem row_count_spec (self : request.Row) (idx lim : Std.Usize)
         hidx 1 (by unfold fieldWeight; simp; omega)
       omega
     · intro n m h f hf
-      simp only [slice_set_val] at hf
+      simp only [Slice.set_val] at hf
       rcases mem_list_set hf with rfl | hmem
       · intro v hv
         exact h (self.fields.val[idx.val]'hidx) (List.getElem_mem hidx) v hv
@@ -1665,7 +1201,7 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
     · split
       · exact ⟨true, rfl⟩
       · cases val with
-        | Bytes bytes => exact ⟨!bytes.val.isEmpty, by simp [alloc.vec.Vec.is_empty]⟩
+        | Bytes bytes => exact ⟨!bytes.val.isEmpty, by simp [empty_list]⟩
         | Word n => exact ⟨n != ⟨0, by decide⟩, rfl⟩
         | Message _ => exact ⟨true, rfl⟩
   obtain ⟨b, hb⟩ := hb_tot
@@ -1736,7 +1272,7 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
     omega
   · subst hreq
     intro n m hrow hval f hf
-    simp only [slice_set_val] at hf
+    simp only [Slice.set_val] at hf
     rcases mem_list_set hf with rfl | hmem
     · intro x hx
       dsimp only [newF] at hx
@@ -1792,7 +1328,7 @@ private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schem
             split at hcnt
             · cases hcnt
             · obtain ⟨_, _, hcnt⟩ := bind_ok_iff.mp hcnt
-              cases hcnt; simp [slice_set_val, hidx]
+              cases hcnt; simp [hidx]
           obtain ⟨s3, hput, hw3, hok3⟩ := row_put_spec s2 idx col (.Word val) hidx2 (by omega)
           exact ⟨.Ok (), s3, by simp [hput], by omega,
             fun nr m h => hok3 nr m (hok2 nr m (hok1 nr m h)) trivial⟩
@@ -1827,12 +1363,13 @@ private theorem row_bytes_spec (self : request.Row) (col : descriptor.schema.Col
       (hoks : ∀ nr m, RowOk nr m self → RowOk nr m s),
       ∃ r row', (if col.kind = (⟨9, by decide⟩ : Std.U8) then
         if col.verify_utf8 then do
-          let b ← name.valid_utf8 bytes
-          if b then do
+          let decoded ← core.str.converts.from_utf8 bytes
+          match decoded with
+          | .Ok _ => do
             let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 bytes
             let s' ← request.binary.Row.put s idx col (request.Value.Bytes v)
             Result.ok (core.result.Result.Ok (), s')
-          else Result.ok (core.result.Result.Err request.DecodeError.InvalidUtf8, s)
+          | .Err _ => Result.ok (core.result.Result.Err wire.DecodeError.InvalidUtf8, s)
         else do
           let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 bytes
           let s' ← request.binary.Row.put s idx col (request.Value.Bytes v)
@@ -1847,8 +1384,8 @@ private theorem row_bytes_spec (self : request.Row) (col : descriptor.schema.Col
     have hdo_put : ∃ row', (do
         let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 bytes
         let s' ← request.binary.Row.put s idx col (request.Value.Bytes v)
-        Result.ok ((core.result.Result.Ok () : core.result.Result Unit request.DecodeError), s')) =
-        .ok ((core.result.Result.Ok () : core.result.Result Unit request.DecodeError), row') ∧
+        Result.ok ((core.result.Result.Ok () : core.result.Result Unit wire.DecodeError), s')) =
+        .ok ((core.result.Result.Ok () : core.result.Result Unit wire.DecodeError), row') ∧
         rowWeight row' ≤ rowWeight self + 3 ∧
         ∀ nr m, RowOk nr m self → bytes.val.length ≤ m → RowOk nr m row' := by
       obtain ⟨s', hput, hw', hok'⟩ := row_put_spec s idx col (.Bytes bytes) hi (by omega)
@@ -1857,11 +1394,11 @@ private theorem row_bytes_spec (self : request.Row) (col : descriptor.schema.Col
     obtain ⟨s', hs', hws', hoks'⟩ := hdo_put
     split
     · split
-      · obtain ⟨b, hb⟩ := valid_utf8_total bytes
-        simp only [hb, bind_ok]
-        split
-        · exact ⟨_, s', hs', hws', hoks'⟩
-        · exact ⟨_, s, rfl, by omega, fun nr m h _ => hoks nr m h⟩
+      · rcases core.str.converts.from_utf8_spec bytes with ⟨ok,_⟩ | ⟨_,bad,_⟩
+        · rw [ok,bind_ok]
+          exact ⟨_, s', hs', hws', hoks'⟩
+        · rw [bad,bind_ok]
+          exact ⟨_, s, rfl, by omega, fun nr m h _ => hoks nr m h⟩
       · exact ⟨_, s', hs', hws', hoks'⟩
     · exact ⟨_, s', hs', hws', hoks'⟩
   split
@@ -1882,7 +1419,7 @@ private theorem row_bytes_spec (self : request.Row) (col : descriptor.schema.Col
         split at hcnt
         · cases hcnt
         · obtain ⟨_, _, hcnt⟩ := bind_ok_iff.mp hcnt
-          cases hcnt; simp [slice_set_val, hidx]
+          cases hcnt; simp [hidx]
       exact hput_bytes s2 hidx2 (by omega) (fun nr m h => hok2 nr m (hok1 nr m h))
   · exact hput_bytes s1 hidx (by omega) hok1
 
@@ -1914,7 +1451,7 @@ private theorem row_packed_spec (self : request.Row) (schema : descriptor.schema
     intro s i hi hrw hok
     unfold request.binary.Row.packed_loop.body
     by_cases hlt : i.val < bytes.val.length
-    · have hlt' : i < Slice.len bytes := hlt
+    · have hlt' : i < Slice.len bytes := ShapeBound.below.mpr hlt
       obtain ⟨_, rest, hsp, _, hrest_val⟩ := split_at_of_le bytes i (by omega)
       have hrest_len : rest.val.length = bytes.val.length - i.val := by
         rw [hrest_val, List.length_drop]
@@ -1943,7 +1480,7 @@ private theorem row_packed_spec (self : request.Row) (schema : descriptor.schema
             (fun _ _ h => by cases h; dsimp only; exact ⟨by omega, by omega, by omega,
               fun nr m h => hokn nr m (hok nr m h)⟩),
             (fun _ h => by cases h)⟩
-    · have hge : ¬ i < Slice.len bytes := hlt
+    · have hge : ¬ i < Slice.len bytes := mt ShapeBound.below.mp hlt
       refine ⟨.done (core.result.Result.Ok (), s), by simp only [ite_eq_right hge],
         (fun _ _ h => by cases h), (fun _ h => by cases h; dsimp only; exact ⟨by omega, hok⟩)⟩
   refine loop_total_post
@@ -1953,7 +1490,7 @@ private theorem row_packed_spec (self : request.Row) (schema : descriptor.schema
       rowWeight p.1 ≤ rowWeight self + 3 * p.2.val ∧
       ∀ nr m, RowOk nr m self → RowOk nr m p.1)
     (rank := fun (p : request.Row × Std.Usize) => bytes.val.length - p.2.val)
-    (Post := fun (out : core.result.Result Unit request.DecodeError × request.Row) =>
+    (Post := fun (out : core.result.Result Unit wire.DecodeError × request.Row) =>
       rowWeight out.2 ≤ rowWeight self + 3 * bytes.val.length ∧
       ∀ nr m, RowOk nr m self → RowOk nr m out.2)
     (x := (self, ⟨0, by decide⟩))
@@ -1997,7 +1534,7 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
     have := fields_len_le_rowWeight r0; omega)
   rw [hslot]; simp only [bind_ok]
   let v := self.rows.set rowIdx r1
-  have hv_len : v.val.length = self.rows.val.length := by simp [v, slice_set_val]
+  have hv_len : v.val.length = self.rows.val.length := by simp [v]
   have hv_w : rowsWeight v ≤ rowsWeight self.rows + 1 :=
     rowsWeight_set_le_add self.rows rowIdx r1 hrow 1 hr1_w
   have hv_ok : RowsOk v maxBytes := rowsOk_set hrowsOk (hr1_ok self.rows.val.length maxBytes (hrowsOk r0 (List.getElem_mem hrow)))
@@ -2042,31 +1579,32 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
     obtain ⟨r5, hput, hr5_w, hr5_ok⟩ := row_put_spec (v1.val[rowIdx.val]'hrow_v1) i field
       (.Message (alloc.vec.Vec.len base)) (by rw [hv1_get]; exact hi_b) hcap_r4
     have hval_ok : ValueOk v1.val.length maxBytes (.Message (alloc.vec.Vec.len base)) := by
-      change base.val.length < v1.val.length; omega
+      change (alloc.vec.Vec.len base).val < v1.val.length
+      rw [alloc.vec.Vec.len_val]; omega
     refine ⟨v1.set rowIdx r5, ?_, ?_, ?_, ?_, ?_⟩
     · simp only [request.binary.Row.empty, bind_ok]
       rw [hpush]; simp only [bind_ok]
       rw [vec_index_mut_eq _ _ hrow_v1]; simp only [bind_ok]
       rw [hput]; simp only [bind_ok]
-    · simp [slice_set_val]; omega
+    · simp; omega
     · have := rowsWeight_set_le_add v1 rowIdx r5 hrow_v1 1 hr5_w
       omega
     · refine rowsOk_set hv1_ok (hr5_ok v1.val.length maxBytes ?_ hval_ok)
       rw [hv1_get]
       exact (hok_b _ (List.getElem_mem hrow_b)).mono (by omega) (Nat.le_refl _)
-    · simp [slice_set_val]; omega
+    · simp; omega
   split
   · have hocc : ((v.val[rowIdx.val]'hrow_v).fields.val[i.val]'(by
-        have : v.val[rowIdx.val]'hrow_v = r1 := by simp [v, slice_set_val]
+        have : v.val[rowIdx.val]'hrow_v = r1 := by simp [v]
         rw [this]; exact hi)).occurrences.val + 1 < UScalarTy.Usize.size := by
-      have hv_get : v.val[rowIdx.val]'hrow_v = r1 := by simp [v, slice_set_val]
+      have hv_get : v.val[rowIdx.val]'hrow_v = r1 := by simp [v]
       have hfw := fieldWeight_le_rowWeight (r := r1) (List.getElem_mem hi)
       have hoc := occurrences_le_fieldWeight (r1.fields.val[i.val]'hi)
       have hocc_le : (r1.fields.val[i.val]'hi).occurrences.val ≤ rowWeight r1 := Nat.le_trans hoc hfw
       simp only [hv_get]
       omega
     have hi_v : i.val < (v.val[rowIdx.val]'hrow_v).fields.val.length := by
-      have : v.val[rowIdx.val]'hrow_v = r1 := by simp [v, slice_set_val]
+      have : v.val[rowIdx.val]'hrow_v = r1 := by simp [v]
       rw [this]; exact hi
     obtain ⟨r3, r4, hcnt, hr4_w, hr4_ok⟩ := row_count_spec (v.val[rowIdx.val]'hrow_v) i lim hi_v hocc
     rw [vec_index_mut_eq v rowIdx hrow_v]
@@ -2074,7 +1612,7 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
     cases r3 with
     | Err e =>
       refine ⟨core.result.Result.Err e, { self with rows := v.set rowIdx r4 },
-        by simp only [bind_ok, from_residual_eq], rfl, by simp [slice_set_val]; omega, ?_, ?_,
+        by simp only [bind_ok, from_residual_eq], rfl, by simp; omega, ?_, ?_,
         (fun _ h => by cases h)⟩
       · have htmp := rowsWeight_set_le_add v rowIdx r4 hrow_v 1 hr4_w
         change rowsWeight (v.set rowIdx r4) ≤ rowsWeight self.rows + 4
@@ -2082,21 +1620,21 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
       · exact rowsOk_set hv_ok (hr4_ok v.val.length maxBytes (hv_ok _ (List.getElem_mem hrow_v)))
     | Ok _ =>
       let v1 := v.set rowIdx r4
-      have hv1_len : v1.val.length = self.rows.val.length := by simp [v1, slice_set_val, hv_len]
+      have hv1_len : v1.val.length = self.rows.val.length := by simp [v1, hv_len]
       have hv1_w : rowsWeight v1 ≤ rowsWeight self.rows + 2 := by
         have htmp := rowsWeight_set_le_add v rowIdx r4 hrow_v 1 hr4_w
         exact Nat.le_trans htmp (by omega)
       have hv1_ok : RowsOk v1 maxBytes :=
         rowsOk_set hv_ok (hr4_ok v.val.length maxBytes (hv_ok _ (List.getElem_mem hrow_v)))
       have hi_v1 : i.val < (v1.val[rowIdx.val]'(by omega)).fields.val.length := by
-        have hget : v1.val[rowIdx.val]'(by omega) = r4 := by simp [v1, slice_set_val]
+        have hget : v1.val[rowIdx.val]'(by omega) = r4 := by simp [v1]
         rw [hget]
         unfold request.binary.Row.count at hcnt
         simp only [vec_index_mut_eq _ _ hi_v, bind_ok] at hcnt
         split at hcnt
         · cases hcnt
         · obtain ⟨_, _, hcnt⟩ := bind_ok_iff.mp hcnt
-          cases hcnt; simp [slice_set_val, hi_v]
+          cases hcnt; simp [hi_v]
       obtain ⟨res_rows, hres, hlen_r, hw_r, hok_r, hlt_r⟩ :=
         hpush_and_put v1 (by omega) (by omega) hv1_w hv1_ok hi_v1
       exact ⟨core.result.Result.Ok (alloc.vec.Vec.len v1), { self with rows := res_rows },
@@ -2112,8 +1650,8 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
           obtain ⟨r7, hput, this⟩ := bind_ok_iff.mp this
           rw [hput]; simp only [bind_ok]
           cases this; rfl,
-        rfl, hlen_r, hw_r, hok_r, (fun next h => by cases h; exact hlt_r)⟩
-  · have hv_get : v.val[rowIdx.val]'hrow_v = r1 := by simp [v, slice_set_val]
+        rfl, hlen_r, hw_r, hok_r, (fun next h => by cases h; simpa using hlt_r)⟩
+  · have hv_get : v.val[rowIdx.val]'hrow_v = r1 := by simp [v]
     have hi_v : i.val < (v.val[rowIdx.val]'hrow_v).fields.val.length := by rw [hv_get]; exact hi
     let f := (v.val[rowIdx.val]'hrow_v).fields.val[i.val]'hi_v
     have hidx1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.Row) v rowIdx =
@@ -2122,7 +1660,7 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
         (v.val[rowIdx.val]'hrow_v).fields i = .ok f := index_eq _ i hi_v
     rw [hidx1]; simp only [bind_ok]
     rw [hidx2]; simp only [bind_ok]
-    have hb_emp : alloc.vec.Vec.is_empty f.values = .ok f.values.val.isEmpty := rfl
+    have hb_emp := empty_list f.values
     have hfinish : ∀ res_rows,
         (do
           let r3 ← request.binary.Row.empty
@@ -2135,8 +1673,8 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
           let v1 ← alloc.vec.Vec.push v r3
           let (r4, back1) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) v1 rowIdx
           let r5 ← request.binary.Row.put r4 i field (request.Value.Message (alloc.vec.Vec.len v))
-          Result.ok ((core.result.Result.Ok (alloc.vec.Vec.len v) : core.result.Result Std.Usize request.DecodeError), { self with rows := back1 r5 })) =
-        .ok ((core.result.Result.Ok (alloc.vec.Vec.len v) : core.result.Result Std.Usize request.DecodeError), { self with rows := res_rows }) := by
+          Result.ok ((core.result.Result.Ok (alloc.vec.Vec.len v) : core.result.Result Std.Usize wire.DecodeError), { self with rows := back1 r5 })) =
+        .ok ((core.result.Result.Ok (alloc.vec.Vec.len v) : core.result.Result Std.Usize wire.DecodeError), { self with rows := res_rows }) := by
       intro res_rows hres
       simp only [request.binary.Row.empty, bind_ok] at hres ⊢
       obtain ⟨v1, hp, hres⟩ := bind_ok_iff.mp hres
@@ -2150,7 +1688,7 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
     · obtain ⟨res_rows, hres, hlen_r, hw_r, hok_r, hlt_r⟩ :=
         hpush_and_put v hrow_v (by omega) (by omega) hv_ok hi_v
       refine ⟨.Ok (alloc.vec.Vec.len v), { self with rows := res_rows }, ?_, rfl, hlen_r, hw_r, hok_r,
-        fun next h => by cases h; exact hlt_r⟩
+        fun next h => by cases h; simpa using hlt_r⟩
       rw [hb_emp]; simp only [bind_ok, hemp, ite_true]
       exact hfinish res_rows hres
     · have hpos : 0 < f.values.val.length := by
@@ -2167,12 +1705,12 @@ private theorem decoder_child_spec (self : request.binary.Decoder) (rowIdx : Std
         obtain ⟨res_rows, hres, hlen_r, hw_r, hok_r, hlt_r⟩ :=
           hpush_and_put v hrow_v (by omega) (by omega) hv_ok hi_v
         exact ⟨.Ok (alloc.vec.Vec.len v), { self with rows := res_rows },
-          hfinish res_rows hres, rfl, hlen_r, hw_r, hok_r, fun next h => by cases h; exact hlt_r⟩
+          hfinish res_rows hres, rfl, hlen_r, hw_r, hok_r, fun next h => by cases h; simpa using hlt_r⟩
       | Word _ =>
         obtain ⟨res_rows, hres, hlen_r, hw_r, hok_r, hlt_r⟩ :=
           hpush_and_put v hrow_v (by omega) (by omega) hv_ok hi_v
         exact ⟨.Ok (alloc.vec.Vec.len v), { self with rows := res_rows },
-          hfinish res_rows hres, rfl, hlen_r, hw_r, hok_r, fun next h => by cases h; exact hlt_r⟩
+          hfinish res_rows hres, rfl, hlen_r, hw_r, hok_r, fun next h => by cases h; simpa using hlt_r⟩
       | Message id =>
         have hid_lt : id.val < v.val.length := by
           have := hv_ok _ (List.getElem_mem hrow_v) f (List.getElem_mem hi_v) (.Message id)
@@ -2203,7 +1741,7 @@ private theorem decoder_skip_spec (self : request.binary.Decoder)
   simp only [vec_index_mut_eq _ _ hrow, bind_ok]
   have hrow_eq : self.rows.val.length = (self.rows.set parent.row
       { self.rows.val[parent.row.val]'hrow with unknown := true }).val.length := by
-    simp [slice_set_val]
+    simp
   have hrows_w : rowsWeight (self.rows.set parent.row
       { self.rows.val[parent.row.val]'hrow with unknown := true }) ≤ rowsWeight self.rows := by
     have := rowsWeight_set_le_add self.rows parent.row
@@ -2413,7 +1951,7 @@ private theorem consume_skip_spec (self : request.binary.Decoder)
     (hparent : FrameOk parent self.rows.val.length numMsgs bytesLen)
     (hrow_lt : parent.row.val < self.rows.val.length)
     (hframes_cap : self.frames.val.length + 1 < UScalarTy.Usize.size) :
-    ∃ (r : core.result.Result Std.Usize request.DecodeError) (self' : request.binary.Decoder), (do
+    ∃ (r : core.result.Result Std.Usize wire.DecodeError) (self' : request.binary.Decoder), (do
         let (i, self1) ← request.binary.Decoder.skip self parent item
         Result.ok (core.result.Result.Ok i, self1)) = .ok (r, self') ∧
       (∀ nextOff, r = .Ok nextOff →
@@ -2467,7 +2005,7 @@ private theorem consume_numeric_spec (self : request.binary.Decoder)
         | .Continue _ => Result.ok (core.result.Result.Ok item.end, { self with rows := back r3 })
         | .Break residual => do
           let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Std.Usize (core.convert.FromSame request.DecodeError) residual
+            Std.Usize (core.convert.FromSame wire.DecodeError) residual
           Result.ok (r4, { self with rows := back r3 })) = .ok (r, self') ∧
       (∀ nextOff, r = .Ok nextOff →
         DecodeInv schema.messages.val.length bytesLen self' nextOff ∧
@@ -2483,7 +2021,7 @@ private theorem consume_numeric_spec (self : request.binary.Decoder)
       by simp only [bind_ok, from_residual_eq], (fun _ h => by cases h), (fun _ _ => trivial)⟩
   | Ok _ =>
     have hlen_eq : (self.rows.set parent.row r3).val.length = self.rows.val.length := by
-      simp [slice_set_val]
+      simp
     have hdw : decoderWeight { self with rows := self.rows.set parent.row r3 } ≤ decoderWeight self + 3 := by
       change rowsWeight (self.rows.set parent.row r3) + self.frames.val.length ≤ rowsWeight self.rows + self.frames.val.length + 3
       have := rowsWeight_set_le_add self.rows parent.row r3 hrow_lt 3 hw3
@@ -2495,7 +2033,7 @@ private theorem consume_numeric_spec (self : request.binary.Decoder)
     · intro _ h; cases h
       exact ⟨⟨hmax, Nat.le_trans hend_le hparent.2.1, by change 0 < (self.rows.set parent.row r3).val.length; omega, by omega,
         rowsOk_set hrowsOk (hok3 _ _ (hrowsOk _ (List.getElem_mem hrow_lt))),
-        by intro f hf; simpa [← hlen_eq] using hframesOk f hf,
+        by intro f hf; simpa only [hlen_eq] using hframesOk f hf,
         hchain, fun top ht => by rw [htop] at ht; cases ht; exact hend_le⟩, hrank⟩
 
 private theorem consume_lenpref_spec (self : request.binary.Decoder)
@@ -2518,8 +2056,9 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
         3 * (item.end.val - item.start.val) < UScalarTy.Usize.size)
     (hrow_cap3 : rowWeight (self.rows.val[parent.row.val]'hrow_lt) + 3 < UScalarTy.Usize.size) :
     ∃ r self', (do
-        let (pfx, _) ← core.slice.Slice.split_at bytes item.end
-        let (_, contents) ← core.slice.Slice.split_at pfx item.start
+        let (_, tail) ← core.slice.Slice.split_at bytes item.start
+        let width ← item.end - item.start
+        let (contents, _) ← core.slice.Slice.split_at tail width
         if enc = (⟨2, by decide⟩ : Std.U8) then do
           let (r1, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) self.rows parent.row
           let (r2, r3) ← request.binary.Row.bytes r1 col contents lim
@@ -2528,7 +2067,7 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
           | .Continue _ => Result.ok (core.result.Result.Ok item.end, { self with rows := back r3 })
           | .Break residual => do
             let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Std.Usize (core.convert.FromSame request.DecodeError) residual
+              Std.Usize (core.convert.FromSame wire.DecodeError) residual
             Result.ok (r4, { self with rows := back r3 })
         else do
           let (r1, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) self.rows parent.row
@@ -2538,25 +2077,26 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
           | .Continue _ => Result.ok (core.result.Result.Ok item.end, { self with rows := back r3 })
           | .Break residual => do
             let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Std.Usize (core.convert.FromSame request.DecodeError) residual
+              Std.Usize (core.convert.FromSame wire.DecodeError) residual
             Result.ok (r4, { self with rows := back r3 })) = .ok (r, self') ∧
       (∀ nextOff, r = .Ok nextOff →
         DecodeInv schema.messages.val.length bytes.val.length self' nextOff ∧
         2 * (bytes.val.length - nextOff.val) + self'.frames.val.length <
           2 * (bytes.val.length - off.val) + self.frames.val.length) ∧
       (∀ e, r = .Err e → True) := by
-  obtain ⟨pfx, _, hsp1, hpfx_val, _⟩ :=
-    split_at_of_le bytes item.end (Nat.le_trans hend_le hparent.2.1)
-  have hpfx_len : pfx.val.length = item.end.val := by
-    have := hparent.2.1; rw [hpfx_val, List.length_take]; omega
-  obtain ⟨_, contents, hsp2, _, hcont_val⟩ :=
-    split_at_of_le pfx item.start (by omega)
+  have within := Nat.le_trans hend_le hparent.2.1
+  obtain ⟨_, tail, hsp1, _,suffix⟩ := split_at_of_le bytes item.start (by omega)
+  let width : Std.Usize := ⟨item.end.val - item.start.val,by have := bytes.bound;omega⟩
+  have sub : item.end - item.start = Result.ok width :=
+    UScalar.sub_eq_ok_iff.mpr (Nat.sub_add_cancel hstart_le)
+  obtain ⟨contents, _, hsp2, hcont_val,_⟩ :=
+    split_at_of_le tail width (by rw [suffix,List.length_drop];dsimp [width];omega)
   have hcont_len : contents.val.length = item.end.val - item.start.val := by
-    rw [hcont_val, List.length_drop, hpfx_len]
+    rw [hcont_val,List.length_take,suffix,List.length_drop];dsimp [width];omega
   have hrank : 2 * (bytes.val.length - item.end.val) + self.frames.val.length <
       2 * (bytes.val.length - off.val) + self.frames.val.length := by
     have := hparent.2.1; omega
-  simp only [hsp1, bind_ok, hsp2]
+  simp only [hsp1, bind_ok, sub, hsp2]
   by_cases h2 : enc = (⟨2, by decide⟩ : Std.U8)
   · obtain ⟨r2, r3, hby, hw3, hok3⟩ := row_bytes_spec
       (self.rows.val[parent.row.val]'hrow_lt) col contents lim hrow_cap3
@@ -2567,7 +2107,7 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
         by simp only [bind_ok, from_residual_eq], (fun _ h => by cases h), (fun _ _ => trivial)⟩
     | Ok _ =>
       have hlen_eq : (self.rows.set parent.row r3).val.length = self.rows.val.length := by
-        simp [slice_set_val]
+        simp
       have hdw : decoderWeight { self with rows := self.rows.set parent.row r3 } ≤ decoderWeight self + 3 := by
         change rowsWeight (self.rows.set parent.row r3) + self.frames.val.length ≤ rowsWeight self.rows + self.frames.val.length + 3
         have := rowsWeight_set_le_add self.rows parent.row r3 hrow_lt 3 hw3
@@ -2576,7 +2116,7 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
       intro _ h; cases h
       exact ⟨⟨hmax, Nat.le_trans hend_le hparent.2.1, by change 0 < (self.rows.set parent.row r3).val.length; omega, by omega,
         rowsOk_set hrowsOk (hok3 _ _ (hrowsOk _ (List.getElem_mem hrow_lt)) (by have := hparent.2.1; omega)),
-        by intro f hf; simpa [← hlen_eq] using hframesOk f hf,
+        by intro f hf; simpa only [hlen_eq] using hframesOk f hf,
         hchain, fun top ht => by rw [htop] at ht; cases ht; exact hend_le⟩, hrank⟩
   · obtain ⟨r2, r3, hpk, hw3, hok3⟩ := row_packed_spec
       (self.rows.val[parent.row.val]'hrow_lt) schema col contents enc lim (by rw [hcont_len]; exact hrow_cap)
@@ -2587,7 +2127,7 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
         by simp only [bind_ok, from_residual_eq], (fun _ h => by cases h), (fun _ _ => trivial)⟩
     | Ok _ =>
       have hlen_eq : (self.rows.set parent.row r3).val.length = self.rows.val.length := by
-        simp [slice_set_val]
+        simp
       have hdw : decoderWeight { self with rows := self.rows.set parent.row r3 } ≤
           decoderWeight self + 3 * (item.end.val - item.start.val) := by
         change rowsWeight (self.rows.set parent.row r3) + self.frames.val.length ≤
@@ -2600,7 +2140,7 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
       intro _ h; cases h
       exact ⟨⟨hmax, Nat.le_trans hend_le hparent.2.1, by change 0 < (self.rows.set parent.row r3).val.length; omega, by omega,
         rowsOk_set hrowsOk (hok3 _ _ (hrowsOk _ (List.getElem_mem hrow_lt))),
-        by intro f hf; simpa [← hlen_eq] using hframesOk f hf,
+        by intro f hf; simpa only [hlen_eq] using hframesOk f hf,
         hchain, fun top ht => by rw [htop] at ht; cases ht; exact hend_le⟩, hrank⟩
 
 private theorem decoder_consume_spec (self : request.binary.Decoder)
@@ -2626,7 +2166,7 @@ private theorem decoder_consume_spec (self : request.binary.Decoder)
   by_cases h4 : item.encoding = (⟨4, by decide⟩ : Std.U8)
   · simp only [ite_eq_left h4]
     by_cases hdelim : (parent.delimiter != item.number) = true
-    · exact ⟨core.result.Result.Err request.DecodeError.Malformed, self,
+    · exact ⟨core.result.Result.Err wire.DecodeError.Malformed, self,
         by simp [hdelim], (fun _ h => by cases h), (fun _ _ => trivial)⟩
     · have hfr_pos : 0 < self.frames.val.length := by
         cases h : self.frames.val with
@@ -2751,7 +2291,7 @@ private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (metho
   obtain ⟨hmax', hoff_le, hrows_pos, hw, hrowsOk, hframesOk, hchain, htop_le⟩ := hinv
   unfold request.binary.decode_loop.body
   by_cases hemp : d.frames.val.isEmpty
-  · refine ⟨.done (core.result.Result.Ok { rows := d.rows }), by simp [alloc.vec.Vec.is_empty, hemp],
+  · refine ⟨.done (core.result.Result.Ok { rows := d.rows }), by simp [empty_list, hemp],
       (fun _ h => by cases h),
       (fun _ h msg hm => by cases h; cases hm; exact ⟨hrows_pos, hrowsOk, by unfold decoderWeight at hw; dsimp only; omega⟩)⟩
   · have hfr_pos : 0 < d.frames.val.length := by
@@ -2760,7 +2300,7 @@ private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (metho
       | cons _ _ => simp
     have hsub : alloc.vec.Vec.len d.frames - (⟨1, by decide⟩ : Std.Usize) =
         Result.ok (⟨d.frames.val.length - 1, by have := d.frames.bound; omega⟩ : Std.Usize) :=
-      UScalar.sub_of_le (alloc.vec.Vec.len d.frames) (⟨1, by decide⟩ : Std.Usize) hfr_pos
+      UScalar.sub_eq_ok_iff.mpr (by simp [Nat.sub_add_cancel hfr_pos])
     have hlast_idx : d.frames.val.length - 1 < d.frames.val.length := by omega
     let top := d.frames.val[d.frames.val.length - 1]'hlast_idx
     have htop : d.frames.val.getLast? = some top := by
@@ -2771,12 +2311,12 @@ private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (metho
     have hidx_top : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.binary.Frame)
         d.frames ⟨d.frames.val.length - 1, by have := d.frames.bound; omega⟩ = .ok top :=
       index_eq d.frames ⟨d.frames.val.length - 1, by have := d.frames.bound; omega⟩ hlast_idx
-    simp only [alloc.vec.Vec.is_empty, hemp, Bool.false_eq_true, ite_false,
+    simp only [empty_list, hemp, Bool.false_eq_true, ite_false,
       hsub, bind_ok, hidx_top]
     by_cases heq_end : off = top.end
     · simp only [heq_end, ite_true]
       by_cases hdel : (top.delimiter != (⟨0, by decide⟩ : Std.U32)) = true
-      · refine ⟨.done (core.result.Result.Err request.DecodeError.Malformed), ?_,
+      · refine ⟨.done (core.result.Result.Err wire.DecodeError.Malformed), ?_,
           (fun _ h => by cases h), (fun _ h _ hm => by cases h; cases hm)⟩
         simp only [hdel, ite_true]
       · have hdel_f : (top.delimiter != (⟨0, by decide⟩ : Std.U32)) = false := by
@@ -2856,7 +2396,7 @@ private theorem decode_loop_spec (schema : descriptor.schema.Schema) (method : d
     · unfold decoderWeight rowsWeight; simp [initRows, initFrames, row0, rowWeight, alloc.vec.Vec.new]
     · intro r hr; simp [initRows, row0] at hr; subst hr; exact rowOk_empty _ _
     · intro f hf; simp [initFrames, frame0] at hf; subst hf
-      exact ⟨by change 0 < 1; decide, Nat.le_refl _, fun m hm => by cases hm; exact hroot_lt⟩
+      exact ⟨by change 0 < 1; decide, Nat.le_of_eq bytes.len_val, fun m hm => by cases hm; exact hroot_lt⟩
     · intro top ht; simp [initFrames, frame0] at ht; subst ht; exact Nat.zero_le _
   have hstep : ∀ (st : request.binary.Decoder × Std.Usize),
       DecodeInv schema.messages.val.length bytes.val.length st.1 st.2 →
@@ -2905,11 +2445,13 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
           (∀ b, v = .Bytes b → b.val.length ≤ bytes.val.length ∧ b.val.length ≤ 4194304)) := by
   unfold request.binary.decode
   by_cases hbig : bytes.val.length > 4194304
-  · exact ⟨.Err .TooLarge, by simp [show Slice.len bytes > ⟨4194304, by decide⟩ from hbig],
+  · exact ⟨.Err .TooLarge, by simp [show Slice.len bytes > ⟨4194304, by decide⟩ from by
+        change 4194304 < bytes.len.val; simpa using hbig],
       fun _ h => by cases h⟩
   · have hmax : bytes.val.length ≤ 4194304 := Nat.le_of_not_gt hbig
     obtain ⟨rid, hrid, hrid_lt⟩ := message_id_total schema method.input
-    simp only [ite_eq_right (show ¬ Slice.len bytes > ⟨4194304, by decide⟩ from hbig),
+    simp only [ite_eq_right (show ¬ Slice.len bytes > ⟨4194304, by decide⟩ from by
+        change ¬ 4194304 < bytes.len.val; simpa using hbig),
       hrid, bind_ok, branch_eq]
     cases rid with
     | Err e =>

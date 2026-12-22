@@ -1,5 +1,5 @@
 module
-public import AuthzProof.Laws
+public import AuthzProof.NameParse
 
 /-!
 §1.4 uses an open domain of possible names, not just the rows present
@@ -18,7 +18,7 @@ abbrev Path := List (List Std.U8)
 def above (xs : List α) : List α := xs.take (xs.length - if xs.length % 2 = 0 then 2 else 1)
 
 def Denotes (n : name.Name) (p : Path) : Prop :=
-  p = n.segments.val.map Slice.val
+  p = n.segments.val.map NameFields.octets
 
 theorem prefix_iff {left right : name.Name} {s t : Path}
     (hs : Denotes left s) (ht : Denotes right t) : Covers left right ↔ s <+: t := by
@@ -26,7 +26,7 @@ theorem prefix_iff {left right : name.Name} {s t : Path}
   subst s t
   rw [Covers, List.prefix_iff_eq_take, List.prefix_iff_eq_take, List.length_map,
     ← List.map_take]
-  exact (List.map_inj_right (f := Slice.val) (fun _ _ => Slice.val_inj)).symm
+  exact (List.map_inj_right (f := NameFields.octets) (fun _ _ => NameParse.str_ext)).symm
 
 def Universal (domain allow : Path → Prop) (s : Path) : Prop :=
   ∀ x, domain x → s <+: x → allow x
@@ -60,7 +60,7 @@ def OpenID (bs : List Std.U8) : Prop := Segment bs ∧ Utf8Valid bs
 
 def Describes (a : domain.Atom) (bs : List Std.U8) : Prop :=
   match a with
-  | .Literal text => text.val = bs
+  | .Literal text => text.bytes.val = bs
   | .Id _ => OpenID bs
 
 def Realizes (p : domain.Pattern) (x : Path) : Prop :=

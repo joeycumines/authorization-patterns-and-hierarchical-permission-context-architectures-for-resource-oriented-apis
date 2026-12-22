@@ -1,0 +1,121 @@
+module
+public import AuthzProof.ScreenRanges
+
+@[expose] public section
+open Aeneas.Bounded authz
+set_option linter.unusedSimpArgs false
+namespace AuthzProof.Enforcement
+open Grants Gives
+
+def ResourceTarget (t : descriptor.Target) : Prop := ∃ path, t = .Resource path
+
+theorem resource_target (t : descriptor.Target) :
+    Tests (descriptor.Target.is_resource t) (ResourceTarget t) := by
+  cases t <;> simp [Tests, ResourceTarget, descriptor.Target.is_resource]
+
+def SearchCheck (m : descriptor.Method) (c : request.Check) : Prop :=
+  m.item_filter ≠ none ∧
+    (∃ r, m.requirements.val.head? = some r ∧ r.binding.target = c.target ∧
+      r.permission.key = c.permission.key) ∧
+    ¬ ResourceTarget c.target ∧ ∃ p, c.address = .Wildcard p
+
+private theorem key_ne (a b : Str) :
+    core.cmp.PartialEq.ne.trait_default alloc.string.PartialEqString a b =
+      .ok (!decide (a = b)) := by
+  unfold core.cmp.PartialEq.ne.trait_default
+  change (do let yes ← alloc.string.String.eq a b; pure (!yes)) = _
+  rw [Lookup.equal]
+  rfl
+
+theorem search_check (m : descriptor.Method) (c : request.Check) :
+    Tests (server.search_filter_check m c) (SearchCheck m c) := by
+  unfold server.search_filter_check SearchCheck
+  cases filter : m.item_filter with
+  | none => exact ⟨false, rfl, by simp⟩
+  | some filt =>
+    simp only [core.option.Option.is_none, filter, Option.isNone_some, Bool.false_eq_true,
+      ite_false, empty, bind_ok, Option.some_ne_none, true_and]
+    cases reqs : m.requirements.val with
+    | nil => exact ⟨false, by simp, by simp⟩
+    | cons r rs =>
+      have head : m.requirements.val[(⟨0, by decide⟩ : Std.Usize).val]? = some r := by
+        rw [reqs]; rfl
+      have idx := SchemaRules.index_known head
+      obtain ⟨same, test, iff⟩ := SchemaRules.target_same r.binding.target c.target
+      obtain ⟨isRes, check, res⟩ := resource_target c.target
+      have searchIdx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.Requirement)
+          m.requirements (⟨0, by decide⟩ : Std.Usize) = .ok r := by
+        exact idx
+      by_cases key : r.permission.key = c.permission.key <;> cases same <;> cases isRes <;>
+        cases h : c.address <;>
+        simp [Tests, searchIdx, test, ← iff, check, ← res, key_ne, key, List.head?]
+
+def PointPreview (rules : List policy.Rule) (key : Str) (n : name.Name) (errors : policy.ErrorPolicy) :
+    policy.Preview → Prop
+  | .Refuse => Decision.Refused rules key n errors
+  | .Pending => ¬ Decision.Refused rules key n errors ∧ ¬ Decision.Established rules key n
+  | .Allowed => Decision.Established rules key n
+
+theorem point_preview (rules : Slice policy.Rule) (key : Str) (n : name.Name) (errors : policy.ErrorPolicy) :
+    Gives Eq (policy.preview rules key n errors) (PointPreview rules.val key n errors) := by
+  obtain ⟨v, run, refused, allowed, pending⟩ := Decision.screening rules key n errors
+  refine ⟨v, v, run, rfl, fun q => ?_⟩
+  cases q with
+  | Refuse => exact refused.symm.trans eq_comm
+  | Allowed => exact allowed.symm.trans eq_comm
+  | Pending => exact pending.symm.trans eq_comm
+
+/-- Search may refuse with a public covering forbid; other wildcard
+    Search checks and wildcard resource checks remain for the handler.
+    A uniform parent check requires a proof over the full range. -/
+def MethodPreview (m : descriptor.Method) (c : request.Check) (rules : List policy.Rule)
+    (errors : policy.ErrorPolicy) (view : policy.Preview) : Prop :=
+  match c.address with
+  | .Concrete n => PointPreview rules c.permission.key n errors view
+  | .Wildcard p =>
+    let campaign := CoveringForbid rules c.permission.key p errors
+    let all := Universal rules c.permission.key p
+    match view with
+    | .Refuse => (SearchCheck m c ∧ campaign) ∨
+        (¬ SearchCheck m c ∧ ¬ ResourceTarget c.target ∧ ¬ all)
+    | .Pending => (SearchCheck m c ∧ ¬ campaign) ∨
+        (¬ SearchCheck m c ∧ ResourceTarget c.target)
+    | .Allowed => ¬ SearchCheck m c ∧ ¬ ResourceTarget c.target ∧ all
+  | _ => view = .Refuse
+
+theorem method_check_preview (m : descriptor.Method) (c : request.Check)
+    (rs : Slice policy.Rule) (errors : policy.ErrorPolicy) :
+    Gives Eq (server.method_check_preview m c rs errors) (MethodPreview m c rs.val errors) := by
+  unfold server.method_check_preview MethodPreview
+  cases addr : c.address with
+  | Concrete n => simpa [addr, alloc.string.String.deref, alloc.string.String.as_str]
+      using point_preview rs c.permission.key n errors
+  | Wildcard p =>
+    obtain ⟨search, test, searchSpec⟩ := search_check m c
+    obtain ⟨isRes, resource, targetSpec⟩ := resource_target c.target
+    obtain ⟨forbid, cover, forbidSpec⟩ := covering_forbid rs c.permission.key p errors
+    obtain ⟨all, run, allSpec⟩ := universal rs c.permission.key p
+    cases search <;> cases isRes <;> cases forbid <;> cases all <;>
+      simp only [test, resource, cover, run, bind_ok, Bool.false_eq_true, ite_false, ite_true] <;>
+      refine (ret rfl).same (fun q => ?_) <;> cases q <;>
+      simp [← searchSpec, ← targetSpec, ← forbidSpec, ← allSpec]
+  | _ => simp only [addr]; exact ret rfl
+
+def Withheld (m : descriptor.Method) (c : request.Check) (bs : Slice policy.document.Boundary) : Prop :=
+  match c.address with
+  | .Wildcard p => ¬ SearchCheck m c ∧ ¬ ResourceTarget c.target ∧ PrivateBelow bs c.permission.key p
+  | _ => False
+
+theorem withheld (m : descriptor.Method) (c : request.Check) (bs : Slice policy.document.Boundary) :
+    Tests (server.is_withheld m c bs) (Withheld m c bs) := by
+  unfold server.is_withheld Withheld
+  cases c.address with
+  | Wildcard p =>
+    obtain ⟨search, test, searchSpec⟩ := search_check m c
+    obtain ⟨isRes, resource, targetSpec⟩ := resource_target c.target
+    obtain ⟨privateBelow, probe, privSpec⟩ := private_below bs c.permission.key p
+    cases search <;> cases isRes <;> cases privateBelow <;>
+      simp [Tests, test, resource, probe, ← searchSpec, ← targetSpec, ← privSpec]
+  | _ => exact ⟨false, rfl, by simp⟩
+
+end AuthzProof.Enforcement

@@ -24,9 +24,8 @@ cargo test --locked --offline --test supplemental
   name vectors, binary/JSON request cases, response JSON traps, timestamp
   vectors and gateway invalid-segment vectors. Expectations are derived from
   the written contracts, never replayed from older projects' PASS labels.
-- `properties.rs` — `proptest` properties with shrinking plus deterministic
-  mutation loops seeded from the corpus. The mutation loops verify totality
-  and invariants for malformed and truncated bytes across names, revision
+- `properties.rs` — reproducible byte streams and deterministic mutation
+  loops seeded from the corpus. These exercise malformed and truncated bytes across names, revision
   tokens, descriptor sets, response decoders and server request decoding.
 
 ## Fixtures and dependencies
@@ -40,5 +39,4 @@ matching descriptor checkout/install). The minimal `walkthrough.proto` and
 `GOOGLEAPIS`, so their descriptor bytes depend only on `stub_google`,
 `proto/authz`, and the protobuf install.
 
-Dev-only dependencies are pinned in `Cargo.toml`. Unlike regular dependencies,
-dev dependencies are allowed, as they don't need to be translated to Lean.
+The library and its tests have no external crate dependencies.

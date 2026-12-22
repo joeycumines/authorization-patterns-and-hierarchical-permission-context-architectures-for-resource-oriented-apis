@@ -1,482 +1,297 @@
 module
-public import AuthzProof.RequestPaths
-public import AuthzProof.NameParse
-public import AuthzProof.Pattern
-public import AuthzProof.Text
+public import AuthzProof.AddressBindingRanges
 
-/-! Every supplied name is resolved, placed and reported, whatever its bytes.
-
-    A name's weight is its bytes and one separator for each segment. Resolving
-    indirect prefixes replaces them with canonical names, which are short, so
-    the result weighs little more than what was supplied. -/
-
+/-! Address binding keeps the supplied spelling for diagnostics, while the
+    policy check uses the resolved address or its declared parent. -/
 @[expose] public section
--- The pinned Aeneas triples use Std.Do. The replacement vcgen expects Std.WP.
-set_option linter.deprecated.syntax false
-open Aeneas.Bounded authz Std.Do
-
+open Aeneas.Bounded authz alloc.vec
 namespace AuthzProof.RequestAddress
-open Triple RequestPaths
+open PlanPlaces PlanNames PlanAddress AddressBindingRanges
 
-/-- The bytes of the segments, counting one separator after each. -/
-def weight (xs : List name.Text) : Nat := (xs.map fun t => t.val.length + 1).sum
+def EmptyAliases : alias.Aliases → Prop
+  | .Verified entries => entries.val = []
+  | .Advisory hints => hints.val = []
 
-@[simp, grind =] theorem weight_nil : weight [] = 0 := rfl
-@[simp, grind =] theorem weight_cons (x xs) : weight (x :: xs) = x.val.length + 1 + weight xs := by
-  simp [weight]
-@[simp, grind =] theorem weight_append (xs ys) : weight (xs ++ ys) = weight xs + weight ys := by
-  simp [weight]
-@[grind! .] theorem length_le_weight (xs) : xs.length ≤ weight xs := by
-  induction xs with
-  | nil => simp
-  | cons x xs ih => simp; omega
-theorem weight_take_succ {xs : List name.Text} {i : Nat} {t} (h : xs[i]? = some t) :
-    weight (xs.take (i + 1)) = weight (xs.take i) + t.val.length + 1 := by
-  rw [List.take_add_one, h, weight_append]; simp; omega
-theorem weight_take_le (xs : List name.Text) (i : Nat) : weight (xs.take i) ≤ weight xs := by
-  conv => rhs; rw [← List.take_append_drop i xs, weight_append]
+theorem empty_aliases (input : alias.Aliases) :
+    ∃ b, alias.Aliases.is_empty input = .ok b ∧ (b = true ↔ EmptyAliases input) := by
+  cases input with
+  | Verified entries =>
+    exact ⟨_,Primitives.slice_is_empty_exact entries,by simp [EmptyAliases]⟩
+  | Advisory hints =>
+    exact ⟨_,Primitives.slice_is_empty_exact hints,by simp [EmptyAliases]⟩
+
+def IsAdvisory : alias.Aliases → Bool
+  | .Verified _ => false
+  | .Advisory _ => true
+
+def Routed (b : descriptor.Binding) (aliases : alias.Aliases) (r : alias.Resolution)
+    (a : request.Address) : Prop :=
+  if r.unknown then a = .Unknown
+  else if r.missing.val = [] then Located b (spelling r.segments.val) a
+  else Candidate b r.segments.val r.missing.val (IsAdvisory aliases) a
+
+open scoped Classical in
+def ResolvedName (b : descriptor.Binding) (supplied : List Std.U8) (aliases : alias.Aliases)
+    (out : request.Located) : Prop :=
+  if EmptyAliases aliases ∨ 65536 < supplied.length then
+    out.indirect = false ∧ Located b supplied out.address
+  else ∃ parts : List Str, parts.map NameFields.octets = supplied.splitOn Slash ∧
+    if 256 < parts.length then out.indirect = false ∧ out.address = .Unbound
+    else ∃ resolution, Resolved aliases parts resolution ∧
+      out.indirect = resolution.indirect ∧ Routed b aliases resolution out.address
+
+theorem wildcard_capacity (b : descriptor.Binding)
+    (size : b.wildcard_variables.val.length ≤ 16777216 * 16777216) :
+    b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size :=
+  Nat.lt_of_le_of_lt (Nat.add_le_add_right size 256) (by decide)
+
+/-- A live `Vec<String>` occupies an interval of 24-byte elements on the
+    pinned target. Its byte size is bounded by `isize::MAX`. -/
+theorem wildcard_capacity_of_live_vector (b : descriptor.Binding)
+    (live : 24 * b.wildcard_variables.val.length ≤ 9223372036854775807) :
+    b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size := by
+  have word : 9223372036854776063 < UScalarTy.Usize.size := by decide
   omega
 
-/-- The weight of the longest name `Name` can hold. -/
-def nameWeight : Nat := 65537
-
-/-- Every name an alias resolves to is one the library could have parsed. -/
-def Aliases (aliases : List alias.Alias) : Prop :=
-  ∀ a ∈ aliases, ∀ n, a.resolved = some n → weight n.segments.val ≤ nameWeight
-
-/-- Room for a supplied text, the names it may resolve to, and separators. -/
-def Fits (n : Nat) : Prop := n + 2 * nameWeight < UScalarTy.Usize.size
-
-theorem fits_iff (n : Nat) : Fits n ↔ n + 131074 < UScalarTy.Usize.size := Iff.rfl
-
-theorem len_eq {α : Type} (a : Slice α) : (Slice.len a).val = a.val.length := Slice.len_val a
-grind_pattern len_eq => Slice.len a
-attribute [local grind =] Option.isNone_iff_eq_none
-
-/-! ## Copies -/
-
-theorem copied {α : Type} {r : Aeneas.Bounded.Result α} {a : α} (h : r = .ok a)
-    {Q : PostCond α Triple.Shape} : ⦃Q.1 a⦄ r ⦃Q⦄ := by subst h; exact fun h => h
-
-theorem atom_clone (a : domain.Atom) : domain.Atom.Insts.CoreCloneClone.clone a = .ok a := by
-  cases a <;> simp [domain.Atom.Insts.CoreCloneClone.clone, textClone]
-
-theorem pattern_clone (p : domain.Pattern) : domain.Pattern.Insts.CoreCloneClone.clone p = .ok p := by
-  have h : alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone p.atoms = .ok p.atoms :=
-    alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => atom_clone a
-  simp [domain.Pattern.Insts.CoreCloneClone.clone, h]
-
-theorem permission_clone (p : descriptor.Permission) :
-    descriptor.Permission.Insts.CoreCloneClone.clone p = .ok p := by
-  simp only [descriptor.Permission.Insts.CoreCloneClone.clone, textClone,
-    descriptor.AccessClass.Insts.CoreCloneClone.clone, core.clone.impls.CloneBool.clone, lift, bind_ok]
-
-theorem target_clone (t : descriptor.Target) :
-    descriptor.Target.Insts.CoreCloneClone.clone t = .ok t := by
-  cases t <;> simp [descriptor.Target.Insts.CoreCloneClone.clone, textClone]
-
-@[spec] theorem atom_clone_spec (a : domain.Atom) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 a⦄ domain.Atom.Insts.CoreCloneClone.clone a ⦃Q⦄ := copied (atom_clone a)
-@[spec] theorem pattern_clone_spec (p : domain.Pattern) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 p⦄ domain.Pattern.Insts.CoreCloneClone.clone p ⦃Q⦄ := copied (pattern_clone p)
-@[spec] theorem permission_clone_spec (p : descriptor.Permission) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 p⦄ descriptor.Permission.Insts.CoreCloneClone.clone p ⦃Q⦄ := copied (permission_clone p)
-@[spec] theorem target_clone_spec (t : descriptor.Target) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 t⦄ descriptor.Target.Insts.CoreCloneClone.clone t ⦃Q⦄ := copied (target_clone t)
-@[spec] theorem name_clone_spec (n : name.Name) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 n⦄ name.Name.Insts.CoreCloneClone.clone n ⦃Q⦄ := copied (nameClone n)
-@[spec] theorem atoms_clone_spec (v : alloc.vec.Vec domain.Atom) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 v⦄ alloc.vec.CloneVec.clone domain.Atom.Insts.CoreCloneClone v ⦃Q⦄ :=
-  copied (alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => atom_clone a)
-@[spec] theorem patterns_clone_spec (v : alloc.vec.Vec domain.Pattern) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 v⦄ alloc.vec.CloneVec.clone domain.Pattern.Insts.CoreCloneClone v ⦃Q⦄ :=
-  copied (alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => pattern_clone a)
-@[spec] theorem texts_clone_spec (v : alloc.vec.Vec name.Text) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 v⦄ alloc.vec.CloneVec.clone name.Text.Insts.CoreCloneClone v ⦃Q⦄ :=
-  copied (alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => textClone a)
-
-/-! ## Names -/
-
-@[spec] theorem text_ne_spec (a b : name.Text) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 (!decide (a = b))⦄
-    core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText a b ⦃Q⦄ := by
-  apply copied
-  rw [Primitives.trait_ne_exact]
-  simp only [textEquality a b]
-
-@[spec] theorem segments_spec (n : name.Name) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 n.segments⦄ name.Name.impl.segments n ⦃Q⦄ := copied (nameSegments n)
-@[spec] theorem root_spec {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 ⟨alloc.vec.Vec.new _⟩⦄ name.Name.root ⦃Q⦄ := copied rfl
-@[spec] theorem parent_spec (n : name.Name) : ⦃⌜True⌝⦄ name.Name.parent n
-    ⦃⇓ p => ⌜weight p.segments.val ≤ weight n.segments.val⌝⦄ :=
-  total_iff.mpr fun _ => ⟨_, nameParent n, weight_take_le _ _⟩
-@[spec] theorem name_eq_spec (a b : name.Name) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 (decide (a.segments.val = b.segments.val))⦄
-    name.Name.Insts.CoreCmpPartialEqName.eq a b ⦃Q⦄ := copied (nameEquality a b)
-@[spec] theorem name_parse_spec (s : Slice Std.U8) :
-    ⦃⌜True⌝⦄ name.Name.parse s ⦃⇓ _ => ⌜True⌝⦄ := by
-  obtain ⟨r, h, _⟩ := NameParse.total utf8Test s
-  exact total_iff.mpr fun _ => ⟨r, h, trivial⟩
-
-@[spec] theorem matches_spec (p : domain.Pattern) (n : name.Name) :
-    ⦃⌜True⌝⦄ domain.Pattern.matches p n ⦃⇓ b => ⌜b = true ↔ Hierarchy.Binds p n⌝⦄ :=
-  total_iff.mpr fun _ => Hierarchy.pattern_matches p n
-
-@[spec] theorem overlaps_spec (p q : domain.Pattern) :
-    ⦃⌜True⌝⦄ domain.Pattern.overlaps p q ⦃⇓ _ => ⌜True⌝⦄ :=
-  total_iff.mpr fun _ => have ⟨b, h, _⟩ := Hierarchy.pattern_overlaps p q; ⟨b, h, trivial⟩
-
-@[spec] theorem pattern_parent_spec (p : domain.Pattern) :
-    ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parent p
-    ⦃⇓ q => ⌜q.atoms.val.length ≤ p.atoms.val.length⌝⦄ :=
-  total_iff.mpr fun _ => ⟨_, pattern_parent p, List.length_take_le' ..⟩
-
-@[spec] theorem text_join_spec (a : name.Text) (s : Str) (b : name.Text) :
-    ⦃⌜a.val.length + s.bytes.val.length + b.val.length < UScalarTy.Usize.size⌝⦄
-    name.Text.join a s b
-    ⦃⇓ r => ⌜r.val = a.val ++ s.bytes.val ++ b.val⌝⦄ :=
-  total_iff.mpr fun h => Text.join a s b h
-
-@[spec] theorem parts_spec (t : name.Text) :
-    ⦃⌜t.val.length + 1 < UScalarTy.Usize.size⌝⦄ name.Text.parts t
-    ⦃⇓ out => ⌜weight out.val = t.val.length + 1⌝⦄ := by
-  refine total_iff.mpr fun room => total (P := True) ?_ trivial
-  have walk := loop_total
-    (body := fun (s : core.slice.iter.Iter Std.U8 × alloc.vec.Vec name.Text × alloc.vec.Vec Std.U8) =>
-      name.Text.parts_loop.body s.1 s.2.1 s.2.2)
-    (fun s => weight s.2.1.val + s.2.2.val.length + s.1.remaining.length = t.val.length)
-    (fun s => s.1.remaining.length)
-    (fun r => weight r.1.val + r.2.val.length = t.val.length)
-    (by
-      rintro ⟨it, parts, cur⟩ inv
-      dsimp only at inv ⊢
-      unfold name.Text.parts_loop.body
-      mvcgen <;> grind)
-    (⟨t.val⟩, alloc.vec.Vec.new _, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  unfold name.Text.parts name.Text.parts_loop
-  mvcgen [walk] <;> grind
-
-/-! ## Indirect prefixes -/
-
-@[spec] theorem names_segments_spec (n : name.Name) (segments : Slice name.Text) :
-    ⦃⌜True⌝⦄ alias.names_segments n segments ⦃⇓ _ => ⌜True⌝⦄ := by
-  have len := n.segments.bound
-  have walk (same : n.segments.val.length = segments.val.length) := loop_total
-    (body := fun i => alias.names_segments_loop.body segments n.segments i)
-    (fun i => i.val ≤ n.segments.val.length) (fun i => n.segments.val.length - i.val)
-    (fun _ => True)
-    (by
-      intro i hi
-      unfold alias.names_segments_loop.body
-      mvcgen <;> grind)
-    ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind)
-  unfold alias.names_segments alias.names_segments_loop
-  mvcgen [walk] <;> grind
-
-@[spec] theorem find_spec (aliases : Slice alias.Alias) (written canonical : Slice name.Text) :
-    ⦃⌜True⌝⦄ alias.find aliases written canonical
-    ⦃⇓ r => ⌜∀ a, r = some a → a ∈ aliases.val⌝⦄ := by
-  have walk := loop_total (body := fun it => alias.find_loop.body written canonical it)
-    (fun it => ∀ a ∈ it.remaining, a ∈ aliases.val) (fun it => it.remaining.length)
-    (fun r => ∀ a, r = some a → a ∈ aliases.val)
-    (by
-      intro it inv
-      unfold alias.find_loop.body
-      mvcgen <;> grind)
-    ⟨aliases.val⟩ (fun _ h => h) (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem copy_segments_spec (segments : Slice name.Text) :
-    ⦃⌜True⌝⦄ alias.copy_segments segments ⦃⇓ out => ⌜out.val = segments.val⌝⦄ := by
-  have len := segments.bound
-  have walk := loop_total
-    (body := fun (s : core.slice.iter.Iter name.Text × alloc.vec.Vec name.Text) =>
-      alias.copy_segments_loop.body s.1 s.2)
-    (fun s => s.2.val ++ s.1.remaining = segments.val) (fun s => s.1.remaining.length)
-    (fun out => out.val = segments.val)
-    (by
-      rintro ⟨it, copy⟩ inv
-      dsimp only at inv ⊢
-      have total := congrArg List.length inv
-      unfold alias.copy_segments_loop.body
-      mvcgen <;> grind)
-    (⟨segments.val⟩, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem alias_step_spec (aliases : Slice alias.Alias) (written : Slice name.Text)
-    (state : alias.Resolution) :
-    ⦃⌜Aliases aliases.val ∧ state.missing = none⌝⦄ alias.step aliases written state
-    ⦃⇓ r => ⌜(r.segments = state.segments ∨
-        (r.missing = none ∧ weight r.segments.val ≤ nameWeight))⌝⦄ := by
-  refine total_iff.mpr fun ⟨short, seen⟩ => total (P := True) ?_ trivial
-  unfold Aliases at short
-  unfold alias.step
-  mvcgen <;> grind
-
-/-- What is left to write out after resolving a name. -/
-structure Resolved (supplied : List name.Text) (segments : List name.Text)
-    (missing : Option Std.Usize) : Prop where
-  small : weight segments ≤ nameWeight + weight supplied
-  inside : ∀ i, missing = some i → i.val < segments.length
-
-@[spec] theorem resolve_spec (aliases : Slice alias.Alias) (supplied : Slice name.Text) :
-    ⦃⌜Aliases aliases.val ∧ Fits (weight supplied.val)⌝⦄ alias.resolve aliases supplied
-    ⦃⇓ r => ⌜Resolved supplied.val r.segments.val r.missing⌝⦄ := by
-  refine total_iff.mpr fun ⟨short, room⟩ => total (P := True) ?_ trivial
-  rw [fits_iff] at room
-  have len := supplied.bound
-  have walk := loop_total
-    (body := fun (s : alloc.vec.Vec name.Text × Bool × Bool × Option Std.Usize ×
-        alloc.vec.Vec name.Text × Std.Usize) =>
-      alias.resolve_loop.body aliases supplied s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2.1 s.2.2.2.2.2)
-    (fun s => s.2.2.2.2.2.val ≤ supplied.val.length ∧ s.2.2.2.2.1.val.length = s.2.2.2.2.2.val ∧
-      weight s.1.val ≤ nameWeight + weight (supplied.val.take s.2.2.2.2.2.val) ∧
-      ∀ i, s.2.2.2.1 = some i → i.val < s.1.val.length)
-    (fun s => supplied.val.length - s.2.2.2.2.2.val)
-    (fun r => Resolved supplied.val r.1.val r.2.2.2)
-    (by
-      rintro ⟨v, b, b1, o, written, i⟩ ⟨hi, hw, small, inside⟩
-      dsimp only at hi hw small inside ⊢
-      have next := fun t => weight_take_succ (xs := supplied.val) (i := i.val) (t := t)
-      have now := weight_take_le supplied.val i.val
-      have later := weight_take_le supplied.val (i.val + 1)
-      have wide : nameWeight = 65537 := rfl
-      unfold alias.resolve_loop.body
-      mvcgen <;> grind [Resolved])
-    (alloc.vec.Vec.new _, false, true, none, alloc.vec.Vec.new _, ⟨0, by decide⟩) (by simp)
-    (by simp only [LoopBound.steps]; grind)
-  unfold alias.resolve alias.resolve_loop
-  mvcgen [walk] <;> grind
-
-@[spec] theorem alias_join_spec (segments : Slice name.Text) :
-    ⦃⌜weight segments.val < UScalarTy.Usize.size⌝⦄ alias.join segments
-    ⦃⇓ r => ⌜r.val.length ≤ weight segments.val⌝⦄ := by
-  refine total_iff.mpr fun room => total (P := True) ?_ trivial
-  have len := segments.bound
-  have walk (first : name.Text) (empty : first.val = []) := loop_total
-    (body := fun (s : name.Text × Std.Usize) => alias.join_loop.body segments s.1 s.2)
-    (fun s => s.2.val ≤ segments.val.length ∧
-      s.1.val.length + (if s.2.val = 0 then 0 else 1) ≤ weight (segments.val.take s.2.val))
-    (fun s => segments.val.length - s.2.val)
-    (fun r => r.val.length ≤ weight segments.val)
-    (by
-      rintro ⟨joined, i⟩ ⟨hi, small⟩
-      dsimp only at hi small ⊢
-      have next := fun t => weight_take_succ (xs := segments.val) (i := i.val) (t := t)
-      have now := weight_take_le segments.val i.val
-      have later := weight_take_le segments.val (i.val + 1)
-      have zero : i.val = 0 → i = ⟨0, by decide⟩ := fun e => UScalar.val_inj e
-      have one : (Str.ofBytes [47]).bytes.val.length = 1 := rfl
-      unfold alias.join_loop.body
-      mvcgen <;> grind)
-    (first, ⟨0, by decide⟩) (by simp [empty])
-    (by simp only [LoopBound.steps]; grind)
-  unfold alias.join alias.join_loop
-  mvcgen [walk]
-
-/-! ## Placing a name in the binding's patterns -/
-
-@[spec] theorem segment_spec (s : Slice Std.U8) :
-    ⦃⌜True⌝⦄ name.valid_segment s ⦃⇓ b => ⌜b = true ↔ Segment s.val⌝⦄ :=
-  total_iff.mpr fun _ => segmentTest s
-
-@[spec] theorem allowed_spec (open_ : Slice name.Text) (t : name.Text) :
-    ⦃⌜True⌝⦄ request.allowed open_ t ⦃⇓ _ => ⌜True⌝⦄ := by
-  have walk := loop_total (body := fun it => request.allowed_loop.body t it)
-    (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
-    (by
-      intro it _
-      unfold request.allowed_loop.body
-      mvcgen <;> grind)
-    ⟨open_.val⟩ trivial (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem restrict_spec (p : domain.Pattern) (parts open_ : Slice name.Text) :
-    ⦃⌜True⌝⦄ request.restrict p parts open_ ⦃⇓ _ => ⌜True⌝⦄ := by
-  have len := p.atoms.bound
-  have walk (same : parts.val.length = p.atoms.val.length) := loop_total
-    (body := fun (s : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Atom) =>
-      request.restrict_loop.body p.atoms open_ s.1 s.2)
-    (fun s => s.2.val.length + s.1.remaining.length = p.atoms.val.length)
-    (fun s => s.1.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨it, atoms⟩ inv
-      dsimp only at inv ⊢
-      unfold request.restrict_loop.body
-      mvcgen <;> grind)
-    (⟨parts.val⟩, alloc.vec.Vec.new _) (by simpa using same) (Nat.lt_succ_self _)
-  unfold request.restrict request.restrict_loop
-  mvcgen [walk] <;> grind
-
-@[spec] theorem widen_spec (p : domain.Pattern) (segments : Slice name.Text) (i : Std.Usize) :
-    ⦃⌜True⌝⦄ request.widen p segments i ⦃⇓ _ => ⌜True⌝⦄ := by
-  unfold request.widen
-  mvcgen <;> grind
-
-@[spec] theorem root_parent_spec (ps : Slice domain.Pattern) :
-    ⦃⌜True⌝⦄ request.root_parent ps ⦃⇓ _ => ⌜True⌝⦄ := by
-  have walk := loop_total (body := fun it => request.root_parent_loop.body it)
-    (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
-    (by
-      intro it _
-      unfold request.root_parent_loop.body
-      mvcgen <;> grind)
-    ⟨ps.val⟩ trivial (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem concrete_spec (ps : Slice domain.Pattern) (n : name.Name) :
-    ⦃⌜True⌝⦄ request.concrete ps n ⦃⇓ _ => ⌜True⌝⦄ := by
-  have walk := loop_total (body := fun it => request.concrete_loop.body n it)
-    (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
-    (by
-      intro it _
-      unfold request.concrete_loop.body
-      mvcgen <;> grind)
-    ⟨ps.val⟩ trivial (Nat.lt_succ_self _)
-  exact walk
-
-@[spec] theorem locate_spec (b : descriptor.Binding) (supplied : name.Text) :
-    ⦃⌜supplied.val.length + 1 < UScalarTy.Usize.size⌝⦄ request.locate b supplied
-    ⦃⇓ _ => ⌜True⌝⦄ := by
-  refine total_iff.mpr fun room => total (P := True) ?_ trivial
-  have walk (parts) := loop_total
-    (body := fun it => request.locate_loop.body b.wildcard_variables parts it)
-    (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
-    (by
-      intro it _
-      unfold request.locate_loop.body
-      mvcgen <;> grind)
-    ⟨b.patterns.deref.val⟩ trivial (Nat.lt_succ_self _)
-  unfold request.locate request.locate_loop
-  mvcgen [walk] <;> grind
-
-@[spec] theorem candidates_spec (b : descriptor.Binding) (segments : Slice name.Text)
-    (missing : Std.Usize) :
-    ⦃⌜missing.val < segments.val.length⌝⦄ request.candidates b segments missing
-    ⦃⇓ _ => ⌜True⌝⦄ := by
-  refine total_iff.mpr fun inside => total (P := True) ?_ trivial
-  have len := segments.bound
-  have count := b.patterns.bound
-  have ranges (widened) := loop_total
-    (body := fun (s : core.slice.iter.Iter domain.Pattern × alloc.vec.Vec domain.Pattern) =>
-      request.candidates_loop0_loop0.body missing widened s.1 s.2)
-    (fun s => s.2.val.length + s.1.remaining.length ≤ b.patterns.val.length)
-    (fun s => s.1.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨it, out⟩ inv
-      dsimp only at inv ⊢
-      unfold request.candidates_loop0_loop0.body
-      mvcgen <;> grind)
-    (⟨b.patterns.deref.val⟩, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  have every (out : alloc.vec.Vec domain.Pattern) (none : out.val = []) := loop_total
-    (body := fun (s : core.slice.iter.Iter domain.Pattern × alloc.vec.Vec domain.Pattern) =>
-      request.candidates_loop0_loop1.body s.1 s.2)
-    (fun s => s.2.val.length + s.1.remaining.length ≤ b.patterns.val.length)
-    (fun s => s.1.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨it, out⟩ inv
-      dsimp only at inv ⊢
-      unfold request.candidates_loop0_loop1.body
-      mvcgen <;> grind)
-    (⟨b.patterns.deref.val⟩, out) (by simp [none]) (Nat.lt_succ_self _)
-  have walk := loop_total
-    (body := fun (s : alloc.vec.Vec name.Text × Std.Usize) =>
-      request.candidates_loop0.body b segments missing s.1 s.2)
-    (fun s => s.2.val ≤ segments.val.length ∧ s.1.val.length = s.2.val)
-    (fun s => segments.val.length - s.2.val) (fun _ => True)
-    (by
-      rintro ⟨widened, i⟩ ⟨hi, same⟩
-      dsimp only at hi same ⊢
-      unfold request.candidates_loop0.body request.candidates_loop0_loop0
-        request.candidates_loop0_loop1
-      mvcgen [ranges, every] <;> grind)
-    (alloc.vec.Vec.new _, ⟨0, by decide⟩) (by simp)
-    (by simp only [LoopBound.steps]; grind)
-  exact walk
-
-@[spec] theorem resolve_name_spec (b : descriptor.Binding) (supplied : name.Text)
-    (aliases : Slice alias.Alias) :
-    ⦃⌜Aliases aliases.val ∧ Fits (supplied.val.length + 1)⌝⦄
-    request.resolve_name b supplied aliases ⦃⇓ _ => ⌜True⌝⦄ := by
-  refine total_iff.mpr fun ⟨short, room⟩ => total (P := True) ?_ trivial
-  have wide : nameWeight = 65537 := rfl
-  have fits := room
-  rw [fits_iff] at room
+theorem resolve_name_exact (b : descriptor.Binding) (s : Str) (aliases : alias.Aliases)
+    (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
+    (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) :
+    ∃ out, request.resolve_name b s aliases = .ok out ∧
+      ResolvedName b s.bytes.val aliases out ∧ Real out.address := by
+  classical
+  obtain ⟨empty,check,emptyIff⟩ := empty_aliases aliases
+  have direct (why : EmptyAliases aliases ∨ 65536 < s.bytes.val.length) :
+      ∃ a, request.locate b s = .ok a ∧
+        ResolvedName b s.bytes.val aliases ⟨a,false⟩ ∧ Real a := by
+    obtain ⟨a,call,law⟩ := locate_exact b s valid
+    exact ⟨a,call,by simp [ResolvedName,why,law],PlanAddress.Located.real law⟩
   unfold request.resolve_name
-  mvcgen <;> grind [Resolved]
+  rw [check,bind_ok]
+  cases empty
+  · have nonempty : ¬ EmptyAliases aliases := fun h => Bool.false_ne_true (emptyIff.mpr h)
+    have long : s.bytes.len > (⟨65536,by decide⟩ : Std.Usize) ↔ 65536 < s.bytes.val.length := by
+      change 65536 < s.bytes.len.val ↔ _
+      rw [Slice.len_val]
+    simp only [Bool.false_eq_true,ite_false,alloc.string.String.len,core.str.Str.len,bind_ok]
+    by_cases large : 65536 < s.bytes.val.length
+    · obtain ⟨a,call,law,real⟩ := direct (.inr large)
+      exact ⟨⟨a,false⟩,by simp [long.mpr large,call],law,real⟩
+    have fits : ¬ s.bytes.len > (⟨65536,by decide⟩ : Std.Usize) := mt long.mp large
+    obtain ⟨parts,split,bytes,weightEq,allValid⟩ := parts_exact s valid (Nat.le_of_not_gt large)
+    simp only [ite_eq_right fits,alloc.string.String.deref,alloc.string.String.as_str,bind_ok,split]
+    have deep : parts.len > (⟨256,by decide⟩ : Std.Usize) ↔ 256 < parts.val.length := by
+      change 256 < parts.len.val ↔ _
+      rw [Vec.len_val]
+    have indirectCase : ¬ (EmptyAliases aliases ∨ 65536 < s.bytes.val.length) :=
+      fun h => h.elim nonempty large
+    by_cases many : 256 < parts.val.length
+    · exact ⟨⟨.Unbound,false⟩,by simp [deep.mpr many],
+        by simp only [ResolvedName,ite_eq_right indirectCase]; exact ⟨parts.val,bytes,by simp [many]⟩,
+        trivial⟩
+    have short : ¬ parts.len > (⟨256,by decide⟩ : Std.Usize) := mt deep.mp many
+    have weightBound : weight parts.val ≤ 65537 := by omega
+    obtain ⟨r,call,trace,bounds⟩ := resolve_exact aliases targets parts weightBound (Nat.le_of_not_gt many) allValid
+    simp only [ite_eq_right short,Vec.deref_eq,call,bind_ok]
+    have publish (a : request.Address) (routed : Routed b aliases r a) :
+        ResolvedName b s.bytes.val aliases ⟨a,r.indirect⟩ := by
+      simp only [ResolvedName,ite_eq_right indirectCase]
+      exact ⟨parts.val,bytes,by rw [ite_eq_right many]; exact ⟨r,trace,rfl,routed⟩⟩
+    have space : weight r.segments.val < UScalarTy.Usize.size := by
+      have enough : 131074 < UScalarTy.Usize.size := by decide
+      have := bounds.weight_le
+      omega
+    by_cases unknown : r.unknown = true
+    · exact ⟨⟨.Unknown,r.indirect⟩,by simp [unknown],publish _ (by simp [Routed,unknown]),trivial⟩
+    by_cases gaps : r.missing.val = []
+    · obtain ⟨joined,join,spelled,utf8⟩ := join_exact r.segments space bounds.utf8
+      obtain ⟨a,loc,law⟩ := locate_exact b joined utf8
+      exact ⟨⟨a,r.indirect⟩,by simp [unknown,Vec.is_empty,gaps,join,loc],
+        publish _ (by simpa [Routed,unknown,gaps,← spelled] using law),PlanAddress.Located.real law⟩
+    · have inside : ∀ i ∈ r.missing.val, i.val < r.segments.val.length := fun i hi =>
+        bounds.gaps.2 i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
+      have room : b.wildcard_variables.val.length + r.missing.val.length < UScalarTy.Usize.size := by
+        have := bounds.gaps_le
+        omega
+      obtain ⟨a,candidate,spec⟩ :=
+        candidates_exact b r.segments r.missing (IsAdvisory aliases) inside bounds.gaps.1 bounds.utf8 space room
+      refine ⟨⟨a,r.indirect⟩,?_,publish _ (by simpa [Routed,unknown,gaps] using spec),Candidate.real spec⟩
+      cases aliases <;> simp [unknown,Vec.is_empty,gaps,IsAdvisory] at candidate ⊢ <;> simp [candidate]
+  · obtain ⟨a,call,law,real⟩ := direct (.inl (emptyIff.mp rfl))
+    exact ⟨⟨a,false⟩,by simp [call],law,real⟩
 
-/-! ## The target a check is made against -/
+theorem Routed.unique {b aliases r x y} (hx : Routed b aliases r x) (hy : Routed b aliases r y) :
+    x = y := by
+  unfold Routed at hx hy
+  by_cases unknown : r.unknown = true
+  · rw [ite_eq_left unknown] at hx hy
+    exact hx.trans hy.symm
+  simp only [ite_eq_right unknown] at hx hy
+  by_cases empty : r.missing.val = []
+  · rw [ite_eq_left empty] at hx hy
+    exact hx.unique hy
+  · rw [ite_eq_right empty] at hx hy
+    exact hx.unique hy
 
-@[spec] theorem parent_patterns_spec (ps : Slice domain.Pattern) :
-    ⦃⌜True⌝⦄ request.parent_patterns ps ⦃⇓ out => ⌜out.val.length ≤ ps.val.length⌝⦄ := by
-  have len := ps.bound
-  have seen (out : alloc.vec.Vec domain.Pattern) (parent : domain.Pattern) := loop_total
-    (body := fun j => request.parent_patterns_loop0_loop0.body out parent j)
-    (fun j => j.val ≤ out.val.length) (fun j => out.val.length - j.val) (fun _ => True)
-    (by
-      intro j hj
-      have len := out.bound
-      unfold request.parent_patterns_loop0_loop0.body
-      mvcgen
-      all_goals first | grind | trace_state)
-    ⟨0, by decide⟩ (by simp) (by simp only [LoopBound.steps]; grind [out.bound])
-  have walk := loop_total
-    (body := fun (s : alloc.vec.Vec domain.Pattern × Std.Usize) =>
-      request.parent_patterns_loop0.body ps s.1 s.2)
-    (fun s => s.2.val ≤ ps.val.length ∧ s.1.val.length ≤ s.2.val)
-    (fun s => ps.val.length - s.2.val) (fun out => out.val.length ≤ ps.val.length)
-    (by
-      rintro ⟨out, i⟩ ⟨hi, few⟩
-      dsimp only at hi few ⊢
-      unfold request.parent_patterns_loop0.body request.parent_patterns_loop0_loop0
-      mvcgen [seen] <;> grind)
-    (alloc.vec.Vec.new _, ⟨0, by decide⟩) (by simp)
-    (by simp only [LoopBound.steps]; grind)
-  exact walk
+private theorem located_ext {x y : request.Located}
+    (a : x.address = y.address) (i : x.indirect = y.indirect) : x = y := by
+  cases x; cases y; cases a; cases i; rfl
 
-@[spec] theorem parent_of_address_spec (a : request.Address) (ps : Slice domain.Pattern) :
-    ⦃⌜True⌝⦄ request.parent_of_address a ps ⦃⇓ _ => ⌜True⌝⦄ := by
-  have placed (parent : name.Name) := loop_total
-    (body := fun it => request.parent_of_address_loop0.body parent it)
-    (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
-    (by
-      intro it _
-      unfold request.parent_of_address_loop0.body
-      mvcgen <;> grind)
-    ⟨ps.val⟩ trivial (Nat.lt_succ_self _)
-  have lifted (ranges : alloc.vec.Vec domain.Pattern) := loop_total
-    (body := fun (s : core.slice.iter.Iter domain.Pattern × alloc.vec.Vec domain.Pattern) =>
-      request.parent_of_address_loop1.body s.1 s.2)
-    (fun s => s.2.val.length + s.1.remaining.length = ranges.val.length)
-    (fun s => s.1.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨it, out⟩ inv
-      have len := ranges.bound
-      dsimp only at inv ⊢
-      unfold request.parent_of_address_loop1.body
-      mvcgen <;> grind)
-    (⟨ranges.val⟩, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  unfold request.parent_of_address request.parent_of_address_loop0 request.parent_of_address_loop1
-  mvcgen [placed, lifted]
+theorem ResolvedName.unique {b bytes aliases x y}
+    (hx : ResolvedName b bytes aliases x) (hy : ResolvedName b bytes aliases y) : x = y := by
+  unfold ResolvedName at hx hy
+  by_cases direct : EmptyAliases aliases ∨ 65536 < bytes.length
+  · simp only [ite_eq_left direct] at hx hy
+    exact located_ext (hx.2.unique hy.2) (hx.1.trans hy.1.symm)
+  simp only [ite_eq_right direct] at hx hy
+  obtain ⟨parts,split,xLaw⟩ := hx
+  obtain ⟨parts',split',yLaw⟩ := hy
+  have eq := (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (split.trans split'.symm)
+  subst parts'
+  by_cases deep : 256 < parts.length
+  · simp only [ite_eq_left deep] at xLaw yLaw
+    exact located_ext (xLaw.2.trans yLaw.2.symm) (xLaw.1.trans yLaw.1.symm)
+  simp only [ite_eq_right deep] at xLaw yLaw
+  obtain ⟨r,trace,xFlag,xAddr⟩ := xLaw
+  obtain ⟨r',trace',yFlag,yAddr⟩ := yLaw
+  obtain rfl := trace.unique trace'
+  exact located_ext (xAddr.unique yAddr) (xFlag.trans yFlag.symm)
 
-@[spec] theorem target_address_spec (b : descriptor.Binding) (a : request.Address) :
-    ⦃⌜True⌝⦄ request.target_address b a ⦃⇓ _ => ⌜True⌝⦄ := by
-  unfold request.target_address
-  mvcgen
+theorem resolve_name_iff (b : descriptor.Binding) (s : Str) (aliases : alias.Aliases)
+    (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
+    (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) (out : request.Located) :
+    request.resolve_name b s aliases = .ok out ↔ ResolvedName b s.bytes.val aliases out := by
+  obtain ⟨result,call,law,_⟩ := resolve_name_exact b s aliases valid targets capacity
+  rw [call,Result.ok.injEq]
+  exact ⟨fun eq => eq ▸ law,law.unique⟩
 
-/-! ## A check -/
+def Made (b : descriptor.Binding) (p : descriptor.Permission) (spelling : List Std.U8)
+    (aliases : alias.Aliases) (check : request.Check) : Prop :=
+  check.permission = p ∧ check.target = b.target ∧ check.reported = p.key ∧
+  check.supplied.bytes.val = spelling ∧
+  ∃ named, ResolvedName b spelling aliases named ∧
+    check.indirect = named.indirect ∧ Targeted b named.address check.address
 
-/-- A check reports the permission and the name it was made from. -/
-def Made (p : descriptor.Permission) (supplied : List Std.U8) (c : request.Check) : Prop :=
-  c.permission = p ∧ c.reported = p.key ∧ c.supplied.val = supplied
+theorem bind_one_exact (m : request.Message) (b : descriptor.Binding) (p : descriptor.Permission)
+    (s : Str) (aliases : alias.Aliases) (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
+    (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) :
+    ∃ check, request.bind_one m b p s aliases = .ok check ∧
+      Made b p s.bytes.val aliases check ∧ Real check.address := by
+  obtain ⟨named,resolve,nameLaw,real⟩ := resolve_name_exact b s aliases valid targets capacity
+  obtain ⟨address,target,targetLaw,addressReal⟩ := target_address_exact b named.address real
+  have pclone : descriptor.Permission.Insts.CoreCloneClone.clone p = .ok p := by
+    cases p with
+    | mk key ty operation access grantOnly => cases access <;> rfl
+  have tclone : descriptor.Target.Insts.CoreCloneClone.clone b.target = .ok b.target := by
+    cases b.target <;> rfl
+  exact ⟨⟨p,b.target,p.key,s,named.indirect,address⟩,
+    by simp [request.bind_one,resolve,target,pclone,tclone,alloc.string.String.clone],
+    ⟨rfl,rfl,rfl,rfl,named,nameLaw,rfl,targetLaw⟩,addressReal⟩
 
-@[spec] theorem bind_one_spec (m : request.Message) (b : descriptor.Binding)
-    (p : descriptor.Permission) (supplied : name.Text) (aliases : Slice alias.Alias) :
-    ⦃⌜Aliases aliases.val ∧ Fits (supplied.val.length + 1)⌝⦄
-    request.bind_one m b p supplied aliases ⦃⇓ c => ⌜Made p supplied.val c⌝⦄ := by
-  refine total_iff.mpr fun ⟨short, room⟩ => total (P := True) ?_ trivial
-  unfold request.bind_one
-  mvcgen <;> grind [Made]
+theorem Made.unique {b perm spelling aliases x y}
+    (hx : Made b perm spelling aliases x) (hy : Made b perm spelling aliases y) : x = y := by
+  obtain ⟨permX,targetX,keyX,bytesX,nx,nameX,flagX,addressX⟩ := hx
+  obtain ⟨permY,targetY,keyY,bytesY,ny,nameY,flagY,addressY⟩ := hy
+  obtain rfl := nameX.unique nameY
+  have supplied : x.supplied = y.supplied := NameParse.str_ext (bytesX.trans bytesY.symm)
+  have addr := addressX.unique addressY
+  have permEq := permX.trans permY.symm
+  have targetEq := targetX.trans targetY.symm
+  have keyEq := keyX.trans keyY.symm
+  have flagEq := flagX.trans flagY.symm
+  cases x; cases y; cases permEq; cases targetEq; cases keyEq; cases supplied; cases addr; cases flagEq; rfl
+
+theorem bind_one_iff (m : request.Message) (b : descriptor.Binding) (p : descriptor.Permission)
+    (s : Str) (aliases : alias.Aliases) (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
+    (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) (check : request.Check) :
+    request.bind_one m b p s aliases = .ok check ↔ Made b p s.bytes.val aliases check := by
+  obtain ⟨out,run,law,_⟩ := bind_one_exact m b p s aliases valid targets capacity
+  rw [run,Result.ok.injEq]
+  exact ⟨fun eq => eq ▸ law,law.unique⟩
+
+#print axioms resolve_name_exact
+#print axioms resolve_name_iff
+#print axioms bind_one_iff
+
+section Closed
+
+private def collection : Str := Str.ofBytes [97]
+private def childCollection : Str := Str.ofBytes [98]
+private def firstId : Str := Str.ofBytes [120]
+private def secondId : Str := Str.ofBytes [121]
+private def pathField : Str := Str.ofBytes [110,97,109,101]
+
+private def suppliedParent : name.Name :=
+  ⟨Str.ofBytes [97,47,120],⟨[collection,firstId],by decide⟩⟩
+
+private def suppliedChild : name.Name :=
+  ⟨Str.ofBytes [97,47,120,47,98,47,121],
+    ⟨[collection,firstId,childCollection,secondId],by decide⟩⟩
+
+private def childPattern : domain.Pattern :=
+  ⟨⟨[.Literal collection,.Id firstId,.Literal childCollection,.Id secondId],by decide⟩⟩
+
+private def binding : descriptor.Binding :=
+  ⟨.Resource pathField,⟨[childPattern],by decide⟩,false,Vec.new _⟩
+
+private def advice : alias.Aliases :=
+  .Advisory ⟨[.InPlace suppliedParent,.InPlace suppliedChild],by decide⟩
+
+private def verified : alias.Aliases :=
+  .Verified ⟨[.Missing suppliedParent,.Missing suppliedChild],by decide⟩
+
+private def oneOpenId : domain.Pattern :=
+  ⟨⟨[.Literal collection,.Id firstId,.Literal childCollection,.Literal secondId],by decide⟩⟩
+
+private theorem two_advisory_gaps :
+    request.resolve_name binding suppliedChild.path advice =
+      .ok ⟨.Missing binding.patterns,true⟩ := rfl
+
+private theorem verified_stops_at_first_miss :
+    request.resolve_name binding suppliedChild.path verified =
+      .ok ⟨.Missing ⟨[oneOpenId],by decide⟩,true⟩ := rfl
+
+private theorem advisory_preserves_declared_wildcard :
+    request.resolve_name { binding with wildcard_variables := ⟨[secondId],by decide⟩ }
+      (Str.ofBytes [97,47,120,47,98,47,45]) advice =
+      .ok ⟨.Missing binding.patterns,true⟩ := rfl
+
+private theorem malformed_address :
+    request.resolve_name binding (Str.ofBytes [97,47,37,47,98,47,121]) advice =
+      .ok ⟨.Unbound,false⟩ := rfl
+
+private def misplaced : name.Name :=
+  ⟨Str.ofBytes [98,47,120],⟨[childCollection,firstId],by decide⟩⟩
+
+private theorem verified_fallback :
+    request.resolve_name binding misplaced.path (.Verified ⟨[.Missing misplaced],by decide⟩) =
+      .ok ⟨.Missing binding.patterns,true⟩ := rfl
+
+private theorem advisory_outside_binding :
+    request.resolve_name binding misplaced.path (.Advisory ⟨[.InPlace misplaced],by decide⟩) =
+      .ok ⟨.Unknown,true⟩ := rfl
+
+private theorem concrete_parent_projection :
+    request.target_address { binding with target := .ParentOf pathField } (.Concrete suppliedChild) =
+      .ok (.Concrete suppliedParent) := rfl
+
+private def rootParent : descriptor.Binding :=
+  ⟨.Parent pathField,⟨[⟨Vec.new _⟩],by decide⟩,false,Vec.new _⟩
+
+private def oneComponent : name.Name := ⟨firstId,⟨[firstId],by decide⟩⟩
+
+private theorem advisory_rewrite_input :
+    name.Name.parse firstId = .ok (.Ok oneComponent) := rfl
+
+private theorem advisory_root_rewrite :
+    request.resolve_name rootParent firstId (.Advisory ⟨[.Resolved oneComponent RootName],by decide⟩) =
+      .ok ⟨.Concrete RootName,true⟩ := rfl
+
+private theorem root_binding_without_rewrite :
+    request.resolve_name rootParent firstId (.Advisory ⟨[],by decide⟩) =
+      .ok ⟨.Unbound,false⟩ := rfl
+
+#reduce request.resolve_name binding misplaced.path (.Advisory ⟨[.InPlace misplaced],by decide⟩)
+
+end Closed
 
 end AuthzProof.RequestAddress

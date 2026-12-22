@@ -8,9 +8,10 @@
 
 use super::schema::{Column, Message, Schema};
 use super::{AccessClass, Key, Permission, RegistrationError as Error, Resource};
-use crate::Text;
-use crate::guards::{Member, Shape};
+use crate::descriptor::{Shape, WriteField};
 use crate::wire::Value;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 fn unpack_behaviors(bytes: &[u8]) -> Result<Vec<u64>, Error> {
     let mut out = Vec::new();
@@ -78,21 +79,37 @@ pub(super) fn identifier(column: &Column) -> Result<bool, Error> {
 
 struct FieldAuthz {
     class: AccessClass,
-    operation: Text,
+    operation: String,
     explicit_only: bool,
 }
 
 fn field_authz(schema: &Schema, file: usize, column: &Column) -> Result<Option<FieldAuthz>, Error> {
+    if schema.core_client {
+        return Ok(None);
+    }
+    let Some(number) = schema.tags.field else {
+        // A server configured without Field Guards must not silently drop
+        // annotations that the writer actually uses.
+        for extension in schema.extensions.iter() {
+            if extension.symbol == super::qualified(&schema.extension_package, "field")
+                && column.options.has_bytes(extension.field.number)
+            {
+                return Err(Error::InvalidExtension);
+            }
+        }
+        return Ok(None);
+    };
     let record = schema.annotation(
         file,
         &column.options,
         b"google.protobuf.FieldOptions",
-        51003,
-        b"authz.v1.FieldAuthz",
+        number,
+        super::qualified(&schema.extension_package, "FieldAuthz").as_bytes(),
     )?;
     let Some(record) = record else {
         return Ok(None);
     };
+    super::record::Annotation::Guard.check(&record)?;
     let class = match record.number(1) {
         1 => AccessClass::Update,
         2 => AccessClass::Admin,
@@ -114,7 +131,7 @@ fn permission_for(authz: &FieldAuthz, resource: &Resource) -> Result<Permission,
         return Err(Error::ConflictingPlural);
     }
     Ok(Permission {
-        key: resource.plural.qualified(&authz.operation),
+        key: super::qualified(&resource.plural, &authz.operation),
         resource_type: resource.resource_type.clone(),
         operation: authz.operation.clone(),
         class: authz.class,
@@ -122,7 +139,7 @@ fn permission_for(authz: &FieldAuthz, resource: &Resource) -> Result<Permission,
     })
 }
 
-fn direct_targets(schema: &Schema, message_name: &Text) -> Result<Vec<Text>, Error> {
+fn direct_targets(schema: &Schema, message_name: &String) -> Result<Vec<String>, Error> {
     let Some(message) = schema.message(message_name) else {
         return Err(Error::UnresolvedType);
     };
@@ -144,18 +161,7 @@ fn direct_targets(schema: &Schema, message_name: &Text) -> Result<Vec<Text>, Err
     Ok(out)
 }
 
-fn text_contains(values: &[Text], item: &Text) -> bool {
-    let mut i = 0;
-    while i < values.len() {
-        if values[i] == *item {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn extend_texts(target: &mut Vec<Text>, values: &[Text]) {
+fn extend_texts(target: &mut Vec<String>, values: &[String]) {
     let mut i = 0;
     while i < values.len() {
         target.push(values[i].clone());
@@ -163,9 +169,9 @@ fn extend_texts(target: &mut Vec<Text>, values: &[Text]) {
     }
 }
 
-fn is_recursive(schema: &Schema, message_name: &Text) -> Result<bool, Error> {
+fn is_recursive(schema: &Schema, message_name: &String) -> Result<bool, Error> {
     let mut queue = direct_targets(schema, message_name)?;
-    let mut seen: Vec<Text> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     let mut i = 0;
     while i < queue.len() {
         let current = queue[i].clone();
@@ -173,7 +179,7 @@ fn is_recursive(schema: &Schema, message_name: &Text) -> Result<bool, Error> {
         if current == *message_name {
             return Ok(true);
         }
-        if !text_contains(&seen, &current) {
+        if !seen.contains(&current) {
             seen.push(current.clone());
             let next = direct_targets(schema, &current)?;
             extend_texts(&mut queue, &next);
@@ -185,7 +191,7 @@ fn is_recursive(schema: &Schema, message_name: &Text) -> Result<bool, Error> {
 fn collect_writable_target(
     schema: &Schema,
     column: &Column,
-    reachable: &mut Vec<Text>,
+    reachable: &mut Vec<String>,
 ) -> Result<(), Error> {
     if column.kind == 11 && !output_only(column)? {
         let Some(target) = &column.type_name else {
@@ -194,7 +200,7 @@ fn collect_writable_target(
         if schema.message(target).is_none() {
             return Err(Error::UnresolvedType);
         }
-        if !text_contains(reachable, target) {
+        if !reachable.contains(target) {
             reachable.push(target.clone());
         }
     }
@@ -204,7 +210,7 @@ fn collect_writable_target(
 fn extend_writable_messages(
     schema: &Schema,
     message: &Message,
-    reachable: &mut Vec<Text>,
+    reachable: &mut Vec<String>,
 ) -> Result<(), Error> {
     let mut j = 0;
     while j < message.fields.len() {
@@ -214,21 +220,15 @@ fn extend_writable_messages(
     Ok(())
 }
 
-fn push_unique_text(out: &mut Vec<Text>, value: &Text) {
-    if !text_contains(out, value) {
-        out.push(value.clone());
-    }
-}
-
-fn push_resource_message(reachable: &mut Vec<Text>, message: &Text) {
+fn push_resource_message(reachable: &mut Vec<String>, message: &String) {
     if message.is_empty() {
         return;
     }
-    push_unique_text(reachable, message);
+    super::push_unique_text(reachable, message);
 }
 
-fn collect_resource_messages(resources: &[Resource]) -> Vec<Text> {
-    let mut reachable: Vec<Text> = Vec::new();
+fn collect_resource_messages(resources: &[Resource]) -> Vec<String> {
+    let mut reachable: Vec<String> = Vec::new();
     let mut i = 0;
     while i < resources.len() {
         let message = resources[i].message.clone();
@@ -238,7 +238,7 @@ fn collect_resource_messages(resources: &[Resource]) -> Vec<Text> {
     reachable
 }
 
-fn writable_messages(schema: &Schema, resources: &[Resource]) -> Result<Vec<Text>, Error> {
+fn writable_messages(schema: &Schema, resources: &[Resource]) -> Result<Vec<String>, Error> {
     let mut reachable = collect_resource_messages(resources);
     let mut at = 0;
     while at < reachable.len() {
@@ -256,13 +256,13 @@ fn validate_guard_column(
     schema: &Schema,
     message: &Message,
     column: &Column,
-    reachable: &[Text],
+    reachable: &[String],
 ) -> Result<(), Error> {
     if field_authz(schema, message.file, column)?.is_some() {
         if output_only(column)? || identifier(column)? {
             return Err(Error::InvalidField);
         }
-        if !text_contains(reachable, &message.name) {
+        if !reachable.contains(&message.name) {
             return Err(Error::InvalidField);
         }
         if is_recursive(schema, &message.name)? {
@@ -275,7 +275,7 @@ fn validate_guard_column(
 fn validate_guard_message(
     schema: &Schema,
     message: &Message,
-    reachable: &[Text],
+    reachable: &[String],
 ) -> Result<(), Error> {
     let mut j = 0;
     while j < message.fields.len() {
@@ -298,7 +298,7 @@ pub(super) fn validate(schema: &Schema, resources: &[Resource]) -> Result<(), Er
 
 /// The index of a message type in the shape, reserving the next one when the
 /// type is new. `names` doubles as the queue of types still to be read.
-fn intern(names: &mut Vec<Text>, name: &Text) -> usize {
+fn intern(names: &mut Vec<String>, name: &String) -> usize {
     let mut i = 0;
     while i < names.len() {
         if names[i] == *name {
@@ -312,7 +312,7 @@ fn intern(names: &mut Vec<Text>, name: &Text) -> usize {
 
 /// The message type that a written field leads into. A map leads to its
 /// value type; the entry message itself is a wire artifact.
-fn written_type<'a>(schema: &'a Schema, column: &'a Column) -> Result<Option<&'a Text>, Error> {
+fn written_type<'a>(schema: &'a Schema, column: &'a Column) -> Result<Option<&'a String>, Error> {
     if column.kind != 11 {
         return Ok(None);
     }
@@ -344,17 +344,31 @@ fn written_type<'a>(schema: &'a Schema, column: &'a Column) -> Result<Option<&'a
     Ok(Some(name))
 }
 
+// AIP-133 ignores the name in a Create body. AIP-203 accepts it as
+// identity on Update, not as a mutable value. Older resources can
+// declare the name field without annotating it IDENTIFIER.
+fn excluded_from_writes(
+    resource: &Resource,
+    message: &Message,
+    column: &Column,
+) -> Result<bool, Error> {
+    if output_only(column)? || identifier(column)? {
+        return Ok(true);
+    }
+    Ok(message.name == resource.message && column.name == resource.name_field)
+}
+
 fn member(
     schema: &Schema,
     resource: &Resource,
     message: &Message,
     column: &Column,
-    names: &mut Vec<Text>,
-) -> Result<Member, Error> {
-    let output_only = output_only(column)?;
+    names: &mut Vec<String>,
+) -> Result<WriteField, Error> {
+    let excluded = excluded_from_writes(resource, message, column)?;
     let guard = match field_authz(schema, message.file, column)? {
         Some(authz) => {
-            if output_only || identifier(column)? {
+            if excluded {
                 return Err(Error::InvalidField);
             }
             Some(permission_for(&authz, resource)?)
@@ -362,14 +376,14 @@ fn member(
         None => None,
     };
     let child = match written_type(schema, column)? {
-        Some(name) if !output_only => Some(intern(names, name)),
+        Some(name) if !excluded => Some(intern(names, name)),
         _ => None,
     };
-    Ok(Member {
+    Ok(WriteField {
         name: column.name.clone(),
         child,
         collection: column.repeated,
-        output_only,
+        excluded,
         oneof: column.real_oneof.clone(),
         guard,
     })
@@ -379,8 +393,8 @@ fn members(
     schema: &Schema,
     resource: &Resource,
     message: &Message,
-    names: &mut Vec<Text>,
-) -> Result<Vec<Member>, Error> {
+    names: &mut Vec<String>,
+) -> Result<Vec<WriteField>, Error> {
     let mut members = Vec::new();
     for column in message.fields.iter() {
         members.push(member(schema, resource, message, column, names)?);
@@ -390,8 +404,8 @@ fn members(
 
 /// Read the writable shape of one resource message type.
 pub(super) fn shape(schema: &Schema, resource: &Resource) -> Result<Shape, Error> {
-    let mut messages: Vec<Vec<Member>> = Vec::new();
-    let mut names: Vec<Text> = Vec::new();
+    let mut messages: Vec<Vec<WriteField>> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     if !resource.message.is_empty() {
         names.push(resource.message.clone());
     }

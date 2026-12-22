@@ -11,7 +11,7 @@ private def MethodsBound (ms : Vec descriptor.schema.Rpc) (k : Nat) : Prop :=
   ms.val.length + k ≤ 16777216 ∧ ∀ m ∈ ms.val, Fit m.options ∧ Short m.name
 
 private def ServicesBound (s : Schema) (k : Nat) : Prop :=
-  s.services.val.length + k ≤ 16777216 ∧ ∀ svc ∈ s.services.val, MethodsBound svc.methods 0 ∧ svc.name.val.length ≤ 33554436
+  s.services.val.length + k ≤ 16777216 ∧ ∀ svc ∈ s.services.val, MethodsBound svc.methods 0 ∧ svc.name.bytes.val.length ≤ 33554436
 
 private theorem ServicesBound.less {s k j} (h : ServicesBound s k) (le : j ≤ k) : ServicesBound s j :=
   ⟨Nat.le_trans (Nat.add_le_add_left le _) h.1, h.2⟩
@@ -54,7 +54,7 @@ private theorem methods_bound {d : Record} (fit : Fit d) {ms} (h : Methods d (.O
       exact ⟨merged_fit (fits d (by simp)) merged, local_short (fits d (by simp)) named⟩
 
 private theorem services_bound {f p r s s' k} (h : Services f p r s (.Ok s')) (fit : Fit r)
-    (pkg : p.val.length ≤ 16777217) (inv : ServicesBound s (allCost r.fields.val + k)) : ServicesBound s' k := by
+    (pkg : p.bytes.val.length ≤ 16777217) (inv : ServicesBound s (allCost r.fields.val + k)) : ServicesBound s' k := by
   obtain ⟨ds, kids, h⟩ := Then.ok h
   have room := Nat.le_trans (kids_count kids) (SchemaTotalBound.allCostAt_le_allCost _ _)
   have done := Goes.keeps (fun xs sc => ServicesBound sc (xs.length + k) ∧ ∀ d ∈ xs, Fit d)
@@ -90,11 +90,11 @@ private theorem enum_services {p b r t s s'} (h : Enums p b r t s (.Ok s')) : s'
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq; exact inv
 
-private theorem extension_services {file b p r t s s'} (h : Extensions file b p r t s (.Ok s')) :
+private theorem extension_services {file parent b p r t s s'} (h : Extensions file parent b p r t s (.Ok s')) :
     s'.services = s.services := by
   obtain ⟨_, _, h⟩ := Then.ok h
   refine Goes.keeps (fun _ sc => sc.services = s.services) (fun _ _ _ _ inv h => ?_) rfl h
-  obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, _, _, h⟩ := Then.ok h
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq; exact inv
 
@@ -126,7 +126,7 @@ theorem types_services {file p r b q s s'} (h : Types file p r b q s (.Ok s')) :
   exact (levels_services h _ rfl).trans ((extension_services extensions).trans (enum_services enums))
 
 private def FileNames (s : Schema) : Prop :=
-  ∀ f ∈ s.files.val, f.package.val.length ≤ 16777217
+  ∀ f ∈ s.files.val, f.package.bytes.val.length ≤ 16777217
 
 private theorem file_services_bound {s bytes s' k} (h : FileDecl s bytes (.Ok s'))
     (inv : ServicesBound s (bytes.val.length + 1 + k) ∧ FileNames s) : ServicesBound s' k ∧ FileNames s' := by
@@ -135,7 +135,7 @@ private theorem file_services_bound {s bytes s' k} (h : FileDecl s bytes (.Ok s'
   obtain ⟨f, header, h⟩ := Then.ok h
   have pkg := (header_fit (Nat.le_trans cost most) header).1
   have grow : ∀ v : Vec descriptor.schema.File, v.val = s.files.val ++ [f] →
-      ∀ g ∈ v.val, g.package.val.length ≤ 16777217 := by
+      ∀ g ∈ v.val, g.package.bytes.val.length ≤ 16777217 := by
     intro v hv g mem
     rw [hv] at mem
     rcases List.mem_append.mp mem with old | last
@@ -155,13 +155,13 @@ private theorem file_services_bound {s bytes s' k} (h : FileDecl s bytes (.Ok s'
     unfold ServicesBound
     rw [types_services types]
     exact inv.1.less (by omega))
-  have lt : (alloc.vec.Vec.len s.files).val < s.files.val.length + 1 := Nat.lt_succ_self _
+  have lt : (alloc.vec.Vec.len s.files).val < s.files.val.length + 1 := by simp
   rw [((types_add lt types).then (services_add lt services)).1] at hv
   exact ⟨result, grow v hv⟩
 
 /-- Reserve each file's wire cost until it is read. Each added service
 consumes a distinct nested record, so the limit is shared across files. -/
-private theorem declared_sizes {bytes : Slice Std.U8} {s} (h : Declares bytes (.Ok s)) :
+private theorem declared_sizes {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
     ServicesBound s 0 ∧ FileNames s := by
   obtain ⟨set, read, h⟩ := Then.ok h
   have ⟨most, cost⟩ := parse_cost read
@@ -192,16 +192,16 @@ private theorem declared_sizes {bytes : Slice Std.U8} {s} (h : Declares bytes (.
         · cases eq; exact ⟨inv.1.less (by omega), inv.2⟩
       | _ => cases step; exact ⟨inv.1.less (by omega), inv.2⟩
 
-theorem declared_service_bounds {bytes : Slice Std.U8} {s} (h : Declares bytes (.Ok s)) :
+theorem declared_service_bounds {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
     s.services.val.length ≤ 16777216 ∧ ∀ svc ∈ s.services.val,
       svc.methods.val.length ≤ 16777216 ∧ ∀ rpc ∈ svc.methods.val, Fit rpc.options := by
   have sizes := (declared_sizes h).1
   exact ⟨sizes.1, fun svc mem => ⟨(sizes.2 svc mem).1.1, fun rpc hr => ((sizes.2 svc mem).1.2 rpc hr).1⟩⟩
 
-theorem declared_path_bounds {bytes : Slice Std.U8} {s} (h : Declares bytes (.Ok s)) :
-    (∀ svc ∈ s.services.val, svc.name.val.length ≤ 33554436 ∧
-      ∀ rpc ∈ svc.methods.val, rpc.name.val.length ≤ 16777217) ∧
-    (∀ f ∈ s.files.val, f.package.val.length ≤ 16777217) := by
+theorem declared_path_bounds {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
+    (∀ svc ∈ s.services.val, svc.name.bytes.val.length ≤ 33554436 ∧
+      ∀ rpc ∈ svc.methods.val, rpc.name.bytes.val.length ≤ 16777217) ∧
+    (∀ f ∈ s.files.val, f.package.bytes.val.length ≤ 16777217) := by
   obtain ⟨sizes, files⟩ := declared_sizes h
   exact ⟨fun svc mem => ⟨(sizes.2 svc mem).2, fun rpc hr =>
     Nat.le.step ((sizes.2 svc mem).1.2 rpc hr).2⟩, files⟩

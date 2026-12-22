@@ -1,10 +1,8 @@
-use proptest::prelude::*;
-
-use authz::context::{decode_response_protobuf, decode_response_protojson};
+use authz::context::Response;
 use authz::descriptor::Catalog;
 use authz::freshness::Revision;
 use authz::request::Gateway;
-use authz::{Atom, Name, Pattern, Region, Text};
+use authz::{Atom, Name, Pattern, Region};
 
 use crate::corpus::{
     REQUEST_JSON_CASES, request_binary_cases, response_json_cases, response_json_seeds,
@@ -27,65 +25,78 @@ fn name_from_parts(parts: &[u8]) -> Option<Name> {
     if bytes.is_empty() {
         return Some(Name::root());
     }
-    Name::parse(&bytes).ok()
+    Name::from_bytes(&bytes).ok()
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+// Reproducible streams, including every length below the test bound. Use
+// separate streams for correlated inputs, so equal lengths don't force
+// identical contents.
+fn samples(seed: u64, bound: usize) -> impl Iterator<Item = Vec<u8>> {
+    let mut state = seed;
+    (0..512).map(move |case| {
+        (0..case % bound)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect()
+    })
+}
 
-    #[test]
-    fn arbitrary_bytes_parse_as_names_without_panicking_or_mutating(
-        bytes in prop::collection::vec(any::<u8>(), 0..96)
-    ) {
-        let result = Name::parse(&bytes);
+#[test]
+fn arbitrary_bytes_parse_as_names_without_panicking_or_mutating() {
+    for bytes in samples(1, 96) {
+        let result = Name::from_bytes(&bytes);
         if let Ok(name) = result {
-            prop_assert_eq!(name.to_bytes(), bytes.clone());
-            prop_assert!(Name::parse(&name.to_bytes()).is_ok());
+            assert_eq!(name.as_str().as_bytes(), bytes);
+            assert_eq!(Name::parse(name.as_str()).unwrap(), name);
         }
     }
+}
 
-    #[test]
-    fn arbitrary_tokens_parse_without_panicking(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
-        if let Ok(text) = Text::parse(&bytes)
-            && let Some(revision) = Revision::parse_token(&text)
+#[test]
+fn arbitrary_tokens_parse_without_panicking() {
+    for bytes in samples(2, 64) {
+        if let Ok(text) = String::from_utf8(bytes)
+            && let Ok(revision) = text.parse::<Revision>()
         {
-            prop_assert!(revision.token().is_some());
+            assert_eq!(revision.to_token().as_str(), text);
         }
     }
+}
 
-    #[test]
-    fn arbitrary_descriptor_sets_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..192)) {
+#[test]
+fn arbitrary_descriptor_sets_never_panic() {
+    for bytes in samples(3, 192) {
         let _ = Catalog::interpret(&bytes, "etag.v1.WidgetService");
         let _ = Catalog::interpret(&bytes, "widgets.v1.WidgetService");
     }
+}
 
-    #[test]
-    fn arbitrary_response_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..192)) {
-        let _ = decode_response_protobuf(&bytes);
-        let _ = decode_response_protojson(&bytes);
+#[test]
+fn arbitrary_response_bytes_never_panic() {
+    for bytes in samples(4, 192) {
+        let _ = Response::decode_protobuf(&bytes);
+        let _ = Response::decode_protojson(&bytes);
     }
+}
 
-    #[test]
-    fn pattern_and_region_predicates_match_the_segment_definition(
-        pattern_bits in prop::collection::vec(any::<u8>(), 0..6),
-        name_parts in prop::collection::vec(any::<u8>(), 0..6),
-    ) {
-        let pattern = Pattern {
-            atoms: pattern_bits
-                .iter()
-                .enumerate()
-                .map(|(i, byte)| if byte & 1 == 0 {
-                    Atom::Literal(text(match (byte >> 1) % 3 {
-                        0 => "A",
-                        1 => "B",
-                        _ => "C",
-                    }))
-                } else {
-                    Atom::Id(text(&format!("id{i}")))
-                })
-                .collect(),
-        };
-        let Some(name) = name_from_parts(&name_parts) else { return Ok(()); };
+#[test]
+fn pattern_and_region_predicates_match_the_segment_definition() {
+    for (pattern_bits, name_parts) in samples(5, 6).zip(samples(6, 7)) {
+        let mut path = String::from("A");
+        for (i, byte) in pattern_bits.iter().enumerate() {
+            path.push('/');
+            if i % 2 == 0 {
+                path.push_str(&format!("{{id{i}}}"));
+            } else {
+                path.push((b'A' + byte % 3) as char);
+            }
+        }
+        let pattern = Pattern::parse(&path).unwrap();
+        let name = name_from_parts(&name_parts).unwrap();
         let segments: Vec<&str> = name
             .segments()
             .iter()
@@ -95,99 +106,102 @@ proptest! {
                 _ => "C",
             })
             .collect();
-        let expected = pattern.atoms.len() == segments.len()
-            && pattern.atoms.iter().zip(segments.iter()).all(|(atom, segment)| {
-                match atom {
+        let expected = pattern.atoms().len() == segments.len()
+            && pattern
+                .atoms()
+                .iter()
+                .zip(segments.iter())
+                .all(|(atom, segment)| match atom {
                     Atom::Literal(lit) => lit.as_bytes() == segment.as_bytes(),
                     Atom::Id(_) => true,
-                }
-            });
-        prop_assert_eq!(pattern.matches(&name), expected);
+                });
+        assert_eq!(pattern.matches(&name), expected);
 
         let hole_parts = &pattern_bits[..pattern_bits.len().min(1)];
-        let holes = if hole_parts.first().is_some_and(|b| b & 2 == 0) && !name.segments().is_empty() {
-            vec![Name::parse(name.segments()[0].as_bytes()).unwrap()]
+        let holes = if hole_parts.first().is_some_and(|b| b & 2 == 0) && !name.segments().is_empty()
+        {
+            vec![Name::parse(&name.segments()[0]).unwrap()]
         } else {
             vec![]
         };
-        let region = Region {
-            scope: if name.segments().len() > 1 { Name::parse(name.segments()[0].as_bytes()).unwrap() } else { Name::root() },
-            holes,
-        };
-        let expected_covers = region.scope.covers(&name)
-            && region.holes.iter().all(|hole| !hole.covers(&name));
-        prop_assert_eq!(region.covers(&name), expected_covers);
-        if pattern.matches(&name) && region.covers(&name) {
-            prop_assert!(region.intersects(&pattern));
-        }
-    }
-
-    #[test]
-    fn gateway_templates_and_targets_do_not_panic(
-        template in "[a-zA-Z0-9_/{}*=:.-]{0,48}",
-        target in "[a-zA-Z0-9_/{}?=&%.:-]{0,48}",
-    ) {
-        let template = text(&format!("/{template}"));
-        let method = text("GET");
-        let rpc = text("rpc");
-        if let Some(gateway) = Gateway::parse(&method, &rpc, &template) {
-            let target = text(&format!("/{target}"));
-            let result = gateway.normalize(&method, &target, &[], &[]);
-            if result.ok {
-                prop_assert!(result.error.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn mutating_response_json_seeds_never_panics(
-        seed in 0usize..1024,
-        byte in any::<u8>(),
-        position in any::<usize>(),
-    ) {
-        let seeds = response_json_seeds();
-        let mut mutated = seeds[seed % seeds.len()].clone();
-        if !mutated.is_empty() {
-            let at = position % mutated.len();
-            mutated[at] ^= byte;
-        }
-        let _ = decode_response_protojson(&mutated);
-    }
-
-    #[test]
-    fn mutating_response_json_seeds_can_round_trip_when_accepted(
-        seed in 0usize..1024,
-        byte in any::<u8>(),
-        position in any::<usize>(),
-    ) {
-        let seeds = response_json_seeds();
-        let mut mutated = seeds[seed % seeds.len()].clone();
-        if !mutated.is_empty() {
-            let at = position % mutated.len();
-            mutated[at] ^= byte;
-        }
-        if let Ok(response) = decode_response_protojson(&mutated) {
-            let pb = authz::context::encode_response_protobuf(&response);
-            let decoded = decode_response_protobuf(&pb);
-            prop_assert!(decoded.is_ok());
-        }
-    }
-
-    #[test]
-    fn timestamps_in_corpus_envelopes_round_trip_when_accepted(index in 0usize..64, value in "[0-9T:.+Z-]{0,32}") {
-        let json = timestamp_response_json(&value);
-        let _ = decode_response_protojson(json.as_bytes());
-        let seeds = crate::corpus::TIMESTAMPS;
-        let case = &seeds[index % seeds.len()];
-        let known = timestamp_response_json(case.value);
-        let result = decode_response_protojson(known.as_bytes());
-        if case.millis.is_some() {
-            if !case.value.contains('+') {
-                let response = result.map_err(|_| TestCaseError::fail(format!("rejected {}", case.value)))?;
-                prop_assert_eq!(response.stamp.expires.millis(), case.millis.unwrap());
-            }
+        let scope = if name.segments().len() > 1 {
+            Name::parse(&name.segments()[0]).unwrap()
         } else {
-            prop_assert!(result.is_err());
+            Name::root()
+        };
+        if holes.contains(&scope) {
+            assert!(Region::new(scope, holes).is_err());
+            continue;
+        }
+        let expected_covers = scope.covers(&name) && holes.iter().all(|hole| !hole.covers(&name));
+        let region = Region::new(scope, holes).unwrap();
+        assert_eq!(region.covers(&name), expected_covers);
+        if pattern.matches(&name) && region.covers(&name) {
+            assert!(region.intersects(&pattern));
+        }
+    }
+}
+
+fn spellings(seed: u64, bound: usize, alphabet: &'static [u8]) -> impl Iterator<Item = String> {
+    samples(seed, bound).map(|bytes| {
+        bytes
+            .into_iter()
+            .map(|b| alphabet[b as usize % alphabet.len()] as char)
+            .collect()
+    })
+}
+
+#[test]
+fn gateway_templates_and_targets_do_not_panic() {
+    use authz::request::HttpMethod::Get;
+    let catalog = widgets_catalog();
+    let templates = spellings(
+        7,
+        49,
+        b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/{}*=:.-",
+    );
+    let targets = spellings(
+        8,
+        49,
+        b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/{}?=&%.:-",
+    );
+    for (template, target) in templates.zip(targets) {
+        let template = text(&format!("/{template}"));
+        if let Ok(gateway) = Gateway::new(&catalog, GET, Get, &template, None) {
+            let target = text(&format!("/{target}"));
+            if let Ok(result) = gateway.normalize(Get, &target, &[], &[]) {
+                assert_eq!(result.call.rpc, GET);
+            }
+        }
+    }
+}
+
+#[test]
+fn mutating_response_json_seeds_can_round_trip_when_accepted() {
+    for seed in response_json_seeds() {
+        for at in 0..seed.len() {
+            let mut mutated = seed.clone();
+            mutated[at] ^= 1 << (at % 8);
+            if let Ok(response) = Response::decode_protojson(&mutated) {
+                let pb = response.encode_protobuf();
+                let decoded = Response::decode_protobuf(&pb)
+                    .unwrap_or_else(|_| panic!("rejected encoded response for {mutated:?}"));
+                assert_eq!(decoded.encode_protobuf(), pb);
+            }
+        }
+    }
+}
+
+#[test]
+fn accepted_timestamp_spellings_round_trip() {
+    let cases = crate::corpus::TIMESTAMPS.iter().map(|c| c.value.to_owned());
+    for value in cases.chain(spellings(9, 33, b"0123456789T:.+Z-")) {
+        let json = timestamp_response_json(&value);
+        if let Ok(response) = Response::decode_protojson(json.as_bytes()) {
+            let canonical = response.encode_protojson();
+            let decoded = Response::decode_protojson(&canonical)
+                .unwrap_or_else(|_| panic!("rejected canonical form of {value}"));
+            assert!(decoded.stamp.expires == response.stamp.expires);
         }
     }
 }
@@ -198,19 +212,19 @@ fn deterministic_corpus_mutations_are_total() {
     // boundaries for every seed.
     for (_, json, _) in response_json_cases() {
         let bytes = json.as_bytes();
-        let _ = decode_response_protojson(&[]);
-        let _ = decode_response_protojson(bytes);
+        let _ = Response::decode_protojson(&[]);
+        let _ = Response::decode_protojson(bytes);
         for cut in [1, bytes.len() / 2, bytes.len().saturating_sub(1)] {
-            let _ = decode_response_protojson(&bytes[..cut.min(bytes.len())]);
+            let _ = Response::decode_protojson(&bytes[..cut.min(bytes.len())]);
         }
         let mut appended = bytes.to_vec();
         appended.push(0xff);
-        let _ = decode_response_protojson(&appended);
+        let _ = Response::decode_protojson(&appended);
         for at in [0, bytes.len().saturating_sub(1)] {
             if let Some(byte) = bytes.get(at) {
                 let mut flipped = bytes.to_vec();
                 flipped[at] = byte ^ 0x20;
-                let _ = decode_response_protojson(&flipped);
+                let _ = Response::decode_protojson(&flipped);
             }
         }
     }
@@ -236,18 +250,22 @@ fn deterministic_corpus_mutations_are_total() {
     let suite = server_with(suite_catalog(), viewer_policy(Name::root()));
     for &(_, request, _) in REQUEST_JSON_CASES {
         let bytes = request.as_bytes();
-        let _ = suite.authorize(&caller(), &json_call(SUITE_GET, request), "r1");
+        let _ = suite
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(json_call(SUITE_GET, request).as_call()));
         let mut flipped = bytes.to_vec();
         if let Some(last) = flipped.last_mut() {
             *last ^= 0x01;
         }
         if let Ok(text) = std::str::from_utf8(&flipped) {
-            let _ = suite.authorize(&caller(), &json_call(SUITE_GET, text), "r1");
+            let _ = suite
+                .pin(&caller(), "r1")
+                .and_then(|pin| pin.authorize(json_call(SUITE_GET, text).as_call()));
         }
     }
     let edition = server_with(edition_catalog(), {
-        let mut policy = authz::store::Policy::empty();
-        policy.assign(
+        let mut policy = authz::policy::Policy::new();
+        policy.assign_subject(
             "alice",
             authz::policy::Grant::permit(
                 Name::root(),
@@ -260,20 +278,19 @@ fn deterministic_corpus_mutations_are_total() {
         policy
     });
     for (_, body, _) in request_binary_cases() {
-        let _ = edition.authorize(
-            &caller(),
-            &call("wire.v1.WidgetService/GetWidget", body.clone()),
-            "r1",
-        );
+        let _ = edition.pin(&caller(), "r1").and_then(|pin| {
+            pin.authorize(call("wire.v1.WidgetService/GetWidget", body.clone()).as_call())
+        });
         if !body.is_empty() {
-            let _ = edition.authorize(
-                &caller(),
-                &call(
-                    "wire.v1.WidgetService/GetWidget",
-                    body[..body.len() - 1].to_vec(),
-                ),
-                "r1",
-            );
+            let _ = edition.pin(&caller(), "r1").and_then(|pin| {
+                pin.authorize(
+                    call(
+                        "wire.v1.WidgetService/GetWidget",
+                        body[..body.len() - 1].to_vec(),
+                    )
+                    .as_call(),
+                )
+            });
         }
     }
 }

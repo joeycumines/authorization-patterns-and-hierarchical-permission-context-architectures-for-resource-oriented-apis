@@ -1,24 +1,8 @@
 module
-public import AuthzProof.CatalogExtraLaws
+public import AuthzProof.Install
 
-/-! Nested representation and change-sensitivity laws for the generated
-catalog ETag encoder.
-
-`CatalogExtraLaws` proves equality of the top-level catalog components from
-ETag equality.  This file proves the missing nested injectivity for method
-records and every value serialized inside a method (requirements, bindings,
-patterns, permissions, batches, addresses, writer fields and guards), and
-combines it with the top-level theorem into an exact characterization of
-ETag equality by all serialized catalog fields.
-
-All definitions of byte encodings are the public specification definitions in
-`AuthzProof.CatalogExtraLaws`, which are proven equal to the generated Rust
-functions there.  This file introduces an independent field-level canonical
-relation and proves that each specification encoding is injective and that
-its equality is equivalent to that relation.  The only catalog field not
-serialized is `Catalog.schema`; the final theorem states the exact equality
-and change-sensitivity with that omission explicit. -/
-
+/-! §3.7. Prefix-freeness of the roster encoding. Equality of the ETag
+    is equivalent to equality of all serialized authorization data. -/
 @[expose] public section
 open Aeneas.Bounded authz
 open AuthzProof.CatalogExtraLaws
@@ -121,145 +105,6 @@ private theorem cancel_prefixFree {α : Type} {enc : α → List Std.U8}
   refine ⟨hab, ?_⟩
   subst b
   exact List.append_cancel_left h
-
-private theorem decLsd_zero (fuel : Nat) : decLsd fuel 0 = [] := by
-  cases fuel <;> simp [decLsd]
-
-private theorem decLsd_succ_of_ne_zero (fuel value : Nat) (h : value ≠ 0) :
-    decLsd (fuel + 1) value =
-      value % 10 :: decLsd fuel (value / 10) := by
-  simp [decLsd, h]
-
-private theorem decLsd_length_le (fuel value : Nat) :
-    (decLsd fuel value).length ≤ fuel := by
-  induction fuel generalizing value with
-  | zero => simp [decLsd]
-  | succ fuel ih =>
-    by_cases h : value = 0
-    · simp [decLsd, h]
-    · simp only [decLsd_succ_of_ne_zero fuel value h, List.length_cons]
-      exact Nat.succ_le_succ (ih (value / 10))
-
-private theorem decLsd_eq_of_div_pow_eq_zero (f k value : Nat)
-    (h : value / 10 ^ f = 0) :
-    decLsd (f + k) value = decLsd f value := by
-  induction f generalizing value with
-  | zero =>
-    simp only [Nat.pow_zero, Nat.div_one] at h
-    subst value
-    simp [decLsd_zero]
-  | succ f ih =>
-    by_cases hv : value = 0
-    · simp [decLsd_zero, hv]
-    · rw [show f + 1 + k = (f + k) + 1 by omega]
-      rw [decLsd_succ_of_ne_zero (f + k) value hv,
-        decLsd_succ_of_ne_zero f value hv]
-      congr 1
-      apply ih
-      rw [Nat.pow_succ] at h
-      have hdiv : value / 10 / 10 ^ f = value / (10 * 10 ^ f) := by
-        rw [Nat.div_div_eq_div_mul]
-      have h' : value / (10 * 10 ^ f) = 0 := by
-        rw [Nat.mul_comm]
-        exact h
-      exact hdiv.trans h'
-
-private theorem decLsd_24_length_le_twenty (value : Std.Usize) :
-    (decLsd 24 value.val).length ≤ 20 := by
-  have hsize : UScalarTy.Usize.size = 18446744073709551616 := rfl
-  have hpow : (10 : Nat) ^ 20 = 100000000000000000000 := by decide
-  have hlt : value.val < 10 ^ 20 := by
-    have h := value.bound
-    change value.val < UScalarTy.Usize.size at h
-    omega
-  have hdiv : value.val / 10 ^ 20 = 0 := Nat.div_eq_of_lt hlt
-  have heq : decLsd 24 value.val = decLsd 20 value.val := by
-    have := decLsd_eq_of_div_pow_eq_zero 20 4 value.val hdiv
-    simpa using this
-  rw [heq]
-  exact decLsd_length_le 20 value.val
-
-private def lsdValue : List Nat → Nat
-  | [] => 0
-  | d :: ds => d + 10 * lsdValue ds
-
-private def msdValue (ds : List Nat) : Nat :=
-  ds.foldl (fun acc d => acc * 10 + d) 0
-
-private theorem lsdValue_decLsd (fuel value : Nat) (h : value < 10 ^ fuel) :
-    lsdValue (decLsd fuel value) = value := by
-  induction fuel generalizing value with
-  | zero =>
-    simp only [Nat.pow_zero] at h
-    have hv : value = 0 := by omega
-    simp [decLsd, hv, lsdValue]
-  | succ fuel ih =>
-    by_cases hv : value = 0
-    · simp [decLsd, hv, lsdValue]
-    · rw [decLsd_succ_of_ne_zero fuel value hv]
-      simp only [lsdValue]
-      have hdiv : value / 10 < 10 ^ fuel := by
-        rw [Nat.pow_succ] at h
-        exact Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact h)
-      rw [ih (value / 10) hdiv]
-      have hdm := Nat.div_add_mod value 10
-      change 10 * (value / 10) + value % 10 = value at hdm
-      omega
-
-private theorem msdValue_reverse_eq_lsdValue (ds : List Nat) :
-    msdValue ds.reverse = lsdValue ds := by
-  unfold msdValue
-  induction ds with
-  | nil => rfl
-  | cons d rest ih =>
-    rw [List.reverse_cons, List.foldl_append, List.foldl_cons, List.foldl_nil]
-    have step : List.foldl (fun acc x => acc * 10 + x) 0 rest.reverse = lsdValue rest := by
-      simpa [msdValue] using ih
-    rw [step]
-    simp only [lsdValue]
-    omega
-
-private theorem decNats_value (n : Nat) (hn : n < 10 ^ 24) :
-    msdValue (decNats n) = n := by
-  unfold decNats
-  by_cases h0 : n = 0
-  · simp [h0, msdValue]
-  · rw [ite_eq_right h0]
-    rw [msdValue_reverse_eq_lsdValue]
-    exact lsdValue_decLsd 24 n hn
-
-private theorem map_digit_nbyte {ds : List Nat} (hds : ∀ d ∈ ds, d < 10) :
-    (ds.map (fun d => nbyte (48 + d))).map (fun b : Std.U8 => b.val - 48) = ds := by
-  induction ds with
-  | nil => rfl
-  | cons d rest ih =>
-    simp only [List.map_cons]
-    congr 1
-    · have hd := hds d (by simp)
-      have hmod : (48 + d) % 256 = 48 + d := Nat.mod_eq_of_lt (by omega)
-      simp [nbyte, hmod]
-    · exact ih (fun x hx => hds x (by simp [hx]))
-
-private theorem decBytes_digits_map (n : Nat) :
-    (decBytes n).map (fun b : Std.U8 => b.val - 48) = decNats n := by
-  unfold decBytes
-  exact map_digit_nbyte (fun d hd => decNats_digits_lt_ten n d hd)
-
-private theorem lt_ten_pow_twenty_four_of_lt_size {n : Nat}
-    (h : n < UScalarTy.Usize.size) : n < 10 ^ 24 := by
-  have hsize : UScalarTy.Usize.size = 18446744073709551616 := rfl
-  have hpow : (10 : Nat) ^ 24 = 1000000000000000000000000 := by decide
-  omega
-
-private theorem decBytes_injective_bounded {n m : Nat}
-    (hn : n < UScalarTy.Usize.size) (hm : m < UScalarTy.Usize.size)
-    (h : decBytes n = decBytes m) : n = m := by
-  have hmap := congrArg (List.map (fun b : Std.U8 => b.val - 48)) h
-  rw [decBytes_digits_map, decBytes_digits_map] at hmap
-  have hv := congrArg msdValue hmap
-  rw [decNats_value n (lt_ten_pow_twenty_four_of_lt_size hn),
-    decNats_value m (lt_ten_pow_twenty_four_of_lt_size hm)] at hv
-  exact hv
 
 private theorem head_of_decBytes_append {n : Nat} {rest : List Std.U8}
     {b : Std.U8} {t : List Std.U8}
@@ -381,21 +226,14 @@ private theorem flatMap_prefix {α : Type} {enc : α → List Std.U8}
         have hxs := ih ys htail
         exact List.cons_prefix_cons.mpr ⟨rfl, hxs⟩
 
-private theorem bracketEncoder_prefixFree {α : Type} (openByte closeByte : Std.U8)
+
+private theorem close_prefix {α : Type} (closeByte : Std.U8)
     (enc : α → List Std.U8)
     (hpf : PrefixFree enc) (hne : ∀ a, enc a ≠ [])
-    (hopen : ¬ (48 ≤ openByte.val ∧ openByte.val ≤ 57))
-    (hclose : ∀ a b t, enc a = b :: t → b ≠ closeByte) :
-    PrefixFree (bracketEncoder openByte closeByte enc) := by
-  intro xs ys h
-  rcases h with ⟨t, ht⟩
-  unfold bracketEncoder at ht
-  simp only [List.append_assoc, List.singleton_append] at ht
-  have hcount := decBytes_delim_eq xs.bound ys.bound hopen
-    (A := xs.val.flatMap enc ++ ([closeByte] ++ t)) (B := ys.val.flatMap enc ++ [closeByte]) ht
-  obtain ⟨hn, hAB⟩ := hcount
-  have hpre : (xs.val.flatMap enc ++ [closeByte]) <+: (ys.val.flatMap enc ++ [closeByte]) := by
-    exact ⟨t, by simpa [List.append_assoc] using hAB⟩
+    (hclose : ∀ a b t, enc a = b :: t → b ≠ closeByte)
+    (xs ys : Slice α)
+    (hpre : (xs.val.flatMap enc ++ [closeByte]) <+: (ys.val.flatMap enc ++ [closeByte])) :
+    xs = ys := by
   have hlen : (xs.val.flatMap enc).length ≤ (ys.val.flatMap enc).length := by
     have hplen := hpre.length_le
     simp only [List.length_append, List.length_singleton] at hplen
@@ -439,6 +277,23 @@ private theorem bracketEncoder_prefixFree {α : Type} (openByte closeByte : Std.
     have ht := List.prefix_iff_eq_take.mp hxy
     rw [hlen_eq, List.take_length] at ht
     exact Slice.val_inj ht
+
+private theorem bracketEncoder_prefixFree {α : Type} (openByte closeByte : Std.U8)
+    (enc : α → List Std.U8)
+    (hpf : PrefixFree enc) (hne : ∀ a, enc a ≠ [])
+    (hopen : ¬ (48 ≤ openByte.val ∧ openByte.val ≤ 57))
+    (hclose : ∀ a b t, enc a = b :: t → b ≠ closeByte) :
+    PrefixFree (bracketEncoder openByte closeByte enc) := by
+  intro xs ys h
+  rcases h with ⟨t, ht⟩
+  unfold bracketEncoder at ht
+  simp only [List.append_assoc, List.singleton_append] at ht
+  have hcount := decBytes_delim_eq xs.bound ys.bound hopen
+    (A := xs.val.flatMap enc ++ ([closeByte] ++ t)) (B := ys.val.flatMap enc ++ [closeByte]) ht
+  obtain ⟨hn, hAB⟩ := hcount
+  have hpre : (xs.val.flatMap enc ++ [closeByte]) <+: (ys.val.flatMap enc ++ [closeByte]) := by
+    exact ⟨t, by simpa [List.append_assoc] using hAB⟩
+  exact close_prefix closeByte enc hpf hne hclose xs ys hpre
 
 private structure FieldEnc (α : Type) where
   β : Type
@@ -532,33 +387,33 @@ private theorem lenPrefixed_ne_nil (bytes : List Std.U8) : lenPrefixed bytes ≠
   simp at hpos
 
 private theorem prefixFree_lenPrefixedText :
-    PrefixFree (fun t : name.Text => lenPrefixed t.val) := by
+    PrefixFree (fun t : Str => lenPrefixed t.bytes.val) := by
   intro a b h
   rcases h with ⟨t, ht⟩
   unfold lenPrefixed at ht
-  have hdelim : decBytes a.val.length ++
-      (nbyte 58 :: (a.val ++ (nbyte 59 :: t))) =
-      decBytes b.val.length ++
-      (nbyte 58 :: (b.val ++ (nbyte 59 :: []))) := by
+  have hdelim : decBytes a.bytes.val.length ++
+      (nbyte 58 :: (a.bytes.val ++ (nbyte 59 :: t))) =
+      decBytes b.bytes.val.length ++
+      (nbyte 58 :: (b.bytes.val ++ (nbyte 59 :: []))) := by
     simpa only [tag, List.append_assoc, List.singleton_append, List.cons_append, List.nil_append] using ht
   have hopen : ¬ (48 ≤ (nbyte 58).val ∧ (nbyte 58).val ≤ 57) := by
     simp [nbyte]
   obtain ⟨hlen, hAB⟩ :=
-    decBytes_delim_eq a.bound b.bound hopen hdelim
-  have hAB' : a.val ++ (nbyte 59 :: t) = b.val ++ [nbyte 59] := by
+    decBytes_delim_eq a.bytes.bound b.bytes.bound hopen hdelim
+  have hAB' : a.bytes.val ++ (nbyte 59 :: t) = b.bytes.val ++ [nbyte 59] := by
     simpa using hAB
   obtain ⟨hval, _⟩ := List.append_inj hAB' (by simpa using hlen)
-  exact Slice.val_inj hval
+  exact NameParse.str_ext hval
 
 private theorem prefixFree_textListBracket :
-    PrefixFree (fun ts : Slice name.Text =>
-      bracketEncoder (nbyte 40) (nbyte 41) (fun t : name.Text => lenPrefixed t.val) ts) := by
+    PrefixFree (fun ts : Slice Str =>
+      bracketEncoder (nbyte 40) (nbyte 41) (fun t : Str => lenPrefixed t.bytes.val) ts) := by
   apply bracketEncoder_prefixFree (nbyte 40) (nbyte 41)
-    (fun t : name.Text => lenPrefixed t.val) prefixFree_lenPrefixedText
-    (fun t => lenPrefixed_ne_nil t.val)
+    (fun t : Str => lenPrefixed t.bytes.val) prefixFree_lenPrefixedText
+    (fun t => lenPrefixed_ne_nil t.bytes.val)
   · simp [nbyte]
   · intro a b t ht hb
-    have hdig := startsDigit_lenPrefixed a.val b t ht
+    have hdig := startsDigit_lenPrefixed a.bytes.val b t ht
     have hb41 : b.val = 41 := by
       rw [hb]; simp [nbyte]
     omega
@@ -692,14 +547,14 @@ private theorem prefixFree_patternsSpec : PrefixFree patternsSpec := by
     prefixFree_patternSpec patternSpec_ne_nil hopen hclose a b h'
 
 private def permissionField1 : FieldEnc descriptor.Permission :=
-  { β := name.Text, proj := fun p => p.key,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun p => p.key,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def permissionField2 : FieldEnc descriptor.Permission :=
-  { β := name.Text, proj := fun p => p.resource_type,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun p => p.resource_type,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def permissionField3 : FieldEnc descriptor.Permission :=
-  { β := name.Text, proj := fun p => p.operation,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun p => p.operation,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def permissionField4 : FieldEnc descriptor.Permission :=
   { β := descriptor.AccessClass, proj := fun p => p.class,
     enc := fun c => [classByte c], hpf := prefixFree_single classByte_injective }
@@ -733,24 +588,24 @@ private theorem prefixFree_permissionSpec : PrefixFree permissionSpec := by
 private theorem startsDigit_permissionSpec (p : descriptor.Permission) :
     StartsDigit (permissionSpec p) := by
   have heq : permissionSpec p =
-      lenPrefixed p.key.val ++
-        (lenPrefixed p.resource_type.val ++
-          (lenPrefixed p.operation.val ++
+      lenPrefixed p.key.bytes.val ++
+        (lenPrefixed p.resource_type.bytes.val ++
+          (lenPrefixed p.operation.bytes.val ++
             ([classByte p.class] ++ flag p.explicit_only 49 48))) := by
     simp only [permissionSpec, List.append_assoc]
   apply startsDigit_of_eq_append heq (startsDigit_lenPrefixed _)
   exact lenPrefixed_ne_nil _
 
-private def bracketedTexts (ts : Slice name.Text) : List Std.U8 :=
-  bracketEncoder (nbyte 40) (nbyte 41) (fun t : name.Text => lenPrefixed t.val) ts
+private def bracketedTexts (ts : Slice Str) : List Std.U8 :=
+  bracketEncoder (nbyte 40) (nbyte 41) (fun t : Str => lenPrefixed t.bytes.val) ts
 
 private theorem prefixFree_bracketedTexts : PrefixFree bracketedTexts := by
   intro a b h
   exact prefixFree_textListBracket a b h
 
-private theorem bracketEncoder_eq_bracketedTexts (ts : Slice name.Text) :
+private theorem bracketEncoder_eq_bracketedTexts (ts : Slice Str) :
     decBytes ts.val.length ++ tag 40 ++
-      ts.val.flatMap (fun t : name.Text => lenPrefixed t.val) ++ tag 41 =
+      ts.val.flatMap (fun t : Str => lenPrefixed t.bytes.val) ++ tag 41 =
       bracketedTexts ts := by
   simp only [bracketedTexts, bracketEncoder, tag, List.append_assoc]
 
@@ -855,7 +710,7 @@ private def bindingField3 : FieldEnc descriptor.Binding :=
   { β := Bool, proj := fun b => b.per_item,
     enc := fun v => flag v 49 48, hpf := prefixFree_flagBool }
 private def bindingField4 : FieldEnc descriptor.Binding :=
-  { β := Slice name.Text, proj := fun b => b.wildcard_variables,
+  { β := Slice Str, proj := fun b => b.wildcard_variables,
     enc := bracketedTexts, hpf := prefixFree_bracketedTexts }
 
 private def bindingFields : List (FieldEnc descriptor.Binding) :=
@@ -985,9 +840,9 @@ private theorem prefixFree_itemFilterSpec : PrefixFree itemFilterSpec := by
       subst pb
       rfl
 
-private def requirementCondSpec : Option name.Text → List Std.U8
+private def requirementCondSpec : Option Str → List Std.U8
   | none => tag 45
-  | some c => tag 67 ++ lenPrefixed c.val
+  | some c => tag 67 ++ lenPrefixed c.bytes.val
 
 private theorem prefixFree_requirementCondSpec : PrefixFree requirementCondSpec := by
   intro a b h
@@ -996,19 +851,19 @@ private theorem prefixFree_requirementCondSpec : PrefixFree requirementCondSpec 
     cases b with
     | none => rfl
     | some cb =>
-      have h' : ([nbyte 45] : List Std.U8) <+: (nbyte 67 :: lenPrefixed cb.val) := h
+      have h' : ([nbyte 45] : List Std.U8) <+: (nbyte 67 :: lenPrefixed cb.bytes.val) := h
       exfalso
       have hv := congrArg UScalar.val (List.cons_prefix_cons.mp h').1
       simp [nbyte] at hv
   | some ca =>
     cases b with
     | none =>
-      have h' : (nbyte 67 :: lenPrefixed ca.val) <+: ([nbyte 45] : List Std.U8) := h
+      have h' : (nbyte 67 :: lenPrefixed ca.bytes.val) <+: ([nbyte 45] : List Std.U8) := h
       exfalso
       have hv := congrArg UScalar.val (List.cons_prefix_cons.mp h').1
       simp [nbyte] at hv
     | some cb =>
-      have h' : (nbyte 67 :: lenPrefixed ca.val) <+: (nbyte 67 :: lenPrefixed cb.val) := h
+      have h' : (nbyte 67 :: lenPrefixed ca.bytes.val) <+: (nbyte 67 :: lenPrefixed cb.bytes.val) := h
       have htail := (List.cons_prefix_cons.mp h').2
       have hab := prefixFree_lenPrefixedText ca cb htail
       subst cb
@@ -1021,7 +876,7 @@ private def requirementField2 : FieldEnc descriptor.Requirement :=
   { β := descriptor.Binding, proj := fun r => r.binding,
     enc := bindingSpec, hpf := prefixFree_bindingSpec }
 private def requirementField3 : FieldEnc descriptor.Requirement :=
-  { β := Option name.Text, proj := fun r => r.condition,
+  { β := Option Str, proj := fun r => r.condition,
     enc := requirementCondSpec, hpf := prefixFree_requirementCondSpec }
 
 private def requirementFields : List (FieldEnc descriptor.Requirement) :=
@@ -1073,7 +928,7 @@ private theorem startsDigit_requirementSpec (r : descriptor.Requirement) :
     exact startsDigit_of_eq_append heq (startsDigit_permissionSpec perm) hpermNe
   | some c =>
     have heq : requirementSpec ⟨perm, bnd, some c⟩ =
-        permissionSpec perm ++ (bindingSpec bnd ++ (tag 67 ++ lenPrefixed c.val)) := by
+        permissionSpec perm ++ (bindingSpec bnd ++ (tag 67 ++ lenPrefixed c.bytes.val)) := by
       simp [requirementSpec, tag, List.append_assoc]
     exact startsDigit_of_eq_append heq (startsDigit_permissionSpec perm) hpermNe
 
@@ -1135,31 +990,44 @@ private theorem prefixFree_batchParentSpec : PrefixFree batchParentSpec := by
       subst pb
       rfl
 
+private def idBytes : Option Str → List Std.U8
+  | none => tag 45
+  | some t => tag 73 ++ lenPrefixed t.bytes.val
+
+private theorem id_prefix : PrefixFree idBytes := by
+  intro a b
+  have spec := prefixFree_option_bytes prefixFree_lenPrefixedText (nbyte 45) (nbyte 73) (by decide)
+  specialize spec a b
+  cases a <;> cases b <;> exact spec
+
 private def batchPayload (b : descriptor.Batch) : List Std.U8 :=
-  lenPrefixed b.items.val ++ batchParentSpec b.parent ++
-    bracketedTexts b.hoisted ++ [partialByte b.partial]
+  lenPrefixed b.items.bytes.val ++ batchParentSpec b.parent ++
+    bracketedTexts b.hoisted ++ [partialByte b.partial] ++ idBytes b.item_id
 
 private def batchField1 : FieldEnc descriptor.Batch :=
-  { β := name.Text, proj := fun b => b.items,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun b => b.items,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def batchField2 : FieldEnc descriptor.Batch :=
   { β := Option descriptor.Binding, proj := fun b => b.parent,
     enc := batchParentSpec, hpf := prefixFree_batchParentSpec }
 private def batchField3 : FieldEnc descriptor.Batch :=
-  { β := Slice name.Text, proj := fun b => b.hoisted,
+  { β := Slice Str, proj := fun b => b.hoisted,
     enc := bracketedTexts, hpf := prefixFree_bracketedTexts }
 private def batchField4 : FieldEnc descriptor.Batch :=
   { β := descriptor.PartialSuccess, proj := fun b => b.partial,
     enc := fun p => [partialByte p], hpf := prefixFree_partialByte }
 
+private def batchId : FieldEnc descriptor.Batch :=
+  { β := Option Str, proj := fun b => b.item_id, enc := idBytes, hpf := id_prefix }
+
 private def batchFields : List (FieldEnc descriptor.Batch) :=
-  [batchField1, batchField2, batchField3, batchField4]
+  [batchField1, batchField2, batchField3, batchField4, batchId]
 
 private theorem batchPayload_eq_fieldsEncode (b : descriptor.Batch) :
     batchPayload b = fieldsEncode batchFields b := by
-  rcases b with ⟨items, parent, hoisted, part⟩
+  rcases b with ⟨items, parent, hoisted, part, id⟩
   simp only [batchPayload, batchFields, batchField1, batchField2, batchField3,
-    batchField4, fieldsEncode, List.append_assoc, List.append_nil]
+    batchField4, batchId, fieldsEncode, List.append_assoc, List.append_nil]
 
 private theorem prefixFree_batchPayload : PrefixFree batchPayload := by
   apply prefixFree_of_fieldsEncode batchPayload batchFields batchPayload_eq_fieldsEncode
@@ -1168,6 +1036,7 @@ private theorem prefixFree_batchPayload : PrefixFree batchPayload := by
   have h2 : a.parent = b.parent := h batchField2 (by simp [batchFields])
   have h3 : a.hoisted = b.hoisted := h batchField3 (by simp [batchFields])
   have h4 : a.partial = b.partial := h batchField4 (by simp [batchFields])
+  have h5 : a.item_id = b.item_id := h batchId (by simp [batchFields])
   cases a
   cases b
   simp_all
@@ -1177,16 +1046,9 @@ private theorem batchSpec_none_eq : batchSpec none = [nbyte 45] := by
 
 private theorem batchSpec_some_eq (b : descriptor.Batch) :
     batchSpec (some b) = nbyte 66 :: batchPayload b := by
-  rcases b with ⟨items, parent, hoisted, part⟩
-  cases parent with
-  | none =>
-    cases part <;>
-      simp [batchSpec, tag, batchPayload, bracketedTexts, bracketEncoder,
-        partialByte, batchParentSpec]
-  | some bnd =>
-    cases part <;>
-      simp [batchSpec, tag, batchPayload, bracketedTexts, bracketEncoder,
-        partialByte, batchParentSpec]
+  rcases b with ⟨items, parent, hoisted, part, id⟩
+  cases parent <;> cases part <;> cases id <;>
+    simp [batchSpec,tag,batchPayload,bracketedTexts,bracketEncoder,partialByte,batchParentSpec,idBytes]
 
 private theorem prefixFree_batchSpec : PrefixFree batchSpec := by
   intro a b h
@@ -1224,15 +1086,15 @@ private theorem prefixFree_standardByte :
   prefixFree_single standardByte_injective
 
 private def addressPayload (address : descriptor.Address) : List Std.U8 :=
-  standardByte address.operation :: (lenPrefixed address.resource_type.val ++
+  standardByte address.operation :: (lenPrefixed address.resource_type.bytes.val ++
     bindingSpec address.binding)
 
 private def addressField1 : FieldEnc descriptor.Address :=
   { β := descriptor.Standard, proj := fun a => a.operation,
     enc := fun s => [standardByte s], hpf := prefixFree_standardByte }
 private def addressField2 : FieldEnc descriptor.Address :=
-  { β := name.Text, proj := fun a => a.resource_type,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun a => a.resource_type,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def addressField3 : FieldEnc descriptor.Address :=
   { β := descriptor.Binding, proj := fun a => a.binding,
     enc := bindingSpec, hpf := prefixFree_bindingSpec }
@@ -1298,7 +1160,7 @@ private theorem writeByte_injective : Function.Injective writeByte := by
        try omega)
 
 private theorem prefixFree_writeByteSingle :
-    PrefixFree (fun w : guards.Write => [writeByte w]) :=
+    PrefixFree (fun w : descriptor.Write => [writeByte w]) :=
   prefixFree_single writeByte_injective
 
 private theorem prefixFree_flag {yes no : Nat} (hne : yes % 256 ≠ no % 256) :
@@ -1318,15 +1180,15 @@ private theorem prefixFree_flag {yes no : Nat} (hne : yes % 256 ≠ no % 256) :
          exact hne hv.symm)
   exact prefixFree_single hinj
 
-private def oneofSpec : Option name.Text → List Std.U8
+private def oneofSpec : Option Str → List Std.U8
   | none => tag 48
-  | some t => tag 49 ++ lenPrefixed t.val
+  | some t => tag 49 ++ lenPrefixed t.bytes.val
 
 private theorem oneofSpec_none_eq : oneofSpec none = [nbyte 48] := by
   simp [oneofSpec, tag]
 
-private theorem oneofSpec_some_eq (t : name.Text) :
-    oneofSpec (some t) = nbyte 49 :: lenPrefixed t.val := by
+private theorem oneofSpec_some_eq (t : Str) :
+    oneofSpec (some t) = nbyte 49 :: lenPrefixed t.bytes.val := by
   simp [oneofSpec, tag]
 
 private theorem prefixFree_oneofSpec : PrefixFree oneofSpec := by
@@ -1382,42 +1244,49 @@ private theorem prefixFree_guardSpec : PrefixFree guardSpec := by
       subst pb
       rfl
 
-private def guardField1 : FieldEnc guards.Field :=
-  { β := name.Text, proj := fun f => f.path,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
-private def guardField2 : FieldEnc guards.Field :=
-  { β := Bool, proj := fun f => f.message,
-    enc := fun b => flag b 109 115,
-    hpf := prefixFree_flag (by decide : 109 % 256 ≠ 115 % 256) }
-private def guardField3 : FieldEnc guards.Field :=
+private def guardField1 : FieldEnc descriptor.WriteField :=
+  { β := Str, proj := fun f => f.name,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
+private def guardField3 : FieldEnc descriptor.WriteField :=
   { β := Bool, proj := fun f => f.collection,
     enc := fun b => flag b 99 49,
     hpf := prefixFree_flag (by decide : 99 % 256 ≠ 49 % 256) }
-private def guardField4 : FieldEnc guards.Field :=
-  { β := Bool, proj := fun f => f.map,
-    enc := fun b => flag b 109 49,
-    hpf := prefixFree_flag (by decide : 109 % 256 ≠ 49 % 256) }
-private def guardField5 : FieldEnc guards.Field :=
-  { β := Bool, proj := fun f => f.output_only,
+private def guardField5 : FieldEnc descriptor.WriteField :=
+  { β := Bool, proj := fun f => f.excluded,
     enc := fun b => flag b 111 119,
     hpf := prefixFree_flag (by decide : 111 % 256 ≠ 119 % 256) }
-private def guardField6 : FieldEnc guards.Field :=
-  { β := Option name.Text, proj := fun f => f.oneof,
+
+private theorem child_prefix : PrefixFree childSpec := by
+  intro a b h
+  rcases a with _ | i <;> rcases b with _ | j
+  · rfl
+  · exact (show nbyte 115 ≠ nbyte 109 by decide) (List.cons_prefix_cons.mp h).1 |>.elim
+  · exact (show nbyte 109 ≠ nbyte 115 by decide) (List.cons_prefix_cons.mp h).1 |>.elim
+  obtain ⟨t,eq⟩ := h
+  simp only [childSpec,tag,List.append_assoc,List.cons_append,List.cons.injEq,true_and] at eq
+  exact congrArg some (UScalar.val_inj (decBytes_delim_eq i.bound j.bound (openByte := nbyte 59)
+    (by decide) (A := t) (B := []) eq).1)
+
+private def childField : FieldEnc descriptor.WriteField :=
+  { β := Option Std.Usize, proj := fun f => f.child,
+    enc := childSpec, hpf := child_prefix }
+private def guardField6 : FieldEnc descriptor.WriteField :=
+  { β := Option Str, proj := fun f => f.oneof,
     enc := oneofSpec, hpf := prefixFree_oneofSpec }
-private def guardField7 : FieldEnc guards.Field :=
+private def guardField7 : FieldEnc descriptor.WriteField :=
   { β := Option descriptor.Permission, proj := fun f => f.guard,
     enc := guardSpec, hpf := prefixFree_guardSpec }
 
-private def guardEncFields : List (FieldEnc guards.Field) :=
-  [guardField1, guardField2, guardField3, guardField4, guardField5,
+private def guardEncFields : List (FieldEnc descriptor.WriteField) :=
+  [guardField1, guardField3, guardField5, childField,
     guardField6, guardField7]
 
-private theorem writerFieldSpec_eq_fieldsEncode (f : guards.Field) :
+private theorem writerFieldSpec_eq_fieldsEncode (f : descriptor.WriteField) :
     writerFieldSpec f = fieldsEncode guardEncFields f := by
-  rcases f with ⟨path, message, collection, mapFlag, outputOnly, oneof, guard⟩
+  rcases f with ⟨name, child, collection, outputOnly, oneof, guard⟩
   cases oneof <;> cases guard <;>
-    simp only [writerFieldSpec, guardEncFields, guardField1, guardField2,
-      guardField3, guardField4, guardField5, guardField6, guardField7,
+    simp only [writerFieldSpec, guardEncFields, guardField1, guardField3,
+      guardField5, childField, guardField6, guardField7,
       fieldsEncode, oneofSpec, guardSpec, tag, List.append_assoc,
       List.append_nil]
 
@@ -1425,35 +1294,34 @@ private theorem prefixFree_writerFieldSpec : PrefixFree writerFieldSpec := by
   apply prefixFree_of_fieldsEncode writerFieldSpec guardEncFields
     writerFieldSpec_eq_fieldsEncode
   intro a b h
-  have h1 : a.path = b.path := h guardField1 (by simp [guardEncFields])
-  have h2 : a.message = b.message := h guardField2 (by simp [guardEncFields])
+  have h1 : a.name = b.name := h guardField1 (by simp [guardEncFields])
+  have h2 : a.child = b.child := h childField (by simp [guardEncFields])
   have h3 : a.collection = b.collection := h guardField3 (by simp [guardEncFields])
-  have h4 : a.map = b.map := h guardField4 (by simp [guardEncFields])
-  have h5 : a.output_only = b.output_only := h guardField5 (by simp [guardEncFields])
+  have h5 : a.excluded = b.excluded := h guardField5 (by simp [guardEncFields])
   have h6 : a.oneof = b.oneof := h guardField6 (by simp [guardEncFields])
   have h7 : a.guard = b.guard := h guardField7 (by simp [guardEncFields])
   cases a
   cases b
   simp_all
 
-private theorem writerFieldSpec_ne_nil (f : guards.Field) :
+private theorem writerFieldSpec_ne_nil (f : descriptor.WriteField) :
     writerFieldSpec f ≠ [] := by
   rw [writerFieldSpec_eq_fieldsEncode]
   unfold guardEncFields fieldsEncode guardField1
   intro h
-  have hpos := lenPrefixed_length_pos f.path.val
+  have hpos := lenPrefixed_length_pos f.name.bytes.val
   have hlen := congrArg List.length h
   simp only [List.length_append, List.length_nil] at hlen
   omega
 
-private theorem startsDigit_writerFieldSpec (f : guards.Field) :
+private theorem startsDigit_writerFieldSpec (f : descriptor.WriteField) :
     StartsDigit (writerFieldSpec f) := by
   rw [writerFieldSpec_eq_fieldsEncode]
   unfold guardEncFields fieldsEncode guardField1
-  exact startsDigit_append (startsDigit_lenPrefixed f.path.val)
-    (lenPrefixed_ne_nil f.path.val)
+  exact startsDigit_append (startsDigit_lenPrefixed f.name.bytes.val)
+    (lenPrefixed_ne_nil f.name.bytes.val)
 
-private def writerFieldsBracket (fs : Slice guards.Field) : List Std.U8 :=
+private def writerFieldsBracket (fs : Slice descriptor.WriteField) : List Std.U8 :=
   bracketEncoder (nbyte 123) (nbyte 125) writerFieldSpec fs
 
 private theorem prefixFree_writerFieldsBracket :
@@ -1467,39 +1335,133 @@ private theorem prefixFree_writerFieldsBracket :
       rw [hb]; simp [nbyte]
     omega
 
-private def writerFieldOpEnc : FieldEnc guards.Writer :=
-  { β := guards.Write, proj := fun w => w.operation,
+/-! The writer's row count and its first row's arity are adjacent
+    decimals. The first `}` determines the arity independently. Cancel
+    those digits on the right to recover the row count. Zero rows are
+    distinguished by the absence of leading zeroes on positive counts. -/
+
+private theorem leading_lsd (fuel n : Nat) (pos : n ≠ 0) (fits : n < 10 ^ fuel) :
+    ∃ d ds, (decLsd fuel n).reverse = d :: ds ∧ 0 < d ∧ d < 10 := by
+  induction fuel generalizing n with
+  | zero => simp at fits;omega
+  | succ fuel ih =>
+    rw [decLsd,ite_eq_right pos,List.reverse_cons]
+    by_cases small : n < 10
+    · have nil : decLsd fuel 0 = [] := by cases fuel <;> simp [decLsd]
+      rw [Nat.div_eq_of_lt small,nil,Nat.mod_eq_of_lt small]
+      exact ⟨n,[],rfl,by omega,small⟩
+    have room : n / 10 < 10 ^ fuel := by
+      rw [Nat.div_lt_iff_lt_mul (by decide)]
+      rw [Nat.pow_succ] at fits;exact fits
+    obtain ⟨d,ds,head,lo,hi⟩ := ih (n/10) (by omega) room
+    rw [head]
+    exact ⟨d,_,rfl,lo,hi⟩
+
+private theorem positive_head (n : Nat) (fit : n+1 < UScalarTy.Usize.size) :
+    ∃ d ds, decBytes (n+1) = d :: ds ∧ d ≠ nbyte 48 := by
+  have cap : UScalarTy.Usize.size < 10 ^ 24 := by decide
+  obtain ⟨d,ds,head,lo,hi⟩ := leading_lsd 24 (n+1) (by omega) (Nat.lt_trans fit cap)
+  simp only [decBytes,decNats,Nat.succ_ne_zero,ite_false,head,List.map_cons]
+  exact ⟨_,_,rfl,nbyte_ne (by omega)⟩
+
+private def shapeBytes (s : descriptor.Shape) :=
+  decBytes s.messages.val.length ++ s.messages.val.flatMap writerRowSpec
+
+private theorem row_start (n k : Nat) (rest : List Std.U8) :
+    ((decBytes n ++ decBytes k) ++ nbyte 123 :: rest).takeWhile (fun b => decide (b.val ≤ 57)) =
+      decBytes n ++ decBytes k := by
+  rw [List.takeWhile_append_of_pos]
+  · simp [List.takeWhile,nbyte]
+  intro b mem
+  rcases List.mem_append.mp mem with left | right
+  · exact decide_eq_true (decBytes_digit _ b left).2
+  · exact decide_eq_true (decBytes_digit _ b right).2
+
+private theorem first_row {a b : Etag.Row} {n k : Nat} {xs ys : List Std.U8}
+    (h : decBytes n ++ (writerRowSpec a ++ xs) = decBytes k ++ (writerRowSpec b ++ ys)) :
+    decBytes n = decBytes k := by
+  let payload := fun r : Etag.Row => r.val.flatMap writerFieldSpec ++ [nbyte 125]
+  have both : (decBytes n ++ decBytes a.val.length) ++ nbyte 123 :: (payload a ++ xs) =
+      (decBytes k ++ decBytes b.val.length) ++ nbyte 123 :: (payload b ++ ys) := by
+    simpa only [writerRowSpec,payload,tag,List.append_assoc,List.cons_append,List.nil_append] using h
+  have digits := congrArg (List.takeWhile (fun b : Std.U8 => decide (b.val ≤ 57))) both
+  rw [row_start,row_start] at digits
+  rw [digits] at both
+  have tails := (List.cons.inj (List.append_cancel_left both)).2
+  have unique : PrefixFree payload := by
+    refine close_prefix _ _ prefixFree_writerFieldSpec writerFieldSpec_ne_nil ?_
+    intro f byte t eq e
+    have hi := (startsDigit_writerFieldSpec f byte t eq).2
+    rw [e] at hi
+    exact (by decide : ¬ (nbyte 125).val ≤ 57) hi
+  obtain ⟨rfl,_⟩ := cancel_prefixFree unique tails
+  exact List.append_cancel_right digits
+
+private theorem shape_prefix : PrefixFree shapeBytes := by
+  rintro ⟨as⟩ ⟨bs⟩ ⟨t,eq⟩
+  unfold shapeBytes at eq
+  have count : decBytes as.val.length = decBytes bs.val.length := by
+    have a := as.bound
+    have b := bs.bound
+    generalize as.val = xs at eq a ⊢
+    generalize bs.val = ys at eq b ⊢
+    cases xs with
+    | nil =>
+      cases ys with
+      | nil => rfl
+      | cons y ys =>
+        obtain ⟨_,_,word,ne⟩ := positive_head ys.length b
+        rw [List.length_cons,word] at eq
+        exact (ne (List.cons.inj eq).1.symm).elim
+    | cons x xs =>
+      cases ys with
+      | nil =>
+        obtain ⟨_,_,word,ne⟩ := positive_head xs.length a
+        rw [List.length_cons,word] at eq
+        exact (ne (List.cons.inj eq).1).elim
+      | cons y ys =>
+        rw [List.append_assoc,List.flatMap_cons,List.flatMap_cons,List.append_assoc (writerRowSpec x)] at eq
+        exact first_row eq
+  have len := decBytes_injective_bounded as.bound bs.bound count
+  rw [List.append_assoc,count] at eq
+  have fields := flatMap_prefix (enc := writerRowSpec) prefixFree_writerFieldsBracket
+    (fun row empty => by have := Etag.row_pos row;rw [empty] at this;cases this) as.val bs.val
+    ⟨t,List.append_cancel_left eq⟩
+  exact congrArg descriptor.Shape.mk (Slice.val_inj (fields.eq_of_length len))
+
+private def writerFieldOpEnc : FieldEnc descriptor.Writer :=
+  { β := descriptor.Write, proj := fun w => w.operation,
     enc := fun op => [writeByte op], hpf := prefixFree_writeByteSingle }
-private def writerFieldUpsertEnc : FieldEnc guards.Writer :=
+private def writerFieldUpsertEnc : FieldEnc descriptor.Writer :=
   { β := Bool, proj := fun w => w.upsert_declared,
     enc := fun b => flag b 49 48, hpf := prefixFree_flagBool }
-private def writerFieldBodyEnc : FieldEnc guards.Writer :=
-  { β := name.Text, proj := fun w => w.body,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
-private def writerFieldBindingEnc : FieldEnc guards.Writer :=
+private def writerFieldBodyEnc : FieldEnc descriptor.Writer :=
+  { β := Str, proj := fun w => w.body,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
+private def writerFieldBindingEnc : FieldEnc descriptor.Writer :=
   { β := descriptor.Binding, proj := fun w => w.binding,
     enc := bindingSpec, hpf := prefixFree_bindingSpec }
-private def writerFieldFieldsEnc : FieldEnc guards.Writer :=
-  { β := Slice guards.Field, proj := fun w => w.fields,
-    enc := writerFieldsBracket, hpf := prefixFree_writerFieldsBracket }
+private def writerFieldFieldsEnc : FieldEnc descriptor.Writer :=
+  { β := descriptor.Shape, proj := fun w => w.shape,
+    enc := shapeBytes, hpf := shape_prefix }
 
-private def writerEncFields : List (FieldEnc guards.Writer) :=
+private def writerEncFields : List (FieldEnc descriptor.Writer) :=
   [writerFieldOpEnc, writerFieldUpsertEnc, writerFieldBodyEnc,
     writerFieldBindingEnc, writerFieldFieldsEnc]
 
 private theorem writerSpec_none_eq : writerSpec none = [nbyte 45] := by
   simp [writerSpec, tag]
 
-private theorem writerSpec_some_eq (w : guards.Writer) :
+private theorem writerSpec_some_eq (w : descriptor.Writer) :
     writerSpec (some w) = fieldsEncode writerEncFields w := by
   rcases w with ⟨op, body, bnd, fields, upsert⟩
   simp only [writerSpec, writerEncFields, writerFieldOpEnc, writerFieldUpsertEnc,
     writerFieldBodyEnc, writerFieldBindingEnc, writerFieldFieldsEnc,
-    fieldsEncode, writerFieldsBracket, bracketEncoder, tag, List.append_assoc,
+    fieldsEncode, shapeBytes, List.append_assoc,
     List.append_nil]
 
 private theorem writerEncFields_separating :
-    ∀ a b : guards.Writer,
+    ∀ a b : descriptor.Writer,
       (∀ f ∈ writerEncFields, f.proj a = f.proj b) → a = b := by
   intro a b h
   have h1 : a.operation = b.operation :=
@@ -1510,13 +1472,13 @@ private theorem writerEncFields_separating :
     h writerFieldBodyEnc (by simp [writerEncFields])
   have h4 : a.binding = b.binding :=
     h writerFieldBindingEnc (by simp [writerEncFields])
-  have h5 : a.fields = b.fields :=
+  have h5 : a.shape = b.shape :=
     h writerFieldFieldsEnc (by simp [writerEncFields])
   cases a
   cases b
   simp_all
 
-private theorem writeByte_ne_nbyte45 (op : guards.Write) :
+private theorem writeByte_ne_nbyte45 (op : descriptor.Write) :
     writeByte op ≠ nbyte 45 := by
   cases op with
   | Create => intro h; exact nbyte_ne_elim h (by decide)
@@ -1567,11 +1529,11 @@ private theorem prefixFree_effectByteSingle :
   prefixFree_single effectByte_injective
 
 private def methodFieldRpc : FieldEnc descriptor.Method :=
-  { β := name.Text, proj := fun m => m.rpc,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun m => m.rpc,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def methodFieldInput : FieldEnc descriptor.Method :=
-  { β := name.Text, proj := fun m => m.input,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun m => m.input,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def methodFieldDisposition : FieldEnc descriptor.Method :=
   { β := descriptor.Disposition, proj := fun m => m.disposition,
     enc := dispositionSpec, hpf := prefixFree_dispositionSpec }
@@ -1595,7 +1557,7 @@ private def methodFieldAddress : FieldEnc descriptor.Method :=
   { β := Option descriptor.Address, proj := fun m => m.address,
     enc := addressSpec, hpf := prefixFree_addressSpec }
 private def methodFieldWriter : FieldEnc descriptor.Method :=
-  { β := Option guards.Writer, proj := fun m => m.writer,
+  { β := Option descriptor.Writer, proj := fun m => m.writer,
     enc := writerSpec, hpf := prefixFree_writerSpec }
 
 private def methodFields : List (FieldEnc descriptor.Method) :=
@@ -1639,7 +1601,7 @@ private theorem methodSpec_ne_nil (m : descriptor.Method) : methodSpec m ≠ [] 
   rw [methodSpec_eq_fieldsEncode]
   unfold methodFields fieldsEncode methodFieldRpc
   intro h
-  have hpos := lenPrefixed_length_pos m.rpc.val
+  have hpos := lenPrefixed_length_pos m.rpc.bytes.val
   have hlen := congrArg List.length h
   simp only [List.length_append, List.length_nil] at hlen
   omega
@@ -1648,8 +1610,8 @@ private theorem startsDigit_methodSpec (m : descriptor.Method) :
     StartsDigit (methodSpec m) := by
   rw [methodSpec_eq_fieldsEncode]
   unfold methodFields fieldsEncode methodFieldRpc
-  exact startsDigit_append (startsDigit_lenPrefixed m.rpc.val)
-    (lenPrefixed_ne_nil m.rpc.val)
+  exact startsDigit_append (startsDigit_lenPrefixed m.rpc.bytes.val)
+    (lenPrefixed_ne_nil m.rpc.bytes.val)
 
 private theorem prefixFree_methodsSpec : PrefixFree methodsSpec := by
   intro a b h
@@ -1740,23 +1702,23 @@ private theorem prefixFree_keysSpec : PrefixFree keysSpec := by
     prefixFree_keySpec keySpec_ne_nil hopen hclose a b hbr
 
 private def resourceField1 : FieldEnc descriptor.Resource :=
-  { β := name.Text, proj := fun r => r.resource_type,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun r => r.resource_type,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def resourceField2 : FieldEnc descriptor.Resource :=
-  { β := name.Text, proj := fun r => r.plural,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun r => r.plural,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def resourceField3 : FieldEnc descriptor.Resource :=
-  { β := name.Text, proj := fun r => r.message,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun r => r.message,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def resourceField4 : FieldEnc descriptor.Resource :=
-  { β := name.Text, proj := fun r => r.service,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun r => r.service,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def resourceField5 : FieldEnc descriptor.Resource :=
-  { β := name.Text, proj := fun r => r.noun,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun r => r.noun,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def resourceField6 : FieldEnc descriptor.Resource :=
-  { β := name.Text, proj := fun r => r.name_field,
-    enc := fun t => lenPrefixed t.val, hpf := prefixFree_lenPrefixedText }
+  { β := Str, proj := fun r => r.name_field,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
 private def resourceField7 : FieldEnc descriptor.Resource :=
   { β := Slice domain.Pattern, proj := fun r => r.patterns,
     enc := patternsSpec, hpf := prefixFree_patternsSpec }
@@ -1794,7 +1756,7 @@ private theorem resourceSpec_ne_nil (r : descriptor.Resource) :
   rw [resourceSpec_eq_fieldsEncode]
   unfold resourceFields fieldsEncode resourceField1
   intro h
-  have hpos := lenPrefixed_length_pos r.resource_type.val
+  have hpos := lenPrefixed_length_pos r.resource_type.bytes.val
   have hlen := congrArg List.length h
   simp only [List.length_append, List.length_nil] at hlen
   omega
@@ -1803,8 +1765,8 @@ private theorem startsDigit_resourceSpec (r : descriptor.Resource) :
     StartsDigit (resourceSpec r) := by
   rw [resourceSpec_eq_fieldsEncode]
   unfold resourceFields fieldsEncode resourceField1
-  exact startsDigit_append (startsDigit_lenPrefixed r.resource_type.val)
-    (lenPrefixed_ne_nil r.resource_type.val)
+  exact startsDigit_append (startsDigit_lenPrefixed r.resource_type.bytes.val)
+    (lenPrefixed_ne_nil r.resource_type.bytes.val)
 
 private theorem prefixFree_resourcesSpec : PrefixFree resourcesSpec := by
   intro a b h
@@ -1829,8 +1791,8 @@ private theorem prefixFree_resourcesSpec : PrefixFree resourcesSpec := by
 private theorem serviceSpec_none_eq : serviceSpec none = [nbyte 45] := by
   simp [serviceSpec, tag]
 
-private theorem serviceSpec_some_eq (s : name.Text) :
-    serviceSpec (some s) = nbyte 83 :: lenPrefixed s.val := by
+private theorem serviceSpec_some_eq (s : Str) :
+    serviceSpec (some s) = nbyte 83 :: lenPrefixed s.bytes.val := by
   simp [serviceSpec, tag]
 
 private theorem prefixFree_serviceSpec : PrefixFree serviceSpec := by
@@ -1854,697 +1816,34 @@ private theorem prefixFree_serviceSpec : PrefixFree serviceSpec := by
       subst tb
       rfl
 
-/-! ## Independent field-level canonical relation
+/-- The selected protobuf symbol is a way into a logical API roster;
+    raw schema bookkeeping is likewise not part of the authorization tag. -/
+def SameRoster (a b : descriptor.Catalog) :=
+  a.service = b.service ∧ a.resources = b.resources ∧ a.keys = b.keys ∧ a.methods = b.methods
 
-Each predicate below names the fields actually present in the ETag byte
-encoding, recursively through nested methods, requirements, bindings,
-permissions, patterns, batches, addresses, writer fields and guards.  It is
-independent of the encoder equality: the next section proves each encoder
-equality is equivalent to the corresponding canonical predicate (and, for
-all nested values, to ordinary equality). -/
-
-def OptionCanonical {α : Type} (R : α → α → Prop) : Option α → Option α → Prop
-  | none, none => True
-  | some x, some y => R x y
-  | _, _ => False
-
-inductive ListRel {α : Type} (R : α → α → Prop) : List α → List α → Prop
-  | nil : ListRel R [] []
-  | cons {a b : α} {as bs : List α} :
-      R a b → ListRel R as bs → ListRel R (a :: as) (b :: bs)
-
-def PermissionCanonical (a b : descriptor.Permission) : Prop :=
-  a.key = b.key ∧ a.resource_type = b.resource_type ∧
-    a.operation = b.operation ∧ a.class = b.class ∧
-    a.explicit_only = b.explicit_only
-
-def AtomCanonical : domain.Atom → domain.Atom → Prop
-  | .Literal x, .Literal y => x = y
-  | .Id x, .Id y => x = y
-  | _, _ => False
-
-def PatternCanonical (a b : domain.Pattern) : Prop :=
-  ListRel AtomCanonical a.atoms.val b.atoms.val
-
-def PatternsCanonical (a b : Slice domain.Pattern) : Prop :=
-  ListRel PatternCanonical a.val b.val
-
-def TargetCanonical : descriptor.Target → descriptor.Target → Prop
-  | .Root, .Root => True
-  | .Resource x, .Resource y => x = y
-  | .Parent x, .Parent y => x = y
-  | .ParentOf x, .ParentOf y => x = y
-  | _, _ => False
-
-def BindingCanonical (a b : descriptor.Binding) : Prop :=
-  TargetCanonical a.target b.target ∧
-    PatternsCanonical a.patterns b.patterns ∧
-    a.per_item = b.per_item ∧
-    a.wildcard_variables = b.wildcard_variables
-
-def DispositionCanonical : descriptor.Disposition → descriptor.Disposition → Prop
-  | .Requirements, .Requirements => True
-  | .HandlerPolicy x, .HandlerPolicy y => x = y
-  | .Unimplemented, .Unimplemented => True
-  | .Undeclared, .Undeclared => True
-  | _, _ => False
-
-def RequirementCanonical (a b : descriptor.Requirement) : Prop :=
-  PermissionCanonical a.permission b.permission ∧
-    BindingCanonical a.binding b.binding ∧
-    a.condition = b.condition
-
-def RequirementsCanonical (a b : Slice descriptor.Requirement) : Prop :=
-  ListRel RequirementCanonical a.val b.val
-
-def BatchCanonical (a b : descriptor.Batch) : Prop :=
-  a.items = b.items ∧
-    OptionCanonical BindingCanonical a.parent b.parent ∧
-    a.hoisted = b.hoisted ∧
-    a.partial = b.partial
-
-def AddressCanonical (a b : descriptor.Address) : Prop :=
-  a.operation = b.operation ∧
-    a.resource_type = b.resource_type ∧
-    BindingCanonical a.binding b.binding
-
-def WriterFieldCanonical (a b : guards.Field) : Prop :=
-  a.path = b.path ∧ a.message = b.message ∧
-    a.collection = b.collection ∧ a.map = b.map ∧
-    a.output_only = b.output_only ∧ a.oneof = b.oneof ∧
-    OptionCanonical PermissionCanonical a.guard b.guard
-
-def WriterCanonical (a b : guards.Writer) : Prop :=
-  a.operation = b.operation ∧ a.upsert_declared = b.upsert_declared ∧
-    a.body = b.body ∧
-    BindingCanonical a.binding b.binding ∧
-    ListRel WriterFieldCanonical a.fields.val b.fields.val
-
-def MethodCanonical (a b : descriptor.Method) : Prop :=
-  a.rpc = b.rpc ∧ a.input = b.input ∧
-    DispositionCanonical a.disposition b.disposition ∧
-    a.effect = b.effect ∧
-    a.server_streaming = b.server_streaming ∧
-    RequirementsCanonical a.requirements b.requirements ∧
-    OptionCanonical PermissionCanonical a.item_filter b.item_filter ∧
-    OptionCanonical BatchCanonical a.batch b.batch ∧
-    OptionCanonical AddressCanonical a.address b.address ∧
-    OptionCanonical WriterCanonical a.writer b.writer
-
-def KeyCanonical (a b : descriptor.Key) : Prop :=
-  PermissionCanonical a.permission b.permission ∧
-    PatternsCanonical a.patterns b.patterns
-
-def ResourceCanonical (a b : descriptor.Resource) : Prop :=
-  a.resource_type = b.resource_type ∧ a.plural = b.plural ∧
-    a.message = b.message ∧ a.service = b.service ∧
-    a.noun = b.noun ∧ a.name_field = b.name_field ∧
-    PatternsCanonical a.patterns b.patterns
-
-def CatalogCanonical (a b : descriptor.Catalog) : Prop :=
-  a.service = b.service ∧
-    ListRel ResourceCanonical a.resources.val b.resources.val ∧
-    ListRel KeyCanonical a.keys.val b.keys.val ∧
-    ListRel MethodCanonical a.methods.val b.methods.val
-
-private theorem optionCanonical_iff_eq {α : Type} {R : α → α → Prop}
-    (hR : ∀ a b, R a b ↔ a = b) (a b : Option α) :
-    OptionCanonical R a b ↔ a = b := by
-  cases a with
-  | none =>
-    cases b with
-    | none => simp [OptionCanonical]
-    | some y => simp [OptionCanonical]
-  | some x =>
-    cases b with
-    | none => simp [OptionCanonical]
-    | some y => simp [OptionCanonical, hR x y]
-
-private theorem listRel_iff_eq {α : Type} {R : α → α → Prop}
-    (hR : ∀ a b, R a b ↔ a = b) (xs ys : List α) :
-    ListRel R xs ys ↔ xs = ys := by
+theorem canonical_iff (a b : descriptor.Catalog) :
+    canonicalSpec a = canonicalSpec b ↔ SameRoster a b := by
   constructor
-  · intro h
-    induction h with
-    | nil => rfl
-    | cons hr _ ih =>
-      rw [((hR _ _).mp hr), ih]
-  · intro h
-    subst ys
-    induction xs with
-    | nil => exact ListRel.nil
-    | cons x xs ih =>
-      exact ListRel.cons ((hR x x).mpr rfl) ih
-
-private theorem listRel_slice_iff_eq {α : Type} {R : α → α → Prop}
-    (hR : ∀ a b, R a b ↔ a = b) (xs ys : Slice α) :
-    ListRel R xs.val ys.val ↔ xs = ys := by
-  rw [listRel_iff_eq hR]
-  constructor
-  · intro h; exact Slice.val_inj h
-  · intro h; exact congrArg Slice.val h
-
-theorem permissionCanonical_iff_eq (a b : descriptor.Permission) :
-    PermissionCanonical a b ↔ a = b := by
-  rcases a with ⟨key, rt, op, cls, explicit⟩
-  rcases b with ⟨key', rt', op', cls', explicit'⟩
-  simp [PermissionCanonical]
-
-theorem atomCanonical_iff_eq (a b : domain.Atom) :
-    AtomCanonical a b ↔ a = b := by
-  cases a <;> cases b <;> simp [AtomCanonical]
-
-theorem patternCanonical_iff_eq (a b : domain.Pattern) :
-    PatternCanonical a b ↔ a = b := by
-  rcases a with ⟨aa⟩
-  rcases b with ⟨bb⟩
-  rw [PatternCanonical, listRel_iff_eq atomCanonical_iff_eq]
-  constructor
-  · intro h
-    exact congrArg domain.Pattern.mk (Slice.val_inj h)
-  · intro h
-    exact congrArg (fun p : domain.Pattern => p.atoms.val) h
-
-theorem patternsCanonical_iff_eq (a b : Slice domain.Pattern) :
-    PatternsCanonical a b ↔ a = b := by
-  rw [PatternsCanonical, listRel_slice_iff_eq patternCanonical_iff_eq]
-
-theorem targetCanonical_iff_eq (a b : descriptor.Target) :
-    TargetCanonical a b ↔ a = b := by
-  cases a <;> cases b <;> simp [TargetCanonical]
-
-theorem bindingCanonical_iff_eq (a b : descriptor.Binding) :
-    BindingCanonical a b ↔ a = b := by
-  rcases a with ⟨target, patterns, perItem, wildcards⟩
-  rcases b with ⟨target', patterns', perItem', wildcards'⟩
-  rw [BindingCanonical, targetCanonical_iff_eq, patternsCanonical_iff_eq]
-  simp
-
-theorem dispositionCanonical_iff_eq (a b : descriptor.Disposition) :
-    DispositionCanonical a b ↔ a = b := by
-  cases a <;> cases b <;> simp [DispositionCanonical]
-
-theorem requirementCanonical_iff_eq (a b : descriptor.Requirement) :
-    RequirementCanonical a b ↔ a = b := by
-  rcases a with ⟨perm, bnd, cond⟩
-  rcases b with ⟨perm', bnd', cond'⟩
-  rw [RequirementCanonical, permissionCanonical_iff_eq,
-    bindingCanonical_iff_eq]
-  simp
-
-theorem requirementsCanonical_iff_eq (a b : Slice descriptor.Requirement) :
-    RequirementsCanonical a b ↔ a = b := by
-  rw [RequirementsCanonical, listRel_slice_iff_eq requirementCanonical_iff_eq]
-
-theorem batchCanonical_iff_eq (a b : descriptor.Batch) :
-    BatchCanonical a b ↔ a = b := by
-  rcases a with ⟨items, parent, hoisted, part⟩
-  rcases b with ⟨items', parent', hoisted', part'⟩
-  rw [BatchCanonical, optionCanonical_iff_eq bindingCanonical_iff_eq]
-  simp
-
-theorem addressCanonical_iff_eq (a b : descriptor.Address) :
-    AddressCanonical a b ↔ a = b := by
-  rcases a with ⟨op, rt, bnd⟩
-  rcases b with ⟨op', rt', bnd'⟩
-  rw [AddressCanonical, bindingCanonical_iff_eq]
-  simp
-
-theorem writerFieldCanonical_iff_eq (a b : guards.Field) :
-    WriterFieldCanonical a b ↔ a = b := by
-  rcases a with ⟨path, message, collection, mapFlag, outputOnly, oneof, guard⟩
-  rcases b with ⟨path', message', collection', mapFlag', outputOnly', oneof', guard'⟩
-  rw [WriterFieldCanonical, optionCanonical_iff_eq permissionCanonical_iff_eq]
-  simp
-
-theorem writerCanonical_iff_eq (a b : guards.Writer) :
-    WriterCanonical a b ↔ a = b := by
-  rcases a with ⟨op, body, bnd, fields, upsert⟩
-  rcases b with ⟨op', body', bnd', fields', upsert'⟩
-  rw [WriterCanonical, bindingCanonical_iff_eq,
-    listRel_slice_iff_eq writerFieldCanonical_iff_eq]
-  constructor
-  · rintro ⟨h1, h2, h3, h4, h5⟩
-    dsimp only at h1 h2 h3 h4 h5
-    rw [h1, h2, h3, h4, h5]
-  · intro h
-    cases h
-    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-
-theorem methodCanonical_iff_eq (a b : descriptor.Method) :
-    MethodCanonical a b ↔ a = b := by
-  rcases a with ⟨rpc, input, disp, eff, reqs, addr, batch, item, stream, writer⟩
-  rcases b with ⟨rpc', input', disp', eff', reqs', addr', batch', item', stream', writer'⟩
-  rw [MethodCanonical, dispositionCanonical_iff_eq, requirementsCanonical_iff_eq,
-    optionCanonical_iff_eq permissionCanonical_iff_eq,
-    optionCanonical_iff_eq batchCanonical_iff_eq,
-    optionCanonical_iff_eq addressCanonical_iff_eq,
-    optionCanonical_iff_eq writerCanonical_iff_eq]
-  constructor
-  · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
-    dsimp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
-    rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]
-  · intro h
-    cases h
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-theorem keyCanonical_iff_eq (a b : descriptor.Key) :
-    KeyCanonical a b ↔ a = b := by
-  rcases a with ⟨perm, patterns⟩
-  rcases b with ⟨perm', patterns'⟩
-  rw [KeyCanonical, permissionCanonical_iff_eq, patternsCanonical_iff_eq]
-  simp
-
-theorem resourceCanonical_iff_eq (a b : descriptor.Resource) :
-    ResourceCanonical a b ↔ a = b := by
-  rcases a with ⟨message, service, noun, nameField, rt, plural, patterns⟩
-  rcases b with ⟨message', service', noun', nameField', rt', plural', patterns'⟩
-  rw [ResourceCanonical, patternsCanonical_iff_eq]
-  constructor
-  · rintro ⟨h1, h2, h3, h4, h5, h6, h7⟩
-    dsimp only at h1 h2 h3 h4 h5 h6 h7
-    rw [h1, h2, h3, h4, h5, h6, h7]
-  · intro h
-    cases h
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-theorem catalogCanonical_iff_serializedFields (a b : descriptor.Catalog) :
-    CatalogCanonical a b ↔
-      a.service = b.service ∧ a.resources = b.resources ∧
-      a.keys = b.keys ∧ a.methods = b.methods := by
-  rw [CatalogCanonical, listRel_slice_iff_eq resourceCanonical_iff_eq,
-    listRel_slice_iff_eq keyCanonical_iff_eq,
-    listRel_slice_iff_eq methodCanonical_iff_eq]
-
-/-! ## Decoder / length-prefix cancellation and encoder injectivity -/
-
-theorem decBytes_delim_cancel {n m : Nat}
-    (hn : n < UScalarTy.Usize.size) (hm : m < UScalarTy.Usize.size)
-    {openByte : Std.U8}
-    (hopen : ¬ (48 ≤ openByte.val ∧ openByte.val ≤ 57))
-    {A B : List Std.U8}
-    (h : decBytes n ++ (openByte :: A) = decBytes m ++ (openByte :: B)) :
-    n = m ∧ A = B :=
-  decBytes_delim_eq hn hm hopen h
-
-theorem lenPrefixed_cancel_bounded {xs ys R1 R2 : List Std.U8}
-    (hxs : xs.length < UScalarTy.Usize.size)
-    (hys : ys.length < UScalarTy.Usize.size)
-    (h : lenPrefixed xs ++ R1 = lenPrefixed ys ++ R2) :
-    xs = ys ∧ R1 = R2 := by
-  have hdelim : decBytes xs.length ++
-      (nbyte 58 :: (xs ++ (nbyte 59 :: R1))) =
-      decBytes ys.length ++
-      (nbyte 58 :: (ys ++ (nbyte 59 :: R2))) := by
-    simpa only [lenPrefixed, tag, List.append_assoc, List.singleton_append,
-      List.cons_append, List.nil_append] using h
-  have hopen : ¬ (48 ≤ (nbyte 58).val ∧ (nbyte 58).val ≤ 57) := by
-    simp [nbyte]
-  obtain ⟨hlen, hAB⟩ := decBytes_delim_eq hxs hys hopen hdelim
-  obtain ⟨hxy, htail⟩ := List.append_inj hAB (by simpa using hlen)
-  injection htail with _ hR
-  exact ⟨hxy, hR⟩
-
-theorem lenPrefixed_cancel {a b : name.Text} {R1 R2 : List Std.U8}
-    (h : lenPrefixed a.val ++ R1 = lenPrefixed b.val ++ R2) :
-    a = b ∧ R1 = R2 := by
-  obtain ⟨hxy, hR⟩ := lenPrefixed_cancel_bounded a.bound b.bound h
-  exact ⟨Slice.val_inj hxy, hR⟩
-
-private theorem PrefixFree.eq_iff {α : Type} {enc : α → List Std.U8}
-    (hpf : PrefixFree enc) (a b : α) :
-    enc a = enc b ↔ a = b := by
-  constructor
-  · intro h; exact hpf.inj h
-  · intro h; rw [h]
-
-theorem permissionSpec_injective : Function.Injective permissionSpec :=
-  fun _ _ h => prefixFree_permissionSpec.inj h
-theorem atomSpec_injective : Function.Injective atomSpec :=
-  fun _ _ h => prefixFree_atomSpec.inj h
-theorem patternSpec_injective : Function.Injective patternSpec :=
-  fun _ _ h => prefixFree_patternSpec.inj h
-theorem patternsSpec_injective : Function.Injective patternsSpec :=
-  fun _ _ h => prefixFree_patternsSpec.inj h
-theorem bindingTargetSpec_injective : Function.Injective bindingTargetSpec :=
-  fun _ _ h => prefixFree_bindingTargetSpec.inj h
-theorem bindingSpec_injective : Function.Injective bindingSpec :=
-  fun _ _ h => prefixFree_bindingSpec.inj h
-theorem dispositionSpec_injective : Function.Injective dispositionSpec :=
-  fun _ _ h => prefixFree_dispositionSpec.inj h
-theorem itemFilterSpec_injective : Function.Injective itemFilterSpec :=
-  fun _ _ h => prefixFree_itemFilterSpec.inj h
-theorem requirementSpec_injective : Function.Injective requirementSpec :=
-  fun _ _ h => prefixFree_requirementSpec.inj h
-theorem requirementsSpec_injective : Function.Injective requirementsSpec :=
-  fun _ _ h => prefixFree_requirementsSpec.inj h
-theorem batchSpec_injective : Function.Injective batchSpec :=
-  fun _ _ h => prefixFree_batchSpec.inj h
-theorem addressSpec_injective : Function.Injective addressSpec :=
-  fun _ _ h => prefixFree_addressSpec.inj h
-theorem writerFieldSpec_injective : Function.Injective writerFieldSpec :=
-  fun _ _ h => prefixFree_writerFieldSpec.inj h
-theorem writerSpec_injective : Function.Injective writerSpec :=
-  fun _ _ h => prefixFree_writerSpec.inj h
-theorem methodSpec_injective : Function.Injective methodSpec :=
-  fun _ _ h => prefixFree_methodSpec.inj h
-theorem methodsSpec_injective : Function.Injective methodsSpec :=
-  fun _ _ h => prefixFree_methodsSpec.inj h
-theorem keySpec_injective : Function.Injective keySpec :=
-  fun _ _ h => prefixFree_keySpec.inj h
-theorem keysSpec_injective : Function.Injective keysSpec :=
-  fun _ _ h => prefixFree_keysSpec.inj h
-theorem resourceSpec_injective : Function.Injective resourceSpec :=
-  fun _ _ h => prefixFree_resourceSpec.inj h
-theorem resourcesSpec_injective : Function.Injective resourcesSpec :=
-  fun _ _ h => prefixFree_resourcesSpec.inj h
-theorem serviceSpec_injective : Function.Injective serviceSpec :=
-  fun _ _ h => prefixFree_serviceSpec.inj h
-
-def ResourcesCanonical (a b : Slice descriptor.Resource) : Prop :=
-  ListRel ResourceCanonical a.val b.val
-
-def KeysCanonical (a b : Slice descriptor.Key) : Prop :=
-  ListRel KeyCanonical a.val b.val
-
-def MethodsCanonical (a b : Slice descriptor.Method) : Prop :=
-  ListRel MethodCanonical a.val b.val
-
-theorem resourcesCanonical_iff_eq (a b : Slice descriptor.Resource) :
-    ResourcesCanonical a b ↔ a = b := by
-  rw [ResourcesCanonical, listRel_slice_iff_eq resourceCanonical_iff_eq]
-
-theorem keysCanonical_iff_eq (a b : Slice descriptor.Key) :
-    KeysCanonical a b ↔ a = b := by
-  rw [KeysCanonical, listRel_slice_iff_eq keyCanonical_iff_eq]
-
-theorem methodsCanonical_iff_eq (a b : Slice descriptor.Method) :
-    MethodsCanonical a b ↔ a = b := by
-  rw [MethodsCanonical, listRel_slice_iff_eq methodCanonical_iff_eq]
-
-theorem permissionSpec_eq_iff_canonical (a b : descriptor.Permission) :
-    permissionSpec a = permissionSpec b ↔ PermissionCanonical a b := by
-  rw [permissionCanonical_iff_eq]
-  exact prefixFree_permissionSpec.eq_iff a b
-
-theorem atomSpec_eq_iff_canonical (a b : domain.Atom) :
-    atomSpec a = atomSpec b ↔ AtomCanonical a b := by
-  rw [atomCanonical_iff_eq]
-  exact prefixFree_atomSpec.eq_iff a b
-
-theorem patternSpec_eq_iff_canonical (a b : domain.Pattern) :
-    patternSpec a = patternSpec b ↔ PatternCanonical a b := by
-  rw [patternCanonical_iff_eq]
-  exact prefixFree_patternSpec.eq_iff a b
-
-theorem patternsSpec_eq_iff_canonical (a b : Slice domain.Pattern) :
-    patternsSpec a = patternsSpec b ↔ PatternsCanonical a b := by
-  rw [patternsCanonical_iff_eq]
-  exact prefixFree_patternsSpec.eq_iff a b
-
-theorem bindingTargetSpec_eq_iff_canonical (a b : descriptor.Target) :
-    bindingTargetSpec a = bindingTargetSpec b ↔ TargetCanonical a b := by
-  rw [targetCanonical_iff_eq]
-  exact prefixFree_bindingTargetSpec.eq_iff a b
-
-theorem bindingSpec_eq_iff_canonical (a b : descriptor.Binding) :
-    bindingSpec a = bindingSpec b ↔ BindingCanonical a b := by
-  rw [bindingCanonical_iff_eq]
-  exact prefixFree_bindingSpec.eq_iff a b
-
-theorem dispositionSpec_eq_iff_canonical (a b : descriptor.Disposition) :
-    dispositionSpec a = dispositionSpec b ↔ DispositionCanonical a b := by
-  rw [dispositionCanonical_iff_eq]
-  exact prefixFree_dispositionSpec.eq_iff a b
-
-theorem itemFilterSpec_eq_iff_canonical (a b : Option descriptor.Permission) :
-    itemFilterSpec a = itemFilterSpec b ↔
-      OptionCanonical PermissionCanonical a b := by
-  rw [optionCanonical_iff_eq permissionCanonical_iff_eq]
-  exact prefixFree_itemFilterSpec.eq_iff a b
-
-theorem requirementSpec_eq_iff_canonical (a b : descriptor.Requirement) :
-    requirementSpec a = requirementSpec b ↔ RequirementCanonical a b := by
-  rw [requirementCanonical_iff_eq]
-  exact prefixFree_requirementSpec.eq_iff a b
-
-theorem requirementsSpec_eq_iff_canonical (a b : Slice descriptor.Requirement) :
-    requirementsSpec a = requirementsSpec b ↔ RequirementsCanonical a b := by
-  rw [requirementsCanonical_iff_eq]
-  exact prefixFree_requirementsSpec.eq_iff a b
-
-theorem batchSpec_eq_iff_canonical (a b : Option descriptor.Batch) :
-    batchSpec a = batchSpec b ↔ OptionCanonical BatchCanonical a b := by
-  rw [optionCanonical_iff_eq batchCanonical_iff_eq]
-  exact prefixFree_batchSpec.eq_iff a b
-
-theorem addressSpec_eq_iff_canonical (a b : Option descriptor.Address) :
-    addressSpec a = addressSpec b ↔ OptionCanonical AddressCanonical a b := by
-  rw [optionCanonical_iff_eq addressCanonical_iff_eq]
-  exact prefixFree_addressSpec.eq_iff a b
-
-theorem writerFieldSpec_eq_iff_canonical (a b : guards.Field) :
-    writerFieldSpec a = writerFieldSpec b ↔ WriterFieldCanonical a b := by
-  rw [writerFieldCanonical_iff_eq]
-  exact prefixFree_writerFieldSpec.eq_iff a b
-
-theorem writerSpec_eq_iff_canonical (a b : Option guards.Writer) :
-    writerSpec a = writerSpec b ↔ OptionCanonical WriterCanonical a b := by
-  rw [optionCanonical_iff_eq writerCanonical_iff_eq]
-  exact prefixFree_writerSpec.eq_iff a b
-
-theorem methodSpec_eq_iff_canonical (a b : descriptor.Method) :
-    methodSpec a = methodSpec b ↔ MethodCanonical a b := by
-  rw [methodCanonical_iff_eq]
-  exact prefixFree_methodSpec.eq_iff a b
-
-theorem methodsSpec_eq_iff_canonical (a b : Slice descriptor.Method) :
-    methodsSpec a = methodsSpec b ↔ MethodsCanonical a b := by
-  rw [methodsCanonical_iff_eq]
-  exact prefixFree_methodsSpec.eq_iff a b
-
-theorem methodSpec_eq_iff_fields (a b : descriptor.Method) :
-    methodSpec a = methodSpec b ↔
-      a.rpc = b.rpc ∧ a.input = b.input ∧
-      DispositionCanonical a.disposition b.disposition ∧
-      a.effect = b.effect ∧
-      a.server_streaming = b.server_streaming ∧
-      RequirementsCanonical a.requirements b.requirements ∧
-      OptionCanonical PermissionCanonical a.item_filter b.item_filter ∧
-      OptionCanonical BatchCanonical a.batch b.batch ∧
-      OptionCanonical AddressCanonical a.address b.address ∧
-      OptionCanonical WriterCanonical a.writer b.writer := by
-  rw [methodSpec_eq_iff_canonical]
-  rfl
-
-theorem methodSpec_eq_iff (a b : descriptor.Method) :
-    methodSpec a = methodSpec b ↔ a = b := by
-  rw [methodSpec_eq_iff_canonical, methodCanonical_iff_eq]
-
-theorem methodsSpec_eq_iff (a b : Slice descriptor.Method) :
-    methodsSpec a = methodsSpec b ↔ a = b :=
-  prefixFree_methodsSpec.eq_iff a b
-
-theorem keySpec_eq_iff_canonical (a b : descriptor.Key) :
-    keySpec a = keySpec b ↔ KeyCanonical a b := by
-  rw [keyCanonical_iff_eq]
-  exact prefixFree_keySpec.eq_iff a b
-
-theorem keySpec_eq_iff (a b : descriptor.Key) :
-    keySpec a = keySpec b ↔ a = b := by
-  rw [keySpec_eq_iff_canonical, keyCanonical_iff_eq]
-
-theorem keysSpec_eq_iff_canonical (a b : Slice descriptor.Key) :
-    keysSpec a = keysSpec b ↔ KeysCanonical a b := by
-  rw [keysCanonical_iff_eq]
-  exact prefixFree_keysSpec.eq_iff a b
-
-theorem resourceSpec_eq_iff_canonical (a b : descriptor.Resource) :
-    resourceSpec a = resourceSpec b ↔ ResourceCanonical a b := by
-  rw [resourceCanonical_iff_eq]
-  exact prefixFree_resourceSpec.eq_iff a b
-
-theorem resourcesSpec_eq_iff_canonical (a b : Slice descriptor.Resource) :
-    resourcesSpec a = resourcesSpec b ↔ ResourcesCanonical a b := by
-  rw [resourcesCanonical_iff_eq]
-  exact prefixFree_resourcesSpec.eq_iff a b
-
-theorem serviceSpec_eq_iff (a b : Option name.Text) :
-    serviceSpec a = serviceSpec b ↔ a = b :=
-  prefixFree_serviceSpec.eq_iff a b
-
-theorem methodSpec_change_iff_canonical (a b : descriptor.Method) :
-    methodSpec a ≠ methodSpec b ↔ ¬ MethodCanonical a b := by
-  constructor
-  · intro hne hcanon
-    exact hne ((methodSpec_eq_iff_canonical a b).mpr hcanon)
-  · intro hnc heq
-    exact hnc ((methodSpec_eq_iff_canonical a b).mp heq)
-
-theorem methodsSpec_change_iff_canonical (a b : Slice descriptor.Method) :
-    methodsSpec a ≠ methodsSpec b ↔ ¬ MethodsCanonical a b := by
-  constructor
-  · intro hne hcanon
-    exact hne ((methodsSpec_eq_iff_canonical a b).mpr hcanon)
-  · intro hnc heq
-    exact hnc ((methodsSpec_eq_iff_canonical a b).mp heq)
-
-theorem canonicalSpec_eq_iff_serialized (a b : descriptor.Catalog) :
-    canonicalSpec a = canonicalSpec b ↔
-      a.service = b.service ∧ a.resources = b.resources ∧
-      a.keys = b.keys ∧ a.methods = b.methods := by
-  constructor
-  · intro h
-    obtain ⟨hserv, hres, hkeys, _, _, _, hmethSpec⟩ :=
-      canonicalSpec_eq_components h
-    exact ⟨hserv, hres, hkeys, prefixFree_methodsSpec.inj hmethSpec⟩
-  · rintro ⟨hserv, hres, hkeys, hmeth⟩
-    simp [canonicalSpec, hserv, hres, hkeys, hmeth]
-
-theorem canonicalSpec_eq_iff_catalogCanonical (a b : descriptor.Catalog) :
-    canonicalSpec a = canonicalSpec b ↔ CatalogCanonical a b := by
-  rw [canonicalSpec_eq_iff_serialized, catalogCanonical_iff_serializedFields]
-
-theorem catalog_etag_eq_iff_catalogCanonical
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb) :
-    ta = tb ↔ CatalogCanonical a b := by
-  rw [catalog_etag_eq_iff_canonical_eq a b hra hrb ha hb,
-    canonicalSpec_eq_iff_catalogCanonical]
-
-theorem catalog_etag_eq_iff_serialized
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb) :
-    ta = tb ↔
-      a.service = b.service ∧ a.resources = b.resources ∧
-      a.keys = b.keys ∧ a.methods = b.methods := by
-  rw [catalog_etag_eq_iff_canonical_eq a b hra hrb ha hb,
-    canonicalSpec_eq_iff_serialized]
-
-theorem catalog_etag_eq_implies_methods_eq
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb)
-    (heq : ta = tb) :
-    a.methods = b.methods := by
-  have h := (catalog_etag_eq_iff_serialized a b hra hrb ha hb).mp heq
-  exact h.2.2.2
-
-theorem catalog_etag_eq_implies_methodsSpec_eq
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb)
-    (heq : ta = tb) :
-    methodsSpec a.methods = methodsSpec b.methods :=
-  congrArg methodsSpec (catalog_etag_eq_implies_methods_eq a b hra hrb ha hb heq)
-
-theorem catalog_etag_eq_implies_methodsCanonical
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb)
-    (heq : ta = tb) :
-    MethodsCanonical a.methods b.methods := by
-  have h := (catalog_etag_eq_iff_catalogCanonical a b hra hrb ha hb).mp heq
-  exact h.2.2.2
-
-theorem catalog_etag_ne_iff_canonical_change
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb) :
-    ta ≠ tb ↔ ¬ CatalogCanonical a b := by
-  constructor
-  · intro hne hcanon
-    exact hne ((catalog_etag_eq_iff_catalogCanonical a b hra hrb ha hb).mpr hcanon)
-  · intro hnc heq
-    exact hnc ((catalog_etag_eq_iff_catalogCanonical a b hra hrb ha hb).mp heq)
-
-theorem catalog_methods_change_changes_etag
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb)
-    (hchange : a.methods ≠ b.methods) :
-    ta ≠ tb := by
-  intro heq
-  exact hchange (catalog_etag_eq_implies_methods_eq a b hra hrb ha hb heq)
-
-theorem catalog_methodsCanonical_change_changes_etag
-    (a b : descriptor.Catalog)
-    (hra : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    (hrb : (etagSpec b).length + 21 < UScalarTy.Usize.size)
-    {ta tb : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hb : descriptor.Catalog.etag b = .ok tb)
-    (hchange : ¬ MethodsCanonical a.methods b.methods) :
-    ta ≠ tb := by
-  intro heq
-  exact hchange (catalog_etag_eq_implies_methodsCanonical a b hra hrb ha hb heq)
-
-theorem canonicalSpec_schema_irrelevant (a : descriptor.Catalog)
-    (schema : descriptor.schema.Schema) :
-    canonicalSpec { a with schema := schema } = canonicalSpec a := by
-  rfl
-
-theorem etagSpec_schema_irrelevant (a : descriptor.Catalog)
-    (schema : descriptor.schema.Schema) :
-    etagSpec { a with schema := schema } = etagSpec a := by
-  unfold etagSpec
-  rw [canonicalSpec_schema_irrelevant]
-
-theorem catalog_schema_change_preserves_etag
-    (a : descriptor.Catalog) (schema : descriptor.schema.Schema)
-    (hroom : (etagSpec a).length + 21 < UScalarTy.Usize.size)
-    {ta ts : name.Text}
-    (ha : descriptor.Catalog.etag a = .ok ta)
-    (hs : descriptor.Catalog.etag { a with schema := schema } = .ok ts) :
-    ta = ts := by
-  have hroom' : (etagSpec { a with schema := schema }).length + 21 <
-      UScalarTy.Usize.size := by
-    rw [etagSpec_schema_irrelevant]
-    exact hroom
-  apply (catalog_etag_eq_iff_canonical_eq a { a with schema := schema }
-    hroom hroom' ha hs).mpr
-  exact (canonicalSpec_schema_irrelevant a schema).symm
-
-theorem etagSpec_eq_iff_canonicalSpec (a b : descriptor.Catalog) :
-    etagSpec a = etagSpec b ↔ canonicalSpec a = canonicalSpec b := by
-  constructor
-  · intro h
-    exact escapeBytes_injective h
-  · intro h
-    unfold etagSpec
-    rw [h]
-
-theorem etagSpec_eq_iff_catalogCanonical (a b : descriptor.Catalog) :
-    etagSpec a = etagSpec b ↔ CatalogCanonical a b := by
-  rw [etagSpec_eq_iff_canonicalSpec, canonicalSpec_eq_iff_catalogCanonical]
-
-theorem etagSpec_eq_iff_serialized (a b : descriptor.Catalog) :
-    etagSpec a = etagSpec b ↔
-      a.service = b.service ∧ a.resources = b.resources ∧
-      a.keys = b.keys ∧ a.methods = b.methods := by
-  rw [etagSpec_eq_iff_canonicalSpec, canonicalSpec_eq_iff_serialized]
-
+  · intro eq
+    simp only [canonicalSpec,List.append_assoc] at eq
+    have suffix := List.append_cancel_left (List.append_cancel_left eq)
+    obtain ⟨service,rest⟩ := cancel_prefixFree prefixFree_serviceSpec suffix
+    obtain ⟨resources,rest⟩ := cancel_prefixFree prefixFree_resourcesSpec rest
+    obtain ⟨keys,methods⟩ := cancel_prefixFree prefixFree_keysSpec rest
+    exact ⟨service,resources,keys,prefixFree_methodsSpec.inj methods⟩
+  rintro ⟨s,r,k,m⟩
+  rw [canonicalSpec,canonicalSpec,s,r,k,m]
+
+theorem etag_iff (a b : descriptor.Catalog) :
+    etagSpec a = etagSpec b ↔ SameRoster a b := by
+  rw [← canonical_iff]
+  exact ⟨fun eq => escapeBytes_injective eq,fun eq => congrArg escapeBytes eq⟩
+
+theorem descriptor_etag_iff {a b} (left : SchemaRules.CatalogFacts a)
+    (right : SchemaRules.CatalogFacts b) (la : Resident a) (lb : Resident b) :
+    server.etag.descriptor_etag a = server.etag.descriptor_etag b ↔ SameRoster a b :=
+  (Etag.eq_iff_canonical a b (Etag.writer_indices left la) (Etag.writer_indices right lb)
+    (Etag.StorageCost.fits la) (Etag.StorageCost.fits lb)).trans (canonical_iff a b)
+
+#print axioms descriptor_etag_iff
 end AuthzProof.CatalogEtagNested

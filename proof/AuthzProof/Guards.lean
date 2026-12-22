@@ -1,11 +1,8 @@
 module
-public import AuthzProof.Prefix
+public import AuthzProof.GuardsSplit
 
-/-! Field Guard mask and writer selection laws (§4.5). Proves exact wildcard
-    segment matching, pre-scan path count bounds, and exercises direct kernel
-    reductions (`rfl` and `#reduce`) on path splitting, UTF-16 ordering, and
-    `guards.Writer.select` across Create, Update, Replace, Upsert, Output-Only,
-    Oneof sibling clearing, and invalid-mask fail-closed behavior. -/
+/-! Field Guard mask and writer selection checks (§4.5), including direct kernel
+    reduction of path splitting and of the complete selection result. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -13,29 +10,9 @@ namespace AuthzProof.Guards
 
 theorem is_star_bytes_total (b : Slice Std.U8) :
     ∃ r, guards.is_star_bytes b = .ok r ∧ (r = true ↔ b.val = [⟨42, by decide⟩]) := by
-  unfold guards.is_star_bytes
-  rcases b with ⟨xs, hlen⟩
-  cases xs with
-  | nil =>
-    refine ⟨false, rfl, ⟨Bool.noConfusion, by intro h; cases h⟩⟩
-  | cons x tail =>
-    cases tail with
-    | nil =>
-      have h1 : Slice.len ⟨[x], hlen⟩ = ⟨1, by decide⟩ := rfl
-      rw [ite_eq_left h1, Slice.index_usize_of_lt ⟨[x], hlen⟩ ⟨0, by decide⟩ (by simp)]
-      simp only [bind_ok, List.getElem_cons_zero]
-      by_cases hx : x = ⟨42, by decide⟩
-      · subst hx
-        exact ⟨true, rfl, ⟨fun _ => rfl, fun _ => rfl⟩⟩
-      · refine ⟨false, ?_, ⟨Bool.noConfusion, fun h => (hx (List.cons.inj h).1).elim⟩⟩
-        simp [hx]
-    | cons y rest =>
-      have hne : Slice.len ⟨x :: y :: rest, hlen⟩ ≠ ⟨1, by decide⟩ := by
-        intro h
-        have hv := congrArg UScalar.val h
-        simp [Slice.len] at hv
-      refine ⟨false, ?_, ⟨Bool.noConfusion, by intro h; cases h⟩⟩
-      rw [ite_eq_right hne]
+  obtain ⟨r, e, _⟩ := Triple.total (GuardsTotal.is_star_spec b) trivial
+  have exact_star := Triple.partial_iff.mp (GuardsSplit.star_bytes_any b) trivial r e
+  exact ⟨r, e, by rw [exact_star, decide_eq_true_eq]; rfl⟩
 
 theorem is_star_bytes_true_iff (b : Slice Std.U8) :
     guards.is_star_bytes b = .ok true ↔ b.val = [⟨42, by decide⟩] := by
@@ -48,24 +25,32 @@ section Closed
 set_option maxRecDepth 8192
 
 private def txt (xs : List Nat) (h : ∀ x ∈ xs, x < 256 := by decide)
-    (len : xs.length < UScalarTy.Usize.size := by decide) : name.Text :=
-  ⟨xs.attach.map fun ⟨x, hx⟩ => ⟨x, h x hx⟩, by simpa using len⟩
+    (len : xs.length < UScalarTy.Usize.size := by decide) : Str :=
+  Str.ofBytes xs len h
 
-private def perm (k op : name.Text) : descriptor.Permission :=
+private def perm (k op : Str) : descriptor.Permission :=
   ⟨k, txt [119, 105, 100, 103, 101, 116], op, .Admin, false⟩
 
-private def ownerMember : guards.Member :=
-  ⟨txt [111, 119, 110, 101, 114], none, false, false, none,
-    some (perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116]))⟩
+private def ownerGuard : descriptor.Permission :=
+  perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116])
 
-private def secretMember : guards.Member :=
-  ⟨txt [115, 101, 99, 114, 101, 116], none, false, true, none,
-    some (perm (txt [119, 46, 115, 101, 116, 83, 101, 99, 114, 101, 116]) (txt [115, 101, 99]))⟩
+private def ownerMember : descriptor.WriteField :=
+  ⟨txt [111, 119, 110, 101, 114], none, false, false, none, some ownerGuard⟩
 
-private def writer (op : guards.Write) : guards.Writer :=
+private def secretMember : descriptor.WriteField :=
+  ⟨txt [115, 101, 99, 114, 101, 116], none, false, true, none, none⟩
+
+private def writer (op : descriptor.Write) : descriptor.Writer :=
   ⟨op, txt [119, 105, 100, 103, 101, 116],
     ⟨.Root, ⟨[], by decide⟩, false, ⟨[], by decide⟩⟩,
     ⟨⟨[⟨[ownerMember, secretMember], by decide⟩], by decide⟩⟩, false⟩
+
+private def allWritable (invalid : Bool) : guards.Writes :=
+  ⟨⟨[ownerGuard], by decide⟩, ⟨[(⟨0, by decide⟩, ⟨0, by decide⟩)], by decide⟩, invalid⟩
+
+private def masked (path : Str) : guards.Selection :=
+  ⟨none, ⟨[⟨[path], by change 1 < UScalarTy.Usize.size; decide⟩],
+    by change 1 < UScalarTy.Usize.size; decide⟩, false⟩
 
 private theorem split_path_reduce :
     -- "a.b" -> ["a", "b"]
@@ -77,28 +62,40 @@ private theorem split_path_reduce :
     -- "a..b" -> rejected (none)
     guards.split_path (txt [97, 46, 46, 98]) = .ok none ∧
     -- "`a" -> unclosed quote rejected (none)
-    guards.split_path (txt [96, 97]) = .ok none :=
-  ⟨rfl, rfl, rfl, rfl⟩
+    guards.split_path (txt [96, 97]) = .ok none ∧
+    -- A malformed UTF-8 component does not produce a path.
+    guards.split_path (txt [128]) = .ok none :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem writer_select_reduce :
     -- Create with populated ["owner", "secret"]: output_only "secret" is stripped, only setOwner triggers
     guards.Writer.select (writer .Create)
       ⟨some ⟨[txt [111, 119, 110, 101, 114], txt [115, 101, 99, 114, 101, 116]], by decide⟩,
-       ⟨[], by decide⟩, false⟩ =
-      .ok ⟨⟨[perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116])], by decide⟩,
-           false⟩ ∧
+       ⟨[], by decide⟩, false⟩ = .ok (allWritable false) ∧
     -- Update with empty explicit mask Some([]): zero guards, valid
     guards.Writer.select (writer .Update)
       ⟨some ⟨[txt [111, 119, 110, 101, 114]], by decide⟩,
        ⟨[⟨[], by decide⟩], by decide⟩, false⟩ =
-      .ok ⟨⟨[], by decide⟩, false⟩ ∧
-    -- Update with invalid mask ["bad..path"]: invalid = true, fails closed to all declared guards
-    guards.Writer.select (writer .Update)
-      ⟨none, ⟨[⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩], by decide⟩, false⟩ =
-      .ok ⟨⟨[perm (txt [119, 46, 115, 101, 116, 79, 119, 110, 101, 114]) (txt [115, 101, 116]),
-             perm (txt [119, 46, 115, 101, 116, 83, 101, 99, 114, 101, 116]) (txt [115, 101, 99])], by decide⟩,
-           true⟩ :=
-  ⟨rfl, rfl, rfl⟩
+      .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
+    -- An invalid path escalates to all writable fields and reports the error.
+    guards.Writer.select (writer .Update) (masked (txt [98, 97, 100, 46, 46, 112])) = .ok (allWritable true) ∧
+    guards.Writer.select (writer .Update) (masked (txt [42])) = .ok (allWritable false) ∧
+    guards.Writer.select (writer .Update) (masked (txt [96, 42, 96])) = .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
+    guards.Writer.select (writer .Replace) ⟨some ⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ =
+      .ok (allWritable false) ∧
+    guards.Writer.select (writer .Update) { masked (txt [115, 101, 99, 114, 101, 116]) with upsert := true } =
+      .ok (allWritable false) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private def emptyWriter : descriptor.Writer :=
+  { writer .Update with shape := ⟨⟨[], by decide⟩⟩ }
+
+private theorem wildcard_depth_reduce :
+    guards.Writer.select emptyWriter (masked (txt [42,46,42,46,42,46,42,46,42,46,42,46,42,46,42])) =
+      .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
+    guards.Writer.select emptyWriter (masked (txt [42,46,42,46,42,46,42,46,42,46,42,46,42,46,42,46,42])) =
+      .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, true⟩ :=
+  ⟨rfl, rfl⟩
 
 #reduce guards.split_path (txt [97, 46, 96, 42, 96])
 #reduce guards.Writer.select (writer .Update)
@@ -110,5 +107,6 @@ end Closed
 #print axioms is_star_bytes_true_iff
 #print axioms split_path_reduce
 #print axioms writer_select_reduce
+#print axioms wildcard_depth_reduce
 
 end AuthzProof.Guards

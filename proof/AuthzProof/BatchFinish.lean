@@ -1,0 +1,147 @@
+module
+public import AuthzProof.BatchSlots
+
+/-! After screening every item, schedule outstanding authorizations,
+    then any Create collisions, then the host's indexed outcome. A
+    partial outcome is itself an obligation, not authority to mutate. -/
+@[expose] public section
+open Aeneas.Bounded authz server.flow
+namespace AuthzProof.Enforcement.BatchSetup
+open Gives SchemaRules Grants
+
+def Work (plan : request.Plan) :=
+  CheckCount plan.items.val + plan.items.val.length + 1
+
+structure ReadyForItems (b : BatchSetup) (cost : Nat) : Prop where
+  base : BeforeEffects b.authority cost b.initial
+  nonempty : 0 < b.plan.items.val.length
+  checks : ∀ it ∈ b.plan.items.val, ∀ x ∈ it.checks.val, CheckInput x
+  key : Primary b.method b.key
+  size : KeyFits b.method
+  rules : b.authority.rules.val.length ≤ Storage.userEnd
+  space : cost + Work b.plan < UScalarTy.Usize.size
+
+def AddPartial (b : BatchSetup) (p : Pending) :=
+  Pick (p.partial = true)
+    (fun q => ∃ ts : Tasks, ts.val = p.tasks.val ++ [TaskFor .PartialBatch b.denial] ∧
+      q = {p with tasks := ts})
+    (· = p)
+
+def AfterScheduling (b : BatchSetup) (answer : Decisions) (out : Pending) :=
+  if answer.1 then
+    ∃ q, Pick (Shaped b.method .BatchCreate)
+      (Destinations b.server.store.catalog b.method b.plan answer.2) (· = answer.2) q ∧
+      b.AddPartial q out
+  else out = b.deferred answer.2
+
+def Finish (b : BatchSetup) (v : Slots) (out : Pending) :=
+  ∃ result, ScheduleItems b.server b.authority b.method b.plan (b.frame v) result ∧
+    b.AfterScheduling result out
+
+def NonemptyBatch (b : BatchSetup) :=
+  Pass b.Turn b.Finish 0 b.plan.items.val b.start
+
+theorem AddPartial.framed {b p out} {n cost} (step : AddPartial b p out)
+    (h : Slotted b.authority n cost p) (ne : 0 < n) : Framed out := by
+  rcases step with ⟨_,ts,append,rfl⟩ | ⟨_,rfl⟩
+  · have valid : Queued b.authority n (cost+1) (TaskFor .PartialBatch b.denial) :=
+      ⟨⟨by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
+    exact (Slotted.enqueued (q := {p with tasks := ts}) h ⟨h.queue.add valid append,rfl⟩).framed ne
+  exact h.framed ne
+
+theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
+    {answer out} (prior : Slotted b.authority b.plan.items.val.length
+      (cost + CheckCount b.plan.items.val) answer.2)
+    (step : AfterScheduling b answer out) : Framed out := by
+  unfold AfterScheduling at step
+  split at step
+  · obtain ⟨q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
+    · have room := ready.space
+      unfold Work at room
+      have post := (batch_destinations b.server.store.catalog b.method b.plan prior ready.size ready.checks
+        (by omega)).2 q places
+      exact done.framed post ready.nonempty
+    exact done.framed prior ready.nonempty
+  subst out
+  have valid := prior.framed ready.nonempty
+  exact ⟨⟨valid.aligned.order,valid.aligned.effects,valid.aligned.tasks⟩,valid.slots,valid.alerts⟩
+
+def AddPartialCall (b : BatchSetup) (q : Pending) :=
+  do
+    if q.partial then
+      let t ← server.flow.Task.new .PartialBatch b.denial
+      let ts ← alloc.vec.Vec.push q.tasks t
+      Result.ok (ControlFlow.done (α := Cursor) (pack {q with tasks := ts}))
+    else Result.ok (ControlFlow.done (α := Cursor) (pack q))
+
+theorem add_partial {b : BatchSetup} {q : Pending} (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
+    Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := by
+  unfold AddPartialCall AddPartial
+  exact pick (fun _ => known rfl (bind_fact (append_result _ _ room) (fun _ _ => ret rfl)))
+    (fun _ => ret rfl)
+
+set_option maxHeartbeats 1400000 in
+theorem finish {b cost} (ready : ReadyForItems b cost)
+    {v : Slots} {i : Std.Usize} (last : i.val = b.plan.items.val.length)
+    (size : Sized i.val v) :
+    Gives (EndsAt pack) (b.body (cursor v i)) (b.Finish v) ∧
+      ∀ q, b.Finish v q → Framed q := by
+  have stop : ¬ i < alloc.vec.Vec.len b.plan.items :=
+    mt ShapeBound.below.mp (Nat.not_lt.mpr (Nat.le_of_eq last.symm))
+  have prior : Slotted b.authority b.plan.items.val.length cost (b.frame v) :=
+    ⟨ready.base.queue.more (Nat.zero_le _) (Nat.le_refl _),size.status.trans last,
+      size.order.trans last,size.effects.trans last,ready.base.alerts⟩
+  have cap := ready.space
+  unfold Work at cap
+  obtain ⟨run,safe⟩ := schedule_items b.server b.authority b.method b.plan prior
+    ready.checks ready.rules (by omega)
+  refine ⟨?_,?_⟩
+  · dsimp only [body,cursor]
+    unfold Pending.batch_loop.body
+    open_join itemCount
+    have reached : ¬ i < itemCount := stop
+    rw [ite_eq_right reached]
+    unfold Finish
+    refine bind_fact run ?_
+    rintro ⟨flag,state⟩ outcome
+    have staged := safe _ outcome
+    cases flag with
+    | false => exact ret rfl
+    | true =>
+      obtain ⟨created,check,meaning⟩ := shaped b.method .BatchCreate
+      have bound := staged.queue.size
+      dsimp only at bound
+      obtain ⟨dest,destReady⟩ := batch_destinations b.server.store.catalog b.method b.plan staged
+        ready.size ready.checks (by omega)
+      refine known check ?_
+      conv => arg 3;ext; simp only [AfterScheduling,ite_true]
+      open_join resume
+      have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
+          Gives (EndsAt pack) (resume q) (b.AddPartial q) := add_partial room
+      by_cases yes : created = true
+      · rw [ite_eq_left yes,pick_true (meaning.mp yes)]
+        refine bind_fact dest (fun q h => join q ?_)
+        have := (destReady q h).queue.size;omega
+      rw [ite_eq_right yes,pick_false (mt meaning.mpr yes)]
+      simp only [exists_eq_left,bind_ok]
+      exact join state (by omega)
+  · rintro q ⟨answer,schedule,result⟩
+    exact after_framed ready (safe _ schedule) result
+
+theorem screened {b cost} (ready : ReadyForItems b cost) :
+    Gives (fun result value => result = pack value)
+      (loop b.body (cursor b.start ⟨0,by decide⟩)) b.NonemptyBatch ∧
+      ∀ q, b.NonemptyBatch q → Framed q := by
+  have startSize : Sized 0 b.start :=
+    ⟨List.length_eq_zero_iff.mpr ready.base.effects,List.length_eq_zero_iff.mpr ready.base.statuses,
+      List.length_eq_zero_iff.mpr ready.base.order⟩
+  suffices law : PassLaw b.plan.items cursor pack b.body b.Turn b.Finish
+      (fun i _ => Sized i) Framed by
+    exact law.exact b.start startSize b.plan.items.bound
+  refine ⟨fun _ _ => finish ready,?_⟩
+  intro v i j it xs atItem inc size
+  exact ⟨turn b atItem inc size (ready.checks it (List.mem_of_getElem? atItem)) (ready.size _ ready.key),
+    fun _ h => h.more size inc,fun _ h => h.stop size ready.base⟩
+
+#print axioms screened
+end AuthzProof.Enforcement.BatchSetup

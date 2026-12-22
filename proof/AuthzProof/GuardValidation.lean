@@ -12,7 +12,7 @@ def BehaviorFlag (c : descriptor.schema.Column) (wanted : Std.U64) (o : Ans Bool
   (∃ e, Goes BehaviorStep Ok (alloc.vec.Vec.new Std.U64) c.options.fields.val (.Err e) ∧
     o = .Err e)
 
-def CycleReading (s : Schema) (a : Text) : Ans Bool → Prop
+def CycleReading (s : Schema) (a : Str) : Ans Bool → Prop
   | .Ok b => (b = true ↔ Recursive s a) ∧
       ∃ ts, DirectTargets s a (.Ok ts) ∧ Walk s a ts.val [] 0 (.Ok b)
   | .Err e => DirectTargets s a (.Err e) ∨
@@ -21,7 +21,7 @@ def CycleReading (s : Schema) (a : Text) : Ans Bool → Prop
 /-- Only guarded columns require writable access. A guard on a recursive
 message is invalid even when the cycle itself uses an output-only field. -/
 def GuardColumn (s : Schema) (f : descriptor.schema.File) (m : Message)
-    (reachable : List Text) (c : descriptor.schema.Column) : Ans Unit → Prop :=
+    (reachable : List Str) (c : descriptor.schema.Column) : Ans Unit → Prop :=
   Then (FieldAuthzDecl s f c) fun guard =>
   match guard with
   | none => Ok ()
@@ -35,14 +35,14 @@ def GuardColumn (s : Schema) (f : descriptor.schema.File) (m : Message)
         Pick (Recursive s m.name) (Refuse .InvalidField) (Ok ()))
       (Refuse .InvalidField)
 
-theorem guard_column_gives {s : Schema} (linked : Linked s)
+theorem guard_column_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (m : Message) {f : descriptor.schema.File} (here : s.files.val[m.file.val]? = some f)
-    (reachable : Slice Text) (c : descriptor.schema.Column) (fit : Fit c.options) :
+    (reachable : Slice Str) (c : descriptor.schema.Column) (fit : Fit c.options) :
     Gives Eq (descriptor.field_guards.validate_guard_column s m c reachable)
       (GuardColumn s f m reachable.val c) := by
   unfold descriptor.field_guards.validate_guard_column GuardColumn
-  refine tries (field_authz_gives linked here c) ?_ (fun _ => ⟨_, rfl, rfl⟩)
+  refine tries (field_authz_gives linked fits here c) ?_ (fun _ => ⟨_, rfl, rfl⟩)
   intro guard _
   cases guard with
   | none => exact ret rfl
@@ -55,21 +55,21 @@ theorem guard_column_gives {s : Schema} (linked : Linked s)
     intro identifier _
     refine pick (fun _ => ret rfl) ?_
     intro _
-    obtain ⟨b, run, mem⟩ := CatalogRegisterMethodExact.field_text_contains_exact reachable m.name
+    obtain ⟨b, run, mem⟩ := field_contains reachable m.name
     refine known run (pick_iff mem ?_ (fun _ => ret rfl))
     intro _
     refine tries (is_recursive_exact s m.name linked.wide.messages small) ?_ (fun _ => ⟨_, rfl, rfl⟩)
     intro cycle spec
     exact pick_iff spec.1 (fun _ => ret rfl) (fun _ => ret rfl)
 
-def GuardMessage (s : Schema) (reachable : List Text) (m : Message) (o : Ans Unit) : Prop :=
+def GuardMessage (s : Schema) (reachable : List Str) (m : Message) (o : Ans Unit) : Prop :=
   ∃ f, s.files.val[m.file.val]? = some f ∧
     Goes (fun _ => GuardColumn s f m reachable) Ok () m.fields.val o
 
-theorem guard_message_gives {s : Schema} (linked : Linked s)
+theorem guard_message_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (m : Message) (member : m ∈ s.messages.val)
-    (reachable : Slice Text) (fit : ∀ c ∈ m.fields.val, Fit c.options) :
+    (reachable : Slice Str) (fit : ∀ c ∈ m.fields.val, Fit c.options) :
     Gives Eq (descriptor.field_guards.validate_guard_message s m reachable)
       (GuardMessage s reachable.val m) := by
   have here := List.getElem?_eq_getElem (linked.placed.messages m member)
@@ -83,14 +83,14 @@ theorem guard_message_gives {s : Schema} (linked : Linked s)
     (V := Eq) (step := fun _ => GuardColumn s f m reachable.val) (stop := Ok)
     m.fields (fun _ i => i) (fun _ _ => True)
     (fun i eq _ _ => ?_) (fun i j c xs _ lt idx next _ => ⟨?_, fun _ _ => trivial⟩) () trivial
-  · have no : ¬ i < alloc.vec.Vec.len m.fields := Nat.not_lt_of_ge (Nat.le_of_eq eq.symm)
+  · have no : ¬ i < alloc.vec.Vec.len m.fields := mt ShapeBound.below.mp (by omega)
     unfold descriptor.field_guards.validate_guard_message_loop.body
     simp only [ite_eq_right no]
     exact ret (.done rfl)
   · unfold descriptor.field_guards.validate_guard_message_loop.body
-    simp only [ite_eq_left (show i < alloc.vec.Vec.len m.fields from lt)]
+    simp only [ite_eq_left (show i < alloc.vec.Vec.len m.fields from ShapeBound.below.mpr lt)]
     refine known (index_known idx) ?_
-    obtain ⟨r, _, run, rfl, spec⟩ := guard_column_gives linked small m here reachable c
+    obtain ⟨r, _, run, rfl, spec⟩ := guard_column_gives linked fits small m here reachable c
       (fit c (List.mem_of_getElem? idx))
     rw [run]
     cases r with
@@ -100,28 +100,28 @@ theorem guard_message_gives {s : Schema} (linked : Linked s)
       rw [advance_known i j next]
       exact ⟨_, _, rfl, .on, spec⟩
 
-def GuardMessages (s : Schema) (reachable : List Text) : Ans Unit → Prop :=
+def GuardMessages (s : Schema) (reachable : List Str) : Ans Unit → Prop :=
   Goes (fun _ => GuardMessage s reachable) Ok () s.messages.val
 
-theorem guard_messages_give {s : Schema} (linked : Linked s)
+theorem guard_messages_give {s : Schema} (linked : Linked s) (fits : FitsPackage s)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
-    (reachable : Vec Text) :
+    (reachable : Vec Str) :
     Gives Eq (descriptor.field_guards.validate_loop s reachable ⟨0, by decide⟩)
       (GuardMessages s reachable.val) := by
   refine indexed (body := descriptor.field_guards.validate_loop.body s reachable)
     (V := Eq) (step := fun _ => GuardMessage s reachable.val) (stop := Ok)
     s.messages (fun _ i => i) (fun _ _ => True)
     (fun i eq _ _ => ?_) (fun i j m xs _ lt idx next _ => ⟨?_, fun _ _ => trivial⟩) () trivial
-  · have no : ¬ i < alloc.vec.Vec.len s.messages := Nat.not_lt_of_ge (Nat.le_of_eq eq.symm)
+  · have no : ¬ i < alloc.vec.Vec.len s.messages := mt ShapeBound.below.mp (by omega)
     unfold descriptor.field_guards.validate_loop.body
     simp only [ite_eq_right no]
     exact ret (.done rfl)
   · unfold descriptor.field_guards.validate_loop.body
-    simp only [ite_eq_left (show i < alloc.vec.Vec.len s.messages from lt)]
+    simp only [ite_eq_left (show i < alloc.vec.Vec.len s.messages from ShapeBound.below.mpr lt)]
     refine known (index_known idx) ?_
     have member := List.mem_of_getElem? idx
-    obtain ⟨r, _, run, rfl, spec⟩ := guard_message_gives linked small m member
+    obtain ⟨r, _, run, rfl, spec⟩ := guard_message_gives linked fits small m member
       (alloc.vec.Vec.deref reachable) (fit m member)
     rw [run]
     cases r with

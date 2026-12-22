@@ -331,7 +331,7 @@ structure Populated where
 noncomputable def populates (w : guards.Writer) (x : Populated) (f : request.Field) : Option (Populated ⊕ Bytes) :=
   if f.populated = false then none else
   ((w.shape.messages.val[x.message]?).bind fun ms => ms.val.find? fun k => decide (k.name = f.name)).bind fun k =>
-  if k.output_only then none else
+  if k.excluded then none else
   let path := clean (if x.path = [] then f.name.val else x.path ++ Dot :: f.name.val)
   match if k.collection then none else k.child.bind fun c => (held f).map (c, ·) with
   | none => some (.inr path)

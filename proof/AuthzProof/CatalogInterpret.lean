@@ -1,6 +1,6 @@
 module
 public import AuthzProof.CatalogSize
-public import AuthzProof.Symbol
+public import AuthzProof.ServiceIndex
 
 /-!
 # Interpreted descriptor relations and exactness laws
@@ -196,130 +196,6 @@ theorem option_text_matches_exact (value : Option name.Text) (target : name.Text
       refine ⟨decide (found = target), ?_, rfl⟩
       simp only [descriptor.register.option_text_matches]
       exact AuthzProof.textEquality found target
-
--- ---------------------------------------------------------------------------
--- `service_index`: first matching service name in a schema.
-
-theorem service_index_exact (schema : descriptor.schema.Schema) (target : name.Text) :
-    ∃ out, descriptor.register.service_index schema target = .ok out ∧
-      (match out with
-       | none => ∀ s ∈ schema.services.val, s.name ≠ target
-       | some k => ∃ (hk : k.val < schema.services.val.length),
-           (schema.services.val[k.val]'hk).name = target ∧
-           ∀ (j : Nat) (_hj : j < k.val),
-             ∀ (hlen : j < schema.services.val.length),
-               (schema.services.val[j]'hlen).name ≠ target) := by
-  let len := schema.services.val.length
-  have loopSpec : ∀ (n : Nat) (i : Std.Usize), i.val ≤ len → len - i.val = n →
-      ∃ steps out, steps ≤ n + 1 ∧
-        Runs (fun j => descriptor.register.service_index_loop.body schema target j) i steps
-          (.ok out) ∧
-        (match out with
-         | none => ∀ j (hj : j < len), i.val ≤ j →
-             (schema.services.val[j]'hj).name ≠ target
-         | some k => ∃ (hk : k.val < len),
-             i.val ≤ k.val ∧ (schema.services.val[k.val]'hk).name = target ∧
-             ∀ (j : Nat) (hj : j < len), i.val ≤ j → j < k.val →
-               (schema.services.val[j]'hj).name ≠ target) := by
-    intro n
-    induction n using Nat.strongRecOn with
-    | ind n ih =>
-      intro i hi hrem
-      by_cases hlt : i.val < len
-      · have hnextBound : i.val + (⟨1, by decide⟩ : Std.Usize).val < UScalarTy.Usize.size := by
-          change i.val + 1 < UScalarTy.Usize.size
-          have := schema.services.bound
-          omega
-        let next : Std.Usize := ⟨i.val + 1, hnextBound⟩
-        have hnextVal : next.val = i.val + 1 := rfl
-        have hinc : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok next := by
-          simpa [next] using UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) hnextBound
-        have hltVec : i < alloc.vec.Vec.len schema.services := by
-          change i.val < schema.services.val.length
-          exact hlt
-        have hidx : alloc.vec.Vec.index
-            (core.slice.index.SliceIndexUsizeSlice descriptor.schema.Service)
-            schema.services i = Result.ok (schema.services.val[i.val]'hlt) := by
-          simpa [alloc.vec.Vec.index, core.slice.index.SliceIndexUsizeSlice] using
-            Slice.index_usize_of_lt schema.services i hlt
-        by_cases same : (schema.services.val[i.val]'hlt).name = target
-        · have heq : name.Text.Insts.CoreCmpPartialEqText.eq (schema.services.val[i.val]'hlt).name target = .ok true := by
-            rw [AuthzProof.textEquality]
-            simp [same]
-          refine ⟨1, some i, by omega, ?_, ?_⟩
-          · apply Runs.done
-            unfold descriptor.register.service_index_loop.body
-            simp [hltVec, hidx, heq]
-          · refine ⟨hlt, Nat.le_refl _, same, ?_⟩
-            intro j hj hge hltj
-            omega
-        · have heq : name.Text.Insts.CoreCmpPartialEqText.eq (schema.services.val[i.val]'hlt).name target = .ok false := by
-            rw [AuthzProof.textEquality]
-            simp [same]
-          have hremNext : len - next.val = n - 1 := by
-            rw [hnextVal]
-            omega
-          have hnextLe : next.val ≤ len := by rw [hnextVal]; omega
-          obtain ⟨steps, out, bound, run, spec⟩ :=
-            ih (n - 1) (by omega) next hnextLe hremNext
-          have hstep : descriptor.register.service_index_loop.body schema target i =
-              .ok (.cont next) := by
-            unfold descriptor.register.service_index_loop.body
-            simp [hltVec, hidx, heq, hinc]
-          refine ⟨steps + 1, out, by omega, ?_, ?_⟩
-          · apply Runs.cont (x' := next) hstep run
-          · cases out with
-            | none =>
-              intro j hj hge
-              by_cases hji : j = i.val
-              · subst hji
-                exact same
-              · exact spec j hj (by omega)
-            | some k =>
-              obtain ⟨hk, hge, hkName, hbefore⟩ := spec
-              refine ⟨hk, by omega, hkName, ?_⟩
-              intro j hj hgej hltj
-              by_cases hji : j = i.val
-              · subst hji
-                exact same
-              · exact hbefore j hj (by omega) hltj
-      · have hnot : ¬ i < alloc.vec.Vec.len schema.services := by
-          change ¬ i.val < schema.services.val.length
-          omega
-        have hdone : descriptor.register.service_index_loop.body schema target i =
-            .ok (.done none) := by
-          unfold descriptor.register.service_index_loop.body
-          simp [hnot]
-        refine ⟨1, none, by omega, ?_, ?_⟩
-        · apply Runs.done hdone
-        · intro j hj hge
-          have : j < i.val := by omega
-          omega
-  obtain ⟨steps, out, bound, run, spec⟩ :=
-    loopSpec len (⟨0, by decide⟩ : Std.Usize) (by simp) (by simp [len])
-  refine ⟨out, ?_, ?_⟩
-  · unfold descriptor.register.service_index
-    unfold descriptor.register.service_index_loop
-    have hb : steps ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
-      change steps ≤ UScalarTy.Usize.size - 0
-      have := schema.services.bound
-      omega
-    exact run.iterate_eq hb
-  · cases out with
-    | none =>
-      intro s hs
-      obtain ⟨j, hjlt, rfl⟩ := List.mem_iff_getElem.mp hs
-      exact spec j hjlt (by simp)
-    | some k =>
-      obtain ⟨hk, hge, hkName, hbefore⟩ := spec
-      refine ⟨hk, hkName, ?_⟩
-      intro j hj hlen
-      exact hbefore j hlen (by simp) hj
-
-theorem service_index_total (schema : descriptor.schema.Schema) (target : name.Text) :
-    ∃ out, descriptor.register.service_index schema target = .ok out := by
-  obtain ⟨out, eq, _⟩ := service_index_exact schema target
-  exact ⟨out, eq⟩
 
 -- ---------------------------------------------------------------------------
 -- Schema name lookups (`Schema.file/message/service/enumeration`, contains).
@@ -1160,30 +1036,6 @@ theorem split_refusal_has_no_witness {method : name.Text}
 
 -- ---------------------------------------------------------------------------
 -- Interpreted catalog representation and branch taxonomy.
-
-/-- The decoded service lookup relation: `none` iff no service matches,
-`some i` iff `i` is the first matching service index. -/
-def ServiceIndexMeaning (schema : descriptor.schema.Schema) (target : name.Text)
-    (out : Option Std.Usize) : Prop :=
-  match out with
-  | none => ∀ service ∈ schema.services.val, service.name ≠ target
-  | some i => ∃ (hi : i.val < schema.services.val.length),
-      (schema.services.val[i.val]'hi).name = target ∧
-      ∀ (j : Nat), j < i.val → ∀ (hj : j < schema.services.val.length),
-        (schema.services.val[j]'hj).name ≠ target
-
-theorem service_index_meaning (schema : descriptor.schema.Schema) (target : name.Text) :
-    ∃ out, descriptor.register.service_index schema target = .ok out ∧
-      ServiceIndexMeaning schema target out := by
-  obtain ⟨out, heq, hspec⟩ := service_index_exact schema target
-  refine ⟨out, heq, ?_⟩
-  cases out with
-  | none => exact hspec
-  | some k =>
-      obtain ⟨hk, hname, hbefore⟩ := hspec
-      refine ⟨hk, hname, ?_⟩
-      intro j hjlt hlen
-      exact hbefore j hjlt hlen
 
 /-- Observable catalog representation: all five public fields are exactly the
 phase outputs. -/

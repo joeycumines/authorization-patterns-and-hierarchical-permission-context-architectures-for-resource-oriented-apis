@@ -53,17 +53,19 @@ theorem At.message {p : guards.Position} {x : Std.Usize} : At p (.message x.val)
 theorem At.element {p : guards.Position} {x : Std.Usize} : At p (.element x.val) ↔ x ∈ p.elements.val :=
   ⟨fun ⟨_, h, e⟩ => UScalar.val_inj e ▸ h, fun h => ⟨x, h, rfl⟩⟩
 
-theorem names_any (t : name.Text) (x : guards.Member) :
+theorem wild_eq (t : Str) : t = Str.ofBytes [42] ↔ Wild t :=
+  ⟨fun e => congrArg (fun s : Str => s.bytes.val) e, fun h => text_ext h⟩
+
+theorem names_any (t : Str) (x : descriptor.WriteField) :
     ⦃⌜True⌝⦄ guards.names t x ⦃⇓? r => ⌜r = true ↔ Names t x⌝⦄ := by
-  have star : (Array.make (⟨1, by decide⟩ : Std.Usize) [(⟨42, by decide⟩ : Std.U8)]).to_slice.val = [Star] := rfl
   unfold guards.names
   values
-  all_goals simp_all [Names, Wild]
+  all_goals simp_all [Names, wild_eq]
 
 /-! ## One segment -/
 
 /-- What following `t` through some members of a message adds to a position. -/
-structure Follows (xs : List guards.Member) (t : name.Text) (a b : guards.Position) : Prop where
+structure Follows (xs : List descriptor.WriteField) (t : Str) (a b : guards.Position) : Prop where
   messages : ∀ y, y ∈ b.messages.val ↔ y ∈ a.messages.val ∨ ∃ x ∈ xs, Names t x ∧ x.child = some y ∧ x.collection = false
   elements : ∀ y, y ∈ b.elements.val ↔ y ∈ a.elements.val ∨ ∃ x ∈ xs, Names t x ∧ x.child = some y ∧ x.collection = true
   singular : b.singular = true ↔ a.singular = true ∨ ∃ x ∈ xs, Names t x ∧ x.collection = false
@@ -75,12 +77,12 @@ theorem Follows.append {xs ys t a b c} (h : Follows xs t a b) (g : Follows ys t 
   elements y := by simp only [g.elements, h.elements, List.mem_append, or_and_right, exists_or, or_assoc]
   singular := by simp only [g.singular, h.singular, List.mem_append, or_and_right, exists_or, or_assoc]
 
-theorem follow_any (xs : List guards.Member) (t : name.Text) (first : guards.Position) :
+theorem follow_any (xs : List descriptor.WriteField) (t : Str) (first : guards.Position) :
     ⦃⌜True⌝⦄ guards.Shape.step_loop1_loop0 ⟨xs⟩ t first ⦃⇓? r => ⌜Follows xs t first r⌝⦄ := by
   have one := names_any
   have two := insert_index_any
   have walk := loop_partial
-    (body := fun (s : core.slice.iter.Iter guards.Member × guards.Position) => guards.Shape.step_loop1_loop0.body t s.1 s.2)
+    (body := fun (s : core.slice.iter.Iter descriptor.WriteField × guards.Position) => guards.Shape.step_loop1_loop0.body t s.1 s.2)
     (fun s => ∃ ys, xs = ys ++ s.1.remaining ∧ Follows ys t first s.2) (fun r => Follows xs t first r)
     (by
       rintro ⟨it, next⟩ ⟨ys, split, sofar⟩
@@ -99,7 +101,7 @@ theorem follow_any (xs : List guards.Member) (t : name.Text) (first : guards.Pos
   exact walk
 
 /-- What following `t` from some messages adds to a position. -/
-structure Enters (ms : List Members) (xs : List Std.Usize) (t : name.Text) (a b : guards.Position) : Prop where
+structure Enters (ms : List Members) (xs : List Std.Usize) (t : Str) (a b : guards.Position) : Prop where
   messages : ∀ y, y ∈ b.messages.val ↔ y ∈ a.messages.val ∨
     ∃ i ∈ xs, ∃ at_ m, Holds ms i.val at_ m ∧ Names t m ∧ m.child = some y ∧ m.collection = false
   elements : ∀ y, y ∈ b.elements.val ↔ y ∈ a.elements.val ∨
@@ -113,7 +115,7 @@ theorem Enters.append {ms xs ys t a b c} (h : Enters ms xs t a b) (g : Enters ms
   elements y := by simp only [g.elements, h.elements, List.mem_append, or_and_right, exists_or, or_assoc]
   singular := by simp only [g.singular, h.singular, List.mem_append, or_and_right, exists_or, or_assoc]
 
-theorem holds_at {ms : List Members} {i : Std.Usize} {v : Members} (h : ms[i.val]? = some v) {p : guards.Member → Prop} :
+theorem holds_at {ms : List Members} {i : Std.Usize} {v : Members} (h : ms[i.val]? = some v) {p : descriptor.WriteField → Prop} :
     (∃ x ∈ v.val, p x) ↔ ∃ i' ∈ [i], ∃ at_ m, Holds ms i'.val at_ m ∧ p m := by
   simp only [List.mem_singleton, exists_eq_left, Holds, h, Option.some.injEq, exists_eq_left']
   exact ⟨fun ⟨x, hx, g⟩ => let ⟨n, e⟩ := List.mem_iff_getElem?.mp hx; ⟨n, x, e, g⟩,
@@ -125,7 +127,7 @@ theorem Follows.enters {ms : List Members} {i : Std.Usize} {v : Members} {t a b}
   elements y := (f.elements y).trans (or_congr_right (holds_at h))
   singular := f.singular.trans (or_congr_right (holds_at h))
 
-theorem step_any (sh : guards.Shape) (p : guards.Position) (t : name.Text) :
+theorem step_any (sh : descriptor.Shape) (p : guards.Position) (t : Str) :
     ⦃⌜True⌝⦄ guards.Shape.step sh p t
     ⦃⇓? r => ⌜(∀ q, At r q ↔ ∃ p', At p p' ∧ Step sh.messages.val p' t q) ∧
       (r.singular = true ↔ ∃ i at_ m, At p (.message i) ∧ Holds sh.messages.val i at_ m ∧ Names t m ∧ m.collection = false)⌝⦄ := by
@@ -203,11 +205,11 @@ theorem step_any (sh : guards.Shape) (p : guards.Position) (t : name.Text) :
 /-! ## A whole path -/
 
 /-- The position stands where these segments lead. -/
-def Stood (ms : List Members) (ts : List name.Text) (p : guards.Position) : Prop :=
+def Stood (ms : List Members) (ts : List Str) (p : guards.Position) : Prop :=
   (∀ q, At p q ↔ Stands ms ts q) ∧ (p.singular = true ↔ Singular ms ts)
 
 /-- The wildcards of a path are few, and none is below a singular field. -/
-def Allowed (ms : List Members) (ts : List name.Text) : Prop :=
+def Allowed (ms : List Members) (ts : List Str) : Prop :=
   (ts.filter (fun t => decide (Wild t))).length ≤ 8 ∧
     ∀ before t after, ts = before ++ t :: after → Wild t → ¬ Singular ms before
 
@@ -235,7 +237,7 @@ theorem not_singular_nil {ms} : ¬ Singular ms [] := by rintro ⟨_, _, _, _, _,
 theorem stands_nil {ms q} : Stands ms [] q ↔ ms ≠ [] ∧ q = .message 0 := by
   constructor
   · intro h
-    generalize e : ([] : List name.Text) = ts at h
+    generalize e : ([] : List Str) = ts at h
     cases h with
     | resource h => exact ⟨h, rfl⟩
     | next h s => simp at e
@@ -252,7 +254,7 @@ theorem allowed_more {ms before t} : Allowed ms (before ++ [t]) ↔ Allowed ms b
   · rintro ⟨few, below⟩
     rw [count] at few
     refine ⟨⟨by omega, fun b u a e => below b u (a ++ [t]) (by simp [e])⟩, fun w => ⟨?_, below before t [] rfl w⟩⟩
-    rw [if_pos w] at few; omega
+    rw [ite_eq_left w] at few; omega
   · rintro ⟨⟨few, below⟩, last⟩
     refine ⟨?_, fun b u a e w => ?_⟩
     · rw [count]; split
@@ -276,7 +278,7 @@ theorem Stood.start {ms} {p : guards.Position} (m : p.messages.val = if ms = [] 
   | message i => by_cases h : ms = [] <;> simp [At, m, h, eq_comm]
   | element i => simp [At, e]
 
-theorem Stood.step {sh : guards.Shape} {ts t} {p r : guards.Position} (h : Stood sh.messages.val ts p)
+theorem Stood.step {sh : descriptor.Shape} {ts t} {p r : guards.Position} (h : Stood sh.messages.val ts p)
     (s : (∀ q, At r q ↔ ∃ p', At p p' ∧ Step sh.messages.val p' t q) ∧
       (r.singular = true ↔ ∃ i at_ m, At p (.message i) ∧ Holds sh.messages.val i at_ m ∧ Names t m ∧ m.collection = false)) :
     Stood sh.messages.val (ts ++ [t]) r := by
@@ -284,7 +286,7 @@ theorem Stood.step {sh : guards.Shape} {ts t} {p r : guards.Position} (h : Stood
   · rw [s.1, stands_more]; simp only [h.1]
   · rw [s.2, singular_more]; simp only [h.1]
 
-theorem positions_any (sh : guards.Shape) (segments : Slice name.Text) :
+theorem positions_any (sh : descriptor.Shape) (segments : Slice Str) :
     ⦃⌜True⌝⦄ guards.Shape.positions sh segments
     ⦃⇓? r => ⌜match r with
       | some ps => Allowed sh.messages.val segments.val ∧ ps.val.length = segments.val.length + 1 ∧
@@ -293,7 +295,7 @@ theorem positions_any (sh : guards.Shape) (segments : Slice name.Text) :
   have one := step_any
   have star : (Array.make (⟨1, by decide⟩ : Std.Usize) [(⟨42, by decide⟩ : Std.U8)]).to_slice.val = [Star] := rfl
   have walk := fun (first : alloc.vec.Vec guards.Position) (h : ∃ p, first.val = [p] ∧ Stood sh.messages.val [] p) => loop_partial
-    (body := fun (s : core.slice.iter.Iter name.Text × alloc.vec.Vec guards.Position × Std.Usize) =>
+    (body := fun (s : core.slice.iter.Iter Str × alloc.vec.Vec guards.Position × Std.Usize) =>
       guards.Shape.positions_loop.body sh.messages s.1 s.2.1 s.2.2)
     (fun s => ∃ before, segments.val = before ++ s.1.remaining ∧ Allowed sh.messages.val before ∧
       s.2.1.val.length = before.length + 1 ∧ s.2.2.val = (before.filter (fun t => decide (Wild t))).length ∧
@@ -329,7 +331,7 @@ theorem positions_any (sh : guards.Shape) (segments : Slice name.Text) :
           rw [List.take_of_length_le (by simp [long])]
           exact step (by simpa using stood _ _ at_p)
       unfold guards.Shape.positions_loop.body
-      have wild : ∀ t : name.Text, decide (t.val = [Star]) = true ↔ Wild t := fun t => by simp [Wild]
+      have wild : ∀ t : Str, decide (t = Str.ofBytes [42]) = true ↔ Wild t := fun t => by simp [wild_eq]
       have last : ∀ (i : Std.Usize) p, i.val + 1 = ps.len.val → ps.val[i.val]? = some p → ps.val[before.length]? = some p := by
         intro i p e h
         rw [alloc.vec.Vec.len_val, long] at e
@@ -379,8 +381,8 @@ theorem positions_any (sh : guards.Shape) (segments : Slice name.Text) :
   unfold guards.Shape.positions guards.Shape.positions_loop
   values [walk]
   · have none := List.isEmpty_iff.mp ‹_›
-    exact ⟨_, ‹_›, .start (by rw [if_pos none]; rfl) rfl rfl⟩
+    exact ⟨_, ‹_›, .start (by rw [ite_eq_left none]; rfl) rfl rfl⟩
   · have some_message : sh.messages.val ≠ [] := fun h => ‹¬ _› (List.isEmpty_iff.mpr h)
-    exact ⟨_, ‹_ = (alloc.vec.Vec.new guards.Position).val ++ _›, .start (by rw [if_neg some_message]; assumption) rfl rfl⟩
+    exact ⟨_, ‹_ = (alloc.vec.Vec.new guards.Position).val ++ _›, .start (by rw [ite_eq_right some_message]; assumption) rfl rfl⟩
 
 end AuthzProof.GuardsStand

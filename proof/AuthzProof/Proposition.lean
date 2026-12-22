@@ -1,6 +1,6 @@
 module
 public import AuthzProof.Expansion
-public import AuthzProof.Policy
+public import AuthzProof.PolicyDecision
 
 /-!
 Proposition 3.1. On the binding domain of a catalog key, the expanded
@@ -20,28 +20,28 @@ def OneMeaning (catalog : descriptor.Catalog) (key : descriptor.Key) : Prop :=
   ∀ other ∈ catalog.keys.val, other.permission.key = key.permission.key →
     other.permission = key.permission
 
-def Applies (p : store.Policy) (cred : policy.Ceiling) (key : descriptor.Key)
+def Applies (p : policy.document.Policy) (cred : policy.Ceiling) (key : descriptor.Key)
     (t : name.Name) (g : policy.Grant) : Prop :=
   Covers g.scope t ∧ Selected p g key.permission ∧ Kept p g cred key
 
-def Proven (source : Source) (f : policy.Facts) : Prop :=
-  source.2.may_error = false ∨ Agrees f.evaluations.val source.1 .Succeeded
+def Proven (q : Evidence.Point) (source : Source) (f : policy.Facts) : Prop :=
+  source.2.may_error = false ∨ Evidence.Reported q source.1 source.2.scope source.2.effect f .Succeeded
 
-def Enabled (source : Source) (f : policy.Facts) : Prop :=
-  Proven source f ∧ (source.2.predicate = none ∨
+def Enabled (q : Evidence.Point) (source : Source) (f : policy.Facts) : Prop :=
+  Proven q source f ∧ (source.2.predicate = none ∨
     ∃ id, source.2.predicate = some id ∧ Agrees f.predicates.val id true)
 
-def Inactive (source : Source) (f : policy.Facts) (errors : policy.ErrorPolicy) : Prop :=
-  (Proven source f ∧ ∃ id, source.2.predicate = some id ∧ Agrees f.predicates.val id false) ∨
+def Inactive (q : Evidence.Point) (source : Source) (f : policy.Facts) (errors : policy.ErrorPolicy) : Prop :=
+  (Proven q source f ∧ ∃ id, source.2.predicate = some id ∧ Agrees f.predicates.val id false) ∨
   (errors = .SkipErrors ∧ source.2.may_error = true ∧
-    Agrees f.evaluations.val source.1 .Failed)
+    Evidence.Reported q source.1 source.2.scope source.2.effect f .Failed)
 
-def Direct (p : store.Policy) (cred : policy.Ceiling) (key : descriptor.Key)
-    (t : name.Name) (f : policy.Facts) (errors : policy.ErrorPolicy) (sources : List Source) : Prop :=
-  (∃ src ∈ sources, Applies p cred key t src.2 ∧ src.2.effect = .Permit ∧ Enabled src f) ∧
-  ∀ src ∈ sources, Applies p cred key t src.2 → src.2.effect = .Forbid → Inactive src f errors
+def Direct (p : policy.document.Policy) (cred : policy.Ceiling) (key : descriptor.Key)
+    (t : name.Name) (f : policy.Facts) (errors : policy.ErrorPolicy) (subject revision : Str) (sources : List Source) : Prop :=
+  (∃ src ∈ sources, Applies p cred key t src.2 ∧ src.2.effect = .Permit ∧ Enabled ⟨key.permission.key,t,subject,revision⟩ src f) ∧
+  ∀ src ∈ sources, Applies p cred key t src.2 → src.2.effect = .Forbid → Inactive ⟨key.permission.key,t,subject,revision⟩ src f errors
 
-inductive Compilation (p : store.Policy) (catalog : descriptor.Catalog) (cred : policy.Ceiling) :
+inductive Compilation (p : policy.document.Policy) (catalog : descriptor.Catalog) (cred : policy.Ceiling) :
     List Source → List policy.Rule → Prop
   | nil : Compilation p catalog cred [] []
   | cons (expansion : Expanded p g cred catalog.keys.val origin rule)
@@ -64,27 +64,27 @@ theorem membership {p catalog cred g id rule key t}
 
 theorem projection {p catalog cred sources rules key t}
     (unique : OneMeaning catalog key) (inDomain : ∃ pattern ∈ key.patterns.val, Hierarchy.Binds pattern t)
-    (compiled : Compilation p catalog cred sources rules) (f : policy.Facts) (errors : policy.ErrorPolicy) :
-    Allows rules key.permission.key t f errors ↔ Direct p cred key t f errors sources := by
-  suffices ((∃ r ∈ rules, Grants key.permission.key t f r) ↔
-      ∃ src ∈ sources, Applies p cred key t src.2 ∧ src.2.effect = .Permit ∧ Enabled src f) ∧
-    ((∀ r ∈ rules, ¬ Blocks key.permission.key t f errors r) ↔
-      ∀ src ∈ sources, Applies p cred key t src.2 → src.2.effect = .Forbid → Inactive src f errors)
+    (compiled : Compilation p catalog cred sources rules) (f : policy.Facts) (errors : policy.ErrorPolicy) (subject revision : Str) :
+    Allows rules key.permission.key t f errors subject revision ↔ Direct p cred key t f errors subject revision sources := by
+  suffices ((∃ r ∈ rules, Grants key.permission.key t f subject revision r) ↔
+      ∃ src ∈ sources, Applies p cred key t src.2 ∧ src.2.effect = .Permit ∧ Enabled ⟨key.permission.key,t,subject,revision⟩ src f) ∧
+    ((∀ r ∈ rules, ¬ Blocks key.permission.key t f errors subject revision r) ↔
+      ∀ src ∈ sources, Applies p cred key t src.2 → src.2.effect = .Forbid → Inactive ⟨key.permission.key,t,subject,revision⟩ src f errors)
     from and_congr this.1 this.2
   induction compiled with
   | nil => simp
   | @cons g id rule sources rules expansion _ ih =>
-    obtain ⟨_, effect, pred, risk, _, origin, _⟩ := expansion.1
+    obtain ⟨scope, effect, pred, risk, _, origin, _⟩ := expansion.1
     have applicable := membership unique inDomain expansion
-    have positive : Grants key.permission.key t f rule ↔
-        Applies p cred key t g ∧ g.effect = .Permit ∧ Enabled (id, g) f := by
+    have positive : Grants key.permission.key t f subject revision rule ↔
+        Applies p cred key t g ∧ g.effect = .Permit ∧ Enabled ⟨key.permission.key,t,subject,revision⟩ (id, g) f := by
       simp only [Grants, applicable, Positive, Enabled, Evidence.Observed, Evidence.EvaluationProven,
-        Evidence.PredicateProven, Proven, risk, origin, effect, pred, and_true]
-    have clear : ¬ Blocks key.permission.key t f errors rule ↔
-        (Applies p cred key t g → g.effect = .Forbid → Inactive (id, g) f errors) := by
+        Evidence.PredicateProven, Proven, risk, origin, effect, pred, scope, and_true]
+    have clear : ¬ Blocks key.permission.key t f errors subject revision rule ↔
+        (Applies p cred key t g → g.effect = .Forbid → Inactive ⟨key.permission.key,t,subject,revision⟩ (id, g) f errors) := by
       simp [Blocks, applicable, Negative, Failed, Inactive, Evidence.Observed,
         Evidence.EvaluationProven, Evidence.EvaluationFailed, Evidence.PredicateProven,
-        Proven, risk, origin, effect, pred]
+        Proven, risk, origin, effect, pred, scope]
       grind
     constructor
     · simp [positive, ih.1]
@@ -93,10 +93,10 @@ theorem projection {p catalog cred sources rules key t}
 theorem evaluated_iff {p catalog cred sources key t} {rules : Slice policy.Rule}
     (unique : OneMeaning catalog key) (inDomain : ∃ pattern ∈ key.patterns.val, Hierarchy.Binds pattern t)
     (compiled : Compilation p catalog cred sources rules.val)
-    (f : policy.Facts) (errors : policy.ErrorPolicy) :
-    policy.decide rules key.permission.key t f errors = .ok .Allow ↔
-      Direct p cred key t f errors sources := by
+    (f : policy.Facts) (errors : policy.ErrorPolicy) (subject revision : Str) :
+    policy.decide rules key.permission.key t f errors subject revision = .ok .Allow ↔
+      Direct p cred key t f errors subject revision sources := by
   rw [Decision.allow_iff]
-  exact projection unique inDomain compiled f errors
+  exact projection unique inDomain compiled f errors subject revision
 
 end AuthzProof.Proposition

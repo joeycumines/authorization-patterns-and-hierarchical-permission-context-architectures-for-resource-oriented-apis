@@ -19,9 +19,6 @@ open GuardRules (Dot)
 open GuardsSplit (less_any)
 open GuardsStand (finished advanced)
 
-theorem at_any {α : Type} (s : Slice α) (i : Std.Usize) : ⦃⌜True⌝⦄ Slice.index_usize s i ⦃⇓? x => ⌜s.val[i.val]? = some x⌝⦄ :=
-  index_any s i
-
 /-- Reason about the values the request code returns, leaving aside the bounds proved for termination. -/
 syntax "reads" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
 macro_rules

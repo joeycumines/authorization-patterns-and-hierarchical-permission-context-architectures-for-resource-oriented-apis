@@ -1,13 +1,13 @@
 use authz::Name;
-use authz::Text;
+mod delegation;
 use authz::client::{Client, Offer, Retention, Verdict};
 use authz::context::{Profile, Projection as ContextProjection, Snapshot};
 use authz::descriptor::{AccessClass, Catalog};
 use authz::freshness::{Source, Timestamp};
 use authz::policy::{Ceiling, ErrorPolicy, Grant, Selection, Selector};
-use authz::request::Call;
+use authz::policy::{Policy, Role};
+use authz::request::{EncodedCall, Encoding};
 use authz::server::{Caller, Code, Effect, Handlers, Observation, Presence, Server, Status, Step};
-use authz::store::{Policy, Role};
 
 const SUITE_SERVICE: &str = "suite.v1.WidgetService";
 const SUITE_BYTES: &[u8] = include_bytes!("../../fixtures/suite.pb");
@@ -17,14 +17,16 @@ fn at(seconds: i64) -> Timestamp {
 }
 
 fn caller() -> Caller {
-    Caller::new("alice", "alice/session-1")
+    Caller::new(authz::server::CallerIdentity {
+        subject: "alice",
+        subject_context_id: "alice/session-1",
+    })
+    .unwrap()
 }
 
 fn snapshot(token: &str) -> Snapshot {
     Snapshot {
-        source: Source::Current {
-            token: Text::from(token),
-        },
+        source: Source::current(token).unwrap(),
         proof_expiry: at(2_000),
         session_expiry: at(2_000),
     }
@@ -42,26 +44,27 @@ fn bytes_field(number: u8, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-fn update_call(name: &[u8]) -> Call {
+fn update_call(name: &[u8]) -> EncodedCall {
     let widget = bytes_field(1, name);
-    Call::protobuf(
-        &format!("{SUITE_SERVICE}/UpdateWidget"),
-        bytes_field(1, &widget),
-    )
+    EncodedCall {
+        rpc: format!("{SUITE_SERVICE}/UpdateWidget"),
+        encoding: Encoding::Protobuf,
+        body: bytes_field(1, &widget),
+    }
 }
 
 fn suite_policy(writer_binding: bool) -> Policy {
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(Role::new(
         "viewer",
         vec![Selector::class("widgets.example/Widget", AccessClass::Read)],
     ));
-    let company = Name::parse(b"companies/A").expect("company name");
-    policy.assign(
+    let company = Name::parse("companies/A").expect("company name");
+    policy.assign_subject(
         "alice",
         Grant::permit(
             company.clone(),
-            Selection::Roles(vec![Text::from("viewer")]),
+            Selection::Roles(vec![String::from("viewer")]),
         ),
     );
     policy.roles.push(Role::new(
@@ -72,14 +75,14 @@ fn suite_policy(writer_binding: bool) -> Policy {
         ],
     ));
     if writer_binding {
-        let team = Name::parse(b"companies/A/teams/B").expect("team name");
-        policy.assign(
+        let team = Name::parse("companies/A/teams/B").expect("team name");
+        policy.assign_subject(
             "alice",
-            Grant::permit(team, Selection::Roles(vec![Text::from("widget-writer")])),
+            Grant::permit(team, Selection::Roles(vec![String::from("widget-writer")])),
         );
     }
-    let confidential = Name::parse(b"companies/A/teams/C").expect("team name");
-    policy.assign(
+    let confidential = Name::parse("companies/A/teams/C").expect("team name");
+    policy.assign_subject(
         "alice",
         Grant::forbid(
             confidential.clone(),
@@ -89,32 +92,35 @@ fn suite_policy(writer_binding: bool) -> Policy {
             )]),
         ),
     );
-    policy.visible_parents.push(authz::store::VisibleParent {
-        subject: Text::from("alice"),
+    policy.visible_parents.push(authz::policy::VisibleParent {
+        subject: String::from("alice"),
         scope: company.clone(),
     });
-    policy.visible_parents.push(authz::store::VisibleParent {
-        subject: Text::from("alice"),
-        scope: Name::parse(b"companies/A/teams/B").expect("team name"),
+    policy.visible_parents.push(authz::policy::VisibleParent {
+        subject: String::from("alice"),
+        scope: Name::parse("companies/A/teams/B").expect("team name"),
     });
-    policy.visible_parents.push(authz::store::VisibleParent {
-        subject: Text::from("alice"),
+    policy.visible_parents.push(authz::policy::VisibleParent {
+        subject: String::from("alice"),
         scope: confidential,
     });
     policy
 }
 
 fn suite_server(writer_binding: bool) -> Server {
-    Server::register(
+    let mut handlers = Handlers::none();
+    handlers
+        .item_filters
+        .push("suite.v1.WidgetService/SearchWidgets".into());
+    authz::store::Store::new(
         Catalog::interpret(SUITE_BYTES, SUITE_SERVICE).expect("suite descriptors"),
         suite_policy(writer_binding),
         ContextProjection::Indexed {
             maximum: Profile::ScopedClaims,
             descendant_budget: None,
         },
-        Handlers::none(),
-        ErrorPolicy::FailClosed,
     )
+    .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
     .expect("indexed server registration")
 }
 
@@ -126,23 +132,25 @@ fn fetch(
     now: Timestamp,
     token: &str,
 ) {
-    let (query, ticket) = client.dispatch(anchors, maximum).ok().expect("dispatch");
+    let (query, ticket) = client.dispatch(anchors, maximum).expect("dispatch");
     let response = server
-        .query_permission_contexts(&caller(), &query, &snapshot(token), &[])
-        .ok()
-        .expect("projection");
+        .query_permission_contexts(&caller(), &query, &snapshot(token))
+        .expect("projection")
+        .into_parts()
+        .0;
     let receipt = client.receive(ticket, &response, now);
-    assert!(receipt.accepted && receipt.completed, "snapshot accepted");
+    assert!(receipt.accepted(), "snapshot accepted");
 }
 
-fn offer_is(client: &Client, call: &Call, verdict: Verdict, now: Timestamp) -> bool {
+fn offer_is(client: &Client, call: &EncodedCall, verdict: Verdict, now: Timestamp) -> bool {
     matches!(
-        client.offer(call, &Ceiling::Unrestricted, now).ok(),
+        client.at(now).offer(call.as_call(), &Ceiling::Unrestricted).ok(),
         Some(Offer::Atomic(found)) if found == verdict
     )
 }
 
 fn main() -> Result<(), Status> {
+    delegation::run();
     // Capability diff: adding ListWidgets must show up for existing roles
     // before deploying the new descriptors.
     let previous = Catalog::interpret(
@@ -164,57 +172,96 @@ fn main() -> Result<(), Status> {
     assert_eq!(diff.roles[0].gained[0].as_bytes(), b"widgets.list");
 
     // Simplest deployment: one current source, additive grants, root snapshot.
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(viewer);
-    let team = Name::parse(b"companies/A/teams/B").expect("invalid grant scope");
-    policy.assign(
+    let team = Name::parse("companies/A/teams/B").expect("invalid grant scope");
+    policy.assign_subject(
         "alice",
         Grant::permit(team.clone(), Selection::Roles(vec!["viewer".into()])),
     );
     let server = Server::new(catalog, policy).expect("invalid policy");
+    let rpc = "widgets.v1.WidgetService/ListWidgets";
+    let list = authz::request::Call::protobuf(rpc, b"\x0a\x13companies/A/teams/B");
+    let ready = server.authorize(&caller(), list)?.require_ready()?;
+    assert_eq!(ready.list_parent(), Some(&team));
+    let outside = authz::request::Call::protobuf(rpc, b"\x0a\x13companies/Z/teams/B");
+    assert_eq!(
+        server.authorize(&caller(), outside).err().unwrap().code(),
+        Code::PermissionDenied
+    );
+    let mut single = Client::new(
+        Catalog::interpret(
+            include_bytes!("../../fixtures/widgets.pb"),
+            "widgets.v1.WidgetService",
+        )
+        .unwrap(),
+        "browser/1",
+        Retention::Single,
+    )
+    .unwrap();
+    let (query, ticket) = single.dispatch_root().unwrap();
+    let reply = server
+        .query_permission_contexts(&caller(), &query, &snapshot("one"))
+        .unwrap();
+    assert!(
+        single
+            .receive(ticket, reply.response(), at(1000))
+            .accepted()
+    );
+    assert!(matches!(
+        single.at(at(1000)).offer(list, &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
 
     // In a service these three values come from authentication, a consistent
     // storage snapshot and the RPC transport, respectively.
     let revision = "r42";
-    let call = Call::protobuf(
-        "widgets.v1.WidgetService/GetWidget",
-        b"\x0a\x1ecompanies/A/teams/B/widgets/w1".to_vec(),
-    );
-    let gate = server.authorize(&caller(), &call, revision)?;
-    let result = match gate.begin() {
-        Step::Read(read) => {
+    let call = EncodedCall {
+        rpc: ("widgets.v1.WidgetService/GetWidget").into(),
+        encoding: Encoding::Protobuf,
+        body: b"\x0a\x1ecompanies/A/teams/B/widgets/w1".to_vec(),
+    };
+    let gate = server
+        .pin(&caller(), revision)
+        .and_then(|pin| pin.authorize(call.as_call()))?;
+    let result = match gate {
+        Step::Pending(read) => {
+            let authz::server::Obligation::Read(demand) = read.obligation() else {
+                return Err(read.deny());
+            };
             // The host reads only after the demand, using the specified
             // revision. This example's store contains exactly one member.
-            let stored = Name::parse(b"companies/A/teams/B/widgets/w1").unwrap();
+            let stored = Name::parse("companies/A/teams/B/widgets/w1").unwrap();
             assert_eq!(read.revision().as_bytes(), revision.as_bytes());
-            let row = if read.target() == &stored {
+            let row = if demand.target() == &stored {
                 Presence::Member(authz::policy::Facts::unknown())
             } else {
                 Presence::Absent
             };
-            let name = read.target().clone();
-            read.finish(Observation {
-                name,
+            read.resume(authz::server::Evidence::Row(Observation {
+                name: stored,
                 revision: revision.into(),
                 row,
-            })?
+            }))?
+            .require_ready()?
         }
-        Step::Complete(outcome) => outcome,
+        Step::Ready(outcome) => outcome,
     };
     let [Effect::Read(name)] = result.effects() else {
         panic!("expected one authorized read");
     };
-    assert_eq!(name.to_bytes(), b"companies/A/teams/B/widgets/w1");
+    assert_eq!(name.as_str().as_bytes(), b"companies/A/teams/B/widgets/w1");
 
     // §4.6 walkthrough: indexed Grant-Shaped projection because Team C carries
     // a forbid. Alice is a reader of company A and a writer of Team B.
     let now = at(1_000);
     let mut client = Client::new(
         Catalog::interpret(SUITE_BYTES, SUITE_SERVICE).expect("suite descriptors"),
-        Text::from("session-1"),
+        "session-1",
         Retention::Multi,
-    );
-    let server = suite_server(true);
+    )
+    .unwrap();
+    let mut server = suite_server(true);
     fetch(
         &mut client,
         &server,
@@ -223,16 +270,16 @@ fn main() -> Result<(), Status> {
         now,
         "v1:auth:1:1",
     );
-    let root_methods = client.usable_methods(None, &Ceiling::Unrestricted, now);
+    let root_methods = client.at(now).discover(&Ceiling::Unrestricted);
     let update_root = root_methods
         .iter()
-        .find(|entry| entry.rpc.as_bytes() == b"suite.v1.WidgetService/UpdateWidget")
+        .find(|entry| entry.rpc().as_bytes() == b"suite.v1.WidgetService/UpdateWidget")
         .expect("root listing discovers UpdateWidget");
     assert!(
-        update_root
-            .regions
+        update_root.requirements()[0]
+            .regions()
             .iter()
-            .any(|region| region.scope == team && region.holes.is_empty())
+            .any(|region| region.scope() == &team && region.holes().is_empty())
     );
 
     fetch(
@@ -243,26 +290,39 @@ fn main() -> Result<(), Status> {
         now,
         "v1:auth:1:2",
     );
-    let team_methods = client.usable_methods(Some(&team), &Ceiling::Unrestricted, now);
+    let team_methods = client
+        .at(now)
+        .usable_methods_at(&team, &Ceiling::Unrestricted);
     for rpc in [
         "suite.v1.WidgetService/GetWidget",
         "suite.v1.WidgetService/ListWidgets",
         "suite.v1.WidgetService/UpdateWidget",
     ] {
         assert!(
-            team_methods
-                .iter()
-                .any(|entry| entry.rpc == Text::from(rpc)),
+            team_methods.iter().any(|entry| entry == rpc),
             "Team B listing includes {rpc}"
         );
     }
     let widget = b"companies/A/teams/B/widgets/w1";
     let update = update_call(widget);
     assert!(offer_is(&client, &update, Verdict::Allow, now));
+    let step = server.pin(&caller(), "r42")?.authorize(update.as_call())?;
+    let Step::Pending(pending) = step else {
+        panic!("expected a row check")
+    };
+    let row = Observation {
+        name: Name::from_bytes(widget).unwrap(),
+        revision: "r42".into(),
+        row: Presence::Member(authz::policy::Facts::unknown()),
+    };
+    let ready = pending
+        .resume(authz::server::Evidence::Row(row))?
+        .require_ready()?;
+    assert!(matches!(ready.effects(),[Effect::Write(name)] if name.as_str().as_bytes()==widget));
 
     // Team C carries a read forbid, so its reads are denied rather than
     // offered even though Alice reads the rest of company A.
-    let confidential = Name::parse(b"companies/A/teams/C").expect("team name");
+    let confidential = Name::parse("companies/A/teams/C").expect("team name");
     fetch(
         &mut client,
         &server,
@@ -271,10 +331,11 @@ fn main() -> Result<(), Status> {
         now,
         "v1:auth:1:3",
     );
-    let confidential_get = Call::protobuf(
-        "suite.v1.WidgetService/GetWidget",
-        bytes_field(1, b"companies/A/teams/C/widgets/w1"),
-    );
+    let confidential_get = EncodedCall {
+        rpc: ("suite.v1.WidgetService/GetWidget").into(),
+        encoding: Encoding::Protobuf,
+        body: bytes_field(1, b"companies/A/teams/C/widgets/w1"),
+    };
     assert!(offer_is(
         &client,
         &confidential_get,
@@ -284,16 +345,18 @@ fn main() -> Result<(), Status> {
 
     // Revocation takes effect at the server immediately; advice is evicted on
     // the authoritative denial and refreshed on the next request.
-    let revoked = suite_server(false);
+    server.replace_policy(suite_policy(false)).unwrap();
+    let revoked = server;
     assert_eq!(
         revoked
-            .authorize(&caller(), &update, "r43")
+            .pin(&caller(), "r43")
+            .and_then(|pin| pin.authorize(update.as_call()))
             .err()
-            .map(|s| s.code),
+            .map(|s| s.code()),
         Some(Code::PermissionDenied)
     );
     assert!(offer_is(&client, &update, Verdict::Allow, now));
-    client.note_authoritative_denial(Some(&team));
+    client.invalidate();
     assert!(offer_is(&client, &update, Verdict::Unloaded, now));
     fetch(
         &mut client,
@@ -305,9 +368,10 @@ fn main() -> Result<(), Status> {
     );
     assert!(
         !client
-            .usable_methods(Some(&team), &Ceiling::Unrestricted, now)
+            .at(now)
+            .usable_methods_at(&team, &Ceiling::Unrestricted)
             .iter()
-            .any(|entry| entry.rpc.as_bytes() == b"suite.v1.WidgetService/UpdateWidget")
+            .any(|entry| entry.as_bytes() == b"suite.v1.WidgetService/UpdateWidget")
     );
     assert!(offer_is(&client, &update, Verdict::DenyPolicy, now));
     Ok(())

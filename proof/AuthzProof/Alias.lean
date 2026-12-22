@@ -1,222 +1,322 @@
 module
 public import AuthzProof.Pattern
 
-/-! Shared symbolic-alias resolution (§3.4). `valid_canonical` accepts
-    exactly the service root or an interpreted local resource; malformed
-    resolved names fail closed in projection, server enforcement and client
-    advice. Concrete reductions exercise find, find_text and the validator. -/
+/-! Verified observations and advisory hints share the same validation.
+    A spelling can occur only once, the service root cannot be an alias
+    spelling, and each resolved target must be a resource in this catalog. -/
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.Alias
-open AuthzProof.Hierarchy
+open Hierarchy
+open scoped Classical
 
-theorem valid_canonical_iff (catalog : descriptor.Catalog) (name1 : name.Name) :
-    ∃ b, alias.valid_canonical catalog name1 = .ok b ∧
-      (b = true ↔ name1.segments.val = [] ∨ IsResource catalog name1) := by
-  by_cases root : name1.segments.val = []
-  · refine ⟨true, ?_, by simp [root]⟩
-    simp [alias.valid_canonical, nameIsRoot, root]
-  · obtain ⟨b, exec, meaning⟩ := catalog_is_resource catalog name1
-    refine ⟨b, ?_, by simp [root, meaning]⟩
-    simp [alias.valid_canonical, nameIsRoot, root, exec]
+theorem valid_canonical_iff (catalog : descriptor.Catalog) (n : name.Name) :
+    ∃ b, alias.valid_canonical catalog n = .ok b ∧
+      (b = true ↔ n.segments.val = [] ∨ IsResource catalog n) := by
+  by_cases root : n.segments.val = []
+  · exact ⟨true, by simp [alias.valid_canonical, nameIsRoot, root], by simp [root]⟩
+  · obtain ⟨b, run, meaning⟩ := catalog_is_resource catalog n
+    exact ⟨b, by simp [alias.valid_canonical, nameIsRoot, root, run], by simp [root, meaning]⟩
+
+def Spelling : alias.Alias → name.Name
+  | .Resolved supplied _ _ | .Missing supplied => supplied
 
 def ValidAlias (catalog : descriptor.Catalog) (a : alias.Alias) : Prop :=
-  match a.resolved with
-  | none => True
-  | some resolved => resolved.segments.val = [] ∨ IsResource catalog resolved
+  (Spelling a).segments.val ≠ [] ∧
+    match a with
+    | .Resolved _ target _ => IsResource catalog target
+    | .Missing _ => True
 
-private theorem index_of_drop_cons {α : Type} (seen : Slice α) (i : Std.Usize)
-    (x : α) (rest : List α) (hdrop : seen.val.drop i.val = x :: rest) :
-    Slice.index_usize seen i = .ok x := by
-  have hhead : seen.val[i.val]? = some x := by
-    rw [← List.head?_drop, hdrop]
-    rfl
-  obtain ⟨hlt, heq⟩ := List.getElem?_eq_some_iff.mp hhead
-  exact Slice.index_usize_eq_ok_iff.mpr ⟨hlt, heq⟩
+/-- Duplicate spellings are compared by their original path bytes. -/
+def Earlier (entries : List alias.Alias) (i : Nat) (a : alias.Alias) : Prop :=
+  ∃ j < i, ∃ prev, entries[j]? = some prev ∧ (Spelling prev).path = (Spelling a).path
 
-private theorem step_cont_of_valid (catalog : descriptor.Catalog)
-    (aliases : Slice alias.Alias) (i : Std.Usize) (a : alias.Alias)
-    (rest : List alias.Alias) (hdrop : aliases.val.drop i.val = a :: rest)
-    (hvalid : ValidAlias catalog a) :
-    ∃ j : Std.Usize, j.val = i.val + 1 ∧
-      alias.valid_for_catalog_loop.body catalog aliases i = .ok (.cont j) := by
-  have hlt : i.val < aliases.val.length := by
-    have hl := congrArg List.length hdrop
-    simp at hl
-    omega
-  have hcond : i < Slice.len aliases := hlt
-  have hidx : Slice.index_usize aliases i = .ok a :=
-    index_of_drop_cons aliases i a rest hdrop
-  have hbound : i.val + 1 < UScalarTy.Usize.size := by
-    have := aliases.bound; omega
-  let j : Std.Usize := ⟨i.val + 1, hbound⟩
-  have hsum : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j :=
-    UScalar.add_of_lt i _ hbound
-  rcases a with ⟨supplied, resolved, own, readable⟩
-  cases resolved with
-  | none =>
-    refine ⟨j, rfl, ?_⟩
-    simp only [alias.valid_for_catalog_loop.body, hcond, ite_true, bind_ok, hidx, hsum]
-  | some r =>
-    obtain ⟨b, hb, hiff⟩ := valid_canonical_iff catalog r
-    have hval : r.segments.val = [] ∨ IsResource catalog r := by
-      simpa [ValidAlias] using hvalid
-    have ht : b = true := hiff.mpr hval
-    refine ⟨j, rfl, ?_⟩
-    simp only [alias.valid_for_catalog_loop.body, hcond, ite_true, bind_ok, hidx, hb,
-      ht, ite_true, hsum]
+def ValidForCatalog (catalog : descriptor.Catalog) (entries : List alias.Alias) : Prop :=
+  ∀ i a, entries[i]? = some a → ValidAlias catalog a ∧ ¬ Earlier entries i a
 
-private theorem step_done_false_of_invalid (catalog : descriptor.Catalog)
-    (aliases : Slice alias.Alias) (i : Std.Usize) (a : alias.Alias)
-    (rest : List alias.Alias) (hdrop : aliases.val.drop i.val = a :: rest)
-    (hinvalid : ¬ ValidAlias catalog a) :
-    alias.valid_for_catalog_loop.body catalog aliases i = .ok (.done false) := by
-  have hlt : i.val < aliases.val.length := by
-    have hl := congrArg List.length hdrop
-    simp at hl
-    omega
-  have hcond : i < Slice.len aliases := hlt
-  have hidx : Slice.index_usize aliases i = .ok a :=
-    index_of_drop_cons aliases i a rest hdrop
-  rcases a with ⟨supplied, resolved, own, readable⟩
-  cases resolved with
-  | none =>
-    exact (hinvalid (by simp [ValidAlias])).elim
-  | some r =>
-    obtain ⟨b, hb, hiff⟩ := valid_canonical_iff catalog r
-    have hb0 : b = false := by
-      cases b with
-      | false => rfl
-      | true =>
-        exact absurd (hiff.mp rfl) (by
-          intro hval; exact hinvalid (by simpa [ValidAlias] using hval))
-    simp only [alias.valid_for_catalog_loop.body, hcond, ite_true, bind_ok, hidx, hb,
-      hb0, Bool.false_eq_true, ite_false]
+def HintSpelling : alias.AliasHint → name.Name
+  | .Resolved supplied _ | .InPlace supplied | .Unknown supplied => supplied
 
-private theorem drop_head_eq {α : Type} {value : List α} {start : Std.Usize}
-    {x : α} {rest : List α} (h : start.val < value.length)
-    (hd : value.drop start.val = x :: rest) :
-    value[start.val] = x ∧ value.drop (start.val + 1) = rest := by
-  rw [List.drop_eq_getElem_cons h] at hd
-  injection hd with hval htail
-  exact ⟨hval, htail⟩
+def ValidHint (catalog : descriptor.Catalog) (hint : alias.AliasHint) : Prop :=
+  (HintSpelling hint).segments.val ≠ [] ∧
+    match hint with
+    | .Resolved _ target => IsResource catalog target
+    | .InPlace _ | .Unknown _ => True
 
-private theorem loop_aux (catalog : descriptor.Catalog)
-    (aliases : Slice alias.Alias) :
-    ∀ (rest : List alias.Alias) (i : Std.Usize),
-      i.val ≤ aliases.val.length →
-      aliases.val.drop i.val = rest →
-      ∃ n b, n ≤ rest.length + 1 ∧
-        Runs (fun j => alias.valid_for_catalog_loop.body catalog aliases j)
-          i n (.ok b) ∧
-        (b = true ↔ ∀ a ∈ rest, ValidAlias catalog a) := by
-  intro rest
-  induction rest with
-  | nil =>
-    intro i hi hdrop
-    have hlen : i.val = aliases.val.length := by
-      have h := List.drop_eq_nil_iff.mp hdrop
-      omega
-    have hnot : ¬ i < Slice.len aliases := by
-      show ¬ i.val < aliases.val.length
-      omega
-    refine ⟨1, true, Nat.le_refl _, .done ?_, by simp⟩
-    simp [alias.valid_for_catalog_loop.body, hnot]
-  | cons a rest ih =>
-    intro i hi hdrop
-    have hlt : i.val < aliases.val.length := by
-      have hl := congrArg List.length hdrop
-      simp at hl
-      omega
-    have htail : aliases.val.drop (i.val + 1) = rest :=
-      (drop_head_eq hlt hdrop).2
-    by_cases hv : ValidAlias catalog a
-    · obtain ⟨j, hj, step⟩ := step_cont_of_valid catalog aliases i a rest hdrop hv
-      have htail' : aliases.val.drop j.val = rest := by rw [hj]; exact htail
-      obtain ⟨n, b, bound, run, meaning⟩ := ih j (by
-        rw [hj]; exact Nat.succ_le_of_lt hlt) htail'
-      refine ⟨n + 1, b, Nat.succ_le_succ bound, .cont step run, ?_⟩
-      constructor
-      · intro hb x hx
-        cases List.mem_cons.mp hx with
-        | inl hx => subst hx; exact hv
-        | inr hx => exact (meaning.mp hb) x hx
-      · intro all
-        exact meaning.mpr (fun x hx => all x (List.mem_cons_of_mem _ hx))
-    · have step := step_done_false_of_invalid catalog aliases i a rest hdrop hv
-      refine ⟨1, false, Nat.succ_le_succ (Nat.zero_le _), .done step, ?_⟩
-      constructor
-      · intro h; cases h
-      · intro all; exact (hv (all a List.mem_cons_self)).elim
+def ValidHints (catalog : descriptor.Catalog) (hints : List alias.AliasHint) : Prop :=
+  ∀ (i : Nat) hint, hints[i]? = some hint → ValidHint catalog hint ∧
+    ¬ ∃ j < i, ∃ prev, hints[j]? = some prev ∧ (HintSpelling prev).path = (HintSpelling hint).path
 
-theorem valid_for_catalog_iff (catalog : descriptor.Catalog)
-    (aliases : Slice alias.Alias) :
-    ∃ b, alias.valid_for_catalog catalog aliases = .ok b ∧
-      (b = true ↔ ∀ a ∈ aliases.val, ValidAlias catalog a) := by
-  have hstart : aliases.val.drop (⟨0, by decide⟩ : Std.Usize).val = aliases.val := by
-    simp
-  obtain ⟨n, b, bound, run, meaning⟩ :=
-    loop_aux catalog aliases aliases.val (⟨0, by decide⟩ : Std.Usize)
-      (by simp) hstart
+private theorem scan (stop : Nat) (safe : stop < UScalarTy.Usize.size)
+    (body : Std.Usize → Result (ControlFlow Std.Usize Bool)) (good : Nat → Prop)
+    (accepted : Bool)
+    (finish : ∀ i : Std.Usize, i.val = stop → body i = .ok (.done accepted))
+    (advance : ∀ (i : Std.Usize) (hi : i.val < stop),
+      body i = .ok (if good i.val
+        then .cont ⟨i.val + 1, Nat.lt_of_le_of_lt hi safe⟩ else .done (!accepted)))
+    (start : Std.Usize) (lo : start.val ≤ stop) :
+    ∃ n b, n ≤ stop - start.val + 1 ∧ Runs body start n (.ok b) ∧
+      (b = accepted ↔ ∀ j, start.val ≤ j → j < stop → good j) := by
+  by_cases last : start.val = stop
+  · exact ⟨1, accepted, by omega, .done (finish _ last), by
+      simp only [true_iff, eq_self]; intro j low high; omega⟩
+  have lt : start.val < stop := by omega
+  by_cases pass : good start.val
+  · let next : Std.Usize := ⟨start.val + 1, Nat.lt_of_le_of_lt lt safe⟩
+    have later : next.val ≤ stop := lt
+    obtain ⟨n,b,bound,run,meaning⟩ := scan stop safe body good accepted finish advance next later
+    change n ≤ stop - (start.val + 1) + 1 at bound
+    refine ⟨n+1,b,by omega,
+      .cont (by simpa [pass, next] using advance start lt) run, ?_⟩
+    rw [meaning]
+    exact ⟨fun h j low high => by
+      by_cases same : j = start.val
+      · simpa [same] using pass
+      · exact h j (by change start.val + 1 ≤ j; omega) high,
+      fun h j low high => h j (by change start.val + 1 ≤ j at low; omega) high⟩
+  · refine ⟨1, !accepted, by omega, .done (by simpa [pass] using advance start lt), ?_⟩
+    constructor
+    · intro eq
+      cases accepted <;> cases eq
+    · intro h
+      exact (pass (h _ (Nat.le_refl _) lt)).elim
+termination_by stop - start.val
+decreasing_by change stop - (start.val + 1) < stop - start.val; omega
+
+theorem scan_from_zero (stop : Nat) (safe : stop < UScalarTy.Usize.size)
+    (body : Std.Usize → Result (ControlFlow Std.Usize Bool)) (good : Nat → Prop)
+    (accepted : Bool)
+    (finish : ∀ i : Std.Usize, i.val = stop → body i = .ok (.done accepted))
+    (advance : ∀ (i : Std.Usize) (hi : i.val < stop),
+      body i = .ok (if good i.val
+        then .cont ⟨i.val + 1, Nat.lt_of_le_of_lt hi safe⟩ else .done (!accepted))) :
+    ∃ b, loop body (⟨0, by decide⟩ : Std.Usize) = .ok b ∧
+      (b = accepted ↔ ∀ j, j < stop → good j) := by
+  obtain ⟨n,b,bound,run,meaning⟩ :=
+    scan stop safe body good accepted finish advance ⟨0,by decide⟩ (Nat.zero_le _)
   have steps : n ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
-    show n ≤ UScalarTy.Usize.size - 0
-    have := aliases.bound
-    have hbound : n ≤ aliases.val.length + 1 := bound
+    change n ≤ UScalarTy.Usize.size - 0
+    simp only [Nat.sub_zero] at bound
     omega
-  have exec : alias.valid_for_catalog_loop catalog aliases
-      (⟨0, by decide⟩ : Std.Usize) = .ok b := by
-    unfold alias.valid_for_catalog_loop loop
-    exact run.iterate_eq steps
-  refine ⟨b, ?_, meaning⟩
-  simpa [alias.valid_for_catalog] using exec
+  exact ⟨b,run.iterate_eq steps,by simpa using meaning⟩
+
+private abbrev Observation := name.Name × Option name.Name
+
+private def verifiedObservation (a : alias.Alias) : Observation :=
+  (Spelling a, match a with | .Resolved _ target _ => some target | .Missing _ => none)
+
+private def advisoryObservation (hint : alias.AliasHint) : Observation :=
+  (HintSpelling hint, match hint with | .Resolved _ target => some target | _ => none)
+
+private def ReadObservations (self : alias.Aliases) (entries : Slice α) (observe : α → Observation) : Prop :=
+  ∀ (i : Std.Usize) (hi : i.val < entries.val.length),
+    alias.Aliases.entry self i = .ok (observe entries.val[i.val])
+
+private theorem verified_entry (entries : Slice alias.Alias) :
+    ReadObservations (.Verified entries) entries verifiedObservation := by
+  intro i hi
+  rw [alias.Aliases.entry, Slice.index_usize_of_lt entries i hi, bind_ok]
+  cases entries.val[i.val] <;> rfl
+
+private theorem advisory_entry (hints : Slice alias.AliasHint) :
+    ReadObservations (.Advisory hints) hints advisoryObservation := by
+  intro i hi
+  rw [alias.Aliases.entry, Slice.index_usize_of_lt hints i hi, bind_ok]
+  cases hints.val[i.val] <;> rfl
+
+private def EarlierSpelling (entries : List α) (observe : α → Observation) (i : Nat)
+    (supplied : name.Name) : Prop :=
+  ∃ j < i, ∃ prev, entries[j]? = some prev ∧ (observe prev).1.path = supplied.path
+
+private def ValidObservation (catalog : descriptor.Catalog) (observation : Observation) : Prop :=
+  observation.1.segments.val ≠ [] ∧ ∀ target, observation.2 = some target → IsResource catalog target
+
+private def ValidObservations (catalog : descriptor.Catalog) (entries : List α) (observe : α → Observation) :
+    Prop :=
+  ∀ i a, entries[i]? = some a →
+    ValidObservation catalog (observe a) ∧ ¬ EarlierSpelling entries observe i (observe a).1
+
+private theorem repeated_iff (self : alias.Aliases) (entries : Slice α) (observe : α → Observation)
+    (read : ReadObservations self entries observe) (i : Std.Usize) (inside : i.val ≤ entries.val.length)
+    (supplied : name.Name) :
+    ∃ b, alias.Aliases.repeated self i supplied = .ok b ∧
+      (b = true ↔ EarlierSpelling entries.val observe i.val supplied) := by
+  classical
+  let good (j : Nat) := ∀ prev, entries.val[j]? = some prev → (observe prev).1.path ≠ supplied.path
+  have stop (j : Std.Usize) (same : j.val = i.val) :
+      alias.Aliases.repeated_loop.body self i supplied j = .ok (.done false) := by
+    have notLess : ¬ j < i := by change ¬ j.val < i.val; omega
+    simp [alias.Aliases.repeated_loop.body, notLess]
+  have next (j : Std.Usize) (lt : j.val < i.val) :
+      alias.Aliases.repeated_loop.body self i supplied j =
+        .ok (if good j.val then .cont ⟨j.val+1, Nat.lt_of_le_of_lt lt i.bound⟩ else .done true) := by
+    have valid : j.val < entries.val.length := by omega
+    have same : good j.val ↔ (observe entries.val[j.val]).1.path ≠ supplied.path := by
+      simp [good, List.getElem?_eq_getElem valid]
+    have lt' : j < i := lt
+    have pathEq := textEquality (observe entries.val[j.val]).1.path supplied.path
+    simp only [alias.Aliases.repeated_loop.body, lt', ite_true, read j valid, bind_ok,
+      name.Name.Insts.CoreCmpPartialEqName.eq, pathEq]
+    by_cases eq : (observe entries.val[j.val]).1.path = supplied.path
+    · simp [eq,same]
+    · have inc : j + (⟨1,by decide⟩ : Std.Usize) =
+          Result.ok ⟨j.val+1, Nat.lt_of_le_of_lt lt i.bound⟩ := UScalar.add_eq_ok_iff.mpr rfl
+      simp [eq,same,inc]
+  obtain ⟨b,run,meaning⟩ :=
+    scan_from_zero i.val i.bound (alias.Aliases.repeated_loop.body self i supplied) good false stop
+      (fun j lt => by by_cases yes : good j.val <;> simpa [yes] using next j lt)
+  refine ⟨b,run,?_⟩
+  have no : (∀ j, j < i.val → good j) ↔ ¬ EarlierSpelling entries.val observe i.val supplied :=
+    ⟨fun h ⟨j,lt,p,atJ,eq⟩ => h j lt p atJ eq, fun no j lt p atJ eq => no ⟨j,lt,p,atJ,eq⟩⟩
+  rw [no] at meaning
+  cases b
+  · simp only [true_iff] at meaning
+    simp [meaning]
+  · simpa using meaning
+
+private theorem validate_observations (self : alias.Aliases) (catalog : descriptor.Catalog) (entries : Slice α)
+    (observe : α → Observation) (read : ReadObservations self entries observe) :
+    ∃ b, alias.Aliases.valid_for_catalog_loop self catalog entries.len ⟨0,by decide⟩ = .ok b ∧
+      (b = true ↔ ValidObservations catalog entries.val observe) := by
+  classical
+  let good (i : Nat) := ∀ a, entries.val[i]? = some a →
+    ValidObservation catalog (observe a) ∧ ¬ EarlierSpelling entries.val observe i (observe a).1
+  have finish (i : Std.Usize) (last : i.val = entries.val.length) :
+      alias.Aliases.valid_for_catalog_loop.body self catalog entries.len i = .ok (.done true) := by
+    have stop : ¬ i < entries.len := by
+      change ¬ i.val < entries.len.val
+      rw [Slice.len_val]; omega
+    simp [alias.Aliases.valid_for_catalog_loop.body, stop]
+  have advance (i : Std.Usize) (lt : i.val < entries.val.length) :
+      alias.Aliases.valid_for_catalog_loop.body self catalog entries.len i =
+        .ok (if good i.val then .cont ⟨i.val+1, Nat.lt_of_le_of_lt lt entries.bound⟩ else .done false) := by
+    let observation := observe entries.val[i.val]
+    have goodI : good i.val ↔ ValidObservation catalog observation ∧
+        ¬ EarlierSpelling entries.val observe i.val observation.1 := by
+      simp [good, List.getElem?_eq_getElem lt, observation]
+    have lt' : i < entries.len := by change i.val < entries.len.val; simpa using lt
+    simp only [alias.Aliases.valid_for_catalog_loop.body, lt', ite_true, read i lt, bind_ok,
+      nameIsRoot, decide_eq_true_eq, goodI]
+    by_cases root : observation.1.segments.val = []
+    · change (observe entries.val[i.val]).1.segments.val = [] at root
+      simp [ValidObservation, observation, root]
+    obtain ⟨b, repeated, meaning⟩ := repeated_iff self entries observe read i (Nat.le_of_lt lt) observation.1
+    have inc : i + (⟨1,by decide⟩ : Std.Usize) =
+        Result.ok ⟨i.val+1,Nat.lt_of_le_of_lt lt entries.bound⟩ := UScalar.add_eq_ok_iff.mpr rfl
+    rw [ite_eq_right root, repeated, bind_ok]
+    cases b
+    · have unique : ¬ EarlierSpelling entries.val observe i.val observation.1 := by simpa using meaning
+      cases h : observation.2 with
+      | none => simp [ValidObservation, root, unique, h, inc]
+      | some target =>
+        obtain ⟨ok, run, exactness⟩ := catalog_is_resource catalog target
+        by_cases accepts : IsResource catalog target <;>
+          simp [ValidObservation, root, unique, h, inc, run, exactness, accepts]
+    · have duplicate := meaning.mp rfl
+      simp [duplicate]
+  obtain ⟨b,run,meaning⟩ := scan_from_zero entries.val.length entries.bound
+    (alias.Aliases.valid_for_catalog_loop.body self catalog entries.len) good true finish
+      (fun i lt => by by_cases yes : good i.val <;> simpa [yes] using advance i lt)
+  refine ⟨b,run,meaning.trans ?_⟩
+  exact ⟨fun h i a atI => h i (List.getElem?_eq_some_iff.mp atI).1 a atI,
+    fun h i _ a atI => h i a atI⟩
+
+private theorem verified_validity (catalog : descriptor.Catalog) (entries : List alias.Alias) :
+    ValidObservations catalog entries verifiedObservation ↔ ValidForCatalog catalog entries := by
+  have entry (a : alias.Alias) : ValidObservation catalog (verifiedObservation a) ↔ ValidAlias catalog a := by
+    cases a <;> simp [ValidObservation, verifiedObservation, ValidAlias]
+  constructor <;> intro all i a atI
+  · exact ⟨(entry a).mp (all i a atI).1, (all i a atI).2⟩
+  · exact ⟨(entry a).mpr (all i a atI).1, (all i a atI).2⟩
+
+private theorem advisory_validity (catalog : descriptor.Catalog) (hints : List alias.AliasHint) :
+    ValidObservations catalog hints advisoryObservation ↔ ValidHints catalog hints := by
+  have entry (a : alias.AliasHint) : ValidObservation catalog (advisoryObservation a) ↔ ValidHint catalog a := by
+    cases a <;> simp [ValidObservation, advisoryObservation, ValidHint]
+  constructor <;> intro all i a atI
+  · exact ⟨(entry a).mp (all i a atI).1, (all i a atI).2⟩
+  · exact ⟨(entry a).mpr (all i a atI).1, (all i a atI).2⟩
+
+theorem valid_for_catalog_iff (catalog : descriptor.Catalog) (aliases : Slice alias.Alias) :
+    ∃ b, alias.Aliases.valid_for_catalog (.Verified aliases) catalog = .ok b ∧
+      (b = true ↔ ValidForCatalog catalog aliases.val) := by
+  obtain ⟨b, run, exactness⟩ :=
+    validate_observations (.Verified aliases) catalog aliases verifiedObservation (verified_entry aliases)
+  exact ⟨b, run, exactness.trans (verified_validity catalog aliases.val)⟩
+
+theorem accepts_catalog_iff (catalog : descriptor.Catalog) (aliases : Slice alias.Alias) :
+    alias.Aliases.valid_for_catalog (.Verified aliases) catalog = .ok true ↔
+      ValidForCatalog catalog aliases.val := by
+  obtain ⟨b,call,meaning⟩ := valid_for_catalog_iff catalog aliases
+  rw [call,Result.ok.injEq]
+  exact meaning
+
+theorem hints_iff (catalog : descriptor.Catalog) (hints : Slice alias.AliasHint) :
+    ∃ b, alias.Aliases.valid_for_catalog (.Advisory hints) catalog = .ok b ∧
+      (b = true ↔ ValidHints catalog hints.val) := by
+  obtain ⟨b, run, exactness⟩ :=
+    validate_observations (.Advisory hints) catalog hints advisoryObservation (advisory_entry hints)
+  exact ⟨b, run, exactness.trans (advisory_validity catalog hints.val)⟩
+
+theorem accepts_hints_iff (catalog : descriptor.Catalog) (hints : Slice alias.AliasHint) :
+    alias.Aliases.valid_for_catalog (.Advisory hints) catalog = .ok true ↔ ValidHints catalog hints.val := by
+  obtain ⟨b,call,meaning⟩ := hints_iff catalog hints
+  rw [call,Result.ok.injEq]
+  exact meaning
+
+#print axioms valid_for_catalog_iff
+#print axioms hints_iff
 
 section Closed
+open alloc.vec
 
-private def txt (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes fits byteRange).bytes
+private def root : name.Name := ⟨Str.ofBytes [],Vec.new _⟩
+private def collectionLabel : Str := Str.ofBytes [97]
+private def collection : name.Name := ⟨collectionLabel,⟨[collectionLabel],by decide⟩⟩
+private def target : name.Name :=
+  ⟨Str.ofBytes [97,47,49],⟨[collectionLabel,Str.ofBytes [49]],by decide⟩⟩
+private def supplied : name.Name :=
+  ⟨Str.ofBytes [97,47,120],⟨[collectionLabel,Str.ofBytes [120]],by decide⟩⟩
 
-private def rootName : name.Name :=
-  ⟨⟨[], by decide⟩⟩
+private def catalog : descriptor.Catalog :=
+  let empty := Str.ofBytes []
+  let pattern : domain.Pattern := ⟨⟨[.Literal collectionLabel,.Id (Str.ofBytes [105,100])],by decide⟩⟩
+  let resource : descriptor.Resource :=
+    ⟨empty,empty,empty,empty,empty,empty,⟨[pattern],by decide⟩⟩
+  ⟨empty,none,⟨[resource],by decide⟩,Vec.new _,Vec.new _,
+    ⟨empty,⟨⟨1,by decide⟩,⟨2,by decide⟩,none⟩,false,
+      Vec.new _,Vec.new _,Vec.new _,Vec.new _,Vec.new _⟩⟩
 
-private def rawName : name.Name :=
-  ⟨⟨[txt [97]], by decide⟩⟩
+private theorem verified_distinct :
+    alias.Aliases.valid_for_catalog
+      (.Verified ⟨[.Missing supplied,.Resolved target target .Readable],by decide⟩) catalog = .ok true := rfl
 
-private def emptyCatalog : descriptor.Catalog :=
-  ⟨none, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
-    ⟨⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
+private theorem verified_duplicate_refused :
+    alias.Aliases.valid_for_catalog
+      (.Verified ⟨[.Missing supplied,.Resolved supplied target .Hidden],by decide⟩) catalog = .ok false := rfl
 
-private def firstAlias : alias.Alias :=
-  ⟨rootName, none, false, false⟩
+private theorem resolved_hint_accepted :
+    alias.Aliases.valid_for_catalog (.Advisory ⟨[.Resolved supplied target],by decide⟩) catalog = .ok true := rfl
 
-private def malformedAlias : alias.Alias :=
-  ⟨rawName, some rawName, true, true⟩
+private theorem in_place_hint_accepted :
+    alias.Aliases.valid_for_catalog (.Advisory ⟨[.InPlace supplied],by decide⟩) catalog = .ok true := rfl
 
-private theorem valid_canonical_root_reduce :
-    alias.valid_canonical emptyCatalog rootName = .ok true := rfl
+private theorem conflicting_hints_refused :
+    alias.Aliases.valid_for_catalog
+      (.Advisory ⟨[.InPlace supplied,.Resolved supplied target],by decide⟩) catalog = .ok false := rfl
 
-private theorem valid_canonical_nonresource_reduce :
-    alias.valid_canonical emptyCatalog rawName = .ok false := rfl
+private theorem root_hint_spelling_refused :
+    alias.Aliases.valid_for_catalog (.Advisory ⟨[.Unknown root],by decide⟩) catalog = .ok false := rfl
 
-private theorem find_reduce :
-    alias.find ⟨[firstAlias, malformedAlias], by decide⟩ rootName.segments rootName.segments =
-      .ok (some firstAlias) := rfl
+private theorem root_hint_target_refused :
+    alias.Aliases.valid_for_catalog (.Advisory ⟨[.Resolved supplied root],by decide⟩) catalog = .ok false := rfl
 
-private theorem valid_for_catalog_malformed_reduce :
-    alias.valid_for_catalog emptyCatalog ⟨[malformedAlias], by decide⟩ = .ok false := rfl
+private theorem collection_hint_target_refused :
+    alias.Aliases.valid_for_catalog (.Advisory ⟨[.Resolved supplied collection],by decide⟩) catalog = .ok false := rfl
 
-private theorem valid_for_catalog_unresolved_reduce :
-    alias.valid_for_catalog emptyCatalog ⟨[firstAlias], by decide⟩ = .ok true := rfl
+#reduce alias.Aliases.valid_for_catalog (.Advisory ⟨[.Resolved supplied root],by decide⟩) catalog
+#reduce alias.Aliases.valid_for_catalog
+  (.Advisory ⟨[.InPlace supplied,.Resolved supplied target],by decide⟩) catalog
 
-#reduce alias.find ⟨[firstAlias, malformedAlias], by decide⟩ rootName.segments rootName.segments
-#reduce alias.valid_for_catalog emptyCatalog ⟨[malformedAlias], by decide⟩
-
-#print axioms valid_canonical_iff
-#print axioms valid_canonical_root_reduce
-#print axioms valid_canonical_nonresource_reduce
-#print axioms find_reduce
-#print axioms valid_for_catalog_malformed_reduce
-#print axioms valid_for_catalog_unresolved_reduce
 end Closed
-
 end AuthzProof.Alias

@@ -2,50 +2,77 @@
 //! The decoder preserves field presence. Binding keeps failed targets and
 //! original item positions so validation cannot hide a policy denial.
 
-use crate::alias::{self, Alias};
+use crate::alias::{self, Aliases};
 use crate::descriptor::schema::Schema;
-use crate::descriptor::{Batch, Binding, Method, Permission, Requirement, Standard, Target};
-use crate::guards::{Selection, Write, Writer};
-use crate::{Atom, Name, Pattern, Text};
+use crate::descriptor::{
+    Batch, Binding, Catalog, Method, Permission, Requirement, Standard, Target,
+};
+use crate::descriptor::{Write, Writer, repeated_container};
+use crate::guards::Selection;
+use crate::{Atom, Name, Pattern};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 mod binary;
-pub(crate) mod json;
+mod gateway;
+mod json;
+pub use gateway::{Gateway, GatewayError, GatewayRequest, HttpMethod};
 
-pub enum Body {
-    Protobuf(Vec<u8>),
-    ProtoJson(Vec<u8>),
-}
-
-pub struct Call {
-    pub rpc: Text,
-    pub body: Body,
-}
-
-impl Call {
-    pub fn protobuf(rpc: &str, body: Vec<u8>) -> Self {
-        Self {
-            rpc: Text::from(rpc),
-            body: Body::Protobuf(body),
-        }
-    }
-
-    pub fn proto_json(rpc: &str, body: Vec<u8>) -> Self {
-        Self {
-            rpc: Text::from(rpc),
-            body: Body::ProtoJson(body),
-        }
-    }
-}
-
+/// The transport's encoding of a single RPC message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DecodeError {
-    TooLarge,
-    TooManyItems,
-    Malformed,
-    InvalidUtf8,
-    InvalidMask,
-    UnknownType,
+pub enum Encoding {
+    Protobuf,
+    ProtoJson,
 }
+
+/// Untrusted, borrowed wire input. Neither authentication facts nor
+/// resolutions belong in this envelope.
+#[derive(Clone, Copy)]
+pub struct Call<'a> {
+    pub rpc: &'a str,
+    pub encoding: Encoding,
+    pub body: &'a [u8],
+}
+
+impl<'a> Call<'a> {
+    /// Borrow a binary request, without copying or parsing the body.
+    pub fn protobuf(rpc: &'a str, body: &'a [u8]) -> Self {
+        Self {
+            rpc,
+            encoding: Encoding::Protobuf,
+            body,
+        }
+    }
+
+    /// Borrow raw ProtoJSON bytes, including possibly invalid UTF-8.
+    pub fn proto_json(rpc: &'a str, body: &'a [u8]) -> Self {
+        Self {
+            rpc,
+            encoding: Encoding::ProtoJson,
+            body,
+        }
+    }
+}
+
+/// An encoded message held across a transport or task boundary.
+pub struct EncodedCall {
+    pub rpc: String,
+    pub encoding: Encoding,
+    pub body: Vec<u8>,
+}
+
+impl EncodedCall {
+    /// Hand the same request bytes to the client or the server.
+    pub fn as_call(&self) -> Call<'_> {
+        Call {
+            rpc: &self.rpc,
+            encoding: self.encoding,
+            body: &self.body,
+        }
+    }
+}
+
+use crate::wire::DecodeError;
 
 /// Binary and JSON converge here, after protobuf presence, oneof selection
 /// and message merging. Message references index `rows`; row zero is the
@@ -60,10 +87,10 @@ pub(crate) struct Row {
 }
 
 pub(crate) struct Field {
-    pub name: Text,
+    pub name: String,
     pub values: Vec<Value>,
     pub populated: bool,
-    oneof: Option<Text>,
+    oneof: Option<String>,
     /// Includes unrecognized CLOSED enum values and duplicate map entries.
     occurrences: usize,
 }
@@ -77,7 +104,7 @@ pub(crate) enum Value {
 impl Method {
     /// Physical request entries, before deduplication or dropping unknown
     /// enum values. The smaller limit applies only to the outer batch.
-    fn item_limit(&self, row: usize, field: &Text) -> usize {
+    fn item_limit(&self, row: usize, field: &String) -> usize {
         if row == 0
             && let Some(batch) = &self.batch
             && batch.items == *field
@@ -91,16 +118,16 @@ impl Method {
 impl Row {
     pub fn field(&self, name: &[u8]) -> Option<&Field> {
         for field in self.fields.iter() {
-            if !field.values.is_empty() && field.name.is(name) {
+            if !field.values.is_empty() && crate::name::equal(field.name.as_bytes(), name) {
                 return Some(field);
             }
         }
         None
     }
 
-    fn string(&self, name: &Text) -> Result<Text, DecodeError> {
+    fn string(&self, name: &String) -> Result<String, DecodeError> {
         let Some(field) = self.field(name.as_bytes()) else {
-            return Ok(Text::from(""));
+            return Ok(String::new());
         };
         if field.values.len() != 1 {
             return Err(DecodeError::Malformed);
@@ -108,36 +135,27 @@ impl Row {
         let Value::Bytes(bytes) = &field.values[0] else {
             return Err(DecodeError::Malformed);
         };
-        match Text::parse(bytes) {
+        match String::from_utf8(bytes.to_vec()) {
             Ok(value) => Ok(value),
             Err(_) => Err(DecodeError::InvalidUtf8),
         }
     }
 }
 
-fn allowed(variables: &[Text], name: &Text) -> bool {
-    for variable in variables {
-        if *variable == *name {
-            return true;
-        }
-    }
-    false
-}
-
 /// Restrict a declared pattern to the exact literal segments supplied by
 /// the caller. Only authorized wildcard positions may stay variable.
-fn restrict(pattern: &Pattern, parts: &[Text], variables: &[Text]) -> Option<Pattern> {
+fn restrict(pattern: &Pattern, parts: &[String], variables: &[String]) -> Option<Pattern> {
     if parts.len() != pattern.atoms.len() {
         return None;
     }
     let mut atoms = Vec::new();
     for part in parts {
         let atom = &pattern.atoms[atoms.len()];
-        if part.is(b"-") {
+        if matches!(part.as_str(), "-") {
             let Atom::Id(variable) = atom else {
                 return None;
             };
-            if !allowed(variables, variable) {
+            if !variables.contains(variable) {
                 return None;
             }
             atoms.push(atom.clone());
@@ -156,8 +174,8 @@ fn restrict(pattern: &Pattern, parts: &[Text], variables: &[Text]) -> Option<Pat
     Some(Pattern { atoms })
 }
 
-fn locate(binding: &Binding, supplied: &Text) -> Address {
-    if supplied.as_bytes().len() > 65_536 {
+fn locate(binding: &Binding, supplied: &String) -> Address {
+    if supplied.len() > 65_536 {
         return Address::Unbound;
     }
     if supplied.is_empty() {
@@ -166,10 +184,10 @@ fn locate(binding: &Binding, supplied: &Text) -> Address {
         }
         return Address::Unbound;
     }
-    if let Ok(name) = Name::parse(supplied.as_bytes()) {
+    if let Ok(name) = Name::parse(supplied) {
         return concrete(&binding.patterns, name);
     }
-    let parts = supplied.parts();
+    let parts = crate::name::parts(supplied);
     for pattern in binding.patterns.iter() {
         if let Some(range) = restrict(pattern, &parts, &binding.wildcard_variables) {
             return Address::Wildcard(range);
@@ -222,79 +240,40 @@ fn parent_of_address(address: &Address, patterns: &[Pattern]) -> Address {
             }
             Address::Missing(parents)
         }
+        Address::Unknown => Address::Unknown,
         Address::Unbound => Address::Unbound,
     }
 }
 
-fn parent_patterns(patterns: &[Pattern]) -> Vec<Pattern> {
-    let mut out: Vec<Pattern> = Vec::new();
-    let mut i = 0;
-    while i < patterns.len() {
-        let parent = patterns[i].parent();
-        let mut j = 0;
-        let mut seen = false;
-        while j < out.len() {
-            if out[j].atoms.len() == parent.atoms.len() && out[j].overlaps(&parent) {
-                seen = true;
-                break;
-            }
-            j += 1;
-        }
-        if !seen {
-            out.push(parent);
-        }
-        i += 1;
-    }
-    out
-}
-
-fn split_dotted(path: &Text) -> Vec<Text> {
-    let mut parts = Vec::new();
-    let mut current = Vec::new();
-    for &byte in path.as_bytes() {
-        if byte == b'.' {
-            if let Ok(text) = Text::parse(&current) {
-                parts.push(text);
-            }
-            current = Vec::new();
-        } else {
-            current.push(byte);
-        }
-    }
-    if let Ok(text) = Text::parse(&current) {
-        parts.push(text);
-    }
-    parts
-}
-
-struct Segment {
-    name: Text,
-}
-
-fn parse_segment(part: &Text) -> Segment {
+fn field_identifier(part: &str) -> String {
     let bytes = part.as_bytes();
     if bytes.len() >= 2 && bytes[bytes.len() - 2] == b'[' && bytes[bytes.len() - 1] == b']' {
-        let (head, _) = bytes.split_at(bytes.len() - 2);
-        let name = match Text::parse(head) {
-            Ok(value) => value,
-            Err(_) => part.clone(),
-        };
-        Segment { name }
+        let (head, _) = part.split_at(bytes.len() - 2);
+        String::from(head)
     } else {
-        Segment { name: part.clone() }
+        String::from(part)
     }
 }
 
-fn split_segments(path: &Text) -> Vec<Segment> {
-    let raw = split_dotted(path);
+fn split_segments(path: &str) -> Vec<String> {
+    let mut start = 0;
+    let mut end = 0;
     let mut out = Vec::new();
-    for part in raw.iter() {
-        out.push(parse_segment(part));
+    for &byte in path.as_bytes() {
+        if byte == b'.' {
+            let (_, tail) = path.split_at(start);
+            let (part, _) = tail.split_at(end - start);
+            out.push(field_identifier(part));
+            start = end + 1;
+        }
+        end += 1;
     }
+    let (_, last) = path.split_at(start);
+    out.push(field_identifier(last));
     out
 }
 
-fn row_string(message: &Message, start: usize, path: &Text) -> Result<Text, DecodeError> {
+fn row_string(message: &Message, start: usize, path: &String) -> Result<String, DecodeError> {
     let segments = split_segments(path);
     if segments.is_empty() {
         return message.rows[start].string(path);
@@ -302,13 +281,13 @@ fn row_string(message: &Message, start: usize, path: &Text) -> Result<Text, Deco
     let rows = path_rows_inclusive(message, start, &segments);
     if rows.len() != 1 {
         return if rows.is_empty() {
-            Ok(Text::from(""))
+            Ok(String::new())
         } else {
             Err(DecodeError::Malformed)
         };
     }
     let row = &message.rows[rows[0]];
-    row.string(&segments[segments.len() - 1].name)
+    row.string(&segments[segments.len() - 1])
 }
 
 fn push_message_children(field: &Field, next: &mut Vec<usize>) {
@@ -343,19 +322,19 @@ fn step_rows_inclusive(
     next
 }
 
-fn path_rows_inclusive(message: &Message, start: usize, segments: &[Segment]) -> Vec<usize> {
+fn path_rows_inclusive(message: &Message, start: usize, segments: &[String]) -> Vec<usize> {
     let mut current = Vec::new();
     current.push(start);
     let mut i = 0;
     while i < segments.len() {
         let is_last = i + 1 == segments.len();
-        current = step_rows_inclusive(message, &current, segments[i].name.as_bytes(), is_last);
+        current = step_rows_inclusive(message, &current, segments[i].as_bytes(), is_last);
         i += 1;
     }
     current
 }
 
-fn condition_true(message: &Message, start: usize, path: &Text) -> bool {
+fn condition_true(message: &Message, start: usize, path: &String) -> bool {
     let segments = split_segments(path);
     if segments.is_empty() {
         return false;
@@ -363,7 +342,7 @@ fn condition_true(message: &Message, start: usize, path: &Text) -> bool {
     let rows = item_rows_for_path(message, start, &segments);
     for row_index in rows.iter() {
         let row = &message.rows[*row_index];
-        if let Some(field) = row.field(segments[segments.len() - 1].name.as_bytes()) {
+        if let Some(field) = row.field(segments[segments.len() - 1].as_bytes()) {
             if field.values.len() == 1 {
                 if let Value::Word(value) = field.values[0] {
                     if value != 0 {
@@ -376,39 +355,22 @@ fn condition_true(message: &Message, start: usize, path: &Text) -> bool {
     false
 }
 
-fn item_rows_for_path(message: &Message, start: usize, segments: &[Segment]) -> Vec<usize> {
+fn item_rows_for_path(message: &Message, start: usize, segments: &[String]) -> Vec<usize> {
     let mut current = Vec::new();
     current.push(start);
     let mut i = 0;
     while i + 1 < segments.len() {
-        current = step_rows_inclusive(message, &current, segments[i].name.as_bytes(), false);
+        current = step_rows_inclusive(message, &current, segments[i].as_bytes(), false);
         i += 1;
     }
     current
 }
 
-fn parse_text_opt(bytes: &[u8]) -> Option<Text> {
-    match Text::parse(bytes) {
+fn parse_text_opt(bytes: &[u8]) -> Option<String> {
+    match String::from_utf8(bytes.to_vec()) {
         Ok(value) => Some(value),
         Err(_) => None,
     }
-}
-
-fn per_item_container(path: &Text) -> Option<Text> {
-    let bytes = path.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'[' && bytes[i + 1] == b']' {
-            let mut end = i;
-            if end > 0 && bytes[end - 1] == b'.' {
-                end -= 1;
-            }
-            let (head, _) = bytes.split_at(end);
-            return parse_text_opt(head);
-        }
-        i += 1;
-    }
-    None
 }
 
 fn bytes_match_at(haystack: &[u8], offset: usize, needle: &[u8]) -> bool {
@@ -425,7 +387,7 @@ fn bytes_match_at(haystack: &[u8], offset: usize, needle: &[u8]) -> bool {
     true
 }
 
-fn item_field(path: &Text, container: &Text) -> Text {
+fn item_field(path: &String, container: &String) -> String {
     let raw = path.as_bytes();
     let prefix = container.as_bytes();
     let mut i = 0;
@@ -439,9 +401,9 @@ fn item_field(path: &Text, container: &Text) -> Text {
                 start += 1;
             }
             let (_, tail) = raw.split_at(start);
-            return match Text::parse(tail) {
+            return match String::from_utf8(tail.to_vec()) {
                 Ok(value) => value,
-                Err(_) => Text::from(""),
+                Err(_) => String::new(),
             };
         }
         i += 1;
@@ -450,8 +412,8 @@ fn item_field(path: &Text, container: &Text) -> Text {
 }
 
 /// The repeated field holding the items. It may sit inside singular messages.
-fn container_field<'a>(message: &'a Message, container: &Text) -> Option<&'a Field> {
-    let parts = split_dotted(container);
+fn container_field<'a>(message: &'a Message, container: &String) -> Option<&'a Field> {
+    let parts = split_segments(container);
     let mut row = 0;
     let mut i = 0;
     while i + 1 < parts.len() {
@@ -470,7 +432,7 @@ fn container_field<'a>(message: &'a Message, container: &Text) -> Option<&'a Fie
     message.rows[row].field(parts[i].as_bytes())
 }
 
-fn count_items(message: &Message, container: &Text) -> usize {
+fn count_items(message: &Message, container: &String) -> usize {
     match container_field(message, container) {
         Some(field) => field.values.len(),
         None => 0,
@@ -486,7 +448,7 @@ fn is_empty_batch(message: &Message, method: &Method) -> bool {
 
 /// The items to bind. An empty batch binds one blank item, because its
 /// hoisted fields still decide which keys its items would require (§4.3).
-fn items_to_bind(message: &Message, method: &Method, container: &Text) -> usize {
+fn items_to_bind(message: &Message, method: &Method, container: &String) -> usize {
     if let Some(batch) = &method.batch
         && batch.items == *container
         && is_empty_batch(message, method)
@@ -496,7 +458,7 @@ fn items_to_bind(message: &Message, method: &Method, container: &Text) -> usize 
     count_items(message, container)
 }
 
-fn item_row(message: &Message, container: &Text, index: usize) -> Option<usize> {
+fn item_row(message: &Message, container: &String, index: usize) -> Option<usize> {
     let Some(field) = container_field(message, container) else {
         return None;
     };
@@ -509,7 +471,7 @@ fn item_row(message: &Message, container: &Text, index: usize) -> Option<usize> 
     }
 }
 
-fn scalar_item(message: &Message, container: &Text, index: usize) -> Option<Text> {
+fn scalar_item(message: &Message, container: &String, index: usize) -> Option<String> {
     let Some(field) = container_field(message, container) else {
         return None;
     };
@@ -533,18 +495,9 @@ fn first_segment_bytes(bytes: &[u8]) -> Vec<u8> {
     top
 }
 
-fn contains_text(list: &[Text], target: &Text) -> bool {
-    for item in list.iter() {
-        if *item == *target {
-            return true;
-        }
-    }
-    false
-}
-
 /// The batch-level path whose value also counts for every item's `path`.
-fn hoisted_field(method: &Method, path: &Text) -> Option<Text> {
-    let Some(container) = per_item_container(path) else {
+fn hoisted_field(method: &Method, path: &String) -> Option<String> {
+    let Some(container) = repeated_container(path) else {
         return None;
     };
     let Some(batch) = &method.batch else {
@@ -554,18 +507,18 @@ fn hoisted_field(method: &Method, path: &Text) -> Option<Text> {
         return None;
     }
     let item_path = item_field(path, &container);
-    let Ok(name) = Text::parse(&first_segment_bytes(item_path.as_bytes())) else {
+    let Ok(name) = String::from_utf8(first_segment_bytes(item_path.as_bytes())) else {
         return None;
     };
-    if contains_text(&batch.hoisted, &name) {
+    if batch.hoisted.contains(&name) {
         Some(item_path)
     } else {
         None
     }
 }
 
-fn condition_active(message: &Message, method: &Method, path: &Text, index: usize) -> bool {
-    if per_item_container(path).is_none() {
+fn condition_active(message: &Message, method: &Method, path: &String, index: usize) -> bool {
+    if repeated_container(path).is_none() {
         return condition_true(message, 0, path);
     }
     if let Some(top) = hoisted_field(method, path) {
@@ -573,9 +526,9 @@ fn condition_active(message: &Message, method: &Method, path: &Text, index: usiz
             return true;
         }
     }
-    let container = match per_item_container(path) {
+    let container = match repeated_container(path) {
         Some(value) => value,
-        None => Text::from("requests"),
+        None => String::from("requests"),
     };
     if let Some(row) = item_row(message, &container, index) {
         let item_path = item_field(path, &container);
@@ -584,7 +537,7 @@ fn condition_active(message: &Message, method: &Method, path: &Text, index: usiz
     false
 }
 
-fn top_parent_text(message: &Message) -> Option<Text> {
+fn top_parent_text(message: &Message) -> Option<String> {
     let field = match message.rows[0].field(b"parent") {
         Some(value) => value,
         None => return None,
@@ -602,7 +555,7 @@ fn inherits_parent(method: &Method, binding: &Binding) -> bool {
         return false;
     }
     match &binding.target {
-        Target::Parent(path) => path.is(b"requests[].parent"),
+        Target::Parent(path) => path.as_str() == "requests[].parent",
         _ => false,
     }
 }
@@ -613,12 +566,12 @@ fn item_values(
     message: &Message,
     method: &Method,
     binding: &Binding,
-    container: &Text,
+    container: &String,
     index: usize,
-    path: &Text,
-) -> Vec<Text> {
+    path: &String,
+) -> Vec<String> {
     let item_path = item_field(path, container);
-    let mut own = Text::from("");
+    let mut own = String::new();
     if item_path.is_empty() {
         if let Some(value) = scalar_item(message, container, index) {
             own = value;
@@ -652,18 +605,32 @@ struct Located {
 
 /// Replace indirect prefixes before locating a name. A name longer than any
 /// valid one resolves to nothing it could bind.
-fn resolve_name(binding: &Binding, supplied: &Text, aliases: &[Alias]) -> Located {
-    let parts = supplied.parts();
-    if aliases.is_empty() || parts.len() > 256 {
+fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> Located {
+    if aliases.is_empty() || supplied.len() > 65_536 {
         return Located {
             address: locate(binding, supplied),
             indirect: false,
         };
     }
+    let parts = crate::name::parts(supplied);
+    if parts.len() > 256 {
+        return Located {
+            address: Address::Unbound,
+            indirect: false,
+        };
+    }
     let resolution = alias::resolve(aliases, &parts);
-    let address = match resolution.missing {
-        Some(at) => candidates(binding, &resolution.segments, at),
-        None => locate(binding, &alias::join(&resolution.segments)),
+    let address = if resolution.unknown {
+        Address::Unknown
+    } else if resolution.missing.is_empty() {
+        locate(binding, &alias::join(&resolution.segments))
+    } else {
+        candidates(
+            binding,
+            &resolution.segments,
+            &resolution.missing,
+            matches!(aliases, Aliases::Advisory(_)),
+        )
     };
     Located {
         address,
@@ -673,13 +640,22 @@ fn resolve_name(binding: &Binding, supplied: &Text, aliases: &[Alias]) -> Locate
 
 /// The names an unresolved segment could stand for: its siblings in the same
 /// collection, or any name at all when it stands elsewhere.
-fn candidates(binding: &Binding, segments: &[Text], missing: usize) -> Address {
+fn candidates(
+    binding: &Binding,
+    segments: &[String],
+    missing: &[usize],
+    in_place: bool,
+) -> Address {
     let mut widened = Vec::new();
     let mut i = 0;
+    let mut gap = 0;
     while i < segments.len() {
-        if i == missing {
-            widened.push(Text::from("-"));
-        } else if crate::name::valid_segment(segments[i].as_bytes()) {
+        if gap < missing.len() && i == missing[gap] {
+            widened.push(String::from("-"));
+            gap += 1;
+        } else if matches!(segments[i].as_str(), "-")
+            || crate::name::valid_segment(segments[i].as_bytes())
+        {
             widened.push(segments[i].clone());
         } else {
             return Address::Unbound;
@@ -688,27 +664,46 @@ fn candidates(binding: &Binding, segments: &[Text], missing: usize) -> Address {
     }
     let mut ranges = Vec::new();
     for pattern in binding.patterns.iter() {
-        if let Some(range) = widen(pattern, &widened, missing) {
+        if let Some(range) = widen(pattern, &widened, missing, &binding.wildcard_variables) {
             ranges.push(range);
         }
     }
     if ranges.is_empty() {
+        if in_place {
+            // A hint about an ID in one collection proves nothing about a
+            // spelling outside the binding's domain, even under a root grant.
+            return Address::Unknown;
+        }
         for pattern in binding.patterns.iter() {
             ranges.push(pattern.clone());
         }
+    } else if matches!(binding.target, Target::ParentOf(_))
+        && missing.len() == 1
+        && missing[0] + 1 == segments.len()
+    {
+        // The last ID disappears on taking the parent. Keep the concrete
+        // prefix so an independent create denial remains conclusive.
+        return locate(binding, &alias::join(segments));
     }
     Address::Missing(ranges)
 }
 
-fn widen(pattern: &Pattern, segments: &[Text], missing: usize) -> Option<Pattern> {
-    if missing >= pattern.atoms.len() {
-        return None;
+fn widen(
+    pattern: &Pattern,
+    segments: &[String],
+    missing: &[usize],
+    wildcards: &[String],
+) -> Option<Pattern> {
+    let mut open = wildcards.to_vec();
+    for &at in missing {
+        if at >= pattern.atoms.len() {
+            return None;
+        }
+        let Atom::Id(variable) = &pattern.atoms[at] else {
+            return None;
+        };
+        open.push(variable.clone());
     }
-    let Atom::Id(variable) = &pattern.atoms[missing] else {
-        return None;
-    };
-    let mut open = Vec::new();
-    open.push(variable.clone());
     restrict(pattern, segments, &open)
 }
 
@@ -716,7 +711,9 @@ fn widen(pattern: &Pattern, segments: &[Text], missing: usize) -> Option<Pattern
 fn target_address(binding: &Binding, named: Address) -> Address {
     match &binding.target {
         Target::Root => Address::Concrete(Name::root()),
-        Target::ParentOf(_) => parent_of_address(&named, &parent_patterns(&binding.patterns)),
+        Target::ParentOf(_) => {
+            parent_of_address(&named, &crate::domain::parents(&binding.patterns))
+        }
         Target::Resource(_) | Target::Parent(_) => named,
     }
 }
@@ -725,8 +722,8 @@ fn bind_one(
     _message: &Message,
     binding: &Binding,
     permission: &Permission,
-    supplied: &Text,
-    aliases: &[Alias],
+    supplied: &String,
+    aliases: Aliases<'_>,
 ) -> Check {
     let named = resolve_name(binding, supplied, aliases);
     let indirect = named.indirect;
@@ -741,10 +738,10 @@ fn bind_one(
     }
 }
 
-fn row_string_or_empty(message: &Message, row: usize, path: &Text) -> Text {
+fn row_string_or_empty(message: &Message, row: usize, path: &String) -> String {
     match row_string(message, row, path) {
         Ok(value) => value,
-        Err(_) => Text::from(""),
+        Err(_) => String::new(),
     }
 }
 
@@ -752,14 +749,14 @@ fn collect_permission(
     message: &Message,
     binding: &Binding,
     permission: &Permission,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) -> Check {
     match &binding.target {
         Target::Root => Check {
             permission: permission.clone(),
             target: Target::Root,
             reported: permission.key.clone(),
-            supplied: Text::from(""),
+            supplied: String::new(),
             indirect: false,
             address: Address::Concrete(Name::root()),
         },
@@ -774,6 +771,7 @@ fn ensure_item(items: &mut Vec<Item>, index: usize) -> bool {
     let mut cur = items.len();
     while cur <= index {
         items.push(Item {
+            chosen_id: String::new(),
             checks: Vec::new(),
             address: None,
             invalid: false,
@@ -787,10 +785,10 @@ fn bind_item_checks(
     message: &Message,
     method: &Method,
     requirement: &Requirement,
-    container: &Text,
+    container: &String,
     index: usize,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) {
     let Some(path) = requirement.binding.target.path() else {
         items[index].checks.push(collect_permission(
@@ -832,23 +830,13 @@ fn requirement_active(
     }
 }
 
-/// The repeated field a per-item binding expands.
-fn binding_container(binding: &Binding) -> Text {
-    if let Some(path) = binding.target.path()
-        && let Some(container) = per_item_container(path)
-    {
-        return container;
-    }
-    Text::from("requests")
-}
-
 fn collect_requirement(
     message: &Message,
     method: &Method,
     requirement: &Requirement,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) {
     if !requirement.binding.per_item {
         if requirement_active(message, method, requirement, 0) {
@@ -861,7 +849,7 @@ fn collect_requirement(
         }
         return;
     }
-    let container = binding_container(&requirement.binding);
+    let container = requirement.binding.container();
     let count = items_to_bind(message, method, &container);
     if count == 0 {
         // Zero targets never satisfy a requirement (§4.2).
@@ -870,7 +858,7 @@ fn collect_requirement(
                 permission: requirement.permission.clone(),
                 target: requirement.binding.target.clone(),
                 reported: requirement.permission.key.clone(),
-                supplied: Text::from(""),
+                supplied: String::new(),
                 indirect: false,
                 address: Address::Unbound,
             });
@@ -902,35 +890,10 @@ fn report_update(method: &Method, checks: &mut Vec<Check>) {
     if !any_indirect(checks) {
         return;
     }
-    let key = crate::server::method_key(method);
+    let key = method.primary_key();
     let mut i = 0;
     while i < checks.len() {
         checks[i].reported = key.clone();
-        i += 1;
-    }
-}
-
-fn report_item_update(method: &Method, items: &mut Vec<Item>, index: usize, upsert: bool) {
-    if !upsert {
-        return;
-    }
-    report_update(method, &mut items[index].checks);
-}
-
-fn report_item_updates(message: &Message, method: &Method, items: &mut Vec<Item>) {
-    if !method.is_standard(Standard::BatchUpdate) {
-        return;
-    }
-    if let Some(writer) = &method.writer {
-        report_each_update(message, method, writer, items);
-    }
-}
-
-fn report_each_update(message: &Message, method: &Method, writer: &Writer, items: &mut Vec<Item>) {
-    let mut i = 0;
-    while i < items.len() {
-        let upsert = writer_upsert(message, method, writer, i);
-        report_item_update(method, items, i, upsert);
         i += 1;
     }
 }
@@ -950,7 +913,7 @@ fn bind_item_addresses(
     message: &Message,
     method: &Method,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) {
     let Some(address) = &method.address else {
         return;
@@ -958,7 +921,7 @@ fn bind_item_addresses(
     if !address.binding.per_item || method.requirements.is_empty() {
         return;
     }
-    let container = binding_container(&address.binding);
+    let container = address.binding.container();
     name_items(
         message,
         method,
@@ -973,9 +936,9 @@ fn name_items(
     message: &Message,
     method: &Method,
     binding: &Binding,
-    container: &Text,
+    container: &String,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) {
     let count = items_to_bind(message, method, container);
     let mut i = 0;
@@ -995,9 +958,9 @@ fn item_address(
     message: &Message,
     method: &Method,
     binding: &Binding,
-    container: &Text,
+    container: &String,
     index: usize,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) -> Address {
     let Some(path) = binding.target.path() else {
         return Address::Concrete(Name::root());
@@ -1009,15 +972,15 @@ fn item_address(
     bind_one(message, binding, permission, own, aliases).address
 }
 
-fn maybe_push_mask_value(val: &Value, paths: &mut Vec<Text>) {
+fn maybe_push_mask_value(val: &Value, paths: &mut Vec<String>) {
     if let Value::Bytes(bytes) = val {
-        if let Ok(text) = Text::parse(bytes) {
+        if let Ok(text) = String::from_utf8(bytes.to_vec()) {
             paths.push(text);
         }
     }
 }
 
-fn append_mask_paths(row: &Row, paths: &mut Vec<Text>) {
+fn append_mask_paths(row: &Row, paths: &mut Vec<String>) {
     if let Some(paths_field) = row.field(b"paths") {
         let mut j = 0;
         while j < paths_field.values.len() {
@@ -1027,7 +990,7 @@ fn append_mask_paths(row: &Row, paths: &mut Vec<Text>) {
     }
 }
 
-fn mask_from_field(message: &Message, field: &Field) -> Option<Vec<Text>> {
+fn mask_from_field(message: &Message, field: &Field) -> Option<Vec<String>> {
     let mut paths = Vec::new();
     let mut saw_mask = false;
     let mut i = 0;
@@ -1056,7 +1019,7 @@ fn resource_row(message: &Message, writer: &Writer, index: usize) -> Option<usiz
     let segments = split_segments(&body);
     let mut i = 0;
     while i < segments.len() {
-        let Some(field) = message.rows[current].field(segments[i].name.as_bytes()) else {
+        let Some(field) = message.rows[current].field(segments[i].as_bytes()) else {
             return None;
         };
         let Some(next) = first_message_row(field) else {
@@ -1075,7 +1038,7 @@ fn writer_masks(
     method: &Method,
     writer: &Writer,
     index: usize,
-) -> Vec<Vec<Text>> {
+) -> Vec<Vec<String>> {
     let mut masks = Vec::new();
     let own = if writer.binding.per_item {
         item_child_mask(message, &writer_container(&writer.body), index)
@@ -1107,9 +1070,9 @@ fn writer_upsert(message: &Message, method: &Method, writer: &Writer, index: usi
     is_hoisted(method, b"allow_missing") && flag(message, b"allow_missing")
 }
 
-fn writer_container(body: &Text) -> Text {
-    let fallback = Text::from("requests");
-    match per_item_container(body) {
+fn writer_container(body: &String) -> String {
+    let fallback = String::from("requests");
+    match repeated_container(body) {
         Some(value) => value,
         None => fallback,
     }
@@ -1117,10 +1080,10 @@ fn writer_container(body: &Text) -> Text {
 
 /// The names one write supplies for its target: the same ones a requirement
 /// on that target would check.
-fn writer_names(message: &Message, method: &Method, writer: &Writer, index: usize) -> Vec<Text> {
+fn writer_names(message: &Message, method: &Method, writer: &Writer, index: usize) -> Vec<String> {
     let mut names = Vec::new();
     match writer.binding.target.path() {
-        None => names.push(Text::from("")),
+        None => names.push(String::new()),
         Some(path) if writer.binding.per_item => {
             let container = writer_container(&writer.body);
             return item_values(message, method, &writer.binding, &container, index, path);
@@ -1130,15 +1093,15 @@ fn writer_names(message: &Message, method: &Method, writer: &Writer, index: usiz
     names
 }
 
-fn join_path_text(prefix: &Text, name: &Text) -> Text {
+fn join_path_text(prefix: &String, name: &String) -> String {
     let mut bytes = prefix.as_bytes().to_vec();
     if !bytes.is_empty() {
         bytes.push(b'.');
     }
     bytes.extend_from_slice(name.as_bytes());
-    match Text::parse(&bytes) {
+    match String::from_utf8(bytes) {
         Ok(value) => value,
-        Err(_) => Text::from(""),
+        Err(_) => String::new(),
     }
 }
 
@@ -1168,7 +1131,7 @@ fn first_message_row(field: &Field) -> Option<usize> {
 struct Populated {
     row: usize,
     message: usize,
-    path: Text,
+    path: String,
 }
 
 /// Add the paths a populated field writes, or queue the message holding them.
@@ -1180,7 +1143,7 @@ fn collect_populated_field(
     current: &Populated,
     writer: &Writer,
     queue: &mut Vec<Populated>,
-    out: &mut Vec<Text>,
+    out: &mut Vec<String>,
 ) {
     if !field.populated {
         return;
@@ -1188,7 +1151,7 @@ fn collect_populated_field(
     let Some(member) = writer.shape.member(current.message, &field.name) else {
         return;
     };
-    if member.output_only {
+    if member.excluded {
         return;
     }
     let path = join_path_text(&current.path, &field.name);
@@ -1210,13 +1173,13 @@ fn collect_populated_field(
     out.push(path);
 }
 
-fn collect_populated(message: &Message, row: usize, writer: &Writer) -> Vec<Text> {
+fn collect_populated(message: &Message, row: usize, writer: &Writer) -> Vec<String> {
     let mut out = Vec::new();
     let mut queue = Vec::new();
     queue.push(Populated {
         row,
         message: 0,
-        path: Text::from(""),
+        path: String::new(),
     });
     let mut at = 0;
     while at < queue.len() {
@@ -1274,10 +1237,10 @@ fn apply_writer_guards(
     index: usize,
     upsert: bool,
     guards: &[Permission],
-    supplied: &Text,
+    supplied: &String,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) {
     let mut j = 0;
     while j < guards.len() {
@@ -1306,10 +1269,10 @@ fn apply_writer_names(
     index: usize,
     upsert: bool,
     guards: &[Permission],
-    names: &[Text],
+    names: &[String],
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    aliases: Aliases<'_>,
 ) {
     for supplied in names {
         apply_writer_guards(
@@ -1333,7 +1296,8 @@ fn apply_writer_step(
     index: usize,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    selections: &mut Vec<WriteSelection>,
+    aliases: Aliases<'_>,
 ) -> bool {
     let Some(writer) = &method.writer else {
         return false;
@@ -1341,6 +1305,19 @@ fn apply_writer_step(
     let selection = writer_selection(message, method, writer, index);
     let upsert = selection.upsert;
     let writes = writer.select(&selection);
+    selections.push(WriteSelection {
+        item: if writer.binding.per_item {
+            Some(index)
+        } else {
+            None
+        },
+        body: writer.body.clone(),
+        populated: selection.populated,
+        masks: selection.masks,
+        upsert,
+        replace: matches!(writer.operation, Write::Replace),
+        fields: writes.fields,
+    });
     let names = writer_names(message, method, writer, index);
     apply_writer_names(
         message,
@@ -1353,6 +1330,10 @@ fn apply_writer_step(
         items,
         aliases,
     );
+    if upsert && method.is_standard(Standard::BatchUpdate) {
+        ensure_item(items, index);
+        report_update(method, &mut items[index].checks);
+    }
     writes.invalid
 }
 
@@ -1363,7 +1344,8 @@ fn apply_writer(
     method: &Method,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
-    aliases: &[Alias],
+    selections: &mut Vec<WriteSelection>,
+    aliases: Aliases<'_>,
 ) -> bool {
     let (count, per_item) = match &method.writer {
         Some(writer) => (
@@ -1375,7 +1357,9 @@ fn apply_writer(
     let mut invalid = false;
     let mut index = 0;
     while index < count {
-        if apply_writer_step(message, method, index, operation, items, aliases) {
+        if apply_writer_step(
+            message, method, index, operation, items, selections, aliases,
+        ) {
             if per_item {
                 ensure_item(items, index);
                 items[index].invalid = true;
@@ -1402,10 +1386,10 @@ fn header_bool(message: &Message, name: &[u8]) -> Option<bool> {
     Some(word != 0)
 }
 
-fn has_hoisted_name(names: &[Text], target: &[u8]) -> bool {
+fn has_hoisted_name(names: &[String], target: &[u8]) -> bool {
     let mut i = 0;
     while i < names.len() {
-        if names[i].is(target) {
+        if crate::name::equal(names[i].as_bytes(), target) {
             return true;
         }
         i += 1;
@@ -1420,7 +1404,7 @@ fn is_hoisted(method: &Method, name: &[u8]) -> bool {
     }
 }
 
-fn hoisted_mask(message: &Message, method: &Method) -> Option<Vec<Text>> {
+fn hoisted_mask(message: &Message, method: &Method) -> Option<Vec<String>> {
     if !is_hoisted(method, b"update_mask") {
         return None;
     }
@@ -1430,7 +1414,7 @@ fn hoisted_mask(message: &Message, method: &Method) -> Option<Vec<Text>> {
     }
 }
 
-fn item_child_mask(message: &Message, container: &Text, index: usize) -> Option<Vec<Text>> {
+fn item_child_mask(message: &Message, container: &String, index: usize) -> Option<Vec<String>> {
     let row_index = match item_row(message, container, index) {
         Some(value) => value,
         None => return None,
@@ -1442,7 +1426,7 @@ fn item_child_mask(message: &Message, container: &Text, index: usize) -> Option<
     mask_from_field(message, field)
 }
 
-fn item_child_allow_missing(message: &Message, container: &Text, index: usize) -> Option<bool> {
+fn item_child_allow_missing(message: &Message, container: &String, index: usize) -> Option<bool> {
     let row_index = match item_row(message, container, index) {
         Some(value) => value,
         None => return None,
@@ -1460,10 +1444,10 @@ fn item_child_allow_missing(message: &Message, container: &Text, index: usize) -
     Some(word != 0)
 }
 
-fn all_texts_in(left: &[Text], right: &[Text]) -> bool {
+fn all_texts_in(left: &[String], right: &[String]) -> bool {
     let mut i = 0;
     while i < left.len() {
-        if !contains_text(right, &left[i]) {
+        if !right.contains(&left[i]) {
             return false;
         }
         i += 1;
@@ -1471,7 +1455,7 @@ fn all_texts_in(left: &[Text], right: &[Text]) -> bool {
     true
 }
 
-fn masks_agree(left: &[Text], right: &[Text]) -> bool {
+fn masks_agree(left: &[String], right: &[String]) -> bool {
     all_texts_in(left, right) && all_texts_in(right, left)
 }
 
@@ -1533,7 +1517,7 @@ fn holds_item(parent: &Address, own: &Name) -> bool {
     match parent {
         Address::Concrete(top) => own == top,
         Address::Wildcard(pattern) => pattern.matches(own),
-        Address::Missing(_) | Address::Unbound => false,
+        Address::Missing(_) | Address::Unknown | Address::Unbound => false,
     }
 }
 
@@ -1558,13 +1542,13 @@ fn outside_parent(method: &Method, parent: &Address, item: &Item) -> bool {
 }
 
 /// The ID a BatchCreate item chooses for its resource, if it chooses one.
-fn chosen_id(message: &Message, batch: &Batch, index: usize) -> Text {
+fn chosen_id(message: &Message, batch: &Batch, index: usize) -> String {
     if let Some(field) = &batch.item_id
         && let Some(row) = item_row(message, &batch.items, index)
     {
         return row_string_or_empty(message, row, field);
     }
-    Text::from("")
+    String::new()
 }
 
 /// Two items naming one resource. Creates without a chosen ID never collide.
@@ -1631,7 +1615,7 @@ fn item_invalid(
     is_duplicate(message, method, batch, items, index)
 }
 
-fn singular_target(message: &Message, method: &Method, aliases: &[Alias]) -> Option<Address> {
+fn singular_target(message: &Message, method: &Method, aliases: Aliases<'_>) -> Option<Address> {
     let Some(address) = &method.address else {
         return None;
     };
@@ -1644,7 +1628,7 @@ fn singular_target(message: &Message, method: &Method, aliases: &[Alias]) -> Opt
 
 /// The top-level parent, if one is supplied. An empty string supplies none
 /// unless the service root is the items' only parent (§4.2).
-fn batch_parent(message: &Message, method: &Method, aliases: &[Alias]) -> Option<Check> {
+fn batch_parent(message: &Message, method: &Method, aliases: Aliases<'_>) -> Option<Check> {
     let Some(batch) = &method.batch else {
         return None;
     };
@@ -1662,7 +1646,7 @@ fn batch_parent(message: &Message, method: &Method, aliases: &[Alias]) -> Option
     Some(check)
 }
 
-fn field_text(field: &Field) -> Option<Text> {
+fn field_text(field: &Field) -> Option<String> {
     if field.values.len() != 1 {
         return None;
     }
@@ -1706,24 +1690,43 @@ fn flag(message: &Message, name: &[u8]) -> bool {
 }
 
 pub(crate) fn bind_with_aliases(
-    schema: &Schema,
+    catalog: &Catalog,
     method: &Method,
-    body: &Body,
-    aliases: &[Alias],
+    call: Call<'_>,
+    aliases: Aliases<'_>,
 ) -> Result<Plan, DecodeError> {
-    let message = match body {
-        Body::Protobuf(bytes) => binary::decode(schema, method, bytes)?,
-        Body::ProtoJson(bytes) => json::decode(schema, method, bytes)?,
+    let message = match call.encoding {
+        Encoding::Protobuf => binary::decode(&catalog.schema, method, call.body)?,
+        Encoding::ProtoJson => json::decode(&catalog.schema, method, call.body)?,
     };
-    Ok(bind_message_with_aliases(method, &message, aliases))
+    let mut plan = bind_message_with_aliases(method, &message, aliases);
+    if let Some(address) = &method.address
+        && address.operation == Standard::Create
+    {
+        plan.chosen_id = create_id(catalog, &address.resource_type, &message);
+    }
+    Ok(plan)
+}
+
+fn create_id(catalog: &Catalog, ty: &str, message: &Message) -> String {
+    for resource in catalog.resources() {
+        if resource.resource_type == ty {
+            return row_string_or_empty(
+                message,
+                0,
+                &crate::descriptor::id_field_name(&resource.noun),
+            );
+        }
+    }
+    String::new()
 }
 
 #[cfg(test)]
 fn bind_message(method: &Method, message: &Message) -> Plan {
-    bind_message_with_aliases(method, message, &[])
+    bind_message_with_aliases(method, message, Aliases::Verified(&[]))
 }
 
-fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alias]) -> Plan {
+fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliases<'_>) -> Plan {
     let mut operation = Vec::new();
     let mut items = Vec::new();
     let mut invalid = false;
@@ -1739,13 +1742,20 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
         );
         i += 1;
     }
-    if apply_writer(message, method, &mut operation, &mut items, aliases) {
+    let mut writes = Vec::new();
+    if apply_writer(
+        message,
+        method,
+        &mut operation,
+        &mut items,
+        &mut writes,
+        aliases,
+    ) {
         invalid = true;
     }
     if flag(message, b"allow_missing") && method.is_standard(Standard::Update) {
         report_update(method, &mut operation);
     }
-    report_item_updates(message, method, &mut items);
     reserve_items(message, method, &mut items);
     bind_item_addresses(message, method, &mut items, aliases);
     let blank = if is_empty_batch(message, method) {
@@ -1757,6 +1767,9 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
     let partial = batch_partial(method, message);
     let mut index = 0;
     while index < items.len() {
+        if let Some(batch) = &method.batch {
+            items[index].chosen_id = chosen_id(message, batch, index);
+        }
         if item_invalid(message, method, &parent, &items, index) {
             items[index].invalid = true;
         }
@@ -1767,6 +1780,8 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
         index += 1;
     }
     Plan {
+        writes,
+        chosen_id: String::new(),
         operation,
         items,
         blank,
@@ -1779,327 +1794,17 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: &[Alia
     }
 }
 
-fn percent_decode(raw: &[u8], query: bool) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        let b = raw[i];
-        i += 1;
-        if b == b'%' {
-            if i + 1 >= raw.len() {
-                return None;
-            }
-            let a = match hex_value(raw[i]) {
-                Some(value) => value,
-                None => return None,
-            };
-            let c = match hex_value(raw[i + 1]) {
-                Some(value) => value,
-                None => return None,
-            };
-            out.push(a * 16 + c);
-            i += 2;
-        } else if query && b == b'+' {
-            out.push(b' ');
-        } else {
-            out.push(b);
-        }
-    }
-    Some(out)
-}
-
-fn hex_value(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn gateway_error(request: GatewayRequest, message: &str) -> GatewayRequest {
-    GatewayRequest {
-        ok: false,
-        error: Some(Text::from(message)),
-        ..request
-    }
-}
-
-fn find_byte(slice: &[u8], target: u8) -> usize {
-    let mut j = 0;
-    while j < slice.len() {
-        if slice[j] == target {
-            return j;
-        }
-        j += 1;
-    }
-    slice.len()
-}
-
-fn parse_query_pair(raw: &[u8], start: usize, end: usize, out: &mut Vec<(Text, Text)>) -> bool {
-    let (_, tail) = raw.split_at(start);
-    let (pair, _) = tail.split_at(end - start);
-    let eq = find_byte(pair, b'=');
-    let (key_raw, rest) = pair.split_at(eq);
-    let Some(key) = percent_decode(key_raw, true) else {
-        return false;
-    };
-    let value = if rest.is_empty() {
-        Vec::new()
-    } else {
-        let (_, val_raw) = rest.split_at(1);
-        match percent_decode(val_raw, true) {
-            Some(v) => v,
-            None => return false,
-        }
-    };
-    if !dotted_path(&key) {
-        return false;
-    }
-    let key_text = snake(&key);
-    if has_header_name(out, &key_text) {
-        return false;
-    }
-    let Ok(value_text) = Text::parse(&value) else {
-        return false;
-    };
-    out.push((key_text, value_text));
-    true
-}
-
-fn query_pairs(raw: &[u8]) -> Option<Vec<(Text, Text)>> {
-    let mut out = Vec::new();
-    if raw.is_empty() {
-        return Some(out);
-    }
-    let mut start = 0;
-    let mut i = 0;
-    while i <= raw.len() {
-        if i == raw.len() || raw[i] == b'&' {
-            if !parse_query_pair(raw, start, i, &mut out) {
-                return None;
-            }
-            start = i + 1;
-        }
-        i += 1;
-    }
-    Some(out)
-}
-
-fn valid_header_key(key: &[u8]) -> bool {
-    if key.is_empty() {
-        return false;
-    }
-    let mut j = 0;
-    while j < key.len() {
-        let b = key[j];
-        if !(matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9')
-            || matches!(
-                b,
-                b'!' | b'#'
-                    | b'$'
-                    | b'%'
-                    | b'&'
-                    | b'\''
-                    | b'*'
-                    | b'+'
-                    | b'.'
-                    | b'^'
-                    | b'_'
-                    | b'`'
-                    | b'|'
-                    | b'~'
-                    | b'-'
-            ))
-        {
-            return false;
-        }
-        j += 1;
-    }
-    true
-}
-
-fn lower_header_key(key: &[u8]) -> Option<Text> {
-    let mut lower = Vec::new();
-    let mut j = 0;
-    while j < key.len() {
-        if key[j] == b'-' {
-            lower.push(b'_');
-        } else if key[j] >= b'A' && key[j] <= b'Z' {
-            lower.push(key[j] + 32);
-        } else {
-            lower.push(key[j]);
-        }
-        j += 1;
-    }
-    parse_text_opt(&lower)
-}
-
-fn valid_header_value(value: &[u8]) -> bool {
-    let mut k = 0;
-    while k < value.len() {
-        if value[k] == b'\r' || value[k] == b'\n' || value[k] == 0 || value[k] == b',' {
-            return false;
-        }
-        k += 1;
-    }
-    true
-}
-
-fn has_header_name(out: &[(Text, Text)], name: &Text) -> bool {
-    let mut k = 0;
-    while k < out.len() {
-        if out[k].0 == *name {
-            return true;
-        }
-        k += 1;
-    }
-    false
-}
-
-fn normalize_headers(headers: &[(Text, Text)]) -> Option<Vec<(Text, Text)>> {
-    let mut out: Vec<(Text, Text)> = Vec::new();
-    let mut i = 0;
-    while i < headers.len() {
-        let key = headers[i].0.as_bytes();
-        if !valid_header_key(key) {
-            return None;
-        }
-        let Some(name) = lower_header_key(key) else {
-            return None;
-        };
-        if !name.is(b"min_snapshot_token") && !name.is(b"descriptor_etag") {
-            i += 1;
-            continue;
-        }
-        if !valid_header_value(headers[i].1.as_bytes()) {
-            return None;
-        }
-        if has_header_name(&out, &name) {
-            return None;
-        }
-        out.push((name, headers[i].1.clone()));
-        i += 1;
-    }
-    Some(out)
-}
-
-fn merge_one_field(pair: &(Text, Text), out: &mut Vec<(Text, Text)>) -> bool {
-    let mut j = 0;
-    while j < out.len() {
-        if out[j].0 == pair.0 {
-            return out[j].1 == pair.1;
-        }
-        j += 1;
-    }
-    out.push((pair.0.clone(), pair.1.clone()));
-    true
-}
-
-fn apply_body_fields(body: &[(Text, Text)], out: &mut Vec<(Text, Text)>) -> bool {
-    let mut i = 0;
-    while i < body.len() {
-        if !merge_one_field(&body[i], out) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn find_query_start(raw: &[u8]) -> usize {
-    let mut i = 1;
-    while i < raw.len() {
-        if raw[i] == b'?' {
-            return i + 1;
-        }
-        i += 1;
-    }
-    raw.len()
-}
-
-fn has_gateway_field(fields: &[GatewayField], name: &Text) -> bool {
-    let mut j = 0;
-    while j < fields.len() {
-        if fields[j].name == *name {
-            return true;
-        }
-        j += 1;
-    }
-    false
-}
-
-fn all_fields_allowed(allowed: &[GatewayField], fields: &[(Text, Text)]) -> bool {
-    let mut i = 0;
-    while i < fields.len() {
-        if !has_gateway_field(allowed, &fields[i].0) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-impl Gateway {
-    pub fn normalize(
-        &self,
-        method: &Text,
-        target: &Text,
-        body: &[(Text, Text)],
-        headers: &[(Text, Text)],
-    ) -> GatewayRequest {
-        let mut result = GatewayRequest {
-            rpc: self.rpc.clone(),
-            request: Vec::new(),
-            metadata: Vec::new(),
-            ok: true,
-            error: None,
-        };
-        let captured = match self.route(method, target) {
-            Some(value) => value,
-            None => {
-                return gateway_error(result, "NO_ROUTE");
-            }
-        };
-        let metadata = match normalize_headers(headers) {
-            Some(value) => value,
-            None => {
-                return gateway_error(result, "INVALID_METADATA");
-            }
-        };
-        result.metadata = metadata;
-        let raw = target.as_bytes();
-        let query_start = find_query_start(raw);
-        let (_, query_raw) = raw.split_at(query_start);
-        let query = match query_pairs(query_raw) {
-            Some(value) => value,
-            None => {
-                return gateway_error(result, "INVALID_QUERY");
-            }
-        };
-        let mut fields = captured;
-        if !apply_body_fields(body, &mut fields) {
-            return gateway_error(result, "CONFLICTING_FIELD");
-        }
-        if !apply_body_fields(&query, &mut fields) {
-            return gateway_error(result, "CONFLICTING_FIELD");
-        }
-        if !all_fields_allowed(&self.fields, &fields) {
-            return gateway_error(result, "UNKNOWN_FIELD");
-        }
-        result.request = fields;
-        result
-    }
-}
-
+/// A located permission target, not proof that the caller may access it.
 #[derive(Clone)]
-pub(crate) enum Address {
+pub enum Address {
     Unbound,
     Concrete(Name),
     Wildcard(Pattern),
     /// An indirect name that resolved to nothing. It could have been any name
     /// these patterns match.
     Missing(Vec<Pattern>),
+    /// Advisory only. Even the parent range is unknown.
+    Unknown,
 }
 
 impl Address {
@@ -2108,21 +1813,48 @@ impl Address {
     }
 }
 
-/// The address is still the source resource for a `ParentOf` check.
-/// Diagnosis uses only `supplied`, never the result of resolution.
-pub(crate) struct Check {
-    pub permission: Permission,
-    pub target: Target,
+/// An active requirement or guard. Its binding keeps the original request
+/// field even when two fields refer to the same physical row.
+#[derive(Clone)]
+pub struct Check {
+    pub(crate) permission: Permission,
+    pub(crate) target: Target,
     /// The key a refusal names. An upsert through an indirect name reports
     /// its update key for every requirement (§4.3).
-    pub reported: Text,
-    pub supplied: Text,
+    pub(crate) reported: String,
+    pub(crate) supplied: String,
     /// A prefix of the supplied name was resolved before policy.
-    pub indirect: bool,
-    pub address: Address,
+    pub(crate) indirect: bool,
+    pub(crate) address: Address,
+}
+
+impl Check {
+    pub(crate) fn has_wildcard(&self) -> bool {
+        crate::name::parts(&self.supplied).contains(&String::from("-"))
+    }
+
+    pub fn permission(&self) -> &Permission {
+        &self.permission
+    }
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+    pub fn address(&self) -> &Address {
+        &self.address
+    }
+    pub fn supplied(&self) -> &str {
+        &self.supplied
+    }
+    pub fn reported_key(&self) -> &str {
+        &self.reported
+    }
+    pub fn is_indirect(&self) -> bool {
+        self.indirect
+    }
 }
 
 pub(crate) struct Item {
+    pub chosen_id: String,
     pub checks: Vec<Check>,
     /// The name an AIP batch gives this item, whatever its permissions.
     pub address: Option<Address>,
@@ -2136,519 +1868,100 @@ impl Item {
     }
 }
 
-pub(crate) struct Plan {
-    pub operation: Vec<Check>,
-    pub items: Vec<Item>,
+/// The effective write, including mask inputs and implicit oneof clears.
+/// Field coordinates index the graph in [`Method::writable_fields`].
+pub struct WriteSelection {
+    item: Option<usize>,
+    body: String,
+    populated: Option<Vec<String>>,
+    masks: Vec<Vec<String>>,
+    upsert: bool,
+    replace: bool,
+    fields: Vec<(usize, usize)>,
+}
+
+impl WriteSelection {
+    pub fn item(&self) -> Option<usize> {
+        self.item
+    }
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+    pub fn populated(&self) -> Option<&[String]> {
+        match &self.populated {
+            Some(paths) => Some(paths),
+            None => None,
+        }
+    }
+    pub fn masks(&self) -> &[Vec<String>] {
+        &self.masks
+    }
+    pub fn upsert(&self) -> bool {
+        self.upsert
+    }
+    pub fn replaces(&self) -> bool {
+        self.replace
+    }
+    /// Writable cells selected by the request, including enclosing fields
+    /// and implicit clears. The resource name binds the operation separately;
+    /// it never appears here, even under a full replacement.
+    pub fn fields(&self) -> &[(usize, usize)] {
+        &self.fields
+    }
+}
+
+/// Storage addresses and active checks from the shared request binder.
+/// A plan never authorizes effects and must stay inside the handler.
+pub struct Plan {
+    pub(crate) operation: Vec<Check>,
+    pub(crate) items: Vec<Item>,
+    pub(crate) chosen_id: String,
+    writes: Vec<WriteSelection>,
     /// What an item naming nothing would require, for an empty batch.
-    pub blank: Option<Item>,
+    pub(crate) blank: Option<Item>,
     /// What an AIP singular request names, whatever its permissions.
-    pub target: Option<Address>,
+    pub(crate) target: Option<Address>,
     /// The supplied top-level parent of a batch.
-    pub parent: Option<Check>,
-    pub partial: bool,
-    pub allow_missing: bool,
-    pub validate_only: bool,
+    pub(crate) parent: Option<Check>,
+    pub(crate) partial: bool,
+    pub(crate) allow_missing: bool,
+    pub(crate) validate_only: bool,
     /// The whole request is refused once it is authorized. A partial batch
     /// counts only a defect of the request itself; each item keeps its own.
-    pub invalid: bool,
+    pub(crate) invalid: bool,
 }
 
-/// HTTP/JSON transcoding normalization for AIP-127 style gateway inputs
-/// (§4.2). Path captures, body members and query parameters are merged into
-/// one request with exact scalar agreement; conflicting spellings, duplicate
-/// query fields, ambiguous routes and malformed templates are rejected.
-pub struct Gateway {
-    pub rpc: Text,
-    pub path: Text,
-    pub method: Text,
-    pub body: Option<Text>,
-    pub suffix: Option<Text>,
-    pub fields: Vec<GatewayField>,
-}
-
-impl Gateway {
-    pub fn with_body(
-        method: &Text,
-        rpc: &Text,
-        template: &Text,
-        body: Option<Text>,
-    ) -> Option<Self> {
-        let Some(mut gateway) = Gateway::parse(method, rpc, template) else {
-            return None;
-        };
-        gateway.body = body;
-        Some(gateway)
+impl Plan {
+    pub fn checks(&self) -> &[Check] {
+        &self.operation
     }
-}
-
-pub struct GatewayField {
-    pub name: Text,
-    pub path: Vec<GatewaySegment>,
-}
-
-pub enum GatewaySegment {
-    Literal(Text),
-    Single,
-    Rest,
-}
-
-pub struct GatewayRequest {
-    pub rpc: Text,
-    pub request: Vec<(Text, Text)>,
-    pub metadata: Vec<(Text, Text)>,
-    pub ok: bool,
-    pub error: Option<Text>,
-}
-
-fn parse_gateway_template_part(stem: &[u8], start: usize, end: usize) -> Option<GatewayField> {
-    if end == start {
-        return None;
+    pub fn target(&self) -> Option<&Address> {
+        self.target.as_ref()
     }
-    let (_, tail) = stem.split_at(start);
-    let (part, _) = tail.split_at(end - start);
-    if part[0] == b'{' {
-        if part.len() < 2 || part[part.len() - 1] != b'}' {
+    pub fn writes(&self) -> &[WriteSelection] {
+        &self.writes
+    }
+    pub fn item_count(&self) -> usize {
+        self.items.len()
+    }
+    pub fn item_checks(&self, index: usize) -> Option<&[Check]> {
+        if index >= self.items.len() {
             return None;
         }
-        let (_, inner_tail) = part.split_at(1);
-        let (inside, _) = inner_tail.split_at(part.len() - 2);
-        let eq = find_byte(inside, b'=');
-        let (field_name, rest) = inside.split_at(eq);
-        let name = snake(field_name);
-        if !dotted_path(field_name) || name.is_empty() {
+        Some(&self.items[index].checks)
+    }
+    pub fn item_target(&self, index: usize) -> Option<&Address> {
+        if index >= self.items.len() {
             return None;
         }
-        let segments = if rest.is_empty() {
-            let mut s = Vec::new();
-            s.push(GatewaySegment::Single);
-            s
-        } else {
-            let (_, raw_path) = rest.split_at(1);
-            match parse_gateway_path(raw_path) {
-                Some(value) => value,
-                None => return None,
-            }
-        };
-        Some(GatewayField {
-            name,
-            path: segments,
-        })
-    } else {
-        if !literal_part(part) {
-            return None;
-        }
-        let Ok(lit) = Text::parse(part) else {
-            return None;
-        };
-        let mut path = Vec::new();
-        path.push(GatewaySegment::Literal(lit));
-        Some(GatewayField {
-            name: Text::from(""),
-            path,
-        })
+        self.items[index].address.as_ref()
     }
-}
-
-fn parse_gateway_fields(stem: &[u8]) -> Option<Vec<GatewayField>> {
-    let mut fields = Vec::new();
-    let mut depth = 0usize;
-    let mut part_start = 0usize;
-    let mut i = 0usize;
-    while i <= stem.len() {
-        if i == stem.len() || (stem[i] == b'/' && depth == 0) {
-            let Some(field) = parse_gateway_template_part(stem, part_start, i) else {
-                return None;
-            };
-            fields.push(field);
-            part_start = i + 1;
-        }
-        if i < stem.len() {
-            if stem[i] == b'{' {
-                depth += 1;
-                if depth > 1 {
-                    return None;
-                }
-            } else if stem[i] == b'}' {
-                if depth == 0 {
-                    return None;
-                }
-                depth -= 1;
-            }
-        }
-        i += 1;
+    pub fn validate_only(&self) -> bool {
+        self.validate_only
     }
-    if depth != 0 {
-        return None;
+    pub fn allow_missing(&self) -> bool {
+        self.allow_missing
     }
-    Some(fields)
-}
-
-impl Gateway {
-    pub fn parse(method: &Text, rpc: &Text, template: &Text) -> Option<Self> {
-        let raw = template.as_bytes();
-        if raw.is_empty() || raw[0] != b'/' {
-            return None;
-        }
-        let (_, rest) = raw.split_at(1);
-        let colon = find_byte(rest, b':');
-        let (stem, suffix) = if colon < rest.len() {
-            let (s, tail_with_colon) = rest.split_at(colon);
-            let (_, tail) = tail_with_colon.split_at(1);
-            if !camel_suffix(tail) {
-                return None;
-            }
-            (s, parse_text_opt(tail))
-        } else {
-            (rest, None)
-        };
-        let Some(fields) = parse_gateway_fields(stem) else {
-            return None;
-        };
-        Some(Self {
-            rpc: rpc.clone(),
-            path: template.clone(),
-            method: method.clone(),
-            body: default_body(template),
-            suffix,
-            fields,
-        })
-    }
-
-    pub fn route(&self, method: &Text, target: &Text) -> Option<Vec<(Text, Text)>> {
-        if self.method != *method {
-            return None;
-        }
-        let raw = target.as_bytes();
-        if raw.is_empty() || raw[0] != b'/' || raw.len() > 4_194_304 {
-            return None;
-        }
-        let mut path_end = raw.len();
-        let mut i = 1;
-        while i < raw.len() {
-            if raw[i] == b'?' {
-                path_end = i;
-                break;
-            }
-            i += 1;
-        }
-        let (_, after_slash) = raw.split_at(1);
-        let (path_only, _) = after_slash.split_at(path_end - 1);
-        let path_len = match &self.suffix {
-            Some(suffix) => {
-                let s = suffix.as_bytes();
-                if path_only.len() <= s.len() + 1 {
-                    return None;
-                }
-                let end = path_only.len();
-                if path_only[end - s.len() - 1] != b':' {
-                    return None;
-                }
-                if !bytes_match_at(path_only, end - s.len(), s) {
-                    return None;
-                }
-                end - s.len() - 1
-            }
-            None => path_only.len(),
-        };
-        let (path, _) = path_only.split_at(path_len);
-        let captured = match match_gateway_path(&self.fields, path) {
-            Some(value) => value,
-            None => return None,
-        };
-        Some(captured)
-    }
-}
-
-fn camel_suffix(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return true;
-    }
-    if !matches!(bytes[0], b'a'..=b'z' | b'A'..=b'Z') {
-        return false;
-    }
-    let mut i = 1;
-    while i < bytes.len() {
-        if !matches!(bytes[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9') {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn literal_part(part: &[u8]) -> bool {
-    if part.is_empty() {
-        return false;
-    }
-    let mut i = 0;
-    while i < part.len() {
-        if matches!(part[i], b'{' | b'}' | b'?' | b'#') {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_alnum_under(byte: u8, upper: bool) -> bool {
-    matches!(byte, b'a'..=b'z')
-        || (upper && matches!(byte, b'A'..=b'Z'))
-        || matches!(byte, b'0'..=b'9')
-        || byte == b'_'
-}
-
-fn component(bytes: &[u8], upper: bool) -> bool {
-    if bytes.is_empty() {
-        return false;
-    }
-    if !matches!(bytes[0], b'a'..=b'z') {
-        return false;
-    }
-    let mut i = 1;
-    while i < bytes.len() {
-        if !is_alnum_under(bytes[i], upper) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn dotted_path(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return false;
-    }
-    let mut start = 0;
-    let mut i = 0;
-    while i <= bytes.len() {
-        if i == bytes.len() || bytes[i] == b'.' {
-            let (_, tail) = bytes.split_at(start);
-            let (part, _) = tail.split_at(i - start);
-            if !component(part, false) {
-                return false;
-            }
-            start = i + 1;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn snake(bytes: &[u8]) -> Text {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b >= b'A' && b <= b'Z' {
-            out.push(b'_');
-            out.push(b + 32);
-        } else {
-            out.push(b);
-        }
-        i += 1;
-    }
-    match Text::parse(&out) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
-}
-
-fn is_rest_bytes(part: &[u8]) -> bool {
-    if part.len() != 2 {
-        return false;
-    }
-    part[0] == b'*' && part[1] == b'*'
-}
-
-fn is_single_bytes(part: &[u8]) -> bool {
-    if part.len() != 1 {
-        return false;
-    }
-    part[0] == b'*'
-}
-
-fn parse_gateway_segment(raw: &[u8], start: usize, end: usize) -> Option<GatewaySegment> {
-    let (_, tail) = raw.split_at(start);
-    let (part, _) = tail.split_at(end - start);
-    if part.is_empty() {
-        return None;
-    }
-    if is_rest_bytes(part) {
-        if end != raw.len() {
-            return None;
-        }
-        Some(GatewaySegment::Rest)
-    } else if is_single_bytes(part) {
-        Some(GatewaySegment::Single)
-    } else if is_dash_bytes(part) || crate::name::valid_segment(part) {
-        match Text::parse(part) {
-            Ok(value) => Some(GatewaySegment::Literal(value)),
-            Err(_) => None,
-        }
-    } else {
-        None
-    }
-}
-
-fn parse_gateway_path(raw: &[u8]) -> Option<Vec<GatewaySegment>> {
-    if raw.is_empty() {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i <= raw.len() {
-        if i == raw.len() || raw[i] == b'/' {
-            let seg = match parse_gateway_segment(raw, start, i) {
-                Some(s) => s,
-                None => return None,
-            };
-            out.push(seg);
-            start = i + 1;
-        }
-        i += 1;
-    }
-    Some(out)
-}
-
-/// A route without a custom verb sends its whole body. One with a verb names
-/// its body field separately, through `with_body`.
-fn default_body(template: &Text) -> Option<Text> {
-    let raw = template.as_bytes();
-    if find_byte(raw, b':') < raw.len() {
-        return None;
-    }
-    Some(Text::from("*"))
-}
-
-fn is_dash_bytes(part: &[u8]) -> bool {
-    if part.len() != 1 {
-        return false;
-    }
-    part[0] == b'-'
-}
-
-/// Percent-encoding belongs to the URL, not the name: each raw segment is
-/// decoded once, and the segment rule reads the result (§3.4). A separator,
-/// dot segment or percent sign that was encoded is therefore still refused.
-fn push_gateway_segment(path: &[u8], start: usize, end: usize, segments: &mut Vec<Text>) -> bool {
-    let (_, tail) = path.split_at(start);
-    let (part, _) = tail.split_at(end - start);
-    let Some(part) = percent_decode(part, false) else {
-        return false;
-    };
-    if !crate::name::valid_segment(&part) && !is_dash_bytes(&part) {
-        return false;
-    }
-    let Ok(text) = Text::parse(&part) else {
-        return false;
-    };
-    segments.push(text);
-    true
-}
-
-fn split_gateway_segments(path: &[u8]) -> Option<Vec<Text>> {
-    let mut segments: Vec<Text> = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i <= path.len() {
-        if i == path.len() || path[i] == b'/' {
-            if !push_gateway_segment(path, start, i, &mut segments) {
-                return None;
-            }
-            start = i + 1;
-        }
-        i += 1;
-    }
-    Some(segments)
-}
-
-fn append_captured_segment(captured: &mut Vec<u8>, seg: &Text) {
-    if !captured.is_empty() {
-        captured.push(b'/');
-    }
-    captured.extend_from_slice(seg.as_bytes());
-}
-
-fn append_rest_segments(segments: &[Text], start: usize, is_capture: bool, captured: &mut Vec<u8>) {
-    let mut k = start;
-    while k < segments.len() {
-        if is_capture {
-            append_captured_segment(captured, &segments[k]);
-        }
-        k += 1;
-    }
-}
-
-fn match_one_gateway_field(
-    field: &GatewayField,
-    segments: &[Text],
-    cursor: &mut usize,
-    out: &mut Vec<(Text, Text)>,
-) -> bool {
-    let spec = &field.path;
-    let is_capture = !field.name.is_empty();
-    let mut captured: Vec<u8> = Vec::new();
-    let mut si = 0;
-    while si < spec.len() {
-        if *cursor >= segments.len() {
-            return false;
-        }
-        let segment = &segments[*cursor];
-        match &spec[si] {
-            GatewaySegment::Literal(literal) => {
-                if *literal != *segment {
-                    return false;
-                }
-                if is_capture {
-                    append_captured_segment(&mut captured, segment);
-                }
-                *cursor += 1;
-            }
-            GatewaySegment::Single => {
-                if is_capture {
-                    append_captured_segment(&mut captured, segment);
-                }
-                *cursor += 1;
-            }
-            GatewaySegment::Rest => {
-                append_rest_segments(segments, *cursor, is_capture, &mut captured);
-                *cursor = segments.len();
-                si += 1;
-                break;
-            }
-        }
-        si += 1;
-    }
-    if si != spec.len() {
-        return false;
-    }
-    if is_capture {
-        let Ok(value) = Text::parse(&captured) else {
-            return false;
-        };
-        out.push((field.name.clone(), value));
-    }
-    true
-}
-
-fn match_gateway_path(fields: &[GatewayField], path: &[u8]) -> Option<Vec<(Text, Text)>> {
-    let Some(segments) = split_gateway_segments(path) else {
-        return None;
-    };
-    let mut out = Vec::new();
-    let mut fi = 0;
-    let mut cursor = 0;
-    while fi < fields.len() {
-        if !match_one_gateway_field(&fields[fi], &segments, &mut cursor, &mut out) {
-            return None;
-        }
-        fi += 1;
-    }
-    if cursor != segments.len() {
-        return None;
-    }
-    Some(out)
 }
 
 #[cfg(test)]
@@ -2658,10 +1971,10 @@ mod tests {
         AccessClass, Binding, Catalog, Disposition, MethodEffect, PartialSuccess, Requirement,
         Target,
     };
-    use crate::guards::{Member, Shape, Write, Writer};
+    use crate::descriptor::{Shape, Write, WriteField, Writer};
 
-    fn text(value: &str) -> Text {
-        Text::from(value)
+    fn text(value: &str) -> String {
+        String::from(value)
     }
 
     fn pattern(pattern: &str) -> Pattern {
@@ -2723,7 +2036,7 @@ mod tests {
     #[test]
     fn a_parent_drops_a_collection_and_its_id_or_a_singleton_literal() {
         let shown = |pattern: &Pattern| -> Vec<String> {
-            let utf8 = |value: &Text| String::from_utf8(value.as_bytes().to_vec()).unwrap();
+            let utf8 = |value: &String| String::from_utf8(value.as_bytes().to_vec()).unwrap();
             let atom = |atom: &Atom| match atom {
                 Atom::Literal(value) => utf8(value),
                 Atom::Id(value) => format!("{{{}}}", utf8(value)),
@@ -2786,7 +2099,7 @@ mod tests {
         assert_eq!(plan.operation.len(), 1);
         assert_eq!(plan.operation[0].supplied.as_bytes(), b"widgets/w1");
         assert!(
-            matches!(&plan.operation[0].address, Address::Concrete(name) if name.to_bytes() == b"widgets/w1")
+            matches!(&plan.operation[0].address, Address::Concrete(name) if name.as_str().as_bytes() == b"widgets/w1")
         );
 
         let parent_req = Requirement {
@@ -3046,11 +2359,11 @@ mod tests {
                 false,
             ),
             shape: Shape {
-                messages: vec![vec![Member {
+                messages: vec![vec![WriteField {
                     name: text("owner"),
                     child: None,
                     collection: false,
-                    output_only: false,
+                    excluded: false,
                     oneof: None,
                     guard: Some(guard),
                 }]],
@@ -3078,45 +2391,5 @@ mod tests {
             plan.operation[1].permission.key.as_bytes(),
             b"widgets.setOwner"
         );
-    }
-
-    #[test]
-    fn gateway_normalizes_path_query_body_and_rejects_conflicts() {
-        let route = Gateway::parse(
-            &text("GET"),
-            &text("widgets.v1.WidgetService/GetWidget"),
-            &text("/v1/{name=widgets/*}"),
-        )
-        .unwrap();
-        let result = route.normalize(
-            &text("GET"),
-            &text("/v1/widgets/w1?name=widgets/w1"),
-            &[],
-            &[
-                (text("Descriptor-ETag"), text("\"abc\"")),
-                (text("X-Other"), text("ignored")),
-            ],
-        );
-        assert!(
-            result.ok,
-            "{:?}",
-            result.error.map(|e| e.as_bytes().to_vec())
-        );
-        assert_eq!(result.request.len(), 1);
-        assert_eq!(result.request[0].0.as_bytes(), b"name");
-        assert_eq!(result.request[0].1.as_bytes(), b"widgets/w1");
-        assert_eq!(result.metadata.len(), 1);
-
-        let conflict = route.normalize(
-            &text("GET"),
-            &text("/v1/widgets/w1?name=widgets/w2"),
-            &[],
-            &[],
-        );
-        assert!(!conflict.ok);
-        assert_eq!(conflict.error.unwrap().as_bytes(), b"CONFLICTING_FIELD");
-
-        assert!(Gateway::parse(&text("GET"), &text("rpc"), &text("relative")).is_none());
-        assert!(Gateway::parse(&text("GET"), &text("rpc"), &text("/v1/{bad")).is_none());
     }
 }

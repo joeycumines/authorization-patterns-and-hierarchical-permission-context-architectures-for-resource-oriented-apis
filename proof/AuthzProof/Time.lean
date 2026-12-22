@@ -178,7 +178,7 @@ theorem instant_eq_iff (a b : freshness.Timestamp) (ha : Valid a) (hb : Valid b)
 /-- Both signed arithmetic operations fit in `i64`. Unsigned division uses
     a nonzero divisor, and widening its `u32` result to `i64` preserves it. -/
 private theorem millis_checked (t : freshness.Timestamp) (h : Valid t) :
-    ∃ ms, freshness.Timestamp.millis t = .ok ms ∧
+    ∃ ms, freshness.Timestamp.as_millis t = .ok ms ∧
       ms.val = t.seconds.val * 1000 + ((t.nanos.val / 1000000 : Nat) : Int) := by
   obtain ⟨min, max, _, normalized⟩ := h
   have productFits : -IScalarTy.I64.half ≤ t.seconds.val * 1000 ∧
@@ -205,12 +205,12 @@ private theorem millis_checked (t : freshness.Timestamp) (h : Valid t) :
   let ms : Std.I64 := ⟨whole.val + (UScalar.hcast .I64 fraction).val, sumFits⟩
   have sum : whole + UScalar.hcast .I64 fraction = Result.ok ms := IScalar.add_eq_ok_iff.mpr rfl
   refine ⟨ms, ?_, ?_⟩
-  · simp only [freshness.Timestamp.millis, product, division, lift, bind_ok, sum]
+  · simp only [freshness.Timestamp.as_millis, product, division, lift, bind_ok, sum]
   · change t.seconds.val * 1000 + (UScalar.hcast .I64 fraction).val = _
     rw [widened]
 
 theorem millis (t : freshness.Timestamp) (h : Valid t) :
-    ∃ ms, freshness.Timestamp.millis t = .ok ms ∧
+    ∃ ms, freshness.Timestamp.as_millis t = .ok ms ∧
       ms.val = (t.seconds.val * 1000000000 + t.nanos.val) / 1000000 := by
   obtain ⟨ms, returned, value⟩ := millis_checked t h
   refine ⟨ms, returned, value.trans ?_⟩
@@ -222,7 +222,7 @@ theorem millis (t : freshness.Timestamp) (h : Valid t) :
 /-- An integer is the returned millisecond precisely when it is the lower
     endpoint of the one-millisecond interval containing the instant. -/
 theorem millis_floor_iff (t : freshness.Timestamp) (h : Valid t) (ms : Std.I64) :
-    freshness.Timestamp.millis t = .ok ms ↔
+    freshness.Timestamp.as_millis t = .ok ms ↔
       ms.val * 1000000 ≤ t.seconds.val * 1000000000 + t.nanos.val ∧
       t.seconds.val * 1000000000 + t.nanos.val < (ms.val + 1) * 1000000 := by
   obtain ⟨actual, returned, value⟩ := millis t h
@@ -239,7 +239,7 @@ theorem millis_floor_iff (t : freshness.Timestamp) (h : Valid t) (ms : Std.I64) 
       (Int.le_ediv_of_mul_le (by decide) lower)
 
 theorem millis_range (t : freshness.Timestamp) (h : Valid t) (ms : Std.I64)
-    (returned : freshness.Timestamp.millis t = .ok ms) :
+    (returned : freshness.Timestamp.as_millis t = .ok ms) :
     -62135596800000 ≤ ms.val ∧ ms.val ≤ 253402300799999 := by
   have floor := (millis_floor_iff t h ms).mp returned
   obtain ⟨min, max, nonneg, normalized⟩ := h
@@ -264,32 +264,32 @@ private theorem reduce_new_scalar_extrema :
   ⟨rfl, rfl, rfl⟩
 
 private theorem reduce_millis_bounds :
-    freshness.Timestamp.millis ⟨⟨-62135596800, by decide⟩, ⟨0, by decide⟩⟩ =
+    freshness.Timestamp.as_millis ⟨⟨-62135596800, by decide⟩, ⟨0, by decide⟩⟩ =
       .ok ⟨-62135596800000, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨253402300799, by decide⟩, ⟨999999999, by decide⟩⟩ =
+    freshness.Timestamp.as_millis ⟨⟨253402300799, by decide⟩, ⟨999999999, by decide⟩⟩ =
       .ok ⟨253402300799999, by decide⟩ :=
   ⟨rfl, rfl⟩
 
 private theorem reduce_epoch :
-    freshness.Timestamp.millis ⟨⟨-1, by decide⟩, ⟨999999999, by decide⟩⟩ = .ok ⟨-1, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨0, by decide⟩, ⟨0, by decide⟩⟩ = .ok ⟨0, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨0, by decide⟩, ⟨1, by decide⟩⟩ = .ok ⟨0, by decide⟩ :=
+    freshness.Timestamp.as_millis ⟨⟨-1, by decide⟩, ⟨999999999, by decide⟩⟩ = .ok ⟨-1, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨0, by decide⟩, ⟨0, by decide⟩⟩ = .ok ⟨0, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨0, by decide⟩, ⟨1, by decide⟩⟩ = .ok ⟨0, by decide⟩ :=
   ⟨rfl, rfl, rfl⟩
 
 private theorem reduce_new_then_millis :
     (do
       match ← freshness.Timestamp.new ⟨-1, by decide⟩ ⟨999999999, by decide⟩ with
       | none => return none
-      | some t => return some (← freshness.Timestamp.millis t)) =
+      | some t => return some (← freshness.Timestamp.as_millis t)) =
       .ok (some ⟨-1, by decide⟩) := rfl
 
 private theorem reduce_ticks :
-    freshness.Timestamp.millis ⟨⟨-1, by decide⟩, ⟨998999999, by decide⟩⟩ = .ok ⟨-2, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨-1, by decide⟩, ⟨999000000, by decide⟩⟩ = .ok ⟨-1, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨-1, by decide⟩, ⟨999000001, by decide⟩⟩ = .ok ⟨-1, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨0, by decide⟩, ⟨999999, by decide⟩⟩ = .ok ⟨0, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨0, by decide⟩, ⟨1000000, by decide⟩⟩ = .ok ⟨1, by decide⟩ ∧
-    freshness.Timestamp.millis ⟨⟨0, by decide⟩, ⟨1000001, by decide⟩⟩ = .ok ⟨1, by decide⟩ :=
+    freshness.Timestamp.as_millis ⟨⟨-1, by decide⟩, ⟨998999999, by decide⟩⟩ = .ok ⟨-2, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨-1, by decide⟩, ⟨999000000, by decide⟩⟩ = .ok ⟨-1, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨-1, by decide⟩, ⟨999000001, by decide⟩⟩ = .ok ⟨-1, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨0, by decide⟩, ⟨999999, by decide⟩⟩ = .ok ⟨0, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨0, by decide⟩, ⟨1000000, by decide⟩⟩ = .ok ⟨1, by decide⟩ ∧
+    freshness.Timestamp.as_millis ⟨⟨0, by decide⟩, ⟨1000001, by decide⟩⟩ = .ok ⟨1, by decide⟩ :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem reduce_getters_clone_compare :
@@ -309,7 +309,7 @@ end Reductions
 
 #reduce freshness.Timestamp.new ⟨-62135596801, by decide⟩ ⟨999999999, by decide⟩
 #reduce freshness.Timestamp.new ⟨-1, by decide⟩ ⟨999999999, by decide⟩
-#reduce freshness.Timestamp.millis ⟨⟨-1, by decide⟩, ⟨999999999, by decide⟩⟩
+#reduce freshness.Timestamp.as_millis ⟨⟨-1, by decide⟩, ⟨999999999, by decide⟩⟩
 
 #print axioms freshness.Timestamp.new
 #print axioms freshness.Timestamp.impl.seconds
@@ -317,7 +317,7 @@ end Reductions
 #print axioms freshness.Timestamp.Insts.CoreCloneClone.clone
 #print axioms freshness.Timestamp.Insts.CoreCmpPartialEqTimestamp
 #print axioms freshness.Timestamp.Insts.CoreCmpEq.assert_fields_are_eq
-#print axioms freshness.Timestamp.millis
+#print axioms freshness.Timestamp.as_millis
 
 #print axioms new_of_valid
 #print axioms new_some_iff

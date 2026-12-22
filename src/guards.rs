@@ -1,7 +1,8 @@
-//! Writer metadata and request-only Field Guard selection (§4.5).
+//! Request-only Field Guard selection (§4.5).
 
-use crate::Text;
-use crate::descriptor::{Binding, Permission};
+use crate::descriptor::{Permission, Shape, Write, WriteField, Writer};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 fn mask_limit() -> usize {
     1024
@@ -13,54 +14,18 @@ fn wildcard_depth_limit() -> usize {
     8
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
-pub(crate) enum Write {
-    Create,
-    Update,
-    Replace,
-}
-
-pub(crate) struct Writer {
-    pub operation: Write,
-    pub body: Text,
-    pub binding: Binding,
-    pub shape: Shape,
-    pub upsert_declared: bool,
-}
-
-/// The writable part of a resource. Each message type appears once, however
-/// many field paths reach it: listing the paths instead doubles the work for
-/// every level of a message that names the next one twice, and never ends for
-/// a recursive one. Types are in breadth-first order from the resource at
-/// index zero, and fields in declaration order, which is the guard order.
-pub(crate) struct Shape {
-    pub messages: Vec<Vec<Member>>,
-}
-
-pub(crate) struct Member {
-    pub name: Text,
-    /// The message a write can continue into: the field's own type, or the
-    /// element or map value type of a collection. An output-only field has
-    /// none, because nothing below it is ever written.
-    pub child: Option<usize>,
-    pub collection: bool,
-    pub output_only: bool,
-    pub oneof: Option<Text>,
-    pub guard: Option<Permission>,
-}
-
 /// `None` means unavailable population, while `Some([])` is positive evidence
 /// that nothing is populated. No mask at all means an omitted one, and an
 /// empty mask writes nothing.
 pub(crate) struct Selection {
-    pub populated: Option<Vec<Text>>,
-    pub masks: Vec<Vec<Text>>,
+    pub populated: Option<Vec<String>>,
+    pub masks: Vec<Vec<String>>,
     pub upsert: bool,
 }
 
 pub(crate) struct Writes {
     pub guards: Vec<Permission>,
+    pub fields: Vec<(usize, usize)>,
     pub invalid: bool,
 }
 
@@ -68,84 +33,71 @@ fn is_star_bytes(b: &[u8]) -> bool {
     b.len() == 1 && b[0] == b'*'
 }
 
-fn push_split_part(parts: &mut Vec<Text>, current: &[u8], literal_star: bool) -> bool {
-    if literal_star && is_star_bytes(current) {
-        let Ok(text) = Text::parse(b"`*`") else {
-            return false;
-        };
-        parts.push(text);
-    } else {
-        let Ok(text) = Text::parse(current) else {
-            return false;
-        };
-        parts.push(text);
+/// Quoting affects only the interpretation of a whole `*` segment.
+/// Move the completed component into the string rather than copying it.
+fn component(bytes: Vec<u8>, literal_star: bool) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
     }
-    true
+    if literal_star && is_star_bytes(&bytes) {
+        return Some(String::from("`*`"));
+    }
+    match String::from_utf8(bytes) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
 }
 
 fn split_path_step(
     b: u8,
-    parts: &mut Vec<Text>,
-    current: &mut Vec<u8>,
+    parts: &mut Vec<String>,
+    mut current: Vec<u8>,
     quoted: &mut bool,
     literal_star: &mut bool,
-) -> bool {
+) -> Option<Vec<u8>> {
     if b == b'`' {
         *quoted = !*quoted;
     } else if b == b'.' && !*quoted {
-        if current.is_empty() {
-            return false;
-        }
-        if !push_split_part(parts, current, *literal_star) {
-            return false;
-        }
-        *current = Vec::new();
+        let Some(part) = component(current, *literal_star) else {
+            return None;
+        };
+        parts.push(part);
         *literal_star = false;
+        return Some(Vec::new());
     } else {
         if *quoted && b == b'*' {
             *literal_star = true;
         }
         current.push(b);
     }
-    true
+    Some(current)
 }
 
-/// Split a FieldMask path into segments. A dot inside backticks is part of
-/// the segment, and a quoted `*` is a literal map key rather than a wildcard.
-fn split_path(raw: &Text) -> Option<Vec<Text>> {
-    let bytes = raw.as_bytes();
+/// A dot inside backticks belongs to the current segment, not the path.
+fn split_path(raw: &str) -> Option<Vec<String>> {
     let mut parts = Vec::new();
     let mut current = Vec::new();
     let mut quoted = false;
     let mut literal_star = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        i += 1;
-        if !split_path_step(b, &mut parts, &mut current, &mut quoted, &mut literal_star) {
+    for &b in raw.as_bytes() {
+        let Some(next) = split_path_step(b, &mut parts, current, &mut quoted, &mut literal_star)
+        else {
             return None;
-        }
+        };
+        current = next;
     }
-    if quoted || current.is_empty() {
+    if quoted {
         return None;
     }
-    if !push_split_part(&mut parts, &current, literal_star) {
+    let Some(part) = component(current, literal_star) else {
         return None;
-    }
+    };
+    parts.push(part);
     Some(parts)
 }
 
-fn contains_index(values: &[usize], index: usize) -> bool {
-    for value in values {
-        if *value == index {
-            return true;
-        }
-    }
-    false
-}
-
 fn insert_index(values: &mut Vec<usize>, index: usize) {
-    if !contains_index(values, index) {
+    if !values.contains(&index) {
         values.push(index);
     }
 }
@@ -182,8 +134,8 @@ impl Written {
         false
     }
 
-    fn add_member(&mut self, message: usize, member: usize, value: &Member) {
-        if !value.output_only {
+    fn add_member(&mut self, message: usize, member: usize, value: &WriteField) {
+        if !value.excluded {
             self.add_field(message, member);
             if let Some(child) = value.child {
                 insert_index(&mut self.whole, child);
@@ -211,11 +163,11 @@ fn no_position() -> Position {
     }
 }
 
-fn names(segment: &Text, member: &Member) -> bool {
-    segment.is(b"*") || member.name == *segment
+fn names(segment: &String, member: &WriteField) -> bool {
+    segment.as_str() == "*" || member.name == *segment
 }
 
-fn in_oneof(member: &Member, group: &Text) -> bool {
+fn in_oneof(member: &WriteField, group: &String) -> bool {
     match &member.oneof {
         Some(oneof) => *oneof == *group,
         None => false,
@@ -224,42 +176,18 @@ fn in_oneof(member: &Member, group: &Text) -> bool {
 
 /// Whether the rest of a path, which writes something from the positions in
 /// `after`, does so through `member`.
-fn continues(member: &Member, after: &Position) -> bool {
+fn continues(member: &WriteField, after: &Position) -> bool {
     let Some(child) = member.child else {
         return true;
     };
     if member.collection {
-        contains_index(&after.elements, child)
+        after.elements.contains(&child)
     } else {
-        contains_index(&after.messages, child)
+        after.messages.contains(&child)
     }
 }
 
 impl Shape {
-    pub(crate) fn guards(&self) -> Vec<Permission> {
-        let mut guards = Vec::new();
-        for message in self.messages.iter() {
-            for member in message.iter() {
-                if let Some(guard) = &member.guard {
-                    guards.push(guard.clone());
-                }
-            }
-        }
-        guards
-    }
-
-    pub(crate) fn member(&self, message: usize, name: &Text) -> Option<&Member> {
-        if message >= self.messages.len() {
-            return None;
-        }
-        for member in self.messages[message].iter() {
-            if member.name == *name {
-                return Some(member);
-            }
-        }
-        None
-    }
-
     /// Setting one oneof member clears the others, which is also a write.
     fn clear_siblings(&self, message: usize, member: usize, written: &mut Written) -> bool {
         let Some(group) = &self.messages[message][member].oneof else {
@@ -269,7 +197,7 @@ impl Shape {
         let mut at = 0;
         while at < self.messages[message].len() {
             let sibling = &self.messages[message][at];
-            if at != member && !sibling.output_only && in_oneof(sibling, group) {
+            if at != member && !sibling.excluded && in_oneof(sibling, group) {
                 written.add_member(message, at, sibling);
                 cleared = true;
             }
@@ -278,7 +206,7 @@ impl Shape {
         cleared
     }
 
-    fn step(&self, position: &Position, segment: &Text) -> Position {
+    fn step(&self, position: &Position, segment: &String) -> Position {
         let mut next = no_position();
         for element in position.elements.iter() {
             insert_index(&mut next.messages, *element);
@@ -307,13 +235,13 @@ impl Shape {
     /// which the rest of the path does write something.
     ///
     /// Every field the segment names is followed, except that naming an
-    /// output-only one sets nothing: `*.owner` still writes `config.owner`
+    /// excluded one sets nothing: `*.owner` still writes `config.owner`
     /// when another field matched by `*` is output-only. A name the message
     /// does not have keeps the guards above it, so a path cannot escape them.
     fn writes_in(
         &self,
         message: usize,
-        segment: &Text,
+        segment: &String,
         after: &Position,
         clears: bool,
         written: &mut Written,
@@ -325,7 +253,7 @@ impl Shape {
             let member = &self.messages[message][at];
             if names(segment, member) {
                 named = true;
-                if !member.output_only {
+                if !member.excluded {
                     if clears && self.clear_siblings(message, at, written) {
                         writes = true;
                     }
@@ -345,14 +273,14 @@ impl Shape {
     fn step_back(
         &self,
         position: &Position,
-        segment: &Text,
+        segment: &String,
         after: &Position,
         clears: bool,
         written: &mut Written,
     ) -> Position {
         let mut before = no_position();
         for element in position.elements.iter() {
-            if contains_index(&after.messages, *element) {
+            if after.messages.contains(element) {
                 before.elements.push(*element);
             }
         }
@@ -367,7 +295,7 @@ impl Shape {
     /// Where a path stands before each of its segments and after the last.
     /// `None` means it uses `*` too often, or below a singular field, which
     /// has no elements to match.
-    fn positions(&self, segments: &[Text]) -> Option<Vec<Position>> {
+    fn positions(&self, segments: &[String]) -> Option<Vec<Position>> {
         let mut start = no_position();
         if !self.messages.is_empty() {
             start.messages.push(0);
@@ -377,7 +305,7 @@ impl Shape {
         let mut wildcards = 0;
         for segment in segments {
             let position = &positions[positions.len() - 1];
-            if segment.is(b"*") {
+            if matches!(segment.as_str(), "*") {
                 wildcards += 1;
                 if position.singular || wildcards > wildcard_depth_limit() {
                     return None;
@@ -393,7 +321,7 @@ impl Shape {
     /// something writable, recording what they write.
     fn walk_back(
         &self,
-        segments: &[Text],
+        segments: &[String],
         positions: &[Position],
         clears: bool,
         written: &mut Written,
@@ -410,7 +338,7 @@ impl Shape {
 
     /// Record everything one path writes. `false` means the path is malformed
     /// or uses `*` where nothing can match it.
-    fn write_path(&self, path: &Text, clears: bool, written: &mut Written) -> bool {
+    fn write_path(&self, path: &String, clears: bool, written: &mut Written) -> bool {
         let Some(segments) = split_path(path) else {
             return false;
         };
@@ -424,7 +352,7 @@ impl Shape {
         true
     }
 
-    fn write_paths(&self, paths: &[Text], clears: bool, written: &mut Written) -> bool {
+    fn write_paths(&self, paths: &[String], clears: bool, written: &mut Written) -> bool {
         for path in paths {
             if !self.write_path(path, clears, written) {
                 return false;
@@ -453,24 +381,31 @@ impl Shape {
         }
     }
 
-    fn triggered(&self, written: &Written) -> Vec<Permission> {
+    fn triggered(&self, written: &Written, fields: &mut Vec<(usize, usize)>) -> Vec<Permission> {
         let mut guards: Vec<Permission> = Vec::new();
         let mut message = 0;
         while message < self.messages.len() {
-            let whole = contains_index(&written.whole, message);
+            let whole = written.whole.contains(&message);
             let mut at = 0;
             while at < self.messages[message].len() {
-                if let Some(guard) = &self.messages[message][at].guard
-                    && (whole || written.has_field(message, at))
-                    && !contains_permission(&guards, guard)
+                if !self.messages[message][at].excluded && (whole || written.has_field(message, at))
                 {
-                    guards.push(guard.clone());
+                    fields.push((message, at));
+                    add_guard(&mut guards, &self.messages[message][at]);
                 }
                 at += 1;
             }
             message += 1;
         }
         guards
+    }
+}
+
+fn add_guard(guards: &mut Vec<Permission>, member: &WriteField) {
+    if let Some(guard) = &member.guard
+        && !contains_permission(guards, guard)
+    {
+        guards.push(guard.clone());
     }
 }
 
@@ -483,9 +418,9 @@ fn contains_permission(guards: &[Permission], candidate: &Permission) -> bool {
     false
 }
 
-fn replaces_everything(mask: &[Text]) -> bool {
+fn replaces_everything(mask: &[String]) -> bool {
     for path in mask {
-        if path.is(b"*") {
+        if matches!(path.as_str(), "*") {
             return true;
         }
     }
@@ -500,7 +435,7 @@ fn nothing_written() -> Written {
 }
 
 impl Writer {
-    fn write_mask(&self, mask: &[Text], written: &mut Written) -> bool {
+    fn write_mask(&self, mask: &[String], written: &mut Written) -> bool {
         if mask.len() > mask_limit() {
             return false;
         }
@@ -513,7 +448,7 @@ impl Writer {
     }
 
     /// Unavailable or excessive population writes everything.
-    fn write_population(&self, populated: &Option<Vec<Text>>, written: &mut Written) {
+    fn write_population(&self, populated: &Option<Vec<String>>, written: &mut Written) {
         // Creation has no earlier oneof member to clear.
         let clears = !matches!(self.operation, Write::Create);
         let known = match populated {
@@ -550,8 +485,10 @@ impl Writer {
             self.shape.write_all(&mut written);
         }
         self.shape.close(&mut written);
+        let mut fields = Vec::new();
         Writes {
-            guards: self.shape.triggered(&written),
+            guards: self.shape.triggered(&written, &mut fields),
+            fields,
             invalid: !valid,
         }
     }
@@ -562,23 +499,23 @@ mod tests {
     use super::*;
     use crate::descriptor::{AccessClass, Binding, Permission, Target};
 
-    fn text(value: &str) -> Text {
-        Text::from(value)
+    fn text(value: &str) -> String {
+        String::from(value)
     }
 
-    fn plain(name: &str) -> Member {
-        Member {
+    fn plain(name: &str) -> WriteField {
+        WriteField {
             name: text(name),
             child: None,
             collection: false,
-            output_only: false,
+            excluded: false,
             oneof: None,
             guard: None,
         }
     }
 
-    fn guarded(name: &str, operation: &str) -> Member {
-        Member {
+    fn guarded(name: &str, operation: &str) -> WriteField {
+        WriteField {
             guard: Some(Permission {
                 key: text(&format!("widgets.{operation}")),
                 resource_type: text("widgets.example/Widget"),
@@ -590,16 +527,16 @@ mod tests {
         }
     }
 
-    fn message(name: &str, child: usize) -> Member {
-        Member {
+    fn message(name: &str, child: usize) -> WriteField {
+        WriteField {
             child: Some(child),
             ..plain(name)
         }
     }
 
-    fn output_only(name: &str) -> Member {
-        Member {
-            output_only: true,
+    fn output_only(name: &str) -> WriteField {
+        WriteField {
+            excluded: true,
             ..plain(name)
         }
     }
@@ -610,11 +547,11 @@ mod tests {
     /// snapshot { .. } (output only)
     /// ```
     fn sample() -> Shape {
-        let items = Member {
+        let items = WriteField {
             collection: true,
             ..message("items", 2)
         };
-        let choice = |name, child| Member {
+        let choice = |name, child| WriteField {
             oneof: Some(text("choice")),
             ..message(name, child)
         };
@@ -763,7 +700,7 @@ mod tests {
         // profile[guard] { bio, score (output only) }
         let shape = || Shape {
             messages: vec![
-                vec![Member {
+                vec![WriteField {
                     child: Some(1),
                     ..guarded("profile", "setProfile")
                 }],
@@ -791,7 +728,7 @@ mod tests {
     fn naming_an_output_only_oneof_member_clears_nothing() {
         // oneof state { draft[guard], seal (output only) { mark } }
         let shape = || {
-            let state = |member| Member {
+            let state = |member| WriteField {
                 oneof: Some(text("state")),
                 ..member
             };
@@ -799,7 +736,7 @@ mod tests {
                 messages: vec![
                     vec![
                         state(guarded("draft", "setDraft")),
-                        state(Member {
+                        state(WriteField {
                             child: Some(1),
                             ..output_only("seal")
                         }),

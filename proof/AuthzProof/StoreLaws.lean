@@ -2,182 +2,132 @@ module
 public import AuthzProof.StorePrivacy
 
 /-! Store transaction entry points beyond replace (§§3.5–3.7): construction,
-    add/remove mutations, revision increments and rejected-write state
+    whole-document replacement, revision increments and rejected-write state
     preservation. Reductions exercise the generated public entry points on
     concrete policies and inspect the full result and next state. -/
 @[expose] public section
-open Aeneas.Bounded authz
+open Aeneas.Bounded authz policy.document AuthzProof.StorePrivacy
 namespace AuthzProof.StoreLaws
-open AuthzProof
 
-theorem new_ok (c : descriptor.Catalog) (p : store.Policy) (mode : context.Projection)
-    (h : policy.expand.validate c p mode = .ok (.Ok ())) :
+theorem new_ok (c : descriptor.Catalog) (p : Policy) (mode : context.Projection)
+    (h : policy.expand.validate c p (StorePrivacy.direct mode) = .ok (.Ok ())) :
     store.Store.new c p mode =
-      .ok (.Ok ⟨p, ⟨0, by decide⟩, mode⟩) := by
-  unfold store.Store.new
+      .ok (.Ok ⟨c, p, ⟨0, by decide⟩, mode⟩) := by
+  rw [store.Store.new,StorePrivacy.mode,bind_ok]
   simp [h, core.result.Result.Insts.CoreOpsTry.branch]
 
-theorem new_error (c : descriptor.Catalog) (p : store.Policy) (mode : context.Projection)
+theorem new_error (c : descriptor.Catalog) (p : Policy) (mode : context.Projection)
     (e : policy.expand.PolicyError)
-    (h : policy.expand.validate c p mode = .ok (.Err e)) :
+    (h : policy.expand.validate c p (StorePrivacy.direct mode) = .ok (.Err e)) :
     store.Store.new c p mode = .ok (.Err e) := by
-  unfold store.Store.new
+  rw [store.Store.new,StorePrivacy.mode,bind_ok]
   simp [h, core.result.Result.Insts.CoreOpsTry.branch,
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
     core.convert.FromSame]
 
-section
-set_option maxRecDepth 10000
+abbrev Report := core.result.Result Std.U64 policy.expand.PolicyError
 
-private def txt (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes fits byteRange).bytes
+/-- An atomic publication either retains the entire previous deployment or
+    installs the complete proposed policy without changing the catalog. -/
+inductive Publication (s : store.Store) (p : Policy) : Report × store.Store → Prop
+  | rejected (e) : Publication s p (.Err e,s)
+  | published (n : Std.U64) (successor : n.val = s.revision.val + 1) :
+      Publication s p (.Ok n,{s with policy := p, revision := n})
 
-private def rootName : name.Name := ⟨⟨[], by decide⟩⟩
+theorem atomic (s : store.Store) (p : Policy) {out} (run : store.Store.replace s p = .ok out) :
+    Publication s p out := by
+  rw [store.Store.replace,mode,bind_ok] at run
+  cases v : policy.expand.validate s.catalog p (direct s.projection) with
+  | fail | exhausted => rw [v] at run; cases run
+  | ok r =>
+    rw [v] at run
+    cases r with
+    | Err error => cases run; exact .rejected _
+    | Ok u =>
+      cases u
+      by_cases full : s.revision = core.num.U64.MAX
+      · simp only [bind_ok,core.result.Result.Insts.CoreOpsTry.branch,full,ite_true,Result.ok.injEq] at run
+        subst out; exact .rejected _
+      have lt : s.revision.val < 18446744073709551615 := by
+        have limit : s.revision.val < 18446744073709551616 := s.revision.bound
+        have diff : s.revision.val ≠ 18446744073709551615 := fun h => full (UScalar.val_inj h)
+        omega
+      obtain ⟨n,step,success⟩ := replace_increments_revision s p v lt
+      rw [store.Store.replace,mode,bind_ok,v] at success
+      rw [success] at run
+      cases run
+      exact .published n step
 
-private def emptyCatalog : descriptor.Catalog :=
-  ⟨none, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
-    ⟨⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
+def Covered (handlers : server.Handlers) (a : Assignment) : Prop :=
+  ∀ id, a.grant.predicate = some id → id ∈ handlers.predicates.val
 
-private def emptyPolicy : store.Policy :=
-  ⟨⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
-    ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩
+open scoped Classical in
+private theorem predicate_scan (s : server.Server) (xs : List Assignment) :
+    server.Server.check_predicates_loop ⟨xs⟩ s =
+      if ∀ a ∈ xs, Covered s.handlers a then .ok (.Ok ()) else .ok (.Err .MissingHandler) := by
+  induction xs with
+  | nil => rw [ite_eq_left (by simp)]; rfl
+  | cons a xs ih =>
+    change iterate (server.Server.check_predicates_loop.body s) (xs.length+1+1) ⟨a::xs⟩ = _
+    rw [iterate]
+    change iterate (server.Server.check_predicates_loop.body s) (xs.length+1) ⟨xs⟩ = _ at ih
+    simp only [server.Server.check_predicates_loop.body,core.slice.iter.IteratorSliceIter.next_cons,
+      bind_ok,alloc.vec.Vec.deref_eq,List.forall_mem_cons]
+    cases pred : a.grant.predicate with
+    | none =>
+      have ok : Covered s.handlers a := by simp [Covered,pred]
+      simp only [ok,true_and]
+      exact ih
+    | some id =>
+      simp only [containsString,bind_ok]
+      by_cases present : id ∈ s.handlers.predicates.val
+      · have ok : Covered s.handlers a := by simp [Covered,pred,present]
+        simp only [ok,true_and,decide_eq_true present,ite_true]
+        exact ih
+      · have bad : ¬ Covered s.handlers a := fun ok => present (ok id pred)
+        simp [bad,present]
 
-private def emptyStore : store.Store := ⟨emptyPolicy, ⟨0, by decide⟩, .Direct⟩
+open scoped Classical in
+theorem predicates (s : server.Server) (p : Policy) :
+    server.Server.check_predicates s p =
+      if ∀ a ∈ p.bindings.val, Covered s.handlers a then .ok (.Ok ()) else .ok (.Err .MissingHandler) :=
+  predicate_scan s p.bindings.val
 
-private def anyRead : policy.Selector := ⟨.Any, .Class .Read⟩
+theorem missing_handler_preserves_server (s : server.Server) (p : Policy)
+    (missing : ∃ a ∈ p.bindings.val, ¬ Covered s.handlers a) :
+    server.Server.replace_policy s p = .ok (.Err .MissingHandler,s) := by
+  obtain ⟨a,mem,h⟩ := missing
+  rw [server.Server.replace_policy,predicates,ite_eq_right (fun all => h (all a mem))]
+  rfl
 
-private def roleV : store.Role := ⟨txt [118], ⟨[anyRead], by decide⟩⟩
+theorem covered_publication (s : server.Server) (p : Policy)
+    (all : ∀ a ∈ p.bindings.val, Covered s.handlers a) :
+    server.Server.replace_policy s p = (do
+      let (report,store) ← store.Store.replace s.store p
+      .ok (report, { s with store })) := by
+  rw [server.Server.replace_policy,predicates,ite_eq_left all]
+  rfl
 
-private def grantRoot : policy.Grant :=
-  ⟨rootName, .Selectors ⟨[anyRead], by decide⟩, .Permit, .Unrestricted, none,
-   false, false, false⟩
+/-- Induction over every sequence of successful and rejected publications. -/
+inductive History : store.Store → List (Policy × Report) → store.Store → Prop
+  | initial : History s [] s
+  | extend : History s xs t → store.Store.replace t p = .ok (report,u) →
+      History s (xs ++ [(p,report)]) u
 
-private def assignmentV : store.Assignment := ⟨.Subject (txt [97]), grantRoot⟩
+theorem History.invariants {s xs t} (steps : History s xs t) :
+    t.catalog = s.catalog ∧ t.projection = s.projection ∧
+    t.revision.val = s.revision.val +
+      (xs.filter fun action => match action.2 with | .Ok _ => true | .Err _ => false).length := by
+  induction steps with
+  | initial => simp
+  | extend _ run ih =>
+    have step := atomic _ _ run
+    cases step with
+    | rejected => simpa using ih
+    | published n succ =>
+      simp [ih.1,ih.2.1,succ,ih.2.2,Nat.add_assoc]
 
-private def membershipV : store.Membership := ⟨txt [103], txt [97]⟩
-
-private def boundaryAtoms : alloc.vec.Vec domain.Atom :=
-  ⟨[.Literal (txt [99, 111, 109, 112, 97, 110, 105, 101, 115]),
-    .Id (txt [99, 111, 109, 112, 97, 110, 121]),
-    .Literal (txt [116, 101, 97, 109, 115])], by decide⟩
-
-private def boundaryV : store.Boundary := ⟨txt [107], ⟨boundaryAtoms⟩⟩
-
-private def keyK : descriptor.Key :=
-  ⟨⟨txt [107], txt [116], txt [111], .Read, false⟩,
-   ⟨[⟨boundaryAtoms⟩], by decide⟩⟩
-
-private def boundaryCatalog : descriptor.Catalog :=
-  ⟨none, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[keyK], by decide⟩,
-    ⟨⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
-
-private def ceilingV : policy.ScopedCeiling := ⟨rootName, .Unrestricted⟩
-
-private theorem new_empty_reduce :
-    store.Store.new emptyCatalog emptyPolicy .Direct =
-      .ok (.Ok { policy := emptyPolicy, revision := ⟨0, by decide⟩, mode := .Direct }) := rfl
-
-private theorem new_rejects_private_direct_reduce :
-    store.Store.new emptyCatalog
-      ⟨⟨[], by decide⟩, ⟨[⟨.Subject (txt [97]),
-        { grantRoot with «private» := true }⟩], by decide⟩, ⟨[], by decide⟩,
-       ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩ .Direct =
-      .ok (.Err .InvalidPrivacy) := rfl
-
-private theorem add_assignment_reduce :
-    (do
-      let (res, s) ← store.Store.add_assignment emptyStore emptyCatalog assignmentV
-      return (res, s.revision, s.policy.bindings)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[assignmentV], by decide⟩) := rfl
-
-private theorem add_membership_reduce :
-    (do
-      let (res, s) ← store.Store.add_membership emptyStore emptyCatalog membershipV
-      return (res, s.revision, s.policy.memberships)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[membershipV], by decide⟩) := rfl
-
-private theorem add_ceiling_reduce :
-    (do
-      let (res, s) ← store.Store.add_ceiling emptyStore emptyCatalog ceilingV
-      return (res, s.revision, s.policy.ceilings)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[ceilingV], by decide⟩) := rfl
-
-private theorem add_boundary_reduce :
-    (do
-      let (res, s) ← store.Store.add_boundary emptyStore boundaryCatalog boundaryV
-      return (res, s.revision, s.policy.boundaries)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[boundaryV], by decide⟩) := rfl
-
-private theorem upsert_role_reduce :
-    (do
-      let (res, s) ← store.Store.upsert_role emptyStore emptyCatalog roleV
-      return (res, s.revision, s.policy.roles)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[roleV], by decide⟩) := rfl
-
-private theorem remove_role_reduce :
-    (do
-      let (res, s) ← store.Store.remove_role
-        { emptyStore with
-          policy := ⟨⟨[roleV], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
-            ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩,
-          revision := ⟨0, by decide⟩ }
-        emptyCatalog (txt [118])
-      return (res, s.revision, s.policy.roles)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[], by decide⟩) := rfl
-
-private theorem remove_assignment_reduce :
-    (do
-      let (res, s) ← store.Store.remove_assignment
-        { emptyStore with
-          policy := ⟨⟨[], by decide⟩, ⟨[assignmentV], by decide⟩, ⟨[], by decide⟩,
-            ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩,
-          revision := ⟨0, by decide⟩ }
-        emptyCatalog (.Subject (txt [97])) rootName
-      return (res, s.revision, s.policy.bindings)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[], by decide⟩) := rfl
-
-private theorem remove_membership_reduce :
-    (do
-      let (res, s) ← store.Store.remove_membership
-        { emptyStore with
-          policy := ⟨⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[membershipV], by decide⟩,
-            ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩,
-          revision := ⟨0, by decide⟩ }
-        emptyCatalog (txt [103]) (txt [97])
-      return (res, s.revision, s.policy.memberships)) =
-    .ok (.Ok (⟨1, by decide⟩),
-      ⟨1, by decide⟩, ⟨[], by decide⟩) := rfl
-
-private theorem replace_error_preserves_state_reduce :
-    (do
-      let (res, s) ← store.Store.replace
-        { emptyStore with revision := core.num.U64.MAX }
-        emptyCatalog
-        ⟨⟨[], by decide⟩, ⟨[⟨.Subject (txt [97]),
-          { grantRoot with «private» := true }⟩], by decide⟩, ⟨[], by decide⟩,
-         ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩
-      return (res, s.revision)) =
-    .ok (.Err .InvalidPrivacy, core.num.U64.MAX) := rfl
-
-private theorem replace_overflow_preserves_state_reduce :
-    (do
-      let (res, s) ← store.Store.replace
-        { emptyStore with revision := core.num.U64.MAX } emptyCatalog emptyPolicy
-      return (res, s.revision)) =
-    .ok (.Err .Capacity, core.num.U64.MAX) := rfl
-
-#print axioms new_ok
-#print axioms new_error
-#print axioms add_assignment_reduce
-#print axioms upsert_role_reduce
-#print axioms remove_assignment_reduce
-end
+#print axioms atomic
+#print axioms missing_handler_preserves_server
+#print axioms History.invariants
 end AuthzProof.StoreLaws

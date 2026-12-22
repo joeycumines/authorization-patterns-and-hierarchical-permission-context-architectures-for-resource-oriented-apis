@@ -1,5 +1,6 @@
 module
-public import AuthzProof.RequestAddress
+public import AuthzProof.Triple
+public import Aeneas.Bounded.Membership
 
 /-! Choosing the guards a write triggers returns for every shape whose members
     refer to messages it has, and for every path that fits.
@@ -15,7 +16,7 @@ set_option linter.deprecated.syntax false
 namespace AuthzProof.GuardsTotal
 
 theorem size_big : UScalarTy.Usize.size = 2 ^ 64 := by decide
-open Triple RequestPaths RequestAddress
+open Triple
 
 /-- Messages named once each. -/
 structure Chosen (n : Nat) (xs : List Std.Usize) : Prop where
@@ -41,7 +42,7 @@ theorem Chosen.sub {n xs ys} (h : Chosen n ys) (s : xs.Sublist ys) : Chosen n xs
 theorem Chosen.skip {n a x b} (h : Chosen n (a ++ x :: b)) : Chosen n (a ++ b) :=
   h.sub (List.Sublist.append (List.Sublist.refl _) (List.sublist_cons_self _ _))
 
-abbrev Members := alloc.vec.Vec guards.Member
+abbrev Members := alloc.vec.Vec descriptor.WriteField
 
 /-- How many members the messages have. -/
 def size (ms : List Members) : Nat := (ms.map (·.val.length)).sum
@@ -110,13 +111,25 @@ grind_pattern Stand.mk => Chosen n p.messages.val, Stand n p
 /-! ## Messages -/
 
 @[spec] theorem contains_index_spec (values : Slice Std.Usize) (x : Std.Usize) :
-    ⦃⌜True⌝⦄ guards.contains_index values x ⦃⇓ b => ⌜b = true ↔ x ∈ values.val⌝⦄ := by
-  have walk := loop_total (body := fun it => guards.contains_index_loop.body x it)
-    (fun it => x ∈ values.val ↔ x ∈ it.remaining) (fun it => it.remaining.length)
-    (fun b => b = true ↔ x ∈ values.val)
-    (by intro it inv; unfold guards.contains_index_loop.body; mvcgen <;> grind)
-    ⟨values.val⟩ Iff.rfl (Nat.lt_succ_self _)
-  exact walk
+    ⦃⌜True⌝⦄ core.slice.Slice.contains core.cmp.PartialEqUsize values x
+    ⦃⇓ b => ⌜b = true ↔ x ∈ values.val⌝⦄ :=
+  total_iff.mpr fun _ => ⟨_, Membership.usize values x, by simp⟩
+
+@[spec] theorem str_eq_spec (a b : Str) {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 (decide (a = b))⦄ Str.eq a b ⦃Q⦄ := text_eq_spec a b
+
+@[spec] theorem str_bytes_spec (s : Str) {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 s.bytes⦄ core.str.Str.as_bytes s ⦃Q⦄ := fun h => h
+
+@[spec] theorem string_from_utf8_spec (bs : alloc.vec.Vec Std.U8) :
+    ⦃⌜True⌝⦄ alloc.string.String.from_utf8 bs
+    ⦃⇓ r => ⌜match r with
+      | .Ok s => s.bytes = bs ∧ Utf8Valid bs.val
+      | .Err _ => ¬ Utf8Valid bs.val⌝⦄ := by
+  refine total_iff.mpr fun _ => ?_
+  rcases StringBytes.parse_total bs with ⟨valid, run⟩ | ⟨invalid, e, run⟩
+  · exact ⟨_, run, rfl, valid⟩
+  · exact ⟨_, run, invalid⟩
 
 @[spec] theorem insert_index_spec (values : alloc.vec.Vec Std.Usize) (x : Std.Usize) :
     ⦃⌜values.val.length + 1 < UScalarTy.Usize.size⌝⦄ guards.insert_index values x
@@ -178,7 +191,7 @@ grind_pattern Enough.of => Enough values xs, Chosen n values
   unfold guards.Written.add_field guards.Written.add_field_loop
   mvcgen [walk] <;> grind
 
-@[spec] theorem add_member_spec (w : guards.Written) (message member : Std.Usize) (x : guards.Member) :
+@[spec] theorem add_member_spec (w : guards.Written) (message member : Std.Usize) (x : descriptor.WriteField) :
     ⦃⌜w.fields.val.length + 1 < UScalarTy.Usize.size ∧ w.whole.val.length + 1 < UScalarTy.Usize.size⌝⦄
     guards.Written.add_member w message member x
     ⦃⇓ r => ⌜∀ ms m, Marked ms w → ms[message.val]? = some m → member.val < m.val.length →
@@ -186,17 +199,17 @@ grind_pattern Enough.of => Enough values xs, Chosen n values
   unfold guards.Written.add_member
   mvcgen <;> grind [Marked]
 
-@[spec] theorem in_oneof_spec (x : guards.Member) (g : name.Text) :
+@[spec] theorem in_oneof_spec (x : descriptor.WriteField) (g : Str) :
     ⦃⌜True⌝⦄ guards.in_oneof x g ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold guards.in_oneof
   mvcgen
 
-@[spec] theorem names_spec (t : name.Text) (x : guards.Member) :
+@[spec] theorem names_spec (t : Str) (x : descriptor.WriteField) :
     ⦃⌜True⌝⦄ guards.names t x ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold guards.names
   mvcgen
 
-@[spec] theorem continues_spec (x : guards.Member) (p : guards.Position) :
+@[spec] theorem continues_spec (x : descriptor.WriteField) (p : guards.Position) :
     ⦃⌜True⌝⦄ guards.continues x p ⦃⇓ _ => ⌜True⌝⦄ := by
   unfold guards.continues
   mvcgen
@@ -205,7 +218,7 @@ theorem Grounded.at {ms} (h : Grounded ms) {i j : Nat} {m x} (hm : ms[i]? = some
     (hx : m.val[j]? = some x) : ∀ c, x.child = some c → c.val < ms.length :=
   h.child m (List.mem_of_getElem? hm) x (List.mem_of_getElem? hx)
 
-@[spec] theorem clear_siblings_spec (sh : guards.Shape) (message member : Std.Usize) (w : guards.Written) :
+@[spec] theorem clear_siblings_spec (sh : descriptor.Shape) (message member : Std.Usize) (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧
       ∃ m, sh.messages.val[message.val]? = some m ∧ member.val < m.val.length⌝⦄
     guards.Shape.clear_siblings sh message member w
@@ -213,7 +226,7 @@ theorem Grounded.at {ms} (h : Grounded ms) {i j : Nat} {m x} (hm : ms[i]? = some
   refine total_iff.mpr fun ⟨good, start, m, here, lt⟩ => total (P := True) ?_ trivial
   have len := m.bound
   have inside := (List.getElem?_eq_some_iff.mp here).1
-  have walk (g : name.Text) := loop_total
+  have walk (g : Str) := loop_total
     (body := fun (s : guards.Written × Bool × Std.Usize) =>
       guards.Shape.clear_siblings_loop.body sh.messages message member g s.1 s.2.1 s.2.2)
     (fun s => Marked sh.messages.val s.1 ∧ s.2.2.val ≤ m.val.length)
@@ -228,7 +241,7 @@ theorem Grounded.at {ms} (h : Grounded ms) {i j : Nat} {m x} (hm : ms[i]? = some
   unfold guards.Shape.clear_siblings guards.Shape.clear_siblings_loop
   mvcgen [walk] <;> grind
 
-@[spec] theorem writes_in_spec (sh : guards.Shape) (message : Std.Usize) (t : name.Text)
+@[spec] theorem writes_in_spec (sh : descriptor.Shape) (message : Std.Usize) (t : Str)
     (after : guards.Position) (clears : Bool) (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧ message.val < sh.messages.val.length⌝⦄
     guards.Shape.writes_in sh message t after clears w
@@ -254,48 +267,50 @@ theorem Grounded.at {ms} (h : Grounded ms) {i j : Nat} {m x} (hm : ms[i]? = some
 
 @[spec] theorem is_star_spec (b : Slice Std.U8) :
     ⦃⌜True⌝⦄ guards.is_star_bytes b ⦃⇓ _ => ⌜True⌝⦄ := by
+  have len : ∀ i : Std.Usize, b.len = i → b.val.length = i.val := fun _ e => by
+    simpa only [Slice.len_val] using congrArg UScalar.val e
   unfold guards.is_star_bytes
+  mvcgen
+  have h := len _ ‹_›
+  simp at h
+  omega
+
+@[spec] theorem component_spec (cur : alloc.vec.Vec Std.U8) (star : Bool) :
+    ⦃⌜True⌝⦄ guards.component cur star ⦃⇓ r => ⌜r.isSome = true → cur.val ≠ []⌝⦄ := by
+  unfold guards.component
   mvcgen <;> grind
 
-@[spec] theorem push_split_spec (parts : alloc.vec.Vec name.Text) (cur : Slice Std.U8) (star : Bool) :
-    ⦃⌜parts.val.length + 1 < UScalarTy.Usize.size⌝⦄ guards.push_split_part parts cur star
-    ⦃⇓ r => ⌜r.2.val.length ≤ parts.val.length + 1⌝⦄ := by
-  unfold guards.push_split_part
-  mvcgen <;> grind
-
-@[spec] theorem split_step_spec (b : Std.U8) (parts : alloc.vec.Vec name.Text)
+@[spec] theorem split_step_spec (b : Std.U8) (parts : alloc.vec.Vec Str)
     (cur : alloc.vec.Vec Std.U8) (q star : Bool) :
     ⦃⌜parts.val.length + cur.val.length + 1 < UScalarTy.Usize.size⌝⦄
     guards.split_path_step b parts cur q star
-    ⦃⇓ r => ⌜r.1 = true → r.2.1.val.length + r.2.2.1.val.length ≤ parts.val.length + cur.val.length + 1⌝⦄ := by
+    ⦃⇓ r => ⌜∀ next, r.1 = some next → r.2.1.val.length + next.val.length ≤ parts.val.length + cur.val.length + 1⌝⦄ := by
   unfold guards.split_path_step
   mvcgen <;> grind
 
-@[spec] theorem split_path_spec (t : name.Text) :
-    ⦃⌜t.val.length + 1 < UScalarTy.Usize.size⌝⦄ guards.split_path t
-    ⦃⇓ r => ⌜∀ ps, r = some ps → ps.val.length ≤ t.val.length⌝⦄ := by
+@[spec] theorem split_path_spec (t : Str) :
+    ⦃⌜t.bytes.val.length + 1 < UScalarTy.Usize.size⌝⦄ guards.split_path t
+    ⦃⇓ r => ⌜∀ ps, r = some ps → ps.val.length ≤ t.bytes.val.length⌝⦄ := by
   refine total_iff.mpr fun room => total (P := True) ?_ trivial
   have walk := loop_total
-    (body := fun (s : alloc.vec.Vec name.Text × alloc.vec.Vec Std.U8 × Bool × Bool × Std.Usize) =>
-      guards.split_path_loop.body t s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
-    (fun s => s.2.2.2.2.val ≤ t.val.length ∧ s.1.val.length + s.2.1.val.length ≤ s.2.2.2.2.val)
-    (fun s => t.val.length - s.2.2.2.2.val)
-    (fun r => ∀ ps, r = some ps → ps.val.length ≤ t.val.length)
+    (body := fun (s : core.slice.iter.Iter Std.U8 × alloc.vec.Vec Str × alloc.vec.Vec Std.U8 × Bool × Bool) =>
+      guards.split_path_loop.body s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
+    (fun s => s.1.remaining.length + s.2.1.val.length + s.2.2.1.val.length ≤ t.bytes.val.length)
+    (fun s => s.1.remaining.length)
+    (fun r => ∀ ps, r = some ps → ps.val.length ≤ t.bytes.val.length)
     (by
-      rintro ⟨parts, cur, q, star, i⟩ ⟨hi, few⟩
-      have some_byte : ¬cur.val.isEmpty = true → 0 < cur.val.length := by
-        cases cur.val <;> simp
-      dsimp only at hi few ⊢
+      rintro ⟨it, parts, cur, q, star⟩ few
+      dsimp only at few ⊢
       unfold guards.split_path_loop.body
-      mvcgen <;> grind)
-    (alloc.vec.Vec.new _, alloc.vec.Vec.new _, false, false, ⟨0, by decide⟩) (by simp)
-    (by simp only [LoopBound.steps]; grind)
+      mvcgen <;> grind [List.length_pos_iff])
+    (⟨t.bytes.val⟩, alloc.vec.Vec.new _, alloc.vec.Vec.new _, false, false) (by simp)
+    (Nat.lt_succ_self _)
   unfold guards.split_path guards.split_path_loop
   mvcgen [walk]
 
 /-! ## Positions -/
 
-@[spec] theorem step_spec (sh : guards.Shape) (p : guards.Position) (t : name.Text) :
+@[spec] theorem step_spec (sh : descriptor.Shape) (p : guards.Position) (t : Str) :
     ⦃⌜Grounded sh.messages.val ∧ Stand sh.messages.val.length p⌝⦄ guards.Shape.step sh p t
     ⦃⇓ r => ⌜Stand sh.messages.val.length r⌝⦄ := by
   refine total_iff.mpr fun ⟨good, stand⟩ => total (P := True) ?_ trivial
@@ -312,7 +327,7 @@ theorem Grounded.at {ms} (h : Grounded ms) {i j : Nat} {m x} (hm : ms[i]? = some
     (⟨p.elements.deref.val⟩, first) ⟨h, stand.elements.inside⟩ (Nat.lt_succ_self _)
   have follow (m : Members) (hm : m ∈ sh.messages.val) (first : guards.Position)
       (h : Stand sh.messages.val.length first) := loop_total
-    (body := fun (s : core.slice.iter.Iter guards.Member × guards.Position) =>
+    (body := fun (s : core.slice.iter.Iter descriptor.WriteField × guards.Position) =>
       guards.Shape.step_loop1_loop0.body t s.1 s.2)
     (fun s => Stand sh.messages.val.length s.2 ∧
       ∀ x ∈ s.1.remaining, ∀ c, x.child = some c → c.val < sh.messages.val.length)
@@ -344,7 +359,7 @@ theorem stand_first {ms : List Members} (h : ms.isEmpty = false) (v : alloc.vec.
     (e : v.val = (alloc.vec.Vec.new Std.Usize).val ++ [⟨0, by decide⟩]) : Chosen ms.length v.val := by
   rw [e]; exact (Chosen.nil _).push (by cases ms <;> simp_all) (by simp)
 
-@[spec] theorem positions_spec (sh : guards.Shape) (segments : Slice name.Text) :
+@[spec] theorem positions_spec (sh : descriptor.Shape) (segments : Slice Str) :
     ⦃⌜Grounded sh.messages.val ∧ segments.val.length + 2 < UScalarTy.Usize.size⌝⦄
     guards.Shape.positions sh segments
     ⦃⇓ r => ⌜∀ ps, r = some ps → ps.val.length = segments.val.length + 1 ∧
@@ -352,7 +367,7 @@ theorem stand_first {ms : List Members} (h : ms.isEmpty = false) (v : alloc.vec.
   refine total_iff.mpr fun ⟨good, room⟩ => total (P := True) ?_ trivial
   have walk (first : alloc.vec.Vec guards.Position)
       (h : first.val.length = 1 ∧ ∀ p ∈ first.val, Stand sh.messages.val.length p) := loop_total
-    (body := fun (s : core.slice.iter.Iter name.Text × alloc.vec.Vec guards.Position × Std.Usize) =>
+    (body := fun (s : core.slice.iter.Iter Str × alloc.vec.Vec guards.Position × Std.Usize) =>
       guards.Shape.positions_loop.body sh.messages s.1 s.2.1 s.2.2)
     (fun s => s.2.1.val.length + s.1.remaining.length = segments.val.length + 1 ∧
       0 < s.2.1.val.length ∧ s.2.2.val ≤ 8 ∧ ∀ p ∈ s.2.1.val, Stand sh.messages.val.length p)
@@ -373,7 +388,7 @@ theorem stand_first {ms : List Members} (h : ms.isEmpty = false) (v : alloc.vec.
 
 /-! ## Walking a path back -/
 
-@[spec] theorem step_back_spec (sh : guards.Shape) (p : guards.Position) (t : name.Text)
+@[spec] theorem step_back_spec (sh : descriptor.Shape) (p : guards.Position) (t : Str)
     (after : guards.Position) (clears : Bool) (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧ Stand sh.messages.val.length p⌝⦄
     guards.Shape.step_back sh p t after clears w
@@ -418,7 +433,7 @@ theorem stand_first {ms : List Members} (h : ms.isEmpty = false) (v : alloc.vec.
   unfold guards.Shape.step_back guards.Shape.step_back_loop0 guards.Shape.step_back_loop1
   mvcgen [keep, write] <;> grind
 
-@[spec] theorem walk_back_spec (sh : guards.Shape) (segments : Slice name.Text)
+@[spec] theorem walk_back_spec (sh : descriptor.Shape) (segments : Slice Str)
     (ps : Slice guards.Position) (clears : Bool) (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧
       ps.val.length = segments.val.length + 1 ∧ 2 * segments.val.length < UScalarTy.Usize.size ∧
@@ -447,8 +462,8 @@ theorem stand_first {ms : List Members} (h : ms.isEmpty = false) (v : alloc.vec.
 
 /-! ## What a request writes -/
 
-@[spec] theorem write_path_spec (sh : guards.Shape) (path : name.Text) (clears : Bool) (w : guards.Written) :
-    ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧ 2 * path.val.length + 2 < UScalarTy.Usize.size⌝⦄
+@[spec] theorem write_path_spec (sh : descriptor.Shape) (path : Str) (clears : Bool) (w : guards.Written) :
+    ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧ 2 * path.bytes.val.length + 2 < UScalarTy.Usize.size⌝⦄
     guards.Shape.write_path sh path clears w
     ⦃⇓ r => ⌜Marked sh.messages.val r.2⌝⦄ := by
   refine total_iff.mpr fun ⟨good, start, room⟩ => total (P := True) ?_ trivial
@@ -457,9 +472,9 @@ theorem stand_first {ms : List Members} (h : ms.isEmpty = false) (v : alloc.vec.
   mvcgen <;> grind [→ Chosen.inside, → List.mem_of_getElem?, Marked]
 
 /-- Every path fits twice over. -/
-def Short (paths : List name.Text) : Prop := ∀ t ∈ paths, 2 * t.val.length + 2 < UScalarTy.Usize.size
+def Short (paths : List Str) : Prop := ∀ t ∈ paths, 2 * t.bytes.val.length + 2 < UScalarTy.Usize.size
 
-@[spec] theorem write_paths_spec (sh : guards.Shape) (paths : Slice name.Text) (clears : Bool)
+@[spec] theorem write_paths_spec (sh : descriptor.Shape) (paths : Slice Str) (clears : Bool)
     (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w ∧ Short paths.val⌝⦄
     guards.Shape.write_paths sh paths clears w
@@ -467,9 +482,9 @@ def Short (paths : List name.Text) : Prop := ∀ t ∈ paths, 2 * t.val.length +
   refine total_iff.mpr fun ⟨good, start, short⟩ => total (P := True) ?_ trivial
   unfold Short at short
   have walk := loop_total
-    (body := fun (s : core.slice.iter.Iter name.Text × guards.Written) =>
+    (body := fun (s : core.slice.iter.Iter Str × guards.Written) =>
       guards.Shape.write_paths_loop.body sh clears s.1 s.2)
-    (fun s => Marked sh.messages.val s.2 ∧ ∀ t ∈ s.1.remaining, 2 * t.val.length + 2 < UScalarTy.Usize.size)
+    (fun s => Marked sh.messages.val s.2 ∧ ∀ t ∈ s.1.remaining, 2 * t.bytes.val.length + 2 < UScalarTy.Usize.size)
     (fun s => s.1.remaining.length) (fun r => Marked sh.messages.val r.2)
     (by
       rintro ⟨it, w⟩ ⟨marked, fits⟩
@@ -479,7 +494,7 @@ def Short (paths : List name.Text) : Prop := ∀ t ∈ paths, 2 * t.val.length +
     (⟨paths.val⟩, w) ⟨start, short⟩ (Nat.lt_succ_self _)
   exact walk
 
-@[spec] theorem write_all_spec (sh : guards.Shape) (w : guards.Written) :
+@[spec] theorem write_all_spec (sh : descriptor.Shape) (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w⌝⦄ guards.Shape.write_all sh w
     ⦃⇓ r => ⌜Marked sh.messages.val r⌝⦄ := by
   have some_message : sh.messages.val.isEmpty = false → 0 < sh.messages.val.length := by
@@ -487,7 +502,7 @@ def Short (paths : List name.Text) : Prop := ∀ t ∈ paths, 2 * t.val.length +
   unfold guards.Shape.write_all
   mvcgen <;> grind [Marked]
 
-@[spec] theorem replaces_spec (mask : Slice name.Text) :
+@[spec] theorem replaces_spec (mask : Slice Str) :
     ⦃⌜True⌝⦄ guards.replaces_everything mask ⦃⇓ _ => ⌜True⌝⦄ := by
   have walk := loop_total (body := fun it => guards.replaces_everything_loop.body it)
     (fun _ => True) (fun it => it.remaining.length) (fun _ => True)
@@ -505,13 +520,13 @@ def Short (paths : List name.Text) : Prop := ∀ t ∈ paths, 2 * t.val.length +
 theorem Marked.none (ms) : Marked ms ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩ :=
   ⟨.nil _, .nil _⟩
 
-@[spec] theorem write_mask_spec (wr : guards.Writer) (mask : Slice name.Text) (w : guards.Written) :
+@[spec] theorem write_mask_spec (wr : descriptor.Writer) (mask : Slice Str) (w : guards.Written) :
     ⦃⌜Grounded wr.shape.messages.val ∧ Marked wr.shape.messages.val w ∧ Short mask.val⌝⦄
     guards.Writer.write_mask wr mask w ⦃⇓ r => ⌜Marked wr.shape.messages.val r.2⌝⦄ := by
   unfold guards.Writer.write_mask
   mvcgen <;> grind
 
-@[spec] theorem write_population_spec (wr : guards.Writer) (ps : Option (alloc.vec.Vec name.Text))
+@[spec] theorem write_population_spec (wr : descriptor.Writer) (ps : Option (alloc.vec.Vec Str))
     (w : guards.Written) :
     ⦃⌜Grounded wr.shape.messages.val ∧ Marked wr.shape.messages.val w ∧ ∀ p, ps = some p → Short p.val⌝⦄
     guards.Writer.write_population wr ps w ⦃⇓ r => ⌜Marked wr.shape.messages.val r⌝⦄ := by
@@ -520,13 +535,13 @@ theorem Marked.none (ms) : Marked ms ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _
 
 /-! ## The guards -/
 
-@[spec] theorem close_spec (sh : guards.Shape) (w : guards.Written) :
+@[spec] theorem close_spec (sh : descriptor.Shape) (w : guards.Written) :
     ⦃⌜Grounded sh.messages.val ∧ Marked sh.messages.val w⌝⦄ guards.Shape.close sh w
     ⦃⇓ r => ⌜Marked sh.messages.val r⌝⦄ := by
   refine total_iff.mpr fun ⟨good, start⟩ => total (P := True) ?_ trivial
   have follow (m : Members) (hm : m ∈ sh.messages.val) (first : alloc.vec.Vec Std.Usize)
       (h : Chosen sh.messages.val.length first.val) := loop_total
-    (body := fun (s : core.slice.iter.Iter guards.Member × alloc.vec.Vec Std.Usize) =>
+    (body := fun (s : core.slice.iter.Iter descriptor.WriteField × alloc.vec.Vec Std.Usize) =>
       guards.Shape.close_loop0_loop0.body s.1 s.2)
     (fun s => Chosen sh.messages.val.length s.2.val ∧
       ∀ x ∈ s.1.remaining, ∀ c, x.child = some c → c.val < sh.messages.val.length)
@@ -570,6 +585,12 @@ theorem Marked.none (ms) : Marked ms ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _
     ⟨w.fields.deref.val⟩ trivial (Nat.lt_succ_self _)
   exact walk
 
+@[spec] theorem permission_clone_spec (p : descriptor.Permission) {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 p⦄ descriptor.Permission.Insts.CoreCloneClone.clone p ⦃Q⦄ := by
+  cases p
+  unfold descriptor.Permission.Insts.CoreCloneClone.clone
+  mvcgen
+
 /-- A guard some member declares. -/
 def Declared (ms : List Members) (g : descriptor.Permission) : Prop :=
   ∃ m ∈ ms, ∃ x ∈ m.val, x.guard = some g
@@ -578,54 +599,65 @@ theorem Declared.at {ms : List Members} {i j : Nat} {m x g} (hm : ms[i]? = some 
     (hx : m.val[j]? = some x) (hg : x.guard = some g) : Declared ms g :=
   ⟨m, List.mem_of_getElem? hm, x, List.mem_of_getElem? hx, hg⟩
 
-@[spec] theorem triggered_spec (sh : guards.Shape) (w : guards.Written) :
-    ⦃⌜Grounded sh.messages.val⌝⦄ guards.Shape.triggered sh w
-    ⦃⇓ r => ⌜r.val.length ≤ size sh.messages.val ∧ ∀ g ∈ r.val, Declared sh.messages.val g⌝⦄ := by
-  refine total_iff.mpr fun good => total (P := True) ?_ trivial
+@[spec] theorem add_guard_spec (gs : alloc.vec.Vec descriptor.Permission) (m : descriptor.WriteField) :
+    ⦃⌜gs.val.length + 1 < UScalarTy.Usize.size⌝⦄ guards.add_guard gs m
+    ⦃⇓ r => ⌜r.val.length ≤ gs.val.length + 1 ∧ ∀ g ∈ r.val, g ∈ gs.val ∨ m.guard = some g⌝⦄ := by
+  unfold guards.add_guard
+  mvcgen <;> grind
+
+@[spec] theorem triggered_spec (sh : descriptor.Shape) (w : guards.Written)
+    (fields : alloc.vec.Vec (Std.Usize × Std.Usize)) :
+    ⦃⌜Grounded sh.messages.val ∧ fields.val = []⌝⦄ guards.Shape.triggered sh w fields
+    ⦃⇓ r => ⌜(r.1.val.length ≤ size sh.messages.val ∧ ∀ g ∈ r.1.val, Declared sh.messages.val g) ∧
+      r.2.val.length ≤ size sh.messages.val⌝⦄ := by
+  refine total_iff.mpr fun ⟨good, empty⟩ => total (P := True) ?_ trivial
   have few := good.few
   have short := good.short
   have inner (i : Std.Usize) (m : Members) (here : sh.messages.val[i.val]? = some m) (whole : Bool)
-      (first : alloc.vec.Vec descriptor.Permission)
-      (h : first.val.length ≤ size (sh.messages.val.take i.val) ∧ ∀ g ∈ first.val, Declared sh.messages.val g) :=
+      (fs : alloc.vec.Vec (Std.Usize × Std.Usize)) (first : alloc.vec.Vec descriptor.Permission)
+      (h : first.val.length ≤ size (sh.messages.val.take i.val) ∧ (∀ g ∈ first.val, Declared sh.messages.val g) ∧
+        fs.val.length ≤ size (sh.messages.val.take i.val)) :=
     loop_total
-    (body := fun (s : alloc.vec.Vec descriptor.Permission × Std.Usize) =>
-      guards.Shape.triggered_loop0_loop0.body sh.messages w.fields w.whole i whole s.1 s.2)
-    (fun s => s.2.val ≤ m.val.length ∧ s.1.val.length ≤ size (sh.messages.val.take i.val) + s.2.val ∧
-      ∀ g ∈ s.1.val, Declared sh.messages.val g)
-    (fun s => m.val.length - s.2.val)
-    (fun r => r.val.length ≤ size (sh.messages.val.take (i.val + 1)) ∧ ∀ g ∈ r.val, Declared sh.messages.val g)
+    (body := fun (s : alloc.vec.Vec (Std.Usize × Std.Usize) × alloc.vec.Vec descriptor.Permission × Std.Usize) =>
+      guards.Shape.triggered_loop0_loop0.body sh.messages w.fields w.whole i whole s.1 s.2.1 s.2.2)
+    (fun s => s.2.2.val ≤ m.val.length ∧ s.2.1.val.length ≤ size (sh.messages.val.take i.val) + s.2.2.val ∧
+      (∀ g ∈ s.2.1.val, Declared sh.messages.val g) ∧ s.1.val.length ≤ size (sh.messages.val.take i.val) + s.2.2.val)
+    (fun s => m.val.length - s.2.2.val)
+    (fun r => r.2.val.length ≤ size (sh.messages.val.take (i.val + 1)) ∧ (∀ g ∈ r.2.val, Declared sh.messages.val g) ∧
+      r.1.val.length ≤ size (sh.messages.val.take (i.val + 1)))
     (by
-      rintro ⟨gs, j⟩ ⟨hj, count, known⟩
+      rintro ⟨fs, gs, j⟩ ⟨hj, count, known, fields_count⟩
       have len := m.bound
       have sum := size_take here
       have most := size_take_le sh.messages.val (i.val + 1)
       have declared := fun x g => Declared.at (j := j.val) (x := x) (g := g) here
       have inside := (List.getElem?_eq_some_iff.mp here).1
-      dsimp only at hj count known ⊢
+      dsimp only at hj count known fields_count ⊢
       unfold guards.Shape.triggered_loop0_loop0.body
       mvcgen <;> grind)
-    (first, ⟨0, by decide⟩) ⟨by simp, by simpa using h.1, h.2⟩
+    (fs, first, ⟨0, by decide⟩) (by simpa using h)
     (by have := m.bound; simp only [LoopBound.steps]; grind)
   have walk := loop_total
-    (body := fun (s : alloc.vec.Vec descriptor.Permission × Std.Usize) =>
-      guards.Shape.triggered_loop0.body sh w s.1 s.2)
-    (fun s => s.2.val ≤ sh.messages.val.length ∧ s.1.val.length ≤ size (sh.messages.val.take s.2.val) ∧
-      ∀ g ∈ s.1.val, Declared sh.messages.val g)
-    (fun s => sh.messages.val.length - s.2.val)
-    (fun r => r.val.length ≤ size sh.messages.val ∧ ∀ g ∈ r.val, Declared sh.messages.val g)
+    (body := fun (s : alloc.vec.Vec (Std.Usize × Std.Usize) × alloc.vec.Vec descriptor.Permission × Std.Usize) =>
+      guards.Shape.triggered_loop0.body sh w s.1 s.2.1 s.2.2)
+    (fun s => s.2.2.val ≤ sh.messages.val.length ∧ s.2.1.val.length ≤ size (sh.messages.val.take s.2.2.val) ∧
+      (∀ g ∈ s.2.1.val, Declared sh.messages.val g) ∧ s.1.val.length ≤ size (sh.messages.val.take s.2.2.val))
+    (fun s => sh.messages.val.length - s.2.2.val)
+    (fun r => (r.1.val.length ≤ size sh.messages.val ∧ ∀ g ∈ r.1.val, Declared sh.messages.val g) ∧
+      r.2.val.length ≤ size sh.messages.val)
     (by
-      rintro ⟨gs, i⟩ ⟨hi, count, known⟩
+      rintro ⟨fs, gs, i⟩ ⟨hi, count, known, fields_count⟩
       have most := size_take_le sh.messages.val i.val
       have here : i.val < sh.messages.val.length → ∃ m, sh.messages.val[i.val]? = some m :=
         fun h => ⟨_, List.getElem?_eq_getElem h⟩
-      dsimp only at hi count known most here ⊢
+      dsimp only at hi count known fields_count most here ⊢
       unfold guards.Shape.triggered_loop0.body guards.Shape.triggered_loop0_loop0
       by_cases lt : i.val < sh.messages.val.length
       · obtain ⟨m, at_m⟩ := here lt
         have inner := inner i m at_m
         mvcgen [inner] <;> grind
       · mvcgen <;> grind)
-    (alloc.vec.Vec.new _, ⟨0, by decide⟩) (by simp) (by simp only [LoopBound.steps]; grind)
+    (fields, alloc.vec.Vec.new _, ⟨0, by decide⟩) (by simp [empty, size]) (by simp only [LoopBound.steps]; grind)
   unfold guards.Shape.triggered guards.Shape.triggered_loop0
   mvcgen [walk]
 
@@ -634,17 +666,17 @@ structure Fitting (s : guards.Selection) : Prop where
   masks : ∀ m ∈ s.masks.val, Short m.val
   populated : ∀ p, s.populated = some p → Short p.val
 
-/-- **Termination and bounds.** Choosing guards returns, and returns only guards
-    the shape declares, at most one for each member. -/
-@[spec] theorem select_spec (wr : guards.Writer) (s : guards.Selection) :
+/-- **Termination and bounds.** The guards and effective fields each fit within
+    the number of members in the shape. -/
+theorem select_bounded (wr : descriptor.Writer) (s : guards.Selection) :
     ⦃⌜Grounded wr.shape.messages.val ∧ Fitting s⌝⦄ guards.Writer.select wr s
-    ⦃⇓ r => ⌜r.guards.val.length ≤ size wr.shape.messages.val ∧
-      ∀ g ∈ r.guards.val, Declared wr.shape.messages.val g⌝⦄ := by
+    ⦃⇓ r => ⌜(r.guards.val.length ≤ size wr.shape.messages.val ∧
+      ∀ g ∈ r.guards.val, Declared wr.shape.messages.val g) ∧ r.fields.val.length ≤ size wr.shape.messages.val⌝⦄ := by
   refine total_iff.mpr fun ⟨good, fits⟩ => total (P := True) ?_ trivial
   have populated := fits.populated
   have none := Marked.none wr.shape.messages.val
   have walk := loop_total
-    (body := fun (s : core.slice.iter.Iter (alloc.vec.Vec name.Text) × guards.Written × Bool) =>
+    (body := fun (s : core.slice.iter.Iter (alloc.vec.Vec Str) × guards.Written × Bool) =>
       guards.Writer.select_loop.body wr s.1 s.2.1 s.2.2)
     (fun s => Marked wr.shape.messages.val s.2.1 ∧ ∀ m ∈ s.1.remaining, Short m.val)
     (fun s => s.1.remaining.length) (fun r => Marked wr.shape.messages.val r.1)
@@ -657,5 +689,14 @@ structure Fitting (s : guards.Selection) : Prop where
     (Nat.lt_succ_self _)
   unfold guards.Writer.select guards.Writer.select_loop
   mvcgen [walk] <;> grind
+
+@[spec] theorem select_spec (wr : descriptor.Writer) (s : guards.Selection) :
+    ⦃⌜Grounded wr.shape.messages.val ∧ Fitting s⌝⦄ guards.Writer.select wr s
+    ⦃⇓ r => ⌜r.guards.val.length ≤ size wr.shape.messages.val ∧
+      ∀ g ∈ r.guards.val, Declared wr.shape.messages.val g⌝⦄ :=
+  total_iff.mpr fun h => let ⟨r, run, bounded⟩ := total (select_bounded wr s) h; ⟨r, run, bounded.1⟩
+
+#print axioms select_bounded
+#print axioms select_spec
 
 end AuthzProof.GuardsTotal

@@ -1,5 +1,8 @@
 //! Service-relative names (§3.4). Never decode escapes or normalize Unicode here.
 
+use alloc::{string::String, vec::Vec};
+use core::{fmt, str::FromStr};
+
 pub(crate) fn equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -14,148 +17,52 @@ pub(crate) fn equal(left: &[u8], right: &[u8]) -> bool {
     true
 }
 
-/// An exact UTF-8 spelling from a descriptor, message or policy.
-#[derive(Clone)]
-pub struct Text(Vec<u8>);
-
-impl Text {
-    pub fn parse(bytes: &[u8]) -> Result<Self, NameError> {
-        if !valid_utf8(bytes) {
-            return Err(NameError::InvalidUtf8);
-        }
-        Ok(Self(bytes.to_vec()))
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub(crate) fn is(&self, bytes: &[u8]) -> bool {
-        equal(&self.0, bytes)
-    }
-
-    pub(crate) fn qualified(&self, member: &Text) -> Text {
-        if self.is_empty() {
-            return member.clone();
-        }
-        self.join(".", member)
-    }
-
-    pub(crate) fn join(&self, separator: &str, member: &Text) -> Text {
-        let mut bytes = self.0.clone();
-        bytes.extend_from_slice(separator.as_bytes());
-        bytes.extend_from_slice(member.as_bytes());
-        Text(bytes)
-    }
-
-    pub(crate) fn parts(&self) -> Vec<Text> {
-        let mut parts = Vec::new();
-        let mut part = Vec::new();
-        for &byte in self.as_bytes() {
-            if byte == b'/' {
-                parts.push(Text(part));
-                part = Vec::new();
-            } else {
-                part.push(byte);
-            }
-        }
-        parts.push(Text(part));
-        parts
-    }
-
-    pub(crate) fn title(&self) -> Text {
-        let mut bytes = Vec::new();
-        for &byte in self.as_bytes() {
-            if bytes.is_empty() && byte >= b'a' && byte <= b'z' {
-                bytes.push(byte - 32);
-            } else {
-                bytes.push(byte);
-            }
-        }
-        Text(bytes)
-    }
-
-    // A denial can echo a malformed client spelling. Keep it on one line
-    // and never truncate in the middle of a UTF-8 scalar.
-    pub(crate) fn diagnostic(&self) -> Text {
-        let mut out = Vec::new();
-        for &b in self.as_bytes() {
-            if out.len() >= 65_536 && (b < 128 || b >= 192) {
-                break;
-            }
-            match b {
-                b'\n' => out.extend_from_slice(b"\\n"),
-                b'\r' => out.extend_from_slice(b"\\r"),
-                b'\'' => out.extend_from_slice(b"\\'"),
-                b'\\' => out.extend_from_slice(b"\\\\"),
-                0..=31 | 127 => out.push(b'?'),
-                _ => out.push(b),
-            }
-        }
-        Text(out)
-    }
-
-    pub(crate) fn without_leading_dot(&self) -> Text {
-        if !self.is_empty() && self.0[0] == b'.' {
-            let (_, name) = self.as_bytes().split_at(1);
-            Text(name.to_vec())
-        } else {
-            self.clone()
-        }
-    }
-
-    /// Default ProtoJSON spelling of a descriptor field identifier.
-    pub(crate) fn json_name(&self) -> Text {
-        let mut word = Vec::new();
-        let mut upper = false;
-        for &byte in self.as_bytes() {
-            if byte == b'_' {
-                upper = true;
-            } else {
-                if upper && byte >= b'a' && byte <= b'z' {
-                    word.push(byte - 32);
-                } else {
-                    word.push(byte);
-                }
-                upper = false;
-            }
-        }
-        Text(word)
-    }
-}
-
-impl From<&str> for Text {
-    fn from(value: &str) -> Self {
-        Self(value.as_bytes().to_vec())
-    }
-}
-
-impl PartialEq for Text {
-    fn eq(&self, other: &Self) -> bool {
-        equal(&self.0, &other.0)
-    }
-}
-
-impl Eq for Text {}
-
-/// A canonical path in a single service. Only `root` can construct the
-/// synthetic root: the empty string is not a resource name.
+/// A relative path in one logical API. No segment is empty or a wildcard.
+///
+/// Use [`Name::root`] for the tagged service root. Its display spelling is
+/// empty, but an empty field on the wire never parses as the root.
+///
+/// ```
+/// use authz::Name;
+/// let team: Name = "companies/A/teams/B".parse()?;
+/// assert!(team.covers(&Name::parse("companies/A/teams/B/widgets/w1")?));
+/// assert!(!team.covers(&Name::parse("companies/A/teams/B2")?));
+/// # Ok::<(), authz::NameError>(())
+/// ```
 #[derive(Clone)]
 pub struct Name {
-    segments: Vec<Text>,
+    // Keep both views: comparisons traverse segments, while serialization
+    // and diagnostic disclosure need the original, unnormalized spelling.
+    path: String,
+    segments: Vec<String>,
 }
 
+/// Failure to read a service-relative path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NameError {
+    /// The spelling exceeds 65,536 bytes.
     TooLong,
+    /// The path has more than 256 segments.
     TooManySegments,
+    /// A byte input is not UTF-8.
     InvalidUtf8,
+    /// An empty segment, `.`, `..`, `-`, percent sign or backslash.
     InvalidSegment,
 }
+
+impl fmt::Display for NameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLong => "name exceeds 65536 bytes",
+            Self::TooManySegments => "name exceeds 256 segments",
+            Self::InvalidUtf8 => "name is not UTF-8",
+            Self::InvalidSegment => "name contains an empty or reserved segment",
+        })
+    }
+}
+
+impl core::error::Error for NameError {}
 
 pub(crate) fn valid_segment(segment: &[u8]) -> bool {
     match segment.len() {
@@ -172,112 +79,105 @@ pub(crate) fn valid_segment(segment: &[u8]) -> bool {
     true
 }
 
-// UTF-8 lead bytes constrain the next byte, excluding overlong encodings,
-// surrogates, and code points above U+10FFFF. Later continuations are 80..BF.
-pub(crate) fn valid_utf8(bytes: &[u8]) -> bool {
-    let mut remaining = 0u8;
-    let mut low = 0x80;
-    let mut high = 0xbf;
-    for &byte in bytes {
-        if remaining != 0 {
-            if byte < low || byte > high {
-                return false;
-            }
-            remaining -= 1;
-            low = 0x80;
-            high = 0xbf;
-        } else {
-            remaining = match byte {
-                0..=0x7f => 0,
-                0xc2..=0xdf => 1,
-                0xe0..=0xef => {
-                    if byte == 0xe0 {
-                        low = 0xa0;
-                    } else if byte == 0xed {
-                        high = 0x9f;
-                    }
-                    2
-                }
-                0xf0..=0xf4 => {
-                    if byte == 0xf0 {
-                        low = 0x90;
-                    } else if byte == 0xf4 {
-                        high = 0x8f;
-                    }
-                    3
-                }
-                _ => return false,
-            };
+// Preserve empty segments, including a trailing one. The offsets on either
+// side of an ASCII slash are always UTF-8 boundaries.
+pub(crate) fn parts(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    for &byte in s.as_bytes() {
+        if byte == b'/' {
+            let (_, suffix) = s.split_at(start);
+            let (part, _) = suffix.split_at(at - start);
+            out.push(String::from(part));
+            start = at + 1;
         }
+        at += 1;
     }
-    remaining == 0
+    let (_, last) = s.split_at(start);
+    out.push(String::from(last));
+    out
 }
 
 impl Name {
+    /// The service root. It carries no implicit authority.
+    #[must_use]
     pub fn root() -> Self {
         Self {
+            path: String::new(),
             segments: Vec::new(),
         }
     }
 
-    pub fn parse(bytes: &[u8]) -> Result<Self, NameError> {
+    /// Parse raw resource-name bytes without lossy replacement.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, NameError> {
         if bytes.len() > 65_536 {
             return Err(NameError::TooLong);
         }
-        if !valid_utf8(bytes) {
-            return Err(NameError::InvalidUtf8);
+        match core::str::from_utf8(bytes) {
+            Ok(path) => Self::parse(path),
+            Err(_) => Err(NameError::InvalidUtf8),
         }
-        let mut segments = Vec::new();
-        let mut current = Vec::new();
-        for &byte in bytes {
-            if byte == b'/' {
-                if !valid_segment(&current) {
-                    return Err(NameError::InvalidSegment);
-                }
-                if segments.len() == 255 {
-                    return Err(NameError::TooManySegments);
-                }
-                segments.push(Text(current));
-                current = Vec::new();
-            } else {
-                current.push(byte);
-            }
-        }
-        if !valid_segment(&current) {
-            return Err(NameError::InvalidSegment);
-        }
-        segments.push(Text(current));
-        Ok(Self { segments })
     }
 
-    pub fn segments(&self) -> &[Text] {
+    /// Parse a non-empty path. This checks the segment grammar, not whether
+    /// a particular API declares or stores a resource at this path.
+    pub fn parse(path: &str) -> Result<Self, NameError> {
+        if path.len() > 65_536 {
+            return Err(NameError::TooLong);
+        }
+        let segments = parts(path);
+        let mut depth = 0usize;
+        for segment in segments.iter() {
+            // The 256th slash already proves excess depth, regardless of
+            // the spelling of the following field.
+            if depth == 256 {
+                return Err(NameError::TooManySegments);
+            }
+            if !valid_segment(segment.as_bytes()) {
+                return Err(NameError::InvalidSegment);
+            }
+            depth += 1;
+        }
+        Ok(Self {
+            path: String::from(path),
+            segments,
+        })
+    }
+
+    /// The exact spelling, or `""` for the service root.
+    pub fn as_str(&self) -> &str {
+        &self.path
+    }
+
+    /// Take the spelling without copying.
+    pub fn into_string(self) -> String {
+        self.path
+    }
+
+    /// Path components in order, empty only at the root.
+    pub fn segments(&self) -> &[String] {
         &self.segments
     }
 
+    /// Whether this is the service root rather than a relative name.
     pub fn is_root(&self) -> bool {
         self.segments.is_empty()
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for part in self.segments() {
-            if !bytes.is_empty() {
-                bytes.push(b'/');
-            }
-            bytes.extend_from_slice(part.as_bytes());
-        }
-        bytes
-    }
-
     pub(crate) fn prefix(&self, len: usize) -> Name {
-        let mut segments = Vec::new();
+        let mut name = Self::root();
         for part in self.segments() {
-            if segments.len() == len {
+            if name.segments.len() == len {
                 break;
             }
-            segments.push(part.clone());
+            if !name.is_root() {
+                name.path.push_str("/");
+            }
+            name.path.push_str(part);
+            name.segments.push(part.clone());
         }
-        Name { segments }
+        name
     }
 
     /// Called only for a name that matched a declared resource pattern.
@@ -308,8 +208,69 @@ impl Name {
 
 impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {
-        self.segments.len() == other.segments.len() && self.covers(other)
+        self.path == other.path
     }
 }
 
 impl Eq for Name {}
+
+impl FromStr for Name {
+    type Err = NameError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.path)
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_root() {
+            return f.write_str("Name::root()");
+        }
+        f.write_str(&diagnostic(&self.path))
+    }
+}
+
+fn escape(byte: u8) -> Option<&'static str> {
+    match byte {
+        b'\n' => Some("\\n"),
+        b'\r' => Some("\\r"),
+        b'\'' => Some("\\'"),
+        b'\\' => Some("\\\\"),
+        0..=31 | 127 => Some("?"),
+        _ => None,
+    }
+}
+
+// A denial may echo an invalid spelling. Keep it on one line and avoid
+// breaking a UTF-8 scalar at the diagnostic length limit.
+pub(crate) fn diagnostic(value: &str) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    let mut end = 0;
+    for &b in value.as_bytes() {
+        if out.len() + (end - start) >= 65_536 && (b < 128 || b >= 192) {
+            break;
+        }
+        let Some(escaped) = escape(b) else {
+            end += 1;
+            continue;
+        };
+        let (_, tail) = value.split_at(start);
+        let (run, _) = tail.split_at(end - start);
+        out.push_str(run);
+        out.push_str(escaped);
+        end += 1;
+        start = end;
+    }
+    let (_, tail) = value.split_at(start);
+    let (run, _) = tail.split_at(end - start);
+    out.push_str(run);
+    out
+}

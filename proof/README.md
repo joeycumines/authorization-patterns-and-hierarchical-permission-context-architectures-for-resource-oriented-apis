@@ -20,7 +20,17 @@ The staged Aeneas gitlink is `2e0d312a` over `bd4f5e26`, `a0bd042e` and upstream
 `toolchain/patches/aeneas-stack-reduction.patch`. The Charon translator pin
 is `e9543fedb` over `a6031c2cc`, with delta
 `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
-`proof/extract.sh` compares each patch byte-for-byte with `git format-patch -1`.
+`proof/extract.sh` compares each of those patches byte-for-byte with `git format-patch -1`.
+The bounded collection, string and trait changes are an additional source
+overlay, not part of `2e0d312a`. Apply it **once**, before building, in a
+fresh checkout:
+
+```sh
+patch -d toolchain/aeneas -p1 < toolchain/patches/aeneas-bounded-collections.patch
+```
+
+Extraction compares the complete working-tree delta with the overlay,
+including its new files, without requiring that any changes be staged.
 `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
 same Charon commit. The Charon submodule may sit ahead of that pin only by
 changes to Charon's own tests, which the script also checks. Rebuild both tools from these sources before extracting;

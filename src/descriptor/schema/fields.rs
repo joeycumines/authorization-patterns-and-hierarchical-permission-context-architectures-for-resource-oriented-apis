@@ -1,5 +1,6 @@
-use super::{Column, Enum, Error, Extension, Message, Record, Schema, contains, local, type_name};
-use crate::Text;
+use super::{Column, Enum, Error, Extension, Message, Record, Schema, local, type_name};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 /// Defaults for the two accepted revisions differ in scalar presence.
 /// Message and field overrides affect descendants, never siblings.
@@ -49,7 +50,7 @@ impl Features {
 }
 
 struct Declaration {
-    parent: Text,
+    parent: String,
     features: Features,
     record: Record,
 }
@@ -58,7 +59,7 @@ impl Column {
     fn read(
         r: &Record,
         inherited: Features,
-        oneofs: &[Text],
+        oneofs: &[String],
         proto3: bool,
         extension: bool,
     ) -> Result<Self, Error> {
@@ -113,7 +114,7 @@ impl Column {
         let json_name = if r.has_bytes(10) {
             r.string(10)?
         } else {
-            name.json_name()
+            crate::json::field_name(&name)
         };
         Ok(Self {
             name,
@@ -131,11 +132,11 @@ impl Column {
     }
 }
 
-fn oneofs(record: &Record) -> Result<Vec<Text>, Error> {
+fn oneofs(record: &Record) -> Result<Vec<String>, Error> {
     let mut names = Vec::new();
     for declaration in record.messages(8)?.iter() {
         let name = local(declaration)?;
-        if contains(&names, &name) {
+        if names.contains(&name) {
             return Err(Error::DuplicateSymbol);
         }
         names.push(name);
@@ -169,7 +170,7 @@ fn columns(record: &Record, features: Features, proto3: bool) -> Result<Vec<Colu
         if r.number(17) != 0 {
             synthetic_membership(&declarations, r.number(9))?;
         }
-        if duplicate_column(&columns, &column) || contains(&oneofs, &column.name) {
+        if duplicate_column(&columns, &column) || oneofs.contains(&column.name) {
             return Err(Error::DuplicateSymbol);
         }
         columns.push(column);
@@ -188,7 +189,7 @@ fn duplicate_column(columns: &[Column], field: &Column) -> bool {
 
 fn enqueue(
     next: &mut Vec<Declaration>,
-    parent: &Text,
+    parent: &String,
     features: Features,
     record: &Record,
     number: u32,
@@ -209,13 +210,13 @@ impl Schema {
     pub(super) fn read_types(
         &mut self,
         file: usize,
-        package: &Text,
+        package: &String,
         record: &Record,
         base: Features,
         proto3: bool,
     ) -> Result<(), Error> {
         self.read_enums(package, record, 5, base)?;
-        self.read_extensions(file, record, 7, base, proto3)?;
+        self.read_extensions(file, package, record, 7, base, proto3)?;
         let mut level = Vec::new();
         enqueue(&mut level, package, base, record, 4)?;
         let mut depth = 0;
@@ -242,14 +243,14 @@ impl Schema {
             if depth == 64 && r.has_bytes(3) {
                 return Err(Error::TooDeep);
             }
-            let name = declaration.parent.qualified(&local(r)?);
+            let name = super::super::qualified(&declaration.parent, &local(r)?);
             self.check_symbol(&name)?;
             let options = r.merged(7)?;
             let features = declaration.features.inherit(&options, 12)?;
             let fields = columns(r, features, proto3)?;
             enqueue(&mut next, &name, features, r, 3)?;
             self.read_enums(&name, r, 4, base)?;
-            self.read_extensions(file, r, 6, features, proto3)?;
+            self.read_extensions(file, &name, r, 6, features, proto3)?;
             self.messages.push(Message {
                 file,
                 name,
@@ -263,13 +264,13 @@ impl Schema {
 
     fn read_enums(
         &mut self,
-        parent: &Text,
+        parent: &String,
         record: &Record,
         tag: u32,
         base: Features,
     ) -> Result<(), Error> {
         for r in record.messages(tag)?.iter() {
-            let name = parent.qualified(&local(r)?);
+            let name = super::super::qualified(parent, &local(r)?);
             self.check_symbol(&name)?;
             let features = base.inherit(&r.merged(3)?, 7)?;
             self.enums.push(Enum {
@@ -284,23 +285,26 @@ impl Schema {
     fn read_extensions(
         &mut self,
         file: usize,
+        parent: &str,
         record: &Record,
         tag: u32,
         features: Features,
         proto3: bool,
     ) -> Result<(), Error> {
         for r in record.messages(tag)?.iter() {
+            let field = Column::read(r, features, &[], proto3, true)?;
             self.extensions.push(Extension {
                 file,
+                symbol: super::super::qualified(parent, &field.name),
                 target: type_name(r, 2)?,
-                field: Column::read(r, features, &[], proto3, true)?,
+                field,
             });
         }
         Ok(())
     }
 }
 
-fn enum_values(r: &Record) -> Result<Vec<(Text, i32)>, Error> {
+fn enum_values(r: &Record) -> Result<Vec<(String, i32)>, Error> {
     let mut values = Vec::new();
     for entry in r.messages(2)?.iter() {
         let Some(number) = entry.integer(2) else {

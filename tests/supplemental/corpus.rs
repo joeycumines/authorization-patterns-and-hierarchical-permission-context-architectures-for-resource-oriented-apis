@@ -2,10 +2,6 @@
 //! tests. Expectations come from the written contracts and fixtures, never
 //! from replaying old verdict labels.
 
-use serde_json::{Value, json};
-
-use crate::support::base_response_json;
-
 pub const SEGMENTS: &[(&str, bool)] = &[
     ("", false),
     (".", false),
@@ -531,19 +527,35 @@ pub const TIMESTAMPS: &[TimestampCase] = &[
     },
 ];
 
+// Keep these as wire text: a JSON object builder would lose duplicate
+// members and could normalize the number spellings we want to exercise.
+const ANCHOR: &str = r#"{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[{"keySet":1,"kind":"ALLOW","scope":{"resource":"companies/A/teams/B/widgets/w1"},"holes":[]}]}"#;
+const KEY_SETS: &str = r#"[{"id":1,"keys":["widgets.get"]}]"#;
+const EXPIRY: &str = r#""expireTime":"2099-01-01T00:00:00Z","#;
+
+fn envelope() -> String {
+    format!(
+        r#"{{"service":"widgets.example","descriptorEtag":"\"d\"","subjectContextId":"alice","snapshotToken":"v1:auth:1:1",{EXPIRY}"profile":"PROFILE_SCOPED_CLAIMS","keySets":{KEY_SETS},"contexts":[{ANCHOR}]}}"#
+    )
+}
+
 /// `(label, reply JSON, whole-reply accepted)` for the grouped context codec.
 /// The valid baseline comes from one envelope and individual traps modify or
 /// replace a single member.
 pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
-    let base = base_response_json();
-    let text = |value: &Value| serde_json::to_string(value).expect("json");
-    let with = |edit: &dyn Fn(&mut Value)| {
-        let mut value = base.clone();
-        edit(&mut value);
-        text(&value)
+    let base = envelope();
+    let with = |field: &str, replacement: &str| {
+        assert_eq!(
+            base.matches(field).count(),
+            1,
+            "ambiguous fixture edit: {field}"
+        );
+        base.replace(field, replacement)
     };
+    let id = |value: &str| with(r#""id":1"#, &format!(r#""id":{value}"#));
+    let profile = |value: &str| with(r#""PROFILE_SCOPED_CLAIMS""#, value);
     let mut out: Vec<(&'static str, String, bool)> = Vec::new();
-    out.push(("baseline", text(&base), true));
+    out.push(("baseline", base.clone(), true));
     out.push((
         "duplicate field spelling",
         r#"{"service":"widgets.example","descriptorEtag":"a","descriptor_etag":"b","subjectContextId":"u","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS"}"#.to_owned(),
@@ -551,64 +563,37 @@ pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
     ));
     out.push((
         "quoted exponent id",
-        with(&|v| {
-            v["keySets"][0]["id"] = json!("1e2");
-            v["contexts"][0]["claims"][0]["keySet"] = json!("100");
-        }),
+        id(r#""1e2""#).replace(r#""keySet":1"#, r#""keySet":"100""#),
         true,
     ));
-    out.push((
-        "fractional id",
-        with(&|v| v["keySets"][0]["id"] = json!("1.00000000000000001")),
-        false,
-    ));
-    out.push((
-        "over-int32 id",
-        with(&|v| v["keySets"][0]["id"] = json!("214748364800e-2")),
-        false,
-    ));
-    out.push((
-        "null context element",
-        with(&|v| v["contexts"] = json!([null])),
-        false,
-    ));
+    out.push(("fractional id", id(r#""1.00000000000000001""#), false));
+    out.push(("over-int32 id", id(r#""214748364800e-2""#), false));
+    out.push(("null context element", with(ANCHOR, "null"), false));
     out.push((
         "null expire time",
-        with(&|v| v["expireTime"] = Value::Null),
+        with(EXPIRY, r#""expireTime":null,"#),
         false,
     ));
     out.push((
         "unsorted key set",
-        with(&|v| v["keySets"][0]["keys"] = json!(["widgets.list", "widgets.get"])),
+        with(r#""widgets.get""#, r#""widgets.list","widgets.get""#),
         false,
     ));
     out.push((
         "duplicate key set key",
-        with(&|v| v["keySets"][0]["keys"] = json!(["widgets.get", "widgets.get"])),
+        with(r#""widgets.get""#, r#""widgets.get","widgets.get""#),
         false,
     ));
-    out.push((
-        "zero key set id",
-        with(&|v| v["keySets"][0]["id"] = json!(0)),
-        false,
-    ));
+    out.push(("zero key set id", id("0"), false));
     out.push((
         "duplicate key set id",
-        with(&|v| {
-            v["keySets"] = json!([
-                {"id": 1, "keys": ["widgets.get"]},
-                {"id": 1, "keys": []}
-            ]);
-        }),
+        with(
+            KEY_SETS,
+            r#"[{"id":1,"keys":["widgets.get"]},{"id":1,"keys":[]}]"#,
+        ),
         false,
     ));
-    out.push((
-        "missing key set id",
-        with(&|v| {
-            v["keySets"] = json!([{"keys": ["widgets.get"]}]);
-        }),
-        false,
-    ));
+    out.push(("missing key set id", with(r#""id":1,"#, ""), false));
     out.push((
         "duplicate key-set id member",
         r#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"id":2,"keys":["widgets.get"]}],"contexts":[]}"#.to_owned(),
@@ -621,131 +606,81 @@ pub fn response_json_cases() -> Vec<(&'static str, String, bool)> {
     ));
     out.push((
         "duplicate anchor",
-        with(&|v| {
-            let first = v["contexts"][0].clone();
-            v["contexts"] = json!([first.clone(), first]);
-        }),
+        with(ANCHOR, &format!("{ANCHOR},{ANCHOR}")),
         false,
     ));
     out.push((
         "requested anchor in two contexts",
-        with(&|v| {
-            v["contexts"] = json!([
+        with(ANCHOR, r#"
                 {"anchor":{"resource":"widgets/w1"},"requestedAnchors":[{"resource":"widgets/A"}],"claims":[]},
                 {"anchor":{"resource":"widgets/w2"},"requestedAnchors":[{"resource":"widgets/A"}],"claims":[]}
-            ]);
-        }),
+            "#),
         false,
     ));
-    out.push((
-        "unknown claim kind",
-        with(&|v| v["contexts"][0]["claims"][0]["kind"] = json!("FUTURE")),
-        true,
-    ));
+    out.push(("unknown claim kind", with("ALLOW", "FUTURE"), true));
     out.push((
         "unknown envelope field",
-        with(&|v| v["futureField"] = json!({"nested": true})),
+        with(
+            r#""service":"#,
+            r#""futureField":{"nested":true},"service":"#,
+        ),
         true,
     ));
-    out.push((
-        "quoted id leading space",
-        with(&|v| v["keySets"][0]["id"] = json!(" 1")),
-        false,
-    ));
-    out.push((
-        "quoted id trailing space",
-        with(&|v| v["keySets"][0]["id"] = json!("1 ")),
-        false,
-    ));
-    out.push((
-        "quoted integral float id",
-        with(&|v| v["keySets"][0]["id"] = json!("1.0")),
-        true,
-    ));
-    out.push((
-        "quoted leading zero id",
-        with(&|v| v["keySets"][0]["id"] = json!("01")),
-        false,
-    ));
+    out.push(("quoted id leading space", id(r#"" 1""#), false));
+    out.push(("quoted id trailing space", id(r#""1 ""#), false));
+    out.push(("quoted integral float id", id(r#""1.0""#), true));
+    out.push(("quoted leading zero id", id(r#""01""#), false));
     out.push((
         "unquoted exponent id",
         r#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1e2,"keys":["widgets.get"]}],"contexts":[]}"#.to_owned(),
         true,
     ));
-    out.push((
-        "quoted plus id",
-        with(&|v| v["keySets"][0]["id"] = json!("+1")),
-        false,
-    ));
-    out.push((
-        "quoted max int32 id",
-        with(&|v| v["keySets"][0]["id"] = json!("2147483647")),
-        true,
-    ));
-    out.push((
-        "quoted over int32 id",
-        with(&|v| v["keySets"][0]["id"] = json!("2147483648")),
-        false,
-    ));
-    out.push((
-        "unquoted fractional id",
-        with(&|v| v["keySets"][0]["id"] = json!(1.5)),
-        false,
-    ));
+    out.push(("quoted plus id", id(r#""+1""#), false));
+    out.push(("quoted max int32 id", id(r#""2147483647""#), true));
+    out.push(("quoted over int32 id", id(r#""2147483648""#), false));
+    out.push(("unquoted fractional id", id("1.5"), false));
     out.push((
         "single value for repeated key sets",
-        with(&|v| v["keySets"] = json!({"id": 1, "keys": ["widgets.get"]})),
+        with(KEY_SETS, r#"{"id":1,"keys":["widgets.get"]}"#),
         false,
     ));
-    out.push((
-        "null repeated key sets",
-        with(&|v| v["keySets"] = Value::Null),
-        true,
-    ));
+    out.push(("null repeated key sets", with(KEY_SETS, "null"), true));
     out.push((
         "lowercase profile name",
-        with(&|v| v["profile"] = json!("profile_scoped_claims")),
+        profile(r#""profile_scoped_claims""#),
         false,
     ));
-    out.push(("profile zero", with(&|v| v["profile"] = json!(0)), false));
-    out.push(("profile null", with(&|v| v["profile"] = Value::Null), false));
+    out.push(("profile zero", profile("0"), false));
+    out.push(("profile null", profile("null"), false));
     out.push((
         "unknown context field",
-        with(&|v| v["contexts"][0]["futureField"] = json!(1)),
+        with(r#""anchor":"#, r#""futureField":1,"anchor":"#),
         true,
     ));
     out.push((
         "unknown claim field",
-        with(&|v| v["contexts"][0]["claims"][0]["futureField"] = json!([1, 2])),
+        with(r#""kind":"#, r#""futureField":[1,2],"kind":"#),
         true,
     ));
     out.push((
         "unknown key set field",
-        with(&|v| v["keySets"][0]["futureField"] = json!({"x": 1})),
+        with(r#""keys":"#, r#""futureField":{"x":1},"keys":"#),
         true,
     ));
     out.push((
         "unknown permission key",
-        with(&|v| {
-            v["keySets"][0]["keys"] = json!(["future.get"]);
-        }),
+        with("widgets.get", "future.get"),
         true,
     ));
-    out.push((
-        "missing expire time",
-        with(&|v| {
-            v.as_object_mut().unwrap().remove("expireTime");
-        }),
-        false,
-    ));
+    out.push(("missing expire time", with(EXPIRY, ""), false));
     out.push((
         "lowercase timestamp separator",
-        with(&|v| v["expireTime"] = json!("2099-01-01t00:00:00Z")),
+        timestamp_response_json("2099-01-01t00:00:00Z"),
         false,
     ));
     out.push((
         "numeric timestamp offset",
-        with(&|v| v["expireTime"] = json!("2099-01-01T01:00:00+01:00")),
+        timestamp_response_json("2099-01-01T01:00:00+01:00"),
         true,
     ));
     out.push((
@@ -764,9 +699,12 @@ pub fn response_json_seeds() -> Vec<Vec<u8>> {
 }
 
 pub fn timestamp_response_json(value: &str) -> String {
-    let mut base: Value = base_response_json();
-    base["expireTime"] = json!(value);
-    serde_json::to_string(&base).expect("json")
+    assert!(
+        value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.:+".contains(&b))
+    );
+    envelope().replace("2099-01-01T00:00:00Z", value)
 }
 
 pub const GATEWAY_INVALID_SEGMENTS: &[&str] = &[

@@ -1,6 +1,7 @@
 module
-public import AuthzProof.CatalogRegisterMethods
-public import AuthzProof.FieldGuards
+public import AuthzProof.Pattern
+public import AuthzProof.Primitives
+public import AuthzProof.ShapeBound
 
 /-! # Key, guard, service-option and method/requirement registration laws
 
@@ -29,15 +30,14 @@ private theorem usize_ne_iff (a b : Std.Usize) :
   simp only [bne_iff_ne]
   exact ⟨fun h hv => h (UScalar.val_inj hv), fun h he => h (congrArg UScalar.val he)⟩
 
-private theorem textEqExact (a b : name.Text) :
-    name.Text.Insts.CoreCmpPartialEqText.eq a b = .ok (decide (a = b)) :=
+private theorem textEqExact (a b : Str) :
+    alloc.string.String.eq a b = .ok (decide (a = b)) :=
   AuthzProof.textEquality a b
 
-private theorem textNeExact (a b : name.Text) :
-    core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText a b =
+private theorem textNeExact (a b : Str) :
+    core.cmp.PartialEq.ne.trait_default alloc.string.PartialEqString a b =
       .ok (decide (a ≠ b)) := by
-  rw [AuthzProof.Primitives.trait_ne_exact]
-  simp only [textEqExact]
+  rw [stringNe]
   by_cases h : a = b <;> simp [h]
 
 private theorem bool_bne_true_of_ne {a b : Bool} (h : a ≠ b) : (a != b) = true := by
@@ -46,20 +46,20 @@ private theorem bool_bne_true_of_ne {a b : Bool} (h : a ≠ b) : (a != b) = true
 private theorem bool_bne_false_of_eq {a b : Bool} (h : a = b) : (a != b) = false := by
   subst b; cases a <;> rfl
 
-private theorem textEq_true_of_eq {a b : name.Text} (h : a = b) :
-    name.Text.Insts.CoreCmpPartialEqText.eq a b = .ok true := by
+private theorem textEq_true_of_eq {a b : Str} (h : a = b) :
+    alloc.string.String.eq a b = .ok true := by
   rw [textEqExact, decide_eq_true h]
 
-private theorem textEq_false_of_ne {a b : name.Text} (h : a ≠ b) :
-    name.Text.Insts.CoreCmpPartialEqText.eq a b = .ok false := by
+private theorem textEq_false_of_ne {a b : Str} (h : a ≠ b) :
+    alloc.string.String.eq a b = .ok false := by
   rw [textEqExact, decide_eq_false h]
 
-private theorem textNe_true_of_ne {a b : name.Text} (h : a ≠ b) :
-    core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText a b = .ok true := by
+private theorem textNe_true_of_ne {a b : Str} (h : a ≠ b) :
+    core.cmp.PartialEq.ne.trait_default alloc.string.PartialEqString a b = .ok true := by
   rw [textNeExact, decide_eq_true h]
 
-private theorem textNe_false_of_eq {a b : name.Text} (h : a = b) :
-    core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText a b = .ok false := by
+private theorem textNe_false_of_eq {a b : Str} (h : a = b) :
+    core.cmp.PartialEq.ne.trait_default alloc.string.PartialEqString a b = .ok false := by
   rw [textNeExact, decide_eq_false (by simp [h])]
 
 private theorem accessClassEq_true_of_eq {a b : descriptor.AccessClass} (h : a = b) :
@@ -278,7 +278,7 @@ private theorem merge_one_pattern_loop_spec (existing : alloc.vec.Vec domain.Pat
       have hovP : AuthzProof.Hierarchy.Overlaps prior pattern := hobs.mp rfl
       have hlen : prior.atoms.val.length = pattern.atoms.val.length := hovP.1
       have hlenU : alloc.vec.Vec.len prior.atoms = alloc.vec.Vec.len pattern.atoms :=
-        UScalar.val_inj hlen
+        UScalar.val_inj (by simpa using hlen)
       have hbody : descriptor.register.merge_one_pattern_loop.body existing pattern
           ⟨prior :: rest⟩ = .ok (.done (.Ok (), existing)) := by
         simp [descriptor.register.merge_one_pattern_loop.body, IteratorSliceIter.next_cons,
@@ -881,7 +881,7 @@ private theorem add_kv_body_cont (keys : alloc.vec.Vec descriptor.Key)
     (hne : (keys.val[i.val]'hlt).permission.key ≠ permission.key) :
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.cont ⟨i.val + 1, add_kv_next_val i hlt⟩) := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have heq := textEq_false_of_ne hne
   have hbound : i.val + (⟨1, by decide⟩ : Std.Usize).val < UScalarTy.Usize.size := by
@@ -899,7 +899,7 @@ private theorem add_kv_body_conflict_res (keys : alloc.vec.Vec descriptor.Key)
     (hrt : (keys.val[i.val]'hlt).permission.resource_type ≠ permission.resource_type) :
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.done (.Err descriptor.RegistrationError.ConflictingPermission, keys)) := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have hkeq := textEq_true_of_eq hkey
   have hne := textNe_true_of_ne hrt
@@ -914,7 +914,7 @@ private theorem add_kv_body_conflict_class (keys : alloc.vec.Vec descriptor.Key)
     (hcl : (keys.val[i.val]'hlt).permission.class ≠ permission.class) :
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.done (.Err descriptor.RegistrationError.ConflictingPermission, keys)) := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have hkeq := textEq_true_of_eq hkey
   have hrtne := textNe_false_of_eq hrt
@@ -932,7 +932,7 @@ private theorem add_kv_body_conflict_explicit (keys : alloc.vec.Vec descriptor.K
     (hex : (keys.val[i.val]'hlt).permission.explicit_only ≠ permission.explicit_only) :
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.done (.Err descriptor.RegistrationError.ConflictingPermission, keys)) := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have hkeq := textEq_true_of_eq hkey
   have hrtne := textNe_false_of_eq hrt
@@ -956,7 +956,7 @@ private theorem add_kv_body_merge_ok (keys : alloc.vec.Vec descriptor.Key)
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.done (.Ok (),
         keys.set i { (keys.val[i.val]'hlt) with patterns := merged })) := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have hidxmut := add_kv_index_mut keys i hlt
   have hkeq := textEq_true_of_eq hkey
@@ -982,7 +982,7 @@ private theorem add_kv_body_merge_err (keys : alloc.vec.Vec descriptor.Key)
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.done (.Err descriptor.RegistrationError.ConflictingPatterns,
         keys.set i { (keys.val[i.val]'hlt) with patterns := merged })) := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have hidxmut := add_kv_index_mut keys i hlt
   have hkeq := textEq_true_of_eq hkey
@@ -1006,7 +1006,7 @@ private theorem add_kv_body_merge_fail (keys : alloc.vec.Vec descriptor.Key)
       (keys.val[i.val]'hlt).patterns patterns = .fail .maximumSizeExceeded) :
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .fail .maximumSizeExceeded := by
-  have hltU : i < alloc.vec.Vec.len keys := by change i.val < keys.val.length; exact hlt
+  have hltU : i < alloc.vec.Vec.len keys := ShapeBound.below.mpr hlt
   have hidx := add_kv_index keys i hlt
   have hidxmut := add_kv_index_mut keys i hlt
   have hkeq := textEq_true_of_eq hkey
@@ -1028,7 +1028,7 @@ private theorem add_kv_body_push_ok (keys : alloc.vec.Vec descriptor.Key)
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .ok (.done (.Ok (), out)) := by
   have hnot : ¬ i < alloc.vec.Vec.len keys := by
-    change ¬ i.val < keys.val.length; omega
+    exact mt ShapeBound.below.mp (by omega)
   have hcl := permissionClone permission
   have htv := textSliceToVec patterns
   unfold descriptor.register.add_key_value_loop.body
@@ -1042,7 +1042,7 @@ private theorem add_kv_body_push_fail (keys : alloc.vec.Vec descriptor.Key)
     descriptor.register.add_key_value_loop.body keys permission patterns i =
       .fail .maximumSizeExceeded := by
   have hnot : ¬ i < alloc.vec.Vec.len keys := by
-    change ¬ i.val < keys.val.length; omega
+    exact mt ShapeBound.below.mp (by omega)
   have hcl := permissionClone permission
   have htv := textSliceToVec patterns
   unfold descriptor.register.add_key_value_loop.body
@@ -1107,7 +1107,7 @@ private theorem add_key_value_loop_run (keys : alloc.vec.Vec descriptor.Key)
                         { (keys.val[i.val]'hlt) with patterns := merged }),
                       by omega, Runs.done hstep, ?_⟩
                     exact .mergeOk i.val hlt merged _ pre hkey ⟨hrt, hcl, hex⟩
-                      hrelMerge rfl
+                      hrelMerge (Slice.set_val _ _ _)
                   | Err e =>
                     rw [hm] at hrelMerge
                     have he := mergePatternsRel_err_eq hrelMerge
@@ -1118,7 +1118,7 @@ private theorem add_key_value_loop_run (keys : alloc.vec.Vec descriptor.Key)
                         keys.set i { (keys.val[i.val]'hlt) with patterns := merged }),
                       by omega, Runs.done hstep, ?_⟩
                     exact .mergeErr i.val hlt merged _ pre hkey ⟨hrt, hcl, hex⟩
-                      hrelMerge rfl
+                      hrelMerge (Slice.set_val _ _ _)
             · -- explicit_only disagreement
               have hstep := add_kv_body_conflict_explicit keys permission patterns i hlt
                 hkey hrt hcl hex
@@ -1236,68 +1236,20 @@ private theorem parentOf_unique {p q1 q2 : domain.Pattern}
   cases q1; cases q2; simp only at ha; subst ha; rfl
 
 private theorem pattern_parent_exact (p : domain.Pattern) :
-    ∃ q, descriptor.geometry.Pattern.parent p = .ok q ∧ ParentOf p q :=
+    ∃ q, domain.Pattern.parent p = .ok q ∧ ParentOf p q :=
   ⟨_, pattern_parent p, rfl⟩
 
-private theorem parent_dup_loop_spec (parent : domain.Pattern) (xs : List domain.Pattern) :
-    ∃ b, descriptor.register.parent_patterns_loop0_loop0 ⟨xs⟩ parent = .ok b ∧
-      (b = true ↔ ∃ q ∈ xs, AuthzProof.Hierarchy.Overlaps q parent) := by
-  induction xs with
-  | nil =>
-    have hbody : descriptor.register.parent_patterns_loop0_loop0.body parent ⟨[]⟩ =
-        .ok (.done false) := by
-      unfold descriptor.register.parent_patterns_loop0_loop0.body
-      simp [IteratorSliceIter.next_nil]
-    have hloop : descriptor.register.parent_patterns_loop0_loop0 ⟨[]⟩ parent = .ok false := by
-      unfold descriptor.register.parent_patterns_loop0_loop0
-      exact iter_loop_nil_done
-        (fun it => descriptor.register.parent_patterns_loop0_loop0.body parent it)
-        false hbody
-    exact ⟨false, hloop, by simp⟩
-  | cons q qs ih =>
-    obtain ⟨ob, hob, hobs⟩ := AuthzProof.Hierarchy.pattern_overlaps q parent
-    cases ob with
-    | true =>
-      have hov := hobs.mp rfl
-      have hbody : descriptor.register.parent_patterns_loop0_loop0.body parent ⟨q :: qs⟩ =
-          .ok (.done true) := by
-        simp [descriptor.register.parent_patterns_loop0_loop0.body,
-          IteratorSliceIter.next_cons, hob]
-      have hloop : descriptor.register.parent_patterns_loop0_loop0 ⟨q :: qs⟩ parent =
-          .ok true := by
-        unfold descriptor.register.parent_patterns_loop0_loop0
-        exact iter_loop_cons_done
-          (fun it => descriptor.register.parent_patterns_loop0_loop0.body parent it)
-          q qs true hbody
-      refine ⟨true, hloop, ?_⟩
-      simp only [true_iff]
-      exact ⟨q, List.mem_cons_self, hov⟩
-    | false =>
-      have hovN : ¬ AuthzProof.Hierarchy.Overlaps q parent := by
-        intro h
-        have hfalse := hobs.mpr h
-        exact Bool.noConfusion hfalse
-      have hbody : descriptor.register.parent_patterns_loop0_loop0.body parent ⟨q :: qs⟩ =
-          .ok (.cont ⟨qs⟩) := by
-        simp [descriptor.register.parent_patterns_loop0_loop0.body,
-          IteratorSliceIter.next_cons, hob]
-      have hloop : descriptor.register.parent_patterns_loop0_loop0 ⟨q :: qs⟩ parent =
-          descriptor.register.parent_patterns_loop0_loop0 ⟨qs⟩ parent := by
-        unfold descriptor.register.parent_patterns_loop0_loop0
-        exact iter_loop_cons_cont
-          (fun it => descriptor.register.parent_patterns_loop0_loop0.body parent it)
-          q qs hbody
-      obtain ⟨b, hb, hspec⟩ := ih
-      refine ⟨b, by rw [hloop]; exact hb, ?_⟩
-      rw [hspec]
-      constructor
-      · intro h; obtain ⟨x, hx, hov⟩ := h
-        exact ⟨x, List.mem_cons_of_mem q hx, hov⟩
-      · intro h
-        obtain ⟨x, hx, hov⟩ := h
-        rcases List.mem_cons.mp hx with rfl | hmem
-        · exact (hovN hov).elim
-        · exact ⟨x, hmem, hov⟩
+theorem parent_duplicate (parent : domain.Pattern) (ps : Slice domain.Pattern) :
+    ∃ b, domain.overlaps_any ps parent = .ok b ∧
+      (b = true ↔ ∃ q ∈ ps.val, Hierarchy.Overlaps q parent) := by
+  refine Scan.any (domain.overlaps_any_loop.body parent) (fun q => Hierarchy.Overlaps q parent)
+    rfl ?_ ps.val
+  intro q qs
+  obtain ⟨b,run,iff⟩ := Hierarchy.pattern_overlaps q parent
+  cases b with
+  | true => exact .inl ⟨iff.mp rfl, by simp [domain.overlaps_any_loop.body,run]⟩
+  | false => exact .inr ⟨fun h => Bool.false_ne_true (iff.mpr h),
+      by simp [domain.overlaps_any_loop.body,run]⟩
 
 inductive ParentFold : List domain.Pattern → List domain.Pattern → List domain.Pattern → Prop
   | nil (out) : ParentFold [] out out
@@ -1426,7 +1378,7 @@ private theorem parent_patterns_loop_run (xs : List domain.Pattern)
     (out : alloc.vec.Vec domain.Pattern) :
     ∃ (steps : Nat) (r : Result (alloc.vec.Vec domain.Pattern)),
       steps ≤ xs.length + 1 ∧
-      Runs (fun (iter1, out1) => descriptor.register.parent_patterns_loop0.body iter1 out1)
+      Runs (fun (iter1, out1) => domain.parents_loop.body iter1 out1)
         (⟨xs⟩, out) steps r ∧
       (match r with
        | .ok final => ParentFold xs out.val final.val
@@ -1434,22 +1386,22 @@ private theorem parent_patterns_loop_run (xs : List domain.Pattern)
        | .exhausted => False) := by
   induction xs generalizing out with
   | nil =>
-    have hbody : descriptor.register.parent_patterns_loop0.body ⟨[]⟩ out =
+    have hbody : domain.parents_loop.body ⟨[]⟩ out =
         .ok (.done out) := by
-      unfold descriptor.register.parent_patterns_loop0.body
+      unfold domain.parents_loop.body
       simp [IteratorSliceIter.next_nil]
     refine ⟨1, .ok out, by simp, Runs.done hbody, ?_⟩
     simp [ParentFold.nil]
   | cons p rest ih =>
     obtain ⟨parent, hparent, hpParent⟩ := pattern_parent_exact p
-    obtain ⟨b, hb, hbspec⟩ := parent_dup_loop_spec parent out.val
+    obtain ⟨b, hb, hbspec⟩ := parent_duplicate parent out
     cases b with
     | true =>
       have hdup : ∃ q ∈ out.val, AuthzProof.Hierarchy.Overlaps q parent := hbspec.mp rfl
-      have hbody : descriptor.register.parent_patterns_loop0.body ⟨p :: rest⟩ out =
+      have hbody : domain.parents_loop.body ⟨p :: rest⟩ out =
           .ok (.cont (⟨rest⟩, out)) := by
-        simp [descriptor.register.parent_patterns_loop0.body, IteratorSliceIter.next_cons,
-          hparent, hb, core.slice.Slice.iter, alloc.vec.Vec.deref]
+        simp [domain.parents_loop.body, IteratorSliceIter.next_cons,
+          hparent, hb, alloc.vec.Vec.deref]
       obtain ⟨steps, r, bound, run, rel⟩ := ih out
       refine ⟨steps + 1, r, ?_, ?_, ?_⟩
       · simp only [List.length_cons]; omega
@@ -1471,10 +1423,10 @@ private theorem parent_patterns_loop_run (xs : List domain.Pattern)
           have hb := out1.bound
           rw [hv] at hb
           simpa using hb
-        have hbody : descriptor.register.parent_patterns_loop0.body ⟨p :: rest⟩ out =
+        have hbody : domain.parents_loop.body ⟨p :: rest⟩ out =
             .ok (.cont (⟨rest⟩, out1)) := by
-          simp [descriptor.register.parent_patterns_loop0.body, IteratorSliceIter.next_cons,
-            hparent, hb, hpush, core.slice.Slice.iter, alloc.vec.Vec.deref]
+          simp [domain.parents_loop.body, IteratorSliceIter.next_cons,
+            hparent, hb, hpush, alloc.vec.Vec.deref]
         obtain ⟨steps, r, bound, run, rel⟩ := ih out1
         refine ⟨steps + 1, r, ?_, ?_, ?_⟩
         · simp only [List.length_cons]; omega
@@ -1493,10 +1445,10 @@ private theorem parent_patterns_loop_run (xs : List domain.Pattern)
         have hf := alloc.vec.Vec.push_eq_fail_iff.mp hpush
         cases hf.2
         have hpush' : alloc.vec.Vec.push out parent = .fail .maximumSizeExceeded := hpush
-        have hbody : descriptor.register.parent_patterns_loop0.body ⟨p :: rest⟩ out =
+        have hbody : domain.parents_loop.body ⟨p :: rest⟩ out =
             .fail .maximumSizeExceeded := by
-          simp [descriptor.register.parent_patterns_loop0.body, IteratorSliceIter.next_cons,
-            hparent, hb, hpush', core.slice.Slice.iter, alloc.vec.Vec.deref]
+          simp [domain.parents_loop.body, IteratorSliceIter.next_cons,
+            hparent, hb, hpush', alloc.vec.Vec.deref]
         refine ⟨1, .fail .maximumSizeExceeded, by omega, Runs.fail hbody, ?_⟩
         refine ⟨rfl, ParentFail.pushFull parent hpParent hno ?_⟩
         have hb2 := out.bound
@@ -1505,7 +1457,7 @@ private theorem parent_patterns_loop_run (xs : List domain.Pattern)
         exact False.elim (alloc.vec.Vec.push_ne_exhausted out parent hpush)
 
 private theorem parent_patterns_meaning (patterns : alloc.vec.Vec domain.Pattern) :
-    ∃ r, descriptor.register.parent_patterns patterns = r ∧
+    ∃ r, domain.parents patterns = r ∧
       ParentPatternsMeaning patterns r := by
   obtain ⟨steps, r, bound, run, rel⟩ :=
     parent_patterns_loop_run patterns.val (alloc.vec.Vec.new domain.Pattern)
@@ -1514,11 +1466,10 @@ private theorem parent_patterns_meaning (patterns : alloc.vec.Vec domain.Pattern
     change steps ≤ patterns.val.length + 1
     exact bound
   have hiter := run.iterate_eq hsteps
-  have hloop : descriptor.register.parent_patterns_loop0 ⟨patterns.val⟩
+  have hloop : domain.parents_loop ⟨patterns.val⟩
       (alloc.vec.Vec.new domain.Pattern) = r := hiter
-  have hwhole : descriptor.register.parent_patterns patterns = r := by
-    unfold descriptor.register.parent_patterns
-    simp only [alloc.vec.Vec.deref_eq, core.slice.iter.iter_eq_ok, bind_ok]
+  have hwhole : domain.parents patterns = r := by
+    unfold domain.parents
     exact hloop
   refine ⟨r, hwhole, ?_⟩
   cases r with
@@ -1536,7 +1487,7 @@ private theorem parent_patterns_meaning (patterns : alloc.vec.Vec domain.Pattern
 
 theorem parent_patterns_exact (patterns : alloc.vec.Vec domain.Pattern)
     (r : Result (alloc.vec.Vec domain.Pattern)) :
-    descriptor.register.parent_patterns patterns = r ↔
+    domain.parents patterns = r ↔
       ParentPatternsMeaning patterns r := by
   obtain ⟨r0, hr0, hrel0⟩ := parent_patterns_meaning patterns
   constructor

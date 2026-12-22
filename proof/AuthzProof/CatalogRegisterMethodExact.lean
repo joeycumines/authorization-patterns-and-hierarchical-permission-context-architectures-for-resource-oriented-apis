@@ -391,7 +391,7 @@ abbrev emptyText : name.Text :=
 def RawEntry (entry : descriptor.record.Record)
     (e : descriptor.register.ImportedEntry) : Prop :=
   AuthzProof.Record.StringMeaning entry (⟨1, by decide⟩ : Std.U32) (.Ok e.method) ∧
-  AuthzProof.ClientGatewayLaws.RecordOption.Meaning entry (⟨2, by decide⟩ : Std.U32) (.Ok e.authz) ∧
+  AuthzProof.DescriptorFrames.RecordOption.Meaning entry (⟨2, by decide⟩ : Std.U32) (.Ok e.authz) ∧
   e.no_side_effects =
     (SchemaDecodeFieldsExact.numberVal entry (⟨3, by decide⟩ : Std.U32) != (⟨0, by decide⟩ : Std.U64)) ∧
   e.unimplemented =
@@ -443,7 +443,7 @@ inductive ImportedLoopRel (value : descriptor.record.Record) :
       (imported : alloc.vec.Vec descriptor.register.ImportedEntry)
       (method : name.Text) (error : descriptor.RegistrationError)
       (hs : AuthzProof.Record.StringMeaning entry (⟨1, by decide⟩ : Std.U32) (.Ok method))
-      (ho : AuthzProof.ClientGatewayLaws.RecordOption.Meaning entry (⟨2, by decide⟩ : Std.U32) (.Err error)) :
+      (ho : AuthzProof.DescriptorFrames.RecordOption.Meaning entry (⟨2, by decide⟩ : Std.U32) (.Err error)) :
       ImportedLoopRel value (entry :: rest) imported (.ok (.Err error))
   | invalidRef (entry : descriptor.record.Record)
       (rest : List descriptor.record.Record)
@@ -513,7 +513,7 @@ def ServiceOptionsMeaning (_schema : descriptor.schema.Schema)
         imported := alloc.vec.Vec.new descriptor.register.ImportedEntry })
   | .ok (.Ok (some value)) =>
       ∃ msgAnswer : Answer (alloc.vec.Vec descriptor.record.Record),
-        AuthzProof.ClientGatewayLaws.RecordMessages.Meaning value (⟨3, by decide⟩ : Std.U32) msgAnswer ∧
+        AuthzProof.DescriptorFrames.RecordMessages.Meaning value (⟨3, by decide⟩ : Std.U32) msgAnswer ∧
           match msgAnswer with
           | .Err e => result = .ok (.Err e)
           | .Ok entries =>

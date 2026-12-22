@@ -3,7 +3,13 @@
 set -eu
 CDPATH='' cd -- "$(dirname "$0")/.."
 die() { printf '%s\n' "$*" >&2; exit 1; }
-[ "$#" = 0 ] || die 'usage: proof/extract.sh'
+[ "$#" -le 1 ] || die 'usage: proof/extract.sh [fresh-directory-name]'
+# A second extraction can be compared with an active Lake build without
+# mutating its sources. Only a fresh child of proof/.lake is accepted.
+destination=${1-translation}
+case "$destination" in
+    ''|.*|*[!A-Za-z0-9_-]*) die 'Expected a directory name, not a path' ;;
+esac
 
 aeneas=toolchain/aeneas
 charon=toolchain/charon
@@ -34,6 +40,28 @@ git -C "$aeneas" format-patch -1 --stdout HEAD^ |
 git -C "$aeneas" format-patch -1 --stdout HEAD |
     cmp - "$aeneas/../patches/aeneas-stack-reduction.patch" ||
     die 'Aeneas stack reduction delta differs from toolchain/patches'
+
+# The bounded backend overlay is distributed separately from the gitlink.
+# Reconstruct the complete delta, including files added by patch(1) that
+# need not be in the index. Never change either checkout or its index.
+overlay() (
+    cd "$1"
+    export LC_ALL=C
+    { git diff --no-renames --name-only HEAD; git ls-files --others --exclude-standard; } |
+        sort -u | while IFS= read -r file; do
+            set -- --no-ext-diff --no-textconv --no-renames --full-index --binary --no-color \
+                --src-prefix=a/ --dst-prefix=b/
+            if git ls-files --error-unmatch -- "$file" >/dev/null 2>&1 ||
+                    git cat-file -e "HEAD:$file" 2>/dev/null; then
+                git diff "$@" HEAD -- "$file"
+            else
+                git diff "$@" --no-index -- /dev/null "$file" || test "$?" = 1
+            fi
+        done
+)
+overlay "$aeneas" | cmp - toolchain/patches/aeneas-bounded-collections.patch ||
+    die 'The Aeneas sources differ from the pinned bounded backend overlay'
+overlay "$charon" | cmp - /dev/null || die 'Unexpected local Charon source changes'
 [ "$aeneas/src/charon" -ef "$charon" ] || die 'Link toolchain/aeneas/charon to ../charon'
 for exe in charon charon-driver; do
     cmp "$charon/bin/$exe" "$charon/charon/target/release/$exe" || die "Rebuild $exe from source"
@@ -45,7 +73,9 @@ export CARGO_NET_OFFLINE=true
 if env | grep -Eq '^(RUSTFLAGS|RUSTC[^=]*|CARGO_(ENCODED_RUSTFLAGS|PROFILE_[^=]+|BUILD_[^=]+|TARGET_[^=]+_RUSTFLAGS)|CHARON_TOOLCHAIN_IS_IN_PATH|MIRI_SYSROOT)='; then
     die 'Remove compiler, profile and sysroot overrides before extracting'
 fi
-[ "$("$charon/bin/charon" version)" = "0.1.343 ($pin)" ] || die 'Wrong Charon build'
+# build.rs embeds the actual checkout HEAD. The ancestry and tests-only
+# difference check above is what relates that checkout to the translator pin.
+[ "$("$charon/bin/charon" version)" = "0.1.343 ($charon_head)" ] || die 'Wrong Charon build'
 [ "$("$charon/bin/charon" toolchain-version)" = "$RUSTUP_TOOLCHAIN" ] || die 'Wrong Rust toolchain'
 [ "$("$aeneas/bin/aeneas" -version)" = "aeneas $(git -C "$aeneas" describe --always --dirty)" ] ||
     die 'Rebuild Aeneas from this checkout'
@@ -60,7 +90,7 @@ printf '%s\n' '#include <mach/vm_param.h>' \
     '_Static_assert(MACH_VM_MAX_ADDRESS_RAW == 0x00007FFFFE000000ULL, "Review user address limit");' |
     xcrun clang -arch arm64 -x c -fsyntax-only - || die 'Unexpected Darwin user address space'
 
-out="$(pwd -P)/proof/.lake/translation"
+out="$(pwd -P)/proof/.lake/$destination"
 mkdir -p proof/.lake
 mkdir "$out" || die 'Use a fresh proof build directory'
 sysroot=$(MIRI_SYSROOT="$out/sysroot" rustup run "$RUSTUP_TOOLCHAIN" cargo miri setup --target "$target" --print-sysroot)

@@ -50,7 +50,7 @@ def stored (kind raw : Nat) : Nat :=
 /-! ## The schema -/
 
 /-- The first message type of this name. -/
-def TypeAt (s : descriptor.schema.Schema) (name : name.Text) (i : Nat) : Prop :=
+def TypeAt (s : descriptor.schema.Schema) (name : Str) (i : Nat) : Prop :=
   s.messages.val.findIdx? (fun m => decide (m.name = name)) = some i
 
 /-- The first field of this number. -/

@@ -20,7 +20,8 @@ structure Placed (n : Nat) (s : Schema) : Prop where
 /-- A file whose public imports are among its imports, with no more imports or options than a descriptor has room for. -/
 def Sound (f : descriptor.schema.File) : Prop :=
   (∀ i ∈ f.public_dependencies.val, i.val < f.dependencies.val.length) ∧
-  f.dependencies.val.length + f.option_dependencies.val.length ≤ 33554432 ∧ Fit f.options
+  f.dependencies.val.length + f.option_dependencies.val.length ≤ 33554432 ∧ Fit f.options ∧
+  f.package.bytes.val.length ≤ 16777216
 
 /-- What a decoded schema refers to is there. -/
 structure Linked (s : Schema) : Prop where
@@ -44,10 +45,10 @@ theorem enums_add {p b r t s s' n} (h : Enums p b r t s (.Ok s')) : Adding n s s
   obtain ⟨_, _, v, _, e⟩ := Then.ok h
   cases e; exact ⟨rfl, fun ⟨a, b, c⟩ => ⟨a, b, c⟩⟩
 
-theorem extensions_add {file : Std.Usize} {b p r t s s' n} (lt : file.val < n) (h : Extensions file b p r t s (.Ok s')) : Adding n s s' := by
+theorem extensions_add {file : Std.Usize} {parent b p r t s s' n} (lt : file.val < n) (h : Extensions file parent b p r t s (.Ok s')) : Adding n s s' := by
   obtain ⟨ds, _, h⟩ := Then.ok h
   refine Goes.keeps (fun _ t => Adding n s t) (fun d xs t t' inv h => inv.then ?_) .refl h
-  obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, _, _, h⟩ := Then.ok h
   obtain ⟨_, _, v, hv, e⟩ := Then.ok h
   cases e
   refine ⟨rfl, fun ⟨a, b, c⟩ => ⟨a, b, fun e m => ?_⟩⟩
@@ -130,9 +131,10 @@ theorem header_sound {r : Record} {f} (fit : Fit r) (h : FileMeaning r (.Ok f)) 
   cases h with
   | success m1 m2 valid m3 m10 m11 m15 m8 =>
     have := strings_few m3; have := strings_few m15
-    refine ⟨?_, by dsimp only; omega, merged_fit fit m8⟩
+    refine ⟨?_, by dsimp only; omega, merged_fit fit m8,
+      string_fact (((string_gives r _).iff _).mpr m2) fit.small⟩
     cases m10 with
-    | ok h => exact imported_within h (by simp) _ rfl
+    | ok h => simpa using imported_within h (by simp) _ rfl
 
 /-! ## The set -/
 
@@ -161,7 +163,7 @@ theorem file_links {s s' : Schema} {bytes : Slice Std.U8} (h : FileDecl s bytes 
     obtain ⟨s1, h1, h⟩ := Then.ok h
     obtain ⟨s2, h2, v, hv, e⟩ := Then.ok h
     cases e
-    have lt : (alloc.vec.Vec.len s.files).val < s.files.val.length + 1 := Nat.lt_succ_self _
+    have lt : (alloc.vec.Vec.len s.files).val < s.files.val.length + 1 := by simp
     obtain ⟨same, place⟩ := (types_add lt h1).then (services_add lt h2)
     rw [same] at hv
     obtain ⟨a, b, c⟩ := place ⟨fun m h => Nat.lt_succ_of_lt (placed.messages m h), fun m h => Nat.lt_succ_of_lt (placed.services m h),
@@ -198,10 +200,11 @@ theorem fields_link : ∀ {fs : List wire.Field} {s s' : Schema},
       | _ => cases h; exact ih rest (w.less (by omega)) (by omega) sound placed
 
 /-- What any descriptor bytes declare is complete. -/
-theorem declared_linked {bytes : Slice Std.U8} {s} (h : Declares bytes (.Ok s)) : Linked s := by
+theorem declared_linked {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) : Linked s := by
   obtain ⟨set, hset, h⟩ := Then.ok h
   have ⟨most, cost⟩ := parse_cost hset
   refine fields_link h ?_ (by simp; omega) (by simp) ⟨by simp, by simp, by simp⟩
   constructor <;> simp <;> omega
 
+#print axioms declared_linked
 end AuthzProof.SchemaRules

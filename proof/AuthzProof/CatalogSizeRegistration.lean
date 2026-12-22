@@ -572,7 +572,7 @@ private theorem process_writer_field_guard_bound {L : Nat}
                       cases hpush : alloc.vec.Vec.push fields
                           ({ path := path, message := (column.kind = (⟨11, by decide⟩ : Std.U8)),
                              collection := column.repeated, map := is_map,
-                             output_only := val, oneof := column.real_oneof,
+                             excluded := val, oneof := column.real_oneof,
                              guard := (none : Option descriptor.Permission) } : guards.Field) with
                       | fail e => simp [hpush] at h
                       | exhausted => simp [hpush] at h
@@ -662,7 +662,7 @@ private theorem process_writer_field_guard_bound {L : Nat}
                                   ({ path := path,
                                      message := (column.kind = (⟨11, by decide⟩ : Std.U8)),
                                      collection := column.repeated, map := is_map,
-                                     output_only := false, oneof := column.real_oneof,
+                                     excluded := false, oneof := column.real_oneof,
                                      guard := (some permission) } : guards.Field) with
                               | fail e => simp [hpush] at h
                               | exhausted => simp [hpush] at h

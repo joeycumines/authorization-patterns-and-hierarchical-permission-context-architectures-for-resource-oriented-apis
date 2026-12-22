@@ -22,26 +22,18 @@ inductive Under (ms : List Members) (W : Nat → Prop) : Nat → Prop
 theorem insert_index_end (values : alloc.vec.Vec Std.Usize) (x : Std.Usize) :
     ⦃⌜True⌝⦄ guards.insert_index values x
     ⦃⇓? r => ⌜x ∈ r.val ∧ (r.val = values.val ∨ r.val = values.val ++ [x])⌝⦄ := by
-  have walk := loop_partial
-    (body := fun it => guards.contains_index_loop.body x it)
-    (fun it => x ∈ values.val ↔ x ∈ it.remaining) (fun r => r = true ↔ x ∈ values.val)
-    (by
-      intro it inv
-      unfold guards.contains_index_loop.body
-      values <;> grind)
-    ⟨values.deref.val⟩ Iff.rfl
-  unfold guards.insert_index guards.contains_index guards.contains_index_loop
-  values [walk] <;> grind
+  unfold guards.insert_index
+  values <;> grind
 
 /-- The children of some members were added at the end. -/
-def Children (xs : List guards.Member) (a b : List Std.Usize) : Prop :=
+def Children (xs : List descriptor.WriteField) (a b : List Std.Usize) : Prop :=
   (∃ more, b = a ++ more ∧ ∀ c ∈ more, ∃ x ∈ xs, x.child = some c) ∧ ∀ x ∈ xs, ∀ c, x.child = some c → c ∈ b
 
-theorem close_row_any (xs : List guards.Member) (v : alloc.vec.Vec Std.Usize) :
+theorem close_row_any (xs : List descriptor.WriteField) (v : alloc.vec.Vec Std.Usize) :
     ⦃⌜True⌝⦄ guards.Shape.close_loop0_loop0 ⟨xs⟩ v ⦃⇓? r => ⌜Children xs v.val r.val⌝⦄ := by
   have one := insert_index_end
   have walk := loop_partial
-    (body := fun (s : core.slice.iter.Iter guards.Member × alloc.vec.Vec Std.Usize) => guards.Shape.close_loop0_loop0.body s.1 s.2)
+    (body := fun (s : core.slice.iter.Iter descriptor.WriteField × alloc.vec.Vec Std.Usize) => guards.Shape.close_loop0_loop0.body s.1 s.2)
     (fun s => ∃ ys, xs = ys ++ s.1.remaining ∧ Children ys v.val s.2.val) (fun r => Children xs v.val r.val)
     (by
       rintro ⟨it, v'⟩ ⟨ys, split, ⟨more, grown, from_⟩, all⟩
@@ -79,7 +71,7 @@ theorem close_row_any (xs : List guards.Member) (v : alloc.vec.Vec Std.Usize) :
     (⟨xs⟩, v) ⟨[], rfl, ⟨[], by simp, by simp⟩, by simp⟩
   exact walk
 
-theorem close_any (sh : guards.Shape) (w : guards.Written) :
+theorem close_any (sh : descriptor.Shape) (w : guards.Written) :
     ⦃⌜True⌝⦄ guards.Shape.close sh w
     ⦃⇓? r => ⌜r.fields = w.fields ∧
       ∀ i : Std.Usize, i ∈ r.whole.val ↔ Under sh.messages.val (fun n => ∃ x ∈ w.whole.val, x.val = n) i.val⌝⦄ := by
@@ -162,26 +154,19 @@ theorem firsts_more {xs : List descriptor.Permission} {p} :
   | cons q xs ih =>
     rw [List.cons_append, firsts, ih, firsts]
     by_cases same : q.key = p.key
-    · rw [if_pos (⟨q, by simp, same⟩ : ∃ r ∈ q :: xs, r.key = p.key)]
+    · rw [ite_eq_left (⟨q, by simp, same⟩ : ∃ r ∈ q :: xs, r.key = p.key)]
       split
       · rfl
       · simp [same]
     · by_cases h : ∃ r ∈ xs, r.key = p.key
-      · rw [if_pos h, if_pos (let ⟨r, hr, e⟩ := h; ⟨r, by simp [hr], e⟩ : ∃ r ∈ q :: xs, r.key = p.key)]
-      · rw [if_neg h, if_neg (by rintro ⟨r, hr, e⟩; exact (List.mem_cons.mp hr).elim (fun x => same (x ▸ e)) fun hr => h ⟨r, hr, e⟩)]
+      · rw [ite_eq_left h, ite_eq_left (let ⟨r, hr, e⟩ := h; ⟨r, by simp [hr], e⟩ : ∃ r ∈ q :: xs, r.key = p.key)]
+      · rw [ite_eq_right h, ite_eq_right (by rintro ⟨r, hr, e⟩; exact (List.mem_cons.mp hr).elim (fun x => same (x ▸ e)) fun hr => h ⟨r, hr, e⟩)]
         simp [List.filter_append, show ¬ p.key = q.key from fun e => same e.symm]
 
 theorem contains_any (xs : Slice Std.Usize) (x : Std.Usize) :
-    ⦃⌜True⌝⦄ guards.contains_index xs x ⦃⇓? r => ⌜r = true ↔ x ∈ xs.val⌝⦄ := by
-  have walk := loop_partial
-    (body := fun it => guards.contains_index_loop.body x it)
-    (fun it => x ∈ xs.val ↔ x ∈ it.remaining) (fun r => r = true ↔ x ∈ xs.val)
-    (by
-      intro it inv
-      unfold guards.contains_index_loop.body
-      values <;> grind)
-    ⟨xs.val⟩ Iff.rfl
-  exact walk
+    ⦃⌜True⌝⦄ core.slice.Slice.contains core.cmp.PartialEqUsize xs x
+    ⦃⇓? r => ⌜r = true ↔ x ∈ xs.val⌝⦄ :=
+  partial_iff.mpr fun _ r e => by rw [Membership.usize] at e; cases e; simp
 
 theorem contains_permission_any (gs : Slice descriptor.Permission) (p : descriptor.Permission) :
     ⦃⌜True⌝⦄ guards.contains_permission gs p ⦃⇓? r => ⌜r = true ↔ ∃ q ∈ gs.val, q.key = p.key⌝⦄ := by
@@ -207,20 +192,20 @@ theorem has_field_any (w : guards.Written) (i j : Std.Usize) :
     ⟨w.fields.deref.val⟩ Iff.rfl
   exact walk
 
-/-- The guards of one message type, with their fields. -/
-def row (i : Nat) (xs : List guards.Member) : List ((Nat × Nat) × descriptor.Permission) :=
-  xs.zipIdx.filterMap fun (m, at_) => m.guard.map fun g => ((i, at_), g)
+/-- The writable fields of one message type. -/
+def row (i : Nat) (xs : List descriptor.WriteField) : List ((Nat × Nat) × descriptor.WriteField) :=
+  xs.zipIdx.filterMap fun (m, at_) => if m.excluded then none else some ((i, at_), m)
 
-theorem row_more {i : Nat} {xs : List guards.Member} {j : Nat} {m} (h : xs[j]? = some m) :
-    row i (xs.take (j + 1)) = row i (xs.take j) ++ (m.guard.map fun g => ((i, j), g)).toList := by
+theorem row_more {i : Nat} {xs : List descriptor.WriteField} {j : Nat} {m} (h : xs[j]? = some m) :
+    row i (xs.take (j + 1)) = row i (xs.take j) ++ (if m.excluded then [] else [((i, j), m)]) := by
   have len : (xs.take j).length = j := by have := (List.getElem?_eq_some_iff.mp h).1; simp; omega
   rw [List.take_add_one, h, row, row, Option.toList_some, List.zipIdx_append, List.filterMap_append, len]
-  cases g : m.guard <;> simp [g]
+  cases g : m.excluded <;> simp [g]
 
-theorem declared_more {ms : List Members} {i : Nat} {v} (h : ms[i]? = some v) :
-    declared (ms.take (i + 1)) = declared (ms.take i) ++ row i v.val := by
+theorem writable_more {ms : List Members} {i : Nat} {v} (h : ms[i]? = some v) :
+    writable (ms.take (i + 1)) = writable (ms.take i) ++ row i v.val := by
   have len : (ms.take i).length = i := by have := (List.getElem?_eq_some_iff.mp h).1; simp; omega
-  rw [List.take_add_one, h, declared, declared, Option.toList_some, List.zipIdx_append, List.flatMap_append, len]
+  rw [List.take_add_one, h, writable, writable, Option.toList_some, List.zipIdx_append, List.flatMap_append, len]
   simp [row]
 
 /-- The guards picked from some of the declared ones. -/
@@ -232,77 +217,136 @@ theorem picked_skip {P ds i j} {g : descriptor.Permission} (h : ¬ P i j) : pick
 theorem picked_more {P ds i j} {g : descriptor.Permission} (h : P i j) : picked P (ds ++ [((i, j), g)]) =
     if ∃ q ∈ picked P ds, q.key = g.key then picked P ds else picked P ds ++ [g] := by
   simp only [picked, List.filter_append, List.map_append, firsts_keys]
-  simp only [List.filter_cons, h, decide_true, if_true, List.filter_nil, List.map_cons, List.map_nil]
+  simp only [List.filter_cons, h, decide_true, ite_true, List.filter_nil, List.map_cons, List.map_nil]
   exact firsts_more
 
-theorem triggered_any (sh : guards.Shape) (w : guards.Written) (P : Nat → Nat → Prop)
+abbrev FieldVec := alloc.vec.Vec (Std.Usize × Std.Usize)
+abbrev GuardVec := alloc.vec.Vec descriptor.Permission
+
+structure Scanned (P : Nat → Nat → Prop) (rows : List ((Nat × Nat) × descriptor.WriteField))
+    (fs : FieldVec) (gs : GuardVec) : Prop where
+  fields : (fs.val.map fun (i, j) => (i.val, j.val)) =
+    (rows.filter fun f => decide (P f.1.1 f.1.2)).map (·.1)
+  guards : gs.val = picked P (rows.filterMap fun (at_, m) => m.guard.map fun g => (at_, g))
+
+theorem Scanned.skip {P rows fs gs ij m} (h : Scanned P rows fs gs) (no : ¬ P ij.1 ij.2) :
+    Scanned P (rows ++ [(ij, m)]) fs gs := by
+  refine ⟨by simpa [no] using h.fields, ?_⟩
+  obtain ⟨i, j⟩ := ij
+  cases e : m.guard <;> simpa [e, List.filterMap_append, picked_skip no] using h.guards
+
+theorem add_guard_any (gs : GuardVec) (m : descriptor.WriteField) :
+    ⦃⌜True⌝⦄ guards.add_guard gs m
+    ⦃⇓? r => ⌜r.val = match m.guard with
+      | none => gs.val
+      | some g => if ∃ q ∈ gs.val, q.key = g.key then gs.val else gs.val ++ [g]⌝⦄ := by
+  unfold guards.add_guard
+  values [contains_permission_any]
+  · simp [‹m.guard = none›]
+  · have yes := (‹_ = true ↔ ∃ q ∈ gs.deref.val, q.key = _›).mp ‹_›
+    rw [‹m.guard = some _›]
+    exact (ite_eq_left yes).symm
+  · have no := mt (‹_ = true ↔ ∃ q ∈ gs.deref.val, q.key = _›).mpr ‹¬ _ = true›
+    have absent : ¬ ∃ q ∈ gs.val, q.key = _ := no
+    simp [‹m.guard = some _›, absent]
+
+theorem Scanned.more {P rows fs fs' gs gs' m} {i j : Std.Usize}
+    (h : Scanned P rows fs gs) (yes : P i.val j.val) (fields : fs'.val = fs.val ++ [(i, j)])
+    (guards : gs'.val = match m.guard with
+      | none => gs.val
+      | some g => if ∃ q ∈ gs.val, q.key = g.key then gs.val else gs.val ++ [g]) :
+    Scanned P (rows ++ [((i.val, j.val), m)]) fs' gs' := by
+  refine ⟨by simp [fields, h.fields, yes], ?_⟩
+  rw [guards]
+  cases e : m.guard with
+  | none => simpa [List.filterMap_append, e] using h.guards
+  | some g =>
+    simp only [List.filterMap_append, List.filterMap_cons, List.filterMap_nil, e, Option.map_some]
+    rw [picked_more yes, h.guards]
+
+theorem triggered_any (sh : descriptor.Shape) (w : guards.Written) (P : Nat → Nat → Prop)
     (right : ∀ (i j : Std.Usize), (∃ m, Holds sh.messages.val i.val j.val m) → (P i.val j.val ↔ i ∈ w.whole.val ∨ (i, j) ∈ w.fields.val)) :
-    ⦃⌜True⌝⦄ guards.Shape.triggered sh w ⦃⇓? r => ⌜r.val = picked P (declared sh.messages.val)⌝⦄ := by
-  have one := contains_permission_any
-  have two := has_field_any
-  have three := insert_index_any
+    ⦃⌜True⌝⦄ guards.Shape.triggered sh w (alloc.vec.Vec.new _)
+    ⦃⇓? r => ⌜Scanned P (writable sh.messages.val) r.2 r.1⌝⦄ := by
   have inner := fun (i : Std.Usize) (v : Members) (here : sh.messages.val[i.val]? = some v) (whole : Bool)
-      (mark : whole = true ↔ i ∈ w.whole.val) (first : alloc.vec.Vec descriptor.Permission)
-      (start : first.val = picked P (declared (sh.messages.val.take i.val))) => loop_partial
-    (body := fun (s : alloc.vec.Vec descriptor.Permission × Std.Usize) =>
-      guards.Shape.triggered_loop0_loop0.body sh.messages w.fields w.whole i whole s.1 s.2)
-    (fun s => s.1.val = picked P (declared (sh.messages.val.take i.val) ++ row i.val (v.val.take s.2.val)))
-    (fun r => r.val = picked P (declared (sh.messages.val.take (i.val + 1))))
+      (mark : whole = true ↔ i ∈ w.whole.val) (fs : FieldVec) (gs : GuardVec)
+      (start : Scanned P (writable (sh.messages.val.take i.val)) fs gs) => loop_partial
+    (body := fun (s : FieldVec × GuardVec × Std.Usize) =>
+      guards.Shape.triggered_loop0_loop0.body sh.messages w.fields w.whole i whole s.1 s.2.1 s.2.2)
+    (fun s => Scanned P (writable (sh.messages.val.take i.val) ++ row i.val (v.val.take s.2.2.val)) s.1 s.2.1)
+    (fun r => Scanned P (writable (sh.messages.val.take (i.val + 1))) r.1 r.2)
     (by
-      rintro ⟨gs, j⟩ inv
+      rintro ⟨fs, gs, j⟩ inv
       dsimp only at inv ⊢
       have at_i : ∀ v', sh.messages.val[i.val]? = some v' → v' = v := fun v' e => by rw [here] at e; exact (Option.some.inj e).symm
-      have none : ∀ m (j' : Std.Usize), v.val[j.val]? = some m → j'.val = j.val + 1 → m.guard = none →
-          gs.val = picked P (declared (sh.messages.val.take i.val) ++ row i.val (v.val.take j'.val)) := by
-        intro m j' at_j e g
-        rw [e, row_more at_j, g]; simpa using inv
-      have pick : ∀ m g (j' : Std.Usize), v.val[j.val]? = some m → j'.val = j.val + 1 → m.guard = some g →
-          picked P (declared (sh.messages.val.take i.val) ++ row i.val (v.val.take j'.val)) =
-            if (i ∈ w.whole.val ∨ (i, j) ∈ w.fields.val) ∧ ¬ ∃ q ∈ gs.val, q.key = g.key then gs.val ++ [g] else gs.val := by
-        intro m g j' at_j e h
-        rw [e, row_more at_j, h]
-        simp only [Option.map_some, Option.toList_some, ← List.append_assoc]
-        have right := right i j ⟨m, v, here, at_j⟩
-        by_cases yes : P i.val j.val
-        · have marked := right.mp yes
-          simp only [picked_more yes, ← inv, marked, true_and]
-          by_cases h : ∃ q ∈ gs.val, q.key = g.key <;> simp only [h, if_true, if_false, not_true, not_false_iff]
-        · rw [picked_skip yes, ← inv, if_neg fun h => yes (right.mpr h.1)]
-      unfold guards.Shape.triggered_loop0_loop0.body
-      values [one, two]
-      all_goals obtain rfl := at_i _ ‹_›
-      · exact none _ _ ‹_› ‹_› ‹_›
-      all_goals try rw [pick _ _ _ ‹_› ‹_› ‹guards.Member.guard _ = some _›]
-      case vc7.success.isFalse =>
-        have over := ‹¬ j < _›
+      have at_j : ∀ m m', v.val[j.val]? = some m → v.val[j.val]? = some m' → m = m' := by grind
+      have named : ∀ m, v.val[j.val]? = some m → (P i.val j.val ↔ i ∈ w.whole.val ∨ (i, j) ∈ w.fields.val) :=
+        fun m e => right i j ⟨m, v, here, e⟩
+      have advance : ∀ (j' : Std.Usize) m (fs' : FieldVec) (gs' : GuardVec),
+          v.val[j.val]? = some m → j'.val = j.val + 1 →
+          Scanned P ((writable (sh.messages.val.take i.val) ++ row i.val (v.val.take j.val)) ++
+            (if m.excluded then [] else [((i.val, j.val), m)])) fs' gs' →
+          Scanned P (writable (sh.messages.val.take i.val) ++ row i.val (v.val.take j'.val)) fs' gs' := by
+        intro j' m fs' gs' hit next s
+        rwa [next, row_more hit, ← List.append_assoc]
+      have keep : ∀ m m' (fs' : FieldVec) (gs' : GuardVec),
+          v.val[j.val]? = some m → v.val[j.val]? = some m' → P i.val j.val →
+          fs'.val = fs.val ++ [(i, j)] →
+          (gs'.val = match m'.guard with
+            | none => gs.val
+            | some g => if ∃ q ∈ gs.val, q.key = g.key then gs.val else gs.val ++ [g]) →
+          Scanned P ((writable (sh.messages.val.take i.val) ++ row i.val (v.val.take j.val)) ++
+            [((i.val, j.val), m)]) fs' gs' := by
+        intro m m' fs' gs' h h' yes fields gsEq
+        obtain rfl := at_j m m' h h'
+        exact inv.more yes fields gsEq
+      have complete : ∀ v : Members, ¬ j < v.len → v.val.take j.val = v.val := by
+        intro v over
         rw [Primitives.uscalar_lt_iff] at over
-        rw [declared_more here]
-        have all : List.take j.val _ = _ := List.take_of_length_le (by simpa +zetaDelta using over)
-        rwa [all] at inv
-      all_goals
-        clear pick none right one two three inv start
-        simp_all)
-    (first, ⟨0, by decide⟩) (by simpa [row] using start)
+        exact List.take_of_length_le (by simpa using over)
+      unfold guards.Shape.triggered_loop0_loop0.body
+      values [has_field_any, add_guard_any]
+      all_goals obtain rfl := at_i _ ‹_›
+      · apply advance _ _ _ _ (by assumption) (by assumption)
+        simpa only [‹descriptor.WriteField.excluded _ = true›, ite_true, List.append_nil] using inv
+      · apply advance _ _ _ _ (by assumption) (by assumption)
+        rw [ite_eq_right (by grind : ¬ descriptor.WriteField.excluded _ = true)]
+        rename_i again at_again _ guardEq _ _
+        exact keep _ again _ _ ‹_› at_again ((named _ ‹_›).mpr (.inl (mark.mp ‹_›))) ‹_› guardEq
+      · apply advance _ _ _ _ (by assumption) (by assumption)
+        rw [ite_eq_right (by grind : ¬ descriptor.WriteField.excluded _ = true)]
+        rename_i again at_again _ guardEq _ _
+        exact keep _ again _ _ ‹_› at_again ((named _ ‹_›).mpr (.inr ((‹_ = true ↔ _›).mp ‹_›))) ‹_› guardEq
+      · apply advance _ _ _ _ (by assumption) (by assumption)
+        rw [ite_eq_right ‹¬ descriptor.WriteField.excluded _ = true›]
+        exact inv.skip (fun yes => by have := (named _ ‹_›).mp yes; grind)
+      · rw [writable_more here]
+        rwa [complete _ ‹_›] at inv)
+    (fs, gs, ⟨0, by decide⟩) (by simpa [row] using start)
   have walk := loop_partial
-    (body := fun (s : alloc.vec.Vec descriptor.Permission × Std.Usize) => guards.Shape.triggered_loop0.body sh w s.1 s.2)
-    (fun s => s.1.val = picked P (declared (sh.messages.val.take s.2.val)))
-    (fun r => r.val = picked P (declared sh.messages.val))
+    (body := fun (s : FieldVec × GuardVec × Std.Usize) => guards.Shape.triggered_loop0.body sh w s.1 s.2.1 s.2.2)
+    (fun s => Scanned P (writable (sh.messages.val.take s.2.2.val)) s.1 s.2.1)
+    (fun r => Scanned P (writable sh.messages.val) r.2 r.1)
     (by
-      rintro ⟨gs, i⟩ inv
+      rintro ⟨fs, gs, i⟩ inv
       dsimp only at inv ⊢
       have contains := contains_any
       by_cases lt : i.val < sh.messages.val.length
       · have here := List.getElem?_eq_getElem lt
         have inner := inner i _ here
+        have before : i < sh.messages.len := (Primitives.uscalar_lt_iff ..).mpr (by simpa using lt)
         unfold guards.Shape.triggered_loop0.body guards.Shape.triggered_loop0_loop0
+        simp only [ite_eq_left before]
         values [contains, inner]
-        all_goals first | assumption | skip
         · have next : (_ : UScalar .Usize).val = i.val + 1 := ‹_›
           rw [next]; assumption
-      · unfold guards.Shape.triggered_loop0.body
+      · have over : ¬ i < sh.messages.len := fun h => lt (by simpa using (Primitives.uscalar_lt_iff ..).mp h)
+        unfold guards.Shape.triggered_loop0.body
+        simp only [ite_eq_right over]
         values
-        · rwa [List.take_of_length_le (by omega)] at inv)
-    (alloc.vec.Vec.new _, ⟨0, by decide⟩) (by simp [picked, declared, firsts])
+        have all : sh.messages.val.take i.val = sh.messages.val := List.take_of_length_le (Nat.le_of_not_gt lt)
+        rwa [all] at inv)
+    (alloc.vec.Vec.new _, alloc.vec.Vec.new _, ⟨0, by decide⟩) ⟨by simp [writable], by simp [picked, writable, firsts]⟩
   unfold guards.Shape.triggered guards.Shape.triggered_loop0
   values [walk]
 

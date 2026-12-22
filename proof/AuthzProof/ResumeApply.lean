@@ -1,0 +1,134 @@
+module
+public import AuthzProof.ResumeObserve
+public import AuthzProof.ResumeResolve
+public import AuthzProof.ResumeDestination
+public import AuthzProof.ResumeBatch
+
+@[expose] public section
+open Aeneas.Bounded authz server.flow
+open alloc.vec (Vec)
+namespace AuthzProof.Enforcement
+open Gives
+
+def PolicyReport (p : Pending) (t : Task) (expected supplied : Str) (allowed : Bool) : ApplyResult → Prop :=
+  Pick (supplied = expected) (Pick (allowed = true) (· = (.Ok (),p)) (· = (.Err t.denial,p)))
+    (· = HostFault p)
+
+def FilterUpdate (p : Pending) (valid visible : server.Observation → Prop)
+    (rows : List server.Observation) (update : Vec name.Name → Pending) (out : ApplyResult) : Prop :=
+  ∃ r, Filters p.domain valid visible rows r ∧
+    out = match r with | .Ok names => (.Ok (),update names) | .Err s => (.Err s,p)
+
+def BatchUpdateResult (p : Pending) (failures : BatchFailures) (out : ApplyResult) : Prop :=
+  ∃ r statuses, RecordsFailures p.domain p.statuses failures.val (r,statuses) ∧
+    out = (r,{p with statuses})
+
+def AppliesFor (p : Pending) (t : Task) (evidence : Evidence) : ApplyResult → Prop :=
+  match t.work, evidence with
+  | .Read demand, .Row row =>
+    Pick (row.name.path = demand.target.path ∧ row.revision = p.revision) (ObservesRow t row p)
+      (· = HostFault p)
+  | .HandlerPolicy expected, .Policy name allowed
+  | .DeploymentPolicy expected, .Policy name allowed => PolicyReport p t expected name allowed
+  | .Resolve key range, .Matches revision rows =>
+    Pick (revision = p.revision) (ResolvesMatches t p key range rows.val) (· = HostFault p)
+  | .FilterParents key range, .Parents revision rows =>
+    Pick (revision = p.revision)
+      (FilterUpdate p (ParentCandidate p range) (Passes p key) rows.val (fun names => {p with parents := some names}))
+      (· = HostFault p)
+  | .FilterItems key ranges, .Items revision rows =>
+    Pick (revision = p.revision)
+      (FilterUpdate p (ItemCandidate p ranges) (VisibleItem p key) rows.val (fun names => {p with selected := names}))
+      (· = HostFault p)
+  | .Destination parent id ranges item, .Destination row => DestinationUpdate t p parent id ranges item row
+  | .PartialBatch, .Batch revision failures =>
+    Pick (revision = p.revision) (BatchUpdateResult p failures) (· = HostFault p)
+  | _, _ => (· = HostFault p)
+
+def AppliesEvidence (p : Pending) (evidence : Evidence) (out : ApplyResult) : Prop :=
+  ∃ t, p.tasks.val[p.cursor.val]? = some t ∧ AppliesFor p t evidence out
+
+private theorem policy_frame {p t expected supplied allowed q}
+    (law : PolicyReport p t expected supplied allowed (.Ok (),q)) : ResumeFrame p q := by
+  rcases law with ⟨_,⟨_,eq⟩ | ⟨_,eq⟩⟩ | ⟨_,eq⟩
+  · cases eq; exact .refl _
+  · cases eq
+  · cases eq
+
+private theorem filter_frame {p valid visible rows update q}
+    (law : FilterUpdate p valid visible rows update (.Ok (),q)) (frame : ∀ names, ResumeFrame p (update names)) :
+    ResumeFrame p q := by
+  obtain ⟨r,_,eq⟩ := law
+  cases r with
+  | Ok names => cases eq; exact frame names
+  | Err _ => cases eq
+
+theorem AppliesEvidence.frame {p evidence q} (law : AppliesEvidence p evidence (.Ok (),q)) : ResumeFrame p q := by
+  obtain ⟨t,_,h⟩ := law
+  cases work : t.work <;> cases evidence <;> simp only [AppliesFor, work] at h <;>
+    first | (solve | cases h) | exact policy_frame h | exact DestinationUpdate.frame h | skip
+  all_goals
+    rcases h with ⟨_,h⟩ | ⟨_,h⟩
+  all_goals first
+    | (solve | cases h)
+    | exact ObservesRow.frame h
+    | exact ResolvesMatches.frame h
+    | exact filter_frame h (fun _ => ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩)
+    | obtain ⟨r,statuses,batch,eq⟩ := h
+      cases eq
+      exact ⟨rfl,rfl,batch.length,rfl,rfl,rfl,rfl,rfl⟩
+
+set_option linter.unusedSimpArgs false in
+theorem apply_evidence {p : Pending} (safe : Resumable p) (evidence : Evidence)
+    (rep : EvidenceRepresentation evidence) :
+    Gives Eq (Pending.apply p evidence) (AppliesEvidence p evidence) := by
+  let t := p.tasks.val[p.cursor.val]'safe.live
+  have atTask : p.tasks.val[p.cursor.val]? = some t := List.getElem?_eq_getElem safe.live
+  have only (out : ApplyResult) : AppliesEvidence p evidence out ↔ AppliesFor p t evidence out := by
+    simp [AppliesEvidence, atTask]
+  refine Gives.same ?_ only
+  cases work : t.work <;> cases evidence <;>
+    first
+    | simpa only [AppliesFor,work] using apply_matches safe atTask work _ _
+    | simpa only [AppliesFor,work] using apply_destination safe atTask work _ rep
+    | skip
+  all_goals
+    simp only [Pending.apply, SchemaRules.index_known atTask, bind_ok, work, AppliesFor,
+      alloc.string.String.deref, alloc.string.String.as_str, Handler.fault, Lookup.equal]
+  all_goals first | exact ret rfl | skip
+  case Read.Row demand row =>
+    by_cases name : row.name.path = demand.target.path <;> by_cases rev : row.revision = p.revision <;>
+      simp [name_ne, name, stringNe, rev, alloc.string.String.deref, alloc.string.String.as_str, Handler.fault] <;>
+      first
+      | exact (observe_exact safe atTask work row).same (fun out => by simp [Pick,name,rev])
+      | exact (ret rfl).same (fun out => by simp [Pick,name,rev,HostFault])
+  case FilterParents.Parents key range revision rows =>
+    by_cases rev : revision = p.revision <;> simp [rev]
+    · obtain ⟨r,_,call,rfl,spec⟩ := filter_parents_exact rows range key p
+      simp only [Vec.deref_eq,call,bind_ok]
+      cases r <;> exact (ret rfl).same (fun out => by simp [Pick,rev,FilterUpdate,spec])
+    · exact (ret rfl).same (fun out => by simp [Pick,rev,HostFault])
+  case FilterItems.Items key ranges revision rows =>
+    by_cases rev : revision = p.revision <;> simp [rev]
+    · obtain ⟨r,_,call,rfl,spec⟩ := filter_items_exact rows ranges key p rep
+      simp only [Vec.deref_eq,call,bind_ok]
+      cases r <;> exact (ret rfl).same (fun out => by simp [Pick,rev,FilterUpdate,spec])
+    · exact (ret rfl).same (fun out => by simp [Pick,rev,HostFault])
+  case PartialBatch.Batch revision failures =>
+    by_cases rev : revision = p.revision <;> simp [rev]
+    · obtain ⟨⟨r,slots⟩,_,call,rfl,spec⟩ := records_failures p.domain p.statuses failures
+      simp only [call,bind_ok]
+      exact (ret rfl).same (fun out => by
+        simp only [Pick, rev, true_and, not_true_eq_false, false_and, or_false, BatchUpdateResult, spec]
+        constructor
+        · rintro ⟨_,_,eq,rfl⟩; cases eq; rfl
+        · rintro rfl; exact ⟨r,slots,rfl,rfl⟩)
+    · exact (ret rfl).same (fun out => by simp [Pick,rev,HostFault])
+  all_goals
+    rename_i expected supplied allowed
+    by_cases same : supplied = expected <;> cases allowed <;>
+      simp [same,Handler.statusClone] <;>
+      exact (ret rfl).same (fun out => by simp [PolicyReport,Pick,same,HostFault])
+
+#print axioms apply_evidence
+end AuthzProof.Enforcement

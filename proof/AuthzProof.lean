@@ -84,6 +84,12 @@ public import AuthzProof.ContextExtraLaws
 public import AuthzProof.ContextProjectComplete
 public import AuthzProof.ContextProjectFull
 public import AuthzProof.CatalogInterpret
+public import AuthzProof.ClientStart
+public import AuthzProof.Install
+public import AuthzProof.Pin
+public import AuthzProof.PointCheck
+public import AuthzProof.FailedRequests
+public import AuthzProof.RequestBinaryBound
 public import AuthzProof.SchemaDecodeExact
 public import AuthzProof.SchemaDecodeFieldsExact
 public import AuthzProof.SchemaDecodeFilesImportsExact

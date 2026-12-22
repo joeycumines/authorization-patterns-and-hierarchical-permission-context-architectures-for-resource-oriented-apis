@@ -100,15 +100,15 @@ theorem write_two (good : Site.Good s) {rows : alloc.vec.Vec request.Row} {work 
 
 theorem write_mask (good : Site.Good s) {rows : alloc.vec.Vec request.Row} {work : List request.json.Task} {k : Nat}
     {t : request.json.Task} (room : Room s d rows.val work (k + due s t)) (ok : Task.Ok s rows.val.length t)
-    {text : name.Text} (read : s.nodes[t.node_idx.val]? = some (.String text))
+    {text : Str} (read : s.nodes[t.node_idx.val]? = some (.String text))
     {i : Nat} {m : Mut} (h : Borrow rows.val i m) {paths : alloc.vec.Vec (alloc.vec.Vec Std.U8)}
-    (few : paths.val.length ≤ text.val.length + 1) (short : ∀ p ∈ paths.val, p.val.length ≤ 2 * text.val.length)
+    (few : paths.val.length ≤ text.bytes.val.length + 1) (short : ∀ p ∈ paths.val, p.val.length ≤ 2 * text.bytes.val.length)
     {vs : alloc.vec.Vec request.Value} (count : vs.val.length = (alloc.vec.Vec.new request.Value).val.length + paths.val.length)
     (slim : ∀ most, (∀ p ∈ paths.val, p.val.length ≤ most) → ∀ v ∈ vs.val, v ∈ (alloc.vec.Vec.new request.Value).val ∨ Slim most v)
     {o} (new : Filled m.1 o (1 + 2 * vs.val.length) vs.val) :
     Room s d (m.2 o).val work k ∧ rows.val.length ≤ (m.2 o).val.length := by
   have w := weight_eq good.grounded read
-  have : own (.String text) = 1 + text.val.length := rfl
+  have : own (.String text) = 1 + text.bytes.val.length := rfl
   have fits := ok.fits
   simp at count
   have r := (room.drop (j := k + (1 + 2 * vs.val.length)) (by unfold due; omega)).write h.1 new fun v hv =>
@@ -132,7 +132,7 @@ theorem members_room (good : Site.Good s) {doc : json.Document} (nodes : doc.nod
 theorem members_belong (good : Site.Good s) {doc : json.Document} (nodes : doc.nodes.val = s.nodes)
     {x : Std.Usize} (n : Node s x) {entries : alloc.vec.Vec Entry}
     (read : doc.nodes.val[x.val]? = some (.Object entries)) (e : Entry) :
-    e ∈ entries.deref.val → Node s e.2 ∧ e.1.val.length ≤ s.most :=
+    e ∈ entries.deref.val → Node s e.2 ∧ e.1.bytes.val.length ≤ s.most :=
   (object_inside good n (nodes ▸ read)).1 e
 
 set_option maxHeartbeats 0 in
@@ -156,7 +156,7 @@ theorem task_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (meth
       ∀ e ∈ entries.val, ∀ v, doc.nodes.val[e.2.val]? = some v → own v ≤ s.most ∧ own v < 2 ^ 40 := fun entries h =>
     have inside := (object_inside good n (nodes ▸ h)).1
     ⟨fun e he => nodes ▸ (inside e he).1.inside, fun e he v hv => (own_le good (inside e he).1 (nodes ▸ hv)).2⟩
-  have strings : ∀ text : name.Text, own (.String text) = 1 + text.val.length := fun _ => rfl
+  have strings : ∀ text : Str, own (.String text) = 1 + text.bytes.val.length := fun _ => rfl
   have numbers : ∀ raw, own (.Number raw) = 1 + raw.val.length := fun _ => rfl
   have done := room.drop (j := k) (by omega)
   have fields := fun entries h => object_fields_spec good schema method doc nodes messages rows work t.message_idx t.row_idx
@@ -210,7 +210,7 @@ structure Light (bytes : Slice Std.U8) (m : request.Message) : Prop where
 
 theorem onward {s : Site} {n : Nat} (cap : s.cap = n) {i j : Std.Usize} {rows : alloc.vec.Vec request.Row}
     {work : alloc.vec.Vec request.json.Task} (room : Room s i.val rows.val work.val 0)
-    {ans : core.result.Result Unit request.DecodeError × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task}
+    {ans : core.result.Result Unit wire.DecodeError × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task}
     (leaves : Leaves s (i.val + 1) 0 rows.val.length ans) (ok : ans.1 = .Ok ())
     (next : j.val = i.val + 1) (inside : i.val < work.val.length) (filled : 0 < rows.val.length) :
     (Room s j.val ans.2.1.val ans.2.2.val 0 ∧ 0 < ans.2.1.val.length) ∧ n - j.val < n - i.val := by
@@ -219,9 +219,11 @@ theorem onward {s : Site} {n : Nat} (cap : s.cap = n) {i j : Std.Usize} {rows : 
   rw [next]
   exact ⟨⟨a, Nat.lt_of_lt_of_le filled b⟩, by omega⟩
 
-/-- **Termination and bounds.** On every schema, method and byte string the JSON decoder returns, and a
-    message it accepts weighs at most forty times its bytes. -/
-theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Method) (bytes : Slice Std.U8) :
+/-! The post-parse argument uses only the parser's document and size guarantees. -/
+theorem decode_with_parse_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+    (bytes : Slice Std.U8)
+    (parse : ⦃⌜True⌝⦄ json.parse bytes false ⦃⇓ r => ⌜∀ doc, r = .Ok doc →
+      bytes.val.length ≤ 4194304 ∧ Bounded doc (2 * bytes.val.length)⌝⦄) :
     ⦃⌜True⌝⦄ request.json.decode schema method bytes ⦃⇓ r => ⌜∀ m, r = .Ok m → Light bytes m⌝⦄ := by
   have size := size_big
   have walk : ∀ (doc : json.Document) (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task),
@@ -279,8 +281,38 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
       exact ⟨msg, by simp [row], by rw [node]; exact bounded.root, by rw [weigh]; simp only [siteOf]; omega⟩
     · simp at h; subst h
       intro f hf; simp [fields] at hf
+  obtain ⟨parsed, run, post⟩ := total parse trivial
   unfold request.json.decode
-  mvcgen -trivial [walk]
-  all_goals try grind
+  rw [run, bind_ok]
+  cases parsed with
+  | Err error => mvcgen <;> grind
+  | Ok doc =>
+    have ⟨short, bounded⟩ := post doc rfl
+    mvcgen -trivial [walk] <;> grind
+
+/-- The decoder terminates from any successful parse satisfying the document
+    bounds. This interface does not require a theorem about raw JSON syntax. -/
+theorem decode_document_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+    (bytes : Slice Std.U8) (doc : json.Document)
+    (parsed : json.parse bytes false = .ok (.Ok doc)) (short : bytes.val.length ≤ 4194304)
+    (bounded : Bounded doc (2 * bytes.val.length)) :
+    ⦃⌜True⌝⦄ request.json.decode schema method bytes ⦃⇓ r =>
+      ⌜∀ m, r = .Ok m → Light bytes m⌝⦄ := by
+  apply decode_with_parse_spec
+  refine total_iff.mpr fun _ => ⟨.Ok doc, parsed, ?_⟩
+  intro doc' eq
+  cases eq
+  exact ⟨short, bounded⟩
+
+/-- **Termination and bounds.** An accepted message weighs at most forty times
+    its input length. Malformed input returns a regular result. -/
+theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+    (bytes : Slice Std.U8) :
+    ⦃⌜True⌝⦄ request.json.decode schema method bytes ⦃⇓ r =>
+      ⌜∀ m, r = .Ok m → Light bytes m⌝⦄ :=
+  decode_with_parse_spec schema method bytes (JsonParse.parse_spec bytes false)
+
+#print axioms decode_document_spec
+#print axioms decode_spec
 
 end AuthzProof.JsonDecode

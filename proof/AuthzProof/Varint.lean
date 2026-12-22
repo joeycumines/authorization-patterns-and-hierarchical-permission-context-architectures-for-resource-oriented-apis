@@ -1,6 +1,7 @@
 module
 public import Generated
 public import Aeneas.Bounded.ScalarLaws
+public import Aeneas.Bounded.CollectionLaws
 
 /-!
 §4.2: ordinary protobuf base-128 words. A word ends at its first byte
@@ -67,9 +68,9 @@ theorem Spelling.consumption {p bs n v} (word : Spelling p bs (.Ok (n, v))) (hp 
       simp only [List.length_cons]
       omega
 
-private abbrev State := core.slice.iter.Iter Std.U8 × Std.Usize × Std.U64 × Std.U64
-private abbrev body : State → Result (ControlFlow State Decoded) :=
-  fun (it, width, place, value) => wire.varint_loop.body it width place value
+private abbrev State := Std.Usize × Std.U64 × Std.U64
+private abbrev body (input : Slice Std.U8) : State → Result (ControlFlow State Decoded) :=
+  fun (width, place, value) => wire.varint_loop.body input width place value
 
 -- The suffix contributes only the high part. This relation keeps the
 -- translation's ordinary error constructor distinct from a backend fault.
@@ -97,21 +98,38 @@ private theorem room (width : Std.Usize) (base low : Std.U64) (b : Std.U8)
     have := Nat.mul_le_mul_right base.val (show b.val % 128 ≤ 127 by omega)
     omega
 
-private theorem run (bs : Bytes) (width : Std.Usize) (base low : Std.U64)
+private theorem run (input : Slice Std.U8) (bs : Bytes) (width : Std.Usize) (base low : Std.U64)
+    (suffix : input.val.drop width.val = bs)
     (w : width.val < 10) (power : base.val = 128 ^ width.val) (lo : low.val < base.val) :
     ∃ steps word answer, steps ≤ bs.length + 1 ∧
       Spelling width.val bs word ∧ Represents width.val base.val low.val word answer ∧
-      Runs body (⟨bs⟩, width, base, low) steps (.ok answer) := by
+      Runs (body input) (width, base, low) steps (.ok answer) := by
   induction bs generalizing width base low with
-  | nil => exact ⟨1, _, _, Nat.le_refl _, .truncated, .refusal, .done rfl⟩
+  | nil =>
+    have endOfInput : ¬width < input.len := by
+      change ¬width.val < input.len.val
+      rw [input.len_val]; exact Nat.not_lt_of_ge (List.drop_eq_nil_iff.mp suffix)
+    exact ⟨1, _, _, Nat.le_refl _, .truncated, .refusal, .done
+      (by simp only [body, wire.varint_loop.body, ite_eq_right endOfInput])⟩
   | cons b rest ih =>
+    have fits : width.val < input.val.length := by
+      apply Nat.lt_of_not_ge
+      intro h
+      rw [List.drop_eq_nil_iff.mpr h] at suffix
+      contradiction
+    have within : width < input.len := by
+      change width.val < input.len.val; simpa using fits
+    rw [List.drop_eq_getElem_cons fits, List.cons.injEq] at suffix
+    have read : input.index_usize width = .ok b :=
+      (Slice.index_usize_of_lt _ _ fits).trans (congrArg Result.ok suffix.1)
     by_cases last : width.val = 9 → b.val ≤ 1
     case neg =>
       have w9 : width.val = 9 := by omega
       have h : 1 < b.val := by omega
       have hw : width = ⟨9, by decide⟩ := UScalar.val_inj w9
       refine ⟨1, .Err .Overflow, _, by omega, w9 ▸ .overflow h, .refusal, .done ?_⟩
-      simp [body, wire.varint_loop.body, core.slice.iter.IteratorSliceIter.next, hw,
+      simp only [body, wire.varint_loop.body, ite_eq_left within, read, bind_ok]
+      simp only [hw, ↓reduceIte,
         show b > (⟨1, by decide⟩ : Std.U8) from h]
     have safe := room width base low b w power lo last
     have next_lt : width.val + 1 < UScalarTy.Usize.size := by
@@ -140,12 +158,11 @@ private theorem run (bs : Bytes) (width : Std.Usize) (base low : Std.U64)
       · have lt : b < (⟨128, by decide⟩ : Std.U8) := small
         by_cases nine : width = (⟨9, by decide⟩ : Std.Usize)
         · have stop := not_over nine
-          simp only [body, wire.varint_loop.body, core.slice.iter.IteratorSliceIter.next, bind_ok,
-            nine, ↓reduceIte, stop, hm, lift, hp, ha, lt]
-          subst width
-          rfl
-        · simp [body, wire.varint_loop.body, core.slice.iter.IteratorSliceIter.next, nine,
-            hm, lift, hp, ha, hw, lt]
+          simp only [body, wire.varint_loop.body, ite_eq_left within, read, bind_ok]
+          rw [ite_eq_left nine, ite_eq_right stop]
+          simp only [hm, bind_ok, lift, hp, ha, hw, ite_eq_left lt]
+        · simp only [body, wire.varint_loop.body, ite_eq_left within, read, bind_ok, ite_eq_right nine,
+            hm, lift, hp, ha, hw, ite_eq_left lt]
     · have space : width.val < 9 := by omega
       have increased : base.val * 128 < UScalarTy.U64.size := by
         rw [power, ← Nat.pow_succ]
@@ -161,17 +178,17 @@ private theorem run (bs : Bytes) (width : Std.Usize) (base low : Std.U64)
         dsimp [larger, sum]
         omega
       obtain ⟨steps, word, answer, count, spelling, rep, run'⟩ :=
-        ih next larger sum (show width.val + 1 < 10 by omega)
+        ih next larger sum suffix.2 (show width.val + 1 < 10 by omega)
           (by simp [larger, next, power, Nat.pow_succ]) hsum
-      have cont : body (⟨b :: rest⟩, width, base, low) =
-          .ok (.cont (⟨rest⟩, next, larger, sum)) := by
+      have cont : body input (width, base, low) =
+          .ok (.cont (next, larger, sum)) := by
         have nine : width ≠ (⟨9, by decide⟩ : Std.Usize) := by
           intro h
           have : width.val = 9 := congrArg UScalar.val h
           omega
         have lt : ¬ b < (⟨128, by decide⟩ : Std.U8) := small
-        simp [body, wire.varint_loop.body, core.slice.iter.IteratorSliceIter.next, nine, hm, lift,
-          hp, ha, hw, lt, hl]
+        simp only [body, wire.varint_loop.body, ite_eq_left within, read, bind_ok, ite_eq_right nine,
+          hm, lift, hp, ha, hw, ite_eq_right lt, hl]
       have digit_hi : 128 ≤ b.val := Nat.le_of_not_gt small
       have steps_le : steps + 1 ≤ (b :: rest).length + 1 := Nat.succ_le_succ count
       cases rep with
@@ -197,8 +214,8 @@ def Meaning (xs : Bytes) (result : Decoded) : Prop :=
 theorem total (input : Slice Std.U8) :
     ∃ answer, wire.varint input = .ok answer ∧ Meaning input.val answer := by
   obtain ⟨_, word, answer, bound, spelling, rep, execution⟩ :=
-    run input.val ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨0, by decide⟩ (by decide) rfl (by decide)
-  refine ⟨answer, execution.iterate_eq bound, ?_⟩
+    run input input.val ⟨0, by decide⟩ ⟨1, by decide⟩ ⟨0, by decide⟩ rfl (by decide) rfl (by decide)
+  refine ⟨answer, execution.iterate_eq (Nat.le_trans bound input.bound), ?_⟩
   cases rep with
   | refusal => exact spelling
   | number hw hv =>

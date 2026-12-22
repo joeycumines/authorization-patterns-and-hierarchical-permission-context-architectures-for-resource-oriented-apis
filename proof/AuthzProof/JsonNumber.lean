@@ -1,10 +1,7 @@
 module
 public import AuthzProof.JsonLex
 
-/-! Scanning a number reads exactly the number of the grammar.
-
-Unfinished: `number_any` does not check yet. The walk leaves goals where an exponent follows a fraction,
-because `exponent_tail` does not apply there. Nothing imports this file. -/
+/-! Scanning a number reads exactly the number of the grammar. -/
 
 @[expose] public section
 open Aeneas.Bounded authz Std.Do
@@ -13,15 +10,15 @@ open scoped Classical
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.JsonRules
-open Triple RequestTree
+open Triple
 
 /-- The fraction before the place in the goal. -/
 macro "fraction" : tactic => `(tactic| first
   | exact fraction_none (by assumption) (val_not (by assumption))
   | exact fraction_none (by assumption) (by decide)
-  | exact fraction_out (by assumption)
+  | exact fraction_out (mt ShapeBound.below.mpr (by assumption))
   | exact fraction_some (by assumption) (val_of (by assumption)) (by assumption) (by assumption)
-      (fun e => absurd (UScalar.val_eq_imp _ _ e) (by assumption)))
+      (fun e => absurd (UScalar.val_inj e) (by assumption)))
 
 /-- Walk through what follows a whole part. -/
 macro "after" sign:ident whole:ident on:ident : tactic => `(tactic| repeat' first
@@ -48,7 +45,7 @@ macro "finish" sign:ident whole:ident on:ident : tactic => `(tactic| all_goals f
      · have := $on; grind [DigitsAt]
      · have := $on; grind [DigitsAt]
      · first
-        | exact exponent_out (by assumption)
+        | exact exponent_out (mt ShapeBound.below.mpr (by assumption))
         | exact exponent_none (by assumption) (val_never (by assumption)) (val_never (by assumption)))
   | (refine no_fraction $sign $whole ?_
      subst ‹_ = _›
@@ -61,7 +58,9 @@ theorem number_any (bytes : Slice Std.U8) (start : Std.Usize) :
   change Meets _ _
   unfold json.scan_number
   refine sign_block fun j sign on => ?_
-  refine Meets.cases (fun out => .ok (no_whole sign (whole_out (Nat.not_lt.mpr out)))) fun inside => ?_
+  refine Meets.cases (fun out => .ok (no_whole sign (whole_out (by
+    rw [← bytes.len_val];exact Nat.not_lt.mpr out)))) fun inside => ?_
+  have within : j.val < bytes.val.length := by rw [← bytes.len_val];exact Nat.not_le.mp inside
   refine Meets.read fun b hb => ?_
   split
   · refine Meets.next fun k hk => ?_
@@ -72,13 +71,12 @@ theorem number_any (bytes : Slice Std.U8) (start : Std.Usize) :
         refine Meets.cases (fun _ => ?_) fun no => (no d.2).elim
         exact .ok (no_whole sign (whole_long hb rfl hk hc d))
       · have whole := whole_zero hb rfl hk hc d
-        have on : start.val < k.val ∧ k.val ≤ bytes.val.length := ⟨by omega, by have : k.val < bytes.val.length := lt; omega⟩
+        have on : start.val < k.val ∧ k.val ≤ bytes.val.length := by omega
         after sign whole on
         all_goals try exact absurd ⟨by assumption, by assumption⟩ d
         finish sign whole on
-    · have whole := whole_end hb rfl hk out
-      have on : start.val < k.val ∧ k.val ≤ bytes.val.length :=
-        ⟨by omega, by have : j.val < bytes.val.length := Nat.not_le.mp inside; omega⟩
+    · have whole := whole_end hb rfl hk (mt ShapeBound.below.mpr out)
+      have on : start.val < k.val ∧ k.val ≤ bytes.val.length := by omega
       after sign whole on
       finish sign whole on
   · refine Meets.cases (fun lo => ?_) fun no => .ok (no_whole sign (whole_bad hb fun d => ?_))
@@ -86,7 +84,6 @@ theorem number_any (bytes : Slice Std.U8) (start : Std.Usize) :
       refine Meets.next fun k hk => Meets.step steps fun m hm => ?_
       have whole := whole_more hb ⟨lo, hi⟩ hk hm
       have on : start.val < m.val ∧ m.val ≤ bytes.val.length := by
-        have : j.val < bytes.val.length := Nat.not_le.mp inside
         have := hm.1; have := hm.2.1 (by omega); omega
       after sign whole on
       finish sign whole on

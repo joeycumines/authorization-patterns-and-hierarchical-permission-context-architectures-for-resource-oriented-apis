@@ -9,7 +9,7 @@ open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.JsonTime
-open Triple JsonText JsonDigits
+open Triple JsonDigits
 
 /-! ## Dates and durations -/
 
@@ -18,19 +18,19 @@ open Triple JsonText JsonDigits
   unfold request.json.MaskState.Insts.CoreCmpPartialEqMaskState.eq; mvcgen
 
 @[spec] theorem parse_digits_spec (bytes : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.parse_u64_digits bytes
+    ⦃⌜True⌝⦄ json.scalar.parse_u64_digits bytes
     ⦃⇓ r => ⌜∀ v, r = some v → v.val < 10 ^ bytes.val.length⌝⦄ := by
   have walk : ∀ iter acc, iter.remaining = bytes.val → acc.val = 0 →
-      ⦃⌜True⌝⦄ request.json.parse_u64_digits_loop iter acc
+      ⦃⌜True⌝⦄ json.scalar.parse_u64_digits_loop iter acc
       ⦃⇓ r => ⌜∀ v, r = some v → v.val < 10 ^ bytes.val.length⌝⦄ := fun iter acc hi ha => loop_total
-    (body := fun (s : core.slice.iter.Iter Std.U8 × Std.U64) => request.json.parse_u64_digits_loop.body s.1 s.2)
+    (body := fun (s : core.slice.iter.Iter Std.U8 × Std.U64) => json.scalar.parse_u64_digits_loop.body s.1 s.2)
     (fun s => s.1.remaining.length ≤ bytes.val.length ∧
       s.2.val < 10 ^ (bytes.val.length - s.1.remaining.length))
     (fun s => s.1.remaining.length) _
     (by
       rintro ⟨⟨remaining⟩, acc⟩ ⟨le, lt⟩
       dsimp only at le lt ⊢
-      unfold request.json.parse_u64_digits_loop.body
+      unfold json.scalar.parse_u64_digits_loop.body
       cases remaining with
       | nil => mvcgen <;> grind
       | cons x xs =>
@@ -41,24 +41,24 @@ open Triple JsonText JsonDigits
         clear lt
         mvcgen <;> grind)
     (iter, acc) (by simp [hi, ha]) (by simp [LoopBound.steps])
-  unfold request.json.parse_u64_digits
+  unfold json.scalar.parse_u64_digits
   mvcgen [walk]
   all_goals grind
 
 @[spec] theorem parse_digits_i64_spec (bytes : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.parse_digits_i64 bytes
+    ⦃⌜True⌝⦄ json.scalar.parse_digits_i64 bytes
     ⦃⇓ r => ⌜∀ v, r = some v → 0 ≤ v.val ∧ v.val < 10 ^ bytes.val.length⌝⦄ := by
   have up : ((10 ^ bytes.val.length : Nat) : Int) = (10 : Int) ^ bytes.val.length := by simp
-  unfold request.json.parse_digits_i64
+  unfold json.scalar.parse_digits_i64
   mvcgen <;> grind [signed_val]
 
 @[spec] theorem parse_nanos_spec (bytes : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.parse_nanos bytes
+    ⦃⌜True⌝⦄ json.scalar.parse_nanos bytes
     ⦃⇓ r => ⌜∀ v, r = some v → 0 ≤ v.val ∧ v.val < 10 ^ 9⌝⦄ := by
   have walk : ∀ v k, 0 ≤ v.val → k.val ≤ 9 → v.val < 10 ^ k.val →
-      ⦃⌜True⌝⦄ request.json.parse_nanos_loop v k ⦃⇓ r => ⌜0 ≤ r.val ∧ r.val < 10 ^ 9⌝⦄ :=
+      ⦃⌜True⌝⦄ json.scalar.parse_nanos_loop v k ⦃⇓ r => ⌜0 ≤ r.val ∧ r.val < 10 ^ 9⌝⦄ :=
     fun v k a b c => loop_total
-    (body := fun (s : Std.I64 × Std.Usize) => request.json.parse_nanos_loop.body s.1 s.2)
+    (body := fun (s : Std.I64 × Std.Usize) => json.scalar.parse_nanos_loop.body s.1 s.2)
     (fun s => 0 ≤ s.1.val ∧ s.2.val ≤ 9 ∧ s.1.val < 10 ^ s.2.val) (fun s => 9 - s.2.val) _
     (by
       rintro ⟨v, k⟩ ⟨a, b, c⟩
@@ -67,80 +67,80 @@ open Triple JsonText JsonDigits
         have : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ n = 5 ∨ n = 6 ∨ n = 7 ∨ n = 8 ∨ n = 9 := by omega
         rcases this with h|h|h|h|h|h|h|h|h|h <;> subst h <;> decide
       have le := small _ b
-      unfold request.json.parse_nanos_loop.body
+      unfold json.scalar.parse_nanos_loop.body
       mvcgen <;> grind)
     (v, k) ⟨a, b, c⟩ (by simp only [LoopBound.steps]; grind)
-  unfold request.json.parse_nanos
+  unfold json.scalar.parse_nanos
   mvcgen [walk] <;> grind
 
 @[spec] theorem parse_slice_i64_spec (raw : Slice Std.U8) (start len : Std.Usize) :
-    ⦃⌜start.val + len.val ≤ raw.val.length⌝⦄ request.json.parse_slice_i64 raw start len
+    ⦃⌜start.val + len.val ≤ raw.val.length⌝⦄ json.scalar.parse_slice_i64 raw start len
     ⦃⇓ r => ⌜∀ v, r = .Ok v → 0 ≤ v.val ∧ v.val < 10 ^ len.val⌝⦄ := by
-  unfold request.json.parse_slice_i64
+  unfold json.scalar.parse_slice_i64
   mvcgen <;> grind
 
 @[spec] theorem parse_fraction_spec (raw : Slice Std.U8) (start : Std.Usize) :
-    ⦃⌜Short raw ∧ start.val ≤ raw.val.length⌝⦄ request.json.parse_fraction raw start
+    ⦃⌜Short raw ∧ start.val ≤ raw.val.length⌝⦄ json.scalar.parse_fraction raw start
     ⦃⇓ r => ⌜∀ p, r = .Ok p → p.1.val ≤ raw.val.length⌝⦄ := by
   refine total_iff.mpr fun ⟨short, le⟩ => total (P := True) ?_ trivial
-  have walk : ⦃⌜True⌝⦄ request.json.parse_fraction_loop raw start
+  have walk : ⦃⌜True⌝⦄ json.scalar.parse_fraction_loop raw start
       ⦃⇓ r => ⌜start.val ≤ r.val ∧ r.val ≤ raw.val.length⌝⦄ := loop_total
     (fun i => start.val ≤ i.val ∧ i.val ≤ raw.val.length) (fun i => raw.val.length - i.val) _
     (by
       intro i inv
-      unfold request.json.parse_fraction_loop.body
+      unfold json.scalar.parse_fraction_loop.body
       mvcgen <;> grind)
     start ⟨Nat.le_refl _, le⟩ (by simp only [LoopBound.steps]; grind)
-  unfold request.json.parse_fraction
+  unfold json.scalar.parse_fraction
   mvcgen [walk] <;> grind
 
 @[spec] theorem parse_zone_spec (zone : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.parse_zone zone
+    ⦃⌜True⌝⦄ json.scalar.parse_zone zone
     ⦃⇓ r => ⌜∀ v, r = .Ok v → -100000 < v.val ∧ v.val < 100000⌝⦄ := by
   have len : zone.len.val = zone.val.length := by simp
-  unfold request.json.parse_zone
+  unfold json.scalar.parse_zone
   mvcgen <;> grind
 
 @[spec] theorem sum_month_days_spec (month feb : Std.I64) :
-    ⦃⌜0 ≤ month.val ∧ month.val ≤ 12 ∧ 0 ≤ feb.val ∧ feb.val ≤ 31⌝⦄ request.json.sum_month_days month feb
+    ⦃⌜0 ≤ month.val ∧ month.val ≤ 12 ∧ 0 ≤ feb.val ∧ feb.val ≤ 31⌝⦄ json.scalar.sum_month_days month feb
     ⦃⇓ r => ⌜0 ≤ r.val ∧ r.val ≤ 400⌝⦄ := by
   refine total_iff.mpr fun ⟨a, b, c, d⟩ => total (P := True) ?_ trivial
   have small : (IScalar.hcast .Usize month).val = month.val := by
     simp only [IScalar.hcast, UScalar.wrap, usize_size]; omega
   have walk : ∀ limit : Std.Usize, limit.val = month.val → ⦃⌜True⌝⦄
-      request.json.sum_month_days_loop feb ⟨0, by decide⟩ ⟨1, by decide⟩ limit
+      json.scalar.sum_month_days_loop feb ⟨0, by decide⟩ ⟨1, by decide⟩ limit
       ⦃⇓ r => ⌜0 ≤ r.val ∧ r.val ≤ 400⌝⦄ := fun limit e => loop_total
-    (body := fun (s : Std.I64 × Std.Usize) => request.json.sum_month_days_loop.body feb limit s.1 s.2)
+    (body := fun (s : Std.I64 × Std.Usize) => json.scalar.sum_month_days_loop.body feb limit s.1 s.2)
     (fun s => 0 ≤ s.1.val ∧ s.1.val ≤ 31 * s.2.val ∧ s.2.val ≤ 12) (fun s => 12 - s.2.val) _
     (by
       rintro ⟨v, k⟩ ⟨_, _, _⟩
       dsimp only at *
-      unfold request.json.sum_month_days_loop.body
+      unfold json.scalar.sum_month_days_loop.body
       mvcgen <;> grind)
     (⟨0, by decide⟩, ⟨1, by decide⟩) (by simp) (by simp only [LoopBound.steps]; grind)
-  unfold request.json.sum_month_days
+  unfold json.scalar.sum_month_days
   mvcgen [walk] <;> grind
 
 @[spec] theorem days_before_year_spec (year : Std.I64) :
-    ⦃⌜1 ≤ year.val ∧ year.val < 100000⌝⦄ request.json.days_before_year year
+    ⦃⌜1 ≤ year.val ∧ year.val < 100000⌝⦄ json.scalar.days_before_year year
     ⦃⇓ r => ⌜-100000000 < r.val ∧ r.val < 100000000⌝⦄ := by
-  unfold request.json.days_before_year
+  unfold json.scalar.days_before_year
   mvcgen <;> grind
 
 set_option maxHeartbeats 8000000 in
 @[spec] theorem parse_timestamp_spec (raw : Slice Std.U8) :
-    ⦃⌜raw.val.length < 2 ^ 40⌝⦄ request.json.parse_timestamp raw ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜raw.val.length < 2 ^ 40⌝⦄ json.scalar.parse_timestamp raw ⦃⇓ _ => ⌜True⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
   have len : raw.len.val = raw.val.length := by simp
   have step : ∀ (start len : Std.Usize), start.val + len.val ≤ raw.val.length → len.val ≤ 4 →
-      ⦃⌜True⌝⦄ request.json.parse_slice_i64 raw start len
+      ⦃⌜True⌝⦄ json.scalar.parse_slice_i64 raw start len
       ⦃⇓ r => ⌜∀ v, r = .Ok v → 0 ≤ v.val ∧ v.val < 10000⌝⦄ := fun start len a b => by
     refine total_iff.mpr fun _ => ?_
     obtain ⟨r, e, q⟩ := total (parse_slice_i64_spec raw start len) a
     refine ⟨r, e, fun v hv => ⟨(q v hv).1, Int.lt_of_lt_of_le (q v hv).2 ?_⟩⟩
     have : len.val = 0 ∨ len.val = 1 ∨ len.val = 2 ∨ len.val = 3 ∨ len.val = 4 := by omega
     rcases this with h|h|h|h|h <;> rw [h] <;> decide
-  unfold request.json.parse_timestamp
+  unfold json.scalar.parse_timestamp
   refine arms (fun _ => by mvcgen) fun long => ?_
   have long : 20 ≤ raw.val.length := by grind
   iterate 5
@@ -150,7 +150,7 @@ set_option maxHeartbeats 8000000 in
       start.val + len.val ≤ raw.val.length → len.val ≤ 4 →
       (∀ e, ⦃⌜True⌝⦄ f (.Break (.Err e)) ⦃⇓ r => ⌜R r⌝⦄) →
       (∀ v : Std.I64, 0 ≤ v.val ∧ v.val < 10000 → ⦃⌜True⌝⦄ f (.Continue v) ⦃⇓ r => ⌜R r⌝⦄) →
-      ⦃⌜True⌝⦄ (request.json.parse_slice_i64 raw start len >>= fun r =>
+       ⦃⌜True⌝⦄ (json.scalar.parse_slice_i64 raw start len >>= fun r =>
         core.result.Result.Insts.CoreOpsTry.branch r >>= f) ⦃⇓ r => ⌜R r⌝⦄ := fun start len f a b no yes => by
     refine cut _ (step start len a b) fun r hr => ?_
     cases r with
@@ -178,28 +178,28 @@ set_option maxHeartbeats 8000000 in
   steps
 
 @[spec] theorem find_dot_spec (bytes : Slice Std.U8) :
-    ⦃⌜Short bytes⌝⦄ request.json.find_dot bytes ⦃⇓ r => ⌜r.val ≤ bytes.val.length⌝⦄ := by
+    ⦃⌜Short bytes⌝⦄ json.scalar.find_dot_loop bytes ⟨0, by decide⟩ ⦃⇓ r => ⌜r.val ≤ bytes.val.length⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
-  exact loop_total (body := fun i => request.json.find_dot_loop.body bytes i)
+  exact loop_total (body := fun i => json.scalar.find_dot_loop.body bytes i)
     (fun i => i.val ≤ bytes.val.length) (fun i => bytes.val.length - i.val) _
     (by
       intro i inv
-      unfold request.json.find_dot_loop.body
+      unfold json.scalar.find_dot_loop.body
       mvcgen <;> grind)
     ⟨0, by decide⟩ (Nat.zero_le _) (by simp only [LoopBound.steps]; grind)
 
 @[spec] theorem parse_duration_frac_spec (tail : Slice Std.U8) :
-    ⦃⌜True⌝⦄ request.json.parse_duration_frac tail
+    ⦃⌜True⌝⦄ json.scalar.parse_duration_frac tail
     ⦃⇓ r => ⌜∀ v, r = .Ok v → 0 ≤ v.val ∧ v.val < 10 ^ 9⌝⦄ := by
-  unfold request.json.parse_duration_frac
+  unfold json.scalar.parse_duration_frac
   mvcgen <;> grind
 
 set_option maxHeartbeats 4000000 in
 @[spec] theorem parse_duration_spec (raw : Slice Std.U8) :
-    ⦃⌜raw.val.length < 2 ^ 40⌝⦄ request.json.parse_duration raw ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜raw.val.length < 2 ^ 40⌝⦄ json.scalar.parse_duration raw ⦃⇓ _ => ⌜True⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
   have len : raw.len.val = raw.val.length := by simp
-  unfold request.json.parse_duration
+  unfold json.scalar.parse_duration
   mvcgen <;> grind
 
 /-! ## Field masks -/

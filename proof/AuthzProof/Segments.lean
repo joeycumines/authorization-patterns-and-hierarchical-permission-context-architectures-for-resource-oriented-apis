@@ -39,16 +39,13 @@ private theorem single (x : Std.U8) (h : [x].length < UScalarTy.Usize.size) :
   rcases x with ⟨n, hn⟩
   have idx : Slice.index_usize ⟨[⟨n, hn⟩], h⟩ ⟨0, by decide⟩ =
     .ok (⟨n, hn⟩ : Std.U8) := rfl
-  simp only [name.valid_segment, Slice.len, List.length_cons, List.length_nil, idx, bind_ok]
-  split
-  · exact ⟨false, rfl, by simp [Segment]; grind⟩
-  · exact ⟨false, rfl, by simp [Segment]; grind⟩
-  · refine ⟨b, eq, ?_⟩
-    rw [spec]
-    rename_i _ notDot notDash
-    have a : n ≠ 46 := fun hn => notDot (by decide) (UScalar.val_inj hn)
-    have b : n ≠ 45 := fun hn => notDash (by decide) (UScalar.val_inj hn)
-    simp [Ordinary, Segment, a, b]
+  by_cases dot : n = 46
+  · subst n; exact ⟨false, rfl, by simp [Segment]⟩
+  by_cases dash : n = 45
+  · subst n; exact ⟨false, rfl, by simp [Segment]⟩
+  refine ⟨b, ?_, by simp [spec, Ordinary, Segment, dot, dash]⟩
+  simp only [name.valid_segment, Slice.len_val, List.length_cons, List.length_nil, idx, bind_ok]
+  split <;> first | exact eq | grind [UScalar.val_inj]
 
 private theorem double (x y : Std.U8) (h : [x,y].length < UScalarTy.Usize.size) :
     ∃ b, name.valid_segment ⟨[x,y], h⟩ = .ok b ∧ (b = true ↔ Segment [x,y]) := by
@@ -56,7 +53,7 @@ private theorem double (x y : Std.U8) (h : [x,y].length < UScalarTy.Usize.size) 
   let dot : Std.U8 := ⟨46, by decide⟩
   have ix : Slice.index_usize ⟨[x,y], h⟩ ⟨0, by decide⟩ = .ok x := rfl
   have iy : Slice.index_usize ⟨[x,y], h⟩ ⟨1, by decide⟩ = .ok y := rfl
-  simp only [name.valid_segment, Slice.len, List.length_cons, List.length_nil, ix, iy, bind_ok]
+  simp only [name.valid_segment, Slice.len_val, List.length_cons, List.length_nil, ix, iy, bind_ok]
   by_cases hx : x = dot
   · rw [ite_eq_left hx]
     by_cases hy : y = dot

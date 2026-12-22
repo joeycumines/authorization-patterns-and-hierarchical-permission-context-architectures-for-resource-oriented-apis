@@ -1,4 +1,5 @@
 module
+public import AuthzProof.SchemaExtent
 public import AuthzProof.ResourceSize
 public import AuthzProof.BindingParts
 

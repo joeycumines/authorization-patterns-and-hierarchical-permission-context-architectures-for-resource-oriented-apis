@@ -12,7 +12,10 @@ namespace AuthzProof.RequestJsonMap
 open Triple RequestPaths RequestTree RequestJsonValues RequestJsonRows
 
 attribute [local spec] decode_scalar_spec push_field_spec push_synthetic_spec push_synthetic_text_spec array_items_spec
-attribute [local spec] parse_integer_any oneof_clone_any clone_any RequestJsonRows.is_any item_limit_any message_field_any message_id_any overflows_any null_present_any resolve_column_any contains_u32_any contains_text_any classify_any timestamp_any duration_any mask_any find_any_type_any rsplit_any arm_name_any split_any parse_any map_error_any
+attribute [local spec] parse_integer_any oneof_clone_any clone_any RequestJsonRows.str_eq_any
+  item_limit_any message_field_any message_id_any overflows_any null_present_any resolve_column_any
+  classify_any timestamp_any duration_any mask_any find_any_type_any rsplit_any arm_name_any split_any
+  parse_any map_error_any
 
 macro "plain" : tactic => `(tactic| first
   | exact plain_word _
@@ -71,7 +74,7 @@ open Aeneas.Bounded.ControlFlow (cont done) in
 /-- Everything after the key is read: the entry row is made, given its value, and only then linked. -/
 theorem entry_tail (schema : descriptor.schema.Schema) (doc : json.Document) (row_idx : Std.Usize)
     (col key_col val_col : descriptor.schema.Column) (rows : alloc.vec.Vec request.Row)
-    (work : alloc.vec.Vec request.json.Task) (rest : core.slice.iter.Iter (name.Text × Std.Usize))
+    (work : alloc.vec.Vec request.json.Task) (rest : core.slice.iter.Iter (Str × Std.Usize))
     (node : Std.Usize) (inv : Once rows.val) {key : request.Value} (plain : Plain key) :
     ⦃⌜True⌝⦄ (do
       let entry_row_idx := alloc.vec.Vec.len rows
@@ -101,7 +104,7 @@ theorem entry_tail (schema : descriptor.schema.Schema) (doc : json.Document) (ro
           if val_col.kind = (⟨11, by decide⟩ : Std.U8)
           then
             match val_col.type_name with
-            | none => ok (done (core.result.Result.Err request.DecodeError.UnknownType, rows2, work))
+            | none => ok (done (core.result.Result.Err wire.DecodeError.UnknownType, rows2, work))
             | some vtn =>
               let r2 ← request.json.message_id schema vtn
               let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
@@ -119,7 +122,7 @@ theorem entry_tail (schema : descriptor.schema.Schema) (doc : json.Document) (ro
                 ok (cont (rest, rows5, work1))
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
                 ok (done (r3, rows2, work))
           else
             let r2 ← request.json.decode_scalar schema val_col v_node
@@ -135,14 +138,14 @@ theorem entry_tail (schema : descriptor.schema.Schema) (doc : json.Document) (ro
               let rows4 := index_mut_back2 r6
               ok (cont (rest, rows4, work))
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
               ok (done (r3, rows2, work))
-        else ok (done (core.result.Result.Err request.DecodeError.Malformed, rows2, work))
+        else ok (done (core.result.Result.Err wire.DecodeError.Malformed, rows2, work))
       else
         if val_col.kind = (⟨11, by decide⟩ : Std.U8)
         then
           match val_col.type_name with
-          | none => ok (done (core.result.Result.Err request.DecodeError.UnknownType, rows2, work))
+          | none => ok (done (core.result.Result.Err wire.DecodeError.UnknownType, rows2, work))
           | some vtn =>
             let r2 ← request.json.message_id schema vtn
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
@@ -159,7 +162,7 @@ theorem entry_tail (schema : descriptor.schema.Schema) (doc : json.Document) (ro
               let rows5 := index_mut_back2 r6
               ok (cont (rest, rows5, work1))
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
               ok (done (r3, rows2, work))
         else
           let r2 ← request.json.decode_scalar schema val_col v_node
@@ -175,11 +178,11 @@ theorem entry_tail (schema : descriptor.schema.Schema) (doc : json.Document) (ro
             let rows4 := index_mut_back2 r6
             ok (cont (rest, rows4, work))
           | core.ops.control_flow.ControlFlow.Break residual =>
-            let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+            let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
             ok (done (r3, rows2, work))
-      : Aeneas.Bounded.Result (ControlFlow (core.slice.iter.Iter (name.Text × Std.Usize) ×
+      : Aeneas.Bounded.Result (ControlFlow (core.slice.iter.Iter (Str × Std.Usize) ×
           alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task)
-        (core.result.Result Unit request.DecodeError × alloc.vec.Vec request.Row ×
+        (core.result.Result Unit wire.DecodeError × alloc.vec.Vec request.Row ×
           alloc.vec.Vec request.json.Task)))
     ⦃⇓? f => ⌜match f with | .cont t => Once t.2.1.val | .done o => Keeps o⌝⦄ := by
   returned
@@ -239,22 +242,22 @@ set_option smartUnfolding false in
 @[local spec] theorem map_entries_spec (s d) (rows : alloc.vec.Vec request.Row) (w r c i es l)
     (once : Once rows.val) : ⦃⌜True⌝⦄ request.json.decode_map_entries s d rows w r c i es l
     ⦃⇓? o => ⌜Keeps o⌝⦄ := by
-  have walk : ∀ iter k v, ⦃⌜True⌝⦄ request.json.decode_map_entries_loop iter s.files s.messages
+  have walk : ∀ iter k v, ⦃⌜True⌝⦄ request.json.decode_map_entries_loop iter s.extension_package s.tags s.core_client s.files s.messages
       s.enums s.services s.extensions d rows w r c k v ⦃⇓? o => ⌜Keeps o⌝⦄ := fun iter k v => loop_partial
-    (body := fun (t : core.slice.iter.Iter (name.Text × Std.Usize) × alloc.vec.Vec request.Row ×
+    (body := fun (t : core.slice.iter.Iter (Str × Std.Usize) × alloc.vec.Vec request.Row ×
         alloc.vec.Vec request.json.Task) =>
-      request.json.decode_map_entries_loop.body s.files s.messages s.enums s.services s.extensions
+      request.json.decode_map_entries_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions
         d r c k v t.1 t.2.1 t.2.2)
     (fun t => Once t.2.1.val) Keeps
     (by
       rintro ⟨iter, rows, w⟩ inv
       dsimp only at inv ⊢
       unfold request.json.decode_map_entries_loop.body
-      have stop : ∀ r : core.result.Result Unit request.DecodeError,
+      have stop : ∀ r : core.result.Result Unit wire.DecodeError,
           ⦃⌜True⌝⦄ (Aeneas.Bounded.Result.ok (ControlFlow.done (r, rows, w)) :
-            Aeneas.Bounded.Result (ControlFlow (core.slice.iter.Iter (name.Text × Std.Usize) ×
+            Aeneas.Bounded.Result (ControlFlow (core.slice.iter.Iter (Str × Std.Usize) ×
               alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task)
-              (core.result.Result Unit request.DecodeError × alloc.vec.Vec request.Row ×
+              (core.result.Result Unit wire.DecodeError × alloc.vec.Vec request.Row ×
                 alloc.vec.Vec request.json.Task)))
           ⦃⇓? f => ⌜match f with | .cont t => Once t.2.1.val | .done o => Keeps o⌝⦄ := by
         intro r

@@ -47,7 +47,7 @@ private theorem indexed_runs
         .done ((step a tail i hi room).2 head), ?_⟩
       exact ⟨Bool.noConfusion, fun all => (head (all 0 (by simp) hi)).elim⟩
 
-private def Accepts (value : name.Text) (atom : domain.Atom) : Prop :=
+private def Accepts (value : Str) (atom : domain.Atom) : Prop :=
   ∀ text, atom = .Literal text → value = text
 
 private theorem reaches_runs (p : domain.Pattern) (s : name.Name)
@@ -66,7 +66,7 @@ private theorem reaches_runs (p : domain.Pattern) (s : name.Name)
       cases h : p.atoms.val[i.val] with
       | Id label => simp [Accepts, add]
       | Literal text =>
-        simp [Accepts, core.cmp.PartialEq.ne.trait_default, textEquality a text, add])
+        simp [Accepts, stringNe, add])
     s.segments.val ⟨0, by decide⟩ (by simpa using fits)
   exact ⟨n, b, bound, run, by simpa [Reaches, Accepts, fits] using meaning⟩
 
@@ -77,21 +77,21 @@ theorem pattern_reaches (p : domain.Pattern) (s : name.Name) :
     have exec : domain.Pattern.reaches_loop ⟨s.segments.val⟩ p.atoms ⟨0, by decide⟩ =
         .ok b := run.iterate_eq bound
     exact ⟨b, by simpa only [domain.Pattern.reaches, nameSegments, bind_ok,
-      ite_eq_right (show ¬ p.atoms.len < Slice.len s.segments from Nat.not_lt_of_ge fits),
+      ite_eq_right (show ¬ p.atoms.len < Slice.len s.segments from by change ¬p.atoms.len.val < (Slice.len s.segments).val; simpa using Nat.not_lt_of_ge fits),
       into_iter_eq_ok] using exec, meaning⟩
   · exact ⟨false, by simp only [domain.Pattern.reaches, nameSegments, bind_ok,
-      ite_eq_left (show p.atoms.len < Slice.len s.segments from Nat.lt_of_not_ge fits)],
+      ite_eq_left (show p.atoms.len < Slice.len s.segments from by change p.atoms.len.val < (Slice.len s.segments).val; simpa using Nat.lt_of_not_ge fits)],
       by simp [Reaches, fits]⟩
 
 theorem pattern_matches (p : domain.Pattern) (s : name.Name) :
     ∃ b, domain.Pattern.matches p s = .ok b ∧ (b = true ↔ Binds p s) := by
   by_cases same : s.segments.val.length = p.atoms.val.length
   · obtain ⟨b, exec, meaning⟩ := pattern_reaches p s
-    have lengths : p.atoms.len = Slice.len s.segments := UScalar.val_inj same.symm
+    have lengths : p.atoms.len = Slice.len s.segments := UScalar.val_inj (by simpa using same.symm)
     exact ⟨b, by simp only [domain.Pattern.matches, nameSegments, bind_ok,
       ite_eq_left lengths, exec], by simpa [Binds, same] using meaning⟩
   · have lengths : p.atoms.len ≠ Slice.len s.segments :=
-      fun eq => same (congrArg UScalar.val eq.symm)
+      fun eq => same (by simpa using congrArg UScalar.val eq.symm)
     exact ⟨false, by simp only [domain.Pattern.matches, nameSegments, bind_ok,
       ite_eq_right lengths], by simp [Binds, same]⟩
 
@@ -112,7 +112,8 @@ private theorem covered_by_runs (p : domain.Pattern) (s : name.Name)
   induction remaining generalizing i with
   | zero =>
     have stop : ¬ i < Slice.len s.segments := by
-      change ¬ i.val < s.segments.val.length
+      change ¬ i.val < (Slice.len s.segments).val
+      rw [Slice.len_val]
       omega
     refine ⟨1, true, Nat.le_refl _, .done ?_, ⟨?_, fun _ => rfl⟩⟩
     · simp only [domain.Pattern.covered_by_loop.body, nameSegments, bind_ok, ite_eq_right stop]
@@ -120,7 +121,8 @@ private theorem covered_by_runs (p : domain.Pattern) (s : name.Name)
       omega
   | succ remaining ih =>
     have loop_test : i < Slice.len s.segments := by
-      change i.val < s.segments.val.length
+      change i.val < (Slice.len s.segments).val
+      rw [Slice.len_val]
       omega
     have hi : i.val < p.atoms.val.length := by
       omega
@@ -131,7 +133,7 @@ private theorem covered_by_runs (p : domain.Pattern) (s : name.Name)
       · simp only [domain.Pattern.covered_by_loop.body, nameSegments, bind_ok, ite_eq_left loop_test,
           Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt _ _ hi, atom]
       · refine ⟨Bool.noConfusion, fun all => ?_⟩
-        obtain ⟨v, literal⟩ := all i.val (Nat.le_refl _) loop_test hi
+        obtain ⟨v, literal⟩ := all i.val (Nat.le_refl _) (by omega) hi
         rw [atom] at literal
         cases literal
     | Literal text =>
@@ -205,7 +207,7 @@ private theorem overlaps_runs (p q : domain.Pattern) (same : p.atoms.val.length 
         cases q.atoms.val[i.val] with
         | Id label => simp [CompatibleAtoms, add]
         | Literal v =>
-          simp [CompatibleAtoms, core.cmp.PartialEq.ne.trait_default, textEquality u v, add])
+          simp [CompatibleAtoms, stringNe, add])
     p.atoms.val ⟨0, by decide⟩ (by simp [same])
   exact ⟨n, b, bound, run, by simpa [Overlaps, same, atoms_compatible] using meaning⟩
 
@@ -215,11 +217,11 @@ theorem pattern_overlaps (p q : domain.Pattern) :
   · obtain ⟨n, b, bound, run, meaning⟩ := overlaps_runs p q same
     have exec : domain.Pattern.overlaps_loop ⟨p.atoms.val⟩ q.atoms ⟨0, by decide⟩ =
         .ok b := run.iterate_eq bound
-    have lengths : p.atoms.len = q.atoms.len := UScalar.val_inj same
+    have lengths : p.atoms.len = q.atoms.len := UScalar.val_inj (by simpa using same)
     exact ⟨b, by simpa only [domain.Pattern.overlaps, lengths, bne_self_eq_false,
       Bool.false_eq_true, ite_false, Vec.deref_eq, iter_eq_ok, bind_ok] using exec, meaning⟩
   · have lengths : p.atoms.len ≠ q.atoms.len :=
-      fun eq => same (congrArg UScalar.val eq)
+      fun eq => same (by simpa using congrArg UScalar.val eq)
     exact ⟨false, by simp [domain.Pattern.overlaps, bne_iff_ne.mpr lengths],
       by simp [Overlaps, same]⟩
 
@@ -287,18 +289,19 @@ private theorem has_resource_at_runs (r : descriptor.Resource) (s : name.Name) :
   | true =>
     have reach := meaning.mp rfl
     by_cases full : s.segments.val.length = p.atoms.val.length
-    · have depth_eq : depth = p.atoms.len := UScalar.val_inj full
+    · have depth_eq : depth = p.atoms.len := UScalar.val_inj (by simpa [depth] using full)
       refine ⟨true, ?_, by simp [reach, full]⟩
       change (descriptor.Resource.has_resource_at_loop.body s depth ⟨p :: tail⟩) = _
       simp [descriptor.Resource.has_resource_at_loop.body, exec, depth_eq]
-    · have short : depth ≠ p.atoms.len := fun eq => full (congrArg UScalar.val eq)
+    · have short : depth ≠ p.atoms.len := fun eq => full (by simpa [depth] using congrArg UScalar.val eq)
       by_cases even : s.segments.val.length % 2 = 0
-      · have rem_eq : rem = ⟨0, by decide⟩ := UScalar.val_inj even
+      · have rem_eq : rem = ⟨0, by decide⟩ := UScalar.val_inj (by simpa [rem,depth] using even)
         refine ⟨true, ?_, by simp [reach, even]⟩
         change (descriptor.Resource.has_resource_at_loop.body s depth ⟨p :: tail⟩) = _
         simp only [descriptor.Resource.has_resource_at_loop.body, IteratorSliceIter.next_cons,
           bind_ok, exec, ite_true, ite_eq_right short, modulo, ite_eq_left rem_eq]
-      · have rem_ne : rem ≠ ⟨0, by decide⟩ := fun eq => even (congrArg UScalar.val eq)
+      · have rem_ne : rem ≠ ⟨0, by decide⟩ :=
+          fun eq => even (by simpa [rem,depth] using congrArg UScalar.val eq)
         refine ⟨false, ?_, by simp [reach, full, even]⟩
         change (descriptor.Resource.has_resource_at_loop.body s depth ⟨p :: tail⟩) = _
         simp only [descriptor.Resource.has_resource_at_loop.body, IteratorSliceIter.next_cons,
@@ -355,20 +358,20 @@ theorem key_reaches_of_binding {binding : descriptor.Binding} {k : descriptor.Ke
     Literal validity is a separate registration invariant. -/
 def ValidPrefixIDs (p : domain.Pattern) (s : name.Name) : Prop :=
   ∀ i (hs : i < s.segments.val.length) (hp : i < p.atoms.val.length) label,
-    p.atoms.val[i]'hp = .Id label → OpenID (s.segments.val[i]'hs).val
+    p.atoms.val[i]'hp = .Id label → OpenID (s.segments.val[i]'hs).bytes.val
 
 theorem reaches_with_valid_ids_iff_realizes (p : domain.Pattern) (s : name.Name) :
     Reaches p s ∧ ValidPrefixIDs p s ↔
-      ∃ x : Path, Realizes p x ∧ s.segments.val.map Slice.val <+: x := by
+      ∃ x : Path, Realizes p x ∧ s.segments.val.map NameFields.octets <+: x := by
   constructor
   · rintro ⟨reaches, valid⟩
     obtain ⟨id, hid, _⟩ := fresh_id []
     -- Assign the scope's segments first. A single legal spelling suffices
     -- for every remaining ID since different slots are independent.
     let x : Path := List.ofFn fun j : Fin p.atoms.val.length =>
-      if hs : j.val < s.segments.val.length then (s.segments.val[j.val]'hs).val
+      if hs : j.val < s.segments.val.length then (s.segments.val[j.val]'hs).bytes.val
       else match p.atoms.val[j.val] with
-        | .Literal v => v.val
+        | .Literal v => v.bytes.val
         | .Id _ => id
     have length : x.length = p.atoms.val.length := by simp [x]
     refine ⟨x, ⟨length.symm, ?_⟩, ?_⟩
@@ -377,7 +380,7 @@ theorem reaches_with_valid_ids_iff_realizes (p : domain.Pattern) (s : name.Name)
       split
       · rename_i hs
         cases atom : p.atoms.val[i]'hp with
-        | Literal v => exact congrArg Slice.val (reaches.2 i hs hp v atom).symm
+        | Literal v => exact congrArg NameFields.octets (reaches.2 i hs hp v atom).symm
         | Id label => exact valid i hs hp label atom
       · cases p.atoms.val[i]'hp with
         | Literal _ => rfl
@@ -386,12 +389,12 @@ theorem reaches_with_valid_ids_iff_realizes (p : domain.Pattern) (s : name.Name)
       refine ⟨by simpa [length] using reaches.1, ?_⟩
       intro i hi
       have hs : i < s.segments.val.length := by simpa using hi
-      simp only [x, List.getElem_map, List.getElem_ofFn, dite_eq_left hs]
+      simp only [x, NameFields.octets, List.getElem_map, List.getElem_ofFn, dite_eq_left hs]
   · rintro ⟨x, realizes, below⟩
     have describes (i : Nat) (hs : i < s.segments.val.length) (hp : i < p.atoms.val.length) :
-        Describes (p.atoms.val[i]'hp) (s.segments.val[i]'hs).val := by
+        Describes (p.atoms.val[i]'hp) (s.segments.val[i]'hs).bytes.val := by
       have equal := below.getElem (by simpa using hs)
-      rw [List.getElem_map] at equal
+      rw [List.getElem_map, NameFields.octets] at equal
       rw [equal]
       exact realizes.2 i hp _
     refine ⟨⟨?_, ?_⟩, ?_⟩
@@ -399,27 +402,27 @@ theorem reaches_with_valid_ids_iff_realizes (p : domain.Pattern) (s : name.Name)
     · intro i hs hp v atom
       have compatible := describes i hs hp
       rw [atom] at compatible
-      exact Slice.val_inj compatible.symm
+      exact NameParse.str_ext compatible.symm
     · intro i hs hp label atom
       have compatible := describes i hs hp
       rw [atom] at compatible
       exact compatible
 
 theorem reaches_iff_realizes (p : domain.Pattern) (s : name.Name) (valid : ValidPrefixIDs p s) :
-    Reaches p s ↔ ∃ x : Path, Realizes p x ∧ s.segments.val.map Slice.val <+: x :=
+    Reaches p s ↔ ∃ x : Path, Realizes p x ∧ s.segments.val.map NameFields.octets <+: x :=
   ⟨fun reach => (reaches_with_valid_ids_iff_realizes p s).mp ⟨reach, valid⟩,
     fun exists_path => ((reaches_with_valid_ids_iff_realizes p s).mpr exists_path).1⟩
 
 theorem pattern_reaches_iff_realizes (p : domain.Pattern) (s : name.Name)
     (valid : ValidPrefixIDs p s) :
     domain.Pattern.reaches p s = .ok true ↔
-      ∃ x : Path, Realizes p x ∧ s.segments.val.map Slice.val <+: x := by
+      ∃ x : Path, Realizes p x ∧ s.segments.val.map NameFields.octets <+: x := by
   obtain ⟨b, exec, meaning⟩ := pattern_reaches p s
   rw [exec, Result.ok.injEq, meaning, reaches_iff_realizes p s valid]
 
 theorem pattern_matches_iff_realizes (p : domain.Pattern) (s : name.Name)
     (valid : ValidPrefixIDs p s) :
-    domain.Pattern.matches p s = .ok true ↔ Realizes p (s.segments.val.map Slice.val) := by
+    domain.Pattern.matches p s = .ok true ↔ Realizes p (s.segments.val.map NameFields.octets) := by
   obtain ⟨b, exec, meaning⟩ := pattern_matches p s
   rw [exec, Result.ok.injEq, meaning]
   constructor
@@ -434,7 +437,7 @@ theorem pattern_matches_iff_realizes (p : domain.Pattern) (s : name.Name)
 theorem key_reaches_iff_realizes (k : descriptor.Key) (s : name.Name)
     (valid : ∀ p ∈ k.patterns.val, ValidPrefixIDs p s) :
     descriptor.Key.reaches k s = .ok true ↔
-      ∃ x : Path, Domain k.patterns.val x ∧ s.segments.val.map Slice.val <+: x := by
+      ∃ x : Path, Domain k.patterns.val x ∧ s.segments.val.map NameFields.octets <+: x := by
   obtain ⟨b, exec, meaning⟩ := key_reaches k s
   rw [exec, Result.ok.injEq, meaning]
   constructor
@@ -447,25 +450,25 @@ theorem key_reaches_iff_realizes (k : descriptor.Key) (s : name.Name)
 section
 
 private def octets (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide) :
-    name.Text :=
-  ⟨bytes.map (UScalar.wrap .U8), by simpa using fits⟩
+    Str :=
+  ⟨⟨bytes.map (UScalar.wrap .U8), by simpa using fits⟩⟩
 
-private def teams : name.Text := octets [116, 101, 97, 109, 115]
-private def widgets : name.Text := octets [119, 105, 100, 103, 101, 116, 115]
-private def settings : name.Text := octets [115, 101, 116, 116, 105, 110, 103, 115]
-private def idB : name.Text := octets [66]
-private def idB2 : name.Text := octets [66, 50]
-private def idW : name.Text := octets [119, 49]
-private def teamVar : name.Text := octets [116, 101, 97, 109]
-private def parentVar : name.Text := octets [112, 97, 114, 101, 110, 116]
-private def widgetVar : name.Text := octets [119, 105, 100, 103, 101, 116]
+private def teams : Str := octets [116, 101, 97, 109, 115]
+private def widgets : Str := octets [119, 105, 100, 103, 101, 116, 115]
+private def settings : Str := octets [115, 101, 116, 116, 105, 110, 103, 115]
+private def idB : Str := octets [66]
+private def idB2 : Str := octets [66, 50]
+private def idW : Str := octets [119, 49]
+private def teamVar : Str := octets [116, 101, 97, 109]
+private def parentVar : Str := octets [112, 97, 114, 101, 110, 116]
+private def widgetVar : Str := octets [119, 105, 100, 103, 101, 116]
 
-private def root : name.Name := ⟨Vec.new name.Text⟩
-private def teamB : name.Name := ⟨⟨[teams, idB], by decide⟩⟩
-private def teamB2 : name.Name := ⟨⟨[teams, idB2], by decide⟩⟩
-private def widgetCollection : name.Name := ⟨⟨[teams, idB, widgets], by decide⟩⟩
-private def widgetB : name.Name := ⟨⟨[teams, idB, widgets, idW], by decide⟩⟩
-private def settingsB : name.Name := ⟨⟨[teams, idB, settings], by decide⟩⟩
+private def root : name.Name := ⟨Str.ofBytes [], Vec.new Str⟩
+private def teamB : name.Name := ⟨Str.ofBytes [116, 101, 97, 109, 115, 47, 66], ⟨[teams, idB], by decide⟩⟩
+private def teamB2 : name.Name := ⟨Str.ofBytes [116, 101, 97, 109, 115, 47, 66, 50], ⟨[teams, idB2], by decide⟩⟩
+private def widgetCollection : name.Name := ⟨Str.ofBytes [116, 101, 97, 109, 115, 47, 66, 47, 119, 105, 100, 103, 101, 116, 115], ⟨[teams, idB, widgets], by decide⟩⟩
+private def widgetB : name.Name := ⟨Str.ofBytes [116, 101, 97, 109, 115, 47, 66, 47, 119, 105, 100, 103, 101, 116, 115, 47, 119, 49], ⟨[teams, idB, widgets, idW], by decide⟩⟩
+private def settingsB : name.Name := ⟨Str.ofBytes [116, 101, 97, 109, 115, 47, 66, 47, 115, 101, 116, 116, 105, 110, 103, 115], ⟨[teams, idB, settings], by decide⟩⟩
 private def rootPattern : domain.Pattern := ⟨Vec.new domain.Atom⟩
 private def widgetPattern : domain.Pattern :=
   ⟨⟨[.Literal teams, .Id teamVar, .Literal widgets, .Id widgetVar], by decide⟩⟩
@@ -513,8 +516,9 @@ private def widgetResource (patterns : Vec domain.Pattern) : descriptor.Resource
   ⟨widgets, octets [], widgetVar, octets [110, 97, 109, 101], widgets, widgets, patterns⟩
 
 private def widgetCatalog (resources : Vec descriptor.Resource) : descriptor.Catalog :=
-  ⟨none, resources, Vec.new _, Vec.new _,
-    ⟨Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _⟩⟩
+  ⟨octets [], none, resources, Vec.new _, Vec.new _,
+    ⟨octets [], descriptor.extensions.AuthzExtensions.REFERENCE, false,
+      Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _⟩⟩
 
 private def regularWidget := widgetResource ⟨[widgetPattern], by decide⟩
 private def singletonSettings := widgetResource ⟨[settingsPattern], by decide⟩

@@ -19,7 +19,7 @@ open AuthzProof.CatalogSizeSchemaBuild
 /-- A decoded declaration has bounded options and a bounded flattened payload. -/
 def DeclarationBounded (L : Nat) (declaration : descriptor.schema.fields.Declaration) : Prop :=
   RecordBounded L declaration.record ∧
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes declaration.record.fields.val ≤ L
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes declaration.record.fields.val ≤ L
 
 /-- Every queued declaration at the current breadth-first level is bounded. -/
 def DeclarationsBounded (L : Nat)
@@ -34,7 +34,7 @@ def ColumnReadOptionsBound (L : Nat) : Prop :=
     {oneofs : Slice name.Text} {proto3 extension : Bool}
     {column : descriptor.schema.Column},
     RecordBounded L r →
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val ≤ L →
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val ≤ L →
     L < UScalarTy.Usize.size →
     descriptor.schema.fields.Column.read r inherited oneofs proto3 extension =
       .ok (.Ok column) →
@@ -57,7 +57,7 @@ theorem recordBounded_and_allBytes_of_parse {L : Nat} {parent : descriptor.recor
     (hdata : field.value = .Bytes data)
     (hparse : descriptor.record.Record.parse data = .ok (.Ok child)) :
     RecordBounded L child ∧
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes child.fields.val ≤ L := by
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes child.fields.val ≤ L := by
   have hparsed := recordBounded_of_parse_payloads hparse
   have hlen : data.val.length ≤ L := hb.2 field hfield data hdata
   refine ⟨⟨Nat.le_trans hparsed.1.1 hlen, ?_⟩, Nat.le_trans hparsed.2 hlen⟩

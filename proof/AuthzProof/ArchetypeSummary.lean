@@ -159,7 +159,7 @@ def writerUpsert (c : descriptor.Catalog) (rpc : Str) : Option Bool :=
     | some w => some w.upsert_declared
 
 def fieldSummary (f : guards.Field) : FieldSum :=
-  (textBytes f.path, f.message, f.collection, f.map, f.output_only,
+  (textBytes f.path, f.message, f.collection, f.map, f.excluded,
    optionBytes f.oneof,
    match f.guard with | none => none | some p => some (textBytes p.key))
 

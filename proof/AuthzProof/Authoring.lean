@@ -1,7 +1,9 @@
 module
 public import AuthzProof.Selection
 public import AuthzProof.Text
+public import AuthzProof.Spelling
 public import AuthzProof.Expansion
+public import AuthzProof.RequirementKeys
 
 /-! Local policy validation and the operation grammar (§§3.2–3.3, 3.7,
     4.2). The result predicates distinguish Rust refusals from failures of
@@ -12,67 +14,8 @@ open AuthzProof.Expansion (Checked)
 open core.slice.iter
 namespace AuthzProof.Authoring
 
-def AsciiLower (b : Std.U8) : Prop := 97 ≤ b.val ∧ b.val ≤ 122
-
-def AsciiAlnum (b : Std.U8) : Prop :=
-  AsciiLower b ∨ (65 ≤ b.val ∧ b.val ≤ 90) ∨ (48 ≤ b.val ∧ b.val ≤ 57)
-
-/-- §4.2's ASCII `[a-z][A-Za-z0-9]*`, even on byte arrays that are not UTF-8. -/
-def LowerCamel (label : name.Text) : Prop :=
-  match label.val with
-  | [] => False
-  | first :: rest => AsciiLower first ∧ ∀ b ∈ rest, AsciiAlnum b
-
-private theorem u8_le (a b : Std.U8) : a ≤ b ↔ a.val ≤ b.val := Iff.rfl
-
-private theorem alnum_scan (bytes : List Std.U8) :
-    ∃ b, descriptor.geometry.lower_camel_loop ⟨bytes⟩ = .ok b ∧
-      (b = true ↔ ∀ x ∈ bytes, AsciiAlnum x) := by
-  apply Scan.all descriptor.geometry.lower_camel_loop.body AsciiAlnum rfl _ bytes
-  intro x rest
-  simp only [descriptor.geometry.lower_camel_loop.body, IteratorSliceIter.next_cons, bind_ok,
-    u8_le, Bool.false_eq_true, ite_false, ite_true]
-  repeat' (first | (simp_all [AsciiAlnum, AsciiLower] <;> omega) | split)
-
-theorem lower_camel_total (label : name.Text) :
-    ∃ b, descriptor.geometry.lower_camel label = .ok b ∧ (b = true ↔ LowerCamel label) := by
-  obtain ⟨bytes, fits⟩ := label
-  cases bytes with
-  | nil => exact ⟨false, rfl, by simp [LowerCamel]⟩
-  | cons first rest =>
-    let label : name.Text := ⟨first :: rest, fits⟩
-    have head : Slice.index_usize label ⟨0, by decide⟩ = .ok first :=
-      Slice.index_usize_of_lt label _ (by simp [label])
-    obtain ⟨b, scan, spec⟩ := alnum_scan (first :: rest)
-    change ∃ b, descriptor.geometry.lower_camel label = .ok b ∧ (b = true ↔ LowerCamel label)
-    have run : descriptor.geometry.lower_camel label =
-        if 97 ≤ first.val ∧ first.val ≤ 122 then .ok b else .ok false := by
-      simp only [descriptor.geometry.lower_camel, textAsBytes, core.slice.Slice.is_empty, bind_ok,
-        List.isEmpty_cons, Bool.false_eq_true, ite_false, head, u8_le, ite_true,
-        core.slice.iter.into_iter_eq_ok, show label.val = first :: rest from rfl, scan]
-      by_cases lo : 97 ≤ first.val <;> by_cases hi : first.val ≤ 122 <;> simp [lo, hi]
-    by_cases good : AsciiLower first
-    · have headOK : 97 ≤ first.val ∧ first.val ≤ 122 := good
-      refine ⟨b, run.trans (ite_eq_left headOK), ?_⟩
-      have alnum : AsciiAlnum first := .inl good
-      simpa [LowerCamel, label, good, alnum] using spec
-    · have headBad : ¬ (97 ≤ first.val ∧ first.val ≤ 122) := good
-      exact ⟨false, run.trans (ite_eq_right headBad),
-        by simp [LowerCamel, label, good]⟩
-
-private theorem bool_result_iff {run : Result Bool} {p : Prop}
-    (total : ∃ b, run = .ok b ∧ (b = true ↔ p)) (b : Bool) :
-    run = .ok b ↔ (b = true ↔ p) := by
-  obtain ⟨actual, exec, spec⟩ := total
-  cases actual <;> cases b <;> simp_all
-
-theorem lower_camel_iff (label : name.Text) (b : Bool) :
-    descriptor.geometry.lower_camel label = .ok b ↔ (b = true ↔ LowerCamel label) :=
-  bool_result_iff (lower_camel_total label) b
-
-/-- The §4.2 service-name length bound, used only for constructing `/service`. -/
-def ServiceBound (c : descriptor.Catalog) : Prop :=
-  ∀ s, c.service = some s → s.val.length ≤ 253
+/-- Space for `/service`, established at interpretation. -/
+def ServiceBound (c : descriptor.Catalog) : Prop := SchemaRules.ApiRoom c.service
 
 /-- The local catalog accepts the wildcard, the reserved root type, and exact
     full spellings from its resource table. -/
@@ -80,30 +23,14 @@ def ValidResource (c : descriptor.Catalog) : policy.ResourceType → Prop
   | .Any => True
   | .Exact id =>
     (∃ s, c.service = some s ∧
-      id.val = s.val ++ (Str.ofBytes [47, 115, 101, 114, 118, 105, 99, 101]).bytes.val) ∨
+      id.bytes.val = s.bytes.val ++ (Str.ofBytes [47, 115, 101, 114, 118, 105, 99, 101]).bytes.val) ∨
     (∃ resource ∈ c.resources.val, resource.resource_type = id)
 
 def ResourceMeaning (c : descriptor.Catalog) (value : policy.ResourceType) : Checked Unit → Prop
   | .Ok _ => ValidResource c value
   | .Err reason => reason = .InvalidResourceType ∧ ¬ ValidResource c value
 
--- `Text::from` copies seven bytes, then `join` clones the service and
--- performs two amortized extensions on a Vec<u8>. In the growth branch,
--- RawVec's current capacity is smaller than the required length, and the
--- nonzero minimum is eight elements (see Aeneas.Bounded.Capacity).
--- Allocation success is a separate Rust runtime premise.
-private theorem service_join_bounds {len : Nat} (bound : len ≤ 253) :
-    len + 1 + 7 < UScalarTy.Usize.size ∧
-      ∀ required ≤ len + 1 + 7, ∀ current, current < required →
-        max 8 (max (2 * current) required) ≤ 9223372036854775807 := by
-  refine ⟨?_, ?_⟩
-  · change len + 1 + 7 < 18446744073709551616
-    omega
-  · intro required fits current grows
-    simp only [Nat.max_le]
-    omega
-
-private theorem resource_scan (id : name.Text) (resources : List descriptor.Resource) :
+private theorem resource_scan (id : Str) (resources : List descriptor.Resource) :
     ∃ n reply, n ≤ resources.length + 1 ∧
       Runs (policy.expand.Catalog.resource_type_loop0.body id) ⟨resources⟩ n (.ok reply) ∧
       (match reply with
@@ -143,26 +70,21 @@ theorem resource_type_total (c : descriptor.Catalog) (bound : ServiceBound c)
       · simpa [policy.expand.Catalog.resource_type, svc] using fromResources
       · cases reply <;> simpa [ResourceMeaning, ValidResource, svc] using spec
     | some s =>
-      let suffix := Str.ofBytes [115, 101, 114, 118, 105, 99, 101]
-      have fromStr : name.Text.Insts.CoreConvertFromShared0Str.from
-          (Str.ofBytes [115, 101, 114, 118, 105, 99, 101]) = .ok suffix.bytes := rfl
-      have room : s.val.length + (Str.ofBytes [47]).bytes.val.length + suffix.bytes.val.length <
-          UScalarTy.Usize.size := (service_join_bounds (bound s svc)).1
-      obtain ⟨root, join, bytes⟩ := Text.join s (Str.ofBytes [47]) suffix.bytes room
-      have rootSpelling : root.val =
-          s.val ++ (Str.ofBytes [47, 115, 101, 114, 118, 105, 99, 101]).bytes.val := by
-        rw [bytes, List.append_assoc]
-        rfl
+      obtain ⟨root,join,bytes⟩ := SchemaRules.member_path s pb%"service"
+        (by have := bound s svc;change _ + 7 < _;omega)
+      have rootSpelling : root.bytes.val =
+          s.bytes.val ++ (Str.ofBytes [47, 115, 101, 114, 118, 105, 99, 101]).bytes.val := bytes
       have rootMatch : (∃ t, c.service = some t ∧
-          id.val = t.val ++ (Str.ofBytes [47, 115, 101, 114, 118, 105, 99, 101]).bytes.val) ↔
+          id.bytes.val = t.bytes.val ++ (Str.ofBytes [47, 115, 101, 114, 118, 105, 99, 101]).bytes.val) ↔
           root = id := by
         simp only [svc, Option.some.injEq, exists_eq_left', ← rootSpelling]
-        exact ⟨fun h => Slice.val_inj h.symm, fun h => congrArg Slice.val h.symm⟩
+        exact SchemaRules.text_ext.symm.trans eq_comm
       by_cases found : root = id
-      · exact ⟨.Ok (), by simp [policy.expand.Catalog.resource_type, svc, fromStr,
+      · exact ⟨.Ok (), by simp [policy.expand.Catalog.resource_type, svc,alloc.string.String.deref,
+            alloc.string.String.as_str,
             join, Lookup.equal, found], .inl (rootMatch.mpr found)⟩
       · refine ⟨reply, ?_, ?_⟩
-        · simp [policy.expand.Catalog.resource_type, svc, fromStr, join,
+        · simp [policy.expand.Catalog.resource_type, svc,alloc.string.String.deref,alloc.string.String.as_str,join,
             Lookup.equal, found, fromResources']
         · cases reply <;> simpa [ResourceMeaning, ValidResource, rootMatch, found] using spec
 
@@ -203,7 +125,7 @@ theorem declares_iff (c : descriptor.Catalog) (selector : policy.Selector) (b : 
 
 /-- Naming an operation selects it even when it is explicit-grant-only. -/
 theorem operation_declared_iff (c : descriptor.Catalog) (resource : policy.ResourceType)
-    (op : name.Text) :
+    (op : Str) :
     Declared c ⟨resource, .Operation op⟩ ↔
       ∃ key ∈ c.keys.val, Selectors.TypeMatches resource key.permission.resource_type ∧
         op = key.permission.operation := Iff.rfl
@@ -306,7 +228,8 @@ theorem selector (c : descriptor.Catalog) (bound : ServiceBound c)
     | Operation op =>
       obtain ⟨b, grammar, hb⟩ := lower_camel_total op
       obtain ⟨d, declares, hd⟩ := declares_total c s
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, grammar, declares]
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, alloc.string.String.deref,
+        alloc.string.String.as_str, grammar, declares]
       have noError (valid : ¬ InvalidAction c authoring s) :
           ¬ ∃ e, SelectorError c authoring s e := by
         rintro ⟨e, bad⟩
@@ -331,7 +254,8 @@ theorem selectors_total (c : descriptor.Catalog) (bound : ServiceBound c)
     (selectors : Slice policy.Selector) (authoring : Bool) :
     ∃ r, policy.expand.Catalog.selectors c selectors authoring = .ok r ∧
       SelectorMeaning c selectors authoring r := by
-  obtain ⟨entries, fits⟩ := selectors
+  obtain @⟨entries, fits, view⟩ := selectors
+  cases Subsingleton.elim view (instReverseView entries)
   cases entries with
   | nil => exact ⟨.Err .EmptySelection, rfl, rfl⟩
   | cons s xs =>
@@ -370,7 +294,7 @@ theorem validate_selectors_iff (c : descriptor.Catalog) (bound : ServiceBound c)
     authoring, passes runtime validation, and selects no active key for
     either effect. -/
 theorem unknown_operation (c : descriptor.Catalog) (bound : ServiceBound c)
-    (resource : policy.ResourceType) (op : name.Text)
+    (resource : policy.ResourceType) (op : Str)
     (validType : ValidResource c resource) (spelling : LowerCamel op)
     (unknown : ¬ Declared c ⟨resource, .Operation op⟩) :
     let selector : policy.Selector := ⟨resource, .Operation op⟩
@@ -399,27 +323,28 @@ theorem unknown_operation (c : descriptor.Catalog) (bound : ServiceBound c)
 section
 
 private def txt (bytes : List Nat) (length : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes length byteRange).bytes
+    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : Str :=
+  Str.ofBytes bytes length byteRange
 
-private def localService : name.Text := txt [97, 46, 105, 111] -- a.io
-private def rootType : name.Text := txt [97, 46, 105, 111, 47, 115, 101, 114, 118, 105, 99, 101]
-private def widgetType : name.Text := txt [97, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116]
-private def foreignWidget : name.Text := txt [98, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116]
+private def localService : Str := txt [97, 46, 105, 111] -- a.io
+private def rootType : Str := txt [97, 46, 105, 111, 47, 115, 101, 114, 118, 105, 99, 101]
+private def widgetType : Str := txt [97, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116]
+private def foreignWidget : Str := txt [98, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116]
 private def widget : descriptor.Resource :=
   ⟨txt [], localService, txt [87, 105, 100, 103, 101, 116], txt [110, 97, 109, 101], widgetType,
     txt [119, 105, 100, 103, 101, 116, 115], alloc.vec.Vec.new _⟩
 
-private def expunge : name.Text := txt [101, 120, 112, 117, 110, 103, 101]
-private def newOp : name.Text := txt [108, 105, 115, 116, 86, 50] -- listV2
-private def badOp : name.Text := ⟨[⟨97, by decide⟩, ⟨255, by decide⟩], by decide⟩
+private def expunge : Str := txt [101, 120, 112, 117, 110, 103, 101]
+private def newOp : Str := txt [108, 105, 115, 116, 86, 50] -- listV2
+private def badOp : Str := txt [97,95]
 private def expungeKey : descriptor.Key :=
   ⟨⟨txt [119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 112, 117, 110, 103, 101],
     widgetType, expunge, .Delete, true⟩, alloc.vec.Vec.new _⟩
 
 private def localCatalog : descriptor.Catalog :=
-  ⟨some localService, ⟨[widget], by decide⟩, alloc.vec.Vec.new _, ⟨[expungeKey], by decide⟩,
-    ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
+  ⟨txt [],some localService, ⟨[widget], by decide⟩, alloc.vec.Vec.new _, ⟨[expungeKey], by decide⟩,
+    ⟨txt [],descriptor.extensions.AuthzExtensions.REFERENCE,false,
+      alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
       alloc.vec.Vec.new _⟩⟩
 
 private def byName : policy.Selector := ⟨.Exact widgetType, .Operation expunge⟩

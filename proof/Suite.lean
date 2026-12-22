@@ -16,10 +16,10 @@ elab "suiteDescriptors" : term => do
   Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
 
 open Lean in
-macro:max "utf8%" text:str : term => do
+macro:max "t%" text:str : term => do
   let bytes := text.getString.toUTF8.data.map fun b => Syntax.mkNumLit (toString b.toNat)
   `(Str.ofBytes [$bytes,*])
 
-macro:max "t%" text:str : term => `((utf8% $text).bytes)
+macro:max "b%" text:str : term => `((t% $text).bytes)
 
 end Suite

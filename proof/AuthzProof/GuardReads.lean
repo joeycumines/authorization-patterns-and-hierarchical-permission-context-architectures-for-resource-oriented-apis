@@ -1,6 +1,6 @@
 module
 public import AuthzProof.AvailableReads
-public import AuthzProof.CatalogInterpret
+public import AuthzProof.Spelling
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -37,7 +37,7 @@ theorem append_scan (values : Slice Std.U64) (out : Vec Std.U64) (i : Std.Usize)
       have body : descriptor.field_guards.append_values_loop.body values out i = .ok (.cont (next, j)) := by
         unfold descriptor.field_guards.append_values_loop.body
         dsimp only
-        rw [ite_eq_left (show i < Slice.len values from lt), idx, bind_ok, push, add]
+        rw [ite_eq_left (show i < Slice.len values from ShapeBound.below.mpr lt), idx, bind_ok, push, add]
         simp only [bind_ok]
       have nv : next.val = out.val ++ [values.val[i.val]] := rfl
       have jv : j.val = i.val + 1 := rfl
@@ -56,7 +56,7 @@ theorem append_scan (values : Slice Std.U64) (out : Vec Std.U64) (i : Std.Usize)
       have body : descriptor.field_guards.append_values_loop.body values out i = .ok (.done out) := by
         unfold descriptor.field_guards.append_values_loop.body
         dsimp only
-        rw [ite_eq_right (show ¬ (i < Slice.len values) from lt)]
+        rw [ite_eq_right (show ¬ i < Slice.len values from mt ShapeBound.below.mp lt)]
       rw [body]
       refine ⟨out, out, rfl, rfl, fun b' => ⟨?_, fun h => ?_⟩⟩
       · intro h
@@ -221,20 +221,12 @@ theorem unpack_scan (bytes : Slice Std.U8) (fuel : Nat) (offset : Std.Usize) (ou
         omega⟩
       have rest_val : rest.val = bytes.val.drop offset.val := rfl
       obtain ⟨r, run, meaning⟩ := AuthzProof.Varint.total rest
-      have split : ∃ left right : Slice Std.U8,
-          core.slice.Slice.split_at bytes offset = .ok (left, right) :=
-        ⟨_, _, by rw [core.slice.Slice.split_at, ite_eq_left le']⟩
-      obtain ⟨left, right, splitrun⟩ := split
+      obtain ⟨left, right, splitrun, joined, size⟩ := split_at_spec bytes offset le'
       have rightval : right.val = bytes.val.drop offset.val := by
-        have pairE := splitrun
-        rw [core.slice.Slice.split_at, ite_eq_left le'] at pairE
-        have pair := Result.ok.inj pairE
-        have same : suffix bytes.val offset.val = right.val := congrArg (fun p => p.2.val) pair
-        rw [suffix_eq_drop] at same
-        exact same.symm
+        rw [← joined, ← size, List.drop_left]
       have right_eq : right = rest := Slice.val_inj (by rw [rightval, rest_val])
       unfold descriptor.field_guards.unpack_behaviors_loop.body
-      rw [ite_eq_left (show offset < Slice.len bytes from lt), splitrun]
+      rw [ite_eq_left (show offset < Slice.len bytes from ShapeBound.below.mpr lt), splitrun]
       simp only [bind_ok]
       rw [right_eq, run]
       simp only [bind_ok]
@@ -281,7 +273,7 @@ theorem unpack_scan (bytes : Slice Std.U8) (fuel : Nat) (offset : Std.Usize) (ou
           exact .inr ⟨[], bytes.val.drop offset.val, err, .stop me, hne, me, rfl⟩
     · have drop : bytes.val.drop offset.val = [] := by rw [List.drop_eq_nil_iff]; omega
       unfold descriptor.field_guards.unpack_behaviors_loop.body
-      rw [ite_eq_right (show ¬ offset < Slice.len bytes from lt)]
+      rw [ite_eq_right (show ¬ offset < Slice.len bytes from mt ShapeBound.below.mp lt)]
       show Gives Eq (.ok (.Ok out : Ans (Vec Std.U64))) (Finishes bytes out offset)
       have target : Finishes bytes out offset = (fun o => o = .Ok out) := by
         funext o; apply propext; constructor
@@ -441,7 +433,7 @@ theorem body_skip_other {column : descriptor.schema.Column} {out : Vec Std.U64} 
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
   unfold descriptor.field_guards.behaviors_loop.body
   dsimp only
-  rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+  rw [ite_eq_left (show i < column.options.fields.len from ShapeBound.below.mpr lt), idx]
   simp only [bind_ok]
   rw [hv]
   by_cases hnum : f.number = tag 1052
@@ -487,7 +479,7 @@ theorem number_skip {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
   refine ⟨out, ?_, goes_skip hstep, Nat.le_add_right _ _⟩
   unfold descriptor.field_guards.behaviors_loop.body
   dsimp only
-  rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+  rw [ite_eq_left (show i < column.options.fields.len from ShapeBound.below.mpr lt), idx]
   simp only [bind_ok, hnum, ite_false, add]
 
 theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j : Std.Usize}
@@ -517,7 +509,7 @@ theorem varint_turn {column : descriptor.schema.Column} {out : Vec Std.U64} {i j
   refine ⟨next, ?_, ?_, ?_⟩
   · unfold descriptor.field_guards.behaviors_loop.body
     dsimp only
-    rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+    rw [ite_eq_left (show i < column.options.fields.len from ShapeBound.below.mpr lt), idx]
     simp only [bind_ok, hnum, ite_true, hv, push, add]
   · funext o
     apply propext
@@ -569,7 +561,7 @@ theorem bytes_turn_ok {column : descriptor.schema.Column} {out : Vec Std.U64} {i
   refine ⟨cw, ?_, ?_, clen⟩
   · unfold descriptor.field_guards.behaviors_loop.body
     dsimp only
-    rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+    rw [ite_eq_left (show i < column.options.fields.len from ShapeBound.below.mpr lt), idx]
     simp only [bind_ok, hnum, ite_true, hv]
     rw [alloc.vec.Vec.deref_eq, unpack]
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
@@ -611,7 +603,7 @@ theorem bytes_turn_err {column : descriptor.schema.Column} {out : Vec Std.U64} {
   constructor
   · unfold descriptor.field_guards.behaviors_loop.body
     dsimp only
-    rw [ite_eq_left (show i < column.options.fields.len from lt), idx]
+    rw [ite_eq_left (show i < column.options.fields.len from ShapeBound.below.mpr lt), idx]
     simp only [bind_ok, hnum, ite_true, hv]
     rw [alloc.vec.Vec.deref_eq, unpack]
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
@@ -721,7 +713,7 @@ theorem behaviors_scan (column : descriptor.schema.Column) (fuel : Nat) (i : Std
       have body : descriptor.field_guards.behaviors_loop.body column out i = .ok (.done (.Ok out)) := by
         unfold descriptor.field_guards.behaviors_loop.body
         dsimp only
-        rw [ite_eq_right (show ¬ i < column.options.fields.len from lt)]
+        rw [ite_eq_right (show ¬ i < column.options.fields.len from mt ShapeBound.below.mp lt)]
       rw [iterate_done body, drop]
       exact (ret rfl).same fun o =>
         ⟨fun h => by cases h with | nil h => exact h, fun h => Goes.nil h⟩
@@ -766,7 +758,7 @@ theorem search_scan (wanted : Std.U64) (values : Vec Std.U64) (fuel : Nat) (i : 
       · have body : descriptor.field_guards.has_behavior_loop.body wanted values i = .ok (.done true) := by
           unfold descriptor.field_guards.has_behavior_loop.body
           dsimp only
-          rw [ite_eq_left (show i < alloc.vec.Vec.len values from lt), idx, found]
+          rw [ite_eq_left (show i < alloc.vec.Vec.len values from ShapeBound.below.mpr lt), idx, found]
           simp only [ite_true, bind_ok]
         have mem : wanted ∈ values.val.drop i.val := by rw [drop, found]; simp
         rw [iterate_done body]
@@ -779,7 +771,7 @@ theorem search_scan (wanted : Std.U64) (values : Vec Std.U64) (fuel : Nat) (i : 
       · have body : descriptor.field_guards.has_behavior_loop.body wanted values i = .ok (.cont j) := by
           unfold descriptor.field_guards.has_behavior_loop.body
           dsimp only
-          rw [ite_eq_left (show i < alloc.vec.Vec.len values from lt), idx]
+          rw [ite_eq_left (show i < alloc.vec.Vec.len values from ShapeBound.below.mpr lt), idx]
           simp only [bind_ok]
           rw [ite_eq_right found]
           simp only [bind_ok, add]
@@ -798,7 +790,7 @@ theorem search_scan (wanted : Std.U64) (values : Vec Std.U64) (fuel : Nat) (i : 
       have body : descriptor.field_guards.has_behavior_loop.body wanted values i = .ok (.done false) := by
         unfold descriptor.field_guards.has_behavior_loop.body
         dsimp only
-        rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len values from lt)]
+        rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len values from mt ShapeBound.below.mp lt)]
       rw [iterate_done body, drop]
       exact ret rfl
 
@@ -894,185 +886,104 @@ def AuthzOf (record : Record) : Ans (Option descriptor.field_guards.FieldAuthz) 
         (Refuse .InvalidField)
   else Refuse .InvalidField
 
+def Unsupported (package : Str) (c : descriptor.schema.Column) (x : descriptor.schema.Extension) : Prop :=
+  SchemaDecodeExact.Qualified package pb%"field" x.symbol ∧ Has c.options x.field.number
+
 def FieldAuthzDecl (s : Schema) (f : descriptor.schema.File) (column : descriptor.schema.Column) :
     Ans (Option descriptor.field_guards.FieldAuthz) → Prop :=
-  Then (Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
-      (ascii "authz.v1.FieldAuthz")) fun o =>
-  match o with
-  | none => Ok none
-  | some record => AuthzOf record
+  if s.core_client then Ok none else
+    match s.tags.field with
+    | none => Pick (∃ x ∈ s.extensions.val, Unsupported s.extension_package column x)
+        (Refuse .InvalidExtension) (Ok none)
+    | some n =>
+      Named s.extension_package pb%"FieldAuthz" fun payload =>
+      Then (Annotation s f column.options (ascii "google.protobuf.FieldOptions") n payload.bytes.val) fun
+        | none => Ok none
+        | some r => Then (ClosedFields .Guard r) fun _ => AuthzOf r
 
-theorem then_ok_exact {Q : α → Ans β → Prop} {a : α} : Then (Ok a) Q = Q a := by
-  funext o; apply propext; constructor
-  · rintro (⟨a', p, q⟩ | ⟨e, p, h⟩)
-    · rw [show a' = a from core.result.Result.Ok.inj p] at q
-      exact q
-    · cases p
-  · intro q
-    exact .inl ⟨a, rfl, q⟩
+private theorem unsupported_scan {s : Schema} (fits : FitsPackage s) (c : descriptor.schema.Column)
+    (xs : List descriptor.schema.Extension) :
+    Gives Eq (descriptor.field_guards.field_authz_loop ⟨xs⟩ s.extension_package c)
+      (Pick (∃ x ∈ xs, Unsupported s.extension_package c x) (Refuse .InvalidExtension) (Ok none)) := by
+  induction xs with
+  | nil => rw [pick_false (by simp)]; exact ret rfl
+  | cons x xs ih =>
+    obtain ⟨full,qualified,spec⟩ := SchemaDecodeExact.qualified_total s.extension_package pb%"field"
+      (qualified_room fits (by unfold Short; decide))
+    have id : SchemaDecodeExact.Qualified s.extension_package pb%"field" x.symbol ↔ x.symbol = full :=
+      ⟨fun h => h.unique spec,fun h => h.symm ▸ spec⟩
+    obtain ⟨b,test,has⟩ := Record.has_total c.options x.field.number
+    have holds : Has c.options x.field.number ↔ b = true := has.symm
+    change Gives Eq (iterate (descriptor.field_guards.field_authz_loop.body s.extension_package c)
+      (xs.length+1+1) ⟨x::xs⟩) _
+    rw [iterate]
+    simp only [descriptor.field_guards.field_authz_loop.body,core.slice.iter.IteratorSliceIter.next_cons,
+      bind_ok,alloc.string.String.deref,alloc.string.String.as_str,qualified,textEquality x.symbol full,test]
+    have cons : (∃ e ∈ x::xs, Unsupported s.extension_package c e) ↔
+        x.symbol = full ∧ b = true ∨ ∃ e ∈ xs, Unsupported s.extension_package c e := by
+      simp only [List.mem_cons, or_and_right,exists_or,exists_eq_left,Unsupported,id,holds]
+    conv => arg 3; rw [cons]
+    by_cases eq : x.symbol = full
+    · rw [ite_eq_left (decide_eq_true eq)]
+      cases b with
+      | true => rw [pick_true (.inl ⟨eq,rfl⟩)]; exact ret rfl
+      | false => simp only [Bool.false_eq_true,and_false,false_or]; exact ih
+    · rw [ite_eq_right (mt of_decide_eq_true eq)]; simp only [eq,false_and,false_or]; exact ih
 
-theorem field_authz_gives {s : Schema} (linked : Linked s) {file : Std.Usize} {f : descriptor.schema.File}
+theorem field_authz_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+    {file : Std.Usize} {f : descriptor.schema.File}
     (here : s.files.val[file.val]? = some f) (column : descriptor.schema.Column) :
     Gives Eq (descriptor.field_guards.field_authz s file column) (FieldAuthzDecl s f column) := by
   unfold descriptor.field_guards.field_authz FieldAuthzDecl
-  simp only [Array.to_slice, Array.make, lift, bind_ok]
-  obtain ⟨ann, bann, eann, vann, qann⟩ := annotation_gives linked here column.options _ (tag 51003) _
-  rw [eann]
-  cases ann with
-  | Ok val =>
-    have spec : ∀ r, Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
-        (ascii "authz.v1.FieldAuthz") r ↔ r = .Ok val := by
-      intro r
-      rw [← vann] at qann
-      exact qann r
-    rw [then_of_unique spec]
-    cases val with
-    | none =>
-      simp only [bind_ok]
-      rw [show core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok none) =
-          Result.ok (core.ops.control_flow.ControlFlow.Continue none) from rfl]
-      exact ret rfl
-    | some record =>
-      simp only [bind_ok]
-      unfold AuthzOf
-      rw [show core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok (some record)) =
-          Result.ok (core.ops.control_flow.ControlFlow.Continue (some record)) from rfl]
-      simp only [bind_ok]
-      refine known (number_known record (tag 1)) ?_
-      rw [then_ok_exact]
-      split
-      · rename_i num
-        have one : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val = 1 := by
-          rw [num]
-        rw [ite_eq_left one]
-        obtain ⟨txt, btxt, etxt, vtxt, qtxt⟩ := string_gives record (tag 2)
-        rw [etxt]
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-        cases txt with
-        | Ok text =>
-          dsimp only
-          simp only [bind_ok]
-          have tspec : ∀ r, AuthzProof.Record.StringMeaning record (tag 2) r ↔ r = .Ok text := by
-            intro r
-            rw [← vtxt] at qtxt
-            exact qtxt r
-          rw [then_of_unique tspec]
-          obtain ⟨lb, elb, hlb⟩ := AuthzProof.Authoring.lower_camel_total text
-          rw [elb]
-          cases lb with
-          | true =>
-            simp only [bind_ok]
-            rw [pick_true (hlb.mp rfl)]
-            exact known (number_known record (tag 3)) (ret (by
-              rw [AuthzProof.SchemaRules.flag]))
-          | false =>
-            simp only [bind_ok]
-            rw [pick_false (fun h => by rw [← hlb] at h; cases h)]
-            exact ret rfl
-        | Err err =>
-          refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
-          · rintro (⟨a, p, qq⟩ | ⟨e, p, h⟩)
-            · have := (qtxt _).mp p
-              rw [← vtxt] at this
-              cases this
-            · have same := (qtxt _).mp p
-              rw [← vtxt] at same
-              cases same
-              exact h
-          · intro h
-            rw [h]
-            exact .inr ⟨err, (qtxt _).mpr vtxt, rfl⟩
-      · rename_i num
-        have two : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val = 2 := by
-          rw [num]
-        have none : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val ≠ 1 := by omega
-        rw [ite_eq_right none, ite_eq_left two]
-        obtain ⟨txt, btxt, etxt, vtxt, qtxt⟩ := string_gives record (tag 2)
-        rw [etxt]
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-        cases txt with
-        | Ok text =>
-          dsimp only
-          simp only [bind_ok]
-          have tspec : ∀ r, AuthzProof.Record.StringMeaning record (tag 2) r ↔ r = .Ok text := by
-            intro r
-            rw [← vtxt] at qtxt
-            exact qtxt r
-          rw [then_of_unique tspec]
-          obtain ⟨lb, elb, hlb⟩ := AuthzProof.Authoring.lower_camel_total text
-          rw [elb]
-          cases lb with
-          | true =>
-            simp only [bind_ok]
-            rw [pick_true (hlb.mp rfl)]
-            exact known (number_known record (tag 3)) (ret (by
-              rw [AuthzProof.SchemaRules.flag]))
-          | false =>
-            simp only [bind_ok]
-            rw [pick_false (fun h => by rw [← hlb] at h; cases h)]
-            exact ret rfl
-        | Err err =>
-          refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
-          · rintro (⟨a, p, qq⟩ | ⟨e, p, h⟩)
-            · have := (qtxt _).mp p
-              rw [← vtxt] at this
-              cases this
-            · have same := (qtxt _).mp p
-              rw [← vtxt] at same
-              cases same
-              exact h
-          · intro h
-            rw [h]
-            exact .inr ⟨err, (qtxt _).mpr vtxt, rfl⟩
-      · rename_i num1 num2
-        have n1 : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val ≠ 1 := by
-          intro h
-          have bnd : 1 < UScalarTy.U64.size := by rw [← h]; exact (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).bound
-          exact num1 bnd (UScalar.val_inj (b := ⟨1, bnd⟩) h)
-        have n2 : (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).val ≠ 2 := by
-          intro h
-          have bnd : 2 < UScalarTy.U64.size := by rw [← h]; exact (AuthzProof.SchemaDecodeFieldsExact.numberVal record (tag 1)).bound
-          exact num2 bnd (UScalar.val_inj (b := ⟨2, bnd⟩) h)
-        rw [ite_eq_right n1, ite_eq_right n2]
-        exact ret rfl
-  | Err err =>
-    have errp : Annotation s f column.options (ascii "google.protobuf.FieldOptions") (tag 51003)
-        (ascii "authz.v1.FieldAuthz") (.Err err) := (qann _).mpr vann
-    refine ⟨_, _, rfl, rfl, fun o => ⟨?_, ?_⟩⟩
-    · rintro (⟨a, p, qq⟩ | ⟨e, p, h⟩)
-      · have := (qann _).mp p
-        rw [← vann] at this
-        cases this
-      · have := (qann _).mp p
-        rw [← vann] at this
-        cases this
-        exact h
-    · intro h
-      rw [h]
-      exact .inr ⟨err, errp, rfl⟩
+  cases s.core_client with
+  | true => exact ret rfl
+  | false =>
+    cases s.tags.field with
+    | none => exact unsupported_scan fits column _
+    | some n =>
+      refine known rfl (known rfl (named_gives (qualified_room fits (by unfold Short; decide)) fun payload _ => known rfl ?_))
+      refine tries (annotation_gives linked here column.options _ n _) (fun o _ => ?_) (by passes)
+      cases o with
+      | none => exact ret rfl
+      | some record =>
+        refine tries (fields_give .Guard record) (fun _ _ => known (number_known record (tag 1)) ?_) (by passes)
+        unfold AuthzOf
+        rw [then_ok']
+        generalize SchemaDecodeFieldsExact.numberVal record (tag 1) = cls
+        obtain ⟨val,bound⟩ := cls
+        match val with
+        | 0 | _+3 => exact ret rfl
+        | 1 | 2 =>
+          simp only [show (1 : Nat) ≠ 2 by decide,show (2 : Nat) ≠ 1 by decide,ite_false,ite_true]
+          refine tries (string_gives record _) (fun text _ => known rfl ?_) (by passes)
+          obtain ⟨b,e,h⟩ := Authoring.lower_camel_total text
+          refine known e ?_
+          exact pick_iff h (fun _ => known (number_known _ _) (by rw [flag]; exact ret rfl)) (fun _ => ret rfl)
 
-def Qualifies (a b : Text) : Ans Text → Prop :=
+
+def Qualifies (a b : Str) : Ans Str → Prop :=
   fun o => ∃ out, o = .Ok out ∧ AuthzProof.SchemaDecodeExact.Qualified a b out
 
 def PermissionFor (a : descriptor.field_guards.FieldAuthz) (r : Resource) : Ans descriptor.Permission → Prop :=
-  Pick (r.plural.val = []) (Refuse .ConflictingPlural) <|
+  Pick (r.plural.bytes.val = []) (Refuse .ConflictingPlural) <|
   Then (Qualifies r.plural a.operation) fun key =>
   Ok (⟨key, r.resource_type, a.operation, a.class, a.explicit_only⟩ : descriptor.Permission)
 
 theorem permission_for_gives (a : descriptor.field_guards.FieldAuthz) (r : Resource)
-    (room : r.plural.val.length + 1 + a.operation.val.length < UScalarTy.Usize.size) :
+    (room : r.plural.bytes.val.length + 1 + a.operation.bytes.val.length < UScalarTy.Usize.size) :
     Gives Eq (descriptor.field_guards.permission_for a r) (PermissionFor a r) := by
   unfold descriptor.field_guards.permission_for PermissionFor
   rw [textIsEmpty]
-  cases hb : decide (r.plural.val = []) with
+  cases hb : decide (r.plural.bytes.val = []) with
   | true =>
     rw [pick_true (of_decide_eq_true hb)]
     exact ret rfl
   | false =>
-    have e : r.plural.val ≠ [] := of_decide_eq_false hb
+    have e : r.plural.bytes.val ≠ [] := of_decide_eq_false hb
     rw [pick_false e]
     obtain ⟨q, run, spec⟩ := AuthzProof.SchemaDecodeExact.qualified_total r.plural a.operation
       (by simpa using room)
+    simp only [bind_ok,Bool.false_eq_true,ite_false,alloc.string.String.deref,alloc.string.String.as_str]
     rw [run]
     simp only [bind_ok, textClone]
     let value : descriptor.Permission := ⟨q, r.resource_type, a.operation, a.class, a.explicit_only⟩
@@ -1095,82 +1006,40 @@ theorem permission_for_gives (a : descriptor.field_guards.FieldAuthz) (r : Resou
 
 /-! ## Writable message graph -/
 
-def TargetField (s : Schema) (out : Vec Text) (column: descriptor.schema.Column) : Ans (Vec Text) → Prop :=
+def TargetField (s : Schema) (out : Vec Str) (column: descriptor.schema.Column) : Ans (Vec Str) → Prop :=
   if column.kind.val = 11 then
     match column.type_name with
     | none => Refuse .InvalidField
     | some name1 =>
-      Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none)
+      Pick (Scan.Lookup (fun m : Message => m.name = name1) s.messages.val none)
         (Refuse .UnresolvedType) (Adds out name1 Ok)
   else Ok out
 
-def DirectTargets (s : Schema) (name1 : Text) : Ans (Vec Text) → Prop :=
+def DirectTargets (s : Schema) (name1 : Str) : Ans (Vec Str) → Prop :=
   fun o =>
-    (∃ message, CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val (some message) ∧
-      Goes (TargetField s) Ok (alloc.vec.Vec.new Text) message.fields.val o) ∨
-    (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
+    (∃ message, Scan.Lookup (fun m : Message => m.name = name1) s.messages.val (some message) ∧
+      Goes (TargetField s) Ok (alloc.vec.Vec.new Str) message.fields.val o) ∨
+    (Scan.Lookup (fun m : Message => m.name = name1) s.messages.val none ∧
       o = .Err .UnresolvedType)
 
-theorem FirstMatch.mem {p : α → Prop} {xs : List α} {x : α}
-    (h : CatalogInterpret.FirstMatch p xs (some x)) : x ∈ xs := by
-  induction xs generalizing x with
-  | nil => exact h.elim
-  | cons y ys ih =>
-    simp only [CatalogInterpret.FirstMatch] at h
-    rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
-    · simp
-    · exact List.mem_cons_of_mem _ (ih h)
-
-theorem FirstMatch.some_name {p : α → Prop} {xs : List α} {x : α}
-    (h : CatalogInterpret.FirstMatch p xs (some x)) : p x := by
-  induction xs generalizing x with
-  | nil => exact h.elim
-  | cons y ys ih =>
-    simp only [CatalogInterpret.FirstMatch] at h
-    rcases h with ⟨py, rfl⟩ | ⟨_, h⟩
-    · exact py
-    · exact ih h
-
-theorem DirectTargets.message {s : Schema} {name1 : Text} {ts : Vec Text}
+theorem DirectTargets.message {s : Schema} {name1 : Str} {ts : Vec Str}
     (h : DirectTargets s name1 (.Ok ts)) : ∃ m ∈ s.messages.val, m.name = name1 := by
   rcases h with ⟨message, first, _⟩ | ⟨noneFirst, same⟩
   · refine ⟨message, ?_, ?_⟩
-    · exact FirstMatch.mem (p := fun m : Message => m.name = name1) first
-    · exact FirstMatch.some_name (p := fun m : Message => m.name = name1) first
+    · exact Scan.First.mem (P := fun m : Message => m.name = name1) first
+    · exact first.1
   · cases same
 
 
-theorem FirstMatch.some_unique {p : α → Prop} {xs : List α} {x y : α}
-    (h : CatalogInterpret.FirstMatch p xs (some x)) (k : CatalogInterpret.FirstMatch p xs (some y)) :
-    x = y := by
-  induction xs generalizing x y with
-  | nil => simp [CatalogInterpret.FirstMatch] at h
-  | cons z zs ih =>
-    simp only [CatalogInterpret.FirstMatch] at h k
-    rcases h with ⟨pz, rfl⟩ | ⟨npz, h⟩
-    · rcases k with ⟨pz', rfl⟩ | ⟨npz', _⟩
-      · rfl
-      · exact absurd pz npz'
-    · rcases k with ⟨pz', _⟩ | ⟨_, k⟩
-      · exact absurd pz' npz
-      · exact ih h k
-
 theorem firstMatch_none_not_some {p : α → Prop} {xs : List α} {x : α}
-    (h : CatalogInterpret.FirstMatch p xs none) (k : CatalogInterpret.FirstMatch p xs (some x)) : False := by
-  induction xs generalizing x with
-  | nil => exact k
-  | cons y ys ih =>
-    simp only [CatalogInterpret.FirstMatch] at h k
-    rcases h with ⟨hy, h⟩
-    rcases k with ⟨ky, rfl⟩ | ⟨ky, k⟩
-    · exact hy ky
-    · exact ih h k
+    (h : Scan.Lookup p xs none) (k : Scan.Lookup p xs (some x)) : False :=
+  h _ (Scan.First.mem k) k.1
 
-theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (out : Vec Text)
+theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (out : Vec Str)
     (le : i.val ≤ ms.fields.val.length)
     (small : out.val.length ≤ i.val)
     (budget : ms.fields.val.length - i.val < fuel) :
-    Gives Eq (iterate (fun x : Vec Text × Std.Usize =>
+    Gives Eq (iterate (fun x : Vec Str × Std.Usize =>
       descriptor.field_guards.direct_targets_loop.body s ms x.1 x.2) fuel (out, i))
       (Goes (TargetField s) Ok out (ms.fields.val.drop i.val)) := by
   induction fuel generalizing i out with
@@ -1194,7 +1063,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
               .ok (.done (.Err .InvalidField)) := by
             unfold descriptor.field_guards.direct_targets_loop.body
             dsimp only
-            rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+            rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from ShapeBound.below.mpr lt), idx]
             simp only [bind_ok]
             rw [hk, tn]
             rfl
@@ -1220,14 +1089,14 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
               dsimp only
               rfl)
         | some name1 =>
-          obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s name1
+          obtain ⟨found, run, spec⟩ := Lookup.message s name1
           cases found with
           | none =>
             have body : descriptor.field_guards.direct_targets_loop.body s ms out i =
                 .ok (.done (.Err .UnresolvedType)) := by
               unfold descriptor.field_guards.direct_targets_loop.body
               dsimp only
-              rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+              rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from ShapeBound.below.mpr lt), idx]
               simp only [bind_ok]
               rw [hk, tn]
               simp only [run, bind_ok]
@@ -1238,7 +1107,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
             · cases h with
               | err hstep =>
                 have step : TargetField s out column =
-                    Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none)
+                    Pick (Scan.Lookup (fun m : Message => m.name = name1) s.messages.val none)
                       (Refuse .UnresolvedType) (Adds out name1 Ok) := by
                   unfold TargetField
                   rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
@@ -1246,7 +1115,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
                 exact hstep
               | on hstep hrest =>
                 have step : TargetField s out column =
-                    Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none)
+                    Pick (Scan.Lookup (fun m : Message => m.name = name1) s.messages.val none)
                       (Refuse .UnresolvedType) (Adds out name1 Ok) := by
                   unfold TargetField
                   rw [ite_eq_left (show column.kind.val = 11 from kind), tn]
@@ -1264,14 +1133,14 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
               have one := ms.fields.bound
               have two := small
               omega
-            let next : Vec Text := ⟨out.val ++ [name1], by
+            let next : Vec Str := ⟨out.val ++ [name1], by
               simp only [List.length_append, List.length_singleton]; omega⟩
             have push : alloc.vec.Vec.push out name1 = .ok next := alloc.vec.Vec.push_of_lt out _ room
             have body : descriptor.field_guards.direct_targets_loop.body s ms out i =
                 .ok (.cont (next, j)) := by
               unfold descriptor.field_guards.direct_targets_loop.body
               dsimp only
-              rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+              rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from ShapeBound.below.mpr lt), idx]
               simp only [bind_ok]
               rw [hk, tn]
               simp only [↓reduceIte]
@@ -1302,7 +1171,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
         have body : descriptor.field_guards.direct_targets_loop.body s ms out i = .ok (.cont (out, j)) := by
           unfold descriptor.field_guards.direct_targets_loop.body
           dsimp only
-          rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from lt), idx]
+          rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from ShapeBound.below.mpr lt), idx]
           simp only [bind_ok]
           rw [ite_eq_right hnk, add]
           simp only [bind_ok]
@@ -1321,24 +1190,24 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
           .ok (.done (.Ok out)) := by
         unfold descriptor.field_guards.direct_targets_loop.body
         dsimp only
-        rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len ms.fields from lt)]
+        rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len ms.fields from mt ShapeBound.below.mp lt)]
       rw [iterate_done body, drop]
       exact (ret rfl).same fun o =>
         ⟨fun h => by cases h with | nil h => exact h, fun h => Goes.nil h⟩
 
 
 set_option maxRecDepth 4096 in
-theorem direct_targets_gives (s : Schema) (name1 : Text) :
+theorem direct_targets_gives (s : Schema) (name1 : Str) :
     Gives Eq (descriptor.field_guards.direct_targets s name1) (DirectTargets s name1) := by
   unfold descriptor.field_guards.direct_targets DirectTargets
-  obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s name1
+  obtain ⟨found, run, spec⟩ := Lookup.message s name1
   rw [run]
   cases found with
   | none =>
     simp only [bind_ok]
-    have same : ∀ o, ((∃ message, CatalogInterpret.FirstMatch (fun m : Message => m.name = name1)
-        s.messages.val (some message) ∧ Goes (TargetField s) Ok (alloc.vec.Vec.new Text) message.fields.val o) ∨
-        (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
+    have same : ∀ o, ((∃ message, Scan.Lookup (fun m : Message => m.name = name1)
+        s.messages.val (some message) ∧ Goes (TargetField s) Ok (alloc.vec.Vec.new Str) message.fields.val o) ∨
+        (Scan.Lookup (fun m : Message => m.name = name1) s.messages.val none ∧
           o = .Err .UnresolvedType)) ↔ o = .Err .UnresolvedType := by
       intro o
       constructor
@@ -1351,32 +1220,32 @@ theorem direct_targets_gives (s : Schema) (name1 : Text) :
   | some m =>
     simp only [bind_ok]
     have scan := targets_scan (s := s) m (m.fields.val.length + 1) ⟨0, by decide⟩
-      (alloc.vec.Vec.new Text) (by simp) (by simp) (by have := m.fields.bound; omega)
+      (alloc.vec.Vec.new Str) (by simp) (by simp) (by have := m.fields.bound; omega)
     obtain ⟨c, e⟩ := Gives.total scan
     have notEx : Aeneas.Bounded.Result.ok c ≠ .exhausted := by simp
-    have lift : iterate (fun x : Vec Text × Std.Usize =>
+    have lift : iterate (fun x : Vec Str × Std.Usize =>
         descriptor.field_guards.direct_targets_loop.body s m x.1 x.2)
         (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val)
-        (alloc.vec.Vec.new Text, ⟨0, by decide⟩) = .ok c := by
+        (alloc.vec.Vec.new Str, ⟨0, by decide⟩) = .ok c := by
       have same := iterate_same_of_le e notEx
         (m := UScalarTy.Usize.size - (m.fields.val.length + 1))
       rwa [Nat.add_sub_of_le (Nat.succ_le_of_lt m.fields.bound)] at same
     rw [e] at scan
     rw [← lift] at scan
-    have rel : Goes (TargetField s) Ok (alloc.vec.Vec.new Text)
+    have rel : Goes (TargetField s) Ok (alloc.vec.Vec.new Str)
         (List.drop (⟨0, by decide⟩ : Std.Usize).val m.fields.val) =
-        Goes (TargetField s) Ok (alloc.vec.Vec.new Text) m.fields.val := by
+        Goes (TargetField s) Ok (alloc.vec.Vec.new Str) m.fields.val := by
       simp
     rw [rel] at scan
-    have same : ∀ o, ((∃ message, CatalogInterpret.FirstMatch (fun m : Message => m.name = name1)
-        s.messages.val (some message) ∧ Goes (TargetField s) Ok (alloc.vec.Vec.new Text) message.fields.val o) ∨
-        (CatalogInterpret.FirstMatch (fun m : Message => m.name = name1) s.messages.val none ∧
+    have same : ∀ o, ((∃ message, Scan.Lookup (fun m : Message => m.name = name1)
+        s.messages.val (some message) ∧ Goes (TargetField s) Ok (alloc.vec.Vec.new Str) message.fields.val o) ∨
+        (Scan.Lookup (fun m : Message => m.name = name1) s.messages.val none ∧
           o = .Err .UnresolvedType)) ↔
-        Goes (TargetField s) Ok (alloc.vec.Vec.new Text) m.fields.val o := by
+        Goes (TargetField s) Ok (alloc.vec.Vec.new Str) m.fields.val o := by
       intro o
       constructor
       · rintro (⟨message, first, go⟩ | ⟨first, _⟩)
-        · have same : message = m := FirstMatch.some_unique first spec
+        · have same : message = m := Option.some.inj (Scan.Lookup.unique first spec)
           cases same
           exact go
         · exact (firstMatch_none_not_some first spec).elim
@@ -1385,30 +1254,30 @@ theorem direct_targets_gives (s : Schema) (name1 : Text) :
     exact scan.same same
 
 /-- A message type one writable field leads into. -/
-def Target (s : Schema) (a b : Text) : Prop :=
-  ∃ m, CatalogInterpret.FirstMatch (fun m : Message => m.name = a) s.messages.val (some m) ∧
+def Target (s : Schema) (a b : Str) : Prop :=
+  ∃ m, Scan.Lookup (fun m : Message => m.name = a) s.messages.val (some m) ∧
     ∃ column ∈ m.fields.val, column.kind.val = 11 ∧ column.type_name = some b ∧
-      ∃ m', CatalogInterpret.FirstMatch (fun m : Message => m.name = b) s.messages.val (some m')
+      ∃ m', Scan.Lookup (fun m : Message => m.name = b) s.messages.val (some m')
 
 /-- Reachability through writable message fields. -/
-inductive Reaches (s : Schema) : Text → Text → Prop
+inductive Reaches (s : Schema) : Str → Str → Prop
   | refl (n) : Reaches s n n
   | step {a b c} : Target s a b → Reaches s b c → Reaches s a c
 
-theorem Reaches.trans {s : Schema} {a b c : Text} (h : Reaches s a b) (k : Reaches s b c) :
+theorem Reaches.trans {s : Schema} {a b c : Str} (h : Reaches s a b) (k : Reaches s b c) :
     Reaches s a c := by
   induction h with
   | refl => exact k
   | step one rest ih => exact .step one (ih k)
 
 /-- A message type can reach itself through at least one field. -/
-def Recursive (s : Schema) (name1 : Text) : Prop := ∃ b, Target s name1 b ∧ Reaches s b name1
+def Recursive (s : Schema) (name1 : Str) : Prop := ∃ b, Target s name1 b ∧ Reaches s b name1
 
 /-- The recursion search, stated over lists: the message at the cursor decides,
 a message already seen is skipped, a fresh one is recorded and its targets are
 appended, and the search ends at the cursor bound, on the queried name, or on a
 target read error. -/
-inductive Walk (s : Schema) (name1 : Text) : List Text → List Text → Nat → Ans Bool → Prop
+inductive Walk (s : Schema) (name1 : Str) : List Str → List Str → Nat → Ans Bool → Prop
   | found {queue seen i} (lt : i < queue.length) (hit : List.get queue ⟨i, lt⟩ = name1) :
       Walk s name1 queue seen i (.Ok true)
   | skip {queue seen i out} (lt : i < queue.length) (notName : List.get queue ⟨i, lt⟩ ≠ name1)
@@ -1456,7 +1325,7 @@ theorem Goes.unique {step : σ → α → Ans σ → Prop} {stop : σ → Ans τ
       cases same
       exact ih rest'
 
-theorem TargetField.unique (s : Schema) (out : Vec Text) (column : descriptor.schema.Column) {a b}
+theorem TargetField.unique (s : Schema) (out : Vec Str) (column : descriptor.schema.Column) {a b}
     (h : TargetField s out column a) (k : TargetField s out column b) : a = b := by
   unfold TargetField at h k
   by_cases kind : column.kind.val = 11
@@ -1478,11 +1347,11 @@ theorem TargetField.unique (s : Schema) (out : Vec Text) (column : descriptor.sc
   · rw [ite_eq_right kind] at h k
     exact h.trans k.symm
 
-theorem DirectTargets.unique {s : Schema} {name1 : Text} {a b} (h : DirectTargets s name1 a)
+theorem DirectTargets.unique {s : Schema} {name1 : Str} {a b} (h : DirectTargets s name1 a)
     (k : DirectTargets s name1 b) : a = b := by
   rcases h with ⟨message, first, go⟩ | ⟨first, rfl⟩
   · rcases k with ⟨message', first', go'⟩ | ⟨noneFirst, bad⟩
-    · have same := FirstMatch.some_unique first first'
+    · have same := Option.some.inj (Scan.Lookup.unique first first')
       cases same
       exact Goes.unique (fun st x o o' h k => TargetField.unique s st x h k)
         (fun s o o' h k => h.trans k.symm) go go'
@@ -1491,7 +1360,7 @@ theorem DirectTargets.unique {s : Schema} {name1 : Text} {a b} (h : DirectTarget
     · exact (firstMatch_none_not_some first first').elim
     · rfl
 
-theorem Walk.unique {s : Schema} {name1 : Text} {queue seen i} {a b : Ans Bool}
+theorem Walk.unique {s : Schema} {name1 : Str} {queue seen i} {a b : Ans Bool}
     (h : Walk s name1 queue seen i a) (k : Walk s name1 queue seen i b) : a = b := by
   induction h generalizing b with
   | found lt hit =>
@@ -1540,12 +1409,12 @@ theorem Walk.unique {s : Schema} {name1 : Text} {queue seen i} {a b : Ans Bool}
     | fail lt _ _ _ => omega
     | finish => rfl
 
-theorem extend_scan (values : Slice Text) (target : Vec Text) (i : Std.Usize) (fuel : Nat)
+theorem extend_scan (values : Slice Str) (target : Vec Str) (i : Std.Usize) (fuel : Nat)
     (le : i.val ≤ values.val.length)
     (room : target.val.length + (values.val.length - i.val) < UScalarTy.Usize.size)
     (budget : values.val.length - i.val < fuel) :
     Gives Eq
-      (iterate (fun x : Vec Text × Std.Usize =>
+      (iterate (fun x : Vec Str × Std.Usize =>
         descriptor.field_guards.extend_texts_loop.body values x.1 x.2) fuel (target, i))
       (fun w => w.val = target.val ++ values.val.drop i.val) := by
   induction fuel generalizing i target with
@@ -1554,7 +1423,7 @@ theorem extend_scan (values : Slice Text) (target : Vec Text) (i : Std.Usize) (f
     by_cases lt : i.val < values.val.length
     · have idx : values.index_usize i = .ok values.val[i.val] := Slice.index_usize_of_lt values i lt
       have room' : target.val.length + 1 < UScalarTy.Usize.size := by omega
-      let next : Vec Text := ⟨target.val ++ [values.val[i.val]], by simpa using room'⟩
+      let next : Vec Str := ⟨target.val ++ [values.val[i.val]], by simpa using room'⟩
       have push : alloc.vec.Vec.push target values.val[i.val] = .ok next :=
         alloc.vec.Vec.push_of_lt target _ room'
       let j : Std.Usize := ⟨i.val + 1, by have := values.bound; omega⟩
@@ -1563,11 +1432,11 @@ theorem extend_scan (values : Slice Text) (target : Vec Text) (i : Std.Usize) (f
       have body : descriptor.field_guards.extend_texts_loop.body values target i = .ok (.cont (next, j)) := by
         unfold descriptor.field_guards.extend_texts_loop.body
         dsimp only
-        rw [ite_eq_left (show i < Slice.len values from lt), idx]
+        rw [ite_eq_left (show i < Slice.len values from ShapeBound.below.mpr lt), idx]
         simp only [bind_ok, textClone, push, add]
       rw [iterate_step (x := (target, i)) (x' := (next, j)) body]
-      have rel : (fun (w : Vec Text) => w.val = next.val ++ values.val.drop j.val) =
-          (fun (w : Vec Text) => w.val = target.val ++ values.val.drop i.val) := by
+      have rel : (fun (w : Vec Str) => w.val = next.val ++ values.val.drop j.val) =
+          (fun (w : Vec Str) => w.val = target.val ++ values.val.drop i.val) := by
         rw [List.drop_eq_getElem_cons lt]
         simp only [next, jv, List.append_assoc, List.singleton_append]
       exact rel ▸ ih next j (by rw [jv]; omega) (by
@@ -1578,7 +1447,7 @@ theorem extend_scan (values : Slice Text) (target : Vec Text) (i : Std.Usize) (f
       have body : descriptor.field_guards.extend_texts_loop.body values target i = .ok (.done target) := by
         unfold descriptor.field_guards.extend_texts_loop.body
         dsimp only
-        rw [ite_eq_right (show ¬ i < Slice.len values from lt)]
+        rw [ite_eq_right (show ¬ i < Slice.len values from mt ShapeBound.below.mp lt)]
       rw [iterate_done body]
       refine ⟨target, target, rfl, rfl, fun b' => ⟨?_, fun h => ?_⟩⟩
       · intro h
@@ -1586,19 +1455,19 @@ theorem extend_scan (values : Slice Text) (target : Vec Text) (i : Std.Usize) (f
         exact Slice.val_inj h
       · rw [h, drop, List.append_nil]
 
-theorem extends_gives (target : Vec Text) (values : Slice Text)
+theorem extends_gives (target : Vec Str) (values : Slice Str)
     (room : target.val.length + values.val.length < UScalarTy.Usize.size) :
     Gives Eq (descriptor.field_guards.extend_texts target values)
       (fun w => w.val = target.val ++ values.val) := by
   unfold descriptor.field_guards.extend_texts
   have run := extend_scan values target ⟨0, by decide⟩ UScalarTy.Usize.size (by simp)
     (by simpa using room) (by simpa using values.bound)
-  show Gives Eq (iterate (fun x : Vec Text × Std.Usize =>
+  show Gives Eq (iterate (fun x : Vec Str × Std.Usize =>
     descriptor.field_guards.extend_texts_loop.body values x.1 x.2)
     (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val) (target, ⟨0, by decide⟩)) _
   simpa using run
 
-theorem walk_found {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
+theorem walk_found {s : Schema} {name1 : Str} {queue seen : List Str} {i : Nat}
     (lt : i < queue.length) (hit : queue.get ⟨i, lt⟩ = name1) :
     ∀ o, Walk s name1 queue seen i o ↔ o = .Ok true := by
   intro o
@@ -1614,7 +1483,7 @@ theorem walk_found {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat
     rw [h]
     exact .found lt hit
 
-theorem walk_skip {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
+theorem walk_skip {s : Schema} {name1 : Str} {queue seen : List Str} {i : Nat}
     (lt : i < queue.length) (notName : queue.get ⟨i, lt⟩ ≠ name1)
     (mem : queue.get ⟨i, lt⟩ ∈ seen) :
     Walk s name1 queue seen i = Walk s name1 queue seen (i + 1) := by
@@ -1631,7 +1500,7 @@ theorem walk_skip {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
   · intro h
     exact .skip lt notName mem h
 
-theorem walk_visit {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat} {ts : Vec Text}
+theorem walk_visit {s : Schema} {name1 : Str} {queue seen : List Str} {i : Nat} {ts : Vec Str}
     (lt : i < queue.length) (notName : queue.get ⟨i, lt⟩ ≠ name1)
     (fresh : queue.get ⟨i, lt⟩ ∉ seen) (targets : DirectTargets s (queue.get ⟨i, lt⟩) (.Ok ts)) :
     Walk s name1 queue seen i =
@@ -1654,7 +1523,7 @@ theorem walk_visit {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat
   · intro h
     exact .visit lt notName fresh targets h
 
-theorem walk_fail {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat} {e}
+theorem walk_fail {s : Schema} {name1 : Str} {queue seen : List Str} {i : Nat} {e}
     (lt : i < queue.length) (notName : queue.get ⟨i, lt⟩ ≠ name1)
     (fresh : queue.get ⟨i, lt⟩ ∉ seen) (bad : DirectTargets s (queue.get ⟨i, lt⟩) (.Err e)) :
     ∀ o, Walk s name1 queue seen i o ↔ o = .Err e := by
@@ -1676,7 +1545,7 @@ theorem walk_fail {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
     rw [h]
     exact .fail lt notName fresh bad
 
-theorem walk_finish {s : Schema} {name1 : Text} {queue seen : List Text} {i : Nat}
+theorem walk_finish {s : Schema} {name1 : Str} {queue seen : List Str} {i : Nat}
     (over : queue.length ≤ i) (noSeen : name1 ∉ seen) (noQueue : name1 ∉ queue) :
     ∀ o, Walk s name1 queue seen i o ↔ o = .Ok false := by
   intro o
@@ -1707,7 +1576,7 @@ theorem List.take_succ_getElem {α : Type} {l : List α} {n : Nat} (h : n < l.le
       rw [ih (by simpa using h)]
       rfl
 
-theorem nodup_length_le {l : List Text} {ms : List Message}
+theorem nodup_length_le {l : List Str} {ms : List Message}
     (nodup : l.Nodup) (wit : ∀ x ∈ l, ∃ m ∈ ms, m.name = x) : l.length ≤ ms.length := by
   induction ms generalizing l with
   | nil =>
@@ -1761,7 +1630,7 @@ theorem nodup_length_le {l : List Text} {ms : List Message}
       simp only [List.length_cons]
       omega
 
-theorem target_length {s : Schema} {out : Vec Text} {column : descriptor.schema.Column} {w : Vec Text}
+theorem target_length {s : Schema} {out : Vec Str} {column : descriptor.schema.Column} {w : Vec Str}
     (h : TargetField s out column (.Ok w)) : w.val.length ≤ out.val.length + 1 := by
   unfold TargetField at h
   by_cases kind : column.kind.val = 11
@@ -1781,7 +1650,7 @@ theorem target_length {s : Schema} {out : Vec Text} {column : descriptor.schema.
     cases h
     simp
 
-theorem targets_length {s : Schema} {out : Vec Text} {xs : List descriptor.schema.Column} :
+theorem targets_length {s : Schema} {out : Vec Str} {xs : List descriptor.schema.Column} :
     ∀ w, Goes (TargetField s) Ok out xs (.Ok w) → w.val.length ≤ out.val.length + xs.length := by
   induction xs generalizing out with
   | nil =>
@@ -1797,52 +1666,52 @@ theorem targets_length {s : Schema} {out : Vec Text} {xs : List descriptor.schem
       simp only [List.length_cons]
       omega
 
-theorem recursive_skip_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i j : Std.Usize}
-    {f : Text}
+theorem recursive_skip_body {s : Schema} {name1 : Str} {queue seen : Vec Str} {i j : Std.Usize}
+    {f : Str}
     (here : queue.val[i.val]? = some f) (lt : i.val < queue.val.length)
     (jv : j.val = i.val + 1) (notName : f ≠ name1) (mem : f ∈ seen.val) :
     descriptor.field_guards.is_recursive_loop.body s name1 queue seen i =
       .ok (.cont (queue, seen, j)) := by
-  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Text) queue i = .ok f :=
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Str) queue i = .ok f :=
     index_known here
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
-  have textEq : name.Text.Insts.CoreCmpPartialEqText.eq f name1 = .ok false := by
+  have textEq : alloc.string.String.eq f name1 = .ok false := by
     rw [AuthzProof.textEquality]
     simp [notName]
   obtain ⟨found, srun, sspec⟩ :=
-    CatalogRegisterMethodExact.field_text_contains_exact (alloc.vec.Vec.deref seen) f
+    field_contains (alloc.vec.Vec.deref seen) f
   have hf : found = true := sspec.mpr mem
   unfold descriptor.field_guards.is_recursive_loop.body
   dsimp only
-  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from lt), idx]
+  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from ShapeBound.below.mpr lt), idx]
   simp only [bind_ok, textClone]
   rw [textEq]
   simp only [Bool.false_eq_true, ite_false, bind_ok]
-  have srun' : descriptor.field_guards.text_contains seen f = .ok found := by
+  have srun' : core.slice.Slice.contains alloc.string.PartialEqString seen f = .ok found := by
     rwa [alloc.vec.Vec.deref_eq] at srun
   rw [alloc.vec.Vec.deref_eq, srun', hf]
   simp only [bind_ok, ↓reduceIte, add]
 
-theorem recursive_found_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i : Std.Usize}
-    {f : Text}
+theorem recursive_found_body {s : Schema} {name1 : Str} {queue seen : Vec Str} {i : Std.Usize}
+    {f : Str}
     (here : queue.val[i.val]? = some f) (lt : i.val < queue.val.length) (hit : f = name1) :
     descriptor.field_guards.is_recursive_loop.body s name1 queue seen i = .ok (.done (.Ok true)) := by
-  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Text) queue i = .ok f :=
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Str) queue i = .ok f :=
     index_known here
-  have textEq : name.Text.Insts.CoreCmpPartialEqText.eq f name1 = .ok true := by
+  have textEq : alloc.string.String.eq f name1 = .ok true := by
     rw [AuthzProof.textEquality]
     simp [hit]
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val + 1, by have := queue.bound; omega⟩ :=
     UScalar.add_eq_ok_iff.mpr rfl
   unfold descriptor.field_guards.is_recursive_loop.body
   dsimp only
-  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from lt), idx]
+  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from ShapeBound.below.mpr lt), idx]
   simp only [bind_ok, textClone]
   rw [textEq]
   simp [add]
 
-theorem recursive_visit_ok_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i j : Std.Usize}
-    {f : Text} {ts : Vec Text} {queue' seen' : Vec Text}
+theorem recursive_visit_ok_body {s : Schema} {name1 : Str} {queue seen : Vec Str} {i j : Std.Usize}
+    {f : Str} {ts : Vec Str} {queue' seen' : Vec Str}
     (here : queue.val[i.val]? = some f) (lt : i.val < queue.val.length)
     (jv : j.val = i.val + 1) (notName : f ≠ name1) (fresh : f ∉ seen.val)
     (unpack : descriptor.field_guards.direct_targets s f = .ok (.Ok ts))
@@ -1850,25 +1719,25 @@ theorem recursive_visit_ok_body {s : Schema} {name1 : Text} {queue seen : Vec Te
     (extend : descriptor.field_guards.extend_texts queue (alloc.vec.Vec.deref ts) = .ok queue') :
     descriptor.field_guards.is_recursive_loop.body s name1 queue seen i =
       .ok (.cont (queue', seen', j)) := by
-  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Text) queue i = .ok f :=
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Str) queue i = .ok f :=
     index_known here
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := UScalar.add_eq_ok_iff.mpr (by rw [jv])
-  have textEq : name.Text.Insts.CoreCmpPartialEqText.eq f name1 = .ok false := by
+  have textEq : alloc.string.String.eq f name1 = .ok false := by
     rw [AuthzProof.textEquality]
     simp [notName]
   obtain ⟨found, srun, sspec⟩ :=
-    CatalogRegisterMethodExact.field_text_contains_exact (alloc.vec.Vec.deref seen) f
+    field_contains (alloc.vec.Vec.deref seen) f
   have hf : found = false := by
     cases found with
     | true => exact absurd (sspec.mp rfl) fresh
     | false => rfl
   unfold descriptor.field_guards.is_recursive_loop.body
   dsimp only
-  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from lt), idx]
+  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from ShapeBound.below.mpr lt), idx]
   simp only [bind_ok, textClone]
   rw [textEq]
   simp only [Bool.false_eq_true, ite_false, bind_ok]
-  have srun' : descriptor.field_guards.text_contains seen f = .ok found := by
+  have srun' : core.slice.Slice.contains alloc.string.PartialEqString seen f = .ok found := by
     rwa [alloc.vec.Vec.deref_eq] at srun
   rw [alloc.vec.Vec.deref_eq, srun', hf]
   simp only [Bool.false_eq_true, ite_false, bind_ok]
@@ -1877,29 +1746,29 @@ theorem recursive_visit_ok_body {s : Schema} {name1 : Text} {queue seen : Vec Te
   rw [extend, add]
   simp only [bind_ok]
 
-theorem recursive_visit_err_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i : Std.Usize}
-    {f : Text} {e : descriptor.RegistrationError} {seen' : Vec Text}
+theorem recursive_visit_err_body {s : Schema} {name1 : Str} {queue seen : Vec Str} {i : Std.Usize}
+    {f : Str} {e : descriptor.RegistrationError} {seen' : Vec Str}
     (here : queue.val[i.val]? = some f) (lt : i.val < queue.val.length)
     (notName : f ≠ name1) (fresh : f ∉ seen.val)
     (unpack : descriptor.field_guards.direct_targets s f = .ok (.Err e))
     (pushSeen : alloc.vec.Vec.push seen f = .ok seen') :
     descriptor.field_guards.is_recursive_loop.body s name1 queue seen i = .ok (.done (.Err e)) := by
-  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Text) queue i = .ok f :=
+  have idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Str) queue i = .ok f :=
     index_known here
-  have textEq : name.Text.Insts.CoreCmpPartialEqText.eq f name1 = .ok false := by
+  have textEq : alloc.string.String.eq f name1 = .ok false := by
     rw [AuthzProof.textEquality]
     simp [notName]
   obtain ⟨found, srun, sspec⟩ :=
-    CatalogRegisterMethodExact.field_text_contains_exact (alloc.vec.Vec.deref seen) f
+    field_contains (alloc.vec.Vec.deref seen) f
   have hf : found = false := by
     cases found with
     | true => exact absurd (sspec.mp rfl) fresh
     | false => rfl
-  have srun' : descriptor.field_guards.text_contains seen f = .ok found := by
+  have srun' : core.slice.Slice.contains alloc.string.PartialEqString seen f = .ok found := by
     rwa [alloc.vec.Vec.deref_eq] at srun
   unfold descriptor.field_guards.is_recursive_loop.body
   dsimp only
-  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from lt), idx]
+  rw [ite_eq_left (show i < alloc.vec.Vec.len queue from ShapeBound.below.mpr lt), idx]
   simp only [bind_ok, textClone]
   rw [textEq]
   simp only [Bool.false_eq_true, ite_false, bind_ok]
@@ -1912,13 +1781,13 @@ theorem recursive_visit_err_body {s : Schema} {name1 : Text} {queue seen : Vec T
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
     core.convert.FromSame, Pure.pure, add]
 
-theorem recursive_finish_body {s : Schema} {name1 : Text} {queue seen : Vec Text} {i : Std.Usize}
+theorem recursive_finish_body {s : Schema} {name1 : Str} {queue seen : Vec Str} {i : Std.Usize}
     (over : queue.val.length ≤ i.val) :
     descriptor.field_guards.is_recursive_loop.body s name1 queue seen i =
       .ok (.done (.Ok false)) := by
   unfold descriptor.field_guards.is_recursive_loop.body
   dsimp only
-  rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len queue from Nat.not_lt_of_le over)]
+  rw [ite_eq_right (show ¬ i < alloc.vec.Vec.len queue from mt ShapeBound.below.mp (Nat.not_lt_of_le over))]
 
 theorem List.take_append_of_le {α : Type} {l₁ l₂ : List α} {n : Nat} (h : n ≤ l₁.length) :
     (l₁ ++ l₂).take n = l₁.take n := by
@@ -1931,7 +1800,7 @@ theorem List.take_append_of_le {α : Type} {l₁ l₂ : List α} {n : Nat} (h : 
       simp only [List.cons_append, List.take_succ_cons]
       rw [ih (by simpa using h)]
 
-def SearchInv (s : Schema) (name1 : Text) (queue seen : Vec Text) (i : Std.Usize) : Prop :=
+def SearchInv (s : Schema) (name1 : Str) (queue seen : Vec Str) (i : Std.Usize) : Prop :=
   i.val ≤ queue.val.length ∧
   name1 ∉ seen.val ∧
   name1 ∉ queue.val.take i.val ∧
@@ -1941,12 +1810,12 @@ def SearchInv (s : Schema) (name1 : Text) (queue seen : Vec Text) (i : Std.Usize
 
 
 set_option maxRecDepth 4096 in
-theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Vec Text) (i : Std.Usize)
+theorem recursive_scan (s : Schema) (name1 : Str) (fuel : Nat) (queue seen : Vec Str) (i : Std.Usize)
     (few : s.messages.val.length ≤ 1099511627776)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (inv : SearchInv s name1 queue seen i)
     (budget : i.val + fuel = UScalarTy.Usize.size) :
-    Gives Eq (iterate (fun x : Vec Text × Vec Text × Std.Usize =>
+    Gives Eq (iterate (fun x : Vec Str × Vec Str × Std.Usize =>
       descriptor.field_guards.is_recursive_loop.body s name1 x.1 x.2.1 x.2.2) fuel (queue, seen, i))
       (Walk s name1 queue.val seen.val i.val) := by
   induction fuel generalizing queue seen i with
@@ -1983,7 +1852,7 @@ theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Ve
             have count := nodup_length_le nodup wit
             have big : 1099511627777 < UScalarTy.Usize.size := by decide
             omega
-          let seen' : Vec Text := ⟨seen.val ++ [queue.val[i.val]], by simpa using pushRoom⟩
+          let seen' : Vec Str := ⟨seen.val ++ [queue.val[i.val]], by simpa using pushRoom⟩
           have pushSeen : alloc.vec.Vec.push seen queue.val[i.val] = .ok seen' :=
             alloc.vec.Vec.push_of_lt seen _ pushRoom
           obtain ⟨c, b, e, v, q⟩ := direct_targets_gives s (queue.val[i.val])
@@ -1994,7 +1863,7 @@ theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Ve
             have short : ts.val.length ≤ 4096 := by
               rcases declared with ⟨message, first, go⟩ | ⟨noneFirst, same⟩
               · have len := targets_length ts go
-                have ms := FirstMatch.mem first
+                have ms := Scan.First.mem (P := fun m : Message => m.name = queue.val[i.val]) first
                 have := small message ms
                 have bound : ts.val.length ≤ message.fields.val.length := by simpa using len
                 omega
@@ -2008,7 +1877,7 @@ theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Ve
                   queue.val.length + (s.messages.val.length - seen.val.length + 1) * 4096 :=
                 Nat.add_le_add_left (Nat.le_trans short h1) _
               exact Nat.lt_of_le_of_lt h2 room
-            let queue' : Vec Text := ⟨queue.val ++ ts.val, by
+            let queue' : Vec Str := ⟨queue.val ++ ts.val, by
               simp only [List.length_append]
               have := queue.bound
               omega⟩
@@ -2070,9 +1939,9 @@ theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Ve
                 simpa using nodup_length_le nd wt
               have eqn : s.messages.val.length - (seen.val.length + 1) + 1 =
                   s.messages.val.length - seen.val.length := by omega
-              rw [show (⟨seen.val ++ [queue.val[i.val]], _⟩ : Vec Text).val.length =
+              rw [show (⟨seen.val ++ [queue.val[i.val]], _⟩ : Vec Str).val.length =
                   seen.val.length + 1 from by simp only [List.length_append, List.length_singleton]]
-              rw [show (⟨queue.val ++ ts.val, _⟩ : Vec Text).val.length =
+              rw [show (⟨queue.val ++ ts.val, _⟩ : Vec Str).val.length =
                   queue.val.length + ts.val.length from by simp only [List.length_append]]
               rw [eqn]
               have split : (s.messages.val.length - seen.val.length) * 4096 + 4096 =
@@ -2102,7 +1971,7 @@ theorem recursive_scan (s : Schema) (name1 : Text) (fuel : Nat) (queue seen : Ve
       exact ret rfl
 
 set_option maxRecDepth 4096 in
-theorem is_recursive_gives (s : Schema) (name1 : Text)
+theorem is_recursive_gives (s : Schema) (name1 : Str)
     (few : s.messages.val.length ≤ 1099511627776)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) :
     Gives Eq (descriptor.field_guards.is_recursive s name1)
@@ -2119,18 +1988,18 @@ theorem is_recursive_gives (s : Schema) (name1 : Text)
     have tsLen : ts.val.length ≤ 4096 := by
       rcases declared with ⟨message, first, go⟩ | ⟨noneFirst, same⟩
       · have len := targets_length ts go
-        have ms := FirstMatch.mem first
+        have ms := Scan.First.mem (P := fun m : Message => m.name = name1) first
         have := small message ms
         have bound : ts.val.length ≤ message.fields.val.length := by simpa using len
         omega
       · cases same
-    have inv : SearchInv s name1 ts (alloc.vec.Vec.new Text) ⟨0, by decide⟩ := by
+    have inv : SearchInv s name1 ts (alloc.vec.Vec.new Str) ⟨0, by decide⟩ := by
       unfold SearchInv
       refine ⟨by simp, by simp, by simp, by simp, by simp, ?_⟩
       have big : (4096 : Nat) + (1099511627776 + 1) * 4096 < UScalarTy.Usize.size := by decide
       omega
-    have start : ∀ i : Std.Usize, SearchInv s name1 ts (alloc.vec.Vec.new Text) i →
-        Gives Eq (descriptor.field_guards.is_recursive_loop s name1 ts (alloc.vec.Vec.new Text) i)
+    have start : ∀ i : Std.Usize, SearchInv s name1 ts (alloc.vec.Vec.new Str) i →
+        Gives Eq (descriptor.field_guards.is_recursive_loop s name1 ts (alloc.vec.Vec.new Str) i)
           (Walk s name1 ts.val [] i.val) := by
       intro i h
       exact recursive_scan s name1 (UScalarTy.Usize.size - i.val) ts _ i few small h

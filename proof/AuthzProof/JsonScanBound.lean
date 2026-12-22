@@ -64,16 +64,16 @@ private theorem digit_body_step (bytes : Slice Std.U8) (start cur : Std.Usize)
     (∃ r, body cur = .ok (.done r) ∧ start.val ≤ r.val ∧ r.val ≤ bytes.val.length) := by
   rw [hdef]
   by_cases hlt : cur.val < bytes.val.length
-  · have hlt' : cur < Slice.len bytes := hlt
-    rw [if_pos hlt']
+  · have hlt' : cur < Slice.len bytes := ShapeBound.below.mpr hlt
+    rw [ite_eq_left hlt']
     have hidx : Slice.index_usize bytes cur = .ok bytes.val[cur.val] :=
       Slice.index_usize_of_lt bytes cur hlt
     rw [hidx]
     simp only [bind_ok]
     by_cases hge : bytes.val[cur.val] >= (⟨48, by decide⟩ : Std.U8)
-    · rw [if_pos hge]
+    · rw [ite_eq_left hge]
       by_cases hle' : bytes.val[cur.val] <= (⟨57, by decide⟩ : Std.U8)
-      · rw [if_pos hle']
+      · rw [ite_eq_left hle']
         have hfit : cur.val + 1 < UScalarTy.Usize.size := by
           have := bytes.bound; omega
         let next : Std.Usize := ⟨cur.val + 1, hfit⟩
@@ -85,12 +85,12 @@ private theorem digit_body_step (bytes : Slice Std.U8) (start cur : Std.Usize)
         exact ⟨next, rfl, bytes.val.length - next.val, by dsimp [next]; omega,
           by dsimp [next]; omega,
           by dsimp [next]; omega, rfl⟩
-      · rw [if_neg hle']
+      · rw [ite_eq_right hle']
         right; exact ⟨cur, rfl, hle.1, hle.2⟩
-    · rw [if_neg hge]
+    · rw [ite_eq_right hge]
       right; exact ⟨cur, rfl, hle.1, hle.2⟩
-  · have hlt' : ¬ cur < Slice.len bytes := hlt
-    rw [if_neg hlt']
+  · have hlt' : ¬ cur < Slice.len bytes := mt ShapeBound.below.mp hlt
+    rw [ite_eq_right hlt']
     right; exact ⟨cur, rfl, hle.1, hle.2⟩
 
 private theorem digit_loop_spec (bytes : Slice Std.U8) (start : Std.Usize)

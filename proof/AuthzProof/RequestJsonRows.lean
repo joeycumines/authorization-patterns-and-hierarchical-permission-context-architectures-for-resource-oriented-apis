@@ -15,11 +15,11 @@ attribute [local spec] decode_scalar_spec
 
 /-! Helpers whose answers do not affect which rows are referred to. -/
 
-@[local spec] theorem oneof_clone_any (o : Option name.Text) :
-    ⦃⌜True⌝⦄ core.option.Option.clone name.Text.Insts.CoreCloneClone o ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem oneof_clone_any (o : Option Str) :
+    ⦃⌜True⌝⦄ core.option.Option.clone alloc.string.CloneString o ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem clone_any (v : alloc.vec.Vec Std.U8) :
     ⦃⌜True⌝⦄ alloc.vec.CloneVec.clone core.clone.CloneU8 v ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem is_any (t s) : ⦃⌜True⌝⦄ name.Text.is t s ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem str_eq_any (t s) : ⦃⌜True⌝⦄ Str.eq t s ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem item_limit_any (m r f) : ⦃⌜True⌝⦄ request.Method.item_limit m r f ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem message_field_any (m n) :
     ⦃⌜True⌝⦄ descriptor.schema.Message.field m n ⦃⇓? _ => ⌜True⌝⦄ := any _
@@ -28,16 +28,18 @@ attribute [local spec] decode_scalar_spec
     ⦃⌜True⌝⦄ request.json.json_number_overflows_double b ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem null_present_any (c) : ⦃⌜True⌝⦄ request.json.is_null_present c ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem resolve_column_any (c n) : ⦃⌜True⌝⦄ request.json.resolve_column c n ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem contains_u32_any (l n) : ⦃⌜True⌝⦄ request.json.contains_u32 l n ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem contains_text_any (l n) : ⦃⌜True⌝⦄ request.json.contains_text l n ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem field_present_any (c v ns gs) :
+    ⦃⌜True⌝⦄ request.json.field_present c v ns gs ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem classify_any (n) : ⦃⌜True⌝⦄ request.json.classify_wkt n ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem timestamp_any (b) : ⦃⌜True⌝⦄ request.json.parse_timestamp b ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem duration_any (b) : ⦃⌜True⌝⦄ request.json.parse_duration b ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem timestamp_any (b) : ⦃⌜True⌝⦄ json.scalar.parse_timestamp b ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem duration_any (b) : ⦃⌜True⌝⦄ json.scalar.parse_duration b ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem mask_any (b) : ⦃⌜True⌝⦄ request.json.parse_field_mask b ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem find_any_type_any (d e) : ⦃⌜True⌝⦄ request.json.find_any_type d e ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem rsplit_any (b) : ⦃⌜True⌝⦄ request.json.rsplit_slash b ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem arm_name_any (v) : ⦃⌜True⌝⦄ request.json.value_arm_name v ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem split_any (s : Slice Std.U8) (i) : ⦃⌜True⌝⦄ core.slice.Slice.split_at s i ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem owned_utf8_any (s : alloc.vec.Vec Std.U8) :
+    ⦃⌜True⌝⦄ alloc.string.String.from_utf8 s ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem parse_any (b) : ⦃⌜True⌝⦄ json.parse b false ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem map_error_any (e) : ⦃⌜True⌝⦄ request.json.map_json_error e ⦃⇓? _ => ⌜True⌝⦄ := any _
 

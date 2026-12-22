@@ -1,7 +1,6 @@
 module
 public import Generated
 public import AuthzProof.Laws
-public import AuthzProof.FreshnessLaws
 
 /-! Use-domain laws for the Aeneas bounded primitive models that did not
     already have a standalone law in `Aeneas.Bounded`: slice emptiness,

@@ -16,8 +16,8 @@ open Triple GuardRules RequestTree GuardsSplit GuardsStand GuardsWrite GuardsBac
 open GuardsTotal (Members)
 
 /-- What one segment writes in one message type. -/
-def Stepwise (sh : guards.Shape) (clears : Bool) : Prop :=
-  ∀ (i : Std.Usize) (t : name.Text) (after : guards.Position) (w : guards.Written),
+def Stepwise (sh : descriptor.Shape) (clears : Bool) : Prop :=
+  ∀ (i : Std.Usize) (t : Str) (after : guards.Position) (w : guards.Written),
     ⦃⌜True⌝⦄ guards.Shape.writes_in sh i t after clears w
     ⦃⇓? r => ⌜(r.1 = true ↔ Back sh.messages.val clears t (At after) (.message i.val)) ∧
       Grew (fun i' j => i' = i.val ∧ ∃ k, Records sh.messages.val clears t (At after) i.val k j)
@@ -30,7 +30,7 @@ theorem _root_.AuthzProof.GuardsRun.Within.same {p : Prop} {F W G V a b} (h : Wi
   obtain rfl : W = V := funext fun i => propext (w i)
   exact h
 
-theorem write_all_any (sh : guards.Shape) (w : guards.Written) :
+theorem write_all_any (sh : descriptor.Shape) (w : guards.Written) :
     ⦃⌜True⌝⦄ guards.Shape.write_all sh w ⦃⇓? r => ⌜Grew (fun _ _ => False) (Zero sh.messages.val) w r⌝⦄ := by
   have one := insert_index_any
   unfold guards.Shape.write_all
@@ -40,14 +40,14 @@ theorem write_all_any (sh : guards.Shape) (w : guards.Written) :
     have put := ‹∀ y : Std.Usize, _›
     refine ⟨fun i j => by simp, fun i => (put i).trans (or_congr_right ⟨fun h => ⟨some_message, by rw [h]⟩, fun h => UScalar.val_inj h.2⟩)⟩
 
-theorem replaces_any (mask : Slice name.Text) :
+theorem replaces_any (mask : Slice Str) :
     ⦃⌜True⌝⦄ guards.replaces_everything mask ⦃⇓? r => ⌜r = true ↔ ∃ p ∈ mask.val, Wild p⌝⦄ := by
   have star : (Array.make (⟨1, by decide⟩ : Std.Usize) [(⟨42, by decide⟩ : Std.U8)]).to_slice.val = [Star] := rfl
   have walk := loop_partial (body := fun it => guards.replaces_everything_loop.body it)
     (fun it => (∃ p ∈ mask.val, Wild p) ↔ ∃ p ∈ it.remaining, Wild p) (fun r => r = true ↔ ∃ p ∈ mask.val, Wild p)
     (by
       intro it inv
-      have wild : ∀ t : name.Text, decide (t.val = [Star]) = true ↔ Wild t := fun t => by simp [Wild]
+      have wild : ∀ t : Str, decide (t = Str.ofBytes [42]) = true ↔ Wild t := fun t => by simp [wild_eq]
       unfold guards.replaces_everything_loop.body
       values
       · have e := finished ‹_› ‹_›
@@ -64,10 +64,10 @@ theorem replaces_any (mask : Slice name.Text) :
 /-! ## Masks -/
 
 /-- The whole messages one mask writes. -/
-def Covered (ms : List Members) (mask : List name.Text) (i : Nat) : Prop :=
+def Covered (ms : List Members) (mask : List Str) (i : Nat) : Prop :=
   Filled ms true mask i ∨ Zero ms i ∧ ∃ p ∈ mask, Wild p
 
-theorem write_mask_any (wr : guards.Writer) (step : Stepwise wr.shape true) (mask : Slice name.Text) (w : guards.Written) :
+theorem write_mask_any (wr : descriptor.Writer) (step : Stepwise wr.shape true) (mask : Slice Str) (w : guards.Written) :
     ⦃⌜True⌝⦄ guards.Writer.write_mask wr mask w
     ⦃⇓? r => ⌜(r.1 = true ↔ GoodMask wr.shape.messages.val mask.val) ∧
       Within (r.1 = true) (Fielded wr.shape.messages.val true mask.val) (Covered wr.shape.messages.val mask.val) w r.2⌝⦄ := by
@@ -90,16 +90,16 @@ theorem write_mask_any (wr : guards.Writer) (step : Stepwise wr.shape true) (mas
   · have tame := mt (‹_ = true ↔ ∃ p ∈ mask.val, Wild p›).mpr ‹_›
     exact now.same (fun _ _ => Iff.rfl) fun i => by simp only [Covered, tame, and_false, or_false]
 
-def MasksField (ms : List Members) (masks : List (alloc.vec.Vec name.Text)) (i j : Nat) : Prop := ∃ m ∈ masks, Fielded ms true m.val i j
-def MasksWhole (ms : List Members) (masks : List (alloc.vec.Vec name.Text)) (i : Nat) : Prop := ∃ m ∈ masks, Covered ms m.val i
+def MasksField (ms : List Members) (masks : List (alloc.vec.Vec Str)) (i j : Nat) : Prop := ∃ m ∈ masks, Fielded ms true m.val i j
+def MasksWhole (ms : List Members) (masks : List (alloc.vec.Vec Str)) (i : Nat) : Prop := ∃ m ∈ masks, Covered ms m.val i
 
-theorem masks_any (wr : guards.Writer) (step : Stepwise wr.shape true) (masks : Slice (alloc.vec.Vec name.Text)) (w : guards.Written) :
+theorem masks_any (wr : descriptor.Writer) (step : Stepwise wr.shape true) (masks : Slice (alloc.vec.Vec Str)) (w : guards.Written) :
     ⦃⌜True⌝⦄ guards.Writer.select_loop ⟨masks.val⟩ wr w true
     ⦃⇓? r => ⌜(r.2 = true ↔ ∀ m ∈ masks.val, GoodMask wr.shape.messages.val m.val) ∧
       Within (r.2 = true) (MasksField wr.shape.messages.val masks.val) (MasksWhole wr.shape.messages.val masks.val) w r.1⌝⦄ := by
   have one := write_mask_any wr step
   have walk := loop_partial
-    (body := fun (s : core.slice.iter.Iter (alloc.vec.Vec name.Text) × guards.Written × Bool) => guards.Writer.select_loop.body wr s.1 s.2.1 s.2.2)
+    (body := fun (s : core.slice.iter.Iter (alloc.vec.Vec Str) × guards.Written × Bool) => guards.Writer.select_loop.body wr s.1 s.2.1 s.2.2)
     (fun s => ∃ ys, masks.val = ys ++ s.1.remaining ∧ (s.2.2 = true ↔ ∀ m ∈ ys, GoodMask wr.shape.messages.val m.val) ∧
       Within (s.2.2 = true) (MasksField wr.shape.messages.val ys) (MasksWhole wr.shape.messages.val ys) w s.2.1)
     (fun r => (r.2 = true ↔ ∀ m ∈ masks.val, GoodMask wr.shape.messages.val m.val) ∧
@@ -134,14 +134,14 @@ theorem masks_any (wr : guards.Writer) (step : Stepwise wr.shape true) (masks : 
 /-! ## Populated fields -/
 
 section
-variable (op : guards.Write) (ms : List Members) (populated : Option (alloc.vec.Vec name.Text))
+variable (op : descriptor.Write) (ms : List Members) (populated : Option (alloc.vec.Vec Str))
 def PopulatedField (i j : Nat) : Prop := ∃ ps, populated = some ps ∧ Fielded ms (decide (op ≠ .Create)) ps.val i j
 def PopulatedWhole (i : Nat) : Prop := ∃ ps, populated = some ps ∧ Filled ms (decide (op ≠ .Create)) ps.val i
 def Known : Prop := ∃ ps, populated = some ps ∧ ps.val.length ≤ 10000 ∧ ∀ p ∈ ps.val, Valid ms p
 end
 
 /-- What a request's populated fields record. An unknown population writes everything. -/
-def Populated (op : guards.Write) (ms : List Members) (populated : Option (alloc.vec.Vec name.Text)) (a b : guards.Written) : Prop :=
+def Populated (op : descriptor.Write) (ms : List Members) (populated : Option (alloc.vec.Vec Str)) (a b : guards.Written) : Prop :=
   (Known ms populated ∧ Within True (PopulatedField op ms populated) (PopulatedWhole op ms populated) a b) ∨
   (¬ Known ms populated ∧ (ms ≠ [] → ⟨0, by decide⟩ ∈ b.whole.val) ∧
     Within False (PopulatedField op ms populated) (fun i => PopulatedWhole op ms populated i ∨ Zero ms i) a b)
@@ -152,7 +152,7 @@ theorem Populated.unknown {op ms populated a b c} {p : Prop} (no : ¬ Known ms p
   .inr ⟨no, fun h => (all.whole _).mpr (.inr ⟨h, rfl⟩),
     now.trans (.of_grew all True) (by simp) (fun _ => Iff.rfl) fun h => h.elim⟩
 
-theorem write_population_any (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape clears) (populated : Option (alloc.vec.Vec name.Text))
+theorem write_population_any (wr : descriptor.Writer) (step : ∀ clears, Stepwise wr.shape clears) (populated : Option (alloc.vec.Vec Str))
     (w : guards.Written) :
     ⦃⌜True⌝⦄ guards.Writer.write_population wr populated w
     ⦃⇓? r => ⌜Populated wr.operation wr.shape.messages.val populated w r⌝⦄ := by
@@ -164,17 +164,17 @@ theorem write_population_any (wr : guards.Writer) (step : ∀ clears, Stepwise w
       Filled wr.shape.messages.val (decide (wr.operation ≠ .Create)) ps.val i := fun ps i => by simp [PopulatedWhole]
   have nothing : ∀ r, Grew (fun _ _ => False) (Zero wr.shape.messages.val) w r → Populated wr.operation wr.shape.messages.val none w r :=
     fun r g => .unknown (p := True) (by simp [Known]) (.none (by simp [PopulatedField, PopulatedWhole])) g
-  have many : ∀ (ps : alloc.vec.Vec name.Text) r, ¬ ps.val.length ≤ 10000 → Grew (fun _ _ => False) (Zero wr.shape.messages.val) w r →
+  have many : ∀ (ps : alloc.vec.Vec Str) r, ¬ ps.val.length ≤ 10000 → Grew (fun _ _ => False) (Zero wr.shape.messages.val) w r →
       Populated wr.operation wr.shape.messages.val (some ps) w r :=
     fun ps r over g => .unknown (p := False) (by simp [Known, over]) (.none False.elim) g
-  have bad : ∀ (ps : alloc.vec.Vec name.Text) (b : Bool) w' r, ¬ b = true → (b = true ↔ ∀ p ∈ ps.val, Valid wr.shape.messages.val p) →
+  have bad : ∀ (ps : alloc.vec.Vec Str) (b : Bool) w' r, ¬ b = true → (b = true ↔ ∀ p ∈ ps.val, Valid wr.shape.messages.val p) →
       Within (b = true) (Fielded wr.shape.messages.val (decide (wr.operation ≠ .Create)) ps.val)
         (Filled wr.shape.messages.val (decide (wr.operation ≠ .Create)) ps.val) w w' →
       Grew (fun _ _ => False) (Zero wr.shape.messages.val) w' r → Populated wr.operation wr.shape.messages.val (some ps) w r := by
     intro ps b w' r no good now g
     refine .unknown ?_ (now.same (fun i j => (field ps i j).symm) fun i => (whole ps i).symm) g
     rintro ⟨_, e, _, all⟩; cases e; exact no (good.mpr all)
-  have fine : ∀ (ps : alloc.vec.Vec name.Text) (b : Bool) w', b = true → ps.val.length ≤ 10000 → (b = true ↔ ∀ p ∈ ps.val, Valid wr.shape.messages.val p) →
+  have fine : ∀ (ps : alloc.vec.Vec Str) (b : Bool) w', b = true → ps.val.length ≤ 10000 → (b = true ↔ ∀ p ∈ ps.val, Valid wr.shape.messages.val p) →
       Within (b = true) (Fielded wr.shape.messages.val (decide (wr.operation ≠ .Create)) ps.val)
         (Filled wr.shape.messages.val (decide (wr.operation ≠ .Create)) ps.val) w w' →
       Populated wr.operation wr.shape.messages.val (some ps) w w' := by
@@ -182,13 +182,12 @@ theorem write_population_any (wr : guards.Writer) (step : ∀ clears, Stepwise w
     subst yes
     obtain ⟨G, V, g, g1, g2, g3⟩ := now
     exact .inl ⟨⟨ps, rfl, few, good.mp rfl⟩, Within.same ⟨G, V, g, g1, g2, fun _ => g3 rfl⟩ (fun i j => (field ps i j).symm) fun i => (whole ps i).symm⟩
-  have few : ∀ (ps : alloc.vec.Vec name.Text), ps.len ≤ (⟨10000, by decide⟩ : Std.Usize) ↔ ps.val.length ≤ 10000 := fun ps => by
+  have few : ∀ (ps : alloc.vec.Vec Str), ps.len ≤ (⟨10000, by decide⟩ : Std.Usize) ↔ ps.val.length ≤ 10000 := fun ps => by
     rw [Primitives.uscalar_le_iff]; simp
   clear field whole
   unfold guards.Writer.write_population
   cases op : wr.operation <;>
   · simp only [op, ne_eq, reduceCtorEq, not_true, not_false_eq_true, decide_true, decide_false] at nothing many bad fine
-    simp only [op]
     values [one, three]
     · exact nothing _
     · have now := ‹_ ∧ Within ..›
@@ -200,11 +199,11 @@ theorem write_population_any (wr : guards.Writer) (step : ∀ clears, Stepwise w
 /-! ## What is written in the end -/
 
 section
-variable (op : guards.Write) (ms : List Members) (s : guards.Selection)
+variable (op : descriptor.Write) (ms : List Members) (s : guards.Selection)
 
 def CountedField (i j : Nat) : Prop :=
-  ∃ p clears ts, Counts op s p clears ∧ Path p.val ts ∧ (Named ms clears ts i j ∨ Cleared ms clears ts i j)
-def CountedWhole (i : Nat) : Prop := ∃ p clears ts, Counts op s p clears ∧ Path p.val ts ∧ Fills ms clears ts i
+  ∃ p clears ts, Counts op s p clears ∧ Path p.bytes.val ts ∧ (Named ms clears ts i j ∨ Cleared ms clears ts i j)
+def CountedWhole (i : Nat) : Prop := ∃ p clears ts, Counts op s p clears ∧ Path p.bytes.val ts ∧ Fills ms clears ts i
 
 /-- Either everything is written and recorded from the resource down, or just what the paths that count write is. -/
 inductive Outcome (w : guards.Written) : Prop
@@ -311,7 +310,7 @@ theorem from_nothing {F W w} (h : Within True F W ⟨alloc.vec.Vec.new _, alloc.
 /-! ## Choosing the guards -/
 
 section
-variable {op : guards.Write} {ms : List Members} {s : guards.Selection} {w : guards.Written}
+variable {op : descriptor.Write} {ms : List Members} {s : guards.Selection} {w : guards.Written}
 
 theorem known_iff : Known ms s.populated ↔ KnownPopulation ms s := Iff.rfl
 
@@ -420,11 +419,11 @@ theorem _root_.AuthzProof.GuardsRun.Within.all {p : Prop} {F W a b} (h : Within 
   obtain ⟨G, V, g, g1, g2, g3⟩ := h; exact ⟨G, V, g, g1, g2, fun _ => g3 yes⟩
 
 /-- What `triggered` reads is exactly what is written. -/
-def Settled (wr : guards.Writer) (s : guards.Selection) (w : guards.Written) : Prop :=
+def Settled (wr : descriptor.Writer) (s : guards.Selection) (w : guards.Written) : Prop :=
   ∀ (i j : Std.Usize), (∃ m, Holds wr.shape.messages.val i.val j.val m) →
     (Written wr.operation wr.shape.messages.val s i.val j.val ↔ i ∈ w.whole.val ∨ (i, j) ∈ w.fields.val)
 
-theorem select_any (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape clears) (s : guards.Selection) :
+theorem select_any (wr : descriptor.Writer) (step : ∀ clears, Stepwise wr.shape clears) (s : guards.Selection) :
     ⦃⌜True⌝⦄ guards.Writer.select wr s ⦃⇓? r => ⌜Triggered wr s r⌝⦄ := by
   have one := fun w => masks_any wr (step true) s.masks.deref w
   have two := fun op ps w => write_population_any ⟨op, wr.body, wr.binding, wr.shape, wr.upsert_declared⟩ step ps w
@@ -434,15 +433,18 @@ theorem select_any (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape cl
     partial_iff.mpr fun _ r e o i j ⟨_, held⟩ => by
       have closed := partial_iff.mp (close_any wr.shape w) trivial r e
       rw [o.right held, closed.1, closed.2]
-  have five : ∀ w, ⦃⌜True⌝⦄ guards.Shape.triggered wr.shape w
-      ⦃⇓? r => ⌜Settled wr s w → r.val = picked (Written wr.operation wr.shape.messages.val s) (declared wr.shape.messages.val)⌝⦄ := fun w =>
+  have five : ∀ w, ⦃⌜True⌝⦄ guards.Shape.triggered wr.shape w (alloc.vec.Vec.new _)
+      ⦃⇓? r => ⌜Settled wr s w → Scanned (Written wr.operation wr.shape.messages.val s)
+        (writable wr.shape.messages.val) r.2 r.1⌝⦄ := fun w =>
     partial_iff.mpr fun _ r e settled => partial_iff.mp (triggered_any wr.shape w _ settled) trivial r e
-  have finish : ∀ (valid : Bool) w w' (gs : alloc.vec.Vec descriptor.Permission), (valid = true ↔ ∀ m ∈ s.masks.val, GoodMask wr.shape.messages.val m.val) →
+  have finish : ∀ (valid : Bool) w w' (gs : GuardVec) (fs : FieldVec),
+      (valid = true ↔ ∀ m ∈ s.masks.val, GoodMask wr.shape.messages.val m.val) →
       Outcome wr.operation wr.shape.messages.val s w → (Outcome wr.operation wr.shape.messages.val s w → Settled wr s w') →
-      (Settled wr s w' → gs.val = picked (Written wr.operation wr.shape.messages.val s) (declared wr.shape.messages.val)) →
-      Triggered wr s ⟨gs, !valid⟩ := by
-    intro valid w w' gs good o a b
-    refine ⟨b (a o), ?_⟩
+      (Settled wr s w' → Scanned (Written wr.operation wr.shape.messages.val s) (writable wr.shape.messages.val) fs gs) →
+      Triggered wr s ⟨gs, fs, !valid⟩ := by
+    intro valid w w' gs fs good o a b
+    have scan := b (a o)
+    refine ⟨scan.guards, scan.fields, ?_⟩
     have bad : (!valid) = true ↔ ¬ valid = true := by cases valid <;> simp
     rw [bad, good]; simp
   have every : ∀ {valid : Bool}, ¬ valid = true → (valid = true ↔ ∀ m ∈ s.masks.val, GoodMask wr.shape.messages.val m.val) →
@@ -451,7 +453,7 @@ theorem select_any (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape cl
     rw [good] at no
     exact .inl (by simpa using no)
   have empty : ∀ {b : Bool}, s.masks.val.isEmpty = b → (b = true ↔ s.masks.val = []) := by rintro _ rfl; exact List.isEmpty_iff
-  have alone : ∀ op, op ≠ guards.Write.Create → ¬ s.masks.val.isEmpty = true → ¬ s.upsert = true → ¬ Populates op s := by
+  have alone : ∀ op, op ≠ descriptor.Write.Create → ¬ s.masks.val.isEmpty = true → ¬ s.upsert = true → ¬ Populates op s := by
     rintro op no some_mask plain (h | ⟨h, _⟩ | ⟨_, h⟩)
     · exact no h
     · exact some_mask ((empty rfl).mpr h)
@@ -460,11 +462,10 @@ theorem select_any (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape cl
   cases op : wr.operation
   all_goals
     simp only [op] at finish every four five
-    simp only [op]
     values [one, two, three, four, five]
     all_goals
       have masked := ‹_ ∧ Within ..›
-      refine finish _ _ _ _ masked.1 ?_ ‹Outcome .. → _› ‹Settled .. → _›
+      refine finish _ _ _ _ _ masked.1 ?_ ‹Outcome .. → _› ‹Settled .. → _›
   · exact outcome_create (masked.1.mp ‹_›) ‹Populated ..›
   · exact outcome_all (every ‹_› masked.1) (nothing_sound.populated ‹Populated ..›) ‹Grew ..›
   · exact outcome_both (by simp) (.inr (.inl ⟨(empty rfl).mp ‹_›, by simp⟩)) (by simp) (masked.1.mp ‹_›) (masked.2.all ‹_›) ‹Populated ..›
@@ -481,7 +482,7 @@ theorem select_any (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape cl
   · exact outcome_all (every ‹_› masked.1) (masks_sound masked.2) ‹Grew ..›
 
 /-- **Exactness.** A write over a grounded shape triggers the guards on the fields it writes, and no others. -/
-theorem select_exact (wr : guards.Writer) (step : ∀ clears, Stepwise wr.shape clears) (s : guards.Selection)
+theorem select_exact (wr : descriptor.Writer) (step : ∀ clears, Stepwise wr.shape clears) (s : guards.Selection)
     (good : GuardsTotal.Grounded wr.shape.messages.val) (fits : GuardsTotal.Fitting s) :
     ∃ r, guards.Writer.select wr s = .ok r ∧ Triggered wr s r := by
   obtain ⟨r, e, _⟩ := total_iff.mp (GuardsTotal.select_spec wr s) ⟨good, fits⟩

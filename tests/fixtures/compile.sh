@@ -18,6 +18,8 @@ compile() {
 sed '/^  rpc ListWidgets(/,/^  }$/d' widgets.proto > "$tmp/widgets.proto"
 compile "$tmp" get
 compile . widgets
+protoc -I . -I stub_google -I ../../proto --include_imports \
+    --descriptor_set_out="$out/delegation.pb" delegation.proto
 protoc -I . -I ../../proto -I "$GOOGLEAPIS" -I "$PROTOBUF_INCLUDE" \
     --include_imports --descriptor_set_out="$out/edition.pb" edition.proto
 protoc -I . -I ../../proto -I "$GOOGLEAPIS" -I "$PROTOBUF_INCLUDE" \

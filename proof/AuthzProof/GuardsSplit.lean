@@ -27,23 +27,28 @@ macro_rules
       -Triple.vec_index_mut_spec, -Triple.text_parse_spec, -GuardsTotal.insert_index_spec, -GuardsTotal.insert_indices_spec,
       -GuardsTotal.add_field_spec, -GuardsTotal.add_member_spec, -GuardsTotal.in_oneof_spec,
       -GuardsTotal.names_spec, -GuardsTotal.continues_spec, -GuardsTotal.clear_siblings_spec,
-      -GuardsTotal.writes_in_spec, -GuardsTotal.is_star_spec, -GuardsTotal.push_split_spec,
+      -GuardsTotal.writes_in_spec, -GuardsTotal.is_star_spec, -GuardsTotal.component_spec,
       -GuardsTotal.split_step_spec, -GuardsTotal.split_path_spec, -GuardsTotal.step_spec,
       -GuardsTotal.positions_spec, -GuardsTotal.step_back_spec, -GuardsTotal.walk_back_spec,
       -GuardsTotal.write_path_spec, -GuardsTotal.write_paths_spec, -GuardsTotal.write_all_spec,
       -GuardsTotal.replaces_spec, -GuardsTotal.write_mask_spec, -GuardsTotal.write_population_spec,
       -GuardsTotal.close_spec, -GuardsTotal.contains_permission_spec, -GuardsTotal.has_field_spec,
-      -GuardsTotal.triggered_spec, -GuardsTotal.select_spec,
+      -GuardsTotal.add_guard_spec, -GuardsTotal.triggered_spec, -GuardsTotal.select_spec,
       add_any, less_any, push_any, index_any, index_mut_any, $more,*])
 
 /-- The text a segment spells. -/
-def Spelt (c : Read) (t : name.Text) : Prop :=
-  c ≠ [] ∧ Utf8Valid t.val ∧ t.val = if c = [(Star, true)] then [Tick, Star, Tick] else c.map (·.1)
+def Spelt (c : Read) (t : Str) : Prop :=
+  c ≠ [] ∧ Utf8Valid t.bytes.val ∧ t.bytes.val = if c = [(Star, true)] then [Tick, Star, Tick] else c.map (·.1)
 
-theorem Spelt.unique {c t u} (h : Spelt c t) (g : Spelt c u) : t = u := Slice.val_inj (h.2.2.trans g.2.2.symm)
+theorem text_ext {t u : Str} (h : t.bytes.val = u.bytes.val) : t = u := by
+  cases t
+  cases u
+  exact congrArg Str.mk (Slice.val_inj h)
+
+theorem Spelt.unique {c t u} (h : Spelt c t) (g : Spelt c u) : t = u := text_ext (h.2.2.trans g.2.2.symm)
 
 /-- The segments still to come, once a segment has been read as far as `c`. -/
-def Rest (q : Bool) (c : Read) (s : List Std.U8) (ts : List name.Text) : Prop :=
+def Rest (q : Bool) (c : Read) (s : List Std.U8) (ts : List Str) : Prop :=
   (∃ c' t, Chars q s c' ∧ Spelt (c ++ c') t ∧ ts = [t]) ∨
   ∃ s₁ s₂ c' t rest, s = s₁ ++ Dot :: s₂ ∧ Chars q s₁ c' ∧ Spelt (c ++ c') t ∧ Path s₂ rest ∧ ts = t :: rest
 
@@ -116,13 +121,6 @@ theorem rest_dot {c s ts} : Rest false c (Dot :: s) ts ↔ ∃ t rest, Spelt c t
 
 /-! ## The splitter -/
 
-theorem parse_any (s : Slice Std.U8) : ⦃⌜True⌝⦄ name.Text.parse s
-    ⦃⇓? r => ⌜match r with | .Ok t => Utf8Valid s.val ∧ t.val = s.val | .Err _ => ¬ Utf8Valid s.val⌝⦄ :=
-  partial_iff.mpr fun _ r e => by
-    cases r with
-    | Ok t => exact (Utf8.parse_ok_iff ..).mp e
-    | Err x => exact ((Utf8.parse_err_iff ..).mp e).1
-
 /-- The bytes read so far, and whether a star among them stood between backticks. -/
 def Carries (c : Read) (cur : List Std.U8) (star : Bool) : Prop :=
   cur = c.map (·.1) ∧ (star = true ↔ (Star, true) ∈ c)
@@ -137,13 +135,15 @@ theorem Carries.quoted {c cur star} (h : Carries c cur star) : c = [(Star, true)
     | [(b, q)], one => simp at mem one; simp [mem]
 
 theorem star_text : Utf8Valid [Tick, Star, Tick] := by
-  have := (Utf8.parse_total (⟨[Tick, Star, Tick], by decide⟩ : Slice Std.U8))
-  rcases this with ⟨h, _⟩ | ⟨_, e⟩
+  rcases StringBytes.parse_total ⟨[Tick, Star, Tick], by decide⟩ with ⟨h, _⟩ | ⟨_, _, e⟩
   · exact h
-  · exact absurd (e.symm.trans (show _ = Aeneas.Bounded.Result.ok (.Ok ⟨[Tick, Star, Tick], by decide⟩) from rfl)) (by simp)
+  · have closed : alloc.string.String.from_utf8 ⟨[Tick, Star, Tick], by decide⟩ =
+        .ok (.Ok (Str.ofBytes [96, 42, 96])) := rfl
+    rw [closed] at e
+    cases e
 
-theorem spelt_iff {c cur star} (h : Carries c cur star) (some_byte : c ≠ []) {t : name.Text} :
-    Spelt c t ↔ Utf8Valid t.val ∧ t.val = if star = true ∧ cur = [Star] then [Tick, Star, Tick] else cur := by
+theorem spelt_iff {c cur star} (h : Carries c cur star) (some_byte : c ≠ []) {t : Str} :
+    Spelt c t ↔ Utf8Valid t.bytes.val ∧ t.bytes.val = if star = true ∧ cur = [Star] then [Tick, Star, Tick] else cur := by
   simp only [Spelt, h.quoted, h.1, some_byte, ne_eq, not_false_eq_true, true_and]
 
 theorem star_bytes_any (b : Slice Std.U8) : ⦃⌜True⌝⦄ guards.is_star_bytes b ⦃⇓? r => ⌜r = decide (b.val = [Star])⌝⦄ := by
@@ -154,21 +154,45 @@ theorem star_bytes_any (b : Slice Std.U8) : ⦃⌜True⌝⦄ guards.is_star_byte
   values
   all_goals simp_all +zetaDelta [Star]
 
-theorem push_split_exact (parts : alloc.vec.Vec name.Text) (cur : Slice Std.U8) (star : Bool) {c : Read}
-    (h : Carries c cur.val star) (some_byte : c ≠ []) :
-    ⦃⌜True⌝⦄ guards.push_split_part parts cur star
-    ⦃⇓? r => ⌜if r.1 then ∃ t, Spelt c t ∧ r.2.val = parts.val ++ [t] else ∀ t, ¬ Spelt c t⌝⦄ := by
-  simp only [spelt_iff h some_byte]
-  have literal := star_text
-  unfold guards.push_split_part
-  values [parse_any, star_bytes_any]
-  all_goals simp_all +zetaDelta
-  · rfl
+theorem component_exact (cur : alloc.vec.Vec Std.U8) (star : Bool) {c : Read} (h : Carries c cur.val star) :
+    ⦃⌜True⌝⦄ guards.component cur star ⦃⇓? r => ⌜∀ t, r = some t ↔ Spelt c t⌝⦄ := by
+  have empty : cur.val.isEmpty = true ↔ c = [] := by rw [h.1]; simp
+  have literal : ∀ t, some (Str.ofBytes [96, 42, 96]) = some t ↔
+      Utf8Valid t.bytes.val ∧ t.bytes.val = [Tick, Star, Tick] := by
+    intro t
+    constructor
+    · rintro ⟨rfl⟩
+      exact ⟨star_text, rfl⟩
+    · rintro ⟨_, e⟩
+      exact congrArg some (text_ext e.symm)
+  have decoded : ∀ (r : core.result.Result Str alloc.string.FromUtf8Error) (valid : match r with
+      | .Ok t => t.bytes = cur ∧ Utf8Valid cur.val
+      | .Err _ => ¬ Utf8Valid cur.val),
+      ∀ t, (match r with | .Ok u => some u | .Err _ => none) = some t ↔
+        Utf8Valid t.bytes.val ∧ t.bytes.val = cur.val := by
+    intro r valid t
+    cases r with
+    | Ok u =>
+      obtain ⟨bytes, good⟩ := valid
+      exact ⟨fun eq => by cases eq; exact ⟨by rw [bytes]; exact good, congrArg Slice.val bytes⟩,
+        fun ⟨_, eq⟩ => congrArg some (text_ext ((congrArg Slice.val bytes).trans eq.symm))⟩
+    | Err _ => exact ⟨(fun e => nomatch e), fun ⟨valid', eq⟩ => (valid (eq ▸ valid')).elim⟩
+  unfold guards.component
+  values [star_bytes_any]
+  · have e := empty.mp ‹_›
+    simp [Spelt, e]
   all_goals
-    intro t v e
-    exact ‹¬ Utf8Valid _› (e ▸ v)
+    have nonempty := mt empty.mpr ‹¬ _ = true›
+    simp only [spelt_iff h nonempty]
+    first
+      | exact literal
+      | (rw [ite_eq_left (by grind : star = true ∧ cur.val = [Star])]; exact literal)
+      | (rw [ite_eq_right (by grind : ¬ (star = true ∧ cur.val = [Star]))]
+         first
+         | exact decoded (.Ok _) ‹_ ∧ Utf8Valid cur.val›
+         | (intro t; exact ⟨(fun e => nomatch e), fun ⟨good, eq⟩ => (‹¬ Utf8Valid cur.val› (eq ▸ good)).elim⟩))
 
-theorem swap {parts parts' : List name.Text} {t : name.Text} {p : List name.Text → Prop} {ts} (e : parts' = parts ++ [t]) :
+theorem swap {parts parts' : List Str} {t : Str} {p : List Str → Prop} {ts} (e : parts' = parts ++ [t]) :
     (∃ rest, (∃ u rest', u = t ∧ p rest' ∧ rest = u :: rest') ∧ ts = parts ++ rest) ↔ ∃ rest, p rest ∧ ts = parts' ++ rest := by
   subst e
   constructor
@@ -184,14 +208,14 @@ theorem Carries.more {c cur star} (h : Carries c cur star) (b : Std.U8) (q : Boo
   simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, s, List.mem_append, List.mem_singleton, Prod.mk.injEq]
   grind
 
-theorem split_step_exact (b : Std.U8) (parts : alloc.vec.Vec name.Text) (cur : alloc.vec.Vec Std.U8) (q star : Bool)
+theorem split_step_exact (b : Std.U8) (parts : alloc.vec.Vec Str) (cur : alloc.vec.Vec Std.U8) (q star : Bool)
     {c : Read} (h : Carries c cur.val star) :
     ⦃⌜True⌝⦄ guards.split_path_step b parts cur q star
-    ⦃⇓? r => ⌜if r.1 then ∃ c', Carries c' r.2.2.1.val r.2.2.2.2 ∧ ∀ s ts, (∃ rest, Rest q c (b :: s) rest ∧ ts = parts.val ++ rest) ↔
-        ∃ rest, Rest r.2.2.2.1 c' s rest ∧ ts = r.2.1.val ++ rest
-      else ∀ s ts, ¬ Rest q c (b :: s) ts⌝⦄ := by
-  have none : cur.val = [] ↔ c = [] := by rw [h.1]; simp
-  have push := fun (some_byte : c ≠ []) => push_split_exact parts cur.deref star h some_byte
+    ⦃⇓? r => ⌜match r.1 with
+      | some next => ∃ c', Carries c' next.val r.2.2.2 ∧ ∀ s ts, (∃ rest, Rest q c (b :: s) rest ∧ ts = parts.val ++ rest) ↔
+          ∃ rest, Rest r.2.2.1 c' s rest ∧ ts = r.2.1.val ++ rest
+      | none => ∀ s ts, ¬ Rest q c (b :: s) ts⌝⦄ := by
+  have component := component_exact cur star h
   have more := h.more b q
   unfold guards.split_path_step
   by_cases tick : b = Tick
@@ -205,109 +229,62 @@ theorem split_step_exact (b : Std.U8) (parts : alloc.vec.Vec name.Text) (cur : a
           ∃ rest, Rest q c' s rest ∧ ts = parts.val ++ rest :=
       fun v x e e' => ⟨_, by rw [e, e']; exact more, fun _ _ => Iff.rfl⟩
     simp only [onward]
-    clear push more onward
+    clear component more onward
     values
     all_goals first
       | exact absurd ‹b = _› (read.resolve_left ‹_›)
-      | rw [if_pos trivial]
-        refine keep _ _ ‹_› ?_
-        clear keep h none tick read
-        simp_all [Star]
+      | (refine keep _ _ ‹_› ?_; clear keep h tick read; simp_all [Star])
   · obtain ⟨rfl, rfl⟩ : q = false ∧ b = Dot := by simpa using read
     simp only [rest_dot]
-    by_cases empty : c = []
-    · have blank : ∀ t, ¬ Spelt c t := fun _ h => h.1 empty
-      have nothing := none.mpr empty
-      clear push more
-      values
-      all_goals first
-        | exact fun _ _ ⟨t, _, h, _⟩ => blank t h
-        | exact absurd (show cur.val.isEmpty = true by rw [nothing]; rfl) ‹¬ cur.val.isEmpty = true›
-    · have push := push empty
-      have some_byte : cur.val.isEmpty = false := by simp [none, empty]
-      clear more
-      values [push]
-      · exact absurd ‹_› (by simp [some_byte])
-      · have good := ‹if _ then _ else _›
-        rw [if_pos ‹_›] at good
-        obtain ⟨t, spelt, grown⟩ := good
-        have only : ∀ u, Spelt c u ↔ u = t := fun u => ⟨fun h => h.unique spelt, fun h => h ▸ spelt⟩
-        refine ⟨[], .start, fun s ts => ?_⟩
-        simp only [rest_path, only]
-        exact swap grown
-      · have bad := ‹if _ then _ else _›
-        rw [if_neg ‹_›] at bad
-        exact fun _ _ ⟨t, _, h, _⟩ => bad t h
+    values [component]
+    · have bad : ∀ t : Str, none = some t ↔ Spelt c t := ‹_›
+      exact fun _ _ ⟨t, _, h, _⟩ => nomatch (bad t).mpr h
+    · have good : ∀ t : Str, some _ = some t ↔ Spelt c t := ‹_›
+      have only : ∀ u, Spelt c u ↔ u = _ := fun u => by rw [← good u, Option.some.injEq, eq_comm]
+      refine ⟨[], .start, fun s ts => ?_⟩
+      simp only [rest_path, only]
+      exact swap ‹_›
 
-theorem split_path_exact (t : name.Text) :
-    ⦃⌜True⌝⦄ guards.split_path t ⦃⇓? r => ⌜∀ ts, Path t.val ts ↔ ∃ ps, r = some ps ∧ ts = ps.val⌝⦄ := by
+theorem split_path_exact (t : Str) :
+    ⦃⌜True⌝⦄ guards.split_path t ⦃⇓? r => ⌜∀ ts, Path t.bytes.val ts ↔ ∃ ps, r = some ps ∧ ts = ps.val⌝⦄ := by
   have walk := loop_partial
-    (body := fun (s : alloc.vec.Vec name.Text × alloc.vec.Vec Std.U8 × Bool × Bool × Std.Usize) =>
-      guards.split_path_loop.body t s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
-    (fun s => ∃ c, Carries c s.2.1.val s.2.2.2.1 ∧ ∀ ts, Path t.val ts ↔
-      ∃ rest, Rest s.2.2.1 c (t.val.drop s.2.2.2.2.val) rest ∧ ts = s.1.val ++ rest)
-    (fun r => ∀ ts, Path t.val ts ↔ ∃ ps, r = some ps ∧ ts = ps.val)
+    (body := fun (s : core.slice.iter.Iter Std.U8 × alloc.vec.Vec Str × alloc.vec.Vec Std.U8 × Bool × Bool) =>
+      guards.split_path_loop.body s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
+    (fun s => ∃ c, Carries c s.2.2.1.val s.2.2.2.2 ∧ ∀ ts, Path t.bytes.val ts ↔
+      ∃ rest, Rest s.2.2.2.1 c s.1.remaining rest ∧ ts = s.2.1.val ++ rest)
+    (fun r => ∀ ts, Path t.bytes.val ts ↔ ∃ ps, r = some ps ∧ ts = ps.val)
     (by
-      rintro ⟨parts, cur, q, star, i⟩ ⟨c, carries, means⟩
+      rintro ⟨it, parts, cur, q, star⟩ ⟨c, carries, means⟩
       dsimp only at carries means ⊢
-      have none : cur.val = [] ↔ c = [] := by rw [carries.1]; simp
       have step := fun b => split_step_exact b parts cur q star carries
-      have push := fun (some_byte : c ≠ []) => push_split_exact parts cur.deref star carries some_byte
+      have component := component_exact cur star carries
       simp only [means]
-      by_cases lt : i.val < t.val.length
-      · rw [List.drop_eq_getElem_cons lt]
-        unfold guards.split_path_loop.body
-        clear push means none carries
-        values [step]
-        · have byte := ‹t.val[i.val]? = some _›
-          rw [List.getElem?_eq_getElem lt, Option.some.injEq] at byte
-          have good := ‹if _ then _ else _›
-          rw [if_pos ‹_›] at good
-          obtain ⟨c', h, same⟩ := good
-          have far : (_ : UScalar .Usize).val = i.val + 1 := ‹_›
-          exact ⟨c', h, fun ts => by rw [byte, far]; exact same _ _⟩
-        · have byte := ‹t.val[i.val]? = some _›
-          rw [List.getElem?_eq_getElem lt, Option.some.injEq] at byte
-          have bad := ‹if _ then _ else _›
-          rw [if_neg ‹_›] at bad
-          exact fun ts => ⟨fun ⟨r, h, _⟩ => (bad _ _ (byte ▸ h)).elim, fun ⟨_, h, _⟩ => nomatch h⟩
-      · rw [List.drop_eq_nil_iff.mpr (by omega)]
-        simp only [rest_nil]
-        have fail : (q = false → ∀ u, ¬ Spelt c u) → ∀ ts, (∃ rest, (q = false ∧ ∃ u, Spelt c u ∧ rest = [u]) ∧ ts = parts.val ++ rest) ↔
-            ∃ ps : alloc.vec.Vec name.Text, Option.none = some ps ∧ ts = ps.val :=
-          fun no ts => ⟨fun ⟨_, ⟨h, u, g, _⟩, _⟩ => (no h u g).elim, fun ⟨_, h, _⟩ => nomatch h⟩
-        have over : ¬ i < Slice.len t := by rw [Primitives.uscalar_lt_iff]; simpa using lt
-        unfold guards.split_path_loop.body
-        by_cases empty : c = []
-        · have blank : ∀ t, ¬ Spelt c t := fun _ h => h.1 empty
-          have nothing := none.mpr empty
-          clear push step means
-          values
-          all_goals first
-            | exact absurd ‹_› over
-            | exact fail fun _ => blank
-            | exact absurd (show cur.val.isEmpty = true by rw [nothing]; rfl) ‹¬ cur.val.isEmpty = true›
-        · have push := push empty
-          have some_byte : cur.val.isEmpty = false := by simp [none, empty]
-          clear step means
-          values [push]
-          · exact fail fun h => absurd (h.symm.trans ‹q = true›) (by decide)
-          · exact absurd ‹_› (by simp [some_byte])
-          · have good := ‹if _ then _ else _›
-            rw [if_pos ‹_›] at good
-            obtain ⟨u, spelt, grown⟩ := good
-            have open_ : q = false := by simpa using ‹¬ q = true›
-            intro ts
-            constructor
-            · rintro ⟨_, ⟨_, v, h, rfl⟩, rfl⟩
-              exact ⟨_, rfl, by rw [grown, h.unique spelt]⟩
-            · rintro ⟨_, e, rfl⟩
-              cases e
-              exact ⟨_, ⟨open_, u, spelt, rfl⟩, grown⟩
-          · have bad := ‹if _ then _ else _›
-            rw [if_neg ‹_›] at bad
-            exact fail fun _ => bad)
-    (alloc.vec.Vec.new _, alloc.vec.Vec.new _, false, false, ⟨0, by decide⟩)
+      unfold guards.split_path_loop.body
+      values [component, step]
+      · have over : it.remaining = [] := by grind
+        rw [over]
+        simp [rest_nil, ‹q = true›]
+      · have over : it.remaining = [] := by grind
+        rw [over]
+        have no : ∀ t : Str, none = some t ↔ Spelt c t := ‹_›
+        simp [rest_nil, ← no]
+      · have over : it.remaining = [] := by grind
+        rw [over]
+        have yes : ∀ t : Str, some _ = some t ↔ Spelt c t := ‹_›
+        have open_ : q = false := by simpa using ‹¬ q = true›
+        simp [rest_nil, ← yes, open_, ‹(_ : alloc.vec.Vec Str).val = _›]
+      · rename_i _ b er reads _ eresult result_spec
+        have next := reads.2 b er
+        rw [next]
+        rw [eresult] at result_spec
+        simp [result_spec]
+      · rename_i _ b er reads _ _ eresult result_spec
+        have next := reads.2 b er
+        rw [next]
+        rw [eresult] at result_spec
+        obtain ⟨c', carries, same⟩ := result_spec
+        exact ⟨c', carries, same _⟩)
+    (⟨t.bytes.val⟩, alloc.vec.Vec.new _, alloc.vec.Vec.new _, false, false)
     ⟨[], .start, fun ts => by simp [rest_path]⟩
   unfold guards.split_path guards.split_path_loop
   values [walk]

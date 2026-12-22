@@ -60,7 +60,7 @@ theorem add_field_any (w : guards.Written) (i j : Std.Usize) :
   rw [this, Prod.mk.injEq]
   exact or_congr_right (and_congr ⟨congrArg _, UScalar.val_inj⟩ ⟨congrArg _, UScalar.val_inj⟩)
 
-theorem add_member_any (w : guards.Written) (i j : Std.Usize) (x : guards.Member) (writable : x.output_only = false) :
+theorem add_member_any (w : guards.Written) (i j : Std.Usize) (x : descriptor.WriteField) (writable : x.excluded = false) :
     ⦃⌜True⌝⦄ guards.Written.add_member w i j x
     ⦃⇓? r => ⌜Grew (fun i' j' => i' = i.val ∧ j' = j.val) (fun k => ∃ c, x.child = some c ∧ c.val = k) w r⌝⦄ := by
   have one := add_field_any
@@ -79,7 +79,7 @@ theorem add_member_any (w : guards.Written) (i j : Std.Usize) (x : guards.Member
     · rintro rfl; exact ⟨_, rfl, rfl⟩
     · rintro ⟨c, e, h⟩; cases e; exact (UScalar.val_inj h).symm
 
-theorem in_oneof_any (x : guards.Member) (g : name.Text) :
+theorem in_oneof_any (x : descriptor.WriteField) (g : Str) :
     ⦃⌜True⌝⦄ guards.in_oneof x g ⦃⇓? r => ⌜r = true ↔ x.oneof = some g⌝⦄ := by
   unfold guards.in_oneof
   values
@@ -87,9 +87,9 @@ theorem in_oneof_any (x : guards.Member) (g : name.Text) :
 
 /-! ## Fields of a oneof -/
 
-theorem clears_iff {ms : List Members} {i at_ other : Nat} {v : Members} {m o : guards.Member} {g : name.Text}
+theorem clears_iff {ms : List Members} {i at_ other : Nat} {v : Members} {m o : descriptor.WriteField} {g : Str}
     (here : ms[i]? = some v) (named : v.val[at_]? = some m) (group : m.oneof = some g) (there : v.val[other]? = some o) :
-    Clears ms i at_ other ↔ other ≠ at_ ∧ o.output_only = false ∧ o.oneof = some g := by
+    Clears ms i at_ other ↔ other ≠ at_ ∧ o.excluded = false ∧ o.oneof = some g := by
   constructor
   · rintro ⟨ne, m', o', g', ⟨_, e, h⟩, ⟨_, e', h'⟩, a, b, c⟩
     rw [here] at e e'; cases e; cases e'
@@ -105,7 +105,7 @@ theorem clears_inside {ms : List Members} {i at_ other : Nat} {v : Members} (her
   rw [here] at e; cases e
   exact (List.getElem?_eq_some_iff.mp h).1
 
-theorem ungrouped {ms : List Members} {i at_ other : Nat} {v : Members} {m : guards.Member}
+theorem ungrouped {ms : List Members} {i at_ other : Nat} {v : Members} {m : descriptor.WriteField}
     (here : ms[i]? = some v) (named : v.val[at_]? = some m) (none : m.oneof = none) : ¬ Clears ms i at_ other := by
   rintro ⟨_, m', _, g, ⟨_, e, h⟩, _, group, _⟩
   rw [here] at e; cases e
@@ -116,14 +116,14 @@ theorem ungrouped {ms : List Members} {i at_ other : Nat} {v : Members} {m : gua
 def Emptied (ms : List Members) (i at_ other j : Nat) : Prop :=
   Clears ms i at_ other ∧ ∃ o c, Holds ms i other o ∧ o.child = some c ∧ c.val = j
 
-theorem clear_siblings_any (sh : guards.Shape) (i at_ : Std.Usize) (w : guards.Written) :
+theorem clear_siblings_any (sh : descriptor.Shape) (i at_ : Std.Usize) (w : guards.Written) :
     ⦃⌜True⌝⦄ guards.Shape.clear_siblings sh i at_ w
     ⦃⇓? r => ⌜(r.1 = true ↔ ∃ other, Clears sh.messages.val i.val at_.val other) ∧
       Grew (fun i' j => i' = i.val ∧ Clears sh.messages.val i.val at_.val j)
         (fun j => ∃ other, Emptied sh.messages.val i.val at_.val other j) w r.2⌝⦄ := by
   have one := add_member_any
   have two := in_oneof_any
-  have walk := fun (g : name.Text) (h : ∃ v m, sh.messages.val[i.val]? = some v ∧ v.val[at_.val]? = some m ∧ m.oneof = some g) => loop_partial
+  have walk := fun (g : Str) (h : ∃ v m, sh.messages.val[i.val]? = some v ∧ v.val[at_.val]? = some m ∧ m.oneof = some g) => loop_partial
     (body := fun (s : guards.Written × Bool × Std.Usize) =>
       guards.Shape.clear_siblings_loop.body sh.messages i at_ g s.1 s.2.1 s.2.2)
     (fun s => (s.2.1 = true ↔ Before s.2.2.val fun other => Clears sh.messages.val i.val at_.val other) ∧
@@ -169,9 +169,9 @@ theorem clear_siblings_any (sh : guards.Shape) (i at_ : Std.Usize) (w : guards.W
       · exact stay _ ‹_› (by rw [clears _ _ ‹_›]; simp [*])
       · simpa using ‹¬ _ = true›
       · have other : k.val ≠ at_.val := fun e => by simp [UScalar.val_inj e] at *
-        obtain ⟨a, b⟩ := more _ _ _ ‹_› ((clears _ _ ‹_›).mpr ⟨other, by simpa using ‹¬ guards.Member.output_only _ = true›, (‹_ ↔ _›).mp ‹_›⟩) ‹_› ‹_›
+        obtain ⟨a, b⟩ := more _ _ _ ‹_› ((clears _ _ ‹_›).mpr ⟨other, by simpa using ‹¬ descriptor.WriteField.excluded _ = true›, (‹_ ↔ _›).mp ‹_›⟩) ‹_› ‹_›
         exact ⟨by simpa using a, b⟩
-      · exact stay _ ‹_› (by rw [clears _ _ ‹_›]; exact fun h => ‹¬ _ = true› (‹(_ = true) ↔ guards.Member.oneof _ = _›.mpr h.2.2))
+      · exact stay _ ‹_› (by rw [clears _ _ ‹_›]; exact fun h => ‹¬ _ = true› (‹(_ = true) ↔ descriptor.WriteField.oneof _ = _›.mpr h.2.2))
       · exact stay _ ‹_› (by rw [clears _ _ ‹_›]; exact fun h => h.1 (congrArg UScalar.val (by simpa using ‹¬ (k != at_) = true›)))
       · have done := done (by
           have := ‹¬ k < _›; rw [Primitives.uscalar_lt_iff] at this; simpa +zetaDelta using this)

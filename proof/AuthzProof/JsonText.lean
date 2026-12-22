@@ -15,6 +15,16 @@ open Triple
 theorem u32_size : UScalarTy.U32.size = 4294967296 := by decide
 theorem u8_size : UScalarTy.U8.size = 256 := by decide
 
+@[spec] theorem string_from_utf8_spec (bytes : alloc.vec.Vec Std.U8) :
+    ⦃⌜True⌝⦄ alloc.string.String.from_utf8 bytes
+    ⦃⇓ r => ⌜match r with
+      | .Ok text => text.bytes.val = bytes.val ∧ Utf8Valid bytes.val
+      | .Err _ => ¬ Utf8Valid bytes.val⌝⦄ := by
+  refine total_iff.mpr fun _ => ?_
+  rcases StringBytes.parse_total bytes with ⟨valid, ok⟩ | ⟨invalid, e, err⟩
+  · exact ⟨_, ok, rfl, valid⟩
+  · exact ⟨_, err, invalid⟩
+
 /-- Inputs short enough that positions in them never overflow. -/
 abbrev Short (bytes : Slice Std.U8) : Prop := bytes.val.length + 16 < UScalarTy.Usize.size
 
@@ -74,7 +84,7 @@ abbrev Short (bytes : Slice Std.U8) : Prop := bytes.val.length + 16 < UScalarTy.
 @[spec] theorem parse_string_spec (bytes : Slice Std.U8) (start : Std.Usize) :
     ⦃⌜Short bytes ∧ start.val ≤ bytes.val.length⌝⦄ json.parse_string bytes start
     ⦃⇓ r => ⌜∀ p, r = .Ok p →
-      start.val + p.2.val.length + 2 ≤ p.1.val ∧ p.1.val ≤ bytes.val.length⌝⦄ := by
+      start.val + p.2.bytes.val.length + 2 ≤ p.1.val ∧ p.1.val ≤ bytes.val.length⌝⦄ := by
   refine total_iff.mpr fun pre => total (P := True) ?_ trivial
   have walk : ∀ first : Std.Usize, first.val = start.val + 1 → first.val ≤ bytes.val.length → _ :=
     fun first one inside => loop_total
@@ -82,7 +92,7 @@ abbrev Short (bytes : Slice Std.U8) : Prop := bytes.val.length + 16 < UScalarTy.
     (fun s => start.val + 1 + s.2.val.length ≤ s.1.val ∧ s.1.val ≤ bytes.val.length)
     (fun s => bytes.val.length - s.1.val)
     (fun r => ∀ p, r = .Ok p →
-      start.val + p.2.val.length + 2 ≤ p.1.val ∧ p.1.val ≤ bytes.val.length)
+      start.val + p.2.bytes.val.length + 2 ≤ p.1.val ∧ p.1.val ≤ bytes.val.length)
     (by
       rintro ⟨i, out⟩ inv
       dsimp only at inv ⊢
@@ -91,23 +101,5 @@ abbrev Short (bytes : Slice Std.U8) : Prop := bytes.val.length + 16 < UScalarTy.
     (first, alloc.vec.Vec.new Std.U8) (by simp; omega) (by simp only [LoopBound.steps]; grind)
   unfold json.parse_string json.parse_string_loop
   mvcgen [walk] <;> grind
-
-@[spec] theorem valid_utf8_spec (bytes : Slice Std.U8) :
-    ⦃⌜True⌝⦄ name.valid_utf8 bytes ⦃⇓ _ => ⌜True⌝⦄ := by
-  have walk : ∀ iter a b c, ⦃⌜True⌝⦄ name.valid_utf8_loop iter a b c ⦃⇓ _ => ⌜True⌝⦄ :=
-    fun iter a b c => loop_total
-    (body := fun (s : core.slice.iter.Iter Std.U8 × Std.U8 × Std.U8 × Std.U8) =>
-      name.valid_utf8_loop.body s.1 s.2.1 s.2.2.1 s.2.2.2)
-    (fun _ => True) (fun s => s.1.remaining.length) (fun _ => True)
-    (by
-      rintro ⟨⟨remaining⟩, a, b, c⟩ _
-      dsimp only
-      unfold name.valid_utf8_loop.body
-      have one : ∀ a : Std.U8, (a != (⟨0, by decide⟩ : Std.U8)) = true → 1 ≤ a.val := fun a h =>
-        Nat.pos_of_ne_zero fun e => (bne_iff_ne.mp h) (UScalar.val_inj e)
-      cases remaining <;> mvcgen <;> grind)
-    (iter, a, b, c) trivial (by simp [LoopBound.steps])
-  unfold name.valid_utf8
-  mvcgen [walk]
 
 end AuthzProof.JsonText

@@ -2,9 +2,11 @@
 
 use super::record::Record;
 use super::{RegistrationError as Error, Resource};
-use crate::{Atom, Pattern, Text, name::valid_segment};
+use crate::{Atom, Pattern};
+use alloc::string::String;
+use alloc::vec::Vec;
 
-pub(crate) fn lower_camel(name: &Text) -> bool {
+pub(crate) fn lower_camel(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || !matches!(bytes[0], b'a'..=b'z') {
         return false;
@@ -17,8 +19,8 @@ pub(crate) fn lower_camel(name: &Text) -> bool {
     true
 }
 
-pub(super) fn service_name(name: &Text) -> bool {
-    if name.as_bytes().len() > 253 {
+pub(super) fn service_name(name: &str) -> bool {
+    if name.len() > 253 {
         return false;
     }
     let mut label = 0;
@@ -57,114 +59,26 @@ fn type_noun(bytes: &[u8]) -> bool {
 
 /// A ceiling names types across APIs. Check the spelling, not whether the
 /// current catalog happens to have any permissions of that type (§3.2).
-pub(crate) fn ceiling_type(value: &Text) -> bool {
-    let mut service = Vec::new();
+pub(crate) fn ceiling_type(value: &str) -> bool {
+    let mut i = 0;
     for &b in value.as_bytes() {
         if b == b'/' {
-            let Ok(prefix) = Text::parse(&service) else {
-                return false;
-            };
-            if !service_name(&prefix) {
+            let (service, rest) = value.split_at(i);
+            let (_, noun) = rest.split_at(1);
+            if !service_name(service) {
                 return false;
             }
-            let (_, noun) = value.as_bytes().split_at(service.len() + 1);
-            return crate::name::equal(noun, b"service") || type_noun(noun);
+            return crate::name::equal(noun.as_bytes(), b"service") || type_noun(noun.as_bytes());
         }
-        if service.len() == 253 {
+        if i == 253 {
             return false;
         }
-        service.push(b);
+        i += 1;
     }
     false
 }
 
-fn token(bytes: &[u8]) -> bool {
-    if !valid_segment(bytes) {
-        return false;
-    }
-    for &b in bytes {
-        if matches!(b, b'{' | b'}' | b'*') {
-            return false;
-        }
-    }
-    true
-}
-
-fn variable(segment: &Text) -> Result<Text, Error> {
-    let bytes = segment.as_bytes();
-    if bytes.len() < 3 || bytes[0] != b'{' || bytes[bytes.len() - 1] != b'}' {
-        return Err(Error::InvalidPattern);
-    }
-    let (_, rest) = bytes.split_at(1);
-    let (name, _) = rest.split_at(rest.len() - 1);
-    if !token(name) {
-        return Err(Error::InvalidPattern);
-    }
-    match Text::parse(name) {
-        Ok(name) => Ok(name),
-        Err(_) => Err(Error::InvalidUtf8),
-    }
-}
-
 impl Pattern {
-    fn declares(&self, variable: &Text) -> bool {
-        for atom in self.atoms.iter() {
-            if let Atom::Id(id) = atom {
-                if id == variable {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    pub(super) fn parse(pattern: &Text) -> Result<Self, Error> {
-        let mut result = Self { atoms: Vec::new() };
-        let mut size = 0;
-        for segment in pattern.parts().iter() {
-            let index = result.atoms.len();
-            if index == 256 {
-                return Err(Error::InvalidPattern);
-            }
-            if index != 0 {
-                size += 1;
-            }
-            let atom = if index % 2 == 0 {
-                if !token(segment.as_bytes()) {
-                    return Err(Error::InvalidPattern);
-                }
-                size += segment.as_bytes().len();
-                Atom::Literal(segment.clone())
-            } else {
-                let name = variable(segment)?;
-                if result.declares(&name) {
-                    return Err(Error::InvalidPattern);
-                }
-                // Count the shortest ID, not the length of its placeholder.
-                size += 1;
-                Atom::Id(name)
-            };
-            if size > 65_536 {
-                return Err(Error::InvalidPattern);
-            }
-            result.atoms.push(atom);
-        }
-        Ok(result)
-    }
-
-    /// The resource above drops a collection and its ID, or only the literal
-    /// of a singleton (§4.2). A range holds supplied IDs as literals, so the
-    /// depth tells the two apart, as it does for a name.
-    pub(crate) fn parent(&self) -> Pattern {
-        let mut atoms = self.atoms.clone();
-        let singleton = atoms.len() % 2 == 1;
-        atoms.pop();
-        if !singleton {
-            atoms.pop();
-        }
-        Pattern { atoms }
-    }
-
     /// A singleton cannot also denote a collection. Every even-depth
     /// prefix of an ordinary child is a legitimate intermediate parent.
     fn conflicts(&self, other: &Pattern) -> bool {
@@ -204,25 +118,24 @@ fn check_domains(existing: &[Pattern], proposed: &[Pattern]) -> Result<(), Error
 }
 
 impl Resource {
-    pub(super) fn read(message: &Text, option: &Record) -> Result<Self, Error> {
+    pub(super) fn read(message: &String, option: &Record) -> Result<Self, Error> {
         Self::read_optional(message, option, true)
     }
 
     pub(super) fn read_optional(
-        message: &Text,
+        message: &String,
         option: &Record,
         require_plural: bool,
     ) -> Result<Self, Error> {
         let resource_type = option.string(1)?;
-        let parts = resource_type.parts();
+        let parts = crate::name::parts(&resource_type);
         if parts.len() != 2 || !service_name(&parts[0]) || !type_noun(parts[1].as_bytes()) {
             return Err(Error::InvalidResource);
         }
         let plural = option.string(5)?;
-        if require_plural && (!lower_camel(&plural) || plural.is(b"service")) {
-            return Err(Error::ConflictingPlural);
-        }
-        if !plural.is_empty() && (!lower_camel(&plural) || plural.is(b"service")) {
+        if (require_plural || !plural.is_empty())
+            && (!lower_camel(&plural) || matches!(plural.as_str(), "service"))
+        {
             return Err(Error::ConflictingPlural);
         }
         let name_field = option.string(3)?;
@@ -235,7 +148,9 @@ impl Resource {
         }
         let mut patterns = Vec::new();
         for text in option.strings(2)?.iter() {
-            let pattern = Pattern::parse(text)?;
+            let Ok(pattern) = Pattern::parse(text) else {
+                return Err(Error::InvalidPattern);
+            };
             check_pattern(&patterns, &pattern)?;
             patterns.push(pattern);
         }
@@ -244,7 +159,7 @@ impl Resource {
             service: parts[0].clone(),
             noun: parts[1].clone(),
             name_field: if name_field.is_empty() {
-                Text::from("name")
+                String::from("name")
             } else {
                 name_field
             },
@@ -267,7 +182,7 @@ impl Resource {
         Ok(())
     }
 
-    pub(super) fn allows_wildcard(&self, variable: &Text) -> bool {
+    pub(super) fn allows_wildcard(&self, variable: &String) -> bool {
         for pattern in self.patterns.iter() {
             if pattern.parent().declares(variable) {
                 return true;
@@ -275,24 +190,4 @@ impl Resource {
         }
         false
     }
-
-    pub(super) fn parents(&self) -> Vec<Pattern> {
-        let mut domains = Vec::new();
-        for pattern in self.patterns.iter() {
-            let parent = pattern.parent();
-            if !overlaps_any(&domains, &parent) {
-                domains.push(parent);
-            }
-        }
-        domains
-    }
-}
-
-fn overlaps_any(patterns: &[Pattern], candidate: &Pattern) -> bool {
-    for pattern in patterns {
-        if pattern.overlaps(candidate) {
-            return true;
-        }
-    }
-    false
 }

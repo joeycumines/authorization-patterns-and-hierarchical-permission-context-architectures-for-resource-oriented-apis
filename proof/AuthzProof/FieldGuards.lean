@@ -1,21 +1,32 @@
 module
-public import AuthzProof.Selectors
-public import AuthzProof.Prefix
+public import AuthzProof.GuardsTotal
+public import AuthzProof.ShapeEdges
+public import AuthzProof.SchemaExtent
 
-/-! Field Guard metadata extraction and validation (§4.5). The universal law
-    relates permission identity as stored in writer metadata; closed kernel
-    reductions exercise behavior extraction and guard-mask selection on the
-    generated definitions. -/
+/-! The catalog facts needed to select fields, and closed checks of guard
+    metadata extraction (§4.5). -/
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.FieldGuards
-open AuthzProof.Selectors
+
+theorem grounded_shape_of_decode {bytes tags schema resource shape}
+    (decoded : descriptor.schema.Schema.decode bytes tags = .ok (.Ok schema))
+    (input : SchemaRules.ShapeInput schema resource)
+    (built : SchemaRules.WriterShape schema resource (.Ok shape)) :
+    GuardsTotal.Grounded shape.messages.val := by
+  have run := ((SchemaRules.shape_gives input).iff _).mpr built
+  obtain ⟨cap, rows, members⟩ := SchemaTotalBound.shape_bounds_of_decode decoded run
+  have room : (16777216 : Nat) + 1 < UScalarTy.Usize.size := by decide
+  have small : GuardsTotal.size shape.messages.val ≤ bytes.val.length := members
+  exact ⟨SchemaRules.closed_shape built, by omega, by omega⟩
+
+#print axioms grounded_shape_of_decode
 
 section Closed
 
 private def txt (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes fits byteRange).bytes
+    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : Str :=
+  Str.ofBytes bytes fits byteRange
 
 private def behaviorField (number : Std.U32) (value : wire.Value) : wire.Field :=
   ⟨number, value⟩

@@ -12,14 +12,14 @@ namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 variable {γ : Type}
 
-theorem parse_gives (bytes : Slice Std.U8) : Gives Eq (descriptor.record.Record.parse bytes) (ClientGatewayLaws.RecordParse.Meaning bytes) :=
-  of_iff ((ClientGatewayLaws.RecordParse.total bytes).imp fun _ h => h.1) (ClientGatewayLaws.RecordParse.exact bytes)
+theorem parse_gives (bytes : Slice Std.U8) : Gives Eq (descriptor.record.Record.parse bytes) (DescriptorFrames.RecordParse.Meaning bytes) :=
+  of_iff ((DescriptorFrames.RecordParse.total bytes).imp fun _ h => h.1) (DescriptorFrames.RecordParse.exact bytes)
 
-theorem parse_cost {bytes : Slice Std.U8} {r} (h : ClientGatewayLaws.RecordParse.Meaning bytes (.Ok r)) :
+theorem parse_cost {bytes : Slice Std.U8} {r} (h : DescriptorFrames.RecordParse.Meaning bytes (.Ok r)) :
     bytes.val.length ≤ 16777216 ∧ allCost r.fields.val ≤ bytes.val.length :=
   SchemaTotalBound.record_parse_bound (((parse_gives bytes).iff _).mpr h)
 
-theorem Fit.room {r : Record} (fit : Fit r) : ClientGatewayLaws.RecordMerged.allBytes r.fields.val < UScalarTy.Usize.size := by
+theorem Fit.room {r : Record} (fit : Fit r) : DescriptorFrames.RecordMerged.allBytes r.fields.val < UScalarTy.Usize.size := by
   rw [merged_bytes]; exact Nat.lt_of_le_of_lt fit.bytes (by decide)
 
 theorem header_gives {r : Record} (fit : Fit r) : Gives Eq (descriptor.schema.files.File.read r) (FileMeaning r) := by
@@ -27,10 +27,10 @@ theorem header_gives {r : Record} (fit : Fit r) : Gives Eq (descriptor.schema.fi
     rw [SchemaDecodeExact.importWeight_eq, merged_bytes]
     have := count_le r.fields.val; have := fit.bytes; unfold Fit at fit
     exact Nat.lt_of_le_of_lt (show _ ≤ 33554432 by omega) (by decide)
-  exact of_iff ((SchemaDecodeFilesImportsExact.files_file_read_total r cap fit.room).imp fun _ h => h.1)
-    (SchemaDecodeFilesImportsExact.files_file_read_exact r cap fit.room)
+  exact of_iff ((SchemaDecodeExact.file_read_total r cap fit.room).imp fun _ h => h.1)
+    (SchemaDecodeExact.file_read_exact r cap fit.room)
 
-theorem header_fit {r : Record} {f} (fit : Fit r) (h : FileMeaning r (.Ok f)) : f.package.val.length ≤ 16777217 ∧ Fit f.options := by
+theorem header_fit {r : Record} {f} (fit : Fit r) (h : FileMeaning r (.Ok f)) : f.package.bytes.val.length ≤ 16777217 ∧ Fit f.options := by
   cases h with
   | success m1 m2 valid m3 m10 m11 m15 m8 =>
     exact ⟨Nat.le_succ_of_le (string_fact (((string_gives r _).iff _).mpr m2) fit.small), merged_fit fit m8⟩
@@ -41,24 +41,31 @@ theorem revision_gives (r : Record) : Gives Eq (descriptor.schema.files.revision
 theorem base_gives {o : Record} (p3) (fit : Fit o) : Gives Eq (descriptor.schema.fields.Features.file o p3) (FeaturesFileMeaning o p3) :=
   of_iff ((SchemaDecodeExact.features_file_total o p3 fit.room).imp fun _ h => h.1) (SchemaDecodeExact.features_file_exact o p3 fit.room)
 
-theorem first_some {α : Type} {p : α → Prop} : ∀ {xs : List α} {o}, CatalogInterpret.FirstMatch p xs o → (o.isSome = true ↔ ∃ x ∈ xs, p x) := by
-  intro xs; induction xs with
-  | nil => intro o h; cases o <;> simp_all [CatalogInterpret.FirstMatch]
-  | cons x xs ih =>
-    intro o h
-    cases o with
-    | none => have := ih h.2; simp [h.1] at this ⊢; exact this
-    | some y =>
-      rcases h with ⟨h, _⟩ | ⟨_, h⟩
-      · simp [h]
-      · have := ih h; simp at this ⊢; exact .inr this
+theorem first_some {α : Type} {p : α → Prop} {xs : List α} {o}
+    (h : Scan.Lookup p xs o) : o.isSome = true ↔ ∃ x ∈ xs, p x := by
+  cases o with
+  | none => exact ⟨Bool.noConfusion, fun ⟨x,mem,hx⟩ => (h x mem hx).elim⟩
+  | some x =>
+    rw [Scan.Lookup] at h
+    exact ⟨fun _ => ⟨x,h.mem,h.1⟩,fun _ => rfl⟩
+
+theorem string_test (s t : Str) :
+    Str.eq s t = .ok (decide (s.bytes.val = t.bytes.val)) := by
+  by_cases h : s.bytes.val = t.bytes.val <;> simp [Str.eq,h]
+
+theorem matched (b : Bool) (k : Bool → Result γ) :
+    (if b then Result.ok true >>= k else Result.ok false >>= k) = k b := by cases b <;> rfl
 
 theorem metamodel_gives (f : descriptor.schema.File) (r : Record) :
     Gives Eq (descriptor.schema.files.File.check_metamodel f r) (Metamodel f r) := by
   obtain ⟨b6, e6, h6⟩ := has_known r (tag 6)
   obtain ⟨b7, e7, h7⟩ := has_known r (tag 7)
   conv => arg 3; unfold Metamodel; simp only [pick_or]
-  refine known rfl (known (AuthzProof.textIs _ _) (pick_not (by rw [decide_eq_true_iff, Classical.not_not]; exact Iff.rfl) (fun _ => refuses _) fun _ => ?_))
+  refine known rfl (known (string_test _ _) ?_)
+  open_join test
+  rw [matched]
+  unfold test
+  refine pick_not (by rw [decide_eq_true_iff, Classical.not_not]; exact Iff.rfl) (fun _ => refuses _) fun _ => ?_
   refine known (empty_known _) (pick_not (by simp) (fun _ => refuses _) fun _ => ?_)
   refine known (empty_known _) (pick_not (by simp) (fun _ => refuses _) fun _ => known e6 ?_)
   refine pick_iff h6 (fun _ => refuses _) fun _ => known e7 (pick_iff h7 (fun _ => refuses _) fun _ => ?_)
@@ -69,7 +76,7 @@ theorem metamodel_gives (f : descriptor.schema.File) (r : Record) :
   · obtain ⟨c, b, e, v, q⟩ := of_iff ((SchemaDecodeFilesImportsExact.check_metamodel_names_total names).imp fun _ h => h.1)
       (SchemaDecodeFilesImportsExact.check_metamodel_names_exact names)
     exact known rfl (known e ⟨_, _, rfl, .done v, q⟩)
-  · refine known rfl (tries (local_gives d) (fun name _ => known (contains_known _ _) (pick_known (fun _ => ret (.err rfl)) fun _ => ?_)) (by passes))
+  · refine known rfl (tries (local_gives d) (fun name _ => known (containsString _ _) (pick_known (fun _ => ret (.err rfl)) fun _ => ?_)) (by passes))
     refine push_gives ?_ fun w _ => ret .on
     simp only [List.length_cons] at inv ⊢; omega
   · intro s' h
@@ -92,9 +99,13 @@ theorem file_gives {s : Schema} {bytes : Slice Std.U8} (w : Wide s (bytes.val.le
   have split := parts r.fields.val
   refine tries (header_gives fit) (fun f hf => ?_) (by passes)
   have ⟨hp, ho⟩ := header_fit fit hf
-  obtain ⟨o, eo, first⟩ := CatalogInterpret.schema_file_exact s f.name
+  obtain ⟨o, eo, first⟩ := Lookup.file s f.name
   refine known eo (pick_iff (first_some first) (fun _ => ret .err) fun _ => ?_)
-  refine known rfl (known (AuthzProof.textIs _ _) (pick_iff (by rw [decide_eq_true_iff]; exact Iff.rfl) (fun _ => ?_) fun _ => ?_))
+  refine known rfl (known (string_test _ _) ?_)
+  open_join test
+  rw [matched]
+  unfold test
+  refine pick_iff (by rw [decide_eq_true_iff]; exact Iff.rfl) (fun _ => ?_) fun _ => ?_
   · refine tries (metamodel_gives f r) (fun _ _ => push_gives ?_ fun v _ => ret .ok) (by passes)
     have := w.files; exact room (by omega)
   · refine tries (revision_gives r) (fun p3 _ => ?_) (by passes)
@@ -138,8 +149,9 @@ theorem then_self {α : Type} (P : Ans α → Prop) : Then P Ok = P := by
 /-! ## The set -/
 
 /-- Whatever bytes are given, decoding returns the schema they declare, or the first thing wrong with them. -/
-theorem decode_gives (bytes : Slice Std.U8) : Gives Eq (descriptor.schema.Schema.decode bytes) (Declares bytes) := by
+theorem decode_gives (bytes : Slice Std.U8) (tags : descriptor.extensions.AuthzExtensions) : Gives Eq (descriptor.schema.Schema.decode bytes tags) (Declares bytes tags) := by
   refine tries (parse_gives bytes) (fun set hset => ?_) (by passes)
+  refine known rfl ?_
   have ⟨most, cost⟩ := parse_cost hset
   refine each (body := fun x => descriptor.schema.Schema.decode_loop.body x.1 x.2) (fun xs s => Wide s (allCost xs)) (fun s _ => ?_)
     (fun f fs s w => ⟨?_, ?_⟩) _ _ ?_
@@ -170,4 +182,9 @@ theorem decode_gives (bytes : Slice Std.U8) : Gives Eq (descriptor.schema.Schema
     | _ => cases h; exact w.less (by omega)
   · constructor <;> simp <;> omega
 
+theorem decode_exact (bytes : Slice Std.U8) (tags : descriptor.extensions.AuthzExtensions) (out : Ans Schema) :
+    descriptor.schema.Schema.decode bytes tags = .ok out ↔ Declares bytes tags out :=
+  (decode_gives bytes tags).iff out
+
+#print axioms decode_exact
 end AuthzProof.SchemaRules

@@ -14,32 +14,25 @@ open Triple GuardRules RequestTree GuardsSplit GuardsStand GuardsWrite GuardsBac
 open GuardsTotal (Members)
 
 theorem contains_any (xs : Slice Std.Usize) (x : Std.Usize) :
-    ⦃⌜True⌝⦄ guards.contains_index xs x ⦃⇓? r => ⌜r = true ↔ x ∈ xs.val⌝⦄ := by
-  have walk := loop_partial
-    (body := fun it => guards.contains_index_loop.body x it)
-    (fun it => x ∈ xs.val ↔ x ∈ it.remaining) (fun r => r = true ↔ x ∈ xs.val)
-    (by
-      intro it inv
-      unfold guards.contains_index_loop.body
-      values <;> grind)
-    ⟨xs.val⟩ Iff.rfl
-  exact walk
+    ⦃⌜True⌝⦄ core.slice.Slice.contains core.cmp.PartialEqUsize xs x
+    ⦃⇓? r => ⌜r = true ↔ x ∈ xs.val⌝⦄ :=
+  partial_iff.mpr fun _ r e => by rw [Membership.usize] at e; cases e; simp
 
-theorem continues_any (m : guards.Member) (after : guards.Position) :
+theorem continues_any (m : descriptor.WriteField) (after : guards.Position) :
     ⦃⌜True⌝⦄ guards.continues m after ⦃⇓? r => ⌜r = true ↔ On (At after) m⌝⦄ := by
   have one := contains_any
   unfold guards.continues
   values [one]
   · simp [On, *]
   · have child := ‹m.child = some _›
-    simp only [On, child, into, if_pos ‹m.collection = true›, At.element, Option.some.injEq, exists_eq_left', reduceCtorEq, false_or]
+    simp only [On, child, into, ite_eq_left ‹m.collection = true›, At.element, Option.some.injEq, exists_eq_left', reduceCtorEq, false_or]
     exact id
   · have child := ‹m.child = some _›
-    simp only [On, child, into, if_neg ‹¬ m.collection = true›, At.message, Option.some.injEq, exists_eq_left', reduceCtorEq, false_or]
+    simp only [On, child, into, ite_eq_right ‹¬ m.collection = true›, At.message, Option.some.injEq, exists_eq_left', reduceCtorEq, false_or]
     exact id
 
-theorem step_back_any (ms : List Members) (sh : guards.Shape) (e : sh.messages.val = ms) (position after : guards.Position)
-    (t : name.Text) (clears : Bool) (w : guards.Written)
+theorem step_back_any (ms : List Members) (sh : descriptor.Shape) (_e : sh.messages.val = ms) (position after : guards.Position)
+    (t : Str) (clears : Bool) (w : guards.Written)
     (writes_in : ∀ (i : Std.Usize) (w : guards.Written), ⦃⌜True⌝⦄ guards.Shape.writes_in sh i t after clears w
       ⦃⇓? r => ⌜(r.1 = true ↔ Back ms clears t (At after) (.message i.val)) ∧
         Grew (fun i' j => i' = i.val ∧ ∃ k, Records ms clears t (At after) i.val k j)
@@ -138,10 +131,10 @@ theorem step_back_any (ms : List Members) (sh : guards.Shape) (e : sh.messages.v
 
 /-! ## A whole path, from its end -/
 
-theorem walk_back_any (ms : List Members) (sh : guards.Shape) (e : sh.messages.val = ms) (ts : Slice name.Text)
+theorem walk_back_any (ms : List Members) (sh : descriptor.Shape) (e : sh.messages.val = ms) (ts : Slice Str)
     (ps : Slice guards.Position) (clears : Bool) (w : guards.Written)
     (long : ps.val.length = ts.val.length + 1) (stood : ∀ k p, ps.val[k]? = some p → Stood ms (ts.val.take k) p)
-    (writes_in : ∀ (i : Std.Usize) (t : name.Text) (after : guards.Position) (w : guards.Written),
+    (writes_in : ∀ (i : Std.Usize) (t : Str) (after : guards.Position) (w : guards.Written),
       ⦃⌜True⌝⦄ guards.Shape.writes_in sh i t after clears w
       ⦃⇓? r => ⌜(r.1 = true ↔ Back ms clears t (At after) (.message i.val)) ∧
         Grew (fun i' j => i' = i.val ∧ ∃ k, Records ms clears t (At after) i.val k j)
@@ -187,7 +180,9 @@ theorem walk_back_any (ms : List Members) (sh : guards.Shape) (e : sh.messages.v
       · exact back _ _ _ _ _ ‹_› ‹_› ‹_› (‹_ ∧ Grew ..›).1 (‹_ ∧ Grew ..›).2
       · have none : ¬ 0 < n.val := fun h => ‹¬ n > _› ((Primitives.uscalar_lt_iff ..).mpr h)
         rwa [show n.val = 0 by omega] at grew)
-    (w, ts.len, first) ⟨by simp, by simpa using right, .none (fun _ _ => from_end) (fun _ => from_end) _⟩
+    (w, ts.len, first) ⟨by simp, by simpa using right, by
+      simp only [Slice.len_val]
+      exact .none (fun _ _ => from_end) (fun _ => from_end) _⟩
   unfold guards.Shape.walk_back guards.no_position guards.Shape.walk_back_loop
   values [two, walk]
   · have at_ : (ts.len).val = ts.val.length := by simp
@@ -205,7 +200,7 @@ theorem walk_back_any (ms : List Members) (sh : guards.Shape) (e : sh.messages.v
 /-! ## Any written path -/
 
 /-- What one path writes: these fields, and these whole messages. -/
-def Wrote (ms : List Members) (clears : Bool) (ts : List name.Text) (a b : guards.Written) : Prop :=
+def Wrote (ms : List Members) (clears : Bool) (ts : List Str) (a b : guards.Written) : Prop :=
   Grew (fun i j => Named ms clears ts i j ∨ Cleared ms clears ts i j) (fun i => Fills ms clears ts i) a b
 
 theorem rest_unique {s : List Std.U8} : ∀ {q c ts us}, Rest q c s ts → Rest q c s us → ts = us := by
@@ -229,14 +224,14 @@ theorem rest_unique {s : List Std.U8} : ∀ {q c ts us}, Rest q c s ts → Rest 
 theorem path_unique {s ts us} (h : Path s ts) (g : Path s us) : ts = us :=
   rest_unique (rest_path.mpr h) (rest_path.mpr g)
 
-theorem write_path_any (ms : List Members) (sh : guards.Shape) (e_ : sh.messages.val = ms) (path : name.Text) (clears : Bool) (w : guards.Written)
-    (writes_in : ∀ (i : Std.Usize) (t : name.Text) (after : guards.Position) (w : guards.Written),
+theorem write_path_any (ms : List Members) (sh : descriptor.Shape) (e_ : sh.messages.val = ms) (path : Str) (clears : Bool) (w : guards.Written)
+    (writes_in : ∀ (i : Std.Usize) (t : Str) (after : guards.Position) (w : guards.Written),
       ⦃⌜True⌝⦄ guards.Shape.writes_in sh i t after clears w
       ⦃⇓? r => ⌜(r.1 = true ↔ Back ms clears t (At after) (.message i.val)) ∧
         Grew (fun i' j => i' = i.val ∧ ∃ k, Records ms clears t (At after) i.val k j)
           (fun j => ∃ k, Empties ms clears t i.val k j) w r.2⌝⦄) :
     ⦃⌜True⌝⦄ guards.Shape.write_path sh path clears w
-    ⦃⇓? r => ⌜(r.1 = true ∧ ∃ ts, Path path.val ts ∧ Allowed ms ts ∧ Wrote ms clears ts w r.2) ∨
+    ⦃⇓? r => ⌜(r.1 = true ∧ ∃ ts, Path path.bytes.val ts ∧ Allowed ms ts ∧ Wrote ms clears ts w r.2) ∨
       (r = (false, w) ∧ ¬ Valid ms path)⌝⦄ := by
   have one := split_path_exact
   have two := positions_any sh
@@ -270,10 +265,10 @@ theorem write_path_any (ms : List Members) (sh : guards.Shape) (e_ : sh.messages
     rw [a, b]; simp only [Fills, or_assoc]; exact Iff.rfl
 
 /-- The fields, and the whole messages, that the well-spelt ones of these paths write. -/
-def Fielded (ms : List Members) (clears : Bool) (ps : List name.Text) (i j : Nat) : Prop :=
-  ∃ p ∈ ps, ∃ ts, Path p.val ts ∧ (Named ms clears ts i j ∨ Cleared ms clears ts i j)
-def Filled (ms : List Members) (clears : Bool) (ps : List name.Text) (i : Nat) : Prop :=
-  ∃ p ∈ ps, ∃ ts, Path p.val ts ∧ Fills ms clears ts i
+def Fielded (ms : List Members) (clears : Bool) (ps : List Str) (i j : Nat) : Prop :=
+  ∃ p ∈ ps, ∃ ts, Path p.bytes.val ts ∧ (Named ms clears ts i j ∨ Cleared ms clears ts i j)
+def Filled (ms : List Members) (clears : Bool) (ps : List Str) (i : Nat) : Prop :=
+  ∃ p ∈ ps, ∃ ts, Path p.bytes.val ts ∧ Fills ms clears ts i
 
 /-- What is recorded grew by nothing but `F` and `W`, and by all of them when `full`. -/
 def Within (full : Prop) (F : Nat → Nat → Prop) (W : Nat → Prop) (a b : guards.Written) : Prop :=
@@ -296,9 +291,9 @@ theorem Within.weaken {p q : Prop} {F W G V a b} (h : Within p F W a b) (f : ∀
   obtain ⟨F', W', h, h1, h2, _⟩ := h
   exact ⟨F', W', h, fun i j x => f i j (h1 i j x), fun i x => w i (h2 i x), fun x => (no x).elim⟩
 
-theorem write_paths_any (ms : List Members) (sh : guards.Shape) (e_ : sh.messages.val = ms) (paths : Slice name.Text) (clears : Bool)
+theorem write_paths_any (ms : List Members) (sh : descriptor.Shape) (e_ : sh.messages.val = ms) (paths : Slice Str) (clears : Bool)
     (w : guards.Written)
-    (writes_in : ∀ (i : Std.Usize) (t : name.Text) (after : guards.Position) (w : guards.Written),
+    (writes_in : ∀ (i : Std.Usize) (t : Str) (after : guards.Position) (w : guards.Written),
       ⦃⌜True⌝⦄ guards.Shape.writes_in sh i t after clears w
       ⦃⇓? r => ⌜(r.1 = true ↔ Back ms clears t (At after) (.message i.val)) ∧
         Grew (fun i' j => i' = i.val ∧ ∃ k, Records ms clears t (At after) i.val k j)
@@ -308,7 +303,7 @@ theorem write_paths_any (ms : List Members) (sh : guards.Shape) (e_ : sh.message
       Within (r.1 = true) (Fielded ms clears paths.val) (Filled ms clears paths.val) w r.2⌝⦄ := by
   have one := fun p w => write_path_any ms sh e_ p clears w writes_in
   have walk := loop_partial
-    (body := fun (s : core.slice.iter.Iter name.Text × guards.Written) => guards.Shape.write_paths_loop.body sh clears s.1 s.2)
+    (body := fun (s : core.slice.iter.Iter Str × guards.Written) => guards.Shape.write_paths_loop.body sh clears s.1 s.2)
     (fun s => ∃ ys, paths.val = ys ++ s.1.remaining ∧ (∀ p ∈ ys, Valid ms p) ∧
       Within True (Fielded ms clears ys) (Filled ms clears ys) w s.2)
     (fun r => (r.1 = true ↔ ∀ p ∈ paths.val, Valid ms p) ∧

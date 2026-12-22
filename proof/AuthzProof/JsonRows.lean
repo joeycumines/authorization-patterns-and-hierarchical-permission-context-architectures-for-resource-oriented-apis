@@ -82,7 +82,7 @@ theorem read_back {α : Type} {l a : List α} {i : Nat} {f g m : α} (h : l[i]? 
     (e : a = l.set i g) (b : a[i]? = some m) : m = g := by
   subst e
   have := (List.getElem?_eq_some_iff.mp h).1
-  simp [List.getElem?_set, this] at b; exact b.symm
+  simp [this] at b; exact b.symm
 
 set_option maxHeartbeats 2000000 in
 @[spec] theorem push_field_spec (r : request.Row) (c v p) :

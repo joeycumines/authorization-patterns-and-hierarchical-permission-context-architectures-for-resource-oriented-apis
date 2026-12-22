@@ -44,11 +44,12 @@ theorem available_room {s : Schema} {own available : Vec Resource} (linked : Lin
 
 theorem service_import_bound {s svc opts} (decl : ServiceDeclares s svc (.Ok opts)) :
     opts.imported.val.length ≤ 16777216 := by
-  obtain ⟨_, _, h⟩ := decl
+  obtain ⟨_, _, _, _, h⟩ := decl
   obtain ⟨v, ann, h⟩ := Then.ok h
   cases v with
   | none => cases h; simp
   | some v =>
+    obtain ⟨_,_,h⟩ := Then.ok h
     obtain ⟨entries, kids, run⟩ := Then.ok h
     have count := Nat.le_trans (kids_count kids)
       (Nat.le_trans (SchemaTotalBound.allCostAt_le_allCost _ _) (annotation_fit ann))
@@ -59,6 +60,7 @@ theorem service_import_bound {s svc opts} (decl : ServiceDeclares s svc (.Ok opt
         cases e
         exact Nat.le_refl _) (by
         intro x _ es es' st
+        obtain ⟨_, _, st⟩ := Then.ok st
         obtain ⟨_, _, st⟩ := Then.ok st
         obtain ⟨_, _, st⟩ := Then.ok st
         rcases st with ⟨_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, st⟩⟩

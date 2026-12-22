@@ -1,9 +1,11 @@
 //! Schema-driven ProtoJSON decoder feeding `request::Message` (§§4.1, 4.4).
 //! Uses an explicit work stack so neither parsing nor dropping needs recursion.
 
-use super::{DecodeError as Error, Field, Message, Method, Row, Schema, Text, Value};
+use super::{DecodeError as Error, Field, Message, Method, Row, Schema, Value};
 use crate::descriptor::schema::Column;
 use crate::json::{self, Value as JVal};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 fn map_json_error(err: json::Error) -> Error {
     match err {
@@ -14,7 +16,7 @@ fn map_json_error(err: json::Error) -> Error {
     }
 }
 
-fn message_id(schema: &Schema, name: &Text) -> Result<usize, Error> {
+fn message_id(schema: &Schema, name: &String) -> Result<usize, Error> {
     let mut i = 0;
     while i < schema.messages.len() {
         if schema.messages[i].name == *name {
@@ -25,186 +27,7 @@ fn message_id(schema: &Schema, name: &Text) -> Result<usize, Error> {
     Err(Error::UnknownType)
 }
 
-fn parse_u64_digits(bytes: &[u8]) -> Option<u64> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut acc = 0_u64;
-    for &b in bytes {
-        if b < b'0' || b > b'9' {
-            return None;
-        }
-        let d = (b - b'0') as u64;
-        if acc > (u64::MAX - d) / 10 {
-            return None;
-        }
-        acc = acc * 10 + d;
-    }
-    Some(acc)
-}
-
-fn collect_digits(raw: &[u8], mut at: usize, digits: &mut Vec<u8>) -> usize {
-    while at < raw.len() && raw[at] >= b'0' && raw[at] <= b'9' {
-        digits.push(raw[at]);
-        at += 1;
-    }
-    at
-}
-
-/// An exponent this large outweighs every digit a 4 MiB document can hold, so
-/// its exact value no longer matters.
-fn max_exponent() -> i64 {
-    10_000_000
-}
-
-fn scan_exponent(raw: &[u8], mut at: usize) -> i64 {
-    let mut e_acc = 0_i64;
-    while at < raw.len() && raw[at] >= b'0' && raw[at] <= b'9' {
-        let d = (raw[at] - b'0') as i64;
-        if e_acc < max_exponent() {
-            e_acc = e_acc * 10 + d;
-        }
-        at += 1;
-    }
-    e_acc
-}
-
-fn trim_leading_zeros(digits: &[u8]) -> usize {
-    let mut first = 0;
-    while first < digits.len() && digits[first] == b'0' {
-        first += 1;
-    }
-    first
-}
-
-fn trim_trailing_zeros(digits: &[u8], first: usize) -> usize {
-    let mut last = digits.len();
-    while last > first && digits[last - 1] == b'0' {
-        last -= 1;
-    }
-    last
-}
-
-fn parse_magnitude(digits: &[u8], first: usize, last: usize) -> Result<u64, Error> {
-    let mut mag = 0_u64;
-    let mut i = first;
-    while i < last {
-        let d = (digits[i] - b'0') as u64;
-        if mag > (u64::MAX - d) / 10 {
-            return Err(Error::Malformed);
-        }
-        mag = mag * 10 + d;
-        i += 1;
-    }
-    Ok(mag)
-}
-
-fn scale_magnitude(mut mag: u64, scale: usize) -> Result<u64, Error> {
-    let mut s = 0;
-    while s < scale {
-        if mag > u64::MAX / 10 {
-            return Err(Error::Malformed);
-        }
-        mag *= 10;
-        s += 1;
-    }
-    Ok(mag)
-}
-
-/// Parse an exact JSON decimal (number token or quoted string) into a signed
-/// or unsigned 32/64-bit integer stored in its two's-complement `u64` word.
-pub(crate) fn parse_integer(raw: &[u8], width: u8, unsigned: bool) -> Result<u64, Error> {
-    let Ok(end) = json::scan_number(raw, 0) else {
-        return Err(Error::Malformed);
-    };
-    if end != raw.len() {
-        return Err(Error::Malformed);
-    }
-    let mut at = 0;
-    let negative = if raw[at] == b'-' {
-        at += 1;
-        true
-    } else {
-        false
-    };
-    let mut digits = Vec::new();
-    at = collect_digits(raw, at, &mut digits);
-    let mut frac_len = 0_i64;
-    if at < raw.len() && raw[at] == b'.' {
-        at += 1;
-        let before = digits.len();
-        at = collect_digits(raw, at, &mut digits);
-        frac_len = (digits.len() - before) as i64;
-    }
-    let mut exp = 0_i64;
-    if at < raw.len() && matches!(raw[at], b'e' | b'E') {
-        at += 1;
-        let exp_neg = if at < raw.len() && raw[at] == b'-' {
-            at += 1;
-            true
-        } else {
-            if at < raw.len() && raw[at] == b'+' {
-                at += 1;
-            }
-            false
-        };
-        let e_acc = scan_exponent(raw, at);
-        exp = if exp_neg { 0 - e_acc } else { e_acc };
-    }
-    let first = trim_leading_zeros(&digits);
-    if first == digits.len() {
-        return Ok(0);
-    }
-    let last = trim_trailing_zeros(&digits, first);
-    let trailing_zeros = (digits.len() - last) as i64;
-    let scale = exp - frac_len + trailing_zeros;
-    let sig_len = (last - first) as i64;
-    if scale < 0 || sig_len + scale > 20 {
-        return Err(Error::Malformed);
-    }
-    let mag = parse_magnitude(&digits, first, last)?;
-    let mag = scale_magnitude(mag, scale as usize)?;
-    if unsigned {
-        if negative {
-            return Err(Error::Malformed);
-        }
-        if width == 32 && mag > u32::MAX as u64 {
-            return Err(Error::Malformed);
-        }
-        Ok(mag)
-    } else if width == 32 {
-        if negative {
-            if mag > 2_147_483_648 {
-                return Err(Error::Malformed);
-            }
-            let signed = if mag == 0 {
-                0
-            } else {
-                ((u64::MAX - mag) + 1) as u32 as u64
-            };
-            Ok(signed)
-        } else {
-            if mag > 2_147_483_647 {
-                return Err(Error::Malformed);
-            }
-            Ok(mag)
-        }
-    } else if negative {
-        if mag > 9_223_372_036_854_775_808 {
-            return Err(Error::Malformed);
-        }
-        if mag == 0 {
-            Ok(0)
-        } else {
-            Ok((u64::MAX - mag) + 1)
-        }
-    } else {
-        if mag > 9_223_372_036_854_775_807 {
-            return Err(Error::Malformed);
-        }
-        Ok(mag)
-    }
-}
+use crate::json::scalar::{max_exponent, parse_duration, parse_integer, parse_timestamp};
 
 fn decimal_is_zero(raw: &[u8]) -> bool {
     for &b in raw {
@@ -399,13 +222,13 @@ fn validate_float(val: &JVal) -> Result<bool, Error> {
             Ok(!is_default_float(raw))
         }
         JVal::String(s) => {
-            if s.is(b"NaN") || s.is(b"Infinity") || s.is(b"-Infinity") {
+            if s.as_str() == "NaN" || s.as_str() == "Infinity" || s.as_str() == "-Infinity" {
                 return Ok(true);
             }
             let Ok(end) = json::scan_number(s.as_bytes(), 0) else {
                 return Err(Error::Malformed);
             };
-            if end != s.as_bytes().len() || json_number_overflows_double(s.as_bytes()) {
+            if end != s.len() || json_number_overflows_double(s.as_bytes()) {
                 return Err(Error::Malformed);
             }
             Ok(!is_default_float(s.as_bytes()))
@@ -487,182 +310,6 @@ fn decode_base64(input: &[u8]) -> Result<Vec<u8>, Error> {
         return Err(Error::TooLarge);
     }
     Ok(out)
-}
-
-fn parse_digits_i64(bytes: &[u8]) -> Option<i64> {
-    let Some(n) = parse_u64_digits(bytes) else {
-        return None;
-    };
-    if n > 9_223_372_036_854_775_807 {
-        return None;
-    }
-    Some(n as i64)
-}
-
-fn parse_nanos(bytes: &[u8]) -> Option<i64> {
-    if bytes.is_empty() || bytes.len() > 9 {
-        return None;
-    }
-    let Some(mut v) = parse_digits_i64(bytes) else {
-        return None;
-    };
-    let mut k = bytes.len();
-    while k < 9 {
-        v *= 10;
-        k += 1;
-    }
-    Some(v)
-}
-
-fn days_before_year(year: i64) -> i64 {
-    let n = year - 1;
-    n * 365 + n / 4 - n / 100 + n / 400
-}
-
-fn parse_slice_i64(raw: &[u8], start: usize, len: usize) -> Result<i64, Error> {
-    let (_, tail) = raw.split_at(start);
-    let (seg, _) = tail.split_at(len);
-    match parse_digits_i64(seg) {
-        Some(v) => Ok(v),
-        None => Err(Error::Malformed),
-    }
-}
-
-fn parse_fraction(raw: &[u8], start: usize) -> Result<(usize, i64), Error> {
-    let mut pos = start;
-    while pos < raw.len() && raw[pos] >= b'0' && raw[pos] <= b'9' {
-        pos += 1;
-    }
-    let (p_pre, _) = raw.split_at(pos);
-    let (_, frac) = p_pre.split_at(start);
-    let Some(v) = parse_nanos(frac) else {
-        return Err(Error::Malformed);
-    };
-    Ok((pos, v))
-}
-
-fn parse_zone(zone: &[u8]) -> Result<i64, Error> {
-    if zone.len() == 1 && zone[0] == b'Z' {
-        return Ok(0);
-    }
-    if zone.len() == 6 && matches!(zone[0], b'+' | b'-') && zone[3] == b':' {
-        let oh = parse_slice_i64(zone, 1, 2)?;
-        let om = parse_slice_i64(zone, 4, 2)?;
-        if oh > 23 || om > 59 {
-            return Err(Error::Malformed);
-        }
-        let total = oh * 3600 + om * 60;
-        return Ok(if zone[0] == b'-' { 0 - total } else { total });
-    }
-    Err(Error::Malformed)
-}
-
-fn sum_month_days(month: i64, feb: i64) -> i64 {
-    let mut month_days = 0_i64;
-    let mut m: usize = 1;
-    let limit = month as usize;
-    while m < limit {
-        month_days += match m {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            _ => feb,
-        };
-        m += 1;
-    }
-    month_days
-}
-
-/// Seconds since the epoch and nanoseconds of an RFC 3339 timestamp.
-pub(crate) fn parse_timestamp(raw: &[u8]) -> Result<(i64, i64), Error> {
-    if raw.len() < 20
-        || raw[4] != b'-'
-        || raw[7] != b'-'
-        || raw[10] != b'T'
-        || raw[13] != b':'
-        || raw[16] != b':'
-    {
-        return Err(Error::Malformed);
-    }
-    let year = parse_slice_i64(raw, 0, 4)?;
-    let month = parse_slice_i64(raw, 5, 2)?;
-    let day = parse_slice_i64(raw, 8, 2)?;
-    let hour = parse_slice_i64(raw, 11, 2)?;
-    let minute = parse_slice_i64(raw, 14, 2)?;
-    let second = parse_slice_i64(raw, 17, 2)?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let feb = if leap { 29 } else { 28 };
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => feb,
-        _ => return Err(Error::Malformed),
-    };
-    if year == 0 || day < 1 || day > max_day || hour > 23 || minute > 59 || second > 59 {
-        return Err(Error::Malformed);
-    }
-    let (pos, ns) = if raw[19] == b'.' {
-        parse_fraction(raw, 20)?
-    } else {
-        (19, 0)
-    };
-    let (_, zone) = raw.split_at(pos);
-    let offset = parse_zone(zone)?;
-    let month_days = sum_month_days(month, feb);
-    let days = days_before_year(year) - days_before_year(1970) + month_days + day - 1;
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset;
-    if seconds < -62_135_596_800 || seconds > 253_402_300_799 {
-        return Err(Error::Malformed);
-    }
-    Ok((seconds, ns))
-}
-
-fn find_dot(bytes: &[u8]) -> usize {
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'.' {
-            return i;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-fn parse_duration_frac(tail: &[u8]) -> Result<i64, Error> {
-    if tail.is_empty() {
-        return Ok(0);
-    }
-    let (_, frac) = tail.split_at(1);
-    match parse_nanos(frac) {
-        Some(n) => Ok(n),
-        None => Err(Error::Malformed),
-    }
-}
-
-fn parse_duration(raw: &[u8]) -> Result<(i64, i64), Error> {
-    if raw.len() < 2 || raw[raw.len() - 1] != b's' {
-        return Err(Error::Malformed);
-    }
-    let neg = raw[0] == b'-';
-    let start = if neg { 1 } else { 0 };
-    let (body, _) = raw.split_at(raw.len() - 1);
-    let (_, rest) = body.split_at(start);
-    let dot = find_dot(rest);
-    let (sec_bytes, tail) = rest.split_at(dot);
-    let ns = parse_duration_frac(tail)?;
-    if sec_bytes.len() > 12 {
-        return Err(Error::Malformed);
-    }
-    let Some(secs) = parse_digits_i64(sec_bytes) else {
-        return Err(Error::Malformed);
-    };
-    if secs > 315_576_000_000 {
-        return Err(Error::Malformed);
-    }
-    if neg {
-        Ok((0 - secs, 0 - ns))
-    } else {
-        Ok((secs, ns))
-    }
 }
 
 /// What may follow the bytes of a mask path read so far.
@@ -760,7 +407,7 @@ fn parse_field_mask(raw: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
     Ok(paths)
 }
 
-fn resolve_column(fields: &[Column], spelling: &Text) -> Result<usize, Error> {
+pub(super) fn resolve_column(fields: &[Column], spelling: &String) -> Result<usize, Error> {
     let mut found: Option<usize> = None;
     let mut i = 0;
     while i < fields.len() {
@@ -778,45 +425,27 @@ fn resolve_column(fields: &[Column], spelling: &Text) -> Result<usize, Error> {
     }
 }
 
-fn contains_u32(list: &[u32], val: u32) -> bool {
-    for &x in list {
-        if x == val {
-            return true;
-        }
-    }
-    false
-}
-
-fn contains_text(list: &[Text], val: &Text) -> bool {
-    for x in list {
-        if *x == *val {
-            return true;
-        }
-    }
-    false
-}
-
 fn is_null_present(column: &Column) -> bool {
     if let Some(name) = &column.type_name {
-        name.is(b"google.protobuf.NullValue") || name.is(b"google.protobuf.Value")
+        name.as_str() == "google.protobuf.NullValue" || name.as_str() == "google.protobuf.Value"
     } else {
         false
     }
 }
 
-fn is_wrapper(name: &Text) -> bool {
-    name.is(b"google.protobuf.DoubleValue")
-        || name.is(b"google.protobuf.FloatValue")
-        || name.is(b"google.protobuf.Int64Value")
-        || name.is(b"google.protobuf.UInt64Value")
-        || name.is(b"google.protobuf.Int32Value")
-        || name.is(b"google.protobuf.UInt32Value")
-        || name.is(b"google.protobuf.BoolValue")
-        || name.is(b"google.protobuf.StringValue")
-        || name.is(b"google.protobuf.BytesValue")
+fn is_wrapper(name: &String) -> bool {
+    name.as_str() == "google.protobuf.DoubleValue"
+        || name.as_str() == "google.protobuf.FloatValue"
+        || name.as_str() == "google.protobuf.Int64Value"
+        || name.as_str() == "google.protobuf.UInt64Value"
+        || name.as_str() == "google.protobuf.Int32Value"
+        || name.as_str() == "google.protobuf.UInt32Value"
+        || name.as_str() == "google.protobuf.BoolValue"
+        || name.as_str() == "google.protobuf.StringValue"
+        || name.as_str() == "google.protobuf.BytesValue"
 }
 
-fn enum_by_name(values: &[(Text, i32)], name: &Text) -> Option<i32> {
+fn enum_by_name(values: &[(String, i32)], name: &String) -> Option<i32> {
     for (entry_name, entry_val) in values.iter() {
         if *entry_name == *name {
             return Some(*entry_val);
@@ -825,7 +454,7 @@ fn enum_by_name(values: &[(Text, i32)], name: &Text) -> Option<i32> {
     None
 }
 
-fn enum_has_value(values: &[(Text, i32)], n: i32) -> bool {
+fn enum_has_value(values: &[(String, i32)], n: i32) -> bool {
     for (_, entry_val) in values.iter() {
         if *entry_val == n {
             return true;
@@ -843,7 +472,7 @@ fn decode_enum(schema: &Schema, column: &Column, val: &JVal) -> Result<(Value, b
     };
     match val {
         JVal::Null => {
-            if type_name.is(b"google.protobuf.NullValue") {
+            if type_name.as_str() == "google.protobuf.NullValue" {
                 Ok((Value::Word(0), column.explicit || column.repeated))
             } else {
                 Err(Error::Malformed)
@@ -955,7 +584,7 @@ fn push_field(row: &mut Row, column: &Column, value: Value, populated: bool) {
 fn push_synthetic_field(row: &mut Row, name: &str, values: Vec<Value>, populated: bool) {
     let count = values.len();
     row.fields.push(Field {
-        name: Text::from(name),
+        name: String::from(name),
         values,
         populated,
         oneof: None,
@@ -991,7 +620,7 @@ fn decode_map_entries(
     row_idx: usize,
     col: &Column,
     cid: usize,
-    map_entries: &[(Text, usize)],
+    map_entries: &[(String, usize)],
     limit: usize,
 ) -> Result<(), Error> {
     if map_entries.len() > limit {
@@ -1006,15 +635,11 @@ fn decode_map_entries(
     };
     for (k_text, v_node_idx) in map_entries.iter() {
         let k_val = match key_col.kind {
-            8 => {
-                if k_text.is(b"true") {
-                    Value::Word(1)
-                } else if k_text.is(b"false") {
-                    Value::Word(0)
-                } else {
-                    return Err(Error::Malformed);
-                }
-            }
+            8 => match k_text.as_str() {
+                "true" => Value::Word(1),
+                "false" => Value::Word(0),
+                _ => return Err(Error::Malformed),
+            },
             9 => Value::Bytes(k_text.as_bytes().to_vec()),
             3..=7 | 13 | 15..=18 => {
                 let w = if matches!(key_col.kind, 5 | 7 | 13 | 15 | 17) {
@@ -1110,11 +735,11 @@ fn is_json_string(doc: &json::Document, idx: usize) -> bool {
     matches!(&doc.nodes[idx], JVal::String(_))
 }
 
-fn find_any_type(doc: &json::Document, entries: &[(Text, usize)]) -> Result<usize, Error> {
+fn find_any_type(doc: &json::Document, entries: &[(String, usize)]) -> Result<usize, Error> {
     let mut type_url: Option<usize> = None;
     let mut i = 0;
     while i < entries.len() {
-        if entries[i].0.is(b"@type") {
+        if matches!(entries[i].0.as_str(), "@type") {
             if type_url.is_some() {
                 return Err(Error::Malformed);
             }
@@ -1132,6 +757,30 @@ fn find_any_type(doc: &json::Document, entries: &[(Text, usize)]) -> Result<usiz
     }
 }
 
+// Both JSON spellings identify the same field, even for an ignored null.
+// Only values that establish presence, however, occupy a oneof.
+fn field_present(
+    col: &Column,
+    value: &JVal,
+    fields: &mut Vec<u32>,
+    oneofs: &mut Vec<String>,
+) -> Result<bool, Error> {
+    if fields.contains(&col.number) {
+        return Err(Error::Malformed);
+    }
+    fields.push(col.number);
+    if matches!(value, JVal::Null) && (col.repeated || !is_null_present(col)) {
+        return Ok(false);
+    }
+    if let Some(oneof) = &col.real_oneof {
+        if oneofs.contains(oneof) {
+            return Err(Error::Malformed);
+        }
+        oneofs.push(oneof.clone());
+    }
+    Ok(true)
+}
+
 fn decode_object_fields(
     schema: &Schema,
     method: &Method,
@@ -1140,27 +789,17 @@ fn decode_object_fields(
     work: &mut Vec<Task>,
     message_idx: usize,
     row_idx: usize,
-    entries: &[(Text, usize)],
+    entries: &[(String, usize)],
 ) -> Result<(), Error> {
     let msg = &schema.messages[message_idx];
     let mut seen_fields: Vec<u32> = Vec::new();
-    let mut seen_oneofs: Vec<Text> = Vec::new();
+    let mut seen_oneofs: Vec<String> = Vec::new();
     for (spelling, val_idx) in entries.iter() {
         let col_idx = resolve_column(&msg.fields, spelling)?;
         let col = &msg.fields[col_idx];
-        if contains_u32(&seen_fields, col.number) {
-            return Err(Error::Malformed);
-        }
-        seen_fields.push(col.number);
         let val = &doc.nodes[*val_idx];
-        if matches!(val, JVal::Null) && (col.repeated || !is_null_present(col)) {
+        if !field_present(col, val, &mut seen_fields, &mut seen_oneofs)? {
             continue;
-        }
-        if let Some(oneof) = &col.real_oneof {
-            if contains_text(&seen_oneofs, oneof) {
-                return Err(Error::Malformed);
-            }
-            seen_oneofs.push(oneof.clone());
         }
         let limit = method.item_limit(row_idx, &col.name);
         if col.repeated {
@@ -1226,18 +865,18 @@ fn decode_object_fields(
     Ok(())
 }
 
-fn value_arm_name(node: &JVal) -> Text {
+fn value_arm_name(node: &JVal) -> String {
     match node {
-        JVal::Null => Text::from("null_value"),
-        JVal::Bool(_) => Text::from("bool_value"),
-        JVal::Number(_) => Text::from("number_value"),
-        JVal::String(_) => Text::from("string_value"),
-        JVal::Array(_) => Text::from("list_value"),
-        JVal::Object(_) => Text::from("struct_value"),
+        JVal::Null => String::from("null_value"),
+        JVal::Bool(_) => String::from("bool_value"),
+        JVal::Number(_) => String::from("number_value"),
+        JVal::String(_) => String::from("string_value"),
+        JVal::Array(_) => String::from("list_value"),
+        JVal::Object(_) => String::from("struct_value"),
     }
 }
 
-fn push_synthetic_text_field(row: &mut Row, name: Text, values: Vec<Value>, populated: bool) {
+fn push_synthetic_text_field(row: &mut Row, name: String, values: Vec<Value>, populated: bool) {
     let count = values.len();
     row.fields.push(Field {
         name,
@@ -1260,22 +899,22 @@ enum Wkt {
     Ordinary,
 }
 
-fn classify_wkt(name: &Text) -> Wkt {
-    if name.is(b"google.protobuf.Timestamp") {
+fn classify_wkt(name: &String) -> Wkt {
+    if name.as_str() == "google.protobuf.Timestamp" {
         Wkt::Timestamp
-    } else if name.is(b"google.protobuf.Duration") {
+    } else if name.as_str() == "google.protobuf.Duration" {
         Wkt::Duration
-    } else if name.is(b"google.protobuf.FieldMask") {
+    } else if name.as_str() == "google.protobuf.FieldMask" {
         Wkt::FieldMask
     } else if is_wrapper(name) {
         Wkt::Wrapper
-    } else if name.is(b"google.protobuf.Any") {
+    } else if name.as_str() == "google.protobuf.Any" {
         Wkt::Any
-    } else if name.is(b"google.protobuf.Value") {
+    } else if name.as_str() == "google.protobuf.Value" {
         Wkt::Value
-    } else if name.is(b"google.protobuf.ListValue") {
+    } else if name.as_str() == "google.protobuf.ListValue" {
         Wkt::ListValue
-    } else if name.is(b"google.protobuf.Struct") {
+    } else if name.as_str() == "google.protobuf.Struct" {
         Wkt::Struct
     } else {
         Wkt::Ordinary
@@ -1353,11 +992,11 @@ fn decode_task(
                 return Err(Error::Malformed);
             };
             let (_, type_suffix) = url.as_bytes().split_at(slash_after);
-            let Ok(target_name) = Text::parse(type_suffix) else {
+            let Ok(target_name) = String::from_utf8(type_suffix.to_vec()) else {
                 return Err(Error::Malformed);
             };
             let _ = message_id(schema, &target_name)?;
-            if target_name.is(b"google.protobuf.Empty") && entries.len() != 1 {
+            if target_name.as_str() == "google.protobuf.Empty" && entries.len() != 1 {
                 return Err(Error::Malformed);
             }
             let mut tv = Vec::new();

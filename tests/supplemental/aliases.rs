@@ -2,21 +2,24 @@
 //! and the zero-match rule when one resolves to nothing (§4.3).
 
 use authz::Name;
-use authz::context::{Profile, Projection, encode_response_protobuf};
+use authz::context::{Profile, Projection};
+use authz::policy::{Boundary, Policy};
 use authz::policy::{Ceiling, ErrorPolicy, Grant, PolicyError, Selection};
-use authz::server::{Alias, Code, Handlers, Server, Status, Step};
-use authz::store::{Boundary, Policy};
+use authz::server::{Alias, Code, Handlers, Server, Status, Step, Visibility};
 
 use crate::support::*;
 
 const WIDGET: &str = "companies/A/teams/B/widgets/w1";
 
 fn alias(supplied: &str, resolved: Option<&str>) -> Alias {
-    Alias {
-        supplied: nm(supplied),
-        resolved: resolved.map(nm),
-        own_resource: true,
-        readable_now: true,
+    let supplied = nm(supplied);
+    match resolved {
+        Some(target) => Alias::Resolved {
+            supplied,
+            target: nm(target),
+            visibility: Visibility::OwnResource,
+        },
+        None => Alias::Missing { supplied },
     }
 }
 
@@ -27,15 +30,15 @@ fn mine() -> Alias {
 
 fn run(server: &Server, rpc: &str, body: Vec<u8>, aliases: &[Alias]) -> Result<Step, Box<Status>> {
     server
-        .authorize_with_aliases(&caller(), &call(rpc, body), "r1", aliases)
-        .map(|proceed| proceed.begin())
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize_with_aliases(call(rpc, body).as_call(), aliases))
         .map_err(Box::new)
 }
 
 fn refused(server: &Server, rpc: &str, body: Vec<u8>, aliases: &[Alias]) -> Option<Code> {
     run(server, rpc, body, aliases)
         .err()
-        .map(|status| status.code)
+        .map(|status| status.code())
 }
 
 fn indexed(policy: Policy) -> Server {
@@ -45,7 +48,7 @@ fn indexed(policy: Policy) -> Server {
 #[test]
 fn an_alias_prefix_resolves_before_policy() {
     let mut policy = viewer_policy(Name::root());
-    policy.assign("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
+    policy.assign_subject("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
     let server = indexed(policy);
     let child = "companies/A/teams/mine/widgets/w1";
     let status = run(
@@ -56,11 +59,11 @@ fn an_alias_prefix_resolves_before_policy() {
     )
     .err()
     .expect("the forbid on the canonical widget applies");
-    assert_eq!(status.code, Code::PermissionDenied);
-    assert_eq!(status.resource.as_bytes(), child.as_bytes());
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert_eq!(status.resource().as_bytes(), child.as_bytes());
 
     let sibling = "companies/A/teams/mine/widgets/w2";
-    let Ok(Step::Read(read)) = run(
+    let Ok(Step::Pending(read)) = run(
         &server,
         SUITE_GET,
         bytes_field(1, sibling.as_bytes()),
@@ -68,7 +71,7 @@ fn an_alias_prefix_resolves_before_policy() {
     ) else {
         panic!("the sibling is allowed")
     };
-    assert!(*read.target() == nm("companies/A/teams/B/widgets/w2"));
+    assert!(*row_demand(&read).target() == nm("companies/A/teams/B/widgets/w2"));
 }
 
 #[test]
@@ -79,7 +82,7 @@ fn prefixes_resolve_from_the_outside_in() {
         alias("companies/A/teams/B/widgets/latest", Some(WIDGET)),
     ];
     let supplied = "companies/A/teams/mine/widgets/latest";
-    let Ok(Step::Read(read)) = run(
+    let Ok(Step::Pending(read)) = run(
         &server,
         SUITE_GET,
         bytes_field(1, supplied.as_bytes()),
@@ -87,7 +90,7 @@ fn prefixes_resolve_from_the_outside_in() {
     ) else {
         panic!("both steps resolve")
     };
-    assert!(*read.target() == nm(WIDGET));
+    assert!(*row_demand(&read).target() == nm(WIDGET));
 }
 
 #[test]
@@ -97,32 +100,34 @@ fn a_miss_is_reported_only_to_a_caller_who_could_see_every_candidate() {
     let get = |policy: Policy| refused(&indexed(policy), SUITE_GET, body(), &latest());
 
     assert_eq!(get(viewer_policy(nm(TEAM))), Some(Code::NotFound));
-    assert_eq!(get(Policy::empty()), Some(Code::PermissionDenied));
+    assert_eq!(get(Policy::new()), Some(Code::PermissionDenied));
 
     // One hidden candidate is enough to withhold the absence. A stored rule
     // like this would need a boundary, so it comes with the request (§3.6).
-    let mut partial = Policy::empty();
-    partial.assign("alice", permit(nm(TEAM), vec![operation_selector("get")]));
+    let mut partial = Policy::new();
+    partial.assign_subject("alice", permit(nm(TEAM), vec![operation_selector("get")]));
     let mut barred_from_one = caller();
-    barred_from_one
-        .grants
-        .push(forbid(nm(WIDGET), vec![operation_selector("get")]));
+    barred_from_one =
+        barred_from_one.with_grants(authz::server::ResolvedGrants::Supplement(vec![forbid(
+            nm(WIDGET),
+            vec![operation_selector("get")],
+        )]));
     assert_eq!(
         indexed(partial)
-            .authorize_with_aliases(&barred_from_one, &call(SUITE_GET, body()), "r1", &latest())
+            .pin(&barred_from_one, "r1").and_then(|pin| pin.authorize_with_aliases(call(SUITE_GET, body()).as_call(), &latest()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied)
     );
 
     // Listing the parent shows which children exist, whatever Get would say.
     let mut lister = viewer_policy(nm(TEAM));
-    lister.assign("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
+    lister.assign_subject("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
     assert_eq!(get(lister), Some(Code::NotFound));
 
     // A forbid over every candidate decides the request without a lookup.
     let mut barred = viewer_policy(nm(TEAM));
-    barred.assign("alice", forbid(nm(TEAM), vec![operation_selector("get")]));
+    barred.assign_subject("alice", forbid(nm(TEAM), vec![operation_selector("get")]));
     assert_eq!(get(barred), Some(Code::PermissionDenied));
 }
 
@@ -130,8 +135,8 @@ fn a_miss_is_reported_only_to_a_caller_who_could_see_every_candidate() {
 fn a_miss_does_not_reveal_whether_a_private_rule_exists() {
     let latest = [alias("companies/A/teams/B/widgets/latest", None)];
     let open = || {
-        let mut policy = Policy::empty();
-        policy.assign("alice", permit(nm(TEAM), vec![operation_selector("get")]));
+        let mut policy = Policy::new();
+        policy.assign_subject("alice", permit(nm(TEAM), vec![operation_selector("get")]));
         policy.boundaries.push(Boundary {
             key: text("widgets.get"),
             level: pattern(&[
@@ -150,8 +155,8 @@ fn a_miss_does_not_reveal_whether_a_private_rule_exists() {
         nm(WIDGET),
         Selection::Selectors(vec![operation_selector("get")]),
     );
-    rule.private = true;
-    hidden.assign("alice", rule);
+    rule = rule.private();
+    hidden.assign_subject("alice", rule);
     let body = || bytes_field(1, b"companies/A/teams/B/widgets/latest");
     for policy in [open(), hidden] {
         assert_eq!(
@@ -163,8 +168,8 @@ fn a_miss_does_not_reveal_whether_a_private_rule_exists() {
 
 #[test]
 fn an_upsert_through_an_alias_names_only_the_update() {
-    let mut policy = Policy::empty();
-    policy.assign(
+    let mut policy = Policy::new();
+    policy.assign_subject(
         "alice",
         permit(nm(TEAM), vec![operation_selector("update")]),
     );
@@ -178,8 +183,8 @@ fn an_upsert_through_an_alias_names_only_the_update() {
     )
     .err()
     .expect("create is missing");
-    assert_eq!(status.permission.as_bytes(), b"widgets.update");
-    assert_eq!(status.resource.as_bytes(), supplied.as_bytes());
+    assert_eq!(status.permission().as_bytes(), b"widgets.update");
+    assert_eq!(status.resource().as_bytes(), supplied.as_bytes());
 
     // Written directly, the denial names the derived parent and its key.
     let status = run(
@@ -190,8 +195,8 @@ fn an_upsert_through_an_alias_names_only_the_update() {
     )
     .err()
     .expect("create is missing");
-    assert_eq!(status.permission.as_bytes(), b"widgets.create");
-    assert_eq!(status.resource.as_bytes(), TEAM.as_bytes());
+    assert_eq!(status.permission().as_bytes(), b"widgets.create");
+    assert_eq!(status.resource().as_bytes(), TEAM.as_bytes());
 }
 
 #[test]
@@ -199,25 +204,33 @@ fn an_anchor_below_an_alias_is_canonical_and_needs_every_step_visible() {
     let server = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
     let supplied = "companies/A/teams/mine/widgets/w1";
     let ask = |own_resource| {
-        let mut team = mine();
-        team.own_resource = own_resource;
-        team.readable_now = false;
+        let team = Alias::Resolved {
+            supplied: nm("companies/A/teams/mine"),
+            target: nm(TEAM),
+            visibility: if own_resource {
+                Visibility::OwnResource
+            } else {
+                Visibility::Hidden
+            },
+        };
         server
-            .query_permission_contexts(
-                &caller(),
+            .pin(&caller(), "r1")
+            .unwrap()
+            .query_with_aliases(
                 &query_for(&[supplied], Profile::GrantShaped),
                 &snapshot_current("v1:auth:1:1", 100),
                 &[team],
             )
-            .ok()
             .expect("the query is valid")
+            .into_parts()
+            .0
             .contexts
     };
     let contexts = ask(true);
     assert_eq!(contexts.len(), 1);
-    assert_eq!(contexts[0].anchor.to_bytes(), WIDGET.as_bytes());
+    assert_eq!(contexts[0].anchor.as_str(), WIDGET);
     assert_eq!(
-        contexts[0].requested_anchors[0].to_bytes(),
+        contexts[0].requested_anchors[0].as_str().as_bytes(),
         supplied.as_bytes()
     );
     assert!(ask(false).is_empty());
@@ -226,8 +239,8 @@ fn an_anchor_below_an_alias_is_canonical_and_needs_every_step_visible() {
 #[test]
 fn a_conditional_rule_its_subject_cannot_name_shows_nowhere() {
     let updater = || {
-        let mut policy = Policy::empty();
-        policy.assign(
+        let mut policy = Policy::new();
+        policy.assign_subject(
             "alice",
             permit(Name::root(), vec![operation_selector("update")]),
         );
@@ -238,23 +251,22 @@ fn a_conditional_rule_its_subject_cannot_name_shows_nowhere() {
             nm("companies/A"),
             Selection::Selectors(vec![operation_selector("update")]),
         );
-        rule.predicate = Some(text("suspended"));
+        rule = rule.when("suspended").unwrap();
         rule
     };
     // A policy write refuses the rule: its condition would reveal it (§3.6).
     let mut stored = updater();
-    stored.assign("alice", suspended());
+    stored.assign_subject("alice", suspended());
     assert_eq!(
-        Server::register(
+        authz::store::Store::new(
             suite_catalog(),
             stored,
             Projection::Indexed {
                 maximum: Profile::ScopedClaims,
                 descendant_budget: None,
-            },
-            Handlers::none(),
-            ErrorPolicy::FailClosed,
+            }
         )
+        .and_then(|store| Server::register(store, Handlers::none(), ErrorPolicy::FailClosed))
         .err(),
         Some(PolicyError::InvalidPrivacy)
     );
@@ -262,18 +274,19 @@ fn a_conditional_rule_its_subject_cannot_name_shows_nowhere() {
     let answer = |hidden: bool| {
         let mut caller = caller();
         if hidden {
-            caller.grants.push(suspended());
+            caller =
+                caller.with_grants(authz::server::ResolvedGrants::Supplement(vec![suspended()]));
         }
-        let response = indexed(updater())
+        let output = indexed(updater())
             .query_permission_contexts(
                 &caller,
                 &query_for(&["companies/A/teams/B/widgets/w1"], Profile::ScopedClaims),
                 &snapshot_current("v1:auth:1:1", 100),
-                &[],
             )
-            .ok()
             .expect("the query is valid");
-        let _ = encode_response_protobuf(&response);
+        assert_eq!(output.alerts().len(), usize::from(hidden));
+        let response = output.into_parts().0;
+        let _ = response.encode_protobuf();
         response
             .key_sets
             .iter()
@@ -285,9 +298,106 @@ fn a_conditional_rule_its_subject_cannot_name_shows_nowhere() {
 }
 
 #[test]
+fn operator_diagnostics_survive_both_stages_but_are_not_wire_data() {
+    let mut actor = caller();
+    let mut hidden = forbid(nm("companies/A/teams/C"), vec![operation_selector("get")]);
+    hidden = hidden.when("suspended").unwrap();
+    actor = actor.with_grants(authz::server::ResolvedGrants::Supplement(vec![
+        hidden.clone(),
+    ]));
+    let server = indexed(viewer_policy(nm(TEAM)));
+    let check = |alerts: &[authz::policy::Alert]| {
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].key(), "widgets.get");
+        assert_eq!(alerts[0].scope().as_str(), "companies/A/teams/C");
+    };
+    let query = |actor: &authz::server::Caller| {
+        server.query_permission_contexts(
+            actor,
+            &query_for(&[TEAM], Profile::GrantShaped),
+            &snapshot_current("v1:auth:1:1", 100),
+        )
+    };
+    let output = query(&actor).unwrap();
+    check(output.alerts());
+    let control = query(&caller()).unwrap();
+    assert!(control.alerts().is_empty());
+    assert_eq!(
+        output.response().encode_protobuf(),
+        control.response().encode_protobuf()
+    );
+
+    let get = |actor: &authz::server::Caller, target| {
+        server
+            .pin(actor, "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_GET, bytes_field(1, target)).as_call()))
+    };
+    let denial = get(&actor, OTHER.as_bytes()).err().unwrap();
+    check(denial.alerts());
+    assert!(denial.wire_eq(&get(&caller(), OTHER.as_bytes()).err().unwrap()));
+    for row in [member(), authz::server::Presence::Absent] {
+        let step = get(&actor, WIDGET.as_bytes()).unwrap();
+        check(step.alerts());
+        let Step::Pending(read) = step else {
+            panic!("expected a read")
+        };
+        check(read.alerts());
+        match read.resume(authz::server::Evidence::Row(observation(
+            &nm(WIDGET),
+            "r1",
+            row,
+        ))) {
+            Ok(outcome) => check(outcome.alerts()),
+            Err(status) => {
+                assert_eq!(status.code(), Code::NotFound);
+                check(status.alerts());
+            }
+        }
+    }
+    actor = actor.with_grants(authz::server::ResolvedGrants::Supplement(vec![
+        hidden,
+        permit(nm("undeclared/x"), vec![read_selector()]),
+    ]));
+    let fault = query(&actor).err().unwrap();
+    check(&fault.alerts);
+    assert_eq!(fault.kind, authz::context::ContextError::Fault);
+    check(get(&actor, WIDGET.as_bytes()).err().unwrap().alerts());
+}
+
+#[test]
+fn in_place_hints_preserve_the_parent_but_cannot_repair_an_unmatched_path() {
+    use authz::client::{AliasHint, Offer, Verdict};
+    let mut policy = viewer_policy(Name::root());
+    policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("update")]),
+    );
+    let client = client_with_root_snapshot(&indexed(policy));
+    let advice = client.at(ts(1_000, 0));
+    let latest = "companies/A/teams/B/widgets/latest";
+    assert!(matches!(
+        advice.offer_with_aliases(
+            call(SUITE_UPDATE, update_body(latest, &[], None, true)).as_call(),
+            &Ceiling::Unrestricted,
+            &[AliasHint::InPlace(nm(latest))],
+        ),
+        Ok(Offer::Atomic(Verdict::DenyPolicy))
+    ));
+    let path = "companies/A/teams/mine/gadgets/w1";
+    assert!(matches!(
+        advice.offer_with_aliases(
+            call(SUITE_GET, bytes_field(1, path.as_bytes())).as_call(),
+            &Ceiling::Unrestricted,
+            &[AliasHint::InPlace(nm("companies/A/teams/mine"))],
+        ),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+}
+
+#[test]
 fn a_client_never_advises_an_unresolved_alias_from_its_spelling() {
-    use authz::client::{Offer, Verdict};
-    let latest = [alias("companies/A/teams/B/widgets/latest", None)];
+    use authz::client::{AliasHint, Offer, Verdict};
+    let latest = [AliasHint::InPlace(nm("companies/A/teams/B/widgets/latest"))];
     let request = call(
         SUITE_GET,
         bytes_field(1, b"companies/A/teams/B/widgets/latest"),
@@ -295,7 +405,8 @@ fn a_client_never_advises_an_unresolved_alias_from_its_spelling() {
     let advise = |policy: Policy| {
         let client = client_with_root_snapshot(&indexed(policy));
         client
-            .offer_with_aliases(&request, &Ceiling::Unrestricted, ts(1_000, 0), &latest)
+            .at(ts(1_000, 0))
+            .offer_with_aliases(request.as_call(), &Ceiling::Unrestricted, &latest)
             .ok()
     };
     assert!(matches!(
@@ -303,10 +414,49 @@ fn a_client_never_advises_an_unresolved_alias_from_its_spelling() {
         Some(Offer::Atomic(Verdict::Allow))
     ));
     let mut partial = viewer_policy(Name::root());
-    partial.assign("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
+    partial.assign_subject("alice", forbid(nm(WIDGET), vec![operation_selector("get")]));
     assert!(matches!(
         advise(partial),
         Some(Offer::Atomic(Verdict::Unloaded))
+    ));
+
+    // Even a root allow cannot justify guessing the range.
+    let client = client_with_root_snapshot(&indexed(viewer_policy(Name::root())));
+    let unknown = [AliasHint::Unknown(nm("companies/A/teams/B/widgets/latest"))];
+    assert!(matches!(
+        client.at(ts(1_000, 0)).offer_with_aliases(
+            request.as_call(),
+            &Ceiling::Unrestricted,
+            &unknown
+        ),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+
+    // Both IDs must widen: a forbid on w1 under a different team matters.
+    let mut policy = viewer_policy(Name::root());
+    policy.assign_subject(
+        "alice",
+        forbid(
+            nm("companies/A/teams/C/widgets/w1"),
+            vec![operation_selector("get")],
+        ),
+    );
+    let client = client_with_root_snapshot(&indexed(policy));
+    let both = [
+        AliasHint::InPlace(nm("companies/A/teams/mine")),
+        AliasHint::InPlace(nm("companies/A/teams/mine/widgets/latest")),
+    ];
+    assert!(matches!(
+        client.at(ts(1_000, 0)).offer_with_aliases(
+            call(
+                SUITE_GET,
+                bytes_field(1, b"companies/A/teams/mine/widgets/latest")
+            )
+            .as_call(),
+            &Ceiling::Unrestricted,
+            &both
+        ),
+        Ok(Offer::Atomic(Verdict::Unloaded))
     ));
 }
 
@@ -315,17 +465,12 @@ fn client_with_root_snapshot(server: &Server) -> authz::client::Client {
     let mut client = client_for(suite_catalog(), authz::client::Retention::Multi);
     let (query, ticket) = client
         .dispatch(vec![Name::root()], Profile::ScopedClaims)
-        .ok()
         .expect("dispatch");
     let response = server
-        .query_permission_contexts(
-            &caller(),
-            &query,
-            &snapshot_current("v1:auth:1:1", 2_000),
-            &[],
-        )
-        .ok()
-        .expect("root snapshot");
-    assert!(client.receive(ticket, &response, ts(1_000, 0)).accepted);
+        .query_permission_contexts(&caller(), &query, &snapshot_current("v1:auth:1:1", 2_000))
+        .expect("root snapshot")
+        .into_parts()
+        .0;
+    assert!(client.receive(ticket, &response, ts(1_000, 0)).accepted());
     client
 }

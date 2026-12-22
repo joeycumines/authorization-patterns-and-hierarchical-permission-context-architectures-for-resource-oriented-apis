@@ -1,79 +1,71 @@
 module
-public import AuthzProof.PlanUnique
-public import AuthzProof.CatalogReady
-public import AuthzProof.BinaryExact
+public import AuthzProof.BinderBody
+public import AuthzProof.BinderText
 
-/-! Binding a request of an interpreted method returns what the contract's rules say of its body, and nothing else. -/
+/-! From a wire body to the plan consumed by the interceptor. The body law
+    leaves only the decoded-message plan judgment and ProtoJSON law as inputs. -/
 
 @[expose] public section
-open Aeneas.Bounded authz Std.Do
-
-set_option linter.deprecated.syntax false
-set_option linter.deprecated false
-
+open Aeneas.Bounded authz
 namespace AuthzProof.PlanLaw
-open Triple
-open Answer (Means BodyPlan Unique bound)
-open BindingParts (Ready)
+open Binder
 
-theorem patterned {d : descriptor.Method} (ready : Ready d) : PlanExact.Patterned d :=
-  ⟨fun r h => (ready.requirements r h).regular, fun w h => (ready.writer w h).regular, ready.regular,
-    fun b p h k => (ready.batch b h).regular p k⟩
+abbrev BodyPlan (json : BodyMeaning) (plans : MessagePlan) : Enforcement.Binding :=
+  Binder.BodyPlan json RootText plans
 
-/-- A body means at most one message. -/
-theorem means_unique {s d body m m'} (h : Means s d body m) (k : Means s d body m') : m = m' := by
-  cases body with
-  | Protobuf b =>
-    have a := (BinaryRules.decode_exact s d (alloc.vec.Vec.deref b) m).mpr h
-    have b := (BinaryRules.decode_exact s d (alloc.vec.Vec.deref b) m').mpr k
-    rw [a] at b; cases b; rfl
-  | ProtoJson => simp only [Means] at h k; rw [h] at k; cases k; rfl
+theorem body_readable {c : descriptor.Catalog} {d : descriptor.Method} {call : request.Call}
+    {json : BodyMeaning} {m : request.Message}
+    (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m)
+    (reads : ReadsBody json c.schema d call m) : Readable m := by
+  unfold ReadsBody at reads
+  cases encoding : call.encoding
+  · rw [encoding] at reads
+    exact readable_binary ((BinaryRules.decode_exact c.schema d call.body m).mpr reads)
+  · rw [encoding] at reads
+    exact jsonTree encoding m reads
 
-/-- Binding follows the rules. -/
-theorem binds {s : descriptor.schema.Schema} {d : descriptor.Method} {body : request.Body} {aliases : Slice alias.Alias} {r}
-    (ready : Ready d) (run : request.bind_with_aliases s d body aliases = .ok r) : BodyPlan s d body aliases.val (bound r) := by
-  have plans := fun {m p} (h : request.bind_message_with_aliases d m aliases = .ok p) =>
-    of_ok (PlanExact.bind_message_any m d aliases (patterned ready)) trivial h
-  unfold request.bind_with_aliases at run
-  cases body with
-  | Protobuf b =>
-    obtain ⟨o, decoded, run⟩ := Follow.passed run
-    cases o with
-    | Err e =>
-      obtain ⟨_, f, run⟩ := Follow.passed run; cases f; cases run
-      exact (BinaryRules.refuse_exact _ _ _).mp ⟨e, decoded⟩
-    | Ok m =>
-      obtain ⟨_, f, run⟩ := Follow.passed run; cases f
-      obtain ⟨p, planned, run⟩ := Follow.passed run
-      cases run; exact ⟨m, (BinaryRules.decode_exact _ _ _ _).mp decoded, plans planned⟩
-  | ProtoJson b =>
-    obtain ⟨o, decoded, run⟩ := Follow.passed run
-    cases o with
-    | Err e =>
-      obtain ⟨_, f, run⟩ := Follow.passed run; cases f; cases run
-      intro m h; simp only [Means] at h; rw [decoded] at h; cases h
-    | Ok m =>
-      obtain ⟨_, f, run⟩ := Follow.passed run; cases f
-      obtain ⟨p, planned, run⟩ := Follow.passed run
-      cases run; exact ⟨m, decoded, plans planned⟩
+theorem bind_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
+    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : Slice alias.Alias)
+    (json : BodyMeaning) (plans : MessagePlan)
+    (jsonExact : call.encoding = .ProtoJson →
+      Gives Enforcement.Decoded (request.json.decode c.schema d call.body) (DecodedAs (json c.schema d call.body)))
+    (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m)
+    (messageExact : SchemaRules.SmallMethod d → ∀ m, Readable m →
+      Gives Eq (request.bind_message_with_aliases d m (.Verified aliases)) (plans d m aliases)) :
+    Gives Enforcement.Decoded (request.bind_with_aliases c d call (.Verified aliases))
+      (BodyPlan json plans c d call aliases) := by
+  exact bind_exact_between live d call aliases json RootText plans jsonExact
+    (fun m hm => messageExact (facts.methods d mem) m (body_readable jsonTree hm))
+    (fun _ hm _ _ _ _ res _ _ field => chosen_text live (body_readable jsonTree hm) res field)
 
-/-- The rules allow a body one outcome. -/
-theorem BodyPlan.unique {s d body aliases} : Unique (BodyPlan s d body aliases) := by
-  rintro (_ | p) (_ | q) h k
-  · rfl
-  · obtain ⟨m, hm, _⟩ := k; exact (h m hm).elim
-  · obtain ⟨m, hm, _⟩ := h; exact (k m hm).elim
-  · obtain ⟨m, hm, hp⟩ := h; obtain ⟨m', hm', hq⟩ := k
-    cases means_unique hm hm'
-    rw [PlanUnique.Plans.unique hp hq]
+structure PlanInput (p : request.Plan) : Prop where
+  operation : ∀ c ∈ p.operation.val, Enforcement.CheckInput c
+  items : ∀ i ∈ p.items.val, ∀ c ∈ i.checks.val, Enforcement.CheckInput c
+  blank : ∀ i, p.blank = some i → ∀ c ∈ i.checks.val, Enforcement.CheckInput c
+  parent : ∀ c, p.parent = some c → Enforcement.CheckInput c
+  target : ∀ n, p.target = some (.Concrete n) → Canonical n
+  itemTargets : ∀ i ∈ p.items.val, ∀ n, i.address = some (.Concrete n) → Canonical n
 
-/-- **Binding is exact.** On every body it returns a result, and that result holds `o` exactly when the rules give `o`. -/
-theorem bind_exact {s : descriptor.schema.Schema} {d : descriptor.Method} {body : request.Body} {aliases : Slice alias.Alias}
-    (ready : Ready d) (names : RequestAddress.Aliases aliases.val) (o) :
-    (∃ r, request.bind_with_aliases s d body aliases = .ok r ∧ bound r = o) ↔ BodyPlan s d body aliases.val o := by
-  obtain ⟨q, run, _⟩ := total_iff.mp (BindingTotal.bind_with_aliases_spec s d body aliases) ⟨ready, names⟩
-  constructor
-  · rintro ⟨r, run, rfl⟩; exact binds ready run
-  · exact fun h => ⟨q, run, BodyPlan.unique _ _ (binds ready run) h⟩
+theorem finalized_input {c d m base p} {text : TextRead} (h : Finalized text c d m base p)
+    (ready : PlanInput base) : PlanInput p := by
+  cases address : d.address with
+  | none =>
+    simp only [Finalized, address] at h
+    exact h.symm ▸ ready
+  | some a =>
+    simp only [Finalized, address] at h
+    rcases h with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩
+    · exact ⟨ready.operation, ready.items, ready.blank, ready.parent, ready.target, ready.itemTargets⟩
+    · exact ready
+
+theorem body_plan_input {json : BodyMeaning} {plans : MessagePlan} {c d call aliases p}
+    (h : BodyPlan json plans c d call aliases (some p))
+    (inputs : ∀ m, ReadsBody json c.schema d call m → ∀ base, plans d m aliases base → PlanInput base) :
+    PlanInput p := by
+  obtain ⟨m, reads, base, made, final⟩ := h
+  exact finalized_input final (inputs m reads base made)
+
+#print axioms bind_exact
+#print axioms body_plan_input
 
 end AuthzProof.PlanLaw

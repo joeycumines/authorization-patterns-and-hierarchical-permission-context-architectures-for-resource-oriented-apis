@@ -41,7 +41,9 @@ theorem parse_oversized (bytes : Slice Std.U8) (response : Bool)
     json.parse bytes response = .ok (.Err .TooLarge) := by
   unfold json.parse json.max_bytes
   simp only [bind_ok]
-  have hgt : bytes.len > (⟨4194304, by decide⟩ : Std.Usize) := big
+  have hgt : bytes.len > (⟨4194304, by decide⟩ : Std.Usize) := by
+    change 4194304 < bytes.len.val
+    simpa using big
   rw [ite_eq_left hgt]
 
 theorem parse_invalid_utf8 (bytes : Slice Std.U8) (response : Bool)
@@ -49,16 +51,13 @@ theorem parse_invalid_utf8 (bytes : Slice Std.U8) (response : Bool)
     json.parse bytes response = .ok (.Err .InvalidUtf8) := by
   unfold json.parse json.max_bytes
   simp only [bind_ok]
-  have hle : ¬ (bytes.len > (⟨4194304, by decide⟩ : Std.Usize)) := Nat.not_lt_of_ge fits
+  have hle : ¬ (bytes.len > (⟨4194304, by decide⟩ : Std.Usize)) := by
+    change ¬ 4194304 < bytes.len.val
+    simpa using fits
   rw [ite_eq_right hle]
-  obtain ⟨ok, hok, hiff⟩ := utf8Test bytes
-  rw [hok]
-  have hfalse : ok = false := by
-    cases ok
-    · rfl
-    · exact (bad (hiff.mp rfl)).elim
-  subst hfalse
-  rfl
+  rcases core.str.converts.from_utf8_spec bytes with ⟨_,ok⟩ | ⟨_,err,_⟩
+  · exact (bad ok).elim
+  rw [err]; rfl
 
 section Closed
 
@@ -83,7 +82,7 @@ private theorem parse_number_reduce :
 private theorem parse_surrogate_pair_reduce :
     -- "\uD83D\uDE00" -> UTF-8 F0 9F 98 80 (😀)
     json.parse (Str.ofBytes [34, 92, 117, 68, 56, 51, 68, 92, 117, 68, 69, 48, 48, 34]).bytes false =
-      .ok (.Ok ⟨⟨[.String (Str.ofBytes [240, 159, 152, 128]).bytes], by decide⟩,
+      .ok (.Ok ⟨⟨[.String (Str.ofBytes [240, 159, 152, 128])], by decide⟩,
         ⟨0, by decide⟩⟩) := rfl
 
 private theorem parse_malformed_reduce :

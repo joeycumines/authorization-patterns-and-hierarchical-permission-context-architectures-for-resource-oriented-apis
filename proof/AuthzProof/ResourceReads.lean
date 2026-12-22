@@ -56,8 +56,34 @@ theorem passed {x : Result (Ans Unit)} {P : Ans Unit → Prop} {V : γ → Ans �
 
 /-! ## Resources -/
 
-theorem strings_fact {r : Record} {n ts} (e : descriptor.record.Record.strings r n = .ok (.Ok ts)) (small : Small r) : ∀ t ∈ ts.val, Short t :=
-  Triple.of_ok (strings_spec r n small) trivial e _ rfl
+theorem strings_fact {r : Record} {n ts} (e : descriptor.record.Record.strings r n = .ok (.Ok ts)) (small : Small r) : ∀ t ∈ ts.val,
+      Short t ∧ Utf8Valid t.bytes.val := by
+  obtain ⟨values,read,out⟩ := (Record.strings_exact ..).mp e
+  rw [out]
+  have hall := CatalogSize.readings_text_bound read (L := limit) (by
+    intro f hf; exact small _ (List.mem_filter.mp hf).1)
+  intro t mem
+  refine ⟨hall _ mem, ?_⟩
+  obtain ⟨i,lt,rfl⟩ := List.mem_iff_getElem.mp mem
+  have field := List.getElem?_eq_getElem (show i < (Record.occurrences r.fields.val n).length by
+    rw [← read.length_eq]; exact lt)
+  exact (read.atIndex field (List.getElem?_eq_getElem lt)).2
+
+private theorem when_parsed {t : Str} (input : Short t ∧ Utf8Valid t.bytes.val)
+    {V : γ → Ans β → Prop} {g : PatternAnswer Pattern → Result γ} {Q : Pattern → Ans β → Prop}
+    (ok : ∀ p, PatternDecl t (.Ok p) → Gives V (g (.Ok p)) (Q p))
+    (err : ∀ e, ∃ c, g (.Err e) = .ok c ∧ V c (.Err .InvalidPattern)) :
+    Gives V (domain.Pattern.parse t >>= g) (Then (DeclaredPattern t) Q) := by
+  obtain ⟨r,_,eq,rfl,uniq⟩ := pattern_gives input.2 (Nat.le_trans input.1 (by decide : limit ≤ Storage.userEnd))
+  rw [eq,bind_ok]
+  cases r with
+  | Ok p =>
+    apply (ok p ((uniq _).mpr rfl)).same
+    intro b
+    simp [Then,DeclaredPattern,uniq]
+  | Err e =>
+    obtain ⟨c,ran,v⟩ := err e
+    exact ⟨_,_,ran,v,fun b => by simp [Then,DeclaredPattern,uniq]⟩
 
 
 theorem distinct_gives (r : Resource) (rs : Slice Resource) : Gives Eq (descriptor.geometry.Resource.check_distinct r rs) (DistinctFrom r rs.val) := by
@@ -70,24 +96,24 @@ theorem texts_gives (r n) : Gives Eq (descriptor.record.Record.strings r n) (Rec
   of_iff ((Record.strings_total r n).imp fun _ h => h.1) (Record.strings_exact r n)
 
 /-- What reading the patterns makes of them. -/
-def Whole (message type api noun plural field : Text) (ps : Vec Pattern) : Resource :=
-  { message, service := api, noun, name_field := if field.val = [] then nameWord else field, resource_type := type, plural, patterns := ps }
+def Whole (message type api noun plural field : Str) (ps : Vec Pattern) : Resource :=
+  { message, service := api, noun, name_field := if field.bytes.val = [] then nameWord else field, resource_type := type, plural, patterns := ps }
 
-theorem patterns_give {message type api noun plural field : Text} {parts : Vec Text} (hp : parts.val = [api, noun]) (texts : List Text)
-    (short : ∀ t ∈ texts, Short t) (few : texts.length ≤ 64) :
+theorem patterns_give {message type api noun plural field : Str} {parts : Vec Str} (hp : parts.val = [api, noun]) (texts : List Str)
+    (short : ∀ t ∈ texts, Short t ∧ Utf8Valid t.bytes.val) (few : texts.length ≤ 64) :
     Gives Eq (descriptor.geometry.Resource.read_optional_loop0 ⟨texts⟩ message type parts plural field (alloc.vec.Vec.new _))
       (Goes PatternNext (fun ps => Ok (Whole message type api noun plural field ps)) (alloc.vec.Vec.new _) texts) := by
   refine each (body := fun x => descriptor.geometry.Resource.read_optional_loop0.body message type parts plural field x.1 x.2)
-    (fun xs s => s.val.length + xs.length ≤ 64 ∧ ∀ t ∈ xs, Short t) (fun s _ => ?_) (fun t ts s inv => ⟨?_, ?_⟩) texts _ ⟨by simpa using few, short⟩
+    (fun xs s => s.val.length + xs.length ≤ 64 ∧ ∀ t ∈ xs, Short t ∧ Utf8Valid t.bytes.val) (fun s _ => ?_) (fun t ts s inv => ⟨?_, ?_⟩) texts _ ⟨by simpa using few, short⟩
   · refine known rfl (known (textClone _) (known (index_known (x := api) (by simp [hp])) (known (textClone _) (known (index_known (x := noun) (by simp [hp])) (known (textClone _) (known (textIsEmpty _) ?_))))))
-    by_cases none : field.val = []
-    · refine becomes (ite_eq_left (by simpa using none)) (known (textFrom _) ?_)
+    by_cases none : field.bytes.val = []
+    · refine becomes (ite_eq_left (by simpa using none)) (known rfl ?_)
       exact becomes (y := .ok (.done (.Ok (Whole message type api noun plural field s)))) (by simp [Whole, none, nameWord]) (ret (.done rfl))
     · refine becomes (ite_eq_right (by simpa using none)) ?_
       exact becomes (y := .ok (.done (.Ok (Whole message type api noun plural field s)))) (by simp [Whole, none]) (ret (.done rfl))
   · have big : 100 < UScalarTy.Usize.size := by decide
     have := inv.1; simp at this
-    refine known rfl (tries (pattern_gives (inv.2 t (by simp))) (fun p _ => ?_) (by passes))
+    refine known rfl (known rfl (when_parsed (inv.2 t (by simp)) (fun p _ => ?_) (fun _ => ⟨_, rfl, .err rfl⟩)))
     exact tries (apart_gives _ _) (fun _ _ => push_gives (by dsimp only; omega) fun _ _ => ret .on) (by passes)
   · intro s' h
     obtain ⟨_, _, h⟩ := Then.ok h
@@ -107,11 +133,12 @@ macro "read_rest" small:term:max hv:term:max : tactic => `(tactic| (
   exact patterns_give $hv texts.val (strings_fact read $small)
     (by rw [Record.strings_length read]; omega)))
 
-theorem resource_gives (message : Text) {option : Record} (fit : Fit option) (required : Bool) :
+theorem resource_gives (message : Str) {option : Record} (fit : Fit option) (required : Bool) :
     Gives Eq (descriptor.geometry.Resource.read_optional message option required) (ResourceDecl message option required) := by
   refine tries (string_gives _ _) (fun type ht => ?_) (by passes)
   have short : Short type := string_fact (((string_gives _ _).iff _).mpr ht) fit.small
-  refine parts_gives (Nat.lt_of_le_of_lt (Nat.succ_le_succ short) (by decide)) fun v _ => ?_
+  refine known (show alloc.string.String.deref type = .ok type from rfl) ?_
+  refine parts_gives (Record.StringMeaning.valid ht) (Nat.lt_of_le_of_lt (Nat.succ_le_succ short) (by decide)) fun v _ => ?_
   rcases hv : v.val with _ | ⟨api, _ | ⟨noun, _ | ⟨z, zs⟩⟩⟩
   · exact becomes (ite_eq_left (by have : alloc.vec.Vec.len v ≠ ⟨2, by decide⟩ := fun h => by have := congrArg UScalar.val h; simp [hv] at this
                                    simpa using this)) (refuses _)
@@ -119,10 +146,10 @@ theorem resource_gives (message : Text) {option : Record} (fit : Fit option) (re
                                    simpa using this)) (refuses _)
   · refine becomes (ite_eq_right (by have : alloc.vec.Vec.len v = ⟨2, by decide⟩ := UScalar.val_inj (by simp [hv])
                                      simp [this])) ?_
-    change Gives Eq _ (Pick (Service.Dns api ∧ Ceiling.Title noun.val) _ _)
+    change Gives Eq _ (Pick (Service.Dns api ∧ Ceiling.Title noun.bytes.val) _ _)
     obtain ⟨d, ed, hd⟩ := Service.dns api
-    obtain ⟨t, et, hT⟩ := Ceiling.type_noun noun
-    refine known (index_known (x := api) (by simp [hv])) (known ed ?_)
+    obtain ⟨t, et, hT⟩ := Ceiling.type_noun noun.bytes
+    refine known (index_known (x := api) (by simp [hv])) (known rfl (known ed ?_))
     cases d with
     | false => rw [pick_false (fun h => by simpa using hd.mpr h.1)]; exact refuses _
     | true =>
@@ -133,33 +160,35 @@ theorem resource_gives (message : Text) {option : Record} (fit : Fit option) (re
     rw [pick_true ⟨hd.mp rfl, hT.mp rfl⟩]
     refine tries (string_gives _ _) (fun plural _ => ?_) (by passes)
     obtain ⟨c, ec, hc⟩ := Authoring.lower_camel_total plural
-    have some : c = true → plural.val ≠ [] := fun h e => by have := hc.mp h; unfold Authoring.LowerCamel at this; rw [e] at this; exact this
     cases required with
     | true =>
-      refine known ec ?_
+      refine known rfl (known ec ?_)
       cases c with
       | false => rw [pick_false (by rintro (h | ⟨h, _⟩); exact absurd (hc.mpr h.1) (by simp); cases h)]; exact refuses _
       | true =>
-        refine known rfl (known (textIs _ _) ?_)
-        by_cases word : plural.val = serviceWord
+        refine known rfl (known (string_test _ _) ?_)
+        open_join checkWord
+        rw [matched]; unfold checkWord
+        by_cases word : plural.bytes.val = serviceWord
         · rw [pick_false (by rintro (h | ⟨h, _⟩); exact h.2 word; cases h)]
           exact becomes (ite_eq_left (decide_eq_true word)) (refuses _)
         · rw [pick_true (.inl ⟨hc.mp rfl, word⟩)]
-          refine becomes (ite_eq_right (mt of_decide_eq_true word)) (known (textIsEmpty _) (becomes (ite_eq_right (by simpa using some rfl)) ?_))
-          refine known rfl (known (textIs _ _) (becomes (ite_eq_right (mt of_decide_eq_true word)) ?_))
+          refine becomes (ite_eq_right (mt of_decide_eq_true word)) ?_
           read_rest (fit.small) hv
     | false =>
       refine known (textIsEmpty _) ?_
-      by_cases none : plural.val = []
+      by_cases none : plural.bytes.val = []
       · rw [pick_true (.inr ⟨rfl, none⟩)]
         refine becomes (ite_eq_left (decide_eq_true none)) ?_
         read_rest (fit.small) hv
-      · refine becomes (ite_eq_right (by simpa using none)) (known ec ?_)
+      · refine becomes (ite_eq_right (by simpa using none)) (known rfl (known ec ?_))
         cases c with
         | false => rw [pick_false (by rintro (h | ⟨_, h⟩); exact absurd (hc.mpr h.1) (by simp); exact none h)]; exact refuses _
         | true =>
-          refine known rfl (known (textIs _ _) ?_)
-          by_cases word : plural.val = serviceWord
+          refine known rfl (known (string_test _ _) ?_)
+          open_join checkWord
+          rw [matched]; unfold checkWord
+          by_cases word : plural.bytes.val = serviceWord
           · rw [pick_false (by rintro (h | ⟨_, h⟩); exact h.2 word; exact none h)]
             exact becomes (ite_eq_left (decide_eq_true word)) (refuses _)
           · rw [pick_true (.inl ⟨hc.mp rfl, word⟩)]
@@ -168,4 +197,6 @@ theorem resource_gives (message : Text) {option : Record} (fit : Fit option) (re
   · exact becomes (ite_eq_left (by have : alloc.vec.Vec.len v ≠ ⟨2, by decide⟩ := fun h => by have := congrArg UScalar.val h; simp [hv] at this
                                    simpa using this)) (refuses _)
 
+#print axioms resource_gives
+#print axioms distinct_gives
 end AuthzProof.SchemaRules

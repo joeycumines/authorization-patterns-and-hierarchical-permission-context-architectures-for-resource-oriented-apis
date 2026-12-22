@@ -3,8 +3,32 @@
 //! the field's type is known. Uses an explicit stack so neither parsing
 //! nor dropping needs recursion.
 
-use crate::Text;
-use crate::name::valid_utf8;
+pub(crate) mod scalar;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+/// Default ProtoJSON spelling of a field identifier. Only ASCII `_`
+/// and the first lowercase letter after it participate in case mapping.
+pub(crate) fn field_name(name: &str) -> String {
+    let mut word = Vec::new();
+    let mut upper = false;
+    for &byte in name.as_bytes() {
+        if byte == b'_' {
+            upper = true;
+        } else {
+            if upper && matches!(byte, b'a'..=b'z') {
+                word.push(byte - 32);
+            } else {
+                word.push(byte);
+            }
+            upper = false;
+        }
+    }
+    match String::from_utf8(word) {
+        Ok(word) => word,
+        Err(_) => String::from(name),
+    }
+}
 
 pub(crate) fn max_bytes() -> usize {
     4_194_304
@@ -28,9 +52,9 @@ pub(crate) enum Value {
     Null,
     Bool(bool),
     Number(Vec<u8>),
-    String(Text),
+    String(String),
     Array(Vec<usize>),
-    Object(Vec<(Text, usize)>),
+    Object(Vec<(String, usize)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +72,8 @@ pub(crate) enum Error {
 enum Container {
     Array(Vec<usize>),
     Object {
-        members: Vec<(Text, usize)>,
-        key: Option<Text>,
+        members: Vec<(String, usize)>,
+        key: Option<String>,
     },
 }
 
@@ -62,6 +86,32 @@ fn skip_space(bytes: &[u8], mut at: usize) -> usize {
         at += 1;
     }
     at
+}
+
+fn hex_nibble(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
+pub(crate) fn push_json_string(out: &mut Vec<u8>, text: &[u8]) {
+    out.push(b'"');
+    for &b in text {
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            0..=31 => {
+                out.extend_from_slice(b"\\u00");
+                out.push(hex_nibble(b / 16));
+                out.push(hex_nibble(b % 16));
+            }
+            _ => out.push(b),
+        }
+    }
+    out.push(b'"');
 }
 
 fn hex_digit(b: u8) -> Option<u32> {
@@ -110,7 +160,7 @@ fn push_utf8(out: &mut Vec<u8>, code: u32) {
     }
 }
 
-fn parse_string(bytes: &[u8], start: usize) -> Result<(usize, Text), Error> {
+fn parse_string(bytes: &[u8], start: usize) -> Result<(usize, String), Error> {
     if start >= bytes.len() || bytes[start] != b'"' {
         return Err(Error::Syntax);
     }
@@ -119,7 +169,7 @@ fn parse_string(bytes: &[u8], start: usize) -> Result<(usize, Text), Error> {
     while at < bytes.len() {
         let b = bytes[at];
         if b == b'"' {
-            let Ok(text) = Text::parse(&out) else {
+            let Ok(text) = String::from_utf8(out) else {
                 return Err(Error::InvalidUtf8);
             };
             return Ok((at + 1, text));
@@ -265,7 +315,7 @@ pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
     if bytes.len() > max_bytes() {
         return Err(Error::TooLarge);
     }
-    if !valid_utf8(bytes) {
+    if let Err(_) = core::str::from_utf8(bytes) {
         return Err(Error::InvalidUtf8);
     }
     let array_limit = if response {
@@ -344,8 +394,8 @@ pub(crate) fn parse(bytes: &[u8], response: bool) -> Result<Document, Error> {
                     Value::Bool(false)
                 } else {
                     let end = scan_number(bytes, at)?;
-                    let (prefix, _) = bytes.split_at(end);
-                    let (_, raw) = prefix.split_at(at);
+                    let (_, tail) = bytes.split_at(at);
+                    let (raw, _) = tail.split_at(end - at);
                     at = end;
                     Value::Number(raw.to_vec())
                 };

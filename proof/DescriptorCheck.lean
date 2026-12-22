@@ -1,5 +1,7 @@
 import Generated
 import Lean
+import AuthzProof.KernelReduction
+import AuthzProof.ComputationAudit
 
 /-!
 Run from proof/ with `lake env lean -s 262144 DescriptorCheck.lean`.
@@ -31,7 +33,12 @@ def resource : wire.Field := ⟨⟨1, by decide⟩, .Bytes ⟨octets 15671 1007,
 def behavior : wire.Field := ⟨⟨1, by decide⟩, .Bytes ⟨octets 16681 484, by decide +kernel⟩⟩
 def widgets : wire.Field := ⟨⟨1, by decide⟩, .Bytes ⟨octets 17168 782, by decide +kernel⟩⟩
 
-theorem check_descriptor : wire.decode input .Descriptor =
-  .ok (.Ok ⟨[descriptor, annotations, resource, behavior, widgets], by decide⟩) := rfl
+def decode := wire.decode input .Descriptor
+kernel_reduction check_descriptor : decode =
+  .ok (.Ok ⟨[descriptor, annotations, resource, behavior, widgets], by decide⟩)
 
 #print axioms check_descriptor
+run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``decode])
+set_option pp.deepTerms true in
+set_option pp.maxSteps 3000000 in
+#reduce (implicits := true) decode

@@ -8,13 +8,13 @@ fn archetypes_fixture_interprets_all_twelve_patterns() {
         "widgets.v1.WidgetService",
     );
     assert_eq!(
-        catalog.service().map(|s| s.as_bytes().to_vec()),
+        catalog.api_service().map(|s| s.as_bytes().to_vec()),
         Some(b"widgets.example".to_vec())
     );
     let rpcs: Vec<Vec<u8>> = catalog
         .methods()
         .iter()
-        .map(|method| method.rpc.as_bytes().to_vec())
+        .map(|method| method.rpc().as_bytes().to_vec())
         .collect();
     for suffix in [
         "/GetWidget",
@@ -57,12 +57,12 @@ fn archetypes_fixture_interprets_all_twelve_patterns() {
     let search = catalog
         .method("widgets.v1.WidgetService/SearchWidgets")
         .expect("SearchWidgets");
-    assert!(search.item_filter.is_some());
+    assert!(search.item_filter().is_some());
     assert_eq!(
         catalog
             .method("google.longrunning.Operations/GetOperation")
             .expect("imported GetOperation")
-            .effect,
+            .effect(),
         authz::descriptor::MethodEffect::ReadOnly
     );
 }
@@ -113,23 +113,23 @@ fn service_root_requirement_uses_service_type_and_root_pattern() {
     let method = catalog
         .method("widgets.v1.WidgetService/ExportAuditLog")
         .expect("ExportAuditLog");
-    let requirement = &method.requirements[0];
+    let requirement = &method.requirements()[0];
     assert_eq!(
-        requirement.permission.key.as_bytes(),
+        requirement.permission().key().as_bytes(),
         b"service.exportAuditLog"
     );
     assert_eq!(
-        requirement.permission.resource_type.as_bytes(),
+        requirement.permission().resource_type().as_bytes(),
         b"widgets.example/service"
     );
-    assert!(matches!(requirement.binding.target, Target::Root));
-    assert_eq!(requirement.binding.patterns.len(), 1);
-    assert!(requirement.binding.patterns[0].atoms.is_empty());
+    assert!(matches!(requirement.binding().target(), Target::Root));
+    assert_eq!(requirement.binding().patterns().len(), 1);
+    assert!(requirement.binding().patterns()[0].atoms().is_empty());
     let key = catalog.key("service.exportAuditLog").expect("root key");
     assert_eq!(
-        key.permission.resource_type.as_bytes(),
+        key.permission().resource_type().as_bytes(),
         b"widgets.example/service"
     );
-    assert_eq!(key.patterns.len(), 1);
-    assert!(key.patterns[0].atoms.is_empty());
+    assert_eq!(key.patterns().len(), 1);
+    assert!(key.patterns()[0].atoms().is_empty());
 }

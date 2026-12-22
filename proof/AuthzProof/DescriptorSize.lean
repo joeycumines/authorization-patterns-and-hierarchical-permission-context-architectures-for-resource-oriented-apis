@@ -1,7 +1,7 @@
 module
 public import AuthzProof.RequestTree
-public import AuthzProof.SchemaTotalBound
-public import AuthzProof.ClientGatewayLaws
+public import AuthzProof.DescriptorLimits
+public import AuthzProof.DescriptorFrames
 public import AuthzProof.Follow
 
 /-! Every text, option value and annotation read from a descriptor is at most
@@ -13,43 +13,7 @@ set_option linter.deprecated.syntax false
 namespace AuthzProof.DescriptorSize
 open Triple RequestTree Follow
 
-/-- The most bytes a descriptor may have. -/
-abbrev limit : Nat := 16777216
-
-/-- A text no longer than a descriptor. -/
-def Short (t : name.Text) : Prop := t.val.length ≤ limit
-
-/-- A record whose values are no longer than a descriptor. -/
-def Small (r : descriptor.record.Record) : Prop :=
-  ∀ f ∈ r.fields.val, ∀ b, f.value = .Bytes b → b.val.length ≤ limit
-
-/-- A record read from one value. -/
-def Parsed (r : descriptor.record.Record) : Prop := Small r ∧ r.fields.val.length ≤ limit
-
 theorem whatever {α : Type} (x : Aeneas.Bounded.Result α) : ⦃⌜True⌝⦄ x ⦃⇓? _ => ⌜True⌝⦄ := any x
-
-theorem cost_le {fs : List wire.Field} : ∀ {f}, f ∈ fs →
-    SchemaTotalBound.fieldCost f ≤ SchemaTotalBound.allCost fs := by
-  induction fs with
-  | nil => intro f h; cases h
-  | cons x xs ih =>
-    intro f h
-    rw [SchemaTotalBound.allCost_cons]
-    rcases List.mem_cons.mp h with rfl | h
-    · exact Nat.le_add_right _ _
-    · exact Nat.le_trans (ih h) (Nat.le_add_left _ _)
-
-theorem count_le (fs : List wire.Field) : fs.length ≤ SchemaTotalBound.allCost fs := by
-  induction fs with
-  | nil => exact Nat.zero_le _
-  | cons x xs ih =>
-    rw [SchemaTotalBound.allCost_cons, List.length_cons]
-    have : 1 ≤ SchemaTotalBound.fieldCost x := by
-      unfold SchemaTotalBound.fieldCost; split <;> omega
-    omega
-
-theorem empty_small : Small { fields := alloc.vec.Vec.new wire.Field } := by
-  intro f h; simp at h
 
 theorem parse_spec (s : Slice Std.U8) :
     ⦃⌜True⌝⦄ descriptor.record.Record.parse s ⦃⇓? r => ⌜∀ x, r = .Ok x → Parsed x⌝⦄ := by
@@ -84,7 +48,7 @@ theorem no_bytes (a b) : (Str.ofBytes [] a b).bytes.val = [] := rfl
 theorem string_spec (r : descriptor.record.Record) (n : Std.U32) (small : Small r) :
     ⦃⌜True⌝⦄ descriptor.record.Record.string r n ⦃⇓? o => ⌜∀ t, o = .Ok t → Short t⌝⦄ := by
   have walk := loop_partial
-    (body := fun (s : core.slice.iter.Iter wire.Field × name.Text) =>
+    (body := fun (s : core.slice.iter.Iter wire.Field × Str) =>
       descriptor.record.Record.string_loop.body n s.1 s.2)
     (fun s => (∀ f ∈ s.1.remaining, f ∈ r.fields.val) ∧ Short s.2)
     (fun o => ∀ t, o = .Ok t → Short t)
@@ -100,7 +64,7 @@ theorem strings_spec (r : descriptor.record.Record) (n : Std.U32) (small : Small
     ⦃⌜True⌝⦄ descriptor.record.Record.strings r n
     ⦃⇓? o => ⌜∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t⌝⦄ := by
   have walk := loop_partial
-    (body := fun (s : core.slice.iter.Iter wire.Field × alloc.vec.Vec name.Text) =>
+    (body := fun (s : core.slice.iter.Iter wire.Field × alloc.vec.Vec Str) =>
       descriptor.record.Record.strings_loop.body n s.1 s.2)
     (fun s => (∀ f ∈ s.1.remaining, f ∈ r.fields.val) ∧ ∀ t ∈ s.2.val, Short t)
     (fun o => ∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t)
@@ -152,7 +116,7 @@ theorem extend_fields_spec (v : alloc.vec.Vec wire.Field) (s : Slice wire.Field)
   refine partial_iff.mpr fun _ w e => ?_
   by_cases room : v.val.length + s.val.length < UScalarTy.Usize.size
   · rw [alloc.vec.Vec.extend_from_slice_of_identity (out := ⟨v.val ++ s.val, by simpa using room⟩)
-      (fun x _ => ClientGatewayLaws.RecordMerged.fieldClone x) room rfl] at e
+      (fun x _ => DescriptorFrames.RecordMerged.fieldClone x) room rfl] at e
     cases e; rfl
   · simp [alloc.vec.Vec.extend_from_slice, room] at e
 
@@ -195,7 +159,7 @@ theorem oneofs_spec (r : descriptor.record.Record) :
       (_ : ∀ t ∈ names.val, Short t),
       ⦃⌜True⌝⦄ descriptor.schema.fields.oneofs_loop from' names
       ⦃⇓? o => ⌜∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t⌝⦄ := fun from' small names short => loop_partial
-    (body := fun (s : core.slice.iter.Iter descriptor.record.Record × alloc.vec.Vec name.Text) =>
+    (body := fun (s : core.slice.iter.Iter descriptor.record.Record × alloc.vec.Vec Str) =>
       descriptor.schema.fields.oneofs_loop.body s.1 s.2)
     (fun s => (∀ x ∈ s.1.remaining, Small x) ∧ ∀ t ∈ s.2.val, Short t)
     (fun o => ∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t)
@@ -209,15 +173,11 @@ theorem oneofs_spec (r : descriptor.record.Record) :
 
 
 
-instance : Carry (Option name.Text) := ⟨fun x => ∀ t, x = some t → Short t⟩
+instance : Carry (Option Str) := ⟨fun x => ∀ t, x = some t → Short t⟩
 
-theorem string_fact {r : descriptor.record.Record} {n t} (e : descriptor.record.Record.string r n = .ok (.Ok t))
-    (small : Small r) : Short t := of_ok (string_spec r n small) trivial e _ rfl
 theorem merged_fact {r x : descriptor.record.Record} {n}
     (e : descriptor.record.Record.merged r n = .ok (.Ok x)) : Small x :=
   of_ok (merged_spec r n) trivial e _ rfl
-theorem local_fact {r : descriptor.record.Record} {t} (e : descriptor.schema.local r = .ok (.Ok t))
-    (small : Small r) : Short t := of_ok (local_spec r small) trivial e _ rfl
 theorem index_fact {v : Slice α} {i : Std.Usize} {x} (e : Slice.index_usize v i = .ok x) : x ∈ v.val := by
   obtain ⟨h, rfl⟩ := Slice.index_usize_eq_ok_iff.mp e
   exact List.getElem_mem h

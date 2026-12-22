@@ -29,48 +29,48 @@ inductive Chars : Bool → List Std.U8 → List (Std.U8 × Bool) → Prop
   | byte {q b s c} : b ≠ Tick → (q = true ∨ b ≠ Dot) → Chars q s c → Chars q (b :: s) ((b, q) :: c)
 
 /-- One segment. A star between backticks is a map key spelled `*`, not a wildcard, and keeps its backticks. -/
-def Segment (s : List Std.U8) (t : name.Text) : Prop :=
-  ∃ c, Chars false s c ∧ c ≠ [] ∧ Utf8Valid t.val ∧
-    t.val = if c = [(Star, true)] then [Tick, Star, Tick] else c.map (·.1)
+def Segment (s : List Std.U8) (t : Str) : Prop :=
+  ∃ c, Chars false s c ∧ c ≠ [] ∧ Utf8Valid t.bytes.val ∧
+    t.bytes.val = if c = [(Star, true)] then [Tick, Star, Tick] else c.map (·.1)
 
-inductive Path : List Std.U8 → List name.Text → Prop
+inductive Path : List Std.U8 → List Str → Prop
   | last {s t} : Segment s t → Path s [t]
   | more {s t rest ts} : Segment s t → Path rest ts → Path (s ++ Dot :: rest) (t :: ts)
 
-def Wild (t : name.Text) : Prop := t.val = [Star]
+def Wild (t : Str) : Prop := t.bytes.val = [Star]
 
 /-! ## Places in the resource -/
 
 /-- Field `at_` of message type `i`. -/
-def Holds (ms : List Members) (i at_ : Nat) (m : guards.Member) : Prop :=
+def Holds (ms : List Members) (i at_ : Nat) (m : descriptor.WriteField) : Prop :=
   ∃ members, ms[i]? = some members ∧ members.val[at_]? = some m
 
-def Names (t : name.Text) (m : guards.Member) : Prop := Wild t ∨ m.name = t
+def Names (t : Str) (m : descriptor.WriteField) : Prop := Wild t ∨ m.name = t
 
 /-- Where the next segment is read: as a field of a message type, or as the key of an element of it. -/
 inductive Place
   | message (i : Nat)
   | element (i : Nat)
 
-def into (m : guards.Member) (c : Std.Usize) : Place := if m.collection then .element c.val else .message c.val
+def into (m : descriptor.WriteField) (c : Std.Usize) : Place := if m.collection then .element c.val else .message c.val
 
-inductive Step (ms : List Members) : Place → name.Text → Place → Prop
+inductive Step (ms : List Members) : Place → Str → Place → Prop
   | key {i t} : Step ms (.element i) t (.message i)
   | field {i at_ m t c} : Holds ms i at_ m → Names t m → m.child = some c → Step ms (.message i) t (into m c)
 
 /-- Where a path may stand after these segments. A wildcard leads to several places. -/
-inductive Stands (ms : List Members) : List name.Text → Place → Prop
+inductive Stands (ms : List Members) : List Str → Place → Prop
   | resource : ms ≠ [] → Stands ms [] (.message 0)
   | next {before p t q} : Stands ms before p → Step ms p t q → Stands ms (before ++ [t]) q
 
 /-- The last of these segments named a singular field, which has no elements for a wildcard to match. -/
-def Singular (ms : List Members) (before : List name.Text) : Prop :=
+def Singular (ms : List Members) (before : List Str) : Prop :=
   ∃ init t i at_ m, before = init ++ [t] ∧ Stands ms init (.message i) ∧ Holds ms i at_ m ∧ Names t m ∧
     m.collection = false
 
 /-- A path the grammar reads, with at most eight wildcards and none below a singular field. -/
-def Valid (ms : List Members) (path : name.Text) : Prop :=
-  ∃ ts, Path path.val ts ∧ (ts.filter (fun t => decide (Wild t))).length ≤ 8 ∧
+def Valid (ms : List Members) (path : Str) : Prop :=
+  ∃ ts, Path path.bytes.val ts ∧ (ts.filter (fun t => decide (Wild t))).length ≤ 8 ∧
     ∀ before t after, ts = before ++ t :: after → Wild t → ¬ Singular ms before
 
 /-! ## What a path writes -/
@@ -78,42 +78,42 @@ def Valid (ms : List Members) (path : name.Text) : Prop :=
 /-- Setting field `at_` clears the writable field `other` of the same oneof. -/
 def Clears (ms : List Members) (i at_ other : Nat) : Prop :=
   other ≠ at_ ∧ ∃ m o g, Holds ms i at_ m ∧ Holds ms i other o ∧ m.oneof = some g ∧ o.oneof = some g ∧
-    o.output_only = false
+    o.excluded = false
 
-/-- The rest of a path writes something from here. Naming an output-only field sets nothing; a name the
-    message does not have still counts, so that no path escapes the guards above it. -/
-inductive Writes (ms : List Members) (clears : Bool) : List name.Text → Place → Prop
+/-- The rest of a path writes something from here. Naming an excluded field sets nothing. A name
+    the message does not have still counts, so that no path escapes the guards above it. -/
+inductive Writes (ms : List Members) (clears : Bool) : List Str → Place → Prop
   | ends {p} : Writes ms clears [] p
   | key {t rest i} : Writes ms clears rest (.message i) → Writes ms clears (t :: rest) (.element i)
   | unknown {t rest i} : (∀ at_ m, Holds ms i at_ m → ¬ Names t m) → Writes ms clears (t :: rest) (.message i)
-  | sibling {t rest i at_ m other} : clears = true → Holds ms i at_ m → Names t m → m.output_only = false →
+  | sibling {t rest i at_ m other} : clears = true → Holds ms i at_ m → Names t m → m.excluded = false →
       Clears ms i at_ other → Writes ms clears (t :: rest) (.message i)
-  | leaf {t rest i at_ m} : Holds ms i at_ m → Names t m → m.output_only = false → m.child = none →
+  | leaf {t rest i at_ m} : Holds ms i at_ m → Names t m → m.excluded = false → m.child = none →
       Writes ms clears (t :: rest) (.message i)
-  | through {t rest i at_ m c} : Holds ms i at_ m → Names t m → m.output_only = false → m.child = some c →
+  | through {t rest i at_ m c} : Holds ms i at_ m → Names t m → m.excluded = false → m.child = some c →
       Writes ms clears rest (into m c) → Writes ms clears (t :: rest) (.message i)
 
 /-- The path names field `at_` of message type `i`, and writes it or something inside it. -/
-def Named (ms : List Members) (clears : Bool) (ts : List name.Text) (i at_ : Nat) : Prop :=
+def Named (ms : List Members) (clears : Bool) (ts : List Str) (i at_ : Nat) : Prop :=
   ∃ before t after m, ts = before ++ t :: after ∧ Stands ms before (.message i) ∧ Holds ms i at_ m ∧ Names t m ∧
-    m.output_only = false ∧ (m.child = none ∨ ∃ c, m.child = some c ∧ Writes ms clears after (into m c))
+    m.excluded = false ∧ (m.child = none ∨ ∃ c, m.child = some c ∧ Writes ms clears after (into m c))
 
 /-- The path sets a oneof field, and so clears field `at_` of message type `i`. -/
-def Cleared (ms : List Members) (clears : Bool) (ts : List name.Text) (i at_ : Nat) : Prop :=
+def Cleared (ms : List Members) (clears : Bool) (ts : List Str) (i at_ : Nat) : Prop :=
   clears = true ∧ ∃ before t after named m, ts = before ++ t :: after ∧ Stands ms before (.message i) ∧
-    Holds ms i named m ∧ Names t m ∧ m.output_only = false ∧ Clears ms i named at_
+    Holds ms i named m ∧ Names t m ∧ m.excluded = false ∧ Clears ms i named at_
 
 /-- The path writes the whole of message type `i`: it ends there, or clears a field holding it. -/
-def Fills (ms : List Members) (clears : Bool) (ts : List name.Text) (i : Nat) : Prop :=
+def Fills (ms : List Members) (clears : Bool) (ts : List Str) (i : Nat) : Prop :=
   Stands ms ts (.message i) ∨ Stands ms ts (.element i) ∨
     ∃ k at_ m c, Cleared ms clears ts k at_ ∧ Holds ms k at_ m ∧ m.child = some c ∧ c.val = i
 
 /-! ## What a request writes -/
 
-def GoodMask (ms : List Members) (mask : List name.Text) : Prop := mask.length ≤ 1024 ∧ ∀ p ∈ mask, Valid ms p
+def GoodMask (ms : List Members) (mask : List Str) : Prop := mask.length ≤ 1024 ∧ ∀ p ∈ mask, Valid ms p
 
 section
-variable (op : guards.Write) (ms : List Members) (s : guards.Selection)
+variable (op : descriptor.Write) (ms : List Members) (s : guards.Selection)
 
 /-- The populated fields are written: always by a Create, without a mask by an Update, and beside one by an upsert. -/
 def Populates : Prop :=
@@ -131,18 +131,18 @@ def Everything : Prop :=
 
 /-- The paths that count, and whether setting a oneof field through one clears the others. A Create
     ignores its masks, and has no earlier field to clear. -/
-def Counts (p : name.Text) (clears : Bool) : Prop :=
+def Counts (p : Str) (clears : Bool) : Prop :=
   (op ≠ .Create ∧ clears = true ∧ ∃ mask ∈ s.masks.val, p ∈ mask.val) ∨
   (Populates op s ∧ clears = decide (op ≠ .Create) ∧ ∃ ps, s.populated = some ps ∧ p ∈ ps.val)
 
 /-- Message types written as a whole, with every type below them. -/
 inductive Whole : Nat → Prop
   | everything : Everything op ms s → Whole 0
-  | filled {p clears ts i} : Counts op s p clears → Path p.val ts → Fills ms clears ts i → Whole i
+  | filled {p clears ts i} : Counts op s p clears → Path p.bytes.val ts → Fills ms clears ts i → Whole i
   | inner {i at_ m c} : Whole i → Holds ms i at_ m → m.child = some c → Whole c.val
 
 def Written (i at_ : Nat) : Prop :=
-  Whole op ms s i ∨ ∃ p clears ts, Counts op s p clears ∧ Path p.val ts ∧
+  Whole op ms s i ∨ ∃ p clears ts, Counts op s p clears ∧ Path p.bytes.val ts ∧
     (Named ms clears ts i at_ ∨ Cleared ms clears ts i at_)
 end
 
@@ -151,20 +151,84 @@ noncomputable def firsts : List descriptor.Permission → List descriptor.Permis
   | [] => []
   | p :: ps => p :: (firsts ps).filter fun q => decide (q.key ≠ p.key)
 
-/-- Every guard of the resource with the field it is on, in declaration order. -/
-def declared (ms : List Members) : List ((Nat × Nat) × descriptor.Permission) :=
+/-- A shape's writable fields in declaration order. -/
+def writable (ms : List Members) : List ((Nat × Nat) × descriptor.WriteField) :=
   ms.zipIdx.flatMap fun (members, i) =>
-    members.val.zipIdx.filterMap fun (m, at_) => m.guard.map fun g => ((i, at_), g)
+    members.val.zipIdx.filterMap fun (m, at_) =>
+      if m.excluded then none else some ((i, at_), m)
 
-/-- What a write triggers: the guards on written fields, each key once, and whether a mask is malformed. -/
-structure Triggered (w : guards.Writer) (s : guards.Selection) (r : guards.Writes) : Prop where
+theorem mem_writable_iff {ms : List Members} {i j m} :
+    ((i, j), m) ∈ writable ms ↔ Holds ms i j m ∧ m.excluded = false := by
+  constructor
+  · intro mem
+    obtain ⟨⟨row, r⟩, row_mem, hit⟩ := List.mem_flatMap.mp mem
+    obtain ⟨⟨field, c⟩, field_mem, eq⟩ := List.mem_filterMap.mp hit
+    by_cases skip : field.excluded = true
+    · simp [skip] at eq
+    · simp only [ite_eq_right skip, Option.some.injEq, Prod.mk.injEq] at eq
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := eq
+      exact ⟨⟨row, List.mem_zipIdx_iff_getElem?.mp row_mem, List.mem_zipIdx_iff_getElem?.mp field_mem⟩,
+        Bool.eq_false_iff.mpr skip⟩
+  · rintro ⟨⟨row, row_at, field_at⟩, kept⟩
+    exact List.mem_flatMap.mpr ⟨(row, i), List.mem_zipIdx_iff_getElem?.mpr row_at, List.mem_filterMap.mpr
+      ⟨(m, j), List.mem_zipIdx_iff_getElem?.mpr field_at, by simp [kept]⟩⟩
+
+/-- Every writable guard of the resource with the field it is on, in declaration order. -/
+def declared (ms : List Members) : List ((Nat × Nat) × descriptor.Permission) :=
+  (writable ms).filterMap fun (at_, m) => m.guard.map fun g => (at_, g)
+
+/-- The effective written cells, including cells with no guard. -/
+noncomputable def effective (op : descriptor.Write) (ms : List Members) (s : guards.Selection) :
+    List (Nat × Nat) :=
+  ((writable ms).filter fun f => decide (Written op ms s f.1.1 f.1.2)).map (·.1)
+
+/-- A cell is selected exactly when the write reaches it and the shape does not exclude it. -/
+theorem mem_effective_iff {op ms s i j} :
+    (i, j) ∈ effective op ms s ↔
+      Written op ms s i j ∧ ∃ m, Holds ms i j m ∧ m.excluded = false := by
+  constructor
+  · intro mem
+    obtain ⟨⟨_, m⟩, hit, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨field, reached⟩ := List.mem_filter.mp hit
+    exact ⟨of_decide_eq_true reached, m, mem_writable_iff.mp field⟩
+  · rintro ⟨reached, m, field⟩
+    exact List.mem_map.mpr ⟨((i, j), m), List.mem_filter.mpr
+      ⟨mem_writable_iff.mpr field, decide_eq_true reached⟩, rfl⟩
+
+/-- The effective fields, their guards (each key once), and whether a mask is malformed. -/
+structure Triggered (w : descriptor.Writer) (s : guards.Selection) (r : guards.Writes) : Prop where
   guards : r.guards.val = firsts (((declared w.shape.messages.val).filter fun g =>
     decide (Written w.operation w.shape.messages.val s g.1.1 g.1.2)).map (·.2))
+  fields : (r.fields.val.map fun (i, j) => (i.val, j.val)) = effective w.operation w.shape.messages.val s
   invalid : r.invalid = true ↔ ∃ mask ∈ s.masks.val, ¬ GoodMask w.shape.messages.val mask.val
 
+theorem Triggered.mem_fields_iff {w s r} (h : Triggered w s r) (i j : Std.Usize) :
+    (i, j) ∈ r.fields.val ↔ Written w.operation w.shape.messages.val s i.val j.val ∧
+      ∃ m, Holds w.shape.messages.val i.val j.val m ∧ m.excluded = false := by
+  rw [← mem_effective_iff, ← h.fields]
+  constructor
+  · exact List.mem_map_of_mem
+  · intro hit
+    obtain ⟨⟨i', j'⟩, mem, same⟩ := List.mem_map.mp hit
+    obtain ⟨a, b⟩ := Prod.mk.inj same
+    exact UScalar.val_inj a ▸ UScalar.val_inj b ▸ mem
+
 theorem Triggered.unique {w s a b} (ha : Triggered w s a) (hb : Triggered w s b) : a = b := by
-  obtain ⟨ag, ai⟩ := a; obtain ⟨bg, bi⟩ := b
+  obtain ⟨ag, af, ai⟩ := a; obtain ⟨bg, bf, bi⟩ := b
+  have same := ha.fields.trans hb.fields.symm
+  have injective : ∀ xs ys : List (Std.Usize × Std.Usize),
+      (xs.map fun (i, j) => (i.val, j.val)) = (ys.map fun (i, j) => (i.val, j.val)) → xs = ys := by
+    intro xs
+    induction xs with
+    | nil => intro ys h; simpa using h
+    | cons x xs ih =>
+      rintro (_ | ⟨y, ys⟩) h
+      · simp at h
+      · simp only [List.map_cons, List.cons.injEq] at h
+        have head := Prod.ext (UScalar.val_inj (congrArg Prod.fst h.1)) (UScalar.val_inj (congrArg Prod.snd h.1))
+        rw [head, ih ys h.2]
+  have fg : af = bf := Slice.val_inj (injective _ _ same)
   have h : ai = bi := Bool.eq_iff_iff.mpr (ha.invalid.trans hb.invalid.symm)
-  cases Slice.val_inj (ha.guards.trans hb.guards.symm); cases h; rfl
+  cases Slice.val_inj (ha.guards.trans hb.guards.symm); cases fg; cases h; rfl
 
 end AuthzProof.GuardRules

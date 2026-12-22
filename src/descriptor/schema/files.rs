@@ -1,23 +1,23 @@
 use super::fields::Features;
-use super::{
-    Error, File, Record, Rpc, Schema, Service, Text, contains, identifier, local, type_name,
-};
+use super::{Error, File, Record, Rpc, Schema, Service, identifier, local, type_name};
 use crate::wire::{self, Value};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 fn revision(r: &Record) -> Result<bool, Error> {
     let syntax = r.string(12)?;
     let edition = r.integer(14);
-    if syntax.is(b"proto2")
+    if syntax.as_str() == "proto2"
         || (syntax.is_empty() && edition.is_none())
         || matches!(edition, Some(900 | 998))
     {
         return Err(Error::UnsupportedProto2);
     }
-    if syntax.is(b"proto3") && edition.is_none() {
+    if syntax.as_str() == "proto3" && edition.is_none() {
         return Ok(true);
     }
     // The released Editions in descriptor.proto at protoc 37.0.
-    if syntax.is(b"editions") && matches!(edition, Some(1000..=1002)) {
+    if syntax.as_str() == "editions" && matches!(edition, Some(1000..=1002)) {
         return Ok(false);
     }
     Err(Error::UnsupportedEdition)
@@ -78,7 +78,7 @@ impl File {
     }
 
     fn check_metamodel(&self, record: &Record) -> Result<(), Error> {
-        if !self.package.is(b"google.protobuf")
+        if !matches!(self.package.as_str(), "google.protobuf")
             || !self.dependencies.is_empty()
             || !self.option_dependencies.is_empty()
             || record.has_bytes(6)
@@ -89,7 +89,7 @@ impl File {
         let mut names = Vec::new();
         for message in record.messages(4)?.iter() {
             let name = local(message)?;
-            if contains(&names, &name) {
+            if names.contains(&name) {
                 return Err(Error::InvalidMetamodel);
             }
             names.push(name);
@@ -97,35 +97,35 @@ impl File {
         check_metamodel_names(&names)
     }
 
-    fn ready(&self, resolved: &[Text]) -> bool {
+    fn ready(&self, resolved: &[String]) -> bool {
         resolved_all(&self.dependencies, resolved)
             && resolved_all(&self.option_dependencies, resolved)
     }
 }
 
-fn resolved_all(dependencies: &[Text], resolved: &[Text]) -> bool {
+fn resolved_all(dependencies: &[String], resolved: &[String]) -> bool {
     for dependency in dependencies {
-        if !contains(resolved, dependency) {
+        if !resolved.contains(dependency) {
             return false;
         }
     }
     true
 }
 
-fn check_metamodel_names(names: &[Text]) -> Result<(), Error> {
-    if !contains(names, &Text::from("FileDescriptorSet"))
-        || !contains(names, &Text::from("FileDescriptorProto"))
-        || !contains(names, &Text::from("DescriptorProto"))
-        || !contains(names, &Text::from("FieldDescriptorProto"))
-        || !contains(names, &Text::from("FeatureSet"))
-        || !contains(names, &Text::from("FileOptions"))
-        || !contains(names, &Text::from("MessageOptions"))
-        || !contains(names, &Text::from("FieldOptions"))
-        || !contains(names, &Text::from("OneofOptions"))
-        || !contains(names, &Text::from("EnumOptions"))
-        || !contains(names, &Text::from("EnumValueOptions"))
-        || !contains(names, &Text::from("ServiceOptions"))
-        || !contains(names, &Text::from("MethodOptions"))
+fn check_metamodel_names(names: &[String]) -> Result<(), Error> {
+    if !names.contains(&String::from("FileDescriptorSet"))
+        || !names.contains(&String::from("FileDescriptorProto"))
+        || !names.contains(&String::from("DescriptorProto"))
+        || !names.contains(&String::from("FieldDescriptorProto"))
+        || !names.contains(&String::from("FeatureSet"))
+        || !names.contains(&String::from("FileOptions"))
+        || !names.contains(&String::from("MessageOptions"))
+        || !names.contains(&String::from("FieldOptions"))
+        || !names.contains(&String::from("OneofOptions"))
+        || !names.contains(&String::from("EnumOptions"))
+        || !names.contains(&String::from("EnumValueOptions"))
+        || !names.contains(&String::from("ServiceOptions"))
+        || !names.contains(&String::from("MethodOptions"))
     {
         return Err(Error::InvalidMetamodel);
     }
@@ -137,7 +137,7 @@ fn methods(record: &Record) -> Result<Vec<Rpc>, Error> {
     let mut names = Vec::new();
     for m in record.messages(2)?.iter() {
         let name = local(m)?;
-        if contains(&names, &name) {
+        if names.contains(&name) {
             return Err(Error::DuplicateSymbol);
         }
         names.push(name.clone());
@@ -162,7 +162,7 @@ impl Schema {
         }
         // descriptor.proto is the metamodel. Never install any of its
         // declarations in the namespace used by application type lookup.
-        if file.name.is(b"google/protobuf/descriptor.proto") {
+        if matches!(file.name.as_str(), "google/protobuf/descriptor.proto") {
             file.check_metamodel(&r)?;
         } else {
             let proto3 = revision(&r)?;
@@ -175,9 +175,9 @@ impl Schema {
         Ok(())
     }
 
-    fn read_services(&mut self, file: usize, package: &Text, r: &Record) -> Result<(), Error> {
+    fn read_services(&mut self, file: usize, package: &String, r: &Record) -> Result<(), Error> {
         for service in r.messages(6)?.iter() {
-            let name = package.qualified(&local(service)?);
+            let name = super::super::qualified(package, &local(service)?);
             self.check_symbol(&name)?;
             self.services.push(Service {
                 file,
@@ -189,9 +189,9 @@ impl Schema {
         Ok(())
     }
 
-    fn resolve_ready(&self, resolved: &mut Vec<Text>) {
+    fn resolve_ready(&self, resolved: &mut Vec<String>) {
         for file in self.files.iter() {
-            if !contains(resolved, &file.name) && file.ready(resolved) {
+            if !resolved.contains(&file.name) && file.ready(resolved) {
                 resolved.push(file.name.clone());
             }
         }
@@ -219,19 +219,23 @@ mod tests {
 
     #[test]
     fn real_files_with_their_extension_definitions() {
-        let schema = Schema::decode(include_bytes!("../../../tests/fixtures/get.pb")).unwrap();
+        let schema = Schema::decode(
+            include_bytes!("../../../tests/fixtures/get.pb"),
+            crate::descriptor::AuthzExtensions::REFERENCE,
+        )
+        .unwrap();
         let service = schema
-            .service(&Text::from("widgets.v1.WidgetService"))
+            .service(&String::from("widgets.v1.WidgetService"))
             .unwrap();
         assert_eq!(service.methods.len(), 1);
-        assert!(service.methods[0].name.is(b"GetWidget"));
+        assert!(service.methods[0].name.as_str() == "GetWidget");
         let request = schema
-            .message(&Text::from("widgets.v1.GetWidgetRequest"))
+            .message(&String::from("widgets.v1.GetWidgetRequest"))
             .unwrap();
-        assert!(request.field(1).unwrap().name.is(b"name"));
+        assert!(request.field(1).unwrap().name.as_str() == "name");
         assert!(
             schema
-                .message(&Text::from("google.protobuf.FieldOptions"))
+                .message(&String::from("google.protobuf.FieldOptions"))
                 .is_none()
         );
         let extension = schema
@@ -239,18 +243,26 @@ mod tests {
             .iter()
             .find(|e| e.field.number == 51001)
             .unwrap();
-        assert!(extension.target.is(b"google.protobuf.MethodOptions"));
-        assert!(extension.field.name.is(b"method"));
+        assert!(extension.target.as_str() == "google.protobuf.MethodOptions");
+        assert!(extension.field.name.as_str() == "method");
     }
 
     #[test]
     fn reject_legacy_default_and_truncated_nested_message() {
         assert_eq!(
-            Schema::decode(&[10, 3, 10, 1, b'x']).err(),
+            Schema::decode(
+                &[10, 3, 10, 1, b'x'],
+                crate::descriptor::AuthzExtensions::REFERENCE
+            )
+            .err(),
             Some(Error::UnsupportedProto2)
         );
         assert_eq!(
-            Schema::decode(&[10, 2, 10, 1]).err(),
+            Schema::decode(
+                &[10, 2, 10, 1],
+                crate::descriptor::AuthzExtensions::REFERENCE
+            )
+            .err(),
             Some(Error::MalformedDescriptor)
         );
     }

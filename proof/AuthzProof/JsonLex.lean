@@ -1,8 +1,6 @@
 module
 public import AuthzProof.JsonGrammar
 public import AuthzProof.Json
-public import AuthzProof.RequestTree
-public import AuthzProof.PlanPaths
 public import AuthzProof.Follow
 
 /-! The parser steps over exactly the spaces and digits of the grammar, and reads the signs and exponent of a number by it. -/
@@ -14,7 +12,17 @@ open scoped Classical
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.JsonRules
-open Triple RequestTree
+open Triple
+
+private theorem at_any (bytes : Slice Std.U8) (i : Std.Usize) :
+    ⦃⌜True⌝⦄ Slice.index_usize bytes i ⦃⇓? b => ⌜bytes.val[i.val]? = some b⌝⦄ :=
+  partial_iff.mpr fun _ _ e => by
+    obtain ⟨inside, rfl⟩ := Slice.index_usize_eq_ok_iff.mp e
+    exact List.getElem?_eq_getElem inside
+
+private theorem add_any (a b : Std.Usize) :
+    ⦃⌜True⌝⦄ (a + b : Result Std.Usize) ⦃⇓? c => ⌜c.val = a.val + b.val⌝⦄ :=
+  partial_iff.mpr fun _ _ e => UScalar.add_eq_ok_iff.mp e
 
 /-! ## Places in the text -/
 
@@ -51,17 +59,17 @@ theorem digits_any (bytes : Slice Std.U8) (start : Std.Usize) :
     ⟨⟨Nat.le_refl _, id, rfl⟩, rfl⟩
   rintro i ⟨⟨on, inside, _⟩, same⟩
   unfold json.scan_number_loop0.body
-  returned [PlanPaths.at_any]
+  mvcgen [-Triple.slice_index_spec, -Triple.add_spec, at_any, add_any]
   · rename_i lt b lo hi h j hj _
     rw [cons_at h, digits_hit ⟨lo, hi⟩, ← hj] at same
-    have lt : i.val < bytes.val.length := lt
+    have lt : i.val < bytes.val.length := ShapeBound.below.mp lt
     exact ⟨⟨by omega, fun _ => by omega, rfl⟩, same⟩
   · rename_i lt b lo hi h _
     exact ⟨on, inside, by rw [same, cons_at h, digits_miss fun d => hi d.2]⟩
   · rename_i lt b lo h _
     exact ⟨on, inside, by rw [same, cons_at h, digits_miss fun d => lo d.1]⟩
   · rename_i lt _
-    have lt : ¬ i.val < bytes.val.length := lt
+    have lt : ¬ i.val < bytes.val.length := mt ShapeBound.below.mpr lt
     exact ⟨on, inside, by rw [same, List.drop_eq_nil_iff.mpr (by omega)]; rfl⟩
 
 theorem space_any (bytes : Slice Std.U8) (start : Std.Usize) :
@@ -76,15 +84,15 @@ theorem space_any (bytes : Slice Std.U8) (start : Std.Usize) :
     ⟨⟨Nat.le_refl _, id, rfl⟩, rfl⟩
   rintro i ⟨⟨on, inside, _⟩, same⟩
   unfold json.skip_space_loop.body
-  returned [PlanPaths.at_any, space]
+  mvcgen [-Triple.slice_index_spec, -Triple.add_spec, at_any, add_any, space]
   · rename_i lt b h r yes hr j hj _
     rw [cons_at h, trim_hit (hr.mp yes), ← hj] at same
-    have lt : i.val < bytes.val.length := lt
+    have lt : i.val < bytes.val.length := ShapeBound.below.mp lt
     exact ⟨⟨by omega, fun _ => by omega, rfl⟩, same⟩
   · rename_i lt b h r no hr _
     exact ⟨on, inside, by rw [same, cons_at h, trim_miss fun d => no (hr.mpr d)]⟩
   · rename_i lt _
-    have lt : ¬ i.val < bytes.val.length := lt
+    have lt : ¬ i.val < bytes.val.length := mt ShapeBound.below.mpr lt
     exact ⟨on, inside, by rw [same, List.drop_eq_nil_iff.mpr (by omega)]; rfl⟩
 
 /-! ## Numbers -/
@@ -181,7 +189,6 @@ theorem fraction_bad (h : l[i]? = some b) (n : b.val = 46) (e : j = i + 1) (g : 
 theorem exponent_out (h : ¬ i < l.length) : ExponentAt l i i := .none fun _ _ e => by rw [off_end h] at e; cases e
 theorem exponent_none (h : l[i]? = some b) (n : b.val ≠ 101) (n' : b.val ≠ 69) : ExponentAt l i i :=
   .none fun _ _ e => head_at h e ▸ ⟨n, n'⟩
-theorem mark_le (g : MarkAt l i j) (h : i ≤ l.length) (k : j ≤ i + 1) (b : i ≤ j) : j ≤ l.length ∨ j = l.length + 1 := by omega
 theorem exponent_some (h : l[i]? = some b) (n : b.val = 101 ∨ b.val = 69) (e : j = i + 1) (s : MarkAt l j k) (inside : k ≤ l.length)
     (g : DigitsAt l k m) (ne : m ≠ k) : ExponentAt l i m := by
   have q := moved g inside ne
@@ -225,7 +232,7 @@ theorem pass {a : β} {k : β → Result α} (h : Meets Q (k a)) : Meets Q (.ok 
 theorem read {k : Std.U8 → Result α} (h : ∀ b, bytes.val[i.val]? = some b → Meets Q (k b)) :
     Meets Q (Slice.index_usize bytes i >>= k) := fun r e => by
   obtain ⟨b, e', e⟩ := Follow.passed e
-  exact h b (of_ok (PlanPaths.at_any _ _) trivial e') r e
+  exact h b (of_ok (at_any _ _) trivial e') r e
 theorem next {one : 1 < UScalarTy.Usize.size} {k : Std.Usize → Result α} (h : ∀ j, j.val = i.val + 1 → Meets Q (k j)) :
     Meets Q (i + (⟨1, one⟩ : Std.Usize) >>= k) := fun r e => by
   obtain ⟨j, e', e⟩ := Follow.passed e
@@ -286,10 +293,10 @@ theorem mark_block {α : Type} {Q : α → Prop} {bytes : Slice Std.U8} {q : Std
     | exact absurd rfl ‹¬ true = true›
     | exact absurd ‹false = true› Bool.false_ne_true
     | (rename_i lt _ _ h _ j e
-       have lt : q.val < bytes.val.length := lt
+       have lt : q.val < bytes.val.length := ShapeBound.below.mp lt
        exact go j (mark_some h (by simp) e) (by omega) (by omega))
     | exact go q (mark_none (by assumption) (val_never (by assumption)) (val_never (by assumption))) (Nat.le_refl _) id
-    | (rename_i lt; exact go q (mark_out lt) (Nat.le_refl _) id)
+    | (rename_i lt; exact go q (mark_out (mt ShapeBound.below.mpr lt)) (Nat.le_refl _) id)
 
 /-- From an `e` on. The translation holds a copy of this for each way to reach it, each with its own loop `f`. -/
 theorem exponent_tail {bytes : Slice Std.U8} {start p j k : Std.Usize} {b : Std.U8} {f} (hf : Steps f)
@@ -344,6 +351,6 @@ theorem sign_block {α : Type} {Q : α → Prop} {bytes : Slice Std.U8} {q : Std
   walk
   · rename_i h e j hj; exact go j (sign_some h (val_of e) hj) (by omega)
   · rename_i h e; exact go q (sign_none h (val_not e)) (Nat.le_refl _)
-  · rename_i lt; exact go q (sign_out lt) (Nat.le_refl _)
+  · rename_i lt; exact go q (sign_out (mt ShapeBound.below.mpr lt)) (Nat.le_refl _)
 
 end AuthzProof.JsonRules

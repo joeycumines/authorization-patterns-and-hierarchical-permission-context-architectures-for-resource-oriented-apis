@@ -1,0 +1,34 @@
+module
+public import AuthzProof.Dispatch
+public import AuthzProof.FailedRequests
+
+/-! Representation of a live handler continuation. An item number always
+    names its original request slot. The effect vector is provisional,
+    not a list of actions the host is yet allowed to perform. -/
+@[expose] public section
+open Aeneas.Bounded authz server.flow
+namespace AuthzProof.Enforcement
+
+structure CheckInput (c : request.Check) : Prop where
+  text : Utf8Valid c.supplied.bytes.val
+  bytes : c.supplied.bytes.val.length ≤ Storage.userEnd
+  key : c.reported.bytes.val.length ≤ Storage.userEnd
+  name : ∀ n, c.address = .Concrete n → Canonical n
+
+def InSlot (n : Nat) (item : Option Std.Usize) :=
+  ∀ i, item = some i → i.val < n
+
+structure TaskSlots (n : Nat) (task : server.flow.Task) : Prop where
+  needs : ∀ need ∈ task.needs.val, InSlot n need.item
+  destination : ∀ p id ps item, task.work = .Destination p id ps item → InSlot n item
+
+structure Aligned (p : Pending) : Prop where
+  order : p.failed_at.val.length = p.statuses.val.length
+  effects : p.statuses.val = [] ∨ p.effects.val.length = p.statuses.val.length
+  tasks : ∀ task ∈ p.tasks.val, TaskSlots p.statuses.val.length task
+
+theorem CheckInput.denial {c} (input : CheckInput c) (domain : Str) :
+    Gives Eq (server.check_denial domain c) (Denial.ForCheck domain c) :=
+  Denial.for_check _ _ input.text input.key input.bytes
+
+end AuthzProof.Enforcement

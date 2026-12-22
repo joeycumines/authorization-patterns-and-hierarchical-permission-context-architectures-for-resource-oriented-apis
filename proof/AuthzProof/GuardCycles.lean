@@ -7,20 +7,20 @@ namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 
 private theorem exists_first {p : α → Prop} {xs : List α}
-    (h : ¬ CatalogInterpret.FirstMatch p xs none) :
-    ∃ x, CatalogInterpret.FirstMatch p xs (some x) := by
+    (h : ¬ Scan.Lookup p xs none) :
+    ∃ x, Scan.Lookup p xs (some x) := by
   induction xs with
-  | nil => exact (h trivial).elim
+  | nil => exact (h (by simp [Scan.Lookup])).elim
   | cons x xs ih =>
     by_cases hit : p x
-    · exact ⟨x, Or.inl ⟨hit, rfl⟩⟩
-    obtain ⟨y, hy⟩ := ih (fun k => h ⟨hit, k⟩)
-    exact ⟨y, Or.inr ⟨hit, hy⟩⟩
+    · exact ⟨x, Scan.First.cons.mpr (.inl ⟨rfl,hit⟩)⟩
+    obtain ⟨y,hy⟩ := ih (fun k => h (by simpa [Scan.Lookup,hit] using k))
+    exact ⟨y, Scan.First.cons.mpr (.inr ⟨hit,hy⟩)⟩
 
-private theorem fields_mem {s : Schema} {out w : Vec Text} {xs : List descriptor.schema.Column}
-    (h : Goes (TargetField s) Ok out xs (.Ok w)) (b : Text) :
+private theorem fields_mem {s : Schema} {out w : Vec Str} {xs : List descriptor.schema.Column}
+    (h : Goes (TargetField s) Ok out xs (.Ok w)) (b : Str) :
     b ∈ w.val ↔ b ∈ out.val ∨ ∃ c ∈ xs, c.kind.val = 11 ∧ c.type_name = some b ∧
-      ∃ m, CatalogInterpret.FirstMatch (fun m : Message => m.name = b) s.messages.val (some m) := by
+      ∃ m, Scan.Lookup (fun m : Message => m.name = b) s.messages.val (some m) := by
   induction xs generalizing out with
   | nil =>
     cases h with
@@ -48,8 +48,8 @@ private theorem fields_mem {s : Schema} {out w : Vec Text} {xs : List descriptor
         cases step
         simp [or_and_right, exists_or, kind]
 
-theorem DirectTargets.mem {s : Schema} {a : Text} {ts : Vec Text}
-    (h : DirectTargets s a (.Ok ts)) (b : Text) : b ∈ ts.val ↔ Target s a b := by
+theorem DirectTargets.mem {s : Schema} {a : Str} {ts : Vec Str}
+    (h : DirectTargets s a (.Ok ts)) (b : Str) : b ∈ ts.val ↔ Target s a b := by
   rcases h with ⟨m, first, go⟩ | ⟨_, bad⟩
   · rw [fields_mem go]
     constructor
@@ -57,11 +57,11 @@ theorem DirectTargets.mem {s : Schema} {a : Text} {ts : Vec Text}
       · cases empty
       exact ⟨m, first, field⟩
     · rintro ⟨m', first', field⟩
-      cases FirstMatch.some_unique first first'
+      cases Option.some.inj (Scan.Lookup.unique first first')
       exact Or.inr field
   · cases bad
 
-private theorem Walk.sound {s : Schema} {a : Text} {q seen i o}
+private theorem Walk.sound {s : Schema} {a : Str} {q seen i o}
     (h : Walk s a q seen i o) (yes : o = .Ok true)
     (paths : ∀ x ∈ q, ∃ b, Target s a b ∧ Reaches s b x) : Recursive s a := by
   induction h with
@@ -79,11 +79,11 @@ private theorem Walk.sound {s : Schema} {a : Text} {q seen i o}
 
 /-- Once the cursor has passed a message, every outgoing edge already
 lands in the queue. At exhaustion this holds for the whole queue. -/
-private theorem Walk.closed {s : Schema} {a : Text} {q seen i o}
+private theorem Walk.closed {s : Schema} {a : Str} {q seen i o}
     (h : Walk s a q seen i o) (no : o = .Ok false)
     (done : ∀ x ∈ q.take i, x ∈ seen)
     (edges : ∀ x ∈ seen, ∀ y, Target s x y → y ∈ q) :
-    ∃ final : List Text, (∀ x ∈ q, x ∈ final) ∧ a ∉ final ∧
+    ∃ final : List Str, (∀ x ∈ q, x ∈ final) ∧ a ∉ final ∧
       ∀ x ∈ final, ∀ y, Target s x y → y ∈ final := by
   induction h with
   | found => cases no
@@ -112,7 +112,7 @@ private theorem Walk.closed {s : Schema} {a : Text} {q seen i o}
     rw [List.take_of_length_le over] at done
     exact ⟨_, fun _ h => h, absent, fun x hx => edges x (done x hx)⟩
 
-private theorem Reaches.closed {s : Schema} {q : List Text} {x y : Text}
+private theorem Reaches.closed {s : Schema} {q : List Str} {x y : Str}
     (h : Reaches s x y) (start : x ∈ q)
     (edges : ∀ x ∈ q, ∀ y, Target s x y → y ∈ q) : y ∈ q := by
   induction h with
@@ -120,7 +120,7 @@ private theorem Reaches.closed {s : Schema} {q : List Text} {x y : Text}
   | step one _ ih => exact ih (edges _ start _ one)
 
 /-- A path has to traverse at least one field to make a type recursive. -/
-theorem recursive_iff {s : Schema} {a : Text} {ts : Vec Text} {answer : Bool}
+theorem recursive_iff {s : Schema} {a : Str} {ts : Vec Str} {answer : Bool}
     (targets : DirectTargets s a (.Ok ts)) (walk : Walk s a ts.val [] 0 (.Ok answer)) :
     answer = true ↔ Recursive s a := by
   constructor
@@ -136,7 +136,7 @@ theorem recursive_iff {s : Schema} {a : Text} {ts : Vec Text} {answer : Bool}
 
 /-- Successful searches decide containment. On failure retain the initial
 lookup error or the exact first error encountered in queue order. -/
-theorem is_recursive_exact (s : Schema) (a : Text)
+theorem is_recursive_exact (s : Schema) (a : Str)
     (few : s.messages.val.length ≤ 1099511627776)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) :
     Gives Eq (descriptor.field_guards.is_recursive s a)

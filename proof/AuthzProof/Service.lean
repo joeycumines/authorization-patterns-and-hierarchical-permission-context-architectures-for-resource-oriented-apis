@@ -30,10 +30,10 @@ def Labels (bytes : List Std.U8) : Prop :=
   ∀ label ∈ bytes.splitOn dot, DnsLabel label
 
 /-- Dots separate DNS labels, and the 253-byte limit includes those dots. -/
-def Dns (s : name.Text) : Prop :=
-  s.val.length ≤ 253 ∧ Labels s.val
+def Dns (s : Str) : Prop :=
+  s.bytes.val.length ≤ 253 ∧ Labels s.bytes.val
 
-theorem Dns.bound {s : name.Text} (h : Dns s) : s.val.length ≤ 253 := h.1
+theorem Dns.bound {s : Str} (h : Dns s) : s.bytes.val.length ≤ 253 := h.1
 
 private theorem LabelPrefix.empty : LabelPrefix [] :=
   ⟨by simp, by simp, by simp⟩
@@ -231,34 +231,36 @@ private theorem dns_runs (xs : List Std.U8) (seen : List Std.U8) (h : LabelPrefi
 
 /-- Total and exact on all modeled texts, including arbitrary malformed bytes.
 `Result.ok` excludes both primitive failure and generated loop exhaustion. -/
-theorem dns (s : name.Text) :
+theorem dns (s : Str) :
     ∃ b, descriptor.geometry.service_name s = .ok b ∧ (b = true ↔ Dns s) := by
   unfold descriptor.geometry.service_name
-  simp only [textAsBytes, bind_ok]
-  by_cases size : s.val.length ≤ 253
-  · rw [ite_eq_right (show ¬ (⟨253, by decide⟩ : Std.Usize) < Slice.len s from Nat.not_lt.mpr size)]
+  simp only [core.str.Str.len, core.str.Str.as_bytes_eq_ok, bind_ok]
+  by_cases size : s.bytes.val.length ≤ 253
+  · rw [ite_eq_right (show ¬ (⟨253, by decide⟩ : Std.Usize) < s.bytes.len from by
+      change ¬ 253 < s.bytes.len.val; simpa using size)]
     rw [into_iter_eq_ok, bind_ok]
-    obtain ⟨_, b, bound, run, spec⟩ := dns_runs s.val [] LabelPrefix.empty
+    obtain ⟨_, b, bound, run, spec⟩ := dns_runs s.bytes.val [] LabelPrefix.empty
     exact ⟨b, run.iterate_eq bound, by simpa [Dns, size] using spec⟩
-  · rw [ite_eq_left (show (⟨253, by decide⟩ : Std.Usize) < Slice.len s from Nat.lt_of_not_ge size)]
+  · rw [ite_eq_left (show (⟨253, by decide⟩ : Std.Usize) < s.bytes.len from by
+      change 253 < s.bytes.len.val; simpa using Nat.lt_of_not_ge size)]
     exact ⟨false, rfl, by simp [Dns, size]⟩
 
-private theorem text_ne (a b : name.Text) :
-    core.cmp.PartialEq.ne.trait_default name.Text.Insts.CoreCmpPartialEqText a b =
+private theorem text_ne (a b : Str) :
+    core.cmp.PartialEq.ne.trait_default alloc.string.PartialEqString a b =
       .ok (decide (a ≠ b)) := by
-  change (name.Text.Insts.CoreCmpPartialEqText.eq a b >>= _) = _
+  change (alloc.string.String.eq a b >>= _) = _
   rw [textEquality]
   by_cases eq : a = b <;> simp [eq]
 
 /-- A common prefix exists only for a nonempty roster of resources, and
 it is the same text on every resource, byte for byte. -/
-def Shared (resources : List descriptor.Resource) (service : name.Text) : Prop :=
+def Shared (resources : List descriptor.Resource) (service : Str) : Prop :=
   resources ≠ [] ∧ ∀ r ∈ resources, r.service = service
 
 private abbrev prefixBody :=
   fun (it, previous) => descriptor.register.service_prefix_loop.body it previous
 
-private theorem prefix_runs (xs : List descriptor.Resource) (previous : name.Text) :
+private theorem prefix_runs (xs : List descriptor.Resource) (previous : Str) :
     ∃ n out, n ≤ xs.length + 1 ∧ Runs prefixBody (⟨xs⟩, some previous) n (.ok out) ∧
       (out = some previous ∧ (∀ r ∈ xs, r.service = previous) ∨
         out = none ∧ ∃ r ∈ xs, r.service ≠ previous) := by
@@ -317,30 +319,30 @@ theorem service_prefix (resources : Slice descriptor.Resource) :
 
 /-- A missing explicit name is a separate case from an invalid one. `Ok none`
 leaves the caller's pure-handler requirement to be checked against its roster. -/
-def ApiNameResult (resources : List descriptor.Resource) (explicit : name.Text) :
-    core.result.Result (Option name.Text) descriptor.RegistrationError → Prop
-  | .Ok none => explicit.val = [] ∧ resources = []
+def ApiNameResult (resources : List descriptor.Resource) (explicit : Str) :
+    core.result.Result (Option Str) descriptor.RegistrationError → Prop
+  | .Ok none => explicit.bytes.val = [] ∧ resources = []
   | .Ok (some s) =>
-      (explicit.val = [] ∧ Shared resources s) ∨
-      (explicit.val ≠ [] ∧ Dns explicit ∧ s = explicit ∧
+      (explicit.bytes.val = [] ∧ Shared resources s) ∨
+      (explicit.bytes.val ≠ [] ∧ Dns explicit ∧ s = explicit ∧
         ∀ p, Shared resources p → explicit = p)
   | .Err .InvalidServiceName =>
-      (explicit.val = [] ∧ resources ≠ [] ∧ ¬ ∃ p, Shared resources p) ∨
-      (explicit.val ≠ [] ∧ (¬ Dns explicit ∨ ∃ p, Shared resources p ∧ explicit ≠ p))
+      (explicit.bytes.val = [] ∧ resources ≠ [] ∧ ¬ ∃ p, Shared resources p) ∨
+      (explicit.bytes.val ≠ [] ∧ (¬ Dns explicit ∨ ∃ p, Shared resources p ∧ explicit ≠ p))
   | .Err _ => False
 
 private theorem slice_empty {α : Type} (s : Slice α) :
     core.slice.Slice.is_empty s = .ok (decide (s.val = [])) := by
-  cases s with
-  | mk xs h => cases xs <;> rfl
+  simp [core.slice.Slice.is_empty]
+  cases s.val <;> simp
 
-private theorem api_name_run (resources : Slice descriptor.Resource) (explicit : name.Text) :
+private theorem api_name_run (resources : Slice descriptor.Resource) (explicit : Str) :
     ∃ out, descriptor.register.api_name resources explicit = .ok out ∧
       ∀ result, out = result ↔ ApiNameResult resources.val explicit result := by
   obtain ⟨p, exec, shared, absent⟩ := service_prefix resources
   unfold descriptor.register.api_name
   rw [exec, bind_ok, textIsEmpty, bind_ok]
-  by_cases empty : explicit.val = []
+  by_cases empty : explicit.bytes.val = []
   · rw [ite_eq_left (decide_eq_true_eq.mpr empty)]
     cases p with
     | none =>
@@ -363,9 +365,9 @@ private theorem api_name_run (resources : Slice descriptor.Resource) (explicit :
       cases result with
       | Ok s => cases s <;> simp [ApiNameResult, empty, noEmpty, ← shared]
       | Err e => cases e <;> simp [ApiNameResult, empty, show ∃ s, Shared _ s from ⟨p, (shared p).mp rfl⟩]
-  · rw [ite_eq_right (show ¬ decide (explicit.val = []) = true by simp [empty])]
+  · rw [ite_eq_right (show ¬ decide (explicit.bytes.val = []) = true by simp [empty])]
     obtain ⟨b, eb, spec⟩ := dns explicit
-    rw [eb, bind_ok]
+    rw [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, eb, bind_ok]
     have success (compatible : ∀ s, Shared resources.val s → explicit = s) (valid : Dns explicit) :
         ∀ result, core.result.Result.Ok (some explicit) = result ↔
           ApiNameResult resources.val explicit result := by
@@ -413,13 +415,13 @@ private theorem api_name_run (resources : Slice descriptor.Resource) (explicit :
         · exact ⟨.Err .InvalidServiceName, by simp [eq],
             refusal (.inr ⟨p, (shared p).mp rfl, eq⟩)⟩
 
-theorem api_name_total (resources : Slice descriptor.Resource) (explicit : name.Text) :
+theorem api_name_total (resources : Slice descriptor.Resource) (explicit : Str) :
     ∃ result, descriptor.register.api_name resources explicit = .ok result := by
   obtain ⟨result, run, _⟩ := api_name_run resources explicit
   exact ⟨result, run⟩
 
-theorem api_name (resources : Slice descriptor.Resource) (explicit : name.Text)
-    (result : core.result.Result (Option name.Text) descriptor.RegistrationError) :
+theorem api_name (resources : Slice descriptor.Resource) (explicit : Str)
+    (result : core.result.Result (Option Str) descriptor.RegistrationError) :
     descriptor.register.api_name resources explicit = .ok result ↔
       ApiNameResult resources.val explicit result := by
   obtain ⟨out, run, exactResult⟩ := api_name_run resources explicit
@@ -428,10 +430,10 @@ theorem api_name (resources : Slice descriptor.Resource) (explicit : name.Text)
 
 /-- Any selected name satisfies the physical bound. Inferred names take
 their bound from the declared resource prefix, already checked by the caller. -/
-theorem api_name_bound {resources : Slice descriptor.Resource} {explicit selected : name.Text}
-    (resourceBounds : ∀ r ∈ resources.val, r.service.val.length ≤ 253)
+theorem api_name_bound {resources : Slice descriptor.Resource} {explicit selected : Str}
+    (resourceBounds : ∀ r ∈ resources.val, r.service.bytes.val.length ≤ 253)
     (run : descriptor.register.api_name resources explicit = .ok (.Ok (some selected))) :
-    selected.val.length ≤ 253 := by
+    selected.bytes.val.length ≤ 253 := by
   rcases (api_name resources explicit _).mp run with ⟨_, inhabited, common⟩ | ⟨_, valid, rfl, _⟩
   · obtain ⟨r, _, eq⟩ := List.exists_cons_of_ne_nil inhabited
     have member : r ∈ resources.val := by simp [eq]
@@ -569,17 +571,17 @@ section ClosedChecks
 set_option maxRecDepth 8192
 
 private def octets (ns : List Nat) (fits : ns.length < UScalarTy.Usize.size := by decide) :
-    name.Text :=
-  ⟨ns.map (UScalar.wrap .U8), by simpa using fits⟩
+    Str :=
+  ⟨⟨ns.map (UScalar.wrap .U8), by simpa using fits⟩⟩
 
 private def labelOfLength (n : Nat) (fits : n < UScalarTy.Usize.size := by decide) :
-    name.Text :=
+    Str :=
   octets (List.replicate n 97) (by simpa using fits)
 
 -- Three 63-byte labels and a last label of 60, 61 or 62 bytes,
 -- including the three intervening dots, give 252, 253 or 254 bytes.
 private def nameOfTailLength (n : Nat) (fits : 192 + n < UScalarTy.Usize.size := by decide) :
-    name.Text :=
+    Str :=
   octets (List.replicate 63 97 ++ 46 :: List.replicate 63 98 ++ 46 ::
     List.replicate 63 99 ++ 46 :: List.replicate n 100)
     (by simp only [List.length_append, List.length_cons, List.length_replicate]; omega)
@@ -604,13 +606,13 @@ example : descriptor.geometry.service_name (nameOfTailLength 60) = .ok true := r
 example : descriptor.geometry.service_name (nameOfTailLength 61) = .ok true := rfl
 example : descriptor.geometry.service_name (nameOfTailLength 62) = .ok false := rfl
 
-private def omitted : name.Text := octets []
-private def a : name.Text := octets [97]
-private def b : name.Text := octets [98]
-private def z : name.Text := octets [122]
-private def uppercase : name.Text := octets [65]
+private def omitted : Str := octets []
+private def a : Str := octets [97]
+private def b : Str := octets [98]
+private def z : Str := octets [122]
+private def uppercase : Str := octets [65]
 
-private def resource (service noun : name.Text) : descriptor.Resource :=
+private def resource (service noun : Str) : descriptor.Resource :=
   ⟨omitted, service, noun, omitted, omitted, omitted, ⟨[], by decide⟩⟩
 
 private def noResources : Slice descriptor.Resource := ⟨[], by decide⟩

@@ -13,7 +13,7 @@ the error using identity `From` here (`core/src/result.rs:2171–2195`,
 (`core/src/str/mod.rs:515`) and its byte copy needs no allocation.
 
 The remaining collection and UTF-8 correspondence premises are those of
-`CollectionLaws` and `AuthzProof.Utf8`. In particular, the element-count
+`CollectionLaws` and `StringLaws`. In particular, the element-count
 invariant justifies each modeled `Vec::push`. Rust also requires the actual
 amortized capacity to fit in `isize::MAX` bytes (`alloc/src/raw_vec/mod.rs:524–594`)
 and successful allocation when a nonempty text is copied or the vector grows.
@@ -53,8 +53,8 @@ def ByteValue (field : wire.Field) (data : Slice Std.U8) : Prop :=
 def ByteFault (field : wire.Field) (error : descriptor.RegistrationError) : Prop :=
   error = .MalformedDescriptor ∧ ¬ ∃ data, ByteValue field data
 
-def TextValue (field : wire.Field) (value : name.Text) : Prop :=
-  ByteValue field value ∧ Utf8Valid value.val
+def TextValue (field : wire.Field) (value : Str) : Prop :=
+  ByteValue field value.bytes ∧ Utf8Valid value.bytes.val
 
 def TextFault (field : wire.Field) (error : descriptor.RegistrationError) : Prop :=
   ByteFault field error ∨
@@ -89,15 +89,15 @@ theorem text_total (field : wire.Field) :
   | Err error =>
     exact ⟨.Err error, by rw [descriptor.record.text, bytes_read]; rfl, .inl spec⟩
   | Ok data =>
-    rcases Utf8.parse_total data with ⟨valid, parsed⟩ | ⟨invalid, parsed⟩
-    · refine ⟨.Ok data, ?_, ⟨spec, valid⟩⟩
+    rcases StringBytes.parse_total data with ⟨valid, parsed⟩ | ⟨invalid, _, parsed⟩
+    · refine ⟨.Ok ⟨data⟩, ?_, ⟨spec, valid⟩⟩
       simp [descriptor.record.text, bytes_read, core.result.Result.Insts.CoreOpsTry.branch,
-        parsed]
+        StringBytes.copy, parsed]
     · refine ⟨.Err .InvalidUtf8, ?_, .inr ⟨rfl, data, spec, invalid⟩⟩
       simp [descriptor.record.text, bytes_read, core.result.Result.Insts.CoreOpsTry.branch,
-        parsed]
+        StringBytes.copy, parsed]
 
-theorem text_exact (field : wire.Field) (result : Answer name.Text) :
+theorem text_exact (field : wire.Field) (result : Answer Str) :
     descriptor.record.text field = .ok result ↔
       match result with
       | .Ok value => TextValue field value
@@ -109,15 +109,16 @@ theorem text_exact (field : wire.Field) (result : Answer name.Text) :
   · cases result with
     | Ok value =>
       rintro ⟨data, valid⟩
-      simp [descriptor.record.text, (bytes_exact field (.Ok value)).mpr data,
-        core.result.Result.Insts.CoreOpsTry.branch, (Utf8.parse_ok_iff ..).mpr ⟨valid, rfl⟩]
+      simp [descriptor.record.text, (bytes_exact field (.Ok value.bytes)).mpr data,
+        core.result.Result.Insts.CoreOpsTry.branch, StringBytes.copy,
+        alloc.string.String.from_utf8_ok_iff.mpr (show value.bytes = value.bytes ∧ _ from ⟨rfl,valid⟩)]
     | Err error =>
       rintro (wrong_kind | ⟨rfl, data, spelling, invalid⟩)
       · rw [descriptor.record.text, (bytes_exact field (.Err error)).mpr wrong_kind]
         rfl
-      · simp [descriptor.record.text, (bytes_exact field (.Ok data)).mpr spelling,
-          core.result.Result.Insts.CoreOpsTry.branch,
-          (Utf8.parse_err_iff ..).mpr ⟨invalid, rfl⟩]
+      · obtain ⟨_,failed⟩ := StringBytes.failure data invalid
+        simp [descriptor.record.text, (bytes_exact field (.Ok data)).mpr spelling,
+          core.result.Result.Insts.CoreOpsTry.branch, StringBytes.copy, failed]
 
 private theorem has_runs (xs : List wire.Field) (number : Std.U32) :
     ∃ steps b, steps ≤ xs.length + 1 ∧
@@ -197,7 +198,7 @@ theorem count_bound {record : Record} {number : Std.U32} {count : Std.Usize}
   (count_exact ..).mp read ▸ List.length_filter_le ..
 
 /-- One verdict for a selected field, before any scalar default is applied. -/
-def TextReading (field : wire.Field) (answer : Answer name.Text) : Prop :=
+def TextReading (field : wire.Field) (answer : Answer Str) : Prop :=
   match answer with
   | .Ok value => TextValue field value
   | .Err error => TextFault field error
@@ -318,7 +319,7 @@ private theorem Meaning.unique {read : wire.Field → Answer α → Prop}
       exact congrArg core.result.Result.Err
         (core.result.Result.Err.inj (ha.unique single (Readings.firstFault_iff.mpr right)))
 
-private theorem text_reading_unique {field : wire.Field} {a b : Answer name.Text}
+private theorem text_reading_unique {field : wire.Field} {a b : Answer Str}
     (left : TextReading field a) (right : TextReading field b) : a = b :=
   Result.ok.inj (((text_exact field a).mpr left).symm.trans
     ((text_exact field b).mpr right))
@@ -390,14 +391,27 @@ def Integers (fields : List wire.Field) (number : Std.U32) : List Std.U64 :=
     | .Varint n => if f.number = number then some n else none
     | _ => none
 
-def StringMeaning (record : Record) (number : Std.U32) (answer : Answer name.Text) : Prop :=
-  Meaning TextReading (fun values out => out = values.getLast?.getD (alloc.vec.Vec.new Std.U8))
+def StringMeaning (record : Record) (number : Std.U32) (answer : Answer Str) : Prop :=
+  Meaning TextReading (fun values out => out = values.getLast?.getD (Str.ofBytes []))
     (occurrences record.fields.val number) answer
 
 def StringsMeaning (record : Record) (number : Std.U32)
-    (answer : Answer (alloc.vec.Vec name.Text)) : Prop :=
+    (answer : Answer (alloc.vec.Vec Str)) : Prop :=
   Meaning TextReading (fun values out => out.val = values)
     (occurrences record.fields.val number) answer
+
+theorem StringMeaning.valid {r number s} (h : StringMeaning r number (.Ok s)) :
+    Utf8Valid s.bytes.val := by
+  obtain ⟨values, read, rfl⟩ := h
+  generalize occurrences r.fields.val number = fields at read
+  induction fields generalizing values with
+  | nil => cases read; exact .nil
+  | cons f fields ih =>
+    cases read with
+    | @keep _ v _ vs head tail =>
+      cases vs with
+      | nil => exact (show TextValue f v from head).2
+      | cons x xs => simpa using ih _ tail
 
 private theorem integer_runs (number : Std.U32) (xs : List wire.Field) (prior : List Std.U64) :
     Runs (fun (it, value) => Record.integer_loop.body number it value)
@@ -432,7 +446,7 @@ theorem number_total (record : Record) (number : Std.U32) :
 
 theorem string_total (record : Record) (number : Std.U32) :
     ∃ answer, Record.string record number = .ok answer ∧ StringMeaning record number answer := by
-  let empty : name.Text := alloc.vec.Vec.new Std.U8
+  let empty : Str := Str.ofBytes []
   have runs := scan (read := TextReading)
     (body := fun (iter, acc) => Record.string_loop.body number iter acc)
     (output := fun values out => out = values.getLast?.getD empty)
@@ -461,7 +475,7 @@ theorem strings_total (record : Record) (number : Std.U32) :
     (body := fun (iter, acc) => Record.strings_loop.body number iter acc)
     (output := fun values out => out.val = values)
     (InState := fun acc seen => acc.val = seen) number
-    (xs := record.fields.val) (acc := alloc.vec.Vec.new name.Text) (seen := [])
+    (xs := record.fields.val) (acc := alloc.vec.Vec.new Str) (seen := [])
     (inv := rfl) (fits := by simpa using record.fields.bound)
   obtain ⟨steps, answer, bound, run, spec⟩ := runs (by
     intro field
@@ -472,7 +486,7 @@ theorem strings_total (record : Record) (number : Std.U32) :
     simp [Record.strings_loop.body, payload, selected]) (by
     intro field xs acc seen value selected good inv room
     have capacity : acc.val.length + 1 < UScalarTy.Usize.size := by rw [inv]; exact room
-    let next : alloc.vec.Vec name.Text := ⟨acc.val ++ [value], by simpa using capacity⟩
+    let next : alloc.vec.Vec Str := ⟨acc.val ++ [value], by simpa using capacity⟩
     have pushed : acc.push value = Result.ok next := alloc.vec.Vec.push_eq_ok_iff.mpr rfl
     refine ⟨next, ?_, ?_⟩
     · simp [Record.strings_loop.body, payload, selected, (text_exact field (.Ok value)).mpr good,
@@ -509,7 +523,7 @@ theorem number_exact (record : Record) (number : Std.U32) (answer : Std.U64) :
       (Integers record.fields.val number).getLast?.getD ⟨0, by decide⟩ = answer := by
   rw [number_total, Result.ok.injEq]
 
-theorem string_exact (record : Record) (number : Std.U32) (answer : Answer name.Text) :
+theorem string_exact (record : Record) (number : Std.U32) (answer : Answer Str) :
     Record.string record number = .ok answer ↔ StringMeaning record number answer :=
   exact_of_total (string_total record number)
     (by
@@ -519,7 +533,7 @@ theorem string_exact (record : Record) (number : Std.U32) (answer : Answer name.
         (fun _ _ _ h k => h.trans k.symm)) answer
 
 theorem strings_exact (record : Record) (number : Std.U32)
-    (answer : Answer (alloc.vec.Vec name.Text)) :
+    (answer : Answer (alloc.vec.Vec Str)) :
     Record.strings record number = .ok answer ↔ StringsMeaning record number answer :=
   exact_of_total (strings_total record number)
     (by
@@ -528,24 +542,24 @@ theorem strings_exact (record : Record) (number : Std.U32)
       exact Meaning.unique left right (fun _ _ _ h k => text_reading_unique h k)
         (fun _ _ _ h k => Slice.val_inj (h.trans k.symm))) answer
 
-theorem strings_length {record : Record} {number : Std.U32} {values : alloc.vec.Vec name.Text}
+theorem strings_length {record : Record} {number : Std.U32} {values : alloc.vec.Vec Str}
     (read : Record.strings record number = .ok (.Ok values)) :
     values.val.length = (occurrences record.fields.val number).length := by
   obtain ⟨_, readings, out⟩ := (strings_exact ..).mp read
   rw [out]
   exact readings.length_eq
 
-theorem strings_bound {record : Record} {number : Std.U32} {values : alloc.vec.Vec name.Text}
+theorem strings_bound {record : Record} {number : Std.U32} {values : alloc.vec.Vec Str}
     (read : Record.strings record number = .ok (.Ok values)) :
     values.val.length ≤ record.fields.val.length :=
   strings_length read ▸ List.length_filter_le ..
 
-theorem strings_atIndex {record : Record} {number : Std.U32} {values : alloc.vec.Vec name.Text}
+theorem strings_atIndex {record : Record} {number : Std.U32} {values : alloc.vec.Vec Str}
     (read : Record.strings record number = .ok (.Ok values)) {i : Nat}
-    {field : wire.Field} {value : name.Text}
+    {field : wire.Field} {value : Str}
     (source : (occurrences record.fields.val number)[i]? = some field)
     (target : values.val[i]? = some value) :
-    field.value = .Bytes value ∧ Utf8Valid value.val := by
+    field.value = .Bytes value.bytes ∧ Utf8Valid value.bytes.val := by
   obtain ⟨_, readings, out⟩ := (strings_exact ..).mp read
   rw [out] at target
   exact readings.atIndex source target
@@ -563,7 +577,7 @@ private theorem empty_reduce :
     let record := sample []
     (Record.has_bytes record fieldOne, Record.count_bytes record fieldOne, Record.integer record fieldOne,
       Record.number record fieldOne, Record.string record fieldOne, Record.strings record fieldOne) =
-    (.ok false, .ok zeroSize, .ok none, .ok (scalar 0), .ok (.Ok (data [])),
+    (.ok false, .ok zeroSize, .ok none, .ok (scalar 0), .ok (.Ok (Str.ofBytes [])),
       .ok (.Ok ⟨[], by decide⟩)) := rfl
 
 private theorem mixed_tags_reduce :
@@ -591,7 +605,7 @@ private theorem wrong_kind_reduce :
     (descriptor.record.bytes field, descriptor.record.text field,
       Record.string (sample [field]) fieldOne) =
     (.ok (.Err .MalformedDescriptor), .ok (.Err .MalformedDescriptor),
-      .ok (.Ok (data []))) := rfl
+      .ok (.Ok (Str.ofBytes []))) := rfl
 
 private theorem invalid_utf8_then_valid_reduce :
     let record := sample [⟨fieldOne, .Bytes (data [octet 0x80])⟩,
@@ -619,8 +633,8 @@ private theorem duplicates_and_empty_reduce :
       ⟨fieldOne, .Bytes decomposed⟩, ⟨fieldOne, .Bytes composed⟩, ⟨fieldOne, .Bytes blank⟩]
     (Record.has_bytes record fieldOne, Record.count_bytes record fieldOne,
       Record.string record fieldOne, Record.strings record fieldOne) =
-    (.ok true, .ok ⟨4, by decide⟩, .ok (.Ok blank),
-      .ok (.Ok ⟨[composed, decomposed, composed, blank], by decide⟩)) := rfl
+    (.ok true, .ok ⟨4, by decide⟩, .ok (.Ok ⟨blank⟩),
+      .ok (.Ok ⟨[⟨composed⟩, ⟨decomposed⟩, ⟨composed⟩, ⟨blank⟩], by decide⟩)) := rfl
 
 #reduce Record.strings (sample [⟨fieldOne, .Bytes (data [octet 65])⟩,
   ⟨fieldOne, .Bytes (data [])⟩, ⟨fieldOne, .Bytes (data [octet 65])⟩]) fieldOne

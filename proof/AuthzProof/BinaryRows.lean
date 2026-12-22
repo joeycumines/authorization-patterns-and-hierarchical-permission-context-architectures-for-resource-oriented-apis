@@ -24,10 +24,10 @@ def Spot (c : descriptor.schema.Column) (r r' : request.Row) (i : Nat) : Prop :=
   (r.fields.val.findIdx? (fun f => decide (f.name = c.name)) = none ∧ i = r.fields.val.length ∧
     r'.fields.val = r.fields.val ++ [blank c] ∧ r'.unknown = r.unknown)
 
-theorem clone_option (o : Option name.Text) : core.option.Option.clone name.Text.Insts.CoreCloneClone o = .ok o := by
+theorem clone_option (o : Option Str) : core.option.Option.clone alloc.string.CloneString o = .ok o := by
   cases o with
   | none => rfl
-  | some t => simp only [core.option.Option.clone, textClone]; rfl
+  | some _ => rfl
 
 theorem slot_any (r : request.Row) (c : descriptor.schema.Column) :
     ⦃⌜True⌝⦄ request.binary.Row.slot r c ⦃⇓? o => ⌜Spot c r o.2 o.1.val⌝⦄ := by
@@ -46,13 +46,13 @@ theorem slot_any (r : request.Row) (c : descriptor.schema.Column) :
         refine ⟨lt, by simpa using h, fun j hj => ?_⟩
         simpa using no j _ hj (List.getElem?_eq_getElem (by omega))
       · rename_i lt f at' h j e
-        have lt : i.val < r.fields.val.length := lt
+        have lt : i.val < r.fields.val.length := ShapeBound.below.mp lt
         refine ⟨by omega, fun k g hk hg => ?_⟩
         by_cases same : k = i.val
         · subst same; cases at'.symm.trans hg; simpa using h
         · exact no k g (by omega) hg
       · rename_i lt v e
-        have lt : ¬ i.val < r.fields.val.length := lt
+        have lt : ¬ i.val < r.fields.val.length := mt ShapeBound.below.mpr lt
         refine .inr ⟨?_, by omega, e, rfl⟩
         rw [List.findIdx?_eq_none_iff]
         intro f mem
@@ -120,7 +120,7 @@ theorem Spot.full {c r r₁ i} {n : Std.Usize} (h : Spot c r r₁ i) (many : c.r
 /-! ## Storing a value -/
 
 /-- A sibling of the chosen member loses its value. -/
-def Cleared (sel : Nat) (g : name.Text) (upto : Nat) (r r' : request.Row) : Prop :=
+def Cleared (sel : Nat) (g : Str) (upto : Nat) (r r' : request.Row) : Prop :=
   r'.unknown = r.unknown ∧ r'.fields.val.length = r.fields.val.length ∧
   ∀ j f, r.fields.val[j]? = some f → ∃ f', r'.fields.val[j]? = some f' ∧
     f'.name = f.name ∧ f'.oneof = f.oneof ∧ f'.occurrences = f.occurrences ∧
@@ -161,7 +161,7 @@ theorem Cleared.wipe {sel g n r r'} (h : Cleared sel g n r r') {f f' : request.F
       constructor <;> rintro ⟨a, b⟩ <;> exact ⟨by omega, b⟩
     simpa only [this] using w
 
-theorem clear_any (r : request.Row) (i : Std.Usize) (g : name.Text) :
+theorem clear_any (r : request.Row) (i : Std.Usize) (g : Str) :
     ⦃⌜True⌝⦄ request.binary.Row.clear_siblings r i g ⦃⇓? o => ⌜Cleared i.val g r.fields.val.length r o⌝⦄ := by
   have walk := loop_partial
     (body := fun (s : request.Row × Std.Usize) => request.binary.Row.clear_siblings_loop.body i g s.1 s.2)
@@ -258,16 +258,16 @@ theorem slice_split_any {α : Type} (s : Slice α) (i : Std.Usize) : ⦃⌜True�
       obtain ⟨_, e', q⟩ := total (split_at_spec s i) h
       cases e.symm.trans e'; exact ⟨h, q⟩
   · refine partial_iff.mpr fun _ _ e => ?_
-    rw [core.slice.Slice.split_at, ite_eq_right h] at e; cases e
+    rw [core.slice.Slice.split_at, dite_eq_right (by simpa using h)] at e; cases e
 
 /-- Nothing satisfies the rule. -/
 def Barren {α : Type} (P : α → Prop) : Prop := ∀ x, ¬ P x
 def Unworded (wire : Nat) (bytes : Bytes) : Prop := ∀ v rest, ¬ Scalar wire bytes v rest
 
 /-- A number of this encoding, or no reading at all. -/
-def Worded (wire : Nat) (bytes : Bytes) : core.result.Result (Std.Usize × Std.U64) request.DecodeError → Prop
-  | .Ok (n, v) => 0 < n.val ∧ n.val ≤ bytes.length ∧ Scalar wire bytes v.val (bytes.drop n.val)
-  | .Err _ => Unworded wire bytes
+def Worded (encoding : Nat) (bytes : Bytes) : core.result.Result (Std.Usize × Std.U64) wire.DecodeError → Prop
+  | .Ok (n, v) => 0 < n.val ∧ n.val ≤ bytes.length ∧ Scalar encoding bytes v.val (bytes.drop n.val)
+  | .Err _ => Unworded encoding bytes
 
 theorem word_any (bytes : Slice Std.U8) (e : Std.U8) :
     ⦃⌜True⌝⦄ request.binary.word bytes e ⦃⇓? r => ⌜Worded e.val bytes.val r⌝⦄ := by
@@ -389,7 +389,7 @@ theorem enumeration_any (s : descriptor.schema.Schema) (t) : ⦃⌜True⌝⦄ de
   obtain ⟨_, e', l⟩ := Lookup.enumeration s t
   cases e.symm.trans e'; exact lookup_find l
 
-theorem declared_any (vs : Slice (name.Text × Std.I32)) (n : Std.I32) :
+theorem declared_any (vs : Slice (Str × Std.I32)) (n : Std.I32) :
     ⦃⌜True⌝⦄ request.binary.declared vs n ⦃⇓? b => ⌜b = true ↔ ∃ v ∈ vs.val, v.2 = n⌝⦄ := by
   have ⟨b, e, h⟩ := Scan.any (request.binary.declared_loop.body n) (fun v => v.2 = n) rfl (by
     intro x xs
@@ -451,7 +451,7 @@ section
 variable (s : descriptor.schema.Schema) (limit : Std.Usize) (c : descriptor.schema.Column)
 
 /-- A step on a row: what it leaves satisfies the rule, or the rule has no outcome. -/
-def Did (P : request.Row → Prop) (o : core.result.Result Unit request.DecodeError × request.Row) : Prop :=
+def Did (P : request.Row → Prop) (o : core.result.Result Unit wire.DecodeError × request.Row) : Prop :=
   match o.1 with
   | .Ok _ => P o.2
   | .Err _ => Barren P
@@ -459,7 +459,7 @@ def Did (P : request.Row → Prop) (o : core.result.Result Unit request.DecodeEr
 end
 
 /-- A repeated field is counted once its place is found, unless it is full. -/
-theorem Spot.tally {c r r₁ r' i} {n : Std.Usize} {x : core.result.Result Unit request.DecodeError} (spot : Spot c r r₁ i)
+theorem Spot.tally {c r r₁ r' i} {n : Std.Usize} {x : core.result.Result Unit wire.DecodeError} (spot : Spot c r r₁ i)
     (many : c.repeated = true) (h : ∃ f, r₁.fields.val[i]? = some f ∧ match x with
       | .Ok _ => f.occurrences.val ≠ n.val ∧ r'.unknown = r₁.unknown ∧ ∃ k : Std.Usize, k.val = f.occurrences.val + 1 ∧
           r'.fields.val = r₁.fields.val.set i { f with occurrences := k }
@@ -519,9 +519,6 @@ def Stored (c : descriptor.schema.Column) (limit : Nat) (b : Slice Std.U8) (r r'
 theorem bytes_any (r : request.Row) (b : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.binary.Row.bytes r c b limit ⦃⇓? o => ⌜Did (Stored c limit.val b r) o⌝⦄ := by
   have kind : c.kind = ⟨9, by decide⟩ ↔ c.kind.val = 9 := ⟨fun h => h ▸ rfl, fun h => UScalar.val_inj h⟩
-  have utf : ⦃⌜True⌝⦄ name.valid_utf8 b ⦃⇓? x => ⌜x = true ↔ Utf8Valid b.val⌝⦄ := partial_iff.mpr fun _ x e => by
-    obtain ⟨_, e', h⟩ := utf8Test b
-    cases e.symm.trans e'; exact h
   have put : ∀ {x : request.Row} {i f r'}, Slot limit.val c r x i f → (c.kind.val = 9 → c.verify_utf8 = true → Utf8Valid b.val) →
       Put c (.Bytes b) i x r' → Stored c limit.val b r r' := fun slot u h => ⟨_, _, _, slot, u, h⟩
   have bad : c.kind.val = 9 → c.verify_utf8 = true → ¬ Utf8Valid b.val → Barren (Stored c limit.val b r) :=
@@ -530,7 +527,7 @@ theorem bytes_any (r : request.Row) (b : Slice Std.U8) :
     fun h _ ⟨_, _, _, slot, _⟩ => h _ _ _ slot
   unfold request.binary.Row.bytes
   have place := fun r c => place_any limit.val r c
-  returned [place, seat_any, utf, put_any] <;> grind [Did]
+  returned [place, seat_any, put_any] <;> grind [Did]
 
 theorem packed_any (r : request.Row) (b : Slice Std.U8) (w : Std.U8) :
     ⦃⌜True⌝⦄ request.binary.Row.packed r s c b w limit

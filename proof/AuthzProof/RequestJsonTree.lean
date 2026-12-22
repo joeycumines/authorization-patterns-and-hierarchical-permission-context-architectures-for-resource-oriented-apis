@@ -15,7 +15,10 @@ namespace AuthzProof.RequestJsonTree
 open Triple RequestPaths RequestTree RequestJsonValues RequestJsonRows RequestJsonMap
 
 attribute [local spec] decode_scalar_spec push_field_spec push_synthetic_spec push_synthetic_text_spec array_items_spec
-attribute [local spec] oneof_clone_any clone_any RequestJsonRows.is_any item_limit_any message_field_any message_id_any overflows_any null_present_any resolve_column_any contains_u32_any contains_text_any classify_any timestamp_any duration_any mask_any find_any_type_any rsplit_any arm_name_any split_any parse_any map_error_any
+attribute [local spec] oneof_clone_any clone_any RequestJsonRows.str_eq_any item_limit_any message_field_any
+  message_id_any overflows_any null_present_any resolve_column_any field_present_any classify_any
+  timestamp_any duration_any mask_any find_any_type_any rsplit_any arm_name_any split_any parse_any
+  map_error_any owned_utf8_any
 attribute [local spec] map_entries_spec
 
 macro "plain" : tactic => `(tactic| first
@@ -45,19 +48,19 @@ set_option maxHeartbeats 0 in
 @[local spec] theorem object_fields_spec (s m d) (rows : alloc.vec.Vec request.Row) (w i r es)
     (once : Once rows.val) : ⦃⌜True⌝⦄ request.json.decode_object_fields s m d rows w i r es
     ⦃⇓? o => ⌜Keeps o⌝⦄ := by
-  have walk : ∀ iter msg a b, ⦃⌜True⌝⦄ request.json.decode_object_fields_loop iter s.files s.messages
+  have walk : ∀ iter msg a b, ⦃⌜True⌝⦄ request.json.decode_object_fields_loop iter s.extension_package s.tags s.core_client s.files s.messages
       s.enums s.services s.extensions m d rows w r msg a b ⦃⇓? o => ⌜Keeps o⌝⦄ :=
     fun iter msg a b => loop_partial
-    (body := fun (t : core.slice.iter.Iter (name.Text × Std.Usize) × alloc.vec.Vec request.Row ×
-        alloc.vec.Vec request.json.Task × alloc.vec.Vec Std.U32 × alloc.vec.Vec name.Text) =>
-      request.json.decode_object_fields_loop.body s.files s.messages s.enums s.services s.extensions
+    (body := fun (t : core.slice.iter.Iter (Str × Std.Usize) × alloc.vec.Vec request.Row ×
+        alloc.vec.Vec request.json.Task × alloc.vec.Vec Std.U32 × alloc.vec.Vec Str) =>
+      request.json.decode_object_fields_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions
         m d r msg t.1 t.2.1 t.2.2.1 t.2.2.2.1 t.2.2.2.2)
     (fun t => Once t.2.1.val) Keeps
     (by
       rintro ⟨iter, rows, w, a, b⟩ inv
       dsimp only at inv ⊢
       unfold request.json.decode_object_fields_loop.body
-      returned
+      returned [field_present_any]
       all_goals first
         | with_reducible assumption
         | (apply child_row inv
@@ -129,5 +132,7 @@ theorem decode_tree {schema : descriptor.schema.Schema} {method : descriptor.Met
     unfold request.json.decode
     returned [walk] <;> grind
   exact (partial_iff.mp all trivial _ accepted m rfl).tree
+
+#print axioms decode_tree
 
 end AuthzProof.RequestJsonTree

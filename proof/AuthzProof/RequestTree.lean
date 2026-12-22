@@ -163,8 +163,12 @@ theorem index_any (v : alloc.vec.Vec α) (i : Std.Usize) :
     ⦃⌜True⌝⦄ alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i
     ⦃⇓? x => ⌜v.val[i.val]? = some x⌝⦄ :=
   partial_iff.mpr fun _ _ e => by
+    rw [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq] at e
     obtain ⟨h, rfl⟩ := Slice.index_usize_eq_ok_iff.mp e
     exact List.getElem?_eq_getElem h
+
+theorem at_any {α : Type} (s : Slice α) (i : Std.Usize) : ⦃⌜True⌝⦄ Slice.index_usize s i ⦃⇓? x => ⌜s.val[i.val]? = some x⌝⦄ := by
+  simpa only [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq] using index_any s i
 
 theorem index_mut_any (v : alloc.vec.Vec α) (i : Std.Usize) :
     ⦃⌜True⌝⦄ alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i
@@ -182,8 +186,8 @@ macro_rules
   | `(tactic| returned) => `(tactic| returned [])
   | `(tactic| returned [$more,*]) => `(tactic|
     mvcgen [-Triple.add_spec, -Triple.sub_spec, -Triple.push_spec, -Triple.vec_index_spec,
-      -Triple.vec_index_mut_spec, -Triple.split_at_spec,
-      add_any, sub_any, push_any, index_any, index_mut_any, $more,*])
+      -Triple.vec_index_mut_spec, -Triple.slice_index_spec, -Triple.split_at_spec,
+      add_any, sub_any, push_any, index_any, index_mut_any, at_any, $more,*])
 
 /-! ## Writing rows back -/
 

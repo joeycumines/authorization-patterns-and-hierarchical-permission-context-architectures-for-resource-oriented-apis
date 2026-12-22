@@ -9,17 +9,17 @@ open Aeneas.Bounded authz Std.Do
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.JsonInteger
-open Triple JsonText JsonDigits
+open Triple JsonDigits
 
 set_option maxHeartbeats 4000000 in
 @[spec] theorem parse_integer_spec (raw : Slice Std.U8) (width unsigned) :
-    ⦃⌜raw.val.length < 2 ^ 40⌝⦄ request.json.parse_integer raw width unsigned ⦃⇓ _ => ⌜True⌝⦄ := by
+    ⦃⌜raw.val.length < 2 ^ 40⌝⦄ json.scalar.parse_integer raw width unsigned ⦃⇓ _ => ⌜True⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
   have none : Digits [] := by simp [Digits]
   have len : raw.len.val = raw.val.length := by simp
   have nonzero : ∀ (a : Std.U64) h, ¬a = ⟨0, h⟩ → 1 ≤ a.val := fun a h ne =>
     Nat.pos_of_ne_zero fun e => ne (UScalar.val_inj e)
-  unfold request.json.parse_integer
+  unfold json.scalar.parse_integer
   refine cut (fun r : core.result.Result Std.Usize json.Error => ∀ p, r = .Ok p → 0 < p.val) (by steps) fun r h => ?_
   rcases r with stop | _
   case Err => mvcgen

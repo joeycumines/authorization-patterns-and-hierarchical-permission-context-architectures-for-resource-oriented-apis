@@ -3,12 +3,54 @@
 //! malformed earlier string or a duplicate custom option (§4.2).
 
 use super::RegistrationError as Error;
-use crate::Text;
 use crate::wire::{self, Field, Frame, Value};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 #[derive(Clone)]
 pub(crate) struct Record {
     pub fields: Vec<Field>,
+}
+
+/// Unlike the descriptor metamodel, the authorization vocabulary is closed:
+/// ignoring a future field could silently drop an additional requirement.
+pub(super) enum Annotation {
+    Service,
+    ImportedMethod,
+    Method,
+    Standard,
+    Requirement,
+    ServiceRoot,
+    Guard,
+}
+
+impl Annotation {
+    fn recognizes(&self, field: &Field) -> bool {
+        let n = field.number;
+        match (self, &field.value) {
+            (Self::Service, Value::Bytes(_)) => n == 1 || n == 3,
+            (Self::Service, Value::Varint(_)) => n == 2,
+            (Self::ImportedMethod, Value::Bytes(_)) => n == 1 || n == 2,
+            (Self::ImportedMethod, Value::Varint(_)) => n == 3 || n == 4,
+            (Self::Method, Value::Bytes(_)) => n >= 1 && n <= 4,
+            (Self::Method, Value::Varint(_)) => n == 5,
+            (Self::Standard, Value::Bytes(_)) => n == 1,
+            (Self::Requirement, Value::Bytes(_)) => (n >= 2 && n <= 6) || n == 8,
+            (Self::Requirement, Value::Varint(_)) => n == 1 || n == 7 || n == 9,
+            (Self::Guard, Value::Bytes(_)) => n == 2,
+            (Self::Guard, Value::Varint(_)) => n == 1 || n == 3,
+            _ => false,
+        }
+    }
+
+    pub(super) fn check(&self, record: &Record) -> Result<(), Error> {
+        for field in record.fields.iter() {
+            if !self.recognizes(field) {
+                return Err(Error::InvalidExtension);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Field {
@@ -26,9 +68,9 @@ pub(super) fn bytes(field: &Field) -> Result<&[u8], Error> {
     }
 }
 
-fn text(field: &Field) -> Result<Text, Error> {
+fn text(field: &Field) -> Result<String, Error> {
     let data = bytes(field)?;
-    match Text::parse(data) {
+    match String::from_utf8(data.to_vec()) {
         Ok(value) => Ok(value),
         Err(_) => Err(Error::InvalidUtf8),
     }
@@ -91,8 +133,8 @@ impl Record {
         }
     }
 
-    pub fn string(&self, number: u32) -> Result<Text, Error> {
-        let mut value = Text::from("");
+    pub fn string(&self, number: u32) -> Result<String, Error> {
+        let mut value = String::new();
         for field in self.fields.iter() {
             if field.payload(number) {
                 value = text(field)?;
@@ -101,7 +143,7 @@ impl Record {
         Ok(value)
     }
 
-    pub fn strings(&self, number: u32) -> Result<Vec<Text>, Error> {
+    pub fn strings(&self, number: u32) -> Result<Vec<String>, Error> {
         let mut values = Vec::new();
         for field in self.fields.iter() {
             if field.payload(number) {

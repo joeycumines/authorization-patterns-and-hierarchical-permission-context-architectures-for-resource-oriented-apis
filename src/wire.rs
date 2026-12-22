@@ -1,6 +1,18 @@
 //! Protobuf framing shared by reflection, request decoding and contexts.
 //! Preserve order, repetitions and group tags until the schema is known.
 
+use alloc::vec::Vec;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodeError {
+    TooLarge,
+    TooManyItems,
+    Malformed,
+    InvalidUtf8,
+    InvalidMask,
+    UnknownType,
+}
+
 #[derive(Clone)]
 pub(crate) struct Field {
     pub number: u32,
@@ -38,7 +50,8 @@ pub(crate) fn varint(input: &[u8]) -> Result<(usize, u64), Error> {
     let mut width = 0;
     let mut place = 1_u64;
     let mut value = 0;
-    for &byte in input {
+    while width < input.len() {
+        let byte = input[width];
         if width == 9 && byte > 1 {
             return Err(Error::Overflow);
         }

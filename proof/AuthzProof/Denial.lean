@@ -1,217 +1,137 @@
 module
 public import AuthzProof.Diagnostic
+public import AuthzProof.Status
 public import AuthzProof.NameBytes
-public import AuthzProof.NameParse
-public import AuthzProof.Utf8
+public import AuthzProof.Storage
 
-/-! Total denial-status construction for `Status.denied`, `batch_denial`,
-    and `check_denial` on the fresh translation (`Generated.lean`), under
-    explicit word-capacity room. -/
+/-! §4.3. Denials echo only a public spelling and the permission to
+    report. A resolved alias must not reveal a private parent. The
+    application of operator alerts is separate from this wire payload. -/
 @[expose] public section
 open Aeneas.Bounded authz
-open core.slice.iter
 namespace AuthzProof.Denial
-open AuthzProof
-open AuthzProof.ServerHelpers
+open Gives
 
-theorem denied_diagnostic_total_fields (domain key resource : name.Text)
-    (hroom : permPrefix.val.length + key.val.length +
-      resourceSep.bytes.val.length + resource.val.length +
-      resourceTail.val.length < UScalarTy.Usize.size) :
-    ∃ st, server.Status.denied_diagnostic domain key resource = .ok st ∧
-      st.code = .PermissionDenied ∧ st.reason = reasonText ∧
-      st.domain = domain ∧ st.permission = key ∧ st.resource = resource := by
-  by_cases hemp : resource.val = []
-  · have hlenD : deniedSuffix.val.length = 43 := rfl
-    have hlenSep : resourceSep.bytes.val.length = 22 := rfl
-    have hlenTail : resourceTail.val.length = 26 := rfl
-    have roomE : permPrefix.val.length + key.val.length +
-        deniedSuffix.val.length < UScalarTy.Usize.size := by
-      omega
-    have hden := denied_diagnostic_empty domain key resource hemp roomE
-    let msg : name.Text := ⟨permPrefix.val ++ key.val ++ deniedSuffix.val, by
-      simp only [List.length_append] at roomE ⊢; omega⟩
-    let st : server.Status := ⟨.PermissionDenied, msg, reasonText, domain, key, resource⟩
-    exact ⟨st, hden, rfl, rfl, rfl, rfl, rfl⟩
-  · have hden := denied_diagnostic_nonempty domain key resource hemp hroom
-    let msg : name.Text :=
-      ⟨permPrefix.val ++ key.val ++ resourceSep.bytes.val ++ resource.val ++
-          resourceTail.val, by
-        simp only [List.length_append] at hroom ⊢; omega⟩
-    let st : server.Status := ⟨.PermissionDenied, msg, reasonText, domain, key, resource⟩
-    exact ⟨st, hden, rfl, rfl, rfl, rfl, rfl⟩
+def Message (key resource : Str) :=
+  (pb%"Permission '").bytes.val ++ key.bytes.val ++
+    if resource.bytes.val = [] then (pb%"' denied (or the resource might not exist).").bytes.val
+    else (pb%"' denied on resource '").bytes.val ++ resource.bytes.val ++
+      (pb%"' (or it might not exist).").bytes.val
 
-theorem denied_bounded (domain key parent : name.Text) (bound : Nat)
-    (hlen : parent.val.length ≤ bound)
-    (hdiag : bound * 2 + 2 < UScalarTy.Usize.size)
-    (hroom : permPrefix.val.length + key.val.length +
-      resourceSep.bytes.val.length + bound * 2 +
-      resourceTail.val.length < UScalarTy.Usize.size) :
-    ∃ st resource, server.Status.denied domain key parent = .ok st ∧
-      st.code = .PermissionDenied ∧ st.reason = reasonText ∧
-      st.domain = domain ∧ st.permission = key ∧ st.resource = resource ∧
-      name.Text.diagnostic parent = .ok resource ∧
-      resource.val.length ≤ bound * 2 := by
-  have diagRoom : parent.val.length * 2 + 2 < UScalarTy.Usize.size := by omega
-  obtain ⟨resource, hdiagEq, hresLen⟩ := Diagnostic.diagnostic_total parent diagRoom
-  have roomD : permPrefix.val.length + key.val.length +
-      resourceSep.bytes.val.length + resource.val.length +
-      resourceTail.val.length < UScalarTy.Usize.size := by omega
-  obtain ⟨st, hden, hcode, hreason, hdomain, hperm, hres⟩ :=
-    denied_diagnostic_total_fields domain key resource roomD
-  refine ⟨st, resource, ?_, hcode, hreason, hdomain, hperm, hres, hdiagEq, ?_⟩
-  · simp only [server.Status.denied, hdiagEq, bind_ok]
-    exact hden
-  · omega
+def Formatted (domain key resource : Str) (s : server.Status) :=
+  ∃ text, text.bytes.val = Message key resource ∧
+    s = ⟨.Single (.Denied text key resource),domain,alloc.vec.Vec.new _⟩
 
-theorem denied_total (domain key supplied : name.Text)
-    (hdiag : supplied.val.length * 2 + 2 < UScalarTy.Usize.size)
-    (hroom : permPrefix.val.length + key.val.length +
-      resourceSep.bytes.val.length + supplied.val.length * 2 +
-      resourceTail.val.length < UScalarTy.Usize.size) :
-    ∃ st resource, server.Status.denied domain key supplied = .ok st ∧
-      st.code = .PermissionDenied ∧ st.reason = reasonText ∧
-      st.domain = domain ∧ st.permission = key ∧ st.resource = resource ∧
-      name.Text.diagnostic supplied = .ok resource ∧
-      resource.val.length ≤ supplied.val.length * 2 :=
-  denied_bounded domain key supplied supplied.val.length (Nat.le_refl _) hdiag hroom
+def Issued (domain key supplied : Str) (s : server.Status) :=
+  ∃ resource, Diagnostic.Render 0 supplied.bytes.val resource.bytes.val ∧ Formatted domain key resource s
 
-theorem batch_denial_total (domain : name.Text) (plan : request.Plan) (key : name.Text)
-    (hroomBase : permPrefix.val.length + key.val.length +
-      resourceSep.bytes.val.length + resourceTail.val.length <
-      UScalarTy.Usize.size)
-    (hcheckRoom : ∀ (check : request.Check), plan.parent = some check →
-      check.supplied.val.length * 2 + 2 < UScalarTy.Usize.size ∧
-      permPrefix.val.length + key.val.length +
-        resourceSep.bytes.val.length + check.supplied.val.length * 2 +
-        resourceTail.val.length < UScalarTy.Usize.size) :
-    ∃ st resource, server.batch_denial domain plan key = .ok st ∧
-      st.code = .PermissionDenied ∧ st.reason = reasonText ∧
-      st.domain = domain ∧ st.permission = key ∧ st.resource = resource ∧
-      resource.val.length < UScalarTy.Usize.size := by
-  cases hp : plan.parent with
-  | none =>
-    let empty : name.Text := (Str.ofBytes []).bytes
-    have hemptyLen : empty.val.length = 0 := rfl
-    have hroom0 : permPrefix.val.length + key.val.length +
-        resourceSep.bytes.val.length + 0 * 2 + resourceTail.val.length <
-        UScalarTy.Usize.size := by simpa using hroomBase
-    obtain ⟨st, resource, hden, hcode, hreason, hdomain, hperm, hres, _, hlen⟩ :=
-      denied_bounded domain key empty 0 (by simp [hemptyLen]) (by decide) hroom0
-    refine ⟨st, resource, ?_, hcode, hreason, hdomain, hperm, hres, by omega⟩
-    simp only [server.batch_denial, hp, bind_ok, textFrom]
-    simpa [empty] using hden
-  | some check =>
-    obtain ⟨hdiag, hroom⟩ := hcheckRoom check hp
-    obtain ⟨st, resource, hden, hcode, hreason, hdomain, hperm, hres, _, hlen⟩ :=
-      denied_total domain key check.supplied hdiag hroom
-    refine ⟨st, resource, ?_, hcode, hreason, hdomain, hperm, hres, by omega⟩
-    simp only [server.batch_denial, hp]
-    exact hden
+private theorem format (domain key resource : Str)
+    (room : 60 + key.bytes.val.length + resource.bytes.val.length < UScalarTy.Usize.size) :
+    Gives Eq (server.Status.denied_diagnostic domain key resource) (Formatted domain key resource) := by
+  have introLen : (pb%"Permission '").bytes.val.length = 12 := rfl
+  obtain ⟨stem,beginning,eq⟩ := Text.append pb%"Permission '" key (by omega)
+  suffices h : ∃ text, server.Status.denied_diagnostic domain key resource =
+      .ok ⟨.Single (.Denied text key resource),domain,alloc.vec.Vec.new _⟩ ∧
+      text.bytes.val = Message key resource by
+    obtain ⟨text,run,word⟩ := h
+    refine ⟨_,_,run,rfl,fun s => ⟨?_,fun same => ⟨text,word,same⟩⟩⟩
+    rintro ⟨other,h,rfl⟩
+    rw [show other = text from NameParse.str_ext (h.trans word.symm)]
+  have len : stem.bytes.val.length = 12 + key.bytes.val.length := by
+    rw [eq,List.length_append,introLen]
+  unfold server.Status.denied_diagnostic
+  have test : core.str.Str.is_empty resource = .ok (decide (resource.bytes.val = [])) := textIsEmpty _
+  simp only [alloc.string.String.from_str,bind_ok,beginning,test]
+  by_cases empty : resource.bytes.val = []
+  · have last : (pb%"' denied (or the resource might not exist).").bytes.val.length = 43 := rfl
+    obtain ⟨msg,run,bytes⟩ := Text.append stem pb%"' denied (or the resource might not exist)." (by omega)
+    exact ⟨msg,by simp only [empty,decide_true,ite_true,run,bind_ok];rfl,
+      by rw [bytes,eq,Message,ite_eq_left empty]⟩
+  have separator : (pb%"' denied on resource '").bytes.val.length = 22 := rfl
+  have last : (pb%"' (or it might not exist).").bytes.val.length = 26 := rfl
+  obtain ⟨head,h1,b1⟩ := Text.append stem pb%"' denied on resource '" (by omega)
+  obtain ⟨mid,h2,b2⟩ := Text.append head resource (by rw [b1,List.length_append];omega)
+  obtain ⟨msg,h3,b3⟩ := Text.append mid pb%"' (or it might not exist)."
+    (by rw [b2,b1,List.length_append,List.length_append];omega)
+  refine ⟨msg,?_,?_⟩
+  · simp only [empty,decide_false,Bool.false_eq_true,ite_false,h1,h2,h3,bind_ok];rfl
+  · simp only [Message,ite_eq_right empty,b3,b2,b1,eq,List.append_assoc]
 
-theorem canonicalParent (path : name.Name) (h : Canonical path) :
-    ∃ parent : name.Name, name.Name.parent path = .ok parent ∧ Canonical parent := by
-  let n := path.segments.val.length
-  let keep := n - (if n % 2 = 0 then 2 else 1)
-  let parent : name.Name :=
-    ⟨⟨path.segments.val.take keep,
-      Nat.lt_of_le_of_lt (by rw [List.length_take]; exact Nat.min_le_right ..)
-        path.segments.bound⟩⟩
-  refine ⟨parent, ?_, ?_⟩
-  · exact nameParent path
-  · apply NameBytes.canonicalPrefix h
-    show path.segments.val.take keep <+: path.segments.val
-    exact List.take_prefix keep path.segments.val
+theorem denied (domain key supplied : Str) (valid : Utf8Valid supplied.bytes.val)
+    (keySize : key.bytes.val.length ≤ Storage.userEnd)
+    (live : supplied.bytes.val.length ≤ Storage.userEnd) :
+    Gives Eq (server.Status.denied domain key supplied) (Issued domain key supplied) := by
+  have cap : 60 + Storage.userEnd + 2 * Storage.userEnd < UScalarTy.Usize.size := by decide
+  obtain ⟨resource,_,run,rfl,only⟩ := Diagnostic.diagnostic supplied valid (by omega)
+  have size := Diagnostic.Render.bound ((only resource).mpr rfl)
+  unfold server.Status.denied
+  refine known run (known rfl ?_)
+  exact (format domain key resource (by omega)).same (by intro; simp only [Issued,only,exists_eq_left])
 
-def CheckDenialResourceSpec (check : request.Check) (resource : name.Text) : Prop :=
-  (name.Text.diagnostic check.supplied = .ok resource ∧
-    resource.val.length ≤ check.supplied.val.length * 2) ∨
-  ∃ value : name.Text, ∃ path parent : name.Name, ∃ bytes : name.Text,
-    check.indirect = false ∧
-    check.target = .ParentOf value ∧
-    name.Name.parse check.supplied = .ok (.Ok path) ∧
-    name.Name.parent path = .ok parent ∧
-    name.Name.to_bytes parent = .ok bytes ∧
-    resource = bytes
+def BatchName (plan : request.Plan) : Str :=
+  match plan.parent with
+  | none => pb%""
+  | some check => check.supplied
 
-private theorem check_denial_fallback (domain : name.Text) (check : request.Check)
-    (hdiag : check.supplied.val.length * 2 + 2 < UScalarTy.Usize.size)
-    (hroom : permPrefix.val.length + check.reported.val.length +
-      resourceSep.bytes.val.length + check.supplied.val.length * 2 +
-      resourceTail.val.length < UScalarTy.Usize.size)
-    (hnot : check.indirect = true ∨ ∀ value : name.Text, check.target ≠ .ParentOf value) :
-    ∃ st resource, server.check_denial domain check = .ok st ∧
-      st.code = .PermissionDenied ∧ st.reason = reasonText ∧
-      st.domain = domain ∧ st.permission = check.reported ∧
-      st.resource = resource ∧ CheckDenialResourceSpec check resource := by
-  obtain ⟨st, resource, hden, hcode, hreason, hdomain, hperm, hres, hdiagEq, hresLen⟩ :=
-    denied_total domain check.reported check.supplied hdiag hroom
-  refine ⟨st, resource, ?_, hcode, hreason, hdomain, hperm, hres, Or.inl ⟨hdiagEq, hresLen⟩⟩
-  unfold server.check_denial
-  rcases hnot with hind | hnt
-  · simp [hind, hden]
-  · cases hind : check.indirect
-    · cases ht : check.target with
-      | ParentOf value => exact False.elim (hnt value ht)
-      | Root | Resource _ | Parent _ =>
-        simp [hden]
-    · simp [hden]
+theorem batch (domain key : Str) (plan : request.Plan)
+    (valid : Utf8Valid (BatchName plan).bytes.val) (keySize : key.bytes.val.length ≤ Storage.userEnd)
+    (live : (BatchName plan).bytes.val.length ≤ Storage.userEnd) :
+    Gives Eq (server.batch_denial domain plan key) (Issued domain key (BatchName plan)) := by
+  have give := denied domain key _ valid keySize live
+  unfold server.batch_denial
+  cases h : plan.parent <;> rw [BatchName,h] at give ⊢ <;> exact give
 
-theorem check_denial_total (domain : name.Text) (check : request.Check)
-    (hdiag : check.supplied.val.length * 2 + 2 < UScalarTy.Usize.size)
-    (hroomSupplied : permPrefix.val.length + check.reported.val.length +
-      resourceSep.bytes.val.length + check.supplied.val.length * 2 +
-      resourceTail.val.length < UScalarTy.Usize.size)
-    (hroomParent : permPrefix.val.length + check.reported.val.length +
-      resourceSep.bytes.val.length + 65536 +
-      resourceTail.val.length < UScalarTy.Usize.size) :
-    ∃ st resource, server.check_denial domain check = .ok st ∧
-      st.code = .PermissionDenied ∧ st.reason = reasonText ∧
-      st.domain = domain ∧ st.permission = check.reported ∧
-      st.resource = resource ∧ CheckDenialResourceSpec check resource := by
-  cases hind : check.indirect
-  · cases ht : check.target with
-    | Root =>
-      exact check_denial_fallback domain check hdiag hroomSupplied
-        (.inr fun value h => by rw [ht] at h; cases h)
-    | Resource value =>
-      exact check_denial_fallback domain check hdiag hroomSupplied
-        (.inr fun value h => by rw [ht] at h; cases h)
-    | Parent value =>
-      exact check_denial_fallback domain check hdiag hroomSupplied
-        (.inr fun value h => by rw [ht] at h; cases h)
-    | ParentOf value =>
-      obtain ⟨ans, hparseTotal, _⟩ := NameParse.total utf8Test check.supplied
-      cases ans with
-      | Err err =>
-        obtain ⟨st, resource, hden, hcode, hreason, hdomain, hperm, hres, hdiagEq, hresLen⟩ :=
-          denied_total domain check.reported check.supplied hdiag hroomSupplied
-        refine ⟨st, resource, ?_, hcode, hreason, hdomain, hperm, hres,
-          Or.inl ⟨hdiagEq, hresLen⟩⟩
-        simp only [server.check_denial, hind, Bool.false_eq_true, ite_false, ht,
-          textAsBytes, bind_ok, hparseTotal]
-        exact hden
-      | Ok path =>
-        have hspells : Spells check.supplied.val path :=
-          (NameParse.success utf8Test check.supplied path).mp hparseTotal
-        have hcanon : Canonical path := Or.inr ⟨check.supplied.val, hspells⟩
-        obtain ⟨parent, hparent, hcanonP⟩ := canonicalParent path hcanon
-        obtain ⟨bytes, hbytes, _⟩ := NameBytes.bytes parent hcanonP
-        have hvalidBytes := NameBytes.validBytes parent hcanonP hbytes
-        have hlenBytes := (NameBytes.length hcanonP hbytes).2.1
-        have hparseBytes : name.Text.parse bytes = .ok (.Ok bytes) :=
-          (Utf8.parse_ok_iff bytes bytes).mpr ⟨hvalidBytes, rfl⟩
-        have roomBytes : permPrefix.val.length + check.reported.val.length +
-            resourceSep.bytes.val.length + bytes.val.length +
-            resourceTail.val.length < UScalarTy.Usize.size := by omega
-        obtain ⟨st, hden, hcode, hreason, hdomain, hperm, hres⟩ :=
-          denied_diagnostic_total_fields domain check.reported bytes roomBytes
-        refine ⟨st, bytes, ?_, hcode, hreason, hdomain, hperm, hres, ?_⟩
-        · simp only [server.check_denial, hind, Bool.false_eq_true, ite_false, ht,
-            textAsBytes, bind_ok, hparseTotal, hparent, hbytes,
-            alloc.vec.Vec.deref_eq, hparseBytes]
-          exact hden
-        · exact Or.inr ⟨value, path, parent, bytes, hind, ht, hparseTotal, hparent, hbytes, rfl⟩
-  · exact check_denial_fallback domain check hdiag hroomSupplied (.inl hind)
+def PublicName (check : request.Check) (word : Str) : Prop :=
+  match check.indirect, check.target with
+  | false, .ParentOf _ =>
+    (∃ n p, Spells check.supplied.bytes.val n ∧ Canonical p ∧
+      p.segments.val = Hierarchy.above n.segments.val ∧ word = p.path) ∨
+    ((∃ e, NameParse.Refusal check.supplied.bytes.val e) ∧ word = check.supplied)
+  | _,_ => word = check.supplied
 
+theorem public_name (domain : Str) (check : request.Check) (valid : Utf8Valid check.supplied.bytes.val) :
+    ∃ word, server.check_denial domain check = server.Status.denied domain check.reported word ∧
+      (∀ x, PublicName check x ↔ x = word) ∧ Utf8Valid word.bytes.val ∧
+      word.bytes.val.length ≤ max check.supplied.bytes.val.length 65536 := by
+  unfold server.check_denial PublicName
+  cases check.indirect <;> cases check.target <;> try solve |
+    exact ⟨check.supplied,rfl,fun _ => Iff.rfl,valid,Nat.le_max_left _ _⟩
+  obtain ⟨answer,run,spec⟩ := NameParse.parse_total check.supplied valid
+  have unique (res) : NameParse.Meaning check.supplied.bytes.val res ↔ res = answer :=
+    ⟨fun h => NameParse.Meaning.unique h spec,fun h => h.symm ▸ spec⟩
+  have success (n) : Spells check.supplied.bytes.val n ↔ core.result.Result.Ok n = answer := unique (.Ok n)
+  have failure (e) : NameParse.Refusal check.supplied.bytes.val e ↔ core.result.Result.Err e = answer := unique (.Err e)
+  cases answer with
+  | Err e =>
+    refine ⟨check.supplied,?_,?_,valid,Nat.le_max_left _ _⟩
+    · simp [alloc.string.String.deref,alloc.string.String.as_str,run]
+    · simp [success,failure]
+  | Ok n =>
+    obtain ⟨parent,call,canonical,parts⟩ := NameBytes.parent_closed (path := n) (.inr ⟨_,spec⟩)
+    obtain ⟨limit,text,_⟩ := NameBytes.limits canonical
+    refine ⟨parent.path,?_,?_,text,Nat.le_trans limit (Nat.le_max_right _ _)⟩
+    · simp [alloc.string.String.deref,alloc.string.String.as_str,run,call,name.Name.into_string]
+    intro x
+    simp only [success,failure,core.result.Result.Ok.injEq,false_and,
+      reduceCtorEq,exists_false,or_false]
+    refine ⟨?_,fun h => ⟨n,parent,rfl,canonical,parts,h⟩⟩
+    rintro ⟨_,p,rfl,good,above,rfl⟩
+    rw [(NameBytes.components_equal good canonical).mp (above.trans parts.symm)]
+
+def ForCheck (domain : Str) (check : request.Check) (s : server.Status) :=
+  ∃ word, PublicName check word ∧ Issued domain check.reported word s
+
+theorem for_check (domain : Str) (check : request.Check)
+    (valid : Utf8Valid check.supplied.bytes.val)
+    (keySize : check.reported.bytes.val.length ≤ Storage.userEnd)
+    (live : check.supplied.bytes.val.length ≤ Storage.userEnd) :
+    Gives Eq (server.check_denial domain check) (ForCheck domain check) := by
+  obtain ⟨word,call,only,text,len⟩ := public_name domain check valid
+  rw [call]
+  exact (denied domain _ word text keySize (Nat.le_trans len (Nat.max_le.mpr ⟨live,by decide⟩))).same
+    (by intro; simp only [ForCheck,only,exists_eq_left])
+
+#print axioms denied
+#print axioms batch
+#print axioms for_check
 end AuthzProof.Denial

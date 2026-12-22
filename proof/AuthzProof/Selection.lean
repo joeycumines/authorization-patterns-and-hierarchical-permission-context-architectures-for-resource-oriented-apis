@@ -10,12 +10,12 @@ open Aeneas.Bounded authz
 open AuthzProof.Selectors (Selects Permits)
 namespace AuthzProof.Selection
 
-def InRole (p : store.Policy) (id : name.Text) (perm : descriptor.Permission)
+def InRole (p : policy.document.Policy) (id : Str) (perm : descriptor.Permission)
     (effect : policy.Effect) : Prop :=
   ∃ r, Scan.First (fun r => r.name = id) p.roles.val r ∧
     ∃ s ∈ r.selectors.val, Selects s perm effect
 
-def Selected (p : store.Policy) (g : policy.Grant) (perm : descriptor.Permission) : Prop :=
+def Selected (p : policy.document.Policy) (g : policy.Grant) (perm : descriptor.Permission) : Prop :=
   match g.selection with
   | .Selectors selectors => ∃ s ∈ selectors.val, Selects s perm g.effect
   | .Roles names => ∃ id ∈ names.val, InRole p id perm g.effect
@@ -31,7 +31,7 @@ theorem selects (xs : Slice policy.Selector) (perm : descriptor.Permission) (eff
   · exact .inr ⟨fun h => Bool.false_ne_true (spec.mpr h), rfl⟩
   · exact .inl ⟨spec.mp rfl, rfl⟩
 
-theorem roles (p : store.Policy) (names : Slice name.Text) (perm : descriptor.Permission)
+theorem roles (p : policy.document.Policy) (names : Slice Str) (perm : descriptor.Permission)
     (effect : policy.Effect) :
     ∃ b, policy.expand.Policy.roles_select p names perm effect = .ok b ∧
       (b = true ↔ ∃ id ∈ names.val, InRole p id perm effect) := by
@@ -57,17 +57,17 @@ theorem roles (p : store.Policy) (names : Slice name.Text) (perm : descriptor.Pe
     simp only [relevant, alloc.vec.Vec.deref_eq, hit, bind_ok]
     cases b <;> simp
 
-theorem grant (p : store.Policy) (g : policy.Grant) (perm : descriptor.Permission) :
+theorem grant (p : policy.document.Policy) (g : policy.Grant) (perm : descriptor.Permission) :
     ∃ b, policy.expand.Policy.matches p g perm = .ok b ∧ (b = true ↔ Selected p g perm) := by
   unfold policy.expand.Policy.matches Selected
   cases g.selection with
   | Roles names => exact roles p names perm g.effect
   | Selectors xs => exact selects xs perm g.effect
 
-def Survives (p : store.Policy) (s : name.Name) (perm : descriptor.Permission) : Prop :=
+def Survives (p : policy.document.Policy) (s : name.Name) (perm : descriptor.Permission) : Prop :=
   ∀ site ∈ p.ceilings.val, Covers site.scope s → Permits site.ceiling perm
 
-theorem survives (p : store.Policy) (s : name.Name) (perm : descriptor.Permission) :
+theorem survives (p : policy.document.Policy) (s : name.Name) (perm : descriptor.Permission) :
     ∃ b, policy.expand.Policy.survives p s perm = .ok b ∧
       (b = true ↔ Survives p s perm) := by
   unfold Survives
@@ -85,16 +85,16 @@ theorem survives (p : store.Policy) (s : name.Name) (perm : descriptor.Permissio
 def Interrupted (s : name.Name) (key : descriptor.Key) (site : policy.ScopedCeiling) : Prop :=
   Covers s site.scope ∧ ¬ Permits site.ceiling key.permission ∧ Hierarchy.ReachKey key site.scope
 
-def Limited (p : store.Policy) (g : policy.Grant) (credential : policy.Ceiling)
+def Limited (p : policy.document.Policy) (g : policy.Grant) (credential : policy.Ceiling)
     (key : descriptor.Key) : Prop :=
   g.effect = .Permit ∧ Permits credential key.permission ∧
     Permits g.ceiling key.permission ∧ Survives p g.scope key.permission
 
-def Kept (p : store.Policy) (g : policy.Grant) (credential : policy.Ceiling)
+def Kept (p : policy.document.Policy) (g : policy.Grant) (credential : policy.Ceiling)
     (key : descriptor.Key) : Prop :=
   g.effect = .Forbid ∨ Limited p g credential key
 
-def Conflict (p : store.Policy) (g : policy.Grant) (credential : policy.Ceiling)
+def Conflict (p : policy.document.Policy) (g : policy.Grant) (credential : policy.Ceiling)
     (key : descriptor.Key) : Prop :=
   Limited p g credential key ∧ ∃ site ∈ p.ceilings.val, Interrupted g.scope key site
 

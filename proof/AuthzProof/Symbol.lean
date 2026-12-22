@@ -12,14 +12,9 @@ which records the live slice's start and end. For these nonzero-size
 elements, `next` compares the pointers and advances by one only when they
 differ (`core/src/slice/iter.rs:23,99` and `iter/macros.rs:157`).
 
-`Vec::index` delegates to slice indexing (`alloc/src/vec/mod.rs:4173` and
-`core/src/slice/index.rs:236`); the nonempty branch makes index zero valid.
-`split_at` checks `mid <= len` before constructing the two subslices
-(`core/src/slice/mod.rs:1983,2184`). The only split here uses `mid = 1`
-after that same nonempty check. `Vec<u8>::clone` and slice `to_vec` copy
-live bytes using `to_vec_in` (`alloc/src/vec/mod.rs:4116`,
-`alloc/src/slice.rs:396–461`). The clone has the input length and the
-suffix copy is shorter, so their byte capacities fit for a live Rust
+The nonempty branch justifies indexing at zero. `str::split_at` checks
+both range and UTF-8 validity of the cut. A leading ASCII dot is a
+whole scalar and has width one. The suffix copy cannot exceed the
 input vector. Allocation success for nonempty copies and the general
 translation correspondence remain outside the Lean model.
 -/
@@ -55,16 +50,16 @@ def Components (qualified : Bool) (bytes : List Std.U8) : List (List Std.U8) :=
 def IdentifierBytes (bytes : List Std.U8) (qualified : Bool) : Prop :=
   ∀ part ∈ Components qualified bytes, Component part
 
-def Identifier (t : name.Text) (qualified : Bool) : Prop :=
-  IdentifierBytes t.val qualified
+def Identifier (t : Str) (qualified : Bool) : Prop :=
+  IdentifierBytes t.bytes.val qualified
 
-theorem identifier_local (t : name.Text) : Identifier t false ↔ Component t.val := by
-  have unsplit : Components false t.val = [t.val] :=
+theorem identifier_local (t : Str) : Identifier t false ↔ Component t.bytes.val := by
+  have unsplit : Components false t.bytes.val = [t.bytes.val] :=
     List.splitOnP_eq_singleton (fun _ _ => rfl)
   simp [Identifier, IdentifierBytes, unsplit]
 
-theorem identifier_qualified (t : name.Text) :
-    Identifier t true ↔ ∀ part ∈ t.val.splitOnP (fun b => decide (b = octet 46)),
+theorem identifier_qualified (t : Str) :
+    Identifier t true ↔ ∀ part ∈ t.bytes.val.splitOnP (fun b => decide (b = octet 46)),
       Component part := by
   rfl
 
@@ -200,28 +195,14 @@ private theorem identifier_runs (q : Bool) (xs : List Std.U8) (first : Bool) :
           by simpa [remaining_cons, sep, legal] using spec⟩
       · exact ⟨1, false, by simp, .done step, by simp [remaining_cons, sep, illegal]⟩
 
-theorem identifier (t : name.Text) (q : Bool) :
+theorem identifier (t : Str) (q : Bool) :
     ∃ b, descriptor.schema.identifier t q = .ok b ∧ (b = true ↔ Identifier t q) := by
-  obtain ⟨steps, out, bound, run, spec⟩ := identifier_runs q t.val true
-  exact ⟨out, run.iterate_eq bound, spec.trans (remaining_first q t.val)⟩
+  obtain ⟨steps, out, bound, run, spec⟩ := identifier_runs q t.bytes.val true
+  exact ⟨out, run.iterate_eq bound, spec.trans (remaining_first q t.bytes.val)⟩
 
-theorem identifier_iff (t : name.Text) (q : Bool) :
+theorem identifier_iff (t : Str) (q : Bool) :
     descriptor.schema.identifier t q = .ok true ↔ Identifier t q := by
   obtain ⟨out, eq, spec⟩ := identifier t q
-  simpa only [eq, Result.ok.injEq] using spec
-
-theorem contains (names : Slice name.Text) (id : name.Text) :
-    ∃ b, descriptor.schema.contains names id = .ok b ∧ (b = true ↔ id ∈ names.val) := by
-  obtain ⟨out, eq, spec⟩ :=
-    Scan.any (descriptor.schema.contains_loop.body id) (· = id) rfl (by
-      intro candidate rest
-      by_cases h : candidate = id <;>
-        simp [descriptor.schema.contains_loop.body, Lookup.equal, h]) names.val
-  exact ⟨out, eq, spec.trans ⟨fun ⟨_, mem, h⟩ => h ▸ mem, fun mem => ⟨id, mem, rfl⟩⟩⟩
-
-theorem contains_iff (names : Slice name.Text) (id : name.Text) :
-    descriptor.schema.contains names id = .ok true ↔ id ∈ names.val := by
-  obtain ⟨out, eq, spec⟩ := contains names id
   simpa only [eq, Result.ok.injEq] using spec
 
 /-- Remove the leading separator when present, preserving every other byte. -/
@@ -242,56 +223,27 @@ theorem WithoutLeadingDot.length_le {input out : List Std.U8}
   · exact Nat.le_succ _
   · exact Nat.le_refl _
 
-theorem without_leading_dot (t : name.Text) :
-    ∃ out, name.Text.without_leading_dot t = .ok out ∧ WithoutLeadingDot t.val out.val := by
-  obtain @⟨xs, fits, view⟩ := t
-  cases Subsingleton.elim view (instReverseView xs)
-  cases xs with
-  | nil =>
-    exact ⟨⟨[], fits⟩, rfl, .inr ⟨by simp, rfl⟩⟩
-  | cons b rest =>
-    let input : name.Text := ⟨b :: rest, fits⟩
-    let zero : Std.Usize := ⟨0, by decide⟩
-    let one : Std.Usize := ⟨1, by decide⟩
-    have first :
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) input zero =
-          .ok b := by
-      rw [alloc.vec.Vec.index_usize_eq]
-      change Slice.index_usize input zero = _
-      rw [Slice.index_usize_of_lt input zero (by simp [input, zero])]
-      rfl
-    simp only [zero] at first
-    have nonempty : input.val ≠ [] := List.cons_ne_nil _ _
-    by_cases dot : b = octet 46
-    · let tail : name.Text := ⟨rest, by simpa using Nat.lt_of_succ_lt fits⟩
-      let head : Slice Std.U8 := ⟨[b], show 1 < UScalarTy.Usize.size from by decide⟩
-      have split : core.slice.Slice.split_at input one = .ok (head, tail) := by
-        rw [core.slice.Slice.split_at, ite_eq_left (show one.val ≤ input.val.length from by
-          simp [input, one])]
-        rfl
-      simp only [one] at split
-      have copied : alloc.slice.Slice.to_vec core.clone.CloneU8 tail = .ok tail :=
-        alloc.slice.Slice.to_vec_eq_self_iff.mpr (by intros; rfl)
-      refine ⟨tail, ?_, .inl (congrArg (· :: rest) dot)⟩
-      change name.Text.without_leading_dot input = _
-      simp only [name.Text.without_leading_dot, textIsEmpty, nonempty, decide_false, bind_ok,
-        Bool.false_eq_true, ite_false, first, dot, ite_true, textAsBytes, split, copied]
-    · refine ⟨input, ?_, .inr ⟨by simpa [input] using dot, rfl⟩⟩
-      change name.Text.without_leading_dot input = _
-      simp only [name.Text.without_leading_dot, textIsEmpty, nonempty, decide_false, bind_ok,
-        Bool.false_eq_true, ite_false, first, dot, textClone]
+/-- The leading dot is ASCII, so byte one must be a character boundary.
+    This is not true at an arbitrary nonempty protobuf string. -/
+private theorem dot_suffix {xs : List Std.U8} (h : Utf8Valid (octet 46 :: xs)) :
+    Utf8Valid xs := by
+  generalize eq : octet 46 :: xs = bytes at h
+  cases h with
+  | nil => cases eq
+  | cons unit tail =>
+    cases unit with
+    | ascii _ => exact (List.cons.inj eq).2.symm ▸ tail
+    | two h _ | three h _ _ _ _ | four h _ _ _ _ =>
+      have first := (List.cons.inj eq).1
+      rw [← first] at h
+      exact False.elim (by have : (octet 46).val = 46 := rfl; omega)
 
-theorem without_leading_dot_iff (input output : name.Text) :
-    name.Text.without_leading_dot input = .ok output ↔ WithoutLeadingDot input.val output.val := by
-  obtain ⟨actual, eq, spec⟩ := without_leading_dot input
-  rw [eq, Result.ok.injEq]
-  exact ⟨fun same => same ▸ spec, fun other => Slice.val_inj (spec.unique other)⟩
 
-inductive Checked (q : Bool) (t : name.Text) : Record.Answer name.Text → Prop
+inductive Checked (q : Bool) (t : Str) : Record.Answer Str → Prop
   | valid : Identifier t q → Checked q t (.Ok t)
   | invalid : ¬ Identifier t q → Checked q t (.Err .InvalidIdentifier)
 
-private theorem Checked.unique {q : Bool} {t : name.Text} {a b : Record.Answer name.Text}
+private theorem Checked.unique {q : Bool} {t : Str} {a b : Record.Answer Str}
     (left : Checked q t a) (right : Checked q t b) : a = b := by
   cases left <;> cases right
   · rfl
@@ -300,30 +252,30 @@ private theorem Checked.unique {q : Bool} {t : name.Text} {a b : Record.Answer n
   · rfl
 
 inductive NameMeaning (r : descriptor.record.Record) (number : Std.U32) (q : Bool)
-    (Spelling : List Std.U8 → List Std.U8 → Prop) : Record.Answer name.Text → Prop
+    (Spelling : List Std.U8 → List Std.U8 → Prop) : Record.Answer Str → Prop
   | readError : Record.StringMeaning r number (.Err error) → NameMeaning r number q Spelling (.Err error)
   | checked :
-    Record.StringMeaning r number (.Ok original) → Spelling original.val normalized.val →
+    Record.StringMeaning r number (.Ok original) → Spelling original.bytes.val normalized.bytes.val →
     Checked q normalized result → NameMeaning r number q Spelling result
 
 private abbrev oneTag : Std.U32 := ⟨1, by decide⟩
 
-def LocalMeaning (r : descriptor.record.Record) (result : Record.Answer name.Text) : Prop :=
+def LocalMeaning (r : descriptor.record.Record) (result : Record.Answer Str) : Prop :=
   NameMeaning r ⟨1, by decide⟩ false Eq result
 
 def TypeMeaning (r : descriptor.record.Record) (number : Std.U32)
-    (result : Record.Answer name.Text) : Prop :=
+    (result : Record.Answer Str) : Prop :=
   NameMeaning r number true WithoutLeadingDot result
 
 private theorem one_reading {r : descriptor.record.Record} {number : Std.U32}
-    {a b : Record.Answer name.Text}
+    {a b : Record.Answer Str}
     (left : Record.StringMeaning r number a) (right : Record.StringMeaning r number b) :
     a = b :=
   Result.ok.inj (((Record.string_exact r number a).mpr left).symm.trans
     ((Record.string_exact r number b).mpr right))
 
 private theorem NameMeaning.unique {r : descriptor.record.Record} {number : Std.U32}
-    {q : Bool} {Spelling : List Std.U8 → List Std.U8 → Prop} {a b : Record.Answer name.Text}
+    {q : Bool} {Spelling : List Std.U8 → List Std.U8 → Prop} {a b : Record.Answer Str}
     (unique : ∀ ⦃input out other⦄, Spelling input out → Spelling input other → out = other)
     (left : NameMeaning r number q Spelling a) (right : NameMeaning r number q Spelling b) :
     a = b := by
@@ -337,7 +289,7 @@ private theorem NameMeaning.unique {r : descriptor.record.Record} {number : Std.
     | readError read' => cases one_reading read read'
     | @checked original' normalized' result' read' spelling' check' =>
       cases core.result.Result.Ok.inj (one_reading read read')
-      have eq : normalized = normalized' := Slice.val_inj (unique spelling spelling')
+      have eq : normalized = normalized' := NameParse.str_ext (unique spelling spelling')
       cases eq
       exact check.unique check'
 
@@ -353,9 +305,9 @@ theorem local_total (r : descriptor.record.Record) :
     obtain ⟨ok, grammar, spec⟩ := identifier raw false
     cases ok
     · refine ⟨.Err .InvalidIdentifier, ?_, .checked meaning rfl (.invalid (by simpa using spec.symm))⟩
-      simp [descriptor.schema.local, read, core.result.Result.Insts.CoreOpsTry.branch, grammar]
+      simp [descriptor.schema.local, read, core.result.Result.Insts.CoreOpsTry.branch, alloc.string.String.deref, alloc.string.String.as_str, grammar]
     · refine ⟨.Ok raw, ?_, .checked meaning rfl (.valid (spec.mp rfl))⟩
-      simp [descriptor.schema.local, read, core.result.Result.Insts.CoreOpsTry.branch, grammar]
+      simp [descriptor.schema.local, read, core.result.Result.Insts.CoreOpsTry.branch, alloc.string.String.deref, alloc.string.String.as_str, grammar]
 
 theorem type_total (r : descriptor.record.Record) (number : Std.U32) :
     ∃ result, descriptor.schema.type_name r number = .ok result ∧ TypeMeaning r number result := by
@@ -366,18 +318,47 @@ theorem type_total (r : descriptor.record.Record) (number : Std.U32) :
     rw [descriptor.schema.type_name, read]
     rfl
   | Ok raw =>
-    obtain ⟨t, stripped, spelling⟩ := without_leading_dot raw
-    obtain ⟨ok, grammar, spec⟩ := identifier t true
+    have valid := Record.StringMeaning.valid meaning
+    have strip : ∃ t : Str, WithoutLeadingDot raw.bytes.val t.bytes.val ∧
+        descriptor.schema.type_name r number = (do
+          let ok ← descriptor.schema.identifier t true
+          if ok then Result.ok (.Ok t) else Result.ok (.Err .InvalidIdentifier)) := by
+      unfold descriptor.schema.type_name
+      simp only [read, bind_ok, core.result.Result.Insts.CoreOpsTry.branch, textIsEmpty, textAsBytes, alloc.string.String.deref, alloc.string.String.as_str]
+      cases e : raw.bytes.val with
+      | nil =>
+        refine ⟨raw,.inr ⟨by simp,e⟩,?_⟩
+        simp only [decide_true, ite_true]
+      | cons b bs =>
+        have index : Slice.index_usize raw.bytes ⟨0, by decide⟩ = .ok b := by
+          rw [Slice.index_usize_of_lt _ _ (by simp [e])]
+          simp [e]
+        simp only [List.cons_ne_nil,decide_false,Bool.false_eq_true,ite_false,index,bind_ok]
+        by_cases dot : b = octet 46
+        · subst b
+          let one : Std.Usize := ⟨1, by decide⟩
+          have hb : Utf8Boundary raw.bytes.val one.val := by
+            rw [e]
+            exact ⟨Nat.succ_le_succ (Nat.zero_le _), .cons (.ascii (by decide)) .nil,
+              dot_suffix (e ▸ valid)⟩
+          obtain ⟨_,t,split,_,rest⟩ := (core.str.Str.split_spec raw one valid).elim
+            And.right (fun h => (h.1 hb).elim)
+          rw [e] at rest
+          refine ⟨t,.inl (by rw [rest]; rfl),?_⟩
+          dsimp only [one] at split
+          simp only [ite_true, bind_ok, split, alloc.string.String.from_str]
+        · refine ⟨raw,.inr ⟨by simpa using dot,e⟩,?_⟩
+          simp only [ite_eq_right dot]
+    obtain ⟨t,spelling,stripped⟩ := strip
+    rw [stripped]
+    obtain ⟨ok,grammar,spec⟩ := identifier t true
+    rw [grammar,bind_ok]
     cases ok
-    · refine ⟨.Err .InvalidIdentifier, ?_,
-        .checked meaning spelling (.invalid (by simpa using spec.symm))⟩
-      simp [descriptor.schema.type_name, read, core.result.Result.Insts.CoreOpsTry.branch,
-        stripped, grammar]
-    · refine ⟨.Ok t, ?_, .checked meaning spelling (.valid (spec.mp rfl))⟩
-      simp [descriptor.schema.type_name, read, core.result.Result.Insts.CoreOpsTry.branch,
-        stripped, grammar]
+    · exact ⟨.Err .InvalidIdentifier,rfl,.checked meaning spelling (.invalid (by simpa using spec.symm))⟩
+    · exact ⟨.Ok t,rfl,.checked meaning spelling (.valid (spec.mp rfl))⟩
 
-theorem local_iff (r : descriptor.record.Record) (result : Record.Answer name.Text) :
+
+theorem local_iff (r : descriptor.record.Record) (result : Record.Answer Str) :
     descriptor.schema.local r = .ok result ↔ LocalMeaning r result := by
   obtain ⟨actual, eq, meaning⟩ := local_total r
   rw [eq, Result.ok.injEq]
@@ -385,7 +366,7 @@ theorem local_iff (r : descriptor.record.Record) (result : Record.Answer name.Te
     NameMeaning.unique (Spelling := Eq) (fun _ _ _ a b => a.symm.trans b) meaning other⟩
 
 theorem type_iff (r : descriptor.record.Record) (number : Std.U32)
-    (result : Record.Answer name.Text) :
+    (result : Record.Answer Str) :
     descriptor.schema.type_name r number = .ok result ↔ TypeMeaning r number result := by
   obtain ⟨actual, eq, meaning⟩ := type_total r number
   rw [eq, Result.ok.injEq]
@@ -395,7 +376,7 @@ theorem type_iff (r : descriptor.record.Record) (number : Std.U32)
 private abbrev twoTag : Std.U32 := ⟨2, by decide⟩
 
 private abbrev text (bytes : List Std.U8) (fits : bytes.length < UScalarTy.Usize.size := by decide) :
-    name.Text := ⟨bytes, fits⟩
+    Str := ⟨⟨bytes, fits⟩⟩
 
 private abbrev record (fields : List wire.Field)
     (fits : fields.length < UScalarTy.Usize.size := by decide) :
@@ -424,11 +405,11 @@ private theorem local_order_reduce :
     let a0 := text [octet 65, octet 48]
     let badName := text [octet 48]
     let badUtf8 := text [octet 0x80]
-    let badEarlier := record [⟨oneTag, .Bytes badName⟩, ⟨twoTag, .Bytes badUtf8⟩,
-      ⟨oneTag, .Bytes a0⟩, ⟨oneTag, .Varint ⟨0, by decide⟩⟩]
-    let firstFault := record [⟨oneTag, .Bytes badUtf8⟩, ⟨oneTag, .Bytes badName⟩,
-      ⟨oneTag, .Bytes a0⟩]
-    let badLast := record [⟨oneTag, .Bytes a0⟩, ⟨oneTag, .Bytes badName⟩]
+    let badEarlier := record [⟨oneTag, .Bytes badName.bytes⟩, ⟨twoTag, .Bytes badUtf8.bytes⟩,
+      ⟨oneTag, .Bytes a0.bytes⟩, ⟨oneTag, .Varint ⟨0, by decide⟩⟩]
+    let firstFault := record [⟨oneTag, .Bytes badUtf8.bytes⟩, ⟨oneTag, .Bytes badName.bytes⟩,
+      ⟨oneTag, .Bytes a0.bytes⟩]
+    let badLast := record [⟨oneTag, .Bytes a0.bytes⟩, ⟨oneTag, .Bytes badName.bytes⟩]
     (descriptor.schema.local badEarlier, descriptor.schema.local firstFault,
       descriptor.schema.local badLast, descriptor.schema.local (record [])) =
     (.ok (.Ok a0), .ok (.Err .InvalidUtf8), .ok (.Err .InvalidIdentifier),
@@ -440,50 +421,40 @@ private theorem type_spelling_reduce :
     let doubleDot := text [octet 46, octet 46, octet 65]
     let emptyPart := text [octet 65, octet 46, octet 46, octet 95]
     let dotOnly := text [octet 46]
-    let unrelated : wire.Field := ⟨oneTag, .Bytes (text [octet 0x80])⟩
-    (descriptor.schema.type_name (record [unrelated, ⟨twoTag, .Bytes dotQualified⟩]) twoTag,
-      descriptor.schema.type_name (record [⟨twoTag, .Bytes qualified⟩]) twoTag,
-      descriptor.schema.type_name (record [⟨twoTag, .Bytes doubleDot⟩]) twoTag,
-      descriptor.schema.type_name (record [⟨twoTag, .Bytes emptyPart⟩]) twoTag,
-      descriptor.schema.type_name (record [⟨twoTag, .Bytes dotOnly⟩]) twoTag,
-      descriptor.schema.type_name (record [⟨twoTag, .Bytes (text [octet 0xC3, octet 0xA9])⟩]) twoTag,
-      descriptor.schema.type_name (record [⟨twoTag, .Bytes (text [octet 0xFF])⟩,
-        ⟨twoTag, .Bytes qualified⟩]) twoTag) =
+    let unrelated : wire.Field := ⟨oneTag, .Bytes (text [octet 0x80]).bytes⟩
+    (descriptor.schema.type_name (record [unrelated, ⟨twoTag, .Bytes dotQualified.bytes⟩]) twoTag,
+      descriptor.schema.type_name (record [⟨twoTag, .Bytes qualified.bytes⟩]) twoTag,
+      descriptor.schema.type_name (record [⟨twoTag, .Bytes doubleDot.bytes⟩]) twoTag,
+      descriptor.schema.type_name (record [⟨twoTag, .Bytes emptyPart.bytes⟩]) twoTag,
+      descriptor.schema.type_name (record [⟨twoTag, .Bytes dotOnly.bytes⟩]) twoTag,
+      descriptor.schema.type_name (record [⟨twoTag, .Bytes (text [octet 0xC3, octet 0xA9]).bytes⟩]) twoTag,
+      descriptor.schema.type_name (record [⟨twoTag, .Bytes (text [octet 0xFF]).bytes⟩,
+        ⟨twoTag, .Bytes qualified.bytes⟩]) twoTag) =
     (.ok (.Ok qualified), .ok (.Ok qualified), .ok (.Err .InvalidIdentifier),
       .ok (.Err .InvalidIdentifier), .ok (.Err .InvalidIdentifier), .ok (.Err .InvalidIdentifier),
       .ok (.Err .InvalidUtf8)) := rfl
-
-private theorem strip_reduce :
-    let doubleDot := text [octet 46, octet 46]
-    let oneDot := text [octet 46]
-    let empty := text []
-    (name.Text.without_leading_dot doubleDot, name.Text.without_leading_dot oneDot,
-      name.Text.without_leading_dot empty) = (.ok oneDot, .ok empty, .ok empty) := rfl
 
 private theorem contains_reduce :
     let upper := text [octet 65]
     let lower := text [octet 97]
     let longer := text [octet 65, octet 95]
-    let noMatch : Slice name.Text := ⟨[lower, longer], by decide⟩
-    let matchTwice : Slice name.Text := ⟨[lower, upper, longer, upper], by decide⟩
-    (descriptor.schema.contains noMatch upper, descriptor.schema.contains matchTwice upper,
-      descriptor.schema.contains ⟨[], by decide⟩ upper) = (.ok false, .ok true, .ok false) := rfl
+    let noMatch : Slice Str := ⟨[lower, longer], by decide⟩
+    let matchTwice : Slice Str := ⟨[lower, upper, longer, upper], by decide⟩
+    (core.slice.Slice.contains alloc.string.PartialEqString noMatch upper, core.slice.Slice.contains alloc.string.PartialEqString matchTwice upper,
+      core.slice.Slice.contains alloc.string.PartialEqString ⟨[], by decide⟩ upper) = (.ok false, .ok true, .ok false) := rfl
 
 #reduce descriptor.schema.type_name
-  (record [⟨twoTag, .Bytes (text [octet 46, octet 65, octet 46, octet 95])⟩]) twoTag
+  (record [⟨twoTag, .Bytes (text [octet 46, octet 65, octet 46, octet 95]).bytes⟩]) twoTag
 #reduce descriptor.schema.local
-  (record [⟨oneTag, .Bytes (text [octet 0x80])⟩, ⟨oneTag, .Bytes (text [octet 65])⟩])
+  (record [⟨oneTag, .Bytes (text [octet 0x80]).bytes⟩, ⟨oneTag, .Bytes (text [octet 65]).bytes⟩])
 
 #print axioms letter
 #print axioms identifier_local
 #print axioms identifier_qualified
 #print axioms identifier
 #print axioms identifier_iff
-#print axioms contains
-#print axioms contains_iff
+#print axioms containsString
 #print axioms WithoutLeadingDot.length_le
-#print axioms without_leading_dot
-#print axioms without_leading_dot_iff
 #print axioms local_total
 #print axioms local_iff
 #print axioms type_total
@@ -492,7 +463,6 @@ private theorem contains_reduce :
 #print axioms identifier_boundaries_reduce
 #print axioms local_order_reduce
 #print axioms type_spelling_reduce
-#print axioms strip_reduce
 #print axioms contains_reduce
 
 end AuthzProof.Symbol

@@ -1,0 +1,238 @@
+//! The same effective grants serve the RPC interceptor, named policies,
+//! per-row filters and the context endpoint. No synthetic request is needed
+//! to check a key at a canonical name.
+
+use super::{
+    Alias, Authority, Call, Evaluation, Observation, Pin, Presence, Query, QueryError, QueryOutput,
+    Snapshot, Status, Step,
+};
+use crate::Name;
+use crate::domain::in_domain;
+use crate::policy::{self, Alert, Decision, ErrorPolicy, Preview, Rule};
+use alloc::{string::String, vec::Vec};
+
+impl Pin<'_> {
+    /// Operator diagnostics raised while compiling this pin.
+    pub fn alerts(&self) -> &[Alert] {
+        &self.authority.alerts
+    }
+
+    /// The pinned storage version. Check the version returned by the
+    /// storage engine instead of copying this value into its observation.
+    pub fn revision(&self) -> &str {
+        &self.authority.revision
+    }
+
+    /// Enforce an RPC against this pin.
+    pub fn authorize(&self, call: Call<'_>) -> Result<Step, Status> {
+        self.server.enforce(&self.authority, call, &[])
+    }
+
+    /// Resolve indirect prefixes before applying policy. Supply the
+    /// observations made by the host at this transaction's revision.
+    pub fn authorize_with_aliases(
+        &self,
+        call: Call<'_>,
+        aliases: &[Alias],
+    ) -> Result<Step, Status> {
+        self.server.enforce(&self.authority, call, aliases)
+    }
+
+    /// Project from exactly the grants used for point and RPC decisions.
+    pub fn query_permission_contexts(
+        &self,
+        query: &Query,
+        snapshot: &Snapshot,
+    ) -> Result<QueryOutput, QueryError> {
+        self.server.project(&self.authority, query, snapshot, &[])
+    }
+
+    /// Resolve, check disclosure and group the supplied query anchors.
+    pub fn query_with_aliases(
+        &self,
+        query: &Query,
+        snapshot: &Snapshot,
+        aliases: &[Alias],
+    ) -> Result<QueryOutput, QueryError> {
+        self.server
+            .project(&self.authority, query, snapshot, aliases)
+    }
+
+    /// Check **one** declared permission, not an entire Get or List RPC.
+    /// Pass `None` for an unbindable target: the resulting denial names
+    /// the key but not a resource. A root check requires `Some(&Name::root())`.
+    /// Never pass the private canonical resolution of a caller-supplied alias
+    /// as its public diagnostic spelling.
+    pub fn check(&self, key: &str, target: Option<&Name>) -> Point {
+        let auth = &self.authority;
+        let Some(declared) = self.server.store.catalog.key(key) else {
+            return Point::UnknownKey {
+                alerts: auth.alerts.clone(),
+            };
+        };
+        let key = &declared.permission.key;
+        let Some(name) = target else {
+            return Point::Denied(self.refusal(key, ""));
+        };
+        if !in_domain(&declared.patterns, name) {
+            return Point::Denied(self.refusal(key, ""));
+        }
+        let refusal = self.refusal(key, name.as_str());
+        match policy::preview(&auth.rules, key, name, self.server.errors) {
+            Preview::Refuse => Point::Denied(refusal),
+            Preview::Allowed => Point::Allowed {
+                alerts: auth.alerts.clone(),
+            },
+            Preview::Pending => {
+                if !super::supported(&auth.rules, key, name, &self.server.handlers.predicates) {
+                    return Point::Denied(refusal);
+                }
+                let mut demand = Demand::new(name);
+                demand.include(auth, key);
+                Point::NeedsFacts(PointRead {
+                    demand,
+                    refusal,
+                    revision: auth.revision.clone(),
+                    subject: auth.subject.clone(),
+                    rules: auth.rules.clone(),
+                    errors: self.server.errors,
+                })
+            }
+        }
+    }
+
+    fn refusal(&self, key: &str, supplied: &str) -> Status {
+        let mut denial = Status::denied(self.server.domain(), key, supplied);
+        denial.alerts = self.authority.alerts.clone();
+        denial
+    }
+}
+
+/// A named handler's decision. Unknown keys are deployment errors. Never
+/// treat them, missing facts, or an absent row as a successful decision.
+#[must_use]
+pub enum Point {
+    #[non_exhaustive]
+    UnknownKey {
+        alerts: Vec<Alert>,
+    },
+    Denied(Status),
+    #[non_exhaustive]
+    Allowed {
+        alerts: Vec<Alert>,
+    },
+    NeedsFacts(PointRead),
+}
+
+impl Point {
+    pub fn alerts(&self) -> &[Alert] {
+        match self {
+            Self::UnknownKey { alerts } | Self::Allowed { alerts } => alerts,
+            Self::Denied(status) => status.alerts(),
+            Self::NeedsFacts(read) => read.refusal.alerts(),
+        }
+    }
+}
+
+/// One physical target may supply facts for several independent checks.
+pub struct Demand {
+    pub(super) target: Name,
+    predicates: Vec<String>,
+    evaluations: Vec<Evaluation>,
+}
+
+impl Demand {
+    pub(super) fn new(name: &Name) -> Self {
+        Self {
+            target: name.clone(),
+            predicates: Vec::new(),
+            evaluations: Vec::new(),
+        }
+    }
+
+    pub fn target(&self) -> &Name {
+        &self.target
+    }
+    pub fn predicates(&self) -> &[String] {
+        &self.predicates
+    }
+    pub fn evaluations(&self) -> &[Evaluation] {
+        &self.evaluations
+    }
+
+    fn includes(&self, source: usize) -> bool {
+        for evaluation in self.evaluations.iter() {
+            if evaluation.rule.source == source {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn include(&mut self, auth: &Authority, key: &String) {
+        for rule in auth.rules.iter() {
+            if !rule.scope.covers(&self.target) || !rule.selects(key) {
+                continue;
+            }
+            if let Some(predicate) = &rule.predicate
+                && !self.predicates.contains(predicate)
+            {
+                self.predicates.push(predicate.clone());
+            }
+            if rule.may_error && !self.includes(rule.source) {
+                self.evaluations.push(Evaluation {
+                    subject: auth.subject.clone(),
+                    revision: auth.revision.clone(),
+                    target: self.target.clone(),
+                    rule: rule.clone(),
+                });
+            }
+        }
+    }
+}
+
+/// A consuming point continuation. It owns the observations required, the
+/// effective rules and the diagnostic. It may cross an async boundary.
+#[must_use]
+pub struct PointRead {
+    demand: Demand,
+    refusal: Status,
+    revision: String,
+    subject: String,
+    rules: Vec<Rule>,
+    errors: ErrorPolicy,
+}
+
+impl PointRead {
+    pub fn demand(&self) -> &Demand {
+        &self.demand
+    }
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    /// A mismatched observation is a host fault, not a policy denial.
+    pub fn finish(self, observation: Observation) -> Result<Point, Status> {
+        if self.revision != observation.revision || self.demand.target != observation.name {
+            let mut status = Status::fault(&self.refusal.domain);
+            status.alerts = self.refusal.alerts;
+            return Err(status);
+        }
+        if let Presence::Member(facts) = observation.row
+            && policy::decide(
+                &self.rules,
+                self.refusal.permission(),
+                &self.demand.target,
+                &facts,
+                self.errors,
+                &self.subject,
+                &self.revision,
+            ) == Decision::Allow
+        {
+            return Ok(Point::Allowed {
+                alerts: self.refusal.alerts,
+            });
+        }
+        Ok(Point::Denied(self.refusal))
+    }
+}

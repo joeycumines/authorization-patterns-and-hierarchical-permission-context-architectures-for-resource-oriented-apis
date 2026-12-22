@@ -1,16 +1,16 @@
 use authz::Name;
 use authz::descriptor::Catalog;
 use authz::policy::{ErrorPolicy, Facts, Grant, Selection, Selector};
+use authz::policy::{Policy, Role};
 use authz::request::Gateway;
 use authz::server::{Code, Effect, Handlers, Obligation, Presence, Server, Status, Step};
-use authz::store::{Policy, Role};
 
 use crate::support::desc::*;
 use crate::support::*;
 
 fn handful(grant: Grant) -> Policy {
-    let mut policy = Policy::empty();
-    policy.assign("alice", grant);
+    let mut policy = Policy::new();
+    policy.assign_subject("alice", grant);
     policy
 }
 
@@ -18,76 +18,92 @@ fn handful(grant: Grant) -> Policy {
 fn standard_get_enforces_scope_and_read_lifecycle() {
     let widgets = widgets_catalog();
     let server = server_with(widgets, viewer_policy(nm(TEAM)));
-    let gate = server.authorize(&caller(), &get_call(CHILD), "r7").unwrap();
-    let Step::Read(read) = gate.begin() else {
+    let gate = server
+        .pin(&caller(), "r7")
+        .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
+        .unwrap();
+    let Step::Pending(read) = gate else {
         panic!("Get requires an observation");
     };
-    assert_eq!(read.target().to_bytes(), CHILD.as_bytes());
+    assert_eq!(
+        row_demand(&read).target().as_str().as_bytes(),
+        CHILD.as_bytes()
+    );
     assert_eq!(read.revision().as_bytes(), b"r7");
     assert_eq!(read.subject_context().as_bytes(), b"alice/session-1");
-    assert!(read.predicates().is_empty());
-    assert!(read.evaluations().is_empty());
+    assert!(row_demand(&read).predicates().is_empty());
+    assert!(row_demand(&read).evaluations().is_empty());
     let done = read
-        .finish(observation(
+        .resume(authz::server::Evidence::Row(observation(
             &nm(CHILD),
             "r7",
             Presence::Member(Facts::unknown()),
-        ))
+        )))
+        .unwrap()
+        .require_ready()
         .unwrap();
     assert!(matches!(done.effects(), [Effect::Read(name)] if *name == nm(CHILD)));
     assert!(done.failed_requests().is_empty());
 
     for row in [Presence::Absent, Presence::NonMember] {
-        let gate = server.authorize(&caller(), &get_call(CHILD), "r7").unwrap();
-        let Step::Read(read) = gate.begin() else {
-            panic!()
-        };
+        let gate = server
+            .pin(&caller(), "r7")
+            .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
+            .unwrap();
+        let Step::Pending(read) = gate else { panic!() };
         let status = read
-            .finish(observation(&nm(CHILD), "r7", row))
+            .resume(authz::server::Evidence::Row(observation(
+                &nm(CHILD),
+                "r7",
+                row,
+            )))
             .err()
             .unwrap();
-        assert_eq!(status.code, Code::NotFound);
+        assert_eq!(status.code(), Code::NotFound);
     }
 
-    let gate = server.authorize(&caller(), &get_call(CHILD), "r7").unwrap();
-    let Step::Read(read) = gate.begin() else {
-        panic!()
-    };
+    let gate = server
+        .pin(&caller(), "r7")
+        .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
+        .unwrap();
+    let Step::Pending(read) = gate else { panic!() };
     assert_eq!(
-        read.finish(observation(&nm(CHILD), "r8", member()))
-            .err()
-            .unwrap()
-            .code,
+        read.resume(authz::server::Evidence::Row(observation(
+            &nm(CHILD),
+            "r8",
+            member()
+        )))
+        .err()
+        .unwrap()
+        .code(),
         Code::ServerFault
     );
 
     let status = server
-        .authorize(&caller(), &get_call(OTHER), "r7")
+        .pin(&caller(), "r7")
+        .and_then(|pin| pin.authorize(get_call(OTHER).as_call()))
         .err()
         .unwrap();
-    assert_eq!(status.code, Code::PermissionDenied);
-    assert_eq!(status.domain.as_bytes(), b"widgets.example");
-    assert_eq!(status.reason.as_bytes(), b"PERMISSION_DENIED");
-    assert_eq!(status.permission.as_bytes(), b"widgets.get");
-    assert_eq!(status.resource.as_bytes(), OTHER.as_bytes());
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert_eq!(status.domain().as_bytes(), b"widgets.example");
+    assert_eq!(status.reason().as_bytes(), b"PERMISSION_DENIED");
+    assert_eq!(status.permission().as_bytes(), b"widgets.get");
+    assert_eq!(status.resource().as_bytes(), OTHER.as_bytes());
     assert_eq!(
-        status.message.as_bytes(),
+        status.message().as_bytes(),
         format!("Permission 'widgets.get' denied on resource '{OTHER}' (or it might not exist).")
             .as_bytes()
     );
 
     let list = server
-        .authorize(
-            &caller(),
-            &call(LIST, bytes_field(1, TEAM.as_bytes())),
-            "r7",
-        )
+        .pin(&caller(), "r7")
+        .and_then(|pin| pin.authorize(call(LIST, bytes_field(1, TEAM.as_bytes())).as_call()))
         .unwrap();
-    match list.begin() {
-        Step::Complete(outcome) => {
+    match list {
+        Step::Ready(outcome) => {
             assert!(matches!(outcome.effects(), [Effect::List(name)] if *name == nm(TEAM)));
         }
-        Step::Read(_) => panic!("uniform List completes without a row read"),
+        Step::Pending(_) => panic!("uniform List completes without a row read"),
     }
 }
 
@@ -98,21 +114,33 @@ fn wildcard_list_uses_universal_coverage_and_restricted_credentials() {
     let list = bytes_field(1, wildcard.as_bytes());
     let call = call(LIST, list);
     let root = server_with(widgets, viewer_policy(Name::root()));
-    assert!(root.authorize(&caller(), &call, "r1").is_ok());
+    assert!(
+        root.pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call.as_call()))
+            .is_ok()
+    );
     let team = server_with(widgets_catalog(), viewer_policy(nm(TEAM)));
     assert_eq!(
-        team.authorize(&caller(), &call, "r1").err().unwrap().code,
+        team.pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call.as_call()))
+            .err()
+            .unwrap()
+            .code(),
         Code::PermissionDenied
     );
     let mut read_only = caller();
-    read_only.credential = read_only_ceiling();
-    assert!(root.authorize(&read_only, &call, "r1").is_ok());
+    read_only = read_only.with_ceiling(read_only_ceiling());
+    assert!(
+        root.pin(&read_only, "r1")
+            .and_then(|pin| pin.authorize(call.as_call()))
+            .is_ok()
+    );
 }
 
 #[test]
 fn custom_methods_are_authorized_by_their_declared_requirements() {
     let catalog = suite_catalog();
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(Role::new(
         "inspector",
         vec![
@@ -120,7 +148,7 @@ fn custom_methods_are_authorized_by_their_declared_requirements() {
             Selector::operation(TYPE, "compare"),
         ],
     ));
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(Name::root(), Selection::Roles(vec![text("inspector")])),
     );
@@ -133,27 +161,29 @@ fn custom_methods_are_authorized_by_their_declared_requirements() {
         ]),
     );
     let gate = server
-        .authorize(&caller(), &request, "r1")
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(request.as_call()))
         .expect("a custom method with both requirements granted must proceed");
-    assert!(matches!(gate.begin(), Step::Read(_) | Step::Complete(_)));
+    assert!(matches!(gate, Step::Pending(_)));
 
     // Removing one requirement's grant must deny without a row read.
-    let mut partial = Policy::empty();
+    let mut partial = Policy::new();
     partial.roles.push(Role::new(
         "inspector",
         vec![Selector::operation(TYPE, "inspect")],
     ));
-    partial.assign(
+    partial.assign_subject(
         "alice",
         Grant::permit(Name::root(), Selection::Roles(vec![text("inspector")])),
     );
     let server = server_with(suite_catalog(), partial);
     assert_eq!(
         server
-            .authorize(&caller(), &request, "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(request.as_call()))
             .err()
             .unwrap()
-            .code,
+            .code(),
         Code::PermissionDenied
     );
 }
@@ -168,25 +198,27 @@ fn field_guards_are_enforced_on_standard_writes() {
             bytes_field(2, b"new display name"),
         ]),
     )]);
-    let mut unguarded = Policy::empty();
+    let mut unguarded = Policy::new();
     unguarded.roles.push(Role::new(
         "writer",
         vec![Selector::operation(TYPE, "update")],
     ));
-    unguarded.assign(
+    unguarded.assign_subject(
         "alice",
         Grant::permit(Name::root(), Selection::Roles(vec![text("writer")])),
     );
     let server = server_with(suite_catalog(), unguarded);
-    let result = server.authorize(&caller(), &call(SUITE_UPDATE, update.clone()), "r1");
+    let result = server
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(SUITE_UPDATE, update.clone()).as_call()));
     assert_eq!(
-        result.err().map(|status| status.code),
+        result.err().map(|status| status.code()),
         Some(Code::PermissionDenied),
         "guarded field was written without setDisplayName"
     );
 
     // Granting the guard operation must make the same write proceed.
-    let mut guarded = Policy::empty();
+    let mut guarded = Policy::new();
     guarded.roles.push(Role::new(
         "writer",
         vec![
@@ -194,14 +226,15 @@ fn field_guards_are_enforced_on_standard_writes() {
             Selector::operation(TYPE, "setDisplayName"),
         ],
     ));
-    guarded.assign(
+    guarded.assign_subject(
         "alice",
         Grant::permit(Name::root(), Selection::Roles(vec![text("writer")])),
     );
     let server = server_with(suite_catalog(), guarded);
     assert!(
         server
-            .authorize(&caller(), &call(SUITE_UPDATE, update), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, update).as_call()))
             .is_ok()
     );
 }
@@ -222,9 +255,10 @@ fn create_with_a_guarded_field_requires_the_guard() {
     let server = server_with(suite_catalog(), policy);
     assert_eq!(
         server
-            .authorize(&caller(), &call(SUITE_CREATE, request), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_CREATE, request).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied)
     );
 }
@@ -235,15 +269,17 @@ fn batch_get_checks_every_item_atomically() {
     let deny_other = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
     assert_eq!(
         deny_other
-            .authorize(&caller(), &call(SUITE_BATCH_GET, requests.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_BATCH_GET, requests.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied)
     );
     let allow_all = server_with(suite_catalog(), viewer_policy(Name::root()));
     assert!(
         allow_all
-            .authorize(&caller(), &call(SUITE_BATCH_GET, requests), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_BATCH_GET, requests).as_call()))
             .is_ok()
     );
 }
@@ -258,9 +294,10 @@ fn upsert_requires_create_on_the_parent_only_when_allow_missing() {
     let server = server_with(suite_catalog(), update_only);
     assert_eq!(
         server
-            .authorize(&caller(), &call(SUITE_UPDATE, body.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, body.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied)
     );
     let both = handful(permit(
@@ -273,7 +310,8 @@ fn upsert_requires_create_on_the_parent_only_when_allow_missing() {
     let server = server_with(suite_catalog(), both);
     assert!(
         server
-            .authorize(&caller(), &call(SUITE_UPDATE, body), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, body).as_call()))
             .is_ok()
     );
     let no_upsert = suite_update_binary(CHILD, false, &[]);
@@ -286,7 +324,8 @@ fn upsert_requires_create_on_the_parent_only_when_allow_missing() {
     );
     assert!(
         server
-            .authorize(&caller(), &call(SUITE_UPDATE, no_upsert), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, no_upsert).as_call()))
             .is_ok()
     );
 }
@@ -302,35 +341,38 @@ fn read_only_credentials_exclude_mutating_methods() {
             Selector::operation(TYPE, "create"),
         ],
     );
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(role);
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(Name::root(), Selection::Roles(vec![text("all")])),
     );
     let server = server_with(catalog, policy);
     let mut read_only = caller();
-    read_only.credential = read_only_ceiling();
+    read_only = read_only.with_ceiling(read_only_ceiling());
     assert!(
         server
-            .authorize(&read_only, &suite_get_call(CHILD), "r1")
+            .pin(&read_only, "r1")
+            .and_then(|pin| pin.authorize(suite_get_call(CHILD).as_call()))
             .is_ok()
     );
     let body = suite_update_binary(CHILD, false, &[]);
     assert_eq!(
         server
-            .authorize(&read_only, &call(SUITE_UPDATE, body), "r1")
+            .pin(&read_only, "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, body).as_call()))
             .err()
             .unwrap()
-            .code,
+            .code(),
         Code::PermissionDenied
     );
     assert_eq!(
         server
-            .authorize(&caller(), &get_call(CHILD), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
             .err()
             .unwrap()
-            .code,
+            .code(),
         Code::PermissionDenied
     );
 }
@@ -351,9 +393,9 @@ fn handler_policy_methods_require_registration_and_expose_an_obligation() {
         "etag.v1.WidgetService",
     )
     .unwrap();
-    let policy = Policy::empty();
+    let policy = Policy::new();
     assert_eq!(
-        Server::register(
+        authz::store::Store::new(
             Catalog::interpret(
                 &desc::build_service(
                     "GetWidget",
@@ -368,44 +410,45 @@ fn handler_policy_methods_require_registration_and_expose_an_obligation() {
                 "etag.v1.WidgetService",
             )
             .unwrap(),
-            Policy::empty(),
-            authz::context::Projection::Direct,
-            Handlers::none(),
-            ErrorPolicy::FailClosed,
+            Policy::new(),
+            authz::context::Projection::Direct
         )
+        .and_then(|store| Server::register(store, Handlers::none(), ErrorPolicy::FailClosed))
         .err(),
         Some(authz::policy::PolicyError::MissingHandler)
     );
     let mut handlers = Handlers::none();
     handlers.policies.push(text("inspect_policy"));
-    let server = Server::register(
-        catalog,
-        policy,
-        authz::context::Projection::Direct,
-        handlers,
-        ErrorPolicy::FailClosed,
-    )
-    .unwrap();
-    let gate = server
-        .authorize(
-            &caller(),
-            &call(
-                "etag.v1.WidgetService/GetWidget",
-                suite_get_call_bytes(CHILD),
-            ),
-            "r1",
-        )
+    let server = authz::store::Store::new(catalog, policy, authz::context::Projection::Direct)
+        .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
         .unwrap();
-    assert!(matches!(
-        gate.obligations(),
-        [Obligation::HandlerPolicy(name)] if name.as_bytes() == b"inspect_policy"
-    ));
-    match gate.begin() {
-        Step::Complete(outcome) => {
-            assert!(matches!(outcome.effects(), [Effect::NoChange]));
-        }
-        Step::Read(_) => panic!("handler policy completes immediately"),
-    }
+    let gate = server
+        .pin(&caller(), "r1")
+        .and_then(|pin| {
+            pin.authorize(
+                call(
+                    "etag.v1.WidgetService/GetWidget",
+                    suite_get_call_bytes(CHILD),
+                )
+                .as_call(),
+            )
+        })
+        .unwrap();
+    let Step::Pending(pending) = gate else {
+        panic!("policy has not run")
+    };
+    assert!(
+        matches!(pending.obligation(), Obligation::HandlerPolicy(name) if name == "inspect_policy")
+    );
+    let outcome = pending
+        .resume(authz::server::Evidence::Policy {
+            name: "inspect_policy".into(),
+            allowed: true,
+        })
+        .unwrap()
+        .require_ready()
+        .unwrap();
+    assert!(matches!(outcome.effects(), [Effect::NoChange]));
 }
 
 #[test]
@@ -440,21 +483,22 @@ fn status_constructors_have_stable_reason_and_empty_resource() {
             Status::unavailable(&domain),
         ),
     ] {
-        assert_eq!(status.code, code);
-        assert_eq!(status.reason.as_bytes(), reason.as_bytes());
-        assert_eq!(status.domain.as_bytes(), DOMAIN.as_bytes());
-        assert!(status.permission.is_empty());
-        assert!(status.resource.is_empty());
-        assert!(!status.message.is_empty());
+        assert_eq!(status.code(), code);
+        assert_eq!(status.reason().as_bytes(), reason.as_bytes());
+        assert_eq!(status.domain().as_bytes(), DOMAIN.as_bytes());
+        assert!(status.permission().is_empty());
+        assert!(status.resource().is_empty());
+        assert!(!status.message().is_empty());
     }
 }
 
 #[test]
 fn gateway_normalization_is_usable_without_a_server() {
-    let gateway = Gateway::parse(&text("GET"), &text("rpc"), &text("/v1/{name}")).unwrap();
-    let result = gateway.normalize(&text("GET"), &text("/v1/widgets"), &[], &[]);
-    assert!(result.ok);
-    assert_eq!(result.request[0].1.as_bytes(), b"widgets");
+    use authz::request::HttpMethod::Get;
+    let catalog = widgets_catalog();
+    let gateway = Gateway::new(&catalog, GET, Get, "/v1/{name}", None).unwrap();
+    let result = gateway.normalize(Get, "/v1/widgets", &[], &[]).unwrap();
+    assert_eq!(result.call.body, br#"{"name":"widgets"}"#);
 }
 
 fn writer_policy(operations: &[&str]) -> Policy {
@@ -462,13 +506,73 @@ fn writer_policy(operations: &[&str]) -> Policy {
         "writer",
         operations.iter().map(|op| operation_selector(op)).collect(),
     );
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(role);
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(Name::root(), Selection::Roles(vec![text("writer")])),
     );
     policy
+}
+
+#[test]
+fn update_binds_the_identifier_without_selecting_it_for_mutation() {
+    let server = server_with(
+        suite_catalog(),
+        writer_policy(&[
+            "update",
+            "create",
+            "setDisplayName",
+            "setSummary",
+            "setOwner",
+            "setItemOwner",
+            "setItemLabel",
+            "setReviewer",
+            "setReaderOwner",
+        ]),
+    );
+    let pin = server.pin(&caller(), "r1").unwrap();
+    for (mask, upsert) in [
+        (Some(&["*"][..]), false),
+        (Some(&["name"][..]), false),
+        (None, false),
+        (Some(&[][..]), true),
+    ] {
+        let body = update_body(CHILD, &[bytes_field(2, b"title")], mask, upsert);
+        let Step::Pending(pending) = pin.authorize(call(SUITE_UPDATE, body).as_call()).unwrap()
+        else {
+            panic!("Update must check membership");
+        };
+        assert_eq!(row_demand(&pending).target().as_str(), CHILD);
+        let write = &pending.plan().unwrap().writes()[0];
+        assert!(
+            !write.fields().contains(&(0, 0)),
+            "name selected for mask {mask:?}"
+        );
+        assert_eq!(
+            write.fields().contains(&(0, 1)),
+            mask != Some(&["name"][..])
+        );
+        assert!(!write.populated().unwrap().iter().any(|path| path == "name"));
+    }
+}
+
+#[test]
+fn create_ignores_the_resource_name_even_when_populated() {
+    let server = server_with(
+        suite_catalog(),
+        writer_policy(&["create", "setDisplayName"]),
+    );
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let widget = concat(&[bytes_field(1, OTHER.as_bytes()), bytes_field(2, b"title")]);
+    let body = concat(&[bytes_field(1, TEAM.as_bytes()), message_field(2, &widget)]);
+    let Step::Pending(pending) = pin.authorize(call(SUITE_CREATE, body).as_call()).unwrap() else {
+        panic!("Create must check the destination");
+    };
+    assert!(
+        matches!(pending.obligation(), Obligation::Destination {parent, ..} if parent.as_str() == TEAM)
+    );
+    assert_eq!(pending.plan().unwrap().writes()[0].fields(), &[(0, 1)]);
 }
 
 #[test]
@@ -490,17 +594,18 @@ fn batch_update_authorizes_each_item_atomically() {
         )),
     );
     let gate = allow
-        .authorize(&caller(), &call(SUITE_BATCH_UPDATE, body.clone()), "r1")
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(SUITE_BATCH_UPDATE, body.clone()).as_call()))
         .expect("batch update with covering grant must proceed");
-    match gate.begin() {
-        Step::Complete(outcome) => {
+    match gate {
+        Step::Ready(outcome) => {
             assert!(matches!(
                 outcome.effects(),
                 [Effect::Write(a), Effect::Write(b)]
                     if a == &nm(CHILD) && b == &nm(second)
             ));
         }
-        Step::Read(_) => panic!("batch update completes without row reads"),
+        Step::Pending(_) => panic!("batch update completes without row reads"),
     }
 
     let scoped = server_with(
@@ -517,9 +622,10 @@ fn batch_update_authorizes_each_item_atomically() {
     );
     assert_eq!(
         scoped
-            .authorize(&caller(), &call(SUITE_BATCH_UPDATE, denied), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_BATCH_UPDATE, denied).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied)
     );
 }
@@ -540,9 +646,10 @@ fn batch_update_upsert_requires_create_on_each_parent() {
     for body in [per_item_upsert.clone(), hoisted_upsert.clone()] {
         assert_eq!(
             update_only
-                .authorize(&caller(), &call(SUITE_BATCH_UPDATE, body), "r1")
+                .pin(&caller(), "r1")
+                .and_then(|pin| pin.authorize(call(SUITE_BATCH_UPDATE, body).as_call()))
                 .err()
-                .map(|status| status.code),
+                .map(|status| status.code()),
             Some(Code::PermissionDenied)
         );
     }
@@ -558,7 +665,8 @@ fn batch_update_upsert_requires_create_on_each_parent() {
     );
     for body in [per_item_upsert, hoisted_upsert] {
         assert!(
-            both.authorize(&caller(), &call(SUITE_BATCH_UPDATE, body), "r1")
+            both.pin(&caller(), "r1")
+                .and_then(|pin| pin.authorize(call(SUITE_BATCH_UPDATE, body).as_call()))
                 .is_ok()
         );
     }
@@ -575,25 +683,28 @@ fn field_guards_respect_update_masks_and_ones_of() {
     let summary_mask = update_body(CHILD, &populated, Some(&["summary"]), false);
     assert_eq!(
         update_only
-            .authorize(&caller(), &call(SUITE_UPDATE, summary_mask.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, summary_mask.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "mask writing summary requires setSummary"
     );
     let summary_guard = server_with(suite_catalog(), writer_policy(&["update", "setSummary"]));
     assert!(
         summary_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, summary_mask), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, summary_mask).as_call()))
             .is_ok()
     );
 
     let display_mask = update_body(CHILD, &populated, Some(&["display_name"]), false);
     assert_eq!(
         summary_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, display_mask.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, display_mask.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "mask writing display_name requires setDisplayName"
     );
@@ -603,7 +714,8 @@ fn field_guards_respect_update_masks_and_ones_of() {
     );
     assert!(
         display_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, display_mask), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, display_mask).as_call()))
             .is_ok()
     );
 
@@ -611,7 +723,8 @@ fn field_guards_respect_update_masks_and_ones_of() {
     let empty_mask = update_body(CHILD, &populated, Some(&[]), false);
     assert!(
         update_only
-            .authorize(&caller(), &call(SUITE_UPDATE, empty_mask), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, empty_mask).as_call()))
             .is_ok()
     );
 
@@ -619,9 +732,10 @@ fn field_guards_respect_update_masks_and_ones_of() {
     let wildcard_mask = update_body(CHILD, &[], Some(&["*"]), false);
     assert_eq!(
         update_only
-            .authorize(&caller(), &call(SUITE_UPDATE, wildcard_mask), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, wildcard_mask).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "a wildcard mask requires every triggered guard"
     );
@@ -630,16 +744,18 @@ fn field_guards_respect_update_masks_and_ones_of() {
     let clear_sibling = update_body(CHILD, &[], Some(&["slot"]), false);
     assert_eq!(
         update_only
-            .authorize(&caller(), &call(SUITE_UPDATE, clear_sibling.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, clear_sibling.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "selecting slot may clear the guarded owner arm"
     );
     let owner_guard = server_with(suite_catalog(), writer_policy(&["update", "setOwner"]));
     assert!(
         owner_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, clear_sibling), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, clear_sibling).as_call()))
             .is_ok()
     );
 }
@@ -652,16 +768,18 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     let nested = update_body(CHILD, &[message_field(8, &metadata)], None, false);
     assert_eq!(
         update_only
-            .authorize(&caller(), &call(SUITE_UPDATE, nested.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, nested.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "nested metadata.review_owner requires setReviewer"
     );
     let reviewer_guard = server_with(suite_catalog(), writer_policy(&["update", "setReviewer"]));
     assert!(
         reviewer_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, nested), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, nested).as_call()))
             .is_ok()
     );
 
@@ -671,9 +789,10 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
         let body = update_body(CHILD, &[message_field(6, &entry)], mask, false);
         assert_eq!(
             update_only
-                .authorize(&caller(), &call(SUITE_UPDATE, body.clone()), "r1")
+                .pin(&caller(), "r1")
+                .and_then(|pin| pin.authorize(call(SUITE_UPDATE, body.clone()).as_call()))
                 .err()
-                .map(|status| status.code),
+                .map(|status| status.code()),
             Some(Code::PermissionDenied),
             "map item owner requires setItemOwner"
         );
@@ -683,7 +802,8 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
         );
         assert!(
             owner_guard
-                .authorize(&caller(), &call(SUITE_UPDATE, body), "r1")
+                .pin(&caller(), "r1")
+                .and_then(|pin| pin.authorize(call(SUITE_UPDATE, body).as_call()))
                 .is_ok()
         );
     }
@@ -694,18 +814,20 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     let owner_only = server_with(suite_catalog(), writer_policy(&["update", "setItemOwner"]));
     assert_eq!(
         owner_only
-            .authorize(&caller(), &call(SUITE_UPDATE, labeled.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, labeled.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "map item label requires setItemLabel"
     );
     let label_guard = server_with(suite_catalog(), writer_policy(&["update", "setItemLabel"]));
     assert_eq!(
         label_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, labeled.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, labeled.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "replacing the map also requires setItemOwner"
     );
@@ -715,7 +837,8 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     );
     assert!(
         both_item_guards
-            .authorize(&caller(), &call(SUITE_UPDATE, labeled), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, labeled).as_call()))
             .is_ok()
     );
 
@@ -727,9 +850,10 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     );
     assert_eq!(
         label_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, masked_item), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, masked_item).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "masked populated collection replacement still triggers element guards"
     );
@@ -738,9 +862,10 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     let reader_owner = update_body(CHILD, &[message_field(9, &access_policy)], None, false);
     assert_eq!(
         update_only
-            .authorize(&caller(), &call(SUITE_UPDATE, reader_owner.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, reader_owner.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "oneof reader.owner requires setReaderOwner"
     );
@@ -750,7 +875,8 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     );
     assert!(
         reader_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, reader_owner), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, reader_owner).as_call()))
             .is_ok()
     );
 
@@ -767,9 +893,10 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     );
     assert_eq!(
         no_display_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, upsert.clone()), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, upsert.clone()).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "upsert union writes display_name and requires setDisplayName"
     );
@@ -779,7 +906,8 @@ fn field_guards_cover_nested_messages_maps_and_upserts() {
     );
     assert!(
         full_guard
-            .authorize(&caller(), &call(SUITE_UPDATE, upsert), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_UPDATE, upsert).as_call()))
             .is_ok()
     );
 }
@@ -803,7 +931,8 @@ fn create_with_a_guarded_field_allows_when_the_guard_is_granted() {
     let server = server_with(suite_catalog(), policy);
     assert!(
         server
-            .authorize(&caller(), &call(SUITE_CREATE, request), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(SUITE_CREATE, request).as_call()))
             .is_ok()
     );
 }
@@ -811,47 +940,50 @@ fn create_with_a_guarded_field_allows_when_the_guard_is_granted() {
 #[test]
 fn aliases_resolve_before_enforcement_and_echo_the_supplied_spelling() {
     let alias = "aliases/w1";
-    let alias_resolution = authz::server::Alias {
+    let alias_resolution = authz::server::Alias::Resolved {
         supplied: nm(alias),
-        resolved: Some(nm(CHILD)),
-        own_resource: false,
-        readable_now: true,
+        target: nm(CHILD),
+        visibility: authz::server::Visibility::Readable,
     };
     let allowed = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
     let gate = allowed
-        .authorize_with_aliases(
-            &caller(),
-            &call(SUITE_GET, bytes_field(1, alias.as_bytes())),
-            "r1",
-            std::slice::from_ref(&alias_resolution),
-        )
+        .pin(&caller(), "r1")
+        .and_then(|pin| {
+            pin.authorize_with_aliases(
+                call(SUITE_GET, bytes_field(1, alias.as_bytes())).as_call(),
+                std::slice::from_ref(&alias_resolution),
+            )
+        })
         .expect("resolved alias should authorize at its canonical target");
-    match gate.begin() {
-        Step::Read(read) => assert_eq!(read.target().to_bytes(), CHILD.as_bytes()),
-        Step::Complete(_) => panic!("Get requires a read demand"),
+    match gate {
+        Step::Pending(read) => assert_eq!(
+            row_demand(&read).target().as_str().as_bytes(),
+            CHILD.as_bytes()
+        ),
+        Step::Ready(_) => panic!("Get requires a read demand"),
     }
     assert!(
         allowed
-            .authorize(
-                &caller(),
-                &call(SUITE_GET, bytes_field(1, alias.as_bytes())),
-                "r1"
+            .pin(&caller(), "r1")
+            .and_then(
+                |pin| pin.authorize(call(SUITE_GET, bytes_field(1, alias.as_bytes())).as_call())
             )
             .is_err()
     );
 
     let denied = server_with(suite_catalog(), viewer_policy(nm("companies/Z")));
     let status = denied
-        .authorize_with_aliases(
-            &caller(),
-            &call(SUITE_GET, bytes_field(1, alias.as_bytes())),
-            "r1",
-            std::slice::from_ref(&alias_resolution),
-        )
+        .pin(&caller(), "r1")
+        .and_then(|pin| {
+            pin.authorize_with_aliases(
+                call(SUITE_GET, bytes_field(1, alias.as_bytes())).as_call(),
+                std::slice::from_ref(&alias_resolution),
+            )
+        })
         .err()
         .unwrap();
-    assert_eq!(status.code, Code::PermissionDenied);
-    assert_eq!(status.resource.as_bytes(), alias.as_bytes());
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert_eq!(status.resource().as_bytes(), alias.as_bytes());
 
     // Upsert parent derivation and field-guard parent checks use the resolved
     // canonical name, while a malformed canonical alias fails closed.
@@ -867,30 +999,27 @@ fn aliases_resolve_before_enforcement_and_echo_the_supplied_spelling() {
     let body = update_body(alias, &[bytes_field(2, b"display")], None, true);
     assert!(
         upsert_server
-            .authorize_with_aliases(
-                &caller(),
-                &call(SUITE_UPDATE, body),
-                "r1",
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize_with_aliases(
+                call(SUITE_UPDATE, body).as_call(),
                 std::slice::from_ref(&alias_resolution)
-            )
+            ))
             .is_ok()
     );
-    let malformed = authz::server::Alias {
+    let malformed = authz::server::Alias::Resolved {
         supplied: nm("aliases/bad"),
-        resolved: Some(nm("companies/A/teams")),
-        own_resource: true,
-        readable_now: true,
+        target: nm("companies/A/teams"),
+        visibility: authz::server::Visibility::OwnResource,
     };
     assert_eq!(
         upsert_server
-            .authorize_with_aliases(
-                &caller(),
-                &call(SUITE_GET, bytes_field(1, b"aliases/bad")),
-                "r1",
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize_with_aliases(
+                call(SUITE_GET, bytes_field(1, b"aliases/bad")).as_call(),
                 &[malformed]
-            )
+            ))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::ServerFault)
     );
 }
@@ -921,16 +1050,16 @@ fn the_parent_of_a_singleton_is_the_resource_above_its_literal() {
     );
     let catalog =
         Catalog::interpret(&descriptor, "etag.v1.WidgetService").expect("singleton descriptor");
-    let patterns = &catalog
+    let patterns = catalog
         .key("widgets.inspect")
         .expect("declared key")
-        .patterns;
+        .patterns();
     assert_eq!(patterns.len(), 1);
     assert!(patterns[0].matches(&nm(TEAM)));
     assert!(!patterns[0].matches(&nm("companies/A/teams/B/settings")));
 
-    let mut policy = Policy::empty();
-    policy.assign(
+    let mut policy = Policy::new();
+    policy.assign_subject(
         "alice",
         Grant::permit(
             nm(TEAM),
@@ -943,7 +1072,10 @@ fn the_parent_of_a_singleton_is_the_resource_above_its_literal() {
             "etag.v1.WidgetService/InspectWidget",
             bytes_field(1, parent.as_bytes()),
         );
-        server.authorize(&caller(), &request, "r1").is_ok()
+        server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(request.as_call()))
+            .is_ok()
     };
     assert!(allowed(TEAM), "the granted team");
     assert!(!allowed("companies/A/teams/C"), "another team");
@@ -989,7 +1121,7 @@ fn custom_per_item_requirements_bind_and_condition_each_item() {
         let method = catalog
             .method("etag.v1.WidgetService/GetWidget")
             .expect("custom method");
-        assert!(method.requirements[1].binding.per_item);
+        assert!(method.requirements()[1].binding().is_per_item());
     }
 
     let item_bytes = |name: &str, flag: bool| {
@@ -1007,8 +1139,8 @@ fn custom_per_item_requirements_bind_and_condition_each_item() {
         ])
     };
     let inspect_only = {
-        let mut policy = Policy::empty();
-        policy.assign(
+        let mut policy = Policy::new();
+        policy.assign_subject(
             "alice",
             Grant::permit(
                 Name::root(),
@@ -1020,15 +1152,15 @@ fn custom_per_item_requirements_bind_and_condition_each_item() {
         server_with(catalog, policy)
     };
     let with_child_get = {
-        let mut policy = Policy::empty();
-        policy.assign(
+        let mut policy = Policy::new();
+        policy.assign_subject(
             "alice",
             Grant::permit(
                 Name::root(),
                 Selection::Selectors(vec![Selector::operation(TYPE, "inspect")]),
             ),
         );
-        policy.assign(
+        policy.assign_subject(
             "alice",
             Grant::permit(
                 nm(CHILD),
@@ -1043,28 +1175,32 @@ fn custom_per_item_requirements_bind_and_condition_each_item() {
 
     assert_eq!(
         inspect_only
-            .authorize(&caller(), &call(rpc, body(true, false)), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body(true, false)).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied)
     );
     assert!(
         inspect_only
-            .authorize(&caller(), &call(rpc, body(false, false)), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body(false, false)).as_call()))
             .is_ok(),
         "inactive per-item condition suppresses the conditional target"
     );
     assert_eq!(
         with_child_get
-            .authorize(&caller(), &call(rpc, body(true, true)), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body(true, true)).as_call()))
             .err()
-            .map(|status| status.code),
+            .map(|status| status.code()),
         Some(Code::PermissionDenied),
         "each active item binds its own target"
     );
     assert!(
         with_child_get
-            .authorize(&caller(), &call(rpc, body(true, false)), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body(true, false)).as_call()))
             .is_ok(),
         "active CHILD item is covered while OTHER remains inactive"
     );
@@ -1072,8 +1208,8 @@ fn custom_per_item_requirements_bind_and_condition_each_item() {
 
 #[test]
 fn a_wildcard_search_does_not_drop_another_unresolved_requirement() {
-    // §4.3: a residual no handler resolves MUST be denied. Row facts cannot
-    // be read for a search over many parents, so the owner rule stays open.
+    // §4.3: inspect is a separate check on an explicitly named resource.
+    // Passing the parent filter cannot settle that row's owner predicate.
     let rpc = "etag.v1.WidgetService/SearchWidgets";
     let wildcard = str_field(8, "team");
     let response = message_def(
@@ -1105,17 +1241,17 @@ fn a_wildcard_search_does_not_drop_another_unresolved_requirement() {
         vec![],
         &[],
     );
-    let refusal = |owner_only: bool, parent: &str| {
-        let mut policy = Policy::empty();
-        policy.assign(
+    let start = |owner_only: bool, parent: &str| {
+        let mut policy = Policy::new();
+        policy.assign_subject(
             "alice",
             permit(nm("companies/A"), vec![operation_selector("search")]),
         );
         let mut inspect = permit(nm(TEAM), vec![operation_selector("inspect")]);
         if owner_only {
-            inspect.predicate = Some(text("owner"));
+            inspect = inspect.when("owner").unwrap();
         }
-        policy.assign("alice", inspect);
+        policy.assign_subject("alice", inspect);
         let mut handlers = Handlers::none();
         handlers.item_filters.push(text(rpc));
         handlers.predicates.push(text("owner"));
@@ -1124,28 +1260,69 @@ fn a_wildcard_search_does_not_drop_another_unresolved_requirement() {
             descendant_budget: None,
         };
         let catalog = Catalog::interpret(&descriptor, "etag.v1.WidgetService").unwrap();
-        let server = Server::register(
-            catalog,
-            policy,
-            projection,
-            handlers,
-            ErrorPolicy::FailClosed,
-        )
-        .unwrap();
+        let server = authz::store::Store::new(catalog, policy, projection)
+            .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+            .unwrap();
         let body = concat(&[
             bytes_field(1, parent.as_bytes()),
             bytes_field(2, CHILD.as_bytes()),
         ]);
-        let status = server.authorize(&caller(), &call(rpc, body), "r1").err()?;
-        Some((status.code, status.permission))
+        server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
+            .unwrap()
     };
-    assert!(
-        refusal(true, "companies/A/teams/-")
-            == Some((Code::PermissionDenied, text("widgets.inspect")))
-    );
-    // Neither a settled requirement nor one concrete parent is affected.
-    assert!(refusal(false, "companies/A/teams/-").is_none());
-    assert!(refusal(true, TEAM).is_none());
+    use authz::server::Evidence;
+    for parent in ["companies/A/teams/-", TEAM] {
+        for owner in [None, Some(false), Some(true)] {
+            let mut step = start(true, parent);
+            if parent != TEAM {
+                let Step::Pending(p) = step else {
+                    panic!("parent filter skipped")
+                };
+                assert!(matches!(p.obligation(), Obligation::FilterParents { .. }));
+                step = p
+                    .resume(Evidence::Parents {
+                        revision: "r1".into(),
+                        rows: vec![observation(&nm(TEAM), "r1", member())],
+                    })
+                    .unwrap();
+            }
+            let Step::Pending(p) = step else {
+                panic!("inspect skipped")
+            };
+            assert_eq!(row_demand(&p).target(), &nm(CHILD));
+            let mut facts = authz::policy::Facts::unknown();
+            if let Some(value) = owner {
+                facts.predicate_result("owner", value);
+            }
+            let result = p.resume(Evidence::Row(observation(
+                &nm(CHILD),
+                "r1",
+                Presence::Member(facts),
+            )));
+            if owner == Some(true) {
+                let Step::Pending(filter) = result.unwrap() else {
+                    panic!("item filter skipped")
+                };
+                assert!(matches!(
+                    filter.obligation(),
+                    Obligation::FilterItems { .. }
+                ));
+            } else {
+                let status = result.err().unwrap();
+                assert_eq!(status.code(), Code::PermissionDenied);
+                assert_eq!(status.permission(), "widgets.inspect");
+            }
+        }
+    }
+    let Step::Pending(filter) = start(false, TEAM) else {
+        panic!("concrete Search still filters items")
+    };
+    assert!(matches!(
+        filter.obligation(),
+        Obligation::FilterItems { .. }
+    ));
 }
 
 #[test]
@@ -1157,11 +1334,18 @@ fn an_allowed_custom_method_reports_an_absent_row_as_not_found() {
     ]);
     let server = server_with(suite_catalog(), viewer_policy(Name::root()));
     let gate = server
-        .authorize(&caller(), &call(SUITE_INSPECT, body), "r1")
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(SUITE_INSPECT, body).as_call()))
         .unwrap();
-    let Step::Read(read) = gate.begin() else {
+    let Step::Pending(read) = gate else {
         panic!("the row decides existence");
     };
     let absent = observation(&nm(CHILD), "r1", Presence::Absent);
-    assert_eq!(read.finish(absent).err().unwrap().code, Code::NotFound);
+    assert_eq!(
+        read.resume(authz::server::Evidence::Row(absent))
+            .err()
+            .unwrap()
+            .code(),
+        Code::NotFound
+    );
 }

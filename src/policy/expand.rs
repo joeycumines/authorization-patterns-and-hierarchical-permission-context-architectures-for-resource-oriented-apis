@@ -3,13 +3,12 @@
 //! each of its keys a separate chance to fail evaluation.
 
 use super::{Action, Ceiling, Effect, Grant, ResourceType, Rule, Selection, Selector};
-use crate::context::Projection;
-use crate::descriptor::Disposition;
+use super::{Assignment, Boundary, Policy, Recipient, Role};
 use crate::descriptor::geometry::{ceiling_type, lower_camel};
-use crate::descriptor::{Binding, Catalog, Key, Method, Permission, Standard, Target};
-use crate::server::Caller;
-use crate::store::{Assignment, Boundary, Policy, Recipient, Role};
-use crate::{Atom, Name, Pattern, Text};
+use crate::descriptor::{Catalog, Key, Method, Permission, Standard, Target};
+use crate::{Atom, Name, Pattern};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyError {
@@ -26,6 +25,27 @@ pub enum PolicyError {
     NotAdditive,
     InvalidPrivacy,
 }
+
+impl core::fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::MissingHandler => "a required policy, predicate or RPC handler is missing",
+            Self::Capacity => "policy size or revision limit reached",
+            Self::InvalidSubject => "empty principal, group or subject context",
+            Self::InvalidRole => "empty, duplicate or unresolved role",
+            Self::InvalidScope => "grant site is outside the permitted resource hierarchy",
+            Self::InvalidResourceType => "invalid resource type",
+            Self::InvalidOperation => "invalid or undeclared operation",
+            Self::EmptySelection => "empty role or selector list",
+            Self::InvalidPredicate => "empty predicate",
+            Self::BroaderThanCeiling => "a permit crosses a narrower descendant ceiling",
+            Self::NotAdditive => "direct projection requires unconditional error-free permits",
+            Self::InvalidPrivacy => "private rule violates the disclosure policy",
+        })
+    }
+}
+
+impl core::error::Error for PolicyError {}
 
 type Checked<T> = Result<T, PolicyError>;
 
@@ -51,7 +71,7 @@ impl Catalog {
             return Ok(());
         };
         if let Some(service) = &self.service {
-            if service.join("/", &Text::from("service")) == *name {
+            if crate::descriptor::service_member(service, "service") == *name {
                 return Ok(());
             }
         }
@@ -107,15 +127,6 @@ impl Catalog {
         }
         Ok(())
     }
-
-    pub(super) fn lookup_key(&self, name: &Text) -> Option<&Key> {
-        for key in self.keys() {
-            if key.permission.key == *name {
-                return Some(key);
-            }
-        }
-        None
-    }
 }
 
 pub(super) fn selects(selectors: &[Selector], permission: &Permission, effect: Effect) -> bool {
@@ -147,7 +158,7 @@ fn patterns_overlap(left: &Pattern, right: &Pattern) -> bool {
 /// Whether the deployment permits private rules for `key` below part of
 /// `region`. This reads the declaration and never the rules, so a universal
 /// answer withheld here says nothing about whether one exists (§3.6).
-pub(crate) fn private_below(boundaries: &[Boundary], key: &Text, region: &Pattern) -> bool {
+pub(crate) fn private_below(boundaries: &[Boundary], key: &String, region: &Pattern) -> bool {
     for boundary in boundaries {
         if boundary.key == *key
             && boundary.level.atoms.len() > region.fixed()
@@ -159,7 +170,7 @@ pub(crate) fn private_below(boundaries: &[Boundary], key: &Text, region: &Patter
     false
 }
 
-fn valid_pattern_token(segment: &Text) -> bool {
+fn valid_pattern_token(segment: &String) -> bool {
     if segment.is_empty() || !crate::name::valid_segment(segment.as_bytes()) {
         return false;
     }
@@ -171,7 +182,7 @@ fn valid_pattern_token(segment: &Text) -> bool {
     true
 }
 
-fn duplicate_variable(pattern: &Pattern, name: &Text, limit: usize) -> bool {
+fn duplicate_variable(pattern: &Pattern, name: &String, limit: usize) -> bool {
     let mut i = 0;
     while i < limit {
         if let Atom::Id(existing) = &pattern.atoms[i] {
@@ -200,7 +211,7 @@ fn valid_resource_pattern(pattern: &Pattern) -> bool {
                 if i > 0 {
                     size += 1;
                 }
-                size += value.as_bytes().len();
+                size += value.len();
             }
             Atom::Id(name) => {
                 if i % 2 == 0 || !valid_pattern_token(name) {
@@ -217,23 +228,6 @@ fn valid_resource_pattern(pattern: &Pattern) -> bool {
         }
         if size > 65_536 {
             return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// `scope` is a prefix-compatible prefix of the pattern's completions.
-fn covered_by_pattern(pattern: &Pattern, scope: &Name) -> bool {
-    if scope.segments().len() > pattern.atoms.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < scope.segments().len() {
-        if let Atom::Literal(value) = &pattern.atoms[i] {
-            if *value != scope.segments()[i] {
-                return false;
-            }
         }
         i += 1;
     }
@@ -257,66 +251,8 @@ fn below_pattern(pattern: &Pattern, scope: &Name) -> bool {
     true
 }
 
-fn pattern_matches_name(pattern: &Pattern, name: &Name) -> bool {
-    pattern.atoms.len() == name.segments().len() && covered_by_pattern(pattern, name)
-}
-
-fn patterns_match_name(patterns: &[Pattern], name: &Name) -> bool {
-    for pattern in patterns {
-        if pattern_matches_name(pattern, name) {
-            return true;
-        }
-    }
-    false
-}
-
-fn key_reaches_name(key: &Key, name: &Name) -> bool {
-    for pattern in key.patterns.iter() {
-        if covered_by_pattern(pattern, name) {
-            return true;
-        }
-    }
-    false
-}
-
-fn contains_name(names: &[Name], candidate: &Name) -> bool {
-    for name in names {
-        if name == candidate {
-            return true;
-        }
-    }
-    false
-}
-
-fn same_name(left: &Name, right: &Name) -> bool {
-    left == right
-}
-
 fn strict_descendant(parent: &Name, child: &Name) -> bool {
-    parent.covers(child) && !same_name(parent, child)
-}
-
-fn binding_matches_target(binding: &Binding, target: &Name) -> bool {
-    let patterns = binding.target_patterns();
-    for pattern in patterns.iter() {
-        if pattern_matches_name(pattern, target) {
-            return true;
-        }
-    }
-    false
-}
-
-fn resource_patterns_match(resource: &crate::descriptor::Resource, scope: &Name) -> bool {
-    patterns_match_name(&resource.patterns, scope)
-}
-
-fn any_pattern_covers(patterns: &[Pattern], scope: &Name) -> bool {
-    for pattern in patterns.iter() {
-        if covered_by_pattern(pattern, scope) {
-            return true;
-        }
-    }
-    false
+    parent.covers(child) && parent != child
 }
 
 fn key_patterns_overlap_level(patterns: &[Pattern], level: &Pattern) -> bool {
@@ -329,7 +265,7 @@ fn key_patterns_overlap_level(patterns: &[Pattern], level: &Pattern) -> bool {
 }
 
 fn boundary_level_ok(catalog: &Catalog, boundary: &Boundary) -> bool {
-    let Some(key) = catalog.lookup_key(&boundary.key) else {
+    let Some(key) = catalog.key(&boundary.key) else {
         return false;
     };
     if !valid_resource_pattern(&boundary.level) {
@@ -363,7 +299,7 @@ fn as_written_resource_covers(resource: &crate::descriptor::Resource, scope: &Na
     false
 }
 
-fn as_written_type_covers(catalog: &Catalog, name: &Text, scope: &Name) -> bool {
+fn as_written_type_covers(catalog: &Catalog, name: &String, scope: &Name) -> bool {
     for resource in catalog.resources.iter() {
         if resource.resource_type == *name {
             return as_written_resource_covers(resource, scope);
@@ -373,7 +309,7 @@ fn as_written_type_covers(catalog: &Catalog, name: &Text, scope: &Name) -> bool 
 }
 
 impl Policy {
-    fn role(&self, name: &Text) -> Option<&Role> {
+    fn role(&self, name: &String) -> Option<&Role> {
         for role in self.roles.iter() {
             if role.name == *name {
                 return Some(role);
@@ -382,26 +318,14 @@ impl Policy {
         None
     }
 
-    fn member(&self, recipient: &Recipient, principal: &Text) -> bool {
-        let Recipient::Group(group) = recipient else {
-            return matches!(recipient, Recipient::Subject(id) if id == principal);
-        };
-        for membership in self.memberships.iter() {
-            if membership.group == *group && membership.subject == *principal {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn subject_member(&self, subject: &Text, recipient: &Recipient) -> bool {
+    fn subject_member(&self, subject: &String, recipient: &Recipient) -> bool {
         match recipient {
             Recipient::Subject(id) => id == subject,
             Recipient::Group(group) => self.group_contains(group, subject),
         }
     }
 
-    fn group_contains(&self, group: &Text, subject: &Text) -> bool {
+    fn group_contains(&self, group: &String, subject: &String) -> bool {
         for membership in self.memberships.iter() {
             if membership.group == *group && membership.subject == *subject {
                 return true;
@@ -413,7 +337,7 @@ impl Policy {
     fn validate_roles(&self, catalog: &Catalog) -> Checked<()> {
         let mut seen = Vec::new();
         for role in self.roles.iter() {
-            if role.name.is_empty() || already_named(&seen, &role.name) {
+            if role.name.is_empty() || seen.contains(&role.name) {
                 return Err(PolicyError::InvalidRole);
             }
             catalog.validate_selectors(&role.selectors)?;
@@ -475,7 +399,7 @@ impl Policy {
         Ok(())
     }
 
-    fn validate_names(&self, names: &[Text]) -> Checked<()> {
+    fn validate_names(&self, names: &[String]) -> Checked<()> {
         if names.is_empty() {
             return Err(PolicyError::EmptySelection);
         }
@@ -487,7 +411,7 @@ impl Policy {
         Ok(())
     }
 
-    fn roles_select(&self, names: &[Text], permission: &Permission, effect: Effect) -> bool {
+    fn roles_select(&self, names: &[String], permission: &Permission, effect: Effect) -> bool {
         for name in names {
             if let Some(role) = self.role(name) {
                 if selects(&role.selectors, permission, effect) {
@@ -567,39 +491,16 @@ impl Policy {
         })
     }
 
-    /// All keys selected by a stored binding, including keys whose binding
-    /// domain does not reach the scope. Validation rejects those keys.
-    fn selected_keys(&self, catalog: &Catalog, grant: &Grant) -> Vec<Text> {
-        let mut keys = Vec::new();
-        for key in catalog.keys() {
-            if self.matches(grant, &key.permission) {
-                keys.push(key.permission.key.clone());
-            }
-        }
-        keys
-    }
-
-    fn keys_valid_for_scope(&self, catalog: &Catalog, grant: &Grant, scope: &Name) -> bool {
-        for name in self.selected_keys(catalog, grant).iter() {
-            if let Some(key) = catalog.lookup_key(name) {
-                if !key_reaches_name(key, scope) {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
     /// A caller can always name the scope of a permit they hold directly. A
     /// group permit shows its scope only to members who can see it otherwise.
-    fn direct_visibility(&self, subject: &Text, scope: &Name) -> bool {
+    fn direct_visibility(&self, subject: &String, scope: &Name) -> bool {
         for assignment in self.bindings.iter() {
             let grant = &assignment.grant;
             if let Recipient::Subject(id) = &assignment.recipient
                 && id == subject
                 && names_own_scope(grant, true)
                 && !grant.private
-                && same_name(&grant.scope, scope)
+                && grant.scope == *scope
             {
                 return true;
             }
@@ -607,9 +508,9 @@ impl Policy {
         false
     }
 
-    fn declared_visible(&self, subject: &Text, scope: &Name) -> bool {
+    fn declared_visible(&self, subject: &String, scope: &Name) -> bool {
         for entry in self.visible_parents.iter() {
-            if entry.subject == *subject && same_name(&entry.scope, scope) {
+            if entry.subject == *subject && entry.scope == *scope {
                 return true;
             }
         }
@@ -624,24 +525,12 @@ impl Policy {
 
     fn resource_matches_exact(catalog: &Catalog, scope: &Name) -> bool {
         for resource in catalog.resources.iter() {
-            if resource_patterns_match(resource, scope) {
+            if crate::domain::in_domain(&resource.patterns, scope) {
                 return true;
             }
         }
         false
     }
-    fn is_collection_prefix(catalog: &Catalog, scope: &Name) -> bool {
-        if scope.is_root() || scope.segments().len() % 2 == 0 {
-            return false;
-        }
-        for resource in catalog.resources.iter() {
-            if any_pattern_covers(&resource.patterns, scope) {
-                return true;
-            }
-        }
-        false
-    }
-
     fn read_target(requirement: &crate::descriptor::Requirement, scope: &Name) -> Name {
         match &requirement.binding.target {
             Target::Root => Name::root(),
@@ -650,20 +539,16 @@ impl Policy {
         }
     }
 
-    fn is_private_rule_for_key(&self, key: &Text, scope: &Name, explicit_private: bool) -> bool {
-        crate::store::is_private_rule(self, key, scope, explicit_private)
-    }
-
-    fn private_capable(&self, key: &Text, scope: &Name) -> bool {
+    fn private_capable(&self, key: &String, scope: &Name) -> bool {
         for boundary in self.boundaries.iter() {
-            if boundary.key == *key && covered_by_pattern(&boundary.level, scope) {
+            if boundary.key == *key && boundary.level.reaches(scope) {
                 return true;
             }
         }
         false
     }
 
-    fn below_boundary(&self, key: &Text, scope: &Name) -> bool {
+    fn below_boundary(&self, key: &String, scope: &Name) -> bool {
         for boundary in self.boundaries.iter() {
             if boundary.key == *key && below_pattern(&boundary.level, scope) {
                 return true;
@@ -686,7 +571,7 @@ impl Policy {
         if grant.private || grant.predicate.is_some() || grant.may_error {
             return false;
         }
-        if self.is_private_rule_for_key(&key.permission.key, &grant.scope, false) {
+        if self.below_boundary(&key.permission.key, &grant.scope) {
             return false;
         }
         if !matches!(self.permitted(grant, key, &Ceiling::Unrestricted), Ok(true)) {
@@ -696,14 +581,14 @@ impl Policy {
             Recipient::Subject(_) => true,
             Recipient::Group(_) => {
                 strict_descendant(&grant.scope, candidate)
-                    && contains_name(visible_prefixes, &grant.scope)
+                    && visible_prefixes.contains(&grant.scope)
             }
         }
     }
 
     fn requirement_readable(
         &self,
-        subject: &Text,
+        subject: &String,
         candidate: &Name,
         target: &Name,
         key: &Key,
@@ -733,7 +618,7 @@ impl Policy {
     fn method_observes_read(
         &self,
         catalog: &Catalog,
-        subject: &Text,
+        subject: &String,
         candidate: &Name,
         method: &Method,
         visible_prefixes: &[Name],
@@ -743,11 +628,11 @@ impl Policy {
             if requirement.condition.is_some() {
                 continue;
             }
-            let Some(key) = catalog.lookup_key(&requirement.permission.key) else {
+            let Some(key) = catalog.key(&requirement.permission.key) else {
                 return false;
             };
             let target = Self::read_target(requirement, candidate);
-            if !binding_matches_target(&requirement.binding, &target) {
+            if !crate::domain::in_domain(&requirement.binding.target_patterns(), &target) {
                 return false;
             }
             if !self.requirement_readable(subject, candidate, &target, key, visible_prefixes) {
@@ -761,23 +646,14 @@ impl Policy {
     fn any_read_method_allowed(
         &self,
         catalog: &Catalog,
-        subject: &Text,
+        subject: &String,
         candidate: &Name,
-        resource_type: &Text,
+        resource_type: &String,
         operation: Standard,
         visible_prefixes: &[Name],
     ) -> bool {
         for method in catalog.methods() {
-            let Some(address) = &method.address else {
-                continue;
-            };
-            if address.operation != operation || address.resource_type != *resource_type {
-                continue;
-            }
-            if !matches!(method.disposition, Disposition::Requirements) {
-                continue;
-            }
-            if method.item_filter.is_some() || method.batch.is_some() {
+            if !method.observes(resource_type, operation) {
                 continue;
             }
             if self.method_observes_read(catalog, subject, candidate, method, visible_prefixes) {
@@ -790,9 +666,9 @@ impl Policy {
     fn type_read_allowed(
         &self,
         catalog: &Catalog,
-        subject: &Text,
+        subject: &String,
         candidate: &Name,
-        resource_type: &Text,
+        resource_type: &String,
         visible_prefixes: &[Name],
     ) -> bool {
         self.any_read_method_allowed(
@@ -815,12 +691,12 @@ impl Policy {
     fn observed_read(
         &self,
         catalog: &Catalog,
-        subject: &Text,
+        subject: &String,
         candidate: &Name,
         visible_prefixes: &[Name],
     ) -> bool {
         for resource in catalog.resources.iter() {
-            if resource_patterns_match(resource, candidate)
+            if crate::domain::in_domain(&resource.patterns, candidate)
                 && self.type_read_allowed(
                     catalog,
                     subject,
@@ -838,7 +714,7 @@ impl Policy {
     fn visible_step(
         &self,
         catalog: &Catalog,
-        subject: &Text,
+        subject: &String,
         scope: &Name,
         visible_prefixes: &[Name],
     ) -> bool {
@@ -849,8 +725,8 @@ impl Policy {
             return true;
         }
         if !scope.is_root() && !catalog.is_resource(scope) {
-            if Self::is_collection_prefix(catalog, scope) {
-                return contains_name(visible_prefixes, &scope.parent());
+            if catalog.is_collection(scope) {
+                return visible_prefixes.contains(&scope.parent());
             }
             return false;
         }
@@ -860,7 +736,7 @@ impl Policy {
         self.observed_read(catalog, subject, scope, visible_prefixes)
     }
 
-    fn visible_prefixes(&self, catalog: &Catalog, subject: &Text, scope: &Name) -> Vec<Name> {
+    fn visible_prefixes(&self, catalog: &Catalog, subject: &String, scope: &Name) -> Vec<Name> {
         let mut visible = Vec::new();
         visible.push(Name::root());
         let mut depth = 1;
@@ -874,12 +750,12 @@ impl Policy {
         visible
     }
 
-    fn is_visible(&self, catalog: &Catalog, subject: &Text, scope: &Name) -> bool {
+    fn is_visible(&self, catalog: &Catalog, subject: &String, scope: &Name) -> bool {
         if scope.is_root() {
             return true;
         }
         let visible = self.visible_prefixes(catalog, subject, scope);
-        contains_name(&visible, scope)
+        visible.contains(scope)
     }
 
     /// Whether this rule must be hidden from its subject: it is declared
@@ -887,18 +763,18 @@ impl Policy {
     fn is_private_for_subject_and_key(
         &self,
         catalog: &Catalog,
-        subject: &Text,
+        subject: &String,
         grant: &Grant,
         held_directly: bool,
-        key: &Text,
+        key: &String,
     ) -> bool {
-        if self.is_private_rule_for_key(key, &grant.scope, grant.private) {
+        if grant.private || self.below_boundary(key, &grant.scope) {
             return true;
         }
         !names_own_scope(grant, held_directly) && !self.is_visible(catalog, subject, &grant.scope)
     }
 
-    fn any_group_member_unnameable(&self, catalog: &Catalog, group: &Text, scope: &Name) -> bool {
+    fn any_group_member_unnameable(&self, catalog: &Catalog, group: &String, scope: &Name) -> bool {
         for membership in self.memberships.iter() {
             if membership.group == *group && !self.is_visible(catalog, &membership.subject, scope) {
                 return true;
@@ -912,11 +788,9 @@ impl Policy {
         catalog: &Catalog,
         assignment: &Assignment,
         direct_mode: bool,
+        keys: &[String],
     ) -> Checked<()> {
         let grant = &assignment.grant;
-        if !self.keys_valid_for_scope(catalog, grant, &grant.scope) {
-            return Err(PolicyError::InvalidScope);
-        }
         let (visible, direct) = match &assignment.recipient {
             Recipient::Subject(id) => (self.is_visible(catalog, id, &grant.scope), true),
             Recipient::Group(group) => (
@@ -928,7 +802,7 @@ impl Policy {
         if grant.private && grant.effect == Effect::Permit && direct && !visible {
             return Err(PolicyError::InvalidPrivacy);
         }
-        self.check_grant_privacy(catalog, grant, unnameable, direct_mode)
+        self.check_grant_privacy(keys, grant, unnameable, direct_mode)
     }
 
     /// A private rule sits at or above a declared boundary of each key it
@@ -937,13 +811,13 @@ impl Policy {
     /// forbids the subject's own read (§3.6).
     fn check_grant_privacy(
         &self,
-        catalog: &Catalog,
+        keys: &[String],
         grant: &Grant,
         unnameable: bool,
         direct_mode: bool,
     ) -> Checked<()> {
         let conditional = grant.predicate.is_some() || grant.may_error;
-        for key in self.selected_keys(catalog, grant).iter() {
+        for key in keys {
             if !grant.private && !self.below_boundary(key, &grant.scope) && !unnameable {
                 continue;
             }
@@ -980,20 +854,10 @@ fn check_assignment(
         return Err(PolicyError::InvalidPrivacy);
     }
     check_grant(catalog, policy, &assignment.grant, direct, true)?;
-    policy.expand(catalog, &assignment.grant, &Ceiling::Unrestricted, 0)?;
-    if policy.as_written_forbids_scope(catalog, &assignment.grant.scope) {
-        return Err(PolicyError::InvalidScope);
-    }
-    policy.check_assignment_privacy(catalog, assignment, direct)
-}
-
-pub(super) fn already_named(names: &[Text], candidate: &Text) -> bool {
-    for name in names {
-        if name == candidate {
-            return true;
-        }
-    }
-    false
+    // A broad role can also select root-only keys. Only K(g), the keys
+    // that can actually bind at or below the site, form materialized rules.
+    let rule = policy.expand(catalog, &assignment.grant, &Ceiling::Unrestricted, 0)?;
+    policy.check_assignment_privacy(catalog, assignment, direct, &rule.keys)
 }
 
 fn check_grant(
@@ -1004,6 +868,9 @@ fn check_grant(
     authoring: bool,
 ) -> Checked<()> {
     catalog.scope(&grant.scope)?;
+    if policy.as_written_forbids_scope(catalog, &grant.scope) {
+        return Err(PolicyError::InvalidScope);
+    }
     grant.ceiling.validate()?;
     match &grant.selection {
         Selection::Selectors(selectors) => catalog.selectors(selectors, authoring)?,
@@ -1020,7 +887,7 @@ fn check_grant(
     Ok(())
 }
 
-pub(crate) fn validate(catalog: &Catalog, policy: &Policy, mode: &Projection) -> Checked<()> {
+pub(crate) fn validate(catalog: &Catalog, policy: &Policy, direct: bool) -> Checked<()> {
     if policy.bindings.len() > 262_144 {
         return Err(PolicyError::Capacity);
     }
@@ -1030,7 +897,6 @@ pub(crate) fn validate(catalog: &Catalog, policy: &Policy, mode: &Projection) ->
     policy.validate_visible_parents(catalog)?;
     policy.validate_memberships()?;
     policy.validate_as_written(catalog)?;
-    let direct = matches!(mode, Projection::Direct);
     for assignment in policy.bindings.iter() {
         check_assignment(catalog, policy, assignment, direct)?;
     }
@@ -1044,44 +910,42 @@ fn names_own_scope(grant: &Grant, held_directly: bool) -> bool {
 
 /// Only an unconditional, error-free rule can settle a request by itself.
 fn is_final(grant: &Grant) -> bool {
-    grant.final_rule && grant.predicate.is_none() && !grant.may_error
+    grant.effect == Effect::Forbid && grant.predicate.is_none() && !grant.may_error
 }
 
 /// The keys of a rule that its subject may not learn it applies to.
 fn hidden_keys(
     catalog: &Catalog,
     policy: &Policy,
-    caller: &Caller,
+    principal: &String,
     grant: &Grant,
     held_directly: bool,
-    keys: &[Text],
-) -> Vec<Text> {
+    keys: &[String],
+) -> Vec<String> {
     let mut hidden = Vec::new();
     for key in keys {
-        if policy.is_private_for_subject_and_key(
-            catalog,
-            &caller.principal,
-            grant,
-            held_directly,
-            key,
-        ) {
+        if policy.is_private_for_subject_and_key(catalog, principal, grant, held_directly, key) {
             hidden.push(key.clone());
         }
     }
     hidden
 }
 
-fn assigned(catalog: &Catalog, policy: &Policy, caller: &Caller) -> Checked<Vec<Rule>> {
+fn assigned(
+    catalog: &Catalog,
+    policy: &Policy,
+    principal: &String,
+    credential: &Ceiling,
+) -> Checked<Vec<Rule>> {
     let mut rules = Vec::new();
     for assignment in policy.bindings.iter() {
-        if policy.member(&assignment.recipient, &caller.principal) {
-            let mut rule =
-                policy.expand(catalog, &assignment.grant, &caller.credential, rules.len())?;
+        if policy.subject_member(principal, &assignment.recipient) {
+            let mut rule = policy.expand(catalog, &assignment.grant, credential, rules.len())?;
             let direct = matches!(assignment.recipient, Recipient::Subject(_));
             rule.hidden = hidden_keys(
                 catalog,
                 policy,
-                caller,
+                principal,
                 &assignment.grant,
                 direct,
                 &rule.keys,
@@ -1095,32 +959,52 @@ fn assigned(catalog: &Catalog, policy: &Policy, caller: &Caller) -> Checked<Vec<
 pub(crate) fn effective_grants(
     catalog: &Catalog,
     policy: &Policy,
-    caller: &Caller,
-    mode: &Projection,
+    principal: &String,
+    credential: &Ceiling,
+    grants: &[Grant],
+    direct: bool,
+    alerts: &mut Vec<super::Alert>,
 ) -> Checked<Vec<Rule>> {
-    if caller.principal.is_empty() || caller.subject_context.is_empty() {
-        return Err(PolicyError::InvalidSubject);
-    }
-    caller.credential.validate()?;
-    let direct = matches!(mode, Projection::Direct);
-    let mut rules = assigned(catalog, policy, caller)?;
-    for grant in caller.grants.iter() {
-        if direct && grant.private {
+    credential.validate()?;
+    let mut rules = assigned(catalog, policy, principal, credential)?;
+    for grant in grants.iter() {
+        check_grant(catalog, policy, grant, false, false)?;
+        let mut rule = policy.expand(catalog, grant, credential, rules.len())?;
+        rule.hidden = hidden_keys(catalog, policy, principal, grant, true, &rule.keys);
+        // Session grants are not durable policy writes. Keep every forbid
+        // in the decision, withhold unsafe claims, and report the problem
+        // even if a later grant or the request itself causes a refusal.
+        report_private(policy, &rule, alerts);
+        // A *declared* private grant must still satisfy the deployment
+        // guardrails, even if the requested operation never consults it.
+        if direct && (grant.private || !rule.hidden.is_empty()) {
             return Err(PolicyError::InvalidPrivacy);
         }
-        check_grant(catalog, policy, grant, direct, false)?;
+        if direct
+            && (grant.effect == Effect::Forbid || grant.predicate.is_some() || grant.may_error)
+        {
+            return Err(PolicyError::NotAdditive);
+        }
         if grant.private
             && grant.effect == Effect::Permit
-            && !policy.is_visible(catalog, &caller.principal, &grant.scope)
+            && !policy.is_visible(catalog, principal, &grant.scope)
         {
             return Err(PolicyError::InvalidPrivacy);
         }
-        // This grant came with the request, not from a policy write, so one its
-        // subject cannot name is withheld from contexts instead (§3.6).
-        policy.check_grant_privacy(catalog, grant, false, direct)?;
-        let mut rule = policy.expand(catalog, grant, &caller.credential, rules.len())?;
-        rule.hidden = hidden_keys(catalog, policy, caller, grant, true, &rule.keys);
+        policy.check_grant_privacy(&rule.keys, grant, false, direct)?;
         rules.push(rule);
     }
     Ok(rules)
+}
+
+fn report_private(policy: &Policy, rule: &Rule, alerts: &mut Vec<super::Alert>) {
+    for key in rule.hidden.iter() {
+        if rule.may_error || rule.predicate.is_some() || !policy.private_capable(key, &rule.scope) {
+            alerts.push(super::Alert {
+                kind: super::AlertKind::PrivateRule,
+                key: key.clone(),
+                scope: rule.scope.clone(),
+            });
+        }
+    }
 }

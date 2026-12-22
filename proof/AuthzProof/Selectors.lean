@@ -8,7 +8,7 @@ open Aeneas.Bounded authz
 namespace AuthzProof.Selectors
 
 /-- A wildcard covers every type; a named type must agree in full. -/
-def TypeMatches (resource : policy.ResourceType) (actual : name.Text) : Prop :=
+def TypeMatches (resource : policy.ResourceType) (actual : Str) : Prop :=
   match resource with
   | .Any => True
   | .Exact expected => expected = actual
@@ -76,7 +76,7 @@ private theorem ok_false_iff {computation : Result Bool} {p : Prop}
   obtain ⟨b, h, spec⟩ := h
   cases b <;> simp_all
 
-theorem resource_matches (eq : TextEquality) (resource : policy.ResourceType) (actual : name.Text) :
+theorem resource_matches (eq : TextEquality) (resource : policy.ResourceType) (actual : Str) :
     ∃ b, policy.ResourceType.matches resource actual = .ok b ∧
       (b = true ↔ TypeMatches resource actual) := by
   cases resource with
@@ -116,7 +116,7 @@ theorem selects_class_iff (eq : TextEquality) (resource : policy.ResourceType)
 
 /-- The operation arm is independent of class and of the explicit-only marker. -/
 theorem selects_operation_iff (eq : TextEquality) (resource : policy.ResourceType)
-    (op : name.Text) (perm : descriptor.Permission) (effect : policy.Effect) :
+    (op : Str) (perm : descriptor.Permission) (effect : policy.Effect) :
     policy.Selector.selects ⟨resource, .Operation op⟩ perm effect = .ok true ↔
       TypeMatches resource perm.resource_type ∧ op = perm.operation :=
   ok_true_iff (selects eq _ _ _)
@@ -216,14 +216,14 @@ theorem deny_all_iff_empty (eq : TextEquality) (ceiling : policy.Ceiling) :
       ceiling = .Restricted (alloc.vec.Vec.new _) := by
   constructor
   · intro denies
-    let empty : name.Text := alloc.vec.Vec.new _
+    let empty : Str := Str.ofBytes []
     cases ceiling with
     | Unrestricted => cases denies ⟨empty, empty, empty, .Read, false⟩
     | Restricted entries =>
       cases h : entries.val with
       | nil => exact congrArg policy.Ceiling.Restricted (Slice.val_inj h)
       | cons head tail =>
-        let resource : name.Text := match head.resource with
+        let resource : Str := match head.resource with
           | .Any => empty
           | .Exact named => named
         let perm : descriptor.Permission := ⟨empty, resource, empty, head.class, false⟩
@@ -288,7 +288,8 @@ private theorem unconditional_runs (eq : TextEquality) (method : descriptor.Meth
     intro r hk
     have hge : method.requirements.val.length ≤ r.val := by omega
     have hlt : ¬ (r < alloc.vec.Vec.len method.requirements) := by
-      show ¬ (r.val < method.requirements.val.length); omega
+      show ¬ (r.val < method.requirements.len.val)
+      rw [alloc.vec.Vec.len_val]; omega
     have hdrop : method.requirements.val.drop r.val = [] := List.drop_eq_nil_of_le hge
     refine ⟨1, false, Nat.le_refl _, .done ?_, ?_⟩
     · simp [client.unconditional_ceiling_denies_loop.body, hlt]
@@ -296,7 +297,9 @@ private theorem unconditional_runs (eq : TextEquality) (method : descriptor.Meth
   | succ k ih =>
     intro r hk
     have hltNat : r.val < method.requirements.val.length := by omega
-    have hlt : r < alloc.vec.Vec.len method.requirements := hltNat
+    have hlt : r < alloc.vec.Vec.len method.requirements := by
+      change r.val < method.requirements.len.val
+      simpa using hltNat
     have hroom : r.val + 1 < UScalarTy.Usize.size := by
       have := method.requirements.bound
       omega
@@ -474,16 +477,16 @@ theorem availability_available (eq : TextEquality) (method : descriptor.Method)
 section
 
 -- Closed controls use the fixed type strings a.io/Widget and b.io/Widget.
-private def widget : name.Text :=
-  (Str.ofBytes [97, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116]).bytes
+private def widget : Str :=
+  (Str.ofBytes [97, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116])
 
-private def otherWidget : name.Text :=
-  (Str.ofBytes [98, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116]).bytes
+private def otherWidget : Str :=
+  (Str.ofBytes [98, 46, 105, 111, 47, 87, 105, 100, 103, 101, 116])
 
 private def expunge : descriptor.Permission :=
-  { key := (Str.ofBytes [119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 112, 117, 110, 103, 101]).bytes
+  { key := (Str.ofBytes [119, 105, 100, 103, 101, 116, 115, 46, 101, 120, 112, 117, 110, 103, 101])
     resource_type := widget
-    operation := (Str.ofBytes [101, 120, 112, 117, 110, 103, 101]).bytes
+    operation := (Str.ofBytes [101, 120, 112, 117, 110, 103, 101])
     «class» := .Delete
     explicit_only := true }
 
@@ -504,7 +507,7 @@ example :
       .ok true := rfl
 example :
     policy.Selector.selects
-      ⟨.Exact widget, .Operation (Str.ofBytes [100, 101, 108, 101, 116, 101]).bytes⟩
+      ⟨.Exact widget, .Operation (Str.ofBytes [100, 101, 108, 101, 116, 101])⟩
       expunge .Permit = .ok false := rfl
 
 example : emptyRestriction.permits expunge = .ok false := rfl
@@ -518,8 +521,8 @@ example :
 
 private def method (disposition : descriptor.Disposition) (effect : descriptor.MethodEffect)
     (requirements : alloc.vec.Vec descriptor.Requirement) : descriptor.Method :=
-  { rpc := (Str.ofBytes [69, 120, 112, 117, 110, 103, 101, 87, 105, 100, 103, 101, 116]).bytes
-    input := alloc.vec.Vec.new _
+  { rpc := (Str.ofBytes [69, 120, 112, 117, 110, 103, 101, 87, 105, 100, 103, 101, 116])
+    input := Str.ofBytes []
     disposition, effect, requirements
     address := none
     batch := none
@@ -531,7 +534,7 @@ private def unconditional : descriptor.Requirement :=
   ⟨expunge, ⟨.Root, alloc.vec.Vec.new _, false, alloc.vec.Vec.new _⟩, none⟩
 
 private def conditional : descriptor.Requirement :=
-  { unconditional with condition := some (Str.ofBytes [102, 111, 114, 99, 101]).bytes }
+  { unconditional with condition := some (Str.ofBytes [102, 111, 114, 99, 101]) }
 
 private def destructive : descriptor.Method :=
   method .Requirements .Destructive ⟨[unconditional], by decide⟩

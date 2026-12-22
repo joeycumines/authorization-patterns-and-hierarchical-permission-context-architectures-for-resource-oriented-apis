@@ -1,12 +1,11 @@
-use authz::context::{
-    ContextError, decode_response_protobuf, decode_response_protojson, encode_response_protobuf,
-    encode_response_protojson,
-};
+use authz::context::ContextError;
+use authz::context::Response;
 use authz::descriptor::Catalog;
+use authz::policy::Policy;
 use authz::policy::{Grant, Selection, Selector};
+use authz::request::{EncodedCall, Encoding};
 use authz::server::Server;
 use authz::server::{Code, Step};
-use authz::store::Policy;
 
 use crate::corpus::{
     REQUEST_JSON_CASES, TIMESTAMPS, request_binary_cases, response_json_cases,
@@ -15,8 +14,8 @@ use crate::corpus::{
 use crate::support::*;
 
 fn suite_server() -> authz::server::Server {
-    let mut policy = Policy::empty();
-    policy.assign(
+    let mut policy = Policy::new();
+    policy.assign_subject(
         "alice",
         Grant::permit(
             authz::Name::root(),
@@ -26,12 +25,12 @@ fn suite_server() -> authz::server::Server {
             )]),
         ),
     );
-    Server::new(suite_catalog(), policy).unwrap()
+    server_with(suite_catalog(), policy)
 }
 
 fn edition_server() -> authz::server::Server {
-    let mut policy = Policy::empty();
-    policy.assign(
+    let mut policy = Policy::new();
+    policy.assign_subject(
         "alice",
         Grant::permit(
             authz::Name::root(),
@@ -45,16 +44,73 @@ fn edition_server() -> authz::server::Server {
 }
 
 #[test]
+fn query_wire_roundtrips_and_only_the_request_defaults_its_profile() {
+    use authz::context::{Profile, Query};
+    let query = Query {
+        service: "x".into(),
+        anchors: vec![authz::Name::root(), nm("teams/β")],
+        maximum: Profile::ScopedClaims,
+        floor: Some("t\"1".into()),
+    };
+    let binary = b"\x0a\x01x\x12\x02\x0a\x00\x12\x0a\x12\x08teams/\xce\xb2\x18\x02\x22\x03t\"1";
+    let json = r#"{"service":"x","anchors":[{"serviceRoot":{}},{"resource":"teams/β"}],"maxProfile":"PROFILE_SCOPED_CLAIMS","minSnapshotToken":"t\"1"}"#;
+    assert_eq!(query.encode_protobuf(), binary);
+    assert_eq!(query.encode_protojson(), json.as_bytes());
+    assert_eq!(
+        Query::decode_protojson(json.as_bytes())
+            .unwrap()
+            .encode_protobuf(),
+        binary
+    );
+    assert_eq!(
+        Query::decode_protobuf(binary).unwrap().encode_protojson(),
+        json.as_bytes()
+    );
+    for extra in [
+        "",
+        ",\"max_profile\":null",
+        ",\"maxProfile\":0",
+        ",\"maxProfile\":\"PROFILE_UNSPECIFIED\"",
+    ] {
+        let body = format!(r#"{{"service":"x","anchors":[{{"service_root":{{}}}}]{extra}}}"#);
+        assert_eq!(
+            Query::decode_protojson(body.as_bytes()).unwrap().maximum,
+            Profile::GrantShaped
+        );
+    }
+    for bad in [
+        r#"{"service":"x","anchors":[{"resource":""}]}"#,
+        r#"{"service":"x","anchors":[{"serviceRoot":{}},{"serviceRoot":{}}]}"#,
+        r#"{"service":"x","anchors":[{"serviceRoot":{}}],"max_profile":0,"maxProfile":2}"#,
+        r#"{"service":"x","anchors":[{"collection":"teams"}]}"#,
+    ] {
+        assert!(Query::decode_protojson(bad.as_bytes()).is_err(), "{bad}");
+    }
+    assert_eq!(
+        Query::decode_protobuf(b"\x0a\x01x\x12\x02\x0a\x00")
+            .unwrap()
+            .maximum,
+        Profile::GrantShaped
+    );
+    assert!(matches!(
+        Query::decode_protobuf(b"\x0a\x01x\x12\x02\x0a\x00\x18\x03"),
+        Err(ContextError::UnknownProfile)
+    ));
+}
+
+#[test]
 fn request_json_corpus_is_enforced_end_to_end() {
     let server = suite_server();
     let mut failures = Vec::new();
     for &(label, request, accepted) in REQUEST_JSON_CASES {
-        let result = server.authorize(&caller(), &json_call(SUITE_GET, request), "r1");
+        let result = server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(json_call(SUITE_GET, request).as_call()));
         let ok = match (accepted, result) {
             (true, Ok(gate)) => {
-                matches!(gate.begin(), Step::Read(read) if read.target().to_bytes() == CHILD.as_bytes())
+                matches!(gate, Step::Pending(read) if row_demand(&read).target().as_str().as_bytes() == CHILD.as_bytes())
             }
-            (false, Err(status)) => status.code == Code::PermissionDenied,
+            (false, Err(status)) => status.code() == Code::PermissionDenied,
             _ => false,
         };
         if !ok {
@@ -74,12 +130,17 @@ fn request_json_rejects_raw_invalid_utf8() {
     let mut body = prefix.to_vec();
     body.push(0xff);
     body.extend_from_slice(b"\"}");
-    let call = authz::request::Call::proto_json(SUITE_GET, body);
+    let call = EncodedCall {
+        rpc: (SUITE_GET).into(),
+        encoding: Encoding::ProtoJson,
+        body,
+    };
     assert_eq!(
         server
-            .authorize(&caller(), &call, "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call.as_call()))
             .err()
-            .map(|s| s.code),
+            .map(|s| s.code()),
         Some(Code::PermissionDenied)
     );
 }
@@ -88,22 +149,26 @@ fn request_json_rejects_raw_invalid_utf8() {
 fn request_binary_corpus_is_enforced_end_to_end() {
     let server = edition_server();
     for (label, body, accepted) in request_binary_cases() {
-        let result = server.authorize(
-            &caller(),
-            &call("wire.v1.WidgetService/GetWidget", body),
-            "r1",
-        );
+        let result = server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call("wire.v1.WidgetService/GetWidget", body).as_call()));
         if accepted {
             let gate = result.unwrap_or_else(|status| {
-                panic!("{label}: expected accepted, got {:?}", status.code)
+                panic!("{label}: expected accepted, got {:?}", status.code())
             });
-            match gate.begin() {
-                Step::Read(read) => assert_eq!(read.target().to_bytes(), b"widgets/w1", "{label}"),
-                Step::Complete(_) => panic!("{label}: expected read"),
+            match gate {
+                Step::Pending(read) => {
+                    assert_eq!(
+                        row_demand(&read).target().as_str().as_bytes(),
+                        b"widgets/w1",
+                        "{label}"
+                    )
+                }
+                Step::Ready(_) => panic!("{label}: expected read"),
             }
         } else {
             assert_eq!(
-                result.err().map(|status| status.code),
+                result.err().map(|status| status.code()),
                 Some(Code::PermissionDenied),
                 "{label}"
             );
@@ -120,15 +185,13 @@ fn request_size_limits_apply_before_decoding() {
         let mut body = Vec::with_capacity(target_len);
         body.extend_from_slice(base.as_bytes());
         body.resize(target_len, b' ');
-        let result = server.authorize(
-            &caller(),
-            &json_call("wire.v1.WidgetService/GetWidget", unsafe_str(&body)),
-            "r1",
-        );
+        let result = server.pin(&caller(), "r1").and_then(|pin| {
+            pin.authorize(json_call("wire.v1.WidgetService/GetWidget", unsafe_str(&body)).as_call())
+        });
         if extra == 0 {
             assert!(result.is_ok(), "request at maxBytes was refused");
         } else {
-            assert_eq!(result.err().map(|s| s.code), Some(Code::PermissionDenied));
+            assert_eq!(result.err().map(|s| s.code()), Some(Code::PermissionDenied));
         }
     }
 }
@@ -144,11 +207,13 @@ fn repeated_item_limits_are_inclusive() {
     for count in [9_999usize, 10_000, 10_001] {
         let mut body = bytes_field(1, b"widgets/w1");
         body.extend(bytes_field(4, &vec![0u8; count]));
-        let result = server.authorize(&caller(), &call(rpc, body), "r1");
+        let result = server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body).as_call()));
         if count <= 10_000 {
             assert!(result.is_ok(), "repeated count {count} refused");
         } else {
-            assert_eq!(result.err().map(|s| s.code), Some(Code::PermissionDenied));
+            assert_eq!(result.err().map(|s| s.code()), Some(Code::PermissionDenied));
         }
     }
 }
@@ -156,10 +221,8 @@ fn repeated_item_limits_are_inclusive() {
 #[test]
 fn response_codecs_round_trip_the_public_structure() {
     let response = base_response();
-    let pb = encode_response_protobuf(&response);
-    let decoded_pb = decode_response_protobuf(&pb)
-        .ok()
-        .expect("protobuf round trip");
+    let pb = response.encode_protobuf();
+    let decoded_pb = Response::decode_protobuf(&pb).expect("protobuf round trip");
     assert_eq!(
         decoded_pb.stamp.service.as_bytes(),
         response.stamp.service.as_bytes()
@@ -180,12 +243,13 @@ fn response_codecs_round_trip_the_public_structure() {
     assert!(decoded_pb.profile == response.profile);
     assert_eq!(decoded_pb.key_sets.len(), 1);
     assert_eq!(decoded_pb.contexts.len(), 1);
-    assert_eq!(decoded_pb.contexts[0].anchor.to_bytes(), TEAM.as_bytes());
+    assert_eq!(
+        decoded_pb.contexts[0].anchor.as_str().as_bytes(),
+        TEAM.as_bytes()
+    );
 
-    let json = encode_response_protojson(&response);
-    let decoded_json = decode_response_protojson(&json)
-        .ok()
-        .expect("protojson round trip");
+    let json = response.encode_protojson();
+    let decoded_json = Response::decode_protojson(&json).expect("protojson round trip");
     assert_eq!(
         decoded_json.stamp.service.as_bytes(),
         response.stamp.service.as_bytes()
@@ -211,7 +275,7 @@ fn response_codecs_round_trip_the_public_structure() {
 fn response_protojson_corpus_matches_wire_compatibility_rules() {
     let mut failures = Vec::new();
     for (label, json, accepted) in response_json_cases() {
-        let result = decode_response_protojson(json.as_bytes());
+        let result = Response::decode_protojson(json.as_bytes());
         if result.is_ok() != accepted {
             failures.push(label);
         }
@@ -226,12 +290,12 @@ fn response_protojson_corpus_matches_wire_compatibility_rules() {
 fn response_protojson_timestamps_are_rfc3339_and_floor_millis() {
     for case in TIMESTAMPS {
         let json = timestamp_response_json(case.value);
-        let result = decode_response_protojson(json.as_bytes());
+        let result = Response::decode_protojson(json.as_bytes());
         match case.millis {
             Some(millis) => {
                 let response =
                     result.unwrap_or_else(|_| panic!("rejected timestamp {}", case.value));
-                assert_eq!(response.stamp.expires.millis(), millis, "{}", case.value);
+                assert_eq!(response.stamp.expires.as_millis(), millis, "{}", case.value);
             }
             None => assert!(
                 result.is_err(),
@@ -266,11 +330,13 @@ fn response_protobuf_per_context_wire_errors_only_discard_that_context() {
             ]),
         ),
     ]);
-    let response = decode_response_protobuf(&valid)
-        .ok()
-        .expect("one bad context must not fail the envelope");
+    let response =
+        Response::decode_protobuf(&valid).expect("one bad context must not fail the envelope");
     assert_eq!(response.contexts.len(), 1);
-    assert_eq!(response.contexts[0].anchor.to_bytes(), CHILD.as_bytes());
+    assert_eq!(
+        response.contexts[0].anchor.as_str().as_bytes(),
+        CHILD.as_bytes()
+    );
 }
 
 #[test]
@@ -287,15 +353,13 @@ fn anchors_are_distinct_even_when_one_of_their_contexts_is_dropped() {
         )
     };
     let protobuf =
-        |second| decode_response_protobuf(&response_with(&sets, &[good.clone(), second]));
+        |second| Response::decode_protobuf(&response_with(&sets, &[good.clone(), second]));
     assert!(protobuf(broken(CHILD, OTHER)).is_err(), "one anchor twice");
     assert!(
         protobuf(broken(OTHER, CHILD)).is_err(),
         "one requested anchor twice"
     );
-    let kept = protobuf(broken(OTHER, OTHER))
-        .ok()
-        .expect("distinct anchors");
+    let kept = protobuf(broken(OTHER, OTHER)).expect("distinct anchors");
     assert_eq!((kept.contexts.len(), kept.discarded), (1, 1));
 
     // ProtoJSON agrees, whatever order the fields come in.
@@ -307,7 +371,7 @@ fn anchors_are_distinct_even_when_one_of_their_contexts_is_dropped() {
             format!(r#",{{{},{claims}}}"#, anchor(name)),
             format!(r#",{{{claims},{}}}"#, anchor(name)),
         ] {
-            let result = decode_response_protojson(json_response(&second, scoped).as_bytes());
+            let result = Response::decode_protojson(json_response(&second, scoped).as_bytes());
             assert_eq!(result.is_ok(), accepted, "{second}");
         }
     }
@@ -328,9 +392,8 @@ fn response_protobuf_drops_an_empty_resource_anchor_and_rejects_a_wide_key_id() 
             ]),
         ),
     ]);
-    let response = decode_response_protobuf(&empty_anchor)
-        .ok()
-        .expect("a bad anchor costs only its own context");
+    let response =
+        Response::decode_protobuf(&empty_anchor).expect("a bad anchor costs only its own context");
     assert_eq!(
         (response.contexts.len(), response.discarded),
         (0, 1),
@@ -345,7 +408,7 @@ fn response_protobuf_drops_an_empty_resource_anchor_and_rejects_a_wide_key_id() 
         message_field(8, &valid_context_bytes(CHILD)),
     ]);
     assert!(
-        decode_response_protobuf(&huge_id).is_err(),
+        Response::decode_protobuf(&huge_id).is_err(),
         "key-set id outside signed 32-bit was truncated"
     );
 }
@@ -353,19 +416,19 @@ fn response_protobuf_drops_an_empty_resource_anchor_and_rejects_a_wide_key_id() 
 #[test]
 fn response_frames_reject_oversize_and_truncation() {
     assert!(matches!(
-        decode_response_protobuf(&vec![0u8; 4_194_305]),
+        Response::decode_protobuf(&vec![0u8; 4_194_305]),
         Err(ContextError::TooLarge)
     ));
     assert!(matches!(
-        decode_response_protojson(&vec![b' '; 4_194_305]),
+        Response::decode_protojson(&vec![b' '; 4_194_305]),
         Err(ContextError::TooLarge)
     ));
-    let pb = encode_response_protobuf(&base_response());
+    let pb = base_response().encode_protobuf();
     for cut in 0..pb.len().min(20) {
-        assert!(decode_response_protobuf(&pb[..cut]).is_err(), "cut {cut}");
+        assert!(Response::decode_protobuf(&pb[..cut]).is_err(), "cut {cut}");
     }
     for bad in [&b"{"[..], b"[]", b"null", b"{\"service\":", b"{\"a\":1}"] {
-        assert!(decode_response_protojson(bad).is_err(), "{bad:?}");
+        assert!(Response::decode_protojson(bad).is_err(), "{bad:?}");
     }
 }
 
@@ -392,13 +455,16 @@ fn valid_context_bytes(anchor: &str) -> Vec<u8> {
 #[test]
 fn public_response_error_variants_cover_malformed_and_oversized() {
     let catalog = Catalog::interpret(SUITE_PB, SUITE_SERVICE).unwrap();
-    assert_eq!(catalog.service().unwrap().as_bytes(), b"widgets.example");
+    assert_eq!(
+        catalog.api_service().unwrap().as_bytes(),
+        b"widgets.example"
+    );
     assert!(matches!(
-        decode_response_protobuf(&[0x0a, 0x05, 0x61]),
+        Response::decode_protobuf(&[0x0a, 0x05, 0x61]),
         Err(ContextError::MalformedWire)
     ));
     assert!(matches!(
-        decode_response_protojson(&[0xff]),
+        Response::decode_protojson(&[0xff]),
         Err(ContextError::MalformedWire)
     ));
 }
@@ -449,56 +515,56 @@ fn response_decoders_validate_key_sets_and_anchor_tables() {
     let valid_set = key_set_bytes(1, &["widgets.get"]);
     let valid_ctx = raw_context(CHILD, &[CHILD], &[]);
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             std::slice::from_ref(&valid_set),
             std::slice::from_ref(&valid_ctx)
         ))
         .is_ok()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             &[key_set_bytes(0, &[])],
             std::slice::from_ref(&valid_ctx)
         ))
         .is_err()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             &[concat(&[bytes_field(2, b"widgets.get")])],
             std::slice::from_ref(&valid_ctx)
         ))
         .is_err()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             &[key_set_bytes(1, &["widgets.list", "widgets.get"])],
             std::slice::from_ref(&valid_ctx)
         ))
         .is_err()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             &[key_set_bytes(1, &["widgets.get", "widgets.get"])],
             std::slice::from_ref(&valid_ctx)
         ))
         .is_err()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             &[valid_set.clone(), valid_set.clone()],
             std::slice::from_ref(&valid_ctx)
         ))
         .is_err()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             std::slice::from_ref(&valid_set),
             &[valid_ctx.clone(), raw_context(CHILD, &[TEAM], &[])]
         ))
         .is_err()
     );
     assert!(
-        decode_response_protobuf(&response_with(
+        Response::decode_protobuf(&response_with(
             std::slice::from_ref(&valid_set),
             &[
                 raw_context(CHILD, &[TEAM], &[]),
@@ -507,16 +573,15 @@ fn response_decoders_validate_key_sets_and_anchor_tables() {
         ))
         .is_err()
     );
-    let repeated_requested = decode_response_protobuf(&response_with(
+    let repeated_requested = Response::decode_protobuf(&response_with(
         std::slice::from_ref(&valid_set),
         &[raw_context(CHILD, &[CHILD, CHILD], &[])],
     ))
-    .ok()
     .expect("duplicate requested anchor in one context is not across contexts");
     assert_eq!(repeated_requested.contexts[0].requested_anchors.len(), 2);
 
     let missing_group_key_set = raw_context(CHILD, &[CHILD], &[raw_group(CHILD, None, Some(1))]);
-    match decode_response_protobuf(&response_with(
+    match Response::decode_protobuf(&response_with(
         std::slice::from_ref(&valid_set),
         &[missing_group_key_set],
     )) {
@@ -524,7 +589,7 @@ fn response_decoders_validate_key_sets_and_anchor_tables() {
         Ok(response) => assert!(response.contexts.is_empty()),
     }
     let zero_group_key_set = raw_context(CHILD, &[CHILD], &[raw_group(CHILD, Some(0), Some(1))]);
-    match decode_response_protobuf(&response_with(
+    match Response::decode_protobuf(&response_with(
         std::slice::from_ref(&valid_set),
         &[zero_group_key_set],
     )) {
@@ -533,14 +598,14 @@ fn response_decoders_validate_key_sets_and_anchor_tables() {
     }
 
     let valid_json = br#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"]}],"contexts":[{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[]}]}"#;
-    assert!(decode_response_protojson(valid_json).is_ok());
+    assert!(Response::decode_protojson(valid_json).is_ok());
     let missing_claim_key_set = br#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"]}],"contexts":[{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[{"scope":{"resource":"companies/A/teams/B/widgets/w1"},"kind":"ALLOW"}]}]}"#;
-    match decode_response_protojson(missing_claim_key_set) {
+    match Response::decode_protojson(missing_claim_key_set) {
         Err(_) => {}
         Ok(response) => assert!(response.contexts.is_empty()),
     }
     let zero_claim_key_set = br#"{"service":"widgets.example","descriptorEtag":"d","subjectContextId":"alice","snapshotToken":"t","expireTime":"2099-01-01T00:00:00Z","profile":"PROFILE_SCOPED_CLAIMS","keySets":[{"id":1,"keys":["widgets.get"]}],"contexts":[{"anchor":{"resource":"companies/A/teams/B/widgets/w1"},"requestedAnchors":[{"resource":"companies/A/teams/B/widgets/w1"}],"claims":[{"scope":{"resource":"companies/A/teams/B/widgets/w1"},"keySet":0,"kind":"ALLOW"}]}]}"#;
-    match decode_response_protojson(zero_claim_key_set) {
+    match Response::decode_protojson(zero_claim_key_set) {
         Err(_) => {}
         Ok(response) => assert!(response.contexts.is_empty()),
     }
@@ -555,13 +620,14 @@ fn a_json_update_mask_reaches_what_a_binary_one_can() {
             .iter()
             .map(|name| Selector::operation(TYPE, name))
             .collect();
-        let mut policy = authz::store::Policy::empty();
-        policy.assign("alice", permit(nm(TEAM), selectors));
+        let mut policy = authz::policy::Policy::new();
+        policy.assign_subject("alice", permit(nm(TEAM), selectors));
         let body = format!(r#"{{"widget":{{"name":"{CHILD}"}},"updateMask":"{mask}"}}"#);
         server_with(suite_catalog(), policy)
-            .authorize(&caller(), &json_call(SUITE_UPDATE, &body), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(json_call(SUITE_UPDATE, &body).as_call()))
             .err()
-            .map(|status| status.code)
+            .map(|status| status.code())
     };
     let every = [
         "update",
@@ -624,7 +690,7 @@ fn a_malformed_context_is_dropped_and_counted_without_losing_the_rest() {
     ];
     for (label, context) in bad {
         let Ok(response) =
-            decode_response_protobuf(&response_with(&sets, &[good.clone(), context]))
+            Response::decode_protobuf(&response_with(&sets, &[good.clone(), context]))
         else {
             panic!("{label} must cost only its own context");
         };
@@ -655,7 +721,7 @@ fn protojson_confines_context_errors_and_reads_null_as_unset() {
         r#",{"anchor":null}"#.to_string(),
         r#",{"anchor":{"resource":"a//b"}}"#.to_string(),
     ] {
-        let Ok(response) = decode_response_protojson(json_response(&second, scoped).as_bytes())
+        let Ok(response) = Response::decode_protojson(json_response(&second, scoped).as_bytes())
         else {
             panic!("{second} must cost only its own context");
         };
@@ -667,8 +733,7 @@ fn protojson_confines_context_errors_and_reads_null_as_unset() {
     }
     let nulls =
         format!(r#",{{{anchor},"claims":null,"descendantsOmitted":null,"requestedAnchors":null}}"#);
-    let response = decode_response_protojson(json_response(&nulls, scoped).as_bytes())
-        .ok()
+    let response = Response::decode_protojson(json_response(&nulls, scoped).as_bytes())
         .expect("null leaves a field unset");
     assert_eq!((response.contexts.len(), response.discarded), (2, 0));
 
@@ -679,14 +744,14 @@ fn protojson_confines_context_errors_and_reads_null_as_unset() {
         claim(&format!(r#"{scope},"keySet":1,"key_set":1,"kind":"ALLOW""#)),
     ] {
         assert!(
-            decode_response_protojson(json_response(&second, scoped).as_bytes()).is_err(),
+            Response::decode_protojson(json_response(&second, scoped).as_bytes()).is_err(),
             "{second}"
         );
     }
     for envelope in ["", r#","profile":null"#, r#","profile":0"#] {
         assert!(
             matches!(
-                decode_response_protojson(json_response("", envelope).as_bytes()),
+                Response::decode_protojson(json_response("", envelope).as_bytes()),
                 Err(ContextError::UnknownProfile)
             ),
             "{envelope:?}"

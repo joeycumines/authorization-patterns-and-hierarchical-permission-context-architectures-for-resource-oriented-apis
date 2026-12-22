@@ -19,24 +19,24 @@ theorem holds_eq {ms : List Members} {i k m m'} (h : Holds ms i k m) (h' : Holds
   rw [e] at e'; cases e'; rw [x] at x'; exact Option.some.inj x'
 
 section
-variable {ms : List Members} {clears : Bool} {t : name.Text} {A : Place → Prop} {i k : Nat} {m : guards.Member} (held : Holds ms i k m)
+variable {ms : List Members} {clears : Bool} {t : Str} {A : Place → Prop} {i k : Nat} {m : descriptor.WriteField} (held : Holds ms i k m)
 include held
 
 theorem naming_iff : Naming ms t i k ↔ Names t m :=
   ⟨fun ⟨_, h, n⟩ => holds_eq held h ▸ n, fun n => ⟨m, held, n⟩⟩
-theorem passing_iff : Passing ms clears t A i k ↔ (Names t m ∧ m.output_only = false) ∧
+theorem passing_iff : Passing ms clears t A i k ↔ (Names t m ∧ m.excluded = false) ∧
     ((clears = true ∧ ∃ other, Clears ms i k other) ∨ On A m) :=
   ⟨fun ⟨_, ⟨h, n⟩, x⟩ => by cases holds_eq held h; exact ⟨n, x⟩, fun ⟨n, x⟩ => ⟨m, ⟨held, n⟩, x⟩⟩
-theorem records_iff {j} : Records ms clears t A i k j ↔ (Names t m ∧ m.output_only = false) ∧
+theorem records_iff {j} : Records ms clears t A i k j ↔ (Names t m ∧ m.excluded = false) ∧
     ((clears = true ∧ Clears ms i k j) ∨ (j = k ∧ On A m)) :=
   ⟨fun ⟨_, ⟨h, n⟩, x⟩ => by cases holds_eq held h; exact ⟨n, x⟩, fun ⟨n, x⟩ => ⟨m, ⟨held, n⟩, x⟩⟩
-theorem empties_iff {j} : Empties ms clears t i k j ↔ (Names t m ∧ m.output_only = false) ∧
+theorem empties_iff {j} : Empties ms clears t i k j ↔ (Names t m ∧ m.excluded = false) ∧
     clears = true ∧ ∃ other, Emptied ms i k other j :=
   ⟨fun ⟨_, ⟨h, n⟩, x⟩ => by cases holds_eq held h; exact ⟨n, x⟩, fun ⟨n, x⟩ => ⟨m, ⟨held, n⟩, x⟩⟩
 end
 
 /-- What the members before the `k`th have done. -/
-structure Sofar (ms : List Members) (clears : Bool) (t : name.Text) (A : Place → Prop) (i k : Nat)
+structure Sofar (ms : List Members) (clears : Bool) (t : Str) (A : Place → Prop) (i k : Nat)
     (w w' : guards.Written) (named writes : Bool) : Prop where
   named : named = true ↔ Before k (Naming ms t i)
   writes : writes = true ↔ Before k (Passing ms clears t A i)
@@ -44,16 +44,16 @@ structure Sofar (ms : List Members) (clears : Bool) (t : name.Text) (A : Place �
 
 theorem Sofar.more {ms clears t A i k w w' w'' named writes named' writes' m} (h : Sofar ms clears t A i k w w' named writes)
     (held : Holds ms i k m) (n : named' = true ↔ named = true ∨ Names t m)
-    (p : writes' = true ↔ writes = true ∨ (Names t m ∧ m.output_only = false) ∧ ((clears = true ∧ ∃ other, Clears ms i k other) ∨ On A m))
-    (g : Grew (fun i' j => i' = i ∧ (Names t m ∧ m.output_only = false) ∧ ((clears = true ∧ Clears ms i k j) ∨ (j = k ∧ On A m)))
-      (fun j => (Names t m ∧ m.output_only = false) ∧ clears = true ∧ ∃ other, Emptied ms i k other j) w' w'') :
+    (p : writes' = true ↔ writes = true ∨ (Names t m ∧ m.excluded = false) ∧ ((clears = true ∧ ∃ other, Clears ms i k other) ∨ On A m))
+    (g : Grew (fun i' j => i' = i ∧ (Names t m ∧ m.excluded = false) ∧ ((clears = true ∧ Clears ms i k j) ∨ (j = k ∧ On A m)))
+      (fun j => (Names t m ∧ m.excluded = false) ∧ clears = true ∧ ∃ other, Emptied ms i k other j) w' w'') :
     Sofar ms clears t A i (k + 1) w w'' named' writes' where
   named := by rw [n, h.named, before_more, naming_iff held]
   writes := by rw [p, h.writes, before_more, passing_iff held]
   grew := (h.grew.trans g).same (fun i' j => by rw [← and_or_left, before_more, records_iff held])
     fun j => by rw [before_more, empties_iff held]
 
-theorem writes_in_any (sh : guards.Shape) (clears : Bool) : Stepwise sh clears := by
+theorem writes_in_any (sh : descriptor.Shape) (clears : Bool) : Stepwise sh clears := by
   intro i t after w
   have one := names_any
   have two := clear_siblings_any sh
@@ -89,7 +89,9 @@ theorem writes_in_any (sh : guards.Shape) (clears : Bool) : Stepwise sh clears :
         | (have cleared := (‹_ ∧ Grew ..›).2
            have added := ‹Grew _ (fun _ => False) _ _›
            refine onward _ _ _ _ _ ‹_ = k.val + 1› (by assumption) ?_ ?_ ((cleared.trans added).same (fun i' j => ?_) fun j => ?_) <;> grind)
-        | (have over := all (fun less => ‹¬ k < _› less)
+        | (have over := all (by
+             intro less
+             exact ‹¬ k < _› ((Primitives.uscalar_lt_iff ..).mpr (by simpa +zetaDelta using less)))
            refine ⟨sofar.named.trans (over _ fun _ ⟨m, h, _⟩ => ⟨m, h⟩), sofar.writes.trans (over _ fun _ ⟨m, h, _⟩ => ⟨m, h.1⟩),
              sofar.grew.same (fun i' j => and_congr_right fun _ => over _ fun _ ⟨m, h, _⟩ => ⟨m, h.1⟩) fun j => over _ fun _ ⟨m, h, _⟩ => ⟨m, h.1⟩⟩))
     (w, false, false, ⟨0, by decide⟩)
@@ -118,15 +120,18 @@ theorem writes_in_any (sh : guards.Shape) (clears : Bool) : Stepwise sh clears :
     all_goals contradiction
 
 /-- **Exactness.** A write over a grounded shape triggers the guards on the fields it writes, and no others. -/
-theorem select_exact (wr : guards.Writer) (s : guards.Selection)
+theorem select_exact (wr : descriptor.Writer) (s : guards.Selection)
     (good : GuardsTotal.Grounded wr.shape.messages.val) (fits : GuardsTotal.Fitting s) :
     ∃ r, guards.Writer.select wr s = .ok r ∧ Triggered wr s r :=
   GuardsExact.select_exact wr (writes_in_any wr.shape) s good fits
 
 /-- **Both directions.** Over a grounded shape a write has one right answer, and that is what `select` returns. -/
-theorem select_iff (wr : guards.Writer) (s : guards.Selection) (good : GuardsTotal.Grounded wr.shape.messages.val)
+theorem select_iff (wr : descriptor.Writer) (s : guards.Selection) (good : GuardsTotal.Grounded wr.shape.messages.val)
     (fits : GuardsTotal.Fitting s) (r : guards.Writes) : guards.Writer.select wr s = .ok r ↔ Triggered wr s r := by
   obtain ⟨r', e, h⟩ := select_exact wr s good fits
   exact ⟨fun h' => by rw [e] at h'; cases h'; exact h, fun h' => by rw [e, h.unique h']⟩
+
+#print axioms select_exact
+#print axioms select_iff
 
 end AuthzProof.GuardsSelect

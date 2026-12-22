@@ -7,13 +7,14 @@ namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 
 private def SafeFields (v : Vec descriptor.schema.Column) : Prop :=
-  v.val.length ≤ 4096 ∧ ∀ c ∈ v.val, Fit c.options
+  v.val.length ≤ 4096 ∧ ∀ c ∈ v.val, Fit c.options ∧ Short c.name
 
 private def SafeMessages (s : Schema) : Prop :=
   ∀ m ∈ s.messages.val, SafeFields m.fields
 
-private theorem field_fit {b g p e r c} (fit : Fit r) (h : FieldDecl b g p e r (.Ok c)) : Fit c.options := by
-  obtain ⟨_, _, h⟩ := Then.ok h
+private theorem field_fit {b g p e r c} (fit : Fit r) (h : FieldDecl b g p e r (.Ok c)) :
+    Fit c.options ∧ Short c.name := by
+  obtain ⟨_, localName, h⟩ := Then.ok h
   rcases h with ⟨_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
   · cases h
   · cases h
@@ -25,7 +26,7 @@ private theorem field_fit {b g p e r c} (fit : Fit r) (h : FieldDecl b g p e r (
   · cases h
   obtain ⟨_, _, h⟩ := Then.ok h
   cases h
-  exact merged_fit fit merged
+  exact ⟨merged_fit fit merged,local_short fit localName⟩
 
 private theorem fields_safe {b p r fs} (fit : Fit r) (h : Fields b p r (.Ok fs)) : SafeFields fs := by
   rcases h with ⟨_, h⟩ | ⟨cap, h⟩
@@ -37,7 +38,7 @@ private theorem fields_safe {b p r fs} (fit : Fit r) (h : Fields b p r (.Ok fs))
     rw [eq, read.length_eq]
     exact Nat.le_of_not_gt cap
   have inv := Goes.keeps (fun xs v => v.val.length + xs.length ≤ 4096 ∧
-      (∀ c ∈ v.val, Fit c.options) ∧ ∀ d ∈ xs, Fit d)
+      (∀ c ∈ v.val, Fit c.options ∧ Short c.name) ∧ ∀ d ∈ xs, Fit d)
     (fun d xs v v' inv step => ?_) ⟨by simpa using few, by simp, kids_fit fit children⟩ h
   · exact ⟨inv.1, inv.2.1⟩
   obtain ⟨_, decl, step⟩ := Then.ok step
@@ -72,10 +73,10 @@ private theorem enums_safe {p b r t s s'} (h : Enums p b r t s (.Ok s')) (safe :
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq; exact inv
 
-private theorem extensions_safe {file b p r t s s'} (h : Extensions file b p r t s (.Ok s')) (safe : SafeMessages s) : SafeMessages s' := by
+private theorem extensions_safe {file parent b p r t s s'} (h : Extensions file parent b p r t s (.Ok s')) (safe : SafeMessages s) : SafeMessages s' := by
   obtain ⟨_, _, h⟩ := Then.ok h
   refine Goes.keeps (fun _ => SafeMessages) (fun _ _ _ _ inv h => ?_) safe h
-  obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, _, _, h⟩ := Then.ok h
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq; exact inv
 
@@ -171,12 +172,18 @@ private theorem set_safe {fs : List wire.Field} {s s' : Schema}
 
 /-- The decoder caps each message separately. Merged field options also
 fit the original descriptor budget, including inside nested messages. -/
-theorem declared_guard_bounds {bytes : Slice Std.U8} {s} (h : Declares bytes (.Ok s)) :
+theorem declared_guard_bounds {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
     (∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) ∧
     (∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options) := by
   obtain ⟨_, _, h⟩ := Then.ok h
   have safe := set_safe h (by simp [SafeMessages])
-  exact ⟨fun m hm => (safe m hm).1, fun m hm => (safe m hm).2⟩
+  exact ⟨fun m hm => (safe m hm).1, fun m hm c hc => ((safe m hm).2 c hc).1⟩
+
+theorem declared_column_names {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
+    ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Short c.name := by
+  obtain ⟨_, _, h⟩ := Then.ok h
+  have safe := set_safe h (by simp [SafeMessages])
+  exact fun m hm c hc => ((safe m hm).2 c hc).2
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.declared_guard_bounds

@@ -43,64 +43,64 @@ theorem count_bytes_value (r : descriptor.record.Record) (n : Std.U32) :
   exact ⟨c, (count_bytes_exact r n c).mpr rfl, rfl⟩
 
 theorem allBytes_append (xs ys : List wire.Field) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes (xs ++ ys) =
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes xs +
-        AuthzProof.ClientGatewayLaws.RecordMerged.allBytes ys := by
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes (xs ++ ys) =
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes xs +
+        AuthzProof.DescriptorFrames.RecordMerged.allBytes ys := by
   induction xs with
-  | nil => simp [AuthzProof.ClientGatewayLaws.RecordMerged.allBytes]
+  | nil => simp [AuthzProof.DescriptorFrames.RecordMerged.allBytes]
   | cons field rest ih =>
-    simp only [List.cons_append, AuthzProof.ClientGatewayLaws.RecordMerged.allBytes]
+    simp only [List.cons_append, AuthzProof.DescriptorFrames.RecordMerged.allBytes]
     omega
 
 theorem bytes_mem_allBytes {fields : List wire.Field} {field : wire.Field}
     {data : Slice Std.U8} (hmem : field ∈ fields) (hvalue : field.value = .Bytes data) :
-    data.val.length ≤ AuthzProof.ClientGatewayLaws.RecordMerged.allBytes fields := by
+    data.val.length ≤ AuthzProof.DescriptorFrames.RecordMerged.allBytes fields := by
   induction fields with
   | nil => cases hmem
   | cons head rest ih =>
     rcases List.mem_cons.mp hmem with rfl | hrest
-    · simp [AuthzProof.ClientGatewayLaws.RecordMerged.allBytes, hvalue]
+    · simp [AuthzProof.DescriptorFrames.RecordMerged.allBytes, hvalue]
     · have htail := ih hrest
-      have hsplit : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes (head :: rest) =
+      have hsplit : AuthzProof.DescriptorFrames.RecordMerged.allBytes (head :: rest) =
           (match head.value with | .Bytes d => d.val.length | _ => 0) +
-            AuthzProof.ClientGatewayLaws.RecordMerged.allBytes rest := rfl
+            AuthzProof.DescriptorFrames.RecordMerged.allBytes rest := rfl
       rw [hsplit]
       omega
 
 theorem filter_allBytes_le_local (P : wire.Field → Bool) (fields : List wire.Field) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes (fields.filter P) ≤
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes fields :=
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes (fields.filter P) ≤
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes fields :=
   AuthzProof.CatalogSize.filter_allBytes_le P fields
 
 theorem occurrences_bytes_le (fields : List wire.Field) (number : Std.U32) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes
         (AuthzProof.Record.occurrences fields number) ≤
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes fields :=
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes fields :=
   filter_allBytes_le_local (fun f => decide (AuthzProof.Record.Payload f number)) fields
 
 theorem payload_sum_eq_allBytes (fields : List wire.Field) :
     (fields.map (fun f => match f.value with
       | .Bytes data => data.val.length | _ => 0)).sum =
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes fields := by
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes fields := by
   induction fields with
   | nil => rfl
   | cons field rest ih =>
     cases hvalue : field.value <;>
-      simp [AuthzProof.ClientGatewayLaws.RecordMerged.allBytes, hvalue, ih]
+      simp [AuthzProof.DescriptorFrames.RecordMerged.allBytes, hvalue, ih]
 
 theorem allBytes_flatten_lists (xss : List (List wire.Field)) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes xss.flatten =
-      (xss.map AuthzProof.ClientGatewayLaws.RecordMerged.allBytes).sum := by
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes xss.flatten =
+      (xss.map AuthzProof.DescriptorFrames.RecordMerged.allBytes).sum := by
   induction xss with
   | nil => rfl
   | cons xs rest ih =>
     simp only [List.flatten_cons, List.map_cons, List.sum_cons, allBytes_append, ih]
 
 theorem allBytes_flatten_records (values : List descriptor.record.Record) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes
-        (AuthzProof.ClientGatewayLaws.RecordMerged.flatten values) =
-      (values.map fun r => AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val).sum := by
-  unfold AuthzProof.ClientGatewayLaws.RecordMerged.flatten
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes
+        (AuthzProof.DescriptorFrames.RecordMerged.flatten values) =
+      (values.map fun r => AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val).sum := by
+  unfold AuthzProof.DescriptorFrames.RecordMerged.flatten
   rw [allBytes_flatten_lists]
   simp only [List.map_map]
   rfl
@@ -108,8 +108,8 @@ theorem allBytes_flatten_records (values : List descriptor.record.Record) :
 theorem readings_parse_allBytes_sum_le {fields : List wire.Field}
     {values : List descriptor.record.Record}
     (h : AuthzProof.Record.Readings
-      AuthzProof.ClientGatewayLaws.RecordMessages.ParseReading fields (.Ok values)) :
-    (values.map fun r => AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val).sum ≤
+      AuthzProof.DescriptorFrames.RecordMessages.ParseReading fields (.Ok values)) :
+    (values.map fun r => AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val).sum ≤
       (fields.map (fun f => match f.value with
         | .Bytes data => data.val.length | _ => 0)).sum := by
   induction fields generalizing values with
@@ -131,19 +131,19 @@ theorem readings_parse_allBytes_sum_le {fields : List wire.Field}
           simp only [List.map_cons, List.sum_cons]
           exact Nat.add_le_add hbound hle
         | Varint _ | Fixed64 _ | Start | End | Fixed32 _ =>
-          unfold AuthzProof.ClientGatewayLaws.RecordMessages.ParseReading at head
+          unfold AuthzProof.DescriptorFrames.RecordMessages.ParseReading at head
           cases head
 
 theorem merged_allBytes_le {record merged : descriptor.record.Record}
     {number : Std.U32}
     (h : descriptor.record.Record.merged record number = .ok (.Ok merged))
-    (room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes record.fields.val <
+    (room : AuthzProof.DescriptorFrames.RecordMerged.allBytes record.fields.val <
       UScalarTy.Usize.size) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes merged.fields.val ≤
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes record.fields.val := by
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes merged.fields.val ≤
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes record.fields.val := by
   have meaning :=
-    (AuthzProof.ClientGatewayLaws.RecordMerged.exact record number (.Ok merged) room).mp h
-  unfold AuthzProof.ClientGatewayLaws.RecordMerged.Meaning
+    (AuthzProof.DescriptorFrames.RecordMerged.exact record number (.Ok merged) room).mp h
+  unfold AuthzProof.DescriptorFrames.RecordMerged.Meaning
     AuthzProof.Record.Meaning at meaning
   obtain ⟨values, readings, out⟩ := meaning
   have hsum := readings_parse_allBytes_sum_le readings
@@ -153,8 +153,8 @@ theorem merged_allBytes_le {record merged : descriptor.record.Record}
       (AuthzProof.Record.occurrences record.fields.val number).map
         (fun f => match f.value with | .Bytes data => data.val.length | _ => 0) := rfl
   rw [payload_sum_eq_allBytes] at hsum
-  have hflat : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes merged.fields.val =
-      (values.map fun r => AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val).sum := by
+  have hflat : AuthzProof.DescriptorFrames.RecordMerged.allBytes merged.fields.val =
+      (values.map fun r => AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val).sum := by
     rw [out]
     exact allBytes_flatten_records values
   rw [hflat]
@@ -162,9 +162,9 @@ theorem merged_allBytes_le {record merged : descriptor.record.Record}
 
 theorem record_messages_length_le_fields {record : descriptor.record.Record}
     {number : Std.U32} {records : alloc.vec.Vec descriptor.record.Record}
-    (h : AuthzProof.ClientGatewayLaws.RecordMessages.Meaning record number (.Ok records)) :
+    (h : AuthzProof.DescriptorFrames.RecordMessages.Meaning record number (.Ok records)) :
     records.val.length ≤ record.fields.val.length := by
-  unfold AuthzProof.ClientGatewayLaws.RecordMessages.Meaning
+  unfold AuthzProof.DescriptorFrames.RecordMessages.Meaning
     AuthzProof.Record.Meaning at h
   obtain ⟨values, readings, out⟩ := h
   rw [out, AuthzProof.Record.Readings.length_eq readings]
@@ -172,9 +172,9 @@ theorem record_messages_length_le_fields {record : descriptor.record.Record}
 
 theorem allBytes_mem_record_sum {values : List descriptor.record.Record}
     {child : descriptor.record.Record} (hmem : child ∈ values) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes child.fields.val ≤
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes child.fields.val ≤
       (values.map fun r =>
-        AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val).sum := by
+        AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val).sum := by
   induction values with
   | nil => cases hmem
   | cons head rest ih =>
@@ -187,11 +187,11 @@ theorem allBytes_mem_record_sum {values : List descriptor.record.Record}
 
 theorem messages_child_allBytes_le {record : descriptor.record.Record}
     {number : Std.U32} {records : alloc.vec.Vec descriptor.record.Record}
-    (h : AuthzProof.ClientGatewayLaws.RecordMessages.Meaning record number (.Ok records))
+    (h : AuthzProof.DescriptorFrames.RecordMessages.Meaning record number (.Ok records))
     {child : descriptor.record.Record} (hmem : child ∈ records.val) :
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes child.fields.val ≤
-      AuthzProof.ClientGatewayLaws.RecordMerged.allBytes record.fields.val := by
-  unfold AuthzProof.ClientGatewayLaws.RecordMessages.Meaning
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes child.fields.val ≤
+      AuthzProof.DescriptorFrames.RecordMerged.allBytes record.fields.val := by
+  unfold AuthzProof.DescriptorFrames.RecordMessages.Meaning
     AuthzProof.Record.Meaning at h
   obtain ⟨values, readings, out⟩ := h
   have hmem' : child ∈ values := by

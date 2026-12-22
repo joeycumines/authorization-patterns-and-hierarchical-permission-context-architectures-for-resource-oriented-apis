@@ -10,26 +10,26 @@ positive answer cannot rely on any row predicate or possible fault.
 open Aeneas.Bounded authz
 namespace AuthzProof.Decision
 
-def Possible (k : name.Text) (t : name.Name) (r : policy.Rule) : Prop :=
+def Possible (k : Str) (t : name.Name) (r : policy.Rule) : Prop :=
   Matches r k t ∧ r.effect = .Permit
 
-def Certain (k : name.Text) (t : name.Name) (r : policy.Rule) : Prop :=
+def Certain (k : Str) (t : name.Name) (r : policy.Rule) : Prop :=
   Possible k t r ∧ r.predicate = none ∧ r.may_error = false
 
-def Objection (k : name.Text) (t : name.Name) (r : policy.Rule) : Prop :=
+def Objection (k : Str) (t : name.Name) (r : policy.Rule) : Prop :=
   Matches r k t ∧ r.effect = .Forbid
 
-def Decisive (k : name.Text) (t : name.Name) (errors : policy.ErrorPolicy) (r : policy.Rule) : Prop :=
+def Decisive (k : Str) (t : name.Name) (errors : policy.ErrorPolicy) (r : policy.Rule) : Prop :=
   Objection k t r ∧ r.predicate = none ∧ (r.may_error = false ∨ errors = .FailClosed)
 
-def Refused (rs : List policy.Rule) (k : name.Text) (t : name.Name) (errors : policy.ErrorPolicy) :
+def Refused (rs : List policy.Rule) (k : Str) (t : name.Name) (errors : policy.ErrorPolicy) :
     Prop := (¬ ∃ r ∈ rs, Possible k t r) ∨ ∃ r ∈ rs, Decisive k t errors r
 
-def Established (rs : List policy.Rule) (k : name.Text) (t : name.Name) : Prop :=
+def Established (rs : List policy.Rule) (k : Str) (t : name.Name) : Prop :=
   (∃ r ∈ rs, Certain k t r) ∧ ¬ ∃ r ∈ rs, Objection k t r
 
-theorem Refused.excludes_allow {rs k t errors} (h : Refused rs k t errors) (f : policy.Facts) :
-    ¬ Allows rs k t f errors := by
+theorem Refused.excludes_allow {rs k t errors} (h : Refused rs k t errors) (f : policy.Facts) (subject revision : Str) :
+    ¬ Allows rs k t f errors subject revision := by
   rintro ⟨⟨r, hr, seen, effect, _⟩, clear⟩
   rcases h with none | ⟨blocker, mem, hit, unconditional, stops⟩
   · exact none ⟨r, hr, seen, effect⟩
@@ -41,14 +41,14 @@ theorem Refused.excludes_allow {rs k t errors} (h : Refused rs k t errors) (f : 
     · simp [strict]
 
 theorem Established.implies_allow {rs k t} (h : Established rs k t) (f : policy.Facts)
-    (errors : policy.ErrorPolicy) : Allows rs k t f errors := by
+    (errors : policy.ErrorPolicy) (subject revision : Str) : Allows rs k t f errors subject revision := by
   obtain ⟨⟨r, hr, hit, unconditional, noError⟩, clear⟩ := h
   refine ⟨⟨r, hr, hit.1, hit.2, .inl noError, .inl ⟨unconditional, rfl⟩⟩, ?_⟩
   intro blocker mem block
   exact clear ⟨blocker, mem, block.1, block.2.1⟩
 
 private theorem step (laws : RuleLaws) (r : policy.Rule) (rs : List policy.Rule)
-    (k : name.Text) (t : name.Name) (errors : policy.ErrorPolicy) (p c b : Bool) :
+    (k : Str) (t : name.Name) (errors : policy.ErrorPolicy) (p c b : Bool) :
     let next := policy.preview_loop.body k t errors ⟨r :: rs⟩ p c b
     (next = .ok (.done .Refuse) ∧ Decisive k t errors r) ∨
     (∃ p' c' b', next = .ok (.cont (⟨rs⟩, p', c', b')) ∧ ¬ Decisive k t errors r ∧
@@ -70,7 +70,7 @@ private theorem step (laws : RuleLaws) (r : policy.Rule) (rs : List policy.Rule)
     · exact .inr ⟨p, c, b, by simp [h]⟩
 
 private theorem scan (laws : RuleLaws) (rs : List policy.Rule)
-    (k : name.Text) (t : name.Name) (errors : policy.ErrorPolicy) (p c b : Bool) :
+    (k : Str) (t : name.Name) (errors : policy.ErrorPolicy) (p c b : Bool) :
     ∃ steps v, steps ≤ rs.length + 1 ∧
       Runs (fun (it, p, c, b) => policy.preview_loop.body k t errors it p c b)
         (⟨rs⟩, p, c, b) steps (.ok v) ∧
@@ -95,7 +95,7 @@ private theorem scan (laws : RuleLaws) (rs : List policy.Rule)
     simp [clear, or_assoc]
 
 theorem preview_of_laws (laws : RuleLaws) (rules : Slice policy.Rule)
-    (k : name.Text) (t : name.Name) (errors : policy.ErrorPolicy) :
+    (k : Str) (t : name.Name) (errors : policy.ErrorPolicy) :
     ∃ v, policy.preview rules k t errors = .ok v ∧
       (v = .Refuse ↔ Refused rules.val k t errors) ∧
       (v = .Allowed ↔ Established rules.val k t) ∧

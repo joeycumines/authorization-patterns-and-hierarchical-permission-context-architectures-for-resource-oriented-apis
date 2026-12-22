@@ -1,7 +1,7 @@
 module
 public import AuthzProof.Utf8
 
-/-! What text is a JSON document, and which one (RFC 8259, with the size limits of §4.4).
+/-! Raw JSON documents (RFC 8259, with well-formed Unicode and the library's §4.4 limits).
 
 A document is the list of its values, each after the values it contains, so its root is last. An array
 holds the places of its items, and an object its names as written with the places of their values.
@@ -83,8 +83,8 @@ inductive Chars : Bytes → List Nat → Bytes → Prop
       Chars m' out rest → Chars (s :: u :: l) (utf8 (0x10000 + (hi - 0xD800) * 1024 + (lo - 0xDC00)) ++ out) rest
 
 /-- A quoted string and its text. -/
-def Quoted (l : Bytes) (t : name.Text) (rest : Bytes) : Prop :=
-  ∃ q m, l = q :: m ∧ q.val = 34 ∧ Chars m (t.val.map UScalar.val) rest ∧ Utf8Valid t.val
+def Quoted (l : Bytes) (t : Str) (rest : Bytes) : Prop :=
+  ∃ q m, l = q :: m ∧ q.val = 34 ∧ Chars m (t.bytes.val.map UScalar.val) rest ∧ Utf8Valid t.bytes.val
 
 /-! ## Values -/
 
@@ -106,14 +106,14 @@ inductive Leaf (l : Bytes) : json.Value → Bytes → Prop
   | number {raw : alloc.vec.Vec Std.U8} {rest} : Number l rest → l = raw.val ++ rest → Leaf l (.Number raw) rest
 
 /-- A name and its colon, up to the value. -/
-def Named (l : Bytes) (t : name.Text) (rest : Bytes) : Prop :=
+def Named (l : Bytes) (t : Str) (rest : Bytes) : Prop :=
   ∃ a c m, Quoted l t a ∧ trim a = c :: m ∧ c.val = 58 ∧ rest = trim m
 
 /-- What is being read: a value, or the rest of an array or object after one of its values. -/
 inductive Part where
   | value
   | items (soFar : alloc.vec.Vec Std.Usize)
-  | members (soFar : alloc.vec.Vec (name.Text × Std.Usize))
+  | members (soFar : alloc.vec.Vec (Str × Std.Usize))
 
 /-- `Parse part depth l before rest after`: from `l`, inside `depth` open arrays and objects, read `part` and
     stop at `rest`, adding the values it contains to `before`. -/
@@ -132,13 +132,13 @@ inductive Parse (limit : Nat) : Part → Nat → Bytes → Nodes → Bytes → N
       ys.val = xs.val ++ [next] → Parse limit (.items ys) d a ns₁ rest ns₂ → Parse limit (.items xs) d l ns₀ rest ns₂
   | noMembers {d b l e rest ns} : b.val = 123 → d < 64 → trim l = e :: rest → e.val = 125 →
       Parse limit .value d (b :: l) ns rest (ns ++ [.Object (alloc.vec.Vec.new _)])
-  | members {d b l t k m rest ns₀ ns₁ ns₂ first} {one : alloc.vec.Vec (name.Text × Std.Usize)} : b.val = 123 → d < 64 →
+  | members {d b l t k m rest ns₀ ns₁ ns₂ first} {one : alloc.vec.Vec (Str × Std.Usize)} : b.val = 123 → d < 64 →
       Named (trim l) t k → Parse limit .value (d + 1) k ns₀ m ns₁ →
       first.val + 1 = ns₁.length → one.val = [(t, first)] → Parse limit (.members one) d m ns₁ rest ns₂ →
       Parse limit .value d (b :: l) ns₀ rest ns₂
-  | lastMember {d l b rest ns} {xs : alloc.vec.Vec (name.Text × Std.Usize)} : trim l = b :: rest → b.val = 125 →
+  | lastMember {d l b rest ns} {xs : alloc.vec.Vec (Str × Std.Usize)} : trim l = b :: rest → b.val = 125 →
       Parse limit (.members xs) d l ns rest (ns ++ [.Object xs])
-  | nextMember {d l b m t k a rest ns₀ ns₁ ns₂ next} {xs ys : alloc.vec.Vec (name.Text × Std.Usize)} :
+  | nextMember {d l b m t k a rest ns₀ ns₁ ns₂ next} {xs ys : alloc.vec.Vec (Str × Std.Usize)} :
       trim l = b :: m → b.val = 44 → xs.val.length < 4096 → Named (trim m) t k →
       Parse limit .value (d + 1) k ns₀ a ns₁ → next.val + 1 = ns₁.length → ys.val = xs.val ++ [(t, next)] →
       Parse limit (.members ys) d a ns₁ rest ns₂ → Parse limit (.members xs) d l ns₀ rest ns₂

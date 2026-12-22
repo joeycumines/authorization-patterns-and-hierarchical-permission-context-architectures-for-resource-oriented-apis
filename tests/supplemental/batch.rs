@@ -4,9 +4,9 @@
 use authz::Name;
 use authz::context::{Profile, Projection};
 use authz::descriptor::Catalog;
+use authz::policy::{Boundary, Policy, VisibleParent};
 use authz::policy::{ErrorPolicy, Grant, Selection, Selector};
 use authz::server::{Code, Effect, Handlers, Obligation, Server, Status, Step};
-use authz::store::{Boundary, Policy, VisibleParent};
 
 use crate::support::desc::*;
 use crate::support::*;
@@ -28,8 +28,8 @@ fn operations(names: &[&str]) -> Vec<Selector> {
 }
 
 fn holding(scope: Name, names: &[&str]) -> Policy {
-    let mut policy = Policy::empty();
-    policy.assign("alice", permit(scope, operations(names)));
+    let mut policy = Policy::new();
+    policy.assign_subject("alice", permit(scope, operations(names)));
     policy
 }
 
@@ -38,11 +38,14 @@ fn indexed(catalog: Catalog, policy: Policy) -> Server {
 }
 
 fn refusal(server: &Server, rpc: &str, body: Vec<u8>) -> Option<Status> {
-    server.authorize(&caller(), &call(rpc, body), "r1").err()
+    server
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
+        .err()
 }
 
 fn code(server: &Server, rpc: &str, body: Vec<u8>) -> Option<Code> {
-    refusal(server, rpc, body).map(|status| status.code)
+    refusal(server, rpc, body).map(|status| status.code())
 }
 
 /// A `BatchUpdateWidgetsRequest` of the parented fixture.
@@ -59,7 +62,7 @@ fn parented(parent: &str, items: &[Vec<u8>]) -> Vec<u8> {
 
 fn private_forbid(scope: &str, operation: &str) -> Grant {
     let mut grant = Grant::forbid(nm(scope), Selection::Selectors(operations(&[operation])));
-    grant.private = true;
+    grant = grant.private();
     grant
 }
 
@@ -82,7 +85,7 @@ fn an_empty_batch_without_a_parent_is_denied() {
         subject: text("alice"),
         scope: nm(TEAM),
     });
-    policy.assign("alice", forbid(nm(TEAM), vec![read_selector()]));
+    policy.assign_subject("alice", forbid(nm(TEAM), vec![read_selector()]));
     let server = indexed(suite_catalog(), policy);
     assert_eq!(
         code(&server, SUITE_BATCH_GET, Vec::new()),
@@ -109,8 +112,8 @@ fn an_empty_batch_is_invalid_only_when_its_key_holds_below_the_whole_parent() {
     );
     let mut policy = holding(Name::root(), &["update"]);
     // Nothing here reads a widget, so only her own permit lets Alice name one.
-    policy.assign("alice", permit(nm(CHILD), operations(&["update"])));
-    policy.assign("alice", forbid(nm(CHILD), operations(&["update"])));
+    policy.assign_subject("alice", permit(nm(CHILD), operations(&["update"])));
+    policy.assign_subject("alice", forbid(nm(CHILD), operations(&["update"])));
     let interrupted = indexed(parented_catalog(), policy);
     assert_eq!(
         code(&interrupted, PARENTED, parented(TEAM, &[])),
@@ -229,30 +232,30 @@ fn a_batch_denial_echoes_the_parent_as_supplied() {
         parented(TEAM, &[update_body(CHILD, &[], None, false)]),
     )
     .unwrap();
-    assert_eq!(status.code, Code::PermissionDenied);
-    assert_eq!(status.resource.as_bytes(), TEAM.as_bytes());
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert_eq!(status.resource().as_bytes(), TEAM.as_bytes());
     let status = refusal(
         &server,
         PARENTED,
         parented("", &[update_body(CHILD, &[], None, false)]),
     )
     .unwrap();
-    assert!(status.resource.is_empty(), "no item is identified");
+    assert!(status.resource().is_empty(), "no item is identified");
 }
 
 #[test]
 fn universal_checks_do_not_depend_on_whether_a_private_rule_exists() {
     let open = || {
         let mut policy = viewer_policy(Name::root());
-        policy.assign("alice", permit(Name::root(), operations(&["update"])));
+        policy.assign_subject("alice", permit(Name::root(), operations(&["update"])));
         policy.boundaries.push(team_boundary("widgets.list"));
         policy.boundaries.push(team_boundary("widgets.update"));
         policy
     };
     let hidden = || {
         let mut policy = open();
-        policy.assign("alice", private_forbid("companies/A/teams/D", "list"));
-        policy.assign("alice", private_forbid("companies/A/teams/D", "update"));
+        policy.assign_subject("alice", private_forbid("companies/A/teams/D", "list"));
+        policy.assign_subject("alice", private_forbid("companies/A/teams/D", "update"));
         policy
     };
     // Above the boundary both deployments give the same refusal.
@@ -299,7 +302,7 @@ fn without_list(mut policy: Policy) -> Policy {
         .retain(|boundary| boundary.key == text("widgets.update"));
     let update = operation_selector("update").action;
     policy.bindings.retain(|binding| {
-        matches!(&binding.grant.selection, Selection::Selectors(selectors)
+        matches!(binding.grant.selection(), Selection::Selectors(selectors)
             if selectors.iter().all(|selector| same_action(&selector.action, &update)))
     });
     policy
@@ -318,7 +321,7 @@ fn a_context_above_a_privacy_boundary_says_nothing_about_the_key() {
         policy
     };
     let mut hidden = open();
-    hidden.assign("alice", private_forbid("companies/A/teams/D", "get"));
+    hidden.assign_subject("alice", private_forbid("companies/A/teams/D", "get"));
     let answer = |policy: Policy, anchor: &str| {
         let server = indexed(widgets_catalog(), policy);
         let response = server
@@ -326,19 +329,16 @@ fn a_context_above_a_privacy_boundary_says_nothing_about_the_key() {
                 &caller(),
                 &query_for(&[anchor], Profile::ScopedClaims),
                 &snapshot_current("v1:auth:1:1", 100),
-                &[],
             )
-            .ok()
-            .unwrap();
+            .unwrap()
+            .into_parts()
+            .0;
         let names_get = response
             .key_sets
             .iter()
             .flat_map(|set| set.keys.iter())
             .any(|key| key.as_bytes() == b"widgets.get");
-        (
-            names_get,
-            authz::context::encode_response_protobuf(&response),
-        )
+        (names_get, response.encode_protobuf())
     };
     let (claimed, without) = answer(open(), "companies/A");
     let (_, with) = answer(hidden, "companies/A");
@@ -350,32 +350,26 @@ fn a_context_above_a_privacy_boundary_says_nothing_about_the_key() {
 #[test]
 fn a_credential_grant_obeys_the_privacy_rules_of_a_stored_one() {
     let mut bearer = caller();
-    bearer
-        .grants
-        .push(private_forbid("companies/A/teams/D", "list"));
+    bearer = bearer.with_grants(authz::server::ResolvedGrants::Supplement(vec![
+        private_forbid("companies/A/teams/D", "list"),
+    ]));
     let server = indexed(suite_catalog(), viewer_policy(Name::root()));
     let status = server
-        .authorize(
-            &bearer,
-            &call(SUITE_LIST, bytes_field(1, TEAM.as_bytes())),
-            "r1",
-        )
+        .pin(&bearer, "r1")
+        .and_then(|pin| pin.authorize(call(SUITE_LIST, bytes_field(1, TEAM.as_bytes())).as_call()))
         .err()
-        .map(|status| status.code);
-    assert_ne!(status, None, "no boundary permits a private list rule");
+        .expect("no boundary permits a private list rule");
+    assert_eq!(status.code(), Code::ServerFault);
+    assert_eq!(status.alerts().len(), 1);
+    assert_eq!(status.alerts()[0].key(), "widgets.list");
 }
 
 #[test]
 fn registration_with_handlers_refuses_what_no_handler_serves() {
     let register = |handlers| {
-        Server::register_with_handlers(
-            suite_catalog(),
-            Policy::empty(),
-            Projection::Direct,
-            handlers,
-            ErrorPolicy::FailClosed,
-        )
-        .is_ok()
+        authz::store::Store::new(suite_catalog(), Policy::new(), Projection::Direct)
+            .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+            .is_ok()
     };
     assert!(
         !register(Handlers::none()),
@@ -413,11 +407,20 @@ fn api_over(
         &[rec(4, &method_options(authz))],
         &extras,
     );
-    let service = service_def(
-        "WidgetService",
-        &[rec(3, &service_options(DOMAIN, true))],
-        &[method],
-    );
+    let options = if output == ".google.longrunning.Operation" {
+        service_imported(
+            DOMAIN,
+            &[(
+                "google.longrunning.Operations/GetOperation",
+                None,
+                false,
+                true,
+            )],
+        )
+    } else {
+        service_options(DOMAIN, true)
+    };
+    let service = service_def("WidgetService", &[rec(3, &options)], &[method]);
     let mut parts = vec![rec(4, &widget)];
     parts.extend(messages.iter().map(|message| rec(4, message)));
     parts.push(rec(6, &service));
@@ -426,7 +429,24 @@ fn api_over(
         "google/longrunning/operations.proto",
         "google.longrunning",
         &[],
-        &[rec(4, &message_def("Operation", &[], &[]))],
+        &[
+            rec(4, &message_def("Operation", &[], &[])),
+            rec(4, &message_def("GetOperationRequest", &[], &[])),
+            rec(
+                6,
+                &service_def(
+                    "Operations",
+                    &[],
+                    &[rpc_def(
+                        "GetOperation",
+                        ".google.longrunning.GetOperationRequest",
+                        ".google.longrunning.Operation",
+                        &[],
+                        &[],
+                    )],
+                ),
+            ),
+        ],
     ));
     files.push(proto3_file(
         "google/protobuf/field_mask.proto",
@@ -457,26 +477,42 @@ fn obligations_and_effects(
     body: Vec<u8>,
 ) -> (Vec<&'static str>, String) {
     let proceed = server
-        .authorize(&caller(), &call(rpc, body), "r1")
-        .unwrap_or_else(|status| panic!("refused: {:?}", status.code));
-    let obligations = proceed
-        .obligations()
-        .iter()
-        .map(|obligation| match obligation {
-            Obligation::FilterItems { .. } => "items",
-            Obligation::FilterParents { .. } => "parents",
-            Obligation::PartialBatch => "partial",
-            _ => "other",
-        })
-        .collect();
-    let Step::Complete(outcome) = proceed.begin() else {
-        panic!("no row can change this decision")
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
+        .unwrap_or_else(|status| panic!("refused: {:?}", status.code()));
+    use authz::server::Evidence;
+    let mut step = proceed;
+    let mut obligations = Vec::new();
+    let outcome = loop {
+        match step {
+            Step::Ready(outcome) => break outcome,
+            Step::Pending(pending) => {
+                let evidence = match pending.obligation() {
+                    Obligation::FilterItems { .. } => {
+                        obligations.push("items");
+                        Evidence::Items {
+                            revision: "r1".into(),
+                            rows: vec![],
+                        }
+                    }
+                    Obligation::FilterParents { .. } => {
+                        obligations.push("parents");
+                        Evidence::Parents {
+                            revision: "r1".into(),
+                            rows: vec![],
+                        }
+                    }
+                    _ => panic!("only Search filtering was expected"),
+                };
+                step = pending.resume(evidence).unwrap();
+            }
+        }
     };
     let effect = match outcome.effects() {
-        [Effect::ListRange(range)] => format!("range {}", range.atoms.len()),
+        [Effect::ListRange(range)] => format!("range {}", range.atoms().len()),
         [Effect::OpenStream] => "stream".to_string(),
         [Effect::NoChange] => "none".to_string(),
-        [Effect::Write(name)] => format!("write {}", String::from_utf8(name.to_bytes()).unwrap()),
+        [Effect::Write(name)] => format!("write {}", name.as_str()),
         _ => "other".to_string(),
     };
     (obligations, effect)
@@ -511,7 +547,7 @@ fn explicit_permissions_on_a_wildcard_parent_need_every_parent() {
     let body = || bytes_field(1, b"companies/A/teams/-");
     let observer = |scope| {
         let mut policy = holding(scope, &["list"]);
-        policy.assign(
+        policy.assign_subject(
             "alice",
             permit(
                 Name::root(),
@@ -554,13 +590,12 @@ fn a_streaming_search_still_owes_its_item_filter() {
     let rpc = "etag.v1.WidgetService/SearchWidgets";
     let mut handlers = Handlers::none();
     handlers.item_filters.push(text(rpc));
-    let server = Server::register(
+    let server = authz::store::Store::new(
         catalog,
         holding(Name::root(), &["search", "get"]),
         Projection::Direct,
-        handlers,
-        ErrorPolicy::FailClosed,
     )
+    .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
     .unwrap();
     let body = concat(&[
         bytes_field(1, TEAM.as_bytes()),
@@ -614,30 +649,27 @@ fn a_partial_batch_reports_each_item_at_its_index() {
     let run = |scope: &str, items: &[Vec<u8>]| {
         let mut handlers = Handlers::none();
         handlers.partial_batches.push(text(rpc));
-        let server = Server::register(
+        let server = authz::store::Store::new(
             catalog(),
             holding(nm(scope), &["update"]),
             Projection::Direct,
-            handlers,
-            ErrorPolicy::FailClosed,
         )
+        .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
         .unwrap();
         let mut body = parented(TEAM, items);
         body.extend(int_field(3, 1));
         server
-            .authorize(&caller(), &call(rpc, body), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
             .map(|proceed| {
-                let Step::Complete(outcome) = proceed.begin() else {
-                    panic!("a batch reads no row here")
-                };
+                let outcome = finish_partial(proceed);
                 let failures: Vec<(usize, Code)> = outcome
                     .failed_requests()
                     .iter()
-                    .map(|(index, status)| (*index, status.code))
+                    .map(|(index, status)| (*index, status.code()))
                     .collect();
                 (outcome.effects().len(), failures)
             })
-            .map_err(|status| status.code)
     };
     let items = [
         named(CHILD),
@@ -666,7 +698,16 @@ fn a_partial_batch_reports_each_item_at_its_index() {
         run(CHILD, &items).unwrap(),
         (1, vec![(1, denied), (2, denied), (3, denied), (4, denied)])
     );
-    assert_eq!(run(CHILD, &items[1..]).err(), Some(Code::Aborted));
+    let aborted = run(CHILD, &items[1..]).unwrap_err();
+    assert_eq!(aborted.code(), Code::Aborted);
+    let failures = aborted.failed_requests();
+    assert_eq!(failures.len(), 4);
+    for (expected, (index, status)) in failures.iter().enumerate() {
+        assert_eq!(expected, *index);
+        assert_eq!(status.code(), denied);
+    }
+    assert!(!aborted.wire_eq(&Status::aborted(aborted.domain())));
+    assert!(aborted.wire_eq(&aborted.clone()));
 }
 
 /// A `Widget` whose `owner` takes `setOwner` to write.
@@ -772,18 +813,13 @@ fn a_top_level_write_in_a_partial_batch_belongs_to_the_whole_request() {
     let mut handlers = Handlers::none();
     handlers.partial_batches.push(text(rpc));
     let mut policy = holding(Name::root(), &["update", "relabel"]);
-    policy.assign(
+    policy.assign_subject(
         "bob",
         permit(Name::root(), operations(&["update", "relabel", "setOwner"])),
     );
-    let server = Server::register(
-        catalog,
-        policy,
-        Projection::Direct,
-        handlers,
-        ErrorPolicy::FailClosed,
-    )
-    .unwrap();
+    let server = authz::store::Store::new(catalog, policy, Projection::Direct)
+        .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+        .unwrap();
     let body = |owner: &[u8]| {
         let mut widget = bytes_field(1, CHILD.as_bytes());
         if !owner.is_empty() {
@@ -798,17 +834,25 @@ fn a_top_level_write_in_a_partial_batch_belongs_to_the_whole_request() {
     };
     assert_eq!(code(&server, rpc, body(b"")), None);
     let status = refusal(&server, rpc, body(b"mallory")).expect("setOwner is not granted");
-    assert_eq!(status.code, Code::PermissionDenied);
-    assert!(status.permission == text("widgets.setOwner"));
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert!(status.permission() == text("widgets.setOwner"));
 
     // The same holds of a mask no one can read: it is the request's defect.
-    let mut bob = caller();
-    bob.principal = text("bob");
-    let allowed = |body| server.authorize(&bob, &call(rpc, body), "r1").err();
+    let bob = authz::server::Caller::new(authz::server::CallerIdentity {
+        subject: "bob",
+        subject_context_id: "bob/session",
+    })
+    .unwrap();
+    let allowed = |body| {
+        server
+            .pin(&bob, "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
+            .err()
+    };
     assert!(allowed(body(b"mallory")).is_none());
     let unreadable = concat(&[body(b""), message_field(4, &field_mask(&["owner..x"]))]);
     let status = allowed(unreadable).expect("the mask is malformed");
-    assert_eq!(status.code, Code::InvalidArgument);
+    assert_eq!(status.code(), Code::InvalidArgument);
 }
 
 /// An item keeps its own defect even when no permission is checked per item.
@@ -855,8 +899,8 @@ fn an_unreadable_item_mask_fails_only_its_item_of_a_partial_batch() {
             ),
         ],
     );
-    let mut policy = Policy::empty();
-    policy.assign(
+    let mut policy = Policy::new();
+    policy.assign_subject(
         "alice",
         permit(
             Name::root(),
@@ -868,14 +912,9 @@ fn an_unreadable_item_mask_fails_only_its_item_of_a_partial_batch() {
     );
     let mut handlers = Handlers::none();
     handlers.partial_batches.push(text(rpc));
-    let server = Server::register(
-        catalog,
-        policy,
-        Projection::Direct,
-        handlers,
-        ErrorPolicy::FailClosed,
-    )
-    .unwrap();
+    let server = authz::store::Store::new(catalog, policy, Projection::Direct)
+        .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+        .unwrap();
     let item = |name: &str, path: &str| {
         message_field(
             1,
@@ -890,18 +929,34 @@ fn an_unreadable_item_mask_fails_only_its_item_of_a_partial_batch() {
         item(SECOND, "name..x"),
         int_field(2, 1),
     ]);
-    let Ok(proceed) = server.authorize(&caller(), &call(rpc, body), "r1") else {
+    let Ok(proceed) = server
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
+    else {
         panic!("the first item is sound")
     };
-    let Step::Complete(outcome) = proceed.begin() else {
-        panic!("a batch reads no row here")
-    };
+    let outcome = finish_partial(proceed);
     let failures: Vec<(usize, Code)> = outcome
         .failed_requests()
         .iter()
-        .map(|(index, status)| (*index, status.code))
+        .map(|(index, status)| (*index, status.code()))
         .collect();
     assert_eq!(failures, vec![(1, Code::InvalidArgument)]);
+}
+
+fn finish_partial(step: Step) -> authz::server::Ready {
+    let Step::Pending(pending) = step else {
+        panic!("partial results must be acknowledged")
+    };
+    assert!(pending.batch_failures().is_some());
+    pending
+        .resume(authz::server::Evidence::Batch {
+            revision: "r1".into(),
+            failures: vec![],
+        })
+        .unwrap()
+        .require_ready()
+        .unwrap()
 }
 
 /// An AIP `BatchGetWidgets` over `names`, with a top-level parent.
@@ -935,12 +990,62 @@ fn batch_get(requirement_list: &[Vec<u8>]) -> Catalog {
 }
 
 #[test]
+fn outer_permission_is_resolved_before_a_known_atomic_item_refusal() {
+    use authz::server::{Evidence, Presence};
+    let catalog = batch_get(&[
+        requirement(1, "inspect", Some("parent"), None, &[]),
+        requirement(1, "get", Some("names[]"), None, &[]),
+    ]);
+    let mut policy = Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(Name::root(), operations(&["inspect"]))
+            .when("owner")
+            .unwrap(),
+    );
+    let server = indexed(catalog, policy);
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let request = call(
+        "etag.v1.WidgetService/BatchGetWidgets",
+        concat(&[
+            bytes_field(1, TEAM.as_bytes()),
+            bytes_field(2, CHILD.as_bytes()),
+        ]),
+    );
+    for allowed in [false, true] {
+        let Step::Pending(outer) = pin.authorize(request.as_call()).unwrap() else {
+            panic!("outer check required");
+        };
+        assert_eq!(row_demand(&outer).target(), &nm(TEAM));
+        let mut facts = authz::policy::Facts::unknown();
+        facts.predicate_result("owner", allowed);
+        let denied = outer
+            .resume(Evidence::Row(observation(
+                &nm(TEAM),
+                "r1",
+                Presence::Member(facts),
+            )))
+            .err()
+            .unwrap();
+        assert_eq!(
+            denied.permission(),
+            if allowed {
+                "widgets.get"
+            } else {
+                "widgets.inspect"
+            }
+        );
+        assert_eq!(denied.resource(), TEAM);
+    }
+}
+
+#[test]
 fn a_batch_authorized_at_the_root_still_validates_its_item_names() {
     let rpc = "etag.v1.WidgetService/BatchGetWidgets";
     let inventory = || batch_get(&[requirement(1, "readInventory", None, None, &[rec(4, &[])])]);
     let reader = |operation: &str| {
-        let mut policy = Policy::empty();
-        policy.assign(
+        let mut policy = Policy::new();
+        policy.assign_subject(
             "alice",
             permit(
                 Name::root(),
@@ -980,7 +1085,7 @@ fn a_batch_authorized_at_the_root_still_validates_its_item_names() {
         run(body("", &[CHILD, "widgets/w1"])),
         Some(Code::PermissionDenied)
     );
-    let nobody = server_with(inventory(), Policy::empty());
+    let nobody = server_with(inventory(), Policy::new());
     assert_eq!(
         code(&nobody, rpc, body(TEAM, &[CHILD, CHILD])),
         Some(Code::PermissionDenied)
@@ -1152,7 +1257,7 @@ fn an_explicit_get_acts_on_its_own_name_and_proves_absence_through_list() {
         )],
     );
     let mut policy = holding(nm(TEAM), &["get"]);
-    policy.assign(
+    policy.assign_subject(
         "alice",
         permit(
             Name::root(),
@@ -1162,28 +1267,29 @@ fn an_explicit_get_acts_on_its_own_name_and_proves_absence_through_list() {
     let server = server_with(catalog, policy);
     let rpc = "etag.v1.WidgetService/GetWidget";
     let proceed = server
-        .authorize(
-            &caller(),
-            &call(rpc, bytes_field(1, CHILD.as_bytes())),
-            "r1",
-        )
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(rpc, bytes_field(1, CHILD.as_bytes())).as_call()))
         .unwrap();
-    let Step::Read(read) = proceed.begin() else {
+    let Step::Pending(read) = proceed else {
         panic!("Get reads its row")
     };
-    assert!(*read.target() == nm(CHILD));
+    assert!(*row_demand(&read).target() == nm(CHILD));
     let status = read
-        .finish(observation(&nm(CHILD), "r1", Presence::Absent))
+        .resume(authz::server::Evidence::Row(observation(
+            &nm(CHILD),
+            "r1",
+            Presence::Absent,
+        )))
         .err()
         .unwrap();
-    assert_eq!(status.code, Code::NotFound);
+    assert_eq!(status.code(), Code::NotFound);
 }
 
 #[test]
 fn one_private_key_does_not_hide_the_other_keys_of_its_rule() {
     // The forbid crosses the boundary of widgets.get only.
     let mut policy = viewer_policy(Name::root());
-    policy.assign("alice", permit(Name::root(), operations(&["update"])));
+    policy.assign_subject("alice", permit(Name::root(), operations(&["update"])));
     for level in [4, 6] {
         let all = [
             "companies",
@@ -1198,16 +1304,16 @@ fn one_private_key_does_not_hide_the_other_keys_of_its_rule() {
             level: pattern(&all[..level]),
         });
     }
-    policy.assign("alice", forbid(nm(CHILD), operations(&["get", "update"])));
+    policy.assign_subject("alice", forbid(nm(CHILD), operations(&["get", "update"])));
     let response = indexed(suite_catalog(), policy)
         .query_permission_contexts(
             &caller(),
             &query_for(&[TEAM], Profile::ScopedClaims),
             &snapshot_current("v1:auth:1:1", 100),
-            &[],
         )
-        .ok()
-        .unwrap();
+        .unwrap()
+        .into_parts()
+        .0;
     let claimed = |name: &[u8]| {
         response
             .key_sets

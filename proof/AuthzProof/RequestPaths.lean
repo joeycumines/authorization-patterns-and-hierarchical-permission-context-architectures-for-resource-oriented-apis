@@ -59,7 +59,7 @@ theorem Rows.one {m} {x : Std.Usize} (h : x.val < m.rows.val.length) : Rows m [x
 
 /-- The field a lookup by name finds: the first of that name with a value. -/
 def named (row : request.Row) (n : List Std.U8) : Option request.Field :=
-  row.fields.val.find? fun f => !f.values.val.isEmpty && decide (f.name.val = n)
+  row.fields.val.find? fun f => !f.values.val.isEmpty && decide (f.name.bytes.val = n)
 
 /-- Where one segment leads from a row: to the row itself at the last segment,
     otherwise to the messages the field holds. -/
@@ -147,9 +147,9 @@ theorem Rows.step {m : request.Message} (tree : Tree m) {xs} (h : Rows m xs) (n 
     subst e
     exact ne (unique _ _ _ hc hc')
 
-@[spec] theorem text_is_spec (a : name.Text) (b : Slice Std.U8) {Q : PostCond _ Triple.Shape} :
-    ⦃Q.1 (decide (a.val = b.val))⦄ name.Text.is a b ⦃Q⦄ := by
-  rw [textIs]; exact fun h => h
+@[spec] theorem equal_spec (a b : Slice Std.U8) {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 (decide (a.val = b.val))⦄ name.equal a b ⦃Q⦄ := by
+  rw [equalBytes]; exact fun h => h
 
 /-! ## One field of a row -/
 
@@ -157,7 +157,7 @@ theorem Rows.step {m : request.Message} (tree : Tree m) {xs} (h : Rows m xs) (n 
     ⦃⌜True⌝⦄ request.Row.field row n ⦃⇓ r => ⌜r = named row n.val⌝⦄ := by
   have walk := loop_total (body := fun it => request.Row.field_loop.body n it)
     (fun it => named row n.val =
-      it.remaining.find? fun f => !f.values.val.isEmpty && decide (f.name.val = n.val))
+      it.remaining.find? fun f => !f.values.val.isEmpty && decide (f.name.bytes.val = n.val))
     (fun it => it.remaining.length) (fun r => r = named row n.val)
     (by
       intro it inv
@@ -165,53 +165,6 @@ theorem Rows.step {m : request.Message} (tree : Tree m) {xs} (h : Rows m xs) (n 
       mvcgen <;> grind)
     ⟨row.fields.val⟩ rfl (Nat.lt_succ_self _)
   exact walk
-
-/-! ## Splitting a dotted path -/
-
-@[spec] theorem split_dotted_spec (path : name.Text) :
-    ⦃⌜path.val.length + 1 < UScalarTy.Usize.size⌝⦄ request.split_dotted path
-    ⦃⇓ out => ⌜out.val.length ≤ path.val.length + 1⌝⦄ := by
-  refine total_iff.mpr fun room => total (P := True) ?_ trivial
-  have loop := loop_total
-    (body := fun (s : core.slice.iter.Iter Std.U8 × alloc.vec.Vec name.Text × alloc.vec.Vec Std.U8) =>
-      request.split_dotted_loop.body s.1 s.2.1 s.2.2)
-    (fun s => s.2.1.val.length + s.2.2.val.length + s.1.remaining.length ≤ path.val.length)
-    (fun s => s.1.remaining.length)
-    (fun r => r.1.val.length + r.2.val.length ≤ path.val.length)
-    (by
-      rintro ⟨it, parts, cur⟩ inv
-      dsimp only at inv ⊢
-      unfold request.split_dotted_loop.body
-      mvcgen <;> grind)
-    (⟨path.val⟩, alloc.vec.Vec.new _, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  unfold request.split_dotted request.split_dotted_loop
-  mvcgen [loop] <;> grind
-
-@[spec] theorem parse_segment_spec (part : name.Text) :
-    ⦃⌜True⌝⦄ request.parse_segment part
-    ⦃⇓ s => ⌜s.name.val.length ≤ part.val.length⌝⦄ := by
-  unfold request.parse_segment
-  mvcgen <;> grind
-
-@[spec] theorem split_segments_spec (path : name.Text) :
-    ⦃⌜path.val.length + 1 < UScalarTy.Usize.size⌝⦄ request.split_segments path
-    ⦃⇓ out => ⌜out.val.length ≤ path.val.length + 1⌝⦄ := by
-  refine total_iff.mpr fun room => total (P := True) ?_ trivial
-  have loop (raw : alloc.vec.Vec name.Text) := loop_total
-    (body := fun (s : core.slice.iter.Iter name.Text × alloc.vec.Vec request.Segment) =>
-      request.split_segments_loop.body s.1 s.2)
-    (fun s => s.2.val.length + s.1.remaining.length = raw.val.length)
-    (fun s => s.1.remaining.length)
-    (fun r => r.val.length = raw.val.length)
-    (by
-      rintro ⟨it, out⟩ inv
-      have := raw.bound
-      dsimp only at inv ⊢
-      unfold request.split_segments_loop.body
-      mvcgen <;> grind)
-    (⟨raw.val⟩, alloc.vec.Vec.new _) (by simp) (Nat.lt_succ_self _)
-  unfold request.split_segments request.split_segments_loop
-  mvcgen [loop] <;> grind
 
 /-! ## Walking the rows -/
 
@@ -278,7 +231,7 @@ theorem Rows.step {m : request.Message} (tree : Tree m) {xs} (h : Rows m xs) (n 
   exact total_iff.mpr fun _ => ⟨out, run, eq, eq ▸ rows.step tree n.val last⟩
 
 @[spec] theorem path_rows_spec (m : request.Message) (start : Std.Usize)
-    (segments : Slice request.Segment) :
+    (segments : Slice Str) :
     ⦃⌜Tree m ∧ start.val < m.rows.val.length ∧ m.rows.val.length + 1 < UScalarTy.Usize.size⌝⦄
     request.path_rows_inclusive m start segments
     ⦃⇓ out => ⌜Rows m out.val⌝⦄ := by

@@ -1,30 +1,37 @@
+use authz::Name;
 use authz::context::{Profile, Projection};
 use authz::descriptor::AccessClass;
+use authz::policy::{Assignment, Boundary, Membership, Policy, Recipient, Role, VisibleParent};
 use authz::policy::{
     Ceiling, ErrorPolicy, Grant, Limit, PolicyError, ResourceType, Selection, Selector,
 };
-use authz::server::{Caller, Code, Handlers, Server, Step};
-use authz::store::{
-    Assignment, Boundary, Membership, Policy, Recipient, Role, Store, VisibleParent,
-};
-use authz::{Name, Text};
+use authz::server::{Code, Handlers, Server, Step};
+use authz::store::Store;
 
 use crate::support::*;
 
 #[test]
 fn roles_and_scoped_grants_cover_only_their_declared_scope() {
     let server = server_with(get_catalog(), viewer_policy(nm(TEAM)));
-    let allowed = server.authorize(&caller(), &get_call(CHILD), "r1").unwrap();
-    assert!(matches!(allowed.begin(), Step::Read(read) if read.target() == &nm(CHILD)));
+    let allowed = server
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
+        .unwrap();
+    assert!(matches!(allowed, Step::Pending(read) if row_demand(&read).target() == &nm(CHILD)));
     for target in [OTHER, TEAM, "companies/A/teams/B/widgets/-", ""] {
         let status = server
-            .authorize(&caller(), &get_call(target), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(get_call(target).as_call()))
             .err()
             .unwrap();
-        assert_eq!(status.code, Code::PermissionDenied, "{target}");
+        assert_eq!(status.code(), Code::PermissionDenied, "{target}");
     }
     let root = server_with(get_catalog(), viewer_policy(Name::root()));
-    assert!(root.authorize(&caller(), &get_call(OTHER), "r1").is_ok());
+    assert!(
+        root.pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(get_call(OTHER).as_call()))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -51,32 +58,34 @@ fn selectors_split_by_class_and_operation_at_authoring_time() {
         Err(PolicyError::InvalidResourceType)
     );
 
-    let mut role = Policy::empty();
+    let mut role = Policy::new();
     role.roles
         .push(Role::new("getter", vec![operation_selector("get")]));
-    role.assign(
+    role.assign_subject(
         "alice",
         Grant::permit(nm(TEAM), Selection::Roles(vec![text("getter")])),
     );
     let server = server_with(widgets_catalog(), role);
-    assert!(server.authorize(&caller(), &get_call(CHILD), "r1").is_ok());
+    assert!(
+        server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
+            .is_ok()
+    );
     let list_status = server
-        .authorize(
-            &caller(),
-            &call(LIST, bytes_field(1, TEAM.as_bytes())),
-            "r1",
-        )
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(call(LIST, bytes_field(1, TEAM.as_bytes())).as_call()))
         .err()
         .unwrap();
-    assert_eq!(list_status.code, Code::PermissionDenied);
+    assert_eq!(list_status.code(), Code::PermissionDenied);
 
-    let mut retired = Policy::empty();
+    let mut retired = Policy::new();
     retired.roles.push(Role::new(
         "retired",
         vec![Selector::operation(TYPE, "futureMethod")],
     ));
     assert_eq!(
-        Store::new(&catalog, retired, Projection::Direct).err(),
+        Store::new(catalog, retired, Projection::Direct).err(),
         Some(PolicyError::InvalidOperation)
     );
 }
@@ -84,22 +93,28 @@ fn selectors_split_by_class_and_operation_at_authoring_time() {
 #[test]
 fn credential_and_scoped_ceilings_narrow_permits_and_reject_broader_grants() {
     let mut actor = caller();
-    actor.credential = Ceiling::Restricted(vec![]);
+    actor = actor.with_ceiling(Ceiling::Restricted(vec![]));
     let server = server_with(get_catalog(), viewer_policy(Name::root()));
     assert_eq!(
         server
-            .authorize(&actor, &get_call(CHILD), "r1")
+            .pin(&actor, "r1")
+            .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
             .err()
             .unwrap()
-            .code,
+            .code(),
         Code::PermissionDenied
     );
-    actor.credential = read_only_ceiling();
-    assert!(server.authorize(&actor, &get_call(CHILD), "r1").is_ok());
+    actor = actor.with_ceiling(read_only_ceiling());
+    assert!(
+        server
+            .pin(&actor, "r1")
+            .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
+            .is_ok()
+    );
 
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(role_viewer());
-    policy.assign("alice", permit(Name::root(), vec![read_selector()]));
+    policy.assign_subject("alice", permit(Name::root(), vec![read_selector()]));
     policy.ceilings.push(authz::policy::ScopedCeiling {
         scope: nm(TEAM),
         ceiling: Ceiling::Restricted(vec![]),
@@ -115,19 +130,17 @@ fn credential_and_scoped_ceilings_narrow_permits_and_reject_broader_grants() {
         "widgets.example/widget",
         "Widgets.example/Widget",
     ] {
-        let failed = Caller {
-            credential: Ceiling::Restricted(vec![Limit {
-                resource: ResourceType::Exact(text(bad)),
-                class: AccessClass::Read,
-            }]),
-            ..caller()
-        };
+        let failed = caller().with_ceiling(Ceiling::Restricted(vec![Limit {
+            resource: ResourceType::Exact(text(bad)),
+            class: AccessClass::Read,
+        }]));
         assert_eq!(
             server
-                .authorize(&failed, &get_call(CHILD), "r1")
+                .pin(&failed, "r1")
+                .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
                 .err()
                 .unwrap()
-                .code,
+                .code(),
             Code::ServerFault,
             "{bad}"
         );
@@ -137,54 +150,39 @@ fn credential_and_scoped_ceilings_narrow_permits_and_reject_broader_grants() {
 #[test]
 fn direct_mode_rejects_non_additive_grants_while_indexed_mode_decides_them() {
     let mut policy = viewer_policy(Name::root());
-    policy.assign("alice", forbid(nm(TEAM), vec![operation_selector("get")]));
+    policy.assign_subject("alice", forbid(nm(TEAM), vec![operation_selector("get")]));
     assert_eq!(
         Server::new(get_catalog(), policy).err(),
         Some(PolicyError::NotAdditive)
     );
 
-    let mut conditional = Policy::empty();
+    let mut conditional = Policy::new();
     conditional.roles.push(role_viewer());
-    conditional.assign("alice", permit(Name::root(), vec![read_selector()]));
+    conditional.assign_subject("alice", permit(Name::root(), vec![read_selector()]));
     let mut deny = forbid(Name::root(), vec![operation_selector("get")]);
-    deny.may_error = true;
-    conditional.assign("alice", deny);
-    let strict = indexed_server_with(
-        get_catalog(),
-        clone_policy(&conditional),
-        ErrorPolicy::FailClosed,
-    );
+    deny = deny.fallible();
+    conditional.assign_subject("alice", deny);
+    let strict = indexed_server_with(get_catalog(), conditional.clone(), ErrorPolicy::FailClosed);
     assert_eq!(
         strict
-            .authorize(&caller(), &get_call(CHILD), "r1")
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
             .err()
             .unwrap()
-            .code,
+            .code(),
         Code::PermissionDenied
     );
-    let skip = indexed_server_with(
-        get_catalog(),
-        clone_policy(&conditional),
-        ErrorPolicy::SkipErrors,
-    );
-    let gate = skip.authorize(&caller(), &get_call(CHILD), "r1");
+    let skip = indexed_server_with(get_catalog(), conditional, ErrorPolicy::SkipErrors);
+    let gate = skip
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(get_call(CHILD).as_call()));
     assert!(gate.is_ok());
-}
-
-fn clone_policy(_policy: &Policy) -> Policy {
-    let mut out = Policy::empty();
-    out.roles.push(Role::new("viewer", vec![read_selector()]));
-    out.assign("alice", permit(Name::root(), vec![read_selector()]));
-    let mut deny = forbid(Name::root(), vec![operation_selector("get")]);
-    deny.may_error = true;
-    out.assign("alice", deny);
-    out
 }
 
 #[test]
 fn store_transactions_are_atomic_and_keep_monotonic_revisions() {
     let catalog = widgets_catalog();
-    let mut store = Store::new(&catalog, viewer_policy(nm(TEAM)), Projection::Direct).unwrap();
+    let mut store = Store::new(catalog, viewer_policy(nm(TEAM)), Projection::Direct).unwrap();
     assert_eq!(store.revision(), 0);
     assert_eq!(store.policy().roles.len(), 1);
 
@@ -194,27 +192,19 @@ fn store_transactions_are_atomic_and_keep_monotonic_revisions() {
         recipient: Recipient::Subject(text("alice")),
         grant: permit(nm("not/a/resource"), vec![read_selector()]),
     });
-    assert_eq!(
-        store.replace(&catalog, invalid),
-        Err(PolicyError::InvalidScope)
-    );
+    assert_eq!(store.replace(invalid), Err(PolicyError::InvalidScope));
     assert_eq!(store.revision(), 0);
     assert_eq!(store.policy().bindings.len(), 1);
 
     let role = Role::new("reader", vec![operation_selector("get")]);
-    assert_eq!(store.upsert_role(&catalog, role).unwrap(), 1);
-    assert_eq!(
-        store
-            .add_assignment(
-                &catalog,
-                Assignment {
-                    recipient: Recipient::Group(text("team")),
-                    grant: Grant::permit(nm(TEAM), Selection::Roles(vec![text("reader")])),
-                }
-            )
-            .unwrap(),
-        2
-    );
+    let mut draft = store.policy().clone();
+    draft.roles.push(role);
+    assert_eq!(store.replace(draft.clone()).unwrap(), 1);
+    draft.bindings.push(Assignment {
+        recipient: Recipient::Group(text("team")),
+        grant: Grant::permit(nm(TEAM), Selection::Roles(vec![text("reader")])),
+    });
+    assert_eq!(store.replace(draft.clone()).unwrap(), 2);
     assert_eq!(store.revision(), 2);
 
     let before = store.revision();
@@ -222,70 +212,52 @@ fn store_transactions_are_atomic_and_keep_monotonic_revisions() {
         group: text("team"),
         subject: text("bob"),
     };
-    assert_eq!(
-        store
-            .add_membership(&catalog, membership.clone())
-            .unwrap_err(),
-        PolicyError::InvalidPrivacy
-    );
+    let mut bad = draft.clone();
+    bad.memberships.push(membership);
+    assert_eq!(store.replace(bad).unwrap_err(), PolicyError::InvalidPrivacy);
     assert_eq!(store.revision(), before);
     assert_eq!(store.policy().memberships.len(), 0);
 
-    assert_eq!(
-        store.remove_role(&catalog, &text("viewer")).unwrap_err(),
-        PolicyError::InvalidRole
-    );
+    let mut bad = draft.clone();
+    bad.roles.remove(0);
+    assert_eq!(store.replace(bad).unwrap_err(), PolicyError::InvalidRole);
     assert_eq!(store.revision(), before);
 
-    assert_eq!(
-        store
-            .add_ceiling(
-                &catalog,
-                authz::policy::ScopedCeiling {
-                    scope: Name::root(),
-                    ceiling: Ceiling::Unrestricted,
-                }
-            )
-            .unwrap(),
-        before + 1
-    );
-    assert_eq!(
-        store
-            .add_boundary(
-                &catalog,
-                Boundary {
-                    key: text("widgets.get"),
-                    level: pattern(&[
-                        "companies",
-                        "{company}",
-                        "teams",
-                        "{team}",
-                        "widgets",
-                        "{widget}"
-                    ]),
-                }
-            )
-            .unwrap(),
-        before + 2
-    );
+    draft.ceilings.push(authz::policy::ScopedCeiling {
+        scope: Name::root(),
+        ceiling: Ceiling::Unrestricted,
+    });
+    assert_eq!(store.replace(draft.clone()).unwrap(), before + 1);
+    draft.boundaries.push(Boundary {
+        key: text("widgets.get"),
+        level: pattern(&[
+            "companies",
+            "{company}",
+            "teams",
+            "{team}",
+            "widgets",
+            "{widget}",
+        ]),
+    });
+    assert_eq!(store.replace(draft).unwrap(), before + 2);
 }
 
 #[test]
 fn store_validates_privacy_boundaries_and_visible_parents() {
     let catalog = widgets_catalog();
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     let mut grant = Grant::permit(
         nm(TEAM),
         Selection::Selectors(vec![operation_selector("get")]),
     );
-    grant.private = true;
-    policy.assign("alice", grant);
+    grant = grant.private();
+    policy.assign_subject("alice", grant);
     assert_eq!(
-        Store::new(&catalog, policy, Projection::Direct).err(),
+        Store::new(widgets_catalog(), policy, Projection::Direct).err(),
         Some(PolicyError::InvalidPrivacy)
     );
 
-    let mut indexed = Policy::empty();
+    let mut indexed = Policy::new();
     indexed.boundaries.push(Boundary {
         key: text("widgets.get"),
         level: pattern(&[
@@ -297,9 +269,9 @@ fn store_validates_privacy_boundaries_and_visible_parents() {
             "{widget}",
         ]),
     });
-    indexed.assign("alice", permit(nm(CHILD), vec![operation_selector("get")]));
+    indexed.assign_subject("alice", permit(nm(CHILD), vec![operation_selector("get")]));
     let ok = Store::new(
-        &catalog,
+        widgets_catalog(),
         indexed,
         Projection::Indexed {
             maximum: Profile::ScopedClaims,
@@ -308,12 +280,12 @@ fn store_validates_privacy_boundaries_and_visible_parents() {
     );
     assert!(ok.is_ok());
 
-    let mut visible = Policy::empty();
+    let mut visible = Policy::new();
     visible.visible_parents.push(VisibleParent {
         subject: text("alice"),
         scope: nm(TEAM),
     });
-    assert!(Store::new(&catalog, visible, Projection::Direct).is_ok());
+    assert!(Store::new(catalog, visible, Projection::Direct).is_ok());
 }
 
 #[test]
@@ -359,11 +331,15 @@ fn capability_diff_reports_gains_losses_issues_and_effect_changes() {
 
 #[test]
 fn policy_registration_errors_fail_closed() {
+    assert_eq!(
+        permit(Name::root(), vec![read_selector()]).when("").err(),
+        Some(PolicyError::InvalidPredicate)
+    );
     for (label, policy, expected) in [
         (
             "duplicate role",
             {
-                let mut p = Policy::empty();
+                let mut p = Policy::new();
                 p.roles.push(Role::new("viewer", vec![read_selector()]));
                 p.roles.push(Role::new("viewer", vec![read_selector()]));
                 p
@@ -373,44 +349,31 @@ fn policy_registration_errors_fail_closed() {
         (
             "empty role name",
             {
-                let mut p = Policy::empty();
+                let mut p = Policy::new();
                 p.roles.push(Role::new("", vec![read_selector()]));
                 p
             },
             PolicyError::InvalidRole,
         ),
         (
-            "empty predicate",
-            {
-                let mut p = Policy::empty();
-                p.roles.push(Role::new("viewer", vec![read_selector()]));
-                let mut grant = permit(Name::root(), vec![read_selector()]);
-                grant.predicate = Some(Text::from(""));
-                p.assign("alice", grant);
-                p
-            },
-            PolicyError::NotAdditive,
-        ),
-        (
             "empty recipient",
             {
-                let mut p = Policy::empty();
+                let mut p = Policy::new();
                 p.roles.push(Role::new("viewer", vec![read_selector()]));
-                p.assign("", permit(Name::root(), vec![read_selector()]));
+                p.assign_subject("", permit(Name::root(), vec![read_selector()]));
                 p
             },
             PolicyError::InvalidSubject,
         ),
     ] {
         assert_eq!(
-            Server::register(
-                widgets_catalog(),
-                policy,
-                Projection::Direct,
-                Handlers::none(),
-                ErrorPolicy::FailClosed
-            )
-            .err(),
+            authz::store::Store::new(widgets_catalog(), policy, Projection::Direct)
+                .and_then(|store| Server::register(
+                    store,
+                    Handlers::none(),
+                    ErrorPolicy::FailClosed
+                ))
+                .err(),
             Some(expected),
             "{label}"
         );
@@ -419,19 +382,20 @@ fn policy_registration_errors_fail_closed() {
 
 #[test]
 fn an_empty_policy_denies_a_declared_method() {
-    let server = Server::new(get_catalog(), Policy::empty()).unwrap();
+    let server = Server::new(get_catalog(), Policy::new()).unwrap();
     let status = server
-        .authorize(&caller(), &get_call(CHILD), "r1")
+        .pin(&caller(), "r1")
+        .and_then(|pin| pin.authorize(get_call(CHILD).as_call()))
         .err()
         .unwrap();
-    assert_eq!(status.code, Code::PermissionDenied);
+    assert_eq!(status.code(), Code::PermissionDenied);
 }
 
 /// Alice belongs to a group that is forbidden to update one widget. The rule
 /// is nameable, and so needs no boundary, only if she can see that widget.
 fn group_forbid_accepted(configure: impl Fn(&mut Policy)) -> bool {
-    use authz::store::{Assignment, Membership, Recipient};
-    let mut policy = Policy::empty();
+    use authz::policy::{Assignment, Membership, Recipient};
+    let mut policy = Policy::new();
     policy.memberships.push(Membership {
         group: text("ops"),
         subject: text("alice"),
@@ -442,7 +406,7 @@ fn group_forbid_accepted(configure: impl Fn(&mut Policy)) -> bool {
     });
     configure(&mut policy);
     Store::new(
-        &suite_catalog(),
+        suite_catalog(),
         policy,
         Projection::Indexed {
             maximum: Profile::ScopedClaims,
@@ -464,15 +428,15 @@ fn a_read_stripped_by_a_ceiling_makes_nothing_nameable() {
     let reader = || permit(nm("companies/A"), vec![read_selector()]);
     assert!(!group_forbid_accepted(|_| {}));
     assert!(group_forbid_accepted(
-        |policy| policy.assign("alice", reader())
+        |policy| policy.assign_subject("alice", reader())
     ));
     assert!(!group_forbid_accepted(|policy| {
         let mut grant = reader();
-        grant.ceiling = update_only();
-        policy.assign("alice", grant);
+        grant = grant.with_ceiling(update_only());
+        policy.assign_subject("alice", grant);
     }));
     assert!(!group_forbid_accepted(|policy| {
-        policy.assign("alice", reader());
+        policy.assign_subject("alice", reader());
         policy.ceilings.push(ScopedCeiling {
             scope: nm("companies/A"),
             ceiling: update_only(),
@@ -482,7 +446,7 @@ fn a_read_stripped_by_a_ceiling_makes_nothing_nameable() {
 
 #[test]
 fn a_directly_held_permit_names_its_own_scope() {
-    assert!(group_forbid_accepted(|policy| policy.assign(
+    assert!(group_forbid_accepted(|policy| policy.assign_subject(
         "alice",
         permit(nm(CHILD), vec![operation_selector("update")])
     )));

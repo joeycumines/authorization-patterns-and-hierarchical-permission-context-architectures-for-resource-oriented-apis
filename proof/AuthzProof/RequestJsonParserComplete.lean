@@ -1,14 +1,12 @@
 module
-public import AuthzProof.RequestJsonComplete
-public import AuthzProof.Utf8
+public import AuthzProof.JsonParse
+public import AuthzProof.JsonNumber
 
-/-! Exact laws for the digit loops of the generated `json.scan_number`. -/
+/-! Exact laws for the generated raw JSON number scan. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
 open core.slice.iter
-open AuthzProof.RequestTotalLaws
-open AuthzProof.RequestJsonComplete
 
 namespace AuthzProof.RequestJsonParserComplete
 
@@ -78,7 +76,7 @@ private theorem scan0_body_spec (bytes : Slice Std.U8) (pos : Std.Usize) :
   dsimp only
   by_cases hlt : pos < Slice.len bytes
   · rw [ite_eq_left hlt]
-    have hltv : pos.val < bytes.val.length := hlt
+    have hltv : pos.val < bytes.val.length := ShapeBound.below.mp hlt
     rw [Slice.index_usize_of_lt bytes pos hltv]
     have hsome : bytes.val[pos.val]? = some bytes.val[pos.val] :=
       List.getElem?_eq_getElem hltv
@@ -110,7 +108,7 @@ private theorem scan0_body_spec (bytes : Slice Std.U8) (pos : Std.Usize) :
     right
     refine ⟨rfl, Or.inl ?_⟩
     have hge : bytes.val.length ≤ pos.val := by
-      have hnot : ¬ pos.val < bytes.val.length := hlt
+      have hnot : ¬ pos.val < bytes.val.length := mt ShapeBound.below.mpr hlt
       omega
     omega
 
@@ -172,7 +170,7 @@ theorem scan_number_loop0_exact (bytes : Slice Std.U8) (pos : Std.Usize)
       json.scan_number_loop0 bytes pos = Result.ok endp ∧
       DigitRun bytes.val pos.val endp.val := by
   obtain ⟨endp, hloop, _, _⟩ :=
-    json_scan_number_loop0_bounded bytes pos pos (Nat.le_refl _) hpos
+    JsonScanBound.scan_number_loop0_spec bytes pos hpos
   have hiter : iterate (fun p => json.scan_number_loop0.body bytes p)
       (LoopBound.steps pos) pos = Result.ok endp := by
     unfold json.scan_number_loop0 at hloop
@@ -202,5 +200,30 @@ theorem scan_number_loop1_eq_loop0 (bytes : Slice Std.U8) (pos : Std.Usize) :
     json.scan_number_loop1 bytes pos = json.scan_number_loop0 bytes pos := by
   unfold json.scan_number_loop1 json.scan_number_loop0
   rfl
+
+/-- The number scan always returns, and its result describes all possible
+    readings of a number at the cursor. -/
+theorem number_exact (bytes : Slice Std.U8) (start : Std.Usize)
+    (inside : start.val ≤ bytes.val.length) :
+    ∃ r, json.scan_number bytes start = .ok r ∧
+      ∀ rest, JsonRules.Number (bytes.val.drop start.val) rest ↔
+        ∃ stop, r = .Ok stop ∧ bytes.val.drop stop.val = rest := by
+  obtain ⟨r, eq, _⟩ := JsonScanNumber.scan_number_spec bytes start inside
+  have spec := Triple.of_ok (JsonRules.number_any bytes start) trivial eq
+  refine ⟨r, eq, fun rest => ?_⟩
+  cases r with
+  | Err e => simp only [JsonRules.Scanned, JsonRules.NoNumber, JsonRules.Never] at spec; simp [spec rest]
+  | Ok j =>
+    obtain ⟨_, _, found⟩ := spec
+    constructor
+    · rintro ⟨a, b, c, sign, whole, frac, exp⟩
+      obtain ⟨a', b', c', sign', whole', frac', exp'⟩ := found
+      cases sign.unique sign'
+      cases whole.unique whole'
+      cases frac.unique frac'
+      exact ⟨j, rfl, exp'.unique exp⟩
+    · rintro ⟨_, h, rfl⟩
+      cases h
+      exact found
 
 end AuthzProof.RequestJsonParserComplete

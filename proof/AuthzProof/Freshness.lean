@@ -97,79 +97,34 @@ theorem is_expired_at_iff (expires now : freshness.Timestamp) :
       · simp [hlt, hsec]
       · simp [hnow]
 
-theorem current_empty_token_rejected (floor : Option name.Text) :
-    freshness.Source.fence (.Current ⟨[], by decide⟩) floor = .ok (.Err .InvalidSource) := by
-  unfold freshness.Source.fence
-  rfl
+/-- A proof is live until both of its independent deadlines are reached
+individually; their minimum is the wire expiry. -/
+theorem earlier_live {a b deadline : freshness.Timestamp}
+    (chosen : freshness.Timestamp.earlier a b = .ok deadline) (now : freshness.Timestamp) :
+    EarlierInstant now deadline ↔ EarlierInstant now a ∧ EarlierInstant now b := by
+  obtain ⟨t, got, law⟩ := earlier_total a b
+  cases Result.ok.inj (chosen.symm.trans got)
+  rcases law with ⟨before, rfl⟩ | ⟨notBefore, rfl⟩
+  · unfold EarlierInstant at before ⊢
+    omega
+  · unfold EarlierInstant at notBefore ⊢
+    omega
 
-theorem current_nonempty_ignores_floor (tok : name.Text) (hne : tok.val ≠ [])
-    (floor : Option name.Text) :
-    ∃ res, freshness.Source.fence (.Current tok) floor = .ok (.Ok res) ∧ res = tok := by
-  unfold freshness.Source.fence
-  have hemp : name.Text.is_empty tok = .ok false := by
-    unfold name.Text.is_empty
-    cases tok with
-    | mk l p =>
-      simp only [alloc.vec.Vec.is_empty] at hne ⊢
-      simp at hne
-      simp [hne]
-  have hclone : name.Text.Insts.CoreCloneClone.clone tok = .ok tok := by
-    unfold name.Text.Insts.CoreCloneClone.clone
-    rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun _ _ => rfl)]
-    rfl
-  exact ⟨tok, by simp [hemp, hclone], rfl⟩
-
-section
-private def txt (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes fits byteRange).bytes
-
-private def t10 : freshness.Timestamp := ⟨⟨10, by decide⟩, ⟨0, by decide⟩⟩
-private def t20 : freshness.Timestamp := ⟨⟨20, by decide⟩, ⟨5, by decide⟩⟩
-private def authA : name.Text := txt [97]
-private def rev1 : freshness.Revision := ⟨authA, ⟨1, by decide⟩, ⟨5, by decide⟩⟩
-private def rev2 : freshness.Revision := ⟨authA, ⟨1, by decide⟩, ⟨8, by decide⟩⟩
-private def tok1 : name.Text := txt [118, 49, 58, 97, 58, 49, 58, 53] -- v1:a:1:5
-private def tok2 : name.Text := txt [118, 49, 58, 97, 58, 49, 58, 56] -- v1:a:1:8
-private def badTok : name.Text := txt [98, 97, 100] -- bad
-
-private theorem earlier_reduce :
-    freshness.Timestamp.earlier t10 t20 = .ok t10 := rfl
-
-private theorem expired_equal_reduce :
-    freshness.Timestamp.is_expired_at t10 t10 = .ok true := rfl
-
-private theorem live_before_expiry_reduce :
-    freshness.Timestamp.is_expired_at t20 t10 = .ok false := rfl
-
-private theorem token_encode_reduce :
-    freshness.Revision.token rev1 = .ok (some tok1) := rfl
-
-private theorem token_parse_reduce :
-    freshness.Revision.parse_token tok1 = .ok (some rev1) := rfl
-
-private theorem token_parse_malformed_reduce :
-    freshness.Revision.parse_token badTok = .ok none := rfl
-
-private theorem replica_fence_ok_reduce :
-    freshness.Source.fence (.Replica rev2 ⟨1, by decide⟩ false true) (some tok1) = .ok (.Ok tok2) := rfl
-
-private theorem replica_fence_lagging_reduce :
-    freshness.Source.fence (.Replica rev1 ⟨1, by decide⟩ false true) (some tok2) = .ok (.Err .Unavailable) := rfl
-
-private theorem replica_fence_malformed_reduce :
-    freshness.Source.fence (.Replica rev2 ⟨1, by decide⟩ false true) (some badTok) = .ok (.Err .InvalidFloor) := rfl
-
-#reduce freshness.Revision.token rev1
-#reduce freshness.Source.fence (.Replica rev1 ⟨1, by decide⟩ false true) (some tok2)
+theorem later_clock_cannot_revive {expiry old now : freshness.Timestamp}
+    (expired : freshness.Timestamp.is_expired_at expiry old = .ok true)
+    (progress : ¬ EarlierInstant now old) :
+    freshness.Timestamp.is_expired_at expiry now = .ok true := by
+  obtain ⟨flag₁, run₁, rule₁⟩ := is_expired_at_iff expiry old
+  have past : ¬ EarlierInstant old expiry := rule₁.mp (Result.ok.inj (run₁.symm.trans expired))
+  obtain ⟨flag₂, run₂, rule₂⟩ := is_expired_at_iff expiry now
+  have stillPast : ¬ EarlierInstant now expiry := by
+    unfold EarlierInstant at past progress ⊢
+    omega
+  rw [run₂, rule₂.mpr stillPast]
 
 #print axioms less_than_iff
 #print axioms earlier_total
 #print axioms is_expired_at_iff
-#print axioms current_empty_token_rejected
-#print axioms current_nonempty_ignores_floor
-#print axioms replica_fence_ok_reduce
-#print axioms replica_fence_lagging_reduce
-end
-
+#print axioms earlier_live
+#print axioms later_clock_cannot_revive
 end AuthzProof.Freshness

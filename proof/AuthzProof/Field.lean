@@ -99,7 +99,7 @@ theorem Meaning.unique {xs r s} (a : Meaning xs r) (b : Meaning xs s) : r = s :=
 private theorem split_at (input : Slice Std.U8) (n : Std.Usize) (h : n.val ≤ input.val.length) :
     ∃ front rest, core.slice.Slice.split_at input n = .ok (front, rest) ∧
       front.val = input.val.take n.val ∧ rest.val = input.val.drop n.val := by
-  rw [core.slice.Slice.split_at, ite_eq_left h]
+  rw [core.slice.Slice.split_at, dite_eq_left (show n.val ≤ input.len.val by simpa using h)]
   exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
 
 private theorem room (input : Slice Std.U8) (a b : Std.Usize)
@@ -157,7 +157,9 @@ theorem length_total (input : Slice Std.U8) :
     have hk := (hs.consumption (by decide)).2.1
     let remaining : Std.Usize := ⟨input.val.length - k.val, Nat.lt_of_le_of_lt
       (Nat.sub_le ..) input.bound⟩
-    have sub : input.len - k = Result.ok remaining := UScalar.sub_of_le input.len k hk
+    have sub : input.len - k = Result.ok remaining := by
+      apply UScalar.sub_eq_ok_iff.mpr
+      simp [remaining, hk]
     have count : (UScalar.cast .U64 remaining).val = input.val.length - k.val :=
       UScalar.cast_val_of_bits_le remaining (by decide)
     simp only [bind_ok, core.result.Result.Insts.CoreOpsTry.branch, sub, lift]
@@ -256,8 +258,7 @@ theorem total (input : Slice Std.U8) :
         have fits : len.val ≤ tail.val.length := by omega
         obtain ⟨bytes, _, split'', content, _⟩ := split_at tail len fits
         have byte_count : bytes.len.val = len.val := by
-          change bytes.val.length = _
-          rw [content, List.length_take, Nat.min_eq_left fits]
+          rw [bytes.len_val, content, List.length_take, Nat.min_eq_left fits]
         have copy : alloc.slice.Slice.to_vec core.clone.CloneU8 bytes = .ok bytes :=
           alloc.slice.Slice.to_vec_eq_self_iff.mpr (by intros; rfl)
         obtain ⟨width, add, hw⟩ :=

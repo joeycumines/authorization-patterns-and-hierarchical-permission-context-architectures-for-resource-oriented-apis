@@ -501,7 +501,7 @@ fn a_standard_response_is_a_resource_of_the_services_own_package() {
         .method("etag.v1.WidgetService/GetWidget")
         .expect("the declared method");
     assert!(
-        method.address.is_none(),
+        method.address().is_none(),
         "a custom method binds no standard shape to a sibling package's Widget"
     );
 }
@@ -948,6 +948,28 @@ fn partial_success_needs_one_list_of_separate_items() {
     });
     rejects("a request that cannot choose", &valid, |api| {
         api.authz = partial(&[item("names[]", "purge")], 3);
+    });
+
+    // No target identifies the item list. A unique message field can
+    // supply it, but declaration order cannot choose between two lists.
+    let request = |name, number| repeated_field_def(name, number, 11, &[of(".etag.v1.Item")]);
+    let inferred = valid.clone().with(|api| {
+        api.authz = partial(&[requirement(4, "purge", None, None, &[rec(4, &[])])], 3);
+        api.messages = vec![child("Item", &[name_request_field()])];
+        api.fields = vec![
+            request("requests", 1),
+            field_def("return_partial_success", 2, 8, &[]),
+        ];
+    });
+    rejects(
+        "ambiguous item indices without a per-item permission",
+        &inferred,
+        |api| {
+            api.fields.push(request("others", 3));
+        },
+    );
+    rejects("empty field before []", &valid, |api| {
+        api.authz = partial(&[item("names.[]", "purge")], 2);
     });
 }
 

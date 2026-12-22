@@ -1,5 +1,6 @@
 module
 public import AuthzProof.RequestTree
+public import AuthzProof.ProtoJsonPresence
 
 /-! A JSON scalar never refers to a row. -/
 
@@ -16,10 +17,10 @@ open Triple RequestPaths RequestTree
 @[local spec] theorem enum_by_name_any (v n) : ⦃⌜True⌝⦄ request.json.enum_by_name v n ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem enum_has_value_any (v n) : ⦃⌜True⌝⦄ request.json.enum_has_value v n ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem parse_integer_any (b w u) :
-    ⦃⌜True⌝⦄ request.json.parse_integer b w u ⦃⇓? _ => ⌜True⌝⦄ := any _
+    ⦃⌜True⌝⦄ json.scalar.parse_integer b w u ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem validate_float_any (v) : ⦃⌜True⌝⦄ request.json.validate_float v ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem base64_any (b) : ⦃⌜True⌝⦄ request.json.decode_base64 b ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem is_any (t s) : ⦃⌜True⌝⦄ name.Text.is t s ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem str_eq_any (t s) : ⦃⌜True⌝⦄ Str.eq t s ⦃⇓? _ => ⌜True⌝⦄ := any _
 
 /-! ## Values -/
 

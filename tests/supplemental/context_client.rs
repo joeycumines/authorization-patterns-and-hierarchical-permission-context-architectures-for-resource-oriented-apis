@@ -1,34 +1,33 @@
 use authz::client::{Client, ClientError, Offer, RefreshAction, Retention, Unavailable, Verdict};
 use authz::context::{
     Context, ContextError, Group, KeySet, Kind, Profile, Projection, Query, Response, Scope,
-    Snapshot, Stamp, decode_response_protobuf, encode_response_protobuf, encode_response_protojson,
+    Snapshot,
 };
 
 use authz::Name;
-use authz::freshness::{Revision, Source};
+use authz::freshness::{ReplicaState, Revision, Source};
+use authz::policy::{Boundary, Policy, Role, VisibleParent};
 use authz::policy::{Ceiling, ErrorPolicy, Grant, Selection, Selector};
-use authz::server::{Alias, Handlers, Server};
-use authz::store::{Boundary, Policy, Role, VisibleParent};
+use authz::server::{Alias, Server};
 
 use crate::support::*;
 
 fn indexed_server(policy: Policy) -> Server {
-    Server::register(
+    authz::store::Store::new(
         widgets_catalog(),
         policy,
         Projection::Indexed {
             maximum: Profile::ScopedClaims,
             descendant_budget: None,
         },
-        Handlers::none(),
-        ErrorPolicy::FailClosed,
     )
+    .and_then(|store| Server::register(store, suite_handlers(), ErrorPolicy::FailClosed))
     .expect("indexed server")
 }
 
 fn grant_policy(grant: Grant) -> Policy {
-    let mut policy = Policy::empty();
-    policy.assign("alice", grant);
+    let mut policy = Policy::new();
+    policy.assign_subject("alice", grant);
     policy
 }
 
@@ -39,19 +38,18 @@ fn direct_query_server() -> Server {
 #[test]
 fn direct_projection_round_trips_stamps_and_profiles() {
     let server = direct_query_server();
-    let etag = server.catalog().etag();
+    let etag = server.descriptor_etag();
     let q = query_for(&[TEAM], Profile::ScopedClaims);
     let snapshot = Snapshot {
-        source: Source::Current {
-            token: text("v1:auth:1:1"),
-        },
+        source: Source::current("v1:auth:1:1").unwrap(),
         proof_expiry: ts(500, 0),
         session_expiry: ts(300, 0),
     };
     let response = server
-        .query_permission_contexts(&caller(), &q, &snapshot, &[])
-        .ok()
-        .expect("context query");
+        .query_permission_contexts(&caller(), &q, &snapshot)
+        .expect("context query")
+        .into_parts()
+        .0;
     assert_eq!(response.stamp.service.as_bytes(), b"widgets.example");
     assert_eq!(response.stamp.descriptor_etag.as_bytes(), etag.as_bytes());
     assert_eq!(response.stamp.subject.as_bytes(), b"alice/session-1");
@@ -59,10 +57,15 @@ fn direct_projection_round_trips_stamps_and_profiles() {
     assert!(response.stamp.expires == ts(300, 0));
     assert!(response.profile == Profile::GrantShaped);
     assert_eq!(response.contexts.len(), 1);
-    assert_eq!(response.contexts[0].anchor.to_bytes(), TEAM.as_bytes());
+    assert_eq!(
+        response.contexts[0].anchor.as_str().as_bytes(),
+        TEAM.as_bytes()
+    );
     assert_eq!(response.contexts[0].requested_anchors.len(), 1);
     assert_eq!(
-        response.contexts[0].requested_anchors[0].to_bytes(),
+        response.contexts[0].requested_anchors[0]
+            .as_str()
+            .as_bytes(),
         TEAM.as_bytes()
     );
     assert!(
@@ -79,24 +82,23 @@ fn direct_projection_round_trips_stamps_and_profiles() {
             .any(|key| key.as_bytes() == b"widgets.get")
     );
 
-    let pb = encode_response_protobuf(&response);
-    let decoded = decode_response_protobuf(&pb)
-        .ok()
-        .expect("protobuf round trip");
+    let pb = response.encode_protobuf();
+    let decoded = Response::decode_protobuf(&pb).expect("protobuf round trip");
     assert_eq!(
         decoded.stamp.token.as_bytes(),
         response.stamp.token.as_bytes()
     );
     assert_eq!(decoded.contexts.len(), 1);
-    let json = encode_response_protojson(&response);
-    let decoded = authz::context::decode_response_protojson(&json)
-        .ok()
-        .expect("json round trip");
+    let json = response.encode_protojson();
+    let decoded = Response::decode_protojson(&json).expect("json round trip");
     assert_eq!(
         decoded.stamp.descriptor_etag.as_bytes(),
         response.stamp.descriptor_etag.as_bytes()
     );
-    assert_eq!(decoded.contexts[0].anchor.to_bytes(), TEAM.as_bytes());
+    assert_eq!(
+        decoded.contexts[0].anchor.as_str().as_bytes(),
+        TEAM.as_bytes()
+    );
 }
 
 #[test]
@@ -105,15 +107,16 @@ fn profile_negotiation_and_direct_additivity() {
     let q = query_for(&[TEAM], Profile::ScopedClaims);
     let snap = snapshot_current("v1:auth:1:1", 100);
     let response = direct
-        .query_permission_contexts(&caller(), &q, &snap, &[])
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &q, &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(response.profile == Profile::GrantShaped);
 
     // Direct mode refuses non-additive policies; indexed mode can answer in
     // either negotiated profile.
     let mut non_additive = viewer_policy(Name::root());
-    non_additive.assign("alice", forbid(nm(TEAM), vec![operation_selector("get")]));
+    non_additive.assign_subject("alice", forbid(nm(TEAM), vec![operation_selector("get")]));
     assert!(Server::new(widgets_catalog(), non_additive).is_err());
     let indexed = indexed_server(grant_policy(permit(
         Name::root(),
@@ -123,16 +126,18 @@ fn profile_negotiation_and_direct_additivity() {
         ],
     )));
     let scoped = indexed
-        .query_permission_contexts(&caller(), &q, &snap, &[])
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &q, &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(scoped.profile == Profile::ScopedClaims);
     let mut grant_shaped_query = query_for(&[TEAM], Profile::GrantShaped);
     grant_shaped_query.service = text("widgets.example");
     let grant_shaped = indexed
-        .query_permission_contexts(&caller(), &grant_shaped_query, &snap, &[])
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &grant_shaped_query, &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(grant_shaped.profile == Profile::GrantShaped);
 }
 
@@ -143,8 +148,11 @@ fn context_query_validation_bounds_and_snapshot_fencing() {
     let mut wrong = query_for(&[TEAM], Profile::GrantShaped);
     wrong.service = text("elsewhere.example");
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &wrong, &snap, &[]),
-        Err(ContextError::InvalidQuery)
+        server.query_permission_contexts(&caller(), &wrong, &snap),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidQuery,
+            ..
+        })
     ));
     let empty = Query {
         service: text("widgets.example"),
@@ -153,18 +161,27 @@ fn context_query_validation_bounds_and_snapshot_fencing() {
         floor: None,
     };
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &empty, &snap, &[]),
-        Err(ContextError::InvalidQuery)
+        server.query_permission_contexts(&caller(), &empty, &snap),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidQuery,
+            ..
+        })
     ));
     let duplicate = query_for(&[TEAM, TEAM], Profile::GrantShaped);
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &duplicate, &snap, &[]),
-        Err(ContextError::InvalidQuery)
+        server.query_permission_contexts(&caller(), &duplicate, &snap),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidQuery,
+            ..
+        })
     ));
     let collection = query_for(&["companies/A/teams"], Profile::GrantShaped);
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &collection, &snap, &[]),
-        Err(ContextError::InvalidQuery)
+        server.query_permission_contexts(&caller(), &collection, &snap),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidQuery,
+            ..
+        })
     ));
     let many: Vec<Name> = (0..1025)
         .map(|i| nm(&format!("companies/A/teams/B/widgets/w{i}")))
@@ -176,41 +193,39 @@ fn context_query_validation_bounds_and_snapshot_fencing() {
         floor: None,
     };
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &too_many, &snap, &[]),
-        Err(ContextError::InvalidQuery)
+        server.query_permission_contexts(&caller(), &too_many, &snap),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidQuery,
+            ..
+        })
     ));
 
     let replica = Snapshot {
-        source: Source::Replica {
-            revision: Revision {
-                authority: text("auth"),
-                epoch: 1,
-                counter: 5,
-            },
-            current_epoch: 1,
-            retired: false,
-            floor_placeable: true,
-        },
+        source: Source::replica(
+            Revision::new("auth", 1, 5).unwrap(),
+            1,
+            ReplicaState::Active,
+        )
+        .unwrap(),
         proof_expiry: ts(100, 0),
         session_expiry: ts(100, 0),
     };
     let mut bad_floor = query_for(&[TEAM], Profile::GrantShaped);
     bad_floor.floor = Some(text("not-a-token"));
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &bad_floor, &replica, &[]),
-        Err(ContextError::InvalidSnapshot)
+        server.query_permission_contexts(&caller(), &bad_floor, &replica),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidSnapshot,
+            ..
+        })
     ));
     let retired = Snapshot {
-        source: Source::Replica {
-            revision: Revision {
-                authority: text("auth"),
-                epoch: 1,
-                counter: 5,
-            },
-            current_epoch: 1,
-            retired: true,
-            floor_placeable: true,
-        },
+        source: Source::replica(
+            Revision::new("auth", 1, 5).unwrap(),
+            1,
+            ReplicaState::Retired,
+        )
+        .unwrap(),
         proof_expiry: ts(100, 0),
         session_expiry: ts(100, 0),
     };
@@ -218,26 +233,34 @@ fn context_query_validation_bounds_and_snapshot_fencing() {
         server.query_permission_contexts(
             &caller(),
             &query_for(&[TEAM], Profile::GrantShaped),
-            &retired,
-            &[]
+            &retired
         ),
-        Err(ContextError::Unavailable)
+        Err(authz::server::QueryError {
+            kind: ContextError::Unavailable,
+            ..
+        })
     ));
     // The request is checked first: no replica could place a malformed floor.
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &bad_floor, &retired, &[]),
-        Err(ContextError::InvalidSnapshot)
+        server.query_permission_contexts(&caller(), &bad_floor, &retired),
+        Err(authz::server::QueryError {
+            kind: ContextError::InvalidSnapshot,
+            ..
+        })
     ));
     let mut ahead = query_for(&[TEAM], Profile::GrantShaped);
     ahead.floor = Some(text("v1:auth:1:6"));
     assert!(matches!(
-        server.query_permission_contexts(&caller(), &ahead, &replica, &[]),
-        Err(ContextError::Unavailable)
+        server.query_permission_contexts(&caller(), &ahead, &replica),
+        Err(authz::server::QueryError {
+            kind: ContextError::Unavailable,
+            ..
+        })
     ));
     // A current source still ignores a malformed floor.
     assert!(
         server
-            .query_permission_contexts(&caller(), &bad_floor, &snap, &[])
+            .query_permission_contexts(&caller(), &bad_floor, &snap)
             .is_ok()
     );
 }
@@ -250,29 +273,23 @@ fn aliases_collapse_canonical_anchors_and_echo_requested_spellings() {
     let hidden = nm("aliases/hidden");
     let unreadable = nm("aliases/unreadable");
     let aliases = vec![
-        Alias {
+        Alias::Resolved {
             supplied: alias_one.clone(),
-            resolved: Some(nm(TEAM)),
-            own_resource: false,
-            readable_now: true,
+            target: nm(TEAM),
+            visibility: authz::server::Visibility::Readable,
         },
-        Alias {
+        Alias::Resolved {
             supplied: alias_two.clone(),
-            resolved: Some(nm(TEAM)),
-            own_resource: true,
-            readable_now: false,
+            target: nm(TEAM),
+            visibility: authz::server::Visibility::OwnResource,
         },
-        Alias {
+        Alias::Missing {
             supplied: hidden.clone(),
-            resolved: None,
-            own_resource: false,
-            readable_now: false,
         },
-        Alias {
+        Alias::Resolved {
             supplied: unreadable.clone(),
-            resolved: Some(nm(TEAM)),
-            own_resource: false,
-            readable_now: false,
+            target: nm(TEAM),
+            visibility: authz::server::Visibility::Hidden,
         },
     ];
     let mut q = query_for(
@@ -288,29 +305,31 @@ fn aliases_collapse_canonical_anchors_and_echo_requested_spellings() {
     q.service = text("widgets.example");
     let snap = snapshot_current("v1:auth:1:1", 100);
     let response = server
-        .query_permission_contexts(&caller(), &q, &snap, &aliases)
-        .ok()
-        .unwrap();
+        .pin(&caller(), "r1")
+        .unwrap()
+        .query_with_aliases(&q, &snap, &aliases)
+        .unwrap()
+        .into_parts()
+        .0;
     assert_eq!(response.contexts.len(), 1);
-    assert_eq!(response.contexts[0].anchor.to_bytes(), TEAM.as_bytes());
-    let echo: Vec<Vec<u8>> = response.contexts[0]
+    assert_eq!(
+        response.contexts[0].anchor.as_str().as_bytes(),
+        TEAM.as_bytes()
+    );
+    let echo: Vec<&str> = response.contexts[0]
         .requested_anchors
         .iter()
-        .map(|name| name.to_bytes())
+        .map(Name::as_str)
         .collect();
-    assert_eq!(
-        echo,
-        vec![
-            b"aliases/one".to_vec(),
-            b"aliases/two".to_vec(),
-            b"companies/A/teams/B".to_vec()
-        ]
-    );
+    assert_eq!(echo, ["aliases/one", "aliases/two", "companies/A/teams/B"]);
     let only_hidden = query_for(&["aliases/hidden"], Profile::GrantShaped);
     let response = server
-        .query_permission_contexts(&caller(), &only_hidden, &snap, &aliases)
-        .ok()
-        .unwrap();
+        .pin(&caller(), "r1")
+        .unwrap()
+        .query_with_aliases(&only_hidden, &snap, &aliases)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(
         response.contexts.is_empty(),
         "an unresolved alias omits its anchor without an error"
@@ -320,17 +339,18 @@ fn aliases_collapse_canonical_anchors_and_echo_requested_spellings() {
 #[test]
 fn malformed_alias_resolution_fails_closed_in_projection() {
     let server = direct_query_server();
-    let aliases = [Alias {
+    let aliases = [Alias::Resolved {
         supplied: nm("aliases/bad"),
-        resolved: Some(nm("companies/A/teams")),
-        own_resource: true,
-        readable_now: true,
+        target: nm("companies/A/teams"),
+        visibility: authz::server::Visibility::OwnResource,
     }];
     let q = query_for(&["aliases/bad"], Profile::GrantShaped);
     let snap = snapshot_current("v1:auth:1:1", 100);
     assert!(
         server
-            .query_permission_contexts(&caller(), &q, &snap, &aliases)
+            .pin(&caller(), "r1")
+            .unwrap()
+            .query_with_aliases(&q, &snap, &aliases)
             .is_err(),
         "a malformed resolved canonical anchor must fail closed"
     );
@@ -345,12 +365,19 @@ fn context_anchors_sort_by_utf16_code_units() {
     q.service = text("widgets.example");
     let snap = snapshot_current("v1:auth:1:1", 100);
     let response = server
-        .query_permission_contexts(&caller(), &q, &snap, &[])
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &q, &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert_eq!(response.contexts.len(), 2);
-    assert_eq!(response.contexts[0].anchor.to_bytes(), high.as_bytes());
-    assert_eq!(response.contexts[1].anchor.to_bytes(), low.as_bytes());
+    assert_eq!(
+        response.contexts[0].anchor.as_str().as_bytes(),
+        high.as_bytes()
+    );
+    assert_eq!(
+        response.contexts[1].anchor.as_str().as_bytes(),
+        low.as_bytes()
+    );
 }
 
 #[test]
@@ -366,41 +393,40 @@ fn private_rules_do_not_leak_the_hidden_boundary_through_projection() {
             "{widget}",
         ]),
     };
-    let mut first = Policy::empty();
+    let mut first = Policy::new();
     first.boundaries.push(boundary.clone());
-    first.assign("alice", permit(nm(TEAM), vec![operation_selector("get")]));
+    first.assign_subject("alice", permit(nm(TEAM), vec![operation_selector("get")]));
     let mut hidden = Grant::forbid(
         nm(CHILD),
         Selection::Selectors(vec![operation_selector("get")]),
     );
-    hidden.private = true;
-    first.assign("alice", hidden);
+    hidden = hidden.private();
+    first.assign_subject("alice", hidden);
 
-    let mut second = Policy::empty();
+    let mut second = Policy::new();
     second.boundaries.push(boundary);
-    second.assign("alice", permit(nm(TEAM), vec![operation_selector("get")]));
+    second.assign_subject("alice", permit(nm(TEAM), vec![operation_selector("get")]));
     let sibling = nm("companies/A/teams/B/widgets/w2");
     let mut hidden_other = Grant::forbid(
         sibling,
         Selection::Selectors(vec![operation_selector("get")]),
     );
-    hidden_other.private = true;
-    second.assign("alice", hidden_other);
+    hidden_other = hidden_other.private();
+    second.assign_subject("alice", hidden_other);
 
     let q = query_for(&[TEAM], Profile::ScopedClaims);
     let snap = snapshot_current("v1:auth:1:1", 100);
     let left = indexed_server(first)
-        .query_permission_contexts(&caller(), &q, &snap, &[])
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &q, &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     let right = indexed_server(second)
-        .query_permission_contexts(&caller(), &q, &snap, &[])
-        .ok()
-        .unwrap();
-    assert_eq!(
-        encode_response_protobuf(&left),
-        encode_response_protobuf(&right)
-    );
+        .query_permission_contexts(&caller(), &q, &snap)
+        .unwrap()
+        .into_parts()
+        .0;
+    assert_eq!(left.encode_protobuf(), right.encode_protobuf());
     assert!(
         left.key_sets
             .iter()
@@ -411,24 +437,20 @@ fn private_rules_do_not_leak_the_hidden_boundary_through_projection() {
 
 #[test]
 fn scoped_claims_emit_allow_holes_and_deny_and_suppress_conditionals_in_grant_shape() {
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(role_viewer());
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(nm(TEAM), Selection::Roles(vec![text("viewer")])),
     );
-    policy.assign("alice", forbid(nm(CHILD), vec![operation_selector("get")]));
+    policy.assign_subject("alice", forbid(nm(CHILD), vec![operation_selector("get")]));
     let server = indexed_server(policy);
     let snap = snapshot_current("v1:auth:1:1", 100);
     let scoped = server
-        .query_permission_contexts(
-            &caller(),
-            &query_for(&[TEAM], Profile::ScopedClaims),
-            &snap,
-            &[],
-        )
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &query_for(&[TEAM], Profile::ScopedClaims), &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(scoped.profile == Profile::ScopedClaims);
     assert!(
         scoped.contexts[0]
@@ -443,20 +465,16 @@ fn scoped_claims_emit_allow_holes_and_deny_and_suppress_conditionals_in_grant_sh
             .any(|claim| claim.kind == Kind::Deny)
     );
 
-    let mut conditional = Policy::empty();
+    let mut conditional = Policy::new();
     let mut grant = permit(nm(TEAM), vec![operation_selector("get")]);
-    grant.predicate = Some(text("owner"));
-    conditional.assign("alice", grant);
+    grant = grant.when("owner").unwrap();
+    conditional.assign_subject("alice", grant);
     let server = indexed_server(conditional);
     let scoped = server
-        .query_permission_contexts(
-            &caller(),
-            &query_for(&[TEAM], Profile::ScopedClaims),
-            &snap,
-            &[],
-        )
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &query_for(&[TEAM], Profile::ScopedClaims), &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(
         scoped.contexts[0]
             .claims
@@ -464,14 +482,10 @@ fn scoped_claims_emit_allow_holes_and_deny_and_suppress_conditionals_in_grant_sh
             .any(|claim| claim.kind == Kind::Conditional)
     );
     let grant_shape = server
-        .query_permission_contexts(
-            &caller(),
-            &query_for(&[TEAM], Profile::GrantShaped),
-            &snap,
-            &[],
-        )
-        .ok()
-        .unwrap();
+        .query_permission_contexts(&caller(), &query_for(&[TEAM], Profile::GrantShaped), &snap)
+        .unwrap()
+        .into_parts()
+        .0;
     assert!(grant_shape.profile == Profile::GrantShaped);
     assert!(grant_shape.contexts[0].claims.is_empty());
 }
@@ -480,7 +494,6 @@ fn client_with_snapshot(claims: Vec<Group>, kind_profile: Profile) -> Client {
     let mut client = client_for(widgets_catalog(), Retention::Multi);
     let (_, ticket) = client
         .dispatch(vec![nm(TEAM)], kind_profile)
-        .ok()
         .expect("dispatch");
     let response = response(
         stamp("alice", "v1:auth:1:1", "e1", 2_000),
@@ -497,7 +510,7 @@ fn client_with_snapshot(claims: Vec<Group>, kind_profile: Profile) -> Client {
         }],
     );
     let receipt = client.receive(ticket, &response, ts(1_000, 0));
-    assert!(receipt.accepted, "test snapshot must be accepted");
+    assert!(receipt.accepted(), "test snapshot must be accepted");
     client
 }
 
@@ -505,7 +518,6 @@ fn client_with_suite_snapshot() -> Client {
     let mut client = client_for(suite_catalog(), Retention::Multi);
     let (_, ticket) = client
         .dispatch(vec![nm(TEAM)], Profile::ScopedClaims)
-        .ok()
         .expect("dispatch");
     let response = response(
         stamp("alice", "v1:auth:1:1", "e1", 2_000),
@@ -527,7 +539,7 @@ fn client_with_suite_snapshot() -> Client {
         }],
     );
     let receipt = client.receive(ticket, &response, ts(1_000, 0));
-    assert!(receipt.accepted, "suite snapshot must be accepted");
+    assert!(receipt.accepted(), "suite snapshot must be accepted");
     client
 }
 
@@ -540,26 +552,29 @@ fn client_receives_offers_and_expires_evidence() {
     let now = ts(1_000, 0);
     assert!(matches!(
         client
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, now)
+            .at(now)
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
     ));
     assert!(matches!(
         client
-            .offer(&get_call(OTHER), &Ceiling::Unrestricted, now)
+            .at(now)
+            .offer(get_call(OTHER).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Unloaded))
     ));
-    let keys = client.allowed_keys(&nm(CHILD), now);
+    let keys = client.at(now).allowed_keys(&nm(CHILD)).unwrap();
     assert!(keys.iter().any(|key| key.as_bytes() == b"widgets.get"));
     let expired = ts(2_000, 0);
     assert!(matches!(
         client
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, expired)
+            .at(expired)
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Unloaded))
     ));
-    assert!(client.allowed_keys(&nm(CHILD), expired).is_empty());
+    assert!(client.at(expired).allowed_keys(&nm(CHILD)).is_none());
 }
 
 #[test]
@@ -585,11 +600,11 @@ fn client_rejects_stale_tickets_profiles_and_services_and_refreshes_on_etag_drif
             vec![group(Scope::Resource(nm(TEAM)), 1, Kind::Allow, vec![])],
         )],
     );
-    let stale = client.receive(first, &reply, ts(1_000, 0));
-    assert!(!stale.accepted);
+    // Two cold-start replies merge only for the same subject and token.
+    assert!(client.receive(first, &reply, ts(1_000, 0)).accepted());
     let accepted = client.receive(second, &reply, ts(1_000, 0));
-    assert!(accepted.accepted && accepted.completed);
-    assert!(accepted.refresh == RefreshAction::None);
+    assert!(accepted.accepted());
+    assert!(accepted.refresh() == RefreshAction::None);
 
     let (_, third) = client
         .dispatch(vec![nm(TEAM)], Profile::GrantShaped)
@@ -598,67 +613,28 @@ fn client_rejects_stale_tickets_profiles_and_services_and_refreshes_on_etag_drif
     reply.stamp.descriptor_etag = text("e2");
     reply.stamp.token = text("t2");
     let drift = client.receive(third, &reply, ts(1_000, 0));
-    assert!(drift.accepted);
-    assert!(drift.refresh == RefreshAction::RefreshDescriptors);
+    assert!(drift.accepted());
+    assert!(drift.refresh() == RefreshAction::RefreshDescriptors);
 
     let (_, wrong_service) = client
         .dispatch(vec![nm(TEAM)], Profile::GrantShaped)
         .ok()
         .unwrap();
-    let mut widened = reply.clone_for_test();
+    let mut widened = reply.clone();
     widened.profile = Profile::ScopedClaims;
     let too_rich = client.receive(wrong_service, &widened, ts(1_000, 0));
-    assert!(!too_rich.accepted);
+    assert!(!too_rich.accepted());
 
     let (_, wrong_service) = client
         .dispatch(vec![nm(TEAM)], Profile::GrantShaped)
         .ok()
         .unwrap();
     reply.stamp.service = text("other.example");
-    assert!(!client.receive(wrong_service, &reply, ts(1_000, 0)).accepted);
-}
-
-trait ResponseTestExt {
-    fn clone_for_test(&self) -> Response;
-}
-impl ResponseTestExt for Response {
-    fn clone_for_test(&self) -> Response {
-        response(
-            Stamp {
-                service: self.stamp.service.clone(),
-                descriptor_etag: self.stamp.descriptor_etag.clone(),
-                subject: self.stamp.subject.clone(),
-                token: self.stamp.token.clone(),
-                expires: self.stamp.expires,
-            },
-            self.profile,
-            self.key_sets
-                .iter()
-                .map(|set| KeySet {
-                    id: set.id,
-                    keys: set.keys.clone(),
-                })
-                .collect(),
-            self.contexts
-                .iter()
-                .map(|context| Context {
-                    anchor: context.anchor.clone(),
-                    requested_anchors: context.requested_anchors.clone(),
-                    claims: context
-                        .claims
-                        .iter()
-                        .map(|claim| Group {
-                            scope: claim.scope.clone(),
-                            key_set: claim.key_set,
-                            kind: claim.kind,
-                            holes: claim.holes.clone(),
-                        })
-                        .collect(),
-                    descendants_omitted: context.descendants_omitted,
-                })
-                .collect(),
-        )
-    }
+    assert!(
+        !client
+            .receive(wrong_service, &reply, ts(1_000, 0))
+            .accepted()
+    );
 }
 
 #[test]
@@ -669,14 +645,16 @@ fn client_sign_in_and_authoritative_denial_retain_the_floor_but_clear_evidence()
     );
     assert!(matches!(
         client
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .at(ts(1_000, 0))
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
     ));
-    client.note_authoritative_denial(Some(&nm(CHILD)));
+    client.invalidate();
     assert!(matches!(
         client
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .at(ts(1_000, 0))
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Unloaded))
     ));
@@ -688,7 +666,7 @@ fn client_sign_in_and_authoritative_denial_retain_the_floor_but_clear_evidence()
         query.floor.as_ref().map(|t| t.as_bytes()),
         Some(b"v1:auth:1:1".as_slice())
     );
-    client.sign_in(text("session-2"));
+    client.sign_in("session-2").unwrap();
     let (query, _ticket) = client
         .dispatch(vec![nm(TEAM)], Profile::GrantShaped)
         .ok()
@@ -722,11 +700,12 @@ fn client_envelope_rejections_and_context_discard_counts() {
         ],
     );
     let receipt = client.receive(ticket, &reply, ts(1_000, 0));
-    assert!(receipt.accepted);
-    assert_eq!(receipt.discarded_contexts, 1);
+    assert!(receipt.accepted());
+    assert_eq!(receipt.discarded_contexts(), 1);
     assert!(matches!(
         client
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .at(ts(1_000, 0))
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
     ));
@@ -738,7 +717,7 @@ fn client_envelope_rejections_and_context_discard_counts() {
             .dispatch(vec![nm(TEAM)], Profile::GrantShaped)
             .ok()
             .unwrap();
-        let mut bad = reply.clone_for_test();
+        let mut bad = reply.clone();
         match corrupt {
             0 => bad.stamp.token = text(""),
             1 => bad.stamp.subject = text(""),
@@ -746,7 +725,7 @@ fn client_envelope_rejections_and_context_discard_counts() {
             _ => bad.stamp.service = text(""),
         }
         let rejected = fresh.receive(ticket, &bad, ts(1_000, 0));
-        assert!(!rejected.accepted, "corrupt {corrupt}");
+        assert!(!rejected.accepted(), "corrupt {corrupt}");
     }
 }
 
@@ -766,7 +745,8 @@ fn client_deny_and_conditional_claims_and_availability_precedence() {
     );
     assert!(matches!(
         denied
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .at(ts(1_000, 0))
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::DenyPolicy))
     ));
@@ -781,7 +761,8 @@ fn client_deny_and_conditional_claims_and_availability_precedence() {
     );
     assert!(matches!(
         conditional
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .at(ts(1_000, 0))
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok(),
         Some(Offer::Atomic(Verdict::Conditional))
     ));
@@ -847,7 +828,7 @@ fn client_receipt_rejects_duplicate_anchors_and_invalid_key_sets() {
         valid_sets(),
         vec![valid_context(), valid_context()],
     );
-    assert!(!duplicate_anchor.receive(ticket, &reply, now).accepted);
+    assert!(!duplicate_anchor.receive(ticket, &reply, now).accepted());
 
     let mut duplicate_keys = client_for(widgets_catalog(), Retention::Multi);
     let (_, ticket) = duplicate_keys
@@ -858,7 +839,7 @@ fn client_receipt_rejects_duplicate_anchors_and_invalid_key_sets() {
     sets[0].keys.push(text("widgets.get"));
     reply.key_sets = sets;
     reply.contexts = vec![valid_context()];
-    assert!(!duplicate_keys.receive(ticket, &reply, now).accepted);
+    assert!(!duplicate_keys.receive(ticket, &reply, now).accepted());
 
     let mut duplicate_set_ids = client_for(widgets_catalog(), Retention::Multi);
     let (_, ticket) = duplicate_set_ids
@@ -875,7 +856,7 @@ fn client_receipt_rejects_duplicate_anchors_and_invalid_key_sets() {
             keys: vec![text("widgets.list")],
         },
     ];
-    assert!(!duplicate_set_ids.receive(ticket, &reply, now).accepted);
+    assert!(!duplicate_set_ids.receive(ticket, &reply, now).accepted());
 
     let mut shared_requested = client_for(widgets_catalog(), Retention::Multi);
     let (_, ticket) = shared_requested
@@ -887,7 +868,7 @@ fn client_receipt_rejects_duplicate_anchors_and_invalid_key_sets() {
     second.anchor = nm(OTHER);
     second.claims[0] = group(Scope::Resource(nm(OTHER)), 1, Kind::Allow, vec![]);
     reply.contexts = vec![valid_context(), second];
-    assert!(!shared_requested.receive(ticket, &reply, now).accepted);
+    assert!(!shared_requested.receive(ticket, &reply, now).accepted());
 }
 
 #[test]
@@ -905,10 +886,10 @@ fn client_offer_atomic_batch_checks_every_item() {
     );
     assert!(matches!(
         client
+            .at(now)
             .offer(
-                &call(SUITE_BATCH_UPDATE, inside),
-                &Ceiling::Unrestricted,
-                now
+                call(SUITE_BATCH_UPDATE, inside).as_call(),
+                &Ceiling::Unrestricted
             )
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
@@ -923,10 +904,10 @@ fn client_offer_atomic_batch_checks_every_item() {
     );
     assert!(matches!(
         client
+            .at(now)
             .offer(
-                &call(SUITE_BATCH_UPDATE, outside),
-                &Ceiling::Unrestricted,
-                now
+                call(SUITE_BATCH_UPDATE, outside).as_call(),
+                &Ceiling::Unrestricted
             )
             .ok(),
         Some(Offer::Atomic(Verdict::Unloaded))
@@ -938,7 +919,6 @@ fn client_offer_enforces_field_guards_without_conferring_authority() {
     let mut client = client_for(suite_catalog(), Retention::Multi);
     let (_, ticket) = client
         .dispatch(vec![nm(TEAM)], Profile::ScopedClaims)
-        .ok()
         .expect("dispatch");
     let reply = response(
         stamp("alice", "v1:auth:1:1", "e1", 2_000),
@@ -954,15 +934,15 @@ fn client_offer_enforces_field_guards_without_conferring_authority() {
             descendants_omitted: false,
         }],
     );
-    assert!(client.receive(ticket, &reply, ts(1_000, 0)).accepted);
+    assert!(client.receive(ticket, &reply, ts(1_000, 0)).accepted());
     let now = ts(1_000, 0);
     let guarded = update_body(CHILD, &[bytes_field(2, b"display")], None, false);
     assert!(matches!(
         client
+            .at(now)
             .offer(
-                &call(SUITE_UPDATE, guarded.clone()),
-                &Ceiling::Unrestricted,
-                now
+                call(SUITE_UPDATE, guarded.clone()).as_call(),
+                &Ceiling::Unrestricted
             )
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
@@ -971,7 +951,6 @@ fn client_offer_enforces_field_guards_without_conferring_authority() {
     let mut no_guard_key = client_for(suite_catalog(), Retention::Multi);
     let (_, ticket) = no_guard_key
         .dispatch(vec![nm(TEAM)], Profile::ScopedClaims)
-        .ok()
         .expect("dispatch");
     let reply = response(
         stamp("alice", "v1:auth:1:1", "e1", 2_000),
@@ -987,20 +966,87 @@ fn client_offer_enforces_field_guards_without_conferring_authority() {
             descendants_omitted: false,
         }],
     );
-    assert!(no_guard_key.receive(ticket, &reply, ts(1_000, 0)).accepted);
+    assert!(
+        no_guard_key
+            .receive(ticket, &reply, ts(1_000, 0))
+            .accepted()
+    );
     assert!(!matches!(
         no_guard_key
-            .offer(&call(SUITE_UPDATE, guarded), &Ceiling::Unrestricted, now)
+            .at(now)
+            .offer(
+                call(SUITE_UPDATE, guarded).as_call(),
+                &Ceiling::Unrestricted
+            )
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
     ));
     let unguarded = update_body(CHILD, &[bytes_field(2, b"display")], Some(&[]), false);
     assert!(matches!(
         no_guard_key
-            .offer(&call(SUITE_UPDATE, unguarded), &Ceiling::Unrestricted, now)
+            .at(now)
+            .offer(
+                call(SUITE_UPDATE, unguarded).as_call(),
+                &Ceiling::Unrestricted
+            )
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
     ));
+}
+
+#[test]
+fn a_resolved_alias_cannot_erase_a_prefix_or_resolve_to_a_collection() {
+    let client = client_with_suite_snapshot();
+    let advice = client.at(ts(1_000, 0));
+    for (target, request) in [
+        (Name::root(), format!("aliases/latest/{CHILD}")),
+        (
+            nm("companies/A/teams"),
+            "aliases/latest/B/widgets/w1".to_owned(),
+        ),
+    ] {
+        let hint = authz::client::AliasHint::Resolved {
+            supplied: nm("aliases/latest"),
+            target,
+        };
+        let verdict = advice
+            .offer_with_aliases(
+                call(SUITE_GET, bytes_field(1, request.as_bytes())).as_call(),
+                &Ceiling::Unrestricted,
+                &[hint],
+            )
+            .unwrap();
+        let Offer::Atomic(actual) = verdict else {
+            panic!("Get is atomic");
+        };
+        assert_eq!(actual, Verdict::Defer, "{request}");
+    }
+}
+
+#[test]
+fn conflicting_alias_hints_never_depend_on_their_order() {
+    use authz::client::AliasHint;
+
+    let client = client_with_suite_snapshot();
+    let request = call(SUITE_GET, bytes_field(1, b"aliases/latest"));
+    let mut hints = [
+        AliasHint::Resolved {
+            supplied: nm("aliases/latest"),
+            target: nm(CHILD),
+        },
+        AliasHint::Unknown(nm("aliases/latest")),
+    ];
+    for _ in 0..2 {
+        assert!(matches!(
+            client.at(ts(1_000, 0)).offer_with_aliases(
+                request.as_call(),
+                &Ceiling::Unrestricted,
+                &hints
+            ),
+            Ok(Offer::Atomic(Verdict::Defer))
+        ));
+        hints.reverse();
+    }
 }
 
 #[test]
@@ -1008,35 +1054,35 @@ fn client_offer_resolves_aliases_like_the_server() {
     let client = client_with_suite_snapshot();
     let now = ts(1_000, 0);
     let alias = "aliases/w1";
-    let resolution = Alias {
+    let resolution = authz::client::AliasHint::Resolved {
         supplied: nm(alias),
-        resolved: Some(nm(CHILD)),
-        own_resource: false,
-        readable_now: true,
+        target: nm(CHILD),
     };
     let request = call(SUITE_GET, bytes_field(1, alias.as_bytes()));
     assert!(matches!(
-        client.offer(&request, &Ceiling::Unrestricted, now).ok(),
+        client
+            .at(now)
+            .offer(request.as_call(), &Ceiling::Unrestricted)
+            .ok(),
         Some(Offer::Atomic(Verdict::Defer)) | Some(Offer::Atomic(Verdict::Unloaded))
     ));
     assert!(matches!(
         client
-            .offer_with_aliases(&request, &Ceiling::Unrestricted, now, &[resolution])
+            .at(now)
+            .offer_with_aliases(request.as_call(), &Ceiling::Unrestricted, &[resolution])
             .ok(),
         Some(Offer::Atomic(Verdict::Allow))
     ));
-    let malformed = Alias {
+    let malformed = authz::client::AliasHint::Resolved {
         supplied: nm("aliases/bad"),
-        resolved: Some(nm("companies/A/teams")),
-        own_resource: true,
-        readable_now: true,
+        target: nm("companies/A/teams"),
     };
     assert!(matches!(
         client
+            .at(now)
             .offer_with_aliases(
-                &call(SUITE_GET, bytes_field(1, b"aliases/bad")),
+                call(SUITE_GET, bytes_field(1, b"aliases/bad")).as_call(),
                 &Ceiling::Unrestricted,
-                now,
                 &[malformed]
             )
             .ok(),
@@ -1049,7 +1095,7 @@ fn root_grant_shaped_projection_supports_client_method_discovery() {
     let company = nm("companies/A");
     let team = nm(TEAM);
     let confidential = nm("companies/A/teams/C");
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy
         .roles
         .push(Role::new("viewer", vec![read_selector()]));
@@ -1057,15 +1103,15 @@ fn root_grant_shaped_projection_supports_client_method_discovery() {
         "widget-writer",
         vec![operation_selector("update"), operation_selector("create")],
     ));
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(company.clone(), Selection::Roles(vec![text("viewer")])),
     );
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(team.clone(), Selection::Roles(vec![text("widget-writer")])),
     );
-    policy.assign(
+    policy.assign_subject(
         "alice",
         forbid(
             confidential.clone(),
@@ -1078,44 +1124,38 @@ fn root_grant_shaped_projection_supports_client_method_discovery() {
             scope,
         });
     }
-    let server = Server::register(
+    let server = authz::store::Store::new(
         suite_catalog(),
         policy,
         Projection::Indexed {
             maximum: Profile::ScopedClaims,
             descendant_budget: None,
         },
-        Handlers::none(),
-        ErrorPolicy::FailClosed,
     )
+    .and_then(|store| Server::register(store, suite_handlers(), ErrorPolicy::FailClosed))
     .unwrap_or_else(|_| panic!("indexed suite server"));
     let mut client = client_for(suite_catalog(), Retention::Multi);
     let now = ts(1_000, 0);
     let (query, ticket) = client
         .dispatch(vec![Name::root()], Profile::GrantShaped)
-        .ok()
         .expect("root dispatch");
     let response = server
-        .query_permission_contexts(
-            &caller(),
-            &query,
-            &snapshot_current("v1:auth:1:1", 2_000),
-            &[],
-        )
-        .ok()
-        .expect("root projection");
+        .query_permission_contexts(&caller(), &query, &snapshot_current("v1:auth:1:1", 2_000))
+        .expect("root projection")
+        .into_parts()
+        .0;
     let receipt = client.receive(ticket, &response, now);
-    assert!(receipt.accepted && receipt.completed);
-    let root = client.usable_methods(None, &Ceiling::Unrestricted, now);
+    assert!(receipt.accepted());
+    let root = client.at(now).discover(&Ceiling::Unrestricted);
     let update = root
         .iter()
-        .find(|entry| entry.rpc.as_bytes() == SUITE_UPDATE.as_bytes())
+        .find(|entry| entry.rpc().as_bytes() == SUITE_UPDATE.as_bytes())
         .expect("root listing discovers UpdateWidget");
     assert!(
-        update
-            .regions
+        update.requirements()[0]
+            .regions()
             .iter()
-            .any(|region| region.scope == team && region.holes.is_empty())
+            .any(|region| region.scope() == &team && region.holes().is_empty())
     );
 }
 
@@ -1125,10 +1165,12 @@ fn usable_methods_lists_scopes_and_root_regions() {
     let now = ts(1_000, 0);
     let team = nm(TEAM);
     let child = nm(CHILD);
-    let at_team = client.usable_methods(Some(&team), &Ceiling::Unrestricted, now);
+    let at_team = client
+        .at(now)
+        .usable_methods_at(&team, &Ceiling::Unrestricted);
     let team_rpcs: Vec<Vec<u8>> = at_team
         .iter()
-        .map(|entry| entry.rpc.as_bytes().to_vec())
+        .map(|entry| entry.as_bytes().to_vec())
         .collect();
     for rpc in [
         SUITE_GET,
@@ -1149,10 +1191,12 @@ fn usable_methods_lists_scopes_and_root_regions() {
             .any(|found| found == SUITE_SEARCH.as_bytes())
     );
 
-    let at_child = client.usable_methods(Some(&child), &Ceiling::Unrestricted, now);
+    let at_child = client
+        .at(now)
+        .usable_methods_at(&child, &Ceiling::Unrestricted);
     let child_rpcs: Vec<Vec<u8>> = at_child
         .iter()
-        .map(|entry| entry.rpc.as_bytes().to_vec())
+        .map(|entry| entry.as_bytes().to_vec())
         .collect();
     assert!(child_rpcs.iter().any(|found| found == SUITE_GET.as_bytes()));
     assert!(
@@ -1166,15 +1210,16 @@ fn usable_methods_lists_scopes_and_root_regions() {
             .any(|found| found == SUITE_LIST.as_bytes())
     );
 
-    let root = client.usable_methods(None, &Ceiling::Unrestricted, now);
+    let root = client.at(now).discover(&Ceiling::Unrestricted);
     let get = root
         .iter()
-        .find(|entry| entry.rpc.as_bytes() == SUITE_GET.as_bytes())
+        .find(|entry| entry.rpc().as_bytes() == SUITE_GET.as_bytes())
         .expect("root listing includes GetWidget");
     assert!(
-        get.regions
+        get.requirements()[0]
+            .regions()
             .iter()
-            .any(|region| { region.scope == team && region.holes.is_empty() })
+            .any(|region| region.scope() == &team && region.holes().is_empty())
     );
 }
 
@@ -1192,7 +1237,10 @@ fn a_ceiling_refusal_is_reported_before_binding_problems() {
     for (rpc, body) in [(SUITE_UPDATE, bad_mask), (SUITE_BATCH_UPDATE, nameless)] {
         assert!(
             matches!(
-                client.offer(&call(rpc, body), &update_only, now).ok(),
+                client
+                    .at(now)
+                    .offer(call(rpc, body).as_call(), &update_only)
+                    .ok(),
                 Some(Offer::Atomic(Verdict::DenyCeiling))
             ),
             "{rpc}"
@@ -1205,19 +1253,14 @@ fn a_server_fault_is_not_blamed_on_the_query() {
     let server = direct_query_server();
     let snap = snapshot_current("v1:auth:1:1", 100);
     let mut broken = caller();
-    broken.grants.push(Grant::permit(
-        nm("nowhere/x"),
-        Selection::Selectors(vec![read_selector()]),
-    ));
+    broken = broken.with_grants(authz::server::ResolvedGrants::Supplement(vec![
+        Grant::permit(nm("nowhere/x"), Selection::Selectors(vec![read_selector()])),
+    ]));
     let ask = |anchors: &[&str]| {
         server
-            .query_permission_contexts(
-                &broken,
-                &query_for(anchors, Profile::GrantShaped),
-                &snap,
-                &[],
-            )
+            .query_permission_contexts(&broken, &query_for(anchors, Profile::GrantShaped), &snap)
             .err()
+            .map(|e| e.kind)
     };
     assert!(matches!(ask(&[TEAM]), Some(ContextError::Fault)));
     assert!(matches!(
@@ -1232,7 +1275,6 @@ fn a_single_snapshot_client_rejects_a_root_reply_that_lost_a_context() {
         let mut client = client_for(widgets_catalog(), Retention::Single);
         let (_, ticket) = client
             .dispatch(vec![Name::root()], Profile::GrantShaped)
-            .ok()
             .expect("dispatch");
         let mut reply = response(
             stamp("alice", "v1:auth:1:1", "e1", 2_000),
@@ -1250,11 +1292,177 @@ fn a_single_snapshot_client_rejects_a_root_reply_that_lost_a_context() {
         );
         reply.discarded = discarded;
         let receipt = client.receive(ticket, &reply, ts(1_000, 0));
-        assert_eq!(receipt.discarded_contexts, discarded);
+        assert_eq!(receipt.discarded_contexts(), discarded);
         client
-            .offer(&get_call(CHILD), &Ceiling::Unrestricted, ts(1_000, 0))
+            .at(ts(1_000, 0))
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted)
             .ok()
     };
     assert!(matches!(offer(0), Some(Offer::Atomic(Verdict::Allow))));
     assert!(matches!(offer(1), Some(Offer::Atomic(Verdict::Unloaded))));
+}
+
+#[test]
+fn single_latest_dispatch_wins_even_when_the_late_reply_is_malformed() {
+    use authz::client::{Receipt, Rejection};
+    let mut client = client_for(widgets_catalog(), Retention::Single);
+    let server = direct_query_server();
+    let now = ts(100, 0);
+    assert_eq!(
+        client.dispatch(vec![nm(TEAM)], Profile::GrantShaped).err(),
+        Some(ClientError::SingleRequiresRoot)
+    );
+    assert_eq!(
+        client
+            .dispatch(vec![Name::root()], Profile::ScopedClaims)
+            .err(),
+        Some(ClientError::SingleRequiresRoot)
+    );
+    let (_, stale) = client.dispatch_root().unwrap();
+    let (root, current) = client.dispatch_root().unwrap();
+    let out = server
+        .query_permission_contexts(&caller(), &root, &snapshot_current("t1", 200))
+        .unwrap();
+    let reply = out.response();
+    let call = get_call(CHILD);
+    assert!(matches!(
+        client
+            .catalog()
+            .offer_from_root(reply, call.as_call(), &Ceiling::Unrestricted, now),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+    assert!(client.receive(current, reply, now).accepted());
+    assert!(matches!(client.receive_malformed(stale), Receipt::Ignored));
+    assert_eq!(
+        client.at(now).allowed_keys(&nm(CHILD)).unwrap(),
+        ["widgets.get"]
+    );
+    let (q, ticket) = client.dispatch_root().unwrap();
+    assert_eq!(q.floor.as_deref(), Some("t1"));
+    assert!(matches!(
+        client.receive_malformed(ticket),
+        Receipt::Cleared(Rejection::Malformed)
+    ));
+    assert!(client.at(now).allowed_keys(&nm(CHILD)).is_none());
+    assert_eq!(client.loaded_etag(), Some(server.descriptor_etag()));
+    let (q, next) = client.dispatch_root().unwrap();
+    assert_eq!(q.floor.as_deref(), Some("t1"));
+    let mut incomplete = reply.clone();
+    incomplete.stamp.token = "t2".into();
+    incomplete.contexts[0].descendants_omitted = true;
+    assert!(matches!(
+        client.receive(next, &incomplete, now),
+        Receipt::Incomplete { .. }
+    ));
+    assert_eq!(
+        client.dispatch_root().unwrap().0.floor.as_deref(),
+        Some("t1")
+    );
+    assert!(matches!(
+        client
+            .catalog()
+            .offer_from_root(&incomplete, call.as_call(), &Ceiling::Unrestricted, now),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+}
+
+#[test]
+fn multi_floor_reset_and_profile_downgrade_do_not_resurrect_a_grant() {
+    use authz::client::{Receipt, Rejection};
+    let mut client = client_for(widgets_catalog(), Retention::Multi);
+    let now = ts(100, 0);
+    let start = |client: &mut Client, name| {
+        client
+            .dispatch(vec![nm(name)], Profile::ScopedClaims)
+            .unwrap()
+            .1
+    };
+    let reply = |subject, token, anchor, kind| {
+        let profile = if kind == Kind::Allow {
+            Profile::GrantShaped
+        } else {
+            Profile::ScopedClaims
+        };
+        response(
+            stamp(subject, token, "e", 200),
+            profile,
+            vec![KeySet {
+                id: 1,
+                keys: vec![text("widgets.get")],
+            }],
+            vec![context(
+                &nm(anchor),
+                vec![group(Scope::Resource(nm(anchor)), 1, kind, vec![])],
+            )],
+        )
+    };
+    let first = start(&mut client, TEAM);
+    let other = start(&mut client, OTHER);
+    let late = start(&mut client, TEAM);
+    let advance = start(&mut client, TEAM);
+    assert!(
+        client
+            .receive(other, &reply("s", "1", OTHER, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(
+        client
+            .receive(first, &reply("s", "1", TEAM, Kind::Allow), now)
+            .accepted()
+    );
+    for name in [CHILD, OTHER] {
+        assert_eq!(
+            client.at(now).allowed_keys(&nm(name)).unwrap(),
+            ["widgets.get"]
+        );
+    }
+    assert!(matches!(
+        client.receive(late, &reply("s", "2", TEAM, Kind::Allow), now),
+        Receipt::Rejected(Rejection::StaleFloor)
+    ));
+    assert!(matches!(
+        client.receive(advance, &reply("new", "1", TEAM, Kind::Allow), now),
+        Receipt::Rejected(Rejection::StaleFloor)
+    ));
+    let revocation = start(&mut client, TEAM);
+    assert!(
+        client
+            .receive(revocation, &reply("s", "2", TEAM, Kind::Deny), now)
+            .accepted()
+    );
+    assert_eq!(client.at(now).allowed_keys(&nm(CHILD)), Some(vec![]));
+    assert!(
+        client
+            .at(now)
+            .with_profile(Profile::GrantShaped)
+            .allowed_keys(&nm(CHILD))
+            .is_none()
+    );
+    assert!(matches!(
+        client
+            .at(now)
+            .with_profile(Profile::GrantShaped)
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    let stale = start(&mut client, OTHER);
+    let switch = start(&mut client, TEAM);
+    assert!(
+        client
+            .receive(switch, &reply("new", "2", TEAM, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(matches!(
+        client.receive(stale, &reply("s", "2", OTHER, Kind::Allow), now),
+        Receipt::Ignored
+    ));
+    assert_eq!(client.subject_context(), Some("new"));
+    assert!(client.at(now).allowed_keys(&nm(OTHER)).is_none());
+    let before = start(&mut client, TEAM);
+    client.invalidate();
+    assert!(matches!(
+        client.receive(before, &reply("new", "2", TEAM, Kind::Allow), now),
+        Receipt::Ignored
+    ));
+    assert!(client.at(now).allowed_keys(&nm(CHILD)).is_none());
 }

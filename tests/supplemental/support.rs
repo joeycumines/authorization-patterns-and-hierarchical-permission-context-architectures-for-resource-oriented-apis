@@ -11,10 +11,10 @@ use authz::context::{
 use authz::descriptor::{AccessClass, Catalog};
 use authz::freshness::{Source, Timestamp};
 use authz::policy::{Ceiling, ErrorPolicy, Facts, Grant, Limit, ResourceType, Selection, Selector};
-use authz::request::{Call, Gateway};
+use authz::policy::{Policy, Role};
+use authz::request::{EncodedCall, Encoding};
 use authz::server::{Caller, Handlers, Observation, Presence, Server};
-use authz::store::{Policy, Role};
-use authz::{Atom, Name, Pattern, Text};
+use authz::{Name, Pattern};
 
 pub const GET_PB: &[u8] = include_bytes!("../fixtures/get.pb");
 pub const WIDGETS_PB: &[u8] = include_bytes!("../fixtures/widgets.pb");
@@ -41,26 +41,16 @@ pub const TEAM: &str = "companies/A/teams/B";
 pub const CHILD: &str = "companies/A/teams/B/widgets/w1";
 pub const OTHER: &str = "companies/A/teams/B2/widgets/w1";
 
-pub fn text(value: &str) -> Text {
-    Text::from(value)
+pub fn text(value: &str) -> String {
+    String::from(value)
 }
 
 pub fn nm(value: &str) -> Name {
-    Name::parse(value.as_bytes()).expect("test name must be valid")
+    Name::parse(value).expect("test name must be valid")
 }
 
 pub fn pattern(parts: &[&str]) -> Pattern {
-    let atoms = parts
-        .iter()
-        .map(|part| {
-            if let Some(inner) = part.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
-                Atom::Id(text(inner))
-            } else {
-                Atom::Literal(text(part))
-            }
-        })
-        .collect();
-    Pattern { atoms }
+    Pattern::parse(&parts.join("/")).unwrap()
 }
 
 pub fn ts(seconds: i64, nanos: u32) -> Timestamp {
@@ -88,7 +78,11 @@ pub fn suite_catalog() -> Catalog {
 }
 
 pub fn caller() -> Caller {
-    Caller::new("alice", "alice/session-1")
+    Caller::new(authz::server::CallerIdentity {
+        subject: "alice",
+        subject_context_id: "alice/session-1",
+    })
+    .unwrap()
 }
 
 pub fn class_selector(class: AccessClass) -> Selector {
@@ -116,29 +110,37 @@ pub fn role_viewer() -> Role {
 }
 
 pub fn viewer_policy(scope: Name) -> Policy {
-    let mut policy = Policy::empty();
+    let mut policy = Policy::new();
     policy.roles.push(role_viewer());
-    policy.assign(
+    policy.assign_subject(
         "alice",
         Grant::permit(scope, Selection::Roles(vec![text("viewer")])),
     );
     policy
 }
 pub fn server_with(catalog: Catalog, policy: Policy) -> Server {
-    Server::new(catalog, policy).expect("Direct server registration")
+    let store = authz::store::Store::new(catalog, policy, Projection::Direct).unwrap();
+    Server::register(store, suite_handlers(), ErrorPolicy::FailClosed)
+        .expect("Direct server registration")
+}
+
+pub fn suite_handlers() -> Handlers {
+    let mut handlers = Handlers::none();
+    handlers.item_filters.push(SUITE_SEARCH.into());
+    handlers.predicates.push("owner".into());
+    handlers
 }
 
 pub fn indexed_server_with(catalog: Catalog, policy: Policy, errors: ErrorPolicy) -> Server {
-    Server::register(
+    authz::store::Store::new(
         catalog,
         policy,
         Projection::Indexed {
             maximum: Profile::ScopedClaims,
             descendant_budget: None,
         },
-        Handlers::none(),
-        errors,
     )
+    .and_then(|store| Server::register(store, suite_handlers(), errors))
     .expect("indexed server registration")
 }
 pub fn read_only_ceiling() -> Ceiling {
@@ -157,6 +159,13 @@ pub fn observation(name: &Name, revision: &str, row: Presence) -> Observation {
 
 pub fn member() -> Presence {
     Presence::Member(Facts::unknown())
+}
+
+pub fn row_demand(pending: &authz::server::Pending) -> &authz::server::Demand {
+    let authz::server::Obligation::Read(demand) = pending.obligation() else {
+        panic!("expected a row demand")
+    };
+    demand
 }
 
 // ------------------------------------------------------------------ wire
@@ -222,22 +231,30 @@ pub fn get_call_bytes(target: &str) -> Vec<u8> {
     bytes_field(1, target.as_bytes())
 }
 
-pub fn call(rpc: &str, protobuf_body: Vec<u8>) -> Call {
-    Call::protobuf(rpc, protobuf_body)
+pub fn call(rpc: &str, protobuf_body: Vec<u8>) -> EncodedCall {
+    EncodedCall {
+        rpc: (rpc).into(),
+        encoding: Encoding::Protobuf,
+        body: protobuf_body,
+    }
 }
 
-pub fn json_call(rpc: &str, json: &str) -> Call {
-    Call::proto_json(rpc, json.as_bytes().to_vec())
+pub fn json_call(rpc: &str, json: &str) -> EncodedCall {
+    EncodedCall {
+        rpc: (rpc).into(),
+        encoding: Encoding::ProtoJson,
+        body: json.as_bytes().to_vec(),
+    }
 }
 
-pub fn get_call(target: &str) -> Call {
+pub fn get_call(target: &str) -> EncodedCall {
     call(GET, get_call_bytes(target))
 }
 pub fn suite_get_call_bytes(target: &str) -> Vec<u8> {
     bytes_field(1, target.as_bytes())
 }
 
-pub fn suite_get_call(target: &str) -> Call {
+pub fn suite_get_call(target: &str) -> EncodedCall {
     call(SUITE_GET, suite_get_call_bytes(target))
 }
 
@@ -367,41 +384,9 @@ pub fn base_response() -> Response {
     )
 }
 
-pub fn base_response_json() -> serde_json::Value {
-    use serde_json::json;
-    json!({
-        "service": DOMAIN,
-        "descriptorEtag": "\"d\"",
-        "subjectContextId": "alice",
-        "snapshotToken": "v1:auth:1:1",
-        "expireTime": "2099-01-01T00:00:00Z",
-        "profile": "PROFILE_SCOPED_CLAIMS",
-        "keySets": [{"id": 1, "keys": ["widgets.get"]}],
-        "contexts": [{
-            "anchor": {"resource": CHILD},
-            "requestedAnchors": [{"resource": CHILD}],
-            "claims": [{
-                "keySet": 1,
-                "kind": "ALLOW",
-                "scope": {"resource": CHILD},
-                "holes": []
-            }]
-        }]
-    })
-}
 // --------------------------------------------------------------- gateway
 
-pub fn get_gateway() -> Gateway {
-    Gateway::with_body(
-        &text("GET"),
-        &text(GET),
-        &text("/v1/{name=companies/*/teams/*/widgets/*}"),
-        None,
-    )
-    .expect("GET route template")
-}
-
-pub fn gateway_pairs(items: &[(&str, &str)]) -> Vec<(Text, Text)> {
+pub fn gateway_pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
     items
         .iter()
         .map(|(left, right)| (text(left), text(right)))
@@ -704,28 +689,135 @@ pub mod desc {
     }
 
     pub fn annotations_proto() -> Vec<u8> {
+        annotation_declarations("authz.v1", 51001, 51002, Some(51003))
+    }
+
+    /// Independent declarations of the complete v1 wire schema, including
+    /// the distinct guard and requirement class enums.
+    pub fn annotation_declarations(
+        package: &str,
+        method: u64,
+        service: u64,
+        field: Option<u64>,
+    ) -> Vec<u8> {
         let mut parts = vec![
             str_field(1, "authz/v1/annotations.proto"),
-            str_field(2, "authz.v1"),
+            str_field(2, package),
             str_field(3, "google/protobuf/descriptor.proto"),
             str_field(12, "proto3"),
         ];
-        for name in [
-            "ServiceAuthz",
-            "MethodAuthz",
-            "Requirement",
-            "Standard",
-            "FieldAuthz",
-        ] {
-            parts.push(rec(4, &message_def(name, &[], &[])));
-        }
+        let ty = |name: &str| str_field(6, &format!(".{package}.{name}"));
+        let oneof = |name| rec(8, &str_field(1, name));
+        let enumeration = |name, labels: &[&str]| {
+            let mut fields = vec![str_field(1, name)];
+            for (i, label) in labels.iter().enumerate() {
+                fields.push(rec(2, &msg(&[str_field(1, label), num(2, i as u64)])));
+            }
+            rec(4, &msg(&fields))
+        };
+        parts.push(rec(
+            4,
+            &message_def(
+                "ServiceAuthz",
+                &[
+                    field_def("api_service", 1, 9, &[]),
+                    field_def("required", 2, 8, &[]),
+                    repeated_field_def("imported_methods", 3, 11, &[ty("ImportedMethod")]),
+                ],
+                &[],
+            ),
+        ));
+        parts.push(rec(
+            4,
+            &message_def(
+                "ImportedMethod",
+                &[
+                    field_def("method", 1, 9, &[]),
+                    field_def("authz", 2, 11, &[ty("MethodAuthz")]),
+                    field_def("no_side_effects", 3, 8, &[]),
+                    field_def("unimplemented", 4, 8, &[]),
+                ],
+                &[],
+            ),
+        ));
+        parts.push(rec(
+            4,
+            &message_def(
+                "MethodAuthz",
+                &[
+                    field_def("standard", 1, 11, &[ty("Standard"), num(9, 0)]),
+                    field_def("handler_policy", 2, 9, &[num(9, 0)]),
+                    repeated_field_def("requirements", 3, 11, &[ty("Requirement")]),
+                    field_def("item_filter", 4, 9, &[]),
+                    field_def(
+                        "partial_success",
+                        5,
+                        14,
+                        &[ty("MethodAuthz.PartialSuccess")],
+                    ),
+                ],
+                &[
+                    oneof("form"),
+                    enumeration(
+                        "PartialSuccess",
+                        &[
+                            "PARTIAL_SUCCESS_UNSPECIFIED",
+                            "NEVER",
+                            "ALWAYS",
+                            "REQUEST_SELECTED",
+                        ],
+                    ),
+                ],
+            ),
+        ));
+        parts.push(rec(
+            4,
+            &message_def(
+                "Requirement",
+                &[
+                    field_def("access_class", 1, 14, &[ty("Requirement.AccessClass")]),
+                    field_def("operation", 2, 9, &[]),
+                    field_def("target_field", 3, 9, &[num(9, 0)]),
+                    field_def("service_root", 4, 11, &[ty("ServiceRoot"), num(9, 0)]),
+                    field_def("resource_type", 5, 9, &[]),
+                    field_def("condition", 6, 9, &[]),
+                    field_def("explicit_grant_only", 7, 8, &[]),
+                    repeated_field_def("wildcard_variables", 8, 9, &[]),
+                    field_def("parent_target", 9, 8, &[]),
+                ],
+                &[
+                    oneof("target"),
+                    enumeration(
+                        "AccessClass",
+                        &[
+                            "ACCESS_CLASS_UNSPECIFIED",
+                            "READ",
+                            "CREATE",
+                            "UPDATE",
+                            "DELETE",
+                            "ADMIN",
+                            "EXECUTE",
+                        ],
+                    ),
+                ],
+            ),
+        ));
+        parts.push(rec(
+            4,
+            &message_def(
+                "Standard",
+                &[repeated_field_def("wildcard_variables", 1, 9, &[])],
+                &[],
+            ),
+        ));
+        parts.push(rec(4, &message_def("ServiceRoot", &[], &[])));
         parts.push(rec(
             7,
             &extension_def(
                 "method",
                 "google.protobuf.MethodOptions",
-                51001,
-                ".authz.v1.MethodAuthz",
+                method,
+                &format!(".{package}.MethodAuthz"),
             ),
         ));
         parts.push(rec(
@@ -733,19 +825,36 @@ pub mod desc {
             &extension_def(
                 "service",
                 "google.protobuf.ServiceOptions",
-                51002,
-                ".authz.v1.ServiceAuthz",
+                service,
+                &format!(".{package}.ServiceAuthz"),
             ),
         ));
-        parts.push(rec(
-            7,
-            &extension_def(
-                "field",
-                "google.protobuf.FieldOptions",
-                51003,
-                ".authz.v1.FieldAuthz",
-            ),
-        ));
+        if let Some(tag) = field {
+            parts.push(rec(
+                4,
+                &message_def(
+                    "FieldAuthz",
+                    &[
+                        field_def("access_class", 1, 14, &[ty("FieldAuthz.AccessClass")]),
+                        field_def("operation", 2, 9, &[]),
+                        field_def("explicit_grant_only", 3, 8, &[]),
+                    ],
+                    &[enumeration(
+                        "AccessClass",
+                        &["ACCESS_CLASS_UNSPECIFIED", "UPDATE", "ADMIN"],
+                    )],
+                ),
+            ));
+            parts.push(rec(
+                7,
+                &extension_def(
+                    "field",
+                    "google.protobuf.FieldOptions",
+                    tag,
+                    &format!(".{package}.FieldAuthz"),
+                ),
+            ));
+        }
         msg(&parts)
     }
 
@@ -931,7 +1040,7 @@ pub mod desc {
 
 // ---------------------------------------------------------- misc utilities
 pub fn client_for(catalog: Catalog, retention: Retention) -> Client {
-    Client::new(catalog, text("session-1"), retention)
+    Client::new(catalog, "session-1", retention).unwrap()
 }
 
 pub fn query_for(anchors: &[&str], maximum: Profile) -> Query {
@@ -945,7 +1054,7 @@ pub fn query_for(anchors: &[&str], maximum: Profile) -> Query {
 
 pub fn snapshot_current(token: &str, expiry: i64) -> Snapshot {
     Snapshot {
-        source: Source::Current { token: text(token) },
+        source: Source::current(token).unwrap(),
         proof_expiry: ts(expiry, 0),
         session_expiry: ts(expiry, 0),
     }

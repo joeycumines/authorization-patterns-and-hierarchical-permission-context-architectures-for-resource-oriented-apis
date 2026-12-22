@@ -11,48 +11,38 @@ open Aeneas.Bounded authz core.slice.iter
 open AuthzProof.Expansion (Checked)
 namespace AuthzProof.Roles
 
-theorem named (names : Slice name.Text) (id : name.Text) :
-    ∃ b, policy.expand.already_named names id = .ok b ∧ (b = true ↔ id ∈ names.val) := by
-  have spec : (∃ x ∈ names.val, x = id) ↔ id ∈ names.val := by simp
-  obtain ⟨b, run, found⟩ := Scan.any (policy.expand.already_named_loop.body id)
-    (· = id) rfl (by
-      intro x rest
-      by_cases eq : x = id <;>
-        simp [policy.expand.already_named_loop.body, Lookup.equal, eq]) names.val
-  exact ⟨b, run, found.trans spec⟩
+def RoleNameOK (prior : List Str) (role : policy.document.Role) : Prop :=
+  role.name.bytes.val ≠ [] ∧ role.name ∉ prior
 
-def RoleNameOK (prior : List name.Text) (role : store.Role) : Prop :=
-  role.name.val ≠ [] ∧ role.name ∉ prior
-
-def Authored (c : descriptor.Catalog) (role : store.Role) : Prop :=
+def Authored (c : descriptor.Catalog) (role : policy.document.Role) : Prop :=
   Authoring.SelectorMeaning c role.selectors true (.Ok ())
 
 /-- Every name is nonempty, fresh relative to the prefix, and unique within
     the list. Every selector list meets the authoring rules. -/
-def ValidRolesAfter (c : descriptor.Catalog) (prior : List name.Text)
-    (entries : List store.Role) : Prop :=
-  (entries.map store.Role.name).Nodup ∧ ∀ x ∈ entries, RoleNameOK prior x ∧ Authored c x
+def ValidRolesAfter (c : descriptor.Catalog) (prior : List Str)
+    (entries : List policy.document.Role) : Prop :=
+  (entries.map policy.document.Role.name).Nodup ∧ ∀ x ∈ entries, RoleNameOK prior x ∧ Authored c x
 
 /-- An invalid name takes precedence over any failure in its selector list. -/
-def RoleError (c : descriptor.Catalog) (prior : List name.Text) (role : store.Role)
+def RoleError (c : descriptor.Catalog) (prior : List Str) (role : policy.document.Role)
     (reason : policy.expand.PolicyError) : Prop :=
   (reason = .InvalidRole ∧ ¬ RoleNameOK prior role) ∨
     (RoleNameOK prior role ∧ Authoring.SelectorMeaning c role.selectors true (.Err reason))
 
-def RoleListMeaning (c : descriptor.Catalog) (prior : List name.Text) (entries : List store.Role) :
+def RoleListMeaning (c : descriptor.Catalog) (prior : List Str) (entries : List policy.document.Role) :
     Checked Unit → Prop
   | .Ok _ => ValidRolesAfter c prior entries
   | .Err reason =>
     ∃ before role after, entries = before ++ role :: after ∧
-      ValidRolesAfter c prior before ∧ RoleError c (prior ++ before.map store.Role.name) role reason
+      ValidRolesAfter c prior before ∧ RoleError c (prior ++ before.map policy.document.Role.name) role reason
 
-def RolesMeaning (c : descriptor.Catalog) (p : store.Policy) (reply : Checked Unit) : Prop :=
+def RolesMeaning (c : descriptor.Catalog) (p : policy.document.Policy) (reply : Checked Unit) : Prop :=
   RoleListMeaning c [] p.roles.val reply
 
-theorem roles_meaning_ok (c : descriptor.Catalog) (p : store.Policy) :
+theorem roles_meaning_ok (c : descriptor.Catalog) (p : policy.document.Policy) :
     RolesMeaning c p (.Ok ()) ↔
-      (p.roles.val.map store.Role.name).Nodup ∧
-        ∀ role ∈ p.roles.val, role.name.val ≠ [] ∧ Authored c role := by
+      (p.roles.val.map policy.document.Role.name).Nodup ∧
+        ∀ role ∈ p.roles.val, role.name.bytes.val ≠ [] ∧ Authored c role := by
   simp [RolesMeaning, RoleListMeaning, ValidRolesAfter, RoleNameOK]
 
 private theorem valid_cons {c prior role rest} :
@@ -99,18 +89,18 @@ private theorem error_cons {c prior role rest reason} :
         simpa only [List.map_cons, List.append_assoc, List.singleton_append] using failure⟩
 
 private theorem role_step (c : descriptor.Catalog) (bound : Authoring.ServiceBound c)
-    (seen : Slice name.Text) (role : store.Role) (rest : List store.Role)
+    (seen : Slice Str) (role : policy.document.Role) (rest : List policy.document.Role)
     (room : seen.val.length + 1 < UScalarTy.Usize.size) :
     let body := policy.expand.Policy.validate_roles_loop.body c ⟨role :: rest⟩ seen
     ((RoleNameOK seen.val role ∧ Authored c role) ∧
-      ∃ next : Slice name.Text, next.val = seen.val ++ [role.name] ∧
+      ∃ next : Slice Str, next.val = seen.val ++ [role.name] ∧
         body = .ok (.cont (⟨rest⟩, next))) ∨
       (∃ e, RoleError c seen.val role e ∧ body = .ok (.done (.Err e))) := by
   dsimp only
-  by_cases empty : role.name.val = []
+  by_cases empty : role.name.bytes.val = []
   · exact .inr ⟨.InvalidRole, .inl ⟨rfl, fun h => h.1 empty⟩, by
       simp [policy.expand.Policy.validate_roles_loop.body, textIsEmpty, empty]⟩
-  obtain ⟨b, exec, found⟩ := named seen role.name
+  obtain ⟨b, exec, found⟩ := SchemaRules.field_contains seen role.name
   simp only [policy.expand.Policy.validate_roles_loop.body, IteratorSliceIter.next_cons,
     bind_ok, textIsEmpty, empty, decide_false, Bool.false_eq_true, ite_false,
     alloc.vec.Vec.deref, exec]
@@ -124,13 +114,13 @@ private theorem role_step (c : descriptor.Catalog) (bound : Authoring.ServiceBou
     | Err e => exact .inr ⟨e, .inr ⟨good, selectors⟩, rfl⟩
     | Ok value =>
       cases value
-      let next : Slice name.Text := ⟨seen.val ++ [role.name], by simpa using room⟩
+      let next : Slice Str := ⟨seen.val ++ [role.name], by simpa using room⟩
       exact .inl ⟨⟨good, selectors⟩, next, rfl, by
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, textClone,
           alloc.vec.Vec.push_eq_ok_iff.mpr (show next.val = _ from rfl)]⟩
 
 private theorem roles_run (c : descriptor.Catalog) (bound : Authoring.ServiceBound c)
-    (entries : List store.Role) (seen : Slice name.Text)
+    (entries : List policy.document.Role) (seen : Slice Str)
     (fits : seen.val.length + entries.length < UScalarTy.Usize.size) :
     ∃ n r, n ≤ entries.length + 1 ∧
       Runs (fun (it, acc) => policy.expand.Policy.validate_roles_loop.body c it acc)
@@ -155,7 +145,7 @@ private theorem roles_run (c : descriptor.Catalog) (bound : Authoring.ServiceBou
       · exact error_cons.mpr (.inr ⟨good, meaning⟩)
     · exact ⟨1, .Err e, by simp, .done stop, error_cons.mpr (.inl bad)⟩
 
-theorem roles (c : descriptor.Catalog) (bound : Authoring.ServiceBound c) (p : store.Policy) :
+theorem roles (c : descriptor.Catalog) (bound : Authoring.ServiceBound c) (p : policy.document.Policy) :
     ∃ r, policy.expand.Policy.validate_roles p c = .ok r ∧ RolesMeaning c p r := by
   obtain ⟨_, r, budget, run, meaning⟩ :=
     roles_run c bound p.roles.val (alloc.vec.Vec.new _) (by simpa using p.roles.bound)
@@ -181,7 +171,7 @@ private theorem role_error_excludes_ok {c prior role e} (bound : Authoring.Servi
     have failure := (Authoring.selectors_iff c bound role.selectors true (.Err e)).mpr failure
     cases success.symm.trans failure
 
-private theorem roles_unique {c} (bound : Authoring.ServiceBound c) (entries : List store.Role)
+private theorem roles_unique {c} (bound : Authoring.ServiceBound c) (entries : List policy.document.Role)
     {prior a b} (ha : RoleListMeaning c prior entries a) (hb : RoleListMeaning c prior entries b) :
     a = b := by
   induction entries generalizing prior with
@@ -211,28 +201,28 @@ private theorem roles_unique {c} (bound : Authoring.ServiceBound c) (entries : L
         · exact (role_error_excludes_ok bound good bad').elim
         · exact ih later later'
 
-theorem roles_iff (c : descriptor.Catalog) (bound : Authoring.ServiceBound c) (p : store.Policy)
+theorem roles_iff (c : descriptor.Catalog) (bound : Authoring.ServiceBound c) (p : policy.document.Policy)
     (r : Checked Unit) :
     policy.expand.Policy.validate_roles p c = .ok r ↔ RolesMeaning c p r := by
   obtain ⟨actual, exec, spec⟩ := roles c bound p
   rw [exec, Result.ok.injEq]
   exact ⟨fun eq => eq ▸ spec, roles_unique bound p.roles.val spec⟩
 
-def Defined (p : store.Policy) (id : name.Text) : Prop :=
+def Defined (p : policy.document.Policy) (id : Str) : Prop :=
   ∃ role ∈ p.roles.val, role.name = id
 
-def ReferenceError (p : store.Policy) (id : name.Text) (e : policy.expand.PolicyError) : Prop :=
+def ReferenceError (p : policy.document.Policy) (id : Str) (e : policy.expand.PolicyError) : Prop :=
   e = .InvalidRole ∧ ¬ Defined p id
 
 /-- An empty list yields `EmptySelection`. In a nonempty list the first
     undefined reference causes `InvalidRole`; repeated references to a
     defined role are allowed. Validating the table ensures nonempty spellings. -/
-def NamesMeaning (p : store.Policy) (names : Slice name.Text) (reply : Checked Unit) : Prop :=
+def NamesMeaning (p : policy.document.Policy) (names : Slice Str) (reply : Checked Unit) : Prop :=
   match names.val with
   | [] => reply = .Err .EmptySelection
   | _ :: _ => Authoring.EntryListMeaning (ReferenceError p) names.val reply
 
-private theorem names_step (p : store.Policy) (id : name.Text) (rest : List name.Text) :
+private theorem names_step (p : policy.document.Policy) (id : Str) (rest : List Str) :
     let body := policy.expand.Policy.validate_names_loop.body p
     (¬ (∃ e, ReferenceError p id e) ∧ body ⟨id :: rest⟩ = .ok (.cont ⟨rest⟩)) ∨
       (∃ e, ReferenceError p id e ∧ body ⟨id :: rest⟩ = .ok (.done (.Err e))) := by
@@ -243,12 +233,13 @@ private theorem names_step (p : store.Policy) (id : name.Text) (rest : List name
   | none =>
     exact .inr ⟨.InvalidRole, ⟨rfl, fun ⟨r, member, eq⟩ => spec r member eq⟩, rfl⟩
   | some role =>
-    have first : Scan.First (fun r : store.Role => r.name = id) p.roles.val role := spec
+    have first : Scan.First (fun r : policy.document.Role => r.name = id) p.roles.val role := spec
     exact .inl ⟨fun ⟨_, _, missing⟩ => missing ⟨role, first.mem, first.1⟩, rfl⟩
 
-theorem names (p : store.Policy) (ns : Slice name.Text) :
+theorem names (p : policy.document.Policy) (ns : Slice Str) :
     ∃ r, policy.expand.Policy.validate_names p ns = .ok r ∧ NamesMeaning p ns r := by
-  obtain ⟨entries, fits⟩ := ns
+  obtain @⟨entries, fits, view⟩ := ns
+  cases Subsingleton.elim view (instReverseView entries)
   cases entries with
   | nil => exact ⟨.Err .EmptySelection, rfl, rfl⟩
   | cons id rest =>
@@ -256,7 +247,7 @@ theorem names (p : store.Policy) (ns : Slice name.Text) :
       (policy.expand.Policy.validate_names_loop.body p) rfl (names_step p) (id :: rest)
     exact ⟨r, run.iterate_eq budget, meaning⟩
 
-theorem names_iff (p : store.Policy) (ns : Slice name.Text) (r : Checked Unit) :
+theorem names_iff (p : policy.document.Policy) (ns : Slice Str) (r : Checked Unit) :
     policy.expand.Policy.validate_names p ns = .ok r ↔ NamesMeaning p ns r := by
   obtain ⟨actual, exec, spec⟩ := names p ns
   rw [exec, Result.ok.injEq]
@@ -270,13 +261,13 @@ theorem names_iff (p : store.Policy) (ns : Slice name.Text) (r : Checked Unit) :
     exact Authoring.list_unique (invalid := ReferenceError p)
       (fun a b => a.1.trans b.1.symm) spec other
 
-theorem names_meaning_ok (p : store.Policy) (ns : Slice name.Text) :
+theorem names_meaning_ok (p : policy.document.Policy) (ns : Slice Str) :
     NamesMeaning p ns (.Ok ()) ↔ ns.val ≠ [] ∧ ∀ id ∈ ns.val, Defined p id := by
   classical
   cases entries : ns.val <;> simp [NamesMeaning, entries, Authoring.EntryListMeaning, ReferenceError]
 
-private theorem unique_name {entries : List store.Role} {a b : store.Role}
-    (unique : (entries.map store.Role.name).Nodup)
+private theorem unique_name {entries : List policy.document.Role} {a b : policy.document.Role}
+    (unique : (entries.map policy.document.Role.name).Nodup)
     (ma : a ∈ entries) (mb : b ∈ entries) (eq : a.name = b.name) : a = b := by
   induction entries with
   | nil => cases ma
@@ -292,7 +283,7 @@ private theorem unique_name {entries : List store.Role} {a b : store.Role}
     one valid authored role per entry, and every spelling is nonempty. -/
 theorem names_ok_of_roles_ok {c p ns} (valid : RolesMeaning c p (.Ok ())) :
     policy.expand.Policy.validate_names p ns = .ok (.Ok ()) ↔
-      ns.val ≠ [] ∧ ∀ id ∈ ns.val, id.val ≠ [] ∧
+      ns.val ≠ [] ∧ ∀ id ∈ ns.val, id.bytes.val ≠ [] ∧
         ∃ role ∈ p.roles.val, role.name = id ∧ Authored c role ∧
           ∀ other ∈ p.roles.val, other.name = id → other = role := by
   obtain ⟨unique, good⟩ := (roles_meaning_ok c p).mp valid
@@ -334,41 +325,38 @@ theorem seen_reserve {roleCount len cap : Nat} (input : LengthFits 48 roleCount)
 /-- A name cloned before a push needs one exact byte-vector initialization
     within the original live byte length. This supplies layout arithmetic,
     independently of allocation success. -/
-theorem clone_name_capacity (id : name.Text) (input : LengthFits 1 id.val.length) :
-    name.Text.Insts.CoreCloneClone.clone id = .ok id ∧
-      VecState 1 id.val.length id.val.length := by
+theorem clone_name_capacity (id : Str) (input : LengthFits 1 id.bytes.val.length) :
+    alloc.string.String.clone id = .ok id ∧
+      VecState 1 id.bytes.val.length id.bytes.val.length := by
   obtain ⟨cap, state, _, exactCap⟩ := exact_initialization input
   exact ⟨textClone id, exactCap (by decide) ▸ state⟩
 
 section
 
-private def empty : name.Text := (Str.ofBytes []).bytes
-private def reader : name.Text := (Str.ofBytes [114]).bytes
-private def writer : name.Text := (Str.ofBytes [119]).bytes
-private def nearReader : name.Text := (Str.ofBytes [82]).bytes
-private def retired : name.Text := (Str.ofBytes [108, 105, 115, 116, 86, 50]).bytes -- listV2
+private def empty : Str := Str.ofBytes []
+private def reader : Str := Str.ofBytes [114]
+private def writer : Str := Str.ofBytes [119]
+private def nearReader : Str := Str.ofBytes [82]
+private def retired : Str := Str.ofBytes [108, 105, 115, 116, 86, 50] -- listV2
 
-private def readRole : store.Role := ⟨reader, ⟨[⟨.Any, .Class .Read⟩], by decide⟩⟩
-private def writeRole : store.Role := ⟨writer, ⟨[⟨.Any, .Class .Update⟩], by decide⟩⟩
-private def retiredRole : store.Role := ⟨reader, ⟨[⟨.Any, .Operation retired⟩], by decide⟩⟩
-private def badTypeRole : store.Role := ⟨writer,
+private def readRole : policy.document.Role := ⟨reader, ⟨[⟨.Any, .Class .Read⟩], by decide⟩⟩
+private def writeRole : policy.document.Role := ⟨writer, ⟨[⟨.Any, .Class .Update⟩], by decide⟩⟩
+private def retiredRole : policy.document.Role := ⟨reader, ⟨[⟨.Any, .Operation retired⟩], by decide⟩⟩
+private def badTypeRole : policy.document.Role := ⟨writer,
   ⟨[⟨.Exact nearReader, .Operation retired⟩], by decide⟩⟩
-private def emptySelectors : store.Role := ⟨writer, alloc.vec.Vec.new _⟩
-private def emptyName : store.Role := ⟨empty, alloc.vec.Vec.new _⟩
+private def emptySelectors : policy.document.Role := ⟨writer, alloc.vec.Vec.new _⟩
+private def emptyName : policy.document.Role := ⟨empty, alloc.vec.Vec.new _⟩
 
 private def catalog : descriptor.Catalog :=
-  ⟨none, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
-    ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
+  ⟨empty,none, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
+    ⟨empty,descriptor.extensions.AuthzExtensions.REFERENCE,false,
+      alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
       alloc.vec.Vec.new _⟩⟩
 
-private def table (entries : List store.Role)
-    (fits : entries.length < UScalarTy.Usize.size := by decide) : store.Policy :=
+private def table (entries : List policy.document.Role)
+    (fits : entries.length < UScalarTy.Usize.size := by decide) : policy.document.Policy :=
   ⟨⟨entries, fits⟩, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
     alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩
-
-example : policy.expand.already_named ⟨[], by decide⟩ reader = .ok false := rfl
-example : policy.expand.already_named ⟨[writer, reader], by decide⟩ reader = .ok true := rfl
-example : policy.expand.already_named ⟨[reader, writer], by decide⟩ nearReader = .ok false := rfl
 
 example : policy.expand.Policy.validate_roles (table []) catalog = .ok (.Ok ()) := rfl
 example : policy.expand.Policy.validate_roles (table [readRole, writeRole]) catalog =
@@ -399,10 +387,8 @@ example : policy.expand.Policy.validate_names (table [emptyName]) ⟨[empty], by
 
 end
 
-#print axioms policy.expand.already_named
 #print axioms policy.expand.Policy.validate_roles
 #print axioms policy.expand.Policy.validate_names
-#print axioms named
 #print axioms RolesMeaning
 #print axioms roles
 #print axioms roles_iff

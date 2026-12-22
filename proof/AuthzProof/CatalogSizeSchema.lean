@@ -15,10 +15,10 @@ open AuthzProof.CatalogSizePipeline
 theorem record_merged_bound_of_payloads {record merged : descriptor.record.Record}
     {number : Std.U32} {L : Nat}
     (h : descriptor.record.Record.merged record number = .ok (.Ok merged))
-    (hall : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes record.fields.val ≤ L)
+    (hall : AuthzProof.DescriptorFrames.RecordMerged.allBytes record.fields.val ≤ L)
     (hL : L < UScalarTy.Usize.size) :
     RecordBounded L merged := by
-  have room : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes record.fields.val <
+  have room : AuthzProof.DescriptorFrames.RecordMerged.allBytes record.fields.val <
       UScalarTy.Usize.size := Nat.lt_of_le_of_lt hall hL
   exact record_merged_bound h hall room
 

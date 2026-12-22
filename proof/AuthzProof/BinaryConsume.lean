@@ -24,7 +24,7 @@ def Took (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Bytes) 
 
 /-- A result of the decoder agrees with the grammar. -/
 def Agrees (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Bytes) (f : Frame) (fs : List Frame) (off : Nat)
-    (rs : Rows) (o : core.result.Result Std.Usize request.DecodeError × Decoder) : Prop :=
+    (rs : Rows) (o : core.result.Result Std.Usize wire.DecodeError × Decoder) : Prop :=
   match o.1 with
   | .Ok off' => Took s d bytes f fs off rs o.2.frames.val.reverse off'.val o.2.rows.val
   | .Err _ => Refuses s d bytes f off rs
@@ -302,7 +302,7 @@ theorem record_number {c : descriptor.schema.Column} {own : Std.U8} {limit : Nat
 
 /-- A row write that follows the record rule agrees with the grammar, whether it succeeds or fails. -/
 theorem written {c : descriptor.schema.Column} {own : Std.U8} {i : Std.Usize} {m : descriptor.schema.Message} {r : request.Row}
-    {P : request.Row → Prop} {x : core.result.Result Unit request.DecodeError × request.Row}
+    {P : request.Row → Prop} {x : core.result.Result Unit wire.DecodeError × request.Row}
     (loc : Located bytes off f.end.val t after) (stack : dec.frames.val.reverse = f :: fs) (msg : f.message = some i)
     (at' : s.messages.val[i.val]? = some m) (dc : Declares m t.number.val c) (k : c.kind.val ≠ 11) (h4 : t.encoding.val ≠ 4)
     (h : dec.rows.val[f.row.val]? = some r) (e : Binary.WireEncoding c.kind.val (.Ok own))
@@ -350,10 +350,10 @@ theorem consume_any (bs : Slice Std.U8) (loc : Located bs.val off f.end.val t af
       ¬ (t.encoding.val = 2 ∧ c.repeated = true) → Foreign s (here f) t.number.val t.encoding.val := by
     intro i m c own msg at' dc k e ne no
     rw [here, msg]; exact (foreign_column at' dc).mpr (.inr ⟨k, _, e, ne, no⟩)
-  have body : ∀ {A B : Slice Std.U8 × Slice Std.U8}, A.1.val = bs.val.take t.end.val → B.2.val = A.1.val.drop t.start.val →
-      B.2.val = win bs.val t.start.val t.end.val := fun a b => by rw [b, a]; rfl
   unfold request.binary.Decoder.consume
-  returned [skip, nested, field_any, item_limit_any, encoding_any, pop_any, slice_split_any, bytes_any, packed_any, numeric_any]
+  mvcgen [-Triple.sub_spec, -Triple.vec_index_spec, -Triple.vec_index_mut_spec, -Triple.split_at_spec,
+    minus_any, index_any, index_mut_any, skip, nested, field_any, item_limit_any, encoding_any,
+    pop_any, slice_split_any, bytes_any, packed_any, numeric_any]
   · rename_i h4 ne
     exact (closes_any loc stack (congrArg UScalar.val h4)).2 (by simpa using ne)
   · rename_i h4 ne p hp
@@ -367,29 +367,31 @@ theorem consume_any (bs : Slice Std.U8) (loc : Located bs.val off f.end.val t af
   · rename_i h4 i msg m at' q c eq dc lim k hl o
     intro h
     exact h i msg at' ((dc c).mp rfl) (congrArg UScalar.val k) hl fun h => h4 (eight.mpr h)
-  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 A hA B _ hB a ha x did u ex
+  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 A hA size count B _ hB a ha x did u ex
     rw [took.mp ew] at hw
     exact (written loc stack msg at' ((dc c).mp rfl) (fun h => k (eight.mpr h)) (fun h => h4 (eight.mpr h)) ha.1 hw
-      (.inl (by rw [h2, o2])) (record_bytes loc (congrArg UScalar.val h2) hw (congrArg UScalar.val o2) (body hA.2.1 hB.2.2))
+      (.inl (by rw [h2, o2])) (record_bytes loc (congrArg UScalar.val h2) hw (congrArg UScalar.val o2)
+        (window hA.2.2 count hB.2.1))
       (hl ▸ did)).1 _ (took.mp ex) _ (ha.2 _)
-  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 A hA B _ hB a ha x did u ex
+  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 A hA size count B _ hB a ha x did u ex
     rw [took.mp ew] at hw
     obtain ⟨_, er, rfl⟩ := broke.mp ex
     exact (written loc stack msg at' ((dc c).mp rfl) (fun h => k (eight.mpr h)) (fun h => h4 (eight.mpr h)) ha.1 hw
-      (.inl (by rw [h2, o2])) (record_bytes loc (congrArg UScalar.val h2) hw (congrArg UScalar.val o2) (body hA.2.1 hB.2.2))
+      (.inl (by rw [h2, o2])) (record_bytes loc (congrArg UScalar.val h2) hw (congrArg UScalar.val o2)
+        (window hA.2.2 count hB.2.1))
       (hl ▸ did)).2 _ er
-  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 rep A hA B _ hB a ha x did u ex
+  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 rep A hA size count B _ hB a ha x did u ex
     rw [took.mp ew] at hw
     exact (written loc stack msg at' ((dc c).mp rfl) (fun h => k (eight.mpr h)) (fun h => h4 (eight.mpr h)) ha.1 hw
       (.inr ⟨congrArg UScalar.val h2, rep⟩)
-      (record_packed loc (congrArg UScalar.val h2) hw (fun h => o2 (eight.mpr h)) rep (body hA.2.1 hB.2.2))
+      (record_packed loc (congrArg UScalar.val h2) hw (fun h => o2 (eight.mpr h)) rep (window hA.2.2 count hB.2.1))
       (hl ▸ did)).1 _ (took.mp ex) _ (ha.2 _)
-  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 rep A hA B _ hB a ha x did u ex
+  · rename_i h4 i msg m at' q c eq dc lim k hl w hw own ew h2 o2 rep A hA size count B _ hB a ha x did u ex
     rw [took.mp ew] at hw
     obtain ⟨_, er, rfl⟩ := broke.mp ex
     exact (written loc stack msg at' ((dc c).mp rfl) (fun h => k (eight.mpr h)) (fun h => h4 (eight.mpr h)) ha.1 hw
       (.inr ⟨congrArg UScalar.val h2, rep⟩)
-      (record_packed loc (congrArg UScalar.val h2) hw (fun h => o2 (eight.mpr h)) rep (body hA.2.1 hB.2.2))
+      (record_packed loc (congrArg UScalar.val h2) hw (fun h => o2 (eight.mpr h)) rep (window hA.2.2 count hB.2.1))
       (hl ▸ did)).2 _ er
   · rename_i h2 o2 _ same _ _ _ _ _ _; exact (o2 (same.symm.trans h2)).elim
   · rename_i h2 o2 _ same _ _ _ _ _ _; exact (o2 (same.symm.trans h2)).elim

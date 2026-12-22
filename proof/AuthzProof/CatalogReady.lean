@@ -1,4 +1,5 @@
 module
+public import AuthzProof.DescriptorCopies
 public import AuthzProof.MethodReady
 public import AuthzProof.CatalogSize
 
@@ -147,34 +148,6 @@ end
 
 /-! ## Copies -/
 
-theorem field_same (f : wire.Field) : wire.Field.Insts.CoreCloneClone.clone f = .ok f := by
-  obtain ⟨n, v⟩ := f
-  have copy : ∀ v : alloc.vec.Vec Std.U8, alloc.vec.CloneVec.clone core.clone.CloneU8 v = .ok v :=
-    fun _ => alloc.vec.CloneVec.clone_eq_self_iff.mpr (by intros; rfl)
-  cases v <;> first | rfl | skip
-  simp [wire.Field.Insts.CoreCloneClone.clone, wire.Value.Insts.CoreCloneClone.clone, copy, Aeneas.Bounded.lift,
-    core.clone.impls.CloneU32.clone]
-
-theorem record_same (r : descriptor.record.Record) : descriptor.record.Record.Insts.CoreCloneClone.clone r = .ok r := by
-  unfold descriptor.record.Record.Insts.CoreCloneClone.clone
-  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr fun f _ => field_same f]; rfl
-
-theorem entry_same (e : descriptor.register.ImportedEntry) :
-    descriptor.register.ImportedEntry.Insts.CoreCloneClone.clone e = .ok e := by
-  obtain ⟨n, a, x, y⟩ := e
-  unfold descriptor.register.ImportedEntry.Insts.CoreCloneClone.clone
-  rw [AuthzProof.textClone]
-  cases a with
-  | none => rfl
-  | some r =>
-    simp only [core.option.Option.clone, record_same]; rfl
-
-theorem options_same (o : descriptor.register.ServiceOptions) :
-    descriptor.register.ServiceOptions.Insts.CoreCloneClone.clone o = .ok o := by
-  obtain ⟨n, a, x⟩ := o
-  unfold descriptor.register.ServiceOptions.Insts.CoreCloneClone.clone
-  rw [AuthzProof.textClone, bind_ok, alloc.vec.CloneVec.clone_eq_self_iff.mpr fun f _ => entry_same f]; rfl
-
 /-- What every element keeps when copied, the copied list keeps. -/
 theorem vec_kept {α : Type} {i : core.clone.Clone α} {P : α → Prop} (keep : ∀ x y, P x → i.clone x = .ok y → P y)
     {v w : alloc.vec.Vec α} (e : alloc.vec.CloneVec.clone i v = .ok w) (h : ∀ x ∈ v.val, P x) : ∀ x ∈ w.val, P x := by
@@ -213,11 +186,6 @@ theorem read_optional_good (m o b) (small : Small o) : ⦃⌜True⌝⦄ descript
 
 theorem read_good (m o) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read m o
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Good x⌝⦄ := read_optional_good m o true small
-
-theorem resource_same (r : descriptor.Resource) : descriptor.Resource.Insts.CoreCloneClone.clone r = .ok r := by
-  unfold descriptor.Resource.Insts.CoreCloneClone.clone
-  simp only [AuthzProof.textClone, bind_ok]
-  rw [alloc.vec.CloneVec.clone_eq_self_iff.mpr fun x _ => pattern_same x]; rfl
 
 theorem good_clone (r : descriptor.Resource) (good : Good r) :
     ⦃⌜True⌝⦄ descriptor.Resource.Insts.CoreCloneClone.clone r ⦃⇓? x => ⌜Good x⌝⦄ :=

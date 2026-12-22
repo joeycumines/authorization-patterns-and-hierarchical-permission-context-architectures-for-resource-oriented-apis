@@ -10,7 +10,7 @@ public import AuthzProof.Field
 open Aeneas.Bounded authz
 namespace AuthzProof.Binary
 
-inductive WireEncoding : Nat → core.result.Result Std.U8 request.DecodeError → Prop
+inductive WireEncoding : Nat → core.result.Result Std.U8 wire.DecodeError → Prop
   | varint {k : Nat} (h : (3 ≤ k ∧ k ≤ 5) ∨ k = 8 ∨ k = 13 ∨ k = 14 ∨ k = 17 ∨ k = 18) :
       WireEncoding k (.Ok ⟨0, by decide⟩)
   | fixed64 {k : Nat} (h : k = 1 ∨ k = 6 ∨ k = 16) :
@@ -79,7 +79,7 @@ theorem encoding_total (kind : Std.U8) :
       rw [ite_eq_left h3, ite_eq_right h5]
       split <;> first | rfl | (exfalso; rename_i heq; cases heq; omega)
 
-theorem encoding_iff (kind : Std.U8) (r : core.result.Result Std.U8 request.DecodeError) :
+theorem encoding_iff (kind : Std.U8) (r : core.result.Result Std.U8 wire.DecodeError) :
     request.binary.encoding kind = .ok r ↔ WireEncoding kind.val r := by
   obtain ⟨actual, eq, spec⟩ := encoding_total kind
   rw [eq, Result.ok.injEq]
@@ -89,7 +89,9 @@ theorem decode_oversized (schema : descriptor.schema.Schema) (method : descripto
     (bytes : Slice Std.U8) (big : 4194304 < bytes.val.length) :
     request.binary.decode schema method bytes = .ok (.Err .TooLarge) := by
   unfold request.binary.decode
-  have hgt : bytes.len > (⟨4194304, by decide⟩ : Std.Usize) := big
+  have hgt : bytes.len > (⟨4194304, by decide⟩ : Std.Usize) := by
+    change 4194304 < bytes.len.val
+    simpa using big
   rw [ite_eq_left hgt]
 
 section Closed

@@ -230,7 +230,7 @@ private def mkOcc (number : Std.U32) (encoding : Std.U8) (start : Std.Usize)
 theorem binary_occurrence_total_props
     (bytes : Slice Std.U8) (offset endLimit : Std.Usize)
     (hoff : offset.val ≤ endLimit.val) (hend : endLimit.val ≤ bytes.val.length) :
-    ∃ r : core.result.Result request.binary.Occurrence request.DecodeError,
+    ∃ r : core.result.Result request.binary.Occurrence wire.DecodeError,
       request.binary.occurrence bytes offset endLimit = .ok r ∧
       (match r with
        | .Ok item =>
@@ -290,7 +290,7 @@ theorem binary_occurrence_total_props
     rw [hstartEq]
     simp only [bind_ok]
     have hdefault : ∀ (c : Std.U8), c.val ≠ 2 → c.val ≠ 3 → c.val ≠ 4 → c.val < 8 →
-        ∃ r : core.result.Result request.binary.Occurrence request.DecodeError,
+        ∃ r : core.result.Result request.binary.Occurrence wire.DecodeError,
           ((do
             let r1 ← request.binary.word rest c
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -303,8 +303,8 @@ theorem binary_occurrence_total_props
               Result.ok (core.result.Result.Ok (mkOcc i2 c start i3 word))
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                request.binary.Occurrence (core.convert.FromSame request.DecodeError) residual)
-            : Result (core.result.Result request.binary.Occurrence request.DecodeError)) =
+                request.binary.Occurrence (core.convert.FromSame wire.DecodeError) residual)
+            : Result (core.result.Result request.binary.Occurrence wire.DecodeError)) =
             Result.ok r ∧
           (match r with
            | .Ok item =>
@@ -323,7 +323,7 @@ theorem binary_occurrence_total_props
       rcases hcases with rfl | rfl | rfl | rfl | rfl
       all_goals
         dsimp only [c']
-        change ∃ r : core.result.Result request.binary.Occurrence request.DecodeError,
+        change ∃ r : core.result.Result request.binary.Occurrence wire.DecodeError,
           (do
             let r1 ← request.binary.word rest c'
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -336,7 +336,7 @@ theorem binary_occurrence_total_props
               Result.ok (core.result.Result.Ok (mkOcc i2 c' start i3 word))
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                request.binary.Occurrence (core.convert.FromSame request.DecodeError) residual) =
+                request.binary.Occurrence (core.convert.FromSame wire.DecodeError) residual) =
             Result.ok r ∧
           (match r with
            | .Ok item =>
@@ -384,7 +384,7 @@ theorem binary_occurrence_total_props
             rw [hrestLen] at hsizeLe
             omega
     -- establish the encoding-valued shape of the tail computation
-    change ∃ r : core.result.Result request.binary.Occurrence request.DecodeError,
+    change ∃ r : core.result.Result request.binary.Occurrence wire.DecodeError,
       ((match enc with
        | ⟨2, _⟩ => do
          let r1 ← wire.length rest
@@ -396,7 +396,7 @@ theorem binary_occurrence_total_props
            let i2 ← lift (UScalar.cast .U32 i1)
            let i3 ← start1 + count
            Result.ok (core.result.Result.Ok (mkOcc i2 enc start1 i3 (⟨0, by decide⟩ : Std.U64)))
-         | .Err _ => Result.ok (core.result.Result.Err request.DecodeError.Malformed)
+         | .Err _ => Result.ok (core.result.Result.Err wire.DecodeError.Malformed)
        | ⟨3, _⟩ => do
          let i1 ← tag / (⟨8, by decide⟩ : Std.U64)
          let i2 ← lift (UScalar.cast .U32 i1)
@@ -419,8 +419,8 @@ theorem binary_occurrence_total_props
            Result.ok (core.result.Result.Ok (mkOcc i2 enc start i3 word))
          | core.ops.control_flow.ControlFlow.Break residual =>
            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-             request.binary.Occurrence (core.convert.FromSame request.DecodeError) residual)
-       : Result (core.result.Result request.binary.Occurrence request.DecodeError))
+             request.binary.Occurrence (core.convert.FromSame wire.DecodeError) residual)
+       : Result (core.result.Result request.binary.Occurrence wire.DecodeError))
       = Result.ok r ∧
       (match r with
        | .Ok item =>
@@ -534,7 +534,7 @@ theorem binary_occurrence_total_props
           rcases hcases with rfl | rfl | rfl | rfl | rfl
           all_goals
             dsimp only [c']
-            change ∃ r : core.result.Result request.binary.Occurrence request.DecodeError,
+            change ∃ r : core.result.Result request.binary.Occurrence wire.DecodeError,
               (do
                 let r1 ← request.binary.word rest c'
                 let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -547,7 +547,7 @@ theorem binary_occurrence_total_props
                   Result.ok (core.result.Result.Ok (mkOcc i2 c' start i3 word))
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    request.binary.Occurrence (core.convert.FromSame request.DecodeError) residual) =
+                    request.binary.Occurrence (core.convert.FromSame wire.DecodeError) residual) =
                 Result.ok r ∧
               (match r with
                | .Ok item =>
@@ -789,7 +789,7 @@ theorem binary_decoder_skip_total_inv
 -- Schema lookup bounds and column child types
 
 private theorem binary_message_id_loop_total_bounds
-    (schema : descriptor.schema.Schema) (name1 : name.Text) :
+    (schema : descriptor.schema.Schema) (name1 : Str) :
     ∀ i : Std.Usize, i.val ≤ schema.messages.val.length →
       Total (request.binary.message_id_loop schema name1 i) := by
   apply loop_total_index
@@ -867,8 +867,8 @@ private theorem binary_message_id_loop_total_bounds
   · intro x hx; exact hx
 
 theorem binary_message_id_total_bounds
-    (schema : descriptor.schema.Schema) (name1 : name.Text) :
-    ∃ r : core.result.Result Std.Usize request.DecodeError,
+    (schema : descriptor.schema.Schema) (name1 : Str) :
+    ∃ r : core.result.Result Std.Usize wire.DecodeError,
       request.binary.message_id schema name1 = .ok r ∧
       (match r with
        | .Ok i => i.val < schema.messages.val.length
@@ -876,11 +876,11 @@ theorem binary_message_id_total_bounds
   classical
   -- prove the strengthened loop result by postcondition induction
   let body : Std.Usize → Result (ControlFlow Std.Usize
-      (core.result.Result Std.Usize request.DecodeError)) :=
+      (core.result.Result Std.Usize wire.DecodeError)) :=
     fun i => request.binary.message_id_loop.body schema name1 i
   let Inv : Std.Usize → Prop := fun i => i.val ≤ schema.messages.val.length
   let rank : Std.Usize → Nat := fun i => schema.messages.val.length - i.val
-  let Post : core.result.Result Std.Usize request.DecodeError → Prop := fun r =>
+  let Post : core.result.Result Std.Usize wire.DecodeError → Prop := fun r =>
     match r with
     | .Ok i => i.val < schema.messages.val.length
     | .Err _ => True
@@ -1036,7 +1036,7 @@ theorem binary_message_id_total_bounds
 theorem binary_child_type_total_spec
     (field : descriptor.schema.Column) (schema : descriptor.schema.Schema)
     (map_entry : Bool) :
-    ∃ r : core.result.Result (Std.Usize × Bool) request.DecodeError,
+    ∃ r : core.result.Result (Std.Usize × Bool) wire.DecodeError,
       request.binary.Column.child_type field schema map_entry = .ok r ∧
       (match r with
        | .Ok p => p.1.val < schema.messages.val.length
@@ -1107,7 +1107,7 @@ private theorem child_fresh_decoder
           (request.Value.Message next)
         let v3 := index_mut_back r5
         Result.ok (core.result.Result.Ok next, { self with rows := v3 })) :
-          Result ((core.result.Result Std.Usize request.DecodeError) ×
+          Result ((core.result.Result Std.Usize wire.DecodeError) ×
             request.binary.Decoder)) =
         Result.ok (core.result.Result.Ok (alloc.vec.Vec.len rows), out) ∧
       decoderWeight out ≤ rowsWeight rows + 2 + self.frames.val.length ∧
@@ -1198,7 +1198,7 @@ theorem binary_decoder_child_total_weight
     (hrow : row.val < self.rows.val.length)
     (hchildren : ∀ r ∈ self.rows.val, RowChildren self.rows.val.length r)
     (hweight : decoderWeight self + 4 < UScalarTy.Usize.size) :
-    ∃ inner : core.result.Result Std.Usize request.DecodeError,
+    ∃ inner : core.result.Result Std.Usize wire.DecodeError,
       ∃ out : request.binary.Decoder,
         request.binary.Decoder.child self row field limit = .ok (inner, out) ∧
         decoderWeight out ≤ decoderWeight self + 4 ∧
@@ -1536,7 +1536,7 @@ theorem binary_decoder_nested_total_inv
     (hipos : offset.val < item.start.val)
     (hstartEnd : item.start.val ≤ item.end.val)
     (hiend : item.end.val ≤ parent.end.val) :
-    ∃ inner : core.result.Result Std.Usize request.DecodeError,
+    ∃ inner : core.result.Result Std.Usize wire.DecodeError,
       ∃ out : request.binary.Decoder,
         request.binary.Decoder.nested self schema parent map_entry field item limit =
           .ok (inner, out) ∧
@@ -1858,16 +1858,16 @@ private theorem decoder_row_update_inv
     (hiend : item.end.val ≤ parent.end.val)
     (hparentEnd : parent.end.val ≤ bytesLen)
     (htopAll : ∀ f ∈ self.frames.val, parent.end.val ≤ f.end.val)
-    (f : request.Row → Result ((core.result.Result Unit request.DecodeError) ×
+    (f : request.Row → Result ((core.result.Result Unit wire.DecodeError) ×
       request.Row))
     (k : Nat)
     (hk : k ≤ 16 * (item.end.val - offset.val))
-    (hrowOp : ∃ (innerOp : core.result.Result Unit request.DecodeError)
+    (hrowOp : ∃ (innerOp : core.result.Result Unit wire.DecodeError)
         (ro : request.Row),
       f (self.rows.val[parent.row.val]'hrow) = .ok (innerOp, ro) ∧
       rowWeight ro ≤ rowWeight (self.rows.val[parent.row.val]'hrow) + k ∧
       RowChildren self.rows.val.length ro) :
-    ∃ inner : core.result.Result Std.Usize request.DecodeError,
+    ∃ inner : core.result.Result Std.Usize wire.DecodeError,
       ∃ out : request.binary.Decoder,
         (do
           let (r1, index_mut_back) ← alloc.vec.Vec.index_mut
@@ -1881,7 +1881,7 @@ private theorem decoder_row_update_inv
             Result.ok (core.result.Result.Ok item.end, { self with rows := v })
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Std.Usize (core.convert.FromSame request.DecodeError) residual
+              Std.Usize (core.convert.FromSame wire.DecodeError) residual
             let v := index_mut_back r3
             Result.ok (r4, { self with rows := v })) = .ok (inner, out) ∧
         (match inner with
@@ -1987,7 +1987,7 @@ private theorem consume_take_skip
     (hstartEnd : item.start.val ≤ item.end.val)
     (hiend : item.end.val ≤ parent.end.val)
     (hskipWeight : decoderWeight self + 2 < UScalarTy.Usize.size) :
-    ∃ inner : core.result.Result Std.Usize request.DecodeError,
+    ∃ inner : core.result.Result Std.Usize wire.DecodeError,
       ∃ out : request.binary.Decoder,
         (do
           let (i, self1) ← request.binary.Decoder.skip self parent item
@@ -2035,16 +2035,16 @@ private theorem consume_row_outer
     (hiend : item.end.val ≤ parent.end.val)
     (hparentEnd : parent.end.val ≤ bytesLen)
     (htopAll : ∀ f ∈ self.frames.val, parent.end.val ≤ f.end.val)
-    (f : request.Row → Result ((core.result.Result Unit request.DecodeError) ×
+    (f : request.Row → Result ((core.result.Result Unit wire.DecodeError) ×
       request.Row))
     (k : Nat)
     (hk : k ≤ 16 * (item.end.val - offset.val))
-    (hrowOp : ∃ (innerOp : core.result.Result Unit request.DecodeError)
+    (hrowOp : ∃ (innerOp : core.result.Result Unit wire.DecodeError)
         (ro : request.Row),
       f (self.rows.val[parent.row.val]'hrow) = .ok (innerOp, ro) ∧
       rowWeight ro ≤ rowWeight (self.rows.val[parent.row.val]'hrow) + k ∧
       RowChildren self.rows.val.length ro) :
-    ∃ inner : core.result.Result Std.Usize request.DecodeError,
+    ∃ inner : core.result.Result Std.Usize wire.DecodeError,
       ∃ out : request.binary.Decoder,
         (do
           let (r1, index_mut_back) ← alloc.vec.Vec.index_mut
@@ -2058,7 +2058,7 @@ private theorem consume_row_outer
             Result.ok (core.result.Result.Ok item.end, { self with rows := v })
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Std.Usize (core.convert.FromSame request.DecodeError) residual
+              Std.Usize (core.convert.FromSame wire.DecodeError) residual
             let v := index_mut_back r3
             Result.ok (r4, { self with rows := v })) = .ok (inner, out) ∧
         (match inner with
@@ -2099,7 +2099,7 @@ theorem binary_decoder_consume_total_inv
     (hipos : offset.val < item.start.val)
     (hstartEnd : item.start.val ≤ item.end.val)
     (hiend : item.end.val ≤ parent.end.val) :
-    ∃ inner : core.result.Result Std.Usize request.DecodeError,
+    ∃ inner : core.result.Result Std.Usize wire.DecodeError,
       ∃ out : request.binary.Decoder,
         request.binary.Decoder.consume self schema method bytes parent item =
           .ok (inner, out) ∧
@@ -2574,7 +2574,7 @@ theorem binary_decode_loop_total_spec
     (bytes : Slice Std.U8) (hbytes : bytes.val.length ≤ 4194304) :
     ∀ (decoder : request.binary.Decoder) (offset : Std.Usize),
       BinInv schema bytes.val.length decoder offset →
-      ∃ res : core.result.Result request.Message request.DecodeError,
+      ∃ res : core.result.Result request.Message wire.DecodeError,
         request.binary.decode_loop schema method.rpc method.input
           method.disposition method.effect method.requirements method.address
           method.batch method.item_filter method.server_streaming method.writer
@@ -2589,7 +2589,7 @@ theorem binary_decode_loop_total_spec
   classical
   let stateTy := request.binary.Decoder × Std.Usize
   let body : stateTy → Result (ControlFlow stateTy
-      (core.result.Result request.Message request.DecodeError)) :=
+      (core.result.Result request.Message wire.DecodeError)) :=
     fun st => request.binary.decode_loop.body schema method.rpc method.input
       method.disposition method.effect method.requirements method.address
       method.batch method.item_filter method.server_streaming method.writer
@@ -2598,7 +2598,7 @@ theorem binary_decode_loop_total_spec
     BinInv schema bytes.val.length st.1 st.2
   let rank : stateTy → Nat := fun st =>
     2 * (bytes.val.length - st.2.val) + st.1.frames.val.length
-  let Post : core.result.Result request.Message request.DecodeError → Prop :=
+  let Post : core.result.Result request.Message wire.DecodeError → Prop :=
     fun res =>
       match res with
       | .Ok message =>
@@ -2670,7 +2670,7 @@ theorem binary_decode_loop_total_spec
 theorem binary_decode_small_exact
     (schema : descriptor.schema.Schema) (method : descriptor.Method)
     (bytes : Slice Std.U8) (small : bytes.val.length ≤ 4194304) :
-    ∃ res : core.result.Result request.Message request.DecodeError,
+    ∃ res : core.result.Result request.Message wire.DecodeError,
       request.binary.decode schema method bytes = .ok res ∧
       (match res with
        | .Ok message =>
@@ -2820,7 +2820,7 @@ theorem binary_decode_exact_relation
     (4194304 < bytes.val.length →
       request.binary.decode schema method bytes = .ok (.Err .TooLarge)) ∧
     (bytes.val.length ≤ 4194304 →
-      ∃ res : core.result.Result request.Message request.DecodeError,
+      ∃ res : core.result.Result request.Message wire.DecodeError,
         request.binary.decode schema method bytes = .ok res ∧
         (match res with
          | .Ok message =>
@@ -2848,7 +2848,7 @@ theorem binary_decode_too_large_exact
 
 theorem binary_decode_message_id_error_exact
     (schema : descriptor.schema.Schema) (method : descriptor.Method)
-    (bytes : Slice Std.U8) (e : request.DecodeError)
+    (bytes : Slice Std.U8) (e : wire.DecodeError)
     (small : bytes.val.length ≤ 4194304)
     (hmid : request.binary.message_id schema method.input = .ok (.Err e)) :
     request.binary.decode schema method bytes = .ok (.Err e) :=
@@ -2900,7 +2900,7 @@ theorem binary_row_count_limit_exact
 
 theorem binary_decode_loop_empty_frames_exact
     (schema : descriptor.schema.Schema)
-    (t t1 : name.Text) (d : descriptor.Disposition)
+    (t t1 : Str) (d : descriptor.Disposition)
     (me : descriptor.MethodEffect)
     (v : alloc.vec.Vec descriptor.Requirement)
     (o : Option descriptor.Address) (o1 : Option descriptor.Batch)
@@ -2915,7 +2915,7 @@ theorem binary_decode_loop_empty_frames_exact
 
 theorem binary_decode_loop_malformed_exact
     (schema : descriptor.schema.Schema)
-    (t t1 : name.Text) (d : descriptor.Disposition)
+    (t t1 : Str) (d : descriptor.Disposition)
     (me : descriptor.MethodEffect)
     (v : alloc.vec.Vec descriptor.Requirement)
     (o : Option descriptor.Address) (o1 : Option descriptor.Batch)

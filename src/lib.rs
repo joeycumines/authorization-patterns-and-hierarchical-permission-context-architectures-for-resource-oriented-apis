@@ -1,9 +1,9 @@
+#![no_std]
 #![forbid(unsafe_code)]
 // Aeneas `-lean-bounded` extraction requires explicit indexed loops, first-order
 // control flow without closures or unmodeled nightly std helpers, and flat value
-// layouts without `Box` indirection. Allow only the clippy style lints that
-// conflict with those extraction invariants. `new_instead_of_clear` is one:
-// the pinned translator has no model of `Vec::clear`.
+// layouts without `Box` indirection. In particular, string literals use the
+// verified UTF-8 byte append rather than a separate char encoder.
 #![allow(
     clippy::collapsible_if,
     clippy::explicit_counter_loop,
@@ -19,11 +19,11 @@
     clippy::manual_unwrap_or_default,
     clippy::match_like_matches_macro,
     clippy::needless_lifetimes,
-    clippy::new_instead_of_clear,
     clippy::ptr_arg,
     clippy::question_mark,
     clippy::redundant_pattern_matching,
     clippy::result_large_err,
+    clippy::single_char_add_str,
     clippy::too_many_arguments,
     clippy::vec_init_then_push
 )]
@@ -47,56 +47,57 @@
 //!
 //! ```
 //! use authz::descriptor::{AccessClass, Catalog};
-//! use authz::policy::{Grant, Selection, Selector};
+//! use authz::policy::{Grant, Policy, Selection, Selector};
 //! use authz::request::Call;
-//! use authz::server::{Caller, Code, Effect, Server, Step};
-//! use authz::store::{Policy, Role};
-//! use authz::{Name, Text};
+//! use authz::server::{Caller, CallerIdentity, Code, Server};
 //!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let descriptors: &[u8] =
 //! #     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/widgets.pb"));
-//! // `descriptors` is the service's FileDescriptorSet, with its imports.
-//! let catalog = Catalog::interpret(descriptors, "widgets.v1.WidgetService").unwrap();
+//! // At startup: Alice can read widgets in company A.
+//! let catalog = Catalog::interpret(descriptors, "widgets.v1.WidgetService")?;
+//! let mut policy = Policy::new();
+//! policy.assign_subject("alice", Grant::permit(
+//!     "companies/A".parse()?,
+//!     Selection::Selectors(vec![Selector::class("widgets.example/Widget", AccessClass::Read)]),
+//! ));
+//! let server = Server::new(catalog, policy)?;
 //!
-//! // Alice views everything in company A.
-//! let read_widgets = Selector::class("widgets.example/Widget", AccessClass::Read);
-//! let mut policy = Policy::empty();
-//! policy.roles.push(Role::new("viewer", vec![read_widgets]));
-//! policy.assign(
-//!     "alice",
-//!     Grant::permit(
-//!         Name::parse(b"companies/A").unwrap(),
-//!         Selection::Roles(vec![Text::from("viewer")]),
-//!     ),
-//! );
-//! let server = Server::new(catalog, policy).unwrap();
-//! let alice = Caller::new("alice", "alice/session-1");
+//! // On each request: identity comes from authentication, bytes from the RPC.
+//! let caller = Caller::new(CallerIdentity {
+//!     subject: "alice",
+//!     subject_context_id: "alice/session-1",
+//! })?;
+//! let rpc = "widgets.v1.WidgetService/ListWidgets";
+//! let call = Call::protobuf(rpc, b"\x0a\x13companies/A/teams/B");
+//! let ready = server.authorize(&caller, call)?.require_ready()?;
+//! assert_eq!(ready.list_parent().unwrap().as_str(), "companies/A/teams/B");
 //!
-//! // The protobuf body of ListWidgetsRequest { parent }.
-//! let list = |parent: &str| {
-//!     let mut body = vec![0x0a, parent.len() as u8];
-//!     body.extend_from_slice(parent.as_bytes());
-//!     Call::protobuf("widgets.v1.WidgetService/ListWidgets", body)
-//! };
-//!
-//! let allowed = server.authorize(&alice, &list("companies/A/teams/B"), "revision-7");
-//! let Step::Complete(outcome) = allowed.unwrap().begin() else {
-//!     panic!("a List is decided without reading a row");
-//! };
-//! assert!(matches!(outcome.effects(), [Effect::List(_)]));
-//!
-//! let denied = server.authorize(&alice, &list("companies/Z/teams/B"), "revision-7");
-//! assert_eq!(denied.err().unwrap().code, Code::PermissionDenied);
+//! let outside = Call::protobuf(rpc, b"\x0a\x13companies/Z/teams/B");
+//! let denied = server.authorize(&caller, outside);
+//! assert_eq!(denied.err().unwrap().code(), Code::PermissionDenied);
+//! # Ok(())
+//! # }
 //! ```
 //!
-//! A `Get` or a write returns [`server::Step::Read`] instead. The handler
-//! reads the named row at the same revision and passes what it saw to
-//! [`server::Read::finish`], which gives the final status.
-//! `tests/adopter` carries the §4.6 walkthrough through an update, a
-//! revocation and the client's refresh.
+//! For storage-backed RPCs, use [`server::Server::pin`] with a transaction
+//! revision. Match [`server::Step::Pending`], perform the requested work,
+//! and feed the observation to [`server::Pending::resume`]. Only
+//! [`server::Ready`] grants effects. Forward alerts to the operator, not
+//! the client, on both branches of the result.
+//!
+//! [`descriptor::Catalog::capability_diff`] shows which roles gained the new
+//! method. For advice, [`client::Client::dispatch_root`] fetches one complete
+//! Grant-Shaped snapshot. `tests/adopter` follows §4.6 through an update,
+//! revocation and refresh.
 //!
 //! Names and identifiers enter as UTF-8 bytes. No normalization, implicit
 //! service selection or caller-assigned symbol numbers are involved.
+
+extern crate alloc;
+#[cfg(test)]
+#[macro_use]
+extern crate std;
 
 mod alias;
 pub mod client;
@@ -113,5 +114,5 @@ pub mod server;
 pub mod store;
 mod wire;
 
-pub use domain::{Atom, Pattern, Region};
-pub use name::{Name, NameError, Text};
+pub use domain::{Atom, Pattern, PatternError, Region, RegionError};
+pub use name::{Name, NameError};

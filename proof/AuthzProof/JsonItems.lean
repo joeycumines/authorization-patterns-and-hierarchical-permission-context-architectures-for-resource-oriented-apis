@@ -75,7 +75,7 @@ def spend (s : Site) (items : List Std.Usize) : Nat := (items.map fun i => 20 * 
 @[grind =] theorem spend_nil : spend s [] = 0 := rfl
 
 /-- What an accepted step over rows and tasks leaves. -/
-def Leaves (s : Site) (d k : Nat) (low : Nat) (o : core.result.Result Unit request.DecodeError ×
+def Leaves (s : Site) (d k : Nat) (low : Nat) (o : core.result.Result Unit wire.DecodeError ×
     alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task) : Prop :=
   o.1 = .Ok () → Room s d o.2.1.val o.2.2.val k ∧ low ≤ o.2.1.val.length
 
@@ -159,7 +159,7 @@ macro "light " known:term : tactic => `(tactic| (
 
 set_option maxHeartbeats 4000000 in
 theorem array_items_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (doc : json.Document)
-    (nodes : doc.nodes.val = s.nodes) (messages : schema.messages.val.length = s.messages)
+    (nodes : doc.nodes.val = s.nodes) (_messages : schema.messages.val.length = s.messages)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (row : Std.Usize) (col)
     (child : Option Std.Usize) (items : Slice Std.Usize) (limit : Std.Usize) {k : Nat}
     (room : Room s d rows.val work.val (spend s items.val + k)) (at_row : row.val < rows.val.length)
@@ -268,7 +268,7 @@ open Aeneas.Bounded.ControlFlow (cont done) in
 theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc : json.Document)
     (nodes : doc.nodes.val = s.nodes) (messages : schema.messages.val.length = s.messages) (row_idx : Std.Usize)
     (col key_col val_col : descriptor.schema.Column) (rows : alloc.vec.Vec request.Row)
-    (work : alloc.vec.Vec request.json.Task) (rest : core.slice.iter.Iter (name.Text × Std.Usize))
+    (work : alloc.vec.Vec request.json.Task) (rest : core.slice.iter.Iter (Str × Std.Usize))
     (node : Std.Usize) {k : Nat} (room : Room s d rows.val work.val (20 * weight s.nodes node.val + k))
     (n : Node s node) (at_row : row_idx.val < rows.val.length) {key : request.Value} (slim : Slim s.most key) :
     ⦃⌜True⌝⦄ (do
@@ -299,7 +299,7 @@ theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc
           if val_col.kind = (⟨11, by decide⟩ : Std.U8)
           then
             match val_col.type_name with
-            | none => ok (done (core.result.Result.Err request.DecodeError.UnknownType, rows2, work))
+            | none => ok (done (core.result.Result.Err wire.DecodeError.UnknownType, rows2, work))
             | some vtn =>
               let r2 ← request.json.message_id schema vtn
               let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
@@ -317,7 +317,7 @@ theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc
                 ok (cont (rest, rows5, work1))
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
                 ok (done (r3, rows2, work))
           else
             let r2 ← request.json.decode_scalar schema val_col v_node
@@ -333,14 +333,14 @@ theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc
               let rows4 := index_mut_back2 r6
               ok (cont (rest, rows4, work))
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
               ok (done (r3, rows2, work))
-        else ok (done (core.result.Result.Err request.DecodeError.Malformed, rows2, work))
+        else ok (done (core.result.Result.Err wire.DecodeError.Malformed, rows2, work))
       else
         if val_col.kind = (⟨11, by decide⟩ : Std.U8)
         then
           match val_col.type_name with
-          | none => ok (done (core.result.Result.Err request.DecodeError.UnknownType, rows2, work))
+          | none => ok (done (core.result.Result.Err wire.DecodeError.UnknownType, rows2, work))
           | some vtn =>
             let r2 ← request.json.message_id schema vtn
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
@@ -357,7 +357,7 @@ theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc
               let rows5 := index_mut_back2 r6
               ok (cont (rest, rows5, work1))
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
               ok (done (r3, rows2, work))
         else
           let r2 ← request.json.decode_scalar schema val_col v_node
@@ -373,11 +373,11 @@ theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc
             let rows4 := index_mut_back2 r6
             ok (cont (rest, rows4, work))
           | core.ops.control_flow.ControlFlow.Break residual =>
-            let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame request.DecodeError) residual
+            let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame wire.DecodeError) residual
             ok (done (r3, rows2, work))
-      : Aeneas.Bounded.Result (ControlFlow (core.slice.iter.Iter (name.Text × Std.Usize) ×
+      : Aeneas.Bounded.Result (ControlFlow (core.slice.iter.Iter (Str × Std.Usize) ×
           alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task)
-        (core.result.Result Unit request.DecodeError × alloc.vec.Vec request.Row ×
+        (core.result.Result Unit wire.DecodeError × alloc.vec.Vec request.Row ×
           alloc.vec.Vec request.json.Task)))
     ⦃⇓ f => ⌜match f with
       | .cont t => t.1 = rest ∧ Room s d t.2.1.val t.2.2.val k ∧ rows.val.length ≤ t.2.1.val.length
@@ -420,9 +420,9 @@ theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc
        case row => rfl
        case node_eq => rfl)
 
-abbrev Entry := name.Text × Std.Usize
+abbrev Entry := Str × Std.Usize
 
 /-- What every entry of an object must satisfy. -/
-def Entries (s : Site) (l : List Entry) : Prop := ∀ e ∈ l, Node s e.2 ∧ e.1.val.length ≤ s.most
+def Entries (s : Site) (l : List Entry) : Prop := ∀ e ∈ l, Node s e.2 ∧ e.1.bytes.val.length ≤ s.most
 
 end AuthzProof.JsonItems

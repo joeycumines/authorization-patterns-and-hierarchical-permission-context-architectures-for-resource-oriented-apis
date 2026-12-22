@@ -2,17 +2,48 @@
 //! Method bindings retain their source fields even when several methods
 //! contribute patterns to the same permission key.
 
-use crate::{Name, Pattern, Text};
+use crate::{Name, Pattern};
+use alloc::string::String;
+use alloc::vec::Vec;
 
+mod extensions;
 mod field_guards;
+pub use extensions::AuthzExtensions;
 pub(crate) mod geometry;
 mod record;
 mod register;
+pub(crate) use register::id_field_name;
 pub(crate) mod schema;
 pub(crate) use schema::Schema;
 
-/// Why the descriptors could not form a trusted service catalog.
+fn push_unique_text(out: &mut Vec<String>, value: &String) -> bool {
+    if out.contains(value) {
+        return false;
+    }
+    out.push(value.clone());
+    true
+}
+
+fn qualified(package: &str, member: &str) -> String {
+    if package.is_empty() {
+        return String::from(member);
+    }
+    let mut symbol = String::from(package);
+    symbol.push_str(".");
+    symbol.push_str(member);
+    symbol
+}
+
+pub(crate) fn service_member(service: &str, member: &str) -> String {
+    let mut symbol = String::from(service);
+    symbol.push_str("/");
+    symbol.push_str(member);
+    symbol
+}
+
+/// Why a `FileDescriptorSet` could not form a trusted service catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RegistrationError {
     TooLarge,
     TooManyFields,
@@ -47,6 +78,49 @@ pub enum RegistrationError {
     TooManyPatterns,
 }
 
+impl core::fmt::Display for RegistrationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => "descriptor set exceeds the byte limit",
+            Self::TooManyFields => "message declares too many fields",
+            Self::TooDeep => "descriptor nesting exceeds 64 levels",
+            Self::MalformedDescriptor => "malformed protobuf descriptor",
+            Self::InvalidUtf8 => "descriptor string is not UTF-8",
+            Self::InvalidMetamodel => "invalid google/protobuf/descriptor.proto",
+            Self::UnsupportedProto2 => "proto2 declarations are not supported",
+            Self::UnsupportedEdition => "unsupported protobuf syntax or edition",
+            Self::InvalidFeature => "unsupported protobuf feature setting",
+            Self::InvalidIdentifier => "invalid protobuf identifier",
+            Self::DuplicateSymbol => "duplicate protobuf declaration",
+            Self::InvalidImport => "duplicate, missing or cyclic import",
+            Self::UnresolvedType => "missing referenced protobuf type",
+            Self::InvalidField => "invalid field declaration",
+            Self::DuplicateOption => "repeated singular option or imported RPC",
+            Self::MissingService => "selected protobuf service was not found",
+            Self::InvalidServiceName => "missing, conflicting or invalid logical API service",
+            Self::InvalidResource => "invalid or duplicate resource type",
+            Self::InvalidPattern => "invalid resource pattern",
+            Self::ConflictingPatterns => {
+                "overlapping resource patterns or singleton and collection"
+            }
+            Self::ConflictingPlural => "missing, reserved or conflicting resource plural",
+            Self::MissingDeclaration => "a required RPC declaration is missing",
+            Self::AmbiguousDeclaration => "expected exactly one authorization form",
+            Self::InvalidMethodShape => "authorization does not match the RPC shape",
+            Self::InvalidReference => "invalid permission target or resource reference",
+            Self::InvalidExtension => "invalid protobuf option extension",
+            Self::InvalidWildcard => "wildcard does not name an eligible parent ID",
+            Self::ConflictingPermission => "inconsistent definitions of a permission key",
+            Self::TooManyMethods => "too many methods in the API",
+            Self::TooManyResources => "too many resource types in the API",
+            Self::TooManyPatterns => "resource declares too many name patterns",
+        })
+    }
+}
+
+impl core::error::Error for RegistrationError {}
+
+/// Role and credential selector. No class implies another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessClass {
     Read,
@@ -57,6 +131,8 @@ pub enum AccessClass {
     Execute,
 }
 
+/// The strongest effect a call can have, including conditional writes.
+/// This is independent of its permission class: an admin read can be read-only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MethodEffect {
     ReadOnly,
@@ -65,6 +141,7 @@ pub enum MethodEffect {
     Unknown,
 }
 
+/// How a batch reports failures. Synchronous batches are always atomic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartialSuccess {
     Never,
@@ -72,21 +149,47 @@ pub enum PartialSuccess {
     RequestSelected,
 }
 
+/// How an RPC is governed. An absent declaration never means public access.
 #[derive(Clone)]
 pub enum Disposition {
     Requirements,
-    HandlerPolicy(Text),
+    HandlerPolicy(String),
     Unimplemented,
     Undeclared,
 }
 
+/// An operation derived from the catalog. The key, type, class and
+/// explicit-only marker are consistent across all uses of the operation.
 #[derive(Clone)]
 pub struct Permission {
-    pub key: Text,
-    pub resource_type: Text,
-    pub operation: Text,
-    pub class: AccessClass,
-    pub explicit_only: bool,
+    pub(crate) key: String,
+    pub(crate) resource_type: String,
+    pub(crate) operation: String,
+    pub(crate) class: AccessClass,
+    pub(crate) explicit_only: bool,
+}
+
+impl Permission {
+    /// The service-relative key, for example `widgets.list`.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    /// The full AIP-123 identity, for example `widgets.example/Widget`.
+    pub fn resource_type(&self) -> &str {
+        &self.resource_type
+    }
+    /// The lower-camel-case operation, for example `list`.
+    pub fn operation(&self) -> &str {
+        &self.operation
+    }
+    /// The class against which roles and ceilings are matched.
+    pub fn class(&self) -> AccessClass {
+        self.class
+    }
+    /// Whether a permit must explicitly name this operation.
+    pub fn is_explicit_grant_only(&self) -> bool {
+        self.explicit_only
+    }
 }
 
 /// A derived parent starts with a resource name. It must be resolved or
@@ -94,14 +197,14 @@ pub struct Permission {
 #[derive(Clone)]
 pub enum Target {
     Root,
-    Resource(Text),
-    Parent(Text),
-    ParentOf(Text),
+    Resource(String),
+    Parent(String),
+    ParentOf(String),
 }
 
 impl Target {
     /// The request field that names the target. The root has none.
-    pub(crate) fn path(&self) -> Option<&Text> {
+    pub(crate) fn path(&self) -> Option<&String> {
         match self {
             Self::Root => None,
             Self::Resource(path) | Self::Parent(path) | Self::ParentOf(path) => Some(path),
@@ -125,17 +228,69 @@ impl Target {
             _ => false,
         }
     }
+
+    /// A derived parent still depends on the original request field.
+    pub(crate) fn same_field(&self, other: &Target) -> bool {
+        match (self.path(), other.path()) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => true,
+            _ => false,
+        }
+    }
 }
 
+/// Where a permission is checked and which names may bind there.
 #[derive(Clone)]
 pub struct Binding {
-    pub target: Target,
-    pub patterns: Vec<Pattern>,
-    pub per_item: bool,
-    pub wildcard_variables: Vec<Text>,
+    pub(crate) target: Target,
+    pub(crate) patterns: Vec<Pattern>,
+    pub(crate) per_item: bool,
+    pub(crate) wildcard_variables: Vec<String>,
+}
+
+/// The prefix up to the expanded field in a validated target or condition.
+/// `a.b[]` expands `a.b`. `a.b.[]` fails field-path parsing at registration.
+pub(crate) fn repeated_container(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'[' && bytes[i + 1] == b']' {
+            let (head, _) = path.split_at(i);
+            return Some(String::from(head));
+        }
+        i += 1;
+    }
+    None
 }
 
 impl Binding {
+    /// How to locate the target in the request.
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+    /// Patterns of the supplied name, before deriving a parent.
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
+    }
+    /// Whether the requirement applies independently to each item.
+    pub fn is_per_item(&self) -> bool {
+        self.per_item
+    }
+    /// Parent ID variables that permit `-` in this request.
+    pub fn wildcard_variables(&self) -> &[String] {
+        &self.wildcard_variables
+    }
+
+    /// Even a root permission can be checked once per child request.
+    pub(crate) fn container(&self) -> String {
+        if let Some(path) = self.target.path()
+            && let Some(field) = repeated_container(path)
+        {
+            return field;
+        }
+        String::from("requests")
+    }
+
     /// Patterns of the authorization target in grant space. A `ParentOf`
     /// binding locates the supplied child name with `patterns` and checks
     /// its derived parent against the parent patterns.
@@ -143,35 +298,37 @@ impl Binding {
         if !matches!(self.target, Target::ParentOf(_)) {
             return self.patterns.clone();
         }
-        let mut out: Vec<Pattern> = Vec::new();
-        let mut i = 0;
-        while i < self.patterns.len() {
-            let parent = self.patterns[i].parent();
-            let mut duplicate = false;
-            let mut j = 0;
-            while j < out.len() {
-                if out[j].atoms.len() == parent.atoms.len() && out[j].overlaps(&parent) {
-                    duplicate = true;
-                    break;
-                }
-                j += 1;
-            }
-            if !duplicate {
-                out.push(parent);
-            }
-            i += 1;
-        }
-        out
+        crate::domain::parents(&self.patterns)
     }
 }
 
+/// One permission that must hold whenever its condition is active.
 #[derive(Clone)]
 pub struct Requirement {
-    pub permission: Permission,
-    pub binding: Binding,
-    pub condition: Option<Text>,
+    pub(crate) permission: Permission,
+    pub(crate) binding: Binding,
+    pub(crate) condition: Option<String>,
 }
 
+impl Requirement {
+    /// The required operation.
+    pub fn permission(&self) -> &Permission {
+        &self.permission
+    }
+    /// The target to check.
+    pub fn binding(&self) -> &Binding {
+        &self.binding
+    }
+    /// Boolean request path that activates this check, or `None` if unconditional.
+    pub fn condition(&self) -> Option<&str> {
+        match &self.condition {
+            Some(field) => Some(field.as_str()),
+            None => None,
+        }
+    }
+}
+
+/// A standard AIP method shape, even when permissions are declared explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standard {
     Get,
@@ -185,12 +342,119 @@ pub enum Standard {
     BatchDelete,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) enum Write {
+    Create,
+    Update,
+    Replace,
+}
+
+pub(crate) struct Writer {
+    pub operation: Write,
+    pub body: String,
+    pub binding: Binding,
+    pub shape: Shape,
+    pub upsert_declared: bool,
+}
+
+/// The writable part of a resource. Each message type appears once, however
+/// many field paths reach it: listing the paths instead doubles the work for
+/// every level of a message that names the next one twice, and never ends for
+/// a recursive one. Types are in breadth-first order from the resource at
+/// index zero, and fields in declaration order, which is the guard order.
+pub(crate) struct Shape {
+    pub messages: Vec<Vec<WriteField>>,
+}
+
+/// Immutable guard metadata for one field of a writer.
+pub struct WriteField {
+    pub(crate) name: String,
+    /// The message a write can continue into: the field's own type, or the
+    /// element or map value type of a collection. An excluded field has
+    /// none, because nothing below it is ever written.
+    pub(crate) child: Option<usize>,
+    pub(crate) collection: bool,
+    pub(crate) excluded: bool,
+    pub(crate) oneof: Option<String>,
+    pub(crate) guard: Option<Permission>,
+}
+
+impl WriteField {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn child(&self) -> Option<usize> {
+        self.child
+    }
+    pub fn is_collection(&self) -> bool {
+        self.collection
+    }
+    /// Can this field participate in this method's write set? Resource
+    /// identifiers still bind an Update, but neither they nor output-only
+    /// fields can be changed by a mask. This does not replace validation
+    /// of immutable fields or other resource-specific constraints.
+    pub fn is_writable(&self) -> bool {
+        !self.excluded
+    }
+    pub fn oneof(&self) -> Option<&str> {
+        match &self.oneof {
+            Some(name) => Some(name),
+            None => None,
+        }
+    }
+    pub fn guard(&self) -> Option<&Permission> {
+        self.guard.as_ref()
+    }
+}
+
+impl Shape {
+    pub(crate) fn guards(&self) -> Vec<Permission> {
+        let mut guards = Vec::new();
+        for message in self.messages.iter() {
+            for member in message.iter() {
+                if let Some(guard) = &member.guard {
+                    guards.push(guard.clone());
+                }
+            }
+        }
+        guards
+    }
+
+    pub(crate) fn member(&self, message: usize, name: &String) -> Option<&WriteField> {
+        if message >= self.messages.len() {
+            return None;
+        }
+        for member in self.messages[message].iter() {
+            if member.name == *name {
+                return Some(member);
+            }
+        }
+        None
+    }
+}
+
 /// Physical shape is independent of the permissions declared on the RPC.
 /// A root permission on a BatchGet does not make the item names optional.
 pub struct Address {
-    pub operation: Standard,
-    pub resource_type: Text,
-    pub binding: Binding,
+    pub(crate) operation: Standard,
+    pub(crate) resource_type: String,
+    pub(crate) binding: Binding,
+}
+
+impl Address {
+    /// The method's standard operation.
+    pub fn operation(&self) -> Standard {
+        self.operation
+    }
+    /// The type of the resource acted on.
+    pub fn resource_type(&self) -> &str {
+        &self.resource_type
+    }
+    /// Where the resource or its parent is named.
+    pub fn binding(&self) -> &Binding {
+        &self.binding
+    }
 }
 
 /// Whether the service root is the only parent these patterns allow.
@@ -205,30 +469,118 @@ pub(crate) fn only_root(patterns: &[Pattern]) -> bool {
 
 /// What the items of one repeated request field share.
 pub struct Batch {
-    pub items: Text,
-    pub parent: Option<Binding>,
+    pub(crate) items: String,
+    pub(crate) parent: Option<Binding>,
     /// Batch fields that the child request also declares. Their values count
     /// for every item (§4.2).
-    pub hoisted: Vec<Text>,
-    pub partial: PartialSuccess,
+    pub(crate) hoisted: Vec<String>,
+    pub(crate) partial: PartialSuccess,
     /// The field in which a BatchCreate item chooses its resource ID.
-    pub(crate) item_id: Option<Text>,
+    pub(crate) item_id: Option<String>,
 }
 
+impl Batch {
+    /// The repeated field that supplies result indices.
+    pub fn items_field(&self) -> &str {
+        &self.items
+    }
+    /// Top-level parent check, when the request declares one.
+    pub fn parent(&self) -> Option<&Binding> {
+        self.parent.as_ref()
+    }
+    /// Fields that may be specified on the batch or its items.
+    pub fn hoisted_fields(&self) -> &[String] {
+        &self.hoisted
+    }
+    /// Whether items may succeed separately.
+    pub fn partial_success(&self) -> PartialSuccess {
+        self.partial
+    }
+}
+
+/// The shared interpretation of one local or imported RPC.
 pub struct Method {
-    pub rpc: Text,
-    pub input: Text,
-    pub disposition: Disposition,
-    pub effect: MethodEffect,
-    pub requirements: Vec<Requirement>,
-    pub address: Option<Address>,
-    pub batch: Option<Batch>,
-    pub item_filter: Option<Permission>,
-    pub server_streaming: bool,
-    pub(crate) writer: Option<crate::guards::Writer>,
+    pub(crate) rpc: String,
+    pub(crate) input: String,
+    pub(crate) disposition: Disposition,
+    pub(crate) effect: MethodEffect,
+    pub(crate) requirements: Vec<Requirement>,
+    pub(crate) address: Option<Address>,
+    pub(crate) batch: Option<Batch>,
+    pub(crate) item_filter: Option<Permission>,
+    pub(crate) server_streaming: bool,
+    pub(crate) writer: Option<Writer>,
 }
 
 impl Method {
+    /// The writable field graph for this method, rooted at element zero.
+    /// Follow a field's child index rather than recursively expanding types.
+    pub fn writable_fields(&self) -> &[Vec<WriteField>] {
+        match &self.writer {
+            Some(writer) => &writer.shape.messages,
+            None => &[],
+        }
+    }
+    /// Full `package.Service/Method` identifier, without a leading slash.
+    pub fn rpc(&self) -> &str {
+        &self.rpc
+    }
+    /// Qualified protobuf request message name.
+    pub fn input_type(&self) -> &str {
+        &self.input
+    }
+    /// Which policy governs the call.
+    pub fn disposition(&self) -> &Disposition {
+        &self.disposition
+    }
+    /// Static classification used for consent and read-only credentials.
+    pub fn effect(&self) -> MethodEffect {
+        self.effect
+    }
+    /// Declarative checks in order. For nondeclarative methods consult
+    /// [`Self::disposition`]; an empty slice never proves access.
+    pub fn requirements(&self) -> &[Requirement] {
+        &self.requirements
+    }
+    /// Physical address when the RPC has a standard shape.
+    pub fn address(&self) -> Option<&Address> {
+        self.address.as_ref()
+    }
+    /// Shared batch fields, if any.
+    pub fn batch(&self) -> Option<&Batch> {
+        self.batch.as_ref()
+    }
+    /// The check a Search handler must apply before paging.
+    pub fn item_filter(&self) -> Option<&Permission> {
+        self.item_filter.as_ref()
+    }
+    /// Whether the authorization check gates opening a response stream.
+    pub fn is_server_streaming(&self) -> bool {
+        self.server_streaming
+    }
+
+    /// The diagnostic fallback for an unbindable call. A registered
+    /// declarative method always has an unconditional requirement.
+    pub(crate) fn primary_key(&self) -> String {
+        // A method may declare an independent outer permission first. That
+        // does not make it the diagnostic for a refusal at the address.
+        if let Some(address) = &self.address {
+            for requirement in self.requirements.iter() {
+                if requirement.condition.is_none()
+                    && requirement.permission.resource_type == address.resource_type
+                    && requirement.binding.target.is_same(&address.binding.target)
+                {
+                    return requirement.permission.key.clone();
+                }
+            }
+        }
+        if self.requirements.is_empty() {
+            String::new()
+        } else {
+            self.requirements[0].permission.key.clone()
+        }
+    }
+
     /// Whether the RPC has this AIP shape, whatever permissions it declares.
     pub(crate) fn is_standard(&self, operation: Standard) -> bool {
         match &self.address {
@@ -236,20 +588,67 @@ impl Method {
             None => false,
         }
     }
+
+    /// A hypothetical Get or List for disclosure has just the address
+    /// field. It cannot borrow that name to satisfy an independent input.
+    pub(crate) fn observes(&self, ty: &str, operation: Standard) -> bool {
+        if !matches!(&self.disposition, Disposition::Requirements) {
+            return false;
+        }
+        let Some(address) = &self.address else {
+            return false;
+        };
+        if address.operation != operation || address.resource_type != ty {
+            return false;
+        }
+        if self.item_filter.is_some() || self.batch.is_some() {
+            return false;
+        }
+        let mut checked = false;
+        for requirement in self.requirements.iter() {
+            if requirement.condition.is_some() {
+                continue;
+            }
+            if !requirement.binding.target.is_root()
+                && !requirement
+                    .binding
+                    .target
+                    .same_field(&address.binding.target)
+            {
+                return false;
+            }
+            checked = true;
+        }
+        checked
+    }
 }
 
+/// A local or referenced resource declaration.
 #[derive(Clone)]
 pub struct Resource {
-    pub(crate) message: Text,
-    pub(crate) service: Text,
-    pub(crate) noun: Text,
-    pub(crate) name_field: Text,
-    pub resource_type: Text,
-    pub plural: Text,
-    pub patterns: Vec<Pattern>,
+    pub(crate) message: String,
+    pub(crate) service: String,
+    pub(crate) noun: String,
+    pub(crate) name_field: String,
+    pub(crate) resource_type: String,
+    pub(crate) plural: String,
+    pub(crate) patterns: Vec<Pattern>,
 }
 
 impl Resource {
+    /// The full AIP-123 type.
+    pub fn resource_type(&self) -> &str {
+        &self.resource_type
+    }
+    /// The prefix used to form permission keys.
+    pub fn plural(&self) -> &str {
+        &self.plural
+    }
+    /// Each declared pathway to a resource of this type.
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
+    }
+
     // An intermediate even-depth prefix denotes a parent. A final
     // singleton literal is a resource even at odd depth.
     fn has_resource_at(&self, name: &Name) -> bool {
@@ -261,14 +660,33 @@ impl Resource {
         }
         false
     }
+
+    fn has_collection_at(&self, name: &Name) -> bool {
+        for pattern in self.patterns.iter() {
+            if name.segments().len() < pattern.atoms.len() && pattern.reaches(name) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
+/// A permission and the union of all its binding domains.
 pub struct Key {
-    pub permission: Permission,
-    pub patterns: Vec<Pattern>,
+    pub(crate) permission: Permission,
+    pub(crate) patterns: Vec<Pattern>,
 }
 
 impl Key {
+    /// The unique operation identified by this key.
+    pub fn permission(&self) -> &Permission {
+        &self.permission
+    }
+    /// Patterns at which some method may check the permission.
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
+    }
+    /// Can this permission be checked at or below `scope`?
     pub fn reaches(&self, scope: &Name) -> bool {
         for pattern in self.patterns.iter() {
             if pattern.reaches(scope) {
@@ -281,7 +699,8 @@ impl Key {
 
 /// Exactly one logical API, including its sibling services and imports.
 pub struct Catalog {
-    pub(crate) service: Option<Text>,
+    pub(crate) selected: String,
+    pub(crate) service: Option<String>,
     pub(crate) resources: Vec<Resource>,
     pub(crate) methods: Vec<Method>,
     pub(crate) keys: Vec<Key>,
@@ -289,35 +708,48 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub fn service(&self) -> Option<&Text> {
-        self.service.as_ref()
+    /// Fully qualified protobuf entry point, not the logical API name.
+    pub fn service_symbol(&self) -> &str {
+        &self.selected
+    }
+    /// Logical API name used by context queries. Only a pure handler-policy
+    /// service with no local resources can omit this name.
+    pub fn api_service(&self) -> Option<&str> {
+        match &self.service {
+            Some(name) => Some(name),
+            None => None,
+        }
     }
 
+    /// Local resources of all siblings and the imports their methods reference.
+    pub fn resources(&self) -> &[Resource] {
+        &self.resources
+    }
+
+    /// Local and imported RPCs, including unimplemented ones.
     pub fn methods(&self) -> &[Method] {
         &self.methods
     }
 
+    /// All permissions with a binding domain in this API.
     pub fn keys(&self) -> &[Key] {
         &self.keys
     }
 
     /// Look up an RPC by its fully qualified `package.Service/Method` path.
     pub fn method(&self, rpc: &str) -> Option<&Method> {
-        self.lookup(rpc.as_bytes())
-    }
-
-    pub(crate) fn lookup(&self, rpc: &[u8]) -> Option<&Method> {
         for method in self.methods() {
-            if method.rpc.is(rpc) {
+            if method.rpc == rpc {
                 return Some(method);
             }
         }
         None
     }
 
+    /// Look up a display key such as `widgets.list`.
     pub fn key(&self, name: &str) -> Option<&Key> {
         for key in self.keys() {
-            if key.permission.key.is(name.as_bytes()) {
+            if key.permission.key == name {
                 return Some(key);
             }
         }
@@ -338,365 +770,17 @@ impl Catalog {
         false
     }
 
-    /// Opaque RFC 7232 ETag over the interpreted catalog's semantic content.
-    /// Every semantic edit to service, resources, keys, methods, bindings,
-    /// requirements, dispositions, effects, filters, batches or guards
-    /// changes the quoted entity-tag.
-    pub fn etag(&self) -> Text {
-        let mut out = Vec::new();
-        out.extend_from_slice(b"v1");
-        match &self.service {
-            Some(service) => {
-                out.push(b'S');
-                push_len_prefixed(&mut out, service.as_bytes());
-            }
-            None => out.push(b'-'),
+    /// A collection ends at an odd-depth literal followed by an ID slot.
+    /// Registration excludes a singleton with that same spelling.
+    pub fn is_collection(&self, name: &Name) -> bool {
+        if name.segments().len() % 2 == 0 {
+            return false;
         }
-        push_etag_resources(&mut out, &self.resources);
-        push_etag_keys(&mut out, &self.keys);
-        push_etag_methods(&mut out, &self.methods);
-        quoted_etag(&out)
-    }
-}
-
-fn hex_digit(value: u8) -> u8 {
-    if value < 10 {
-        b'0' + value
-    } else {
-        b'a' + (value - 10)
-    }
-}
-
-fn quoted_etag(canonical: &[u8]) -> Text {
-    let mut out = Vec::new();
-    out.push(b'"');
-    let mut i = 0;
-    while i < canonical.len() {
-        let b = canonical[i];
-        if b >= 0x21 && b <= 0x7e && b != b'"' && b != b'%' {
-            out.push(b);
-        } else {
-            out.push(b'%');
-            out.push(hex_digit(b / 16));
-            out.push(hex_digit(b % 16));
-        }
-        i += 1;
-    }
-    out.push(b'"');
-    match Text::parse(&out) {
-        Ok(value) => value,
-        Err(_) => Text::from("\"v1\""),
-    }
-}
-
-fn push_usize_dec(out: &mut Vec<u8>, mut value: usize) {
-    if value == 0 {
-        out.push(b'0');
-        return;
-    }
-    let mut digits = Vec::new();
-    let mut steps = 0usize;
-    while value > 0 && steps < 24 {
-        digits.push(b'0' + (value % 10) as u8);
-        value /= 10;
-        steps += 1;
-    }
-    let mut i = digits.len();
-    while i > 0 {
-        i -= 1;
-        out.push(digits[i]);
-    }
-}
-
-fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
-    push_usize_dec(out, bytes.len());
-    out.push(b':');
-    out.extend_from_slice(bytes);
-    out.push(b';');
-}
-
-fn push_etag_class(out: &mut Vec<u8>, class: AccessClass) {
-    out.push(match class {
-        AccessClass::Read => b'r',
-        AccessClass::Create => b'c',
-        AccessClass::Update => b'u',
-        AccessClass::Delete => b'd',
-        AccessClass::Admin => b'a',
-        AccessClass::Execute => b'x',
-    });
-}
-
-fn push_etag_permission(out: &mut Vec<u8>, permission: &Permission) {
-    push_len_prefixed(out, permission.key.as_bytes());
-    push_len_prefixed(out, permission.resource_type.as_bytes());
-    push_len_prefixed(out, permission.operation.as_bytes());
-    push_etag_class(out, permission.class);
-    out.push(if permission.explicit_only { b'1' } else { b'0' });
-}
-
-fn push_etag_binding(out: &mut Vec<u8>, binding: &Binding) {
-    match &binding.target {
-        Target::Root => out.push(b'R'),
-        Target::Resource(path) => {
-            out.push(b'X');
-            push_len_prefixed(out, path.as_bytes());
-        }
-        Target::Parent(path) => {
-            out.push(b'P');
-            push_len_prefixed(out, path.as_bytes());
-        }
-        Target::ParentOf(path) => {
-            out.push(b'Q');
-            push_len_prefixed(out, path.as_bytes());
-        }
-    }
-    push_etag_patterns(out, &binding.patterns);
-    out.push(if binding.per_item { b'1' } else { b'0' });
-    push_usize_dec(out, binding.wildcard_variables.len());
-    out.push(b'(');
-    let mut i = 0;
-    while i < binding.wildcard_variables.len() {
-        push_len_prefixed(out, binding.wildcard_variables[i].as_bytes());
-        i += 1;
-    }
-    out.push(b')');
-}
-
-fn push_etag_pattern(out: &mut Vec<u8>, pattern: &Pattern) {
-    push_usize_dec(out, pattern.atoms.len());
-    out.push(b'(');
-    let mut i = 0;
-    while i < pattern.atoms.len() {
-        match &pattern.atoms[i] {
-            crate::Atom::Literal(seg) => {
-                out.push(b'L');
-                push_len_prefixed(out, seg.as_bytes());
-            }
-            crate::Atom::Id(var) => {
-                out.push(b'V');
-                push_len_prefixed(out, var.as_bytes());
+        for resource in self.resources.iter() {
+            if resource.has_collection_at(name) {
+                return true;
             }
         }
-        i += 1;
+        false
     }
-    out.push(b')');
-}
-
-fn push_etag_patterns(out: &mut Vec<u8>, patterns: &[Pattern]) {
-    push_usize_dec(out, patterns.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < patterns.len() {
-        push_etag_pattern(out, &patterns[i]);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_resources(out: &mut Vec<u8>, resources: &[Resource]) {
-    out.push(b'R');
-    push_usize_dec(out, resources.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < resources.len() {
-        let r = &resources[i];
-        push_len_prefixed(out, r.resource_type.as_bytes());
-        push_len_prefixed(out, r.plural.as_bytes());
-        push_len_prefixed(out, r.message.as_bytes());
-        push_len_prefixed(out, r.service.as_bytes());
-        push_len_prefixed(out, r.noun.as_bytes());
-        push_len_prefixed(out, r.name_field.as_bytes());
-        push_etag_patterns(out, &r.patterns);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_requirements(out: &mut Vec<u8>, reqs: &[Requirement]) {
-    push_usize_dec(out, reqs.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < reqs.len() {
-        let req = &reqs[i];
-        push_etag_permission(out, &req.permission);
-        push_etag_binding(out, &req.binding);
-        match &req.condition {
-            Some(condition) => {
-                out.push(b'C');
-                push_len_prefixed(out, condition.as_bytes());
-            }
-            None => out.push(b'-'),
-        }
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_keys(out: &mut Vec<u8>, keys: &[Key]) {
-    out.push(b'K');
-    push_usize_dec(out, keys.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < keys.len() {
-        let key = &keys[i];
-        push_etag_permission(out, &key.permission);
-        push_etag_patterns(out, &key.patterns);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_writer(out: &mut Vec<u8>, writer: &Option<crate::guards::Writer>) {
-    let Some(writer) = writer else {
-        out.push(b'-');
-        return;
-    };
-    out.push(match writer.operation {
-        crate::guards::Write::Create => b'C',
-        crate::guards::Write::Update => b'U',
-        crate::guards::Write::Replace => b'R',
-    });
-    out.push(if writer.upsert_declared { b'1' } else { b'0' });
-    push_len_prefixed(out, writer.body.as_bytes());
-    push_etag_binding(out, &writer.binding);
-    push_usize_dec(out, writer.shape.messages.len());
-    for message in writer.shape.messages.iter() {
-        push_usize_dec(out, message.len());
-        out.push(b'{');
-        for member in message.iter() {
-            push_etag_member(out, member);
-        }
-        out.push(b'}');
-    }
-}
-
-fn push_etag_member(out: &mut Vec<u8>, member: &crate::guards::Member) {
-    push_len_prefixed(out, member.name.as_bytes());
-    out.push(if member.collection { b'c' } else { b'1' });
-    out.push(if member.output_only { b'o' } else { b'w' });
-    if let Some(child) = member.child {
-        out.push(b'm');
-        push_usize_dec(out, child);
-        out.push(b';');
-    } else {
-        out.push(b's');
-    }
-    if let Some(oneof) = &member.oneof {
-        out.push(b'1');
-        push_len_prefixed(out, oneof.as_bytes());
-    } else {
-        out.push(b'0');
-    }
-    if let Some(guard) = &member.guard {
-        out.push(b'g');
-        push_etag_permission(out, guard);
-    } else {
-        out.push(b'-');
-    }
-}
-
-fn push_etag_disposition(out: &mut Vec<u8>, disposition: &Disposition) {
-    match disposition {
-        Disposition::Requirements => out.push(b'Q'),
-        Disposition::HandlerPolicy(name) => {
-            out.push(b'H');
-            push_len_prefixed(out, name.as_bytes());
-        }
-        Disposition::Unimplemented => out.push(b'I'),
-        Disposition::Undeclared => out.push(b'U'),
-    }
-}
-
-fn push_etag_item_filter(out: &mut Vec<u8>, filter: &Option<Permission>) {
-    match filter {
-        Some(permission) => {
-            out.push(b'F');
-            push_etag_permission(out, permission);
-        }
-        None => out.push(b'-'),
-    }
-}
-
-fn push_etag_batch(out: &mut Vec<u8>, batch: &Option<Batch>) {
-    let Some(batch) = batch else {
-        out.push(b'-');
-        return;
-    };
-    out.push(b'B');
-    push_len_prefixed(out, batch.items.as_bytes());
-    match &batch.parent {
-        Some(binding) => {
-            out.push(b'P');
-            push_etag_binding(out, binding);
-        }
-        None => out.push(b'-'),
-    }
-    push_usize_dec(out, batch.hoisted.len());
-    out.push(b'(');
-    let mut i = 0;
-    while i < batch.hoisted.len() {
-        push_len_prefixed(out, batch.hoisted[i].as_bytes());
-        i += 1;
-    }
-    out.push(b')');
-    out.push(match batch.partial {
-        PartialSuccess::Never => b'N',
-        PartialSuccess::Always => b'A',
-        PartialSuccess::RequestSelected => b'Q',
-    });
-    match &batch.item_id {
-        Some(name) => {
-            out.push(b'I');
-            push_len_prefixed(out, name.as_bytes());
-        }
-        None => out.push(b'-'),
-    }
-}
-
-fn push_etag_address(out: &mut Vec<u8>, address: &Option<Address>) {
-    let Some(address) = address else {
-        out.push(b'-');
-        return;
-    };
-    out.push(b'A');
-    out.push(match address.operation {
-        Standard::Get => b'g',
-        Standard::List => b'l',
-        Standard::Create => b'c',
-        Standard::Update => b'u',
-        Standard::Delete => b'd',
-        Standard::BatchGet => b'G',
-        Standard::BatchCreate => b'C',
-        Standard::BatchUpdate => b'U',
-        Standard::BatchDelete => b'D',
-    });
-    push_len_prefixed(out, address.resource_type.as_bytes());
-    push_etag_binding(out, &address.binding);
-}
-
-fn push_etag_methods(out: &mut Vec<u8>, methods: &[Method]) {
-    out.push(b'M');
-    push_usize_dec(out, methods.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < methods.len() {
-        let m = &methods[i];
-        push_len_prefixed(out, m.rpc.as_bytes());
-        push_len_prefixed(out, m.input.as_bytes());
-        push_etag_disposition(out, &m.disposition);
-        out.push(match m.effect {
-            MethodEffect::ReadOnly => b'R',
-            MethodEffect::Mutating => b'W',
-            MethodEffect::Destructive => b'D',
-            MethodEffect::Unknown => b'U',
-        });
-        out.push(if m.server_streaming { b'S' } else { b'U' });
-        push_etag_requirements(out, &m.requirements);
-        push_etag_item_filter(out, &m.item_filter);
-        push_etag_batch(out, &m.batch);
-        push_etag_address(out, &m.address);
-        push_etag_writer(out, &m.writer);
-        i += 1;
-    }
-    out.push(b']');
 }

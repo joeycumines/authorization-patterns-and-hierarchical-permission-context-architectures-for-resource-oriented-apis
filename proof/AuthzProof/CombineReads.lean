@@ -1,7 +1,7 @@
 module
 public import AuthzProof.IndexedReads
 public import AuthzProof.MemberReads
-public import AuthzProof.CatalogRegisterMethodExact
+public import AuthzProof.DescriptorMembership
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -42,11 +42,11 @@ theorem insert_all (m : Member) (rs : Vec Resource)
     (V := Settled) (step := InsertResource) (stop := Ok) m.2.2.2 Prod.mk
     (fun xs v => v.val.length + xs.length < UScalarTy.Usize.size)
     (fun i eq v _ => ?_) (fun i j r xs v lt here next inv => ⟨?_, ?_⟩) rs room
-  · have no : ¬ i < alloc.vec.Vec.len m.2.2.2 := Nat.not_lt_of_ge (Nat.le_of_eq eq.symm)
+  · have no : ¬ i < alloc.vec.Vec.len m.2.2.2 := mt ShapeBound.below.mp (by omega)
     unfold descriptor.register.add_member_resources_loop.body
     simp only [ite_eq_right no]
     exact ret (.done .ok)
-  · have yes : i < alloc.vec.Vec.len m.2.2.2 := lt
+  · have yes : i < alloc.vec.Vec.len m.2.2.2 := ShapeBound.below.mpr lt
     unfold descriptor.register.add_member_resources_loop.body
     simp only [ite_eq_left yes]
     simp only [List.length_cons] at inv
@@ -60,7 +60,7 @@ theorem insert_all (m : Member) (rs : Vec Resource)
 
 #print axioms insert_all
 
-abbrev Pool := Vec Resource × Vec Text
+abbrev Pool := Vec Resource × Vec Str
 
 /-- Package identity controls which declarations are read. A later service
 from the same package cannot trigger a second distinctness check. -/
@@ -84,22 +84,23 @@ theorem combine_gives (ms : Slice Member) (few : ms.val.length ≤ 1099511627776
       s.1.val.length + 2048 * xs.length ≤ 2048 * ms.val.length)
     (fun i eq s _ => ?_) (fun i j m xs s lt here next inv => ⟨?_, ?_⟩)
     (alloc.vec.Vec.new _, alloc.vec.Vec.new _) ⟨small, by simp, by simp⟩
-  · have no : ¬ i < Slice.len ms := Nat.not_lt_of_ge (Nat.le_of_eq eq.symm)
+  · have no : ¬ i < Slice.len ms := by change ¬ i.val < ms.len.val; simp [eq]
     unfold descriptor.register.combine_resources_loop.body
     simp only [ite_eq_right no]
     exact ret (.done rfl)
-  · have yes : i < Slice.len ms := lt
-    have at_m : Slice.index_usize ms i = .ok m := index_known here
+  · have yes : i < Slice.len ms := by change i.val < ms.len.val; simpa using lt
+    have at_m : Slice.index_usize ms i = .ok m := by
+      rw [Slice.index_usize_of_lt _ _ lt,Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans here)]
     have cap := inv.1 m (by simp)
     simp only [List.length_cons] at inv
-    obtain ⟨b, ps, run, spec⟩ := CatalogRegisterMethodExact.push_unique_text_success_of_room s.2 m.2.2.1 (by omega)
+    obtain ⟨b, ps, run, spec⟩ := insert_gives s.2 m.2.2.1 (by omega)
     unfold descriptor.register.combine_resources_loop.body Contribute
     simp only [ite_eq_left yes, at_m, bind_ok, run]
     rcases spec with ⟨mem, rfl, rfl⟩ | ⟨new, rfl, eq⟩
     · rw [pick_true mem]
       exact known (advance_known i j next) (ret .on)
     · rw [pick_false new]
-      have unique : ∀ w : Vec Text, w.val = s.2.val ++ [m.2.2.1] ↔ w = ps := by
+      have unique : ∀ w : Vec Str, w.val = s.2.val ++ [m.2.2.1] ↔ w = ps := by
         intro w
         rw [← eq]
         exact ⟨Slice.val_inj, fun e => congrArg Slice.val e⟩
@@ -157,6 +158,8 @@ private theorem sibling_limit {p t ms i w} (h : Sibling p t ms i (.Ok w))
     (small : MemberFacts p.schema ms.val) : MemberFacts p.schema w.val := by
   obtain ⟨svc, here, _, _, g⟩ := h
   obtain ⟨opts, decl, g⟩ := Then.ok g
+  rcases g with ⟨_,g⟩ | ⟨_,e⟩
+  case inr => cases e; exact small
   have cand : ∀ pkg resources rs a, let m : Member := (i, opts, pkg, resources)
      Candidate t ms m rs a (.Ok w) →
       m.2.2.2.val.length ≤ 2048 → MemberFacts p.schema w.val := by
@@ -246,8 +249,8 @@ theorem combined_limit {ms : Slice Member} {rs : Vec Resource} (small : Limited 
         simp only [insert_all_length ins] at bound
         omega
 
-def Combines (bytes : Slice Std.U8) (service : Str) : Ans (Selection × Vec Member × Vec Resource) → Prop :=
-  Then (Collects bytes service) fun (p, ms) =>
+def Combines (bytes : Slice Std.U8) (service : Str) (tags : descriptor.extensions.AuthzExtensions) (lite : Bool) : Ans (Selection × Vec Member × Vec Resource) → Prop :=
+  Then (Collects bytes service tags lite) fun (p, ms) =>
     Then (Combined ms) fun rs => Ok (p, ms, rs)
 
 end AuthzProof.SchemaRules

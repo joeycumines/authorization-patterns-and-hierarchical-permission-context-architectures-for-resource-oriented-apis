@@ -2,36 +2,124 @@
 //! tokens opaque; servers validate a caller floor before testing replica
 //! availability. The reference token codec is `v1:authority:epoch:counter`.
 
-use crate::Text;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
 
+/// Opaque proof identity. Clients compare tokens for equality and echo
+/// them as floors. Lexicographic ordering has no protocol meaning.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SnapshotToken(String);
+
+impl SnapshotToken {
+    /// Accept a nonempty opaque token. Only the issuing authority can
+    /// guarantee that it is coherent and non-repeating.
+    pub fn new(token: &str) -> Result<Self, SourceError> {
+        if token.is_empty() {
+            return Err(SourceError::EmptyToken);
+        }
+        Ok(Self(String::from(token)))
+    }
+
+    /// The original wire spelling.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Check for reuse within a supplied history. A multi-snapshot
+    /// deployment must also prevent reuse beyond any one client's history.
+    pub fn is_new_to(&self, seen: &[Self]) -> bool {
+        for prior in seen {
+            if prior == self {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl fmt::Debug for SnapshotToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SnapshotToken(..)")
+    }
+}
+
+/// Validated server revision in one authority's namespace.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Revision {
-    pub authority: Text,
-    pub epoch: u64,
-    pub counter: u64,
+    authority: String,
+    epoch: u64,
+    counter: u64,
 }
 
-/// Facts supplied by the revision authority, not by the requesting client.
-pub enum Source {
-    Current {
-        token: Text,
-    },
-    Replica {
-        revision: Revision,
-        current_epoch: u64,
-        retired: bool,
-        floor_placeable: bool,
-    },
+/// State attested by the host for a replica.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplicaState {
+    /// Same-epoch floors can be compared with the replica counter.
+    Active,
+    /// The replica cannot place a floor within its own epoch.
+    FloorUnplaceable,
+    /// No longer allowed to issue snapshots, even without a floor.
+    Retired,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+struct Replica {
+    revision: Revision,
+    state: ReplicaState,
+}
+
+/// Trusted facts supplied by the revision authority. A client token alone
+/// is never a freshness source.
+pub struct Source {
+    token: SnapshotToken,
+    replica: Option<Replica>,
+}
+
+/// A malformed host-supplied freshness source or reference-codec revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SourceError {
+    /// A snapshot must have an identity.
+    EmptyToken,
+    /// Bad authority, epoch, or counter in a reference revision.
+    InvalidRevision,
+    /// The current epoch cannot precede the replica's epoch.
+    InvalidEpoch,
+}
+
+impl fmt::Display for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EmptyToken => "empty snapshot token",
+            Self::InvalidRevision => "invalid revision authority, epoch or counter",
+            Self::InvalidEpoch => "invalid current epoch for this replica",
+        })
+    }
+}
+
+impl core::error::Error for SourceError {}
+
+/// A replica cannot serve this request. A current source ignores floors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FenceError {
+    /// The request supplied a malformed reference token.
     InvalidFloor,
+    /// A retired, superseded or lagging replica cannot honor the floor.
     Unavailable,
-    InvalidSource,
 }
 
+impl fmt::Display for FenceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidFloor => "invalid minimum snapshot token",
+            Self::Unavailable => "replica cannot serve this snapshot",
+        })
+    }
+}
+
+impl core::error::Error for FenceError {}
+
+/// A protobuf UTC timestamp. The fractional part is always nonnegative.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Timestamp {
     seconds: i64,
@@ -47,16 +135,18 @@ impl Timestamp {
         Some(Self { seconds, nanos })
     }
 
-    pub fn seconds(&self) -> i64 {
+    /// Seconds since the Unix epoch, rounded down.
+    pub fn seconds(self) -> i64 {
         self.seconds
     }
 
-    pub fn nanos(&self) -> u32 {
+    /// Nanoseconds after the whole second.
+    pub fn nanos(self) -> u32 {
         self.nanos
     }
 
     /// Seconds are signed and the fraction is always nonnegative.
-    pub fn millis(&self) -> i64 {
+    pub fn as_millis(self) -> i64 {
         self.seconds * 1000 + (self.nanos / 1_000_000) as i64
     }
 
@@ -157,27 +247,6 @@ fn decimal_component(bytes: &[u8]) -> Option<u64> {
     Some(value)
 }
 
-fn decimal_bytes(mut value: u64) -> Vec<u8> {
-    let mut digits = Vec::new();
-    if value == 0 {
-        digits.push(b'0');
-        return digits;
-    }
-    let mut steps = 0usize;
-    while value > 0 && steps < 24 {
-        digits.push(b'0' + (value % 10) as u8);
-        value /= 10;
-        steps += 1;
-    }
-    let mut out = Vec::new();
-    let mut i = digits.len();
-    while i > 0 {
-        i -= 1;
-        out.push(digits[i]);
-    }
-    out
-}
-
 fn subslice(bytes: &[u8], start: usize, end: usize) -> &[u8] {
     let (_, tail) = bytes.split_at(start);
     let (part, _) = tail.split_at(end - start);
@@ -197,6 +266,9 @@ fn parse_token_ranges(bytes: &[u8]) -> Vec<(usize, usize)> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b':' {
+            if ranges.len() == 3 {
+                return Vec::new();
+            }
             ranges.push((start, i));
             start = i + 1;
         }
@@ -206,7 +278,7 @@ fn parse_token_ranges(bytes: &[u8]) -> Vec<(usize, usize)> {
     ranges
 }
 
-fn token_parts(token: &Text) -> Option<(Text, u64, u64)> {
+fn token_parts(token: &str) -> Option<Revision> {
     let bytes = token.as_bytes();
     let ranges = parse_token_ranges(bytes);
     if ranges.len() != 4 {
@@ -233,285 +305,158 @@ fn token_parts(token: &Text) -> Option<(Text, u64, u64)> {
         Some(value) => value,
         None => return None,
     };
-    match Text::parse(f1) {
-        Ok(authority) => Some((authority, epoch, counter)),
-        Err(_) => None,
-    }
+    // The separators are ASCII and therefore both ends are boundaries.
+    let (_, suffix) = token.split_at(ranges[1].0);
+    let (authority, _) = suffix.split_at(f1.len());
+    Some(Revision {
+        authority: String::from(authority),
+        epoch,
+        counter,
+    })
 }
 
 impl Revision {
-    pub fn valid(&self) -> bool {
-        authority_valid(self.authority.as_bytes())
-            && self.epoch > 0
-            && self.epoch <= max_safe()
-            && self.counter <= max_safe()
+    /// Both numbers must be exact protocol integers (at most 2⁵³ − 1).
+    /// Epochs start at one. Authorities contain neither whitespace nor `:`.
+    pub fn new(authority: &str, epoch: u64, counter: u64) -> Result<Self, SourceError> {
+        if !authority_valid(authority.as_bytes())
+            || epoch == 0
+            || epoch > max_safe()
+            || counter > max_safe()
+        {
+            return Err(SourceError::InvalidRevision);
+        }
+        Ok(Self {
+            authority: String::from(authority),
+            epoch,
+            counter,
+        })
+    }
+
+    /// Revision namespace. Different authorities are never ordered.
+    pub fn authority(&self) -> &str {
+        &self.authority
+    }
+
+    /// Monotonic failover epoch.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Monotonic counter within this epoch.
+    pub fn counter(&self) -> u64 {
+        self.counter
     }
 
     /// Encode the reference codec `v1:<authority>:<epoch>:<counter>`.
-    pub fn token(&self) -> Option<Text> {
-        if !self.valid() {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"v1:");
-        bytes.extend_from_slice(self.authority.as_bytes());
-        bytes.push(b':');
-        bytes.extend_from_slice(&decimal_bytes(self.epoch));
-        bytes.push(b':');
-        bytes.extend_from_slice(&decimal_bytes(self.counter));
-        match Text::parse(&bytes) {
-            Ok(text) => Some(text),
-            Err(_) => None,
+    pub fn to_token(&self) -> SnapshotToken {
+        let mut token = String::from("v1:");
+        token.push_str(&self.authority);
+        token.push_str(":");
+        push_number(&mut token, self.epoch);
+        token.push_str(":");
+        push_number(&mut token, self.counter);
+        SnapshotToken(token)
+    }
+}
+
+impl core::str::FromStr for Revision {
+    type Err = SourceError;
+
+    fn from_str(token: &str) -> Result<Self, SourceError> {
+        match token_parts(token) {
+            Some(revision) => Ok(revision),
+            None => Err(SourceError::InvalidRevision),
         }
     }
+}
 
-    /// Decode a reference-codec token; any malformed input yields None.
-    pub fn parse_token(token: &Text) -> Option<Self> {
-        match token_parts(token) {
-            Some((authority, epoch, counter)) => Some(Self {
-                authority,
-                epoch,
-                counter,
-            }),
-            None => None,
+pub(crate) fn push_number(out: &mut String, mut value: u64) {
+    let mut digits = Vec::new();
+    let mut width = 0usize;
+    // A u64 has at most twenty decimal digits.
+    while width < 20 {
+        digits.push((value % 10) as usize);
+        value /= 10;
+        width += 1;
+        if value == 0 {
+            break;
         }
+    }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        let (_, rest) = "0123456789".split_at(digits[i]);
+        let (digit, _) = rest.split_at(1);
+        out.push_str(digit);
     }
 }
 
 impl Source {
-    /// Validate any supplied floor and return the opaque snapshot token the
-    /// response must carry. A current source ignores the floor (§3.5, §3.8)
-    /// but still ignores malformed floor strings because it computes every
-    /// snapshot from one current source.
-    pub fn fence(&self, floor: Option<&Text>) -> Result<Text, FenceError> {
-        match self {
-            Self::Current { token } => {
-                if token.is_empty() {
-                    return Err(FenceError::InvalidSource);
-                }
-                Ok(token.clone())
-            }
-            Self::Replica {
-                revision,
-                current_epoch,
-                retired,
-                floor_placeable,
-            } => {
-                if !revision.valid() {
-                    return Err(FenceError::InvalidSource);
-                }
-                // Validate a supplied floor before testing availability
-                // (§3.5, §3.8). An omitted floor is not a fault.
-                let parsed = match floor {
-                    None => None,
-                    Some(text) if text.is_empty() => None,
-                    Some(text) => match Revision::parse_token(text) {
-                        Some(value) => Some(value),
-                        None => return Err(FenceError::InvalidFloor),
-                    },
-                };
-                if *retired || revision.epoch < *current_epoch {
-                    return Err(FenceError::Unavailable);
-                }
-                if let Some(requested) = parsed {
-                    if requested.authority == revision.authority {
-                        if requested.epoch > revision.epoch {
-                            return Err(FenceError::Unavailable);
-                        }
-                        if *floor_placeable
-                            && requested.epoch == revision.epoch
-                            && requested.counter > revision.counter
-                        {
-                            return Err(FenceError::Unavailable);
-                        }
-                    }
-                    if !*floor_placeable && requested.authority == revision.authority {
-                        return Err(FenceError::Unavailable);
-                    }
-                }
-                match revision.token() {
-                    Some(token) => Ok(token),
-                    None => Err(FenceError::InvalidSource),
-                }
+    /// One current source: the host pins grants and descriptors together and
+    /// assigns the same token only to identical snapshots for this subject.
+    pub fn current(token: &str) -> Result<Self, SourceError> {
+        Ok(Self {
+            token: SnapshotToken::new(token)?,
+            replica: None,
+        })
+    }
+
+    /// Pin one replica. An older epoch is a valid but superseded source.
+    pub fn replica(
+        revision: Revision,
+        current_epoch: u64,
+        state: ReplicaState,
+    ) -> Result<Self, SourceError> {
+        if current_epoch < revision.epoch || current_epoch > max_safe() {
+            return Err(SourceError::InvalidEpoch);
+        }
+        let state = if revision.epoch < current_epoch {
+            ReplicaState::Retired
+        } else {
+            state
+        };
+        Ok(Self {
+            token: revision.to_token(),
+            replica: Some(Replica { revision, state }),
+        })
+    }
+
+    /// Check an untrusted `min_snapshot_token` and return the reply token.
+    /// A current source ignores the floor. A replica checks its syntax before
+    /// reporting availability, and compares counters only within an epoch.
+    pub fn fence(&self, floor: Option<&str>) -> Result<&SnapshotToken, FenceError> {
+        let Some(replica) = &self.replica else {
+            return Ok(&self.token);
+        };
+        if let Some(token) = floor
+            && !token.is_empty()
+        {
+            let Some(requested) = token_parts(token) else {
+                return Err(FenceError::InvalidFloor);
+            };
+            let revision = &replica.revision;
+            if requested.authority == revision.authority
+                && (requested.epoch > revision.epoch
+                    || requested.epoch == revision.epoch
+                        && (replica.state == ReplicaState::FloorUnplaceable
+                            || requested.counter > revision.counter))
+            {
+                return Err(FenceError::Unavailable);
             }
         }
-    }
-}
-
-/// Session-independent server-side shared proof cache key (§3.8). Every
-/// component must be present; `None` for any required component makes the
-/// answer `None`, which callers treat as a cache bypass rather than a hit.
-pub struct CacheKey {
-    pub service: Option<Text>,
-    pub descriptor_etag: Option<Text>,
-    pub authority: Option<Text>,
-    pub epoch: Option<u64>,
-    pub dependency_revision: Option<u64>,
-    pub principal: Option<Text>,
-    pub claims_digest: Option<Text>,
-    pub anchor: Option<crate::Name>,
-    pub profile: Option<Text>,
-}
-
-fn append_text_part(out: &mut Vec<u8>, text: &Text, label: &[u8]) {
-    out.push(b'|');
-    out.extend_from_slice(label);
-    out.push(b'=');
-    out.extend_from_slice(&decimal_bytes(text.as_bytes().len() as u64));
-    out.push(b':');
-    out.extend_from_slice(text.as_bytes());
-}
-
-impl CacheKey {
-    pub fn build(&self) -> Option<Text> {
-        let Some(service) = &self.service else {
-            return None;
-        };
-        let Some(etag) = &self.descriptor_etag else {
-            return None;
-        };
-        let Some(authority) = &self.authority else {
-            return None;
-        };
-        let Some(epoch) = self.epoch else {
-            return None;
-        };
-        let Some(dep) = self.dependency_revision else {
-            return None;
-        };
-        let Some(principal) = &self.principal else {
-            return None;
-        };
-        let Some(digest) = &self.claims_digest else {
-            return None;
-        };
-        let Some(anchor) = &self.anchor else {
-            return None;
-        };
-        let Some(profile) = &self.profile else {
-            return None;
-        };
-        let mut bytes = Vec::new();
-        append_text_part(&mut bytes, service, b"service");
-        append_text_part(&mut bytes, etag, b"etag");
-        append_text_part(&mut bytes, authority, b"authority");
-        append_number(&mut bytes, epoch);
-        append_number(&mut bytes, dep);
-        append_text_part(&mut bytes, principal, b"principal");
-        append_text_part(&mut bytes, digest, b"digest");
-        append_anchor(&mut bytes, anchor);
-        bytes.push(b'|');
-        bytes.extend_from_slice(profile.as_bytes());
-        match Text::parse(&bytes) {
-            Ok(text) => Some(text),
-            Err(_) => None,
+        if replica.state == ReplicaState::Retired {
+            return Err(FenceError::Unavailable);
         }
+        Ok(&self.token)
     }
-}
 
-fn append_number(out: &mut Vec<u8>, value: u64) {
-    out.push(b'|');
-    out.extend_from_slice(b"n=");
-    out.extend_from_slice(&decimal_bytes(value));
-    out.push(b';');
-}
-
-fn append_anchor(out: &mut Vec<u8>, name: &crate::Name) {
-    out.push(b'|');
-    out.extend_from_slice(b"anchor=");
-    out.extend_from_slice(&decimal_bytes(name.segments().len() as u64));
-    out.push(b':');
-    let mut i = 0;
-    while i < name.segments().len() {
-        let segment = &name.segments()[i];
-        out.extend_from_slice(&decimal_bytes(segment.as_bytes().len() as u64));
-        out.push(b':');
-        out.extend_from_slice(segment.as_bytes());
-        i += 1;
-    }
-}
-
-/// A response is stamped with the caller's session facts on every reply,
-/// including shared-cache hits. Shared entries never retain these fields.
-pub struct SharedProof {
-    pub snapshot_token: Option<Text>,
-    pub descriptor_etag: Text,
-    pub proof_expiry: Timestamp,
-}
-
-pub struct SessionStamp {
-    pub subject_context: Option<Text>,
-    pub snapshot_token: Option<Text>,
-    pub descriptor_etag: Option<Text>,
-    pub session_expiry: Timestamp,
-}
-
-fn choose_etag(session_etag: &Option<Text>, proof_etag: &Text) -> Text {
-    match session_etag {
-        Some(value) => {
-            if !value.is_empty() {
-                value.clone()
-            } else {
-                proof_etag.clone()
-            }
+    /// Check a proposed reply against both the pinned source and the request floor.
+    pub fn accepts(&self, floor: Option<&str>, sent: &str) -> bool {
+        match self.fence(floor) {
+            Ok(token) => token.as_str() == sent,
+            Err(_) => false,
         }
-        None => proof_etag.clone(),
-    }
-}
-
-fn is_empty_opt_text(value: &Option<Text>) -> bool {
-    match value {
-        Some(t) => t.is_empty(),
-        None => false,
-    }
-}
-
-pub fn restamp(
-    proof: &SharedProof,
-    session: &SessionStamp,
-) -> Option<(Text, Text, Text, Timestamp)> {
-    let subject = match &session.subject_context {
-        Some(value) => value,
-        None => return None,
-    };
-    let token = match &session.snapshot_token {
-        Some(value) => value,
-        None => return None,
-    };
-    if subject.is_empty() || token.is_empty() {
-        return None;
-    }
-    let etag = choose_etag(&session.descriptor_etag, &proof.descriptor_etag);
-    if etag.is_empty() || is_empty_opt_text(&proof.snapshot_token) {
-        return None;
-    }
-    let expires = proof.proof_expiry.earlier(session.session_expiry);
-    Some((subject.clone(), token.clone(), etag, expires))
-}
-
-/// A non-repeating token ID is required for Multi-Snapshot Clients unless the
-/// server uses monotonic revision tokens. A constant or repeated token must
-/// never be reused across revisions.
-pub fn non_repeating(seen: &[Text], candidate: &Text) -> bool {
-    if candidate.is_empty() {
-        return false;
-    }
-    let mut i = 0;
-    while i < seen.len() {
-        if seen[i] == *candidate {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Validate a snapshot token in a response: non-empty and, when a floor is
-/// present for a fenced replica, equal to what fencing answered.
-pub fn accept_snapshot(floor: Option<&Text>, source: &Source, sent: &Text) -> bool {
-    match source.fence(floor) {
-        Ok(token) => *sent == token,
-        Err(_) => false,
     }
 }
 
@@ -519,19 +464,8 @@ pub fn accept_snapshot(floor: Option<&Text>, source: &Source, sent: &Text) -> bo
 mod tests {
     use super::*;
 
-    fn t(value: &str) -> Text {
-        Text::from(value)
-    }
-
     fn ts(s: i64, n: u32) -> Timestamp {
         Timestamp::new(s, n).unwrap()
-    }
-
-    fn is_err(r: Result<Text, FenceError>, wanted: FenceError) -> bool {
-        match r {
-            Ok(_) => false,
-            Err(error) => error == wanted,
-        }
     }
 
     #[test]
@@ -541,7 +475,7 @@ mod tests {
         assert!(Timestamp::new(0, 1_000_000_000).is_none());
         let a = ts(-1, 999_999_999);
         let b = ts(0, 0);
-        assert!(a.millis() == -1);
+        assert!(a.as_millis() == -1);
         assert!(a.earlier(b) == a);
         assert!(b.earlier(a) == a);
         assert!(a.is_expired_at(a));
@@ -554,14 +488,10 @@ mod tests {
 
     #[test]
     fn reference_token_round_trips_and_rejects_malformed() {
-        let rev = Revision {
-            authority: t("authority-a"),
-            epoch: 1,
-            counter: 0,
-        };
-        let token = rev.token().unwrap();
-        assert_eq!(token.as_bytes(), b"v1:authority-a:1:0");
-        let parsed = Revision::parse_token(&token).unwrap();
+        let rev = Revision::new("authority-a", 1, 0).unwrap();
+        let token = rev.to_token();
+        assert_eq!(token.as_str(), "v1:authority-a:1:0");
+        let parsed = token.as_str().parse::<Revision>().unwrap();
         assert!(parsed.authority == rev.authority);
         assert_eq!(parsed.epoch, 1);
         assert_eq!(parsed.counter, 0);
@@ -581,180 +511,60 @@ mod tests {
             "v1:a:1:0 ",
             "v1:a\u{00a0}b:1:0",
         ] {
-            assert!(Revision::parse_token(&t(bad)).is_none(), "accepted {bad}");
+            assert!(bad.parse::<Revision>().is_err(), "accepted {bad}");
         }
     }
 
     #[test]
     fn current_source_ignores_floor_but_requires_token() {
-        let src = Source::Current {
-            token: t("v1:any:1:2"),
-        };
-        assert_eq!(
-            src.fence(Some(&t("garbage"))).unwrap().as_bytes(),
-            b"v1:any:1:2"
-        );
-        assert!(is_err(
-            Source::Current { token: t("") }.fence(None),
-            FenceError::InvalidSource
-        ));
+        let src = Source::current("v1:any:1:2").unwrap();
+        assert_eq!(src.fence(Some("garbage")).unwrap().as_str(), "v1:any:1:2");
+        assert_eq!(Source::current("").err(), Some(SourceError::EmptyToken));
     }
 
     #[test]
     fn replica_fencing_orders_floor_epoch_and_retirement() {
-        let rev = Revision {
-            authority: t("a"),
-            epoch: 2,
-            counter: 5,
-        };
-        let src = Source::Replica {
-            revision: rev.clone(),
-            current_epoch: 2,
-            retired: false,
-            floor_placeable: true,
-        };
-        assert_eq!(src.fence(None).unwrap().as_bytes(), b"v1:a:2:5");
+        use ReplicaState::{Active, FloorUnplaceable, Retired};
+        let revision = Revision::new("a", 2, 5).unwrap();
+        let source = |epoch, state| Source::replica(revision.clone(), epoch, state).unwrap();
+        let active = source(2, Active);
+        for floor in [
+            None,
+            Some(""),
+            Some("v1:a:2:5"),
+            Some("v1:a:2:4"),
+            Some("v1:a:1:1"),
+            Some("v1:other:9:9"),
+        ] {
+            assert_eq!(active.fence(floor).unwrap().as_str(), "v1:a:2:5");
+        }
+        for floor in ["v1:a:2:6", "v1:a:3:0"] {
+            assert_eq!(active.fence(Some(floor)), Err(FenceError::Unavailable));
+        }
         assert_eq!(
-            src.fence(Some(&t("v1:a:2:5"))).unwrap().as_bytes(),
-            b"v1:a:2:5"
+            source(2, FloorUnplaceable).fence(Some("v1:a:2:5")),
+            Err(FenceError::Unavailable)
         );
-        assert_eq!(
-            src.fence(Some(&t("v1:a:2:4"))).unwrap().as_bytes(),
-            b"v1:a:2:5"
-        );
-        assert!(is_err(
-            src.fence(Some(&t("v1:a:2:6"))),
-            FenceError::Unavailable
-        ));
-        assert_eq!(
-            src.fence(Some(&t("v1:a:1:1"))).unwrap().as_bytes(),
-            b"v1:a:2:5"
-        );
-        assert!(is_err(
-            src.fence(Some(&t("v1:a:3:0"))),
-            FenceError::Unavailable
-        ));
-        assert_eq!(
-            src.fence(Some(&t("v1:other:9:9"))).unwrap().as_bytes(),
-            b"v1:a:2:5"
-        );
-        assert!(is_err(
-            src.fence(Some(&t("v1:a:2:x"))),
-            FenceError::InvalidFloor
-        ));
-        let unplaceable = Source::Replica {
-            revision: rev.clone(),
-            current_epoch: 2,
-            retired: false,
-            floor_placeable: false,
-        };
-        assert!(is_err(
-            unplaceable.fence(Some(&t("v1:a:2:5"))),
-            FenceError::Unavailable
-        ));
-        let retired = Source::Replica {
-            revision: rev.clone(),
-            current_epoch: 2,
-            retired: true,
-            floor_placeable: true,
-        };
-        assert!(is_err(retired.fence(None), FenceError::Unavailable));
-        let superseded = Source::Replica {
-            revision: rev,
-            current_epoch: 3,
-            retired: false,
-            floor_placeable: true,
-        };
-        assert!(is_err(superseded.fence(None), FenceError::Unavailable));
-        let empty = Source::Replica {
-            revision: Revision {
-                authority: t(""),
-                epoch: 1,
-                counter: 0,
-            },
-            current_epoch: 1,
-            retired: false,
-            floor_placeable: true,
-        };
-        assert!(is_err(empty.fence(None), FenceError::InvalidSource));
+        for replica in [source(2, Retired), source(3, Active)] {
+            assert_eq!(replica.fence(None), Err(FenceError::Unavailable));
+            assert_eq!(
+                replica.fence(Some("v1:a:2:x")),
+                Err(FenceError::InvalidFloor)
+            );
+        }
+        assert!(Revision::new("", 1, 0).is_err());
     }
 
     #[test]
-    fn cache_key_requires_every_component_and_is_session_independent() {
-        let service = t("widgets.example");
-        let etag = t("e");
-        let authority = t("a");
-        let principal = t("alice");
-        let digest = t("d");
-        let anchor = crate::Name::parse(b"companies/A").unwrap();
-        let key = CacheKey {
-            service: Some(service.clone()),
-            descriptor_etag: Some(etag.clone()),
-            authority: Some(authority.clone()),
-            epoch: Some(1),
-            dependency_revision: Some(2),
-            principal: Some(principal.clone()),
-            claims_digest: Some(digest.clone()),
-            anchor: Some(anchor.clone()),
-            profile: Some(t("ScopedClaims")),
-        };
-        let first = key.build().unwrap();
-        let second = key.build().unwrap();
-        assert!(first == second);
-        let missing = CacheKey {
-            service: None,
-            descriptor_etag: Some(etag),
-            authority: Some(authority),
-            epoch: Some(1),
-            dependency_revision: Some(2),
-            principal: Some(principal),
-            claims_digest: Some(digest),
-            anchor: Some(anchor),
-            profile: Some(t("ScopedClaims")),
-        };
-        assert!(missing.build().is_none());
-        let _ = missing;
-    }
-
-    #[test]
-    fn shared_proofs_are_restamped_with_session_facts() {
-        let proof = SharedProof {
-            snapshot_token: Some(t("v1:a:1:1")),
-            descriptor_etag: t("etag"),
-            proof_expiry: ts(100, 0),
-        };
-        let subject = t("alice/session");
-        let token = t("fresh-token");
-        let session = SessionStamp {
-            subject_context: Some(subject.clone()),
-            snapshot_token: Some(token.clone()),
-            descriptor_etag: Some(t("etag")),
-            session_expiry: ts(50, 0),
-        };
-        let (subj, tok, etag, exp) = restamp(&proof, &session).unwrap();
-        assert!(subj == subject);
-        assert!(tok == token);
-        assert_eq!(etag.as_bytes(), b"etag");
-        assert!(exp == ts(50, 0));
-    }
-
-    #[test]
-    fn duplicate_detection_and_acceptance() {
-        let seen = [t("a"), t("b")];
-        assert!(!non_repeating(&seen, &t("a")));
-        assert!(non_repeating(&seen, &t("c")));
-        assert!(!non_repeating(&seen, &t("")));
-        let source = Source::Replica {
-            revision: Revision {
-                authority: t("a"),
-                epoch: 1,
-                counter: 2,
-            },
-            current_epoch: 1,
-            retired: false,
-            floor_placeable: true,
-        };
-        assert!(accept_snapshot(None, &source, &t("v1:a:1:2")));
-        assert!(!accept_snapshot(None, &source, &t("v1:a:1:3")));
+    fn revision_constructors_check_both_protocol_integer_bounds() {
+        for epoch in [0, 1 << 53, u64::MAX] {
+            assert!(Revision::new("auth", epoch, 0).is_err());
+        }
+        for counter in [1 << 53, u64::MAX] {
+            assert!(Revision::new("auth", 1, counter).is_err());
+        }
+        let max = (1 << 53) - 1;
+        let token = Revision::new("auth", max, max).unwrap().to_token();
+        assert_eq!(token.as_str(), "v1:auth:9007199254740991:9007199254740991");
     }
 }

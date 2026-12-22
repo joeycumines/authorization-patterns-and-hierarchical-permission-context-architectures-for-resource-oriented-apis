@@ -1,105 +1,146 @@
 module
-public import AuthzProof.Context
-public import AuthzProof.FreshnessLaws
-import AuthzProof.KernelReduction
+public import AuthzProof.Evidence
 
-/-! Permission-context wire codecs (§§3.5–3.8): explicit protobuf and
-    ProtoJSON encodings, accepted round trips, early size/UTF-8/malformed
-    refusals and concrete wire error reductions. Reductions invoke the
-    generated public codec entry points directly. -/
+/-! §§3.5–3.6. A cell is classified from rules that apply throughout it.
+    The projection reserves DENY for a final forbid or absence of a possible
+    permit, and reserves ALLOW for a sure permit with no possible forbid. -/
 @[expose] public section
-open Aeneas.Bounded authz
+open Aeneas.Bounded authz core.slice.iter
 namespace AuthzProof.ContextLaws
-open AuthzProof
-set_option maxRecDepth 10000
-set_option maxHeartbeats 4000000
 
-theorem decode_protobuf_malformed_wire (input : Slice Std.U8)
-    (hsize : input.val.length ≤ 4194304)
-    (hbad : ∃ e, wire.decode input wire.Frame.Message = .ok (.Err e)) :
-    context.decode_response_protobuf input = .ok (.Err .MalformedWire) := by
-  obtain ⟨e, hdec⟩ := hbad
-  unfold context.decode_response_protobuf
-  have hnot : ¬ (Slice.len input > (⟨4194304, by decide⟩ : Std.Usize)) := by
-    show ¬ (4194304 : Nat) < input.val.length
-    omega
-  simp only [hnot, ite_false, bind_ok, hdec]
+def AllowsScoped (mode : context.Projection) (requested : context.Profile) : Prop :=
+  requested = .ScopedClaims ∧ ∃ budget, mode = .Indexed .ScopedClaims budget
 
-private def bytesOf (bytes : List Nat)
-    (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : Slice Std.U8 :=
-  (Str.ofBytes bytes fits byteRange).bytes
+theorem negotiate_exact (max requested : context.Profile) :
+    ∃ p, context.Profile.negotiate max requested = .ok p ∧
+      (p = .ScopedClaims ↔ max = .ScopedClaims ∧ requested = .ScopedClaims) ∧
+      (p = .GrantShaped ↔ ¬ (max = .ScopedClaims ∧ requested = .ScopedClaims)) := by
+  cases max <;> cases requested <;> exact ⟨_,rfl,by simp,by simp⟩
 
-private def txt (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes fits byteRange).bytes
+theorem profile_exact (mode : context.Projection) (requested : context.Profile) :
+    ∃ p, context.Projection.profile mode requested = .ok p ∧
+      (p = .ScopedClaims ↔ AllowsScoped mode requested) ∧
+      (p = .GrantShaped ↔ ¬ AllowsScoped mode requested) := by
+  cases mode with
+  | Declarations | Direct => exact ⟨_,rfl,by simp [AllowsScoped],by simp [AllowsScoped]⟩
+  | Indexed max budget =>
+    obtain ⟨p,run,scopedLaw,grant⟩ := negotiate_exact max requested
+    exact ⟨p,run,by simpa [AllowsScoped, and_comm] using scopedLaw,
+      by simpa [AllowsScoped, and_comm] using grant⟩
 
-private def sampleTs : freshness.Timestamp :=
-  ⟨UScalar.hcast .I64 (⟨100, by decide⟩ : Std.U64),
-   UScalar.cast .U32 (⟨0, by decide⟩ : Std.U64)⟩
+def Sure (rule : policy.Rule) : Prop :=
+  rule.predicate = none ∧ rule.may_error = false
 
-private def sampleResponse : context.Response :=
-  ⟨⟨txt [97, 46, 105, 111], txt [101], txt [115], txt [116], sampleTs⟩,
-   .GrantShaped, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨0, by decide⟩⟩
+def CandidatePermit (rule : policy.Rule) : Prop := rule.effect = .Permit
+def SurePermit (rule : policy.Rule) : Prop := CandidatePermit rule ∧ Sure rule
+def CandidateForbid (rule : policy.Rule) : Prop := rule.effect = .Forbid
+def FinalForbid (rule : policy.Rule) : Prop := CandidateForbid rule ∧ Sure rule ∧ rule.final_rule = true
 
-private def expectedProtobuf : List Nat :=
-  [10, 4, 97, 46, 105, 111, 18, 1, 101, 26, 1, 115, 34, 1, 116,
-   42, 2, 8, 100, 48, 1]
+def Has (rules : List policy.Rule) (key : Str) (scope : name.Name) (P : policy.Rule → Prop) : Prop :=
+  ∃ r ∈ rules, Matches r key scope ∧ P r
 
-private theorem encode_protobuf_reduce :
-    context.encode_response_protobuf sampleResponse =
-      .ok (bytesOf expectedProtobuf) := rfl
+def CellVerdict (rules : List policy.Rule) (key : Str) (scope : name.Name) : context.Kind → Prop
+  | .Allow => Has rules key scope SurePermit ∧ ¬ Has rules key scope CandidateForbid
+  | .Deny => Has rules key scope FinalForbid ∨ ¬ Has rules key scope CandidatePermit
+  | .Conditional => Has rules key scope CandidatePermit ∧ ¬ Has rules key scope FinalForbid ∧
+      (¬ Has rules key scope SurePermit ∨ Has rules key scope CandidateForbid)
 
-private theorem decode_protobuf_round_trip :
-    context.decode_response_protobuf (bytesOf expectedProtobuf) =
-      .ok (.Ok sampleResponse) := rfl
+def Flags := Bool × Bool × Bool × Bool
 
-private def expectedJsonBytes : List Nat := [
-    123, 34, 115, 101, 114, 118, 105, 99, 101, 34, 58, 34, 97, 46, 105, 111,
-    34, 44, 34, 100, 101, 115, 99, 114, 105, 112, 116, 111, 114, 69, 116, 97,
-    103, 34, 58, 34, 101, 34, 44, 34, 115, 117, 98, 106, 101, 99, 116, 67,
-    111, 110, 116, 101, 120, 116, 73, 100, 34, 58, 34, 115, 34, 44, 34, 115,
-    110, 97, 112, 115, 104, 111, 116, 84, 111, 107, 101, 110, 34, 58, 34, 116,
-    34, 44, 34, 101, 120, 112, 105, 114, 101, 84, 105, 109, 101, 34, 58, 34,
-    49, 57, 55, 48, 45, 48, 49, 45, 48, 49, 84, 48, 48, 58, 48, 49,
-    58, 52, 48, 90, 34, 44, 34, 112, 114, 111, 102, 105, 108, 101, 34, 58,
-    34, 80, 82, 79, 70, 73, 76, 69, 95, 71, 82, 65, 78, 84, 95, 83,
-    72, 65, 80, 69, 68, 34, 44, 34, 107, 101, 121, 83, 101, 116, 115, 34,
-    58, 91, 93, 44, 34, 99, 111, 110, 116, 101, 120, 116, 115, 34, 58, 91,
-    93, 125
-]
+private def Recorded (key : Str) (scope : name.Name) (rules : List policy.Rule) (flags : Flags) : Prop :=
+  (flags.1 = true ↔ Has rules key scope CandidatePermit) ∧
+  (flags.2.1 = true ↔ Has rules key scope SurePermit) ∧
+  (flags.2.2.1 = true ↔ Has rules key scope CandidateForbid) ∧
+  (flags.2.2.2 = true ↔ Has rules key scope FinalForbid)
 
-private theorem encode_protojson_reduce :
-    context.encode_response_protojson sampleResponse =
-      .ok (bytesOf expectedJsonBytes) := rfl
+private theorem has_last (rules : List policy.Rule) (key : Str) (scope : name.Name)
+    (r : policy.Rule) (P : policy.Rule → Prop) :
+    Has (rules ++ [r]) key scope P ↔ Has rules key scope P ∨ Matches r key scope ∧ P r := by
+  simp [Has]
 
-kernel_reduction decode_protojson_round_trip :
-    context.decode_response_protojson (bytesOf expectedJsonBytes) =
-      Result.ok (.Ok sampleResponse)
+private abbrev CellStep (key : Str) (scope : name.Name) (state : Iter policy.Rule × Flags) :=
+  context.cell_kind_loop.body key scope state.1 state.2.1 state.2.2.1 state.2.2.2.1 state.2.2.2.2
 
-private theorem decode_protobuf_truncated_reduce :
-    context.decode_response_protobuf (bytesOf [10, 5, 97]) =
-      .ok (.Err .MalformedWire) := rfl
+private theorem one_rule (key : Str) (scope : name.Name) (before after : List policy.Rule)
+    (r : policy.Rule) (flags : Flags) (recorded : Recorded key scope before flags) :
+    ∃ out, CellStep key scope (⟨r :: after⟩, flags) = .ok (.cont (⟨after⟩, out)) ∧
+      Recorded key scope (before ++ [r]) out := by
+  have selects := Evidence.selects textEquality r key
+  obtain ⟨covered,run,cover⟩ := prefixTest r.scope scope
+  have skip (no : ¬ Matches r key scope)
+      (step : CellStep key scope (⟨r :: after⟩, flags) = .ok (.cont (⟨after⟩, flags))) :
+      ∃ out, CellStep key scope (⟨r :: after⟩, flags) = .ok (.cont (⟨after⟩, out)) ∧
+        Recorded key scope (before ++ [r]) out :=
+    ⟨flags,step,by simpa only [Recorded,has_last,no,false_and,or_false] using recorded⟩
+  by_cases named : key ∈ r.keys.val
+  · cases covered
+    · apply skip (fun h => Bool.false_ne_true (cover.mpr h.1))
+      rcases flags with ⟨_,_,_,_⟩
+      simp [CellStep,context.cell_kind_loop.body,IteratorSliceIter.next_cons,
+        alloc.string.String.deref,alloc.string.String.as_str,selects,named,run]
+    · have applies : Matches r key scope := ⟨cover.mp rfl,named⟩
+      rcases flags with ⟨permit,sure,forbid,finalForbid⟩
+      rcases recorded with ⟨p,s,f,ff⟩
+      simp only [CellStep,context.cell_kind_loop.body,IteratorSliceIter.next_cons,bind_ok,
+        alloc.string.String.deref,alloc.string.String.as_str,selects,named,decide_true,
+        ite_true,run]
+      cases effect : r.effect <;> cases pred : r.predicate <;>
+        cases err : r.may_error <;> cases final : r.final_rule <;>
+        simp [context.add_evidence,effect,pred,err,final,core.option.Option.is_none,
+          Recorded,has_last,applies,Sure,CandidatePermit,SurePermit,CandidateForbid,FinalForbid,p,s,f,ff]
+  · apply skip (fun h => named h.2)
+    rcases flags with ⟨_,_,_,_⟩
+    simp [CellStep,context.cell_kind_loop.body,IteratorSliceIter.next_cons,
+      alloc.string.String.deref,alloc.string.String.as_str,selects,named]
 
-private theorem decode_protojson_invalid_utf8_reduce :
-    context.decode_response_protojson (bytesOf [255]) =
-      .ok (.Err .MalformedWire) := rfl
+private theorem gather (key : Str) (scope : name.Name) (after before : List policy.Rule)
+    (flags : Flags) (ok : Recorded key scope before flags) :
+    ∃ ticks out, ticks ≤ after.length + 1 ∧
+      Runs (CellStep key scope) (⟨after⟩,flags) ticks (.ok out) ∧ Recorded key scope (before ++ after) out := by
+  induction after generalizing before flags with
+  | nil => exact ⟨1,flags,Nat.le_refl _,.done (by rcases flags with ⟨_,_,_,_⟩;rfl),by simpa using ok⟩
+  | cons r rest ih =>
+    obtain ⟨middle,step,law⟩ := one_rule key scope before rest r flags ok
+    obtain ⟨ticks,out,limit,run,recorded⟩ := ih (before ++ [r]) middle law
+    exact ⟨ticks+1,out,by simp;omega,.cont step run,by simpa using recorded⟩
 
-private theorem decode_protobuf_unknown_profile_reduce :
-    context.decode_response_protobuf
-      (bytesOf [10, 4, 97, 46, 105, 111, 18, 1, 101, 26, 1, 115, 34, 1, 116,
-        42, 2, 8, 100, 48, 3]) =
-      .ok (.Err .UnknownProfile) := rfl
+private theorem finish (key : Str) (scope : name.Name) (rules : List policy.Rule)
+    (flags : Flags) (recorded : Recorded key scope rules flags) :
+    ∃ k, context.classify flags.1 flags.2.1 flags.2.2.1 flags.2.2.2 = .ok k ∧
+      CellVerdict rules key scope k := by
+  have sureIsPermit : Has rules key scope SurePermit → Has rules key scope CandidatePermit :=
+    fun ⟨r,mem,applies,yes⟩ => ⟨r,mem,applies,yes.1⟩
+  have finalIsForbid : Has rules key scope FinalForbid → Has rules key scope CandidateForbid :=
+    fun ⟨r,mem,applies,yes⟩ => ⟨r,mem,applies,yes.1⟩
+  rcases flags with ⟨permit,sure,forbid,finalForbid⟩
+  rcases recorded with ⟨p,s,f,ff⟩
+  cases permit <;> cases sure <;> cases forbid <;> cases finalForbid <;>
+    simp only [context.classify,ite_true,ite_false,Bool.false_eq_true,Result.ok.injEq] <;>
+    simp only [CellVerdict,← p,← s,← f,← ff] at sureIsPermit finalIsForbid ⊢ <;> simp_all
 
-private theorem decode_protobuf_missing_timestamp_reduce :
-    context.decode_response_protobuf
-      (bytesOf [10, 4, 97, 46, 105, 111, 18, 1, 101, 26, 1, 115, 34, 1, 116, 48, 1]) =
-      .ok (.Err .MalformedWire) := rfl
+theorem cell_kind_exact (rules : Slice policy.Rule) (key : Str) (scope : name.Name) :
+    ∃ k, context.cell_kind rules key scope = .ok k ∧ CellVerdict rules.val key scope k := by
+  obtain ⟨_,out,limit,run,ok⟩ := gather key scope rules.val [] (false,false,false,false)
+    (by simp [Recorded,Has])
+  rcases out with ⟨p,s,f,ff⟩
+  have scan : context.cell_kind_loop ⟨rules.val⟩ key scope false false false false = .ok (p,s,f,ff) :=
+    run.iterate_eq limit
+  obtain ⟨k,call,law⟩ := finish key scope rules.val (p,s,f,ff) ok
+  exact ⟨k,by simp [context.cell_kind,into_iter_eq_ok,scan,call],law⟩
 
-#print axioms encode_protobuf_reduce
-#print axioms decode_protobuf_round_trip
-#print axioms encode_protojson_reduce
-#print axioms decode_protojson_round_trip
-#print axioms decode_protobuf_truncated_reduce
+theorem CellVerdict.unique {rules key scope a b}
+    (ha : CellVerdict rules key scope a) (hb : CellVerdict rules key scope b) : a = b := by
+  have permit : Has rules key scope SurePermit → Has rules key scope CandidatePermit :=
+    fun ⟨r,m,h,w⟩ => ⟨r,m,h,w.1⟩
+  have forbid : Has rules key scope FinalForbid → Has rules key scope CandidateForbid :=
+    fun ⟨r,m,h,w⟩ => ⟨r,m,h,w.1⟩
+  cases a <;> cases b <;> simp only [CellVerdict] at ha hb <;> first | rfl | grind
 
+theorem cell_kind_iff (rules : Slice policy.Rule) (key : Str) (scope : name.Name) (k : context.Kind) :
+    context.cell_kind rules key scope = .ok k ↔ CellVerdict rules.val key scope k := by
+  obtain ⟨out,run,law⟩ := cell_kind_exact rules key scope
+  rw [run,Result.ok.injEq]
+  exact ⟨fun e => e ▸ law,law.unique⟩
+
+#print axioms cell_kind_iff
 end AuthzProof.ContextLaws

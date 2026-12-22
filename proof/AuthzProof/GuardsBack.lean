@@ -15,13 +15,13 @@ open Triple GuardRules RequestTree GuardsSplit GuardsStand GuardsWrite
 open GuardsTotal (Members)
 
 /-- The rest of a path writes something through this field, given the places `A` it can write from. -/
-def On (A : Place → Prop) (m : guards.Member) : Prop := m.child = none ∨ ∃ c, m.child = some c ∧ A (into m c)
+def On (A : Place → Prop) (m : descriptor.WriteField) : Prop := m.child = none ∨ ∃ c, m.child = some c ∧ A (into m c)
 
 section
-variable (ms : List Members) (clears : Bool) (t : name.Text) (A : Place → Prop)
+variable (ms : List Members) (clears : Bool) (t : Str) (A : Place → Prop)
 
 /-- The segment sets field `k` of message type `i`. -/
-def Sets (i k : Nat) (m : guards.Member) : Prop := Holds ms i k m ∧ Names t m ∧ m.output_only = false
+def Sets (i k : Nat) (m : descriptor.WriteField) : Prop := Holds ms i k m ∧ Names t m ∧ m.excluded = false
 
 def Naming (i k : Nat) : Prop := ∃ m, Holds ms i k m ∧ Names t m
 def Passing (i k : Nat) : Prop :=
@@ -68,14 +68,14 @@ theorem back_iff {ms clears t rest before} {A : Place → Prop}
 /-! ## What the segments from some point on record -/
 
 /-- Split so that the first segment after `before` is the one that records. -/
-def From (ts : List name.Text) (n : Nat) (P : List name.Text → name.Text → List name.Text → Prop) : Prop :=
+def From (ts : List Str) (n : Nat) (P : List Str → Str → List Str → Prop) : Prop :=
   ∃ before t after, ts = before ++ t :: after ∧ n ≤ before.length ∧ P before t after
 
 theorem from_end {ts P} : ¬ From ts ts.length P := by
   rintro ⟨b, t, a, e, le, _⟩
   rw [e] at le; simp at le; omega
 
-theorem from_back {ts : List name.Text} {n t P} (at_n : ts[n]? = some t) :
+theorem from_back {ts : List Str} {n t P} (at_n : ts[n]? = some t) :
     From ts n P ↔ From ts (n + 1) P ∨ P (ts.take n) t (ts.drop (n + 1)) := by
   obtain ⟨lt, e⟩ := List.getElem?_eq_some_iff.mp at_n
   have split : ts = ts.take n ++ t :: ts.drop (n + 1) := by rw [← e, List.getElem_cons_drop, List.take_append_drop]
@@ -94,9 +94,9 @@ theorem from_back {ts : List name.Text} {n t P} (at_n : ts[n]? = some t) :
 
 section
 variable (ms : List Members) (clears : Bool)
-def FieldAt (i j : Nat) (before : List name.Text) (t : name.Text) (after : List name.Text) : Prop :=
+def FieldAt (i j : Nat) (before : List Str) (t : Str) (after : List Str) : Prop :=
   Stands ms before (.message i) ∧ ∃ k, Records ms clears t (fun q => Writes ms clears after q) i k j
-def EmptyAt (j : Nat) (before : List name.Text) (t : name.Text) (_ : List name.Text) : Prop :=
+def EmptyAt (j : Nat) (before : List Str) (t : Str) (_ : List Str) : Prop :=
   ∃ i, Stands ms before (.message i) ∧ ∃ k, Empties ms clears t i k j
 end
 

@@ -23,21 +23,27 @@ theorem negotiate_comm (a b : context.Profile) :
     context.Profile.negotiate a b = context.Profile.negotiate b a := by
   cases a <;> cases b <;> rfl
 
+private theorem exceeds_wire_limit (bytes : Slice Std.U8) (h : bytes.val.length > 4194304) :
+    (⟨4194304, by decide⟩ : Std.Usize) < bytes.len := by
+  have := bytes.len_val
+  change 4194304 < bytes.len.val
+  omega
+
 theorem decode_protobuf_too_large (bytes : Slice Std.U8) (h : bytes.val.length > 4194304) :
-    context.decode_response_protobuf bytes = .ok (.Err .TooLarge) := by
-  unfold context.decode_response_protobuf
-  have hgt : (⟨4194304, by decide⟩ : Std.Usize) < bytes.len := by
-    show (4194304 : Nat) < bytes.val.length
-    exact h
-  simp [hgt]
+    context.codec.Response.decode_protobuf bytes = .ok (.Err .TooLarge) := by
+  simp [context.codec.Response.decode_protobuf, exceeds_wire_limit bytes h]
 
 theorem decode_protojson_too_large (bytes : Slice Std.U8) (h : bytes.val.length > 4194304) :
-    context.decode_response_protojson bytes = .ok (.Err .TooLarge) := by
-  unfold context.decode_response_protojson
-  have hgt : (⟨4194304, by decide⟩ : Std.Usize) < bytes.len := by
-    show (4194304 : Nat) < bytes.val.length
-    exact h
-  simp [hgt]
+    context.codec.Response.decode_protojson bytes = .ok (.Err .TooLarge) := by
+  simp [context.codec.Response.decode_protojson, exceeds_wire_limit bytes h]
+
+theorem query_protobuf_too_large (bytes : Slice Std.U8) (h : bytes.val.length > 4194304) :
+    context.codec.Query.decode_protobuf bytes = .ok (.Err .TooLarge) := by
+  simp [context.codec.Query.decode_protobuf, exceeds_wire_limit bytes h]
+
+theorem query_protojson_too_large (bytes : Slice Std.U8) (h : bytes.val.length > 4194304) :
+    context.codec.Query.decode_protojson bytes = .ok (.Err .TooLarge) := by
+  simp [context.codec.Query.decode_protojson, exceeds_wire_limit bytes h]
 
 theorem classify_exact (permit sure forbid finalForbid : Bool) :
     ∃ k, context.classify permit sure forbid finalForbid = .ok k ∧
@@ -51,8 +57,8 @@ theorem classify_exact (permit sure forbid finalForbid : Bool) :
 
 section
 private def txt (bytes : List Nat) (fits : bytes.length < UScalarTy.Usize.size := by decide)
-    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : name.Text :=
-  (Str.ofBytes bytes fits byteRange).bytes
+    (byteRange : ∀ x ∈ bytes, x < 256 := by decide) : Str :=
+  Str.ofBytes bytes fits byteRange
 
 private theorem negotiate_grant_reduce :
     context.Profile.negotiate .ScopedClaims .GrantShaped = .ok .GrantShaped := rfl
@@ -62,10 +68,8 @@ private theorem negotiate_scoped_reduce :
 
 -- UTF-16 order: U+10000 (surrogate 0xD800) sorts before U+E000 (0xE000),
 -- even though UTF-8 byte 0xF0 > 0xEE.
-private def u10000 : Slice Std.U8 :=
-  ⟨[⟨0xF0, by decide⟩, ⟨0x90, by decide⟩, ⟨0x80, by decide⟩, ⟨0x80, by decide⟩], by decide⟩
-private def ue000 : Slice Std.U8 :=
-  ⟨[⟨0xEE, by decide⟩, ⟨0x80, by decide⟩, ⟨0x80, by decide⟩], by decide⟩
+private def u10000 : Str := txt [0xF0, 0x90, 0x80, 0x80]
+private def ue000 : Str := txt [0xEE, 0x80, 0x80]
 
 private theorem utf16_surrogate_order_reduce :
     context.utf16_compare u10000 ue000 = .ok .lt := rfl
@@ -84,7 +88,7 @@ private def sampleResponse : context.Response :=
     contexts := ⟨[], by decide⟩,
     discarded := ⟨0, by decide⟩ }
 
-#reduce context.encode_response_protobuf sampleResponse
+#reduce context.codec.Response.encode_protobuf sampleResponse
 
 #print axioms negotiate_total
 #print axioms negotiate_non_widening

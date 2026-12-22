@@ -54,23 +54,32 @@ theorem Unreadable.of {input after : Bytes} {n w} (tag : Tagged input n w after)
   obtain ⟨rfl, rfl, rfl⟩ := tag.unique t; exact ⟨h3, h4, no⟩
 
 /-- What the cuts before a payload leave. -/
-theorem header {bytes : Slice Std.U8} {off stop st : Std.Usize} {A B C : Slice Std.U8 × Slice Std.U8} {v : Std.Usize × Std.U64}
-    {m : Std.U64} (hA : stop.val ≤ bytes.val.length ∧ A.1.val = bytes.val.take stop.val ∧ A.2.val = bytes.val.drop stop.val)
-    (hB : off.val ≤ A.1.val.length ∧ B.1.val = A.1.val.take off.val ∧ B.2.val = A.1.val.drop off.val)
-    (ht : Field.Tag B.2.val (.Ok v))
-    (hC : v.1.val ≤ B.2.val.length ∧ C.1.val = B.2.val.take v.1.val ∧ C.2.val = B.2.val.drop v.1.val)
+theorem window {bytes : Bytes} {off stop size : Nat} {tail contents : Bytes}
+    (suffix : tail = bytes.drop off) (count : size + off = stop) (body : contents = tail.take size) :
+    contents = win bytes off stop := by
+  rw [body, suffix, List.take_drop, Nat.add_comm, count, win]
+
+theorem header {bytes : Slice Std.U8} {off stop size st : Std.Usize} {A B C : Slice Std.U8 × Slice Std.U8} {v : Std.Usize × Std.U64}
+    {m : Std.U64} (hA : off.val ≤ bytes.val.length ∧ A.1.val = bytes.val.take off.val ∧ A.2.val = bytes.val.drop off.val)
+    (sizeEq : size.val + off.val = stop.val)
+    (hB : size.val ≤ A.2.val.length ∧ B.1.val = A.2.val.take size.val ∧ B.2.val = A.2.val.drop size.val)
+    (ht : Field.Tag B.1.val (.Ok v))
+    (hC : v.1.val ≤ B.1.val.length ∧ C.1.val = B.1.val.take v.1.val ∧ C.2.val = B.1.val.drop v.1.val)
     (hm : m.val = v.2.val % 8) (hst : st.val = off.val + v.1.val) :
     stop.val ≤ bytes.val.length ∧ st.val ≤ stop.val ∧ C.2.val = win bytes.val st.val stop.val ∧
       ∀ k : Std.U64, k.val = v.2.val / 8 → Tagged (win bytes.val off.val stop.val) (UScalar.cast .U32 k).val
         (UScalar.cast .U8 m).val (win bytes.val st.val stop.val) := by
-  have b : B.2.val = win bytes.val off.val stop.val := by rw [hB.2.2, hA.2.1]; rfl
-  have len := win_length (off := off.val) hA.1
+  have b := window hA.2.2 sizeEq hB.2.1
+  have fits : stop.val ≤ bytes.val.length := by
+    have inside := hB.1
+    rw [hA.2.2, List.length_drop] at inside
+    have := hA.1
+    omega
+  have len := win_length (off := off.val) fits
   have c : C.2.val = win bytes.val st.val stop.val := by rw [hC.2.2, b, win_drop, hst]
   have le := hC.1
-  have inside := hB.1
-  rw [hA.2.1, List.length_take] at inside
   rw [b, len] at le
-  refine ⟨hA.1, by omega, c, fun k hk => ?_⟩
+  refine ⟨fits, by omega, c, fun k hk => ?_⟩
   cases ht with
   | valid spelling header =>
     obtain ⟨w, lo, hi⟩ := header
@@ -104,10 +113,11 @@ theorem occurrence_any (bytes : Slice Std.U8) (off stop : Std.Usize) :
   have length : ∀ b, ⦃⌜True⌝⦄ wire.length b ⦃⇓? r => ⌜Field.Length b.val r⌝⦄ :=
     fun b => partial_iff.mpr fun _ r e => (Field.length_iff b r).mp e
   unfold request.binary.occurrence
-  returned [slice_split_any, tag, length, word_any]
+  mvcgen [-Triple.add_spec, -Triple.sub_spec, -Triple.split_at_spec,
+    add_any, minus_any, slice_split_any, tag, length, word_any]
   all_goals try exact trivial
-  · rename_i A hA B hB q v eq ht C hC m hm st bd enc hst p pq ep hl s1 hs1 k hk e he
-    obtain ⟨fits, le, c, tagged⟩ := header hA hB ht hC hm hst
+  · rename_i A hA size count B hB q v eq ht C hC m hm st bd enc hst p pq ep hl s1 hs1 k hk e he
+    obtain ⟨fits, le, c, tagged⟩ := header hA count hB ht hC hm hst
     have enc := congrArg UScalar.val enc
     cases hl with
     | @valid w' n' spelled room =>
@@ -121,8 +131,8 @@ theorem occurrence_any (bytes : Slice Std.U8) (off stop : Std.Usize) :
         · rw [win_drop, ← hs1]; exact win_split (by dsimp only; omega) (by dsimp only; omega)
       · dsimp only; intro h; rw [enc] at h; simp at h
       · intro h; exact (h enc).elim
-  · rename_i A hA B hB q v eq ht C hC m hm st bd enc hst p err ep hl
-    obtain ⟨fits, le, c, tagged⟩ := header hA hB ht hC hm hst
+  · rename_i A hA size count B hB q v eq ht C hC m hm st bd enc hst p err ep hl
+    obtain ⟨fits, le, c, tagged⟩ := header hA count hB ht hC hm hst
     have enc : _ = 2 := congrArg UScalar.val enc
     rw [c] at hl
     have k : ∃ k : Std.U64, k.val = v.2.val / 8 := ⟨⟨v.2.val / 8, by have := v.2.bound; omega⟩, rfl⟩
@@ -130,20 +140,20 @@ theorem occurrence_any (bytes : Slice Std.U8) (off stop : Std.Usize) :
     have t := tagged k hk
     rw [enc] at t
     exact .of t (by decide) (by decide) (unsized hl)
-  · rename_i A hA B hB q v eq ht C hC m hm st bd enc hst k hk e he
-    obtain ⟨fits, le, c, tagged⟩ := header hA hB ht hC hm hst
+  · rename_i A hA size count B hB q v eq ht C hC m hm st bd enc hst k hk e he
+    obtain ⟨fits, le, c, tagged⟩ := header hA count hB ht hC hm hst
     have enc : _ = 3 := congrArg UScalar.val enc
     refine ⟨_, tagged k hk, fits, .inl rfl, by dsimp only; omega, by dsimp only; omega, fun h => ?_, fun _ => ⟨he, rfl⟩,
       fun _ h => (h enc).elim⟩
     rw [enc] at h; cases h
-  · rename_i A hA B hB q v eq ht C hC m hm st bd enc hst k hk e he
-    obtain ⟨fits, le, c, tagged⟩ := header hA hB ht hC hm hst
+  · rename_i A hA size count B hB q v eq ht C hC m hm st bd enc hst k hk e he
+    obtain ⟨fits, le, c, tagged⟩ := header hA count hB ht hC hm hst
     have enc : _ = 4 := congrArg UScalar.val enc
     refine ⟨_, tagged k hk, fits, .inl rfl, by dsimp only; omega, by dsimp only; omega, fun h => ?_, fun _ => ⟨he, rfl⟩,
       fun _ _ h => (h enc).elim⟩
     rw [enc] at h; cases h
-  · rename_i A hA B hB q v eq ht C hC m hm st x n2 n3 n4 enc hst p hp vp ep k hk e he
-    obtain ⟨fits, le, c, tagged⟩ := header hA hB ht hC hm hst
+  · rename_i A hA size count B hB q v eq ht C hC m hm st x n2 n3 n4 enc hst p hp vp ep k hk e he
+    obtain ⟨fits, le, c, tagged⟩ := header hA count hB ht hC hm hst
     rcases p with ⟨w, n⟩ | _ <;> cases ep
     subst enc
     obtain ⟨_, room, sc⟩ := hp
@@ -158,8 +168,8 @@ theorem occurrence_any (bytes : Slice Std.U8) (off stop : Std.Usize) :
       · exact (not 3 (by decide) n3 h).elim
       · exact (not 4 (by decide) n4 h).elim
     · dsimp only; rw [he]; exact sc
-  · rename_i A hA B hB q v eq ht C hC m hm st x n2 n3 n4 enc hst p hp res ep
-    obtain ⟨fits, le, c, tagged⟩ := header hA hB ht hC hm hst
+  · rename_i A hA size count B hB q v eq ht C hC m hm st x n2 n3 n4 enc hst p hp res ep
+    obtain ⟨fits, le, c, tagged⟩ := header hA count hB ht hC hm hst
     rcases p with _ | _ <;> cases ep
     subst enc
     rw [c] at hp
@@ -171,8 +181,8 @@ theorem occurrence_any (bytes : Slice Std.U8) (off stop : Std.Usize) :
     cases skip with
     | number s => exact hp _ _ s
     | bytes => exact not 2 (by decide) n2 e
-  · rename_i A hA B hB q e eq ht
-    have b : B.2.val = win bytes.val off.val stop.val := by rw [hB.2.2, hA.2.1]; rfl
+  · rename_i A hA size count B hB q e eq ht
+    have b := window hA.2.2 count hB.2.1
     rw [b] at ht
     rintro n w after ⟨_, _, sp, w1, w2, w3, _⟩
     cases ht with

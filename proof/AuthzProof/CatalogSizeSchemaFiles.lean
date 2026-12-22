@@ -65,7 +65,7 @@ private def MethodsStateBound (L : Nat)
     (s : core.slice.iter.Iter descriptor.record.Record ×
       alloc.vec.Vec descriptor.schema.Rpc × alloc.vec.Vec name.Text) : Prop :=
   (∀ m ∈ s.1.remaining, RecordBounded L m ∧
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes m.fields.val ≤ L) ∧
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes m.fields.val ≤ L) ∧
   (∀ rpc ∈ s.2.1.val, RecordBounded L rpc.options)
 
 private theorem methods_loop_step {L : Nat} (hL : L < UScalarTy.Usize.size)
@@ -86,10 +86,10 @@ private theorem methods_loop_step {L : Nat} (hL : L < UScalarTy.Usize.size)
     simp only [descriptor.schema.files.methods_loop.body,
       core.slice.iter.IteratorSliceIter.next, alloc.vec.Vec.deref, bind_ok] at h
     have hm : RecordBounded L m ∧
-        AuthzProof.ClientGatewayLaws.RecordMerged.allBytes m.fields.val ≤ L :=
+        AuthzProof.DescriptorFrames.RecordMerged.allBytes m.fields.val ≤ L :=
       hs.1 m List.mem_cons_self
     have hrest : ∀ x ∈ rest, RecordBounded L x ∧
-        AuthzProof.ClientGatewayLaws.RecordMerged.allBytes x.fields.val ≤ L :=
+        AuthzProof.DescriptorFrames.RecordMerged.allBytes x.fields.val ≤ L :=
       fun x hx => hs.1 x (List.mem_cons_of_mem m hx)
     cases hlocal : descriptor.schema.local m with
     | fail e => simp [hlocal] at h
@@ -376,7 +376,7 @@ theorem files_methods_options_bound {L : Nat}
 private def ServiceIteratorBound (L : Nat)
     (iter : core.slice.iter.Iter descriptor.record.Record) : Prop :=
   ∀ m ∈ iter.remaining, RecordBounded L m ∧
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes m.fields.val ≤ L
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes m.fields.val ≤ L
 
 private def ReadServicesStateBound (L : Nat)
     (s : core.slice.iter.Iter descriptor.record.Record × descriptor.schema.Schema) : Prop :=
@@ -400,10 +400,10 @@ private theorem read_services_loop_step {L : Nat} (hL : L < UScalarTy.Usize.size
     simp only [descriptor.schema.files.Schema.read_services_loop.body,
       core.slice.iter.IteratorSliceIter.next, bind_ok] at h
     have hsrv : RecordBounded L service ∧
-        AuthzProof.ClientGatewayLaws.RecordMerged.allBytes service.fields.val ≤ L :=
+        AuthzProof.DescriptorFrames.RecordMerged.allBytes service.fields.val ≤ L :=
       hs.1 service List.mem_cons_self
     have hrest : ∀ m ∈ rest, RecordBounded L m ∧
-        AuthzProof.ClientGatewayLaws.RecordMerged.allBytes m.fields.val ≤ L :=
+        AuthzProof.DescriptorFrames.RecordMerged.allBytes m.fields.val ≤ L :=
       fun m hm => hs.1 m (List.mem_cons_of_mem service hm)
     cases hlocal : descriptor.schema.local service with
     | fail e => simp [hlocal] at h
@@ -618,7 +618,7 @@ def FieldsReadTypesOptionsBound : Prop :=
     {base : descriptor.schema.fields.Features} {proto3 : Bool},
     SchemaOptionsBounded L schema →
     RecordBounded L record →
-    AuthzProof.ClientGatewayLaws.RecordMerged.allBytes record.fields.val ≤ L →
+    AuthzProof.DescriptorFrames.RecordMerged.allBytes record.fields.val ≤ L →
     L < UScalarTy.Usize.size →
     descriptor.schema.fields.Schema.read_types schema file package record base proto3 =
       .ok (.Ok (), schema') →
@@ -738,7 +738,7 @@ theorem read_file_options_bound_of_fields
                           simp only [hfeat, bind_ok] at h
                           have hrecL : RecordBounded L record :=
                             recordBounded_mono hbytes hrec.1
-                          have hallL : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes
+                          have hallL : AuthzProof.DescriptorFrames.RecordMerged.allBytes
                               record.fields.val ≤ L :=
                             Nat.le_trans hrec.2 hbytes
                           cases htypes : descriptor.schema.fields.Schema.read_types

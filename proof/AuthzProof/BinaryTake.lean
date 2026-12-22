@@ -32,9 +32,9 @@ theorem held {α : Type} {l m : List α} {i : Nat} {x y z : α} (h : l[i]? = som
 
 /-! ## Types and fields -/
 
-def Untyped (s : descriptor.schema.Schema) (t : name.Text) : Prop := ∀ i, ¬ TypeAt s t i
+def Untyped (s : descriptor.schema.Schema) (t : Str) : Prop := ∀ i, ¬ TypeAt s t i
 
-theorem message_id_any (s : descriptor.schema.Schema) (t : name.Text) :
+theorem message_id_any (s : descriptor.schema.Schema) (t : Str) :
     ⦃⌜True⌝⦄ request.binary.message_id s t ⦃⇓? r => ⌜match r with
       | .Ok i => TypeAt s t i.val
       | .Err _ => Untyped s t⌝⦄ := by
@@ -54,13 +54,13 @@ theorem message_id_any (s : descriptor.schema.Schema) (t : name.Text) :
         refine ⟨lt, by simpa using h, fun j hj => ?_⟩
         simpa using no j _ hj (List.getElem?_eq_getElem (by omega))
       · rename_i lt m at' h j e
-        have lt : i.val < s.messages.val.length := lt
+        have lt : i.val < s.messages.val.length := ShapeBound.below.mp lt
         refine ⟨by omega, fun k g hk hg => ?_⟩
         by_cases same : k = i.val
         · subst same; cases at'.symm.trans hg; simpa using h
         · exact no k g (by omega) hg
       · rename_i lt
-        have lt : ¬ i.val < s.messages.val.length := lt
+        have lt : ¬ i.val < s.messages.val.length := mt ShapeBound.below.mpr lt
         intro j h
         obtain ⟨hj, hit, _⟩ := List.findIdx?_eq_some_iff_getElem.mp h
         exact no j _ (by omega) (List.getElem?_eq_getElem hj) (by simpa using hit))
@@ -86,7 +86,7 @@ theorem child_type_any (s : descriptor.schema.Schema) (m : descriptor.schema.Mes
   unfold request.binary.Column.child_type
   returned [message_id_any]
   · exact none ‹_›
-  all_goals rename core.result.Result Std.Usize request.DecodeError => r
+  all_goals rename core.result.Result Std.Usize wire.DecodeError => r
   all_goals rcases r with i | e
   all_goals first | (exfalso; grind; done) | skip
   · rename _ = core.ops.control_flow.ControlFlow.Continue _ => e; cases e
@@ -164,7 +164,8 @@ theorem child_any (dec : Decoder) (row : Std.Usize) (c : descriptor.schema.Colum
   · rename_i a ha p many hp b hb q hq u e v next z hz g hg w hw y hy
     have sp := (hq _ _ (held ha.1 (ha.2 _) hb.1 ▸ hp.1) many).1 u (took.mp e)
     obtain ⟨f, slot⟩ := sp
-    exact opens_fresh ha.1 slot (.inl many) ((hb.2 _).trans (by rw [ha.2, List.set_set])) rfl (hz ▸ hg) hw.1 hy (hw.2 _)
+    exact opens_fresh ha.1 slot (.inl many) ((hb.2 _).trans (by rw [ha.2, List.set_set]))
+      (alloc.vec.Vec.len_val _) (hz ▸ hg) hw.1 hy (hw.2 _)
   · rename_i a ha p many hp b hb q hq u e
     obtain ⟨_, e', rfl⟩ := broke.mp e
     have no := (hq _ _ (held ha.1 (ha.2 _) hb.1 ▸ hp.1) many).2 _ e'
@@ -177,17 +178,20 @@ theorem child_any (dec : Decoder) (row : Std.Usize) (c : descriptor.schema.Colum
     cases held ha.1 (ha.2 _) hb
     cases at'.symm.trans hf
     have none : f.values.val[0]? = none := by rw [List.isEmpty_iff.mp em]; rfl
-    exact opens_fresh ha.1 slot (.inr fun _ h => by rw [none] at h; cases h) (ha.2 _) rfl (hz ▸ hg) hw.1 hy (hw.2 _)
+    exact opens_fresh ha.1 slot (.inr fun _ h => by rw [none] at h; cases h) (ha.2 _)
+      (alloc.vec.Vec.len_val _) (hz ▸ hg) hw.1 hy (hw.2 _)
   · rename_i a ha p one v hp b hb f hf em x b' ex next hv z hz g hg w hw y hy
     obtain ⟨f', slot, at'⟩ := hp.2 one
     cases held ha.1 (ha.2 _) hb
     cases at'.symm.trans hf
-    exact opens_fresh ha.1 slot (.inr fun _ h => by cases hv.symm.trans h) (ha.2 _) rfl (hz ▸ hg) hw.1 hy (hw.2 _)
+    exact opens_fresh ha.1 slot (.inr fun _ h => by cases hv.symm.trans h) (ha.2 _)
+      (alloc.vec.Vec.len_val _) (hz ▸ hg) hw.1 hy (hw.2 _)
   · rename_i a ha p one v hp b hb f hf em x b' ex next hv z hz g hg w hw y hy
     obtain ⟨f', slot, at'⟩ := hp.2 one
     cases held ha.1 (ha.2 _) hb
     cases at'.symm.trans hf
-    exact opens_fresh ha.1 slot (.inr fun _ h => by cases hv.symm.trans h) (ha.2 _) rfl (hz ▸ hg) hw.1 hy (hw.2 _)
+    exact opens_fresh ha.1 slot (.inr fun _ h => by cases hv.symm.trans h) (ha.2 _)
+      (alloc.vec.Vec.len_val _) (hz ▸ hg) hw.1 hy (hw.2 _)
   · rename_i a ha p one v hp b hb f hf em x id ex hv
     obtain ⟨f', slot, at'⟩ := hp.2 one
     cases held ha.1 (ha.2 _) hb

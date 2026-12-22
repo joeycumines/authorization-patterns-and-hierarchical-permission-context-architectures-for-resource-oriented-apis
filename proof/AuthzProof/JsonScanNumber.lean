@@ -84,8 +84,8 @@ private theorem scanOk_ite_len {bytes : Slice Std.U8} {start a : Std.Usize}
     (hy : ¬ a.val < bytes.val.length → ScanOk bytes start y) :
     ScanOk bytes start (if a < Slice.len bytes then x else y) := by
   by_cases h : a.val < bytes.val.length
-  · simpa [show a < Slice.len bytes from h] using hx h
-  · simpa [show ¬ a < Slice.len bytes from h] using hy h
+  · rw [ite_eq_left (show a < Slice.len bytes from ShapeBound.below.mpr h)];exact hx h
+  · rw [ite_eq_right (show ¬ a < Slice.len bytes from mt ShapeBound.below.mp h)];exact hy h
 
 private theorem scanOk_ite_ge_len {bytes : Slice Std.U8} {start a : Std.Usize}
     {x y : Result (core.result.Result Std.Usize json.Error)}
@@ -93,8 +93,9 @@ private theorem scanOk_ite_ge_len {bytes : Slice Std.U8} {start a : Std.Usize}
     (hy : a.val < bytes.val.length → ScanOk bytes start y) :
     ScanOk bytes start (if a >= Slice.len bytes then x else y) := by
   by_cases h : a.val ≥ bytes.val.length
-  · simpa [show a >= Slice.len bytes from h] using hx h
-  · simpa [show ¬ a >= Slice.len bytes from h] using hy (by omega)
+  · rw [ite_eq_left (show a ≥ Slice.len bytes by rw [← bytes.len_val] at h;exact h)];exact hx h
+  · rw [ite_eq_right (show ¬ a ≥ Slice.len bytes by rw [← bytes.len_val] at h;exact h)]
+    exact hy (by omega)
 
 private theorem scanOk_bind_ite_len {bytes : Slice Std.U8} {start a : Std.Usize} {α : Type}
     {x y : Result α} {k : α → Result (core.result.Result Std.Usize json.Error)}
@@ -102,8 +103,8 @@ private theorem scanOk_bind_ite_len {bytes : Slice Std.U8} {start a : Std.Usize}
     (hy : ¬ a.val < bytes.val.length → ScanOk bytes start (y >>= k)) :
     ScanOk bytes start ((if a < Slice.len bytes then x else y) >>= k) := by
   by_cases h : a.val < bytes.val.length
-  · simpa [show a < Slice.len bytes from h] using hx h
-  · simpa [show ¬ a < Slice.len bytes from h] using hy h
+  · rw [ite_eq_left (show a < Slice.len bytes from ShapeBound.below.mpr h)];exact hx h
+  · rw [ite_eq_right (show ¬ a < Slice.len bytes from mt ShapeBound.below.mp h)];exact hy h
 
 private theorem scanOk_ite_lt {bytes : Slice Std.U8} {start a b : Std.Usize}
     {x y : Result (core.result.Result Std.Usize json.Error)}

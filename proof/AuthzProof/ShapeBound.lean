@@ -47,8 +47,13 @@ theorem bind_ok_iff {α β : Type} {x : Result α} {f : α → Result β} {y : �
 
 theorem index_eq {α : Type} (v : alloc.vec.Vec α) (i : Std.Usize)
     (h : i.val < v.val.length) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = .ok v.val[i.val] :=
-  Slice.index_usize_of_lt v i h
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = .ok v.val[i.val] := by
+  rw [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_usize_of_lt v i h]
+
+theorem below {v : alloc.vec.Vec α} {i : Std.Usize} :
+    i < v.len ↔ i.val < v.val.length := by
+  change i.val < v.len.val ↔ _
+  rw [alloc.vec.Vec.len_val]
 
 /-- Distinct members of a list weigh no more than the list. -/
 theorem sum_le_of_nodup_subset {α : Type} (f : α → Nat) :
@@ -74,19 +79,19 @@ theorem sum_ones {α : Type} : ∀ xs : List α, (xs.map (fun _ => 1)).sum = xs.
     rw [List.map_cons, List.sum_cons, sum_ones xs, List.length_cons, Nat.add_comm]
 
 /-- `names'` extends `names`, and stays free of duplicates. -/
-def Grows (names names' : alloc.vec.Vec name.Text) : Prop :=
+def Grows (names names' : alloc.vec.Vec Str) : Prop :=
   (∃ ext, names'.val = names.val ++ ext) ∧ (names.val.Nodup → names'.val.Nodup)
 
-theorem Grows.refl (names : alloc.vec.Vec name.Text) : Grows names names :=
+theorem Grows.refl (names : alloc.vec.Vec Str) : Grows names names :=
   ⟨⟨[], by simp⟩, id⟩
 
-theorem Grows.trans {a b c : alloc.vec.Vec name.Text} (h : Grows a b) (k : Grows b c) :
+theorem Grows.trans {a b c : alloc.vec.Vec Str} (h : Grows a b) (k : Grows b c) :
     Grows a c := by
   obtain ⟨⟨x, hx⟩, hn⟩ := h
   obtain ⟨⟨y, hy⟩, kn⟩ := k
   exact ⟨⟨x ++ y, by rw [hy, hx, List.append_assoc]⟩, kn ∘ hn⟩
 
-theorem message_found {schema : descriptor.schema.Schema} {target : name.Text}
+theorem message_found {schema : descriptor.schema.Schema} {target : Str}
     {m : descriptor.schema.Message}
     (h : descriptor.schema.Schema.message schema target = .ok (some m)) :
     m ∈ schema.messages.val ∧ m.name = target := by
@@ -120,21 +125,21 @@ theorem message_found {schema : descriptor.schema.Schema} {target : name.Text}
         · cases hb
   exact all _ h m rfl
 
-theorem intern_grows {names names' : alloc.vec.Vec name.Text} {n : name.Text}
+theorem intern_grows {names names' : alloc.vec.Vec Str} {n : Str}
     {i : Std.Usize} (h : descriptor.field_guards.intern names n = .ok (i, names')) :
     Grows names names' := by
   have all : Grows names (i, names').2 := by
     refine loop_invariant
       (I := fun (i : Std.Usize) =>
         ∀ k (hk : k < names.val.length), k < i.val → names.val[k] ≠ n)
-      (Q := fun (r : Std.Usize × alloc.vec.Vec name.Text) => Grows names r.2)
+      (Q := fun (r : Std.Usize × alloc.vec.Vec Str) => Grows names r.2)
       ?_ ?_ (fun k _ hk => absurd hk (Nat.not_lt_zero k)) h
     · intro i j seen hb
       unfold descriptor.field_guards.intern_loop.body at hb
       simp only at hb
       split at hb
       · rename_i hlt
-        have hi : i.val < names.val.length := hlt
+        have hi : i.val < names.val.length := below.mp hlt
         simp only [index_eq _ _ hi, bind_ok,
           Lookup.equal] at hb
         split at hb
@@ -158,7 +163,7 @@ theorem intern_grows {names names' : alloc.vec.Vec name.Text} {n : name.Text}
       simp only at hb
       split at hb
       · rename_i hlt
-        have hi : i.val < names.val.length := hlt
+        have hi : i.val < names.val.length := below.mp hlt
         simp only [index_eq _ _ hi, bind_ok,
           Lookup.equal] at hb
         split at hb
@@ -166,7 +171,7 @@ theorem intern_grows {names names' : alloc.vec.Vec name.Text} {n : name.Text}
         · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb
           cases hb
       · rename_i hge
-        have hi : ¬ i.val < names.val.length := hge
+        have hi : ¬ i.val < names.val.length := mt below.mpr hge
         rw [textClone] at hb
         simp only [bind_ok] at hb
         obtain ⟨out, hpush, hb⟩ := bind_ok_iff.mp hb
@@ -186,14 +191,14 @@ theorem intern_grows {names names' : alloc.vec.Vec name.Text} {n : name.Text}
   exact all
 
 /-- A field that leads to no message leaves the walk as it is. -/
-theorem leaf_grows {names : alloc.vec.Vec name.Text}
-    {p : alloc.vec.Vec name.Text × Option Std.Usize}
+theorem leaf_grows {names : alloc.vec.Vec Str}
+    {p : alloc.vec.Vec Str × Option Std.Usize}
     (h : Result.ok (names, (none : Option Std.Usize)) = .ok p) : Grows names p.1 := by
   cases h; exact Grows.refl names
 
 /-- Following a written field adds at most its message type to the walk. -/
-theorem child_grows {n : name.Text} {names : alloc.vec.Vec name.Text}
-    {w : Std.Usize × alloc.vec.Vec name.Text} {p : alloc.vec.Vec name.Text × Option Std.Usize}
+theorem child_grows {n : Str} {names : alloc.vec.Vec Str}
+    {w : Std.Usize × alloc.vec.Vec Str} {p : alloc.vec.Vec Str × Option Std.Usize}
     (hi : descriptor.field_guards.intern names n = .ok w)
     (h : Result.ok (w.2, some w.1) = .ok p) : Grows names p.1 := by
   cases h
@@ -201,8 +206,8 @@ theorem child_grows {n : name.Text} {names : alloc.vec.Vec name.Text}
 
 theorem member_grows {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
     {message : descriptor.schema.Message} {column : descriptor.schema.Column}
-    {names names' : alloc.vec.Vec name.Text}
-    {r : core.result.Result guards.Member descriptor.RegistrationError}
+    {names names' : alloc.vec.Vec Str}
+    {r : core.result.Result descriptor.WriteField descriptor.RegistrationError}
     (h : descriptor.field_guards.member schema resource message column names =
       .ok (r, names')) : Grows names names' := by
   unfold descriptor.field_guards.member at h
@@ -217,8 +222,8 @@ theorem member_grows {schema : descriptor.schema.Schema} {resource : descriptor.
 
 /-- One message contributes one member for each of its fields. -/
 theorem members_exact {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
-    {message : descriptor.schema.Message} {names names' : alloc.vec.Vec name.Text}
-    {r : core.result.Result (alloc.vec.Vec guards.Member) descriptor.RegistrationError}
+    {message : descriptor.schema.Message} {names names' : alloc.vec.Vec Str}
+    {r : core.result.Result (alloc.vec.Vec descriptor.WriteField) descriptor.RegistrationError}
     (h : descriptor.field_guards.members schema resource message names = .ok (r, names')) :
     Grows names names' ∧
       ∀ ms, r = .Ok ms → ms.val.length = message.fields.val.length := by
@@ -231,13 +236,13 @@ theorem members_exact {schema : descriptor.schema.Schema} {resource : descriptor
         resource message.file message.name message.fields message.map_entry message.options
         iter names out)
       (I := fun (s : core.slice.iter.Iter descriptor.schema.Column ×
-          alloc.vec.Vec name.Text × alloc.vec.Vec guards.Member) =>
+          alloc.vec.Vec Str × alloc.vec.Vec descriptor.WriteField) =>
         Grows names s.2.1 ∧
           s.2.2.val.length + s.1.remaining.length = message.fields.val.length)
-      (Q := fun (r : core.result.Result (alloc.vec.Vec guards.Member)
-          descriptor.RegistrationError × alloc.vec.Vec name.Text) =>
+      (Q := fun (r : core.result.Result (alloc.vec.Vec descriptor.WriteField)
+          descriptor.RegistrationError × alloc.vec.Vec Str) =>
         Grows names r.2 ∧ ∀ ms, r.1 = .Ok ms → ms.val.length = message.fields.val.length)
-      ?_ ?_ (x := (⟨message.fields.val⟩, names, alloc.vec.Vec.new guards.Member))
+      ?_ ?_ (x := (⟨message.fields.val⟩, names, alloc.vec.Vec.new descriptor.WriteField))
       ⟨Grows.refl names, by simp [alloc.vec.Vec.new]⟩ h
     · rintro ⟨⟨xs⟩, seen, out⟩ ⟨⟨ys⟩, seen', out'⟩ ⟨grown, count⟩ hb
       unfold descriptor.field_guards.members_loop.body at hb
@@ -301,10 +306,10 @@ theorem nodup_of_map {α β : Type} {f : α → β} :
 
 /-- From distinct names, the walk reads the members of distinct messages. -/
 theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
-    {names : alloc.vec.Vec name.Text} {sh : guards.Shape} (distinct : names.val.Nodup)
+    {names : alloc.vec.Vec Str} {sh : descriptor.Shape} (distinct : names.val.Nodup)
     (h : descriptor.field_guards.shape_loop schema resource.message resource.service
       resource.noun resource.name_field resource.resource_type resource.plural
-      resource.patterns (alloc.vec.Vec.new (alloc.vec.Vec guards.Member)) names
+      resource.patterns (alloc.vec.Vec.new (alloc.vec.Vec descriptor.WriteField)) names
       (⟨0, by decide⟩ : Std.Usize) = .ok (.Ok sh)) :
     ∃ seen : List descriptor.schema.Message, seen.Nodup ∧
       (∀ m ∈ seen, m ∈ schema.messages.val) ∧
@@ -312,7 +317,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
         seen.map (fun m => m.fields.val.length) := by
   unfold descriptor.field_guards.shape_loop at h
   have all : ∀ sh', (core.result.Result.Ok sh :
-      core.result.Result guards.Shape descriptor.RegistrationError) = .Ok sh' →
+      core.result.Result descriptor.Shape descriptor.RegistrationError) = .Ok sh' →
       ∃ seen : List descriptor.schema.Message, seen.Nodup ∧
         (∀ m ∈ seen, m ∈ schema.messages.val) ∧
         sh'.messages.val.map (fun ms => ms.val.length) =
@@ -321,18 +326,18 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
       (body := fun (out, names, i) => descriptor.field_guards.shape_loop.body schema
         resource.message resource.service resource.noun resource.name_field
         resource.resource_type resource.plural resource.patterns out names i)
-      (I := fun (s : alloc.vec.Vec (alloc.vec.Vec guards.Member) ×
-          alloc.vec.Vec name.Text × Std.Usize) =>
+      (I := fun (s : alloc.vec.Vec (alloc.vec.Vec descriptor.WriteField) ×
+          alloc.vec.Vec Str × Std.Usize) =>
         s.2.1.val.Nodup ∧ ∃ seen : List descriptor.schema.Message,
           seen.map (fun m => m.name) = s.2.1.val.take s.2.2.val ∧
           (∀ m ∈ seen, m ∈ schema.messages.val) ∧
           s.1.val.map (fun ms => ms.val.length) = seen.map (fun m => m.fields.val.length))
-      (Q := fun (r : core.result.Result guards.Shape descriptor.RegistrationError) =>
+      (Q := fun (r : core.result.Result descriptor.Shape descriptor.RegistrationError) =>
         ∀ sh', r = .Ok sh' → ∃ seen : List descriptor.schema.Message, seen.Nodup ∧
           (∀ m ∈ seen, m ∈ schema.messages.val) ∧
           sh'.messages.val.map (fun ms => ms.val.length) =
             seen.map (fun m => m.fields.val.length))
-      ?_ ?_ (x := (alloc.vec.Vec.new (alloc.vec.Vec guards.Member), names,
+      ?_ ?_ (x := (alloc.vec.Vec.new (alloc.vec.Vec descriptor.WriteField), names,
         (⟨0, by decide⟩ : Std.Usize)))
       ⟨distinct, [], by simp, by simp, by simp [alloc.vec.Vec.new]⟩ h
     · rintro ⟨out, names, at_⟩ ⟨out', names', at'⟩ ⟨distinct, seen, hseen, inside, sizes⟩ hb
@@ -340,7 +345,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
       simp only at hb
       split at hb
       · rename_i hlt
-        have hi : at_.val < names.val.length := hlt
+        have hi : at_.val < names.val.length := below.mp hlt
         simp only [index_eq _ _ hi, bind_ok] at hb
         obtain ⟨found, hfound, hb⟩ := bind_ok_iff.mp hb
         split at hb
@@ -378,7 +383,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
       simp only at hb
       split at hb
       · rename_i hlt
-        have hi : at_.val < names.val.length := hlt
+        have hi : at_.val < names.val.length := below.mp hlt
         simp only [index_eq _ _ hi, bind_ok] at hb
         obtain ⟨found, hfound, hb⟩ := bind_ok_iff.mp hb
         split at hb
@@ -403,7 +408,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
 
 /-- The messages of a shape are the members of distinct schema messages. -/
 theorem shape_messages {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
-    {sh : guards.Shape}
+    {sh : descriptor.Shape}
     (h : descriptor.field_guards.shape schema resource = .ok (.Ok sh)) :
     ∃ seen : List descriptor.schema.Message, seen.Nodup ∧
       (∀ m ∈ seen, m ∈ schema.messages.val) ∧
@@ -414,7 +419,7 @@ theorem shape_messages {schema : descriptor.schema.Schema} {resource : descripto
   simp only at h
   split at h
   · simp only [bind_ok] at h
-    exact walk_messages (resource := resource) (names := alloc.vec.Vec.new name.Text)
+    exact walk_messages (resource := resource) (names := alloc.vec.Vec.new Str)
       List.nodup_nil h
   · rw [textClone] at h
     simp only [bind_ok] at h
@@ -425,7 +430,7 @@ theorem shape_messages {schema : descriptor.schema.Schema} {resource : descripto
 
 /-- A resource's shape has at most one entry for each message of the schema. -/
 theorem shape_length {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
-    {sh : guards.Shape}
+    {sh : descriptor.Shape}
     (h : descriptor.field_guards.shape schema resource = .ok (.Ok sh)) :
     sh.messages.val.length ≤ schema.messages.val.length := by
   obtain ⟨seen, distinct, inside, sizes⟩ := shape_messages h
@@ -437,7 +442,7 @@ theorem shape_length {schema : descriptor.schema.Schema} {resource : descriptor.
 
 /-- All members of a resource's shape together are at most the schema's fields. -/
 theorem shape_members {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
-    {sh : guards.Shape}
+    {sh : descriptor.Shape}
     (h : descriptor.field_guards.shape schema resource = .ok (.Ok sh)) :
     (sh.messages.val.map (fun ms => ms.val.length)).sum ≤
       (schema.messages.val.map (fun m => m.fields.val.length)).sum := by

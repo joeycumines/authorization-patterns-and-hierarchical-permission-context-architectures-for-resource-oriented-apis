@@ -13,22 +13,22 @@ set_option pp.deepTerms true
 set_option pp.maxSteps 2000000
 
 def fds : Slice Std.U8 := ⟨suiteDescriptors, by decide +kernel⟩
-def catalog := descriptor.register.Catalog.interpret fds (utf8% "suite.v1.WidgetService")
+def catalog := descriptor.register.Catalog.interpret fds (t% "suite.v1.WidgetService")
 
 def team : name.Name :=
-  ⟨⟨[t%"companies", t%"A", t%"teams",
+  ⟨t%"companies/A/teams/B", ⟨[t%"companies", t%"A", t%"teams",
     t%"B"], by decide⟩⟩
 def child : name.Name :=
-  ⟨⟨[t%"companies", t%"A", t%"teams",
+  ⟨t%"companies/A/teams/B/widgets/w1", ⟨[t%"companies", t%"A", t%"teams",
     t%"B", t%"widgets", t%"w1"], by decide⟩⟩
-def reader : store.Role :=
+def reader : policy.document.Role :=
   ⟨t%"reader",
     ⟨[⟨.Exact t%"widgets.example/Widget", .Operation t%"get"⟩], by decide⟩⟩
-def assignment : store.Assignment :=
+def assignment : policy.document.Assignment :=
   ⟨.Subject t%"alice",
     ⟨team, .Roles ⟨[t%"reader"], by decide⟩,
-      .Permit, .Unrestricted, none, false, false, false⟩⟩
-def grants : store.Policy :=
+      .Permit, .Unrestricted, none, false, false⟩⟩
+def grants : policy.document.Policy :=
   ⟨⟨[reader], by decide⟩, ⟨[assignment], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
     ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩
 
@@ -38,46 +38,66 @@ inductive Trace where
   | invalidDescriptor (error : descriptor.RegistrationError)
   | invalidPolicy (error : policy.expand.PolicyError)
   | refused (status : server.Status)
-  | complete (proceed : server.Proceed)
-  | read (proceed : server.Proceed) (result : core.result.Result server.Outcome server.Status)
+  | complete (step : server.flow.Step)
+  | read (step : server.flow.Step) (result : core.result.Result server.flow.Step server.Status)
+
+def handlers : server.Handlers :=
+  ⟨⟨[],by decide⟩, ⟨[],by decide⟩, ⟨[t%"suite.v1.WidgetService/SearchWidgets"],by decide⟩,
+    ⟨[],by decide⟩, ⟨[],by decide⟩, ⟨[],by decide⟩⟩
 
 def execution : Result Trace := do
   match ← catalog with
   | .Err e => return .invalidDescriptor e
   | .Ok catalog =>
-    match ← server.Server.new catalog grants with
+    match ← store.Store.new catalog grants .Direct with
     | .Err e => return .invalidPolicy e
-    | .Ok service =>
-      let caller ← server.Caller.new (utf8% "alice") (utf8% "alice/session-1")
-      let call ← request.Call.protobuf (utf8% "suite.v1.WidgetService/GetWidget")
-        t%"\x0a\x1ecompanies/A/teams/B/widgets/w1"
-      match ← server.Server.authorize service caller call (utf8% "r42") with
-      | .Err status => return .refused status
-      | .Ok gate =>
-        match ← server.Proceed.begin gate with
-        | .Complete _ => return .complete gate
-        | .Read read =>
-          let facts ← policy.Facts.unknown
-          let observation : server.Observation := ⟨child, t%"r42", .Member facts⟩
-          return .read gate (← server.Read.finish read observation)
+    | .Ok store =>
+      match ← server.Server.register store handlers .FailClosed with
+      | .Err e => return .invalidPolicy e
+      | .Ok service =>
+        match ← server.Caller.new ⟨t%"alice", t%"alice/session-1"⟩ with
+        | .Err e => return .invalidPolicy e
+        | .Ok caller =>
+          match ← server.Server.pin service caller (t%"r42") with
+          | .Err status => return .refused status
+          | .Ok pin =>
+            let call ← request.Call.protobuf (t% "suite.v1.WidgetService/GetWidget")
+              b%"\x0a\x1ecompanies/A/teams/B/widgets/w1"
+            match ← server.point.Pin.authorize pin call with
+            | .Err status => return .refused status
+            | .Ok (.Ready ready) => return .complete (.Ready ready)
+            | .Ok (.Pending work) =>
+              let facts ← policy.Facts.unknown
+              let observation : server.Observation := ⟨child, t%"r42", .Member facts⟩
+              return .read (.Pending work) (← server.flow.Pending.resume work (.Row observation))
 
-def permission : name.Text := t%"widgets.get"
+def permission : Str := t%"widgets.get"
 def rule : policy.Rule :=
   ⟨team, ⟨[permission], by decide⟩, .Permit, none, false, false, ⟨[], by decide⟩, ⟨0, by decide⟩⟩
 def denial : server.Status :=
-  ⟨.PermissionDenied,
-   t%"Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist).",
-   t%"PERMISSION_DENIED", t%"widgets.example", permission,
-   t%"companies/A/teams/B/widgets/w1"⟩
-def gate : server.Proceed :=
-  ⟨⟨[], by decide⟩, .Read ⟨child, child, true, t%"r42", t%"alice/session-1",
-    ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[rule], by decide⟩, .FailClosed, permission, denial, false, true,
-    .Read, false, false, false, ⟨[], by decide⟩⟩⟩
+  ⟨.Single (.Denied
+    t%"Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."
+    permission t%"companies/A/teams/B/widgets/w1"),
+    t%"widgets.example", ⟨[], by decide⟩⟩
+def check : request.Check :=
+  ⟨⟨permission,t%"widgets.example/Widget",t%"get",.Read,false⟩, .Resource t%"name",
+    permission,t%"companies/A/teams/B/widgets/w1",false,.Concrete child⟩
+def plan : request.Plan :=
+  ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,some (.Concrete child),
+    none,false,false,false,false⟩
+def task : server.flow.Task :=
+  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, false, .CheckOnly, ⟨[],by decide⟩⟩
+def gate : server.flow.Step :=
+  .Pending ⟨t%"r42", t%"alice/session-1", t%"widgets.example", ⟨[], by decide⟩,
+    ⟨[rule], by decide⟩, ⟨[], by decide⟩, .FailClosed, some plan, ⟨[task], by decide⟩, ⟨0, by decide⟩,
+    ⟨[.Read child], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, none, ⟨0,by decide⟩, none, false, false, false, false, .Read,
+    none, ⟨[], by decide⟩⟩
 
 kernel_reduction from_wire :
-    execution = .ok (.read gate (.Ok ⟨⟨[.Read child], by decide⟩, ⟨[], by decide⟩⟩))
+    execution = .ok (.read gate (.Ok (.Ready ⟨⟨[.Read child], by decide⟩, ⟨[], by decide⟩,
+      ⟨[], by decide⟩, some plan, ⟨[], by decide⟩⟩)))
 
 #print axioms from_wire
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``execution, ``gate])
-#reduce execution
+#reduce (implicits := true) execution
 end Suite

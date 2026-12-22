@@ -1,7 +1,9 @@
-use super::{Error, File, Record, Schema, Text, contains};
+use super::{Error, File, Record, Schema};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 impl File {
-    fn direct_imports(&self, options: bool) -> Vec<Text> {
+    fn direct_imports(&self, options: bool) -> Vec<String> {
         let mut names = self.dependencies.clone();
         if options {
             names.extend_from_slice(&self.option_dependencies);
@@ -11,13 +13,13 @@ impl File {
 }
 
 impl Schema {
-    fn public_imports(&self, name: &Text, seen: &mut Vec<Text>) -> Result<(), Error> {
+    fn public_imports(&self, name: &String, seen: &mut Vec<String>) -> Result<(), Error> {
         let Some(file) = self.file(name) else {
             return Err(Error::InvalidImport);
         };
         for &idx in file.public_dependencies.iter() {
             let dependency = &file.dependencies[idx];
-            if !contains(seen, dependency) {
+            if !seen.contains(dependency) {
                 seen.push(dependency.clone());
             }
         }
@@ -30,7 +32,7 @@ impl Schema {
         &self,
         file: usize,
         options: bool,
-    ) -> Result<Vec<Text>, Error> {
+    ) -> Result<Vec<String>, Error> {
         let owner = &self.files[file];
         let mut names = owner.direct_imports(options);
         let mut i = 0;
@@ -60,16 +62,16 @@ impl Schema {
         let mut found = false;
         for extension in self.extensions.iter() {
             let field = &extension.field;
-            if field.number == number && extension.target.is(target) {
+            if field.number == number && crate::name::equal(extension.target.as_bytes(), target) {
                 let Some(name) = &field.type_name else {
                     return Err(Error::InvalidExtension);
                 };
                 if found
                     || field.repeated
                     || field.kind != 11
-                    || !name.is(message)
+                    || !crate::name::equal(name.as_bytes(), message)
                     || self.message(name).is_none()
-                    || !contains(&visible, &self.files[extension.file].name)
+                    || !visible.contains(&self.files[extension.file].name)
                 {
                     return Err(Error::InvalidExtension);
                 }

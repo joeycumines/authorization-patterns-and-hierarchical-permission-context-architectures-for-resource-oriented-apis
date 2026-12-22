@@ -8,7 +8,7 @@ open Aeneas.Bounded authz
 open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning)
 open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal CheckSymbolMeaning)
 open AuthzProof.SchemaTotalBound (allCost allCostAt levelBudget declBudget)
-open AuthzProof.ClientGatewayLaws.RecordMessages (ParseReading)
+open AuthzProof.DescriptorFrames.RecordMessages (ParseReading)
 
 namespace AuthzProof.Gives
 variable {α β γ σ ε : Type}
@@ -91,7 +91,7 @@ theorem nested_gives {v : Vec Declaration} (p f) {r : Record} (n) (room : v.val.
     refine known (textClone p) (known eb ?_)
     have rule : ParseReading d = fun a => descriptor.record.Record.parse data = .ok a := by funext a; simp [ParseReading, hd]
     rw [rule]
-    obtain ⟨a, ea, -⟩ := ClientGatewayLaws.RecordParse.total data
+    obtain ⟨a, ea, -⟩ := DescriptorFrames.RecordParse.total data
     refine tries (of_iff ⟨a, ea⟩ fun _ => Iff.rfl) (fun x _ => push_gives ?_ fun w _ => ret .on) (by passes)
     simp only [List.length_cons] at inv; dsimp only; omega
   · intro s' h
@@ -124,7 +124,7 @@ theorem readings_cost {n fs} : ∀ {ds}, Record.Readings ParseReading (Record.oc
       have := ih h; omega
 
 /-- A message or file fit to be read at depth `n`. -/
-def Good (n : Nat) (d : Declaration) : Prop := Fit d.record ∧ d.parent.val.length ≤ n * 16777217
+def Good (n : Nat) (d : Declaration) : Prop := Fit d.record ∧ d.parent.bytes.val.length ≤ n * 16777217
 
 theorem length_budget (ds : List Declaration) : ds.length ≤ levelBudget ds := by
   induction ds with
@@ -140,8 +140,8 @@ theorem nested_budget {v : Vec Declaration} {p f r n w} (h : Nested v p f r n (.
   simp only [levelBudget, List.map_map] at this ⊢
   exact Nat.add_le_add_left this _
 
-theorem nested_good {v : Vec Declaration} {p : Text} {f r n w j} (h : Nested v p f r n (.Ok w)) (fit : Fit r)
-    (hp : p.val.length ≤ j * 16777217) (hv : ∀ d ∈ v.val, Good j d) : ∀ d ∈ w.val, Good j d := by
+theorem nested_good {v : Vec Declaration} {p : Str} {f r n w j} (h : Nested v p f r n (.Ok w)) (fit : Fit r)
+    (hp : p.bytes.val.length ≤ j * 16777217) (hv : ∀ d ∈ v.val, Good j d) : ∀ d ∈ w.val, Good j d := by
   obtain ⟨ds, hds, w', hw, e⟩ := Then.ok h
   cases e
   intro d m
@@ -176,7 +176,7 @@ theorem apart {a b c d : Std.U32} (ab : a ≠ b) (ac : a ≠ c) (ad : a ≠ d) (
           · simp [hd, ad.symm, bd.symm, cd.symm]; omega
           · simp [ha, hb, hc, hd]; omega
 
-theorem named_length {p n full : Text} (h : Qualified p n full) : full.val.length ≤ p.val.length + 1 + n.val.length := by
+theorem named_length {p n full : Str} (h : Qualified p n full) : full.bytes.val.length ≤ p.bytes.val.length + 1 + n.bytes.val.length := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
   · omega
   · rw [h]; simp; omega
@@ -211,7 +211,7 @@ theorem message_keeps {file base p3 depth k} {d : Declaration} {xs s s'} (inv : 
   refine ⟨?_, fun d m => gx d (by simp [m]), nested_good hw fit ?_ gw, fun is64 => ?_⟩
   · obtain ⟨_, _, _, _, _⟩ := w2
     constructor <;> simp [hv] <;> omega
-  · have := named_length hf; have : n.val.length ≤ 16777216 := local_short fit hn; omega
+  · have := named_length hf; have : n.bytes.val.length ≤ 16777216 := local_short fit hn; omega
   · rw [nested_none hw fun has => shallow ⟨is64, has⟩]; exact deep is64
 
 set_option hygiene false in
@@ -223,11 +223,11 @@ macro "message_rest" : tactic => `(tactic| (
   refine tries (inherit_gives d.features _ (merged_fit fit ho)) (fun features _ => ?_) (by passes)
   refine tries (fields_gives features p3 fit) (fun fields _ => ?_) (by passes)
   refine tries_state (nested_gives full features _ qroom) (fun waiting _ => ?_) (by passes)
-  have hfull : full.val.length ≤ 4294967296 := by
-    have := named_length hf; have : n.val.length ≤ 16777216 := local_short fit hn; omega
+  have hfull : full.bytes.val.length ≤ 4294967296 := by
+    have := named_length hf; have : n.bytes.val.length ≤ 16777216 := local_short fit hn; omega
   refine tries_state (enums_gives base (tag 4) hfull fit (w.less (by omega))) (fun s1 h1 => ?_) (by passes)
   have w1 := enums_wide (k := 1 + allCostAt (tag 6) d.record.fields.val) h1 (w.less (by omega))
-  refine tries_state (extensions_gives file features p3 (tag 6) fit (w1.less (by omega))) (fun s2 h2 => ?_) (by passes)
+  refine known rfl (tries_state (extensions_gives file features p3 (tag 6) hfull fit (w1.less (by omega))) (fun s2 h2 => ?_) (by passes))
   have w2 := extensions_wide (k := 1) h2 (w1.less (by omega))
   refine known rfl (known (number_known options _) (push_gives ?_ fun v _ => ret .on))
   have := w2.messages; exact Nat.lt_of_le_of_lt this (by decide)))
@@ -238,7 +238,7 @@ theorem message_gives {file base p3} {depth : Std.Usize} {d : Declaration} {xs} 
       (MessageDecl file base p3 depth.val (s, next) d) := by
   obtain ⟨w, gx, gw, deep⟩ := inv
   obtain ⟨fit, par⟩ := gx d (by simp)
-  have hp : d.parent.val.length ≤ 4294967296 := by omega
+  have hp : d.parent.bytes.val.length ≤ 4294967296 := by omega
   have a := apart (a := tag 3) (b := tag 4) (c := tag 6) (d := tag 0) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     d.record.fields.val
   rw [SchemaTotalBound.levelBudget_cons, declBudget] at w
@@ -325,8 +325,8 @@ theorem levels_wide {file base p3 k} : ∀ {depth s ds o}, Levels file base p3 d
   | err _ => intro s' e; cases e
   | next h _ ih => intro s' e w g; obtain ⟨w, g, _⟩ := level_keeps w g h; exact ih s' e w g
 
-theorem waiting_start {p : Text} {f r n w k} (h : Nested (alloc.vec.Vec.new _) p f r n (.Ok w)) {s : Schema} (fit : Fit r)
-    (hp : p.val.length ≤ 16777217) (wide : Wide s (allCostAt n r.fields.val + k)) :
+theorem waiting_start {p : Str} {f r n w k} (h : Nested (alloc.vec.Vec.new _) p f r n (.Ok w)) {s : Schema} (fit : Fit r)
+    (hp : p.bytes.val.length ≤ 16777217) (wide : Wide s (allCostAt n r.fields.val + k)) :
     Wide s (levelBudget w.val + k) ∧ ∀ d ∈ w.val, Good 1 d := by
   have := nested_budget h
   exact ⟨wide.less (by simp [levelBudget] at this ⊢; omega), nested_good h fit (by omega) (by simp)⟩
@@ -338,18 +338,18 @@ theorem nest_gives {file base p3} {s : Schema} {ds : Vec Declaration} (depth : S
     (by rw [zero]; decide) w (by rw [zero]; exact good) (by omega)
   exact this.same fun b => by rw [zero]
 
-theorem types_gives (file) {p : Text} {r : Record} (base p3) {s : Schema} (hp : p.val.length ≤ 16777217) (fit : Fit r)
+theorem types_gives (file) {p : Str} {r : Record} (base p3) {s : Schema} (hp : p.bytes.val.length ≤ 16777217) (fit : Fit r)
     (w : Wide s (allCostAt (tag 4) r.fields.val + allCostAt (tag 5) r.fields.val + allCostAt (tag 7) r.fields.val)) :
     Gives Settled (descriptor.schema.fields.Schema.read_types s file p r base p3) (Types file p r base p3 s) := by
   refine tries_state (enums_gives base (tag 5) (by omega) fit (w.less (by omega))) (fun s1 h1 => ?_) (by passes)
   have w1 := enums_wide (k := allCostAt (tag 7) r.fields.val + allCostAt (tag 4) r.fields.val) h1 (w.less (by omega))
-  refine tries_state (extensions_gives file base p3 (tag 7) fit (w1.less (by omega))) (fun s2 h2 => ?_) (by passes)
+  refine known rfl (tries_state (extensions_gives file base p3 (tag 7) (by omega) fit (w1.less (by omega))) (fun s2 h2 => ?_) (by passes))
   have w2 := extensions_wide (k := allCostAt (tag 4) r.fields.val) h2 w1
   refine tries_state (nested_gives p base (tag 4) (by simpa using r.fields.bound)) (fun ds hds => ?_) (by passes)
   obtain ⟨w3, good⟩ := waiting_start (k := 0) hds fit hp w2
   exact nest_gives ⟨0, by decide⟩ rfl w3 good
 
-theorem types_wide {file} {p : Text} {r : Record} {base p3 k} {s s' : Schema} (h : Types file p r base p3 s (.Ok s')) (hp : p.val.length ≤ 16777217)
+theorem types_wide {file} {p : Str} {r : Record} {base p3 k} {s s' : Schema} (h : Types file p r base p3 s (.Ok s')) (hp : p.bytes.val.length ≤ 16777217)
     (fit : Fit r) (w : Wide s (allCostAt (tag 4) r.fields.val + allCostAt (tag 5) r.fields.val + allCostAt (tag 7) r.fields.val + k)) : Wide s' k := by
   obtain ⟨_, h1, h⟩ := Then.ok h
   obtain ⟨_, h2, h⟩ := Then.ok h

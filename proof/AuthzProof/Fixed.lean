@@ -108,8 +108,10 @@ def Meaning (xs : List Std.U8) (width : Nat) (answer : Decoded) : Prop :=
 theorem total (input : Slice Std.U8) (width : Std.Usize) (small : width.val ≤ 8) :
     ∃ answer, wire.fixed input width = .ok answer ∧ Meaning input.val width.val answer := by
   by_cases short : width > input.len
-  · exact ⟨.Err .Truncated, by simp [wire.fixed, short], short, rfl⟩
-  have fits : width.val ≤ input.val.length := Nat.le_of_not_gt short
+  · exact ⟨.Err .Truncated, by simp [wire.fixed, short],
+      by rw [← input.len_val]; exact short, rfl⟩
+  have fits : width.val ≤ input.val.length := by
+    rw [← input.len_val]; exact Nat.le_of_not_gt short
   obtain ⟨out, run, word⟩ := scan input width small (input.val.take width.val).reverse
     [] (input.val.drop width.val) ⟨0, by decide⟩ ⟨0, by decide⟩ (by simp)
     (by simp [Nat.min_eq_left fits]) rfl .empty

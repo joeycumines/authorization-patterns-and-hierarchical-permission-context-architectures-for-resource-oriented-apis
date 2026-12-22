@@ -41,8 +41,8 @@ def keys : Slice Key := ⟨[
   ⟨updateKey, widgets⟩, ⟨inspectKey, widgets⟩, ⟨compareKey, widgets⟩, ⟨searchKey, parents⟩], by decide⟩
 
 -- Index 0 is Widget. A map leads to its value, and create_time is output-only.
-def shape : guards.Shape := ⟨⟨[
-  ⟨[⟨t%"name", none, false, false, none, none⟩,
+def shape : descriptor.Shape := ⟨⟨[
+  ⟨[⟨t%"name", none, false, true, none, none⟩,
     ⟨t%"display_name", none, false, false, none, some display⟩,
     ⟨t%"summary", none, false, false, none, some summary⟩,
     ⟨t%"slot", none, false, false, some t%"placement", none⟩,
@@ -59,7 +59,7 @@ def shape : guards.Shape := ⟨⟨[
   ⟨[⟨t%"owner", none, false, false, none, some readerOwner⟩], by decide⟩,
   ⟨[⟨t%"label", none, false, false, none, none⟩], by decide⟩], by decide⟩⟩
 
-def noVars : Slice name.Text := ⟨[], by decide⟩
+def noVars : Slice Str := ⟨[], by decide⟩
 def byName : Binding := ⟨.Resource t%"name", widgets, false, noVars⟩
 def byTeam : Binding := ⟨.Parent t%"parent", parents, false, ⟨[t%"team"], by decide⟩⟩
 def byParent : Binding := ⟨.Parent t%"parent", parents, false, noVars⟩
@@ -93,5 +93,5 @@ def methods : Slice Method := ⟨[
    some ⟨t%"requests", none, ⟨[t%"update_mask", t%"allow_missing"], by decide⟩, .Never, none⟩, none, false,
    some ⟨.Update, t%"requests[].widget", eachBody, shape, true⟩⟩], by decide⟩
 
-def expected : Catalog := ⟨some t%"widgets.example", ⟨[resource], by decide⟩, methods, keys, schema⟩
+def expected : Catalog := ⟨t%"suite.v1.WidgetService", some t%"widgets.example", ⟨[resource], by decide⟩, methods, keys, schema⟩
 end Suite

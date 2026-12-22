@@ -1,6 +1,6 @@
 module
 public import AuthzProof.SiblingReads
-public import AuthzProof.CatalogReady
+public import AuthzProof.DescriptorCopies
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -9,10 +9,10 @@ open Gives
 
 /-- The selected service already occupies the first slot. Scan the other
 services in descriptor order, preserving the first registration error. -/
-def Visit (p : Selection) (target : Text) (ms : Vec Member) (i : Std.Usize) :=
+def Visit (p : Selection) (target : Str) (ms : Vec Member) (i : Std.Usize) :=
   Pick (i = p.index) (Ok ms) (Sibling p target ms i)
 
-inductive MembersFrom (p : Selection) (target : Text) :
+inductive MembersFrom (p : Selection) (target : Str) :
     Nat → Vec Member → Ans (Vec Member) → Prop where
   | last {ms} : MembersFrom p target p.schema.services.val.length ms (.Ok ms)
   | err {i : Std.Usize} {ms e} : i.val < p.schema.services.val.length →
@@ -36,12 +36,20 @@ theorem sibling_growth {p t ms i w} (h : Sibling p t ms i (.Ok w)) :
     obtain ⟨_, _, (⟨_, v, eq, rfl⟩ | ⟨_, rfl⟩)⟩ := g
     · simp [eq]
     · omega
-  simp only [Sibling, Within, Then, Pick, Ok, reduceCtorEq, core.result.Result.Ok.injEq,
-    and_false, exists_false, or_false] at h
-  rcases h with ⟨_, _, _, _, _, _, (⟨_, g⟩ | ⟨_, (⟨_, _, _, (⟨_, rfl⟩ | ⟨_, g⟩)⟩ |
-    ⟨_, (⟨_, _, _, g⟩ | ⟨_, rfl⟩)⟩)⟩)⟩ <;> first | exact cand _ _ _ g | omega
+  obtain ⟨_,_,_,_,h⟩ := h
+  obtain ⟨_,_,h⟩ := Then.ok h
+  rcases h with ⟨_,h⟩ | ⟨_,eq⟩
+  case inr => cases eq; omega
+  rcases h with ⟨_,g⟩ | ⟨_, ⟨_,g⟩ | ⟨_,⟨_,g⟩ | ⟨_,e⟩⟩⟩
+  · exact cand _ _ _ g
+  · obtain ⟨_,_,⟨_,e⟩ | ⟨_,g⟩⟩ := Then.ok g
+    · cases e; omega
+    · exact cand _ _ _ g
+  · obtain ⟨_,_,g⟩ := Then.ok g
+    exact cand _ _ _ g
+  · cases e; omega
 
-private theorem visit_gives (p : Selection) (linked : Linked p.schema) (t : Text)
+private theorem visit_gives (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema) (t : Str)
     (ms : Vec Member) (i : Std.Usize) (lt : i.val < p.schema.services.val.length)
     (room : i ≠ p.index → ms.val.length + 1 < UScalarTy.Usize.size) :
     Gives Settled (if i != p.index then
@@ -51,10 +59,10 @@ private theorem visit_gives (p : Selection) (linked : Linked p.schema) (t : Text
   · rw [ite_eq_right (by simp [eq])]
     exact (ret Settled.ok).same fun b => by simp [Visit, Pick, eq, Ok]
   · rw [ite_eq_left (by simp [eq])]
-    exact (sibling_gives p linked t ms i lt (room eq)).same fun b => by simp [Visit, Pick, eq]
+    exact (sibling_gives p linked fits t ms i lt (room eq)).same fun b => by simp [Visit, Pick, eq]
 
-private theorem scan (p : Selection) (linked : Linked p.schema)
-    (selected : p.index.val < p.schema.services.val.length) (t : Text)
+private theorem scan (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema)
+    (selected : p.index.val < p.schema.services.val.length) (t : Str)
     (ms : Vec Member) (i : Std.Usize) (le : i.val ≤ p.schema.services.val.length)
     (cap : ms.val.length ≤ i.val + if i.val ≤ p.index.val then 1 else 0)
     (fuel : Nat) (budget : p.schema.services.val.length - i.val < fuel) :
@@ -74,8 +82,8 @@ private theorem scan (p : Selection) (linked : Linked p.schema)
       let j : Std.Usize := ⟨i.val + 1, by omega⟩
       have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j :=
         UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) (show i.val + 1 < UScalarTy.Usize.size by omega)
-      obtain ⟨c, r, e, v, q⟩ := visit_gives p linked t ms i lt room
-      have test : i < alloc.vec.Vec.len p.schema.services := lt
+      obtain ⟨c, r, e, v, q⟩ := visit_gives p linked fits t ms i lt room
+      have test : i < alloc.vec.Vec.len p.schema.services := ShapeBound.below.mpr lt
       unfold descriptor.register.collect_members_loop.body
       simp only [ite_eq_left test]
       cases v with
@@ -118,7 +126,7 @@ private theorem scan (p : Selection) (linked : Linked p.schema)
           | last => omega
           | @err a _ _ _ h => have eq : i = a := (usize_is i _ _).mpr hi; subst a; cases (q _).mp h; rfl
           | @next a _ _ _ _ h _ => have eq : i = a := (usize_is i _ _).mpr hi; subst a; cases (q _).mp h
-    · have test : ¬ i < alloc.vec.Vec.len p.schema.services := lt
+    · have test : ¬ i < alloc.vec.Vec.len p.schema.services := mt ShapeBound.below.mp lt
       unfold descriptor.register.collect_members_loop.body
       simp only [ite_eq_right test]
       refine ⟨.Ok ms, _, rfl, rfl, fun out => ⟨?_, ?_⟩⟩
@@ -132,7 +140,7 @@ private theorem scan (p : Selection) (linked : Linked p.schema)
         rw [show i.val = p.schema.services.val.length by omega]
         exact .last
 
-theorem members_give (p : Selection) (linked : Linked p.schema)
+theorem members_give (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema)
     (selected : p.index.val < p.schema.services.val.length) :
     Gives Eq (descriptor.register.collect_members p.schema p.index p.options p.package
       p.resources p.logical) (Members p) := by
@@ -143,12 +151,13 @@ theorem members_give (p : Selection) (linked : Linked p.schema)
   cases p.logical with
   | none => exact ret rfl
   | some t =>
-    exact scan p linked selected t ms ⟨0, by decide⟩ (Nat.zero_le _)
+    exact scan p linked fits selected t ms ⟨0, by decide⟩ (Nat.zero_le _)
       (by simp [eq, alloc.vec.Vec.new]) (UScalarTy.Usize.size - 0)
       (by simpa using p.schema.services.bound)
 
-def Collects (bytes : Slice Std.U8) (service : Str) : Ans (Selection × Vec Member) → Prop :=
-  Then (Selects bytes service) fun p =>
+def Collects (bytes : Slice Std.U8) (service : Str) (tags : descriptor.extensions.AuthzExtensions) (lite : Bool) :
+    Ans (Selection × Vec Member) → Prop :=
+  Then (Selects bytes service tags lite) fun p =>
     Then (Members p) fun ms => Ok (p, ms)
 
 #print axioms members_give

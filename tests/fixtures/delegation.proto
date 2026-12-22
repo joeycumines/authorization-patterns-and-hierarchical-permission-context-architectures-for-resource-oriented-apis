@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package shop.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/resource.proto";
+
+message Widget {
+  option (google.api.resource) = {
+    type: "shop.example/Widget"
+    pattern: "companies/{company}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1;
+}
+
+message BrowseCatalogRequest {}
+message PreviewRequest {
+  string name = 1 [(google.api.resource_reference).type = "shop.example/Widget"];
+}
+message RelabelRequest {
+  string name = 1 [(google.api.resource_reference).type = "shop.example/Widget"];
+}
+
+service Shop {
+  option (authz.v1.service) = { required: true };
+  rpc BrowseCatalog(BrowseCatalogRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements: { access_class: READ operation: "browseCatalog" service_root {} }
+    };
+  }
+  rpc Preview(PreviewRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements: { access_class: READ operation: "preview" }
+    };
+  }
+  rpc Relabel(RelabelRequest) returns (Widget) {
+    option (authz.v1.method) = {
+      requirements: { access_class: UPDATE operation: "relabel" explicit_grant_only: true }
+    };
+  }
+}

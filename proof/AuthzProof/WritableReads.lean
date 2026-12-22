@@ -6,22 +6,19 @@ open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 
-def InsertName (v : Vec Text) (x : Text) : Ans (Vec Text) → Prop :=
-  Pick (x ∈ v.val) (Ok v) (Adds v x Ok)
-
-def WritableTarget (s : Schema) (v : Vec Text) (c : descriptor.schema.Column) :
-    Ans (Vec Text) → Prop :=
+def WritableTarget (s : Schema) (v : Vec Str) (c : descriptor.schema.Column) :
+    Ans (Vec Str) → Prop :=
   Pick (c.kind.val = 11)
     (Then (BehaviorFlag c ⟨3, by decide⟩) fun output =>
       Pick (output = true) (Ok v) <|
       match c.type_name with
       | none => Refuse .InvalidField
       | some x =>
-        Pick (CatalogInterpret.FirstMatch (fun m : Message => m.name = x) s.messages.val none)
+        Pick (Scan.Lookup (fun m : Message => m.name = x) s.messages.val none)
           (Refuse .UnresolvedType) (InsertName v x))
     (Ok v)
 
-theorem writable_target_gives (s : Schema) (v : Vec Text) (c : descriptor.schema.Column)
+theorem writable_target_gives (s : Schema) (v : Vec Str) (c : descriptor.schema.Column)
     (fit : Fit c.options) (room : v.val.length + 1 < UScalarTy.Usize.size) :
     Gives Settled (descriptor.field_guards.collect_writable_target s c v)
       (WritableTarget s v c) := by
@@ -35,7 +32,7 @@ theorem writable_target_gives (s : Schema) (v : Vec Text) (c : descriptor.schema
   cases tn : c.type_name with
   | none => exact ret .err
   | some x =>
-    obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s x
+    obtain ⟨found, run, spec⟩ := Lookup.message s x
     refine known run ?_
     dsimp only
     cases found with
@@ -46,16 +43,16 @@ theorem writable_target_gives (s : Schema) (v : Vec Text) (c : descriptor.schema
       rw [pick_false (fun h => firstMatch_none_not_some h spec)]
       simp only [show core.option.Option.is_none (some m) = false from rfl,
         Bool.false_eq_true, ite_false]
-      obtain ⟨b, run', mem⟩ := CatalogRegisterMethodExact.field_text_contains_exact
+      obtain ⟨b, run', mem⟩ := field_contains
         (alloc.vec.Vec.deref v) x
       refine known run' (pick_iff mem (fun _ => ret .ok) ?_)
       intro _
       exact known (textClone x) (push_gives room fun _ _ => ret .ok)
 
-private def QueueBound (all : List Text) (v : Vec Text) : Prop :=
+def QueueBound (all : List Str) (v : Vec Str) : Prop :=
   v.val.Nodup ∧ v.val ⊆ all
 
-private theorem QueueBound.insert {all v x w} (h : QueueBound all v) (hx : x ∈ all)
+theorem QueueBound.insert {all v x w} (h : QueueBound all v) (hx : x ∈ all)
     (add : InsertName v x (.Ok w)) : QueueBound all w := by
   rcases add with ⟨_, same⟩ | ⟨fresh, z, hz, same⟩
   · cases same; exact h
@@ -72,7 +69,7 @@ private theorem QueueBound.insert {all v x w} (h : QueueBound all v) (hx : x ∈
       cases List.mem_singleton.mp new
       exact hx⟩
 
-private theorem QueueBound.room {all v} (h : QueueBound all v)
+theorem QueueBound.room {all v} (h : QueueBound all v)
     (cap : all.length + 1 < UScalarTy.Usize.size) : v.val.length + 1 < UScalarTy.Usize.size :=
   Nat.lt_of_le_of_lt (Nat.succ_le_succ (h.1.length_le_of_subset h.2)) cap
 
@@ -90,19 +87,19 @@ private theorem QueueBound.target {all v} {s : Schema} {c w} (h : QueueBound all
       rcases rest with ⟨_, bad⟩ | ⟨existsName, ins⟩
       · cases bad
       apply h.insert _ ins
-      obtain ⟨found, _, spec⟩ := CatalogInterpret.schema_message_exact s x
+      obtain ⟨found, _, spec⟩ := Lookup.message s x
       cases found with
       | none => exact (existsName spec).elim
       | some m =>
-        have eq : m.name = x := FirstMatch.some_name (p := fun m : Message => m.name = x) spec
+        have eq : m.name = x := spec.1
         rw [← eq]
-        exact covered m (FirstMatch.mem spec)
+        exact covered m (Scan.First.mem (P := fun m : Message => m.name = x) spec)
   · cases same; exact h
 
-def Seed (v : Vec Text) (r : Resource) : Ans (Vec Text) → Prop :=
-  Pick (r.message.val = []) (Ok v) (InsertName v r.message)
+def Seed (v : Vec Str) (r : Resource) : Ans (Vec Str) → Prop :=
+  Pick (r.message.bytes.val = []) (Ok v) (InsertName v r.message)
 
-private theorem seeds (rs : Slice Resource) (all : List Text)
+private theorem seeds (rs : Slice Resource) (all : List Str)
     (covered : ∀ r ∈ rs.val, r.message ∈ all) (cap : all.length + 1 < UScalarTy.Usize.size) :
     Gives (fun v o => o = .Ok v) (descriptor.field_guards.collect_resource_messages rs)
       (Goes Seed Ok (alloc.vec.Vec.new _) rs.val) := by
@@ -111,37 +108,34 @@ private theorem seeds (rs : Slice Resource) (all : List Text)
     (fun _ v => QueueBound all v) (fun i eq v _ => ?_)
     (fun i j r xs v lt idx next inv => ⟨?_, ?_⟩) _ ⟨by simp, by simp⟩
   · unfold descriptor.field_guards.collect_resource_messages_loop.body
-    simp only [ite_eq_right (show ¬ i < Slice.len rs from Nat.not_lt_of_ge (Nat.le_of_eq eq.symm))]
+    simp only [ite_eq_right (show ¬ i < Slice.len rs from mt ShapeBound.below.mp (by omega))]
     exact ret (.done rfl)
   · unfold descriptor.field_guards.collect_resource_messages_loop.body
-    have get : Slice.index_usize rs i = .ok r := index_known idx
-    simp only [ite_eq_left (show i < Slice.len rs from lt), get, bind_ok, textClone,
+    have get : Slice.index_usize rs i = .ok r := by
+      rw [Slice.index_usize_of_lt _ _ lt,Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans idx)]
+    simp only [ite_eq_left (show i < Slice.len rs from ShapeBound.below.mpr lt), get, bind_ok, textClone,
       descriptor.field_guards.push_resource_message, textIsEmpty, advance_known i j next]
-    by_cases empty : r.message.val = []
+    by_cases empty : r.message.bytes.val = []
     · simp only [empty, decide_true, ↓reduceIte, bind_ok]
       rw [Seed, pick_true empty]
       exact ret .on
     rw [Seed, pick_false empty]
-    simp only [decide_eq_false empty, Bool.false_eq_true, ite_false,
-      descriptor.field_guards.push_unique_text]
-    obtain ⟨b, run, mem⟩ := CatalogRegisterMethodExact.field_text_contains_exact
-      (alloc.vec.Vec.deref v) r.message
-    change b = true ↔ r.message ∈ v.val at mem
-    rw [run]
-    cases b with
-    | true =>
-      rw [InsertName, pick_true (mem.mp rfl)]
+    obtain ⟨b,out,run,spec⟩ := insert_gives v r.message (inv.room cap)
+    simp only [decide_eq_false empty, Bool.false_eq_true, ite_false,run,bind_ok]
+    rcases spec with ⟨present,_,rfl⟩ | ⟨fresh,_,appended⟩
+    · rw [InsertName, pick_true present]; exact ret .on
+    · rw [InsertName, pick_false fresh]
+      have unique (w : Vec Str) : w.val = v.val ++ [r.message] ↔ w = out := by
+        rw [← appended]
+        exact ⟨Slice.val_inj,congrArg Slice.val⟩
+      conv => arg 3; ext; simp only [Adds,unique,exists_eq_left]
       exact ret .on
-    | false =>
-      rw [InsertName, pick_false (fun e => Bool.false_ne_true (mem.mpr e))]
-      simp only [bind_ok, Bool.false_eq_true, ite_false, textClone]
-      exact push_gives (inv.room cap) fun _ _ => ret .on
   · intro w step
     rcases step with ⟨_, same⟩ | ⟨_, ins⟩
     · cases same; exact inv
     exact inv.insert (covered r (List.mem_of_getElem? idx)) ins
 
-private theorem keeps_queue {α : Type} {step : Vec Text → α → Ans (Vec Text) → Prop}
+private theorem keeps_queue {α : Type} {step : Vec Str → α → Ans (Vec Str) → Prop}
     {v w xs all} (h : Goes step Ok v xs (.Ok w)) (inv : QueueBound all v)
     (keep : ∀ x ∈ xs, ∀ u z, QueueBound all u → step u x (.Ok z) → QueueBound all z) :
     QueueBound all w := by
@@ -155,7 +149,7 @@ private theorem keeps_queue {α : Type} {step : Vec Text → α → Ans (Vec Tex
       exact ih rest (keep x (by simp) _ _ inv first)
         fun y hy => keep y (List.mem_cons_of_mem _ hy)
 
-private theorem extend_writable {s : Schema} {all : List Text}
+private theorem extend_writable {s : Schema} {all : List Str}
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (cap : all.length + 1 < UScalarTy.Usize.size) (m : Message)
     (fit : ∀ c ∈ m.fields.val, Fit c.options) {v} (inv : QueueBound all v) :
@@ -166,10 +160,10 @@ private theorem extend_writable {s : Schema} {all : List Text}
     (fun _ u => QueueBound all u) (fun i eq u _ => ?_)
     (fun i j c xs u lt idx next h => ⟨?_, fun _ st => h.target covered st⟩) v inv
   · unfold descriptor.field_guards.extend_writable_messages_loop.body
-    simp only [ite_eq_right (show ¬ i < alloc.vec.Vec.len m.fields from Nat.not_lt_of_ge (Nat.le_of_eq eq.symm))]
+    simp only [ite_eq_right (show ¬ i < alloc.vec.Vec.len m.fields from mt ShapeBound.below.mp (by omega))]
     exact ret (.done .ok)
   · unfold descriptor.field_guards.extend_writable_messages_loop.body
-    simp only [ite_eq_left (show i < alloc.vec.Vec.len m.fields from lt)]
+    simp only [ite_eq_left (show i < alloc.vec.Vec.len m.fields from ShapeBound.below.mpr lt)]
     refine known (index_known idx) ?_
     obtain ⟨r, _, run, val, spec⟩ := writable_target_gives s u c
       (fit c (List.mem_of_getElem? idx)) (h.room cap)
@@ -180,22 +174,22 @@ private theorem extend_writable {s : Schema} {all : List Text}
       exact ⟨_, _, rfl, .on, spec⟩
     | err => exact ⟨_, _, rfl, .err .err, spec⟩
 
-def Expand (s : Schema) (v : Vec Text) (x : Text) (o : Ans (Vec Text)) : Prop :=
-  (∃ m, CatalogInterpret.FirstMatch (fun m : Message => m.name = x) s.messages.val (some m) ∧
+def Expand (s : Schema) (v : Vec Str) (x : Str) (o : Ans (Vec Str)) : Prop :=
+  (∃ m, Scan.Lookup (fun m : Message => m.name = x) s.messages.val (some m) ∧
     Goes (WritableTarget s) Ok v m.fields.val o) ∨
-  (CatalogInterpret.FirstMatch (fun m : Message => m.name = x) s.messages.val none ∧
+  (Scan.Lookup (fun m : Message => m.name = x) s.messages.val none ∧
     o = .Err .UnresolvedType)
 
-inductive Explore (s : Schema) : Vec Text → Nat → Ans (Vec Text) → Prop
-  | finish {v : Vec Text} {i} : v.val.length ≤ i → Explore s v i (.Ok v)
-  | error {v : Vec Text} {i x e} : v.val[i]? = some x → Expand s v x (.Err e) → Explore s v i (.Err e)
-  | visit {v : Vec Text} {i x w o} : v.val[i]? = some x → Expand s v x (.Ok w) →
+inductive Explore (s : Schema) : Vec Str → Nat → Ans (Vec Str) → Prop
+  | finish {v : Vec Str} {i} : v.val.length ≤ i → Explore s v i (.Ok v)
+  | error {v : Vec Str} {i x e} : v.val[i]? = some x → Expand s v x (.Err e) → Explore s v i (.Err e)
+  | visit {v : Vec Str} {i x w o} : v.val[i]? = some x → Expand s v x (.Ok w) →
       Explore s w (i+1) o → Explore s v i o
 
-def Writable (s : Schema) (rs : Slice Resource) (o : Ans (Vec Text)) : Prop :=
+def Writable (s : Schema) (rs : Slice Resource) (o : Ans (Vec Str)) : Prop :=
   ∃ v, Goes Seed Ok (alloc.vec.Vec.new _) rs.val (.Ok v) ∧ Explore s v 0 o
 
-private theorem expand_turn {s : Schema} {all : List Text}
+private theorem expand_turn {s : Schema} {all : List Str}
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (cap : all.length + 1 < UScalarTy.Usize.size)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
@@ -206,9 +200,9 @@ private theorem expand_turn {s : Schema} {all : List Text}
       (Expand s v v.val[i.val]) := by
   let x := v.val[i.val]
   have idx := index_known (v := v) (i := i) (List.getElem?_eq_getElem lt)
-  obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s x
+  obtain ⟨found, run, spec⟩ := Lookup.message s x
   unfold descriptor.field_guards.writable_messages_loop.body
-  simp only [ite_eq_left (show i < alloc.vec.Vec.len v from lt), idx, bind_ok,
+  simp only [ite_eq_left (show i < alloc.vec.Vec.len v from ShapeBound.below.mpr lt), idx, bind_ok,
     textClone, advance_known i j next]
   change descriptor.schema.Schema.message s v.val[i.val] = _ at run
   rw [run]
@@ -219,13 +213,14 @@ private theorem expand_turn {s : Schema} {all : List Text}
     · exact (firstMatch_none_not_some spec someM).elim
     exact h
   | some m =>
-    obtain ⟨r, b, call, val, q⟩ := extend_writable covered cap m (fit m (FirstMatch.mem spec)) inv
+    obtain ⟨r, b, call, val, q⟩ := extend_writable covered cap m
+      (fit m (Scan.First.mem (P := fun m : Message => m.name = x) spec)) inv
     have iff : ∀ o, Expand s v x o ↔ o = b := by
       intro o
       rw [← q]
       constructor
       · rintro (⟨m', first, go⟩ | ⟨noneM, _⟩)
-        · cases FirstMatch.some_unique first spec
+        · cases Option.some.inj (Scan.Lookup.unique first spec)
           exact go
         · exact (firstMatch_none_not_some noneM spec).elim
       exact fun go => Or.inl ⟨m, spec, go⟩
@@ -234,13 +229,13 @@ private theorem expand_turn {s : Schema} {all : List Text}
     | ok => exact ⟨_, _, rfl, .on, iff⟩
     | err => exact ⟨_, _, rfl, .err rfl, iff⟩
 
-private theorem explore_scan {s : Schema} {all : List Text}
+private theorem explore_scan {s : Schema} {all : List Str}
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (cap : all.length + 1 < UScalarTy.Usize.size)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
-    (fuel : Nat) (v : Vec Text) (i : Std.Usize) (inv : QueueBound all v)
+    (fuel : Nat) (v : Vec Str) (i : Std.Usize) (inv : QueueBound all v)
     (budget : i.val + fuel = UScalarTy.Usize.size) :
-    Gives Eq (iterate (fun z : Vec Text × Std.Usize =>
+    Gives Eq (iterate (fun z : Vec Str × Std.Usize =>
       descriptor.field_guards.writable_messages_loop.body s z.1 z.2) fuel (v,i))
       (Explore s v i.val) := by
   induction fuel generalizing v i with
@@ -290,7 +285,7 @@ private theorem explore_scan {s : Schema} {all : List Text}
       have body : descriptor.field_guards.writable_messages_loop.body s v i =
           .ok (.done (.Ok v)) := by
         unfold descriptor.field_guards.writable_messages_loop.body
-        simp only [ite_eq_right (show ¬ i < alloc.vec.Vec.len v from lt)]
+        simp only [ite_eq_right (show ¬ i < alloc.vec.Vec.len v from mt ShapeBound.below.mp lt)]
       rw [iterate, body]
       refine ⟨_, _, rfl, rfl, fun o => ⟨?_, fun h => h ▸ .finish over⟩⟩
       intro h

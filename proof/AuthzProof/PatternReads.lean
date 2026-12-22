@@ -1,12 +1,13 @@
 module
 public import AuthzProof.PatternRules
 public import AuthzProof.OptionReads
+public import AuthzProof.Storage
 
 /-! Reading a pattern or a resource option gives exactly what it declares. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
-open AuthzProof.CatalogRegisterResources (TokenBytes VariableMeaning)
+open AuthzProof.PatternLex (TokenBytes VariableMeaning)
 
 namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
@@ -21,20 +22,13 @@ theorem pick_test {V : γ → β → Prop} {p : Prop} {x y : Result γ} {P Q : �
   obtain ⟨b, e, i⟩ := t
   exact known e (pick_iff i hx hy)
 
-theorem sized_gives {V : γ → Ans β → Prop} {a b : Std.Usize} {K : Std.Usize → Ans β → Prop} {g : Std.Usize → Result γ} {n : Nat}
-    (e : n = a.val + b.val) (room : a.val + b.val < UScalarTy.Usize.size) (h : ∀ u : Std.Usize, u.val = n → Gives V (g u) (K u)) :
-    Gives V (HAdd.hAdd a b >>= g) (Sized n K) := by
-  refine known (UScalar.add_of_lt a b room) ((h _ e.symm).same fun o => ⟨?_, fun k => ⟨_, e.symm, k⟩⟩)
-  rintro ⟨u, hu, k⟩
-  cases UScalar.val_inj (hu.trans e : u.val = (⟨a.val + b.val, room⟩ : Std.Usize).val); exact k
-
-theorem sized_at {n : Nat} {K : Std.Usize → Ans β → Prop} (h : n < UScalarTy.Usize.size) (o) : Sized n K o ↔ K ⟨n, h⟩ o :=
+theorem sized_at {n : Nat} {K : Std.Usize → β → Prop} (h : n < UScalarTy.Usize.size) (o) : Sized n K o ↔ K ⟨n, h⟩ o :=
   ⟨fun ⟨u, e, k⟩ => (UScalar.val_inj e : u = ⟨n, h⟩) ▸ k, fun k => ⟨_, rfl, k⟩⟩
 
 theorem index_known {v : Vec α} {i : Std.Usize} {x} (h : v.val[i.val]? = some x) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = .ok x := by
   obtain ⟨lt, e⟩ := List.getElem?_eq_some_iff.mp h
-  exact (Slice.index_usize_of_lt _ i lt).trans (congrArg Result.ok e)
+  rw [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_usize_of_lt _ _ lt,e]
 
 /-! ## Parts -/
 
@@ -53,62 +47,80 @@ theorem part_le {b : List Std.U8} : ∀ {ps : List (List Std.U8)}, ∀ p ∈ ps,
       · omega
       · have := ih p m; omega
 
-theorem parts_gives {V : γ → Ans β → Prop} {t : Text} {K : List Text → Ans β → Prop} {g : Vec Text → Result γ}
-    (room : t.val.length + 1 < UScalarTy.Usize.size) (h : ∀ v : Vec Text, (∀ p ∈ v.val, p.val.length ≤ t.val.length) → Gives V (g v) (K v.val)) :
-    Gives V (name.Text.parts t >>= g) (Parts t K) := by
-  obtain ⟨v, e, ne, no, join⟩ := CatalogRegisterResources.text_parts_total_exact t room
-  have split : v.val.map (·.val) = t.val.splitOn ⟨47, by decide⟩ := by rw [← join]; exact (List.splitOn_intercalate _ no ne).symm
-  have short : ∀ p ∈ v.val, p.val.length ≤ t.val.length := fun p m => by
-    rw [← join]; exact part_le (b := []) _ (List.mem_map.mpr ⟨p, m, rfl⟩)
+theorem parts_gives {V : γ → β → Prop} {t : Str} {K : List Str → β → Prop} {g : Vec Str → Result γ}
+    (valid : Utf8Valid t.bytes.val)
+    (room : t.bytes.val.length + 1 < UScalarTy.Usize.size)
+    (h : ∀ v : Vec Str, (∀ p ∈ v.val, p.bytes.val.length ≤ t.bytes.val.length ∧ Utf8Valid p.bytes.val) →
+      Gives V (g v) (K v.val)) :
+    Gives V (name.parts t >>= g) (Parts t K) := by
+  obtain ⟨v,e,split⟩ := NameFields.split t valid room
+  have join : List.intercalate [Slash] (v.val.map NameFields.octets) = t.bytes.val := by
+    rw [split,List.intercalate_splitOn]
+  have short : ∀ p ∈ v.val, p.bytes.val.length ≤ t.bytes.val.length ∧ Utf8Valid p.bytes.val := by
+    intro p m
+    rw [← join]
+    have mem : NameFields.octets p ∈ v.val.map NameFields.octets := List.mem_map_of_mem m
+    exact ⟨part_le (b := []) _ mem, NameParse.fields_utf8 (join.symm ▸ valid) _ mem⟩
   refine known e ((h v short).same fun o => ⟨?_, fun k => ⟨_, split, k⟩⟩)
   rintro ⟨ps, eq, k⟩
-  have : ps = v.val := (List.map_inj_right fun _ _ h => Slice.val_inj h).mp (eq.trans split.symm)
+  have : ps = v.val := (List.map_inj_right fun _ _ h => NameParse.str_ext h).mp (eq.trans split.symm)
   rw [← this]; exact k
 
-/-! ## Patterns -/
+theorem declares_known (v : Vec Atom) (id : Str) :
+    ∃ b, domain.Pattern.declares ⟨v⟩ id = .ok b ∧ (b = true ↔ .Id id ∈ v.val) := by
+  have same (a b : Str) : alloc.string.String.eq_slice a b = .ok (decide (a = b)) := textEquality a b
+  obtain ⟨b,e,h⟩ := Scan.any (domain.Pattern.declares_loop.body id) (· = .Id id) rfl
+    (by
+      intro a rest
+      cases a with
+      | Literal _ => exact .inr ⟨by simp,rfl⟩
+      | Id word =>
+        by_cases h : word = id <;> simp [domain.Pattern.declares_loop.body,same,h]) v.val
+  exact ⟨b,e,by simpa using h⟩
 
-theorem variable_gives (t) : Gives Eq (descriptor.geometry.variable t) (VariableMeaning t) :=
-  of_iff ((CatalogRegisterResources.variable_exact t).imp fun _ h => h.1) (CatalogRegisterResources.variable_iff t)
+theorem pattern_gives {t : Str} (valid : Utf8Valid t.bytes.val) (live : t.bytes.val.length ≤ Storage.userEnd) :
+    Gives Eq (domain.Pattern.parse t) (PatternDecl t) := by
+  refine parts_gives valid (Nat.lt_of_le_of_lt (Nat.succ_le_succ live) (by decide)) fun v small => known rfl ?_
+  refine each (body := fun x => domain.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
+    (fun xs s => s.1.val.length ≤ 256 ∧ s.2.val ≤ 65536 ∧
+      ∀ x ∈ xs, x.bytes.val.length ≤ Storage.userEnd ∧ Utf8Valid x.bytes.val)
+    (fun s _ => known rfl (ret (.done rfl))) (fun x xs s inv => ⟨?_, ?_⟩) v.val _
+    ⟨by simp, by simp, fun p m => ⟨Nat.le_trans (small p m).1 live,(small p m).2⟩⟩
 
-theorem declares_known (v : Vec Atom) (id) : ∃ b, descriptor.geometry.Pattern.declares { atoms := v } id = .ok b ∧ (b = true ↔ .Id id ∈ v.val) := by
-  obtain ⟨b, e, i⟩ := CatalogRegisterResources.pattern_declares_exact ⟨v⟩ id
-  exact ⟨b, e, i.trans ⟨fun ⟨_, m, h⟩ => h ▸ m, fun m => ⟨_, m, rfl⟩⟩⟩
-
-theorem pattern_gives {t : Text} (short : Short t) : Gives Eq (descriptor.geometry.Pattern.parse t) (PatternDecl t) := by
-  refine parts_gives (Nat.lt_of_le_of_lt (Nat.succ_le_succ short) (by decide)) fun v small => known rfl ?_
-  refine each (body := fun x => descriptor.geometry.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
-    (fun xs s => s.1.val.length ≤ 256 ∧ s.2.val ≤ 65536 ∧ ∀ x ∈ xs, x.val.length ≤ DescriptorSize.limit)
-    (fun s _ => known rfl (ret (.done rfl))) (fun x xs s inv => ⟨?_, ?_⟩) v.val _ ⟨by simp, by simp, fun p m => Nat.le_trans (small p m) short⟩
   · obtain ⟨count, size, fits⟩ := inv
-    have fit := fits x (by simp)
-    have big : (16777216 : Nat) + 200000 < UScalarTy.Usize.size := by decide
-    unfold DescriptorSize.limit at fit
-    refine known rfl (pick_iff (usize_is _ _ _) (fun _ => ret (.err rfl)) fun n256 => ?_)
+    have ⟨fit,valid⟩ := fits x (by simp)
+    have big : Storage.userEnd + 200000 < UScalarTy.Usize.size := by decide
+    refine known rfl (pick_iff ((usize_is _ _ _).trans (by simp)) (fun _ => ret (.err rfl)) fun n256 => ?_)
     have before : ∃ u : Std.Usize, (∀ {δ : Type} (k : Std.Usize → Result δ),
         (if (alloc.vec.Vec.len s.1 != (⟨0, by decide⟩ : Std.Usize)) = true then HAdd.hAdd s.2 (⟨1, by decide⟩ : Std.Usize) >>= k else .ok s.2 >>= k) = k u) ∧
         u.val = s.2.val + if s.1.val.length = 0 then 0 else 1 := by
       by_cases z : s.1.val.length = 0
-      · have : alloc.vec.Vec.len s.1 = (⟨0, by decide⟩ : Std.Usize) := (usize_is _ _ _).mpr z
+      · have : alloc.vec.Vec.len s.1 = (⟨0, by decide⟩ : Std.Usize) := (usize_is _ _ _).mpr (by simpa using z)
         exact ⟨s.2, fun k => ite_eq_right (by simp [this]), by simp [z]⟩
-      · have : alloc.vec.Vec.len s.1 ≠ (⟨0, by decide⟩ : Std.Usize) := fun h => z ((usize_is _ _ _).mp h)
+      · have : alloc.vec.Vec.len s.1 ≠ (⟨0, by decide⟩ : Std.Usize) := fun h => z (by simpa using (usize_is _ _ _).mp h)
         have e := UScalar.add_of_lt s.2 (⟨1, by decide⟩ : Std.Usize) (show s.2.val + 1 < _ by omega)
         exact ⟨_, fun k => (ite_eq_left (by simp [this])).trans (by rw [e]; rfl), by simp [z]⟩
     obtain ⟨u, eu, hu⟩ := before
     have hu' : u.val ≤ 65537 := by rw [hu]; split <;> omega
     rw [← hu]
     open_join k
-    refine becomes (eu k) (known (UScalar.mod_of_ne_zero (alloc.vec.Vec.len s.1) (⟨2, by decide⟩ : Std.Usize) (by simp)) (pick_iff (usize_is _ _ _) (fun _ => ?_) fun _ => ?_))
-    · refine known rfl (pick_test (CatalogRegisterResources.token_exact x) (fun _ => ?_) fun _ => ret (.err rfl))
-      refine known (UScalar.add_of_lt u (Slice.len x) (show u.val + x.val.length < _ by omega)) ?_
+    refine becomes (eu k) (known (UScalar.mod_of_ne_zero (alloc.vec.Vec.len s.1) (⟨2, by decide⟩ : Std.Usize) (by simp)) (pick_iff ((usize_is _ _ _).trans (by simp)) (fun _ => ?_) fun _ => ?_))
+    · refine known rfl (pick_test (PatternLex.token_exact x) (fun _ => ?_) fun _ => ret (.err rfl))
+      refine known (show alloc.string.String.len x = .ok x.bytes.len from rfl) ?_
+      have sum : u + x.bytes.len = Result.ok ⟨u.val + x.bytes.val.length,by omega⟩ :=
+        UScalar.add_eq_ok_iff.mpr (by simp)
+      refine known sum ?_
       refine known (textClone x) (pick_iff Iff.rfl (fun _ => ret (.err rfl)) fun _ => ?_)
       refine push_gives (by dsimp only; omega) fun w _ => (ret (.on (s := (w, _)))).same (sized_at _)
-    · refine tries (variable_gives x) (fun id _ => pick_test (declares_known _ _) (fun _ => ret (.err rfl)) fun _ => ?_) (by passes)
+    · refine known (show alloc.string.String.deref x = .ok x from rfl) ?_
+      refine tries (PatternLex.variable_gives x valid) (fun id _ => pick_test (declares_known _ _) (fun _ => ret (.err rfl)) fun _ => ?_) (by passes)
       refine known (UScalar.add_of_lt u (⟨1, by decide⟩ : Std.Usize) (show u.val + 1 < _ by omega)) ?_
+      refine known (show alloc.string.String.from_str id = .ok id from rfl) ?_
       refine pick_iff Iff.rfl (fun _ => ret (.err rfl)) fun _ => ?_
       refine push_gives (by dsimp only; omega) fun w _ => (ret (.on (s := (w, _)))).same (sized_at _)
   · intro s' h
     obtain ⟨count, size, fits⟩ := inv
-    have fits : ∀ y ∈ xs, y.val.length ≤ DescriptorSize.limit := fun y m => fits y (by simp [m])
+    have fits : ∀ y ∈ xs, y.bytes.val.length ≤ Storage.userEnd ∧ Utf8Valid y.bytes.val := fun y m => fits y (by simp [m])
     rcases h with ⟨_, h⟩ | ⟨n, ⟨_, ⟨_, ⟨_, h⟩ | ⟨le, w, hw, n, hn, h⟩⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩⟩
     · cases h
     · cases h
@@ -121,8 +133,8 @@ theorem pattern_gives {t : Text} (short : Short t) : Gives Eq (descriptor.geomet
 
 /-! ## Conflicts -/
 
-theorem ne_known (a b : Text) : core.cmp.impls.PartialEqShared.ne name.Text.Insts.CoreCmpPartialEqText a b = .ok (decide (a ≠ b)) := by
-  change (name.Text.Insts.CoreCmpPartialEqText.eq a b >>= _) = _
+theorem ne_known (a b : Str) : core.cmp.impls.PartialEqShared.ne alloc.string.PartialEqString a b = .ok (decide (a ≠ b)) := by
+  change (alloc.string.String.eq a b >>= _) = _
   rw [textEquality]; by_cases h : a = b <;> simp [h]
 
 /-- The two agree wherever both have a literal, from `i` up to `n`. -/
@@ -144,8 +156,8 @@ theorem agree_known (p q : Vec Atom) (n : Std.Usize) (hp : n.val ≤ p.val.lengt
     have lt : i < n := show i.val < n.val by omega
     have bound := p.bound
     have next := UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) (show i.val + 1 < _ by omega)
-    have ap : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Atom) p i = .ok (p.val[i.val]'(by omega)) := Slice.index_usize_of_lt _ i (by omega)
-    have aq : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Atom) q i = .ok (q.val[i.val]'(by omega)) := Slice.index_usize_of_lt _ i (by omega)
+    have ap : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Atom) p i = .ok (p.val[i.val]'(by omega)) := ShapeBound.index_eq _ i (by omega)
+    have aq : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Atom) q i = .ok (q.val[i.val]'(by omega)) := ShapeBound.index_eq _ i (by omega)
     have gp : p.val[i.val]? = some (p.val[i.val]'(by omega)) := List.getElem?_eq_getElem _
     have gq : q.val[i.val]? = some (q.val[i.val]'(by omega)) := List.getElem?_eq_getElem _
     have split : Agree p.val q.val i.val n.val ↔
@@ -175,8 +187,10 @@ theorem conflict_known (p q : Pattern) : ∃ b, descriptor.geometry.Pattern.conf
         else descriptor.geometry.Pattern.conflicts_loop1 p.atoms q.atoms n ⟨0, by decide⟩) = .ok r → descriptor.geometry.Pattern.conflicts p q = .ok r) ∧
       n.val = min p.atoms.val.length q.atoms.val.length := by
     by_cases h : alloc.vec.Vec.len p.atoms < alloc.vec.Vec.len q.atoms
-    · exact ⟨_, fun r e => (ite_eq_left h).trans e, (Nat.min_eq_left (Nat.le_of_lt h)).symm⟩
-    · exact ⟨_, fun r e => (ite_eq_right h).trans e, (Nat.min_eq_right (Nat.le_of_not_lt h)).symm⟩
+    · have lt : p.atoms.len.val < q.atoms.len.val := h
+      exact ⟨_, fun r e => (ite_eq_left h).trans e, by simpa using (Nat.min_eq_left (Nat.le_of_lt lt)).symm⟩
+    · have ge : ¬ p.atoms.len.val < q.atoms.len.val := h
+      exact ⟨_, fun r e => (ite_eq_right h).trans e, by simpa using (Nat.min_eq_right (Nat.le_of_not_lt ge)).symm⟩
   have walk : ∀ zero : Std.Usize, zero.val = 0 → ∃ b, descriptor.geometry.Pattern.conflicts_loop0 p.atoms q.atoms n zero = .ok b ∧ (b = true ↔ Agree p.atoms.val q.atoms.val 0 n.val) := fun zero h => by
     have := n.bound
     obtain ⟨b, e, i⟩ := agree_known p.atoms q.atoms n (by omega) (by omega) n.val (UScalarTy.Usize.size - zero.val) zero (by omega) (by omega)
@@ -185,9 +199,9 @@ theorem conflict_known (p q : Pattern) : ∃ b, descriptor.geometry.Pattern.conf
   have agree : Conflict p q ↔ (p.atoms.val.length = q.atoms.val.length ∨ n.val % 2 = 1) ∧ Agree p.atoms.val q.atoms.val 0 n.val := by
     unfold Conflict Agree; rw [hn]; simp
   by_cases len : p.atoms.val.length = q.atoms.val.length
-  · have same : alloc.vec.Vec.len p.atoms = alloc.vec.Vec.len q.atoms := UScalar.val_inj len
+  · have same : alloc.vec.Vec.len p.atoms = alloc.vec.Vec.len q.atoms := UScalar.val_inj (by simpa using len)
     exact ⟨b, en _ ((ite_eq_right (by simp [same])).trans run), by rw [agree]; simp [len, spec]⟩
-  · have diff : alloc.vec.Vec.len p.atoms ≠ alloc.vec.Vec.len q.atoms := fun h => len (congrArg UScalar.val h)
+  · have diff : alloc.vec.Vec.len p.atoms ≠ alloc.vec.Vec.len q.atoms := fun h => len (by simpa using congrArg UScalar.val h)
     have rem := UScalar.mod_of_ne_zero n (⟨2, by decide⟩ : Std.Usize) (by simp)
     by_cases even : n.val % 2 = 0
     · exact ⟨false, en _ ((ite_eq_left (by simp [diff])).trans (on_ok.mpr ⟨_, rem, ite_eq_left ((usize_is _ _ _).mpr even)⟩)),
@@ -228,4 +242,18 @@ theorem apart_all_gives (ps qs : Slice Pattern) : Gives Eq (descriptor.geometry.
       refine becomes (by rw [List.length_cons, iterate]; simp [descriptor.geometry.check_domains_loop.body, core.slice.iter.IteratorSliceIter.next, e]; rfl) (ih.same fun o => ?_)
       simp only [ApartAll, List.mem_cons, exists_eq_or_imp, h, false_or]
 
+theorem pattern_exact (s : Str) (valid : Utf8Valid s.bytes.val)
+    (live : Storage.Addressable 1 s.bytes.val.length) (answer : PatternAnswer Pattern) :
+    domain.Pattern.parse s = .ok answer ↔ PatternDecl s answer :=
+  (pattern_gives valid live.count).iff answer
+
+theorem pattern_from_str (s : Str) (valid : Utf8Valid s.bytes.val)
+    (live : Storage.Addressable 1 s.bytes.val.length) (answer : PatternAnswer Pattern) :
+    domain.Pattern.Insts.CoreStrTraitsFromStrPatternError.from_str s = .ok answer ↔ PatternDecl s answer :=
+  pattern_exact s valid live answer
+
+theorem atoms (p : Pattern) : domain.Pattern.impl.atoms p = .ok p.atoms := rfl
+
+#print axioms pattern_exact
+#print axioms conflict_known
 end AuthzProof.SchemaRules

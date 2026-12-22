@@ -3,7 +3,7 @@ public import Std.Tactic.Do
 public import AuthzProof.ShapeBound
 public import AuthzProof.Primitives
 public import AuthzProof.Utf8
-public import AuthzProof.ClientGatewayLaws
+public import AuthzProof.Prefix
 
 /-! Verification conditions for the translated code.
 
@@ -172,7 +172,9 @@ variable {t : UScalarTy}
 @[spec] theorem vec_index_spec (v : alloc.vec.Vec α) (i : Std.Usize) :
     ⦃⌜i.val < v.val.length⌝⦄
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i
-    ⦃⇓ x => ⌜v.val[i.val]? = some x⌝⦄ := slice_index_spec v i
+    ⦃⇓ x => ⌜v.val[i.val]? = some x⌝⦄ := by
+  rw [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq]
+  exact slice_index_spec v i
 
 /-- A mutable borrow of one element: the rest is untouched when it ends. -/
 @[spec] theorem vec_index_mut_spec (v : alloc.vec.Vec α) (i : Std.Usize) :
@@ -180,7 +182,7 @@ variable {t : UScalarTy}
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i
     ⦃⇓ r => ⌜v.val[i.val]? = some r.1 ∧ ∀ y, (r.2 y).val = v.val.set i.val y⌝⦄ :=
   total_iff.mpr fun h =>
-    ⟨_, Slice.index_mut_usize_of_lt v i h, List.getElem?_eq_getElem h, fun _ => rfl⟩
+    ⟨_, Slice.index_mut_usize_of_lt v i h, List.getElem?_eq_getElem h, Slice.set_val v i⟩
 
 @[spec] theorem push_spec (v : alloc.vec.Vec α) (x : α) :
     ⦃⌜v.val.length + 1 < UScalarTy.Usize.size⌝⦄ alloc.vec.Vec.push v x
@@ -199,7 +201,9 @@ variable {t : UScalarTy}
     simp [h]
 
 @[spec] theorem vec_is_empty_spec (v : alloc.vec.Vec α) {Q : PostCond _ Shape} :
-    ⦃Q.1 v.val.isEmpty⦄ alloc.vec.Vec.is_empty v ⦃Q⦄ := fun h => h
+    ⦃Q.1 v.val.isEmpty⦄ alloc.vec.Vec.is_empty v ⦃Q⦄ := by
+  rw [alloc.vec.Vec.is_empty,alloc.vec.Vec.len_val]
+  cases v.val <;> exact fun h => h
 
 @[spec] theorem slice_is_empty_spec (v : Slice α) {Q : PostCond _ Shape} :
     ⦃Q.1 v.val.isEmpty⦄ core.slice.Slice.is_empty v ⦃Q⦄ := fun h => h
@@ -225,7 +229,7 @@ variable {t : UScalarTy}
     ⦃⌜i.val ≤ s.val.length⌝⦄ core.slice.Slice.split_at s i
     ⦃⇓ r => ⌜r.1.val = s.val.take i.val ∧ r.2.val = s.val.drop i.val⌝⦄ := by
   refine total_iff.mpr fun h => ?_
-  rw [core.slice.Slice.split_at, ite_eq_left h]
+  rw [core.slice.Slice.split_at, dite_eq_left (by simpa using h)]
   exact ⟨_, rfl, rfl, suffix_eq_drop _ _⟩
 
 @[spec] theorem extend_u8_spec (v : alloc.vec.Vec Std.U8) (s : Slice Std.U8) :
@@ -243,33 +247,41 @@ variable {t : UScalarTy}
 
 /-! ## Text -/
 
-@[spec] theorem text_clone_spec (a : name.Text) {Q : PostCond _ Shape} :
-    ⦃Q.1 a⦄ name.Text.Insts.CoreCloneClone.clone a ⦃Q⦄ := by
+@[spec] theorem text_clone_spec (a : Str) {Q : PostCond _ Shape} :
+    ⦃Q.1 a⦄ alloc.string.String.clone a ⦃Q⦄ := by
   rw [textClone]; exact fun h => h
 
-@[spec] theorem text_bytes_spec (a : name.Text) {Q : PostCond _ Shape} :
-    ⦃Q.1 a⦄ name.Text.as_bytes a ⦃Q⦄ := by
-  rw [textAsBytes]; exact fun h => h
+@[spec] theorem text_bytes_spec (a : Str) {Q : PostCond _ Shape} :
+    ⦃Q.1 a.bytes⦄ alloc.string.String.as_bytes a ⦃Q⦄ := fun h => h
+
+@[spec] theorem deref_spec (a : Str) {Q : PostCond _ Shape} :
+    ⦃Q.1 a⦄ alloc.string.String.deref a ⦃Q⦄ := fun h => h
+
+@[spec] theorem as_str_spec (a : Str) {Q : PostCond _ Shape} :
+    ⦃Q.1 a⦄ alloc.string.String.as_str a ⦃Q⦄ := fun h => h
 
 @[spec] theorem text_from_spec (s : Str) {Q : PostCond _ Shape} :
-    ⦃Q.1 s.bytes⦄ name.Text.Insts.CoreConvertFromShared0Str.from s ⦃Q⦄ := by
-  rw [textFrom]; exact fun h => h
+    ⦃Q.1 s⦄ alloc.string.String.from_str s ⦃Q⦄ := fun h => h
 
-@[spec] theorem text_eq_spec (a b : name.Text) {Q : PostCond _ Shape} :
-    ⦃Q.1 (decide (a = b))⦄ name.Text.Insts.CoreCmpPartialEqText.eq a b ⦃Q⦄ := by
+@[spec] theorem text_eq_spec (a b : Str) {Q : PostCond _ Shape} :
+    ⦃Q.1 (decide (a = b))⦄ alloc.string.String.eq a b ⦃Q⦄ := by
   rw [textEquality a b]; exact fun h => h
 
 /-- A parsed text has the bytes it was parsed from. -/
 @[spec] theorem text_parse_spec (s : Slice Std.U8) :
-    ⦃⌜True⌝⦄ name.Text.parse s
-    ⦃⇓ r => ⌜∀ t, r = .Ok t → t.val = s.val⌝⦄ := by
+    ⦃⌜True⌝⦄ core.str.converts.from_utf8 s
+    ⦃⇓ r => ⌜match r with
+      | .Ok t => t.bytes.val = s.val ∧ Utf8Valid s.val
+      | .Err _ => ¬ Utf8Valid s.val⌝⦄ := by
   refine total_iff.mpr fun _ => ?_
-  rcases Utf8.parse_total s with ⟨_, h⟩ | ⟨_, h⟩
-  · exact ⟨_, h, fun t e => by cases e; rfl⟩
-  · exact ⟨_, h, fun t e => by cases e⟩
+  rcases core.str.converts.from_utf8_spec s with ⟨h,valid⟩ | ⟨_,h,_⟩
+  · exact ⟨_,h,rfl,valid⟩
+  · refine ⟨_,h,?_⟩
+    intro good
+    rw [(StringBytes.success s ⟨s⟩).mpr ⟨good,rfl⟩] at h; cases h
 
-@[spec] theorem text_is_empty_spec (a : name.Text) {Q : PostCond _ Shape} :
-    ⦃Q.1 (decide (a.val = []))⦄ name.Text.is_empty a ⦃Q⦄ := by
+@[spec] theorem text_is_empty_spec (a : Str) {Q : PostCond _ Shape} :
+    ⦃Q.1 (decide (a.bytes.val = []))⦄ alloc.string.String.is_empty a ⦃Q⦄ := by
   rw [textIsEmpty]; exact fun h => h
 
 attribute [grind =] alloc.vec.Vec.new_val alloc.vec.Vec.deref_eq alloc.vec.Vec.len_val Slice.len_val

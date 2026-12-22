@@ -1,6 +1,6 @@
 module
 public import AuthzProof.SchemaRules
-public import AuthzProof.DescriptorSize
+public import AuthzProof.DescriptorLimits
 public import AuthzProof.SchemaOptionsBound
 
 /-! Reading a descriptor set gives exactly the schema it declares. -/
@@ -16,7 +16,7 @@ variable {γ : Type}
 
 /-! ## Laws for the pieces -/
 
-theorem push_gives {V : γ → Ans β → Prop} {v : Vec α} {x} {K : Vec α → Ans β → Prop} {g : Vec α → Result γ}
+theorem push_gives {V : γ → β → Prop} {v : Vec α} {x} {K : Vec α → β → Prop} {g : Vec α → Result γ}
     (room : v.val.length + 1 < UScalarTy.Usize.size) (h : ∀ w : Vec α, w.val = v.val ++ [x] → Gives V (g w) (K w)) :
     Gives V (alloc.vec.Vec.push v x >>= g) (Adds v x K) := by
   have e := alloc.vec.Vec.push_of_lt v x room
@@ -24,9 +24,9 @@ theorem push_gives {V : γ → Ans β → Prop} {v : Vec α} {x} {K : Vec α →
   rintro ⟨w, hw, k⟩
   cases Result.ok.inj ((alloc.vec.Vec.push_eq_ok_iff.mpr hw).symm.trans e); exact k
 
-theorem named_gives {V : γ → Ans β → Prop} {p n : Text} {K : Text → Ans β → Prop} {g : Text → Result γ}
-    (room : p.val.length + 1 + n.val.length < UScalarTy.Usize.size) (h : ∀ full, Qualified p n full → Gives V (g full) (K full)) :
-    Gives V (name.Text.qualified p n >>= g) (Named p n K) := by
+theorem named_gives {V : γ → Ans β → Prop} {p n : Str} {K : Str → Ans β → Prop} {g : Str → Result γ}
+    (room : p.bytes.val.length + 1 + n.bytes.val.length < UScalarTy.Usize.size) (h : ∀ full, Qualified p n full → Gives V (g full) (K full)) :
+    Gives V (descriptor.qualified p n >>= g) (Named p n K) := by
   obtain ⟨full, e, q⟩ := SchemaDecodeExact.qualified_total p n room
   refine known e ((h _ q).same fun b => ⟨?_, fun h => ⟨_, q, h⟩⟩)
   rintro ⟨w, hw, k⟩; cases hw.unique q; exact k
@@ -40,7 +40,7 @@ theorem type_gives (r n) : Gives Eq (descriptor.schema.type_name r n) (TypeName 
 theorem symbol_gives (s n) : Gives Eq (descriptor.schema.Schema.check_symbol s n) (CheckSymbolMeaning s n) :=
   of_iff ((SchemaDecodeFieldsExact.check_symbol_total s n).imp fun _ h => h.1) (SchemaDecodeFieldsExact.check_symbol_exact s n)
 
-theorem merged_bytes (fs : List wire.Field) : ClientGatewayLaws.RecordMerged.allBytes fs = SchemaTotalBound.allBytes fs := by
+theorem merged_bytes (fs : List wire.Field) : DescriptorFrames.RecordMerged.allBytes fs = SchemaTotalBound.allBytes fs := by
   induction fs with
   | nil => rfl
   | cons f fs ih => rw [SchemaTotalBound.allBytes_cons, ← ih]; rfl
@@ -58,7 +58,7 @@ theorem Fit.small {r} (h : Fit r) : Small r := fun f mem b v => by
   have := h; unfold Fit at this; unfold DescriptorSize.limit; omega
 
 theorem merged_gives {r} (n) (fit : Fit r) : Gives Eq (descriptor.record.Record.merged r n) (Merged r n) := by
-  have room : ClientGatewayLaws.RecordMerged.allBytes r.fields.val < UScalarTy.Usize.size := by
+  have room : DescriptorFrames.RecordMerged.allBytes r.fields.val < UScalarTy.Usize.size := by
     rw [merged_bytes]; exact Nat.lt_of_le_of_lt fit.bytes (by decide)
   exact of_iff ((SchemaDecodeFieldsExact.record_merged_total r n room).imp fun _ h => h.1)
     (SchemaDecodeFieldsExact.record_merged_exact r n room)
@@ -76,7 +76,7 @@ theorem local_short {r : Record} {t} (fit : Fit r) (h : Local r (.Ok t)) : Short
 
 theorem inherit_gives (f : Features) {o : Record} (n) (fit : Fit o) :
     Gives Eq (descriptor.schema.fields.Features.inherit f o n) (InheritMeaning f o n) := by
-  have room : ClientGatewayLaws.RecordMerged.allBytes o.fields.val < UScalarTy.Usize.size := by
+  have room : DescriptorFrames.RecordMerged.allBytes o.fields.val < UScalarTy.Usize.size := by
     rw [merged_bytes]; exact Nat.lt_of_le_of_lt fit.bytes (by decide)
   exact of_iff ((SchemaDecodeExact.inherit_total f o n room).imp fun _ h => h.1) (SchemaDecodeExact.inherit_exact f o n room)
 
@@ -119,10 +119,6 @@ macro "passes" : tactic => `(tactic| first
 
 theorem integer_known (r n) : descriptor.record.Record.integer r n = .ok (integerVal r n) := SchemaDecodeFieldsExact.integer_value r n
 theorem number_known (r n) : descriptor.record.Record.number r n = .ok (numberVal r n) := SchemaDecodeFieldsExact.number_value r n
-theorem contains_known (ns : Slice Text) (t) : descriptor.schema.contains ns t = .ok (decide (t ∈ ns.val)) :=
-  SchemaDecodeFieldsExact.contains_decide ns t
-
-/-- A choice on a test that is already known. -/
 theorem pick_known {V : γ → β → Prop} {p : Prop} [Decidable p] {x y : Result γ} {P Q : β → Prop}
     (hx : p → Gives V x P) (hy : ¬ p → Gives V y Q) : Gives V (if decide p = true then x else y) (Pick p P Q) := by
   by_cases h : p
@@ -135,7 +131,9 @@ theorem Then.ok {P : core.result.Result α ε → Prop} {Q : α → core.result.
   · exact h
   · cases h
 
-theorem empty_known (v : Vec α) : alloc.vec.Vec.is_empty v = .ok (decide (v.val = [])) := Primitives.slice_is_empty_exact v
+theorem empty_known (v : Vec α) : alloc.vec.Vec.is_empty v = .ok (decide (v.val = [])) := by
+  simp [alloc.vec.Vec.is_empty]
+  cases v.val <;> simp
 
 theorem values_gives (d : Record) : Gives Eq (descriptor.schema.fields.enum_values d) (EnumValues d) := by
   refine tries (kids_gives d _) (fun ds _ => ?_) (by passes)
@@ -157,9 +155,9 @@ theorem values_gives (d : Record) : Gives Eq (descriptor.schema.fields.enum_valu
     · obtain ⟨_, _, w, hw, e⟩ := Then.ok h
       cases e; rw [hw]; simp at inv ⊢; omega
 
-theorem named_room {p n : Text} (hp : p.val.length ≤ 4294967296) (hn : Short n) :
-    p.val.length + 1 + n.val.length < UScalarTy.Usize.size := by
-  have : n.val.length ≤ 16777216 := hn
+theorem named_room {p n : Str} (hp : p.bytes.val.length ≤ 4294967296) (hn : Short n) :
+    p.bytes.val.length + 1 + n.bytes.val.length < UScalarTy.Usize.size := by
+  have : n.bytes.val.length ≤ 16777216 := hn
   exact Nat.lt_of_le_of_lt (show _ ≤ 8589934592 by omega) (by decide)
 
 /-- A declaration that only adds one enum. -/
@@ -171,7 +169,7 @@ theorem enum_wide {p b s d s' k} (h : EnumDecl p b s d (.Ok s')) (w : Wide s (k 
   obtain ⟨_, _, _, _, _⟩ := w
   constructor <;> simp [hv] <;> omega
 
-theorem enums_gives {p : Text} (b : Features) {r : Record} (n) {s : Schema} (hp : p.val.length ≤ 4294967296) (fit : Fit r)
+theorem enums_gives {p : Str} (b : Features) {r : Record} (n) {s : Schema} (hp : p.bytes.val.length ≤ 4294967296) (fit : Fit r)
     (w : Wide s (SchemaTotalBound.allCostAt n r.fields.val)) :
     Gives Settled (descriptor.schema.fields.Schema.read_enums s p r n b) (Enums p b r n s) := by
   refine tries (kids_gives r n) (fun ds hds => ?_) (by passes)
@@ -205,7 +203,7 @@ theorem methods_gives {d : Record} (fit : Fit d) : Gives Eq (descriptor.schema.f
     ⟨by simpa using ds.bound, by simpa using ds.bound, kids_fit fit hds⟩
   · have fit := inv.2.2 d (by simp)
     have r1 := inv.1; have r2 := inv.2.1; simp at r1 r2
-    refine known rfl (tries (local_gives d) (fun name _ => known (contains_known _ _) (pick_known (fun _ => ret (.err rfl)) fun _ => ?_)) (by passes))
+    refine known rfl (tries (local_gives d) (fun name _ => known (containsString _ _) (pick_known (fun _ => ret (.err rfl)) fun _ => ?_)) (by passes))
     refine known (textClone name) (push_gives (by dsimp only; omega) fun names _ => ?_)
     refine tries (type_gives d _) (fun input _ => ?_) (by passes)
     refine tries (type_gives d _) (fun output _ => known (number_known d _) (known (number_known d _) ?_)) (by passes)
@@ -227,7 +225,7 @@ theorem service_wide {f p s d s' k} (h : ServiceDecl f p s d (.Ok s')) (w : Wide
   obtain ⟨_, _, _, _, _⟩ := w
   constructor <;> simp [hv] <;> omega
 
-theorem services_gives (f) {p : Text} {r : Record} {s : Schema} (hp : p.val.length ≤ 4294967296) (fit : Fit r)
+theorem services_gives (f) {p : Str} {r : Record} {s : Schema} (hp : p.bytes.val.length ≤ 4294967296) (fit : Fit r)
     (w : Wide s (SchemaTotalBound.allCostAt (tag 6) r.fields.val)) :
     Gives Settled (descriptor.schema.files.Schema.read_services s f p r) (Services f p r s) := by
   refine tries (kids_gives r _) (fun ds hds => ?_) (by passes)

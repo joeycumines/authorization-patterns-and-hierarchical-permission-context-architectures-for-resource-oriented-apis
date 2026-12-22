@@ -28,10 +28,9 @@ open Triple RequestPaths RequestTree
 @[local spec] theorem message_field_any (m n) :
     ⦃⌜True⌝⦄ descriptor.schema.Message.field m n ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem occurrence_any (b o e) : ⦃⌜True⌝⦄ request.binary.occurrence b o e ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem utf8_any (b) : ⦃⌜True⌝⦄ name.valid_utf8 b ⦃⇓? _ => ⌜True⌝⦄ := any _
 @[local spec] theorem split_any (s : Slice Std.U8) (i) : ⦃⌜True⌝⦄ core.slice.Slice.split_at s i ⦃⇓? _ => ⌜True⌝⦄ := any _
-@[local spec] theorem oneof_clone_any (o : Option name.Text) :
-    ⦃⌜True⌝⦄ core.option.Option.clone name.Text.Insts.CoreCloneClone o ⦃⇓? _ => ⌜True⌝⦄ := any _
+@[local spec] theorem oneof_clone_any (o : Option Str) :
+    ⦃⌜True⌝⦄ core.option.Option.clone alloc.string.CloneString o ⦃⇓? _ => ⌜True⌝⦄ := any _
 /-! ## Rows -/
 
 @[local spec] theorem empty_spec : ⦃⌜True⌝⦄ request.binary.Row.empty ⦃⇓? r => ⌜r.fields.val = []⌝⦄ :=
@@ -67,7 +66,7 @@ open Triple RequestPaths RequestTree
   unfold request.binary.Row.count
   returned <;> grind
 
-@[local spec] theorem clear_siblings_spec (r : request.Row) (i : Std.Usize) (g : name.Text) :
+@[local spec] theorem clear_siblings_spec (r : request.Row) (i : Std.Usize) (g : Str) :
     ⦃⌜True⌝⦄ request.binary.Row.clear_siblings r i g ⦃⇓? o => ⌜∀ x, inRow o x ≤ inRow r x⌝⦄ := by
   have walk := loop_partial
     (body := fun (s : request.Row × Std.Usize) =>
@@ -130,7 +129,7 @@ open Triple RequestPaths RequestTree
   have walk := loop_partial
     (body := fun (t : request.Row × Std.Usize) => request.binary.Row.packed_loop.body s c b k l t.1 t.2)
     (fun t => ∀ x, inRow t.1 x ≤ inRow r x)
-    (fun o : core.result.Result Unit request.DecodeError × request.Row => ∀ x, inRow o.2 x ≤ inRow r x)
+    (fun o : core.result.Result Unit wire.DecodeError × request.Row => ∀ x, inRow o.2 x ≤ inRow r x)
     (by
       rintro ⟨t, i⟩ inv
       dsimp only at inv ⊢

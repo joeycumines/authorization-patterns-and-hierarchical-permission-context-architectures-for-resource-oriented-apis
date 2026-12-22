@@ -2,9 +2,11 @@
 //! message, even when the next occurrence merges into the same row. Unknown
 //! groups get a frame too: their children are not fields of the parent.
 
-use super::{DecodeError as Error, Field, Message, Method, Row, Schema, Text, Value};
+use super::{DecodeError as Error, Field, Message, Method, Row, Schema, Value};
 use crate::descriptor::schema::Column;
 use crate::wire;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 #[derive(Clone, Copy)]
 struct Frame {
@@ -21,7 +23,7 @@ struct Decoder {
     frames: Vec<Frame>,
 }
 
-fn message_id(schema: &Schema, name: &Text) -> Result<usize, Error> {
+fn message_id(schema: &Schema, name: &String) -> Result<usize, Error> {
     let mut i = 0;
     while i < schema.messages.len() {
         if schema.messages[i].name == *name {
@@ -82,7 +84,7 @@ impl Row {
         Ok(())
     }
 
-    fn clear_siblings(&mut self, selected: usize, group: &Text) {
+    fn clear_siblings(&mut self, selected: usize, group: &String) {
         let mut i = 0;
         while i < self.fields.len() {
             if i != selected
@@ -176,7 +178,7 @@ fn recognized(schema: &Schema, column: &Column, n: u64) -> Result<bool, Error> {
     Ok(declared(&enumeration.values, n as i32))
 }
 
-fn declared(values: &[(Text, i32)], n: i32) -> bool {
+fn declared(values: &[(String, i32)], n: i32) -> bool {
     for (_, value) in values {
         if *value == n {
             return true;
@@ -229,7 +231,10 @@ impl Row {
         if column.repeated {
             self.count(i, limit)?;
         }
-        if column.kind == 9 && column.verify_utf8 && !crate::name::valid_utf8(bytes) {
+        if column.kind == 9
+            && column.verify_utf8
+            && let Err(_) = core::str::from_utf8(bytes)
+        {
             return Err(Error::InvalidUtf8);
         }
         self.put(i, column, Value::Bytes(bytes.to_vec()));
@@ -246,8 +251,8 @@ struct Occurrence {
 }
 
 fn occurrence(bytes: &[u8], offset: usize, end: usize) -> Result<Occurrence, Error> {
-    let (message, _) = bytes.split_at(end);
-    let (_, remaining) = message.split_at(offset);
+    let (_, tail) = bytes.split_at(offset);
+    let (remaining, _) = tail.split_at(end - offset);
     let Ok((width, tag)) = wire::tag(remaining) else {
         return Err(Error::Malformed);
     };
@@ -358,8 +363,8 @@ impl Decoder {
         }
         let kind = encoding(column.kind)?;
         if item.encoding == 2 && (kind == 2 || column.repeated) {
-            let (prefix, _) = bytes.split_at(item.end);
-            let (_, contents) = prefix.split_at(item.start);
+            let (_, tail) = bytes.split_at(item.start);
+            let (contents, _) = tail.split_at(item.end - item.start);
             if kind == 2 {
                 self.rows[parent.row].bytes(column, contents, limit)?;
             } else {

@@ -1409,7 +1409,7 @@ private theorem maybe_push_guard_props
     exact List.getElem_mem (by
       rcases Slice.index_usize_eq_ok_iff.mp hf with ⟨hlt, _⟩
       exact hlt)
-  by_cases hout : f.output_only = true
+  by_cases hout : f.excluded = true
   · rw [ite_eq_left hout] at h
     injection h with hEq
     subst hEq

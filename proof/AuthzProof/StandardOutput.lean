@@ -30,38 +30,38 @@ def lit (s : String) : List Std.U8 := s.toList.map fun c => ⟨c.toNat % 256, Na
 
 /-- The name of the response that `rpc` declares in `package`: `{Rpc}Response`, qualified by the
     package when the package is named. -/
-def ResponseName (package : name.Text) (rpc : descriptor.schema.Rpc) : List Std.U8 :=
-  (if package.val = [] then [] else package.val ++ lit ".") ++ rpc.name.val ++ lit "Response"
+def ResponseName (package : Str) (rpc : descriptor.schema.Rpc) : List Std.U8 :=
+  (if package.bytes.val = [] then [] else package.bytes.val ++ lit ".") ++ rpc.name.bytes.val ++ lit "Response"
 
 /-- Column `c` is a repeated message field of type `t`: the test in `Message::lists`. -/
-def RepeatedOf (t : name.Text) (c : descriptor.schema.Column) : Prop :=
-  c.repeated = true ∧ c.kind.val = 11 ∧ ∃ n, c.type_name = some n ∧ n.val = t.val
+def RepeatedOf (t : Str) (c : descriptor.schema.Column) : Prop :=
+  c.repeated = true ∧ c.kind.val = 11 ∧ ∃ n, c.type_name = some n ∧ n.bytes.val = t.bytes.val
 
 /-- Some field of `m` is a repeated message field of type `t`. -/
-def Lists (m : descriptor.schema.Message) (t : name.Text) : Prop :=
+def Lists (m : descriptor.schema.Message) (t : Str) : Prop :=
   ∃ c ∈ m.fields.val, RepeatedOf t c
 
 /-- The response message is `google.longrunning.Operation`. -/
 def IsOperation (m : descriptor.schema.Message) : Prop :=
-  m.name.val = lit "google.longrunning.Operation"
+  m.name.bytes.val = lit "google.longrunning.Operation"
 
 /-- The response message is `google.protobuf.Empty`. -/
 def IsEmpty (m : descriptor.schema.Message) : Prop :=
-  m.name.val = lit "google.protobuf.Empty"
+  m.name.bytes.val = lit "google.protobuf.Empty"
 
 /-- The responses that `op` accepts for the resource named `res` (see the module comment). -/
-def StandardOutput (op : descriptor.Standard) (package : name.Text) (rpc : descriptor.schema.Rpc)
-    (res : name.Text) (m : descriptor.schema.Message) : Prop :=
+def StandardOutput (op : descriptor.Standard) (package : Str) (rpc : descriptor.schema.Rpc)
+    (res : Str) (m : descriptor.schema.Message) : Prop :=
   match op with
-  | .Get => m.name.val = res.val
-  | .List => m.name.val = ResponseName package rpc ∧ Lists m res
-  | .Create | .Update => m.name.val = res.val ∨ IsOperation m
-  | .Delete => m.name.val = res.val ∨ IsEmpty m ∨ IsOperation m
-  | .BatchGet => m.name.val = ResponseName package rpc ∧ Lists m res
+  | .Get => m.name.bytes.val = res.bytes.val
+  | .List => m.name.bytes.val = ResponseName package rpc ∧ Lists m res
+  | .Create | .Update => m.name.bytes.val = res.bytes.val ∨ IsOperation m
+  | .Delete => m.name.bytes.val = res.bytes.val ∨ IsEmpty m ∨ IsOperation m
+  | .BatchGet => m.name.bytes.val = ResponseName package rpc ∧ Lists m res
   | .BatchCreate | .BatchUpdate =>
-      IsOperation m ∨ (m.name.val = ResponseName package rpc ∧ Lists m res)
+      IsOperation m ∨ (m.name.bytes.val = ResponseName package rpc ∧ Lists m res)
   | .BatchDelete =>
-      IsEmpty m ∨ IsOperation m ∨ (m.name.val = ResponseName package rpc ∧ Lists m res)
+      IsEmpty m ∨ IsOperation m ∨ (m.name.bytes.val = ResponseName package rpc ∧ Lists m res)
 
 /-! ## Laws for the helpers -/
 
@@ -72,19 +72,19 @@ theorem gives_bool {x : Result Bool} {P : Prop} (h : ∃ b, x = .ok b ∧ (b = t
   refine ⟨b, b, eq, rfl, fun b' => ?_⟩
   cases b' <;> cases b <;> simp_all
 
-theorem text_ext {a b : name.Text} : a = b ↔ a.val = b.val :=
-  ⟨fun h => by rw [h], Slice.val_inj⟩
+theorem text_ext {a b : Str} : a = b ↔ a.bytes.val = b.bytes.val :=
+  ⟨fun h => by rw [h], NameParse.str_ext⟩
 
 theorem empty_bytes : (Str.ofBytes []).bytes.val = [] := rfl
 
-theorem eq_text (a b : name.Text) :
-    name.Text.Insts.CoreCmpPartialEqText.eq a b = .ok (decide (a.val = b.val)) := by
+theorem eq_text (a b : Str) :
+    alloc.string.String.eq a b = .ok (decide (a.bytes.val = b.bytes.val)) := by
   rw [textEquality a b]
   exact congrArg Result.ok (decide_eq_decide.mpr text_ext)
 
 /-! ## `Message::lists` -/
 
-private theorem hit_body {t : name.Text} {c : descriptor.schema.Column}
+private theorem hit_body {t : Str} {c : descriptor.schema.Column}
     {cs : List descriptor.schema.Column} (hit : RepeatedOf t c) :
     descriptor.register.Message.lists_loop.body t ⟨c :: cs⟩ = .ok (.done true) := by
   obtain ⟨rep, kind, n, tn, same⟩ := hit
@@ -92,7 +92,7 @@ private theorem hit_body {t : name.Text} {c : descriptor.schema.Column}
   unfold descriptor.register.Message.lists_loop.body
   simp [IteratorSliceIter.next_cons, rep, kd, tn, eq_text, same]
 
-private theorem miss_body {t : name.Text} {c : descriptor.schema.Column}
+private theorem miss_body {t : Str} {c : descriptor.schema.Column}
     {cs : List descriptor.schema.Column} (miss : ¬ RepeatedOf t c) :
     descriptor.register.Message.lists_loop.body t ⟨c :: cs⟩ = .ok (.cont ⟨cs⟩) := by
   unfold descriptor.register.Message.lists_loop.body
@@ -103,14 +103,14 @@ private theorem miss_body {t : name.Text} {c : descriptor.schema.Column}
       cases tn : c.type_name with
       | none => simp [rep, kd']
       | some n =>
-          by_cases same : n.val = t.val
+          by_cases same : n.bytes.val = t.bytes.val
           · exact absurd ⟨rep, kd, n, tn, same⟩ miss
           · simp [rep, kd', eq_text, same]
     · have ne : c.kind ≠ (⟨11, by decide⟩ : Std.U8) := fun h => kd (by rw [h])
       simp [rep, ne]
   · simp [rep]
 
-private theorem lists_run (t : name.Text) : ∀ (xs : List descriptor.schema.Column),
+private theorem lists_run (t : Str) : ∀ (xs : List descriptor.schema.Column),
     ∃ n out, n ≤ xs.length + 1 ∧
       Runs (fun it => descriptor.register.Message.lists_loop.body t it) ⟨xs⟩ n (.ok out) ∧
       (out = true ↔ ∃ c ∈ xs, RepeatedOf t c)
@@ -129,7 +129,7 @@ private theorem lists_run (t : name.Text) : ∀ (xs : List descriptor.schema.Col
         simp only [List.mem_cons, exists_eq_or_imp, hit, false_or]
         exact spec
 
-theorem lists_gives (m : descriptor.schema.Message) (t : name.Text) :
+theorem lists_gives (m : descriptor.schema.Message) (t : Str) :
     Gives Eq (descriptor.register.Message.lists m t) (fun b => b = true ↔ Lists m t) := by
   apply gives_bool
   obtain ⟨n, out, bound, run, spec⟩ := lists_run t m.fields.val
@@ -141,7 +141,7 @@ theorem lists_gives (m : descriptor.schema.Message) (t : name.Text) :
   exact run.iterate_eq bound
 
 open Classical in
-theorem lists_ok (m : descriptor.schema.Message) (t : name.Text) :
+theorem lists_ok (m : descriptor.schema.Message) (t : Str) :
     descriptor.register.Message.lists m t = .ok (decide (Lists m t)) := by
   obtain ⟨c, eq, iff⟩ : ∃ c, descriptor.register.Message.lists m t = .ok c ∧
       (c = true ↔ Lists m t) := by
@@ -151,9 +151,29 @@ theorem lists_ok (m : descriptor.schema.Message) (t : name.Text) :
   congr 1
   exact Bool.eq_iff_iff.mpr (by simpa using iff)
 
-theorem is_lit (a : name.Text) (bytes : Slice Std.U8) (s : String) (h : bytes.val = lit s) :
-    name.Text.is a bytes = .ok (decide (a.val = lit s)) := by
-  rw [AuthzProof.textIs, h]
+/-- The package separator is present exactly when the package is nonempty.
+    `Request` and `Response` go after the RPC symbol, not after the package. -/
+theorem rpc_message (package rpc suffix : Str)
+    (room : package.bytes.val.length + 1 + rpc.bytes.val.length + suffix.bytes.val.length < UScalarTy.Usize.size) :
+    ∃ full, descriptor.register.rpc_message package rpc suffix = .ok full ∧
+      full.bytes.val = (if package.bytes.val = [] then [] else package.bytes.val ++ lit ".") ++
+        rpc.bytes.val ++ suffix.bytes.val := by
+  obtain ⟨base,run,qualified⟩ := AuthzProof.Text.qualified package rpc (by omega)
+  have baseEq : base.bytes.val = (if package.bytes.val = [] then [] else package.bytes.val ++ lit ".") ++
+      rpc.bytes.val := by
+    rcases qualified with ⟨emp,rfl⟩ | ⟨nonempty,h⟩
+    · simp [emp]
+    · rw [ite_eq_right nonempty,h,List.append_assoc]; rfl
+  have length : base.bytes.val.length + suffix.bytes.val.length < UScalarTy.Usize.size := by
+    rw [baseEq,List.length_append]
+    split
+    · simp; omega
+    · rw [List.length_append, show (lit ".").length = 1 by rfl]; exact room
+  obtain ⟨full,append,eq⟩ := AuthzProof.Text.append base suffix length
+  exact ⟨full,by rw [descriptor.register.rpc_message,run,bind_ok,append],by rw [eq,baseEq]⟩
+
+private theorem literal_eq (a b : Str) :
+    Str.eq a b = .ok (decide (a.bytes.val = b.bytes.val)) := eq_text _ _
 
 theorem response_bytes :
     (Str.ofBytes [82, 101, 115, 112, 111, 110, 115, 101]).bytes.val = lit "Response" := rfl
@@ -161,39 +181,27 @@ theorem response_bytes :
 open Classical in
 theorem standard_output_eq (s : descriptor.schema.Schema) (op : descriptor.Standard)
     (rpc : descriptor.schema.Rpc) (resource : descriptor.Resource)
-    (m : descriptor.schema.Message) (package : name.Text)
-    (room : package.val.length + rpc.name.val.length + 9 < UScalarTy.Usize.size) :
+    (m : descriptor.schema.Message) (package : Str)
+    (room : package.bytes.val.length + rpc.name.bytes.val.length + 9 < UScalarTy.Usize.size) :
     descriptor.register.Schema.standard_output s op rpc resource m package =
       .ok (decide (StandardOutput op package rpc resource.message m)) := by
-  obtain ⟨t1, join, t1v⟩ := AuthzProof.Text.join rpc.name (Str.ofBytes [])
-    (Str.ofBytes [82, 101, 115, 112, 111, 110, 115, 101]).bytes
-    (by change rpc.name.val.length + 0 + 8 < _; omega)
-  have t1len : t1.val.length = rpc.name.val.length + 8 := by
-    rw [t1v]; simp only [List.length_append]; rfl
-  obtain ⟨full, qual, fullv⟩ := AuthzProof.Text.qualified package t1 (by omega)
-  have fullVal : full.val = ResponseName package rpc := by
-    have dot : lit "." = [⟨46, by decide⟩] := rfl
-    rcases fullv with ⟨e, h⟩ | ⟨ne, h⟩
-    · rw [h, t1v, response_bytes]; simp [ResponseName, e, empty_bytes]
-    · rw [h, t1v, response_bytes]; simp [ResponseName, ne, dot, empty_bytes]
-  unfold descriptor.register.Schema.standard_output
-  rw [textFrom, bind_ok, join, bind_ok, qual, bind_ok]
-  simp only [lift, bind_ok, Array.to_slice, Array.make]
-  rw [is_lit (s := "google.longrunning.Operation")]
-  rotate_left
-  · rfl
-  rw [is_lit (s := "google.protobuf.Empty")]
-  rotate_left
-  · rfl
-  cases op <;> simp only [eq_text, lists_ok, bind_ok, decide_eq_true_eq, fullVal] <;>
-    (repeat' split) <;> (congr 1; exact Bool.eq_iff_iff.mpr (by
-      simp only [decide_eq_true_eq]; simp_all [StandardOutput, IsOperation, IsEmpty]))
+  obtain ⟨full,run,fullVal⟩ := rpc_message package rpc.name (Str.ofBytes [82,101,115,112,111,110,115,101])
+    (by change _ + 8 < _; omega)
+  rw [response_bytes] at fullVal
+  have operation : (Str.ofBytes [103,111,111,103,108,101,46,108,111,110,103,114,117,110,110,105,110,103,46,79,112,101,114,97,116,105,111,110]).bytes.val =
+      lit "google.longrunning.Operation" := rfl
+  have empty : (Str.ofBytes [103,111,111,103,108,101,46,112,114,111,116,111,98,117,102,46,69,109,112,116,121]).bytes.val =
+      lit "google.protobuf.Empty" := rfl
+  cases op <;> simp only [descriptor.register.Schema.standard_output,alloc.string.String.deref,
+    alloc.string.String.as_str,run,eq_text,literal_eq,operation,empty,lists_ok,bind_ok,fullVal] <;>
+    (repeat' split) <;> apply congrArg Result.ok <;> apply Bool.eq_iff_iff.mpr <;>
+    simp only [StandardOutput, IsOperation, IsEmpty, ResponseName, decide_eq_true_eq] <;> grind
 
 /-- The response check of a standard method, in the `Gives` form the RPC laws compose with. -/
 theorem standard_output_gives (s : descriptor.schema.Schema) (op : descriptor.Standard)
     (rpc : descriptor.schema.Rpc) (resource : descriptor.Resource)
-    (m : descriptor.schema.Message) (package : name.Text)
-    (room : package.val.length + rpc.name.val.length + 9 < UScalarTy.Usize.size) :
+    (m : descriptor.schema.Message) (package : Str)
+    (room : package.bytes.val.length + rpc.name.bytes.val.length + 9 < UScalarTy.Usize.size) :
     Gives Eq (descriptor.register.Schema.standard_output s op rpc resource m package)
       (fun b => b = true ↔ StandardOutput op package rpc resource.message m) :=
   gives_bool ⟨_, standard_output_eq s op rpc resource m package room, by simp⟩

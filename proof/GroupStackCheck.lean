@@ -29,6 +29,6 @@ kernel_reduction wrongField : wire.decode (input ⟨20, by decide⟩) .Message =
 #print axioms balanced
 #print axioms wrongField
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``wire.decode, ``input, ``expected])
-#reduce wire.decode (input ⟨12, by decide⟩) .Message
-#reduce wire.decode (input ⟨20, by decide⟩) .Message
+#reduce (implicits := true) wire.decode (input ⟨12, by decide⟩) .Message
+#reduce (implicits := true) wire.decode (input ⟨20, by decide⟩) .Message
 end GroupStack

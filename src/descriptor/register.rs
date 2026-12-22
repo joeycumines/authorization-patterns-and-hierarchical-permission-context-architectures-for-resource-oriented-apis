@@ -1,52 +1,42 @@
 //! Registration starts with wire declarations, not caller-provided keys.
 
-use super::field_guards;
 use super::geometry::lower_camel;
 use super::geometry::service_name;
+use super::record::Annotation;
 use super::record::Record;
-use super::schema::{Column, Message, Rpc, Schema, Service};
+use super::schema::{Column, Message, Rpc, Schema, Service, identifier};
 use super::{
     AccessClass, Address, Batch, Binding, Catalog, Disposition, Key, Method, MethodEffect,
     PartialSuccess, Permission, RegistrationError as Error, Requirement, Resource, Standard,
     Target,
 };
-use crate::guards::{Write, Writer};
-use crate::{Pattern, Text};
+use super::{field_guards, push_unique_text};
+use crate::Pattern;
+use crate::descriptor::{Write, Writer};
+use crate::domain::parents;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 #[derive(Clone)]
 struct ServiceOptions {
-    api: Text,
+    api: String,
     required: bool,
     imported: Vec<ImportedEntry>,
 }
 
 #[derive(Clone)]
 struct ImportedEntry {
-    method: Text,
+    method: String,
     authz: Option<Record>,
     no_side_effects: bool,
     unimplemented: bool,
-}
-
-fn same_wire_bytes(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < left.len() {
-        if left[i] != right[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 fn same_wire_value(left: &crate::wire::Value, right: &crate::wire::Value) -> bool {
     match (left, right) {
         (crate::wire::Value::Varint(a), crate::wire::Value::Varint(b)) => *a == *b,
         (crate::wire::Value::Fixed64(a), crate::wire::Value::Fixed64(b)) => *a == *b,
-        (crate::wire::Value::Bytes(a), crate::wire::Value::Bytes(b)) => same_wire_bytes(a, b),
+        (crate::wire::Value::Bytes(a), crate::wire::Value::Bytes(b)) => crate::name::equal(a, b),
         (crate::wire::Value::Start, crate::wire::Value::Start) => true,
         (crate::wire::Value::End, crate::wire::Value::End) => true,
         (crate::wire::Value::Fixed32(a), crate::wire::Value::Fixed32(b)) => *a == *b,
@@ -89,74 +79,29 @@ fn same_imported_entry(left: &ImportedEntry, right: &ImportedEntry) -> bool {
     }
 }
 
-fn option_text_matches(value: &Option<Text>, target: &Text) -> bool {
+fn option_text_matches(value: &Option<String>, target: &String) -> bool {
     if let Some(found) = value {
         return *found == *target;
     }
     false
 }
 
-fn single_slash(bytes: &[u8]) -> Option<usize> {
-    let mut slash = None;
+fn split_imported_method(method: &str) -> Result<(String, String), Error> {
+    // A slash is one whole UTF-8 scalar. The RPC name must be a single
+    // protobuf identifier, so it also rules out a second slash.
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'/' {
-            if slash.is_some() {
-                return None;
+    for &b in method.as_bytes() {
+        if b == b'/' {
+            let (service, rest) = method.split_at(i);
+            let (_, rpc) = rest.split_at(1);
+            if !identifier(service, true) || !identifier(rpc, false) {
+                return Err(Error::InvalidReference);
             }
-            slash = Some(i);
+            return Ok((String::from(service), String::from(rpc)));
         }
         i += 1;
     }
-    slash
-}
-
-fn slice_between(bytes: &[u8], start: usize, end: usize) -> &[u8] {
-    if start > end || end > bytes.len() {
-        return &[];
-    }
-    let (_, tail) = bytes.split_at(start);
-    let (part, _) = tail.split_at(end - start);
-    part
-}
-
-fn valid_dotted_identifier(bytes: &[u8]) -> bool {
-    let mut start = 0;
-    let mut j = 0;
-    while j <= bytes.len() {
-        if j == bytes.len() || bytes[j] == b'.' {
-            if j == start || !valid_field_identifier(slice_between(bytes, start, j)) {
-                return false;
-            }
-            start = j + 1;
-        }
-        j += 1;
-    }
-    true
-}
-
-fn split_imported_method(method: &Text) -> Result<(Text, Text), Error> {
-    let bytes = method.as_bytes();
-    let Some(at) = single_slash(bytes) else {
-        return Err(Error::InvalidReference);
-    };
-    if at == 0 || at + 1 >= bytes.len() {
-        return Err(Error::InvalidReference);
-    }
-    let (service_bytes, rest) = bytes.split_at(at);
-    let (_, rpc_bytes) = rest.split_at(1);
-    if !valid_dotted_identifier(service_bytes) || !valid_field_identifier(rpc_bytes) {
-        return Err(Error::InvalidReference);
-    }
-    let service = match Text::parse(service_bytes) {
-        Ok(value) => value,
-        Err(_) => return Err(Error::InvalidReference),
-    };
-    let rpc = match Text::parse(rpc_bytes) {
-        Ok(value) => value,
-        Err(_) => return Err(Error::InvalidReference),
-    };
-    Ok((service, rpc))
+    Err(Error::InvalidReference)
 }
 
 impl Schema {
@@ -165,19 +110,21 @@ impl Schema {
             service.file,
             &service.options,
             b"google.protobuf.ServiceOptions",
-            51002,
-            b"authz.v1.ServiceAuthz",
+            self.tags.service,
+            super::qualified(&self.extension_package, "ServiceAuthz").as_bytes(),
         )?;
         let Some(value) = option else {
             return Ok(ServiceOptions {
-                api: Text::from(""),
+                api: String::new(),
                 required: false,
                 imported: Vec::new(),
             });
         };
+        Annotation::Service.check(&value)?;
         let mut imported = Vec::new();
         let imported_entries = value.messages(3)?;
         for entry in imported_entries.iter() {
+            Annotation::ImportedMethod.check(entry)?;
             let method = entry.string(1)?;
             let authz = entry.option(2)?;
             let no_side_effects = entry.number(3) != 0;
@@ -214,7 +161,7 @@ impl Schema {
         })
     }
 
-    fn local_resources(&self, package: &Text) -> Result<Vec<Resource>, Error> {
+    fn local_resources(&self, package: &String) -> Result<Vec<Resource>, Error> {
         let mut resources = Vec::new();
         for message in self.messages.iter() {
             if self.files[message.file].package != *package {
@@ -241,33 +188,18 @@ impl Schema {
 
     fn file_resource_definitions(&self, file: usize) -> Result<Vec<Record>, Error> {
         let visible = self.visible(file, true)?;
-        let mut extension = false;
-        let target_type = false;
         for candidate in self.extensions.iter() {
-            let column = &candidate.field;
-            if column.number == 1053
-                && candidate.target.is(b"google.protobuf.FileOptions")
-                && column.kind == 11
-                && column.repeated
+            if candidate.describes(
+                1053,
+                "google.protobuf.FileOptions",
+                "google.api.ResourceDescriptor",
+                true,
+            ) && visible.contains(&self.files[candidate.file].name)
             {
-                let Some(name) = &column.type_name else {
-                    continue;
-                };
-                if name.is(b"google.api.ResourceDescriptor")
-                    && contains(&visible, &self.files[candidate.file].name)
-                {
-                    extension = true;
-                }
+                return self.files[file].options.messages(1053);
             }
         }
-        if !extension {
-            return Ok(Vec::new());
-        }
-        if !has_extension_number(&self.extensions, 1053) {
-            return Err(Error::InvalidExtension);
-        }
-        let _ = target_type;
-        parse_file_resource_records(&self.files[file].options.fields)
+        Ok(Vec::new())
     }
 
     fn add_message_resources(&self, available: &mut Vec<Resource>) -> Result<(), Error> {
@@ -299,7 +231,7 @@ impl Schema {
         available: &mut Vec<Resource>,
     ) -> Result<(), Error> {
         let defs = self.file_resource_definitions(index)?;
-        let empty = Text::from("");
+        let empty = String::new();
         for option in defs.iter() {
             let Ok(resource) = Resource::read_optional(&empty, option, false) else {
                 continue;
@@ -337,15 +269,15 @@ impl Schema {
         required: bool,
         standard_resources: &[Resource],
         available: &[Resource],
-        api_service: &Option<Text>,
+        api_service: &Option<String>,
     ) -> Result<Method, Error> {
-        let path = service.name.join("/", &rpc.name);
+        let path = super::service_member(&service.name, &rpc.name);
         let declaration = self.annotation(
             service.file,
             &rpc.options,
             b"google.protobuf.MethodOptions",
-            51001,
-            b"authz.v1.MethodAuthz",
+            self.tags.method,
+            super::qualified(&self.extension_package, "MethodAuthz").as_bytes(),
         )?;
         let Some(options) = declaration else {
             if required {
@@ -358,6 +290,7 @@ impl Schema {
                 MethodEffect::Unknown,
             ));
         };
+        Annotation::Method.check(&options)?;
         let has_handler = options.has_bytes(2);
         let handler = options.string(2)?;
         let has_requirements = options.has_bytes(3);
@@ -374,6 +307,7 @@ impl Schema {
                 return Err(Error::InvalidMethodShape);
             }
             let derived = options.merged(1)?;
+            Annotation::Standard.check(&derived)?;
             return self.read_standard(service, rpc, path, &derived, standard_resources);
         }
         if has_handler {
@@ -395,10 +329,8 @@ impl Schema {
         if !has_requirements || rpc.client_streaming {
             return Err(Error::AmbiguousDeclaration);
         }
-        let package = &self.files[service.file].package;
-        if rpc.input != package.qualified(&rpc.name.join("", &Text::from("Request"))) {
-            return Err(Error::InvalidMethodShape);
-        }
+        // Explicit bindings follow the actual input descriptor. For example,
+        // WatchWidget can open with the same GetWidgetRequest as GetWidget.
         let side_effect_free = rpc.options.number(34) == 1;
         self.read_declared(
             service,
@@ -416,13 +348,12 @@ impl Schema {
         &self,
         service: &Service,
         rpc: &Rpc,
-        path: Text,
+        path: String,
         option: &Record,
         resources: &[Resource],
     ) -> Result<Method, Error> {
         let package = &self.files[service.file].package;
-        let request_name = rpc.name.join("", &Text::from("Request"));
-        if rpc.input != package.qualified(&request_name) {
+        if rpc.input != rpc_message(package, &rpc.name, "Request") {
             return Err(Error::InvalidMethodShape);
         }
         if rpc.client_streaming || rpc.server_streaming {
@@ -462,7 +393,7 @@ impl Schema {
             address.binding.wildcard_variables = wildcard_variables.clone();
         }
         if operation == Standard::Delete {
-            input.bool_field(&Text::from("allow_missing"))?;
+            input.bool_field(&String::from("allow_missing"))?;
         }
         let mut method = Method::residual(
             path,
@@ -506,40 +437,40 @@ impl Schema {
         let mut patterns = resource.patterns.clone();
         let target = match operation {
             Standard::Get | Standard::Delete => {
-                let name = Text::from("name");
+                let name = String::from("name");
                 let field = input.string_field(&name)?;
                 self.reference(input.file, field, &resource.resource_type, false)?;
                 Target::Resource(name)
             }
             Standard::List | Standard::Create => {
-                patterns = resource.parents();
+                patterns = parents(&resource.patterns);
                 self.shape_parent(input, resource, &patterns)?
             }
             Standard::Update => Target::Resource(self.body_name(input, resource)?),
             Standard::BatchGet | Standard::BatchDelete => {
                 per_item = true;
                 let items = batch_names_or_requests(self, input, resource)?;
-                if items.is(b"names") {
+                if items.as_str() == "names" {
                     Target::Resource(item_path(&items))
                 } else {
-                    Target::Resource(item_request_path(&items, &Text::from("name")))
+                    Target::Resource(item_request_path(&items, &String::from("name")))
                 }
             }
             Standard::BatchCreate => {
                 per_item = true;
-                patterns = resource.parents();
+                patterns = parents(&resource.patterns);
                 let child = self.request_message(input)?;
                 child.message_field(&resource.message)?;
                 if child.named(b"parent").is_some() {
-                    let field = child.string_field(&Text::from("parent"))?;
+                    let field = child.string_field(&String::from("parent"))?;
                     self.reference(child.file, field, &resource.resource_type, true)?;
                 }
-                batch_create_target(resource, &Text::from("requests"))
+                batch_create_target(resource, &String::from("requests"))
             }
             Standard::BatchUpdate => {
                 per_item = true;
                 let nested = self.body_name(self.request_message(input)?, resource)?;
-                Target::Resource(item_request_path(&Text::from("requests"), &nested))
+                Target::Resource(item_request_path(&String::from("requests"), &nested))
             }
         };
         Ok(Address {
@@ -561,7 +492,7 @@ impl Schema {
         parents: &[Pattern],
     ) -> Result<Target, Error> {
         if input.named(b"parent").is_some() {
-            let parent = Text::from("parent");
+            let parent = String::from("parent");
             let field = input.string_field(&parent)?;
             self.reference(input.file, field, &resource.resource_type, true)?;
             return Ok(Target::Parent(parent));
@@ -574,7 +505,7 @@ impl Schema {
 
     /// The child request message of a batch's `requests` field.
     fn request_message(&self, input: &Message) -> Result<&Message, Error> {
-        let child = input.repeated_message_field(&Text::from("requests"))?;
+        let child = input.repeated_message_field(&String::from("requests"))?;
         match self.message(&child) {
             Some(message) => Ok(message),
             None => Err(Error::UnresolvedType),
@@ -582,10 +513,10 @@ impl Schema {
     }
 
     /// The path to the name of the resource an Update request carries.
-    fn body_name(&self, request: &Message, resource: &Resource) -> Result<Text, Error> {
+    fn body_name(&self, request: &Message, resource: &Resource) -> Result<String, Error> {
         let body = request.message_field(&resource.message)?;
         self.resource_name_field(&resource.message, &resource.name_field)?;
-        Ok(body.name.join(".", &resource.name_field))
+        Ok(super::qualified(&body.name, &resource.name_field))
     }
 
     /// `allow_missing` adds create on the resource's parent (§4.2).
@@ -595,12 +526,12 @@ impl Schema {
         resource: &Resource,
         address: &Address,
     ) -> Result<Option<Requirement>, Error> {
-        let flag = Text::from("allow_missing");
+        let flag = String::from("allow_missing");
         let (declared, condition) = match address.operation {
             Standard::Update => (input.bool_field(&flag)?, flag),
             Standard::BatchUpdate => (
                 self.request_message(input)?.bool_field(&flag)?,
-                item_request_path(&Text::from("requests"), &flag),
+                item_request_path(&String::from("requests"), &flag),
             ),
             _ => return Ok(None),
         };
@@ -640,7 +571,7 @@ impl Schema {
         };
         let field = request.message_field(&resource.message)?;
         let body = if address.binding.per_item {
-            item_request_path(&Text::from("requests"), &field.name)
+            item_request_path(&String::from("requests"), &field.name)
         } else {
             field.name.clone()
         };
@@ -648,7 +579,7 @@ impl Schema {
         let mut upsert_declared = false;
         if !creates {
             operation = update_writer_operation(request);
-            upsert_declared = request.bool_field(&Text::from("allow_missing"))?;
+            upsert_declared = request.bool_field(&String::from("allow_missing"))?;
         }
         Ok(Some(Writer {
             operation,
@@ -671,8 +602,7 @@ impl Schema {
         standard_resources: &[Resource],
     ) -> Result<(), Error> {
         let package = &self.files[service.file].package;
-        let request_name = rpc.name.join("", &Text::from("Request"));
-        if rpc.input != package.qualified(&request_name)
+        if rpc.input != rpc_message(package, &rpc.name, "Request")
             || rpc.client_streaming
             || rpc.server_streaming
         {
@@ -706,15 +636,15 @@ impl Schema {
         output: &Message,
         available: &[Resource],
         declared_partial: Option<u64>,
-        parent_variables: Vec<Text>,
+        parent_variables: Vec<String>,
     ) -> Result<Option<Batch>, Error> {
         let mut containers = item_containers(method);
         if containers.is_empty()
-            && declares_bool_field(input, &Text::from("return_partial_success"))
-            && let Some(items) = repeated_message_name(input)
+            && declares_bool_field(input, &String::from("return_partial_success"))
         {
-            // Its items have results to index though no permission names them.
-            containers.push(items);
+            // No declared binding chooses the field. Never guess a result
+            // index from declaration order: §4.3 requires a single item list.
+            containers = repeated_messages(input);
         }
         let partial = self.read_partial(
             service,
@@ -751,8 +681,8 @@ impl Schema {
         method: &Method,
         input: &Message,
         child: &Message,
-        items: &Text,
-    ) -> Result<Vec<Text>, Error> {
+        items: &String,
+    ) -> Result<Vec<String>, Error> {
         if method.is_standard(Standard::BatchUpdate) {
             self.check_hoisted(input, child, b"update_mask")?;
             self.check_hoisted(input, child, b"allow_missing")?;
@@ -798,11 +728,11 @@ impl Schema {
             }
             return Ok(PartialSuccess::Never);
         }
-        if !output.name.is(b"google.longrunning.Operation") {
+        if output.name.as_str() != "google.longrunning.Operation" {
             return Err(Error::InvalidMethodShape);
         }
         if matches!(partial, PartialSuccess::RequestSelected)
-            && !declares_bool_field(input, &Text::from("return_partial_success"))
+            && !declares_bool_field(input, &String::from("return_partial_success"))
         {
             return Err(Error::InvalidMethodShape);
         }
@@ -810,7 +740,7 @@ impl Schema {
     }
 
     /// The message of a top-level repeated field, if it holds messages.
-    fn item_message(&self, input: &Message, items: &Text) -> Option<&Message> {
+    fn item_message(&self, input: &Message, items: &String) -> Option<&Message> {
         let Some(field) = input.named(items.as_bytes()) else {
             return None;
         };
@@ -830,13 +760,13 @@ impl Schema {
         method: &Method,
         input: &Message,
         available: &[Resource],
-        wildcard_variables: Vec<Text>,
+        wildcard_variables: Vec<String>,
     ) -> Result<Option<Binding>, Error> {
         let Some(field) = input.named(b"parent") else {
             return Ok(None);
         };
         let resource_type = if let Some(address) = &method.address {
-            let field = input.string_field(&Text::from("parent"))?;
+            let field = input.string_field(&String::from("parent"))?;
             self.reference(input.file, field, &address.resource_type, true)?;
             address.resource_type.clone()
         } else {
@@ -855,8 +785,8 @@ impl Schema {
             return Err(Error::InvalidReference);
         };
         Ok(Some(Binding {
-            target: Target::Parent(Text::from("parent")),
-            patterns: resource.parents(),
+            target: Target::Parent(String::from("parent")),
+            patterns: parents(&resource.patterns),
             per_item: false,
             wildcard_variables,
         }))
@@ -869,7 +799,7 @@ impl Schema {
         input: &Message,
         child: &Message,
         requirement: &Requirement,
-        hoisted: &[Text],
+        hoisted: &[String],
     ) -> Result<(), Error> {
         if let Some(path) = requirement.binding.target.path() {
             self.check_hoisted_path(input, child, path, hoisted)?;
@@ -884,13 +814,13 @@ impl Schema {
         &self,
         input: &Message,
         child: &Message,
-        path: &Text,
-        hoisted: &[Text],
+        path: &String,
+        hoisted: &[String],
     ) -> Result<(), Error> {
         let Some(name) = item_first_field(path) else {
             return Ok(());
         };
-        if !contains(hoisted, &name) {
+        if !hoisted.contains(&name) {
             return Ok(());
         }
         let (Some(top), Some(down)) = (input.named(name.as_bytes()), child.named(name.as_bytes()))
@@ -919,17 +849,17 @@ impl Schema {
         rpc: &Rpc,
         resource: &Resource,
         output: &Message,
-        package: &Text,
+        package: &String,
     ) -> bool {
-        let response = package.qualified(&rpc.name.join("", &Text::from("Response")));
-        let is_operation = output.name.is(b"google.longrunning.Operation");
+        let response = rpc_message(package, &rpc.name, "Response");
+        let is_operation = output.name.as_str() == "google.longrunning.Operation";
         match operation {
             Standard::Get => output.name == resource.message,
             Standard::List => output.name == response && output.lists(&resource.message),
             Standard::Create | Standard::Update => output.name == resource.message || is_operation,
             Standard::Delete => {
                 output.name == resource.message
-                    || output.name.is(b"google.protobuf.Empty")
+                    || output.name.as_str() == "google.protobuf.Empty"
                     || is_operation
             }
             Standard::BatchGet => output.name == response && output.lists(&resource.message),
@@ -937,7 +867,7 @@ impl Schema {
                 is_operation || output.name == response && output.lists(&resource.message)
             }
             Standard::BatchDelete => {
-                output.name.is(b"google.protobuf.Empty")
+                output.name.as_str() == "google.protobuf.Empty"
                     || is_operation
                     || output.name == response && output.lists(&resource.message)
             }
@@ -960,7 +890,7 @@ impl Schema {
         if top.kind != down.kind || top.repeated || down.repeated {
             return Err(Error::InvalidMethodShape);
         }
-        if Text::from("allow_missing").is(name) && top.kind != 8 {
+        if crate::name::equal(name, b"allow_missing") && top.kind != 8 {
             return Err(Error::InvalidMethodShape);
         }
         Ok(())
@@ -973,10 +903,10 @@ impl Schema {
         input: &Message,
         output: &Message,
     ) -> PartialSuccess {
-        if !output.name.is(b"google.longrunning.Operation") {
+        if output.name.as_str() != "google.longrunning.Operation" {
             return PartialSuccess::Never;
         }
-        if declares_bool_field(input, &Text::from("return_partial_success")) {
+        if declares_bool_field(input, &String::from("return_partial_success")) {
             return PartialSuccess::RequestSelected;
         }
         if self.operation_metadata_has_failed_requests(service, rpc) {
@@ -992,17 +922,12 @@ impl Schema {
         };
         let mut found_ext = false;
         for extension in self.extensions.iter() {
-            let field = &extension.field;
-            let matches_op_info = match &field.type_name {
-                Some(n) => n.is(b"google.longrunning.OperationInfo"),
-                None => false,
-            };
-            if field.number == 1049
-                && extension.target.is(b"google.protobuf.MethodOptions")
-                && field.kind == 11
-                && !field.repeated
-                && matches_op_info
-                && contains(&visible, &self.files[extension.file].name)
+            if extension.describes(
+                1049,
+                "google.protobuf.MethodOptions",
+                "google.longrunning.OperationInfo",
+                false,
+            ) && visible.contains(&self.files[extension.file].name)
             {
                 found_ext = true;
             }
@@ -1027,7 +952,7 @@ impl Schema {
         }
     }
 
-    fn resource_name_field(&self, message: &Text, name: &Text) -> Result<(), Error> {
+    fn resource_name_field(&self, message: &String, name: &String) -> Result<(), Error> {
         let Some(resource) = self.message(message) else {
             return Err(Error::UnresolvedType);
         };
@@ -1040,7 +965,7 @@ impl Schema {
         input: &Message,
         records: &[Record],
         available: &[Resource],
-        api_service: &Option<Text>,
+        api_service: &Option<String>,
     ) -> Result<Vec<Requirement>, Error> {
         let mut out = Vec::new();
         for record in records.iter() {
@@ -1054,12 +979,12 @@ impl Schema {
         &self,
         service: &Service,
         rpc: &Rpc,
-        path: Text,
+        path: String,
         options: &Record,
         side_effect_free: bool,
         standard_resources: &[Resource],
         available: &[Resource],
-        api_service: &Option<Text>,
+        api_service: &Option<String>,
     ) -> Result<Method, Error> {
         let Some(input) = self.message(&rpc.input) else {
             return Err(Error::UnresolvedType);
@@ -1091,7 +1016,7 @@ impl Schema {
             )?);
         }
         self.attach_shape(service, rpc, &mut method, input, output, standard_resources)?;
-        let parent = Target::Parent(Text::from("parent"));
+        let parent = Target::Parent(String::from("parent"));
         let variables = declared_wildcards(&method.requirements, &parent);
         method.batch = self.read_batch(
             service,
@@ -1118,7 +1043,8 @@ impl Schema {
         entry: &ImportedEntry,
         roster: &[Resource],
         available: &[Resource],
-        api_service: &Option<Text>,
+        api_service: &Option<String>,
+        advisory: bool,
     ) -> Result<Method, Error> {
         let (service_name, rpc_name) = split_imported_method(&entry.method)?;
         let Some(service) = self.service(&service_name) else {
@@ -1144,9 +1070,33 @@ impl Schema {
                 MethodEffect::Unknown,
             ));
         }
+        // Keep broken references fatal: there is no RPC to describe. Once
+        // resolved, an unsupported declaration affects only that RPC, just
+        // as it does for a method on a local sibling.
+        match self.imported_declaration(service, rpc, entry, roster, available, api_service) {
+            Err(_) if advisory => Ok(Method::residual(
+                entry.method.clone(),
+                rpc,
+                Disposition::Undeclared,
+                MethodEffect::Unknown,
+            )),
+            result => result,
+        }
+    }
+
+    fn imported_declaration(
+        &self,
+        service: &Service,
+        rpc: &Rpc,
+        entry: &ImportedEntry,
+        roster: &[Resource],
+        available: &[Resource],
+        api_service: &Option<String>,
+    ) -> Result<Method, Error> {
         let Some(options) = &entry.authz else {
             return Err(Error::AmbiguousDeclaration);
         };
+        Annotation::Method.check(options)?;
         if options.has_bytes(1) {
             return Err(Error::InvalidMethodShape);
         }
@@ -1186,15 +1136,15 @@ impl Schema {
         &self,
         input: &Message,
         service_root: bool,
-        target_field: Text,
-        stated_type: &Text,
+        target_field: String,
+        stated_type: &String,
         parent_target: bool,
         resources: &[Resource],
-        api_service: &Option<Text>,
-    ) -> Result<(Text, Text, usize), Error> {
+        api_service: &Option<String>,
+    ) -> Result<(String, String, usize), Error> {
         if service_root {
             let resource_type = service_root_type(api_service, resources, stated_type)?;
-            Ok((resource_type, Text::from(""), 0))
+            Ok((resource_type, String::new(), 0))
         } else if !target_field.is_empty() {
             let (resolved, repeated_count) = self.resolve_field_path(input, &target_field)?;
             // A repeated field resolves only through `[]`, which names its items.
@@ -1234,14 +1184,14 @@ impl Schema {
         &self,
         input: &Message,
         resources: &[Resource],
-        resource_type: &Text,
-        path: &Text,
+        resource_type: &String,
+        path: &String,
         parent_target: bool,
     ) -> Result<Vec<Pattern>, Error> {
         if path.is_empty() {
             root_only_patterns(resources, resource_type)
         } else if !parent_target && is_parent_reference(self, input, path)? {
-            Ok(parent_patterns(plural_patterns(resources, resource_type)?))
+            Ok(parents(&plural_patterns(resources, resource_type)?))
         } else {
             plural_patterns(resources, resource_type)
         }
@@ -1250,7 +1200,7 @@ impl Schema {
     fn resolve_requirement_target_kind(
         &self,
         input: &Message,
-        path: Text,
+        path: String,
         parent_target: bool,
     ) -> Result<Target, Error> {
         if path.is_empty() {
@@ -1269,8 +1219,9 @@ impl Schema {
         input: &Message,
         option: &Record,
         resources: &[Resource],
-        api_service: &Option<Text>,
+        api_service: &Option<String>,
     ) -> Result<Requirement, Error> {
+        Annotation::Requirement.check(option)?;
         let class = read_access_class(option.number(1))?;
         let operation = option.string(2)?;
         if !lower_camel(&operation) {
@@ -1284,6 +1235,9 @@ impl Schema {
             return Err(Error::InvalidMethodShape);
         }
         let service_root = option.has_bytes(4);
+        if service_root {
+            Annotation::ServiceRoot.check(&option.merged(4)?)?;
+        }
         let parent_target = option.number(9) != 0;
         if parent_target && (service_root || target_field.is_empty()) {
             return Err(Error::InvalidMethodShape);
@@ -1300,11 +1254,11 @@ impl Schema {
         )?;
         let per_item = !service_root && repeated_count == 1;
         if let Some(cond) = &condition {
-            if let Some(cond_container) = repeated_path_container(cond) {
+            if let Some(cond_container) = super::repeated_container(cond) {
                 if !per_item {
                     return Err(Error::InvalidMethodShape);
                 }
-                let Some(target_container) = repeated_path_container(&path) else {
+                let Some(target_container) = super::repeated_container(&path) else {
                     return Err(Error::InvalidMethodShape);
                 };
                 if target_container != cond_container {
@@ -1337,7 +1291,7 @@ impl Schema {
         };
         let plural = plural_for_requirement(resources, &resource_type, api_service)?;
         let permission = Permission {
-            key: plural.qualified(&operation),
+            key: super::qualified(&plural, &operation),
             resource_type,
             operation,
             class,
@@ -1353,11 +1307,11 @@ impl Schema {
     fn default_target(
         &self,
         input: &Message,
-        stated_type: &Text,
+        stated_type: &String,
         resources: &[Resource],
-    ) -> Result<(Text, Text), Error> {
+    ) -> Result<(String, String), Error> {
         if input.named(b"name").is_some() {
-            let field = input.string_field(&Text::from("name"))?;
+            let field = input.string_field(&String::from("name"))?;
             let found = self.reference_text(input.file, field, false)?;
             let resource_type = if stated_type.is_empty() {
                 match found {
@@ -1372,10 +1326,10 @@ impl Schema {
                 }
                 required_plural_type(resources, stated_type)?
             };
-            return Ok((resource_type, Text::from("name")));
+            return Ok((resource_type, String::from("name")));
         }
         if input.named(b"parent").is_some() {
-            let field = input.string_field(&Text::from("parent"))?;
+            let field = input.string_field(&String::from("parent"))?;
             let found = self.reference_text(input.file, field, true)?;
             let resource_type = if stated_type.is_empty() {
                 match found {
@@ -1390,7 +1344,7 @@ impl Schema {
                 }
                 required_plural_type(resources, stated_type)?
             };
-            return Ok((resource_type, Text::from("parent")));
+            return Ok((resource_type, String::from("parent")));
         }
         let mut i = 0;
         while i < input.fields.len() {
@@ -1401,7 +1355,7 @@ impl Schema {
                 && let Some(resource) = resource_for_message(resources, name)
             {
                 let resource_type = required_plural_type(resources, &resource.resource_type)?;
-                let path = field.name.join(".", &resource.name_field);
+                let path = super::qualified(&field.name, &resource.name_field);
                 let (resolved, repeated) = self.resolve_field_path(input, &path)?;
                 if repeated > 0 || resolved.field.kind != 9 || resolved.field.repeated {
                     return Err(Error::InvalidMethodShape);
@@ -1413,7 +1367,7 @@ impl Schema {
         if !stated_type.is_empty() {
             return Ok((
                 required_plural_type(resources, stated_type)?,
-                Text::from("name"),
+                String::from("name"),
             ));
         }
         Err(Error::InvalidMethodShape)
@@ -1422,7 +1376,7 @@ impl Schema {
     fn resolve_field_path(
         &self,
         input: &Message,
-        path: &Text,
+        path: &String,
     ) -> Result<(ResolvedField, usize), Error> {
         let segments = match split_field_path(path) {
             Some(value) => value,
@@ -1472,7 +1426,7 @@ impl Schema {
         Err(Error::InvalidMethodShape)
     }
 
-    fn reference_info(&self, file: usize, field: &Column) -> Result<Option<(Text, bool)>, Error> {
+    fn reference_info(&self, file: usize, field: &Column) -> Result<Option<(String, bool)>, Error> {
         let Some(reference) = self.annotation(
             file,
             &field.options,
@@ -1499,7 +1453,7 @@ impl Schema {
         file: usize,
         field: &Column,
         parent: bool,
-    ) -> Result<Option<Text>, Error> {
+    ) -> Result<Option<String>, Error> {
         match self.reference_info(file, field)? {
             None => Ok(None),
             Some((value, is_child)) => {
@@ -1515,7 +1469,7 @@ impl Schema {
         &self,
         file: usize,
         field: &Column,
-        required: &Text,
+        required: &String,
         parent: bool,
     ) -> Result<(), Error> {
         let Some(reference) = self.annotation(
@@ -1544,7 +1498,7 @@ impl Schema {
 }
 
 impl Message {
-    fn string_field(&self, name: &Text) -> Result<&Column, Error> {
+    fn string_field(&self, name: &String) -> Result<&Column, Error> {
         let Some(field) = self.named(name.as_bytes()) else {
             return Err(Error::InvalidMethodShape);
         };
@@ -1555,7 +1509,7 @@ impl Message {
         }
     }
 
-    fn bool_field(&self, name: &Text) -> Result<bool, Error> {
+    fn bool_field(&self, name: &String) -> Result<bool, Error> {
         let Some(field) = self.named(name.as_bytes()) else {
             return Ok(false);
         };
@@ -1565,7 +1519,7 @@ impl Message {
         Ok(true)
     }
 
-    fn message_field(&self, message: &Text) -> Result<&Column, Error> {
+    fn message_field(&self, message: &String) -> Result<&Column, Error> {
         let mut i = 0;
         while i < self.fields.len() {
             let field = &self.fields[i];
@@ -1581,7 +1535,7 @@ impl Message {
         Err(Error::InvalidMethodShape)
     }
 
-    fn repeated_message_field(&self, name: &Text) -> Result<Text, Error> {
+    fn repeated_message_field(&self, name: &String) -> Result<String, Error> {
         let Some(field) = self.named(name.as_bytes()) else {
             return Err(Error::InvalidMethodShape);
         };
@@ -1594,7 +1548,7 @@ impl Message {
         }
     }
 
-    fn lists(&self, message: &Text) -> bool {
+    fn lists(&self, message: &String) -> bool {
         for field in self.fields.iter() {
             if field.repeated && field.kind == 11 {
                 if let Some(name) = &field.type_name {
@@ -1626,9 +1580,9 @@ fn standard_permission(resource: &Resource, operation: Standard) -> Permission {
         Standard::Update | Standard::BatchUpdate => ("update", AccessClass::Update),
         Standard::Delete | Standard::BatchDelete => ("delete", AccessClass::Delete),
     };
-    let verb = Text::from(verb);
+    let verb = String::from(verb);
     Permission {
-        key: resource.plural.qualified(&verb),
+        key: super::qualified(&resource.plural, &verb),
         resource_type: resource.resource_type.clone(),
         operation: verb,
         class,
@@ -1645,7 +1599,7 @@ fn takes_wildcards(input: &Message, address: &Address) -> bool {
 }
 
 /// The wildcard variables that requirements declare for one request field.
-fn declared_wildcards(requirements: &[Requirement], target: &Target) -> Vec<Text> {
+fn declared_wildcards(requirements: &[Requirement], target: &Target) -> Vec<String> {
     let mut variables = Vec::new();
     for requirement in requirements {
         if !requirement.binding.per_item && requirement.binding.target.is_same(target) {
@@ -1655,47 +1609,39 @@ fn declared_wildcards(requirements: &[Requirement], target: &Target) -> Vec<Text
     variables
 }
 
-fn push_unique_texts(out: &mut Vec<Text>, values: &[Text]) {
+fn push_unique_texts(out: &mut Vec<String>, values: &[String]) {
     for value in values {
         push_unique_text(out, value);
     }
 }
 
-fn binding_container(binding: &Binding) -> Text {
-    if let Some(path) = binding.target.path()
-        && let Some(container) = repeated_path_container(path)
-    {
-        return container;
-    }
-    Text::from("requests")
-}
-
-fn repeated_message_name(input: &Message) -> Option<Text> {
+fn repeated_messages(input: &Message) -> Vec<String> {
+    let mut fields = Vec::new();
     for field in input.fields.iter() {
         if field.repeated && field.kind == 11 {
-            return Some(field.name.clone());
+            fields.push(field.name.clone());
         }
     }
-    None
+    fields
 }
 
 /// The repeated fields a method's targets and writes expand.
-fn item_containers(method: &Method) -> Vec<Text> {
+fn item_containers(method: &Method) -> Vec<String> {
     let mut containers = Vec::new();
     for requirement in method.requirements.iter() {
         if requirement.binding.per_item {
-            push_unique_text(&mut containers, &binding_container(&requirement.binding));
+            push_unique_text(&mut containers, &requirement.binding.container());
         }
     }
     if let Some(address) = &method.address
         && address.binding.per_item
     {
-        push_unique_text(&mut containers, &binding_container(&address.binding));
+        push_unique_text(&mut containers, &address.binding.container());
     }
     containers
 }
 
-fn items_have_type(requirements: &[Requirement], name: &Text) -> bool {
+fn items_have_type(requirements: &[Requirement], name: &String) -> bool {
     for requirement in requirements {
         if requirement.binding.per_item && requirement.permission.resource_type != *name {
             return false;
@@ -1706,10 +1652,10 @@ fn items_have_type(requirements: &[Requirement], name: &Text) -> bool {
 
 /// Fields declared by both a batch and its child request. The parent has its
 /// own inheritance rule (§4.2).
-fn shared_fields(input: &Message, child: &Message, items: &Text) -> Vec<Text> {
+fn shared_fields(input: &Message, child: &Message, items: &String) -> Vec<String> {
     let mut shared = Vec::new();
     for field in input.fields.iter() {
-        if !field.name.is(b"parent")
+        if !str::eq(&field.name, "parent")
             && field.name != *items
             && child.named(field.name.as_bytes()).is_some()
         {
@@ -1720,7 +1666,7 @@ fn shared_fields(input: &Message, child: &Message, items: &Text) -> Vec<Text> {
 }
 
 /// The field of an item that a path such as `requests[].widget.name` enters.
-fn item_first_field(path: &Text) -> Option<Text> {
+fn item_first_field(path: &String) -> Option<String> {
     let Some(segments) = split_field_path(path) else {
         return None;
     };
@@ -1734,7 +1680,7 @@ fn item_first_field(path: &Text) -> Option<Text> {
     None
 }
 
-fn same_type(left: &Option<Text>, right: &Option<Text>) -> bool {
+fn same_type(left: &Option<String>, right: &Option<String>) -> bool {
     match (left, right) {
         (Some(a), Some(b)) => *a == *b,
         (None, None) => true,
@@ -1743,7 +1689,7 @@ fn same_type(left: &Option<Text>, right: &Option<Text>) -> bool {
 }
 
 /// Whether two resource references name one type in the same role.
-fn same_reference(left: &Option<(Text, bool)>, right: &Option<(Text, bool)>) -> bool {
+fn same_reference(left: &Option<(String, bool)>, right: &Option<(String, bool)>) -> bool {
     match (left, right) {
         (Some((a, a_child)), Some((b, b_child))) => *a == *b && *a_child == *b_child,
         (None, None) => true,
@@ -1753,7 +1699,7 @@ fn same_reference(left: &Option<(Text, bool)>, right: &Option<(Text, bool)>) -> 
 
 /// Where a BatchCreate item chooses its ID. AIP-133 names the field after the
 /// resource: `widget_id`.
-fn chosen_id_field(method: &Method, child: &Message, available: &[Resource]) -> Option<Text> {
+fn chosen_id_field(method: &Method, child: &Message, available: &[Resource]) -> Option<String> {
     if !method.is_standard(Standard::BatchCreate) {
         return None;
     }
@@ -1773,17 +1719,17 @@ fn chosen_id_field(method: &Method, child: &Message, available: &[Resource]) -> 
 /// `item_filter` names a READ operation on what the first requirement's
 /// parent collection holds (§4.2).
 fn read_item_filter(
-    filter: Text,
+    filter: String,
     first: &Requirement,
     available: &[Resource],
-    api_service: &Option<Text>,
+    api_service: &Option<String>,
 ) -> Result<Permission, Error> {
     if !lower_camel(&filter) || !target_is_parent_or_root(&first.binding.target) {
         return Err(Error::InvalidMethodShape);
     }
     let plural = plural_for_requirement(available, &first.permission.resource_type, api_service)?;
     Ok(Permission {
-        key: plural.qualified(&filter),
+        key: super::qualified(&plural, &filter),
         resource_type: first.permission.resource_type.clone(),
         operation: filter,
         class: AccessClass::Read,
@@ -1791,35 +1737,67 @@ fn read_item_filter(
     })
 }
 
+fn rpc_message(package: &str, rpc: &str, suffix: &str) -> String {
+    let mut name = super::qualified(package, rpc);
+    name.push_str(suffix);
+    name
+}
+
+// Rule 3 capitalizes only the initial ASCII letter of a lower-camel
+// plural. Compare the spelling in place instead of allocating all nine
+// possible method names for every resource.
+fn spells(name: &str, verb: &str, noun: &str) -> bool {
+    if name.len() != verb.len() + noun.len() || noun.is_empty() {
+        return false;
+    }
+    let (start, suffix) = name.as_bytes().split_at(verb.len());
+    if !crate::name::equal(start, verb.as_bytes()) {
+        return false;
+    }
+    let mut i = 0;
+    for &byte in noun.as_bytes() {
+        let expected = if i == 0 && matches!(byte, b'a'..=b'z') {
+            byte - 32
+        } else {
+            byte
+        };
+        if suffix[i] != expected {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 fn read_shape(rpc: &Rpc, resources: &[Resource]) -> Result<(usize, Standard), Error> {
     let mut index = 0;
     while index < resources.len() {
         let resource = &resources[index];
-        if rpc.name == Text::from("Get").join("", &resource.noun) {
+        if spells(&rpc.name, "Get", &resource.noun) {
             return Ok((index, Standard::Get));
         }
-        if rpc.name == Text::from("List").join("", &resource.plural.title()) {
+        if spells(&rpc.name, "List", &resource.plural) {
             return Ok((index, Standard::List));
         }
-        if rpc.name == Text::from("Create").join("", &resource.noun) {
+        if spells(&rpc.name, "Create", &resource.noun) {
             return Ok((index, Standard::Create));
         }
-        if rpc.name == Text::from("Update").join("", &resource.noun) {
+        if spells(&rpc.name, "Update", &resource.noun) {
             return Ok((index, Standard::Update));
         }
-        if rpc.name == Text::from("Delete").join("", &resource.noun) {
+        if spells(&rpc.name, "Delete", &resource.noun) {
             return Ok((index, Standard::Delete));
         }
-        if rpc.name == Text::from("BatchGet").join("", &resource.plural.title()) {
+        if spells(&rpc.name, "BatchGet", &resource.plural) {
             return Ok((index, Standard::BatchGet));
         }
-        if rpc.name == Text::from("BatchCreate").join("", &resource.plural.title()) {
+        if spells(&rpc.name, "BatchCreate", &resource.plural) {
             return Ok((index, Standard::BatchCreate));
         }
-        if rpc.name == Text::from("BatchUpdate").join("", &resource.plural.title()) {
+        if spells(&rpc.name, "BatchUpdate", &resource.plural) {
             return Ok((index, Standard::BatchUpdate));
         }
-        if rpc.name == Text::from("BatchDelete").join("", &resource.plural.title()) {
+        if spells(&rpc.name, "BatchDelete", &resource.plural) {
             return Ok((index, Standard::BatchDelete));
         }
         index += 1;
@@ -1831,7 +1809,7 @@ fn batch_names_or_requests(
     schema: &Schema,
     input: &Message,
     resource: &Resource,
-) -> Result<Text, Error> {
+) -> Result<String, Error> {
     let names = input.named(b"names").is_some();
     let requests = input.named(b"requests").is_some();
     if names && requests || !names && !requests {
@@ -1845,46 +1823,31 @@ fn batch_names_or_requests(
             return Err(Error::InvalidMethodShape);
         }
         schema.reference(input.file, field, &resource.resource_type, false)?;
-        return Ok(Text::from("names"));
+        return Ok(String::from("names"));
     }
-    let child = input.repeated_message_field(&Text::from("requests"))?;
+    let child = input.repeated_message_field(&String::from("requests"))?;
     let Some(message) = schema.message(&child) else {
         return Err(Error::UnresolvedType);
     };
-    let field = message.string_field(&Text::from("name"))?;
+    let field = message.string_field(&String::from("name"))?;
     schema.reference(message.file, field, &resource.resource_type, false)?;
-    Ok(Text::from("requests"))
+    Ok(String::from("requests"))
 }
 
-fn item_path(items: &Text) -> Text {
-    let mut bytes = items.as_bytes().to_vec();
-    bytes.extend_from_slice(b"[]");
-    match Text::parse(&bytes) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
+fn item_path(items: &str) -> String {
+    let mut path = String::from(items);
+    path.push_str("[]");
+    path
 }
 
-fn item_parent_path(items: &Text) -> Text {
-    let mut bytes = items.as_bytes().to_vec();
-    bytes.extend_from_slice(b"[].parent");
-    match Text::parse(&bytes) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
+fn item_request_path(items: &str, nested: &str) -> String {
+    let mut path = item_path(items);
+    path.push_str(".");
+    path.push_str(nested);
+    path
 }
 
-fn item_request_path(items: &Text, nested: &Text) -> Text {
-    let mut bytes = items.as_bytes().to_vec();
-    bytes.extend_from_slice(b"[].");
-    bytes.extend_from_slice(nested.as_bytes());
-    match Text::parse(&bytes) {
-        Ok(value) => value,
-        Err(_) => Text::from(""),
-    }
-}
-
-fn id_field_name(noun: &Text) -> Text {
+pub(crate) fn id_field_name(noun: &String) -> String {
     let mut bytes = Vec::new();
     for &byte in noun.as_bytes() {
         if byte >= b'A' && byte <= b'Z' {
@@ -1897,13 +1860,13 @@ fn id_field_name(noun: &Text) -> Text {
         }
     }
     bytes.extend_from_slice(b"_id");
-    match Text::parse(&bytes) {
+    match String::from_utf8(bytes) {
         Ok(value) => value,
-        Err(_) => Text::from(""),
+        Err(_) => String::new(),
     }
 }
 
-fn validate_wildcards(resource: &Resource, variables: &[Text]) -> Result<(), Error> {
+fn validate_wildcards(resource: &Resource, variables: &[String]) -> Result<(), Error> {
     for variable in variables {
         if !resource.allows_wildcard(variable) {
             return Err(Error::InvalidWildcard);
@@ -1912,24 +1875,7 @@ fn validate_wildcards(resource: &Resource, variables: &[Text]) -> Result<(), Err
     Ok(())
 }
 
-fn push_unique_text(out: &mut Vec<Text>, value: &Text) -> bool {
-    if contains(out, value) {
-        return false;
-    }
-    out.push(value.clone());
-    true
-}
-
-fn contains(values: &[Text], name: &Text) -> bool {
-    for value in values {
-        if *value == *name {
-            return true;
-        }
-    }
-    false
-}
-
-fn has_resource_type(resources: &[Resource], name: &Text) -> bool {
+fn has_resource_type(resources: &[Resource], name: &String) -> bool {
     for resource in resources {
         if resource.resource_type == *name {
             return true;
@@ -1938,7 +1884,7 @@ fn has_resource_type(resources: &[Resource], name: &Text) -> bool {
     false
 }
 
-fn find_resource<'a>(resources: &'a [Resource], name: &Text) -> Option<&'a Resource> {
+fn find_resource<'a>(resources: &'a [Resource], name: &String) -> Option<&'a Resource> {
     for resource in resources {
         if resource.resource_type == *name {
             return Some(resource);
@@ -1947,7 +1893,7 @@ fn find_resource<'a>(resources: &'a [Resource], name: &Text) -> Option<&'a Resou
     None
 }
 
-fn resource_for_message<'a>(resources: &'a [Resource], message: &Text) -> Option<&'a Resource> {
+fn resource_for_message<'a>(resources: &'a [Resource], message: &String) -> Option<&'a Resource> {
     for resource in resources {
         if resource.message == *message {
             return Some(resource);
@@ -1956,7 +1902,7 @@ fn resource_for_message<'a>(resources: &'a [Resource], message: &Text) -> Option
     None
 }
 
-fn plural_for(resources: &[Resource], name: &Text) -> Result<Text, Error> {
+fn plural_for(resources: &[Resource], name: &String) -> Result<String, Error> {
     let Some(resource) = find_resource(resources, name) else {
         return Err(Error::InvalidReference);
     };
@@ -1966,32 +1912,32 @@ fn plural_for(resources: &[Resource], name: &Text) -> Result<Text, Error> {
     Ok(resource.plural.clone())
 }
 
-fn plural_patterns(resources: &[Resource], name: &Text) -> Result<Vec<Pattern>, Error> {
+fn plural_patterns(resources: &[Resource], name: &String) -> Result<Vec<Pattern>, Error> {
     let Some(resource) = find_resource(resources, name) else {
         return Err(Error::InvalidReference);
     };
     Ok(resource.patterns.clone())
 }
 
-fn root_only_patterns(_resources: &[Resource], _name: &Text) -> Result<Vec<Pattern>, Error> {
+fn root_only_patterns(_resources: &[Resource], _name: &String) -> Result<Vec<Pattern>, Error> {
     let mut patterns = Vec::new();
     patterns.push(Pattern { atoms: Vec::new() });
     Ok(patterns)
 }
 
 fn service_root_type(
-    api_service: &Option<Text>,
+    api_service: &Option<String>,
     resources: &[Resource],
-    stated_type: &Text,
-) -> Result<Text, Error> {
+    stated_type: &String,
+) -> Result<String, Error> {
     if stated_type.is_empty() {
         let Some(api) = api_service else {
             return Err(Error::InvalidServiceName);
         };
-        return Ok(api.join("/", &Text::from("service")));
+        return Ok(super::service_member(api, "service"));
     }
     if let Some(api) = api_service {
-        let reserved = api.join("/", &Text::from("service"));
+        let reserved = super::service_member(api, "service");
         if reserved == *stated_type {
             return Ok(reserved);
         }
@@ -2001,39 +1947,19 @@ fn service_root_type(
 
 fn plural_for_requirement(
     resources: &[Resource],
-    name: &Text,
-    api_service: &Option<Text>,
-) -> Result<Text, Error> {
+    name: &String,
+    api_service: &Option<String>,
+) -> Result<String, Error> {
     if let Some(api) = api_service {
-        let reserved = api.join("/", &Text::from("service"));
+        let reserved = super::service_member(api, "service");
         if reserved == *name {
-            return Ok(Text::from("service"));
+            return Ok(String::from("service"));
         }
     }
     plural_for(resources, name)
 }
 
-fn repeated_path_container(path: &Text) -> Option<Text> {
-    let bytes = path.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'[' && bytes[i + 1] == b']' {
-            let mut end = i;
-            if end > 0 && bytes[end - 1] == b'.' {
-                end -= 1;
-            }
-            let (head, _) = bytes.split_at(end);
-            return match Text::parse(head) {
-                Ok(value) => Some(value),
-                Err(_) => None,
-            };
-        }
-        i += 1;
-    }
-    None
-}
-
-fn required_plural_type(resources: &[Resource], name: &Text) -> Result<Text, Error> {
+fn required_plural_type(resources: &[Resource], name: &String) -> Result<String, Error> {
     let Some(resource) = find_resource(resources, name) else {
         return Err(Error::InvalidReference);
     };
@@ -2043,58 +1969,20 @@ fn required_plural_type(resources: &[Resource], name: &Text) -> Result<Text, Err
     Ok(resource.resource_type.clone())
 }
 
-fn parent_patterns(patterns: Vec<Pattern>) -> Vec<Pattern> {
-    let mut out = Vec::new();
-    for pattern in patterns.iter() {
-        let parent = pattern.parent();
-        let mut duplicate = false;
-        for existing in out.iter() {
-            let existing: &Pattern = existing;
-            if existing.overlaps(&parent) {
-                duplicate = true;
-                break;
-            }
-        }
-        if !duplicate {
-            out.push(parent);
-        }
-    }
-    out
-}
-
-fn has_extension_number(extensions: &[super::schema::Extension], number: u32) -> bool {
-    for candidate in extensions.iter() {
-        if candidate.field.number == number {
-            return true;
-        }
-    }
-    false
-}
-
-fn parse_file_resource_records(fields: &[crate::wire::Field]) -> Result<Vec<Record>, Error> {
-    let mut definitions = Vec::new();
-    for field in fields.iter() {
-        if field.payload(1053) {
-            definitions.push(Record::parse(super::record::bytes(field)?)?);
-        }
-    }
-    Ok(definitions)
-}
-
 struct FieldPathSegment {
-    name: Text,
+    name: String,
     repeated: bool,
 }
 
 struct ResolvedField {
     field: Column,
     /// The message that declares the field.
-    message: Text,
+    message: String,
     file: usize,
 }
 
 /// A resource message's own name field supplies its type (§4.2).
-fn own_name_type(resources: &[Resource], resolved: &ResolvedField) -> Option<(Text, bool)> {
+fn own_name_type(resources: &[Resource], resolved: &ResolvedField) -> Option<(String, bool)> {
     let Some(resource) = resource_for_message(resources, &resolved.message) else {
         return None;
     };
@@ -2102,27 +1990,6 @@ fn own_name_type(resources: &[Resource], resolved: &ResolvedField) -> Option<(Te
         return None;
     }
     Some((resource.resource_type.clone(), false))
-}
-
-fn valid_field_identifier(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let first = (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_';
-        let rest = first || (b >= b'0' && b <= b'9');
-        if i == 0 {
-            if !first {
-                return false;
-            }
-        } else if !rest {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 fn find_dot(bytes: &[u8], start: usize) -> usize {
@@ -2136,17 +2003,6 @@ fn find_dot(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
-fn has_bracket(bytes: &[u8]) -> bool {
-    let mut j = 0;
-    while j < bytes.len() {
-        if bytes[j] == b'[' || bytes[j] == b']' {
-            return true;
-        }
-        j += 1;
-    }
-    false
-}
-
 fn parse_path_part(part: &[u8]) -> Option<FieldPathSegment> {
     let mut name_len = part.len();
     let mut repeated = false;
@@ -2155,19 +2011,19 @@ fn parse_path_part(part: &[u8]) -> Option<FieldPathSegment> {
         name_len -= 2;
     }
     let (name_bytes, _) = part.split_at(name_len);
-    if !valid_field_identifier(name_bytes) {
-        return None;
-    }
-    if has_bracket(name_bytes) {
-        return None;
-    }
-    let Ok(name) = Text::parse(name_bytes) else {
+    let Ok(name) = core::str::from_utf8(name_bytes) else {
         return None;
     };
-    Some(FieldPathSegment { name, repeated })
+    if !identifier(name, false) {
+        return None;
+    }
+    Some(FieldPathSegment {
+        name: String::from(name),
+        repeated,
+    })
 }
 
-fn split_field_path(path: &Text) -> Option<Vec<FieldPathSegment>> {
+fn split_field_path(path: &String) -> Option<Vec<FieldPathSegment>> {
     let bytes = path.as_bytes();
     if bytes.is_empty() || bytes.len() > 4096 {
         return None;
@@ -2301,7 +2157,7 @@ fn derive_effect(
     }
 }
 
-fn is_parent_reference(schema: &Schema, input: &Message, path: &Text) -> Result<bool, Error> {
+fn is_parent_reference(schema: &Schema, input: &Message, path: &String) -> Result<bool, Error> {
     let (resolved, _) = schema.resolve_field_path(input, path)?;
     match schema.reference_info(resolved.file, &resolved.field)? {
         Some((_, true)) => Ok(true),
@@ -2310,7 +2166,7 @@ fn is_parent_reference(schema: &Schema, input: &Message, path: &Text) -> Result<
 }
 
 impl Method {
-    fn residual(path: Text, rpc: &Rpc, disposition: Disposition, effect: MethodEffect) -> Self {
+    fn residual(path: String, rpc: &Rpc, disposition: Disposition, effect: MethodEffect) -> Self {
         Self {
             rpc: path,
             input: rpc.input.clone(),
@@ -2326,7 +2182,7 @@ impl Method {
     }
 }
 
-fn service_prefix(resources: &[Resource]) -> Option<Text> {
+fn service_prefix(resources: &[Resource]) -> Option<String> {
     let mut prefix = None;
     for resource in resources {
         if let Some(prior) = &prefix {
@@ -2339,7 +2195,7 @@ fn service_prefix(resources: &[Resource]) -> Option<Text> {
     prefix
 }
 
-fn api_name(resources: &[Resource], explicit: Text) -> Result<Option<Text>, Error> {
+fn api_name(resources: &[Resource], explicit: String) -> Result<Option<String>, Error> {
     let prefix = service_prefix(resources);
     if explicit.is_empty() {
         if prefix.is_none() && !resources.is_empty() {
@@ -2471,7 +2327,7 @@ fn collect_writer_keys(keys: &mut Vec<Key>, method: &Method) -> Result<(), Error
     };
     let upsert =
         writer.upsert_declared && matches!(writer.operation, Write::Update | Write::Replace);
-    let parents = parent_patterns(writer.binding.patterns.clone());
+    let parents = parents(&writer.binding.patterns);
     for guard in writer.shape.guards().iter() {
         add_key_value(keys, guard, &writer.binding.patterns)?;
         if upsert {
@@ -2490,16 +2346,16 @@ fn collect_keys(methods: &[Method]) -> Result<Vec<Key>, Error> {
     Ok(keys)
 }
 
-fn batch_create_target(resource: &Resource, items: &Text) -> Target {
-    let parents = resource.parents();
+fn batch_create_target(resource: &Resource, items: &String) -> Target {
+    let parents = parents(&resource.patterns);
     if super::only_root(&parents) {
         Target::Root
     } else {
-        Target::Parent(item_parent_path(items))
+        Target::Parent(item_request_path(items, "parent"))
     }
 }
 
-fn declares_bool_field(input: &Message, name: &Text) -> bool {
+fn declares_bool_field(input: &Message, name: &String) -> bool {
     match input.named(name.as_bytes()) {
         Some(field) => field.kind == 8 && !field.repeated,
         None => false,
@@ -2522,7 +2378,7 @@ fn read_requirement_condition(
     schema: &Schema,
     input: &Message,
     option: &Record,
-) -> Result<Option<Text>, Error> {
+) -> Result<Option<String>, Error> {
     if !option.has_bytes(6) {
         return Ok(None);
     }
@@ -2539,12 +2395,12 @@ fn read_requirement_condition(
 
 fn validate_requirement_wildcards(
     resources: &[Resource],
-    resource_type: &Text,
-    path: &Text,
+    resource_type: &String,
+    path: &String,
     parent_target: bool,
     class: AccessClass,
     per_item: bool,
-    wildcard_variables: &[Text],
+    wildcard_variables: &[String],
 ) -> Result<(), Error> {
     if wildcard_variables.is_empty() {
         return Ok(());
@@ -2561,9 +2417,9 @@ fn validate_requirement_wildcards(
     validate_wildcards(resource, wildcard_variables)
 }
 
-type Member = (usize, ServiceOptions, Text, Vec<Resource>);
+type Member = (usize, ServiceOptions, String, Vec<Resource>);
 
-fn service_index(schema: &Schema, name: &Text) -> Option<usize> {
+fn service_index(schema: &Schema, name: &String) -> Option<usize> {
     let mut i = 0;
     while i < schema.services.len() {
         if schema.services[i].name == *name {
@@ -2577,14 +2433,19 @@ fn service_index(schema: &Schema, name: &Text) -> Option<usize> {
 fn push_sibling_member(
     schema: &Schema,
     index: usize,
-    selected_package: &Text,
+    selected_package: &String,
     selected_resources: &[Resource],
-    target: &Text,
+    target: &String,
     members: &mut Vec<Member>,
 ) -> Result<(), Error> {
     let other = &schema.services[index];
     let package = schema.files[other.file].package.clone();
     let options = schema.service_options(other)?;
+    // An import can supply types or an explicitly implemented RPC without
+    // making the rest of its service part of this API.
+    if !other.options.has_bytes(schema.tags.service) {
+        return Ok(());
+    }
     if package == *selected_package {
         let candidate = api_name(selected_resources, options.api.clone())?;
         if option_text_matches(&candidate, target) {
@@ -2601,7 +2462,7 @@ fn push_sibling_member(
     } else {
         let resources = schema.local_resources(&package)?;
         if !resources.is_empty() {
-            let candidate = api_name(&resources, Text::from(""))?;
+            let candidate = api_name(&resources, String::new())?;
             if option_text_matches(&candidate, target) {
                 members.push((index, options, package, resources));
             }
@@ -2614,9 +2475,9 @@ fn collect_members(
     schema: &Schema,
     selected: usize,
     selected_options: &ServiceOptions,
-    selected_package: &Text,
+    selected_package: &String,
     selected_resources: &[Resource],
-    logical: &Option<Text>,
+    logical: &Option<String>,
 ) -> Result<Vec<Member>, Error> {
     let mut members: Vec<Member> = Vec::new();
     members.push((
@@ -2657,7 +2518,7 @@ fn add_member_resources(member: &Member, resources: &mut Vec<Resource>) -> Resul
 
 fn combine_resources(members: &[Member]) -> Result<Vec<Resource>, Error> {
     let mut resources: Vec<Resource> = Vec::new();
-    let mut packages: Vec<Text> = Vec::new();
+    let mut packages: Vec<String> = Vec::new();
     let mut member_index = 0;
     while member_index < members.len() {
         let package = &members[member_index].2;
@@ -2677,20 +2538,25 @@ fn add_service_methods(
     svc: &Service,
     required: bool,
     available: &[Resource],
-    api_service: &Option<Text>,
+    api_service: &Option<String>,
     methods: &mut Vec<Method>,
+    advisory: bool,
 ) -> Result<(), Error> {
     let own = schema.local_resources(&schema.files[svc.file].package)?;
     let mut r = 0;
     while r < svc.methods.len() {
-        methods.push(schema.method(
-            svc,
-            &svc.methods[r],
-            required,
-            &own,
-            available,
-            api_service,
-        )?);
+        let rpc = &svc.methods[r];
+        let method = schema.method(svc, rpc, required, &own, available, api_service);
+        match method {
+            Ok(method) => methods.push(method),
+            Err(_) if advisory => methods.push(Method::residual(
+                super::service_member(&svc.name, &rpc.name),
+                rpc,
+                Disposition::Undeclared,
+                MethodEffect::Unknown,
+            )),
+            Err(error) => return Err(error),
+        }
         r += 1;
     }
     Ok(())
@@ -2738,9 +2604,10 @@ fn collect_local_methods(
     schema: &Schema,
     members: &[Member],
     available: &[Resource],
-    api_service: &Option<Text>,
+    api_service: &Option<String>,
     methods: &mut Vec<Method>,
     imported_entries: &mut Vec<ImportedEntry>,
+    advisory: bool,
 ) -> Result<bool, Error> {
     let mut required_any = false;
     let mut m = 0;
@@ -2757,6 +2624,7 @@ fn collect_local_methods(
             available,
             api_service,
             methods,
+            advisory,
         )?;
         add_service_imports(&member.1.imported, imported_entries)?;
         m += 1;
@@ -2766,7 +2634,7 @@ fn collect_local_methods(
 
 fn add_implemented_entries(
     imported: &[ImportedEntry],
-    implemented: &mut Vec<Text>,
+    implemented: &mut Vec<String>,
 ) -> Result<(), Error> {
     let mut i = 0;
     while i < imported.len() {
@@ -2780,7 +2648,10 @@ fn add_implemented_entries(
 fn service_returns_operation(svc: &Service) -> bool {
     let mut r = 0;
     while r < svc.methods.len() {
-        if svc.methods[r].output.is(b"google.longrunning.Operation") {
+        if matches!(
+            svc.methods[r].output.as_str(),
+            "google.longrunning.Operation"
+        ) {
             return true;
         }
         r += 1;
@@ -2788,11 +2659,10 @@ fn service_returns_operation(svc: &Service) -> bool {
     false
 }
 
-fn add_longrunning_implemented(schema: &Schema, members: &[Member], implemented: &mut Vec<Text>) {
-    let longrunning = Text::from("google.longrunning.Operations");
-    if schema.service(&longrunning).is_none() {
-        return;
-    }
+fn add_longrunning_implemented(schema: &Schema, members: &[Member], implemented: &mut Vec<String>) {
+    let longrunning = String::from("google.longrunning.Operations");
+    // An Operation return type establishes implementation even if the set
+    // omitted the service descriptor. Completeness must then fail (§4.2).
     let mut mi = 0;
     while mi < members.len() {
         let svc = &schema.services[members[mi].0];
@@ -2803,7 +2673,7 @@ fn add_longrunning_implemented(schema: &Schema, members: &[Member], implemented:
     }
 }
 
-fn entry_listed(entries: &[ImportedEntry], full: &Text) -> bool {
+fn entry_listed(entries: &[ImportedEntry], full: &String) -> bool {
     let mut k = 0;
     while k < entries.len() {
         if entries[k].method == *full {
@@ -2816,7 +2686,7 @@ fn entry_listed(entries: &[ImportedEntry], full: &Text) -> bool {
 
 fn check_imported_service(
     schema: &Schema,
-    service_name: &Text,
+    service_name: &String,
     imported_entries: &[ImportedEntry],
 ) -> Result<(), Error> {
     let Some(imported_service) = schema.service(service_name) else {
@@ -2824,7 +2694,7 @@ fn check_imported_service(
     };
     let mut r = 0;
     while r < imported_service.methods.len() {
-        let full = service_name.join("/", &imported_service.methods[r].name);
+        let full = super::service_member(service_name, &imported_service.methods[r].name);
         if !entry_listed(imported_entries, &full) {
             return Err(Error::MissingDeclaration);
         }
@@ -2835,7 +2705,7 @@ fn check_imported_service(
 
 fn check_imported_completeness(
     schema: &Schema,
-    implemented: &[Text],
+    implemented: &[String],
     imported_entries: &[ImportedEntry],
 ) -> Result<(), Error> {
     let mut s = 0;
@@ -2851,8 +2721,9 @@ fn resolve_imports(
     imported_entries: &[ImportedEntry],
     roster: &[Resource],
     available: &[Resource],
-    api_service: &Option<Text>,
+    api_service: &Option<String>,
     methods: &mut Vec<Method>,
+    advisory: bool,
 ) -> Result<(), Error> {
     let mut entry_index = 0;
     while entry_index < imported_entries.len() {
@@ -2861,6 +2732,7 @@ fn resolve_imports(
             roster,
             available,
             api_service,
+            advisory,
         )?);
         entry_index += 1;
     }
@@ -2881,13 +2753,15 @@ fn filter_declared(keys: &[Key], filter: &Permission) -> bool {
     false
 }
 
-fn validate_referenced_plurals(
+/// Keep the validated closure: policy selectors, anchors and client checks
+/// must recognize the very same imported types that supplied the keys.
+fn referenced_resources(
     local: &[Resource],
     available: &[Resource],
     methods: &[Method],
-    api_service: &Option<Text>,
-) -> Result<(), Error> {
-    let mut referenced_types: Vec<Text> = Vec::new();
+    api_service: &Option<String>,
+) -> Result<Vec<Resource>, Error> {
+    let mut referenced_types: Vec<String> = Vec::new();
     let mut m = 0;
     while m < methods.len() {
         let method = &methods[m];
@@ -2908,7 +2782,7 @@ fn validate_referenced_plurals(
         m += 1;
     }
     let reserved = match api_service {
-        Some(api) => Some(api.join("/", &Text::from("service"))),
+        Some(api) => Some(super::service_member(api, "service")),
         None => None,
     };
     let mut known: Vec<Resource> = Vec::new();
@@ -2939,10 +2813,8 @@ fn validate_referenced_plurals(
             j += 1;
         }
         if !already {
-            if resource.plural.is_empty()
-                || !lower_camel(&resource.plural)
-                || resource.plural.is(b"service")
-            {
+            // `read_optional` checked the spelling of nonempty plurals.
+            if resource.plural.is_empty() {
                 return Err(Error::ConflictingPlural);
             }
             resource.check_distinct(&known)?;
@@ -2950,7 +2822,7 @@ fn validate_referenced_plurals(
         }
         i += 1;
     }
-    Ok(())
+    Ok(known)
 }
 
 fn validate_item_filters(methods: &[Method], keys: &[Key]) -> Result<(), Error> {
@@ -2971,11 +2843,34 @@ impl Catalog {
     /// protobuf service's full name, e.g. `widgets.v1.WidgetService`. It is
     /// distinct from the logical service name derived from the descriptors.
     pub fn interpret(descriptors: &[u8], service: &str) -> Result<Self, Error> {
-        let schema = Schema::decode(descriptors)?;
-        let selected_name = Text::from(service);
+        Self::interpret_with(descriptors, service, super::AuthzExtensions::REFERENCE)
+    }
+
+    /// Configure the authorization extensions once. A matching wire
+    /// tag is insufficient: the payload declarations must implement v1.
+    pub fn interpret_with(
+        descriptors: &[u8],
+        service: &str,
+        extensions: super::AuthzExtensions,
+    ) -> Result<Self, Error> {
+        Self::read(descriptors, service, extensions, false, false)
+    }
+
+    pub(crate) fn read(
+        descriptors: &[u8],
+        service: &str,
+        extensions: super::AuthzExtensions,
+        advisory: bool,
+        core_client: bool,
+    ) -> Result<Self, Error> {
+        let mut schema = Schema::decode(descriptors, extensions)?;
+        let selected_name = String::from(service);
         let Some(selected) = service_index(&schema, &selected_name) else {
             return Err(Error::MissingService);
         };
+        schema.core_client = core_client;
+        schema.extension_package = schema.annotation_package()?;
+        schema.check_extensions()?;
         let selected_package = schema.files[schema.services[selected].file].package.clone();
         let selected_options = schema.service_options(&schema.services[selected])?;
         let selected_resources = schema.local_resources(&selected_package)?;
@@ -3000,8 +2895,9 @@ impl Catalog {
             &logical,
             &mut methods,
             &mut imported_entries,
+            advisory,
         )?;
-        let mut implemented: Vec<Text> = Vec::new();
+        let mut implemented: Vec<String> = Vec::new();
         add_implemented_entries(&imported_entries, &mut implemented)?;
         add_longrunning_implemented(&schema, &members, &mut implemented);
         if required_any {
@@ -3014,16 +2910,18 @@ impl Catalog {
             &available,
             &logical,
             &mut methods,
+            advisory,
         )?;
         if logical.is_none() && !pure_handler(&methods) {
             return Err(Error::InvalidServiceName);
         }
         let keys = collect_keys(&methods)?;
         validate_item_filters(&methods, &keys)?;
-        validate_referenced_plurals(&resources, &available, &methods, &logical)?;
+        let resources = referenced_resources(&resources, &available, &methods, &logical)?;
         let guard_definitions = field_guards::definitions(&schema, &available)?;
         field_guards::check_against_keys(&guard_definitions, &keys)?;
         Ok(Self {
+            selected: selected_name,
             service: logical,
             resources,
             methods,

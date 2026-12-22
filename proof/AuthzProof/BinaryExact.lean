@@ -1,7 +1,10 @@
 module
 public import AuthzProof.BinaryConsume
-public import AuthzProof.DecodedSound
+public import AuthzProof.RequestBinaryBound
 public import AuthzProof.Follow
+-- Expose Nat.land to the computation audit for the generated Skew.push matcher.
+import all Init.Data.Nat.Bitwise.Basic
+meta import AuthzProof.ComputationAudit
 
 /-! The protobuf decoder returns a message exactly when the bytes are a request that means it. -/
 
@@ -43,12 +46,9 @@ theorem located_any (bytes : Slice Std.U8) (off stop : Std.Usize) :
   have within : ⦃⌜True⌝⦄ request.binary.occurrence bytes off stop ⦃⇓? _ => ⌜off.val ≤ stop.val⌝⦄ := by
     refine partial_iff.mpr fun _ _ run => ?_
     rw [request.binary.occurrence] at run
-    obtain ⟨A, eA, run⟩ := Follow.passed run
-    obtain ⟨B, eB, _⟩ := Follow.passed run
-    have hA := of_ok (slice_split_any _ _) trivial eA
-    have hB := of_ok (slice_split_any _ _) trivial eB
-    have := hB.1
-    rw [hA.2.1, List.length_take] at this
+    obtain ⟨_, _, run⟩ := Follow.passed run
+    obtain ⟨_, sub, _⟩ := Follow.passed run
+    have := UScalar.sub_eq_ok_iff.mp sub
     omega
   exact partial_iff.mpr fun _ _ run => ⟨of_ok within trivial run, of_ok (occurrence_any _ _ _) trivial run⟩
 
@@ -97,7 +97,7 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
       fun _ _ _ => partial_iff.mpr fun _ _ run _ _ _ loc st => of_ok (consume_any bytes loc st) trivial run
     have last : ∀ {i : Std.Usize}, i.val + 1 = dec.frames.len.val → i.val = dec.frames.val.length - 1 := by
       intro i h
-      have : dec.frames.len.val = dec.frames.val.length := rfl
+      have : dec.frames.len.val = dec.frames.val.length := dec.frames.len_val
       omega
     unfold request.binary.decode_loop.body
     mvcgen [-Triple.sub_spec, minus_any, RequestTree.index_any, pop_any, located_any, consume]
@@ -105,7 +105,7 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
       intro out
       rw [stack, List.isEmpty_iff.mp em]; exact Iff.rfl
     · rename_i i hi
-      have : dec.frames.len.val = dec.frames.val.length := rfl
+      have : dec.frames.len.val = dec.frames.val.length := dec.frames.len_val
       omega
     · rename_i i hi f e ne h
       obtain ⟨fs, st, _⟩ := top (last hi) h
@@ -177,11 +177,13 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
       TypeAt s d.input n.val → ¬ Slice.len bytes > (⟨4194304, by decide⟩ : Std.Usize) →
       ∀ m : request.Message, Unwinds s d bytes.val m.rows.val (stack ⟨rows, frames⟩) 0 rows.val ↔ Reads s d bytes.val m := by
     intro rows frames r n hr hrows hframes ty small m
-    have small : bytes.val.length ≤ 4194304 := Nat.not_lt.mp small
+    have small : bytes.val.length ≤ 4194304 := by
+      rw [← bytes.len_val]
+      exact Nat.not_lt.mp small
     have e : stack ⟨rows, frames⟩ = [⟨some n, ⟨0, by decide⟩, Slice.len bytes, ⟨0, by decide⟩⟩] := by
       rw [stack, hframes]; rfl
     have e' : rows.val = [emptyRow] := by rw [hrows, hr]; rfl
-    rw [e, e', unwinds_whole rfl rfl rfl]
+    rw [e, e', unwinds_whole bytes.len_val rfl rfl]
     constructor
     · exact fun run => ⟨small, _, ty, run⟩
     · rintro ⟨_, i, ty', run⟩
@@ -189,6 +191,7 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
   mvcgen [message_id_any, empty_any, push_any, loop]
   · rename_i big
     rintro m ⟨small, _⟩
+    rw [← bytes.len_val] at small
     exact Nat.not_lt.mpr small big
   · rename_i small w hw n ew r hr rows hrows frames hframes o
     rw [took.mp ew] at hw
@@ -204,19 +207,28 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
     rw [stack, List.mem_reverse, hframes] at hf
     rcases List.mem_append.mp hf with h | h
     · cases h
-    · rw [List.mem_singleton.mp h]; exact Nat.le_refl _
+    · rw [List.mem_singleton.mp h]; exact Nat.le_of_eq bytes.len_val
   · rename_i w hw res ew
     obtain ⟨_, er, rfl⟩ := broke.mp ew
     rw [er] at hw
     rintro m ⟨_, i, ty, _⟩
     exact hw i ty
 
+/-- The decoder terminates for every input. On success the bytes mean exactly
+    the returned message; on refusal they mean no message. -/
+theorem decode_spec (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) :
+    ⦃⌜True⌝⦄ request.binary.decode s d bytes ⦃⇓ o => ⌜match o with
+      | .Ok m => ∀ m', Reads s d bytes.val m' ↔ m' = m
+      | .Err _ => ∀ m, ¬ Reads s d bytes.val m⌝⦄ := by
+  refine total_iff.mpr fun _ => ?_
+  obtain ⟨o, run⟩ := RequestBinaryBound.decode_total s d bytes
+  exact ⟨o, run, of_ok (decode_any s d bytes) trivial run⟩
+
 /-- The protobuf decoder returns a message exactly when the bytes are a request that means it. -/
 theorem decode_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) (m : request.Message) :
     request.binary.decode s d bytes = .ok (.Ok m) ↔ Reads s d bytes.val m := by
   refine ⟨fun run => (of_ok (decode_any s d bytes) trivial run m).mpr rfl, fun reads => ?_⟩
-  obtain ⟨o, run, _⟩ := total (DecodedSound.binary_spec s d bytes) trivial
-  have law := of_ok (decode_any s d bytes) trivial run
+  obtain ⟨o, run, law⟩ := total (decode_spec s d bytes) trivial
   cases o with
   | Err => exact (law m reads).elim
   | Ok m' => exact (law m).mp reads ▸ run
@@ -228,8 +240,88 @@ theorem refuse_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (byt
   · rintro ⟨e, run⟩
     exact of_ok (decode_any s d bytes) trivial run
   · intro none
-    obtain ⟨o, run, _⟩ := total (DecodedSound.binary_spec s d bytes) trivial
+    obtain ⟨o, run, law⟩ := total (decode_spec s d bytes) trivial
     cases o with
     | Err e => exact ⟨e, run⟩
-    | Ok m => exact (none m ((of_ok (decode_any s d bytes) trivial run m).mpr rfl)).elim
+    | Ok m => exact (none m ((law m).mpr rfl)).elim
+
+#print axioms RequestBinaryBound.decode_total
+#print axioms RequestBinaryBound.decode_ok_bounds
+#print axioms decode_spec
+#print axioms decode_exact
+#print axioms refuse_exact
+
+section Closed
+
+private def byteColumn : descriptor.schema.Column :=
+  ⟨Str.ofBytes [98], Str.ofBytes [98], ⟨1, by decide⟩, ⟨12, by decide⟩,
+    none, false, none, true, false, false, ⟨⟨[], by decide⟩⟩⟩
+
+private def singleFieldSchema : descriptor.schema.Schema :=
+  { extension_package := Str.ofBytes []
+    tags := ⟨⟨50000, by decide⟩, ⟨50001, by decide⟩, none⟩
+    core_client := false
+    files := ⟨[], by decide⟩
+    messages := ⟨[⟨⟨0, by decide⟩, Str.ofBytes [77], ⟨[byteColumn], by decide⟩, false,
+      ⟨⟨[], by decide⟩⟩⟩], by decide⟩
+    enums := ⟨[], by decide⟩
+    services := ⟨[], by decide⟩
+    extensions := ⟨[], by decide⟩ }
+
+private def byteMethod : descriptor.Method :=
+  ⟨Str.ofBytes [], Str.ofBytes [77], .Requirements, .ReadOnly, ⟨[], by decide⟩,
+    none, none, none, false, none⟩
+
+private def messageWithBytes (payload : Slice Std.U8) (unknown : Bool) : request.Message :=
+  let field : request.Field :=
+    ⟨Str.ofBytes [98], ⟨[.Bytes payload], by change 1 < UScalarTy.Usize.size; decide⟩,
+      true, none, ⟨0, by decide⟩⟩
+  let row : request.Row := ⟨⟨[field], by change 1 < UScalarTy.Usize.size; decide⟩, unknown⟩
+  ⟨⟨[row], by change 1 < UScalarTy.Usize.size; decide⟩⟩
+
+-- Field 1 has payload `x`. The following matched group is unknown.
+private theorem decode_group_reduce :
+    request.binary.decode singleFieldSchema byteMethod (Str.ofBytes [10, 1, 120, 19, 20]).bytes =
+      .ok (.Ok (messageWithBytes (Str.ofBytes [120]).bytes true)) := rfl
+
+-- The zero-length payload ends exactly at the frame end and still sets the field.
+private theorem decode_empty_payload_reduce :
+    request.binary.decode singleFieldSchema byteMethod (Str.ofBytes [10, 0]).bytes =
+      .ok (.Ok (messageWithBytes (Str.ofBytes []).bytes false)) := rfl
+
+-- The length prefix asks for two bytes, but only one remains in the frame.
+private theorem decode_truncated_reduce :
+    request.binary.decode singleFieldSchema byteMethod (Str.ofBytes [10, 2, 120]).bytes =
+      .ok (.Err .Malformed) := rfl
+
+private def repeatedZero (n : Std.Usize) : Slice Std.U8 :=
+  let bytes := List.replicate n.val (⟨0, by decide⟩ : Std.U8)
+  @Slice.mk Std.U8 bytes (by simpa [bytes] using n.bound)
+    ⟨Skew.build bytes.reverse, rfl, n.val, by simp [bytes]⟩
+
+private def missingTypeMethod : descriptor.Method :=
+  { byteMethod with input := Str.ofBytes [78] }
+
+-- At the cap the decoder looks up the input type. Above it the size check wins.
+private theorem decode_size_boundary_reduce :
+    request.binary.decode singleFieldSchema missingTypeMethod (repeatedZero ⟨4194304, by decide⟩) =
+      .ok (.Err .UnknownType) ∧
+    request.binary.decode singleFieldSchema missingTypeMethod (repeatedZero ⟨4194305, by decide⟩) =
+      .ok (.Err .TooLarge) := ⟨rfl, rfl⟩
+
+#print axioms decode_group_reduce
+#print axioms decode_empty_payload_reduce
+#print axioms decode_truncated_reduce
+#print axioms decode_size_boundary_reduce
+run_cmd do
+  Lean.Elab.Command.liftTermElabM
+    (AuthzProof.inspectComputations #[``request.binary.decode, ``singleFieldSchema, ``byteMethod, ``messageWithBytes,
+      ``missingTypeMethod, ``repeatedZero])
+#reduce (implicits := true) request.binary.decode singleFieldSchema byteMethod (Str.ofBytes [10, 1, 120, 19, 20]).bytes
+#reduce (implicits := true) request.binary.decode singleFieldSchema byteMethod (Str.ofBytes [10, 0]).bytes
+#reduce request.binary.decode singleFieldSchema byteMethod (Str.ofBytes [10, 2, 120]).bytes
+#reduce request.binary.decode singleFieldSchema missingTypeMethod (repeatedZero ⟨4194304, by decide⟩)
+#reduce request.binary.decode singleFieldSchema missingTypeMethod (repeatedZero ⟨4194305, by decide⟩)
+
+end Closed
 end AuthzProof.BinaryRules

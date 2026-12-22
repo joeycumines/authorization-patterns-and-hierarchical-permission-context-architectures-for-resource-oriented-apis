@@ -4,15 +4,13 @@
 use crate::alias::{self, Alias};
 use crate::descriptor::{Catalog, Key};
 use crate::freshness::{FenceError, Source, Timestamp};
-use crate::json;
+use crate::policy::Boundary;
 use crate::policy::{self, Rule};
-use crate::request::json::{parse_integer, parse_timestamp};
-use crate::store::Boundary;
-use crate::wire::{self, Field, Value as WValue};
-use crate::{Atom, Name, Pattern, Region, Text};
+use crate::{Name, Pattern, Region};
+use alloc::string::String;
+use alloc::vec::Vec;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     GrantShaped,
     ScopedClaims,
@@ -27,8 +25,7 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Allow,
     Deny,
@@ -37,6 +34,8 @@ pub enum Kind {
 
 /// Direct projection is complete and cannot take a withholding budget.
 pub enum Projection {
+    /// Enforce declarations without exposing any context endpoint.
+    Declarations,
     Direct,
     Indexed {
         maximum: Profile,
@@ -44,30 +43,68 @@ pub enum Projection {
     },
 }
 
-pub struct Query {
-    pub service: Text,
-    pub anchors: Vec<Name>,
-    pub maximum: Profile,
-    pub floor: Option<Text>,
+impl Projection {
+    pub(crate) fn profile(&self, requested: Profile) -> Profile {
+        match self {
+            Self::Direct | Self::Declarations => Profile::GrantShaped,
+            Self::Indexed { maximum, .. } => maximum.negotiate(requested),
+        }
+    }
+
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self, Self::Direct)
+    }
 }
 
+/// Untrusted query. Validate the logical service, every anchor, and the
+/// floor against the selected deployment before using it.
+pub struct Query {
+    pub service: String,
+    pub anchors: Vec<Name>,
+    pub maximum: Profile,
+    pub floor: Option<String>,
+}
+
+/// Trusted, coherent snapshot attested by the host. Neither deadline nor
+/// issuance authority comes from the query.
 pub struct Snapshot {
     pub source: Source,
     pub proof_expiry: Timestamp,
     pub session_expiry: Timestamp,
 }
 
+impl Snapshot {
+    /// Never reuse a proof past its own deadline or the caller's session.
+    pub fn expires(&self) -> Timestamp {
+        self.proof_expiry.earlier(self.session_expiry)
+    }
+
+    pub(crate) fn token(&self, query: &Query) -> Result<String, ContextError> {
+        let floor = match &query.floor {
+            Some(token) => Some(token.as_str()),
+            None => None,
+        };
+        match self.source.fence(floor) {
+            Ok(token) => Ok(String::from(token.as_str())),
+            Err(FenceError::InvalidFloor) => Err(ContextError::InvalidSnapshot),
+            Err(FenceError::Unavailable) => Err(ContextError::Unavailable),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Stamp {
-    pub service: Text,
-    pub descriptor_etag: Text,
-    pub subject: Text,
-    pub token: Text,
+    pub service: String,
+    pub descriptor_etag: String,
+    pub subject: String,
+    pub token: String,
     pub expires: Timestamp,
 }
 
+#[derive(Clone)]
 pub struct KeySet {
     pub id: i32,
-    pub keys: Vec<Text>,
+    pub keys: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -77,6 +114,7 @@ pub enum Scope {
     Collection(Name),
 }
 
+#[derive(Clone)]
 pub struct Group {
     pub scope: Scope,
     pub key_set: i32,
@@ -84,6 +122,7 @@ pub struct Group {
     pub holes: Vec<Scope>,
 }
 
+#[derive(Clone)]
 pub struct Context {
     pub anchor: Name,
     pub requested_anchors: Vec<Name>,
@@ -93,6 +132,7 @@ pub struct Context {
 
 /// The response on the wire. A client must check the envelope, the key
 /// table and each context before any of these claims become evidence.
+#[derive(Clone)]
 pub struct Response {
     pub stamp: Stamp,
     pub profile: Profile,
@@ -103,24 +143,12 @@ pub struct Response {
     pub discarded: usize,
 }
 
-pub(crate) struct Claim {
-    pub key: Text,
-    pub kind: Kind,
-    pub region: Region,
-}
-
-pub(crate) struct Projected {
-    pub anchor: Name,
-    pub requested: Vec<Name>,
-    pub claims: Vec<Claim>,
-    pub omitted: bool,
-}
-
-/// `sent` counts all contexts, even if some failed validation. A single
-/// root reply cannot be made complete by dropping malformed siblings.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+/// Failure to project or decode permission contexts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ContextError {
+    /// The service enforces declarations but does not offer advice.
+    Disabled,
     InvalidQuery,
     /// The server's own policy or alias data is malformed. Nothing about the
     /// request caused this, so it is not the caller's error.
@@ -142,60 +170,52 @@ pub enum ContextError {
     InvalidContext,
 }
 
-// ---------------------------------------------------------------- UTF-16
-
-fn utf16_bytes(units: &mut Vec<u16>, bytes: &[u8], i: &mut usize) {
-    let b = bytes[*i];
-    *i += 1;
-    if b < 0x80 {
-        units.push(b as u16);
-        return;
+impl core::fmt::Display for ContextError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Disabled => "permission contexts are disabled",
+            Self::InvalidQuery => "invalid permission context query",
+            Self::Fault => "permission context source failed",
+            Self::InvalidSnapshot => "invalid snapshot floor",
+            Self::Unavailable => "snapshot unavailable",
+            Self::Unrepresentable => "context cannot be represented",
+            Self::MalformedWire => "malformed permission context message",
+            Self::TooLarge => "permission context message exceeds the byte limit",
+            Self::TooManyItems => "permission context message exceeds the item limit",
+            Self::InvalidUtf8 => "permission context string is not UTF-8",
+            Self::UnknownProfile => "unsupported permission context profile",
+            Self::InvalidContext => "invalid claims for an anchor",
+        })
     }
-    if b >= 0xf0 {
-        let c1 = (bytes[*i] - 0x80) as u32;
-        let c2 = (bytes[*i + 1] - 0x80) as u32;
-        let c3 = (bytes[*i + 2] - 0x80) as u32;
-        let cp = ((b - 0xf0) as u32) * 262_144 + c1 * 4096 + c2 * 64 + c3;
-        *i += 3;
-        let offset = cp - 65_536;
-        units.push((55_296 + offset / 1024) as u16);
-        units.push((56_320 + offset % 1024) as u16);
-        return;
-    }
-    if b >= 0xe0 {
-        let c1 = (bytes[*i] - 0x80) as u32;
-        let c2 = (bytes[*i + 1] - 0x80) as u32;
-        let cp = ((b - 0xe0) as u32) * 4096 + c1 * 64 + c2;
-        *i += 2;
-        units.push(cp as u16);
-        return;
-    }
-    let cp = ((b - 0xc2) as u32) * 64 + (bytes[*i] - 0x80) as u32;
-    *i += 1;
-    units.push(cp as u16);
 }
 
-pub(crate) fn utf16_compare(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-    let mut a = Vec::new();
-    let mut b = Vec::new();
+impl core::error::Error for ContextError {}
+
+// Valid UTF-8 and UTF-16 sort scalars identically except that UTF-16
+// surrogate pairs precede U+E000..U+FFFF. At the first differing byte
+// this moves the four-byte lead range ahead of EE and EF. Continuations
+// are never reordered. No auxiliary buffers or transcoding are needed.
+fn utf16_rank(byte: u8) -> u8 {
+    match byte {
+        0xee | 0xef => byte + 5,
+        0xf0..=0xf4 => byte - 2,
+        _ => byte,
+    }
+}
+
+pub(crate) fn utf16_compare(left: &str, right: &str) -> core::cmp::Ordering {
+    let a = left.as_bytes();
+    let b = right.as_bytes();
     let mut i = 0;
-    while i < left.len() {
-        utf16_bytes(&mut a, left, &mut i);
-    }
-    let mut j = 0;
-    while j < right.len() {
-        utf16_bytes(&mut b, right, &mut j);
-    }
-    let limit = if a.len() < b.len() { a.len() } else { b.len() };
-    let mut k = 0;
-    while k < limit {
-        if a[k] < b[k] {
-            return core::cmp::Ordering::Less;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return if utf16_rank(a[i]) < utf16_rank(b[i]) {
+                core::cmp::Ordering::Less
+            } else {
+                core::cmp::Ordering::Greater
+            };
         }
-        if a[k] > b[k] {
-            return core::cmp::Ordering::Greater;
-        }
-        k += 1;
+        i += 1;
     }
     if a.len() < b.len() {
         core::cmp::Ordering::Less
@@ -206,22 +226,16 @@ pub(crate) fn utf16_compare(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
     }
 }
 
-fn text_order(left: &Text, right: &Text) -> core::cmp::Ordering {
-    utf16_compare(left.as_bytes(), right.as_bytes())
-}
-
 fn name_order(left: &Name, right: &Name) -> core::cmp::Ordering {
-    let a = left.to_bytes();
-    let b = right.to_bytes();
-    utf16_compare(&a, &b)
+    utf16_compare(left.as_str(), right.as_str())
 }
 
-fn insert_sorted_text(list: &mut Vec<Text>, value: &Text) {
+pub(crate) fn insert_sorted_text(list: &mut Vec<String>, value: &String) {
     let mut out = Vec::new();
     let mut inserted = false;
     let mut i = 0;
     while i < list.len() {
-        let order = text_order(&list[i], value);
+        let order = utf16_compare(&list[i], value);
         if matches!(order, core::cmp::Ordering::Equal) {
             return;
         }
@@ -260,77 +274,6 @@ fn insert_sorted_name(list: &mut Vec<Name>, value: &Name) {
     *list = out;
 }
 
-fn contains_text(list: &[Text], value: &Text) -> bool {
-    for item in list.iter() {
-        if *item == *value {
-            return true;
-        }
-    }
-    false
-}
-
-fn contains_name(list: &[Name], value: &Name) -> bool {
-    for item in list.iter() {
-        if *item == *value {
-            return true;
-        }
-    }
-    false
-}
-
-// --------------------------------------------------------- name validity
-
-fn pattern_matches_collection(pattern: &crate::Pattern, name: &Name) -> bool {
-    let n = name.segments().len();
-    if pattern.atoms.len() < n || n == 0 || n % 2 != 0 {
-        return false;
-    }
-    let mut idx = 0;
-    while idx < n {
-        if let Atom::Literal(lit) = &pattern.atoms[idx] {
-            if *lit != name.segments()[idx] {
-                return false;
-            }
-        }
-        idx += 1;
-    }
-    true
-}
-
-fn key_has_collection(key: &Key, name: &Name) -> bool {
-    for pattern in key.patterns.iter() {
-        if pattern_matches_collection(pattern, name) {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_collection(catalog: &Catalog, name: &Name) -> bool {
-    if name.is_root() || catalog.is_resource(name) {
-        return false;
-    }
-    let mut i = 0;
-    while i < catalog.keys().len() {
-        if key_has_collection(&catalog.keys()[i], name) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn key_for<'a>(catalog: &'a Catalog, name: &Text) -> Option<&'a Key> {
-    for key in catalog.keys().iter() {
-        if key.permission.key == *name {
-            return Some(key);
-        }
-    }
-    None
-}
-
-// -------------------------------------------------------------- projection
-
 fn add_evidence(
     permit: &mut bool,
     sure: &mut bool,
@@ -364,74 +307,21 @@ fn classify(permit: bool, sure: bool, forbid: bool, final_forbid: bool) -> Kind 
     Kind::Conditional
 }
 
-fn rule_matches(rule: &Rule, key: &Text) -> bool {
-    let mut i = 0;
-    while i < rule.keys.len() {
-        if rule.keys[i] == *key {
+fn region_nonempty(key: &Key, scope: &Name, holes: &[Scope]) -> bool {
+    let mut excluded = Vec::new();
+    for hole in holes {
+        excluded.push(scope_to_name(hole));
+    }
+    let region = Region {
+        scope: scope.clone(),
+        holes: excluded,
+    };
+    for pattern in key.patterns() {
+        if region.intersects(pattern) {
             return true;
         }
-        i += 1;
     }
     false
-}
-
-fn region_nonempty(key: &Key, scope: &Name, holes: &[Scope]) -> bool {
-    let mut i = 0;
-    while i < key.patterns.len() {
-        let pattern = &key.patterns[i];
-        if pattern.reaches(scope) {
-            let mut segments: Vec<Text> = Vec::new();
-            for seg in scope.segments().iter() {
-                segments.push(seg.clone());
-            }
-            let mut j = scope.segments().len();
-            while j < pattern.atoms.len() {
-                match &pattern.atoms[j] {
-                    Atom::Literal(lit) => segments.push(lit.clone()),
-                    Atom::Id(_) => break,
-                }
-                j += 1;
-            }
-            let candidate = build_name(&segments);
-            let mut excluded = false;
-            for hole in holes.iter() {
-                let hole_name = scope_to_name(hole);
-                if hole_name.segments().len() <= segments.len() && hole_name.covers(&candidate) {
-                    excluded = true;
-                }
-            }
-            if !excluded {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-fn build_name(segments: &[Text]) -> Name {
-    if segments.is_empty() {
-        return Name::root();
-    }
-    let mut bytes = Vec::new();
-    let mut i = 0;
-    while i < segments.len() {
-        if i != 0 {
-            bytes.push(b'/');
-        }
-        bytes.extend_from_slice(segments[i].as_bytes());
-        i += 1;
-    }
-    match Name::parse(&bytes) {
-        Ok(name) => name,
-        Err(_) => {
-            let mut picked = Vec::new();
-            if !segments.is_empty() {
-                picked.push(segments[0].clone());
-            }
-            Name::root()
-        }
-    }
 }
 
 fn scope_to_name(scope: &Scope) -> Name {
@@ -447,65 +337,36 @@ struct Cell {
     children: Vec<usize>,
 }
 
-fn path_belongs(scope: &Name, rule_scope: &Name) -> bool {
-    rule_scope.covers(scope)
-}
-
-fn step_ancestor_evidence(
-    rule: &Rule,
-    key: &Text,
-    anchor: &Name,
-    permit: &mut bool,
-    sure: &mut bool,
-    forbid: &mut bool,
-    final_forbid: &mut bool,
-) {
-    if rule_matches(rule, key) && path_belongs(anchor, &rule.scope) {
-        add_evidence(permit, sure, forbid, final_forbid, rule);
+fn cell_kind(rules: &[Rule], key: &String, scope: &Name) -> Kind {
+    let mut permit = false;
+    let mut sure = false;
+    let mut forbid = false;
+    let mut final_forbid = false;
+    for rule in rules {
+        if rule.selects(key) && rule.scope.covers(scope) {
+            add_evidence(&mut permit, &mut sure, &mut forbid, &mut final_forbid, rule);
+        }
     }
+    classify(permit, sure, forbid, final_forbid)
 }
 
-fn ancestor_evidence(
-    rules: &[Rule],
-    key: &Text,
-    anchor: &Name,
-    permit: &mut bool,
-    sure: &mut bool,
-    forbid: &mut bool,
-    final_forbid: &mut bool,
-) {
-    let mut i = 0;
-    while i < rules.len() {
-        step_ancestor_evidence(&rules[i], key, anchor, permit, sure, forbid, final_forbid);
-        i += 1;
-    }
-}
-
-fn step_descendant_scope(out: &mut Vec<Name>, rule: &Rule, key: &Text, anchor: &Name) {
-    if rule_matches(rule, key) && !path_belongs(anchor, &rule.scope) && anchor.covers(&rule.scope) {
-        insert_sorted_name(out, &rule.scope);
-    }
-}
-
-fn descendant_scopes(rules: &[Rule], key: &Text, anchor: &Name) -> Vec<Name> {
+fn descendant_scopes(rules: &[Rule], key: &String, anchor: &Name) -> Vec<Name> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < rules.len() {
-        step_descendant_scope(&mut out, &rules[i], key, anchor);
-        i += 1;
+    for rule in rules {
+        if rule.selects(key) && rule.scope != *anchor && anchor.covers(&rule.scope) {
+            insert_sorted_name(&mut out, &rule.scope);
+        }
     }
     out
 }
 
-// ---------------------------------------------------------------- projection
-
 fn scope_kind_for(catalog: &Catalog, name: &Name) -> Scope {
     if name.is_root() {
         Scope::Root
-    } else if catalog.is_resource(name) || !is_collection(catalog, name) {
-        Scope::Resource(name.clone())
-    } else {
+    } else if catalog.is_collection(name) {
         Scope::Collection(name.clone())
+    } else {
+        Scope::Resource(name.clone())
     }
 }
 
@@ -513,25 +374,11 @@ fn scope_kind_for(catalog: &Catalog, name: &Name) -> Scope {
 fn project_key(
     catalog: &Catalog,
     rules: &[Rule],
-    key: &Text,
+    key: &String,
     anchor: &Name,
     profile: Profile,
     budget: Option<usize>,
 ) -> (Vec<(Kind, Name, Vec<Scope>)>, bool) {
-    let mut permit = false;
-    let mut sure = false;
-    let mut forbid = false;
-    let mut final_forbid = false;
-    ancestor_evidence(
-        rules,
-        key,
-        anchor,
-        &mut permit,
-        &mut sure,
-        &mut forbid,
-        &mut final_forbid,
-    );
-    let root_kind = classify(permit, sure, forbid, final_forbid);
     let descendants = descendant_scopes(rules, key, anchor);
     let mut omitted = false;
     if let Some(limit) = budget {
@@ -552,24 +399,7 @@ fn project_key(
     let mut cells: Vec<Cell> = Vec::new();
     let mut i = 0;
     while i < names.len() {
-        let mut c_permit = false;
-        let mut c_sure = false;
-        let mut c_forbid = false;
-        let mut c_final = false;
-        ancestor_evidence(
-            rules,
-            key,
-            &names[i],
-            &mut c_permit,
-            &mut c_sure,
-            &mut c_forbid,
-            &mut c_final,
-        );
-        let kind = if i == 0 {
-            root_kind
-        } else {
-            classify(c_permit, c_sure, c_forbid, c_final)
-        };
+        let kind = cell_kind(rules, key, &names[i]);
         cells.push(Cell {
             name: names[i].clone(),
             kind,
@@ -664,7 +494,7 @@ fn project_key(
             if cells[idx].kind == Kind::Allow && holes.is_empty() {
                 out.push((cells[idx].kind, cells[idx].name.clone(), holes));
             }
-        } else if let Some(entry) = key_for(catalog, key) {
+        } else if let Some(entry) = catalog.key(key) {
             if region_nonempty(entry, &cells[idx].name, &holes) {
                 out.push((cells[idx].kind, cells[idx].name.clone(), holes));
             }
@@ -723,7 +553,7 @@ fn collect_sorted_holes(
 }
 
 fn is_indirect(aliases: &[Alias], anchor: &Name) -> bool {
-    alias::resolve(aliases, anchor.segments()).indirect
+    alias::resolve(alias::Aliases::Verified(aliases), anchor.segments()).indirect
 }
 
 fn validate_query_anchors(
@@ -738,7 +568,7 @@ fn validate_query_anchors(
         if !anchor.is_root() && !catalog.is_resource(anchor) && !is_indirect(aliases, anchor) {
             return Err(ContextError::InvalidQuery);
         }
-        if contains_name(&seen, anchor) {
+        if seen.contains(anchor) {
             return Err(ContextError::InvalidQuery);
         }
         seen.push(anchor.clone());
@@ -752,15 +582,15 @@ pub(crate) fn validate_query(
     catalog: &Catalog,
     query: &Query,
     aliases: &[Alias],
-) -> Result<Text, ContextError> {
-    let Some(service) = catalog.service() else {
+) -> Result<String, ContextError> {
+    let Some(service) = catalog.api_service() else {
         return Err(ContextError::InvalidQuery);
     };
-    if query.service != *service || query.anchors.is_empty() || query.anchors.len() > 1024 {
+    if query.service != service || query.anchors.is_empty() || query.anchors.len() > 1024 {
         return Err(ContextError::InvalidQuery);
     }
     validate_query_anchors(catalog, &query.anchors, aliases)?;
-    Ok(service.clone())
+    Ok(String::from(service))
 }
 
 pub(crate) fn project(
@@ -768,30 +598,25 @@ pub(crate) fn project(
     rules: &[Rule],
     query: &Query,
     snapshot: &Snapshot,
-    etag: &Text,
-    subject: &Text,
+    etag: &String,
+    subject: &String,
     aliases: &[Alias],
     mode: &Projection,
     boundaries: &[Boundary],
 ) -> Result<Response, ContextError> {
     let service = validate_query(catalog, query, aliases)?;
-    let floor_ref = match &query.floor {
-        Some(f) => Some(f),
-        None => None,
-    };
-    let token = match snapshot.source.fence(floor_ref) {
-        Ok(token) => token,
-        Err(FenceError::InvalidFloor) => return Err(ContextError::InvalidSnapshot),
-        Err(FenceError::Unavailable) => return Err(ContextError::Unavailable),
-        Err(FenceError::InvalidSource) => return Err(ContextError::Fault),
-    };
-    let expires = snapshot.proof_expiry.earlier(snapshot.session_expiry);
-    let (profile, budget) = match mode {
-        Projection::Direct => (Profile::GrantShaped, None),
+    if !alias::Aliases::Verified(aliases).valid_for_catalog(catalog) {
+        return Err(ContextError::Fault);
+    }
+    let token = snapshot.token(query)?;
+    let expires = snapshot.expires();
+    let profile = mode.profile(query.maximum);
+    let budget = match mode {
+        Projection::Declarations => return Err(ContextError::Disabled),
+        Projection::Direct => None,
         Projection::Indexed {
-            maximum,
-            descendant_budget,
-        } => (maximum.negotiate(query.maximum), *descendant_budget),
+            descendant_budget, ..
+        } => *descendant_budget,
     };
     let resolved = resolve_anchors(catalog, &query.anchors, aliases)?;
     let mut contexts: Vec<Context> = Vec::new();
@@ -831,20 +656,20 @@ fn resolve_anchor(
     requested: &Name,
     aliases: &[Alias],
 ) -> Result<Option<Name>, ContextError> {
-    let resolution = alias::resolve(aliases, requested.segments());
-    if resolution.missing.is_some() || !resolution.visible {
+    let resolution = alias::resolve(alias::Aliases::Verified(aliases), requested.segments());
+    if !resolution.missing.is_empty() || !resolution.visible {
         return Ok(None);
     }
     if !resolution.indirect {
         return Ok(Some(requested.clone()));
     }
-    match Name::parse(alias::join(&resolution.segments).as_bytes()) {
+    match Name::parse(&alias::join(&resolution.segments)) {
         Ok(name) if alias::valid_canonical(catalog, &name) => Ok(Some(name)),
         _ => Err(ContextError::Fault),
     }
 }
 
-fn resolve_anchors(
+pub(crate) fn resolve_anchors(
     catalog: &Catalog,
     anchors: &[Name],
     aliases: &[Alias],
@@ -865,7 +690,7 @@ fn resolve_anchors(
         }
         match found {
             Some(index) => {
-                if !contains_name(&out[index].1, requested) {
+                if !out[index].1.contains(requested) {
                     let mut echoes = out[index].1.clone();
                     insert_sorted_name(&mut echoes, requested);
                     out[index].1 = echoes;
@@ -926,7 +751,7 @@ fn project_context(
 ) -> Context {
     let mut claims: Vec<Group> = Vec::new();
     let mut forms: Vec<(Scope, Kind, Vec<Scope>)> = Vec::new();
-    let mut form_keys: Vec<Vec<Text>> = Vec::new();
+    let mut form_keys: Vec<Vec<String>> = Vec::new();
     let mut omitted = false;
     let region = Pattern::exactly(anchor);
     for key in catalog.keys().iter() {
@@ -976,11 +801,11 @@ fn project_context(
 
 fn add_form(
     forms: &mut Vec<(Scope, Kind, Vec<Scope>)>,
-    form_keys: &mut Vec<Vec<Text>>,
+    form_keys: &mut Vec<Vec<String>>,
     scope: Scope,
     kind: Kind,
     holes: Vec<Scope>,
-    key: &Text,
+    key: &String,
 ) {
     let mut i = 0;
     while i < forms.len() {
@@ -988,7 +813,7 @@ fn add_form(
             && forms[i].1 == kind
             && holes_match(&forms[i].2, &holes)
         {
-            if !contains_text(&form_keys[i], key) {
+            if !form_keys[i].contains(key) {
                 form_keys[i].push(key.clone());
             }
             return;
@@ -1024,8 +849,8 @@ fn holes_match(a: &[Scope], b: &[Scope]) -> bool {
     true
 }
 
-fn sort_dedup_texts(keys: &mut Vec<Text>) {
-    let mut out: Vec<Text> = Vec::new();
+fn sort_dedup_texts(keys: &mut Vec<String>) {
+    let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     while i < keys.len() {
         insert_sorted_text(&mut out, &keys[i]);
@@ -1034,7 +859,7 @@ fn sort_dedup_texts(keys: &mut Vec<Text>) {
     *keys = out;
 }
 
-fn key_set_id(key_sets: &mut Vec<KeySet>, keys: &[Text]) -> i32 {
+fn key_set_id(key_sets: &mut Vec<KeySet>, keys: &[String]) -> i32 {
     let mut i = 0;
     while i < key_sets.len() {
         if key_sets[i].keys.len() == keys.len() {
@@ -1064,9 +889,9 @@ fn key_set_id(key_sets: &mut Vec<KeySet>, keys: &[Text]) -> i32 {
 /// A rule the caller may not name without a declared boundary is an invalid
 /// policy state. Claim nothing above it, nor below it when its answer can
 /// change with a row (§3.6).
-fn key_has_private_rule(rules: &[Rule], key: &Text, anchor: &Name) -> bool {
+fn key_has_private_rule(rules: &[Rule], key: &String, anchor: &Name) -> bool {
     for rule in rules.iter() {
-        if !rule.is_hidden(key) || !rule_matches(rule, key) {
+        if !rule.hidden.contains(key) || !rule.selects(key) {
             continue;
         }
         if rule.scope.covers(anchor) {
@@ -1080,1400 +905,8 @@ fn key_has_private_rule(rules: &[Rule], key: &Text, anchor: &Name) -> bool {
     false
 }
 
-// ---------------------------------------------------------------- wire codec
-
-fn put_varint(out: &mut Vec<u8>, mut value: u64) {
-    let mut steps = 0usize;
-    while value >= 128 && steps < 12 {
-        out.push((value % 128) as u8 + 128);
-        value /= 128;
-        steps += 1;
-    }
-    out.push(value as u8);
-}
-
-fn put_tag(out: &mut Vec<u8>, number: u32, wire_type: u8) {
-    put_varint(out, number as u64 * 8 + wire_type as u64);
-}
-
-fn put_bytes_field(out: &mut Vec<u8>, number: u32, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    put_tag(out, number, 2);
-    put_varint(out, bytes.len() as u64);
-    out.extend_from_slice(bytes);
-}
-
-fn put_bytes_field_always(out: &mut Vec<u8>, number: u32, bytes: &[u8]) {
-    put_tag(out, number, 2);
-    put_varint(out, bytes.len() as u64);
-    out.extend_from_slice(bytes);
-}
-
-fn put_varint_field(out: &mut Vec<u8>, number: u32, value: u64) {
-    if value == 0 {
-        return;
-    }
-    put_tag(out, number, 0);
-    put_varint(out, value);
-}
-
-fn put_varint_field_always(out: &mut Vec<u8>, number: u32, value: u64) {
-    put_tag(out, number, 0);
-    put_varint(out, value);
-}
-
-fn encode_anchor(out: &mut Vec<u8>, anchor: &Name) {
-    if anchor.is_root() {
-        put_tag(out, 1, 2);
-        put_varint(out, 0);
-    } else {
-        put_bytes_field(out, 2, &anchor.to_bytes());
-    }
-}
-
-fn encode_scope(out: &mut Vec<u8>, scope: &Scope) {
-    match scope {
-        Scope::Root => {
-            put_tag(out, 1, 2);
-            put_varint(out, 0);
-        }
-        Scope::Resource(name) => put_bytes_field(out, 2, &name.to_bytes()),
-        Scope::Collection(name) => put_bytes_field(out, 3, &name.to_bytes()),
-    }
-}
-
-fn encode_key_set(out: &mut Vec<u8>, set: &KeySet) {
-    put_varint_field(out, 1, set.id as u64);
-    for key in set.keys.iter() {
-        put_bytes_field(out, 2, key.as_bytes());
-    }
-}
-
-fn encode_claim(out: &mut Vec<u8>, group: &Group) {
-    let mut scope = Vec::new();
-    encode_scope(&mut scope, &group.scope);
-    put_bytes_field_always(out, 1, &scope);
-    put_varint_field(out, 2, group.key_set as u64);
-    let kind = match group.kind {
-        Kind::Allow => 1u64,
-        Kind::Deny => 2,
-        Kind::Conditional => 3,
-    };
-    put_varint_field(out, 3, kind);
-    for hole in group.holes.iter() {
-        let mut h = Vec::new();
-        encode_scope(&mut h, hole);
-        put_bytes_field_always(out, 4, &h);
-    }
-}
-
-fn encode_context(out: &mut Vec<u8>, context: &Context) {
-    let mut anchor = Vec::new();
-    encode_anchor(&mut anchor, &context.anchor);
-    put_bytes_field_always(out, 1, &anchor);
-    for claim in context.claims.iter() {
-        let mut c = Vec::new();
-        encode_claim(&mut c, claim);
-        put_bytes_field_always(out, 2, &c);
-    }
-    if context.descendants_omitted {
-        put_varint_field(out, 3, 1);
-    }
-    for requested in context.requested_anchors.iter() {
-        let mut a = Vec::new();
-        encode_anchor(&mut a, requested);
-        put_bytes_field_always(out, 4, &a);
-    }
-}
-
-fn encode_timestamp(out: &mut Vec<u8>, ts: &Timestamp) {
-    let mut inner = Vec::new();
-    put_varint_field_always(&mut inner, 1, ts.seconds() as u64);
-    if ts.nanos() != 0 {
-        put_varint_field_always(&mut inner, 2, ts.nanos() as u64);
-    }
-    put_bytes_field_always(out, 5, &inner);
-}
-
-pub fn encode_response_protobuf(response: &Response) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_bytes_field(&mut out, 1, response.stamp.service.as_bytes());
-    put_bytes_field(&mut out, 2, response.stamp.descriptor_etag.as_bytes());
-    put_bytes_field(&mut out, 3, response.stamp.subject.as_bytes());
-    put_bytes_field(&mut out, 4, response.stamp.token.as_bytes());
-    encode_timestamp(&mut out, &response.stamp.expires);
-    let profile = match response.profile {
-        Profile::GrantShaped => 1u64,
-        Profile::ScopedClaims => 2,
-    };
-    put_varint_field(&mut out, 6, profile);
-    for set in response.key_sets.iter() {
-        let mut s = Vec::new();
-        encode_key_set(&mut s, set);
-        put_bytes_field_always(&mut out, 7, &s);
-    }
-    for context in response.contexts.iter() {
-        let mut c = Vec::new();
-        encode_context(&mut c, context);
-        put_bytes_field_always(&mut out, 8, &c);
-    }
-    out
-}
-
-fn decode_bytes(fields: &[Field], number: u32) -> Result<Vec<Vec<u8>>, ContextError> {
-    let mut out = Vec::new();
-    for field in fields.iter() {
-        if field.number == number {
-            match &field.value {
-                WValue::Bytes(bytes) => out.push(bytes.clone()),
-                _ => return Err(ContextError::MalformedWire),
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn decode_string(fields: &[Field], number: u32) -> Result<Option<Text>, ContextError> {
-    let mut found: Option<Text> = None;
-    for field in fields.iter() {
-        if field.number == number {
-            let WValue::Bytes(bytes) = &field.value else {
-                return Err(ContextError::MalformedWire);
-            };
-            let Ok(text) = Text::parse(bytes) else {
-                return Err(ContextError::InvalidUtf8);
-            };
-            if found.is_some() {
-                return Err(ContextError::MalformedWire);
-            }
-            found = Some(text);
-        }
-    }
-    Ok(found)
-}
-
-fn decode_varint(fields: &[Field], number: u32) -> Result<Option<u64>, ContextError> {
-    let mut found: Option<u64> = None;
-    for field in fields.iter() {
-        if field.number == number {
-            let WValue::Varint(v) = field.value else {
-                return Err(ContextError::MalformedWire);
-            };
-            if found.is_some() {
-                return Err(ContextError::MalformedWire);
-            }
-            found = Some(v);
-        }
-    }
-    Ok(found)
-}
-
-fn decode_timestamp_field(fields: &[Field]) -> Result<Timestamp, ContextError> {
-    let bytes = decode_bytes(fields, 5)?;
-    if bytes.len() != 1 {
-        return Err(ContextError::MalformedWire);
-    }
-    let Ok(inner) = wire::decode(&bytes[0], wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let seconds_raw = match decode_varint(&inner, 1)? {
-        Some(v) => v,
-        None => 0,
-    };
-    let nanos_raw = match decode_varint(&inner, 2)? {
-        Some(v) => v,
-        None => 0,
-    };
-    let seconds = seconds_raw as i64;
-    if nanos_raw > u32::MAX as u64 {
-        return Err(ContextError::MalformedWire);
-    }
-    match Timestamp::new(seconds, nanos_raw as u32) {
-        Some(ts) => Ok(ts),
-        None => Err(ContextError::MalformedWire),
-    }
-}
-
-fn decode_scope_bytes(bytes: &[u8]) -> Result<Scope, ContextError> {
-    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let has_root = decode_bytes(&fields, 1)?.len();
-    let resource = decode_string(&fields, 2)?;
-    let collection = decode_string(&fields, 3)?;
-    let arms = has_root
-        + if resource.is_some() { 1 } else { 0 }
-        + if collection.is_some() { 1 } else { 0 };
-    if arms != 1 {
-        return Err(ContextError::InvalidContext);
-    }
-    if has_root == 1 {
-        let root_bytes = decode_bytes(&fields, 1)?;
-        if !root_bytes[0].is_empty() {
-            return Err(ContextError::MalformedWire);
-        }
-        return Ok(Scope::Root);
-    }
-    if let Some(name) = resource {
-        let parsed = parse_name(&name)?;
-        return Ok(Scope::Resource(parsed));
-    }
-    let Some(name) = collection else {
-        return Err(ContextError::MalformedWire);
-    };
-    let parsed = parse_name(&name)?;
-    Ok(Scope::Collection(parsed))
-}
-
-fn parse_name(text: &Text) -> Result<Name, ContextError> {
-    match Name::parse(text.as_bytes()) {
-        Ok(name) => Ok(name),
-        Err(_) => Err(ContextError::InvalidContext),
-    }
-}
-
-fn decode_anchor_bytes(bytes: &[u8]) -> Result<Name, ContextError> {
-    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let roots = decode_bytes(&fields, 1)?;
-    let resources = decode_bytes(&fields, 2)?;
-    if roots.len() + resources.len() != 1 {
-        return Err(ContextError::InvalidContext);
-    }
-    if roots.len() == 1 {
-        if !roots[0].is_empty() {
-            return Err(ContextError::MalformedWire);
-        }
-        return Ok(Name::root());
-    }
-    let Ok(text) = Text::parse(&resources[0]) else {
-        return Err(ContextError::InvalidUtf8);
-    };
-    match Name::parse(text.as_bytes()) {
-        Ok(name) => Ok(name),
-        Err(_) => Err(ContextError::InvalidContext),
-    }
-}
-
-fn decode_kind(value: u64) -> Result<Kind, ContextError> {
-    match value {
-        1 => Ok(Kind::Allow),
-        2 => Ok(Kind::Deny),
-        3 => Ok(Kind::Conditional),
-        _ => Err(ContextError::InvalidContext),
-    }
-}
-
-fn decode_group(bytes: &[u8]) -> Result<Group, ContextError> {
-    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let scopes = decode_bytes(&fields, 1)?;
-    if scopes.len() != 1 {
-        return Err(ContextError::InvalidContext);
-    }
-    let scope = decode_scope_bytes(&scopes[0])?;
-    let key_set = match decode_varint(&fields, 2)? {
-        Some(v) => {
-            if v == 0 || v > 2_147_483_647u64 {
-                return Err(ContextError::InvalidContext);
-            }
-            v as i32
-        }
-        None => return Err(ContextError::InvalidContext),
-    };
-    let kind_raw = match decode_varint(&fields, 3)? {
-        Some(v) => v,
-        None => 0,
-    };
-    let kind = decode_kind(kind_raw)?;
-    let raw_holes = decode_bytes(&fields, 4)?;
-    let mut holes = Vec::new();
-    let mut i = 0;
-    while i < raw_holes.len() {
-        holes.push(decode_scope_bytes(&raw_holes[i])?);
-        i += 1;
-    }
-    Ok(Group {
-        scope,
-        key_set,
-        kind,
-        holes,
-    })
-}
-
-fn decode_groups_list(raw: &[Vec<u8>]) -> Result<Vec<Group>, ContextError> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        out.push(decode_group(&raw[i])?);
-        i += 1;
-    }
-    Ok(out)
-}
-
-fn decode_anchors_list(raw: &[Vec<u8>]) -> Result<Vec<Name>, ContextError> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        out.push(decode_anchor_bytes(&raw[i])?);
-        i += 1;
-    }
-    Ok(out)
-}
-
-/// Anchors must be distinct across a response even when another error drops
-/// one of their contexts, so each is recorded before its claims are read
-/// (§4.4).
-fn decode_context(
-    bytes: &[u8],
-    anchors: &mut Vec<Name>,
-    requested_anchors: &mut Vec<Name>,
-) -> Result<Context, ContextError> {
-    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let raw_anchors = decode_bytes(&fields, 1)?;
-    if raw_anchors.len() != 1 {
-        return Err(ContextError::InvalidContext);
-    }
-    let anchor = decode_anchor_bytes(&raw_anchors[0])?;
-    record_anchor(&anchor, anchors)?;
-    let req_bytes = decode_bytes(&fields, 4)?;
-    let requested = decode_anchors_list(&req_bytes)?;
-    record_requested_anchors(&requested, requested_anchors)?;
-    let claim_bytes = decode_bytes(&fields, 2)?;
-    let claims = decode_groups_list(&claim_bytes)?;
-    let omitted = match decode_varint(&fields, 3)? {
-        Some(v) => v != 0,
-        None => false,
-    };
-    Ok(Context {
-        anchor,
-        requested_anchors: requested,
-        claims,
-        descendants_omitted: omitted,
-    })
-}
-
-fn decode_key_set(bytes: &[u8]) -> Result<KeySet, ContextError> {
-    let Ok(fields) = wire::decode(bytes, wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let id = match decode_varint(&fields, 1)? {
-        Some(v) => {
-            if v == 0 || v > 2_147_483_647u64 {
-                return Err(ContextError::MalformedWire);
-            }
-            v as i32
-        }
-        None => return Err(ContextError::MalformedWire),
-    };
-    let raw_keys = decode_bytes(&fields, 2)?;
-    let mut keys = Vec::new();
-    let mut i = 0;
-    while i < raw_keys.len() {
-        let Ok(t) = Text::parse(&raw_keys[i]) else {
-            return Err(ContextError::InvalidUtf8);
-        };
-        keys.push(t);
-        i += 1;
-    }
-    Ok(KeySet { id, keys })
-}
-
-fn decode_key_sets_list(raw: &[Vec<u8>]) -> Result<Vec<KeySet>, ContextError> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        out.push(decode_key_set(&raw[i])?);
-        i += 1;
-    }
-    Ok(out)
-}
-
-/// The well-formed contexts, and how many were dropped.
-fn decode_contexts_list(raw: &[Vec<u8>]) -> Result<(Vec<Context>, usize), ContextError> {
-    let mut out = Vec::new();
-    let mut discarded = 0;
-    let mut anchors = Vec::new();
-    let mut requested = Vec::new();
-    let mut i = 0;
-    while i < raw.len() {
-        match decode_context(&raw[i], &mut anchors, &mut requested) {
-            Ok(context) => out.push(context),
-            Err(ContextError::InvalidContext) => discarded += 1,
-            Err(error) => return Err(error),
-        }
-        i += 1;
-    }
-    Ok((out, discarded))
-}
-
-fn response_key_set_sorted(keys: &[Text]) -> bool {
-    let mut i = 1;
-    while i < keys.len() {
-        if !matches!(
-            utf16_compare(keys[i - 1].as_bytes(), keys[i].as_bytes()),
-            core::cmp::Ordering::Less
-        ) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn key_set_id_unused(sets: &[KeySet], index: usize) -> bool {
-    let mut j = 0;
-    while j < index {
-        if sets[j].id == sets[index].id {
-            return false;
-        }
-        j += 1;
-    }
-    true
-}
-
-fn validate_response_key_sets(sets: &[KeySet]) -> Result<(), ContextError> {
-    let mut i = 0;
-    while i < sets.len() {
-        if sets[i].id <= 0 || !response_key_set_sorted(&sets[i].keys) || !key_set_id_unused(sets, i)
-        {
-            return Err(ContextError::MalformedWire);
-        }
-        i += 1;
-    }
-    Ok(())
-}
-
-fn same_name(left: &Name, right: &Name) -> bool {
-    let left_bytes = left.to_bytes();
-    let right_bytes = right.to_bytes();
-    crate::name::equal(&left_bytes, &right_bytes)
-}
-
-fn name_occurred(names: &[Name], target: &Name) -> bool {
-    let mut i = 0;
-    while i < names.len() {
-        if same_name(&names[i], target) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn record_anchor(anchor: &Name, seen: &mut Vec<Name>) -> Result<(), ContextError> {
-    if name_occurred(seen, anchor) {
-        return Err(ContextError::MalformedWire);
-    }
-    seen.push(anchor.clone());
-    Ok(())
-}
-
-/// One context may repeat a requested anchor; two contexts may not share one.
-fn record_requested_anchors(
-    anchors: &[Name],
-    seen_requested: &mut Vec<Name>,
-) -> Result<(), ContextError> {
-    let mut local: Vec<Name> = Vec::new();
-    let mut r = 0;
-    while r < anchors.len() {
-        let requested = anchors[r].clone();
-        if !name_occurred(&local, &requested) {
-            if name_occurred(seen_requested, &requested) {
-                return Err(ContextError::MalformedWire);
-            }
-            local.push(requested.clone());
-            seen_requested.push(requested);
-        }
-        r += 1;
-    }
-    Ok(())
-}
-
-pub fn decode_response_protobuf(input: &[u8]) -> Result<Response, ContextError> {
-    if input.len() > 4_194_304 {
-        return Err(ContextError::TooLarge);
-    }
-    let Ok(fields) = wire::decode(input, wire::Frame::Message) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let service = match decode_string(&fields, 1)? {
-        Some(s) => s,
-        None => Text::from(""),
-    };
-    let etag = match decode_string(&fields, 2)? {
-        Some(s) => s,
-        None => Text::from(""),
-    };
-    let subject = match decode_string(&fields, 3)? {
-        Some(s) => s,
-        None => Text::from(""),
-    };
-    let token = match decode_string(&fields, 4)? {
-        Some(s) => s,
-        None => Text::from(""),
-    };
-    let expires = decode_timestamp_field(&fields)?;
-    let profile_raw = match decode_varint(&fields, 6)? {
-        Some(v) => v,
-        None => 0,
-    };
-    let profile = match profile_raw {
-        1 => Profile::GrantShaped,
-        2 => Profile::ScopedClaims,
-        _ => return Err(ContextError::UnknownProfile),
-    };
-    let ks_bytes = decode_bytes(&fields, 7)?;
-    let key_sets = decode_key_sets_list(&ks_bytes)?;
-    validate_response_key_sets(&key_sets)?;
-    let ctx_bytes = decode_bytes(&fields, 8)?;
-    let (contexts, discarded) = decode_contexts_list(&ctx_bytes)?;
-    Ok(Response {
-        stamp: Stamp {
-            service,
-            descriptor_etag: etag,
-            subject,
-            token,
-            expires,
-        },
-        profile,
-        key_sets,
-        contexts,
-        discarded,
-    })
-}
-
-// ---------------------------------------------------------------- ProtoJSON
-
-fn json_text<'a>(value: &'a json::Value) -> Result<&'a Text, ContextError> {
-    match value {
-        json::Value::String(text) => Ok(text),
-        _ => Err(ContextError::MalformedWire),
-    }
-}
-
-fn json_enum_number(value: &json::Value) -> Option<u64> {
-    let json::Value::Number(raw) = value else {
-        return None;
-    };
-    match parse_integer(raw, 32, false) {
-        Ok(number) => Some(number),
-        Err(_) => None,
-    }
-}
-
-fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
-    match value {
-        json::Value::String(text) => {
-            if text.is(b"ALLOW") || text.is(b"CLAIM_KIND_ALLOW") || text.is(b"allow") {
-                Ok(Kind::Allow)
-            } else if text.is(b"DENY") || text.is(b"CLAIM_KIND_DENY") || text.is(b"deny") {
-                Ok(Kind::Deny)
-            } else if text.is(b"CONDITIONAL")
-                || text.is(b"CLAIM_KIND_CONDITIONAL")
-                || text.is(b"conditional")
-            {
-                Ok(Kind::Conditional)
-            } else {
-                Err(ContextError::InvalidContext)
-            }
-        }
-        _ => match json_enum_number(value) {
-            Some(1) => Ok(Kind::Allow),
-            Some(2) => Ok(Kind::Deny),
-            Some(3) => Ok(Kind::Conditional),
-            _ => Err(ContextError::InvalidContext),
-        },
-    }
-}
-
-/// Quoted and unquoted integers share the request decoder's grammar (§4.1).
-fn json_i32(value: &json::Value) -> Result<i32, ContextError> {
-    let raw = match value {
-        json::Value::String(text) => text.as_bytes(),
-        json::Value::Number(raw) => raw,
-        _ => return Err(ContextError::MalformedWire),
-    };
-    match parse_integer(raw, 32, false) {
-        Ok(word) => Ok(word as u32 as i32),
-        Err(_) => Err(ContextError::MalformedWire),
-    }
-}
-
-fn parse_ts_text(text: &Text) -> Result<Timestamp, ContextError> {
-    let Ok((seconds, nanos)) = parse_timestamp(text.as_bytes()) else {
-        return Err(ContextError::MalformedWire);
-    };
-    match Timestamp::new(seconds, nanos as u32) {
-        Some(ts) => Ok(ts),
-        None => Err(ContextError::MalformedWire),
-    }
-}
-
-fn format_ts(ts: Timestamp) -> Vec<u8> {
-    let total = ts.seconds();
-    let days = if total >= 0 {
-        total / 86_400
-    } else {
-        (total - 86_399) / 86_400
-    };
-    let rem = total - days * 86_400;
-    let hour = rem / 3600;
-    let minute = (rem / 60) % 60;
-    let second = rem % 60;
-    let z = days + 719_468;
-    let era = if z >= 0 {
-        z / 146_097
-    } else {
-        (z - 146_096) / 146_097
-    };
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = mp + if mp < 10 { 3 } else { -9 };
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    let mut out = Vec::new();
-    push_four_digits(&mut out, year);
-    out.push(b'-');
-    push_two_digits(&mut out, month);
-    out.push(b'-');
-    push_two_digits(&mut out, day);
-    out.push(b'T');
-    push_two_digits(&mut out, hour);
-    out.push(b':');
-    push_two_digits(&mut out, minute);
-    out.push(b':');
-    push_two_digits(&mut out, second);
-    out.push(b'Z');
-    out
-}
-
-fn push_digit(out: &mut Vec<u8>, value: i64) {
-    out.push(b'0' + (value % 10) as u8);
-}
-
-fn push_two_digits(out: &mut Vec<u8>, value: i64) {
-    push_digit(out, value / 10);
-    push_digit(out, value % 10);
-}
-
-fn push_four_digits(out: &mut Vec<u8>, value: i64) {
-    push_digit(out, value / 1000);
-    push_digit(out, (value / 100) % 10);
-    push_digit(out, (value / 10) % 10);
-    push_digit(out, value % 10);
-}
-
-fn hex_nibble(n: u8) -> u8 {
-    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
-}
-
-fn push_i32_decimal(out: &mut Vec<u8>, value: i32) {
-    let mut mag: u64 = if value < 0 {
-        out.push(b'-');
-        (0i64 - value as i64) as u64
-    } else {
-        value as u64
-    };
-    if mag == 0 {
-        out.push(b'0');
-        return;
-    }
-    let mut digits = Vec::new();
-    let mut steps = 0usize;
-    while mag > 0 && steps < 12 {
-        digits.push(b'0' + (mag % 10) as u8);
-        mag /= 10;
-        steps += 1;
-    }
-    let mut i = digits.len();
-    while i > 0 {
-        i -= 1;
-        out.push(digits[i]);
-    }
-}
-
-fn push_json_string(out: &mut Vec<u8>, text: &[u8]) {
-    out.push(b'"');
-    for &b in text {
-        match b {
-            b'"' => out.extend_from_slice(b"\\\""),
-            b'\\' => out.extend_from_slice(b"\\\\"),
-            0x08 => out.extend_from_slice(b"\\b"),
-            0x0c => out.extend_from_slice(b"\\f"),
-            b'\n' => out.extend_from_slice(b"\\n"),
-            b'\r' => out.extend_from_slice(b"\\r"),
-            b'\t' => out.extend_from_slice(b"\\t"),
-            0..=31 => {
-                out.extend_from_slice(b"\\u00");
-                out.push(hex_nibble(b / 16));
-                out.push(hex_nibble(b % 16));
-            }
-            _ => out.push(b),
-        }
-    }
-    out.push(b'"');
-}
-
-fn emit_anchor(out: &mut Vec<u8>, anchor: &Name) {
-    out.push(b'{');
-    if anchor.is_root() {
-        out.extend_from_slice(b"\"serviceRoot\":{}}");
-    } else {
-        out.extend_from_slice(b"\"resource\":");
-        push_json_string(out, &anchor.to_bytes());
-        out.push(b'}');
-    }
-}
-
-fn emit_scope(out: &mut Vec<u8>, scope: &Scope) {
-    out.push(b'{');
-    match scope {
-        Scope::Root => out.extend_from_slice(b"\"serviceRoot\":{}"),
-        Scope::Resource(name) => {
-            out.extend_from_slice(b"\"resource\":");
-            push_json_string(out, &name.to_bytes());
-        }
-        Scope::Collection(name) => {
-            out.extend_from_slice(b"\"collection\":");
-            push_json_string(out, &name.to_bytes());
-        }
-    }
-    out.push(b'}');
-}
-
-fn emit_kind(kind: Kind) -> &'static [u8] {
-    match kind {
-        Kind::Allow => b"\"ALLOW\"",
-        Kind::Deny => b"\"DENY\"",
-        Kind::Conditional => b"\"CONDITIONAL\"",
-    }
-}
-
-fn emit_anchor_array(out: &mut Vec<u8>, anchors: &[Name]) {
-    out.push(b'[');
-    let mut i = 0;
-    while i < anchors.len() {
-        if i != 0 {
-            out.push(b',');
-        }
-        emit_anchor(out, &anchors[i]);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn emit_scope_array(out: &mut Vec<u8>, scopes: &[Scope]) {
-    out.push(b'[');
-    let mut i = 0;
-    while i < scopes.len() {
-        if i != 0 {
-            out.push(b',');
-        }
-        emit_scope(out, &scopes[i]);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn emit_claim(out: &mut Vec<u8>, group: &Group) {
-    out.extend_from_slice(b"{\"keySet\":");
-    push_i32_decimal(out, group.key_set);
-    out.extend_from_slice(b",\"kind\":");
-    out.extend_from_slice(emit_kind(group.kind));
-    out.extend_from_slice(b",\"scope\":");
-    emit_scope(out, &group.scope);
-    out.extend_from_slice(b",\"holes\":");
-    emit_scope_array(out, &group.holes);
-    out.push(b'}');
-}
-
-fn emit_context(out: &mut Vec<u8>, context: &Context) {
-    out.extend_from_slice(b"{\"anchor\":");
-    emit_anchor(out, &context.anchor);
-    out.extend_from_slice(b",\"claims\":[");
-    let mut i = 0;
-    while i < context.claims.len() {
-        if i != 0 {
-            out.push(b',');
-        }
-        emit_claim(out, &context.claims[i]);
-        i += 1;
-    }
-    out.extend_from_slice(b"],\"descendantsOmitted\":");
-    out.extend_from_slice(if context.descendants_omitted {
-        b"true"
-    } else {
-        b"false"
-    });
-    out.extend_from_slice(b",\"requestedAnchors\":");
-    emit_anchor_array(out, &context.requested_anchors);
-    out.push(b'}');
-}
-
-fn emit_key_set(out: &mut Vec<u8>, set: &KeySet) {
-    out.extend_from_slice(b"{\"id\":");
-    push_i32_decimal(out, set.id);
-    out.extend_from_slice(b",\"keys\":[");
-    let mut k = 0;
-    while k < set.keys.len() {
-        if k != 0 {
-            out.push(b',');
-        }
-        push_json_string(out, set.keys[k].as_bytes());
-        k += 1;
-    }
-    out.extend_from_slice(b"]}");
-}
-
-fn emit_key_sets(out: &mut Vec<u8>, key_sets: &[KeySet]) {
-    out.extend_from_slice(b",\"keySets\":[");
-    let mut s = 0;
-    while s < key_sets.len() {
-        if s != 0 {
-            out.push(b',');
-        }
-        emit_key_set(out, &key_sets[s]);
-        s += 1;
-    }
-}
-
-fn emit_contexts(out: &mut Vec<u8>, contexts: &[Context]) {
-    out.extend_from_slice(b"],\"contexts\":[");
-    let mut c = 0;
-    while c < contexts.len() {
-        if c != 0 {
-            out.push(b',');
-        }
-        emit_context(out, &contexts[c]);
-        c += 1;
-    }
-    out.extend_from_slice(b"]}");
-}
-
-pub fn encode_response_protojson(response: &Response) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.push(b'{');
-    out.extend_from_slice(b"\"service\":");
-    push_json_string(&mut out, response.stamp.service.as_bytes());
-    out.extend_from_slice(b",\"descriptorEtag\":");
-    push_json_string(&mut out, response.stamp.descriptor_etag.as_bytes());
-    out.extend_from_slice(b",\"subjectContextId\":");
-    push_json_string(&mut out, response.stamp.subject.as_bytes());
-    out.extend_from_slice(b",\"snapshotToken\":");
-    push_json_string(&mut out, response.stamp.token.as_bytes());
-    out.extend_from_slice(b",\"expireTime\":");
-    push_json_string(&mut out, &format_ts(response.stamp.expires));
-    out.extend_from_slice(b",\"profile\":");
-    out.extend_from_slice(match response.profile {
-        Profile::GrantShaped => b"\"PROFILE_GRANT_SHAPED\"" as &[u8],
-        Profile::ScopedClaims => b"\"PROFILE_SCOPED_CLAIMS\"",
-    });
-    emit_key_sets(&mut out, &response.key_sets);
-    emit_contexts(&mut out, &response.contexts);
-    out
-}
-
-fn json_array<'a>(value: &'a json::Value, required: bool) -> Result<&'a [usize], ContextError> {
-    match value {
-        json::Value::Null if !required => Ok(&[]),
-        json::Value::Array(items) => Ok(items),
-        _ => Err(ContextError::MalformedWire),
-    }
-}
-
-/// Reject two spellings of one field in an object (§4.1). Both spellings of a
-/// protobuf name share its camelCase form.
-fn check_distinct_fields(pairs: &[(Text, usize)]) -> Result<(), ContextError> {
-    let mut seen: Vec<Text> = Vec::new();
-    for (name, _) in pairs.iter() {
-        let canonical = name.json_name();
-        if contains_seen_field(&seen, &canonical) {
-            return Err(ContextError::MalformedWire);
-        }
-        seen.push(canonical);
-    }
-    Ok(())
-}
-
-fn is_json_null(doc: &json::Document, idx: usize) -> bool {
-    matches!(&doc.nodes[idx], json::Value::Null)
-}
-
-/// An anchor is a scope without the collection arm.
-fn parse_anchor_json(doc: &json::Document, node_idx: usize) -> Result<Name, ContextError> {
-    match parse_scope_json(doc, node_idx)? {
-        Scope::Root => Ok(Name::root()),
-        Scope::Resource(name) => Ok(name),
-        Scope::Collection(_) => Err(ContextError::InvalidContext),
-    }
-}
-
-fn obj_pairs<'a>(value: &'a json::Value) -> Result<&'a [(Text, usize)], ContextError> {
-    match value {
-        json::Value::Object(pairs) => Ok(pairs),
-        _ => Err(ContextError::MalformedWire),
-    }
-}
-
-fn make_scope(is_resource: bool, name: Name) -> Scope {
-    if is_resource {
-        Scope::Resource(name)
-    } else {
-        Scope::Collection(name)
-    }
-}
-
-fn parse_scope_pair(
-    doc: &json::Document,
-    key: &Text,
-    idx: usize,
-    arm: &mut Option<Scope>,
-) -> Result<(), ContextError> {
-    if key.is(b"serviceRoot") || key.is(b"service_root") {
-        match &doc.nodes[idx] {
-            json::Value::Object(m) if m.is_empty() => {}
-            json::Value::Null => return Ok(()),
-            _ => return Err(ContextError::MalformedWire),
-        }
-        if arm.is_some() {
-            return Err(ContextError::MalformedWire);
-        }
-        *arm = Some(Scope::Root);
-    } else if key.is(b"resource") || key.is(b"collection") {
-        let text = match &doc.nodes[idx] {
-            json::Value::Null => return Ok(()),
-            json::Value::String(text) => text,
-            _ => return Err(ContextError::MalformedWire),
-        };
-        let Ok(name) = Name::parse(text.as_bytes()) else {
-            return Err(ContextError::InvalidContext);
-        };
-        let chosen = make_scope(key.is(b"resource"), name);
-        if arm.is_some() {
-            return Err(ContextError::MalformedWire);
-        }
-        *arm = Some(chosen);
-    }
-    Ok(())
-}
-
-/// The number of fields in an object whose fields are all distinct.
-fn obj_pair_count(doc: &json::Document, node_idx: usize) -> Result<usize, ContextError> {
-    match &doc.nodes[node_idx] {
-        json::Value::Object(pairs) => {
-            check_distinct_fields(pairs)?;
-            Ok(pairs.len())
-        }
-        _ => Err(ContextError::MalformedWire),
-    }
-}
-
-fn obj_pair_at(doc: &json::Document, node_idx: usize, i: usize) -> (Text, usize) {
-    match &doc.nodes[node_idx] {
-        json::Value::Object(pairs) => (pairs[i].0.clone(), pairs[i].1),
-        _ => (Text::from(""), 0),
-    }
-}
-
-fn parse_scope_json(doc: &json::Document, node_idx: usize) -> Result<Scope, ContextError> {
-    let len = obj_pair_count(doc, node_idx)?;
-    let mut arm: Option<Scope> = None;
-    let mut i = 0;
-    while i < len {
-        let (key, val_idx) = obj_pair_at(doc, node_idx, i);
-        parse_scope_pair(doc, &key, val_idx, &mut arm)?;
-        i += 1;
-    }
-    match arm {
-        Some(scope) => Ok(scope),
-        None => Err(ContextError::InvalidContext),
-    }
-}
-
-fn parse_holes_json(
-    doc: &json::Document,
-    list: &[usize],
-    holes: &mut Vec<Scope>,
-) -> Result<(), ContextError> {
-    for item in list.iter() {
-        holes.push(parse_scope_json(doc, *item)?);
-    }
-    Ok(())
-}
-
-fn parse_group_pair(
-    doc: &json::Document,
-    name: &Text,
-    idx: usize,
-    scope: &mut Option<Scope>,
-    seen_key_set: &mut bool,
-    key_set: &mut i32,
-    kind: &mut Option<Kind>,
-    holes: &mut Vec<Scope>,
-) -> Result<(), ContextError> {
-    if is_json_null(doc, idx) {
-        return Ok(());
-    }
-    if name.is(b"scope") {
-        if scope.is_some() {
-            return Err(ContextError::MalformedWire);
-        }
-        *scope = Some(parse_scope_json(doc, idx)?);
-    } else if name.is(b"keySet") || name.is(b"key_set") {
-        if *seen_key_set {
-            return Err(ContextError::MalformedWire);
-        }
-        *seen_key_set = true;
-        *key_set = json_i32(&doc.nodes[idx])?;
-        if *key_set <= 0 {
-            return Err(ContextError::InvalidContext);
-        }
-    } else if name.is(b"kind") {
-        if kind.is_some() {
-            return Err(ContextError::MalformedWire);
-        }
-        *kind = Some(json_kind(&doc.nodes[idx])?);
-    } else if name.is(b"holes") {
-        let list = json_array(&doc.nodes[idx], false)?;
-        parse_holes_json(doc, list, holes)?;
-    }
-    Ok(())
-}
-
-fn parse_group_json(doc: &json::Document, node_idx: usize) -> Result<Group, ContextError> {
-    let len = obj_pair_count(doc, node_idx)?;
-    let mut scope: Option<Scope> = None;
-    let mut seen_key_set = false;
-    let mut key_set = 0i32;
-    let mut kind: Option<Kind> = None;
-    let mut holes = Vec::new();
-    let mut i = 0;
-    while i < len {
-        let (name, val_idx) = obj_pair_at(doc, node_idx, i);
-        parse_group_pair(
-            doc,
-            &name,
-            val_idx,
-            &mut scope,
-            &mut seen_key_set,
-            &mut key_set,
-            &mut kind,
-            &mut holes,
-        )?;
-        i += 1;
-    }
-    if !seen_key_set || key_set <= 0 {
-        return Err(ContextError::InvalidContext);
-    }
-    let Some(scope) = scope else {
-        return Err(ContextError::InvalidContext);
-    };
-    let Some(kind) = kind else {
-        return Err(ContextError::InvalidContext);
-    };
-    Ok(Group {
-        scope,
-        key_set,
-        kind,
-        holes,
-    })
-}
-
-fn parse_groups_json(
-    doc: &json::Document,
-    list: &[usize],
-    claims: &mut Vec<Group>,
-) -> Result<(), ContextError> {
-    for item in list.iter() {
-        claims.push(parse_group_json(doc, *item)?);
-    }
-    Ok(())
-}
-
-fn parse_anchors_json(
-    doc: &json::Document,
-    list: &[usize],
-    requested: &mut Vec<Name>,
-) -> Result<(), ContextError> {
-    for item in list.iter() {
-        requested.push(parse_anchor_json(doc, *item)?);
-    }
-    Ok(())
-}
-
-/// The value of a field, or `None` when it is absent or `null`. The object's
-/// fields are distinct, so at most one spelling is present.
-fn set_field(doc: &json::Document, node_idx: usize, camel: &[u8], snake: &[u8]) -> Option<usize> {
-    match &doc.nodes[node_idx] {
-        json::Value::Object(pairs) => find_set_field(doc, pairs, camel, snake),
-        _ => None,
-    }
-}
-
-fn find_set_field(
-    doc: &json::Document,
-    pairs: &[(Text, usize)],
-    camel: &[u8],
-    snake: &[u8],
-) -> Option<usize> {
-    for pair in pairs.iter() {
-        let named = pair.0.is(camel) || pair.0.is(snake);
-        if named && !is_json_null(doc, pair.1) {
-            return Some(pair.1);
-        }
-    }
-    None
-}
-
-/// Reads fields in the same order as `decode_context`, whatever order the
-/// document gives them.
-fn parse_context_json(
-    doc: &json::Document,
-    node_idx: usize,
-    anchors: &mut Vec<Name>,
-    requested_anchors: &mut Vec<Name>,
-) -> Result<Context, ContextError> {
-    obj_pair_count(doc, node_idx)?;
-    let Some(anchor_idx) = set_field(doc, node_idx, b"anchor", b"anchor") else {
-        return Err(ContextError::InvalidContext);
-    };
-    let anchor = parse_anchor_json(doc, anchor_idx)?;
-    record_anchor(&anchor, anchors)?;
-    let mut requested = Vec::new();
-    if let Some(idx) = set_field(doc, node_idx, b"requestedAnchors", b"requested_anchors") {
-        let list = json_array(&doc.nodes[idx], false)?;
-        parse_anchors_json(doc, list, &mut requested)?;
-    }
-    record_requested_anchors(&requested, requested_anchors)?;
-    let mut claims = Vec::new();
-    if let Some(idx) = set_field(doc, node_idx, b"claims", b"claims") {
-        let list = json_array(&doc.nodes[idx], false)?;
-        parse_groups_json(doc, list, &mut claims)?;
-    }
-    let omitted = match set_field(doc, node_idx, b"descendantsOmitted", b"descendants_omitted") {
-        None => false,
-        Some(idx) => match &doc.nodes[idx] {
-            json::Value::Bool(value) => *value,
-            _ => return Err(ContextError::MalformedWire),
-        },
-    };
-    Ok(Context {
-        anchor,
-        requested_anchors: requested,
-        claims,
-        descendants_omitted: omitted,
-    })
-}
-
-fn parse_profile_value(value: &json::Value) -> Result<Profile, ContextError> {
-    match value {
-        json::Value::Null => Err(ContextError::UnknownProfile),
-        json::Value::String(text) => {
-            if text.is(b"PROFILE_GRANT_SHAPED")
-                || text.is(b"GRANT_SHAPED")
-                || text.is(b"grantShaped")
-            {
-                Ok(Profile::GrantShaped)
-            } else if text.is(b"PROFILE_SCOPED_CLAIMS")
-                || text.is(b"SCOPED_CLAIMS")
-                || text.is(b"scopedClaims")
-            {
-                Ok(Profile::ScopedClaims)
-            } else {
-                Err(ContextError::UnknownProfile)
-            }
-        }
-        _ => match json_enum_number(value) {
-            Some(1) => Ok(Profile::GrantShaped),
-            Some(2) => Ok(Profile::ScopedClaims),
-            _ => Err(ContextError::UnknownProfile),
-        },
-    }
-}
-
-fn parse_key_set_keys_json(
-    doc: &json::Document,
-    arr: &[usize],
-    keys: &mut Vec<Text>,
-) -> Result<(), ContextError> {
-    for k in arr.iter() {
-        keys.push(json_text(&doc.nodes[*k])?.clone());
-    }
-    Ok(())
-}
-
-fn parse_key_set_pair(
-    doc: &json::Document,
-    kn: &Text,
-    ki: usize,
-    id: &mut i32,
-    seen_id: &mut bool,
-    keys: &mut Vec<Text>,
-    seen_keys: &mut bool,
-) -> Result<(), ContextError> {
-    if is_json_null(doc, ki) {
-        return Ok(());
-    }
-    if kn.is(b"id") {
-        if *seen_id {
-            return Err(ContextError::MalformedWire);
-        }
-        *seen_id = true;
-        let value = json_i32(&doc.nodes[ki])?;
-        if value <= 0 {
-            return Err(ContextError::MalformedWire);
-        }
-        *id = value;
-    } else if kn.is(b"keys") {
-        if *seen_keys {
-            return Err(ContextError::MalformedWire);
-        }
-        *seen_keys = true;
-        let arr = json_array(&doc.nodes[ki], false)?;
-        parse_key_set_keys_json(doc, arr, keys)?;
-    }
-    Ok(())
-}
-
-fn parse_one_key_set_json(doc: &json::Document, node_idx: usize) -> Result<KeySet, ContextError> {
-    let len = obj_pair_count(doc, node_idx)?;
-    let mut id = 0i32;
-    let mut seen_id = false;
-    let mut keys = Vec::new();
-    let mut seen_keys = false;
-    let mut i = 0;
-    while i < len {
-        let (kn, ki) = obj_pair_at(doc, node_idx, i);
-        parse_key_set_pair(
-            doc,
-            &kn,
-            ki,
-            &mut id,
-            &mut seen_id,
-            &mut keys,
-            &mut seen_keys,
-        )?;
-        i += 1;
-    }
-    if !seen_id || id <= 0 {
-        return Err(ContextError::MalformedWire);
-    }
-    Ok(KeySet { id, keys })
-}
-
-fn parse_key_sets_json(
-    doc: &json::Document,
-    list: &[usize],
-    key_sets: &mut Vec<KeySet>,
-) -> Result<(), ContextError> {
-    for item in list.iter() {
-        key_sets.push(parse_one_key_set_json(doc, *item)?);
-    }
-    Ok(())
-}
-
-fn parse_contexts_json(
-    doc: &json::Document,
-    list: &[usize],
-    contexts: &mut Vec<Context>,
-    discarded: &mut usize,
-) -> Result<(), ContextError> {
-    let mut anchors = Vec::new();
-    let mut requested = Vec::new();
-    for item in list.iter() {
-        match parse_context_json(doc, *item, &mut anchors, &mut requested) {
-            Ok(context) => contexts.push(context),
-            Err(ContextError::InvalidContext) => *discarded += 1,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
-fn contains_seen_field(seen: &[Text], target: &Text) -> bool {
-    for prior in seen.iter() {
-        if *prior == *target {
-            return true;
-        }
-    }
-    false
-}
-
-pub fn decode_response_protojson(input: &[u8]) -> Result<Response, ContextError> {
-    if input.len() > 4_194_304 {
-        return Err(ContextError::TooLarge);
-    }
-    let Ok(doc) = json::parse(input, true) else {
-        return Err(ContextError::MalformedWire);
-    };
-    let root = doc.root;
-    let mut service = Text::from("");
-    let mut etag = Text::from("");
-    let mut subject = Text::from("");
-    let mut token = Text::from("");
-    let mut expires: Option<Timestamp> = None;
-    let mut profile: Option<Profile> = None;
-    let mut key_sets = Vec::new();
-    let mut contexts = Vec::new();
-    let mut discarded = 0usize;
-    let pairs = obj_pairs(&doc.nodes[root])?;
-    check_distinct_fields(pairs)?;
-    for (name, idx) in pairs.iter() {
-        if is_json_null(&doc, *idx) {
-            continue;
-        }
-        if name.is(b"service") {
-            service = json_text(&doc.nodes[*idx])?.clone();
-        } else if name.is(b"descriptorEtag") || name.is(b"descriptor_etag") {
-            etag = json_text(&doc.nodes[*idx])?.clone();
-        } else if name.is(b"subjectContextId") || name.is(b"subject_context_id") {
-            subject = json_text(&doc.nodes[*idx])?.clone();
-        } else if name.is(b"snapshotToken") || name.is(b"snapshot_token") {
-            token = json_text(&doc.nodes[*idx])?.clone();
-        } else if name.is(b"expireTime") || name.is(b"expire_time") {
-            let text = json_text(&doc.nodes[*idx])?;
-            expires = Some(parse_ts_text(text)?);
-        } else if name.is(b"profile") {
-            profile = Some(parse_profile_value(&doc.nodes[*idx])?);
-        } else if name.is(b"keySets") || name.is(b"key_sets") {
-            let list = json_array(&doc.nodes[*idx], false)?;
-            parse_key_sets_json(&doc, list, &mut key_sets)?;
-        } else if name.is(b"contexts") {
-            let list = json_array(&doc.nodes[*idx], false)?;
-            parse_contexts_json(&doc, list, &mut contexts, &mut discarded)?;
-        }
-    }
-    let Some(expires) = expires else {
-        return Err(ContextError::MalformedWire);
-    };
-    // Only a request may leave its profile out (§4.1).
-    let Some(profile) = profile else {
-        return Err(ContextError::UnknownProfile);
-    };
-    validate_response_key_sets(&key_sets)?;
-    Ok(Response {
-        stamp: Stamp {
-            service,
-            descriptor_etag: etag,
-            subject,
-            token,
-            expires,
-        },
-        profile,
-        key_sets,
-        contexts,
-        discarded,
-    })
-}
+mod codec;
+pub(crate) use codec::validate_response_key_sets;
 
 #[cfg(test)]
 mod tests {
@@ -2486,7 +919,7 @@ mod tests {
     const SERVICE: &str = "widgets.v1.WidgetService";
 
     fn nm(value: &str) -> Name {
-        Name::parse(value.as_bytes()).unwrap()
+        Name::parse(value).unwrap()
     }
 
     fn ts(seconds: i64) -> Timestamp {
@@ -2495,9 +928,7 @@ mod tests {
 
     fn snapshot_ts(proof: i64, session: i64) -> Snapshot {
         Snapshot {
-            source: Source::Current {
-                token: Text::from("v1:auth:1:1"),
-            },
+            source: Source::current("v1:auth:1:1").unwrap(),
             proof_expiry: ts(proof),
             session_expiry: ts(session),
         }
@@ -2509,7 +940,7 @@ mod tests {
             names.push(nm(anchor));
         }
         Query {
-            service: Text::from("widgets.example"),
+            service: String::from("widgets.example"),
             anchors: names,
             maximum,
             floor: None,
@@ -2527,14 +958,14 @@ mod tests {
     ) -> Rule {
         let mut list = Vec::new();
         for key in keys.iter() {
-            list.push(Text::from(*key));
+            list.push(String::from(*key));
         }
         Rule {
             scope: nm(scope),
             hidden: if private { list.clone() } else { Vec::new() },
             keys: list,
             effect,
-            predicate: predicate.map(Text::from),
+            predicate: predicate.map(String::from),
             may_error,
             final_rule,
             source: 0,
@@ -2568,8 +999,8 @@ mod tests {
             rules,
             &query(anchors, maximum),
             &snapshot_ts(100, 50),
-            &Text::from("etag-1"),
-            &Text::from("alice/ctx"),
+            &String::from("etag-1"),
+            &String::from("alice/ctx"),
             &[],
             mode,
             &[],
@@ -2590,8 +1021,8 @@ mod tests {
             &rules,
             &query(&["companies/A/teams/B"], Profile::ScopedClaims),
             &snapshot_ts(100, 50),
-            &Text::from("e"),
-            &Text::from("s"),
+            &String::from("e"),
+            &String::from("s"),
             &[],
             &Projection::Direct,
             &[],
@@ -2613,29 +1044,29 @@ mod tests {
             &rules,
             &q,
             &snapshot_ts(100, 50),
-            &Text::from("e"),
-            &Text::from("s"),
+            &String::from("e"),
+            &String::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
             &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let mut q = query(&["companies/A/teams/B"], Profile::ScopedClaims);
-        q.service = Text::from("other.example");
+        q.service = String::from("other.example");
         let result = project(
             &catalog,
             &rules,
             &q,
             &snapshot_ts(100, 50),
-            &Text::from("e"),
-            &Text::from("s"),
+            &String::from("e"),
+            &String::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
             &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let empty = Query {
-            service: Text::from("widgets.example"),
+            service: String::from("widgets.example"),
             anchors: Vec::new(),
             maximum: Profile::ScopedClaims,
             floor: None,
@@ -2645,36 +1076,32 @@ mod tests {
             &rules,
             &empty,
             &snapshot_ts(100, 50),
-            &Text::from("e"),
-            &Text::from("s"),
+            &String::from("e"),
+            &String::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
             &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let fenced = Snapshot {
-            source: Source::Replica {
-                revision: Revision {
-                    authority: Text::from("a"),
-                    epoch: 1,
-                    counter: 2,
-                },
-                current_epoch: 1,
-                retired: false,
-                floor_placeable: true,
-            },
+            source: Source::replica(
+                Revision::new("a", 1, 2).unwrap(),
+                1,
+                crate::freshness::ReplicaState::Active,
+            )
+            .unwrap(),
             proof_expiry: ts(100),
             session_expiry: ts(50),
         };
         let mut floored = query(&["companies/A/teams/B"], Profile::ScopedClaims);
-        floored.floor = Some(Text::from("not-a-token"));
+        floored.floor = Some(String::from("not-a-token"));
         let result = project(
             &catalog,
             &rules,
             &floored,
             &fenced,
-            &Text::from("e"),
-            &Text::from("s"),
+            &String::from("e"),
+            &String::from("s"),
             &[],
             &mode(Profile::ScopedClaims),
             &[],
@@ -2786,8 +1213,8 @@ mod tests {
             &rules,
             &query(&["companies/A"], Profile::ScopedClaims),
             &snapshot_ts(100, 50),
-            &Text::from("etag-1"),
-            &Text::from("alice/ctx"),
+            &String::from("etag-1"),
+            &String::from("alice/ctx"),
             &[],
             &Projection::Indexed {
                 maximum: Profile::ScopedClaims,
@@ -2807,13 +1234,10 @@ mod tests {
         for context in response.contexts.iter() {
             if context.anchor == nm(anchor) {
                 for claim in context.claims.iter() {
-                    let scope = String::from_utf8_lossy(&scope_to_name(&claim.scope).to_bytes())
-                        .into_owned();
+                    let scope = scope_to_name(&claim.scope).into_string();
                     let mut holes = Vec::new();
                     for hole in claim.holes.iter() {
-                        holes.push(
-                            String::from_utf8_lossy(&scope_to_name(hole).to_bytes()).into_owned(),
-                        );
+                        holes.push(scope_to_name(hole).into_string());
                     }
                     out.push((claim.kind, scope, holes));
                 }
@@ -2861,23 +1285,18 @@ mod tests {
         let catalog = Catalog::interpret(WIDGETS, SERVICE).unwrap();
         let rules = [permit("companies/A", "widgets.get")];
         let aliases = [
-            Alias {
+            Alias::Resolved {
                 supplied: nm("companies/A/aliases/one"),
-                resolved: Some(nm("companies/A")),
-                own_resource: false,
-                readable_now: true,
+                target: nm("companies/A"),
+                visibility: crate::server::Visibility::Readable,
             },
-            Alias {
+            Alias::Resolved {
                 supplied: nm("companies/A/aliases/two"),
-                resolved: Some(nm("companies/A")),
-                own_resource: true,
-                readable_now: false,
+                target: nm("companies/A"),
+                visibility: crate::server::Visibility::OwnResource,
             },
-            Alias {
+            Alias::Missing {
                 supplied: nm("companies/A/aliases/hidden"),
-                resolved: None,
-                own_resource: false,
-                readable_now: false,
             },
         ];
         let q = query(
@@ -2893,8 +1312,8 @@ mod tests {
             &rules,
             &q,
             &snapshot_ts(100, 50),
-            &Text::from("e"),
-            &Text::from("s"),
+            &String::from("e"),
+            &String::from("s"),
             &aliases,
             &mode(Profile::ScopedClaims),
             &[],
@@ -2925,28 +1344,46 @@ mod tests {
     }
 
     #[test]
-    fn utf16_order_puts_supplementary_before_e000() {
-        let lo = "a\u{10000}".as_bytes();
-        let hi = "a\u{e000}".as_bytes();
-        assert!(utf16_compare(lo, hi) == core::cmp::Ordering::Less);
-        assert!(utf16_compare(b"ab", b"abc") == core::cmp::Ordering::Less);
-        assert!(utf16_compare(b"abc", b"abc") == core::cmp::Ordering::Equal);
-        assert!(utf16_compare(b"b", b"a") == core::cmp::Ordering::Greater);
+    fn wire_order_agrees_with_utf16_at_every_encoding_boundary() {
+        let cases = [
+            "",
+            "a",
+            "a\u{7f}",
+            "a\u{80}",
+            "ai",
+            "aé",
+            "a\u{7ff}",
+            "a\u{800}",
+            "a\u{d7ff}",
+            "a\u{10000}",
+            "a\u{10ffff}",
+            "a\u{e000}",
+            "a\u{ffff}",
+            "b",
+        ];
+        for left in cases {
+            for right in cases {
+                assert_eq!(
+                    utf16_compare(left, right),
+                    left.encode_utf16().cmp(right.encode_utf16())
+                );
+            }
+        }
     }
 
     fn small_response() -> Response {
         Response {
             stamp: Stamp {
-                service: Text::from("widgets.example"),
-                descriptor_etag: Text::from("etag"),
-                subject: Text::from("alice/ctx"),
-                token: Text::from("v1:auth:1:7"),
+                service: String::from("widgets.example"),
+                descriptor_etag: String::from("etag"),
+                subject: String::from("alice/ctx"),
+                token: String::from("v1:auth:1:7"),
                 expires: ts(1_797_292_800),
             },
             profile: Profile::ScopedClaims,
             key_sets: vec![KeySet {
                 id: 1,
-                keys: vec![Text::from("widgets.get"), Text::from("widgets.list")],
+                keys: vec![String::from("widgets.get"), String::from("widgets.list")],
             }],
             contexts: vec![Context {
                 anchor: nm("companies/A/teams/B"),
@@ -3016,44 +1453,44 @@ mod tests {
     #[test]
     fn protobuf_round_trip_preserves_response() {
         let response = small_response();
-        let bytes = encode_response_protobuf(&response);
-        let decoded = decode_response_protobuf(&bytes).unwrap();
+        let bytes = response.encode_protobuf();
+        let decoded = Response::decode_protobuf(&bytes).unwrap();
         assert!(same_response(&response, &decoded));
     }
 
     #[test]
     fn protojson_round_trip_preserves_response() {
         let response = small_response();
-        let bytes = encode_response_protojson(&response);
-        let decoded = decode_response_protojson(&bytes).unwrap();
+        let bytes = response.encode_protojson();
+        let decoded = Response::decode_protojson(&bytes).unwrap();
         assert!(same_response(&response, &decoded));
     }
 
     #[test]
     fn malformed_wire_is_rejected() {
         assert!(matches!(
-            decode_response_protobuf(&[0]),
+            Response::decode_protobuf(&[0]),
             Err(ContextError::MalformedWire)
         ));
         assert!(matches!(
-            decode_response_protobuf(&[8, 0x80]),
+            Response::decode_protobuf(&[8, 0x80]),
             Err(ContextError::MalformedWire)
         ));
         let oversized = vec![0u8; 4_194_305];
         assert!(matches!(
-            decode_response_protobuf(&oversized),
+            Response::decode_protobuf(&oversized),
             Err(ContextError::TooLarge)
         ));
         assert!(matches!(
-            decode_response_protojson(&oversized),
+            Response::decode_protojson(&oversized),
             Err(ContextError::TooLarge)
         ));
         assert!(matches!(
-            decode_response_protojson(b"{"),
+            Response::decode_protojson(b"{"),
             Err(ContextError::MalformedWire)
         ));
         assert!(matches!(
-            decode_response_protojson(b"[]"),
+            Response::decode_protojson(b"[]"),
             Err(ContextError::MalformedWire)
         ));
     }
@@ -3061,58 +1498,72 @@ mod tests {
     #[test]
     fn protojson_accepts_snake_case_and_rejects_duplicate_spellings() {
         let body = br#"{"service":"widgets.example","descriptor_etag":"e","subject_context_id":"s","snapshot_token":"t","expire_time":"2026-12-15T00:00:00Z","profile":2,"key_sets":[{"id":"1","keys":["widgets.get"]}],"contexts":[{"anchor":{"service_root":{}},"claims":[],"descendants_omitted":false,"requested_anchors":[{"service_root":{}}]}]}"#;
-        let decoded = decode_response_protojson(body).unwrap();
+        let decoded = Response::decode_protojson(body).unwrap();
         assert!(decoded.stamp.service.as_bytes() == b"widgets.example");
         assert!(decoded.profile == Profile::ScopedClaims);
         let dup = br#"{"service":"widgets.example","descriptorEtag":"a","descriptor_etag":"b","subjectContextId":"s","snapshotToken":"t","expireTime":"2026-12-15T00:00:00Z","profile":2}"#;
-        assert!(decode_response_protojson(dup).is_err());
+        assert!(Response::decode_protojson(dup).is_err());
     }
 
     #[test]
     fn protojson_encodes_timestamp_in_utc() {
         let response = small_response();
-        let bytes = encode_response_protojson(&response);
+        let bytes = response.encode_protojson();
         let haystack = core::str::from_utf8(&bytes).unwrap();
         assert!(haystack.contains("\"expireTime\":\"2026-12-15T00:00:00Z\""));
     }
 
     #[test]
     fn timestamp_formatting_negative_and_fractional() {
-        assert!(format_ts(ts(-1)) == b"1969-12-31T23:59:59Z".to_vec());
-        assert!(
-            format_ts(Timestamp::new(0, 123_000_000).unwrap()) == b"1970-01-01T00:00:00Z".to_vec()
-        );
+        for (seconds, nanos, expected) in [
+            (-1, 0, "1969-12-31T23:59:59Z"),
+            (-1, 999_999_999, "1969-12-31T23:59:59.999999999Z"),
+            (0, 123_000_000, "1970-01-01T00:00:00.123Z"),
+            (0, 1_000, "1970-01-01T00:00:00.000001Z"),
+            (0, 1, "1970-01-01T00:00:00.000000001Z"),
+            (-62_135_596_800, 0, "0001-01-01T00:00:00Z"),
+            (
+                253_402_300_799,
+                999_999_999,
+                "9999-12-31T23:59:59.999999999Z",
+            ),
+        ] {
+            assert_eq!(
+                codec::format_ts(Timestamp::new(seconds, nanos).unwrap()),
+                expected.as_bytes()
+            );
+        }
     }
 
     #[test]
     fn claim_kind_names_round_trip_in_protojson() {
         let mut response = small_response();
         response.contexts[0].claims[0].kind = Kind::Deny;
-        let bytes = encode_response_protojson(&response);
-        let decoded = decode_response_protojson(&bytes).unwrap();
+        let bytes = response.encode_protojson();
+        let decoded = Response::decode_protojson(&bytes).unwrap();
         assert!(decoded.contexts[0].claims[0].kind == Kind::Deny);
     }
 
     #[test]
     fn wire_decode_rejects_unknown_profile_and_kind() {
         let response = small_response();
-        let mut bytes = encode_response_protobuf(&response);
+        let mut bytes = response.encode_protobuf();
         bytes.push(6 * 8);
         bytes.push(7);
-        assert!(decode_response_protobuf(&bytes).is_err());
+        assert!(Response::decode_protobuf(&bytes).is_err());
         let bad = [6 * 8, 9];
-        assert!(decode_response_protobuf(&bad).is_err());
+        assert!(Response::decode_protobuf(&bad).is_err());
         let json = br#"{"service":"widgets.example","descriptorEtag":"e","subjectContextId":"s","snapshotToken":"t","expireTime":"2026-12-15T00:00:00Z","profile":"BOGUS"}"#;
         assert!(matches!(
-            decode_response_protojson(json),
+            Response::decode_protojson(json),
             Err(ContextError::UnknownProfile)
         ));
     }
 
     #[test]
     fn wire_decoder_handles_empty_input_without_panic() {
-        assert!(decode_response_protobuf(&[]).is_err());
-        assert!(decode_response_protojson(b"{}").is_err());
+        assert!(Response::decode_protobuf(&[]).is_err());
+        assert!(Response::decode_protojson(b"{}").is_err());
     }
 
     #[test]
@@ -3123,11 +1574,11 @@ mod tests {
         response.contexts[0].claims[0].holes.clear();
         response.contexts[0].anchor = Name::root();
         response.contexts[0].requested_anchors = vec![Name::root()];
-        let proto = encode_response_protobuf(&response);
-        let decoded = decode_response_protobuf(&proto).unwrap();
+        let proto = response.encode_protobuf();
+        let decoded = Response::decode_protobuf(&proto).unwrap();
         assert!(same_response(&response, &decoded));
-        let json = encode_response_protojson(&response);
-        let decoded = decode_response_protojson(&json).unwrap();
+        let json = response.encode_protojson();
+        let decoded = Response::decode_protojson(&json).unwrap();
         assert!(same_response(&response, &decoded));
     }
 }

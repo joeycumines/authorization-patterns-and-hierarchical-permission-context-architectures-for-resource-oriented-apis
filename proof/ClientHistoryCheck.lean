@@ -1,80 +1,129 @@
-import AuthzProof.ClientHistory
-import AuthzProof.KernelReduction
-import AuthzProof.ComputationAudit
+import ContextWireCheck
 
-/-! §4.4. A refused duplicate preserves the first pending request.
-An authoritative denial cancels it before the next fetch. A late response to the first
-must leave the second pending. Include all replies and client states. -/
-open Aeneas.Bounded authz
+/-! §4.4. All states and all tickets, including superseded and invalidated
+deliveries. A client may have no keys: a complete empty root is still
+different from having loaded nothing. -/
+open Aeneas.Bounded authz Suite ContextWire
 namespace ClientHistoryCheck
 set_option Elab.async false
-set_option maxRecDepth 10000
+set_option maxRecDepth 100000
+set_option maxHeartbeats 100000000
 set_option pp.structureInstances false
 set_option pp.deepTerms true
 set_option pp.maxSteps 500000
 
-def service := (Str.ofBytes [83] (by decide) (by decide)).bytes
-def session := (Str.ofBytes [65] (by decide) (by decide)).bytes
 def catalog : descriptor.Catalog :=
-  ⟨some service, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
-    ⟨⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
-def root : name.Name := ⟨⟨[], by decide⟩⟩
-def anchors : alloc.vec.Vec name.Name := ⟨[root], by decide⟩
-def now : freshness.Timestamp := ⟨⟨0,by decide⟩,⟨0,by decide⟩⟩
-def response : context.Response :=
-  ⟨⟨service,session,session,session,now⟩,.GrantShaped,⟨[],by decide⟩,⟨[],by decide⟩,⟨0,by decide⟩⟩
-abbrev Fetch := AuthzProof.ClientHistory.Reply × client.Client
-abbrev Received := client.Receipt × client.Client
+  ⟨t%"shop.v1.Shop",some t%"s",⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,
+    ⟨t%"authz.v1",descriptor.extensions.AuthzExtensions.REFERENCE,false,
+      ⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩⟩
+def now : freshness.Timestamp := ⟨⟨1,by decide⟩,⟨0,by decide⟩⟩
+def session := t%"session"
+def firstQuery : context.Query := ⟨t%"s",roots,.GrantShaped,none⟩
+def frame : client.Frame := ⟨stamp,.GrantShaped,⟨[⟨root,⟨[],by decide⟩⟩],by decide⟩⟩
+def accepted : client.Receipt := .Accepted .None ⟨0,by decide⟩
+def zero : Std.U64 := ⟨0,by decide⟩
+def one : Std.U64 := ⟨1,by decide⟩
+def two : Std.U64 := ⟨2,by decide⟩
+def three : Std.U64 := ⟨3,by decide⟩
+def initial (mode : client.Retention) : client.Client :=
+  ⟨catalog,session,mode,zero,zero,none,none,none,⟨[],by decide⟩⟩
+def dispatched (mode : client.Retention) (number invalid : Std.U64) : client.Client :=
+  {initial mode with issued := number, invalid_through := invalid}
+def ticket (mode : client.Retention) (number : Std.U64) (floor : Option Str) : client.Ticket :=
+  ⟨t%"s",session,number,.GrantShaped,floor,mode⟩
+def installed (mode : client.Retention) (invalid : Std.U64) : client.Client :=
+  {dispatched mode two invalid with
+    floor := some t%"t", subject := some t%"a"
+    loaded_etag := some t%"\"d\"", history := ⟨[frame],by decide⟩}
 
-def execution : Result (client.Client × Fetch × Fetch × client.Client × Fetch × Option Received) := do
-  let initial ← client.Client.new catalog session .Multi
-  let first ← client.Client.dispatch initial anchors .GrantShaped
-  let refused ← client.Client.dispatch first.2 ⟨[root,root],by decide⟩ .GrantShaped
-  let cleared ← client.Client.note_authoritative_denial refused.2 none
-  let second ← client.Client.dispatch cleared anchors .GrantShaped
-  match first.1 with
-  | .Err _ => return (initial,first,refused,cleared,second,none)
-  | .Ok (_,ticket) =>
-    let receipt ← client.Client.receive second.2 ticket response now
-    return (initial,first,refused,cleared,second,some receipt)
+abbrev Fetch := core.result.Result (context.Query × client.Ticket) client.ClientError × client.Client
+abbrev Receipt := client.Receipt × client.Client
+inductive History where
+  | noClient (e : client.ClientError)
+  | noFirst (start : client.Client) (first : Fetch)
+  | noSecond (start : client.Client) (first bad second : Fetch)
+  | noThird (start : client.Client) (first bad second : Fetch) (newest older : Receipt) (third : Fetch)
+  | complete (start : client.Client) (first bad second : Fetch) (newest older : Receipt)
+      (third : Fetch) (malformed : Receipt) (cleared : client.Client)
 
-def initial : client.Client :=
-  ⟨catalog,session,.Multi,⟨[],by decide⟩,false,none,none,none,⟨[],by decide⟩⟩
-def pending (v : alloc.vec.Vec Std.U8) : client.Client :=
-  {initial with generation := v, pending := true}
-def one : alloc.vec.Vec Std.U8 := ⟨[⟨1,by decide⟩],by decide⟩
-def two : alloc.vec.Vec Std.U8 := ⟨[⟨2,by decide⟩],by decide⟩
-def sent (v : alloc.vec.Vec Std.U8) : Fetch :=
-  (.Ok (⟨service,anchors,.GrantShaped,none⟩, ⟨service,session,v,.GrantShaped,none,false⟩),pending v)
+def execution (mode : client.Retention) (oldResponse : context.Response) : Result History := do
+  match ← client.Client.new catalog session mode with
+  | .Err e => return .noClient e
+  | .Ok start =>
+    let first ← client.Client.dispatch_root start
+    match first.1 with
+    | .Err _ => return .noFirst start first
+    | .Ok (_,t1) =>
+      let bad ← client.Client.dispatch first.2 ⟨[root,root],by decide⟩ .GrantShaped
+      let second ← client.Client.dispatch_root bad.2
+      match second.1 with
+      | .Err _ => return .noSecond start first bad second
+      | .Ok (_,t2) =>
+        let newest ← client.Client.receive second.2 t2 response now
+        let older ← client.Client.receive newest.2 t1 oldResponse now
+        let third ← client.Client.dispatch_root older.2
+        match third.1 with
+        | .Err _ => return .noThird start first bad second newest older third
+        | .Ok (_,t3) =>
+          let malformed ← client.Client.receive_malformed third.2 t3
+          let cleared ← client.Client.invalidate malformed.2
+          return .complete start first bad second newest older third malformed cleared
 
-kernel_reduction late :
-    execution = .ok (initial,sent one,(.Err .DuplicateAnchor,pending one),
-      {initial with generation := one},sent two,
-      some (⟨false,false,.None,⟨0,by decide⟩⟩,pending two))
+def single := execution .Single response
+def loaded := installed .Single two
+def waiting := {loaded with issued := three}
+def empty := {waiting with invalid_through := three,history := ⟨[],by decide⟩}
+kernel_reduction latest_only : single = .ok (.complete (initial .Single)
+  (.Ok (firstQuery,ticket .Single one none),dispatched .Single one zero)
+  (.Err .SingleRequiresRoot,dispatched .Single one zero)
+  (.Ok (firstQuery,ticket .Single two none),dispatched .Single two one)
+  (accepted,loaded) (.Ignored,loaded)
+  (.Ok (query,ticket .Single three (some t%"t")),waiting)
+  (.Cleared .Malformed,empty) empty)
 
-def carry := client.Client.dispatch (pending ⟨[⟨255,by decide⟩],by decide⟩) anchors .GrantShaped
-kernel_reduction carry_checked :
-    carry = .ok (sent ⟨[⟨1,by decide⟩,⟨0,by decide⟩],by decide⟩)
+def multi := execution .Multi {response with stamp := {stamp with token := t%"other"}}
+def multiLoaded := installed .Multi zero
+def multiWait := {multiLoaded with issued := three}
+kernel_reduction stale_floor : multi = .ok (.complete (initial .Multi)
+  (.Ok (firstQuery,ticket .Multi one none),dispatched .Multi one zero)
+  (.Err .DuplicateAnchor,dispatched .Multi one zero)
+  (.Ok (firstQuery,ticket .Multi two none),dispatched .Multi two zero)
+  (accepted,multiLoaded) (.Rejected .StaleFloor,multiLoaded)
+  (.Ok (query,ticket .Multi three (some t%"t")),multiWait)
+  (.Rejected .Malformed,multiWait)
+  {multiWait with invalid_through := three,history := ⟨[],by decide⟩})
 
-def maximum : client.Client :=
-  pending (Str.ofBytes [31,255,255,255,255,255,255] (by decide) (by decide)).bytes
-def exhausted := client.Client.dispatch maximum anchors .GrantShaped
-kernel_reduction exhausted_checked :
-    exhausted = .ok (.Err .GenerationExhausted,maximum)
+def matching := execution .Multi response
+def merged := {multiLoaded with history := ⟨[frame,frame],by decide⟩}
+def mergedWait := {merged with issued := three}
+kernel_reduction same_snapshot : matching = .ok (.complete (initial .Multi)
+  (.Ok (firstQuery,ticket .Multi one none),dispatched .Multi one zero)
+  (.Err .DuplicateAnchor,dispatched .Multi one zero)
+  (.Ok (firstQuery,ticket .Multi two none),dispatched .Multi two zero)
+  (accepted,multiLoaded) (accepted,merged)
+  (.Ok (query,ticket .Multi three (some t%"t")),mergedWait)
+  (.Rejected .Malformed,mergedWait)
+  {mergedWait with invalid_through := three,history := ⟨[],by decide⟩})
 
-def switched := client.Client.sign_in maximum service
-kernel_reduction switched_checked :
-    switched = .ok {maximum with session := service, pending := false}
+def maximum := {multiLoaded with issued := (⟨18446744073709551615,by decide⟩ : Std.U64)}
+def exhausted := client.Client.dispatch_root maximum
+kernel_reduction exhausted_checked : exhausted = .ok (.Err .GenerationExhausted,maximum)
+def switched := client.Client.sign_in maximum t%"new"
+kernel_reduction switched_checked : switched = .ok (.Ok (),
+  {maximum with
+    session := t%"new",invalid_through := ⟨18446744073709551615,by decide⟩
+    subject := none,floor := none,history := ⟨[],by decide⟩})
 
-#print axioms switched_checked
-#print axioms late
-#print axioms carry_checked
+#print axioms latest_only
+#print axioms stale_floor
+#print axioms same_snapshot
 #print axioms exhausted_checked
+#print axioms switched_checked
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
-  #[``execution, ``carry, ``exhausted, ``sent, ``switched,
-    ``client.Client.refresh_catalog, ``client.Client.note_authoritative_denial])
-#reduce execution
-#reduce carry
-#reduce exhausted
-#reduce switched
+  #[``single,``multi,``matching,``exhausted,``switched])
+#reduce (implicits := true) single
+#reduce (implicits := true) multi
+#reduce (implicits := true) matching
+#reduce (implicits := true) exhausted
+#reduce (implicits := true) switched
 end ClientHistoryCheck

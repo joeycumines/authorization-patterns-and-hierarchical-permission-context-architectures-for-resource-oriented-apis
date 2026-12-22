@@ -3365,6 +3365,7 @@ message FieldAuthz {
             <li><em>Oneof members.</em> Under an omitted mask, an empty ordinary submessage writes nothing, whereas a selected real oneof message counts even when empty. Under any mask, selecting one oneof member on Update can clear its siblings, so check guarded descendants on those siblings too (Create has no prior member to clear). Ignore the synthetic oneof protobuf creates for a <code>proto3_optional</code> field and apply the ordinary scalar or submessage rule.</li>
             <li><em>Upserts and unknown field presence.</em> When <code>allow_missing = true</code>, union the populated fields with any explicit mask paths (since creation writes populated fields regardless of mask) and check every triggered guard on both the named resource and its parent. Whenever an implementation needs populated fields and cannot recover them, select every writable field.</li>
             <li><em>Standard Create and BatchCreate.</em> Written fields are the populated fields of the resource, checked on the parent (or service root for top-level resources).</li>
+            <li><em>Resource identifiers.</em> The resource name identifies the target of an Update, including an upsert. It is not a field the caller can change. Create ignores the name in the resource body. Exclude the resource name field and fields marked <code>IDENTIFIER</code> from the written set, even under <code>*</code> or an explicit mask path. This does not make the name <code>OUTPUT_ONLY</code> on Update: the service still binds and authorizes it. A reference to another resource is not itself an identifier field (AIP-133, AIP-134, AIP-203) <a class="cite" data-cite="26">[26]</a> <a class="cite" data-cite="31">[31]</a>.</li>
             <li><em>Output-only fields.</em> Fields marked <code>google.api.field_behavior = OUTPUT_ONLY</code> are stripped from the written set at every depth, including inside a whole message named in a mask <a class="cite" data-cite="30">[30]</a>. Naming one in a mask writes nothing, so an output-only oneof member clears no sibling. A guarded message reused inside an <code>OUTPUT_ONLY</code> field, such as an AIP-162 revision snapshot, therefore never triggers its guards there.</li>
             <li><em>Path matching.</em> A guard triggers when a written path names the guarded field, a path inside it, or an enclosing message, map, or repeated field containing it. Guard paths inside maps or repeated fields use <code>*</code> for map keys or list elements (such as <code>items.*.owner</code>), matching either a specific entry path (<code>items.foo.owner</code>) or a <code>*</code> wildcard segment in the mask.</li>
             <li><em>Batch hoisting and validation ordering.</em> Each batch item is guarded from its own write on its own target. Hoist only fields declared on the child request. A field hoisted to the top level of a batch request (<code>update_mask</code> or <code>allow_missing</code>, per AIP-233 and AIP-234) counts for every item. When both the batch and an item set the field, authorize both values, including at the parent gate for an unbindable item (§4.3 step 3). After authorization, return <code>INVALID_ARGUMENT</code> if the values differ. Two update masks agree when they select the same paths.</li>
@@ -4145,7 +4146,7 @@ function interpret(desc, opts = {}) {
     const live = new Set();
     for (const [type, res] of resEntries) {
       if (!res || typeof res !== 'object' || !res.fields || typeof res.fields !== 'object') continue;
-      for (const [path, f] of Object.entries(res.fields)) if (f && f.guard && !f.outputOnly && !f.identifier && !under(res, path)) live.add(declOf(type, path, f));
+      for (const [path, f] of Object.entries(res.fields)) if (f && f.guard && !excludedFromWrite(path, f) && !under(res, path)) live.add(declOf(type, path, f));
     }
     for (const [type, res] of resEntries) {
       if (!res || typeof res !== 'object') continue;
@@ -4153,7 +4154,7 @@ function interpret(desc, opts = {}) {
         const g = f && f.guard;
         if (!g) continue;
         const rec = resByKey.get(type);
-        if (rec && !res.external && !f.outputOnly && !f.identifier && !under(res, path)) referencedTypes.add(rec.fullType);
+        if (rec && !res.external && !excludedFromWrite(path, f) && !under(res, path)) referencedTypes.add(rec.fullType);
         const inside = under(res, path) && !live.has(declOf(type, path, f));
         const segments = splitPath(path);
         const missingParent = segments.slice(0, -1).findIndex((segment, i) =>
@@ -4162,7 +4163,7 @@ function interpret(desc, opts = {}) {
         else if (g.accessClass !== 'UPDATE' && g.accessClass !== 'ADMIN') fail(type + '.' + path, 'a field guard is UPDATE or ADMIN class');
         else if (typeof g.operation !== 'string' || !IDENT_RE.test(g.operation)) fail(type + '.' + path, 'a field guard names its operation in ASCII lower camel case');
         else if (['targetField', 'serviceRoot', 'parentTarget', 'resourceType', 'condition', 'wildcardVariables'].some((k) => g[k] !== undefined)) fail(type + '.' + path, 'a field guard sets only its class, operation and explicit-grant-only marker; it takes the target of the write');
-        else if (f.outputOnly || f.identifier || inside) fail(type + '.' + path, 'a field guard on an output-only or identifier field, or one that no writable path reaches, could never apply');
+        else if (excludedFromWrite(path, f) || inside) fail(type + '.' + path, 'a field guard on an output-only or identifier field, or one that no writable path reaches, could never apply');
         else if (f.recursive) fail(type + '.' + path, 'a field guard inside a recursive message type has unbounded candidate paths');
       }
     }
@@ -4428,7 +4429,7 @@ function descriptorEtag(I) {
         m.upsertBinding && [m.upsertBinding.field, m.upsertBinding.condition], m.requirements.map((r) => [r.key, r.cls, r.field, r.kind, r.parentOf, !!r.perItem,
           r.condition, r.explicitOnly, [...r.wildcardVariables].sort()]),
         [...m.fieldGuards].sort((x, y) => (x.field < y.field ? -1 : x.field > y.field ? 1 : 0)).map((g) => [g.field, g.key, g.cls]),
-        Object.keys(m.guardFields || {}).filter((f) => m.guardFields[f].outputOnly && !splitPath(f).some((_, i, s) => i < s.length - 1 && (fieldMeta(m.guardFields, s.slice(0, i + 1)) || {}).outputOnly)).sort(),
+       Object.keys(m.guardFields || {}).filter((f) => excludedFromWrite(f, m.guardFields[f]) && !splitPath(f).some((_, i, s) => i < s.length - 1 && (fieldMeta(m.guardFields, s.slice(0, i + 1)) || {}).outputOnly)).sort(),
         ...Object.entries(m.guardFields || {}).filter(([, f]) => realOneof(f) || f.message || f.repeatedOrMap).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
           .map(([path, f]) => [path, realOneof(f), !!f.message, !!f.repeatedOrMap]),
         ...(m.guardFields && m.fullReplacement ? ['FULL_REPLACEMENT'] : [])];
@@ -4457,11 +4458,19 @@ const splitPath = (p) => { const out = []; let cur = '', quoted = false; for (co
 const segsMatch = (a, b) => a.length === b.length && a.every((x, i) => x === '*' || b[i] === '*' || x === b[i]);
 const fieldMeta = (fields, segs) => { for (const k of Object.keys(fields)) { const ks = splitPath(k); if (ks.length === segs.length && ks.every((x, i) => x === '*' || x === segs[i])) return fields[k]; } return undefined; };
 const isStrArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+// This model uses the AIP-122 resource name `name`; a nested field
+// called `name` need not be an identifier.
+function excludedFromWrite(path, field) {
+  return path === 'name' || field?.identifier || field?.outputOnly;
+}
 const writable = (paths, fields) => (Array.isArray(paths) && fields && typeof fields === 'object' ? paths : []).filter((p) => {
   if (typeof p !== 'string') return false;
   const segs = splitPath(p);
   if (!Object.keys(fields).some(k => sameName(splitPath(k), segs.slice(0, 1)))) return false;
-  return !segs.some((_, i) => (fieldMeta(fields, segs.slice(0, i + 1)) || {}).outputOnly);
+  return !segs.some((_, i) => {
+    const prefix = segs.slice(0, i + 1);
+    return excludedFromWrite(prefix.join('.'), fieldMeta(fields, prefix));
+  });
 });
 function realOneof(field) {
   return field?.proto3Optional ? '' : field?.oneof || '';
@@ -8403,6 +8412,11 @@ function checks(M) {
       M.requirementsFor(model, 'UpdateWidget', { 'widget.name': w, update }).map(r => r.key),
       M.requirementsFor(model, 'UpdateWidget', { 'widget.name': w, update: { populated: ['note.owner'] } }).map(r => r.key)];
   }, [[], ['items'], ['widgets.update', 'widgets.setItemOwner'], ['widgets.update', 'widgets.setNoteOwner']]);
+  expect('[FieldGuard] A resource name binds the update but is not writable', () => {
+    const fields = {name: {identifier: true}, owner: {}, metadata: {message: true}, 'metadata.name': {}};
+    return [M.effectiveMask({mask: ['*']}, fields), M.effectiveMask({mask: ['name']}, fields),
+      M.effectiveMask({populated: ['name', 'owner']}, fields)];
+  }, [['metadata', 'metadata.name', 'owner'], [], ['owner']]);
   expect('[FieldGuard] Effective mask is computed from request alone; guarded fields, nested paths, maps, backtick keys, and output-only exclusions work cleanly', () => {
     const J = M.interpret({ ...FIXTURE, resources: { ...FIXTURE.resources, Widget: { ...FIXTURE.resources.Widget,
       fields: { ...FIELDS, meta: { guard: need('ADMIN', 'setMeta') }, 'meta.stamp': { outputOnly: true }, items: {}, 'items.*.owner': { guard: need('ADMIN', 'setItemOwner') } } } } }, { fieldGuards: true });

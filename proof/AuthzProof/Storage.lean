@@ -74,10 +74,14 @@ theorem extend_backed {bytes cap : Nat} (v s : Slice α) (inst : core.clone.Clon
   obtain ⟨out, eq, contents, after⟩ := vec_extend_from_slice_identity v s inst state grows clone
   exact ⟨next, out, grows, eq, contents, after⟩
 
-theorem resolver_capacity (p : store.Policy) (caller : server.Caller)
-    (stored : Addressable 144 p.bindings.val.length)
-    (provided : Addressable 112 caller.grants.val.length) :
-    UniformAmortizedBound 112 (p.bindings.val.length + caller.grants.val.length) :=
+def supplied (c : server.Caller) : Slice policy.Grant :=
+  match c.grants with
+  | .Replace grants | .Supplement grants => grants
+
+theorem resolver_capacity (p : policy.document.Policy) (caller : server.Caller)
+    (stored : Addressable 168 p.bindings.val.length)
+    (provided : Addressable 136 (supplied caller).val.length) :
+    UniformAmortizedBound 136 (p.bindings.val.length + (supplied caller).val.length) :=
   two_intervals stored provided (by decide)
 
 -- A common envelope for vectors indexed by an ingress byte position.
@@ -100,7 +104,7 @@ theorem push {bytes cap : Nat} {v : Slice α} (x : α) (layout : bytes ≤ 1024)
   exact ⟨next, out, grows, eq, contents, after⟩
 
 /-- A valid Rust byte slice is already bounded in bytes, even outside
-    descriptor and request parsing (e.g. `Text::parse`). -/
+    descriptor and request parsing (e.g. `Name::from_bytes`). -/
 theorem byte_copy (xs : Slice Std.U8) (live : xs.val.length ≤ isizeMax) :
     alloc.slice.Slice.to_vec core.clone.CloneU8 xs = .ok xs ∧
       VecState 1 xs.val.length xs.val.length := by

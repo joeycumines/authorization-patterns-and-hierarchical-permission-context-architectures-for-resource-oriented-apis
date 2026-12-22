@@ -1,25 +1,16 @@
-use authz::Text;
-use authz::request::{Gateway, GatewayRequest};
-
 use crate::corpus::GATEWAY_INVALID_SEGMENTS;
-use crate::support::{gateway_pairs, get_gateway, text};
+use crate::support::*;
+use authz::request::{
+    Gateway, GatewayError,
+    HttpMethod::{Get, Patch, Post},
+};
 
-fn get(target: &str) -> (Gateway, GatewayRequest) {
-    let gateway = get_gateway();
-    let result = gateway.normalize(&text("GET"), &text(target), &[], &[]);
-    (gateway, result)
-}
-
-fn field<'a>(request: &'a GatewayRequest, name: &str) -> Option<&'a Text> {
-    request
-        .request
-        .iter()
-        .find(|(key, _)| key.as_bytes() == name.as_bytes())
-        .map(|(_, value)| value)
-}
+const GET_TEMPLATE: &str = "/v1/{name=companies/*/teams/*/widgets/*}";
+const TARGET: &str = "/v1/companies/A/teams/B/widgets/w1";
 
 #[test]
-fn route_captures_exact_segments_and_rejects_bad_templates() {
+fn routes_are_checked_at_registration() {
+    let catalog = widgets_catalog();
     for (template, valid) in [
         ("/v1/{name=companies/*/teams/*/widgets/*}", true),
         ("/v1/{name}", true),
@@ -29,147 +20,84 @@ fn route_captures_exact_segments_and_rejects_bad_templates() {
         ("/v1/{}", false),
         ("/v1/{name=companies//teams/*}", false),
         ("/v1/{name=}:bad-suffix", false),
+        ("/v1/{unknown}", false),
+        ("/v1/{name}/{name}", false),
+        ("/v1/{name=**}/tail", false),
+        ("/v1/{name}:", false),
     ] {
-        let parsed = Gateway::parse(&text("GET"), &text("rpc"), &text(template));
-        assert_eq!(parsed.is_some(), valid, "{template}");
-    }
-
-    let gateway = Gateway::parse(
-        &text("GET"),
-        &text("rpc"),
-        &text("/v1/{name=companies/*/teams/*/widgets/*}"),
-    )
-    .unwrap();
-    assert!(
-        gateway
-            .route(&text("GET"), &text("/v1/companies/A/teams/B/widgets/w1"))
-            .is_some()
-    );
-    assert!(
-        gateway
-            .route(&text("POST"), &text("/v1/companies/A/teams/B/widgets/w1"))
-            .is_none()
-    );
-    assert!(
-        gateway
-            .route(&text("GET"), &text("/v1/companies/A/teams/B"))
-            .is_none()
-    );
-}
-
-#[test]
-fn normalize_merges_path_query_body_and_rejects_conflicts() {
-    let gateway = get_gateway();
-    let ok = gateway.normalize(
-        &text("GET"),
-        &text("/v1/companies/A/teams/B/widgets/w1?name=companies/A/teams/B/widgets/w1"),
-        &[],
-        &[
-            (text("Descriptor-ETag"), text("\"abc\"")),
-            (text("X-Other"), text("ignored")),
-        ],
-    );
-    assert!(
-        ok.ok,
-        "unexpected error: {:?}",
-        ok.error
-            .as_ref()
-            .map(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-    );
-    assert_eq!(
-        field(&ok, "name").unwrap().as_bytes(),
-        b"companies/A/teams/B/widgets/w1"
-    );
-    assert_eq!(ok.metadata.len(), 1);
-    assert_eq!(ok.metadata[0].0.as_bytes(), b"descriptor_etag");
-    assert_eq!(ok.metadata[0].1.as_bytes(), b"\"abc\"");
-
-    let body = gateway.normalize(
-        &text("GET"),
-        &text("/v1/companies/A/teams/B/widgets/w1"),
-        &gateway_pairs(&[("name", "companies/A/teams/B/widgets/w1")]),
-        &[],
-    );
-    assert!(
-        body.ok,
-        "unexpected error: {:?}",
-        body.error
-            .as_ref()
-            .map(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-    );
-
-    for (label, body, query, error) in [
-        (
-            "conflicting field",
-            "",
-            "name=companies/A/teams/B/widgets/w2",
-            "CONFLICTING_FIELD",
-        ),
-        (
-            "duplicate query",
-            "",
-            "name=companies/A/teams/B/widgets/w1&name=companies/A/teams/B/widgets/w1",
-            "INVALID_QUERY",
-        ),
-        ("unknown query", "", "other=1", "UNKNOWN_FIELD"),
-        ("bad query escape", "", "name=%2", "INVALID_QUERY"),
-        ("bad query field", "", "Name=x", "INVALID_QUERY"),
-    ] {
-        let target = if query.is_empty() {
-            "/v1/companies/A/teams/B/widgets/w1".to_owned()
-        } else {
-            format!("/v1/companies/A/teams/B/widgets/w1?{query}")
-        };
-        let body_pairs = gateway_pairs(&[("name", "companies/A/teams/B/widgets/w1")]);
-        let result = gateway.normalize(
-            &text("GET"),
-            &text(&target),
-            if body.is_empty() { &[] } else { &body_pairs },
-            &[],
-        );
-        assert!(!result.ok, "{label}");
         assert_eq!(
-            result.error.as_ref().unwrap().as_bytes(),
-            error.as_bytes(),
-            "{label}"
+            Gateway::new(&catalog, GET, Get, template, None).is_ok(),
+            valid,
+            "{template}"
         );
     }
-
-    assert!(
-        get("/v1/companies/A/teams/B")
-            .1
-            .error
-            .as_ref()
-            .unwrap()
-            .as_bytes()
-            == b"NO_ROUTE"
-    );
+    assert!(matches!(
+        Gateway::new(&catalog, "missing", Get, GET_TEMPLATE, None),
+        Err(GatewayError::UnknownMethod)
+    ));
+    assert!(matches!(
+        Gateway::new(&catalog, GET, Post, GET_TEMPLATE, Some("missing")),
+        Err(GatewayError::InvalidBodyMapping)
+    ));
+    let gateway = Gateway::new(&catalog, GET, Get, GET_TEMPLATE, None).unwrap();
+    assert!(gateway.normalize(Get, TARGET, &[], &[]).is_ok());
+    assert!(matches!(
+        gateway.normalize(Post, TARGET, &[], &[]),
+        Err(GatewayError::NoRoute)
+    ));
+    assert!(matches!(
+        gateway.normalize(Get, "/v1/companies/A/teams/B", &[], &[]),
+        Err(GatewayError::NoRoute)
+    ));
 }
 
 #[test]
-fn opaque_metadata_is_read_entry_by_entry() {
-    let gateway = get_gateway();
+fn query_metadata_and_path_preserve_identity() {
+    use GatewayError::*;
+    let catalog = widgets_catalog();
+    let gateway = Gateway::new(&catalog, GET, Get, GET_TEMPLATE, None).unwrap();
     for (raw, canonical) in [
         ("Min-Snapshot-Token", "min_snapshot_token"),
         ("Descriptor_Etag", "descriptor_etag"),
         ("descriptor-etag", "descriptor_etag"),
     ] {
-        let ok = gateway.normalize(
-            &text("GET"),
-            &text("/v1/companies/A/teams/B/widgets/w1"),
-            &[],
-            &gateway_pairs(&[(raw, "v1:auth:1:8")]),
+        let ok = gateway
+            .normalize(
+                Get,
+                &format!("{TARGET}?name={CHILD}"),
+                &[],
+                &gateway_pairs(&[(raw, "v1:auth:1:8"), ("X-Other", "ignored")]),
+            )
+            .unwrap();
+        assert_eq!(ok.metadata, [(text(canonical), text("v1:auth:1:8"))]);
+        assert_eq!(ok.call.rpc, GET);
+        assert_eq!(
+            ok.call.body,
+            br#"{"name":"companies/A/teams/B/widgets/w1"}"#
         );
-        assert!(
-            ok.ok,
-            "{raw}: unexpected error: {:?}",
-            ok.error
-                .as_ref()
-                .map(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-        );
-        assert_eq!(ok.metadata.len(), 1);
-        assert_eq!(ok.metadata[0].0.as_bytes(), canonical.as_bytes());
     }
+    for (query, error) in [
+        ("name=companies/A/teams/B/widgets/w2", ConflictingField),
+        (
+            "name=companies/A/teams/B/widgets/w1&name=companies/A/teams/B/widgets/w1",
+            InvalidQuery,
+        ),
+        ("other=1", UnknownField),
+        ("name=%2", InvalidQuery),
+        ("Name=x", InvalidQuery),
+    ] {
+        assert_eq!(
+            gateway
+                .normalize(Get, &format!("{TARGET}?{query}"), &[], &[])
+                .err(),
+            Some(error),
+            "{query}"
+        );
+    }
+    assert_eq!(
+        gateway.normalize(Get, TARGET, b"{}", &[]).err(),
+        Some(InvalidBodyMapping)
+    );
     for headers in [
         gateway_pairs(&[("Descriptor-ETag", "a"), ("Descriptor-ETag", "a")]),
         gateway_pairs(&[("Descriptor-ETag", "a"), ("descriptor_etag", "a")]),
@@ -177,16 +105,9 @@ fn opaque_metadata_is_read_entry_by_entry() {
         gateway_pairs(&[("Bad Header", "x")]),
         gateway_pairs(&[("Descriptor-ETag", "a\nb")]),
     ] {
-        let result = gateway.normalize(
-            &text("GET"),
-            &text("/v1/companies/A/teams/B/widgets/w1"),
-            &[],
-            &headers,
-        );
-        assert!(!result.ok, "accepted invalid metadata");
         assert_eq!(
-            result.error.as_ref().unwrap().as_bytes(),
-            b"INVALID_METADATA"
+            gateway.normalize(Get, TARGET, &[], &headers).err(),
+            Some(InvalidMetadata)
         );
     }
 }
@@ -204,101 +125,132 @@ fn path_segments_are_decoded_once_then_validated() {
         ("a%3Fb", "a?b"),
         ("%F0%9F%98%80", "😀"),
     ];
+
+    let catalog = widgets_catalog();
+    let single = Gateway::new(&catalog, GET, Get, "/v1/{name}", None).unwrap();
     for (encoded, expected) in accepted {
-        let gateway = Gateway::parse(&text("GET"), &text("GET"), &text("/v1/{name}")).unwrap();
-        let target = format!("/v1/{encoded}");
-        let result = gateway.normalize(&text("GET"), &text(&target), &[], &[]);
-        assert!(
-            result.ok,
-            "{encoded}: unexpected error: {:?}",
-            result
-                .error
-                .as_ref()
-                .map(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-        );
+        let result = single
+            .normalize(Get, &format!("/v1/{encoded}"), &[], &[])
+            .unwrap();
         assert_eq!(
-            field(&result, "name").unwrap().as_bytes(),
-            expected.as_bytes(),
+            result.call.body,
+            format!(r#"{{"name":"{expected}"}}"#).as_bytes()
+        );
+    }
+    for encoded in GATEWAY_INVALID_SEGMENTS {
+        assert!(
+            single
+                .normalize(Get, &format!("/v1/{encoded}"), &[], &[])
+                .is_err(),
             "{encoded}"
         );
     }
-    let gateway = Gateway::parse(&text("GET"), &text("GET"), &text("/v1/{name}")).unwrap();
-    for encoded in GATEWAY_INVALID_SEGMENTS {
-        let target = format!("/v1/{encoded}");
-        let result = gateway.normalize(&text("GET"), &text(&target), &[], &[]);
-        assert!(!result.ok, "accepted invalid segment {encoded:?}");
-    }
-
-    // A name of several segments is decoded the same way, so an encoded slash
-    // never moves a request to another resource.
-    let (_, ok) = get("/v1/companies/A/teams/%C3%A9/widgets/a+b");
+    let route = Gateway::new(&catalog, GET, Get, GET_TEMPLATE, None).unwrap();
+    let result = route
+        .normalize(Get, "/v1/companies/A/teams/%C3%A9/widgets/a+b", &[], &[])
+        .unwrap();
     assert_eq!(
-        field(&ok, "name").unwrap().as_bytes(),
-        "companies/A/teams/é/widgets/a+b".as_bytes()
+        result.call.body,
+        r#"{"name":"companies/A/teams/é/widgets/a+b"}"#.as_bytes()
     );
-    for target in [
+    for path in [
         "/v1/companies/A%2Fteams/B/widgets/w1",
         "/v1/companies/A/teams/B%2Fwidgets%2Fw1",
         "/v1/companies/A/teams/B%252Fwidgets/w1",
     ] {
-        assert!(!get(target).1.ok, "{target}");
+        assert!(route.normalize(Get, path, &[], &[]).is_err(), "{path}");
     }
 }
 
 #[test]
-fn multi_segment_and_rest_routes_capture_exact_text() {
-    let rest = Gateway::parse(
-        &text("GET"),
-        &text("rpc"),
-        &text("/legacy/{name=**}:lookup"),
-    )
-    .unwrap();
-    let result = rest.normalize(
-        &text("GET"),
-        &text("/legacy/companies/A/teams/B/widgets/w1:lookup"),
-        &[],
-        &[],
-    );
-    assert!(
-        result.ok,
-        "unexpected error: {:?}",
-        result
-            .error
-            .as_ref()
-            .map(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-    );
+fn typed_fields_and_custom_verbs_feed_the_rpc_decoder() {
+    let catalog = suite_catalog();
+    let route = Gateway::new(&catalog, SUITE_GET, Get, "/legacy/{name=**}:lookup", None).unwrap();
+    let ok = route
+        .normalize(
+            Get,
+            "/legacy/companies/A/teams/B/widgets/w1:lookup?counts=1&counts=2&state=READY&note=a+b",
+            &[],
+            &[],
+        )
+        .unwrap();
     assert_eq!(
-        field(&result, "name").unwrap().as_bytes(),
-        b"companies/A/teams/B/widgets/w1"
+        ok.call.body,
+        br#"{"name":"companies/A/teams/B/widgets/w1","counts":[1,2],"state":"READY","note":"a b"}"#
     );
     assert!(
-        !rest
+        route
             .normalize(
-                &text("GET"),
-                &text("/legacy/companies/A/teams/B/widgets/w1%3Alookup"),
+                Get,
+                "/legacy/companies/A/teams/B/widgets/w1%3Alookup",
                 &[],
-                &[],
+                &[]
             )
-            .ok
-    );
-
-    let update = Gateway::parse(
-        &text("PATCH"),
-        &text("rpc"),
-        &text("/v1/{widget.name=companies/*/teams/*/widgets/*}"),
-    )
-    .unwrap();
-    let ok = update.normalize(
-        &text("PATCH"),
-        &text("/v1/companies/A/teams/B/widgets/w1?widget.name=companies/A/teams/B/widgets/w1"),
-        &[],
-        &[],
+            .is_err()
     );
     assert!(
-        ok.ok,
-        "unexpected error: {:?}",
-        ok.error
-            .as_ref()
-            .map(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+        route
+            .normalize(
+                Get,
+                "/legacy/companies/A/teams/B/widgets/w1:lookup?counts=no",
+                &[],
+                &[]
+            )
+            .is_err()
     );
+    let server = server_with(catalog, viewer_policy(nm(TEAM)));
+    let step = server
+        .pin(&caller(), "r1")
+        .unwrap()
+        .authorize(ok.call.as_call())
+        .unwrap();
+    let authz::server::Step::Pending(p) = step else {
+        panic!("Get needs a row")
+    };
+    assert_eq!(row_demand(&p).target(), &nm(CHILD));
+}
+
+#[test]
+fn nested_path_capture_merges_into_patch_body_and_triggers_the_same_guard() {
+    let catalog = suite_catalog();
+    let template = "/v1/{widget.name=companies/*/teams/*/widgets/*}";
+    let route = Gateway::new(&catalog, SUITE_UPDATE, Patch, template, Some("widget")).unwrap();
+    let body = br#"{"owner":"alice"}"#;
+    let ok = route
+        .normalize(
+            Patch,
+            &format!("{TARGET}?allowMissing=false&updateMask=owner"),
+            body,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(ok.call.body,br#"{"widget":{"owner":"alice","name":"companies/A/teams/B/widgets/w1"},"allowMissing":false,"updateMask":"owner"}"#);
+    assert_eq!(
+        route
+            .normalize(Patch, TARGET, br#"{"name":"x"}"#, &[])
+            .err(),
+        Some(GatewayError::ConflictingField)
+    );
+    let whole = Gateway::new(&catalog, SUITE_UPDATE, Patch, template, Some("*")).unwrap();
+    assert!(
+        whole
+            .normalize(
+                Patch,
+                TARGET,
+                br#"{"widget":{"name":"companies/A/teams/B/widgets/w1"}}"#,
+                &[]
+            )
+            .is_ok()
+    );
+    let mut policy = authz::policy::Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(nm(TEAM), vec![operation_selector("update")]),
+    );
+    let server = server_with(catalog, policy);
+    let denial = server
+        .authorize(&caller(), ok.call.as_call())
+        .err()
+        .unwrap();
+    assert_eq!(denial.permission(), "widgets.setOwner");
 }

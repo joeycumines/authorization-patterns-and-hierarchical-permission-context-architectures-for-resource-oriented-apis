@@ -54,9 +54,9 @@ theorem object_inside (good : Site.Good s) {x : Std.Usize} (n : Node s x) {entri
     (read : s.nodes[x.val]? = some (.Object entries)) :
     Entries s entries.val ∧ spend s (entries.val.map (·.2)) + 20 ≤ 20 * weight s.nodes x.val := by
   have ⟨a, b⟩ := inside_node good n read (l := entries.val.map (·.2)) (by simp [kids])
-  have own_eq : own (.Object entries) = 1 + (entries.val.map fun m => 1 + m.1.val.length).sum := rfl
+  have own_eq : own (.Object entries) = 1 + (entries.val.map fun m => 1 + m.1.bytes.val.length).sum := rfl
   refine ⟨fun e h => ⟨a _ (List.mem_map_of_mem h), ?_⟩, by omega⟩
-  have := mem_le (f := fun m : Entry => 1 + m.1.val.length) h
+  have := mem_le (f := fun m : Entry => 1 + m.1.bytes.val.length) h
   have := n.fits
   omega
 
@@ -98,7 +98,7 @@ theorem member_room {l : List Entry} {r : Option Entry × core.slice.iter.Iter E
   rw [List.map_cons, spend_cons] at room
   exact ⟨room.drop (by omega), (inside p List.mem_cons_self).1⟩
 
-abbrev Answer := core.result.Result Unit request.DecodeError × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task
+abbrev Answer := core.result.Result Unit wire.DecodeError × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task
 
 theorem array_start (good : Site.Good s) {doc : json.Document} (nodes : doc.nodes.val = s.nodes)
     {rows : List request.Row} {work : List request.json.Task} {x : Std.Usize} {row : Std.Usize}
@@ -159,26 +159,30 @@ theorem object_fields_spec (good : Site.Good s) (schema : descriptor.schema.Sche
   have bound := entries.bound
   have arrays := fun (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (row : Std.Usize) col
       (child : Option Std.Usize) (items : Slice Std.Usize) limit =>
-    each (x := request.json.decode_array_items ⟨schema.files, schema.messages, schema.enums, schema.services, schema.extensions⟩ doc rows work row col child items limit)
+    each (x := request.json.decode_array_items
+      ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
+        schema.enums, schema.services, schema.extensions⟩ doc rows work row col child items limit)
       (P := fun k => Room s d rows.val work.val (spend s items.val + k) ∧ row.val < rows.val.length ∧
         (∀ c, child = some c → c.val < s.messages) ∧ ∀ i ∈ items.val, Node s i)
       (Q := fun k o => Leaves s d k rows.val.length o)
       fun k ⟨a, b, c, e⟩ => array_items_spec good schema doc nodes messages rows work row col child items limit a b c e
   have objects := fun (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (row : Std.Usize) col
       (child : Std.Usize) (items : Slice Entry) limit =>
-    each (x := request.json.decode_map_entries ⟨schema.files, schema.messages, schema.enums, schema.services, schema.extensions⟩ doc rows work row col child items limit)
+    each (x := request.json.decode_map_entries
+      ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
+        schema.enums, schema.services, schema.extensions⟩ doc rows work row col child items limit)
       (P := fun k => Room s d rows.val work.val (spend s (items.val.map (·.2)) + k) ∧ row.val < rows.val.length ∧
         child.val < s.messages ∧ Entries s items.val)
       (Q := fun k o => Leaves s d k rows.val.length o)
       fun k ⟨a, b, c, e⟩ => JsonMap.map_entries_spec good schema doc nodes messages rows work row col child c items limit a b e
-  have walk : ∀ msg, ⦃⌜True⌝⦄ request.json.decode_object_fields_loop ⟨entries.val⟩ schema.files schema.messages
+  have walk : ∀ msg, ⦃⌜True⌝⦄ request.json.decode_object_fields_loop ⟨entries.val⟩ schema.extension_package schema.tags schema.core_client schema.files schema.messages
       schema.enums schema.services schema.extensions method doc rows work row msg
-      (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new name.Text)
+      (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Str)
       ⦃⇓ o => ⌜Leaves s d k rows.val.length o⌝⦄ := by
     intro msg
     refine loop_total (body := fun (t : core.slice.iter.Iter Entry × alloc.vec.Vec request.Row ×
-        alloc.vec.Vec request.json.Task × alloc.vec.Vec Std.U32 × alloc.vec.Vec name.Text) =>
-      request.json.decode_object_fields_loop.body schema.files schema.messages schema.enums schema.services
+        alloc.vec.Vec request.json.Task × alloc.vec.Vec Std.U32 × alloc.vec.Vec Str) =>
+      request.json.decode_object_fields_loop.body schema.extension_package schema.tags schema.core_client schema.files schema.messages schema.enums schema.services
         schema.extensions method doc row msg t.1 t.2.1 t.2.2.1 t.2.2.2.1 t.2.2.2.2)
       (fun t => (Room s d t.2.1.val t.2.2.1.val (spend s (t.1.remaining.map (·.2)) + k) ∧
         rows.val.length ≤ t.2.1.val.length ∧ Entries s t.1.remaining) ∧

@@ -38,21 +38,9 @@ private theorem zip_eq {α : Type} [DecidableEq α] (l r : Slice α)
       simp
 
 private theorem bytes_eq (l r : Slice Std.U8) :
-    same_wire_bytes l r = .ok (decide (l = r)) := by
-  unfold same_wire_bytes
-  by_cases len : l.len = r.len
-  · simp only [len, bne_self_eq_false, Bool.false_eq_true, ite_false]
-    refine zip_eq l r (same_wire_bytes_loop.body l r) ?_ ?_ (congrArg UScalar.val len)
-    · intro i over
-      unfold same_wire_bytes_loop.body
-      simp only [ite_eq_right (show ¬ i < l.len from Nat.not_lt.mpr over)]
-    · intro i j x y lt a b next
-      unfold same_wire_bytes_loop.body
-      have ax : l.index_usize i = .ok x := index_known a
-      have by' : r.index_usize i = .ok y := index_known b
-      by_cases eq : x = y <;>
-        simp [show i < l.len from lt, ax, by', advance_known i j next, eq]
-  · simp [len, show l ≠ r from fun h => len (h ▸ rfl)]
+    name.equal l r = .ok (decide (l = r)) := by
+  have val : l.val = r.val ↔ l = r := ⟨Slice.val_inj,congrArg Slice.val⟩
+  by_cases h : l = r <;> simp [equalBytes,val,h]
 
 private theorem wire_value_eq (a b : wire.Value) :
     same_wire_value a b = .ok (decide (a = b)) := by
@@ -71,14 +59,14 @@ private theorem record_eq (a b : descriptor.record.Record) :
   simp only [same_record_fields, descriptor.record.Record.mk.injEq]
   by_cases len : alloc.vec.Vec.len l = alloc.vec.Vec.len r
   · simp only [len, bne_self_eq_false, Bool.false_eq_true, ite_false]
-    refine zip_eq l r (same_record_fields_loop.body l r) ?_ ?_ (congrArg UScalar.val len)
+    refine zip_eq l r (same_record_fields_loop.body l r) ?_ ?_ (by simpa using congrArg UScalar.val len)
     · intro i over
       unfold same_record_fields_loop.body
-      simp only [ite_eq_right (show ¬ i < alloc.vec.Vec.len l from Nat.not_lt.mpr over)]
+      simp only [ite_eq_right (show ¬ i < alloc.vec.Vec.len l from mt ShapeBound.below.mp (Nat.not_lt.mpr over))]
     · intro i j x y lt hx hy next
       unfold same_record_fields_loop.body
       by_cases eq : x = y <;>
-        simp [show i < alloc.vec.Vec.len l from lt, index_known hx, index_known hy,
+        simp [show i < alloc.vec.Vec.len l from ShapeBound.below.mpr lt, index_known hx, index_known hy,
           advance_known i j next, wire_field_eq, eq]
   · simp [len, show l ≠ r from fun h => len (h ▸ rfl)]
 
@@ -87,8 +75,7 @@ theorem imported_entry_eq (a b : ImportedEntry) :
   obtain ⟨m,x,p,q⟩ := a
   obtain ⟨n,y,r,t⟩ := b
   unfold same_imported_entry
-  simp [core.cmp.PartialEq.ne.trait_default]
-  rw [textEquality m n]
+  simp only [stringNe]
   by_cases hm : m = n
   · subst n
     by_cases hp : p = r
@@ -113,7 +100,7 @@ private theorem lookup_scan (es : Slice ImportedEntry) (entry : ImportedEntry)
     rw [iterate]
     unfold find_entry_loop.body
     by_cases lt : i.val < es.val.length
-    · rw [ite_eq_left (show i < es.len from lt), Slice.index_usize_of_lt es i lt]
+    · rw [ite_eq_left (show i < es.len from ShapeBound.below.mpr lt), Slice.index_usize_of_lt es i lt]
       simp only [bind_ok]
       rw [textEquality]
       by_cases hit : es.val[i.val].method = entry.method
@@ -126,7 +113,7 @@ private theorem lookup_scan (es : Slice ImportedEntry) (entry : ImportedEntry)
         · simp only [hit, decide_false, bind_ok, Bool.false_eq_true, ite_false, advance_known i j rfl]
           exact run
         · cases z <;> simp only [List.drop_eq_getElem_cons lt, List.find?_cons, hit, decide_false] <;> exact found
-    · rw [ite_eq_right (show ¬ i < es.len from lt)]
+    · rw [ite_eq_right (show ¬ i < es.len from mt ShapeBound.below.mp lt)]
       exact ⟨none, rfl, by simp [List.drop_eq_nil_of_le (Nat.le_of_not_lt lt)]⟩
 
 /-- Equal repeats keep the first occurrence. A difference in any field,

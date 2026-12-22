@@ -47,7 +47,7 @@ private theorem descendants (reach : Reachability) (sites : List policy.ScopedCe
       simp only [no, false_or]
       exact ih
 
-theorem attenuation (reach : Reachability) (p : store.Policy) (g : policy.Grant)
+theorem attenuation (reach : Reachability) (p : policy.document.Policy) (g : policy.Grant)
     (k : descriptor.Key) (cred : policy.Ceiling) :
     let outcome := policy.expand.Policy.permitted p g k cred
     (Conflict p g cred k ∧ outcome = .ok (.Err .BroaderThanCeiling)) ∨
@@ -68,19 +68,19 @@ theorem attenuation (reach : Reachability) (p : store.Policy) (g : policy.Grant)
     cases d <;> cases a <;> cases s <;> simp
     simpa using check
 
-def Eligible (p : store.Policy) (g : policy.Grant) (k : descriptor.Key) : Prop :=
+def Eligible (p : policy.document.Policy) (g : policy.Grant) (k : descriptor.Key) : Prop :=
   Hierarchy.ReachKey k g.scope ∧ Selected p g k.permission
 
-def Included (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+def Included (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
     (k : descriptor.Key) : Prop := Eligible p g k ∧ Kept p g cred k
 
-def UnsafeSite (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+def UnsafeSite (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
     (k : descriptor.Key) : Prop := Eligible p g k ∧ Conflict p g cred k
 
 /-- The selected subsequence, in descriptor order, with no lost key or
     extra occurrence. This is a relation, not an expansion function. -/
 inductive Ordered (selected : descriptor.Key → Prop) :
-    List descriptor.Key → List name.Text → Prop
+    List descriptor.Key → List Str → Prop
   | nil : Ordered selected [] []
   | keep (yes : selected k) (tail : Ordered selected ks keys) :
     Ordered selected (k :: ks) (k.permission.key :: keys)
@@ -91,7 +91,7 @@ theorem Ordered.unique {selected ks a b} (left : Ordered selected ks a) (right :
     a = b := by
   induction left generalizing b <;> cases right <;> first | rfl | contradiction | grind
 
-theorem Ordered.membership {selected ks keys} (h : Ordered selected ks keys) (name : name.Text) :
+theorem Ordered.membership {selected ks keys} (h : Ordered selected ks keys) (name : Str) :
     name ∈ keys ↔ ∃ k ∈ ks, k.permission.key = name ∧ selected k := by
   induction h with
   | nil => simp
@@ -101,9 +101,9 @@ theorem Ordered.membership {selected ks keys} (h : Ordered selected ks keys) (na
 def Metadata (g : policy.Grant) (id : Std.Usize) (r : policy.Rule) : Prop :=
   r.scope = g.scope ∧ r.effect = g.effect ∧ r.predicate = g.predicate ∧
   r.may_error = g.may_error ∧ r.hidden.val = [] ∧ r.source = id ∧
-  (r.final_rule = true ↔ g.final_rule = true ∧ g.predicate = none ∧ g.may_error = false)
+  (r.final_rule = true ↔ g.effect = .Forbid ∧ g.predicate = none ∧ g.may_error = false)
 
-def Expanded (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+def Expanded (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
     (catalog : List descriptor.Key) (id : Std.Usize) (rule : policy.Rule) : Prop :=
   Metadata g id rule ∧ Ordered (Included p g cred) catalog rule.keys.val ∧
     ¬ ∃ k ∈ catalog, UnsafeSite p g cred k
@@ -118,25 +118,27 @@ theorem Expanded.unique {p g cred catalog id r r'} (h : Expanded p g cred catalo
   have hh : _ = _ := Slice.val_inj (left.2.2.2.2.1.trans right.2.2.2.2.1.symm)
   grind
 
-private abbrev body (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+private abbrev body (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
     (id : Std.Usize) :=
   fun (it, keys) => policy.expand.Policy.expand_loop.body p g cred id it keys
 
-private theorem finished (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
-    (id : Std.Usize) (keys : Slice name.Text) :
+private theorem finished (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+    (id : Std.Usize) (keys : Slice Str) :
     ∃ r, body p g cred id (⟨[]⟩, keys) = .ok (.done (.Ok r)) ∧
       Metadata g id r ∧ r.keys = keys := by
-  have copy : core.option.Option.clone name.Text.Insts.CoreCloneClone g.predicate =
+  have copy : core.option.Option.clone alloc.string.CloneString g.predicate =
       .ok g.predicate :=
     core.option.Option.clone_eq_self_iff.mpr (fun x _ => textClone x)
   simp only [body, policy.expand.Policy.expand_loop.body, core.slice.iter.IteratorSliceIter.next,
     bind_ok, nameClone, copy]
-  cases hf : g.final_rule <;> cases hp : g.predicate <;>
-    simp [policy.expand.is_final, core.option.Option.is_none, Metadata, hf, hp, alloc.vec.Vec.new]
+  have no : policy.Effect.Insts.CoreCmpPartialEqEffect.eq .Permit .Forbid = .ok false := rfl
+  have yes : policy.Effect.Insts.CoreCmpPartialEqEffect.eq .Forbid .Forbid = .ok true := rfl
+  cases hf : g.effect <;> cases hp : g.predicate <;>
+    simp [policy.expand.is_final, core.option.Option.is_none, Metadata, hf, hp, alloc.vec.Vec.new, no, yes]
 
-private theorem step (reach : Reachability) (p : store.Policy) (g : policy.Grant)
+private theorem step (reach : Reachability) (p : policy.document.Policy) (g : policy.Grant)
     (cred : policy.Ceiling) (id : Std.Usize) (k : descriptor.Key) (ks : List descriptor.Key)
-    (keys : Slice name.Text) (room : keys.val.length + 1 < UScalarTy.Usize.size) :
+    (keys : Slice Str) (room : keys.val.length + 1 < UScalarTy.Usize.size) :
     let next := body p g cred id (⟨k :: ks⟩, keys)
     (UnsafeSite p g cred k ∧ next = .ok (.done (.Err .BroaderThanCeiling))) ∨
     (¬ UnsafeSite p g cred k ∧
@@ -162,14 +164,14 @@ private theorem step (reach : Reachability) (p : store.Policy) (g : policy.Grant
         simp [yes, core.result.Result.Insts.CoreOpsTry.branch, textClone,
           alloc.vec.Vec.push_of_lt keys k.permission.key room]
 
-private def Suffix (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
-    (id : Std.Usize) (ks : List descriptor.Key) (keys : Slice name.Text) (r : policy.Rule) : Prop :=
+private def Suffix (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+    (id : Std.Usize) (ks : List descriptor.Key) (keys : Slice Str) (r : policy.Rule) : Prop :=
   Metadata g id r ∧ (∃ more, Ordered (Included p g cred) ks more ∧ r.keys.val = keys.val ++ more) ∧
     ¬ ∃ k ∈ ks, UnsafeSite p g cred k
 
-private theorem scan (reach : Reachability) (p : store.Policy) (g : policy.Grant)
+private theorem scan (reach : Reachability) (p : policy.document.Policy) (g : policy.Grant)
     (cred : policy.Ceiling) (id : Std.Usize) (ks : List descriptor.Key)
-    (keys : Slice name.Text) (room : keys.val.length + ks.length < UScalarTy.Usize.size) :
+    (keys : Slice Str) (room : keys.val.length + ks.length < UScalarTy.Usize.size) :
     ∃ n reply, n ≤ ks.length + 1 ∧ Runs (body p g cred id) (⟨ks⟩, keys) n (.ok reply) ∧
       ((reply = .Err .BroaderThanCeiling ∧ ∃ k ∈ ks, UnsafeSite p g cred k) ∨
        (∃ r, reply = .Ok r ∧ Suffix p g cred id ks keys r)) := by
@@ -197,16 +199,16 @@ private theorem scan (reach : Reachability) (p : store.Policy) (g : policy.Grant
       · exact .inl ⟨err, x, List.mem_cons_of_mem _ mem, bad⟩
       exact .inr ⟨r, eq, metadata, ⟨_, .keep keep seq, by simp [names, order]⟩, by simp_all⟩
 
-def Meaning (p : store.Policy) (g : policy.Grant) (cred : policy.Ceiling)
+def Meaning (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
     (catalog : descriptor.Catalog) (id : Std.Usize) : Checked policy.Rule → Prop
   | .Err e => e = .BroaderThanCeiling ∧ ∃ k ∈ catalog.keys.val, UnsafeSite p g cred k
   | .Ok r => Expanded p g cred catalog.keys.val id r
 
-theorem total_of_reach (reach : Reachability) (p : store.Policy) (g : policy.Grant)
+theorem total_of_reach (reach : Reachability) (p : policy.document.Policy) (g : policy.Grant)
     (cred : policy.Ceiling) (catalog : descriptor.Catalog) (id : Std.Usize) :
     ∃ r, policy.expand.Policy.expand p catalog g cred id = .ok r ∧
       Meaning p g cred catalog id r := by
-  have room : (alloc.vec.Vec.new name.Text).val.length + catalog.keys.val.length <
+  have room : (alloc.vec.Vec.new Str).val.length + catalog.keys.val.length <
       UScalarTy.Usize.size := by simpa using catalog.keys.bound
   obtain ⟨_, reply, bound, run, result⟩ :=
     scan reach p g cred id catalog.keys.val (alloc.vec.Vec.new _) room
@@ -215,7 +217,7 @@ theorem total_of_reach (reach : Reachability) (p : store.Policy) (g : policy.Gra
   · exact ⟨rfl, bad⟩
   · exact ⟨metadata, by simpa [names] using seq, safe⟩
 
-theorem exact_of_reach (reach : Reachability) (p : store.Policy) (g : policy.Grant)
+theorem exact_of_reach (reach : Reachability) (p : policy.document.Policy) (g : policy.Grant)
     (cred : policy.Ceiling) (catalog : descriptor.Catalog) (id : Std.Usize) (reply : Checked policy.Rule) :
     policy.expand.Policy.expand p catalog g cred id = .ok reply ↔
       Meaning p g cred catalog id reply := by

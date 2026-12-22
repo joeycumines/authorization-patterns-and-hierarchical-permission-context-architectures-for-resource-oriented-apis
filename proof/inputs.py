@@ -94,6 +94,8 @@ def calls(node):
 # definition with a matching name happens to be in scope.
 EXTERNALS = {
     "alloc::slice::_": {"to_vec"},
+    "alloc::string::_": {"as_bytes", "as_str", "clone", "deref", "eq", "ne", "from",
+                         "from_utf8", "is_empty", "len", "new", "push_str"},
     "alloc::vec::_": {"deref", "clone", "new", "is_empty", "len", "push", "pop",
                       "extend_from_slice", "index", "index_mut"},
     "core::array::_": {"as_slice"},
@@ -104,10 +106,12 @@ EXTERNALS = {
     "core::iter::traits::collect::_": {"into_iter"},
     "core::option::_": {"as_ref", "clone", "is_some", "is_none"},
     "core::result::_": {"branch", "from_residual"},
-    "core::slice::_": {"len", "is_empty", "iter", "split_at"},
+    "core::slice::_": {"len", "is_empty", "iter", "split_at", "contains"},
     "core::slice::index::_": {"index", "index_mut"},
     "core::slice::iter::_": {"into_iter", "next"},
-    "core::str::_": {"as_bytes"},
+    "core::str::_": {"as_bytes", "is_empty", "len", "split_at"},
+    "core::str::traits::_": {"eq"},
+    "core::str::converts": {"from_utf8"},
 }
 
 
@@ -140,10 +144,10 @@ def element(ty, layouts, crate=None):
         elems = [element(arg, layouts, crate) for arg in args]
         parts = tuple(e[0] for e in elems)
         known = {
-            ("authz::name::Text", "bool"): (32, 8),
-            ("authz::name::Text", "i32"): (32, 8),
-            ("usize", "authz::policy::Fault"): (16, 8),
-            ("usize", "authz::server::Status"): (136, 8),
+            ("alloc::string::String", "bool"): (32, 8),
+            ("alloc::string::String", "i32"): (32, 8),
+            ("authz::policy::Evaluation", "authz::policy::Fault"): (240, 8),
+            ("usize", "authz::server::Status"): (128, 8),
         }
         if parts in known:
             size, align = known[parts]
@@ -300,9 +304,13 @@ def check(out):
     # Numeric instantiations used in Storage.lean. Changing the physical
     # representation requires revisiting the corresponding growth proofs.
     expected = {
-        "authz::wire::Field": (32, 8), "authz::name::Text": (24, 8),
-        "authz::store::Role": (48, 8), "authz::store::Assignment": (144, 8),
-        "authz::policy::Grant": (112, 8), "authz::policy::Rule": (112, 8),
+        "authz::wire::Field": (32, 8), "authz::name::Name": (48, 8),
+        "authz::server::Status": (120, 8),
+        "authz::policy::Evaluation": (232, 8),
+        "authz::server::ItemFailure": (104, 8),
+        "authz::policy::document::Role": (48, 8),
+        "authz::policy::document::Assignment": (168, 8),
+        "authz::policy::Grant": (136, 8), "authz::policy::Rule": (136, 8),
     }
     types = local(crate, "type_decls")
     for tid, decl in types.items():
@@ -324,11 +332,21 @@ def check(out):
         print("type\tsize\talignment", file=table)
         for layout in sorted(layouts.values()):
             print(*layout, sep="\t", file=table)
+    # String is external, but its allocator-backed representation occurs
+    # as a collection element. Require both LLBC and layouts.rs to agree.
+    for tid, decl in enumerate(crate["type_decls"]):
+        if decl is None or path(decl["item_meta"]["name"]) != "alloc::string::String":
+            continue
+        [layout] = decl["layout"]
+        size = constant_size(layout["value"]["size"])
+        align = constant_size(layout["value"]["align"])
+        require((size, align) == (24, 8), "String layout changed")
+        layouts[tid] = "alloc::string::String", size, align
     operations(out, crate, functions, mapping, layouts)
     print(f"{len(functions) - len(glue) - len(promoted)} functions, {len(layouts)} concrete types, "
           f"{len(impls) - len(destruct)} trait implementations")
     print(f"Model review: {len(glue)} drop bodies; {len(globals_)} promoted constants "
-          f"({len(promoted)} initializer bodies); erased aliases: {len(types) - len(layouts)}")
+          f"({len(promoted)} initializer bodies); erased aliases: {len(types.keys() - layouts.keys())}")
 
 
 if __name__ == "__main__":

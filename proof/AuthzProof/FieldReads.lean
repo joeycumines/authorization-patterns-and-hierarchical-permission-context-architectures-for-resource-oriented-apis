@@ -56,18 +56,18 @@ theorem then_exists {M : α → Prop} {a : α} {R : α → Ans β → Prop} (h :
     · cases h
   · exact fun r => .inl ⟨a, ⟨a, h, rfl⟩, r⟩
 
-theorem group_past (groups : Slice Text) (n : Std.U64) : n ≥ UScalar.cast .U64 (Slice.len groups) ↔ groups.val.length ≤ n.val := by
-  have e : (UScalar.cast .U64 (Slice.len groups)).val = groups.val.length :=
-    UScalar.cast_val_of_lt _ (Nat.lt_of_lt_of_le groups.bound (by decide))
+theorem group_past (groups : Slice Str) (n : Std.U64) : n ≥ UScalar.cast .U64 (Slice.len groups) ↔ groups.val.length ≤ n.val := by
+  have e : (UScalar.cast .U64 (Slice.len groups)).val = groups.val.length := by
+    rw [UScalar.cast_val_of_lt _ (by rw [Slice.len_val]; exact Nat.lt_of_lt_of_le groups.bound (by decide)),Slice.len_val]
   rw [← e]; exact Iff.rfl
 
-theorem group_known {r : Record} {groups : Slice Text} {n} (hi : integerVal r (tag 9) = some n) (inside : ¬ groups.val.length ≤ n.val)
-    (k : Option Text → Result γ) :
+theorem group_known {r : Record} {groups : Slice Str} {n} (hi : integerVal r (tag 9) = some n) (inside : ¬ groups.val.length ≤ n.val)
+    (k : Option Str → Result γ) :
     (if (numberVal r (tag 17) != (⟨0, by decide⟩ : Std.U64)) = true then (do let o ← Result.ok none; k o)
       else (do
         let i ← lift (UScalar.cast .Usize n)
         let t ← Slice.index_usize groups i
-        let t ← name.Text.Insts.CoreCloneClone.clone t
+        let t ← alloc.string.String.clone t
         let o ← Result.ok (some t)
         k o)) = k (group r groups.val) := by
   by_cases made : numberVal r (tag 17) = (⟨0, by decide⟩ : Std.U64)
@@ -94,8 +94,9 @@ macro "field_json" : tactic => `(tactic| (
   refine known e10 (pick_iff h10 (fun _ => ?_) fun _ => ?_)
   · refine tries (string_gives r _) (fun json _ => ?_) (by passes)
     field_done
-  · obtain ⟨json, ej, mj⟩ := SchemaDecodeExact.json_name_total name
-    refine (known ej ?_).same fun b => by rw [then_exists mj fun b m => Slice.val_inj (m.unique mj)]
+  · obtain ⟨json, ej, mj⟩ := SchemaDecodeExact.json_name_total name nameValid
+    refine known (show alloc.string.String.deref name = .ok name from rfl) ?_
+    refine (known ej ?_).same fun b => by rw [then_exists mj fun b m => NameParse.str_ext (m.unique mj)]
     field_done))
 
 set_option hygiene false in
@@ -141,12 +142,17 @@ macro "field_tail" : tactic => `(tactic| (
       rw [pick_false fun h => made h.1]
       field_group))
 
-theorem field_gives (base) (groups : Slice Text) (proto3 extension) {r : Record} (fit : Fit r) :
+theorem field_gives (base) (groups : Slice Str) (proto3 extension) {r : Record} (fit : Fit r) :
     Gives Eq (descriptor.schema.fields.Column.read r base groups proto3 extension) (FieldDecl base groups.val proto3 extension r) := by
   obtain ⟨l, hl, -⟩ := label_known r
   obtain ⟨b7, e7, h7⟩ := has_known r (tag 7)
   obtain ⟨b2, e2, h2⟩ := has_known r (tag 2)
-  refine tries (local_gives r) (fun name _ => ?_) (by passes)
+  refine tries (local_gives r) (fun name localName => ?_) (by passes)
+  have nameValid : Utf8Valid name.bytes.val := by
+    cases localName with
+    | checked read same check =>
+      cases check with
+      | valid _ => rw [← same]; exact Record.StringMeaning.valid read
   refine known (number_known r _) (known (integer_known r _) ?_)
   open_join k1
   refine becomes (y := k1 l) ?_ ?_

@@ -1,6 +1,7 @@
 module
 public import AuthzProof.StandardReadsShape
 public import AuthzProof.CombineReads
+public import AuthzProof.GuardReads
 
 /-! The shape of an RPC name: which resource it acts on, and how.
 
@@ -25,18 +26,18 @@ def rank : descriptor.Standard → Nat
   | .BatchUpdate => 7
   | .BatchDelete => 8
 
-/-- The RPC name `n` spells operation `op` on resource `r`. The singular forms spell the noun.
-    The list and batch forms spell the plural with its first letter capitalized (`Text::title`). -/
+/-- The RPC name matches a noun for singular verbs, a plural for List
+    and batch verbs. Neither an empty noun nor partial spelling is a match. -/
 def Spells (r : descriptor.Resource) : descriptor.Standard → List Std.U8 → Prop
-  | .Get, n => n = ascii "Get" ++ r.noun.val
-  | .List, n => ∃ t, Titled r.plural.val t ∧ n = ascii "List" ++ t
-  | .Create, n => n = ascii "Create" ++ r.noun.val
-  | .Update, n => n = ascii "Update" ++ r.noun.val
-  | .Delete, n => n = ascii "Delete" ++ r.noun.val
-  | .BatchGet, n => ∃ t, Titled r.plural.val t ∧ n = ascii "BatchGet" ++ t
-  | .BatchCreate, n => ∃ t, Titled r.plural.val t ∧ n = ascii "BatchCreate" ++ t
-  | .BatchUpdate, n => ∃ t, Titled r.plural.val t ∧ n = ascii "BatchUpdate" ++ t
-  | .BatchDelete, n => ∃ t, Titled r.plural.val t ∧ n = ascii "BatchDelete" ++ t
+  | .Get, n => Spelling n pb%"Get" r.noun
+  | .List, n => Spelling n pb%"List" r.plural
+  | .Create, n => Spelling n pb%"Create" r.noun
+  | .Update, n => Spelling n pb%"Update" r.noun
+  | .Delete, n => Spelling n pb%"Delete" r.noun
+  | .BatchGet, n => Spelling n pb%"BatchGet" r.plural
+  | .BatchCreate, n => Spelling n pb%"BatchCreate" r.plural
+  | .BatchUpdate, n => Spelling n pb%"BatchUpdate" r.plural
+  | .BatchDelete, n => Spelling n pb%"BatchDelete" r.plural
 
 /-- The operation `n` takes on `r` when `r` is the first resource it names: the earliest
     operation in reading order that it spells. -/
@@ -56,164 +57,60 @@ def ShapeFrom (n : List Std.U8) : List descriptor.Resource → Nat →
       (∃ (i : Std.Usize) (op : descriptor.Standard), i.val = k ∧ First r n op ∧ o = .Ok (i, op)) ∨
         (Silent r n ∧ ShapeFrom n rs (k + 1) o)
 
-/-! ## Two names that the rules agree on -/
+open scoped Classical
 
-/-- The plural's title is unique, so a spelling through any title of it is the spelling through
-    `Text::title`. -/
-theorem titled_unique {raw a b : List Std.U8} (ha : Titled raw a) (hb : Titled raw b) : a = b := by
-  cases raw with
-  | nil => exact ha.trans hb.symm
-  | cons x xs =>
-    obtain ⟨y, rfl, cy⟩ := ha
-    obtain ⟨z, hz, cz⟩ := hb
-    have hyz : y = z := by
-      by_cases h : 97 ≤ x.val ∧ x.val ≤ 122
-      · rw [ite_eq_left h] at cy cz
-        exact UScalar.val_inj (by omega)
-      · rw [ite_eq_right h] at cy cz
-        exact cy.trans cz.symm
-    subst hyz
-    rw [hz]
-
-theorem spells_list_iff (r : descriptor.Resource) (t : name.Text)
-    (tit : Titled r.plural.val t.val) (n : List Std.U8) :
-    Spells r .List n ↔ n = ascii "List" ++ t.val := by
-  constructor
-  · rintro ⟨u, tu, rfl⟩
-    rw [titled_unique tu tit]
-  · intro h; exact ⟨t.val, tit, h⟩
-
-theorem spells_batch_get_iff (r : descriptor.Resource) (t : name.Text)
-    (tit : Titled r.plural.val t.val) (n : List Std.U8) :
-    Spells r .BatchGet n ↔ n = ascii "BatchGet" ++ t.val := by
-  constructor
-  · rintro ⟨u, tu, rfl⟩
-    rw [titled_unique tu tit]
-  · intro h; exact ⟨t.val, tit, h⟩
-
-theorem spells_batch_create_iff (r : descriptor.Resource) (t : name.Text)
-    (tit : Titled r.plural.val t.val) (n : List Std.U8) :
-    Spells r .BatchCreate n ↔ n = ascii "BatchCreate" ++ t.val := by
-  constructor
-  · rintro ⟨u, tu, rfl⟩
-    rw [titled_unique tu tit]
-  · intro h; exact ⟨t.val, tit, h⟩
-
-theorem spells_batch_update_iff (r : descriptor.Resource) (t : name.Text)
-    (tit : Titled r.plural.val t.val) (n : List Std.U8) :
-    Spells r .BatchUpdate n ↔ n = ascii "BatchUpdate" ++ t.val := by
-  constructor
-  · rintro ⟨u, tu, rfl⟩
-    rw [titled_unique tu tit]
-  · intro h; exact ⟨t.val, tit, h⟩
-
-theorem spells_batch_delete_iff (r : descriptor.Resource) (t : name.Text)
-    (tit : Titled r.plural.val t.val) (n : List Std.U8) :
-    Spells r .BatchDelete n ↔ n = ascii "BatchDelete" ++ t.val := by
-  constructor
-  · rintro ⟨u, tu, rfl⟩
-    rw [titled_unique tu tit]
-  · intro h; exact ⟨t.val, tit, h⟩
-
-/-! ## One step of the scan: a name check, then the next -/
-
-/-- A text built from a literal prefix and a noun, compared with the RPC name. The check
-    continues with `K` on the answer. -/
-theorem name_check {α : Type} (pre : Str) (noun rpc : name.Text) (K : Bool → Result α)
-    (room : pre.bytes.val.length + noun.val.length < UScalarTy.Usize.size) :
-    (name.Text.Insts.CoreConvertFromShared0Str.from pre >>= fun t =>
-      name.Text.join t (Str.ofBytes []) noun >>= fun t1 =>
-      name.Text.Insts.CoreCmpPartialEqText.eq rpc t1 >>= K) =
-    K (decide (rpc.val = pre.bytes.val ++ noun.val)) := by
-  have sep : (Str.ofBytes []).bytes.val = [] := rfl
-  obtain ⟨out, run, val⟩ := AuthzProof.Text.join pre.bytes (Str.ofBytes []) noun
-    (by rw [sep]; simpa using room)
-  rw [textFrom]
-  simp only [bind_ok]
-  rw [run]
-  simp only [bind_ok]
-  rw [AuthzProof.textEquality]
-  simp only [bind_ok]
-  have hv : out.val = pre.bytes.val ++ noun.val := by rw [val, sep]; simp
-  congr 1
-  apply decide_eq_decide.mpr
-  constructor
-  · rintro rfl; exact hv
-  · intro h; exact Slice.val_inj (h.trans hv.symm)
-
-/-- One resource's turn: the if-chain of the nine checks, then the next index. -/
 theorem body_chain (rpc : descriptor.schema.Rpc) (rs : Slice descriptor.Resource) (i : Std.Usize)
     (r : descriptor.Resource) (hat : rs.val[i.val]? = some r)
-    (room : r.noun.val.length + 11 < UScalarTy.Usize.size ∧
-      r.plural.val.length + 11 < UScalarTy.Usize.size) :
-    ∃ (t3 : name.Text) (j : Std.Usize), Titled r.plural.val t3.val ∧ j.val = i.val + 1 ∧
+    (room : r.noun.bytes.val.length + 11 < UScalarTy.Usize.size ∧
+      r.plural.bytes.val.length + 11 < UScalarTy.Usize.size) :
+    ∃ j : Std.Usize, j.val = i.val + 1 ∧
       descriptor.register.read_shape_loop.body rpc rs i = .ok
-        (if rpc.name.val = ascii "Get" ++ r.noun.val then
+        (if Spells r .Get rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Get)) else
-         if rpc.name.val = ascii "List" ++ t3.val then
+         if Spells r .List rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.List)) else
-         if rpc.name.val = ascii "Create" ++ r.noun.val then
+         if Spells r .Create rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Create)) else
-         if rpc.name.val = ascii "Update" ++ r.noun.val then
+         if Spells r .Update rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Update)) else
-         if rpc.name.val = ascii "Delete" ++ r.noun.val then
+         if Spells r .Delete rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Delete)) else
-         if rpc.name.val = ascii "BatchGet" ++ t3.val then
+         if Spells r .BatchGet rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchGet)) else
-         if rpc.name.val = ascii "BatchCreate" ++ t3.val then
+         if Spells r .BatchCreate rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchCreate)) else
-         if rpc.name.val = ascii "BatchUpdate" ++ t3.val then
+         if Spells r .BatchUpdate rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchUpdate)) else
-         if rpc.name.val = ascii "BatchDelete" ++ t3.val then
+         if Spells r .BatchDelete rpc.name.bytes.val then
             ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchDelete)) else
          ControlFlow.cont j) := by
-  obtain ⟨t3, ht3, tit, tlen⟩ := title_exact r.plural
-  have lt : i.val < rs.val.length := (List.getElem?_eq_some_iff.mp hat).1
-  have bound := rs.bound
-  have jroom : i.val + 1 < UScalarTy.Usize.size := by omega
-  refine ⟨t3, ⟨i.val + 1, jroom⟩, tit, rfl, ?_⟩
-  have idx : Slice.index_usize rs i = .ok r := index_known hat
-  have adv : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok (⟨i.val + 1, jroom⟩ : Std.Usize) :=
-    advance_known i ⟨i.val + 1, jroom⟩ rfl
-  have pg : (Str.ofBytes [71, 101, 116]).bytes.val = ascii "Get" := rfl
-  have pl : (Str.ofBytes [76, 105, 115, 116]).bytes.val = ascii "List" := rfl
-  have pc : (Str.ofBytes [67, 114, 101, 97, 116, 101]).bytes.val = ascii "Create" := rfl
-  have pu : (Str.ofBytes [85, 112, 100, 97, 116, 101]).bytes.val = ascii "Update" := rfl
-  have pd : (Str.ofBytes [68, 101, 108, 101, 116, 101]).bytes.val = ascii "Delete" := rfl
-  have pbg : (Str.ofBytes [66, 97, 116, 99, 104, 71, 101, 116]).bytes.val = ascii "BatchGet" := rfl
-  have pbc : (Str.ofBytes [66, 97, 116, 99, 104, 67, 114, 101, 97, 116, 101]).bytes.val
-      = ascii "BatchCreate" := rfl
-  have pbu : (Str.ofBytes [66, 97, 116, 99, 104, 85, 112, 100, 97, 116, 101]).bytes.val
-      = ascii "BatchUpdate" := rfl
-  have pbd : (Str.ofBytes [66, 97, 116, 99, 104, 68, 101, 108, 101, 116, 101]).bytes.val
-      = ascii "BatchDelete" := rfl
-  unfold descriptor.register.read_shape_loop.body
-  rw [ite_eq_left (show i < Slice.len rs from lt)]
-  rw [idx]
-  simp only [bind_ok]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [71, 101, 116]).bytes.val.length = 3 := rfl; omega)]
-  simp only [decide_eq_true_eq, pg]
-  rw [ht3]
-  simp only [bind_ok]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [76, 105, 115, 116]).bytes.val.length = 4 := rfl; omega)]
-  simp only [decide_eq_true_eq, pl]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [67, 114, 101, 97, 116, 101]).bytes.val.length = 6 := rfl; omega)]
-  simp only [decide_eq_true_eq, pc]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [85, 112, 100, 97, 116, 101]).bytes.val.length = 6 := rfl; omega)]
-  simp only [decide_eq_true_eq, pu]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [68, 101, 108, 101, 116, 101]).bytes.val.length = 6 := rfl; omega)]
-  simp only [decide_eq_true_eq, pd]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [66, 97, 116, 99, 104, 71, 101, 116]).bytes.val.length = 8 := rfl; omega)]
-  simp only [decide_eq_true_eq, pbg]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [66, 97, 116, 99, 104, 67, 114, 101, 97, 116, 101]).bytes.val.length = 11 := rfl; omega)]
-  simp only [decide_eq_true_eq, pbc]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [66, 97, 116, 99, 104, 85, 112, 100, 97, 116, 101]).bytes.val.length = 11 := rfl; omega)]
-  simp only [decide_eq_true_eq, pbu]
-  rw [name_check _ _ _ _ (by have : (Str.ofBytes [66, 97, 116, 99, 104, 68, 101, 108, 101, 116, 101]).bytes.val.length = 11 := rfl; omega)]
-  simp only [decide_eq_true_eq, pbd]
-  rw [adv]
-  simp only [bind_ok]
-  repeat' (first | rfl | split)
+  obtain ⟨lt,eq⟩ := List.getElem?_eq_some_iff.mp hat
+  let j : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt lt rs.bound⟩
+  refine ⟨j,rfl,?_⟩
+  have idx : Slice.index_usize rs i = .ok r := by rw [Slice.index_usize_of_lt rs i lt,eq]
+  have test0 := spells_exact rpc.name pb%"Get" r.noun
+    (by change 3 + _ < _; omega)
+  have test1 := spells_exact rpc.name pb%"List" r.plural
+    (by change 4 + _ < _; omega)
+  have test2 := spells_exact rpc.name pb%"Create" r.noun
+    (by change 6 + _ < _; omega)
+  have test3 := spells_exact rpc.name pb%"Update" r.noun
+    (by change 6 + _ < _; omega)
+  have test4 := spells_exact rpc.name pb%"Delete" r.noun
+    (by change 6 + _ < _; omega)
+  have test5 := spells_exact rpc.name pb%"BatchGet" r.plural
+    (by change 8 + _ < _; omega)
+  have test6 := spells_exact rpc.name pb%"BatchCreate" r.plural
+    (by change 11 + _ < _; omega)
+  have test7 := spells_exact rpc.name pb%"BatchUpdate" r.plural
+    (by change 11 + _ < _; omega)
+  have test8 := spells_exact rpc.name pb%"BatchDelete" r.plural
+    (by change 11 + _ < _; omega)
+  simp only [descriptor.register.read_shape_loop.body,ite_eq_left (show i < Slice.len rs from ShapeBound.below.mpr lt),
+    idx,bind_ok,alloc.string.String.deref,alloc.string.String.as_str,advance_known i j rfl,
+    test0,test1,test2,test3,test4,test5,test6,test7,test8,Spells]
+  repeat' first | rfl | split
+  all_goals grind
 
 /-! ## Facts about the scan -/
 
@@ -260,14 +157,14 @@ theorem shape_silent {r : descriptor.Resource} {n : List Std.U8} {xs : List desc
     exact Or.inr ⟨sil, h⟩
 
 /-- The scan from index `i` over the suffix `xs` of `rs`, with enough fuel, gives exactly
-    `ShapeFrom`. The room hypotheses bound every resource's text so each title and join fits. -/
+    `ShapeFrom`. The room hypotheses bound every resource's text so each verb plus suffix length fits. -/
 theorem shape_from (rpc : descriptor.schema.Rpc) (rs : Slice descriptor.Resource)
-    (room : ∀ r ∈ rs.val, r.noun.val.length + 11 < UScalarTy.Usize.size ∧
-      r.plural.val.length + 11 < UScalarTy.Usize.size) :
+    (room : ∀ r ∈ rs.val, r.noun.bytes.val.length + 11 < UScalarTy.Usize.size ∧
+      r.plural.bytes.val.length + 11 < UScalarTy.Usize.size) :
     ∀ (xs : List descriptor.Resource) (i : Std.Usize) (fuel : Nat),
       i.val + xs.length = rs.val.length → rs.val.drop i.val = xs → xs.length < fuel →
       Gives Eq (iterate (descriptor.register.read_shape_loop.body rpc rs) fuel i)
-        (ShapeFrom rpc.name.val xs i.val) := by
+        (ShapeFrom rpc.name.bytes.val xs i.val) := by
   intro xs
   induction xs with
   | nil =>
@@ -277,7 +174,7 @@ theorem shape_from (rpc : descriptor.schema.Rpc) (rs : Slice descriptor.Resource
     | succ fuel =>
       have eq : i.val = rs.val.length := by simpa using len
       have no : ¬ (i < Slice.len rs) := fun h => by
-        have h' : i.val < rs.val.length := h
+        have h' : i.val < rs.val.length := ShapeBound.below.mp h
         omega
       have out : descriptor.register.read_shape_loop.body rpc rs i =
           .ok (ControlFlow.done (core.result.Result.Err descriptor.RegistrationError.InvalidMethodShape)) := by
@@ -296,78 +193,74 @@ theorem shape_from (rpc : descriptor.schema.Rpc) (rs : Slice descriptor.Resource
         rw [hdrop] at h
         rw [List.getElem?_eq_getElem lt, ← (List.cons.inj h).1]
       have mem : r ∈ rs.val := List.mem_of_getElem? hat
-      obtain ⟨t3, j, tit, hj, hbody⟩ := body_chain rpc rs i r hat (room r mem)
-      have sp1 : Spells r .Get rpc.name.val ↔ rpc.name.val = ascii "Get" ++ r.noun.val := Iff.rfl
-      have sp2 : Spells r .List rpc.name.val ↔ rpc.name.val = ascii "List" ++ t3.val :=
-        spells_list_iff r t3 tit rpc.name.val
-      have sp3 : Spells r .Create rpc.name.val ↔ rpc.name.val = ascii "Create" ++ r.noun.val := Iff.rfl
-      have sp4 : Spells r .Update rpc.name.val ↔ rpc.name.val = ascii "Update" ++ r.noun.val := Iff.rfl
-      have sp5 : Spells r .Delete rpc.name.val ↔ rpc.name.val = ascii "Delete" ++ r.noun.val := Iff.rfl
-      have sp6 : Spells r .BatchGet rpc.name.val ↔ rpc.name.val = ascii "BatchGet" ++ t3.val :=
-        spells_batch_get_iff r t3 tit rpc.name.val
-      have sp7 : Spells r .BatchCreate rpc.name.val ↔ rpc.name.val = ascii "BatchCreate" ++ t3.val :=
-        spells_batch_create_iff r t3 tit rpc.name.val
-      have sp8 : Spells r .BatchUpdate rpc.name.val ↔ rpc.name.val = ascii "BatchUpdate" ++ t3.val :=
-        spells_batch_update_iff r t3 tit rpc.name.val
-      have sp9 : Spells r .BatchDelete rpc.name.val ↔ rpc.name.val = ascii "BatchDelete" ++ t3.val :=
-        spells_batch_delete_iff r t3 tit rpc.name.val
-      by_cases h1 : rpc.name.val = ascii "Get" ++ r.noun.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Get))) := by
-          rw [hbody, ite_eq_left h1]
-        have fst : First r rpc.name.val descriptor.Standard.Get :=
-          ⟨(sp1).mpr h1, fun op' => match op' with | descriptor.Standard.Get => fun hr => absurd hr (by decide) | descriptor.Standard.List => fun hr => absurd hr (by decide) | descriptor.Standard.Create => fun hr => absurd hr (by decide) | descriptor.Standard.Update => fun hr => absurd hr (by decide) | descriptor.Standard.Delete => fun hr => absurd hr (by decide) | descriptor.Standard.BatchGet => fun hr => absurd hr (by decide) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h2 : rpc.name.val = ascii "List" ++ t3.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.List))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_left h2]
-        have fst : First r rpc.name.val descriptor.Standard.List :=
-          ⟨(sp2).mpr h2, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun hr => absurd hr (by decide) | descriptor.Standard.Create => fun hr => absurd hr (by decide) | descriptor.Standard.Update => fun hr => absurd hr (by decide) | descriptor.Standard.Delete => fun hr => absurd hr (by decide) | descriptor.Standard.BatchGet => fun hr => absurd hr (by decide) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h3 : rpc.name.val = ascii "Create" ++ r.noun.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Create))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_left h3]
-        have fst : First r rpc.name.val descriptor.Standard.Create :=
-          ⟨(sp3).mpr h3, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun hr => absurd hr (by decide) | descriptor.Standard.Update => fun hr => absurd hr (by decide) | descriptor.Standard.Delete => fun hr => absurd hr (by decide) | descriptor.Standard.BatchGet => fun hr => absurd hr (by decide) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h4 : rpc.name.val = ascii "Update" ++ r.noun.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Update))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_left h4]
-        have fst : First r rpc.name.val descriptor.Standard.Update :=
-          ⟨(sp4).mpr h4, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun _ s => h3 (sp3.mp s) | descriptor.Standard.Update => fun hr => absurd hr (by decide) | descriptor.Standard.Delete => fun hr => absurd hr (by decide) | descriptor.Standard.BatchGet => fun hr => absurd hr (by decide) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h5 : rpc.name.val = ascii "Delete" ++ r.noun.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.Delete))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4, ite_eq_left h5]
-        have fst : First r rpc.name.val descriptor.Standard.Delete :=
-          ⟨(sp5).mpr h5, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun _ s => h3 (sp3.mp s) | descriptor.Standard.Update => fun _ s => h4 (sp4.mp s) | descriptor.Standard.Delete => fun hr => absurd hr (by decide) | descriptor.Standard.BatchGet => fun hr => absurd hr (by decide) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h6 : rpc.name.val = ascii "BatchGet" ++ t3.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchGet))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4, ite_eq_right h5, ite_eq_left h6]
-        have fst : First r rpc.name.val descriptor.Standard.BatchGet :=
-          ⟨(sp6).mpr h6, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun _ s => h3 (sp3.mp s) | descriptor.Standard.Update => fun _ s => h4 (sp4.mp s) | descriptor.Standard.Delete => fun _ s => h5 (sp5.mp s) | descriptor.Standard.BatchGet => fun hr => absurd hr (by decide) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h7 : rpc.name.val = ascii "BatchCreate" ++ t3.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchCreate))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4, ite_eq_right h5, ite_eq_right h6, ite_eq_left h7]
-        have fst : First r rpc.name.val descriptor.Standard.BatchCreate :=
-          ⟨(sp7).mpr h7, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun _ s => h3 (sp3.mp s) | descriptor.Standard.Update => fun _ s => h4 (sp4.mp s) | descriptor.Standard.Delete => fun _ s => h5 (sp5.mp s) | descriptor.Standard.BatchGet => fun _ s => h6 (sp6.mp s) | descriptor.Standard.BatchCreate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h8 : rpc.name.val = ascii "BatchUpdate" ++ t3.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchUpdate))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4, ite_eq_right h5, ite_eq_right h6, ite_eq_right h7, ite_eq_left h8]
-        have fst : First r rpc.name.val descriptor.Standard.BatchUpdate :=
-          ⟨(sp8).mpr h8, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun _ s => h3 (sp3.mp s) | descriptor.Standard.Update => fun _ s => h4 (sp4.mp s) | descriptor.Standard.Delete => fun _ s => h5 (sp5.mp s) | descriptor.Standard.BatchGet => fun _ s => h6 (sp6.mp s) | descriptor.Standard.BatchCreate => fun _ s => h7 (sp7.mp s) | descriptor.Standard.BatchUpdate => fun hr => absurd hr (by decide) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      by_cases h9 : rpc.name.val = ascii "BatchDelete" ++ t3.val
-      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.done (core.result.Result.Ok (i, descriptor.Standard.BatchDelete))) := by
-          rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4, ite_eq_right h5, ite_eq_right h6, ite_eq_right h7, ite_eq_right h8, ite_eq_left h9]
-        have fst : First r rpc.name.val descriptor.Standard.BatchDelete :=
-          ⟨(sp9).mpr h9, fun op' => match op' with | descriptor.Standard.Get => fun _ s => h1 (sp1.mp s) | descriptor.Standard.List => fun _ s => h2 (sp2.mp s) | descriptor.Standard.Create => fun _ s => h3 (sp3.mp s) | descriptor.Standard.Update => fun _ s => h4 (sp4.mp s) | descriptor.Standard.Delete => fun _ s => h5 (sp5.mp s) | descriptor.Standard.BatchGet => fun _ s => h6 (sp6.mp s) | descriptor.Standard.BatchCreate => fun _ s => h7 (sp7.mp s) | descriptor.Standard.BatchUpdate => fun _ s => h8 (sp8.mp s) | descriptor.Standard.BatchDelete => fun hr => absurd hr (by decide)⟩
-        exact ⟨_, _, iterate_done hv, rfl, fun b => shape_hit fst b⟩
-      have sil : Silent r rpc.name.val := fun op => match op with | descriptor.Standard.Get => fun s => h1 (sp1.mp s) | descriptor.Standard.List => fun s => h2 (sp2.mp s) | descriptor.Standard.Create => fun s => h3 (sp3.mp s) | descriptor.Standard.Update => fun s => h4 (sp4.mp s) | descriptor.Standard.Delete => fun s => h5 (sp5.mp s) | descriptor.Standard.BatchGet => fun s => h6 (sp6.mp s) | descriptor.Standard.BatchCreate => fun s => h7 (sp7.mp s) | descriptor.Standard.BatchUpdate => fun s => h8 (sp8.mp s) | descriptor.Standard.BatchDelete => fun s => h9 (sp9.mp s)
+      obtain ⟨j,hj,hbody⟩ := body_chain rpc rs i r hat (room r mem)
+      by_cases h0 : Spells r .Get rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.Get))) := by
+          rw [hbody,ite_eq_left h0]
+        have hit : First r rpc.name.bytes.val .Get := by
+          refine ⟨h0,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h1 : Spells r .List rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.List))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_left h1]
+        have hit : First r rpc.name.bytes.val .List := by
+          refine ⟨h1,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h2 : Spells r .Create rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.Create))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_left h2]
+        have hit : First r rpc.name.bytes.val .Create := by
+          refine ⟨h2,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h3 : Spells r .Update rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.Update))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_left h3]
+        have hit : First r rpc.name.bytes.val .Update := by
+          refine ⟨h3,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h4 : Spells r .Delete rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.Delete))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_right h3,ite_eq_left h4]
+        have hit : First r rpc.name.bytes.val .Delete := by
+          refine ⟨h4,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h5 : Spells r .BatchGet rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.BatchGet))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_right h3,ite_eq_right h4,ite_eq_left h5]
+        have hit : First r rpc.name.bytes.val .BatchGet := by
+          refine ⟨h5,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h6 : Spells r .BatchCreate rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.BatchCreate))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_right h3,ite_eq_right h4,ite_eq_right h5,ite_eq_left h6]
+        have hit : First r rpc.name.bytes.val .BatchCreate := by
+          refine ⟨h6,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h7 : Spells r .BatchUpdate rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.BatchUpdate))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_right h3,ite_eq_right h4,ite_eq_right h5,ite_eq_right h6,ite_eq_left h7]
+        have hit : First r rpc.name.bytes.val .BatchUpdate := by
+          refine ⟨h7,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      by_cases h8 : Spells r .BatchDelete rpc.name.bytes.val
+      · have hv : descriptor.register.read_shape_loop.body rpc rs i = .ok (.done (.Ok (i,.BatchDelete))) := by
+          rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_right h3,ite_eq_right h4,ite_eq_right h5,ite_eq_right h6,ite_eq_right h7,ite_eq_left h8]
+        have hit : First r rpc.name.bytes.val .BatchDelete := by
+          refine ⟨h8,fun op less => ?_⟩
+          cases op <;> first | assumption | exact absurd less (by decide)
+        exact ⟨_,_,iterate_done hv,rfl,fun b => shape_hit hit b⟩
+      have sil : Silent r rpc.name.bytes.val := by intro op; cases op <;> assumption
       have hc : descriptor.register.read_shape_loop.body rpc rs i = .ok (ControlFlow.cont j) := by
-        rw [hbody, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4, ite_eq_right h5, ite_eq_right h6, ite_eq_right h7, ite_eq_right h8, ite_eq_right h9]
+        rw [hbody,ite_eq_right h0,ite_eq_right h1,ite_eq_right h2,ite_eq_right h3,ite_eq_right h4,
+            ite_eq_right h5,ite_eq_right h6,ite_eq_right h7,ite_eq_right h8]
       rw [iterate_step hc]
       have dd : rs.val.drop j.val = xs := by
         have h := List.drop_eq_getElem_cons lt
@@ -375,16 +268,16 @@ theorem shape_from (rpc : descriptor.schema.Rpc) (rs : Slice descriptor.Resource
         rw [hj]
         exact (List.cons.inj h).2.symm
       obtain ⟨c, b, e, v, q⟩ := ih j fuel (by omega) dd (by omega)
-      have hq : ∀ b', ShapeFrom rpc.name.val xs j.val b' ↔ ShapeFrom rpc.name.val xs (i.val + 1) b' :=
+      have hq : ∀ b', ShapeFrom rpc.name.bytes.val xs j.val b' ↔ ShapeFrom rpc.name.bytes.val xs (i.val + 1) b' :=
         fun b' => by rw [hj]
       exact ⟨c, b, e, v, fun b' => (shape_silent sil b').trans ((hq b').symm.trans (q b'))⟩
 
 /-- The shape of an RPC name over the whole resource list, as `read_shape` returns it. The driver
     starts at index zero with `Usize.size - 0` fuel, which is more than the list length. -/
 theorem read_shape_gives (rpc : descriptor.schema.Rpc) (rs : Slice descriptor.Resource)
-    (room : ∀ r ∈ rs.val, r.noun.val.length + 11 < UScalarTy.Usize.size ∧
-      r.plural.val.length + 11 < UScalarTy.Usize.size) :
-    Gives Eq (descriptor.register.read_shape rpc rs) (ShapeFrom rpc.name.val rs.val 0) := by
+    (room : ∀ r ∈ rs.val, r.noun.bytes.val.length + 11 < UScalarTy.Usize.size ∧
+      r.plural.bytes.val.length + 11 < UScalarTy.Usize.size) :
+    Gives Eq (descriptor.register.read_shape rpc rs) (ShapeFrom rpc.name.bytes.val rs.val 0) := by
   have bound := rs.bound
   have drop0 : rs.val.drop (⟨0, by decide⟩ : Std.Usize).val = rs.val := by simp
   have len0 : (⟨0, by decide⟩ : Std.Usize).val + rs.val.length = rs.val.length := by simp

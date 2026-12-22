@@ -1,11 +1,12 @@
 //! Review descriptor changes against the roles that will actually be deployed.
 //! This compares selectors, not a particular principal's scoped assignments.
 
-use super::expand::{already_named, selects};
+use super::expand::selects;
 use super::{Effect, PolicyError};
-use crate::Text;
 use crate::descriptor::{Catalog, Disposition, MethodEffect};
-use crate::store::Role;
+use crate::policy::Role;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 pub struct CapabilityDiff {
     /// One entry per input role in input order, including unchanged roles.
@@ -15,17 +16,17 @@ pub struct CapabilityDiff {
 }
 
 pub struct EffectChange {
-    pub rpc: Text,
+    pub rpc: String,
     pub before: MethodEffect,
     pub after: MethodEffect,
 }
 
 pub struct RoleChange {
-    pub role: Text,
+    pub role: String,
     /// Keys selected as permits, in the new catalog's declaration order.
-    pub gained: Vec<Text>,
+    pub gained: Vec<String>,
     /// Keys no longer selected, in the old catalog's declaration order.
-    pub lost: Vec<Text>,
+    pub lost: Vec<String>,
     /// All selector errors against the new catalog, not just the first one.
     pub issues: Vec<SelectorIssue>,
 }
@@ -36,6 +37,16 @@ pub enum SelectorIssue {
 }
 
 impl Catalog {
+    /// Check an authored role and list the selected permit keys before
+    /// applying any grant-site restrictions.
+    pub fn expand_role(&self, role: &Role) -> Result<Vec<String>, PolicyError> {
+        if role.name.is_empty() {
+            return Err(PolicyError::InvalidRole);
+        }
+        self.validate_selectors(&role.selectors)?;
+        Ok(self.role_keys(role))
+    }
+
     /// Compare this proposed release with the deployed catalog (§3.7).
     /// Retiring a type makes the whole role unusable. Retiring an operation
     /// leaves other selectors effective but still requires a policy review.
@@ -57,7 +68,7 @@ impl Catalog {
         }
     }
 
-    fn role_keys(&self, role: &Role) -> Vec<Text> {
+    fn role_keys(&self, role: &Role) -> Vec<String> {
         let mut keys = Vec::new();
         if let Err(_) = self.selectors(&role.selectors, false) {
             return keys;
@@ -88,7 +99,7 @@ impl Catalog {
     fn effect_changes(&self, previous: &Self) -> Vec<EffectChange> {
         let mut changes = Vec::new();
         for before in previous.methods() {
-            if let Some(after) = self.lookup(before.rpc.as_bytes())
+            if let Some(after) = self.method(&before.rpc)
                 && !matches!(before.disposition, Disposition::Unimplemented)
                 && !matches!(after.disposition, Disposition::Unimplemented)
                 && before.effect != after.effect
@@ -104,10 +115,10 @@ impl Catalog {
     }
 }
 
-fn difference(left: &[Text], right: &[Text]) -> Vec<Text> {
+fn difference(left: &[String], right: &[String]) -> Vec<String> {
     let mut keys = Vec::new();
     for key in left {
-        if !already_named(right, key) {
+        if !right.contains(key) {
             keys.push(key.clone());
         }
     }

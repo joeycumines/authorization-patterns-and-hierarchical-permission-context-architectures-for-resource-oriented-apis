@@ -1,6 +1,7 @@
 module
 public import AuthzProof.LocalMethodReads
 public import AuthzProof.GuardReads
+public import AuthzProof.Primitives
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -16,7 +17,7 @@ def Requirements (rule : ReqRule) (records : Slice descriptor.record.Record) :=
   Goes (AddRequirement rule) Ok (alloc.vec.Vec.new _) records.val
 
 theorem requirements_give (s : Schema) (input : Message) (records : Slice descriptor.record.Record)
-    (available : Slice Resource) (logical : Option Text) (rule : ReqRule)
+    (available : Slice Resource) (logical : Option Str) (rule : ReqRule)
     (read : ∀ r ∈ records.val,
       Gives Eq (descriptor.register.Schema.read_requirement s input r available logical) (rule r)) :
     Gives Eq (descriptor.register.Schema.read_requirements_list s input records available logical)
@@ -105,20 +106,20 @@ open DescriptorSize
 open AuthzProof.SchemaDecodeFieldsExact (integerVal)
 
 /-- Resolve a descriptor name, refusing on a missing definition. -/
-def WithMessage (s : Schema) (x : Text) (next : Message → Ans descriptor.Method → Prop)
-    (o : Ans descriptor.Method) : Prop :=
-  ∃ found, CatalogInterpret.FirstMatch (fun m : Message => m.name = x) s.messages.val found ∧
+def WithMessage {α : Type} (s : Schema) (x : Str) (next : Message → Ans α → Prop)
+    (o : Ans α) : Prop :=
+  ∃ found, Scan.Lookup (fun m : Message => m.name = x) s.messages.val found ∧
     (match found with
      | none => Refuse .UnresolvedType
      | some m => next m) o
 
-theorem with_message_gives {s : Schema} {x : Text} {g : Option Message → Result (Ans descriptor.Method)}
-    {next : Message → Ans descriptor.Method → Prop}
+theorem with_message_gives {α : Type} {s : Schema} {x : Str} {g : Option Message → Result (Ans α)}
+    {next : Message → Ans α → Prop}
     (on : ∀ m ∈ s.messages.val, Gives Eq (g (some m)) (next m))
     (off : g none = .ok (.Err .UnresolvedType)) :
     Gives Eq (descriptor.schema.Schema.message s x >>= g) (WithMessage s x next) := by
-  obtain ⟨found, run, spec⟩ := CatalogInterpret.schema_message_exact s x
-  have uniq : ∀ other, CatalogInterpret.FirstMatch (fun m : Message => m.name = x)
+  obtain ⟨found, run, spec⟩ := Lookup.message s x
+  have uniq : ∀ other, Scan.Lookup (fun m : Message => m.name = x)
       s.messages.val other ↔ other = found := by
     intro other
     refine ⟨?_, fun same => same.symm ▸ spec⟩
@@ -127,24 +128,24 @@ theorem with_message_gives {s : Schema} {x : Text} {g : Option Message → Resul
     · rfl
     · exact (firstMatch_none_not_some h spec).elim
     · exact (firstMatch_none_not_some spec h).elim
-    · exact congrArg some (FirstMatch.some_unique h spec)
+    · exact Scan.Lookup.unique h spec
   refine known run ?_
   conv => arg 3; unfold WithMessage; simp only [uniq, exists_eq_left]
   cases found with
   | none => rw [off]; exact ret rfl
-  | some m => exact on m (FirstMatch.mem spec)
+  | some m => exact on m (Scan.First.mem (P := fun m : Message => m.name = x) spec)
 
 structure DeclaredRules where
   requirement : Message → ReqRule
   shape : Ans (Std.Usize × descriptor.Standard) → Prop
-  filter : Text → descriptor.Requirement → Ans descriptor.Permission → Prop
+  filter : Str → descriptor.Requirement → Ans descriptor.Permission → Prop
   attach : Message → Message → descriptor.Method → Ans descriptor.Method → Prop
-  wildcards : descriptor.Method → Vec Text → Prop
-  batch : Message → Message → descriptor.Method → Option Std.U64 → Vec Text → Ans (Option descriptor.Batch) → Prop
+  wildcards : descriptor.Method → Vec Str → Prop
+  batch : Message → Message → descriptor.Method → Option Std.U64 → Vec Str → Ans (Option descriptor.Batch) → Prop
   mutating : descriptor.Method → Bool → Prop
   effect : descriptor.Method → Bool → descriptor.MethodEffect → Prop
 
-def BaseDeclared (rpc : descriptor.schema.Rpc) (path : Text) (rs : Vec descriptor.Requirement)
+def BaseDeclared (rpc : descriptor.schema.Rpc) (path : Str) (rs : Vec descriptor.Requirement)
     (filter : Option descriptor.Permission) : descriptor.Method :=
   { rpc := path, input := rpc.input, disposition := .Requirements, effect := .Unknown,
     requirements := rs, address := none, batch := none, item_filter := filter,
@@ -164,7 +165,7 @@ def AttachDeclared (rules : DeclaredRules) (input output : Message)
             (Refuse .InvalidMethodShape) (EndDeclared rules free m batch) o)
           (EndDeclared rules free m batch)) o
 
-def FilterDeclared (rules : DeclaredRules) (rpc : descriptor.schema.Rpc) (path : Text)
+def FilterDeclared (rules : DeclaredRules) (rpc : descriptor.schema.Rpc) (path : Str)
     (input output : Message) (opts : Record) (free : Bool) (rs : Vec descriptor.Requirement) :=
   Pick (Has opts (tag 4))
     (fun o => ∃ shape, rules.shape shape ∧
@@ -176,7 +177,7 @@ def FilterDeclared (rules : DeclaredRules) (rpc : descriptor.schema.Rpc) (path :
               AttachDeclared rules input output opts free (BaseDeclared rpc path rs (some perm))) o) o)
     (AttachDeclared rules input output opts free (BaseDeclared rpc path rs none))
 
-def DeclaredMethod (rules : DeclaredRules) (s : Schema) (rpc : descriptor.schema.Rpc) (path : Text)
+def DeclaredMethod (rules : DeclaredRules) (s : Schema) (rpc : descriptor.schema.Rpc) (path : Str)
     (opts : Record) (free : Bool) :=
   WithMessage s rpc.input fun input =>
   WithMessage s rpc.output fun output =>
@@ -201,12 +202,12 @@ def DeclaredRequirements (rules : DeclaredRules) (input : Message) (opts : Recor
     Requirements (rules.requirement input) records (.Ok rs) ∧ ¬ AllConditional rs.val
 
 structure DeclaredLaws (rules : DeclaredRules) (s : Schema) (svc : descriptor.schema.Service)
-    (rpc : descriptor.schema.Rpc) (path : Text) (opts : Record) (free : Bool)
-    (available : Slice Resource) (logical : Option Text) : Prop where
+    (rpc : descriptor.schema.Rpc) (path : Str) (opts : Record) (free : Bool)
+    (own available : Slice Resource) (logical : Option Str) : Prop where
   read : ∀ input ∈ s.messages.val, ∀ r, Fit r →
     Gives Eq (descriptor.register.Schema.read_requirement s input r available logical)
       (rules.requirement input r)
-  shape : Gives Eq (descriptor.register.read_shape rpc available) rules.shape
+  shape : Gives Eq (descriptor.register.read_shape rpc own) rules.shape
   filter : ∀ i ∈ s.messages.val, ∀ rs, DeclaredRequirements rules i opts rs →
     ∀ x first, Record.StringMeaning opts (tag 4) (.Ok x) → rs.val[0]? = some first →
     Gives Eq (descriptor.register.read_item_filter x first available logical)
@@ -214,12 +215,12 @@ structure DeclaredLaws (rules : DeclaredRules) (s : Schema) (svc : descriptor.sc
   attach : ∀ i ∈ s.messages.val, ∀ j ∈ s.messages.val, ∀ rs perm,
     DeclaredRequirements rules i opts rs →
     Gives Settled (descriptor.register.Schema.attach_shape s svc rpc (BaseDeclared rpc path rs perm)
-      i j available) (rules.attach i j (BaseDeclared rpc path rs perm))
+      i j own) (rules.attach i j (BaseDeclared rpc path rs perm))
   finish : ∀ i ∈ s.messages.val, ∀ j ∈ s.messages.val, ∀ rs perm m,
     DeclaredRequirements rules i opts rs →
     rules.attach i j (BaseDeclared rpc path rs perm) (.Ok m) →
     Gives Eq (descriptor.register.declared_wildcards (alloc.vec.Vec.deref m.requirements)
-      (.Parent (Str.ofBytes [112, 97, 114, 101, 110, 116]).bytes)) (rules.wildcards m) ∧
+      (.Parent pb%"parent")) (rules.wildcards m) ∧
     (∀ vars, rules.wildcards m vars →
       Gives Eq (descriptor.register.Schema.read_batch s svc rpc m i j available
         (integerVal opts (tag 5)) vars) (rules.batch i j m (integerVal opts (tag 5)) vars)) ∧
@@ -230,10 +231,10 @@ structure DeclaredLaws (rules : DeclaredRules) (s : Schema) (svc : descriptor.sc
 
 set_option maxHeartbeats 1200000 in
 theorem declared_method_gives {rules : DeclaredRules} {s : Schema} {svc : descriptor.schema.Service}
-    {rpc : descriptor.schema.Rpc} {path : Text} {opts : Record} {free : Bool}
-    {available : Slice Resource} {logical : Option Text}
-    (fit : Fit opts) (laws : DeclaredLaws rules s svc rpc path opts free available logical) :
-    Gives Eq (descriptor.register.Schema.read_declared s svc rpc path opts free available logical)
+    {rpc : descriptor.schema.Rpc} {path : Str} {opts : Record} {free : Bool}
+    {own available : Slice Resource} {logical : Option Str}
+    (fit : Fit opts) (laws : DeclaredLaws rules s svc rpc path opts free own available logical) :
+    Gives Eq (descriptor.register.Schema.read_declared s svc rpc path opts free own available logical)
       (DeclaredMethod rules s rpc path opts free) := by
   unfold descriptor.register.Schema.read_declared DeclaredMethod
   refine with_message_gives (fun input hi => ?_) rfl
@@ -250,7 +251,7 @@ theorem declared_method_gives {rules : DeclaredRules} {s : Schema} {svc : descri
   intro uncond
   have valid : DeclaredRequirements rules input opts rs := ⟨records, kids, nonempty, hr, uncond⟩
   unfold FilterDeclared
-  obtain ⟨_, has, flag⟩ := has_known opts (tag 4)
+  obtain ⟨_, has, flag⟩ := Record.has_total opts (tag 4)
   refine known has (pick_iff flag ?_ ?_)
   case' refine_1 =>
     intro _
@@ -277,7 +278,7 @@ theorem declared_method_gives {rules : DeclaredRules} {s : Schema} {svc : descri
   all_goals
     obtain ⟨wild, batch, mutation, effect⟩ := laws.finish input hi output ho rs _ m valid hm
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-    refine known (textFrom _) (bind_fact wild (fun vars hv => ?_))
+    refine known rfl (bind_fact wild (fun vars hv => ?_))
     refine known (integer_known _ _) (tries (batch vars hv) (fun b _ => ?_) (fun _ => ⟨_, rfl, rfl⟩))
     refine pick (fun _ => bind_fact mutation (fun _ _ => pick (fun _ => ret rfl) ?_)) ?_
     all_goals intro _; exact bind_fact effect (fun _ _ => ret rfl)

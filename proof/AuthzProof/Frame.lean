@@ -210,7 +210,7 @@ private theorem split_at (input : Slice Std.U8) (offset : Std.Usize)
     (fits : offset.val ≤ input.val.length) :
     ∃ front rest, core.slice.Slice.split_at input offset = .ok (front, rest) ∧
       rest.val = input.val.drop offset.val := by
-  rw [core.slice.Slice.split_at, ite_eq_left fits]
+  rw [core.slice.Slice.split_at, dite_eq_left (show offset.val ≤ input.len.val by simpa using fits)]
   exact ⟨_, _, rfl, suffix_eq_drop _ _⟩
 
 set_option maxRecDepth 8192
@@ -228,7 +228,8 @@ theorem body_total (input : Slice Std.U8) (frame : wire.Frame) (offset : Std.Usi
       intro noBytes
       have len := congrArg List.length noBytes
       rw [List.length_drop] at len
-      change offset.val < input.val.length at pending
+      change offset.val < input.len.val at pending
+      rw [Slice.len_val] at pending
       simp only [List.length_nil] at len
       omega
     unfold body wire.decode_loop.body
@@ -334,7 +335,8 @@ theorem body_total (input : Slice Std.U8) (frame : wire.Frame) (offset : Std.Usi
           · rw [outLen]
             exact Nat.le_trans inv.openings (Nat.le_succ _)
   · have noBytes : input.val.drop offset.val = [] := by
-      change ¬ offset.val < input.val.length at pending
+      change ¬ offset.val < input.len.val at pending
+      rw [Slice.len_val] at pending
       exact List.drop_eq_nil_of_le (Nat.le_of_not_gt pending)
     by_cases empty : groups.val = []
     · have test : groups.is_empty = .ok true := by simp [Vec.is_empty, empty]
@@ -425,6 +427,7 @@ private theorem decode_with_limit (input : Slice Std.U8) (frame : wire.Frame) :
     wire.decode input frame =
       if limit frame < input.val.length then .ok (.Err .TooLarge)
       else wire.decode_loop input frame ⟨0, by decide⟩ (Vec.new wire.Field) (Vec.new Std.U32) := by
+  rw [← input.len_val]
   cases frame <;> rfl
 
 theorem total (input : Slice Std.U8) (frame : wire.Frame) :
@@ -570,7 +573,7 @@ private theorem large_blob (frame : wire.Frame) (lo hi : Std.U8) (n : Nat)
     · show zeros n = (List.drop 4 (List.drop 1 input.val)).take n
       change zeros n = (zeros n).take n
       rw [List.take_of_length_le (by simp [zeros])]
-    · change input.val.length = _
+    · rw [Slice.len_val]
       omega
   apply (exact_result input frame _).mpr
   refine .decoded (physical.symm ▸ fits) (.more (answer := .Ok []) consumes

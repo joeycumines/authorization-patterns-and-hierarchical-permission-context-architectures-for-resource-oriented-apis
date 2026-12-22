@@ -16,7 +16,7 @@ open AuthzProof.CatalogSizeSchema
 private theorem file_read_tail_options
     (r : descriptor.record.Record) (val val1 : name.Text)
     (file : descriptor.schema.File) {L : Nat}
-    (hall : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val ≤ L)
+    (hall : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val ≤ L)
     (hL : L < UScalarTy.Usize.size)
     (h : (do
       let r3 ← descriptor.record.Record.strings r (⟨3, by decide⟩ : Std.U32)
@@ -121,7 +121,7 @@ private theorem file_read_tail_options
 set_option maxHeartbeats 1000000 in
 theorem file_read_options_bound {r : descriptor.record.Record}
     {file : descriptor.schema.File} {L : Nat}
-    (hall : AuthzProof.ClientGatewayLaws.RecordMerged.allBytes r.fields.val ≤ L)
+    (hall : AuthzProof.DescriptorFrames.RecordMerged.allBytes r.fields.val ≤ L)
     (hL : L < UScalarTy.Usize.size)
     (h : descriptor.schema.files.File.read r = .ok (.Ok file)) :
     RecordBounded L file.options := by

@@ -1,0 +1,174 @@
+module
+public import AuthzProof.StandardReads
+public import AuthzProof.RpcReads
+public import AuthzProof.ImplementedReads
+
+/-! §4.2. Method assembly uses each sibling's own package for standard
+    shapes, even where two services expose the same logical API. Retain
+    the wider set only for explicit references. -/
+@[expose] public section
+open Aeneas.Bounded authz
+namespace AuthzProof.SchemaRules
+open Gives DescriptorSize
+
+theorem Goes.finish {α σ β : Type} {step : σ → α → Ans σ → Prop} {stop : σ → Ans β → Prop}
+    {s xs b} (h : Goes step stop s xs (.Ok b)) : ∃ v, stop v (.Ok b) := by
+  induction xs generalizing s with
+  | nil => cases h with | nil done => exact ⟨_,done⟩
+  | cons x xs ih => cases h with | on _ rest => exact ih rest
+
+def SizedResource (r : Resource) : Prop :=
+  Short r.resource_type ∧ Short r.noun ∧ Short r.plural ∧ Short r.name_field ∧
+    r.patterns.val.length ≤ 64 ∧ AuthzProof.Service.Dns r.service
+
+private theorem part_bound {t api noun : Str} (short : Short t)
+    (h : [NameFields.octets api, NameFields.octets noun] = t.bytes.val.splitOn Slash) : Short noun := by
+  have word : api.bytes.val ++ Slash :: noun.bytes.val = t.bytes.val := by
+    have e := congrArg (List.intercalate [Slash]) h
+    rw [List.intercalate_splitOn] at e
+    simpa [List.intercalate_cons_cons,NameFields.octets] using e
+  unfold Short at *
+  rw [← word,List.length_append,List.length_cons] at short
+  omega
+
+private theorem pattern_count {xs : List Str} {step : Vec Pattern → Ans Resource → Prop}
+    {init r} (h : Goes PatternNext step init xs (.Ok r)) :
+    ∃ ps, step ps (.Ok r) ∧ ps.val.length ≤ init.val.length + xs.length := by
+  induction xs generalizing init with
+  | nil => cases h with | nil done => exact ⟨_,done,by simp⟩
+  | cons x xs ih =>
+    cases h with
+    | on entry tail =>
+      obtain ⟨ps,done,le⟩ := ih tail
+      obtain ⟨_,_,entry⟩ := Then.ok entry
+      obtain ⟨_,_,_,eq,same⟩ := Then.ok entry
+      cases same
+      exact ⟨ps,done,by rw [eq,List.length_append] at le; simp at le ⊢;omega⟩
+
+theorem resource_sized {m v required r} (fit : Fit v) (h : ResourceDecl m v required (.Ok r)) :
+    SizedResource r := by
+  obtain ⟨t,ht,parts,split,h⟩ := Then.ok h
+  have short := string_fact (((string_gives _ _).iff _).mpr ht) fit.small
+  match parts with
+  | [] | [_] | _ :: _ :: _ :: _ => cases h
+  | [api,noun] =>
+    have bound := part_bound (api := api) (noun := noun) short split
+    rcases h with ⟨dns,h⟩ | ⟨_,bad⟩
+    · obtain ⟨plural,read,h⟩ := Then.ok h
+      have hp := string_fact (((string_gives _ _).iff _).mpr read) fit.small
+      rcases h with ⟨_,h⟩ | ⟨_,bad⟩
+      · obtain ⟨field,read,h⟩ := Then.ok h
+        have hf := string_fact (((string_gives _ _).iff _).mpr read) fit.small
+        rcases h with ⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨few,h⟩⟩
+        · cases bad
+        · cases bad
+        obtain ⟨texts,⟨values,entries,eq⟩,h⟩ := Then.ok h
+        obtain ⟨ps,done,size⟩ := pattern_count h
+        cases done
+        refine ⟨short,bound,hp,?_,?_,dns.1⟩
+        · dsimp only; split
+          · unfold Short; decide
+          · exact hf
+        · rw [eq,entries.length_eq] at size
+          simp at size
+          exact Nat.le_trans size (Nat.le_of_not_gt few)
+      · cases bad
+    · cases bad
+
+theorem local_sizes {s pkg rs} (h : LocalResources s pkg (.Ok rs)) :
+    ∀ r ∈ rs.val, SizedResource r := by
+  refine Goes.keeps (fun _ v => ∀ r ∈ v.val, SizedResource r)
+    (fun m _ v w inv turn => ?_) (by simp) h
+  obtain ⟨_,_,turn⟩ := turn
+  rcases turn with ⟨_,turn⟩ | ⟨_,eq⟩
+  · obtain ⟨a,ann,turn⟩ := Then.ok turn
+    cases a with
+    | none => cases turn; exact inv
+    | some r =>
+      rcases turn with ⟨_,bad⟩ | ⟨_,turn⟩
+      · cases bad
+      obtain ⟨_,decl,turn⟩ := Then.ok turn
+      obtain ⟨_,_,turn⟩ := Then.ok turn
+      obtain ⟨_,_,_,eq,same⟩ := Then.ok turn
+      cases same
+      rw [eq]
+      intro x mem
+      rcases List.mem_append.mp mem with prior | last
+      · exact inv x prior
+      cases List.mem_singleton.mp last
+      exact resource_sized (annotation_fit ann) decl
+  · cases eq; exact inv
+
+theorem shape_room {s pkg rs} (h : LocalResources s pkg (.Ok rs)) : ShapeRoom rs := by
+  intro r mem
+  obtain ⟨_,n,p,_⟩ := local_sizes h r mem
+  have room : limit + 11 < UScalarTy.Usize.size := by decide
+  exact ⟨Nat.lt_of_le_of_lt (Nat.add_le_add_right n 11) room,
+    Nat.lt_of_le_of_lt (Nat.add_le_add_right p 11) room⟩
+
+structure Readers where
+  standard : Service → Rpc → Vec Resource → StandardLayout
+  explicit : Service → Rpc → Vec Resource → DeclaredRules
+
+def RpcMeaning (s : Schema) (readers : Readers) : ServiceRule :=
+  fun svc required own =>
+    RpcDecl s
+      (fun svc rpc path option => Within s svc.file fun f =>
+        StandardMethod (readers.standard svc rpc own) s rpc path f.package option own)
+      (fun svc rpc path option free =>
+        DeclaredMethod (readers.explicit svc rpc own) s rpc path option free)
+      svc required
+
+structure MethodLaws (s : Schema) (available : Slice Resource) (logical : Option Str)
+    (readers : Readers) : Prop where
+  standard : ∀ svc ∈ s.services.val, ∀ f, s.files.val[svc.file.val]? = some f →
+    ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val,
+    ∀ path, RpcPath svc.name rpc.name path → ∀ opt, Fit opt →
+    rpc.client_streaming ≠ true → rpc.server_streaming ≠ true →
+    LayoutLaws (readers.standard svc rpc own) s svc rpc path opt own
+  explicit : ∀ svc ∈ s.services.val, ∀ f, s.files.val[svc.file.val]? = some f →
+    ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val,
+    ∀ path, RpcPath svc.name rpc.name path → ∀ opt, Fit opt → rpc.client_streaming ≠ true →
+    ∀ free, DeclaredLaws (readers.explicit svc rpc own) s svc rpc path opt free own available logical
+
+def MethodsOf (s : Schema) (ms : Slice Member) (advisory : Bool) (readers : Readers) :=
+  LocalMethods s ms (ServiceMethods s advisory (RpcMeaning s readers)) (ServiceImports MergeImport)
+
+theorem methods_of {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool)
+    {ms : Slice Member} (available : Slice Resource) (logical : Option Str) (advisory : Bool)
+    (fits : FitsPackage {raw with extension_package := package, core_client := lite})
+    (count : ms.val.length ≤ raw.services.val.length)
+    (entries : MemberFacts {raw with extension_package := package, core_client := lite} ms.val)
+    {readers} (laws : MethodLaws {raw with extension_package := package, core_client := lite} available logical readers) :
+    let s := {raw with extension_package := package, core_client := lite}
+    Gives LocalResult (descriptor.register.collect_local_methods s ms available logical
+      (alloc.vec.Vec.new _) (alloc.vec.Vec.new _) advisory) (MethodsOf s ms advisory readers) := by
+  let s : Schema := {raw with extension_package := package, core_client := lite}
+  have linked : Linked s := configure_linked (declared_linked decl) package lite
+  obtain ⟨few,sizes⟩ := declared_service_bounds decl
+  obtain ⟨names,pkgs⟩ := declared_path_bounds decl
+  have paths : ∀ svc ∈ s.services.val, PathRoom svc := by
+    intro svc mem rpc hr
+    have sn := (names svc mem).1
+    have rn := (names svc mem).2 rpc hr
+    have big : 67108864 < UScalarTy.Usize.size := by decide
+    omega
+  refine local_methods_give linked ms available logical advisory (members_valid few count entries)
+    (fun svc mem => (sizes svc mem).1) (RpcMeaning s readers) MergeImport paths ?_
+    merge_service_import_gives (fun _ _ _ h => merge_import_length h)
+  intro svc mem req f here own localDecl rpc atRpc
+  unfold RpcMeaning
+  refine rpc_gives linked fits svc mem req (paths svc mem) rpc atRpc own available logical _ _ ?_ ?_
+  · intro path word opt fit client stream
+    refine within_gives here (standard_gives here ?_ (shape_room localDecl)
+      (laws.standard svc mem f here own localDecl rpc atRpc path word opt fit client stream))
+    have pk := pkgs _ (List.mem_of_getElem? here)
+    have rn := (names svc mem).2 rpc atRpc
+    have big : 67108864 < UScalarTy.Usize.size := by decide
+    omega
+  · intro path word opt fit client free
+    exact declared_method_gives fit (laws.explicit svc mem f here own localDecl rpc atRpc path word opt fit client free)
+
+#print axioms resource_sized
+#print axioms methods_of
+end AuthzProof.SchemaRules

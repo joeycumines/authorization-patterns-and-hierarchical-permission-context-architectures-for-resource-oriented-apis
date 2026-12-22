@@ -122,7 +122,9 @@ private theorem intersects_loop0_runs (p : domain.Pattern) (rem : Nat) (fixed : 
   induction rem generalizing fixed with
   | zero =>
     have heq : fixed.val = p.atoms.val.length := by omega
-    have hnotlt : ¬ (fixed < p.atoms.len) := by change ¬ fixed.val < p.atoms.val.length; omega
+    have hnotlt : ¬ (fixed < p.atoms.len) := by
+      change ¬ fixed.val < p.atoms.len.val
+      simp [heq]
     have hstep : domain.Region.intersects_loop0.body p fixed = .ok (.done (p.atoms, fixed)) := by
       simp only [domain.Region.intersects_loop0.body, ite_eq_right hnotlt]
     refine ⟨1, fixed, Nat.le_refl _, .done hstep, heq ▸ Nat.le_refl _, hle, ?_, ?_⟩
@@ -130,7 +132,9 @@ private theorem intersects_loop0_runs (p : domain.Pattern) (rem : Nat) (fixed : 
     · intro hk; omega
   | succ r ih =>
     have hlt : fixed.val < p.atoms.val.length := by omega
-    have hlt' : fixed < p.atoms.len := hlt
+    have hlt' : fixed < p.atoms.len := by
+      change fixed.val < p.atoms.len.val
+      simpa using hlt
     have hroom : fixed.val + 1 < UScalarTy.Usize.size := by have := p.atoms.bound; omega
     cases ha : p.atoms.val[fixed.val] with
     | Id id =>
@@ -175,7 +179,9 @@ private theorem intersects_loop1_runs (scope : name.Name) (p : domain.Pattern) (
     exact ⟨1, true, Nat.le_refl _, .done rfl, by simp⟩
   | cons h tail ih =>
     by_cases hlen : h.segments.val.length ≤ fixed.val
-    · have hlen' : Slice.len h.segments ≤ fixed := hlen
+    · have hlen' : Slice.len h.segments ≤ fixed := by
+        change h.segments.len.val ≤ fixed.val
+        simpa using hlen
       obtain ⟨c1, hc1e, hc1iff⟩ := prefixTest h scope
       obtain ⟨c2, hc2e, hc2iff⟩ := prefixTest scope h
       obtain ⟨rp, hrpe, hrpiff⟩ := pattern_reaches p h
@@ -244,7 +250,9 @@ private theorem intersects_loop1_runs (scope : name.Name) (p : domain.Pattern) (
           · exact rest x htail
         · intro all x hx
           exact all x (List.mem_cons_of_mem h hx)
-    · have hnotle : ¬ (Slice.len h.segments ≤ fixed) := hlen
+    · have hnotle : ¬ (Slice.len h.segments ≤ fixed) := by
+        change ¬ h.segments.len.val ≤ fixed.val
+        simpa using hlen
       obtain ⟨steps, b, bound, run, exact_tail⟩ := ih
       have hstep : domain.Region.intersects_loop1.body scope p.atoms fixed ⟨h :: tail⟩ =
           .ok (.cont ⟨tail⟩) := by
@@ -274,12 +282,14 @@ theorem intersects_total (r : domain.Region) (p : domain.Pattern) :
     have hle : r.scope.segments.val.length ≤ p.atoms.val.length := hr.1
     obtain ⟨steps0, k, bound0, run0, hfe⟩ :=
       intersects_loop0_runs p (p.atoms.val.length - r.scope.segments.val.length)
-        (Slice.len r.scope.segments) rfl hle
+        (Slice.len r.scope.segments) (by simp) (by simpa using hle)
+    rw [Slice.len_val] at hfe
     have hloop0 : domain.Region.intersects_loop0 p (Slice.len r.scope.segments) =
         .ok (p.atoms, k) :=
       run0.iterate_eq (by
         have hb := p.atoms.bound
-        change steps0 ≤ UScalarTy.Usize.size - r.scope.segments.val.length
+        change steps0 ≤ UScalarTy.Usize.size - (Slice.len r.scope.segments).val
+        rw [Slice.len_val]
         omega)
     obtain ⟨steps1, b, bound1, run1, exact_holes⟩ :=
       intersects_loop1_runs r.scope p k r.holes.val
@@ -311,31 +321,29 @@ theorem intersects_true_iff (r : domain.Region) (p : domain.Pattern) :
 
 section Closed
 
-private def teams : name.Name :=
-  ⟨⟨[(Str.ofBytes [116, 101, 97, 109, 115]).bytes], by decide⟩⟩
+private def collection := Str.ofBytes [116, 101, 97, 109, 115]
+private def widgets := Str.ofBytes [119, 105, 100, 103, 101, 116, 115]
+private def teams : name.Name := ⟨collection, ⟨[collection], by decide⟩⟩
 
 private def teamA : name.Name :=
-  ⟨⟨[(Str.ofBytes [116, 101, 97, 109, 115]).bytes, (Str.ofBytes [65]).bytes], by decide⟩⟩
+  ⟨Str.ofBytes [116,101,97,109,115,47,65], ⟨[collection, Str.ofBytes [65]], by decide⟩⟩
 
 private def teamB : name.Name :=
-  ⟨⟨[(Str.ofBytes [116, 101, 97, 109, 115]).bytes, (Str.ofBytes [66]).bytes], by decide⟩⟩
+  ⟨Str.ofBytes [116,101,97,109,115,47,66], ⟨[collection, Str.ofBytes [66]], by decide⟩⟩
 
 private def teamBWidget : name.Name :=
-  ⟨⟨[(Str.ofBytes [116, 101, 97, 109, 115]).bytes, (Str.ofBytes [66]).bytes,
-     (Str.ofBytes [119, 105, 100, 103, 101, 116, 115]).bytes, (Str.ofBytes [49]).bytes], by decide⟩⟩
+  ⟨Str.ofBytes [116,101,97,109,115,47,66,47,119,105,100,103,101,116,115,47,49],
+    ⟨[collection, Str.ofBytes [66], widgets, Str.ofBytes [49]], by decide⟩⟩
 
 private def reg : domain.Region :=
   ⟨teams, ⟨[teamB], by decide⟩⟩
 
 private def patAll : domain.Pattern :=
-  ⟨⟨[.Literal (Str.ofBytes [116, 101, 97, 109, 115]).bytes,
-     .Id (Str.ofBytes [116, 101, 97, 109]).bytes], by decide⟩⟩
+  ⟨⟨[.Literal collection, .Id (Str.ofBytes [116,101,97,109])], by decide⟩⟩
 
 private def patTeamB : domain.Pattern :=
-  ⟨⟨[.Literal (Str.ofBytes [116, 101, 97, 109, 115]).bytes,
-     .Literal (Str.ofBytes [66]).bytes,
-     .Literal (Str.ofBytes [119, 105, 100, 103, 101, 116, 115]).bytes,
-     .Id (Str.ofBytes [119]).bytes], by decide⟩⟩
+  ⟨⟨[.Literal collection, .Literal (Str.ofBytes [66]), .Literal widgets,
+     .Id (Str.ofBytes [119])], by decide⟩⟩
 
 private theorem region_covers_reduce :
     domain.Region.covers reg teamA = .ok true ∧
