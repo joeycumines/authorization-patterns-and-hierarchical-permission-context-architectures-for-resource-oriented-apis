@@ -43,7 +43,7 @@ def checks : Result (core.result.Result (List Bool) descriptor.RegistrationError
       writerOperation c (utf8% "widgets.v1.WidgetService/BatchUpdateWidgets") == some 1,
       writerBody c (utf8% "widgets.v1.WidgetService/BatchUpdateWidgets") == some (b (utf8% "requests[].widget")),
       writerUpsert c (utf8% "widgets.v1.WidgetService/BatchUpdateWidgets") == some true,
-      writerFields c (utf8% "widgets.v1.WidgetService/BatchUpdateWidgets") == some [fieldS (utf8% "name") none, fieldS (utf8% "display_name") none, fieldS (utf8% "owner") (some (b (utf8% "widgets.setOwner")))]
+      writerFields c (utf8% "widgets.v1.WidgetService/BatchUpdateWidgets") == some [[fieldS (utf8% "name") true none, fieldS (utf8% "display_name") false none, fieldS (utf8% "owner") false (some (b (utf8% "widgets.setOwner")))]]
     ]
 
 theorem archetype_reduce :

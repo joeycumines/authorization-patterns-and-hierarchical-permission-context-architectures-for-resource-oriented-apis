@@ -44,7 +44,6 @@ theorem StrictBelow.of_cover_not_back {a b : name.Name} (ab : Covers a b) (no : 
   have eq := ab.eq_of_length same
   show b.segments.val <+: a.segments.val
   rw [eq]
-  exact List.IsPrefix.refl _
 
 theorem InCell.matches {rules key anchor scope target rule}
     (cell : InCell rules key anchor scope target) (mem : rule ∈ rules) :
@@ -135,27 +134,61 @@ private theorem untag_runs (holes : List context.Scope) (out : Vec name.Name)
       (by simp [context.region_nonempty_loop0.body,IteratorSliceIter.next_cons,scope_name_exact,push, grown]) run,
       by simp [law,grown]⟩
 
-/-- Structural intersection is the test in the translated implementation.
-    It is distinct from existence of a canonical spelling within a byte
-    budget. -/
+/-- Bounded canonical intersection with at least one pattern of `k`: there
+    exists a legal bounded name realizing some pattern of `k`, at or below
+    `scope`, and outside every excluded hole. -/
 def IntersectsKey (k : descriptor.Key) (scope : name.Name) (holes : Slice context.Scope) : Prop :=
   ∃ p ∈ k.patterns.val, Region.Intersects
     ⟨scope,⟨holes.val.map ScopeName,by simpa using holes.bound⟩⟩ p
 
-theorem region_nonempty_exact (k : descriptor.Key) (scope : name.Name) (holes : Slice context.Scope) :
+private theorem any_patterns (scope : name.Name) (excluded : Vec name.Name)
+    (validHoles : Region.ValidHoles excluded.val)
+    (room : 2 * (1 + 256 * excluded.val.length) + 65540 < UScalarTy.Usize.size) :
+    ∀ (ps : List domain.Pattern),
+      (∀ p ∈ ps, ValidPrefixIDs p scope) →
+      ∃ b, context.region_nonempty_loop1 ⟨ps⟩ scope excluded = .ok b ∧
+        (b = true ↔ ∃ p ∈ ps, Region.Intersects ⟨scope,excluded⟩ p) := by
+  intro ps hvs
+  induction ps with
+  | nil =>
+    refine ⟨false, ?_, by simp⟩
+    unfold context.region_nonempty_loop1
+    have hstep : context.region_nonempty_loop1.body scope excluded ⟨[]⟩ = .ok (.done false) := rfl
+    exact (Runs.done hstep).iterate_eq (Nat.le_refl _)
+  | cons p rest ih =>
+    have hvp : ValidPrefixIDs p scope := hvs p List.mem_cons_self
+    obtain ⟨hit, hrun, hiff⟩ := Region.intersects_total ⟨scope,excluded⟩ p hvp validHoles room
+    cases hit with
+    | true =>
+      have hstep : context.region_nonempty_loop1.body scope excluded ⟨p :: rest⟩ = .ok (.done true) := by
+        simp [context.region_nonempty_loop1.body,IteratorSliceIter.next_cons,hrun]
+      exact ⟨true, (Runs.done hstep).iterate_eq (by change 1 ≤ rest.length + 2; omega),
+        by simp [hiff.mp rfl]⟩
+    | false =>
+      obtain ⟨b, htail, htailIff⟩ := ih (fun q hq => hvs q (List.mem_cons_of_mem _ hq))
+      have hstep : context.region_nonempty_loop1.body scope excluded ⟨p :: rest⟩ = .ok (.cont ⟨rest⟩) := by
+        simp [context.region_nonempty_loop1.body,IteratorSliceIter.next_cons,hrun]
+      refine ⟨b, ?_, ?_⟩
+      · unfold context.region_nonempty_loop1 at htail ⊢
+        change iterate (fun it => context.region_nonempty_loop1.body scope excluded it) (rest.length + 2) ⟨p :: rest⟩ = _
+        simp only [iterate, hstep]
+        exact htail
+      · rw [htailIff]
+        have hnot : ¬ Region.Intersects ⟨scope,excluded⟩ p := fun h => Bool.false_ne_true (hiff.mpr h)
+        simp [hnot]
+
+theorem region_nonempty_exact (k : descriptor.Key) (scope : name.Name) (holes : Slice context.Scope)
+    (validScope : ∀ p ∈ k.patterns.val, ValidPrefixIDs p scope)
+    (validHoles : Region.ValidHoles (holes.val.map ScopeName))
+    (room : 2 * (1 + 256 * holes.val.length) + 65540 < UScalarTy.Usize.size) :
     ∃ b, context.region_nonempty k scope holes = .ok b ∧ (b = true ↔ IntersectsKey k scope holes) := by
   obtain ⟨_,excluded,limit,run,law⟩ := untag_runs holes.val (Vec.new _) (by simpa using holes.bound)
   have prep : context.region_nonempty_loop0 ⟨holes.val⟩ (Vec.new name.Name) = .ok excluded := run.iterate_eq limit
   have eq : excluded = ⟨holes.val.map ScopeName,by simpa using holes.bound⟩ := Slice.val_inj (by simpa using law)
-  obtain ⟨b,scan,meaning⟩ := Scan.any (context.region_nonempty_loop1.body scope excluded)
-    (Region.Intersects ⟨scope,excluded⟩) rfl
-    (fun p rest => by
-      have tested : Grants.Tests (domain.Region.intersects ⟨scope,excluded⟩ p) (Region.Intersects ⟨scope,excluded⟩ p) :=
-        Region.intersects_total ..
-      simpa only [context.region_nonempty_loop1.body,IteratorSliceIter.next_cons,bind_ok] using
-        Grants.Tests.step (xs := rest) tested) k.patterns.val
+  obtain ⟨b,scan,meaning⟩ := any_patterns scope excluded (by simpa [eq] using validHoles)
+    (by simpa [eq] using room) k.patterns.val validScope
   refine ⟨b,?_,by simpa only [IntersectsKey,eq] using meaning⟩
-  simpa only [context.region_nonempty,context.region_nonempty_loop1,into_iter_eq_ok,bind_ok,prep,
+  simpa only [context.region_nonempty,into_iter_eq_ok,bind_ok,prep,
     nameClone,descriptor.Key.impl.patterns,Vec.deref_eq] using scan
 
 def HiddenRisk (key : Str) (anchor : name.Name) (r : policy.Rule) : Prop :=

@@ -50,6 +50,7 @@ inductive Compilation (p : policy.document.Policy) (catalog : descriptor.Catalog
 
 theorem membership {p catalog cred g id rule key t}
     (unique : OneMeaning catalog key) (inDomain : ∃ pattern ∈ key.patterns.val, Hierarchy.Binds pattern t)
+    (nonempty : Hierarchy.NonemptySegments t)
     (expansion : Expanded p g cred catalog.keys.val id rule) :
     Matches rule key.permission.key t ↔ Applies p cred key t g := by
   have scope := expansion.1.1
@@ -60,10 +61,11 @@ theorem membership {p catalog cred g id rule key t}
     refine ⟨above, perm ▸ chosen, ?_⟩
     simpa only [Kept, Limited, perm] using kept
   · rintro ⟨above, chosen, kept⟩
-    exact ⟨above, key, unique.1, rfl, ⟨Hierarchy.reached_if_applicable inDomain above, chosen⟩, kept⟩
+    exact ⟨above, key, unique.1, rfl, ⟨Hierarchy.reached_if_applicable inDomain above nonempty, chosen⟩, kept⟩
 
 theorem projection {p catalog cred sources rules key t}
     (unique : OneMeaning catalog key) (inDomain : ∃ pattern ∈ key.patterns.val, Hierarchy.Binds pattern t)
+    (nonempty : Hierarchy.NonemptySegments t)
     (compiled : Compilation p catalog cred sources rules) (f : policy.Facts) (errors : policy.ErrorPolicy) (subject revision : Str) :
     Allows rules key.permission.key t f errors subject revision ↔ Direct p cred key t f errors subject revision sources := by
   suffices ((∃ r ∈ rules, Grants key.permission.key t f subject revision r) ↔
@@ -75,7 +77,7 @@ theorem projection {p catalog cred sources rules key t}
   | nil => simp
   | @cons g id rule sources rules expansion _ ih =>
     obtain ⟨scope, effect, pred, risk, _, origin, _⟩ := expansion.1
-    have applicable := membership unique inDomain expansion
+    have applicable := membership unique inDomain nonempty expansion
     have positive : Grants key.permission.key t f subject revision rule ↔
         Applies p cred key t g ∧ g.effect = .Permit ∧ Enabled ⟨key.permission.key,t,subject,revision⟩ (id, g) f := by
       simp only [Grants, applicable, Positive, Enabled, Evidence.Observed, Evidence.EvaluationProven,
@@ -92,11 +94,12 @@ theorem projection {p catalog cred sources rules key t}
 
 theorem evaluated_iff {p catalog cred sources key t} {rules : Slice policy.Rule}
     (unique : OneMeaning catalog key) (inDomain : ∃ pattern ∈ key.patterns.val, Hierarchy.Binds pattern t)
+    (nonempty : Hierarchy.NonemptySegments t)
     (compiled : Compilation p catalog cred sources rules.val)
     (f : policy.Facts) (errors : policy.ErrorPolicy) (subject revision : Str) :
     policy.decide rules key.permission.key t f errors subject revision = .ok .Allow ↔
       Direct p cred key t f errors subject revision sources := by
   rw [Decision.allow_iff]
-  exact projection unique inDomain compiled f errors subject revision
+  exact projection unique inDomain nonempty compiled f errors subject revision
 
 end AuthzProof.Proposition

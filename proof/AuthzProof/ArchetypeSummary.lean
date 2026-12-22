@@ -15,19 +15,19 @@ abbrev PatternSum := List (Nat × Bytes)
 abbrev ReqSum := Bytes × Nat × Nat × Bytes × Bool × List Bytes × Option Bytes × List PatternSum
 abbrev BatchSum := Bytes × Bool × List Bytes × Nat
 abbrev AddrSum := Nat × Bytes × List PatternSum
-abbrev FieldSum := Bytes × Bool × Bool × Bool × Bool × Option Bytes × Option Bytes
+abbrev FieldSum := Bytes × Option Nat × Bool × Bool × Option Bytes × Option Bytes
 abbrev MethodSum := Bytes × Bytes × Nat × (Nat × Bytes) × Bool × List ReqSum ×
   Option Bytes × Option BatchSum × Option AddrSum
 
-def textBytes (t : name.Text) : Bytes := t.val.map (fun b => b.val)
 def sBytes (s : Str) : Bytes := s.bytes.val.map (fun x => x.val)
+def textBytes (t : Str) : Bytes := sBytes t
 def b (s : Str) : Bytes := sBytes s
 def atomSummary : domain.Atom → Nat × Bytes
   | .Literal t => (0, textBytes t)
   | .Id t => (1, textBytes t)
 def patternSummary (p : domain.Pattern) : PatternSum := p.atoms.val.map atomSummary
 def patternsSummary (ps : alloc.vec.Vec domain.Pattern) : List PatternSum := ps.val.map patternSummary
-def optionBytes : Option name.Text → Option Bytes
+def optionBytes : Option Str → Option Bytes
   | none => none
   | some t => some (textBytes t)
 
@@ -54,7 +54,7 @@ def standardTag : descriptor.Standard → Nat
   | .Get => 0 | .List => 1 | .Create => 2 | .Update => 3 | .Delete => 4
   | .BatchGet => 5 | .BatchCreate => 6 | .BatchUpdate => 7 | .BatchDelete => 8
 
-def writeTag : guards.Write → Nat
+def writeTag : descriptor.Write → Nat
   | .Create => 0 | .Update => 1 | .Replace => 2
 
 def partialTag : descriptor.PartialSuccess → Nat
@@ -158,17 +158,17 @@ def writerUpsert (c : descriptor.Catalog) (rpc : Str) : Option Bool :=
     | none => none
     | some w => some w.upsert_declared
 
-def fieldSummary (f : guards.Field) : FieldSum :=
-  (textBytes f.path, f.message, f.collection, f.map, f.excluded,
+def fieldSummary (f : descriptor.WriteField) : FieldSum :=
+  (textBytes f.name, f.child.map (fun i => i.val), f.collection, f.excluded,
    optionBytes f.oneof,
    match f.guard with | none => none | some p => some (textBytes p.key))
 
-def writerFields (c : descriptor.Catalog) (rpc : Str) : Option (List FieldSum) :=
+def writerFields (c : descriptor.Catalog) (rpc : Str) : Option (List (List FieldSum)) :=
   match findMethod c rpc with
   | none => none
   | some m => match m.writer with
     | none => none
-    | some w => some (w.fields.val.map fieldSummary)
+    | some w => some (w.shape.messages.val.map fun row => row.val.map fieldSummary)
 
 def reqS (key : Str) (cls : Nat) (tt : Nat) (tp : Bytes) (perItem : Bool)
     (wild : List Bytes) (cond : Option Bytes) (patterns : List PatternSum) : ReqSum :=
@@ -180,8 +180,8 @@ def batchS (items : Str) (parent : Bool) (hoisted : List Bytes) (partialKind : N
 def addrS (op : Nat) (typ : Str) (patterns : List PatternSum) : AddrSum :=
   (op, b typ, patterns)
 
-def fieldS (path : Str) (guard : Option Bytes) : FieldSum :=
-  (b path, false, false, false, false, none, guard)
+def fieldS (name : Str) (excluded : Bool) (guard : Option Bytes) : FieldSum :=
+  (b name, none, false, excluded, none, guard)
 
 def methodS (rpc : Str) (input : Str) (effect : Nat) (disp : Nat) (dispName : Str)
     (streaming : Bool) (reqs : List ReqSum) (filter : Option Bytes)

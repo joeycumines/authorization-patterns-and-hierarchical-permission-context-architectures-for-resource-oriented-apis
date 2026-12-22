@@ -78,11 +78,96 @@ def PathBytes (x : Path) : Nat :=
 def BoundedPath (x : Path) : Prop :=
   x.length ≤ 256 ∧ PathBytes x ≤ 65536
 
+theorem PathBytes_nil : PathBytes [] = 0 := rfl
+
+theorem PathBytes_singleton (x : List Std.U8) : PathBytes [x] = x.length := by
+  simp [PathBytes]
+
+theorem PathBytes_append (xs ys : Path) :
+    PathBytes (xs ++ ys) = PathBytes xs + PathBytes ys +
+      (if xs.isEmpty ∨ ys.isEmpty then 0 else 1) := by
+  rcases xs with _ | ⟨x, xs⟩ <;> rcases ys with _ | ⟨y, ys⟩ <;>
+    simp [PathBytes] <;> omega
+
+theorem PathBytes_append_singleton (xs : Path) (x : List Std.U8) :
+    PathBytes (xs ++ [x]) = PathBytes xs + (if xs.isEmpty then 0 else 1) + x.length := by
+  rw [PathBytes_append]
+  simp only [PathBytes_singleton]
+  by_cases h : xs.isEmpty <;> simp [h] <;> omega
+
+theorem PathBytes_prefix {xs ys : Path} (h : xs <+: ys) : PathBytes xs ≤ PathBytes ys := by
+  obtain ⟨tail, rfl⟩ := h
+  rw [PathBytes_append]
+  omega
+
+/-- The shortest spelling of one atom: a literal's bytes or one byte for an ID. -/
+def AtomWidth : domain.Atom → Nat
+  | .Literal text => text.bytes.val.length
+  | .Id _ => 1
+
+/-- Bytes still needed after `start` fixed segments of a pattern: each later
+    atom's shortest spelling plus one slash before every atom after the root. -/
+def CompletionCost (atoms : List domain.Atom) (start : Nat) : Nat :=
+  ((atoms.drop start).map AtomWidth).sum +
+    if start = 0 then atoms.length - 1 else atoms.length - start
+
+theorem CompletionCost_step {atoms : List domain.Atom} {i : Nat} (hi : i < atoms.length) :
+    CompletionCost atoms i =
+      (if i = 0 then 0 else 1) + AtomWidth (atoms[i]'hi) + CompletionCost atoms (i + 1) := by
+  unfold CompletionCost
+  rw [List.drop_eq_getElem_cons hi]
+  simp only [List.map_cons, List.sum_cons]
+  by_cases h0 : i = 0
+  · subst i
+    simp
+    omega
+  · have h1 : i + 1 ≠ 0 := by omega
+    simp [h0]
+    omega
+
+theorem CompletionCost_end (atoms : List domain.Atom) :
+    CompletionCost atoms atoms.length = 0 := by
+  unfold CompletionCost
+  simp only [List.drop_length, List.map_nil, List.sum_nil, Nat.zero_add]
+  split <;> omega
+
+/-- A segment agrees with an atom at its shortest possible spelling. -/
+def AtomFits (a : domain.Atom) (bs : List Std.U8) : Prop :=
+  match a with
+  | .Literal text => text.bytes.val = bs
+  | .Id _ => bs ≠ []
+
+theorem AtomWidth_le_of_fits {a : domain.Atom} {bs : List Std.U8} (h : AtomFits a bs) :
+    AtomWidth a ≤ bs.length := by
+  cases a with
+  | Literal text =>
+    simp only [AtomFits, AtomWidth] at h ⊢
+    rw [h]
+    exact Nat.le_refl _
+  | Id _ =>
+    simp only [AtomFits, AtomWidth] at h ⊢
+    exact Nat.succ_le_of_lt (List.length_pos_iff.mpr h)
+
+/-- `scope` is structurally compatible with the pattern's prefix. -/
+def PrefixCompatible (p : domain.Pattern) (scope : name.Name) : Prop :=
+  scope.segments.val.length ≤ p.atoms.val.length ∧
+    ∀ i (hs : i < scope.segments.val.length) (hp : i < p.atoms.val.length) value,
+      p.atoms.val[i]'hp = .Literal value → value = scope.segments.val[i]'hs
+
 /-- A pattern can name at least one legal completion at or below `s` within
-    the name byte and segment bounds. Instantiating a variable with a *legal*
-    identifier additionally needs the canonical spelling invariant. -/
+    the name byte and segment bounds. Admitting an identifier also needs the
+    canonical segment/UTF-8 invariant, stated separately by `ValidPrefixIDs`. -/
 def Reaches (p : domain.Pattern) (s : name.Name) : Prop :=
-  ∃ x : Path, Realizes p x ∧ s.segments.val.map NameFields.octets <+: x ∧ BoundedPath x
+  p.atoms.val.length ≤ 256 ∧ s.segments.val.length ≤ 256 ∧
+    PrefixCompatible p s ∧
+    PathBytes (s.segments.val.map NameFields.octets) +
+      CompletionCost p.atoms.val s.segments.val.length ≤ 65536
+
+/-- All segments of a name are nonempty. Canonical names satisfy this; it is
+    the exact additional fact needed to lower-bound a completion by a concrete
+    descendant prefix. -/
+def NonemptySegments (s : name.Name) : Prop :=
+  ∀ seg ∈ s.segments.val, seg.bytes.val ≠ []
 
 def Binds (p : domain.Pattern) (x : name.Name) : Prop :=
   Reaches p x ∧ x.segments.val.length = p.atoms.val.length
@@ -90,16 +175,98 @@ def Binds (p : domain.Pattern) (x : name.Name) : Prop :=
 def ReachKey (k : descriptor.Key) (scope : name.Name) : Prop :=
   ∃ p ∈ k.patterns.val, Reaches p scope
 
+private theorem append_cost_mono (atoms : List domain.Atom) (pref suf : List Str)
+    (bound : pref.length + suf.length ≤ atoms.length)
+    (fits : ∀ k (hk : k < suf.length),
+      AtomFits (atoms[pref.length + k]'(by omega)) suf[k].bytes.val) :
+    PathBytes (pref.map NameFields.octets) + CompletionCost atoms pref.length ≤
+      PathBytes ((pref ++ suf).map NameFields.octets) +
+        CompletionCost atoms (pref.length + suf.length) := by
+  induction suf generalizing pref with
+  | nil => simp
+  | cons seg rest ih =>
+    have room : pref.length < atoms.length := by simp at bound; omega
+    have step := CompletionCost_step (atoms := atoms) (i := pref.length) room
+    have width := AtomWidth_le_of_fits (a := (atoms[pref.length]'room)) (bs := seg.bytes.val)
+      (fits 0 (by simp))
+    have single : PathBytes (pref.map NameFields.octets) + CompletionCost atoms pref.length ≤
+        PathBytes ((pref ++ [seg]).map NameFields.octets) +
+          CompletionCost atoms (pref.length + 1) := by
+      rw [List.map_append, List.map_singleton, PathBytes_append_singleton, step]
+      simp only [NameFields.octets, List.isEmpty_map]
+      by_cases emp : pref.isEmpty
+      · have hp : pref = [] := List.isEmpty_iff.mp emp
+        subst pref
+        simp at width ⊢
+        omega
+      · have nonzero : pref.length ≠ 0 := by
+          simpa [List.isEmpty_iff] using emp
+        simp only [emp, nonzero, Bool.false_eq_true, ↓reduceIte]
+        omega
+    have more := ih (pref ++ [seg]) (by simp at bound ⊢; omega)
+      (by
+        intro k hk
+        have hk' : k + 1 < rest.length + 1 := by simp; omega
+        have got := fits (k + 1) (by simp at hk' ⊢; exact hk')
+        simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using got)
+    have more' : PathBytes ((pref ++ [seg]).map NameFields.octets) +
+          CompletionCost atoms (pref.length + 1) ≤
+        PathBytes ((pref ++ seg :: rest).map NameFields.octets) +
+          CompletionCost atoms (pref.length + (seg :: rest).length) := by
+      have hlist : (pref ++ [seg]) ++ rest = pref ++ (seg :: rest) := by simp
+      have hlen : (pref ++ [seg]).length + rest.length =
+          pref.length + (seg :: rest).length := by simp; omega
+      have hL : (pref ++ [seg]).length = pref.length + 1 := by simp
+      rw [hlist, hlen, hL] at more
+      exact more
+    exact Nat.le_trans single more'
+
 theorem Reaches.above {p : domain.Pattern} {s t : name.Name}
-    (h : Reaches p t) (a : Covers s t) : Reaches p s := by
-  refine ⟨Nat.le_trans a.length_le h.1, ?_⟩
-  intro i hi hj v literal
-  exact (a.getElem hi).trans (h.2 i _ hj v literal)
+    (h : Reaches p t) (a : Covers s t) (nonempty : NonemptySegments t) : Reaches p s := by
+  obtain ⟨hatoms, hsegs, hcompat, hbudget⟩ := h
+  unfold Covers at a
+  obtain ⟨suf, heq⟩ := a
+  have hEq : s.segments.val ++ suf = t.segments.val := heq
+  unfold PrefixCompatible at hcompat
+  rw [← hEq] at hcompat hsegs hbudget
+  simp only [List.length_append] at hcompat hsegs hbudget
+  rcases hcompat with ⟨hclen, hclit⟩
+  have hlen : s.segments.val.length + suf.length ≤ p.atoms.val.length := by
+    simpa using hclen
+  have fits : ∀ k (hk : k < suf.length),
+      AtomFits (p.atoms.val[s.segments.val.length + k]'(by omega)) suf[k].bytes.val := by
+    intro k hk
+    have atSegs : s.segments.val.length + k < s.segments.val.length + suf.length := by
+      omega
+    have atAtoms : s.segments.val.length + k < p.atoms.val.length := by omega
+    cases atom : p.atoms.val[s.segments.val.length + k]'atAtoms with
+    | Literal value =>
+      have eq := hclit (s.segments.val.length + k) atSegs atAtoms value atom
+      simp only [AtomFits]
+      have valueEq : value = suf[k] := by
+        rw [List.getElem_append_right (Nat.le_add_right _ _)] at eq
+        simpa using eq
+      exact congrArg (fun s => s.bytes.val) valueEq
+    | Id _ =>
+      simp only [AtomFits]
+      have member : suf[k] ∈ s.segments.val ++ suf := List.mem_append_right _ (List.getElem_mem hk)
+      exact nonempty suf[k] (hEq ▸ member)
+  have mono := append_cost_mono p.atoms.val s.segments.val suf hlen fits
+  have compat : PrefixCompatible p s := by
+    refine ⟨by omega, ?_⟩
+    intro i hi hp value eq
+    have hi' : i < s.segments.val.length + suf.length := by omega
+    have got := hclit i hi' hp value eq
+    rwa [List.getElem_append_left hi] at got
+  refine ⟨hatoms, ?_, compat, ?_⟩
+  · omega
+  · omega
 
 theorem reached_if_applicable {k : descriptor.Key} {s t : name.Name}
-    (domain : ∃ p ∈ k.patterns.val, Binds p t) (covers : Covers s t) : ReachKey k s := by
+    (domain : ∃ p ∈ k.patterns.val, Binds p t) (covers : Covers s t)
+    (nonempty : NonemptySegments t) : ReachKey k s := by
   obtain ⟨p, mem, bound⟩ := domain
-  exact ⟨p, mem, bound.1.above covers⟩
+  exact ⟨p, mem, bound.1.above covers nonempty⟩
 
 /-- Only the ID half of the alternating grammar is needed here. No
     ordinary ID may be forced to one literal spelling. -/

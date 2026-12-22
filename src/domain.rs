@@ -225,7 +225,7 @@ impl Pattern {
         if !self.prefix_compatible(scope) {
             return false;
         }
-        let length = scope.as_str().len();
+        let length = spelled_length(scope);
         if length > 65_536 {
             return false;
         }
@@ -395,11 +395,39 @@ fn common_prefix(left: &Name, right: &Name, length: usize) -> bool {
     true
 }
 
+/// Bytes of the segment spelling, capped just above the name byte limit.
+/// Reading the segments rather than the stored path keeps the geometry
+/// consistent with segment matching even when a value was not canonicalized.
+fn spelled_length(scope: &Name) -> usize {
+    let segments = scope.segments();
+    let mut length = 0usize;
+    let mut i = 0;
+    while i < segments.len() {
+        if i != 0 {
+            if length >= 65_536 {
+                return 65_537;
+            }
+            length += 1;
+        }
+        let part = segments[i].len();
+        if part > 65_536 - length {
+            return 65_537;
+        }
+        length += part;
+        i += 1;
+    }
+    length
+}
+
 fn completion_budget(pattern: &Pattern, scope: &Name) -> (bool, usize, usize) {
     if !pattern.reaches(scope) {
         return (false, 0, 0);
     }
-    let mut remaining = 65_536 - scope.as_str().len();
+    let length = spelled_length(scope);
+    if length > 65_536 {
+        return (false, 0, 0);
+    }
+    let mut remaining = 65_536 - length;
     let mut ids = 0usize;
     let mut i = scope.segments().len();
     while i < pattern.atoms.len() {

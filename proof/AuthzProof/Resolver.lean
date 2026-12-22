@@ -164,7 +164,7 @@ theorem expanded_decision {s caller revision pin}
     (serving : Publication.Serving s) (checked : Pinned s caller revision (.Ok pin)) :
     ∃ sources, Origins (SelectedPolicy s caller) caller sources ∧
       (sources.map fun x => x.1.val).Nodup ∧
-      ∀ k ∈ s.store.catalog.keys.val, ∀ t, (∃ p ∈ k.patterns.val, Hierarchy.Binds p t) →
+      ∀ k ∈ s.store.catalog.keys.val, ∀ t, Canonical t → (∃ p ∈ k.patterns.val, Hierarchy.Binds p t) →
         ∀ f, policy.decide pin.authority.rules k.permission.key t f s.errors
           pin.authority.subject pin.authority.revision = .ok .Allow ↔
           Proposition.Direct (SelectedPolicy s caller) caller.credential k t f s.errors
@@ -172,9 +172,14 @@ theorem expanded_decision {s caller revision pin}
   obtain ⟨_,_,rev,sub,_,_,read⟩ := pinned_fields checked
   obtain ⟨sources,order,compiled⟩ := compilation read
   refine ⟨sources,order,order.distinct,?_⟩
-  intro k mem t binds f
+  intro k mem t canonical binds f
+  have nonempty : Hierarchy.NonemptySegments t := by
+    intro part member
+    rcases canonical with ⟨root, _⟩ | ⟨_, spelled⟩
+    · simp [root] at member
+    · exact (spelled.2.2.2.2.1 part member).1
   rw [rev,sub,Decision.allow_iff,decide_marked]
-  exact projection (SchemaRules.one_meaning serving.store.catalog mem) binds compiled f _ _ _
+  exact projection (SchemaRules.one_meaning serving.store.catalog mem) binds nonempty compiled f _ _ _
 
 #print axioms compilation
 #print axioms expanded_decision

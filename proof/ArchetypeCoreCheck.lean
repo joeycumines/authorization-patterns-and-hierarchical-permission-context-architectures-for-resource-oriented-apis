@@ -45,12 +45,12 @@ def checks : Result (core.result.Result (List Bool) descriptor.RegistrationError
       writerOperation c (utf8% "widgets.v1.WidgetService/CreateWidget") == some 0,
       writerBody c (utf8% "widgets.v1.WidgetService/CreateWidget") == some (b (utf8% "widget")),
       writerUpsert c (utf8% "widgets.v1.WidgetService/CreateWidget") == some false,
-      writerFields c (utf8% "widgets.v1.WidgetService/CreateWidget") == some [fieldS (utf8% "name") none, fieldS (utf8% "display_name") none, fieldS (utf8% "owner") (some (b (utf8% "widgets.setOwner")))],
+      writerFields c (utf8% "widgets.v1.WidgetService/CreateWidget") == some [[fieldS (utf8% "name") true none, fieldS (utf8% "display_name") false none, fieldS (utf8% "owner") false (some (b (utf8% "widgets.setOwner")))]],
       writerPresent c (utf8% "widgets.v1.WidgetService/UpdateWidget") == true,
       writerOperation c (utf8% "widgets.v1.WidgetService/UpdateWidget") == some 1,
       writerBody c (utf8% "widgets.v1.WidgetService/UpdateWidget") == some (b (utf8% "widget")),
       writerUpsert c (utf8% "widgets.v1.WidgetService/UpdateWidget") == some true,
-      writerFields c (utf8% "widgets.v1.WidgetService/UpdateWidget") == some [fieldS (utf8% "name") none, fieldS (utf8% "display_name") none, fieldS (utf8% "owner") (some (b (utf8% "widgets.setOwner")))],
+      writerFields c (utf8% "widgets.v1.WidgetService/UpdateWidget") == some [[fieldS (utf8% "name") true none, fieldS (utf8% "display_name") false none, fieldS (utf8% "owner") false (some (b (utf8% "widgets.setOwner")))]],
       writerPresent c (utf8% "widgets.v1.WidgetService/GetWidget") == false
     ]
 
