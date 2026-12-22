@@ -118,6 +118,10 @@ private theorem map_applies_err {scalar : ScalarReading} {map : MapReading} {doc
     AppliesRoute scalar map doc method row c idx state (.map child) (.Object items) (.Err error) :=
   .map cap (reports_err err ▸ read)
 
+private theorem kind_ne_eleven {k : Std.U8}
+    (h : ¬ k = (⟨11, descriptor.register.Schema.resolve_field_path_loop.body._proof_1⟩ : Std.U8)) :
+    k.val ≠ 11 := fun hk => h (UScalar.val_inj hk)
+
 macro "member_reference" : tactic => `(tactic| (
   apply ChildType.reference
   case type => first | assumption | grind [→ continued, → broken]
@@ -126,7 +130,7 @@ macro "member_reference" : tactic => `(tactic| (
 macro "member_scalar_array" : tactic => `(tactic| (
   apply RoutesMember.arrayScalar
   case repeated => assumption
-  case kind => grind [Primitives.uscalar_eq_iff]))
+  case kind => exact kind_ne_eleven (by assumption)))
 
 macro "member_message_array" : tactic => `(tactic| (
   apply RoutesMember.arrayMessage
@@ -258,6 +262,7 @@ theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
                cases residual)
             all_goals try exact False.elim (by cases ‹Never›)
           all_goals try dsimp only
+          all_goals try simp only [alloc.vec.Vec.deref_eq] at *
           all_goals try subst_vars
           all_goals first
             | (apply rejects
@@ -272,14 +277,20 @@ theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
                case missing => member_reference)
             | (apply keeps
                apply RoutedValue.typed
-               case known => apply RoutesMember.scalar <;> grind [Primitives.uscalar_eq_iff]
+               case known =>
+                 apply RoutesMember.scalar
+                 case singular => grind
+                 case kind => exact kind_ne_eleven (by assumption)
                case meaning =>
                  apply AppliesRoute.scalarRead
                  case edited => exact edits_row (by with_reducible assumption) (by with_reducible assumption)
                  case parsed => grind [→ continued])
             | (apply rejects
                apply RoutedValue.typed
-               case known => apply RoutesMember.scalar <;> grind [Primitives.uscalar_eq_iff]
+               case known =>
+                 apply RoutesMember.scalar
+                 case singular => grind
+                 case kind => exact kind_ne_eleven (by assumption)
                case meaning => apply AppliesRoute.scalarRefused; grind [→ broken])
             | (apply keeps
                apply RoutedValue.typed
@@ -350,8 +361,8 @@ theorem object_fields_sound (scalar : ScalarReading) (map : MapReading) (schema 
       ⟨(rows, work), ⟨[], []⟩⟩ (FieldReport o)⌝⦄ := by
   let state : ObjectCursor :=
     (⟨entries.val⟩, rows, work, alloc.vec.Vec.new Std.U32, alloc.vec.Vec.new Str)
-  have start : ObjectLive doc entries.val.length state := by
-    simp [ObjectLive, state, inside]
+  have start : ObjectLive doc entries.val.length state :=
+    ⟨by simp [state], by simp [state], fun e he => inside e he⟩
   have walk := object_walk_sound scalar map schema doc method row msg _
     (object_body_sound scalar map schema doc method row msg entries.val.length entries.bound readScalar readMap)
     state start
