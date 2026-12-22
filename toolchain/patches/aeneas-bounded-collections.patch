@@ -1,0 +1,2339 @@
+diff --git a/backends/lean/Aeneas/Bounded.lean b/backends/lean/Aeneas/Bounded.lean
+index de7b99ff69b23c627fd3923f4e156df96ae5dbe1..68695bbe24caf01b06bcdc25d8c99913f13e4203 100644
+--- a/backends/lean/Aeneas/Bounded.lean
++++ b/backends/lean/Aeneas/Bounded.lean
+@@ -3,15 +3,43 @@ public import Aeneas.Bounded.Array
+ public import Aeneas.Bounded.Discriminant
+ public import Aeneas.Bounded.Format
+ public import Aeneas.Bounded.Slice
++public import Aeneas.Bounded.String
+ public import Aeneas.Tactic.Elab.TraitDefault.Init
+ 
+ @[expose] public section
+ namespace Aeneas.Bounded
+ 
++/-- As in `core/src/default.rs`, the constructor belongs to the
++implementation. Keep the entire result, including possible failure. -/
++structure core.default.Default (Self : Type u) where
++  default : Result Self
++
+ structure core.cmp.PartialEq (α : Type u) (β : Type v) where
+   eq : α → β → Result Bool
+   ne : α → β → Result Bool := fun x y => do return !(← eq x y)
+ 
++/-- `core/src/slice/cmp.rs:355–362` compares the element on the left.
++    Even a non-symmetric or fallible implementation must observe this
++    order and stop at the first match or failure. -/
++def core.slice.containsFrom (cmp : core.cmp.PartialEq α α) (x : α) : List α → Result Bool
++  | [] => .ok false
++  | y :: ys => do
++    if ← cmp.eq y x then .ok true else containsFrom cmp x ys
++
++def core.slice.Slice.contains (cmp : core.cmp.PartialEq α α) (s : Slice α) (x : α) : Result Bool :=
++  core.slice.containsFrom cmp x s.val
++
++def core.cmp.PartialEqUsize : core.cmp.PartialEq Std.Usize Std.Usize :=
++  { eq := fun a b => .ok (decide (a = b)) }
++
++def core.cmp.PartialEqU32 : core.cmp.PartialEq Std.U32 Std.U32 :=
++  { eq := fun a b => .ok (decide (a = b)) }
++
++def core.str.traits.PartialEqStr : core.cmp.PartialEq Str Str := ⟨Str.eq, Str.ne⟩
++def alloc.string.PartialEqString : core.cmp.PartialEq alloc.string.String alloc.string.String :=
++  ⟨Str.eq, Str.ne⟩
++def alloc.string.PartialEqStr : core.cmp.PartialEq alloc.string.String Str := ⟨Str.eq, Str.ne⟩
++
+ @[trait_default]
+ def core.cmp.PartialEq.ne.trait_default (inst : core.cmp.PartialEq α β)
+     (x : α) (y : β) : Result Bool := do
+diff --git a/backends/lean/Aeneas/Bounded/Array.lean b/backends/lean/Aeneas/Bounded/Array.lean
+index 1af4f8f06ead85827b32e5c8ef271530d509e9f6..e11fb0aecd0b0c154fe9e25fdf9d528056ef9ee4 100644
+--- a/backends/lean/Aeneas/Bounded/Array.lean
++++ b/backends/lean/Aeneas/Bounded/Array.lean
+@@ -18,8 +18,10 @@ def Array.to_slice {n : Std.Usize} (a : Array α n) : Slice α :=
+ 
+ theorem Array.to_slice_length {n : Std.Usize} (a : Array α n) :
+     a.to_slice.len = n := by
+-  cases a
+-  cases n
+-  simp_all [Slice.len, to_slice]
++  obtain ⟨n, hn⟩ := n
++  obtain ⟨xs, h⟩ := a
++  change xs.length = n at h
++  subst n
++  rfl
+ 
+ end Aeneas.Bounded
+diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+index d0a51b656a8875524ef30a7cb8ca8272b4f15d6d..78ad79ed65b7a06d87b93d4af808bdbcbc11d4e5 100644
+--- a/backends/lean/Aeneas/Bounded/CollectionLaws.lean
++++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+@@ -68,8 +68,6 @@ theorem val_inj {s t : Slice α} (h : s.val = t.val) : s = t := by
+ theorem eq_iff_val_eq {s t : Slice α} : s = t ↔ s.val = t.val :=
+   ⟨congrArg Slice.val, val_inj⟩
+ 
+-@[simp] theorem len_val (s : Slice α) : s.len.val = s.val.length := rfl
+-
+ theorem index_usize_eq_ok_iff {s : Slice α} {i : Std.Usize} {x : α} :
+     s.index_usize i = .ok x ↔ ∃ h : i.val < s.val.length, s.val[i.val] = x := by
+   by_cases h : i.val < s.val.length <;> simp [index_usize, h]
+@@ -88,7 +86,7 @@ theorem index_usize_ne_exhausted (s : Slice α) (i : Std.Usize) :
+ 
+ theorem index_mut_usize_of_lt (s : Slice α) (i : Std.Usize) (h : i.val < s.val.length) :
+     s.index_mut_usize i = .ok (s.val[i.val], s.set i) := by
+-  rw [index_mut_usize, index_usize_of_lt s i h]
++  rw [index_mut_usize, lookup_eq, index_usize_of_lt s i h]
+   rfl
+ 
+ theorem index_mut_usize_eq_ok_iff {s : Slice α} {i : Std.Usize} {x : α} {back} :
+@@ -96,23 +94,24 @@ theorem index_mut_usize_eq_ok_iff {s : Slice α} {i : Std.Usize} {x : α} {back}
+       ∃ h : i.val < s.val.length, s.val[i.val] = x ∧ back = s.set i := by
+   by_cases h : i.val < s.val.length
+   · simp [index_mut_usize_of_lt s i h, h, eq_comm]
+-  · simp [index_mut_usize, index_usize, h]
++  · simp [index_mut_usize, lookup_eq, index_usize, h]
+ 
+ theorem index_mut_usize_eq_fail_iff {s : Slice α} {i : Std.Usize} {e : Error} :
+     s.index_mut_usize i = .fail e ↔ s.val.length ≤ i.val ∧ e = .arrayOutOfBounds := by
+   by_cases h : i.val < s.val.length <;>
+-    simp [index_mut_usize, index_usize, h, ← Nat.not_lt, eq_comm]
++    simp [index_mut_usize, lookup_eq, index_usize, h, ← Nat.not_lt, eq_comm]
+ 
+ theorem index_mut_usize_ne_exhausted (s : Slice α) (i : Std.Usize) :
+     s.index_mut_usize i ≠ .exhausted := by
+-  by_cases h : i.val < s.val.length <;> simp [index_mut_usize, index_usize, h]
++  by_cases h : i.val < s.val.length <;> simp [index_mut_usize, lookup_eq, index_usize, h]
+ 
+ theorem index_mut_usize_back {s : Slice α} {i : Std.Usize} {x : α} {back}
+     (loan : s.index_mut_usize i = .ok (x, back)) (y : α) :
+     back x = s ∧ (back y).val.length = s.val.length ∧ (back y).val[i.val]? = some y ∧
+       ∀ j, j ≠ i.val → (back y).val[j]? = s.val[j]? := by
+   obtain ⟨h, rfl, rfl⟩ := index_mut_usize_eq_ok_iff.mp loan
+-  refine ⟨val_inj (List.set_getElem_self h), List.length_set, List.getElem?_set_self h, ?_⟩
++  simp only [eq_iff_val_eq, set_val]
++  refine ⟨List.set_getElem_self h, List.length_set, List.getElem?_set_self h, ?_⟩
+   exact fun _ other => List.getElem?_set_ne (Ne.symm other)
+ 
+ end Slice
+@@ -164,6 +163,12 @@ theorem clone_eq_self_iff {inst : core.clone.Clone α} {x : Option α} :
+ 
+ end core.option.Option
+ 
++@[simp] theorem core.clone.impls.CloneI32.clone_eq (x : Std.I32) :
++    core.clone.impls.CloneI32.clone x = x := rfl
++
++@[simp] theorem core.clone.impls.CloneUsize.clone_eq (x : Std.Usize) :
++    core.clone.impls.CloneUsize.clone x = x := rfl
++
+ @[simp] theorem core.clone.CloneU8_clone (x : Std.U8) :
+     core.clone.CloneU8.clone x = .ok x := rfl
+ 
+@@ -185,7 +190,7 @@ theorem Vec.pop_snoc (v : Vec α) (x : α)
+ 
+ @[simp] theorem Vec.new_val (α : Type u) : (Vec.new α).val = [] := rfl
+ @[simp] theorem Vec.deref_eq (v : Vec α) : v.deref = v := rfl
+-@[simp] theorem Vec.len_val (v : Vec α) : v.len.val = v.val.length := rfl
++@[simp] theorem Vec.len_val (v : Vec α) : v.len.val = v.val.length := v.view.length
+ @[simp] theorem Vec.is_empty_new (α : Type u) : (Vec.new α).is_empty = .ok true := rfl
+ 
+ theorem Vec.len_eq_zero_iff {v : Vec α} :
+@@ -194,7 +199,8 @@ theorem Vec.len_eq_zero_iff {v : Vec α} :
+ 
+ theorem Vec.is_empty_eq_ok_iff {v : Vec α} {b : Bool} :
+     v.is_empty = .ok b ↔ v.val.isEmpty = b := by
+-  simp [Vec.is_empty]
++  simp only [Vec.is_empty, len_val, Result.ok.injEq]
++  cases v.val <;> simp
+ 
+ theorem Vec.is_empty_eq_ok_true_iff {v : Vec α} :
+     v.is_empty = .ok true ↔ v.len.val = 0 := by
+@@ -211,7 +217,7 @@ theorem Vec.is_empty_eq_ok_false_iff {v : Vec α} :
+     v.is_empty ≠ .exhausted := by simp [Vec.is_empty]
+ 
+ @[simp] theorem Vec.index_usize_eq (v : Vec α) (i : Std.Usize) :
+-    v.index (core.slice.index.SliceIndexUsizeSlice α) i = v.deref.index_usize i := rfl
++    v.index (core.slice.index.SliceIndexUsizeSlice α) i = v.deref.index_usize i := v.lookup_eq i
+ 
+ @[simp] theorem Vec.index_mut_usize_eq (v : Vec α) (i : Std.Usize) :
+     v.index_mut (core.slice.index.SliceIndexUsizeSlice α) i = v.deref.index_mut_usize i := rfl
+@@ -421,7 +427,7 @@ theorem Vec.extend_from_slice_eq_ok_iff {inst : core.clone.Clone α} {v out : Ve
+       ∃ ys, ClonesTo inst s.val ys ∧ out.val = v.val ++ ys := by
+   simp only [← cloneElements_eq_ok_iff]
+   by_cases fits : v.val.length + s.val.length < UScalarTy.Usize.size
+-  · simp only [extend_from_slice, Slice.view_items, List.length_reverse, dite_eq_left fits]
++  · simp only [extend_from_slice, len_val, Slice.len_val, dite_eq_left fits]
+     split
+     · simp_all [← copyElements_eq, Slice.eq_iff_val_eq, eq_comm]
+     · simp_all [← copyElements_eq]
+@@ -435,7 +441,7 @@ theorem Vec.extend_from_slice_eq_fail_iff {inst : core.clone.Clone α} {v : Vec
+       (v.val.length + s.val.length < UScalarTy.Usize.size ∧ CloneStopsAt inst s.val (.fail e)) := by
+   rw [← cloneElements_eq_fail_iff]
+   by_cases fits : v.val.length + s.val.length < UScalarTy.Usize.size
+-  · simp only [extend_from_slice, Slice.view_items, List.length_reverse, dite_eq_left fits, Nat.not_le_of_lt fits,
++  · simp only [extend_from_slice, len_val, Slice.len_val, dite_eq_left fits, Nat.not_le_of_lt fits,
+       false_and, false_or]
+     split <;> simp_all [← copyElements_eq]
+   · simp [extend_from_slice, fits, Nat.le_of_not_gt fits, eq_comm]
+@@ -446,7 +452,7 @@ theorem Vec.extend_from_slice_eq_exhausted_iff {inst : core.clone.Clone α} {v :
+       v.val.length + s.val.length < UScalarTy.Usize.size ∧ CloneStopsAt inst s.val .exhausted := by
+   rw [← cloneElements_eq_exhausted_iff]
+   by_cases fits : v.val.length + s.val.length < UScalarTy.Usize.size
+-  · simp only [extend_from_slice, Slice.view_items, List.length_reverse, dite_eq_left fits]
++  · simp only [extend_from_slice, len_val, Slice.len_val, dite_eq_left fits]
+     split <;> simp_all [← copyElements_eq]
+   · simp [extend_from_slice, fits]
+ 
+diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
+index 6e8ca8e0951f56fc3c2f62a3fe2425bd1511bee6..e484f7cdcf64b5f265297bd41eaea75e3196caf2 100644
+--- a/backends/lean/Aeneas/Bounded/Collections.lean
++++ b/backends/lean/Aeneas/Bounded/Collections.lean
+@@ -1,5 +1,6 @@
+ module
+ public import Aeneas.Bounded.Scalar
++public import Aeneas.Bounded.Skew
+ 
+ @[expose] public section
+ namespace Aeneas.Bounded
+@@ -17,6 +18,8 @@ structure core.marker.StructuralPartialEq (α : Type u) where
+ def core.clone.impls.CloneBool.clone (x : Bool) := x
+ def core.clone.impls.CloneU8.clone (x : Std.U8) := x
+ def core.clone.impls.CloneU32.clone (x : Std.U32) := x
++def core.clone.impls.CloneI32.clone (x : Std.I32) := x
++def core.clone.impls.CloneUsize.clone (x : Std.Usize) := x
+ def core.clone.impls.CloneU64.clone (x : Std.U64) := x
+ def core.clone.CloneU8 : core.clone.Clone Std.U8 := ⟨.ok, some ⟨fun _ => rfl⟩⟩
+ 
+@@ -45,19 +48,22 @@ def suffix (xs : List α) : Nat → List α
+   | zero => rfl
+   | succ n ih => rw [suffix, ih, List.tail_drop]
+ 
+-/-- A canonical reverse view of live storage, so that repeated pushes can
+-    share the old prefix. The instance argument keeps list literals usable. -/
++/-- Canonical metadata for live storage. In particular, observing the length
++between two pushes must not force the forward list at every intermediate
++version. The instance argument keeps list literals usable. -/
+ class ReverseView (xs : List α) where
+-  items : List α
+-  correct : items = xs.reverse
++  blocks : Skew.Blocks α
++  correct : blocks = Skew.build xs.reverse
++  count : Nat
++  length : count = xs.length
+ deriving DecidableEq, Repr
+ 
+-instance (xs : List α) : ReverseView xs := ⟨_, rfl⟩
++instance (xs : List α) : ReverseView xs := ⟨_, rfl, _, rfl⟩
+ 
+ instance (xs : List α) : Subsingleton (ReverseView xs) where
+   allEq a b := by
+-    rcases a with ⟨_, rfl⟩
+-    rcases b with ⟨_, rfl⟩
++    rcases a with ⟨_, rfl, _, rfl⟩
++    rcases b with ⟨_, rfl, _, rfl⟩
+     rfl
+ 
+ /-- A logical view of live elements, not a promise that every such list
+@@ -69,31 +75,83 @@ structure Slice (α : Type u) where
+   [view : ReverseView val]
+ deriving DecidableEq, Repr
+ 
+-def Slice.ofReverse (xs : List α) (h : xs.length < UScalarTy.Usize.size) : Slice α :=
+-  @Slice.mk α xs.reverse (by simpa using h) ⟨xs, (List.reverse_reverse xs).symm⟩
++/-- Materialize the forward list only for a consumer that needs it. In
++particular, the proof argument `live` does not compute the new elements. -/
++def Slice.fromIndex (ts : Skew.Blocks α) (n : Nat) {live : List α}
++    (eq : ts = Skew.build live.reverse) (len : n = live.length)
++    (h : n < UScalarTy.Usize.size) : Slice α :=
++  @Slice.mk α (Skew.unpack ts).reverse (by simpa [eq, ← len] using h)
++    ⟨ts, by simp [eq], n, by simp [eq, len]⟩
+ 
+-@[simp] theorem Slice.ofReverse_val (xs : List α) (h) :
+-    (Slice.ofReverse xs h).val = xs.reverse := rfl
++@[simp] theorem Slice.fromIndex_val (ts : Skew.Blocks α) (n : Nat) {live : List α}
++    (eq : ts = Skew.build live.reverse) (len h) :
++    (Slice.fromIndex ts n eq len h).val = live := by
++  simp [Slice.fromIndex, eq]
+ 
+-@[simp] theorem Slice.view_items (s : Slice α) : s.view.items = s.val.reverse :=
++@[simp] theorem Slice.view_blocks (s : Slice α) : s.view.blocks = Skew.build s.val.reverse :=
+   s.view.correct
+ 
+-def Slice.len (xs : Slice α) : Std.Usize := ⟨xs.val.length, xs.bound⟩
++@[simp] theorem Slice.view_count (s : Slice α) : s.view.count = s.val.length :=
++  s.view.length
++
++def Slice.len (xs : Slice α) : Std.Usize := ⟨xs.view.count, by simpa using xs.bound⟩
++
++@[simp] theorem Slice.len_val (s : Slice α) : s.len.val = s.val.length := s.view.length
+ 
+ def Slice.index_usize (xs : Slice α) (i : Std.Usize) : Result α :=
+-  if h : i.val < xs.val.length then
++  if h : i.val < xs.len.val then
+     .ok ((suffix xs.val i.val).head (by
+       simp only [suffix_eq_drop, ne_eq, List.drop_eq_nil_iff]
+-      exact Nat.not_le_of_lt h))
++      exact Nat.not_le_of_lt (xs.len_val ▸ h)))
++  else .fail .arrayOutOfBounds
++
++/-- Scalar indexing of a vector and mutable indexing use the persistent
++view. Immutable subslices use `suffix` above: successive offsets then
++share the same input, even when the borrow extends to the frame end. -/
++def Slice.lookup (xs : Slice α) (i : Std.Usize) : Result α :=
++  if i.val < xs.len.val then
++    match Skew.get xs.view.blocks (xs.len.val - 1 - i.val) with
++    | some x => .ok x
++    | none => .fail .arrayOutOfBounds
+   else .fail .arrayOutOfBounds
+ 
++theorem Slice.lookup_eq (xs : Slice α) (i : Std.Usize) :
++    xs.lookup i = xs.index_usize i := by
++  by_cases h : i.val < xs.val.length
++  · have rev : xs.val.reverse[xs.val.length - 1 - i.val]? = xs.val[i.val]? :=
++      List.getElem?_reverse' (by omega)
++    simp [lookup, index_usize, h, rev]
++  · simp [lookup, index_usize, h]
++
++private theorem reverse_set {xs : List α} {i : Nat} (h : i < xs.length) (x : α) :
++    xs.reverse.set (xs.length - 1 - i) x = (xs.set i x).reverse := by
++  apply List.ext_getElem (by simp)
++  intro j hj hj'
++  simp only [List.length_reverse, List.length_set] at hj
++  rw [List.getElem_set, List.getElem_reverse, List.getElem_reverse, List.getElem_set]
++  simp only [List.length_set]
++  split <;> split <;> first | rfl | omega
++
+ def Slice.set (xs : Slice α) (i : Std.Usize) (value : α) : Slice α :=
+-  ⟨xs.val.set i.val value, by simpa using xs.bound⟩
++  if h : i.val < xs.len.val then
++    Slice.fromIndex (Skew.set xs.view.blocks (xs.len.val - 1 - i.val) value) xs.len.val
++      (live := xs.val.set i.val value)
++      (by simp only [len_val] at h; simp [reverse_set h]) (by simp) xs.len.bound
++  else xs
++
++@[simp] theorem Slice.set_val (xs : Slice α) (i : Std.Usize) (x : α) :
++    (xs.set i x).val = xs.val.set i.val x := by
++  unfold set
++  split
++  · exact fromIndex_val ..
++  · rename_i h
++    simp only [len_val] at h
++    exact (List.set_eq_of_length_le (Nat.le_of_not_gt h)).symm
+ 
+ /-- Check on taking the loan, not when the backward function runs.
+     The borrower cannot resize the borrowed slice. -/
+ def Slice.index_mut_usize (xs : Slice α) (i : Std.Usize) : Result (α × (α → Slice α)) := do
+-  let x ← xs.index_usize i
++  let x ← xs.lookup i
+   return (x, xs.set i)
+ 
+ structure core.slice.index.SliceIndex (α : Type u) (ι : Type v) (β : Type w) where
+@@ -101,7 +159,7 @@ structure core.slice.index.SliceIndex (α : Type u) (ι : Type v) (β : Type w)
+   index_mut : Slice α → ι → Result (β × (β → Slice α))
+ 
+ def core.slice.index.SliceIndexUsizeSlice (α : Type u) :
+-    core.slice.index.SliceIndex α Std.Usize α := ⟨Slice.index_usize, Slice.index_mut_usize⟩
++    core.slice.index.SliceIndex α Std.Usize α := ⟨Slice.lookup, Slice.index_mut_usize⟩
+ 
+ -- The first unvisited element is always at the head, including following a
+ -- break. A mutating `next` returns both the observation and the new iterator.
+@@ -127,22 +185,24 @@ namespace alloc.vec
+ def Vec.new (α : Type u) : Vec α := ⟨[], by change 0 < UScalarTy.Usize.size; decide⟩
+ def Vec.deref (v : Vec α) : Slice α := v
+ def Vec.len (v : Vec α) := Slice.len v
+-def Vec.is_empty (v : Vec α) : Result Bool := .ok v.val.isEmpty
++def Vec.is_empty (v : Vec α) : Result Bool := .ok (v.len.val == 0)
+ def Vec.index (inst : core.slice.index.SliceIndex α ι β) (v : Vec α) (i : ι) := inst.index v i
+ def Vec.index_mut (inst : core.slice.index.SliceIndex α ι β) (v : Vec α) (i : ι) :=
+   inst.index_mut v i
+ 
+ def Vec.push (v : Vec α) (x : α) : Result (Vec α) :=
+-  if h : v.view.items.length + 1 < UScalarTy.Usize.size then
+-    .ok (Slice.ofReverse (x :: v.view.items) h)
++  if h : v.len.val + 1 < UScalarTy.Usize.size then
++    .ok (Slice.fromIndex (Skew.push x v.view.blocks) (v.len.val + 1)
++      (live := v.val ++ [x]) (by simp [Skew.build]) (by simp [Vec.len]) h)
+   else .fail .maximumSizeExceeded
+ 
+ /-- `Vec::pop` reads the old last element after decrementing the length.
+     Consume the reverse view directly so a stack drain shares each tail. -/
+ def Vec.pop (v : Vec α) : Result (Option α × Vec α) :=
+-  .ok (v.view.items.head?, Slice.ofReverse v.view.items.tail (by
+-    rw [Slice.view_items, List.length_tail, List.length_reverse]
+-    exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) v.bound))
++  let pair := Skew.pop v.view.blocks
++  .ok (pair.1, Slice.fromIndex pair.2 (v.len.val - 1) (live := v.val.dropLast)
++    (by simp [pair, ← List.tail_reverse]) (by simp [Vec.len])
++    (Nat.lt_of_le_of_lt (Nat.sub_le _ _) v.len.bound))
+ 
+ -- Do not use List.mapM here: element cloning can fail, and the first
+ -- failure in forward order is observable.
+@@ -192,11 +252,11 @@ def CloneVec.clone (inst : core.clone.Clone α) (v : Vec α) : Result (Vec α) :
+ 
+ def Vec.extend_from_slice (inst : core.clone.Clone α) (v : Vec α) (s : Slice α) :
+     Result (Vec α) :=
+-  if h : v.view.items.length + s.val.length < UScalarTy.Usize.size then
++  if h : v.len.val + s.len.val < UScalarTy.Usize.size then
+     match hc : copyElements inst s.val with
+-    | .ok ys => .ok (Slice.ofReverse (ys.reverse ++ v.view.items) (by
+-      rw [List.length_append, List.length_reverse, copyElements_length hc, Nat.add_comm]
+-      exact h))
++    | .ok ys => .ok (Slice.fromIndex (ys.reverse.foldr Skew.push v.view.blocks)
++        (v.len.val + s.len.val) (live := v.val ++ ys)
++        (by simp [Skew.build_append]) (by simp [Vec.len, copyElements_length hc]) h)
+     | .fail e => .fail e
+     | .exhausted => .exhausted
+   else .fail .maximumSizeExceeded
+diff --git a/backends/lean/Aeneas/Bounded/Membership.lean b/backends/lean/Aeneas/Bounded/Membership.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..928d43e7f8290d2ace1f083e0d94ca63a71611fe
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/Membership.lean
+@@ -0,0 +1,90 @@
++module
++public import Aeneas.Bounded
++
++/-!
++`core/src/slice/mod.rs:2620–2625`, `core/src/slice/cmp.rs:351–407`
++at 739adecd4. For user equality, `iter().any(|y| *y == *self)` observes
++the first result other than false. For `u32` and `usize`, each chunk
++is reduced with boolean OR of total primitive comparisons; the scalar
++remainder uses `any`. `chunks` below allows any such partition.
++-/
++public section
++namespace Aeneas.Bounded
++namespace Membership
++
++inductive Reading (cmp : core.cmp.PartialEq α α) (needle : α) :
++    List α → Result Bool → Prop where
++  | empty : Reading cmp needle [] (.ok false)
++  | next : cmp.eq y needle = .ok false → Reading cmp needle ys r →
++      Reading cmp needle (y :: ys) r
++  | stop : cmp.eq y needle = r → r ≠ .ok false → Reading cmp needle (y :: ys) r
++
++theorem exact_result (cmp : core.cmp.PartialEq α α) (xs : Slice α) (needle : α)
++    (r : Result Bool) :
++    core.slice.Slice.contains cmp xs needle = r ↔ Reading cmp needle xs.val r := by
++  unfold core.slice.Slice.contains
++  generalize xs.val = ys
++  constructor
++  · rintro rfl
++    induction ys with
++    | nil => exact .empty
++    | cons y ys ih =>
++      rw [core.slice.containsFrom]
++      cases eq : cmp.eq y needle with
++      | ok b =>
++        cases b
++        · exact .next eq ih
++        · exact .stop eq (by intro h; cases h)
++      | fail _ | exhausted => exact .stop eq (by intro h; cases h)
++  · intro h
++    induction h with
++    | empty => rfl
++    | next no _ ih => rw [core.slice.containsFrom,no]; exact ih
++    | @stop y answer _ eq done =>
++      rw [core.slice.containsFrom,eq]
++      cases answer with
++      | ok b => cases b <;> first | contradiction | rfl
++      | fail _ | exhausted => rfl
++
++theorem total (cmp : core.cmp.PartialEq α α) (xs : Slice α) (needle : α)
++    (P : α → Prop) (law : ∀ y ∈ xs.val, ∃ b, cmp.eq y needle = .ok b ∧ (b = true ↔ P y)) :
++    ∃ b, core.slice.Slice.contains cmp xs needle = .ok b ∧ (b = true ↔ ∃ y ∈ xs.val, P y) := by
++  simp only [exact_result]
++  generalize xs.val = ys at *
++  induction ys with
++  | nil => exact ⟨false,.empty,by simp⟩
++  | cons y ys ih =>
++    obtain ⟨b,e,h⟩ := law y List.mem_cons_self
++    cases b with
++    | true => exact ⟨true,.stop e (by decide),by simp [← h]⟩
++    | false =>
++      obtain ⟨r,read,hr⟩ := ih (fun a ha => law a (List.mem_cons_of_mem _ ha))
++      exact ⟨r,.next e read,by simp [hr,← h]⟩
++
++theorem contains [DecidableEq α] (cmp : core.cmp.PartialEq α α)
++    (law : ∀ x y, cmp.eq x y = .ok (decide (x = y))) (xs : Slice α) (needle : α) :
++    core.slice.Slice.contains cmp xs needle = .ok (decide (needle ∈ xs.val)) := by
++  obtain ⟨b,e,h⟩ := total cmp xs needle (· = needle) fun x _ => ⟨_,law x needle,by simp⟩
++  rw [e]
++  have : b = true ↔ needle ∈ xs.val := by simpa using h
++  cases b <;> simp [← this]
++
++theorem chunks (blocks : List (List α)) (tail : List α) (x : α) :
++    x ∈ blocks.flatten ++ tail ↔ (∃ block ∈ blocks, x ∈ block) ∨ x ∈ tail := by
++  simp [List.mem_flatten]
++
++theorem usize (xs : Slice Std.Usize) (i : Std.Usize) :
++    core.slice.Slice.contains core.cmp.PartialEqUsize xs i = .ok (decide (i ∈ xs.val)) :=
++  contains _ (fun _ _ => rfl) _ _
++
++theorem u32 (xs : Slice Std.U32) (i : Std.U32) :
++    core.slice.Slice.contains core.cmp.PartialEqU32 xs i = .ok (decide (i ∈ xs.val)) :=
++  contains _ (fun _ _ => rfl) _ _
++
++private def test : core.cmp.PartialEq Nat Nat :=
++  { eq := fun y needle => if y = 0 then .fail .panic else .ok (decide (y < needle)) }
++
++example : core.slice.Slice.contains test ⟨[1,0],by decide⟩ 2 = .ok true := rfl
++example : core.slice.Slice.contains test ⟨[2,0,1],by decide⟩ 2 = .fail .panic := rfl
++end Membership
++end Aeneas.Bounded
+diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
+index 1ce9b2d40e4d6a43621c7ee310a5d23d0c9c1946..8dd971c658baaaac955dde702670e14344392506 100644
+--- a/backends/lean/Aeneas/Bounded/Reduction.lean
++++ b/backends/lean/Aeneas/Bounded/Reduction.lean
+@@ -1,6 +1,7 @@
+ module
+ import Aeneas.Bounded.Slice
+ import Aeneas.Bounded.CollectionLaws
++import Aeneas.Bounded.SkewLaws
+ 
+ /-! Standalone kernel regression for an append-heavy producer followed by
+     sequential reads. Run with lean -s 262144 -M 4096. -/
+@@ -13,7 +14,10 @@ set_option maxHeartbeats 100000000
+ 
+ private def build : Nat → Result (Vec Nat)
+   | 0 => .ok (Vec.new Nat)
+-  | n + 1 => do (← build n).push n
++  | n + 1 => do
++    let v ← build n
++    -- Observe every intermediate length, as when assigning row IDs.
++    v.push v.len.val
+ 
+ private def scan (xs : Slice Nat) : Nat → Result Nat
+   | 0 => .ok 0
+@@ -49,4 +53,18 @@ private def drain : Nat → Vec Nat → Result (List (Option Nat) × Vec Nat)
+ theorem drained : (build 512 >>= drain 513) =
+     .ok (((List.range 512).reverse.map some) ++ [none], Vec.new Nat) := by
+   exact Eq.refl (build 512 >>= drain 513)
++
++-- A growing row arena: immediately update each new row, then edit the
++-- first row without rebuilding all its successors. Check the entire arena.
++private def rows : Nat → Result (Vec Nat)
++  | 0 => .ok (Vec.new Nat)
++  | n + 1 => do
++    let v ← (← rows n).push 0
++    let inst := core.slice.index.SliceIndexUsizeSlice Nat
++    let (x, set) ← Vec.index_mut inst v (UScalar.wrap .Usize n)
++    let (_, first) ← Vec.index_mut inst (set (x + n)) ⟨0, by decide⟩
++    return first (n + 1)
++
++theorem edited : rows 512 = .ok ⟨512 :: (List.range 512).tail, by decide +kernel⟩ := by
++  exact Eq.refl (rows 512)
+ end Reduction
+diff --git a/backends/lean/Aeneas/Bounded/Scalar.lean b/backends/lean/Aeneas/Bounded/Scalar.lean
+index 384d41ee9e1fecb63f64c8f79136b7000d99fb94..90d6153fee189714e32c7e9dba3647f7b019d09b 100644
+--- a/backends/lean/Aeneas/Bounded/Scalar.lean
++++ b/backends/lean/Aeneas/Bounded/Scalar.lean
+@@ -77,8 +77,13 @@ instance (a b : UScalar t) : Decidable (a ≤ b) := inferInstanceAs (Decidable (
+ instance (a b : IScalar t) : Decidable (a < b) := inferInstanceAs (Decidable (a.val < b.val))
+ instance (a b : IScalar t) : Decidable (a ≤ b) := inferInstanceAs (Decidable (a.val ≤ b.val))
+ 
+-def UScalar.checked (t : UScalarTy) (n : Nat) : Result (UScalar t) :=
+-  if h : n < t.size then .ok ⟨n, h⟩ else .fail .integerOverflow
++/-- Force the arithmetic result before putting it back in a loop state.
++Otherwise each cursor contains a suspended projection of its predecessor.
++A long sequence of increments then makes conversion compare deep trees.
++Matching on `Nat` leaves a numeral predecessor in the successor branch. -/
++def UScalar.checked (t : UScalarTy) : Nat → Result (UScalar t)
++  | 0 => .ok ⟨0, by cases t <;> decide⟩
++  | n + 1 => if h : n + 1 < t.size then .ok ⟨n + 1, h⟩ else .fail .integerOverflow
+ 
+ def IScalar.checked (t : IScalarTy) (n : Int) : Result (IScalar t) :=
+   if h : -t.half ≤ n ∧ n < t.half then .ok ⟨n, h⟩ else .fail .integerOverflow
+diff --git a/backends/lean/Aeneas/Bounded/ScalarLaws.lean b/backends/lean/Aeneas/Bounded/ScalarLaws.lean
+index a7977cc027ea4bc308d5fc0905886336e2788942..6375f5c78795527e74344377232fc9b9dd01e23f 100644
+--- a/backends/lean/Aeneas/Bounded/ScalarLaws.lean
++++ b/backends/lean/Aeneas/Bounded/ScalarLaws.lean
+@@ -24,6 +24,12 @@ theorem UScalar.max_succ (t : UScalarTy) : (UScalar.max t).val + 1 = 2 ^ t.bits
+ 
+ namespace UScalar
+ 
++theorem checked_eq (t : UScalarTy) (n : Nat) :
++    checked t n = if h : n < t.size then .ok ⟨n,h⟩ else .fail .integerOverflow := by
++  cases n with
++  | zero => rw [dite_eq_left (by cases t <;> decide)]; rfl
++  | succ _ => rfl
++
+ theorem val_inj {a b : UScalar t} : a.val = b.val → a = b := by
+   cases a
+   cases b
+@@ -35,22 +41,22 @@ theorem checked_eq_ok_iff {n : Nat} {z : UScalar t} :
+     checked t n = .ok z ↔ z.val = n := by
+   constructor
+   · intro h
+-    unfold checked at h
++    rw [checked_eq] at h
+     split at h
+     · exact congrArg UScalar.val (Result.ok.inj h).symm
+     · contradiction
+   · rintro rfl
+-    exact dite_eq_left z.bound
++    rw [checked_eq,dite_eq_left z.bound]
+ 
+ theorem checked_eq_fail_iff {n : Nat} {e : Error} :
+     checked t n = .fail e ↔ t.size ≤ n ∧ e = .integerOverflow := by
+   by_cases h : n < t.size
+-  · simp [checked, h, Nat.not_le_of_lt h]
+-  · simp [checked, h, Nat.le_of_not_gt h, eq_comm]
++  · simp [checked_eq, h, Nat.not_le_of_lt h]
++  · simp [checked_eq, h, Nat.le_of_not_gt h, eq_comm]
+ 
+ theorem checked_ne_exhausted (t : UScalarTy) (n : Nat) :
+     checked t n ≠ .exhausted := by
+-  unfold checked
++  rw [checked_eq]
+   split <;> simp
+ 
+ theorem add_eq_ok_iff {a b z : UScalar t} :
+diff --git a/backends/lean/Aeneas/Bounded/Skew.lean b/backends/lean/Aeneas/Bounded/Skew.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6ccc4ee5ddf5a9d936e8b88f7cb7db1816c8dc3
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/Skew.lean
+@@ -0,0 +1,161 @@
++module
++
++/-!
++# A persistent index for the live elements of a Rust vector
++
++Newest element first, as in a skew binary random-access list. A push
++combines the first two equal-sized blocks or prepends a singleton. A pop
++undoes that operation. Neither operation traverses the old vector. A
++point update copies just the spine to the selected block and one branch
++of that block. In particular, writing the last slot does not require
++materializing a succession of ever longer forward lists.
++
++`build` fixes a *canonical* representation, so checking a whole vector by
++kernel conversion still works against independently written list literals.
++The laws below establish the operations on `build xs` for every list,
++without relying on a caller-supplied balancing hypothesis.
++-/
++@[expose] public section
++namespace Aeneas.Bounded.Skew
++
++inductive Block (α : Type u) where
++  | leaf (x : α)
++  | node (half : Nat) (x : α) (left right : Block α)
++deriving Repr, DecidableEq
++
++def Block.size : Block α → Nat
++  | .leaf _ => 1
++  | .node k .. => k + k + 1
++
++abbrev Blocks (α : Type u) := List (Block α)
++
++def push (x : α) : Blocks α → Blocks α
++  | l :: r :: ts =>
++    if l.size = r.size then .node l.size x l r :: ts
++    else .leaf x :: l :: r :: ts
++  | ts => .leaf x :: ts
++
++def pop : Blocks α → Option α × Blocks α
++  | [] => (none, [])
++  | .leaf x :: ts => (some x, ts)
++  | .node _ x l r :: ts => (some x, l :: r :: ts)
++
++def build : List α → Blocks α
++  | [] => []
++  | x :: xs => push x (build xs)
++
++def Block.emit : Block α → List α → List α
++  | .leaf x, rest => x :: rest
++  | .node _ x l r, rest => x :: l.emit (r.emit rest)
++
++def unpack : Blocks α → List α
++  | [] => []
++  | t :: ts => t.emit (unpack ts)
++
++def Block.get : Block α → Nat → Option α
++  | .leaf x, 0 | .node _ x .., 0 => some x
++  | .leaf _, _ + 1 => none
++  | .node k _ l r, i + 1 => if i < k then l.get i else r.get (i - k)
++
++def get : Blocks α → Nat → Option α
++  | [], _ => none
++  | t :: ts, i => if i < t.size then t.get i else get ts (i - t.size)
++
++def Block.set : Block α → Nat → α → Block α
++  | .leaf _, _, y => .leaf y
++  | .node k _ l r, 0, y => .node k y l r
++  | .node k x l r, i + 1, y =>
++    if i < k then .node k x (l.set i y) r else .node k x l (r.set (i - k) y)
++
++def set : Blocks α → Nat → α → Blocks α
++  | [], _, _ => []
++  | t :: ts, i, y =>
++    if i < t.size then t.set i y :: ts else t :: set ts (i - t.size) y
++
++@[simp] theorem pop_push (x : α) (ts : Blocks α) : pop (push x ts) = (some x, ts) := by
++  unfold push
++  split <;> first | rfl | split <;> rfl
++
++@[simp] theorem pop_build (xs : List α) : pop (build xs) = (xs.head?, build xs.tail) := by
++  cases xs <;> simp [build] <;> rfl
++
++@[simp] theorem unpack_push (x : α) (ts : Blocks α) : unpack (push x ts) = x :: unpack ts := by
++  unfold push
++  split <;> first | rfl | split <;> rfl
++
++@[simp] theorem unpack_build (xs : List α) : unpack (build xs) = xs := by
++  induction xs <;> simp [build, unpack, *]
++
++theorem build_append (xs ys : List α) :
++    build (xs ++ ys) = xs.foldr push (build ys) := by
++  induction xs <;> simp [build, *]
++
++@[simp] theorem size_node (k : Nat) (x : α) (l r : Block α) :
++    (Block.node k x l r).size = k + k + 1 := rfl
++
++theorem get_push (x : α) (ts : Blocks α) (i : Nat) :
++    get (push x ts) i = match i with
++      | 0 => some x
++      | n + 1 => get ts n := by
++  unfold push
++  split
++  · rename_i l r tail
++    split
++    · rename_i eq
++      cases i with
++      | zero => rfl
++      | succ n =>
++        simp only [get, size_node, Block.get, eq, Nat.succ_lt_succ_iff]
++        by_cases a : n < r.size
++        · simp [a, show n < r.size + r.size by omega]
++        · simp only [a, ↓reduceIte]
++          split <;> split <;> first | rfl | omega | congr 1 <;> omega
++    · cases i <;> rfl
++  · cases i <;> rfl
++
++@[simp] theorem get_build (xs : List α) (i : Nat) :
++    get (build xs) i = xs[i]? := by
++  induction xs generalizing i with
++  | nil => rfl
++  | cons x xs ih => cases i <;> simp [build, get_push, ih]
++
++@[simp] theorem Block.size_set (t : Block α) (i : Nat) (x : α) :
++    (t.set i x).size = t.size := by
++  cases t <;> cases i <;> first | rfl | rw [Block.set]; split <;> rfl
++
++theorem set_push_zero (x y : α) (ts : Blocks α) :
++    set (push x ts) 0 y = push y ts := by
++  unfold push
++  split <;> first | rfl | split <;> rfl
++
++theorem set_push_succ (x y : α) (ts : Blocks α) (i : Nat) :
++    set (push x ts) (i + 1) y = push x (set ts i y) := by
++  match ts with
++  | [] => rfl
++  | [t] =>
++    change Block.leaf x :: set [t] i y = _
++    simp only [set]
++    split <;> rfl
++  | l :: r :: tail =>
++    by_cases same : l.size = r.size
++    · rw [push, ite_eq_left same]
++      simp only [set, size_node, Block.set, Nat.succ_lt_succ_iff, same]
++      by_cases a : i < r.size
++      · simp [a, show i < r.size + r.size by omega, push, same]
++      · by_cases b : i - r.size < r.size
++        · simp [a, b, show i < r.size + r.size by omega, push, same]
++        · simp [a, b, show ¬ i < r.size + r.size by omega, push, same,
++            show i - r.size - r.size = i - (r.size + r.size) by omega]
++    · rw [push, ite_eq_right same]
++      change Block.leaf x :: set (l :: r :: tail) i y = _
++      simp only [set]
++      split <;> simp [push, same] <;> split <;> simpa
++
++@[simp] theorem set_build (xs : List α) (i : Nat) (x : α) :
++    set (build xs) i x = build (xs.set i x) := by
++  induction xs generalizing i with
++  | nil => rfl
++  | cons a xs ih =>
++    cases i <;> simp [build, set_push_zero, set_push_succ, ih]
++
++end Aeneas.Bounded.Skew
+diff --git a/backends/lean/Aeneas/Bounded/SkewLaws.lean b/backends/lean/Aeneas/Bounded/SkewLaws.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..197381dc509799f9cd55865ced8135051d475cd6
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/SkewLaws.lean
+@@ -0,0 +1,126 @@
++module
++public import Aeneas.Bounded.Skew
++
++/-! Bounds on the actual recursive structures used by `Skew.get` and
++`Skew.set`. These are structural work bounds, not a bound in seconds on
++the Lean kernel. Both operations follow at most one child at a fork. -/
++public section
++namespace Aeneas.Bounded.Skew
++
++def Block.height : Block α → Nat
++  | .leaf _ => 1
++  | .node _ _ l r => max l.height r.height + 1
++
++inductive Perfect : Block α → Prop where
++  | leaf (x : α) : Perfect (.leaf x)
++  | branch (x : α) (hl : Perfect l) (hr : Perfect r) (same : l.size = r.size) :
++      Perfect (.node l.size x l r)
++
++theorem Perfect.power {t : Block α} (h : Perfect t) : t.size + 1 = 2 ^ t.height := by
++  induction h with
++  | leaf => rfl
++  | @branch l r x _ _ same left right =>
++    simp only [size_node, Block.height, Nat.pow_succ]
++    rw [show l.height = r.height from (Nat.pow_right_inj (by decide : 1 < 2)).mp
++      (by omega), Nat.max_self, ← right]
++    omega
++
++theorem Perfect.length {t : Block α} (h : Perfect t) (rest : List α) :
++    (t.emit rest).length = t.size + rest.length := by
++  induction h generalizing rest with
++  | leaf => simp [Block.emit, Block.size, Nat.add_comm]
++  | branch _ _ _ same left right =>
++    simp only [Block.emit, List.length_cons, size_node, left, right]
++    omega
++
++/-- The first two heights may coincide; after that the heights increase
++strictly. Combining the first two blocks restores this invariant. -/
++def Rising : Nat → Blocks α → Prop
++  | _, [] => True
++  | k, t :: ts => k ≤ t.height ∧ Rising (t.height + 1) ts
++
++def Ordered : Blocks α → Prop
++  | [] => True
++  | t :: ts => Rising t.height ts
++
++theorem height_pos (t : Block α) : 1 ≤ t.height := by
++  cases t <;> simp [Block.height]
++
++theorem build_valid (xs : List α) :
++    (∀ t ∈ build xs, Perfect t) ∧ Ordered (build xs) := by
++  induction xs with
++  | nil => simp [build, Ordered]
++  | cons x xs ih =>
++    rw [build]
++    generalize build xs = ts at *
++    obtain ⟨good, ordered⟩ := ih
++    match ts with
++    | [] => exact ⟨by simp [push, Perfect.leaf], trivial⟩
++    | [t] =>
++      exact ⟨by simp [push, Perfect.leaf, good t (by simp)], height_pos t, trivial⟩
++    | l :: r :: rest =>
++      have hl := good l (by simp)
++      have hr := good r (by simp)
++      obtain ⟨le, tail⟩ := ordered
++      rw [push]
++      split
++      · rename_i eq
++        constructor
++        · intro t mem
++          rcases List.mem_cons.mp mem with rfl | h
++          · exact .branch x hl hr eq
++          · exact good t (by simp [h])
++        · simpa only [Ordered, Block.height, Nat.max_eq_right le] using tail
++      · rename_i ne
++        have lt : l.height < r.height := Nat.lt_of_le_of_ne le fun h =>
++          ne (Nat.succ.inj (hl.power.trans ((congrArg (2 ^ ·) h).trans hr.power.symm)))
++        exact ⟨by simp only [List.mem_cons]; rintro _ (rfl | h); exact .leaf x
++                  exact good _ (by simpa using h),
++          height_pos l, lt, tail⟩
++
++theorem Rising.bound {ts : Blocks α} {k top : Nat} (h : Rising k ts)
++    (cap : ∀ t ∈ ts, t.height ≤ top) : ts.length ≤ top + 1 - k := by
++  induction ts generalizing k with
++  | nil => simp
++  | cons t ts ih =>
++    obtain ⟨le, next⟩ := h
++    have := ih next (fun u hu => cap u (by simp [hu]))
++    have := cap t (by simp)
++    rw [List.length_cons]
++    omega
++
++theorem unpack_contains {ts : Blocks α} (valid : ∀ t ∈ ts, Perfect t)
++    {t} (mem : t ∈ ts) : t.size ≤ (unpack ts).length := by
++  induction ts with
++  | nil => contradiction
++  | cons a ts ih =>
++    rw [unpack, (valid a List.mem_cons_self).length]
++    rcases List.mem_cons.mp mem with rfl | mem
++    · omega
++    · have := ih (fun b hb => valid b (by simp [hb])) mem
++      omega
++
++/-- A target `usize` is 64 bits. A block with 64 levels already occupies
++all possible slots. Otherwise there are at most 64 strictly increasing
++heights in the tail, plus the head. -/
++theorem build_bounds (xs : List α) (fits : xs.length < 2 ^ 64) :
++    (build xs).length ≤ 65 ∧ ∀ t ∈ build xs, t.height ≤ 64 := by
++  obtain ⟨good, ordered⟩ := build_valid xs
++  have cap : ∀ t ∈ build xs, t.height ≤ 64 := by
++    intro t mem
++    have within := unpack_contains good mem
++    rw [unpack_build] at within
++    have pow : 2 ^ t.height ≤ 2 ^ 64 := by rw [← (good t mem).power]; omega
++    exact (Nat.pow_le_pow_iff_right (by decide : 1 < 2)).mp pow
++  refine ⟨?_, cap⟩
++  generalize build xs = ts at *
++  cases ts with
++  | nil => simp
++  | cons t rest =>
++    have := Rising.bound (ts := rest) (k := t.height) (top := 64) ordered
++      (fun u hu => cap u (by simp [hu]))
++    have := height_pos t
++    rw [List.length_cons]
++    omega
++
++end Aeneas.Bounded.Skew
+diff --git a/backends/lean/Aeneas/Bounded/Slice.lean b/backends/lean/Aeneas/Bounded/Slice.lean
+index 33c25a8cbefa74de2a9373a224278e6777d8a5c5..1043115fd51ab3270fd1138ea7e6b87d5d46d24b 100644
+--- a/backends/lean/Aeneas/Bounded/Slice.lean
++++ b/backends/lean/Aeneas/Bounded/Slice.lean
+@@ -6,20 +6,27 @@ namespace Aeneas.Bounded
+ 
+ def core.slice.Slice.is_empty (xs : Slice α) : Result Bool := .ok xs.val.isEmpty
+ 
++/-- A borrow changes the bounds, not the contents. Querying either length
++does not force `take` or the suffix. -/
++def Slice.window (xs : List α) (n : Nat) (eq : n = xs.length)
++    (h : n < UScalarTy.Usize.size) : Slice α :=
++  @Slice.mk α xs (eq ▸ h) ⟨_, rfl, n, eq⟩
++
++@[simp] theorem Slice.window_val (xs : List α) (n eq h) :
++    (Slice.window xs n eq h).val = xs := rfl
++
+ def core.slice.Slice.split_at (xs : Slice α) (i : Std.Usize) : Result (Slice α × Slice α) :=
+-  if i.val ≤ xs.val.length then
+-    .ok (⟨xs.val.take i.val, by
+-            rw [List.length_take]
+-            exact Nat.lt_of_le_of_lt (Nat.min_le_right _ _) xs.bound⟩,
+-         ⟨suffix xs.val i.val, by
+-            rw [suffix_eq_drop, List.length_drop]
+-            exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) xs.bound⟩)
++  if h : i.val ≤ xs.len.val then
++    .ok (Slice.window (xs.val.take i.val) i.val (by
++            rw [List.length_take, Nat.min_eq_left (xs.len_val ▸ h)]) i.bound,
++         Slice.window (suffix xs.val i.val) (xs.len.val - i.val) (by simp)
++            (Nat.lt_of_le_of_lt (Nat.sub_le _ _) xs.len.bound))
+   else .fail .arrayOutOfBounds
+ 
+ theorem split_at_spec (xs : Slice α) (i : Std.Usize) (h : i.val ≤ xs.val.length) :
+     ∃ left right, core.slice.Slice.split_at xs i = .ok (left, right) ∧
+       left.val ++ right.val = xs.val ∧ left.val.length = i.val := by
+-  rw [core.slice.Slice.split_at, ite_eq_left h]
++  rw [core.slice.Slice.split_at, dite_eq_left (by simpa using h)]
+   refine ⟨_, _, rfl, by simp, ?_⟩
+   exact (List.length_take (i := i.val) (l := xs.val)).trans (Nat.min_eq_left h)
+ 
+@@ -29,8 +36,10 @@ theorem split_at_fail (xs : Slice α) (i : Std.Usize) (e : Error) :
+   unfold core.slice.Slice.split_at
+   split
+   · rename_i h
++    simp only [Slice.len_val] at h
+     simp [Nat.not_lt_of_ge h]
+   · rename_i h
++    simp only [Slice.len_val] at h
+     simp [Nat.lt_of_not_ge h, eq_comm]
+ 
+ -- `?` on a Rust Result has two levels of failure. The residual is an
+diff --git a/backends/lean/Aeneas/Bounded/String.lean b/backends/lean/Aeneas/Bounded/String.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..d946a86496181d359a25f27f1cd4c732733d9d19
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/String.lean
+@@ -0,0 +1,119 @@
++module
++public import Aeneas.Bounded.Format
++public import Aeneas.Bounded.Slice
++
++/-! UTF-8 strings in the bounded backend. Ownership of the buffer changes
++on `from_utf8` and `into_bytes`, but the live bytes do not. In particular,
++on failure Rust returns the original vector, not just a validity flag. -/
++@[expose] public section
++namespace Aeneas.Bounded
++
++structure core.fmt.Display (α : Type u) where
++  fmt : α → core.fmt.Formatter → Result (core.fmt.Response × core.fmt.Formatter)
++
++structure core.error.Error (α : Type u) where
++  fmtDebugInst : core.fmt.Debug α
++  fmtDisplayInst : core.fmt.Display α
++
++structure core.str.traits.FromStr (α : Type u) (ε : Type v) where
++  from_str : Str → Result (core.result.Result α ε)
++
++structure core.str.error.Utf8Error where
++  valid_up_to : Nat
++  error_len : Option Nat
++
++namespace Utf8
++
++def cont (x : Std.U8) : Bool := 128 ≤ x.val && x.val < 192
++
++def second (a b : Std.U8) : Bool :=
++  cont b && (a.val != 0xe0 || 0xa0 ≤ b.val) && (a.val != 0xed || b.val < 0xa0) &&
++  (a.val != 0xf0 || 0x90 ≤ b.val) && (a.val != 0xf4 || b.val < 0x90)
++
++/-- Read one scalar starting at `a`. `none` means the *remaining input*
++is an incomplete but otherwise valid prefix. A non-continuation encountered
++inside a sequence is never counted in the length to discard. -/
++def first (a : Std.U8) (xs : List Std.U8) :
++    Except (Option Nat) (Nat × List Std.U8) :=
++  if a.val < 128 then .ok (1, xs)
++  else if a.val < 0xc2 || 0xf4 < a.val then .error (some 1)
++  else match xs with
++  | [] => .error none
++  | b :: ys =>
++    if !second a b then .error (some 1)
++    else if a.val < 0xe0 then .ok (2, ys)
++    else match ys with
++    | [] => .error none
++    | c :: zs =>
++      if !cont c then .error (some 2)
++      else if a.val < 0xf0 then .ok (3, zs)
++      else match zs with
++      | [] => .error none
++      | d :: rest => if cont d then .ok (4, rest) else .error (some 3)
++
++def scan : Nat → Nat → List Std.U8 → Result (Option core.str.error.Utf8Error)
++  | _, _, [] => .ok none
++  | 0, _, _ :: _ => .exhausted
++  | n + 1, offset, a :: xs =>
++    match first a xs with
++    | .ok (width, rest) => scan n (offset + width) rest
++    | .error len => .ok (some ⟨offset, len⟩)
++
++end Utf8
++
++def core.str.Str.is_empty (s : Str) : Result Bool := alloc.vec.Vec.is_empty s.bytes
++def core.str.Str.len (s : Str) : Result Std.Usize := .ok s.bytes.len
++
++def core.str.converts.from_utf8 (bytes : Slice Std.U8) :
++    Result (core.result.Result Str core.str.error.Utf8Error) := do
++  match ← Utf8.scan bytes.len.val 0 bytes.val with
++  | none => return .Ok ⟨bytes⟩
++  | some e => return .Err e
++
++def core.str.Str.split_at (s : Str) (i : Std.Usize) : Result (Str × Str) :=
++  match core.slice.Slice.split_at s.bytes i with
++  | .ok (l, r) =>
++    if r.val.head?.any Utf8.cont then .fail .panic else .ok (⟨l⟩, ⟨r⟩)
++  | .fail _ => .fail .panic
++  | .exhausted => .exhausted
++
++def Str.eq (x y : Str) : Result Bool :=
++  .ok (x.bytes.len.val == y.bytes.len.val && decide (x.bytes.val = y.bytes.val))
++
++def Str.ne (x y : Str) : Result Bool := do return !(← Str.eq x y)
++
++namespace alloc.string
++
++abbrev String := Str
++
++structure FromUtf8Error where
++  bytes : alloc.vec.Vec Std.U8
++  error : core.str.error.Utf8Error
++
++def String.from_utf8 (bytes : alloc.vec.Vec Std.U8) :
++    Result (core.result.Result String FromUtf8Error) := do
++  match ← Utf8.scan bytes.len.val 0 bytes.val with
++  | none => return .Ok ⟨bytes⟩
++  | some e => return .Err ⟨bytes, e⟩
++
++def String.new : Result String := .ok ⟨alloc.vec.Vec.new Std.U8⟩
++def String.from_str (s : Str) : Result String := .ok s
++def String.as_str (s : String) : Result Str := .ok s
++def String.deref := String.as_str
++def String.eq := Str.eq
++def String.eq_str := Str.eq
++def String.ne_str := Str.ne
++def String.eq_slice := Str.eq
++def String.ne_slice := Str.ne
++def String.len := core.str.Str.len
++def String.is_empty := core.str.Str.is_empty
++def String.as_bytes (s : String) : Result (Slice Std.U8) := .ok s.bytes
++def String.into_bytes (s : String) : Result (alloc.vec.Vec Std.U8) := .ok s.bytes
++def String.clone (s : String) : Result String := .ok s
++def CloneString : core.clone.Clone String := ⟨String.clone, some ⟨fun _ => rfl⟩⟩
++
++def String.push_str (s : String) (t : Str) : Result String := do
++  return ⟨← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 s.bytes t.bytes⟩
++
++end alloc.string
++end Aeneas.Bounded
+diff --git a/backends/lean/Aeneas/Bounded/StringLaws.lean b/backends/lean/Aeneas/Bounded/StringLaws.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..20e4e3d0a9f862264520a9125fa8b01708a2cc0e
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/StringLaws.lean
+@@ -0,0 +1,351 @@
++module
++public import Aeneas.Bounded.String
++public import Aeneas.Bounded.FormatLaws
++public import Aeneas.Bounded.CollectionLaws
++
++/-!
++`alloc/src/string.rs` at 739adecd4: `from_utf8` (573) calls
++`core/src/str/validations.rs` (145–225) and retains the original vector on
++both exits. The word-at-a-time path skips only all-ASCII blocks. `first`
++uses the same RFC 3629 byte classes, reporting the lead offset and the
++number of bytes *before* the offending continuation, or no length for an
++incomplete final scalar. The laws below use the scalar grammar from
++`FormatLaws`, not a round trip through the implementation.
++
++`String` has a single Vec field. Deref (2946) calls as_str (1081);
++as_bytes (1489) borrows that vector, into_bytes (1063) moves it. Clone
++(2433) and From<&str> (3355) copy it, not the allocation identity. The
++derived equality (354) compares the vector. Mixed equality (2788–2814)
++uses whole string slices; `core/src/str/traits.rs:29` compares bytes.
++push_str (1130) is precisely extend_from_slice on those bytes. The
++allocation and maximum live-layout premises are the same as for Vec<u8>.
++-/
++public section
++namespace Aeneas.Bounded
++namespace Utf8
++
++private theorem second_spec (a b : Std.U8) :
++    second a b = true ↔ Utf8Continuation b ∧
++      (a.val = 0xe0 → 0xa0 ≤ b.val) ∧ (a.val = 0xed → b.val < 0xa0) ∧
++      (a.val = 0xf0 → 0x90 ≤ b.val) ∧ (a.val = 0xf4 → b.val < 0x90) := by
++  simp only [second, Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq,
++    cont, Utf8Continuation]
++  omega
++
++private theorem cont_spec (b : Std.U8) : cont b = true ↔ Utf8Continuation b := by
++  simp [cont, Utf8Continuation]
++
++theorem first_sound {a xs n rest} (h : first a xs = .ok (n, rest)) :
++    ∃ unit, Utf8ScalarBytes unit ∧ unit.length = n ∧ a :: xs = unit ++ rest := by
++  unfold first at h
++  split at h
++  · cases h
++    exact ⟨_, .ascii ‹_›, rfl, rfl⟩
++  split at h
++  · contradiction
++  rename_i lead
++  simp only [Bool.or_eq_true, decide_eq_true_eq] at lead
++  split at h
++  · contradiction
++  rename_i b ys
++  split at h
++  · contradiction
++  rename_i hb
++  simp only [Bool.not_eq_true', Bool.not_eq_false, second_spec, Utf8Continuation] at hb
++  split at h
++  · cases h
++    exact ⟨_, .two (by omega) hb.1, rfl, rfl⟩
++  split at h
++  · contradiction
++  rename_i c zs
++  split at h
++  · contradiction
++  rename_i hc
++  simp only [Bool.not_eq_true', Bool.not_eq_false, cont_spec] at hc
++  split at h
++  · cases h
++    exact ⟨_, .three (by omega) hb.1 hb.2.1 hb.2.2.1 hc, rfl, rfl⟩
++  split at h
++  · contradiction
++  split at h
++  · rename_i hd
++    cases h
++    exact ⟨_, .four (by omega) hb.1 hb.2.2.2.1 hb.2.2.2.2 hc (cont_spec _ |>.mp hd), rfl, rfl⟩
++  contradiction
++
++theorem first_complete {a xs unit rest} (h : Utf8ScalarBytes unit)
++    (eq : a :: xs = unit ++ rest) : first a xs = .ok (unit.length, rest) := by
++  cases h <;> cases eq <;>
++    simp only [first, List.append, Bool.or_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq,
++      second_spec, cont_spec, decide_eq_true_eq, Utf8Continuation] at * <;>
++    (repeat' first | rfl | omega | split)
++
++/-- An error starts immediately after complete scalars. The length points
++past the valid prefix of the broken scalar, not past the offending byte. -/
++inductive Broken : List Std.U8 → Option Nat → Prop where
++  | lead {a : Std.U8} (h : 128 ≤ a.val ∧ (a.val < 194 ∨ 244 < a.val)) :
++      Broken (a :: xs) (some 1)
++  | need2 {a : Std.U8} (h : 194 ≤ a.val ∧ a.val ≤ 244) : Broken [a] none
++  | bad2 {a b : Std.U8} (h : 194 ≤ a.val ∧ a.val ≤ 244)
++      (bad : ¬ (Utf8Continuation b ∧ (a.val = 224 → 160 ≤ b.val) ∧
++        (a.val = 237 → b.val < 160) ∧ (a.val = 240 → 144 ≤ b.val) ∧
++        (a.val = 244 → b.val < 144))) : Broken (a :: b :: xs) (some 1)
++  | need3 {a b : Std.U8} (h : 224 ≤ a.val ∧ a.val ≤ 244) (hb : second a b) :
++      Broken [a,b] none
++  | bad3 {a b c : Std.U8} (h : 224 ≤ a.val ∧ a.val ≤ 244) (hb : second a b)
++      (bad : ¬ Utf8Continuation c) : Broken (a :: b :: c :: xs) (some 2)
++  | need4 {a b c : Std.U8} (h : 240 ≤ a.val ∧ a.val ≤ 244) (hb : second a b)
++      (hc : Utf8Continuation c) : Broken [a,b,c] none
++  | bad4 {a b c d : Std.U8} (h : 240 ≤ a.val ∧ a.val ≤ 244) (hb : second a b)
++      (hc : Utf8Continuation c) (bad : ¬ Utf8Continuation d) :
++      Broken (a :: b :: c :: d :: xs) (some 3)
++
++theorem first_error {a xs e} : first a xs = .error e ↔ Broken (a :: xs) e := by
++  constructor
++  · intro h
++    unfold first at h
++    split at h
++    · contradiction
++    split at h
++    · rename_i bad
++      cases h
++      simp only [Bool.or_eq_true, decide_eq_true_eq] at bad
++      exact .lead (by omega)
++    rename_i lead
++    simp only [Bool.or_eq_true, decide_eq_true_eq] at lead
++    split at h
++    · cases h; exact .need2 (by omega)
++    split at h
++    · rename_i hb
++      cases h
++      exact .bad2 (by omega) (fun valid => by simp [(second_spec _ _).mpr valid] at hb)
++    rename_i hb
++    simp only [Bool.not_eq_true', Bool.not_eq_false] at hb
++    split at h
++    · contradiction
++    split at h
++    · cases h; exact .need3 (by omega) hb
++    split at h
++    · rename_i hc
++      cases h
++      exact .bad3 (by omega) hb (fun valid => by simp [(cont_spec _).mpr valid] at hc)
++    rename_i hc
++    simp only [Bool.not_eq_true', Bool.not_eq_false, cont_spec] at hc
++    split at h
++    · contradiction
++    split at h
++    · cases h; exact .need4 (by omega) hb hc
++    split at h
++    · contradiction
++    rename_i hd
++    cases h
++    exact .bad4 (by omega) hb hc (mt (cont_spec _).mpr hd)
++  · intro h
++    cases h <;>
++      simp only [first, Bool.or_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq,
++        cont_spec, decide_eq_true_eq, second_spec, Utf8Continuation] at * <;>
++      (repeat' first | rfl | contradiction | omega | split)
++
++def FailureAt (offset : Nat) (xs : List Std.U8) (err : core.str.error.Utf8Error) : Prop :=
++  ∃ pre bad, xs = pre ++ bad ∧ Utf8Valid pre ∧ err.valid_up_to = offset + pre.length ∧
++    Broken bad err.error_len
++
++private theorem first_cons {u : List Std.U8} (hu : Utf8ScalarBytes u) (rest : List Std.U8) :
++    ∃ a xs, u ++ rest = a :: xs ∧ first a xs = .ok (u.length, rest) := by
++  cases u with
++  | nil => cases hu
++  | cons a xs => exact ⟨a, xs ++ rest, rfl, first_complete hu rfl⟩
++
++theorem scan_total {xs : List Std.U8} {fuel offset : Nat} (h : xs.length ≤ fuel) :
++    (scan fuel offset xs = .ok none ∧ Utf8Valid xs) ∨
++    ∃ err, scan fuel offset xs = .ok (some err) ∧ FailureAt offset xs err := by
++  induction fuel generalizing xs offset with
++  | zero =>
++    have : xs = [] := List.eq_nil_of_length_eq_zero (Nat.eq_zero_of_le_zero h)
++    subst xs
++    exact .inl ⟨rfl, .nil⟩
++  | succ fuel ih =>
++    cases xs with
++    | nil => exact .inl ⟨rfl, .nil⟩
++    | cons a xs =>
++      rw [scan]
++      cases h₁ : first a xs with
++      | error len =>
++        exact .inr ⟨⟨offset, len⟩, rfl, [], a :: xs, rfl, .nil, rfl, first_error.mp h₁⟩
++      | ok pair =>
++        obtain ⟨width, rest⟩ := pair
++        obtain ⟨u, hu, rfl, eq⟩ := first_sound h₁
++        have step : rest.length ≤ fuel := by
++          rw [eq, List.length_append] at h
++          have : 0 < u.length := by cases hu <;> simp
++          omega
++        rcases ih (offset := offset + u.length) step with ⟨ret, valid⟩ | ⟨e, ret, bad⟩
++        · exact .inl ⟨ret, eq.symm ▸ Utf8Valid.cons hu valid⟩
++        · obtain ⟨pre, tail, rfl, hp, he, ht⟩ := bad
++          refine .inr ⟨e, ret, u ++ pre, tail, ?_, .cons hu hp, ?_, ht⟩
++          · rw [eq, List.append_assoc]
++          · rw [he, List.length_append, Nat.add_assoc]
++
++theorem scan_complete {xs : List Std.U8} {fuel offset : Nat} (h : xs.length ≤ fuel)
++    (valid : Utf8Valid xs) : scan fuel offset xs = .ok none := by
++  induction valid generalizing fuel offset with
++  | nil => cases fuel <;> rfl
++  | @cons u rest hu _ ih =>
++    obtain ⟨a, ys, eq, step⟩ := first_cons hu rest
++    rw [eq] at h ⊢
++    cases fuel with
++    | zero => simp at h
++    | succ n =>
++      rw [scan, step]
++      apply ih
++      rw [← eq, List.length_append] at h
++      have : 0 < u.length := by cases hu <;> simp
++      omega
++
++theorem scan_error {xs : List Std.U8} {fuel offset : Nat} {e : core.str.error.Utf8Error}
++    (h : xs.length ≤ fuel) (err : FailureAt offset xs e) :
++    scan fuel offset xs = .ok (some e) := by
++  obtain ⟨pre, tail, rfl, hp, he, ht⟩ := err
++  induction hp generalizing fuel offset with
++  | nil =>
++    cases tail with
++    | nil => cases ht
++    | cons a ys =>
++      cases fuel with
++      | zero => simp at h
++      | succ n =>
++        simp only [List.nil_append, scan, first_error.mpr ht]
++        simp at he
++        rw [← he]
++  | @cons u rest hu _ ih =>
++    obtain ⟨a, ys, eq, step⟩ := first_cons hu (rest ++ tail)
++    rw [List.append_assoc, eq] at h ⊢
++    cases fuel with
++    | zero => simp at h
++    | succ n =>
++      rw [scan, step]
++      apply ih
++      · rw [← eq, List.length_append] at h
++        have : 0 < u.length := by cases hu <;> simp
++        omega
++      · rw [he, List.length_append, Nat.add_assoc]
++end Utf8
++
++theorem core.str.converts.from_utf8_spec (bytes : Slice Std.U8) :
++    (from_utf8 bytes = .ok (.Ok ⟨bytes⟩) ∧ Utf8Valid bytes.val) ∨
++    ∃ err, from_utf8 bytes = .ok (.Err err) ∧ Utf8.FailureAt 0 bytes.val err := by
++  unfold from_utf8
++  rcases Utf8.scan_total (offset := 0) (show bytes.val.length ≤ bytes.len.val by simp) with
++    ⟨ok, valid⟩ | ⟨e, bad, why⟩
++  · exact .inl ⟨by rw [ok]; rfl, valid⟩
++  · exact .inr ⟨e, by rw [bad]; rfl, why⟩
++
++/-- `core/src/str/mod.rs:861` checks the byte index and character boundary
++before borrowing either half. No byte need be copied or revalidated. -/
++theorem core.str.Str.split_spec (s : Str) (i : Std.Usize) (valid : Utf8Valid s.bytes.val) :
++    (Utf8Boundary s.bytes.val i.val ∧ ∃ l r, split_at s i = .ok (l, r) ∧
++      l.bytes.val = s.bytes.val.take i.val ∧ r.bytes.val = s.bytes.val.drop i.val) ∨
++    (¬ Utf8Boundary s.bytes.val i.val ∧ split_at s i = .fail .panic) := by
++  rw [valid.boundary_iff]
++  unfold split_at core.slice.Slice.split_at
++  by_cases fit : i.val ≤ s.bytes.len.val
++  · rw [dite_eq_left fit]
++    rw [Slice.len_val] at fit
++    simp only [Slice.window_val, suffix_eq_drop]
++    split
++    · rename_i bad
++      exact .inr ⟨fun h => Bool.eq_false_iff.mp h.2 bad, rfl⟩
++    · rename_i good
++      exact .inl ⟨⟨fit, Bool.eq_false_iff.mpr good⟩, _, _, rfl, rfl, rfl⟩
++  · rw [dite_eq_right fit]
++    rw [Slice.len_val] at fit
++    exact .inr ⟨fun h => fit h.1, rfl⟩
++
++namespace alloc.string
++
++theorem String.from_utf8_ok_iff {bs : alloc.vec.Vec Std.U8} {s : String} :
++    String.from_utf8 bs = .ok (.Ok s) ↔ s.bytes = bs ∧ Utf8Valid bs.val := by
++  unfold String.from_utf8
++  rcases Utf8.scan_total (offset := 0) (show bs.val.length ≤ bs.len.val by simp) with
++    ⟨ok, valid⟩ | ⟨e, err, _⟩
++  · rw [ok]
++    cases s
++    simp [pure, valid, eq_comm]
++  · rw [err]
++    have invalid : ¬ Utf8Valid bs.val := fun h => by
++      have := Utf8.scan_complete (offset := 0) (show bs.val.length ≤ bs.len.val by simp) h
++      rw [err] at this
++      cases this
++    simp [pure, invalid]
++
++theorem String.from_utf8_err_iff {bs : alloc.vec.Vec Std.U8} {e : FromUtf8Error} :
++    String.from_utf8 bs = .ok (.Err e) ↔ e.bytes = bs ∧ Utf8.FailureAt 0 bs.val e.error := by
++  have fits : bs.val.length ≤ bs.len.val := by simp
++  unfold String.from_utf8
++  constructor
++  · intro h
++    rcases Utf8.scan_total (offset := 0) fits with ⟨ok, _⟩ | ⟨err, bad, why⟩
++    · rw [ok] at h; cases h
++    · rw [bad] at h
++      cases h
++      exact ⟨rfl, why⟩
++  · rintro ⟨rfl, why⟩
++    rw [Utf8.scan_error fits why]
++    rfl
++
++theorem String.from_utf8_total (bs : alloc.vec.Vec Std.U8) :
++    ∃ r, String.from_utf8 bs = .ok r := by
++  rcases Utf8.scan_total (offset := 0) (show bs.val.length ≤ bs.len.val by simp) with
++    ⟨_, valid⟩ | ⟨e, _, why⟩
++  · exact ⟨_, String.from_utf8_ok_iff.mpr ⟨rfl, valid⟩⟩
++  · exact ⟨.Err ⟨bs, e⟩, String.from_utf8_err_iff.mpr ⟨rfl, why⟩⟩
++
++theorem String.push_str_ok_iff {s t out : String} :
++    String.push_str s t = .ok out ↔ out.bytes.val = s.bytes.val ++ t.bytes.val := by
++  cases out with
++  | mk bytes =>
++    unfold String.push_str
++    have iff := @alloc.vec.Vec.extend_from_slice_eq_ok_iff _ core.clone.CloneU8 s.bytes bytes t.bytes
++    constructor
++    · intro h
++      cases he : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 s.bytes t.bytes <;>
++        rw [he] at h <;> cases h
++      obtain ⟨_, ys, clones, eq⟩ := iff.mp he
++      have copied := alloc.vec.cloneElements_eq_ok_iff.mpr clones
++      have ident := (@alloc.vec.cloneElements_eq_self_iff _ core.clone.CloneU8 t.bytes.val).mpr
++        (fun _ _ => rfl)
++      rw [ident] at copied
++      exact eq.trans (by rw [Result.ok.inj copied])
++    · intro eq
++      have fits := bytes.bound
++      rw [eq, List.length_append] at fits
++      rw [alloc.vec.Vec.extend_from_slice_of_identity (inst := core.clone.CloneU8)
++        (fun _ _ => rfl) fits eq]
++      rfl
++
++theorem String.push_str_fail_iff {s t : String} {e : Error} :
++    String.push_str s t = .fail e ↔
++      UScalarTy.Usize.size ≤ s.bytes.val.length + t.bytes.val.length ∧
++      e = .maximumSizeExceeded := by
++  unfold String.push_str
++  by_cases fits : s.bytes.val.length + t.bytes.val.length < UScalarTy.Usize.size
++  · let out : alloc.vec.Vec Std.U8 := ⟨s.bytes.val ++ t.bytes.val, by simpa using fits⟩
++    rw [alloc.vec.Vec.extend_from_slice_of_identity (inst := core.clone.CloneU8) (out := out)
++      (fun _ _ => rfl) fits rfl]
++    simp [Nat.not_le_of_lt fits]
++  · rw [alloc.vec.Vec.extend_from_slice_eq_fail_iff.mpr (.inl ⟨Nat.le_of_not_gt fits, rfl⟩)]
++    simp [Nat.le_of_not_gt fits, eq_comm]
++
++theorem String.views (s : String) :
++    String.as_str s = .ok s ∧ String.from_str s = .ok s ∧ String.clone s = .ok s ∧
++    String.as_bytes s = .ok s.bytes ∧ String.into_bytes s = .ok s.bytes := by
++  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
++
++end alloc.string
++
++theorem Str.eq_iff (s t : Str) : Str.eq s t = .ok true ↔ s.bytes.val = t.bytes.val := by
++  simp [Str.eq]
++  intro h
++  rw [h]
++
++end Aeneas.Bounded
+diff --git a/src/extract/Extract.ml b/src/extract/Extract.ml
+index c93873d582c87aaacbbdcaa890f3d731f0ec0d66..240fa6f7d4c3dfebb6fddb8da08a323329288827 100644
+--- a/src/extract/Extract.ml
++++ b/src/extract/Extract.ml
+@@ -2500,10 +2500,11 @@ let extract_global_decl_body_gen (span : Meta.span) (ctx : extraction_ctx)
+   (* Open the definition boxes (depth=0) *)
+   F.pp_open_hvbox fmt 0;
+ 
+-  (* For lean: add the irreducible attribute *)
++  (* Bounded Lean uses ordinary transparent definitions for constants. It
++     does not import the tactic backend's global_simps attribute. *)
+   [%sanity_check] span (backend () = Lean || not irreducible);
+   let attributes =
+-    if is_opaque then []
++    if is_opaque || !Config.lean_bounded then []
+     else if backend () = Lean then
+       if irreducible then [ "global_simps"; "irreducible" ]
+       else [ "global_simps" ]
+diff --git a/src/extract/ExtractBuiltin.ml b/src/extract/ExtractBuiltin.ml
+index d59231d7f968a6a9ff65e3603ecc2df1ca763061..ab1bcd691444070ad549cf07c90665411cef6d57 100644
+--- a/src/extract/ExtractBuiltin.ml
++++ b/src/extract/ExtractBuiltin.ml
+@@ -170,7 +170,19 @@ let builtin_types () : Pure.builtin_type_info list =
+                   ]);
+          };
+        ])
+-  @ mk_lean_only lean_builtin_types
++  @ mk_lean_only
++      (if !Config.lean_bounded then
++         (* Keep owned UTF-8 in the bounded byte model, not Lean.String. *)
++         let owned = parse_pattern "alloc::string::String" in
++         mk_type "alloc::string::FromUtf8Error" "alloc.string.FromUtf8Error"
++         :: mk_type "core::str::error::Utf8Error" "core.str.error.Utf8Error"
++         :: List.map
++              (fun (ty : Pure.builtin_type_info) ->
++                if ty.rust_name = owned then
++                  { ty with extract_name = "alloc.string.String" }
++                else ty)
++              lean_builtin_types
++       else lean_builtin_types)
+ 
+ let mk_builtin_types_map () =
+   NameMatcherMap.of_list
+@@ -322,6 +334,10 @@ let builtin_trait_decls_info () =
+       mk_trait "core::marker::Copy" ~parent_clauses:[ "cloneInst" ] ();
+     ]
+   @ mk_lean_only lean_builtin_trait_decls
++  @
++  if !Config.lean_bounded then
++    [ mk_trait "core::str::traits::FromStr" ~methods:[ "from_str" ] () ]
++  else []
+ 
+ let mk_builtin_trait_decls_map () =
+   NameMatcherMap.of_list
+@@ -409,6 +425,19 @@ let builtin_trait_impls_info () : (pattern * Pure.builtin_trait_impl_info) list
+         ~extract_name:(Some "core::clone::CloneBool") ();
+     ]
+   @ mk_lean_only lean_builtin_trait_impls
++  @ (if !Config.lean_bounded then
++       [
++         fmt "core::cmp::PartialEq<str, str>"
++           ~extract_name:(Some "core.str.traits.PartialEqStr") ();
++         fmt
++           "core::cmp::PartialEq<alloc::string::String, alloc::string::String>"
++           ~extract_name:(Some "alloc.string.PartialEqString") ();
++         fmt "core::cmp::PartialEq<alloc::string::String, str>"
++           ~extract_name:(Some "alloc.string.PartialEqStr") ();
++         fmt "core::clone::Clone<alloc::string::String>"
++           ~extract_name:(Some "alloc.string.CloneString") ();
++       ]
++     else [])
+   (* From<INT, bool> *)
+   @ List.map
+       (fun ty ->
+@@ -880,23 +909,77 @@ let mk_builtin_funs () : (pattern * Pure.builtin_fun_info) list =
+       @ lean_builtin_funs
+       @
+       if !Config.lean_bounded then
+-        [
+-          mk_fun "alloc::vec::{alloc::vec::Vec<@T>}::pop"
+-            ~extract_name:(Some "alloc.vec.Vec.pop")
+-            ~keep_params:(Some [ true; false ])
+-            ();
+-          mk_fun "core::option::{core::option::Option<@T>}::as_ref"
+-            ~extract_name:(Some "core.option.Option.as_ref") ();
+-          mk_fun "core::str::{str}::as_bytes"
+-            ~extract_name:(Some "core.str.Str.as_bytes") ();
+-          mk_fun
+-            "core::option::{core::clone::Clone<core::option::Option<@T>>}::clone"
+-            ~extract_name:(Some "core.option.Option.clone") ();
+-          mk_fun
+-            "core::fmt::{core::fmt::Formatter<'a>}::debug_c_like_enum_write_str"
+-            ~extract_name:
+-              (Some "core.fmt.Formatter.debug_c_like_enum_write_str") ();
+-        ]
++        mk_funs
++          (fun name -> "alloc::string::{alloc::string::String}::" ^ name)
++          (fun name -> "alloc.string.String." ^ name)
++          [
++            (true, "new");
++            (true, "from_utf8");
++            (true, "into_bytes");
++            (true, "as_str");
++            (true, "as_bytes");
++            (true, "len");
++            (true, "is_empty");
++            (true, "push_str");
++          ]
++        @ [
++            mk_fun "core::str::{str}::len"
++              ~extract_name:(Some "core.str.Str.len") ();
++            mk_fun "core::str::converts::from_utf8"
++              ~extract_name:(Some "core.str.converts.from_utf8") ();
++            mk_fun "core::str::{str}::split_at"
++              ~extract_name:(Some "core.str.Str.split_at") ();
++            mk_fun "core::str::{str}::is_empty"
++              ~extract_name:(Some "core.str.Str.is_empty") ();
++            mk_fun "core::str::traits::{core::cmp::PartialEq<str, str>}::eq"
++              ~extract_name:(Some "Str.eq") ();
++            mk_fun
++              "alloc::string::{core::clone::Clone<alloc::string::String>}::clone"
++              ~extract_name:(Some "alloc.string.String.clone") ();
++            mk_fun
++              "alloc::string::{core::convert::From<alloc::string::String, &'a \
++               str>}::from"
++              ~extract_name:(Some "alloc.string.String.from_str") ();
++            mk_fun
++              "alloc::string::{core::ops::deref::Deref<alloc::string::String, \
++               str>}::deref"
++              ~extract_name:(Some "alloc.string.String.deref") ();
++            mk_fun
++              "alloc::string::{core::cmp::PartialEq<alloc::string::String, \
++               alloc::string::String>}::eq"
++              ~extract_name:(Some "alloc.string.String.eq") ();
++            mk_fun
++              "alloc::string::{core::cmp::PartialEq<alloc::string::String, &'a \
++               str>}::eq"
++              ~extract_name:(Some "alloc.string.String.eq_str") ();
++            mk_fun
++              "alloc::string::{core::cmp::PartialEq<alloc::string::String, &'a \
++               str>}::ne"
++              ~extract_name:(Some "alloc.string.String.ne_str") ();
++            mk_fun
++              "alloc::string::{core::cmp::PartialEq<alloc::string::String, \
++               str>}::eq"
++              ~extract_name:(Some "alloc.string.String.eq_slice") ();
++            mk_fun
++              "alloc::string::{core::cmp::PartialEq<alloc::string::String, \
++               str>}::ne"
++              ~extract_name:(Some "alloc.string.String.ne_slice") ();
++            mk_fun "alloc::vec::{alloc::vec::Vec<@T>}::pop"
++              ~extract_name:(Some "alloc.vec.Vec.pop")
++              ~keep_params:(Some [ true; false ])
++              ();
++            mk_fun "core::option::{core::option::Option<@T>}::as_ref"
++              ~extract_name:(Some "core.option.Option.as_ref") ();
++            mk_fun "core::str::{str}::as_bytes"
++              ~extract_name:(Some "core.str.Str.as_bytes") ();
++            mk_fun
++              "core::option::{core::clone::Clone<core::option::Option<@T>>}::clone"
++              ~extract_name:(Some "core.option.Option.clone") ();
++            mk_fun
++              "core::fmt::{core::fmt::Formatter<'a>}::debug_c_like_enum_write_str"
++              ~extract_name:
++                (Some "core.fmt.Formatter.debug_c_like_enum_write_str") ();
++          ]
+       else [])
+ 
+ let builtin_funs : unit -> (pattern * Pure.builtin_fun_info) list =
+diff --git a/tests/lean/BoundedSlices/Properties.lean b/tests/lean/BoundedSlices/Properties.lean
+index aec5afb9ed8706f06c6cc9e43e80af3f5956ed88..53d1cbd43d8cedca6b256b29abb92f768e2fa6f5 100644
+--- a/tests/lean/BoundedSlices/Properties.lean
++++ b/tests/lean/BoundedSlices/Properties.lean
+@@ -12,7 +12,7 @@ theorem suffix_refused (xs : Slice Std.U8) (n : Std.Usize) (h : xs.val.length <
+     suffix xs n = .ok (.Err n) := by
+   have ht : take xs n = .ok (.Err n) := by
+     unfold take
+-    rw [ite_eq_left (show n > Slice.len xs from h)]
++    rw [ite_eq_left (show n > Slice.len xs by change xs.len.val < n.val; simpa using h)]
+   unfold suffix
+   rw [ht]
+   rfl
+@@ -32,8 +32,8 @@ private theorem split_at_exact (xs : Slice Std.U8) (n : Std.Usize)
+     (fits : n.val ≤ xs.val.length) :
+     ∃ left right, core.slice.Slice.split_at xs n = .ok (left, right) ∧
+       left.val = xs.val.take n.val ∧ right.val = xs.val.drop n.val := by
+-  rw [core.slice.Slice.split_at, ite_eq_left fits]
+-  exact ⟨_, _, rfl, rfl, rfl⟩
++  rw [core.slice.Slice.split_at, dite_eq_left (by simpa using fits)]
++  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
+ 
+ theorem take_split (xs : Slice Std.U8) (n : Std.Usize) (fits : n.val ≤ xs.val.length) :
+     ∃ left right, take xs n = .ok (.Ok (left, right)) ∧
+@@ -41,13 +41,13 @@ theorem take_split (xs : Slice Std.U8) (n : Std.Usize) (fits : n.val ≤ xs.val.
+   obtain ⟨left, right, split, hl, hr⟩ := split_at_exact xs n fits
+   refine ⟨left, right, ?_, hl, hr⟩
+   unfold take
+-  rw [ite_eq_right (show ¬ n > xs.len from Nat.not_lt_of_ge fits), split]
++  rw [ite_eq_right (show ¬ n > xs.len from Nat.not_lt_of_ge (by simpa using fits)), split]
+   rfl
+ 
+ theorem take_refused (xs : Slice Std.U8) (n : Std.Usize) (short : xs.val.length < n.val) :
+     take xs n = .ok (.Err n) := by
+   unfold take
+-  rw [ite_eq_left (show n > xs.len from short)]
++  rw [ite_eq_left (show n > xs.len by change xs.len.val < n.val; simpa using short)]
+ 
+ theorem take_eq_ok_iff {xs : Slice Std.U8} {n : Std.Usize} {left right : Slice Std.U8} :
+     take xs n = .ok (.Ok (left, right)) ↔
+@@ -77,7 +77,7 @@ theorem suffix_copy (xs : Slice Std.U8) (n : Std.Usize) (fits : n.val ≤ xs.val
+   refine ⟨rest, ?_, hr⟩
+   unfold suffix
+   rw [split]
+-  change (alloc.slice.Slice.to_vec core.clone.CloneU8 rest >>= _) = _
++  simp only [bind_ok, core.result.Result.Insts.CoreOpsTry.branch]
+   rw [copied]
+   rfl
+ 
+@@ -227,7 +227,7 @@ private theorem body_at_end (input : Slice Std.U8) (total : Std.Usize)
+     (past : input.val.length ≤ total.val) :
+     lengths_loop.body input total = .ok (.done (.Ok total)) := by
+   unfold lengths_loop.body
+-  rw [ite_eq_right (show ¬ total < input.len from Nat.not_lt_of_ge past)]
++  rw [ite_eq_right (show ¬ total < input.len from Nat.not_lt_of_ge (by simpa using past))]
+ 
+ private theorem body_at_byte {input : Slice Std.U8} {total : Std.Usize}
+     {count : Std.U8} {bytes : List Std.U8} {w : Std.Usize}
+@@ -242,7 +242,8 @@ private theorem body_at_byte {input : Slice Std.U8} {total : Std.Usize}
+     Nat.sub_pos_iff_lt.mp (nonempty.symm ▸ Nat.succ_pos bytes.length)
+   obtain ⟨_, remaining, split, _, hr⟩ := split_at_exact input total (Nat.le_of_lt before)
+   unfold lengths_loop.body
+-  rw [ite_eq_left (show total < input.len from before), split, bind_ok]
++  rw [ite_eq_left (show total < input.len by change total.val < input.len.val; simpa using before),
++    split, bind_ok]
+   change (item_width remaining >>= _) = _
+   rw [item_width_cons (hr.trans suffix) width]
+   split <;> rfl
+@@ -260,7 +261,8 @@ theorem Records.runs {rest : List Std.U8} {error : Option Std.Usize} {steps : Na
+     have noBytes := congrArg List.length suffix
+     simp only [List.length_drop, List.length_nil] at noBytes
+     have past : input.val.length ≤ total.val := Nat.sub_eq_zero_iff_le.mp noBytes
+-    have last : total = input.len := UScalar.val_inj (Nat.le_antisymm within past)
++    have last : total = input.len :=
++      UScalar.val_inj ((Nat.le_antisymm within past).trans input.len_val.symm)
+     rw [← last]
+     exact .done (body_at_end input total past)
+   | truncated short width =>
+diff --git a/tests/lean/BoundedStrings.lean b/tests/lean/BoundedStrings.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..d078fa5b7ccc552d7af593af6f3aac1e241c2836
+--- /dev/null
++++ b/tests/lean/BoundedStrings.lean
+@@ -0,0 +1 @@
++import BoundedStrings.Properties
+diff --git a/tests/lean/BoundedStrings/BoundedStrings.lean b/tests/lean/BoundedStrings/BoundedStrings.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..7531a0e209e9df01f96a096f0ccba9b9028883e0
+--- /dev/null
++++ b/tests/lean/BoundedStrings/BoundedStrings.lean
+@@ -0,0 +1,313 @@
++-- THIS FILE WAS AUTOMATICALLY GENERATED BY AENEAS
++-- [bounded_strings]
++module
++public import Aeneas.Bounded
++@[expose] public section
++open Aeneas.Bounded Result ControlFlow Error
++set_option linter.unusedVariables false
++
++/- You can set the `maxHeartbeats` value with the `-max-heartbeats` CLI option -/
++set_option maxHeartbeats 1000000
++
++/- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
++set_option maxRecDepth 2048
++
++namespace bounded_strings
++
++/-- [bounded_strings::Problem]
++    Source: 'tests/src/bounded-strings.rs', lines 12:0-15:1
++    Visibility: public -/
++@[bounded_discriminant Isize]
++inductive Problem where
++| Empty : Problem
++| Encoding : Problem
++
++/-- [bounded_strings::{impl core::clone::Clone for bounded_strings::Problem}::clone]:
++    Source: 'tests/src/bounded-strings.rs', lines 11:9-11:14
++    Visibility: public -/
++def Problem.Insts.CoreCloneClone.clone (self : Problem) : Result Problem := do
++  ok self
++
++/-- Trait implementation: [bounded_strings::{impl core::clone::Clone for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 11:9-11:14 -/
++@[reducible]
++def Problem.Insts.CoreCloneClone : core.clone.Clone Problem := {
++  clone := Problem.Insts.CoreCloneClone.clone
++}
++
++/-- Trait implementation: [bounded_strings::{impl core::marker::Copy for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 11:16-11:20 -/
++@[reducible]
++def Problem.Insts.CoreMarkerCopy : core.marker.Copy Problem := {
++  cloneInst := Problem.Insts.CoreCloneClone
++}
++
++/-- [bounded_strings::{impl core::fmt::Debug for bounded_strings::Problem}::fmt]:
++    Source: 'tests/src/bounded-strings.rs', lines 11:22-11:27
++    Visibility: public -/
++def Problem.Insts.CoreFmtDebug.fmt (self : Problem) (f : core.fmt.Formatter) : Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter) := do
++  match self with
++  | Problem.Empty => core.fmt.Formatter.write_str f (Str.ofBytes [69, 109, 112, 116, 121])
++  | Problem.Encoding => core.fmt.Formatter.write_str f (Str.ofBytes [69, 110, 99, 111, 100, 105, 110, 103])
++
++/-- Trait implementation: [bounded_strings::{impl core::fmt::Debug for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 11:22-11:27 -/
++@[reducible]
++def Problem.Insts.CoreFmtDebug : core.fmt.Debug Problem := {
++  fmt := Problem.Insts.CoreFmtDebug.fmt
++}
++
++/-- [bounded_strings::{impl core::cmp::PartialEq<bounded_strings::Problem> for bounded_strings::Problem}::eq]:
++    Source: 'tests/src/bounded-strings.rs', lines 11:29-11:38
++    Visibility: public -/
++def Problem.Insts.CoreCmpPartialEqProblem.eq (self : Problem) (other : Problem) : Result Bool := do
++  let self1 := read_discriminant self
++  let other1 := read_discriminant other
++  ok (self1 = other1)
++
++/-- Trait implementation: [bounded_strings::{impl core::cmp::PartialEq<bounded_strings::Problem> for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 11:29-11:38 -/
++@[reducible]
++def Problem.Insts.CoreCmpPartialEqProblem : core.cmp.PartialEq Problem Problem := {
++  eq := Problem.Insts.CoreCmpPartialEqProblem.eq
++}
++
++/-- Trait implementation: [bounded_strings::{impl core::marker::StructuralPartialEq for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 11:29-11:38 -/
++@[reducible]
++def Problem.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq Problem := {
++}
++
++/-- Trait implementation: [bounded_strings::{impl core::cmp::Eq for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 11:40-11:42 -/
++@[reducible]
++impl_def Problem.Insts.CoreCmpEq : core.cmp.Eq Problem := {
++  partialEqInst := Problem.Insts.CoreCmpPartialEqProblem
++  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default Problem.Insts.CoreCmpEq
++}
++
++/-- [bounded_strings::{impl core::fmt::Display for bounded_strings::Problem}::fmt]:
++    Source: 'tests/src/bounded-strings.rs', lines 18:4-23:5
++    Visibility: public -/
++def Problem.Insts.CoreFmtDisplay.fmt (self : Problem) (f : core.fmt.Formatter) : Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter) := do
++  match self with
++  | Problem.Empty => core.fmt.Formatter.write_str f (Str.ofBytes [101, 109, 112, 116, 121])
++  | Problem.Encoding => core.fmt.Formatter.write_str f (Str.ofBytes [105, 110, 118, 97, 108, 105, 100, 32, 85, 84, 70, 45, 56])
++
++/-- Trait implementation: [bounded_strings::{impl core::fmt::Display for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 17:0-24:1 -/
++@[reducible]
++def Problem.Insts.CoreFmtDisplay : core.fmt.Display Problem := {
++  fmt := Problem.Insts.CoreFmtDisplay.fmt
++}
++
++/-- Trait implementation: [bounded_strings::{impl core::error::Error for bounded_strings::Problem}]
++    Source: 'tests/src/bounded-strings.rs', lines 26:0-26:38 -/
++@[reducible]
++def Problem.Insts.CoreErrorError : core.error.Error Problem := {
++  fmtDebugInst := Problem.Insts.CoreFmtDebug
++  fmtDisplayInst := Problem.Insts.CoreFmtDisplay
++}
++
++/-- [bounded_strings::Label]
++    Source: 'tests/src/bounded-strings.rs', lines 29:0-29:25
++    Visibility: public -/
++@[reducible]
++def Label := alloc.string.String
++
++/-- [bounded_strings::{impl core::clone::Clone for bounded_strings::Label}::clone]:
++    Source: 'tests/src/bounded-strings.rs', lines 28:9-28:14
++    Visibility: public -/
++def Label.Insts.CoreCloneClone.clone (self : Label) : Result Label := do
++  let s ← alloc.string.String.clone self
++  ok s
++
++/-- Trait implementation: [bounded_strings::{impl core::clone::Clone for bounded_strings::Label}]
++    Source: 'tests/src/bounded-strings.rs', lines 28:9-28:14 -/
++@[reducible]
++def Label.Insts.CoreCloneClone : core.clone.Clone Label := {
++  clone := Label.Insts.CoreCloneClone.clone
++}
++
++/-- [bounded_strings::{impl core::cmp::PartialEq<bounded_strings::Label> for bounded_strings::Label}::eq]:
++    Source: 'tests/src/bounded-strings.rs', lines 28:16-28:25
++    Visibility: public -/
++def Label.Insts.CoreCmpPartialEqLabel.eq (self : Label) (other : Label) : Result Bool := do
++  alloc.string.String.eq self other
++
++/-- Trait implementation: [bounded_strings::{impl core::cmp::PartialEq<bounded_strings::Label> for bounded_strings::Label}]
++    Source: 'tests/src/bounded-strings.rs', lines 28:16-28:25 -/
++@[reducible]
++def Label.Insts.CoreCmpPartialEqLabel : core.cmp.PartialEq Label Label := {
++  eq := Label.Insts.CoreCmpPartialEqLabel.eq
++}
++
++/-- Trait implementation: [bounded_strings::{impl core::marker::StructuralPartialEq for bounded_strings::Label}]
++    Source: 'tests/src/bounded-strings.rs', lines 28:16-28:25 -/
++@[reducible]
++def Label.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq Label := {
++}
++
++/-- [bounded_strings::{impl core::cmp::Eq for bounded_strings::Label}::assert_fields_are_eq]:
++    Source: 'tests/src/bounded-strings.rs', lines 28:27-28:29
++    Visibility: public -/
++def Label.Insts.CoreCmpEq.assert_fields_are_eq (self : Label) : Result Unit := do
++  ok ()
++
++/-- Trait implementation: [bounded_strings::{impl core::cmp::Eq for bounded_strings::Label}]
++    Source: 'tests/src/bounded-strings.rs', lines 28:27-28:29 -/
++@[reducible]
++def Label.Insts.CoreCmpEq : core.cmp.Eq Label := {
++  partialEqInst := Label.Insts.CoreCmpPartialEqLabel
++  assert_fields_are_eq := Label.Insts.CoreCmpEq.assert_fields_are_eq
++}
++
++/-- [bounded_strings::{impl core::str::traits::FromStr<bounded_strings::Problem> for bounded_strings::Label}::from_str]:
++    Source: 'tests/src/bounded-strings.rs', lines 34:4-39:5
++    Visibility: public -/
++def Label.Insts.CoreStrTraitsFromStrProblem.from_str (s : Str) : Result (core.result.Result Label Problem) := do
++  let b ← core.str.Str.is_empty s
++  if b
++  then ok (core.result.Result.Err Problem.Empty)
++  else let s1 ← alloc.string.String.from_str s
++       ok (core.result.Result.Ok s1)
++
++/-- Trait implementation: [bounded_strings::{impl core::str::traits::FromStr<bounded_strings::Problem> for bounded_strings::Label}]
++    Source: 'tests/src/bounded-strings.rs', lines 31:0-40:1 -/
++@[reducible]
++def Label.Insts.CoreStrTraitsFromStrProblem : core.str.traits.FromStr Label Problem := {
++  from_str := Label.Insts.CoreStrTraitsFromStrProblem.from_str
++}
++
++/-- [bounded_strings::{bounded_strings::Label}::decode]:
++    Source: 'tests/src/bounded-strings.rs', lines 43:4-53:5
++    Visibility: public -/
++def Label.decode (bytes : alloc.vec.Vec Std.U8) : Result (core.result.Result Label Problem) := do
++  let r ← alloc.string.String.from_utf8 bytes
++  match r with
++  | core.result.Result.Ok s => let b ← alloc.string.String.is_empty s
++                               if b
++                               then ok (core.result.Result.Err Problem.Empty)
++                               else ok (core.result.Result.Ok s)
++  | core.result.Result.Err _ => ok (core.result.Result.Err Problem.Encoding)
++
++/-- [bounded_strings::{bounded_strings::Label}::as_str]:
++    Source: 'tests/src/bounded-strings.rs', lines 55:4-57:5
++    Visibility: public -/
++def Label.as_str (self : Label) : Result Str := do
++  alloc.string.String.deref self
++
++/-- [bounded_strings::{bounded_strings::Label}::bytes]:
++    Source: 'tests/src/bounded-strings.rs', lines 59:4-61:5
++    Visibility: public -/
++def Label.bytes (self : Label) : Result (Slice Std.U8) := do
++  alloc.string.String.as_bytes self
++
++/-- [bounded_strings::{bounded_strings::Label}::into_bytes]:
++    Source: 'tests/src/bounded-strings.rs', lines 63:4-65:5
++    Visibility: public -/
++def Label.into_bytes (self : Label) : Result (alloc.vec.Vec Std.U8) := do
++  alloc.string.String.into_bytes self
++
++/-- [bounded_strings::{bounded_strings::Label}::matches]:
++    Source: 'tests/src/bounded-strings.rs', lines 67:4-69:5
++    Visibility: public -/
++def Label.matches (self : Label) (s : Str) : Result Bool := do
++  alloc.string.String.eq_str self s
++
++/-- [bounded_strings::{bounded_strings::Label}::join]:
++    Source: 'tests/src/bounded-strings.rs', lines 71:4-77:5
++    Visibility: public -/
++def Label.join (s : Str) (other : Str) : Result Label := do
++  let text ← alloc.string.String.new
++  let text1 ← alloc.string.String.push_str text s
++  let text2 ← alloc.string.String.push_str text1 (Str.ofBytes [47])
++  let text3 ← alloc.string.String.push_str text2 other
++  ok text3
++
++/-- [bounded_strings::Frame]
++    Source: 'tests/src/bounded-strings.rs', lines 80:0-83:1
++    Visibility: public -/
++structure Frame where
++  «name» : Str
++  body : Slice Std.U8
++
++/-- [bounded_strings::check]: loop body 0:
++    Source: 'tests/src/bounded-strings.rs', lines 86:4-92:1
++    Visibility: public -/
++def check_loop.body
++  (s : Str) (s1 : Slice Std.U8) (iter : core.slice.iter.Iter Label) : Result (ControlFlow (core.slice.iter.Iter Label) (Option Std.Usize)) := do
++  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
++  match o with
++  | none => ok (done (none : Option Std.Usize))
++  | some label => let s2 ← Label.as_str label
++                  let b ← Str.eq s2 s
++                  if b
++                  then let i := Slice.len s1
++                       ok (done (some i))
++                  else ok (cont iter1)
++
++/-- [bounded_strings::check]: loop 0:
++    Source: 'tests/src/bounded-strings.rs', lines 86:4-92:1
++    Visibility: public -/
++def check_loop (iter : core.slice.iter.Iter Label) (s : Str) (s1 : Slice Std.U8) : Result (Option Std.Usize) := do
++  loop
++    (fun iter1 => check_loop.body s s1 iter1)
++    iter
++
++/-- [bounded_strings::check]:
++    Source: 'tests/src/bounded-strings.rs', lines 85:0-92:1
++    Visibility: public -/
++def check (frame : Frame) (labels : Slice Label) : Result (Option Std.Usize) := do
++  let iter ← SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter labels
++  check_loop iter frame.name frame.body
++
++/-- [bounded_strings::repeat]:
++    Source: 'tests/src/bounded-strings.rs', lines 94:0-98:1
++    Visibility: public -/
++def «repeat» (s : Str) : Result (alloc.vec.Vec alloc.string.String) := do
++  let s1 ← alloc.string.String.from_str s
++  let strings ← alloc.vec.Vec.push (alloc.vec.Vec.new alloc.string.String) s1
++  alloc.vec.CloneVec.clone alloc.string.CloneString strings
++
++/-- [bounded_strings::Labels]
++    Source: 'tests/src/bounded-strings.rs', lines 100:0-100:30
++    Visibility: public -/
++@[reducible]
++def Labels := alloc.vec.Vec Label
++
++/-- [bounded_strings::{impl core::default::Default for bounded_strings::Labels}::default]:
++    Source: 'tests/src/bounded-strings.rs', lines 103:4-105:5
++    Visibility: public -/
++def Labels.Insts.CoreDefaultDefault.default : Result Labels := do
++  ok (alloc.vec.Vec.new Label)
++
++/-- Trait implementation: [bounded_strings::{impl core::default::Default for bounded_strings::Labels}]
++    Source: 'tests/src/bounded-strings.rs', lines 102:0-106:1 -/
++@[reducible]
++def Labels.Insts.CoreDefaultDefault : core.default.Default Labels := {
++  default := Labels.Insts.CoreDefaultDefault.default
++}
++
++/-- [bounded_strings::blank]:
++    Source: 'tests/src/bounded-strings.rs', lines 108:0-110:1
++    Visibility: public -/
++def blank {T : Type _} (coredefaultDefaultInst : core.default.Default T) : Result T := do
++  coredefaultDefaultInst.default
++
++/-- [bounded_strings::has_label]:
++    Source: 'tests/src/bounded-strings.rs', lines 112:0-114:1
++    Visibility: public -/
++def has_label (labels : Slice Label) (key : Label) : Result Bool := do
++  core.slice.Slice.contains Label.Insts.CoreCmpPartialEqLabel labels key
++
++/-- [bounded_strings::has_indices]:
++    Source: 'tests/src/bounded-strings.rs', lines 116:0-118:1
++    Visibility: public -/
++def has_indices (rows : Slice Std.Usize) (tags : Slice Std.U32) : Result Bool := do
++  let b ← core.slice.Slice.contains core.cmp.PartialEqUsize rows (⟨256, by decide⟩ : Std.Usize)
++  if b
++  then core.slice.Slice.contains core.cmp.PartialEqU32 tags (⟨1, by decide⟩ : Std.U32)
++  else ok false
++
++end bounded_strings
+diff --git a/tests/lean/BoundedStrings/Properties.lean b/tests/lean/BoundedStrings/Properties.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a6c6c2e0f5d04665336e386d37854cd679f0482
+--- /dev/null
++++ b/tests/lean/BoundedStrings/Properties.lean
+@@ -0,0 +1,119 @@
++module
++public import BoundedStrings.BoundedStrings
++public import Aeneas.Bounded.StringLaws
++public import Aeneas.Bounded.Membership
++
++public section
++open Aeneas.Bounded
++namespace bounded_strings
++
++theorem default_result (d : core.default.Default α) : blank d = d.default := rfl
++
++example : blank Labels.Insts.CoreDefaultDefault = .ok ⟨[],by decide⟩ := rfl
++
++theorem label_present (labels : Slice Label) (item : Label) :
++    ∃ b, has_label labels item = .ok b ∧
++      (b = true ↔ ∃ x ∈ labels.val, (Str.bytes x).val = (Str.bytes item).val) := by
++  apply Membership.total Label.Insts.CoreCmpPartialEqLabel
++  intro y _
++  exact ⟨_,rfl,by simpa [Str.eq] using (Str.eq_iff y item)⟩
++
++theorem indices_present (rows : Slice Std.Usize) (tags : Slice Std.U32) :
++    has_indices rows tags =
++      .ok (decide ((⟨256,by decide⟩ : Std.Usize) ∈ rows.val ∧ (⟨1,by decide⟩ : Std.U32) ∈ tags.val)) := by
++  simp only [has_indices,Membership.usize,Membership.u32,bind_ok]
++  split <;> simp_all
++
++example : has_label ⟨[Str.ofBytes [98],Str.ofBytes [97]],by decide⟩ (Str.ofBytes [97]) = .ok true := rfl
++example : has_indices ⟨[⟨256,by decide⟩],by decide⟩ ⟨[],by decide⟩ = .ok false := rfl
++
++theorem parse (s : Str) : Label.Insts.CoreStrTraitsFromStrProblem.from_str s =
++    .ok (if s.bytes.val = [] then .Err .Empty else .Ok s) := by
++  simp [Label.Insts.CoreStrTraitsFromStrProblem.from_str, core.str.Str.is_empty,
++    alloc.vec.Vec.is_empty, alloc.string.String.from_str]
++  split <;> rfl
++
++theorem decoded (xs : Slice Std.U8) (valid : Utf8Valid xs.val) :
++    Label.decode xs = .ok (if xs.val = [] then .Err .Empty else .Ok ⟨xs⟩) := by
++  have ok : alloc.string.String.from_utf8 xs = .ok (.Ok ⟨xs⟩) :=
++    alloc.string.String.from_utf8_ok_iff.mpr ⟨rfl, valid⟩
++  rw [Label.decode, ok]
++  exact parse ⟨xs⟩
++
++theorem refused (xs : Slice Std.U8) (invalid : ¬ Utf8Valid xs.val) :
++    Label.decode xs = .ok (.Err .Encoding) := by
++  obtain ⟨r, ret⟩ := alloc.string.String.from_utf8_total xs
++  cases r with
++  | Ok _ => exact (invalid (alloc.string.String.from_utf8_ok_iff.mp ret).2).elim
++  | Err _ => rw [Label.decode, ret]; rfl
++
++theorem label_views (s : Str) :
++    Label.as_str s = .ok s ∧ Label.bytes s = .ok s.bytes ∧
++      Label.into_bytes s = .ok s.bytes := ⟨rfl, rfl, rfl⟩
++
++theorem label_matches (s t : Str) :
++    Label.matches s t = .ok true ↔ s.bytes.val = t.bytes.val := Str.eq_iff s t
++
++theorem joined (s t : Str) (out : Str)
++    (bytes : out.bytes.val = s.bytes.val ++ ⟨47, by decide⟩ :: t.bytes.val) :
++    Label.join s t = .ok out := by
++  have room := out.bytes.bound
++  rw [bytes, List.length_append, List.length_cons] at room
++  let slash := Str.ofBytes [47]
++  let middle : Str := ⟨⟨s.bytes.val ++ [⟨47, by decide⟩], by
++    rw [List.length_append, List.length_singleton]; omega⟩⟩
++  let start : Str := ⟨alloc.vec.Vec.new Std.U8⟩
++  have a : alloc.string.String.push_str start s = .ok s :=
++    alloc.string.String.push_str_ok_iff.mpr rfl
++  have b : alloc.string.String.push_str s slash = .ok middle :=
++    alloc.string.String.push_str_ok_iff.mpr rfl
++  have c : alloc.string.String.push_str middle t = .ok out :=
++    alloc.string.String.push_str_ok_iff.mpr (by simp [middle, bytes])
++  unfold Label.join
++  change (alloc.string.String.push_str start s >>= _) = _
++  rw [a, bind_ok, b, bind_ok, c]
++  rfl
++
++theorem copied (s : Str) : «repeat» s = .ok ⟨[s], by change 1 < UScalarTy.Usize.size; decide⟩ := rfl
++
++theorem check_exact (frame : Frame) (labels : Slice Label) :
++    check frame labels =
++      .ok (if frame.name.bytes.val ∈ labels.val.map (fun s => (Str.bytes s).val)
++        then some frame.body.len else none) := by
++  change check_loop ⟨labels.val⟩ frame.name frame.body = _
++  induction labels.val with
++  | nil => rfl
++  | cons s xs ih =>
++    unfold check_loop loop
++    change iterate _ (xs.length + 1 + 1) _ = _
++    rw [iterate]
++    by_cases h : (Str.bytes s).val = frame.name.bytes.val
++    · have step : check_loop.body frame.name frame.body ⟨s :: xs⟩ =
++          .ok (.done (some frame.body.len)) := by
++        simp [check_loop.body, Label.as_str, alloc.string.String.deref, alloc.string.String.as_str,
++          (Str.eq_iff _ _).mpr h]
++      simp [step, h]
++    · have no : Str.eq s frame.name = .ok false := by simp [Str.eq, h]
++      have step : check_loop.body frame.name frame.body ⟨s :: xs⟩ =
++          .ok (.cont ⟨xs⟩) := by
++        simp [check_loop.body, Label.as_str, alloc.string.String.deref, alloc.string.String.as_str, no]
++      simp only [step, List.map_cons, List.mem_cons, Ne.symm h, false_or]
++      exact ih
++
++example : Label.decode (Str.ofBytes [240, 159, 146, 150]).bytes =
++    .ok (.Ok (Str.ofBytes [240, 159, 146, 150])) := rfl
++example : Label.decode (Str.ofBytes [0, 159, 146, 150]).bytes = .ok (.Err .Encoding) := rfl
++example : Label.decode (Str.ofBytes [237, 160, 128]).bytes = .ok (.Err .Encoding) := rfl
++example : Label.decode (Str.ofBytes []).bytes = .ok (.Err .Empty) := rfl
++example : alloc.string.String.from_utf8 (Str.ofBytes [97, 240, 144]).bytes =
++    .ok (.Err ⟨(Str.ofBytes [97, 240, 144]).bytes, ⟨1, none⟩⟩) := rfl
++example : alloc.string.String.from_utf8 (Str.ofBytes [97, 240, 144, 32]).bytes =
++    .ok (.Err ⟨(Str.ofBytes [97, 240, 144, 32]).bytes, ⟨1, some 2⟩⟩) := rfl
++example : Label.join (Str.ofBytes [97]) (Str.ofBytes [195, 169]) =
++    .ok (Str.ofBytes [97, 47, 195, 169]) := rfl
++example : check ⟨Str.ofBytes [97, 47, 195, 169], (Str.ofBytes [1,2,3,4]).bytes⟩
++    ⟨[Str.ofBytes [98], Str.ofBytes [97, 47, 195, 169]], by decide⟩ =
++    .ok (some ⟨4, by decide⟩) := rfl
++example : Problem.Insts.CoreErrorError.fmtDisplayInst.fmt .Empty ⟨[.Err ()], []⟩ =
++    .ok (.Err (), ⟨[], [Str.ofBytes [101,109,112,116,121]]⟩) := rfl
++end bounded_strings
+diff --git a/tests/lean/LoopPrefix/Properties.lean b/tests/lean/LoopPrefix/Properties.lean
+index 41ae99ad9596fe1a19a9aea4b5de48a087c121ee..3fd39fdb2a0eee94b64c215e2756974c2fd49570 100644
+--- a/tests/lean/LoopPrefix/Properties.lean
++++ b/tests/lean/LoopPrefix/Properties.lean
+@@ -1,5 +1,7 @@
+ module
+ public import LoopPrefix.LoopPrefix
++import Aeneas.Bounded.CollectionLaws
++import Aeneas.Bounded.ScalarLaws
+ 
+ public section
+ set_option maxRecDepth 4096
+@@ -9,38 +11,16 @@ namespace loop_prefix
+ 
+ private theorem len_eq_limit (out : Vec α) (limit : Std.Usize) :
+     Vec.len out = limit ↔ out.val.length = limit.val := by
+-  cases limit
+-  constructor
+-  · exact congrArg UScalar.val
+-  · intro h
+-    cases h
+-    rfl
++  rw [← Vec.len_val]
++  exact ⟨congrArg UScalar.val, UScalar.val_inj⟩
+ 
+ private theorem push_eq (out : Vec α) (x : α) (h : out.val.length + 1 < UScalarTy.Usize.size) :
+     Vec.push out x = .ok ⟨out.val ++ [x], by simpa using h⟩ := by
+-  rw [Vec.push, dite_eq_left h]
++  exact Vec.push_of_lt out x h
+ 
+ private theorem clone_bytes (v : Vec Std.U8) :
+     CloneVec.clone core.clone.CloneU8 v = .ok v := by
+-  have elements (xs : List Std.U8) : cloneElements core.clone.CloneU8 xs = .ok xs := by
+-    induction xs with
+-    | nil => rfl
+-    | cons x xs ih =>
+-      have byte : core.clone.CloneU8.clone x = .ok x := rfl
+-      simp only [cloneElements, byte, bind_ok, ih, pure]
+-  unfold CloneVec.clone
+-  split
+-  · rename_i ys h
+-    have hValue := Result.ok.inj (h.symm.trans (elements v.val))
+-    subst ys
+-    cases v
+-    rfl
+-  · rename_i h
+-    rw [elements] at h
+-    cases h
+-  · rename_i h
+-    rw [elements] at h
+-    cases h
++  exact CloneVec.clone_eq_self_iff.mpr fun _ _ => rfl
+ 
+ -- The accumulator grows by one in input order, and its length plus the
+ -- remaining length stays bounded by the original slice's live length.
+diff --git a/tests/lean/lakefile.lean b/tests/lean/lakefile.lean
+index d98efa7e01eb772ba3211d698f704b5861605bc8..4ba110034160d726f09e4c1bb737ac63d5159503 100644
+--- a/tests/lean/lakefile.lean
++++ b/tests/lean/lakefile.lean
+@@ -25,6 +25,7 @@ package «tests» {}
+ @[default_target] lean_lib BorrowedArrays
+ @[default_target] lean_lib Bounded
+ @[default_target] lean_lib BoundedSlices
++@[default_target] lean_lib BoundedStrings
+ @[default_target] lean_lib Bst
+ @[default_target] lean_lib Builtin
+ @[default_target] lean_lib BuiltinAuto
+diff --git a/tests/src/bounded-strings.rs b/tests/src/bounded-strings.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbb9f0e8b69c088ffeb61dde60f5dfad6da459b5
+--- /dev/null
++++ b/tests/src/bounded-strings.rs
+@@ -0,0 +1,147 @@
++//@ [!lean] skip
++//@ [lean] subdir=BoundedStrings
++//@ [lean] aeneas-args=-lean-bounded
++
++#![no_std]
++extern crate alloc;
++
++use alloc::{string::String, vec::Vec};
++use core::fmt;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Problem {
++    Empty,
++    Encoding,
++}
++
++impl fmt::Display for Problem {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str(match self {
++            Self::Empty => "empty",
++            Self::Encoding => "invalid UTF-8",
++        })
++    }
++}
++
++impl core::error::Error for Problem {}
++
++#[derive(Clone, PartialEq, Eq)]
++pub struct Label(String);
++
++impl core::str::FromStr for Label {
++    type Err = Problem;
++
++    fn from_str(s: &str) -> Result<Self, Problem> {
++        if s.is_empty() {
++            return Err(Problem::Empty);
++        }
++        Ok(Self(String::from(s)))
++    }
++}
++
++impl Label {
++    pub fn decode(bytes: Vec<u8>) -> Result<Self, Problem> {
++        match String::from_utf8(bytes) {
++            Ok(s) => {
++                if s.is_empty() {
++                    return Err(Problem::Empty);
++                }
++                Ok(Self(s))
++            }
++            Err(_) => Err(Problem::Encoding),
++        }
++    }
++
++    pub fn as_str(&self) -> &str {
++        &self.0
++    }
++
++    pub fn bytes(&self) -> &[u8] {
++        self.0.as_bytes()
++    }
++
++    pub fn into_bytes(self) -> Vec<u8> {
++        self.0.into_bytes()
++    }
++
++    pub fn matches(&self, s: &str) -> bool {
++        self.0 == s
++    }
++
++    pub fn join(s: &str, other: &str) -> Self {
++        let mut text = String::new();
++        text.push_str(s);
++        text.push_str("/");
++        text.push_str(other);
++        Self(text)
++    }
++}
++
++pub struct Frame<'a> {
++    pub name: &'a str,
++    pub body: &'a [u8],
++}
++
++pub fn check(frame: Frame<'_>, labels: &[Label]) -> Option<usize> {
++    for label in labels {
++        if label.as_str() == frame.name {
++            return Some(frame.body.len());
++        }
++    }
++    None
++}
++
++pub fn repeat(s: &str) -> Vec<String> {
++    let mut strings = Vec::new();
++    strings.push(String::from(s));
++    strings.clone()
++}
++
++pub struct Labels(Vec<Label>);
++
++impl Default for Labels {
++    fn default() -> Self {
++        Self(Vec::new())
++    }
++}
++
++pub fn blank<T: Default>() -> T {
++    T::default()
++}
++
++pub fn has_label(labels: &[Label], key: &Label) -> bool {
++    labels.contains(key)
++}
++
++pub fn has_indices(rows: &[usize], tags: &[u32]) -> bool {
++    rows.contains(&256) && tags.contains(&1)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use alloc::vec;
++
++    #[test]
++    fn strings() {
++        assert!(blank::<Labels>().0.is_empty());
++        let a = Label::join("a", "é");
++        let labels = [a.clone()];
++        assert!(has_label(&labels, &a));
++        assert!(has_indices(&[0, 256], &[1]));
++        assert!(!has_indices(&[256], &[]));
++        assert!(a.matches("a/é"));
++        assert_eq!(a.bytes(), &[97, 47, 195, 169]);
++        assert!(Label::decode(a.into_bytes()) == Ok(labels[0].clone()));
++        assert!(Label::decode(vec![240, 159, 146, 150]) == Ok(Label(String::from("💖"))));
++        assert!(Label::decode(vec![0, 159, 146, 150]) == Err(Problem::Encoding));
++        assert!(Label::decode(vec![237, 160, 128]) == Err(Problem::Encoding));
++        assert!(Label::decode(vec![]) == Err(Problem::Empty));
++        assert_eq!(repeat("a"), ["a"]);
++        let frame = Frame {
++            name: "a/é",
++            body: b"test",
++        };
++        assert_eq!(check(frame, &labels), Some(4));
++    }
++}
