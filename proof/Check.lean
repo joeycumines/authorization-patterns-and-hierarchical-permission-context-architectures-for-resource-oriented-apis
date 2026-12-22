@@ -48,6 +48,7 @@ import all AuthzProof.BinderFinalItems
 import all AuthzProof.BinderFlags
 import all AuthzProof.BinderId
 import all AuthzProof.BinderItemChecks
+import all AuthzProof.BinderItemValues
 import all AuthzProof.BinderItems
 import all AuthzProof.BinderPaths
 import all AuthzProof.BinderReports
@@ -58,6 +59,7 @@ import all AuthzProof.BinderText
 import all AuthzProof.BinderVerified
 import all AuthzProof.BinderWriteNames
 import all AuthzProof.BinderWriteTrace
+import all AuthzProof.BinderWriterInput
 import all AuthzProof.BinderWriterLaw
 import all AuthzProof.BinderWrites
 import all AuthzProof.BindingReads

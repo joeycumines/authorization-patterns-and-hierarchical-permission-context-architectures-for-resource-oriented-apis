@@ -6,6 +6,7 @@ public import AuthzProof.BinderFinalItems
 public import AuthzProof.BinderItemChecks
 public import AuthzProof.BinderWriteNames
 public import AuthzProof.BinderWriteTrace
+public import AuthzProof.BinderWriterInput
 public import AuthzProof.CatalogEtagNested
 public import AuthzProof.ClientHistory
 public import AuthzProof.Collect
