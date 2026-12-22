@@ -26,11 +26,11 @@ theorem enums_spec (s r t n b) : ⦃⌜True⌝⦄ descriptor.schema.fields.Schem
   unfold descriptor.schema.fields.Schema.read_enums descriptor.schema.fields.Schema.read_enums_loop
   returned [walk] <;> grind
 
-theorem extensions_spec (s f r n b p) : ⦃⌜True⌝⦄ descriptor.schema.fields.Schema.read_extensions s f r n b p
+theorem extensions_spec (s f parent r n b p) : ⦃⌜True⌝⦄ descriptor.schema.fields.Schema.read_extensions s f parent r n b p
     ⦃⇓? o => ⌜o.2.messages = s.messages ∧ o.2.services = s.services⌝⦄ := by
   have walk := loop_partial
     (body := fun (x : core.slice.iter.Iter descriptor.record.Record × descriptor.schema.Schema) =>
-      descriptor.schema.fields.Schema.read_extensions_loop.body f b p x.1 x.2)
+      descriptor.schema.fields.Schema.read_extensions_loop.body f parent b p x.1 x.2)
     (fun x => x.2.messages = s.messages ∧ x.2.services = s.services)
     (fun o => o.2.messages = s.messages ∧ o.2.services = s.services)
     (by
@@ -141,7 +141,7 @@ theorem methods_spec (r) : ⦃⌜True⌝⦄ descriptor.schema.files.methods r
       (∀ m ∈ ms.val, Small m.options) → ⦃⌜True⌝⦄ descriptor.schema.files.methods_loop iter ms ns
       ⦃⇓? o => ⌜∀ ms, o = .Ok ms → ∀ m ∈ ms.val, Small m.options⌝⦄ := fun iter ms ns small ok => loop_partial
     (body := fun (x : core.slice.iter.Iter descriptor.record.Record × alloc.vec.Vec descriptor.schema.Rpc ×
-        alloc.vec.Vec name.Text) =>
+        alloc.vec.Vec Str) =>
       descriptor.schema.files.methods_loop.body x.1 x.2.1 x.2.2)
     (fun x => (∀ y ∈ x.1.remaining, Small y) ∧ ∀ m ∈ x.2.1.val, Small m.options)
     (fun o => ∀ ms, o = .Ok ms → ∀ m ∈ ms.val, Small m.options)
@@ -184,7 +184,7 @@ theorem file_spec (s b) (ok : Modest s) :
 attribute [local spec] file_spec
 
 /-- Every message type and service of a decoded schema is small. -/
-theorem decode_spec (b) : ⦃⌜True⌝⦄ descriptor.schema.Schema.decode b
+theorem decode_spec (b tags) : ⦃⌜True⌝⦄ descriptor.schema.Schema.decode b tags
     ⦃⇓? o => ⌜∀ s, o = .Ok s → Modest s⌝⦄ := by
   have walk : ∀ iter s, Modest s → ⦃⌜True⌝⦄ descriptor.schema.Schema.decode_loop iter s
       ⦃⇓? o => ⌜∀ s, o = .Ok s → Modest s⌝⦄ := fun iter s ok => loop_partial

@@ -493,6 +493,10 @@ theorem row_read {m : request.Message} (sound : Sound m) {n : Nat} {i : Std.Usiz
       · have inner := fun p row => total_iff.mpr fun (h : q.val[i.val]? = some p ∧ m.rows.val[p.row.val]? = some row) =>
           total_iff.mp (inner lt p h.1 row h.2) trivial
         have close := @row_read m sound n i i.val rfl
+        have active : i < alloc.vec.Vec.len q := by
+          change i.val < (alloc.vec.Vec.len q).val
+          rwa [alloc.vec.Vec.len_val]
+        simp only [active, ite_true]
         mvcgen [inner] <;> grind
       · have done := nears.mono (b := m.rows.val.length + 1) (by omega)
         mvcgen <;> grind)

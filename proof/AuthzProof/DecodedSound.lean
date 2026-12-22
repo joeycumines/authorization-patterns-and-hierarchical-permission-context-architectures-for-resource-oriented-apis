@@ -21,7 +21,10 @@ theorem binary_short {schema : descriptor.schema.Schema} {method : descriptor.Me
   apply Nat.le_of_not_gt
   intro big
   unfold request.binary.decode at accepted
-  simp [show Slice.len bytes > ⟨4194304, by decide⟩ from big] at accepted
+  have over : (⟨4194304, by decide⟩ : Std.Usize) < bytes.len := by
+    change 4194304 < bytes.len.val
+    simpa using big
+  simp [over] at accepted
 
 /-- **Termination and invariant**, for the binary format. -/
 @[spec] theorem binary_spec (schema : descriptor.schema.Schema) (method : descriptor.Method) (bytes : Slice Std.U8) :

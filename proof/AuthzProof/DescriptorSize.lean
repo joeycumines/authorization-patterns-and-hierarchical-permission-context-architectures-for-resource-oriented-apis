@@ -35,9 +35,26 @@ theorem bytes_spec (f : wire.Field) :
 
 attribute [local spec] parse_spec payload_spec bytes_spec
 
+@[spec] theorem from_utf8_spec (bs : alloc.vec.Vec Std.U8) :
+    ⦃⌜True⌝⦄ alloc.string.String.from_utf8 bs
+    ⦃⇓ r => ⌜match r with
+      | .Ok text => text.bytes = bs
+      | .Err _ => True⌝⦄ := by
+  refine total_iff.mpr fun _ => ?_
+  obtain ⟨r, result⟩ := alloc.string.String.from_utf8_total bs
+  refine ⟨r, result, ?_⟩
+  cases r with
+  | Ok text => exact (alloc.string.String.from_utf8_ok_iff.mp result).1
+  | Err _ => trivial
+
+@[spec] theorem empty_string {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 (Str.ofBytes [])⦄ alloc.string.String.new ⦃Q⦄ := fun h => h
+
+attribute [local spec] from_utf8_spec empty_string
+
 theorem text_spec (f : wire.Field) :
     ⦃⌜True⌝⦄ descriptor.record.text f
-    ⦃⇓? r => ⌜∀ t, r = .Ok t → ∃ b, f.value = .Bytes b ∧ t.val = b.val⌝⦄ := by
+    ⦃⇓? r => ⌜∀ t, r = .Ok t → ∃ b, f.value = .Bytes b ∧ t.bytes.val = b.val⌝⦄ := by
   unfold descriptor.record.text
   returned <;> grind
 
@@ -58,7 +75,7 @@ theorem string_spec (r : descriptor.record.Record) (n : Std.U32) (small : Small 
       unfold descriptor.record.Record.string_loop.body
       returned <;> grind [Small, Short])
   unfold descriptor.record.Record.string descriptor.record.Record.string_loop
-  returned [walk] <;> grind [Short, no_bytes]
+  returned [walk] <;> grind [Short, no_bytes, alloc.string.String.new, alloc.vec.Vec.new, Str.ofBytes]
 
 theorem strings_spec (r : descriptor.record.Record) (n : Std.U32) (small : Small r) :
     ⦃⌜True⌝⦄ descriptor.record.Record.strings r n
@@ -74,7 +91,7 @@ theorem strings_spec (r : descriptor.record.Record) (n : Std.U32) (small : Small
       unfold descriptor.record.Record.strings_loop.body
       returned <;> grind [Small, Short])
   unfold descriptor.record.Record.strings descriptor.record.Record.strings_loop
-  returned [walk] <;> grind
+  returned [walk] <;> grind [Short, no_bytes, alloc.string.String.new, alloc.vec.Vec.new, Str.ofBytes]
 
 theorem messages_spec (r : descriptor.record.Record) (n : Std.U32) :
     ⦃⌜True⌝⦄ descriptor.record.Record.messages r n

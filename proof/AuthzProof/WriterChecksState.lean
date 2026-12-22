@@ -34,7 +34,8 @@ theorem Appended.slot {i c op xs out} (h : Appended true i c op xs out) :
     · rw [List.getElem?_append_right (Nat.le_of_not_gt lt), List.getElem?_replicate,
         ite_eq_left (by omega)] at atI
       simp [List.getElem?_eq_none (Nat.le_of_not_gt lt), ← Option.some.inj atI]
-  simp [Slot, set, List.getElem?_set_self inside, grow, old]
+  rw [old]
+  simp [Slot, set, List.getElem?_set_self inside, grow]
 
 theorem GuardRoom.after {per i n before after c} (room : GuardRoom per i (n + 1) before)
     (added : Appended per i c before.1.val before.2.val after) :

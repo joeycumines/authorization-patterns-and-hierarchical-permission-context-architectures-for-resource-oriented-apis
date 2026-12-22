@@ -115,7 +115,7 @@ theorem enum_number_spec (values : Slice (Str × Std.I32)) (n : Std.I32) :
       induction items with
       | nil => simp [firstMatch, EnumNumber]
       | cons a rest ih =>
-        by_cases matchHead : a.2 = n <;> simp_all [firstMatch, EnumNumber, List.find?_cons]
+        by_cases matchHead : a.2 = n <;> simp_all [firstMatch, EnumNumber]
     refine total_iff.mpr fun _ => ?_
     unfold request.json.enum_has_value_loop
     obtain ⟨r, run, exact⟩ := total (first_match_spec (fun e => decide (e.2 = n)) (fun _ => true) false

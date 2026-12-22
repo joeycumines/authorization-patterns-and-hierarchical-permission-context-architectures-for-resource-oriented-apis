@@ -36,12 +36,12 @@ theorem writer_names (m : request.Message) (d : descriptor.Method) (w : descript
     Gives Eq (request.writer_names m d w i) (WriterNames m w i container itemNames) := by
   unfold request.writer_names WriterNames
   cases target : w.binding.target
-  · simp only [descriptor.Target.path, target, bind_ok, alloc.string.String.new]
+  · simp only [descriptor.Target.path, bind_ok, alloc.string.String.new]
     exact singleton _
   all_goals
     rename_i path
     have pathOf : PathOf w.binding path := by simp [PathOf, target]
-    simp only [descriptor.Target.path, target, bind_ok]
+    simp only [descriptor.Target.path, bind_ok]
     split
     · exact SchemaRules.bind_fact container_read (fun c hc => names_read c hc path pathOf)
     · exact SchemaRules.bind_fact (root_read path pathOf) (fun t _ => singleton t)
@@ -66,7 +66,7 @@ theorem positions_for (m : request.Message) (d : descriptor.Method) (sound : Rea
     | none => simpa only [request.items_to_bind, batch] using count
     | some cfg =>
       have different : cfg.items ≠ container := fun eq => no ⟨cfg, batch, eq⟩
-      simpa only [request.items_to_bind, batch, textEquality, decide_eq_false different,
+      simpa only [request.items_to_bind, batch, textEquality cfg.items container, decide_eq_false different,
         bind_ok, Bool.false_eq_true, ite_false] using count
 
 def WriterCount (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer)
