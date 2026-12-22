@@ -5,6 +5,7 @@ public import AuthzProof.ArchetypeSummary
 public import AuthzProof.BinderConditions
 public import AuthzProof.BinderFinalItems
 public import AuthzProof.BinderItemChecks
+public import AuthzProof.BinderMessageExact
 public import AuthzProof.BinderWriteNames
 public import AuthzProof.BinderWriteTrace
 public import AuthzProof.BinderWriterExact

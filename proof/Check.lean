@@ -51,6 +51,7 @@ import all AuthzProof.BinderId
 import all AuthzProof.BinderItemChecks
 import all AuthzProof.BinderItemValues
 import all AuthzProof.BinderItems
+import all AuthzProof.BinderMessageExact
 import all AuthzProof.BinderPaths
 import all AuthzProof.BinderReports
 import all AuthzProof.BinderRequirements
