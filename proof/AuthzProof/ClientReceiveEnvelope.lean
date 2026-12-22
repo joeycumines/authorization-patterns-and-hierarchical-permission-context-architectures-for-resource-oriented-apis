@@ -96,7 +96,8 @@ theorem envelope {wellFormed : Slice context.KeySet → Prop} (keyCheck : KeyTab
     · simp only [discarded.mpr tooMany,ite_true]
       exact (ret rfl).same (fun _ => by simp [Pick,ProfileFits,← profileSpec,← expirySpec,
         BadEnvelope,token,subject,etag,tooMany])
-    · simp only [fun h => tooMany (discarded.mp h),ite_false]
+    · have fits : ¬ r.discarded > space := fun h => tooMany (discarded.mp h)
+      simp only [fits,ite_false]
       cases d <;> cases keys <;>
         exact (ret rfl).same (fun _ => by simp [Pick,ProfileFits,← profileSpec,← expirySpec,
           BadEnvelope,token,subject,etag,tooMany,← duplicateSpec,← keysSpec])

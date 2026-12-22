@@ -54,7 +54,7 @@ theorem ListAnswer.unique {read : α → Answer β → Prop}
     exact congrArg core.result.Result.Ok (Slice.val_inj (xsEq.trans (eq ▸ ysEq).symm))
   · obtain ⟨_, readA, _⟩ := h; cases readA.unique single g
   · obtain ⟨_, readB, _⟩ := g; cases readB.unique single h
-  · exact h.unique single g
+  · exact congrArg core.result.Result.Err (core.result.Result.Err.inj (ListReads.unique single h g))
 
 private theorem appended_list {read : α → Answer β → Prop} {x : α} {xs : List α} {v : β}
     (head : read x (.Ok v)) {before : List β} {answer : Answer (Vec β)}
@@ -85,9 +85,10 @@ private theorem anchor_list_runs (raw : ByteVectors) (i : Std.Usize) (out : Name
     cases w with
     | Err err =>
       refine ⟨1, .Err err, by omega, .done ?_, ?_⟩
-      · simp [context.codec.decode_anchors_list_loop.body, ShapeBound.below.mpr more,
+      · simp [context.codec.decode_anchors_list_loop.body, show i < Slice.len raw by change i.val < (Slice.len raw).val; simpa using more,
           idx, found, rawAnchor, Vec.deref, core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
+        rfl
       · rw [suffix]; exact .stop spec
     | Ok anchor =>
       have room : i.val + 1 < UScalarTy.Usize.size := by omega
@@ -98,17 +99,17 @@ private theorem anchor_list_runs (raw : ByteVectors) (i : Std.Usize) (out : Name
       obtain ⟨steps, r, count, run, meaning⟩ := anchor_list_runs raw next extended
         (by dsimp [next]; omega) (by simp [extended, next]; omega)
       refine ⟨steps + 1, r, by dsimp [next] at count; omega, .cont ?_ run, ?_⟩
-      · simp [context.codec.decode_anchors_list_loop.body, ShapeBound.below.mpr more,
+      · simp [context.codec.decode_anchors_list_loop.body, show i < Slice.len raw by change i.val < (Slice.len raw).val; simpa using more,
           idx, found, rawAnchor, Vec.deref, core.result.Result.Insts.CoreOpsTry.branch,
           pushed, UScalar.add_of_lt i one room, next]
       · rw [suffix]
-        exact appended_list spec meaning
+        exact appended_list (read := fun v : Vec Std.U8 => AnchorReads v.val) (x := rawAnchor) (before := out.val) spec meaning
   · refine ⟨1, .Ok out, by omega, .done ?_, ?_⟩
-    · simp [context.codec.decode_anchors_list_loop.body, mt ShapeBound.below.mp more]
+    · simp [context.codec.decode_anchors_list_loop.body, show ¬ i < Slice.len raw by change ¬ i.val < (Slice.len raw).val; simpa using more]
     · rw [List.drop_eq_nil_iff.mpr (by omega)]
       exact ⟨[], .empty, by simp⟩
 termination_by raw.val.length - i.val
-decreasing_by dsimp [next]; omega
+decreasing_by omega
 
 @[spec] theorem anchors_spec (raw : ByteVectors) :
     ⦃⌜True⌝⦄ context.codec.decode_anchors_list raw
@@ -126,6 +127,9 @@ theorem anchors_exact (raw : ByteVectors) (r : Answer Names) :
     context.codec.decode_anchors_list raw = .ok r ↔ AnchorsRead raw.val r := by
   obtain ⟨r', eq, spec⟩ := total (anchors_spec raw) trivial
   rw [eq, Result.ok.injEq]
-  exact ⟨fun h => h ▸ spec, spec.unique (fun _ => AnchorReads.unique)⟩
+  refine ⟨fun h => h ▸ spec, ?_⟩
+  intro other
+  exact ListAnswer.unique (read := fun v : Vec Std.U8 => AnchorReads v.val)
+    (fun _ {_ _} => AnchorReads.unique) spec other
 
 end AuthzProof.ContextWire

@@ -217,7 +217,7 @@ theorem resolve_anchor_exact (catalog : descriptor.Catalog) (aliases : Slice ali
     obtain ⟨text,join,bytes,valid⟩ := join_exact r.segments size bounds.utf8
     obtain ⟨parsed,call,law⟩ := NameParse.parse_total text valid
     change alias.join r.segments = _ at join
-    simp only [Vec.is_empty_eq_ok_true_iff.mpr lost,ite_true,bind_ok,join,
+    simp only [show r.missing.is_empty = .ok true from Vec.is_empty_eq_ok_true_iff.mpr (by simp [lost]),ite_true,bind_ok,join,
       alloc.string.String.deref,alloc.string.String.as_str,call]
     cases parsed with
     | Ok n =>

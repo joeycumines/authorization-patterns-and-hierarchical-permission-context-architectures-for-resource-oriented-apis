@@ -1,4 +1,5 @@
 module
+public import AuthzProof.PatternReads
 public import AuthzProof.ContextWireFields
 public import AuthzProof.ContextCodecAnchors
 
@@ -36,9 +37,9 @@ theorem Then.unique {read : Answer α → Prop} {next : α → Answer β → Pro
 
 theorem ByteFields.count {values : List wire.Value} {out : List (Vec Std.U8)}
     (h : ByteFields values (.Ok out)) : out.length = values.length := by
-  induction h with
-  | empty => rfl
-  | append _ ih => simp [ih]
+  induction values generalizing out with
+  | nil => cases h; rfl
+  | cons v vs ih => cases h with | append tail => simp [ih tail]
 
 theorem ByteSelection.count {number fields out} (h : ByteSelection number fields (.Ok out)) :
     out.val.length ≤ fields.length := by
@@ -58,13 +59,17 @@ def NamedResource (raw : Bytes) : Answer name.Name → Prop
 
 theorem named_resource_unique {raw a b} (ha : NamedResource raw a) (hb : NamedResource raw b) : a = b := by
   cases a <;> cases b
-  · exact NameParse.Meaning.unique (bytes := raw) ha hb
+  · rename_i n m
+    exact congrArg core.result.Result.Ok (core.result.Result.Ok.inj
+      (NameParse.Meaning.unique (bytes := raw) (a := .Ok n) (b := .Ok m) ha hb))
   · rename_i n e
-    cases e <;> simp_all [NamedResource, Spells]
-    · exact (hb ⟨n, ha⟩).elim
+    have spelled : Spells raw n := ha
+    cases e <;> simp [NamedResource, spelled.2.1] at hb
+    exact (hb n spelled).elim
   · rename_i e n
-    cases e <;> simp_all [NamedResource, Spells]
-    · exact (ha ⟨n, hb⟩).elim
+    have spelled : Spells raw n := hb
+    cases e <;> simp [NamedResource, spelled.2.1] at ha
+    exact (ha n spelled).elim
   · rename_i e f
     cases e <;> cases f <;> simp_all [NamedResource]
 
@@ -116,7 +121,12 @@ theorem AnchorReads.unique {bytes a b} (h : AnchorReads bytes a) (g : AnchorRead
   · rcases g with ⟨other, parsed', reading'⟩ | ⟨bad, _⟩
     · have same := core.result.Result.Ok.inj (Frame.Meaning.unique parsed parsed')
       cases same
-      exact reading.unique ByteSelection.unique (fun _ h g => h.unique ByteSelection.unique (fun _ => AnchorArms.unique) g) reading'
+      unfold AnchorFields at reading reading'
+      refine Then.unique (fun h g => ByteSelection.unique h g) ?_ reading reading'
+      intro roots a b h g
+      refine Then.unique (fun x y => ByteSelection.unique x y) ?_ h g
+      intro names left right x y
+      exact AnchorArms.unique x y
     · exact (bad ⟨fields, parsed⟩).elim
   · rcases g with ⟨other, parsed, _⟩ | ⟨_, rfl⟩
     · exact (bad ⟨other, parsed⟩).elim
@@ -155,16 +165,77 @@ theorem wire_frame_spec (input : Slice Std.U8) :
 
 theorem anchor_spec (input : Slice Std.U8) :
     ⦃⌜True⌝⦄ context.codec.decode_anchor_bytes input ⦃⇓ r => ⌜AnchorReads input.val r⌝⦄ := by
+  refine total_iff.mpr fun _ => ?_
+  obtain ⟨frame, decode, meaning⟩ := Frame.total input .Message
   unfold context.codec.decode_anchor_bytes
-  mvcgen [wire_frame_spec, bytes_spec, parse_name_spec, root_name, StringBytes.copy]
-  all_goals try solve | grind [Nat.ne_of_lt]
-  all_goals try
-    apply Or.inl
-    refine ⟨_, by assumption, ?_⟩
-    apply Then.ok (by assumption)
-    apply Then.ok (by assumption)
-    unfold AnchorArms
-  all_goals try grind
+  rw [decode, bind_ok]
+  cases frame with
+  | Err e => exact ⟨_, rfl, .inr ⟨(framing_refusal input).mp ⟨e,decode⟩, rfl⟩⟩
+  | Ok fs =>
+    obtain ⟨roots, first, rootFields⟩ := bytes_total fs.deref (tag 1)
+    obtain ⟨names, second, nameFields⟩ := bytes_total fs.deref (tag 2)
+    simp only [tag] at first second
+    simp only [first, bind_ok, core.result.Result.Insts.CoreOpsTry.branch]
+    cases roots with
+    | Err e => exact ⟨_,rfl,.inl ⟨fs,meaning,.err rootFields⟩⟩
+    | Ok roots =>
+      simp only [second, bind_ok]
+      cases names with
+      | Err e => exact ⟨_,rfl,.inl ⟨fs,meaning,.ok rootFields (.err nameFields)⟩⟩
+      | Ok names =>
+        have bound : fs.val.length ≤ 4194304 := Nat.le_trans meaning.success_bounds.1 meaning.success_bounds.2
+        have r := rootFields.count
+        have n := nameFields.count
+        change roots.val.length ≤ fs.val.length at r
+        change names.val.length ≤ fs.val.length at n
+        let sum := roots.val.length + names.val.length
+        have fits : sum < UScalarTy.Usize.size := by
+          have : 8388608 < UScalarTy.Usize.size := by decide
+          unfold sum; omega
+        have add : roots.len + names.len = Result.ok (⟨sum,fits⟩ : Std.Usize) :=
+          UScalar.add_eq_ok_iff.mpr (by simp [sum])
+        have finish : ∀ out, AnchorArms roots names out → AnchorReads input.val out :=
+          fun _ arms => .inl ⟨fs,meaning,.ok rootFields (.ok nameFields arms)⟩
+        simp only [add, bind_ok]
+        by_cases one : sum = 1
+        · have eq : (⟨sum,fits⟩ : Std.Usize) = ⟨1,by decide⟩ := UScalar.val_inj one
+          simp only [eq, bne_self_eq_false, Bool.false_eq_true, ite_false]
+          unfold sum at one
+          by_cases root : roots.val.length = 1
+          · have len : roots.len = (⟨1,by decide⟩ : Std.Usize) := UScalar.val_inj (by simpa)
+            obtain ⟨v, list⟩ := List.length_eq_one_iff.mp root
+            have index := SchemaRules.index_known (v := roots) (i := (⟨0,by decide⟩ : Std.Usize))
+              (show roots.val[0]? = some v by rw [list]; rfl)
+            simp only [len,ite_true,index,bind_ok]
+            by_cases empty : v.val = []
+            · exact ⟨.Ok rootName,by simp [Vec.is_empty,empty,root_name],
+                finish _ (by rw [AnchorArms,ite_eq_left one,ite_eq_left root]; simp [list,empty])⟩
+            · exact ⟨.Err .MalformedWire,by simp [Vec.is_empty,empty],
+                finish _ (by rw [AnchorArms,ite_eq_left one,ite_eq_left root]; simp [list,empty])⟩
+          · have len : roots.len ≠ (⟨1,by decide⟩ : Std.Usize) :=
+              fun h => root (by simpa using congrArg UScalar.val h)
+            obtain ⟨v,list⟩ := List.length_eq_one_iff.mp (show names.val.length = 1 by omega)
+            have index := SchemaRules.index_known (v := names) (i := (⟨0,by decide⟩ : Std.Usize))
+              (show names.val[0]? = some v by rw [list]; rfl)
+            have found : ∀ out, NamedResource v.val out → AnchorReads input.val out := by
+              intro out law
+              apply finish
+              rw [AnchorArms,ite_eq_left one,ite_eq_right root]
+              exact ⟨v,by simp [list],law⟩
+            simp only [len,ite_false,index,bind_ok,StringBytes.copy,Vec.deref_eq]
+            rcases StringBytes.parse_total v with ⟨valid,read⟩ | ⟨bad,e,read⟩
+            · obtain ⟨parsed,call,law⟩ := NameParse.parse_total ⟨v⟩ valid
+              simp only [read,bind_ok,alloc.string.String.deref,alloc.string.String.as_str,call]
+              cases parsed with
+              | Ok x => exact ⟨_,rfl,found (.Ok x) law⟩
+              | Err e =>
+                refine ⟨_,rfl,found (.Err .InvalidContext) ⟨valid,?_⟩⟩
+                rintro ⟨x,h⟩
+                cases NameParse.Meaning.unique (bytes := v.val) (a := .Err e) (b := .Ok x) law h
+            · exact ⟨_,by rw [read,bind_ok],found (.Err .InvalidUtf8) bad⟩
+        · have ne : (⟨sum,fits⟩ : Std.Usize) ≠ ⟨1,by decide⟩ :=
+            fun h => one (congrArg UScalar.val h)
+          exact ⟨.Err .InvalidContext,by simp [ne],finish _ (by rw [AnchorArms,ite_eq_right one])⟩
 
 theorem anchor_exact (input : Slice Std.U8) (out : Answer name.Name) :
     context.codec.decode_anchor_bytes input = .ok out ↔ AnchorReads input.val out := by

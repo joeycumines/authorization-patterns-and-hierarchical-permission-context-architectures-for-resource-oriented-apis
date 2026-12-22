@@ -20,12 +20,17 @@ def rank (b : Std.U8) : Nat :=
 theorem rank_inj {a b : Std.U8} (h : rank a = rank b) : a = b := by
   apply UScalar.val_inj
   unfold rank at h
-  split at h <;> (try split at h) <;> split at h <;> (try split at h) <;> omega
+  repeat
+    first | omega | split at h
 
 @[spec] theorem rank_spec (b : Std.U8) :
     ⦃⌜True⌝⦄ context.utf16_rank b ⦃⇓ out => ⌜out.val = rank b⌝⦄ := by
   unfold context.utf16_rank
-  mvcgen <;> grind [rank, JsonText.u8_size, JsonRules.val_never]
+  mvcgen <;> try solve | grind [rank, JsonText.u8_size]
+  all_goals
+    have ne₁ := JsonRules.val_never (n := 238) (b := ‹Std.U8›) (by assumption)
+    have ne₂ := JsonRules.val_never (n := 239) (b := ‹Std.U8›) (by assumption)
+    grind [rank, JsonText.u8_size]
 
 /-- Lexicographic order after ranking the bytes. The equality constructor
     requires equal bytes, since the rank is injective. -/
@@ -92,14 +97,13 @@ private theorem compare_step (a b : Slice Std.U8) (i : Std.Usize) :
        exact .less (by grind))
     | (rw [JsonRules.cons_at ‹a.val[i.val]? = some _›, JsonRules.cons_at ‹b.val[i.val]? = some _›]
        apply KeyCompare.greater
-       rename_i _ _ _ l r neq _ _ _ _ _ _
-       have d : l ≠ r := bne_iff_ne.mp neq
-       have h : rank l ≠ rank r := mt rank_inj d
+       have distinct : ∀ x y : Std.U8, (x != y) = true → rank x ≠ rank y :=
+         fun _ _ ne => mt rank_inj (bne_iff_ne.mp ne)
        grind)
-    | (refine ⟨by grind, by grind, by grind, fun o => ?_⟩
-       rw [‹_ = i.val + 1›, JsonRules.cons_at ‹a.val[i.val]? = some _›, JsonRules.cons_at ‹b.val[i.val]? = some _›]
-       have same := bne_eq_false_iff_eq.mp (Bool.eq_false_iff.mpr ‹¬(_ != _) = true›)
-       rw [same]
+    | (rename_i l ha r ne hb j hj
+       have same : l = r := by simpa using ne
+       refine ⟨hj, by grind, by grind, fun o => ?_⟩
+       rw [hj, JsonRules.cons_at ha, JsonRules.cons_at hb, same]
        exact compare_cons)
     | (have finished := compare_finished (a := a.val) (b := b.val) (i := i.val)
          (by grind) (by grind) (by grind)
