@@ -27,18 +27,19 @@ theorem EpochProgress.refl (c : client.Client) : EpochProgress c c :=
   ⟨Nat.le_refl _,Nat.le_refl _⟩
 
 theorem EpochProgress.trans {a b c} (h : EpochProgress a b) (k : EpochProgress b c) :
-    EpochProgress a c := ⟨h.issued.trans k.issued,h.epoch.trans k.epoch⟩
+    EpochProgress a c := ⟨Nat.le_trans h.issued k.issued,Nat.le_trans h.epoch k.epoch⟩
 
 theorem Initializes.well {cat session retention c}
     (h : Initializes cat session retention (.Ok c)) : WellState c := by
-  rcases h with ⟨_,bad⟩ | ⟨service,⟨_,bad⟩ | ⟨session,rfl⟩⟩
+  rcases h with ⟨_,bad⟩ | ⟨service,⟨_,bad⟩ | ⟨sessionOk,eq⟩⟩
   · cases bad
   · cases bad
-  · exact ⟨service,session,by decide,fun _ => by decide,fun _ => by decide,
+  · cases eq
+    exact ⟨service,sessionOk,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
       Iff.rfl,by simp [InitialState],by simp [InitialState]⟩
 
 theorem WellState.cleared {c : client.Client} (h : WellState c) : WellState (Cleared c) :=
-  ⟨h.service,h.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => by decide,
+  ⟨h.service,h.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
     h.identity,by simp [Cleared],by simp [Cleared]⟩
 
 theorem Clear.progress {c : client.Client} (h : WellState c) : EpochProgress c (Cleared c) :=
@@ -48,15 +49,15 @@ theorem SignsIn.preserves {c session out} (h : SignsIn c session out) (state : W
     WellState out.2 ∧ EpochProgress c out.2 := by
   rcases h with ⟨_,rfl⟩ | ⟨nonempty,rfl⟩
   · exact ⟨state,.refl _⟩
-  · exact ⟨⟨state.service,nonempty,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => by decide,
-      Iff.rfl,by simp [Cleared],by simp [Cleared]⟩,Clear.progress state⟩
+  · exact ⟨⟨state.service,nonempty,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
+      Iff.rfl,by simp [Cleared],by simp [Cleared]⟩,⟨Nat.le_refl _,state.epoch⟩⟩
 
 theorem Refreshes.preserves {c cat etag out} (h : Refreshes c cat etag out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 := by
   rcases h with ⟨_,rfl⟩ | ⟨_,⟨⟨service,_,same⟩,rfl⟩ | ⟨_,rfl⟩⟩
   · exact ⟨state,.refl _⟩
-  · exact ⟨⟨by simp [same],state.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => by decide,
-      state.identity,by simp [Cleared],by simp [Cleared]⟩,Clear.progress state⟩
+  · exact ⟨⟨by simp [same],state.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
+      state.identity,by simp [Cleared],by simp [Cleared]⟩,⟨Nat.le_refl _,state.epoch⟩⟩
   · exact ⟨state,.refl _⟩
 
 theorem WellState.deliveryBase {c : client.Client} (h : WellState c) : WellState (DeliveryBase c) := by
@@ -65,7 +66,7 @@ theorem WellState.deliveryBase {c : client.Client} (h : WellState c) : WellState
   | Single =>
     unfold DeliveryBase
     rw [mode]
-    exact ⟨h.service,h.session,Nat.le_refl _,fun _ => Nat.le_succ _,h.singleHistory,
+    exact ⟨h.service,h.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => h.singleHistory mode,
       h.identity,h.frames,h.tip⟩
 
 theorem deliveryBase_progress {c : client.Client} (h : WellState c) : EpochProgress c (DeliveryBase c) := by
@@ -95,7 +96,7 @@ theorem Dispatches.effects {c as p out} (h : Dispatches c as p out) :
     | Ok u =>
       rcases done with ⟨_,rfl⟩ | ⟨_,g,inc,rfl⟩
       · exact .inl ⟨_,rfl⟩
-      · exact .inr ⟨s,g,service,inc,rfl,fun one => Classical.byContradiction (fun notRoot => gate ⟨one,notRoot⟩)⟩
+      · exact .inr ⟨s,g,rfl,inc,rfl,fun one => Classical.byContradiction (fun notRoot => gate ⟨one,notRoot⟩)⟩
 
 theorem Dispatches.preserves {c as p out} (h : Dispatches c as p out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 ∧ out.2.history = c.history := by
@@ -105,7 +106,7 @@ theorem Dispatches.preserves {c as p out} (h : Dispatches c as p out) (state : W
     have issuedEpoch : (IssuedState c g).invalid_through.val ≤ g.val := by
       cases h : c.retention
       · simpa [IssuedState,h] using monotone
-      · simpa [IssuedState,h] using state.epoch.trans monotone
+      · simpa [IssuedState,h] using Nat.le_trans state.epoch monotone
     have epoch : c.invalid_through.val ≤ (IssuedState c g).invalid_through.val := by
       cases h : c.retention
       · simpa [IssuedState,h] using state.epoch
@@ -121,10 +122,10 @@ private theorem refusal_mode (c : client.Client) (reason : client.Rejection) (st
       (Refusal c reason).2.floor = c.floor ∧ (Refusal c reason).2.history.val.length ≤ c.history.val.length := by
   cases mode : c.retention
   · simp only [Refusal,mode]
-    exact ⟨⟨state.service,state.session,state.epoch,state.singlePending,fun _ => by decide,
-      state.identity,by simp,by simp⟩,rfl,rfl,Nat.zero_le _⟩
+    exact ⟨⟨state.service,state.session,state.epoch,fun _ => state.singlePending mode,fun _ => Nat.zero_le _,
+      state.identity,by simp,by simp⟩,trivial,trivial,Nat.zero_le _⟩
   · simp only [Refusal,mode]
-    exact ⟨state,rfl,rfl,Nat.le_refl _⟩
+    exact ⟨state,trivial,trivial,Nat.le_refl _⟩
 
 theorem ReceivesMalformed.preserves {c t out} (h : ReceivesMalformed c t out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 ∧ out.2.floor = c.floor ∧
@@ -136,7 +137,7 @@ theorem ReceivesMalformed.preserves {c t out} (h : ReceivesMalformed c t out) (s
       cases mode : c.retention <;> simp [DeliveryBase,mode]
     have sameIssued : (Refusal (DeliveryBase c) .Malformed).2.issued = c.issued := by
       cases mode : c.retention <;> simp [Refusal,DeliveryBase,mode]
-    refine ⟨valid,⟨by rw [sameIssued],by rw [epoch]; exact (deliveryBase_progress state).epoch⟩,
+    refine ⟨valid,⟨by rw [sameIssued]; exact Nat.le_refl _,by rw [epoch]; exact (deliveryBase_progress state).epoch⟩,
       floor.trans unchanged.1,?_⟩
     simpa only [unchanged.2.1] using size
   · exact ⟨state,.refl _,rfl,Nat.le_refl _⟩
@@ -214,12 +215,12 @@ theorem DeliveryEffect.preserves {c t r now out} (h : DeliveryEffect c t r now o
   | refused _ reason =>
     obtain ⟨valid,epoch,_,size⟩ := refusal_mode (DeliveryBase c) reason base
     have sameIssued : (Refusal (DeliveryBase c) reason).2.issued = (DeliveryBase c).issued := by
-      cases (DeliveryBase c).retention <;> simp [Refusal,*]
-    exact ⟨valid,advance.trans ⟨by rw [sameIssued],by rw [epoch]⟩,
-      size.trans (by rw [sameHistory]; exact Nat.le_succ _)⟩
+      cases mode : (DeliveryBase c).retention <;> simp [Refusal,mode]
+    exact ⟨valid,advance.trans ⟨by rw [sameIssued]; exact Nat.le_refl _,by rw [epoch]; exact Nat.le_refl _⟩,
+      Nat.le_trans size (by rw [sameHistory]; exact Nat.le_succ _)⟩
   | incomplete _ single =>
-    exact ⟨⟨base.service,base.session,base.epoch,base.singlePending,fun _ => by decide,
-      base.identity,by simp,by simp⟩,advance,Nat.zero_le _⟩
+    exact ⟨⟨base.service,base.session,base.epoch,base.singlePending,fun _ => Nat.zero_le _,
+      base.identity,by simp,by simp⟩,⟨advance.issued,advance.epoch⟩,Nat.zero_le _⟩
   | replaced valid service _ _ installed =>
     have service' : (Cleared (DeliveryBase c)).catalog.service = some r.stamp.service := by
       exact (congrArg descriptor.Catalog.service sameCatalog).trans (valid.2.2.2.2.trans (congrArg some service.symm))
@@ -235,7 +236,7 @@ theorem DeliveryEffect.preserves {c t r now out} (h : DeliveryEffect c t r now o
       exact Classical.byContradiction (fun ne => noSwitch ⟨_,current,ne⟩)
     have never : (DeliveryBase c).retention = .Single → (DeliveryBase c).history.val = [] := by simp [DeliveryBase,multi]
     obtain ⟨after,issued,n,_⟩ := live_install installed base service' agrees never
-    exact ⟨after,advance.trans issued,by rw [n,sameHistory]⟩
+    exact ⟨after,advance.trans issued,by rw [n,sameHistory]; exact Nat.le_refl _⟩
 
 theorem Delivers.preserves {wellFormed projects c t r now out} (h : Delivers wellFormed projects c t r now out)
     (state : WellState c) :

@@ -25,7 +25,7 @@ inductive Output where
 
 abbrev Turn := Output × client.Client
 
-private def tag {α : Type} (observe : α → Output) (result : α × client.Client) : Turn :=
+def tag {α : Type} (observe : α → Output) (result : α × client.Client) : Turn :=
   (observe result.1,result.2)
 
 def call (c : client.Client) : Input → Result Turn
@@ -107,10 +107,10 @@ theorem Accounted.receive_room {wellFormed c t r now used} (accounted : Accounte
   simp at length
   omega
 
-private theorem DeliveryEffect.charged {c t r now reply next}
-    (h : DeliveryEffect c t r now (reply,next)) :
-    next.history.val.length ≤ c.history.val.length + (Charged (.receive t r now) (.delivered reply)).length ∧
-      ∀ g ∈ Charged (.receive t r now) (.delivered reply), 0 < g ∧ g ≤ next.issued.val := by
+private theorem DeliveryEffect.charged {c t r now out}
+    (h : DeliveryEffect c t r now out) :
+    out.2.history.val.length ≤ c.history.val.length + (Charged (.receive t r now) (.delivered out.1)).length ∧
+      ∀ g ∈ Charged (.receive t r now) (.delivered out.1), 0 < g ∧ g ≤ out.2.issued.val := by
   have counts : (DeliveryBase c).history = c.history ∧ (DeliveryBase c).issued = c.issued := by
     cases mode : c.retention <;> simp [DeliveryBase,mode]
   cases h with
@@ -120,7 +120,7 @@ private theorem DeliveryEffect.charged {c t r now reply next}
   | incomplete _ mode => simp [Charged]
   | replaced ticket _ _ _ installed =>
     obtain ⟨_,len,eq⟩ := installed
-    cases eq
+    subst out
     simp only [Charged,List.length_cons,List.length_nil,List.mem_singleton]
     constructor
     · simp [len,Cleared]
@@ -128,7 +128,7 @@ private theorem DeliveryEffect.charged {c t r now reply next}
       exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,by simpa [Cleared,counts.2] using ticket.2.1⟩
   | appended ticket _ _ _ _ installed =>
     obtain ⟨_,len,eq⟩ := installed
-    cases eq
+    subst out
     simp only [Charged,List.length_cons,List.length_nil,List.mem_singleton]
     constructor
     · simp [len,counts.1]
@@ -164,16 +164,16 @@ theorem Law.preserves {wellFormed projects c i out} (h : Law wellFormed projects
   | receive t r now =>
     obtain ⟨⟨receipt,next⟩,law,rfl⟩ := h
     obtain ⟨well,epoch,_⟩ := Delivers.preserves law state
-    obtain ⟨size,charged⟩ := law.effect.charged
+    obtain ⟨size,charged⟩ := DeliveryEffect.charged (Delivers.effect law)
     exact ⟨well,epoch,size,charged⟩
   | malformed t =>
     obtain ⟨r,law,rfl⟩ := h
     obtain ⟨well,epoch,_,size⟩ := ReceivesMalformed.preserves law state
     exact ⟨well,epoch,by simpa [tag,Charged] using size,by simp [tag,Charged]⟩
 
-theorem Charged.sublist (i : Input) (out : Output) : Charged i out <+ Deliveries i := by
+theorem Charged.sublist (i : Input) (out : Output) : List.Sublist (Charged i out) (Deliveries i) := by
   cases i <;> cases out <;> first | exact .slnil | exact .cons _ .slnil | skip
-  cases ‹client.Receipt› <;> first | exact .slnil | exact .cons _ .slnil | exact .cons₂ _ .slnil
+  cases ‹client.Receipt› <;> first | exact .slnil | exact .cons _ .slnil | exact .cons_cons _ .slnil
 
 def Generations (inputs : List Input) : List Nat := inputs.flatMap Deliveries
 
@@ -200,16 +200,18 @@ theorem trace {wellFormed projects} (table : KeyTableCheck wellFormed) (projecti
     have step := (spec o).mpr rfl
     obtain ⟨valid,epoch,bound,charges⟩ := step.preserves state
     let nextUsed := used ++ Charged i o.1
-    have sub : nextUsed ++ Generations rest <+ used ++ Generations (i::rest) := by
+    have sub : List.Sublist (nextUsed ++ Generations rest) (used ++ Generations (i::rest)) := by
       simpa only [nextUsed,Generations,List.flatMap_cons,List.append_assoc] using
         (List.Sublist.refl used).append ((Charged.sublist i o.1).append (List.Sublist.refl (Generations rest)))
     have future := linear.sublist sub
     have nextAccounting : Accounted o.2 nextUsed := by
-      refine ⟨(List.nodup_append.mp future).1,?_,by simpa [nextUsed] using bound.trans
-        (Nat.add_le_add_right accounting.frames _)⟩
+      refine ⟨(List.nodup_append.mp future).1,?_,?_⟩
+      case refine_2 =>
+        simp only [nextUsed,List.length_append]
+        exact Nat.le_trans bound (Nat.add_le_add_right accounting.frames _)
       intro g mem
       rcases List.mem_append.mp mem with prior | new
-      · exact ⟨(accounting.issued g prior).1,(accounting.issued g prior).2.trans epoch.issued⟩
+      · exact ⟨(accounting.issued g prior).1,Nat.le_trans (accounting.issued g prior).2 epoch.issued⟩
       · exact charges g new
     obtain ⟨outputs,last,actual,well,exactly⟩ := ih valid nextAccounting future
     refine ⟨o::outputs,last,.cons run actual,well,fun os q => ?_⟩
@@ -252,10 +254,10 @@ theorem client_history {wellFormed projects} (table : KeyTableCheck wellFormed) 
   | Err e => trivial
   | Ok c =>
     have empty : c.history.val = [] := by
-      rcases init with ⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨_,rfl⟩⟩
+      rcases init with ⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨_,eq⟩⟩
       · cases bad
       · cases bad
-      · rfl
+      · cases eq; rfl
     exact trace table projection init.well
       (show Accounted c [] from ⟨by simp,by simp,by simp [empty]⟩) inputs (by simpa using linear)
 
@@ -273,7 +275,7 @@ theorem no_resurrection {wellFormed projects c inputs outputs last} {ticket : cl
     (cancelled : ticket.generation.val ≤ c.invalid_through.val) (r : context.Response) (now : freshness.Timestamp) :
     client.Client.receive last ticket r now = .ok (.Ignored,last) := by
   have barrier := (epoch_progress trace state).epoch
-  exact ignore_reply (fun valid => Nat.not_lt_of_ge (cancelled.trans barrier) valid.1) r now
+  exact ignore_reply (fun valid => Nat.not_lt_of_ge (Nat.le_trans cancelled barrier) valid.1) r now
 
 #print axioms step_exact
 #print axioms client_history

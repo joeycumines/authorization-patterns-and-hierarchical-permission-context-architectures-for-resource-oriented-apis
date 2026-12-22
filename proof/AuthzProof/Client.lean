@@ -39,12 +39,12 @@ theorem initializes (cat : descriptor.Catalog) (session : Str) (retention : clie
   unfold client.Client.new Initializes
   rw [api_service,bind_ok]
   cases h : cat.service
-  · exact (ret rfl).same (fun _ => by simp [Pick,h])
+  · exact (ret rfl).same (fun _ => by simp [Pick])
   · have empty : core.str.Str.is_empty session = .ok (decide (session.bytes.val = [])) := is_empty _
-    simp only [core.option.Option.is_none,Bool.false_eq_true,ite_false,empty,bind_ok]
+    simp only [core.option.Option.is_none,empty,bind_ok]
     by_cases s : session.bytes.val = [] <;>
       simp only [s,decide_true,decide_false,ite_true,ite_false,Bool.false_eq_true] <;>
-      exact (ret rfl).same (fun _ => by simp [Pick,h,s,InitialState])
+      exact (ret rfl).same (fun _ => by simp [Pick,InitialState])
 
 theorem dispatch_no_service (c : client.Client) (anchors : Vec name.Name)
     (maximum : context.Profile) (h : c.catalog.service = none) :

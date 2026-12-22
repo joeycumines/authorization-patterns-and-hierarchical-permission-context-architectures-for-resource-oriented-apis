@@ -20,8 +20,11 @@ def Installs (c : client.Client) (r : context.Response) (contexts : Vec client.P
     (discarded : Std.Usize) (out : Delivery) : Prop :=
   ∃ history : Vec client.Frame, history.val = c.history.val ++ [StampedFrame r contexts] ∧
     out = (.Accepted (DescriptorAction c.loaded_etag r.stamp.descriptor_etag) discarded,
-      {c with subject := some r.stamp.subject,floor := some r.stamp.token,
-        loaded_etag := some (c.loaded_etag.getD r.stamp.descriptor_etag),history})
+      { c with
+        subject := some r.stamp.subject
+        floor := some r.stamp.token
+        loaded_etag := some (c.loaded_etag.getD r.stamp.descriptor_etag)
+        history := history })
 
 theorem installs (c : client.Client) (r : context.Response) (contexts : Vec client.Projected)
     (discarded : Std.Usize) (room : c.history.val.length + 1 < UScalarTy.Usize.size) :
@@ -44,7 +47,7 @@ theorem installs (c : client.Client) (r : context.Response) (contexts : Vec clie
 theorem replaces (c : client.Client) (r : context.Response) (contexts : Vec client.Projected) (discarded : Std.Usize) :
     Gives Eq (client.Client.replace_snapshot c r contexts discarded) (Installs (Cleared c) r contexts discarded) := by
   unfold client.Client.replace_snapshot
-  exact known (invalidate c) (installs _ _ _ _ (by decide))
+  exact known (invalidate c) (installs (Cleared c) r contexts discarded (by change 0 + 1 < UScalarTy.Usize.size; decide))
 
 def CompleteDelivery (c : client.Client) (r : context.Response) (contexts : Vec client.Projected)
     (discarded : Std.Usize) : Delivery → Prop :=
@@ -81,15 +84,14 @@ def AppendRoom (wellFormed : Slice context.KeySet → Prop) (c : client.Client) 
 private theorem discarded_fits {wellFormed r service maximum now}
     (ok : Envelope wellFormed r service maximum now (.Ok ())) (contexts : Vec client.Projected)
     (length : contexts.val.length ≤ r.contexts.val.length) :
-    ∃ d, (r.discarded + ⟨r.contexts.val.length - contexts.val.length,
-      Nat.lt_of_le_of_lt (Nat.sub_le ..) r.contexts.bound⟩ : Result Std.Usize) = .ok d ∧
+    ∃ d, (r.discarded + (⟨r.contexts.val.length - contexts.val.length,
+      Nat.lt_of_le_of_lt (Nat.sub_le ..) r.contexts.bound⟩ : Std.Usize) : Result Std.Usize) = .ok d ∧
       d.val = r.discarded.val + (r.contexts.val.length - contexts.val.length) := by
   have total := ok.bounds
   have size : ReceiptLimit < UScalarTy.Usize.size := by decide
   have fit : r.discarded.val + (r.contexts.val.length - contexts.val.length) < UScalarTy.Usize.size := by omega
-  exact ⟨⟨_,fit⟩,UScalar.add_of_lt _ _ fit,rfl⟩
+  exact ⟨⟨_,fit⟩,UScalar.add_eq_ok_iff.mpr rfl,rfl⟩
 
-set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 1500000 in
 theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (project : ProjectionChecks projects)
     (c : client.Client) (t : client.Ticket) (r : context.Response) (now : freshness.Timestamp)
@@ -105,7 +107,7 @@ theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (projec
     alloc.string.String.as_str,checked]
   cases en
   case' Err reason =>
-    rw [reject]
+    simp only [reject]
     exact (ret rfl).same (fun _ => by simp [Delivers,Pick,valid,enSpec])
   have only (out : Delivery) : Delivers wellFormed projects c t r now out ↔
       Pick (c.retention = .Multi ∧
@@ -132,34 +134,39 @@ theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (projec
     have count := kept.length_le
     let n : Std.Usize := ⟨r.contexts.val.length-contexts.val.length,
       Nat.lt_of_le_of_lt (Nat.sub_le ..) r.contexts.bound⟩
-    have sub : (Vec.len r.contexts - Vec.len contexts) = Result.ok n := UScalar.sub_of_le _ _ count
+    have sub : (Vec.len r.contexts - Vec.len contexts) = Result.ok n :=
+      UScalar.sub_eq_ok_iff.mpr (by simpa [n] using Nat.sub_add_cancel count)
     obtain ⟨discarded,add,discardedSpec⟩ := discarded_fits enOkay contexts count
+    change r.discarded + n = Result.ok discarded at add
     have value (j : Std.Usize) :
         j.val = r.discarded.val + (r.contexts.val.length-contexts.val.length) ↔ j = discarded :=
       ⟨fun h => UScalar.val_inj (h.trans discardedSpec.symm),fun h => h.symm ▸ discardedSpec⟩
     have prepared (out : Delivery) : PreparedDelivery projects (DeliveryBase c) r out ↔
         CompleteDelivery (DeliveryBase c) r contexts discarded out := by
       simp [PreparedDelivery, DeliveryBase, mode, contextsSpec, value]
-    simp only [computed,bind_ok,sub,add,single_test,mode,ite_true,ite_false,Bool.false_eq_true]
+    simp only [computed,bind_ok,sub,add,single_test,ite_true,ite_false,Bool.false_eq_true]
   case' Single =>
     obtain ⟨complete,finish,finishSpec⟩ := complete_root r contexts
-    simp only [alloc.vec.Vec.deref_eq,finish,bind_ok]
+    simp only [finish,bind_ok]
     cases complete
     · exact (ret rfl).same (fun out => by
         rw [only]
-        simp [Pick,mode,prepared,CompleteDelivery,DeliveryBase,← finishSpec])
-    · exact (replaces (DeliveryBase c) r contexts discarded).same (fun out => by
+        simp only [Pick, prepared, ← floorOkay]
+        simp [Pick,mode,CompleteDelivery,DeliveryBase,← finishSpec])
+    · exact (replaces ({c with retention := .Single, invalid_through := c.issued}) r contexts discarded).same (fun out => by
         rw [only]
-        simp [Pick,mode,prepared,CompleteDelivery,DeliveryBase,← finishSpec])
-  case' Multi.true =>
-    cases switched
+        simp only [Pick, prepared, ← floorOkay]
+        simp [Pick,mode,CompleteDelivery,DeliveryBase,← finishSpec])
+  · cases switched
     · have enough := room valid mode enOkay (floorOkay.mp rfl) (by simp [← changeSpec])
       exact (installs c r contexts discarded enough).same (fun out => by
         rw [only]
-        simp [Pick,mode,prepared,CompleteDelivery,DeliveryBase,← floorOkay,← changeSpec])
+        simp only [Pick, prepared, ← floorOkay]
+        simp [Pick,mode,CompleteDelivery,DeliveryBase,← changeSpec])
     · exact (replaces c r contexts discarded).same (fun out => by
         rw [only]
-        simp [Pick,mode,prepared,CompleteDelivery,DeliveryBase,← floorOkay,← changeSpec])
+        simp only [Pick, prepared, ← floorOkay]
+        simp [Pick,mode,CompleteDelivery,DeliveryBase,← changeSpec])
 
 theorem ignore_reply {c : client.Client} {t : client.Ticket} (stale : ¬ CurrentTicket c t)
     (r : context.Response) (now : freshness.Timestamp) :
