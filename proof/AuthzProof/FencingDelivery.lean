@@ -34,18 +34,14 @@ theorem snapshot_token (s : context.Snapshot) (q : context.Query)
     (valid : ∀ text, q.floor = some text → Utf8Valid text.bytes.val) :
     Gives Eq (context.Snapshot.token s q) (WireToken s q) := by
   obtain ⟨reply, _, run, rfl, law⟩ := source_fence s.source q.floor valid
-  have floor :
-      (match q.floor with
-        | none => Result.ok (none : Option Str)
-        | some text => do let t ← alloc.string.String.as_str text; pure (some t)) = .ok q.floor := by
-    cases q.floor <;> rfl
   unfold context.Snapshot.token
-  rw [floor, bind_ok, run, bind_ok]
-  cases reply with
-  | Ok token =>
-    exact (ret rfl).same (by intro out; cases out <;> simp [WireToken, law, eq_comm])
-  | Err error =>
-    cases error <;> exact (ret rfl).same (by intro out; cases out <;> simp [WireToken, law])
+  cases h : q.floor <;> rw [h] at run <;>
+    simp only [alloc.string.String.as_str, bind_ok, run] <;> cases reply with
+    | Ok token =>
+      refine (ret rfl).same ?_
+      intro out; cases out <;> simp [WireToken, law, eq_comm]
+    | Err error =>
+      cases error <;> refine (ret rfl).same ?_ <;> intro out <;> cases out <;> simp [WireToken, law]
 
 def RestampDeadline (proof : server.cache.SharedProof) (snapshot : context.Snapshot) (expires : freshness.Timestamp) : Prop :=
   ∃ sessionBound, Minimum snapshot.proof_expiry snapshot.session_expiry sessionBound ∧
@@ -63,10 +59,10 @@ theorem restamp_live {proof snapshot deadline} (bound : RestampDeadline proof sn
     EarlierInstant now deadline ↔ EarlierInstant now proof.proof_expiry ∧
       EarlierInstant now snapshot.proof_expiry ∧ EarlierInstant now snapshot.session_expiry := by
   obtain ⟨earliest, snap, proofBound⟩ := bound
-  have expires := (timestamp_minimum ..).iff _
-  have scoped := earlier_live ((expires).mpr proofBound) now
-  have session := earlier_live (((timestamp_minimum ..).iff _).mpr snap) now
-  rw [scoped, session]
+  have expires := (timestamp_minimum proof.proof_expiry earliest).iff deadline
+  have combined := earlier_live ((expires).mpr proofBound) now
+  have session := earlier_live (((timestamp_minimum snapshot.proof_expiry snapshot.session_expiry).iff _).mpr snap) now
+  rw [combined, session]
 
 theorem proof_fields (p : server.cache.SharedProof) :
     server.cache.SharedProof.impl.key p = .ok p.key ∧
@@ -193,13 +189,14 @@ theorem restamp_delivered (pin : server.Pin) (proof : server.cache.SharedProof) 
               have access := Slice.index_mut_usize_of_lt proof.contexts i index
               simp only [alloc.vec.Vec.index_mut, alloc.vec.Vec.deref_eq, core.slice.index.SliceIndexUsizeSlice]
               simpa [first, i] using access
+            unfold i at borrow
             simp only [copy_contexts, bind_ok, borrow, textClone, copy_keys]
             let result : context.Response :=
               ⟨⟨q.service, pin.server.descriptor_etag, pin.authority.subject, token, t⟩, proof.profile,
                 proof.key_sets, Slice.set proof.contexts i { head with requested_anchors := requested }, ⟨0, by decide⟩⟩
             have eqContexts : result.contexts.val = { head with requested_anchors := requested } :: tail := by
               simp [result, Slice.set, first, i]
-            have matches (other : context.Response) :
+            have consistent (other : context.Response) :
                 Restamped pin proof q requested t token other ↔ other = result := by
               constructor
               · rintro ⟨stamp, profile, keys, discarded, old, rest, eq, output⟩
@@ -211,7 +208,8 @@ theorem restamp_delivered (pin : server.Pin) (proof : server.cache.SharedProof) 
                 exact ⟨stamp, profile, keys, vec, UScalar.val_inj discarded⟩
               · rintro rfl
                 exact ⟨rfl, rfl, rfl, rfl, head, tail, first, eqContexts⟩
-            exact (ret rfl).same (by intro; simp [same, live, Pick, fence, matches, result])
+            refine (ret rfl).same ?_
+            intro out; simp [same, live, Pick, fence, consistent, result, i]
 
 #print axioms snapshot_token
 #print axioms restamp_live

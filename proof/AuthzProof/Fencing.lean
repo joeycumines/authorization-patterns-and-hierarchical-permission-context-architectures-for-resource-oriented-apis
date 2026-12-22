@@ -53,8 +53,9 @@ theorem revision_eq (r s : freshness.Revision) :
     cases s with
     | mk b f m =>
       have eq : alloc.string.String.eq a b = .ok (decide (a = b)) := textEquality a b
+      simp only [freshness.Revision.Insts.CoreCmpPartialEqRevision.eq, eq, bind_ok]
       by_cases auth : a = b <;> by_cases epoch : e = f <;> by_cases counter : n = m <;>
-        simp [freshness.Revision.Insts.CoreCmpPartialEqRevision.eq, eq, auth, epoch, counter]
+        simp [auth, epoch, counter]
 
 def ValidEpoch (r : freshness.Revision) (current : Std.U64) : Prop :=
   r.epoch.val ≤ current.val ∧ current.val ≤ 9007199254740991
@@ -173,18 +174,19 @@ theorem source_fence (s : freshness.Source) (floor : Option Str)
         have shape (f : Floor) : FloorMeaning (some text) f ↔ f = .reference requested := by
           cases f <;> simp [FloorMeaning, pick_false empty, recognized]
         obtain ⟨placeable, place, isPlace⟩ := stateEq r.state .FloorUnplaceable
-        have le (a b : Std.U64) : a < b ↔ a.val < b.val := Iff.rfl
+        have gt (a b : Std.U64) : a > b ↔ b.val < a.val := Iff.rfl
         have eq : alloc.string.String.eq requested.authority r.revision.authority =
             .ok (decide (requested.authority = r.revision.authority)) := textEquality _ _
+        simp only [eq, bind_ok]
         by_cases same : requested.authority = r.revision.authority <;>
           by_cases epochAhead : r.revision.epoch.val < requested.epoch.val <;>
           by_cases sameEpoch : requested.epoch = r.revision.epoch <;>
           by_cases counterAhead : r.revision.counter.val < requested.counter.val <;>
           cases placeable <;> cases retired <;>
-          simp only [eq, same, decide_true, decide_false, retire, place, le, epochAhead, sameEpoch, counterAhead,
+          simp only [Nat.lt_irrefl, same, decide_true, decide_false, retire, place, gt, epochAhead, sameEpoch, counterAhead,
             bind_ok, Bool.false_eq_true, ite_false, ite_true] <;>
-          exact (ret rfl).same (by intro; simp [shape, ReplicaFence, FenceReply, Pick, FloorAhead,
-            same, epochAhead, sameEpoch, counterAhead, ← isRetired, ← isPlace])
+          refine (ret rfl).same ?_ <;> intro <;> simp [shape, ReplicaFence, FenceReply, Pick, FloorAhead,
+            same, epochAhead, sameEpoch, counterAhead, ← isRetired, ← isPlace] <;> try omega
 
 theorem source_fence_total (source : freshness.Source) (floor : Option Str)
     (valid : ∀ text, floor = some text → Utf8Valid text.bytes.val) :

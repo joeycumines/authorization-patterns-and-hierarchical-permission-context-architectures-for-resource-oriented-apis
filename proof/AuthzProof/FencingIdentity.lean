@@ -81,7 +81,7 @@ theorem colons_append (start : Nat) (a b : List Std.U8) :
   | nil => simp [Colons]
   | cons x xs ih =>
     rw [List.cons_append, colons_cons, colons_cons, ih]
-    by_cases colon : x = Colon <;> simp [colon, Nat.add_left_comm, Nat.add_assoc]
+    by_cases colon : x = Colon <;> simp [colon, Nat.add_comm, Nat.add_left_comm, Nat.add_assoc]
 
 theorem no_colons (xs : List Std.U8) (no : Colon ∉ xs) (start : Nat) : Colons start xs = [] := by
   induction xs generalizing start with
@@ -125,8 +125,8 @@ theorem token_spells (r : freshness.Revision) (valid : RevisionValid r) :
     simp only [v, p1, p2, List.length_append, List.length_cons, List.length_nil]
     simp [Colons, Nat.add_assoc]
   have l1 : p1.length = v.length+1 := by simp [p1]
-  have l2 : p2.length = p1.length + a.length + 1 := by simp [p2]
-  have l3 : p3.length = p2.length + e.length + 1 := by simp [p3]
+  have l2 : p2.length = p1.length + a.length + 1 := by simp [p2,Nat.add_assoc]
+  have l3 : p3.length = p2.length + e.length + 1 := by simp [p3,Nat.add_assoc]
   have f0 : Field (TokenBytes r) 0 v.length = v := by
     have cut := field_at [] v ([Colon] ++ a ++ [Colon] ++ e ++ [Colon] ++ c)
     simpa [token, List.append_assoc] using cut
@@ -135,9 +135,10 @@ theorem token_spells (r : freshness.Revision) (valid : RevisionValid r) :
   have f2 : Field (TokenBytes r) p2.length (p2.length+e.length) = e := by
     simpa [token, p2, p1, List.append_assoc] using field_at p2 e ([Colon] ++ c)
   have f3 : Field (TokenBytes r) p3.length (TokenBytes r).length = c := by
-    have form : TokenBytes r = p3 ++ c := by rw [token]; rfl
-    rw [form, List.length_append]
-    simpa using field_at p3 c []
+    have form : TokenBytes r = p3 ++ c := by rw [token]
+    rw [form]
+    have length : (p3 ++ c).length = p3.length + c.length := List.length_append
+    simpa only [List.append_nil,length] using field_at p3 c []
   refine ⟨_, _, _, loc, ?_⟩
   unfold RevisionFields
   rw [← l1, ← l2, ← l3, f0, f1, f2, f3]
@@ -151,8 +152,8 @@ theorem token_utf8 (r : freshness.Revision) (valid : Utf8Valid r.authority.bytes
   have version : Utf8Valid (Str.ofBytes [118,49,58]).bytes.val :=
     Utf8Valid.of_ascii (by decide)
   have colon : Utf8Valid (Str.ofBytes [58]).bytes.val := Utf8Valid.of_ascii (by decide)
-  exact Text.concatenate version (Text.concatenate valid (Text.concatenate colon
-    (Text.concatenate (digits _) (Text.concatenate colon (digits _)))))
+  exact Text.concatenate (Text.concatenate (Text.concatenate (Text.concatenate
+    (Text.concatenate version valid) colon) (digits _)) colon) (digits _)
 
 theorem revision_roundtrip (r : freshness.Revision) (wellFormed : RevisionValid r)
     (authority : Utf8Valid r.authority.bytes.val) (room : (TokenBytes r).length < UScalarTy.Usize.size) :
@@ -171,8 +172,8 @@ theorem shared_reference_revision {r s : freshness.Revision}
   have bytes := (spec token).mpr rfl
   have utf : Utf8Valid (token : Str).bytes.val := bytes.symm ▸ token_utf8 r authority
   have unique := revision_from_str token utf
-  have x := ((unique.iff _).mpr (bytes.symm ▸ token_spells r vr))
-  have y := ((unique.iff _).mpr (bytes.symm ▸ same.symm ▸ token_spells s vs))
+  have x := ((unique.iff (.Ok r)).mpr (bytes.symm ▸ token_spells r vr))
+  have y := ((unique.iff (.Ok s)).mpr (bytes.symm ▸ same.symm ▸ token_spells s vs))
   exact core.result.Result.Ok.inj (Result.ok.inj (x.symm.trans y))
 
 #print axioms revision_roundtrip
