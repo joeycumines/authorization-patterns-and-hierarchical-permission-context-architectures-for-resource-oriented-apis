@@ -185,22 +185,22 @@ proof.audit: $(PROOF_GENERATED) | proof.build ## Check transitive axiom/computat
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean Check.lean
 
 $(PROOF_CHECK_DIR)/support/Suite.olean: $(PROOF_DIR)/Suite.lean $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support/Suite proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$LEAN_PATH" \
+	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
 		$(LEAN) --no-cache env lean -o "$@" "Suite.lean"
 
 $(PROOF_CHECK_DIR)/support/Suite/Schema.olean: $(PROOF_DIR)/Suite/Schema.lean \
 		$(PROOF_CHECK_DIR)/support/Suite.olean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support/Suite proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$LEAN_PATH" \
+	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
 		$(LEAN) --no-cache env lean -o "$@" "Suite/Schema.lean"
 
 $(PROOF_CHECK_DIR)/support/Suite/Catalog.olean: $(PROOF_DIR)/Suite/Catalog.lean \
 		$(PROOF_CHECK_DIR)/support/Suite/Schema.olean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support/Suite proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$LEAN_PATH" \
+	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
 		$(LEAN) --no-cache env lean -o "$@" "Suite/Catalog.lean"
 
 $(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean \
 		$(PROOF_CHECK_DIR)/support/Suite.olean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$LEAN_PATH" \
+	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
 		$(LEAN) --no-cache env lean -o "$@" "ContextWireCheck.lean"
 
 $(PROOF_CHECK_DIR)/support $(PROOF_CHECK_DIR)/support/Suite $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs:
@@ -210,7 +210,7 @@ $(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(
 	@set -euo pipefail; \
 	log="$(PROOF_CHECK_DIR)/logs/$*.out"; \
 	time_log="$(PROOF_CHECK_DIR)/logs/$*.time"; \
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$LEAN_PATH" \
+	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
 		$(LEAN) --no-cache env /usr/bin/time -l lean -s 262144 "$*.lean" >"$$log" 2>"$$time_log"; \
 	printf 'check %s passed (%s bytes output)\n' "$*" "$$(wc -c < "$$log" | tr -d ' ')"; \
 	touch "$@"
