@@ -1,4 +1,5 @@
 module
+public import AuthzProof.GrantCheck
 public import AuthzProof.Composition
 public import AuthzProof.Roles
 
@@ -35,7 +36,7 @@ theorem site {c} (law : ResourceLaw c) (s : name.Name) :
   · exact .accept (by simp [policy.expand.Catalog.scope, nameIsRoot, root, found])
       (.inr (spec.mp rfl))
 
-def Choice (c : descriptor.Catalog) (p : store.Policy) (authoring : Bool) :
+def Choice (c : descriptor.Catalog) (p : policy.document.Policy) (authoring : Bool) :
     policy.Selection → Checked Unit → Prop
   | .Roles names => Roles.NamesMeaning p names
   | .Selectors xs => Authoring.SelectorMeaning c xs authoring
@@ -44,29 +45,30 @@ def Additive (g : policy.Grant) : Prop :=
   g.effect = .Permit ∧ g.predicate = none ∧ g.may_error = false
 
 def PredicateOK (g : policy.Grant) : Prop :=
-  ∀ pred, g.predicate = some pred → pred.val ≠ []
+  ∀ pred, g.predicate = some pred → pred.bytes.val ≠ []
 
 def Guardrail (g : policy.Grant) (direct : Bool) : Checked Unit → Prop :=
   FollowedBy (Check (direct = true → Additive g) .NotAdditive)
     (fun _ => Check (PredicateOK g) .InvalidPredicate)
 
-def Grant (valid : policy.Ceiling → Prop) (c : descriptor.Catalog) (p : store.Policy)
+def Grant (valid : policy.Ceiling → Prop) (c : descriptor.Catalog) (p : policy.document.Policy)
     (g : policy.Grant) (direct authoring : Bool) : Checked Unit → Prop :=
   FollowedBy (Check (Site c g.scope) .InvalidScope) fun _ =>
+  FollowedBy (Check (¬ Grants.AsWritten p c g.scope) .InvalidScope) fun _ =>
   FollowedBy (Check (valid g.ceiling) .InvalidResourceType) fun _ =>
   FollowedBy (Choice c p authoring g.selection) fun _ =>
     Guardrail g direct
 
 theorem grant_ok {valid c p g direct authoring} :
     Grant valid c p g direct authoring (.Ok ()) ↔
-      Site c g.scope ∧ valid g.ceiling ∧ Choice c p authoring g.selection (.Ok ()) ∧
+      Site c g.scope ∧ ¬ Grants.AsWritten p c g.scope ∧ valid g.ceiling ∧ Choice c p authoring g.selection (.Ok ()) ∧
       (direct = true → Additive g) ∧ PredicateOK g := by
   have singleton (P : Unit → Prop) : (∃ x, P x) ↔ P () :=
     ⟨by rintro ⟨⟨⟩, h⟩; exact h, fun h => ⟨(), h⟩⟩
   simp [Grant, Guardrail, Check, singleton]
 
 theorem additive_guard {valid c p g authoring} (h : Grant valid c p g true authoring (.Ok ())) :
-    Additive g := (grant_ok.mp h).2.2.2.1 rfl
+    Additive g := (grant_ok.mp h).2.2.2.2.1 rfl
 
 private theorem guardrail_total (g : policy.Grant) (direct : Bool) :
     ∃ r, Guardrail g direct r := by
@@ -86,7 +88,7 @@ private theorem finish {g direct} {call : Result (Checked Unit)}
   exact .of_total ⟨r, run r ok, ok⟩ (fun _ _ => guardrail_unique)
 
 theorem check_grant {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c)
-    (bound : Authoring.ServiceBound c) (p : store.Policy) (g : policy.Grant)
+    (bound : Authoring.ServiceBound c) (p : policy.document.Policy) (g : policy.Grant)
     (direct authoring : Bool) :
     Exact (policy.expand.check_grant c p g direct authoring)
       (Grant valid c p g direct authoring) := by
@@ -94,6 +96,18 @@ theorem check_grant {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c
   refine Exact.chain (site resource g.scope) (by intros; rfl) ?_
   intro _ _
   simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+  obtain ⟨blocked, run, law⟩ := Grants.as_written p c g.scope
+  rw [run, bind_ok]
+  cases blocked
+  case true =>
+    simp only [ite_true]
+    have forbidden := law.mp rfl
+    exact Exact.of_total ⟨_, rfl, .inl ⟨_, ⟨fun denied => denied forbidden, rfl⟩, rfl⟩⟩ (by
+      intro r s h k
+      simp [FollowedBy, Check, forbidden] at h k
+      grind)
+  have allowed : ¬ Grants.AsWritten p c g.scope := fun h => Bool.false_ne_true (law.mpr h)
+  simp only [Bool.false_eq_true, ite_false, check_pass allowed]
   refine Exact.chain (limit g.ceiling) (by intros; rfl) ?_
   intro _ _
   simp only [bind_ok]
