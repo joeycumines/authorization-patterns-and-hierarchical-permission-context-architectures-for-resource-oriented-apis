@@ -100,13 +100,108 @@ kernel_reduction byte_limit :
 kernel_reduction byte_limit_plus_one :
     name.Name.from_bytes (repeatedAscii 65537) = .ok (.Err .TooLong)
 
+/-! Bounded canonical nonemptiness checks for `domain.Pattern.reaches` and
+    `domain.Region.intersects` at the 65536-byte fixed-suffix limit and
+    budget-0 open-ID exhaustion (122 vs 123 valid 1-byte ASCII IDs). -/
+
+private def strOf (bytes : List Nat)
+    (len : bytes.length < UScalarTy.Usize.size := by decide)
+    (valid : ∀ x ∈ bytes, x < 256 := by decide) : Str :=
+  Str.ofBytes bytes len valid
+
+private def asciiSeg (n : Nat) (size : n ≤ 65537 := by decide) : Str :=
+  ⟨repeatedAscii n size⟩
+
+private theorem asciiSeg_len (n : Nat) (size : n ≤ 65537) :
+    (asciiSeg n size).bytes.val.length = n := by
+  unfold asciiSeg repeatedAscii
+  exact List.length_replicate
+
+private def fastTwoSegName (a : Std.U8) (b : Str)
+    (size : 2 + b.bytes.val.length < UScalarTy.Usize.size) : name.Name :=
+  ⟨⟨⟨a :: Slash :: b.bytes.val, by
+      simp only [List.length_cons]
+      omega⟩⟩,
+    ⟨[⟨⟨[a], by simp only [List.length_singleton]; decide⟩⟩, b],
+      by simp only [List.length_cons, List.length_nil]; decide⟩⟩
+
+private def oneSegName (a : Str) : name.Name :=
+  ⟨a, ⟨[a], by simp only [List.length_singleton]; decide⟩⟩
+
+-- Pattern `a/{id}/b`
+private def patFixed : domain.Pattern :=
+  ⟨⟨[.Literal (strOf [97]), .Id (strOf [105, 100]), .Literal (strOf [98])], by decide⟩⟩
+
+private def seg65532 : Str := asciiSeg 65532
+private def seg65533 : Str := asciiSeg 65533
+
+private def scope65534 : name.Name := fastTwoSegName asciiA seg65532
+  (by rw [seg65532, asciiSeg_len]; decide)
+private def scope65535 : name.Name := fastTwoSegName asciiA seg65533
+  (by rw [seg65533, asciiSeg_len]; decide)
+
+-- Pattern `a/{id}/<65532 'a' bytes>`: exact 65536-byte total with a 1-byte ID (`a/x`).
+private def patSuffix65532 : domain.Pattern :=
+  ⟨⟨[.Literal (strOf [97]), .Id (strOf [105, 100]), .Literal seg65532], by decide⟩⟩
+
+private def scopeA : name.Name := oneSegName (strOf [97])
+private def scopeAX : name.Name := fastTwoSegName asciiA (strOf [120]) (by decide)
+private def scopeAXX : name.Name := fastTwoSegName asciiA (strOf [120, 120]) (by decide)
+
+-- Classic `a/{id}/b`: at 65534 bytes adding `/b` gives 65536 (admissible);
+-- at 65535 bytes adding `/b` gives 65537 (impossible).
+-- Suffix-padded `a/{id}/<65532 'a' bytes>`: `a/x` hits 65536 (admissible unless covered
+-- by a hole); `a/xx` hits 65537 (impossible).
+kernel_reduction fixed_suffix_boundary :
+    (domain.Pattern.reaches patFixed scope65534,
+      domain.Region.intersects ⟨scope65534, ⟨[], by decide⟩⟩ patFixed,
+      domain.Pattern.reaches patFixed scope65535,
+      domain.Region.intersects ⟨scope65535, ⟨[], by decide⟩⟩ patFixed,
+      domain.Pattern.reaches patSuffix65532 scopeAX,
+      domain.Region.intersects ⟨scopeAX, ⟨[], by decide⟩⟩ patSuffix65532,
+      domain.Region.intersects ⟨scopeAX, ⟨[scopeAX], by decide⟩⟩ patSuffix65532,
+      domain.Pattern.reaches patSuffix65532 scopeAXX,
+      domain.Region.intersects ⟨scopeAXX, ⟨[], by decide⟩⟩ patSuffix65532) =
+    (.ok true, .ok true, .ok false, .ok false,
+      .ok true, .ok true, .ok false, .ok false, .ok false)
+
+-- Pattern `a/{id}/<65532 'a' bytes>` at scope `a`: remaining budget is 0 (`1+1+1+1+65532 = 65536`),
+-- so only the 123 valid 1-byte ASCII segments ([0..127] \ {37, 45, 46, 47, 92}) fit.
+private def validOneByteCodes : List Nat :=
+  (List.range 128).filter fun b => b != 37 && b != 45 && b != 46 && b != 47 && b != 92
+
+private def oneByteStr (b : Nat) : Str :=
+  ⟨⟨[⟨b % 256, Nat.mod_lt _ (by decide)⟩], by simp only [List.length_singleton]; decide⟩⟩
+
+private def validOneByteHole (b : Nat) : name.Name :=
+  fastTwoSegName asciiA (oneByteStr b)
+    (by simp only [oneByteStr, List.length_singleton]; decide)
+
+private def holes123 : alloc.vec.Vec name.Name :=
+  ⟨validOneByteCodes.map validOneByteHole, by
+    have : validOneByteCodes.length = 123 := by decide
+    rw [List.length_map, this]; decide⟩
+
+private def holes122 : alloc.vec.Vec name.Name :=
+  ⟨(validOneByteCodes.take 122).map validOneByteHole, by
+    have : (validOneByteCodes.take 122).length = 122 := by decide
+    rw [List.length_map, this]; decide⟩
+
+kernel_reduction open_id_budget_zero_exhaustion :
+    (domain.Region.intersects ⟨scopeA, holes122⟩ patSuffix65532,
+      domain.Region.intersects ⟨scopeA, holes123⟩ patSuffix65532) =
+    (.ok true, .ok false)
+
 #print axioms segment_limit
 #print axioms refusal_order
 #print axioms byte_limit_minus_one
 #print axioms byte_limit
 #print axioms byte_limit_plus_one
+#print axioms fixed_suffix_boundary
+#print axioms open_id_budget_zero_exhaustion
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
-  #[``name.Name.from_bytes, ``byteBoundaryInput, ``byteBoundaryPath])
+  #[``name.Name.from_bytes, ``domain.Pattern.reaches, ``domain.Region.intersects,
+    ``byteBoundaryInput, ``byteBoundaryPath])
 #reduce (implicits := true) name.Name.from_bytes (input [97,47,195,169])
 #reduce (implicits := true) name.Name.from_bytes (withDelimiters 256 (input [46]).val)
 set_option maxRecDepth 2000000 in
