@@ -39,32 +39,49 @@ attribute [local spec] parse_spec bytes_spec text_spec string_spec strings_spec 
   merged_spec local_spec oneofs_spec column_spec
 attribute [local spec 1] whatever
 
-theorem join_spec (a b : name.Text) (s : Str) : ⦃⌜True⌝⦄ name.Text.join a s b
-    ⦃⇓? r => ⌜r.val.length = a.val.length + s.bytes.val.length + b.val.length⌝⦄ := by
-  unfold name.Text.join
-  returned <;> grind
+theorem join_spec (a b : Str) : ⦃⌜True⌝⦄ alloc.string.String.push_str a b
+    ⦃⇓? r => ⌜r.bytes.val.length = a.bytes.val.length + b.bytes.val.length⌝⦄ := by
+  refine partial_iff.mpr fun _ r run => ?_
+  rw [alloc.string.String.push_str_ok_iff.mp run, List.length_append]
 
-attribute [local spec] join_spec
+theorem split_text (t : Str) (i : Std.Usize) : ⦃⌜True⌝⦄ core.str.Str.split_at t i
+    ⦃⇓? r => ⌜r.1.bytes.val.length ≤ t.bytes.val.length ∧ r.2.bytes.val.length ≤ t.bytes.val.length⌝⦄ := by
+  refine partial_iff.mpr fun _ r run => ?_
+  unfold core.str.Str.split_at at run
+  split at run
+  · rename_i l h eq
+    have ⟨left,right⟩ := of_ok (split_any t.bytes i) trivial eq
+    split at run
+    · contradiction
+    · cases run
+      dsimp only at left right
+      simp [left, right, Nat.min_le_right]
+  all_goals contradiction
+
+theorem from_str (t : Str) {Q : PostCond _ Triple.Shape} :
+    ⦃Q.1 t⦄ alloc.string.String.from_str t ⦃Q⦄ := fun h => h
+
+attribute [local spec high] join_spec split_text from_str
 theorem dot (h) : (Str.ofBytes [46] h).bytes.val.length = 1 := rfl
 
-theorem qualified_spec (a b : name.Text) : ⦃⌜True⌝⦄ name.Text.qualified a b
-    ⦃⇓? r => ⌜r.val.length ≤ a.val.length + 1 + b.val.length⌝⦄ := by
-  unfold name.Text.qualified
+theorem qualified_spec (a b : Str) : ⦃⌜True⌝⦄ descriptor.qualified a b
+    ⦃⇓? r => ⌜r.bytes.val.length ≤ a.bytes.val.length + 1 + b.bytes.val.length⌝⦄ := by
+  unfold descriptor.qualified
   returned <;> grind [dot]
 
-theorem parts_spec (t : name.Text) : ⦃⌜True⌝⦄ name.Text.parts t
-    ⦃⇓? ps => ⌜∀ p ∈ ps.val, p.val.length ≤ t.val.length⌝⦄ := by
+theorem parts_spec (t : Str) : ⦃⌜True⌝⦄ name.parts t
+    ⦃⇓? ps => ⌜∀ p ∈ ps.val, p.bytes.val.length ≤ t.bytes.val.length⌝⦄ := by
   have walk := loop_partial
-    (body := fun (x : core.slice.iter.Iter Std.U8 × alloc.vec.Vec name.Text × alloc.vec.Vec Std.U8) =>
-      name.Text.parts_loop.body x.1 x.2.1 x.2.2)
-    (fun x => x.2.2.val.length + x.1.remaining.length ≤ t.val.length ∧ ∀ p ∈ x.2.1.val, p.val.length ≤ t.val.length)
-    (fun o => o.2.val.length ≤ t.val.length ∧ ∀ p ∈ o.1.val, p.val.length ≤ t.val.length)
+    (body := fun (x : core.slice.iter.Iter Std.U8 × alloc.vec.Vec Str × Std.Usize × Std.Usize) =>
+      name.parts_loop.body t x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun x => ∀ p ∈ x.2.1.val, p.bytes.val.length ≤ t.bytes.val.length)
+    (fun o => ∀ p ∈ o.1.val, p.bytes.val.length ≤ t.bytes.val.length)
     (by
-      rintro ⟨iter, ps, p⟩ ⟨fit, ok⟩
-      dsimp only at fit ok ⊢
-      unfold name.Text.parts_loop.body
+      rintro ⟨iter, ps, start, pos⟩ ok
+      dsimp only at ok ⊢
+      unfold name.parts_loop.body
       returned <;> grind)
-  unfold name.Text.parts name.Text.parts_loop
+  unfold name.parts name.parts_loop
   returned [walk] <;> grind
 
 attribute [local spec] qualified_spec parts_spec
@@ -73,11 +90,11 @@ attribute [local spec] qualified_spec parts_spec
 
 theorem annotation_spec (s f o t n m) : ⦃⌜True⌝⦄ descriptor.schema.imports.Schema.annotation s f o t n m
     ⦃⇓? r => ⌜∀ x, r = .Ok (some x) → Parsed x⌝⦄ := by
-  have walk : ∀ iter a b c d e v names found, Parsed v →
-      ⦃⌜True⌝⦄ descriptor.schema.imports.Schema.annotation_loop iter a b c d e t n m v names found
-      ⦃⇓? r => ⌜∀ x, r = .Ok (some x) → Parsed x⌝⦄ := fun iter a b c d e v names found ok => loop_partial
+  have walk : ∀ iter pkg tags lite a b c d e v names found, Parsed v →
+      ⦃⌜True⌝⦄ descriptor.schema.imports.Schema.annotation_loop iter pkg tags lite a b c d e t n m v names found
+      ⦃⇓? r => ⌜∀ x, r = .Ok (some x) → Parsed x⌝⦄ := fun iter pkg tags lite a b c d e v names found ok => loop_partial
     (body := fun (x : core.slice.iter.Iter descriptor.schema.Extension × Bool) =>
-      descriptor.schema.imports.Schema.annotation_loop.body a b c d e t n m v names x.1 x.2)
+      descriptor.schema.imports.Schema.annotation_loop.body pkg tags lite a b c d e t n m v names x.1 x.2)
     (fun _ => True) (fun r => ∀ x, r = .Ok (some x) → Parsed x)
     (by
       rintro ⟨iter, found⟩ _
@@ -124,22 +141,22 @@ theorem named_spec (m n) : ⦃⌜True⌝⦄ descriptor.schema.Message.named m n
 theorem pattern_usize (i j : Std.Usize) : (i = j) ↔ i.val = j.val := ⟨fun h => h ▸ rfl, UScalar.val_inj⟩
 
 /-- A declared pattern is at most 256 segments of literals and IDs in turn (§4.2). -/
-theorem pattern_spec (t) : ⦃⌜True⌝⦄ descriptor.geometry.Pattern.parse t
+theorem pattern_spec (t) : ⦃⌜True⌝⦄ domain.Pattern.parse t
     ⦃⇓? o => ⌜∀ q, o = .Ok q → q.atoms.val.length ≤ 256 ∧ Alternates q.atoms.val⌝⦄ := by
   have snoc := @Alternates.snoc
   have walk := loop_partial
-    (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Atom × Std.Usize) =>
-      descriptor.geometry.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
+    (body := fun (x : core.slice.iter.Iter Str × alloc.vec.Vec domain.Atom × Std.Usize) =>
+      domain.Pattern.parse_loop.body x.1 x.2.1 x.2.2)
     (fun x => x.2.1.val.length ≤ 256 ∧ Alternates x.2.1.val)
     (fun o => ∀ q, o = .Ok q → q.atoms.val.length ≤ 256 ∧ Alternates q.atoms.val)
     (by
       rintro ⟨iter, v, n⟩ ⟨ok, turn⟩
       dsimp only at ok turn ⊢
-      unfold descriptor.geometry.Pattern.parse_loop.body
+      unfold domain.Pattern.parse_loop.body
       returned
       all_goals try simp only [pattern_usize] at *
       all_goals grind)
-  unfold descriptor.geometry.Pattern.parse descriptor.geometry.Pattern.parse_loop
+  unfold domain.Pattern.parse domain.Pattern.parse_loop
   returned [walk] <;> grind [Alternates]
 
 /-- A resource whose declared texts are short and whose patterns alternate. -/
@@ -156,7 +173,7 @@ macro_rules
   | `(tactic| resource_walk $f $_g) => `(tactic| (
       intro iter m ty parts pl nf ps hp hl hn regular
       exact loop_partial
-        (body := fun (x : core.slice.iter.Iter name.Text × alloc.vec.Vec domain.Pattern) =>
+        (body := fun (x : core.slice.iter.Iter Str × alloc.vec.Vec domain.Pattern) =>
           $f m ty parts pl nf x.1 x.2)
         (fun x => Regular x.2.val) (fun o => ∀ r, o = .Ok r → Fair r)
         (by
@@ -166,27 +183,23 @@ macro_rules
           unfold $f
           returned [pattern_spec] <;> grind [Short, Regular, name_text, → List.mem_of_getElem?]) (iter, ps) regular))
 
-theorem read_optional_spec (m : name.Text) (o : descriptor.record.Record) (b) (small : Small o) :
+theorem read_optional_spec (m : Str) (o : descriptor.record.Record) (b) (small : Small o) :
     ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional m o b
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Fair x⌝⦄ := by
-  have walk0 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
+  have walk0 : ∀ iter m ty (parts : alloc.vec.Vec Str) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
       Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop0 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop0.body x
-  have walk1 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
+  have walk1 : ∀ iter m ty (parts : alloc.vec.Vec Str) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
       Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop1 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop1.body x
-  have walk2 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
+  have walk2 : ∀ iter m ty (parts : alloc.vec.Vec Str) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
       Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop2 iter m ty parts pl nf ps
       ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
     resource_walk descriptor.geometry.Resource.read_optional_loop2.body x
-  have walk3 : ∀ iter m ty (parts : alloc.vec.Vec name.Text) pl nf ps, (∀ p ∈ parts.val, Short p) → Short pl →
-      Short nf → Regular ps.val → ⦃⌜True⌝⦄ descriptor.geometry.Resource.read_optional_loop3 iter m ty parts pl nf ps
-      ⦃⇓? o => ⌜∀ r, o = .Ok r → Fair r⌝⦄ := by
-    resource_walk descriptor.geometry.Resource.read_optional_loop3.body x
   unfold descriptor.geometry.Resource.read_optional
-  returned [walk0, walk1, walk2, walk3] <;> grind [Short, Regular]
+  returned [walk0, walk1, walk2] <;> grind [Short, Regular]
 
 theorem read_spec (m o) (small : Small o) : ⦃⌜True⌝⦄ descriptor.geometry.Resource.read m o
     ⦃⇓? r => ⌜∀ x, r = .Ok x → Fair x⌝⦄ := read_optional_spec m o true small
