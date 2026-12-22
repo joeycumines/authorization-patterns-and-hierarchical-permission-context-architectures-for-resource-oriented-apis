@@ -59,6 +59,7 @@ import all AuthzProof.BinderText
 import all AuthzProof.BinderVerified
 import all AuthzProof.BinderWriteNames
 import all AuthzProof.BinderWriteTrace
+import all AuthzProof.BinderWriterExact
 import all AuthzProof.BinderWriterInput
 import all AuthzProof.BinderWriterLaw
 import all AuthzProof.BinderWrites
