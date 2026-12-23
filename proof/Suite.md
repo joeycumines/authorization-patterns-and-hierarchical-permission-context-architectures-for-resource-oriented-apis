@@ -124,3 +124,29 @@ them as an order of magnitude; the logs of your own run are in
 
 `NameBoundaryCheck` is the largest because it parses names at the 65,536-byte
 limit and at one byte more.
+
+### Growth with input size
+
+Single kernel reductions timed at doubling sizes, one at a time, on the same
+machine. Deploying the suite's server accounts for about 9 s of each row that
+authorizes a call.
+
+| Input | Sizes | Kernel seconds |
+| --- | --- | --- |
+| Name, one long segment | 1,000 to 8,000 bytes | 0.5 to 4.6 |
+| Name, many segments | 10 to 100 segments | 0.04 to 0.46 |
+| Protobuf record | 500 to 4,000 fields | 0.8 to 6.9 |
+| JSON string | 1,000 to 8,000 bytes | 0.7 to 6.7 |
+| JSON number | 1,000 to 4,000 digits | 0.3 to 1.5 |
+| JSON array of numbers | 500, 1,000, 2,000 items | 2.3, 5.4, 14.9 |
+| Client dispatch and invalidate | 40 to 320 rounds | 0.03 to 0.29 |
+| Policy replacements, then an update | 0 to 64 | 9.0 to 9.8 |
+| Bindings in the policy | 0 to 160 | 9.1 to 9.5 |
+| Update with a long text field | 200 to 6,400 bytes | 8.6 to 10.2 |
+| Batch get | 1, 20, 40, 80 items | 9.1, 10.9, 14.5, 25.4 |
+
+Two rows grow faster than their input. A JSON array is quadratic because of the
+vector model: `Skew.push` stores an unevaluated tail each time the parser pops
+and pushes its stack. A batch is quadratic because §4.3 rejects repeated items
+and `request.is_duplicate` compares every pair; a batch holds at most 1,000
+items.
