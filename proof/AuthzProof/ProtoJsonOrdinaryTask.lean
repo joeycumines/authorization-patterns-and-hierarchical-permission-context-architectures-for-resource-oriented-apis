@@ -50,7 +50,7 @@ theorem ordinary_task_sound (scalar : ScalarReading) (map : MapReading)
     (message : schema.messages.val[t.message_idx.val]? = some msg)
     (node : doc.nodes.val[t.node_idx.val]? = some v) (ordinary : TaskKind msg.name .Ordinary)
     (grounded : JsonParse.Grounded doc.nodes.val)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (readMap : MapSound schema doc map) :
     ⦃⌜True⌝⦄ request.json.decode_task schema method doc rows work t
     ⦃⇓? o => ⌜OrdinaryValue scalar map schema doc method t.row_idx msg (rows, work) v (FieldReport o)⌝⦄ := by
@@ -77,7 +77,7 @@ theorem ordinary_task_iff (scalar : ScalarReading) (map : MapReading)
     (message : schema.messages.val[t.message_idx.val]? = some msg)
     (node : doc.nodes.val[t.node_idx.val]? = some v) (ordinary : TaskKind msg.name .Ordinary)
     (grounded : JsonParse.Grounded doc.nodes.val)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (readMap : MapSound schema doc map) (scalarUnique : ScalarDeterministic scalar)
     (mapUnique : MapDeterministic map)
     (returns : ⦃⌜True⌝⦄ request.json.decode_task schema method doc rows work t ⦃⇓ _ => ⌜True⌝⦄)

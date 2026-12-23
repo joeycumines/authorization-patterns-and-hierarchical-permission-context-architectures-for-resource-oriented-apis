@@ -19,7 +19,8 @@ def ObjectLive (doc : json.Document) (cap : Nat) (s : ObjectCursor) : Prop :=
 
 def MapSound (schema : descriptor.schema.Schema) (doc : json.Document) (map : MapReading) : Prop :=
   ∀ rows work row c child (entries : Slice ObjectEntry) (limit : Std.Usize),
-    ⦃⌜True⌝⦄ request.json.decode_map_entries schema doc rows work row c child entries limit
+    ⦃⌜json.Value.Object entries ∈ doc.nodes.val⌝⦄
+    request.json.decode_map_entries schema doc rows work row c child entries limit
     ⦃⇓? o => ⌜map row c child entries.val limit.val (rows, work) (FieldReport o)⌝⦄
 
 theorem MemberPresence.growth {c v ns gs r ns' gs'} (h : MemberPresence c v ns gs r ns' gs') :
@@ -152,12 +153,12 @@ set_option maxHeartbeats 4000000 in
 theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
     (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
     (row : Std.Usize) (msg : descriptor.schema.Message) (cap : Nat) (fits : cap < UScalarTy.Usize.size)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (readMap : MapSound schema doc map) :
     ObjectBodySound scalar map schema doc method row msg (ObjectLive doc cap) := by
   rintro ⟨iter, rows, work, fields, groups⟩ live
   have scalarStep c v :
-      ⦃⌜True⌝⦄ request.json.decode_scalar
+      ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
           schema.enums, schema.services, schema.extensions⟩ c v ⦃⇓? r => ⌜scalar c v r⌝⦄ := readScalar c v
   have arrayStep rs ws c child items limit :
@@ -165,9 +166,9 @@ theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
           schema.enums, schema.services, schema.extensions⟩ doc rs ws row c child items limit
       ⦃⇓? o => ⌜ArrayField scalar doc row c child items.val limit.val (rs, ws) (FieldReport o)⌝⦄ :=
-    array_field_sound schema scalar readScalar doc rs ws row c child items limit
+    array_field_sound schema scalar doc readScalar rs ws row c child items limit
   have mapStep rs ws c child entries limit :
-      ⦃⌜True⌝⦄ request.json.decode_map_entries
+      ⦃⌜json.Value.Object entries ∈ doc.nodes.val⌝⦄ request.json.decode_map_entries
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
           schema.enums, schema.services, schema.extensions⟩ doc rs ws row c child entries limit
       ⦃⇓? o => ⌜map row c child entries.val limit.val (rs, ws) (FieldReport o)⌝⦄ :=
@@ -265,6 +266,7 @@ theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
           all_goals try simp only [alloc.vec.Vec.deref_eq] at *
           all_goals try subst_vars
           all_goals first
+            | exact List.mem_of_getElem? valRead
             | (apply rejects
                apply RoutedValue.untyped
                apply RoutesMember.unknown
@@ -354,7 +356,7 @@ theorem object_fields_sound (scalar : ScalarReading) (map : MapReading) (schema 
     (work : alloc.vec.Vec request.json.Task) (message row : Std.Usize) (entries : Slice ObjectEntry)
     (msg : descriptor.schema.Message) (declared : schema.messages.val[message.val]? = some msg)
     (inside : ∀ e ∈ entries.val, e.2.val < doc.nodes.val.length)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (readMap : MapSound schema doc map) :
     ⦃⌜True⌝⦄ request.json.decode_object_fields schema method doc rows work message row entries
     ⦃⇓? o => ⌜ObjectFields scalar map schema doc method row msg entries.val
@@ -376,7 +378,7 @@ theorem object_fields_iff (scalar : ScalarReading) (map : MapReading) (schema : 
     (work : alloc.vec.Vec request.json.Task) (message row : Std.Usize) (entries : Slice ObjectEntry)
     (msg : descriptor.schema.Message) (declared : schema.messages.val[message.val]? = some msg)
     (inside : ∀ e ∈ entries.val, e.2.val < doc.nodes.val.length)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (readMap : MapSound schema doc map) (scalarUnique : ScalarDeterministic scalar)
     (mapUnique : MapDeterministic map)
     (returns : ⦃⌜True⌝⦄ request.json.decode_object_fields schema method doc rows work message row entries

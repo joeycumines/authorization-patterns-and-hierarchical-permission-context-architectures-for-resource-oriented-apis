@@ -280,6 +280,9 @@ import all AuthzProof.ProtoJsonIngress
 import all AuthzProof.ProtoJsonInteger
 import all AuthzProof.ProtoJsonLookups
 import all AuthzProof.ProtoJsonMapExact
+import all AuthzProof.JsonBase64
+import all AuthzProof.JsonOverflow
+import all AuthzProof.ProtoJsonScalarExact
 import all AuthzProof.ProtoJsonObjectRules
 import all AuthzProof.ProtoJsonObjectSteps
 import all AuthzProof.ProtoJsonObjectWalk

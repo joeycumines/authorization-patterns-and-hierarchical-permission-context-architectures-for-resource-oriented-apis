@@ -34,6 +34,9 @@ public import AuthzProof.ProtoJsonIngress
 public import AuthzProof.ProtoJsonInteger
 public import AuthzProof.ProtoJsonLookups
 public import AuthzProof.ProtoJsonMapExact
+public import AuthzProof.JsonBase64
+public import AuthzProof.JsonOverflow
+public import AuthzProof.ProtoJsonScalarExact
 public import AuthzProof.ProtoJsonOrdinaryTask
 public import AuthzProof.ProtoJsonQueueEffects
 public import AuthzProof.RawJsonChecks

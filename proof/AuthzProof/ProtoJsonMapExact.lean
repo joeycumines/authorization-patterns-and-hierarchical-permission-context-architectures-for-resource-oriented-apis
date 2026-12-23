@@ -136,6 +136,9 @@ theorem map_enqueues {integer scalar schema doc} : MapEnqueues (MapField integer
     | message _ _ _ _ _ _ fill _ => exact ⟨_, fill.2⟩
     | scalar _ _ _ _ _ _ _ _ => exact Enqueues.refl _
 
+/-- Names short enough to have come from an accepted request. -/
+def ShortNames (entries : List ObjectEntry) : Prop := ∀ e ∈ entries, e.1.bytes.val.length ≤ 8388608
+
 private abbrev Cursor :=
   core.slice.iter.Iter ObjectEntry × alloc.vec.Vec request.Row × alloc.vec.Vec request.json.Task
 
@@ -147,15 +150,15 @@ private abbrev Owes (visit : ObjectEntry → RowsAndWork → Answer RowsAndWork 
   | .done r => ∃ e, r.1 = .Err e ∧ visit entry s (.Err e)
 
 private theorem owed {visit entry} {rest : core.slice.iter.Iter ObjectEntry} {t : Cursor} {x : Aeneas.Bounded.Result (ControlFlow Cursor FieldReturns)}
-    (taken : t.1.remaining = entry :: rest.remaining)
+    (short : ShortNames t.1.remaining) (taken : t.1.remaining = entry :: rest.remaining)
     (h : ⦃⌜True⌝⦄ x ⦃⇓? flow => ⌜Owes visit entry rest t.2 flow⌝⦄) :
-    ⦃⌜True⌝⦄ x ⦃⇓? flow => ⌜WalkStep visit (fun _ : Cursor => True) (·.1.remaining) (·.2) FieldReport t flow⌝⦄ := by
+    ⦃⌜True⌝⦄ x ⦃⇓? flow => ⌜WalkStep visit (fun t : Cursor => ShortNames t.1.remaining) (·.1.remaining) (·.2) FieldReport t flow⌝⦄ := by
   refine partial_iff.mpr fun _ flow run => ?_
   have post := of_ok h trivial run
   cases flow with
   | cont next =>
     obtain ⟨rfl, here⟩ := post
-    exact ⟨trivial, entry, taken, here⟩
+    exact ⟨fun e m => short e (by rw [taken]; exact List.mem_cons_of_mem _ m), entry, taken, here⟩
   | done r =>
     obtain ⟨e, failed, here⟩ := post
     change Walk visit t.1.remaining t.2 (FieldReport r)
@@ -246,6 +249,8 @@ macro "value_steps" : tactic => `(tactic| (
   all_goals try subst_vars
   all_goals try dsimp only [Owes]
   all_goals first
+    | exact List.mem_of_getElem? (by assumption)
+    | assumption
     | exact ⟨_, rfl, .badKey (.notBoolean (by assumption) ⟨misspelled (by assumption), misspelled (by assumption)⟩)⟩
     | exact ⟨_, rfl, .badKey (integer_err (by assumption) (by assumption) (by assumption))⟩
     | exact ⟨_, rfl, .nullValue (by read_key) (by assumption) (null_absent (by assumption) (by assumption))⟩
@@ -264,8 +269,7 @@ macro "value_steps" : tactic => `(tactic| (
         (kind_differs (by assumption)) (scalar_ok (by assumption) (by assumption))
         (child_write (by assumption) (by with_reducible assumption) (by with_reducible assumption))
         (edits_row (by with_reducible assumption) (by with_reducible assumption))
-        (edits_row (by with_reducible assumption) (by with_reducible assumption))⟩
-    | (trace_state; sorry)))
+        (edits_row (by with_reducible assumption) (by with_reducible assumption))⟩))
 
 private abbrev Meets (visit : ObjectEntry → RowsAndWork → Answer RowsAndWork wire.DecodeError → Prop)
     (entry : ObjectEntry) (rest : core.slice.iter.Iter ObjectEntry) (s : RowsAndWork)
@@ -336,17 +340,17 @@ set_option maxHeartbeats 4000000 in
 private theorem entry_sound (integer : IntegerReading) (scalar : ScalarReading)
     (schema : descriptor.schema.Schema) (doc : json.Document) (row : Std.Usize)
     (c keyed valued : descriptor.schema.Column)
-    (readInteger : ∀ raw w u, ⦃⌜True⌝⦄ json.scalar.parse_integer raw w u ⦃⇓? r => ⌜integer raw.val w u r⌝⦄)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
-    (t : Cursor) :
+    (readInteger : ∀ raw w u, ⦃⌜raw.val.length ≤ 8388608⌝⦄ json.scalar.parse_integer raw w u ⦃⇓? r => ⌜integer raw.val w u r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (t : Cursor) (short : ShortNames t.1.remaining) :
     ⦃⌜True⌝⦄ request.json.decode_map_entries_loop.body schema.extension_package schema.tags
       schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions
       doc row c keyed valued t.1 t.2.1 t.2.2
     ⦃⇓? flow => ⌜WalkStep (MapEntry integer scalar schema doc row c keyed valued)
-      (fun _ : Cursor => True) (·.1.remaining) (·.2) FieldReport t flow⌝⦄ := by
+      (fun t : Cursor => ShortNames t.1.remaining) (·.1.remaining) (·.2) FieldReport t flow⌝⦄ := by
   obtain ⟨iter, rows, work⟩ := t
   have scalarStep c v :
-      ⦃⌜True⌝⦄ request.json.decode_scalar
+      ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
           schema.enums, schema.services, schema.extensions⟩ c v ⦃⇓? r => ⌜scalar c v r⌝⦄ := readScalar c v
   have typeStep name :
@@ -365,7 +369,9 @@ private theorem entry_sound (integer : IntegerReading) (scalar : ScalarReading)
     change Walk _ iter.remaining (rows, work) (.Ok (rows, work))
     rw [fin rfl]
     exact .finished
-  refine owed (rest := rest) (next _ rfl) ?_
+  refine owed (rest := rest) short (next _ rfl) ?_
+  have textShort : text.bytes.val.length ≤ 8388608 := short (text, node) (by rw [next _ rfl]; exact List.mem_cons_self)
+  clear short
   dsimp (config := { zeta := false, zetaHave := false }) only
   split
   · have kind : keyed.kind.val = 8 := congrArg UScalar.val (by assumption : keyed.kind = _)
@@ -407,11 +413,12 @@ private theorem entry_sound (integer : IntegerReading) (scalar : ScalarReading)
 /-- Every map field, whatever its bytes: the rows and queue it leaves, or its first refusal. -/
 theorem map_field_sound (integer : IntegerReading) (scalar : ScalarReading)
     (schema : descriptor.schema.Schema) (doc : json.Document)
-    (readInteger : ∀ raw w u, ⦃⌜True⌝⦄ json.scalar.parse_integer raw w u ⦃⇓? r => ⌜integer raw.val w u r⌝⦄)
-    (readScalar : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄) :
+    (readInteger : ∀ raw w u, ⦃⌜raw.val.length ≤ 8388608⌝⦄ json.scalar.parse_integer raw w u ⦃⇓? r => ⌜integer raw.val w u r⌝⦄)
+    (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (named : ∀ entries, json.Value.Object entries ∈ doc.nodes.val → ShortNames entries.val) :
     MapSound schema doc (MapField integer scalar schema doc) := by
   intro rows work row c child entries limit
-  refine partial_iff.mpr fun _ o run => ?_
+  refine partial_iff.mpr fun inside o run => ?_
   unfold request.json.decode_map_entries at run
   by_cases over : entries.len > limit
   · rw [ite_eq_left over] at run
@@ -447,9 +454,9 @@ theorem map_field_sound (integer : IntegerReading) (scalar : ScalarReading)
           (body := fun t : Cursor => request.json.decode_map_entries_loop.body schema.extension_package
             schema.tags schema.core_client schema.files schema.messages schema.enums schema.services
             schema.extensions doc row c keyed valued t.1 t.2.1 t.2.2)
-          (MapEntry integer scalar schema doc row c keyed valued) (fun _ => True) (·.1.remaining) (·.2)
-          FieldReport (fun t _ => entry_sound integer scalar schema doc row c keyed valued
-            readInteger readScalar t)
-          (⟨entries.val⟩, rows, work) trivial) trivial run)
+          (MapEntry integer scalar schema doc row c keyed valued) (fun t => ShortNames t.1.remaining)
+          (·.1.remaining) (·.2) FieldReport (fun t short => entry_sound integer scalar schema doc row c keyed valued
+            readInteger readScalar t short)
+          (⟨entries.val⟩, rows, work) (named entries inside)) trivial run)
 
 end AuthzProof.ProtoJson

@@ -185,8 +185,9 @@ private theorem scalar_refused {scalar : ScalarReading} {doc : json.Document} {r
 
 set_option maxHeartbeats 3000000 in
 private theorem array_body_sound (schema : descriptor.schema.Schema) (scalar : ScalarReading)
-    (decode : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
-    (doc : json.Document) (row : Std.Usize) (c : descriptor.schema.Column) (child : Option Std.Usize) :
+    (doc : json.Document) (decode : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v
+      ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (row : Std.Usize) (c : descriptor.schema.Column) (child : Option Std.Usize) :
     ∀ t : Cursor, t.2.2.2 = child →
     ⦃⌜True⌝⦄ request.json.decode_array_items_loop.body schema doc row c t.1 t.2.1 t.2.2.1 t.2.2.2
     ⦃⇓? flow => ⌜WalkStep (ArrayElement scalar doc row c child)
@@ -209,6 +210,7 @@ private theorem array_body_sound (schema : descriptor.schema.Schema) (scalar : S
     all_goals try exact False.elim (by cases ‹Never›)
   all_goals try dsimp only
   all_goals first
+    | (subst_vars; exact List.mem_of_getElem? (by assumption))
     | (rw [show iter.remaining = [] by grind]; exact .finished)
     | (refine ⟨rfl, ?_⟩
        apply scalar_continues
@@ -228,8 +230,9 @@ private theorem array_body_sound (schema : descriptor.schema.Schema) (scalar : S
        case present => grind [ElementPresent, IsNull])
 
 theorem array_field_sound (schema : descriptor.schema.Schema) (scalar : ScalarReading)
-    (decode : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
-    (doc : json.Document) (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task)
+    (doc : json.Document) (decode : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v
+      ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task)
     (row : Std.Usize) (c : descriptor.schema.Column) (child : Option Std.Usize)
     (items : Slice Std.Usize) (limit : Std.Usize) :
     ⦃⌜True⌝⦄ request.json.decode_array_items schema doc rows work row c child items limit
@@ -240,7 +243,7 @@ theorem array_field_sound (schema : descriptor.schema.Schema) (scalar : ScalarRe
     walk_sound (body := fun t : Cursor =>
       request.json.decode_array_items_loop.body schema doc row c t.1 t.2.1 t.2.2.1 t.2.2.2)
       (ArrayElement scalar doc row c child) (fun t : Cursor => t.2.2.2 = child)
-      (·.1.remaining) arrayView FieldReport (array_body_sound schema scalar decode doc row c child)
+      (·.1.remaining) arrayView FieldReport (array_body_sound schema scalar doc decode row c child)
       (iter, rows, work, child) rfl
   refine partial_iff.mpr fun _ o execute => ?_
   unfold request.json.decode_array_items at execute
@@ -256,8 +259,9 @@ theorem array_field_sound (schema : descriptor.schema.Schema) (scalar : ScalarRe
 
 theorem array_field_iff (schema : descriptor.schema.Schema) (scalar : ScalarReading)
     (deterministic : ScalarDeterministic scalar)
-    (decode : ∀ c v, ⦃⌜True⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
-    (doc : json.Document) (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task)
+    (doc : json.Document) (decode : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v
+      ⦃⇓? r => ⌜scalar c v r⌝⦄)
+    (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task)
     (row : Std.Usize) (c : descriptor.schema.Column) (child : Option Std.Usize)
     (items : Slice Std.Usize) (limit : Std.Usize)
     (returns : ⦃⌜True⌝⦄ request.json.decode_array_items schema doc rows work row c child items limit
@@ -266,7 +270,7 @@ theorem array_field_iff (schema : descriptor.schema.Schema) (scalar : ScalarRead
     (∃ o, request.json.decode_array_items schema doc rows work row c child items limit =
       .ok o ∧ FieldReport o = r) ↔ ArrayField scalar doc row c child items.val limit.val (rows, work) r := by
   obtain ⟨actual, run, _⟩ := total returns trivial
-  have post := of_ok (array_field_sound schema scalar decode doc rows work row c child items limit) trivial run
+  have post := of_ok (array_field_sound schema scalar doc decode rows work row c child items limit) trivial run
   constructor
   · rintro ⟨o, execution, meaning⟩
     have eq := Result.ok.inj (run.symm.trans execution)
