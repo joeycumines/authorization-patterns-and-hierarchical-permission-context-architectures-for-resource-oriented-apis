@@ -35,7 +35,7 @@ promoted constants.
  create mode 100644 charon/tests/ui/const-array-borrow.rs
 
 diff --git a/charon/src/transform/simplify_output/simplify_constants.rs b/charon/src/transform/simplify_output/simplify_constants.rs
-index 18228029d..951697c00 100644
+index 18228029d44d5ede69b1f268af9e127dfeab76b8..951697c00f2333edcc0f9c4a753871ac9ec63e12 100644
 --- a/charon/src/transform/simplify_output/simplify_constants.rs
 +++ b/charon/src/transform/simplify_output/simplify_constants.rs
 @@ -137,6 +137,20 @@ fn transform_constant_expr(
@@ -60,7 +60,7 @@ index 18228029d..951697c00 100644
                      // Recurse on the borrowed value
                      let bval = transform_constant_expr(ctx, bval.clone());
 diff --git a/charon/tests/cargo/issue-396-lib-bin.out b/charon/tests/cargo/issue-396-lib-bin.out
-index 728d660d6..ecb51d6c9 100644
+index 728d660d6d7fe750710ebe200911dfdc06cd2d74..ecb51d6c92678d03cc64940d773b7f1cb04d7f75 100644
 --- a/charon/tests/cargo/issue-396-lib-bin.out
 +++ b/charon/tests/cargo/issue-396-lib-bin.out
 @@ -110,6 +110,9 @@ struct (_,)<A> {
@@ -94,7 +94,7 @@ index 728d660d6..ecb51d6c9 100644
      storage_live(_12)
 diff --git a/charon/tests/ui/const-array-borrow.out b/charon/tests/ui/const-array-borrow.out
 new file mode 100644
-index 000000000..b202ff3f8
+index 0000000000000000000000000000000000000000..b202ff3f839c579062c441d987345eb98fe417d3
 --- /dev/null
 +++ b/charon/tests/ui/const-array-borrow.out
 @@ -0,0 +1,62 @@
@@ -162,7 +162,7 @@ index 000000000..b202ff3f8
 +
 diff --git a/charon/tests/ui/const-array-borrow.rs b/charon/tests/ui/const-array-borrow.rs
 new file mode 100644
-index 000000000..62c442400
+index 0000000000000000000000000000000000000000..62c442400db7a2d2e7ea1b9fc2d6b9b14eaf4923
 --- /dev/null
 +++ b/charon/tests/ui/const-array-borrow.rs
 @@ -0,0 +1,15 @@
@@ -182,7 +182,7 @@ index 000000000..62c442400
 +    b""
 +}
 diff --git a/charon/tests/ui/gosim-demo.out b/charon/tests/ui/gosim-demo.out
-index 1ad2f9ba8..4100d2998 100644
+index 1ad2f9ba8237a9cef06d3da436b482fc6c7d174b..4100d299873d04432e87d8ee35b5ca53a23722fb 100644
 --- a/charon/tests/ui/gosim-demo.out
 +++ b/charon/tests/ui/gosim-demo.out
 @@ -66,6 +66,8 @@ struct (_,)<A> {
@@ -262,7 +262,7 @@ index 1ad2f9ba8..4100d2998 100644
  }
  
 diff --git a/charon/tests/ui/regressions/issue-1067-filename-ice.out b/charon/tests/ui/regressions/issue-1067-filename-ice.out
-index 89ded71bb..bfc2a9411 100644
+index 89ded71bb1599a3a0c8f517dbb4148715815859d..bfc2a9411e02979272565808bf6ca77f54c4191a 100644
 --- a/charon/tests/ui/regressions/issue-1067-filename-ice.out
 +++ b/charon/tests/ui/regressions/issue-1067-filename-ice.out
 @@ -99,6 +99,9 @@ where
@@ -336,7 +336,7 @@ index 89ded71bb..bfc2a9411 100644
  }
  
 diff --git a/charon/tests/ui/simple/const-subslice.out b/charon/tests/ui/simple/const-subslice.out
-index 7c20d25fd..16b3cce1e 100644
+index 7c20d25fd17e6f3c629d207f306037e422941b2d..16b3cce1eb8c611b88e873e22b2b8406ef9644f6 100644
 --- a/charon/tests/ui/simple/const-subslice.out
 +++ b/charon/tests/ui/simple/const-subslice.out
 @@ -23,6 +23,9 @@ where
@@ -378,7 +378,7 @@ index 7c20d25fd..16b3cce1e 100644
      return
  }
 diff --git a/charon/tests/ui/simple/slice_index_range.out b/charon/tests/ui/simple/slice_index_range.out
-index 5303dba03..760ee18a0 100644
+index 5303dba03b8031f815e0cfa4d02d4a66cdc2eb35..760ee18a0ba57b00f7f0fc645a7ca629b00594e3 100644
 --- a/charon/tests/ui/simple/slice_index_range.out
 +++ b/charon/tests/ui/simple/slice_index_range.out
 @@ -75,6 +75,8 @@ where
@@ -622,7 +622,7 @@ index 5303dba03..760ee18a0 100644
  }
  
 diff --git a/charon/tests/ui/slice-index-range.out b/charon/tests/ui/slice-index-range.out
-index e67c24284..aba27292d 100644
+index e67c24284a8a35a6dcce33adca9a4b3a1bcbbe00..aba27292de623e74bad2ae2e60daf58e79159c3b 100644
 --- a/charon/tests/ui/slice-index-range.out
 +++ b/charon/tests/ui/slice-index-range.out
 @@ -177,6 +177,8 @@ where
@@ -866,7 +866,7 @@ index e67c24284..aba27292d 100644
  }
  
 diff --git a/charon/tests/ui/string-literal.out b/charon/tests/ui/string-literal.out
-index 933f88d66..4fc6faad5 100644
+index 933f88d66501dbb974ceda9c75f2f70e7391004a..4fc6faad53790c67b04ee954406973bb9415f7b8 100644
 --- a/charon/tests/ui/string-literal.out
 +++ b/charon/tests/ui/string-literal.out
 @@ -58,20 +58,19 @@ fn FOO() -> &'static str
@@ -894,7 +894,7 @@ index 933f88d66..4fc6faad5 100644
      _0 = as_slice<'_, u8, 5usize>[{built_in impl Sized for u8}](move _1)
      ↳⚡ undefined_behavior
 diff --git a/charon/tests/ui/type_inference_is_order_dependent.out b/charon/tests/ui/type_inference_is_order_dependent.out
-index a9e075713..b08aebd6d 100644
+index a9e0757131f0078f25c013ca4bf369327fbba540..b08aebd6d4e5a4ab6a06b05fd0dbe525b24147e4 100644
 --- a/charon/tests/ui/type_inference_is_order_dependent.out
 +++ b/charon/tests/ui/type_inference_is_order_dependent.out
 @@ -82,6 +82,9 @@ trait Join<Self, U>
@@ -981,6 +981,3 @@ index a9e075713..b08aebd6d 100644
      return
  }
  
--- 
-2.56.1
-

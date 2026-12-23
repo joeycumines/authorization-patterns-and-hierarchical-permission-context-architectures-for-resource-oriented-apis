@@ -12,7 +12,7 @@ Subject: [PATCH] Drain bounded vectors through shared reverse tails and prove
  4 files changed, 23 insertions(+), 6 deletions(-)
 
 diff --git a/backends/lean/Aeneas/Bounded/Capacity.lean b/backends/lean/Aeneas/Bounded/Capacity.lean
-index 6d9dccd1..fa4b15c0 100644
+index 6d9dccd1477374357a86a6951c0e00f581c5f324..fa4b15c07cab7aa0f2107e0b61c936b79e6b6808 100644
 --- a/backends/lean/Aeneas/Bounded/Capacity.lean
 +++ b/backends/lean/Aeneas/Bounded/Capacity.lean
 @@ -447,7 +447,7 @@ theorem vec_pop {elemBytes capacity : Nat} (v : Vec α)
@@ -25,7 +25,7 @@ index 6d9dccd1..fa4b15c0 100644
    rw [List.length_dropLast]
    exact Nat.lt_of_lt_of_le (Nat.sub_lt nonempty (by decide)) state.1
 diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
-index 109b810a..d0a51b65 100644
+index 109b810afef4e275d0fcf701dbfde7af16f171da..d0a51b656a8875524ef30a7cb8ca8272b4f15d6d 100644
 --- a/backends/lean/Aeneas/Bounded/CollectionLaws.lean
 +++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
 @@ -169,13 +169,19 @@ end core.option.Option
@@ -50,7 +50,7 @@ index 109b810a..d0a51b65 100644
  @[simp] theorem Vec.new_val (α : Type u) : (Vec.new α).val = [] := rfl
  @[simp] theorem Vec.deref_eq (v : Vec α) : v.deref = v := rfl
 diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
-index 346e3e34..6e8ca8e0 100644
+index 346e3e34de4c834f3f8e1dc21e5238782c081310..6e8ca8e0951f56fc3c2f62a3fe2425bd1511bee6 100644
 --- a/backends/lean/Aeneas/Bounded/Collections.lean
 +++ b/backends/lean/Aeneas/Bounded/Collections.lean
 @@ -138,11 +138,11 @@ def Vec.push (v : Vec α) (x : α) : Result (Vec α) :=
@@ -70,7 +70,7 @@ index 346e3e34..6e8ca8e0 100644
  -- Do not use List.mapM here: element cloning can fail, and the first
  -- failure in forward order is observable.
 diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
-index 9873c9e1..1ce9b2d4 100644
+index 9873c9e1c1aace72ee5da6c1477e7e4b0a2bf962..1ce9b2d40e4d6a43621c7ee310a5d23d0c9c1946 100644
 --- a/backends/lean/Aeneas/Bounded/Reduction.lean
 +++ b/backends/lean/Aeneas/Bounded/Reduction.lean
 @@ -38,4 +38,15 @@ example : (build 3 >>= fun v => core.slice.Slice.split_at v ⟨4, by decide⟩)
@@ -89,6 +89,3 @@ index 9873c9e1..1ce9b2d4 100644
 +    .ok (((List.range 512).reverse.map some) ++ [none], Vec.new Nat) := by
 +  exact Eq.refl (build 512 >>= drain 513)
  end Reduction
--- 
-2.56.1
-

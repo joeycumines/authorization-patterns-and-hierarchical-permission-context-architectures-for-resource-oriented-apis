@@ -14,7 +14,7 @@ Subject: [PATCH] Share bounded suffixes, identity clones and vector prefixes
  create mode 100644 backends/lean/Aeneas/Bounded/Reduction.lean
 
 diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
-index 9ce84392..109b810a 100644
+index 9ce8439295a340309f35de1cb2169357eee11bde..109b810afef4e275d0fcf701dbfde7af16f171da 100644
 --- a/backends/lean/Aeneas/Bounded/CollectionLaws.lean
 +++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
 @@ -62,7 +62,8 @@ theorem val_inj {s t : Slice α} (h : s.val = t.val) : s = t := by
@@ -141,7 +141,7 @@ index 9ce84392..109b810a 100644
  example : Vec.new Nat = ⟨[], by decide⟩ := rfl
  example : (Vec.new Nat).len = ⟨0, by decide⟩ := rfl
 diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
-index 1700b936..346e3e34 100644
+index 1700b936ae960a413cdc16f257948060678d1b63..346e3e34de4c834f3f8e1dc21e5238782c081310 100644
 --- a/backends/lean/Aeneas/Bounded/Collections.lean
 +++ b/backends/lean/Aeneas/Bounded/Collections.lean
 @@ -6,6 +6,8 @@ namespace Aeneas.Bounded
@@ -280,7 +280,7 @@ index 1700b936..346e3e34 100644
      | .exhausted => .exhausted
    else .fail .maximumSizeExceeded
 diff --git a/backends/lean/Aeneas/Bounded/FormatLaws.lean b/backends/lean/Aeneas/Bounded/FormatLaws.lean
-index ccb0474d..0857a321 100644
+index ccb0474d1025d893329ca6e9092501e84a096a63..0857a3211543a1f26e8ab6b9bc9040b2633c0113 100644
 --- a/backends/lean/Aeneas/Bounded/FormatLaws.lean
 +++ b/backends/lean/Aeneas/Bounded/FormatLaws.lean
 @@ -270,7 +270,7 @@ theorem debug_c_like_enum_write_str_of_field (f : Formatter) (s field : Str)
@@ -294,7 +294,7 @@ index ccb0474d..0857a321 100644
  theorem debug_c_like_enum_write_str_eq_ok_iff (f : Formatter) (s : Str)
 diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
 new file mode 100644
-index 00000000..9873c9e1
+index 0000000000000000000000000000000000000000..9873c9e1c1aace72ee5da6c1477e7e4b0a2bf962
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Reduction.lean
 @@ -0,0 +1,41 @@
@@ -340,7 +340,7 @@ index 00000000..9873c9e1
 +  exact alloc.slice.Slice.to_vec_eq_self_iff.mpr (fun _ _ => rfl)
 +end Reduction
 diff --git a/backends/lean/Aeneas/Bounded/Slice.lean b/backends/lean/Aeneas/Bounded/Slice.lean
-index 77874815..33c25a8c 100644
+index 77874815b9ed55c56dae6d7c57024b67790cc4b9..33c25a8cbefa74de2a9373a224278e6777d8a5c5 100644
 --- a/backends/lean/Aeneas/Bounded/Slice.lean
 +++ b/backends/lean/Aeneas/Bounded/Slice.lean
 @@ -11,8 +11,8 @@ def core.slice.Slice.split_at (xs : Slice α) (i : Std.Usize) : Result (Slice α
@@ -363,6 +363,3 @@ index 77874815..33c25a8c 100644
    exact (List.length_take (i := i.val) (l := xs.val)).trans (Nat.min_eq_left h)
  
  theorem split_at_fail (xs : Slice α) (i : Std.Usize) (e : Error) :
--- 
-2.56.1
-

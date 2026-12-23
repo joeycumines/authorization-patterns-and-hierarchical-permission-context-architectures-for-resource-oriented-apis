@@ -1,0 +1,152 @@
+From f962ee48519ae2249d606c11c2a9fb371ef984a6 Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Thu, 24 Dec 2026 08:40:11 +1000
+Subject: [PATCH] Evaluate the skew list when pushing onto fewer than two
+ blocks
+
+Skew.push matched only a list of two or more blocks and kept anything
+else through a catch-all arm. That arm stores its argument as given, so a
+vector that is popped and pushed back at the same depth, as a parser does
+with its stack, grew a chain of unevaluated tails and each step reduced
+the whole chain again. Match the empty and one-block lists explicitly.
+The function is unchanged; get_push covers the new arms.
+
+Reduction.filled runs such a stack 4096 times under a heartbeat budget
+that the former definition exceeds.
+
+Also repair the Bounded and LoopExits test proofs. They unfolded
+UScalar.checked, which now matches on its argument; rewrite with
+UScalar.checked_eq instead.
+---
+ backends/lean/Aeneas/Bounded/Reduction.lean | 18 ++++++++++++++++++
+ backends/lean/Aeneas/Bounded/Skew.lean      |  8 ++++++--
+ tests/lean/Bounded/Properties.lean          |  7 ++++---
+ tests/lean/LoopExits/Properties.lean        |  5 +++--
+ 4 files changed, 31 insertions(+), 7 deletions(-)
+
+diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
+index 8dd971c658baaaac955dde702670e14344392506..5ef237f4c749e2cf503ac1ecb3dec6f8047c835d 100644
+--- a/backends/lean/Aeneas/Bounded/Reduction.lean
++++ b/backends/lean/Aeneas/Bounded/Reduction.lean
+@@ -67,4 +67,22 @@ private def rows : Nat → Result (Vec Nat)
+ 
+ theorem edited : rows 512 = .ok ⟨512 :: (List.range 512).tail, by decide +kernel⟩ := by
+   exact Eq.refl (rows 512)
++
++-- A parser's stack: pop the open container, extend it and push it back, so the
++-- depth never changes. Each step must cost the same however many went before.
++-- The budget holds only while that is so: at this length, a stack that keeps
++-- unevaluated tails exceeds it.
++private def fill : Nat → Vec (Vec Nat) → Result (Vec (Vec Nat))
++  | 0, stack => .ok stack
++  | n + 1, stack => do
++    let (top, rest) ← stack.pop
++    match top with
++    | none => .ok rest
++    | some items => fill n (← rest.push (← items.push n))
++
++set_option maxHeartbeats 10000 in
++theorem filled : (match (Vec.new (Vec Nat)).push (Vec.new Nat) >>= fill 4096 with
++    | .ok stack => stack.val.map (·.val) == [(List.range 4096).reverse]
++    | _ => false) = true := by
++  decide +kernel
+ end Reduction
+diff --git a/backends/lean/Aeneas/Bounded/Skew.lean b/backends/lean/Aeneas/Bounded/Skew.lean
+index a6ccc4ee5ddf5a9d936e8b88f7cb7db1816c8dc3..1a3fde414727da2a61d2bfc079e894db6d36facf 100644
+--- a/backends/lean/Aeneas/Bounded/Skew.lean
++++ b/backends/lean/Aeneas/Bounded/Skew.lean
+@@ -29,11 +29,14 @@ def Block.size : Block α → Nat
+ 
+ abbrev Blocks (α : Type u) := List (Block α)
+ 
++/-- The short cases are spelled out. A catch-all would store its argument as given, so that
++a stack popped and pushed at the same depth would grow a chain of unevaluated tails. -/
+ def push (x : α) : Blocks α → Blocks α
++  | [] => [.leaf x]
++  | [t] => [.leaf x, t]
+   | l :: r :: ts =>
+     if l.size = r.size then .node l.size x l r :: ts
+     else .leaf x :: l :: r :: ts
+-  | ts => .leaf x :: ts
+ 
+ def pop : Blocks α → Option α × Blocks α
+   | [] => (none, [])
+@@ -99,6 +102,8 @@ theorem get_push (x : α) (ts : Blocks α) (i : Nat) :
+       | n + 1 => get ts n := by
+   unfold push
+   split
++  · cases i <;> rfl
++  · cases i <;> rfl
+   · rename_i l r tail
+     split
+     · rename_i eq
+@@ -111,7 +116,6 @@ theorem get_push (x : α) (ts : Blocks α) (i : Nat) :
+         · simp only [a, ↓reduceIte]
+           split <;> split <;> first | rfl | omega | congr 1 <;> omega
+     · cases i <;> rfl
+-  · cases i <;> rfl
+ 
+ @[simp] theorem get_build (xs : List α) (i : Nat) :
+     get (build xs) i = xs[i]? := by
+diff --git a/tests/lean/Bounded/Properties.lean b/tests/lean/Bounded/Properties.lean
+index d5e25f1d22cd9d4d35425a03338228f2a0161fa9..84a789f7cc47628bab55270843bd7ff2af1647cb 100644
+--- a/tests/lean/Bounded/Properties.lean
++++ b/tests/lean/Bounded/Properties.lean
+@@ -1,5 +1,6 @@
+ module
+ public import Bounded.Bounded
++public import Aeneas.Bounded.ScalarLaws
+ 
+ public section
+ set_option maxRecDepth 4096
+@@ -30,13 +31,13 @@ theorem default_flag_spec (bytes : Option (Slice Std.U8)) (fallback : Bool) :
+ theorem checked_ok (a b : Std.U8) (h : a.val + b.val < UScalarTy.U8.size) :
+     checked (.Ok a) b = .ok (.Ok ⟨a.val + b.val, h⟩) := by
+   change (UScalar.checked .U8 (a.val + b.val) >>= _) = _
+-  rw [UScalar.checked, dite_eq_left h]
++  rw [UScalar.checked_eq, dite_eq_left h]
+   rfl
+ 
+ theorem increment_ok (a b : Std.U8) (h : a.val + b.val < UScalarTy.U8.size) :
+     increment a b = .ok (a, ⟨a.val + b.val, h⟩) := by
+   change (UScalar.checked .U8 (a.val + b.val) >>= _) = _
+-  rw [UScalar.checked, dite_eq_left h]
++  rw [UScalar.checked_eq, dite_eq_left h]
+   rfl
+ 
+ theorem overflow (a b : Std.U8) (h : UScalarTy.U8.size ≤ a.val + b.val) :
+@@ -44,7 +45,7 @@ theorem overflow (a b : Std.U8) (h : UScalarTy.U8.size ≤ a.val + b.val) :
+     increment a b = .fail .integerOverflow := by
+   have over : (a + b : Result Std.U8) = .fail .integerOverflow := by
+     change UScalar.checked .U8 _ = _
+-    rw [UScalar.checked, dite_eq_right (Nat.not_lt.mpr h)]
++    rw [UScalar.checked_eq, dite_eq_right (Nat.not_lt.mpr h)]
+   simp [checked, increment, over]
+ 
+ @[expose] def permit : Std.U8 := ⟨1, by decide⟩
+diff --git a/tests/lean/LoopExits/Properties.lean b/tests/lean/LoopExits/Properties.lean
+index 3277327554da7c09202dcf2a68db0ce435cb56d6..d47efed8bfff692acaaa03c02a243faf4c9fcb16 100644
+--- a/tests/lean/LoopExits/Properties.lean
++++ b/tests/lean/LoopExits/Properties.lean
+@@ -1,5 +1,6 @@
+ module
+ public import LoopExits.LoopExits
++public import Aeneas.Bounded.ScalarLaws
+ 
+ @[expose] public section
+ open Aeneas.Bounded
+@@ -79,12 +80,12 @@ private theorem sum_result_unique {total finish r s}
+ private theorem add_ok (a b : Std.U8) (h : a.val + b.val < 256) :
+     (a + b : Result Std.U8) = .ok ⟨a.val + b.val, h⟩ := by
+   change UScalar.checked .U8 _ = _
+-  exact dite_eq_left h
++  exact (UScalar.checked_eq ..).trans (dite_eq_left h)
+ 
+ private theorem add_overflow (a b : Std.U8) (h : 256 ≤ a.val + b.val) :
+     (a + b : Result Std.U8) = .fail .integerOverflow := by
+   change UScalar.checked .U8 _ = _
+-  exact dite_eq_right (Nat.not_lt.mpr h)
++  exact (UScalar.checked_eq ..).trans (dite_eq_right (Nat.not_lt.mpr h))
+ 
+ /-- The final `next` counts as a step. This budget is a `Nat`, so the largest
+     modeled slice still has room for that step. -/

@@ -31,6 +31,7 @@ include $(PROJECT_ROOT)/make/rust.mk
 include $(PROJECT_ROOT)/make/buf.mk
 include $(PROJECT_ROOT)/make/aip.mk
 include $(PROJECT_ROOT)/make/fixtures.mk
+include $(PROJECT_ROOT)/make/toolchain.mk
 include $(PROJECT_ROOT)/make/proof.mk
 include $(PROJECT_ROOT)/make/spec.mk
 
@@ -39,7 +40,7 @@ include $(PROJECT_ROOT)/make/spec.mk
 .PHONY: all check release adopter fmt lint clean mostlyclean distclean
 all: proto-lint spec-check ## Build, lint and test Rust plus schema/AIP and spec checks.
 check: all proof ## Complete uninstalled verification, including the Lake proof build.
-release: check proof.checks ## Run all checks plus closed kernel-reduction checks.
+release: check toolchain.test proof.checks ## Run all checks plus backend tests and closed kernel-reduction checks.
 adopter: bin-run.tests.adopter ## Build and run the outside adopter example.
 fmt: go.fmt buf.format ## Format Go tooling and protobuf schemas (Rust fmt is included).
 lint: go.lint proto-lint ## Run Go and Rust lint checks plus Buf/api-linter (Rust clippy is included).

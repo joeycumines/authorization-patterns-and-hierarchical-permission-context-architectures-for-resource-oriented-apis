@@ -144,7 +144,7 @@ namespace shadowing, and Vec.insert.
 
 diff --git a/backends/lean/Aeneas/Bounded.lean b/backends/lean/Aeneas/Bounded.lean
 new file mode 100644
-index 00000000..de7b99ff
+index 0000000000000000000000000000000000000000..de7b99ff69b23c627fd3923f4e156df96ae5dbe1
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded.lean
 @@ -0,0 +1,36 @@
@@ -186,7 +186,7 @@ index 00000000..de7b99ff
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Array.lean b/backends/lean/Aeneas/Bounded/Array.lean
 new file mode 100644
-index 00000000..1af4f8f0
+index 0000000000000000000000000000000000000000..1af4f8f06ead85827b32e5c8ef271530d509e9f6
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Array.lean
 @@ -0,0 +1,25 @@
@@ -217,7 +217,7 @@ index 00000000..1af4f8f0
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Capacity.lean b/backends/lean/Aeneas/Bounded/Capacity.lean
 new file mode 100644
-index 00000000..6d9dccd1
+index 0000000000000000000000000000000000000000..6d9dccd1477374357a86a6951c0e00f581c5f324
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Capacity.lean
 @@ -0,0 +1,480 @@
@@ -703,7 +703,7 @@ index 00000000..6d9dccd1
 +end Aeneas.Bounded.Capacity
 diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
 new file mode 100644
-index 00000000..9ce84392
+index 0000000000000000000000000000000000000000..9ce8439295a340309f35de1cb2169357eee11bde
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
 @@ -0,0 +1,711 @@
@@ -1420,7 +1420,7 @@ index 00000000..9ce84392
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
 new file mode 100644
-index 00000000..1700b936
+index 0000000000000000000000000000000000000000..1700b936ae960a413cdc16f257948060678d1b63
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Collections.lean
 @@ -0,0 +1,167 @@
@@ -1593,7 +1593,7 @@ index 00000000..1700b936
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Discriminant.lean b/backends/lean/Aeneas/Bounded/Discriminant.lean
 new file mode 100644
-index 00000000..38fb6614
+index 0000000000000000000000000000000000000000..38fb6614fdf01afcaafd8cc4bcdc95a4b00107f1
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Discriminant.lean
 @@ -0,0 +1,35 @@
@@ -1634,7 +1634,7 @@ index 00000000..38fb6614
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Format.lean b/backends/lean/Aeneas/Bounded/Format.lean
 new file mode 100644
-index 00000000..19a88b67
+index 0000000000000000000000000000000000000000..19a88b67e766f776109ef3ddaa019fe02c093869
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Format.lean
 @@ -0,0 +1,54 @@
@@ -1694,7 +1694,7 @@ index 00000000..19a88b67
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/FormatLaws.lean b/backends/lean/Aeneas/Bounded/FormatLaws.lean
 new file mode 100644
-index 00000000..ccb0474d
+index 0000000000000000000000000000000000000000..ccb0474d1025d893329ca6e9092501e84a096a63
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/FormatLaws.lean
 @@ -0,0 +1,360 @@
@@ -2060,7 +2060,7 @@ index 00000000..ccb0474d
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Result.lean b/backends/lean/Aeneas/Bounded/Result.lean
 new file mode 100644
-index 00000000..2597b865
+index 0000000000000000000000000000000000000000..2597b865469bfb441565229e8a969bbb1c4e8b90
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Result.lean
 @@ -0,0 +1,117 @@
@@ -2183,7 +2183,7 @@ index 00000000..2597b865
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Scalar.lean b/backends/lean/Aeneas/Bounded/Scalar.lean
 new file mode 100644
-index 00000000..384d41ee
+index 0000000000000000000000000000000000000000..384d41ee9e1fecb63f64c8f79136b7000d99fb94
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Scalar.lean
 @@ -0,0 +1,138 @@
@@ -2327,7 +2327,7 @@ index 00000000..384d41ee
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/ScalarLaws.lean b/backends/lean/Aeneas/Bounded/ScalarLaws.lean
 new file mode 100644
-index 00000000..a7977cc0
+index 0000000000000000000000000000000000000000..a7977cc027ea4bc308d5fc0905886336e2788942
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/ScalarLaws.lean
 @@ -0,0 +1,671 @@
@@ -3004,7 +3004,7 @@ index 00000000..a7977cc0
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Simulation.lean b/backends/lean/Aeneas/Bounded/Simulation.lean
 new file mode 100644
-index 00000000..7ca5aaca
+index 0000000000000000000000000000000000000000..7ca5aaca9628ba40a42bc1555ddbd610182d658b
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Simulation.lean
 @@ -0,0 +1,297 @@
@@ -3307,7 +3307,7 @@ index 00000000..7ca5aaca
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Bounded/Slice.lean b/backends/lean/Aeneas/Bounded/Slice.lean
 new file mode 100644
-index 00000000..77874815
+index 0000000000000000000000000000000000000000..77874815b9ed55c56dae6d7c57024b67790cc4b9
 --- /dev/null
 +++ b/backends/lean/Aeneas/Bounded/Slice.lean
 @@ -0,0 +1,62 @@
@@ -3374,7 +3374,7 @@ index 00000000..77874815
 +
 +end Aeneas.Bounded
 diff --git a/backends/lean/Aeneas/Data/Discriminant.lean b/backends/lean/Aeneas/Data/Discriminant.lean
-index 6b9e1092..b24491e2 100644
+index 6b9e109296604e6807163d1f277190df561d74a7..b24491e290d308384c87e73bb54c7f383e0e82f6 100644
 --- a/backends/lean/Aeneas/Data/Discriminant.lean
 +++ b/backends/lean/Aeneas/Data/Discriminant.lean
 @@ -1,5 +1,5 @@
@@ -3493,7 +3493,7 @@ index 6b9e1092..b24491e2 100644
  of `Std.Discriminant`. If the list of values is not provided, we use values `0`, `1`, etc. -/
 diff --git a/backends/lean/Aeneas/Data/Discriminant/Generate.lean b/backends/lean/Aeneas/Data/Discriminant/Generate.lean
 new file mode 100644
-index 00000000..63d2f415
+index 0000000000000000000000000000000000000000..63d2f41545bc3b99419545e80f99d5917ee7db35
 --- /dev/null
 +++ b/backends/lean/Aeneas/Data/Discriminant/Generate.lean
 @@ -0,0 +1,72 @@
@@ -3570,7 +3570,7 @@ index 00000000..63d2f415
 +end Discriminant
 +end Aeneas
 diff --git a/backends/lean/Aeneas/Std/Alloc/Vec.lean b/backends/lean/Aeneas/Std/Alloc/Vec.lean
-index cddd2760..59c98ab9 100644
+index cddd2760a32173f20e802f4099dec0845ece1f20..59c98ab933d8e42c9075fc94ea6a035552b5cdf5 100644
 --- a/backends/lean/Aeneas/Std/Alloc/Vec.lean
 +++ b/backends/lean/Aeneas/Std/Alloc/Vec.lean
 @@ -178,23 +178,69 @@ theorem Vec.push_spec {α : Type u} (v : Vec α) (x : α) (h : v.val.length < Us
@@ -3653,7 +3653,7 @@ index cddd2760..59c98ab9 100644
  @[expose] def Vec.index_usize {α : Type u} (v: Vec α) (i: Usize) : Result α :=
    match v[i.val]? with
 diff --git a/charon-pin b/charon-pin
-index 07af3cbf..e264fdb2 100644
+index 07af3cbf20564981b8f042ec9867639128eb9813..e264fdb21112c54a7d0755886b5cf15803cdc8f9 100644
 --- a/charon-pin
 +++ b/charon-pin
 @@ -1,2 +1,2 @@
@@ -3661,7 +3661,7 @@ index 07af3cbf..e264fdb2 100644
 -bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9
 +e9543fedb57aa8b9ceb4d7547b93260482691c63
 diff --git a/flake.lock b/flake.lock
-index 08213491..05401aaf 100644
+index 08213491bb729b3775a5d0f59e4f527f662f773d..05401aaf8330e5a214cfb653ec9422f9c2e85e53 100644
 --- a/flake.lock
 +++ b/flake.lock
 @@ -11,11 +11,11 @@
@@ -3680,7 +3680,7 @@ index 08213491..05401aaf 100644
        },
        "original": {
 diff --git a/src/Config.ml b/src/Config.ml
-index 87e3469c..d6b18991 100644
+index 87e3469ce27d0079482fbe563c76f67d6491e636..d6b18991e330b1428ea25f5c4ffd9eee343c9418 100644
 --- a/src/Config.ml
 +++ b/src/Config.ml
 @@ -601,6 +601,10 @@ let method_names_in_impl_namespace = ref false
@@ -3695,7 +3695,7 @@ index 87e3469c..d6b18991 100644
      the model of the trait declaration (its builtin info).
  
 diff --git a/src/Main.ml b/src/Main.ml
-index fb447054..32b5dde8 100644
+index fb4470542b8ef5df0bb5753e97de3c04a5f9f4dc..32b5dde8c51e6927f22236d43fd5e4f0dc1616fe 100644
 --- a/src/Main.ml
 +++ b/src/Main.ml
 @@ -227,6 +227,10 @@ let () =
@@ -3810,7 +3810,7 @@ index fb447054..32b5dde8 100644
          log#lwarning
            (lazy
 diff --git a/src/PrePasses.ml b/src/PrePasses.ml
-index 115262aa..7cefef03 100644
+index 115262aab2bacb15e33f83237463acce4f4b9a2f..7cefef03e378751e9c73432c94dc5a4fd2c41a0c 100644
 --- a/src/PrePasses.ml
 +++ b/src/PrePasses.ml
 @@ -523,11 +523,76 @@ let update_loops (crate : crate) (f : fun_decl) : fun_decl =
@@ -3967,7 +3967,7 @@ index 115262aa..7cefef03 100644
          [%cassert] span (i = 0) "Breaks to outer loops are not supported yet";
          super#visit_Break depth i
 diff --git a/src/Translate.ml b/src/Translate.ml
-index d6ec22d4..cee706b1 100644
+index d6ec22d4604dc17d8534d864d631e49f5ec91afa..cee706b1101b13afeb6b6616050bb3e507186892 100644
 --- a/src/Translate.ml
 +++ b/src/Translate.ml
 @@ -818,6 +818,9 @@ let export_types_group (fmt : Format.formatter) (config : gen_config)
@@ -4076,7 +4076,7 @@ index d6ec22d4..cee706b1 100644
      match Config.backend () with
      | FStar -> "."
 diff --git a/src/extract/Extract.ml b/src/extract/Extract.ml
-index bc1e79df..c93873d5 100644
+index bc1e79df82bad6f31b7b7513ad09164b9fa34836..c93873d582c87aaacbbdcaa890f3d731f0ec0d66 100644
 --- a/src/extract/Extract.ml
 +++ b/src/extract/Extract.ml
 @@ -765,8 +765,20 @@ and extract_App (span : Meta.span) (ctx : extraction_ctx) (fmt : F.formatter)
@@ -4111,7 +4111,7 @@ index bc1e79df..c93873d5 100644
        | None -> []
        | Some (_, false) -> [ "rust_loop" ]
 diff --git a/src/extract/ExtractBase.ml b/src/extract/ExtractBase.ml
-index 977bbd8a..f587afbc 100644
+index 977bbd8af563e56a06437fa4e292771159b74ce7..f587afbcd31b5a5cac4991984c978b2b1897a1e2 100644
 --- a/src/extract/ExtractBase.ml
 +++ b/src/extract/ExtractBase.ml
 @@ -580,6 +580,9 @@ type extraction_ctx = {
@@ -4180,7 +4180,7 @@ index 977bbd8a..f587afbc 100644
      (ctx : extraction_ctx) : extraction_ctx =
    let names_maps = ctx.names_maps in
 diff --git a/src/extract/ExtractBuiltin.ml b/src/extract/ExtractBuiltin.ml
-index 8d959753..d59231d7 100644
+index 8d959753f8ef73467971f2c6a61ebf82cd5aeef8..d59231d7f968a6a9ff65e3603ecc2df1ca763061 100644
 --- a/src/extract/ExtractBuiltin.ml
 +++ b/src/extract/ExtractBuiltin.ml
 @@ -877,7 +877,27 @@ let mk_builtin_funs () : (pattern * Pure.builtin_fun_info) list =
@@ -4213,7 +4213,7 @@ index 8d959753..d59231d7 100644
  let builtin_funs : unit -> (pattern * Pure.builtin_fun_info) list =
    (* We need to take into account the default trait methods *)
 diff --git a/src/extract/ExtractBuiltinLean.ml b/src/extract/ExtractBuiltinLean.ml
-index 11545ae4..f8f82da1 100644
+index 11545ae476ff5ade583f99ce8c08b273f80aaaef..f8f82da1f9677d53e21a96819e35889955400a3b 100644
 --- a/src/extract/ExtractBuiltinLean.ml
 +++ b/src/extract/ExtractBuiltinLean.ml
 @@ -230,9 +230,9 @@ let lean_builtin_funs =
@@ -4399,7 +4399,7 @@ index 11545ae4..f8f82da1 100644
        "alloc.vec.Vec.IndexMut"
        ~keep_params:(Some [ true; true; false; true ]);
 diff --git a/src/extract/ExtractTypes.ml b/src/extract/ExtractTypes.ml
-index b4a90513..29c53e76 100644
+index b4a9051350a0c90af8573c7fbd11653c027d2104..29c53e768576bf80f0594e8c446e67afaea38d6b 100644
 --- a/src/extract/ExtractTypes.ml
 +++ b/src/extract/ExtractTypes.ml
 @@ -18,13 +18,28 @@ let extract_pure_string (fmt : F.formatter) (s : string) : unit =
@@ -4501,7 +4501,7 @@ index b4a90513..29c53e76 100644
                   (List.map
                      (fun (v : variant) -> string_of_int v.discriminant)
 diff --git a/src/interp/InterpStatements.ml b/src/interp/InterpStatements.ml
-index ccbec4a0..a8e79d64 100644
+index ccbec4a04b184838f97196112513fb0072342a1b..a8e79d64b6ab358157e859db39aa87b80a4fcf65 100644
 --- a/src/interp/InterpStatements.ml
 +++ b/src/interp/InterpStatements.ml
 @@ -630,11 +630,42 @@ let eval_global_as_fresh_symbolic_value (span : Meta.span)
@@ -4554,14 +4554,14 @@ index ccbec4a0..a8e79d64 100644
  
 diff --git a/tests/lean/BorrowedArrays.lean b/tests/lean/BorrowedArrays.lean
 new file mode 100644
-index 00000000..bca91b85
+index 0000000000000000000000000000000000000000..bca91b8570b24e6cae94564796cfa237cbb467c0
 --- /dev/null
 +++ b/tests/lean/BorrowedArrays.lean
 @@ -0,0 +1 @@
 +import BorrowedArrays.Properties
 diff --git a/tests/lean/BorrowedArrays/BorrowedArrays.lean b/tests/lean/BorrowedArrays/BorrowedArrays.lean
 new file mode 100644
-index 00000000..ecc37ec4
+index 0000000000000000000000000000000000000000..ecc37ec43827b1a029910211cfde3602666d0205
 --- /dev/null
 +++ b/tests/lean/BorrowedArrays/BorrowedArrays.lean
 @@ -0,0 +1,36 @@
@@ -4603,7 +4603,7 @@ index 00000000..ecc37ec4
 +end borrowed_arrays
 diff --git a/tests/lean/BorrowedArrays/Properties.lean b/tests/lean/BorrowedArrays/Properties.lean
 new file mode 100644
-index 00000000..ba62b465
+index 0000000000000000000000000000000000000000..ba62b4651d267502919883bebda92c24f95aad69
 --- /dev/null
 +++ b/tests/lean/BorrowedArrays/Properties.lean
 @@ -0,0 +1,16 @@
@@ -4625,14 +4625,14 @@ index 00000000..ba62b465
 +end borrowed_arrays
 diff --git a/tests/lean/Bounded.lean b/tests/lean/Bounded.lean
 new file mode 100644
-index 00000000..0ee0269d
+index 0000000000000000000000000000000000000000..0ee0269de3a1416464cb1e24b3916a7a87fa2931
 --- /dev/null
 +++ b/tests/lean/Bounded.lean
 @@ -0,0 +1 @@
 +import Bounded.Properties
 diff --git a/tests/lean/Bounded/Bounded.lean b/tests/lean/Bounded/Bounded.lean
 new file mode 100644
-index 00000000..98446fff
+index 0000000000000000000000000000000000000000..98446fff68b472d51e74ccaa4cfce231680f2753
 --- /dev/null
 +++ b/tests/lean/Bounded/Bounded.lean
 @@ -0,0 +1,85 @@
@@ -4723,7 +4723,7 @@ index 00000000..98446fff
 +end bounded
 diff --git a/tests/lean/Bounded/Properties.lean b/tests/lean/Bounded/Properties.lean
 new file mode 100644
-index 00000000..d5e25f1d
+index 0000000000000000000000000000000000000000..d5e25f1d22cd9d4d35425a03338228f2a0161fa9
 --- /dev/null
 +++ b/tests/lean/Bounded/Properties.lean
 @@ -0,0 +1,95 @@
@@ -4824,14 +4824,14 @@ index 00000000..d5e25f1d
 +end bounded
 diff --git a/tests/lean/BoundedSlices.lean b/tests/lean/BoundedSlices.lean
 new file mode 100644
-index 00000000..9f0e144b
+index 0000000000000000000000000000000000000000..9f0e144b6466cef23db1570dd7fea39efc415cae
 --- /dev/null
 +++ b/tests/lean/BoundedSlices.lean
 @@ -0,0 +1 @@
 +import BoundedSlices.Properties
 diff --git a/tests/lean/BoundedSlices/BoundedSlices.lean b/tests/lean/BoundedSlices/BoundedSlices.lean
 new file mode 100644
-index 00000000..ea04f22f
+index 0000000000000000000000000000000000000000..ea04f22f80b782951c2f16da116ab9d0e43e09ad
 --- /dev/null
 +++ b/tests/lean/BoundedSlices/BoundedSlices.lean
 @@ -0,0 +1,97 @@
@@ -4934,7 +4934,7 @@ index 00000000..ea04f22f
 +end bounded_slices
 diff --git a/tests/lean/BoundedSlices/Properties.lean b/tests/lean/BoundedSlices/Properties.lean
 new file mode 100644
-index 00000000..aec5afb9
+index 0000000000000000000000000000000000000000..aec5afb9ed8706f06c6cc9e43e80af3f5956ed88
 --- /dev/null
 +++ b/tests/lean/BoundedSlices/Properties.lean
 @@ -0,0 +1,450 @@
@@ -5390,14 +5390,14 @@ index 00000000..aec5afb9
 +end bounded_slices
 diff --git a/tests/lean/LoopExits.lean b/tests/lean/LoopExits.lean
 new file mode 100644
-index 00000000..2dcfe42c
+index 0000000000000000000000000000000000000000..2dcfe42cb6b0ca9ff8022fafd22eef544a36614f
 --- /dev/null
 +++ b/tests/lean/LoopExits.lean
 @@ -0,0 +1 @@
 +import LoopExits.Properties
 diff --git a/tests/lean/LoopExits/LoopExits.lean b/tests/lean/LoopExits/LoopExits.lean
 new file mode 100644
-index 00000000..fb3c4458
+index 0000000000000000000000000000000000000000..fb3c4458e7e00cbb740a5827d8cea4dfd249565a
 --- /dev/null
 +++ b/tests/lean/LoopExits/LoopExits.lean
 @@ -0,0 +1,83 @@
@@ -5486,7 +5486,7 @@ index 00000000..fb3c4458
 +end loop_exits
 diff --git a/tests/lean/LoopExits/Properties.lean b/tests/lean/LoopExits/Properties.lean
 new file mode 100644
-index 00000000..32773275
+index 0000000000000000000000000000000000000000..3277327554da7c09202dcf2a68db0ce435cb56d6
 --- /dev/null
 +++ b/tests/lean/LoopExits/Properties.lean
 @@ -0,0 +1,389 @@
@@ -5881,14 +5881,14 @@ index 00000000..32773275
 +#print axioms loop_exits.first_nonzero_skips_fallback
 diff --git a/tests/lean/LoopPrefix.lean b/tests/lean/LoopPrefix.lean
 new file mode 100644
-index 00000000..ef0c9fc1
+index 0000000000000000000000000000000000000000..ef0c9fc18974427a0996accc3291833b798543e4
 --- /dev/null
 +++ b/tests/lean/LoopPrefix.lean
 @@ -0,0 +1 @@
 +import LoopPrefix.Properties
 diff --git a/tests/lean/LoopPrefix/LoopPrefix.lean b/tests/lean/LoopPrefix/LoopPrefix.lean
 new file mode 100644
-index 00000000..7b6ee30e
+index 0000000000000000000000000000000000000000..7b6ee30ec87065ca1dc2e64c2ca577f66a78b849
 --- /dev/null
 +++ b/tests/lean/LoopPrefix/LoopPrefix.lean
 @@ -0,0 +1,84 @@
@@ -5978,7 +5978,7 @@ index 00000000..7b6ee30e
 +end loop_prefix
 diff --git a/tests/lean/LoopPrefix/Properties.lean b/tests/lean/LoopPrefix/Properties.lean
 new file mode 100644
-index 00000000..41ae99ad
+index 0000000000000000000000000000000000000000..41ae99ad9596fe1a19a9aea4b5de48a087c121ee
 --- /dev/null
 +++ b/tests/lean/LoopPrefix/Properties.lean
 @@ -0,0 +1,160 @@
@@ -6144,7 +6144,7 @@ index 00000000..41ae99ad
 +end loop_prefix
 diff --git a/tests/lean/NamespaceHead.lean b/tests/lean/NamespaceHead.lean
 new file mode 100644
-index 00000000..df5bbd07
+index 0000000000000000000000000000000000000000..df5bbd0795fe5aa6ce262dfa66803622feb1eaec
 --- /dev/null
 +++ b/tests/lean/NamespaceHead.lean
 @@ -0,0 +1,50 @@
@@ -6200,14 +6200,14 @@ index 00000000..df5bbd07
 +end namespace_head
 diff --git a/tests/lean/VecInsert.lean b/tests/lean/VecInsert.lean
 new file mode 100644
-index 00000000..e6494bda
+index 0000000000000000000000000000000000000000..e6494bda39c22d39abf0e9c40018634110401342
 --- /dev/null
 +++ b/tests/lean/VecInsert.lean
 @@ -0,0 +1 @@
 +import VecInsert.Properties
 diff --git a/tests/lean/VecInsert/Properties.lean b/tests/lean/VecInsert/Properties.lean
 new file mode 100644
-index 00000000..80a3ba3a
+index 0000000000000000000000000000000000000000..80a3ba3a5e4c073174702c31bac6d9d8b140016e
 --- /dev/null
 +++ b/tests/lean/VecInsert/Properties.lean
 @@ -0,0 +1,73 @@
@@ -6286,7 +6286,7 @@ index 00000000..80a3ba3a
 +end vec_insert
 diff --git a/tests/lean/VecInsert/VecInsert.lean b/tests/lean/VecInsert/VecInsert.lean
 new file mode 100644
-index 00000000..be3037f7
+index 0000000000000000000000000000000000000000..be3037f718f9da93011d026ef5a16739932e8a0a
 --- /dev/null
 +++ b/tests/lean/VecInsert/VecInsert.lean
 @@ -0,0 +1,121 @@
@@ -6412,7 +6412,7 @@ index 00000000..be3037f7
 +
 +end vec_insert
 diff --git a/tests/lean/lakefile.lean b/tests/lean/lakefile.lean
-index 2e5cb57e..d98efa7e 100644
+index 2e5cb57e862f3c1e4dd57608ef5edf8a522d7ad2..d98efa7e01eb772ba3211d698f704b5861605bc8 100644
 --- a/tests/lean/lakefile.lean
 +++ b/tests/lean/lakefile.lean
 @@ -22,6 +22,9 @@ package «tests» {}
@@ -6451,7 +6451,7 @@ index 2e5cb57e..d98efa7e 100644
  @[default_target] lean_lib VecMethods
 diff --git a/tests/src/borrowed-arrays.rs b/tests/src/borrowed-arrays.rs
 new file mode 100644
-index 00000000..57403619
+index 0000000000000000000000000000000000000000..57403619b035768f6ee94dbc9c7056bcce4070bd
 --- /dev/null
 +++ b/tests/src/borrowed-arrays.rs
 @@ -0,0 +1,25 @@
@@ -6482,7 +6482,7 @@ index 00000000..57403619
 +}
 diff --git a/tests/src/bounded-slices.rs b/tests/src/bounded-slices.rs
 new file mode 100644
-index 00000000..cac06546
+index 0000000000000000000000000000000000000000..cac0654601bf5dde3f62abf9ab4ed4e4914fcbba
 --- /dev/null
 +++ b/tests/src/bounded-slices.rs
 @@ -0,0 +1,70 @@
@@ -6558,7 +6558,7 @@ index 00000000..cac06546
 +}
 diff --git a/tests/src/bounded.rs b/tests/src/bounded.rs
 new file mode 100644
-index 00000000..0b5f4f1b
+index 0000000000000000000000000000000000000000..0b5f4f1bf96fbe5dc49edb1cfb13672901884595
 --- /dev/null
 +++ b/tests/src/bounded.rs
 @@ -0,0 +1,70 @@
@@ -6634,7 +6634,7 @@ index 00000000..0b5f4f1b
 +}
 diff --git a/tests/src/loop-exits.rs b/tests/src/loop-exits.rs
 new file mode 100644
-index 00000000..e51b7ae3
+index 0000000000000000000000000000000000000000..e51b7ae3f173dc816a6486cf34e3379e53f38440
 --- /dev/null
 +++ b/tests/src/loop-exits.rs
 @@ -0,0 +1,49 @@
@@ -6689,7 +6689,7 @@ index 00000000..e51b7ae3
 +}
 diff --git a/tests/src/loop-prefix.rs b/tests/src/loop-prefix.rs
 new file mode 100644
-index 00000000..d7a8a339
+index 0000000000000000000000000000000000000000..d7a8a339138dfa49be3eb9a3dc1ad67714212ea3
 --- /dev/null
 +++ b/tests/src/loop-prefix.rs
 @@ -0,0 +1,39 @@
@@ -6734,7 +6734,7 @@ index 00000000..d7a8a339
 +}
 diff --git a/tests/src/namespace-head.rs b/tests/src/namespace-head.rs
 new file mode 100644
-index 00000000..5c64dd5b
+index 0000000000000000000000000000000000000000..5c64dd5b3fe326ed739675ffd93ac2612a3ea57f
 --- /dev/null
 +++ b/tests/src/namespace-head.rs
 @@ -0,0 +1,24 @@
@@ -6764,7 +6764,7 @@ index 00000000..5c64dd5b
 +}
 diff --git a/tests/src/vec-insert.rs b/tests/src/vec-insert.rs
 new file mode 100644
-index 00000000..02703e8b
+index 0000000000000000000000000000000000000000..02703e8ba9b86428bcc9e03cb41c60a29f19f5c5
 --- /dev/null
 +++ b/tests/src/vec-insert.rs
 @@ -0,0 +1,80 @@
@@ -6848,6 +6848,3 @@ index 00000000..02703e8b
 +        assert!(std::panic::catch_unwind(move || insert_at(&mut v, usize::MAX, ())).is_err());
 +    }
 +}
--- 
-2.56.1
-

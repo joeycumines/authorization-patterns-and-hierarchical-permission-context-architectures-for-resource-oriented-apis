@@ -42,6 +42,12 @@
   flags or the pinned translators invalidates the translation and all
   downstream proof and reduction evidence.
 
+- Choose limits for adopters alone: high enough never to get in their way.
+  Every input within them must reduce in the kernel. When one does not, fix the
+  Rust, the library model or the translator; never lower a limit, or narrow an
+  input or a claim, to make reduction or a proof succeed. Asymptotic cost is not
+  a concern in itself, so optimize only what makes a real difference to these.
+
 ## Build and verification
 
 - GNU Make 4.x (`gmake` on macOS) is the authoritative build, verification and
@@ -99,8 +105,10 @@
   commits; cite the spec clause, invariant, behavior or commit instead.
 - Keep probes, experiment notes, progress inventories and other session scratch
   work out of tracked repository files, and keep generated outputs and build
-  products untracked. Do not modify Git history, branches, tags or toolchain
-  submodules unless the user directs it.
+  products untracked. Do not modify Git history, branches or tags unless the
+  user directs it.
+- Modify the toolchain submodules only when the change makes sense in its own
+  right and would be suitable to raise as a pull request there.
 - Claims such as "proven", "verified", "covered" or "supported" in docs,
   comments or reports must reflect what is reproducible right now against the
   current Rust source, fresh extraction and proofs. State what was run and what

@@ -1,3 +1,63 @@
+From 448b26f4234242a0342e598b26e08445af94d5b5 Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Tue, 22 Dec 2026 19:01:30 +1000
+Subject: [PATCH] Add bounded strings and skew-list slice storage
+
+Expand the bounded Lean backend with UTF-8 string support, slice
+membership, Default, and persistent skew binary random-access storage
+for slices and vectors.
+
+Slice and Vec metadata previously kept a plain reverse list, forcing
+forward list materialization or linear traversal when querying lengths
+or updating elements between pushes. Replace ReverseView's reverse list
+with a canonical skew binary random-access list (Aeneas.Bounded.Skew)
+and a cached length so pushes, pops, point updates, lookups, and slice
+windows avoid rebuilding the forward list. Also force UScalar.checked
+on Nat to avoid accumulating deep suspended projections in loops, and
+prove structural height and block-count bounds for 64-bit usize limits.
+
+Add a bounded byte-backed model for alloc::string::String and str
+operations (UTF-8 validation with original-buffer error retention,
+split_at, push_str, equality, views, Display, Error, and FromStr) along
+with core::default::Default and order-preserving slice::contains with
+specification proofs. Wire these types, traits, and functions into
+ExtractBuiltin for -lean-bounded mode, omit tactic-backend global_simps
+attributes on bounded constants in Extract, and add the BoundedStrings
+test suite and reduction regressions.
+---
+ backends/lean/Aeneas/Bounded.lean             |  28 ++
+ backends/lean/Aeneas/Bounded/Array.lean       |   8 +-
+ .../lean/Aeneas/Bounded/CollectionLaws.lean   |  32 +-
+ backends/lean/Aeneas/Bounded/Collections.lean | 116 ++++--
+ backends/lean/Aeneas/Bounded/Membership.lean  |  90 +++++
+ backends/lean/Aeneas/Bounded/Reduction.lean   |  20 +-
+ backends/lean/Aeneas/Bounded/Scalar.lean      |   9 +-
+ backends/lean/Aeneas/Bounded/ScalarLaws.lean  |  16 +-
+ backends/lean/Aeneas/Bounded/Skew.lean        | 161 ++++++++
+ backends/lean/Aeneas/Bounded/SkewLaws.lean    | 126 +++++++
+ backends/lean/Aeneas/Bounded/Slice.lean       |  25 +-
+ backends/lean/Aeneas/Bounded/String.lean      | 119 ++++++
+ backends/lean/Aeneas/Bounded/StringLaws.lean  | 351 ++++++++++++++++++
+ src/extract/Extract.ml                        |   5 +-
+ src/extract/ExtractBuiltin.ml                 | 119 +++++-
+ tests/lean/BoundedSlices/Properties.lean      |  20 +-
+ tests/lean/BoundedStrings.lean                |   1 +
+ tests/lean/BoundedStrings/BoundedStrings.lean | 313 ++++++++++++++++
+ tests/lean/BoundedStrings/Properties.lean     | 119 ++++++
+ tests/lean/LoopPrefix/Properties.lean         |  32 +-
+ tests/lean/lakefile.lean                      |   1 +
+ tests/src/bounded-strings.rs                  | 147 ++++++++
+ 22 files changed, 1743 insertions(+), 115 deletions(-)
+ create mode 100644 backends/lean/Aeneas/Bounded/Membership.lean
+ create mode 100644 backends/lean/Aeneas/Bounded/Skew.lean
+ create mode 100644 backends/lean/Aeneas/Bounded/SkewLaws.lean
+ create mode 100644 backends/lean/Aeneas/Bounded/String.lean
+ create mode 100644 backends/lean/Aeneas/Bounded/StringLaws.lean
+ create mode 100644 tests/lean/BoundedStrings.lean
+ create mode 100644 tests/lean/BoundedStrings/BoundedStrings.lean
+ create mode 100644 tests/lean/BoundedStrings/Properties.lean
+ create mode 100644 tests/src/bounded-strings.rs
+
 diff --git a/backends/lean/Aeneas/Bounded.lean b/backends/lean/Aeneas/Bounded.lean
 index de7b99ff69b23c627fd3923f4e156df96ae5dbe1..68695bbe24caf01b06bcdc25d8c99913f13e4203 100644
 --- a/backends/lean/Aeneas/Bounded.lean

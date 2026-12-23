@@ -1,34 +1,23 @@
 # make/proof.mk: clean Rust -> Charon LLBC -> Aeneas Lean extraction,
 # Lake builds and closed kernel-reduction checks. GNU Make owns caching,
 # freshness, validation and orchestration; no ad hoc shell scripts are used.
+# The pinned translators and their checks are in make/toolchain.mk.
 
 PROOF_DIR ?= $(PROJECT_ROOT)/proof
 PROOF_LAKE_DIR ?= $(PROOF_DIR)/.lake
 PROOF_TRANSLATION ?= $(PROOF_LAKE_DIR)/translation
 PROOF_GENERATED ?= $(PROOF_TRANSLATION)/Generated.lean
 LEAN ?= lake
-
-PROOF_RUST_TOOLCHAIN ?= nightly-2026-11-25
-PROOF_RUSTC_HASH ?= 739adecd444342128b4ef32cbbd8352856cb1651
-PROOF_TARGET ?= aarch64-apple-darwin
 PROOF_CARGO_OFFLINE ?= true
 
-TOOLCHAIN_AENEAS_DIR ?= $(PROJECT_ROOT)/toolchain/aeneas
-TOOLCHAIN_CHARON_DIR ?= $(PROJECT_ROOT)/toolchain/charon
-AENEAS ?= $(TOOLCHAIN_AENEAS_DIR)/bin/aeneas
-CHARON ?= $(TOOLCHAIN_CHARON_DIR)/bin/charon
-CHARON_DRIVER ?= $(TOOLCHAIN_CHARON_DIR)/bin/charon-driver
-PATCHES_DIR ?= $(PROJECT_ROOT)/toolchain/patches
-
 PROOF_RUST_SOURCES := $(shell find "$(PROJECT_ROOT)/src" -type f -name '*.rs' | sort)
-PROOF_PATCH_FILES := $(wildcard $(PATCHES_DIR)/*.patch)
 PROOF_EXTRACT_INPUTS := \
 	$(PROJECT_ROOT)/Cargo.toml $(PROJECT_ROOT)/Cargo.lock \
 	$(PROOF_RUST_SOURCES) \
 	$(PROOF_DIR)/inputs.py $(PROOF_DIR)/layouts.rs \
 	$(AENEAS) $(CHARON) $(CHARON_DRIVER) \
 	$(TOOLCHAIN_AENEAS_DIR)/charon-pin $(TOOLCHAIN_AENEAS_DIR)/flake.lock \
-	$(PROOF_PATCH_FILES)
+	$(TOOLCHAIN_PATCH_FILES)
 
 PROOF_LAKE_FLAGS ?= -R --no-cache --rehash --wfail
 PROOF_ENV ?= CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1 LEAN_NUM_THREADS=1
@@ -50,85 +39,7 @@ PROOF_CHECK_DEPS := $(PROOF_DIR)/Suite.lean $(wildcard $(PROOF_DIR)/Suite/*.lean
 	$(addprefix $(PROOF_DIR)/AuthzProof/,KernelReduction.lean ComputationAudit.lean ArchetypeSummary.lean) \
 	$(wildcard $(PROJECT_ROOT)/tests/fixtures/*.pb)
 
-##@ Proof and Toolchain Targets
-
-.PHONY: toolchain.check toolchain.build toolchain.charon toolchain.aeneas
-toolchain.check: ## Verify pinned translator gitlinks, patches and built binaries.
-	@set -euo pipefail; \
-	cd "$(PROJECT_ROOT)"; \
-	aeneas=toolchain/aeneas; \
-	charon=toolchain/charon; \
-	strip_signature() { sed '$$d' | sed '$$d'; }; \
-	same_patch() { \
-		[ "$$(git -C "$$1" format-patch -1 --stdout "$$2" | strip_signature)" = \
-		  "$$(strip_signature < "$$3")" ]; \
-	}; \
-	for repo in "$$aeneas" "$$charon"; do \
-		test -f "$$repo/.git"; \
-		test "$$(git -C "$$repo" rev-parse HEAD)" = "$$(git rev-parse ":$$repo")" || { \
-			printf 'Initialize %s at its pinned gitlink\n' "$$repo" >&2; exit 1; }; \
-		test -z "$$(git -C "$$repo" status --porcelain)" || { \
-			printf 'Unexpected local changes in %s\n' "$$repo" >&2; exit 1; }; \
-	done; \
-	pin="$$(tail -n 1 "$$aeneas/charon-pin")"; \
-	test "$$pin" = "$$(jq -er '.nodes.charon.locked.rev' "$$aeneas/flake.lock")" || { \
-		printf 'Charon pin/lock mismatch\n' >&2; exit 1; }; \
-	charon_head="$$(git -C "$$charon" rev-parse HEAD)"; \
-	git -C "$$charon" merge-base --is-ancestor "$$pin" "$$charon_head"; \
-	git -C "$$charon" diff --quiet "$$pin" "$$charon_head" -- . ':!charon/tests' || { \
-		printf 'Charon pin/gitlink mismatch\n' >&2; exit 1; }; \
-	test "$$(git -C "$$charon" rev-parse "$$pin^")" = "a6031c2cc17e5e9612bcaa7257c715e2d3d49a61" || { \
-		printf 'Charon local delta is not on the declared upstream base\n' >&2; exit 1; }; \
-	same_patch "$$charon" "$$pin" "toolchain/patches/charon-e9543fedb-borrowed-arrays.patch" || { \
-		printf 'Charon local delta differs from toolchain/patches\n' >&2; exit 1; }; \
-	test "$$(git -C "$$aeneas" rev-parse HEAD^^^)" = "a0bd042e31e1cbdf12cac376b204619612fd403a" || { \
-		printf 'Unexpected Aeneas reduction patch base\n' >&2; exit 1; }; \
-	same_patch "$$aeneas" HEAD^^^ "toolchain/patches/aeneas-a0bd042e-lean-bounded.patch" || { \
-		printf 'Aeneas local delta differs from toolchain/patches\n' >&2; exit 1; }; \
-	same_patch "$$aeneas" HEAD^^ "toolchain/patches/aeneas-reduction-scale.patch" || { \
-		printf 'Aeneas reduction delta differs from toolchain/patches\n' >&2; exit 1; }; \
-	test "$$(git -C "$$aeneas" rev-parse HEAD^)" = "2e0d312ad2d6d9a2e117da788d29bc75bbd3f60a" || { \
-		printf 'Unexpected Aeneas stack reduction patch base\n' >&2; exit 1; }; \
-	same_patch "$$aeneas" HEAD^ "toolchain/patches/aeneas-stack-reduction.patch" || { \
-		printf 'Aeneas stack reduction delta differs from toolchain/patches\n' >&2; exit 1; }; \
-	test "$$(git -C "$$aeneas" rev-parse HEAD)" = "448b26f4234242a0342e598b26e08445af94d5b5" || { \
-		printf 'Unexpected Aeneas bounded string patch base\n' >&2; exit 1; }; \
-	git -C "$$aeneas" diff --full-index --no-renames HEAD^ HEAD | \
-		cmp - toolchain/patches/aeneas-bounded-collections.patch || { \
-		printf 'Aeneas bounded string delta differs from toolchain/patches\n' >&2; exit 1; }; \
-	test "$$aeneas/src/charon" -ef "$$charon" || { \
-		printf 'Link toolchain/aeneas/charon to ../charon\n' >&2; exit 1; }; \
-	cmp "$(CHARON)" "$$charon/charon/target/release/charon"; \
-	cmp "$(CHARON_DRIVER)" "$$charon/charon/target/release/charon-driver"; \
-	cmp "$(AENEAS)" "$$aeneas/src/_build/default/main.exe"; \
-	test "$$("$(CHARON)" version)" = "0.1.343 ($$charon_head)" || { \
-		printf 'Wrong Charon build\n' >&2; exit 1; }; \
-	test "$$("$(CHARON)" toolchain-version)" = "$(PROOF_RUST_TOOLCHAIN)" || { \
-		printf 'Wrong Rust toolchain for Charon\n' >&2; exit 1; }; \
-	test "$$("$(AENEAS)" -version)" = "aeneas $$(git -C "$$aeneas" describe --always --dirty)" || { \
-		printf 'Rebuild Aeneas from this checkout\n' >&2; exit 1; }; \
-	compiler="$$(rustup run "$(PROOF_RUST_TOOLCHAIN)" rustc -vV)"; \
-	printf '%s\n' "$$compiler" | grep -qx 'commit-hash: $(PROOF_RUSTC_HASH)' || { \
-		printf 'Wrong rustc build\n' >&2; exit 1; }; \
-	target="$$(printf '%s\n' "$$compiler" | sed -n 's/^host: //p')"; \
-	test "$$target" = "$(PROOF_TARGET)" || { \
-		printf 'Review the target model before changing targets\n' >&2; exit 1; }; \
-	printf '%s\n' '#include <mach/vm_param.h>' \
-		'_Static_assert(MACH_VM_MAX_ADDRESS_RAW == 0x00007FFFFE000000ULL, "Review user address limit");' | \
-		xcrun clang -arch arm64 -x c -fsyntax-only - || { \
-		printf 'Unexpected Darwin user address space\n' >&2; exit 1; }; \
-	printf 'toolchain verified: Aeneas %s, Charon %s, Rust %s\n' \
-		"$$(git -C "$$aeneas" describe --always)" "$$charon_head" "$(PROOF_RUST_TOOLCHAIN)"
-
-toolchain.charon: ## Rebuild pinned Charon from source.
-	cd "$(TOOLCHAIN_CHARON_DIR)/charon" && \
-		RUSTUP_TOOLCHAIN="$(PROOF_RUST_TOOLCHAIN)" cargo build --locked --release --bin charon --bin charon-driver && \
-		cp target/release/charon target/release/charon-driver ../bin/
-
-toolchain.aeneas: ## Rebuild pinned Aeneas from source using the active opam switch.
-	cd "$(TOOLCHAIN_AENEAS_DIR)" && opam exec -- gmake build
-
-toolchain.build: toolchain.charon toolchain.aeneas ## Rebuild both pinned translators.
+##@ Proof Targets
 
 $(PROOF_GENERATED): $(PROOF_EXTRACT_INPUTS) | toolchain.check
 	@set -euo pipefail; \
@@ -161,7 +72,7 @@ $(PROOF_GENERATED): $(PROOF_EXTRACT_INPUTS) | toolchain.check
 	"$(CHARON)" cargo --sysroot "$$sysroot" --preset aeneas --error-on-warnings \
 		--no-dedup-serialized-ast --dest-file "$$tmp/authz.llbc" -- \
 		--locked --offline --lib --target "$(PROOF_TARGET)" --profile dev -v; \
-	jq -e --arg target "$(PROOF_TARGET)" '.has_errors == false and .charon_version == "0.1.343" and .translated.crate_name == "authz" and .translated.preset == "Aeneas" and [.translated.target_information[].key] == [$$target] and (.translated.target_information[0].value | .target_pointer_size == 8 and .is_little_endian and .panic_strategy == "Unwind") and .translated.runtime_checks == {overflow_checks: true, ub_checks: true, contract_checks: false}' "$$tmp/authz.llbc" >/dev/null || { printf 'Incomplete or mismatched LLBC\n' >&2; exit 1; }; \
+	jq -e --arg target "$(PROOF_TARGET)" '.has_errors == false and .charon_version == "$(CHARON_VERSION)" and .translated.crate_name == "authz" and .translated.preset == "Aeneas" and [.translated.target_information[].key] == [$$target] and (.translated.target_information[0].value | .target_pointer_size == 8 and .is_little_endian and .panic_strategy == "Unwind") and .translated.runtime_checks == {overflow_checks: true, ub_checks: true, contract_checks: false}' "$$tmp/authz.llbc" >/dev/null || { printf 'Incomplete or mismatched LLBC\n' >&2; exit 1; }; \
 	"$(AENEAS)" -backend lean -lean-bounded -sequential -emit-json -print-error-emitters \
 		-warnings-as-errors -dest "$$tmp" "$$tmp/authz.llbc"; \
 	test -s "$$tmp/Authz.lean"; \

@@ -120,19 +120,9 @@ the models must preserve, independently of the model proofs.
 
 ## Upstream checks
 
-Run these checks from the root using the pinned environment:
-
-```sh
-(cd toolchain/aeneas/backends/lean && CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1 \
-  lake --no-cache --wfail build Aeneas.Bounded.Simulation Aeneas.Bounded.SkewLaws Aeneas.Bounded.StringLaws Aeneas.Bounded.Membership Aeneas.Bounded.Reduction)
-(cd toolchain/aeneas/tests/lean && CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1 \
-  lake --no-cache --wfail build BoundedSlices BoundedStrings LoopPrefix BorrowedArrays)
-```
-
-The `Bounded` and `LoopExits` test modules do not build at the pinned commit.
-Three proofs in one and two in the other unfold `UScalar.checked`, which now
-matches on its argument. They hold unchanged once they cite
-`UScalar.checked_eq` instead. Nothing in `proof/` imports them.
+`gmake toolchain.test` builds the bounded backend's laws and kernel regressions
+with warnings as errors, and the upstream test modules that cover the bounded
+backend. `gmake release` includes it.
 
 `Simulation.lean` supplies the
 unbounded-vs-bounded run correspondence (`iterate_simulates`,

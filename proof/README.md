@@ -7,26 +7,32 @@ checkout. Use GNU Make (`gmake` on macOS).
 ## Source dependencies
 
 ```sh
-set -eu
-git submodule update --init --recursive
-git -C toolchain/charon merge-base --is-ancestor "$(tail -1 toolchain/aeneas/charon-pin)" HEAD
-ln -s ../charon toolchain/aeneas/charon
+gmake toolchain.submodules
+gmake toolchain
 ```
 
-The pinned Aeneas gitlink is `448b26f4` over `2e0d312a`, `bd4f5e26`,
-`a0bd042e` and upstream `ab0f2177`. Its four patches in order are
+The second command installs the pinned Rust nightly and OCaml switch if they
+are missing, builds both translators and runs `gmake toolchain.check`. All of
+it is in `make/toolchain.mk`.
+
+The pinned Aeneas gitlink is `f962ee48` over `448b26f4`, `2e0d312a`,
+`bd4f5e26`, `a0bd042e` and upstream `ab0f2177`. Its five patches in order are
 `toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`,
 `toolchain/patches/aeneas-reduction-scale.patch`,
-`toolchain/patches/aeneas-stack-reduction.patch` and
-`toolchain/patches/aeneas-bounded-collections.patch`. The last records the
-full indexed diff of `448b26f4` against `2e0d312a`, including bounded
-strings, UTF-8 operations, membership and skew-list storage. The Charon
-translator pin is `e9543fedb` over `a6031c2cc`, with delta
+`toolchain/patches/aeneas-stack-reduction.patch`,
+`toolchain/patches/aeneas-bounded-collections.patch` and
+`toolchain/patches/aeneas-skew-push.patch`. The fourth adds bounded strings,
+UTF-8 operations, membership and skew-list storage. The fifth keeps a stack's
+cost per step constant when it is popped and pushed. The Charon translator pin
+is `e9543fedb` over `a6031c2cc`, with delta
 `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
 `gmake toolchain.check` compares every patch byte-for-byte with its commit
 diff and rejects any local source change or untracked file in either checkout.
-The bounded backend is part of the pinned commits; do not apply the patch
-again.
+The bounded backend is part of the pinned commits; do not apply the patches
+again. To change a translator, commit in its submodule, stage the gitlink, add
+the patch's name to the list in `make/toolchain.mk` and run
+`gmake toolchain.patches toolchain`. `gmake toolchain.test` builds the backend's
+laws, its kernel regressions and the upstream tests that cover it.
 
 `toolchain/aeneas/charon-pin` and its `flake.lock` pin the
 same Charon commit. The Charon submodule may sit ahead of that pin only by
@@ -35,40 +41,18 @@ Rebuild both tools from these sources before extracting; `gmake toolchain.check`
 rejects mismatched binaries.
 
 Aeneas builds against Charon's OCaml reader through `src/charon`. The
-relative link is local to the checkout; create it once. `make setup-charon`
-would manage a different checkout. Lake uses `toolchain/aeneas/backends/lean`
-directly, so changes to the translator and its Lean library travel together.
+relative link is local to the checkout; `gmake toolchain.links` creates it.
+Aeneas's own `make setup-charon` would manage a different checkout. Lake uses
+`toolchain/aeneas/backends/lean` directly, so changes to the translator and its Lean library travel together.
 
-Use the Rust components in `toolchain/charon/charon/rust-toolchain` and
-the Lean version in `proof/lean-toolchain`. With rustup, elan, GMP,
-pkg-config, jq, shasum, Python 3 and opam 2.6 installed, import the dependencies into
-an isolated opam root. Keep `OPAMROOT` and `OPAMSWITCH` set for the build.
+Install rustup, elan, GMP, pkg-config, jq, shasum, Python 3 and opam 2.6 first.
+`gmake toolchain.rust` installs the nightly with the components Charon needs;
+elan reads the Lean version from `proof/lean-toolchain`. `gmake toolchain.ocaml`
+imports `proof/ocaml.export` as the opam switch `authz` from a pinned commit of
+the package repository, and fails if an existing switch of that name has other
+packages. Set `OPAM_SWITCH` in `config.mk` to use another name.
 
-```sh
-unset OPAMSWITCH
-build=$(mktemp -d)
-export OPAMROOT="$build/opam"
-opam init --bare --no-setup --no-opamrc default \
-  'git+https://github.com/ocaml/opam-repository.git#75ac149cb6ddb07d8995da720498435a3ec008f9'
-opam switch import --switch=authz proof/ocaml.export
-export OPAMSWITCH=authz
-
-export RUSTUP_TOOLCHAIN=nightly-2026-11-25
-rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
-  --component rustc-dev,llvm-tools,rust-src,miri,rustfmt,clippy
-unset CARGO_TARGET_DIR IN_CI CHARON_GIT_COMMIT AENEAS_VERSION CHARON_TOOLCHAIN_IS_IN_PATH
-(
-  cd toolchain/charon/charon
-  cargo build --locked --release --bin charon --bin charon-driver
-  mkdir -p ../bin
-  cp target/release/charon target/release/charon-driver ../bin/
-)
-(cd toolchain/aeneas && opam exec -- gmake build)
-(cd proof && CI=1 lake --no-cache check-build)
-```
-
-`check-build` checks only that a default target is configured. The opam export
-pins the versions resolved for `charon.opam`, `name_matcher_parser.opam`,
+The opam export pins the versions resolved for `charon.opam`, `name_matcher_parser.opam`,
 `src/aeneas.opam` and `tests/test_runner/aeneas_test_runner.opam`, including
 test dependencies. Keep it in sync with both upstream projects. Rebuild
 from clean sources after a tool change: version strings alone cannot
@@ -199,7 +183,7 @@ compiler binary, deployed native binary or host. Separately:
   borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `448b26f4` adds bounded strings, collection sharing and a reverse view
+- Aeneas `f962ee48` adds bounded strings, collection sharing and a reverse view
   for stack pops to upstream `ab0f2177`. `Vec.pop_eq` and `suffix_eq_drop` prove
   the shared forms equal to the plain list definitions. Risk: the local changes
   are in no public release. A change there needs a rebuilt binary and library,
