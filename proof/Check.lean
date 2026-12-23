@@ -424,6 +424,12 @@ import all AuthzProof.WriteFieldReads
 import all AuthzProof.WriterChecksState
 import all AuthzProof.WriterShape
 import all AuthzProof.WrittenType
+import all AuthzProof.NameOrder
+import all AuthzProof.ProjectionTree
+import all AuthzProof.ProjectionCells
+import all AuthzProof.ProjectionMerge
+import all AuthzProof.ProjectionClaims
+import all AuthzProof.ProjectionMeaning
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

@@ -55,3 +55,9 @@ public import AuthzProof.ServerHistory
 public import AuthzProof.Authorization
 public import AuthzProof.SingleCall
 public import AuthzProof.WriterChecksState
+public import AuthzProof.NameOrder
+public import AuthzProof.ProjectionTree
+public import AuthzProof.ProjectionCells
+public import AuthzProof.ProjectionMerge
+public import AuthzProof.ProjectionClaims
+public import AuthzProof.ProjectionMeaning
