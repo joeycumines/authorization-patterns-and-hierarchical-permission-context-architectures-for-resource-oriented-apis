@@ -283,6 +283,13 @@ import all AuthzProof.ProtoJsonMapExact
 import all AuthzProof.JsonBase64
 import all AuthzProof.JsonOverflow
 import all AuthzProof.ProtoJsonScalarExact
+import all AuthzProof.ProtoJsonTaskExact
+import all AuthzProof.BinderJson
+import all AuthzProof.ProtoJsonSpecial
+import all AuthzProof.ProtoJsonFrame
+import all AuthzProof.ProtoJsonAny
+import all AuthzProof.JsonMask
+import all AuthzProof.JsonClock
 import all AuthzProof.ProtoJsonObjectRules
 import all AuthzProof.ProtoJsonObjectSteps
 import all AuthzProof.ProtoJsonObjectWalk

@@ -37,6 +37,13 @@ public import AuthzProof.ProtoJsonMapExact
 public import AuthzProof.JsonBase64
 public import AuthzProof.JsonOverflow
 public import AuthzProof.ProtoJsonScalarExact
+public import AuthzProof.ProtoJsonTaskExact
+public import AuthzProof.BinderJson
+public import AuthzProof.ProtoJsonSpecial
+public import AuthzProof.ProtoJsonFrame
+public import AuthzProof.ProtoJsonAny
+public import AuthzProof.JsonMask
+public import AuthzProof.JsonClock
 public import AuthzProof.ProtoJsonOrdinaryTask
 public import AuthzProof.ProtoJsonQueueEffects
 public import AuthzProof.RawJsonChecks

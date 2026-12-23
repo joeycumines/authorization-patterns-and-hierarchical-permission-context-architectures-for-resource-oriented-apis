@@ -14,7 +14,7 @@ open Triple
 
 theorem decode_accepts_iff_of_tasks (schema : descriptor.schema.Schema) (method : descriptor.Method)
     (bytes : Slice Std.U8) (reading : json.Document → TaskReading)
-    (task : ∀ doc, JsonParse.Bounded doc (2 * bytes.val.length) →
+    (task : ∀ doc, bytes.val.length ≤ 4194304 → JsonParse.Bounded doc (2 * bytes.val.length) →
       TaskSound schema method doc (reading doc))
     (deterministic : ∀ doc, TaskDeterministic (reading doc)) (m : request.Message) :
     request.json.decode schema method bytes = .ok (.Ok m) ↔
@@ -35,7 +35,7 @@ theorem decode_accepts_iff_of_tasks (schema : descriptor.schema.Schema) (method 
   | Ok doc =>
     have ⟨short, bounds⟩ := bounded doc rfl
     rw [decode_document_iff schema method bytes doc (reading doc) parse short bounds
-      (task doc bounds) (deterministic doc)]
+      (task doc short bounds) (deterministic doc)]
     constructor
     · exact fun meaning => ⟨doc, (grammar doc).mp parse, meaning⟩
     · rintro ⟨other, reads, meaning⟩
@@ -45,7 +45,7 @@ theorem decode_accepts_iff_of_tasks (schema : descriptor.schema.Schema) (method 
 
 theorem decode_refuses_iff_of_tasks (schema : descriptor.schema.Schema) (method : descriptor.Method)
     (bytes : Slice Std.U8) (reading : json.Document → TaskReading)
-    (task : ∀ doc, JsonParse.Bounded doc (2 * bytes.val.length) →
+    (task : ∀ doc, bytes.val.length ≤ 4194304 → JsonParse.Bounded doc (2 * bytes.val.length) →
       TaskSound schema method doc (reading doc))
     (deterministic : ∀ doc, TaskDeterministic (reading doc)) :
     (∃ e, request.json.decode schema method bytes = .ok (.Err e)) ↔
@@ -68,7 +68,7 @@ theorem decode_iff_of_tasks_and_raw_errors (schema : descriptor.schema.Schema)
     (method : descriptor.Method) (bytes : Slice Std.U8) (rawRefuses : List Std.U8 → json.Error → Prop)
     (reading : json.Document → TaskReading)
     (refuses : ∀ err, json.parse bytes false = .ok (.Err err) ↔ rawRefuses bytes.val err)
-    (task : ∀ doc, JsonParse.Bounded doc (2 * bytes.val.length) →
+    (task : ∀ doc, bytes.val.length ≤ 4194304 → JsonParse.Bounded doc (2 * bytes.val.length) →
       TaskSound schema method doc (reading doc))
     (deterministic : ∀ doc, TaskDeterministic (reading doc)) (r : DecodeResult) :
     request.json.decode schema method bytes = .ok r ↔

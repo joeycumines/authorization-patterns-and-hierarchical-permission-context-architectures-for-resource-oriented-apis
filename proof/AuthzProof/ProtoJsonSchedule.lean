@@ -252,7 +252,7 @@ theorem decode_iff_of_readers (schema : descriptor.schema.Schema) (method : desc
     (reading : json.Document → TaskReading)
     (accepts : ∀ doc, json.parse bytes false = .ok (.Ok doc) ↔ JsonRules.Reads 10000 bytes.val doc)
     (refuses : ∀ err, json.parse bytes false = .ok (.Err err) ↔ rawRefuses bytes.val err)
-    (task : ∀ doc, JsonParse.Bounded doc (2 * bytes.val.length) →
+    (task : ∀ doc, bytes.val.length ≤ 4194304 → JsonParse.Bounded doc (2 * bytes.val.length) →
       TaskSound schema method doc (reading doc))
     (deterministic : ∀ doc, TaskDeterministic (reading doc))
     (r : DecodeResult) :
@@ -277,7 +277,7 @@ theorem decode_iff_of_readers (schema : descriptor.schema.Schema) (method : desc
   | Ok doc =>
     have ⟨short, bounds⟩ := bounded doc rfl
     rw [decode_document_iff schema method bytes doc (reading doc) parse short bounds
-      (task doc bounds) (deterministic doc)]
+      (task doc short bounds) (deterministic doc)]
     constructor
     · exact .document ((accepts doc).mp parse)
     · intro outcome

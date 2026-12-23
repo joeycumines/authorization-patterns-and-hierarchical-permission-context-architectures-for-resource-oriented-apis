@@ -240,19 +240,21 @@ structure Reading (bytes : Slice Std.U8) (nodes : alloc.vec.Vec json.Value)
   deep : stack.val.length ≤ 64
   held : Held nodes.val stack.val (2 * i.val)
   root : ∀ r, root = some r → r.val < nodes.val.length ∧ weight nodes.val r.val ≤ 2 * i.val
+  each : ∀ v ∈ nodes.val, own v ≤ 2 * i.val
 
 /-- A document whose nodes form a forest no heavier than the text it was read from. -/
 structure Bounded (doc : json.Document) (budget : Nat) : Prop where
   grounded : Grounded doc.nodes.val
   root : doc.root.val < doc.nodes.val.length
   light : weight doc.nodes.val doc.root.val ≤ budget
+  each : ∀ v ∈ doc.nodes.val, own v ≤ budget
 
 /-- Making a node and attaching it keeps the parser's state in order. -/
 theorem Reading.made {bytes : Slice Std.U8} {nodes nodes' : alloc.vec.Vec json.Value}
     {stack : alloc.vec.Vec json.Container} {i j : Std.Usize} {a : Nat} {v : json.Value}
     {r : core.result.Result (Option Std.Usize) json.Error × alloc.vec.Vec json.Container} {o}
     (few : nodes.val.length ≤ i.val) (deep : stack.val.length ≤ 64) (h : Held nodes.val stack.val a)
-    (inside : ∀ c ∈ kids v, c < nodes.val.length) (push : nodes'.val = nodes.val ++ [v])
+    (each : ∀ v ∈ nodes.val, own v ≤ 2 * i.val) (inside : ∀ c ∈ kids v, c < nodes.val.length) (push : nodes'.val = nodes.val ++ [v])
     (attached : r.2.val.length ≤ stack.val.length ∧ ∀ all a b, Held all stack.val a →
       nodes.len.val < all.length → a + weight all nodes.len.val ≤ b →
       ∀ o, r.1 = .Ok o → Held all r.2.val b ∧
@@ -263,7 +265,11 @@ theorem Reading.made {bytes : Slice Std.U8} {nodes nodes' : alloc.vec.Vec json.V
   have len : nodes.len.val = nodes.val.length := by simp
   have ⟨held, root⟩ := attached.2 nodes'.val a (2 * j.val) (push ▸ h.grow inside)
     (by rw [push, len]; simp) (by rw [push, len, weight_new]; exact cost) o ok
-  exact ⟨stop, by rw [push]; simp; omega, Nat.le_trans attached.1 deep, held, root⟩
+  refine ⟨stop, by rw [push]; simp; omega, Nat.le_trans attached.1 deep, held, root, fun w hw => ?_⟩
+  rw [push] at hw
+  rcases List.mem_append.mp hw with old | new
+  · have := each w old; omega
+  · rw [List.mem_singleton.mp new]; omega
 
 /-- Pushing a container keeps the parser's state in order. -/
 theorem Reading.opened {bytes : Slice Std.U8} {nodes : alloc.vec.Vec json.Value}
@@ -271,11 +277,12 @@ theorem Reading.opened {bytes : Slice Std.U8} {nodes : alloc.vec.Vec json.Value}
     {a : Nat} {c : json.Container}
     (few : nodes.val.length ≤ i.val) (deep : stack.val.length < 64) (h : Held nodes.val stack.val a)
     (old : ∀ r, root = some r → r.val < nodes.val.length ∧ weight nodes.val r.val ≤ 2 * i.val)
+    (each : ∀ v ∈ nodes.val, own v ≤ 2 * i.val)
     (push : stack'.val = stack.val ++ [c]) (inside : ∀ k ∈ JsonParse.held c, k < nodes.val.length)
     (cost : a + load nodes.val c ≤ 2 * j.val) (next : i.val < j.val)
     (stop : j.val ≤ bytes.val.length) : Reading bytes nodes stack' j root :=
   ⟨stop, by omega, by rw [push]; simp; omega, push ▸ h.push inside cost,
-    fun r e => ⟨(old r e).1, by have := (old r e).2; omega⟩⟩
+    fun r e => ⟨(old r e).1, by have := (old r e).2; omega⟩, fun v hv => by have := each v hv; omega⟩
 
 @[spec] theorem scan_number_total (bytes : Slice Std.U8) (start : Std.Usize) :
     ⦃⌜start.val ≤ bytes.val.length⌝⦄ json.scan_number bytes start
@@ -308,17 +315,18 @@ theorem parse_step (bytes : Slice Std.U8) (short : bytes.val.length < 2 ^ 36) (l
   have small : 2 * i.val < 2 ^ 40 := by have := inv.inside; omega
   have enough : Short bytes := by unfold Short; rw [size_big]; omega
   have roomy := inv.held.roomy small inv.deep
-  obtain ⟨inside, few, deep, held, root⟩ := inv
+  obtain ⟨inside, few, deep, held, root, each⟩ := inv
   unfold json.parse_loop.body json.max_depth json.max_members
   mvcgen
   all_goals try grind [size_big]
   all_goals first
     | (intro doc e; cases e; subst_vars
-       exact ⟨held.grounded, (root _ rfl).1, Nat.le_trans (root _ rfl).2 (by omega)⟩)
+       exact ⟨held.grounded, (root _ rfl).1, Nat.le_trans (root _ rfl).2 (by omega),
+         fun v hv => Nat.le_trans (each v hv) (by omega)⟩)
     | (refine (fun p => ?_ : _ ∧ _ → _) (taken held deep (by assumption) (by assumption))
        exact p.2.2.1.roomy (by omega) (Nat.le_of_lt p.2.2.2))
     | (refine ⟨?_, by grind⟩
-       apply Reading.made few deep held
+       apply Reading.made few deep held each
        case push => assumption
        case attached => assumption
        case ok => grind
@@ -327,7 +335,7 @@ theorem parse_step (bytes : Slice Std.U8) (short : bytes.val.length < 2 ^ 36) (l
        case next => grind
        case stop => grind [literal_bytes])
     | (refine ⟨?_, by grind⟩
-       apply Reading.opened few (by grind) held root
+       apply Reading.opened few (by grind) held root each
        case push => assumption
        case inside => simp [AuthzProof.JsonParse.held]
        case cost => simp [load, base, AuthzProof.JsonParse.held]; grind
@@ -336,7 +344,7 @@ theorem parse_step (bytes : Slice Std.U8) (short : bytes.val.length < 2 ^ 36) (l
     | (refine ⟨?_, by grind⟩
        subst_vars
        have p := taken held deep (by assumption) (by assumption)
-       apply Reading.made few (Nat.le_of_lt p.2.2.2) p.2.2.1
+       apply Reading.made few (Nat.le_of_lt p.2.2.2) p.2.2.1 each
        case push => assumption
        case attached => assumption
        case ok => grind
@@ -349,7 +357,7 @@ theorem parse_step (bytes : Slice Std.U8) (short : bytes.val.length < 2 ^ 36) (l
     | (refine ⟨?_, by grind⟩
        subst_vars
        have p := taken held deep (by assumption) (by assumption)
-       apply Reading.opened few p.2.2.2 p.2.2.1 root
+       apply Reading.opened few p.2.2.2 p.2.2.1 root each
        case push => assumption
        case inside => exact p.1
        case cost =>
@@ -391,7 +399,7 @@ theorem parse_loop_spec (bytes : Slice Std.U8) (short : bytes.val.length < 2 ^ 3
   · mvcgen <;> grind
   · have first : ∀ i : Std.Usize, i.val ≤ bytes.val.length → Reading bytes (alloc.vec.Vec.new _)
         (alloc.vec.Vec.new _) i none := fun i h =>
-      ⟨h, by simp, by simp, ⟨fun _ _ h => by simp at h, by simp, by simp⟩, by simp⟩
+      ⟨h, by simp, by simp, ⟨fun _ _ h => by simp at h, by simp, by simp⟩, by simp, by simp⟩
     mvcgen [parse_loop_spec] <;> grind [size_big]
 
 end AuthzProof.JsonParse

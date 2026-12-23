@@ -86,7 +86,7 @@ theorem parse_from_step (body : BodyExact) (bytes : Slice Std.U8) (response : Bo
       ⦃⌜True⌝⦄ json.parse_loop bytes limit (alloc.vec.Vec.new _) (alloc.vec.Vec.new _) cursor true none
       ⦃⇓ r => ⌜Report (Reads (arrayLimit response) bytes.val) r⌝⦄ := by
     have inv : Reading bytes (alloc.vec.Vec.new _) (alloc.vec.Vec.new _) cursor none :=
-      ⟨inside, by simp, by simp, ⟨by simp [Grounded], by simp, by simp⟩, by simp⟩
+      ⟨inside, by simp, by simp, ⟨by simp [Grounded], by simp, by simp⟩, by simp, by simp⟩
     refine total_iff.mpr fun _ => ?_
     obtain ⟨r, eq, reads⟩ := total (loop_exact body bytes fits limit (_, _, cursor, true, none) inv) trivial
     refine ⟨r, eq, fun doc => (reads doc).trans ?_⟩
