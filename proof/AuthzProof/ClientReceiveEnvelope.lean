@@ -1,12 +1,13 @@
 module
 public import AuthzProof.ClientReceiveCollision
 public import AuthzProof.Freshness
+public import AuthzProof.ContextWireKeys
 
 @[expose] public section
 open Aeneas.Bounded authz
 open alloc.vec (Vec)
 namespace AuthzProof.Client
-open Gives Grants Freshness ClientLaws
+open Gives Grants Freshness ClientLaws ContextWire
 
 abbrev ReceiptLimit : Nat := 4096
 abbrev EnvelopeReply := core.result.Result Unit client.Rejection
@@ -19,38 +20,37 @@ def BadEnvelope (r : context.Response) : Prop :=
     r.stamp.descriptor_etag.bytes.val = [] ∨
     ReceiptLimit < r.contexts.val.length + r.discarded.val ∨ ContextCollision r.contexts.val
 
-/-- The context codec owns the ordering and uniqueness of the key table.
-The validator returns a wire-level error for every table it refuses. -/
-def KeyTableCheck (wellFormed : Slice context.KeySet → Prop) : Prop :=
-  ∀ sets, ∃ answer, context.codec.validate_response_key_sets sets = .ok answer ∧
-    (answer = .Ok () ↔ wellFormed sets)
-
-def Envelope (wellFormed : Slice context.KeySet → Prop) (r : context.Response) (service : Str)
+def Envelope (r : context.Response) (service : Str)
     (maximum : context.Profile) (now : freshness.Timestamp) : EnvelopeReply → Prop :=
   Pick (r.stamp.service ≠ service) (· = .Err .WrongService)
     (Pick (¬ ProfileFits r.profile maximum) (· = .Err .WrongProfile)
       (Pick (¬ EarlierInstant now r.stamp.expires) (· = .Err .Expired)
-        (Pick (BadEnvelope r ∨ ¬ wellFormed r.key_sets) (· = .Err .Malformed) (· = .Ok ()))))
+        (Pick (BadEnvelope r ∨ ¬ KeyTable r.key_sets.val) (· = .Err .Malformed) (· = .Ok ()))))
 
-theorem Envelope.accepted {wellFormed r service maxP now}
-    (h : Envelope wellFormed r service maxP now (.Ok ())) :
+theorem Envelope.accepted {r service maxP now}
+    (h : Envelope r service maxP now (.Ok ())) :
     r.stamp.service = service ∧ ProfileFits r.profile maxP ∧ EarlierInstant now r.stamp.expires ∧
-      ¬ BadEnvelope r ∧ wellFormed r.key_sets := by
+      ¬ BadEnvelope r ∧ KeyTable r.key_sets.val := by
   simpa [Envelope,Pick] using h
 
-theorem Envelope.bounds {wellFormed r service maxP now}
-    (h : Envelope wellFormed r service maxP now (.Ok ())) :
+theorem Envelope.bounds {r service maxP now}
+    (h : Envelope r service maxP now (.Ok ())) :
     r.contexts.val.length + r.discarded.val ≤ ReceiptLimit :=
   Nat.le_of_not_gt (fun tooMany => h.accepted.2.2.2.1 (.inr (.inr (.inr (.inl tooMany)))))
 
 set_option linter.unusedSimpArgs false in
-theorem envelope {wellFormed : Slice context.KeySet → Prop} (keyCheck : KeyTableCheck wellFormed)
-    (r : context.Response) (service : Str) (maximum : context.Profile) (now : freshness.Timestamp) :
-    Gives Eq (client.envelope r service maximum now) (Envelope wellFormed r service maximum now) := by
+theorem envelope (r : context.Response) (service : Str) (maximum : context.Profile) (now : freshness.Timestamp) :
+    Gives Eq (client.envelope r service maximum now) (Envelope r service maximum now) := by
   obtain ⟨p,profile,profileSpec⟩ := profile_within_iff r.profile maximum
   obtain ⟨e,expiry,expirySpec⟩ := Freshness.is_expired_at_iff r.stamp.expires now
   obtain ⟨d,duplicates,duplicateSpec⟩ := response_context_collision r.contexts
-  obtain ⟨keys,checked,keysSpec⟩ := keyCheck r.key_sets
+  obtain ⟨keys,checked,keysSpec⟩ : ∃ answer, context.codec.validate_response_key_sets r.key_sets = .ok answer ∧
+      (answer = .Ok () ↔ KeyTable r.key_sets.val) := by
+    obtain ⟨answer,run,law⟩ := table_total r.key_sets
+    refine ⟨answer,run,?_⟩
+    cases answer with
+    | Ok u => exact ⟨fun _ => law,fun _ => rfl⟩
+    | Err e => exact ⟨fun h => (by cases h),fun h => (law.2 h).elim⟩
   have empty (s : Str) : alloc.string.String.is_empty s = .ok (decide (s.bytes.val = [])) :=
     textIsEmpty s
   unfold client.envelope Envelope

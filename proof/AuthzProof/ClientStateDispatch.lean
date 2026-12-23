@@ -221,9 +221,7 @@ theorem dispatch (c : client.Client) (as : Vec name.Name) (p : context.Profile) 
         DispatchAfterValidation c s as p r out := by simp [DispatchForService,Pick,nil,big,gate,validated]
     simp only [Vec.deref_eq,compiled,bind_ok,core.result.Result.Insts.CoreOpsTry.branch]
     cases r
-  all_goals first
-    | exact (ret rfl).same (fun out => by rw [nextSpec]; rfl)
-    | skip
+  all_goals try exact (ret rfl).same (fun out => by rw [nextSpec]; rfl)
   all_goals
     by_cases full : c.issued = core.num.U64.MAX
     case' pos =>

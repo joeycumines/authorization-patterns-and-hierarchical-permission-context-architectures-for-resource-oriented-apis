@@ -56,33 +56,32 @@ def CompleteDelivery (c : client.Client) (r : context.Response) (contexts : Vec 
     (Pick (c.retention = .Single ∨ SwitchesSubject c.subject r.stamp.subject)
       (Installs (Cleared c) r contexts discarded) (Installs c r contexts discarded))
 
-def PreparedDelivery (projects : Projection) (c : client.Client) (r : context.Response) (out : Delivery) : Prop :=
+def PreparedDelivery (c : client.Client) (r : context.Response) (out : Delivery) : Prop :=
   ∃ (contexts : Vec client.Projected) (discarded : Std.Usize),
-    ProjectedInOrder (ProjectsContext projects c.catalog r.key_sets r.profile) r.contexts.val contexts.val ∧
+    ProjectedInOrder (ProjectsContext c.catalog r.key_sets r.profile) r.contexts.val contexts.val ∧
     discarded.val = r.discarded.val + (r.contexts.val.length - contexts.val.length) ∧
     CompleteDelivery c r contexts discarded out
 
-def Delivers (wellFormed : Slice context.KeySet → Prop) (projects : Projection)
-    (c : client.Client) (t : client.Ticket) (r : context.Response) (now : freshness.Timestamp) : Delivery → Prop :=
+def Delivers (c : client.Client) (t : client.Ticket) (r : context.Response) (now : freshness.Timestamp) : Delivery → Prop :=
   Pick (CurrentTicket c t)
-    (fun out => ∃ en, Envelope wellFormed r t.service t.maximum now en ∧
+    (fun out => ∃ en, Envelope r t.service t.maximum now en ∧
       match en with
       | .Err reason => out = Refusal (DeliveryBase c) reason
       | .Ok _ => Pick (c.retention = .Multi ∧
           ¬ FloorAllows (SwitchesSubject c.subject r.stamp.subject) c.floor t.floor r.stamp.token)
-          (· = Refusal (DeliveryBase c) .StaleFloor) (PreparedDelivery projects (DeliveryBase c) r) out)
+          (· = Refusal (DeliveryBase c) .StaleFloor) (PreparedDelivery (DeliveryBase c) r) out)
     (· = (.Ignored,c))
 
 /-- Only a successful append to an existing Multi history needs spare
 capacity. Clearing or replacing a history can never run out of index space. -/
-def AppendRoom (wellFormed : Slice context.KeySet → Prop) (c : client.Client) (t : client.Ticket)
+def AppendRoom (c : client.Client) (t : client.Ticket)
     (r : context.Response) (now : freshness.Timestamp) : Prop :=
-  CurrentTicket c t → c.retention = .Multi → Envelope wellFormed r t.service t.maximum now (.Ok ()) →
+  CurrentTicket c t → c.retention = .Multi → Envelope r t.service t.maximum now (.Ok ()) →
   FloorAllows (SwitchesSubject c.subject r.stamp.subject) c.floor t.floor r.stamp.token →
   ¬ SwitchesSubject c.subject r.stamp.subject → c.history.val.length + 1 < UScalarTy.Usize.size
 
-private theorem discarded_fits {wellFormed r service maximum now}
-    (ok : Envelope wellFormed r service maximum now (.Ok ())) (contexts : Vec client.Projected)
+private theorem discarded_fits {r service maximum now}
+    (ok : Envelope r service maximum now (.Ok ())) (contexts : Vec client.Projected)
     (length : contexts.val.length ≤ r.contexts.val.length) :
     ∃ d, (r.discarded + (⟨r.contexts.val.length - contexts.val.length,
       Nat.lt_of_le_of_lt (Nat.sub_le ..) r.contexts.bound⟩ : Std.Usize) : Result Std.Usize) = .ok d ∧
@@ -93,15 +92,14 @@ private theorem discarded_fits {wellFormed r service maximum now}
   exact ⟨⟨_,fit⟩,UScalar.add_eq_ok_iff.mpr rfl,rfl⟩
 
 set_option maxHeartbeats 1500000 in
-theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (project : ProjectionChecks projects)
-    (c : client.Client) (t : client.Ticket) (r : context.Response) (now : freshness.Timestamp)
-    (room : AppendRoom wellFormed c t r now) :
-    Gives Eq (client.Client.receive c t r now) (Delivers wellFormed projects c t r now) := by
+theorem receive (c : client.Client) (t : client.Ticket) (r : context.Response) (now : freshness.Timestamp)
+    (arrived : Received r.contexts.val) (room : AppendRoom c t r now) :
+    Gives Eq (client.Client.receive c t r now) (Delivers c t r now) := by
   by_cases valid : CurrentTicket c t
   case' neg =>
     simp only [client.Client.receive,ignores valid,bind_ok,Bool.false_eq_true,ite_false]
     exact (ret rfl).same (fun _ => by simp [Delivers,Pick,valid])
-  obtain ⟨en,_,checked,rfl,enSpec⟩ := envelope table r t.service t.maximum now
+  obtain ⟨en,_,checked,rfl,enSpec⟩ := envelope r t.service t.maximum now
   have enOkay := (enSpec _).mpr rfl
   simp only [client.Client.receive,takes_current valid,bind_ok,ite_true,alloc.string.String.deref,
     alloc.string.String.as_str,checked]
@@ -109,10 +107,10 @@ theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (projec
   case' Err reason =>
     simp only [reject]
     exact (ret rfl).same (fun _ => by simp [Delivers,Pick,valid,enSpec])
-  have only (out : Delivery) : Delivers wellFormed projects c t r now out ↔
+  have only (out : Delivery) : Delivers c t r now out ↔
       Pick (c.retention = .Multi ∧
         ¬ FloorAllows (SwitchesSubject c.subject r.stamp.subject) c.floor t.floor r.stamp.token)
-        (· = Refusal (DeliveryBase c) .StaleFloor) (PreparedDelivery projects (DeliveryBase c) r) out := by
+        (· = Refusal (DeliveryBase c) .StaleFloor) (PreparedDelivery (DeliveryBase c) r) out := by
     simp [Delivers,Pick,valid,enSpec]
   obtain ⟨switched,changeSubject,changeSpec⟩ := subject_changed c.subject r.stamp.subject
   obtain ⟨floor,floorCall,floorSpec⟩ := multi_floor switched c.floor t.floor r.stamp.token
@@ -129,7 +127,7 @@ theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (projec
         simp [Pick,mode,← floorOkay,DeliveryBase])
     simp only [ite_true]
   all_goals
-    obtain ⟨contexts,_,computed,rfl,contextsSpec⟩ := expanded_contexts project c.catalog r.key_sets r.profile r.contexts
+    obtain ⟨contexts,_,computed,rfl,contextsSpec⟩ := expanded_contexts c.catalog r.key_sets r.profile r.contexts arrived
     have kept := (contextsSpec _).mpr rfl
     have count := kept.length_le
     let n : Std.Usize := ⟨r.contexts.val.length-contexts.val.length,
@@ -141,7 +139,7 @@ theorem receive {wellFormed projects} (table : KeyTableCheck wellFormed) (projec
     have value (j : Std.Usize) :
         j.val = r.discarded.val + (r.contexts.val.length-contexts.val.length) ↔ j = discarded :=
       ⟨fun h => UScalar.val_inj (h.trans discardedSpec.symm),fun h => h.symm ▸ discardedSpec⟩
-    have prepared (out : Delivery) : PreparedDelivery projects (DeliveryBase c) r out ↔
+    have prepared (out : Delivery) : PreparedDelivery (DeliveryBase c) r out ↔
         CompleteDelivery (DeliveryBase c) r contexts discarded out := by
       simp [PreparedDelivery, DeliveryBase, mode, contextsSpec, value]
     simp only [computed,bind_ok,sub,add,single_test,ite_true,ite_false,Bool.false_eq_true]

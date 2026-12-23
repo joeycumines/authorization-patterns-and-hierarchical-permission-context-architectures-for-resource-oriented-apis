@@ -1,12 +1,13 @@
 module
 public import AuthzProof.ClientStateScan
 public import AuthzProof.ClientLaws
+public import AuthzProof.ClientExpand
 
 @[expose] public section
 open Aeneas.Bounded authz
 open alloc.vec (Vec)
 namespace AuthzProof.Client
-open Gives Grants
+open Gives Grants ClientExpand
 
 def LocalAnchor (cat : descriptor.Catalog) (n : name.Name) : Prop :=
   n.segments.val = [] ∨ Hierarchy.IsResource cat n
@@ -27,21 +28,13 @@ theorem valid_anchor (c : client.Client) (n : name.Name) :
 def LocalContext (cat : descriptor.Catalog) (context : context.Context) : Prop :=
   LocalAnchor cat context.anchor ∧ ∀ n ∈ context.requested_anchors.val, LocalAnchor cat n
 
-/- The context validator supplies the mathematical outcome of expanding
-one context's claims. Catalog checks on all anchors, the ordered context
-walk, complete-root classification and all state transitions are below. -/
-def Projection :=
-  descriptor.Catalog → Slice context.KeySet → context.Profile → context.Context → Option client.Projected → Prop
+/-- Every claim holds parsed names and no more holes than a message can carry. -/
+def Received (contexts : List context.Context) : Prop := ∀ c ∈ contexts, ∀ g ∈ c.claims.val, Parsed g
 
-structure ProjectionChecks (projects : Projection) : Prop where
-  expands : ∀ cat keys profile raw, LocalContext cat raw →
-    Gives Eq (client.expand_context cat keys profile raw) (projects cat keys profile raw)
-  keepsAnchor : ∀ {cat keys profile raw result},
-    projects cat keys profile raw (.some result) → result.anchor = raw.anchor
-
-def ProjectsContext (projects : Projection) (cat : descriptor.Catalog) (keys : Slice context.KeySet)
+/-- A context whose anchors the client's descriptors do not know is dropped. -/
+def ProjectsContext (cat : descriptor.Catalog) (keys : Slice context.KeySet)
     (profile : context.Profile) (raw : context.Context) (out : Option client.Projected) : Prop :=
-  Pick (LocalContext cat raw) (projects cat keys profile raw) (· = none) out
+  Pick (LocalContext cat raw) (Expands cat keys profile raw) (· = none) out
 
 inductive ProjectedInOrder (project : context.Context → Option client.Projected → Prop) :
     List context.Context → List client.Projected → Prop
@@ -139,22 +132,20 @@ theorem valid_context_in_catalog (cat : descriptor.Catalog) (raw : context.Conte
       simp [Tests,client.valid_context_in_catalog,nameIsRoot,root,hit,duplicate,
         LocalContext,localAnchor,← exactly]
 
-private theorem project_at {projects : Projection} (exactly : ProjectionChecks projects)
-    (cat : descriptor.Catalog) (keys : Slice context.KeySet) (profile : context.Profile)
-    (data : Slice context.Context) (i : Std.Usize) (lt : i.val < data.val.length) :
+private theorem project_at (cat : descriptor.Catalog) (keys : Slice context.KeySet) (profile : context.Profile)
+    (data : Slice context.Context) (parsed : Received data.val) (i : Std.Usize) (lt : i.val < data.val.length) :
     Gives Eq (client.expanded_context_at cat keys profile data i)
-      (ProjectsContext projects cat keys profile data.val[i.val]) := by
+      (ProjectsContext cat keys profile data.val[i.val]) := by
   unfold client.expanded_context_at ProjectsContext
   obtain ⟨b,compiled,check⟩ := valid_context_in_catalog cat data.val[i.val]
   exact known (Slice.index_usize_of_lt data i lt)
-    (known compiled (pick_iff check (exactly.expands cat keys profile _) (fun _ => ret rfl)))
+    (known compiled (pick_iff check (fun _ => Gives.of_total (expand_context cat keys profile _ (parsed _ (List.getElem_mem lt))) fun _ _ => Expands.unique) (fun _ => ret rfl)))
 
-theorem expanded_contexts {projects : Projection} (exactly : ProjectionChecks projects)
-    (cat : descriptor.Catalog) (keys : Slice context.KeySet) (profile : context.Profile)
-    (data : Slice context.Context) :
+theorem expanded_contexts (cat : descriptor.Catalog) (keys : Slice context.KeySet) (profile : context.Profile)
+    (data : Slice context.Context) (parsed : Received data.val) :
     Gives Eq (client.expanded_contexts cat keys profile data)
-      (fun result => ProjectedInOrder (ProjectsContext projects cat keys profile) data.val result.val) := by
-  let project := ProjectsContext projects cat keys profile
+      (fun result => ProjectedInOrder (ProjectsContext cat keys profile) data.val result.val) := by
+  let project := ProjectsContext cat keys profile
   let body := fun (x : Vec client.Projected × Std.Usize) =>
     client.expanded_contexts_loop.body cat keys profile data x.1 x.2
   have scan (xs : List context.Context) (i : Std.Usize) (prior : Vec client.Projected)
@@ -171,7 +162,7 @@ theorem expanded_contexts {projects : Projection} (exactly : ProjectionChecks pr
       have lt : i.val < data.val.length := by omega
       have more : i < data.len := by change i.val < data.len.val; simpa only [Slice.len_val] using lt
       rw [List.drop_eq_getElem_cons lt,List.cons.injEq] at rest
-      obtain ⟨o,_,run,rfl,spec⟩ := project_at exactly cat keys profile data i lt
+      obtain ⟨o,_,run,rfl,spec⟩ := project_at cat keys profile data parsed i lt
       have chosen : project raw o := rest.1 ▸ (spec _).mpr rfl
       let j : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt lt data.bound⟩
       have inc : (i + (⟨1,by decide⟩ : Std.Usize)) = Result.ok j := UScalar.add_of_lt _ _ _
@@ -195,7 +186,7 @@ theorem expanded_contexts {projects : Projection} (exactly : ProjectionChecks pr
   apply Slice.val_inj (ha.unique hb ?_)
   intro raw x y hx hy
   by_cases local' : LocalContext cat raw
-  · exact (exactly.expands cat keys profile raw local').unique
+  · exact Expands.unique (cat := cat) (sets := keys) (profile := profile) (raw := raw)
       (by simpa [project,ProjectsContext,Pick,local'] using hx)
       (by simpa [project,ProjectsContext,Pick,local'] using hy)
   · have xnil : x = none := by simpa [project,ProjectsContext,Pick,local'] using hx

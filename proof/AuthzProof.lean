@@ -74,3 +74,6 @@ public import AuthzProof.ContextWireContexts
 public import AuthzProof.ContextWireMessages
 public import AuthzProof.ContextWireTrip
 public import AuthzProof.ContextWireServer
+public import AuthzProof.ClientExpandParts
+public import AuthzProof.ClientExpand
+public import AuthzProof.ClientDecoded

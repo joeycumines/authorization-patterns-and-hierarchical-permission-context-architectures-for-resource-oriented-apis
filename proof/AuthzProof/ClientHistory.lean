@@ -40,13 +40,12 @@ def call (c : client.Client) : Input → Result Turn
 def Reports {α : Type} (observe : α → Output) (law : α × client.Client → Prop) (out : Turn) : Prop :=
   ∃ result, law result ∧ out = tag observe result
 
-def Law (wellFormed : Slice context.KeySet → Prop) (projects : Projection)
-    (c : client.Client) : Input → Turn → Prop
+def Law (c : client.Client) : Input → Turn → Prop
   | .dispatch as p => Reports .sent (Dispatches c as p)
   | .root => Reports .sent (Dispatches c ⟨[RootName],by decide⟩ .GrantShaped)
   | .signIn s => Reports .updated (SignsIn c s)
   | .refresh cat etag => Reports .updated (Refreshes c cat etag)
-  | .receive t r now => Reports .delivered (Delivers wellFormed projects c t r now)
+  | .receive t r now => Reports .delivered (Delivers c t r now)
   | .malformed t => Reports .delivered (ReceivesMalformed c t)
   | .invalidate => (· = (.invalidated,Cleared c))
 
@@ -56,19 +55,18 @@ private theorem reports {α : Type} {x : Result (α × client.Client)} {law}
   obtain ⟨actual,_,run,rfl,spec⟩ := exactly
   exact known run ((ret rfl).same (fun out => by simp [Reports,spec]))
 
-def StepRoom (wellFormed : Slice context.KeySet → Prop) (c : client.Client) : Input → Prop
-  | .receive t r now => AppendRoom wellFormed c t r now
+def StepRoom (c : client.Client) : Input → Prop
+  | .receive t r now => Received r.contexts.val ∧ AppendRoom c t r now
   | _ => True
 
-theorem step_exact {wellFormed projects} (table : KeyTableCheck wellFormed)
-    (projection : ProjectionChecks projects) (c : client.Client) (input : Input)
-    (fits : StepRoom wellFormed c input) : Gives Eq (call c input) (Law wellFormed projects c input) := by
+theorem step_exact (c : client.Client) (input : Input)
+    (fits : StepRoom c input) : Gives Eq (call c input) (Law c input) := by
   cases input with
   | dispatch as p => exact reports (dispatch c as p) .sent
   | root => exact reports (dispatch_root c) .sent
   | signIn session => exact reports (sign_in c session) .updated
   | refresh catalog tag => exact reports (refresh_catalog c catalog tag) .updated
-  | receive t r now => exact reports (receive table projection c t r now fits) .delivered
+  | receive t r now => exact reports (receive c t r now fits.1 fits.2) .delivered
   | malformed t => exact reports (receive_malformed c t) .delivered
   | invalidate => exact known (invalidate c) (ret rfl)
 
@@ -87,8 +85,8 @@ structure Accounted (c : client.Client) (used : List Nat) : Prop where
   issued : ∀ g ∈ used, 0 < g ∧ g ≤ c.issued.val
   frames : c.history.val.length ≤ used.length
 
-theorem Accounted.receive_room {wellFormed c t r now used} (accounted : Accounted c used)
-    (fresh : t.generation.val ∉ used) : AppendRoom wellFormed c t r now := by
+theorem Accounted.receive_room {c t r now used} (accounted : Accounted c used)
+    (fresh : t.generation.val ∉ used) : AppendRoom c t r now := by
   intro current _ _ _ _
   let g := t.generation.val
   have positive : 0 < g := Nat.lt_of_le_of_lt (Nat.zero_le _) current.1
@@ -135,7 +133,7 @@ private theorem DeliveryEffect.charged {c t r now out}
     · rintro g rfl
       exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,by simpa [counts.2] using ticket.2.1⟩
 
-theorem Law.preserves {wellFormed projects c i out} (h : Law wellFormed projects c i out) (state : WellState c) :
+theorem Law.preserves {c i out} (h : Law c i out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 ∧
       out.2.history.val.length ≤ c.history.val.length + (Charged i out.1).length ∧
       ∀ g ∈ Charged i out.1, 0 < g ∧ g ≤ out.2.issued.val := by
@@ -172,31 +170,35 @@ theorem Law.preserves {wellFormed projects c i out} (h : Law wellFormed projects
     exact ⟨well,epoch,by simpa [tag,Charged] using size,by simp [tag,Charged]⟩
 
 theorem Charged.sublist (i : Input) (out : Output) : List.Sublist (Charged i out) (Deliveries i) := by
-  cases i <;> cases out <;> first | exact .slnil | exact .cons _ .slnil | skip
-  cases ‹client.Receipt› <;> first | exact .slnil | exact .cons _ .slnil | exact .cons_cons _ .slnil
+  cases i <;> cases out <;> try first | exact .slnil | exact .cons _ .slnil
+  cases ‹client.Receipt› <;> first | exact .cons _ .slnil | exact .cons_cons _ .slnil
 
 def Generations (inputs : List Input) : List Nat := inputs.flatMap Deliveries
 
-theorem trace {wellFormed projects} (table : KeyTableCheck wellFormed) (projection : ProjectionChecks projects)
-    {c : client.Client} (state : WellState c) {used : List Nat} (accounting : Accounted c used)
-    (inputs : List Input) (linear : (used ++ Generations inputs).Nodup) :
+/-- A reply reaches the client with its names already parsed. -/
+def Arrives : Input → Prop
+  | .receive _ r _ => Received r.contexts.val
+  | _ => True
+
+theorem trace {c : client.Client} (state : WellState c) {used : List Nat} (accounting : Accounted c used)
+    (inputs : List Input) (arrived : ∀ i ∈ inputs, Arrives i) (linear : (used ++ Generations inputs).Nodup) :
     ∃ outputs last, Trace (Executes call) c inputs outputs last ∧ WellState last ∧
-      ∀ os q, (Trace (Executes call) c inputs os q ↔ Trace (Law wellFormed projects) c inputs os q) ∧
-        (Trace (Law wellFormed projects) c inputs os q ↔ os = outputs ∧ q = last) := by
+      ∀ os q, (Trace (Executes call) c inputs os q ↔ Trace Law c inputs os q) ∧
+        (Trace Law c inputs os q ↔ os = outputs ∧ q = last) := by
   induction inputs generalizing c used with
   | nil =>
     refine ⟨[],c,.nil,state,fun os q => ?_⟩
     exact ⟨⟨fun h => by cases h; exact .nil,fun h => by cases h; exact .nil⟩,
       ⟨fun h => by cases h; exact ⟨rfl,rfl⟩,by rintro ⟨rfl,rfl⟩; exact .nil⟩⟩
   | cons i rest ih =>
-    have room : StepRoom wellFormed c i := by
+    have room : StepRoom c i := by
       cases i with
       | receive t _ _ =>
-        apply accounting.receive_room
+        refine ⟨arrived _ List.mem_cons_self,accounting.receive_room ?_⟩
         intro mem
         exact (List.nodup_append.mp linear).2.2 _ mem _ (by simp [Generations,Deliveries]) rfl
       | _ => trivial
-    obtain ⟨o,_,run,rfl,spec⟩ := step_exact table projection c i room
+    obtain ⟨o,_,run,rfl,spec⟩ := step_exact c i room
     have step := (spec o).mpr rfl
     obtain ⟨valid,epoch,bound,charges⟩ := step.preserves state
     let nextUsed := used ++ Charged i o.1
@@ -213,7 +215,7 @@ theorem trace {wellFormed projects} (table : KeyTableCheck wellFormed) (projecti
       rcases List.mem_append.mp mem with prior | new
       · exact ⟨(accounting.issued g prior).1,Nat.le_trans (accounting.issued g prior).2 epoch.issued⟩
       · exact charges g new
-    obtain ⟨outputs,last,actual,well,exactly⟩ := ih valid nextAccounting future
+    obtain ⟨outputs,last,actual,well,exactly⟩ := ih valid nextAccounting (fun i m => arrived i (List.mem_cons_of_mem _ m)) future
     refine ⟨o::outputs,last,.cons run actual,well,fun os q => ?_⟩
     constructor
     · constructor
@@ -237,16 +239,15 @@ theorem trace {wellFormed projects} (table : KeyTableCheck wellFormed) (projecti
       · rintro ⟨rfl,rfl⟩
         exact .cons step ((exactly _ _).1.mp actual)
 
-theorem client_history {wellFormed projects} (table : KeyTableCheck wellFormed) (projection : ProjectionChecks projects)
-    (cat : descriptor.Catalog) (session : Str) (retention : client.Retention)
-    (inputs : List Input) (linear : (Generations inputs).Nodup) :
+theorem client_history (cat : descriptor.Catalog) (session : Str) (retention : client.Retention)
+    (inputs : List Input) (arrived : ∀ i ∈ inputs, Arrives i) (linear : (Generations inputs).Nodup) :
     ∃ initial, client.Client.new cat session retention = .ok initial ∧
       Initializes cat session retention initial ∧
       match initial with
       | .Err _ => True
       | .Ok start => ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ WellState last ∧
-          ∀ os q, (Trace (Executes call) start inputs os q ↔ Trace (Law wellFormed projects) start inputs os q) ∧
-            (Trace (Law wellFormed projects) start inputs os q ↔ os = outputs ∧ q = last) := by
+          ∀ os q, (Trace (Executes call) start inputs os q ↔ Trace Law start inputs os q) ∧
+            (Trace Law start inputs os q ↔ os = outputs ∧ q = last) := by
   obtain ⟨initial,_,exec,rfl,spec⟩ := initializes cat session retention
   have init := (spec initial).mpr rfl
   refine ⟨initial,exec,init,?_⟩
@@ -258,11 +259,11 @@ theorem client_history {wellFormed projects} (table : KeyTableCheck wellFormed) 
       · cases bad
       · cases bad
       · cases eq; rfl
-    exact trace table projection init.well
-      (show Accounted c [] from ⟨by simp,by simp,by simp [empty]⟩) inputs (by simpa using linear)
+    exact trace init.well
+      (show Accounted c [] from ⟨by simp,by simp,by simp [empty]⟩) inputs arrived (by simpa using linear)
 
-theorem epoch_progress {wellFormed projects c inputs outputs last}
-    (trace : Trace (Law wellFormed projects) c inputs outputs last) (state : WellState c) :
+theorem epoch_progress {c inputs outputs last}
+    (trace : Trace Law c inputs outputs last) (state : WellState c) :
     EpochProgress c last := by
   induction trace with
   | nil => exact .refl _
@@ -270,8 +271,8 @@ theorem epoch_progress {wellFormed projects c inputs outputs last}
     obtain ⟨next,epoch,_⟩ := first.preserves state
     exact epoch.trans (ih next)
 
-theorem no_resurrection {wellFormed projects c inputs outputs last} {ticket : client.Ticket}
-    (trace : Trace (Law wellFormed projects) c inputs outputs last) (state : WellState c)
+theorem no_resurrection {c inputs outputs last} {ticket : client.Ticket}
+    (trace : Trace Law c inputs outputs last) (state : WellState c)
     (cancelled : ticket.generation.val ≤ c.invalid_through.val) (r : context.Response) (now : freshness.Timestamp) :
     client.Client.receive last ticket r now = .ok (.Ignored,last) := by
   have barrier := (epoch_progress trace state).epoch

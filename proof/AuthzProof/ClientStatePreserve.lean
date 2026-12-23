@@ -90,7 +90,7 @@ theorem Dispatches.effects {c as p out} (h : Dispatches c as p out) :
   · subst out; exact .inl ⟨_,rfl⟩
   · rename_i s
     rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨gate,r,_,done⟩⟩⟩
-    all_goals first | exact .inl ⟨_,rfl⟩ | skip
+    all_goals try exact .inl ⟨_,rfl⟩
     cases r with
     | Err _ => subst out; exact .inl ⟨_,rfl⟩
     | Ok u =>
@@ -137,7 +137,7 @@ theorem ReceivesMalformed.preserves {c t out} (h : ReceivesMalformed c t out) (s
       cases mode : c.retention <;> simp [DeliveryBase,mode]
     have sameIssued : (Refusal (DeliveryBase c) .Malformed).2.issued = c.issued := by
       cases mode : c.retention <;> simp [Refusal,DeliveryBase,mode]
-    refine ⟨valid,⟨by rw [sameIssued]; exact Nat.le_refl _,by rw [epoch]; exact (deliveryBase_progress state).epoch⟩,
+    refine ⟨valid,⟨by rw [sameIssued],by rw [epoch]; exact (deliveryBase_progress state).epoch⟩,
       floor.trans unchanged.1,?_⟩
     simpa only [unchanged.2.1] using size
   · exact ⟨state,.refl _,rfl,Nat.le_refl _⟩
@@ -157,7 +157,7 @@ inductive DeliveryEffect (c : client.Client) (t : client.Ticket) (r : context.Re
       c.retention = .Multi → ¬ SwitchesSubject c.subject r.stamp.subject →
       Installs (DeliveryBase c) r contexts discarded out → DeliveryEffect c t r now out
 
-theorem Delivers.effect {wellFormed projects c t r now out} (h : Delivers wellFormed projects c t r now out) :
+theorem Delivers.effect {c t r now out} (h : Delivers c t r now out) :
     DeliveryEffect c t r now out := by
   rcases h with ⟨valid,en,env,branch⟩ | ⟨stale,rfl⟩
   · cases en with
@@ -216,7 +216,7 @@ theorem DeliveryEffect.preserves {c t r now out} (h : DeliveryEffect c t r now o
     obtain ⟨valid,epoch,_,size⟩ := refusal_mode (DeliveryBase c) reason base
     have sameIssued : (Refusal (DeliveryBase c) reason).2.issued = (DeliveryBase c).issued := by
       cases mode : (DeliveryBase c).retention <;> simp [Refusal,mode]
-    exact ⟨valid,advance.trans ⟨by rw [sameIssued]; exact Nat.le_refl _,by rw [epoch]; exact Nat.le_refl _⟩,
+    exact ⟨valid,advance.trans ⟨by rw [sameIssued],by rw [epoch]⟩,
       Nat.le_trans size (by rw [sameHistory]; exact Nat.le_succ _)⟩
   | incomplete _ single =>
     exact ⟨⟨base.service,base.session,base.epoch,base.singlePending,fun _ => Nat.zero_le _,
@@ -236,9 +236,9 @@ theorem DeliveryEffect.preserves {c t r now out} (h : DeliveryEffect c t r now o
       exact Classical.byContradiction (fun ne => noSwitch ⟨_,current,ne⟩)
     have never : (DeliveryBase c).retention = .Single → (DeliveryBase c).history.val = [] := by simp [DeliveryBase,multi]
     obtain ⟨after,issued,n,_⟩ := live_install installed base service' agrees never
-    exact ⟨after,advance.trans issued,by rw [n,sameHistory]; exact Nat.le_refl _⟩
+    exact ⟨after,advance.trans issued,by rw [n,sameHistory]⟩
 
-theorem Delivers.preserves {wellFormed projects c t r now out} (h : Delivers wellFormed projects c t r now out)
+theorem Delivers.preserves {c t r now out} (h : Delivers c t r now out)
     (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 ∧ out.2.history.val.length ≤ c.history.val.length + 1 :=
   h.effect.preserves state
