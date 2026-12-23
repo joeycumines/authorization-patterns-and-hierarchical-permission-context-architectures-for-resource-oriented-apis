@@ -443,6 +443,7 @@ fn handler_policy_methods_require_registration_and_expose_an_obligation() {
     let outcome = pending
         .resume(authz::server::Evidence::Policy {
             name: "inspect_policy".into(),
+            revision: "r1".into(),
             allowed: true,
         })
         .unwrap()
@@ -1348,4 +1349,148 @@ fn an_allowed_custom_method_reports_an_absent_row_as_not_found() {
             .code(),
         Code::NotFound
     );
+}
+
+#[test]
+fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
+    use authz::server::Evidence;
+    let service = desc::service_def(
+        "WidgetService",
+        &[desc::rec(3, &desc::service_options(DOMAIN, false))],
+        &[
+            desc::rpc_def(
+                "GetWidget",
+                ".etag.v1.GetWidgetRequest",
+                ".etag.v1.Widget",
+                &[desc::rec(
+                    4,
+                    &desc::method_options(desc::msg(&[desc::handler_policy("inspect_policy")])),
+                )],
+                &[],
+            ),
+            desc::rpc_def(
+                "TouchWidget",
+                ".etag.v1.GetWidgetRequest",
+                ".etag.v1.Widget",
+                &[],
+                &[],
+            ),
+        ],
+    );
+    let mut files = desc::base_files();
+    files.push(desc::proto3_file(
+        "api.proto",
+        "etag.v1",
+        &["authz/v1/annotations.proto", "google/api/resource.proto"],
+        &[
+            desc::rec(4, &desc::widget_message()),
+            desc::rec(
+                4,
+                &desc::message_def("GetWidgetRequest", &[desc::name_request_field()], &[]),
+            ),
+            desc::rec(6, &service),
+        ],
+    ));
+    let catalog = Catalog::interpret(&desc::file_set(&files), "etag.v1.WidgetService").unwrap();
+    let mut handlers = Handlers::none();
+    handlers.policies.push(text("inspect_policy"));
+    handlers
+        .deployment
+        .push(text("etag.v1.WidgetService/TouchWidget"));
+    let server =
+        authz::store::Store::new(catalog, Policy::new(), authz::context::Projection::Direct)
+            .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+            .unwrap();
+
+    for (rpc, expected_name) in [
+        ("etag.v1.WidgetService/GetWidget", "inspect_policy"),
+        (
+            "etag.v1.WidgetService/TouchWidget",
+            "etag.v1.WidgetService/TouchWidget",
+        ),
+    ] {
+        let req = call(rpc, suite_get_call_bytes(CHILD));
+        let start_pinned = || match server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(req.as_call()))
+            .unwrap()
+        {
+            Step::Pending(p) => p,
+            Step::Ready(_) => panic!("policy must remain pending"),
+        };
+        assert_eq!(
+            start_pinned()
+                .resume(Evidence::Policy {
+                    name: expected_name.into(),
+                    revision: "r0".into(),
+                    allowed: true,
+                })
+                .err()
+                .unwrap()
+                .code(),
+            Code::ServerFault
+        );
+        assert_eq!(
+            start_pinned()
+                .resume(Evidence::Policy {
+                    name: expected_name.into(),
+                    revision: String::new(),
+                    allowed: true,
+                })
+                .err()
+                .unwrap()
+                .code(),
+            Code::ServerFault
+        );
+        assert_eq!(
+            start_pinned()
+                .resume(Evidence::Policy {
+                    name: expected_name.into(),
+                    revision: "r1".into(),
+                    allowed: false,
+                })
+                .err()
+                .unwrap()
+                .code(),
+            Code::PermissionDenied
+        );
+        let ready = start_pinned()
+            .resume(Evidence::Policy {
+                name: expected_name.into(),
+                revision: "r1".into(),
+                allowed: true,
+            })
+            .unwrap()
+            .require_ready()
+            .unwrap();
+        assert!(matches!(ready.effects(), [Effect::NoChange]));
+
+        // Read-free authorization uses an empty revision and rejects non-empty evidence.
+        let start_unpinned = || match server.authorize(&caller(), req.as_call()).unwrap() {
+            Step::Pending(p) => p,
+            Step::Ready(_) => panic!("policy must remain pending"),
+        };
+        assert_eq!(
+            start_unpinned()
+                .resume(Evidence::Policy {
+                    name: expected_name.into(),
+                    revision: "r0".into(),
+                    allowed: true,
+                })
+                .err()
+                .unwrap()
+                .code(),
+            Code::ServerFault
+        );
+        let ready = start_unpinned()
+            .resume(Evidence::Policy {
+                name: expected_name.into(),
+                revision: String::new(),
+                allowed: true,
+            })
+            .unwrap()
+            .require_ready()
+            .unwrap();
+        assert!(matches!(ready.effects(), [Effect::NoChange]));
+    }
 }

@@ -58,7 +58,7 @@ inductive Requires (sub rev k : Str) : Demand → List policy.Rule → Demand �
 
 private abbrev State := core.slice.iter.Iter policy.Rule × Demand
 private abbrev step (sub rev k : Str) (x : State) :=
-  Demand.include_loop.body sub rev k x.1 x.2
+  Demand.include_rules_loop.body sub rev k x.1 x.2
 
 private theorem names (d : Demand) (r : policy.Rule)
     (space : d.predicates.val.length + 1 < UScalarTy.Usize.size) :
@@ -111,7 +111,7 @@ private theorem contribution (sub rev k : Str) (r : policy.Rule) (rs : List poli
       next.evaluations.val.length ≤ d.evaluations.val.length + 1 ∧
       ∀ v, Contributes sub rev k d r v ↔ v = next := by
   obtain ⟨b,check,scope⟩ := prefixTest r.scope d.target
-  simp only [step,Demand.include_loop.body,core.slice.iter.IteratorSliceIter.next_cons,
+  simp only [step,Demand.include_rules_loop.body,core.slice.iter.IteratorSliceIter.next_cons,
     check,bind_ok,alloc.string.String.deref,alloc.string.String.as_str,Decision.ruleLaws.selects,
     alloc.vec.Vec.deref_eq,Contributes,Matches,← scope]
   cases b
@@ -149,15 +149,16 @@ private theorem contribution (sub rev k : Str) (r : policy.Rule) (rs : List poli
   rintro ⟨t,p,e⟩
   simp only [unique,Slots,pick_false add,Demand.mk.injEq]
 
-theorem demands (auth : server.Authority) (d : Demand) (k : Str)
-    (pspace : d.predicates.val.length + auth.rules.val.length < UScalarTy.Usize.size)
-    (espace : d.evaluations.val.length + auth.rules.val.length < UScalarTy.Usize.size) :
-    Gives Eq (Demand.include d auth k) (Requires auth.subject auth.revision k d auth.rules.val) := by
-  let body := step auth.subject auth.revision k
+theorem demands_rules (rules : Slice policy.Rule) (subject revision : Str) (d : Demand) (k : Str)
+    (pspace : d.predicates.val.length + rules.val.length < UScalarTy.Usize.size)
+    (espace : d.evaluations.val.length + rules.val.length < UScalarTy.Usize.size) :
+    Gives Eq (Demand.include_rules d rules subject revision k)
+      (Requires subject revision k d rules.val) := by
+  let body := step subject revision k
   suffices scan : ∀ (rs : List policy.Rule) (d : Demand),
       d.predicates.val.length + rs.length < UScalarTy.Usize.size →
       d.evaluations.val.length + rs.length < UScalarTy.Usize.size →
-      Gives Eq (loop body (⟨rs⟩,d)) (Requires auth.subject auth.revision k d rs) from
+      Gives Eq (loop body (⟨rs⟩,d)) (Requires subject revision k d rs) from
     scan _ _ pspace espace
   intro rs
   induction rs with
@@ -168,13 +169,20 @@ theorem demands (auth : server.Authority) (d : Demand) (k : Str)
   | cons r rs ih =>
     intro d p e
     rw [List.length_cons] at p e
-    obtain ⟨mid,go,b1,b2,only⟩ := contribution auth.subject auth.revision k r rs d (by omega) (by omega)
+    obtain ⟨mid,go,b1,b2,only⟩ := contribution subject revision k r rs d (by omega) (by omega)
     obtain ⟨out,_,run,rfl,rest⟩ := ih mid (by omega) (by omega)
     refine ⟨out,out,(SchemaRules.iterate_step go).trans run,rfl,fun t =>
       ⟨?_,fun h => .cons ((only _).mpr rfl) ((rest _).mpr h)⟩⟩
     intro h;cases h with
     | cons head tail => cases (only _).mp head;exact (rest _).mp tail
 
+theorem demands (auth : server.Authority) (d : Demand) (k : Str)
+    (pspace : d.predicates.val.length + auth.rules.val.length < UScalarTy.Usize.size)
+    (espace : d.evaluations.val.length + auth.rules.val.length < UScalarTy.Usize.size) :
+    Gives Eq (Demand.include d auth k) (Requires auth.subject auth.revision k d auth.rules.val) :=
+  demands_rules auth.rules auth.subject auth.revision d k pspace espace
+
+#print axioms demands_rules
 #print axioms demands
 #print axioms supported
 end AuthzProof.Demands

@@ -10,8 +10,8 @@ open alloc.vec (Vec)
 namespace AuthzProof.Enforcement
 open Gives
 
-def PolicyReport (p : Pending) (t : Task) (expected supplied : Str) (allowed : Bool) : ApplyResult → Prop :=
-  Pick (supplied = expected) (Pick (allowed = true) (· = (.Ok (),p)) (· = (.Err t.denial,p)))
+def PolicyReport (p : Pending) (t : Task) (expected supplied revision : Str) (allowed : Bool) : ApplyResult → Prop :=
+  Pick (supplied = expected ∧ revision = p.revision) (Pick (allowed = true) (· = (.Ok (),p)) (· = (.Err t.denial,p)))
     (· = HostFault p)
 
 def FilterUpdate (p : Pending) (valid visible : server.Observation → Prop)
@@ -28,8 +28,8 @@ def AppliesFor (p : Pending) (t : Task) (evidence : Evidence) : ApplyResult → 
   | .Read demand, .Row row =>
     Pick (row.name.path = demand.target.path ∧ row.revision = p.revision) (ObservesRow t row p)
       (· = HostFault p)
-  | .HandlerPolicy expected, .Policy name allowed
-  | .DeploymentPolicy expected, .Policy name allowed => PolicyReport p t expected name allowed
+  | .HandlerPolicy expected, .Policy name revision allowed
+  | .DeploymentPolicy expected, .Policy name revision allowed => PolicyReport p t expected name revision allowed
   | .Resolve key range, .Matches revision rows =>
     Pick (revision = p.revision) (ResolvesMatches t p key range rows.val) (· = HostFault p)
   | .FilterParents key range, .Parents revision rows =>
@@ -48,8 +48,8 @@ def AppliesFor (p : Pending) (t : Task) (evidence : Evidence) : ApplyResult → 
 def AppliesEvidence (p : Pending) (evidence : Evidence) (out : ApplyResult) : Prop :=
   ∃ t, p.tasks.val[p.cursor.val]? = some t ∧ AppliesFor p t evidence out
 
-private theorem policy_frame {p t expected supplied allowed q}
-    (law : PolicyReport p t expected supplied allowed (.Ok (),q)) : ResumeFrame p q := by
+private theorem policy_frame {p t expected supplied revision allowed q}
+    (law : PolicyReport p t expected supplied revision allowed (.Ok (),q)) : ResumeFrame p q := by
   rcases law with ⟨_,⟨_,eq⟩ | ⟨_,eq⟩⟩ | ⟨_,eq⟩
   · cases eq; exact .refl _
   · cases eq
@@ -125,10 +125,10 @@ theorem apply_evidence {p : Pending} (safe : Resumable p) (evidence : Evidence)
         · rintro rfl; exact ⟨r,slots,rfl,rfl⟩)
     · exact (ret rfl).same (fun out => by simp [Pick,rev,HostFault])
   all_goals
-    rename_i expected supplied allowed
-    by_cases same : supplied = expected <;> cases allowed <;>
-      simp [same,Handler.statusClone] <;>
-      exact (ret rfl).same (fun out => by simp [PolicyReport,Pick,same,HostFault])
+    rename_i expected supplied revision allowed
+    by_cases same : supplied = expected <;> by_cases rev : revision = p.revision <;> cases allowed <;>
+      simp [same,rev,Handler.statusClone] <;>
+      exact (ret rfl).same (fun out => by simp [PolicyReport,Pick,same,rev,HostFault])
 
 #print axioms apply_evidence
 end AuthzProof.Enforcement

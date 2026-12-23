@@ -1684,3 +1684,138 @@ fn multi_floor_reset_and_profile_downgrade_do_not_resurrect_a_grant() {
     ));
     assert!(client.at(now).allowed_keys(&nm(CHILD)).is_none());
 }
+
+#[test]
+fn client_with_etag_detects_first_reply_drift_and_survives_sign_in() {
+    use authz::client::{Features, RefreshAction};
+    use authz::descriptor::AuthzExtensions;
+    let now = ts(100, 0);
+    assert_eq!(
+        Client::new(widgets_catalog(), "s1", Retention::Single)
+            .unwrap()
+            .with_etag("")
+            .err(),
+        Some(ClientError::EmptyEtag)
+    );
+    let server = direct_query_server();
+    let mut matching = Client::new(widgets_catalog(), "s1", Retention::Single)
+        .unwrap()
+        .with_etag(server.descriptor_etag())
+        .unwrap();
+    assert_eq!(matching.loaded_etag(), Some(server.descriptor_etag()));
+    let (query, ticket) = matching.dispatch_root().unwrap();
+    let out = server
+        .query_permission_contexts(&caller(), &query, &snapshot_current("t1", 200))
+        .unwrap();
+    let receipt = matching.receive(ticket, out.response(), now);
+    assert!(receipt.accepted());
+    assert_eq!(receipt.refresh(), RefreshAction::None);
+
+    let mut drifted = Client::from_descriptors(
+        WIDGETS_PB,
+        SERVICE,
+        AuthzExtensions::REFERENCE,
+        Features::Core,
+        "s1",
+        Retention::Single,
+    )
+    .unwrap()
+    .with_etag("\"build-v0\"")
+    .unwrap();
+    assert_eq!(drifted.loaded_etag(), Some("\"build-v0\""));
+    let (query, ticket) = drifted.dispatch_root().unwrap();
+    let out = server
+        .query_permission_contexts(&caller(), &query, &snapshot_current("t1", 200))
+        .unwrap();
+    let receipt = drifted.receive(ticket, out.response(), now);
+    assert!(receipt.accepted());
+    assert_eq!(receipt.refresh(), RefreshAction::RefreshDescriptors);
+    drifted.sign_in("s2").unwrap();
+    assert_eq!(drifted.loaded_etag(), Some("\"build-v0\""));
+}
+
+#[test]
+fn stateless_root_snapshot_checks_etag_and_supports_listing_and_aliases() {
+    use authz::client::{AliasHint, RefreshAction, Unavailable};
+    let catalog = widgets_catalog();
+    let server = direct_query_server();
+    let now = ts(100, 0);
+    let query = Query {
+        service: text(DOMAIN),
+        anchors: vec![Name::root()],
+        maximum: Profile::GrantShaped,
+        floor: None,
+    };
+    let out = server
+        .query_permission_contexts(&caller(), &query, &snapshot_current("t1", 200))
+        .unwrap();
+    let reply = out.response();
+
+    let fresh = catalog.root_snapshot(reply, Some(server.descriptor_etag()), now);
+    assert!(fresh.accepted());
+    assert_eq!(fresh.refresh(), RefreshAction::None);
+    assert_eq!(fresh.descriptor_etag(), Some(server.descriptor_etag()));
+    assert_eq!(fresh.discarded_contexts(), 0);
+    assert_eq!(
+        fresh.advice().allowed_keys(&nm(CHILD)).unwrap(),
+        ["widgets.get"]
+    );
+    assert_eq!(
+        fresh
+            .advice()
+            .usable_methods_at(&nm(TEAM), &Ceiling::Unrestricted),
+        [GET, LIST]
+    );
+    let discovered = fresh.advice().discover(&Ceiling::Unrestricted);
+    assert_eq!(discovered.len(), 2);
+    assert_eq!(discovered[0].rpc(), GET);
+    assert_eq!(discovered[1].rpc(), LIST);
+
+    let alias_call = get_call("companies/A/teams/latest/widgets/w1");
+    let alias_hint = AliasHint::Resolved {
+        supplied: nm("companies/A/teams/latest"),
+        target: nm(TEAM),
+    };
+    assert!(matches!(
+        fresh.advice().offer_with_aliases(
+            alias_call.as_call(),
+            &Ceiling::Unrestricted,
+            &[alias_hint],
+        ),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+
+    // Reuse the same borrowed Catalog with a stale tag: drift is signaled without re-parsing.
+    let drifted = catalog.root_snapshot(reply, Some("\"server-v0\""), now);
+    assert!(drifted.accepted());
+    assert_eq!(drifted.refresh(), RefreshAction::RefreshDescriptors);
+    assert_eq!(drifted.descriptor_etag(), Some(server.descriptor_etag()));
+    assert!(matches!(
+        drifted
+            .advice()
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+
+    // An incomplete or expired reply is not accepted and never triggers a descriptor refresh.
+    let mut incomplete = reply.clone();
+    incomplete.contexts[0].descendants_omitted = true;
+    let rejected = catalog.root_snapshot(&incomplete, Some("\"server-v0\""), now);
+    assert!(!rejected.accepted());
+    assert_eq!(rejected.refresh(), RefreshAction::None);
+    assert_eq!(rejected.descriptor_etag(), None);
+    assert!(matches!(
+        rejected
+            .advice()
+            .offer(get_call(CHILD).as_call(), &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    let deny_ceiling = Ceiling::Restricted(vec![]);
+    assert_eq!(
+        rejected
+            .advice()
+            .offer(get_call(CHILD).as_call(), &deny_ceiling)
+            .err(),
+        Some(Unavailable::Ceiling)
+    );
+}

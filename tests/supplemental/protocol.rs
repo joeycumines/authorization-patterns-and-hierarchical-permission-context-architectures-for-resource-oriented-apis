@@ -446,6 +446,7 @@ fn one_row_supplies_two_checks_but_two_rows_need_two_observations() {
         start(OTHER)
             .resume(Evidence::Policy {
                 name: "owner".into(),
+                revision: "r1".into(),
                 allowed: true
             })
             .err()
@@ -578,4 +579,362 @@ fn empty_ceiling_cannot_remove_a_forbid() {
         .unwrap()
         .check("widgets.get", Some(&nm(CHILD)));
     assert!(matches!(point, Point::Denied(_)));
+}
+
+#[test]
+fn bulk_and_collision_obligations_expose_demands_for_conditional_and_fallible_rules() {
+    use authz::descriptor::Catalog;
+    use authz::policy::{Facts, Fault};
+    let search_req = Call::protobuf(SUITE_SEARCH, b"\x0a\x13companies/A/teams/B");
+
+    // 1. FilterItems under SkipErrors with a fallible forbid matches Pin::check.
+    let mut skip_policy = Policy::new();
+    skip_policy.assign_subject(
+        "alice",
+        permit(
+            Name::root(),
+            vec![operation_selector("search"), operation_selector("get")],
+        ),
+    );
+    skip_policy.assign_subject(
+        "alice",
+        forbid(Name::root(), vec![operation_selector("get")]).fallible(),
+    );
+    let skip_server = indexed_server_with(suite_catalog(), skip_policy, ErrorPolicy::SkipErrors);
+    let skip_pin = skip_server.pin(&caller(), "r1").unwrap();
+    let Point::NeedsFacts(point_read) = skip_pin.check("widgets.get", Some(&nm(CHILD))) else {
+        panic!("expected point check to require fallible evaluation")
+    };
+    assert_eq!(point_read.demand().evaluations().len(), 1);
+    let mut point_facts = Facts::unknown();
+    point_facts.evaluation_result(&point_read.demand().evaluations()[0], Fault::Failed);
+    assert!(matches!(
+        point_read
+            .finish(observation(&nm(CHILD), "r1", Presence::Member(point_facts)))
+            .unwrap(),
+        Point::Allowed { .. }
+    ));
+
+    let work = pending(skip_pin.authorize(search_req).unwrap());
+    assert!(matches!(work.obligation(), Obligation::FilterItems { .. }));
+    assert!(work.demand_for(&nm(TEAM)).is_none());
+    let demand = work.demand_for(&nm(CHILD)).unwrap();
+    assert_eq!(demand.evaluations().len(), 1);
+    assert_eq!(demand.evaluations()[0].keys(), ["widgets.get"]);
+    let mut failed_facts = Facts::unknown();
+    failed_facts.evaluation_result(&demand.evaluations()[0], Fault::Failed);
+    let ready = work
+        .resume(Evidence::Items {
+            revision: "r1".into(),
+            rows: vec![observation(
+                &nm(CHILD),
+                "r1",
+                Presence::Member(failed_facts),
+            )],
+        })
+        .unwrap()
+        .require_ready()
+        .unwrap();
+    assert_eq!(ready.selected(), [nm(CHILD)]);
+
+    let work2 = pending(skip_pin.authorize(search_req).unwrap());
+    let demand2 = work2.demand_for(&nm(CHILD)).unwrap();
+    let mut ok_facts = Facts::unknown();
+    ok_facts.evaluation_result(&demand2.evaluations()[0], Fault::Succeeded);
+    let ready2 = work2
+        .resume(Evidence::Items {
+            revision: "r1".into(),
+            rows: vec![observation(&nm(CHILD), "r1", Presence::Member(ok_facts))],
+        })
+        .unwrap()
+        .require_ready()
+        .unwrap();
+    assert!(ready2.selected().is_empty());
+
+    // 2. FilterItems under FailClosed with conditional + fallible permit.
+    let mut fc_policy = Policy::new();
+    fc_policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("search")]),
+    );
+    fc_policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("get")])
+            .when("owner")
+            .unwrap()
+            .fallible(),
+    );
+    let fc_server = indexed_server_with(suite_catalog(), fc_policy, ErrorPolicy::FailClosed);
+    let fc_pin = fc_server.pin(&caller(), "r1").unwrap();
+    let fc_work = pending(fc_pin.authorize(search_req).unwrap());
+    assert_eq!(fc_work.predicates(), ["owner"]);
+    let fc_demand = fc_work.demand_for(&nm(CHILD)).unwrap();
+    assert_eq!(fc_demand.predicates(), ["owner"]);
+    assert_eq!(fc_demand.evaluations().len(), 1);
+    let mut fc_facts = Facts::unknown();
+    fc_facts.predicate_result("owner", true);
+    fc_facts.evaluation_result(&fc_demand.evaluations()[0], Fault::Succeeded);
+    let fc_ready = fc_work
+        .resume(Evidence::Items {
+            revision: "r1".into(),
+            rows: vec![observation(&nm(CHILD), "r1", Presence::Member(fc_facts))],
+        })
+        .unwrap()
+        .require_ready()
+        .unwrap();
+    assert_eq!(fc_ready.selected(), [nm(CHILD)]);
+
+    // 3. FilterParents (wildcard Search) under SkipErrors with conditional + fallible forbid.
+    let wildcard_search_response = desc::message_def(
+        "SearchWidgetsResponse",
+        &[desc::repeated_field_def(
+            "widgets",
+            1,
+            11,
+            &[desc::str_field(6, ".etag.v1.Widget")],
+        )],
+        &[],
+    );
+    let wildcard_search_bytes = desc::build_service(
+        "SearchWidgets",
+        concat(&[
+            desc::requirements(&[desc::requirement(
+                1,
+                "search",
+                Some("parent"),
+                None,
+                &[desc::str_field(8, "team")],
+            )]),
+            desc::item_filter("search"),
+        ]),
+        &[desc::parent_request_field()],
+        "SearchWidgetsResponse",
+        &[wildcard_search_response],
+        &[],
+        vec![],
+        &[],
+    );
+    let wildcard_search_catalog =
+        Catalog::interpret(&wildcard_search_bytes, "etag.v1.WidgetService").unwrap();
+    let mut parent_policy = Policy::new();
+    parent_policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("search")]),
+    );
+    parent_policy.assign_subject(
+        "alice",
+        forbid(Name::root(), vec![operation_selector("search")])
+            .when("owner")
+            .unwrap()
+            .fallible(),
+    );
+    let mut parent_handlers = Handlers::none();
+    parent_handlers
+        .item_filters
+        .push("etag.v1.WidgetService/SearchWidgets".into());
+    parent_handlers.predicates.push("owner".into());
+    let parent_server = Store::new(
+        wildcard_search_catalog,
+        parent_policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .and_then(|store| Server::register(store, parent_handlers, ErrorPolicy::SkipErrors))
+    .unwrap();
+    let parent_pin = parent_server.pin(&caller(), "r1").unwrap();
+    let wildcard_search_call = Call::protobuf(
+        "etag.v1.WidgetService/SearchWidgets",
+        b"\x0a\x13companies/A/teams/-",
+    );
+    let p_work = pending(parent_pin.authorize(wildcard_search_call).unwrap());
+    assert!(matches!(
+        p_work.obligation(),
+        Obligation::FilterParents { .. }
+    ));
+    assert_eq!(p_work.predicates(), ["owner"]);
+    assert!(p_work.demand_for(&nm(CHILD)).is_none());
+    let p_demand = p_work.demand_for(&nm(TEAM)).unwrap();
+    assert_eq!(p_demand.predicates(), ["owner"]);
+    assert_eq!(p_demand.evaluations().len(), 1);
+    let mut p_facts = Facts::unknown();
+    p_facts.predicate_result("owner", true);
+    p_facts.evaluation_result(&p_demand.evaluations()[0], Fault::Failed);
+    let items_step = pending(
+        p_work
+            .resume(Evidence::Parents {
+                revision: "r1".into(),
+                rows: vec![observation(&nm(TEAM), "r1", Presence::Member(p_facts))],
+            })
+            .unwrap(),
+    );
+    assert_eq!(items_step.selected_parents(), Some(&[nm(TEAM)][..]));
+
+    // 4. Resolve (wildcard Get) under SkipErrors with conditional + fallible forbid.
+    let wildcard_get_bytes = desc::build_service(
+        "GetWidget",
+        desc::msg(&[desc::standard(&["team"])]),
+        &[desc::name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    let wildcard_catalog =
+        Catalog::interpret(&wildcard_get_bytes, "etag.v1.WidgetService").unwrap();
+    let mut w_policy = Policy::new();
+    w_policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("get")]),
+    );
+    w_policy.assign_subject(
+        "alice",
+        forbid(Name::root(), vec![operation_selector("get")])
+            .when("owner")
+            .unwrap()
+            .fallible(),
+    );
+    let mut w_handlers = Handlers::none();
+    w_handlers
+        .wildcard_gets
+        .push("etag.v1.WidgetService/GetWidget".into());
+    w_handlers.predicates.push("owner".into());
+    let w_server = Store::new(
+        wildcard_catalog,
+        w_policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .and_then(|store| Server::register(store, w_handlers, ErrorPolicy::SkipErrors))
+    .unwrap();
+    let w_pin = w_server.pin(&caller(), "r1").unwrap();
+    let w_call = call(
+        "etag.v1.WidgetService/GetWidget",
+        bytes_field(1, b"companies/A/teams/-/widgets/w1"),
+    );
+    let r_work = pending(w_pin.authorize(w_call.as_call()).unwrap());
+    assert!(matches!(r_work.obligation(), Obligation::Resolve { .. }));
+    assert_eq!(r_work.predicates(), ["owner"]);
+    assert!(r_work.demand_for(&nm(TEAM)).is_none());
+    let r_demand = r_work.demand_for(&nm(CHILD)).unwrap();
+    assert_eq!(r_demand.predicates(), ["owner"]);
+    assert_eq!(r_demand.evaluations().len(), 1);
+    let mut r_facts = Facts::unknown();
+    r_facts.predicate_result("owner", true);
+    r_facts.evaluation_result(&r_demand.evaluations()[0], Fault::Failed);
+    let r_ready = r_work
+        .resume(Evidence::Matches {
+            revision: "r1".into(),
+            rows: vec![observation(&nm(CHILD), "r1", Presence::Member(r_facts))],
+        })
+        .unwrap()
+        .require_ready()
+        .unwrap();
+    assert!(matches!(r_ready.effects(), [Effect::Read(n)] if n == &nm(CHILD)));
+
+    // 5. Destination (Create collision) exposes predicates and handles without inferring keys.
+    let mut d_policy = Policy::new();
+    d_policy.assign_subject(
+        "alice",
+        permit(
+            Name::root(),
+            vec![operation_selector("create"), operation_selector("get")],
+        ),
+    );
+    d_policy.assign_subject(
+        "alice",
+        forbid(Name::root(), vec![operation_selector("get")])
+            .when("owner")
+            .unwrap()
+            .fallible(),
+    );
+    let d_server = indexed_server_with(suite_catalog(), d_policy, ErrorPolicy::SkipErrors);
+    let d_pin = d_server.pin(&caller(), "r1").unwrap();
+    let create = Call::protobuf(SUITE_CREATE, b"\x0a\x13companies/A/teams/B");
+    let d_work = pending(d_pin.authorize(create).unwrap());
+    assert!(matches!(
+        d_work.obligation(),
+        Obligation::Destination { .. }
+    ));
+    assert_eq!(d_work.predicates(), ["owner"]);
+    assert!(d_work.demand_for(&nm(OTHER)).is_none());
+    let d_demand = d_work.demand_for(&nm(CHILD)).unwrap();
+    assert_eq!(d_demand.predicates(), ["owner"]);
+    assert_eq!(d_demand.evaluations().len(), 1);
+    assert_eq!(d_demand.evaluations()[0].keys(), ["widgets.get"]);
+    let mut visible_facts = Facts::unknown();
+    visible_facts.predicate_result("owner", true);
+    visible_facts.evaluation_result(&d_demand.evaluations()[0], Fault::Failed);
+    assert_eq!(
+        d_work
+            .resume(Evidence::Destination(observation(
+                &nm(CHILD),
+                "r1",
+                Presence::Member(visible_facts),
+            )))
+            .err()
+            .unwrap()
+            .code(),
+        Code::AlreadyExists
+    );
+
+    let d_work2 = pending(d_pin.authorize(create).unwrap());
+    let d_demand2 = d_work2.demand_for(&nm(CHILD)).unwrap();
+    let mut hidden_facts = Facts::unknown();
+    hidden_facts.predicate_result("owner", true);
+    hidden_facts.evaluation_result(&d_demand2.evaluations()[0], Fault::Succeeded);
+    let denied = d_work2
+        .resume(Evidence::Destination(observation(
+            &nm(CHILD),
+            "r1",
+            Presence::Member(hidden_facts),
+        )))
+        .err()
+        .unwrap();
+    assert_eq!(denied.code(), Code::PermissionDenied);
+    assert_eq!(denied.permission(), "widgets.create");
+
+    // When a served List already exposes the parent statically, Destination needs no row facts.
+    let mut list_policy = Policy::new();
+    list_policy.assign_subject(
+        "alice",
+        permit(
+            Name::root(),
+            vec![
+                operation_selector("create"),
+                operation_selector("list"),
+                operation_selector("get"),
+            ],
+        ),
+    );
+    list_policy.assign_subject(
+        "alice",
+        forbid(Name::root(), vec![operation_selector("get")])
+            .when("owner")
+            .unwrap()
+            .fallible(),
+    );
+    let list_server = indexed_server_with(suite_catalog(), list_policy, ErrorPolicy::SkipErrors);
+    let list_pin = list_server.pin(&caller(), "r1").unwrap();
+    let list_work = pending(list_pin.authorize(create).unwrap());
+    assert!(list_work.predicates().is_empty());
+    let list_demand = list_work.demand_for(&nm(CHILD)).unwrap();
+    assert!(list_demand.predicates().is_empty());
+    assert!(list_demand.evaluations().is_empty());
+    assert_eq!(
+        list_work
+            .resume(Evidence::Destination(observation(
+                &nm(CHILD),
+                "r1",
+                Presence::Member(Facts::unknown()),
+            )))
+            .err()
+            .unwrap()
+            .code(),
+        Code::AlreadyExists
+    );
 }

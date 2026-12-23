@@ -122,7 +122,7 @@ def observations : Result (List Answer) := do
     ← Pending.resume afterMiss (row right true),
     ← Pending.resume first (row right true),
     ← Pending.resume first (.Row ⟨left,t%"r2",.Member (facts true)⟩),
-    ← Pending.resume first (.Policy predicateName true),
+    ← Pending.resume first (.Policy predicateName revision true),
     ← Pending.resume first (row left true),
     ← Pending.resume second (row right true)]
 
@@ -203,20 +203,34 @@ kernel_reduction failures : batches = .ok [
 def details := server.Status.failed_requests failed
 kernel_reduction retain_indices : details = .ok ⟨[(⟨0,by decide⟩,denyLeft),(⟨1,by decide⟩,late)],by decide⟩
 
+def policyPending : Pending :=
+  { first with
+    effects := ⟨[.NoChange],by decide⟩,
+    tasks := ⟨[⟨.HandlerPolicy predicateName,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by decide⟩ }
+def policyOutcomes : Result (List Answer) := do
+  return [
+    ← Pending.resume policyPending (.Policy predicateName t%"r0" true),
+    ← Pending.resume policyPending (.Policy predicateName revision false),
+    ← Pending.resume policyPending (.Policy predicateName revision true)]
+kernel_reduction policy_evidence : policyOutcomes = .ok [
+  .Err fault,.Err denyLeft,outcome .NoChange plan]
+
 #print axioms with_list
 #print axioms without_list
 #print axioms resumes
+#print axioms policy_evidence
 #print axioms not_ready
 #print axioms point_finish
 #print axioms commit
 #print axioms failures
 #print axioms retain_indices
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
-  #[``supplement, ``replace, ``observations, ``pointResults, ``refused,
+  #[``supplement, ``replace, ``observations, ``policyOutcomes, ``pointResults, ``refused,
     ``transactions, ``batches, ``details])
 #reduce (implicits := true) supplement
 #reduce (implicits := true) replace
 #reduce (implicits := true) observations
+#reduce (implicits := true) policyOutcomes
 #reduce (implicits := true) pointResults
 #reduce (implicits := true) refused
 #reduce (implicits := true) transactions

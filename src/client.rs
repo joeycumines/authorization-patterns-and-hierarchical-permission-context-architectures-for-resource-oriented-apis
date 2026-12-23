@@ -1441,6 +1441,16 @@ impl Client {
         })
     }
 
+    /// Record the HTTP or build-time ETag of the loaded descriptors so drift
+    /// on the very first reply reports [`RefreshAction::RefreshDescriptors`].
+    pub fn with_etag(mut self, etag: &str) -> Result<Self, ClientError> {
+        if etag.is_empty() {
+            return Err(ClientError::EmptyEtag);
+        }
+        self.loaded_etag = Some(String::from(etag));
+        Ok(self)
+    }
+
     /// The descriptors against which claims and calls are interpreted.
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
@@ -1584,6 +1594,33 @@ impl Client {
         self.catalog = catalog;
         self.loaded_etag = Some(String::from(etag));
         Ok(())
+    }
+
+    /// Interpret and install a refreshed client-only descriptor bundle in place,
+    /// preserving the session, subject, freshness floor and dispatch counter.
+    /// Unsupported declarations degrade to unknown as in [`Self::from_descriptors`].
+    pub fn refresh_descriptors(
+        &mut self,
+        descriptors: &[u8],
+        service: &str,
+        extensions: crate::descriptor::AuthzExtensions,
+        features: Features,
+        etag: &str,
+    ) -> Result<(), ClientError> {
+        if etag.is_empty() {
+            return Err(ClientError::EmptyEtag);
+        }
+        let catalog = match Catalog::read(
+            descriptors,
+            service,
+            extensions,
+            true,
+            features == Features::Core,
+        ) {
+            Ok(catalog) => catalog,
+            Err(error) => return Err(ClientError::Descriptors(error)),
+        };
+        self.refresh_catalog(catalog, etag)
     }
 
     fn take(&mut self, ticket: &Ticket) -> bool {
@@ -1750,18 +1787,68 @@ fn complete_root(response: &Response, contexts: &[Projected]) -> bool {
         && !response.contexts[0].descendants_omitted
 }
 
+/// One validated stateless Grant-Shaped root snapshot (§4.4).
+/// Check [`Self::refresh`] before gating consent on declared effect.
+#[must_use = "check descriptor drift before relying on stateless advice"]
+pub struct RootSnapshot<'a> {
+    catalog: &'a Catalog,
+    history: Vec<Frame>,
+    now: Timestamp,
+    refresh: RefreshAction,
+    discarded: usize,
+}
+
+impl RootSnapshot<'_> {
+    /// Did the reply pass complete Grant-Shaped root validation?
+    pub fn accepted(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    /// Refresh signal against the caller-supplied loaded descriptor ETag.
+    pub fn refresh(&self) -> RefreshAction {
+        self.refresh
+    }
+
+    /// Total contexts dropped by decoding and catalog validation.
+    pub fn discarded_contexts(&self) -> usize {
+        self.discarded
+    }
+
+    /// The server's `descriptor_etag` when the reply was accepted.
+    pub fn descriptor_etag(&self) -> Option<&str> {
+        if self.history.is_empty() {
+            None
+        } else {
+            Some(self.history[0].stamp.descriptor_etag.as_str())
+        }
+    }
+
+    /// Evaluate offers, aliases, usable listings and allowed keys against
+    /// this stateless root snapshot without re-parsing descriptors.
+    pub fn advice(&self) -> Advice<'_> {
+        Advice {
+            catalog: self.catalog,
+            history: &self.history,
+            now: self.now,
+            maximum: Profile::GrantShaped,
+        }
+    }
+}
+
 impl Catalog {
-    /// Stateless advice from a single authenticated Grant-Shaped root
-    /// response. A malformed, partial, expired or mismatched reply provides
-    /// no evidence. Static restrictions still apply. No tokens are saved.
-    pub fn offer_from_root(
+    /// Validate a single authenticated Grant-Shaped root response for
+    /// stateless per-request evaluation (§4.4) without consuming this catalog.
+    /// Pass the loaded descriptors' HTTP, build-time or recorded ETag as
+    /// `loaded_etag` to surface drift through [`RootSnapshot::refresh`].
+    pub fn root_snapshot(
         &self,
         response: &Response,
-        call: Call<'_>,
-        ceiling: &Ceiling,
+        loaded_etag: Option<&str>,
         now: Timestamp,
-    ) -> Result<Offer, Unavailable> {
+    ) -> RootSnapshot<'_> {
         let mut history = Vec::new();
+        let mut refresh = RefreshAction::None;
+        let mut discarded = 0;
         if let Some(service) = self.api_service()
             && let Ok(()) = envelope(response, service, Profile::GrantShaped, now)
         {
@@ -1771,7 +1858,13 @@ impl Catalog {
                 response.profile,
                 &response.contexts,
             );
+            discarded = response.discarded + (response.contexts.len() - contexts.len());
             if complete_root(response, &contexts) {
+                if let Some(expected) = loaded_etag
+                    && response.stamp.descriptor_etag.as_str() != expected
+                {
+                    refresh = RefreshAction::RefreshDescriptors;
+                }
                 history.push(Frame {
                     stamp: response.stamp.clone(),
                     profile: response.profile,
@@ -1779,13 +1872,30 @@ impl Catalog {
                 });
             }
         }
-        let view = Advice {
+        RootSnapshot {
             catalog: self,
-            history: &history,
+            history,
             now,
-            maximum: Profile::GrantShaped,
-        };
-        view.offer(call, ceiling)
+            refresh,
+            discarded,
+        }
+    }
+
+    /// Stateless advice from a single authenticated Grant-Shaped root
+    /// response. A malformed, partial, expired or mismatched reply provides
+    /// no evidence. Static restrictions still apply. No tokens are saved.
+    /// Use [`Self::root_snapshot`] to compare a loaded `descriptor_etag`
+    /// or evaluate listings and aliases without re-parsing descriptors.
+    pub fn offer_from_root(
+        &self,
+        response: &Response,
+        call: Call<'_>,
+        ceiling: &Ceiling,
+        now: Timestamp,
+    ) -> Result<Offer, Unavailable> {
+        self.root_snapshot(response, None, now)
+            .advice()
+            .offer(call, ceiling)
     }
 }
 

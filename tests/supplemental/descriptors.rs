@@ -1417,3 +1417,193 @@ fn a_conditional_requirement_does_not_make_a_readable_resource_unnameable() {
     assert!(accepted(catalog("get", "reveal")));
     assert!(!accepted(catalog("reveal", "get")));
 }
+
+#[test]
+fn client_refreshes_advisory_and_core_descriptors_in_place_preserving_floor() {
+    use authz::client::{
+        Client, ClientError, Features, Offer, Receipt, Retention, Unavailable, Verdict,
+    };
+    use authz::context::{Context, Group, KeySet, Kind, Profile, Response, Scope, Stamp};
+    use authz::descriptor::AuthzExtensions;
+    use authz::policy::Ceiling;
+    let v1 = base_api();
+    let v2 = {
+        let touch_authz = requirements(&[requirement(99, "touch", Some("name"), Some(TYPE), &[])]);
+        let service = service_def(
+            "WidgetService",
+            &[rec(3, &service_options(DOMAIN, true))],
+            &[
+                rpc_def(
+                    "GetWidget",
+                    ".etag.v1.GetWidgetRequest",
+                    ".etag.v1.Widget",
+                    &[rec(4, &method_options(msg(&[standard(&[])])))],
+                    &[],
+                ),
+                rpc_def(
+                    "TouchWidget",
+                    ".etag.v1.GetWidgetRequest",
+                    ".etag.v1.Widget",
+                    &[rec(4, &method_options(touch_authz))],
+                    &[],
+                ),
+            ],
+        );
+        let mut files = base_files();
+        files.push(proto3_file(
+            "api.proto",
+            "etag.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[
+                rec(4, &widget_message()),
+                rec(
+                    4,
+                    &message_def("GetWidgetRequest", &[name_request_field()], &[]),
+                ),
+                rec(6, &service),
+            ],
+        ));
+        file_set(&files)
+    };
+    assert_eq!(
+        interpret(&v2).err(),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+
+    let mut client = Client::from_descriptors(
+        &v1,
+        "etag.v1.WidgetService",
+        AuthzExtensions::REFERENCE,
+        Features::FieldGuards,
+        "s1",
+        Retention::Single,
+    )
+    .unwrap()
+    .with_etag("\"v1\"")
+    .unwrap();
+    let now = ts(100, 0);
+    let (_, t1) = client.dispatch_root().unwrap();
+    let reply = Response {
+        stamp: Stamp {
+            service: text(DOMAIN),
+            descriptor_etag: text("\"v1\""),
+            subject: text("alice/session-1"),
+            token: text("tok-1"),
+            expires: ts(200, 0),
+        },
+        profile: Profile::GrantShaped,
+        key_sets: vec![KeySet {
+            id: 1,
+            keys: vec![text("widgets.get")],
+        }],
+        contexts: vec![Context {
+            anchor: authz::Name::root(),
+            requested_anchors: vec![authz::Name::root()],
+            claims: vec![Group {
+                scope: Scope::Root,
+                key_set: 1,
+                kind: Kind::Allow,
+                holes: vec![],
+            }],
+            descendants_omitted: false,
+        }],
+        discarded: 0,
+    };
+    assert!(client.receive(t1, &reply, now).accepted());
+    let (_, inflight) = client.dispatch_root().unwrap();
+
+    // Refreshing with v2 degrades TouchWidget in place while keeping floor and subject.
+    client
+        .refresh_descriptors(
+            &v2,
+            "etag.v1.WidgetService",
+            AuthzExtensions::REFERENCE,
+            Features::FieldGuards,
+            "\"v2\"",
+        )
+        .unwrap();
+    assert_eq!(client.loaded_etag(), Some("\"v2\""));
+    assert_eq!(client.subject_context(), Some("alice/session-1"));
+    assert!(matches!(
+        client.receive(inflight, &reply, now),
+        Receipt::Ignored
+    ));
+    let (next_query, _) = client.dispatch_root().unwrap();
+    assert_eq!(next_query.floor.as_deref(), Some("tok-1"));
+    let touch = client
+        .catalog()
+        .method("etag.v1.WidgetService/TouchWidget")
+        .unwrap();
+    assert!(matches!(touch.disposition(), Disposition::Undeclared));
+    assert_eq!(touch.effect(), MethodEffect::Unknown);
+    let touch_call = call("etag.v1.WidgetService/TouchWidget", get_call_bytes(CHILD));
+    assert!(matches!(
+        client
+            .at(now)
+            .offer(touch_call.as_call(), &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Defer))
+    ));
+    assert_eq!(
+        client
+            .at(now)
+            .offer(touch_call.as_call(), &read_only_ceiling())
+            .err(),
+        Some(Unavailable::Effect)
+    );
+
+    // Failed refreshes leave the live client state intact.
+    assert_eq!(
+        client
+            .refresh_descriptors(
+                &v2,
+                "etag.v1.WidgetService",
+                AuthzExtensions::REFERENCE,
+                Features::FieldGuards,
+                "",
+            )
+            .err(),
+        Some(ClientError::EmptyEtag)
+    );
+    assert_eq!(
+        client
+            .refresh_descriptors(
+                b"\xff",
+                "etag.v1.WidgetService",
+                AuthzExtensions::REFERENCE,
+                Features::FieldGuards,
+                "\"v3\"",
+            )
+            .err(),
+        Some(ClientError::Descriptors(
+            RegistrationError::MalformedDescriptor
+        ))
+    );
+    assert_eq!(client.loaded_etag(), Some("\"v2\""));
+
+    // A Core client refreshes guarded descriptors in place while keeping guards ignored.
+    let mut core = Client::from_descriptors(
+        SUITE_PB,
+        SUITE_SERVICE,
+        AuthzExtensions::REFERENCE,
+        Features::Core,
+        "s1",
+        Retention::Single,
+    )
+    .unwrap();
+    let (_, core_ticket) = core.dispatch_root().unwrap();
+    assert!(core.receive(core_ticket, &reply, now).accepted());
+    core.refresh_descriptors(
+        SUITE_PB,
+        SUITE_SERVICE,
+        AuthzExtensions::REFERENCE,
+        Features::Core,
+        "\"core-v2\"",
+    )
+    .unwrap();
+    assert!(core.catalog().key("widgets.setOwner").is_none());
+    assert_eq!(core.loaded_etag(), Some("\"core-v2\""));
+    assert_eq!(
+        core.dispatch_root().unwrap().0.floor.as_deref(),
+        Some("tok-1")
+    );
+}

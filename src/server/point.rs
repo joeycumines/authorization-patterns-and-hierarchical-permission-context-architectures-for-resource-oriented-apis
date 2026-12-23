@@ -135,6 +135,7 @@ impl Point {
 }
 
 /// One physical target may supply facts for several independent checks.
+#[derive(Clone)]
 pub struct Demand {
     pub(super) target: Name,
     predicates: Vec<String>,
@@ -170,7 +171,17 @@ impl Demand {
     }
 
     pub(super) fn include(&mut self, auth: &Authority, key: &String) {
-        for rule in auth.rules.iter() {
+        self.include_rules(&auth.rules, &auth.subject, &auth.revision, key);
+    }
+
+    pub(super) fn include_rules(
+        &mut self,
+        rules: &[Rule],
+        subject: &String,
+        revision: &String,
+        key: &String,
+    ) {
+        for rule in rules.iter() {
             if !rule.scope.covers(&self.target) || !rule.selects(key) {
                 continue;
             }
@@ -181,8 +192,8 @@ impl Demand {
             }
             if rule.may_error && !self.includes(rule.source) {
                 self.evaluations.push(Evaluation {
-                    subject: auth.subject.clone(),
-                    revision: auth.revision.clone(),
+                    subject: subject.clone(),
+                    revision: revision.clone(),
                     target: self.target.clone(),
                     rule: rule.clone(),
                 });

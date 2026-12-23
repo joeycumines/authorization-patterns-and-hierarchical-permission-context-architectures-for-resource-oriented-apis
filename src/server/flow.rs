@@ -84,9 +84,11 @@ impl Ready {
 /// a collision check or a wildcard resolution.
 pub enum Evidence {
     Row(Observation),
-    /// Named or deployment policy, identified by its registered name or RPC.
+    /// Named or deployment policy, identified by its registered name or RPC,
+    /// evaluated at the pinned revision (empty for a read-free authorization).
     Policy {
         name: String,
+        revision: String,
         allowed: bool,
     },
     /// All matches for a wildcard Get, at the given revision.
@@ -222,6 +224,127 @@ impl Pending {
         }
     }
 
+    /// Facts and fallible-grant handles required for one candidate row of
+    /// the current obligation (`Read`, `Resolve`, `FilterParents`,
+    /// `FilterItems`, or `Destination`). Returns `None` when `target` is
+    /// not a valid candidate for the current obligation.
+    pub fn demand_for(&self, target: &Name) -> Option<Demand> {
+        if self.cursor >= self.tasks.len() {
+            return None;
+        }
+        let task = &self.tasks[self.cursor];
+        match &task.work {
+            Obligation::Read(demand) => {
+                if *target != demand.target {
+                    return None;
+                }
+                Some(demand.clone())
+            }
+            Obligation::Resolve { key, candidates }
+            | Obligation::FilterParents { key, candidates } => {
+                if !candidates.matches(target) {
+                    return None;
+                }
+                Some(self.key_demand(key, target))
+            }
+            Obligation::FilterItems { key, patterns } => {
+                if !in_domain(patterns, target) {
+                    return None;
+                }
+                if !selected_parent(&self.parents, target) {
+                    return Some(Demand::new(target));
+                }
+                Some(self.key_demand(key, target))
+            }
+            Obligation::Destination {
+                parent,
+                id,
+                patterns,
+                ..
+            } => {
+                if target.parent() != *parent
+                    || !in_domain(patterns, target)
+                    || !matches_id(id, target)
+                {
+                    return None;
+                }
+                Some(self.destination_demand(&task.reads, target))
+            }
+            Obligation::PartialBatch
+            | Obligation::HandlerPolicy(_)
+            | Obligation::DeploymentPolicy(_) => None,
+        }
+    }
+
+    /// Registered predicates that may be needed when evaluating candidate
+    /// rows of the current obligation, useful before fetching row attributes.
+    pub fn predicates(&self) -> Vec<String> {
+        if self.cursor >= self.tasks.len() {
+            return Vec::new();
+        }
+        let task = &self.tasks[self.cursor];
+        match &task.work {
+            Obligation::Read(demand) => demand.predicates().to_vec(),
+            Obligation::Resolve { key, candidates }
+            | Obligation::FilterParents { key, candidates } => {
+                let mut out = Vec::new();
+                collect_pattern_predicates(self, key, candidates, &mut out);
+                out
+            }
+            Obligation::FilterItems { key, patterns } => {
+                let mut out = Vec::new();
+                collect_items_predicates(self, key, patterns, &mut out);
+                out
+            }
+            Obligation::Destination {
+                parent,
+                id,
+                patterns,
+                ..
+            } => collect_destination_predicates(self, &task.reads, parent, id, patterns),
+            Obligation::PartialBatch
+            | Obligation::HandlerPolicy(_)
+            | Obligation::DeploymentPolicy(_) => Vec::new(),
+        }
+    }
+
+    fn key_demand(&self, key: &String, target: &Name) -> Demand {
+        let mut demand = Demand::new(target);
+        self.include_key_demand(&mut demand, key, target);
+        demand
+    }
+
+    fn include_key_demand(&self, demand: &mut Demand, key: &String, target: &Name) {
+        if matches!(
+            policy::preview(&self.rules, key, target, self.errors),
+            Preview::Pending
+        ) && super::supported(&self.rules, key, target, &self.predicates)
+        {
+            demand.include_rules(&self.rules, &self.subject, &self.revision, key);
+        }
+    }
+
+    fn include_read_demand(&self, demand: &mut Demand, read: &[(String, Target)], target: &Name) {
+        for (key, req_target) in read.iter() {
+            if matches!(req_target, Target::Resource(_)) {
+                self.include_key_demand(demand, key, target);
+            }
+        }
+    }
+
+    fn destination_demand(&self, reads: &[Vec<(String, Target)>], target: &Name) -> Demand {
+        if any_read_allowed(self, reads, target) {
+            return Demand::new(target);
+        }
+        let mut demand = Demand::new(target);
+        for read in reads.iter() {
+            if read_visibility(self, read, target) == ReadVisibility::Pending {
+                self.include_read_demand(&mut demand, read, target);
+            }
+        }
+        demand
+    }
+
     /// At the partial batch boundary, skip every failed item. Indices
     /// always refer to the original request, not a compacted result.
     pub fn batch_failures(&self) -> Option<&[Option<Status>]> {
@@ -268,8 +391,12 @@ impl Pending {
             }
             (
                 Obligation::DeploymentPolicy(expected) | Obligation::HandlerPolicy(expected),
-                Evidence::Policy { name, allowed },
-            ) if name == *expected => {
+                Evidence::Policy {
+                    name,
+                    revision,
+                    allowed,
+                },
+            ) if name == *expected && revision == self.revision => {
                 if allowed {
                     Ok(())
                 } else {
@@ -609,6 +736,247 @@ fn collision(task: &Task, state: &Pending, name: &Name, facts: &Facts) -> Status
         }
     }
     task.denial.clone()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadVisibility {
+    Allowed,
+    Pending,
+    Refused,
+}
+
+fn read_visibility(state: &Pending, read: &[(String, Target)], target: &Name) -> ReadVisibility {
+    if read.is_empty() {
+        return ReadVisibility::Refused;
+    }
+    let mut pending = false;
+    for (key, req_target) in read.iter() {
+        match req_target {
+            Target::Root => {
+                if !matches!(
+                    policy::preview(&state.rules, key, &Name::root(), state.errors),
+                    Preview::Allowed
+                ) {
+                    return ReadVisibility::Refused;
+                }
+            }
+            Target::Parent(_) | Target::ParentOf(_) => {
+                if !matches!(
+                    policy::preview(&state.rules, key, &target.parent(), state.errors),
+                    Preview::Allowed
+                ) {
+                    return ReadVisibility::Refused;
+                }
+            }
+            Target::Resource(_) => match policy::preview(&state.rules, key, target, state.errors) {
+                Preview::Allowed => {}
+                Preview::Refuse => return ReadVisibility::Refused,
+                Preview::Pending => {
+                    if super::supported(&state.rules, key, target, &state.predicates) {
+                        pending = true;
+                    } else {
+                        return ReadVisibility::Refused;
+                    }
+                }
+            },
+        }
+    }
+    if pending {
+        ReadVisibility::Pending
+    } else {
+        ReadVisibility::Allowed
+    }
+}
+
+fn destination_read_static(
+    state: &Pending,
+    read: &[(String, Target)],
+    parent: &Name,
+) -> ReadVisibility {
+    if read.is_empty() {
+        return ReadVisibility::Refused;
+    }
+    let mut has_resource = false;
+    for (key, req_target) in read.iter() {
+        match req_target {
+            Target::Root => {
+                if !matches!(
+                    policy::preview(&state.rules, key, &Name::root(), state.errors),
+                    Preview::Allowed
+                ) {
+                    return ReadVisibility::Refused;
+                }
+            }
+            Target::Parent(_) | Target::ParentOf(_) => {
+                if !matches!(
+                    policy::preview(&state.rules, key, parent, state.errors),
+                    Preview::Allowed
+                ) {
+                    return ReadVisibility::Refused;
+                }
+            }
+            Target::Resource(_) => {
+                has_resource = true;
+            }
+        }
+    }
+    if has_resource {
+        ReadVisibility::Pending
+    } else {
+        ReadVisibility::Allowed
+    }
+}
+
+fn scope_touches_parent(scope: &Name, parent: &Name) -> bool {
+    scope.covers(parent) || parent.covers(scope)
+}
+
+fn scope_touches_parents(parents: &Option<Vec<Name>>, scope: &Name) -> bool {
+    let Some(parents) = parents else {
+        return true;
+    };
+    for parent in parents.iter() {
+        if scope_touches_parent(scope, parent) {
+            return true;
+        }
+    }
+    false
+}
+
+fn destination_scope_reaches(patterns: &[Pattern], parent: &Name, id: &str, scope: &Name) -> bool {
+    if !scope_touches_parent(scope, parent) {
+        return false;
+    }
+    for pattern in patterns.iter() {
+        if pattern.reaches(scope)
+            && (scope.segments().len() < pattern.atoms.len() || matches_id(id, scope))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_pattern_predicates(
+    state: &Pending,
+    key: &String,
+    pattern: &Pattern,
+    out: &mut Vec<String>,
+) {
+    for rule in state.rules.iter() {
+        if rule.selects(key)
+            && pattern.reaches(&rule.scope)
+            && let Some(predicate) = &rule.predicate
+            && state.predicates.contains(predicate)
+            && !out.contains(predicate)
+        {
+            out.push(predicate.clone());
+        }
+    }
+}
+
+fn any_read_allowed(state: &Pending, reads: &[Vec<(String, Target)>], target: &Name) -> bool {
+    for read in reads.iter() {
+        if read_visibility(state, read, target) == ReadVisibility::Allowed {
+            return true;
+        }
+    }
+    false
+}
+
+fn any_destination_read_allowed(
+    state: &Pending,
+    reads: &[Vec<(String, Target)>],
+    parent: &Name,
+) -> bool {
+    for read in reads.iter() {
+        if destination_read_static(state, read, parent) == ReadVisibility::Allowed {
+            return true;
+        }
+    }
+    false
+}
+
+fn patterns_reach(patterns: &[Pattern], scope: &Name) -> bool {
+    for pattern in patterns.iter() {
+        if pattern.reaches(scope) {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_items_predicates(
+    state: &Pending,
+    key: &String,
+    patterns: &[Pattern],
+    out: &mut Vec<String>,
+) {
+    for rule in state.rules.iter() {
+        if rule.selects(key)
+            && scope_touches_parents(&state.parents, &rule.scope)
+            && patterns_reach(patterns, &rule.scope)
+            && let Some(predicate) = &rule.predicate
+            && state.predicates.contains(predicate)
+            && !out.contains(predicate)
+        {
+            out.push(predicate.clone());
+        }
+    }
+}
+
+fn collect_destination_key_predicates(
+    state: &Pending,
+    key: &String,
+    parent: &Name,
+    id: &str,
+    patterns: &[Pattern],
+    out: &mut Vec<String>,
+) {
+    for rule in state.rules.iter() {
+        if rule.selects(key)
+            && destination_scope_reaches(patterns, parent, id, &rule.scope)
+            && let Some(predicate) = &rule.predicate
+            && state.predicates.contains(predicate)
+            && !out.contains(predicate)
+        {
+            out.push(predicate.clone());
+        }
+    }
+}
+
+fn collect_destination_read_predicates(
+    state: &Pending,
+    read: &[(String, Target)],
+    parent: &Name,
+    id: &str,
+    patterns: &[Pattern],
+    out: &mut Vec<String>,
+) {
+    for (key, req_target) in read.iter() {
+        if matches!(req_target, Target::Resource(_)) {
+            collect_destination_key_predicates(state, key, parent, id, patterns, out);
+        }
+    }
+}
+
+fn collect_destination_predicates(
+    state: &Pending,
+    reads: &[Vec<(String, Target)>],
+    parent: &Name,
+    id: &str,
+    patterns: &[Pattern],
+) -> Vec<String> {
+    if any_destination_read_allowed(state, reads, parent) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for read in reads.iter() {
+        if destination_read_static(state, read, parent) == ReadVisibility::Pending {
+            collect_destination_read_predicates(state, read, parent, id, patterns, &mut out);
+        }
+    }
+    out
 }
 
 fn readable(read: &[(String, Target)], state: &Pending, name: &Name, facts: &Facts) -> bool {
