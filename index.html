@@ -1905,6 +1905,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
 
           <p>The remedy is that all matching, on server and client, parses a name into a service and a flat list of validated segments. A scope <span class="math"><i>s</i></span> covers a target <span class="math"><i>r</i></span> if and only if they belong to the same service, <span class="math">len(<i>s</i>) &le; len(<i>r</i>)</span>, and every segment of <span class="math"><i>s</i></span> equals the segment of <span class="math"><i>r</i></span> at the same index. The root's empty list is a prefix of every name, and no tenant scope can be a prefix of the root. Reject empty segments, <code>.</code> and <code>..</code>, the character <code>%</code>, a slash or backslash inside an identifier, and an ID that is just <code>-</code> outside a declared wildcard, since AIP-159 reserves <code>-</code> for wildcards. AIP-122 recommends RFC-1123 DNS characters for resource names, advises against characters that require URL-escaping, and prefers RFC-1034 lowercase characters for user-specified resource IDs <a class="cite" data-cite="2">[2]</a>. An API ingesting free-text external identifiers should assign a URL-safe resource ID or declare affected methods as handler policies.</p>
           <p>This segment rule governs every name bound to a requirement, every anchor, claim scope and hole, every grant scope, and every canonical name produced by resolving an alias. A malformed grant scope or resolved canonical name is a server fault: fail closed across the whole evaluation or projection. Never skip a malformed grant, because dropping a malformed forbid widens access. A service also may not rewrite a rejected request spelling to a canonical name before matching: because the client compares names segment by segment as written, a rewritten name would fall under one scope on the client and another on the server, causing the client to offer what the server refuses. Percent-encoding in a URL path belongs to the transport rather than the name: split the raw path at its slashes, decode each segment exactly once as UTF-8, and apply this rule to the result. A request for <code>/v1/%C3%A9</code> therefore names <code>é</code>, while <code>%2F</code>, <code>%2E%2E</code>, and <code>%252F</code> are still refused. Any service that must accept such spellings declares the affected methods as handler policies.</p>
+          <p>A name has at most 256 segments and 65,536 bytes of UTF-8, counting its slashes, and a longer spelling is malformed like any other. The bound limits the work of reading an untrusted name on both sides, so it counts bytes; a length that an API documents for its own identifiers counts characters (AIP-210). A pattern that no name within these limits can match fails the build. A claim whose scope leaves no room for the rest of a name covers nothing, and neither does one whose holes take every ID that still fits, so neither is emitted (§3.6).</p>
 
           <p>An API that accepts a slash inside a terminal ID declares those methods as handler policies. For resource patterns (§4.2), although AIP-4231 permits multiple variables in one segment <a class="cite" data-cite="3">[3]</a>, this specification requires one variable for the entire ID segment, so a compound pattern such as <code>items/{a}_{b}</code> fails the build.</p>
 
@@ -2878,7 +2879,7 @@ enum Profile {
             <li><em>Access class and explicit grants.</em> A standard method's class is fixed by its kind. Every custom requirement states its <code>access_class</code>; unspecified or unknown values are rejected. All requirements sharing a key must agree on resource type, class, and <code>explicit_grant_only</code>. For soft-delete recovery (AIP-164 <a class="cite" data-cite="28">[28]</a>), <code>Undelete</code> is declared UPDATE class (so a delete forbid does not block recovery), while <code>Expunge</code> is declared DELETE class with <code>explicit_grant_only = true</code>.</li>
             <li><em>Conditional requirements and upserts.</em> A requirement with <code>condition</code> applies only when the named bool request field is true. On a <code>standard</code> <code>Update</code> or <code>BatchUpdate</code>, setting <code>allow_missing</code> activates <code>create</code> on the bound resource's parent (per item in a batch); an explicit <code>requirements</code> declaration defines its own upsert permissions (typically <code>create</code> with <code>condition: "allow_missing"</code> and <code>parent_target</code>), while both forms enforce field guards on the resource and its parent (§4.5). Any field hoisted to the top level of a batch request (AIP-233, AIP-234), including explicit permission targets and conditions, counts as set on every item, and when both levels supply a value the server authorizes both before checking that they agree (comparing hoisted <code>FieldMask</code> paths as sets even in Core). A <code>BatchCreate</code> item inherits the top-level parent only when the batch request declares that field.</li>
             <li><em>Method effect.</em> A declarative method is <code>READ_ONLY</code> if every declared or derived requirement is READ, including conditional requirements and enabled Field Guards (§4.5), or if it declares <code>idempotency_level = NO_SIDE_EFFECTS</code> (or <code>no_side_effects</code> on an imported RPC) and none of its requirements is CREATE, UPDATE, DELETE, or EXECUTE. Otherwise it is <code>DESTRUCTIVE</code> if any requirement is DELETE, and <code>MUTATING</code> if none is. A <code>handler_policy</code> method is <code>READ_ONLY</code> when its descriptor sets <code>NO_SIDE_EFFECTS</code> or its <code>imported_methods</code> entry sets <code>no_side_effects</code>; otherwise its effect is <code>UNKNOWN</code>, and read-only credentials exclude it.</li>
-            <li><em>Partial success.</em> Only Operation-returning batch-like methods can report per-item results; <code>BatchGet</code> and synchronous batches are always atomic (<code>NEVER</code>). When <code>partial_success</code> is unspecified, derive <code>REQUEST_SELECTED</code> if the request declares bool <code>return_partial_success</code>, else <code>ALWAYS</code> if the operation metadata declares <code>failed_requests</code>, and <code>NEVER</code> otherwise <a class="cite" data-cite="9">[9]</a>.</li>
+            <li><em>Partial success.</em> Only Operation-returning batch-like methods can report per-item results; <code>BatchGet</code> and synchronous batches are always atomic (<code>NEVER</code>). When <code>partial_success</code> is unspecified, derive <code>REQUEST_SELECTED</code> if the request declares bool <code>return_partial_success</code>, else <code>ALWAYS</code> if the operation metadata declares <code>failed_requests</code>, and <code>NEVER</code> otherwise <a class="cite" data-cite="9">[9]</a>. On any other method the field keeps its own meaning, such as asking a List to report unreachable parents (AIP-217).</li>
             <li><p><em>Descriptor ETag.</em> The server computes an opaque RFC 7232 ETag (<code>descriptor_etag</code>, AIP-154 <a class="cite" data-cite="32">[32]</a>) over the active descriptors it interprets and stamps it on every <code>QueryPermissionContextsResponse</code> (and as the HTTP <code>ETag</code> header when serving a descriptor bundle or first-party manifest). Any change that alters the served method roster, dispositions, requirements, keys, binding patterns, effects, or enabled extension options MUST produce a new <code>descriptor_etag</code>.</p>
               <p>Clients do not compute <code>descriptor_etag</code> themselves: browser clients fetching a <code>FileDescriptorSet</code> or manifest compare <code>descriptor_etag</code> against that fetch's HTTP <code>ETag</code>, while gRPC reflection clients and bundled-descriptor apps without a build-stamped ETag record the <code>descriptor_etag</code> from their initial context reply and refresh (via reflection, fallback descriptor or manifest fetch, or an app reload) whenever a later reply reports a different <code>descriptor_etag</code> (§3.7). Because gRPC Server Reflection carries no ETag, a deploy finishing between a client's initial reflection and its first context reply can pair older descriptors with the newer ETag; a reflection client SHOULD reflect once more right after the initial context reply and keep the descriptors only if their canonicalized derived interpretation (or a deterministic digest of the descriptors) matches that of the first reflection, paired with periodic refresh to absorb rolling deployments. A host that gates user consent on declared effect SHOULD NOT send a call once a reply reports a changed <code>descriptor_etag</code> until it finishes refreshing descriptors (§3.7).</p></li>
           </ol>
@@ -3037,7 +3038,7 @@ enum Profile {
             <li>After authorization, return <code>INVALID_ARGUMENT</code> for duplicate items, malformed fields, conflicting hoisted values, or an item whose direct parent differs from the top-level parent (AIP-231 through AIP-235).</li>
             <li>Atomic mutations are fully authorized before any partial commit becomes visible.</li>
           </ol>
-          <p>BatchGet and all other synchronous batch methods are atomic (AIP-231). An Operation-returning batch mutation may report partial success, and an existing API adopts it through <code>return_partial_success</code> (AIP-233 through AIP-235). A requirement is item-level when evaluated once per item (targeting <code>requests[]</code> or <code>names[]</code>, checking each item of a top-level batch on the service root, or triggered by an item's optional field guard); all other requirements are operation-level. In a partial batch, a failed operation-level requirement denies the whole request before any item runs. A custom partial batch indexes items from one repeated field (such as <code>records</code>), keeping every item's original index even when its optional permission is inactive. Each failed item is reported at its request index in <code>failed_requests</code> with the status its singular method would return, and if every item fails the operation's error is <code>ABORTED</code>.</p>
+          <p>BatchGet and all other synchronous batch methods are atomic (AIP-231). An Operation-returning batch mutation may report partial success, and an existing API adopts it through <code>return_partial_success</code> (AIP-233 through AIP-235). A requirement is item-level when evaluated once per item (targeting <code>requests[]</code> or <code>names[]</code>, checking each item of a top-level batch on the service root, or triggered by an item's optional field guard); all other requirements are operation-level. In a partial batch, a failed operation-level requirement denies the whole request before any item runs. A custom partial batch indexes items from one repeated field (such as <code>records</code>), keeping every item's original index even when its optional permission is inactive. Each failed item is reported at its request index in <code>failed_requests</code> with the status its singular method would return, and if every item fails the operation's error is <code>ABORTED</code> with the message that AIP-233 through AIP-235 prescribe: <em>None of the requests succeeded, refer to the BatchUpdateWidgetsOperationMetadata.failed_requests for individual error details</em>. The message names the operation metadata message that the method declares; where the descriptors declare none with <code>failed_requests</code>, it reads <em>None of the requests succeeded.</em></p>
 
           <h4>Long-Running Operations</h4>
           <p>AIP-151 requires implementing <code>google.longrunning.Operations</code> whenever a service returns an <code>Operation</code>, without specifying who may inspect an operation. Declarations for served and unimplemented Operations RPCs live in <code>ServiceAuthz.imported_methods</code> (§4.2). On the server, the typical <code>handler_policy</code> binds each operation to its creator, rechecks the originating method's requirement on <code>GetOperation</code> and <code>WaitOperation</code> so revocations stop polling immediately, and filters <code>ListOperations</code> to operations the caller is permitted to get.</p>
@@ -3495,7 +3496,11 @@ const uniq = (list) => list.filter((p, i) => list.findIndex((q) => q.join('/') =
 /* §3.4: a segment the client compares as written. Empty, ".", "..", literal "%", slash- or backslash-bearing
    spellings are rejected, and so is a bare "-", which AIP-159 reserves for a wildcard the declaration allows. */
 const segmentOk = (s) => typeof s === 'string' && s !== '' && s !== '.' && s !== '..' && s !== '-' && !/[%/\\]/.test(s);
-const nameSegmentsOk = (n) => Array.isArray(n) && n.every(segmentOk);
+const NAME_BYTES = 65536, NAME_SEGMENTS = 256;
+const utf8 = new TextEncoder();
+const segmentBytes = (s) => /^[\x00-\x7f]*$/.test(s) ? s.length : utf8.encode(s).length;
+const nameBytes = (n) => n.reduce((sum, s) => sum + segmentBytes(s), Math.max(0, n.length - 1));
+const nameSegmentsOk = (n) => Array.isArray(n) && n.length <= NAME_SEGMENTS && n.every(segmentOk) && nameBytes(n) <= NAME_BYTES;
 
 /* Precedence for one target and key inside ONE snapshot (§4.4). */
 function verdict(claims, key, target) {
@@ -3537,7 +3542,7 @@ const isWildcard = (t) => Array.isArray(t) && t.includes('-');
 function regionSegmentsOk(path) {
   if (!Array.isArray(path)) return false;
   for (const segment of path) if (segment !== '-' && !segmentOk(segment)) return false;
-  return true;
+  return path.length <= NAME_SEGMENTS && nameBytes(path) <= NAME_BYTES;
 }
 /* The resource name above the first wildcard: the narrowest anchor that covers the whole region. */
 const wildcardAnchor = (q) => q.slice(0, Math.max(0, q.indexOf('-') - 1));
@@ -3575,6 +3580,46 @@ function verdictWildcard(claims, key, q, subtree = false, patterns = null) {
   const part = denies.some((c) => regionHits(c.path, c.holes));
   return whole ? 'ALLOW' : part ? 'DENY' : 'UNLOADED';
 }
+/* Extra bytes beyond one that the shortest ID outside `taken` needs, or Infinity past `room`. One byte leaves 123 IDs:
+   ASCII without "%", "/", "\\", "." and "-". Longer IDs count every UTF-8 spelling, less ".." at two bytes. */
+function freeIdCost(taken, room) {
+  const used = new Map();
+  for (const id of taken) used.set(segmentBytes(id), (used.get(segmentBytes(id)) || 0) + 1);
+  const counts = [0, 0, 0, 1];
+  for (let length = 1; length <= room + 1; length++) {
+    const [w4, w3, w2, w1] = counts;
+    const all = Math.min(w1 * 125 + w2 * 1920 + w3 * 61440 + w4 * 1048576, 2 ** 40);
+    counts.push(all); counts.shift();
+    if ((used.get(length) || 0) < all - (length === 1 ? 2 : length === 2 ? 1 : 0)) return length - 1;
+  }
+  return Infinity;
+}
+/* Cheapest choice of the IDs after `index` that no hole covers. Each hole lists the IDs it fixes, in order. */
+function openIdCost(holes, ids, room) {
+  if (holes.some((h) => !h.length)) return Infinity;
+  if (!ids) return 0;
+  const groups = new Map();
+  for (const [id, ...rest] of holes) groups.set(id, [...(groups.get(id) || []), rest]);
+  let best = freeIdCost(groups.keys(), room);
+  for (const [id, rest] of groups) {
+    const cost = segmentBytes(id) - 1;
+    if (cost < best) best = Math.min(best, cost + openIdCost(rest, ids - 1, room - cost));
+  }
+  return best;
+}
+/* Whether a name within the §3.4 limits matches the pattern at or below p and outside every hole. */
+function completes(pattern, p, holes, variable) {
+  const fixed = fixedPrefix(pattern, p, variable);
+  if (fixed === null || pattern.length > NAME_SEGMENTS || holes.some((h) => prefix(h, fixed))) return false;
+  const rest = pattern.slice(p.length), ids = rest.filter((v) => v === variable).length;
+  const room = NAME_BYTES - nameBytes([...p, ...rest.map((v) => v === variable ? 'x' : v)]);
+  if (room < 0) return false;
+  const inside = holes.filter((h) => h.length <= pattern.length &&
+    h.every((v, i) => i < p.length ? v === p[i] : pattern[i] === variable || pattern[i] === v));
+  // 123 one-byte IDs exist, so a few holes never take every completion.
+  return inside.length < 123 ||
+    openIdCost(inside.map((h) => h.filter((_, i) => i >= p.length && pattern[i] === variable)), ids, room) <= room;
+}
 /* Binding domain: potential names of the key's patterns at or below p, minus holes. */
 function fixedPrefix(pattern, p, variable = '*') {
   if (p.length > pattern.length) return null;
@@ -3584,7 +3629,7 @@ function fixedPrefix(pattern, p, variable = '*') {
   return out;
 }
 function domainNonEmpty(patterns, p, holes, variable = '*') {
-  return patterns.some((pat) => { const f = fixedPrefix(pat, p, variable); return f !== null && !holes.some((h) => prefix(h, f)); });
+  return patterns.some((pat) => completes(pat, p, holes, variable));
 }
 const isSchemaPrefix = (patterns, p) => patterns.some((pat) => fixedPrefix(pat, p) !== null);
 /* Key tables enumerate permissions only. Retain the service catalog for validating names. */
@@ -3923,7 +3968,8 @@ function interpret(desc, opts = {}) {
         : Array.from({ length: count }, (_, i) => 'id' + i);
       return { segs: pattern, vars };
     }) : [];
-    if (patterns.length && patterns.every((p) => p && p.segs.length &&
+    if (patterns.length && patterns.every((p) => p && p.segs.length && p.segs.length <= NAME_SEGMENTS &&
+        nameBytes(p.segs) <= NAME_BYTES &&
         p.segs.every((s, i) => i % 2 ? s === '*' : tokenOk(s)) &&
         p.vars.length === Math.floor(p.segs.length / 2) && p.vars.every(tokenOk) &&
         new Set(p.vars).size === p.vars.length)) parsedResources.set(fullType, patterns);
@@ -4305,17 +4351,21 @@ function interpret(desc, opts = {}) {
     }
     for (const r of reqs) r.hoisted = hoistedItemField(batch, r.condition);
     if (upsert) upsert.hoisted = hoistedItemField(batch, upsert.condition);
-    const hasSelector = Object.hasOwn(fields, 'return_partial_success');
-    const requestsPartial = declaredPartial || hasSelector || m.failedRequests;
-    const readShape = requestsPartial && /^(Batch)?(Get|List)/.test(rpc) && (resourceTarget || rpcTarget(m, fields, false));
-    if (requestsPartial && (readShape || m.serverStreaming ||
-        !partialCapable({ requirements: reqs, writerBinding: writer, batchItemBinding, resourceTarget }))) {
+    // Only a long-running batch infers partial success. Elsewhere the same field
+    // has another meaning, such as an AIP-217 List reporting unreachable parents.
+    const hasSelector = fields.return_partial_success === true;
+    const readShape = /^(Batch)?(Get|List)/.test(rpc) && (resourceTarget || rpcTarget(m, fields, false));
+    const capable = !readShape && !m.serverStreaming &&
+      partialCapable({ requirements: reqs, writerBinding: writer, batchItemBinding, resourceTarget });
+    if (declaredPartial && !capable) {
       fail(m.name, 'partial_success applies only to a batch with identifiable items that may succeed separately'); continue;
     }
-    if (hasSelector && fields.return_partial_success !== true || declaredPartial === 'REQUEST_SELECTED' && !hasSelector) {
+    if (declaredPartial === 'REQUEST_SELECTED' && !hasSelector) {
       fail(m.name, 'request-selected partial success requires a bool return_partial_success field'); continue;
     }
-    const partial = declaredPartial || (hasSelector ? 'REQUEST_SELECTED' : m.failedRequests ? 'ALWAYS' : 'NEVER');
+    const inferred = !isOperationResponse(m.returns) || !capable ? 'NEVER' :
+      hasSelector ? 'REQUEST_SELECTED' : m.failedRequests ? 'ALWAYS' : 'NEVER';
+    const partial = declaredPartial || inferred;
     if (partial !== 'NEVER' && containers.length !== 1) { fail(m.name, 'partial success needs one repeated item field for its result indices'); continue; }
     if (partial !== 'NEVER' && !isOperationResponse(m.returns)) { fail(m.name, 'partial success requires an Operation response'); continue; }
     /* Optional §4.5 extension: collect field guards and register their keys only when enabled. */
@@ -6813,16 +6863,17 @@ function checks(M) {
         M.authorizeRequest([...primary, { path: w, keys: ['widgets.setOwner'], effect: 'permit' }], model, name, input).decision === 'PROCEED';
     })));
   }, true);
-  expect('[Interpret] A singular Operation stays atomic and cannot select partial success, including with explicit permissions', () => {
+  expect('[Interpret] A singular Operation stays atomic and cannot declare partial success, including with explicit permissions', () => {
     const rpc = FIXTURE.methods.find(m => m.name === 'UpdateWidget');
     const simple = { requirements: [{ serviceRoot: true, accessClass: 'ADMIN', operation: 'submit' }] };
     return [rpc.authz, simple].every(authz => {
       const load = (changes = {}) => M.interpret({ ...FIXTURE, methods: [{ ...rpc, authz, returns: 'Operation', ...changes }] });
       const atomic = load();
-      return !atomic.errors.length && atomic.methods[rpc.name].partial === 'NEVER' &&
-        !M.partialFor(atomic.methods[rpc.name], { return_partial_success: true }) &&
-        [load({ request: { ...rpc.request, return_partial_success: true } }), load({ failedRequests: true }),
-          ...['ALWAYS', 'REQUEST_SELECTED'].map(partialSuccess => load({ authz: { ...authz, partialSuccess } }))].every(m => m.errors.length > 0);
+      const request = { ...rpc.request, return_partial_success: true };
+      return [atomic, load({ request }), load({ failedRequests: true })].every(m => !m.errors.length &&
+          m.methods[rpc.name].partial === 'NEVER' && !M.partialFor(m.methods[rpc.name], { return_partial_success: true })) &&
+        ['NEVER', 'ALWAYS', 'REQUEST_SELECTED'].every(partialSuccess =>
+          load({ request, authz: { ...authz, partialSuccess } }).errors.length > 0);
     });
   }, true);
 
@@ -7385,6 +7436,17 @@ function checks(M) {
   }, ['UNLOADED', 'DENY']);
   expect('[Claims] Pinned: a collection hole empties a single-pattern domain', () => M.domainNonEmpty([W], a, [[...a, 'teams']]), false);
   expect('[Claims] Pinned: the same hole leaves a branching domain non-empty', () => M.domainNonEmpty([W, CW], a, [[...a, 'teams']]), true);
+  expect('[Claims] A claim covers nothing when no name within the size limits is left in it', () => {
+    const pattern = ['a', '*', 'b'], scope = length => ['a', 'x'.repeat(length)];
+    const names = ['a', '*'], ids = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).filter(M.segmentOk);
+    const long = 'x'.repeat(65532), last = [long, 'y', '*'];
+    const taken = ids.map(id => [long, 'y', id]);
+    return [M.domainNonEmpty([pattern], scope(65532), []), M.domainNonEmpty([pattern], scope(65533), []),
+      M.nameSegmentsOk(['a', 'é'.repeat(32767)]), M.nameSegmentsOk(['a', 'é'.repeat(32767) + 'x']),
+      M.nameSegmentsOk(Array(256).fill('a')), M.nameSegmentsOk(Array(257).fill('a')), ids.length,
+      M.domainNonEmpty([names], ['a'], ids.map(id => ['a', id])),
+      M.domainNonEmpty([last], last.slice(0, 2), taken.slice(1)), M.domainNonEmpty([last], last.slice(0, 2), taken)];
+  }, [true, false, true, false, true, false, 123, true, true, false]);
   expect('[Claims] Pinned: a branching key projects soundly when split only at rule scopes', () => {
     const kinds = [null, { effect: 'permit' }, { effect: 'forbid' }, { effect: 'permit', pred: 'owner' }];
     const places = [a, [...a, 'teams'], b, [...a, 'widgets']], targets = [[...a, 'widgets', 'f'], [...b, 'widgets', 'f'], [...a, 'teams', 'f', 'widgets', 'f']];
@@ -8181,7 +8243,12 @@ function checks(M) {
       load(get, undefined, {}, true), load(update, 'BatchUpdateWidgetsResponse', { return_partial_success: true }),
       load(update, '.google.longrunning.Operation', { return_partial_success: true }),
       load(update, 'google.longrunning.Operation', { return_partial_success: false }, true)];
-  }, ['REJECTED', 'REJECTED', 'REJECTED', 'REJECTED', 'REQUEST_SELECTED', 'ALWAYS']);
+  }, ['REJECTED', 'NEVER', 'NEVER', 'NEVER', 'REQUEST_SELECTED', 'ALWAYS']);
+  expect('[Interpret] A List may use return_partial_success for unreachable parents without becoming a partial batch', () => {
+    const list = FIXTURE.methods.find(m => m.name === 'ListWidgets');
+    const J = M.interpret({ resources: FIXTURE.resources, methods: [{ ...list, request: { ...list.request, return_partial_success: true } }] });
+    return [J.errors, J.methods[list.name]?.partial, M.partialFor(J.methods[list.name], { return_partial_success: true })];
+  }, [[], 'NEVER', false]);
   expect('[Interpret] Qualified Operations require their imported service and preserve custom partial-success declarations', () => {
     const method = { name: 'ReviewWidgets', returns: '.google.longrunning.Operation', request: { names: { type: 'Widget' } },
       authz: { requirements: [need('ADMIN', 'review', { targetField: 'names[]' })], partialSuccess: 'ALWAYS' } };

@@ -11,9 +11,14 @@ PLAYWRIGHT_CLI ?= $(SPEC_DIR)/node_modules/.bin/playwright
 
 ##@ Specification Check Targets
 
-.PHONY: spec-check spec.browsers spec.deps spec.clean spec.distclean
+SPEC_MD ?= $(PROJECT_ROOT)/scratch/spec.md
+
+.PHONY: spec-check export-md spec.browsers spec.deps spec.clean spec.distclean
 spec-check: spec.browsers ## Run index.html regression checks with Playwright (headless Chromium).
 	$(NODE) "$(SPEC_JS_SCRIPT)" "$(INDEX_HTML)"
+
+export-md: spec.browsers ## Write the Markdown edition of index.html to SPEC_MD.
+	$(NODE) "$(SPEC_DIR)/export.mjs" "$(INDEX_HTML)" "$(SPEC_MD)"
 
 spec.browsers: spec.deps ## Install the Chromium build matching the pinned Playwright package.
 	$(PLAYWRIGHT_CLI) install chromium
