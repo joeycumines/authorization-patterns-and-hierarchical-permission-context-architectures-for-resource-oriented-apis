@@ -441,6 +441,8 @@ import all AuthzProof.ContextWireParts
 import all AuthzProof.ContextWireKeys
 import all AuthzProof.ContextWireContexts
 import all AuthzProof.ContextWireMessages
+import all AuthzProof.ContextWireTrip
+import all AuthzProof.ContextWireServer
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types
