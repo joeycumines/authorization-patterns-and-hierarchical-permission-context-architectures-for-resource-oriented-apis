@@ -263,6 +263,55 @@ fn create_with_a_guarded_field_requires_the_guard() {
     );
 }
 
+/// `Struct` and `ListValue` write their members without naming a field. The
+/// guard must still see them, exactly as it does in the binary encoding.
+#[test]
+fn json_containers_reach_their_guards() {
+    let rpc = "wellknown.v1.WidgetService/CreateWidget";
+    let decide = |request: authz::request::EncodedCall| {
+        let catalog = Catalog::interpret(
+            include_bytes!("../fixtures/wellknown.pb"),
+            "wellknown.v1.WidgetService",
+        )
+        .unwrap();
+        let policy = handful(permit(
+            Name::root(),
+            vec![Selector::operation("widgets.example/Widget", "create")],
+        ));
+        let store =
+            authz::store::Store::new(catalog, policy, authz::context::Projection::Direct).unwrap();
+        let server = Server::register(store, Handlers::none(), ErrorPolicy::FailClosed).unwrap();
+        server
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(request.as_call()))
+            .err()
+            .map(|status| status.code())
+    };
+    let json = |widget: &str| {
+        decide(json_call(
+            rpc,
+            &format!(r#"{{"parent":"teams/a","widget":{{{widget}}}}}"#),
+        ))
+    };
+    let binary = |field, value: &[u8]| {
+        let widget = message_field(2, &message_field(field, value));
+        decide(call(rpc, concat(&[bytes_field(1, b"teams/a"), widget])))
+    };
+    let entry = message_field(1, &bytes_field(1, b"k"));
+    for (text, field, value) in [
+        (r#""labels":{"k":null}"#, 11, &entry[..]),
+        (r#""rows":[null]"#, 13, &message_field(1, b"")[..]),
+    ] {
+        assert_eq!(json(text), Some(Code::PermissionDenied), "{text}");
+        assert_eq!(binary(field, value), Some(Code::PermissionDenied), "{text}");
+    }
+    // An empty message writes nothing (§4.5).
+    for (text, field) in [(r#""labels":{}"#, 11), (r#""rows":[]"#, 13)] {
+        assert_eq!(json(text), None, "{text}");
+        assert_eq!(binary(field, b""), None, "{text}");
+    }
+}
+
 #[test]
 fn batch_get_checks_every_item_atomically() {
     let requests = batch_get_body(&[CHILD, OTHER]);

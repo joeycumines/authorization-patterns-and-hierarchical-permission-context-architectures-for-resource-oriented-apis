@@ -114,7 +114,8 @@ def batchSpec : Option descriptor.Batch → List Std.U8
          | .RequestSelected => tag 81) ++
         (match batch.item_id with
          | none => tag 45
-         | some id => tag 73 ++ lenPrefixed id.bytes.val)
+         | some id => tag 73 ++ lenPrefixed id.bytes.val) ++
+        lenPrefixed batch.all_failed.bytes.val
 
 def standardByte : descriptor.Standard → Std.U8
   | .Get => nbyte 103

@@ -192,6 +192,7 @@ pub struct Pending {
     // Absence may be disclosed only after every independent check passes.
     missing: bool,
     partial: bool,
+    all_failed: String,
     invalid: bool,
     allow_missing: bool,
     kind: ReadKind,
@@ -611,7 +612,7 @@ fn record_failures(
         if *index >= statuses.len()
             || statuses[*index].is_some()
             || !status.alerts.is_empty()
-            || matches!(status.failure, super::Failure::AllFailed(_))
+            || matches!(status.failure, super::Failure::AllFailed { .. })
             || matches!(status.code(), Code::PermissionDenied | Code::AlreadyExists)
         {
             return Err(Status::fault(domain));
@@ -1021,6 +1022,7 @@ impl Pending {
             refuse_after: None,
             missing: false,
             partial: false,
+            all_failed: String::new(),
             invalid: false,
             allow_missing: false,
             kind,
@@ -1340,6 +1342,9 @@ impl Pending {
         let outer = self.tasks.len();
         self.outer = outer;
         self.partial = super::is_partial(method, plan);
+        if let Some(batch) = &method.batch {
+            self.all_failed = batch.all_failed.clone();
+        }
         let region = super::batch_region(method, plan);
         if plan.items.is_empty() {
             if let Some(blank) = &plan.blank
@@ -1532,7 +1537,11 @@ impl Pending {
             return Err(Status::not_found(&self.domain));
         }
         if self.partial && every_item_failed(&self.statuses) {
-            return Err(Status::all_failed(&self.domain, &self.statuses));
+            return Err(Status::all_failed(
+                &self.domain,
+                &self.all_failed,
+                &self.statuses,
+            ));
         }
         if self.invalid {
             return Err(Status::invalid_argument(&self.domain));

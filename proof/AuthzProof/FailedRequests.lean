@@ -67,9 +67,9 @@ private theorem collect_run (v : Slice (Option server.Status)) (xs : List (Optio
         Slice.index_usize_of_lt v i lt,start.1,bind_ok,textClone,status_reason,refusalClone]
       rw [push,bind_ok,inc,bind_ok]
 
-theorem all_failed (domain : Str) (v : Slice (Option server.Status)) :
-    ∃ entries, server.Status.all_failed domain v =
-      .ok ⟨.AllFailed entries,domain,Vec.new _⟩ ∧ Indexed 0 v.val entries.val := by
+theorem all_failed (domain message : Str) (v : Slice (Option server.Status)) :
+    ∃ entries, server.Status.all_failed domain message v =
+      .ok ⟨.AllFailed message entries,domain,Vec.new _⟩ ∧ Indexed 0 v.val entries.val := by
   obtain ⟨_,out,ys,b,run,eq,spec⟩ := collect_run v v.val ⟨0,by decide⟩ (Vec.new _)
     rfl (Nat.zero_add _) (Nat.le_refl _)
   have call : server.Status.all_failed_loop v (Vec.new _) ⟨0,by decide⟩ = .ok out :=
@@ -107,11 +107,11 @@ theorem failed_requests (s : server.Status) :
     ∃ out, server.Status.failed_requests s = .ok out ∧ out.val =
       match s.failure with
       | .Single _ => []
-      | .AllFailed xs => xs.val.map itemStatus := by
+      | .AllFailed _ xs => xs.val.map itemStatus := by
   obtain ⟨f,d,a⟩ := s
   cases f with
   | Single _ => exact ⟨_,rfl,rfl⟩
-  | AllFailed xs => exact unpack xs.val (Vec.new _) (by simpa using xs.bound)
+  | AllFailed _ xs => exact unpack xs.val (Vec.new _) (by simpa using xs.bound)
 
 #print axioms all_failed
 #print axioms failed_requests

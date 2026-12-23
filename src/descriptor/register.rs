@@ -665,12 +665,17 @@ impl Schema {
             hoisted = self.hoisted_fields(method, input, child, &items)?;
             item_id = chosen_id_field(method, child, available);
         }
+        let all_failed = match partial {
+            PartialSuccess::Never => String::new(),
+            _ => self.failure_message(service, rpc),
+        };
         Ok(Some(Batch {
             items,
             parent: self.batch_parent(method, input, available, parent_variables)?,
             hoisted,
             partial,
             item_id,
+            all_failed,
         }))
     }
 
@@ -909,16 +914,30 @@ impl Schema {
         if declares_bool_field(input, &String::from("return_partial_success")) {
             return PartialSuccess::RequestSelected;
         }
-        if self.operation_metadata_has_failed_requests(service, rpc) {
-            return PartialSuccess::Always;
+        match self.failure_metadata(service, rpc) {
+            Some(_) => PartialSuccess::Always,
+            None => PartialSuccess::Never,
         }
-        PartialSuccess::Never
     }
 
-    fn operation_metadata_has_failed_requests(&self, service: &Service, rpc: &Rpc) -> bool {
+    /// AIP-233 to AIP-235 fix the text and name the metadata message in it.
+    fn failure_message(&self, service: &Service, rpc: &Rpc) -> String {
+        let Some(metadata) = self.failure_metadata(service, rpc) else {
+            return String::from("None of the requests succeeded.");
+        };
+        let mut message = String::from("None of the requests succeeded, refer to the ");
+        message.push_str(&metadata);
+        message.push_str(".failed_requests for individual error details");
+        message
+    }
+
+    /// The declared `metadata_type`, if that message has `failed_requests`.
+    /// A name is looked up in the service's package first: AIP-151 qualifies
+    /// only messages of other packages.
+    fn failure_metadata(&self, service: &Service, rpc: &Rpc) -> Option<String> {
         let visible = match self.visible(service.file, true) {
             Ok(value) => value,
-            Err(_) => return false,
+            Err(_) => return None,
         };
         let mut found_ext = false;
         for extension in self.extensions.iter() {
@@ -933,23 +952,33 @@ impl Schema {
             }
         }
         if !found_ext {
-            return false;
+            return None;
         }
         let option = match rpc.options.option(1049) {
             Ok(Some(value)) => value,
-            _ => return false,
+            _ => return None,
         };
         let metadata = match option.string(2) {
             Ok(value) => value,
-            Err(_) => return false,
+            Err(_) => return None,
         };
         if metadata.is_empty() {
-            return false;
+            return None;
         }
-        match self.message(&metadata) {
-            Some(message) => message.named(b"failed_requests").is_some(),
-            None => false,
+        let package = &self.files[service.file].package;
+        let local = self.message(&super::qualified(package, &metadata));
+        let found = if local.is_some() {
+            local
+        } else {
+            self.message(&metadata)
+        };
+        let Some(message) = found else {
+            return None;
+        };
+        if message.named(b"failed_requests").is_none() {
+            return None;
         }
+        Some(metadata)
     }
 
     fn resource_name_field(&self, message: &String, name: &String) -> Result<(), Error> {

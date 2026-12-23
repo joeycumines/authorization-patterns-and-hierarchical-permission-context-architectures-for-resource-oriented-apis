@@ -11,21 +11,28 @@ open Gives
 def ItemsFor (input : Message) (names : Vec Str) :=
   Pick (names.val = [] ∧ PartialFlag input) (RepeatedFields input) (· = names)
 
-def FinishBatch (s : Schema) (m : descriptor.Method) (input : Message) (rs : Vec Resource)
+/-- Only a batch that can succeed in part has an error for total failure. -/
+def AllFailedText (s : Schema) (svc : Service) (rpc : Rpc) (mode : PartialMode) : Str → Prop :=
+  match mode with
+  | .Never => (· = pb%"")
+  | _ => FailureText s svc rpc
+
+def FinishBatch (s : Schema) (svc : Service) (rpc : Rpc) (m : descriptor.Method) (input : Message) (rs : Vec Resource)
     (vars : Vec Str) (mode : PartialMode) (items : Str) (shared : Vec Str) (id : Option Str) :
     Ans (Option descriptor.Batch) → Prop :=
-  Then (BatchParent s m input rs vars) fun parent => Ok (some ⟨items,parent,shared,mode,id⟩)
+  fun o => ∃ text, AllFailedText s svc rpc mode text ∧
+    Then (BatchParent s m input rs vars) (fun parent => Ok (some ⟨items,parent,shared,mode,id,text⟩)) o
 
-def BatchBody (s : Schema) (m : descriptor.Method) (input : Message) (rs : Vec Resource)
+def BatchBody (s : Schema) (svc : Service) (rpc : Rpc) (m : descriptor.Method) (input : Message) (rs : Vec Resource)
     (vars : Vec Str) (names : Vec Str) (mode : PartialMode) : Ans (Option descriptor.Batch) → Prop :=
   Pick (names.val.length ≠ 1) (Ok none) fun o =>
     ∃ items, names.val[0]? = some items ∧
     ∃ child, ItemMessage s input items child ∧
     (match child with
-      | none => FinishBatch s m input rs vars mode items (alloc.vec.Vec.new _) none
+      | none => FinishBatch s svc rpc m input rs vars mode items (alloc.vec.Vec.new _) none
       | some child =>
         Then (Hoisted s m input child items) fun shared ans =>
-          ∃ id, ChosenId m child rs id ∧ FinishBatch s m input rs vars mode items shared id ans) o
+          ∃ id, ChosenId m child rs id ∧ FinishBatch s svc rpc m input rs vars mode items shared id ans) o
 
 def BatchRule (s : Schema) (svc : Service) (rpc : Rpc) (rs : Vec Resource)
     (input output : Message) (m : descriptor.Method) (decl : Option Std.U64) (vars : Vec Str)
@@ -33,7 +40,7 @@ def BatchRule (s : Schema) (svc : Service) (rpc : Rpc) (rs : Vec Resource)
   ∃ initial, Containers m initial ∧
   ∃ names, ItemsFor input initial names ∧
     Then (PartialRule s svc rpc m input output decl names.val.length)
-      (BatchBody s m input rs vars names) o
+      (BatchBody s svc rpc m input rs vars names) o
 
 private theorem items_for (input : Message) (initial : Vec Str)
     {k : Vec Str → Result (Ans (Option descriptor.Batch))}
@@ -61,6 +68,15 @@ private theorem items_for (input : Message) (initial : Vec Str)
   have off : ¬ (initial.val = [] ∧ PartialFlag input) := fun h => empty h.1
   conv => arg 3;ext;simp only [ItemsFor,pick_false off,exists_eq_left]
   exact becomes (ite_eq_right (mt decide_eq_true_iff.mp empty)) (after initial)
+
+theorem all_failed_text {s : Schema} (linked : Linked s) {svc} (mem : svc ∈ s.services.val) (rpc : Rpc) (mode : PartialMode) :
+    Gives Eq (match (generalizing := false) mode with
+      | .Never => alloc.string.String.new
+      | .Always => descriptor.register.Schema.failure_message s svc rpc
+      | .RequestSelected => descriptor.register.Schema.failure_message s svc rpc) (AllFailedText s svc rpc mode) := by
+  cases mode with
+  | Never => exact ret rfl
+  | Always | RequestSelected => exact failure_text linked mem rpc
 
 set_option maxHeartbeats 1000000 in
 theorem batch_gives {s : Schema} (linked : Linked s) {svc} (mem : svc ∈ s.services.val)
@@ -90,10 +106,14 @@ theorem batch_gives {s : Schema} (linked : Linked s) {svc} (mem : svc ∈ s.serv
   refine bind_fact (item_message_gives s input item) (fun child h => ?_)
   have parent := batch_parent_gives linked outer m rs vars
   cases child with
-  | none => exact tries parent (fun _ _ => ret rfl) (by passes)
+  | none =>
+    have text := all_failed_text linked mem rpc mode
+    cases mode <;> exact bind_fact text fun _ _ => tries parent (fun _ _ => ret rfl) (by passes)
   | some child =>
     refine tries (hoisted_gives linked outer (item_message_mem h) m item) (fun _ _ => ?_) (by passes)
-    exact bind_fact (chosen_id_gives m child sizes) (fun _ _ => tries parent (fun _ _ => ret rfl) (by passes))
+    refine bind_fact (chosen_id_gives m child sizes) fun _ _ => ?_
+    have text := all_failed_text linked mem rpc mode
+    cases mode <;> exact bind_fact text fun _ _ => tries parent (fun _ _ => ret rfl) (by passes)
 
 #print axioms batch_gives
 end AuthzProof.SchemaRules

@@ -153,7 +153,7 @@ private theorem recorded_item (slots : Vec (Option server.Status)) (i : Std.Usiz
   | some s =>
     obtain ⟨f,d,a⟩ := s
     cases f with
-    | AllFailed entries =>
+    | AllFailed message entries =>
       exact ⟨slots.set i (some s), by simp [server.Status.code, server.Status.refusal,
         show server.Code.Insts.CoreCmpPartialEqCode.eq .Aborted .PermissionDenied = .ok false from rfl,
         Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt slots i lt],

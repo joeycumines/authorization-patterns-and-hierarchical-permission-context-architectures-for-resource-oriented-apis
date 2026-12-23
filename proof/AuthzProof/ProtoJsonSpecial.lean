@@ -52,6 +52,8 @@ theorem Adds.unique {row fs rows a b} (h : Adds row fs rows a) (h' : Adds row fs
 def SecondsName : Str := Str.ofBytes [115, 101, 99, 111, 110, 100, 115]
 def NanosName : Str := Str.ofBytes [110, 97, 110, 111, 115]
 def PathsName : Str := Str.ofBytes [112, 97, 116, 104, 115]
+def ValuesName : Str := Str.ofBytes [118, 97, 108, 117, 101, 115]
+def FieldsName : Str := Str.ofBytes [102, 105, 101, 108, 100, 115]
 def TypeUrlName : Str := Str.ofBytes [116, 121, 112, 101, 95, 117, 114, 108]
 def EmptyName : Str :=
   Str.ofBytes [103, 111, 111, 103, 108, 101, 46, 112, 114, 111, 116, 111, 98, 117, 102, 46, 69, 109, 112, 116, 121]
@@ -118,9 +120,12 @@ inductive SpecialMeans (schema : descriptor.schema.Schema) (doc : json.Document)
       SpecialMeans schema doc .Value v (.Ok [⟨name, [.Word one], true⟩])
   | infinite {raw} (over : JsonOverflow.Overflows raw.val) :
       SpecialMeans schema doc .Value (.Number raw) (.Err .Malformed)
-  | list {items} : SpecialMeans schema doc .ListValue (.Array items) (.Ok [])
+  /-- Only whether there are members matters: no guard can name one. -/
+  | list {items : alloc.vec.Vec Std.Usize} : SpecialMeans schema doc .ListValue (.Array items)
+      (.Ok [⟨ValuesName, [.Word one], decide (items.val ≠ [])⟩])
   | notList {v} (wrong : ∀ items, v ≠ .Array items) : SpecialMeans schema doc .ListValue v (.Err .Malformed)
-  | struct {entries} : SpecialMeans schema doc .Struct (.Object entries) (.Ok [])
+  | struct {entries : alloc.vec.Vec Member} : SpecialMeans schema doc .Struct (.Object entries)
+      (.Ok [⟨FieldsName, [.Word one], decide (entries.val ≠ [])⟩])
   | notStruct {v} (wrong : ∀ entries, v ≠ .Object entries) : SpecialMeans schema doc .Struct v (.Err .Malformed)
 
 theorem ValueArm.unique {v a b} (h : ValueArm v a) (h' : ValueArm v b) : a = b := by
@@ -280,6 +285,27 @@ theorem any_store {schema doc v} {rows : alloc.vec.Vec request.Row}
   add_one push_synthetic_sound with ht as back r2 added
   exact finish ⟨_, means _ rfl, .more added .none, rfl⟩
 
+/-- A container stores one mark, and says whether it has members. -/
+theorem container_store {schema doc k v name} {α : Type} {rows : alloc.vec.Vec request.Row}
+    {work : alloc.vec.Vec request.json.Task} {row : Std.Usize} (members : alloc.vec.Vec α)
+    (means : SpecialMeans schema doc k v (.Ok [⟨name, [.Word one], decide (members.val ≠ [])⟩])) :
+    ⦃⌜True⌝⦄ (do
+      let (r, index_mut_back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) rows row
+      let b ← alloc.vec.Vec.is_empty members
+      let r1 ← request.json.push_container_field r name (Bool.not b)
+      let rows1 := index_mut_back r1
+      Aeneas.Bounded.Result.ok ((.Ok () : Answer Unit wire.DecodeError), rows1, work))
+    ⦃⇓? o => ⌜∃ r, SpecialMeans schema doc k v r ∧ Added row.val rows work r o⌝⦄ := by
+  refine pcut _ (index_mut_any _ _) fun ⟨before, back⟩ ⟨read, set⟩ => ?_
+  refine pcut (fun b => b = decide (members.val = [])) (by returned; cases members.val <;> rfl) fun b hb => ?_
+  have pop : Bool.not b = decide (members.val ≠ []) := by rw [hb]; cases members.val <;> simp
+  simp only [pop, request.json.push_container_field, bind_assoc]
+  refine pcut _ (vec_one _) fun mark hm => ?_
+  refine pcut _ (push_synthetic_sound before _ _ _) fun out wrote => ?_
+  rw [hm] at wrote
+  have added : AddsOne _ ⟨_, _, _⟩ _ _ := ⟨before, out, read, wrote, set out⟩
+  exact finish ⟨_, means, .more added .none, rfl⟩
+
 private theorem node_read {α : Type} {v : alloc.vec.Vec α} {i : Std.Usize} {x : α}
     (read : v.val[i.val]? = some x) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = .ok x := by
@@ -310,11 +336,11 @@ theorem special_sound (schema : descriptor.schema.Schema) (doc : json.Document) 
   | Ordinary => exact (special.2 rfl).elim
   | ListValue =>
     cases v with
-    | Array items => exact finish ⟨_, .list, .none, rfl⟩
+    | Array items => exact container_store items .list
     | _ => exact refuse (.notList (by intro _ e; cases e))
   | Struct =>
     cases v with
-    | Object items => exact finish ⟨_, .struct, .none, rfl⟩
+    | Object items => exact container_store items .struct
     | _ => exact refuse (.notStruct (by intro _ e; cases e))
   | Timestamp =>
     cases v with

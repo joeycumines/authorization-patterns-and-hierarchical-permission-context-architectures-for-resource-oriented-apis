@@ -41,7 +41,7 @@ PROOF_SUPPORT_OLEANS := $(addprefix $(PROOF_CHECK_DIR)/support/,$(addsuffix .ole
 PROOF_CHECKS ?= PolicyPartsCheck PublicSurfaceCheck ServerFlowCheck OfferCheck RootCheck ClientDescriptorsCheck GatewayCheck EvolutionCheck ReuseCheck ListWidgetsCheck PublicationCheck DescriptorCheck \
 	ClientHistoryCheck ContextWireCheck GroupStackCheck SuiteCatalogCheck \
 	SuiteEtagCheck SuiteReadCheck ProjectionCheck NameBoundaryCheck GetWidget ListWidgets \
-	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck \
+	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck PartialBatchCheck WellKnownCheck PublicValuesCheck \
 	WalkthroughCheck
 PROOF_CHECK_STAMPS := $(addprefix $(PROOF_CHECK_DIR)/stamps/,$(addsuffix .done,$(PROOF_CHECKS)))
 # A check depends on what it can import, so editing one check or law does not

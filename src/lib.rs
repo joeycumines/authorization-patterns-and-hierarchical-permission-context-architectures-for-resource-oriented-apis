@@ -93,6 +93,15 @@
 //!
 //! Names and identifiers enter as UTF-8 bytes. No normalization, implicit
 //! service selection or caller-assigned symbol numbers are involved.
+//!
+//! # What is verified
+//!
+//! Lean proofs cover a mechanical translation of this crate for all inputs,
+//! from descriptor and request bytes to decisions, contexts and advice. They
+//! trust the pinned compiler and translators, the models of `core` and
+//! `alloc`, and enough memory. The host answers for authentication, correct
+//! descriptors, rows and alias lookups at one revision, clocks, and running
+//! each write in the transaction that was authorized.
 
 extern crate alloc;
 #[cfg(test)]

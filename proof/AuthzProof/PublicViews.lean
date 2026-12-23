@@ -14,8 +14,8 @@ namespace AuthzProof.PublicViews
 /-! ## Descriptors -/
 
 theorem permission (p : descriptor.Permission) :
-    descriptor.Permission.impl.resource_type p = Result.ok p.resource_type ∧ descriptor.Permission.impl.operation p = Result.ok p.operation ∧ descriptor.Permission.impl.class p = Result.ok p.class ∧
-      p.is_explicit_grant_only = Result.ok p.explicit_only := ⟨rfl, rfl, rfl, rfl⟩
+    descriptor.Permission.impl.key p = Result.ok p.key ∧ descriptor.Permission.impl.resource_type p = Result.ok p.resource_type ∧ descriptor.Permission.impl.operation p = Result.ok p.operation ∧ descriptor.Permission.impl.class p = Result.ok p.class ∧
+      p.is_explicit_grant_only = Result.ok p.explicit_only := ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem binding (b : descriptor.Binding) :
     descriptor.Binding.impl.target b = Result.ok b.target ∧ descriptor.Binding.impl.patterns b = Result.ok b.patterns ∧ b.is_per_item = Result.ok b.per_item ∧
@@ -161,6 +161,11 @@ theorem client (c : client.Client) (now : freshness.Timestamp) :
       c.at now = Result.ok ⟨c.catalog, c.history, now, .ScopedClaims⟩ :=
   ⟨rfl, by unfold client.Client.subject_context; cases c.subject <;> rfl, by unfold client.Client.impl.loaded_etag; cases c.loaded_etag <;> rfl, rfl⟩
 
+/-- Advice from a root reply carries that reply's evidence, clock and catalog,
+    and claims no more than the Grant-Shaped profile. -/
+theorem root_advice (s : client.RootSnapshot) :
+    s.advice = Result.ok ⟨s.catalog, alloc.vec.Vec.deref s.history, s.now, .GrantShaped⟩ := rfl
+
 /-- A stateless snapshot is accepted when it holds evidence, and only then
     does it know the server's descriptor tag. -/
 theorem root_snapshot (s : client.RootSnapshot) :
@@ -218,8 +223,16 @@ theorem point_alerts (p : server.point.Point) :
     p.alerts = Result.ok (match p with | .UnknownKey a => a | .Denied s => s.alerts | .Allowed a => a | .NeedsFacts r => r.refusal.alerts) := by
   cases p <;> rfl
 
+/-- Operators are alerted alike whether the call is ready or waits for facts. -/
+theorem flow_alerts (p : server.flow.Pending) (r : server.flow.Ready) :
+    server.flow.Pending.impl.alerts p = Result.ok (alloc.vec.Vec.deref p.alerts) ∧ server.flow.Ready.impl.alerts r = Result.ok (alloc.vec.Vec.deref r.alerts) ∧
+      server.flow.Step.alerts (.Pending p) = server.flow.Pending.impl.alerts p ∧ server.flow.Step.alerts (.Ready r) = server.flow.Ready.impl.alerts r :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem point_read (r : server.point.PointRead) : server.point.PointRead.impl.revision r = Result.ok r.revision := rfl
+
 theorem demand (d : server.point.Demand) (r : server.point.PointRead) :
-    server.point.Demand.impl.target d = Result.ok d.target ∧ server.point.Demand.impl.evaluations d = Result.ok d.evaluations ∧ server.point.PointRead.impl.demand r = Result.ok r.demand := ⟨rfl, rfl, rfl⟩
+    server.point.Demand.impl.target d = Result.ok d.target ∧ server.point.Demand.impl.predicates d = Result.ok (alloc.vec.Vec.deref d.predicates) ∧ server.point.Demand.impl.evaluations d = Result.ok d.evaluations ∧ server.point.PointRead.impl.demand r = Result.ok r.demand := ⟨rfl, rfl, rfl, rfl⟩
 
 theorem query_output (o : server.QueryOutput) :
     server.QueryOutput.impl.response o = Result.ok o.response ∧ server.QueryOutput.impl.alerts o = Result.ok o.alerts ∧ o.into_parts = Result.ok (o.response, o.alerts) := ⟨rfl, rfl, rfl⟩

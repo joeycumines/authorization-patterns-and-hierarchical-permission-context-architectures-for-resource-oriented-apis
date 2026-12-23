@@ -162,7 +162,7 @@ theorem task_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (meth
   have fields := fun entries h => object_fields_spec good schema method doc nodes messages rows work t.message_idx t.row_idx
     ok.message entries (k := k) (d := d) h ok.row
   have find := find_any_type_spec' doc
-  unfold request.json.decode_task
+  unfold request.json.decode_task request.json.push_container_field
   mvcgen -trivial [find, fields, - JsonLookup.find_any_type_spec]
   all_goals try grind
   all_goals first

@@ -86,11 +86,11 @@ def methods : Slice Method := ⟨[
    ⟨[⟨searchKey, byParent, none⟩], by decide⟩, none, none, some getKey, false, none⟩,
   ⟨t%"suite.v1.WidgetService/BatchGetWidgets", t%"suite.v1.BatchGetWidgetsRequest", .Requirements, .ReadOnly,
    ⟨[⟨getKey, eachName, none⟩], by decide⟩, some ⟨.BatchGet, widgetType, eachName⟩,
-   some ⟨t%"requests", none, noVars, .Never, none⟩, none, false, none⟩,
+   some ⟨t%"requests", none, noVars, .Never, none, t%""⟩, none, false, none⟩,
   ⟨t%"suite.v1.WidgetService/BatchUpdateWidgets", t%"suite.v1.BatchUpdateWidgetsRequest", .Requirements, .Mutating,
    ⟨[⟨updateKey, eachBody, none⟩, ⟨createKey, ⟨.ParentOf t%"requests[].widget.name", widgets, true, noVars⟩,
      some t%"requests[].allow_missing"⟩], by decide⟩, some ⟨.BatchUpdate, widgetType, eachBody⟩,
-   some ⟨t%"requests", none, ⟨[t%"update_mask", t%"allow_missing"], by decide⟩, .Never, none⟩, none, false,
+   some ⟨t%"requests", none, ⟨[t%"update_mask", t%"allow_missing"], by decide⟩, .Never, none, t%""⟩, none, false,
    some ⟨.Update, t%"requests[].widget", eachBody, shape, true⟩⟩], by decide⟩
 
 def expected : Catalog := ⟨t%"suite.v1.WidgetService", some t%"widgets.example", ⟨[resource], by decide⟩, methods, keys, schema⟩

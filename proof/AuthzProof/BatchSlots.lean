@@ -38,10 +38,17 @@ abbrev Slots := Slice server.Effect × Slice (Option server.Status) × Slice Std
 def start (b : BatchSetup) : Slots :=
   (b.initial.effects,b.initial.statuses,b.initial.failed_at)
 
+/-- What the batch says when every item fails, as registered. -/
+def failure (b : BatchSetup) : Str :=
+  match b.method.batch with
+  | none => b.initial.all_failed
+  | some batch => batch.all_failed
+
 def frame (b : BatchSetup) (v : Slots) : Pending :=
   {b.initial with
     effects := v.1,statuses := v.2.1,failed_at := v.2.2,
-    batch_denial := some b.denial,outer := b.initial.tasks.len,«partial» := b.partialMode}
+    batch_denial := some b.denial,outer := b.initial.tasks.len,«partial» := b.partialMode,
+    all_failed := b.failure}
 
 def deferred (b : BatchSetup) (p : Pending) : Pending :=
   {p with refuse_after := some b.initial.tasks.len}
@@ -49,7 +56,7 @@ def deferred (b : BatchSetup) (p : Pending) : Pending :=
 def pack (p : Pending) :=
   (p.revision,p.subject,p.domain,p.alerts,p.rules,p.predicates,p.errors,p.plan,p.tasks,
     p.cursor,p.effects,p.statuses,p.failed_at,p.batch_denial,p.outer,p.refuse_after,p.missing,
-    p.partial,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
+    p.partial,p.all_failed,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
 
 abbrev Cursor := Slice server.Effect × Slice (Option server.Status) × Slice Std.Usize × Std.Usize
 def cursor (v : Slots) (i : Std.Usize) : Cursor := (v.1,v.2.1,v.2.2,i)
@@ -57,9 +64,11 @@ def cursor (v : Slots) (i : Std.Usize) : Cursor := (v.1,v.2.1,v.2.2,i)
 abbrev body (b : BatchSetup) (x : Cursor) :=
   let p := b.initial
   let plan := b.plan
+  let m := b.method
   Pending.batch_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors
-    p.plan p.tasks p.cursor b.denial p.tasks.len p.refuse_after p.missing b.partialMode p.invalid
-    p.allow_missing p.kind p.parents p.selected b.server b.authority b.method plan.operation
+    p.plan p.tasks p.cursor b.denial p.tasks.len p.refuse_after p.missing b.partialMode b.failure
+    p.invalid p.allow_missing p.kind p.parents p.selected b.server b.authority m.rpc m.input
+    m.disposition m.effect m.requirements m.address m.batch m.item_filter m.server_streaming m.writer plan.operation
     plan.items plan.chosen_id plan.writes plan.blank plan.target plan.parent plan.partial plan.allow_missing
     plan.validate_only plan.invalid b.key b.denial p.tasks.len b.region x.1 x.2.1 x.2.2.1 x.2.2.2
 

@@ -898,12 +898,13 @@ private theorem batch_paths {s svc rpc rs input output base decl vars batch}
   have hitems : Utf8Valid items.bytes.val := namesOk items (List.mem_of_getElem? atItems)
   cases child with
   | none =>
+    obtain ⟨_, _, rest⟩ := rest
     obtain ⟨parent, bp, eq⟩ := Then.ok rest
     cases eq; cases hcfg
     exact ⟨hitems, findParentOk bp, by simp⟩
   | some ch =>
     obtain ⟨_, _, rest⟩ := Then.ok rest
-    obtain ⟨id, cid, fb⟩ := rest
+    obtain ⟨id, cid, _, _, fb⟩ := rest
     obtain ⟨parent, bp, eq⟩ := Then.ok fb
     cases eq; cases hcfg
     exact ⟨hitems, findParentOk bp, chosenIdOk cid⟩

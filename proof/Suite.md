@@ -80,79 +80,47 @@ row facts and revision fencing. The kernel checks the returned effects.
 The host enforces them. No universal input-size or runtime bound follows
 from these measurements.
 
-## Measurement setup
+## Cost
 
-The input SHA-256 is
-`3063e6063a98fc049731069e1942e40def0f8bfd89fb46f6fda297c288ee7bbe`.
-On aarch64-apple-darwin, rebuilding Aeneas at `bd4f5e26` and running
-`gmake -f config.mk extract` with an empty translation destination matched
-27 Rust source files. The new translation and the one from `a0bd042e`
-both have SHA-256
-`c40615a58cc3158399f8812221a30a43996354c603ed2a5f1fc8516bea495dd4`.
-Extraction took 345.07 s at 6,053,036,032 bytes peak RSS, with a 21,500 MiB
-process group guard and a 1,200 s timeout.
+One run of `gmake proof.checks` on aarch64-apple-darwin, up to four checks at a
+time beside other work, so the wall times are high. They include elaboration,
+the kernel equality, the axiom and computation audits and printing the full
+normal forms. Memory is the maximum resident set reported by `time -l`. Read
+them as an order of magnitude; the logs of your own run are in
+`proof/.lake/checks/logs/`.
 
-The initial profiles used `LEAN_NUM_THREADS=1` in the Lake environment
-with `gtimeout -k 5 600 /usr/bin/time -l lean -s 262144 -M 7000 FILE.lean`.
-The diagnostic goal only asked whether the returned variant was
-`.ok (.Ok _)`. It was deliberately cheaper than the final equality.
+| Check | Wall seconds | Peak GB |
+| --- | ---: | ---: |
+| `NameBoundaryCheck` | 367 | 12.3 |
+| `ArchetypeOpsCheck` | 181 | 5.8 |
+| `SuiteEtagCheck` | 175 | 7.1 |
+| `PartialBatchCheck` | 171 | 6.2 |
+| `SuiteCatalogCheck` | 156 | 5.5 |
+| `ServerFlowCheck` | 147 | 7.1 |
+| `WellKnownCheck` | 141 | 4.9 |
+| `ProjectionCheck` | 135 | 4.4 |
+| `WalkthroughCheck` | 131 | 8.9 |
+| `DescriptorCheck` | 107 | 4.0 |
+| `ClientDescriptorsCheck` | 99 | 5.9 |
+| `ListWidgets` | 82 | 6.0 |
+| `OfferCheck` | 81 | 4.2 |
+| `ReuseCheck` | 74 | 6.3 |
+| `SuiteReadCheck` | 71 | 7.5 |
+| `PublicSurfaceCheck` | 61 | 4.0 |
+| `PolicyPartsCheck` | 54 | 3.2 |
+| `ArchetypeCoreCheck` | 45 | 3.9 |
+| `ArchetypeCustomCheck` | 43 | 4.0 |
+| `PublicValuesCheck` | 43 | 5.8 |
+| `ArchetypeBatchCheck` | 40 | 4.0 |
+| `RootCheck` | 38 | 3.7 |
+| `ListWidgetsCheck` | 38 | 4.0 |
+| `GatewayCheck` | 38 | 3.4 |
+| `GetWidget` | 34 | 3.9 |
+| `PublicationCheck` | 17 | 1.8 |
+| `GroupStackCheck` | 10 | 1.7 |
+| `ContextWireCheck` | 6 | 1.5 |
+| `EvolutionCheck` | 3 | 1.4 |
+| `ClientHistoryCheck` | 2 | 1.4 |
 
-| Original probe | Wall seconds | Peak RSS bytes | Outcome |
-| --- | ---: | ---: | --- |
-| Interpret via elaborator `rfl` | 62.24 | 8,806,105,088 | stopped |
-| Decode via kernel | 22.43 | 7,340,163,072 | stopped |
-| Interpret via kernel | 22.13 | 7,340,146,688 | stopped |
-
-The explicit RSS monitor started during the first run, after it had
-passed the threshold. The Lean memory option alone did not cap RSS.
-The outer `Record.parse` probe finished in 18.54 s at 4,313,137,152
-bytes with `-M 16000`. Sharing suffixes reduced this to 8.32 s and
-2,780,348,416 bytes. Adding witnessed bulk copies brought it to 6.58 s
-and 2,360,754,176 bytes, both with `-M 7000`. At that point the complete
-read trace already passed but the four ETag projections alone still
-reached 11,139,629,056 bytes RSS (17,080,806,616 bytes peak footprint)
-before being stopped at 94.53 s with `-M 22000`. Adding the reverse view
-and shared indexing completed that same projection probe in 41.75 s at
-8,665,726,976 bytes with `-M 20000`. These intermediate probes exclude
-normal-form printing.
-
-The standalone test above hit Lean's kernel memory limit on the scan at
-`a0bd042e` (45.19 s, 4,295,245,824 bytes RSS). With the same test file,
-`-M 4096`, stack and timeout, `bd4f5e26` passed in 0.76 s at 340,557,824
-bytes RSS.
-
-## Fresh translation results
-
-With `CI=1 LEAN_NUM_THREADS=1`, the per-file command from `proof/` is
-
-```sh
-gtimeout -k 5 600 lake --no-cache env /usr/bin/time -l lean -s 262144 -M 16000 FILE.lean
-```
-
-The wall times below include elaboration, kernel equality, axiom inspection,
-the computational audit and full-depth `#reduce` printing. RSS is the
-maximum resident set size in bytes reported by Darwin `time -l`.
-
-| File | Wall seconds | Peak RSS bytes | Dependencies inspected |
-| --- | ---: | ---: | ---: |
-| SuiteCatalogCheck.lean | 76.23 | 6,917,210,112 | 3,048 |
-| SuiteEtagCheck.lean | 107.25 | 8,631,091,200 | 2,153 |
-| SuiteReadCheck.lean | 73.49 | 6,889,799,680 | 4,043 |
-
-All three theorems list `propext`, `Classical.choice` and `Quot.sound`
-through supporting proofs. All three data dependency audits passed with
-zero axiom or opaque roots reached. The printed catalog has 13 files, 46
-messages, seven extensions, one resource, eight methods, 14 keys and three
-writers. The printed 7,842 bytes match the expected tag, with `K14[` at
-offset 185 and `M8[` at 2,235. The trace shows a settled Get permission,
-an empty obligation vector, the row step at `r42`, one read effect and
-no failed requests.
-
-For the comparison, I compiled the same extracted source and Suite input
-module against the original `a0bd042e` backend in a separate olean tree,
-first on `LEAN_PATH`. I ran the same `SuiteEtagCheck.lean` with
-`/usr/bin/time -l lean -s 262144 -M 16000 SuiteEtagCheck.lean` and an
-external 600 s, 16,000 MiB guard. The guard stopped the process after
-108.85 s. Peak RSS was 10,528,636,928 bytes and peak memory footprint
-was 16,788,630,504 bytes. macOS compressed memory, so footprint and RSS
-differ significantly. Patched peak footprint was 7,555,240,456 bytes.
+`NameBoundaryCheck` is the largest because it parses names at the 65,536-byte
+limit and at one byte more.

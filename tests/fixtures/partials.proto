@@ -1,0 +1,131 @@
+// Batches that can succeed in part (AIP-233 to AIP-235). Each method names
+// its operation metadata another way.
+syntax = "proto3";
+
+package partials.v1;
+
+import "authz/v1/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/longrunning/operations.proto";
+import "google/rpc/status.proto";
+
+service WidgetService {
+  option (authz.v1.service) = {
+    required: true
+    imported_methods: [
+      {
+        method: "google.longrunning.Operations/ListOperations"
+        unimplemented: true
+      },
+      {
+        method: "google.longrunning.Operations/GetOperation"
+        authz: { handler_policy: "operation_creator_recheck" }
+        no_side_effects: true
+      },
+      {
+        method: "google.longrunning.Operations/DeleteOperation"
+        unimplemented: true
+      },
+      {
+        method: "google.longrunning.Operations/CancelOperation"
+        unimplemented: true
+      },
+      {
+        method: "google.longrunning.Operations/WaitOperation"
+        unimplemented: true
+      }
+    ]
+  };
+
+  // An unqualified metadata type is in this package.
+  rpc BatchDeleteWidgets(BatchDeleteWidgetsRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      response_type: "google.protobuf.Empty"
+      metadata_type: "BatchMetadata"
+    };
+    option (authz.v1.method) = { standard: {} };
+  }
+
+  // The caller asks for partial success. The metadata type is qualified.
+  rpc PublishWidgets(PublishWidgetsRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      response_type: "google.protobuf.Empty"
+      metadata_type: "partials.v1.BatchMetadata"
+    };
+    option (authz.v1.method) = {
+      requirements: {
+        access_class: UPDATE
+        operation: "publish"
+        target_field: "names[]"
+      }
+    };
+  }
+
+  // The caller asks for partial success, but the metadata lists no failures.
+  rpc RetireWidgets(PublishWidgetsRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      response_type: "google.protobuf.Empty"
+      metadata_type: "PlainMetadata"
+    };
+    option (authz.v1.method) = {
+      requirements: {
+        access_class: UPDATE
+        operation: "retire"
+        target_field: "names[]"
+      }
+    };
+  }
+
+  // Nothing says how a failed item would be reported, so this one is atomic.
+  rpc RenewWidgets(BatchDeleteWidgetsRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      response_type: "google.protobuf.Empty"
+      metadata_type: "PlainMetadata"
+    };
+    option (authz.v1.method) = {
+      requirements: {
+        access_class: UPDATE
+        operation: "renew"
+        target_field: "names[]"
+      }
+    };
+  }
+}
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+}
+
+message BatchDeleteWidgetsRequest {
+  string parent = 1 [(google.api.resource_reference).child_type = "widgets.example/Widget"];
+  repeated string names = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "widgets.example/Widget"
+  ];
+}
+
+message PublishWidgetsRequest {
+  string parent = 1 [(google.api.resource_reference).child_type = "widgets.example/Widget"];
+  repeated string names = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "widgets.example/Widget"
+  ];
+  bool return_partial_success = 3;
+}
+
+message BatchMetadata {
+  map<int32, google.rpc.Status> failed_requests = 1;
+}
+
+message PlainMetadata {}

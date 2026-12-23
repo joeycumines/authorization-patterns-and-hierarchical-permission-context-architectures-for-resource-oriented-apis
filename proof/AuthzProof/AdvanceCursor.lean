@@ -30,7 +30,7 @@ private theorem denial_test (s : Option server.Status) : Tests (is_denial s) (De
     cases s with
     | mk failure domain alerts =>
       cases failure with
-      | AllFailed _ => exact ⟨false, rfl, by simp [DeniedSlot]⟩
+      | AllFailed _ _ => exact ⟨false, rfl, by simp [DeniedSlot]⟩
       | Single refusal =>
         cases refusal <;> first
           | exact ⟨true, rfl, by simp [DeniedSlot]⟩
@@ -143,7 +143,7 @@ theorem NextCursor.live {p start i} (h : NextCursor p start i) (inside : i < p.t
 private abbrev nextBody (p : Pending) :=
   Pending.next_task_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors p.plan
     p.tasks p.cursor p.effects p.statuses p.failed_at p.batch_denial p.outer p.refuse_after
-    p.missing p.partial p.invalid p.allow_missing p.kind p.parents p.selected
+    p.missing p.partial p.all_failed p.invalid p.allow_missing p.kind p.parents p.selected
 
 private theorem next_scan {p : Pending} (aligned : Aligned p) (n : Nat) (start : Std.Usize)
     (left : p.tasks.val.length - start.val = n) :

@@ -1,0 +1,97 @@
+import Generated
+import Lean
+import Suite
+import AuthzProof.KernelReduction
+import AuthzProof.ComputationAudit
+
+/-! §4.1 and the ProtoJSON specification. Wrappers, times, masks, dynamic
+    values and Empty each have their own JSON form. A create is bound from
+    JSON text, and what it writes is read back. A wrapped default and an empty container are
+    empty messages, which write nothing (§4.5). A null field is absent, except
+    in a Value, where null is a value. -/
+open Aeneas.Bounded authz
+set_option Elab.async false
+set_option maxRecDepth 200000
+set_option maxHeartbeats 1500000000
+namespace WellKnownCheck
+
+open Lean Elab Term in
+elab "descriptorBytes" : term => do
+  let file ← IO.FS.readBinFile "../tests/fixtures/wellknown.pb"
+  let byte := mkApp (mkConst ``UScalar.wrap) (mkConst ``UScalarTy.U8)
+  Meta.mkListLit (mkConst ``Std.U8) (file.data.toList.map fun b => mkApp byte (mkNatLit b.toNat))
+
+def fds : Slice Std.U8 := ⟨descriptorBytes, by decide +kernel⟩
+def createRpc := t%"wellknown.v1.WidgetService/CreateWidget"
+
+/-- The body fields each JSON widget writes, or none where the text is refused. -/
+def written (widgets : List (Slice Std.U8)) : Result (Option (List (Option (List (List Str))))) := do
+  match ← descriptor.register.Catalog.interpret fds t%"wellknown.v1.WidgetService" with
+  | .Err _ => return none
+  | .Ok c =>
+  match ← descriptor.Catalog.method c createRpc with
+  | none => return none
+  | some m => return some (← widgets.mapM fun json => do
+    let opened ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 b%"{\"parent\":\"teams/a\",\"widget\":" json
+    let body ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 opened b%"}"
+    match ← request.bind_with_aliases c m ⟨createRpc,.ProtoJson,body⟩ (.Verified ⟨[],by decide⟩) with
+    | .Err _ => return none
+    | .Ok p => return some (← p.writes.val.mapM fun w => do
+      return ((← request.WriteSelection.impl.populated w).map (·.val)).getD []))
+
+kernel_reduction special_forms : written [
+  b%"{\"archived\":true,\"total\":\"-9223372036854775808\",\"small\":4294967295,\"ratio\":\"NaN\",\"note\":\"n\",\"blob\":\"-_8\",\"ttl\":\"-1.5s\",\"seen\":\"1972-01-01T10:00:20.021Z\",\"watched\":\"ownerName,parent.id\",\"labels\":{\"k\":[null,1,{}]},\"anything\":true,\"rows\":[null],\"marker\":{}}",
+  b%"{\"archived\":false,\"total\":\"0\",\"small\":0,\"ratio\":0,\"note\":\"\",\"blob\":\"\",\"ttl\":\"0s\",\"seen\":\"1970-01-01T00:00:00Z\",\"watched\":\"\",\"labels\":{},\"anything\":[],\"rows\":[],\"marker\":{}}",
+  b%"{\"archived\":null,\"total\":null,\"small\":null,\"ratio\":null,\"note\":null,\"blob\":null,\"ttl\":null,\"seen\":null,\"watched\":null,\"labels\":null,\"anything\":null,\"rows\":null,\"marker\":null}"] =
+  .ok (some [
+    some [[t%"archived.value",t%"total.value",t%"small.value",t%"ratio.value",t%"note.value",t%"blob.value",
+      t%"ttl.seconds",t%"ttl.nanos",t%"seen.seconds",t%"seen.nanos",t%"watched.paths",t%"labels.fields",t%"anything.bool_value",t%"rows.values"]],
+    some [[t%"anything.list_value"]],
+    some [[t%"anything.null_value"]]])
+
+/-- The permissions that creating each widget needs. -/
+def needs (calls : List (request.Encoding × Slice Std.U8)) : Result (Option (List (Option (List Str)))) := do
+  match ← descriptor.register.Catalog.interpret fds t%"wellknown.v1.WidgetService" with
+  | .Err _ => return none
+  | .Ok c =>
+  match ← descriptor.Catalog.method c createRpc with
+  | none => return none
+  | some m => return some (← calls.mapM fun (encoding,body) => do
+    match ← request.bind_with_aliases c m ⟨createRpc,encoding,body⟩ (.Verified ⟨[],by decide⟩) with
+    | .Err _ => return none
+    | .Ok p => return some (p.operation.val.map (·.permission.key)))
+
+def tagged (field : Nat) (value : List Std.U8) (tag : field < 256 := by decide) (small : value.length < 200 := by decide) : List Std.U8 :=
+  ⟨field,tag⟩ :: ⟨value.length,Nat.lt_trans small (by decide)⟩ :: value
+def binary (widget : List Std.U8) (small : (tagged 10 (b%"teams/a").val ++ widget).length < 200 := by decide) : Slice Std.U8 :=
+  ⟨_,Nat.lt_trans small (by decide)⟩
+
+-- JSON names no field inside a Struct or a ListValue. Its guard still applies,
+-- as it does to the binary form, but only where there is something to write.
+kernel_reduction guarded_containers : needs [
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"labels\":{\"k\":null}}}"),
+  (.Protobuf,binary (tagged 18 (tagged 90 (tagged 10 (tagged 10 (b%"k").val))))),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"rows\":[null]}}"),
+  (.Protobuf,binary (tagged 18 (tagged 106 (tagged 10 [])))),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"labels\":{},\"rows\":[]}}"),
+  (.Protobuf,binary (tagged 18 (tagged 90 [] ++ tagged 106 [])))] =
+  .ok (some [
+    some [t%"widgets.create",t%"widgets.setLabels"],some [t%"widgets.create",t%"widgets.setLabels"],
+    some [t%"widgets.create",t%"widgets.setRows"],some [t%"widgets.create",t%"widgets.setRows"],
+    some [t%"widgets.create"],some [t%"widgets.create"]])
+
+-- Each form refuses what its type cannot hold.
+kernel_reduction refused_forms : written [
+  b%"{\"archived\":\"false\"}",b%"{\"archived\":{\"value\":true}}",
+  b%"{\"total\":\"9223372036854775808\"}",b%"{\"total\":1.5}",b%"{\"small\":-1}",b%"{\"ratio\":\"nan\"}",
+  b%"{\"note\":1}",b%"{\"blob\":\"*\"}",
+  b%"{\"ttl\":\"1\"}",b%"{\"ttl\":\"315576000001s\"}",
+  b%"{\"seen\":\"1972-01-01T10:00:20\"}",b%"{\"seen\":\"1972-02-30T00:00:00Z\"}",
+  b%"{\"watched\":\"owner_name\"}",b%"{\"labels\":[]}",b%"{\"rows\":{}}",b%"{\"marker\":{\"x\":1}}"] =
+  .ok (some (List.replicate 16 none))
+
+#print axioms special_forms
+#print axioms guarded_containers
+#print axioms refused_forms
+run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``written,``needs])
+end WellKnownCheck

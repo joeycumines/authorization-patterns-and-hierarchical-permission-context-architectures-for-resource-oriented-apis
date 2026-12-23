@@ -95,7 +95,7 @@ set_option maxHeartbeats 4000000 in
 @[local spec] theorem task_spec (s m d) (rows : alloc.vec.Vec request.Row) (w t)
     (once : Once rows.val) : ⦃⌜True⌝⦄ request.json.decode_task s m d rows w t
     ⦃⇓? o => ⌜Keeps o⌝⦄ := by
-  unfold request.json.decode_task
+  unfold request.json.decode_task request.json.push_container_field
   have keep := @keep_back
   have plain : ∀ vs : List request.Value, (∃ v, vs = [v] ∧ Plain v) → ∀ v ∈ vs, Plain v := by
     rintro _ ⟨v, rfl, h⟩ w hw; simp at hw; exact hw ▸ h

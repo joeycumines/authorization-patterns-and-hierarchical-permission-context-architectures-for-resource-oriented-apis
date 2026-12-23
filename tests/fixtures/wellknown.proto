@@ -1,0 +1,60 @@
+// A resource with one field of each type that ProtoJSON writes in its own
+// form. The guarded ones hold data that JSON text writes without naming a
+// message field.
+syntax = "proto3";
+
+package wellknown.v1;
+
+import "authz/v1/annotations.proto";
+import "authz/v1/field_guards.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+service WidgetService {
+  option (authz.v1.service) = { required: true };
+
+  rpc CreateWidget(CreateWidgetRequest) returns (Widget) {
+    option (authz.v1.method) = { standard: {} };
+  }
+}
+
+message CreateWidgetRequest {
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).child_type = "widgets.example/Widget"
+  ];
+  Widget widget = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message Widget {
+  option (google.api.resource) = {
+    type: "widgets.example/Widget"
+    pattern: "teams/{team}/widgets/{widget}"
+    plural: "widgets"
+    singular: "widget"
+  };
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  google.protobuf.BoolValue archived = 2;
+  google.protobuf.Int64Value total = 3;
+  google.protobuf.UInt32Value small = 4;
+  google.protobuf.DoubleValue ratio = 5;
+  google.protobuf.StringValue note = 6;
+  google.protobuf.BytesValue blob = 7;
+  google.protobuf.Duration ttl = 8;
+  google.protobuf.Timestamp seen = 9;
+  google.protobuf.FieldMask watched = 10;
+  google.protobuf.Struct labels = 11 [
+    (authz.v1.field) = { access_class: UPDATE operation: "setLabels" }
+  ];
+  google.protobuf.Value anything = 12;
+  google.protobuf.ListValue rows = 13 [
+    (authz.v1.field) = { access_class: UPDATE operation: "setRows" }
+  ];
+  google.protobuf.Empty marker = 14;
+}

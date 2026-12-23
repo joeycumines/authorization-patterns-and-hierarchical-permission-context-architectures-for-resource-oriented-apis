@@ -22,20 +22,21 @@ def ordinary (d : Str) (code : server.Code) (message reason : Str) : Wire :=
 
 def reason : server.Failure → server.Refusal
   | .Single r => r
-  | .AllFailed _ => .Aborted
+  | .AllFailed .. => .Aborted
 
 def publicFields (s : server.Status) : Wire :=
-  match reason s.failure with
-  | .Denied message key resource =>
+  match s.failure with
+  | .AllFailed message _ => ordinary s.domain .Aborted message pb%"ABORTED"
+  | .Single (.Denied message key resource) =>
     ⟨.PermissionDenied, message, pb%"PERMISSION_DENIED", s.domain, key, resource⟩
-  | .InvalidArgument => ordinary s.domain .InvalidArgument pb%"Invalid argument." pb%"INVALID_ARGUMENT"
-  | .NotFound => ordinary s.domain .NotFound pb%"Resource not found." pb%"NOT_FOUND"
-  | .AlreadyExists => ordinary s.domain .AlreadyExists pb%"Resource already exists." pb%"ALREADY_EXISTS"
-  | .Unimplemented => ordinary s.domain .Unimplemented pb%"Method not implemented." pb%"UNIMPLEMENTED"
-  | .Unavailable => ordinary s.domain .Unavailable pb%"Service unavailable." pb%"UNAVAILABLE"
-  | .FailedPrecondition => ordinary s.domain .FailedPrecondition pb%"Failed precondition." pb%"FAILED_PRECONDITION"
-  | .Aborted => ordinary s.domain .Aborted pb%"Operation aborted." pb%"ABORTED"
-  | .ServerFault => ordinary s.domain .ServerFault pb%"Authorization unavailable." pb%"AUTHORIZATION_ERROR"
+  | .Single .InvalidArgument => ordinary s.domain .InvalidArgument pb%"Invalid argument." pb%"INVALID_ARGUMENT"
+  | .Single .NotFound => ordinary s.domain .NotFound pb%"Resource not found." pb%"NOT_FOUND"
+  | .Single .AlreadyExists => ordinary s.domain .AlreadyExists pb%"Resource already exists." pb%"ALREADY_EXISTS"
+  | .Single .Unimplemented => ordinary s.domain .Unimplemented pb%"Method not implemented." pb%"UNIMPLEMENTED"
+  | .Single .Unavailable => ordinary s.domain .Unavailable pb%"Service unavailable." pb%"UNAVAILABLE"
+  | .Single .FailedPrecondition => ordinary s.domain .FailedPrecondition pb%"Failed precondition." pb%"FAILED_PRECONDITION"
+  | .Single .Aborted => ordinary s.domain .Aborted pb%"Operation aborted." pb%"ABORTED"
+  | .Single .ServerFault => ordinary s.domain .ServerFault pb%"Authorization unavailable." pb%"AUTHORIZATION_ERROR"
 
 theorem status_views (s : server.Status) :
     server.Status.code s = .ok (publicFields s).code ∧
@@ -48,7 +49,7 @@ theorem status_views (s : server.Status) :
   obtain ⟨kind,_,_⟩ := s
   cases kind with
   | Single r => cases r <;> exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  | AllFailed _ => exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+  | AllFailed _ _ => exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 def unavailable (service : Str) : server.Status := ⟨.Single .ServerFault,service,⟨[],by decide⟩⟩
 def absent (service : Str) : server.Status := ⟨.Single .NotFound,service,⟨[],by decide⟩⟩
@@ -86,7 +87,7 @@ theorem statusClone (s : server.Status) :
       simp only [server.ItemFailure.Insts.CoreCloneClone.clone,textClone,refusalClone,bind_ok]
       rfl
   have copy (f : server.Failure) : server.Failure.Insts.CoreCloneClone.clone f = .ok f := by
-    cases f <;> simp only [server.Failure.Insts.CoreCloneClone.clone,refusalClone,items,bind_ok]
+    cases f <;> simp only [server.Failure.Insts.CoreCloneClone.clone,refusalClone,textClone,items,bind_ok]
   simp only [server.Status.Insts.CoreCloneClone.clone,copy,textClone,alerts_clone,bind_ok]
 
 set_option maxHeartbeats 2500000 in
@@ -162,11 +163,16 @@ theorem wire_eq (s t : server.Status) :
     · simp only [server.Failure.Single.injEq]; exact refusal_eq _ _
     · exact ⟨false,rfl,by simp⟩
     · exact ⟨false,rfl,by simp⟩
-    · rename_i a b
+    · rename_i m a n b
+      dsimp only
+      rw [show core.cmp.impls.PartialEqShared.ne alloc.string.PartialEqString m n = .ok (!decide (m = n)) from stringNe m n,bind_ok]
+      by_cases text : m = n
+      case neg => exact ⟨false,by simp [text],by simp [text]⟩
+      simp only [text,decide_true,Bool.not_true,Bool.false_eq_true,ite_false]
       by_cases l : a.val.length = b.val.length
       · have eq : Slice.len a = Slice.len b := UScalar.val_inj (by simpa using l)
         simp only [alloc.vec.Vec.len, eq, bne_self_eq_false,Bool.false_eq_true,ite_false,
-          server.Failure.AllFailed.injEq]
+          server.Failure.AllFailed.injEq,true_and]
         exact items_eq a b l
       · have ne : Slice.len a ≠ Slice.len b := fun h => l (by simpa using congrArg UScalar.val h)
         have diff : a ≠ b := fun h => ne (h ▸ rfl)
@@ -180,7 +186,7 @@ theorem wire_eq (s t : server.Status) :
     from an ordinary ABORTED, even on arbitrary model values. -/
 def failureMetadata : server.Failure → Option (List server.ItemFailure)
   | .Single _ => none
-  | .AllFailed items => some items.val
+  | .AllFailed _ items => some items.val
 
 theorem observable (s t : server.Status) :
     server.Status.wire_eq s t = .ok true ↔
@@ -191,11 +197,13 @@ theorem observable (s t : server.Status) :
   obtain ⟨y,e,c⟩ := t
   cases x <;> cases y
   · rename_i x y
-    cases x <;> cases y <;> simp [publicFields,ordinary,reason,failureMetadata] <;> grind
+    cases x <;> cases y <;> simp [publicFields,ordinary,failureMetadata] <;> grind
   · simp [failureMetadata]
   · simp [failureMetadata]
-  · simp [publicFields,ordinary,reason,failureMetadata]
-    exact fun _ => ⟨fun h => h ▸ rfl,Slice.val_inj⟩
+  · rename_i m xs n ys
+    have items : xs = ys ↔ xs.val = ys.val := ⟨fun h => h ▸ rfl,Slice.val_inj⟩
+    simp [publicFields,ordinary,failureMetadata,items]
+    grind
 
 #print axioms observable
 end AuthzProof.Handler

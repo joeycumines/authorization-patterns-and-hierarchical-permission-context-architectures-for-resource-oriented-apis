@@ -118,11 +118,11 @@ def Initial (a : server.Authority) (domain : Str) (kind : server.ReadKind)
     (errors : policy.ErrorPolicy) : Pending :=
   ⟨a.revision,a.subject,domain,a.alerts,alloc.vec.Vec.new _,alloc.vec.Vec.new _,errors,
     none,alloc.vec.Vec.new _,⟨0,by decide⟩,alloc.vec.Vec.new _,alloc.vec.Vec.new _,
-    alloc.vec.Vec.new _,none,⟨0,by decide⟩,none,false,false,false,false,kind,none,alloc.vec.Vec.new _⟩
+    alloc.vec.Vec.new _,none,⟨0,by decide⟩,none,false,false,pb%"",false,false,kind,none,alloc.vec.Vec.new _⟩
 
 theorem start (a : server.Authority) (domain : Str) (kind) (errors) :
     Pending.start a domain kind errors = .ok (Initial a domain kind errors) := by
-  simp only [Pending.start,textClone,alloc.string.String.from_str,Handler.alerts_clone,bind_ok]
+  simp only [Pending.start,textClone,alloc.string.String.from_str,alloc.string.String.new,Handler.alerts_clone,bind_ok]
   rfl
 
 def TaskFor (work : server.Obligation) (diagnostic : server.Status) : server.flow.Task :=

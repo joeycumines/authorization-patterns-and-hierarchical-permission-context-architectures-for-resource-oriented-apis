@@ -93,13 +93,15 @@ def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending :=
   ⟨revision,subject,service,⟨[],by decide⟩,rules,⟨[predicateName],by decide⟩,.FailClosed,some plan,
     ⟨[task left denyLeft inspect visible ⟨0,by decide⟩ true,
       task right denyRight compareKey visible ⟨1,by decide⟩ false],by change 2 < UScalarTy.Usize.size; decide⟩,
-    ⟨0,by decide⟩,⟨[.Read left],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,none,⟨0,by decide⟩,none,false,false,false,false,.Read,
+    ⟨0,by decide⟩,⟨[.Read left],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,none,⟨0,by decide⟩,none,false,false,t%"",false,false,.Read,
     none,⟨[],by decide⟩⟩
 def pointRead (rules : Slice policy.Rule) : server.point.PointRead :=
   ⟨demand left,denyLeft,revision,subject,rules,.FailClosed⟩
 def first := requestRows supplemented true
 def second : Pending := { first with cursor := ⟨1,by decide⟩ }
 def afterMiss : Pending := { second with missing := true }
+def alert : policy.Alert := ⟨t%"widgets.get",left,.PrivateRule⟩
+kernel_reduction pending_alerts : Pending.impl.alerts {first with alerts := ⟨[alert],by decide⟩} = .ok ⟨[alert],by decide⟩
 def absent : Evidence := .Row ⟨left,revision,.Absent⟩
 def facts (owner : Bool) : policy.Facts := ⟨⟨[(predicateName,owner)],by change 1 < UScalarTy.Usize.size; decide⟩,⟨[],by decide⟩⟩
 def row (n : name.Name) (owner : Bool) : Evidence := .Row ⟨n,revision,.Member (facts owner)⟩
@@ -182,12 +184,12 @@ kernel_reduction commit : transactions = .ok [
 
 def partialBatch : Pending :=
   { first with
-    «partial» := true, statuses := ⟨[some denyLeft,none],by decide⟩,
+    «partial» := true, all_failed := t%"None of the requests succeeded.", statuses := ⟨[some denyLeft,none],by decide⟩,
     effects := ⟨[.Read left,.Read right],by decide⟩,
     failed_at := ⟨[⟨0,by decide⟩,⟨18446744073709551615,by decide⟩],by decide⟩,
     tasks := ⟨[⟨.PartialBatch,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by decide⟩ }
 def failed : server.Status :=
-  ⟨.AllFailed ⟨[
+  ⟨.AllFailed t%"None of the requests succeeded." ⟨[
     ⟨⟨0,by decide⟩,service,.Denied
       t%"Permission 'widgets.inspect' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."
       inspect t%"companies/A/teams/B/widgets/w1"⟩,

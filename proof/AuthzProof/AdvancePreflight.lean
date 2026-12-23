@@ -112,12 +112,12 @@ def AtomicRefusal (p : Pending) (s : server.Status) : Prop :=
   ∃ outer, p.refuse_after = some outer ∧ outer.val ≤ p.cursor.val ∧ p.batch_denial = some s
 
 def AllFailedStatus (p : Pending) (s : server.Status) : Prop :=
-  ∃ entries, s = ⟨.AllFailed entries, p.domain, Vec.new _⟩ ∧
+  ∃ entries, s = ⟨.AllFailed p.all_failed entries, p.domain, Vec.new _⟩ ∧
     Handler.Indexed 0 p.statuses.val entries.val
 
 private theorem all_failed_exact (p : Pending) :
-    Gives Eq (server.Status.all_failed p.domain p.statuses) (AllFailedStatus p) := by
-  obtain ⟨entries, call, filed⟩ := Handler.all_failed p.domain p.statuses
+    Gives Eq (server.Status.all_failed p.domain p.all_failed p.statuses) (AllFailedStatus p) := by
+  obtain ⟨entries, call, filed⟩ := Handler.all_failed p.domain p.all_failed p.statuses
   rw [call]
   refine (ret (V := Eq) rfl).same ?_
   intro s

@@ -111,114 +111,66 @@ The report distinguishes compiler-generated drop glue, anonymous constants
 and type aliases. Counting them does not prove that erasing or inlining
 them preserves behavior.
 
-`AuthzProof` contains the general laws. `Check.lean` checks dependencies
-of imported declarations, including their statements. The descriptor
-checks use a larger stack for the actual byte lists. `DescriptorCheck.lean`
-compares the whole wire result with five independently delimited files.
-`GetWidget.lean` checks the demand and completion in the outside consumer's
-example. `ListWidgets.lean` compares the two releases and checks the
-new permission and List effect. `ServerFlowCheck.lean` adds closed `rfl`
-reductions of generated `Server.authorize`, `Server.authorize_with_aliases`
-and `Read.finish` for direct custom streaming, read demand, batch/partial
-batch, alias validation, handler-policy refusal and finish outcome/effect/
-refusal/disclosure/extra-key cases. `AuthzProof.ServerFlow` states branch
-equations for `authorize_with_aliases`/`authorize_without_pending` (and its
-custom, list and wildcard helpers) plus batch loop laws; most branches take
-helper results as hypotheses, so they are conditional step laws rather than a
-totality/panic-freedom theorem for `Server::authorize`. `ServerHelpers` proves
-exact equations for `contains`, `is_batch`, `is_partial`, `failed_extra`,
-outcome/status constructors, denied-diagnostic/with-permission joins,
-`finish_allow`, `finish_absent_allow`, `method_key`, `batch_primary_key`,
-the `custom_read_kind`/`read_kind_for_maybe_custom` dispatch branches,
-unconditional `policy.Ceiling.permits` totality, first-event
-`first_bound_credential_denial`/`first_static_denial` laws conditional on
-their per-check permit/preview and `check_denial` results, exact
-`pending_index` none/first-index laws conditional on per-check preview
-results, and exact `pattern_same`/`same_target`,
-`all_pending_share_target` and `extra_pending_keys` laws (the last two
-conditional on per-check preview results; the extra-key law
-characterizes the exact filtered key list). `Alias.valid_for_catalog_iff`
-proves exact acceptance for the shared alias validator. `CheckPreview`
-proves totality and exact semantics for `scopes_touch`, `private_touches`,
-`search_filter_check`, `campaign_forbid_covers`, `universal`, `check_preview`,
-`method_check_preview` and `universal_parent_ok` (including exact preview
-classification against `Refused`/`Established` and the wildcard
-forbid/permit rule predicates). `ServerScans` proves exact laws for
-`in_domain`, `wildcard_get`, `rule_selects_any`, `has_delete_requirement`,
-`has_write_requirement`, `item_target`, `item_effect`, `item_supplied`,
-`item_unbound`, `item_credential_denied`, `item_has_refusal`,
-`item_has_pending`, `item_allowed_static`, `batch_scan_static` and
-`batch_all_authorized` (with preview/scan hypotheses discharged through the
-exact preview and total credential laws). `Diagnostic` proves totality and
-the output-size bound for `Text::diagnostic` and `pattern_diagnostic`;
-`Denial` proves total denial/diagnostic status field construction, batch
-denial for empty/canonical/wildcard parents, `canonicalParent` and
-`check_denial_total` with `CheckDenialResourceSpec`; `Rpc` proves
-`rpc_short_total` and exact `contains_rpc_exact`. These theorems state their
-explicit word-capacity room premises. `ReadFinish` states the exact
-member/absent-like finish laws and `finish_total` under the `ReadRoom`
-capacity premise for `with_permission` joins; a theorem connecting every
-server-produced `Read` to `ReadRoom` is still missing. `FlowSupport` states
-query dispatch, client availability/dispatch/target checks, first-failure
-key-set validation and empty query/context validation laws; full acceptance
-iff laws for the response validators, `Catalog::interpret`/`etag`, projection,
-Gateway and record schema remain open. The closed checks use `rfl`; they do
-not replace universal laws.
+## Reading the proofs
 
-## Recorded extraction and build evidence
+Each row starts from a public operation. The theorem says what the generated
+definition of the same name returns for every input that meets its premises;
+the check has the kernel compute whole results, refusals included. Theorem
+names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 
-These results are for an earlier source tree, extracted with earlier pins
-(`Aeneas 2cf291f3` and `Charon bfaa28653`). They do not cover later changes to
-`src/`:
+| Public operation | Rule | Theorem | File | Closed check |
+|---|---|---|---|---|
+| `Catalog::interpret`, `interpret_with` | §4.2 | `SchemaRules.interpret_exact`, `SchemaRules.interpret_with_iff` | `InterpretReads` | `SuiteCatalogCheck`, `Archetype*Check`, `PartialBatchCheck` |
+| `Server::new`, `register` | §4.2, §4.3 | `Publication.new_server`, `Deployment.register_exact` | `Publication`, `Install` | `PublicSurfaceCheck` |
+| `Server::replace_policy`, `Store::replace` | §3.6 | `Publication.replace_policy`, `Publication.publish` | `Publication` | `PublicationCheck`, `PublicSurfaceCheck` |
+| `Call::protobuf` bodies | §4.1 | `BinaryRules.decode_exact`, `BinaryRules.refuse_exact` | `BinaryExact` | `ServerFlowCheck` |
+| `Call::proto_json` bodies | §4.1 | `ProtoJson.decode_accepts_iff`, `ProtoJson.decode_refuses_iff` | `ProtoJsonTaskExact` | `WellKnownCheck` |
+| `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
+| `Server::authorize`, `Pin::authorize` | §4.3 | `Enforcement.checked_immediate`, `Enforcement.checked_pin` | `Execution` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
+| `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck` |
+| `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
+| a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
+| expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
+| `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck` |
+| `Pin::restamp`, `QueryOutput::shared_proof` | §3.8 | `ProjectionCache.restamp_exact`, `ProjectionCache.shared_proof_exact` | `ProjectionCache` | `ReuseCheck` |
+| `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck` |
+| `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck` |
+| `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck` |
+| `root_snapshot`, `discover`, `usable_methods_at`, `allowed_keys` | §4.4 | `AdviceSnapshot.root_snapshot`, `AdviceSnapshot.informed_listings` | `AdviceSnapshot` | `RootCheck` |
+| `descriptor_etag` | §3.7 | `CatalogEtagNested.descriptor_etag_iff` | `CatalogEtagNested` | `SuiteEtagCheck` |
+| `capability_diff`, `expand_role` | §3.7 | `Evolution.release_exact`, `Evolution.expand_exact` | `Evolution` | `EvolutionCheck`, `ListWidgets` |
+| `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck` |
+| `Name`, `Pattern`, `Region` | §3.1, §3.4 | `NameParse.exact_result`, `Hierarchy.pattern_reaches_iff_realizes`, `Region.covers_true_iff` | `NameParse`, `Pattern`, `Region` | `NameBoundaryCheck`, `PublicValuesCheck` |
+| accessors, builders, status constructors | | `PublicViews`, `Construction`, `Handler` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |
 
-- `Generated.lean` (translation output) sha256
-  `675e6f3b8b490ce2514f01ac93e2dfc7e34b574b132310ad51a64e90a676e8a1`
-- `authz.llbc` sha256
-  `3755c4a5ba7984f1ce9bffcac3bd6e990e02101cac0518bcdf1a5cffd41c740f`
-- `translation.json` sha256
-  `7f01ca839a3413ec19b644e14b3dc83f34d1e1551e39b6e4af4854bb9eecb343`
-- tool binaries: `charon` `441288dfa9e152340b9fe638a4a4954b64448895a8a335dd78a6dd361ad12c6`,
-  `charon-driver` `4f4b30c3f6fa3e2b3dc5c5795723b940fcf5c669baa9658f7d5f19bb21b90ec5`,
-  `aeneas` `82db8c3c312d1910b80314c4192a7a106a40deed9a3d4c3bfd48004142f4646e`
-- `inputs.py` cross-check: 27 Rust files matched byte for byte; 8,431 direct
-  external calls; 1,507 collection sites (737 storage rows); 1,268 functions;
-  154 concrete types; 205 trait implementations; 103 drop bodies; 571
-  promoted constants (73 initializer bodies); 4 erased aliases.
-- `lake -R --no-cache --rehash --wfail build Generated AuthzProof` passes;
-  `Check.lean` reports 13,380 declarations including 3,843 proof theorems,
-  5,827 computational roots, 7,874 dependencies and 215 bounded model
-  declarations, with only `propext`, `Classical.choice`, `Quot.sound`.
-- Closed checks: `DescriptorCheck` (full descriptor decoder), `GetWidget`
-  (full authorization/read trace), `ListWidgets` (capability diff + full
-  authorization trace), `Archetype{Core,Custom,Batch,Ops}Check` (the §4.1
-  twelve archetypes across four real lite descriptor sets), `ServerFlowCheck`
-  (custom/read/batch/partial/valid-alias/handler-policy/finish entry-point
-  reductions; malformed-alias fault reduction is in `Server.lean`, and the
-  unregistered handler-policy state is an internal defensive reduction not
-  reachable through `Server::register`), and `WalkthroughCheck` (the §4.6
-  update/revocation/refresh walkthrough on `tests/fixtures/walkthrough.pb`,
-  plus `query_permission_contexts` success/refusal reductions). Each
-  completes with only the reviewed axioms.
-- Primitive/upstream checks: `PRIMITIVES.md` records the 33 reachable external
-  operations, 154 layouts / 83 storage element types, models, laws and
-  assumptions. `Aeneas.Bounded.Simulation` and the upstream use-site proofs
-  (`Bounded`, `BoundedSlices`, `LoopPrefix`, `LoopExits`, `BorrowedArrays`)
-  were built from the pinned toolchain sources and passed.
+`WalkthroughCheck.lean` follows §4.6 on both sides: a root query, an offered
+update, a revocation, the refusal and the refresh. [Suite.md](Suite.md)
+describes how the closed checks stay affordable.
 
-`WalkthroughCheck` uses a minimal Buf-generated descriptor set
-(`tests/fixtures/walkthrough.pb`, from `tests/fixtures/walkthrough.proto`) with the same `suite.v1.WidgetService`
-Get/List/Update `Widget` schema and §4.6 policy/requests. The historical attempt
-at the larger `suite.pb` exceeded 11 GB RSS. See [the suite reduction
-checks](Suite.md) for the separate experiment on the current translation.
-The delivered universal laws cover
-the conditional server-flow branch equations and helper subset above, the
-read lifecycle with its `ReadRoom` premise, and the existing
-policy/registration/store, freshness, wire/parser/name/pattern/privacy and
-client state/availability laws; a full totality/panic-freedom proof for
-`Server::authorize` (including exact laws for its remaining helper scans), a
-reachable `ReadRoom` bound, and full universal models of
-`Catalog::interpret`/`etag`, projection, Gateway, response-decoder and
-record-schema internals remain proof obligations, not asserted results.
+`Check.lean` walks the dependencies of every imported declaration. It accepts
+only `propext`, `Classical.choice` and `Quot.sound`, and rejects opaque or
+unsafe data in anything that is computed. Each closed check does the same for
+its own roots. `gmake proof proof.audit` does not run the closed checks:
+`gmake proof.checks` does, and `gmake release` runs both.
+
+Results belong to one translation. Any change to `src/`, the Cargo inputs or
+the pinned tools, comments included, means a fresh `gmake extract` and a rerun
+of all three targets.
+
+### What the theorems assume
+
+- Values fit in a 64-bit address space, and a value the caller holds satisfies
+  what its safe constructor guarantees. The premises `PolicyInput`, `Resident`,
+  `Supplied` and `Fits` say so for a policy, a catalog, a sequence of events and
+  a call.
+- Names returned by the host's alias lookup are canonical.
+- `offer_agrees` and `hinted_agrees` compare the client with a server that still
+  has the policy the replies came from. A stale client may offer a call that the
+  server then refuses.
+- `descriptor_etag_iff` covers what the interpreter reads. A descriptor change
+  the interpreter ignores leaves the tag alone.
+- An accepted or refused JSON body is characterized exactly; which refusal label
+  the decoder reports is not. Enforcement answers every such refusal alike.
 
 ## Trust, assumptions and host duties
 
@@ -239,12 +191,11 @@ compiler binary, deployed native binary or host. Separately:
   borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `2e0d312a` uses the reverse view for stack pops. `Vec.pop_eq` proves
-  equality with the former forward-list result for every vector.
-  Its parent `bd4f5e26` adds bounded collection sharing to `a0bd042e`.
-  Both local changes require patch verification, a rebuilt binary and
-  clean extraction. The sharing change also requires rebuilding the Lean
-  backend and every proof that imports it.
+- Aeneas `448b26f4` adds bounded strings, collection sharing and a reverse view
+  for stack pops to upstream `ab0f2177`. `Vec.pop_eq` and `suffix_eq_drop` prove
+  the shared forms equal to the plain list definitions. Risk: the local changes
+  are in no public release. A change there needs a rebuilt binary and library,
+  a clean extraction and every proof that imports it.
 - Lean `v4.36.0`, mathlib manifest `fc4f59...`, OCaml 5.3.0/opam export
   `proof/ocaml.export`; pinned in lockfiles. Risk: Lean kernel version and
   mathlib dependency drift; rebuilt with no cache.

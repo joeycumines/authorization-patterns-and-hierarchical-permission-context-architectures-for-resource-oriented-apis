@@ -319,6 +319,7 @@ fn push_etag_batch(out: &mut Vec<u8>, batch: &Option<Batch>) {
         }
         None => out.push(b'-'),
     }
+    push_len_prefixed(out, batch.all_failed.as_bytes());
 }
 
 fn push_etag_address(out: &mut Vec<u8>, address: &Option<Address>) {

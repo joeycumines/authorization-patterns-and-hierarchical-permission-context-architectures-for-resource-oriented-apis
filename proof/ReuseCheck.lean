@@ -94,8 +94,8 @@ def contexts (requested : Slice name.Name) : Slice context.Context := one ⟨tea
   ⟨[⟨.Resource teamB,⟨1,by decide⟩,.Deny,nil⟩,⟨.Resource teamB,⟨2,by decide⟩,.Allow,nil⟩],by change 2 < UScalarTy.Usize.size; decide⟩,false⟩
 def reply (token : Str) (expires : freshness.Timestamp) : context.Response :=
   ⟨⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",token,expires⟩,.ScopedClaims,sets,contexts (one latest),⟨0,by decide⟩⟩
-/-- Each part is length-prefixed; the tag is 7842 bytes long. -/
-def key : Str := ⟨⟨b%"proof/1:0:15:widgets.example7842:".val ++ Suite.expectedTag.bytes.val ++
+/-- Each part is length-prefixed; the tag is 7848 bytes long. -/
+def key : Str := ⟨⟨b%"proof/1:0:15:widgets.example7848:".val ++ Suite.expectedTag.bytes.val ++
   b%"11:v1:auth:1:45:alice2:c119:companies/A/teams/Bscoped".val,by decide +kernel⟩⟩
 def whole : Life := (.Ok ⟨reply t%"t1" (seconds 1500),nil,t%"alice",seconds 2000,⟨0,by decide⟩⟩,some key,
   some (⟨key,.ScopedClaims,sets,contexts nil,seconds 2000⟩,key,seconds 2000,nil),[none,none,none],

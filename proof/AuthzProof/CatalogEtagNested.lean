@@ -1002,7 +1002,8 @@ private theorem id_prefix : PrefixFree idBytes := by
 
 private def batchPayload (b : descriptor.Batch) : List Std.U8 :=
   lenPrefixed b.items.bytes.val ++ batchParentSpec b.parent ++
-    bracketedTexts b.hoisted ++ [partialByte b.partial] ++ idBytes b.item_id
+    bracketedTexts b.hoisted ++ [partialByte b.partial] ++ idBytes b.item_id ++
+    lenPrefixed b.all_failed.bytes.val
 
 private def batchField1 : FieldEnc descriptor.Batch :=
   { β := Str, proj := fun b => b.items,
@@ -1020,14 +1021,18 @@ private def batchField4 : FieldEnc descriptor.Batch :=
 private def batchId : FieldEnc descriptor.Batch :=
   { β := Option Str, proj := fun b => b.item_id, enc := idBytes, hpf := id_prefix }
 
+private def batchFailed : FieldEnc descriptor.Batch :=
+  { β := Str, proj := fun b => b.all_failed,
+    enc := fun t => lenPrefixed t.bytes.val, hpf := prefixFree_lenPrefixedText }
+
 private def batchFields : List (FieldEnc descriptor.Batch) :=
-  [batchField1, batchField2, batchField3, batchField4, batchId]
+  [batchField1, batchField2, batchField3, batchField4, batchId, batchFailed]
 
 private theorem batchPayload_eq_fieldsEncode (b : descriptor.Batch) :
     batchPayload b = fieldsEncode batchFields b := by
-  rcases b with ⟨items, parent, hoisted, part, id⟩
+  rcases b with ⟨items, parent, hoisted, part, id, failed⟩
   simp only [batchPayload, batchFields, batchField1, batchField2, batchField3,
-    batchField4, batchId, fieldsEncode, List.append_assoc, List.append_nil]
+    batchField4, batchId, batchFailed, fieldsEncode, List.append_assoc, List.append_nil]
 
 private theorem prefixFree_batchPayload : PrefixFree batchPayload := by
   apply prefixFree_of_fieldsEncode batchPayload batchFields batchPayload_eq_fieldsEncode
@@ -1037,6 +1042,7 @@ private theorem prefixFree_batchPayload : PrefixFree batchPayload := by
   have h3 : a.hoisted = b.hoisted := h batchField3 (by simp [batchFields])
   have h4 : a.partial = b.partial := h batchField4 (by simp [batchFields])
   have h5 : a.item_id = b.item_id := h batchId (by simp [batchFields])
+  have h6 : a.all_failed = b.all_failed := h batchFailed (by simp [batchFields])
   cases a
   cases b
   simp_all
@@ -1046,7 +1052,7 @@ private theorem batchSpec_none_eq : batchSpec none = [nbyte 45] := by
 
 private theorem batchSpec_some_eq (b : descriptor.Batch) :
     batchSpec (some b) = nbyte 66 :: batchPayload b := by
-  rcases b with ⟨items, parent, hoisted, part, id⟩
+  rcases b with ⟨items, parent, hoisted, part, id, failed⟩
   cases parent <;> cases part <;> cases id <;>
     simp [batchSpec,tag,batchPayload,bracketedTexts,bracketEncoder,partialByte,batchParentSpec,idBytes]
 

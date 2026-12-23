@@ -3,7 +3,7 @@
 
 use authz::Name;
 use authz::context::{Profile, Projection};
-use authz::descriptor::Catalog;
+use authz::descriptor::{Catalog, PartialSuccess};
 use authz::policy::{Boundary, Policy, VisibleParent};
 use authz::policy::{ErrorPolicy, Grant, Selection, Selector};
 use authz::server::{Code, Effect, Handlers, Obligation, Server, Status, Step};
@@ -396,6 +396,19 @@ fn api_over(
     streaming: bool,
     messages: &[Vec<u8>],
 ) -> Catalog {
+    let options = method_options(authz);
+    api_with_options(widget, rpc, &options, output, streaming, messages)
+}
+
+/// The same, over the complete `MethodOptions` of its RPC.
+fn api_with_options(
+    widget: Vec<u8>,
+    rpc: &str,
+    options: &[u8],
+    output: &str,
+    streaming: bool,
+    messages: &[Vec<u8>],
+) -> Catalog {
     let mut extras = Vec::new();
     if streaming {
         extras.push(num(6, 1));
@@ -404,7 +417,7 @@ fn api_over(
         rpc,
         &format!(".etag.v1.{rpc}Request"),
         output,
-        &[rec(4, &method_options(authz))],
+        &[rec(4, options)],
         &extras,
     );
     let options = if output == ".google.longrunning.Operation" {
@@ -428,10 +441,20 @@ fn api_over(
     files.push(proto3_file(
         "google/longrunning/operations.proto",
         "google.longrunning",
-        &[],
+        &["google/protobuf/descriptor.proto"],
         &[
             rec(4, &message_def("Operation", &[], &[])),
             rec(4, &message_def("GetOperationRequest", &[], &[])),
+            rec(4, &message_def("OperationInfo", &[], &[])),
+            rec(
+                7,
+                &extension_def(
+                    "operation_info",
+                    "google.protobuf.MethodOptions",
+                    1049,
+                    ".google.longrunning.OperationInfo",
+                ),
+            ),
             rec(
                 6,
                 &service_def(
@@ -706,8 +729,91 @@ fn a_partial_batch_reports_each_item_at_its_index() {
         assert_eq!(expected, *index);
         assert_eq!(status.code(), denied);
     }
+    assert_eq!(aborted.message(), "None of the requests succeeded.");
     assert!(!aborted.wire_eq(&Status::aborted(aborted.domain())));
     assert!(aborted.wire_eq(&aborted.clone()));
+}
+
+/// AIP-151 names a message of the same package without qualifying it, and
+/// AIP-233 to AIP-235 name that message when every item fails.
+#[test]
+fn operation_metadata_decides_partial_success_and_its_error() {
+    let update = message_def(
+        "UpdateWidgetRequest",
+        &[field_def(
+            "widget",
+            1,
+            11,
+            &[str_field(6, ".etag.v1.Widget")],
+        )],
+        &[],
+    );
+    let batch = message_def(
+        "BatchUpdateWidgetsRequest",
+        &[repeated_field_def(
+            "requests",
+            2,
+            11,
+            &[str_field(6, ".etag.v1.UpdateWidgetRequest")],
+        )],
+        &[],
+    );
+    let reports = |name| message_def(name, &[field_def("failed_requests", 1, 9, &[])], &[]);
+    let build = |metadata: &str| {
+        let info = concat(&[
+            str_field(1, "BatchUpdateWidgetsResponse"),
+            str_field(2, metadata),
+        ]);
+        let options = concat(&[method_options(standard(&[])), rec(1049, &info)]);
+        api_with_options(
+            widget_message(),
+            "BatchUpdateWidgets",
+            &options,
+            ".google.longrunning.Operation",
+            false,
+            &[
+                update.clone(),
+                batch.clone(),
+                reports("BatchUpdateWidgetsOperationMetadata"),
+                message_def("Silent", &[], &[]),
+            ],
+        )
+    };
+    let rpc = "etag.v1.WidgetService/BatchUpdateWidgets";
+    let partial = |catalog: &Catalog| {
+        let batch = catalog.method(rpc).unwrap().batch().unwrap();
+        batch.partial_success()
+    };
+    let items = [message_field(1, &bytes_field(1, CHILD.as_bytes()))];
+    for metadata in [
+        "BatchUpdateWidgetsOperationMetadata",
+        "etag.v1.BatchUpdateWidgetsOperationMetadata",
+    ] {
+        let catalog = build(metadata);
+        assert_eq!(partial(&catalog), PartialSuccess::Always, "{metadata}");
+        let mut handlers = Handlers::none();
+        handlers.partial_batches.push(text(rpc));
+        let server = authz::store::Store::new(catalog, Policy::new(), Projection::Direct)
+            .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+            .unwrap();
+        let status = refusal(&server, rpc, parented("", &items)).unwrap();
+        assert_eq!(status.code(), Code::Aborted);
+        assert_eq!(
+            status.message(),
+            format!(
+                "None of the requests succeeded, refer to the {metadata}.failed_requests \
+                 for individual error details"
+            )
+        );
+        assert_eq!(status.failed_requests().len(), 1);
+    }
+    for metadata in ["", "Silent", "v1.BatchUpdateWidgetsOperationMetadata"] {
+        assert_eq!(
+            partial(&build(metadata)),
+            PartialSuccess::Never,
+            "{metadata}"
+        );
+    }
 }
 
 /// A `Widget` whose `owner` takes `setOwner` to write.
@@ -1322,4 +1428,26 @@ fn one_private_key_does_not_hide_the_other_keys_of_its_rule() {
     };
     assert!(claimed(b"widgets.update"), "this forbid is disclosable");
     assert!(!claimed(b"widgets.get"), "this one is not");
+}
+
+/// Each way to name operation metadata, compiled by Buf rather than built here.
+#[test]
+fn compiled_batches_infer_their_partial_success() {
+    let bytes = include_bytes!("../fixtures/partials.pb");
+    let catalog = Catalog::interpret(bytes, "partials.v1.WidgetService").unwrap();
+    let modes: Vec<_> = catalog
+        .methods()
+        .iter()
+        .filter_map(|method| method.batch())
+        .map(|batch| batch.partial_success())
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            PartialSuccess::Always,
+            PartialSuccess::RequestSelected,
+            PartialSuccess::RequestSelected,
+            PartialSuccess::Never,
+        ]
+    );
 }

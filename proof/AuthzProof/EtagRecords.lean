@@ -88,8 +88,10 @@ theorem batch (v : Buffer) (b : Option descriptor.Batch) :
       cases b.partial <;> refine more (single _ _) (fun _ => ?_)
       all_goals
         cases b.item_id with
-        | none => exact single _ _
-        | some _ => exact more (single _ _) (fun _ => string _ _)
+        | none => exact more (single _ _) (fun _ => string _ _)
+        | some _ =>
+          simp only [List.append_assoc]
+          exact more (single _ _) (fun _ => more (string _ _) (fun _ => string _ _))
 
 private theorem key_list (v : Buffer) (keys : Slice descriptor.Key) :
     Appends v (push_etag_keys_loop v keys ⟨0,by decide⟩) (keys.val.flatMap keySpec) := by

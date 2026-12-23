@@ -2261,6 +2261,7 @@ mod tests {
             hoisted: vec![text("update_mask")],
             partial: PartialSuccess::RequestSelected,
             item_id: None,
+            all_failed: String::new(),
         });
         let plan = bind_message(&m, &message);
         assert_eq!(plan.items.len(), 2);

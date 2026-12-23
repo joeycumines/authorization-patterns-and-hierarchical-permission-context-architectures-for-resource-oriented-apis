@@ -8,7 +8,7 @@ PROTO_SCHEMAS := $(wildcard $(PROJECT_ROOT)/proto/authz/v1/*.proto)
 FIXTURE_CONFIG_DEPS := $(PROJECT_ROOT)/buf.fixtures.yaml $(PROJECT_ROOT)/buf.get.yaml $(PROJECT_ROOT)/buf.lock $(PROTO_SCHEMAS)
 
 FIXTURES_PLAIN := widgets suite edition walkthrough delegation \
-	archetypes archetypes_core archetypes_custom archetypes_batch_admin archetypes_ops
+	archetypes archetypes_core archetypes_custom archetypes_batch_admin archetypes_ops partials wellknown
 FIXTURES_PBS := $(addprefix $(FIXTURES_DIR)/,$(addsuffix .pb,$(FIXTURES_PLAIN))) $(FIXTURES_DIR)/get.pb
 
 ##@ Fixture Targets

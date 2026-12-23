@@ -13,7 +13,7 @@ abbrev BatchUpdate := core.result.Result Unit server.Status × StatusSlots
 def LateRefusal (s : server.Status) : Prop :=
   s.alerts.val = [] ∧
   match s.failure with
-  | .AllFailed _ | .Single (.Denied ..) | .Single .AlreadyExists => False
+  | .AllFailed .. | .Single (.Denied ..) | .Single .AlreadyExists => False
   | .Single _ => True
 
 def Recordable (slots : StatusSlots) (i : Std.Usize) (s : server.Status) : Prop :=
@@ -69,12 +69,12 @@ private theorem late_step (domain : Str) (slots : StatusSlots) (i : Std.Usize) (
       by_cases silent : s.alerts.val = []
       · have alerts : Vec.is_empty s.alerts = .ok true := by rw [empty, silent]; rfl
         cases f : s.failure with
-        | AllFailed es =>
+        | AllFailed message es =>
           simp [core.option.Option.is_some, Handler.fault, alerts, LateRefusal, f, silent]
         | Single refusal =>
           have same : {s with failure := .Single refusal} = s := by cases s; cases f; rfl
           have code := (Handler.status_views s).1
-          rw [Handler.publicFields, f, Handler.reason] at code
+          rw [Handler.publicFields, f] at code
           cases refusal <;>
             simp [core.option.Option.is_some, Handler.fault, alerts, LateRefusal, f, silent, same,
               code, Handler.ordinary, Handler.statusClone, Vec.index_mut_usize_eq,

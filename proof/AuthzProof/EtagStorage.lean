@@ -35,7 +35,8 @@ def bindCost (b : descriptor.Binding) :=
   target b.target + domainCost b.patterns + items text b.wildcard_variables.val
 def req (r : descriptor.Requirement) := perm r.permission + bindCost r.binding + optional text r.condition
 def batchCost (b : descriptor.Batch) :=
-  text b.items + optional bindCost b.parent + items text b.hoisted.val + optional text b.item_id
+  text b.items + optional bindCost b.parent + items text b.hoisted.val + optional text b.item_id +
+    text b.all_failed
 def addr (a : descriptor.Address) := text a.resource_type + bindCost a.binding
 def field (f : descriptor.WriteField) := text f.name + optional text f.oneof + optional perm f.guard
 def rowCost (r : Row) := items field r.val
@@ -156,7 +157,7 @@ private theorem addr_bound (v : Option descriptor.Address) :
     simp only [optional,addressSpec,addr,tag,List.length_append,List.length_singleton];omega
 
 private theorem batch_bound (v : Option descriptor.Batch) :
-    (batchSpec v).length ≤ 162 + 1024 * optional batchCost v := by
+    (batchSpec v).length ≤ 188 + 1024 * optional batchCost v := by
   cases v with
   | none => decide
   | some b =>
@@ -164,6 +165,7 @@ private theorem batch_bound (v : Option descriptor.Batch) :
     have vars := many (f := fun t => lenPrefixed t.bytes.val) word (by decide) b.hoisted.val
     have n := digits b.hoisted.val.length
     have x := maybe_text 45 73 b.item_id
+    have failed := word b.all_failed
     have parent : (match b.parent with | none => tag 45 | some p => tag 80 ++ bindingSpec p).length ≤
         81 + 1024 * optional bindCost b.parent := by
       cases b.parent with
@@ -219,7 +221,7 @@ private theorem disposition_bound (d : descriptor.Disposition) :
   simp only [dispositionSpec,disp,tag,List.length_append,List.length_singleton];omega
 
 private theorem method_bound (m : descriptor.Method) :
-    (methodSpec m).length ≤ 600 + 1024 * method m := by
+    (methodSpec m).length ≤ 640 + 1024 * method m := by
   have a := word m.rpc
   have b := word m.input
   have d := disposition_bound m.disposition

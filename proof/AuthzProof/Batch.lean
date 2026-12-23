@@ -63,6 +63,9 @@ theorem batch {p a m plan cost} (s : server.Server) (h : BatchInputs p a m plan 
   refine bind_fact (batch_denial _ _ _ (h.size _ chosen) h.parent) (fun diag _ => ?_)
   refine known (Handler.statusClone _) ?_
   refine bind_fact (test_result (is_partial m plan)) (fun mode _ => ?_)
+  open_join resume
+  suffices rest : Gives Eq (resume (BatchSetup.failure ⟨p,s,a,m,plan,key,diag,none,mode⟩)) _ by
+    cases h : m.batch <;> simpa only [BatchSetup.failure,h,textClone,bind_ok] using rest
   refine bind_fact (batch_region m plan) (fun region _ => ?_)
   refine known (empty _) (pick_iff decide_eq_true_iff (fun _ => ?_) (fun ne => ?_))
   · unfold EmptyBatch

@@ -15,7 +15,7 @@ def PartialFlag (input : Message) := DeclaresBool input pb%"return_partial_succe
 def InferredPartial (s : Schema) (svc : Service) (rpc : Rpc) (input output : Message) : PartialMode → Prop :=
   Pick (IsOperation output)
     (Pick (PartialFlag input) (· = .RequestSelected)
-      (Pick (FailedMetadata s svc rpc) (· = .Always) (· = .Never))) (· = .Never)
+      (Pick (∃ name, FailedMetadata s svc rpc name) (· = .Always) (· = .Never))) (· = .Never)
 
 theorem not_operation (output : Message) :
     ∃ b, core.cmp.impls.PartialEqShared.ne core.str.traits.PartialEqStr output.name
@@ -31,8 +31,13 @@ theorem infer_partial {s : Schema} (linked : Linked s) {svc : Service} (mem : sv
   obtain ⟨_,test,spec⟩ := not_operation output
   unfold descriptor.register.Schema.derive_partial InferredPartial
   refine known rfl (known test (pick_not spec (fun _ => known rfl ?_) (fun _ => ret rfl)))
-  exact pick_test (declares_bool input _) (fun _ => ret rfl) fun _ =>
-    pick_test (failed_metadata linked mem rpc) (fun _ => ret rfl) (fun _ => ret rfl)
+  refine pick_test (declares_bool input _) (fun _ => ret rfl) fun _ => ?_
+  obtain ⟨name,call,only,_⟩ := failed_metadata linked mem rpc
+  refine known call ?_
+  simp only [only]
+  cases name with
+  | none => rw [pick_false (by simp)]; exact ret rfl
+  | some name => rw [pick_true ⟨name,rfl⟩]; exact ret rfl
 
 def PartialValue (raw : Nat) : Ans PartialMode → Prop :=
   match raw with

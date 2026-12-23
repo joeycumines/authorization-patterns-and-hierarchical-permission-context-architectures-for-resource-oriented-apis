@@ -28,7 +28,8 @@ private def waiting : Pending :=
     statuses := ⟨[some denied], by decide⟩
     failed_at := ⟨[zero], by decide⟩
     invalid := true
-    «partial» := true }
+    «partial» := true
+    all_failed := pb%"None of the requests succeeded." }
 
 -- The earlier declared check still runs; at equal order the task is skipped.
 -- In both cases a pending policy check withholds the validation error.
@@ -57,7 +58,8 @@ private def mixed : Pending :=
     effects := ⟨[.Write root, .Delete root], by decide⟩
     statuses := ⟨[none, some invalid], by decide⟩
     failed_at := ⟨[zero, zero], by decide⟩
-    «partial» := true }
+    «partial» := true
+    all_failed := pb%"None of the requests succeeded." }
 
 -- Dry run replaces the surviving write; the failed original slot stays at 1.
 example :
@@ -71,7 +73,7 @@ example :
 -- With all slots failed, report ABORTED and preserve both original indices.
 example :
     Pending.advance {mixed with statuses := ⟨[some denied, some invalid], by decide⟩, invalid := true} =
-      .ok (.Err ⟨.AllFailed ⟨[⟨zero, initial.domain, .Denied pb%"" pb%"widgets.get" pb%""⟩,
+      .ok (.Err ⟨.AllFailed pb%"None of the requests succeeded." ⟨[⟨zero, initial.domain, .Denied pb%"" pb%"widgets.get" pb%""⟩,
         ⟨one, initial.domain, .InvalidArgument⟩], by decide⟩, initial.domain, alerts⟩) := rfl
 
 end AuthzProof.Enforcement

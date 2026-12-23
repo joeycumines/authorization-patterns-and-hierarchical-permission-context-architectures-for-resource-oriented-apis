@@ -68,7 +68,7 @@ theorem Placement.read {p n denial out} (h : Placement p n denial out) :
 private def packed (i : Std.Usize) (p : Pending) :=
   (i,p.revision,p.subject,p.domain,p.alerts,p.rules,p.predicates,p.errors,p.plan,p.tasks,
     p.cursor,p.effects,p.statuses,p.failed_at,p.batch_denial,p.outer,p.refuse_after,p.missing,
-    p.partial,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
+    p.partial,p.all_failed,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
 
 private theorem rowStep (p : Pending) (n : name.Name) (denial : server.Status) (i next : Std.Usize)
     (lt : i.val < p.tasks.val.length) (inc : next.val = i.val+1) :

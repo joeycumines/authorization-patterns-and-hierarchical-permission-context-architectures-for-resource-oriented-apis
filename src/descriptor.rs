@@ -477,6 +477,9 @@ pub struct Batch {
     pub(crate) partial: PartialSuccess,
     /// The field in which a BatchCreate item chooses its resource ID.
     pub(crate) item_id: Option<String>,
+    /// The error message when no item of a partial batch succeeds. Empty for
+    /// an atomic batch.
+    pub(crate) all_failed: String,
 }
 
 impl Batch {

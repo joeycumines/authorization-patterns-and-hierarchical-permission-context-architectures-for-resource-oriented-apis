@@ -887,6 +887,14 @@ fn push_synthetic_text_field(row: &mut Row, name: String, values: Vec<Value>, po
     });
 }
 
+/// The members need no rows, because a guard cannot name anything inside a
+/// dynamic value. Whether there are any decides whether the value is written.
+fn push_container_field(row: &mut Row, name: &str, populated: bool) {
+    let mut values = Vec::new();
+    values.push(Value::Word(1));
+    push_synthetic_field(row, name, values, populated);
+}
+
 enum Wkt {
     Timestamp,
     Duration,
@@ -1017,11 +1025,17 @@ fn decode_task(
             Ok(())
         }
         Wkt::ListValue => match node {
-            JVal::Array(_) => Ok(()),
+            JVal::Array(items) => {
+                push_container_field(&mut rows[task.row_idx], "values", !items.is_empty());
+                Ok(())
+            }
             _ => Err(Error::Malformed),
         },
         Wkt::Struct => match node {
-            JVal::Object(_) => Ok(()),
+            JVal::Object(entries) => {
+                push_container_field(&mut rows[task.row_idx], "fields", !entries.is_empty());
+                Ok(())
+            }
             _ => Err(Error::Malformed),
         },
         Wkt::Ordinary => {

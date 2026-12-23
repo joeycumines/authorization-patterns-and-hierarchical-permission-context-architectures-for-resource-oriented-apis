@@ -230,7 +230,7 @@ def alarmed (s : server.Status) : server.Status := {s with alerts := one ⟨t%"w
 def refusals : Result (List Refused × List (Std.Usize × Refused)) := do
   let onOne ← server.Status.denied_diagnostic api t%"widgets.get" named
   let onRoot ← server.Status.denied_diagnostic api t%"widgets.list" t%""
-  let all ← server.Status.all_failed api (⟨[none,some onOne,some (plain .NotFound)],by change 3 < UScalarTy.Usize.size; decide⟩)
+  let all ← server.Status.all_failed api t%"Every item failed." (⟨[none,some onOne,some (plain .NotFound)],by change 3 < UScalarTy.Usize.size; decide⟩)
   let singles ← [onOne,onRoot,← server.Status.invalid_argument api,← server.Status.not_found api,← server.Status.already_exists api,
     ← server.Status.unimplemented api,← server.Status.unavailable api,← server.Status.failed_precondition api,
     ← server.Status.aborted api,plain .ServerFault,all].mapM told
@@ -240,6 +240,7 @@ def oneDenied : Refused := ⟨.PermissionDenied,
   t%"Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist).",
   t%"PERMISSION_DENIED",api,t%"widgets.get",named⟩
 def missing : Refused := ⟨.NotFound,t%"Resource not found.",t%"NOT_FOUND",api,t%"",t%""⟩
+def everyFailed : Refused := ⟨.Aborted,t%"Every item failed.",t%"ABORTED",api,t%"",t%""⟩
 def aborted : Refused := ⟨.Aborted,t%"Operation aborted.",t%"ABORTED",api,t%"",t%""⟩
 kernel_reduction every_refusal : refusals = .ok ([oneDenied,
   ⟨.PermissionDenied,t%"Permission 'widgets.list' denied (or the resource might not exist).",t%"PERMISSION_DENIED",api,t%"widgets.list",t%""⟩,
@@ -251,10 +252,10 @@ kernel_reduction every_refusal : refusals = .ok ([oneDenied,
   ⟨.FailedPrecondition,t%"Failed precondition.",t%"FAILED_PRECONDITION",api,t%"",t%""⟩,
   aborted,
   ⟨.ServerFault,t%"Authorization unavailable.",t%"AUTHORIZATION_ERROR",api,t%"",t%""⟩,
-  aborted],[(u(1),oneDenied),(u(2),missing)])
+  everyFailed],[(u(1),oneDenied),(u(2),missing)])
 
 -- Two refusals are one answer to a caller unless some field she can see differs. Alerts never are.
-def failures (at_ : Std.Usize) (r : server.Refusal) : server.Status := ⟨.AllFailed (one ⟨at_,api,r⟩),api,nil⟩
+def failures (at_ : Std.Usize) (r : server.Refusal) : server.Status := ⟨.AllFailed t%"Every item failed." (one ⟨at_,api,r⟩),api,nil⟩
 def same (pairs : List (server.Status × server.Status)) : Result (List Bool) :=
   pairs.mapM fun (a,b) => server.Status.wire_eq a b
 kernel_reduction seen_alike : same [
@@ -264,9 +265,10 @@ kernel_reduction seen_alike : same [
   (failures u(0) .NotFound,alarmed (failures u(0) .NotFound)),
   (failures u(0) .NotFound,failures u(1) .NotFound),
   (failures u(0) .NotFound,failures u(0) .Aborted),
-  (failures u(0) .NotFound,⟨.AllFailed nil,api,nil⟩),
+  (failures u(0) .NotFound,⟨.AllFailed t%"Every item failed." nil,api,nil⟩),
+  (failures u(0) .NotFound,⟨.AllFailed t%"No item succeeded." (one ⟨u(0),api,.NotFound⟩),api,nil⟩),
   (plain .Aborted,failures u(0) .NotFound),
-  (failures u(0) .NotFound,plain .Aborted)] = .ok [true,false,false,true,false,false,false,false,false]
+  (failures u(0) .NotFound,plain .Aborted)] = .ok [true,false,false,true,false,false,false,false,false,false]
 
 /-! ## A server's state across policy changes (§3.6) -/
 

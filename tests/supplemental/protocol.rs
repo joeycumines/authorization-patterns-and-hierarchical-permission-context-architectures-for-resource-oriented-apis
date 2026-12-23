@@ -233,6 +233,12 @@ fn child_upsert_requires_permission_even_when_the_missing_row_could_be_disclosed
         let error = check.resume(absent()).err().unwrap();
         if partial {
             assert_eq!(error.code(), Code::Aborted);
+            assert_eq!(
+                error.message(),
+                "None of the requests succeeded, refer to the \
+                 widgets.v1.BatchUpdateWidgetsOperationMetadata.failed_requests \
+                 for individual error details"
+            );
             assert!(matches!(&error.failed_requests()[..], [(0, item)] if singular.wire_eq(item)));
         } else {
             assert_eq!(error.code(), Code::PermissionDenied);

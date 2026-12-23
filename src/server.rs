@@ -265,7 +265,10 @@ struct ItemFailure {
 #[derive(Clone)]
 enum Failure {
     Single(Refusal),
-    AllFailed(Vec<ItemFailure>),
+    AllFailed {
+        message: String,
+        items: Vec<ItemFailure>,
+    },
 }
 
 /// A sealed RPC refusal. Forward the wire fields to the caller and
@@ -304,7 +307,7 @@ impl Status {
     fn refusal(&self) -> &Refusal {
         match &self.failure {
             Failure::Single(refusal) => refusal,
-            Failure::AllFailed(_) => &Refusal::Aborted,
+            Failure::AllFailed { .. } => &Refusal::Aborted,
         }
     }
 
@@ -325,6 +328,9 @@ impl Status {
 
     /// Caller-safe message. Indirect names are never replaced with a resolution.
     pub fn message(&self) -> &str {
+        if let Failure::AllFailed { message, .. } = &self.failure {
+            return message;
+        }
         match self.refusal() {
             Refusal::Denied { message, .. } => message,
             Refusal::InvalidArgument => "Invalid argument.",
@@ -387,8 +393,17 @@ impl Status {
         }
         match (&self.failure, &other.failure) {
             (Failure::Single(a), Failure::Single(b)) => a == b,
-            (Failure::AllFailed(a), Failure::AllFailed(b)) => {
-                if a.len() != b.len() {
+            (
+                Failure::AllFailed {
+                    message: left,
+                    items: a,
+                },
+                Failure::AllFailed {
+                    message: right,
+                    items: b,
+                },
+            ) => {
+                if left != right || a.len() != b.len() {
                     return false;
                 }
                 let mut i = 0;
@@ -408,7 +423,7 @@ impl Status {
     /// all-failed operation's `ABORTED`. Empty for every other refusal.
     pub fn failed_requests(&self) -> Vec<(usize, Status)> {
         let mut failures = Vec::new();
-        if let Failure::AllFailed(items) = &self.failure {
+        if let Failure::AllFailed { items, .. } = &self.failure {
             for item in items.iter() {
                 failures.push((item.index, Self::error(&item.domain, item.refusal.clone())));
             }
@@ -416,7 +431,7 @@ impl Status {
         failures
     }
 
-    fn all_failed(domain: &str, statuses: &[Option<Status>]) -> Self {
+    fn all_failed(domain: &str, message: &str, statuses: &[Option<Status>]) -> Self {
         let mut failures = Vec::new();
         let mut i = 0;
         while i < statuses.len() {
@@ -430,7 +445,10 @@ impl Status {
             i += 1;
         }
         Self {
-            failure: Failure::AllFailed(failures),
+            failure: Failure::AllFailed {
+                message: String::from(message),
+                items: failures,
+            },
             domain: String::from(domain),
             alerts: Vec::new(),
         }
