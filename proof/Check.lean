@@ -432,6 +432,9 @@ import all AuthzProof.ProjectionClaims
 import all AuthzProof.ProjectionMeaning
 import all AuthzProof.ProjectionGroups
 import all AuthzProof.ProjectionContext
+import all AuthzProof.ProjectionAnchors
+import all AuthzProof.ProjectionAnswer
+import all AuthzProof.ProjectionServer
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

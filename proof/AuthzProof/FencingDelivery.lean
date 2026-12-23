@@ -68,20 +68,20 @@ theorem proof_fields (p : server.cache.SharedProof) :
     server.cache.SharedProof.impl.key p = .ok p.key ∧
     server.cache.SharedProof.expires p = .ok p.proof_expiry := ⟨rfl, rfl⟩
 
-private theorem copy_string_vec (xs : Slice Str) :
+theorem copy_string_vec (xs : Slice Str) :
     alloc.vec.CloneVec.clone alloc.string.CloneString xs = .ok xs :=
   alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun s _ => textClone s)
 
-private theorem copy_names (xs : Slice name.Name) :
+theorem copy_names (xs : Slice name.Name) :
     alloc.vec.CloneVec.clone name.Name.Insts.CoreCloneClone xs = .ok xs :=
   alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun n _ => nameClone n)
 
-private theorem copy_scopes (xs : Slice context.Scope) :
+theorem copy_scopes (xs : Slice context.Scope) :
     alloc.vec.CloneVec.clone context.Scope.Insts.CoreCloneClone xs = .ok xs := by
   refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun s _ => ?_
   cases s <;> simp [context.Scope.Insts.CoreCloneClone.clone, nameClone]
 
-private theorem copy_groups (xs : Slice context.Group) :
+theorem copy_groups (xs : Slice context.Group) :
     alloc.vec.CloneVec.clone context.Group.Insts.CoreCloneClone xs = .ok xs := by
   refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun g _ => ?_
   have scope : context.Scope.Insts.CoreCloneClone.clone g.scope = .ok g.scope := by
@@ -90,18 +90,18 @@ private theorem copy_groups (xs : Slice context.Group) :
     cases g.kind <;> rfl
   simp [context.Group.Insts.CoreCloneClone.clone, scope, kind, copy_scopes, core.clone.impls.CloneI32.clone, lift]
 
-private theorem copy_contexts (xs : Slice context.Context) :
+theorem copy_contexts (xs : Slice context.Context) :
     alloc.vec.CloneVec.clone context.Context.Insts.CoreCloneClone xs = .ok xs := by
   refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun c _ => ?_
   simp [context.Context.Insts.CoreCloneClone.clone, nameClone, copy_names, copy_groups,
     core.clone.impls.CloneBool.clone, lift]
 
-private theorem copy_keys (xs : Slice context.KeySet) :
+theorem copy_keys (xs : Slice context.KeySet) :
     alloc.vec.CloneVec.clone context.KeySet.Insts.CoreCloneClone xs = .ok xs := by
   refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun k _ => ?_
   simp [context.KeySet.Insts.CoreCloneClone.clone, core.clone.impls.CloneI32.clone, lift, copy_string_vec]
 
-private theorem copy_alerts (xs : Slice policy.Alert) :
+theorem copy_alerts (xs : Slice policy.Alert) :
     alloc.vec.CloneVec.clone policy.Alert.Insts.CoreCloneClone xs = .ok xs := by
   refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => ?_
   simp [policy.Alert.Insts.CoreCloneClone.clone, textClone, nameClone, policy.AlertKind.Insts.CoreCloneClone.clone]

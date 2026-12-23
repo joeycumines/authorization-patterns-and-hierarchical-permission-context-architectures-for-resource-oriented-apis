@@ -33,18 +33,21 @@ PROOF_EXTRACT_INPUTS := \
 PROOF_LAKE_FLAGS ?= -R --no-cache --rehash --wfail
 PROOF_ENV ?= CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1 LEAN_NUM_THREADS=1
 PROOF_ROOTS := $(sort $(basename $(notdir $(wildcard $(PROOF_DIR)/AuthzProof/*.lean))))
-PROOF_TARGETS ?= Generated AuthzProof Suite Suite.Catalog $(addprefix AuthzProof.,$(PROOF_ROOTS))
+PROOF_TARGETS ?= Generated AuthzProof Suite Suite.Catalog Suite.Etag $(addprefix AuthzProof.,$(PROOF_ROOTS))
 
 PROOF_CHECK_DIR ?= $(PROOF_LAKE_DIR)/checks
-PROOF_CHECK_SUPPORT := Suite Suite/Schema Suite/Catalog ContextWireCheck
+PROOF_CHECK_SUPPORT := ContextWireCheck
 PROOF_SUPPORT_OLEANS := $(addprefix $(PROOF_CHECK_DIR)/support/,$(addsuffix .olean,$(PROOF_CHECK_SUPPORT)))
 PROOF_CHECKS ?= ServerFlowCheck ListWidgetsCheck PublicationCheck DescriptorCheck \
 	ClientHistoryCheck ContextWireCheck GroupStackCheck SuiteCatalogCheck \
-	SuiteEtagCheck SuiteReadCheck NameBoundaryCheck GetWidget ListWidgets \
+	SuiteEtagCheck SuiteReadCheck ProjectionCheck NameBoundaryCheck GetWidget ListWidgets \
 	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck \
 	WalkthroughCheck
 PROOF_CHECK_STAMPS := $(addprefix $(PROOF_CHECK_DIR)/stamps/,$(addsuffix .done,$(PROOF_CHECKS)))
-PROOF_CHECK_DEPS := $(wildcard $(PROOF_DIR)/*.lean $(PROOF_DIR)/Suite/*.lean $(PROOF_DIR)/AuthzProof/*.lean) \
+# A check depends on what it can import, so editing one check or law does not
+# discard the others. Lake builds these modules before any check starts.
+PROOF_CHECK_DEPS := $(PROOF_DIR)/Suite.lean $(wildcard $(PROOF_DIR)/Suite/*.lean) \
+	$(addprefix $(PROOF_DIR)/AuthzProof/,KernelReduction.lean ComputationAudit.lean ArchetypeSummary.lean) \
 	$(wildcard $(PROJECT_ROOT)/tests/fixtures/*.pb)
 
 ##@ Proof and Toolchain Targets
@@ -184,26 +187,11 @@ proof.build: $(PROOF_GENERATED)
 proof.audit: $(PROOF_GENERATED) | proof.build ## Check transitive axiom/computation dependencies.
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean Check.lean
 
-$(PROOF_CHECK_DIR)/support/Suite.olean: $(PROOF_DIR)/Suite.lean $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support/Suite proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
-		$(LEAN) --no-cache env lean -o "$@" "Suite.lean"
-
-$(PROOF_CHECK_DIR)/support/Suite/Schema.olean: $(PROOF_DIR)/Suite/Schema.lean \
-		$(PROOF_CHECK_DIR)/support/Suite.olean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support/Suite proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
-		$(LEAN) --no-cache env lean -o "$@" "Suite/Schema.lean"
-
-$(PROOF_CHECK_DIR)/support/Suite/Catalog.olean: $(PROOF_DIR)/Suite/Catalog.lean \
-		$(PROOF_CHECK_DIR)/support/Suite/Schema.olean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support/Suite proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
-		$(LEAN) --no-cache env lean -o "$@" "Suite/Catalog.lean"
-
-$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean \
-		$(PROOF_CHECK_DIR)/support/Suite.olean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.build
+$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.build
 	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
 		$(LEAN) --no-cache env lean -o "$@" "ContextWireCheck.lean"
 
-$(PROOF_CHECK_DIR)/support $(PROOF_CHECK_DIR)/support/Suite $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs:
+$(PROOF_CHECK_DIR)/support $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs:
 	@mkdir -p "$@"
 
 $(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs proof.build

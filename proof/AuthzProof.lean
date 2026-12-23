@@ -63,3 +63,6 @@ public import AuthzProof.ProjectionClaims
 public import AuthzProof.ProjectionMeaning
 public import AuthzProof.ProjectionGroups
 public import AuthzProof.ProjectionContext
+public import AuthzProof.ProjectionAnchors
+public import AuthzProof.ProjectionAnswer
+public import AuthzProof.ProjectionServer

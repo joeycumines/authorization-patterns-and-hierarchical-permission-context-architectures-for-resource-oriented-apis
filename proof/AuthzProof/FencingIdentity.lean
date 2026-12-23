@@ -19,7 +19,7 @@ private theorem digit_snoc (xs : List Std.U8) (b : Std.U8) :
     DigitValue (xs ++ [b]) = DigitValue xs * 10 + (b.val - 48) := by
   simp [DigitValue, DigitStep, List.foldl_append]
 
-private theorem digits_mean (n : Nat) :
+theorem digits_mean (n : Nat) :
     DigitValue (DecDigits n) = n ∧
     (∀ b ∈ DecDigits n, IsAsciiDigit b) ∧
     (n ≠ 0 → ∃ b bs, DecDigits n = b :: bs ∧ b.val ≠ 48) := by
@@ -99,7 +99,7 @@ theorem authority_no_colon {xs} (valid : AuthorityValid xs) : Colon ∉ xs := by
     rfl
   exact valid.2 i h (by simp [ForbiddenAt, here, ForbiddenByte])
 
-private theorem decimal_no_colon (n : Nat) : Colon ∉ DecimalBytesSpec n :=
+theorem decimal_no_colon (n : Nat) : Colon ∉ DecimalBytesSpec n :=
   fun mem => by have h := (decimal_ascii n Colon mem).2; change 58 ≤ 57 at h; omega
 
 private theorem field_at (pre middle post : List Std.U8) :
