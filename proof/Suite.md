@@ -121,6 +121,7 @@ them as an order of magnitude; the logs of your own run are in
 | `ContextWireCheck` | 6 | 1.5 |
 | `EvolutionCheck` | 3 | 1.4 |
 | `ClientHistoryCheck` | 2 | 1.4 |
+| `RejectedReplyCheck` | 2 | 1.4 |
 
 `NameBoundaryCheck` is the largest because it parses names at the 65,536-byte
 limit and at one byte more.

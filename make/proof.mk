@@ -42,7 +42,7 @@ PROOF_CHECKS ?= PolicyPartsCheck PublicSurfaceCheck ServerFlowCheck OfferCheck R
 	ClientHistoryCheck ContextWireCheck GroupStackCheck SuiteCatalogCheck \
 	SuiteEtagCheck SuiteReadCheck ProjectionCheck NameBoundaryCheck GetWidget ListWidgets \
 	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck PartialBatchCheck WellKnownCheck PublicValuesCheck \
-	WalkthroughCheck
+	WalkthroughCheck RejectedReplyCheck
 PROOF_CHECK_STAMPS := $(addprefix $(PROOF_CHECK_DIR)/stamps/,$(addsuffix .done,$(PROOF_CHECKS)))
 # A check depends on what it can import, so editing one check or law does not
 # discard the others. Lake builds these modules before any check starts.

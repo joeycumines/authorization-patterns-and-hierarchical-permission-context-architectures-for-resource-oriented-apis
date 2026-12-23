@@ -126,17 +126,17 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Call::protobuf` bodies | §4.1 | `BinaryRules.decode_exact`, `BinaryRules.refuse_exact` | `BinaryExact` | `ServerFlowCheck` |
 | `Call::proto_json` bodies | §4.1 | `ProtoJson.decode_accepts_iff`, `ProtoJson.decode_refuses_iff` | `ProtoJsonTaskExact` | `WellKnownCheck` |
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
-| `Server::authorize`, `Pin::authorize` | §4.3 | `Enforcement.checked_immediate`, `Enforcement.checked_pin` | `Execution` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
+| `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
-| a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
+| `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
 | expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
 | `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck` |
 | `Pin::restamp`, `QueryOutput::shared_proof` | §3.8 | `ProjectionCache.restamp_exact`, `ProjectionCache.shared_proof_exact` | `ProjectionCache` | `ReuseCheck` |
 | `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck` |
-| `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck` |
+| `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck`, `RejectedReplyCheck` |
 | `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck` |
-| `root_snapshot`, `discover`, `usable_methods_at`, `allowed_keys` | §4.4 | `AdviceSnapshot.root_snapshot`, `AdviceSnapshot.informed_listings` | `AdviceSnapshot` | `RootCheck` |
+| `root_snapshot`, `discover`, `usable_methods_at`, `allowed_keys` | §4.4 | `AdviceSnapshot.root_snapshot`, `AdviceSnapshot.informed_listings` | `AdviceSnapshot` | `RootCheck`, `RejectedReplyCheck` |
 | `descriptor_etag` | §3.7 | `CatalogEtagNested.descriptor_etag_iff` | `CatalogEtagNested` | `SuiteEtagCheck` |
 | `capability_diff`, `expand_role` | §3.7 | `Evolution.release_exact`, `Evolution.expand_exact` | `Evolution` | `EvolutionCheck`, `ListWidgets` |
 | `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck` |
@@ -164,6 +164,14 @@ of all three targets.
   `Supplied` and `Fits` say so for a policy, a catalog, a sequence of events and
   a call.
 - Names returned by the host's alias lookup are canonical.
+- `Enforcement.checked_immediate` and `checked_pin` take the meaning of the
+  request body as a premise, `BindingLaw`. `Binder.call_binding` proves that
+  premise for every body in either encoding. `authorize_exact` and
+  `service_exact` include it.
+- `offer_agrees` and `hinted_agrees` need `Faithful`: the client's descriptors
+  are genuine, each reply is the server's own or cannot be decoded, and no
+  ticket is used twice. `hinted_agrees` also needs the hints to agree with the
+  aliases the server uses.
 - `offer_agrees` and `hinted_agrees` compare the client with a server that still
   has the policy the replies came from. A stale client may offer a call that the
   server then refuses.

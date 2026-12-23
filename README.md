@@ -54,7 +54,7 @@ cargo run --manifest-path tests/adopter/Cargo.toml --offline
 ```
 
 The outside-consumer example demonstrates the ListWidgets capability diff and
-the §4.6 root-snapshot, update, revocation and refresh walkthrough. The
+the §4.6 walkthrough: a root query, an update, a revocation and a refresh. The
 supplemental end-to-end tests in `tests/supplemental/README.md`
 (`cargo test --locked --offline --test supplemental`) exercise the public API
 with a consolidated corpus, property tests and deterministic mutation testing;
