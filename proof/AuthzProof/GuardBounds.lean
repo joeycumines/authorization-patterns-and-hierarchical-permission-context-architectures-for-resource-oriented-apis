@@ -7,13 +7,18 @@ namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 
 private def SafeFields (v : Vec descriptor.schema.Column) : Prop :=
-  v.val.length ≤ 4096 ∧ ∀ c ∈ v.val, Fit c.options ∧ Short c.name
+  v.val.length ≤ 4096 ∧ ∀ c ∈ v.val, Fit c.options ∧ Short c.name ∧ Short c.json_name
 
 private def SafeMessages (s : Schema) : Prop :=
   ∀ m ∈ s.messages.val, SafeFields m.fields
 
+private theorem json_shorter {upper : Bool} {xs out : List Std.U8} (h : SchemaDecodeExact.JsonBytes upper xs out) : out.length ≤ xs.length := by
+  induction h with
+  | nil => simp
+  | underscore | upper | plain => simp; omega
+
 private theorem field_fit {b g p e r c} (fit : Fit r) (h : FieldDecl b g p e r (.Ok c)) :
-    Fit c.options ∧ Short c.name := by
+    Fit c.options ∧ Short c.name ∧ Short c.json_name := by
   obtain ⟨_, localName, h⟩ := Then.ok h
   rcases h with ⟨_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
   · cases h
@@ -24,9 +29,12 @@ private theorem field_fit {b g p e r c} (fit : Fit r) (h : FieldDecl b g p e r (
   rcases h with ⟨_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
   · cases h
   · cases h
-  obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, title, h⟩ := Then.ok h
   cases h
-  exact ⟨merged_fit fit merged,local_short fit localName⟩
+  refine ⟨merged_fit fit merged,local_short fit localName,?_⟩
+  rcases title with ⟨_, given⟩ | ⟨_, _, made, eq⟩
+  · exact string_fact ((Record.string_exact ..).mpr given) fit.small
+  · cases eq; exact Nat.le_trans (json_shorter made) (local_short fit localName)
 
 private theorem fields_safe {b p r fs} (fit : Fit r) (h : Fields b p r (.Ok fs)) : SafeFields fs := by
   rcases h with ⟨_, h⟩ | ⟨cap, h⟩
@@ -38,7 +46,7 @@ private theorem fields_safe {b p r fs} (fit : Fit r) (h : Fields b p r (.Ok fs))
     rw [eq, read.length_eq]
     exact Nat.le_of_not_gt cap
   have inv := Goes.keeps (fun xs v => v.val.length + xs.length ≤ 4096 ∧
-      (∀ c ∈ v.val, Fit c.options ∧ Short c.name) ∧ ∀ d ∈ xs, Fit d)
+      (∀ c ∈ v.val, Fit c.options ∧ Short c.name ∧ Short c.json_name) ∧ ∀ d ∈ xs, Fit d)
     (fun d xs v v' inv step => ?_) ⟨by simpa using few, by simp, kids_fit fit children⟩ h
   · exact ⟨inv.1, inv.2.1⟩
   obtain ⟨_, decl, step⟩ := Then.ok step
@@ -183,7 +191,14 @@ theorem declared_column_names {bytes : Slice Std.U8} {tags s} (h : Declares byte
     ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Short c.name := by
   obtain ⟨_, _, h⟩ := Then.ok h
   have safe := set_safe h (by simp [SafeMessages])
-  exact fun m hm c hc => ((safe m hm).2 c hc).2
+  exact fun m hm c hc => ((safe m hm).2 c hc).2.1
+
+/-- A JSON name, given or made from the field's name, fits the descriptor too. -/
+theorem declared_json_names {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
+    ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Short c.json_name := by
+  obtain ⟨_, _, h⟩ := Then.ok h
+  have safe := set_safe h (by simp [SafeMessages])
+  exact fun m hm c hc => ((safe m hm).2 c hc).2.2
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.declared_guard_bounds

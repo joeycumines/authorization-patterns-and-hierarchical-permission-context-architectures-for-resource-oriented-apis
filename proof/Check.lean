@@ -486,6 +486,25 @@ import all AuthzProof.ContextJsonShape
 import all AuthzProof.ContextJsonTrip
 import all AuthzProof.ResponseEncodings
 import all AuthzProof.KeyText
+import all AuthzProof.GatewayText
+import all AuthzProof.GatewayQuery
+import all AuthzProof.GatewayHeaders
+import all AuthzProof.GatewayPath
+import all AuthzProof.GatewayTemplate
+import all AuthzProof.GatewayMatch
+import all AuthzProof.GatewayRoute
+import all AuthzProof.GatewayNew
+import all AuthzProof.GatewayTree
+import all AuthzProof.GatewayMember
+import all AuthzProof.GatewayBind
+import all AuthzProof.GatewayMerge
+import all AuthzProof.GatewayRender
+import all AuthzProof.GatewayBody
+import all AuthzProof.GatewayEcho
+import all AuthzProof.GatewayNormalize
+import all AuthzProof.GatewayServe
+import all AuthzProof.Evolution
+import all AuthzProof.PublicViews
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

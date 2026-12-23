@@ -877,3 +877,57 @@ fn protojson_ignores_unknown_names_and_member_order() {
         assert_eq!(reads(&second, scoped), Some((1, 1)), "{second}");
     }
 }
+
+/// §4.1: an enum is its declared name or number. Short profile names and
+/// `CLAIM_KIND_` aliases are accepted too; no other spelling is.
+#[test]
+fn response_json_enums_accept_only_the_spellings_the_contract_lists() {
+    let profile = |name: &str| {
+        let member = format!(r#","profile":{name}"#);
+        Response::decode_protojson(json_response("", &member).as_bytes()).is_ok()
+    };
+    for name in [
+        r#""PROFILE_SCOPED_CLAIMS""#,
+        r#""SCOPED_CLAIMS""#,
+        r#""PROFILE_GRANT_SHAPED""#,
+        r#""GRANT_SHAPED""#,
+        "2",
+    ] {
+        assert!(profile(name), "{name}");
+    }
+    for name in [
+        r#""scopedClaims""#,
+        r#""grantShaped""#,
+        r#""scoped_claims""#,
+        r#""PROFILE_UNSPECIFIED""#,
+        "0",
+    ] {
+        assert!(!profile(name), "{name}");
+    }
+    // An unknown kind costs only its own context.
+    let kept = |kind: &str| {
+        let second = format!(
+            r#",{{"anchor":{{"resource":"{OTHER}"}},"claims":[{{"scope":{{"resource":"{OTHER}"}},"keySet":1,"kind":{kind}}}]}}"#
+        );
+        let scoped = r#","profile":"PROFILE_SCOPED_CLAIMS""#;
+        let response = Response::decode_protojson(json_response(&second, scoped).as_bytes());
+        response.expect("the envelope stands").discarded == 0
+    };
+    for kind in [
+        r#""ALLOW""#,
+        r#""CLAIM_KIND_DENY""#,
+        r#""CONDITIONAL""#,
+        "3",
+    ] {
+        assert!(kept(kind), "{kind}");
+    }
+    for kind in [
+        r#""allow""#,
+        r#""deny""#,
+        r#""conditional""#,
+        r#""KIND_UNSPECIFIED""#,
+        "0",
+    ] {
+        assert!(!kept(kind), "{kind}");
+    }
+}

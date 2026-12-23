@@ -134,5 +134,22 @@ theorem catalog_facts {bytes service tags advisory lite c}
   · change p.schema.tags = tags;rw [config];exact (SchemaTotalBound.declared_budget decl).1
   · change p.schema.core_client = lite;rw [config]
 
+/-- A catalog keeps the schema that its descriptor bytes declare. -/
+theorem catalog_declared {bytes service tags advisory lite c}
+    (read : CatalogMeaning MethodReaders bytes service tags advisory lite (.Ok c)) :
+    ∃ raw package, Declares bytes tags (.Ok raw) ∧ c.schema = {raw with extension_package := package,core_client := lite} := by
+  obtain ⟨⟨p,own,available,methods⟩,interpret,final⟩ := Then.ok read
+  obtain ⟨⟨_,ms,_,_⟩,guarded,interpret⟩ := Then.ok interpret
+  obtain ⟨_,_,eq⟩ := Then.ok interpret
+  cases eq
+  obtain ⟨_,_,final⟩ := Then.ok final
+  obtain ⟨_,_,final⟩ := Then.ok final
+  obtain ⟨_,_,final⟩ := Then.ok final
+  obtain ⟨_,_,final⟩ := Then.ok final
+  obtain ⟨_,_,eq⟩ := Then.ok final
+  cases eq
+  exact (guarded_source guarded).1
+
 #print axioms catalog_facts
+#print axioms catalog_declared
 end AuthzProof.SchemaRules

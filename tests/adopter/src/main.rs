@@ -6,7 +6,7 @@ use authz::descriptor::{AccessClass, Catalog};
 use authz::freshness::{Source, Timestamp};
 use authz::policy::{Ceiling, ErrorPolicy, Grant, Selection, Selector};
 use authz::policy::{Policy, Role};
-use authz::request::{EncodedCall, Encoding};
+use authz::request::{EncodedCall, Encoding, Gateway, HttpMethod};
 use authz::server::{Caller, Code, Effect, Handlers, Observation, Presence, Server, Status, Step};
 
 const SUITE_SERVICE: &str = "suite.v1.WidgetService";
@@ -32,24 +32,28 @@ fn snapshot(token: &str) -> Snapshot {
     }
 }
 
-fn bytes_field(number: u8, bytes: &[u8]) -> Vec<u8> {
-    let mut out = vec![(number << 3) | 2];
-    let mut length = bytes.len();
-    while length >= 0x80 {
-        out.push((length as u8) | 0x80);
-        length >>= 7;
-    }
-    out.push(length as u8);
-    out.extend_from_slice(bytes);
-    out
+/// `PATCH /v1/{name}` as the service's HTTP front end receives it (AIP-134).
+/// The gateway turns it into the call that client and server both read.
+fn patch(catalog: &Catalog, target: &str) -> EncodedCall {
+    let route = Gateway::new(
+        catalog,
+        "suite.v1.WidgetService/UpdateWidget",
+        HttpMethod::Patch,
+        "/v1/{widget.name=companies/*/teams/*/widgets/*}",
+        Some("widget"),
+    )
+    .expect("valid route");
+    route
+        .normalize(HttpMethod::Patch, target, b"{}", &[])
+        .expect("well-formed request")
+        .call
 }
 
-fn update_call(name: &[u8]) -> EncodedCall {
-    let widget = bytes_field(1, name);
+fn json(rpc: &str, body: &str) -> EncodedCall {
     EncodedCall {
-        rpc: format!("{SUITE_SERVICE}/UpdateWidget"),
-        encoding: Encoding::Protobuf,
-        body: bytes_field(1, &widget),
+        rpc: rpc.into(),
+        encoding: Encoding::ProtoJson,
+        body: body.into(),
     }
 }
 
@@ -74,6 +78,14 @@ fn suite_policy(writer_binding: bool) -> Policy {
             Selector::operation("widgets.example/Widget", "create"),
         ],
     ));
+    // Bob may edit widgets in Team B but not create them.
+    policy.assign_subject(
+        "bob",
+        Grant::permit(
+            Name::parse("companies/A/teams/B").expect("team name"),
+            Selection::Selectors(vec![Selector::operation("widgets.example/Widget", "update")]),
+        ),
+    );
     if writer_binding {
         let team = Name::parse("companies/A/teams/B").expect("team name");
         policy.assign_subject(
@@ -304,7 +316,7 @@ fn main() -> Result<(), Status> {
         );
     }
     let widget = b"companies/A/teams/B/widgets/w1";
-    let update = update_call(widget);
+    let update = patch(client.catalog(), "/v1/companies/A/teams/B/widgets/w1");
     assert!(offer_is(&client, &update, Verdict::Allow, now));
     let step = server.pin(&caller(), "r42")?.authorize(update.as_call())?;
     let Step::Pending(pending) = step else {
@@ -312,13 +324,62 @@ fn main() -> Result<(), Status> {
     };
     let row = Observation {
         name: Name::from_bytes(widget).unwrap(),
-        revision: "r42".into(),
+        revision: pending.revision().into(),
         row: Presence::Member(authz::policy::Facts::unknown()),
     };
     let ready = pending
         .resume(authz::server::Evidence::Row(row))?
         .require_ready()?;
     assert!(matches!(ready.effects(),[Effect::Write(name)] if name.as_str().as_bytes()==widget));
+
+    // An upsert needs create as well as update (AIP-134). Alice holds both.
+    // Bob holds only update, so he is refused before any row is read.
+    let upsert = patch(
+        client.catalog(),
+        "/v1/companies/A/teams/B/widgets/w2?allowMissing=true",
+    );
+    assert!(offer_is(&client, &upsert, Verdict::Allow, now));
+    assert!(matches!(
+        server.pin(&caller(), "r42")?.authorize(upsert.as_call())?,
+        Step::Pending(_)
+    ));
+    let bob = Caller::new(authz::server::CallerIdentity {
+        subject: "bob",
+        subject_context_id: "bob/session-1",
+    })
+    .unwrap();
+    let refused = server
+        .pin(&bob, "r42")?
+        .authorize(upsert.as_call())
+        .err()
+        .expect("create is missing");
+    assert_eq!(refused.code(), Code::PermissionDenied);
+    assert_eq!(refused.permission(), "widgets.create");
+    assert!(matches!(
+        server.pin(&bob, "r42")?.authorize(update.as_call())?,
+        Step::Pending(_)
+    ));
+
+    // One query at company A answers for every team. Team C makes a List
+    // across all teams impossible, and Search filters instead.
+    fetch(
+        &mut client,
+        &server,
+        vec![Name::parse("companies/A").expect("company name")],
+        Profile::ScopedClaims,
+        now,
+        "v1:auth:1:3",
+    );
+    let everywhere = r#"{"parent":"companies/A/teams/-"}"#;
+    let list_all = json("suite.v1.WidgetService/ListWidgets", everywhere);
+    assert!(offer_is(&client, &list_all, Verdict::DenyPolicy, now));
+    assert_eq!(
+        server
+            .authorize(&caller(), list_all.as_call())
+            .err()
+            .map(|status| status.code()),
+        Some(Code::PermissionDenied)
+    );
 
     // Team C carries a read forbid, so its reads are denied rather than
     // offered even though Alice reads the rest of company A.
@@ -329,13 +390,12 @@ fn main() -> Result<(), Status> {
         vec![confidential],
         Profile::ScopedClaims,
         now,
-        "v1:auth:1:3",
+        "v1:auth:1:4",
     );
-    let confidential_get = EncodedCall {
-        rpc: ("suite.v1.WidgetService/GetWidget").into(),
-        encoding: Encoding::Protobuf,
-        body: bytes_field(1, b"companies/A/teams/C/widgets/w1"),
-    };
+    let confidential_get = json(
+        "suite.v1.WidgetService/GetWidget",
+        r#"{"name":"companies/A/teams/C/widgets/w1"}"#,
+    );
     assert!(offer_is(
         &client,
         &confidential_get,
@@ -343,28 +403,28 @@ fn main() -> Result<(), Status> {
         now
     ));
 
-    // Revocation takes effect at the server immediately; advice is evicted on
-    // the authoritative denial and refreshed on the next request.
+    // Revocation takes effect at the server immediately. The client still
+    // shows the action until the denial tells it to evict and refresh.
     server.replace_policy(suite_policy(false)).unwrap();
     let revoked = server;
-    assert_eq!(
-        revoked
-            .pin(&caller(), "r43")
-            .and_then(|pin| pin.authorize(update.as_call()))
-            .err()
-            .map(|s| s.code()),
-        Some(Code::PermissionDenied)
-    );
     assert!(offer_is(&client, &update, Verdict::Allow, now));
+    let denied = revoked
+        .pin(&caller(), "r43")
+        .and_then(|pin| pin.authorize(update.as_call()))
+        .err()
+        .expect("the writer grant is gone");
+    assert_eq!(denied.code(), Code::PermissionDenied);
     client.invalidate();
     assert!(offer_is(&client, &update, Verdict::Unloaded, now));
+    let edited = Name::parse(denied.resource()).expect("the denial names the widget");
+    assert!(team.covers(&edited));
     fetch(
         &mut client,
         &revoked,
         vec![team.clone()],
         Profile::ScopedClaims,
         now,
-        "v1:auth:1:4",
+        "v1:auth:1:5",
     );
     assert!(
         !client

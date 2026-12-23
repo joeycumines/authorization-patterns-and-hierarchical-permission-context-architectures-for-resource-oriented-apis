@@ -63,7 +63,7 @@ def Suffix : List Std.U8 → Prop
   | [] => True
   | first::rest => Letter first ∧ ∀ b ∈ rest, AlphaNum b
 
-def LiteralChar (b : Std.U8) := b.val ≠ 123 ∧ b.val ≠ 125 ∧ b.val ≠ 63 ∧ b.val ≠ 35
+def LiteralChar (b : Std.U8) := b.val ≠ 123 ∧ b.val ≠ 125 ∧ b.val ≠ 63 ∧ b.val ≠ 35 ∧ b.val ≠ 42
 def Literal (xs : List Std.U8) := xs ≠ [] ∧ ∀ b ∈ xs, LiteralChar b
 
 set_option maxHeartbeats 600000 in
@@ -101,9 +101,10 @@ theorem literal (bs : Bytes) : Tests (literal_part bs) (Literal bs.val) := by
   · end_byte literal_part_loop.body
   read_byte literal_part_loop.body
   split <;> simp_all [LiteralChar]
-  rename_i a b c d
+  rename_i a b c d e
   exact ⟨fun eq => a (by decide) (UScalar.val_inj eq),fun eq => b (by decide) (UScalar.val_inj eq),
-    fun eq => c (by decide) (UScalar.val_inj eq),fun eq => d (by decide) (UScalar.val_inj eq)⟩
+    fun eq => c (by decide) (UScalar.val_inj eq),fun eq => d (by decide) (UScalar.val_inj eq),
+    fun eq => e (by decide) (UScalar.val_inj eq)⟩
 
 theorem component (bs : Bytes) : Tests (request.gateway.component bs true) (Component bs.val) := by
   rw [request.gateway.component,Primitives.slice_is_empty_exact,bind_ok]

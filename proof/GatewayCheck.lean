@@ -69,6 +69,21 @@ def denied : Answer := .answer (.Err ⟨.Single (.Denied
   t%"widgets.setOwner" t%"companies/A/teams/B/widgets/w1"),t%"widgets.example",nil⟩)
 
 def get (route target : Str) (headers : Slice (Str × Str) := nil) := send getRpc .Get route none .Get target nil headers
+def named (name : Slice Std.U8) : Normal := .Ok ⟨⟨getRpc,.ProtoJson,name⟩,nil⟩
+/-- A wildcard without a name binds nothing, and `**` matches no segments too
+    (`google/api/http.proto`). -/
+def wildcards : Result (List Normal) := do
+  return [← get t%"/*/{name=**}" widget,← get t%"/v1/{name=**}" t%"/v1"]
+/-- AIP-127: a body mapping names a singular field that the path does not
+    bind, and a query sets only what the body and the path leave. -/
+def conflicts : Result (List Normal) := do
+  return [
+    ← send getRpc .Post t%"/v1/{name=**}" (some t%"counts") .Post widget nil nil,
+    ← send getRpc .Post t%"/v1/{name=**}" (some t%"name") .Post widget nil nil,
+    ← send updateRpc .Patch updateRoute (some t%"*") .Patch t%"/v1/companies/A/teams/B/widgets/w1?updateMask=owner" b%"{}" nil,
+    ← send updateRpc .Patch updateRoute (some t%"widget") .Patch t%"/v1/companies/A/teams/B/widgets/w1?widget.owner=bob" b%"{}" nil,
+    ← get t%"/v1/{name=**}" t%"/v1/companies/A?name=x",
+    ← get t%"/v1/{name=**}" t%"/v1/companies/A?note=a&note=a"]
 def refusals : Result (List Normal) := do
   return [
     ← send t%"suite.v1.WidgetService/None" .Get lookupRoute none .Get widget nil nil,
@@ -90,13 +105,21 @@ kernel_reduction refused : refusals = .ok [.Err .UnknownMethod,.Err .InvalidTemp
   .Err .InvalidBodyMapping,.Err .NoRoute,.Err .NoRoute,.Err .InvalidMetadata,.Err .InvalidQuery,
   .Err .UnknownField,.Err .MalformedBody,.Err .ConflictingField]
 
+kernel_reduction wildcards_match : wildcards = .ok [named b%"{\"name\":\"companies/A/teams/B/widgets/w1\"}",named b%"{\"name\":\"\"}"]
+kernel_reduction conflicts_refused : conflicts = .ok [.Err .InvalidBodyMapping,.Err .InvalidBodyMapping,.Err .ConflictingField,
+  .Err .ConflictingField,.Err .ConflictingField,.Err .InvalidQuery]
+
 #print axioms patch_merges
 #print axioms verb_decodes
 #print axioms guard_met
 #print axioms refused
-run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``patch,``lookup,``served,``refusals])
+#print axioms wildcards_match
+#print axioms conflicts_refused
+run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``patch,``lookup,``served,``refusals,``wildcards,``conflicts])
 #reduce (implicits := true) patch
 #reduce (implicits := true) lookup
 #reduce (implicits := true) served
 #reduce (implicits := true) refusals
+#reduce (implicits := true) wildcards
+#reduce (implicits := true) conflicts
 end GatewayCheck

@@ -743,9 +743,9 @@ fn json_enum_number(value: &json::Value) -> Option<u64> {
 fn json_kind(value: &json::Value) -> Result<Kind, ContextError> {
     match value {
         json::Value::String(text) => match text.as_str() {
-            "ALLOW" | "CLAIM_KIND_ALLOW" | "allow" => Ok(Kind::Allow),
-            "DENY" | "CLAIM_KIND_DENY" | "deny" => Ok(Kind::Deny),
-            "CONDITIONAL" | "CLAIM_KIND_CONDITIONAL" | "conditional" => Ok(Kind::Conditional),
+            "ALLOW" | "CLAIM_KIND_ALLOW" => Ok(Kind::Allow),
+            "DENY" | "CLAIM_KIND_DENY" => Ok(Kind::Deny),
+            "CONDITIONAL" | "CLAIM_KIND_CONDITIONAL" => Ok(Kind::Conditional),
             _ => Err(ContextError::InvalidContext),
         },
         _ => match json_enum_number(value) {
@@ -1248,8 +1248,8 @@ fn parse_profile_value(value: &json::Value) -> Result<Profile, ContextError> {
     match value {
         json::Value::Null => Err(ContextError::UnknownProfile),
         json::Value::String(text) => match text.as_str() {
-            "PROFILE_GRANT_SHAPED" | "GRANT_SHAPED" | "grantShaped" => Ok(Profile::GrantShaped),
-            "PROFILE_SCOPED_CLAIMS" | "SCOPED_CLAIMS" | "scopedClaims" => Ok(Profile::ScopedClaims),
+            "PROFILE_GRANT_SHAPED" | "GRANT_SHAPED" => Ok(Profile::GrantShaped),
+            "PROFILE_SCOPED_CLAIMS" | "SCOPED_CLAIMS" => Ok(Profile::ScopedClaims),
             _ => Err(ContextError::UnknownProfile),
         },
         _ => match json_enum_number(value) {

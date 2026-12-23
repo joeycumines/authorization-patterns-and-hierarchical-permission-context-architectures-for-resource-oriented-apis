@@ -159,13 +159,13 @@ theorem number_total (raw : Vec Std.U8) (short : raw.val.length ≤ 8388608) :
     exact ⟨_, rfl, fun n small => ⟨fun ⟨_, h, _⟩ => (by cases h), fun d => (none ⟨(n : Int), d, in_range.mpr ⟨by omega, by omega⟩⟩).elim⟩⟩
 
 def kindWords : context.Kind → List (List Std.U8)
-  | .Allow => [(bytes% "ALLOW").val, (bytes% "CLAIM_KIND_ALLOW").val, (bytes% "allow").val]
-  | .Deny => [(bytes% "DENY").val, (bytes% "CLAIM_KIND_DENY").val, (bytes% "deny").val]
-  | .Conditional => [(bytes% "CONDITIONAL").val, (bytes% "CLAIM_KIND_CONDITIONAL").val, (bytes% "conditional").val]
+  | .Allow => [(bytes% "ALLOW").val, (bytes% "CLAIM_KIND_ALLOW").val]
+  | .Deny => [(bytes% "DENY").val, (bytes% "CLAIM_KIND_DENY").val]
+  | .Conditional => [(bytes% "CONDITIONAL").val, (bytes% "CLAIM_KIND_CONDITIONAL").val]
 
 def profileWords : context.Profile → List (List Std.U8)
-  | .GrantShaped => [(bytes% "PROFILE_GRANT_SHAPED").val, (bytes% "GRANT_SHAPED").val, (bytes% "grantShaped").val]
-  | .ScopedClaims => [(bytes% "PROFILE_SCOPED_CLAIMS").val, (bytes% "SCOPED_CLAIMS").val, (bytes% "scopedClaims").val]
+  | .GrantShaped => [(bytes% "PROFILE_GRANT_SHAPED").val, (bytes% "GRANT_SHAPED").val]
+  | .ScopedClaims => [(bytes% "PROFILE_SCOPED_CLAIMS").val, (bytes% "SCOPED_CLAIMS").val]
 
 /-- One of the names of a member, or its number. -/
 def Member {α : Type} (words : α → List (List Std.U8)) (number : α → Nat) (v : json.Value) (a : α) : Prop :=
@@ -241,19 +241,16 @@ theorem kind_total (v : json.Value) (light : JsonParse.own v ≤ 8388608) :
     have hit : ∀ k, t.bytes.val ∈ kindWords k → Runs1 (Result.ok (.Ok k)) (Decided (KindIs (.String t)) .InvalidContext) := fun k h => ⟨_, rfl, h⟩
     refine past (fun h => hit .Allow (by simp [kindWords, h])) fun a₁ => ?_
     refine past (fun h => hit .Allow (by simp [kindWords, h])) fun a₂ => ?_
-    refine past (fun h => hit .Allow (by simp [kindWords, h])) fun a₃ => ?_
     refine past (fun h => hit .Deny (by simp [kindWords, h])) fun b₁ => ?_
     refine past (fun h => hit .Deny (by simp [kindWords, h])) fun b₂ => ?_
-    refine past (fun h => hit .Deny (by simp [kindWords, h])) fun b₃ => ?_
     refine past (fun h => hit .Conditional (by simp [kindWords, h])) fun c₁ => ?_
     refine past (fun h => hit .Conditional (by simp [kindWords, h])) fun c₂ => ?_
-    refine past (fun h => hit .Conditional (by simp [kindWords, h])) fun c₃ => ?_
     refine ⟨_, rfl, rfl, fun ⟨k, h⟩ => ?_⟩
     change t.bytes.val ∈ kindWords k at h
     cases k <;> simp only [kindWords, List.mem_cons, List.not_mem_nil, or_false] at h
-    · exact h.elim a₁ (·.elim a₂ a₃)
-    · exact h.elim b₁ (·.elim b₂ b₃)
-    · exact h.elim c₁ (·.elim c₂ c₃)
+    · exact h.elim a₁ a₂
+    · exact h.elim b₁ b₂
+    · exact h.elim c₁ c₂
 
 theorem profile_total (v : json.Value) (light : JsonParse.own v ≤ 8388608) :
     Runs1 (context.codec.parse_profile_value v) (Decided (ProfileIs v) .UnknownProfile) := by
@@ -286,15 +283,13 @@ theorem profile_total (v : json.Value) (light : JsonParse.own v ≤ 8388608) :
     have hit : ∀ k, t.bytes.val ∈ profileWords k → Runs1 (Result.ok (.Ok k)) (Decided (ProfileIs (.String t)) .UnknownProfile) := fun k h => ⟨_, rfl, h⟩
     refine past (fun h => hit .GrantShaped (by simp [profileWords, h])) fun a₁ => ?_
     refine past (fun h => hit .GrantShaped (by simp [profileWords, h])) fun a₂ => ?_
-    refine past (fun h => hit .GrantShaped (by simp [profileWords, h])) fun a₃ => ?_
     refine past (fun h => hit .ScopedClaims (by simp [profileWords, h])) fun b₁ => ?_
     refine past (fun h => hit .ScopedClaims (by simp [profileWords, h])) fun b₂ => ?_
-    refine past (fun h => hit .ScopedClaims (by simp [profileWords, h])) fun b₃ => ?_
     refine ⟨_, rfl, rfl, fun ⟨k, h⟩ => ?_⟩
     change t.bytes.val ∈ profileWords k at h
     cases k <;> simp only [profileWords, List.mem_cons, List.not_mem_nil, or_false] at h
-    · exact h.elim a₁ (·.elim a₂ a₃)
-    · exact h.elim b₁ (·.elim b₂ b₃)
+    · exact h.elim a₁ a₂
+    · exact h.elim b₁ b₂
 
 /-! ## Instants -/
 

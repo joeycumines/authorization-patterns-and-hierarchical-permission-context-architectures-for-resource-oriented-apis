@@ -254,3 +254,177 @@ fn nested_path_capture_merges_into_patch_body_and_triggers_the_same_guard() {
         .unwrap();
     assert_eq!(denial.permission(), "widgets.setOwner");
 }
+
+/// google/api/http.proto: `Segment = "*" | "**" | LITERAL | Variable`, where
+/// `*` is one segment, `**` is zero or more and comes last, and a literal is
+/// percent-encoded before it is matched.
+#[test]
+fn bare_wildcards_and_encoded_literals_match_segments() {
+    let catalog = suite_catalog();
+    for (template, target, name) in [
+        ("/*/{name=**}", "/v7/widgets/w1", Some("widgets/w1")),
+        ("/*/{name=**}", "/v7", Some("")),
+        ("/v1/{name=**}", "/v1", Some("")),
+        ("/{name}/**", "/w1/any/thing", Some("w1")),
+        ("/{name}/**", "/w1", Some("w1")),
+        ("/{name=**}", "/", Some("")),
+        ("/{name=**}:lookup", "/:lookup", Some("")),
+        ("/caf%C3%A9/{name}", "/café/w1", Some("w1")),
+        (
+            "/v1/{name=caf%C3%A9/*}",
+            "/v1/caf%c3%a9/w1",
+            Some("café/w1"),
+        ),
+        ("/*/{name}", "/w1", None),
+        ("/*/{name}", "//w1", None),
+        ("/v1/{name}", "/", None),
+    ] {
+        let route = Gateway::new(&catalog, SUITE_GET, Get, template, None).expect(template);
+        let result = route.normalize(Get, target, &[], &[]);
+        match name {
+            Some(name) => assert_eq!(
+                result.expect(target).call.body,
+                format!(r#"{{"name":"{name}"}}"#).as_bytes(),
+                "{template} {target}"
+            ),
+            None => assert_eq!(result.err(), Some(GatewayError::NoRoute), "{target}"),
+        }
+    }
+    // `**` closes the path, a stray `*` is not a literal, and a literal that
+    // no request path can spell is refused when the route is declared.
+    for template in [
+        "/**/{name}",
+        "/v1/{name=**}/**",
+        "/w*/{name}",
+        "/v1%2F/{name}",
+        "/%2/{name}",
+        "/../{name}",
+    ] {
+        assert_eq!(
+            Gateway::new(&catalog, SUITE_GET, Get, template, None).err(),
+            Some(GatewayError::InvalidTemplate),
+            "{template}"
+        );
+    }
+}
+
+/// AIP-127: the body names one top-level field, which is neither repeated nor
+/// a URI parameter. A path variable is spelled as in the protobuf file.
+#[test]
+fn a_body_field_is_singular_and_not_a_path_variable() {
+    let catalog = suite_catalog();
+    for (field, valid) in [
+        ("note", true),
+        ("value", true),
+        ("counts", false),
+        ("flags", false),
+        ("name", false),
+        ("value.x", false),
+    ] {
+        let route = Gateway::new(&catalog, SUITE_GET, Post, "/v1/{name=**}", Some(field));
+        assert_eq!(route.is_ok(), valid, "{field}");
+        if !valid {
+            assert_eq!(route.err(), Some(GatewayError::InvalidBodyMapping));
+        }
+    }
+    for (variable, valid) in [
+        ("signed_count", true),
+        ("signedCount", false),
+        ("counts", false),
+        ("mask", false),
+        ("flags", false),
+    ] {
+        let template = format!("/v1/{{{variable}}}");
+        let route = Gateway::new(&catalog, SUITE_GET, Get, &template, None);
+        assert_eq!(route.is_ok(), valid, "{variable}");
+        if !valid {
+            assert_eq!(route.err(), Some(GatewayError::InvalidTemplate));
+        }
+    }
+}
+
+/// google/api/http.proto: a field is carried by the path, the body or the
+/// query. `*` leaves nothing for the query, and a repeated message has no
+/// query spelling.
+#[test]
+fn a_query_parameter_names_only_a_field_the_body_does_not_carry() {
+    use GatewayError::*;
+    let catalog = suite_catalog();
+    let path = "/v1/{widget.name=companies/*/teams/*/widgets/*}";
+    let one = Gateway::new(&catalog, SUITE_UPDATE, Patch, path, Some("widget")).unwrap();
+    let whole = Gateway::new(&catalog, SUITE_UPDATE, Patch, path, Some("*")).unwrap();
+    let body = br#"{"summary":"s"}"#;
+    let send = |route: &Gateway, query: &str, body: &[u8]| {
+        route
+            .normalize(Patch, &format!("{TARGET}?{query}"), body, &[])
+            .err()
+    };
+    assert_eq!(
+        send(&one, "updateMask=summary&allow_missing=true", body),
+        None
+    );
+    // Otherwise a caller could write a field that the body omitted.
+    for query in ["widget.owner=alice", "widget.metadata.reviewOwner=x"] {
+        assert_eq!(send(&one, query, body), Some(ConflictingField), "{query}");
+    }
+    let sent = br#"{"widget":{"summary":"s"},"allowMissing":true}"#;
+    assert_eq!(send(&whole, "", sent), None);
+    for query in ["updateMask=summary", "allowMissing=true"] {
+        assert_eq!(send(&whole, query, sent), Some(ConflictingField), "{query}");
+    }
+    let get = Gateway::new(&catalog, SUITE_GET, Get, "/v1/{name=**}", None).unwrap();
+    let ask = |query: &str| {
+        get.normalize(Get, &format!("/v1/w?{query}"), &[], &[])
+            .err()
+    };
+    assert_eq!(ask("flags=true"), Some(UnknownField));
+    assert_eq!(ask("flags.a=true"), Some(UnknownField));
+    assert_eq!(ask("mask=note&duration=1s&wrapped=5"), None);
+}
+
+/// AIP-127: well-known types in a query follow the ProtoJSON encoding, so a
+/// wrapped boolean is a boolean.
+#[test]
+fn a_wrapped_boolean_is_a_boolean_in_a_query() {
+    use crate::support::desc::*;
+    let wrappers = proto3_file(
+        "google/protobuf/wrappers.proto",
+        "google.protobuf",
+        &[],
+        &[rec(
+            4,
+            &message_def("BoolValue", &[field_def("value", 1, 8, &[])], &[]),
+        )],
+    );
+    let wrapped = field_def(
+        "strict",
+        2,
+        11,
+        &[str_field(6, ".google.protobuf.BoolValue")],
+    );
+    let bytes = build_service(
+        "GetWidget",
+        msg(&[standard(&[])]),
+        &[name_request_field(), wrapped],
+        "Widget",
+        &[],
+        &[],
+        vec![wrappers],
+        &["google/protobuf/wrappers.proto"],
+    );
+    let catalog = catalog(&bytes, "etag.v1.WidgetService");
+    let route = Gateway::new(
+        &catalog,
+        "etag.v1.WidgetService/GetWidget",
+        Get,
+        "/v1/{name}",
+        None,
+    )
+    .unwrap();
+    let ask = |value: &str| route.normalize(Get, &format!("/v1/w?strict={value}"), &[], &[]);
+    assert_eq!(
+        ask("true").unwrap().call.body,
+        br#"{"name":"w","strict":true}"#
+    );
+    assert_eq!(ask("yes").err(), Some(GatewayError::InvalidQuery));
+}

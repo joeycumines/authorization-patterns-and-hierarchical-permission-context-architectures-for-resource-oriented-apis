@@ -82,8 +82,9 @@ pub struct GatewayRequest {
 type Result<T> = core::result::Result<T, GatewayError>;
 
 impl<'a> Gateway<'a> {
-    /// Register one route. `body` is `None`, `Some("*")` for the whole
-    /// request, or a single top-level protobuf field name.
+    /// Register one route of `google.api.http`. `body` is `None`, `Some("*")`
+    /// for every field the path does not bind, or a single top-level protobuf
+    /// field that is neither repeated nor a variable of the path (AIP-127).
     pub fn new(
         catalog: &'a Catalog,
         rpc: &str,
@@ -98,7 +99,7 @@ impl<'a> Gateway<'a> {
             return Err(GatewayError::InvalidTemplate);
         };
         validate_fields(&catalog.schema, method, &fields)?;
-        let body = body_mapping(&catalog.schema, method, verb, body)?;
+        let body = body_mapping(&catalog.schema, method, verb, &fields, body)?;
         Ok(Self {
             catalog,
             method,
@@ -134,8 +135,8 @@ impl<'a> Gateway<'a> {
         };
         let mut doc = parse_body(&self.body, body)?;
         let schema = &self.catalog.schema;
-        merge(schema, self.method, &mut doc, &captures, false)?;
-        merge(schema, self.method, &mut doc, &query, true)?;
+        merge(schema, self.method, &mut doc, &captures, None)?;
+        merge(schema, self.method, &mut doc, &query, Some(&self.body))?;
         let bytes = render(&doc)?;
         // Resolve oneofs, map keys, enum values and physical limits with
         // the RPC decoder, not a second set of JSON validation rules.
@@ -157,6 +158,7 @@ fn body_mapping(
     schema: &Schema,
     method: &Method,
     verb: HttpMethod,
+    fields: &[GatewayField],
     body: Option<&str>,
 ) -> Result<Option<String>> {
     let Some(path) = body else {
@@ -174,23 +176,42 @@ fn body_mapping(
     let Some(field) = input.named(path.as_bytes()) else {
         return Err(GatewayError::InvalidBodyMapping);
     };
+    if field.repeated || has_variable(fields, &field.name) {
+        return Err(GatewayError::InvalidBodyMapping);
+    }
     Ok(Some(field.json_name.clone()))
 }
 
+fn has_variable(fields: &[GatewayField], name: &String) -> bool {
+    for field in fields {
+        if field.name == *name {
+            return true;
+        }
+    }
+    false
+}
+
+/// Every variable is a distinct field path in the spelling of the protobuf
+/// file and ends at one primitive value. `**` closes the path wherever it
+/// stands.
 fn validate_fields(schema: &Schema, method: &Method, fields: &[GatewayField]) -> Result<()> {
     let mut seen = Vec::new();
     let mut i = 0;
     while i < fields.len() {
         let field = &fields[i];
+        if i + 1 < fields.len() && captures_rest(&field.path) {
+            return Err(GatewayError::InvalidTemplate);
+        }
         if !field.name.is_empty() {
             let path = resolve_path(schema, method, &field.name)?;
             let Some(leaf) = last(&path) else {
                 return Err(GatewayError::InvalidTemplate);
             };
-            if leaf.repeated || leaf.kind == 11 || seen.contains(&field.name) {
-                return Err(GatewayError::InvalidTemplate);
-            }
-            if i + 1 < fields.len() && captures_rest(&field.path) {
+            if leaf.repeated
+                || is_message(leaf)
+                || !is_declared(&path, &field.name)
+                || seen.contains(&field.name)
+            {
                 return Err(GatewayError::InvalidTemplate);
             }
             seen.push(field.name.clone());
@@ -198,6 +219,23 @@ fn validate_fields(schema: &Schema, method: &Method, fields: &[GatewayField]) ->
         i += 1;
     }
     Ok(())
+}
+
+fn is_message(field: &Column) -> bool {
+    matches!(field.kind, 10 | 11)
+}
+
+/// Whether the spelling uses the declared field names, not their JSON names.
+fn is_declared(path: &[Column], spelling: &str) -> bool {
+    let segments = split_segments(spelling);
+    let mut i = 0;
+    while i < path.len() && i < segments.len() {
+        if path[i].name != segments[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn captures_rest(path: &[GatewaySegment]) -> bool {
@@ -231,7 +269,7 @@ fn resolve_path(schema: &Schema, method: &Method, spelling: &str) -> Result<Vec<
         };
         let field = &input.fields[index];
         if path.len() + 1 < segments.len() {
-            if field.kind != 11 || field.repeated {
+            if !is_message(field) || field.repeated {
                 return Err(GatewayError::UnknownField);
             }
             let Some(child) = &field.type_name else {
@@ -312,8 +350,15 @@ fn parent_object(doc: &mut Document, path: &[Column]) -> Result<usize> {
     Ok(parent)
 }
 
+fn is_bool(field: &Column) -> bool {
+    if let Some(name) = &field.type_name {
+        return matches!(name.as_str(), "google.protobuf.BoolValue");
+    }
+    field.kind == 8
+}
+
 fn scalar(field: &Column, text: &String) -> Result<Value> {
-    if field.kind == 8 {
+    if is_bool(field) {
         return match text.as_str() {
             "true" => Ok(Value::Bool(true)),
             "false" => Ok(Value::Bool(false)),
@@ -396,17 +441,39 @@ fn seen_member(seen: &[(usize, u32)], parent: usize, number: u32) -> bool {
     false
 }
 
+/// A field the body carries is not also a query parameter, and `*` leaves
+/// none (google/api/http.proto). A repeated message has no such spelling.
+fn check_parameter(body: &Option<String>, path: &[Column]) -> Result<()> {
+    if path.is_empty() {
+        return Err(GatewayError::UnknownField);
+    }
+    if let Some(field) = body {
+        if matches!(field.as_str(), "*") || *field == path[0].json_name {
+            return Err(GatewayError::ConflictingField);
+        }
+    }
+    let leaf = &path[path.len() - 1];
+    if leaf.repeated && is_message(leaf) {
+        return Err(GatewayError::UnknownField);
+    }
+    Ok(())
+}
+
+/// Bind path captures, or query parameters beside the mapped body.
 fn merge(
     schema: &Schema,
     method: &Method,
     doc: &mut Document,
     pairs: &[(String, String)],
-    query: bool,
+    query: Option<&Option<String>>,
 ) -> Result<()> {
     let mut seen = Vec::new();
     for (name, text) in pairs {
         let path = resolve_path(schema, method, name)?;
-        bind_value(doc, &path, text, &mut seen, query)?;
+        if let Some(body) = query {
+            check_parameter(body, &path)?;
+        }
+        bind_value(doc, &path, text, &mut seen, query.is_some())?;
     }
     Ok(())
 }
@@ -710,14 +777,11 @@ fn parse_gateway_template_part(stem: &[u8], start: usize, end: usize) -> Option<
             path: segments,
         })
     } else {
-        if !literal_part(part) {
-            return None;
-        }
-        let Ok(lit) = String::from_utf8(part.to_vec()) else {
+        let Some(segment) = parse_gateway_part(part) else {
             return None;
         };
         let mut path = Vec::new();
-        path.push(GatewaySegment::Literal(lit));
+        path.push(segment);
         Some(GatewayField {
             name: String::new(),
             path,
@@ -797,7 +861,7 @@ impl Gateway<'_> {
         let path_len = match &self.suffix {
             Some(suffix) => {
                 let s = suffix.as_bytes();
-                if path_only.len() <= s.len() + 1 {
+                if path_only.len() < s.len() + 1 {
                     return None;
                 }
                 let end = path_only.len();
@@ -843,7 +907,7 @@ fn literal_part(part: &[u8]) -> bool {
     }
     let mut i = 0;
     while i < part.len() {
-        if matches!(part[i], b'{' | b'}' | b'?' | b'#') {
+        if matches!(part[i], b'{' | b'}' | b'?' | b'#' | b'*') {
             return false;
         }
         i += 1;
@@ -912,24 +976,28 @@ fn is_single_bytes(part: &[u8]) -> bool {
 fn parse_gateway_segment(raw: &[u8], start: usize, end: usize) -> Option<GatewaySegment> {
     let (_, tail) = raw.split_at(start);
     let (part, _) = tail.split_at(end - start);
-    if part.is_empty() {
+    if is_rest_bytes(part) && end != raw.len() {
         return None;
     }
+    parse_gateway_part(part)
+}
+
+/// `*`, `**` or literal text. A literal is percent-encoded like the target it
+/// has to match, so both are decoded before they are compared.
+fn parse_gateway_part(part: &[u8]) -> Option<GatewaySegment> {
     if is_rest_bytes(part) {
-        if end != raw.len() {
-            return None;
-        }
-        Some(GatewaySegment::Rest)
-    } else if is_single_bytes(part) {
-        Some(GatewaySegment::Single)
-    } else if is_dash_bytes(part) || crate::name::valid_segment(part) {
-        match String::from_utf8(part.to_vec()) {
-            Ok(value) => Some(GatewaySegment::Literal(value)),
-            Err(_) => None,
-        }
-    } else {
-        None
+        return Some(GatewaySegment::Rest);
     }
+    if is_single_bytes(part) {
+        return Some(GatewaySegment::Single);
+    }
+    if !literal_part(part) {
+        return None;
+    }
+    let Some(text) = decode_segment(part) else {
+        return None;
+    };
+    Some(GatewaySegment::Literal(text))
 }
 
 fn parse_gateway_path(raw: &[u8]) -> Option<Vec<GatewaySegment>> {
@@ -963,16 +1031,20 @@ fn is_dash_bytes(part: &[u8]) -> bool {
 /// Percent-encoding belongs to the URL, not the name: each raw segment is
 /// decoded once, and the segment rule reads the result (§3.4). A separator,
 /// dot segment or percent sign that was encoded is therefore still refused.
+fn decode_segment(raw: &[u8]) -> Option<String> {
+    let Some(part) = percent_decode(raw, false) else {
+        return None;
+    };
+    if !crate::name::valid_segment(&part) && !is_dash_bytes(&part) {
+        return None;
+    }
+    parse_text_opt(&part)
+}
+
 fn push_gateway_segment(path: &[u8], start: usize, end: usize, segments: &mut Vec<String>) -> bool {
     let (_, tail) = path.split_at(start);
     let (part, _) = tail.split_at(end - start);
-    let Some(part) = percent_decode(part, false) else {
-        return false;
-    };
-    if !crate::name::valid_segment(&part) && !is_dash_bytes(&part) {
-        return false;
-    }
-    let Ok(text) = String::from_utf8(part.to_vec()) else {
+    let Some(text) = decode_segment(part) else {
         return false;
     };
     segments.push(text);
@@ -981,6 +1053,9 @@ fn push_gateway_segment(path: &[u8], start: usize, end: usize, segments: &mut Ve
 
 fn split_gateway_segments(path: &[u8]) -> Option<Vec<String>> {
     let mut segments: Vec<String> = Vec::new();
+    if path.is_empty() {
+        return Some(segments);
+    }
     let mut start = 0;
     let mut i = 0;
     while i <= path.len() {
@@ -1028,33 +1103,26 @@ fn match_one_gateway_field(
     let mut captured: Vec<u8> = Vec::new();
     let mut si = 0;
     while si < spec.len() {
+        if matches!(&spec[si], GatewaySegment::Rest) {
+            // `**` matches zero or more segments.
+            append_rest_segments(segments, *cursor, is_capture, &mut captured);
+            *cursor = segments.len();
+            si += 1;
+            break;
+        }
         if *cursor >= segments.len() {
             return false;
         }
         let segment = &segments[*cursor];
-        match &spec[si] {
-            GatewaySegment::Literal(literal) => {
-                if *literal != *segment {
-                    return false;
-                }
-                if is_capture {
-                    append_captured_segment(&mut captured, segment);
-                }
-                *cursor += 1;
-            }
-            GatewaySegment::Single => {
-                if is_capture {
-                    append_captured_segment(&mut captured, segment);
-                }
-                *cursor += 1;
-            }
-            GatewaySegment::Rest => {
-                append_rest_segments(segments, *cursor, is_capture, &mut captured);
-                *cursor = segments.len();
-                si += 1;
-                break;
+        if let GatewaySegment::Literal(literal) = &spec[si] {
+            if *literal != *segment {
+                return false;
             }
         }
+        if is_capture {
+            append_captured_segment(&mut captured, segment);
+        }
+        *cursor += 1;
         si += 1;
     }
     if si != spec.len() {

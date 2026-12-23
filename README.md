@@ -61,3 +61,17 @@ with a consolidated corpus, property tests and deterministic mutation testing;
 they are not the source of truth. Pinned toolchain setup, fresh translation,
 proof and reduction instructions live in `proof/README.md`; the browser
 regression checks in `index.html` run through `gmake spec-check`.
+
+### What is and is not verified
+
+Lean checks laws about a mechanical translation of the library, produced by
+pinned versions of rustc, Charon and Aeneas. Those laws cover all inputs, from
+raw descriptor and request bytes to decisions, contexts and client advice,
+within limits the theorems state, such as 64-bit sizes and values that fit in
+memory. Separate checks have the kernel compute whole calls on concrete inputs.
+
+The following are trusted, not proved: rustc, Charon and Aeneas themselves, the
+models of `core` and `alloc`, the compiled machine code, and enough memory and
+stack. The host answers for authentication, trustworthy descriptors, correct
+rows and alias lookups at one revision, clocks, and running each write in the
+transaction that was authorized.

@@ -1639,36 +1639,38 @@ fn single_latest_dispatch_wins_even_when_the_late_reply_is_malformed() {
     ));
 }
 
+fn start(client: &mut Client, name: &str) -> authz::client::Ticket {
+    client
+        .dispatch(vec![nm(name)], Profile::ScopedClaims)
+        .unwrap()
+        .1
+}
+
+fn reply(subject: &str, token: &str, anchor: &str, kind: Kind) -> Response {
+    let profile = if kind == Kind::Allow {
+        Profile::GrantShaped
+    } else {
+        Profile::ScopedClaims
+    };
+    response(
+        stamp(subject, token, "e", 200),
+        profile,
+        vec![KeySet {
+            id: 1,
+            keys: vec![text("widgets.get")],
+        }],
+        vec![context(
+            &nm(anchor),
+            vec![group(Scope::Resource(nm(anchor)), 1, kind, vec![])],
+        )],
+    )
+}
+
 #[test]
 fn multi_floor_reset_and_profile_downgrade_do_not_resurrect_a_grant() {
     use authz::client::{Receipt, Rejection};
     let mut client = client_for(widgets_catalog(), Retention::Multi);
     let now = ts(100, 0);
-    let start = |client: &mut Client, name| {
-        client
-            .dispatch(vec![nm(name)], Profile::ScopedClaims)
-            .unwrap()
-            .1
-    };
-    let reply = |subject, token, anchor, kind| {
-        let profile = if kind == Kind::Allow {
-            Profile::GrantShaped
-        } else {
-            Profile::ScopedClaims
-        };
-        response(
-            stamp(subject, token, "e", 200),
-            profile,
-            vec![KeySet {
-                id: 1,
-                keys: vec![text("widgets.get")],
-            }],
-            vec![context(
-                &nm(anchor),
-                vec![group(Scope::Resource(nm(anchor)), 1, kind, vec![])],
-            )],
-        )
-    };
     let first = start(&mut client, TEAM);
     let other = start(&mut client, OTHER);
     let late = start(&mut client, TEAM);
@@ -1787,6 +1789,102 @@ fn client_with_etag_detects_first_reply_drift_and_survives_sign_in() {
     assert_eq!(receipt.refresh(), RefreshAction::RefreshDescriptors);
     drifted.sign_in("s2").unwrap();
     assert_eq!(drifted.loaded_etag(), Some("\"build-v0\""));
+}
+
+/// Every method leaves its decision to a named handler and no resource is
+/// declared, so the catalog needs no logical API name.
+fn handler_only_catalog() -> Catalog {
+    use crate::support::desc::*;
+    let request = message_def("PingRequest", &[field_def("name", 1, 9, &[])], &[]);
+    let authz = method_options(msg(&[handler_policy("ping")]));
+    let rpc = rpc_def(
+        "Ping",
+        ".plain.v1.PingRequest",
+        ".plain.v1.PingRequest",
+        &[rec(4, &authz)],
+        &[],
+    );
+    let service = service_def("PlainService", &[], &[rpc]);
+    let mut files = base_files();
+    files.push(proto3_file(
+        "plain.proto",
+        "plain.v1",
+        &["authz/v1/annotations.proto"],
+        &[rec(4, &request), rec(6, &service)],
+    ));
+    catalog(&file_set(&files), "plain.v1.PlainService")
+}
+
+#[test]
+fn a_client_needs_a_logical_service_and_a_session() {
+    assert_eq!(handler_only_catalog().api_service(), None);
+    assert_eq!(
+        Client::new(handler_only_catalog(), "s1", Retention::Multi).err(),
+        Some(ClientError::NoService)
+    );
+    assert_eq!(
+        Client::new(widgets_catalog(), "", Retention::Multi).err(),
+        Some(ClientError::EmptySession)
+    );
+    let mut client = Client::new(widgets_catalog(), "s1", Retention::Multi).unwrap();
+    let ticket = start(&mut client, TEAM);
+    assert_eq!(client.sign_in("").err(), Some(ClientError::EmptySession));
+    // A refused sign-in changes nothing, so the reply still arrives.
+    let now = ts(100, 0);
+    assert!(
+        client
+            .receive(ticket, &reply("s", "1", TEAM, Kind::Allow), now)
+            .accepted()
+    );
+}
+
+#[test]
+fn refreshing_the_catalog_drops_evidence_and_keeps_the_floor() {
+    use authz::client::Receipt;
+    let now = ts(100, 0);
+    let mut client = Client::new(widgets_catalog(), "s1", Retention::Multi)
+        .unwrap()
+        .with_etag("\"v0\"")
+        .unwrap();
+    let ticket = start(&mut client, TEAM);
+    assert!(
+        client
+            .receive(ticket, &reply("s", "7", TEAM, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(client.at(now).allowed_keys(&nm(CHILD)).is_some());
+
+    // A refused refresh leaves the client as it was.
+    for (next, etag, error) in [
+        (widgets_catalog(), "", ClientError::EmptyEtag),
+        (handler_only_catalog(), "\"v1\"", ClientError::NoService),
+        (
+            catalog(include_bytes!("../fixtures/delegation.pb"), "shop.v1.Shop"),
+            "\"v1\"",
+            ClientError::NoService,
+        ),
+    ] {
+        assert_eq!(client.refresh_catalog(next, etag).err(), Some(error));
+        assert_eq!(client.loaded_etag(), Some("\"v0\""));
+        assert!(client.at(now).allowed_keys(&nm(CHILD)).is_some());
+    }
+
+    // Evidence was read with the old descriptors, and so was any reply that
+    // is still on its way. The floor and the subject belong to the session.
+    let late = start(&mut client, TEAM);
+    client.refresh_catalog(get_catalog(), "\"v1\"").unwrap();
+    assert_eq!(client.loaded_etag(), Some("\"v1\""));
+    assert!(client.catalog().method(LIST).is_none());
+    assert!(client.at(now).allowed_keys(&nm(CHILD)).is_none());
+    assert!(matches!(
+        client.receive(late, &reply("s", "8", TEAM, Kind::Allow), now),
+        Receipt::Ignored
+    ));
+    assert_eq!(client.subject_context(), Some("s"));
+    let (query, _) = client
+        .dispatch(vec![nm(TEAM)], Profile::ScopedClaims)
+        .unwrap();
+    assert_eq!(query.floor.as_deref(), Some("7"));
 }
 
 #[test]
