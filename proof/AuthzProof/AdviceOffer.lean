@@ -454,7 +454,7 @@ theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described 
     unfold WriterGuards
     cases w : d.writer with
     | none => exact Nat.zero_le _
-    | some w' => exact ((facts.methods d mem).2.2 w' w).2.1
+    | some w' => exact ((facts.methods d mem).2.2.1 w' w).2.1
   have product : base.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) ≤ 268435456 * (6 * 16777216) :=
     Nat.mul_le_mul count (by omega)
   have sum : (p.items.val.flatMap (·.checks.val)).length = Enforcement.CheckCount p.items.val := by

@@ -136,6 +136,67 @@ theorem parents_brief {n xs acc ps} (h : ParentFold xs acc ps) (old : ∀ p ∈ 
     · cases List.mem_singleton.mp m
       rw [of]; exact Nat.le_trans (List.length_take_le' ..) (each _ List.mem_cons_self)
 
+/-- What a declared pattern looks like (§4.2): collections and IDs take turns, starting with a
+    collection, no variable repeats, and it is no longer than a name can be. -/
+structure Regular (p : Pattern) : Prop where
+  short : p.atoms.val.length ≤ 256
+  turns : ∀ (i : Nat) (a : Atom), p.atoms.val[i]? = some a → if i % 2 = 0 then ∃ w, a = .Literal w else ∃ v, a = .Id v
+  once : ∀ (i j : Nat) (v : Str), p.atoms.val[i]? = some (.Id v) → p.atoms.val[j]? = some (.Id v) → i = j
+
+/-- The first segments of a regular pattern are a regular pattern. -/
+theorem Regular.front {p q : Pattern} (h : Regular p) {n} (eq : q.atoms.val = p.atoms.val.take n) : Regular q := by
+  have at_ {i : Nat} {a} (r : q.atoms.val[i]? = some a) : p.atoms.val[i]? = some a := by
+    rw [eq, List.getElem?_take] at r
+    split at r
+    · exact r
+    · cases r
+  exact ⟨by rw [eq]; exact Nat.le_trans (List.length_take_le' ..) h.short, fun i a r => h.turns i a (at_ r), fun i j v a b => h.once i j v (at_ a) (at_ b)⟩
+
+theorem Regular.empty {p : Pattern} (h : p.atoms.val = []) : Regular p :=
+  ⟨by simp [h], fun i a r => by simp [h] at r, fun i j v r => by simp [h] at r⟩
+
+/-- The parents of regular patterns are regular. -/
+theorem parents_regular {xs acc ps} (h : ParentFold xs acc ps) (old : ∀ p ∈ acc, Regular p) (each : ∀ p ∈ xs, Regular p) : ∀ p ∈ ps, Regular p := by
+  induction h with
+  | nil => exact old
+  | skip _ _ _ _ ih => exact ih old fun p m => each p (List.mem_cons_of_mem _ m)
+  | push parent of _ _ _ ih =>
+    refine ih (fun p m => ?_) fun p m => each p (List.mem_cons_of_mem _ m)
+    rcases List.mem_append.mp m with m | m
+    · exact old p m
+    · cases List.mem_singleton.mp m
+      exact (each _ List.mem_cons_self).front of
+
+theorem parents_keep {xs acc ps} (h : ParentFold xs acc ps) : ∀ p ∈ acc, p ∈ ps := by
+  induction h with
+  | nil => exact fun _ m => m
+  | skip _ _ _ _ ih => exact ih
+  | push _ _ _ _ _ ih => exact fun p m => ih p (List.mem_append_left _ m)
+
+/-- Each pattern's parent is among the parents, under one spelling of it. -/
+theorem parents_cover {xs acc ps} (h : ParentFold xs acc ps) : ∀ p ∈ xs, ∀ r, ParentOf p r → ∃ q ∈ ps, AuthzProof.Hierarchy.Overlaps q r := by
+  induction h with
+  | nil => exact fun _ m => absurd m List.not_mem_nil
+  | skip parent of hit rest ih =>
+    intro p m r pr
+    rcases List.mem_cons.mp m with rfl | m
+    · obtain ⟨q, mq, over⟩ := hit
+      refine ⟨q, parents_keep rest q mq, ?_⟩
+      have same : r.atoms.val = parent.atoms.val := Eq.trans pr (Eq.symm of)
+      unfold AuthzProof.Hierarchy.Overlaps at over ⊢
+      simpa only [same] using over
+    · exact ih p m r pr
+  | push parent of _ _ rest ih =>
+    intro p m r pr
+    rcases List.mem_cons.mp m with rfl | m
+    · refine ⟨parent, parents_keep rest parent (by simp), ?_⟩
+      have same : r.atoms.val = parent.atoms.val := Eq.trans pr (Eq.symm of)
+      unfold AuthzProof.Hierarchy.Overlaps
+      simp only [same, true_and]
+      intro i _ _ u v a b
+      exact domain.Atom.Literal.inj (a.symm.trans b)
+    · exact ih p m r pr
+
 private theorem parent_full {xs acc} (h : ParentFail xs acc) :
     UScalarTy.Usize.size ≤ acc.length + xs.length := by
   induction h with

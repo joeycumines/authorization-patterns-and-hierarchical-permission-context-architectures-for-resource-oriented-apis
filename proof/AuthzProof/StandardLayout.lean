@@ -94,7 +94,7 @@ private theorem standard_requirements_small {s svc rpc rs path input output r op
   unfold SmallMethod
   dsimp only [StandardBase]
   rw [eq]
-  refine ⟨Nat.le_trans reqs_bound (by decide),?_,?_⟩
+  refine ⟨Nat.le_trans reqs_bound (by decide),?_,?_,fun _ e => by cases e; exact small⟩
   · intro req mem
     cases extra with
     | none =>

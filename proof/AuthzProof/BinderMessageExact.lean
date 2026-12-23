@@ -506,7 +506,7 @@ theorem writer_room_of_small {d : descriptor.Method} (small : SchemaRules.SmallM
       unfold WriterGuards
       cases hw : d.writer with
       | none => exact Nat.zero_le _
-      | some w => exact (small.2.2 w hw).2.1
+      | some w => exact (small.2.2.1 w hw).2.1
     have : 2 * 16777216 + 4 * 16777216 + 2 < UScalarTy.Usize.size := by decide
     omega
 
@@ -536,7 +536,7 @@ theorem writer_ready_of_catalog
     have hwc_unfold : w.body.bytes.val.length + Etag.StorageCost.bindCost w.binding +
         Etag.StorageCost.items Etag.StorageCost.rowCost w.shape.messages.val ≤ Storage.userEnd := by
       simpa only [Etag.StorageCost.writerCost, Etag.StorageCost.text] using hwc
-    have hclosed := (facts.methods d mem).2.2 w hw |>.2.2
+    have hclosed := (facts.methods d mem).2.2.1 w hw |>.2.2
     have hgrounded : GuardsTotal.Grounded w.shape.messages.val := {
       child := fun ms hms f hf c hc => hclosed ms hms f hf c hc
       few := by

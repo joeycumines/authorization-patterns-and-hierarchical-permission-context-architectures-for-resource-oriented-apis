@@ -459,7 +459,10 @@ import all AuthzProof.AdviceDelivered
 import all AuthzProof.DeclaredMethods
 import all AuthzProof.KeyPatterns
 import all AuthzProof.AdviceEnforced
+import all AuthzProof.PlanPairs
+import all AuthzProof.AliasViews
 import all AuthzProof.AdviceAgreed
+import all AuthzProof.AliasHints
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

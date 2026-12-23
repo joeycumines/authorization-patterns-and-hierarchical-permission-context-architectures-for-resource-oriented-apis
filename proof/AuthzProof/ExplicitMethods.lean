@@ -43,7 +43,7 @@ theorem explicit_laws {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈
   · intro _ hi output _ _ _ decl
     exact attach_gives inputs hs hr sizes hi output (declared_fit all fit decl)
   intro input hi output _ rs filter m decl attached
-  obtain ⟨eq,small⟩ := attached_small inputs sizes (declared_fit all fit decl) rfl attached
+  obtain ⟨eq,small⟩ := attached_small inputs sizes (declared_fit all fit decl) rfl rfl attached
   have enough : RequirementsFit m.requirements := by rw [eq];exact declared_fit all fit decl
   have cap : m.requirements.val.length + 1 < UScalarTy.Usize.size :=
     Nat.lt_of_le_of_lt (Nat.add_le_add_right enough.1 1) (by decide)
@@ -65,11 +65,11 @@ private theorem end_small {rules free m batch result} (small : SmallMethod m)
 
 private theorem after_attach_small {s available api svc rpc own input output opts free base m}
     (inputs : MethodInputs s) (sizes : SizedList own) (fit : RequirementsFit base.requirements)
-    (blank : base.writer = none)
+    (blank : base.writer = none) (nowhere : base.address = none)
     (read : AttachDeclared (Explicit s available api svc rpc own) input output opts free base (.Ok m)) :
     SmallMethod m := by
   obtain ⟨_,attached,_,_,read⟩ := Then.ok read
-  have small := (attached_small inputs sizes fit blank attached).2
+  have small := (attached_small inputs sizes fit blank nowhere attached).2
   obtain ⟨_,_,⟨_,_,_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,done⟩⟩ := Then.ok read
   · cases bad
   · exact end_small small done
@@ -95,8 +95,8 @@ theorem explicit_small {s available api svc rpc own path opts free m}
       obtain ⟨_,_,read⟩ := read
       obtain ⟨_,_,read⟩ := Then.ok read
       obtain ⟨_,_,read⟩ := Then.ok read
-      exact after_attach_small inputs sizes bounds rfl read
-  exact after_attach_small inputs sizes bounds rfl read
+      exact after_attach_small inputs sizes bounds rfl rfl read
+  exact after_attach_small inputs sizes bounds rfl rfl read
 
 theorem local_method_small {s available api svc required own rpc m}
     (inputs : MethodInputs s) (sizes : SizedList own) (all : SizedList available)

@@ -90,4 +90,7 @@ public import AuthzProof.AdviceDelivered
 public import AuthzProof.DeclaredMethods
 public import AuthzProof.KeyPatterns
 public import AuthzProof.AdviceEnforced
+public import AuthzProof.PlanPairs
+public import AuthzProof.AliasViews
 public import AuthzProof.AdviceAgreed
+public import AuthzProof.AliasHints

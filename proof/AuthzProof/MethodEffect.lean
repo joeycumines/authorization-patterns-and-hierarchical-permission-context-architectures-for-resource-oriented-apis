@@ -80,7 +80,7 @@ private theorem guard_mutation (writer : Option descriptor.Writer)
 theorem mutates_gives {m} (fit : SmallMethod m) :
     Gives Eq (descriptor.register.has_mutating_requirement m.requirements m.writer) (Mutates m) := by
   obtain ⟨a,req,first⟩ := required_mutation m.requirements
-  obtain ⟨b,guards,last⟩ := guard_mutation m.writer fit.2.2
+  obtain ⟨b,guards,last⟩ := guard_mutation m.writer fit.2.2.1
   have combined : HasMutation (ChecksOf m) ↔ a = true ∨ b = true := by
     rw [first,last]
     simp [HasMutation,ChecksOf,List.mem_append,or_and_right,exists_or]
@@ -155,7 +155,7 @@ theorem effect_gives {m} (fit : SmallMethod m) (free : Bool) :
   cases writer : m.writer with
   | none => exact effect_finish m free r d u (by simpa [ChecksOf,GuardPermissions,writer] using init)
   | some w =>
-    obtain ⟨gs,call,eq⟩ := guard_list w.shape (Nat.lt_of_le_of_lt (fit.2.2 w writer).2.1 (by decide))
+    obtain ⟨gs,call,eq⟩ := guard_list w.shape (Nat.lt_of_le_of_lt (fit.2.2.1 w writer).2.1 (by decide))
     obtain ⟨⟨r,d,u⟩,run,post⟩ := guard_flags gs _ _ init
     exact known call (known run (effect_finish m free r d u (by simpa [ChecksOf,GuardPermissions,writer,eq] using post)))
 

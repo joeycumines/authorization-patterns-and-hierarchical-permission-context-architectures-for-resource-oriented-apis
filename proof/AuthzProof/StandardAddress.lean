@@ -98,7 +98,7 @@ theorem address_patterns {s input r op a} (h : AddressRule s input r op (.Ok a))
     Few r.patterns.val → Few a.binding.patterns.val := by
   intro few
   have limit {ps} (bound : Parents r.patterns ps) : Few ps.val :=
-    ⟨Nat.le_trans (by simpa using parents_length bound) few.1,parents_brief bound (by simp) few.2⟩
+    ⟨Nat.le_trans (by simpa using parents_length bound) few.1,parents_regular bound (by simp) few.2⟩
   cases op with
   | Get | Delete =>
     obtain ⟨_,_,h⟩ := Then.ok h

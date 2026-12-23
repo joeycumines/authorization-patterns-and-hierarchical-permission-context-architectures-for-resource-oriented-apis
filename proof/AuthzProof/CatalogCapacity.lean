@@ -78,7 +78,8 @@ def SmallWriter (writer : descriptor.Writer) : Prop :=
 def SmallMethod (m : descriptor.Method) : Prop :=
   m.requirements.val.length ≤ 16777216 ∧
   (∀ r ∈ m.requirements.val, SmallBinding r.binding) ∧
-  ∀ w, m.writer = some w → SmallWriter w
+  (∀ w, m.writer = some w → SmallWriter w) ∧
+  ∀ a, m.address = some a → SmallBinding a.binding
 
 private theorem rate {α : Type} {cost : α → Nat} {n} {xs : List α}
     (cap : ∀ x ∈ xs, cost x ≤ n) : (xs.map cost).sum ≤ xs.length * n := by
@@ -100,7 +101,7 @@ theorem method_charge_limit {m} (small : SmallMethod m) :
     cases h : m.writer with
     | none => exact Nat.zero_le _
     | some w =>
-      obtain ⟨binding,length,_⟩ := small.2.2 w h
+      obtain ⟨binding,length,_⟩ := small.2.2.1 w h
       refine Nat.le_trans (rate (n := 130) (fun g _ => ?_)) (Nat.mul_le_mul_right 130 length)
       have := binding.1; unfold GuardCost;omega
   unfold MethodCost;omega

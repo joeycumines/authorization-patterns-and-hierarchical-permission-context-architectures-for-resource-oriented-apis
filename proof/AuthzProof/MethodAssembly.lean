@@ -2,6 +2,7 @@ module
 public import AuthzProof.StandardReads
 public import AuthzProof.RpcReads
 public import AuthzProof.ImplementedReads
+public import AuthzProof.KeyContributions
 
 /-! §4.2. Method assembly uses each sibling's own package for standard
     shapes, even where two services expose the same logical API. Retain
@@ -17,8 +18,10 @@ theorem Goes.finish {α σ β : Type} {step : σ → α → Ans σ → Prop} {st
   | nil => cases h with | nil done => exact ⟨_,done⟩
   | cons x xs ih => cases h with | on _ rest => exact ih rest
 
-/-- At most 64 patterns of at most 256 segments each. -/
-def Few (ps : List Pattern) : Prop := ps.length ≤ 64 ∧ ∀ p ∈ ps, p.atoms.val.length ≤ 256
+/-- At most 64 patterns, each regular. -/
+def Few (ps : List Pattern) : Prop := ps.length ≤ 64 ∧ ∀ p ∈ ps, Regular p
+
+theorem Few.brief {ps} (h : Few ps) : ∀ p ∈ ps, p.atoms.val.length ≤ 256 := fun p m => (h.2 p m).short
 
 def SizedResource (r : Resource) : Prop :=
   Short r.resource_type ∧ Short r.noun ∧ Short r.plural ∧ Short r.name_field ∧
@@ -34,39 +37,58 @@ private theorem part_bound {t api noun : Str} (short : Short t)
   rw [← word,List.length_append,List.length_cons] at short
   omega
 
-private theorem part_brief {s part w} (h : PatternPart s part (.Ok w)) (small : s.1.val.length ≤ 256) : w.1.val.length ≤ 256 := by
-  have grow {a : Atom} {m : Nat} (ne : ¬ s.1.val.length = 256)
-      (step : Adds s.1 a (fun atoms => Sized m fun n => fun o : PatternAnswer (Vec Atom × Std.Usize) => o = .Ok (atoms,n)) (.Ok w)) : w.1.val.length ≤ 256 := by
+private theorem part_regular {s part w} (h : PatternPart s part (.Ok w)) (small : Regular ⟨s.1⟩) : Regular ⟨w.1⟩ := by
+  have grow {a : Atom} {m : Nat} (ne : ¬ s.1.val.length = 256) (turn : if s.1.val.length % 2 = 0 then ∃ w, a = .Literal w else ∃ v, a = .Id v)
+      (new : ∀ v, a = .Id v → a ∉ s.1.val)
+      (step : Adds s.1 a (fun atoms => Sized m fun n => fun o : PatternAnswer (Vec Atom × Std.Usize) => o = .Ok (atoms,n)) (.Ok w)) : Regular ⟨w.1⟩ := by
     obtain ⟨_,eq,_,_,same⟩ := step
     cases same
-    rw [eq,List.length_append]; simp; omega
-  rcases h with ⟨_,bad⟩ | ⟨ne,⟨_,⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩ | ⟨_,bad⟩⟩ | ⟨_,step⟩⟩
+    have short := small.short
+    have at_ {i : Nat} {b : Atom} (r : (s.1.val ++ [a])[i]? = some b) : s.1.val[i]? = some b ∨ (i = s.1.val.length ∧ b = a) := by
+      rcases Nat.lt_trichotomy i s.1.val.length with lt | rfl | gt
+      · rw [List.getElem?_append_left lt] at r; exact .inl r
+      · simp at r; exact .inr ⟨rfl,r.symm⟩
+      · rw [List.getElem?_eq_none (by simp; omega)] at r; cases r
+    refine ⟨by dsimp only at *; rw [eq,List.length_append]; simp; omega,fun i b r => ?_,fun i j v x y => ?_⟩
+    · dsimp only at r; rw [eq] at r
+      rcases at_ r with r | ⟨rfl,rfl⟩
+      · exact small.turns i b r
+      · exact turn
+    · dsimp only at x y; rw [eq] at x y
+      rcases at_ x with x | ⟨rfl,ex⟩
+      · rcases at_ y with y | ⟨rfl,ey⟩
+        · exact small.once i j v x y
+        · exact (new v ey.symm (ey ▸ List.mem_of_getElem? x)).elim
+      · rcases at_ y with y | ⟨rfl,_⟩
+        · exact (new v ex.symm (ex ▸ List.mem_of_getElem? y)).elim
+        · rfl
+  rcases h with ⟨_,bad⟩ | ⟨ne,⟨even,⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩ | ⟨_,bad⟩⟩ | ⟨odd,step⟩⟩
   · cases bad
   · cases bad
-  · exact grow ne step
+  · exact grow ne (by rw [ite_eq_left even]; exact ⟨_,rfl⟩) (fun _ e => by cases e) step
   · cases bad
-  obtain ⟨_,_,⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩⟩ := Then.ok step
+  obtain ⟨_,_,⟨_,bad⟩ | ⟨fresh,⟨_,bad⟩ | ⟨_,step⟩⟩⟩ := Then.ok step
   · cases bad
   · cases bad
-  · exact grow ne step
+  · exact grow ne (by rw [ite_eq_right odd]; exact ⟨_,rfl⟩) (fun _ _ => fresh) step
 
-/-- A declared pattern has at most 256 segments (§4.2). -/
-theorem declared_brief {t p} (h : PatternDecl t (.Ok p)) : p.atoms.val.length ≤ 256 := by
+/-- A declared pattern alternates collections and distinct IDs, for at most 256 segments (§4.2). -/
+theorem declared_regular {t p} (h : PatternDecl t (.Ok p)) : Regular p := by
   obtain ⟨parts,split,walk⟩ := h
   clear split
-  suffices ∀ s : Vec Atom × Std.Usize, s.1.val.length ≤ 256 →
-      Goes PatternPart (fun s => (· = .Ok ⟨s.1⟩)) s parts (.Ok p) → p.atoms.val.length ≤ 256 from this _ (Nat.zero_le _) walk
+  suffices ∀ s : Vec Atom × Std.Usize, Regular ⟨s.1⟩ →
+      Goes PatternPart (fun s => (· = .Ok ⟨s.1⟩)) s parts (.Ok p) → Regular p from this _ (Regular.empty rfl) walk
   clear walk
   induction parts with
   | nil => intro s small walk; cases walk with | nil done => cases done; exact small
   | cons x xs ih =>
     intro s small walk
-    cases walk with | on step rest => exact ih _ (part_brief step small) rest
+    cases walk with | on step rest => exact ih _ (part_regular step small) rest
 
 private theorem pattern_count {xs : List Str} {step : Vec Pattern → Ans Resource → Prop}
     {init r} (h : Goes PatternNext step init xs (.Ok r)) :
     ∃ ps, step ps (.Ok r) ∧ ps.val.length ≤ init.val.length + xs.length ∧
-      ((∀ p ∈ init.val, p.atoms.val.length ≤ 256) → ∀ p ∈ ps.val, p.atoms.val.length ≤ 256) := by
+      ((∀ p ∈ init.val, Regular p) → ∀ p ∈ ps.val, Regular p) := by
   induction xs generalizing init with
   | nil => cases h with | nil done => exact ⟨_,done,by simp,id⟩
   | cons x xs ih =>
@@ -80,7 +102,7 @@ private theorem pattern_count {xs : List Str} {step : Vec Pattern → Ans Resour
       rw [eq] at m
       rcases List.mem_append.mp m with m | m
       · exact old p m
-      · cases List.mem_singleton.mp m; exact declared_brief decl
+      · cases List.mem_singleton.mp m; exact declared_regular decl
 
 theorem resource_sized {m v required r} (fit : Fit v) (h : ResourceDecl m v required (.Ok r)) :
     SizedResource r := by

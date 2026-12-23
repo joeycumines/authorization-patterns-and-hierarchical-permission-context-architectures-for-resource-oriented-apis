@@ -748,7 +748,7 @@ private theorem resolved_empty {aliases s} (h : Resolved aliases [] s) : s = Ini
   | initial => rfl
   | next => simp at eq
 
-private theorem resolved_more {aliases written s out} (h : Resolved aliases (written ++ [s]) out) :
+theorem resolved_more {aliases written s out} (h : Resolved aliases (written ++ [s]) out) :
     ∃ (prior : alias.Resolution) (appended : Vec Str), Resolved aliases written prior ∧
       appended.val = prior.segments.val ++ [s] ∧
       Step aliases (written ++ [s]) {prior with segments := appended} out := by

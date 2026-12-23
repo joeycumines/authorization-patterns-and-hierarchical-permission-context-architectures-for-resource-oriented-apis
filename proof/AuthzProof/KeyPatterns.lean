@@ -56,8 +56,8 @@ theorem contribution_brief {keys p ps w} (old : BriefKeys keys) (new : Brief ps.
 private theorem targets_brief {b ps} (small : SmallBinding b) (h : Targets b ps) : Brief ps.val := by
   unfold Targets at h
   split at h
-  · exact parents_brief h (by simp) small.2
-  · subst h; exact small.2
+  · exact parents_brief h (by simp) small.brief
+  · subst h; exact small.brief
 
 /-- No key of an accepted catalog has a pattern of more than 256 segments. -/
 theorem collected_brief {ms : Slice descriptor.Method} {out} (small : ∀ m ∈ ms.val, SmallMethod m) (h : CollectedKeys ms (.Ok out)) : BriefKeys out := by
@@ -74,7 +74,7 @@ theorem collected_brief {ms : Slice descriptor.Method} {out} (small : ∀ m ∈ 
     | some w =>
       rw [wr] at writer
       obtain ⟨parents,par,walk⟩ := writer
-      have own := ((small m hm).2.2 w wr).1.2
+      have own := ((small m hm).2.2.1 w wr).1.brief
       obtain ⟨_,good,same⟩ := Goes.through walk BriefKeys mid fun g _ _ _ old step => by
         obtain ⟨_,first,rest⟩ := Then.ok step
         have next := contribution_brief old own first

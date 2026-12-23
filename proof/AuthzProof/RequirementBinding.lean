@@ -111,11 +111,11 @@ theorem patterns_small {s input rs id path parent ps} (sizes : SizedList rs)
     obtain ⟨r,mem,eq⟩ := FromResource.ok h
     cases eq;exact (sizes r mem).2.2.2.2.1
   rcases read with ⟨_,eq⟩ | ⟨_,⟨_,h⟩ | ⟨_,read⟩⟩
-  · cases eq;exact ⟨by change 1 ≤ 64;decide,fun p m => by cases List.mem_singleton.mp m; exact Nat.zero_le _⟩
+  · cases eq;exact ⟨by change 1 ≤ 64;decide,fun p m => by cases List.mem_singleton.mp m; exact Regular.empty rfl⟩
   · exact bound h
   obtain ⟨_,_,⟨_,h⟩ | ⟨_,h⟩⟩ := Then.ok read
   · obtain ⟨_,types,_,parents,eq⟩ := Then.ok h
-    cases eq;exact ⟨Nat.le_trans (by simpa using parents_length parents) (bound types).1,parents_brief parents (by simp) (bound types).2⟩
+    cases eq;exact ⟨Nat.le_trans (by simpa using parents_length parents) (bound types).1,parents_regular parents (by simp) (bound types).2⟩
   exact bound h
 
 def RequirementVars (rs : Vec Resource) (id path : Str) (parent : Bool)

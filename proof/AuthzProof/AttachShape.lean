@@ -91,11 +91,11 @@ theorem attach_gives {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ 
 
 theorem attached_small {s svc rpc rs input output base m} (inputs : MethodInputs s)
     (sizes : SizedList rs) (fit : RequirementsFit base.requirements) (blank : base.writer = none)
-    (read : Attach s svc rpc rs input output base (.Ok m)) :
+    (nowhere : base.address = none) (read : Attach s svc rpc rs input output base (.Ok m)) :
     m.requirements = base.requirements ∧ SmallMethod m := by
   have same (h : Ok base (.Ok m)) : m.requirements = base.requirements ∧ SmallMethod m := by
     cases h
-    exact ⟨rfl,fit.1,fun x hx => (fit.2 x hx).1,fun w hw => by rw [blank] at hw;cases hw⟩
+    exact ⟨rfl,fit.1,fun x hx => (fit.2 x hx).1,(fun w hw => by rw [blank] at hw;cases hw),fun a ha => by rw [nowhere] at ha;cases ha⟩
   obtain ⟨_,_,⟨_,shape,_,read⟩ | ⟨_,eq⟩⟩ := read
   case inr => exact same eq
   rcases shape with ⟨i,op⟩ | e
@@ -109,7 +109,8 @@ theorem attached_small {s svc rpc rs input output base m} (inputs : MethodInputs
     obtain ⟨vars,_,read⟩ := read
     obtain ⟨writer,hw,eq⟩ := Then.ok read
     cases eq
-    refine ⟨rfl,fit.1,fun x hx => (fit.2 x hx).1,?_⟩
+    have own : SmallBinding (SetVars a vars).binding := address_patterns (a := a) addr size.2.2.2.2.1
+    refine ⟨rfl,fit.1,fun x hx => (fit.2 x hx).1,?_,fun _ e => by cases e; exact own⟩
     intro w e
     change writer = some w at e
     subst writer

@@ -373,14 +373,17 @@ theorem finds_free {c} (f : Finds s m now c (some [])) (rules) : Granted rules c
   · cases f
 
 /-- The client answers this check itself: it is not one whose rows only the server can filter or resolve. -/
-def Direct (m : descriptor.Method) (c : request.Check) : Prop := ∀ q, c.address = .Wildcard q → ¬ Shorthand m c
+structure Direct (m : descriptor.Method) (c : request.Check) : Prop where
+  wildcard : ∀ q, c.address = .Wildcard q → ¬ Shorthand m c
+  missing : ∀ qs, c.address = .Missing qs → ¬ (Shorthand m c ∧ Dashed c)
 
 omit honest in
-theorem finds_direct {c fs} (f : Finds s m now c (some fs)) : Direct m c := fun q a => by
-  unfold Finds at f; rw [a] at f
-  rcases f with ⟨_, bad⟩ | ⟨no, _⟩
-  · cases bad
-  · exact no
+theorem finds_direct {c fs} (f : Finds s m now c (some fs)) : Direct m c := by
+  constructor <;> intro q a <;> unfold Finds at f <;> rw [a] at f
+  all_goals
+    rcases f with ⟨_, bad⟩ | ⟨no, _⟩
+    · cases bad
+    · exact no
 
 /-- A wildcard is as deep as some pattern this catalog declares for the check's key. -/
 def Patterned (cat : descriptor.Catalog) (c : request.Check) : Prop :=

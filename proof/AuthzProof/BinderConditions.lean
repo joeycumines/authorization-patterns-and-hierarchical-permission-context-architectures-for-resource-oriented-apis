@@ -50,7 +50,7 @@ private theorem target_clone (t : descriptor.Target) :
     descriptor.Target.Insts.CoreCloneClone.clone t = .ok t := by
   cases t <;> simp [descriptor.Target.Insts.CoreCloneClone.clone, textClone]
 
-private theorem containerAt_unique {bs : List Std.U8} {start : Nat} {a b : Option Str}
+theorem containerAt_unique {bs : List Std.U8} {start : Nat} {a b : Option Str}
     (h : SchemaRules.ContainerAt bs start a) (j : SchemaRules.ContainerAt bs start b) : a = b := by
   cases a with
   | none =>

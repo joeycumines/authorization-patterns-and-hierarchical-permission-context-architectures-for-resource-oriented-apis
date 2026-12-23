@@ -27,7 +27,7 @@ theorem item_le {xs : List α} {x} (mem : x ∈ xs) (weight : α → Nat) :
 
 theorem writer_indices {c} (facts : CatalogFacts c) (live : Resident c) : FitsMethods c.methods := by
   intro m hm w hw row hr f hf i hi
-  have closed := (facts.methods m hm).2.2 w hw
+  have closed := (facts.methods m hm).2.2.1 w hw
   have index := closed.2.2 row hr f hf i hi
   have rows : w.shape.messages.val.length ≤ method m := by
     have lower : w.shape.messages.val.length ≤ items rowCost w.shape.messages.val := Nat.le_add_right ..
