@@ -297,14 +297,14 @@ def SingularTargetOf (m : request.Message) (d : descriptor.Method)
   | _, _ => out = none
 
 theorem singular_target_exact (m : request.Message) (d : descriptor.Method)
-    (aliases : Slice alias.Alias) (sound : Readable m)
-    (targets : PlanNames.Targets (.Verified aliases))
+    (aliases : alias.Aliases) (sound : Readable m)
+    (targets : PlanNames.Targets aliases)
     (addrOk : ∀ a, d.address = some a →
       (∀ p, PathOf a.binding p →
         Utf8Valid p.bytes.val ∧ p.bytes.val.length + 1 < UScalarTy.Usize.size) ∧
       a.binding.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) :
-    Gives Eq (request.singular_target m d (.Verified aliases))
-      (SingularTargetOf m d (.Verified aliases)) := by
+    Gives Eq (request.singular_target m d aliases)
+      (SingularTargetOf m d aliases) := by
   unfold request.singular_target SingularTargetOf
   cases haddr : d.address with
   | none => exact ret rfl
@@ -328,13 +328,13 @@ theorem singular_target_exact (m : request.Message) (d : descriptor.Method)
         simp only [hper, Bool.false_eq_true, ite_false, hemp, bind_ok,
           SchemaRules.index_known at0, List.head?_cons]
         exact SchemaRules.bind_fact
-          (direct m sound a.binding r.permission (.Verified aliases) hpath targets hwild)
+          (direct m sound a.binding r.permission aliases hpath targets hwild)
           (fun _ _ => ret rfl)
 
 theorem singular_target_input {c : descriptor.Catalog} (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     {m : request.Message} (sound : Readable m) {aliases out n}
-    (h : SingularTargetOf m d (.Verified aliases) out)
+    (h : SingularTargetOf m d aliases out)
     (saved : out = some (.Concrete n)) : Canonical n := by
   unfold SingularTargetOf at h
   cases haddr : d.address with
@@ -364,11 +364,11 @@ private theorem req_loop_exact
     {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     (m : request.Message) (sound : Sound m)
-    (aliases : Slice alias.Alias) (targets : PlanNames.Targets (.Verified aliases))
+    (aliases : alias.Aliases) (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) :
-    Gives Eq (request.bind_message_with_aliases_loop0 d m (.Verified aliases)
+    Gives Eq (request.bind_message_with_aliases_loop0 d m aliases
         (alloc.vec.Vec.new request.Check) (alloc.vec.Vec.new request.Item) ⟨0, by decide⟩)
-      (fun out => ∃ done, ReqLoopOf m d (.Verified aliases) done ∧ out = CollectedAs d done) := by
+      (fun out => ∃ done, ReqLoopOf m d aliases done ∧ out = CollectedAs d done) := by
   have read := sound_readable sound
   have hsmall := facts.methods d mem
   have hd_live := method_live live mem
@@ -382,8 +382,8 @@ private theorem req_loop_exact
       SchemaRules.ContainerName r.binding container →
       PositionsFor m d container count → count.val ≤ MessageCap :=
     fun _ _ _ _ hp => positionsFor_le_cap sound hp
-  refine collect_requirements d m (.Verified aliases) InitialChecks
-    (fun r before after => CollectRequirementOf m d r (.Verified aliases) before after)
+  refine collect_requirements d m aliases InitialChecks
+    (fun r before after => CollectRequirementOf m d r aliases before after)
     inv
     ⟨Nat.le_refl 0, Nat.zero_le _, by simp [InitialChecks], by simp [InitialChecks], by simp [InitialChecks]⟩
     ?_
@@ -427,7 +427,7 @@ private theorem req_loop_exact
     have := hs.2.2.1 it (List.mem_of_getElem? hit)
     have : 2 * 16777216 + 2 < UScalarTy.Usize.size := by decide
     omega
-  refine ⟨collect_requirement_exact m d r s (.Verified aliases) MessageCap read opRoom
+  refine ⟨collect_requirement_exact m d r s aliases MessageCap read opRoom
       (by decide) hs.2.1 (hpos r) checksRoom pathOk condOk targets wildRoom hkey, ?_⟩
   intro out hout
   have hp := collectRequirementOf_preserves hkey read hout hs.2.1 (hpos r) hs.2.2.2.2 hs.2.2.2.1
@@ -447,11 +447,11 @@ private theorem req_loop_exact
 theorem before_writer_of_req_loop {c : descriptor.Catalog} (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     {m : request.Message} (sound : Sound m) {aliases state}
-    (h : ReqLoopOf m d (.Verified aliases) state) :
+    (h : ReqLoopOf m d aliases state) :
     BeforeWriter d MessageCap state := by
   have read := sound_readable sound
   suffices aux : ∀ rs s out,
-      Collected (fun r before after => CollectRequirementOf m d r (.Verified aliases) before after) rs s out →
+      Collected (fun r before after => CollectRequirementOf m d r aliases before after) rs s out →
       (∀ r ∈ rs, r ∈ d.requirements.val) →
       s.1.val.length + rs.length ≤ d.requirements.val.length →
       s.2.val.length ≤ MessageCap →
@@ -514,7 +514,7 @@ theorem writer_ready_of_catalog
     {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     {m : request.Message} (sound : Sound m)
-    {aliases : Slice alias.Alias} (targets : PlanNames.Targets (.Verified aliases))
+    {aliases : alias.Aliases} (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d) :
     WriterReady m d aliases MessageCap where
   sound := sound
@@ -1004,36 +1004,40 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
 /-! ## 7. Complete `FullPlan` and `message_exact` -/
 
 def FullPlan (d : descriptor.Method) (m : request.Message)
-    (aliases : Slice alias.Alias) (plan : request.Plan) : Prop :=
+    (aliases : alias.Aliases) (plan : request.Plan) : Prop :=
   ∃ (afterReq : ChecksAndItems) (writerOut : WriterOutput) (op2 : alloc.vec.Vec request.Check)
     (items2 items3 items4 : ItemVector) (blank : Option request.Item) (parent : Option request.Check)
     (isPartial : Bool) (items5 : ItemVector) (invalid : Bool) (target : Option request.Address)
     (allow validate : Bool),
-    ReqLoopOf m d (.Verified aliases) afterReq ∧
+    ReqLoopOf m d aliases afterReq ∧
     WriterAppliedOf m d aliases afterReq writerOut ∧
     (allow = true ↔ Flag m (Str.ofBytes [97,108,108,111,119,95,109,105,115,115,105,110,103]).bytes.val) ∧
     (validate = true ↔ Flag m (Str.ofBytes [118,97,108,105,100,97,116,101,95,111,110,108,121]).bytes.val) ∧
     Pick (allow = true ∧ Standard d .Update) (Reported d writerOut.2.1.val) (· = writerOut.2.1.val) op2.val ∧
     BatchReserved m d writerOut.2.2.1.val items2 ∧
-    BindItemAddressesOf m d (.Verified aliases) items2.val items3.val ∧
+    BindItemAddressesOf m d aliases items2.val items3.val ∧
     (if IsEmptyBatch m d then blank = items3.val.getLast? ∧ items4.val = items3.val.dropLast
      else items4 = items3 ∧ blank = none) ∧
-    BatchParent AddressRead m d (.Verified aliases) parent ∧
+    BatchParent AddressRead m d aliases parent ∧
     (isPartial = true ↔ IsPartial d m) ∧
     FinalItems m d (ItemDefect (HoistedConflict m) m d parent items4.val) items4.val isPartial writerOut.1 (items5, invalid) ∧
-    SingularTargetOf m d (.Verified aliases) target ∧
+    SingularTargetOf m d aliases target ∧
     plan = ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, blank, target, parent, isPartial, allow, validate, invalid⟩
 
-def FullBody (json : BodyMeaning) : Enforcement.Binding :=
+def FullBodyUnder (json : BodyMeaning) :=
   Binder.BodyPlan json Binder.RootText FullPlan
+
+/-- What a server binds: the aliases are those its host verified. -/
+abbrev FullBody (json : BodyMeaning) : Enforcement.Binding :=
+  fun c d call aliases => FullBodyUnder json c d call (.Verified aliases)
 
 theorem message_exact
     {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     (m : request.Message) (sound : Sound m)
-    (aliases : Slice alias.Alias) (targets : PlanNames.Targets (.Verified aliases))
+    (aliases : alias.Aliases) (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d) :
-    Gives Eq (request.bind_message_with_aliases d m (.Verified aliases)) (FullPlan d m aliases) := by
+    Gives Eq (request.bind_message_with_aliases d m aliases) (FullPlan d m aliases) := by
   have read := sound_readable sound
   have hsmall := facts.methods d mem
   have hd_live := method_live live mem
@@ -1106,7 +1110,7 @@ theorem message_exact
     intro addr ha
     have hlen := Nat.le_trans (bindCost_wild_le addr.binding) (Nat.le_trans (address_bindCost_le ha) hd_live)
     omega
-  have hbia_gives := bind_item_addresses_exact m d items2 (.Verified aliases) read haddr_paths targets haddr_wild
+  have hbia_gives := bind_item_addresses_exact m d items2 aliases read haddr_paths targets haddr_wild
   obtain ⟨items3, _, hbia_run, rfl, hbia_law⟩ := hbia_gives
   have hbia := (hbia_law items3).mpr rfl
   have hbia_p := bindItemAddressesOf_preserves hbia
@@ -1143,8 +1147,8 @@ theorem message_exact
       rw [hpop.1] at hit
       exact hbia_p.1 it hit
   -- batch_parent
-  have hbp_gives := batch_parent AddressRead m d (.Verified aliases) (fun cfg b hb hpar r _ =>
-    direct m read b r.permission (.Verified aliases)
+  have hbp_gives := batch_parent AddressRead m d aliases (fun cfg b hb hpar r _ =>
+    direct m read b r.permission aliases
       (fun p hp => by
         have hbc : Etag.StorageCost.bindCost b ≤ Etag.StorageCost.batchCost cfg := by
           unfold Etag.StorageCost.batchCost; rw [hpar]; unfold Etag.StorageCost.optional; dsimp only; omega
@@ -1177,7 +1181,7 @@ theorem message_exact
     ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, blank, target, parent, isPartial, allow, validate, invalid⟩
   have hd_eta : descriptor.Method.mk d.rpc d.input d.disposition d.effect d.requirements d.address
       d.batch d.item_filter d.server_streaming d.writer = d := by cases d; rfl
-  have hcall : request.bind_message_with_aliases d m (.Verified aliases) = .ok expected := by
+  have hcall : request.bind_message_with_aliases d m aliases = .ok expected := by
     unfold request.bind_message_with_aliases
     rw [hreq_run, bind_ok]
     dsimp only [CollectedAs]
@@ -1254,9 +1258,9 @@ theorem message_exact
   have hi2_eqB : i2B = items2 := Gives.unique (reserve_batch d m read.tree writerOut.2.2.1 hbatch_items) hB6 hres
   subst i2A; subst i2B
   have hi3_eqA : i3A = items3 :=
-    Gives.unique (bind_item_addresses_exact m d items2 (.Verified aliases) read haddr_paths targets haddr_wild) hA7 hbia
+    Gives.unique (bind_item_addresses_exact m d items2 aliases read haddr_paths targets haddr_wild) hA7 hbia
   have hi3_eqB : i3B = items3 :=
-    Gives.unique (bind_item_addresses_exact m d items2 (.Verified aliases) read haddr_paths targets haddr_wild) hB7 hbia
+    Gives.unique (bind_item_addresses_exact m d items2 aliases read haddr_paths targets haddr_wild) hB7 hbia
   subst i3A; subst i3B
   have hpop_eqA : i4A = items4 ∧ blA = blank := by
     by_cases he : IsEmptyBatch m d
@@ -1274,8 +1278,8 @@ theorem message_exact
   rw [hpop_eqB.1] at hB11
   rw [hpop_eqA.2, hpop_eqB.2]
   have hpa_eqA : paA = parent := by
-    refine Gives.unique (batch_parent AddressRead m d (.Verified aliases) (fun cfg b hb hpar r _ =>
-      direct m read b r.permission (.Verified aliases)
+    refine Gives.unique (batch_parent AddressRead m d aliases (fun cfg b hb hpar r _ =>
+      direct m read b r.permission aliases
         (fun p hp => by
           have hbc : Etag.StorageCost.bindCost b ≤ Etag.StorageCost.batchCost cfg := by
             unfold Etag.StorageCost.batchCost; rw [hpar]; unfold Etag.StorageCost.optional; dsimp only; omega
@@ -1288,8 +1292,8 @@ theorem message_exact
           have hlen := Nat.le_trans (bindCost_wild_le b) (Nat.le_trans hbc (Nat.le_trans (batch_cost_le hb) hd_live))
           omega))) hA9 hbp
   have hpa_eqB : paB = parent := by
-    refine Gives.unique (batch_parent AddressRead m d (.Verified aliases) (fun cfg b hb hpar r _ =>
-      direct m read b r.permission (.Verified aliases)
+    refine Gives.unique (batch_parent AddressRead m d aliases (fun cfg b hb hpar r _ =>
+      direct m read b r.permission aliases
         (fun p hp => by
           have hbc : Etag.StorageCost.bindCost b ≤ Etag.StorageCost.batchCost cfg := by
             unfold Etag.StorageCost.batchCost; rw [hpar]; unfold Etag.StorageCost.optional; dsimp only; omega
@@ -1320,7 +1324,7 @@ theorem message_exact
 theorem full_plan_input {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     {m : request.Message} (sound : Sound m)
-    {aliases : Slice alias.Alias} (targets : PlanNames.Targets (.Verified aliases))
+    {aliases : alias.Aliases} (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d)
     {plan : request.Plan} (h : FullPlan d m aliases plan) :
     PlanLaw.PlanInput plan := by
@@ -1381,7 +1385,7 @@ theorem full_plan_input {c : descriptor.Catalog} (facts : SchemaRules.CatalogFac
 theorem full_plan_counts {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     {m : request.Message} (sound : Sound m)
-    {aliases : Slice alias.Alias} (targets : PlanNames.Targets (.Verified aliases))
+    {aliases : alias.Aliases} (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d)
     {plan : request.Plan} (h : FullPlan d m aliases plan) :
     plan.operation.val.length ≤ d.requirements.val.length + 2 * WriterGuards d ∧
@@ -1452,7 +1456,7 @@ theorem full_plan_resident_of_counts {d : descriptor.Method} {plan : request.Pla
 
 /-! ## 9. Body-level theorems and `Enforcement.BoundOn` -/
 
-private theorem reads_body_sound {c : descriptor.Catalog} {d : descriptor.Method}
+theorem reads_body_sound {c : descriptor.Catalog} {d : descriptor.Method}
     {call : request.Call} {json : BodyMeaning} {m : request.Message}
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m)
     (reads : ReadsBody json c.schema d call m) : Sound m := by
@@ -1468,7 +1472,7 @@ private theorem reads_body_sound {c : descriptor.Catalog} {d : descriptor.Method
   · rw [he] at reads
     exact jsonSound he m reads
 
-private theorem finalized_preserves_shape {c d m base plan}
+theorem finalized_preserves_shape {c d m base plan}
     (h : Finalized RootText c d m base plan) :
     plan.operation = base.operation ∧ plan.items = base.items := by
   unfold Finalized at h
@@ -1477,15 +1481,15 @@ private theorem finalized_preserves_shape {c d m base plan}
   · rcases h with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl⟩
 
 theorem bind_full_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
-    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : Slice alias.Alias)
-    (targets : PlanNames.Targets (.Verified aliases))
+    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : alias.Aliases)
+    (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d)
     (json : BodyMeaning)
     (jsonExact : call.encoding = .ProtoJson →
       Gives Enforcement.Decoded (request.json.decode c.schema d call.body) (DecodedAs (json c.schema d call.body)))
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m) :
-    Gives Enforcement.Decoded (request.bind_with_aliases c d call (.Verified aliases))
-      (FullBody json c d call aliases) :=
+    Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
+      (FullBodyUnder json c d call aliases) :=
   bind_exact_between live d call aliases json RootText FullPlan jsonExact
     (fun m hm => message_exact facts live mem m (reads_body_sound jsonSound hm) aliases targets paths named)
     (fun _ hm _ _ _ _ res _ _ field =>
@@ -1493,24 +1497,24 @@ theorem bind_full_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFac
 
 theorem bind_full_input {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
-    {call : request.Call} {aliases : Slice alias.Alias}
-    (targets : PlanNames.Targets (.Verified aliases))
+    {call : request.Call} {aliases : alias.Aliases}
+    (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d)
     {json : BodyMeaning}
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m)
-    {plan : request.Plan} (made : FullBody json c d call aliases (some plan)) :
+    {plan : request.Plan} (made : FullBodyUnder json c d call aliases (some plan)) :
     PlanLaw.PlanInput plan :=
   PlanLaw.body_plan_input made (fun _ reads _ base =>
     full_plan_input facts live mem (reads_body_sound jsonSound reads) targets paths named base)
 
 theorem bind_full_resident {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
-    {call : request.Call} {aliases : Slice alias.Alias}
-    (targets : PlanNames.Targets (.Verified aliases))
+    {call : request.Call} {aliases : alias.Aliases}
+    (targets : PlanNames.Targets aliases)
     (paths : MethodPaths d) (named : MethodNamed d)
     {json : BodyMeaning}
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m)
-    {plan : request.Plan} (made : FullBody json c d call aliases (some plan))
+    {plan : request.Plan} (made : FullBodyUnder json c d call aliases (some plan))
     (fits : (d.requirements.val.length + 2 * WriterGuards d) +
       plan.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) +
       plan.items.val.length ≤ Storage.userEnd) :
@@ -1549,7 +1553,7 @@ theorem full_binding {i : FromDescriptors.Installation} {json : BodyMeaning}
   constructor
   · intro _ d mem eq declared ne
     obtain ⟨paths, named⟩ := minputs d mem
-    exact bind_full_exact facts live d mem call aliases targets paths named json
+    exact bind_full_exact facts live d mem call (.Verified aliases) targets paths named json
       (jsonExact c desc d mem eq declared ne)
       (jsonSound c desc d mem eq declared ne)
   · intro _ d mem eq declared ne p bound

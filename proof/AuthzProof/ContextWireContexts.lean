@@ -123,58 +123,38 @@ theorem Sole.keep {α β : Type} {read : Answer α → Prop} {taken : Taken} {ne
     | err y => cases first _ _ x y; rfl
 
 /-- What follows once the context's own anchor is known to be new. -/
-def AfterAnchor (fs : List wire.Field) (anchor : name.Name) (anchors requested : Path) :
+def AfterAnchor (fs : Fields) (anchor : name.Name) (anchors requested : Path) :
     Answer context.Context × Taken → Prop :=
-  Keep (manyBytes 4 (by decide) fs) (anchors, requested) fun raw =>
-    Keep (Each (fun v : Vec Std.U8 => AnchorReads v.val) raw.val) (anchors, requested) fun names out =>
-      ∃ step requested', Claimed requested [] names.val (step, requested') ∧ match step with
-        | .Err e => out = (.Err e, (anchors, requested'))
-        | .Ok () => Keep (manyBytes 2 (by decide) fs) (anchors, requested') (fun raw =>
-            Keep (Each (fun v : Vec Std.U8 => ClaimReads v.val) raw.val) (anchors, requested') fun claims =>
-              Keep (oneWord 3 (by decide) fs) (anchors, requested') fun omitted out =>
-                out = (.Ok ⟨anchor, names, claims, decide (orZero omitted ≠ 0)⟩, (anchors, requested'))) out
+  Keep (Each (fun v : Vec Std.U8 => AnchorReads v.val) (payloads (tag 4) fs)) (anchors, requested) fun names out =>
+    ∃ step requested', Claimed requested [] names.val (step, requested') ∧ match step with
+      | .Err e => out = (.Err e, (anchors, requested'))
+      | .Ok () => Keep (Each (fun v : Vec Std.U8 => ClaimReads v.val) (payloads (tag 2) fs)) (anchors, requested') (fun claims out =>
+          out = (.Ok ⟨anchor, names, claims, decide (orZero (lastWord (tag 3) fs) ≠ 0)⟩, (anchors, requested'))) out
 
-def ContextFields (fs : List wire.Field) (taken : Taken) : Answer context.Context × Taken → Prop :=
-  Keep (manyBytes 1 (by decide) fs) taken fun all => Keep (Only .InvalidContext all) taken fun raw =>
-    Keep (AnchorReads raw.val) taken fun anchor out =>
-      (Seen taken.1 anchor ∧ out = (.Err .MalformedWire, taken)) ∨
-      (¬ Seen taken.1 anchor ∧ AfterAnchor fs anchor (taken.1 ++ [anchor]) taken.2 out)
+def ContextFields (fs : Fields) (taken : Taken) : Answer context.Context × Taken → Prop :=
+  Keep (Embedded .InvalidContext (tag 1) fs) taken fun inner => Keep (AnchorLaw inner) taken fun anchor out =>
+    (Seen taken.1 anchor ∧ out = (.Err .MalformedWire, taken)) ∨
+    (¬ Seen taken.1 anchor ∧ AfterAnchor fs anchor (taken.1 ++ [anchor]) taken.2 out)
 
-def ContextReads (bytes : Bytes) (taken : Taken) (out : Answer context.Context × Taken) : Prop :=
-  (∃ fs, Framed bytes fs ∧ ContextFields fs.val taken out) ∨
-  ((¬ ∃ fs, Framed bytes fs) ∧ out = (.Err .MalformedWire, taken))
-
-theorem sole_anchor (bytes : Bytes) : Sole (AnchorReads bytes) := fun _ _ => AnchorReads.unique
+def ContextReads (bytes : Bytes) (taken : Taken) : Answer context.Context × Taken → Prop :=
+  Keep (FlatRead bytes) taken fun fs => ContextFields fs taken
 
 theorem sole_after (fs anchor anchors requested) : Sole (AfterAnchor fs anchor anchors requested) := by
-  refine (sole_bytes 4 _ fs).keep fun _ => (sole_each (fun v : Vec Std.U8 => sole_anchor v.val) _).keep fun names => ?_
+  refine (sole_each (fun v : Vec Std.U8 => sole_anchor v.val) _).keep fun names => ?_
   rintro a b ⟨s, r, c, h⟩ ⟨s', r', c', g⟩
   cases sole_claimed _ _ _ _ _ c c'
   cases s with
   | Err e => exact h.trans g.symm
   | Ok u =>
-    exact (sole_bytes 2 _ fs).keep (fun _ => (sole_each (fun v : Vec Std.U8 => sole_claim v.val) _).keep fun _ =>
-      (sole_word 3 _ fs).keep fun _ => sole_eq _) _ _ h g
+    exact (sole_each (fun v : Vec Std.U8 => sole_claim v.val) _).keep (fun _ => sole_eq _) _ _ h g
 
-theorem sole_context (bytes taken) : Sole (ContextReads bytes taken) := by
-  have fields : ∀ fs, Sole (ContextFields fs taken) := fun fs =>
-    (sole_bytes 1 _ fs).keep fun _ => (sole_only _ _).keep fun raw => (sole_anchor raw.val).keep fun anchor => by
-      rintro a b (⟨s, rfl⟩ | ⟨s, h⟩) (⟨t, rfl⟩ | ⟨t, g⟩)
-      · rfl
-      · exact (t s).elim
-      · exact (s t).elim
-      · exact sole_after _ _ _ _ _ _ h g
-  rintro a b (⟨f, p, h⟩ | ⟨bad, rfl⟩) (⟨f', p', g⟩ | ⟨bad', rfl⟩)
-  · cases core.result.Result.Ok.inj (Frame.Meaning.unique p p'); exact fields _ _ _ h g
-  · exact (bad' ⟨_, p⟩).elim
-  · exact (bad ⟨_, p'⟩).elim
-  · rfl
-
-theorem ListReads.count {α β : Type} {read : α → Answer β → Prop} {xs : List α} {ys : List β}
-    (h : ListReads read xs (.Ok ys)) : ys.length = xs.length := by
-  induction xs generalizing ys with
-  | nil => cases h; rfl
-  | cons x xs ih => cases h with | readOne _ t => simp [ih t]
+theorem sole_context (bytes taken) : Sole (ContextReads bytes taken) :=
+  (sole_flat bytes).keep fun fs => (sole_embedded _ _ fs).keep fun inner => (sole_anchor_law inner).keep fun anchor => by
+    rintro a b (⟨s, rfl⟩ | ⟨s, h⟩) (⟨t, rfl⟩ | ⟨t, g⟩)
+    · rfl
+    · exact (t s).elim
+    · exact (s t).elim
+    · exact sole_after _ _ _ _ _ _ h g
 
 /-- The program's answer with its anchor vectors read as lists. -/
 def seenAs (r : Answer context.Context × Names × Names) : Answer context.Context × Taken := (r.1, (r.2.1.val, r.2.2.val))
@@ -191,41 +171,33 @@ theorem keep_err {α : Type} {p} {read : Answer α → Prop} {anchors requested 
     (failed : read (.Err e)) (h : p = .ok (.Err e, anchors, requested)) :
     Reads1 p (Keep read (anchors.val, requested.val) next) := ⟨_, h, .err failed⟩
 
-theorem anchors_each (raw : ByteVectors) : Runs1 (context.codec.decode_anchors_list raw)
-    (Each (fun v : Vec Std.U8 => AnchorReads v.val) raw.val) := by
-  obtain ⟨r, run, law⟩ := total (anchors_spec raw) trivial
-  refine ⟨r, run, ?_⟩
-  cases r with
-  | Err e => exact law
-  | Ok all =>
-    obtain ⟨tail, reads, eq⟩ := law
-    exact show ListReads _ _ (.Ok all.val) by rw [eq]; exact reads
-
 theorem context_total (input : Slice Std.U8) (anchors requested : Names)
     (roomA : anchors.val.length + 1 < UScalarTy.Usize.size)
     (roomR : requested.val.length + 4194304 < UScalarTy.Usize.size) :
     Reads1 (context.codec.decode_context input anchors requested)
       (ContextReads input.val (anchors.val, requested.val)) := by
   unfold context.codec.decode_context
-  rcases (frame_cases input).symm with ⟨e, decode, bad⟩ | ⟨fs, decode, framed, small⟩
-  · exact ⟨(.Err .MalformedWire, anchors, requested), by rw [decode]; rfl, .inr ⟨bad, rfl⟩⟩
-  suffices h : Reads1 _ (ContextFields fs.val (anchors.val, requested.val)) from
-    h.imp fun _ ⟨e, l⟩ => ⟨e, .inl ⟨fs, framed, l⟩⟩
-  obtain ⟨all, r1, l1⟩ := bytes_total fs (tag 1)
-  rw [decode, bind_ok]
+  obtain ⟨r, run, flat⟩ := flat_total input
+  rw [run, bind_ok]
+  cases r with
+  | Err e => exact keep_err flat rfl
+  | Ok fs =>
+  refine keep_ok flat ?_
+  have small : fs.val.length ≤ 4194304 := FlatRead.small flat
+  obtain ⟨r, r1, l1⟩ := embedded_total fs (tag 1) small
+  have l1 := l1 .InvalidContext
+  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only [Vec.deref_eq]
   rw [r1, bind_ok]
-  cases all with
-  | Err e => exact keep_err l1 rfl
-  | Ok all =>
+  rcases r with (_ | inner) | e
+  · exact keep_err l1 rfl
+  rotate_left
+  · exact keep_err l1 rfl
   refine keep_ok l1 ?_
+  obtain ⟨anchor, r2, l2⟩ := anchor_total inner
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
-  rcases only_total .InvalidContext all with ⟨many, bad⟩ | ⟨raw, one, only, idx⟩
-  · exact keep_err bad (by rw [many]; rfl)
-  refine keep_ok only ?_
-  obtain ⟨anchor, r2, l2⟩ := total (anchor_spec raw) trivial
-  rw [one, ite_eq_right Bool.false_ne_true, idx, bind_ok, r2, bind_ok]
+  dsimp only [Vec.deref_eq]
+  rw [r2, bind_ok]
   cases anchor with
   | Err e => exact keep_err l2 rfl
   | Ok anchor =>
@@ -247,22 +219,16 @@ theorem context_total (input : Slice Std.U8) (anchors requested : Names)
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only
   rw [r4, bind_ok]
-  cases raws with
-  | Err e => exact keep_err l4 rfl
-  | Ok raws =>
-  refine keep_ok l4 ?_
   obtain ⟨names, r5, l5⟩ := anchors_each raws
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
   rw [r5, bind_ok]
+  rw [l4] at l5
   cases names with
   | Err e => exact keep_err l5 rfl
   | Ok names =>
   refine keep_ok l5 ?_
   have few : names.val.length ≤ 4194304 := by
     have a := ListReads.count l5
-    have b := l4.count
-    change raws.val.length ≤ fs.val.length at b
+    have b := payloads_length (tag 4) fs.val
     omega
   obtain ⟨⟨step, requested'⟩, r6, l6⟩ := requested_total names requested (by omega)
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
@@ -271,37 +237,26 @@ theorem context_total (input : Slice Std.U8) (anchors requested : Names)
   cases step with
   | Err e => exact ⟨(.Err e, anchors', requested'), rfl, _, _, l6, rfl⟩
   | Ok u =>
-  suffices h : Reads1 _ (Keep (manyBytes 2 (by decide) fs.val) (anchors'.val, requested'.val) (fun raw =>
-      Keep (Each (fun v : Vec Std.U8 => ClaimReads v.val) raw.val) (anchors'.val, requested'.val) fun claims =>
-        Keep (oneWord 3 (by decide) fs.val) (anchors'.val, requested'.val) fun omitted out =>
-          out = (.Ok ⟨anchor, names, claims, decide (orZero omitted ≠ 0)⟩, (anchors'.val, requested'.val)))) from
+  suffices h : Reads1 _ (Keep (Each (fun v : Vec Std.U8 => ClaimReads v.val) (payloads (tag 2) fs.val)) (anchors'.val, requested'.val) fun claims out =>
+      out = (.Ok ⟨anchor, names, claims, decide (orZero (lastWord (tag 3) fs.val) ≠ 0)⟩, (anchors'.val, requested'.val))) from
     h.imp fun _ ⟨e, l⟩ => ⟨e, _, _, l6, l⟩
   obtain ⟨groups, r7, l7⟩ := bytes_total fs (tag 2)
   dsimp only
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only
   rw [r7, bind_ok]
-  cases groups with
-  | Err e => exact keep_err l7 rfl
-  | Ok groups =>
-  refine keep_ok l7 ?_
   obtain ⟨claims, r8, l8⟩ := claims_total groups
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
   rw [r8, bind_ok]
+  rw [l7] at l8
   cases claims with
   | Err e => exact keep_err l8 rfl
   | Ok claims =>
   refine keep_ok l8 ?_
-  obtain ⟨omitted, r9, l9⟩ := varint_total fs (tag 3)
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only
-  rw [r9, bind_ok]
-  cases omitted with
-  | Err e => exact keep_err l9 rfl
-  | Ok omitted =>
-  refine keep_ok l9 ?_
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+  rw [varint_total, bind_ok]
+  change Reads1 _ (fun out => out = (.Ok ⟨anchor, names, claims, decide (orZero (lastWord (tag 3) fs.val) ≠ 0)⟩, _))
+  generalize lastWord (tag 3) fs.val = omitted
   cases omitted with
   | none => exact ⟨_, rfl, rfl⟩
   | some v =>
@@ -355,12 +310,9 @@ def plain : Answer (Vec context.Context × Std.Usize) → Contexts
 
 theorem ContextReads.size {bytes : Bytes} {taken : Taken} {out} (h : ContextReads bytes taken out) :
     out.2.1.length ≤ taken.1.length + 1 ∧ out.2.2.length ≤ taken.2.length + 4194304 := by
-  rcases h.symm with ⟨_, rfl⟩ | ⟨fs, framed, h⟩
-  · exact ⟨by simp, by simp⟩
-  have small : fs.val.length ≤ 4194304 := Nat.le_trans framed.success_bounds.1 framed.success_bounds.2
   cases h with
   | err => exact ⟨by simp, by simp⟩
-  | ok _ h => cases h with
+  | ok flat h => cases h with
     | err => exact ⟨by simp, by simp⟩
     | ok _ h => cases h with
       | err => exact ⟨by simp, by simp⟩
@@ -369,23 +321,18 @@ theorem ContextReads.size {bytes : Bytes} {taken : Taken} {out} (h : ContextRead
         · exact ⟨by simp, by simp⟩
         cases h with
         | err => exact ⟨by simp, by simp⟩
-        | ok raws h => cases h with
-          | err => exact ⟨by simp, by simp⟩
-          | ok names h =>
-            obtain ⟨step, rs, claimed, h⟩ := h
-            have a := claimed.size
-            have b := ListReads.count names
-            have c := raws.count
-            dsimp only at a
-            cases step with
-            | Err e => cases h; exact ⟨by simp, by dsimp only; omega⟩
-            | Ok u => cases h with
-              | err => exact ⟨by simp, by dsimp only; omega⟩
-              | ok _ h => cases h with
-                | err => exact ⟨by simp, by dsimp only; omega⟩
-                | ok _ h => cases h with
-                  | err => exact ⟨by simp, by dsimp only; omega⟩
-                  | ok _ h => cases h; exact ⟨by simp, by dsimp only; omega⟩
+        | ok names h =>
+          obtain ⟨step, rs, claimed, h⟩ := h
+          have small := FlatRead.small flat
+          have a := claimed.size
+          have b := ListReads.count names
+          have c := Nat.le_trans (payloads_length (tag 4) _) small
+          dsimp only at a
+          cases step with
+          | Err e => cases h; exact ⟨by simp, by dsimp only; omega⟩
+          | Ok u => cases h with
+            | err => exact ⟨by simp, by dsimp only; omega⟩
+            | ok _ h => cases h; exact ⟨by simp, by dsimp only; omega⟩
 
 theorem contexts_total (raw : ByteVectors) (few : raw.val.length ≤ 4194304) :
     ∃ r, context.codec.decode_contexts_list raw = .ok r ∧ ContextsRead raw.val ([], []) (plain r) := by

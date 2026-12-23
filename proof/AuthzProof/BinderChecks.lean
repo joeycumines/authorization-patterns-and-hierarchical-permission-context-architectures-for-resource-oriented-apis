@@ -69,11 +69,11 @@ theorem check_input {resolve : NameRead} {b p text aliases out}
     (real : ∀ source, resolve b text aliases source → PlanAddress.Real source.address) :
     Enforcement.CheckInput out := by
   obtain ⟨source, seen, address, aimed, rfl⟩ := made
-  refine ⟨textValid, textRoom, keyRoom, ?_⟩
-  intro n eq
   obtain ⟨found, _, meaning, valid⟩ := PlanAddress.target_address_exact b source.address (real source seen)
-  have : found = .Concrete n := (PlanAddress.Targeted.unique meaning aimed).trans eq
-  exact (show PlanAddress.Real (.Concrete n) from this ▸ valid)
+  have same := PlanAddress.Targeted.unique meaning aimed
+  refine ⟨textValid, textRoom, keyRoom, fun n eq => ?_, fun p eq => ?_⟩
+  · exact (show PlanAddress.Real (.Concrete n) from (same.trans eq) ▸ valid)
+  · exact (show PlanAddress.Real (.Wildcard p) from (same.trans eq) ▸ valid)
 
 theorem requirement_key_live {c : descriptor.Catalog} (live : Resident c)
     {m : descriptor.Method} (inCatalog : m ∈ c.methods.val) {r : descriptor.Requirement}
@@ -125,7 +125,7 @@ theorem direct_check_input {resolve m b p aliases out}
   cases target : b.target
   · simp only [target] at made
     subst out
-    refine ⟨.nil, Nat.zero_le _, key, ?_⟩
+    refine ⟨.nil, Nat.zero_le _, key, ?_, nofun⟩
     intro n eq
     cases eq
     exact Or.inl ⟨rfl, rfl⟩

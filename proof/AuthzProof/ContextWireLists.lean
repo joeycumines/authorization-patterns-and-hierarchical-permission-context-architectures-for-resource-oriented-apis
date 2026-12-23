@@ -1,16 +1,73 @@
 module
-public import AuthzProof.ContextWireAnchor
+public import AuthzProof.PatternReads
+public import AuthzProof.ContextCodecAnchors
 
-/-! Repeated embedded protobuf messages, preserving occurrence order and
-    refusing at the first element that would fail on its own. -/
+/-! Reading a message one part at a time. Each stage names the first part that
+    can refuse, so a law built from stages fixes the error returned as well as
+    the value. A repeated part reads in order and refuses at the first element
+    that would refuse on its own. -/
 
 @[expose] public section
-open Aeneas.Bounded authz Std.Do
+open Aeneas.Bounded authz
 open alloc.vec (Vec)
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.ContextWire
 open Triple
+
+/-- A program and the law of its answer. -/
+def Runs1 {α : Type} (p : Result α) (law : α → Prop) : Prop := ∃ r, p = .ok r ∧ law r
+
+/-- A law with room for one answer. -/
+def Sole {α : Type} (law : α → Prop) : Prop := ∀ a b, law a → law b → a = b
+
+theorem exact_of {α : Type} {p : Result α} {law : α → Prop} (h : Runs1 p law) (sole : Sole law) (r : α) :
+    p = .ok r ↔ law r := by
+  obtain ⟨found, eq, holds⟩ := h
+  rw [eq, Result.ok.injEq]
+  exact ⟨fun h => h ▸ holds, sole _ _ holds⟩
+
+/-- A field may refuse; the next stage reads only a successful field. -/
+inductive Then (read : Answer α → Prop) (next : α → Answer β → Prop) : Answer β → Prop
+  | ok (found : read (.Ok a)) (further : next a r) : Then read next r
+  | err (failed : read (.Err err)) : Then read next (.Err err)
+
+theorem Then.unique {read : Answer α → Prop} {next : α → Answer β → Prop}
+    (rUnique : ∀ {a b}, read a → read b → a = b)
+    (nUnique : ∀ x {a b}, next x a → next x b → a = b) {a b}
+    (left : Then read next a) (right : Then read next b) : a = b := by
+  cases left with
+  | ok found further =>
+    cases right with
+    | ok found' further' => cases rUnique found found'; exact nUnique _ further further'
+    | err failed => cases rUnique found failed
+  | err failed =>
+    cases right with
+    | ok found _ => cases rUnique failed found
+    | err failed' => exact congrArg core.result.Result.Err (core.result.Result.Err.inj (rUnique failed failed'))
+
+theorem Sole.stage {α β : Type} {read : Answer α → Prop} {next : α → Answer β → Prop}
+    (first : Sole read) (rest : ∀ a, Sole (next a)) : Sole (Then read next) := fun _ _ h g =>
+  Then.unique (first _ _) (fun a => rest a _ _) h g
+
+theorem stage_ok {α β : Type} {p : Result (Answer β)} {read : Answer α → Prop} {next : α → Answer β → Prop} {a : α}
+    (found : read (.Ok a)) (h : Runs1 p (next a)) : Runs1 p (Then read next) :=
+  h.imp fun _ ⟨e, l⟩ => ⟨e, .ok found l⟩
+
+theorem stage_err {α β : Type} {p : Result (Answer β)} {read : Answer α → Prop} {next : α → Answer β → Prop} {e}
+    (failed : read (.Err e)) (h : p = .ok (.Err e)) : Runs1 p (Then read next) := ⟨_, h, .err failed⟩
+
+/-- A loop each of whose turns goes on with a smaller rank or ends well. -/
+theorem turns_total {σ β : Type} [LoopBound σ] {body : σ → Result (ControlFlow σ β)}
+    (I : σ → Prop) (rank : σ → Nat) (Q : β → Prop)
+    (step : ∀ s, I s → (∃ t, body s = .ok (.cont t) ∧ I t ∧ rank t < rank s) ∨ (∃ r, body s = .ok (.done r) ∧ Q r))
+    (s : σ) (start : I s) (fits : rank s < LoopBound.steps s) : Runs1 (loop body s) Q := by
+  refine total (loop_total I rank Q (fun s inv => total_iff.mpr fun _ => ?_) s start fits) trivial
+  rcases step s inv with ⟨t, run, next⟩ | ⟨r, run, last⟩
+  · exact ⟨_, run, next⟩
+  · exact ⟨_, run, last⟩
+
+/-! ## Repeated parts -/
 
 inductive ListReads (read : α → Answer β → Prop) : List α → Answer (List β) → Prop
   | empty : ListReads read [] (.Ok [])
@@ -40,96 +97,102 @@ theorem ListReads.unique {read : α → Answer β → Prop}
     | readOne _ tail => cases ih tail
     | badTail _ bad => exact ih bad
 
-def ListAnswer (read : α → Answer β → Prop) (items : List α) (initial : List β) : Answer (Vec β) → Prop
-  | .Ok all => ∃ tail, ListReads read items (.Ok tail) ∧ all.val = initial ++ tail
-  | .Err err => ListReads read items (.Err err)
+theorem ListReads.count {α β : Type} {read : α → Answer β → Prop} {xs : List α} {ys : List β}
+    (h : ListReads read xs (.Ok ys)) : ys.length = xs.length := by
+  induction xs generalizing ys with
+  | nil => cases h; rfl
+  | cons x xs ih => cases h with | readOne _ t => simp [ih t]
 
-theorem ListAnswer.unique {read : α → Answer β → Prop}
-    (single : ∀ x {a b}, read x a → read x b → a = b)
-    {items initial a b} (h : ListAnswer read items initial a) (g : ListAnswer read items initial b) : a = b := by
+theorem ListReads.snoc {α β : Type} {read : α → Answer β → Prop} {xs : List α} {ys : List β} {x : α} {y : β}
+    (before : ListReads read xs (.Ok ys)) (last : read x (.Ok y)) :
+    ListReads read (xs ++ [x]) (.Ok (ys ++ [y])) := by
+  induction xs generalizing ys with
+  | nil => cases before; exact .readOne last .empty
+  | cons a as ih => cases before with | readOne h t => exact .readOne h (ih t)
+
+theorem ListReads.fails {α β : Type} {read : α → Answer β → Prop} {xs rest : List α} {ys : List β} {x : α} {e}
+    (before : ListReads read xs (.Ok ys)) (last : read x (.Err e)) :
+    ListReads read (xs ++ x :: rest) (.Err e) := by
+  induction xs generalizing ys with
+  | nil => exact .stop last
+  | cons a as ih => cases before with | readOne h t => exact .badTail h (ih t)
+
+/-- Every occurrence in order, or the refusal of the first that has one. -/
+def Each {α β : Type} (read : α → Answer β → Prop) (items : List α) : Answer (Vec β) → Prop
+  | .Ok all => ListReads read items (.Ok all.val)
+  | .Err e => ListReads read items (.Err e)
+
+theorem sole_each {α β : Type} {read : α → Answer β → Prop} (single : ∀ x, Sole (read x)) (items : List α) :
+    Sole (Each read items) := by
+  intro a b h g
   cases a <;> cases b
-  · obtain ⟨xs, readA, xsEq⟩ := h
-    obtain ⟨ys, readB, ysEq⟩ := g
-    have eq := core.result.Result.Ok.inj (readA.unique single readB)
-    exact congrArg core.result.Result.Ok (Slice.val_inj (xsEq.trans (eq ▸ ysEq).symm))
-  · obtain ⟨_, readA, _⟩ := h; cases readA.unique single g
-  · obtain ⟨_, readB, _⟩ := g; cases readB.unique single h
-  · exact congrArg core.result.Result.Err (core.result.Result.Err.inj (ListReads.unique single h g))
+  · exact congrArg core.result.Result.Ok (Slice.val_inj (core.result.Result.Ok.inj
+      (ListReads.unique (fun x => single x _ _) h g)))
+  · cases ListReads.unique (fun x => single x _ _) h g
+  · cases ListReads.unique (fun x => single x _ _) h g
+  · exact congrArg core.result.Result.Err (core.result.Result.Err.inj
+      (ListReads.unique (fun x => single x _ _) h g))
 
-private theorem appended_list {read : α → Answer β → Prop} {x : α} {xs : List α} {v : β}
-    (head : read x (.Ok v)) {before : List β} {answer : Answer (Vec β)}
-    (found : ListAnswer read xs (before ++ [v]) answer) :
-    ListAnswer read (x :: xs) before answer := by
-  cases answer with
-  | Err => exact .badTail head found
-  | Ok out =>
-    obtain ⟨tail, reading, values⟩ := found
-    exact ⟨v :: tail, .readOne head reading, by simpa [List.append_assoc] using values⟩
-
-def AnchorsRead (raw : List (Vec Std.U8)) :=
-  ListAnswer (fun v => AnchorReads v.val) raw []
-
-private abbrev one : Std.Usize := ⟨1, by decide⟩
-
-private theorem anchor_list_runs (raw : ByteVectors) (i : Std.Usize) (out : Names)
-    (inside : i.val ≤ raw.val.length) (fits : out.val.length ≤ i.val) :
-    ∃ steps r, steps ≤ raw.val.length - i.val + 1 ∧
-      Runs (fun (acc, k) => context.codec.decode_anchors_list_loop.body raw acc k)
-        (out, i) steps (.ok r) ∧ ListAnswer (fun v : Vec Std.U8 => AnchorReads v.val) (raw.val.drop i.val) out.val r := by
+/-- The loop every repeated field is read with. -/
+theorem each_total {β γ : Type} (raw : ByteVectors) {read : Vec Std.U8 → Answer β → Prop}
+    (single : Vec Std.U8 → Result (Answer β)) (reads : ∀ v, Runs1 (single v) (read v))
+    {body : Vec β × Std.Usize → Result (ControlFlow (Vec β × Std.Usize) (Answer γ))} (finish : Vec β → γ)
+    (stop : ∀ acc i, raw.val.length ≤ i.val → body (acc, i) = .ok (.done (.Ok (finish acc))))
+    (turn : ∀ acc i v, raw.val[i.val]? = some v → body (acc, i) = (do
+      let r ← single v
+      match r with
+      | .Ok b => do
+        let next ← alloc.vec.Vec.push acc b
+        let j ← i + (⟨1, by decide⟩ : Std.Usize)
+        .ok (.cont (next, j))
+      | .Err e => .ok (.done (.Err e)))) :
+    Runs1 (loop body (Vec.new β, (⟨0, by decide⟩ : Std.Usize)))
+      (Then (Each read raw.val) fun all r => r = .Ok (finish all)) := by
   have bound := raw.bound
-  by_cases more : i.val < raw.val.length
-  · let rawAnchor := raw.val[i.val]
-    obtain ⟨w, found, spec⟩ := total (anchor_spec rawAnchor) trivial
-    have idx := Slice.index_usize_of_lt raw i more
-    have suffix : raw.val.drop i.val = rawAnchor :: raw.val.drop (i.val + 1) := List.drop_eq_getElem_cons more
-    cases w with
-    | Err err =>
-      refine ⟨1, .Err err, by omega, .done ?_, ?_⟩
-      · simp [context.codec.decode_anchors_list_loop.body, show i < Slice.len raw by change i.val < (Slice.len raw).val; simpa using more,
-          idx, found, rawAnchor, Vec.deref, core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
-        rfl
-      · rw [suffix]; exact .stop spec
-    | Ok anchor =>
-      have room : i.val + 1 < UScalarTy.Usize.size := by omega
-      let next : Std.Usize := ⟨i.val + 1, room⟩
-      let extended : Names := ⟨out.val ++ [anchor], by simp; omega⟩
-      have pushed : alloc.vec.Vec.push out anchor = .ok extended :=
-        alloc.vec.Vec.push_eq_ok_iff.mpr rfl
-      obtain ⟨steps, r, count, run, meaning⟩ := anchor_list_runs raw next extended
-        (by dsimp [next]; omega) (by simp [extended, next]; omega)
-      refine ⟨steps + 1, r, by dsimp [next] at count; omega, .cont ?_ run, ?_⟩
-      · simp [context.codec.decode_anchors_list_loop.body, show i < Slice.len raw by change i.val < (Slice.len raw).val; simpa using more,
-          idx, found, rawAnchor, Vec.deref, core.result.Result.Insts.CoreOpsTry.branch,
-          pushed, UScalar.add_of_lt i one room, next]
-      · rw [suffix]
-        exact appended_list (read := fun v : Vec Std.U8 => AnchorReads v.val) (x := rawAnchor) (before := out.val) spec meaning
-  · refine ⟨1, .Ok out, by omega, .done ?_, ?_⟩
-    · simp [context.codec.decode_anchors_list_loop.body, show ¬ i < Slice.len raw by change ¬ i.val < (Slice.len raw).val; simpa using more]
-    · rw [List.drop_eq_nil_iff.mpr (by omega)]
-      exact ⟨[], .empty, by simp⟩
-termination_by raw.val.length - i.val
-decreasing_by omega
-
-@[spec] theorem anchors_spec (raw : ByteVectors) :
-    ⦃⌜True⌝⦄ context.codec.decode_anchors_list raw
-    ⦃⇓ r => ⌜AnchorsRead raw.val r⌝⦄ := by
+  refine total (loop_total (body := body)
+    (fun s => ∃ pre rest, raw.val = pre ++ rest ∧ s.2.val = pre.length ∧ s.1.val.length = pre.length ∧
+      ListReads read pre (.Ok s.1.val))
+    (fun s => raw.val.length - s.2.val) _ ?_ (Vec.new β, (⟨0, by decide⟩ : Std.Usize))
+    ⟨[], raw.val, rfl, rfl, rfl, .empty⟩ (by change raw.val.length - 0 < UScalarTy.Usize.size - 0; omega)) trivial
+  rintro ⟨acc, i⟩ ⟨pre, rest, split, at_, count, inv⟩
+  dsimp only at at_ count inv
   refine total_iff.mpr fun _ => ?_
-  obtain ⟨steps, r, count, run, meaning⟩ := anchor_list_runs raw ⟨0, by decide⟩ (Vec.new _)
-    (by simp) (by simp)
-  refine ⟨r, ?_, meaning⟩
-  apply run.iterate_eq
-  have := raw.bound
-  simp only [LoopBound.steps] at *
-  grind
+  cases rest with
+  | nil =>
+    refine ⟨_, stop acc i (by rw [split, at_]; simp), ?_⟩
+    exact .ok (show Each read raw.val (.Ok acc) by rw [split, List.append_nil]; exact inv) rfl
+  | cons v rest =>
+    have here : raw.val[i.val]? = some v := by rw [split, at_]; simp
+    have long : raw.val.length = pre.length + (rest.length + 1) := by rw [split]; simp
+    obtain ⟨r, run, law⟩ := reads v
+    rw [turn acc i v here, run, bind_ok]
+    cases r with
+    | Err e => exact ⟨_, rfl, .err (show ListReads read raw.val (.Err e) by rw [split]; exact inv.fails law)⟩
+    | Ok b =>
+      dsimp only
+      rw [alloc.vec.Vec.push_of_lt acc b (by omega), bind_ok,
+        show i + (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val + 1, by omega⟩ from UScalar.add_eq_ok_iff.mpr rfl, bind_ok]
+      refine ⟨_, rfl, ⟨pre ++ [v], rest, by simp [split], by simp [at_], by simp [count], inv.snoc law⟩, ?_⟩
+      change raw.val.length - (i.val + 1) < raw.val.length - i.val
+      omega
 
-theorem anchors_exact (raw : ByteVectors) (r : Answer Names) :
-    context.codec.decode_anchors_list raw = .ok r ↔ AnchorsRead raw.val r := by
-  obtain ⟨r', eq, spec⟩ := total (anchors_spec raw) trivial
-  rw [eq, Result.ok.injEq]
-  refine ⟨fun h => h ▸ spec, ?_⟩
-  intro other
-  exact ListAnswer.unique (read := fun v : Vec Std.U8 => AnchorReads v.val)
-    (fun _ {_ _} => AnchorReads.unique) spec other
+theorem list_total {β : Type} (raw : ByteVectors) {read : Vec Std.U8 → Answer β → Prop}
+    {single : Vec Std.U8 → Result (Answer β)} (reads : ∀ v, Runs1 (single v) (read v))
+    {body : Vec β × Std.Usize → Result (ControlFlow (Vec β × Std.Usize) (Answer (Vec β)))}
+    (stop : ∀ acc i, raw.val.length ≤ i.val → body (acc, i) = .ok (.done (.Ok acc)))
+    (turn : ∀ acc i v, raw.val[i.val]? = some v → body (acc, i) = (do
+      let r ← single v
+      match r with
+      | .Ok b => do
+        let next ← alloc.vec.Vec.push acc b
+        let j ← i + (⟨1, by decide⟩ : Std.Usize)
+        .ok (.cont (next, j))
+      | .Err e => .ok (.done (.Err e)))) :
+    Runs1 (loop body (Vec.new β, (⟨0, by decide⟩ : Std.Usize))) (Each read raw.val) := by
+  obtain ⟨r, run, law⟩ := each_total raw single reads (fun all => all) stop turn
+  refine ⟨r, run, ?_⟩
+  cases law with
+  | ok found same => cases same; exact found
+  | err failed => exact failed
 
 end AuthzProof.ContextWire

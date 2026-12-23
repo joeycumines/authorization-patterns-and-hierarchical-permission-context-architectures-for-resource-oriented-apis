@@ -45,10 +45,10 @@ structure WriterRoom (d : descriptor.Method) (cap : Nat) : Prop where
 /-- `judgment` is the independent writer contract. `apply` proves its
     soundness, completeness, and termination at the actual binder call.
     `bounds` exports the invariants consumed by reservation and validation. -/
-structure WriterLaw (m : request.Message) (d : descriptor.Method) (aliases : Slice alias.Alias)
+structure WriterLaw (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases)
     (cap : Nat) (judgment : WriterJudgment) : Prop where
   apply : ∀ state, WriterRoom d cap → BeforeWriter d cap state →
-    Gives Eq (request.apply_writer m d state.1 state.2 (alloc.vec.Vec.new _) (.Verified aliases))
+    Gives Eq (request.apply_writer m d state.1 state.2 (alloc.vec.Vec.new _) aliases)
       (judgment state)
   bounds : ∀ state out, BeforeWriter d cap state → judgment state out → AfterWriter d cap out
 

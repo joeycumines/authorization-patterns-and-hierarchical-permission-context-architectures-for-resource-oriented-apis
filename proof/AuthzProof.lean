@@ -77,3 +77,17 @@ public import AuthzProof.ContextWireServer
 public import AuthzProof.ClientExpandParts
 public import AuthzProof.ClientExpand
 public import AuthzProof.ClientDecoded
+public import AuthzProof.AdviceHistory
+public import AuthzProof.AdviceTarget
+public import AuthzProof.AdviceChecks
+public import AuthzProof.ClientTruth
+public import AuthzProof.AdviceTruth
+public import AuthzProof.Hintless
+public import AuthzProof.PlanAddresses
+public import AuthzProof.AliasRanges
+public import AuthzProof.AdviceOffer
+public import AuthzProof.AdviceDelivered
+public import AuthzProof.DeclaredMethods
+public import AuthzProof.KeyPatterns
+public import AuthzProof.AdviceEnforced
+public import AuthzProof.AdviceAgreed

@@ -138,7 +138,7 @@ private theorem root_canonical : Canonical PlanPlaces.RootName :=
 private theorem root_check_input {p : descriptor.Permission}
     (keyRoom : p.key.bytes.val.length ≤ Storage.userEnd) :
     Enforcement.CheckInput (RootCheck p) := by
-  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_⟩
+  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun⟩
   intro n eq
   cases eq
   exact root_canonical
@@ -148,7 +148,7 @@ private theorem unbound_check_input {p : descriptor.Permission} {t : descriptor.
     Enforcement.CheckInput
       ({ permission := p, target := t, reported := p.key, supplied := Str.ofBytes [],
          indirect := false, address := .Unbound } : request.Check) := by
-  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_⟩
+  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun⟩
   intro n eq
   cases eq
 

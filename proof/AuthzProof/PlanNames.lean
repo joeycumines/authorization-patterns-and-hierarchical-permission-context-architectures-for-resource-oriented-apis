@@ -1,6 +1,7 @@
 module
 public import AuthzProof.PlanPlaces
 public import AuthzProof.NameBytes
+public import Batteries.Data.List.Basic
 
 /-! Prefix lookup compares the caller's original segments and the segments
     after preceding lookups. It uses the earliest matching observation. -/
@@ -243,7 +244,7 @@ theorem spelling_weight (parts : List Str) :
   | nil => rfl
   | cons x xs ih =>
     rw [spelling_cons,weight_cons]
-    cases xs <;> simp at ih ⊢ <;> omega
+    cases xs <;> simp at ih ⊢; omega
 
 private theorem push_text (a b : Str)
     (room : a.bytes.val.length + b.bytes.val.length < UScalarTy.Usize.size) :
@@ -388,6 +389,81 @@ inductive Resolved (aliases : alias.Aliases) : List Str → alias.Resolution →
       appended.val = prior.segments.val ++ [s] →
       Step aliases (written ++ [s]) { prior with segments := appended } out →
       Resolved aliases (written ++ [s]) out
+
+/-- The literal segments a pattern opens with, up to its first variable. -/
+def leading : List domain.Atom → List Str
+  | .Literal w :: rest => w :: leading rest
+  | _ => []
+
+/-- Some name this long could be spelled where the pattern is: a legal segment for each of its atoms. -/
+def Shown (p : domain.Pattern) : Prop := ∃ segs : List Str,
+  List.Forall₂ (fun a s => Hierarchy.Describes a (NameFields.octets s) ∧ Segment s.bytes.val ∧ Utf8Valid s.bytes.val) p.atoms.val segs ∧
+    weight segs ≤ 65537
+
+/-- A pattern whose leading literals could be spelled at all. -/
+def Slim (p : domain.Pattern) : Prop := weight (leading p.atoms.val) < UScalarTy.Usize.size
+
+theorem Shown.slim {p} (h : Shown p) : Slim p := by
+  obtain ⟨segs, each, small⟩ := h
+  refine Nat.lt_of_le_of_lt (Nat.le_trans ?_ small) (by decide)
+  clear small
+  generalize p.atoms.val = atoms at each ⊢
+  induction each with
+  | nil => exact Nat.le_refl _
+  | @cons a s _ _ one _ ih =>
+    cases a with
+    | Id v => simp [leading]
+    | Literal w =>
+      have same : w.bytes.val.length = s.bytes.val.length := congrArg List.length one.1
+      simp only [leading, weight_cons]; omega
+
+/-- What was written with `-` for some variables is a name once each of them is given any one-letter ID. -/
+theorem narrowed_shown {wild ps ss} {q : domain.Pattern} (h : PlanPlaces.Narrowed wild ps ss q.atoms.val) (valid : ∀ s ∈ ss, Utf8Valid s.bytes.val)
+    (small : weight ss ≤ 65537) : Shown q := by
+  suffices ∀ qs, PlanPlaces.Narrowed wild ps ss qs → ∃ segs : List Str,
+      List.Forall₂ (fun a s => Hierarchy.Describes a (NameFields.octets s) ∧ Segment s.bytes.val ∧ Utf8Valid s.bytes.val) qs segs ∧ weight segs = weight ss by
+    obtain ⟨segs, each, same⟩ := this _ h
+    exact ⟨segs, each, same ▸ small⟩
+  clear h small
+  intro qs h
+  induction h with
+  | nil => exact ⟨[], .nil, rfl⟩
+  | @cons _ s _ _ _ _ one _ ih =>
+    obtain ⟨segs, each, same⟩ := ih fun s m => valid s (List.mem_cons_of_mem _ m)
+    have here := valid s List.mem_cons_self
+    cases one with
+    | openId _ =>
+      have letter : Segment (Str.ofBytes [97]).bytes.val := by
+        change Segment [⟨97, _⟩]
+        simp [Segment]
+      have text : Utf8Valid (Str.ofBytes [97]).bytes.val := .cons (.ascii (by decide)) .nil
+      exact ⟨Str.ofBytes [97] :: segs, .cons ⟨⟨letter, text⟩, letter, text⟩ each, by rw [weight_cons, weight_cons, same]; rfl⟩
+    | literal _ seg => exact ⟨s :: segs, .cons ⟨rfl, seg, here⟩ each, by rw [weight_cons, weight_cons, same]⟩
+    | id _ seg => exact ⟨s :: segs, .cons ⟨rfl, seg, here⟩ each, by rw [weight_cons, weight_cons, same]⟩
+
+/-- Narrowing keeps a literal only where the caller spelled it, so a range opens with no more than was written. -/
+theorem narrowed_leading {wild ps ss qs} (h : PlanPlaces.Narrowed wild ps ss qs) : weight (leading qs) ≤ weight ss := by
+  induction h with
+  | nil => exact Nat.le_refl _
+  | cons one _ ih => cases one <;> simp only [leading, weight_cons, weight_nil] <;> omega
+
+theorem split_weight (bytes : List Std.U8) : ((bytes.splitOn Slash).map fun s => s.length + 1).sum = bytes.length + 1 := by
+  have some_ : bytes.splitOn Slash ≠ [] := by simp
+  have joined : [Slash].intercalate (bytes.splitOn Slash) = bytes := List.intercalate_splitOn _
+  have count (xs : List (List Std.U8)) (h : xs ≠ []) : (xs.map fun s => s.length + 1).sum = ([Slash].intercalate xs).length + 1 := by
+    induction xs with
+    | nil => exact (h rfl).elim
+    | cons x xs ih =>
+      cases xs with
+      | nil => simp
+      | cons y ys =>
+        rw [List.map_cons, List.sum_cons, ih (by simp), List.intercalate_cons_cons]
+        simp only [List.length_append, List.length_singleton]; omega
+  rw [count _ some_, joined]
+
+theorem parts_weight {parts : List Str} {bytes : List Std.U8} (h : parts.map NameFields.octets = bytes.splitOn Slash) :
+    weight parts = bytes.length + 1 := by
+  rw [← split_weight, ← h, List.map_map]; rfl
 
 theorem length_le_weight (parts : List Str) : parts.length ≤ weight parts := by
   induction parts with

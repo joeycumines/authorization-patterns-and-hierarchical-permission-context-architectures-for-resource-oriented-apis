@@ -14,7 +14,7 @@ namespace AuthzProof.Binder
 open Gives
 
 abbrev BodyMeaning := descriptor.schema.Schema → descriptor.Method → Slice Std.U8 → request.Message → Prop
-abbrev MessagePlan := descriptor.Method → request.Message → Slice alias.Alias → request.Plan → Prop
+abbrev MessagePlan := descriptor.Method → request.Message → alias.Aliases → request.Plan → Prop
 
 def ReadsBody (json : BodyMeaning) (s : descriptor.schema.Schema) (d : descriptor.Method)
     (call : request.Call) : request.Message → Prop :=
@@ -27,11 +27,11 @@ def DecodedAs (reads : request.Message → Prop) : Option request.Message → Pr
   | none => ∀ m, ¬ reads m
 
 def PlanFor (text : TextRead) (plans : MessagePlan) (c : descriptor.Catalog) (d : descriptor.Method)
-    (m : request.Message) (aliases : Slice alias.Alias) (plan : request.Plan) : Prop :=
+    (m : request.Message) (aliases : alias.Aliases) (plan : request.Plan) : Prop :=
   ∃ base, plans d m aliases base ∧ Finalized text c d m base plan
 
-def BodyPlan (json : BodyMeaning) (text : TextRead) (plans : MessagePlan) : Enforcement.Binding :=
-  fun c d call aliases out =>
+def BodyPlan (json : BodyMeaning) (text : TextRead) (plans : MessagePlan) (c : descriptor.Catalog) (d : descriptor.Method) (call : request.Call)
+    (aliases : alias.Aliases) (out : Option request.Plan) : Prop :=
     match out with
     | none => ∀ m, ¬ ReadsBody json c.schema d call m
     | some plan => ∃ m, ReadsBody json c.schema d call m ∧ PlanFor text plans c d m aliases plan
@@ -55,11 +55,11 @@ theorem binary (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : S
     | some n => exact ⟨fun yes => (law n yes).elim, fun eq => by cases eq⟩
 
 private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (d : descriptor.Method)
-    (aliases : Slice alias.Alias) (text : TextRead) (plans : MessagePlan)
+    (aliases : alias.Aliases) (text : TextRead) (plans : MessagePlan)
     {reads : request.Message → Prop} {decode : Result (core.result.Result request.Message wire.DecodeError)}
     (decoded : Gives Enforcement.Decoded decode (DecodedAs reads))
     (bind : ∀ m, reads m →
-      Gives Eq (request.bind_message_with_aliases d m (.Verified aliases)) (plans d m aliases))
+      Gives Eq (request.bind_message_with_aliases d m aliases) (plans d m aliases))
     (read : ∀ m, reads m → ∀ a, d.address = some a → a.operation = .Create →
       ∀ r ∈ c.resources.val, r.resource_type = a.resource_type →
       ∀ path, IdField.NameOf r.noun path →
@@ -69,7 +69,7 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
       | .Continue m => do
-        let base ← request.bind_message_with_aliases d m (.Verified aliases)
+        let base ← request.bind_message_with_aliases d m aliases
         match d.address with
         | none => .ok (.Ok base)
         | some a => do
@@ -134,17 +134,17 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
           exact ⟨m, yes, base, (onlyBase _).mpr rfl, (onlyPlan _).mpr rfl⟩
 
 theorem bind_exact_between {c : descriptor.Catalog} (live : Resident c) (d : descriptor.Method)
-    (call : request.Call) (aliases : Slice alias.Alias)
+    (call : request.Call) (aliases : alias.Aliases)
     (json : BodyMeaning) (text : TextRead) (plans : MessagePlan)
     (jsonExact : call.encoding = .ProtoJson →
       Gives Enforcement.Decoded (request.json.decode c.schema d call.body) (DecodedAs (json c.schema d call.body)))
     (bind : ∀ m, ReadsBody json c.schema d call m →
-      Gives Eq (request.bind_message_with_aliases d m (.Verified aliases)) (plans d m aliases))
+      Gives Eq (request.bind_message_with_aliases d m aliases) (plans d m aliases))
     (read : ∀ m, ReadsBody json c.schema d call m → ∀ a, d.address = some a → a.operation = .Create →
       ∀ r ∈ c.resources.val, r.resource_type = a.resource_type →
       ∀ path, IdField.NameOf r.noun path →
         Gives Eq (request.row_string_or_empty m ⟨0, by decide⟩ path) (text m path)) :
-    Gives Enforcement.Decoded (request.bind_with_aliases c d call (.Verified aliases))
+    Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (BodyPlan json text plans c d call aliases) := by
   unfold request.bind_with_aliases BodyPlan ReadsBody at *
   cases h : call.encoding

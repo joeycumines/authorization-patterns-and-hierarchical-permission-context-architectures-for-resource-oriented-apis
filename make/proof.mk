@@ -38,7 +38,7 @@ PROOF_TARGETS ?= Generated AuthzProof Suite Suite.Catalog Suite.Etag $(addprefix
 PROOF_CHECK_DIR ?= $(PROOF_LAKE_DIR)/checks
 PROOF_CHECK_SUPPORT := ContextWireCheck
 PROOF_SUPPORT_OLEANS := $(addprefix $(PROOF_CHECK_DIR)/support/,$(addsuffix .olean,$(PROOF_CHECK_SUPPORT)))
-PROOF_CHECKS ?= ServerFlowCheck ListWidgetsCheck PublicationCheck DescriptorCheck \
+PROOF_CHECKS ?= ServerFlowCheck OfferCheck RootCheck GatewayCheck EvolutionCheck ReuseCheck ListWidgetsCheck PublicationCheck DescriptorCheck \
 	ClientHistoryCheck ContextWireCheck GroupStackCheck SuiteCatalogCheck \
 	SuiteEtagCheck SuiteReadCheck ProjectionCheck NameBoundaryCheck GetWidget ListWidgets \
 	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck \

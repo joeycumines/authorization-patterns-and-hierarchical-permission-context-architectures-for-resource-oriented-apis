@@ -62,7 +62,7 @@ theorem call_binding {i : FromDescriptors.Installation} {call : request.Call} {a
   constructor
   · intro _ d mem _ _ _
     obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
-    exact bind_full_exact facts live d mem call aliases input.targets paths named JsonBody
+    exact bind_full_exact facts live d mem call (.Verified aliases) input.targets paths named JsonBody
       (fun _ => json_exact c.schema d call.body) (sound d)
   · intro _ d mem eq _ _ p bound
     obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem

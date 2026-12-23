@@ -1,6 +1,7 @@
 module
 public import AuthzProof.PlanPlaces
 public import AuthzProof.NameBytes
+public import AuthzProof.PlanNames
 public import AuthzProof.CatalogRegisterMethodsKeys
 
 /-! Target projection operates on the address already obtained from the
@@ -21,7 +22,20 @@ theorem patternParent (p : domain.Pattern) : domain.Pattern.parent p = .ok (Patt
 def Real (a : request.Address) : Prop :=
   match a with
   | .Concrete n => Canonical n
+  | .Wildcard p => PlanNames.Shown p
   | _ => True
+
+private theorem prefixes {α β : Type} {R : α → β → Prop} {xs ys} (n : Nat) (h : List.Forall₂ R xs ys) : List.Forall₂ R (xs.take n) (ys.take n) := by
+  induction h generalizing n with
+  | nil => simp
+  | cons one _ ih =>
+    cases n with
+    | zero => exact .nil
+    | succ n => exact .cons one (ih n)
+
+theorem PatternParent.shown {p} (h : PlanNames.Shown p) : PlanNames.Shown (PatternParent p) := by
+  obtain ⟨segs, each, small⟩ := h
+  exact ⟨segs.take _, prefixes _ each, Nat.le_trans (PlanNames.weight_take_le ..) small⟩
 
 theorem Concrete.real {ps n a} (hn : Canonical n) (h : Concrete ps n a) : Real a := by
   unfold Concrete at h
@@ -33,6 +47,7 @@ theorem Located.real {b bytes a} (h : Located b bytes a) : Real a := by
   unfold Located at h
   split at h
   · subst a; trivial
+  rename_i short
   split at h
   · split at h
     · unfold RootParent at h
@@ -43,8 +58,10 @@ theorem Located.real {b bytes a} (h : Located b bytes a) : Real a := by
   split at h
   · obtain ⟨n,spelled,concrete⟩ := h
     exact Concrete.real (.inr ⟨_,spelled⟩) concrete
-  · obtain ⟨_,_,ranges⟩ := h
-    rcases ranges with ⟨_,_,_,_,rfl⟩ | ⟨rfl,_⟩ <;> trivial
+  · obtain ⟨parts,split_,ranges⟩ := h
+    rcases ranges with ⟨_,_,_,narrows,rfl⟩ | ⟨rfl,_⟩
+    · exact PlanNames.narrowed_shown narrows split_.2 (by rw [PlanNames.parts_weight split_.1]; omega)
+    · trivial
 
 def Projected (patterns : List domain.Pattern) (source out : request.Address) : Prop :=
   match source with
@@ -92,7 +109,7 @@ theorem parent_of_address_exact (source : request.Address) (patterns : Slice dom
     · refine ⟨.Unbound,?_,?_ ,trivial⟩
       · simp [request.parent_of_address,patternParent,Vec.is_empty,root]
       · simp [Projected,root]
-    · refine ⟨.Wildcard (PatternParent p),?_,?_,trivial⟩
+    · refine ⟨.Wildcard (PatternParent p),?_,?_,PatternParent.shown real⟩
       · simp [request.parent_of_address,patternParent,Vec.is_empty,root]
       · simp [Projected,root]
   | Missing ps =>

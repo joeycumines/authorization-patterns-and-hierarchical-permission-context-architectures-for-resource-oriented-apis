@@ -65,7 +65,7 @@ theorem items_each {α : Type} (tree : α → Tree) (xs : List α) :
 
 inductive Carries : Item → wire.Value → Prop
   | word (same : w.val = v) : Carries (.word v) (.Varint w)
-  | bytes (same : b.val = payload) : Carries (.bytes payload) (.Bytes b)
+  | bytes {p : Bytes} (same : b.val = p) : Carries (.bytes p) (.Bytes b)
   | message (spelled : Emits inner b.val) (size : b.val.length ≤ 4194304) : Carries (.message inner) (.Bytes b)
 
 def Carried (i : Nat × Item) (f : wire.Field) : Prop := f.number.val = i.1 ∧ Carries i.2 f.value
@@ -232,32 +232,28 @@ theorem twos_pos {z : Int} (pos : 0 < z) (small : z < 2 ^ 63) : twos z = z.toNat
 
 /-! ## Reading a tree's fields -/
 
-structure Sent (t : Tree) (fs : List wire.Field) : Prop where
-  carried : List.Forall₂ Carried (items t) fs
-  few : fs.length ≤ 4194304
+def Sent (t : Tree) (fs : Fields) : Prop := List.Forall₂ Carried (items t) fs
+
+/-- An encoder writes no groups, so every field it writes is a top-level one. -/
+theorem carried_outside {is : List (Nat × Item)} {fs : Fields} (h : List.Forall₂ Carried is fs) : outside 0 fs = fs := by
+  induction h with
+  | nil => rfl
+  | @cons i f is fs one _ ih =>
+    obtain ⟨n, v⟩ := f
+    obtain ⟨m, item⟩ := i
+    obtain ⟨_, carries⟩ := one
+    dsimp only at carries
+    cases carries <;> (change _ :: outside 0 fs = _; rw [ih])
+
+theorem read_flat {t : Tree} {bs : Bytes} (h : Emits t bs) (fit : Fit t) (total : bs.length ≤ 4194304) :
+    ∃ fs, FlatRead bs (.Ok fs) ∧ Sent t fs := by
+  obtain ⟨fs, framed, carried⟩ := emits_framed h fit total
+  exact ⟨fs.val, ⟨fs, framed, (carried_outside carried).symm⟩, carried⟩
 
 theorem read_back {α : Type} {law : FieldLaw α} {t : Tree} {bs : Bytes} {out : Answer α} (h : Emits t bs) (fit : Fit t)
     (total : bs.length ≤ 4194304) (inner : ∀ fs, Sent t fs → law fs out) : Message law bs out := by
-  obtain ⟨fs, framed, carried⟩ := emits_framed h fit total
-  exact .inl ⟨fs, framed, inner _ ⟨carried, Nat.le_trans framed.success_bounds.1 framed.success_bounds.2⟩⟩
-
-theorem selected {t : Tree} {fs : List wire.Field} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) :
-    List.Forall₂ Carries (pick n t) (occurrences (tag n fits) fs) := by
-  replace h := h.carried
-  unfold pick
-  generalize items t = is at h
-  induction h with
-  | nil => exact .nil
-  | @cons i f is fs one _ ih =>
-    obtain ⟨number, value⟩ := f
-    by_cases same : i.1 = n
-    · have : number = tag n fits := UScalar.val_inj (one.1.trans same)
-      subst this
-      rw [occurrences_hit, List.filter_cons_of_pos (by simpa using same)]
-      exact .cons one.2 ih
-    · have : number ≠ tag n fits := fun h => same (one.1.symm.trans (congrArg UScalar.val h))
-      rw [occurrences_skip this, List.filter_cons_of_neg (by simpa using same)]
-      exact ih
+  obtain ⟨fs, flat, sent⟩ := read_flat h fit total
+  exact .ok flat (inner fs sent)
 
 /-- What a length-delimited item looks like once decoded. -/
 def Held : Item → Vec Std.U8 → Prop
@@ -265,68 +261,117 @@ def Held : Item → Vec Std.U8 → Prop
   | .bytes p, b => b.val = p
   | .message inner, b => Emits inner b.val ∧ b.val.length ≤ 4194304
 
-theorem sent_many {t : Tree} {fs : List wire.Field} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size)
-    (plain : ∀ v, .word v ∉ pick n t) :
-    ∃ raw : ByteVectors, manyBytes n fits fs (.Ok raw) ∧ List.Forall₂ Held (pick n t) raw.val := by
-  have picked := selected h n fits
-  have few : (occurrences (tag n fits) fs).length ≤ 4194304 :=
-    Nat.le_trans (by simp [occurrences, List.length_filter_le]) h.few
-  have : ∃ out, ByteFields (occurrences (tag n fits) fs) (.Ok out) ∧ List.Forall₂ Held (pick n t) out := by
-    generalize occurrences (tag n fits) fs = vs at picked
-    generalize pick n t = is at picked plain
-    clear few
-    induction picked with
-    | nil => exact ⟨[], .empty, .nil⟩
-    | cons one _ ih =>
-      obtain ⟨out, reads, held⟩ := ih fun v m => plain v (by simp [m])
-      cases one with
-      | word => exact (plain _ List.mem_cons_self).elim
-      | bytes same => exact ⟨_, .append reads, .cons same held⟩
-      | message spelled size => exact ⟨_, .append reads, .cons ⟨spelled, size⟩ held⟩
-  obtain ⟨out, reads, held⟩ := this
-  have usize : 4194305 < UScalarTy.Usize.size := by decide
-  exact ⟨⟨out, by have := ByteFields.count reads; omega⟩, reads, held⟩
+theorem sent_many {t : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size)
+    (plain : ∀ v, .word v ∉ pick n t) : List.Forall₂ Held (pick n t) (payloads (tag n fits) fs) := by
+  unfold Sent at h
+  unfold pick at plain ⊢
+  generalize items t = is at h plain
+  induction h with
+  | nil => exact .nil
+  | @cons i f is fs one _ ih =>
+    obtain ⟨number, value⟩ := f
+    obtain ⟨num, carries⟩ := one
+    by_cases same : i.1 = n
+    · have hit : number = tag n fits := UScalar.val_inj (num.trans same)
+      rw [List.filter_cons_of_pos (by simpa using same), List.map_cons] at plain ⊢
+      have rest := ih fun v m => plain v (by simp [m])
+      cases carries' : i.2 with
+      | word v => exact (plain v (by simp [carries'])).elim
+      | bytes p =>
+        rw [carries'] at carries
+        cases carries with | bytes same =>
+        rw [payloads, List.filterMap_cons_some (by simp [payload, hit]; rfl)]
+        exact .cons same rest
+      | message inner =>
+        rw [carries'] at carries
+        cases carries with | message spelled size =>
+        rw [payloads, List.filterMap_cons_some (by simp [payload, hit]; rfl)]
+        exact .cons ⟨spelled, size⟩ rest
+    · have miss : number ≠ tag n fits := fun h => same (num.symm.trans (congrArg UScalar.val h))
+      rw [List.filter_cons_of_neg (by simpa using same)] at plain ⊢
+      rw [payloads, List.filterMap_cons_none (by simp [payload, miss])]
+      exact ih plain
 
-theorem sent_word {t : Tree} {fs : List wire.Field} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) {v : Nat}
-    (one : pick n t = [.word v] ∨ (v = 0 ∧ pick n t = [])) :
-    ∃ w, oneWord n fits fs (.Ok w) ∧ orZero w = v := by
-  have picked := selected h n fits
-  unfold oneWord
-  generalize occurrences (tag n fits) fs = vs at picked
+def wordOf : Item → Option Nat
+  | .word v => some v
+  | _ => none
+
+theorem sent_words {t : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) :
+    (fs.filterMap (word (tag n fits))).map (·.val) = (pick n t).filterMap wordOf := by
+  unfold Sent at h
+  unfold pick
+  generalize items t = is at h
+  induction h with
+  | nil => rfl
+  | @cons i f is fs one _ ih =>
+    obtain ⟨number, value⟩ := f
+    obtain ⟨num, carries⟩ := one
+    by_cases same : i.1 = n
+    · have hit : number = tag n fits := UScalar.val_inj (num.trans same)
+      rw [List.filter_cons_of_pos (by simpa using same), List.map_cons]
+      cases carries' : i.2 with
+      | word v =>
+        rw [carries'] at carries
+        cases carries with | word same =>
+        rw [List.filterMap_cons_some (by simp [word, hit]; rfl), List.filterMap_cons_some (f := wordOf) (a := .word v) (b := v) rfl, List.map_cons, ih, same]
+      | bytes | message =>
+        rw [carries'] at carries
+        cases carries
+        all_goals rw [List.filterMap_cons_none (by simp [word]), List.filterMap_cons_none rfl, ih]
+    · have miss : number ≠ tag n fits := fun h => same (num.symm.trans (congrArg UScalar.val h))
+      rw [List.filter_cons_of_neg (by simpa using same), List.filterMap_cons_none (by simp [word, miss]), ih]
+
+theorem sent_word {t : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) {v : Nat}
+    (one : pick n t = [.word v] ∨ (v = 0 ∧ pick n t = [])) : orZero (lastWord (tag n fits) fs) = v := by
+  have words := sent_words h n fits
+  unfold lastWord
+  generalize fs.filterMap (word (tag n fits)) = ws at words
   rcases one with one | ⟨rfl, none⟩
-  · rw [one] at picked
-    cases picked with | cons c rest =>
-    cases rest; cases c with | word same =>
-    exact ⟨some _, .first rfl .empty, same⟩
-  · rw [none] at picked
-    cases picked
-    exact ⟨.none, .empty, rfl⟩
+  · rw [one] at words
+    match ws, words with
+    | [w], words => exact List.head_eq_of_cons_eq words
+  · rw [none] at words
+    cases List.map_eq_nil_iff.mp words; rfl
+
+/-- One occurrence of an embedded message is read as that message. -/
+theorem sent_message {t inner : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) (missing)
+    (one : pick n t = [.message inner]) (fit : Fit inner) :
+    ∃ fs', Embedded missing (tag n fits) fs (.Ok fs') ∧ Sent inner fs' := by
+  have held := sent_many h n fits (by simp [one])
+  rw [one] at held
+  unfold Embedded
+  generalize payloads (tag n fits) fs = ps at held
+  cases held with | cons a b =>
+  cases b
+  obtain ⟨fs', flat, sent⟩ := read_flat a.1 fit a.2
+  exact ⟨fs', ⟨by simp, [fs'], .readOne flat .empty, by simp⟩, sent⟩
 
 /-- An empty string is not written, so it reads back as absent. -/
 def spoken (s : Str) : Option Str := if s.bytes.val = [] then none else some s
 
-theorem sent_text {t : Tree} {fs : List wire.Field} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) {s : Str}
+theorem sent_text {t : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) {s : Str}
     (one : pick n t = if s.bytes.val = [] then [] else [.bytes s.bytes.val]) (valid : Utf8Valid s.bytes.val) :
-    oneText n fits fs (.Ok (spoken s)) := by
-  have picked := selected h n fits
-  unfold oneText spoken
-  generalize occurrences (tag n fits) fs = vs at picked
+    TextOf (tag n fits) fs (.Ok (spoken s)) := by
+  have picked := sent_many h n fits (by rw [one]; split <;> simp)
+  unfold TextOf spoken
+  generalize payloads (tag n fits) fs = vs at picked
   rw [one] at picked
   split at picked
-  · rename_i e; rw [ite_eq_left e]; cases picked; exact .empty
+  · rename_i e; rw [ite_eq_left e]; cases picked; exact ⟨by simp, rfl⟩
   · rename_i e; rw [ite_eq_right e]
-    cases picked with | cons c rest =>
-    cases rest; cases c with | bytes same =>
-    refine .first ⟨?_, by rw [same]; exact valid⟩ .empty
-    exact Slice.val_inj same.symm
+    cases picked with | cons same rest =>
+    cases rest
+    have same : _ = s.bytes := Slice.val_inj same
+    subst same
+    exact ⟨by simpa using valid, rfl⟩
 
-theorem sent_blank {t : Tree} {fs : List wire.Field} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size)
-    (absent : pick n t = []) : oneText n fits fs (.Ok none) := by
-  have picked := selected h n fits
-  unfold oneText
-  generalize occurrences (tag n fits) fs = vs at picked
+theorem sent_blank {t : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size)
+    (absent : pick n t = []) : TextOf (tag n fits) fs (.Ok none) := by
+  have picked := sent_many h n fits (by simp [absent])
+  unfold TextOf
+  generalize payloads (tag n fits) fs = vs at picked
   rw [absent] at picked
-  cases picked; exact .empty
+  cases picked; exact ⟨by simp, rfl⟩
 
 theorem string_ext {a b : Str} (h : a.bytes.val = b.bytes.val) : a = b := by
   cases a; cases b; exact congrArg Str.mk (Slice.val_inj h)
@@ -385,114 +430,82 @@ theorem anchor_fit (n : name.Name) : Fit (anchorTree n) := by
   · exact fit_message _ (by decide) (by decide)
   · exact fit_text _ (by decide) (by decide)
 
-theorem root_held {raw : List (Vec Std.U8)} (h : List.Forall₂ Held [.message .nil] raw) : ∃ r, raw = [r] ∧ r.val = [] := by
-  cases h with | cons a b =>
-  cases b
-  refine ⟨_, rfl, ?_⟩
-  have empty := a.1
-  generalize Slice.val _ = l at empty
-  cases empty; rfl
-
-theorem anchor_trip {n : name.Name} (ok : Canonical n) (bs : Bytes) (h : Emits (anchorTree n) bs) (total : bs.length ≤ 4194304) :
-    AnchorReads bs (.Ok n) := by
-  obtain ⟨fs, framed, carried⟩ := emits_framed h (anchor_fit n) total
-  have sent : Sent _ fs.val := ⟨carried, Nat.le_trans framed.success_bounds.1 framed.success_bounds.2⟩
-  refine .inl ⟨fs, framed, ?_⟩
-  by_cases root : n.segments.val = []
-  · have empty : n.path.bytes.val = [] := by
-      rcases ok with h | ⟨_, h⟩
-      · exact h.2
-      · exact (h.2.2.1 root).elim
-    rw [show anchorTree n = .message 1 .nil .nil by unfold anchorTree; rw [ite_eq_left root]] at sent
-    obtain ⟨roots, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [pick_message])
-    obtain ⟨names, r2, h2⟩ := sent_many sent 2 (by decide) (by simp [pick_message])
-    simp only [pick_message] at h1 h2
-    obtain ⟨r, one, bare⟩ := root_held h1
-    cases hn : names.val with
-    | cons _ _ => rw [hn] at h2; cases h2
-    | nil =>
-    refine .ok r1 (.ok r2 ?_)
-    rw [AnchorArms, one, hn]
-    simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.add_zero, ↓reduceIte]
-    refine ⟨r, by simp, ?_⟩
-    rw [ite_eq_left bare]
-    obtain ⟨path, segments⟩ := n
-    exact congrArg core.result.Result.Ok (show name.Name.mk path segments = rootName by
-      rw [string_ext (a := path) (b := Str.ofBytes []) empty, Slice.val_inj (s := segments) (t := Vec.new Str) root]; rfl)
-  · have named : Named n := ok.elim (fun h => (root h.1).elim) id
-    obtain ⟨full, spelled⟩ := named_text named
-    rw [show anchorTree n = text 2 n.path.bytes.val by unfold anchorTree; rw [ite_eq_right root]] at sent
-    obtain ⟨roots, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [pick_text])
-    obtain ⟨names, r2, h2⟩ := sent_many sent 2 (by decide) (by simp [pick_text, full])
-    simp only [pick_text, full] at h1 h2
-    cases hr : roots.val with
-    | cons _ _ => rw [hr] at h1; cases h1
-    | nil =>
-    refine .ok r1 (.ok r2 ?_)
-    cases h2' : names.val with
-    | nil => rw [h2'] at h2; cases h2
-    | cons v vs =>
-    rw [h2'] at h2
-    cases h2 with | cons a b =>
-    cases b
-    rw [AnchorArms, hr, h2']
-    simp only [List.length_cons, List.length_nil, Nat.zero_add, ↓reduceIte, Nat.zero_ne_one]
-    exact ⟨v, by simp, show Spells v.val n by rw [show v.val = _ from a]; exact spelled⟩
-
 theorem scope_fit (s : context.Scope) : Fit (scopeTree s) := by
   cases s
   · exact fit_message _ (by decide) (by decide)
   · exact fit_text _ (by decide) (by decide)
   · exact fit_text _ (by decide) (by decide)
 
+private theorem sent_single {t : Tree} {fs : Fields} {i} (h : Sent t fs) (one : items t = [i]) : ∃ f, fs = [f] ∧ Carried i f := by
+  unfold Sent at h
+  rw [one] at h
+  cases h with | cons a b => cases b; exact ⟨_, rfl, a⟩
+
+/-- A name written in an arm is the name read. -/
+private theorem arm_trip {collections : Bool} {n : name.Name} {number : Nat} {fs : Fields} (ok : Named n) (resource : Bool)
+    (which : number = if resource then 2 else 3) (declared : number = 2 ∨ (number = 3 ∧ collections = true))
+    (sent : Sent (text number n.path.bytes.val) fs) : TargetReads collections fs (.Ok (armScope resource n)) := by
+  obtain ⟨full, spelled⟩ := named_text ok
+  obtain ⟨⟨m, v⟩, rfl, num, carries⟩ := sent_single sent (i := (number, .bytes n.path.bytes.val)) (by unfold text; rw [ite_eq_right full]; rfl)
+  dsimp only at num carries
+  cases carries with | bytes same =>
+  rename_i b
+  have one : arm collections ⟨m, .Bytes b⟩ = some (number, b) := by
+    simp only [arm, num]; exact ite_eq_left (.inr declared)
+  have other : number ≠ 1 := by omega
+  have last : Settled [Chosen.named resource ⟨b⟩].getLast? (.Ok (armScope resource n)) :=
+    ⟨n, by rw [show (Str.mk b).bytes.val = _ from same]; exact spelled, rfl⟩
+  refine .ok (a := [Chosen.named resource ⟨b⟩]) ?_ last
+  rw [List.filterMap_cons_some one]
+  refine .readOne ⟨other, ?_, rfl, by rw [same]; exact spelled.2.1⟩ .empty
+  rw [which]; cases resource <;> rfl
+
+theorem target_trip {collections : Bool} {s : context.Scope} (ok : ScopeSendable s) (declared : collections = true ∨ ∀ n, s ≠ .Collection n)
+    {fs : Fields} (sent : Sent (scopeTree s) fs) : TargetReads collections fs (.Ok s) := by
+  cases s with
+  | Root =>
+    obtain ⟨⟨m, v⟩, rfl, num, carries⟩ := sent_single sent (i := (1, .message .nil)) rfl
+    dsimp only at num carries
+    cases carries with | message spelled size =>
+    rename_i b
+    have one : arm collections ⟨m, .Bytes b⟩ = some (1, b) := by simp [arm, num]
+    obtain ⟨raw, framed, _⟩ := emits_framed spelled fit_nil size
+    have last : Settled [Chosen.root].getLast? (.Ok .Root) := rfl
+    refine .ok (a := [Chosen.root]) ?_ last
+    rw [List.filterMap_cons_some one]
+    exact .readOne ⟨rfl, raw, framed⟩ .empty
+  | Resource n => exact arm_trip ok true rfl (.inl rfl) sent
+  | Collection n => exact arm_trip ok false rfl (.inr ⟨rfl, declared.resolve_right fun h => h n rfl⟩) sent
+
+theorem scope_trip {s : context.Scope} (ok : ScopeSendable s) (bs : Bytes) (h : Emits (scopeTree s) bs)
+    (total : bs.length ≤ 4194304) : ScopeReads bs (.Ok s) :=
+  read_back h (scope_fit s) total fun _ sent => target_trip ok (.inl rfl) sent
+
+theorem anchor_sent {n : name.Name} (ok : Canonical n) {fs : Fields} (sent : Sent (anchorTree n) fs) : AnchorLaw fs (.Ok n) := by
+  by_cases root : n.segments.val = []
+  · have empty : n.path.bytes.val = [] := by
+      rcases ok with h | ⟨_, h⟩
+      · exact h.2
+      · exact (h.2.2.1 root).elim
+    rw [show anchorTree n = scopeTree .Root by unfold anchorTree; rw [ite_eq_left root]; rfl] at sent
+    refine .ok (target_trip (s := .Root) trivial (.inr (by simp)) sent) ?_
+    obtain ⟨path, segments⟩ := n
+    exact congrArg core.result.Result.Ok (show name.Name.mk path segments = rootName by
+      rw [string_ext (a := path) (b := Str.ofBytes []) empty, Slice.val_inj (s := segments) (t := Vec.new Str) root]; rfl)
+  · have named : Named n := ok.elim (fun h => (root h.1).elim) id
+    rw [show anchorTree n = scopeTree (.Resource n) by unfold anchorTree; rw [ite_eq_right root]; rfl] at sent
+    exact .ok (target_trip (s := .Resource n) named (.inr (by simp)) sent) rfl
+
+theorem anchor_trip {n : name.Name} (ok : Canonical n) (bs : Bytes) (h : Emits (anchorTree n) bs) (total : bs.length ≤ 4194304) :
+    AnchorReads bs (.Ok n) := read_back h (anchor_fit n) total fun _ sent => anchor_sent ok sent
+
 theorem held_length {is : List Item} {raw : List (Vec Std.U8)} (h : List.Forall₂ Held is raw) : raw.length = is.length := by
   induction h with
   | nil => rfl
   | cons _ _ ih => simp [ih]
 
-theorem held_none {raw : ByteVectors} (h : List.Forall₂ Held [] raw.val) : raw.val = [] := by
-  generalize raw.val = l at h; cases h; rfl
-
-theorem scope_trip {s : context.Scope} (ok : ScopeSendable s) (bs : Bytes) (h : Emits (scopeTree s) bs)
-    (total : bs.length ≤ 4194304) : ScopeReads bs (.Ok s) := by
-  refine read_back h (scope_fit s) total fun fs sent => ?_
-  have blank := sent_blank sent
-  cases s with
-  | Root =>
-    obtain ⟨roots, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [scopeTree, pick_message])
-    simp only [scopeTree, pick_message] at h1
-    obtain ⟨r, one, bare⟩ := root_held h1
-    refine .ok r1 (.ok (blank 2 _ rfl) (.ok (blank 3 _ rfl) ?_))
-    unfold ScopeArms
-    rw [one]
-    exact (ite_eq_left bare).symm
-  | Resource n =>
-    obtain ⟨full, spelled⟩ := named_text ok
-    obtain ⟨roots, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [scopeTree, pick_text])
-    simp only [scopeTree, pick_text] at h1
-    have two := sent_text (s := n.path) sent 2 (by decide) (by simp [scopeTree, pick_text]) spelled.2.1
-    rw [spoken, ite_eq_right full] at two
-    refine .ok r1 (.ok two (.ok (blank 3 _ (by simp [scopeTree, pick_text])) ?_))
-    unfold ScopeArms
-    rw [held_none h1]
-    exact ⟨n, spelled, rfl⟩
-  | Collection n =>
-    obtain ⟨full, spelled⟩ := named_text ok
-    obtain ⟨roots, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [scopeTree, pick_text])
-    simp only [scopeTree, pick_text] at h1
-    have two := sent_text (s := n.path) sent 3 (by decide) (by simp [scopeTree, pick_text]) spelled.2.1
-    rw [spoken, ite_eq_right full] at two
-    refine .ok r1 (.ok (blank 2 _ (by simp [scopeTree, pick_text])) (.ok two ?_))
-    unfold ScopeArms
-    rw [held_none h1]
-    exact ⟨n, spelled, rfl⟩
-
-theorem held_one {i : Item} {raw : ByteVectors} (h : List.Forall₂ Held [i] raw.val) : ∃ v, raw.val = [v] ∧ Held i v := by
-  generalize raw.val = l at h
-  cases h with | cons a b => cases b; exact ⟨_, rfl, a⟩
-
-theorem sent_flag {t : Tree} {fs : List wire.Field} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) {v : Nat}
-    (one : pick n t = if v = 0 then [] else [.word v]) : ∃ w, oneWord n fits fs (.Ok w) ∧ orZero w = v := by
+theorem sent_flag {t : Tree} {fs : Fields} (h : Sent t fs) (n : Nat) (fits : n < UScalarTy.U32.size) {v : Nat}
+    (one : pick n t = if v = 0 then [] else [.word v]) : orZero (lastWord (tag n fits) fs) = v := by
   refine sent_word h n fits ?_
   by_cases z : v = 0
   · exact .inr ⟨z, by rw [one, ite_eq_left z]⟩
@@ -523,15 +536,12 @@ theorem claim_trip {g : context.Group} (ok : ClaimSendable g) (bs : Bytes) (h : 
     simp [claimTree, pick_append, pick_within, pick_flag, pick_each]
   have p4 : pick 4 (claimTree g) = g.holes.val.map fun x => .message (scopeTree x) := by
     simp [claimTree, pick_append, pick_within, pick_flag, pick_each]
-  obtain ⟨scopes, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [p1])
-  obtain ⟨set, r2, h2⟩ := sent_flag sent 2 (by decide) p2
-  obtain ⟨kind, r3, h3⟩ := sent_flag sent 3 (by decide) p3
-  obtain ⟨holes, r4, h4⟩ := sent_many sent 4 (by decide) (by simp [p4])
-  rw [p1] at h1; rw [p4] at h4
-  obtain ⟨v, one, spelled, size⟩ := held_one h1
-  exact .ok r1 (.ok (a := v) one (.ok (scope_trip ok.scope _ spelled size) (.ok r2 (.ok (key_trip ok.key h2)
-    (.ok r3 (.ok (a := g.kind) h3.symm (.ok r4 (.ok (a := g.holes)
-      (held_each (read := ScopeReads) _ h4 fun x m => scope_trip (ok.holes x m)) rfl))))))))
+  obtain ⟨inner, r1, scope⟩ := sent_message sent 1 (by decide) .InvalidContext p1 (scope_fit _)
+  have h4 := sent_many sent 4 (by decide) (by simp [p4])
+  rw [p4] at h4
+  exact .ok r1 (.ok (target_trip ok.scope (.inl rfl) scope) (.ok (key_trip ok.key (sent_flag sent 2 (by decide) p2))
+    (.ok (a := g.kind) (sent_flag sent 3 (by decide) p3).symm (.ok (a := g.holes)
+      (held_each (read := ScopeReads) _ h4 fun x m => scope_trip (ok.holes x m)) rfl))))
 
 /-! ### Key sets -/
 
@@ -550,15 +560,14 @@ theorem key_set_trip {s : context.KeySet} (ok : KeySetSendable s) (bs : Bytes) (
     rw [keySetTree, pick_append, pick_flag, texts]; simp
   have p2 : pick 2 (keySetTree s) = s.keys.val.map fun k => .bytes k.bytes.val := by
     rw [keySetTree, pick_append, pick_flag, texts]; simp
-  obtain ⟨id, r1, h1⟩ := sent_flag sent 1 (by decide) p1
-  obtain ⟨keys, r2, h2⟩ := sent_many sent 2 (by decide) (by simp [p2])
+  have h2 := sent_many sent 2 (by decide) (by simp [p2])
   rw [p2] at h2
-  refine .ok r1 (.ok (key_trip ok.id h1) (.ok r2 (.ok (a := s.keys) ?_ rfl)))
-  change ListReads KeyText keys.val (.Ok s.keys.val)
+  refine .ok (key_trip ok.id (sent_flag sent 1 (by decide) p1)) (.ok (a := s.keys) ?_ rfl)
+  change ListReads KeyText _ (.Ok s.keys.val)
   have valid := fun k m => (ok.keys k m).2
-  generalize keys.val = raw at h2
+  generalize payloads _ fs = raw at h2 ⊢
   generalize s.keys.val = ks at h2 valid
-  clear p1 p2 r2 texts
+  clear p1 p2 texts
   induction ks generalizing raw with
   | nil => cases h2; exact .empty
   | cons k ks ih =>
@@ -571,17 +580,14 @@ theorem key_set_trip {s : context.KeySet} (ok : KeySetSendable s) (bs : Bytes) (
 theorem timestamp_fit (t : freshness.Timestamp) : Fit (timestampTree t) :=
   fit_append (fit_word (by decide) (by decide) (twos_lt _)) (fit_flag (by decide) (by decide) (Nat.lt_trans t.nanos.bound (by decide)))
 
-theorem expiry_trip {t : freshness.Timestamp} (ok : Time.Valid t) {out : Tree} {fs : List wire.Field} (sent : Sent out fs)
+theorem expiry_trip {t : freshness.Timestamp} (ok : Time.Valid t) {out : Tree} {fs : Fields} (sent : Sent out fs)
     (picked : pick 5 out = [.message (timestampTree t)]) : ExpiryLaw fs (.Ok t) := by
-  obtain ⟨all, r1, h1⟩ := sent_many sent 5 (by decide) (by simp [picked])
-  rw [picked] at h1
-  obtain ⟨v, one, spelled, size⟩ := held_one h1
-  refine .ok r1 (.ok (a := v) one (read_back spelled (timestamp_fit t) size fun fs sent => ?_))
-  obtain ⟨s, r2, h2⟩ := sent_word (v := twos t.seconds.val) sent 1 (by decide)
+  obtain ⟨inner, r1, sent⟩ := sent_message sent 5 (by decide) .MalformedWire picked (timestamp_fit t)
+  have h2 := sent_word (v := twos t.seconds.val) sent 1 (by decide)
     (.inl (by simp [timestampTree, pick_append, pick_word, pick_flag]))
-  obtain ⟨n, r3, h3⟩ := sent_flag (v := t.nanos.val) sent 2 (by decide)
+  have h3 := sent_flag (v := t.nanos.val) sent 2 (by decide)
     (by simp [timestampTree, pick_append, pick_word, pick_flag])
-  refine .ok r2 (.ok r3 ⟨ok, ?_, h3.symm⟩)
+  refine .ok r1 ⟨ok, ?_, h3.symm⟩
   obtain ⟨low, high, _, _⟩ := ok
   rw [h2, BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat]
   unfold twos
@@ -620,8 +626,7 @@ theorem context_trip {c : context.Context} (ok : ContextSendable c) (taken : Tak
     (h : Emits (contextTree c) bs) (total : bs.length ≤ 4194304) :
     ∃ out, ContextReads bs taken (.Ok c, (taken.1 ++ [c.anchor], out)) ∧
       ∀ n ∈ out, n ∈ taken.2 ∨ n ∈ c.requested_anchors.val := by
-  obtain ⟨fs, framed, carried⟩ := emits_framed h (context_fit c) total
-  have sent : Sent _ fs.val := ⟨carried, Nat.le_trans framed.success_bounds.1 framed.success_bounds.2⟩
+  obtain ⟨fs, flat, sent⟩ := read_flat h (context_fit c) total
   have p1 : pick 1 (contextTree c) = [.message (anchorTree c.anchor)] := by
     simp [contextTree, pick_append, pick_within, pick_flag, pick_each]
   have p2 : pick 2 (contextTree c) = c.claims.val.map fun x => .message (claimTree x) := by
@@ -631,17 +636,16 @@ theorem context_trip {c : context.Context} (ok : ContextSendable c) (taken : Tak
     simp [contextTree, pick_append, pick_within, pick_flag, pick_each]
   have p4 : pick 4 (contextTree c) = c.requested_anchors.val.map fun x => .message (anchorTree x) := by
     simp [contextTree, pick_append, pick_within, pick_flag, pick_each]
-  obtain ⟨anchors, r1, h1⟩ := sent_many sent 1 (by decide) (by simp [p1])
-  obtain ⟨claims, r2, h2⟩ := sent_many sent 2 (by decide) (by simp [p2])
-  obtain ⟨omitted, r3, h3⟩ := sent_flag sent 3 (by decide) p3
-  obtain ⟨names, r4, h4⟩ := sent_many sent 4 (by decide) (by simp [p4])
-  rw [p1] at h1; rw [p2] at h2; rw [p4] at h4
-  obtain ⟨v, one, spelled, size⟩ := held_one h1
+  obtain ⟨inner, r1, anchor⟩ := sent_message sent 1 (by decide) .InvalidContext p1 (anchor_fit _)
+  have h2 := sent_many sent 2 (by decide) (by simp [p2])
+  have h3 := sent_flag sent 3 (by decide) p3
+  have h4 := sent_many sent 4 (by decide) (by simp [p4])
+  rw [p2] at h2; rw [p4] at h4
   obtain ⟨out, claimed, from_⟩ := claims_all (seen := taken.2) (own := []) fun n m => .inl (free' n m)
-  refine ⟨out, .inl ⟨fs, framed, .ok r1 (.ok (a := v) one (.ok (anchor_trip ok.anchor _ spelled size) (.inr ⟨free, ?_⟩)))⟩, from_⟩
-  refine .ok r4 (.ok (a := c.requested_anchors) (held_each (read := AnchorReads) _ h4 fun x m => anchor_trip (ok.requested x m)) ?_)
+  refine ⟨out, .ok flat (.ok r1 (.ok (anchor_sent ok.anchor anchor) (.inr ⟨free, ?_⟩))), from_⟩
+  refine .ok (a := c.requested_anchors) (held_each (read := AnchorReads) _ h4 fun x m => anchor_trip (ok.requested x m)) ?_
   refine ⟨.Ok (), out, claimed, ?_⟩
-  refine .ok r2 (.ok (a := c.claims) (held_each (read := ClaimReads) _ h2 fun x m => claim_trip (ok.claims x m)) (.ok r3 ?_))
+  refine .ok (a := c.claims) (held_each (read := ClaimReads) _ h2 fun x m => claim_trip (ok.claims x m)) ?_
   obtain ⟨anchor, requested, claims, omits⟩ := c
   dsimp only at h3 ⊢
   rw [h3]
@@ -709,10 +713,10 @@ theorem query_trip {q : context.Query} (ok : QuerySendable q) {out : Vec Std.U8}
     cases h : q.floor <;> simp [queryTree, h, pick_append, pick_text, pick_flag, pick_each, pick_nil]
   have r1 := sent_text sent 1 (by decide) p1 ok.service
   rw [spoken, ite_eq_right ok.named] at r1
-  obtain ⟨raw, r2, h2⟩ := sent_many sent 2 (by decide) (by simp [p2])
-  obtain ⟨word, r3, h3⟩ := sent_flag sent 3 (by decide) p3
+  have h2 := sent_many sent 2 (by decide) (by simp [p2])
+  have h3 := sent_flag sent 3 (by decide) p3
   rw [p2] at h2
-  have r4 : oneText 4 (by decide) fs (.Ok q.floor) := by
+  have r4 : TextOf (tag 4) fs (.Ok q.floor) := by
     cases h : q.floor with
     | none => exact sent_blank sent 4 (by decide) (by simp [queryTree, h, pick_append, pick_text, pick_flag, pick_each, pick_nil])
     | some f =>
@@ -720,9 +724,9 @@ theorem query_trip {q : context.Query} (ok : QuerySendable q) {out : Vec Std.U8}
       have := sent_text (s := f) sent 4 (by decide)
         (by simp [queryTree, h, pick_append, pick_text, pick_flag, pick_each]) valid
       rwa [spoken, ite_eq_right full] at this
-  have count : raw.val.length = q.anchors.val.length := by simpa using held_length h2
-  refine .ok r1 (.ok (a := q.service) rfl (.ok r2 (.ok (a := ()) (show raw.val.length ≤ 1024 by have := ok.few; omega)
-    (.ok (a := q.anchors) (held_each (read := AnchorReads) _ h2 fun x m => anchor_trip (ok.anchors x m)) (.ok r3 (.ok (a := q.maximum) ?_ (.ok r4 ?_)))))))
+  have count : (payloads (tag 2) fs).length = q.anchors.val.length := by simpa using held_length h2
+  refine .ok r1 (.ok (a := q.service) rfl (.ok (a := ()) (show _ ≤ 1024 by have := ok.few; omega)
+    (.ok (a := q.anchors) (held_each (read := AnchorReads) _ h2 fun x m => anchor_trip (ok.anchors x m)) (.ok (a := q.maximum) ?_ (.ok r4 ?_)))))
   · unfold MaximumOf; rw [h3]
     cases q.maximum <;> decide
   · refine ⟨ok.named, ok.some_, ok.distinct, ?_⟩
@@ -776,14 +780,14 @@ theorem response_trip {r : context.Response} (ok : ResponseSendable r) {out : Ve
     simp [responseTree, pick_append, pick_text, pick_flag, pick_each, pick_within]
   have p8 : pick 8 (responseTree r) = r.contexts.val.map fun x => .message (contextTree x) := by
     simp [responseTree, pick_append, pick_text, pick_flag, pick_each, pick_within]
-  obtain ⟨word, r6, h6⟩ := sent_flag sent 6 (by decide) p6
-  obtain ⟨sets, r7, h7⟩ := sent_many sent 7 (by decide) (by simp [p7])
-  obtain ⟨contexts, r8, h8⟩ := sent_many sent 8 (by decide) (by simp [p8])
+  have h6 := sent_flag sent 6 (by decide) p6
+  have h7 := sent_many sent 7 (by decide) (by simp [p7])
+  have h8 := sent_many sent 8 (by decide) (by simp [p8])
   rw [p7] at h7; rw [p8] at h8
   refine .ok (sent_text sent 1 _ p1 ok.service) (.ok (sent_text sent 2 _ p2 ok.etag) (.ok (sent_text sent 3 _ p3 ok.subject)
-    (.ok (sent_text sent 4 _ p4 ok.token) (.ok (expiry_trip ok.expires sent p5) (.ok r6 (.ok (a := r.profile) h6.symm (.ok r7
-      (.ok (a := r.key_sets) (held_each (read := KeySetReads) _ h7 fun x m => key_set_trip (ok.sets x m)) (.ok (a := ()) ok.table (.ok r8
-        (.ok (a := (r.contexts, (⟨0, by decide⟩ : Std.Usize))) (show ContextsRead _ _ (.Ok (r.contexts.val, 0)) from contexts_trip _ ok.contexts ok.apart ([], []) (by simp [Seen]) (by simp [Seen]) h8) ?_)))))))))))
+    (.ok (sent_text sent 4 _ p4 ok.token) (.ok (expiry_trip ok.expires sent p5) (.ok (a := r.profile) h6.symm
+      (.ok (a := r.key_sets) (held_each (read := KeySetReads) _ h7 fun x m => key_set_trip (ok.sets x m)) (.ok (a := ()) ok.table
+        (.ok (a := (r.contexts, (⟨0, by decide⟩ : Std.Usize))) (show ContextsRead _ _ (.Ok (r.contexts.val, 0)) from contexts_trip _ ok.contexts ok.apart ([], []) (by simp [Seen]) (by simp [Seen]) h8) ?_))))))))
   simp only [spoken_empty]
 
 end AuthzProof.ContextWire

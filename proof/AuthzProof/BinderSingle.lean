@@ -33,14 +33,14 @@ def TargetOf (resolve : NameRead) (m : request.Message) (d : descriptor.Method)
   | _, _ => out = none
 
 def SinglePlan (resolve : NameRead) (active : ActiveRequirement) (d : descriptor.Method) (m : request.Message)
-    (aliases : Slice alias.Alias) (plan : request.Plan) : Prop :=
+    (aliases : alias.Aliases) (plan : request.Plan) : Prop :=
   ∃ checks reported target allow validate,
-    Collected (RequirementFor resolve active m (.Verified aliases)) d.requirements.val InitialChecks
+    Collected (RequirementFor resolve active m aliases) d.requirements.val InitialChecks
       (checks, alloc.vec.Vec.new _) ∧
     (allow = true ↔ Flag m (Str.ofBytes [97,108,108,111,119,95,109,105,115,115,105,110,103]).bytes.val) ∧
     (validate = true ↔ Flag m (Str.ofBytes [118,97,108,105,100,97,116,101,95,111,110,108,121]).bytes.val) ∧
     Pick (allow = true ∧ Standard d .Update) (Reported d checks.val) (· = checks.val) reported.val ∧
-    TargetOf resolve m d (.Verified aliases) target ∧
+    TargetOf resolve m d aliases target ∧
     plan = ⟨reported, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _,
       none, target, none, false, allow, validate, false⟩
 
@@ -97,28 +97,28 @@ private theorem check_tail (d : descriptor.Method) (allow : Bool) (checks : allo
     · intro _
       exact (ret rfl).same fun o => ⟨Slice.val_inj, congrArg Slice.val⟩
 
-theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : Slice alias.Alias)
+theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : alias.Aliases)
     (single : Single d) (small : SchemaRules.SmallMethod d) (sound : Readable m)
     (resolve : NameRead) (active : ActiveRequirement)
     (activation : ∀ r ∈ d.requirements.val,
       Gives Eq (request.requirement_active m d r ⟨0, by decide⟩) (fun b => b = true ↔ active r))
     (requirementCheck : ∀ r ∈ d.requirements.val,
-      Gives Eq (request.collect_permission m r.binding r.permission (.Verified aliases))
-        (DirectCheck resolve m r.binding r.permission (.Verified aliases)))
+      Gives Eq (request.collect_permission m r.binding r.permission aliases)
+        (DirectCheck resolve m r.binding r.permission aliases))
     (targetCheck : ∀ a, d.address = some a → ∀ r, d.requirements.val.head? = some r →
-      Gives Eq (request.collect_permission m a.binding r.permission (.Verified aliases))
-        (DirectCheck resolve m a.binding r.permission (.Verified aliases))) :
-    Gives Eq (request.bind_message_with_aliases d m (.Verified aliases)) (SinglePlan resolve active d m aliases) := by
-  let step := RequirementFor resolve active m (.Verified aliases)
+      Gives Eq (request.collect_permission m a.binding r.permission aliases)
+        (DirectCheck resolve m a.binding r.permission aliases)) :
+    Gives Eq (request.bind_message_with_aliases d m aliases) (SinglePlan resolve active d m aliases) := by
+  let step := RequirementFor resolve active m aliases
   have few := small.1
-  have collect := collect_requirements d m (.Verified aliases) InitialChecks step
+  have collect := collect_requirements d m aliases InitialChecks step
     (fun k out => out.1.val.length ≤ k ∧ out.2 = alloc.vec.Vec.new _) ⟨by decide, rfl⟩
     (by
       intro k r atR before inv
       have mem := List.mem_of_getElem? atR
       have word : UScalarTy.Usize.size = 18446744073709551616 := rfl
       have kt := (List.getElem?_eq_some_iff.mp atR).1
-      refine ⟨requirement_operation m d r before (.Verified aliases) (single.requirements r mem) (activation r mem)
+      refine ⟨requirement_operation m d r before aliases (single.requirements r mem) (activation r mem)
         (fun _ => requirementCheck r mem) (by have := inv.1; omega), ?_⟩
       rintro out (⟨_, _, _, length, unchanged⟩ | ⟨_, rfl⟩)
       · rw [length, List.length_append, List.length_singleton, unchanged]
@@ -140,10 +140,10 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : Sli
   obtain ⟨allow, _, allowing, rfl, allowRule⟩ := flag m sound.tree allowName
   obtain ⟨validate, _, validating, rfl, validateRule⟩ := flag m sound.tree validateName
   obtain ⟨op, _, reporting, rfl, reportRule⟩ := check_tail d allow checks
-  obtain ⟨target, _, targetRun, rfl, targetRule⟩ := single_target resolve d m (.Verified aliases) single targetCheck
+  obtain ⟨target, _, targetRun, rfl, targetRule⟩ := single_target resolve d m aliases single targetCheck
   let expected : request.Plan :=
     ⟨op, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _, none, target, none, false, allow, validate, false⟩
-  have done : request.bind_message_with_aliases d m (.Verified aliases) = .ok expected := by
+  have done : request.bind_message_with_aliases d m aliases = .ok expected := by
     unfold request.bind_message_with_aliases
     unfold InitialChecks at run
     rw [run, bind_ok]
@@ -168,7 +168,7 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : Sli
     case' neg =>
       simp only [ite_eq_right canCreate] at reporting ⊢
       cases reporting
-    all_goals simp only [request.reserve_items, single.noBatch, bind_ok, no_items d m (.Verified aliases) single,
+    all_goals simp only [request.reserve_items, single.noBatch, bind_ok, no_items d m aliases single,
       request.is_empty_batch, Bool.false_eq_true, ite_false, request.batch_parent, request.batch_partial,
       alloc.string.String.new, targetRun]
     all_goals

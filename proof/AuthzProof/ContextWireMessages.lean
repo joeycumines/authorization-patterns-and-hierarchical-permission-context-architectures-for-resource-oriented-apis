@@ -54,9 +54,9 @@ theorem sole_present (text) : Sole (Present text) := by
   intro a b h g
   cases a <;> cases b <;> simp_all [Present]
 
-def Bounded (raw : ByteVectors) : Answer Unit → Prop
-  | .Ok () => raw.val.length ≤ 1024
-  | .Err e => e = .InvalidQuery ∧ 1024 < raw.val.length
+def Bounded (raw : List (Vec Std.U8)) : Answer Unit → Prop
+  | .Ok () => raw.length ≤ 1024
+  | .Err e => e = .InvalidQuery ∧ 1024 < raw.length
 
 theorem sole_bounded (raw) : Sole (Bounded raw) := by
   intro a b h g
@@ -68,9 +68,9 @@ def queryError : context.ContextError → context.ContextError
   | .InvalidContext => .InvalidQuery
   | e => e
 
-def QueryAnchors (raw : ByteVectors) : Answer Names → Prop
-  | .Ok all => Each (fun v : Vec Std.U8 => AnchorReads v.val) raw.val (.Ok all)
-  | .Err e => ∃ e', Each (fun v : Vec Std.U8 => AnchorReads v.val) raw.val (.Err e') ∧ e = queryError e'
+def QueryAnchors (raw : List (Vec Std.U8)) : Answer Names → Prop
+  | .Ok all => Each (fun v : Vec Std.U8 => AnchorReads v.val) raw (.Ok all)
+  | .Err e => ∃ e', Each (fun v : Vec Std.U8 => AnchorReads v.val) raw (.Err e') ∧ e = queryError e'
 
 theorem sole_anchors_each (raw : List (Vec Std.U8)) : Sole (Each (fun v : Vec Std.U8 => AnchorReads v.val) raw) :=
   sole_each (fun v : Vec Std.U8 => sole_anchor v.val) raw
@@ -79,25 +79,24 @@ theorem sole_query_anchors (raw) : Sole (QueryAnchors raw) := by
   intro a b h g
   cases a <;> cases b
   · exact sole_anchors_each _ _ _ h g
-  · obtain ⟨_, g, _⟩ := g; cases sole_anchors_each raw.val (.Ok _) _ h g
-  · obtain ⟨_, h, _⟩ := h; cases sole_anchors_each raw.val _ (.Ok _) h g
+  · obtain ⟨_, g, _⟩ := g; cases sole_anchors_each raw (.Ok _) _ h g
+  · obtain ⟨_, h, _⟩ := h; cases sole_anchors_each raw _ (.Ok _) h g
   · obtain ⟨_, h, rfl⟩ := h; obtain ⟨_, g, rfl⟩ := g
     cases sole_anchors_each _ _ _ h g; rfl
 
 def QueryFields : FieldLaw context.Query := fun fs =>
-  Then (oneText 1 (by decide) fs) fun text => Then (Present text) fun service =>
-    Then (manyBytes 2 (by decide) fs) fun raw => Then (Bounded raw) fun _ =>
-      Then (QueryAnchors raw) fun anchors => Then (oneWord 3 (by decide) fs) fun word =>
-        Then (MaximumOf word) fun maximum => Then (oneText 4 (by decide) fs) fun floor =>
-          QueryAnswer service anchors maximum floor
+  Then (TextOf (tag 1) fs) fun text => Then (Present text) fun service =>
+    Then (Bounded (payloads (tag 2) fs)) fun _ => Then (QueryAnchors (payloads (tag 2) fs)) fun anchors =>
+      Then (MaximumOf (lastWord (tag 3) fs)) fun maximum => Then (TextOf (tag 4) fs) fun floor =>
+        QueryAnswer service anchors maximum floor
 abbrev QueryReads := Sized (Message QueryFields)
 
 theorem sole_query_answer (s a m f) : Sole (QueryAnswer s a m f) := fun _ _ => QueryAnswer.unique
 
 theorem sole_query (bytes : Bytes) : Sole (QueryReads bytes) := sole_sized bytes (.message (fun fs =>
-  (sole_text 1 _ fs).stage fun _ => (sole_present _).stage fun _ => (sole_bytes 2 _ fs).stage fun _ =>
-    (sole_bounded _).stage fun _ => (sole_query_anchors _).stage fun _ => (sole_word 3 _ fs).stage fun _ =>
-      (sole_maximum _).stage fun _ => (sole_text 4 _ fs).stage fun _ => sole_query_answer _ _ _ _) _)
+  (sole_text _ fs).stage fun _ => (sole_present _).stage fun _ => (sole_bounded _).stage fun _ =>
+    (sole_query_anchors _).stage fun _ => (sole_maximum _).stage fun _ => (sole_text _ fs).stage fun _ =>
+      sole_query_answer _ _ _ _) _)
 
 theorem query_total (input : Slice Std.U8) :
     Runs1 (context.codec.Query.decode_protobuf input) (QueryReads input.val) := by
@@ -107,11 +106,14 @@ theorem query_total (input : Slice Std.U8) :
   dsimp only
   rw [ite_eq_right over]
   suffices h : Runs1 _ (Message QueryFields input.val) from h.imp fun _ ⟨e, l⟩ => ⟨e, .inr ⟨fits, l⟩⟩
-  rcases (frame_cases input).symm with ⟨e, decode, bad⟩ | ⟨fs, decode, framed, _⟩
-  · exact ⟨.Err .MalformedWire, by rw [decode]; rfl, .inr ⟨bad, rfl⟩⟩
-  refine message_ok framed ?_
+  obtain ⟨r, run, flat⟩ := flat_total input
+  rw [run, bind_ok]
+  cases r with
+  | Err e => exact stage_err flat rfl
+  | Ok fs =>
+  refine stage_ok flat ?_
   obtain ⟨text, r1, l1⟩ := string_total fs (tag 1)
-  rw [decode, bind_ok]
+  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only [Vec.deref_eq]
   rw [r1, bind_ok]
   cases text with
@@ -126,12 +128,8 @@ theorem query_total (input : Slice Std.U8) :
   obtain ⟨raw, r2, l2⟩ := bytes_total fs (tag 2)
   dsimp only
   rw [r2, bind_ok]
-  cases raw with
-  | Err e => exact stage_err l2 rfl
-  | Ok raw =>
-  refine stage_ok l2 ?_
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
+  change Runs1 _ (Then (Bounded (payloads (tag 2) fs.val)) fun _ => Then (QueryAnchors (payloads (tag 2) fs.val)) _)
+  rw [← l2]
   have count : (alloc.vec.Vec.len raw > (⟨1024, by decide⟩ : Std.Usize)) ↔ 1024 < raw.val.length := by
     change 1024 < raw.len.val ↔ _; rw [alloc.vec.Vec.len_val]
   by_cases many : alloc.vec.Vec.len raw > (⟨1024, by decide⟩ : Std.Usize)
@@ -144,16 +142,11 @@ theorem query_total (input : Slice Std.U8) :
     refine stage_err (e := queryError e) ⟨e, l3, rfl⟩ ?_
     cases e <;> rfl
   | Ok anchors =>
-  refine stage_ok (read := QueryAnchors raw) l3 ?_
-  obtain ⟨word, r4, l4⟩ := varint_total fs (tag 3)
+  refine stage_ok (read := QueryAnchors raw.val) l3 ?_
   dsimp only
-  rw [r4, bind_ok]
-  cases word with
-  | Err e => exact stage_err l4 rfl
-  | Ok word =>
-  refine stage_ok l4 ?_
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
+  rw [varint_total, bind_ok]
+  change Runs1 _ (Then (MaximumOf (lastWord (tag 3) fs.val)) _)
+  generalize lastWord (tag 3) fs.val = word
   obtain ⟨floor, r5, l5⟩ := string_total fs (tag 4)
   have finish : ∀ maximum, Runs1 (do
       let r5 ← context.codec.decode_string fs (tag 4)
@@ -163,7 +156,7 @@ theorem query_total (input : Slice Std.U8) :
       | .Break residual =>
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual context.Query (core.convert.FromSame context.ContextError) residual :
         Result (Answer context.Query))
-      (Then (oneText 4 (by decide) fs.val) fun floor => QueryAnswer service anchors maximum floor) := by
+      (Then (TextOf (tag 4) fs.val) fun floor => QueryAnswer service anchors maximum floor) := by
     intro maximum
     rw [r5, bind_ok]
     cases floor with
@@ -215,8 +208,8 @@ theorem sole_profile (word) : Sole (ProfileOf word) := by
 /-- An absent string is empty. -/
 def orEmpty (text : Option Str) : Str := text.getD ⟨Vec.new Std.U8⟩
 
-def ContextsOf (raw : ByteVectors) (out : Answer (Vec context.Context × Std.Usize)) : Prop :=
-  ContextsRead raw.val ([], []) (plain out)
+def ContextsOf (raw : List (Vec Std.U8)) (out : Answer (Vec context.Context × Std.Usize)) : Prop :=
+  ContextsRead raw ([], []) (plain out)
 
 theorem sole_contexts_of (raw) : Sole (ContextsOf raw) := by
   intro a b h g
@@ -230,23 +223,20 @@ theorem sole_contexts_of (raw) : Sole (ContextsOf raw) := by
   · exact congrArg core.result.Result.Err (core.result.Result.Err.inj same)
 
 def ResponseFields : FieldLaw context.Response := fun fs =>
-  Then (oneText 1 (by decide) fs) fun service => Then (oneText 2 (by decide) fs) fun etag =>
-  Then (oneText 3 (by decide) fs) fun subject => Then (oneText 4 (by decide) fs) fun token =>
-  Then (ExpiryLaw fs) fun expires => Then (oneWord 6 (by decide) fs) fun word =>
-  Then (ProfileOf word) fun profile => Then (manyBytes 7 (by decide) fs) fun rawSets =>
-  Then (Each (fun v : Vec Std.U8 => KeySetReads v.val) rawSets.val) fun sets =>
-  Then (TableChecked sets.val) fun _ => Then (manyBytes 8 (by decide) fs) fun rawContexts =>
-  Then (ContextsOf rawContexts) fun contexts r =>
+  Then (TextOf (tag 1) fs) fun service => Then (TextOf (tag 2) fs) fun etag =>
+  Then (TextOf (tag 3) fs) fun subject => Then (TextOf (tag 4) fs) fun token =>
+  Then (ExpiryLaw fs) fun expires => Then (ProfileOf (lastWord (tag 6) fs)) fun profile =>
+  Then (Each (fun v : Vec Std.U8 => KeySetReads v.val) (payloads (tag 7) fs)) fun sets =>
+  Then (TableChecked sets.val) fun _ => Then (ContextsOf (payloads (tag 8) fs)) fun contexts r =>
     r = .Ok ⟨⟨orEmpty service, orEmpty etag, orEmpty subject, orEmpty token, expires⟩, profile, sets,
       contexts.1, contexts.2⟩
 abbrev ResponseReads := Sized (Message ResponseFields)
 
 theorem sole_response (bytes : Bytes) : Sole (ResponseReads bytes) := sole_sized bytes (.message (fun fs =>
-  (sole_text 1 _ fs).stage fun _ => (sole_text 2 _ fs).stage fun _ => (sole_text 3 _ fs).stage fun _ =>
-  (sole_text 4 _ fs).stage fun _ => (sole_expiry fs).stage fun _ => (sole_word 6 _ fs).stage fun _ =>
-  (sole_profile _).stage fun _ => (sole_bytes 7 _ fs).stage fun _ =>
+  (sole_text _ fs).stage fun _ => (sole_text _ fs).stage fun _ => (sole_text _ fs).stage fun _ =>
+  (sole_text _ fs).stage fun _ => (sole_expiry fs).stage fun _ => (sole_profile _).stage fun _ =>
   (sole_each (fun v : Vec Std.U8 => sole_key_set v.val) _).stage fun _ => (sole_table _).stage fun _ =>
-  (sole_bytes 8 _ fs).stage fun _ => (sole_contexts_of _).stage fun _ => sole_eq _) _)
+  (sole_contexts_of _).stage fun _ => sole_eq _) _)
 
 private theorem text_step {α : Type} {k : Str → Result α} {law : α → Prop} (text : Option Str)
     (h : Runs1 (k (orEmpty text)) law) :
@@ -267,32 +257,22 @@ private theorem word_step {α : Type} {k : Std.U64 → Result α} {law : α → 
 /-- What follows the scalar fields. The translation repeats it per profile. -/
 private theorem tables_total (fs : Vec wire.Field) (small : fs.val.length ≤ 4194304) (stamp : context.Stamp) (profile : context.Profile) :
     Runs1 (do
-      let r7 ← context.codec.decode_bytes fs (tag 7)
-      let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r7
-      match cf6 with
-      | .Continue val6 => do
-        let r8 ← context.codec.decode_key_sets_list val6
-        let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r8
-        match cf7 with
-        | .Continue val7 => do
-          let r9 ← context.codec.validate_response_key_sets val7
-          let cf8 ← core.result.Result.Insts.CoreOpsTry.branch r9
-          match cf8 with
-          | .Continue _ => do
-            let r10 ← context.codec.decode_bytes fs (tag 8)
-            let cf9 ← core.result.Result.Insts.CoreOpsTry.branch r10
-            match cf9 with
-            | .Continue val8 => do
-              let r11 ← context.codec.decode_contexts_list val8
-              let cf10 ← core.result.Result.Insts.CoreOpsTry.branch r11
-              match cf10 with
-              | .Continue val9 =>
-                let (contexts, discarded) := val9
-                .ok (.Ok ⟨stamp, profile, val7, contexts, discarded⟩)
-              | .Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual context.Response (core.convert.FromSame context.ContextError) residual
-            | .Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual context.Response (core.convert.FromSame context.ContextError) residual
+      let ks ← context.codec.decode_bytes fs (tag 7)
+      let r8 ← context.codec.decode_key_sets_list ks
+      let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r8
+      match cf7 with
+      | .Continue val7 => do
+        let r9 ← context.codec.validate_response_key_sets val7
+        let cf8 ← core.result.Result.Insts.CoreOpsTry.branch r9
+        match cf8 with
+        | .Continue _ => do
+          let cs ← context.codec.decode_bytes fs (tag 8)
+          let r11 ← context.codec.decode_contexts_list cs
+          let cf10 ← core.result.Result.Insts.CoreOpsTry.branch r11
+          match cf10 with
+          | .Continue val9 =>
+            let (contexts, discarded) := val9
+            .ok (.Ok ⟨stamp, profile, val7, contexts, discarded⟩)
           | .Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual context.Response (core.convert.FromSame context.ContextError) residual
         | .Break residual =>
@@ -300,20 +280,13 @@ private theorem tables_total (fs : Vec wire.Field) (small : fs.val.length ≤ 41
       | .Break residual =>
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual context.Response (core.convert.FromSame context.ContextError) residual :
       Result (Answer context.Response))
-    (Then (manyBytes 7 (by decide) fs.val) fun rawSets =>
-      Then (Each (fun v : Vec Std.U8 => KeySetReads v.val) rawSets.val) fun sets =>
-      Then (TableChecked sets.val) fun _ => Then (manyBytes 8 (by decide) fs.val) fun rawContexts =>
-      Then (ContextsOf rawContexts) fun contexts r => r = .Ok ⟨stamp, profile, sets, contexts.1, contexts.2⟩) := by
+    (Then (Each (fun v : Vec Std.U8 => KeySetReads v.val) (payloads (tag 7) fs.val)) fun sets =>
+      Then (TableChecked sets.val) fun _ => Then (ContextsOf (payloads (tag 8) fs.val)) fun contexts r =>
+        r = .Ok ⟨stamp, profile, sets, contexts.1, contexts.2⟩) := by
   obtain ⟨raw, r7, l7⟩ := bytes_total fs (tag 7)
-  rw [r7, bind_ok]
-  cases raw with
-  | Err e => exact stage_err l7 rfl
-  | Ok raw =>
-  refine stage_ok l7 ?_
   obtain ⟨sets, r8, l8⟩ := key_sets_total raw
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
-  rw [r8, bind_ok]
+  rw [r7, bind_ok, r8, bind_ok]
+  rw [l7] at l8
   cases sets with
   | Err e => exact stage_err l8 rfl
   | Ok sets =>
@@ -327,22 +300,16 @@ private theorem tables_total (fs : Vec wire.Field) (small : fs.val.length ≤ 41
   | Ok u =>
   refine stage_ok l9 ?_
   obtain ⟨raws, r10, l10⟩ := bytes_total fs (tag 8)
+  have few := payloads_length (tag 8) fs.val
+  obtain ⟨contexts, r11, l11⟩ := contexts_total raws (by rw [l10]; omega)
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only
-  rw [r10, bind_ok]
-  cases raws with
-  | Err e => exact stage_err l10 rfl
-  | Ok raws =>
-  refine stage_ok l10 ?_
-  obtain ⟨contexts, r11, l11⟩ := contexts_total raws (by
-    have := l10.count; change raws.val.length ≤ fs.val.length at this; omega)
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
-  rw [r11, bind_ok]
+  rw [r10, bind_ok, r11, bind_ok]
+  rw [l10] at l11
   cases contexts with
-  | Err e => exact stage_err (read := ContextsOf raws) l11 rfl
+  | Err e => exact stage_err (read := ContextsOf (payloads (tag 8) fs.val)) l11 rfl
   | Ok contexts =>
-  refine stage_ok (read := ContextsOf raws) l11 ?_
+  refine stage_ok (read := ContextsOf (payloads (tag 8) fs.val)) l11 ?_
   exact ⟨_, rfl, rfl⟩
 
 theorem response_total (input : Slice Std.U8) :
@@ -353,16 +320,19 @@ theorem response_total (input : Slice Std.U8) :
   dsimp only
   rw [ite_eq_right over]
   suffices h : Runs1 _ (Message ResponseFields input.val) from h.imp fun _ ⟨e, l⟩ => ⟨e, .inr ⟨fits, l⟩⟩
-  rcases (frame_cases input).symm with ⟨e, decode, bad⟩ | ⟨fs, decode, framed, small⟩
-  · exact ⟨.Err .MalformedWire, by rw [decode]; rfl, .inr ⟨bad, rfl⟩⟩
-  refine message_ok framed ?_
+  obtain ⟨r, run, flat⟩ := flat_total input
+  rw [run, bind_ok]
+  cases r with
+  | Err e => exact stage_err flat rfl
+  | Ok fs =>
+  refine stage_ok flat ?_
+  have small : fs.val.length ≤ 4194304 := FlatRead.small flat
   obtain ⟨service, r1, l1⟩ := string_total fs (tag 1)
   obtain ⟨etag, r2, l2⟩ := string_total fs (tag 2)
   obtain ⟨subject, r3, l3⟩ := string_total fs (tag 3)
   obtain ⟨token, r4, l4⟩ := string_total fs (tag 4)
-  obtain ⟨expires, r5, l5⟩ := expiry_total fs
-  obtain ⟨word, r6, l6⟩ := varint_total fs (tag 6)
-  rw [decode, bind_ok]
+  obtain ⟨expires, r5, l5⟩ := expiry_total fs small
+  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only [Vec.deref_eq]
   rw [r1, bind_ok]
   cases service with
@@ -403,13 +373,9 @@ theorem response_total (input : Slice Std.U8) :
   refine stage_ok l5 ?_
   rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   dsimp only
-  rw [r6, bind_ok]
-  cases word with
-  | Err e => exact stage_err l6 rfl
-  | Ok word =>
-  refine stage_ok l6 ?_
-  rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  dsimp only
+  rw [varint_total, bind_ok]
+  change Runs1 _ (Then (ProfileOf (lastWord (tag 6) fs.val)) _)
+  generalize lastWord (tag 6) fs.val = word
   refine word_step word fun v same => ?_
   obtain ⟨n, bound⟩ := v
   change n = _ at same

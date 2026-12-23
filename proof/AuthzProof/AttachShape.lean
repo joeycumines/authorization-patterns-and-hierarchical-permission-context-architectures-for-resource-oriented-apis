@@ -114,7 +114,7 @@ theorem attached_small {s svc rpc rs input output base m} (inputs : MethodInputs
     change writer = some w at e
     subst writer
     exact writer_small hw (inputs.shape size) inputs.fields
-      (Nat.le_trans (address_patterns (a := a) addr) size.2.2.2.2.1)
+      (address_patterns (a := a) addr size.2.2.2.2.1)
 
 #print axioms attach_gives
 #print axioms attached_small

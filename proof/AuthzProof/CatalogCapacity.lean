@@ -69,7 +69,7 @@ theorem methods_limit {bytes tags raw p ms advisory readers required locals entr
       cases same;simp [append])
   exact Nat.le_trans (by simpa using growth) le
 
-def SmallBinding (b : descriptor.Binding) : Prop := b.patterns.val.length ≤ 64
+def SmallBinding (b : descriptor.Binding) : Prop := Few b.patterns.val
 
 def SmallWriter (writer : descriptor.Writer) : Prop :=
   SmallBinding writer.binding ∧ (AllGuards writer.shape.messages.val).length ≤ 16777216 ∧
@@ -93,8 +93,8 @@ theorem method_charge_limit {m} (small : SmallMethod m) :
     MethodCost m ≤ 16777216 * 195 := by
   have reqs : (m.requirements.val.map RequirementCost).sum ≤ 16777216 * 65 := by
     refine Nat.le_trans (rate (n := 65) (fun req h => ?_)) (Nat.mul_le_mul_right 65 small.1)
-    have := small.2.1 req h
-    unfold SmallBinding at this; unfold RequirementCost;omega
+    have := (small.2.1 req h).1
+    unfold RequirementCost;omega
   have writer : WriterCost m ≤ 16777216 * 130 := by
     unfold WriterCost
     cases h : m.writer with
@@ -102,7 +102,7 @@ theorem method_charge_limit {m} (small : SmallMethod m) :
     | some w =>
       obtain ⟨binding,length,_⟩ := small.2.2 w h
       refine Nat.le_trans (rate (n := 130) (fun g _ => ?_)) (Nat.mul_le_mul_right 130 length)
-      unfold SmallBinding at binding; unfold GuardCost;omega
+      have := binding.1; unfold GuardCost;omega
   unfold MethodCost;omega
 
 theorem catalog_room {own : Vec Resource} {methods : MethodList}
@@ -121,16 +121,17 @@ theorem shape_guard_limit {s r sh} (fields : SchemaTotalBound.schemaFields s ≤
   have run := ((shape_gives valid).iff _).mpr built
   exact Nat.le_trans (guard_count _) (Nat.le_trans (ShapeBound.shape_members run) fields)
 
-theorem all_small {s ms advisory readers required locals entries explicit methods}
+/-- What every local and imported method satisfies, and an unreadable one too, every method of the roster does. -/
+theorem all_methods {P : descriptor.Method → Prop} (unknown : ∀ rpc path, P (UnknownMethod rpc path)) {s ms advisory readers required locals entries explicit methods}
     (localRead : MethodsOf s ms advisory readers (.Ok (required,locals,entries)))
     (resolved : Resolve s explicit advisory locals entries (.Ok methods))
     (localBound : ∀ svc ∈ s.services.val, ∀ req f, s.files.val[svc.file.val]? = some f →
       ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val, ∀ m,
-        RpcMeaning s readers svc req own rpc (.Ok m) → SmallMethod m)
-    (importedBound : ∀ e ∈ entries.val, ∀ m, ImportedMethod s explicit advisory e (.Ok m) → SmallMethod m) :
-    ∀ m ∈ methods.val, SmallMethod m := by
-  let Good := fun v : MethodList => ∀ m ∈ v.val, SmallMethod m
-  have extend {v : MethodList} {m w} (prior : Good v) (small : SmallMethod m)
+        RpcMeaning s readers svc req own rpc (.Ok m) → P m)
+    (importedBound : ∀ e ∈ entries.val, ∀ m, ImportedMethod s explicit advisory e (.Ok m) → P m) :
+    ∀ m ∈ methods.val, P m := by
+  let Good := fun v : MethodList => ∀ m ∈ v.val, P m
+  have extend {v : MethodList} {m w} (prior : Good v) (small : P m)
       (h : Adds v m Ok (.Ok w)) : Good w := by
     obtain ⟨_,eq,same⟩ := h; cases same
     intro x mem;rw [eq] at mem
@@ -162,7 +163,17 @@ theorem all_small {s ms advisory readers required locals entries explicit method
     | false => cases append
     | true =>
       obtain ⟨_,_,added⟩ := append
-      exact extend good (by simp [UnknownMethod,SmallMethod]) added
+      exact extend good (unknown _ _) added
+
+theorem all_small {s ms advisory readers required locals entries explicit methods}
+    (localRead : MethodsOf s ms advisory readers (.Ok (required,locals,entries)))
+    (resolved : Resolve s explicit advisory locals entries (.Ok methods))
+    (localBound : ∀ svc ∈ s.services.val, ∀ req f, s.files.val[svc.file.val]? = some f →
+      ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val, ∀ m,
+        RpcMeaning s readers svc req own rpc (.Ok m) → SmallMethod m)
+    (importedBound : ∀ e ∈ entries.val, ∀ m, ImportedMethod s explicit advisory e (.Ok m) → SmallMethod m) :
+    ∀ m ∈ methods.val, SmallMethod m :=
+  all_methods (fun _ _ => by simp [UnknownMethod,SmallMethod]) localRead resolved localBound importedBound
 
 #print axioms methods_limit
 #print axioms catalog_room

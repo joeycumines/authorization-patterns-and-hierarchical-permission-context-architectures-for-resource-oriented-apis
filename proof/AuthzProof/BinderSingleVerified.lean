@@ -55,12 +55,12 @@ private theorem wildcard_room {b : descriptor.Binding} (live : Etag.StorageCost.
 theorem single_verified_plan {c : descriptor.Catalog} (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val) (small : SchemaRules.SmallMethod d) (single : Single d)
     (paths : SinglePaths d) (unconditional : ∀ r ∈ d.requirements.val, r.condition = none)
-    (m : request.Message) (sound : Readable m) (aliases : Slice alias.Alias)
-    (targets : PlanNames.Targets (.Verified aliases)) :
-    Gives Eq (request.bind_message_with_aliases d m (.Verified aliases))
+    (m : request.Message) (sound : Readable m) (aliases : alias.Aliases)
+    (targets : PlanNames.Targets aliases) :
+    Gives Eq (request.bind_message_with_aliases d m aliases)
       (SinglePlan AddressRead (fun _ => True) d m aliases) := by
   have check (b : descriptor.Binding) (source : SingleBinding d b) (p : descriptor.Permission) :=
-    direct m sound b p (.Verified aliases)
+    direct m sound b p aliases
       (fun path h => ⟨paths b source path h, path_room (binding_live live mem source) h⟩)
       targets (wildcard_room (binding_live live mem source))
   refine single_plan d m aliases single small sound AddressRead (fun _ => True) ?_ ?_ ?_
@@ -77,11 +77,11 @@ theorem single_verified_input {c : descriptor.Catalog} (live : Resident c)
   obtain ⟨raw, operation, target, allow, validate, stages, _, _, reporting, selected, rfl⟩ := h
   have safe (r : descriptor.Requirement) (present : r ∈ d.requirements.val)
       (b : descriptor.Binding) (c' : request.Check)
-      (h : DirectCheck AddressRead m b r.permission (.Verified aliases) c') :
+      (h : DirectCheck AddressRead m b r.permission aliases c') :
       Enforcement.CheckInput c' :=
     direct_check_input sound h (requirement_key_live live mem present) (fun _ _ => address_real)
   have initial : ∀ c' ∈ raw.val, Enforcement.CheckInput c' := by
-    suffices all : ∀ rs s out, Collected (RequirementFor AddressRead active m (.Verified aliases)) rs s out →
+    suffices all : ∀ rs s out, Collected (RequirementFor AddressRead active m aliases) rs s out →
         (∀ r ∈ rs, r ∈ d.requirements.val) → (∀ c' ∈ s.1.val, Enforcement.CheckInput c') →
         ∀ c' ∈ out.1.val, Enforcement.CheckInput c' by
       exact all _ _ _ stages (fun _ h => h) (by simp [InitialChecks])
@@ -115,14 +115,14 @@ theorem single_verified_input {c : descriptor.Catalog} (live : Resident c)
       cases saved
 
 theorem bind_single_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
-    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : Slice alias.Alias)
+    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : alias.Aliases)
     (single : Single d) (paths : SinglePaths d) (unconditional : ∀ r ∈ d.requirements.val, r.condition = none)
-    (targets : PlanNames.Targets (.Verified aliases))
+    (targets : PlanNames.Targets aliases)
     (json : BodyMeaning)
     (jsonExact : call.encoding = .ProtoJson →
       Gives Enforcement.Decoded (request.json.decode c.schema d call.body) (DecodedAs (json c.schema d call.body)))
     (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m) :
-    Gives Enforcement.Decoded (request.bind_with_aliases c d call (.Verified aliases))
+    Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (PlanLaw.BodyPlan json (SinglePlan AddressRead (fun _ => True)) c d call aliases) :=
   PlanLaw.bind_exact facts live d mem call aliases json _ jsonExact jsonTree
     (fun small m read => single_verified_plan live mem small single paths unconditional m read aliases targets)
@@ -136,11 +136,11 @@ theorem bind_single_input {c : descriptor.Catalog} (live : Resident c)
     single_verified_input live mem (PlanLaw.body_readable jsonTree reads) base)
 
 theorem bind_single_protobuf {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
-    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : Slice alias.Alias)
+    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : alias.Aliases)
     (protobuf : call.encoding = .Protobuf)
     (single : Single d) (paths : SinglePaths d) (unconditional : ∀ r ∈ d.requirements.val, r.condition = none)
-    (targets : PlanNames.Targets (.Verified aliases)) (json : BodyMeaning) :
-    Gives Enforcement.Decoded (request.bind_with_aliases c d call (.Verified aliases))
+    (targets : PlanNames.Targets aliases) (json : BodyMeaning) :
+    Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (PlanLaw.BodyPlan json (SinglePlan AddressRead (fun _ => True)) c d call aliases) :=
   bind_single_exact facts live d mem call aliases single paths unconditional targets json
     (fun h => by cases protobuf.symm.trans h) (fun h => by cases protobuf.symm.trans h)

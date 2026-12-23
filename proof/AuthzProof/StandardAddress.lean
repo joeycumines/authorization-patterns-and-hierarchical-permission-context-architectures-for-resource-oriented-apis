@@ -95,18 +95,19 @@ theorem address_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s)
       (bind_fact (request_path nested (body_length names (child_mem hc) size hn)) (fun _ _ => ret rfl))))
 
 theorem address_patterns {s input r op a} (h : AddressRule s input r op (.Ok a)) :
-    a.binding.patterns.val.length ≤ r.patterns.val.length := by
-  have limit {ps} (bound : Parents r.patterns ps) : ps.val.length ≤ r.patterns.val.length := by
-    simpa using parents_length bound
+    Few r.patterns.val → Few a.binding.patterns.val := by
+  intro few
+  have limit {ps} (bound : Parents r.patterns ps) : Few ps.val :=
+    ⟨Nat.le_trans (by simpa using parents_length bound) few.1,parents_brief bound (by simp) few.2⟩
   cases op with
   | Get | Delete =>
     obtain ⟨_,_,h⟩ := Then.ok h
-    obtain ⟨_,_,eq⟩ := Then.ok h; cases eq; exact Nat.le_refl _
+    obtain ⟨_,_,eq⟩ := Then.ok h; cases eq; exact few
   | List | Create =>
     obtain ⟨_,ps,h⟩ := h
     obtain ⟨_,_,eq⟩ := Then.ok h;cases eq;exact limit ps
   | Update | BatchGet | BatchDelete =>
-    obtain ⟨_,_,eq⟩ := Then.ok h;cases eq; exact Nat.le_refl _
+    obtain ⟨_,_,eq⟩ := Then.ok h;cases eq; exact few
   | BatchCreate =>
     obtain ⟨ps,hp,h⟩ := h
     obtain ⟨_,_,h⟩ := Then.ok h
@@ -119,7 +120,7 @@ theorem address_patterns {s input r op a} (h : AddressRule s input r op (.Ok a))
     rcases done with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact limit hp
   | BatchUpdate =>
     obtain ⟨_,_,h⟩ := Then.ok h
-    obtain ⟨_,_,_,_,eq⟩ := Then.ok h;cases eq;exact Nat.le_refl _
+    obtain ⟨_,_,_,_,eq⟩ := Then.ok h;cases eq;exact few
 
 #print axioms address_gives
 #print axioms address_patterns

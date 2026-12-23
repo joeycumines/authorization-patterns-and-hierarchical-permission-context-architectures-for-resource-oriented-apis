@@ -123,6 +123,19 @@ theorem parents_length {xs acc ps} (h : ParentFold xs acc ps) : ps.length ≤ ac
   | skip => simp;omega
   | push _ _ _ _ _ ih => simp at ih ⊢;omega
 
+/-- A parent pattern has no more atoms than the pattern it came from. -/
+theorem parents_brief {n xs acc ps} (h : ParentFold xs acc ps) (old : ∀ p ∈ acc, p.atoms.val.length ≤ n)
+    (each : ∀ p ∈ xs, p.atoms.val.length ≤ n) : ∀ p ∈ ps, p.atoms.val.length ≤ n := by
+  induction h with
+  | nil => exact old
+  | skip _ _ _ _ ih => exact ih old fun p m => each p (List.mem_cons_of_mem _ m)
+  | push parent of _ _ _ ih =>
+    refine ih (fun p m => ?_) fun p m => each p (List.mem_cons_of_mem _ m)
+    rcases List.mem_append.mp m with m | m
+    · exact old p m
+    · cases List.mem_singleton.mp m
+      rw [of]; exact Nat.le_trans (List.length_take_le' ..) (each _ List.mem_cons_self)
+
 private theorem parent_full {xs acc} (h : ParentFail xs acc) :
     UScalarTy.Usize.size ≤ acc.length + xs.length := by
   induction h with

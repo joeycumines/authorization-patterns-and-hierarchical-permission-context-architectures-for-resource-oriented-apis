@@ -22,10 +22,9 @@ theorem keep_step {α β : Type} {read : Answer α → Prop} {taken : Taken} {ne
   cases h with | ok a n => exact ⟨_, a, n⟩
 
 theorem message_step {α : Type} {law : FieldLaw α} {bytes : ContextWire.Bytes} {a : α} (h : Message law bytes (.Ok a)) :
-    ∃ fs : Vec wire.Field, fs.val.length ≤ 4194304 ∧ law fs.val (.Ok a) := by
-  rcases h with ⟨fs, framed, h⟩ | ⟨_, bad⟩
-  · exact ⟨fs, Nat.le_trans framed.success_bounds.1 framed.success_bounds.2, h⟩
-  · cases bad
+    ∃ fs : Fields, fs.length ≤ 4194304 ∧ law fs (.Ok a) := by
+  obtain ⟨fs, flat, h⟩ := Then_ok h
+  exact ⟨fs, FlatRead.small flat, h⟩
 
 theorem reads_mem {α β : Type} {read : α → Answer β → Prop} {xs : List α} {ys : List β}
     (h : ListReads read xs (.Ok ys)) : ∀ y ∈ ys, ∃ x ∈ xs, read x (.Ok y) := by
@@ -38,62 +37,49 @@ theorem reads_mem {α β : Type} {read : α → Answer β → Prop} {xs : List �
     · exact ⟨x, List.mem_cons_self, one⟩
     · obtain ⟨z, mz, r⟩ := ih rest y m; exact ⟨z, List.mem_cons_of_mem _ mz, r⟩
 
+theorem target_parsed {collections : Bool} {fs : Fields} {s : context.Scope} (h : TargetReads collections fs (.Ok s)) : Canonical (ScopeName s) := by
+  obtain ⟨all, _, h⟩ := Then_ok h
+  rcases last : all.getLast? with _ | _ | ⟨resource, text⟩ <;> rw [last] at h
+  · cases h
+  · cases h; exact .inl ⟨rfl, rfl⟩
+  · obtain ⟨n, spelled, rfl⟩ := h
+    cases resource <;> exact .inr ⟨_, spelled⟩
+
 theorem scope_parsed {bytes : ContextWire.Bytes} {s : context.Scope} (h : ScopeReads bytes (.Ok s)) : Canonical (ScopeName s) := by
   obtain ⟨_, _, h⟩ := message_step h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  have named : ∀ (text : Str) (make : name.Name → context.Scope), (∀ n, ScopeName (make n) = n) →
-      NamedScope text make (.Ok s) → Canonical (ScopeName s) := by
-    rintro text make back ⟨n, spelled, rfl⟩
-    rw [back]; exact .inr ⟨_, spelled⟩
-  unfold ScopeArms at h
-  split at h
-  · split at h
-    · cases h; exact .inl ⟨rfl, rfl⟩
-    · cases h
-  · exact named _ _ (fun _ => rfl) h
-  · exact named _ _ (fun _ => rfl) h
-  · cases h
+  exact target_parsed h
 
 theorem claim_parsed {bytes : ContextWire.Bytes} {g : context.Group} (h : ClaimReads bytes (.Ok g)) : Parsed g := by
   obtain ⟨fs, few, h⟩ := message_step h
   obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
   obtain ⟨_, scope, h⟩ := Then_ok h
   obtain ⟨_, _, h⟩ := Then_ok h
   obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨raw, picked, h⟩ := Then_ok h
   obtain ⟨holes, each, h⟩ := Then_ok h
   cases h
   have count := ListReads.count each
-  have count' := ByteSelection.count picked
-  refine ⟨scope_parsed scope, fun t m => ?_, by dsimp only; omega⟩
+  have count' := payloads_length (tag 4) fs
+  refine ⟨target_parsed scope, fun t m => ?_, by dsimp only; omega⟩
   obtain ⟨_, _, read⟩ := reads_mem each t m
   exact scope_parsed read
 
 theorem context_parsed {bytes : ContextWire.Bytes} {taken} {c : context.Context} {after} (h : ContextReads bytes taken (.Ok c, after)) :
-    ∀ g ∈ c.claims.val, Parsed g := by
-  rcases h with ⟨fs, _, h⟩ | ⟨_, bad⟩
-  swap; · cases bad
+    Canonical c.anchor ∧ ∀ g ∈ c.claims.val, Parsed g := by
   obtain ⟨_, _, h⟩ := keep_step h
   obtain ⟨_, _, h⟩ := keep_step h
-  obtain ⟨_, _, h⟩ := keep_step h
+  obtain ⟨_, at_, h⟩ := keep_step h
+  obtain ⟨_, place, named⟩ := Then_ok at_
+  cases named
   rcases h with ⟨_, bad⟩ | ⟨_, h⟩
   · cases bad
-  obtain ⟨_, _, h⟩ := keep_step h
   obtain ⟨_, _, h⟩ := keep_step h
   obtain ⟨step, _, _, h⟩ := h
   cases step with
   | Err e => cases h
   | Ok u =>
-  obtain ⟨_, _, h⟩ := keep_step h
   obtain ⟨claims, each, h⟩ := keep_step h
-  obtain ⟨_, _, h⟩ := keep_step h
   cases h
-  intro g m
+  refine ⟨target_parsed place, fun g m => ?_⟩
   obtain ⟨_, _, read⟩ := reads_mem each g m
   exact claim_parsed read
 
@@ -126,9 +112,6 @@ theorem decoded_received {input : Slice Std.U8} {r : context.Response}
   rcases (response_decode_exact input _).mp h with ⟨_, bad⟩ | ⟨_, h⟩
   · cases bad
   obtain ⟨_, _, h⟩ := message_step h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
-  obtain ⟨_, _, h⟩ := Then_ok h
   obtain ⟨_, _, h⟩ := Then_ok h
   obtain ⟨_, _, h⟩ := Then_ok h
   obtain ⟨_, _, h⟩ := Then_ok h

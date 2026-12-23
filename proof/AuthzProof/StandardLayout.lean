@@ -125,7 +125,7 @@ theorem standard_small {s svc rpc rs path pkg opts m}
   obtain ⟨a,addr,⟨_,read⟩ | ⟨_,bad⟩⟩ := Then.ok read
   case inr => cases bad
   have small : SmallBinding (WithVariables a vars).binding :=
-    Nat.le_trans (address_patterns (a := a) addr) size.2.2.2.2.1
+    address_patterns (a := a) addr size.2.2.2.2.1
   obtain ⟨_,_,⟨_,check⟩ | ⟨_,done⟩⟩ := Then.ok read
   · obtain ⟨_,_,done⟩ := Then.ok check
     exact standard_requirements_small inputs size small done

@@ -50,13 +50,15 @@ theorem query_bad_frame (input : Slice Std.U8) (size : input.val.length ≤ 4194
     (bad : ¬ ∃ fields, Framed input.val fields) :
     context.codec.Query.decode_protobuf input = .ok (.Err .MalformedWire) := by
   obtain ⟨err, eq⟩ := (framing_refusal input).mpr bad
-  simp [context.codec.Query.decode_protobuf, within input size, eq]
+  simp only [context.codec.Query.decode_protobuf, within input size, ↓reduceIte, context.codec.message_fields, eq, bind_ok]
+  rfl
 
 theorem response_bad_frame (input : Slice Std.U8) (size : input.val.length ≤ 4194304)
     (bad : ¬ ∃ fields, Framed input.val fields) :
     context.codec.Response.decode_protobuf input = .ok (.Err .MalformedWire) := by
   obtain ⟨err, eq⟩ := (framing_refusal input).mpr bad
-  simp [context.codec.Response.decode_protobuf, within input size, eq]
+  simp only [context.codec.Response.decode_protobuf, within input size, ↓reduceIte, context.codec.message_fields, eq, bind_ok]
+  rfl
 
 theorem query_bad_json (input : Slice Std.U8) (size : input.val.length ≤ 4194304)
     (bad : ¬ ∃ doc, JsonRules.Reads (JsonRules.arrayLimit true) input.val doc) :

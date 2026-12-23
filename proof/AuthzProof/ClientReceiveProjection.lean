@@ -28,8 +28,8 @@ theorem valid_anchor (c : client.Client) (n : name.Name) :
 def LocalContext (cat : descriptor.Catalog) (context : context.Context) : Prop :=
   LocalAnchor cat context.anchor ∧ ∀ n ∈ context.requested_anchors.val, LocalAnchor cat n
 
-/-- Every claim holds parsed names and no more holes than a message can carry. -/
-def Received (contexts : List context.Context) : Prop := ∀ c ∈ contexts, ∀ g ∈ c.claims.val, Parsed g
+/-- Every anchor and claim holds parsed names, and no claim more holes than a message can carry. -/
+def Received (contexts : List context.Context) : Prop := ∀ c ∈ contexts, Canonical c.anchor ∧ ∀ g ∈ c.claims.val, Parsed g
 
 /-- A context whose anchors the client's descriptors do not know is dropped. -/
 def ProjectsContext (cat : descriptor.Catalog) (keys : Slice context.KeySet)
@@ -139,7 +139,7 @@ private theorem project_at (cat : descriptor.Catalog) (keys : Slice context.KeyS
   unfold client.expanded_context_at ProjectsContext
   obtain ⟨b,compiled,check⟩ := valid_context_in_catalog cat data.val[i.val]
   exact known (Slice.index_usize_of_lt data i lt)
-    (known compiled (pick_iff check (fun _ => Gives.of_total (expand_context cat keys profile _ (parsed _ (List.getElem_mem lt))) fun _ _ => Expands.unique) (fun _ => ret rfl)))
+    (known compiled (pick_iff check (fun _ => Gives.of_total (expand_context cat keys profile _ (parsed _ (List.getElem_mem lt)).2) fun _ _ => Expands.unique) (fun _ => ret rfl)))
 
 theorem expanded_contexts (cat : descriptor.Catalog) (keys : Slice context.KeySet) (profile : context.Profile)
     (data : Slice context.Context) (parsed : Received data.val) :

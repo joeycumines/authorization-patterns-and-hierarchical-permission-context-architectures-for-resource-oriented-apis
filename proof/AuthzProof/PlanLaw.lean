@@ -10,7 +10,7 @@ open Aeneas.Bounded authz
 namespace AuthzProof.PlanLaw
 open Binder
 
-abbrev BodyPlan (json : BodyMeaning) (plans : MessagePlan) : Enforcement.Binding :=
+abbrev BodyPlan (json : BodyMeaning) (plans : MessagePlan) :=
   Binder.BodyPlan json RootText plans
 
 theorem body_readable {c : descriptor.Catalog} {d : descriptor.Method} {call : request.Call}
@@ -25,14 +25,14 @@ theorem body_readable {c : descriptor.Catalog} {d : descriptor.Method} {call : r
     exact jsonTree encoding m reads
 
 theorem bind_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
-    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : Slice alias.Alias)
+    (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : alias.Aliases)
     (json : BodyMeaning) (plans : MessagePlan)
     (jsonExact : call.encoding = .ProtoJson →
       Gives Enforcement.Decoded (request.json.decode c.schema d call.body) (DecodedAs (json c.schema d call.body)))
     (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m)
     (messageExact : SchemaRules.SmallMethod d → ∀ m, Readable m →
-      Gives Eq (request.bind_message_with_aliases d m (.Verified aliases)) (plans d m aliases)) :
-    Gives Enforcement.Decoded (request.bind_with_aliases c d call (.Verified aliases))
+      Gives Eq (request.bind_message_with_aliases d m aliases) (plans d m aliases)) :
+    Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (BodyPlan json plans c d call aliases) := by
   exact bind_exact_between live d call aliases json RootText plans jsonExact
     (fun m hm => messageExact (facts.methods d mem) m (body_readable jsonTree hm))

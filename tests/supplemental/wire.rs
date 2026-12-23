@@ -758,3 +758,122 @@ fn protojson_confines_context_errors_and_reads_null_as_unset() {
         );
     }
 }
+
+/// Protobuf keeps the last occurrence of a singular scalar, merges the
+/// occurrences of a singular message, keeps the last arm of a oneof, and
+/// ignores fields it does not know, including everything inside a group.
+#[test]
+fn context_messages_follow_protobuf_merge_and_unknown_field_rules() {
+    use authz::context::{Profile, Query};
+    let anchor = |name: &str| message_field(2, &bytes_field(2, name.as_bytes()));
+    let query = |parts: &[Vec<u8>]| Query::decode_protobuf(&concat(parts));
+    let asked = query(&[
+        bytes_field(1, b"old.example"),
+        int_field(3, 1),
+        bytes_field(4, b"old"),
+        // The root arm, then the resource arm that replaces it.
+        message_field(
+            2,
+            &concat(&[message_field(1, &[]), bytes_field(2, CHILD.as_bytes())]),
+        ),
+        // Another wire type makes these unknown, not malformed.
+        int_field(2, 7),
+        fixed32_field(1, 7),
+        // A group of an unknown field, holding a field numbered like `service`.
+        bytes_field(1, b"widgets.example"),
+        wire_group(99, &bytes_field(1, b"inside.example")),
+        int_field(3, 2),
+        bytes_field(4, b"new"),
+    ])
+    .expect("every part is valid protobuf");
+    assert_eq!(asked.service, "widgets.example");
+    assert_eq!(asked.maximum, Profile::ScopedClaims);
+    assert_eq!(asked.floor.as_deref(), Some("new"));
+    assert_eq!(asked.anchors, [nm(CHILD)]);
+
+    // A value that loses must still be well formed.
+    assert!(matches!(
+        query(&[
+            bytes_field(1, &[0xff]),
+            bytes_field(1, b"widgets.example"),
+            anchor(CHILD),
+        ]),
+        Err(ContextError::InvalidUtf8)
+    ));
+    // `collection` belongs to a scope; an anchor does not know the field.
+    assert!(matches!(
+        query(&[
+            bytes_field(1, b"widgets.example"),
+            message_field(2, &bytes_field(3, CHILD.as_bytes())),
+        ]),
+        Err(ContextError::InvalidQuery)
+    ));
+
+    let sets = [key_set_bytes(1, &["widgets.get"])];
+    let split = concat(&[
+        // Two occurrences of the anchor and of the claim's scope merge.
+        message_field(1, &message_field(1, &[])),
+        message_field(1, &bytes_field(2, CHILD.as_bytes())),
+        message_field(
+            2,
+            &concat(&[
+                message_field(1, &bytes_field(3, TEAM.as_bytes())),
+                message_field(1, &bytes_field(2, CHILD.as_bytes())),
+                int_field(2, 9),
+                int_field(2, 1),
+                int_field(3, 2),
+                int_field(3, 1),
+            ]),
+        ),
+        int_field(3, 1),
+        int_field(3, 0),
+    ]);
+    let mut wire = response_with(&sets, &[split]);
+    // The timestamp's seconds stay; its later nanos join them.
+    wire.extend(message_field(5, &int_field(2, 5)));
+    let expected = {
+        let plain = raw_context(CHILD, &[], &[raw_group(CHILD, Some(1), Some(1))]);
+        Response::decode_protobuf(&response_with(&sets, &[plain])).unwrap()
+    };
+    let response = Response::decode_protobuf(&wire).expect("merged response");
+    assert_eq!(response.discarded, 0);
+    assert_eq!(response.contexts.len(), 1);
+    assert_eq!(
+        response.stamp.expires.seconds(),
+        expected.stamp.expires.seconds()
+    );
+    assert_eq!(response.stamp.expires.nanos(), 5);
+    let mut same = response;
+    same.stamp.expires = expected.stamp.expires;
+    assert_eq!(same.encode_protobuf(), expected.encode_protobuf());
+}
+
+#[test]
+fn protojson_ignores_unknown_names_and_member_order() {
+    let scoped = r#","profile":"PROFILE_SCOPED_CLAIMS""#;
+    let reads = |second: &str, envelope: &str| {
+        Response::decode_protojson(json_response(second, envelope).as_bytes())
+            .map(|reply| (reply.contexts.len(), reply.discarded))
+            .ok()
+    };
+    // No field has either name, so they are not two spellings of one.
+    let unknown = format!(r#"{scoped},"foo_bar":1,"fooBar":2,"fooBar":3"#);
+    assert_eq!(reads("", &unknown), Some((1, 0)));
+    let anchor = format!(r#"{{"resource":"{OTHER}","x_y":1,"xY":2}}"#);
+    assert_eq!(
+        reads(&format!(r#",{{"anchor":{anchor}}}"#), scoped),
+        Some((2, 0))
+    );
+
+    let scope = format!(r#""scope":{{"resource":"{OTHER}"}}"#);
+    for members in [
+        [r#""kind":"FUTURE""#, r#""holes":5"#],
+        [r#""holes":5"#, r#""kind":"FUTURE""#],
+    ] {
+        let second = format!(
+            r#",{{"anchor":{{"resource":"{OTHER}"}},"claims":[{{{scope},"keySet":1,{}}}]}}"#,
+            members.join(",")
+        );
+        assert_eq!(reads(&second, scoped), Some((1, 1)), "{second}");
+    }
+}

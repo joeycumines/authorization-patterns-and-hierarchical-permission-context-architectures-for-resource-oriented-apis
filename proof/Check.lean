@@ -446,6 +446,20 @@ import all AuthzProof.ContextWireServer
 import all AuthzProof.ClientExpandParts
 import all AuthzProof.ClientExpand
 import all AuthzProof.ClientDecoded
+import all AuthzProof.AdviceHistory
+import all AuthzProof.AdviceTarget
+import all AuthzProof.AdviceChecks
+import all AuthzProof.ClientTruth
+import all AuthzProof.AdviceTruth
+import all AuthzProof.Hintless
+import all AuthzProof.PlanAddresses
+import all AuthzProof.AliasRanges
+import all AuthzProof.AdviceOffer
+import all AuthzProof.AdviceDelivered
+import all AuthzProof.DeclaredMethods
+import all AuthzProof.KeyPatterns
+import all AuthzProof.AdviceEnforced
+import all AuthzProof.AdviceAgreed
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

@@ -1,5 +1,6 @@
 module
 public import AuthzProof.InterpretReads
+public import AuthzProof.DeclaredMethods
 
 /-! §§4.2, 4.5. Successful interpretation establishes these invariants
     for downstream users without replaying registration. They hold for
@@ -15,6 +16,7 @@ structure CatalogFacts (c : descriptor.Catalog) : Prop where
   resources : SizedList c.resources
   count : c.methods.val.length ≤ 2 * 16777216
   methods : ∀ m ∈ c.methods.val, SmallMethod m
+  stated : ∀ m ∈ c.methods.val, Stated m
   keys : CollectedKeys c.methods (.Ok c.keys)
   filters : FiltersValid c.methods c.keys
   guards : ∃ available guards, ValidGuards c.schema available (.Ok ()) ∧
@@ -112,6 +114,8 @@ theorem catalog_facts {bytes service tags advisory lite c}
   obtain ⟨b,locals,entries,localRead,resolved⟩ := roster_source roster
   have small := (readers_complete bytes tags advisory lite).method_sizes raw decl package p ms own
     available config loc name ready guards b locals entries localRead methods resolved
+  have stated := all_methods unknown_stated localRead resolved (fun _ _ _ _ _ _ _ _ _ _ => local_method_stated)
+    (fun _ _ _ => imported_method_stated)
   have sources := member_sources loc ready.members
   have count := methods_limit decl (p := p) (by rw [config]) sources ready.entries localRead resolved
   have prior := combined_sizes sources ready.combined
@@ -126,7 +130,7 @@ theorem catalog_facts {bytes service tags advisory lite c}
   case inr => cases bad
   cases eq
   refine ⟨rfl,?_,?_,method_inputs decl package lite config ready.linked ready.fits,
-    api_short loc name,reference_sizes all prior refs,count,small,keys,filters,available,_,guards,defs,agree⟩
+    api_short loc name,reference_sizes all prior refs,count,small,stated,keys,filters,available,_,guards,defs,agree⟩
   · change p.schema.tags = tags;rw [config];exact (SchemaTotalBound.declared_budget decl).1
   · change p.schema.core_client = lite;rw [config]
 

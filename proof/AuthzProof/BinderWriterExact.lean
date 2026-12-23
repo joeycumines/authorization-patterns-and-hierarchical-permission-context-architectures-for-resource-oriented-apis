@@ -145,9 +145,9 @@ theorem triggered_guards_mem {w : descriptor.Writer} {s : guards.Selection} {r :
 
 /-! ## Writer preconditions -/
 
-structure WriterReady (m : request.Message) (d : descriptor.Method) (aliases : Slice alias.Alias) (cap : Nat) : Prop where
+structure WriterReady (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases) (cap : Nat) : Prop where
   sound : BindingReads.Sound m
-  targets : PlanNames.Targets (.Verified aliases)
+  targets : PlanNames.Targets aliases
   batchItems : ∀ cfg, d.batch = some cfg →
     Utf8Valid cfg.items.bytes.val ∧ cfg.items.bytes.val.length + 2 < UScalarTy.Usize.size
   batchCap : Standard d .BatchUpdate → 1 ≤ cap
@@ -473,8 +473,8 @@ private theorem appended_preserves_check_state {perItem : Bool} {i : Std.Usize} 
 
 private theorem apply_writer_guards_loop_runs
     (m : request.Message) (w : descriptor.Writer) (i : Std.Usize) (upsert : Bool)
-    (guards : Slice descriptor.Permission) (supplied : Str) (aliases : Slice alias.Alias)
-    (targets : PlanNames.Targets (.Verified aliases))
+    (guards : Slice descriptor.Permission) (supplied : Str) (aliases : alias.Aliases)
+    (targets : PlanNames.Targets aliases)
     (supValid : Utf8Valid supplied.bytes.val)
     (wcRoom : w.binding.wildcard_variables.val.length + 256 < UScalarTy.Usize.size)
     (slotRoom : w.binding.per_item = true → i.val + 1 < UScalarTy.Usize.size) :
@@ -485,8 +485,8 @@ private theorem apply_writer_guards_loop_runs
       ∃ n out, n ≤ k + 1 ∧
         Runs (fun (s : descriptor.Writer × alloc.vec.Vec request.Check × alloc.vec.Vec request.Item × alias.Aliases × Std.Usize) =>
           request.apply_writer_guards_loop.body m i upsert guards supplied s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
-          (w, op, xs, .Verified aliases, j) n (.ok out) ∧
-        GuardStepsOf w i upsert supplied (.Verified aliases) (guards.val.drop j.val) (op, xs) out ∧
+          (w, op, xs, aliases, j) n (.ok out) ∧
+        GuardStepsOf w i upsert supplied aliases (guards.val.drop j.val) (op, xs) out ∧
         (w.binding.per_item = false → out.2 = xs ∧ out.1.val.length ≤ op.val.length + 2 * k) ∧
         (w.binding.per_item = true → out.1 = op ∧ out.2.val.length ≤ max xs.val.length (i.val + 1) ∧
           (out.2.val.getD i.val EmptyItem).checks.val.length ≤
@@ -586,8 +586,8 @@ private theorem apply_writer_guards_loop_runs
     let g := guards.val[j.val]
     have atJ : guards.val[j.val]? = some g := List.getElem?_eq_getElem lt
     have hload : Slice.index_usize guards j = .ok g := Slice.index_usize_of_lt guards j lt
-    obtain ⟨c, _, hc_run, rfl, hc_law⟩ := bind_one AddressRead m w.binding g supplied (.Verified aliases)
-      (resolve w.binding supplied (.Verified aliases) supValid targets wcRoom)
+    obtain ⟨c, _, hc_run, rfl, hc_law⟩ := bind_one AddressRead m w.binding g supplied aliases
+      (resolve w.binding supplied aliases supValid targets wcRoom)
       (fun _ => address_real)
     have hc := (hc_law c).mpr rfl
     obtain ⟨mid, hm_run, hmid⟩ := push_check_total w c op xs rfl
@@ -598,12 +598,12 @@ private theorem apply_writer_guards_loop_runs
     have inc : (j + (⟨1, by decide⟩ : Std.Usize) : Result Std.Usize) = .ok ⟨j.val + 1, j1_room⟩ :=
       UScalar.add_of_lt j (⟨1, by decide⟩ : Std.Usize) j1_room
     have parent_runs : ∃ (mid2 : ChecksAndItems),
-        request.apply_writer_guards_loop.body m i upsert guards supplied w op xs (.Verified aliases) j =
-          .ok (.cont (w, mid2.1, mid2.2, .Verified aliases, ⟨j.val + 1, j1_room⟩)) ∧
+        request.apply_writer_guards_loop.body m i upsert guards supplied w op xs aliases j =
+          .ok (.cont (w, mid2.1, mid2.2, aliases, ⟨j.val + 1, j1_room⟩)) ∧
         (if NeedsParentCheck w upsert then
           match w.binding.target with
           | .Resource path =>
-            ∃ pc, BindsName AddressRead (ParentBinding w.binding path) g supplied (.Verified aliases) pc ∧
+            ∃ pc, BindsName AddressRead (ParentBinding w.binding path) g supplied aliases pc ∧
               Appended w.binding.per_item i pc mid.1.val mid.2.val mid2
           | .Root | .Parent _ | .ParentOf _ => mid2 = mid
         else mid2 = mid) ∧
@@ -618,7 +618,7 @@ private theorem apply_writer_guards_loop_runs
           (if NeedsParentCheck w upsert then
             match w.binding.target with
             | .Resource path =>
-              ∃ pc, BindsName AddressRead (ParentBinding w.binding path) g supplied (.Verified aliases) pc ∧
+              ∃ pc, BindsName AddressRead (ParentBinding w.binding path) g supplied aliases pc ∧
                 Appended w.binding.per_item i pc mid.1.val mid.2.val mid
             | .Root | .Parent _ | .ParentOf _ => mid = mid
           else mid = mid) := by
@@ -665,8 +665,8 @@ private theorem apply_writer_guards_loop_runs
             rw [← hop, hwo]
           | Resource path =>
             let pb := ParentBinding w.binding path
-            obtain ⟨pc, _, hpc_run, rfl, hpc_law⟩ := bind_one AddressRead m pb g supplied (.Verified aliases)
-              (resolve pb supplied (.Verified aliases) supValid targets wcRoom)
+            obtain ⟨pc, _, hpc_run, rfl, hpc_law⟩ := bind_one AddressRead m pb g supplied aliases
+              (resolve pb supplied aliases supValid targets wcRoom)
               (fun _ => address_real)
             have hpc := (hpc_law pc).mpr rfl
             obtain ⟨mid2, hm2_run, hmid2⟩ := push_check_total { w with operation := w.operation } pc mid.1 mid.2 rfl
@@ -734,22 +734,22 @@ theorem apply_writer_guards_exact
     (m : request.Message) (w : descriptor.Writer) (i : Std.Usize) (upsert : Bool)
     (guards : Slice descriptor.Permission) (supplied : Str)
     (op : alloc.vec.Vec request.Check) (xs : alloc.vec.Vec request.Item)
-    (aliases : Slice alias.Alias)
-    (targets : PlanNames.Targets (.Verified aliases))
+    (aliases : alias.Aliases)
+    (targets : PlanNames.Targets aliases)
     (supValid : Utf8Valid supplied.bytes.val)
     (wcRoom : w.binding.wildcard_variables.val.length + 256 < UScalarTy.Usize.size)
     (slotRoom : w.binding.per_item = true → i.val + 1 < UScalarTy.Usize.size)
     (opRoom : w.binding.per_item = false → op.val.length + 2 * guards.val.length < UScalarTy.Usize.size)
     (itemRoom : w.binding.per_item = true →
       (xs.val.getD i.val EmptyItem).checks.val.length + 2 * guards.val.length < UScalarTy.Usize.size) :
-    Gives Eq (request.apply_writer_guards m w i upsert guards supplied op xs (.Verified aliases))
-      (GuardStepsOf w i upsert supplied (.Verified aliases) guards.val (op, xs)) := by
+    Gives Eq (request.apply_writer_guards m w i upsert guards supplied op xs aliases)
+      (GuardStepsOf w i upsert supplied aliases guards.val (op, xs)) := by
   refine of_total ?_ (fun _ _ => GuardStepsOf.unique)
   obtain ⟨n, out, hn, hrun, hsteps, _, _⟩ := apply_writer_guards_loop_runs m w i upsert guards supplied aliases
     targets supValid wcRoom slotRoom guards.val.length ⟨0, by decide⟩ op xs (Nat.zero_le _) (by simp) opRoom itemRoom
-  have budget : n ≤ LoopBound.steps (w, op, xs, alias.Aliases.Verified aliases, (⟨0, by decide⟩ : Std.Usize)) := by
+  have budget : n ≤ LoopBound.steps (w, op, xs, aliases, (⟨0, by decide⟩ : Std.Usize)) := by
     simp only [LoopBound.steps]; have := guards.bound; omega
-  have call : request.apply_writer_guards_loop m w i upsert guards supplied op xs (.Verified aliases) ⟨0, by decide⟩ =
+  have call : request.apply_writer_guards_loop m w i upsert guards supplied op xs aliases ⟨0, by decide⟩ =
       .ok out := hrun.iterate_eq budget
   exact ⟨out, call, by simpa using hsteps⟩
 
@@ -1035,8 +1035,8 @@ theorem apply_writer_names_exact
     (m : request.Message) (w : descriptor.Writer) (i : Std.Usize) (upsert : Bool)
     (guards : Slice descriptor.Permission) (names : Slice Str)
     (op : alloc.vec.Vec request.Check) (xs : alloc.vec.Vec request.Item)
-    (aliases : Slice alias.Alias)
-    (targets : PlanNames.Targets (.Verified aliases))
+    (aliases : alias.Aliases)
+    (targets : PlanNames.Targets aliases)
     (nvalid : ∀ n ∈ names.val, Utf8Valid n.bytes.val)
     (wcRoom : w.binding.wildcard_variables.val.length + 256 < UScalarTy.Usize.size)
     (slotRoom : w.binding.per_item = true → i.val + 1 < UScalarTy.Usize.size)
@@ -1045,8 +1045,8 @@ theorem apply_writer_names_exact
     (itemRoom : w.binding.per_item = true →
       (xs.val.getD i.val EmptyItem).checks.val.length +
         names.val.length * (2 * guards.val.length) < UScalarTy.Usize.size) :
-    Gives Eq (request.apply_writer_names m w i upsert guards names op xs (.Verified aliases))
-      (NameStepsOf w i upsert guards.val (.Verified aliases) names.val (op, xs)) := by
+    Gives Eq (request.apply_writer_names m w i upsert guards names op xs aliases)
+      (NameStepsOf w i upsert guards.val aliases names.val (op, xs)) := by
   have walk : ∀ (ns : List Str) (op0 : alloc.vec.Vec request.Check) (xs0 : alloc.vec.Vec request.Item),
       (∀ n ∈ ns, Utf8Valid n.bytes.val) →
       (w.binding.per_item = false → op0.val.length + ns.length * (2 * guards.val.length) < UScalarTy.Usize.size) →
@@ -1055,9 +1055,9 @@ theorem apply_writer_names_exact
           ns.length * (2 * guards.val.length) < UScalarTy.Usize.size) →
       ∃ ticks out, ticks ≤ ns.length + 1 ∧
         Runs (fun (s : core.slice.iter.Iter Str × alloc.vec.Vec request.Check × alloc.vec.Vec request.Item) =>
-          request.apply_writer_names_loop.body m w i upsert guards (.Verified aliases) s.1 s.2.1 s.2.2)
+          request.apply_writer_names_loop.body m w i upsert guards aliases s.1 s.2.1 s.2.2)
           (⟨ns⟩, op0, xs0) ticks (.ok out) ∧
-        NameStepsOf w i upsert guards.val (.Verified aliases) ns (op0, xs0) out := by
+        NameStepsOf w i upsert guards.val aliases ns (op0, xs0) out := by
     intro ns
     induction ns with
     | nil =>
@@ -1076,9 +1076,9 @@ theorem apply_writer_names_exact
           have h0 := hit0 hp
           change (xs0.val.getD i.val EmptyItem).checks.val.length + (ns.length + 1) * (2 * guards.val.length) < UScalarTy.Usize.size at h0
           rw [Nat.succ_mul] at h0; omega)
-      have budget : k ≤ LoopBound.steps (w, op0, xs0, alias.Aliases.Verified aliases, (⟨0, by decide⟩ : Std.Usize)) := by
+      have budget : k ≤ LoopBound.steps (w, op0, xs0, aliases, (⟨0, by decide⟩ : Std.Usize)) := by
         simp only [LoopBound.steps]; have := guards.bound; omega
-      have hcall : request.apply_writer_guards m w i upsert guards n op0 xs0 (.Verified aliases) = .ok mid :=
+      have hcall : request.apply_writer_guards m w i upsert guards n op0 xs0 aliases = .ok mid :=
         hgrun.iterate_eq budget
       obtain ⟨ticks, out, ht, hrun, htail⟩ := ih mid.1 mid.2
         (fun n' hn' => hnv n' (List.mem_cons_of_mem _ hn'))
@@ -1096,7 +1096,7 @@ theorem apply_writer_names_exact
   obtain ⟨ticks, out, ht, hrun, hsteps⟩ := walk names.val op xs nvalid opRoom itemRoom
   have budget : ticks ≤ LoopBound.steps ((⟨names.val⟩ : core.slice.iter.Iter Str), op, xs) := by
     simp only [LoopBound.steps]; exact ht
-  have call : request.apply_writer_names_loop ⟨names.val⟩ m w i upsert guards op xs (.Verified aliases) = .ok out :=
+  have call : request.apply_writer_names_loop ⟨names.val⟩ m w i upsert guards op xs aliases = .ok out :=
     hrun.iterate_eq budget
   exact ⟨out, call, hsteps⟩
 
@@ -1122,7 +1122,7 @@ theorem apply_writer_step_exact
     (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (i : Std.Usize)
     (op : alloc.vec.Vec request.Check) (xs : alloc.vec.Vec request.Item)
     (sels : alloc.vec.Vec request.WriteSelection)
-    (aliases : Slice alias.Alias) (cap : Nat)
+    (aliases : alias.Aliases) (cap : Nat)
     (writer : d.writer = some w)
     (ready : WriterReady m d aliases cap)
     (selRoom : sels.val.length + 1 < UScalarTy.Usize.size)
@@ -1131,14 +1131,14 @@ theorem apply_writer_step_exact
       op.val.length + 2 * WriterGuards d < UScalarTy.Usize.size)
     (itemRoom : w.binding.per_item = true →
       (xs.val.getD i.val EmptyItem).checks.val.length + 4 * WriterGuards d < UScalarTy.Usize.size) :
-    Gives Eq (request.apply_writer_step m d i op xs sels (.Verified aliases))
-      (WriterStepOf m d w i (.Verified aliases) ((op, xs), sels)) := by
+    Gives Eq (request.apply_writer_step m d i op xs sels aliases)
+      (WriterStepOf m d w i aliases ((op, xs), sels)) := by
   obtain ⟨hground, hnamed, hbv, hbr, hbl, hpaths, hwc, hgkeys, hcb⟩ := ready.writer w writer
   have hvg : WriterGuards d = (SchemaRules.AllGuards w.shape.messages.val).length := by
     simp [WriterGuards, writer]
   have step_unique : ∀ a b,
-      WriterStepOf m d w i (.Verified aliases) ((op, xs), sels) a →
-      WriterStepOf m d w i (.Verified aliases) ((op, xs), sels) b → a = b := by
+      WriterStepOf m d w i aliases ((op, xs), sels) a →
+      WriterStepOf m d w i aliases ((op, xs), sels) b → a = b := by
     rintro a b ⟨sa, ra, na, ma, hsa, hra, hia, hwa, hna, hstepa, hopa, hita⟩
       ⟨sb, rb, nb, mb, hsb, hrb, hib, hwb, hnb, hstepb, hopb, hitb⟩
     cases WriterSelectionOf.unique hsa hsb
@@ -1330,13 +1330,13 @@ theorem WriterLoopOf.unique {m d w aliases count i st bad a b}
       obtain ⟨rfl, rfl⟩ := hm.unique jm
       exact ih jt
 
-def WriterAppliedOf (m : request.Message) (d : descriptor.Method) (aliases : Slice alias.Alias)
+def WriterAppliedOf (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases)
     (state : ChecksAndItems) (out : WriterOutput) : Prop :=
   match d.writer with
   | none => out = (false, state.1, state.2, alloc.vec.Vec.new _)
   | some w =>
     ∃ count, WriterCountOf m d w count ∧
-      WriterLoopOf m d w (.Verified aliases) count.val 0 (state, alloc.vec.Vec.new _) false out
+      WriterLoopOf m d w aliases count.val 0 (state, alloc.vec.Vec.new _) false out
 
 private theorem writer_mark_runs (perItem : Bool) (i : Std.Usize) (sb prevBad : Bool)
     (items : alloc.vec.Vec request.Item)
@@ -1445,10 +1445,10 @@ private theorem writer_mark_preserves
 
 private theorem writer_step_preserves
     {m : request.Message} {d : descriptor.Method} {w : descriptor.Writer} {i : Std.Usize}
-    {aliases : Slice alias.Alias} {cap : Nat}
+    {aliases : alias.Aliases} {cap : Nat}
     {before : ChecksAndItems × alloc.vec.Vec request.WriteSelection} {out : WriterOutput}
     (writer : d.writer = some w) (ready : WriterReady m d aliases cap)
-    (hstep : WriterStepOf m d w i (.Verified aliases) before out)
+    (hstep : WriterStepOf m d w i aliases before out)
     (h_op_len : before.1.1.val.length ≤ d.requirements.val.length + 2 * WriterGuards d)
     (h_op_base : w.binding.per_item = false → before.1.1.val.length ≤ d.requirements.val.length)
     (h_it_len : ∀ it ∈ before.1.2.val, it.checks.val.length ≤ 2 * d.requirements.val.length + 4 * WriterGuards d)
@@ -1526,7 +1526,7 @@ private theorem writer_step_preserves
         · intro x hx; rw [eq] at hx
           obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
           have hyi := hcs_in y hy
-          exact ⟨hyi.text, hyi.bytes, ready.primaryKey key hprim, hyi.name⟩
+          exact ⟨hyi.text, hyi.bytes, ready.primaryKey key hprim, hyi.name, hyi.wild⟩
         · rw [eq]; exact hcs_in
       have hpad_mem : ∀ P : request.Item → Prop, (∀ x ∈ mid.2.val, P x) → P EmptyItem →
           ∀ x ∈ padded.val, P x := fun P hm' he x hx => by
@@ -1602,7 +1602,7 @@ private theorem writer_step_preserves
 
 private theorem writer_step_and_mark
     {m : request.Message} {d : descriptor.Method} {w : descriptor.Writer} {i : Std.Usize}
-    {aliases : Slice alias.Alias} {cap : Nat} {count : Nat}
+    {aliases : alias.Aliases} {cap : Nat} {count : Nat}
     {op : alloc.vec.Vec request.Check} {xs : alloc.vec.Vec request.Item}
     {sels : alloc.vec.Vec request.WriteSelection} {bad : Bool}
     {sb : Bool} {op1 : alloc.vec.Vec request.Check} {it1 : alloc.vec.Vec request.Item}
@@ -1612,7 +1612,7 @@ private theorem writer_step_and_mark
     (hcount_pi : w.binding.per_item = true → count ≤ cap)
     (hcount_ni : w.binding.per_item = false → count = 1)
     (lt : i.val < count)
-    (hstep : WriterStepOf m d w i (.Verified aliases) ((op, xs), sels) (sb, op1, it1, sels1))
+    (hstep : WriterStepOf m d w i aliases ((op, xs), sels) (sb, op1, it1, sels1))
     (hmark : WriterMarkOf w.binding.per_item i sb bad it1 bad2 it2)
     (hxs : xs.val.length ≤ cap)
     (hop : op.val.length ≤ d.requirements.val.length + 2 * WriterGuards d)
@@ -1681,12 +1681,12 @@ private theorem writer_step_and_mark
   · exact hmp.2.1 (fun x => x.chosen_id.bytes.val = []) rfl hpres.2.2.2.2.2.1 (fun _ hx => hx)
 
 theorem apply_writer_exact
-    (m : request.Message) (d : descriptor.Method) (aliases : Slice alias.Alias) (cap : Nat)
+    (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases) (cap : Nat)
     (state : ChecksAndItems)
     (room : WriterRoom d cap)
     (before : BeforeWriter d cap state)
     (ready : WriterReady m d aliases cap) :
-    Gives Eq (request.apply_writer m d state.1 state.2 (alloc.vec.Vec.new _) (.Verified aliases))
+    Gives Eq (request.apply_writer m d state.1 state.2 (alloc.vec.Vec.new _) aliases)
       (WriterAppliedOf m d aliases state) := by
   unfold request.apply_writer WriterAppliedOf
   cases hw : d.writer with
@@ -1714,7 +1714,7 @@ theorem apply_writer_exact
     let body := fun (s : alloc.vec.Vec request.Check × alloc.vec.Vec request.Item ×
         alloc.vec.Vec request.WriteSelection × Bool × Std.Usize) =>
       request.apply_writer_loop.body m d.rpc d.input d.disposition d.effect d.requirements
-        d.address d.batch d.item_filter d.server_streaming (some w) (.Verified aliases)
+        d.address d.batch d.item_filter d.server_streaming (some w) aliases
         count w.binding.per_item s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2
     have hd_eta : (⟨d.rpc, d.input, d.disposition, d.effect, d.requirements,
         d.address, d.batch, d.item_filter, d.server_streaming, some w⟩ : descriptor.Method) = d := by
@@ -1735,7 +1735,7 @@ theorem apply_writer_exact
         (∀ it ∈ xs.val, it.chosen_id.bytes.val = []) →
         ∃ ticks out, ticks ≤ k + 1 ∧
           Runs body (op, xs, sels, bad, idx) ticks (.ok out) ∧
-          WriterLoopOf m d w (.Verified aliases) count.val idx.val ((op, xs), sels) bad out := by
+          WriterLoopOf m d w aliases count.val idx.val ((op, xs), sels) bad out := by
       intro k
       induction k with
       | zero =>
@@ -1806,8 +1806,8 @@ theorem apply_writer_exact
           hsm.2.2.2.2.1 hsm.2.2.2.2.2.1 hsm.2.2.2.2.2.2.1 hsm.2.2.2.2.2.2.2.1
         exact ⟨ticks + 1, out, Nat.succ_le_succ ht, .cont hstep_body hrun, .step idx lt hstep hmark hloop⟩
     have hstep_unique : ∀ (idx : Std.Usize) s x y, idx.val < count.val →
-        WriterStepOf m d w idx (.Verified aliases) s x →
-        WriterStepOf m d w idx (.Verified aliases) s y → x = y := by
+        WriterStepOf m d w idx aliases s x →
+        WriterStepOf m d w idx aliases s y → x = y := by
       intro idx s x y lt hx hy
       obtain ⟨sa, ra, na, ma, hsa, hra, hia, hwa, hna, hstepa, hopa, hita⟩ := hx
       obtain ⟨sb, rb, nb, mb, hsb, hrb, hib, hwb, hnb, hstepb, hopb, hitb⟩ := hy
@@ -1850,7 +1850,7 @@ theorem apply_writer_exact
       simp only [LoopBound.steps]; have := count.bound; omega
     have call : request.apply_writer_loop m d.rpc d.input d.disposition d.effect d.requirements
         d.address d.batch d.item_filter d.server_streaming (some w) state.1 state.2
-        (alloc.vec.Vec.new _) (.Verified aliases) count w.binding.per_item false ⟨0, by decide⟩ =
+        (alloc.vec.Vec.new _) aliases count w.binding.per_item false ⟨0, by decide⟩ =
         .ok out := hrun.iterate_eq budget
     refine of_total ⟨out, by dsimp only; rw [hc_run, bind_ok]; exact call, count, hcount, hloop⟩ ?_
     rintro a b ⟨ca, hca, hla⟩ ⟨cb, hcb, hlb⟩
@@ -1860,7 +1860,7 @@ theorem apply_writer_exact
     subst ca
     exact hla.unique hlb hstep_unique
 
-theorem writer_law (m : request.Message) (d : descriptor.Method) (aliases : Slice alias.Alias) (cap : Nat)
+theorem writer_law (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases) (cap : Nat)
     (ready : WriterReady m d aliases cap) :
     WriterLaw m d aliases cap (WriterAppliedOf m d aliases) where
   apply state room before := apply_writer_exact m d aliases cap state room before ready
@@ -1892,7 +1892,7 @@ theorem writer_law (m : request.Message) (d : descriptor.Method) (aliases : Slic
         | false => rw [hcount_ni hp]; exact Nat.le_max_left ..
         | true => exact Nat.le_trans (hcount_pi hp) (Nat.le_max_right ..)
       have loop_bounds : ∀ (idx : Nat) (st : ChecksAndItems × alloc.vec.Vec request.WriteSelection) (bad : Bool) (res : WriterOutput),
-          WriterLoopOf m d w (.Verified aliases) count.val idx st bad res →
+          WriterLoopOf m d w aliases count.val idx st bad res →
           idx ≤ count.val →
           st.2.val.length = idx →
           st.1.2.val.length ≤ cap →

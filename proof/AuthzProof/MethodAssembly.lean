@@ -17,9 +17,12 @@ theorem Goes.finish {α σ β : Type} {step : σ → α → Ans σ → Prop} {st
   | nil => cases h with | nil done => exact ⟨_,done⟩
   | cons x xs ih => cases h with | on _ rest => exact ih rest
 
+/-- At most 64 patterns of at most 256 segments each. -/
+def Few (ps : List Pattern) : Prop := ps.length ≤ 64 ∧ ∀ p ∈ ps, p.atoms.val.length ≤ 256
+
 def SizedResource (r : Resource) : Prop :=
   Short r.resource_type ∧ Short r.noun ∧ Short r.plural ∧ Short r.name_field ∧
-    r.patterns.val.length ≤ 64 ∧ AuthzProof.Service.Dns r.service
+    Few r.patterns.val ∧ AuthzProof.Service.Dns r.service
 
 private theorem part_bound {t api noun : Str} (short : Short t)
     (h : [NameFields.octets api, NameFields.octets noun] = t.bytes.val.splitOn Slash) : Short noun := by
@@ -31,19 +34,53 @@ private theorem part_bound {t api noun : Str} (short : Short t)
   rw [← word,List.length_append,List.length_cons] at short
   omega
 
+private theorem part_brief {s part w} (h : PatternPart s part (.Ok w)) (small : s.1.val.length ≤ 256) : w.1.val.length ≤ 256 := by
+  have grow {a : Atom} {m : Nat} (ne : ¬ s.1.val.length = 256)
+      (step : Adds s.1 a (fun atoms => Sized m fun n => fun o : PatternAnswer (Vec Atom × Std.Usize) => o = .Ok (atoms,n)) (.Ok w)) : w.1.val.length ≤ 256 := by
+    obtain ⟨_,eq,_,_,same⟩ := step
+    cases same
+    rw [eq,List.length_append]; simp; omega
+  rcases h with ⟨_,bad⟩ | ⟨ne,⟨_,⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩ | ⟨_,bad⟩⟩ | ⟨_,step⟩⟩
+  · cases bad
+  · cases bad
+  · exact grow ne step
+  · cases bad
+  obtain ⟨_,_,⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩⟩ := Then.ok step
+  · cases bad
+  · cases bad
+  · exact grow ne step
+
+/-- A declared pattern has at most 256 segments (§4.2). -/
+theorem declared_brief {t p} (h : PatternDecl t (.Ok p)) : p.atoms.val.length ≤ 256 := by
+  obtain ⟨parts,split,walk⟩ := h
+  clear split
+  suffices ∀ s : Vec Atom × Std.Usize, s.1.val.length ≤ 256 →
+      Goes PatternPart (fun s => (· = .Ok ⟨s.1⟩)) s parts (.Ok p) → p.atoms.val.length ≤ 256 from this _ (Nat.zero_le _) walk
+  clear walk
+  induction parts with
+  | nil => intro s small walk; cases walk with | nil done => cases done; exact small
+  | cons x xs ih =>
+    intro s small walk
+    cases walk with | on step rest => exact ih _ (part_brief step small) rest
+
 private theorem pattern_count {xs : List Str} {step : Vec Pattern → Ans Resource → Prop}
     {init r} (h : Goes PatternNext step init xs (.Ok r)) :
-    ∃ ps, step ps (.Ok r) ∧ ps.val.length ≤ init.val.length + xs.length := by
+    ∃ ps, step ps (.Ok r) ∧ ps.val.length ≤ init.val.length + xs.length ∧
+      ((∀ p ∈ init.val, p.atoms.val.length ≤ 256) → ∀ p ∈ ps.val, p.atoms.val.length ≤ 256) := by
   induction xs generalizing init with
-  | nil => cases h with | nil done => exact ⟨_,done,by simp⟩
+  | nil => cases h with | nil done => exact ⟨_,done,by simp,id⟩
   | cons x xs ih =>
     cases h with
     | on entry tail =>
-      obtain ⟨ps,done,le⟩ := ih tail
-      obtain ⟨_,_,entry⟩ := Then.ok entry
+      obtain ⟨ps,done,le,brief⟩ := ih tail
+      obtain ⟨_,decl,entry⟩ := Then.ok entry
       obtain ⟨_,_,_,eq,same⟩ := Then.ok entry
       cases same
-      exact ⟨ps,done,by rw [eq,List.length_append] at le; simp at le ⊢;omega⟩
+      refine ⟨ps,done,by rw [eq,List.length_append] at le; simp at le ⊢;omega,fun old => brief fun p m => ?_⟩
+      rw [eq] at m
+      rcases List.mem_append.mp m with m | m
+      · exact old p m
+      · cases List.mem_singleton.mp m; exact declared_brief decl
 
 theorem resource_sized {m v required r} (fit : Fit v) (h : ResourceDecl m v required (.Ok r)) :
     SizedResource r := by
@@ -63,7 +100,7 @@ theorem resource_sized {m v required r} (fit : Fit v) (h : ResourceDecl m v requ
         · cases bad
         · cases bad
         obtain ⟨texts,⟨values,entries,eq⟩,h⟩ := Then.ok h
-        obtain ⟨ps,done,size⟩ := pattern_count h
+        obtain ⟨ps,done,size,brief⟩ := pattern_count h
         cases done
         refine ⟨short,bound,hp,?_,?_,dns.1⟩
         · dsimp only; split
@@ -71,7 +108,7 @@ theorem resource_sized {m v required r} (fit : Fit v) (h : ResourceDecl m v requ
           · exact hf
         · rw [eq,entries.length_eq] at size
           simp at size
-          exact Nat.le_trans size (Nat.le_of_not_gt few)
+          exact ⟨Nat.le_trans size (Nat.le_of_not_gt few),brief (by simp)⟩
       · cases bad
     · cases bad
 

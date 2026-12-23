@@ -166,6 +166,45 @@ fn a_miss_does_not_reveal_whether_a_private_rule_exists() {
     }
 }
 
+/// §4.3: rules that settle the invoked key at every candidate decide a miss as
+/// they decide a match. At or below the key's boundary that includes private
+/// ones, which every concrete call there already obeys (§3.6).
+#[test]
+fn a_private_rule_at_its_boundary_settles_a_miss_as_it_settles_a_match() {
+    let latest = [alias("companies/A/teams/B/widgets/latest", None)];
+    let body = |name: &str| bytes_field(1, name.as_bytes());
+    let policy = |rule: Grant, visible: &[&str]| {
+        let mut policy = Policy::new();
+        policy.boundaries.push(Boundary {
+            key: text("widgets.get"),
+            level: pattern(&["companies", "{company}", "teams", "{team}"]),
+        });
+        let selectors = visible.iter().map(|name| operation_selector(name));
+        policy.assign_subject("alice", permit(nm(TEAM), selectors.collect()));
+        policy.assign_subject("alice", rule.private());
+        indexed(policy)
+    };
+    let get = || vec![operation_selector("get")];
+    let absent = "companies/A/teams/B/widgets/latest";
+
+    let barred = policy(forbid(nm(TEAM), get()), &["get", "list"]);
+    assert_eq!(
+        refused(&barred, SUITE_GET, body(WIDGET), &[]),
+        Some(Code::PermissionDenied)
+    );
+    assert_eq!(
+        refused(&barred, SUITE_GET, body(absent), &latest),
+        Some(Code::PermissionDenied)
+    );
+
+    let granted = policy(permit(nm(TEAM), get()), &["update"]);
+    assert_eq!(refused(&granted, SUITE_GET, body(WIDGET), &[]), None);
+    assert_eq!(
+        refused(&granted, SUITE_GET, body(absent), &latest),
+        Some(Code::NotFound)
+    );
+}
+
 #[test]
 fn an_upsert_through_an_alias_names_only_the_update() {
     let mut policy = Policy::new();

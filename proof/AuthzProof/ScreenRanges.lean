@@ -9,12 +9,16 @@ set_option linter.unusedSimpArgs false
 namespace AuthzProof.Enforcement
 open Grants Hierarchy
 
+/-- An unconditional forbid that refuses the key at every name in the range. -/
+def Settles (key : Str) (range : domain.Pattern) (errors : policy.ErrorPolicy) (r : policy.Rule) : Prop :=
+  key ∈ r.keys.val ∧ r.effect = .Forbid ∧ r.predicate = none ∧
+    (r.may_error = false ∨ errors = .FailClosed) ∧ CoveredBy range r.scope
+
 /-- A visible, unconditional forbid that settles the range even when
 other rules or the row itself are unknown. -/
 def CoveringForbid (rules : List policy.Rule) (key : Str) (range : domain.Pattern)
     (errors : policy.ErrorPolicy) : Prop :=
-  ∃ r ∈ rules, key ∈ r.keys.val ∧ r.effect = .Forbid ∧ key ∉ r.hidden.val ∧
-    r.predicate = none ∧ (r.may_error = false ∨ errors = .FailClosed) ∧ CoveredBy range r.scope
+  ∃ r ∈ rules, key ∉ r.hidden.val ∧ Settles key range errors r
 
 private theorem effect_forbid (e : policy.Effect) :
     policy.Effect.Insts.CoreCmpPartialEqEffect.eq e .Forbid =
@@ -31,6 +35,15 @@ private theorem fail_closed (e : policy.ErrorPolicy) :
       .ok (match e with | .FailClosed => true | .SkipErrors => false) := by
   cases e <;> rfl
 
+theorem settles (r : policy.Rule) (key : Str) (range : domain.Pattern) (errors : policy.ErrorPolicy) :
+    Tests (server.forbids_throughout r key range errors) (Settles key range errors r) := by
+  obtain ⟨b, run, covers⟩ := pattern_covered_by range r.scope
+  cases b <;> cases fallible : r.may_error <;> cases errors <;> cases pred : r.predicate <;>
+    by_cases selected : key ∈ r.keys.val <;> cases eff : r.effect <;>
+    simp [Tests, server.forbids_throughout, Settles, Decision.ruleLaws.selects, effect_forbid, fail_closed,
+      alloc.string.String.deref, alloc.string.String.as_str, selected, eff, pred, core.option.Option.is_none,
+      run, ← covers, fallible]
+
 theorem covering_forbid (rules : Slice policy.Rule) (key : Str) (range : domain.Pattern)
     (errors : policy.ErrorPolicy) :
     Tests (server.campaign_forbid_covers rules key range errors)
@@ -38,22 +51,17 @@ theorem covering_forbid (rules : Slice policy.Rule) (key : Str) (range : domain.
   unfold CoveringForbid server.campaign_forbid_covers server.campaign_forbid_covers_loop
   rw [into_iter_eq_ok, bind_ok]
   refine Scan.any (server.campaign_forbid_covers_loop.body key range errors)
-    (fun r => key ∈ r.keys.val ∧ r.effect = .Forbid ∧ key ∉ r.hidden.val ∧ r.predicate = none ∧
-      (r.may_error = false ∨ errors = .FailClosed) ∧ CoveredBy range r.scope) rfl ?_ rules.val
+    (fun r => key ∉ r.hidden.val ∧ Settles key range errors r) rfl ?_ rules.val
   intro r rs
-  obtain ⟨b, run, covers⟩ := pattern_covered_by range r.scope
-  cases b <;> cases fallible : r.may_error <;> cases errors <;> cases pred : r.predicate <;>
-    by_cases selected : key ∈ r.keys.val <;> cases eff : r.effect <;>
-    by_cases hidden : key ∈ r.hidden.val <;>
-    simp [server.campaign_forbid_covers_loop.body, Decision.ruleLaws.selects, effect_forbid,
-      containsString, fail_closed, alloc.string.String.deref, alloc.string.String.as_str,
-      selected, eff, hidden, pred, core.option.Option.is_none, run, ← covers, fallible]
+  obtain ⟨b, run, spec⟩ := settles r key range errors
+  cases b <;> by_cases hidden : key ∈ r.hidden.val <;>
+    simp [server.campaign_forbid_covers_loop.body, containsString, hidden, run, ← spec]
 
 def RangeForbid (key : Str) (range : domain.Pattern) (r : policy.Rule) : Prop :=
   key ∈ r.keys.val ∧ r.effect = .Forbid ∧ Reaches range r.scope
 
 def RangePermit (key : Str) (range : domain.Pattern) (r : policy.Rule) : Prop :=
-  key ∈ r.keys.val ∧ r.effect = .Permit ∧ key ∉ r.hidden.val ∧
+  key ∈ r.keys.val ∧ r.effect = .Permit ∧
     r.may_error = false ∧ r.predicate = none ∧ CoveredBy range r.scope
 
 /-- A positive proof for every name in a range needs a covering permit
@@ -77,11 +85,10 @@ private theorem universal_turn (k : Str) (p : domain.Pattern)
   cases reaches <;> cases covered <;> try { have := within rfl; contradiction }
   all_goals
     cases effect : r.effect <;> by_cases selected : k ∈ r.keys.val <;>
-      by_cases hidden : k ∈ r.hidden.val <;> cases fallible : r.may_error <;>
-      cases pred : r.predicate <;>
+      cases fallible : r.may_error <;> cases pred : r.predicate <;>
       simp [universalBody, server.universal_loop.body, Decision.ruleLaws.selects, effect_forbid,
-        alloc.string.String.deref, alloc.string.String.as_str, containsString, core.option.Option.is_none,
-        RangeForbid, RangePermit, ← reach, ← cover, reachable, covering, selected, effect, hidden, fallible, pred]
+        alloc.string.String.deref, alloc.string.String.as_str, core.option.Option.is_none,
+        RangeForbid, RangePermit, ← reach, ← cover, reachable, covering, selected, effect, fallible, pred]
 
 theorem universal (rules : Slice policy.Rule) (k : Str) (p : domain.Pattern) :
     Tests (server.universal rules k p) (Universal rules.val k p) := by
@@ -100,28 +107,55 @@ theorem universal (rules : Slice policy.Rule) (k : Str) (p : domain.Pattern) :
     rw [SchemaRules.iterate_step step]
     exact (ih next).same (by simp [safe, spec, or_assoc])
 
+/-- A possible permit for some name in the range. -/
+def MayPermit (key : Str) (range : domain.Pattern) (r : policy.Rule) : Prop :=
+  r.effect = .Permit ∧ key ∈ r.keys.val ∧ Reaches range r.scope
+
+/-- The rules refuse the key throughout the range. A private forbid, or the absence of
+permits, says so only where no private rule may sit below the range. -/
 def RangeDenied (rules : List policy.Rule) (bs : Slice policy.document.Boundary) (key : Str)
     (range : domain.Pattern) (errors : policy.ErrorPolicy) : Prop :=
   CoveringForbid rules key range errors ∨
     (¬ PrivateBelow bs key range ∧
-      ∀ r ∈ rules, ¬ (r.effect = .Permit ∧ key ∈ r.keys.val ∧ Reaches range r.scope))
+      ((∃ r ∈ rules, Settles key range errors r) ∨ ∀ r ∈ rules, ¬ MayPermit key range r))
+
+private theorem denied_turn (key : Str) (range : domain.Pattern) (errors : policy.ErrorPolicy)
+    (r : policy.Rule) (rs : List policy.Rule) (seen : Bool) :
+    (Settles key range errors r ∧
+      server.denied_range_loop.body key range errors (⟨r::rs⟩ : Iter policy.Rule) seen = .ok (.done true)) ∨
+    (¬ Settles key range errors r ∧ ∃ next,
+      server.denied_range_loop.body key range errors (⟨r::rs⟩ : Iter policy.Rule) seen = .ok (.cont (⟨rs⟩, next)) ∧
+      (next = true ↔ seen = true ∨ MayPermit key range r)) := by
+  obtain ⟨b, run, spec⟩ := settles r key range errors
+  obtain ⟨c, test, reach⟩ := pattern_reaches range r.scope
+  cases b <;> cases e : r.effect <;> by_cases selected : key ∈ r.keys.val <;> cases c <;>
+    simp [server.denied_range_loop.body, run, ← spec, effect_permit, e, Decision.ruleLaws.selects,
+      alloc.string.String.deref, alloc.string.String.as_str, selected, test, ← reach, MayPermit]
 
 theorem range_denied (rules : Slice policy.Rule) (bs : Slice policy.document.Boundary) (key : Str)
     (range : domain.Pattern) (errors : policy.ErrorPolicy) :
     Tests (server.denied_range rules bs key range errors) (RangeDenied rules.val bs key range errors) := by
-  have scan := Scan.all (server.denied_range_loop.body key range)
-    (fun r => ¬ (r.effect = .Permit ∧ key ∈ r.keys.val ∧ Reaches range r.scope)) rfl
-    (by
-      intro r rs
-      obtain ⟨b, test, reach⟩ := pattern_reaches range r.scope
-      cases e : r.effect <;> by_cases selected : key ∈ r.keys.val <;> cases b <;>
-        simp [server.denied_range_loop.body, effect_permit, e, Decision.ruleLaws.selects,
-          alloc.string.String.deref, alloc.string.String.as_str, selected, test, ← reach]) rules.val
+  have scan : ∀ rs seen, Tests (server.denied_range_loop (⟨rs⟩ : Iter policy.Rule) key range errors seen)
+      ((∃ r ∈ rs, Settles key range errors r) ∨ (seen = false ∧ ∀ r ∈ rs, ¬ MayPermit key range r)) := by
+    intro rs
+    induction rs with
+    | nil => exact fun seen => ⟨!seen, rfl, by simp⟩
+    | cons r rs ih =>
+      intro seen
+      change Tests (iterate (fun st : Iter policy.Rule × Bool => server.denied_range_loop.body key range errors st.1 st.2) (rs.length + 1 + 1) (⟨r::rs⟩, seen)) _
+      rcases denied_turn key range errors r rs seen with ⟨hit, stop⟩ | ⟨safe, next, step, spec⟩
+      · exact ⟨true, SchemaRules.iterate_done stop, by simp [hit]⟩
+      rw [SchemaRules.iterate_step step]
+      refine (ih next).same ?_
+      have : next = false ↔ seen = false ∧ ¬ MayPermit key range r := by
+        rw [← Bool.not_eq_true, spec, not_or, Bool.not_eq_true]
+      simp [safe, this, and_assoc]
   obtain ⟨deny, covered, only⟩ := covering_forbid rules key range errors
   obtain ⟨priv, inspect, iff⟩ := private_below bs key range
   cases deny <;> cases priv <;>
-    simp [server.denied_range, covered, inspect, RangeDenied, ← only, ← iff, into_iter_eq_ok]
-  · simpa [server.denied_range_loop, Tests] using scan
+    simp only [server.denied_range, covered, inspect, RangeDenied, ← only, ← iff, into_iter_eq_ok, bind_ok,
+      Bool.false_eq_true, ite_false, ite_true, false_or, true_or, not_false_eq_true, true_and, not_true, false_and]
+  · exact (scan rules.val false).same (by simp)
   · exact ⟨false, rfl, by simp⟩
   · exact ⟨true, rfl, by simp⟩
   · exact ⟨true, rfl, by simp⟩

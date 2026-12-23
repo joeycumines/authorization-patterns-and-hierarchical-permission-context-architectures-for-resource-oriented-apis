@@ -653,6 +653,61 @@ fn private_rules_do_not_leak_the_hidden_boundary_through_projection() {
     );
 }
 
+/// §3.6: at or below its privacy boundary a key projects normally, so §4.3's
+/// wildcard List passes there on the same claim a client reads.
+#[test]
+fn a_private_permit_at_its_boundary_proves_a_wildcard_list_for_server_and_client() {
+    let company = "companies/A";
+    let list = vec![operation_selector("list")];
+    let mut policy = Policy::new();
+    policy.boundaries.push(Boundary {
+        key: text("widgets.list"),
+        level: pattern(&["companies", "{company}"]),
+    });
+    policy.assign_subject(
+        "alice",
+        permit(nm(company), vec![operation_selector("get")]),
+    );
+    policy.assign_subject("alice", permit(nm(company), list.clone()).private());
+    let server = indexed_server_with(suite_catalog(), policy, ErrorPolicy::FailClosed);
+    let response = server
+        .query_permission_contexts(
+            &caller(),
+            &query_for(&[company], Profile::ScopedClaims),
+            &snapshot_current("v1:auth:1:1", 2_000),
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    let mut client = client_for(suite_catalog(), Retention::Multi);
+    let (_, ticket) = client
+        .dispatch(vec![nm(company)], Profile::ScopedClaims)
+        .expect("dispatch");
+    let now = ts(1_000, 0);
+    assert!(client.receive(ticket, &response, now).accepted());
+
+    for parent in [TEAM, "companies/A/teams/-"] {
+        let request = call(SUITE_LIST, bytes_field(1, parent.as_bytes()));
+        assert!(
+            matches!(
+                client
+                    .at(now)
+                    .offer(request.as_call(), &Ceiling::Unrestricted)
+                    .ok(),
+                Some(Offer::Atomic(Verdict::Allow))
+            ),
+            "the client reads ALLOW for {parent}"
+        );
+        assert!(
+            server
+                .pin(&caller(), "r1")
+                .and_then(|pin| pin.authorize(request.as_call()))
+                .is_ok(),
+            "the server must agree for {parent}"
+        );
+    }
+}
+
 #[test]
 fn scoped_claims_emit_allow_holes_and_deny_and_suppress_conditionals_in_grant_shape() {
     let mut policy = Policy::new();

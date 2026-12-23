@@ -1,6 +1,7 @@
 module
 public import AuthzProof.Dispatch
 public import AuthzProof.FailedRequests
+public import AuthzProof.PlanNames
 
 /-! Representation of a live handler continuation. An item number always
     names its original request slot. The effect vector is provisional,
@@ -14,6 +15,7 @@ structure CheckInput (c : request.Check) : Prop where
   bytes : c.supplied.bytes.val.length ≤ Storage.userEnd
   key : c.reported.bytes.val.length ≤ Storage.userEnd
   name : ∀ n, c.address = .Concrete n → Canonical n
+  wild : ∀ p, c.address = .Wildcard p → PlanNames.Shown p
 
 def InSlot (n : Nat) (item : Option Std.Usize) :=
   ∀ i, item = some i → i.val < n

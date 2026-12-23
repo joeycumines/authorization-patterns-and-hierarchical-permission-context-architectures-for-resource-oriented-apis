@@ -20,7 +20,7 @@ def SingleBody : Binding := fun c d call aliases out =>
   match out with
   | none => ∀ message, ¬ BinaryRules.Reads c.schema d call.body.val message
   | some plan => ∃ message, BinaryRules.Reads c.schema d call.body.val message ∧
-      PlanFor RootText (SinglePlan AddressRead (fun _ => True)) c d message aliases plan
+      PlanFor RootText (SinglePlan AddressRead (fun _ => True)) c d message (.Verified aliases) plan
 
 private theorem single_count {m aliases active rs before after}
     (trace : Binder.Collected (RequirementFor AddressRead active m aliases) rs before after) :
@@ -63,7 +63,7 @@ theorem single_binding {i rpc} (plain : Plain i rpc) (bytes : Slice Std.U8)
   constructor
   · intro _ m mem eq declared ne
     obtain ⟨single,paths,active⟩ := plain _ desc m mem eq declared ne
-    exact bind_single_protobuf facts live m mem (BinaryCall rpc bytes) aliases rfl single paths
+    exact bind_single_protobuf facts live m mem (BinaryCall rpc bytes) (.Verified aliases) rfl single paths
       active targets (fun s d data => BinaryRules.Reads s d data.val)
   intro _ m mem _ _ _ plan success
   obtain ⟨msg,decoded,base,read,final⟩ := success

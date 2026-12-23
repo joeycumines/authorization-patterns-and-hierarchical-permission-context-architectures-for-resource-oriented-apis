@@ -528,6 +528,9 @@ pub enum Effect {
     OpenStream,
 }
 
+/// Whether the rules allow `key` at every name the pattern matches. A private
+/// rule counts like any other; where one may sit below the pattern, the
+/// caller must refuse the proof whatever this says (§3.6).
 fn universal(rules: &[Rule], key: &String, pattern: &Pattern) -> bool {
     let mut permitted = false;
     for rule in rules {
@@ -535,11 +538,7 @@ fn universal(rules: &[Rule], key: &String, pattern: &Pattern) -> bool {
             if rule.effect == policy::Effect::Forbid {
                 return false;
             }
-            if !rule.hidden.contains(key)
-                && !rule.may_error
-                && rule.predicate.is_none()
-                && pattern.covered_by(&rule.scope)
-            {
+            if !rule.may_error && rule.predicate.is_none() && pattern.covered_by(&rule.scope) {
                 permitted = true;
             }
         }
@@ -589,6 +588,15 @@ fn search_filter_check(method: &Method, check: &Check) -> bool {
     matches!(check.address, Address::Wildcard(_))
 }
 
+/// An unconditional forbid that refuses `key` at every name the pattern matches.
+fn forbids_throughout(rule: &Rule, key: &String, pattern: &Pattern, errors: ErrorPolicy) -> bool {
+    rule.selects(key)
+        && rule.effect == policy::Effect::Forbid
+        && rule.predicate.is_none()
+        && (!rule.may_error || errors == ErrorPolicy::FailClosed)
+        && pattern.covered_by(&rule.scope)
+}
+
 /// A disclosable forbid that settles every matching parent. A private one
 /// would reveal itself by refusing up front (§4.3).
 fn campaign_forbid_covers(
@@ -598,13 +606,7 @@ fn campaign_forbid_covers(
     errors: ErrorPolicy,
 ) -> bool {
     for rule in rules {
-        if rule.selects(key)
-            && rule.effect == policy::Effect::Forbid
-            && !rule.hidden.contains(key)
-            && rule.predicate.is_none()
-            && (!rule.may_error || errors == ErrorPolicy::FailClosed)
-            && pattern.covered_by(&rule.scope)
-        {
+        if !rule.hidden.contains(key) && forbids_throughout(rule, key, pattern, errors) {
             return true;
         }
     }
@@ -815,8 +817,9 @@ fn holds_everywhere(
     !candidates.is_empty()
 }
 
-/// A disclosable covering forbid is decisive. Absence of any possible
-/// permit is decisive only where private rules cannot change that proof.
+/// A disclosable covering forbid is decisive. A private one, or the absence
+/// of any possible permit, is decisive only where no private rule may sit
+/// below the range.
 fn denied_range(
     rules: &[Rule],
     boundaries: &[Boundary],
@@ -830,13 +833,17 @@ fn denied_range(
     if policy::private_below(boundaries, key, range) {
         return false;
     }
+    let mut possible = false;
     for rule in rules {
+        if forbids_throughout(rule, key, range, errors) {
+            return true;
+        }
         if rule.effect == policy::Effect::Permit && rule.selects(key) && range.reaches(&rule.scope)
         {
-            return false;
+            possible = true;
         }
     }
-    true
+    !possible
 }
 
 fn denied_everywhere(

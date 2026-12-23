@@ -281,7 +281,7 @@ def Located (b : descriptor.Binding) (bytes : List Std.U8) (a : request.Address)
   else if ∃ n, Spells bytes n then
     ∃ n, Spells bytes n ∧ Concrete b.patterns.val n a
   else
-    ∃ parts, parts.map NameFields.octets = bytes.splitOn Slash ∧
+    ∃ parts, (parts.map NameFields.octets = bytes.splitOn Slash ∧ ∀ s ∈ parts, Utf8Valid s.bytes.val) ∧
       Ranges b.patterns.val b.wildcard_variables.val parts a
 
 theorem Narrows.unique {wild p parts x y} (hx : Narrows wild p parts x) (hy : Narrows wild p parts y) :
@@ -334,7 +334,7 @@ theorem Located.unique {b bytes x y} (hx : Located b bytes x) (hy : Located b by
         simp only [ite_eq_right wild] at hy
         obtain ⟨parts,split,range⟩ := hx
         obtain ⟨parts',split',range'⟩ := hy
-        have same := (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (split.trans split'.symm)
+        have same := (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (split.1.trans split'.1.symm)
         exact range.unique (same.symm ▸ range')
 
 theorem locate_exact (b : descriptor.Binding) (s : Str) (valid : Utf8Valid s.bytes.val) :
@@ -380,8 +380,10 @@ theorem locate_exact (b : descriptor.Binding) (s : Str) (valid : Utf8Valid s.byt
     obtain ⟨_,a,bound,run,ranges⟩ := locate_runs b.wildcard_variables parts b.patterns.val
     have scanned : request.locate_loop ⟨b.patterns.val⟩ b.wildcard_variables parts = .ok a :=
       run.iterate_eq bound
+    have whole : Utf8Valid ([Slash].intercalate (parts.val.map NameFields.octets)) := by
+      rw [fields,List.intercalate_splitOn]; exact valid
     exact ⟨a,by simp [split,core.slice.Slice.iter,scanned],
-      by rw [ite_eq_right no]; exact ⟨parts.val,fields,ranges⟩⟩
+      by rw [ite_eq_right no]; exact ⟨parts.val,⟨fields,fun p hp => NameParse.fields_utf8 whole p.bytes.val (List.mem_map.mpr ⟨p,hp,rfl⟩)⟩,ranges⟩⟩
 
 theorem locate_iff (b : descriptor.Binding) (s : Str) (valid : Utf8Valid s.bytes.val) (a : request.Address) :
     request.locate b s = .ok a ↔ Located b s.bytes.val a := by

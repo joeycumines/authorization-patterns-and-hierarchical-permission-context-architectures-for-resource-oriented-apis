@@ -7,6 +7,7 @@ mod aliases;
 mod archetypes;
 mod batch;
 mod cache;
+mod conformance;
 mod context_client;
 mod corpus;
 mod descriptors;
