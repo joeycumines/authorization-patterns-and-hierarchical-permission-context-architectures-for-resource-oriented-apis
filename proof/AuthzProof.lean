@@ -52,5 +52,6 @@ public import AuthzProof.RequestJsonComplete
 public import AuthzProof.ResourceSize
 public import AuthzProof.ScreenCases
 public import AuthzProof.ServerHistory
+public import AuthzProof.Authorization
 public import AuthzProof.SingleCall
 public import AuthzProof.WriterChecksState

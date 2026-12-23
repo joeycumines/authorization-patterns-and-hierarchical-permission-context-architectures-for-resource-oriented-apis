@@ -44,21 +44,29 @@ theorem json_sound {s : descriptor.schema.Schema} {d : descriptor.Method} {bytes
   obtain ⟨o, run, sound⟩ := Triple.total (DecodedSound.json_spec s d bytes) trivial
   exact sound m (Result.ok.inj (run.symm.trans ((ProtoJson.decode_accepts_iff s d bytes m).mpr reads)))
 
-/-- **Binding is exact for every installation, call, encoding and body.** The remaining conditions are the
-    alias targets' names and room to store the plan. -/
-theorem full_call_binding {i : FromDescriptors.Installation} {call : request.Call}
-    {aliases : Enforcement.Mappings} (targets : PlanNames.Targets (.Verified aliases))
-    (resident : ∀ c, FromDescriptors.Interpreted i (.Ok c) →
-      ∀ d ∈ c.methods.val, d.rpc = call.rpc →
-      d.disposition = .Requirements → d.requirements.val ≠ [] →
-      ∀ p, FullBody JsonBody c d call aliases (some p) →
-        (d.requirements.val.length + 2 * WriterGuards d) +
-          p.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) +
-          p.items.val.length ≤ Storage.userEnd) :
-    Enforcement.BoundOn i (FullBody JsonBody) call aliases :=
-  full_binding targets
-    (fun c _ d _ _ _ _ _ => json_exact c.schema d call.body)
-    (fun _ _ _ _ _ _ _ _ _ reads => json_sound reads)
-    resident
+/-- What a caller supplies with a call: alias targets are canonical names, as every `name::Name` is, and any
+    plan the call produces fits in the memory that holds it. -/
+structure CallInput (i : FromDescriptors.Installation) (call : request.Call) (aliases : Enforcement.Mappings) :
+    Prop where
+  targets : PlanNames.Targets (.Verified aliases)
+  live : ∀ c, FromDescriptors.Interpreted i (.Ok c) → ∀ d ∈ c.methods.val, d.rpc = call.rpc →
+    ∀ p, FullBody JsonBody c d call aliases (some p) → Enforcement.PlanResident p
+
+/-- **Binding is exact for every installation, call, encoding and body.** -/
+theorem call_binding {i : FromDescriptors.Installation} {call : request.Call} {aliases : Enforcement.Mappings}
+    (input : CallInput i call aliases) : Enforcement.BoundOn i (FullBody JsonBody) call aliases := by
+  intro c desc live
+  have facts := (SchemaRules.catalog_facts desc).2.2.2
+  have sound (d) : call.encoding = .ProtoJson → ∀ m, JsonBody c.schema d call.body m → Sound m :=
+    fun _ _ reads => json_sound reads
+  constructor
+  · intro _ d mem _ _ _
+    obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
+    exact bind_full_exact facts live d mem call aliases input.targets paths named JsonBody
+      (fun _ => json_exact c.schema d call.body) (sound d)
+  · intro _ d mem eq _ _ p bound
+    obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
+    have safe := bind_full_input facts live mem input.targets paths named (sound d) bound
+    exact ⟨safe.operation, safe.items, safe.parent, input.live c desc d mem eq p bound⟩
 
 end AuthzProof.Binder

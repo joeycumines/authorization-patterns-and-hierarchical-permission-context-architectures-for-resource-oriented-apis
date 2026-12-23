@@ -383,6 +383,7 @@ import all AuthzProof.Segments
 import all AuthzProof.Selection
 import all AuthzProof.Selectors
 import all AuthzProof.ServerHistory
+import all AuthzProof.Authorization
 import all AuthzProof.Service
 import all AuthzProof.ServiceBounds
 import all AuthzProof.ServiceCharge
