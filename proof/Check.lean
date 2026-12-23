@@ -203,6 +203,7 @@ import all AuthzProof.ItemDestination
 import all AuthzProof.ItemMessage
 import all AuthzProof.ItemSchedule
 import all AuthzProof.Json
+import all AuthzProof.JsonDecimal
 import all AuthzProof.JsonDecode
 import all AuthzProof.JsonDigits
 import all AuthzProof.JsonDouble
@@ -278,6 +279,7 @@ import all AuthzProof.ProtoJsonContainers
 import all AuthzProof.ProtoJsonIngress
 import all AuthzProof.ProtoJsonInteger
 import all AuthzProof.ProtoJsonLookups
+import all AuthzProof.ProtoJsonMapExact
 import all AuthzProof.ProtoJsonObjectRules
 import all AuthzProof.ProtoJsonObjectSteps
 import all AuthzProof.ProtoJsonObjectWalk

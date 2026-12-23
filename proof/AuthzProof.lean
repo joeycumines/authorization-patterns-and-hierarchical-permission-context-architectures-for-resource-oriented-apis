@@ -29,9 +29,11 @@ public import AuthzProof.Guards
 public import AuthzProof.GuardsSelect
 public import AuthzProof.ItemMessage
 public import AuthzProof.KernelReduction
+public import AuthzProof.JsonDecimal
 public import AuthzProof.ProtoJsonIngress
 public import AuthzProof.ProtoJsonInteger
 public import AuthzProof.ProtoJsonLookups
+public import AuthzProof.ProtoJsonMapExact
 public import AuthzProof.ProtoJsonOrdinaryTask
 public import AuthzProof.ProtoJsonQueueEffects
 public import AuthzProof.RawJsonChecks
