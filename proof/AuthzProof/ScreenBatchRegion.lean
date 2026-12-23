@@ -101,7 +101,7 @@ private theorem exact_atoms (xs : List Str) (out : Slice domain.Atom)
     change iterate body (xs.length + 1 + 1) (⟨x::xs⟩, out) = _
     exact (SchemaRules.iterate_step go).trans run
 
-private theorem exactly (n : name.Name) :
+theorem exactly (n : name.Name) :
     Gives Eq (domain.Pattern.exactly n) (fun p => p.atoms.val = n.segments.val.map .Literal) := by
   obtain ⟨atoms, run, contents⟩ := exact_atoms n.segments.val (alloc.vec.Vec.new _)
     (by simpa [alloc.vec.Vec.new] using n.segments.bound)

@@ -61,3 +61,5 @@ public import AuthzProof.ProjectionCells
 public import AuthzProof.ProjectionMerge
 public import AuthzProof.ProjectionClaims
 public import AuthzProof.ProjectionMeaning
+public import AuthzProof.ProjectionGroups
+public import AuthzProof.ProjectionContext
