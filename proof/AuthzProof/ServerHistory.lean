@@ -107,32 +107,43 @@ theorem Rule.preserved {i s input bind out} (current : Current i s) (step : Rule
   | immediate => obtain ⟨_,_,rfl⟩ := step;exact current
   | rpc | point => rcases step with ⟨_,_,rfl⟩ | ⟨_,_,_,_,rfl⟩ <;> exact current
 
-def Live : Event → Prop
-  | .rpc _ r | .immediate r => LiveReply r
+/-- A pin keeps the version of the service it was taken from, whatever is published later. -/
+def Held (i : Installation) (pin : server.Pin) : Prop :=
+  Current i pin.server ∧ AuthorityFits pin.authority
+
+theorem Held.of_pinned {i s caller revision pin} (current : Current i s) (inv : Invocation s caller)
+    (checked : Pinned s caller revision (.Ok pin)) : Held i pin := by
+  have same := (pinned_fields checked).2.1
+  exact ⟨by rw [same];exact current,pinned_fits current.2 inv checked⟩
+
+def Live (i : Installation) : Event → Prop
+  | .immediate r => LiveReply r
+  | .rpc pin r => Held i pin ∧ LiveReply r
+  | .point pin _ => Held i pin
   | _ => True
 
 theorem Rule.live {i s input bind out} (current : Current i s) (data : Admissible i bind s input)
-    (step : Rule bind s input out) : Live out.1 := by
-  obtain ⟨origin,ready⟩ := current
+    (step : Rule bind s input out) : Live i out.1 := by
   cases input with
   | replace => obtain ⟨_,_,rfl⟩ := step;trivial
-  | point => rcases step with ⟨_,_,rfl⟩ | ⟨_,_,_,_,rfl⟩ <;> trivial
+  | point =>
+    rcases step with ⟨_,_,rfl⟩ | ⟨_,checked,_,_,rfl⟩
+    · trivial
+    exact .of_pinned current data.1 checked
   | rpc caller revision call aliases =>
     rcases step with ⟨_,_,rfl⟩ | ⟨pin,checked,reply,answer,rfl⟩
     · trivial
-    obtain ⟨available,read⟩ := data
-    have same := (pinned_fields checked).2.1
-    exact answer.live (by rw [same];exact read _ origin ready.store.live)
-      (by rw [same];exact ready) (pinned_fits ready available checked)
+    have held := Held.of_pinned current data.1 checked
+    exact ⟨held,answer.live (data.2 _ held.1.1 held.1.2.store.live) held.1.2 held.2⟩
   | immediate caller call =>
+    obtain ⟨origin,ready⟩ := current
     obtain ⟨reply,h,rfl⟩ := step
     rcases h with ⟨a,auth,answer⟩ | ⟨_,_,rfl⟩
     case inr => trivial
     obtain ⟨⟨_ | _,_⟩,resolution,same⟩ := auth
     case Err => cases same
     cases same
-    obtain ⟨available,read⟩ := data
-    have inv := available
+    obtain ⟨inv,read⟩ := data
     exact Answer.live (pin := ⟨s,_⟩) answer (read _ origin ready.store.live) ready
       (resolution_fits ready inv resolution)
 
@@ -143,7 +154,7 @@ def Presented (i : Installation) (bind : Binding) : server.Server → List Input
 
 theorem history {i bind s} (current : Current i s) (inputs : List Input) (data : Presented i bind s inputs) :
     ∃ results last, History.Trace (History.Executes invoke) s inputs results last ∧
-      Current i last ∧ (∀ out ∈ results, Current i out.2 ∧ Live out.1) ∧
+      Current i last ∧ (∀ out ∈ results, Current i out.2 ∧ Live i out.1) ∧
       ∀ ys t, (History.Trace (History.Executes invoke) s inputs ys t ↔ History.Trace (Rule bind) s inputs ys t) ∧
         (History.Trace (Rule bind) s inputs ys t ↔ ys = results ∧ t = last) := by
   induction inputs generalizing s with
