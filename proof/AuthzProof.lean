@@ -67,3 +67,4 @@ public import AuthzProof.ProjectionAnchors
 public import AuthzProof.ProjectionAnswer
 public import AuthzProof.ProjectionServer
 public import AuthzProof.ProjectionCache
+public import AuthzProof.ContextProtoWriter

@@ -436,6 +436,7 @@ import all AuthzProof.ProjectionAnchors
 import all AuthzProof.ProjectionAnswer
 import all AuthzProof.ProjectionServer
 import all AuthzProof.ProjectionCache
+import all AuthzProof.ContextProtoWriter
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types
