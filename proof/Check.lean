@@ -437,6 +437,10 @@ import all AuthzProof.ProjectionAnswer
 import all AuthzProof.ProjectionServer
 import all AuthzProof.ProjectionCache
 import all AuthzProof.ContextProtoWriter
+import all AuthzProof.ContextWireParts
+import all AuthzProof.ContextWireKeys
+import all AuthzProof.ContextWireContexts
+import all AuthzProof.ContextWireMessages
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

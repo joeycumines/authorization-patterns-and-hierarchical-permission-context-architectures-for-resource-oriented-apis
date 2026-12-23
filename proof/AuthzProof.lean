@@ -68,3 +68,7 @@ public import AuthzProof.ProjectionAnswer
 public import AuthzProof.ProjectionServer
 public import AuthzProof.ProjectionCache
 public import AuthzProof.ContextProtoWriter
+public import AuthzProof.ContextWireParts
+public import AuthzProof.ContextWireKeys
+public import AuthzProof.ContextWireContexts
+public import AuthzProof.ContextWireMessages
