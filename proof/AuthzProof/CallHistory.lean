@@ -30,15 +30,16 @@ structure BindingLaw (bind : Binding) (c : descriptor.Catalog) (call : request.C
     m.disposition = .Requirements → m.requirements.val ≠ [] → ∀ p, bind c m call aliases (some p) →
     (∀ x ∈ p.operation.val, CheckInput x) ∧
       (∀ it ∈ p.items.val, ∀ x ∈ it.checks.val, CheckInput x) ∧
-      (∀ x, p.parent = some x → CheckInput x) ∧ PlanResident p
+      (∀ x, p.parent = some x → CheckInput x) ∧ (∀ n, p.target = some (.Concrete n) → Canonical n) ∧
+      (∀ it ∈ p.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n) ∧ PlanResident p
 
 theorem BindingLaw.inputs {bind call aliases a} {s : server.Server}
     (law : BindingLaw bind s.store.catalog call aliases) (ready : Serving s) (fit : AuthorityFits a)
     (valid : ValidMappings s.store.catalog aliases) {m} (mem : m ∈ s.store.catalog.methods.val)
     (path : m.rpc = call.rpc) (declared : m.disposition = .Requirements) (ne : m.requirements.val ≠ [])
     {plan} (bound : bind s.store.catalog m call aliases (some plan)) : PreparedInputs a m plan := by
-  obtain ⟨op,items,parent,live⟩ := law.fields valid _ mem path declared ne _ bound
-  exact ⟨fit,fun _ => primary_live ready.store.live mem,op,items,parent,live⟩
+  obtain ⟨op,items,parent,target,rows,live⟩ := law.fields valid _ mem path declared ne _ bound
+  exact ⟨fit,fun _ => primary_live ready.store.live mem,op,items,parent,target,rows,live⟩
 
 theorem Named.live {a domain work reply} (h : Named a domain work reply) (fit : AuthorityFits a)
     (named : ∃ id, work = .HandlerPolicy id ∨ work = .DeploymentPolicy id) : LiveReply reply := by
@@ -48,7 +49,7 @@ theorem Named.live {a domain work reply} (h : Named a domain work reply) (fit : 
     fun _ _ _ _ _ _ => Nat.zero_lt_succ _,fun _ _ _ _ _ _ _ => Nat.zero_lt_succ _,
     fun _ _ _ _ _ => fit.alerts⟩
   simp only [List.mem_singleton,forall_eq]
-  obtain ⟨_,rfl | rfl⟩ := named <;> exact ⟨by simp [TaskFor],by simp [TaskFor]⟩
+  obtain ⟨_,rfl | rfl⟩ := named <;> exact ⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩
 
 theorem Answer.live {bind call aliases pin reply}
     (answer : Answer bind call aliases pin reply)

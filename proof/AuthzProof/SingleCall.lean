@@ -69,7 +69,7 @@ theorem single_binding {i rpc} (plain : Plain i rpc) (bytes : Slice Std.U8)
   obtain ⟨msg,decoded,base,read,final⟩ := success
   have sound := readable_binary ((BinaryRules.decode_exact _ _ _ msg).mpr decoded)
   have safe := PlanLaw.finalized_input final (single_verified_input live mem sound read)
-  exact ⟨safe.operation,safe.items,safe.parent,
+  exact ⟨safe.operation,safe.items,safe.parent,safe.target,safe.itemTargets,
     finalized_resident final (single_resident (facts.methods m mem) read)⟩
 
 theorem single_call {i caller rpc} (inputs : Inputs i caller) (revision : Str) (plain : Plain i rpc)

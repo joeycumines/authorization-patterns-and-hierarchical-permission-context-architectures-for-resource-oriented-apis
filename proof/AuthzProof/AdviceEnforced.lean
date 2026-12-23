@@ -115,13 +115,12 @@ theorem direct_uniform {m c q} (h : Direct m c) (a : c.address = .Wildcard q) :
   rw [← List.head?_eq_getElem?]; exact first
 
 /-- What the client's ALLOW establishes about one check, under these rules and this credential. A
-    name the server resolved to nothing leaves ranges, none of them empty, and cannot be the
-    parent of a filtered search, which is refused outright. -/
+    name the server resolved to nothing leaves ranges, none of them empty. -/
 structure Cleared (rules : List policy.Rule) (bs : Slice policy.document.Boundary) (credential : policy.Ceiling) (m : descriptor.Method) (c : request.Check) : Prop where
   granted : Granted ⟨rules, bs⟩ c
   direct : Direct m c
   some_ : ∀ q, c.address = .Wildcard q → ∃ n, Stands q n
-  ranges : ∀ qs, c.address = .Missing qs → m.item_filter = none ∧ qs.val ≠ [] ∧ ∀ q ∈ qs.val, ∃ n, Stands q n
+  ranges : ∀ qs, c.address = .Missing qs → qs.val ≠ [] ∧ ∀ q ∈ qs.val, ∃ n, Stands q n
   within : Selectors.Permits credential c.permission
 
 /-- A cleared check leaves nothing to ask the policy, and is refused only where its name resolved to nothing. -/
@@ -178,8 +177,8 @@ theorem granted_open {s : server.Server} {m : descriptor.Method} {a : server.Aut
   | Unbound | Unknown => rw [at_] at g; exact g
   | Missing ps =>
     simp only [at_] at blocked g
-    obtain ⟨plain, ne, each⟩ := ok.ranges ps at_
-    refine blocked.elim (fun no => no plain) fun no => no ⟨?_, .inl ⟨ne, fun q mq => (held_open canon (g q mq) (each q mq) s.errors).1⟩⟩
+    obtain ⟨ne, each⟩ := ok.ranges ps at_
+    refine blocked ⟨?_, .inl ⟨ne, fun q mq => (held_open canon (g q mq) (each q mq) s.errors).1⟩⟩
     rintro ⟨_, denied⟩
     obtain ⟨q, mq⟩ := List.exists_mem_of_ne_nil _ ne
     exact (held_open canon (g q mq) (each q mq) s.errors).2 (denied q mq)

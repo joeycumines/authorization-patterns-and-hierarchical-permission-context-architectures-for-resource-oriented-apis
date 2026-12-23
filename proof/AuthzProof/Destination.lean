@@ -173,20 +173,21 @@ theorem destination (p : Pending) (catalog : descriptor.Catalog) (m : descriptor
 
 theorem Destination.keeps {a slots cost p catalog m target cs id item out}
     (h : Destination p catalog m target cs id item out)
-    (queue : Queue a slots cost p.tasks) (slot : InSlot slots item) :
+    (queue : Queue a slots cost p.tasks) (slot : InSlot slots item)
+    (inputs : ∀ c ∈ cs.val, CheckInput c) (named : ∀ n, target = .Concrete n → Canonical n) :
     Enqueued a slots (cost+1) p out.2 := by
   have skip : Enqueued a slots (cost+1) p p := ⟨queue.more (Nat.le_refl _) (Nat.le_succ _),rfl⟩
   unfold Destination at h
   cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
   case none =>
-    rcases h with ⟨_,_,_,_,_,_,_,_,_,_,check⟩ | ⟨_,rfl⟩
-    · exact check.keeps queue slot
+    rcases h with ⟨_,first,_,at_,_,_,_,_,_,_,check⟩ | ⟨_,rfl⟩
+    · exact check.keeps queue slot ((inputs _ first.mem).name _ at_)
     exact skip
   rcases h with ⟨_,step⟩ | ⟨_,rfl⟩
   · cases target <;> dsimp only at step
     case Concrete =>
       obtain ⟨_,_,check⟩ := step
-      exact check.keeps queue slot
+      exact check.keeps queue slot (named _ rfl)
     all_goals obtain ⟨_,_,_,_,rfl⟩ := step;exact skip
   exact skip
 

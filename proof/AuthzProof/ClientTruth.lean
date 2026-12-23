@@ -131,7 +131,7 @@ theorem step_frames {c i out} (h : ClientHistory.Law c i out) :
   have none_ : ∀ fr : client.Frame, fr ∉ (Vec.new client.Frame).val := fun fr m => absurd m List.not_mem_nil
   cases i with
   | invalidate => subst h; exact fun fr m => absurd m (none_ fr)
-  | dispatch as p =>
+  | dispatch names p =>
     obtain ⟨r, law, rfl⟩ := h
     have same : r.2.history = c.history := by
       rcases law.effects with ⟨_, rfl⟩ | ⟨_, g, _, _, rfl, _⟩ <;> rfl
@@ -292,18 +292,12 @@ theorem history_length {c inputs outputs last} (trace : Trace ClientHistory.Law 
     have := ih next
     simp only [List.length_cons]; omega
 
-/-- **Advice can always be read out of a received history** of up to 2³⁸ calls. -/
-theorem history_clean {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last) (state : WellState c)
-    (empty : c.history.val = []) (arrived : ∀ i ∈ inputs, Arrives i) (calls : inputs.length ≤ 2 ^ 38) :
-    Advice.Clean last.history.val := by
-  have tidy := history_tidy trace empty arrived
-  have short := history_length trace state
-  rw [empty] at short
-  simp only [List.length_nil, Nat.zero_add] at short
-  have each : ∀ c ∈ Advice.Contexts last.history.val, ∃ fr ∈ last.history.val, c ∈ fr.contexts.val := fun c m => List.mem_flatMap.mp m
-  have total : (Advice.Contexts last.history.val).length ≤ last.history.val.length * ReceiptLimit := by
+/-- Up to 2³⁸ frames as small as a reply may be can be searched without overflow. -/
+theorem tidy_clean {h : List client.Frame} (tidy : ∀ fr ∈ h, Tidy fr) (short : h.length ≤ 2 ^ 38) : Advice.Clean h := by
+  have each : ∀ c ∈ Advice.Contexts h, ∃ fr ∈ h, c ∈ fr.contexts.val := fun c m => List.mem_flatMap.mp m
+  have total : (Advice.Contexts h).length ≤ h.length * ReceiptLimit := by
     unfold Advice.Contexts
-    generalize last.history.val = h at tidy
+    clear each short
     induction h with
     | nil => simp
     | cons fr h ih =>
@@ -318,6 +312,15 @@ theorem history_clean {c inputs outputs last} (trace : Trace ClientHistory.Law c
   · obtain ⟨fr, mf, mc⟩ := each c m; exact ((tidy fr mf).2 c mc).1
   · rw [limit] at total; rw [size]; omega
   · unfold Advice.Holdable; rw [size]; omega
+
+/-- **Advice can always be read out of a received history** of up to 2³⁸ calls. -/
+theorem history_clean {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last) (state : WellState c)
+    (empty : c.history.val = []) (arrived : ∀ i ∈ inputs, Arrives i) (calls : inputs.length ≤ 2 ^ 38) :
+    Advice.Clean last.history.val := by
+  have short := history_length trace state
+  rw [empty] at short
+  simp only [List.length_nil, Nat.zero_add] at short
+  exact tidy_clean (history_tidy trace empty arrived) (Nat.le_trans short calls)
 
 #print axioms expanded_true
 #print axioms history_honest

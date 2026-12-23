@@ -164,7 +164,7 @@ theorem prepare (s : server.Server) (a : server.Authority) (m : descriptor.Metho
     · exact bind_fact (batch s (inputs.batch base)) fun q made =>
         launch s a plan q (made.framed (inputs.batch base))
     refine follow (singular base s m plan (populated no) inputs.size inputs.operation operationRoom)
-      (fun q made => known rfl (launch s a plan q (made.framed base))) (fun _ _ => rfl)
+      (fun q made => known rfl (launch s a plan q (made.framed base inputs.operation inputs.target))) (fun _ _ => rfl)
 
 #print axioms prepare
 

@@ -132,6 +132,39 @@ fn a_miss_is_reported_only_to_a_caller_who_could_see_every_candidate() {
 }
 
 #[test]
+fn a_filtered_search_reports_a_missing_parent_like_any_other_read() {
+    let gone = || [alias("companies/A/teams/gone", None)];
+    let search = |policy: Policy| {
+        refused(
+            &indexed(policy),
+            SUITE_SEARCH,
+            bytes_field(1, b"companies/A/teams/gone"),
+            &gone(),
+        )
+    };
+    let only = |scope: Name| {
+        let mut policy = Policy::new();
+        policy.assign_subject("alice", permit(scope, vec![operation_selector("search")]));
+        policy
+    };
+
+    // The item filter hides rows. A caller who may search every candidate
+    // parent has the permission, so the parent's absence is plain (AIP-193).
+    assert_eq!(search(only(nm("companies/A"))), Some(Code::NotFound));
+
+    // Searching one team proves nothing about the others.
+    assert_eq!(search(only(nm(TEAM))), Some(Code::PermissionDenied));
+    assert_eq!(search(Policy::new()), Some(Code::PermissionDenied));
+
+    let mut barred = only(nm("companies/A"));
+    barred.assign_subject(
+        "alice",
+        forbid(nm("companies/A"), vec![operation_selector("search")]),
+    );
+    assert_eq!(search(barred), Some(Code::PermissionDenied));
+}
+
+#[test]
 fn a_miss_does_not_reveal_whether_a_private_rule_exists() {
     let latest = [alias("companies/A/teams/B/widgets/latest", None)];
     let open = || {

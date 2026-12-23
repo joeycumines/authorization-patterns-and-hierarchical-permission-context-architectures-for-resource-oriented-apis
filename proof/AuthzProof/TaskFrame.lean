@@ -69,6 +69,7 @@ structure Framed (p : Pending) : Prop where
   aligned : Aligned p
   slots : p.effects.val.length = 0 → ChecksOnly p.tasks
   alerts : p.alerts.val.length + 1 < UScalarTy.Usize.size
+  parents : KnownParents p.parents
 
 theorem Framed.resume {p : Pending} (frame : Framed p) (live : p.cursor.val < p.tasks.val.length) :
     Resumable p := by

@@ -23,6 +23,10 @@ def InSlot (n : Nat) (item : Option Std.Usize) :=
 structure TaskSlots (n : Nat) (task : server.flow.Task) : Prop where
   needs : ∀ need ∈ task.needs.val, InSlot n need.item
   destination : ∀ p id ps item, task.work = .Destination p id ps item → InSlot n item
+  named : ∀ p id ps item, task.work = .Destination p id ps item → Canonical p
+
+/-- Every parent chosen so far is a real name. -/
+def KnownParents (ps : Option (alloc.vec.Vec name.Name)) : Prop := ∀ names, ps = some names → ∀ n ∈ names.val, Canonical n
 
 structure Aligned (p : Pending) : Prop where
   order : p.failed_at.val.length = p.statuses.val.length

@@ -27,8 +27,7 @@ def AddressBlocked (s : server.Server) (m : descriptor.Method) (a : server.Autho
   match c.address with
   | .Unbound => item = false
   | .Unknown => True
-  | .Missing ps => m.item_filter ≠ none ∨
-      ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors k ps
+  | .Missing ps => ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors k ps
   | .Concrete n =>
       MethodPreview m c a.rules.val s.errors .Refuse ∨
         (MethodPreview m c a.rules.val s.errors .Pending ∧
@@ -85,8 +84,8 @@ private theorem screen_turn (s : server.Server) (m : descriptor.Method) (a : ser
     | Missing ps =>
       obtain ⟨d, run, iff⟩ := may_disclose_zero s.store.catalog a.rules bs s.errors k ps
       have reset := address_update c (.Missing ps) addr
-      cases filter : m.item_filter <;> cases d <;>
-        simp [reset, AddressBlocked, addr, filter, core.option.Option.is_some,
+      cases d <;>
+        simp [reset, AddressBlocked, addr,
           alloc.vec.Vec.deref_eq, run, ← iff, bs, k, denial]
     | Concrete n =>
       obtain ⟨v, _, preview, rfl, only⟩ := method_check_preview m c a.rules s.errors

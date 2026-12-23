@@ -173,8 +173,8 @@ theorem ScheduleOne.keeps {s a m cs item i c p out slots cost}
         tasks := placed.2.tasks.set placed.1 {t with work := .Read next,needs}}) (queue.row place).2.2
     case Wildcard =>
       rcases work with ⟨_,_,_,_,_,add⟩ | ⟨_,⟨_,add⟩ | ⟨_,rfl⟩⟩
-      · exact add.keeps queue ⟨⟨by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
-      · exact add.keeps queue ⟨⟨by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
+      · exact add.keeps queue ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
+      · exact add.keeps queue ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
       exact skip
     all_goals subst out;exact skip
   exact skip

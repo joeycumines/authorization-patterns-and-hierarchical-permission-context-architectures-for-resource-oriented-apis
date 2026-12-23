@@ -5761,7 +5761,6 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
   if (!hits.length) {
     const failed = absentFailure(rows);
     if (failed) return reject(failed);
-    if (m.itemFilter) return finish(DENIED);
     if (request.allow_missing === true && rpc === 'Delete' + singular && m.resourceTarget?.field === 'name') return finish('OK');
     if (upsert && !floating) {
       if (completeAuthorization(authorizeRequest(rules, I, methodName, request, joinedOptions(rows)))) return finish('OK');

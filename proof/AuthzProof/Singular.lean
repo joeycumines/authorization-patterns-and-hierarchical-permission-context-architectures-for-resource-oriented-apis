@@ -18,6 +18,7 @@ structure BeforeEffects (a : server.Authority) (cost : Nat) (p : Pending) : Prop
   statuses : p.statuses.val = []
   order : p.failed_at.val = []
   alerts : p.alerts.val.length + 1 < UScalarTy.Usize.size
+  parents : KnownParents p.parents
 
 def Sole (p : Pending) (e : server.Effect) : Pending := {p with effects := singleton e}
 
@@ -30,13 +31,13 @@ theorem BeforeEffects.sole {a cost p} (h : BeforeEffects a cost p) (e : server.E
     Framed (Sole p e) :=
   ⟨⟨by simp [Sole,h.statuses,h.order],.inl h.statuses,by
     simp only [Sole,h.statuses,List.length_nil]
-    exact fun t mem => (h.queue.all t mem).valid⟩,by simp [Sole,singleton],h.alerts⟩
+    exact fun t mem => (h.queue.all t mem).valid⟩,by simp [Sole,singleton],h.alerts,h.parents⟩
 
 theorem Framed.enqueued {a cost p q} (h : Framed p) (has : 0 < p.effects.val.length)
     (add : Enqueued a 0 cost p q) : Framed q := by
   obtain ⟨queue,same⟩ := add
   rw [same]
-  refine ⟨⟨h.aligned.order,h.aligned.effects,?_⟩,fun e => (Nat.ne_of_gt has e).elim,h.alerts⟩
+  refine ⟨⟨h.aligned.order,h.aligned.effects,?_⟩,fun e => (Nat.ne_of_gt has e).elim,h.alerts,h.parents⟩
   intro t mem
   exact ((queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
 
@@ -50,6 +51,15 @@ def Filter (p : Pending) (cat : descriptor.Catalog) (stream : Bool)
       tasks.val = p.tasks.val ++ [TaskFor (.FilterItems filter.key k.patterns) diag] ∧
       out = (.Ok (),{Sole p (if stream then .OpenStream else .NoChange) with
         tasks, parents := ConcreteParents first})
+
+theorem concrete_known {c : request.Check} (h : CheckInput c) : KnownParents (ConcreteParents c) := by
+  intro names eq n mem
+  unfold ConcreteParents at eq
+  split at eq
+  · cases eq
+  · rename_i m _ addr _
+    cases eq; cases List.mem_singleton.mp mem; exact h.name _ addr
+  · cases eq
 
 def Concrete (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
     (plan : request.Plan) (diag : server.Status) (n : name.Name) :=
@@ -144,8 +154,9 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
     all_goals exact ret rfl
 
 theorem Singular.framed {a cost p cat m plan q} (h : Singular p cat m plan (.Ok (),q))
-    (base : BeforeEffects a cost p) : Framed q := by
-  obtain ⟨first,_,lead,_,diag,_,step⟩ := h
+    (base : BeforeEffects a cost p) (inputs : ∀ c ∈ plan.operation.val, CheckInput c)
+    (named : ∀ n, plan.target = some (.Concrete n) → Canonical n) : Framed q := by
+  obtain ⟨first,first_,lead,lead_,diag,_,step⟩ := h
   unfold AtTarget at step
   cases filter : m.item_filter <;> rw [filter] at step <;> dsimp only at step
   case some =>
@@ -154,8 +165,8 @@ theorem Singular.framed {a cost p cat m plan q} (h : Singular p cat m plan (.Ok 
     obtain ⟨ts,append,same⟩ := h
     cases same
     have queue := base.queue.add (ys := ts)
-      ⟨⟨by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩ append
-    refine ⟨⟨?_,.inl base.statuses,?_⟩,by simp [Sole,singleton],base.alerts⟩
+      ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩ append
+    refine ⟨⟨?_,.inl base.statuses,?_⟩,by simp [Sole,singleton],base.alerts,concrete_known (inputs _ (List.mem_of_getElem? first_))⟩
     · simp [Sole,base.order,base.statuses]
     intro t mem
     exact ((queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
@@ -166,12 +177,16 @@ theorem Singular.framed {a cost p cat m plan q} (h : Singular p cat m plan (.Ok 
     rcases step with ⟨_,eq⟩ | ⟨_,state,placed,collision⟩
     · cases eq;exact base.sole _
     have row := placed.keeps (a := a) (slots := 0) (cost := cost) base.queue
-    exact (base.sole _).enqueued (Nat.zero_lt_succ _) (row.trans (collision.keeps row.1 (by simp [InSlot])))
+    have canonical : Canonical n := by
+      cases t : plan.target with
+      | none => rw [t] at addr; exact (inputs _ (List.mem_of_getElem? lead_.choose_spec.2.1)).name _ addr
+      | some _ => rw [t] at addr; exact named _ (t.trans (congrArg some addr))
+    exact (base.sole _).enqueued (Nat.zero_lt_succ _) (row.trans (collision.keeps row.1 (by simp [InSlot]) inputs (fun _ e => by cases e; exact canonical)))
   case Wildcard =>
     rcases step with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact base.sole _
   all_goals
     cases step
-    refine ⟨⟨by simp [base.order,base.statuses],.inl base.statuses,?_⟩,fun _ => base.outer,base.alerts⟩
+    refine ⟨⟨by simp [base.order,base.statuses],.inl base.statuses,?_⟩,fun _ => base.outer,base.alerts,base.parents⟩
     exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
 
 #print axioms singular

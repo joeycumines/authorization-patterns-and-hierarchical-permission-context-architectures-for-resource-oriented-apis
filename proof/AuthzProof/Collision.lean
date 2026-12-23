@@ -187,13 +187,14 @@ theorem collision (p : Pending) (c : descriptor.Catalog) (ty : Str) (parent : na
 
 theorem Collision.keeps {a slots cost p c ty parent id item diagnostic moving out}
     (h : Collision p c ty parent id item diagnostic moving out)
-    (queue : Queue a slots cost p.tasks) (slot : InSlot slots item) :
+    (queue : Queue a slots cost p.tasks) (slot : InSlot slots item) (named : Canonical parent) :
     Enqueued a slots (cost+1) p out.2 := by
   obtain ⟨_ | ps,_,h⟩ := h
   · cases h;exact ⟨queue.more (Nat.le_refl _) (Nat.le_succ _),rfl⟩
   obtain ⟨_,_,add⟩ := h
-  refine add.keeps queue ⟨⟨by simp [TaskFor],?_⟩,Nat.zero_le _,by simp [TaskFor]⟩
-  intro _ _ _ _ eq;cases eq;exact slot
+  refine add.keeps queue ⟨⟨by simp [TaskFor],?_,?_⟩,Nat.zero_le _,by simp [TaskFor]⟩
+  · intro _ _ _ _ eq;cases eq;exact slot
+  intro _ _ _ _ eq;cases eq;exact named
 
 #print axioms collision
 #print axioms Collision.keeps

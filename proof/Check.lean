@@ -462,7 +462,30 @@ import all AuthzProof.AdviceEnforced
 import all AuthzProof.PlanPairs
 import all AuthzProof.AliasViews
 import all AuthzProof.AdviceAgreed
+import all AuthzProof.AdviceScope
+import all AuthzProof.AdviceListing
+import all AuthzProof.AdviceRoot
+import all AuthzProof.AdviceKeys
+import all AuthzProof.AdviceListed
+import all AuthzProof.AdviceSnapshot
+import all AuthzProof.ClientRefresh
+import all AuthzProof.PendingDemand
+import all AuthzProof.PendingNames
+import all AuthzProof.PendingCoverage
 import all AuthzProof.AliasHints
+import all AuthzProof.ContextJsonFields
+import all AuthzProof.ContextJsonScope
+import all AuthzProof.ContextJsonParts
+import all AuthzProof.ContextJsonContexts
+import all AuthzProof.ContextJsonMessages
+import all AuthzProof.ContextJsonSpelled
+import all AuthzProof.ContextJsonCalendar
+import all AuthzProof.ContextJsonText
+import all AuthzProof.ContextJsonWriter
+import all AuthzProof.ContextJsonShape
+import all AuthzProof.ContextJsonTrip
+import all AuthzProof.ResponseEncodings
+import all AuthzProof.KeyText
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

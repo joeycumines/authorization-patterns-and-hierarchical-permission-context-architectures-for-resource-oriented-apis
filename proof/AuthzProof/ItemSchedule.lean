@@ -23,6 +23,7 @@ structure Slotted (a : server.Authority) (n cost : Nat) (p : Pending) : Prop whe
   order : p.failed_at.val.length = n
   effects : p.effects.val.length = n
   alerts : p.alerts.val.length + 1 < UScalarTy.Usize.size
+  parents : KnownParents p.parents
 
 theorem Slotted.more {a n v w p} (h : Slotted a n v p) (le : v ≤ w) : Slotted a n w p :=
   { h with queue := h.queue.more (Nat.le_refl _) le }
@@ -30,11 +31,11 @@ theorem Slotted.more {a n v w p} (h : Slotted a n v p) (le : v ≤ w) : Slotted 
 theorem Slotted.enqueued {a n v w p q} (h : Slotted a n v p) (add : Enqueued a n w p q) :
     Slotted a n w q := by
   rw [add.2]
-  exact ⟨add.1,h.statuses,h.order,h.effects,h.alerts⟩
+  exact ⟨add.1,h.statuses,h.order,h.effects,h.alerts,h.parents⟩
 
 theorem Slotted.framed {a n v p} (h : Slotted a n v p) (nonempty : 0 < n) : Framed p := by
   refine ⟨⟨h.order.trans h.statuses.symm,.inr (h.effects.trans h.statuses.symm),?_⟩,
-    fun eq => (Nat.ne_of_gt nonempty (h.effects.symm.trans eq)).elim,h.alerts⟩
+    fun eq => (Nat.ne_of_gt nonempty (h.effects.symm.trans eq)).elim,h.alerts,h.parents⟩
   rw [h.statuses];exact fun t mem => (h.queue.all t mem).valid
 
 def Review : Option server.Status → Prop
@@ -77,7 +78,7 @@ theorem ScheduleItem.keeps {s a m i it p result n cost}
       simp only at same
       split at same <;> cases same
       · exact ⟨post.queue,by simpa [MarkFirst] using post.statuses,by simpa [MarkFirst] using post.order,
-          post.effects,post.alerts⟩
+          post.effects,post.alerts,post.parents⟩
       exact post
   exact prior.more (Nat.le_add_right ..)
 

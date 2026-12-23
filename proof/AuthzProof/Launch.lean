@@ -46,15 +46,15 @@ theorem Advances.resumable {p next} (h : Advances p (.Ok (.Pending next))) (fram
     Resumable next := by
   obtain ⟨i,_,_,live,rfl⟩ := h
   have safe : Framed {p with cursor := i} :=
-    ⟨⟨frame.aligned.order,frame.aligned.effects,frame.aligned.tasks⟩,frame.slots,frame.alerts⟩
+    ⟨⟨frame.aligned.order,frame.aligned.effects,frame.aligned.tasks⟩,frame.slots,frame.alerts,frame.parents⟩
   exact safe.resume live
 
 theorem Launch.resumable {s a plan p next} (h : Launch s a plan p (.Ok (.Pending next)))
     (f : Framed p) : Resumable next := by
   rcases h with ⟨_,step⟩ | ⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩
-  · exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts⟩
+  · exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
   · cases bad
-  exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts⟩
+  exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
 
 def MissingTarget (plan : request.Plan) := ∃ ps, plan.target = some (.Missing ps)
 
@@ -66,7 +66,7 @@ def Absent (s : server.Server) (a : server.Authority) (plan : request.Plan) (p :
 theorem BeforeEffects.miss {a cost p} (base : BeforeEffects a cost p) (missing : Bool) :
     Framed {Sole p .NoChange with missing} := by
   have f := base.sole .NoChange
-  exact ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts⟩
+  exact ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
 
 theorem Absent.resumable {s a plan p next cost}
     (h : Absent s a plan p (.Ok (.Pending next))) (base : BeforeEffects a cost p) :

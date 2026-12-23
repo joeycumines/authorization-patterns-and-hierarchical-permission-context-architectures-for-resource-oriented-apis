@@ -62,7 +62,7 @@ def callAnswers : List Enforced := [
 
 abbrev Reused := core.result.Result (Option context.Response) server.QueryError
 abbrev Life := core.result.Result server.QueryOutput server.QueryError × Option Str ×
-  Option server.cache.SharedProof × List (Option Str) × List Reused
+  Option (server.cache.SharedProof × Str × freshness.Timestamp × Slice policy.Alert) × List (Option Str) × List Reused
 def life : Result (Option Life) := do
   match ← pinned with
   | .Err _ => return none
@@ -80,7 +80,7 @@ def life : Result (Option Life) := do
   let keys := [← server.cache.Pin.cache_key pin query (to teamB .Hidden) (deps),
     ← server.cache.Pin.cache_key pin query nil (deps t%""),
     ← server.cache.Pin.cache_key pin query (to ⟨t%"",nil⟩ .Readable) (deps)]
-  return some (served,miss,some proof,keys,[
+  return some (served,miss,some (proof,← server.cache.SharedProof.impl.key proof,← server.cache.SharedProof.expires proof,← server.QueryOutput.impl.alerts output),keys,[
     ← hit (to teamB .Readable) t%"c1" 1000,← hit (to teamC .Readable) t%"c1" 1000,
     ← hit (to teamB .Readable) t%"c2" 1000,← hit (to teamB .Readable) t%"c1" 1800,
     ← hit (to ⟨t%"",nil⟩ .Readable) t%"c1" 1000])
@@ -98,7 +98,7 @@ def reply (token : Str) (expires : freshness.Timestamp) : context.Response :=
 def key : Str := ⟨⟨b%"proof/1:0:15:widgets.example7842:".val ++ Suite.expectedTag.bytes.val ++
   b%"11:v1:auth:1:45:alice2:c119:companies/A/teams/Bscoped".val,by decide +kernel⟩⟩
 def whole : Life := (.Ok ⟨reply t%"t1" (seconds 1500),nil,t%"alice",seconds 2000,⟨0,by decide⟩⟩,some key,
-  some ⟨key,.ScopedClaims,sets,contexts nil,seconds 2000⟩,[none,none,none],
+  some (⟨key,.ScopedClaims,sets,contexts nil,seconds 2000⟩,key,seconds 2000,nil),[none,none,none],
   [.Ok (some (reply t%"t2" (seconds 1800))),.Ok none,.Ok none,.Ok none,.Err ⟨.Fault,nil⟩])
 
 kernel_reduction alias_calls : calls = .ok callAnswers

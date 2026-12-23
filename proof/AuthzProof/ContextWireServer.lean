@@ -1,6 +1,7 @@
 module
-public import AuthzProof.ContextWireTrip
+public import AuthzProof.ResponseEncodings
 public import AuthzProof.ProjectionServer
+public import AuthzProof.KeyText
 
 /-! §3.6, §4.4. Every answer the server gives survives the wire: the client
     decodes exactly the response the projection built. -/
@@ -202,16 +203,16 @@ theorem tag_text {c : descriptor.Catalog} {t : Str} (h : Etag.Tag c t) : Utf8Val
   exact Utf8Valid.of_ascii (CatalogExtraLaws.escapeBytes_ascii _)
 
 /-- §4.4. **The client reads what the server answered.** Encode any answer to a
-    context query, and if it fits one message the decoder returns that same
-    response: no context dropped, no error, no field changed. -/
+    context query in either encoding, and if it fits one message its decoder
+    returns that same response: no context dropped, no error, no field changed. -/
 theorem query_delivered {i s} (current : Current i s) (caller : server.Caller) (q : context.Query)
     (snapshot : context.Snapshot) (inv : Invocation s caller)
     (asked : ∀ a, AuthorityFor s caller pb%"" (.Ok a) → Presentable s a.rules.val.length q)
-    (names : ∀ n ∈ q.anchors.val, Canonical n) (speak : Speakable s.store.catalog) (supplied : Supplied caller q snapshot)
+    (names : ∀ n ∈ q.anchors.val, Canonical n) (supplied : Supplied caller q snapshot)
     {out : server.QueryOutput} (served : server.Server.query_permission_contexts s caller q snapshot = .ok (.Ok out))
-    {wire : Vec Std.U8} (sent : context.codec.Response.encode_protobuf out.response = .ok wire)
+    (e : Encoding) {wire : Vec Std.U8} (sent : e.write out.response = .ok wire)
     (fits : wire.val.length ≤ 4194304) :
-    context.codec.Response.decode_protobuf wire = .ok (.Ok out.response) := by
+    e.read wire = .ok (.Ok out.response) := by
   obtain ⟨_, run, reply, law, told⟩ := query_permission_contexts_exact current caller q snapshot inv asked names
   cases Result.ok.inj (run.symm.trans served)
   cases reply with
@@ -221,9 +222,9 @@ theorem query_delivered {i s} (current : Current i s) (caller : server.Caller) (
       obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := law
       · cases same; exact ⟨(resolution_usable current.2 inv resolved).scopes, rfl⟩
       · cases same
-    obtain ⟨sendable, none⟩ := answer_sendable told.1 speak names canon
+    obtain ⟨sendable, none⟩ := answer_sendable told.1 (SchemaRules.catalog_spoken current.1) names canon
       ⟨supplied.service, tag_text current.2.tag, subject ▸ supplied.subject, supplied.token, supplied.proof, supplied.session⟩
-    have back := response_trip sendable sent fits
+    have back := written_read e sendable sent fits
     rw [← none] at back
     exact back
 

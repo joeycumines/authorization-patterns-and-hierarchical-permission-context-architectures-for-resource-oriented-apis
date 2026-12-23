@@ -191,7 +191,7 @@ theorem shorthand_alike (al : Alike Near c k) : Shorthand m c ↔ Shorthand m k 
 
 /-- **A check the client was allowed clears the server's check of the same place.** -/
 theorem cleared_across {b : Basis} {credential} (al : Alike Near c k) (g : Granted b c) (direct : Direct m c)
-    (sought : m.item_filter = none ∨ PlanAddresses.Settled k.address) (within : Selectors.Permits credential c.permission) : Cleared b.rules b.boundaries credential m k := by
+    (within : Selectors.Permits credential c.permission) : Cleared b.rules b.boundaries credential m k := by
   obtain ⟨cover, shows_⟩ := al.address
   have key := al.permission
   have wild (e : ∃ q, k.address = .Wildcard q) : ¬ Shorthand m k := by
@@ -203,7 +203,7 @@ theorem cleared_across {b : Basis} {credential} (al : Alike Near c k) (g : Grant
     · rw [cover] at e; cases e
     · exact direct.wildcard _ a
     · exact fun short => direct.missing _ a ⟨short, by have := shows_ _ a q e; exact this⟩
-  refine ⟨?_, ⟨fun q e => wild ⟨q, e⟩, fun qs e both => ?_⟩, fun q e => ?_, fun qs e => ⟨sought.resolve_right fun no => no qs e, ?_⟩, key ▸ within⟩
+  refine ⟨?_, ⟨fun q e => wild ⟨q, e⟩, fun qs e both => ?_⟩, fun q e => ?_, fun qs e => ?_, key ▸ within⟩
   · unfold Granted at g ⊢
     unfold AliasViews.Covers at cover
     rw [← key]
@@ -306,17 +306,13 @@ theorem plain_judged {cat : descriptor.Catalog} (known : Described cat) (call : 
   hinted_judged known no_hint_targets no_targets (fun _ _ _ _ _ => ⟨fun _ _ _ => nothing_disagrees _, fun _ _ _ _ _ _ _ _ => nothing_disagrees _⟩) m mem rpc p q
     ((hintless_body known mem call _).mpr x) y
 
-/-- The server resolved every name the call's filtered search reads. A filtered search beneath a name
-    that resolved to nothing is refused outright, whatever the client was told. -/
-def Sought (m : descriptor.Method) (q : request.Plan) : Prop := m.item_filter = none ∨ ∀ k ∈ AllChecks q, PlanAddresses.Settled k.address
-
 /-- The client was not left without an answer about the item's own name. -/
 def Known (it : request.Item) : Prop := it.address ≠ some .Unknown
 
 /-- With no aliases the client and the server bind one plan, and nothing in it is left open. -/
 theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem : m ∈ cat.methods.val) {call p q}
     (x : FullBodyUnder JsonBody cat m call Hintless.Plainly (some p)) (y : FullBody JsonBody cat m call (Vec.new _) (some q)) :
-    p = q ∧ Sought m q ∧ ∀ it ∈ p.items.val, Known it := by
+    p = q ∧ ∀ it ∈ p.items.val, Known it := by
   have plain : PlanPairs.Views (fun _ v _ => AliasViews.Direct v) (fun s => Utf8Valid s.bytes.val) Hintless.Plainly Hintless.Plainly := by
     refine ⟨fun _ => trivial, fun _ => trivial, fun b small s _ x _ hx _ v _ tv _ => ?_⟩
     change RequestAddress.ResolvedName b s.bytes.val _ x at hx
@@ -324,19 +320,13 @@ theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem :
     rw [ite_eq_left (.inl rfl)] at hx
     exact AliasViews.targeted_direct (AliasViews.located_direct small hx.2) tv
   have pair := bodies_pair plain known mem (fun _ => speaks_text) x x
-  have settled {k : request.Check} (h : AliasViews.Direct k.address) : PlanAddresses.Settled k.address := fun ps e => by rw [e] at h; exact h
   have one : p = q := by
     obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
     obtain ⟨paths, named⟩ := catalog_method_inputs desc m mem
     exact Option.some.inj ((bind_full_exact (catalog_facts desc).2.2.2 live m mem call Hintless.Plainly no_targets paths named JsonBody
       (fun _ => json_exact cat.schema m call.body) (fun _ _ reads => json_sound reads)).unique x y)
   subst one
-  refine ⟨rfl, .inr fun k mk => ?_, fun it mi e => ?_⟩
-  · rcases List.mem_append.mp mk with mk | mk
-    · obtain ⟨_, _, al⟩ := paired pair.operation k mk; exact settled al.address
-    · obtain ⟨it, mi, mk⟩ := List.mem_flatMap.mp mk
-      obtain ⟨_, _, slot⟩ := paired pair.items it mi
-      obtain ⟨_, _, al⟩ := paired slot.checks k mk; exact settled al.address
+  refine ⟨rfl, fun it mi e => ?_⟩
   · obtain ⟨jt, _, slot⟩ := paired pair.items it mi
     have near := slot.address
     unfold PlanPairs.Near at near
@@ -364,12 +354,12 @@ variable {world : World} {c : client.Advice} {s : server.Server} {a : server.Aut
   {under : alias.Aliases} {aliases : Mappings}
 
 theorem permitted_cleared {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ k ∈ ks, ∃ x ∈ cs, Alike Near x k)
-    (sought : m.item_filter = none ∨ ∀ k ∈ ks, PlanAddresses.Settled k.address) (h : Permitted world c m a.credential cs) : ∀ k ∈ ks, Clears s m a k := by
+    (h : Permitted world c m a.credential cs) : ∀ k ∈ ks, Clears s m a k := by
   obtain ⟨within, t, proof⟩ := h
   have granted := proves_here same proof
   intro k mk
   obtain ⟨x, mx, al⟩ := rel k mk
-  exact cleared_across (b := Of s a) al (granted x mx) (within x mx).2.1 (sought.imp id fun all => all k mk) (within x mx).1
+  exact cleared_across (b := Of s a) al (granted x mx) (within x mx).2.1 (within x mx).1
 
 theorem rejected_blocked {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ x ∈ cs, ∃ k ∈ ks, Alike Near x k)
     (h : Rejected world c m cs) : ∃ k ∈ ks, ∀ item, CheckBlocked s m a item k := by
@@ -478,12 +468,12 @@ theorem allowed_answer {out} (known : Described c.catalog) (same : Unchanged wor
     (valid : ValidMappings c.catalog aliases) (judged : Judged c.catalog call under aliases)
     (kept : KeptUnder under world c call a.credential (.Atomic .Allow)) (h : Answer Bound call aliases ⟨s, a⟩ out) :
     ∃ m p q r, Called c.catalog call m ∧ FullBodyUnder JsonBody c.catalog m call under (some p) ∧ p.invalid = false ∧ FullBody JsonBody c.catalog m call aliases (some q) ∧
-      (Sought m q → ∃ work, Unhindered s a m p q work r) ∧ out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts} := by
+      (∃ work, Unhindered s a m p q work r) ∧ out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts} := by
   obtain ⟨m, called, p, bound, _, proper, _, named, some_, permitted⟩ := kept.1 rfl
   obtain ⟨q, r, bound', prep, eq⟩ := same_call known same.1 valid called bound h
   have pair := judged m (called_mem called).1 (called_mem called).2 p q bound bound'
-  refine ⟨m, p, q, r, called, bound, proper, bound', fun sought => ?_, eq⟩
-  have clear := permitted_cleared same (all_across pair).2 sought permitted
+  refine ⟨m, p, q, r, called, bound, proper, bound', ?_, eq⟩
+  have clear := permitted_cleared same (all_across pair).2 permitted
   have enough : IsBatch m q ∨ q.operation.val ≠ [] := by
     by_cases items : q.items.val = []
     · refine .inr fun none_ => ?_
@@ -551,7 +541,7 @@ theorem refused_answer {v out} (known : Described c.catalog) (same : Unchanged w
 def ItemsAgree (s : server.Server) (a : server.Authority) (m : descriptor.Method) (p q : request.Plan) (vs : alloc.vec.Vec client.Verdict) (r : Reply) : Prop :=
   Prepare s a m q r ∧ ∀ work w, work.statuses.val = [] → Batch work s a m q w → q.items.val ≠ [] → ∃ (b : BatchSetup) (v : BatchSetup.Slots), b.plan = q ∧ b.Finish v w ∧
     ∀ (i : Nat) (v' : client.Verdict) (st : Option server.Status), vs.val[i]? = some v' → v.2.1.val[i]? = some st →
-      (v' = .Allow → Sought m q → (∀ it, p.items.val[i]? = some it → Known it) → ¬ IsDenial st) ∧
+      (v' = .Allow → (∀ it, p.items.val[i]? = some it → Known it) → ¬ IsDenial st) ∧
       (v' = .DenyPolicy ∨ v' = .DenyCeiling → IsDenial st ∨ ∃ c ∈ q.operation.val, CheckBlocked s m a false c)
 
 /-- **Each item of a partial batch gets the status its offer promised.** -/
@@ -579,13 +569,9 @@ theorem partial_answer {op vs} (known : Described c.catalog) (same : Unchanged w
   have law := PlanPairs.each_at ruled (List.getElem?_eq_getElem ij) hs
   have mj := List.getElem_mem ij
   have across := item_across pair slot
-  refine ⟨fun e sought told => ?_, fun e => ?_⟩
+  refine ⟨fun e told => ?_, fun e => ?_⟩
   · obtain ⟨_, _, named, _, permitted⟩ := promise.1 e
-    have within : ∀ k ∈ q.operation.val ++ q.items.val[i].checks.val, k ∈ AllChecks q := fun k mk => by
-      rcases List.mem_append.mp mk with mk | mk
-      · exact List.mem_append_left _ mk
-      · exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, mj, mk⟩)
-    have clear := permitted_cleared same across.2 (sought.imp id fun all k mk => all k (within k mk)) permitted
+    have clear := permitted_cleared same across.2 permitted
     exact (allowed_item canon (fun c mc => clear c (List.mem_append_right _ mc)) (named_across slot named (told _ (List.getElem?_eq_getElem ii))) law).1
   · have ⟨k, mk, blocked⟩ : ∃ k ∈ q.operation.val ++ q.items.val[i].checks.val, ∀ item, CheckBlocked s m a item k := by
       rcases e with e | e
@@ -601,7 +587,7 @@ theorem partial_answer {op vs} (known : Described c.catalog) (same : Unchanged w
 def Agrees (cat : descriptor.Catalog) (call : request.Call) (under : alias.Aliases) (aliases : Mappings) (s : server.Server) (a : server.Authority) (out : Reply) : client.Offer → Prop
   | .Atomic v => ∃ r, (out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts}) ∧
       (v = .Allow → ∃ m p q, Called cat call m ∧ FullBodyUnder JsonBody cat m call under (some p) ∧ p.invalid = false ∧ FullBody JsonBody cat m call aliases (some q) ∧
-        (Sought m q → ∃ work, Unhindered s a m p q work r)) ∧
+        ∃ work, Unhindered s a m p q work r) ∧
       (v = .DenyPolicy ∨ v = .DenyCeiling → ∃ m q, Called cat call m ∧ FullBody JsonBody cat m call aliases (some q) ∧ Barred s a m q r)
   | .Partial _ vs => ∃ m p q r, Called cat call m ∧ FullBodyUnder JsonBody cat m call under (some p) ∧ FullBody JsonBody cat m call aliases (some q) ∧
       (out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts}) ∧ ItemsAgree s a m p q vs r
@@ -667,7 +653,7 @@ theorem offer_agrees {world : World} (coherent : Coherent world) (cat : descript
             server.point.Pin.authorize_with_aliases pin call (Vec.new _) = .ok reply ∧
             (∀ o, offer = .Ok o → Agrees last.catalog call Hintless.Plainly (Vec.new _) s pin.authority reply o) ∧
             ∀ m ∈ last.catalog.methods.val, ∀ p q, FullBodyUnder JsonBody last.catalog m call Hintless.Plainly (some p) →
-              FullBody JsonBody last.catalog m call (Vec.new _) (some q) → p = q ∧ Sought m q ∧ ∀ it ∈ p.items.val, Known it := by
+              FullBody JsonBody last.catalog m call (Vec.new _) (some q) → p = q ∧ ∀ it ∈ p.items.val, Known it := by
   obtain ⟨inputs, initial, read, run, rest⟩ := delivered_offer coherent cat session retention events faithful
   refine ⟨inputs, initial, read, run, fun start eq => ?_⟩
   obtain ⟨outputs, last, trace, known, serve⟩ := rest start eq

@@ -21,6 +21,8 @@ structure PreparedInputs (a : server.Authority) (m : descriptor.Method)
   operation : ∀ c ∈ plan.operation.val, CheckInput c
   items : ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, CheckInput c
   parent : ∀ c, plan.parent = some c → CheckInput c
+  target : ∀ n, plan.target = some (.Concrete n) → Canonical n
+  itemTargets : ∀ it ∈ plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
   live : PlanResident plan
 
 def Idempotent (m : descriptor.Method) (plan : request.Plan) :=
@@ -70,7 +72,7 @@ theorem PreparedInputs.room {a m plan} (h : PreparedInputs a m plan) :
 theorem PreparedInputs.batch {a m plan} (h : PreparedInputs a m plan)
     {p} (base : BeforeEffects a plan.operation.val.length p) :
     BatchInputs p a m plan plan.operation.val.length :=
-  ⟨base,h.parent,h.items,h.size,h.authority.rules,h.room.2⟩
+  ⟨base,h.parent,h.items,h.itemTargets,h.size,h.authority.rules,h.room.2⟩
 
 theorem Scheduled.outer {s a m cs k invalid allow result}
     (h : Scheduled s a m cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
@@ -80,7 +82,7 @@ theorem Scheduled.outer {s a m cs k invalid allow result}
   rw [Nat.zero_add] at queue
   have checks := h.checks_only (by simp [ChecksOnly,Outer,Initial])
   rw [same]
-  exact ⟨queue,checks,rfl,rfl,rfl,fit.alerts⟩
+  exact ⟨queue,checks,rfl,rfl,rfl,fit.alerts,nofun⟩
 
 theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
     ∃ q, run (.Ok (),q) ∧ next q (.Ok step) := by
@@ -99,7 +101,7 @@ theorem Prepare.resumable {s a m plan next} (h : Prepare s a m plan (.Ok (.Pendi
   · exact absent.resumable base
   · exact done.resumable (built.framed (inputs.batch base))
   obtain ⟨_,singular,launch⟩ := Follow.accepted one
-  exact launch.resumable (singular.framed base)
+  exact launch.resumable (singular.framed base inputs.operation inputs.target)
 
 theorem follow {x : Result (Update Pending)} {run next} {g : Update Pending → Result Reply}
     (law : Gives Eq x run)

@@ -11,7 +11,7 @@ def ChosenID (id : Str) (target : name.Name) : Prop :=
   id.bytes.val = [] ∨ target.segments.val.getLast? = some id
 
 set_option linter.unusedSimpArgs false in
-private theorem matches_id_exact (id : Str) (target : name.Name) :
+theorem matches_id_exact (id : Str) (target : name.Name) :
     Tests (matches_id id target) (ChosenID id target) := by
   have idEmpty : core.str.Str.is_empty id = .ok (decide (id.bytes.val = [])) := empty _
   have targetEmpty : core.slice.Slice.is_empty target.segments = .ok (decide (target.segments.val = [])) := by

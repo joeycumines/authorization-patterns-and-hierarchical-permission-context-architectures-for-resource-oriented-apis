@@ -30,6 +30,7 @@ structure BatchInputs (p : Pending) (a : server.Authority)
   base : BeforeEffects a cost p
   parent : ∀ x, plan.parent = some x → CheckInput x
   checks : ∀ it ∈ plan.items.val, ∀ x ∈ it.checks.val, CheckInput x
+  named : ∀ it ∈ plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
   size : KeyFits m
   rules : a.rules.val.length ≤ Storage.userEnd
   space : cost + Work plan < UScalarTy.Usize.size
@@ -37,7 +38,7 @@ structure BatchInputs (p : Pending) (a : server.Authority)
 theorem BatchInputs.ready {p a m plan cost} (h : BatchInputs p a m plan cost)
     (s : server.Server) {key} (primary : Primary m key) (denial region mode) (ne : plan.items.val ≠ []) :
     ReadyForItems ⟨p,s,a,m,plan,key,denial,region,mode⟩ cost :=
-  ⟨h.base,List.length_pos_iff.mpr ne,h.checks,primary,h.size,h.rules,h.space⟩
+  ⟨h.base,List.length_pos_iff.mpr ne,h.checks,h.named,primary,h.size,h.rules,h.space⟩
 
 theorem Batch.framed {p s a m plan q cost} (h : Batch p s a m plan q)
     (inputs : BatchInputs p a m plan cost) : Framed q := by
@@ -49,7 +50,7 @@ theorem Batch.framed {p s a m plan q cost} (h : Batch p s a m plan q)
     cases blank : plan.blank <;> rw [blank] at empty <;> dsimp only at empty
     all_goals first | subst q | rcases empty with ⟨_,rfl⟩ | ⟨_,rfl⟩
     all_goals
-      refine ⟨⟨?_,.inl base.statuses,?_⟩,fun _ => base.outer,base.alerts⟩
+      refine ⟨⟨?_,.inl base.statuses,?_⟩,fun _ => base.outer,base.alerts,base.parents⟩
       · exact (List.length_eq_zero_iff.mpr base.order).trans (List.length_eq_zero_iff.mpr base.statuses).symm
       exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
   exact (screened (inputs.ready s primary diag region mode ne)).2 q done

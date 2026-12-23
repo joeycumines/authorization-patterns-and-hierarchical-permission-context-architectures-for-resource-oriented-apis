@@ -4,8 +4,8 @@ public import AuthzProof.BindingReads
 public import AuthzProof.BinderChecks
 public import AuthzProof.Text
 
-/-! UTF-8 validity of every request path, condition, batch field and writer body
-    in an accepted catalog, together with `BindingReads.Named` for every
+/-! UTF-8 validity of every request path, condition, batch field, writer body
+    and permission key in an accepted catalog, together with `BindingReads.Named` for every
     attached writer shape. -/
 
 @[expose] public section
@@ -13,6 +13,9 @@ open Aeneas.Bounded authz
 
 namespace AuthzProof.Binder
 open SchemaRules Gives
+
+/-- A key is text with something in it. -/
+def Spoken (k : Str) : Prop := k.bytes.val ≠ [] ∧ Utf8Valid k.bytes.val
 
 structure MethodPaths (d : descriptor.Method) : Prop where
   requirements : ∀ r ∈ d.requirements.val,
@@ -26,6 +29,7 @@ structure MethodPaths (d : descriptor.Method) : Prop where
   writer : ∀ w, d.writer = some w →
     Utf8Valid w.body.bytes.val ∧
     (∀ p, PathOf w.binding p → Utf8Valid p.bytes.val)
+  keys : ∀ p ∈ ChecksOf d, Spoken p.key
 
 def MethodNamed (d : descriptor.Method) : Prop :=
   ∀ w, d.writer = some w → BindingReads.Named w
@@ -41,6 +45,22 @@ private theorem utf8_qualified {a b out : Str}
     have dot : Utf8Valid ((⟨46, by decide⟩ : Std.U8) :: b.bytes.val) :=
       .cons (unit := [⟨46, by decide⟩]) (.ascii (by decide)) hb
     exact Text.concatenate ha dot
+
+private theorem spoken_qualified {a b out : Str} (ha : Utf8Valid a.bytes.val) (hb : Spoken b)
+    (hq : SchemaDecodeExact.Qualified a b out) : Spoken out := by
+  refine ⟨?_, utf8_qualified ha hb.2 hq⟩
+  rcases hq with ⟨_, rfl⟩ | ⟨_, eq⟩
+  · exact hb.1
+  · rw [eq]; simp
+
+private theorem camel_spoken {t : Str} (camel : Authoring.LowerCamel t) (text : Utf8Valid t.bytes.val) : Spoken t := by
+  refine ⟨fun none => ?_, text⟩
+  unfold Authoring.LowerCamel at camel
+  rw [none] at camel; exact camel
+
+private theorem standard_spoken {r : Resource} {op p} (plural : Utf8Valid r.plural.bytes.val) (h : StandardKey r op p) : Spoken p.key := by
+  obtain ⟨key, spelled, rfl⟩ := h
+  exact spoken_qualified plural (by cases op <;> exact ⟨by decide, .of_ascii (by decide)⟩) spelled
 
 private theorem utf8_item_path {nested out : Str}
     (hn : Utf8Valid nested.bytes.val) (hi : ItemPath nested out) : Utf8Valid out.bytes.val := by
@@ -77,16 +97,17 @@ private theorem methodPaths_with_batch {d : descriptor.Method} {batch : Option d
   address := base.address
   batch := hb
   writer := base.writer
+  keys := base.keys
 
 private theorem methodPaths_residual {path rpc disp eff} {m : descriptor.Method}
     (h : Residual path rpc disp eff (.Ok m)) : MethodPaths m ∧ MethodNamed m := by
   cases h
-  exact ⟨⟨by simp, by simp, by simp, by simp⟩, by simp [MethodNamed]⟩
+  exact ⟨⟨by simp, by simp, by simp, by simp, by simp [ChecksOf, GuardPermissions]⟩, by simp [MethodNamed]⟩
 
 private theorem methodPaths_unknown (rpc : descriptor.schema.Rpc) (path : Str) :
     MethodPaths (UnknownMethod rpc path) ∧ MethodNamed (UnknownMethod rpc path) :=
   ⟨⟨by simp [UnknownMethod], by simp [UnknownMethod], by simp [UnknownMethod],
-    by simp [UnknownMethod]⟩, by simp [MethodNamed, UnknownMethod]⟩
+    by simp [UnknownMethod], by simp [ChecksOf, GuardPermissions, UnknownMethod]⟩, by simp [MethodNamed, UnknownMethod]⟩
 
 /-! ## Column names from `Declares` are valid UTF-8 -/
 
@@ -249,19 +270,19 @@ private theorem declared_column_utf8 {bytes : Slice Std.U8} {tags s}
   obtain ⟨_, _, h⟩ := Then.ok h
   exact set_names h (by simp [ValidColumnNames])
 
-/-! ## Resource `name_field`s are valid UTF-8 -/
+/-! ## Resource `name_field`s and plurals are valid UTF-8 -/
 
 private def ValidResourceNames (rs : Vec Resource) : Prop :=
-  ∀ r ∈ rs.val, Utf8Valid r.name_field.bytes.val
+  ∀ r ∈ rs.val, Utf8Valid r.name_field.bytes.val ∧ Utf8Valid r.plural.bytes.val
 
 private theorem resource_name_valid {m v required r} (h : ResourceDecl m v required (.Ok r)) :
-    Utf8Valid r.name_field.bytes.val := by
+    Utf8Valid r.name_field.bytes.val ∧ Utf8Valid r.plural.bytes.val := by
   obtain ⟨_, _, parts, _, h⟩ := Then.ok h
   match parts with
   | [] | [_] | _ :: _ :: _ :: _ => cases h
   | [_, _] =>
     rcases h with ⟨_, h⟩ | ⟨_, bad⟩
-    · obtain ⟨_, _, h⟩ := Then.ok h
+    · obtain ⟨_, plural, h⟩ := Then.ok h
       rcases h with ⟨_, h⟩ | ⟨_, bad⟩
       · obtain ⟨field, read, h⟩ := Then.ok h
         rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, h⟩⟩
@@ -270,6 +291,7 @@ private theorem resource_name_valid {m v required r} (h : ResourceDecl m v requi
         obtain ⟨_, _, h⟩ := Then.ok h
         obtain ⟨_, done⟩ := Goes.finish h
         cases done
+        refine ⟨?_, Record.StringMeaning.valid plural⟩
         dsimp only
         split
         · exact Utf8Valid.of_ascii (by decide)
@@ -278,7 +300,7 @@ private theorem resource_name_valid {m v required r} (h : ResourceDecl m v requi
     · cases bad
 
 private theorem added_resource_name {v r w} (prior : ValidResourceNames v)
-    (hr : Utf8Valid r.name_field.bytes.val) (step : Adds v r Ok (.Ok w)) :
+    (hr : Utf8Valid r.name_field.bytes.val ∧ Utf8Valid r.plural.bytes.val) (step : Adds v r Ok (.Ok w)) :
     ValidResourceNames w := by
   obtain ⟨_, append, same⟩ := step
   cases same
@@ -359,38 +381,74 @@ private theorem available_resource_names {s own available} (ownOk : ValidResourc
   | none => cases step; exact prior
   | some _ => exact offer_resource_names prior step
 
-/-! ## Writer shape field names are bounded (`BindingReads.Named`) -/
+/-! ## Writer shape field names are bounded (`BindingReads.Named`), and its guards are spoken -/
+
+private def Written (x : descriptor.WriteField) : Prop :=
+  x.name.bytes.val.length ≤ 67108864 ∧ ∀ g, x.guard = some g → Spoken g.key
 
 private theorem finish_field_name {v c output guard child w field}
-    (h : FinishField v c output guard child (.Ok (w, field))) : field.name = c.name := by
+    (h : FinishField v c output guard child (.Ok (w, field))) : field.name = c.name ∧ field.guard = guard := by
   cases child with
-  | none => cases h; rfl
+  | none => cases h; exact ⟨rfl, rfl⟩
   | some _ =>
-    rcases h with ⟨_, eq⟩ | ⟨_, _, _, _, eq⟩ <;> cases eq <;> rfl
+    rcases h with ⟨_, eq⟩ | ⟨_, _, _, _, eq⟩ <;> cases eq <;> exact ⟨rfl, rfl⟩
 
 private theorem member_child_name {s v c output guard w field}
-    (h : MemberChild s v c output guard (.Ok (w, field))) : field.name = c.name := by
+    (h : MemberChild s v c output guard (.Ok (w, field))) : field.name = c.name ∧ field.guard = guard := by
   obtain ⟨_, _, finish⟩ := Then.ok h
   exact finish_field_name finish
 
-private theorem write_member_name {s r m v c w field}
-    (h : WriteMember s r m v c (.Ok (w, field))) : field.name = c.name := by
+private theorem authz_spoken {s f c a} (h : FieldAuthzDecl s f c (.Ok (some a))) : Spoken a.operation := by
+  unfold FieldAuthzDecl at h
+  split at h
+  · cases h
+  cases number : s.tags.field <;> rw [number] at h
+  · rcases h with ⟨_, bad⟩ | ⟨_, bad⟩ <;> cases bad
+  obtain ⟨_, _, h⟩ := h
+  obtain ⟨_ | record, _, h⟩ := Then.ok h
+  · cases h
+  obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, h⟩ := Then.ok h
+  have read {k : Str → Option descriptor.field_guards.FieldAuthz} (own : ∀ op a, k op = some a → a.operation = op)
+      (h : Then (Record.StringMeaning record (tag 2)) (fun op => Pick (Authoring.LowerCamel op) (Ok (k op)) (Refuse .InvalidField)) (.Ok (some a))) :
+      Spoken a.operation := by
+    obtain ⟨op, text, ⟨camel, eq⟩ | ⟨_, bad⟩⟩ := Then.ok h
+    · rw [own op a (core.result.Result.Ok.inj eq).symm]
+      exact camel_spoken camel (Record.StringMeaning.valid text)
+    · cases bad
+  split at h
+  · exact read (fun _ _ e => by cases e; rfl) h
+  split at h
+  · exact read (fun _ _ e => by cases e; rfl) h
+  · cases h
+
+private theorem write_member_name {s r m v c w field} (plural : Utf8Valid r.plural.bytes.val)
+    (h : WriteMember s r m v c (.Ok (w, field))) : field.name = c.name ∧ ∀ g, field.guard = some g → Spoken g.key := by
   obtain ⟨_, _, step⟩ := h
   obtain ⟨_, _, step⟩ := Then.ok step
-  obtain ⟨guard, _, step⟩ := Then.ok step
+  obtain ⟨guard, authz, step⟩ := Then.ok step
   cases guard with
-  | none => exact member_child_name step
+  | none =>
+    obtain ⟨name, same⟩ := member_child_name step
+    exact ⟨name, fun g e => by rw [same] at e; cases e⟩
   | some _ =>
     rcases step with ⟨_, bad⟩ | ⟨_, step⟩
     · cases bad
-    obtain ⟨_, _, step⟩ := Then.ok step
-    exact member_child_name step
+    obtain ⟨p, made, step⟩ := Then.ok step
+    obtain ⟨name, same⟩ := member_child_name step
+    refine ⟨name, fun g e => ?_⟩
+    rw [same] at e; cases e
+    rcases made with ⟨_, bad⟩ | ⟨_, made⟩
+    · cases bad
+    obtain ⟨_, ⟨_, eq, spelled⟩, same⟩ := Then.ok made
+    cases eq; cases same
+    exact spoken_qualified plural (authz_spoken authz) spelled
 
-private theorem shape_row_named {s r m v w row} (names : FieldsKnown s) (hm : m ∈ s.messages.val)
+private theorem shape_row_named {s r m v w row} (names : FieldsKnown s) (plural : Utf8Valid r.plural.bytes.val) (hm : m ∈ s.messages.val)
     (h : ShapeRow s r m v (.Ok (w, row))) :
-    ∀ x ∈ row.val, x.name.bytes.val.length ≤ 67108864 := by
+    ∀ x ∈ row.val, Written x := by
   exact (Goes.keeps
-    (fun xs st => (∀ x ∈ st.2.val, x.name.bytes.val.length ≤ 67108864) ∧ ∀ c ∈ xs, c ∈ m.fields.val)
+    (fun xs st => (∀ x ∈ st.2.val, Written x) ∧ ∀ c ∈ xs, c ∈ m.fields.val)
     (fun c _ _ _ inv step => by
       obtain ⟨⟨_, field⟩, write, _, eq, same⟩ := Then.ok step
       cases same
@@ -400,16 +458,18 @@ private theorem shape_row_named {s r m v w row} (names : FieldsKnown s) (hm : m 
       rcases List.mem_append.mp hx with old | last
       · exact inv.1 x old
       · cases List.mem_singleton.mp last
-        rw [write_member_name write]
+        obtain ⟨name, guard⟩ := write_member_name plural write
+        refine ⟨?_, guard⟩
+        rw [name]
         have short := names m hm c (inv.2 c List.mem_cons_self)
         unfold DescriptorSize.Short DescriptorSize.limit at short
         omega)
     ⟨by simp, fun _ hc => hc⟩ h).1
 
-private theorem node_named {s r v id t} (names : FieldsKnown s)
-    (prior : ∀ ms ∈ v.1.val, ∀ x ∈ ms.val, x.name.bytes.val.length ≤ 67108864)
+private theorem node_named {s r v id t} (names : FieldsKnown s) (plural : Utf8Valid r.plural.bytes.val)
+    (prior : ∀ ms ∈ v.1.val, ∀ x ∈ ms.val, Written x)
     (h : Node s r v id (.Ok t)) :
-    ∀ ms ∈ t.1.val, ∀ x ∈ ms.val, x.name.bytes.val.length ≤ 67108864 := by
+    ∀ ms ∈ t.1.val, ∀ x ∈ ms.val, Written x := by
   obtain ⟨_ | m, lookup, step⟩ := h
   · cases step
   obtain ⟨⟨_, row⟩, rowRead, _, eq, same⟩ := Then.ok step
@@ -420,34 +480,38 @@ private theorem node_named {s r v id t} (names : FieldsKnown s)
   · exact prior ms old
   · cases List.mem_singleton.mp last
     rw [Scan.Lookup] at lookup
-    exact shape_row_named names lookup.mem rowRead
+    exact shape_row_named names plural lookup.mem rowRead
 
-private theorem shape_walk_named {s r v i answer} (names : FieldsKnown s)
+private theorem shape_walk_named {s r v i answer} (names : FieldsKnown s) (plural : Utf8Valid r.plural.bytes.val)
     (h : ShapeWalk s r v i answer) :
-    (∀ ms ∈ v.1.val, ∀ x ∈ ms.val, x.name.bytes.val.length ≤ 67108864) →
-    ∀ sh, answer = .Ok sh → ∀ ms ∈ sh.messages.val, ∀ x ∈ ms.val, x.name.bytes.val.length ≤ 67108864 := by
+    (∀ ms ∈ v.1.val, ∀ x ∈ ms.val, Written x) →
+    ∀ sh, answer = .Ok sh → ∀ ms ∈ sh.messages.val, ∀ x ∈ ms.val, Written x := by
   induction h with
   | done _ => intro prior _ eq; cases eq; exact prior
   | err _ _ => intro _ _ eq; cases eq
-  | next _ node _ ih => intro prior sh eq; exact ih (node_named names prior node) sh eq
+  | next _ node _ ih => intro prior sh eq; exact ih (node_named names plural prior node) sh eq
 
 private theorem shape_writer_ok {s input r a w} (cols : ValidColumnNames s) (names : FieldsKnown s)
-    (hi : input ∈ s.messages.val)
+    (plural : Utf8Valid r.plural.bytes.val) (hi : input ∈ s.messages.val)
     (ha : ∀ p, PathOf a.binding p → Utf8Valid p.bytes.val)
     (h : ShapeWriter s input r a (.Ok (some w))) :
     (Utf8Valid w.body.bytes.val ∧ ∀ p, PathOf w.binding p → Utf8Valid p.bytes.val) ∧
-      BindingReads.Named w := by
+      BindingReads.Named w ∧ ∀ p ∈ AllGuards w.shape.messages.val, Spoken p.key := by
   have finish {body op flag} (step : FinishWriter s r a body op flag (.Ok (some w))) :
       Utf8Valid body.bytes.val →
       (Utf8Valid w.body.bytes.val ∧ ∀ p, PathOf w.binding p → Utf8Valid p.bytes.val) ∧
-        BindingReads.Named w := by
+        BindingReads.Named w ∧ ∀ p ∈ AllGuards w.shape.messages.val, Spoken p.key := by
     intro hbody
     obtain ⟨sh, built, eq⟩ := Then.ok step
     cases eq
-    exact ⟨⟨hbody, ha⟩, shape_walk_named names built (by simp) sh rfl⟩
+    have all := shape_walk_named names plural built (by simp) sh rfl
+    refine ⟨⟨hbody, ha⟩, fun ms hm x hx => (all ms hm x hx).1, fun p hp => ?_⟩
+    obtain ⟨ms, hm, hp⟩ := List.mem_flatMap.mp hp
+    obtain ⟨x, hx, guard⟩ := List.mem_filterMap.mp hp
+    exact (all ms hm x hx).2 p guard
   have bodyOk {c m} (hm : m ∈ s.messages.val) (step : WriterBody s r a c m (.Ok (some w))) :
       (Utf8Valid w.body.bytes.val ∧ ∀ p, PathOf w.binding p → Utf8Valid p.bytes.val) ∧
-        BindingReads.Named w := by
+        BindingReads.Named w ∧ ∀ p ∈ AllGuards w.shape.messages.val, Spoken p.key := by
     obtain ⟨field, mf, path, hpath, rest⟩ := Then.ok step
     have hfield : Utf8Valid field.name.bytes.val := cols m hm field (message_field_mem mf)
     have hbody : Utf8Valid path.bytes.val := by
@@ -462,7 +526,7 @@ private theorem shape_writer_ok {s input r a w} (cols : ValidColumnNames s) (nam
       exact finish rest hbody
   have reqOk {c} (step : WriterRequest s input r a c (.Ok (some w))) :
       (Utf8Valid w.body.bytes.val ∧ ∀ p, PathOf w.binding p → Utf8Valid p.bytes.val) ∧
-        BindingReads.Named w := by
+        BindingReads.Named w ∧ ∀ p ∈ AllGuards w.shape.messages.val, Spoken p.key := by
     unfold WriterRequest at step
     split at step
     · obtain ⟨child, hc, rest⟩ := Then.ok step
@@ -588,7 +652,7 @@ private theorem body_default_valid {s input stated rs cs id path}
           · cases eq
             rw [ResourceMessage, Scan.Lookup] at lookup
             exact utf8_qualified (cols input hi c (sub c List.mem_cons_self))
-              (resNames res lookup.mem) word
+              (resNames res lookup.mem).1 word
     · exact tail h
 
 private theorem default_target_valid {s input stated rs id path}
@@ -655,14 +719,27 @@ private theorem target_kind_path {s m path parent target}
     rcases h with ⟨_, eq⟩ | ⟨_, eq⟩ <;> cases eq <;> intro p hp <;>
       rcases hp with e | e | e <;> cases e <;> rfl
 
+private theorem requirement_plural_valid {rs id api plural} (resNames : ValidResourceNames rs)
+    (h : RequirementPlural rs id api (.Ok plural)) : Utf8Valid plural.bytes.val := by
+  have ordinary (h : PluralFor rs id (.Ok plural)) : Utf8Valid plural.bytes.val := by
+    obtain ⟨r, mem, ⟨_, bad⟩ | ⟨_, eq⟩⟩ := FromResource.ok h
+    · cases bad
+    cases eq; exact (resNames r mem).2
+  cases api with
+  | none => exact ordinary h
+  | some _ =>
+    obtain ⟨_, _, ⟨_, eq⟩ | ⟨_, h⟩⟩ := h
+    · cases eq; exact .of_ascii (by decide)
+    · exact ordinary h
+
 private theorem requirement_paths {s rs api input rec req}
     (cols : ValidColumnNames s) (resNames : ValidResourceNames rs) (hi : input ∈ s.messages.val)
     (h : RequirementRule s rs api input rec (.Ok req)) :
     (∀ p, PathOf req.binding p → Utf8Valid p.bytes.val) ∧
-    (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) := by
+    (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) ∧ Spoken req.permission.key := by
   obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨access, _, h⟩ := Then.ok h
-  obtain ⟨op, _, ⟨_, h⟩ | ⟨_, bad⟩⟩ := Then.ok h
+  obtain ⟨op, opRead, ⟨camel, h⟩ | ⟨_, bad⟩⟩ := Then.ok h
   case inr => cases bad
   obtain ⟨vars, _, h⟩ := Then.ok h
   obtain ⟨stated, _, h⟩ := Then.ok h
@@ -671,7 +748,7 @@ private theorem requirement_paths {s rs api input rec req}
   have hfield : Utf8Valid field.bytes.val := Record.StringMeaning.valid fread
   have done {root} (ht : TargetRequirement s input rs api rec access op vars stated field root (.Ok req)) :
       (∀ p, PathOf req.binding p → Utf8Valid p.bytes.val) ∧
-      (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) := by
+      (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) ∧ Spoken req.permission.key := by
     rcases ht with ⟨_, bad⟩ | ⟨_, ht⟩
     · cases bad
     obtain ⟨cond, hcond, ht⟩ := Then.ok ht
@@ -680,8 +757,8 @@ private theorem requirement_paths {s rs api input rec req}
     obtain ⟨_, _, hbound⟩ := Then.ok hbound
     obtain ⟨_, _, hbound⟩ := Then.ok hbound
     obtain ⟨target, htk, hbound⟩ := Then.ok hbound
-    obtain ⟨_, _, hbound⟩ := Then.ok hbound
-    obtain ⟨_, _, eq⟩ := hbound
+    obtain ⟨plural, hplural, hbound⟩ := Then.ok hbound
+    obtain ⟨_, spelled, eq⟩ := hbound
     cases eq
     have hpath : Utf8Valid path.bytes.val := by
       rcases htarget with ⟨_, hrt⟩ | ⟨_, ⟨_, hrt⟩ | ⟨_, hrt⟩⟩
@@ -689,7 +766,8 @@ private theorem requirement_paths {s rs api input rec req}
       · obtain ⟨⟨_, _⟩, defT, eq'⟩ := Then.ok hrt; cases eq'
         exact default_target_valid cols resNames hi defT
       · rw [explicit_path_eq hrt]; exact hfield
-    exact ⟨fun p hp => (target_kind_path htk p hp) ▸ hpath, condition_path_valid hcond⟩
+    exact ⟨fun p hp => (target_kind_path htk p hp) ▸ hpath, condition_path_valid hcond,
+      spoken_qualified (requirement_plural_valid resNames hplural) (camel_spoken camel (Record.StringMeaning.valid opRead)) spelled⟩
   rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · obtain ⟨_, _, h⟩ := Then.ok h
     obtain ⟨_, _, h⟩ := Then.ok h
@@ -832,6 +910,13 @@ private theorem batch_paths {s svc rpc rs input output base decl vars batch}
 
 /-! ## Standard, explicit, local and imported methods -/
 
+private theorem checks_spoken {m : descriptor.Method} (own : ∀ r ∈ m.requirements.val, Spoken r.permission.key)
+    (guards : ∀ p ∈ GuardPermissions m.writer, Spoken p.key) : ∀ p ∈ ChecksOf m, Spoken p.key := by
+  intro p hp
+  rcases List.mem_append.mp hp with hp | hp
+  · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hp; exact own r hr
+  · exact guards p hp
+
 private theorem standard_inputs {s svc rpc rs path pkg opts m}
     (cols : ValidColumnNames s) (names : FieldsKnown s) (resNames : ValidResourceNames rs)
     (read : StandardMethod (LayoutOf s svc rpc rs) s rpc path pkg opts rs (.Ok m)) :
@@ -845,7 +930,7 @@ private theorem standard_inputs {s svc rpc rs path pkg opts m}
   obtain ⟨⟨_, op⟩, _, ⟨_, bad⟩ | ⟨_, r, here, read⟩⟩ := Then.ok read
   · cases bad
   have hi : input ∈ s.messages.val := by rw [Scan.Lookup] at inputLookup; exact inputLookup.mem
-  have hr : Utf8Valid r.name_field.bytes.val := resNames r (List.mem_of_getElem? here)
+  obtain ⟨hr, plural⟩ := resNames r (List.mem_of_getElem? here)
   obtain ⟨vars, _, ⟨_, read⟩ | ⟨_, bad⟩⟩ := Then.ok read
   case inr => cases bad
   obtain ⟨a, addr, ⟨_, read⟩ | ⟨_, bad⟩⟩ := Then.ok read
@@ -854,38 +939,38 @@ private theorem standard_inputs {s svc rpc rs path pkg opts m}
     fun p hp => address_paths cols hi hr addr p (pathOf_withVariables.mp hp)
   have finish (reqsRead : StandardRequirements (LayoutOf s svc rpc rs) s rpc path input output r op
       (WithVariables a vars) vars (.Ok m)) : MethodPaths m ∧ MethodNamed m := by
-    obtain ⟨key, _, reqsRead⟩ := reqsRead
+    obtain ⟨key, own, reqsRead⟩ := reqsRead
     obtain ⟨extra, up, reqs, reqsEq, reqsRead⟩ := Then.ok reqsRead
     obtain ⟨writer, hw, reqsRead⟩ := Then.ok reqsRead
     obtain ⟨batch, hbatch, eq⟩ := Then.ok reqsRead
     cases eq
     have reqsOk : ∀ req ∈ reqs.val,
         (∀ p, PathOf req.binding p → Utf8Valid p.bytes.val) ∧
-        (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) := by
+        (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) ∧ Spoken req.permission.key := by
       rw [reqsEq]
       cases extra with
       | none =>
         intro req mem
         simp [RequirementsOf] at mem
         subst req
-        exact ⟨aPaths, by simp⟩
+        exact ⟨aPaths, by simp, standard_spoken plural own⟩
       | some ex =>
         intro req mem
         simp [RequirementsOf] at mem
         rcases mem with rfl | rfl
-        · exact ⟨aPaths, by simp⟩
+        · exact ⟨aPaths, by simp, standard_spoken plural own⟩
         · have onParent {flag enabled}
               (hp : OnParent r (WithVariables a vars) flag enabled (.Ok (some req)))
               (hflag : Utf8Valid flag.bytes.val) :
               (∀ p, PathOf req.binding p → Utf8Valid p.bytes.val) ∧
-              (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) := by
+              (∀ cond, req.condition = some cond → Utf8Valid cond.bytes.val) ∧ Spoken req.permission.key := by
             unfold OnParent at hp
             cases ht : (WithVariables a vars).binding.target <;> rw [ht] at hp <;>
               try solve | cases hp
             rename_i targetPath
-            rcases hp with ⟨_, _, _, same⟩ | ⟨_, bad⟩
+            rcases hp with ⟨_, _, made, same⟩ | ⟨_, bad⟩
             · cases same
-              refine ⟨?_, ?_⟩
+              refine ⟨?_, ?_, standard_spoken plural made⟩
               · intro p hp'
                 rcases hp' with e | e | e <;> cases e
                 exact aPaths targetPath (by simp [PathOf, ht])
@@ -903,17 +988,18 @@ private theorem standard_inputs {s svc rpc rs path pkg opts m}
           all_goals cases up
     have writerOk : (∀ w, writer = some w →
         Utf8Valid w.body.bytes.val ∧ ∀ p, PathOf w.binding p → Utf8Valid p.bytes.val) ∧
-        (∀ w, writer = some w → BindingReads.Named w) := by
+        (∀ w, writer = some w → BindingReads.Named w) ∧ ∀ p ∈ GuardPermissions writer, Spoken p.key := by
       cases writer with
-      | none => exact ⟨by simp, by simp⟩
+      | none => exact ⟨by simp, by simp, by simp [GuardPermissions]⟩
       | some w =>
-        have ⟨wp, wn⟩ := shape_writer_ok cols names hi aPaths hw
-        exact ⟨fun _ e => by cases e; exact wp, fun _ e => by cases e; exact wn⟩
+        have ⟨wp, wn, guards⟩ := shape_writer_ok cols names plural hi aPaths hw
+        exact ⟨fun _ e => by cases e; exact wp, fun _ e => by cases e; exact wn, guards⟩
     let base := StandardBase rpc path op (WithVariables a vars) reqs writer
     have basePaths : MethodPaths base :=
-      ⟨reqsOk, fun _ e => by cases e; exact aPaths, by simp [base, StandardBase], writerOk.1⟩
+      ⟨fun r m => ⟨(reqsOk r m).1, (reqsOk r m).2.1⟩, fun _ e => by cases e; exact aPaths, by simp [base, StandardBase], writerOk.1,
+        checks_spoken (fun r m => (reqsOk r m).2.2) writerOk.2.2⟩
     exact ⟨methodPaths_with_batch basePaths (batch_paths cols hi basePaths hbatch),
-      writerOk.2⟩
+      writerOk.2.1⟩
   obtain ⟨_, _, ⟨_, check⟩ | ⟨_, done⟩⟩ := Then.ok read
   · obtain ⟨_, _, done⟩ := Then.ok check
     exact finish done
@@ -935,10 +1021,10 @@ private theorem explicit_inputs {s available api svc rpc own path opts free m}
   · cases bad
   have reqsOk : ∀ r ∈ rs.val,
       (∀ p, PathOf r.binding p → Utf8Valid p.bytes.val) ∧
-      (∀ cond, r.condition = some cond → Utf8Valid cond.bytes.val) := by
+      (∀ cond, r.condition = some cond → Utf8Valid cond.bytes.val) ∧ Spoken r.permission.key := by
     have inv := Goes.keeps (fun _ v => ∀ r ∈ v.val,
         (∀ p, PathOf r.binding p → Utf8Valid p.bytes.val) ∧
-        (∀ cond, r.condition = some cond → Utf8Valid cond.bytes.val))
+        (∀ cond, r.condition = some cond → Utf8Valid cond.bytes.val) ∧ Spoken r.permission.key)
       (fun rec _ _ _ good step => ?_) (by simp) reqsRead
     · exact inv
     obtain ⟨req, hreq, _, eq, same⟩ := Then.ok step
@@ -965,7 +1051,7 @@ private theorem explicit_inputs {s available api svc rpc own path opts free m}
       cases result with
       | Err _ => exact unchanged hr
       | Ok a =>
-        have hrName : Utf8Valid r.name_field.bytes.val := ownNames r (List.mem_of_getElem? idx)
+        obtain ⟨hrName, plural⟩ := ownNames r (List.mem_of_getElem? idx)
         obtain ⟨vars, _, hr⟩ := hr
         obtain ⟨writer, hw, eq⟩ := Then.ok hr
         cases eq
@@ -973,24 +1059,26 @@ private theorem explicit_inputs {s available api svc rpc own path opts free m}
           fun p hp => address_paths cols hi hrName addr p (pathOf_setVars.mp hp)
         have writerOk : (∀ w, writer = some w →
             Utf8Valid w.body.bytes.val ∧ ∀ p, PathOf w.binding p → Utf8Valid p.bytes.val) ∧
-            (∀ w, writer = some w → BindingReads.Named w) := by
+            (∀ w, writer = some w → BindingReads.Named w) ∧ ∀ p ∈ GuardPermissions writer, Spoken p.key := by
           cases writer with
-          | none => exact ⟨by simp, by simp⟩
+          | none => exact ⟨by simp, by simp, by simp [GuardPermissions]⟩
           | some w =>
-            have ⟨wp, wn⟩ := shape_writer_ok cols names hi aPaths hw
-            exact ⟨fun _ e => by cases e; exact wp, fun _ e => by cases e; exact wn⟩
-        exact ⟨⟨baseOk.requirements, fun _ e => by cases e; exact aPaths, baseOk.batch, writerOk.1⟩,
-          writerOk.2⟩
+            have ⟨wp, wn, guards⟩ := shape_writer_ok cols names plural hi aPaths hw
+            exact ⟨fun _ e => by cases e; exact wp, fun _ e => by cases e; exact wn, guards⟩
+        exact ⟨⟨baseOk.requirements, fun _ e => by cases e; exact aPaths, baseOk.batch, writerOk.1,
+            checks_spoken (fun r m => baseOk.keys _ (List.mem_append_left _ (List.mem_map.mpr ⟨r, m, rfl⟩))) writerOk.2.2⟩,
+          writerOk.2.1⟩
     obtain ⟨batch, hbatch, rest⟩ := Then.ok h
     rcases rest with ⟨_, _, _, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, done⟩
     · cases bad
     · obtain ⟨_, _, eq⟩ := done; cases eq
-      exact ⟨⟨attPaths.requirements, attPaths.address, batch_paths cols hi attPaths hbatch, attPaths.writer⟩, attNamed⟩
+      exact ⟨⟨attPaths.requirements, attPaths.address, batch_paths cols hi attPaths hbatch, attPaths.writer, attPaths.keys⟩, attNamed⟩
     · obtain ⟨_, _, eq⟩ := done; cases eq
-      exact ⟨⟨attPaths.requirements, attPaths.address, batch_paths cols hi attPaths hbatch, attPaths.writer⟩, attNamed⟩
+      exact ⟨⟨attPaths.requirements, attPaths.address, batch_paths cols hi attPaths hbatch, attPaths.writer, attPaths.keys⟩, attNamed⟩
   have baseOk (filter : Option descriptor.Permission) :
       MethodPaths (BaseDeclared rpc path rs filter) ∧ MethodNamed (BaseDeclared rpc path rs filter) :=
-    ⟨⟨reqsOk, by simp [BaseDeclared], by simp [BaseDeclared], by simp [BaseDeclared]⟩,
+    ⟨⟨fun r m => ⟨(reqsOk r m).1, (reqsOk r m).2.1⟩, by simp [BaseDeclared], by simp [BaseDeclared], by simp [BaseDeclared],
+        checks_spoken (fun r m => (reqsOk r m).2.2) (by simp [GuardPermissions, BaseDeclared])⟩,
       by simp [MethodNamed, BaseDeclared]⟩
   rcases read with ⟨_, shape, _, read⟩ | ⟨_, read⟩
   · cases shape with

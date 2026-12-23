@@ -16,6 +16,7 @@ structure ReadyForItems (b : BatchSetup) (cost : Nat) : Prop where
   base : BeforeEffects b.authority cost b.initial
   nonempty : 0 < b.plan.items.val.length
   checks : ∀ it ∈ b.plan.items.val, ∀ x ∈ it.checks.val, CheckInput x
+  named : ∀ it ∈ b.plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
   key : Primary b.method b.key
   size : KeyFits b.method
   rules : b.authority.rules.val.length ≤ Storage.userEnd
@@ -45,7 +46,7 @@ theorem AddPartial.framed {b p out} {n cost} (step : AddPartial b p out)
     (h : Slotted b.authority n cost p) (ne : 0 < n) : Framed out := by
   rcases step with ⟨_,ts,append,rfl⟩ | ⟨_,rfl⟩
   · have valid : Queued b.authority n (cost+1) (TaskFor .PartialBatch b.denial) :=
-      ⟨⟨by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
+      ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
     exact (Slotted.enqueued (q := {p with tasks := ts}) h ⟨h.queue.add valid append,rfl⟩).framed ne
   exact h.framed ne
 
@@ -58,13 +59,13 @@ theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
   · obtain ⟨q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
     · have room := ready.space
       unfold Work at room
-      have post := (batch_destinations b.server.store.catalog b.method b.plan prior ready.size ready.checks
+      have post := (batch_destinations b.server.store.catalog b.method b.plan prior ready.size ready.checks ready.named
         (by omega)).2 q places
       exact done.framed post ready.nonempty
     exact done.framed prior ready.nonempty
   subst out
   have valid := prior.framed ready.nonempty
-  exact ⟨⟨valid.aligned.order,valid.aligned.effects,valid.aligned.tasks⟩,valid.slots,valid.alerts⟩
+  exact ⟨⟨valid.aligned.order,valid.aligned.effects,valid.aligned.tasks⟩,valid.slots,valid.alerts,valid.parents⟩
 
 def AddPartialCall (b : BatchSetup) (q : Pending) :=
   do
@@ -90,7 +91,7 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     mt ShapeBound.below.mp (Nat.not_lt.mpr (Nat.le_of_eq last.symm))
   have prior : Slotted b.authority b.plan.items.val.length cost (b.frame v) :=
     ⟨ready.base.queue.more (Nat.zero_le _) (Nat.le_refl _),size.status.trans last,
-      size.order.trans last,size.effects.trans last,ready.base.alerts⟩
+      size.order.trans last,size.effects.trans last,ready.base.alerts,ready.base.parents⟩
   have cap := ready.space
   unfold Work at cap
   obtain ⟨run,safe⟩ := schedule_items b.server b.authority b.method b.plan prior
@@ -112,7 +113,7 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
       have bound := staged.queue.size
       dsimp only at bound
       obtain ⟨dest,destReady⟩ := batch_destinations b.server.store.catalog b.method b.plan staged
-        ready.size ready.checks (by omega)
+        ready.size ready.checks ready.named (by omega)
       refine known check ?_
       conv => arg 3;ext; simp only [AfterScheduling,ite_true]
       open_join resume

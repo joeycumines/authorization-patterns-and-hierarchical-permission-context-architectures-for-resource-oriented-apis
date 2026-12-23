@@ -93,7 +93,7 @@ theorem Turn.stop {b i it v q cost} (step : Turn b i it v (.inr q)) (size : Size
   obtain ⟨_,_,⟨_,eq⟩ | ⟨_,_,_,_,_,_,_,_,_,bad⟩⟩ := step
   · cases eq
     refine ⟨⟨size.order.trans size.status.symm,.inr (size.effects.trans size.status.symm),?_⟩,
-      fun _ => base.outer,base.alerts⟩
+      fun _ => base.outer,base.alerts,base.parents⟩
     exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
   cases bad
 

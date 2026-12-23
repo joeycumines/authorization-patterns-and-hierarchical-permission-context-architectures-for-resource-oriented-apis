@@ -92,7 +92,7 @@ theorem Queue.empty (a : server.Authority) (n cost : Nat) :
 
 theorem Queued.more {a n m v w t} (h : Queued a n v t) (slots : n ≤ m) (budget : v ≤ w) :
     Queued a m w t := by
-  refine ⟨⟨?_,?_⟩,Nat.le_trans h.count budget,h.demand⟩
+  refine ⟨⟨?_,?_,h.valid.named⟩,Nat.le_trans h.count budget,h.demand⟩
   · exact fun need mem i hi => Nat.lt_of_lt_of_le (h.valid.needs need mem i hi) slots
   exact fun p id ps item eq i hi => Nat.lt_of_lt_of_le (h.valid.destination p id ps item eq i hi) slots
 
@@ -118,7 +118,7 @@ theorem Queue.row {a n cost p target diagnostic out}
     exact ⟨q.more (Nat.le_refl _) (Nat.le_succ _),fun t mem => (q.all t mem).count,rfl⟩
   rw [same]
   have extra : Queued a n 0 (NewRead p target diagnostic) :=
-    ⟨⟨by simp [NewRead,TaskFor],by simp [NewRead,TaskFor]⟩,Nat.le_refl _,
+    ⟨⟨by simp [NewRead,TaskFor],by simp [NewRead,TaskFor],by simp [NewRead,TaskFor]⟩,Nat.le_refl _,
       by intro d h;cases h;exact Collected.start _ _⟩
   refine ⟨q.add (extra.more (Nat.le_refl _) (Nat.zero_le _)) eq,?_,rfl⟩
   intro t mem
@@ -143,7 +143,7 @@ theorem Queue.attach {a n cost p target diagnostic out t d k next need needs}
   · exact prior.all task old
   subst task
   have prev := prior.all t (List.mem_of_getElem? atSlot)
-  refine ⟨⟨?_,by simp⟩,?_,?_⟩
+  refine ⟨⟨?_,by simp,by simp⟩,?_,?_⟩
   · intro x hx
     change x ∈ needs.val at hx
     rw [added] at hx

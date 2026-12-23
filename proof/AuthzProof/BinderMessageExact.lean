@@ -1562,7 +1562,7 @@ theorem full_binding {i : FromDescriptors.Installation} {json : BodyMeaning}
     have safe := bind_full_input facts live mem targets paths named hjs bound
     have liveP := bind_full_resident facts live mem targets paths named hjs bound
       (resident c desc d mem eq declared ne p bound)
-    exact ⟨safe.operation, safe.items, safe.parent, liveP⟩
+    exact ⟨safe.operation, safe.items, safe.parent, safe.target, safe.itemTargets, liveP⟩
 
 theorem full_binary_binding {i : FromDescriptors.Installation} {rpc : Str}
     {bytes : Slice Std.U8} {aliases : Enforcement.Mappings}

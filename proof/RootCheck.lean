@@ -38,6 +38,8 @@ def seconds (n : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wr
 def snapshot : context.Snapshot := ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩
 
 abbrev Offered := core.result.Result client.Offer client.Unavailable
+/-- One RPC, and for each key it needs the regions where the reply proves it. -/
+abbrev Reach := Str × List (Str × List domain.Region)
 structure Listed where
   accepted : Bool
   refresh : client.RefreshAction
@@ -46,7 +48,7 @@ structure Listed where
   drifted : client.RefreshAction
   atA : Slice Str
   atZ : Slice Str
-  everywhere : Slice client.UsableMethod
+  everywhere : List Reach
   keysAtWidget : Option (Slice Str)
   keysAtCompany : Option (Slice Str)
   keysAnywhere : Option (Slice Str)
@@ -82,6 +84,11 @@ def offers (advice : client.Advice) : List ((Str × Slice Std.U8) × Slice alias
 def fromRoot (response : context.Response) (now : freshness.Timestamp) (item : Str × Slice Std.U8) (ceiling : policy.Ceiling) : Result Offered := do
   client.Catalog.offer_from_root Suite.expected response (← request.Call.protobuf item.1 item.2) ceiling now
 
+def reach (methods : Slice client.UsableMethod) : Result (List Reach) := methods.val.mapM fun m => do
+  let keys ← (← client.UsableMethod.impl.requirements m).val.mapM fun c => do
+    return (← client.Coverage.impl.key c,(← client.Coverage.impl.regions c).val)
+  return (← client.UsableMethod.impl.rpc m,keys)
+
 def ask : Result Trace := do
   match ← store.Store.new Suite.expected document (.Indexed .GrantShaped none) with
   | .Err e => return .badPolicy e
@@ -107,7 +114,7 @@ def ask : Result Trace := do
     drifted := ← client.RootSnapshot.impl.refresh drifted
     atA := ← client.Advice.usable_methods_at advice teamA .Unrestricted
     atZ := ← client.Advice.usable_methods_at advice teamZ .Unrestricted
-    everywhere := ← client.Advice.discover advice .Unrestricted
+    everywhere := ← reach (← client.Advice.discover advice .Unrestricted)
     keysAtWidget := ← client.Advice.allowed_keys advice widget
     keysAtCompany := ← client.Advice.allowed_keys advice company
     keysAnywhere := ← client.Advice.allowed_keys advice root
@@ -120,7 +127,7 @@ def get := t%"suite.v1.WidgetService/GetWidget"
 def list := t%"suite.v1.WidgetService/ListWidgets"
 def search := t%"suite.v1.WidgetService/SearchWidgets"
 def batch := t%"suite.v1.WidgetService/BatchGetWidgets"
-def covers (key : Str) (scope : name.Name) : Slice client.Coverage := one ⟨key,one ⟨scope,nil⟩⟩
+def covers (key : Str) (scope : name.Name) : List (Str × List domain.Region) := [(key,[⟨scope,nil⟩])]
 /-- A company is a name the API implies, so keys and aliases may stand there (§4.1). -/
 def held : Slice Str := ⟨[t%"widgets.get",t%"widgets.list",t%"widgets.search"],by change 3 < UScalarTy.Usize.size; decide⟩
 def answer : Trace := .done {
@@ -131,8 +138,8 @@ def answer : Trace := .done {
   drifted := .RefreshDescriptors
   atA := ⟨[get,list,search,batch],by change 4 < UScalarTy.Usize.size; decide⟩
   atZ := ⟨[get,list,batch],by change 3 < UScalarTy.Usize.size; decide⟩
-  everywhere := ⟨[⟨get,covers t%"widgets.get" root⟩,⟨list,covers t%"widgets.list" root⟩,
-    ⟨search,covers t%"widgets.search" company⟩,⟨batch,covers t%"widgets.get" root⟩],by change 4 < UScalarTy.Usize.size; decide⟩
+  everywhere := [(get,covers t%"widgets.get" root),(list,covers t%"widgets.list" root),
+    (search,covers t%"widgets.search" company),(batch,covers t%"widgets.get" root)]
   keysAtWidget := some (one t%"widgets.get")
   keysAtCompany := some held
   keysAnywhere := some held

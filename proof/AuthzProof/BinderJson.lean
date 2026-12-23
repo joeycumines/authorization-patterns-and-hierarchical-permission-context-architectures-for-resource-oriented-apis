@@ -67,6 +67,6 @@ theorem call_binding {i : FromDescriptors.Installation} {call : request.Call} {a
   · intro _ d mem eq _ _ p bound
     obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
     have safe := bind_full_input facts live mem input.targets paths named (sound d) bound
-    exact ⟨safe.operation, safe.items, safe.parent, input.live c desc d mem eq p bound⟩
+    exact ⟨safe.operation, safe.items, safe.parent, safe.target, safe.itemTargets, input.live c desc d mem eq p bound⟩
 
 end AuthzProof.Binder

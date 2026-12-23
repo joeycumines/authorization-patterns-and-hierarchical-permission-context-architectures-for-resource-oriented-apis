@@ -17,22 +17,23 @@ open Advice AdviceTruth AdviceOffer ClientTruth ClientDecoded Client ClientHisto
 open ProjectionServer Enforcement FromDescriptors Grants
 open ServerHistory (Current)
 open ClientLaws
+open ContextWire (Encoding)
 
 /-- These bytes are the encoding of an answer the server gave a caller, whose rules
     the world records for the answer's stamp. -/
-def Posted (world : World) (wire : Slice Std.U8) : Prop :=
+def Posted (world : World) (e : Encoding) (wire : Slice Std.U8) : Prop :=
   ∃ (i : Installation) (s : server.Server) (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot) (out : server.QueryOutput),
     Current i s ∧ Invocation s caller ∧ (∀ a, AuthorityFor s caller pb%"" (.Ok a) → Presentable s a.rules.val.length q) ∧
-    (∀ n ∈ q.anchors.val, Canonical n) ∧ Speakable s.store.catalog ∧ Supplied caller q snapshot ∧
+    (∀ n ∈ q.anchors.val, Canonical n) ∧ Supplied caller q snapshot ∧
     server.Server.query_permission_contexts s caller q snapshot = .ok (.Ok out) ∧
-    context.codec.Response.encode_protobuf out.response = .ok wire ∧ wire.val.length ≤ 4194304 ∧
+    e.write out.response = .ok wire ∧ wire.val.length ≤ 4194304 ∧
     ∀ a, AuthorityFor s caller pb%"" (.Ok a) → world out.response.stamp ⟨a.rules.val, Limits s⟩
 
 /-- **What the server posts, the client reads back, and it was served from the recorded rules.** -/
-theorem posted_served {world : World} {wire : Slice Std.U8} (h : Posted world wire) :
-    ∃ r b, context.codec.Response.decode_protobuf wire = .ok (.Ok r) ∧ world r.stamp b ∧ Served b r := by
-  obtain ⟨i, s, caller, q, snapshot, out, current, inv, asked, names, speak, supplied, served, sent, fits, record⟩ := h
-  have back := query_delivered current caller q snapshot inv asked names speak supplied served sent fits
+theorem posted_served {world : World} {e : Encoding} {wire : Slice Std.U8} (h : Posted world e wire) :
+    ∃ r b, e.read wire = .ok (.Ok r) ∧ world r.stamp b ∧ Served b r := by
+  obtain ⟨i, s, caller, q, snapshot, out, current, inv, asked, names, supplied, served, sent, fits, record⟩ := h
+  have back := query_delivered current caller q snapshot inv asked names supplied served e sent fits
   obtain ⟨_, run, reply, law, told⟩ := query_permission_contexts_exact current caller q snapshot inv asked names
   cases Result.ok.inj (run.symm.trans served)
   cases reply with
@@ -110,8 +111,8 @@ theorem initial_state {cat session retention c} (h : Initializes cat session ret
 structure Faithful (world : World) (cat : descriptor.Catalog) (events : List Event) : Prop where
   catalog : Described cat
   refreshed : ∀ c etag own, .local (.refresh c etag) own ∈ events → Described c
-  replies : ∀ t wire now, .bytes t wire now ∈ events →
-    Posted world wire ∨ ∃ e, context.codec.Response.decode_protobuf wire = .ok (.Err e)
+  replies : ∀ t encoding wire now, .bytes t encoding wire now ∈ events →
+    Posted world encoding wire ∨ ∃ e, encoding.read wire = .ok (.Err e)
   once : (events.flatMap Tickets).Nodup
   few : events.length ≤ 2 ^ 38
 
@@ -144,9 +145,9 @@ theorem delivered_state {world : World} (cat : descriptor.Catalog) (session : St
     obtain ⟨e, me, d⟩ := came _ m
     cases e with
     | «local» input own => cases d; exact (own t r now rfl).elim
-    | bytes t' wire now' =>
+    | bytes t' e wire now' =>
       obtain ⟨answer, go, eq⟩ := d
-      rcases faithful.replies t' wire now' me with posted | ⟨e, bad⟩
+      rcases faithful.replies t' e wire now' me with posted | ⟨e, bad⟩
       · obtain ⟨r', rules, back, at_, served⟩ := posted_served posted
         cases Result.ok.inj (go.symm.trans back)
         cases eq
@@ -157,7 +158,7 @@ theorem delivered_state {world : World} (cat : descriptor.Catalog) (session : St
     obtain ⟨e, me, d⟩ := came _ m
     cases e with
     | «local» input own => cases d; exact faithful.refreshed c etag own me
-    | bytes t wire now =>
+    | bytes t e wire now =>
       obtain ⟨answer, _, eq⟩ := d
       cases answer <;> cases eq
   exact ⟨outputs, last, trace, known, history_clean law (Initializes.well init) empty arrived (by rw [← read.length_eq]; exact faithful.few),

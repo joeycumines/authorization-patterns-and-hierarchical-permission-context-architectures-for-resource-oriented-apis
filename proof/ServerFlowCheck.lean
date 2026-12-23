@@ -215,6 +215,135 @@ def policyOutcomes : Result (List Answer) := do
 kernel_reduction policy_evidence : policyOutcomes = .ok [
   .Err fault,.Err denyLeft,outcome .NoChange plan]
 
+/-! What a handler reads from a pending call before it fetches anything. -/
+def asks (work : server.Obligation) (rules : Slice policy.Rule) : Pending :=
+  { first with rules := rules, tasks := ⟨[⟨work,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by change 1 < UScalarTy.Usize.size; decide⟩ }
+def faultyRule : policy.Rule := { rowRule ⟨4,by decide⟩ with may_error := true }
+def faulty : Slice policy.Rule := ⟨[faultyRule],by decide⟩
+def teamB : name.Name := ⟨t%"companies/A/teams/B",⟨[t%"companies",t%"A",t%"teams",t%"B"],by decide⟩⟩
+def resolving := asks (.Resolve inspect Suite.widget) supplemented
+def fallible := asks (.Resolve inspect Suite.widget) faulty
+def listed := asks (.Resolve t%"widgets.list" Suite.widget) supplemented
+def filtering : Pending := { asks (.FilterItems inspect Suite.widgets) supplemented with parents := some ⟨[teamB],by decide⟩ }
+def ended : Pending := { first with cursor := ⟨2,by decide⟩ }
+def bare (n : name.Name) : server.point.Demand := ⟨n,⟨[],by decide⟩,⟨[],by decide⟩⟩
+def oneName : Slice Str := ⟨[predicateName],by decide⟩
+def noNames : Slice Str := ⟨[],by decide⟩
+
+def demands : Result (List (Option server.point.Demand)) := do
+  return [
+    ← Pending.demand_for first left,← Pending.demand_for first right,← Pending.demand_for ended left,
+    ← Pending.demand_for resolving right,← Pending.demand_for resolving teamB,← Pending.demand_for fallible left,
+    ← Pending.demand_for listed left,
+    ← Pending.demand_for filtering left,← Pending.demand_for filtering right,← Pending.demand_for filtering teamB,
+    ← Pending.demand_for moving right,← Pending.demand_for moving left,
+    ← Pending.demand_for partialBatch left,← Pending.demand_for policyPending left]
+-- Facts are named only for a row that could be the one, and only where the policy still depends on them.
+kernel_reduction asked : demands = .ok [
+  some (demand left),none,none,
+  some (demand right),none,some ⟨left,oneName,⟨[⟨subject,revision,left,faultyRule⟩],by decide⟩⟩,
+  some (bare left),
+  some (demand left),some (bare right),none,
+  some (bare right),none,
+  none,none]
+
+def names : Result (List (Slice Str)) := do
+  return [← Pending.impl.predicates first,← Pending.impl.predicates ended,← Pending.impl.predicates resolving,
+    ← Pending.impl.predicates listed,← Pending.impl.predicates filtering,← Pending.impl.predicates moving,
+    ← Pending.impl.predicates partialBatch]
+kernel_reduction named : names = .ok [oneName,noNames,oneName,noNames,oneName,noNames,noNames]
+
+structure Views where
+  obligation : server.Obligation
+  revision : Str
+  subject : Str
+  plan : Option request.Plan
+  parents : Option (Slice name.Name)
+  failures : Option (Slice (Option server.Status))
+  noFailures : Option (Slice (Option server.Status))
+  denied : server.Status
+  unavailable : server.Status
+  effects : Slice server.Effect
+  failed : Slice (Std.Usize × server.Status)
+  readyPlan : Option request.Plan
+  selected : Slice name.Name
+  parent : Option name.Name
+  noParent : Option name.Name
+  demanded : server.point.Demand
+  demandedAt : name.Name
+  demandedNames : Slice Str
+  demandedGrants : Slice policy.Evaluation
+  demandRevision : Str
+def settled : Ready :=
+  ⟨⟨[.List teamB],by decide⟩,⟨[(⟨1,by decide⟩,denyRight)],by decide⟩,⟨[],by decide⟩,some plan,⟨[teamB],by decide⟩⟩
+def views : Result Views := do
+  let read := pointRead supplemented
+  let demanded ← server.point.PointRead.impl.demand read
+  return {
+    obligation := ← Pending.obligation first
+    revision := ← Pending.impl.revision first
+    subject := ← Pending.subject_context first
+    plan := ← Pending.impl.plan first
+    parents := ← Pending.selected_parents filtering
+    failures := ← Pending.batch_failures partialBatch
+    noFailures := ← Pending.batch_failures first
+    denied := ← Pending.deny second
+    unavailable := ← Pending.unavailable first
+    effects := ← Ready.impl.effects settled
+    failed := ← Ready.failed_requests settled
+    readyPlan := ← Ready.impl.plan settled
+    selected := ← Ready.impl.selected settled
+    parent := ← Ready.list_parent settled
+    noParent := ← Ready.list_parent { settled with effects := ⟨[.Read left],by decide⟩ }
+    demanded := demanded
+    demandedAt := ← server.point.Demand.impl.target demanded
+    demandedNames := ← server.point.Demand.impl.predicates demanded
+    demandedGrants := ← server.point.Demand.impl.evaluations demanded
+    demandRevision := ← server.point.PointRead.impl.revision read }
+kernel_reduction viewed : views = .ok {
+  obligation := .Read (demand left), revision, subject, plan := some plan
+  parents := some ⟨[teamB],by decide⟩
+  failures := some ⟨[some denyLeft,none],by decide⟩, noFailures := none
+  denied := denyRight, unavailable := ⟨.Single .Unavailable,service,⟨[],by decide⟩⟩
+  effects := ⟨[.List teamB],by decide⟩, failed := ⟨[(⟨1,by decide⟩,denyRight)],by decide⟩
+  readyPlan := some plan, selected := ⟨[teamB],by decide⟩, parent := some teamB, noParent := none
+  demanded := demand left, demandedAt := left, demandedNames := oneName, demandedGrants := ⟨[],by decide⟩
+  demandRevision := revision }
+
+/-! A parent alias that resolved to nothing. A caller who may search every candidate parent has the
+    permission, so the item filter does not hide that the parent is absent (AIP-193). -/
+def gone : name.Name := ⟨t%"companies/A/teams/gone",⟨[t%"companies",t%"A",t%"teams",t%"gone"],by decide⟩⟩
+def company : name.Name := ⟨t%"companies/A",⟨[t%"companies",t%"A"],by decide⟩⟩
+def searching (scope : name.Name) (effect : policy.Effect) : policy.document.Assignment :=
+  ⟨.Subject t%"alice",⟨scope,.Selectors ⟨[selector t%"search"],by decide⟩,effect,.Unrestricted,none,false,false⟩⟩
+def searchPolicy (grants : Slice policy.document.Assignment) : policy.document.Policy := ⟨⟨[],by decide⟩,grants,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩
+inductive Search where
+  | invalid (error : policy.expand.PolicyError)
+  | refused (reason : server.Status)
+  | answer (result : Answer)
+def searchGone (grants : Slice policy.document.Assignment) : Result Search := do
+  match ← store.Store.new Suite.expected (searchPolicy grants) .Declarations with
+  | .Err e => return .invalid e
+  | .Ok store =>
+  match ← server.Server.register store handlers .FailClosed with
+  | .Err e => return .invalid e
+  | .Ok srv =>
+  match ← server.Caller.new ⟨t%"alice",subject⟩ with
+  | .Err e => return .invalid e
+  | .Ok alice =>
+  match ← server.Server.pin srv alice revision with
+  | .Err e => return .refused e
+  | .Ok pin =>
+  let req ← request.Call.protobuf t%"suite.v1.WidgetService/SearchWidgets" b%"\x0a\x16companies/A/teams/gone"
+  return .answer (← server.point.Pin.authorize_with_aliases pin req ⟨[.Missing gone],by change 1 < UScalarTy.Usize.size; decide⟩)
+def searches : Result (List Search) := do
+  return [← searchGone ⟨[searching company .Permit],by decide⟩,← searchGone ⟨[searching teamB .Permit],by decide⟩,
+    ← searchGone ⟨[],by decide⟩,← searchGone ⟨[searching company .Permit,searching company .Forbid],by decide⟩]
+def hiddenParent : Search := .answer (.Err ⟨.Single (.Denied
+  t%"Permission 'widgets.search' denied on resource 'companies/A/teams/gone' (or it might not exist)."
+  t%"widgets.search" gone.path),service,⟨[],by decide⟩⟩)
+kernel_reduction missing_parent : searches = .ok [.answer (.Err late),hiddenParent,hiddenParent,hiddenParent]
+
 #print axioms with_list
 #print axioms without_list
 #print axioms resumes
@@ -224,9 +353,13 @@ kernel_reduction policy_evidence : policyOutcomes = .ok [
 #print axioms commit
 #print axioms failures
 #print axioms retain_indices
+#print axioms asked
+#print axioms named
+#print axioms viewed
+#print axioms missing_parent
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
   #[``supplement, ``replace, ``observations, ``policyOutcomes, ``pointResults, ``refused,
-    ``transactions, ``batches, ``details])
+    ``transactions, ``batches, ``details, ``demands, ``names, ``views, ``searches])
 #reduce (implicits := true) supplement
 #reduce (implicits := true) replace
 #reduce (implicits := true) observations
@@ -236,4 +369,8 @@ run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
 #reduce (implicits := true) transactions
 #reduce (implicits := true) batches
 #reduce (implicits := true) details
+#reduce (implicits := true) demands
+#reduce (implicits := true) names
+#reduce (implicits := true) views
+#reduce (implicits := true) searches
 end ServerFlow

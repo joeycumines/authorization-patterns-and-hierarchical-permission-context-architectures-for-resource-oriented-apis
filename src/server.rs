@@ -713,16 +713,14 @@ fn first_static_denial(
             continue;
         }
         if let Address::Missing(ranges) = &check.address {
-            if method.item_filter.is_some()
-                || !may_disclose_zero(
-                    &server.store.catalog,
-                    &caller.rules,
-                    boundaries,
-                    server.errors,
-                    &check.permission.key,
-                    ranges,
-                )
-            {
+            if !may_disclose_zero(
+                &server.store.catalog,
+                &caller.rules,
+                boundaries,
+                server.errors,
+                &check.permission.key,
+                ranges,
+            ) {
                 return Some(check_denial(domain, check));
             }
             // This is a disclosable absence, not an allow. Independent
