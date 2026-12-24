@@ -12,6 +12,77 @@ tl;dr: Putting two complementary insights together, with AIP/protobuf descriptor
 
 Once the runtime and client logic are in place, in most cases all you need to do is mark standard AIP methods as `standard` (or declare an access class and operation for custom methods), and you're done. Services enforce the declarative bits automatically, handlers keep the state-dependent checks, and frontends can cheaply check what's available to call.
 
+## Using the crate
+
+The `authz` crate is safe Rust, `no_std` with `alloc`, and has no dependencies.
+Say what an RPC requires where the RPC is declared. For a standard method, that
+is one line:
+
+```proto
+rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
+  option (authz.v1.method) = { standard {} };
+}
+```
+
+The options are defined in [proto/authz/v1](proto/authz/v1). Use those files as
+they are, or copy them into your own package under extension numbers of your own
+and pass the numbers in `AuthzExtensions`. Build a descriptor set with its
+imports, for example with `buf build -o service.pb`. The server and its clients
+both derive the permission, here `widgets.list`, from those descriptors.
+
+At startup, load the descriptors and the policy. `Server::new` refuses a policy
+that names a permission the service does not have.
+
+```rust
+use authz::descriptor::{AccessClass, Catalog};
+use authz::policy::{Grant, Policy, Selection, Selector};
+use authz::server::Server;
+
+let catalog = Catalog::interpret(&descriptors, "widgets.v1.WidgetService")?;
+let mut policy = Policy::new();
+policy.assign_subject("alice", Grant::permit(
+    "companies/A".parse()?,
+    Selection::Selectors(vec![Selector::class("widgets.example/Widget", AccessClass::Read)]),
+));
+let server = Server::new(catalog, policy)?;
+```
+
+On each request, authorize the bytes as they arrived, for the `Caller` that your
+authentication established. A call that needs nothing from storage is ready at
+once. Any other asks for what it needs, one step at a time:
+
+```rust
+use authz::request::Call;
+use authz::server::{Evidence, Obligation, Step};
+
+let call = Call::protobuf("widgets.v1.WidgetService/GetWidget", &body);
+let mut step = server.pin(&caller, &revision)?.authorize(call)?;
+let ready = loop {
+    let pending = match step {
+        Step::Ready(ready) => break ready,
+        Step::Pending(pending) => pending,
+    };
+    let evidence = match pending.obligation() {
+        Obligation::Read(demand) => Evidence::Row(tx.read(demand.target())),
+        _ => return Err(pending.deny()),
+    };
+    step = pending.resume(evidence)?;
+};
+```
+
+Only `Ready` says what the handler may do, in the transaction that read the
+rows. Everything else is an error with the AIP status to send back.
+
+`Catalog::capability_diff` compares the old and new descriptors and lists what
+each role gains and loses. Run it in CI, so that adding `ListWidgets` shows who
+gets it. For a frontend, `Server::query_permission_contexts` answers with what a
+caller may do, and `client::Client` keeps the answer and says which methods to
+offer without another round trip. That is advice only: the server still decides
+every call.
+
+[tests/adopter](tests/adopter) is a service that does all of this: a role that
+gains a method, an update, an upsert, a batch, a revocation and a refresh.
+
 ## Background
 
 "Uncook authorization, or at least make it not completely terrible and / or broken" - sound familiar?
@@ -53,9 +124,7 @@ cargo test --locked --offline --lib
 cargo run --manifest-path tests/adopter/Cargo.toml --offline
 ```
 
-The outside-consumer example demonstrates the ListWidgets capability diff and
-the §4.6 walkthrough: a root query, an update, a revocation and a refresh. The
-supplemental end-to-end tests in `tests/supplemental/README.md`
+The supplemental end-to-end tests in `tests/supplemental/README.md`
 (`cargo test --locked --offline --test supplemental`) exercise the public API
 with a consolidated corpus, property tests and deterministic mutation testing;
 they are not the source of truth. Pinned toolchain setup, fresh translation,
