@@ -156,6 +156,60 @@ theorem each {body : Iter α × σ → Result (ControlFlow (Iter α × σ) γ)} 
       cases h with
       | err h => cases (q _).mp h; rfl
       | on h g => cases (q _).mp h
+/-! ## When the code keeps something else than the rule speaks of -/
+
+/-- One turn of a loop that has `xs` left, where `R` says what the code's state stands for. -/
+inductive TurnedAs {ρ : Type} (R : ρ → σ → Prop) (V : γ → core.result.Result τ ε → Prop) (xs : List α) :
+    ControlFlow (Iter α × ρ) γ → core.result.Result σ ε → Prop
+  | on {c s} : R c s → TurnedAs R V xs (.cont (⟨xs⟩, c)) (.Ok s)
+  | err {c e} : V c (.Err e) → TurnedAs R V xs (.done c) (.Err e)
+
+/-- A loop over a list. `Inv` relates what the code keeps to what the rule speaks of, for the items left. -/
+theorem each_as {ρ : Type} {body : Iter α × ρ → Result (ControlFlow (Iter α × ρ) γ)} {V : γ → core.result.Result τ ε → Prop} {step stop}
+    (Inv : List α → ρ → σ → Prop) (last : ∀ c s, Inv [] c s → Gives (Ended V) (body (⟨[]⟩, c)) (stop s))
+    (turn : ∀ x xs c s, Inv (x :: xs) c s → Gives (TurnedAs (Inv xs) V xs) (body (⟨x :: xs⟩, c)) (step s x))
+    (xs : List α) (c : ρ) (s : σ) (inv : Inv xs c s) : Gives V (loop body (⟨xs⟩, c)) (Goes step stop s xs) := by
+  change Gives V (iterate body (xs.length + 1) (⟨xs⟩, c)) _
+  induction xs generalizing c s with
+  | nil =>
+    obtain ⟨_, b, e, ⟨v⟩, q⟩ := last c s inv
+    refine ⟨_, b, by simp [iterate, e], v, fun b' => ⟨fun h => ?_, fun h => .nil ((q b').mpr h)⟩⟩
+    cases h with | nil h => exact (q b').mp h
+  | cons x xs ih =>
+    obtain ⟨_, r, e, v, q⟩ := turn x xs c s inv
+    cases v with
+    | @on c' s' rel =>
+      have st := (q _).mpr rfl
+      obtain ⟨d, b, e', v, q'⟩ := ih c' s' rel
+      refine ⟨d, b, by rw [List.length_cons, iterate, e]; exact e', v, fun b' => ⟨fun h => ?_, fun h => .on st ((q' b').mpr h)⟩⟩
+      cases h with
+      | err h => cases (q _).mp h
+      | on h g => cases (q _).mp h; exact (q' b').mp g
+    | @err d e' v =>
+      refine ⟨d, .Err e', by simp [iterate, e], v, fun b' => ⟨fun h => ?_, fun h => h ▸ .err ((q _).mpr rfl)⟩⟩
+      cases h with
+      | err h => cases (q _).mp h; rfl
+      | on h g => cases (q _).mp h
+
+/-- The operator `?` on a call that returns more than its result. -/
+theorem tries_as {x : Result δ} {W : δ → core.result.Result α ε → Prop} {P} {Q : α → core.result.Result β ε → Prop}
+    {V : γ → core.result.Result β ε → Prop} {g : δ → Result γ} (hx : Gives W x P)
+    (on : ∀ c a, W c (.Ok a) → P (.Ok a) → Gives V (g c) (Q a)) (off : ∀ c e, W c (.Err e) → ∃ r, g c = .ok r ∧ V r (.Err e)) :
+    Gives V (x >>= g) (Then P Q) := by
+  obtain ⟨c, r, rfl, w, u⟩ := hx
+  cases r with
+  | Ok a =>
+    obtain ⟨d, b, e, v, q⟩ := on c a w ((u _).mpr rfl)
+    refine ⟨d, b, e, v, fun b' => ⟨?_, fun h => .inl ⟨a, (u _).mpr rfl, (q b').mpr h⟩⟩⟩
+    rintro (⟨a', p, q'⟩ | ⟨e', p, _⟩)
+    · cases (u _).mp p; exact (q b').mp q'
+    · cases (u _).mp p
+  | Err e =>
+    obtain ⟨d, e', v⟩ := off c e w
+    refine ⟨d, .Err e, e', v, fun b' => ⟨?_, fun h => .inr ⟨e, (u _).mpr rfl, h⟩⟩⟩
+    rintro (⟨a', p, _⟩ | ⟨e', p, h⟩)
+    · cases (u _).mp p
+    · cases (u _).mp p; exact h
 end Gives
 end AuthzProof
 

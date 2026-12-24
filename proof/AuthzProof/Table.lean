@@ -407,10 +407,6 @@ private theorem nodes_present {t : table.Table} {s : Shape} (h : Drawn t.nodes.v
 theorem new_exact : ∃ t, table.Table.new = .ok t ∧ spelled t = [] ∧ Holds t :=
   ⟨_, rfl, rfl, nofun, .inl ⟨rfl, rfl⟩⟩
 
-theorem len_exact (t : table.Table) :
-    ∃ n, table.Table.len t = .ok n ∧ n.val = (spelled t).length :=
-  ⟨_, rfl, by rw [alloc.vec.Vec.len_val, spelled, List.length_map]⟩
-
 /-- No key is numbered twice. -/
 theorem Holds.distinct {t : table.Table} (h : Holds t) : (spelled t).Nodup := by
   rcases h.2 with ⟨e, _⟩ | ⟨s, _, _, _, sorted, all, _⟩
