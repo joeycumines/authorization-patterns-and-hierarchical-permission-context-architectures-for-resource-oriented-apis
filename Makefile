@@ -35,6 +35,7 @@ include $(PROJECT_ROOT)/make/toolchain.mk
 include $(PROJECT_ROOT)/make/kernel.mk
 include $(PROJECT_ROOT)/make/proof.mk
 include $(PROJECT_ROOT)/make/spec.mk
+include $(PROJECT_ROOT)/make/fuzz.mk
 
 ##@ Project Targets
 
@@ -45,6 +46,6 @@ release: check toolchain.test proof.checks ## Run all checks plus backend tests 
 adopter: bin-run.tests.adopter ## Build and run the outside adopter example.
 fmt: go.fmt buf.format ## Format Go tooling and protobuf schemas (Rust fmt is included).
 lint: go.lint proto-lint ## Run Go and Rust lint checks plus Buf/api-linter (Rust clippy is included).
-clean: go.clean proof.clean spec.clean fixtures.clean ## Remove build outputs while retaining package caches.
-mostlyclean: go.mostlyclean proof.mostlyclean spec.clean ## Remove local reports and temporary proof/check outputs.
-distclean: go.distclean proof.distclean spec.distclean fixtures.clean ## Remove all generated state and downloaded dependencies.
+clean: go.clean proof.clean spec.clean fixtures.clean fuzz.clean ## Remove build outputs while retaining package caches.
+mostlyclean: go.mostlyclean proof.mostlyclean spec.clean fuzz.mostlyclean ## Remove local reports and temporary proof/check outputs.
+distclean: go.distclean proof.distclean spec.distclean fixtures.clean fuzz.distclean ## Remove all generated state and downloaded dependencies.

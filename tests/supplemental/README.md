@@ -1,9 +1,9 @@
 # Supplemental implementation tests
 
 This directory is **strictly supplemental**. The Rust library in `src/` is the
-executable specification and `proof/` verifies its laws. These tests are not
-normative, not an oracle, and not a conformance authority: they exercise the
-public Rust API end to end so that defects are concrete and reproducible.
+executable specification and `proof/` verifies its laws. Together they are
+normative. These tests are not: they exercise the public Rust API end to end so
+that defects are concrete and reproducible.
 
 Run them with:
 
@@ -27,6 +27,19 @@ cargo test --locked --offline --test supplemental
 - `properties.rs` — reproducible byte streams and deterministic mutation
   loops seeded from the corpus. These exercise malformed and truncated bytes across names, revision
   tokens, descriptor sets, response decoders and server request decoding.
+- `trace/` — stateful tests. A *world* in `trace/worlds/` turns bytes into a
+  sequence of calls on live objects and checks the contract as it goes. Each
+  call and its result is written down as one line of text, a *trace*.
+  - `calls.rs`, `objects.rs` and `traits.rs` list what a trace can call.
+  - `codec.rs` and `val.rs` hold the text form of arguments and results.
+  - `transitions.rs` declares the state transitions that each world can make,
+    with the reason for each one that is ruled out. A test fails on any other.
+- `replay.rs` — runs each world on reproducible bytes, then runs the trace
+  again from its text and requires the same results.
+
+The `fuzz/` crate compiles the same `trace/` files. It guides the worlds by the
+coverage of the Rust code, and compares what it keeps with the compiled Lean
+translation. Run `gmake fuzz.targets` for the list of worlds.
 
 ## Fixtures and dependencies
 

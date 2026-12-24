@@ -1,0 +1,147 @@
+[package]
+name = "authz-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Fuzz targets for authz, and their comparison with its translation"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: nothing here is a dependency of the crate.
+[workspace]
+
+[features]
+# One engine at a time drives the targets. Without one, a target runs the
+# input files it is given.
+libfuzzer = ["dep:libfuzzer-sys"]
+
+[dependencies]
+authz = { path = ".." }
+libfuzzer-sys = { version = "0.4.13", optional = true }
+# Reads the public API from the output of rustdoc.
+serde_json = "1"
+
+[[bin]]
+name = "authz-fuzz"
+path = "src/main.rs"
+
+# One target for each world, with the world's name.
+
+[[bin]]
+name = "authoring"
+path = "targets/authoring.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalog"
+path = "targets/catalog.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client"
+path = "targets/client.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "context_wire"
+path = "targets/context_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encodings"
+path = "targets/encodings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "enforcement"
+path = "targets/enforcement.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evolution"
+path = "targets/evolution.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "freshness"
+path = "targets/freshness.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gateway"
+path = "targets/gateway.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "names"
+path = "targets/names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patterns"
+path = "targets/patterns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "publication"
+path = "targets/publication.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_binary"
+path = "targets/request_binary.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_json"
+path = "targets/request_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rollout"
+path = "targets/rollout.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "values"
+path = "targets/values.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
+overflow-checks = true
+debug-assertions = true
