@@ -13,7 +13,7 @@ namespace ArchetypeSummary
 abbrev Bytes := List Nat
 abbrev PatternSum := List (Nat × Bytes)
 abbrev ReqSum := Bytes × Nat × Nat × Bytes × Bool × List Bytes × Option Bytes × List PatternSum
-abbrev BatchSum := Bytes × Bool × List Bytes × Nat × Bytes
+abbrev BatchSum := Bytes × Option (Nat × Bytes × Bool × List Bytes × List PatternSum) × List Bytes × Nat × Option Bytes × Bytes
 abbrev AddrSum := Nat × Bytes × List PatternSum
 abbrev FieldSum := Bytes × Option Nat × Bool × Bool × Option Bytes × Option Bytes
 abbrev MethodSum := Bytes × Bytes × Nat × (Nat × Bytes) × Bool × List ReqSum ×
@@ -71,8 +71,9 @@ def batchSummary (batch : Option descriptor.Batch) : Option BatchSum :=
   | none => none
   | some batch =>
     some (textBytes batch.items,
-      match batch.parent with | none => false | some _ => true,
-      batch.hoisted.val.map textBytes, partialTag batch.partial, textBytes batch.all_failed)
+      batch.parent.map fun p => ((targetTag p.target).1, (targetTag p.target).2, p.per_item,
+        p.wildcard_variables.val.map textBytes, patternsSummary p.patterns),
+      batch.hoisted.val.map textBytes, partialTag batch.partial, optionBytes batch.item_id, textBytes batch.all_failed)
 
 def addressSummary (addr : Option descriptor.Address) : Option AddrSum :=
   match addr with
@@ -99,17 +100,9 @@ def keyNames (c : descriptor.Catalog) : List Bytes :=
 def keyEntries (c : descriptor.Catalog) : List (Bytes × List PatternSum) :=
   c.keys.val.map fun k => (textBytes k.permission.key, patternsSummary k.patterns)
 
-def ownerGuardKeys (c : descriptor.Catalog) : List Bytes :=
-  c.keys.val.map (fun k => textBytes k.permission.key)
-
 def explicitKeys (c : descriptor.Catalog) : List Bytes :=
   (c.keys.val.filter (fun k => k.permission.explicit_only)).map
     (fun k => textBytes k.permission.key)
-
-def resourceNames (c : descriptor.Catalog) : List (Bytes × Bytes × Bytes × Nat) :=
-  c.resources.val.map fun r =>
-    (textBytes r.resource_type, textBytes r.plural, textBytes r.noun,
-     r.patterns.val.length)
 
 def serviceSummary (c : descriptor.Catalog) : Option Bytes := optionBytes c.service
 
@@ -174,8 +167,8 @@ def reqS (key : Str) (cls : Nat) (tt : Nat) (tp : Bytes) (perItem : Bool)
     (wild : List Bytes) (cond : Option Bytes) (patterns : List PatternSum) : ReqSum :=
   (b key, cls, tt, tp, perItem, wild, cond, patterns)
 
-def batchS (items : Str) (parent : Bool) (hoisted : List Bytes) (partialKind : Nat) (failed : Str) : BatchSum :=
-  (b items, parent, hoisted, partialKind, b failed)
+def batchS (items : Str) (parent : Option (Str × List PatternSum)) (hoisted : List Bytes) (partialKind : Nat) (failed : Str) : BatchSum :=
+  (b items, parent.map fun (field, patterns) => (2, b field, false, [], patterns), hoisted, partialKind, none, b failed)
 
 def addrS (op : Nat) (typ : Str) (patterns : List PatternSum) : AddrSum :=
   (op, b typ, patterns)

@@ -34,7 +34,7 @@ def checks : Result (core.result.Result (List Bool) descriptor.RegistrationError
       keyNames c == [(b (utf8% "widgets.get"))],
       keyEntries c == [((b (utf8% "widgets.get")), [[(0, b (utf8% "companies")), (1, b (utf8% "company")), (0, b (utf8% "teams")), (1, b (utf8% "team")), (0, b (utf8% "widgets")), (1, b (utf8% "widget"))]])],
       explicitKeys c == [],
-      resourceNames c == [(b (utf8% "widgets.example/Widget"), b (utf8% "widgets"), b (utf8% "Widget"), 1)],
+      resourceSummaries c == [(b (utf8% "widgets.example/Widget"), b (utf8% "widgets"), b (utf8% "widgets.v1.Widget"), b (utf8% "widgets.example"), b (utf8% "Widget"), b (utf8% "name"), [[(0, b (utf8% "companies")), (1, b (utf8% "company")), (0, b (utf8% "teams")), (1, b (utf8% "team")), (0, b (utf8% "widgets")), (1, b (utf8% "widget"))]])],
       methodSummaries c == [
               methodS (utf8% "widgets.v1.WidgetService/GetWidget") (utf8% "widgets.v1.GetWidgetRequest") 0 0 (utf8% "") false [reqS (utf8% "widgets.get") 0 1 (b (utf8% "name")) false [] none [[(0, b (utf8% "companies")), (1, b (utf8% "company")), (0, b (utf8% "teams")), (1, b (utf8% "team")), (0, b (utf8% "widgets")), (1, b (utf8% "widget"))]]] none none (some (addrS 0 (utf8% "widgets.example/Widget") [[(0, b (utf8% "companies")), (1, b (utf8% "company")), (0, b (utf8% "teams")), (1, b (utf8% "team")), (0, b (utf8% "widgets")), (1, b (utf8% "widget"))]])),
               methodS (utf8% "google.longrunning.Operations/ListOperations") (utf8% "google.longrunning.ListOperationsRequest") 3 2 (utf8% "") false [] none none none,
