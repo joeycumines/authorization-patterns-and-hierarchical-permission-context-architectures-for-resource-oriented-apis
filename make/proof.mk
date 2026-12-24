@@ -119,6 +119,10 @@ proof.checks: $(PROOF_CHECK_STAMPS) ## Run closed whole-result kernel-reduction 
 reduce: proof.checks
 proof.reduce: proof.checks
 
+.PHONY: proof.sizes
+proof.sizes: $(PROOF_GENERATED) | proof.build ## Reduce longer JSON containers and print the kernel work of each.
+	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean -s 262144 Sizes.lean
+
 .PHONY: proof.clean proof.mostlyclean proof.distclean
 proof.mostlyclean: ## Remove proof build outputs but retain Lake packages.
 	@rm -rf "$(PROOF_LAKE_DIR)/checks" "$(PROOF_LAKE_DIR)/build"

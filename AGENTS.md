@@ -43,10 +43,18 @@
   downstream proof and reduction evidence.
 
 - Choose limits for adopters alone: high enough never to get in their way.
-  Every input within them must reduce in the kernel. When one does not, fix the
-  Rust, the library model or the translator; never lower a limit, or narrow an
-  input or a claim, to make reduction or a proof succeed. Asymptotic cost is not
-  a concern in itself, so optimize only what makes a real difference to these.
+  Never lower a limit, or narrow an input or a claim, to make a reduction or a
+  proof succeed. Fix the Rust, the library model or the translator instead.
+- "Fully reduced in the kernel" means that the kernel evaluates the generated
+  entry point to its complete result for every input within the limits.
+  Nothing in the evaluation may get stuck, and the largest allowed input must
+  finish on a real machine, in its memory and in a time someone can wait for.
+  Beyond finishing there is no speed target, and how cost grows is irrelevant.
+  Inputs are bounded, so a quadratic step is fine if the largest input finishes,
+  and a linear one is not enough if it does not. Do not open work, or fail a
+  check, because of a growth rate. Ask whether the largest input finishes and,
+  if not, what stops it.
+  Small inputs finishing does not establish the claim for large ones.
 
 ## Build and verification
 
