@@ -8,7 +8,9 @@ use alloc::vec::Vec;
 
 mod fields;
 mod files;
-mod imports;
+pub(super) mod imports;
+mod table;
+pub(super) use table::Table;
 
 pub(crate) struct Schema {
     pub(super) extension_package: String,
@@ -19,6 +21,13 @@ pub(crate) struct Schema {
     pub enums: Vec<Enum>,
     pub services: Vec<Service>,
     pub extensions: Vec<Extension>,
+    /// The position of each file by name.
+    file_names: Table,
+    /// The full names of the messages, then the services, then the enums. Its
+    /// position in this one namespace says what a name declares and where.
+    symbols: Table,
+    links: imports::Links,
+    pub(super) annotators: super::extensions::Annotators,
 }
 
 pub(crate) struct File {
@@ -102,6 +111,33 @@ pub(crate) struct Enum {
     pub closed: bool,
 }
 
+/// Numbers names in order. Each may occur once.
+fn add_name(names: &mut Table, name: &String, duplicate: Error) -> Result<(), Error> {
+    let (_, new) = names.insert(name.as_bytes());
+    if new { Ok(()) } else { Err(duplicate) }
+}
+
+fn name_messages(names: &mut Table, messages: &[Message]) -> Result<(), Error> {
+    for message in messages {
+        add_name(names, &message.name, Error::DuplicateSymbol)?;
+    }
+    Ok(())
+}
+
+fn name_services(names: &mut Table, services: &[Service]) -> Result<(), Error> {
+    for service in services {
+        add_name(names, &service.name, Error::DuplicateSymbol)?;
+    }
+    Ok(())
+}
+
+fn name_enums(names: &mut Table, enums: &[Enum]) -> Result<(), Error> {
+    for enumeration in enums {
+        add_name(names, &enumeration.name, Error::DuplicateSymbol)?;
+    }
+    Ok(())
+}
+
 impl Schema {
     pub(super) fn decode(bytes: &[u8], tags: super::AuthzExtensions) -> Result<Self, Error> {
         let set = Record::parse(bytes)?;
@@ -114,60 +150,78 @@ impl Schema {
             messages: Vec::new(),
             enums: Vec::new(),
             extensions: Vec::new(),
+            file_names: Table::new(),
+            symbols: Table::new(),
+            links: imports::Links::none(),
+            annotators: super::extensions::Annotators::none(),
         };
         for field in set.fields.iter() {
             if field.payload(1) {
                 schema.read_file(super::record::bytes(field)?)?;
             }
         }
-        schema.check_imports()?;
+        schema.file_names = schema.name_files()?;
+        schema.symbols = schema.name_symbols()?;
+        schema.links = imports::Links::resolve(&schema.files, &schema.file_names)?;
         Ok(schema)
     }
 
-    pub fn file(&self, name: &String) -> Option<&File> {
+    fn name_files(&self) -> Result<Table, Error> {
+        let mut names = Table::new();
         for file in self.files.iter() {
-            if file.name == *name {
-                return Some(file);
-            }
+            add_name(&mut names, &file.name, Error::InvalidImport)?;
         }
-        None
+        Ok(names)
     }
 
-    pub fn message(&self, name: &String) -> Option<&Message> {
-        for message in self.messages.iter() {
-            if message.name == *name {
-                return Some(message);
-            }
-        }
-        None
+    fn name_symbols(&self) -> Result<Table, Error> {
+        let mut names = Table::new();
+        name_messages(&mut names, &self.messages)?;
+        name_services(&mut names, &self.services)?;
+        name_enums(&mut names, &self.enums)?;
+        Ok(names)
     }
 
-    pub fn service(&self, name: &String) -> Option<&Service> {
-        for service in self.services.iter() {
-            if service.name == *name {
-                return Some(service);
-            }
-        }
-        None
+    pub(super) fn file_index(&self, name: &str) -> Option<usize> {
+        self.file_names.find(name.as_bytes())
     }
 
-    pub fn enumeration(&self, name: &String) -> Option<&Enum> {
-        for enumeration in self.enums.iter() {
-            if enumeration.name == *name {
-                return Some(enumeration);
-            }
+    pub fn message_index(&self, name: &str) -> Option<usize> {
+        match self.symbols.find(name.as_bytes()) {
+            Some(index) if index < self.messages.len() => Some(index),
+            _ => None,
         }
-        None
     }
 
-    fn check_symbol(&self, name: &String) -> Result<(), Error> {
-        if self.message(name).is_some()
-            || self.service(name).is_some()
-            || self.enumeration(name).is_some()
-        {
-            Err(Error::DuplicateSymbol)
-        } else {
-            Ok(())
+    pub fn message(&self, name: &str) -> Option<&Message> {
+        match self.message_index(name) {
+            Some(index) => Some(&self.messages[index]),
+            None => None,
+        }
+    }
+
+    pub fn service_index(&self, name: &str) -> Option<usize> {
+        let first = self.messages.len();
+        match self.symbols.find(name.as_bytes()) {
+            Some(index) if index >= first && index - first < self.services.len() => {
+                Some(index - first)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn service(&self, name: &str) -> Option<&Service> {
+        match self.service_index(name) {
+            Some(index) => Some(&self.services[index]),
+            None => None,
+        }
+    }
+
+    pub fn enumeration(&self, name: &str) -> Option<&Enum> {
+        let first = self.messages.len() + self.services.len();
+        match self.symbols.find(name.as_bytes()) {
+            Some(index) if index >= first => Some(&self.enums[index - first]),
+            _ => None,
         }
     }
 }

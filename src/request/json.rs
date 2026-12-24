@@ -16,15 +16,11 @@ fn map_json_error(err: json::Error) -> Error {
     }
 }
 
-fn message_id(schema: &Schema, name: &String) -> Result<usize, Error> {
-    let mut i = 0;
-    while i < schema.messages.len() {
-        if schema.messages[i].name == *name {
-            return Ok(i);
-        }
-        i += 1;
+fn message_id(schema: &Schema, name: &str) -> Result<usize, Error> {
+    match schema.message_index(name) {
+        Some(index) => Ok(index),
+        None => Err(Error::UnknownType),
     }
-    Err(Error::UnknownType)
 }
 
 use crate::json::scalar::{max_exponent, parse_duration, parse_integer, parse_timestamp};

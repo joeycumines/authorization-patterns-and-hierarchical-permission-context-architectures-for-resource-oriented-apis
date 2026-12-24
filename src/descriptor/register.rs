@@ -4,6 +4,7 @@ use super::geometry::lower_camel;
 use super::geometry::service_name;
 use super::record::Annotation;
 use super::record::Record;
+use super::schema::imports::annotation;
 use super::schema::{Column, Message, Rpc, Schema, Service, identifier};
 use super::{
     AccessClass, Address, Batch, Binding, Catalog, Disposition, Key, Method, MethodEffect,
@@ -106,12 +107,11 @@ fn split_imported_method(method: &str) -> Result<(String, String), Error> {
 
 impl Schema {
     fn service_options(&self, service: &Service) -> Result<ServiceOptions, Error> {
-        let option = self.annotation(
+        let option = annotation(
             service.file,
             &service.options,
-            b"google.protobuf.ServiceOptions",
             self.tags.service,
-            super::qualified(&self.extension_package, "ServiceAuthz").as_bytes(),
+            &self.annotators.service,
         )?;
         let Some(value) = option else {
             return Ok(ServiceOptions {
@@ -167,12 +167,11 @@ impl Schema {
             if self.files[message.file].package != *package {
                 continue;
             }
-            if let Some(option) = self.annotation(
+            if let Some(option) = annotation(
                 message.file,
                 &message.options,
-                b"google.protobuf.MessageOptions",
                 1053,
-                b"google.api.ResourceDescriptor",
+                &self.annotators.resource,
             )? {
                 if resources.len() == 2048 {
                     return Err(Error::TooManyResources);
@@ -187,29 +186,19 @@ impl Schema {
     }
 
     fn file_resource_definitions(&self, file: usize) -> Result<Vec<Record>, Error> {
-        let visible = self.visible(file, true)?;
-        for candidate in self.extensions.iter() {
-            if candidate.describes(
-                1053,
-                "google.protobuf.FileOptions",
-                "google.api.ResourceDescriptor",
-                true,
-            ) && visible.contains(&self.files[candidate.file].name)
-            {
-                return self.files[file].options.messages(1053);
-            }
+        if !self.annotators.definitions[file] {
+            return Ok(Vec::new());
         }
-        Ok(Vec::new())
+        self.files[file].options.messages(1053)
     }
 
     fn add_message_resources(&self, available: &mut Vec<Resource>) -> Result<(), Error> {
         for message in self.messages.iter() {
-            let Some(option) = self.annotation(
+            let Some(option) = annotation(
                 message.file,
                 &message.options,
-                b"google.protobuf.MessageOptions",
                 1053,
-                b"google.api.ResourceDescriptor",
+                &self.annotators.resource,
             )?
             else {
                 continue;
@@ -272,12 +261,11 @@ impl Schema {
         api_service: &Option<String>,
     ) -> Result<Method, Error> {
         let path = super::service_member(&service.name, &rpc.name);
-        let declaration = self.annotation(
+        let declaration = annotation(
             service.file,
             &rpc.options,
-            b"google.protobuf.MethodOptions",
             self.tags.method,
-            super::qualified(&self.extension_package, "MethodAuthz").as_bytes(),
+            &self.annotators.method,
         )?;
         let Some(options) = declaration else {
             if required {
@@ -948,23 +936,7 @@ impl Schema {
     /// A name is looked up in the service's package first: AIP-151 qualifies
     /// only messages of other packages.
     fn failure_metadata(&self, service: &Service, rpc: &Rpc) -> Option<String> {
-        let visible = match self.visible(service.file, true) {
-            Ok(value) => value,
-            Err(_) => return None,
-        };
-        let mut found_ext = false;
-        for extension in self.extensions.iter() {
-            if extension.describes(
-                1049,
-                "google.protobuf.MethodOptions",
-                "google.longrunning.OperationInfo",
-                false,
-            ) && visible.contains(&self.files[extension.file].name)
-            {
-                found_ext = true;
-            }
-        }
-        if !found_ext {
+        if !self.annotators.operation[service.file] {
             return None;
         }
         let option = match rpc.options.option(1049) {
@@ -1469,13 +1441,7 @@ impl Schema {
     }
 
     fn reference_info(&self, file: usize, field: &Column) -> Result<Option<(String, bool)>, Error> {
-        let Some(reference) = self.annotation(
-            file,
-            &field.options,
-            b"google.protobuf.FieldOptions",
-            1055,
-            b"google.api.ResourceReference",
-        )?
+        let Some(reference) = annotation(file, &field.options, 1055, &self.annotators.reference)?
         else {
             return Ok(None);
         };
@@ -1514,13 +1480,7 @@ impl Schema {
         required: &String,
         parent: bool,
     ) -> Result<(), Error> {
-        let Some(reference) = self.annotation(
-            file,
-            &field.options,
-            b"google.protobuf.FieldOptions",
-            1055,
-            b"google.api.ResourceReference",
-        )?
+        let Some(reference) = annotation(file, &field.options, 1055, &self.annotators.reference)?
         else {
             return Err(Error::InvalidReference);
         };
@@ -2476,17 +2436,6 @@ fn validate_requirement_wildcards(
 
 type Member = (usize, ServiceOptions, String, Vec<Resource>);
 
-fn service_index(schema: &Schema, name: &String) -> Option<usize> {
-    let mut i = 0;
-    while i < schema.services.len() {
-        if schema.services[i].name == *name {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
 fn push_sibling_member(
     schema: &Schema,
     index: usize,
@@ -2922,12 +2871,13 @@ impl Catalog {
     ) -> Result<Self, Error> {
         let mut schema = Schema::decode(descriptors, extensions)?;
         let selected_name = String::from(service);
-        let Some(selected) = service_index(&schema, &selected_name) else {
+        let Some(selected) = schema.service_index(&selected_name) else {
             return Err(Error::MissingService);
         };
         schema.core_client = core_client;
         schema.extension_package = schema.annotation_package()?;
         schema.check_extensions()?;
+        schema.annotators = schema.find_annotators();
         let selected_package = schema.files[schema.services[selected].file].package.clone();
         let selected_options = schema.service_options(&schema.services[selected])?;
         let selected_resources = schema.local_resources(&selected_package)?;

@@ -1,5 +1,6 @@
 use super::fields::Features;
-use super::{Error, File, Record, Rpc, Schema, Service, identifier, local, type_name};
+use super::{Error, File, Record, Rpc, Schema, Service, Table};
+use super::{add_name, identifier, local, type_name};
 use crate::wire::{self, Value};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -86,61 +87,39 @@ impl File {
         {
             return Err(Error::InvalidMetamodel);
         }
-        let mut names = Vec::new();
+        let mut names = Table::new();
         for message in record.messages(4)?.iter() {
-            let name = local(message)?;
-            if names.contains(&name) {
-                return Err(Error::InvalidMetamodel);
-            }
-            names.push(name);
+            add_name(&mut names, &local(message)?, Error::InvalidMetamodel)?;
         }
-        check_metamodel_names(&names)
-    }
-
-    fn ready(&self, resolved: &[String]) -> bool {
-        resolved_all(&self.dependencies, resolved)
-            && resolved_all(&self.option_dependencies, resolved)
+        if !describes_descriptors(&names) {
+            return Err(Error::InvalidMetamodel);
+        }
+        Ok(())
     }
 }
 
-fn resolved_all(dependencies: &[String], resolved: &[String]) -> bool {
-    for dependency in dependencies {
-        if !resolved.contains(dependency) {
-            return false;
-        }
-    }
-    true
-}
-
-fn check_metamodel_names(names: &[String]) -> Result<(), Error> {
-    if !names.contains(&String::from("FileDescriptorSet"))
-        || !names.contains(&String::from("FileDescriptorProto"))
-        || !names.contains(&String::from("DescriptorProto"))
-        || !names.contains(&String::from("FieldDescriptorProto"))
-        || !names.contains(&String::from("FeatureSet"))
-        || !names.contains(&String::from("FileOptions"))
-        || !names.contains(&String::from("MessageOptions"))
-        || !names.contains(&String::from("FieldOptions"))
-        || !names.contains(&String::from("OneofOptions"))
-        || !names.contains(&String::from("EnumOptions"))
-        || !names.contains(&String::from("EnumValueOptions"))
-        || !names.contains(&String::from("ServiceOptions"))
-        || !names.contains(&String::from("MethodOptions"))
-    {
-        return Err(Error::InvalidMetamodel);
-    }
-    Ok(())
+fn describes_descriptors(names: &Table) -> bool {
+    names.find(b"FileDescriptorSet").is_some()
+        && names.find(b"FileDescriptorProto").is_some()
+        && names.find(b"DescriptorProto").is_some()
+        && names.find(b"FieldDescriptorProto").is_some()
+        && names.find(b"FeatureSet").is_some()
+        && names.find(b"FileOptions").is_some()
+        && names.find(b"MessageOptions").is_some()
+        && names.find(b"FieldOptions").is_some()
+        && names.find(b"OneofOptions").is_some()
+        && names.find(b"EnumOptions").is_some()
+        && names.find(b"EnumValueOptions").is_some()
+        && names.find(b"ServiceOptions").is_some()
+        && names.find(b"MethodOptions").is_some()
 }
 
 fn methods(record: &Record) -> Result<Vec<Rpc>, Error> {
     let mut methods = Vec::new();
-    let mut names = Vec::new();
+    let mut names = Table::new();
     for m in record.messages(2)?.iter() {
         let name = local(m)?;
-        if names.contains(&name) {
-            return Err(Error::DuplicateSymbol);
-        }
-        names.push(name.clone());
+        add_name(&mut names, &name, Error::DuplicateSymbol)?;
         methods.push(Rpc {
             name,
             input: type_name(m, 2)?,
@@ -157,9 +136,6 @@ impl Schema {
     pub(super) fn read_file(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let r = Record::parse(bytes)?;
         let file = File::read(&r)?;
-        if self.file(&file.name).is_some() {
-            return Err(Error::InvalidImport);
-        }
         // descriptor.proto is the metamodel. Never install any of its
         // declarations in the namespace used by application type lookup.
         if matches!(file.name.as_str(), "google/protobuf/descriptor.proto") {
@@ -178,36 +154,12 @@ impl Schema {
     fn read_services(&mut self, file: usize, package: &String, r: &Record) -> Result<(), Error> {
         for service in r.messages(6)?.iter() {
             let name = super::super::qualified(package, &local(service)?);
-            self.check_symbol(&name)?;
             self.services.push(Service {
                 file,
                 name,
                 methods: methods(service)?,
                 options: service.merged(3)?,
             });
-        }
-        Ok(())
-    }
-
-    fn resolve_ready(&self, resolved: &mut Vec<String>) {
-        for file in self.files.iter() {
-            if !resolved.contains(&file.name) && file.ready(resolved) {
-                resolved.push(file.name.clone());
-            }
-        }
-    }
-
-    pub(super) fn check_imports(&self) -> Result<(), Error> {
-        // Descriptor-set order is not authority. A stalled pass identifies
-        // a missing dependency or a cycle, including in option imports.
-        let mut resolved = Vec::new();
-        let mut count = 0;
-        while count < self.files.len() {
-            self.resolve_ready(&mut resolved);
-            if resolved.len() == count {
-                return Err(Error::InvalidImport);
-            }
-            count = resolved.len();
         }
         Ok(())
     }

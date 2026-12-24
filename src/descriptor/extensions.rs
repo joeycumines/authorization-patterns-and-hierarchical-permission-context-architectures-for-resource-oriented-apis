@@ -4,6 +4,7 @@
 use super::schema::{Message, Schema};
 use super::{RegistrationError as Error, qualified};
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// Field numbers of the authorization custom options. The descriptor set
 /// supplies the package and the declarations; the interpreter checks them.
@@ -40,6 +41,31 @@ impl AuthzExtensions {
     };
 }
 
+/// The files that can set each option read here, as marks by position.
+pub(super) struct Annotators {
+    pub(super) service: Vec<bool>,
+    pub(super) method: Vec<bool>,
+    pub(super) field: Vec<bool>,
+    pub(super) resource: Vec<bool>,
+    pub(super) definitions: Vec<bool>,
+    pub(super) reference: Vec<bool>,
+    pub(super) operation: Vec<bool>,
+}
+
+impl Annotators {
+    pub(super) fn none() -> Self {
+        Self {
+            service: Vec::new(),
+            method: Vec::new(),
+            field: Vec::new(),
+            resource: Vec::new(),
+            definitions: Vec::new(),
+            reference: Vec::new(),
+            operation: Vec::new(),
+        }
+    }
+}
+
 fn require(ok: bool) -> Result<(), Error> {
     if ok {
         Ok(())
@@ -49,6 +75,57 @@ fn require(ok: bool) -> Result<(), Error> {
 }
 
 impl Schema {
+    pub(super) fn find_annotators(&self) -> Annotators {
+        let package = &self.extension_package;
+        Annotators {
+            service: self.annotators(
+                "google.protobuf.ServiceOptions",
+                self.tags.service,
+                &qualified(package, "ServiceAuthz"),
+            ),
+            method: self.annotators(
+                "google.protobuf.MethodOptions",
+                self.tags.method,
+                &qualified(package, "MethodAuthz"),
+            ),
+            field: match self.tags.field {
+                Some(tag) => self.annotators(
+                    "google.protobuf.FieldOptions",
+                    tag,
+                    &qualified(package, "FieldAuthz"),
+                ),
+                None => Vec::new(),
+            },
+            resource: self.annotators(
+                "google.protobuf.MessageOptions",
+                1053,
+                "google.api.ResourceDescriptor",
+            ),
+            definitions: self.describers(
+                "google.protobuf.FileOptions",
+                1053,
+                "google.api.ResourceDescriptor",
+                true,
+            ),
+            reference: self.annotators(
+                "google.protobuf.FieldOptions",
+                1055,
+                "google.api.ResourceReference",
+            ),
+            operation: self.describers(
+                "google.protobuf.MethodOptions",
+                1049,
+                "google.longrunning.OperationInfo",
+                false,
+            ),
+        }
+    }
+
+    /// Whether application types in one file can use those of another.
+    fn sees(&self, file: usize, other: Option<usize>) -> bool {
+        self.users(&self.only(other), false)[file]
+    }
+
     pub(super) fn annotation_package(&self) -> Result<String, Error> {
         for ext in self.extensions.iter() {
             if ext.field.number == self.tags.method
@@ -86,9 +163,9 @@ impl Schema {
                 let Some(message) = self.message(&name) else {
                     return Err(Error::InvalidExtension);
                 };
-                let visible = self.visible(ext.file, false)?;
-                require(imported(&visible, "google/protobuf/descriptor.proto"))?;
-                require(imported(&visible, &self.files[message.file].name))?;
+                let options = self.file_index("google/protobuf/descriptor.proto");
+                require(self.sees(ext.file, options))?;
+                require(self.sees(ext.file, Some(message.file)))?;
                 found = true;
             }
         }
@@ -136,12 +213,7 @@ impl Schema {
                     let Some(other) = self.message(actual) else {
                         return Err(Error::InvalidExtension);
                     };
-                    if msg.file != other.file {
-                        require(imported(
-                            &self.visible(msg.file, false)?,
-                            &self.files[other.file].name,
-                        ))?;
-                    }
+                    require(self.sees(msg.file, Some(other.file)))?;
                 }
                 Ok(())
             }
@@ -282,13 +354,4 @@ fn check_variant(entries: &[(String, i32)], number: i32, name: &str) -> Result<(
         i += 1;
     }
     require(found)
-}
-
-fn imported(files: &[String], name: &str) -> bool {
-    for file in files {
-        if file == name {
-            return true;
-        }
-    }
-    false
 }

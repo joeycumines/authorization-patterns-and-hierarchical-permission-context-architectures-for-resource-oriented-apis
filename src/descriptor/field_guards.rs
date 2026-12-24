@@ -6,6 +6,7 @@
 //! method writers and catalog keys. Each helper keeps a single loop level so
 //! the bounded Aeneas extraction treats every early return uniformly.
 
+use super::schema::imports::annotation;
 use super::schema::{Column, Message, Schema};
 use super::{AccessClass, Key, Permission, RegistrationError as Error, Resource};
 use crate::descriptor::{Shape, WriteField};
@@ -99,13 +100,7 @@ fn field_authz(schema: &Schema, file: usize, column: &Column) -> Result<Option<F
         }
         return Ok(None);
     };
-    let record = schema.annotation(
-        file,
-        &column.options,
-        b"google.protobuf.FieldOptions",
-        number,
-        super::qualified(&schema.extension_package, "FieldAuthz").as_bytes(),
-    )?;
+    let record = annotation(file, &column.options, number, &schema.annotators.field)?;
     let Some(record) = record else {
         return Ok(None);
     };

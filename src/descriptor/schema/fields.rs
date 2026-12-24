@@ -1,4 +1,5 @@
-use super::{Column, Enum, Error, Extension, Message, Record, Schema, local, type_name};
+use super::{Column, Enum, Error, Extension, Message, Record, Schema, Table};
+use super::{add_name, local, type_name};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -132,29 +133,32 @@ impl Column {
     }
 }
 
-fn oneofs(record: &Record) -> Result<Vec<String>, Error> {
-    let mut names = Vec::new();
+fn oneofs(record: &Record, names: &mut Table) -> Result<Vec<String>, Error> {
+    let mut oneofs = Vec::new();
     for declaration in record.messages(8)?.iter() {
         let name = local(declaration)?;
-        if names.contains(&name) {
-            return Err(Error::DuplicateSymbol);
-        }
-        names.push(name);
+        add_name(names, &name, Error::DuplicateSymbol)?;
+        oneofs.push(name);
     }
-    Ok(names)
+    Ok(oneofs)
 }
 
-fn synthetic_membership(fields: &[Record], index: u64) -> Result<(), Error> {
-    let mut members = 0;
+/// How many fields each oneof has.
+fn memberships(fields: &[Record], oneofs: usize) -> Vec<usize> {
+    let mut members = Vec::new();
+    let mut at = 0;
+    while at < oneofs {
+        members.push(0);
+        at += 1;
+    }
     for r in fields {
-        if matches!(r.integer(9), Some(group) if group == index) {
-            members += 1;
+        if let Some(group) = r.integer(9)
+            && group < oneofs as u64
+        {
+            members[group as usize] += 1;
         }
     }
-    if members != 1 {
-        return Err(Error::InvalidField);
-    }
-    Ok(())
+    members
 }
 
 fn columns(record: &Record, features: Features, proto3: bool) -> Result<Vec<Column>, Error> {
@@ -162,15 +166,22 @@ fn columns(record: &Record, features: Features, proto3: bool) -> Result<Vec<Colu
     if record.count_bytes(2) > 4096 {
         return Err(Error::TooManyFields);
     }
-    let oneofs = oneofs(record)?;
+    // Fields and oneofs share one namespace.
+    let mut names = Table::new();
+    let mut numbers = Table::new();
+    let oneofs = oneofs(record, &mut names)?;
     let declarations = record.messages(2)?;
+    let members = memberships(&declarations, oneofs.len());
     let mut columns = Vec::new();
     for r in declarations.iter() {
         let column = Column::read(r, features, &oneofs, proto3, false)?;
-        if r.number(17) != 0 {
-            synthetic_membership(&declarations, r.number(9))?;
+        // A proto3 optional field has a oneof of its own.
+        if r.number(17) != 0 && members[r.number(9) as usize] != 1 {
+            return Err(Error::InvalidField);
         }
-        if duplicate_column(&columns, &column) || oneofs.contains(&column.name) {
+        add_name(&mut names, &column.name, Error::DuplicateSymbol)?;
+        let (_, new) = numbers.insert(&number_key(column.number));
+        if !new {
             return Err(Error::DuplicateSymbol);
         }
         columns.push(column);
@@ -178,13 +189,15 @@ fn columns(record: &Record, features: Features, proto3: bool) -> Result<Vec<Colu
     Ok(columns)
 }
 
-fn duplicate_column(columns: &[Column], field: &Column) -> bool {
-    for prior in columns {
-        if prior.name == field.name || prior.number == field.number {
-            return true;
-        }
+/// A spelling of its own for every field number.
+fn number_key(number: u32) -> Vec<u8> {
+    let mut key = Vec::new();
+    let mut rest = number;
+    while rest > 0 {
+        key.push((rest % 256) as u8);
+        rest /= 256;
     }
-    false
+    key
 }
 
 fn enqueue(
@@ -244,7 +257,6 @@ impl Schema {
                 return Err(Error::TooDeep);
             }
             let name = super::super::qualified(&declaration.parent, &local(r)?);
-            self.check_symbol(&name)?;
             let options = r.merged(7)?;
             let features = declaration.features.inherit(&options, 12)?;
             let fields = columns(r, features, proto3)?;
@@ -271,7 +283,6 @@ impl Schema {
     ) -> Result<(), Error> {
         for r in record.messages(tag)?.iter() {
             let name = super::super::qualified(parent, &local(r)?);
-            self.check_symbol(&name)?;
             let features = base.inherit(&r.merged(3)?, 7)?;
             self.enums.push(Enum {
                 name,
