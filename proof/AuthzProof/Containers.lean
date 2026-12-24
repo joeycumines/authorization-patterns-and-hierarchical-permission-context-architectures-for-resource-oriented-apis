@@ -24,7 +24,7 @@ theorem ascii_split (s : Str) (i : Std.Usize) {b : Std.U8}
   have lt := (List.getElem?_eq_some_iff.mp atByte).1
   unfold core.str.Str.split_at core.slice.Slice.split_at
   rw [dite_eq_left (by simpa using Nat.le_of_lt lt)]
-  simp only [Slice.window_val,Slice.rest_val,List.head?_drop,atByte]
+  simp only [Slice.rest_val,List.head?_drop,atByte]
   have bound : Utf8.cont b = false := by simp [Utf8.cont,Nat.not_le_of_gt ascii]
   simp [bound]
   exact ⟨_,_,⟨rfl,rfl⟩,rfl,by simp⟩
