@@ -58,45 +58,62 @@ fn importers(imports: &[Vec<usize>]) -> Vec<Vec<usize>> {
     }
     let mut file = 0;
     while file < imports.len() {
-        add_importer(&mut users, &imports[file], file);
+        users = add_importer(users, &imports[file], file);
         file += 1;
     }
     users
 }
 
-fn add_importer(users: &mut [Vec<usize>], imports: &[usize], file: usize) {
+fn add_importer(mut users: Vec<Vec<usize>>, imports: &[usize], file: usize) -> Vec<Vec<usize>> {
     for &import in imports {
         users[import].push(file);
     }
+    users
+}
+
+/// Files on their way into an order.
+struct Queue {
+    /// How many imports of each file are not in the order yet.
+    waiting: Vec<usize>,
+    order: Vec<usize>,
 }
 
 /// Every file whose imports, and theirs in turn, can come before it.
 fn arrange(imports: &[Vec<usize>]) -> Vec<usize> {
     let users = importers(imports);
-    let mut waiting = Vec::new();
-    let mut order = Vec::new();
+    let mut queue = Queue {
+        waiting: Vec::new(),
+        order: Vec::new(),
+    };
     let mut file = 0;
     while file < imports.len() {
-        waiting.push(imports[file].len());
-        if imports[file].is_empty() {
-            order.push(file);
-        }
+        queue.add(file, imports[file].len());
         file += 1;
     }
     let mut at = 0;
-    while at < order.len() {
-        release(&users[order[at]], &mut waiting, &mut order);
+    while at < queue.order.len() {
+        let placed = queue.order[at];
+        queue.release(&users[placed]);
         at += 1;
     }
-    order
+    queue.order
 }
 
-/// One import of each of these files has found its place.
-fn release(users: &[usize], waiting: &mut [usize], order: &mut Vec<usize>) {
-    for &user in users {
-        waiting[user] -= 1;
-        if waiting[user] == 0 {
-            order.push(user);
+impl Queue {
+    fn add(&mut self, file: usize, imports: usize) {
+        self.waiting.push(imports);
+        if imports == 0 {
+            self.order.push(file);
+        }
+    }
+
+    /// One import of each of these files has found its place.
+    fn release(&mut self, users: &[usize]) {
+        for &user in users {
+            self.waiting[user] -= 1;
+            if self.waiting[user] == 0 {
+                self.order.push(user);
+            }
         }
     }
 }
@@ -140,17 +157,18 @@ impl Schema {
     /// The files that can use what the marked files declare. Visibility is not
     /// transitive through a private import. Files imported only for options
     /// can supply extensions, not application field types.
-    pub(in crate::descriptor) fn users(&self, declaring: &[bool], options: bool) -> Vec<bool> {
-        let mut supplies = declaring.to_vec();
+    pub(in crate::descriptor) fn users(&self, declaring: Vec<bool>, options: bool) -> Vec<bool> {
+        let mut supplies = declaring;
         for &file in self.links.order.iter() {
             if self.republishes(file, &supplies) {
                 supplies[file] = true;
             }
         }
+        // A file that republishes a declaration imports it too.
         let mut users = Vec::new();
         let mut file = 0;
         while file < self.files.len() {
-            users.push(declaring[file] || marked(self.imports(file, options), &supplies));
+            users.push(supplies[file] || marked(self.imports(file, options), &supplies));
             file += 1;
         }
         users
@@ -158,12 +176,14 @@ impl Schema {
 
     /// No file, or the one at a position.
     pub(in crate::descriptor) fn only(&self, wanted: Option<usize>) -> Vec<bool> {
-        let wanted = wanted.unwrap_or(self.files.len());
         let mut marks = Vec::new();
         let mut file = 0;
         while file < self.files.len() {
-            marks.push(file == wanted);
+            marks.push(false);
             file += 1;
+        }
+        if let Some(file) = wanted {
+            marks[file] = true;
         }
         marks
     }
@@ -189,7 +209,7 @@ impl Schema {
         if self.message(message).is_none() {
             return self.only(None);
         }
-        self.users(&self.only(declared), true)
+        self.users(self.only(declared), true)
     }
 
     /// The files that can see any declaration of this option.
@@ -206,7 +226,7 @@ impl Schema {
                 declaring[extension.file] = true;
             }
         }
-        self.users(&declaring, true)
+        self.users(declaring, true)
     }
 }
 

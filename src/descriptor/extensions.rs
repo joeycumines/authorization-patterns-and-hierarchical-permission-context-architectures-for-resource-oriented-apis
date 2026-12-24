@@ -123,7 +123,7 @@ impl Schema {
 
     /// Whether application types in one file can use those of another.
     fn sees(&self, file: usize, other: Option<usize>) -> bool {
-        self.users(&self.only(other), false)[file]
+        self.users(self.only(other), false)[file]
     }
 
     pub(super) fn annotation_package(&self) -> Result<String, Error> {

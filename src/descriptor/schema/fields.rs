@@ -192,7 +192,7 @@ fn columns(record: &Record, features: Features, proto3: bool) -> Result<Vec<Colu
 /// A spelling of its own for every field number.
 fn number_key(number: u32) -> Vec<u8> {
     let mut key = Vec::new();
-    let mut rest = number;
+    let mut rest = number as usize;
     while rest > 0 {
         key.push((rest % 256) as u8);
         rest /= 256;
