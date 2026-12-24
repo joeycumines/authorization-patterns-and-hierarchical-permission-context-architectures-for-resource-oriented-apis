@@ -80,6 +80,25 @@ kernel_reduction guarded_containers : needs [
     some [t%"widgets.create",t%"widgets.setRows"],some [t%"widgets.create",t%"widgets.setRows"],
     some [t%"widgets.create"],some [t%"widgets.create"]])
 
+/-- A create whose rows are lists inside each other. The request and the widget are two more containers. -/
+def rowsWithin (depth : Nat) (small : depth < 100 := by decide) : Slice Std.U8 :=
+  ⟨(b%"{\"parent\":\"teams/a\",\"widget\":{\"rows\":").val ++ (List.replicate depth ⟨91,by decide⟩ ++ (List.replicate depth ⟨93,by decide⟩ ++ (b%"}}").val)),by
+    have opened : (b%"{\"parent\":\"teams/a\",\"widget\":{\"rows\":").val.length = 37 := rfl
+    have closed : (b%"}}").val.length = 2 := rfl
+    simp only [List.length_append,List.length_replicate,opened,closed]
+    exact Nat.lt_trans (by omega : _ < 300) (by decide)⟩
+
+-- An object gives each field at most once, and only fields of its message. 64 containers may be open at once.
+kernel_reduction objects : needs [
+  (.ProtoJson,b%"{\"widget\":{\"note\":\"n\"},\"parent\":\"teams/a\"}"),(.ProtoJson,rowsWithin 62),(.ProtoJson,rowsWithin 63),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"note\":\"n\",\"note\":\"n\"}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"parent\":\"teams/a\",\"widget\":{}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"colour\":1}}"),(.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{},\"colour\":1}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":[]}"),(.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":\"w\"}"),
+  (.ProtoJson,b%"{\"parent\":1,\"widget\":{}}"),(.ProtoJson,b%"[]"),(.ProtoJson,b%"null"),(.ProtoJson,b%""),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{}")] =
+  .ok (some ([some [t%"widgets.create"],some [t%"widgets.create",t%"widgets.setRows"]] ++ List.replicate 12 none))
+
 -- Each form refuses what its type cannot hold. The thirteenth is a field mask, whose paths JSON spells in lowerCamelCase.
 kernel_reduction refused_forms : written [
   b%"{\"archived\":\"false\"}",b%"{\"archived\":{\"value\":true}}",
@@ -92,6 +111,7 @@ kernel_reduction refused_forms : written [
 
 #print axioms special_forms
 #print axioms guarded_containers
+#print axioms objects
 #print axioms refused_forms
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``written,``needs])
 end WellKnownCheck

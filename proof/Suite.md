@@ -20,6 +20,23 @@ test.
   begins the returned step and supplies a matching read observation. Equality
   includes the entire pending state, disclosure fields and final effects.
 
+Three checks cover JSON, with expected values taken from RFC 8259, the ProtoJSON
+specification and §4.1:
+
+* `JsonCheck.lean` reads whole documents, every escape, malformed text and
+  nesting on both sides of 64. It then reads each scalar form at the bounds of its
+  type: integers, floating-point numbers, times, durations, base64 and field masks.
+* `WellKnownCheck.lean` binds requests. It covers the well-known types, the
+  guards on the containers among them, and objects that repeat a field or name
+  one their message does not have.
+* `ReplyCheck.lean` reads and writes one Scoped Claims reply that uses every
+  field. `buf convert` wrote the expected protobuf bytes from the JSON and
+  `proto/authz/v1`. It then separates what refuses a reply from what drops
+  one context.
+
+`gmake proof.sizes` reduces one input of a chosen size, and asks for a refusal
+when the size is over a limit. See [larger inputs](#larger-inputs).
+
 Each theorem is checked by kernel conversion against `Eq.refl`.
 `#reduce` independently displays the computation, with structure constructor
 notation so the implicit reverse view does not obscure the live bytes.

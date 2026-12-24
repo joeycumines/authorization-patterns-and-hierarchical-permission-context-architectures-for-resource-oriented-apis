@@ -5,8 +5,9 @@ import Suite.Catalog
     and prints the kernel, the time and the memory that each took.
 
     Each workload is a function of the size alone. The kernel builds the input as well, which costs little beside
-    reading it. What one size takes says nothing about a larger one that was not run. A size over a limit of the library is
-    refused, so its check fails: a batch holds 1,000 requests, a query 1,024 anchors and an array 10,000 items. -/
+    reading it. What one size takes says nothing about a larger one that was not run. A size over a limit of the library
+    must be refused, and is checked for that: a descriptor set holds 16,777,216 bytes, a message 4,194,304 bytes, a batch
+    1,000 requests, a query 1,024 anchors, a JSON array 10,000 items and a JSON object 4,096 members. -/
 
 open Aeneas.Bounded authz
 namespace Sizes
@@ -75,84 +76,113 @@ def finish : List name.Name → server.flow.Step → Result (Option server.flow.
     | .Err _ => return none
     | .Ok step => finish rows step
 
-/-- The number of effects that a call may have, or none where it is refused. -/
-def effects (others : List policy.document.Assignment) (rpc : Str) (rows : List name.Name) (body : List Std.U8)
-    (encode : Str → Slice Std.U8 → Result request.Call := request.Call.protobuf) : Option Nat :=
-  let run : Result (Option Nat) := do
+/-- Whether a call may have the number of effects given, or is denied at once where none is given. -/
+def answers (expected : Option Nat) (others : List policy.document.Assignment) (rpc : Str) (rows : List name.Name) (body : List Std.U8)
+    (encode : Str → Slice Std.U8 → Result request.Call := request.Call.protobuf) : Bool :=
+  let run : Result Bool := do
     match ← pinned (policyOf others) with
-    | none => return none
+    | none => return false
     | some pin => match ← server.point.Pin.authorize pin (← encode rpc (slice body)) with
-      | .Err _ => return none
+      | .Err status => return match expected,status.failure with | none,.Single (.Denied ..) => true | _,_ => false
       | .Ok step => match ← finish rows step with
-        | none => return none
-        | some ready => return if ready.failed.val.isEmpty then some ready.effects.val.length else none
-  match run with | .ok n => n | _ => none
+        | none => return false
+        | some ready => return ready.failed.val.isEmpty && expected == some ready.effects.val.length
+  match run with | .ok b => b | _ => false
+/-- One effect, unless the body is longer than a message may be. -/
+def inMessage (length : Nat) : Option Nat := if length ≤ 4194304 then some 1 else none
 
 /-! ## Workloads -/
 
 /-- A record of `n` fields, two bytes each. -/
 noncomputable def record (n : Nat) : Bool :=
-  match wire.decode (slice (copies [byte 8,byte 1] n)) .Message with | .ok (.Ok fields) => fields.val.length == n | _ => false
+  match wire.decode (slice (copies [byte 8,byte 1] n)) .Message with
+  | .ok (.Ok fields) => decide (n ≤ 2097152) && fields.val.length == n
+  | .ok (.Err .TooLarge) => decide (2097152 < n)
+  | _ => false
 /-- `n` bytes of UTF-8. -/
 noncomputable def text (n : Nat) : Bool :=
   match core.str.converts.from_utf8 (slice (copies [byte 97] n)) with | .ok (.Ok s) => s.bytes.val.length == n | _ => false
-/-- A JSON array of `n` numbers, and one of `n` objects. -/
+
+deriving instance DecidableEq for json.Error
+/-- Whether JSON text is read as `count` values within the limit, and refused for `reason` over it. -/
+noncomputable def reads (within : Bool) (count : Nat) (reason : json.Error) (text : List Std.U8) : Bool :=
+  match json.parse (slice text) false with
+  | .ok (.Ok doc) => within && doc.nodes.val.length == count
+  | .ok (.Err e) => !within && decide (e = reason)
+  | _ => false
+/-- An array of `n` numbers, and one of `n` objects. -/
 noncomputable def numbers (n : Nat) : Bool :=
-  match json.parse (slice (byte 91 :: byte 48 :: (copies [byte 44,byte 48] (n - 1) ++ [byte 93]))) false with
-  | .ok (.Ok doc) => doc.nodes.val.length == n + 1
-  | _ => false
+  reads (n ≤ 10000) (n + 1) .TooManyItems (byte 91 :: byte 48 :: (copies [byte 44,byte 48] (n - 1) ++ [byte 93]))
 noncomputable def objects (n : Nat) : Bool :=
-  match json.parse (slice (byte 91 :: ((b%"{\"a\":0}").val ++ (copies (b%",{\"a\":0}").val (n - 1) ++ [byte 93])))) false with
-  | .ok (.Ok doc) => doc.nodes.val.length == 2 * n + 1
-  | _ => false
-/-- An empty JSON array behind `n` spaces, and a JSON string of `n` letters. -/
-noncomputable def spaces (n : Nat) : Bool :=
-  match json.parse (slice (copies [byte 32] n ++ [byte 91,byte 93])) false with | .ok (.Ok doc) => doc.nodes.val.length == 1 | _ => false
-noncomputable def letters (n : Nat) : Bool :=
-  match json.parse (slice (byte 34 :: (copies [byte 97] n ++ [byte 34]))) false with | .ok (.Ok doc) => doc.nodes.val.length == 1 | _ => false
+  reads (n ≤ 10000) (2 * n + 1) .TooManyItems (byte 91 :: ((b%"{\"a\":0}").val ++ (copies (b%",{\"a\":0}").val (n - 1) ++ [byte 93])))
+/-- An object of `n` members with different names. -/
+noncomputable def members (n : Nat) : Bool :=
+  let member (k : Nat) : List Std.U8 := byte 34 :: (spell k ++ [byte 34,byte 58,byte 48])
+  reads (n ≤ 4096) (n + 1) .TooManyMembers (byte 123 :: (member 0 ++ each (fun k => byte 44 :: member (k + 1)) [byte 125] (n - 1)))
+/-- An empty array behind `n` spaces, and a string of `n` letters. -/
+noncomputable def spaces (n : Nat) : Bool := reads (n ≤ 4194302) 1 .TooLarge (copies [byte 32] n ++ [byte 91,byte 93])
+noncomputable def letters (n : Nat) : Bool := reads (n ≤ 4194302) 1 .TooLarge (byte 34 :: (copies [byte 97] n ++ [byte 34]))
 
 /-- One widget read by a request that carries a note of `n` bytes. -/
 noncomputable def note (n : Nat) : Bool :=
-  effects [] t%"suite.v1.WidgetService/GetWidget" [widget 0]
-    (field 10 33 (widgetName 0) ++ field 82 n (copies [byte 97] n)) == some 1
+  answers (inMessage (36 + (varint n).length + n)) [] t%"suite.v1.WidgetService/GetWidget" [widget 0]
+    (field 10 33 (widgetName 0) ++ field 82 n (copies [byte 97] n))
 /-- The same request in ProtoJSON. -/
 noncomputable def note_json (n : Nat) : Bool :=
-  effects [] t%"suite.v1.WidgetService/GetWidget" [widget 0]
-    ((b%"{\"name\":\"").val ++ (widgetName 0 ++ ((b%"\",\"note\":\"").val ++ (copies [byte 97] n ++ (b%"\"}").val)))) request.Call.proto_json == some 1
+  answers (inMessage (54 + n)) [] t%"suite.v1.WidgetService/GetWidget" [widget 0]
+    ((b%"{\"name\":\"").val ++ (widgetName 0 ++ ((b%"\",\"note\":\"").val ++ (copies [byte 97] n ++ (b%"\"}").val)))) request.Call.proto_json
 /-- One widget updated with a summary of `n` bytes. -/
 noncomputable def summary (n : Nat) : Bool :=
-  let head := field 10 33 (widgetName 0)
-  let long := field 26 n (copies [byte 97] n)
-  effects [] t%"suite.v1.WidgetService/UpdateWidget" [widget 0]
-    (field 10 (head.length + (varint n).length + 1 + n) (head ++ long) ++ field 18 9 (field 10 7 (b%"summary").val)) == some 1
+  let length := 36 + (varint n).length + n
+  answers (inMessage (12 + (varint length).length + length)) [] t%"suite.v1.WidgetService/UpdateWidget" [widget 0]
+    (field 10 length (field 10 33 (widgetName 0) ++ field 26 n (copies [byte 97] n)) ++ field 18 9 (field 10 7 (b%"summary").val))
 /-- A batch that reads `n` different widgets. -/
 noncomputable def batch (n : Nat) : Bool :=
-  effects [] t%"suite.v1.WidgetService/BatchGetWidgets" (each (fun k => [widget k]) [] n)
-    (each (fun k => field 10 35 (field 10 33 (widgetName k))) [] n) == some n
+  answers (if n ≤ 1000 then some n else none) [] t%"suite.v1.WidgetService/BatchGetWidgets" (each (fun k => [widget k]) [] n)
+    (each (fun k => field 10 35 (field 10 33 (widgetName k))) [] n)
 /-- One widget read under a policy that also binds `n` other people. -/
 noncomputable def bindings (n : Nat) : Bool :=
-  effects (each (fun k => [⟨.Subject ⟨slice (spell k)⟩,grant team .Read⟩]) [] n) t%"suite.v1.WidgetService/GetWidget"
-    [widget 0] (field 10 33 (widgetName 0)) == some 1
+  answers (some 1) (each (fun k => [⟨.Subject ⟨slice (spell k)⟩,grant team .Read⟩]) [] n) t%"suite.v1.WidgetService/GetWidget"
+    [widget 0] (field 10 33 (widgetName 0))
 
 /-- One query for the contexts of `n` widgets. -/
 noncomputable def contexts (n : Nat) : Bool :=
-  let run : Result (Option Nat) := do
+  let run : Result Bool := do
     match ← pinned (policyOf []) with
-    | none => return none
+    | none => return false
     | some pin =>
       let at_ (s : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wrap .U64 s),⟨0,by decide⟩⟩
       match ← server.point.Pin.query_permission_contexts pin
           ⟨t%"widgets.example",slice (each (fun k => [widget k]) [] n),.GrantShaped,none⟩ ⟨⟨t%"t1",none⟩,at_ 2000,at_ 1500⟩ with
-      | .Err _ => return none
-      | .Ok out => return some (← server.QueryOutput.impl.response out).contexts.val.length
-  match run with | .ok (some m) => m == n | _ => false
+      | .Err e => return match e.kind with | .InvalidQuery => decide (1024 < n) | _ => false
+      | .Ok out => return decide (n ≤ 1024) && (← server.QueryOutput.impl.response out).contexts.val.length == n
+  match run with | .ok b => b | _ => false
 
+/-- A reply with the contexts of `n` widgets, written and read back. One longer than a message may be is not read. -/
+noncomputable def returns (encode : context.Response → Result (alloc.vec.Vec Std.U8)) (decode : Slice Std.U8 → Result (core.result.Result context.Response context.ContextError))
+    (n : Nat) : Bool :=
+  let stamp : context.Stamp := ⟨t%"widgets.example",t%"\"tag\"",t%"alice/1",t%"t1",⟨⟨1,by decide⟩,⟨0,by decide⟩⟩⟩
+  let about (k : Nat) : context.Context := ⟨widget k,one (widget k),nil,false⟩
+  let run : Result Bool := do
+    let bytes ← encode ⟨stamp,.GrantShaped,nil,slice (each (fun k => [about k]) [] n),⟨0,by decide⟩⟩
+    match ← decode bytes with
+    | .Ok reply => return decide (bytes.val.length ≤ 4194304) && reply.contexts.val.length == n
+    | .Err .TooLarge => return decide (4194304 < bytes.val.length)
+    | .Err _ => return false
+  match run with | .ok b => b | _ => false
+noncomputable def reply (n : Nat) : Bool := returns context.codec.Response.encode_protobuf context.codec.Response.decode_protobuf n
+noncomputable def reply_json (n : Nat) : Bool := returns context.codec.Response.encode_protojson context.codec.Response.decode_protojson n
+
+def suiteBytes : List Std.U8 := suiteDescriptors
 /-- The suite's descriptors beside a file that declares `n` more messages. All of its methods register. -/
 noncomputable def messages (n : Nat) : Bool :=
   let more := each (fun k => field 34 7 (field 10 5 (spell k))) [] n
   let file := field 10 8 (b%"more.txt").val ++ (field 98 6 (b%"proto3").val ++ more)
-  match descriptor.register.Catalog.interpret (slice (field 10 (18 + 9 * n) file ++ suiteDescriptors)) t%"suite.v1.WidgetService" with
-  | .ok (.Ok c) => c.methods.val.length == 8
+  let length := 18 + 9 * n
+  let within : Bool := decide (1 + (varint length).length + length + suiteBytes.length ≤ 16777216)
+  match descriptor.register.Catalog.interpret (slice (field 10 length file ++ suiteBytes)) t%"suite.v1.WidgetService" with
+  | .ok (.Ok c) => within && c.methods.val.length == 8
+  | .ok (.Err .TooLarge) => !within
   | _ => false
 
 open Lean Elab Command Term Meta in
@@ -161,8 +191,8 @@ run_cmd liftTermElabM do
   let [workload,digits] := size.splitOn "." | throwError "'{size}' is not a workload and a number"
   let some n := digits.toNat? | throwError "'{digits}' is not a number"
   let f := `Sizes ++ .mkSimple workload
-  unless [``record,``text,``numbers,``objects,``spaces,``letters,
-      ``note,``note_json,``summary,``batch,``bindings,``contexts,``messages].contains f do
+  unless [``record,``text,``numbers,``objects,``members,``spaces,``letters,
+      ``note,``note_json,``summary,``batch,``bindings,``contexts,``reply,``reply_json,``messages].contains f do
     throwError "'{workload}' is not a workload"
   let claim ← mkEq (mkApp (mkConst f) (mkRawNatLit n)) (mkConst ``Bool.true)
   addDecl (.thmDecl { name := `Sizes.reduced, levelParams := [], type := claim, value := ← mkEqRefl (mkConst ``Bool.true) })
