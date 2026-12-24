@@ -124,27 +124,27 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | Public operation | Rule | Theorem | File | Closed check |
 |---|---|---|---|---|
 | `Catalog::interpret`, `interpret_with` | §4.2 | `SchemaRules.interpret_exact`, `SchemaRules.interpret_with_iff` | `InterpretReads` | `SuiteCatalogCheck`, `Archetype*Check`, `PartialBatchCheck` |
-| `Server::new`, `register` | §4.2, §4.3 | `Publication.new_server`, `Deployment.register_exact` | `Publication`, `Install` | `PublicSurfaceCheck` |
+| `Server::new`, `register` | §4.2, §4.3 | `Publication.new_server`, `Deployment.register_exact` | `Publication`, `Install` | `PublicSurfaceCheck`, `RefusalsCheck` |
 | `Server::replace_policy`, `Store::replace` | §3.6 | `Publication.replace_policy`, `Publication.publish` | `Publication` | `PublicationCheck`, `PublicSurfaceCheck` |
 | `Call::protobuf` bodies | §4.1 | `BinaryRules.decode_exact`, `BinaryRules.refuse_exact` | `BinaryExact` | `ServerFlowCheck` |
 | `Call::proto_json` bodies | §4.1 | `ProtoJson.decode_accepts_iff`, `ProtoJson.decode_refuses_iff` | `ProtoJsonTaskExact` | `WellKnownCheck` |
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
-| `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck` |
+| `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
 | `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. The method must have a writer; see [what the theorems assume](#what-the-theorems-assume) | `GuardsEnforced` | `WellKnownCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
 | expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
-| `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck` |
+| `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck`, `RefusalsCheck` |
 | `Pin::restamp`, `QueryOutput::shared_proof` | §3.8 | `ProjectionCache.restamp_exact`, `ProjectionCache.shared_proof_exact` | `ProjectionCache` | `ReuseCheck` |
 | `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck` |
 | `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck`, `RejectedReplyCheck` |
-| `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck` |
+| `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck`, `RefusalsCheck` |
 | `root_snapshot`, `discover`, `usable_methods_at`, `allowed_keys` | §4.4 | `AdviceSnapshot.root_snapshot`, `AdviceSnapshot.informed_listings` | `AdviceSnapshot` | `RootCheck`, `RejectedReplyCheck` |
 | `descriptor_etag` | §3.7 | `CatalogEtagNested.descriptor_etag_iff` | `CatalogEtagNested` | `SuiteEtagCheck` |
 | `capability_diff`, `expand_role` | §3.7 | `Evolution.release_exact`, `Evolution.expand_exact` | `Evolution` | `EvolutionCheck`, `ListWidgets` |
-| `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck` |
+| `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck`, `RefusalsCheck` |
 | `Name`, `Pattern`, `Region` | §3.1, §3.4 | `NameParse.exact_result`, `Hierarchy.pattern_reaches_iff_realizes`, `Region.covers_true_iff` | `NameParse`, `Pattern`, `Region` | `NameBoundaryCheck`, `PublicValuesCheck` |
 | a service and its clients, over any sequence of events | §1.1, §1.4, §3.8, §4.4 | `Lifetime.deployment_exact`, `Lifetime.asked_heard` | `Lifetime`, `AdviceInformed` | `WalkthroughCheck` |
 | accessors, builders, status constructors | | `PublicViews`, `Construction`, `Handler` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |

@@ -163,13 +163,13 @@ structure Bound where
 def parts : Option (Slice request.Check) → Result (Option (List CheckParts))
   | none => return none
   | some cs => do return some (← cs.val.mapM checkParts)
-def bind (rpc : Str) (body : Slice Std.U8) : Result (Option Bound) := do
+def bind (rpc : Str) (body : Slice Std.U8) : Result (Option (core.result.Result Bound wire.DecodeError)) := do
   match ← descriptor.Catalog.method Suite.expected rpc with
   | none => return none
   | some m =>
   match ← request.bind_with_aliases Suite.expected m (← request.Call.protobuf rpc body) (.Verified nil) with
-  | .Err _ => return none
-  | .Ok p => return some {
+  | .Err e => return some (.Err e)
+  | .Ok p => return some (.Ok {
       checks := ← (← request.Plan.checks p).val.mapM checkParts
       target := ← request.Plan.impl.target p
       count := ← request.Plan.item_count p
@@ -182,7 +182,7 @@ def bind (rpc : Str) (body : Slice Std.U8) : Result (Option Bound) := do
           ← request.WriteSelection.impl.masks w,← request.WriteSelection.impl.upsert w,← request.WriteSelection.replaces w,
           ← request.WriteSelection.impl.fields w⟩
       validateOnly := ← request.Plan.impl.validate_only p
-      allowMissing := ← request.Plan.impl.allow_missing p }
+      allowMissing := ← request.Plan.impl.allow_missing p })
 
 -- requests { widget { name display_name } } update_mask { paths: "display_name" } allow_missing: true
 def shared := b%"\x0a\x27\x0a\x25\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x03New\x12\x0e\x0a\x0cdisplay_name\x18\x01"
@@ -192,7 +192,7 @@ def onWidget (p : descriptor.Permission) : CheckParts :=
   (p,.Resource t%"requests[].widget.name",.Concrete widget,named,p.key,false)
 def onTeam (p : descriptor.Permission) : CheckParts :=
   (p,.ParentOf t%"requests[].widget.name",.Concrete team,named,p.key,false)
-kernel_reduction shared_mask : bind batchRpc shared = .ok (some {
+kernel_reduction shared_mask : bind batchRpc shared = .ok (some (.Ok {
   checks := []
   target := none
   count := u(1)
@@ -202,15 +202,15 @@ kernel_reduction shared_mask : bind batchRpc shared = .ok (some {
   pastTarget := none
   writes := [⟨some u(0),t%"requests[].widget",some (one t%"display_name"),one (one t%"display_name"),true,false,one (u(0),u(1))⟩]
   validateOnly := false
-  allowMissing := true })
+  allowMissing := true }))
 
 -- A singular read checks and targets one name, and a truncated body has no plan.
 def getRpc := t%"suite.v1.WidgetService/GetWidget"
 def getPlan : Bound :=
   ⟨[(Suite.getKey,.Resource t%"name",.Concrete widget,named,t%"widgets.get",false)],
     some (.Concrete widget),u(0),none,none,none,none,[],false,false⟩
-kernel_reduction single_read : bind getRpc b%"\x0a\x1ecompanies/A/teams/B/widgets/w1" = .ok (some getPlan)
-kernel_reduction truncated : bind getRpc b%"\x0a\x1fcompanies/A/teams/B/widgets/w1" = .ok none
+kernel_reduction single_read : bind getRpc b%"\x0a\x1ecompanies/A/teams/B/widgets/w1" = .ok (some (.Ok getPlan))
+kernel_reduction truncated : bind getRpc b%"\x0a\x1fcompanies/A/teams/B/widgets/w1" = .ok (some (.Err .Malformed))
 
 /-! ## Refusals (§4.3, AIP-193) -/
 

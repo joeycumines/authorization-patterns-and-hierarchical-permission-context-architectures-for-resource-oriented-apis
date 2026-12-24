@@ -32,7 +32,7 @@ PROOF_CHECKS ?= PolicyPartsCheck PublicSurfaceCheck ServerFlowCheck OfferCheck R
 	ClientHistoryCheck ContextWireCheck GroupStackCheck SuiteCatalogCheck \
 	SuiteEtagCheck SuiteReadCheck ProjectionCheck NameBoundaryCheck GetWidget ListWidgets \
 	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck PartialBatchCheck WellKnownCheck PublicValuesCheck \
-	WalkthroughCheck RejectedReplyCheck
+	WalkthroughCheck RejectedReplyCheck RefusalsCheck
 PROOF_CHECK_STAMPS := $(addprefix $(PROOF_CHECK_DIR)/stamps/,$(addsuffix .done,$(PROOF_CHECKS)))
 # Every kernel reads the libraries the standard one built. A check adds only
 # the support modules compiled for its own kernel.
