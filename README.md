@@ -62,6 +62,23 @@ they are not the source of truth. Pinned toolchain setup, fresh translation,
 proof and reduction instructions live in `proof/README.md`; the browser
 regression checks in `index.html` run through `gmake spec-check`.
 
+### Limits
+
+Larger inputs are refused. A request over a limit is answered like a malformed
+one, with `PERMISSION_DENIED`, so a service that takes large batches should
+state the batch limit in its own API.
+
+| Input | Limit |
+| --- | --- |
+| Descriptor set | 16 MiB, 64 nested messages, 2,048 resource types |
+| Request or context message, binary or ProtoJSON | 4 MiB |
+| Requests in one batch | 1,000 |
+| Entries in any other repeated field | 10,000 |
+| ProtoJSON | 64 nested values, 4,096 members in an object |
+| Paths in an update mask | 1,024 |
+| Resource name | 65,536 bytes, 256 segments |
+| Anchors in one context query | 1,024 |
+
 ### What is and is not verified
 
 Lean checks laws about a mechanical translation of the library, produced by

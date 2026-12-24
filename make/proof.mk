@@ -123,9 +123,26 @@ proof.checks: $(PROOF_CHECK_STAMPS) ## Run closed whole-result kernel-reduction 
 reduce: proof.checks
 proof.reduce: proof.checks
 
-.PHONY: proof.sizes
-proof.sizes: $(PROOF_GENERATED) | proof.build ## Reduce longer JSON containers and print the kernel work of each.
-	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean -s 262144 Sizes.lean
+# Each size is one reduction in a process of its own, named <workload>.<size>
+# after a workload in proof/Sizes.lean. The defaults finish on every kernel. To
+# try others: gmake proof.sizes KERNEL=evaluator PROOF_SIZES='text.4194304'
+PROOF_SIZES ?= text.4096 record.1000 numbers.1000 objects.500 note.1000 summary.1000 \
+	batch.20 bindings.100 contexts.20
+PROOF_SIZE_STACK ?= 4194304
+_proof_sizes := $(addprefix proof.size.,$(PROOF_SIZES))
+
+.PHONY: proof.sizes $(_proof_sizes)
+proof.sizes: $(_proof_sizes) ## Reduce inputs of the sizes in PROOF_SIZES on KERNEL and print the cost of each.
+$(_proof_sizes): proof.size.%: $(PROOF_GENERATED) | $(PROOF_CHECK_DIR)/logs $(KERNEL_READY) proof.build
+	@set -euo pipefail; \
+	log="$(PROOF_CHECK_DIR)/logs/size.$*.out"; \
+	time_log="$(PROOF_CHECK_DIR)/logs/size.$*.time"; \
+	cd "$(PROOF_DIR)"; \
+	SIZE="$*" $(PROOF_CHECK_ENV) /usr/bin/time -l "$(KERNEL_LEAN)" -s "$(PROOF_SIZE_STACK)" Sizes.lean >"$$log" 2>"$$time_log" || { \
+		cat "$$log" "$$time_log" >&2; exit 1; \
+	}; \
+	awk '/ real /{s=$$1} /maximum resident/{m=$$1} END {printf "size %s reduced on the %s kernel in %s s and %.1f GB\n", c, k, s, m/2^30}' \
+		c="$*" k="$(KERNEL)" "$$time_log"
 
 .PHONY: proof.clean proof.mostlyclean proof.distclean
 proof.mostlyclean: ## Remove proof build outputs but retain Lake packages.
