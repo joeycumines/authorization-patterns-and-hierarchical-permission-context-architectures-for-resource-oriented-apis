@@ -32,6 +32,7 @@ include $(PROJECT_ROOT)/make/buf.mk
 include $(PROJECT_ROOT)/make/aip.mk
 include $(PROJECT_ROOT)/make/fixtures.mk
 include $(PROJECT_ROOT)/make/toolchain.mk
+include $(PROJECT_ROOT)/make/kernel.mk
 include $(PROJECT_ROOT)/make/proof.mk
 include $(PROJECT_ROOT)/make/spec.mk
 

@@ -4,3 +4,6 @@
 [submodule "toolchain/charon"]
 	path = toolchain/charon
 	url = https://github.com/joeycumines/charon.git
+[submodule "toolchain/lean4"]
+	path = toolchain/lean4
+	url = https://github.com/joeycumines/lean4.git

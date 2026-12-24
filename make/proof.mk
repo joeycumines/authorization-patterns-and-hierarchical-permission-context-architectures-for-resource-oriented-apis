@@ -1,7 +1,8 @@
 # make/proof.mk: clean Rust -> Charon LLBC -> Aeneas Lean extraction,
 # Lake builds and closed kernel-reduction checks. GNU Make owns caching,
 # freshness, validation and orchestration; no ad hoc shell scripts are used.
-# The pinned translators and their checks are in make/toolchain.mk.
+# The pinned translators and their checks are in make/toolchain.mk, and the
+# kernels that can run the closed checks in make/kernel.mk.
 
 PROOF_DIR ?= $(PROJECT_ROOT)/proof
 PROOF_LAKE_DIR ?= $(PROOF_DIR)/.lake
@@ -24,7 +25,7 @@ PROOF_ENV ?= CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1 LEAN_NUM_THREADS=1
 PROOF_ROOTS := $(sort $(basename $(notdir $(wildcard $(PROOF_DIR)/AuthzProof/*.lean))))
 PROOF_TARGETS ?= Generated AuthzProof Suite Suite.Catalog Suite.Etag $(addprefix AuthzProof.,$(PROOF_ROOTS))
 
-PROOF_CHECK_DIR ?= $(PROOF_LAKE_DIR)/checks
+PROOF_CHECK_DIR ?= $(PROOF_LAKE_DIR)/checks/$(KERNEL)
 PROOF_CHECK_SUPPORT := ContextWireCheck
 PROOF_SUPPORT_OLEANS := $(addprefix $(PROOF_CHECK_DIR)/support/,$(addsuffix .olean,$(PROOF_CHECK_SUPPORT)))
 PROOF_CHECKS ?= PolicyPartsCheck PublicSurfaceCheck ServerFlowCheck OfferCheck RootCheck ClientDescriptorsCheck GatewayCheck EvolutionCheck ReuseCheck ListWidgetsCheck PublicationCheck DescriptorCheck \
@@ -33,6 +34,9 @@ PROOF_CHECKS ?= PolicyPartsCheck PublicSurfaceCheck ServerFlowCheck OfferCheck R
 	ArchetypeCoreCheck ArchetypeCustomCheck ArchetypeBatchCheck ArchetypeOpsCheck PartialBatchCheck WellKnownCheck PublicValuesCheck \
 	WalkthroughCheck RejectedReplyCheck
 PROOF_CHECK_STAMPS := $(addprefix $(PROOF_CHECK_DIR)/stamps/,$(addsuffix .done,$(PROOF_CHECKS)))
+# Every kernel reads the libraries the standard one built. A check adds only
+# the support modules compiled for its own kernel.
+PROOF_CHECK_ENV = LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$(lean --print-prefix)/lib/lean:$${LEAN_PATH:-}" $(LEAN) --no-cache env
 # A check depends on what it can import, so editing one check or law does not
 # discard the others. Lake builds these modules before any check starts.
 PROOF_CHECK_DEPS := $(PROOF_DIR)/Suite.lean $(wildcard $(PROOF_DIR)/Suite/*.lean) \
@@ -98,24 +102,24 @@ proof.build: $(PROOF_GENERATED)
 proof.audit: $(PROOF_GENERATED) | proof.build ## Check transitive axiom/computation dependencies.
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean Check.lean
 
-$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.build
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
-		$(LEAN) --no-cache env lean -o "$@" "ContextWireCheck.lean"
+$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support $(KERNEL_READY) proof.build
+	cd "$(PROOF_DIR)" && $(PROOF_CHECK_ENV) "$(KERNEL_LEAN)" -o "$@" "ContextWireCheck.lean"
 
 $(PROOF_CHECK_DIR)/support $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs:
 	@mkdir -p "$@"
 
-$(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs proof.build
+$(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs $(KERNEL_READY) proof.build
 	@set -euo pipefail; \
 	log="$(PROOF_CHECK_DIR)/logs/$*.out"; \
 	time_log="$(PROOF_CHECK_DIR)/logs/$*.time"; \
-	cd "$(PROOF_DIR)" && LEAN_PATH="$(PROOF_CHECK_DIR)/support:$${LEAN_PATH:-}" \
-		$(LEAN) --no-cache env /usr/bin/time -l lean -s 262144 "$*.lean" >"$$log" 2>"$$time_log"; \
-	printf 'check %s passed (%s bytes output)\n' "$*" "$$(wc -c < "$$log" | tr -d ' ')"; \
+	cd "$(PROOF_DIR)"; \
+	$(PROOF_CHECK_ENV) /usr/bin/time -l "$(KERNEL_LEAN)" -s 262144 "$*.lean" >"$$log" 2>"$$time_log"; \
+	awk '/ real /{s=$$1} /maximum resident/{m=$$1} END {printf "check %s passed on the %s kernel in %s s and %.1f GB\n", c, k, s, m/2^30}' \
+		c="$*" k="$(KERNEL)" "$$time_log"; \
 	touch "$@"
 
 .PHONY: proof.checks reduce proof.reduce
-proof.checks: $(PROOF_CHECK_STAMPS) ## Run closed whole-result kernel-reduction checks.
+proof.checks: $(PROOF_CHECK_STAMPS) ## Run closed whole-result kernel-reduction checks on KERNEL.
 reduce: proof.checks
 proof.reduce: proof.checks
 

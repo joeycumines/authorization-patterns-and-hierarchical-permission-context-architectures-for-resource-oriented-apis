@@ -20,11 +20,13 @@ The pinned Aeneas gitlink is `f962ee48` over `448b26f4`, `2e0d312a`,
 `toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`,
 `toolchain/patches/aeneas-reduction-scale.patch`,
 `toolchain/patches/aeneas-stack-reduction.patch`,
-`toolchain/patches/aeneas-bounded-collections.patch` and
-`toolchain/patches/aeneas-skew-push.patch`. The fourth adds bounded strings,
-UTF-8 operations, membership and skew-list storage. The fifth keeps a stack's
-cost per step constant when it is popped and pushed. The Charon translator pin
-is `e9543fedb` over `a6031c2cc`, with delta
+`toolchain/patches/aeneas-bounded-collections.patch`,
+`toolchain/patches/aeneas-skew-push.patch`,
+`toolchain/patches/aeneas-slice-index.patch` and
+`toolchain/patches/aeneas-slice-index-tests.patch`. The fourth adds bounded
+strings, UTF-8 operations, membership and skew-list storage. The fifth keeps a
+stack's cost per step constant when it is popped and pushed. The last two give
+a slice an index of its elements and test it. The Charon translator pin is `e9543fedb` over `a6031c2cc`, with delta
 `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
 `gmake toolchain.check` compares every patch byte-for-byte with its commit
 diff and rejects any local source change or untracked file in either checkout.
@@ -94,6 +96,28 @@ the allocation succeeds.
 The report distinguishes compiler-generated drop glue, anonymous constants
 and type aliases. Counting them does not prove that erasing or inlining
 them preserves behavior.
+
+## Kernels
+
+The released Lean kernel of `proof/lean-toolchain` checks every theorem. It is
+the default for the closed checks and the only one the claims in this file rest
+on. A reduction of a large input can also run on an additional kernel:
+
+```sh
+gmake kernels                         # list them; * marks the selected one
+gmake kernel.build.evaluator          # build one from its pinned source
+gmake proof.checks KERNEL=evaluator   # run the closed checks on it
+```
+
+`evaluator` is Lean 4.36.0 with one change, recorded in
+`toolchain/patches/lean4-closed-evaluator.patch`: it evaluates closed terms by
+need instead of substituting, so a long computation keeps only the data it still
+uses. It is more code to trust than the released kernel. It reads what the
+released kernel built and writes only below `proof/.lake/checks/evaluator`, so
+nothing it accepts is an input to a proof or to a result of the released kernel.
+Every check prints the kernel it ran on. `gmake kernel.check` compares the build
+with its pin and its patch, and `gmake kernel.test` runs Lean's own test suite.
+`make/kernel.mk` says how to add another.
 
 ## Reading the proofs
 
@@ -183,8 +207,8 @@ compiler binary, deployed native binary or host. Separately:
   borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `f962ee48` adds bounded strings, collection sharing and a reverse view
-  for stack pops to upstream `ab0f2177`. `Vec.pop_eq` and `suffix_eq_drop` prove
+- Aeneas `f67da2d2` adds bounded strings, collection sharing and a reverse view
+  for stack pops to upstream `ab0f2177`. `Vec.pop_eq` and `Slice.rest_val` prove
   the shared forms equal to the plain list definitions. Risk: the local changes
   are in no public release. A change there needs a rebuilt binary and library,
   a clean extraction and every proof that imports it.

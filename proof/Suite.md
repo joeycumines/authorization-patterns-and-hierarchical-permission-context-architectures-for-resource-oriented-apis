@@ -1,8 +1,9 @@
 # Closed reductions on suite.pb
 
 Run `gmake proof.checks` on macOS after the [toolchain build and clean
-extraction](README.md). Each suite check reads the fixture from disk and runs in
-a fresh process. The expected values never supply arguments to the calls under
+extraction](README.md). They run on the released Lean kernel unless `KERNEL`
+names [another](README.md#kernels). Each suite check reads the fixture from
+disk and runs in a fresh process. The expected values never supply arguments to the calls under
 test.
 
 * `SuiteCatalogCheck.lean` compares the entire interpreted catalog with
@@ -47,11 +48,11 @@ and the cost of kernel conversion across the full program.
 ## Why the earlier run grew
 
 A descriptor loop splits the same input at increasing offsets. Reducing
-`List.drop n xs` recurses with both a smaller index and a shorter list.
-The next offset starts a different chain. The bounded model now recurses
-on the index alone and takes a tail on return. This exposes shared prefixes
-to the kernel for both splitting and indexing. `suffix_eq_drop` proves the
-identity for every list and offset.
+`List.drop n xs` recurses with both a smaller index and a shorter list, and the
+next offset starts a different chain. A slice now carries a skew index of its
+elements, so a read takes a logarithmic walk and `split_at` drops elements from
+the index a branch at a time. `Slice.rest_val` proves that the right half is
+`List.drop` for every slice and offset.
 
 The former push and extend operations traversed every old prefix for
 length checks and appended at the end. Quoting a tag adds one or more
