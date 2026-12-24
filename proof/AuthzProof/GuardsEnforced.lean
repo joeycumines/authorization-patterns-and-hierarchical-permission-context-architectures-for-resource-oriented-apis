@@ -30,11 +30,18 @@ theorem Within.reported {d c cs ds} (h : Within c cs) (r : Reported d cs ds) : W
   · exact ⟨_, List.mem_map_of_mem m, e⟩
   · exact ⟨k, m, e⟩
 
-/-- Everything checked before is still checked. -/
-def Kept (per : Bool) (a b : ChecksAndItems) : Prop := ∀ i c, Checks per i c a.1.val a.2.val → Checks per i c b.1.val b.2.val
+/-- Everything checked before is still checked, for the call and for each request. -/
+def Kept (a b : ChecksAndItems) : Prop := ∀ per i c, Checks per i c a.1.val a.2.val → Checks per i c b.1.val b.2.val
 
-theorem Kept.trans {per a b c} (h : Kept per a b) (g : Kept per b c) : Kept per a c := fun i x m => g i x (h i x m)
-theorem Kept.refl {per a} : Kept per a a := fun _ _ m => m
+theorem Kept.trans {a b c} (h : Kept a b) (g : Kept b c) : Kept a c := fun per i x m => g per i x (h per i x m)
+theorem Kept.refl {a} : Kept a a := fun _ _ _ m => m
+
+/-- Checks are only ever added, to the call or to a request. -/
+theorem kept_grown {a b : ChecksAndItems} (ops : ∀ c, Within c a.1.val → Within c b.1.val)
+    (items : ∀ (i : Nat) c, (∃ it, a.2.val[i]? = some it ∧ Within c it.checks.val) → ∃ it, b.2.val[i]? = some it ∧ Within c it.checks.val) : Kept a b := fun per i c h => by
+  cases per
+  · exact ops c h
+  · exact items i c h
 
 theorem padded_kept {xs : List request.Item} {i : Std.Usize} {out} (h : Reserved xs i (true, out)) {j : Nat} {it} (at_ : xs[j]? = some it) : out.val[j]? = some it := by
   rw [h.2, List.getElem?_append_left (List.getElem?_eq_some_iff.mp at_).1]; exact at_
@@ -49,22 +56,22 @@ theorem set_kept {xs : List request.Item} {i j : Nat} {c : request.Check} {old n
     exact ⟨new, by rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp here).1], more w⟩
   · exact ⟨it, by rw [List.getElem?_set_ne e]; exact at_, w⟩
 
-theorem appended {per i c} {a b : ChecksAndItems} (h : Appended per i c a.1.val a.2.val b) : Kept per a b ∧ Checks per i.val c b.1.val b.2.val := by
+theorem appended {per i c} {a b : ChecksAndItems} (h : Appended per i c a.1.val a.2.val b) : Kept a b ∧ Checks per i.val c b.1.val b.2.val := by
   unfold Appended at h
-  unfold Kept Checks
   cases per with
   | false =>
-    simp only [Bool.false_eq_true, ite_false] at h ⊢
-    rw [h.1]
-    exact ⟨fun _ _ m => m.append, c, List.mem_append_right _ List.mem_cons_self, rfl⟩
+    simp only [Bool.false_eq_true, ite_false] at h
+    exact ⟨kept_grown (fun _ m => by rw [h.1]; exact m.append) fun _ _ m => by rw [h.2]; exact m, by
+      rw [h.1]; exact ⟨c, List.mem_append_right _ List.mem_cons_self, rfl⟩⟩
   | true =>
-    simp only [ite_true] at h ⊢
-    obtain ⟨padded, it, res, here, _, checks, grew, eq⟩ := h
-    rw [eq]
-    refine ⟨fun j x ⟨old, at_, w⟩ => set_kept here (fun w => ?_) ⟨old, padded_kept res at_, w⟩, { it with checks }, ?_, c, ?_, rfl⟩
-    · change Within x checks.val; rw [grew]; exact w.append
-    · rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp here).1]
-    · change c ∈ checks.val; rw [grew]; exact List.mem_append_right _ List.mem_cons_self
+    simp only [ite_true] at h
+    obtain ⟨padded, it, res, here, ops, checks, grew, eq⟩ := h
+    refine ⟨kept_grown (fun _ m => by rw [ops]; exact m) fun j x ⟨old, at_, w⟩ => ?_, ?_⟩
+    · rw [eq]; exact set_kept here (fun w => by change Within x checks.val; rw [grew]; exact w.append) ⟨old, padded_kept res at_, w⟩
+    · rw [eq]
+      refine ⟨{ it with checks }, ?_, c, ?_, rfl⟩
+      · rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp here).1]
+      · change c ∈ checks.val; rw [grew]; exact List.mem_append_right _ List.mem_cons_self
 
 /-- The guard is checked where request `i` writes: on the resource it names, or on the parent it creates in. An upsert can create
     the resource too, so it is checked on both. -/
@@ -75,12 +82,12 @@ def Guarded (w : descriptor.Writer) (upsert : Bool) (g : descriptor.Permission) 
     ∃ c, BindsName AddressRead (ParentBinding w.binding path) g text aliases c ∧ Checks w.binding.per_item i c ops items)
 
 theorem Guarded.kept {w upsert g text aliases i} {a b : ChecksAndItems} (h : Guarded w upsert g text aliases i a.1.val a.2.val)
-    (k : Kept w.binding.per_item a b) : Guarded w upsert g text aliases i b.1.val b.2.val := by
+    (k : Kept a b) : Guarded w upsert g text aliases i b.1.val b.2.val := by
   obtain ⟨⟨c, x, y⟩, up⟩ := h
-  exact ⟨⟨c, x, k _ _ y⟩, fun n path t => let ⟨c, x, y⟩ := up n path t; ⟨c, x, k _ _ y⟩⟩
+  exact ⟨⟨c, x, k _ _ _ y⟩, fun n path t => let ⟨c, x, y⟩ := up n path t; ⟨c, x, k _ _ _ y⟩⟩
 
 theorem guard_step {w : descriptor.Writer} {i upsert g text aliases a b} (h : GuardStepOf w i upsert g text aliases a b) :
-    Kept w.binding.per_item a b ∧ Guarded w upsert g text aliases i.val b.1.val b.2.val := by
+    Kept a b ∧ Guarded w upsert g text aliases i.val b.1.val b.2.val := by
   obtain ⟨c, mid, binds, add, rest⟩ := h
   obtain ⟨kept, here⟩ := appended add
   split at rest <;> rename_i need
@@ -88,13 +95,13 @@ theorem guard_step {w : descriptor.Writer} {i upsert g text aliases a b} (h : Gu
     case Resource path =>
       obtain ⟨pc, binds', add'⟩ := rest
       obtain ⟨kept', here'⟩ := appended add'
-      refine ⟨kept.trans kept', ⟨c, binds, kept' _ _ here⟩, fun _ path' t' => ?_⟩
+      refine ⟨kept.trans kept', ⟨c, binds, kept' _ _ _ here⟩, fun _ path' t' => ?_⟩
       cases t.symm.trans t'; exact ⟨pc, binds', here'⟩
     all_goals subst rest; exact ⟨kept, ⟨c, binds, here⟩, fun _ path' t' => by rw [t] at t'; cases t'⟩
   · subst rest; exact ⟨kept, ⟨c, binds, here⟩, fun yes => (need yes).elim⟩
 
 theorem guard_steps {w : descriptor.Writer} {i upsert text aliases gs a b} (h : GuardStepsOf w i upsert text aliases gs a b) :
-    Kept w.binding.per_item a b ∧ ∀ g ∈ gs, Guarded w upsert g text aliases i.val b.1.val b.2.val := by
+    Kept a b ∧ ∀ g ∈ gs, Guarded w upsert g text aliases i.val b.1.val b.2.val := by
   induction h with
   | nil => exact ⟨.refl, nofun⟩
   | cons one _ ih =>
@@ -105,7 +112,7 @@ theorem guard_steps {w : descriptor.Writer} {i upsert text aliases gs a b} (h : 
     · exact ih.2 g m
 
 theorem name_steps {w : descriptor.Writer} {i upsert gs aliases ns a b} (h : NameStepsOf w i upsert gs aliases ns a b) :
-    Kept w.binding.per_item a b ∧ ∀ n ∈ ns, ∀ g ∈ gs, Guarded w upsert g n aliases i.val b.1.val b.2.val := by
+    Kept a b ∧ ∀ n ∈ ns, ∀ g ∈ gs, Guarded w upsert g n aliases i.val b.1.val b.2.val := by
   induction h with
   | nil => exact ⟨.refl, nofun⟩
   | cons one _ ih =>
@@ -121,44 +128,40 @@ def Owed (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (
   ∃ s r names, WriterSelectionOf m d w i s ∧ Triggered w s r ∧ WriterNamesOf m d w i names ∧
     ∀ n ∈ names.val, ∀ g ∈ r.guards.val, Guarded w s.upsert g n aliases i.val ops items
 
-theorem Owed.kept {m d w aliases i} {a b : ChecksAndItems} (h : Owed m d w aliases i a.1.val a.2.val) (k : Kept w.binding.per_item a b) :
+theorem Owed.kept {m d w aliases i} {a b : ChecksAndItems} (h : Owed m d w aliases i a.1.val a.2.val) (k : Kept a b) :
     Owed m d w aliases i b.1.val b.2.val := by
   obtain ⟨s, r, names, x, y, z, all⟩ := h
   exact ⟨s, r, names, x, y, z, fun n mn g mg => (all n mn g mg).kept k⟩
 
 theorem writer_step {m d} {w : descriptor.Writer} {i aliases a sels} {out : WriterOutput} (h : WriterStepOf m d w i aliases (a, sels) out) :
-    Kept w.binding.per_item a (out.2.1, out.2.2.1) ∧ Owed m d w aliases i out.2.1.val out.2.2.1.val := by
+    Kept a (out.2.1, out.2.2.1) ∧ Owed m d w aliases i out.2.1.val out.2.2.1.val := by
   obtain ⟨s, r, names, mid, selected, triggered, _, _, named, steps, op, its⟩ := h
   obtain ⟨kept, all⟩ := name_steps steps
-  have last : Kept w.binding.per_item mid (out.2.1, out.2.2.1) := by
-    intro j c h
-    unfold Checks at h ⊢
+  have last : Kept mid (out.2.1, out.2.2.1) := by
+    refine kept_grown (fun _ m => by dsimp only; rw [op]; exact m) fun j c h => ?_
     dsimp only
-    split at h
-    · rw [ite_eq_left ‹_›]
-      split at its
-      · obtain ⟨padded, it, res, here, cs, rep, eq⟩ := its
-        rw [eq]
-        obtain ⟨old, at_, w⟩ := h
-        exact set_kept here (fun w => w.reported rep) ⟨old, padded_kept res at_, w⟩
-      · rw [its]; exact h
-    · rw [ite_eq_right ‹_›, op]; exact h
+    split at its
+    · obtain ⟨padded, it, res, here, cs, rep, eq⟩ := its
+      rw [eq]
+      obtain ⟨old, at_, w⟩ := h
+      exact set_kept here (fun w => w.reported rep) ⟨old, padded_kept res at_, w⟩
+    · rw [its]; exact h
   exact ⟨kept.trans last, Owed.kept (a := mid) (b := (out.2.1, out.2.2.1)) ⟨s, r, names, selected, triggered, named, all⟩ last⟩
 
-theorem mark_step {per i step bad xs bad' ys ops} (h : WriterMarkOf per i step bad xs bad' ys) : Kept per (ops, xs) (ops, ys) := by
+theorem mark_step {per i step bad xs bad' ys ops} (h : WriterMarkOf per i step bad xs bad' ys) : Kept (ops, xs) (ops, ys) := by
   unfold WriterMarkOf at h
-  intro j c w
-  unfold Checks at w ⊢
-  cases step <;> cases per <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h w ⊢
-  case true.true =>
-    obtain ⟨padded, it, res, here, eq, _⟩ := h
-    obtain ⟨old, at_, w⟩ := w
-    rw [eq]; exact set_kept here id ⟨old, padded_kept res at_, w⟩
-  case false.true => rw [h.1]; exact w
-  all_goals exact w
+  refine kept_grown (fun _ => id) fun j c w => ?_
+  dsimp only at w ⊢
+  split at h
+  · split at h
+    · obtain ⟨padded, it, res, here, eq, _⟩ := h
+      obtain ⟨old, at_, w⟩ := w
+      rw [eq]; exact set_kept here id ⟨old, padded_kept res at_, w⟩
+    · rw [h.1]; exact w
+  · rw [h.1]; exact w
 
 theorem writer_loop {m d} {w : descriptor.Writer} {aliases count i st bad} {out : WriterOutput} (h : WriterLoopOf m d w aliases count i st bad out) :
-    Kept w.binding.per_item st.1 (out.2.1, out.2.2.1) ∧ ∀ j : Std.Usize, i ≤ j.val → j.val < count → Owed m d w aliases j out.2.1.val out.2.2.1.val := by
+    Kept st.1 (out.2.1, out.2.2.1) ∧ ∀ j : Std.Usize, i ≤ j.val → j.val < count → Owed m d w aliases j out.2.1.val out.2.2.1.val := by
   induction h with
   | done le => exact ⟨.refl, fun j a b => by omega⟩
   | @step ci sels sb op1 it1 sels1 bad bad2 it2 out i lt one mark _ ih =>
@@ -225,28 +228,27 @@ theorem final_same {m d defect xs part initial} {out : ItemVector × Bool} (h : 
   have new := List.getElem?_eq_getElem lt'
   exact ⟨_, new, (h.items ⟨j, Nat.lt_trans lt' out.1.bound⟩ it _ at_ new).checks⟩
 
+/-- What the checks were bound to stays in the finished plan, unless the batch names no request at all. -/
+theorem finished {m d aliases plan} (h : FullPlan d m aliases plan) : ∃ (first : ChecksAndItems) (out : WriterOutput), ReqLoopOf m d aliases first ∧
+    WriterAppliedOf m d aliases first out ∧ (∀ c, Within c out.2.1.val → Within c plan.operation.val) ∧ (¬ IsEmptyBatch m d → Kept (out.2.1, out.2.2.1) (plan.operation, plan.items)) := by
+  obtain ⟨first, out, op2, items2, items3, items4, blank, parent, part, items5, invalid, target, allow, validate, collected, applied, _, _, ops, reserved, named, split_, _, _, final, _, rfl⟩ := h
+  have call (c) (m : Within c out.2.1.val) : Within c op2.val := by
+    rcases ops with ⟨_, rep⟩ | ⟨_, e⟩
+    · exact m.reported rep
+    · rw [e]; exact m
+  refine ⟨first, out, collected, applied, call, fun some_item => kept_grown call fun j c ⟨it, at_, k⟩ => ?_⟩
+  rw [ite_eq_right some_item] at split_
+  obtain ⟨it', at', e⟩ := ((reserved_same reserved).trans (addresses_same named)).trans (split_.1 ▸ final_same final) j it at_
+  exact ⟨it', at', e ▸ k⟩
+
 /-- **Every guard on a written field is in the plan**, as a check on the target of its own request. -/
 theorem plan_owed {m d aliases plan} {w : descriptor.Writer} (writes : d.writer = some w) (some_item : ¬ IsEmptyBatch m d) (h : FullPlan d m aliases plan) :
     ∃ count, WriterCountOf m d w count ∧ ∀ i : Std.Usize, i.val < count.val → Owed m d w aliases i plan.operation.val plan.items.val := by
-  obtain ⟨first, out, op2, items2, items3, items4, blank, parent, part, items5, invalid, target, allow, validate, _, applied, _, _, ops, reserved, named, split_, _, _, final, _, rfl⟩ := h
+  obtain ⟨first, out, _, applied, _, kept⟩ := finished h
   unfold WriterAppliedOf at applied
   rw [writes] at applied
   obtain ⟨count, counted, loop⟩ := applied
-  refine ⟨count, counted, fun i lt => ?_⟩
-  refine Owed.kept (a := (out.2.1, out.2.2.1)) (b := (op2, items5)) ((writer_loop loop).2 i (Nat.zero_le _) lt) fun j c h => ?_
-  rw [ite_eq_right some_item] at split_
-  have same := ((reserved_same reserved).trans (addresses_same named)).trans (split_.1 ▸ final_same final)
-  unfold Checks at h ⊢
-  dsimp only at h ⊢
-  split at h
-  · rw [ite_eq_left ‹_›]
-    obtain ⟨it, at_, k⟩ := h
-    obtain ⟨it', at', e⟩ := same j it at_
-    exact ⟨it', at', e ▸ k⟩
-  · rw [ite_eq_right ‹_›]
-    rcases ops with ⟨_, rep⟩ | ⟨_, e⟩
-    · exact h.reported rep
-    · rw [e]; exact h
+  exact ⟨count, counted, fun i lt => ((writer_loop loop).2 i (Nat.zero_le _) lt).kept (a := (out.2.1, out.2.2.1)) (b := (plan.operation, plan.items)) (kept some_item)⟩
 
 /-! ## From a field to its guard -/
 

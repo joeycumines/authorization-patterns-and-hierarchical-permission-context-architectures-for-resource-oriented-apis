@@ -132,6 +132,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
+| `Pin::authorize_with_aliases`, then `Pending::resume` to a release | §4.3 | `Released.release_proven`: a call is released only when each permission its method declares for that request was granted, on the rules alone or on evidence given for this call, and so was each guard and each name to be listed. `Released.life_proven` says the same of every call in a service's life, under the policy current when it arrived. `PlanRequires.plan_requires` is the step from a declared permission to a check. See [what the theorems assume](#what-the-theorems-assume) | `ReleasedCall`, `ReleasedRun`, `PlanRequires` | `ServerFlowCheck`, `SuiteReadCheck`, `PartialBatchCheck` |
 | `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. The method must have a writer; see [what the theorems assume](#what-the-theorems-assume) | `GuardsEnforced` | `WellKnownCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
@@ -147,7 +148,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck`, `RefusalsCheck` |
 | `Name`, `Pattern`, `Region` | §3.1, §3.4 | `NameParse.exact_result`, `Hierarchy.pattern_reaches_iff_realizes`, `Region.covers_true_iff` | `NameParse`, `Pattern`, `Region` | `NameBoundaryCheck`, `PublicValuesCheck` |
 | a service and its clients, over any sequence of events | §1.1, §1.4, §3.8, §4.4 | `Lifetime.deployment_exact`, `Lifetime.asked_heard` | `Lifetime`, `AdviceInformed` | `WalkthroughCheck` |
-| accessors, builders, status constructors | | `PublicViews`, `Construction`, `Handler` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |
+| accessors, builders and status constructors, one theorem for each type, such as | | `PublicViews.method`, `PublicViews.grant_builders`, `Construction.caller`, `Construction.permit`, `Handler.status_views`, `Handler.observable` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |
 
 `WalkthroughCheck.lean` follows §4.6 on both sides: a root query, an offered
 update, a revocation, the refusal and the refresh. [Suite.md](Suite.md)
@@ -192,6 +193,12 @@ of all three targets.
   lists, or when the profile is Grant-Shaped and no rule scope over the place
   is allowed throughout. A client also defers a wildcard whose rows only the server can
   filter.
+- `release_proven` and `life_proven` let one thing through without its permission: an idempotent
+  delete whose resource is not there. The caller may learn that it is missing, and
+  nothing is changed. In a partial batch they speak of the requests not reported as
+  failed. Permissions declared for each request are stated for a batch field that
+  is not empty; a batch without a request is never released. When the handler or the
+  deployment decides a method's permissions, they say only that the host answered yes.
 - `guarded_write` speaks of methods that have a writer. Interpretation attaches
   one to an RPC with permissions when its name, request and response are those of
   a standard Create or Update of a resource. That step is stated in
