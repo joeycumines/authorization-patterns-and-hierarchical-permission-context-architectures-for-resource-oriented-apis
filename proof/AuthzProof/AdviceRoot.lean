@@ -131,17 +131,10 @@ theorem push_region (rs : Vec domain.Region) (c : domain.Region) (neat : ∀ r �
 def AllRegions (h : List client.Frame) : List domain.Region := (Contexts h).flatMap fun c => c.claims.val.map (·.region)
 
 theorem regions_room {h : List client.Frame} (clean : Clean h) : (AllRegions h).length + 1 < UScalarTy.Usize.size := by
-  have big := clean.many
-  suffices ∀ cs : List client.Projected, (∀ c ∈ cs, c.claims.val.length ≤ 8192) →
-      (cs.flatMap fun c => c.claims.val.map (·.region)).length ≤ cs.length * 8192 by
-    have := this _ clean.few; unfold AllRegions; omega
-  intro cs few
-  induction cs with
-  | nil => simp
-  | cons c cs ih =>
-    have := few c List.mem_cons_self
-    have := ih fun c m => few c (List.mem_cons_of_mem _ m)
-    simp only [List.flatMap_cons, List.length_append, List.length_map, List.length_cons]; omega
+  have held := clean.held
+  have cap : Storage.userEnd + 1 < UScalarTy.Usize.size := by decide
+  have same : (AllRegions h).length = (Claims h).length := by simp [AllRegions, Claims, List.length_flatMap]
+  unfold InMemory at held; omega
 
 theorem Says.region {P h t f key k} (s : Says P h t f key k) : k.region ∈ AllRegions h := by
   obtain ⟨_, fr, c, _, e, e', _, m, _⟩ := s

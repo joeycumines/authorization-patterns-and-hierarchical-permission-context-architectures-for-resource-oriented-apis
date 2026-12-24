@@ -645,7 +645,7 @@ theorem offer_agrees {world : World} (coherent : Coherent world) (cat : descript
     (events : List ClientDecoded.Event) (faithful : Faithful world cat events) :
     ∃ inputs initial, List.Forall₂ ClientDecoded.Decodes events inputs ∧ client.Client.new cat session retention = .ok initial ∧
       ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes ClientHistory.call) start inputs outputs last ∧
-        ∀ (now : freshness.Timestamp) (maximum : context.Profile) (call : request.Call) (i : Installation) (s : server.Server)
+        (InMemory last.history.val → ∀ (now : freshness.Timestamp) (maximum : context.Profile) (call : request.Call) (i : Installation) (s : server.Server)
           (caller : server.Caller) (revision : Str) (pin : server.Pin),
           Current i s → Invocation s caller → server.Server.pin s caller revision = .ok (.Ok pin) → CallInput i call (Vec.new _) →
           Unchanged world ⟨last.catalog, last.history, now, maximum⟩ s pin.authority →
@@ -653,12 +653,12 @@ theorem offer_agrees {world : World} (coherent : Coherent world) (cat : descript
             server.point.Pin.authorize_with_aliases pin call (Vec.new _) = .ok reply ∧
             (∀ o, offer = .Ok o → Agrees last.catalog call Hintless.Plainly (Vec.new _) s pin.authority reply o) ∧
             ∀ m ∈ last.catalog.methods.val, ∀ p q, FullBodyUnder JsonBody last.catalog m call Hintless.Plainly (some p) →
-              FullBody JsonBody last.catalog m call (Vec.new _) (some q) → p = q ∧ ∀ it ∈ p.items.val, Known it := by
+              FullBody JsonBody last.catalog m call (Vec.new _) (some q) → p = q ∧ ∀ it ∈ p.items.val, Known it) := by
   obtain ⟨inputs, initial, read, run, rest⟩ := delivered_offer coherent cat session retention events faithful
   refine ⟨inputs, initial, read, run, fun start eq => ?_⟩
   obtain ⟨outputs, last, trace, known, serve⟩ := rest start eq
-  refine ⟨outputs, last, trace, fun now maximum call i s caller revision pin current inv pinned input same => ?_⟩
-  obtain ⟨offer, went, _, kept⟩ := serve now maximum call caller.credential
+  refine ⟨outputs, last, trace, fun room now maximum call i s caller revision pin current inv pinned input same => ?_⟩
+  obtain ⟨offer, went, _, kept⟩ := serve room now maximum call caller.credential
   obtain ⟨reply, answer, agrees⟩ := pinned_agrees (c := ⟨last.catalog, last.history, now, maximum⟩) known current inv pinned input same (no_aliases _) (plain_judged known call)
   exact ⟨offer, reply, went, answer, fun o e => agrees o (kept o e), fun m mem p q => plain_same known mem⟩
 
@@ -669,7 +669,7 @@ theorem hinted_agrees {world : World} (coherent : Coherent world) (cat : descrip
     (events : List ClientDecoded.Event) (faithful : Faithful world cat events) :
     ∃ inputs initial, List.Forall₂ ClientDecoded.Decodes events inputs ∧ client.Client.new cat session retention = .ok initial ∧
       ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes ClientHistory.call) start inputs outputs last ∧
-        ∀ (now : freshness.Timestamp) (maximum : context.Profile) (call : request.Call) (i : Installation) (s : server.Server)
+        (InMemory last.history.val → ∀ (now : freshness.Timestamp) (maximum : context.Profile) (call : request.Call) (i : Installation) (s : server.Server)
           (caller : server.Caller) (revision : Str) (pin : server.Pin) (hints : Slice alias.AliasHint) (aliases : Mappings),
           Current i s → Invocation s caller → server.Server.pin s caller revision = .ok (.Ok pin) → CallInput i call aliases →
           Unchanged world ⟨last.catalog, last.history, now, maximum⟩ s pin.authority →
@@ -678,12 +678,12 @@ theorem hinted_agrees {world : World} (coherent : Coherent world) (cat : descrip
             request.bind_with_aliases last.catalog m call (.Advisory hints) = .ok (.Ok p) → Breadth (AllChecks p) < UScalarTy.Usize.size) →
           ∃ offer reply, client.Advice.offer_with_aliases ⟨last.catalog, last.history, now, maximum⟩ call caller.credential hints = .ok offer ∧
             server.point.Pin.authorize_with_aliases pin call aliases = .ok reply ∧
-            ∀ o, offer = .Ok o → Agrees last.catalog call (.Advisory hints) aliases s pin.authority reply o := by
+            ∀ o, offer = .Ok o → Agrees last.catalog call (.Advisory hints) aliases s pin.authority reply o) := by
   obtain ⟨inputs, initial, read, run, rest⟩ := delivered_state cat session retention events faithful
   refine ⟨inputs, initial, read, run, fun start eq => ?_⟩
   obtain ⟨outputs, last, trace, held⟩ := rest start eq
-  refine ⟨outputs, last, trace, fun now maximum call i s caller revision pin hints aliases current inv pinned input same valid targets agree fits => ?_⟩
-  obtain ⟨offer, went, _, kept⟩ := delivered_hints coherent held now maximum call caller.credential hints targets fits
+  refine ⟨outputs, last, trace, fun room now maximum call i s caller revision pin hints aliases current inv pinned input same valid targets agree fits => ?_⟩
+  obtain ⟨offer, went, _, kept⟩ := delivered_hints coherent held room now maximum call caller.credential hints targets fits
   obtain ⟨reply, answer, agrees⟩ := pinned_agrees (c := ⟨last.catalog, last.history, now, maximum⟩) held.known current inv pinned input same valid
     (hinted_judged held.known targets input.targets agree)
   exact ⟨offer, reply, went, answer, fun o e => agrees o (kept o e)⟩

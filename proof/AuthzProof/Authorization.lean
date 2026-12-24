@@ -141,6 +141,13 @@ def Continues (i : Installation) : Event → Prop
   | .point pin _ => Reusable i pin
   | _ => True
 
+theorem Continues.of_live {i} {e : Event} (h : Live i e) : Continues i e := by
+  cases e with
+  | published | refused => trivial
+  | immediate => exact settles h
+  | rpc => exact ⟨.of_held h.1, settles h.2⟩
+  | point => exact Reusable.of_held h
+
 /-- A point check that waits for facts is finished by any observation in exactly one way. -/
 theorem point_finished (read : server.point.PointRead) (seen : server.Observation) :
     ∃ answer, server.point.PointRead.finish read seen = .ok answer ∧
@@ -166,14 +173,7 @@ theorem service_exact {i : Installation} (policy : PolicyInput i.policy)
   have current := Boots.current policy live ((only _).mpr same.symm)
   refine ⟨current, fun events supplied => ?_⟩
   obtain ⟨results, last, exec, ends, all, law⟩ := history current events supplied.presented
-  refine ⟨results, last, exec, fun ys t => (law ys t).2, ends, fun out mem => ⟨(all out mem).1, ?_⟩⟩
-  have ready := (all out mem).2
-  cases shape : out.1 <;> rw [shape] at ready
-  · trivial
-  · exact settles ready
-  · trivial
-  · exact ⟨.of_held ready.1, settles ready.2⟩
-  · exact Reusable.of_held ready
+  exact ⟨results, last, exec, fun ys t => (law ys t).2, ends, fun out mem => ⟨(all out mem).1, .of_live (all out mem).2⟩⟩
 
 #print axioms authorize_exact
 #print axioms service_exact

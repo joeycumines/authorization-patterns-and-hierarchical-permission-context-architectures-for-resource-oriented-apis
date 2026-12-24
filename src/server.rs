@@ -530,6 +530,11 @@ enum ReadKind {
 }
 
 /// Effects permitted only by a [`Ready`] result. The host performs them.
+///
+/// The library asks the host about a collision before it releases a Create, a
+/// BatchCreate or a single Move. A custom method with several destinations, or
+/// one that moves a batch, has all of its permissions checked, but its handler
+/// must check each destination name and answer a collision as §4.3 requires.
 #[derive(Clone)]
 pub enum Effect {
     NoChange,

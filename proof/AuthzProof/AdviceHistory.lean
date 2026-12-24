@@ -1,6 +1,7 @@
 module
 public import AuthzProof.ClientExpand
 public import AuthzProof.ClientHistory
+public import AuthzProof.Storage
 
 /-! §4.4. What a client's history says about a place: the snapshot that wins
     there, the newest context at each anchor of that snapshot, and the claims
@@ -145,13 +146,14 @@ structure Gathered (h : List client.Frame) (t : Str) (f : client.AnchorFilter) (
     ∀ q, S q → Sits h t f q p → q = (a.val, b.val) ∨ Ahead (a.val, b.val) q
   sizes : out.length = anchors.length
   distinct : (anchors.map (·.path)).Nodup
+  once : out.Nodup
 
 theorem Gathered.start {h t f} : Gathered h t f (fun _ => False) [] [] :=
-  ⟨by simp, by simp, rfl, by simp⟩
+  ⟨by simp, by simp, rfl, by simp, .nil⟩
 
 theorem Gathered.congr {h t f S S' as out} (g : Gathered h t f S as out) (e : ∀ q p, Sits h t f q p → (S q ↔ S' q)) :
     Gathered h t f S' as out := by
-  refine ⟨fun p => (g.names p).trans (exists_congr fun q => and_congr_left (e q p)), fun a b => (g.kept a b).trans ?_, g.sizes, g.distinct⟩
+  refine ⟨fun p => (g.names p).trans (exists_congr fun q => and_congr_left (e q p)), fun a b => (g.kept a b).trans ?_, g.sizes, g.distinct, g.once⟩
   constructor
   · rintro ⟨s, p, sit, first⟩; exact ⟨(e _ _ sit).mp s, p, sit, fun q m k => first q ((e _ _ k).mpr m) k⟩
   · rintro ⟨s, p, sit, first⟩; exact ⟨(e _ _ sit).mpr s, p, sit, fun q m k => first q ((e _ _ k).mp m) k⟩
@@ -159,7 +161,7 @@ theorem Gathered.congr {h t f S S' as out} (g : Gathered h t f S as out) (e : �
 /-- One more position, behind everything looked at so far, that sits nowhere new. -/
 theorem Gathered.skip {h t f S as out} {n : Nat × Nat} (g : Gathered h t f S as out) (last : ∀ q, S q → Ahead q n)
     (old : ∀ p, Sits h t f n p → p ∈ as.map (·.path)) : Gathered h t f (fun q => S q ∨ q = n) as out := by
-  refine ⟨fun p => (g.names p).trans ⟨fun ⟨q, s, k⟩ => ⟨q, .inl s, k⟩, ?_⟩, fun a b => (g.kept a b).trans ⟨?_, ?_⟩, g.sizes, g.distinct⟩
+  refine ⟨fun p => (g.names p).trans ⟨fun ⟨q, s, k⟩ => ⟨q, .inl s, k⟩, ?_⟩, fun a b => (g.kept a b).trans ⟨?_, ?_⟩, g.sizes, g.distinct, g.once⟩
   · rintro ⟨q, s | rfl, k⟩
     · exact ⟨q, s, k⟩
     · exact (g.names p).mp (old p k)
@@ -177,7 +179,7 @@ theorem Gathered.skip {h t f S as out} {n : Nat × Nat} (g : Gathered h t f S as
 theorem Gathered.add {h t f S as out} {i c : Std.Usize} {a : name.Name} (g : Gathered h t f S as out)
     (last : ∀ q, S q → Ahead q (i.val, c.val)) (sits : Sits h t f (i.val, c.val) a.path) (fresh : a.path ∉ as.map (·.path)) :
     Gathered h t f (fun q => S q ∨ q = (i.val, c.val)) (as ++ [a]) (out ++ [(i, c)]) := by
-  refine ⟨fun p => ?_, fun x y => ?_, by simp [g.sizes], ?_⟩
+  refine ⟨fun p => ?_, fun x y => ?_, by simp [g.sizes], ?_, List.nodup_append.mpr ⟨g.once, by simp, ?_⟩⟩
   · rw [List.map_append, List.mem_append, g.names]
     constructor
     · rintro (⟨q, s, k⟩ | m)
@@ -198,6 +200,8 @@ theorem Gathered.add {h t f S as out} {i c : Std.Usize} {a : name.Name} (g : Gat
         exact .inr (by rw [UScalar.val_inj e1, UScalar.val_inj e2])
   · rw [List.map_append, List.nodup_append]
     exact ⟨g.distinct, by simp, by rintro x mx y my rfl; cases List.mem_singleton.mp my; exact fresh mx⟩
+  · rintro x mx y my rfl; cases List.mem_singleton.mp my
+    exact (last _ ((g.kept i c).mp mx).1).asymm (last _ ((g.kept i c).mp mx).1)
 
 /-- Every context of every reply. -/
 def Contexts (h : List client.Frame) : List client.Projected := h.flatMap (·.contexts.val)
@@ -304,13 +308,13 @@ def Newest (h : List client.Frame) (t : Str) (f : client.AnchorFilter) (q : Nat 
 
 theorem latest_contexts (h : Slice client.Frame) (t : Str) (f : client.AnchorFilter) (room : Holdable h.val)
     (many : (Contexts h.val).length + 1 < UScalarTy.Usize.size) :
-    ∃ out, client.latest_contexts h t f = .ok out ∧ out.val.length ≤ (Contexts h.val).length ∧
+    ∃ out, client.latest_contexts h t f = .ok out ∧ (out.val.length ≤ (Contexts h.val).length ∧ out.val.Nodup) ∧
       ∀ a b : Std.Usize, (a, b) ∈ out.val ↔ Newest h.val t f (a.val, b.val) := by
   unfold client.latest_contexts client.latest_contexts_loop
   refine total (loop_total (body := fun s : Vec name.Name × Vec (Std.Usize × Std.Usize) × Std.Usize =>
       client.latest_contexts_loop.body h t f s.1 s.2.1 s.2.2)
     (fun s => s.2.2.val ≤ h.val.length ∧ Gathered h.val t f (fun q => s.2.2.val ≤ q.1) s.1.val s.2.1.val) (fun s => s.2.2.val)
-    (fun out => out.val.length ≤ (Contexts h.val).length ∧ ∀ a b : Std.Usize, (a, b) ∈ out.val ↔ Newest h.val t f (a.val, b.val))
+    (fun out => (out.val.length ≤ (Contexts h.val).length ∧ out.val.Nodup) ∧ ∀ a b : Std.Usize, (a, b) ∈ out.val ↔ Newest h.val t f (a.val, b.val))
     ?_ (Vec.new _, Vec.new _, Slice.len h) ⟨by simp, Gathered.start.congr fun q p k => ?_⟩
     (by change (Slice.len h).val < UScalarTy.Usize.size - (Slice.len h).val; rw [Slice.len_val]; omega)) trivial
   case refine_2 =>
@@ -325,7 +329,7 @@ theorem latest_contexts (h : Slice client.Frame) (t : Str) (f : client.AnchorFil
   by_cases pos : i > (⟨0, by decide⟩ : Std.Usize)
   case neg =>
     have zero : i.val = 0 := Nat.eq_zero_of_not_pos pos
-    refine ⟨.done out, by rw [ite_eq_right pos], by have := g.small; have := g.sizes; omega, fun a b => (g.kept a b).trans ?_⟩
+    refine ⟨.done out, by rw [ite_eq_right pos], ⟨by have := g.small; have := g.sizes; omega, g.once⟩, fun a b => (g.kept a b).trans ?_⟩
     simp [zero, Newest]
   have pos' : 0 < i.val := pos
   have lt : i.val - 1 < h.val.length := by omega
@@ -339,12 +343,18 @@ theorem latest_contexts (h : Slice client.Frame) (t : Str) (f : client.AnchorFil
 
 /-! ## The claims they make -/
 
-/-- No reply holds more claims in a context than a client accepts, and every region is parsed. -/
+/-- Every claim of every context of every reply. -/
+def Claims (h : List client.Frame) : List client.Claim := (Contexts h).flatMap (·.claims.val)
+
+/-- The claims a client holds are distinct live objects, so there are fewer than there are user addresses. -/
+def InMemory (h : List client.Frame) : Prop := (Claims h).length ≤ Storage.userEnd
+
+/-- What it takes to search a history: its claims fit in memory, and every region is parsed. -/
 structure Clean (h : List client.Frame) : Prop where
-  few : ∀ c ∈ Contexts h, c.claims.val.length ≤ 8192
+  held : InMemory h
   neat : ∀ c ∈ Contexts h, ∀ k ∈ c.claims.val, Neat k.region
   anchors : ∀ c ∈ Contexts h, Canonical c.anchor
-  many : (Contexts h).length * 8193 + 1 < UScalarTy.Usize.size
+  many : (Contexts h).length + 1 < UScalarTy.Usize.size
   replies : Holdable h
 
 /-- A reply still counts as proof: it has not expired and is within the profile asked for. -/
@@ -404,10 +414,98 @@ theorem claims_in_context (c : client.Projected) (key : Str) (out : Vec client.C
     refine ⟨.done _, rfl, by omega, ?_⟩
     rwa [List.take_of_length_le (by omega)] at mem
 
+/-- How many claims the context at this position makes. -/
+def Weight (h : List client.Frame) (q : Nat × Nat) : Nat :=
+  ((h[q.1]?.bind fun fr => fr.contexts.val[q.2]?).map (·.claims.val.length)).getD 0
+
+private def later : Nat → Option Nat
+  | 0 => none
+  | j + 1 => some j
+
+private theorem later_once {js : List Nat} (once : js.Nodup) : (js.filterMap later).Nodup := by
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_filterMap]
+  refine (List.nodup_iff_pairwise_ne.mp once).imp fun {i j} ne a ha b hb e => ne ?_
+  cases i with
+  | zero => cases ha
+  | succ i => cases j with
+    | zero => cases hb
+    | succ j => cases ha; cases hb; rw [e]
+
+private theorem weigh_one {α : Type} (f : α → Nat) (xs : List α) : ∀ {js : List Nat}, js.Nodup →
+    (js.map fun j => (xs[j]?.map f).getD 0).sum ≤ (xs.map f).sum := by
+  induction xs with
+  | nil =>
+    intro js _
+    have : (js.map fun j => ((([] : List α)[j]?).map f).getD 0) = js.map fun _ => 0 := List.map_congr_left fun j _ => by simp
+    rw [this]; simp
+  | cons x xs ih =>
+    intro js once
+    have split : (js.map fun j => (((x :: xs)[j]?).map f).getD 0).sum =
+        js.count 0 * f x + ((js.filterMap later).map fun j => (xs[j]?.map f).getD 0).sum := by
+      clear once
+      induction js with
+      | nil => simp
+      | cons j js more =>
+        cases j with
+        | zero =>
+          rw [List.filterMap_cons_none rfl, List.map_cons, List.sum_cons, more, List.count_cons_self, Nat.add_mul, Nat.one_mul]
+          simp only [List.getElem?_cons_zero, Option.map_some, Option.getD_some]; omega
+        | succ j =>
+          rw [List.filterMap_cons_some (f := later) (a := j + 1) (b := j) rfl, List.map_cons, List.sum_cons, more, List.count_cons_of_ne (by omega),
+            List.map_cons, List.sum_cons, List.getElem?_cons_succ]
+          omega
+    have one := Nat.mul_le_mul_right (f x) (List.nodup_iff_count.mp once 0)
+    have rest := ih (later_once once)
+    rw [split, List.map_cons, List.sum_cons]
+    omega
+
+/-- Different positions make different claims, so together they make no more than are held. -/
+theorem weight_held (h : List client.Frame) {qs : List (Nat × Nat)} (once : qs.Nodup) : (qs.map (Weight h)).sum ≤ (Claims h).length := by
+  induction h generalizing qs with
+  | nil =>
+    have : qs.map (Weight []) = qs.map fun _ => 0 := List.map_congr_left fun q _ => by simp [Weight]
+    rw [this]; simp
+  | cons fr h ih =>
+    have total : (Claims (fr :: h)).length = (fr.contexts.val.map (·.claims.val.length)).sum + (Claims h).length := by
+      simp [Claims, Contexts, List.length_flatMap]
+    let now := qs.filter (·.1 = 0)
+    let later := qs.filter fun q => ¬ q.1 = 0
+    have halves : (qs.map (Weight (fr :: h))).sum = (now.map (Weight (fr :: h))).sum + (later.map (Weight (fr :: h))).sum := by
+      clear once total
+      induction qs with
+      | nil => rfl
+      | cons q qs jh =>
+        simp only [now, later] at jh ⊢
+        by_cases z : q.1 = 0 <;> simp [z, jh] <;> omega
+    have first : (now.map (Weight (fr :: h))).sum ≤ (fr.contexts.val.map (·.claims.val.length)).sum := by
+      have alone : (now.map (·.2)).Nodup := List.Nodup.map_on (fun a ma b mb e => by
+        have za := of_decide_eq_true (List.mem_filter.mp ma).2; have zb := of_decide_eq_true (List.mem_filter.mp mb).2
+        exact Prod.ext (za.trans zb.symm) e) (once.filter _)
+      refine Nat.le_trans (Nat.le_of_eq ?_) (weigh_one (·.claims.val.length) fr.contexts.val alone)
+      rw [List.map_map]
+      congr 1
+      refine List.map_congr_left fun q m => ?_
+      have z := of_decide_eq_true (List.mem_filter.mp m).2
+      simp [Weight, z]
+    have rest : (later.map (Weight (fr :: h))).sum ≤ (Claims h).length := by
+      have alone : (later.map fun q => (q.1 - 1, q.2)).Nodup := List.Nodup.map_on (fun a ma b mb e => by
+        have za := of_decide_eq_true (List.mem_filter.mp ma).2; have zb := of_decide_eq_true (List.mem_filter.mp mb).2
+        obtain ⟨e1, e2⟩ := Prod.mk.inj e
+        exact Prod.ext (by omega) e2) (once.filter _)
+      refine Nat.le_trans (Nat.le_of_eq ?_) (ih alone)
+      rw [List.map_map]
+      congr 1
+      refine List.map_congr_left fun q m => ?_
+      have z := of_decide_eq_true (List.mem_filter.mp m).2
+      obtain ⟨a, b⟩ := q
+      obtain ⟨a, rfl⟩ := Nat.exists_eq_succ_of_ne_zero z
+      simp [Weight]
+    omega
+
 /-- Both searches walk the same positions; one of them passes over some replies. -/
 private theorem claims_at {body : Vec client.Claim → Std.Usize → Result (ControlFlow (Vec client.Claim × Std.Usize) (Vec client.Claim))}
     {h : Slice client.Frame} (clean : Clean h.val) {t f key} (P : client.Frame → Prop) (latest : Slice (Std.Usize × Std.Usize))
-    (size : latest.val.length ≤ (Contexts h.val).length) (found : ∀ a b : Std.Usize, (a, b) ∈ latest.val ↔ Newest h.val t f (a.val, b.val))
+    (size : latest.val.length ≤ (Contexts h.val).length ∧ latest.val.Nodup) (found : ∀ a b : Std.Usize, (a, b) ∈ latest.val ↔ Newest h.val t f (a.val, b.val))
     (stop : ∀ out i, ¬ i < Slice.len latest → body out i = .ok (.done out))
     (turn : ∀ (out : Vec client.Claim) (i a b : Std.Usize) (fr : client.Frame) (c : client.Projected) (r : Vec client.Claim), i < Slice.len latest →
       Slice.index_usize latest i = .ok (a, b) → Slice.index_usize h a = .ok fr → fr.contexts.val[b.val]? = some c →
@@ -416,13 +514,18 @@ private theorem claims_at {body : Vec client.Claim → Std.Usize → Result (Con
       (¬ P fr ∧ body out i = (i + (⟨1, by decide⟩ : Std.Usize)) >>= fun j => .ok (.cont (out, j)))) :
     ∃ r, loop (fun s : Vec client.Claim × Std.Usize => body s.1 s.2) (Vec.new _, ⟨0, by decide⟩) = .ok r ∧
       ∀ k, k ∈ r.val ↔ Says P h.val t f key k := by
-  have wide := clean.many
+  have wide := clean.held
+  unfold InMemory at wide
+  have cap : Storage.userEnd + 1 < UScalarTy.Usize.size := by decide
   have fits := latest.bound
+  let Spent (i : Nat) : Nat := (((latest.val.take i).map fun q => (q.1.val, q.2.val)).map (Weight h.val)).sum
+  have within (i) : Spent i ≤ (Claims h.val).length := weight_held _ (List.Nodup.map (fun a b e => by
+    obtain ⟨e1, e2⟩ := Prod.mk.inj e; exact Prod.ext (UScalar.val_inj e1) (UScalar.val_inj e2)) (size.2.sublist (List.take_sublist _ _)))
   let Here (i : Nat) (k : client.Claim) : Prop := ∃ (a b : Std.Usize) (fr : client.Frame) (c : client.Projected), (a, b) ∈ latest.val.take i ∧ h.val[a.val]? = some fr ∧
     fr.contexts.val[b.val]? = some c ∧ P fr ∧ k ∈ c.claims.val ∧ k.key = key
   refine total (loop_total (body := fun s : Vec client.Claim × Std.Usize => body s.1 s.2)
-    (fun s => s.2.val ≤ latest.val.length ∧ s.1.val.length ≤ s.2.val * 8192 ∧ ∀ k, k ∈ s.1.val ↔ Here s.2.val k)
-    (fun s => latest.val.length - s.2.val) _ ?_ (Vec.new _, ⟨0, by decide⟩) ⟨Nat.zero_le _, by simp, by simp [Here]⟩
+    (fun s => s.2.val ≤ latest.val.length ∧ s.1.val.length ≤ Spent s.2.val ∧ ∀ k, k ∈ s.1.val ↔ Here s.2.val k)
+    (fun s => latest.val.length - s.2.val) _ ?_ (Vec.new _, ⟨0, by decide⟩) ⟨Nat.zero_le _, by simp [Spent], by simp [Here]⟩
     (by change latest.val.length - 0 < UScalarTy.Usize.size - 0; omega)) trivial
   rintro ⟨out, i⟩ ⟨le, grown, mem⟩
   dsimp only at le grown mem
@@ -439,7 +542,10 @@ private theorem claims_at {body : Vec client.Claim → Std.Usize → Result (Con
     have inside := (List.getElem?_eq_some_iff.mp e1)
     have get : Slice.index_usize h a = .ok fr := by rw [Slice.index_usize_of_lt h a inside.1, inside.2]
     have own : c ∈ Contexts h.val := List.mem_flatMap.mpr ⟨fr, List.mem_of_getElem? e1, List.mem_of_getElem? e2⟩
-    have few := clean.few c own
+    have more : Spent (i.val + 1) = Spent i.val + c.claims.val.length := by
+      simp only [Spent, split, List.map_append, List.sum_append, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero]
+      simp [Weight, e1, e2]
+    have bound := within (i.val + 1)
     have room : out.val.length + c.claims.val.length + 1 < UScalarTy.Usize.size := by omega
     obtain ⟨r, run, len, law⟩ := claims_in_context c key out room
     have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val + 1, by omega⟩ := UScalar.add_eq_ok_iff.mpr rfl
@@ -455,7 +561,7 @@ private theorem claims_at {body : Vec client.Claim → Std.Usize → Result (Con
     rcases turn out i a b fr c r here at_ get e2 run with ⟨good, go⟩ | ⟨bad, go⟩ <;> rw [go, add, bind_ok]
     · refine ⟨.cont (_, _), rfl, ⟨by dsimp only; omega, by dsimp only; omega, fun k => ?_⟩, by dsimp only; omega⟩
       dsimp only; rw [law, mem, next]; simp [good]
-    · refine ⟨.cont (_, _), rfl, ⟨by dsimp only; omega, by dsimp only; rw [Nat.succ_mul]; exact Nat.le_add_right_of_le grown, fun k => ?_⟩, by dsimp only; omega⟩
+    · refine ⟨.cont (_, _), rfl, ⟨by dsimp only; omega, by dsimp only; omega, fun k => ?_⟩, by dsimp only; omega⟩
       dsimp only; rw [mem, next]; simp [bad]
   · have here : ¬ i < Slice.len latest := by change ¬ i.val < (Slice.len latest).val; rwa [Slice.len_val]
     refine ⟨.done _, stop out i here, fun k => (mem k).trans ?_⟩
@@ -469,7 +575,7 @@ private theorem claims_at {body : Vec client.Claim → Std.Usize → Result (Con
       exact ⟨⟨a, by omega⟩, ⟨b, by omega⟩, fr, c, (found _ _).mpr new, e1, e2, rest⟩
 
 theorem claims_for_latest {h : Slice client.Frame} (clean : Clean h.val) {t f} (key : Str) {latest : Slice (Std.Usize × Std.Usize)}
-    (size : latest.val.length ≤ (Contexts h.val).length) (found : ∀ a b : Std.Usize, (a, b) ∈ latest.val ↔ Newest h.val t f (a.val, b.val)) :
+    (size : latest.val.length ≤ (Contexts h.val).length ∧ latest.val.Nodup) (found : ∀ a b : Std.Usize, (a, b) ∈ latest.val ↔ Newest h.val t f (a.val, b.val)) :
     ∃ r, client.claims_for_latest h latest key = .ok r ∧ ∀ k, k ∈ r.val ↔ Says (fun _ => True) h.val t f key k := by
   refine claims_at clean (fun _ => True) latest size found (body := client.claims_for_latest_loop.body h latest key)
     (fun out i no => by simp only [client.claims_for_latest_loop.body, no, ↓reduceIte]) fun out i a b fr c r lt at_ get e2 run => .inl ⟨trivial, ?_⟩
@@ -491,7 +597,7 @@ theorem frame_live (fr : client.Frame) (now : freshness.Timestamp) (maximum : co
       | ScopedClaims => exact ⟨false, by simp only [Bool.false_eq_true, ↓reduceIte]; rfl, no fun h => by have := h.2 rfl; rw [e] at this; cases this⟩
 
 theorem live_claims (s : client.Advice) (clean : Clean s.history.val) {t f} (key : Str) (now : freshness.Timestamp) (maximum : context.Profile)
-    {latest : Slice (Std.Usize × Std.Usize)} (size : latest.val.length ≤ (Contexts s.history.val).length)
+    {latest : Slice (Std.Usize × Std.Usize)} (size : latest.val.length ≤ (Contexts s.history.val).length ∧ latest.val.Nodup)
     (found : ∀ a b : Std.Usize, (a, b) ∈ latest.val ↔ Newest s.history.val t f (a.val, b.val)) :
     ∃ r, client.Advice.live_claims s latest key now (some maximum) = .ok r ∧
       ∀ k, k ∈ r.val ↔ Says (Live now maximum) s.history.val t f key k := by

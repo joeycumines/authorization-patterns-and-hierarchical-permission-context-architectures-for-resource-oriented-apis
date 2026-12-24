@@ -16,6 +16,24 @@ def CreateItem (r : Resource) (ps : Vec Pattern) :=
   Pick (RootsOnly ps) (Addressed r .BatchCreate ps true .Root)
     (Addressed r .BatchCreate ps true (.Parent pb%"requests[].parent"))
 
+/-- AIP-134: an update mask is one `google.protobuf.FieldMask`. Nothing would read a mask of another type,
+    so the fields it names would be written without their guards. -/
+def IsMask (c : descriptor.schema.Column) : Prop :=
+  c.kind = ⟨11,by decide⟩ ∧ c.repeated = false ∧ c.type_name = some pb%"google.protobuf.FieldMask"
+
+def MaskRule (m : Message) : Ans Unit → Prop :=
+  ColumnNamed m pb%"update_mask" fun
+    | none => Ok ()
+    | some c => Pick (IsMask c) (Ok ()) (Refuse .InvalidMethodShape)
+
+theorem MaskRule.ok {m c} (h : MaskRule m (.Ok ()))
+    (found : Scan.Lookup (fun c => c.name.bytes.val = (pb%"update_mask" : Str).bytes.val) m.fields.val (some c)) : IsMask c := by
+  obtain ⟨_,at_,h⟩ := h
+  cases at_.unique found
+  rcases h with ⟨good,_⟩ | ⟨_,bad⟩
+  · exact good
+  · cases bad
+
 def AddressRule (s : Schema) (input : Message) (r : Resource) (op : descriptor.Standard) :
     Ans descriptor.Address → Prop :=
   match op with
@@ -27,6 +45,7 @@ def AddressRule (s : Schema) (input : Message) (r : Resource) (op : descriptor.S
     ∃ ps, Parents r.patterns ps ∧
       Then (ParentTarget s input r ps) (Addressed r op ps false) o
   | .Update =>
+    Then (MaskRule input) fun _ =>
     Then (BodyName s input r) fun path => Addressed r op r.patterns false (.Resource path)
   | .BatchGet | .BatchDelete =>
     Then (BatchNames s input r) fun items =>
@@ -41,9 +60,40 @@ def AddressRule (s : Schema) (input : Message) (r : Resource) (op : descriptor.S
         Then (ReferenceTo s child.file c r.resource_type true) fun _ => CreateItem r ps)
         (CreateItem r ps)) o
   | .BatchUpdate =>
+    Then (MaskRule input) fun _ =>
     Then (ChildRequest s input) fun child =>
+    Then (MaskRule child) fun _ =>
     Then (BodyName s child r) fun nested o =>
       ∃ path, ItemPath nested path ∧ Addressed r op r.patterns true (.Resource path) o
+
+theorem mask_rule_gives (m : Message) :
+    Gives Eq (descriptor.register.Message.check_update_mask m) (MaskRule m) := by
+  unfold descriptor.register.Message.check_update_mask MaskRule
+  refine known rfl (column_named (fun c _ => ?_))
+  cases c with
+  | none => exact ret rfl
+  | some c =>
+    unfold IsMask
+    dsimp only
+    split
+    · rename_i none_
+      rw [pick_false (by simp [none_])];exact ret rfl
+    · rename_i name typed
+      split
+      · rename_i other
+        have wrong : ¬ c.kind = ⟨11,by decide⟩ := by simpa using other
+        rw [pick_false (fun h => wrong h.1)];exact ret rfl
+      · rename_i kind
+        split
+        · rename_i many
+          rw [pick_false (by simp [many])];exact ret rfl
+        · rename_i many
+          refine known rfl (known (stringNe _ _) ?_)
+          split
+          · rename_i other
+            rw [pick_false (by simpa [typed] using fun _ _ => (by simpa using other))];exact ret rfl
+          · rename_i same
+            rw [pick_true ⟨by simpa using kind,by simpa using many,by simpa [typed] using same⟩];exact ret rfl
 
 private theorem create_item {r : Resource} {ps} (parents : Parents r.patterns ps) :
     Gives Eq (descriptor.register.batch_create_target r pb%"requests" >>= fun t => do
@@ -73,7 +123,9 @@ theorem address_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s)
   | List | Create =>
     exact bind_fact (parents_give r.patterns) fun ps _ =>
       tries (parent_target_gives linked mem r ps) (fun _ _ => ret rfl) (by passes)
-  | Update => exact tries (body_gives names mem size) (fun _ _ => ret rfl) (by passes)
+  | Update =>
+    exact tries (mask_rule_gives input) (fun _ _ =>
+      tries (body_gives names mem size) (fun _ _ => ret rfl) (by passes)) (by passes)
   | BatchGet | BatchDelete =>
     refine tries (batch_names_gives linked mem r) (fun items got => ?_) (by passes)
     rcases batch_names_result got with rfl | rfl
@@ -89,7 +141,9 @@ theorem address_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s)
       tries (reference_gives linked (linked.placed.messages child (child_mem hc)) c _ _)
         (fun _ _ => known rfl (create_item hp)) (by passes)) (by passes))
   | BatchUpdate =>
+    refine tries (mask_rule_gives input) (fun _ _ => ?_) (by passes)
     refine tries (child_gives s input) (fun child hc => ?_) (by passes)
+    refine tries (mask_rule_gives child) (fun _ _ => ?_) (by passes)
     refine tries (body_gives names (child_mem hc) size) (fun nested hn => ?_) (by passes)
     exact known rfl (known rfl (known rfl
       (bind_fact (request_path nested (body_length names (child_mem hc) size hn)) (fun _ _ => ret rfl))))
@@ -106,7 +160,10 @@ theorem address_patterns {s input r op a} (h : AddressRule s input r op (.Ok a))
   | List | Create =>
     obtain ⟨_,ps,h⟩ := h
     obtain ⟨_,_,eq⟩ := Then.ok h;cases eq;exact limit ps
-  | Update | BatchGet | BatchDelete =>
+  | Update =>
+    obtain ⟨_,_,h⟩ := Then.ok h
+    obtain ⟨_,_,eq⟩ := Then.ok h;cases eq; exact few
+  | BatchGet | BatchDelete =>
     obtain ⟨_,_,eq⟩ := Then.ok h;cases eq; exact few
   | BatchCreate =>
     obtain ⟨ps,hp,h⟩ := h
@@ -119,6 +176,8 @@ theorem address_patterns {s input r op a} (h : AddressRule s input r op (.Ok a))
       exact h
     rcases done with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact limit hp
   | BatchUpdate =>
+    obtain ⟨_,_,h⟩ := Then.ok h
+    obtain ⟨_,_,h⟩ := Then.ok h
     obtain ⟨_,_,h⟩ := Then.ok h
     obtain ⟨_,_,_,_,eq⟩ := Then.ok h;cases eq;exact few
 

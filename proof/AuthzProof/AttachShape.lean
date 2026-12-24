@@ -1,9 +1,12 @@
 module
 public import AuthzProof.DeclaredVars
+public import AuthzProof.GuardList
 
-/-! §4.2. An explicit declaration may describe a custom method which
+/-! §§4.2, 4.5. An explicit declaration may describe a custom method which
     merely resembles a standard method. Only an actual shape contributes
-    an address. Once attached, errors reading its writer are fatal. -/
+    an address. Once attached, errors reading its writer are fatal. A writer
+    recognised by its name, request and response whose address cannot be read
+    is refused when its resource has a writable guard: nothing would check it. -/
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
@@ -19,6 +22,22 @@ def AttachAddress (s : Schema) (input : Message) (r : Resource) (base : descript
     Then (ShapeWriter s input r withVars)
       (fun writer => Ok {base with address := some withVars,writer}) o
 
+def WritesFields (op : descriptor.Standard) : Prop :=
+  op = .Create ∨ op = .Update ∨ op = .BatchCreate ∨ op = .BatchUpdate
+
+/-- A standard writer whose request does not say where it writes. -/
+def Unplaced (s : Schema) (r : Resource) (op : descriptor.Standard) (base : descriptor.Method) : Ans descriptor.Method → Prop :=
+  Pick (WritesFields op)
+    (Then (WriterShape s r) fun sh => Pick (AllGuards sh.messages.val = []) (Ok base) (Refuse .InvalidMethodShape))
+    (Ok base)
+
+theorem Unplaced.kept {s r op base m} (h : Unplaced s r op base (.Ok m)) : Ok base (.Ok m) := by
+  rcases h with ⟨_,h⟩ | ⟨_,h⟩
+  · obtain ⟨_,_,⟨_,h⟩ | ⟨_,bad⟩⟩ := Then.ok h
+    · exact h
+    · cases bad
+  · exact h
+
 def RecognizeShape (s : Schema) (rpc : Rpc) (pkg : Str) (own : Vec Resource)
     (input output : Message) (base : descriptor.Method) (o : Ans descriptor.Method) : Prop :=
   ∃ shape, ShapeFrom rpc.name.bytes.val own.val 0 shape ∧
@@ -28,7 +47,7 @@ def RecognizeShape (s : Schema) (rpc : Rpc) (pkg : Str) (own : Vec Resource)
       Pick (StandardOutput op pkg rpc r.message output)
         (fun out => ∃ result, AddressRule s input r op result ∧
           match result with
-          | .Err _ => Ok base out
+          | .Err _ => Unplaced s r op base out
           | .Ok a => AttachAddress s input r base a out)
         (Ok base) o
 
@@ -44,6 +63,38 @@ theorem sizes_room {rs} (sizes : SizedList rs) : ShapeRoom rs := by
   have bound : DescriptorSize.limit + 11 < UScalarTy.Usize.size := by decide
   exact ⟨Nat.lt_of_le_of_lt (Nat.add_le_add_right noun 11) bound,
     Nat.lt_of_le_of_lt (Nat.add_le_add_right plural 11) bound⟩
+
+theorem writes_fields (op : descriptor.Standard) :
+    ∃ b, descriptor.Standard.writes_fields op = .ok b ∧ (b = true ↔ WritesFields op) := by
+  cases op <;> exact ⟨_,rfl,by simp [WritesFields]⟩
+
+theorem unplaced_gives {s : Schema} {r} (valid : ShapeInput s r)
+    (fields : SchemaTotalBound.schemaFields s ≤ 16777216) (op) (base : descriptor.Method) :
+    Gives Settled (descriptor.Standard.writes_fields op >>= fun b =>
+      if b = true then do
+        let r2 ← descriptor.field_guards.shape s r
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf with
+        | .Continue val =>
+          let v ← descriptor.Shape.guards val
+          let b3 ← alloc.vec.Vec.is_empty v
+          if b3 = true then Result.ok (core.result.Result.Ok (),base)
+          else Result.ok (core.result.Result.Err descriptor.RegistrationError.InvalidMethodShape,base)
+        | .Break residual =>
+          let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit
+            (core.convert.FromSame descriptor.RegistrationError) residual
+          Result.ok (r3,base)
+      else Result.ok (core.result.Result.Ok (),base)) (Unplaced s r op base) := by
+  refine pick_test (writes_fields op) (fun _ => ?_) (fun _ => ret Settled.ok)
+  refine tries (shape_gives valid) (fun sh built => ?_) (fun _ => ⟨_,rfl,Settled.err⟩)
+  have run := ((shape_gives valid).iff _).mpr built
+  have most : (AllGuards sh.messages.val).length ≤ 16777216 :=
+    Nat.le_trans (guard_count _) (Nat.le_trans (ShapeBound.shape_members run) fields)
+  obtain ⟨v,got,eq⟩ := guard_list sh (Nat.lt_of_le_of_lt most (by decide))
+  exact known got (pick_test (by
+      refine ⟨decide (v.val = []),?_,by rw [decide_eq_true_iff,eq]⟩
+      cases h : v.val <;> simp [alloc.vec.Vec.is_empty,h])
+    (fun _ => ret Settled.ok) (fun _ => ret Settled.err))
 
 set_option maxHeartbeats 1000000 in
 theorem attach_gives {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ s.services.val)
@@ -83,7 +134,7 @@ theorem attach_gives {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ 
     (pick_iff decide_eq_true_iff (fun _ => ?_) (fun _ => ret Settled.ok)))
   refine bind_fact (address_gives inputs.linked inputs.names hi size op) (fun result _ => ?_)
   cases result with
-  | Err _ => exact ret Settled.ok
+  | Err _ => exact unplaced_gives (inputs.shape size) inputs.fields op base
   | Ok a =>
     refine bind_fact (declared_vars fit a.binding.target) (fun vars _ => ?_)
     exact tries (shape_writer_gives (inputs.shape size) inputs.names input (SetVars a vars))
@@ -103,7 +154,7 @@ theorem attached_small {s svc rpc rs input output base m} (inputs : MethodInputs
   obtain ⟨r,idx,⟨_,result,addr,read⟩ | ⟨_,eq⟩⟩ := read
   case inr => exact same eq
   cases result with
-  | Err _ => exact same read
+  | Err _ => exact same read.kept
   | Ok a =>
     have size := sizes r (List.mem_of_getElem? idx)
     obtain ⟨vars,_,read⟩ := read

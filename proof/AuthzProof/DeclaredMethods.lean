@@ -36,7 +36,7 @@ private theorem attached_stated {s svc rpc rs input output base m} (some_ : base
   obtain ⟨r,idx,⟨_,result,addr,read⟩ | ⟨_,eq⟩⟩ := read
   case inr => exact same eq
   cases result with
-  | Err _ => exact same read
+  | Err _ => exact same read.kept
   | Ok a =>
     obtain ⟨vars,_,read⟩ := read
     obtain ⟨writer,hw,eq⟩ := Then.ok read

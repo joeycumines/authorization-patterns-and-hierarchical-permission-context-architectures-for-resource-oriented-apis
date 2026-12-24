@@ -136,3 +136,7 @@ public import AuthzProof.GatewayNormalize
 public import AuthzProof.GatewayServe
 public import AuthzProof.Evolution
 public import AuthzProof.PublicViews
+public import AuthzProof.AdviceComplete
+public import AuthzProof.Lifetime
+public import AuthzProof.RuleSites
+public import AuthzProof.ContextExpands

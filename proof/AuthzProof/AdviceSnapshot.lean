@@ -98,10 +98,10 @@ theorem Taken.short {cat r etag now out} (h : Taken cat r etag now out) : out.hi
 
 /-- **What a posted root reply proves is what the server said.** -/
 theorem Taken.informed {world : World} {cat r etag now out} (h : Taken cat r etag now out) (known : Described cat) (arrived : Received r.contexts.val)
-    {b} (at_ : world r.stamp b) (served : Served b r) :
+    {b} (at_ : world r.stamp b) (served : Served b r) (room : InMemory out.history.val) :
     Described out.catalog ∧ Clean out.history.val ∧ (∀ fr ∈ out.history.val, Honest world fr) ∧ OneCaller out.history.val := by
   have leaves := h.leaves
-  refine ⟨h.1.symm ▸ known, tidy_clean (fun fr m => leaves_tidy arrived (leaves fr m)) (Nat.le_trans h.short (by decide)),
+  refine ⟨h.1.symm ▸ known, tidy_clean (fun fr m => leaves_tidy arrived (leaves fr m)) (Nat.le_trans h.short (by decide)) room,
     fun fr m => leaves_honest at_ served (leaves fr m), fun a ma b mb => ?_⟩
   rw [(leaves a ma).1, (leaves b mb).1]; exact ⟨rfl, rfl⟩
 
@@ -111,19 +111,19 @@ theorem Taken.informed {world : World} {cat r etag now out} (h : Taken cat r eta
 theorem stateless_offer {world : World} (coherent : Coherent world) (cat : descriptor.Catalog) (known : Described cat) (e : ContextWire.Encoding) (wire : Slice Std.U8) (posted : Posted world e wire) :
     ∃ r, e.read wire = .ok (.Ok r) ∧
       ∀ (now : freshness.Timestamp) (call : request.Call), ∃ snap, client.Catalog.root_snapshot cat r none now = .ok snap ∧ Taken cat r none now snap ∧
-        ∀ (i : Installation) (s : server.Server) (caller : server.Caller) (revision : Str) (pin : server.Pin),
+        (InMemory snap.history.val → ∀ (i : Installation) (s : server.Server) (caller : server.Caller) (revision : Str) (pin : server.Pin),
           Current i s → Invocation s caller → server.Server.pin s caller revision = .ok (.Ok pin) → CallInput i call (Vec.new _) →
           Unchanged world ⟨snap.catalog, snap.history, now, .GrantShaped⟩ s pin.authority →
           ∃ offer reply, client.Catalog.offer_from_root cat r call caller.credential now = .ok offer ∧
             Offered ⟨snap.catalog, snap.history, now, .GrantShaped⟩ call caller.credential offer ∧
             server.point.Pin.authorize_with_aliases pin call (Vec.new _) = .ok reply ∧
-            ∀ o, offer = .Ok o → AdviceAgreed.Agrees cat call Hintless.Plainly (Vec.new _) s pin.authority reply o := by
+            ∀ o, offer = .Ok o → AdviceAgreed.Agrees cat call Hintless.Plainly (Vec.new _) s pin.authority reply o) := by
   obtain ⟨r, b, back, at_, served⟩ := posted_served posted
   have arrived := decoded_received _ back
   refine ⟨r, back, fun now call => ?_⟩
   obtain ⟨snap, took, law⟩ := root_snapshot cat r none now arrived
-  obtain ⟨known', clean, honest, one⟩ := law.informed known arrived at_ served
-  refine ⟨snap, took, law, fun i s caller revision pin current inv pinned input same => ?_⟩
+  refine ⟨snap, took, law, fun room i s caller revision pin current inv pinned input same => ?_⟩
+  obtain ⟨known', clean, honest, one⟩ := law.informed known arrived at_ served room
   obtain ⟨out, run, offered⟩ := offer ⟨snap.catalog, snap.history, now, .GrantShaped⟩ known' clean call caller.credential
   obtain ⟨reply, answer, agrees⟩ := pinned_agrees (c := ⟨snap.catalog, snap.history, now, .GrantShaped⟩) known' current inv pinned input same (no_aliases _) (plain_judged known' call)
   refine ⟨out, reply, ?_, offered, answer, fun o e => ?_⟩
@@ -152,7 +152,7 @@ theorem keys_room {cat : descriptor.Catalog} (live : Resident cat) : cat.keys.va
 open Classical in
 /-- **§§1.1, 4.4. The listings, from bytes.** Whatever a client was told over the wire, each listing returns exactly the
     methods, regions and keys its evidence proves; and the server rules behind that evidence grant every one of them. -/
-theorem informed_listings {world : World} (coherent : Coherent world) {c : client.Client} (held : Informed world c) (now : freshness.Timestamp) (maximum : context.Profile) :
+theorem informed_listings {world : World} (coherent : Coherent world) {c : client.Client} (held : Informed world c) (room : InMemory c.history.val) (now : freshness.Timestamp) (maximum : context.Profile) :
     let s : client.Advice := ⟨c.catalog, c.history, now, maximum⟩
     (∀ scope ceiling, Canonical scope → ∃ out, client.Advice.usable_methods_at s scope ceiling = .ok out ∧
       ∀ rpc ∈ out.val, ∃ m ∈ c.catalog.methods.val, m.rpc = rpc ∧ Listed c.catalog c.history.val scope now maximum ceiling m ∧
@@ -167,21 +167,21 @@ theorem informed_listings {world : World} (coherent : Coherent world) {c : clien
         else Open b key target) := by
   intro s
   refine ⟨fun scope ceiling cs => ?_, fun ceiling => ?_, fun target ct => ?_⟩
-  · obtain ⟨out, run, eq⟩ := usable_methods s held.clean scope cs ceiling
+  · obtain ⟨out, run, eq⟩ := usable_methods s (held.clean room) scope cs ceiling
     refine ⟨out, run, fun rpc m => ?_⟩
     rw [eq] at m
     obtain ⟨d, md, rfl⟩ := List.mem_map.mp m
     obtain ⟨mem, listed⟩ := List.mem_filter.mp md
     have listed := of_decide_eq_true listed
     exact ⟨d, mem, rfl, listed, listed_open held.honest coherent held.one listed⟩
-  · obtain ⟨out, run, rows⟩ := discover s held.clean ceiling
+  · obtain ⟨out, run, rows⟩ := discover s (held.clean room) ceiling
     refine ⟨out, run, fun u mu => ?_⟩
     obtain ⟨d, md, name, each⟩ := paired_back rows u mu
     obtain ⟨mem, found⟩ := List.mem_filter.mp md
     refine ⟨d, mem, name.symm, of_decide_eq_true found, fun v mv => ?_⟩
     obtain ⟨r, _, cover⟩ := paired_back each v mv
     exact coverage_true held.honest cover
-  · obtain ⟨out, run, law⟩ := allowed_keys s held.clean target ct (keys_room held.known.resident)
+  · obtain ⟨out, run, law⟩ := allowed_keys s (held.clean room) target ct (keys_room held.known.resident)
     exact ⟨out, run, law, keys_true held.honest law⟩
 
 #print axioms root_snapshot

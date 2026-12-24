@@ -281,9 +281,6 @@ fn max_anchors() -> usize {
 fn max_contexts() -> usize {
     4096
 }
-fn max_claims() -> usize {
-    8192
-}
 fn key_in_hierarchy(catalog: &Catalog, key: &String, scope: &Name) -> bool {
     let Some(entry) = catalog.key(key) else {
         return true;
@@ -565,9 +562,6 @@ fn expand_context(
     profile: Profile,
     context: &Context,
 ) -> Option<Projected> {
-    if context.claims.len() > max_claims() {
-        return None;
-    }
     let mut claims: Vec<Claim> = Vec::new();
     let mut total = 0usize;
     let mut g = 0;
@@ -576,7 +570,8 @@ fn expand_context(
         let Some(set) = find_key_set(key_sets, group.key_set) else {
             return None;
         };
-        if set.keys.len() > max_claims() - total {
+        // §4.4 discards no context for its size. Only the count must fit.
+        if set.keys.len() > usize::MAX - total {
             return None;
         }
         total += set.keys.len();
@@ -2915,6 +2910,42 @@ mod tests {
                 .offer(call_c.as_call(), &Ceiling::Unrestricted)
                 .unwrap(),
             Offer::Atomic(Verdict::Unloaded)
+        ));
+    }
+
+    /// §4.4 lists what discards a context, and size is not on the list. Keys
+    /// the client does not define are skipped (§3.7).
+    #[test]
+    fn a_large_context_is_not_discarded() {
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
+        let team = name("companies/A/teams/B");
+        let (_, ticket) = client.dispatch(vec![team], Profile::GrantShaped).unwrap();
+        let mut resp = response(
+            stamp("alice", "t1", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
+        );
+        let id = resp.contexts[0].claims[0].key_set;
+        for set in resp.key_sets.iter_mut().filter(|set| set.id == id) {
+            set.keys = vec![String::from("widgets.get")];
+            for i in 0..20_000 {
+                set.keys.push(format!("widgets.z{i:05}"));
+            }
+        }
+        let receipt = client.receive(ticket, &resp, now());
+        assert!(receipt.accepted());
+        assert_eq!(receipt.discarded_contexts(), 0);
+        let call = get_call("companies/A/teams/B/widgets/w1");
+        assert!(matches!(
+            client
+                .at(now())
+                .offer(call.as_call(), &Ceiling::Unrestricted)
+                .unwrap(),
+            Offer::Atomic(Verdict::Allow)
         ));
     }
 

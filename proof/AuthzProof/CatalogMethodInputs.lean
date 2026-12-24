@@ -572,6 +572,7 @@ private theorem address_paths {s input r op a} (cols : ValidColumnNames s) (hi :
         rcases hp with e | e | e <;> cases e
       · cases bad
   | Update =>
+    obtain ⟨_, _, h⟩ := Then.ok h
     obtain ⟨path, bn, eq⟩ := Then.ok h
     cases eq
     intro p hp
@@ -597,7 +598,9 @@ private theorem address_paths {s input r op a} (cols : ValidColumnNames s) (hi :
       rcases hp with e | e | e <;> cases e
     exact Utf8Valid.of_ascii (by decide)
   | BatchUpdate =>
+    obtain ⟨_, _, h⟩ := Then.ok h
     obtain ⟨child, hc, rest⟩ := Then.ok h
+    obtain ⟨_, _, rest⟩ := Then.ok rest
     obtain ⟨nested, bn, path, ip, eq⟩ := Then.ok rest
     cases eq
     intro p hp
@@ -1050,7 +1053,7 @@ private theorem explicit_inputs {s available api svc rpc own path opts free m}
       obtain ⟨r, idx, ⟨_, result, addr, hr⟩ | ⟨_, eq⟩⟩ := hr
       case inr => exact unchanged eq
       cases result with
-      | Err _ => exact unchanged hr
+      | Err _ => exact unchanged hr.kept
       | Ok a =>
         obtain ⟨hrName, plural⟩ := ownNames r (List.mem_of_getElem? idx)
         obtain ⟨vars, _, hr⟩ := hr

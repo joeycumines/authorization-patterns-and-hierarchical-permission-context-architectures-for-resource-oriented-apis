@@ -669,7 +669,7 @@ fn a_partial_batch_reports_each_item_at_its_index() {
     let rpc = "etag.v1.WidgetService/BatchUpdateWidgets";
     let outside = "companies/A/teams/C/widgets/w1";
     let named = |name: &str| message_field(1, &bytes_field(1, name.as_bytes()));
-    let run = |scope: &str, items: &[Vec<u8>]| {
+    let finish = |scope: &str, items: &[Vec<u8>]| {
         let mut handlers = Handlers::none();
         handlers.partial_batches.push(text(rpc));
         let server = authz::store::Store::new(
@@ -684,15 +684,17 @@ fn a_partial_batch_reports_each_item_at_its_index() {
         server
             .pin(&caller(), "r1")
             .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
-            .map(|proceed| {
-                let outcome = finish_partial(proceed);
-                let failures: Vec<(usize, Code)> = outcome
-                    .failed_requests()
-                    .iter()
-                    .map(|(index, status)| (*index, status.code()))
-                    .collect();
-                (outcome.effects().len(), failures)
-            })
+            .map(finish_partial)
+    };
+    let run = |scope: &str, items: &[Vec<u8>]| {
+        finish(scope, items).map(|outcome| {
+            let failures: Vec<(usize, Code)> = outcome
+                .failed_requests()
+                .iter()
+                .map(|(index, status)| (*index, status.code()))
+                .collect();
+            (outcome.effects().len(), failures)
+        })
     };
     let items = [
         named(CHILD),
@@ -723,6 +725,11 @@ fn a_partial_batch_reports_each_item_at_its_index() {
     );
     let aborted = run(CHILD, &items[1..]).unwrap_err();
     assert_eq!(aborted.code(), Code::Aborted);
+    // An effect belongs to its request, whatever failed before it.
+    let outcome = finish(CHILD, &[named(outside), named(CHILD)]).unwrap();
+    assert!(outcome.effect_of(0).is_none());
+    assert!(matches!(outcome.effect_of(1), Some(Effect::Write(name)) if *name == nm(CHILD)));
+    assert!(outcome.effect_of(2).is_none());
     let failures = aborted.failed_requests();
     assert_eq!(failures.len(), 4);
     for (expected, (index, status)) in failures.iter().enumerate() {

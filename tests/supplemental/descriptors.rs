@@ -1129,6 +1129,62 @@ fn custom_explicit_writer_guard_marks_method_mutating() {
     );
 }
 
+fn explicit_writer(widget: Vec<u8>, rpc: &str, target: &str, fields: &[Vec<u8>]) -> Vec<u8> {
+    build_service_with_widget(
+        widget,
+        rpc,
+        method_authz_custom(
+            vec![requirement(3, "modify", Some(target), Some(TYPE), &[])],
+            vec![],
+        ),
+        fields,
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+        rec(3, &service_options(DOMAIN, true)),
+    )
+}
+
+/// §4.5: a server that cannot enforce a guard must not serve the writer, and
+/// explicit requirements do not excuse one.
+#[test]
+fn a_guarded_writer_that_cannot_be_read_is_refused() {
+    let plain_parent = field_def("parent", 1, 9, &[]);
+    let body = field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]);
+    let fields = [plain_parent, body];
+    assert_eq!(
+        interpret(&explicit_writer(
+            guarded_widget(),
+            "CreateWidget",
+            "parent",
+            &fields
+        ))
+        .err(),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+}
+
+/// AIP-134: `update_mask` is a FieldMask. Any other type would be ignored and
+/// the fields it names written without their guards.
+#[test]
+fn an_update_mask_must_be_a_field_mask() {
+    let body = field_def("widget", 1, 11, &[str_field(6, ".etag.v1.Widget")]);
+    for mask in [
+        field_def("update_mask", 2, 9, &[]),
+        repeated_field_def("update_mask", 2, 9, &[]),
+        field_def("update_mask", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+    ] {
+        let fields = [body.clone(), mask];
+        let descriptor = explicit_writer(guarded_widget(), "UpdateWidget", "widget.name", &fields);
+        assert_eq!(
+            interpret(&descriptor).err(),
+            Some(RegistrationError::InvalidMethodShape)
+        );
+    }
+}
+
 #[test]
 fn imported_explicit_writer_guard_marks_method_mutating() {
     let widget = guarded_widget();

@@ -482,13 +482,13 @@ theorem advice_true {world : World} (coherent : Coherent world) {c inputs output
     (state : WellState c) (empty : c.history.val = []) (arrived : ∀ i ∈ inputs, Arrives i) (sincere : Sincere world inputs)
     (calls : inputs.length ≤ 2 ^ 38) (final : WellState last) (m : descriptor.Method) (checks : Slice request.Check) (ceiling : policy.Ceiling)
     (now : freshness.Timestamp) (maximum : context.Profile) (ask : ∀ c ∈ checks.val, Askable c)
-    (room : (checks.val.map width).sum < UScalarTy.Usize.size) :
+    (room : (checks.val.map width).sum < UScalarTy.Usize.size) (held : InMemory last.history.val) :
     ∃ v, client.Advice.evaluate_checks ⟨last.catalog, last.history, now, maximum⟩ m checks ceiling now = .ok v ∧
       Evaluated ⟨last.catalog, last.history, now, maximum⟩ m checks.val ceiling now v ∧
       (v = .Allow → ∃ t, Proves world last.history.val now maximum t fun rules => ∀ c ∈ checks.val, Granted rules c) ∧
       (v = .DenyPolicy → ∃ c ∈ checks.val, Direct m c ∧ ∃ t, Proves world last.history.val now maximum t (Refused · c)) := by
   have honest := history_honest trace empty sincere
-  obtain ⟨v, run, law⟩ := evaluate_checks ⟨last.catalog, last.history, now, maximum⟩ (history_clean trace state empty arrived calls) m checks ceiling now ask room
+  obtain ⟨v, run, law⟩ := evaluate_checks ⟨last.catalog, last.history, now, maximum⟩ (history_clean trace state empty arrived calls held) m checks ceiling now ask room
   refine ⟨v, run, law, ?_, ?_⟩ <;> rintro rfl
   · exact (allow_true honest coherent (one_caller final) law).2.2
   · exact deny_true honest law

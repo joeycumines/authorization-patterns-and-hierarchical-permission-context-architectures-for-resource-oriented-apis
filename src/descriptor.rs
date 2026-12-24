@@ -342,6 +342,16 @@ pub enum Standard {
     BatchDelete,
 }
 
+impl Standard {
+    /// The methods whose requests carry the resource's own fields.
+    pub(crate) fn writes_fields(self) -> bool {
+        matches!(
+            self,
+            Self::Create | Self::Update | Self::BatchCreate | Self::BatchUpdate
+        )
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) enum Write {

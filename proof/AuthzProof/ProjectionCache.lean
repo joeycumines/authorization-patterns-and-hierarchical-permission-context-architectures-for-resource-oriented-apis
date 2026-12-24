@@ -410,6 +410,25 @@ private theorem relabel {catalog rules boundaries anchor profile budget sets} {c
     Described catalog rules boundaries anchor profile budget sets {c with requested_anchors := requested} :=
   ⟨d.here, d.omitted, d.once, d.keys, d.all⟩
 
+/-- What reusing a proof returns. The shared answer needs an equal key and a live deadline, and then says what a
+    projection made now would say. Every other lookup misses or reports why. -/
+def Restamped (pin : server.Pin) (proof : server.cache.SharedProof) (q : context.Query) (aliases : Slice alias.Alias)
+    (snapshot : context.Snapshot) (later : server.cache.Dependencies) (now : freshness.Timestamp) :
+    core.result.Result (Option context.Response) server.QueryError → Prop
+  | .Err e => e.alerts = pin.authority.alerts ∧
+      (Delivers pin q aliases later (.Err e.kind) ∨ ∃ key requested expires, Delivers pin q aliases later (.Ok (some (key, requested))) ∧
+        RestampDeadline proof snapshot expires ∧ key = proof.key ∧ EarlierInstant now expires ∧ WireToken snapshot q (.Err e.kind))
+  | .Ok none => Delivers pin q aliases later (.Ok none) ∨ ∃ key requested expires,
+      Delivers pin q aliases later (.Ok (some (key, requested))) ∧ RestampDeadline proof snapshot expires ∧
+      ¬ (key = proof.key ∧ EarlierInstant now expires)
+  | .Ok (some r) => (∃ requested, Delivers pin q aliases later (.Ok (some (proof.key, requested)))) ∧
+      ∃ token expires budget, WireToken snapshot q (.Ok token) ∧ RestampDeadline proof snapshot expires ∧
+      EarlierInstant now expires ∧ Asked pin.server.store.catalog q aliases ∧
+      Alias.ValidForCatalog pin.server.store.catalog aliases.val ∧ Budget pin.server.store.projection = some budget ∧
+      Replied pin.server.store.catalog pin.authority.rules.val q aliases (Limits pin.server)
+        ⟨q.service, pin.server.descriptor_etag, pin.authority.subject, token, expires⟩
+        (Negotiated pin.server.store.projection q.maximum) budget (.Ok r)
+
 theorem restamp_exact {origin pin : server.Pin} {asked q : context.Query} {before snapshot : context.Snapshot}
     {first aliases : Slice alias.Alias} {deps later : server.cache.Dependencies} {o : server.QueryOutput}
     {proof : server.cache.SharedProof} (now : freshness.Timestamp)
@@ -421,18 +440,7 @@ theorem restamp_exact {origin pin : server.Pin} {asked q : context.Query} {befor
       Utf8Valid deps.revision.authority.bytes.val)
     (room : ∀ n, Canonical n → (Wanted pin q later n).text.length < UScalarTy.Usize.size) :
     ∃ out, server.cache.Pin.restamp pin proof q aliases snapshot later now = .ok out ∧
-      match out with
-      | .Err e => e.alerts = pin.authority.alerts ∧
-          (Delivers pin q aliases later (.Err e.kind) ∨ WireToken snapshot q (.Err e.kind))
-      | .Ok none => Delivers pin q aliases later (.Ok none) ∨ ∃ key requested expires,
-          Delivers pin q aliases later (.Ok (some (key, requested))) ∧ RestampDeadline proof snapshot expires ∧
-          ¬ (key = proof.key ∧ EarlierInstant now expires)
-      | .Ok (some r) => ∃ token expires budget, WireToken snapshot q (.Ok token) ∧ RestampDeadline proof snapshot expires ∧
-          EarlierInstant now expires ∧ Asked pin.server.store.catalog q aliases ∧
-          Alias.ValidForCatalog pin.server.store.catalog aliases.val ∧ Budget pin.server.store.projection = some budget ∧
-          Replied pin.server.store.catalog pin.authority.rules.val q aliases (Limits pin.server)
-            ⟨q.service, pin.server.descriptor_etag, pin.authority.subject, token, expires⟩
-            (Negotiated pin.server.store.projection q.maximum) budget (.Ok r) := by
+      Restamped pin proof q aliases snapshot later now out := by
   obtain ⟨d, run, delivers⟩ := delivery_exact pin q aliases later anchors targets room
   obtain ⟨still, c, ec, whole, present, spelled, pp, ps, pe, pc⟩ := lent
   obtain ⟨out, _, go, rfl, law⟩ := restamp_delivered pin proof q aliases snapshot later now d run
@@ -447,7 +455,8 @@ theorem restamp_exact {origin pin : server.Pin} {asked q : context.Query} {befor
   rcases law with ⟨⟨same, live⟩, law⟩ | ⟨miss, rfl⟩
   case inr => exact .inr ⟨key, requested, expires, delivers, deadline, miss⟩
   rcases law with ⟨kind, bad, rfl⟩ | ⟨token, r, fenced, stamped, rfl⟩
-  · exact ⟨rfl, .inr bad⟩
+  · exact ⟨rfl, .inr ⟨key, requested, expires, delivers, deadline, same, live, bad⟩⟩
+  have hit : ∃ requested, Delivers pin q aliases later (.Ok (some (proof.key, requested))) := ⟨requested, same ▸ delivers⟩
   rcases delivers with ⟨_, bad⟩ | ⟨on, ⟨_, bad⟩ | ⟨good, ⟨_, bad⟩ | ⟨valid, pools, resolved, _, anchor, only, _, written⟩⟩⟩
   · cases bad
   · cases bad
@@ -487,7 +496,7 @@ theorem restamp_exact {origin pin : server.Pin} {asked q : context.Query} {befor
     obtain ⟨st, sp, sk, sd, w, tail, first, contexts⟩ := stamped
     rw [pc] at first
     cases first
-    refine ⟨token, expires, budget, fenced, deadline, live, good, valid, eb, pools, resolved, st, by rw [sp, pp, shape], sd, ?_⟩
+    refine ⟨hit, token, expires, budget, fenced, deadline, live, good, valid, eb, pools, resolved, st, by rw [sp, pp, shape], sd, ?_⟩
     have described : Described pin.server.store.catalog pin.authority.rules.val (Limits pin.server) anchor
         (Negotiated pin.server.store.projection q.maximum) budget o.response.key_sets.val c := by
       rw [← cat, ← rules, ← limits, ← shape, ← here, profile, described.here]

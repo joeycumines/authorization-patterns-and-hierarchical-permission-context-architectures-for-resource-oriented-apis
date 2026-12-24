@@ -41,6 +41,7 @@ abbrev Reply := core.result.Result server.QueryOutput server.QueryError
 abbrev Offered := core.result.Result client.Offer client.Unavailable
 inductive Trace where
   | badPolicy (error : policy.expand.PolicyError)
+  | badEdit (error : policy.expand.PolicyError)
   | badClient (error : client.ClientError)
   | unsent (fetch : Fetch)
   | unanswered (fetch : Fetch) (reply : Reply)
@@ -51,16 +52,16 @@ inductive Trace where
       (again : Fetch) (narrowed : Reply) (refreshed : client.Receipt × client.Client) (final : Offered)
 
 def execution : Result Trace := do
-  let deploy (p : policy.document.Policy) := do
-    match ← store.Store.new Suite.expected p (.Indexed .ScopedClaims none) with
-    | .Err e => return .Err e
-    | .Ok store => server.Server.register store handlers .FailClosed
-  match ← deploy editor with
+  match ← store.Store.new Suite.expected editor (.Indexed .ScopedClaims none) with
+  | .Err e => return .badPolicy e
+  | .Ok store =>
+  match ← server.Server.register store handlers .FailClosed with
   | .Err e => return .badPolicy e
   | .Ok before =>
-  match ← deploy reader with
-  | .Err e => return .badPolicy e
-  | .Ok after =>
+  -- The revocation: one edit of the running service, which advances its publication.
+  match ← server.Server.replace_policy before reader with
+  | (.Err e, _) => return .badEdit e
+  | (.Ok _, after) =>
   match ← server.Caller.new ⟨t%"alice",t%"alice/1"⟩ with
   | .Err e => return .badPolicy e
   | .Ok alice =>
@@ -111,14 +112,14 @@ def askedOnce : client.Client := {initial with issued := ⟨1,by decide⟩}
 def ticket (number : Std.U64) (floor : Option Str) : client.Ticket :=
   ⟨t%"widgets.example",t%"session-1",number,.ScopedClaims,floor,.Multi⟩
 def stamp (token : Str) : context.Stamp := ⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",token,seconds 1500⟩
-def reply (token : Str) (sets : Slice context.KeySet) (c : context.Context) : Reply :=
-  .Ok ⟨⟨stamp token,.ScopedClaims,sets,one c,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,⟨0,by decide⟩⟩
+def reply (token : Str) (publication : Std.U64) (sets : Slice context.KeySet) (c : context.Context) : Reply :=
+  .Ok ⟨⟨stamp token,.ScopedClaims,sets,one c,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,publication⟩
 def claim (kind : context.Kind) (scope : name.Name) (holes : Slice name.Name) (key : Str) : client.Claim :=
   ⟨key,kind,⟨scope,holes⟩⟩
 def frame (token : Str) (anchor : name.Name) (claims : Slice client.Claim) : client.Frame :=
   ⟨stamp token,.ScopedClaims,one ⟨anchor,claims⟩⟩
 
-def grantedReply : Reply := reply t%"t1"
+def grantedReply : Reply := reply t%"t1" ⟨0,by decide⟩
   ⟨[⟨⟨1,by decide⟩,⟨held,by change 3 < UScalarTy.Usize.size; decide⟩⟩,
     ⟨⟨2,by decide⟩,⟨unheld,by change 11 < UScalarTy.Usize.size; decide⟩⟩],by change 2 < UScalarTy.Usize.size; decide⟩
   ⟨root,one root,⟨[⟨.Root,⟨1,by decide⟩,.Deny,one (.Resource team)⟩,
@@ -141,7 +142,7 @@ def denied : server.Status :=
     t%"widgets.update" t%"companies/A/teams/B/widgets/w1"),t%"widgets.example",nil⟩
 def cleared : client.Client := {loaded with invalid_through := ⟨1,by decide⟩, history := nil}
 def askedAgain : client.Client := {cleared with issued := ⟨2,by decide⟩}
-def narrowedReply : Reply := reply t%"t2"
+def narrowedReply : Reply := reply t%"t2" ⟨1,by decide⟩
   ⟨[⟨⟨1,by decide⟩,one t%"widgets.get"⟩,⟨⟨2,by decide⟩,⟨lost,by change 10 < UScalarTy.Usize.size; decide⟩⟩],
     by change 2 < UScalarTy.Usize.size; decide⟩
   ⟨widget,one widget,⟨[⟨.Resource widget,⟨1,by decide⟩,.Allow,nil⟩,
@@ -250,16 +251,15 @@ def story : Result Story := do
   match ← descriptor.register.Catalog.interpret descriptors t%"suite.v1.WidgetService" with
   | .Err e => return .badDescriptors e
   | .Ok catalog =>
-  let deploy (p : policy.document.Policy) := do
-    match ← store.Store.new catalog p (.Indexed .ScopedClaims none) with
-    | .Err e => return .Err e
-    | .Ok store => server.Server.register store noHandlers .FailClosed
-  match ← deploy active with
+  match ← store.Store.new catalog active (.Indexed .ScopedClaims none) with
+  | .Err e => return .badPolicy e
+  | .Ok store =>
+  match ← server.Server.register store noHandlers .FailClosed with
   | .Err e => return .badPolicy e
   | .Ok before =>
-  match ← deploy revoked with
-  | .Err e => return .badPolicy e
-  | .Ok after =>
+  match ← server.Server.replace_policy before revoked with
+  | (.Err e, _) => return .badPolicy e
+  | (.Ok _, after) =>
   match ← server.Caller.new ⟨t%"alice",t%"alice/session-1"⟩ with
   | .Err e => return .badPolicy e
   | .Ok alice =>
@@ -304,9 +304,9 @@ def sent (anchor : name.Name) (profile : context.Profile) (floor : Option Str) (
   (⟨t%"widgets.example",one anchor,profile,floor⟩,
     ⟨t%"widgets.example",t%"session-1",number n,profile,floor,.Multi⟩)
 def stampOf (token : Str) : context.Stamp := ⟨t%"widgets.example",tag,t%"alice/session-1",token,seconds 2000⟩
-def told (token : Str) (profile : context.Profile) (sets : Slice context.KeySet) (anchor : name.Name)
+def told (token : Str) (publication : Std.U64) (profile : context.Profile) (sets : Slice context.KeySet) (anchor : name.Name)
     (claims : Slice context.Group) : Reply :=
-  .Ok ⟨⟨stampOf token,profile,sets,one ⟨anchor,one anchor,claims,false⟩,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,⟨0,by decide⟩⟩
+  .Ok ⟨⟨stampOf token,profile,sets,one ⟨anchor,one anchor,claims,false⟩,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,publication⟩
 def learned (token : Str) (profile : context.Profile) (anchor : name.Name) (claims : Slice client.Claim) : client.Frame :=
   ⟨stampOf token,profile,one ⟨anchor,claims⟩⟩
 def two {α : Type} (x y : α) : Slice α := ⟨[x,y],by change 2 < UScalarTy.Usize.size; decide⟩
@@ -335,20 +335,20 @@ def threeFrames : Slice client.Frame := ⟨[frame1,frame2,frame3],by change 3 < 
 
 def expected : Story := .done
   ⟨sent root .GrantShaped none 1,fresh 1,
-    told token1 .GrantShaped (one (set 1 writes)) root (one (group team 1 .Allow)),
+    told token1 (number 0) .GrantShaped (one (set 1 writes)) root (one (group team 1 .Allow)),
     accepted,holding 1 0 token1 (one frame1)⟩
   (one (usable updateRpc t%"widgets.update"))
   ⟨sent team .ScopedClaims (some token1) 2,holding 2 0 token1 (one frame1),
-    told token2 .ScopedClaims (one (set 1 every)) team (one (group team 1 .Allow)),
+    told token2 (number 0) .ScopedClaims (one (set 1 every)) team (one (group team 1 .Allow)),
     accepted,holding 2 0 token2 (two frame1 frame2)⟩
   ⟨[getRpc,listRpc,updateRpc],by change 3 < UScalarTy.Usize.size; decide⟩ (.Ok (.Atomic .Allow))
   ⟨sent teamC .ScopedClaims (some token2) 3,holding 3 0 token2 (two frame1 frame2),
-    told token3 .ScopedClaims (one (set 1 every)) teamC (one (group teamC 1 .Deny)),
+    told token3 (number 0) .ScopedClaims (one (set 1 every)) teamC (one (group teamC 1 .Deny)),
     accepted,holding 3 0 token3 threeFrames⟩
   (.Ok (.Atomic .DenyPolicy)) (.Err denied) (.Ok (.Atomic .Allow))
   (holding 3 3 token3 nil) (.Ok (.Atomic .Unloaded))
   ⟨sent team .ScopedClaims (some token3) 4,holding 4 3 token3 nil,
-    told token4 .ScopedClaims (two (set 1 readKeys) (set 2 writes)) team (two (group team 1 .Allow) (group team 2 .Deny)),
+    told token4 (number 1) .ScopedClaims (two (set 1 readKeys) (set 2 writes)) team (two (group team 1 .Allow) (group team 2 .Deny)),
     accepted,holding 4 3 token4 (one frame4)⟩
   (two getRpc listRpc) (.Ok (.Atomic .DenyPolicy))
 

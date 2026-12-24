@@ -320,10 +320,11 @@ theorem find_key_set (sets : Slice context.KeySet) (id : Std.I32) :
   · exact first
   · exact clear
 
-abbrev ClaimLimit : Nat := 8192
+/-- What a count can hold. §4.4 discards no context for its size. -/
+abbrev ClaimLimit : Nat := UScalarTy.Usize.size - 1
 
 /-- The claims a list of groups adds after `prior`, when every group can be
-    believed, the keys stay within the limit, and no two claims clash. -/
+    believed, the keys can be counted, and no two claims clash. -/
 def Expansion (cat : descriptor.Catalog) (sets : List context.KeySet) (profile : context.Profile) (anchor : name.Name)
     (gs : List context.Group) (prior : List client.Claim) (total : Nat) (claims : List client.Claim) : Prop :=
   ∃ chosen : List context.KeySet,
@@ -356,9 +357,9 @@ theorem expansion_cons {cat sets profile anchor g gs prior total claims s} (foun
 /-- §4.4. The client's reading of one context: all of its claims, or nothing. -/
 def Expands (cat : descriptor.Catalog) (sets : Slice context.KeySet) (profile : context.Profile) (raw : context.Context) :
     Option client.Projected → Prop
-  | some p => p.anchor = raw.anchor ∧ raw.claims.val.length ≤ ClaimLimit ∧
+  | some p => p.anchor = raw.anchor ∧
       Expansion cat sets.val profile raw.anchor raw.claims.val [] 0 p.claims.val
-  | none => ¬ (raw.claims.val.length ≤ ClaimLimit ∧ ∃ claims, Expansion cat sets.val profile raw.anchor raw.claims.val [] 0 claims)
+  | none => ¬ ∃ claims, Expansion cat sets.val profile raw.anchor raw.claims.val [] 0 claims
 
 theorem expansion_unique {cat sets profile anchor gs prior total a b} (h : Expansion cat sets profile anchor gs prior total a)
     (g : Expansion cat sets profile anchor gs prior total b) : a = b := by
@@ -374,13 +375,13 @@ theorem Expands.unique {cat sets profile raw a b} (h : Expands cat sets profile 
   cases a with
   | none => cases b with
     | none => rfl
-    | some q => exact (h ⟨g.2.1, _, g.2.2⟩).elim
+    | some q => exact (h ⟨_, g.2⟩).elim
   | some p => cases b with
-    | none => exact (g ⟨h.2.1, _, h.2.2⟩).elim
+    | none => exact (g ⟨_, h.2⟩).elim
     | some q =>
       obtain ⟨n, cs⟩ := p; obtain ⟨m, ds⟩ := q
       have a := h.1.trans g.1.symm
-      have b := Slice.val_inj (expansion_unique h.2.2 g.2.2)
+      have b := Slice.val_inj (expansion_unique h.2 g.2)
       dsimp only at a b
       rw [a, b]
 
@@ -390,21 +391,14 @@ theorem expand_context (cat : descriptor.Catalog) (sets : Slice context.KeySet) 
     (raw : context.Context) (parsed : ∀ g ∈ raw.claims.val, Parsed g) :
     ∃ r, client.expand_context cat sets profile raw = .ok r ∧ Expands cat sets profile raw r := by
   have fits := raw.claims.bound
-  have wide : 16384 < UScalarTy.Usize.size := by decide
-  have cap : ClaimLimit = 8192 := rfl
-  have cmp : alloc.vec.Vec.len raw.claims > (⟨8192, by decide⟩ : Std.Usize) ↔ ClaimLimit < raw.claims.val.length := by
-    change 8192 < (alloc.vec.Vec.len raw.claims).val ↔ _; rw [alloc.vec.Vec.len_val]
+  have wide : 0 < UScalarTy.Usize.size := by decide
+  have cap : ClaimLimit = UScalarTy.Usize.size - 1 := rfl
   unfold client.expand_context
-  simp only [client.max_claims, bind_ok]
-  by_cases big : ClaimLimit < raw.claims.val.length
-  · exact ⟨none, by rw [ite_eq_left (cmp.mpr big)], fun h => by have := h.1; omega⟩
-  rw [ite_eq_right (mt cmp.mp big)]
-  have small : raw.claims.val.length ≤ ClaimLimit := Nat.le_of_not_lt big
   let Same (prior : List client.Claim) (total : Nat) (gs : List context.Group) : Prop :=
     ∀ claims, Expansion cat sets.val profile raw.anchor raw.claims.val [] 0 claims ↔
       Expansion cat sets.val profile raw.anchor gs prior total claims
   refine total (loop_total (body := fun s : Vec client.Claim × Std.Usize × Std.Usize =>
-      client.expand_context_loop.body (⟨8192, by decide⟩ : Std.Usize) cat sets profile raw.anchor raw.claims s.1 s.2.1 s.2.2)
+      client.expand_context_loop.body cat sets profile raw s.1 s.2.1 s.2.2)
     (fun s => s.2.2.val ≤ raw.claims.val.length ∧ s.2.1.val ≤ ClaimLimit ∧ s.1.val.length ≤ s.2.1.val ∧
       (∀ c ∈ s.1.val, Neat c.region) ∧ Agree cat s.1.val ∧ Same s.1.val s.2.1.val (raw.claims.val.drop s.2.2.val))
     (fun s => raw.claims.val.length - s.2.2.val) (Expands cat sets profile raw) ?_
@@ -427,17 +421,18 @@ theorem expand_context (cat : descriptor.Catalog) (sets : Slice context.KeySet) 
     simp only [h, ↓reduceIte, at_, bind_ok, find]
     cases o with
     | none =>
-      refine ⟨_, rfl, fun ⟨_, claims, x⟩ => ?_⟩
+      refine ⟨_, rfl, fun ⟨claims, x⟩ => ?_⟩
       obtain ⟨_, each, _⟩ := (same claims).mp x
       cases each with | cons one _ => exact found _ one.1.mem one.1.1
     | some s =>
     have found : SetOf sets.val g s := found
     have none_if : (∀ claims, ¬ Expansion cat sets.val profile raw.anchor (g :: raw.claims.val.drop (i.val + 1)) out.val tally.val claims) →
-        Expands cat sets profile raw none := fun h ⟨_, claims, x⟩ => h claims ((same claims).mp x)
-    have left : (⟨8192, by decide⟩ : Std.Usize) - tally = Result.ok ⟨8192 - tally.val, by omega⟩ :=
+        Expands cat sets profile raw none := fun h ⟨claims, x⟩ => h claims ((same claims).mp x)
+    have most : (core.num.Usize.MAX : Std.Usize).val = ClaimLimit := rfl
+    have left : core.num.Usize.MAX - tally = Result.ok ⟨ClaimLimit - tally.val, by omega⟩ :=
       UScalar.sub_eq_ok_iff.mpr (by dsimp only; omega)
-    have over : alloc.vec.Vec.len s.keys > (⟨8192 - tally.val, by omega⟩ : Std.Usize) ↔ ClaimLimit < tally.val + s.keys.val.length := by
-      change 8192 - tally.val < (alloc.vec.Vec.len s.keys).val ↔ _; rw [alloc.vec.Vec.len_val]; omega
+    have over : alloc.vec.Vec.len s.keys > (⟨ClaimLimit - tally.val, by omega⟩ : Std.Usize) ↔ ClaimLimit < tally.val + s.keys.val.length := by
+      change ClaimLimit - tally.val < (alloc.vec.Vec.len s.keys).val ↔ _; rw [alloc.vec.Vec.len_val]; omega
     dsimp only
     rw [left, bind_ok]
     by_cases full : ClaimLimit < tally.val + s.keys.val.length
@@ -483,7 +478,7 @@ theorem expand_context (cat : descriptor.Catalog) (sets : Slice context.KeySet) 
   · have h : ¬ i < alloc.vec.Vec.len raw.claims := by change ¬ i.val < (alloc.vec.Vec.len raw.claims).val; rwa [alloc.vec.Vec.len_val]
     simp only [h, ↓reduceIte, nameClone, bind_ok]
     rw [List.drop_eq_nil_iff.mpr (by omega)] at same
-    exact ⟨_, rfl, rfl, small, (same _).mpr (expansion_nil.mpr ⟨few, rfl, fine⟩)⟩
+    exact ⟨_, rfl, rfl, (same _).mpr (expansion_nil.mpr ⟨few, rfl, fine⟩)⟩
 
 #print axioms expand_context
 end AuthzProof.ClientExpand

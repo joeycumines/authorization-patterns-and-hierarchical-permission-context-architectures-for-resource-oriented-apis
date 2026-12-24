@@ -446,7 +446,10 @@ impl Schema {
                 patterns = parents(&resource.patterns);
                 self.shape_parent(input, resource, &patterns)?
             }
-            Standard::Update => Target::Resource(self.body_name(input, resource)?),
+            Standard::Update => {
+                input.check_update_mask()?;
+                Target::Resource(self.body_name(input, resource)?)
+            }
             Standard::BatchGet | Standard::BatchDelete => {
                 per_item = true;
                 let items = batch_names_or_requests(self, input, resource)?;
@@ -469,7 +472,10 @@ impl Schema {
             }
             Standard::BatchUpdate => {
                 per_item = true;
-                let nested = self.body_name(self.request_message(input)?, resource)?;
+                input.check_update_mask()?;
+                let child = self.request_message(input)?;
+                child.check_update_mask()?;
+                let nested = self.body_name(child, resource)?;
                 Target::Resource(item_request_path(&String::from("requests"), &nested))
             }
         };
@@ -616,6 +622,13 @@ impl Schema {
             return Ok(());
         }
         let Ok(mut address) = self.shape_address(input, resource, operation) else {
+            // Its name and response make it a standard writer. Nothing would
+            // check its writes to a guarded field, so it cannot be served (§4.5).
+            if operation.writes_fields()
+                && !field_guards::shape(self, resource)?.guards().is_empty()
+            {
+                return Err(Error::InvalidMethodShape);
+            }
             return Ok(());
         };
         address.binding.wildcard_variables =
@@ -1546,6 +1559,21 @@ impl Message {
             return Err(Error::InvalidMethodShape);
         }
         Ok(true)
+    }
+
+    /// AIP-134: a mask of any other type would name fields nothing reads, and
+    /// the write would escape their guards.
+    fn check_update_mask(&self) -> Result<(), Error> {
+        let Some(field) = self.named(b"update_mask") else {
+            return Ok(());
+        };
+        let Some(name) = &field.type_name else {
+            return Err(Error::InvalidMethodShape);
+        };
+        if field.kind != 11 || field.repeated || name.as_str() != "google.protobuf.FieldMask" {
+            return Err(Error::InvalidMethodShape);
+        }
+        Ok(())
     }
 
     fn message_field(&self, message: &String) -> Result<&Column, Error> {

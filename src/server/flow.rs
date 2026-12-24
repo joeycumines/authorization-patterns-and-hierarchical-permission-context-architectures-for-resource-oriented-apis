@@ -50,9 +50,35 @@ pub struct Ready {
 }
 
 impl Ready {
+    /// The effects of every request that passed, in request order. A partial
+    /// batch leaves out failed requests, so a position here is not a request
+    /// index: use [`Ready::effect_of`] to match effects with requests.
     pub fn effects(&self) -> &[Effect] {
         &self.effects
     }
+    /// What the request at this index in the original batch may do, or `None`
+    /// if it failed or there is no such request.
+    pub fn effect_of(&self, request: usize) -> Option<&Effect> {
+        let mut skipped = 0;
+        for (failed, _) in self.failed.iter() {
+            if *failed == request {
+                return None;
+            }
+            if *failed < request {
+                skipped += 1;
+            }
+        }
+        if skipped > request {
+            return None;
+        }
+        let position = request - skipped;
+        if position < self.effects.len() {
+            Some(&self.effects[position])
+        } else {
+            None
+        }
+    }
+    /// Failed requests with their original indices, in ascending order.
     pub fn failed_requests(&self) -> &[(usize, Status)] {
         &self.failed
     }

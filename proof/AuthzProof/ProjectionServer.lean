@@ -104,6 +104,11 @@ def Queried (s : server.Server) (a : server.Authority) (q : context.Query) (snap
       out.proof_expiry = snapshot.proof_expiry ∧ out.publication = s.store.revision
   | .Err e => reply (.Err e.kind) ∧ e.alerts = a.alerts
 
+/-- `r` is an answer to this query from this authority's rules over this store. -/
+def Projects (s : server.Server) (a : server.Authority) (q : context.Query) (snapshot : context.Snapshot)
+    (aliases : Slice alias.Alias) (r : context.Response) : Prop :=
+  Answers s.store.catalog a.rules.val q snapshot s.descriptor_etag a.subject aliases s.store.projection (Limits s) (.Ok r)
+
 private theorem alertsClone (xs : Slice policy.Alert) :
     alloc.vec.CloneVec.clone policy.Alert.Insts.CoreCloneClone xs = .ok xs := by
   refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun a _ => ?_

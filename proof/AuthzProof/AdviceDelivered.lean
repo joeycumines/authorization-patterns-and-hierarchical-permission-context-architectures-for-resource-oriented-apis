@@ -17,33 +17,25 @@ open Advice AdviceTruth AdviceOffer ClientTruth ClientDecoded Client ClientHisto
 open ProjectionServer Enforcement FromDescriptors Grants
 open ServerHistory (Current)
 open ClientLaws
-open ContextWire (Encoding)
+open ContextWire (Encoding written_read)
 
-/-- These bytes are the encoding of an answer the server gave a caller, whose rules
-    the world records for the answer's stamp. -/
+/-- These bytes are the encoding of an answer computed from some caller's rules, whether asked directly, asked
+    through a pin or stamped anew on a shared proof, and the world records those rules for the answer's stamp. -/
 def Posted (world : World) (e : Encoding) (wire : Slice Std.U8) : Prop :=
-  ∃ (i : Installation) (s : server.Server) (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot) (out : server.QueryOutput),
-    Current i s ∧ Invocation s caller ∧ (∀ a, AuthorityFor s caller pb%"" (.Ok a) → Presentable s a.rules.val.length q) ∧
-    (∀ n ∈ q.anchors.val, Canonical n) ∧ Supplied caller q snapshot ∧
-    server.Server.query_permission_contexts s caller q snapshot = .ok (.Ok out) ∧
-    e.write out.response = .ok wire ∧ wire.val.length ≤ 4194304 ∧
-    ∀ a, AuthorityFor s caller pb%"" (.Ok a) → world out.response.stamp ⟨a.rules.val, Limits s⟩
+  ∃ (i : Installation) (s : server.Server) (a : server.Authority) (q : context.Query) (snapshot : context.Snapshot)
+      (aliases : Slice alias.Alias) (r : context.Response),
+    Current i s ∧ (∀ x ∈ a.rules.val, Canonical x.scope) ∧ (∀ n ∈ q.anchors.val, Canonical n) ∧
+    Genuine q snapshot s.descriptor_etag a.subject ∧ Projects s a q snapshot aliases r ∧
+    e.write r = .ok wire ∧ wire.val.length ≤ 4194304 ∧ world r.stamp ⟨a.rules.val, Limits s⟩
 
 /-- **What the server posts, the client reads back, and it was served from the recorded rules.** -/
 theorem posted_served {world : World} {e : Encoding} {wire : Slice Std.U8} (h : Posted world e wire) :
     ∃ r b, e.read wire = .ok (.Ok r) ∧ world r.stamp b ∧ Served b r := by
-  obtain ⟨i, s, caller, q, snapshot, out, current, inv, asked, names, supplied, served, sent, fits, record⟩ := h
-  have back := query_delivered current caller q snapshot inv asked names supplied served e sent fits
-  obtain ⟨_, run, reply, law, told⟩ := query_permission_contexts_exact current caller q snapshot inv asked names
-  cases Result.ok.inj (run.symm.trans served)
-  cases reply with
-  | Err status => rcases told with ⟨_, bad⟩ | ⟨_, bad⟩ <;> cases bad
-  | Ok a =>
-    have scopes : ∀ r ∈ a.rules.val, Canonical r.scope := by
-      obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := law
-      · cases same; exact (resolution_usable current.2 inv resolved).scopes
-      · cases same
-    exact ⟨out.response, ⟨a.rules.val, Limits s⟩, back, record a law, scopes, _, q, snapshot, _, _, _, _, names, told.1⟩
+  obtain ⟨i, s, a, q, snapshot, aliases, r, current, scopes, names, genuine, told, sent, fits, record⟩ := h
+  obtain ⟨sendable, none⟩ := answer_sendable told (SchemaRules.catalog_spoken current.1) names scopes genuine
+  have back := written_read e sendable sent fits
+  rw [← none] at back
+  exact ⟨r, _, back, record, scopes, _, q, snapshot, _, _, _, _, names, told⟩
 
 /-! ## The descriptors a client holds -/
 
@@ -120,18 +112,21 @@ structure Faithful (world : World) (cat : descriptor.Catalog) (events : List Eve
     server answered with. -/
 structure Informed (world : World) (c : client.Client) : Prop where
   known : Described c.catalog
-  clean : Clean c.history.val
+  clean : InMemory c.history.val → Clean c.history.val
   honest : ∀ fr ∈ c.history.val, Honest world fr
   one : OneCaller c.history.val
 
 /-- **§1.1, from bytes to state.** Start a client on any descriptors and run any finite list of
-    events on replies the server encoded. Nothing panics, and what it holds is what the server said. -/
-theorem delivered_state {world : World} (cat : descriptor.Catalog) (session : Str) (retention : client.Retention)
+    events on replies the server encoded. Nothing panics, what it holds is what the server said, and its
+    descriptors are ones it was given. -/
+theorem delivered_from {world : World} (cat : descriptor.Catalog) (session : Str) (retention : client.Retention)
     (events : List Event) (faithful : Faithful world cat events) :
     ∃ inputs initial, List.Forall₂ Decodes events inputs ∧ client.Client.new cat session retention = .ok initial ∧
-      ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ Informed world last := by
+      Initializes cat session retention initial ∧
+      ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ Trace Law start inputs outputs last ∧ Informed world last ∧
+        ∀ P : descriptor.Catalog → Prop, P cat → (∀ c etag own, .local (.refresh c etag) own ∈ events → P c) → P last.catalog := by
   obtain ⟨inputs, initial, read, run, init, rest⟩ := wire_history cat session retention events faithful.once
-  refine ⟨inputs, initial, read, run, ?_⟩
+  refine ⟨inputs, initial, read, run, init, ?_⟩
   rintro start rfl
   obtain ⟨outputs, last, trace, final, same⟩ := rest
   have law := (same outputs last).1.mp trace
@@ -153,16 +148,23 @@ theorem delivered_state {world : World} (cat : descriptor.Catalog) (session : St
         cases eq
         exact ⟨rules, at_, served⟩
       · cases Result.ok.inj (go.symm.trans bad); cases eq
-  have known : Described last.catalog := by
-    refine catalog_kept (P := Described) law (cat0 ▸ faithful.catalog) fun c etag m => ?_
+  have kept (P : descriptor.Catalog → Prop) (first : P cat) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → P c) : P last.catalog := by
+    refine catalog_kept (P := P) law (cat0 ▸ first) fun c etag m => ?_
     obtain ⟨e, me, d⟩ := came _ m
     cases e with
-    | «local» input own => cases d; exact faithful.refreshed c etag own me
+    | «local» input own => cases d; exact later c etag own me
     | bytes t e wire now =>
       obtain ⟨answer, _, eq⟩ := d
       cases answer <;> cases eq
-  exact ⟨outputs, last, trace, known, history_clean law (Initializes.well init) empty arrived (by rw [← read.length_eq]; exact faithful.few),
-    history_honest law empty sincere, one_caller final⟩
+  exact ⟨outputs, last, trace, law, ⟨kept _ faithful.catalog faithful.refreshed, fun held => history_clean law (Initializes.well init) empty arrived (by rw [← read.length_eq]; exact faithful.few) held,
+    history_honest law empty sincere, one_caller final⟩, kept⟩
+
+theorem delivered_state {world : World} (cat : descriptor.Catalog) (session : Str) (retention : client.Retention)
+    (events : List Event) (faithful : Faithful world cat events) :
+    ∃ inputs initial, List.Forall₂ Decodes events inputs ∧ client.Client.new cat session retention = .ok initial ∧
+      ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ Informed world last := by
+  obtain ⟨inputs, initial, read, run, _, rest⟩ := delivered_from cat session retention events faithful
+  exact ⟨inputs, initial, read, run, fun start eq => by obtain ⟨outputs, last, trace, _, held, _⟩ := rest start eq; exact ⟨outputs, last, trace, held⟩⟩
 
 /-- **§§1.1, 4.4, from bytes to offer.** Then ask that client for any call, in either encoding,
     under any ceiling. The offer is exactly §4.4's; and one unexpired snapshot's own rules allow
@@ -171,20 +173,20 @@ theorem delivered_offer {world : World} (coherent : Coherent world) (cat : descr
     (events : List Event) (faithful : Faithful world cat events) :
     ∃ inputs initial, List.Forall₂ Decodes events inputs ∧ client.Client.new cat session retention = .ok initial ∧
       ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ Described last.catalog ∧
-        ∀ (now : freshness.Timestamp) (maximum : context.Profile) (request : request.Call) (ceiling : policy.Ceiling),
+        (InMemory last.history.val → ∀ (now : freshness.Timestamp) (maximum : context.Profile) (request : request.Call) (ceiling : policy.Ceiling),
           ∃ out, client.Advice.offer ⟨last.catalog, last.history, now, maximum⟩ request ceiling = .ok out ∧
             Offered ⟨last.catalog, last.history, now, maximum⟩ request ceiling out ∧
-            ∀ o, out = .Ok o → Kept world ⟨last.catalog, last.history, now, maximum⟩ request ceiling o := by
+            ∀ o, out = .Ok o → Kept world ⟨last.catalog, last.history, now, maximum⟩ request ceiling o) := by
   obtain ⟨inputs, initial, read, run, rest⟩ := delivered_state cat session retention events faithful
   refine ⟨inputs, initial, read, run, fun start begun => ?_⟩
   obtain ⟨outputs, last, trace, held⟩ := rest start begun
-  refine ⟨outputs, last, trace, held.known, fun now maximum request ceiling => ?_⟩
-  obtain ⟨out, run, law⟩ := offer ⟨last.catalog, last.history, now, maximum⟩ held.known held.clean request ceiling
+  refine ⟨outputs, last, trace, held.known, fun room now maximum request ceiling => ?_⟩
+  obtain ⟨out, run, law⟩ := offer ⟨last.catalog, last.history, now, maximum⟩ held.known (held.clean room) request ceiling
   exact ⟨out, run, law, fun o e => offered_kept held.honest coherent held.one (e ▸ law)⟩
 
 /-- **The same, whatever the client knows of the call's aliases.** Its hints name parsed names, and
     the ranges they leave open fit in memory. -/
-theorem delivered_hints {world : World} (coherent : Coherent world) {last : client.Client} (held : Informed world last)
+theorem delivered_hints {world : World} (coherent : Coherent world) {last : client.Client} (held : Informed world last) (room : InMemory last.history.val)
     (now : freshness.Timestamp) (maximum : context.Profile) (asked : request.Call) (ceiling : policy.Ceiling)
     (hints : Slice alias.AliasHint) (targets : PlanNames.Targets (.Advisory hints))
     (fits : Alias.ValidHints last.catalog hints.val → ∀ m ∈ last.catalog.methods.val, ∀ p,
@@ -192,7 +194,7 @@ theorem delivered_hints {world : World} (coherent : Coherent world) {last : clie
     ∃ out, client.Advice.offer_with_aliases ⟨last.catalog, last.history, now, maximum⟩ asked ceiling hints = .ok out ∧
       OfferedUnder (.Advisory hints) ⟨last.catalog, last.history, now, maximum⟩ asked ceiling out ∧
       ∀ o, out = .Ok o → KeptUnder (.Advisory hints) world ⟨last.catalog, last.history, now, maximum⟩ asked ceiling o := by
-  obtain ⟨out, run, law⟩ := offer_with_aliases ⟨last.catalog, last.history, now, maximum⟩ held.known held.clean asked ceiling hints targets fits
+  obtain ⟨out, run, law⟩ := offer_with_aliases ⟨last.catalog, last.history, now, maximum⟩ held.known (held.clean room) asked ceiling hints targets fits
   exact ⟨out, run, law, fun o e => offered_kept held.honest coherent held.one (e ▸ law)⟩
 
 #print axioms posted_served

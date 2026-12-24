@@ -89,7 +89,7 @@ theorem expanded_true {b r} (served : Served b r) {cat : descriptor.Catalog} {ra
   | some budget =>
   rw [e] at reply
   obtain ⟨pools, resolved, _, _, _, listed⟩ := reply
-  obtain ⟨g, mg, s, found, has, kind, region⟩ := (expansion_origin h.2.2 mk).resolve_left (by simp)
+  obtain ⟨g, mg, s, found, has, kind, region⟩ := (expansion_origin h.2 mk).resolve_left (by simp)
   obtain ⟨pool, mp, described, _⟩ := ProjectionServer.behind listed.each raw m
   obtain ⟨s', ms', id_, told⟩ := described.keys g mg
   obtain rfl := listed.table.named found.mem ms' (found.1.trans id_.symm)
@@ -247,31 +247,17 @@ theorem expansion_neat {cat sets profile anchor gs total claims} (parsed : ∀ g
   obtain ⟨g, mg, _, _, _, _, region⟩ := (expansion_origin h m).resolve_left (by simp)
   rw [region]; exact (parsed g mg).neat
 
-theorem expansion_few {cat sets profile anchor gs total claims}
-    (h : Expansion cat sets profile anchor gs [] total claims) : claims.length ≤ ClaimLimit := by
-  obtain ⟨chosen, each, few, rfl, _⟩ := h
-  suffices ∀ {gs : List context.Group} {chosen : List context.KeySet},
-      List.Forall₂ (fun g s => SetOf sets g s ∧ Sound cat profile anchor g s.keys.val) gs chosen →
-      (List.zipWith (fun g s => ClientExpand.Told cat g (RegionOf g) s.keys.val) gs chosen).flatten.length ≤ (chosen.map (·.keys.val.length)).sum by
-    have := this each; simp only [List.nil_append]; omega
-  intro gs chosen each
-  induction each with
-  | nil => simp
-  | cons _ _ ih =>
-    simp only [List.zipWith_cons_cons, List.flatten_cons, List.length_append, List.map_cons, List.sum_cons]
-    exact Nat.add_le_add told_length ih
-
-/-- A frame whose contexts can be searched without overflow or a bad name. -/
+/-- A frame whose contexts can be searched without a bad name. -/
 def Tidy (fr : client.Frame) : Prop :=
-  fr.contexts.val.length ≤ ReceiptLimit ∧ ∀ c ∈ fr.contexts.val, Canonical c.anchor ∧ c.claims.val.length ≤ ClaimLimit ∧
+  fr.contexts.val.length ≤ ReceiptLimit ∧ ∀ c ∈ fr.contexts.val, Canonical c.anchor ∧
     ∀ k ∈ c.claims.val, Neat k.region
 
 theorem leaves_tidy {cat r fr} (arrived : Received r.contexts.val) (h : Leaves cat r fr) : Tidy fr := by
   obtain ⟨_, _, few, listed⟩ := h
   refine ⟨Nat.le_trans listed.length_le few, fun c m => ?_⟩
   obtain ⟨raw, mr, step⟩ := projected_from listed c m
-  obtain ⟨anchor, _, h⟩ := believed step
-  exact ⟨anchor ▸ (arrived raw mr).1, expansion_few h, expansion_neat (arrived raw mr).2 h⟩
+  obtain ⟨anchor, h⟩ := believed step
+  exact ⟨anchor ▸ (arrived raw mr).1, expansion_neat (arrived raw mr).2 h⟩
 
 theorem history_tidy {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last)
     (empty : c.history.val = []) (arrived : ∀ i ∈ inputs, Arrives i) : ∀ fr ∈ last.history.val, Tidy fr := by
@@ -292,12 +278,12 @@ theorem history_length {c inputs outputs last} (trace : Trace ClientHistory.Law 
     have := ih next
     simp only [List.length_cons]; omega
 
-/-- Up to 2³⁸ frames as small as a reply may be can be searched without overflow. -/
-theorem tidy_clean {h : List client.Frame} (tidy : ∀ fr ∈ h, Tidy fr) (short : h.length ≤ 2 ^ 38) : Advice.Clean h := by
+/-- Up to 2³⁸ frames whose claims fit in memory can be searched without overflow. -/
+theorem tidy_clean {h : List client.Frame} (tidy : ∀ fr ∈ h, Tidy fr) (short : h.length ≤ 2 ^ 38) (held : Advice.InMemory h) : Advice.Clean h := by
   have each : ∀ c ∈ Advice.Contexts h, ∃ fr ∈ h, c ∈ fr.contexts.val := fun c m => List.mem_flatMap.mp m
   have total : (Advice.Contexts h).length ≤ h.length * ReceiptLimit := by
     unfold Advice.Contexts
-    clear each short
+    clear each short held
     induction h with
     | nil => simp
     | cons fr h ih =>
@@ -306,21 +292,20 @@ theorem tidy_clean {h : List client.Frame} (tidy : ∀ fr ∈ h, Tidy fr) (short
       simp only [List.flatMap_cons, List.length_append, List.length_cons, Nat.add_mul, Nat.one_mul]; omega
   have size : UScalarTy.Usize.size = 2 ^ 64 := by decide
   have limit : ReceiptLimit = 4096 := rfl
-  refine ⟨fun c m => ?_, fun c m => ?_, fun c m => ?_, ?_, ?_⟩
-  · obtain ⟨fr, mf, mc⟩ := each c m; exact ((tidy fr mf).2 c mc).2.1
-  · obtain ⟨fr, mf, mc⟩ := each c m; exact ((tidy fr mf).2 c mc).2.2
+  refine ⟨held, fun c m => ?_, fun c m => ?_, ?_, ?_⟩
+  · obtain ⟨fr, mf, mc⟩ := each c m; exact ((tidy fr mf).2 c mc).2
   · obtain ⟨fr, mf, mc⟩ := each c m; exact ((tidy fr mf).2 c mc).1
   · rw [limit] at total; rw [size]; omega
   · unfold Advice.Holdable; rw [size]; omega
 
-/-- **Advice can always be read out of a received history** of up to 2³⁸ calls. -/
+/-- **Advice can always be read out of a received history** of up to 2³⁸ calls that fits in memory. -/
 theorem history_clean {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last) (state : WellState c)
-    (empty : c.history.val = []) (arrived : ∀ i ∈ inputs, Arrives i) (calls : inputs.length ≤ 2 ^ 38) :
-    Advice.Clean last.history.val := by
+    (empty : c.history.val = []) (arrived : ∀ i ∈ inputs, Arrives i) (calls : inputs.length ≤ 2 ^ 38)
+    (held : Advice.InMemory last.history.val) : Advice.Clean last.history.val := by
   have short := history_length trace state
   rw [empty] at short
   simp only [List.length_nil, Nat.zero_add] at short
-  exact tidy_clean (history_tidy trace empty arrived) (Nat.le_trans short calls)
+  exact tidy_clean (history_tidy trace empty arrived) (Nat.le_trans short calls) held
 
 #print axioms expanded_true
 #print axioms history_honest

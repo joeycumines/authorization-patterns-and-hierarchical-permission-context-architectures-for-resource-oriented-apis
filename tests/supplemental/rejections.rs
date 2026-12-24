@@ -83,6 +83,15 @@ impl Api {
             6,
             &service_def("WidgetService", &[rec(3, &self.service)], &[rpc]),
         ));
+        let field_mask = proto3_file(
+            "google/protobuf/field_mask.proto",
+            "google.protobuf",
+            &[],
+            &[rec(
+                4,
+                &message_def("FieldMask", &[repeated_field_def("paths", 1, 9, &[])], &[]),
+            )],
+        );
         let operations = msg(&[
             str_field(1, "google/longrunning/operations.proto"),
             str_field(2, "google.longrunning"),
@@ -106,10 +115,12 @@ impl Api {
         ]);
         let mut files = base_files();
         files.push(operations);
+        files.push(field_mask);
         files.push(proto3_file(
             "api.proto",
             "etag.v1",
             &[
+                "google/protobuf/field_mask.proto",
                 "authz/v1/annotations.proto",
                 "google/api/resource.proto",
                 "google/longrunning/operations.proto",
@@ -570,13 +581,19 @@ fn streaming_requests_carry_no_requirements() {
 
 /// `BatchUpdateWidgets` with both hoisted fields, in either form.
 fn batch_update(authz: Vec<u8>) -> Api {
-    let mask = |number| field_def("update_mask", number, 11, &[of(".etag.v1.Mask")]);
+    let mask = |number| {
+        field_def(
+            "update_mask",
+            number,
+            11,
+            &[of(".google.protobuf.FieldMask")],
+        )
+    };
     Api::get().with(|api| {
         api.rpc = "BatchUpdateWidgets";
         api.authz = authz;
         api.output = ".etag.v1.BatchUpdateWidgetsResponse";
         api.messages = vec![
-            child("Mask", &[]),
             child(
                 "BatchUpdateWidgetsResponse",
                 &[repeated_field_def(
@@ -618,11 +635,11 @@ fn hoisted_fields_match_the_child_request() {
             rejects(label, &batch, |api| {
                 let mut fields = vec![
                     field_def("widget", 1, 11, &[of(".etag.v1.Widget")]),
-                    field_def("update_mask", 2, 11, &[of(".etag.v1.Mask")]),
+                    field_def("update_mask", 2, 11, &[of(".google.protobuf.FieldMask")]),
                     field_def("allow_missing", 3, 8, &[]),
                 ];
                 fields.remove(if dropped == 2 { 1 } else { 2 });
-                api.messages[2] = child("UpdateWidgetRequest", &fields);
+                api.messages[1] = child("UpdateWidgetRequest", &fields);
             });
         }
     }
