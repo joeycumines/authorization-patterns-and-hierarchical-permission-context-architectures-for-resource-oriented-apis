@@ -1,0 +1,2 @@
+descriptor::MethodEffect::Debug::fmt ReadOnly []
+= (pair (Ok unit) ["ReadOnly"])

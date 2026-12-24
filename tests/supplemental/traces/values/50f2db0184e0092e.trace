@@ -1,0 +1,2 @@
+descriptor::MethodEffect::PartialEq::eq ReadOnly ReadOnly
+= true

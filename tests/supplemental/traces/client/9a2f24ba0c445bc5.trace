@@ -1,0 +1,50 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Multi
+= (Ok #1)
+client::Client::from_descriptors @"widgets.pb" "widgets.v1.WidgetService" (AuthzExtensions 51001 51002 (some 51003)) Core "s1" Multi
+= (Ok #2)
+client::Client::with_etag #2 "e1"
+= (Ok #3)
+client::Client::dispatch_root !3
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #4))
+client::Client::subject_context #3
+= none
+client::Client::loaded_etag #3
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::dispatch !1 [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] ScopedClaims
+= (Ok (pair (Query "widgets.example" [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] ScopedClaims none) #5))
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #3
+= none
+client::Client::loaded_etag #3
+= (some "e1")
+client::Advice::discover (client::Client::at #3 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive !3 #5 (Response (Stamp "widgets.example" "\x00" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 ["widgets.get"])] [(Context (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] [] false)] 0) (Timestamp 50 0)
+= (Accepted RefreshDescriptors 0)
+client::Receipt::accepted (Accepted RefreshDescriptors 0)
+= true
+client::Receipt::discarded_contexts (Accepted RefreshDescriptors 0)
+= 0
+client::Receipt::refresh (Accepted RefreshDescriptors 0)
+= RefreshDescriptors
+client::Client::subject_context #3
+= (some "alice")
+client::Client::loaded_etag #3
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "" [])
+= (some [])

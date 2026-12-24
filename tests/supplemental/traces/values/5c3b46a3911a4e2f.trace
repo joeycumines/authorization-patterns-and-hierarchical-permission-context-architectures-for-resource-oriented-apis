@@ -1,0 +1,2 @@
+client::Retention::Debug::fmt Single []
+= (pair (Ok unit) ["Single"])

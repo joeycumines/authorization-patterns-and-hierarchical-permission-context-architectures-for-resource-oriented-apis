@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "widgets.example" [(Name "" [])] ScopedClaims none)
+= "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x02"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x02"
+= (Ok (Query "widgets.example" [(Name "" [])] ScopedClaims none))
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x02"
+= (Ok (Query "widgets.example" [(Name "" [])] ScopedClaims none))
+context::Query::encode_protojson (Query "widgets.example" [(Name "" [])] ScopedClaims none)
+= "{\"service\":\"widgets.example\",\"anchors\":[{\"serviceRoot\":{}}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[{\"serviceRoot\":{}}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Ok (Query "widgets.example" [(Name "" [])] ScopedClaims none))
+context::Query::decode_protojson ""
+= (Err MalformedWire)

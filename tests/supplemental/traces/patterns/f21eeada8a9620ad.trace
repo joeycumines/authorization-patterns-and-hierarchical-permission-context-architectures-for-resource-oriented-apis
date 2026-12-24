@@ -1,0 +1,12 @@
+domain::Pattern::parse "a"
+= (Ok (Pattern [(Literal "a")]))
+domain::Pattern::FromStr::from_str "a"
+= (Ok (Pattern [(Literal "a")]))
+domain::Pattern::atoms (Pattern [(Literal "a")])
+= [(Literal "a")]
+domain::Pattern::reaches (Pattern [(Literal "a")]) (Name "a" ["a"])
+= true
+domain::Pattern::matches (Pattern [(Literal "a")]) (Name "a" ["a"])
+= true
+domain::Region::new (Name "a" ["a"]) [(Name "a" ["a"])]
+= (Err InvalidHole)

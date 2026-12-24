@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::validate_selectors #0 [(Selector Any (Class Read))]
+= (Ok unit)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

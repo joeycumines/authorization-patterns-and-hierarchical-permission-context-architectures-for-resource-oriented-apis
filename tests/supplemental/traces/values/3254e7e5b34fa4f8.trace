@@ -1,0 +1,4 @@
+server::Status::aborted "a"
+= (new #0 (Status Aborted "Operation aborted." "ABORTED" "a" "" "" [] []))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

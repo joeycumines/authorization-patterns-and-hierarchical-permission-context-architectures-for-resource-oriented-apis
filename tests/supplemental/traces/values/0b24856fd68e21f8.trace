@@ -1,0 +1,2 @@
+freshness::SnapshotToken::Clone::clone "t1"
+= "t1"

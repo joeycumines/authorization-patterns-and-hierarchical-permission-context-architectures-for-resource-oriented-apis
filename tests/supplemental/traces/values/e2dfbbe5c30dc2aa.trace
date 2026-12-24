@@ -1,0 +1,2 @@
+domain::PatternError::Display::fmt RepeatedVariable []
+= (pair (Ok unit) ["duplicate pattern variable"])

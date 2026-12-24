@@ -1,0 +1,2 @@
+name::NameError::Debug::fmt TooLong []
+= (pair (Ok unit) ["TooLong"])

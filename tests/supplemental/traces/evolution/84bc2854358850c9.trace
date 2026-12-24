@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::expand_role #0 (Role "viewer" [(Selector Any (Operation "retired"))])
+= (Err InvalidOperation)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

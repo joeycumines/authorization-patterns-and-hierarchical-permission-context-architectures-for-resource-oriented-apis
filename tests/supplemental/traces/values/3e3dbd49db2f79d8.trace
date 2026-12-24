@@ -1,0 +1,2 @@
+policy::Decision::Debug::fmt Allow []
+= (pair (Ok unit) ["Allow"])

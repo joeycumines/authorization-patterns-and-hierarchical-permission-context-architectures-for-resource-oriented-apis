@@ -1,0 +1,2 @@
+descriptor::AccessClass::PartialEq::eq Read Read
+= true

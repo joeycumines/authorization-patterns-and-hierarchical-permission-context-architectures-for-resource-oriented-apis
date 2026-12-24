@@ -1,0 +1,16 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+client::Client::new #2 "s1" Single
+= (Ok #3)
+client::Client::sign_in !1 ""
+= (Err EmptySession)
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none

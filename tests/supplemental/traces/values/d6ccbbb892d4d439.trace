@@ -1,0 +1,6 @@
+context::Profile::negotiate GrantShaped ScopedClaims
+= GrantShaped
+policy::Grant::forbid (Name "" []) (Roles [])
+= (new #0 (Grant (Name "" []) Forbid (Roles [])))
+policy::Grant::Clone::clone #0
+= (new #1 (Grant (Name "" []) Forbid (Roles [])))

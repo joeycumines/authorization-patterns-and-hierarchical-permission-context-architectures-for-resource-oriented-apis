@@ -1,0 +1,2 @@
+policy::document::Membership::Clone::clone (Membership "a" "a")
+= (Membership "a" "a")

@@ -1,0 +1,20 @@
+name::Name::root
+= (Name "" [])
+name::Name::from_bytes "a"
+= (Ok (Name "a" ["a"]))
+name::Name::parse "a"
+= (Ok (Name "a" ["a"]))
+name::Name::FromStr::from_str "a"
+= (Ok (Name "a" ["a"]))
+name::Name::is_root (Name "a" ["a"])
+= false
+name::Name::as_str (Name "a" ["a"])
+= "a"
+name::Name::segments (Name "a" ["a"])
+= ["a"]
+name::Name::into_string (Name "a" ["a"])
+= "a"
+name::Name::covers (Name "a" ["a"]) (Name "" [])
+= false
+name::Name::covers (Name "" []) (Name "a" ["a"])
+= true

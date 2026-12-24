@@ -1,0 +1,2 @@
+freshness::Timestamp::PartialEq::eq (Timestamp 100 0) (Timestamp 100 0)
+= true

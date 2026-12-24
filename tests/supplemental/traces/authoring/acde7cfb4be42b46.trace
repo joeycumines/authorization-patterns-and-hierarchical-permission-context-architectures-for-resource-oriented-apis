@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Operation "retired"))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] []) Direct
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #2)
+&store::Store::policy #2
+= (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] [])
+store::Store::revision #2
+= 0
+store::Store::replace !2 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Err InvalidRole)
+store::Store::revision #2
+= 0
+&store::Store::policy #2
+= (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] [])

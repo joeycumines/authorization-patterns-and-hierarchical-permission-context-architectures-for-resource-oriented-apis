@@ -1,0 +1,2 @@
+domain::RegionError::Debug::fmt InvalidHole []
+= (pair (Ok unit) ["InvalidHole"])

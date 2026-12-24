@@ -1,0 +1,16 @@
+freshness::Source::current ""
+= (Err EmptyToken)
+freshness::Timestamp::new -62135596801 0
+= none
+freshness::Timestamp::seconds (Timestamp 100 0)
+= 100
+freshness::Timestamp::nanos (Timestamp 100 0)
+= 0
+freshness::Timestamp::as_millis (Timestamp 100 0)
+= 100000
+freshness::Timestamp::earlier (Timestamp 100 0) (Timestamp 100 0)
+= (Timestamp 100 0)
+freshness::Timestamp::is_expired_at (Timestamp 100 0) (Timestamp 100 0)
+= true
+freshness::Revision::FromStr::from_str "v1:a:1:0"
+= (Ok (Revision "a" 1 0))

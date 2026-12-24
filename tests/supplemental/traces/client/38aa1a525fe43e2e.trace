@@ -1,0 +1,4 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.Missing"
+= (Err MissingService)
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.Missing"
+= (Err MissingService)

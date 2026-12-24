@@ -1,0 +1,4 @@
+policy::Grant::permit (Name "" []) (Roles [])
+= (new #0 (Grant (Name "" []) Permit (Roles [])))
+policy::document::Assignment::Clone::clone (Assignment (Subject "a") #0)
+= (Assignment (Subject "a") (new #1 (Grant (Name "" []) Permit (Roles []))))

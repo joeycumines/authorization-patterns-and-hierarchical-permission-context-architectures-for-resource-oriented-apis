@@ -1,0 +1,2 @@
+client::Retention::PartialEq::eq Single Single
+= true

@@ -1,0 +1,16 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.Missing"
+= (Err MissingService)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Multi
+= (Ok #1)
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::discover (client::Client::at #1 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 150 0)) (Name "" [])
+= none

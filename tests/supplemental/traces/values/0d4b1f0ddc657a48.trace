@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Debug::fmt TooLarge []
+= (pair (Ok unit) ["TooLarge"])

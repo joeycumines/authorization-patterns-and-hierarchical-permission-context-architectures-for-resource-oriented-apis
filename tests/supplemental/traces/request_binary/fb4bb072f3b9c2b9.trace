@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::protobuf "google.longrunning.Operations/GetOperation" ""
+= (Call "google.longrunning.Operations/GetOperation" Protobuf "")
+request::Call::Clone::clone (Call "google.longrunning.Operations/GetOperation" Protobuf "")
+= (Call "google.longrunning.Operations/GetOperation" Protobuf "")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "google.longrunning.Operations/GetOperation" Protobuf "")
+= (Ok (Pending (new #4 (Pending (HandlerPolicy "operation_creator_recheck") "r1" "alice/s1" [] none none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "google.longrunning.Operations/GetOperation" Protobuf "")
+= (Ok (Pending (new #5 (Pending (HandlerPolicy "operation_creator_recheck") "r1" "alice/s1" [] none none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "google.longrunning.Operations/GetOperation" Protobuf "\x00\x01")
+= (Ok (Pending (new #6 (Pending (HandlerPolicy "operation_creator_recheck") "r1" "alice/s1" [] none none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "google.longrunning.Operations/GetOperation" Protobuf "\x00\x01")
+= (Ok (Pending (new #7 (Pending (HandlerPolicy "operation_creator_recheck") "r1" "alice/s1" [] none none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "google.longrunning.Operations/GetOperation" Protobuf "\x00\x01")
+= (Ok (Pending (new #8 (Pending (HandlerPolicy "operation_creator_recheck") "r1" "alice/s1" [] none none [] none))))

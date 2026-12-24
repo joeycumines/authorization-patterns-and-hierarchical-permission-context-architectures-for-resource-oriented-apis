@@ -1,0 +1,2 @@
+freshness::SnapshotToken::Debug::fmt "t1" []
+= (pair (Ok unit) ["SnapshotToken(..)"])

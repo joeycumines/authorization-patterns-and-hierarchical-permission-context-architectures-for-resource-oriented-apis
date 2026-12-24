@@ -1,0 +1,26 @@
+freshness::Revision::new "a" 2 0
+= (Ok (Revision "a" 2 0))
+freshness::Revision::authority (Revision "a" 2 0)
+= "a"
+freshness::Revision::epoch (Revision "a" 2 0)
+= 2
+freshness::Revision::counter (Revision "a" 2 0)
+= 0
+freshness::Revision::to_token (Revision "a" 2 0)
+= "v1:a:2:0"
+freshness::Revision::FromStr::from_str "v1:a:2:0"
+= (Ok (Revision "a" 2 0))
+freshness::Source::replica (Revision "a" 2 0) 0 Active
+= (Err InvalidEpoch)
+freshness::Timestamp::new 100 0
+= (some (Timestamp 100 0))
+freshness::Timestamp::seconds (Timestamp 50 0)
+= 50
+freshness::Timestamp::nanos (Timestamp 50 0)
+= 0
+freshness::Timestamp::as_millis (Timestamp 50 0)
+= 50000
+freshness::Timestamp::earlier (Timestamp 50 0) (Timestamp 100 0)
+= (Timestamp 50 0)
+freshness::Timestamp::is_expired_at (Timestamp 50 0) (Timestamp 100 0)
+= true

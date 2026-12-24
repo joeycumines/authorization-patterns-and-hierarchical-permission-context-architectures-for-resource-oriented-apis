@@ -1,0 +1,2 @@
+server::Code::Debug::fmt ServerFault []
+= (pair (Ok unit) ["ServerFault"])

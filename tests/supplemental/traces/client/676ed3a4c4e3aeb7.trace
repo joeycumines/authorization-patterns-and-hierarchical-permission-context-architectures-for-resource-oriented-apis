@@ -1,0 +1,36 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "" Single
+= (Err EmptySession)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+client::Client::new #1 "s1" Single
+= (Ok #2)
+client::Client::dispatch_root !2
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #3))
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= none
+client::Advice::discover (client::Client::at #2 (Timestamp 50 0)) Unrestricted
+= []
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= none
+client::Advice::discover (client::Client::at #2 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive_malformed !2 #3
+= (Cleared Malformed)
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none

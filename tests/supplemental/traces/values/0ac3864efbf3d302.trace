@@ -1,0 +1,2 @@
+descriptor::PartialSuccess::PartialEq::eq Never Never
+= true

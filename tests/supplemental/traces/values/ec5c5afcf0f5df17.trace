@@ -1,0 +1,2 @@
+freshness::SnapshotToken::PartialEq::eq "t1" "t1"
+= true

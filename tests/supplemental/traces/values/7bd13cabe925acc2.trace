@@ -1,0 +1,2 @@
+context::Response::Clone::clone (Response (Stamp "" "e1" "" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0)
+= (Response (Stamp "" "e1" "" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0)

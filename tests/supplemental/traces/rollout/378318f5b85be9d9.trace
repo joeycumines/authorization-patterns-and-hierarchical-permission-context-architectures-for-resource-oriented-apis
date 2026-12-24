@@ -1,0 +1,36 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Group "team") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #4)
+client::Client::new #4 "alice/s1" Single
+= (Ok #5)
+client::Client::with_etag #5 "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+= (Ok #6)
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #7)
+client::Client::new #7 "alice/s1" Single
+= (Ok #8)
+client::Client::with_etag #8 "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+= (Ok #9)
+client::Client::dispatch_root !6
+= (Ok (pair (Query "wire.example" [(Name "" [])] GrantShaped none) #10))
+context::Query::encode_protobuf (Query "wire.example" [(Name "" [])] GrantShaped none)
+= "\x0a\x0cwire.example\x12\x02\x0a\x00\x18\x01"
+context::Query::decode_protobuf "\x0a\x0cwire.example\x12\x02\x0a\x00\x18\x01"
+= (Ok (Query "wire.example" [(Name "" [])] GrantShaped none))
+server::Pin::query_permission_contexts (server::Server::pin #2 #3 "r1") (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 100 0) (Timestamp 100 0))
+= (Ok (new #11 (QueryOutput (Response (Stamp "wire.example" "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::QueryOutput::into_parts #11
+= (pair (Response (Stamp "wire.example" "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])
+context::Response::encode_protobuf (Response (Stamp "wire.example" "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0)
+= "\x0a\x0cwire.example\x12\xb6\x03\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\"\x1a\x08alice/s1\"\x08v1:a:1:1*\x02\x08d0\x01B\x08\x0a\x02\x0a\x00\"\x02\x0a\x00"
+context::Response::decode_protobuf "\x0a\x0cwire.example\x12\xb6\x03\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\"\x1a\x08alice/s1\"\x08v1:a:1:1*\x02\x08d0\x01B\x08\x0a\x02\x0a\x00\"\x02\x0a\x00"
+= (Ok (Response (Stamp "wire.example" "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0))

@@ -1,0 +1,28 @@
+// Everything a generated service can import. Its descriptor set can be
+// followed by files that import these, because descriptor sets concatenate.
+syntax = "proto3";
+
+package prelude.v1;
+
+import "authz/v1/annotations.proto";
+import "authz/v1/field_guards.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/longrunning/operations.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/rpc/status.proto";
+
+message Imports {
+  option (google.api.resource) = {
+    type: "prelude.example/Imports"
+    pattern: "imports/{import}"
+    plural: "imports"
+    singular: "import"
+  };
+  string name = 1;
+  google.protobuf.FieldMask mask = 2 [(google.api.field_behavior) = OPTIONAL];
+  google.protobuf.Empty empty = 3;
+  google.rpc.Status status = 4;
+  google.longrunning.Operation operation = 5;
+}

@@ -1,0 +1,2 @@
+client::ClientError::PartialEq::eq NoService NoService
+= true

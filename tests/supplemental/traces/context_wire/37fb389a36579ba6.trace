@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "" [] ScopedClaims none)
+= "\x18\x02"
+context::Query::decode_protobuf "\x18\x02"
+= (Err InvalidQuery)
+context::Query::decode_protobuf ""
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "" [] ScopedClaims none)
+= "{\"service\":\"\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[],\"maxProfile\":\"PROFIE_SCOPED_CLAIMS\"}"
+= (Err UnknownProfile)

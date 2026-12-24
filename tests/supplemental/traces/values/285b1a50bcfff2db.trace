@@ -1,0 +1,2 @@
+client::Unavailable::PartialEq::eq Effect Ceiling
+= false

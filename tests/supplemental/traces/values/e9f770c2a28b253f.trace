@@ -1,0 +1,2 @@
+client::Features::PartialEq::eq Core Core
+= true
