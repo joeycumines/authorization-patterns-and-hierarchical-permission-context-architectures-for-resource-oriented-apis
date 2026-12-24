@@ -345,7 +345,8 @@ private def localCatalog : descriptor.Catalog :=
   ⟨txt [],some localService, ⟨[widget], by decide⟩, alloc.vec.Vec.new _, ⟨[expungeKey], by decide⟩,
     ⟨txt [],descriptor.extensions.AuthzExtensions.REFERENCE,false,
       alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
-      alloc.vec.Vec.new _⟩⟩
+      alloc.vec.Vec.new _, ⟨.new _, .new _⟩, ⟨.new _, .new _⟩, ⟨.new _, .new _⟩,
+      ⟨.new _, .new _, .new _, .new _, .new _, .new _, .new _⟩⟩⟩
 
 private def byName : policy.Selector := ⟨.Exact widgetType, .Operation expunge⟩
 private def byClass : policy.Selector := ⟨.Exact widgetType, .Class .Delete⟩

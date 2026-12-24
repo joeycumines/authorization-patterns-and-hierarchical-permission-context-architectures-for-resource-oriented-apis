@@ -24,7 +24,7 @@ def ShapeNames (s : Schema) (r : Resource) := r.message :: s.messages.val.map (�
 theorem names_cover (s : Schema) (r : Resource) : ∀ m ∈ s.messages.val, m.name ∈ ShapeNames s r :=
   fun m h => List.mem_cons_of_mem _ (List.mem_map.mpr ⟨m,h,rfl⟩)
 
-theorem names_room {s : Schema} (linked : Linked s) (r : Resource) :
+theorem names_room {s : Schema} (linked : Ready s) (r : Resource) :
     (ShapeNames s r).length + 1 < UScalarTy.Usize.size := by
   have limit := linked.wide.messages
   have cap : 1099511627776 + 2 < UScalarTy.Usize.size := by decide
@@ -38,7 +38,7 @@ theorem add_column_bound {s r m st c next} (inv : QueueBound (ShapeNames s r) st
   exact ⟨member_bound write (names_cover s r) inv,by simp [eq]⟩
 
 structure ShapeInput (s : Schema) (r : Resource) : Prop where
-  linked : Linked s
+  linked : Ready s
   fits : FitsPackage s
   plural : Short r.plural
   options : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options
@@ -111,12 +111,13 @@ private theorem node_gives {s r} (valid : ShapeInput s r) {v : ShapeState}
     (len : v.1.val.length = i.val) (lt : i.val < v.2.val.length) :
     Gives (Advanced pack Eq j) (shapeBody s r (pack v i)) (Node s r v v.2.val[i.val]) := by
   have more : i < alloc.vec.Vec.len v.2 := ShapeBound.below.mpr lt
+  have := valid.linked.indexed
   obtain ⟨found,lookup,spec⟩ := Lookup.message s v.2.val[i.val]
   have only (o) : Scan.Lookup (fun m => m.name = v.2.val[i.val]) s.messages.val o ↔ o = found :=
     ⟨fun h => h.unique spec,fun eq => eq.symm ▸ spec⟩
   conv => arg 3; ext; simp only [Node,only,exists_eq_left]
   simp only [shapeBody,descriptor.field_guards.shape_loop.body,more,ite_true,
-    index_known (List.getElem?_eq_getElem lt),bind_ok,lookup]
+    index_known (List.getElem?_eq_getElem lt),bind_ok,alloc.string.String.deref,alloc.string.String.as_str,lookup]
   cases found with
   | none => exact ret (.err rfl)
   | some m =>

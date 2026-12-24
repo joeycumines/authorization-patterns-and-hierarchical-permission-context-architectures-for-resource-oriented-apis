@@ -54,14 +54,14 @@ def ParentTarget (s : Schema) (m : Message) (r : Resource) (ps : Slice Pattern) 
       Then (ReferenceTo s m.file field r.resource_type true) fun _ => Ok (.Parent pb%"parent"))
     (Pick (RootsOnly ps) (Ok .Root) (Refuse .InvalidMethodShape))
 
-theorem parent_target_gives {s : Schema} (linked : Linked s) {m} (mem : m ∈ s.messages.val)
+theorem parent_target_gives {s : Schema} (linked : Ready s) {m} (mem : m ∈ s.messages.val)
     (r : Resource) (ps : Slice Pattern) :
     Gives Eq (descriptor.register.Schema.shape_parent s m r ps) (ParentTarget s m r ps) := by
   unfold descriptor.register.Schema.shape_parent ParentTarget
   obtain ⟨_,run,spec⟩ := has_field m pb%"parent"
   refine known rfl (known run (pick_iff spec (fun _ => ?_) (fun _ => ?_)))
   · exact known rfl (tries (string_field_gives m _) (fun c _ =>
-      tries (reference_gives linked (linked.placed.messages m mem) c _ _) (fun _ _ => ret rfl)
+      tries (reference_gives linked (linked.message_file m mem) c _ _) (fun _ _ => ret rfl)
         (by passes)) (by passes))
   · exact pick_test (roots_only ps) (fun _ => ret rfl) (fun _ => ret rfl)
 
@@ -69,7 +69,7 @@ def ResourceName (s : Schema) (message name : Str) :=
   WithMessage s message fun resource =>
   Then (StringFieldMeaning resource name) fun _ => Ok ()
 
-theorem resource_name_gives (s : Schema) (message name : Str) :
+theorem resource_name_gives (s : Schema) [NameTables.Indexed s] (message name : Str) :
     Gives Eq (descriptor.register.Schema.resource_name_field s message name) (ResourceName s message name) := by
   unfold descriptor.register.Schema.resource_name_field ResourceName
   exact with_message_gives (fun m _ => tries (string_field_gives m _) (fun _ _ => ret rfl) (by passes)) rfl
@@ -79,7 +79,7 @@ def BodyName (s : Schema) (input : Message) (r : Resource) :=
   Then (ResourceName s r.message r.name_field) fun _ =>
   Named body.name r.name_field Ok
 
-theorem body_gives {s : Schema} (names : FieldsKnown s) {m} (mem : m ∈ s.messages.val)
+theorem body_gives {s : Schema} [NameTables.Indexed s] (names : FieldsKnown s) {m} (mem : m ∈ s.messages.val)
     {r} (size : SizedResource r) :
     Gives Eq (descriptor.register.Schema.body_name s m r) (BodyName s m r) := by
   unfold descriptor.register.Schema.body_name BodyName
@@ -124,7 +124,7 @@ def BatchNames (s : Schema) (m : Message) (r : Resource) : Ans Str → Prop :=
         (Refuse .InvalidMethodShape)
 
 set_option maxHeartbeats 1200000 in
-theorem batch_names_gives {s : Schema} (linked : Linked s) {m} (mem : m ∈ s.messages.val)
+theorem batch_names_gives {s : Schema} (linked : Ready s) {m} (mem : m ∈ s.messages.val)
     (r : Resource) :
     Gives Eq (descriptor.register.batch_names_or_requests s m r) (BatchNames s m r) := by
   obtain ⟨names,read,lookup⟩ := Lookup.named m (pb%"names").bytes
@@ -142,14 +142,14 @@ theorem batch_names_gives {s : Schema} (linked : Linked s) {m} (mem : m ∈ s.me
       (tries (repeated_message_gives m _) (fun child _ => ?_) (by passes)))
     refine with_message_gives (fun req hr => ?_) rfl
     exact known rfl (tries (string_field_gives req _) (fun c _ =>
-      tries (reference_gives linked (linked.placed.messages req hr) c _ _) (fun _ _ => ret rfl)
+      tries (reference_gives linked (linked.message_file req hr) c _ _) (fun _ _ => ret rfl)
         (by passes)) (by passes))
   | some c =>
     refine becomes (ite_eq_left rfl) (pick_iff spec (fun _ => ret rfl) (fun _ => ?_))
     refine becomes (ite_eq_left rfl) (becomes (ite_eq_left rfl) (known rfl (known read ?_)))
     by_cases kind : c.kind = ⟨9,by decide⟩ <;> cases rep : c.repeated <;>
       simp [kind,rep,pick_true trivial,pick_false (not_false : ¬ False)] <;> try exact ret rfl
-    exact tries (reference_gives linked (linked.placed.messages m mem) c _ _) (fun _ _ => ret rfl)
+    exact tries (reference_gives linked (linked.message_file m mem) c _ _) (fun _ _ => ret rfl)
       (by passes)
 
 theorem batch_names_result {s m r x} (h : BatchNames s m r (.Ok x)) :

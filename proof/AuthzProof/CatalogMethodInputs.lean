@@ -165,7 +165,6 @@ private theorem enums_names {p b r t s s'} (h : Enums p b r t s (.Ok s'))
   obtain ⟨_, _, _, _, h⟩ := Then.ok h
   obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq
   exact inv
@@ -186,7 +185,6 @@ private theorem services_names {file p r s s'} (h : Services file p r s (.Ok s')
   refine Goes.keeps (fun _ => ValidColumnNames) (fun _ _ _ _ inv h => ?_) safe h
   obtain ⟨_, _, _, _, h⟩ := Then.ok h
   obtain ⟨_, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq
   exact inv
@@ -198,7 +196,6 @@ private theorem level_names {file b p depth s ds s' w}
   rcases step with ⟨_, bad⟩ | ⟨_, step⟩
   · cases bad
   obtain ⟨_, _, _, _, step⟩ := Then.ok step
-  obtain ⟨_, _, step⟩ := Then.ok step
   obtain ⟨_, _, step⟩ := Then.ok step
   obtain ⟨_, _, step⟩ := Then.ok step
   obtain ⟨_, fields, step⟩ := Then.ok step
@@ -225,8 +222,7 @@ private theorem file_names {s bytes s'} (h : FileDecl s bytes (.Ok s'))
     (safe : ValidColumnNames s) : ValidColumnNames s' := by
   obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, h⟩ := Then.ok h
-  rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
-  · cases bad
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · obtain ⟨_, _, _, _, eq⟩ := Then.ok h
     cases eq
     exact safe
@@ -243,16 +239,14 @@ private theorem file_names {s bytes s'} (h : FileDecl s bytes (.Ok s'))
     (levels_names levels (extensions_names extensions (enums_names enums safe)) _ rfl) m hm
 
 private theorem set_names {fs : List wire.Field} {s s' : Schema}
-    (h : Goes SetField (fun s => Pick (Complete s.files.val) (Ok s) (Refuse .InvalidImport))
-      s fs (.Ok s'))
+    (h : Goes SetField Settle s fs (.Ok s'))
     (safe : ValidColumnNames s) : ValidColumnNames s' := by
   induction fs generalizing s with
   | nil =>
     cases h with
     | nil h =>
-      rcases h with ⟨_, h⟩ | ⟨_, h⟩
-      · cases h; exact safe
-      · cases h
+      obtain ⟨_, _, _, rfl⟩ := settle_ok h
+      exact safe
   | cons f fs ih =>
     cases h with
     | on step rest =>
@@ -268,7 +262,7 @@ private theorem set_names {fs : List wire.Field} {s s' : Schema}
 private theorem declared_column_utf8 {bytes : Slice Std.U8} {tags s}
     (h : Declares bytes tags (.Ok s)) : ValidColumnNames s := by
   obtain ⟨_, _, h⟩ := Then.ok h
-  exact set_names h (by simp [ValidColumnNames])
+  exact set_names h (by simp [ValidColumnNames, blank])
 
 /-! ## Resource `name_field`s and plurals are valid UTF-8 -/
 
@@ -1232,8 +1226,8 @@ private theorem unpack_roster {p ms own available advisory methods}
 
 private theorem unpack_guarded {bytes service tags lite p ms own available}
     (h : Guarded bytes service tags lite (.Ok (p, ms, own, available))) :
-    (∃ raw package, Declares bytes tags (.Ok raw) ∧
-      p.schema = { raw with extension_package := package, core_client := lite }) ∧
+    (∃ raw package a, Declares bytes tags (.Ok raw) ∧
+      p.schema = { raw with extension_package := package, core_client := lite, annotators := a }) ∧
     LocalResources p.schema p.package (.Ok p.resources) ∧
     Members p (.Ok ms) ∧
     Combined ms (.Ok own) ∧
@@ -1255,16 +1249,16 @@ private theorem unpack_guarded {bytes service tags lite p ms own available}
   obtain ⟨_, loc, decls⟩ := Then.ok decls
   obtain ⟨_, _, eq⟩ := Then.ok decls
   cases eq
-  have cfgSrc : ∃ raw package, Declares bytes tags (.Ok raw) ∧
-      s = { raw with extension_package := package, core_client := lite } := by
+  have cfgSrc : ∃ raw package a, Declares bytes tags (.Ok raw) ∧
+      s = { raw with extension_package := package, core_client := lite, annotators := a } := by
     obtain ⟨⟨_, _⟩, loc, rest⟩ := Then.ok config
-    obtain ⟨_, _, eq⟩ := Then.ok rest
+    obtain ⟨_, _, a, _, eq⟩ := Then.ok rest
     cases eq
     obtain ⟨raw, decl, _ | _, _, loc⟩ := Then.ok loc
     · cases loc
     obtain ⟨package, _, same⟩ := Then.ok loc
     cases same
-    exact ⟨raw, package, decl, rfl⟩
+    exact ⟨raw, package, a, decl, rfl⟩
   exact ⟨cfgSrc, loc, members, merged, resources⟩
 
 theorem catalog_method_inputs {bytes service tags advisory lite c}
@@ -1275,7 +1269,7 @@ theorem catalog_method_inputs {bytes service tags advisory lite c}
   obtain ⟨⟨_, ms, _, _⟩, guarded, interpret⟩ := Then.ok interpret
   obtain ⟨_, roster, eq⟩ := Then.ok interpret
   cases eq
-  obtain ⟨⟨raw, package, decl, config⟩, loc, members, combined, refsAvail⟩ := unpack_guarded guarded
+  obtain ⟨⟨raw, package, _, decl, config⟩, loc, members, combined, refsAvail⟩ := unpack_guarded guarded
   obtain ⟨_, _, entries, localRead, resolved⟩ := unpack_roster roster
   obtain ⟨_, _, final⟩ := Then.ok final
   obtain ⟨_, ⟨_, _⟩ | ⟨_, bad⟩, final⟩ := Then.ok final

@@ -1456,7 +1456,7 @@ theorem full_plan_resident_of_counts {d : descriptor.Method} {plan : request.Pla
 
 /-! ## 9. Body-level theorems and `Enforcement.BoundOn` -/
 
-theorem reads_body_sound {c : descriptor.Catalog} {d : descriptor.Method}
+theorem reads_body_sound {c : descriptor.Catalog} [NameTables.Indexed c.schema] {d : descriptor.Method}
     {call : request.Call} {json : BodyMeaning} {m : request.Message}
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m)
     (reads : ReadsBody json c.schema d call m) : Sound m := by
@@ -1490,6 +1490,7 @@ theorem bind_full_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFac
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m) :
     Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (FullBodyUnder json c d call aliases) :=
+  have := facts.indexed
   bind_exact_between live d call aliases json RootText FullPlan jsonExact
     (fun m hm => message_exact facts live mem m (reads_body_sound jsonSound hm) aliases targets paths named)
     (fun _ hm _ _ _ _ res _ _ field =>
@@ -1504,6 +1505,7 @@ theorem bind_full_input {c : descriptor.Catalog} (facts : SchemaRules.CatalogFac
     (jsonSound : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Sound m)
     {plan : request.Plan} (made : FullBodyUnder json c d call aliases (some plan)) :
     PlanLaw.PlanInput plan :=
+  have := facts.indexed
   PlanLaw.body_plan_input made (fun _ reads _ base =>
     full_plan_input facts live mem (reads_body_sound jsonSound reads) targets paths named base)
 
@@ -1519,6 +1521,7 @@ theorem bind_full_resident {c : descriptor.Catalog} (facts : SchemaRules.Catalog
       plan.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) +
       plan.items.val.length ≤ Storage.userEnd) :
     Enforcement.PlanResident plan := by
+  have := facts.indexed
   obtain ⟨m, reads, base, hbase, hfin⟩ := made
   have ⟨hop_eq, hit_eq⟩ := finalized_preserves_shape hfin
   have ⟨hop, _, _, hcc⟩ := full_plan_counts facts live mem (reads_body_sound jsonSound reads)
@@ -1549,6 +1552,7 @@ theorem full_binding {i : FromDescriptors.Installation} {json : BodyMeaning}
     Enforcement.BoundOn i (FullBody json) call aliases := by
   intro c desc live
   have facts := (SchemaRules.catalog_facts desc).2.2.2
+  have := facts.indexed
   have minputs := catalog_method_inputs desc
   constructor
   · intro _ d mem eq declared ne

@@ -372,7 +372,30 @@ def extensions : Slice Extension :=
     ⟨⟨4, by decide⟩, t%"google.api.resource_definition", t%"google.protobuf.FileOptions", ⟨t%"resource_definition", t%"resourceDefinition", ⟨1053, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceDescriptor"), true, none, false, true, false, noOpts⟩⟩,
     ⟨⟨4, by decide⟩, t%"google.api.resource", t%"google.protobuf.MessageOptions", ⟨t%"resource", t%"resource", ⟨1053, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceDescriptor"), false, none, true, true, false, noOpts⟩⟩], by decide⟩
 
+/-- Files are numbered in the order of the set. The search tree beside the names is left out: only its answers matter. -/
+def fileNames : table.Table := ⟨⟨files.val.map (·.name.bytes), by decide⟩, ⟨[], by decide⟩⟩
+
+/-- One name space: messages, then services, then enumerations. -/
+def symbols : table.Table :=
+  ⟨⟨messages.val.map (·.name.bytes) ++ services.val.map (·.name.bytes) ++ enums.val.map (·.name.bytes), by decide⟩, ⟨[], by decide⟩⟩
+
+def at_ (i : Nat) (h : i < UScalarTy.Usize.size := by decide) : Std.Usize := ⟨i, h⟩
+
+/-- Each file's dependencies by position. The files without any come first in the order, then each as soon as its last one is placed. -/
+def links : imports.Links :=
+  ⟨⟨[⟨[], by decide⟩, ⟨[at_ 0], by decide⟩, ⟨[at_ 0], by decide⟩, ⟨[at_ 0], by decide⟩, ⟨[at_ 0], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
+      ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩,
+      ⟨[at_ 1, at_ 2, at_ 3, at_ 4, at_ 5, at_ 6, at_ 7, at_ 8, at_ 9, at_ 10, at_ 11], by decide⟩], by decide⟩,
+    ⟨[at_ 0, at_ 5, at_ 6, at_ 7, at_ 8, at_ 9, at_ 10, at_ 11, at_ 1, at_ 2, at_ 3, at_ 4, at_ 12], by decide⟩⟩
+
+/-- The declaring file and `suite.proto`, the only file that imports it, can set an option. -/
+def setBy (declaring : Nat) : Slice Bool := ⟨(List.range 13).map fun i => i == declaring || i == 12, by simp; decide⟩
+
+/-- Nothing declares `google.longrunning.operation_info`. -/
+def annotators : descriptor.extensions.Annotators :=
+  ⟨setBy 1, setBy 1, setBy 2, setBy 4, setBy 4, setBy 4, ⟨List.replicate 13 false, by decide⟩⟩
+
 def schema : Schema :=
   ⟨t%"authz.v1", ⟨⟨51001, by decide⟩, ⟨51002, by decide⟩, some ⟨51003, by decide⟩⟩,
-   false, files, messages, enums, services, extensions⟩
+   false, files, messages, enums, services, extensions, fileNames, symbols, links, annotators⟩
 end Suite

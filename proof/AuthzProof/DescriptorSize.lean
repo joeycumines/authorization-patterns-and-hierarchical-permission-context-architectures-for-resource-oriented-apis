@@ -169,26 +169,26 @@ structure Tidy (c : descriptor.schema.Column) : Prop where
   oneof : ∀ o, c.real_oneof = some o → Short o
   options : Small c.options
 
-theorem oneofs_spec (r : descriptor.record.Record) :
-    ⦃⌜True⌝⦄ descriptor.schema.fields.oneofs r
-    ⦃⇓? o => ⌜∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t⌝⦄ := by
-  have walk : ∀ (from' : core.slice.iter.Iter descriptor.record.Record) (_ : ∀ x ∈ from'.remaining, Small x) names
-      (_ : ∀ t ∈ names.val, Short t),
-      ⦃⌜True⌝⦄ descriptor.schema.fields.oneofs_loop from' names
-      ⦃⇓? o => ⌜∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t⌝⦄ := fun from' small names short => loop_partial
-    (body := fun (s : core.slice.iter.Iter descriptor.record.Record × alloc.vec.Vec Str) =>
-      descriptor.schema.fields.oneofs_loop.body s.1 s.2)
-    (fun s => (∀ x ∈ s.1.remaining, Small x) ∧ ∀ t ∈ s.2.val, Short t)
-    (fun o => ∀ ts, o = .Ok ts → ∀ t ∈ ts.val, Short t)
+@[local spec] theorem add_name_any (t n e) : ⦃⌜True⌝⦄ descriptor.schema.add_name t n e ⦃⇓? _ => ⌜True⌝⦄ := any _
+
+theorem oneofs_spec (r : descriptor.record.Record) (names) :
+    ⦃⌜True⌝⦄ descriptor.schema.fields.oneofs r names
+    ⦃⇓? o => ⌜∀ ts, o.1 = .Ok ts → ∀ t ∈ ts.val, Short t⌝⦄ := by
+  have walk : ∀ (from' : core.slice.iter.Iter descriptor.record.Record) (_ : ∀ x ∈ from'.remaining, Small x) names oneofs
+      (_ : ∀ t ∈ oneofs.val, Short t),
+      ⦃⌜True⌝⦄ descriptor.schema.fields.oneofs_loop from' names oneofs
+      ⦃⇓? o => ⌜∀ ts, o.1 = .Ok ts → ∀ t ∈ ts.val, Short t⌝⦄ := fun from' small names oneofs short => loop_partial
+    (body := fun (s : core.slice.iter.Iter descriptor.record.Record × descriptor.schema.table.Table × alloc.vec.Vec Str) =>
+      descriptor.schema.fields.oneofs_loop.body s.1 s.2.1 s.2.2)
+    (fun s => (∀ x ∈ s.1.remaining, Small x) ∧ ∀ t ∈ s.2.2.val, Short t)
+    (fun o => ∀ ts, o.1 = .Ok ts → ∀ t ∈ ts.val, Short t)
     (by
-      rintro ⟨iter, v⟩ ⟨inv, short⟩
+      rintro ⟨iter, names, v⟩ ⟨inv, short⟩
       dsimp only at inv short ⊢
       unfold descriptor.schema.fields.oneofs_loop.body
-      returned <;> grind) (from', names) ⟨small, short⟩
+      returned <;> grind) (from', names, oneofs) ⟨small, short⟩
   unfold descriptor.schema.fields.oneofs
   returned [walk] <;> grind [Parsed]
-
-
 
 instance : Carry (Option Str) := ⟨fun x => ∀ t, x = some t → Short t⟩
 

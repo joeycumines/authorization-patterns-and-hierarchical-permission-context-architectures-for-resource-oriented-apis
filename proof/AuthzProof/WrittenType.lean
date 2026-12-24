@@ -34,7 +34,7 @@ def WrittenType (s : Schema) (c : Column) : Ans (Option Str) → Prop :=
      | none => Refuse .UnresolvedType
      | some x => Pick (x.map_entry = true) (MapValue s x) (Ok (some name))) out
 
-theorem written_type_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s) (c : Column) :
+theorem written_type_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s) (c : Column) :
     Gives Eq (descriptor.field_guards.written_type s c) (WrittenType s c) := by
   unfold descriptor.field_guards.written_type WrittenType
   refine pick_iff bne_iff_ne (fun _ => ret rfl) (fun _ => ?_)
@@ -45,7 +45,7 @@ theorem written_type_gives {s : Schema} (linked : Linked s) (fits : FitsPackage 
     have unique (w) : Scan.Lookup (fun x => x.name = name) s.messages.val w ↔ w = target :=
       ⟨fun h => h.unique found,fun h => h.symm ▸ found⟩
     conv => arg 3; ext; simp only [unique,exists_eq_left]
-    refine known read ?_
+    refine known rfl (known read ?_)
     cases target with
     | none => exact ret rfl
     | some m =>
@@ -59,7 +59,7 @@ theorem written_type_gives {s : Schema} (linked : Linked s) (fits : FitsPackage 
       cases value with
       | none => exact ret rfl
       | some column =>
-        have here := List.getElem?_eq_getElem (linked.placed.messages m found.mem)
+        have here := List.getElem?_eq_getElem (linked.message_file m found.mem)
         refine within_gives here (tries (field_authz_gives linked fits here column)
           (fun guard _ => ?_) (by passes))
         cases guard with
@@ -73,8 +73,8 @@ theorem written_type_gives {s : Schema} (linked : Linked s) (fits : FitsPackage 
           | some t =>
             conv => arg 3; dsimp only
             obtain ⟨target,call,spec⟩ := Lookup.message s t
-            have seen := first_some spec
-            refine known call ?_
+            have seen := spec.found
+            refine known rfl (known call ?_)
             cases target with
             | none => rw [pick_false (mt seen.mpr Bool.false_ne_true)]; exact ret rfl
             | some _ => rw [pick_true (seen.mp rfl)];exact ret rfl

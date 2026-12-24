@@ -137,6 +137,9 @@ public import AuthzProof.GatewayServe
 public import AuthzProof.Evolution
 public import AuthzProof.PublicViews
 public import AuthzProof.AdviceComplete
+public import AuthzProof.AdviceInformed
+public import AuthzProof.EffectOf
+public import AuthzProof.GuardsEnforced
 public import AuthzProof.Lifetime
 public import AuthzProof.RuleSites
 public import AuthzProof.ContextExpands

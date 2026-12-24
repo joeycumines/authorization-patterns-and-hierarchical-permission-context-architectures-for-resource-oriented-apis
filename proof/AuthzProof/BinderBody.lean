@@ -36,7 +36,7 @@ def BodyPlan (json : BodyMeaning) (text : TextRead) (plans : MessagePlan) (c : d
     | none => ∀ m, ¬ ReadsBody json c.schema d call m
     | some plan => ∃ m, ReadsBody json c.schema d call m ∧ PlanFor text plans c d m aliases plan
 
-theorem binary (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) :
+theorem binary (s : descriptor.schema.Schema) [NameTables.Indexed s] (d : descriptor.Method) (bytes : Slice Std.U8) :
     Gives Enforcement.Decoded (request.binary.decode s d bytes)
       (DecodedAs (BinaryRules.Reads s d bytes.val)) := by
   obtain ⟨o, run, law⟩ := Triple.total (BinaryRules.decode_spec s d bytes) trivial
@@ -133,7 +133,7 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
           cases Option.some.inj eq
           exact ⟨m, yes, base, (onlyBase _).mpr rfl, (onlyPlan _).mpr rfl⟩
 
-theorem bind_exact_between {c : descriptor.Catalog} (live : Resident c) (d : descriptor.Method)
+theorem bind_exact_between {c : descriptor.Catalog} [NameTables.Indexed c.schema] (live : Resident c) (d : descriptor.Method)
     (call : request.Call) (aliases : alias.Aliases)
     (json : BodyMeaning) (text : TextRead) (plans : MessagePlan)
     (jsonExact : call.encoding = .ProtoJson →

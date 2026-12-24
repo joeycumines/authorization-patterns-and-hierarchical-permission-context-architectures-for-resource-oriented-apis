@@ -26,12 +26,12 @@ private theorem with_tree {schema : descriptor.schema.Schema} {method : descript
   refine ⟨r, run, fun m accepted => ⟨bounds m accepted, ?_⟩⟩
   exact RequestJsonTree.decode_tree (run.trans (congrArg Result.ok accepted))
 
-theorem decode_total (schema : descriptor.schema.Schema) (method : descriptor.Method) (bytes : Slice Std.U8) :
+theorem decode_total (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method) (bytes : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.json.decode schema method bytes
     ⦃⇓ r => ⌜∀ m, r = .Ok m → Decoded bytes m⌝⦄ :=
   with_tree (JsonDecode.decode_spec schema method bytes)
 
-theorem decode_document_total (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_document_total (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (doc : json.Document)
     (parsed : json.parse bytes false = .ok (.Ok doc)) (short : bytes.val.length ≤ 4194304)
     (bounded : JsonParse.Bounded doc (2 * bytes.val.length)) :

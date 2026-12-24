@@ -425,6 +425,10 @@ structure Described (c : descriptor.Catalog) : Prop where
   read : ∃ bytes service tags advisory lite, SchemaRules.CatalogMeaning SchemaRules.MethodReaders bytes service tags advisory lite (.Ok c)
   resident : Resident c
 
+theorem Described.indexed {c : descriptor.Catalog} (h : Described c) : NameTables.Indexed c.schema := by
+  obtain ⟨⟨_, _, _, _, _, desc⟩, _⟩ := h
+  exact (SchemaRules.catalog_facts desc).2.2.2.indexed
+
 theorem no_targets : PlanNames.Targets (.Verified (Vec.new _)) := fun _ _ _ h => by simp [Vec.new] at h
 
 theorem no_hint_targets : PlanNames.Targets Hintless.Hintless := fun _ _ h => by simp [Vec.new] at h
@@ -443,6 +447,7 @@ theorem read_of_run {x : Result (core.result.Result request.Plan wire.DecodeErro
 /-- Every plan of a described method, under aliases that name resources, holds fewer checks than a list can. -/
 theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described c) (mem : d ∈ c.methods.val)
     (targets : PlanNames.Targets under) (made : FullBodyUnder JsonBody c d call under (some p)) : (AllChecks p).length < UScalarTy.Usize.size := by
+  have := known.indexed
   obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
   have facts := (SchemaRules.catalog_facts desc).2.2.2
   obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
@@ -468,6 +473,7 @@ theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described 
 theorem plan_ready {c : descriptor.Catalog} {d call hints p} (known : Described c) (mem : d ∈ c.methods.val)
     (targets : PlanNames.Targets (.Advisory hints)) (run : request.bind_with_aliases c d call (.Advisory hints) = .ok (.Ok p))
     (made : FullBodyUnder JsonBody c d call (.Advisory hints) (some p)) (fits : Breadth (AllChecks p) < UScalarTy.Usize.size) : Ready p := by
+  have := known.indexed
   have count := plan_count known mem targets made
   obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
   have facts := (SchemaRules.catalog_facts desc).2.2.2
@@ -481,6 +487,7 @@ theorem plan_ready {c : descriptor.Catalog} {d call hints p} (known : Described 
 /-- A server with no aliases and a client with no hints read a call alike. -/
 theorem hintless_body {c : descriptor.Catalog} (known : Described c) {d} (mem : d ∈ c.methods.val) (call : request.Call) (plan) :
     FullBodyUnder JsonBody c d call Hintless.Hintless plan ↔ FullBodyUnder JsonBody c d call Hintless.Plainly plan := by
+  have := known.indexed
   obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
   have facts := (SchemaRules.catalog_facts desc).2.2.2
   obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
@@ -495,6 +502,7 @@ theorem hintless_body {c : descriptor.Catalog} (known : Described c) {d} (mem : 
 
 theorem hintless_offer {s : client.Advice} {call ceiling out} (known : Described s.catalog) (h : OfferedUnder Hintless.Hintless s call ceiling out) :
     Offered s call ceiling out := by
+  have := known.indexed
   obtain ⟨found, first, h⟩ := h
   refine ⟨found, first, ?_⟩
   cases found with
@@ -523,6 +531,7 @@ theorem offer_with_aliases (s : client.Advice) (known : Described s.catalog) (cl
     (hints : Slice alias.AliasHint) (targets : PlanNames.Targets (.Advisory hints)) (fits : Alias.ValidHints s.catalog hints.val → ∀ m ∈ s.catalog.methods.val, ∀ p,
       request.bind_with_aliases s.catalog m call (.Advisory hints) = .ok (.Ok p) → Breadth (AllChecks p) < UScalarTy.Usize.size) :
     ∃ out, client.Advice.offer_with_aliases s call ceiling hints = .ok out ∧ OfferedUnder (.Advisory hints) s call ceiling out := by
+  have := known.indexed
   unfold client.Advice.offer_with_aliases
   obtain ⟨found, look, first⟩ := Lookup.rpc s.catalog call.rpc
   obtain ⟨r, read, readLaw⟩ := Selectors.read_only ceiling
@@ -655,6 +664,7 @@ theorem offer_with_aliases (s : client.Advice) (known : Described s.catalog) (cl
 /-- **The client's offer is defined for every call, and is exactly this.** -/
 theorem offer (s : client.Advice) (known : Described s.catalog) (clean : Clean s.history.val) (call : request.Call) (ceiling : policy.Ceiling) :
     ∃ out, client.Advice.offer s call ceiling = .ok out ∧ Offered s call ceiling out := by
+  have := known.indexed
   have none_ : (Array.to_slice (Std.Array.empty alias.AliasHint)) = (Vec.new alias.AliasHint) := Slice.val_inj rfl
   unfold client.Advice.offer
   simp only [lift, bind_ok, none_]

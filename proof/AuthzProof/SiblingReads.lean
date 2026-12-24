@@ -54,12 +54,12 @@ theorem candidate_gives (ms : Vec Member) (m : Member) (target api : Str) (rs : 
     (fun v _ => ?_) (fun _ => ⟨_, rfl, .err⟩)
   exact pick_test (matches_known v target) (fun _ => push_gives room fun _ _ => ret .ok) (fun _ => ret .ok)
 
-theorem sibling_gives (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema) (target : Str) (ms : Vec Member)
+theorem sibling_gives (p : Selection) (linked : Ready p.schema) (fits : FitsPackage p.schema) (target : Str) (ms : Vec Member)
     (i : Std.Usize) (lt : i.val < p.schema.services.val.length) (room : ms.val.length + 1 < UScalarTy.Usize.size) :
     Gives Settled (descriptor.register.push_sibling_member p.schema i p.package p.resources target ms)
       (Sibling p target ms i) := by
   have here := List.getElem?_eq_getElem lt
-  have placed := linked.placed.services _ (List.getElem_mem lt)
+  have placed := linked.service_file _ (List.getElem_mem lt)
   have file := List.getElem?_eq_getElem placed
   unfold descriptor.register.push_sibling_member Sibling
   simp only [index_known here, index_known file, bind_ok, textClone, alloc.string.String.new]

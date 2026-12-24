@@ -316,7 +316,7 @@ private theorem node_read {α : Type} {v : alloc.vec.Vec α} {i : Std.Usize} {x 
 def Light (doc : json.Document) : Prop := ∀ v ∈ doc.nodes.val, JsonParse.own v ≤ 8388608
 
 set_option maxHeartbeats 4000000 in
-theorem special_sound (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
+theorem special_sound (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document) (method : descriptor.Method)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (t : request.json.Task)
     (msg : descriptor.schema.Message) (v : json.Value) (k : request.json.Wkt)
     (message : schema.messages.val[t.message_idx.val]? = some msg)
@@ -427,6 +427,8 @@ theorem special_sound (schema : descriptor.schema.Schema) (doc : json.Document) 
           | Ok name =>
             have named : TypeName url name := ⟨_, at', good.1.trans rest⟩
             have text : Utf8Valid name.bytes.val := good.1 ▸ good.2
+            refine pcut (fun s => s = name) (finish rfl) fun s hs => ?_
+            subst s
             refine pcut _ (weaken (message_id_spec schema name) trivial) fun r2 type => ?_
             cases r2 with
             | Err e => exact refuse (means (.unknown named text type))

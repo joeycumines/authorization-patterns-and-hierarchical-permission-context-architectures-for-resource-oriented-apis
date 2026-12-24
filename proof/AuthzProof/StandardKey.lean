@@ -100,14 +100,14 @@ def ChildRequest (s : Schema) (m : Message) : Ans Message → Prop :=
     ∃ r, Scan.Lookup (fun x => x.name = t) s.messages.val r ∧
       (match r with | some child => Ok child | none => Refuse .UnresolvedType) o
 
-theorem child_gives (s m) : Gives Eq (Schema.request_message s m) (ChildRequest s m) := by
+theorem child_gives (s m) [NameTables.Indexed s] : Gives Eq (Schema.request_message s m) (ChildRequest s m) := by
   unfold Schema.request_message ChildRequest
   refine known rfl (tries (repeated_message_gives _ _) (fun t _ => ?_) (by passes))
   obtain ⟨r,run,found⟩ := Lookup.message s t
   have only : ∀ x, Scan.Lookup (fun c => c.name = t) s.messages.val x ↔ x = r :=
     fun x => ⟨fun h => h.unique found,fun e => e.symm ▸ found⟩
   conv => arg 3; ext; simp only [only,exists_eq_left]
-  simp only [run,bind_ok]
+  simp only [alloc.string.String.deref,alloc.string.String.as_str,run,bind_ok]
   cases r <;> exact ret rfl
 
 def OnParent (r : Resource) (a : descriptor.Address) (condition : Str) (enabled : Bool) :
@@ -131,7 +131,7 @@ theorem patterns_copy (ps : Slice domain.Pattern) :
     alloc.vec.CloneVec.clone domain.Pattern.Insts.CoreCloneClone ps = .ok ps :=
   alloc.vec.CloneVec.clone_eq_self_iff.mpr (fun p _ => CatalogReady.copyPattern p)
 
-theorem upsert_gives (s : Schema) (input : Message) (r : Resource) (a : descriptor.Address)
+theorem upsert_gives (s : Schema) [NameTables.Indexed s] (input : Message) (r : Resource) (a : descriptor.Address)
     (room : r.plural.bytes.val.length + 7 < UScalarTy.Usize.size) :
     Gives Eq (Schema.standard_upsert s input r a) (Upsert s input r a) := by
   obtain ⟨key,_,use,rfl,only⟩ := standard_permission_gives r .Create room

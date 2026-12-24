@@ -14,12 +14,14 @@ open SchemaTotalBound (allCost allCost_cons fieldCost)
 def fileSpace (files : List descriptor.schema.File) :=
   (files.map fun f => allCost f.options.fields.val).sum
 
-private theorem file_space {s bytes t} (h : FileDecl s bytes (.Ok t)) :
+private theorem file_space {s bytes t k} (w : Wide s (bytes.val.length + 1 + k)) (h : FileDecl s bytes (.Ok t)) :
     fileSpace t.files.val ≤ fileSpace s.files.val + bytes.val.length := by
   obtain ⟨r,parse,h⟩ := Then.ok h
   obtain ⟨f,header,h⟩ := Then.ok h
   obtain ⟨size,cost⟩ := parse_cost parse
   have fit : Fit r := Nat.le_trans cost size
+  have package := (header_fit fit header).1
+  have split := parts r.fields.val
   have options : allCost f.options.fields.val ≤ bytes.val.length := by
     cases header with
     | success _ _ _ _ _ _ _ opt =>
@@ -28,8 +30,7 @@ private theorem file_space {s bytes t} (h : FileDecl s bytes (.Ok t)) :
   suffices files : t.files.val = s.files.val ++ [f] by
     rw [files]
     simp [fileSpace,options]
-  rcases h with ⟨_,bad⟩ | ⟨_,⟨_,headerOnly⟩ | ⟨_,h⟩⟩
-  · cases bad
+  rcases h with ⟨_,headerOnly⟩ | ⟨_,h⟩
   · obtain ⟨_,_,_,eq,same⟩ := Then.ok headerOnly
     cases same; exact eq
   obtain ⟨_,_,h⟩ := Then.ok h
@@ -38,7 +39,7 @@ private theorem file_space {s bytes t} (h : FileDecl s bytes (.Ok t)) :
   obtain ⟨_,services,_,eq,same⟩ := Then.ok h
   cases same
   have lt : (alloc.vec.Vec.len s.files).val < s.files.val.length + 1 := by simp
-  rw [((types_add lt types).then (services_add lt services)).1] at eq
+  rw [((types_add (k := 0) lt package fit (w.less (by omega)) types).then (services_add lt (by omega) fit services)).1] at eq
   exact eq
 
 theorem descriptor_file_space {bytes tags s} (decl : Declares bytes tags (.Ok s)) :
@@ -46,29 +47,31 @@ theorem descriptor_file_space {bytes tags s} (decl : Declares bytes tags (.Ok s)
   obtain ⟨set,parse,run⟩ := Then.ok decl
   obtain ⟨size,cost⟩ := parse_cost parse
   suffices aux : ∀ {xs t},
-      Goes SetField (fun sc => Pick (Complete sc.files.val) (Ok sc) (Refuse .InvalidImport)) t xs (.Ok s) →
+      Goes SetField Settle t xs (.Ok s) → Reading xs t →
       fileSpace t.files.val + allCost xs ≤ 16777216 → fileSpace s.files.val ≤ 16777216 by
-    exact aux run (by simpa [fileSpace] using Nat.le_trans cost size)
+    exact aux run (reading_start (Nat.le_trans cost size)) (by simpa [fileSpace,blank] using Nat.le_trans cost size)
   intro xs
   induction xs with
   | nil =>
-    intro t h small
+    intro t h _ small
     cases h with
     | nil stop =>
-      rcases stop with ⟨_,same⟩ | ⟨_,bad⟩
-      · cases same; simpa [SchemaTotalBound.allCost_nil] using small
-      · cases bad
+      obtain ⟨_,_,_,rfl⟩ := settle_ok stop
+      simpa [SchemaTotalBound.allCost_nil] using small
   | cons x xs ih =>
-    intro t h small
+    intro t h reads small
     rw [allCost_cons] at small
     cases h with
     | on step tail =>
-      refine ih tail ?_
+      refine ih tail (reads.keep step) ?_
       obtain ⟨n,v⟩ := x
       cases v with
       | Bytes payload =>
         rcases step with ⟨_,file⟩ | ⟨_,same⟩
-        · have := file_space file; simp [fieldCost] at small; omega
+        · have room := reads.wide
+          rw [allCost_cons] at room
+          have := file_space (k := allCost xs) (room.less (by simp [fieldCost]; omega)) file
+          simp [fieldCost] at small; omega
         · cases same; omega
       | _ => cases step; omega
 
@@ -90,9 +93,9 @@ private theorem from_files {s v files out} (run : Goes (FileResource s) Ok v fil
       omega
 
 theorem available_bound {bytes tags raw} (decl : Declares bytes tags (.Ok raw))
-    (package : Str) (lite : Bool) {own available}
+    (package : Str) (lite : Bool) (a : descriptor.extensions.Annotators) {own available}
     (size : own.val.length ≤ 2048 * 16777216)
-    (run : AvailableResources {raw with extension_package := package, core_client := lite} own (.Ok available)) :
+    (run : AvailableResources {raw with extension_package := package, core_client := lite, annotators := a} own (.Ok available)) :
     available.val.length ≤ 2050 * 16777216 := by
   obtain ⟨v,fromMessages,fromFiles⟩ := Then.ok run
   have msgs := messages_length v fromMessages

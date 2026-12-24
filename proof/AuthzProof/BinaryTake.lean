@@ -34,44 +34,32 @@ theorem held {α : Type} {l m : List α} {i : Nat} {x y z : α} (h : l[i]? = som
 
 def Untyped (s : descriptor.schema.Schema) (t : Str) : Prop := ∀ i, ¬ TypeAt s t i
 
-theorem message_id_any (s : descriptor.schema.Schema) (t : Str) :
+theorem message_id_any (s : descriptor.schema.Schema) [NameTables.Indexed s] (t : Str) :
     ⦃⌜True⌝⦄ request.binary.message_id s t ⦃⇓? r => ⌜match r with
       | .Ok i => TypeAt s t i.val
       | .Err _ => Untyped s t⌝⦄ := by
-  have walk := loop_partial (body := fun i => request.binary.message_id_loop.body s t i)
-    (fun i => i.val ≤ s.messages.val.length ∧ ∀ j m, j < i.val → s.messages.val[j]? = some m → m.name ≠ t)
-    (fun r => match r with
-      | .Ok i => TypeAt s t i.val
-      | .Err _ => Untyped s t)
-    (by
-      rintro i ⟨le, no⟩
-      unfold request.binary.message_id_loop.body
-      returned
-      · rename_i lt m at' h
-        unfold TypeAt
-        rw [List.findIdx?_eq_some_iff_getElem]
-        obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp at'
-        refine ⟨lt, by simpa using h, fun j hj => ?_⟩
-        simpa using no j _ hj (List.getElem?_eq_getElem (by omega))
-      · rename_i lt m at' h j e
-        have lt : i.val < s.messages.val.length := ShapeBound.below.mp lt
-        refine ⟨by omega, fun k g hk hg => ?_⟩
-        by_cases same : k = i.val
-        · subst same; cases at'.symm.trans hg; simpa using h
-        · exact no k g (by omega) hg
-      · rename_i lt
-        have lt : ¬ i.val < s.messages.val.length := mt ShapeBound.below.mpr lt
-        intro j h
-        obtain ⟨hj, hit, _⟩ := List.findIdx?_eq_some_iff_getElem.mp h
-        exact no j _ (by omega) (List.getElem?_eq_getElem hj) (by simpa using hit))
-    ⟨0, by decide⟩ ⟨Nat.zero_le _, fun j f h => absurd h (Nat.not_lt_zero j)⟩
-  unfold request.binary.message_id request.binary.message_id_loop
-  mvcgen [walk]
+  refine partial_iff.mpr fun _ o e => ?_
+  obtain ⟨r, run, at_⟩ := Lookup.message_index s t
+  unfold request.binary.message_id at e
+  rw [run, bind_ok] at e
+  cases r with
+  | none =>
+    cases e
+    intro j h
+    obtain ⟨hj, hit, _⟩ := List.findIdx?_eq_some_iff_getElem.mp h
+    exact at_ j _ (List.getElem?_eq_getElem hj) (by simpa using hit)
+  | some i =>
+    cases e
+    obtain ⟨m, here, e, one⟩ := at_
+    obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp here
+    refine List.findIdx?_eq_some_iff_getElem.mpr ⟨lt, by simpa using e, fun j hj => ?_⟩
+    simp only [decide_eq_true_eq]
+    exact fun e' => Nat.ne_of_lt hj (one j _ (List.getElem?_eq_getElem _) e')
 
 def Childless (s : descriptor.schema.Schema) (m : descriptor.schema.Message) (c : descriptor.schema.Column) : Prop :=
   ∀ i p, ¬ ChildType s m c i p
 
-theorem child_type_any (s : descriptor.schema.Schema) (m : descriptor.schema.Message) (c : descriptor.schema.Column) :
+theorem child_type_any (s : descriptor.schema.Schema) [NameTables.Indexed s] (m : descriptor.schema.Message) (c : descriptor.schema.Column) :
     ⦃⌜True⌝⦄ request.binary.Column.child_type c s m.map_entry ⦃⇓? r => ⌜match r with
       | .Ok x => ChildType s m c x.1.val (x.2 = true)
       | .Err _ => Childless s m c⌝⦄ := by
@@ -106,7 +94,7 @@ theorem field_any (m : descriptor.schema.Message) (n : Std.U32) :
     cases e.symm.trans e'
     have : (fun c : descriptor.schema.Column => decide (c.number = n)) = fun c => decide (c.number.val = n.val) :=
       funext fun c => decide_eq_decide.mpr ⟨fun h => h ▸ rfl, fun h => UScalar.val_inj h⟩
-    rw [lookup_find l, this]; rfl
+    rw [l.find, this]; rfl
 
 theorem item_limit_any (d : descriptor.Method) (row : Std.Usize) (c : descriptor.schema.Column) :
     ⦃⌜True⌝⦄ request.Method.item_limit d row c.name ⦃⇓? n => ⌜n.val = most d row.val c⌝⦄ := by

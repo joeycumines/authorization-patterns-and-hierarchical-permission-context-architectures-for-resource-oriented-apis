@@ -77,7 +77,7 @@ def MethodRoster (family : ReaderFamily) (p : Selection) (ms : Slice Member)
     (ImportedRoster family p ms own available advisory)
 
 structure ReadyForMethods (p : Selection) (ms : Vec Member) (own available : Vec Resource) : Prop where
-  linked : Linked p.schema
+  linked : Ready p.schema
   fits : FitsPackage p.schema
   members : Members p (.Ok ms)
   count : ms.val.length ≤ p.schema.services.val.length

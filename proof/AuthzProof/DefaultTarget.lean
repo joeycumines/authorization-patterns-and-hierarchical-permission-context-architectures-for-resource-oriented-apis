@@ -57,7 +57,7 @@ theorem finishes {α β : Type} {body : α → Result (ControlFlow α β)} {x n 
   exact ⟨_,_,iterate_done run,rfl,spec⟩
 
 set_option maxHeartbeats 1200000 in
-private theorem body_default_gives {s : Schema} (names : FieldsKnown s) {m} (mem : m ∈ s.messages.val)
+private theorem body_default_gives {s : Schema} [NameTables.Indexed s] (names : FieldsKnown s) {m} (mem : m ∈ s.messages.val)
     (stated : Str) {rs} (sizes : SizedList rs) :
     Gives Eq (descriptor.register.Schema.default_target_loop s m stated rs ⟨0,by decide⟩)
       (BodyDefault s m stated rs m.fields.val) := by
@@ -143,7 +143,7 @@ private theorem body_default_gives {s : Schema} (names : FieldsKnown s) {m} (mem
 set_option hygiene false in
 macro "implicit_reference" : tactic => `(tactic| (
   refine known rfl (tries (string_field_gives m _) (fun c _ => ?_) (by passes))
-  refine tries (reference_text_gives linked (linked.placed.messages m mem) c _)
+  refine tries (reference_text_gives linked (linked.message_file m mem) c _)
     (fun ref _ => ?_) (by passes)
   refine known (textIsEmpty stated) (pick_known (fun _ => ?_) (fun _ => ?_))
   · cases ref <;> exact ret rfl
@@ -152,7 +152,7 @@ macro "implicit_reference" : tactic => `(tactic| (
   | some _ => exact known (ne_default _ _) (pick_known (fun _ => ret rfl) (fun _ =>
       tries (required_type rs stated) (fun _ _ => ret rfl) (by passes)))))
 
-theorem default_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s) {m}
+theorem default_gives {s : Schema} (linked : Ready s) (names : FieldsKnown s) {m}
     (mem : m ∈ s.messages.val) (stated : Str) {rs} (sizes : SizedList rs) :
     Gives Eq (descriptor.register.Schema.default_target s m stated rs) (DefaultTarget s m stated rs) := by
   unfold descriptor.register.Schema.default_target DefaultTarget

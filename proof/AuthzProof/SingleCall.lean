@@ -60,6 +60,7 @@ theorem single_binding {i rpc} (plain : Plain i rpc) (bytes : Slice Std.U8)
     BoundOn i SingleBody (BinaryCall rpc bytes) aliases := by
   intro cat desc live
   have facts := (SchemaRules.catalog_facts desc).2.2.2
+  have := facts.indexed
   constructor
   · intro _ m mem eq declared ne
     obtain ⟨single,paths,active⟩ := plain _ desc m mem eq declared ne

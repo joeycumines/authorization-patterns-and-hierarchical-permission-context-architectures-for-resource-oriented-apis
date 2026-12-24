@@ -159,36 +159,19 @@ theorem ResolvesMessage.unique {schema name a b}
     | found hit _ => exact (none _ hit).elim
     | refused _ => rfl
 
-theorem message_id_spec (schema : descriptor.schema.Schema) (name : Str) :
+theorem message_id_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (name : Str) :
     ⦃⌜True⌝⦄ request.json.message_id schema name ⦃⇓ r => ⌜ResolvesMessage schema name r⌝⦄ := by
-  unfold request.json.message_id request.json.message_id_loop
-  have size := schema.messages.bound
-  refine loop_total (body := fun i => request.json.message_id_loop.body schema name i)
-    (fun i => ∀ j, j < i.val → ¬ NamedMessage schema name j)
-    (fun i => schema.messages.val.length - i.val) (ResolvesMessage schema name) ?_ _
-    (fun _ lt => (Nat.not_lt_zero _ lt).elim) ?_
-  · intro i prior
-    have named : ∀ m, schema.messages.val[i.val]? = some m →
-        (NamedMessage schema name i.val ↔ m.name = name) := by
-      intro m read
-      simp [NamedMessage, read]
-    have outside (stop : schema.messages.val.length ≤ i.val) :
-        ResolvesMessage schema name (.Err .UnknownType) := by
-      refine .refused fun j ⟨m, read, _⟩ => ?_
-      exact prior j (Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp read).1 stop) ⟨m, read, ‹m.name = name›⟩
-    have hit (h : NamedMessage schema name i.val) :
-        ResolvesMessage schema name (.Ok i) := .found h prior
-    have miss (h : ¬ NamedMessage schema name i.val) (j) (lt : j < i.val + 1) :
-        ¬ NamedMessage schema name j := by
-      rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp lt) with before | rfl
-      · exact prior j before
-      · exact h
-    unfold request.json.message_id_loop.body
-    mvcgen <;> grind
-  · simp only [LoopBound.steps]
-    omega
+  obtain ⟨r, run, at_⟩ := Lookup.message_index schema name
+  refine total_iff.mpr fun _ => ?_
+  unfold request.json.message_id
+  rw [run, bind_ok]
+  cases r with
+  | none => exact ⟨_, rfl, .refused fun j ⟨m, here, e⟩ => at_ j m here e⟩
+  | some i =>
+    obtain ⟨m, here, e, one⟩ := at_
+    exact ⟨_, rfl, .found ⟨m, here, e⟩ fun j lt ⟨x, hx, e'⟩ => Nat.ne_of_lt lt (one j x hx e')⟩
 
-theorem message_id_iff (schema : descriptor.schema.Schema) (name : Str)
+theorem message_id_iff (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (name : Str)
     (r : core.result.Result Std.Usize wire.DecodeError) :
     request.json.message_id schema name = .ok r ↔ ResolvesMessage schema name r := by
   obtain ⟨actual, run, spec⟩ := total (message_id_spec schema name) trivial

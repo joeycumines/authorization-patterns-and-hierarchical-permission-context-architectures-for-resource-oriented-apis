@@ -43,7 +43,7 @@ def ObjectBodySound (scalar : ScalarReading) (map : MapReading) (schema : descri
     (live : ObjectCursor → Prop) : Prop :=
   ∀ state : ObjectCursor, live state →
     ⦃⌜True⌝⦄ request.json.decode_object_fields_loop.body schema.extension_package schema.tags
-      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions
+      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators
       method doc row msg state.1 state.2.1 state.2.2.1 state.2.2.2.1 state.2.2.2.2
     ⦃⇓? flow => ⌜ObjectStep scalar map schema doc method row msg live state flow⌝⦄
 
@@ -52,12 +52,12 @@ theorem object_walk_sound (scalar : ScalarReading) (map : MapReading) (schema : 
     (live : ObjectCursor → Prop) (step : ObjectBodySound scalar map schema doc method row msg live)
     (state : ObjectCursor) (start : live state) :
     ⦃⌜True⌝⦄ request.json.decode_object_fields_loop state.1 schema.extension_package schema.tags
-      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions
+      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators
       method doc state.2.1 state.2.2.1 row msg state.2.2.2.1 state.2.2.2.2
     ⦃⇓? r => ⌜ObjectFields scalar map schema doc method row msg state.1.remaining (objectView state) (FieldReport r)⌝⦄ := by
   let body := fun (t : ObjectCursor) =>
     request.json.decode_object_fields_loop.body schema.extension_package schema.tags schema.core_client
-      schema.files schema.messages schema.enums schema.services schema.extensions method doc row msg
+      schema.files schema.messages schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators method doc row msg
       t.1 t.2.1 t.2.2.1 t.2.2.2.1 t.2.2.2.2
   have finite {origin count a} (run : Runs body origin count a) : live origin →
       ∀ r, a = .ok r →
@@ -83,10 +83,10 @@ theorem object_walk_iff (scalar : ScalarReading) (map : MapReading) (schema : de
     (scalarUnique : ScalarDeterministic scalar) (mapUnique : MapDeterministic map)
     (state : ObjectCursor) (start : live state) (r : Answer RowsAndWork wire.DecodeError)
     (returns : ⦃⌜True⌝⦄ request.json.decode_object_fields_loop state.1 schema.extension_package schema.tags
-      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions
+      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators
       method doc state.2.1 state.2.2.1 row msg state.2.2.2.1 state.2.2.2.2 ⦃⇓ _ => ⌜True⌝⦄) :
     (∃ o, request.json.decode_object_fields_loop state.1 schema.extension_package schema.tags
-      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions
+      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators
       method doc state.2.1 state.2.2.1 row msg state.2.2.2.1 state.2.2.2.2 = .ok o ∧
       FieldReport o = r) ↔
     ObjectFields scalar map schema doc method row msg state.1.remaining (objectView state) r := by

@@ -11,10 +11,6 @@ open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives
 
-def MetadataExtension (s : Schema) (f : descriptor.schema.File) (e : descriptor.schema.Extension) : Prop :=
-  Describes e (tag 1049) pb%"google.protobuf.MethodOptions" pb%"google.longrunning.OperationInfo" false ∧
-  ∃ file, s.files.val[e.file.val]? = some file ∧ Visible s.files.val f true file.name
-
 /-- The message `name` stands for: the one of that name in `package`, or
     else the one with exactly that name. -/
 def Nearest (s : Schema) (package name : Str) (m : Message) : Prop :=
@@ -26,42 +22,12 @@ def Nearest (s : Schema) (package name : Str) (m : Message) : Prop :=
 /-- `name` is the declared metadata type, and that message has `failed_requests`. -/
 def FailedMetadata (s : Schema) (svc : Service) (rpc : descriptor.schema.Rpc) (name : Str) : Prop :=
   ∃ file, s.files.val[svc.file.val]? = some file ∧
-    (∃ e ∈ s.extensions.val, MetadataExtension s file e) ∧
+    Described s (tag 1049) pb%"google.protobuf.MethodOptions" pb%"google.longrunning.OperationInfo" false file ∧
     ∃ r, DescriptorFrames.RecordOption.Meaning rpc.options (tag 1049) (.Ok (some r)) ∧
     Record.StringMeaning r (tag 2) (.Ok name) ∧ name.bytes.val ≠ [] ∧
     ∃ m, Nearest s file.package name m ∧ HasField m pb%"failed_requests"
 
-private theorem metadata_scan {s : Schema} (linked : Linked s) {f : descriptor.schema.File}
-    {v : Vec Str} (visible : ∀ name, name ∈ v.val ↔ Visible s.files.val f true name)
-    (xs : List descriptor.schema.Extension) (inside : xs ⊆ s.extensions.val) (seen : Bool) :
-    ∃ b, descriptor.register.Schema.failure_metadata_loop ⟨xs⟩ s.files v seen = .ok b ∧
-      (b = true ↔ seen = true ∨ ∃ x ∈ xs, MetadataExtension s f x) := by
-  induction xs generalizing seen with
-  | nil => exact ⟨seen,rfl,by simp⟩
-  | cons x xs ih =>
-    have at_x := List.getElem?_eq_getElem (linked.placed.extensions x (inside List.mem_cons_self))
-    obtain ⟨described,run,law⟩ := describes_known x (tag 1049) pb%"google.protobuf.MethodOptions"
-      pb%"google.longrunning.OperationInfo" false
-    let file := s.files.val[x.file.val]'(linked.placed.extensions x (inside List.mem_cons_self))
-    obtain ⟨member,test,iff⟩ := field_contains v file.name
-    let next := (described && member) || seen
-    have exact_next : next = true ↔ MetadataExtension s f x ∨ seen = true := by
-      simp only [MetadataExtension,at_x,Option.some.injEq,exists_eq_left',next,Bool.or_eq_true,
-        Bool.and_eq_true,law,iff,visible]
-      rfl
-    obtain ⟨b,rest,correct⟩ := ih (fun _ mem => inside (List.mem_cons_of_mem _ mem)) next
-    refine ⟨b,?_,by rw [correct,exact_next];simp [or_assoc,or_comm]⟩
-    let body := fun t : core.slice.iter.Iter descriptor.schema.Extension × Bool =>
-      descriptor.register.Schema.failure_metadata_loop.body s.files v t.1 t.2
-    have place : s.files.val[x.file.val]? = some file := at_x
-    have go : body (⟨x::xs⟩,seen) = .ok (.cont (⟨xs⟩,next)) := by
-      simp only [body,descriptor.register.Schema.failure_metadata_loop.body,
-        core.slice.iter.IteratorSliceIter.next_cons,bind_ok]
-      cases described <;> cases member <;>
-        simp [run,index_known place,test,next]
-    exact (iterate_step go).trans rest
-
-private theorem nearest_message (s : Schema) (package name full : Str)
+private theorem nearest_message (s : Schema) [NameTables.Indexed s] (package name full : Str)
     (spelled : SchemaDecodeExact.Qualified package name full) :
     ∃ near, descriptor.schema.Schema.message s full = .ok near ∧
     ∃ found, (∀ {β} (k : Option Message → Result β), (if core.option.Option.is_some near = true then k near
@@ -86,20 +52,19 @@ private theorem swap {α : Type} {x y : Result α} {P : α → Prop} (same : x =
     (rest : ∃ o, y = .ok o ∧ P o) : ∃ o, x = .ok o ∧ P o := same ▸ rest
 
 set_option maxHeartbeats 1000000 in
-theorem failed_metadata {s : Schema} (linked : Linked s) {svc : Service}
+theorem failed_metadata {s : Schema} (linked : Ready s) {svc : Service}
     (mem : svc ∈ s.services.val) (rpc : descriptor.schema.Rpc) :
     ∃ o, descriptor.register.Schema.failure_metadata s svc rpc = .ok o ∧
       (∀ name, FailedMetadata s svc rpc name ↔ o = some name) ∧
       ∀ name, o = some name → DescriptorSize.Short name := by
-  have here := List.getElem?_eq_getElem (linked.placed.services svc mem)
-  have packed := (linked.sound _ (List.mem_of_getElem? here)).2.2.2
-  obtain ⟨v,vis,holds⟩ := visible_known true linked here
-  obtain ⟨seen,run,existsExt⟩ := metadata_scan linked holds s.extensions.val (fun _ h => h) false
-  simp only [Bool.false_eq_true,false_or] at existsExt
-  simp only [descriptor.register.Schema.failure_metadata,vis,bind_ok,
-    alloc.vec.Vec.deref_eq,core.slice.iter.iter_eq_ok,run,FailedMetadata,here,
-    Option.some.injEq,exists_eq_left',← existsExt]
-  cases seen with
+  have here := List.getElem?_eq_getElem (linked.service_file svc mem)
+  have packed := (linked.sound _ (List.mem_of_getElem? here)).2.2.2.1
+  have lt : svc.file.val < s.annotators.operation.val.length := linked.operation.1 ▸ linked.service_file svc mem
+  have seen := (linked.operation.2 _ _ here).symm.trans (show Flagged _ _ ↔ s.annotators.operation.val[svc.file.val] = true by
+    simp [Flagged, List.getElem?_eq_getElem lt])
+  simp only [descriptor.register.Schema.failure_metadata,ShapeBound.index_eq _ _ lt,bind_ok,FailedMetadata,here,
+    Option.some.injEq,exists_eq_left',seen]
+  cases s.annotators.operation.val[svc.file.val] with
   | false => exact ⟨none,rfl,by simp,by simp⟩
   | true =>
     obtain ⟨opt,_,get,rfl,meaning⟩ := option_gives rpc.options (tag 1049)
@@ -120,7 +85,7 @@ theorem failed_metadata {s : Schema} (linked : Linked s) {svc : Service}
           simp only [core.result.Result.Ok.injEq,textIsEmpty,bind_ok]
           by_cases empty : name.bytes.val = []
           · exact ⟨none,by simp [empty],by rintro _;simp only [reduceCtorEq,iff_false];rintro ⟨rfl,no,_⟩;exact no empty,by simp⟩
-          have room : (s.files.val[svc.file.val]'(linked.placed.services svc mem)).package.bytes.val.length
+          have room : (s.files.val[svc.file.val]'(linked.service_file svc mem)).package.bytes.val.length
               + 1 + name.bytes.val.length < UScalarTy.Usize.size := by
             have : 33554433 < UScalarTy.Usize.size := by decide
             have := short
@@ -168,7 +133,7 @@ def FailureText (s : Schema) (svc : Service) (rpc : descriptor.schema.Rpc) (text
       (pb%".failed_requests for individual error details").bytes.val) ∨
   (¬ ∃ name, FailedMetadata s svc rpc name) ∧ text = pb%"None of the requests succeeded."
 
-theorem failure_text {s : Schema} (linked : Linked s) {svc : Service}
+theorem failure_text {s : Schema} (linked : Ready s) {svc : Service}
     (mem : svc ∈ s.services.val) (rpc : descriptor.schema.Rpc) :
     Gives Eq (descriptor.register.Schema.failure_message s svc rpc) (FailureText s svc rpc) := by
   obtain ⟨o,run,only,short⟩ := failed_metadata linked mem rpc

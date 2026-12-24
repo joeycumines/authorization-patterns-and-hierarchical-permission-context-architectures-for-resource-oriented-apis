@@ -41,13 +41,12 @@ def ReferenceTo (s : Schema) (file : Std.Usize) (c : Column) (id : Str) (parent 
       Checked (if parent then child = id ∧ direct.bytes.val = [] else direct = id ∧ child.bytes.val = [])
         .InvalidReference
 
-theorem reference_info_gives {s : Schema} (linked : Linked s) {i : Std.Usize}
+theorem reference_info_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
     (placed : i.val < s.files.val.length) (c : Column) :
     Gives Eq (descriptor.register.Schema.reference_info s i c) (ReferenceInfo s i c) := by
   have here := List.getElem?_eq_getElem placed
   unfold descriptor.register.Schema.reference_info ReferenceInfo ResourceRef
-  refine within_gives here (known rfl (known rfl
-    (tries (annotation_gives linked here _ _ _ _) (fun ref _ => ?_) (by passes))))
+  refine within_gives here (tries (annotation_gives here _ _ linked.reference) (fun ref _ => ?_) (by passes))
   cases ref with
   | none => exact ret rfl
   | some r =>
@@ -60,7 +59,7 @@ theorem reference_info_gives {s : Schema} (linked : Linked s) {i : Std.Usize}
     simp only [d,decide_false,Bool.false_eq_true,ite_false]
     exact known (textIsEmpty child) (pick_known (fun _ => ret rfl) (fun _ => ret rfl))
 
-theorem reference_text_gives {s : Schema} (linked : Linked s) {i : Std.Usize}
+theorem reference_text_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
     (placed : i.val < s.files.val.length) (c : Column) (parent : Bool) :
     Gives Eq (descriptor.register.Schema.reference_text s i c parent) (ReferenceText s i c parent) := by
   unfold descriptor.register.Schema.reference_text ReferenceText
@@ -69,13 +68,12 @@ theorem reference_text_gives {s : Schema} (linked : Linked s) {i : Std.Usize}
   | none => exact ret rfl
   | some pair => obtain ⟨_,_⟩ := pair;exact pick_iff bne_iff_ne (fun _ => ret rfl) (fun _ => ret rfl)
 
-theorem reference_gives {s : Schema} (linked : Linked s) {i : Std.Usize}
+theorem reference_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
     (placed : i.val < s.files.val.length) (c : Column) (id : Str) (parent : Bool) :
     Gives Eq (descriptor.register.Schema.reference s i c id parent) (ReferenceTo s i c id parent) := by
   have here := List.getElem?_eq_getElem placed
   unfold descriptor.register.Schema.reference ReferenceTo ResourceRef
-  refine within_gives here (known rfl (known rfl
-    (tries (annotation_gives linked here _ _ _ _) (fun ref _ => ?_) (by passes))))
+  refine within_gives here (tries (annotation_gives here _ _ linked.reference) (fun ref _ => ?_) (by passes))
   cases ref with
   | none => exact ret rfl
   | some r =>

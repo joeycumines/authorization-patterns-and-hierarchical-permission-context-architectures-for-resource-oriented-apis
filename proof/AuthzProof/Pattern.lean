@@ -1720,7 +1720,8 @@ private def widgetResource (patterns : Vec domain.Pattern) : descriptor.Resource
 private def widgetCatalog (resources : Vec descriptor.Resource) : descriptor.Catalog :=
   ⟨octets [], none, resources, Vec.new _, Vec.new _,
     ⟨octets [], descriptor.extensions.AuthzExtensions.REFERENCE, false,
-      Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _⟩⟩
+      Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _, ⟨Vec.new _, Vec.new _⟩, ⟨Vec.new _, Vec.new _⟩, ⟨Vec.new _, Vec.new _⟩,
+      ⟨Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _, Vec.new _⟩⟩⟩
 
 private def regularWidget := widgetResource ⟨[widgetPattern], by decide⟩
 private def singletonSettings := widgetResource ⟨[settingsPattern], by decide⟩

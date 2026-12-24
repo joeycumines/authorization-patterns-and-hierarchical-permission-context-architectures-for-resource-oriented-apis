@@ -55,14 +55,15 @@ def ServiceComplete (s : Schema) (es : Slice ImportedEntry) (name : Str) (o : An
       | none => Refuse .InvalidReference
       | some svc => Dispositions name es svc) o
 
-theorem service_complete_gives (s : Schema) (paths : ∀ svc ∈ s.services.val, PathRoom svc)
+theorem service_complete_gives (s : Schema) [NameTables.Indexed s] (paths : ∀ svc ∈ s.services.val, PathRoom svc)
     (es : Slice ImportedEntry) (name : Str) :
     Gives Eq (check_imported_service s name es) (ServiceComplete s es name) := by
   obtain ⟨v,run,spec⟩ := Lookup.service s name
   have unique (w) : Scan.Lookup (fun svc => svc.name = name) s.services.val w ↔ w = v :=
     ⟨fun h => h.unique spec,fun h => h.symm ▸ spec⟩
   conv => arg 3; ext; simp only [ServiceComplete,unique,exists_eq_left]
-  rw [check_imported_service,run,bind_ok]
+  simp only [check_imported_service,alloc.string.String.deref,alloc.string.String.as_str,bind_ok]
+  rw [run,bind_ok]
   cases v with
   | none => exact ret rfl
   | some svc =>
@@ -73,7 +74,7 @@ theorem service_complete_gives (s : Schema) (paths : ∀ svc ∈ s.services.val,
 def AllImports (s : Schema) (names : Slice Str) (es : Slice ImportedEntry) :=
   Goes (fun _ => ServiceComplete s es) Ok () names.val
 
-theorem completeness_gives (s : Schema) (paths : ∀ svc ∈ s.services.val, PathRoom svc)
+theorem completeness_gives (s : Schema) [NameTables.Indexed s] (paths : ∀ svc ∈ s.services.val, PathRoom svc)
     (names : Slice Str) (es : Slice ImportedEntry) :
     Gives Eq (check_imported_completeness s names es) (AllImports s names es) := by
   refine indexed (body := check_imported_completeness_loop.body s names es) (V := Eq)
@@ -103,7 +104,7 @@ theorem checked_all {α : Type} (step : α → Ans Unit → Prop) (xs : List α)
     · intro h; cases h with | on first rest => exact ⟨first,rest⟩
     · exact fun h => .on h.1 h.2
 
-theorem completeness_exact (s : Schema) (paths : ∀ svc ∈ s.services.val, PathRoom svc)
+theorem completeness_exact (s : Schema) [NameTables.Indexed s] (paths : ∀ svc ∈ s.services.val, PathRoom svc)
     (names : Slice Str) (es : Slice ImportedEntry) :
     check_imported_completeness s names es = .ok (.Ok ()) ↔
       ∀ name ∈ names.val, ∃ svc, Scan.First (fun svc => svc.name = name) s.services.val svc ∧

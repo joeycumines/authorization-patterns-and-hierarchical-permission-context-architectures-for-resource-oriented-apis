@@ -6,7 +6,7 @@ public import AuthzProof.SchemaReads
 @[expose] public section
 open Aeneas.Bounded authz
 open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning)
-open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal CheckSymbolMeaning SyntheticMeaning)
+open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal SyntheticMeaning)
 
 namespace AuthzProof.SchemaRules
 open Gives DescriptorSize

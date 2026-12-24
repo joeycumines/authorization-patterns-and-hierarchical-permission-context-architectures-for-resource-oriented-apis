@@ -35,6 +35,7 @@ theorem explicit_laws {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈
     (sizes : SizedList own) (all : SizedList available) (room : ApiRoom api)
     (path : Str) {opts} (fit : Fit opts) (free : Bool) :
     DeclaredLaws (Explicit s available api svc rpc own) s svc rpc path opts free own available api := by
+  have := inputs.linked.indexed
   refine ⟨fun _ hi _ ok => requirement_gives inputs hi ok all room,
     read_shape_gives rpc own (sizes_room sizes),?_,?_,?_⟩
   · intro _ _ _ _ filter first text _
@@ -56,6 +57,7 @@ theorem explicit_reader {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc �
     (path : Str) {opts} (fit : Fit opts) (free : Bool) :
     Gives Eq (descriptor.register.Schema.read_declared s svc rpc path opts free own available api)
       (DeclaredMethod (Explicit s available api svc rpc own) s rpc path opts free) :=
+  have := inputs.linked.indexed
   declared_method_gives fit (explicit_laws inputs hs hr sizes all room path fit free)
 
 private theorem end_small {rules free m batch result} (small : SmallMethod m)
@@ -68,6 +70,7 @@ private theorem after_attach_small {s available api svc rpc own input output opt
     (blank : base.writer = none) (nowhere : base.address = none)
     (read : AttachDeclared (Explicit s available api svc rpc own) input output opts free base (.Ok m)) :
     SmallMethod m := by
+  have := inputs.linked.indexed
   obtain ⟨_,attached,_,_,read⟩ := Then.ok read
   have small := (attached_small inputs sizes fit blank nowhere attached).2
   obtain ⟨_,_,⟨_,_,_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,done⟩⟩ := Then.ok read
@@ -79,6 +82,7 @@ theorem explicit_small {s available api svc rpc own path opts free m}
     (inputs : MethodInputs s) (sizes : SizedList own) (all : SizedList available) (fit : Fit opts)
     (read : DeclaredMethod (Explicit s available api svc rpc own) s rpc path opts free (.Ok m)) :
     SmallMethod m := by
+  have := inputs.linked.indexed
   obtain ⟨_ | input,_,read⟩ := read
   · cases read
   obtain ⟨_ | output,_,read⟩ := read
@@ -101,6 +105,7 @@ theorem explicit_small {s available api svc rpc own path opts free m}
 theorem local_method_small {s available api svc required own rpc m}
     (inputs : MethodInputs s) (sizes : SizedList own) (all : SizedList available)
     (read : RpcMeaning s (MethodReaders s available api) svc required own rpc (.Ok m)) : SmallMethod m := by
+  have := inputs.linked.indexed
   have residual {path d e} (h : Residual path rpc d e (.Ok m)) : SmallMethod m := by
     cases h;simp [SmallMethod]
   obtain ⟨_,_,_,_,_,_,read⟩ := read
@@ -125,10 +130,11 @@ theorem local_method_small {s available api svc required own rpc m}
     · exact explicit_small inputs sizes all (annotation_fit ann) done
     · cases bad
 
-theorem imported_method_small {p own available advisory e m}
+theorem imported_method_small {p : Selection} {own available advisory e m}
     (inputs : MethodInputs p.schema) (sizes : SizedList own) (all : SizedList available) (valid : SoundEntry e)
     (read : ImportedMethod p.schema (ReadImportsWith MethodReaders p own available) advisory e (.Ok m)) :
     SmallMethod m := by
+  have := inputs.linked.indexed
   obtain ⟨⟨_,_⟩,_,_ | svc,_,read⟩ := Then.ok read
   · cases read
   obtain ⟨_ | rpc,_,read⟩ := read

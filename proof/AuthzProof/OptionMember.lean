@@ -40,12 +40,6 @@ theorem refers_some {s : Schema} {i n m f g}
   simp only [Refers,first_iff lookup,Option.some.injEq,exists_eq_left',owner,dep]
   exact ⟨fun ⟨_,_,rfl,rfl,h⟩ => h, fun h => ⟨_,_,rfl,rfl,h⟩⟩
 
-theorem direct_visibility {s : Schema} (linked : Linked s) {i : Std.Usize}
-    (inRange : i.val < s.files.val.length) :
-    ∃ files, schema.imports.Schema.visible s i false = .ok (.Ok files) ∧
-      ∀ n, n ∈ files.val ↔ Visible s.files.val s.files.val[i.val] false n :=
-  visible_known false linked (List.getElem?_eq_getElem inRange)
-
 private theorem required_yes {P : Prop} (h : P) :
     Gives Eq (Result.ok (.Ok ())) (Required P) := by rw [Required,pick_true h]; exact is_ok rfl
 
@@ -53,22 +47,16 @@ private theorem required_no {P : Prop} (h : ¬ P) :
     Gives Eq (Result.ok (.Err .InvalidExtension)) (Required P) := by
   rw [Required,pick_false h]; exact refuses _
 
-private theorem visible_to {s : Schema} (linked : Linked s) {source : Std.Usize}
+theorem refers_known {s : Schema} (linked : Linked s) {source : Std.Usize}
     (owner : source.val < s.files.val.length) (n : Str) {m}
     (look : Scan.Lookup (fun m => m.name = n) s.messages.val (some m)) :
-    ∃ seen file b, schema.imports.Schema.visible s source false = .ok (.Ok seen) ∧
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice schema.File) s.files m.file = .ok file ∧
-      extensions.imported seen file.name = .ok b ∧ (b = true ↔ Refers s source n) ∧
-      (source = m.file → b = true) := by
-  obtain ⟨files,vis,iff⟩ := direct_visibility linked owner
-  have placed := linked.placed.messages m ((first_iff look m).mpr rfl).mem
-  obtain ⟨b,eq,mem⟩ := imported_known files s.files.val[m.file.val].name
-  refine ⟨files,_,b,vis,ShapeBound.index_eq _ _ placed,eq,?_,?_⟩
-  · exact (mem.trans (iff _)).trans (refers_some look (List.getElem?_eq_getElem owner)
-      (List.getElem?_eq_getElem placed)).symm
-  · intro same
-    subst source
-    exact mem.mpr ((iff _).mpr (.inl rfl))
+    ∃ b, extensions.Schema.sees s source (some m.file) = .ok b ∧ (b = true ↔ Refers s source n) := by
+  have placed := linked.message_file m ((first_iff look m).mpr rfl).mem
+  obtain ⟨b,run,seen⟩ := sees_known linked owner (some m.file) (by rintro _ ⟨⟩; exact placed)
+  have here := List.getElem?_eq_getElem placed
+  refine ⟨b,run,seen.trans ?_⟩
+  rw [refers_some look (List.getElem?_eq_getElem owner) here]
+  exact ⟨fun ⟨_,_,e,eg,v⟩ => by cases e; cases here.symm.trans eg; exact v, fun v => ⟨_,_,rfl,here,v⟩⟩
 
 private theorem required_and {p q : Prop} {b : Bool}
     {k : core.ops.control_flow.ControlFlow (Ans Never) Unit → Result (Ans Unit)}
@@ -107,7 +95,7 @@ macro "check_reference" : tactic => `(tactic| (
     by_cases isMessage : kind = (⟨11,by decide⟩ : Std.U8)
     · rw [ite_eq_left isMessage]
       obtain ⟨m,found,look⟩ := Lookup.message s actual
-      refine known found ?_
+      refine known rfl (known found ?_)
       cases m with
       | none =>
         refine required_no ?_
@@ -115,15 +103,11 @@ macro "check_reference" : tactic => `(tactic| (
         obtain ⟨other,first,_⟩ := h isMessage
         cases (first_iff look other).mp first
       | some other =>
-        obtain ⟨seen,file,b,vis,index,imp,ref,same⟩ := visible_to linked owner actual look
-        by_cases localFile : msg.file = other.file
-        · simp only [localFile,bne_self_eq_false,Bool.false_eq_true,ite_false]
-          exact required_yes (fun _ => localFile ▸ ref.mp (same localFile))
-        · simp only [bne_iff_ne.mpr localFile,ite_true,vis,bind_ok,core.result.Result.Insts.CoreOpsTry.branch,
-            index,alloc.string.String.deref,alloc.string.String.as_str,alloc.vec.Vec.deref_eq,imp]
-          cases b
-          · exact required_no (fun h => Bool.false_ne_true (ref.mpr (h isMessage)))
-          · exact required_yes (fun _ => ref.mp rfl)
+        obtain ⟨b,run,ref⟩ := refers_known linked owner actual look
+        refine known run ?_
+        cases b
+        · exact required_no (fun h => Bool.false_ne_true (ref.mpr (h isMessage)))
+        · exact required_yes (fun _ => ref.mp rfl)
     · rw [ite_eq_right isMessage]
       exact required_yes fun h => (isMessage h).elim))
 
@@ -132,7 +116,7 @@ theorem member_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s) (ms
     (mem : msg ∈ s.messages.val) (number name kind many ty arm) (small : DescriptorSize.Short ty) :
     Gives Eq (extensions.Schema.member s msg number name kind many ty arm)
       (Required (PayloadMember s msg number name kind many ty arm)) := by
-  have owner := linked.placed.messages _ mem
+  have owner := linked.message_file _ mem
   obtain ⟨field,eq,look⟩ := Lookup.field msg number
   refine known eq ?_
   cases field with

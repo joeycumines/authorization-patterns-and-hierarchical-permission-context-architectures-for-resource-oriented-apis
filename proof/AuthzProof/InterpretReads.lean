@@ -19,12 +19,11 @@ def Supplies (bytes : Slice Std.U8) (service : Str) (tags : descriptor.extension
 def ValidGuards (s : Schema) (available : Vec Resource) : Ans Unit → Prop :=
   Then (Writable s available) fun reachable => GuardMessages s reachable.val
 
-theorem validate_gives {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool)
-    (fits : FitsPackage {raw with extension_package := package, core_client := lite}) (available : Vec Resource)
+theorem validate_gives {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool) (a : descriptor.extensions.Annotators)
+    (linked : Ready {raw with extension_package := package, core_client := lite, annotators := a}) (fits : FitsPackage {raw with extension_package := package, core_client := lite, annotators := a}) (available : Vec Resource)
     (room : available.val.length + raw.messages.val.length + 1 < UScalarTy.Usize.size) :
-    Gives Eq (descriptor.field_guards.validate { raw with extension_package := package, core_client := lite } (alloc.vec.Vec.deref available))
-      (ValidGuards {raw with extension_package := package, core_client := lite} available) := by
-  have linked := configure_linked (declared_linked decl) package lite
+    Gives Eq (descriptor.field_guards.validate { raw with extension_package := package, core_client := lite, annotators := a } (alloc.vec.Vec.deref available))
+      (ValidGuards {raw with extension_package := package, core_client := lite, annotators := a} available) := by
   obtain ⟨small, fit⟩ := declared_guard_bounds decl
   unfold descriptor.field_guards.validate ValidGuards
   refine tries (writable_gives linked fit _ room) (fun reachable _ => ?_) (fun _ => ⟨_, rfl, rfl⟩)
@@ -42,7 +41,7 @@ macro "through_guards " stage:ident column:num : tactic => `(tactic| (
   refine $stage:ident (decode_gives bytes tags) (fun raw hs => ?_) (fun _ => rfl)
   have initial := declared_linked hs
   obtain ⟨i, hi, spec⟩ := CatalogInterpret.service_index_meaning raw service
-  simp only [alloc.string.String.from_str, bind_ok, hi]
+  simp only [alloc.string.String.from_str, alloc.string.String.deref, alloc.string.String.as_str, bind_ok, hi]
   have uniq : ∀ j, CatalogInterpret.ServiceIndexMeaning raw service j ↔ j = i :=
     fun j => ⟨fun h => selection_unique h spec, fun h => h.symm ▸ spec⟩
   conv => arg $column:num; simp only [uniq, exists_eq_left]
@@ -55,14 +54,18 @@ macro "through_guards " stage:ident column:num : tactic => `(tactic| (
   have resolving : Gives Eq (descriptor.extensions.Schema.annotation_package {raw with core_client := lite})
       (Owner raw raw.extensions.val) := owner_gives (s := raw) initial
   refine $stage:ident resolving (fun package hpkg => ?_) (fun _ => rfl)
-  let s : Schema := {raw with extension_package := package, core_client := lite}
-  have linked : Linked s := configure_linked initial package lite
-  have fits : FitsPackage s := owner_size initial hpkg
+  have plain : Linked {raw with extension_package := package, core_client := lite} :=
+    configure_linked initial package lite raw.annotators
+  have small : FitsPackage {raw with extension_package := package, core_client := lite} := owner_size initial hpkg
   simp only [then_ok']
-  refine $stage:ident (family_gives linked fits) (fun _ conforms => ?_) (fun _ => rfl)
+  refine $stage:ident (family_gives plain small) (fun _ conforms => ?_) (fun _ => rfl)
+  obtain ⟨a, found, linked, same⟩ := annotated_known plain small
+  let s : Schema := {raw with extension_package := package, core_client := lite, annotators := a}
+  have fits : FitsPackage s := small
+  rw [found, same]
   obtain ⟨lt, _, _⟩ := spec
   have here := List.getElem?_eq_getElem lt
-  have placed := initial.placed.services _ (List.getElem_mem lt)
+  have placed := initial.service_file _ (List.getElem_mem lt)
   have file := List.getElem?_eq_getElem placed
   simp only [index_known here, index_known file, bind_ok, textClone]
   conv => arg $column:num; simp only [then_ok', Within, here, file, Option.some.injEq, exists_eq_left', then_then]
@@ -82,7 +85,7 @@ macro "through_guards " stage:ident column:num : tactic => `(tactic| (
   refine $stage:ident (available_gives linked own bound) (fun available hav => ?_) (fun _ => rfl)
   have room := available_room linked bound hav
   conv => arg $column:num; simp only [then_ok']
-  refine $stage:ident (validate_gives hs package lite fits available room) (fun _ validGuards => ?_) (fun _ => rfl)))
+  refine $stage:ident (validate_gives hs package lite a linked fits available room) (fun _ validGuards => ?_) (fun _ => rfl)))
 
 set_option maxRecDepth 4096 in
 theorem interpret_combined (bytes : Slice Std.U8) (service : Str) (tags advisory lite) :
@@ -101,8 +104,8 @@ def InterpretedMethods (family : ReaderFamily) (bytes : Slice Std.U8) (service :
 
 def CoversMethods (family : ReaderFamily) (bytes : Slice Std.U8)
     (tags : descriptor.extensions.AuthzExtensions) (lite : Bool) : Prop :=
-  ∀ raw, Declares bytes tags (.Ok raw) → ∀ package p ms own available,
-    p.schema = { raw with extension_package := package, core_client := lite } →
+  ∀ raw, Declares bytes tags (.Ok raw) → ∀ package a p ms own available,
+    p.schema = { raw with extension_package := package, core_client := lite, annotators := a } →
     LocalResources p.schema p.package (.Ok p.resources) →
     AuthzProof.Service.ApiNameResult p.resources.val p.options.api (.Ok p.logical) →
     ReadyForMethods p ms own available → ValidGuards p.schema available (.Ok ()) →
@@ -113,8 +116,8 @@ macro "through_methods " stage:ident roster:ident settled:ident computation:num 
   through_guards $stage:ident $column:num
   have about : ReadyForMethods p ms own available :=
     ⟨linked,fits,hm,count,facts,combined,hav⟩
-  have rules := coverage raw hs package p ms own available rfl loc apiName about validGuards
-  have localLaw := methods_of hs package lite available logical advisory fits count facts rules.locals
+  have rules := coverage raw hs package a p ms own available rfl loc apiName about validGuards
+  have localLaw := methods_of hs package lite a available logical advisory linked fits count facts rules.locals
   conv => arg $column:num; simp only [then_ok',MethodRoster,then_then]
   refine $roster:ident localLaw (fun required locals entries read => ?_) (fun _ _ _ => rfl)
   obtain ⟨services,sizes⟩ := declared_service_bounds hs
@@ -184,8 +187,8 @@ def CatalogMeaning (family : ReaderFamily) (bytes : Slice Std.U8) (service : Str
 structure InterpretationLaws (family : ReaderFamily) (bytes : Slice Std.U8)
     (tags : descriptor.extensions.AuthzExtensions) (advisory lite : Bool) : Prop where
   coverage : CoversMethods family bytes tags lite
-  method_sizes : ∀ raw, Declares bytes tags (.Ok raw) → ∀ package p ms own available,
-    p.schema = { raw with extension_package := package, core_client := lite } →
+  method_sizes : ∀ raw, Declares bytes tags (.Ok raw) → ∀ package a p ms own available,
+    p.schema = { raw with extension_package := package, core_client := lite, annotators := a } →
     LocalResources p.schema p.package (.Ok p.resources) →
     AuthzProof.Service.ApiNameResult p.resources.val p.options.api (.Ok p.logical) →
     ReadyForMethods p ms own available → ValidGuards p.schema available (.Ok ()) →
@@ -200,8 +203,9 @@ structure InterpretationLaws (family : ReaderFamily) (bytes : Slice Std.U8)
 theorem readers_complete (bytes : Slice Std.U8) (tags advisory lite) :
     InterpretationLaws MethodReaders bytes tags advisory lite := by
   constructor
-  · intro raw decl package p ms own available configured selected api ready _
-    have inputs := method_inputs decl package lite configured ready.linked ready.fits
+  · intro raw decl package a p ms own available configured selected api ready _
+    have := ready.linked.indexed
+    have inputs := method_inputs decl package lite a configured ready.linked ready.fits
     have sizes := combined_sizes (member_sources selected ready.members) ready.combined
     have all := available_sizes ready.linked sizes ready.references
     have room : ApiRoom p.logical := api_short selected api
@@ -212,9 +216,10 @@ theorem readers_complete (bytes : Slice Std.U8) (tags advisory lite) :
       exact explicit_laws inputs hs hr (local_sizes loc) all room path fit free
     · intro entry _ svc hs rpc hr _ opts _ fit _ free
       exact explicit_reader inputs hs hr sizes all room entry.method fit free
-  intro raw decl package p ms own available configured selected _ ready _ required locals entries
+  intro raw decl package a p ms own available configured selected _ ready _ required locals entries
     read methods resolved
-  have inputs := method_inputs decl package lite configured ready.linked ready.fits
+  have := ready.linked.indexed
+  have inputs := method_inputs decl package lite a configured ready.linked ready.fits
   have sizes := combined_sizes (member_sources selected ready.members) ready.combined
   have all := available_sizes ready.linked sizes ready.references
   have serviceSize : p.schema.services.val.length ≤ 16777216 ∧
@@ -252,14 +257,14 @@ private theorem assemble_catalog {bytes : Slice Std.U8} (service : Str) {tags ad
     have extent := SchemaTotalBound.declared_budget hs
     have fields : SchemaTotalBound.schemaFields s ≤ 16777216 :=
       Nat.le_trans (Nat.le_add_left _ _) (Nat.le_trans extent.2.2.2.2 extent.2.2.2.1)
-    have resources := available_bound hs package lite
+    have resources := available_bound hs package lite a
       (Nat.le_trans (combined_limit small combined) (Nat.mul_le_mul_left 2048 valid.1)) hav
     have definitions := definitions_give_all s available resources fields (WriterShape s)
-      (all_shapes hs package lite (p := p) (ms := ms) (own := own) (available := available) rfl loc about)
+      (all_shapes hs package lite a (p := p) (ms := ms) (own := own) (available := available) rfl loc about)
     have limit := methods_limit hs (p := p) rfl (member_sources loc hm) facts read resolved
     have work := catalog_room (Nat.le_trans (combined_limit small combined)
       (Nat.mul_le_mul_left 2048 valid.1)) limit
-      (laws.method_sizes raw hs package p ms own available rfl loc apiName about validGuards _
+      (laws.method_sizes raw hs package a p ms own available rfl loc apiName about validGuards _
         locals entries read methods resolved)
     cases logical with
     | some name =>

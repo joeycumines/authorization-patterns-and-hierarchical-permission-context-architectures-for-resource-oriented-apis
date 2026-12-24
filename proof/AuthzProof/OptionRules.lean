@@ -11,6 +11,9 @@ open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives
 
+/-- The bytes of an ASCII word. -/
+def ascii (s : String) : List Std.U8 := s.toList.map fun c => ⟨c.toNat % 256, Nat.mod_lt _ (by decide)⟩
+
 /-- A file imported by `f`, or publicly imported by one that is. -/
 inductive Sees (files : List descriptor.schema.File) (f : descriptor.schema.File) (options : Bool) : Str → Prop
   | direct {n} : n ∈ f.dependencies.val → Sees files f options n

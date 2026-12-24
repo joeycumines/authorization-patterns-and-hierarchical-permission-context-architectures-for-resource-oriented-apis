@@ -1,214 +1,90 @@
 module
-public import AuthzProof.OptionRules
+public import AuthzProof.Visibility
 
 /-! Looking up an option gives exactly the option a declaration carries. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
+open core.slice.iter (Iter)
 
 namespace AuthzProof.SchemaRules
 open Gives
 
-theorem found {α : Type} {p : α → Prop} {xs : List α} {o}
-    (look : Scan.Lookup p xs o) (ex : ∃ x ∈ xs, p x) : ∃ x ∈ xs, p x ∧ o = some x := by
-  cases o with
-  | none => exact (Bool.false_ne_true ((first_some look).mpr ex)).elim
-  | some x =>
-    rw [Scan.Lookup] at look
-    exact ⟨x,look.mem,look.1,rfl⟩
+theorem eq_str (a b : Str) : alloc.string.String.eq_str a b = .ok (decide (a = b)) := textEquality a b
+theorem eq_slice (a b : Str) : alloc.string.String.eq_slice a b = .ok (decide (a = b)) := textEquality a b
 
-theorem same_name {files : List descriptor.schema.File} (nd : (files.map (·.name)).Nodup) {f g} (hf : f ∈ files) (hg : g ∈ files)
-    (e : f.name = g.name) : f = g := by
-  induction files with
-  | nil => cases hf
-  | cons x xs ih =>
-    simp only [List.map_cons, List.nodup_cons] at nd
-    rcases List.mem_cons.mp hf with a | a <;> rcases List.mem_cons.mp hg with b | b
-    · exact a.trans b.symm
-    · exact (nd.1 (List.mem_map.mpr ⟨g, b, by rw [← e, a]⟩)).elim
-    · exact (nd.1 (List.mem_map.mpr ⟨f, a, by rw [e, b]⟩)).elim
-    · exact ih nd.2 a b
+/-! ## One extension -/
 
-theorem rests_there {files : List descriptor.schema.File} {n} (h : Rests files n) : ∃ f ∈ files, f.name = n ∧
-    (∀ d ∈ f.dependencies.val, Rests files d) ∧ ∀ d ∈ f.option_dependencies.val, Rests files d := by
-  cases h with | file m d o => exact ⟨_, m, rfl, d, o⟩
+/-- An extension with this identity and a payload of this type. -/
+def Describes (e : descriptor.schema.Extension) (number : Std.U32) (target payload : Str) (many : Bool) : Prop :=
+  e.field.type_name = some payload ∧ e.field.number = number ∧ e.target = target ∧ e.field.kind = ⟨11, by decide⟩ ∧ e.field.repeated = many
 
-/-! ## Following public imports -/
+theorem describes_known (e : descriptor.schema.Extension) (number target payload many) :
+    ∃ b, descriptor.schema.Extension.describes e number target payload many = .ok b ∧ (b = true ↔ Describes e number target payload many) := by
+  unfold descriptor.schema.Extension.describes Describes
+  cases e.field.type_name with
+  | none => exact ⟨false, rfl, by simp⟩
+  | some t =>
+    by_cases num : e.field.number = number <;> by_cases ext : e.target = target <;>
+      by_cases kind : e.field.kind = ⟨11, by decide⟩ <;> by_cases rep : e.field.repeated = many <;>
+      simp [eq_str, eq_slice, num, ext, kind, rep]
 
-/-- Names collected so far: what the file imports, then names found on the way, each new and each a file of the set. -/
-def Collected (options : Bool) (files : List descriptor.schema.File) (f : descriptor.schema.File) (start : Nat) (v : Vec Str) : Prop :=
-  (∀ n ∈ v.val, Sees files f options n) ∧ (∀ n ∈ f.dependencies.val ++ (if options then f.option_dependencies.val else []), n ∈ v.val) ∧
-  ∃ found, v.val = v.val.take start ++ found ∧ found.Nodup ∧ ∀ n ∈ found, n ∈ files.map (·.name)
+/-- Every file knows whether it sees one of these. -/
+def Marks (s : Schema) (v : List Bool) (P : descriptor.schema.File → Prop) : Prop :=
+  v.length = s.files.val.length ∧ ∀ (i : Nat) f, s.files.val[i]? = some f → (Flagged v i ↔ P f)
 
-theorem follow {options : Bool} {files : List descriptor.schema.File} {f g : descriptor.schema.File} {start : Nat} (there : ∀ d ∈ g.dependencies.val, d ∈ files.map (·.name))
-    (hg : g ∈ files) (seen : Sees files f options g.name) (few : start + files.length + 1 < UScalarTy.Usize.size) :
-    ∀ (xs : List Std.Usize) (v : Vec Str), (∀ i ∈ xs, i ∈ g.public_dependencies.val ∧ i.val < g.dependencies.val.length) → Collected options files f start v →
-      start ≤ v.val.length → v.val.length ≤ start + files.length →
-    ∃ w, iterate (fun x => descriptor.schema.imports.Schema.public_imports_loop.body g.dependencies x.1 x.2) (xs.length + 1) (⟨xs⟩, v) = .ok w ∧
-      Collected options files f start w ∧ (∃ t, w.val = v.val ++ t) ∧ w.val.length ≤ start + files.length ∧
-      ∀ i ∈ xs, ∀ n, g.dependencies.val[i.val]? = some n → n ∈ w.val := by
-  intro xs
-  induction xs with
-  | nil => intro v _ c _ le; exact ⟨v, rfl, c, ⟨[], by simp⟩, le, by simp⟩
-  | cons i xs ih =>
-    intro v ok c ge le
-    obtain ⟨pub, lt⟩ := ok i (by simp)
-    have index : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Str) g.dependencies i = .ok g.dependencies.val[i.val] :=
-      ShapeBound.index_eq _ i lt
-    have at' : g.dependencies.val[i.val]? = some g.dependencies.val[i.val] := List.getElem?_eq_getElem lt
-    by_cases old : g.dependencies.val[i.val] ∈ v.val
-    · have step : descriptor.schema.imports.Schema.public_imports_loop.body g.dependencies ⟨i :: xs⟩ v = .ok (.cont (⟨xs⟩, v)) := by
-        refine on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, index, on_ok.mpr ⟨_, containsString _ _, ?_⟩⟩⟩
-        simp [old]
-      obtain ⟨w, run, c', ⟨t, grow⟩, le', all⟩ := ih v (fun j m => ok j (by simp [m])) c ge le
-      refine ⟨w, by rw [List.length_cons, iterate, step]; exact run, c', ⟨t, grow⟩, le', fun j m n e => ?_⟩
-      rcases List.mem_cons.mp m with rfl | m
-      · rw [at'] at e; cases e; rw [grow]; simp [old]
-      · exact all j m n e
-    · have push := alloc.vec.Vec.push_of_lt v g.dependencies.val[i.val] (by omega)
-      have hw := alloc.vec.Vec.push_eq_ok_iff.mp push
-      generalize (⟨v.val ++ [g.dependencies.val[i.val]], _⟩ : Vec Str) = v' at push hw
-      have c' : Collected options files f start v' := by
-        obtain ⟨a, b, t, e, nd, sub⟩ := c
-        refine ⟨fun n m => ?_, fun n m => by rw [hw]; simp [b n m], t ++ [g.dependencies.val[i.val]], ?_, ?_, fun n m => ?_⟩
-        · rw [hw] at m; rcases List.mem_append.mp m with m | m
-          · exact a n m
-          · simp at m; subst m; exact .onward seen hg pub at'
-        · rw [hw, List.take_append_of_le_length ge, ← List.append_assoc, ← e]
-        · rw [List.nodup_append]
-          exact ⟨nd, by simp, fun x hx y hy => by simp at hy; subst hy; rintro rfl; exact old (by rw [e]; simp [hx])⟩
-        · rcases List.mem_append.mp m with m | m
-          · exact sub n m
-          · simp at m; subst m; exact there _ (List.getElem_mem lt)
-      have le' : v'.val.length ≤ start + files.length := by
-        obtain ⟨_, _, t, e, nd, sub⟩ := c'
-        have := nodup_le nd sub
-        rw [e]; simp at this ⊢; omega
-      have step : descriptor.schema.imports.Schema.public_imports_loop.body g.dependencies ⟨i :: xs⟩ v = .ok (.cont (⟨xs⟩, v')) := by
-        refine on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, index, on_ok.mpr ⟨_, containsString _ _, ?_⟩⟩⟩
-        simp only [old, show (alloc.vec.Vec.deref v).val = v.val from rfl, decide_false, Bool.false_eq_true, ite_false]
-        exact on_ok.mpr ⟨_, textClone _, on_ok.mpr ⟨_, push, rfl⟩⟩
-      obtain ⟨w, run, c'', ⟨t, grow⟩, le'', all⟩ := ih v' (fun j m => ok j (by simp [m])) c' (by rw [hw]; simp; omega) le'
-      refine ⟨w, by rw [List.length_cons, iterate, step]; exact run, c'', ⟨[g.dependencies.val[i.val]] ++ t, by rw [grow, hw]; simp⟩, le'', fun j m n e => ?_⟩
-      rcases List.mem_cons.mp m with rfl | m
-      · rw [at'] at e; cases e; rw [grow, hw]; simp
-      · exact all j m n e
+/-- A file sees a declaration of this option. -/
+def Described (s : Schema) (number : Std.U32) (target payload : Str) (many : Bool) (f : descriptor.schema.File) : Prop :=
+  ∃ e ∈ s.extensions.val, Describes e number target payload many ∧ ∃ g, s.files.val[e.file.val]? = some g ∧ Visible s.files.val f true g.name
 
-/-- Where the first `i` names' public imports have all been collected. -/
-def Closed (files : List descriptor.schema.File) (v : Vec Str) (i : Nat) : Prop :=
-  ∀ g ∈ files, g.name ∈ v.val.take i → ∀ j ∈ g.public_dependencies.val, ∀ n, g.dependencies.val[j.val]? = some n → n ∈ v.val
+theorem describers_known {s : Schema} (linked : Linked s) (target : Str) (number : Std.U32) (message : Str) (many : Bool) :
+    ∃ v, descriptor.schema.imports.Schema.describers s target number message many = .ok v ∧ Marks s v.val (Described s number target message many) := by
+  obtain ⟨none, run0, len0, no⟩ := only_known s none (by simp)
+  obtain ⟨v, run1, len1, _, marks⟩ := ImportOrder.over
+    (body := fun x => descriptor.schema.imports.Schema.describers_loop.body target number message many x.1 x.2)
+    (fun xs v => v.val.length = s.files.val.length ∧ (∀ x ∈ xs, x.file.val < s.files.val.length) ∧
+      ∀ j, (Flagged v.val j ∨ ∃ x ∈ xs, Describes x number target message many ∧ x.file.val = j) ↔
+        ∃ x ∈ s.extensions.val, Describes x number target message many ∧ x.file.val = j)
+    (fun _ _ => rfl) (fun x xs v ⟨len, placed, same⟩ => by
+      have lt : x.file.val < v.val.length := len ▸ placed x (by simp)
+      obtain ⟨b, run, is⟩ := describes_known x number target message many
+      refine ⟨if b then Slice.set v x.file true else v, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨b, run, ?_⟩⟩, by cases b <;> simpa using len,
+        fun y m => placed y (by simp [m]), fun j => ?_⟩
+      · cases b with
+        | false => rfl
+        | true =>
+          refine (ite_eq_left rfl).trans ?_
+          rw [alloc.vec.Vec.index_mut_usize_eq, Slice.index_mut_usize_of_lt _ _ (by simpa using lt), bind_ok]; rfl
+      · rw [← same j]
+        cases b with
+        | false =>
+          have not : ¬ Describes x number target message many := fun h => Bool.false_ne_true (is.mpr h)
+          simp [not]
+        | true =>
+          rw [show (if true = true then Slice.set v x.file true else v : Vec Bool) = Slice.set v x.file true from rfl, mark_set v x.file lt]
+          simp only [List.mem_cons, or_and_right, exists_or, exists_eq_left, is.mp rfl, true_and, eq_comm (a := j)]
+          constructor
+          · rintro ((h | h) | h)
+            · exact .inr (.inl h)
+            · exact .inl h
+            · exact .inr (.inr h)
+          · rintro (h | h | h)
+            · exact .inl (.inr h)
+            · exact .inl (.inl h)
+            · exact .inr h)
+    s.extensions.val none ⟨len0, linked.placed.extensions, fun j => by simp [no j]⟩
+  obtain ⟨w, run2, len2, seen⟩ := users_known linked v len1 true
+  refine ⟨w, on_ok.mpr ⟨_, run0, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨v, run1, run2⟩⟩⟩, len2, fun i f here => (seen i f here).trans ?_⟩
+  have marks : ∀ j, Flagged v.val j ↔ ∃ x ∈ s.extensions.val, Describes x number target message many ∧ x.file.val = j := fun j => by
+    rw [← marks j]; simp
+  constructor
+  · rintro ⟨n, ⟨j, g, eg, rfl, m⟩, vis⟩
+    obtain ⟨x, mem, d, rfl⟩ := (marks j).mp m
+    exact ⟨x, mem, d, g, eg, vis⟩
+  · rintro ⟨x, mem, d, g, eg, vis⟩
+    exact ⟨g.name, ⟨_, g, eg, rfl, (marks _).mpr ⟨x, mem, d, rfl⟩⟩, vis⟩
 
-theorem sees_all {options : Bool} {files : List descriptor.schema.File} {f v start} (c : Collected options files f start v) (closed : Closed files v v.val.length) {n}
-    (h : Sees files f options n) : n ∈ v.val := by
-  induction h with
-  | direct m => exact c.2.1 _ (by simp [m])
-  | option ok m => exact c.2.1 _ (by simp [ok,m])
-  | onward _ hg hi e ih => exact closed _ hg (by simpa using ih) _ hi _ e
-
-theorem finish {pkg tags core v1 v2 v3 v4 v5} (f : descriptor.schema.File) (v : Vec Str) (i : Std.Usize) (e : i.val = v.val.length)
-    (room : v.val.length + 1 < UScalarTy.Usize.size) :
-    ∃ w : Vec Str, descriptor.schema.imports.Schema.visible_loop.body pkg tags core v1 v2 v3 v4 v5 f v i = .ok (.done (.Ok w)) ∧ w.val = v.val ++ [f.name] := by
-  have push := alloc.vec.Vec.push_of_lt v f.name room
-  refine ⟨_, ?_, alloc.vec.Vec.push_eq_ok_iff.mp push⟩
-  refine (ite_eq_right (show ¬ i < alloc.vec.Vec.len v from fun h => by have : i.val < v.val.length := ShapeBound.below.mp h; omega)).trans ?_
-  exact on_ok.mpr ⟨_, textClone _, on_ok.mpr ⟨_, push, rfl⟩⟩
-
-theorem visible_from {options : Bool} {s : Schema} (linked : Linked s) {f : descriptor.schema.File} (hf : f ∈ s.files.val) {start : Nat}
-    (few : start + s.files.val.length + 1 < UScalarTy.Usize.size) :
-    ∀ (j n : Nat) (v : Vec Str) (i : Std.Usize), i.val + j = start + s.files.val.length → j + 1 ≤ n → i.val ≤ v.val.length → start ≤ v.val.length →
-      v.val.length ≤ start + s.files.val.length → Collected options s.files.val f start v → Closed s.files.val v i.val →
-    ∃ w, iterate (fun x => descriptor.schema.imports.Schema.visible_loop.body s.extension_package s.tags s.core_client
-      s.files s.messages s.enums s.services s.extensions f x.1 x.2) n (v, i) = .ok (.Ok w) ∧
-      ∀ n, n ∈ w.val ↔ Visible s.files.val f options n := by
-  intro j
-  induction j with
-  | zero =>
-    intro n v i total le below ge most c closed
-    obtain ⟨n, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
-    have e : i.val = v.val.length := by omega
-    obtain ⟨w, run, hw⟩ := finish (pkg := s.extension_package) (tags := s.tags) (core := s.core_client) (v1 := s.files) (v2 := s.messages) (v3 := s.enums) (v4 := s.services) (v5 := s.extensions) f v i e (by omega)
-    exact ⟨w, by simp [iterate, run], fun n => by
-      rw [hw]; simp only [List.mem_append, List.mem_singleton, Visible]
-      exact ⟨fun | .inl m => .inr (c.1 n m) | .inr m => .inl m, fun | .inl m => .inr m | .inr m => .inl (sees_all c (e ▸ closed) m)⟩⟩
-  | succ j ih =>
-    intro n v i total le below ge most c closed
-    obtain ⟨n, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
-    by_cases lt : i.val < v.val.length
-    · have hi := c.1 _ (List.getElem_mem lt)
-      have there : Rests s.files.val v.val[i.val] := by
-        have all : ∀ {n}, Sees s.files.val f options n → Rests s.files.val n := by
-          intro n h
-          obtain ⟨f', hf', same, d, o⟩ := rests_there (linked.complete.2 f hf)
-          cases same_name linked.complete.1 hf' hf same
-          induction h with
-          | direct m => exact d _ m
-          | option _ m => exact o _ m
-          | onward _ hg _ e ih =>
-            obtain ⟨g', hg', en, d, _⟩ := rests_there ih
-            cases same_name linked.complete.1 hg' hg en
-            exact d _ (List.mem_of_getElem? e)
-        exact all hi
-      obtain ⟨g, hg, en, deps, _⟩ := rests_there there
-      have inside : ∀ d ∈ g.dependencies.val, d ∈ s.files.val.map (·.name) := fun d m => by
-        obtain ⟨x, hx, e, _, _⟩ := rests_there (deps d m); exact List.mem_map.mpr ⟨x, hx, e⟩
-      obtain ⟨w, run, c', ⟨t, grow⟩, le', all⟩ := follow inside hg (en ▸ hi) few g.public_dependencies.val v
-        (fun k m => ⟨m, (linked.sound g hg).1 k m⟩) c ge most
-      have next := UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) (show i.val + 1 < _ by omega)
-      obtain ⟨o, eo, first⟩ := Lookup.file s v.val[i.val]
-      obtain ⟨g', hg', en', rfl⟩ := found first ⟨g, hg, en⟩
-      cases same_name linked.complete.1 hg' hg (en'.trans en.symm)
-      have step : descriptor.schema.imports.Schema.visible_loop.body s.extension_package s.tags s.core_client
-          s.files s.messages s.enums s.services s.extensions f v i = .ok (.cont (w, ⟨i.val + 1, by omega⟩)) := by
-        have index : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Str) v i = .ok v.val[i.val] := ShapeBound.index_eq _ i lt
-        have inner : descriptor.schema.imports.Schema.public_imports s v.val[i.val] v = .ok (.Ok (), w) :=
-          on_ok.mpr ⟨_, eo, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, run, rfl⟩⟩⟩
-        refine (ite_eq_left (show i < alloc.vec.Vec.len v from ShapeBound.below.mpr lt)).trans ?_
-        exact on_ok.mpr ⟨_, index, on_ok.mpr ⟨_, textClone _, on_ok.mpr ⟨_, inner, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, next, rfl⟩⟩⟩⟩⟩
-      obtain ⟨r, run', vis⟩ := ih n w ⟨i.val + 1, by omega⟩ (by dsimp only; omega) (by omega) (by rw [grow]; simp; omega) (by rw [grow]; simp; omega) le' c' (by
-        intro h hh m k hk n e
-        have same : w.val.take (i.val + 1) = v.val.take i.val ++ [v.val[i.val]] := by
-          rw [grow, List.take_append_of_le_length (by omega), List.take_succ_eq_append_getElem lt]
-        rw [same] at m
-        rcases List.mem_append.mp m with m | m
-        · rw [grow]; exact List.mem_append.mpr (.inl (closed h hh m k hk n e))
-        · simp at m; cases same_name linked.complete.1 hh hg (m.trans en.symm); exact all k hk n e)
-      exact ⟨r, by rw [iterate, step]; exact run', vis⟩
-    · have e : i.val = v.val.length := by omega
-      obtain ⟨w, run, hw⟩ := finish (pkg := s.extension_package) (tags := s.tags) (core := s.core_client) (v1 := s.files) (v2 := s.messages) (v3 := s.enums) (v4 := s.services) (v5 := s.extensions) f v i e (by omega)
-      exact ⟨w, by simp [iterate, run], fun n => by
-        rw [hw]; simp only [List.mem_append, List.mem_singleton, Visible]
-        exact ⟨fun | .inl m => .inr (c.1 n m) | .inr m => .inl m, fun | .inl m => .inr m | .inr m => .inl (sees_all c (e ▸ closed) m)⟩⟩
-
-/-- The files an option may come from. -/
-theorem visible_known (options : Bool) {s : Schema} (linked : Linked s) {file : Std.Usize} {f} (here : s.files.val[file.val]? = some f) :
-    ∃ w, descriptor.schema.imports.Schema.visible s file options = .ok (.Ok w) ∧ ∀ n, n ∈ w.val ↔ Visible s.files.val f options n := by
-  have hf := List.mem_of_getElem? here
-  obtain ⟨lt, e⟩ := List.getElem?_eq_some_iff.mp here
-  have small := (linked.sound f hf).2.1
-  have files : s.files.val.length ≤ 1099511627776 := linked.wide.files
-  obtain ⟨v, ev, hv⟩ := SchemaDecodeFilesImportsExact.direct_imports_total f options
-    (Nat.lt_of_le_of_lt (by cases options <;> simp <;> omega) (by decide : 33554432 < UScalarTy.Usize.size))
-  unfold SchemaDecodeFilesImportsExact.DirectImportsMeaning at hv
-  have len : v.val.length ≤ f.dependencies.val.length + f.option_dependencies.val.length := by rw [hv]; cases options <;> simp
-  have few : v.val.length + s.files.val.length + 1 < UScalarTy.Usize.size :=
-    Nat.lt_of_le_of_lt (show _ ≤ 2199023255552 by omega) (by decide)
-  have go : ∀ zero : Std.Usize, zero.val = 0 → ∃ w, descriptor.schema.imports.Schema.visible_loop s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions f v zero = .ok (.Ok w) ∧
-      ∀ n, n ∈ w.val ↔ Visible s.files.val f options n := fun zero h =>
-    visible_from (options := options) linked hf few (v.val.length + s.files.val.length) (UScalarTy.Usize.size - zero.val) v zero (by omega) (by omega) (by omega)
-      (Nat.le_refl _) (by omega)
-      ⟨(fun n m => by
-        rw [hv] at m
-        rcases List.mem_append.mp m with h | h
-        · exact .direct h
-        · split at h
-          · exact .option (by assumption) h
-          · cases h), fun n m => by rw [hv]; exact m,
-        [], by simp, by simp, by simp⟩ (fun g _ m => by rw [h] at m; simp at m)
-  obtain ⟨w, run, vis⟩ := go ⟨0, by decide⟩ rfl
-  refine ⟨w, on_ok.mpr ⟨f, ?_, on_ok.mpr ⟨v, ev, run⟩⟩, vis⟩
-  exact (ShapeBound.index_eq _ file lt).trans (congrArg Result.ok e)
-
-/-! ## The option itself -/
+/-! ## The files that can set an option -/
 
 /-- One extension in the list alone has this number of this message, and it defines the option. -/
 def Once (s : Schema) (f : descriptor.schema.File) (target : List Std.U8) (number : Std.U32) (message : List Std.U8)
@@ -237,103 +113,138 @@ theorem once_later {s f target number message x xs} (h : ¬ Extends target numbe
       · exact h
       · exact none y m⟩
 
-section
-variable {s : Schema} {f : descriptor.schema.File} {target message : Slice Std.U8} {number : Std.U32} {value : Record} {seen : Vec Str}
+theorem defines_iff {s f x} {target message : Str} {number} (h : Extends target.bytes.val number x) :
+    Defines s f message.bytes.val x ↔ Describes x number target message false ∧ (∃ m ∈ s.messages.val, m.name = message) ∧
+      ∃ g, s.files.val[x.file.val]? = some g ∧ Visible s.files.val f true g.name := by
+  obtain ⟨num, tar⟩ := h
+  constructor
+  · rintro ⟨t, ty, e, mem, rep, kind, seen⟩
+    cases NameTables.spelled_alike e
+    exact ⟨⟨ty, num, NameTables.spelled_alike tar, UScalar.val_inj kind, rep⟩, mem, seen⟩
+  · rintro ⟨⟨ty, _, _, kind, rep⟩, mem, seen⟩
+    exact ⟨message, ty, rfl, mem, rep, by rw [kind], seen⟩
 
-local notation "Look" => descriptor.schema.imports.Schema.annotation_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions target number message value seen
+/-- With one declaration already found, or none, the rest leave exactly these files able to set the option. -/
+def Remaining (s : Schema) (target : Str) (number : Std.U32) (message : Str) (xs : List descriptor.schema.Extension) (f : descriptor.schema.File) :
+    Option Std.Usize → Prop
+  | none => Once s f target.bytes.val number message.bytes.val xs
+  | some i => (∀ x ∈ xs, ¬ Extends target.bytes.val number x) ∧ (∃ m ∈ s.messages.val, m.name = message) ∧
+      ∃ g, s.files.val[i.val]? = some g ∧ Visible s.files.val f true g.name
 
-theorem look_past {x xs b} (h : ¬ Extends target.val number x) : Look ⟨x :: xs⟩ b = .ok (.cont (⟨xs⟩, b)) := by
-  refine on_ok.mpr ⟨_, rfl, ?_⟩
-  by_cases n : x.field.number = number
-  · refine (ite_eq_left n).trans (on_ok.mpr ⟨_, textAsBytes _, on_ok.mpr ⟨_, equalBytes _ _, ?_⟩⟩)
-    exact ite_eq_right (by simp; exact fun t => h ⟨n, t⟩)
-  · exact ite_eq_right n
+theorem unmarked {s : Schema} {P : descriptor.schema.File → Prop} (no : ∀ f, ¬ P f) :
+    ∃ v, descriptor.schema.imports.Schema.only s none = .ok v ∧ Marks s v.val P := by
+  obtain ⟨v, run, len, none⟩ := only_known s none (by simp)
+  exact ⟨v, run, len, fun i f _ => by simp [none i, no f]⟩
 
-open Classical in
-theorem look_at {x xs b} (vis : ∀ n, n ∈ seen.val ↔ Visible s.files.val f true n) (placed : x.file.val < s.files.val.length) (h : Extends target.val number x) :
-    Look ⟨x :: xs⟩ b = .ok (if b = false ∧ Defines s f message.val x then .cont (⟨xs⟩, true) else .done (.Err .InvalidExtension)) := by
-  classical
-  obtain ⟨n, t⟩ := h
-  refine on_ok.mpr ⟨_, rfl, (ite_eq_left n).trans (on_ok.mpr ⟨_, textAsBytes _, on_ok.mpr ⟨_, equalBytes _ _, (ite_eq_left (by simp [t])).trans ?_⟩⟩)⟩
-  cases ty : x.field.type_name with
-  | none => simp [Defines, ty]
-  | some name =>
-    cases b with
-    | true => simp
-    | false =>
-      cases rep : x.field.repeated with
-      | true => simp [Defines, rep]
-      | false =>
-        by_cases kind : x.field.kind = (⟨11, by decide⟩ : Std.U8)
-        · by_cases msg : name.bytes.val = message.val
-          · obtain ⟨o, eo, first⟩ := Lookup.message s name
-            have there := first_some first
-            have index : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files x.file = .ok s.files.val[x.file.val] :=
-              ShapeBound.index_eq _ x.file placed
-            have at' : s.files.val[x.file.val]? = some s.files.val[x.file.val] := List.getElem?_eq_getElem placed
-            have eo : descriptor.schema.Schema.message { extension_package := s.extension_package, tags := s.tags, core_client := s.core_client, files := s.files, messages := s.messages, enums := s.enums, services := s.services, extensions := s.extensions } name = .ok o := eo
-            cases o with
-            | none =>
-              have no : ¬ ∃ m ∈ s.messages.val, m.name = name := fun h => by simpa using there.mpr h
-              simp [kind, textAsBytes, equalBytes, msg, eo, core.option.Option.is_none, Defines, ty]
-              exact fun m hm e => (no ⟨m, hm, e⟩).elim
-            | some m =>
-              have yes : ∃ m ∈ s.messages.val, m.name = name := there.mp rfl
-              have rule : Defines s f message.val x ↔ s.files.val[x.file.val].name ∈ seen.val := by
-                rw [vis]
-                refine ⟨fun ⟨_, _, _, _, _, _, g, eg, v⟩ => by rw [at'] at eg; cases eg; exact v, fun v => ⟨name, ty, msg, yes, rep, by rw [kind], _, at', v⟩⟩
-              by_cases v : s.files.val[x.file.val].name ∈ seen.val <;>
-                simp [kind, textAsBytes, equalBytes, msg, eo, core.option.Option.is_none, index, containsString, rule, v]
-          · simp [kind, textAsBytes, equalBytes, msg, Defines, ty]
-        · have : x.field.kind.val ≠ 11 := fun h => kind (UScalar.val_inj h)
-          simp [kind, Defines, this]
+theorem annotators_known {s : Schema} (linked : Linked s) (target : Str) (number : Std.U32) (message : Str) :
+    ∃ v, descriptor.schema.imports.Schema.annotators s target number message = .ok v ∧
+      Marks s v.val fun f => Defined s f target.bytes.val number message.bytes.val := by
+  have all : ∀ (xs : List descriptor.schema.Extension) (d : Option Std.Usize), (∀ x ∈ xs, x.file.val < s.files.val.length) →
+      (∀ i, d = some i → i.val < s.files.val.length) →
+      ∃ v, iterate (fun x => descriptor.schema.imports.Schema.annotators_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums
+        s.services s.extensions s.file_names s.symbols s.links s.annotators target number message x.1 x.2) (xs.length + 1) (⟨xs⟩, d) = .ok v ∧
+        Marks s v.val fun f => Remaining s target number message xs f d := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro d _ inside
+      obtain ⟨m, found, look⟩ := Lookup.message s message
+      suffices h : ∃ v, descriptor.schema.imports.Schema.annotators_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums
+          s.services s.extensions s.file_names s.symbols s.links s.annotators target number message ⟨[]⟩ d = .ok (.done v) ∧
+          Marks s v.val fun f => Remaining s target number message [] f d by
+        obtain ⟨v, run, h⟩ := h; exact ⟨v, by simp [iterate, run], h⟩
+      cases m with
+      | none =>
+        have gone : ¬ ∃ m ∈ s.messages.val, m.name = message := fun ⟨m, mem, e⟩ => look m mem e
+        obtain ⟨v, run, marks⟩ := unmarked (s := s) (P := fun f => Remaining s target number message [] f d) fun f h => by
+          cases d with
+          | none => obtain ⟨b, e, a, eq, _⟩ := h; simp at eq
+          | some i => exact gone h.2.1
+        exact ⟨v, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, found, (ite_eq_left rfl).trans (on_ok.mpr ⟨v, run, rfl⟩)⟩⟩, marks⟩
+      | some m =>
+        have there : ∃ m ∈ s.messages.val, m.name = message := by rw [Scan.Lookup] at look; exact ⟨m, look.mem, look.1⟩
+        obtain ⟨w, run, len, only⟩ := only_known s d inside
+        obtain ⟨v, run', len', seen⟩ := users_known linked w len true
+        refine ⟨v, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, found, (ite_eq_right Bool.false_ne_true).trans (on_ok.mpr ⟨w, run, on_ok.mpr ⟨v, run', rfl⟩⟩)⟩⟩, len',
+          fun i f here => (seen i f here).trans ?_⟩
+        cases d with
+        | none =>
+          refine ⟨fun ⟨n, ⟨j, g, _, _, m⟩, _⟩ => ?_, fun ⟨b, e, a, eq, _⟩ => by simp at eq⟩
+          obtain ⟨_, e, _⟩ := (only j).mp m; cases e
+        | some k =>
+          constructor
+          · rintro ⟨n, ⟨j, g, eg, rfl, m⟩, vis⟩
+            obtain ⟨_, e, rfl⟩ := (only j).mp m; cases e
+            exact ⟨by simp, there, g, eg, vis⟩
+          · rintro ⟨_, _, g, eg, vis⟩
+            exact ⟨g.name, ⟨k.val, g, eg, rfl, (only _).mpr ⟨k, rfl, rfl⟩⟩, vis⟩
+    | cons x xs ih =>
+      intro d placed inside
+      have rest : ∀ y ∈ xs, y.file.val < s.files.val.length := fun y m => placed y (by simp [m])
+      by_cases h : Extends target.bytes.val number x
+      · have num : x.field.number = number := h.1
+        have tar : x.target = target := NameTables.spelled_alike h.2
+        obtain ⟨b, run, is⟩ := describes_known x number target message false
+        by_cases good : d = none ∧ b = true
+        · obtain ⟨rfl, rfl⟩ := good
+          obtain ⟨v, go, marks⟩ := ih (some x.file) rest fun i e => by cases e; exact placed x (by simp)
+          refine ⟨v, ?_, marks.1, fun i f here => (marks.2 i f here).trans ?_⟩
+          · rw [List.length_cons, iterate, show descriptor.schema.imports.Schema.annotators_loop.body s.extension_package s.tags s.core_client s.files
+              s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators target number message ⟨x :: xs⟩ none
+                = .ok (.cont (⟨xs⟩, some x.file)) from on_ok.mpr ⟨_, rfl, (ite_eq_left num).trans (on_ok.mpr ⟨_, eq_str _ _, (ite_eq_left (by simp [tar])).trans
+                  ((ite_eq_right Bool.false_ne_true).trans (on_ok.mpr ⟨_, run, rfl⟩))⟩)⟩]
+            exact go
+          · refine Iff.trans ?_ (once_here h).symm
+            rw [defines_iff h]
+            exact ⟨fun ⟨a, b, c⟩ => ⟨⟨is.mp rfl, b, c⟩, a⟩, fun ⟨⟨_, b, c⟩, a⟩ => ⟨a, b, c⟩⟩
+        · obtain ⟨v, none_, marks⟩ := unmarked (s := s) (P := fun f => Remaining s target number message (x :: xs) f d) fun f r => by
+            cases d with
+            | none => exact good ⟨rfl, is.mpr ((defines_iff h).mp ((once_here h).mp r).1).1⟩
+            | some i => exact r.1 x (by simp) h
+          refine ⟨v, ?_, marks⟩
+          rw [List.length_cons, iterate, show descriptor.schema.imports.Schema.annotators_loop.body s.extension_package s.tags s.core_client s.files
+              s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators target number message ⟨x :: xs⟩ d = .ok (.done v) from ?_]
+          refine on_ok.mpr ⟨_, rfl, (ite_eq_left num).trans (on_ok.mpr ⟨_, eq_str _ _, (ite_eq_left (by simp [tar])).trans ?_⟩)⟩
+          cases d with
+          | some i => exact (ite_eq_left rfl).trans (on_ok.mpr ⟨v, none_, rfl⟩)
+          | none =>
+            cases b with
+            | true => exact (good ⟨rfl, rfl⟩).elim
+            | false => exact (ite_eq_right Bool.false_ne_true).trans (on_ok.mpr ⟨_, run, on_ok.mpr ⟨v, none_, rfl⟩⟩)
+      · obtain ⟨v, go, marks⟩ := ih d rest inside
+        refine ⟨v, ?_, marks.1, fun i f here => (marks.2 i f here).trans ?_⟩
+        · rw [List.length_cons, iterate, show descriptor.schema.imports.Schema.annotators_loop.body s.extension_package s.tags s.core_client s.files
+              s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators target number message ⟨x :: xs⟩ d
+                = .ok (.cont (⟨xs⟩, d)) from ?_]
+          · exact go
+          refine on_ok.mpr ⟨_, rfl, ?_⟩
+          by_cases n : x.field.number = number
+          · refine (ite_eq_left n).trans (on_ok.mpr ⟨_, eq_str _ _, ite_eq_right ?_⟩)
+            simp; exact fun t => h ⟨n, by rw [t]⟩
+          · exact ite_eq_right n
+        · cases d with
+          | none => exact (once_later h).symm
+          | some i => simp [Remaining, h]
+  obtain ⟨v, run, marks⟩ := all s.extensions.val none linked.placed.extensions (by simp)
+  exact ⟨v, on_ok.mpr ⟨_, rfl, run⟩, marks⟩
 
-theorem look_all (vis : ∀ n, n ∈ seen.val ↔ Visible s.files.val f true n) : ∀ (xs : List descriptor.schema.Extension) (b : Bool),
-    (∀ x ∈ xs, x.file.val < s.files.val.length) →
-    Gives Eq (iterate (fun x => Look x.1 x.2) (xs.length + 1) (⟨xs⟩, b))
-      (Pick (if b = true then ∀ x ∈ xs, ¬ Extends target.val number x else Once s f target.val number message.val xs)
-        (Ok (some value)) (Refuse .InvalidExtension)) := by
-  classical
-  intro xs
-  induction xs with
-  | nil =>
-    intro b _
-    cases b with
-    | true => rw [pick_true (by simp)]; exact is_ok rfl
-    | false => rw [pick_false (by simp [Once])]; exact refuses _
-  | cons x xs ih =>
-    intro b placed
-    by_cases h : Extends target.val number x
-    · have step := look_at (message := message) (xs := xs) (b := b) (value := value) vis (placed x (by simp)) h
-      by_cases good : b = false ∧ Defines s f message.val x
-      · rw [ite_eq_left good] at step
-        obtain ⟨rfl, d⟩ := good
-        refine becomes (y := _) (by rw [List.length_cons, iterate, step]) ((ih true fun y m => placed y (by simp [m])).same fun r => ?_)
-        simp [once_here h, d]
-      · rw [ite_eq_right good] at step
-        rw [pick_false]
-        · refine becomes (by simp [iterate, step]) (refuses _)
-        · cases b with
-          | true => simp [h]
-          | false => simp at good; simp [once_here h, good]
-    · refine becomes (y := _) (by rw [List.length_cons, iterate, look_past h]) ((ih b fun y m => placed y (by simp [m])).same fun r => ?_)
-      cases b <;> simp [once_later h, h]
-end
+/-! ## The option itself -/
 
 theorem option_gives (r n) : Gives Eq (descriptor.record.Record.option r n) (DescriptorFrames.RecordOption.Meaning r n) :=
   of_iff ((DescriptorFrames.RecordOption.total r n).imp fun _ h => h.1) (DescriptorFrames.RecordOption.exact r n)
 
-theorem annotation_gives {s : Schema} (linked : Linked s) {file : Std.Usize} {f} (here : s.files.val[file.val]? = some f) (options target number message) :
-    Gives Eq (descriptor.schema.imports.Schema.annotation s file options target number message)
-      (Annotation s f options target.val number message.val) := by
+theorem annotation_gives {s : Schema} {file : Std.Usize} {f} (here : s.files.val[file.val]? = some f) (options number) {target message : List Std.U8}
+    {marks : Slice Bool} (able : Marks s marks.val fun f => Defined s f target number message) :
+    Gives Eq (descriptor.schema.imports.annotation file options number marks) (Annotation s f options target number message) := by
   refine tries (option_gives _ _) (fun v _ => ?_) (by passes)
   cases v with
   | none => exact is_ok rfl
   | some v =>
-    obtain ⟨seen, run, vis⟩ := visible_known true linked here
-    refine known run (known rfl ?_)
-    exact (look_all vis s.extensions.val false linked.placed.extensions).same fun b => by simp [Defined, Once]
+    have lt : file.val < marks.val.length := able.1 ▸ (List.getElem?_eq_some_iff.mp here).1
+    refine known (Slice.index_usize_of_lt _ _ lt) (pick_iff ?_ (fun _ => is_ok rfl) fun _ => refuses _)
+    refine Iff.trans ?_ (able.2 _ f here); simp [Flagged, List.getElem?_eq_getElem lt]
 
-#print axioms visible_known
+#print axioms describers_known
+#print axioms annotators_known
 #print axioms annotation_gives
 end AuthzProof.SchemaRules

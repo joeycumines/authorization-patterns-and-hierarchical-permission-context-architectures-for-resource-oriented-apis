@@ -85,6 +85,7 @@ theorem unplaced_gives {s : Schema} {r} (valid : ShapeInput s r)
             (core.convert.FromSame descriptor.RegistrationError) residual
           Result.ok (r3,base)
       else Result.ok (core.result.Result.Ok (),base)) (Unplaced s r op base) := by
+  have := valid.linked.indexed
   refine pick_test (writes_fields op) (fun _ => ?_) (fun _ => ret Settled.ok)
   refine tries (shape_gives valid) (fun sh built => ?_) (fun _ => ⟨_,rfl,Settled.err⟩)
   have run := ((shape_gives valid).iff _).mpr built
@@ -103,8 +104,9 @@ theorem attach_gives {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ 
     (fit : RequirementsFit base.requirements) :
     Gives Settled (descriptor.register.Schema.attach_shape s svc rpc base input output rs)
       (Attach s svc rpc rs input output base) := by
+  have := inputs.linked.indexed
   classical
-  have lt := inputs.linked.placed.services svc hs
+  have lt := inputs.linked.service_file svc hs
   have here := List.getElem?_eq_getElem lt
   have room := inputs.paths svc hs _ here rpc hr
   obtain ⟨full,word,correct⟩ := standard_name _ rpc (by omega :
@@ -144,6 +146,7 @@ theorem attached_small {s svc rpc rs input output base m} (inputs : MethodInputs
     (sizes : SizedList rs) (fit : RequirementsFit base.requirements) (blank : base.writer = none)
     (nowhere : base.address = none) (read : Attach s svc rpc rs input output base (.Ok m)) :
     m.requirements = base.requirements ∧ SmallMethod m := by
+  have := inputs.linked.indexed
   have same (h : Ok base (.Ok m)) : m.requirements = base.requirements ∧ SmallMethod m := by
     cases h
     exact ⟨rfl,fit.1,fun x hx => (fit.2 x hx).1,(fun w hw => by rw [blank] at hw;cases hw),fun a ha => by rw [nowhere] at ha;cases ha⟩

@@ -25,11 +25,6 @@ theorem pick_test {V : γ → β → Prop} {p : Prop} {x y : Result γ} {P Q : �
 theorem sized_at {n : Nat} {K : Std.Usize → β → Prop} (h : n < UScalarTy.Usize.size) (o) : Sized n K o ↔ K ⟨n, h⟩ o :=
   ⟨fun ⟨u, e, k⟩ => (UScalar.val_inj e : u = ⟨n, h⟩) ▸ k, fun k => ⟨_, rfl, k⟩⟩
 
-theorem index_known {v : Vec α} {i : Std.Usize} {x} (h : v.val[i.val]? = some x) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = .ok x := by
-  obtain ⟨lt, e⟩ := List.getElem?_eq_some_iff.mp h
-  rw [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_usize_of_lt _ _ lt,e]
-
 /-! ## Parts -/
 
 theorem part_le {b : List Std.U8} : ∀ {ps : List (List Std.U8)}, ∀ p ∈ ps, p.length ≤ (List.intercalate [b.headD ⟨47, by decide⟩] ps).length := by

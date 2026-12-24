@@ -427,7 +427,7 @@ private theorem number_word (n : Std.I32) : Word32 n (UScalar.cast .U64 (IScalar
   simp only [Word32, UScalar.cast, IScalar.hcast, UScalar.wrap, a, b, c, d] at *
   omega
 
-theorem enum_field_exact (schema : descriptor.schema.Schema) (c : descriptor.schema.Column) (v : json.Value)
+theorem enum_field_exact (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (c : descriptor.schema.Column) (v : json.Value)
     (kind : c.kind.val = 14) :
     ⦃⌜ShortValue v⌝⦄ request.json.decode_scalar schema c v ⦃⇓ r => ⌜EnumField schema c v r⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
@@ -442,6 +442,7 @@ theorem enum_field_exact (schema : descriptor.schema.Schema) (c : descriptor.sch
   unfold request.json.decode_enum
   rcases named : c.type_name with _ | name
   · exact total_iff.mpr fun _ => ⟨_, rfl, .untyped named⟩
+  simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok]
   refine cut (fun o => o = EnumType schema name) (enum_type_spec schema name) fun o ho => ?_
   rcases found : EnumType schema name with _ | type
   · rw [ho, found]; exact total_iff.mpr fun _ => ⟨_, rfl, .unknown named found⟩
@@ -461,8 +462,6 @@ theorem enum_field_exact (schema : descriptor.schema.Schema) (c : descriptor.sch
     rw [bne_iff_ne]; exact ⟨fun h e => h (IScalar.val_inj e), fun h e => h (congrArg IScalar.val e)⟩
   cases v with
   | Null =>
-    refine cut (fun s : Str => s = name) (by mvcgen) fun s hs => ?_
-    rw [hs]
     refine cut (fun b : Bool => b = true ↔ name = NullValueName) (by mvcgen; simp [NullValueName]) fun b hb => ?_
     refine arms (fun yes => ?_) fun no => refuse (.notNull fun h => no (hb.mpr h))
     have read : EnumValue name type .Null (.Ok ⟨0, by decide⟩) := .null (hb.mp yes) rfl
@@ -491,7 +490,7 @@ theorem enum_field_exact (schema : descriptor.schema.Schema) (c : descriptor.sch
   | _ => exact refuse (.malformed (fun h => by cases h) fun _ h => by cases h)
 
 /-- Every scalar kind reads exactly the value written, or refuses it for the exact reason. -/
-theorem scalar_exact (schema : descriptor.schema.Schema) (c : descriptor.schema.Column) (v : json.Value) :
+theorem scalar_exact (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (c : descriptor.schema.Column) (v : json.Value) :
     ⦃⌜ShortValue v⌝⦄ request.json.decode_scalar schema c v ⦃⇓ r => ⌜Scalar schema c v r⌝⦄ := by
   refine total_iff.mpr fun short => ?_
   have take {Q : ScalarResult → Prop} (h : ⦃⌜ShortValue v⌝⦄ request.json.decode_scalar schema c v ⦃⇓ r => ⌜Q r⌝⦄)

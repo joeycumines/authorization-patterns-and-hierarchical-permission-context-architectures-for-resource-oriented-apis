@@ -15,7 +15,9 @@ set_option pp.maxSteps 500000
 def catalog : descriptor.Catalog :=
   ⟨t%"shop.v1.Shop",some t%"s",⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,
     ⟨t%"authz.v1",descriptor.extensions.AuthzExtensions.REFERENCE,false,
-      ⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩⟩
+      ⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨⟨[],by decide⟩,⟨[],by decide⟩⟩,
+      ⟨⟨[],by decide⟩,⟨[],by decide⟩⟩,⟨⟨[],by decide⟩,⟨[],by decide⟩⟩,
+      ⟨⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩⟩⟩
 def now : freshness.Timestamp := ⟨⟨1,by decide⟩,⟨0,by decide⟩⟩
 def session := t%"session"
 def firstQuery : context.Query := ⟨t%"s",roots,.GrantShaped,none⟩

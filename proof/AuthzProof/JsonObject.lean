@@ -147,7 +147,7 @@ theorem object_end (good : Site.Good s) {doc : json.Document} (nodes : doc.nodes
   exact post j (room.drop (by omega)) at_row known a ok
 
 set_option maxHeartbeats 0 in
-theorem object_fields_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (method) (doc : json.Document)
+theorem object_fields_spec (good : Site.Good s) (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method) (doc : json.Document)
     (nodes : doc.nodes.val = s.nodes) (messages : schema.messages.val.length = s.messages)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (message row : Std.Usize)
     (known : message.val < s.messages) (entries : Slice Entry) {k : Nat}
@@ -161,7 +161,7 @@ theorem object_fields_spec (good : Site.Good s) (schema : descriptor.schema.Sche
       (child : Option Std.Usize) (items : Slice Std.Usize) limit =>
     each (x := request.json.decode_array_items
       ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-        schema.enums, schema.services, schema.extensions⟩ doc rows work row col child items limit)
+        schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ doc rows work row col child items limit)
       (P := fun k => Room s d rows.val work.val (spend s items.val + k) ∧ row.val < rows.val.length ∧
         (∀ c, child = some c → c.val < s.messages) ∧ ∀ i ∈ items.val, Node s i)
       (Q := fun k o => Leaves s d k rows.val.length o)
@@ -170,20 +170,20 @@ theorem object_fields_spec (good : Site.Good s) (schema : descriptor.schema.Sche
       (child : Std.Usize) (items : Slice Entry) limit =>
     each (x := request.json.decode_map_entries
       ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-        schema.enums, schema.services, schema.extensions⟩ doc rows work row col child items limit)
+        schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ doc rows work row col child items limit)
       (P := fun k => Room s d rows.val work.val (spend s (items.val.map (·.2)) + k) ∧ row.val < rows.val.length ∧
         child.val < s.messages ∧ Entries s items.val)
       (Q := fun k o => Leaves s d k rows.val.length o)
       fun k ⟨a, b, c, e⟩ => JsonMap.map_entries_spec good schema doc nodes messages rows work row col child c items limit a b e
   have walk : ∀ msg, ⦃⌜True⌝⦄ request.json.decode_object_fields_loop ⟨entries.val⟩ schema.extension_package schema.tags schema.core_client schema.files schema.messages
-      schema.enums schema.services schema.extensions method doc rows work row msg
+      schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators method doc rows work row msg
       (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Str)
       ⦃⇓ o => ⌜Leaves s d k rows.val.length o⌝⦄ := by
     intro msg
     refine loop_total (body := fun (t : core.slice.iter.Iter Entry × alloc.vec.Vec request.Row ×
         alloc.vec.Vec request.json.Task × alloc.vec.Vec Std.U32 × alloc.vec.Vec Str) =>
       request.json.decode_object_fields_loop.body schema.extension_package schema.tags schema.core_client schema.files schema.messages schema.enums schema.services
-        schema.extensions method doc row msg t.1 t.2.1 t.2.2.1 t.2.2.2.1 t.2.2.2.2)
+        schema.extensions schema.file_names schema.symbols schema.links schema.annotators method doc row msg t.1 t.2.1 t.2.2.1 t.2.2.2.1 t.2.2.2.2)
       (fun t => (Room s d t.2.1.val t.2.2.1.val (spend s (t.1.remaining.map (·.2)) + k) ∧
         rows.val.length ≤ t.2.1.val.length ∧ Entries s t.1.remaining) ∧
         t.2.2.2.1.val.length + t.1.remaining.length ≤ entries.val.length ∧

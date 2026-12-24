@@ -35,7 +35,7 @@ def GuardColumn (s : Schema) (f : descriptor.schema.File) (m : Message)
         Pick (Recursive s m.name) (Refuse .InvalidField) (Ok ()))
       (Refuse .InvalidField)
 
-theorem guard_column_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+theorem guard_column_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (m : Message) {f : descriptor.schema.File} (here : s.files.val[m.file.val]? = some f)
     (reachable : Slice Str) (c : descriptor.schema.Column) (fit : Fit c.options) :
@@ -66,14 +66,14 @@ def GuardMessage (s : Schema) (reachable : List Str) (m : Message) (o : Ans Unit
   ∃ f, s.files.val[m.file.val]? = some f ∧
     Goes (fun _ => GuardColumn s f m reachable) Ok () m.fields.val o
 
-theorem guard_message_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+theorem guard_message_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (m : Message) (member : m ∈ s.messages.val)
     (reachable : Slice Str) (fit : ∀ c ∈ m.fields.val, Fit c.options) :
     Gives Eq (descriptor.field_guards.validate_guard_message s m reachable)
       (GuardMessage s reachable.val m) := by
-  have here := List.getElem?_eq_getElem (linked.placed.messages m member)
-  let f := s.files.val[m.file.val]'(linked.placed.messages m member)
+  have here := List.getElem?_eq_getElem (linked.message_file m member)
+  let f := s.files.val[m.file.val]'(linked.message_file m member)
   have rule : GuardMessage s reachable.val m =
       Goes (fun _ => GuardColumn s f m reachable.val) Ok () m.fields.val := by
     funext o
@@ -103,7 +103,7 @@ theorem guard_message_gives {s : Schema} (linked : Linked s) (fits : FitsPackage
 def GuardMessages (s : Schema) (reachable : List Str) : Ans Unit → Prop :=
   Goes (fun _ => GuardMessage s reachable) Ok () s.messages.val
 
-theorem guard_messages_give {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+theorem guard_messages_give {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
     (reachable : Vec Str) :

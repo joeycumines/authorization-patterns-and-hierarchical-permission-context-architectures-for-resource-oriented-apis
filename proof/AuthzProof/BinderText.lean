@@ -39,7 +39,7 @@ structure Readable (m : request.Message) : Prop where
   valueBytes : ∀ row ∈ m.rows.val, ∀ f ∈ row.fields.val, ∀ b,
     request.Value.Bytes b ∈ f.values.val → b.val.length ≤ 16777216
 
-theorem readable_binary {s : descriptor.schema.Schema} {d : descriptor.Method} {bytes : Slice Std.U8}
+theorem readable_binary {s : descriptor.schema.Schema} [NameTables.Indexed s] {d : descriptor.Method} {bytes : Slice Std.U8}
     {m : request.Message} (accepted : request.binary.decode s d bytes = .ok (.Ok m)) : Readable m := by
   obtain ⟨_, weight, values⟩ := RequestBinaryBound.decode_ok_bounds s d bytes m accepted
   have short : bytes.val.length ≤ 4194304 := by

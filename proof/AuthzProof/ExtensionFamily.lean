@@ -1,5 +1,6 @@
 module
 public import AuthzProof.ExtensionRole
+public import AuthzProof.Annotators
 
 /-! The reference and private option families share one grammar. A Core
 reader may omit the guard, never the method or service declaration.
@@ -70,17 +71,17 @@ theorem family_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s) :
 
 def Configured (bytes : Slice Std.U8) (service : Str) (tags : extensions.AuthzExtensions)
     (coreClient : Bool) : Ans (Schema × Std.Usize) → Prop :=
-  Then (Located bytes service tags coreClient) fun (s,i) => Then (Conforms s) fun _ => Ok (s,i)
+  Then (Located bytes service tags coreClient) fun (s,i) => Then (Conforms s) fun _ => Annotated s fun s => Ok (s,i)
 
 theorem configured_facts {bytes service tags coreClient s i}
     (config : Configured bytes service tags coreClient (.Ok (s,i))) :
-    Linked s ∧ i.val < s.services.val.length ∧ s.services.val[i.val]?.map (·.name) = some service ∧
+    Ready s ∧ i.val < s.services.val.length ∧ s.services.val[i.val]?.map (·.name) = some service ∧
       FitsPackage s ∧ Conforms s (.Ok ()) := by
   obtain ⟨⟨_,_⟩,loc,h⟩ := Then.ok config
-  obtain ⟨u,conforms,eq⟩ := Then.ok h
+  obtain ⟨u,conforms,a,ready,eq⟩ := Then.ok h
   cases eq
-  obtain ⟨link,inside,name,fit⟩ := located_facts loc
-  exact ⟨link,inside,name,fit,conforms⟩
+  obtain ⟨_,inside,name,fit⟩ := located_facts loc
+  exact ⟨ready,inside,name,fit,conforms⟩
 
 theorem read_configured (bytes service tags advisory coreClient) :
     PrefixOf (register.Catalog.read bytes service tags advisory coreClient)
@@ -88,8 +89,9 @@ theorem read_configured (bytes service tags advisory coreClient) :
   unfold register.Catalog.read Configured Located
   rw [then_then]
   refine prefix_then (decode_gives bytes tags) (fun s decl => ?_) (fun _ => rfl)
+  have linked := declared_linked decl
   obtain ⟨i,hi,spec⟩ := CatalogInterpret.service_index_meaning s service
-  simp only [alloc.string.String.from_str, bind_ok, hi]
+  simp only [alloc.string.String.from_str, alloc.string.String.deref, alloc.string.String.as_str, bind_ok, hi]
   have unique : ∀ j, CatalogInterpret.ServiceIndexMeaning s service j ↔ j = i :=
     fun j => ⟨fun h => selection_unique h spec, fun h => h.symm ▸ spec⟩
   conv => arg 2; simp only [unique,exists_eq_left]
@@ -98,14 +100,15 @@ theorem read_configured (bytes service tags advisory coreClient) :
     rw [then_refuse]
     exact ⟨.Err .MissingService,fun _ => Iff.rfl,fun _ h => by cases h; rfl⟩
   | some j =>
-    have linked := declared_linked decl
     have owner : Gives Eq (extensions.Schema.annotation_package {s with core_client := coreClient})
         (Owner s s.extensions.val) := owner_gives (s := s) linked
     rw [then_then]
     refine prefix_then owner (fun p h => ?_) (fun _ => rfl)
     rw [then_ok']
-    refine prefix_then (family_gives (configure_linked linked p coreClient) (owner_size linked h))
+    refine prefix_then (family_gives (configure_linked linked p coreClient s.annotators) (owner_size linked h))
       (fun _ _ => ?_) (fun _ => rfl)
+    obtain ⟨a,_,_,same⟩ := annotated_known (configure_linked linked p coreClient s.annotators) (owner_size linked h)
+    rw [same]
     exact ⟨_,fun _ => Iff.rfl,fun _ h => by cases h⟩
 
 #print axioms family_gives

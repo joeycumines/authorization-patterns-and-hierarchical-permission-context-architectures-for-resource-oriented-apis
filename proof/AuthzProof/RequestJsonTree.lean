@@ -49,11 +49,11 @@ set_option maxHeartbeats 0 in
     (once : Once rows.val) : ⦃⌜True⌝⦄ request.json.decode_object_fields s m d rows w i r es
     ⦃⇓? o => ⌜Keeps o⌝⦄ := by
   have walk : ∀ iter msg a b, ⦃⌜True⌝⦄ request.json.decode_object_fields_loop iter s.extension_package s.tags s.core_client s.files s.messages
-      s.enums s.services s.extensions m d rows w r msg a b ⦃⇓? o => ⌜Keeps o⌝⦄ :=
+      s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators m d rows w r msg a b ⦃⇓? o => ⌜Keeps o⌝⦄ :=
     fun iter msg a b => loop_partial
     (body := fun (t : core.slice.iter.Iter (Str × Std.Usize) × alloc.vec.Vec request.Row ×
         alloc.vec.Vec request.json.Task × alloc.vec.Vec Std.U32 × alloc.vec.Vec Str) =>
-      request.json.decode_object_fields_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions
+      request.json.decode_object_fields_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators
         m d r msg t.1 t.2.1 t.2.2.1 t.2.2.2.1 t.2.2.2.2)
     (fun t => Once t.2.1.val) Keeps
     (by

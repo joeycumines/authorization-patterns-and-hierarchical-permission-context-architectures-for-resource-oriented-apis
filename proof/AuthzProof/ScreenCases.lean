@@ -21,7 +21,8 @@ private def listMethod : descriptor.Method :=
 private def catalog : descriptor.Catalog :=
   ⟨pb%"widgets.Widgets", some domain, emptyVec, ⟨[listMethod], by decide⟩, emptyVec,
     ⟨pb%"", ⟨⟨50000, by decide⟩, ⟨50001, by decide⟩, none⟩, false,
-      emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩⟩
+      emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, ⟨emptyVec, emptyVec⟩, ⟨emptyVec, emptyVec⟩, ⟨emptyVec, emptyVec⟩,
+      ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩⟩⟩
 
 private def srv : server.Server :=
   ⟨pb%"etag", ⟨catalog, ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩,

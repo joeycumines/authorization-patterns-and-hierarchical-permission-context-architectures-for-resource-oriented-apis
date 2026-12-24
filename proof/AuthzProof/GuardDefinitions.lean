@@ -104,7 +104,7 @@ abbrev ShapeRule := Resource → Ans descriptor.Shape → Prop
 def Definitions (rule : ShapeRule) (rs : Slice Resource) :=
   Goes (fun v r => Then (rule r) (ShapeDefinitions v)) Ok (alloc.vec.Vec.new _) rs.val
 
-theorem definitions_give_all (s : Schema) (rs : Slice Resource)
+theorem definitions_give_all (s : Schema) [NameTables.Indexed s] (rs : Slice Resource)
     (size : rs.val.length ≤ 2050 * 16777216)
     (fields : SchemaTotalBound.schemaFields s ≤ 16777216)
     (rule : ShapeRule) (read : ∀ r ∈ rs.val, Gives Eq (shape s r) (rule r)) :

@@ -44,7 +44,7 @@ private theorem index_read {α : Type} {v : alloc.vec.Vec α} {i : Std.Usize} {x
   exact run.trans (congrArg Result.ok (Option.some.inj (found.symm.trans read)))
 
 theorem ordinary_task_sound (scalar : ScalarReading) (map : MapReading)
-    (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document) (method : descriptor.Method)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (t : request.json.Task)
     (msg : descriptor.schema.Message) (v : json.Value)
     (message : schema.messages.val[t.message_idx.val]? = some msg)
@@ -71,7 +71,7 @@ theorem ordinary_task_sound (scalar : ScalarReading) (map : MapReading)
     exact .wrongShape (by intro entries incompatible; cases incompatible)
 
 theorem ordinary_task_iff (scalar : ScalarReading) (map : MapReading)
-    (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document) (method : descriptor.Method)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (t : request.json.Task)
     (msg : descriptor.schema.Message) (v : json.Value)
     (message : schema.messages.val[t.message_idx.val]? = some msg)

@@ -49,7 +49,7 @@ theorem sibling_growth {p t ms i w} (h : Sibling p t ms i (.Ok w)) :
     exact cand _ _ _ g
   · cases e; omega
 
-private theorem visit_gives (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema) (t : Str)
+private theorem visit_gives (p : Selection) (linked : Ready p.schema) (fits : FitsPackage p.schema) (t : Str)
     (ms : Vec Member) (i : Std.Usize) (lt : i.val < p.schema.services.val.length)
     (room : i ≠ p.index → ms.val.length + 1 < UScalarTy.Usize.size) :
     Gives Settled (if i != p.index then
@@ -61,7 +61,7 @@ private theorem visit_gives (p : Selection) (linked : Linked p.schema) (fits : F
   · rw [ite_eq_left (by simp [eq])]
     exact (sibling_gives p linked fits t ms i lt (room eq)).same fun b => by simp [Visit, Pick, eq]
 
-private theorem scan (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema)
+private theorem scan (p : Selection) (linked : Ready p.schema) (fits : FitsPackage p.schema)
     (selected : p.index.val < p.schema.services.val.length) (t : Str)
     (ms : Vec Member) (i : Std.Usize) (le : i.val ≤ p.schema.services.val.length)
     (cap : ms.val.length ≤ i.val + if i.val ≤ p.index.val then 1 else 0)
@@ -140,7 +140,7 @@ private theorem scan (p : Selection) (linked : Linked p.schema) (fits : FitsPack
         rw [show i.val = p.schema.services.val.length by omega]
         exact .last
 
-theorem members_give (p : Selection) (linked : Linked p.schema) (fits : FitsPackage p.schema)
+theorem members_give (p : Selection) (linked : Ready p.schema) (fits : FitsPackage p.schema)
     (selected : p.index.val < p.schema.services.val.length) :
     Gives Eq (descriptor.register.collect_members p.schema p.index p.options p.package
       p.resources p.logical) (Members p) := by

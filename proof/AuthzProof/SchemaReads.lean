@@ -8,7 +8,7 @@ public import AuthzProof.SchemaOptionsBound
 @[expose] public section
 open Aeneas.Bounded authz
 open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning)
-open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal CheckSymbolMeaning)
+open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal)
 
 namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
@@ -24,6 +24,14 @@ theorem push_gives {V : γ → β → Prop} {v : Vec α} {x} {K : Vec α → β 
   rintro ⟨w, hw, k⟩
   cases Result.ok.inj ((alloc.vec.Vec.push_eq_ok_iff.mpr hw).symm.trans e); exact k
 
+/-- A list the rule extends and the code does not keep. -/
+theorem adds_ghost {V : γ → β → Prop} {v : Vec α} {x : α} {K : Vec α → β → Prop} {c : Result γ}
+    (room : v.val.length + 1 < UScalarTy.Usize.size) (h : ∀ w : Vec α, w.val = v.val ++ [x] → Gives V c (K w)) : Gives V c (Adds v x K) := by
+  let w : Vec α := ⟨v.val ++ [x], by simpa using room⟩
+  refine (h w rfl).same fun b => ⟨?_, fun k => ⟨w, rfl, k⟩⟩
+  rintro ⟨u, hu, k⟩
+  cases Slice.val_inj (hu.trans (show v.val ++ [x] = w.val from rfl)); exact k
+
 theorem named_gives {V : γ → Ans β → Prop} {p n : Str} {K : Str → Ans β → Prop} {g : Str → Result γ}
     (room : p.bytes.val.length + 1 + n.bytes.val.length < UScalarTy.Usize.size) (h : ∀ full, Qualified p n full → Gives V (g full) (K full)) :
     Gives V (descriptor.qualified p n >>= g) (Named p n K) := by
@@ -31,14 +39,47 @@ theorem named_gives {V : γ → Ans β → Prop} {p n : Str} {K : Str → Ans β
   refine known e ((h _ q).same fun b => ⟨?_, fun h => ⟨_, q, h⟩⟩)
   rintro ⟨w, hw, k⟩; cases hw.unique q; exact k
 
+/-- A name the code already has need not be made again. -/
+theorem named_known {V : γ → Ans β → Prop} {p n : Str} {K : Str → Ans β → Prop} {x : Result γ}
+    (room : p.bytes.val.length + 1 + n.bytes.val.length < UScalarTy.Usize.size) (h : ∀ full, Qualified p n full → Gives V x (K full)) :
+    Gives V x (Named p n K) := by
+  obtain ⟨full, _, q⟩ := SchemaDecodeExact.qualified_total p n room
+  exact (h _ q).same fun b => ⟨fun ⟨w, hw, k⟩ => by cases hw.unique q; exact k, fun h => ⟨_, q, h⟩⟩
+
 theorem kids_gives (r n) : Gives Eq (descriptor.record.Record.messages r n) (Kids r n) :=
   of_iff ((SchemaDecodeFieldsExact.record_messages_total r n).imp fun _ h => h.1) (SchemaDecodeFieldsExact.record_messages_exact r n)
 theorem local_gives (r) : Gives Eq (descriptor.schema.local r) (Local r) :=
   of_iff ((SchemaDecodeFieldsExact.local_total r).imp fun _ h => h.1) (SchemaDecodeFieldsExact.local_exact r)
 theorem type_gives (r n) : Gives Eq (descriptor.schema.type_name r n) (TypeName r n) :=
   of_iff ((SchemaDecodeFieldsExact.type_name_total r n).imp fun _ h => h.1) (SchemaDecodeFieldsExact.type_name_exact r n)
-theorem symbol_gives (s n) : Gives Eq (descriptor.schema.Schema.check_symbol s n) (CheckSymbolMeaning s n) :=
-  of_iff ((SchemaDecodeFieldsExact.check_symbol_total s n).imp fun _ h => h.1) (SchemaDecodeFieldsExact.check_symbol_exact s n)
+
+/-! ## Names in a table -/
+
+/-- The table holds these names in order. -/
+def Tabled (t : descriptor.schema.table.Table) (ns : List Str) : Prop := NameTables.Numbers t (NameTables.spellings id ns)
+
+theorem lists_nothing : ∃ t, descriptor.schema.table.Table.new = .ok t ∧ Tabled t [] := NameTables.nothing
+
+theorem spelled_mem {n : Str} {ns : List Str} : n.bytes.val ∈ NameTables.spellings id ns ↔ n ∈ ns := by
+  refine ⟨fun m => ?_, fun m => List.mem_map.mpr ⟨n, m, rfl⟩⟩
+  obtain ⟨x, m, e⟩ := List.mem_map.mp m
+  exact NameTables.spelled_alike e ▸ m
+
+/-- Adding a name refuses one that is there. -/
+theorem adding_gives {V : γ → Ans β → Prop} {t ns} {n : Str} {e} {K : Ans β → Prop} {g : core.result.Result Unit descriptor.RegistrationError × descriptor.schema.table.Table → Result γ}
+    (h : Tabled t ns) (room : 2 * ns.length + 1 < UScalarTy.Usize.size) (short : Short n)
+    (off : ∀ t, ∃ r, g (.Err e, t) = .ok r ∧ V r (.Err e)) (on : ∀ t', Tabled t' (ns ++ [n]) → n ∉ ns → Gives V (g (.Ok (), t')) K) :
+    Gives V (descriptor.schema.add_name t n e >>= g) (Pick (n ∈ ns) (Refuse e) K) := by
+  by_cases old : n ∈ ns
+  · obtain ⟨r, run, v⟩ := off t
+    rw [pick_true old]
+    exact known (NameTables.add_known h n e (spelled_mem.mpr old)) ⟨r, _, run, v, fun _ => Iff.rfl⟩
+  · have fits : Table.Short n.bytes.val := by
+      have : n.bytes.val.length ≤ 16777216 := short
+      exact Nat.lt_of_le_of_lt (show _ ≤ 9 * 16777217 by omega) (by decide)
+    obtain ⟨t', run, h'⟩ := NameTables.add_new h n e (fun m => old (spelled_mem.mp m)) (by simpa using room) fits
+    rw [pick_false old]
+    exact known run (on t' (by simpa [Tabled, NameTables.spellings] using h') old)
 
 theorem merged_bytes (fs : List wire.Field) : DescriptorFrames.RecordMerged.allBytes fs = SchemaTotalBound.allBytes fs := by
   induction fs with
@@ -163,7 +204,7 @@ theorem named_room {p n : Str} (hp : p.bytes.val.length ≤ 4294967296) (hn : Sh
 /-- A declaration that only adds one enum. -/
 theorem enum_wide {p b s d s' k} (h : EnumDecl p b s d (.Ok s')) (w : Wide s (k + 1)) : Wide s' k := by
   obtain ⟨_, _, _, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, v, hv, e⟩ := Then.ok h
   cases e
   obtain ⟨_, _, _, _, _⟩ := w
@@ -179,7 +220,6 @@ theorem enums_gives {p : Str} (b : Features) {r : Record} (n) {s : Schema} (hp :
   · exact known rfl (ret (.done .ok))
   · have fit := inv.2 d (by simp)
     refine known rfl (tries (local_gives d) (fun name hn => named_gives (named_room hp (local_short fit hn)) fun full _ => ?_) (by passes))
-    refine tries (symbol_gives s full) (fun _ _ => ?_) (by passes)
     refine tries (merged_gives _ fit) (fun o ho => ?_) (by passes)
     refine tries (inherit_gives b _ (merged_fit fit ho)) (fun f _ => ?_) (by passes)
     refine tries (values_gives d) (fun vs _ => push_gives ?_ fun v _ => ret .on) (by passes)
@@ -196,30 +236,35 @@ theorem enums_wide {p b r n s s' k} (h : Enums p b r n s (.Ok s')) (w : Wide s (
 /-! ## Services -/
 
 theorem methods_gives {d : Record} (fit : Fit d) : Gives Eq (descriptor.schema.files.methods d) (Methods d) := by
-  refine tries (kids_gives d _) (fun ds hds => ?_) (by passes)
-  refine each (body := fun x => descriptor.schema.files.methods_loop.body x.1 x.2.1 x.2.2)
-    (fun xs s => s.1.val.length + xs.length < UScalarTy.Usize.size ∧ s.2.val.length + xs.length < UScalarTy.Usize.size ∧ ∀ d ∈ xs, Fit d)
-    (fun s _ => known rfl (ret (.done rfl))) (fun d ds s inv => ⟨?_, ?_⟩) ds.val (alloc.vec.Vec.new _, alloc.vec.Vec.new _)
-    ⟨by simpa using ds.bound, by simpa using ds.bound, kids_fit fit hds⟩
-  · have fit := inv.2.2 d (by simp)
-    have r1 := inv.1; have r2 := inv.2.1; simp at r1 r2
-    refine known rfl (tries (local_gives d) (fun name _ => known (containsString _ _) (pick_known (fun _ => ret (.err rfl)) fun _ => ?_)) (by passes))
-    refine known (textClone name) (push_gives (by dsimp only; omega) fun names _ => ?_)
+  obtain ⟨none, start, empty⟩ := lists_nothing
+  refine known start (tries (kids_gives d _) (fun ds hds => ?_) (by passes))
+  refine each_as (body := fun x => descriptor.schema.files.methods_loop.body x.1 x.2.1 x.2.2)
+    (fun xs c s => c.1 = s.1 ∧ Tabled c.2 s.2.val ∧ 2 * (s.1.val.length + xs.length) < UScalarTy.Usize.size ∧
+      2 * (s.2.val.length + xs.length) < UScalarTy.Usize.size ∧ ∀ d ∈ xs, Fit d)
+    (fun c s inv => ?_) (fun d ds c s inv => ?_) ds.val (alloc.vec.Vec.new _, none) (alloc.vec.Vec.new _, alloc.vec.Vec.new _)
+    ⟨rfl, empty, ?_, ?_, kids_fit fit hds⟩
+  · exact known rfl (inv.1 ▸ ret (.done rfl))
+  · obtain ⟨methods, table⟩ := c
+    obtain ⟨rfl, lists, r1, r2, fits⟩ := inv
+    have fit := fits d (by simp)
+    simp only [List.length_cons] at r1 r2
+    refine known rfl (tries (local_gives d) (fun name hn => ?_) (by passes))
+    refine adding_gives lists (by omega) (local_short fit hn) (by passes) fun t' lists' _ => ?_
+    have fits2 : s.2.val.length + 1 < UScalarTy.Usize.size := by omega
+    refine Gives.same (Q := _) (x := _) (?_ : Gives _ _ (Adds s.2 name _)) fun _ => Iff.rfl
+    refine adds_ghost fits2 fun names hw => ?_
     refine tries (type_gives d _) (fun input _ => ?_) (by passes)
     refine tries (type_gives d _) (fun output _ => known (number_known d _) (known (number_known d _) ?_)) (by passes)
-    exact tries (merged_gives _ fit) (fun o _ => push_gives (by dsimp only; omega) fun ms _ => ret .on) (by passes)
-  · intro s' h
-    obtain ⟨_, _, h⟩ := Then.ok h
-    rcases h with ⟨_, h⟩ | ⟨_, ns, hns, h⟩
-    · cases h
-    · obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, ms, hms, e⟩ := Then.ok h
-      cases e
-      obtain ⟨r1, r2, fits⟩ := inv
-      exact ⟨by simp [hms] at r1 ⊢; omega, by simp [hns] at r2 ⊢; omega, fun d m => fits d (by simp [m])⟩
+    refine tries (merged_gives _ fit) (fun o _ => push_gives (by dsimp only; omega) fun ms hm => ret (.on ?_)) (by passes)
+    exact ⟨rfl, by dsimp only; rw [hw]; exact lists', by dsimp only; rw [hm]; simp; omega, by dsimp only; rw [hw]; simp; omega, fun d m => fits d (by simp [m])⟩
+  all_goals
+    have := kids_count hds
+    have : SchemaTotalBound.allCostAt (tag 2) d.fields.val ≤ 16777216 := Nat.le_trans (SchemaTotalBound.allCostAt_le_allCost ..) fit
+    exact Nat.lt_of_le_of_lt (show _ ≤ 33554432 by simp; omega) (by decide)
 
 theorem service_wide {f p s d s' k} (h : ServiceDecl f p s d (.Ok s')) (w : Wide s (k + 1)) : Wide s' k := by
   obtain ⟨_, _, _, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, v, hv, e⟩ := Then.ok h
   cases e
   obtain ⟨_, _, _, _, _⟩ := w
@@ -234,7 +279,6 @@ theorem services_gives (f) {p : Str} {r : Record} {s : Schema} (hp : p.bytes.val
     ⟨w.less (kids_count hds), kids_fit fit hds⟩
   · have fit := inv.2 d (by simp)
     refine known rfl (tries (local_gives d) (fun name hn => named_gives (named_room hp (local_short fit hn)) fun full _ => ?_) (by passes))
-    refine tries (symbol_gives s full) (fun _ _ => ?_) (by passes)
     refine tries (methods_gives fit) (fun ms _ => ?_) (by passes)
     refine tries (merged_gives _ fit) (fun o ho => push_gives ?_ fun v _ => ret .on) (by passes)
     have := inv.1.services; simp only [List.length_cons] at this; exact room (by dsimp only; omega)

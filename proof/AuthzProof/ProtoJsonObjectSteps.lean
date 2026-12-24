@@ -151,7 +151,7 @@ macro "member_map" : tactic => `(tactic| (
 
 set_option maxHeartbeats 4000000 in
 theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
-    (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document) (method : descriptor.Method)
     (row : Std.Usize) (msg : descriptor.schema.Message) (cap : Nat) (fits : cap < UScalarTy.Usize.size)
     (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (readMap : MapSound schema doc map) :
@@ -160,23 +160,23 @@ theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
   have scalarStep c v :
       ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-          schema.enums, schema.services, schema.extensions⟩ c v ⦃⇓? r => ⌜scalar c v r⌝⦄ := readScalar c v
+          schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ c v ⦃⇓? r => ⌜scalar c v r⌝⦄ := readScalar c v
   have arrayStep rs ws c child items limit :
       ⦃⌜True⌝⦄ request.json.decode_array_items
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-          schema.enums, schema.services, schema.extensions⟩ doc rs ws row c child items limit
+          schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ doc rs ws row c child items limit
       ⦃⇓? o => ⌜ArrayField scalar doc row c child items.val limit.val (rs, ws) (FieldReport o)⌝⦄ :=
     array_field_sound schema scalar doc readScalar rs ws row c child items limit
   have mapStep rs ws c child entries limit :
       ⦃⌜json.Value.Object entries ∈ doc.nodes.val⌝⦄ request.json.decode_map_entries
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-          schema.enums, schema.services, schema.extensions⟩ doc rs ws row c child entries limit
+          schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ doc rs ws row c child entries limit
       ⦃⇓? o => ⌜map row c child entries.val limit.val (rs, ws) (FieldReport o)⌝⦄ :=
     readMap rs ws row c child entries limit
   have typeStep name :
       ⦃⌜True⌝⦄ request.json.message_id
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-          schema.enums, schema.services, schema.extensions⟩ name
+          schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ name
       ⦃⇓ r => ⌜ResolvesMessage schema name r⌝⦄ := message_id_spec schema name
   have selectStep spelling :
       ⦃⌜True⌝⦄ request.json.resolve_column msg.fields.deref spelling
@@ -351,7 +351,7 @@ theorem object_body_sound (scalar : ScalarReading) (map : MapReading)
                case known => member_map
                case meaning => apply AppliesRoute.notMap; intro _ e; cases e)
 
-theorem object_fields_sound (scalar : ScalarReading) (map : MapReading) (schema : descriptor.schema.Schema)
+theorem object_fields_sound (scalar : ScalarReading) (map : MapReading) (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (doc : json.Document) (method : descriptor.Method) (rows : alloc.vec.Vec request.Row)
     (work : alloc.vec.Vec request.json.Task) (message row : Std.Usize) (entries : Slice ObjectEntry)
     (msg : descriptor.schema.Message) (declared : schema.messages.val[message.val]? = some msg)
@@ -373,7 +373,7 @@ theorem object_fields_sound (scalar : ScalarReading) (map : MapReading) (schema 
   rw [index_read declared, bind_ok] at run
   exact of_ok walk trivial run
 
-theorem object_fields_iff (scalar : ScalarReading) (map : MapReading) (schema : descriptor.schema.Schema)
+theorem object_fields_iff (scalar : ScalarReading) (map : MapReading) (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (doc : json.Document) (method : descriptor.Method) (rows : alloc.vec.Vec request.Row)
     (work : alloc.vec.Vec request.json.Task) (message row : Std.Usize) (entries : Slice ObjectEntry)
     (msg : descriptor.schema.Message) (declared : schema.messages.val[message.val]? = some msg)

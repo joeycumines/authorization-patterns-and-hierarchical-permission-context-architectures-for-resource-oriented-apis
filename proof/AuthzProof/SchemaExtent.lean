@@ -31,7 +31,6 @@ private theorem enum_budget {p b r n s t} (h : Enums p b r n s (.Ok t)) : Unchan
   obtain ⟨_,_,_,_,step⟩ := SchemaRules.Then.ok step
   obtain ⟨_,_,step⟩ := SchemaRules.Then.ok step
   obtain ⟨_,_,step⟩ := SchemaRules.Then.ok step
-  obtain ⟨_,_,step⟩ := SchemaRules.Then.ok step
   obtain ⟨_,_,_,_,eq⟩ := SchemaRules.Then.ok step
   cases eq; exact inv
 
@@ -47,7 +46,6 @@ private theorem service_budget {i p r s t} (h : Services i p r s (.Ok t)) : Unch
   obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
   refine SchemaRules.Goes.keeps (fun _ => Unchanged s) (fun _ _ _ _ inv step => ?_) ⟨.refl,rfl⟩ h
   obtain ⟨_,_,_,_,step⟩ := SchemaRules.Then.ok step
-  obtain ⟨_,_,step⟩ := SchemaRules.Then.ok step
   obtain ⟨_,_,step⟩ := SchemaRules.Then.ok step
   obtain ⟨_,_,_,_,eq⟩ := SchemaRules.Then.ok step
   cases eq; exact inv
@@ -75,7 +73,6 @@ private theorem message_budget {file base p depth s t d} (h : MessageDecl file b
   rcases h with ⟨_,bad⟩ | ⟨_,h⟩
   · cases bad
   obtain ⟨_,_,_,_,h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
   obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
   obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
   obtain ⟨fields,raw,h⟩ := SchemaRules.Then.ok h
@@ -121,8 +118,7 @@ private theorem file_budget {s bytes t} (h : FileDecl s bytes (.Ok t)) :
     Preserved s t ∧ schemaBudget t ≤ schemaBudget s + bytes.val.length := by
   obtain ⟨r,parse,h⟩ := SchemaRules.Then.ok h
   obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
-  rcases h with ⟨_,bad⟩ | ⟨_,⟨_,metaFile⟩ | ⟨_,h⟩⟩
-  · cases bad
+  rcases h with ⟨_,metaFile⟩ | ⟨_,h⟩
   · obtain ⟨_,_,_,_,eq⟩ := SchemaRules.Then.ok metaFile
     cases eq; exact ⟨.refl,Nat.le_add_right _ _⟩
   obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
@@ -145,13 +141,13 @@ private theorem file_budget {s bytes t} (h : FileDecl s bytes (.Ok t)) :
   omega
 
 private theorem set_budget {fs : List wire.Field} {s t : Schema}
-    (h : Goes SetField (fun s => Pick (Complete s.files.val) (Ok s) (Refuse .InvalidImport)) s fs (.Ok t)) :
+    (h : Goes SetField Settle s fs (.Ok t)) :
     Preserved s t ∧ schemaBudget t ≤ schemaBudget s + allCost fs := by
   induction fs generalizing s with
   | nil =>
     cases h with
     | nil stop =>
-      rcases stop with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq
+      obtain ⟨_,_,_,rfl⟩ := settle_ok stop
       exact ⟨.refl,Nat.le_add_right _ _⟩
   | cons f fs ih =>
     cases h with
@@ -173,7 +169,7 @@ theorem declared_budget {bytes tags s} (h : Declares bytes tags (.Ok s)) :
   obtain ⟨_,parse,decl⟩ := SchemaRules.Then.ok h
   obtain ⟨pr,cost⟩ := set_budget decl
   obtain ⟨most,paid⟩ := parse_cost parse
-  exact ⟨pr.1,pr.2.1,pr.2.2,most,Nat.le_trans (by simpa [schemaBudget,schemaFields] using cost) paid⟩
+  exact ⟨pr.1,pr.2.1,pr.2.2,most,Nat.le_trans (by simpa [schemaBudget,schemaFields,blank] using cost) paid⟩
 
 theorem schema_decode_budget_le {tags} {bytes : Slice Std.U8} {schema : Schema}
     (h : descriptor.schema.Schema.decode bytes tags = .ok (.Ok schema)) :
@@ -194,6 +190,7 @@ theorem shape_bounds_of_decode {tags} {bytes : Slice Std.U8} {schema : descripto
       (sh.messages.val.map (fun ms => ms.val.length)).sum ≤ bytes.val.length := by
   have hcap := (schema_decode_budget_le hdec).1
   have htot := (schema_decode_budget_le hdec).2
+  have indexed := (declared_linked ((decode_exact ..).mp hdec)).indexed
   have hlen := shape_length hsh
   have hmem := shape_members hsh
   refine ⟨hcap, ?_, ?_⟩

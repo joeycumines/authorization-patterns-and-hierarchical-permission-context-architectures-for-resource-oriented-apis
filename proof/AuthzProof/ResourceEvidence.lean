@@ -126,7 +126,7 @@ private theorem offer_size {message v r w} (prior : SizedList v)
     · cases same;exact prior
     exact added_size prior (resource_sized fit read) added
 
-theorem available_sizes {s own available} (linked : Linked s) (sizes : SizedList own)
+theorem available_sizes {s own available} (linked : Ready s) (sizes : SizedList own)
     (read : AvailableResources s own (.Ok available)) : SizedList available := by
   obtain ⟨_,messages,files⟩ := Then.ok read
   have initial := Goes.through messages SizedList sizes (fun _ _ _ _ prior step => ?_)
@@ -145,8 +145,8 @@ theorem available_sizes {s own available} (linked : Linked s) (sizes : SizedList
   | some _ => exact offer_size prior (annotation_fit ann) step
 
 theorem all_shapes {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str)
-    (lite : Bool) {p ms own available}
-    (schema : p.schema = {raw with extension_package := package,core_client := lite})
+    (lite : Bool) (a : descriptor.extensions.Annotators) {p ms own available}
+    (schema : p.schema = {raw with extension_package := package,core_client := lite,annotators := a})
     (selected : LocalResources p.schema p.package (.Ok p.resources))
     (ready : ReadyForMethods p ms own available) :
     ∀ r ∈ available.val, Gives Eq (descriptor.field_guards.shape p.schema r) (WriterShape p.schema r) := by

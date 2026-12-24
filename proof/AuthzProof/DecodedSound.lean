@@ -27,7 +27,7 @@ theorem binary_short {schema : descriptor.schema.Schema} {method : descriptor.Me
   simp [over] at accepted
 
 /-- **Termination and invariant**, for the binary format. -/
-@[spec] theorem binary_spec (schema : descriptor.schema.Schema) (method : descriptor.Method) (bytes : Slice Std.U8) :
+@[spec] theorem binary_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method) (bytes : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.binary.decode schema method bytes ⦃⇓ r => ⌜∀ m, r = .Ok m → Sound m⌝⦄ := by
   refine total_iff.mpr fun _ => ?_
   obtain ⟨r, eq, post⟩ := RequestBinaryBound.decode_spec schema method bytes
@@ -42,7 +42,7 @@ theorem binary_short {schema : descriptor.schema.Schema} {method : descriptor.Me
   · have := ((values r hr f hf _ hb).2 b rfl).2; omega
 
 /-- **Termination and invariant**, for the JSON format. -/
-@[spec] theorem json_spec (schema : descriptor.schema.Schema) (method : descriptor.Method) (bytes : Slice Std.U8) :
+@[spec] theorem json_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method) (bytes : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.json.decode schema method bytes ⦃⇓ r => ⌜∀ m, r = .Ok m → Sound m⌝⦄ := by
   refine total_iff.mpr fun _ => ?_
   obtain ⟨r, eq, post⟩ := total_iff.mp (JsonDecode.decode_spec schema method bytes) trivial

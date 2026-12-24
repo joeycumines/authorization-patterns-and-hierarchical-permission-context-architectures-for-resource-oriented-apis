@@ -193,17 +193,16 @@ structure MethodLaws (s : Schema) (available : Slice Resource) (logical : Option
 def MethodsOf (s : Schema) (ms : Slice Member) (advisory : Bool) (readers : Readers) :=
   LocalMethods s ms (ServiceMethods s advisory (RpcMeaning s readers)) (ServiceImports MergeImport)
 
-theorem methods_of {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool)
+theorem methods_of {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool) (a : descriptor.extensions.Annotators)
     {ms : Slice Member} (available : Slice Resource) (logical : Option Str) (advisory : Bool)
-    (fits : FitsPackage {raw with extension_package := package, core_client := lite})
+    (linked : Ready {raw with extension_package := package, core_client := lite, annotators := a}) (fits : FitsPackage {raw with extension_package := package, core_client := lite, annotators := a})
     (count : ms.val.length ≤ raw.services.val.length)
-    (entries : MemberFacts {raw with extension_package := package, core_client := lite} ms.val)
-    {readers} (laws : MethodLaws {raw with extension_package := package, core_client := lite} available logical readers) :
-    let s := {raw with extension_package := package, core_client := lite}
+    (entries : MemberFacts {raw with extension_package := package, core_client := lite, annotators := a} ms.val)
+    {readers} (laws : MethodLaws {raw with extension_package := package, core_client := lite, annotators := a} available logical readers) :
+    let s := {raw with extension_package := package, core_client := lite, annotators := a}
     Gives LocalResult (descriptor.register.collect_local_methods s ms available logical
       (alloc.vec.Vec.new _) (alloc.vec.Vec.new _) advisory) (MethodsOf s ms advisory readers) := by
-  let s : Schema := {raw with extension_package := package, core_client := lite}
-  have linked : Linked s := configure_linked (declared_linked decl) package lite
+  let s : Schema := {raw with extension_package := package, core_client := lite, annotators := a}
   obtain ⟨few,sizes⟩ := declared_service_bounds decl
   obtain ⟨names,pkgs⟩ := declared_path_bounds decl
   have paths : ∀ svc ∈ s.services.val, PathRoom svc := by

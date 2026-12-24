@@ -107,7 +107,7 @@ macro "number" : tactic => `(tactic| (
 
 set_option maxHeartbeats 0 in
 set_option smartUnfolding false in
-theorem map_entries_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (doc : json.Document)
+theorem map_entries_spec (good : Site.Good s) (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document)
     (nodes : doc.nodes.val = s.nodes) (messages : schema.messages.val.length = s.messages)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (row : Std.Usize) (col)
     (child : Std.Usize) (known : child.val < s.messages) (entries : Slice Entry) (limit : Std.Usize) {k : Nat}
@@ -116,13 +116,13 @@ theorem map_entries_spec (good : Site.Good s) (schema : descriptor.schema.Schema
     ⦃⌜True⌝⦄ request.json.decode_map_entries schema doc rows work row col child entries limit
     ⦃⇓ o => ⌜Leaves s d k rows.val.length o⌝⦄ := by
   have walk : ∀ key val, ⦃⌜True⌝⦄ request.json.decode_map_entries_loop ⟨entries.val⟩ schema.extension_package schema.tags schema.core_client schema.files schema.messages
-      schema.enums schema.services schema.extensions doc rows work row col key val
+      schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators doc rows work row col key val
       ⦃⇓ o => ⌜Leaves s d k rows.val.length o⌝⦄ := by
     intro key val
     refine loop_total (body := fun (t : core.slice.iter.Iter Entry × alloc.vec.Vec request.Row ×
         alloc.vec.Vec request.json.Task) =>
       request.json.decode_map_entries_loop.body schema.extension_package schema.tags schema.core_client schema.files schema.messages schema.enums schema.services
-        schema.extensions doc row col key val t.1 t.2.1 t.2.2)
+        schema.extensions schema.file_names schema.symbols schema.links schema.annotators doc row col key val t.1 t.2.1 t.2.2)
       (fun t => Room s d t.2.1.val t.2.2.val (spend s (t.1.remaining.map (·.2)) + k) ∧
         rows.val.length ≤ t.2.1.val.length ∧ Entries s t.1.remaining)
       (fun t => t.1.remaining.length) (Leaves s d k rows.val.length) ?_ _ ⟨room, Nat.le_refl _, inside⟩

@@ -137,11 +137,11 @@ macro "member_child" : tactic => `(tactic| (
       simp only [Bool.false_eq_true,ite_false,bind_ok,run,textClone,oneof_copy]
       exact ret Paired.ok))
 
-theorem write_member_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+theorem write_member_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     (r : Resource) (plural : Short r.plural) (m : Message) (mem : m ∈ s.messages.val)
     (c : Column) (fit : Fit c.options) (v : Vec Str) (room : v.val.length+1 < UScalarTy.Usize.size) :
     Gives Paired (descriptor.field_guards.member s r m c v) (WriteMember s r m v c) := by
-  have here := List.getElem?_eq_getElem (linked.placed.messages m mem)
+  have here := List.getElem?_eq_getElem (linked.message_file m mem)
   unfold descriptor.field_guards.member WriteMember
   refine within_gives here (tries (excluded_gives r m c fit) (fun output _ => ?_) (by passes))
   refine tries (field_authz_gives linked fits here c) (fun a guard => ?_) (by passes)

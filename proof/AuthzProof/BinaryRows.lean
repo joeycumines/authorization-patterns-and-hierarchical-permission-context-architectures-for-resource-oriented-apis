@@ -375,19 +375,10 @@ theorem normalized_any (k : Std.U8) (n : Std.U64) :
 
 /-! ## Enumerations -/
 
-theorem lookup_find {α : Type} {P : α → Prop} [DecidablePred P] {xs : List α} {o} (h : Scan.Lookup P xs o) :
-    o = xs.find? (fun x => decide (P x)) := by
-  cases o with
-  | none => exact (List.find?_eq_none.mpr (by simpa [Scan.Lookup] using h)).symm
-  | some x =>
-    obtain ⟨p, before, after, e, no⟩ := h
-    refine (List.find?_eq_some_iff_append.mpr ⟨by simpa using p, before, after, e, ?_⟩).symm
-    simpa using no
-
-theorem enumeration_any (s : descriptor.schema.Schema) (t) : ⦃⌜True⌝⦄ descriptor.schema.Schema.enumeration s t
+theorem enumeration_any (s : descriptor.schema.Schema) [NameTables.Indexed s] (t) : ⦃⌜True⌝⦄ descriptor.schema.Schema.enumeration s t
     ⦃⇓? o => ⌜o = s.enums.val.find? (fun e => decide (e.name = t))⌝⦄ := partial_iff.mpr fun _ o e => by
   obtain ⟨_, e', l⟩ := Lookup.enumeration s t
-  cases e.symm.trans e'; exact lookup_find l
+  cases e.symm.trans e'; exact l.find
 
 theorem declared_any (vs : Slice (Str × Std.I32)) (n : Std.I32) :
     ⦃⌜True⌝⦄ request.binary.declared vs n ⦃⇓? b => ⌜b = true ↔ ∃ v ∈ vs.val, v.2 = n⌝⦄ := by
@@ -418,7 +409,7 @@ theorem signed_iff (n : Std.U64) (v : Std.I32) (small : n.val < 2 ^ 32) : v = US
 def Known (s : descriptor.schema.Schema) (c : descriptor.schema.Column) (n : Nat) (b : Bool) : Prop := Recognized s c n (b = true)
 def Undecided (s : descriptor.schema.Schema) (c : descriptor.schema.Column) (n : Nat) : Prop := ∀ p, ¬ Recognized s c n p
 
-theorem recognized_any (s : descriptor.schema.Schema) (c : descriptor.schema.Column) (n : Std.U64) :
+theorem recognized_any (s : descriptor.schema.Schema) [NameTables.Indexed s] (c : descriptor.schema.Column) (n : Std.U64) :
     ⦃⌜True⌝⦄ request.binary.recognized s c n ⦃⇓? r => ⌜(c.kind.val = 14 → n.val < 2 ^ 32) → match r with
       | .Ok b => Known s c n.val b
       | .Err _ => Undecided s c n.val⌝⦄ := by
@@ -489,7 +480,7 @@ theorem seat_any (r : request.Row) (i n : Std.Usize) :
     constructor <;> intro _ e <;> rw [e] at seat <;> exact seat
 
 section
-variable (s : descriptor.schema.Schema) (limit : Std.Usize) (c : descriptor.schema.Column)
+variable (s : descriptor.schema.Schema) [NameTables.Indexed s] (limit : Std.Usize) (c : descriptor.schema.Column)
 
 theorem numeric_any (r : request.Row) (raw : Std.U64) :
     ⦃⌜True⌝⦄ request.binary.Row.numeric r s c raw limit ⦃⇓? o => ⌜Did (Number s limit.val c raw.val r) o⌝⦄ := by

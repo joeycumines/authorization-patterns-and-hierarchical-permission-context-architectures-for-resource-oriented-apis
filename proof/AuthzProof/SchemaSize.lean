@@ -60,19 +60,20 @@ theorem Modest.same {s t : descriptor.schema.Schema} (h : Modest s) (m : t.messa
 
 theorem columns_spec (r f p) : ⦃⌜True⌝⦄ descriptor.schema.fields.columns r f p
     ⦃⇓? o => ⌜∀ cs, o = .Ok cs → ∀ c ∈ cs.val, Tidy c⌝⦄ := by
-  have walk : ∀ (iter : core.slice.iter.Iter descriptor.record.Record) ones ds cs, (∀ x ∈ iter.remaining, Small x) →
+  have walk : ∀ (iter : core.slice.iter.Iter descriptor.record.Record) names numbers ones members cs, (∀ x ∈ iter.remaining, Small x) →
       (∀ t ∈ ones.val, Short t) → (∀ c ∈ cs.val, Tidy c) →
-      ⦃⌜True⌝⦄ descriptor.schema.fields.columns_loop iter f p ones ds cs
-      ⦃⇓? o => ⌜∀ cs, o = .Ok cs → ∀ c ∈ cs.val, Tidy c⌝⦄ := fun iter ones ds cs small short tidy => loop_partial
-    (body := fun (s : core.slice.iter.Iter descriptor.record.Record × alloc.vec.Vec descriptor.schema.Column) =>
-      descriptor.schema.fields.columns_loop.body f p ones ds s.1 s.2)
-    (fun s => (∀ x ∈ s.1.remaining, Small x) ∧ ∀ c ∈ s.2.val, Tidy c)
+      ⦃⌜True⌝⦄ descriptor.schema.fields.columns_loop iter f p names numbers ones members cs
+      ⦃⇓? o => ⌜∀ cs, o = .Ok cs → ∀ c ∈ cs.val, Tidy c⌝⦄ := fun iter names numbers ones members cs small short tidy => loop_partial
+    (body := fun (s : core.slice.iter.Iter descriptor.record.Record × descriptor.schema.table.Table × descriptor.schema.table.Table ×
+        alloc.vec.Vec descriptor.schema.Column) =>
+      descriptor.schema.fields.columns_loop.body f p ones members s.1 s.2.1 s.2.2.1 s.2.2.2)
+    (fun s => (∀ x ∈ s.1.remaining, Small x) ∧ ∀ c ∈ s.2.2.2.val, Tidy c)
     (fun o => ∀ cs, o = .Ok cs → ∀ c ∈ cs.val, Tidy c)
     (by
-      rintro ⟨iter, v⟩ ⟨inv, tidy⟩
+      rintro ⟨iter, names, numbers, v⟩ ⟨inv, tidy⟩
       dsimp only at inv tidy ⊢
       unfold descriptor.schema.fields.columns_loop.body
-      returned <;> grind) (iter, cs) ⟨small, tidy⟩
+      returned <;> grind) (iter, names, numbers, cs) ⟨small, tidy⟩
   unfold descriptor.schema.fields.columns
   returned [walk] <;> grind [Parsed]
 
@@ -141,7 +142,7 @@ theorem methods_spec (r) : ⦃⌜True⌝⦄ descriptor.schema.files.methods r
       (∀ m ∈ ms.val, Small m.options) → ⦃⌜True⌝⦄ descriptor.schema.files.methods_loop iter ms ns
       ⦃⇓? o => ⌜∀ ms, o = .Ok ms → ∀ m ∈ ms.val, Small m.options⌝⦄ := fun iter ms ns small ok => loop_partial
     (body := fun (x : core.slice.iter.Iter descriptor.record.Record × alloc.vec.Vec descriptor.schema.Rpc ×
-        alloc.vec.Vec Str) =>
+        descriptor.schema.table.Table) =>
       descriptor.schema.files.methods_loop.body x.1 x.2.1 x.2.2)
     (fun x => (∀ y ∈ x.1.remaining, Small y) ∧ ∀ m ∈ x.2.1.val, Small m.options)
     (fun o => ∀ ms, o = .Ok ms → ∀ m ∈ ms.val, Small m.options)
@@ -195,7 +196,7 @@ theorem decode_spec (b tags) : ⦃⌜True⌝⦄ descriptor.schema.Schema.decode 
       rintro ⟨iter, s⟩ ok
       dsimp only at ok ⊢
       unfold descriptor.schema.Schema.decode_loop.body
-      returned <;> grind) (iter, s) ok
+      returned <;> first | (rintro _ ⟨⟩; exact ok.same rfl rfl) | grind) (iter, s) ok
   unfold descriptor.schema.Schema.decode
   returned [walk]
   all_goals first

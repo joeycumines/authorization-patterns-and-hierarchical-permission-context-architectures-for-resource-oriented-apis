@@ -42,7 +42,7 @@ theorem light_of_bounded {doc : json.Document} {n : Nat} (short : n ≤ 4194304)
 abbrev FieldMeaning (schema : descriptor.schema.Schema) (doc : json.Document) : MapReading :=
   MapField (fun raw w u r => JsonDecimal.IntegerText raw w u r) (Scalar schema) schema doc
 
-theorem map_sound {schema : descriptor.schema.Schema} {doc : json.Document} (light : Light doc) :
+theorem map_sound {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {doc : json.Document} (light : Light doc) :
     MapSound schema doc (FieldMeaning schema doc) :=
   map_field_sound _ _ schema doc
     (fun raw w u => partial_iff.mpr fun short => partial_iff.mp (weaken (JsonDecimal.parse_integer_exact raw w u) short) trivial)
@@ -123,7 +123,7 @@ private theorem read_at {α : Type} {v : alloc.vec.Vec α} {i : Std.Usize} {x : 
   obtain ⟨other, run, found⟩ := total (vec_index_spec v i) (List.getElem?_eq_some_iff.mp read).1
   exact run.trans (congrArg Result.ok (Option.some.inj (found.symm.trans read)))
 
-theorem wrapper_sound (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
+theorem wrapper_sound (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document) (method : descriptor.Method)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (t : request.json.Task)
     (msg : descriptor.schema.Message) (v : json.Value)
     (message : schema.messages.val[t.message_idx.val]? = some msg)
@@ -150,7 +150,7 @@ theorem wrapper_sound (schema : descriptor.schema.Schema) (doc : json.Document) 
       exact finish ⟨rfl, .written found.symm read (edits_row borrowed wrote)⟩
 
 /-- **Every task means what the table says**, for any rows already decoded and any work already queued. -/
-theorem task_sound (schema : descriptor.schema.Schema) (method : descriptor.Method) (doc : json.Document)
+theorem task_sound (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method) (doc : json.Document)
     (grounded : JsonParse.Grounded doc.nodes.val) (light : Light doc) :
     TaskSound schema method doc (TaskMeaning schema method doc) := by
   intro rows work t
@@ -214,7 +214,7 @@ theorem task_sound (schema : descriptor.schema.Schema) (method : descriptor.Meth
 /-! ## Whole requests -/
 
 /-- **A JSON body decodes to a message exactly when it is a document whose tasks, taken in order, build it.** -/
-theorem decode_accepts_iff (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_accepts_iff (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (m : request.Message) :
     request.json.decode schema method bytes = .ok (.Ok m) ↔
       ∃ doc, JsonRules.Reads 10000 bytes.val doc ∧
@@ -224,7 +224,7 @@ theorem decode_accepts_iff (schema : descriptor.schema.Schema) (method : descrip
     (task_deterministic schema method) m
 
 /-- **A JSON body is refused exactly when it stands for no message.** -/
-theorem decode_refuses_iff (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_refuses_iff (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) :
     (∃ e, request.json.decode schema method bytes = .ok (.Err e)) ↔
       ¬ ∃ doc m, JsonRules.Reads 10000 bytes.val doc ∧

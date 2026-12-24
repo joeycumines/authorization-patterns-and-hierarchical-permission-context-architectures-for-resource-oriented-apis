@@ -91,39 +91,14 @@ theorem Grows.trans {a b c : alloc.vec.Vec Str} (h : Grows a b) (k : Grows b c) 
   obtain ⟨⟨y, hy⟩, kn⟩ := k
   exact ⟨⟨x ++ y, by rw [hy, hx, List.append_assoc]⟩, kn ∘ hn⟩
 
-theorem message_found {schema : descriptor.schema.Schema} {target : Str}
+theorem message_found {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {target : Str}
     {m : descriptor.schema.Message}
     (h : descriptor.schema.Schema.message schema target = .ok (some m)) :
     m ∈ schema.messages.val ∧ m.name = target := by
-  have all : ∀ r, descriptor.schema.Schema.message_loop ⟨schema.messages.val⟩ target = .ok r →
-      ∀ m, r = some m → m ∈ schema.messages.val ∧ m.name = target := by
-    intro r hr
-    refine loop_invariant
-      (I := fun it => ∀ x ∈ it.remaining, x ∈ schema.messages.val)
-      (Q := fun r => ∀ m, r = some m → m ∈ schema.messages.val ∧ m.name = target)
-      ?_ ?_ (fun x hx => hx) hr
-    · rintro ⟨xs⟩ y inside hb
-      cases xs with
-      | nil => simp [descriptor.schema.Schema.message_loop.body] at hb
-      | cons x xs =>
-        simp only [descriptor.schema.Schema.message_loop.body,
-          core.slice.iter.IteratorSliceIter.next_cons, bind_ok, Lookup.equal] at hb
-        split at hb
-        · cases hb
-        · cases hb
-          exact fun z hz => inside z (List.mem_cons_of_mem _ hz)
-    · rintro ⟨xs⟩ r inside hb m rfl
-      cases xs with
-      | nil => simp [descriptor.schema.Schema.message_loop.body] at hb
-      | cons x xs =>
-        simp only [descriptor.schema.Schema.message_loop.body,
-          core.slice.iter.IteratorSliceIter.next_cons, bind_ok, Lookup.equal] at hb
-        split at hb
-        · rename_i same
-          cases hb
-          exact ⟨inside _ List.mem_cons_self, of_decide_eq_true same⟩
-        · cases hb
-  exact all _ h m rfl
+  obtain ⟨_, run, found⟩ := Lookup.message schema target
+  cases run.symm.trans h
+  have first : Scan.First (fun m => m.name = target) schema.messages.val m := found
+  exact ⟨first.mem, first.1⟩
 
 theorem intern_grows {names names' : alloc.vec.Vec Str} {n : Str}
     {i : Std.Usize} (h : descriptor.field_guards.intern names n = .ok (i, names')) :
@@ -305,7 +280,7 @@ theorem nodup_of_map {α β : Type} {f : α → β} :
       ⟨fun mem => fresh (List.mem_map_of_mem mem), nodup_of_map rest⟩
 
 /-- From distinct names, the walk reads the members of distinct messages. -/
-theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
+theorem walk_messages {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {resource : descriptor.Resource}
     {names : alloc.vec.Vec Str} {sh : descriptor.Shape} (distinct : names.val.Nodup)
     (h : descriptor.field_guards.shape_loop schema resource.message resource.service
       resource.noun resource.name_field resource.resource_type resource.plural
@@ -346,7 +321,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
       split at hb
       · rename_i hlt
         have hi : at_.val < names.val.length := below.mp hlt
-        simp only [index_eq _ _ hi, bind_ok] at hb
+        simp only [index_eq _ _ hi, bind_ok, alloc.string.String.deref, alloc.string.String.as_str] at hb
         obtain ⟨found, hfound, hb⟩ := bind_ok_iff.mp hb
         split at hb
         · cases hb
@@ -384,7 +359,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
       split at hb
       · rename_i hlt
         have hi : at_.val < names.val.length := below.mp hlt
-        simp only [index_eq _ _ hi, bind_ok] at hb
+        simp only [index_eq _ _ hi, bind_ok, alloc.string.String.deref, alloc.string.String.as_str] at hb
         obtain ⟨found, hfound, hb⟩ := bind_ok_iff.mp hb
         split at hb
         · cases hb
@@ -407,7 +382,7 @@ theorem walk_messages {schema : descriptor.schema.Schema} {resource : descriptor
   exact all sh rfl
 
 /-- The messages of a shape are the members of distinct schema messages. -/
-theorem shape_messages {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
+theorem shape_messages {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {resource : descriptor.Resource}
     {sh : descriptor.Shape}
     (h : descriptor.field_guards.shape schema resource = .ok (.Ok sh)) :
     ∃ seen : List descriptor.schema.Message, seen.Nodup ∧
@@ -429,7 +404,7 @@ theorem shape_messages {schema : descriptor.schema.Schema} {resource : descripto
     simp [alloc.vec.Vec.new]
 
 /-- A resource's shape has at most one entry for each message of the schema. -/
-theorem shape_length {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
+theorem shape_length {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {resource : descriptor.Resource}
     {sh : descriptor.Shape}
     (h : descriptor.field_guards.shape schema resource = .ok (.Ok sh)) :
     sh.messages.val.length ≤ schema.messages.val.length := by
@@ -441,7 +416,7 @@ theorem shape_length {schema : descriptor.schema.Schema} {resource : descriptor.
   omega
 
 /-- All members of a resource's shape together are at most the schema's fields. -/
-theorem shape_members {schema : descriptor.schema.Schema} {resource : descriptor.Resource}
+theorem shape_members {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {resource : descriptor.Resource}
     {sh : descriptor.Shape}
     (h : descriptor.field_guards.shape schema resource = .ok (.Ok sh)) :
     (sh.messages.val.map (fun ms => ms.val.length)).sum ≤

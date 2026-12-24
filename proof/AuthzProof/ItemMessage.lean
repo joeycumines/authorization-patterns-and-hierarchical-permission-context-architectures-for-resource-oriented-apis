@@ -29,7 +29,7 @@ def Spec (self : descriptor.schema.Schema) (input : descriptor.schema.Message) (
 
 /-- Field and schema lookup both choose the first matching declaration,
     including when the named field cannot supply an item message. -/
-theorem item_message_iff (self : descriptor.schema.Schema) (input : descriptor.schema.Message)
+theorem item_message_iff (self : descriptor.schema.Schema) [NameTables.Indexed self] (input : descriptor.schema.Message)
     (items : Str) (out : Option descriptor.schema.Message) :
     descriptor.register.Schema.item_message self input items = .ok out ↔
       Spec self input items out := by

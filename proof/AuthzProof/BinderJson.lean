@@ -16,7 +16,7 @@ def JsonBody : BodyMeaning := fun schema method bytes m =>
   ∃ doc, JsonRules.Reads 10000 bytes.val doc ∧
     ProtoJson.DocumentOutcome schema method doc (ProtoJson.TaskMeaning schema method doc) (.Ok m)
 
-theorem json_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) :
+theorem json_exact (s : descriptor.schema.Schema) [NameTables.Indexed s] (d : descriptor.Method) (bytes : Slice Std.U8) :
     Gives Enforcement.Decoded (request.json.decode s d bytes) (DecodedAs (JsonBody s d bytes)) := by
   obtain ⟨o, run, _⟩ := Triple.total (DecodedSound.json_spec s d bytes) trivial
   have law (m) : JsonBody s d bytes m ↔ o = .Ok m := by
@@ -39,7 +39,7 @@ theorem json_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
       · intro eq
         cases eq
 
-theorem json_sound {s : descriptor.schema.Schema} {d : descriptor.Method} {bytes : Slice Std.U8}
+theorem json_sound {s : descriptor.schema.Schema} [NameTables.Indexed s] {d : descriptor.Method} {bytes : Slice Std.U8}
     {m : request.Message} (reads : JsonBody s d bytes m) : Sound m := by
   obtain ⟨o, run, sound⟩ := Triple.total (DecodedSound.json_spec s d bytes) trivial
   exact sound m (Result.ok.inj (run.symm.trans ((ProtoJson.decode_accepts_iff s d bytes m).mpr reads)))
@@ -57,6 +57,7 @@ theorem call_binding {i : FromDescriptors.Installation} {call : request.Call} {a
     (input : CallInput i call aliases) : Enforcement.BoundOn i (FullBody JsonBody) call aliases := by
   intro c desc live
   have facts := (SchemaRules.catalog_facts desc).2.2.2
+  have := facts.indexed
   have sound (d) : call.encoding = .ProtoJson → ∀ m, JsonBody c.schema d call.body m → Sound m :=
     fun _ _ reads => json_sound reads
   constructor

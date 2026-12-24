@@ -119,6 +119,7 @@ theorem catalog_room {own : Vec Resource} {methods : MethodList}
 theorem shape_guard_limit {s r sh} (fields : SchemaTotalBound.schemaFields s ≤ 16777216)
     (valid : ShapeInput s r) (built : WriterShape s r (.Ok sh)) :
     (AllGuards sh.messages.val).length ≤ 16777216 := by
+  have := valid.linked.indexed
   have run := ((shape_gives valid).iff _).mpr built
   exact Nat.le_trans (guard_count _) (Nat.le_trans (ShapeBound.shape_members run) fields)
 

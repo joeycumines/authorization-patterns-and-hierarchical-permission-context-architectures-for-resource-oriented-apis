@@ -27,7 +27,7 @@ theorem traversal_bound {σ α β : Type} {step : σ → α → Ans σ → Prop}
       rw [List.length_cons, Nat.succ_mul]
       omega
 
-theorem available_room {s : Schema} {own available : Vec Resource} (linked : Linked s)
+theorem available_room {s : Schema} {own available : Vec Resource} (linked : Ready s)
     (small : own.val.length ≤ 2048 * 1099511627776)
     (h : AvailableResources s own (.Ok available)) :
     available.val.length + s.messages.val.length + 1 < UScalarTy.Usize.size := by

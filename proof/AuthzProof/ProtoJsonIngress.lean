@@ -12,7 +12,7 @@ set_option linter.deprecated.syntax false
 namespace AuthzProof.ProtoJson
 open Triple
 
-theorem decode_accepts_iff_of_tasks (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_accepts_iff_of_tasks (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (reading : json.Document → TaskReading)
     (task : ∀ doc, bytes.val.length ≤ 4194304 → JsonParse.Bounded doc (2 * bytes.val.length) →
       TaskSound schema method doc (reading doc))
@@ -43,7 +43,7 @@ theorem decode_accepts_iff_of_tasks (schema : descriptor.schema.Schema) (method 
       subst other
       exact meaning
 
-theorem decode_refuses_iff_of_tasks (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_refuses_iff_of_tasks (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (reading : json.Document → TaskReading)
     (task : ∀ doc, bytes.val.length ≤ 4194304 → JsonParse.Bounded doc (2 * bytes.val.length) →
       TaskSound schema method doc (reading doc))
@@ -64,7 +64,7 @@ theorem decode_refuses_iff_of_tasks (schema : descriptor.schema.Schema) (method 
         (decode_accepts_iff_of_tasks schema method bytes reading task deterministic m).mp run
       exact (noMeaning ⟨doc, m, reads, meaning⟩).elim
 
-theorem decode_iff_of_tasks_and_raw_errors (schema : descriptor.schema.Schema)
+theorem decode_iff_of_tasks_and_raw_errors (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (method : descriptor.Method) (bytes : Slice Std.U8) (rawRefuses : List Std.U8 → json.Error → Prop)
     (reading : json.Document → TaskReading)
     (refuses : ∀ err, json.parse bytes false = .ok (.Err err) ↔ rawRefuses bytes.val err)

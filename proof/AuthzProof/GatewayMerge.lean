@@ -188,7 +188,7 @@ theorem Merged.small {b s m q ps st t} (h : Merged s m q ps st t) (n : Titled b 
   | done => exact k
   | next p _ g _ ih => exact ih (g.small k (p.titled n) (l (_, _) (List.mem_cons_self ..))) fun p i => l p (by simp [i])
 
-private theorem merge_run (s : Schema) (method : descriptor.Method) (query : Option (Option Str)) : ∀ (pairs : List (Str × Str)) (doc : Doc) (seen : SeenIds) (t : Tree) (ps : Places) (fuel : Nat),
+private theorem merge_run (s : Schema) [NameTables.Indexed s] (method : descriptor.Method) (query : Option (Option Str)) : ∀ (pairs : List (Str × Str)) (doc : Doc) (seen : SeenIds) (t : Tree) (ps : Places) (fuel : Nat),
     pairs.length < fuel → (∀ p ∈ pairs, Live p.1.bytes.val) → Whole doc.nodes.val doc.root.val t → Marks doc.nodes.val doc.root.val seen.val ps →
     doc.nodes.val.length + 65 * pairs.length + 70 < UScalarTy.Usize.size → seen.val.length + pairs.length < UScalarTy.Usize.size →
     ∃ r doc', iterate (fun st : core.slice.iter.Iter (Str × Str) × Doc × Option (Option Str) × SeenIds => merge_loop.body s method st.1 st.2.1 st.2.2.1 st.2.2.2) fuel (⟨pairs⟩, doc, query, seen) = .ok (r, doc') ∧
@@ -266,7 +266,7 @@ private theorem merge_run (s : Schema) (method : descriptor.Method) (query : Opt
          simp only [merge_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, found, core.result.Result.Insts.CoreOpsTry.branch, check, bound]
          intros; subst_vars; rfl
 
-theorem merge_exact (s : Schema) (method : descriptor.Method) (query : Option (Option Str)) (pairs : Slice (Str × Str)) (doc : Doc) {t : Tree} (live : ∀ p ∈ pairs.val, Live p.1.bytes.val)
+theorem merge_exact (s : Schema) [NameTables.Indexed s] (method : descriptor.Method) (query : Option (Option Str)) (pairs : Slice (Str × Str)) (doc : Doc) {t : Tree} (live : ∀ p ∈ pairs.val, Live p.1.bytes.val)
     (whole : Whole doc.nodes.val doc.root.val t) (room : doc.nodes.val.length + 65 * pairs.val.length + 70 < UScalarTy.Usize.size) :
     ∃ r doc', merge s method doc pairs query = .ok (r, doc') ∧
       ((∃ t', r = .Ok () ∧ Merged s method.input query pairs.val (t, []) t' ∧ Whole doc'.nodes.val doc'.root.val t' ∧ doc'.nodes.val.length ≤ doc.nodes.val.length + 65 * pairs.val.length) ∨

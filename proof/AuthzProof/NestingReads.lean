@@ -6,7 +6,7 @@ public import AuthzProof.MessageReads
 @[expose] public section
 open Aeneas.Bounded authz
 open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning)
-open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal CheckSymbolMeaning)
+open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal)
 open AuthzProof.SchemaTotalBound (allCost allCostAt levelBudget declBudget)
 open AuthzProof.DescriptorFrames.RecordMessages (ParseReading)
 
@@ -196,7 +196,6 @@ theorem message_keeps {file base p3 depth k} {d : Declaration} {xs s s'} (inv : 
   obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨wait, hw, h⟩ := Then.ok h
   obtain ⟨s1, h1, h⟩ := Then.ok h
   obtain ⟨s2, h2, v, hv, e⟩ := Then.ok h
@@ -218,7 +217,6 @@ set_option hygiene false in
 /-- Everything after the depth check, which the translation repeats. -/
 macro "message_rest" : tactic => `(tactic| (
   refine tries (local_gives d.record) (fun n hn => named_gives (named_room hp (local_short fit hn)) fun full hf => ?_) (by passes)
-  refine tries (symbol_gives s full) (fun _ _ => ?_) (by passes)
   refine tries (merged_gives _ fit) (fun options ho => ?_) (by passes)
   refine tries (inherit_gives d.features _ (merged_fit fit ho)) (fun features _ => ?_) (by passes)
   refine tries (fields_gives features p3 fit) (fun fields _ => ?_) (by passes)

@@ -258,7 +258,7 @@ def Consistent (cat : descriptor.Catalog) (call : request.Call) (hints : Slice a
 def Judged (cat : descriptor.Catalog) (call : request.Call) (under : alias.Aliases) (aliases : Mappings) : Prop :=
   ∀ m ∈ cat.methods.val, m.rpc = call.rpc → ∀ p q, FullBodyUnder JsonBody cat m call under (some p) → FullBody JsonBody cat m call aliases (some q) → Paired Near p q
 
-theorem reads_one {cat : descriptor.Catalog} {d call x y} (hx : ReadsBody JsonBody cat.schema d call x) (hy : ReadsBody JsonBody cat.schema d call y) : x = y := by
+theorem reads_one {cat : descriptor.Catalog} [NameTables.Indexed cat.schema] {d call x y} (hx : ReadsBody JsonBody cat.schema d call x) (hy : ReadsBody JsonBody cat.schema d call y) : x = y := by
   unfold ReadsBody at hx hy
   cases e : call.encoding <;> rw [e] at hx hy <;> dsimp only at hx hy
   · exact Option.some.inj ((Binder.binary cat.schema d call.body).unique (a := some x) (b := some y) hx hy)
@@ -276,6 +276,7 @@ theorem final_shape {cat : descriptor.Catalog} {d msg base p} (h : Finalized Roo
 theorem bodies_pair {N Spoken A B} (views : PlanPairs.Views N Spoken A B) {cat : descriptor.Catalog} (known : Described cat) {d} (mem : d ∈ cat.methods.val) {call p q}
     (speaks : ∀ msg, ReadsBody JsonBody cat.schema d call msg → Speaks Spoken msg d)
     (x : FullBodyUnder JsonBody cat d call A (some p)) (y : FullBodyUnder JsonBody cat d call B (some q)) : Paired N p q := by
+  have := known.indexed
   obtain ⟨msg, reads, base, made, fin⟩ := x
   obtain ⟨msg', reads', base', made', fin'⟩ := y
   cases reads_one reads reads'
@@ -285,12 +286,13 @@ theorem bodies_pair {N Spoken A B} (views : PlanPairs.Views N Spoken A B) {cat :
   obtain ⟨_, rfl⟩ := final_shape fin'
   exact ⟨pair.operation, pair.items, pair.blank, pair.apart, pair.missing, pair.dry⟩
 
-theorem speaks_text {cat : descriptor.Catalog} {d call msg} (reads : ReadsBody JsonBody cat.schema d call msg) : Speaks (fun s => Utf8Valid s.bytes.val) msg d := by
+theorem speaks_text {cat : descriptor.Catalog} [NameTables.Indexed cat.schema] {d call msg} (reads : ReadsBody JsonBody cat.schema d call msg) : Speaks (fun s => Utf8Valid s.bytes.val) msg d := by
   have sound := sound_readable (reads_body_sound (fun _ _ r => json_sound r) reads)
   exact ⟨fun _ _ text => (path_text_input sound text).1, fun _ _ _ _ _ own s m => (own.input sound s m).1⟩
 
 theorem hinted_judged {cat : descriptor.Catalog} (known : Described cat) {call hints aliases} (mine : PlanNames.Targets (.Advisory hints)) (theirs : PlanNames.Targets (.Verified aliases))
     (agree : Consistent cat call hints aliases) : Judged cat call (.Advisory hints) aliases := fun m mem rpc _ _ x y =>
+  have := known.indexed
   bodies_pair (AliasViews.views mine theirs) known mem (fun msg reads =>
     let a := speaks_text reads
     let b := agree m mem rpc msg reads
@@ -313,6 +315,7 @@ def Known (it : request.Item) : Prop := it.address ≠ some .Unknown
 theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem : m ∈ cat.methods.val) {call p q}
     (x : FullBodyUnder JsonBody cat m call Hintless.Plainly (some p)) (y : FullBody JsonBody cat m call (Vec.new _) (some q)) :
     p = q ∧ ∀ it ∈ p.items.val, Known it := by
+  have := known.indexed
   have plain : PlanPairs.Views (fun _ v _ => AliasViews.Direct v) (fun s => Utf8Valid s.bytes.val) Hintless.Plainly Hintless.Plainly := by
     refine ⟨fun _ => trivial, fun _ => trivial, fun b small s _ x _ hx _ v _ tv _ => ?_⟩
     change RequestAddress.ResolvedName b s.bytes.val _ x at hx
@@ -414,9 +417,9 @@ theorem named_across {it jt : request.Item} (slot : PlanPairs.Slot Near it jt) (
   · exact near
 
 /-- The server's own route through a call to a method that declares its permissions: it prepares
-    the plan it binds from the bytes the client judged, and reports the caller's alerts beside any refusal. -/
-theorem same_call {out} (known : Described c.catalog) (same : c.catalog = s.store.catalog) (valid : ValidMappings c.catalog aliases) (called : Called c.catalog call m)
-    (bound : FullBodyUnder JsonBody c.catalog m call under (some p)) (h : Answer Bound call aliases ⟨s, a⟩ out) :
+    the plan it binds from the bytes, and reports the caller's alerts beside any refusal. -/
+theorem read_call {out msg} (known : Described c.catalog) (same : c.catalog = s.store.catalog) (valid : ValidMappings c.catalog aliases) (called : Called c.catalog call m)
+    (reads : ReadsBody JsonBody c.catalog.schema m call msg) (h : Answer Bound call aliases ⟨s, a⟩ out) :
     ∃ q r, FullBody JsonBody c.catalog m call aliases (some q) ∧ Prepare s a m q r ∧ out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts} := by
   obtain ⟨r, ⟨_, routed⟩ | ⟨bad, _⟩, eq⟩ := h
   case inr => exact (bad (same ▸ valid)).elim
@@ -433,8 +436,14 @@ theorem same_call {out} (known : Described c.catalog) (same : c.catalog = s.stor
   change FullBody JsonBody s.store.catalog m call aliases plan at binds
   rw [← same] at binds
   cases plan with
-  | none => obtain ⟨msg, reads, _⟩ := bound; exact (binds msg reads).elim
+  | none => exact (binds msg reads).elim
   | some q => exact ⟨q, r, binds, routed, eq⟩
+
+/-- From the bytes the client judged, the server binds a plan of its own. -/
+theorem same_call {out} (known : Described c.catalog) (same : c.catalog = s.store.catalog) (valid : ValidMappings c.catalog aliases) (called : Called c.catalog call m)
+    (bound : FullBodyUnder JsonBody c.catalog m call under (some p)) (h : Answer Bound call aliases ⟨s, a⟩ out) :
+    ∃ q r, FullBody JsonBody c.catalog m call aliases (some q) ∧ Prepare s a m q r ∧ out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts} :=
+  let ⟨_, reads, _⟩ := bound; read_call known same valid called reads h
 
 /-- A plan's items succeed or fail apart exactly when the server treats them so. -/
 theorem apart_partial (bound : FullBodyUnder JsonBody c.catalog m call under (some p)) : AdviceOffer.Apart m p ↔ Enforcement.IsPartial m p := by

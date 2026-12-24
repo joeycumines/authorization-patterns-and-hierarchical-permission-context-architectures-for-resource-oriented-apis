@@ -1,5 +1,6 @@
 module
 public import AuthzProof.AdviceAgreed
+public import AuthzProof.AdviceInformed
 public import AuthzProof.ProjectionCache
 public import AuthzProof.GatewayServe
 
@@ -208,6 +209,7 @@ theorem act_exact {i s x} (current : Current i s) (fits : Fits i s x) :
       fun e h => by cases h; exact .of_live (ServerHistory.Rule.live current (Authorization.Fits.admissible fits) law), quiet rfl⟩
   | web caller revision rest aliases =>
     obtain ⟨inv, held⟩ := fits
+    have := Transcoding.interpreted_indexed current.1
     have short : Transcoding.Live rest.template.bytes.val := Nat.le_trans (Nat.le_of_lt held.template) (by decide)
     obtain ⟨r, run, routes⟩ := Transcoding.new_accepts s.store.catalog rest.rpc rest.verb rest.template rest.mapping short
     cases r with
@@ -215,6 +217,7 @@ theorem act_exact {i s x} (current : Current i s) (fits : Fits i s x) :
       exact ⟨_, by simp only [act, run, bind_ok]; rfl, .inl ⟨e, (fun g h => by cases (routes g).mpr h), rfl⟩, current, (fun _ h => by cases h), quiet rfl⟩
     | Ok g =>
     have route := (routes g).mp rfl
+    have : NameTables.Indexed g.catalog.schema := by rw [route.catalog]; infer_instance
     obtain ⟨r, go, meaning⟩ := Transcoding.normalize_accepts g rest.asked rest.target rest.body rest.headers
       (route.fitting held.template (Transcoding.interpreted_titles current.1)) held.headers
     cases r with
@@ -406,15 +409,29 @@ theorem Ran.coherent (ran : Ran i s seen last) (vouched : Vouched (Posts seen)) 
   rw [← state]
   exact authority_rules h.current h.asks.held auth auth'
 
-theorem Ran.posted (ran : Ran i s seen last) {e wire} (h : Wrote (Posts seen) e wire) : Posted (Learned (Posts seen)) e wire := by
-  obtain ⟨p, m, sent, fits⟩ := h
-  have sound := ran.sound p m
+/-- What an answer of the run says of itself fits its wire form. -/
+theorem Post.Sound.genuine {i : Installation} {p : Post} (sound : p.Sound i) : ∃ revision a snapshot, AuthorityFor p.state p.caller revision (.Ok a) ∧ Usable a ∧
+    Genuine p.q snapshot p.state.descriptor_etag a.subject ∧ Projects p.state a p.q snapshot p.aliases p.response := by
   obtain ⟨revision, a, snapshot, auth, source, proof, session, told⟩ := sound.told
   obtain ⟨usable, who, _⟩ := authority_usable sound.current sound.asks.held auth
   have text := sound.asks.text
-  exact ⟨i, p.state, a, p.q, snapshot, p.aliases, p.response, sound.current, usable.scopes, sound.asks.names,
-    ⟨text.service, tag_text sound.current.2.tag, who ▸ text.subject, source ▸ text.token, proof, session⟩, told, sent, fits,
+  exact ⟨revision, a, snapshot, auth, usable, ⟨text.service, tag_text sound.current.2.tag, who ▸ text.subject, source ▸ text.token, proof, session⟩, told⟩
+
+theorem Ran.posted (ran : Ran i s seen last) {e wire} (h : Wrote (Posts seen) e wire) : Posted (Learned (Posts seen)) e wire := by
+  obtain ⟨p, m, sent, fits⟩ := h
+  have sound := ran.sound p m
+  obtain ⟨revision, a, snapshot, auth, usable, genuine, told⟩ := sound.genuine
+  exact ⟨i, p.state, a, p.q, snapshot, p.aliases, p.response, sound.current, usable.scopes, sound.asks.names, genuine, told, sent, fits,
     p, m, rfl, revision, a, auth, by rw [limits_same]; rfl⟩
+
+/-- An answer reads back as it was written. -/
+theorem Ran.read_back (ran : Ran i s seen last) {p : Post} (m : p ∈ Posts seen) {e : Encoding} {wire} (sent : e.write p.response = .ok wire)
+    (fits : wire.val.length ≤ 4194304) : e.read wire = .ok (.Ok p.response) := by
+  have sound := ran.sound p m
+  obtain ⟨_, _, _, _, usable, genuine, told⟩ := sound.genuine
+  obtain ⟨sendable, none_⟩ := answer_sendable told (SchemaRules.catalog_spoken sound.current.1) sound.asks.names usable.scopes genuine
+  have back := ContextWire.written_read e sendable sent fits
+  rwa [← none_] at back
 
 theorem interpreted_described (live : ∀ c, Interpreted i (.Ok c) → Resident c) {c} (h : Interpreted i (.Ok c)) : Described c :=
   ⟨⟨_, _, _, _, _, h⟩, live c h⟩
@@ -423,6 +440,42 @@ theorem interpreted_unique {c d} (h : Interpreted i (.Ok c)) (k : Interpreted i 
   obtain ⟨_, _, _, rfl, only⟩ : Gives Eq (descriptor.register.Catalog.interpret_with i.bytes i.service i.extensions) (Interpreted i) :=
     SchemaRules.catalog_gives i.bytes i.service i.extensions false false
   exact core.result.Result.Ok.inj (((only _).mp h).trans ((only _).mp k).symm)
+
+/-! ## What stood behind a frame -/
+
+/-- The frame is what the client kept of an answer of the run. The rules are those its caller had then; the budget is how many
+    scopes under an anchor the store listed for a key. -/
+def Origin (posts : List Post) (cat : descriptor.Catalog) : AdviceInformed.Source := fun fr b budget =>
+  ∃ p ∈ posts, Leaves cat p.response fr ∧ (∃ revision a, AuthorityFor p.state p.caller revision (.Ok a) ∧ b = Of p.state a) ∧
+    ProjectionAnswer.Budget p.state.store.projection = some budget
+
+/-- An answer was computed from the rules its caller had, over a store that projects. -/
+theorem Post.Sound.answers {i : Installation} {p : Post} (sound : p.Sound i) {revision a} (auth : AuthorityFor p.state p.caller revision (.Ok a)) :
+    Usable a ∧ ∃ snapshot, ProjectionAnswer.Answers p.state.store.catalog (Of p.state a).rules p.q snapshot p.state.descriptor_etag p.caller.subject_context p.aliases
+      p.state.store.projection (Of p.state a).boundaries (.Ok p.response) := by
+  obtain ⟨_, a', snapshot, auth', usable, _, told⟩ := sound.genuine
+  have same := authority_rules sound.current sound.asks.held auth auth'
+  refine ⟨(authority_usable sound.current sound.asks.held auth).1, snapshot, ?_⟩
+  rw [same, ← (authority_usable sound.current sound.asks.held auth').2.1]
+  show ProjectionAnswer.Answers _ a'.rules.val _ _ _ _ _ _ (Enforcement.Boundaries p.state) _
+  rw [← limits_same]; exact told
+
+/-- **A frame holds all its answer states**, and nothing else its rules do not. -/
+theorem Ran.full (ran : Ran i s seen last) {cat fr b budget} (own : Interpreted i (.Ok cat)) (h : Origin (Posts seen) cat fr b budget) :
+    AdviceInformed.Full cat b budget fr ∧ Learned (Posts seen) fr.stamp b := by
+  obtain ⟨p, m, leaves, ⟨revision, a, auth, rfl⟩, projects⟩ := h
+  have sound := ran.sound p m
+  obtain ⟨usable, _, answers⟩ := sound.answers auth
+  refine ⟨?_, p, m, leaves.1, revision, a, auth, rfl⟩
+  rcases answers with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨_, _, _, _, reply⟩⟩⟩
+  · cases bad
+  · cases bad
+  · cases bad
+  rw [projects] at reply
+  obtain ⟨pools, resolved, _, profile, _, listed⟩ := reply
+  cases interpreted_unique own sound.current.1
+  rw [← profile] at listed
+  exact AdviceInformed.leaves_full usable.scopes (Nat.lt_of_le_of_lt (Nat.succ_le_succ usable.fits.rules) (by decide)) resolved listed leaves
 
 /-! ## One verdict at a time -/
 
@@ -530,6 +583,15 @@ structure Question (i : Installation) (cat : descriptor.Catalog) (call : request
   fits : Alias.ValidHints cat hints.val → ∀ m ∈ cat.methods.val, ∀ p,
     request.bind_with_aliases cat m call (.Advisory hints) = .ok (.Ok p) → Breadth (AllChecks p) < UScalarTy.Usize.size
 
+/-- §§1.4, 4.4. What the client owes the caller, against the run it learned from. Take any call that binds to a valid plan of a method the
+    credential may use. Whichever of its checks the rules behind one snapshot allow, and the last answers the client holds
+    state, the client allows, whole or item by item. So a client may not put off a question it has the answer to. -/
+def Forthcoming (posts : List Post) (c : client.Client) (now : freshness.Timestamp) (maximum : context.Profile) (ceiling : policy.Ceiling)
+    (call : request.Call) (hints : Slice alias.AliasHint) (offer : core.result.Result client.Offer client.Unavailable) : Prop :=
+  Alias.ValidHints c.catalog hints.val → ∀ m p, Called c.catalog call m → AdviceOffer.Barred m ceiling none →
+    FullBodyUnder JsonBody c.catalog m call (.Advisory hints) (some p) → p.invalid = false → ∀ b t,
+    ∃ o, offer = .Ok o ∧ AdviceInformed.Deserves (Origin posts c.catalog) b t ⟨c.catalog, c.history, now, maximum⟩ m p ceiling o
+
 /-- The verdicts of an offer, against the run the client learned from. Every verdict is what the service answered
     where that verdict was learned. If all the client holds is of the caller's current publication, the
     whole offer is what the service answers now. -/
@@ -546,7 +608,7 @@ structure Told (i : Installation) (posts : List Post) (now_ : server.Server) (c 
     refuses, as the rules say, or it runs. Then any finite list of edits, calls, HTTP requests, point checks and
     context queries completes under the rules. Any client of it, after any finite list of events on bytes the run wrote, can be
     asked about any call. It returns what §4.4 computes from the replies it holds, refusals and missing evidence
-    included, and each verdict is what the service answers. -/
+    included. Each verdict is what the service answers, and a call the rules allow is offered once the client has heard so. -/
 theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (live : ∀ c, Interpreted i (.Ok c) → Resident c) :
     ∃ start, boot i = .ok start ∧ (∀ r, Boots i r ↔ r = start) ∧
       ∀ s, start = .running s → ∀ acts, Presents i s acts →
@@ -556,10 +618,12 @@ theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (liv
               Initializes cat session retention initial ∧
               ∀ c0, initial = .Ok c0 → ∃ outputs c, Trace (Executes ClientHistory.call) c0 inputs outputs c ∧ Trace ClientHistory.Law c0 inputs outputs c ∧
                 c.catalog = last.store.catalog ∧
+                (∀ fr ∈ c.history.val, ∃ p ∈ Posts seen, Leaves c.catalog p.response fr) ∧
                 (Advice.InMemory c.history.val → ∀ now maximum call ceiling hints aliases, Question i c.catalog call hints aliases →
                   ∃ offer, client.Advice.offer_with_aliases ⟨c.catalog, c.history, now, maximum⟩ call ceiling hints = .ok offer ∧
                     OfferedUnder (.Advisory hints) ⟨c.catalog, c.history, now, maximum⟩ call ceiling offer ∧
-                    ∀ o, offer = .Ok o → Told i (Posts seen) last c ceiling call hints aliases o)) := by
+                    (∀ o, offer = .Ok o → Told i (Posts seen) last c ceiling call hints aliases o) ∧
+                    Forthcoming (Posts seen) c now maximum ceiling call hints offer)) := by
   obtain ⟨start, _, run, rfl, booted⟩ := Authorization.boot_exact policy live
   refine ⟨start, run, booted, fun s same acts presents => ?_⟩
   have current := Boots.current policy live ((booted _).mpr same.symm)
@@ -571,10 +635,19 @@ theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (liv
   obtain ⟨inputs, initial, read, begun, init, rest⟩ := delivered_from cat session retention events faithful
   refine ⟨inputs, initial, read, begun, init, fun c0 eq => ?_⟩
   obtain ⟨outputs, c, trace, law, held, kept⟩ := rest c0 eq
-  have desc := kept (fun c => Interpreted i (.Ok c)) hears.catalog hears.refreshed
-  refine ⟨outputs, c, trace, law, interpreted_unique desc ran.current.1, fun room now maximum call ceiling hints aliases asked => ?_⟩
+  obtain ⟨desc, origins⟩ := kept (fun c => Interpreted i (.Ok c)) hears.catalog hears.refreshed
+  have own : ∀ fr ∈ c.history.val, ∃ p ∈ Posts seen, Leaves c.catalog p.response fr := fun fr mf => by
+    obtain ⟨t, e, wire, now, r, d, me, back, own, leaves⟩ := origins fr mf
+    rcases hears.replies t e wire now me with ⟨p, m, sent, fits⟩ | ⟨_, bad⟩
+    · cases Result.ok.inj ((ran.read_back m sent fits).symm.trans back)
+      exact ⟨p, m, interpreted_unique own desc ▸ leaves⟩
+    · cases Result.ok.inj (back.symm.trans bad)
+  refine ⟨outputs, c, trace, law, interpreted_unique desc ran.current.1, own, fun room now maximum call ceiling hints aliases asked => ?_⟩
   obtain ⟨offer, went, exact_, promise⟩ := delivered_hints (ran.coherent vouched) held room now maximum call ceiling hints asked.targets asked.fits
-  refine ⟨offer, went, exact_, fun o e => ?_⟩
+  refine ⟨offer, went, exact_, fun o e => ?_, fun valid m p called may bound proper b t => ?_⟩
+  case refine_2 =>
+    exact AdviceInformed.offered_informed (s := ⟨c.catalog, c.history, now, maximum⟩) held.known
+      ⟨held.honest, ran.coherent vouched, held.one, fun _ _ _ _ => ran.full desc⟩ asked.targets valid called may bound proper exact_
   have promise := promise o e
   have meets {world : World} {o : client.Offer} (kept : KeptUnder (.Advisory hints) world ⟨c.catalog, c.history, now, maximum⟩ call ceiling o)
       {t : server.Server} {caller : server.Caller} (state : Current i t) (inv : Invocation t caller) (cred : caller.credential = ceiling)
@@ -602,6 +675,34 @@ theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (liv
     rw [who, ← state] at auth
     rw [← state]; exact authority_rules ran.current inv auth auth'
 
+open ProjectionAnswer ProjectionAnchors in
+/-- **Asking is enough.** A client asks for anchors its descriptors know and accepts the answer the service posted. Whatever key that
+    answer states at or beneath an anchor it asked for, the client has then heard, for as long as the answer is good. -/
+theorem asked_heard (ran : Ran i s seen last) {p : Post} (m : p ∈ Posts seen) {c next : client.Client} (desc : Interpreted i (.Ok c.catalog))
+    (own : ∀ n ∈ p.q.anchors.val, LocalAnchor c.catalog n) {ticket at_ action discarded}
+    (took : Delivers c ticket p.response at_ (.Accepted action discarded, next)) {n a : name.Name} (asked : n ∈ p.q.anchors.val)
+    (lands : Lands c.catalog p.aliases n (.Ok (some a))) {revision auth} (has : AuthorityFor p.state p.caller revision (.Ok auth)) {budget}
+    (projects : Budget p.state.store.projection = some budget) {now : freshness.Timestamp} {maximum : context.Profile}
+    (fresh : Freshness.EarlierInstant now p.response.stamp.expires) (profile : maximum = .GrantShaped → p.response.profile = .GrantShaped)
+    {k : descriptor.Key} {target : client.QueryTarget} {place : name.Name} (near : Near (.Target target) a)
+    (states : AdviceInformed.States (Of p.state auth) budget p.response.profile a place k) :
+    AdviceInformed.Heard (Origin (Posts seen) c.catalog) (Of p.state auth) next.history.val now maximum p.response.stamp.token k target place := by
+  have sound := ran.sound p m
+  have cat : c.catalog = p.state.store.catalog := interpreted_unique desc sound.current.1
+  rw [cat] at own lands ⊢
+  obtain ⟨usable, _, answers⟩ := sound.answers has
+  have ground : ContextExpands.Grounded p.state.store.catalog (Of p.state auth).rules p.q := by
+    refine ⟨ProjectionContext.distinct_keys (SchemaRules.catalog_facts sound.current.1).2.2.2, ?_, usable.scopes, (sound.asks.room _ _ has).numbers⟩
+    obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := has
+    · cases same; exact RuleSites.resolution_seated sound.current.2 resolved
+    · cases same
+  obtain ⟨fr, leaves, last_⟩ := AdviceInformed.accepted_last took
+  rw [cat] at leaves
+  obtain ⟨x, mx, rfl⟩ := AdviceInformed.asked_kept ground own answers leaves asked lands
+  exact ⟨fr, x, budget, last_ _ ⟨x, mx, near⟩, by rw [leaves.1], ⟨by rw [leaves.1]; exact fresh, fun e => leaves.2.1.trans (profile e)⟩,
+    ⟨p, m, leaves, ⟨revision, auth, has, rfl⟩, projects⟩, mx, leaves.2.1 ▸ states⟩
+
+#print axioms asked_heard
 #print axioms runs
 #print axioms deployment_exact
 end AuthzProof.Lifetime

@@ -136,7 +136,7 @@ theorem members_belong (good : Site.Good s) {doc : json.Document} (nodes : doc.n
   (object_inside good n (nodes ▸ read)).1 e
 
 set_option maxHeartbeats 0 in
-theorem task_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (method) (doc : json.Document)
+theorem task_spec (good : Site.Good s) (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method) (doc : json.Document)
     (nodes : doc.nodes.val = s.nodes) (messages : schema.messages.val.length = s.messages)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (t : request.json.Task)
     {k : Nat} (room : Room s d rows.val work.val (k + due s t)) (ok : Task.Ok s rows.val.length t) :
@@ -220,7 +220,7 @@ theorem onward {s : Site} {n : Nat} (cap : s.cap = n) {i j : Std.Usize} {rows : 
   exact ⟨⟨a, Nat.lt_of_lt_of_le filled b⟩, by omega⟩
 
 /-! The post-parse argument uses only the parser's document and size guarantees. -/
-theorem decode_with_parse_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_with_parse_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8)
     (parse : ⦃⌜True⌝⦄ json.parse bytes false ⦃⇓ r => ⌜∀ doc, r = .Ok doc →
       bytes.val.length ≤ 4194304 ∧ Bounded doc (2 * bytes.val.length)⌝⦄) :
@@ -292,7 +292,7 @@ theorem decode_with_parse_spec (schema : descriptor.schema.Schema) (method : des
 
 /-- The decoder terminates from any successful parse satisfying the document
     bounds. This interface does not require a theorem about raw JSON syntax. -/
-theorem decode_document_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_document_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (doc : json.Document)
     (parsed : json.parse bytes false = .ok (.Ok doc)) (short : bytes.val.length ≤ 4194304)
     (bounded : Bounded doc (2 * bytes.val.length)) :
@@ -306,7 +306,7 @@ theorem decode_document_spec (schema : descriptor.schema.Schema) (method : descr
 
 /-- **Termination and bounds.** An accepted message weighs at most forty times
     its input length. Malformed input returns a regular result. -/
-theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.json.decode schema method bytes ⦃⇓ r =>
       ⌜∀ m, r = .Ok m → Light bytes m⌝⦄ :=

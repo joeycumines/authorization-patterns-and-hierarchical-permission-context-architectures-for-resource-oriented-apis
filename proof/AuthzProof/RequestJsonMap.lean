@@ -243,11 +243,11 @@ set_option smartUnfolding false in
     (once : Once rows.val) : ⦃⌜True⌝⦄ request.json.decode_map_entries s d rows w r c i es l
     ⦃⇓? o => ⌜Keeps o⌝⦄ := by
   have walk : ∀ iter k v, ⦃⌜True⌝⦄ request.json.decode_map_entries_loop iter s.extension_package s.tags s.core_client s.files s.messages
-      s.enums s.services s.extensions d rows w r c k v ⦃⇓? o => ⌜Keeps o⌝⦄ := fun iter k v => loop_partial
+      s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators d rows w r c k v ⦃⇓? o => ⌜Keeps o⌝⦄ := fun iter k v => loop_partial
     (body := fun (t : core.slice.iter.Iter (Str × Std.Usize) × alloc.vec.Vec request.Row ×
         alloc.vec.Vec request.json.Task) =>
       request.json.decode_map_entries_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions
-        d r c k v t.1 t.2.1 t.2.2)
+        s.file_names s.symbols s.links s.annotators d r c k v t.1 t.2.1 t.2.2)
     (fun t => Once t.2.1.val) Keeps
     (by
       rintro ⟨iter, rows, w⟩ inv

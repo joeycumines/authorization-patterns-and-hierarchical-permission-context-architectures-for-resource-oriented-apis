@@ -104,4 +104,18 @@ theorem all (body : Iter α → Result (ControlFlow (Iter α) Bool))
     rw [iterate, more]
     exact eq
 
+theorem Lookup.found {α : Type} {P : α → Prop} {xs : List α} {o} (h : Lookup P xs o) : o.isSome = true ↔ ∃ x ∈ xs, P x := by
+  cases o with
+  | none => exact ⟨Bool.noConfusion, fun ⟨x, m, p⟩ => (h x m p).elim⟩
+  | some x => exact ⟨fun _ => ⟨x, First.mem (P := P) h, (show First P xs x from h).1⟩, fun _ => rfl⟩
+
+theorem Lookup.find {α : Type} {P : α → Prop} [DecidablePred P] {xs : List α} {o} (h : Lookup P xs o) :
+    o = xs.find? (fun x => decide (P x)) := by
+  cases o with
+  | none => exact (List.find?_eq_none.mpr (by simpa [Lookup] using h)).symm
+  | some x =>
+    obtain ⟨p, before, after, e, no⟩ := h
+    refine (List.find?_eq_some_iff_append.mpr ⟨by simpa using p, before, after, e, ?_⟩).symm
+    simpa using no
+
 end AuthzProof.Scan

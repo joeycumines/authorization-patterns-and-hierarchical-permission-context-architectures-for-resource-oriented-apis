@@ -369,76 +369,18 @@ def DecodeInv (numMsgs bytesLen : Nat) (d : request.binary.Decoder) (off : Std.U
 
 /-! ## Section 3: Leaf helper totality -/
 
-private theorem message_id_total (schema : descriptor.schema.Schema) (target : Str) :
+private theorem message_id_total (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (target : Str) :
     ∃ r, request.binary.message_id schema target = .ok r ∧
       ∀ idx, r = .Ok idx → idx.val < schema.messages.val.length := by
-  refine loop_total_post
-    (body := fun i => request.binary.message_id_loop.body schema target i)
-    (Inv := fun (i : Std.Usize) => i.val ≤ schema.messages.val.length)
-    (rank := fun (i : Std.Usize) => schema.messages.val.length - i.val)
-    (Post := fun r => ∀ idx, r = .Ok idx → idx.val < schema.messages.val.length)
-    (x := (⟨0, by decide⟩ : Std.Usize)) ?_ ?_ ?_ ?_ ?_ (Nat.zero_le _)
-  · intro i j hi hb
-    unfold request.binary.message_id_loop.body at hb
-    simp only at hb
-    split at hb
-    · rename_i more
-      have hlt := ShapeBound.below.mp more
-      simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
-      split at hb
-      · cases hb
-      · obtain ⟨next, hnext, hb⟩ := bind_ok_iff.mp hb
-        cases hb
-        have : j.val = i.val + 1 := UScalar.add_eq_ok_iff.mp hnext
-        have hlt' : i.val < schema.messages.val.length := hlt
-        omega
-    · cases hb
-  · intro i hi
-    simp only [LoopBound.steps]
-    have := schema.messages.bound
-    omega
-  · intro i hi
-    unfold request.binary.message_id_loop.body
-    simp only
-    by_cases hlt : i.val < schema.messages.val.length
-    · have hlt' : i < alloc.vec.Vec.len schema.messages := ShapeBound.below.mpr hlt
-      simp only [ite_eq_left hlt', index_eq _ _ hlt, bind_ok, Lookup.equal]
-      split
-      · exact ⟨_, rfl⟩
-      · have hsafe : i.val + 1 < UScalarTy.Usize.size := by have := schema.messages.bound; omega
-        refine ⟨.cont ⟨i.val + 1, hsafe⟩, ?_⟩
-        simp [UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) hsafe]
-    · have hge : ¬ i < alloc.vec.Vec.len schema.messages := mt ShapeBound.below.mp hlt
-      simp [ite_eq_right hge]
-  · intro i j hi hb
-    unfold request.binary.message_id_loop.body at hb
-    simp only at hb
-    split at hb
-    · rename_i more
-      have hlt := ShapeBound.below.mp more
-      simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
-      split at hb
-      · cases hb
-      · obtain ⟨next, hnext, hb⟩ := bind_ok_iff.mp hb
-        cases hb
-        have : j.val = i.val + 1 := UScalar.add_eq_ok_iff.mp hnext
-        have hlt' : i.val < schema.messages.val.length := hlt
-        omega
-    · cases hb
-  · intro i r hi hb idx hr
-    unfold request.binary.message_id_loop.body at hb
-    simp only at hb
-    split at hb
-    · rename_i more
-      have hlt := ShapeBound.below.mp more
-      simp only [index_eq _ _ hlt, bind_ok, Lookup.equal] at hb
-      split at hb
-      · cases hb; cases hr; exact hlt
-      · obtain ⟨_, _, hb⟩ := bind_ok_iff.mp hb; cases hb
-    · cases hb; cases hr
+  obtain ⟨r, run, at_⟩ := Lookup.message_index schema target
+  unfold request.binary.message_id
+  rw [run, bind_ok]
+  cases r with
+  | none => exact ⟨_, rfl, fun _ h => by cases h⟩
+  | some i => exact ⟨_, rfl, fun _ h => by cases h; exact (List.getElem?_eq_some_iff.mp at_.choose_spec.1).1⟩
 
 private theorem child_type_total (col : descriptor.schema.Column)
-    (schema : descriptor.schema.Schema) (map_entry : Bool) :
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (map_entry : Bool) :
     ∃ r, request.binary.Column.child_type col schema map_entry = .ok r ∧
       ∀ idx g, r = .Ok (idx, g) → idx.val < schema.messages.val.length := by
   unfold request.binary.Column.child_type
@@ -446,7 +388,7 @@ private theorem child_type_total (col : descriptor.schema.Column)
   | none => exact ⟨_, rfl, by intro _ _ h; cases h⟩
   | some name1 =>
     obtain ⟨r, hr, hbound⟩ := message_id_total schema name1
-    simp only [hr, bind_ok, branch_eq]
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, hr, bind_ok, branch_eq]
     cases r with
     | Err e =>
       exact ⟨.Err e, by simp only [bind_ok, from_residual_eq], by intro _ _ h; cases h⟩
@@ -574,7 +516,7 @@ private theorem declared_total (values : Slice (Str × Std.I32)) (n : Std.I32) :
       · cases hb
       · cases hb; simp
 
-private theorem recognized_total (schema : descriptor.schema.Schema)
+private theorem recognized_total (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (col : descriptor.schema.Column) (n : Std.U64) :
     ∃ r, request.binary.recognized schema col n = .ok r := by
   unfold request.binary.recognized
@@ -584,7 +526,7 @@ private theorem recognized_total (schema : descriptor.schema.Schema)
     | none => exact ⟨_, rfl⟩
     | some name1 =>
       obtain ⟨found, hfound, _⟩ := Lookup.enumeration schema name1
-      simp only [hfound, bind_ok]
+      simp only [alloc.string.String.deref, alloc.string.String.as_str, hfound, bind_ok]
       cases found with
       | none => exact ⟨_, rfl⟩
       | some e =>
@@ -1285,7 +1227,7 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
       · exact hval
     · exact hok1 n m hrow f hmem
 
-private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schema.Schema)
+private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (col : descriptor.schema.Column) (n : Std.U64) (lim : Std.Usize)
     (hcap : rowWeight self + 3 < UScalarTy.Usize.size) :
     ∃ r row', request.binary.Row.numeric self schema col n lim = .ok (r, row') ∧
@@ -1423,7 +1365,7 @@ private theorem row_bytes_spec (self : request.Row) (col : descriptor.schema.Col
       exact hput_bytes s2 hidx2 (by omega) (fun nr m h => hok2 nr m (hok1 nr m h))
   · exact hput_bytes s1 hidx (by omega) hok1
 
-private theorem row_packed_spec (self : request.Row) (schema : descriptor.schema.Schema)
+private theorem row_packed_spec (self : request.Row) (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (col : descriptor.schema.Column) (bytes : Slice Std.U8) (kind : Std.U8) (lim : Std.Usize)
     (hcap : rowWeight self + 3 * bytes.val.length < UScalarTy.Usize.size) :
     ∃ r row', request.binary.Row.packed self schema col bytes kind lim = .ok (r, row') ∧
@@ -1795,7 +1737,7 @@ private theorem decoder_skip_spec (self : request.binary.Decoder)
       rw [htop] at hlast; cases hlast; rfl
 
 private theorem decoder_nested_spec (self : request.binary.Decoder)
-    (schema : descriptor.schema.Schema) (parent : request.binary.Frame)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (parent : request.binary.Frame)
     (map_entry : Bool) (field : descriptor.schema.Column)
     (item : request.binary.Occurrence) (lim : Std.Usize) (bytesLen : Nat)
     (hstart_le : item.start.val ≤ item.end.val)
@@ -1981,7 +1923,7 @@ private theorem consume_skip_spec (self : request.binary.Decoder)
   exact ⟨⟨hmax, Nat.le_trans hend_le hparent.2.1, hpos', hw_bound, hok', hfo', hch', htop_bound⟩, hrank⟩
 
 private theorem consume_numeric_spec (self : request.binary.Decoder)
-    (schema : descriptor.schema.Schema) (bytesLen : Nat)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (bytesLen : Nat)
     (parent : request.binary.Frame) (col : descriptor.schema.Column)
     (item : request.binary.Occurrence) (lim off : Std.Usize)
     (hoff_lt : off.val < item.start.val)
@@ -2037,7 +1979,7 @@ private theorem consume_numeric_spec (self : request.binary.Decoder)
         hchain, fun top ht => by rw [htop] at ht; cases ht; exact hend_le⟩, hrank⟩
 
 private theorem consume_lenpref_spec (self : request.binary.Decoder)
-    (schema : descriptor.schema.Schema) (bytes : Slice Std.U8)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (bytes : Slice Std.U8)
     (parent : request.binary.Frame) (col : descriptor.schema.Column)
     (item : request.binary.Occurrence) (enc : Std.U8) (lim off : Std.Usize)
     (hoff_lt : off.val < item.start.val)
@@ -2144,7 +2086,7 @@ private theorem consume_lenpref_spec (self : request.binary.Decoder)
         hchain, fun top ht => by rw [htop] at ht; cases ht; exact hend_le⟩, hrank⟩
 
 private theorem decoder_consume_spec (self : request.binary.Decoder)
-    (schema : descriptor.schema.Schema) (method : descriptor.Method) (bytes : Slice Std.U8)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method) (bytes : Slice Std.U8)
     (parent : request.binary.Frame) (item : request.binary.Occurrence) (off : Std.Usize)
     (hoff_lt : off.val < item.start.val)
     (hstart_le : item.start.val ≤ item.end.val)
@@ -2275,7 +2217,7 @@ private theorem decoder_consume_spec (self : request.binary.Decoder)
 
 /-! ## Section 5: Top-level totality and output bounds -/
 
-private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (d : request.binary.Decoder) (off : Std.Usize)
     (hinv : DecodeInv schema.messages.val.length bytes.val.length d off) :
     ∃ flow, request.binary.decode_loop.body schema method.rpc method.input method.disposition
@@ -2367,7 +2309,7 @@ private theorem decode_loop_step_spec (schema : descriptor.schema.Schema) (metho
             (fun _ h => by cases h; exact hcons_ok nextOff rfl),
             (fun _ h => by cases h)⟩
 
-private theorem decode_loop_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+private theorem decode_loop_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (root : Std.Usize)
     (hmax : bytes.val.length ≤ 4194304)
     (hroot_lt : root.val < schema.messages.val.length) :
@@ -2434,7 +2376,7 @@ private theorem decode_loop_spec (schema : descriptor.schema.Schema) (method : d
 /-- `request.binary.decode` always returns `.ok r` and, whenever `r = .Ok msg`,
     `msg` has root row `0`, every `Value.Message idx` is in bounds of `msg.rows`,
     and every `Value.Bytes b` has length at most `bytes.val.length` (and `4194304`). -/
-theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) :
     ∃ r, request.binary.decode schema method bytes = .ok r ∧
       ∀ msg, r = .Ok msg →
@@ -2452,7 +2394,7 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
     obtain ⟨rid, hrid, hrid_lt⟩ := message_id_total schema method.input
     simp only [ite_eq_right (show ¬ Slice.len bytes > ⟨4194304, by decide⟩ from by
         change ¬ 4194304 < bytes.len.val; simpa using hbig),
-      hrid, bind_ok, branch_eq]
+      alloc.string.String.deref, alloc.string.String.as_str, hrid, bind_ok, branch_eq]
     cases rid with
     | Err e =>
       exact ⟨.Err e, by simp only [bind_ok, from_residual_eq], fun _ h => by cases h⟩
@@ -2475,14 +2417,14 @@ theorem decode_spec (schema : descriptor.schema.Schema) (method : descriptor.Met
         exact ⟨this, Nat.le_trans this hmax⟩
 
 /-- Totality: `request.binary.decode` never fails or exhausts its loop bound. -/
-theorem decode_total (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_total (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) :
     ∃ r, request.binary.decode schema method bytes = .ok r := by
   obtain ⟨r, hr, _⟩ := decode_spec schema method bytes
   exact ⟨r, hr⟩
 
 /-- Soundness bounds on any successfully decoded message. -/
-theorem decode_ok_bounds (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_ok_bounds (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (msg : request.Message)
     (h : request.binary.decode schema method bytes = .ok (.Ok msg)) :
     0 < msg.rows.val.length ∧

@@ -158,7 +158,7 @@ macro "light " known:term : tactic => `(tactic| (
   case le => simp))
 
 set_option maxHeartbeats 4000000 in
-theorem array_items_spec (good : Site.Good s) (schema : descriptor.schema.Schema) (doc : json.Document)
+theorem array_items_spec (good : Site.Good s) (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document)
     (nodes : doc.nodes.val = s.nodes) (_messages : schema.messages.val.length = s.messages)
     (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (row : Std.Usize) (col)
     (child : Option Std.Usize) (items : Slice Std.Usize) (limit : Std.Usize) {k : Nat}
@@ -265,7 +265,7 @@ set_option maxHeartbeats 0 in
 open Aeneas.Bounded.Result (ok) in
 open Aeneas.Bounded.ControlFlow (cont done) in
 /-- Everything after the key is read. -/
-theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) (doc : json.Document)
+theorem entry_tail (good : Site.Good s) (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document)
     (nodes : doc.nodes.val = s.nodes) (messages : schema.messages.val.length = s.messages) (row_idx : Std.Usize)
     (col key_col val_col : descriptor.schema.Column) (rows : alloc.vec.Vec request.Row)
     (work : alloc.vec.Vec request.json.Task) (rest : core.slice.iter.Iter (Str × Std.Usize))

@@ -148,6 +148,7 @@ set_option maxRecDepth 10000 in
 theorem requirement_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m ∈ s.messages.val)
     {r : Record} (fit : Fit r) {rs} (sizes : SizedList rs) {api} (room : ApiRoom api) :
     Gives Eq (descriptor.register.Schema.read_requirement s m r rs api) (RequirementRule s rs api m r) := by
+  have := inputs.linked.indexed
   unfold descriptor.register.Schema.read_requirement RequirementRule
   refine tries (fields_give _ _) (fun _ _ => known (number_known _ _) ?_) (by passes)
   refine tries (access_gives _) (fun access _ => ?_) (by passes)

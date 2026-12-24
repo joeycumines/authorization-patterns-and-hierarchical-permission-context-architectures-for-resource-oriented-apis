@@ -47,7 +47,7 @@ def ResolvePath (s : Schema) (input : Message) (path : Str) (o : Ans (ResolvedFi
     | none => Refuse .InvalidMethodShape
     | some ps => Follow s ps.val input.name 0) o
 
-theorem message_choice (s : Schema) (id : Str) :
+theorem message_choice (s : Schema) [NameTables.Indexed s] (id : Str) :
     ∃ m, descriptor.schema.Schema.message s id = .ok m ∧
       ∀ other, Scan.Lookup (fun m => m.name = id) s.messages.val other ↔ other = m := by
   obtain ⟨m,run,lookup⟩ := Lookup.message s id
@@ -68,7 +68,7 @@ private theorem at_field (m : Message) (c : Column) (n : Std.Usize) :
   rintro ⟨j,eq,h⟩;rw [UScalar.val_inj eq] at h;exact h
 
 set_option maxHeartbeats 1400000 in
-private theorem follow_gives (s : Schema) (parts : Segments) (xs : List PathPart)
+private theorem follow_gives (s : Schema) [NameTables.Indexed s] (parts : Segments) (xs : List PathPart)
     (id : Str) (count i : Std.Usize) (fuel : Nat)
     (len : i.val + xs.length = parts.val.length)
     (drop : parts.val.drop i.val = xs) (small : count.val ≤ i.val) (budget : xs.length < fuel) :
@@ -97,7 +97,7 @@ private theorem follow_gives (s : Schema) (parts : Segments) (xs : List PathPart
       conv => arg 3; ext; simp only [Follow,WithMessage,spec,exists_eq_left]
       rw [iterate]
       simp only [followBody,descriptor.register.Schema.resolve_field_path_loop.body,
-        more,ite_true,index_known here,run,bind_ok]
+        more,ite_true,index_known here,alloc.string.String.deref,alloc.string.String.as_str,run,bind_ok]
       cases m with
       | none => exact ret rfl
       | some m =>
@@ -156,7 +156,7 @@ private theorem follow_gives (s : Schema) (parts : Segments) (xs : List PathPart
                 · exact next count (by dsimp [j];omega)
                 · exact next inc (by dsimp [j,inc];omega)
 
-theorem resolve_path_gives (s : Schema) (input : Message) (path : Str) :
+theorem resolve_path_gives (s : Schema) [NameTables.Indexed s] (input : Message) (path : Str) :
     Gives Eq (descriptor.register.Schema.resolve_field_path s input path) (ResolvePath s input path) := by
   unfold descriptor.register.Schema.resolve_field_path ResolvePath
   refine bind_fact (path_gives path) (fun ps _ => ?_)

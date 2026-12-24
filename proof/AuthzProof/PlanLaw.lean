@@ -13,7 +13,7 @@ open Binder
 abbrev BodyPlan (json : BodyMeaning) (plans : MessagePlan) :=
   Binder.BodyPlan json RootText plans
 
-theorem body_readable {c : descriptor.Catalog} {d : descriptor.Method} {call : request.Call}
+theorem body_readable {c : descriptor.Catalog} [NameTables.Indexed c.schema] {d : descriptor.Method} {call : request.Call}
     {json : BodyMeaning} {m : request.Message}
     (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m)
     (reads : ReadsBody json c.schema d call m) : Readable m := by
@@ -34,6 +34,7 @@ theorem bind_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c)
       Gives Eq (request.bind_message_with_aliases d m aliases) (plans d m aliases)) :
     Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (BodyPlan json plans c d call aliases) := by
+  have := facts.indexed
   exact bind_exact_between live d call aliases json RootText plans jsonExact
     (fun m hm => messageExact (facts.methods d mem) m (body_readable jsonTree hm))
     (fun _ hm _ _ _ _ res _ _ field => chosen_text live (body_readable jsonTree hm) res field)

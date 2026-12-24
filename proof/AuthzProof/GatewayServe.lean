@@ -50,9 +50,13 @@ theorem Registered.fitting {c rpc verb template body g} (h : Registered c rpc ve
 
 /-- JSON names come from descriptor bytes, whose size is limited. -/
 theorem interpreted_titles {i : Installation} {c} (h : Interpreted i (.Ok c)) : Titled (2 ^ 32) c.schema := by
-  obtain ⟨raw, package, decl, e⟩ := catalog_declared h
+  obtain ⟨raw, package, _, decl, e⟩ := catalog_declared h
   rw [e]
   exact fun d m col n => Nat.le_trans (declared_json_names decl d m col n) (by decide)
+
+/-- An interpreted catalog's names are in its tables, so a lookup finds what the descriptors declare. -/
+theorem interpreted_indexed {i : Installation} {c} (h : Interpreted i (.Ok c)) : NameTables.Indexed c.schema :=
+  (catalog_facts h).2.2.2.indexed
 
 /-! ## One reading of a call -/
 
@@ -103,10 +107,11 @@ def serve (i : Installation) (caller : server.Caller) (revision : Str) (rest : R
 def Asks (c : descriptor.Catalog) (rest : Rest) (r : GatewayRequest) : Prop :=
   ∃ g, Registered c rest.rpc rest.verb rest.template rest.mapping g ∧ Normalized g rest.asked rest.target.bytes.val rest.body.val rest.headers.val r
 
-theorem Asks.unique {c rest a b} (short : Live rest.template.bytes.val) (live : ∀ h ∈ rest.headers.val, h.1.bytes.val.length ≤ Capacity.isizeMax)
+theorem Asks.unique {c : descriptor.Catalog} {rest a b} [NameTables.Indexed c.schema] (short : Live rest.template.bytes.val) (live : ∀ h ∈ rest.headers.val, h.1.bytes.val.length ≤ Capacity.isizeMax)
     (fit : ∀ g, Registered c rest.rpc rest.verb rest.template rest.mapping g → Fitting g) (h : Asks c rest a) (k : Asks c rest b) : a = b := by
   obtain ⟨g, r, n⟩ := h; obtain ⟨g', r', n'⟩ := k
   cases (new_accepts c rest.rpc rest.verb rest.template rest.mapping short).unique r r'
+  have : NameTables.Indexed g.catalog.schema := by rw [r.catalog]; infer_instance
   exact (normalize_accepts g rest.asked rest.target rest.body rest.headers (fit g r) live).unique n n'
 
 /-- What the host holds in memory for the request. -/
@@ -135,6 +140,7 @@ theorem serve_exact {i : Installation} {caller : server.Caller} (inputs : Inputs
   | Err e => exact ⟨_, rfl, (law _).mpr rfl⟩
   | Ok c =>
   have desc : Interpreted i (.Ok c) := (law _).mpr rfl
+  have := interpreted_indexed desc
   dsimp only
   have opens := new_accepts c rest.rpc rest.verb rest.template rest.mapping live
   have only {a b} := @Accepts.unique _ _ _ _ opens a b
@@ -145,6 +151,7 @@ theorem serve_exact {i : Installation} {caller : server.Caller} (inputs : Inputs
   | Ok g =>
   have route := (routes g).mp rfl
   dsimp only
+  have : NameTables.Indexed g.catalog.schema := by rw [route.catalog]; infer_instance
   obtain ⟨r, run, says⟩ := normalize_accepts g rest.asked rest.target rest.body rest.headers (route.fitting held.template (interpreted_titles desc)) held.headers
   rw [run, bind_ok]
   cases r with

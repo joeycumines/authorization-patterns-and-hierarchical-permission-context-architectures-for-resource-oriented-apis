@@ -12,19 +12,6 @@ namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 variable {γ : Type}
 
-theorem service_options_word : ascii "google.protobuf.ServiceOptions" =
-    [⟨103, by decide⟩, ⟨111, by decide⟩, ⟨111, by decide⟩, ⟨103, by decide⟩, ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨46, by decide⟩, ⟨112, by decide⟩, ⟨114, by decide⟩, ⟨111, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩, ⟨98, by decide⟩, ⟨117, by decide⟩, ⟨102, by decide⟩, ⟨46, by decide⟩, ⟨83, by decide⟩, ⟨101, by decide⟩, ⟨114, by decide⟩, ⟨118, by decide⟩, ⟨105, by decide⟩, ⟨99, by decide⟩, ⟨101, by decide⟩, ⟨79, by decide⟩, ⟨112, by decide⟩, ⟨116, by decide⟩, ⟨105, by decide⟩, ⟨111, by decide⟩, ⟨110, by decide⟩, ⟨115, by decide⟩] := by
-  decide
-theorem message_options_word : ascii "google.protobuf.MessageOptions" =
-    [⟨103, by decide⟩, ⟨111, by decide⟩, ⟨111, by decide⟩, ⟨103, by decide⟩, ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨46, by decide⟩, ⟨112, by decide⟩, ⟨114, by decide⟩, ⟨111, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩, ⟨98, by decide⟩, ⟨117, by decide⟩, ⟨102, by decide⟩, ⟨46, by decide⟩, ⟨77, by decide⟩, ⟨101, by decide⟩, ⟨115, by decide⟩, ⟨115, by decide⟩, ⟨97, by decide⟩, ⟨103, by decide⟩, ⟨101, by decide⟩, ⟨79, by decide⟩, ⟨112, by decide⟩, ⟨116, by decide⟩, ⟨105, by decide⟩, ⟨111, by decide⟩, ⟨110, by decide⟩, ⟨115, by decide⟩] := by
-  decide
-theorem resource_descriptor_word : ascii "google.api.ResourceDescriptor" =
-    [⟨103, by decide⟩, ⟨111, by decide⟩, ⟨111, by decide⟩, ⟨103, by decide⟩, ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨46, by decide⟩, ⟨97, by decide⟩, ⟨112, by decide⟩, ⟨105, by decide⟩, ⟨46, by decide⟩, ⟨82, by decide⟩, ⟨101, by decide⟩, ⟨115, by decide⟩, ⟨111, by decide⟩, ⟨117, by decide⟩, ⟨114, by decide⟩, ⟨99, by decide⟩, ⟨101, by decide⟩, ⟨68, by decide⟩, ⟨101, by decide⟩, ⟨115, by decide⟩, ⟨99, by decide⟩, ⟨114, by decide⟩, ⟨105, by decide⟩, ⟨112, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩, ⟨114, by decide⟩] := by
-  decide
-theorem file_options_word : ascii "google.protobuf.FileOptions" =
-    [⟨103, by decide⟩, ⟨111, by decide⟩, ⟨111, by decide⟩, ⟨103, by decide⟩, ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨46, by decide⟩, ⟨112, by decide⟩, ⟨114, by decide⟩, ⟨111, by decide⟩, ⟨116, by decide⟩, ⟨111, by decide⟩, ⟨98, by decide⟩, ⟨117, by decide⟩, ⟨102, by decide⟩, ⟨46, by decide⟩, ⟨70, by decide⟩, ⟨105, by decide⟩, ⟨108, by decide⟩, ⟨101, by decide⟩, ⟨79, by decide⟩, ⟨112, by decide⟩, ⟨116, by decide⟩, ⟨105, by decide⟩, ⟨111, by decide⟩, ⟨110, by decide⟩, ⟨115, by decide⟩] := by
-  decide
-
 theorem within_gives {V : γ → Ans β → Prop} {x : Result γ} {s : Schema} {file : Std.Usize} {f} {K : descriptor.schema.File → Ans β → Prop}
     (here : s.files.val[file.val]? = some f) (h : Gives V x (K f)) : Gives V x (Within s file K) :=
   h.same fun _ => ⟨fun ⟨_, e, k⟩ => by cases here.symm.trans e; exact k, fun k => ⟨f, here, k⟩⟩
@@ -65,13 +52,11 @@ macro "entry_rest" valid:ident : tactic => `(tactic|
   exact known rfl (tries (CatalogInterpret.split_gives _ (Record.StringMeaning.valid $valid)) (fun _ _ => known rfl (pick_test (import_duplicate_known _ _) (fun _ => ret (.err rfl)) fun _ =>
     push_gives (by dsimp only; omega) fun _ _ => ret .on)) (by passes)))
 
-theorem service_options_give {s : Schema} (linked : Linked s) (fits : FitsPackage s) {service : Service} (placed : service.file.val < s.files.val.length) :
+theorem service_options_give {s : Schema} (linked : Ready s) (fits : FitsPackage s) {service : Service} (placed : service.file.val < s.files.val.length) :
     Gives Eq (descriptor.register.Schema.service_options s service) (ServiceDeclares s service) := by
   have here : s.files.val[service.file.val]? = some s.files.val[service.file.val] := List.getElem?_eq_getElem placed
-  refine within_gives here ?_
-  rw [service_options_word]
-  refine known rfl (known rfl (named_gives (qualified_room fits (by unfold Short; decide)) fun payload _ => known rfl ?_))
-  refine tries (annotation_gives linked here _ _ _ _) (fun v hv => ?_) (by passes)
+  refine within_gives here (named_known (qualified_room fits (by unfold Short; decide)) fun payload q => ?_)
+  refine tries (annotation_gives here _ _ (linked.service payload q)) (fun v hv => ?_) (by passes)
   cases v with
   | none => exact known rfl (ret rfl)
   | some v =>
@@ -140,20 +125,20 @@ theorem string_field_gives (m t) :
 
 theorem ne_default (a b : Str) : core.cmp.PartialEq.ne.trait_default alloc.string.PartialEqString a b = .ok (decide (a ≠ b)) := ne_known a b
 
-theorem local_gives' {s : Schema} (linked : Linked s) (package : Str) :
+theorem local_gives' {s : Schema} (linked : Ready s) (package : Str) :
     Gives Eq (descriptor.register.Schema.local_resources s package) (LocalResources s package) := by
   have few : s.messages.val.length ≤ 1099511627776 := linked.wide.messages
   have big : 2049 < UScalarTy.Usize.size := by decide
-  refine known rfl (each (body := fun x => descriptor.register.Schema.local_resources_loop.body s.extension_package s.tags s.core_client s.files s.messages s.enums s.services s.extensions package x.1 x.2)
+  refine known rfl (each (body := fun x => descriptor.register.Schema.local_resources_loop.body s.files s.annotators package x.1 x.2)
     (fun xs rs => (∀ m ∈ xs, m.file.val < s.files.val.length) ∧ rs.val.length ≤ 2048) (fun _ _ => known rfl (ret (.done rfl)))
-    (fun m ms rs inv => ⟨?_, ?_⟩) s.messages.val _ ⟨linked.placed.messages, by simp⟩)
+    (fun m ms rs inv => ⟨?_, ?_⟩) s.messages.val _ ⟨linked.message_file, by simp⟩)
   · have placed := inv.1 m (by simp)
     have here : s.files.val[m.file.val]? = some s.files.val[m.file.val] := List.getElem?_eq_getElem placed
     refine within_gives here (known rfl (known (index_known here) (known (ne_default _ _) ?_)))
     by_cases same : s.files.val[m.file.val].package = package
     · rw [pick_true same]
-      unfold ResourceOption; rw [message_options_word, resource_descriptor_word]
-      refine becomes (ite_eq_right (by simp [same])) (known rfl (known rfl (tries (annotation_gives linked here _ _ _ _) (fun v hv => ?_) (by passes))))
+      unfold ResourceOption
+      refine becomes (ite_eq_right (by simp [same])) (tries (annotation_gives here _ _ linked.resource) (fun v hv => ?_) (by passes))
       cases v with
       | none => exact ret .on
       | some v =>

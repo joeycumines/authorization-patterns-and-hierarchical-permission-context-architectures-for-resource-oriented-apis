@@ -358,7 +358,8 @@ end Teams
     query, well formed or not, and a service with no grants still answers for its root. -/
 def bare (service : Option Str) : descriptor.Catalog :=
   ⟨t%"suite.v1.WidgetService",service,nil,nil,nil,
-    ⟨t%"authz.v1",descriptor.extensions.AuthzExtensions.REFERENCE,false,nil,nil,nil,nil,nil⟩⟩
+    ⟨t%"authz.v1",descriptor.extensions.AuthzExtensions.REFERENCE,false,nil,nil,nil,nil,nil,
+      ⟨nil,nil⟩,⟨nil,nil⟩,⟨nil,nil⟩,⟨nil,nil,nil,nil,nil,nil,nil⟩⟩⟩
 def asked (service : Option Str) (query : context.Query) : Result (Except policy.expand.PolicyError Reply) := do
   match ← server.Server.new (bare service) ⟨nil,nil,nil,nil,nil,nil,nil⟩ with
   | .Err e => return .error e

@@ -125,7 +125,7 @@ private theorem reqs_append (a : descriptor.Address) (key : descriptor.Permissio
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 8000 in
-theorem standard_gives {s : Schema} {svc : Service} {rpc : descriptor.schema.Rpc}
+theorem standard_gives {s : Schema} [NameTables.Indexed s] {svc : Service} {rpc : descriptor.schema.Rpc}
     {path : Str} {option : Record} {rs : Slice Resource} {layout : StandardLayout}
     {f : descriptor.schema.File} (here : s.files.val[svc.file.val]? = some f)
     (room : f.package.bytes.val.length + rpc.name.bytes.val.length + 9 < UScalarTy.Usize.size)

@@ -117,7 +117,7 @@ def ServiceMethods (s : Schema) (advisory : Bool) (rule : ServiceRule) : ReadSer
 def PathRoom (svc : Service) : Prop :=
   ∀ rpc ∈ svc.methods.val, svc.name.bytes.val.length + 1 + rpc.name.bytes.val.length < UScalarTy.Usize.size
 
-theorem add_service_methods_gives {s : Schema} (linked : Linked s) (svc : Service)
+theorem add_service_methods_gives {s : Schema} (linked : Ready s) (svc : Service)
     (member : svc ∈ s.services.val) (required advisory : Bool)
     (available : Slice Resource) (logical : Option Str) (ms : MethodList)
     (rule : ServiceRule)
@@ -129,13 +129,13 @@ theorem add_service_methods_gives {s : Schema} (linked : Linked s) (svc : Servic
     (room : ms.val.length + svc.methods.val.length < UScalarTy.Usize.size) :
     Gives Settled (descriptor.register.add_service_methods s svc required available logical ms advisory)
       (ServiceMethods s advisory rule svc required ms) := by
-  have file := List.getElem?_eq_getElem (linked.placed.services svc member)
+  have file := List.getElem?_eq_getElem (linked.service_file svc member)
   unfold descriptor.register.add_service_methods ServiceMethods
   refine within_gives file (known (index_known file)
     (tries (local_gives' linked _) (fun own loc => ?_) (fun _ => ⟨_,rfl,.err⟩)))
   refine indexed (body := fun x : MethodList × Std.Usize =>
     descriptor.register.add_service_methods_loop.body s.extension_package s.tags s.core_client
-      s.files s.messages s.enums s.services s.extensions svc.file svc.name svc.methods svc.options
+      s.files s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators svc.file svc.name svc.methods svc.options
       required available logical advisory own x.1 x.2)
     (V := Settled) (step := AppendRpc svc advisory (rule svc required own)) (stop := Ok) svc.methods Prod.mk
     (fun xs st => st.val.length + xs.length < UScalarTy.Usize.size)
@@ -224,7 +224,7 @@ def ServiceImports (merge : MergeRule) : ReadImports :=
 
 /-- The bound counts all declarations, even duplicate imports. This avoids
 assuming that a successful merge always appends a new entry. -/
-theorem local_methods_give {s : Schema} (linked : Linked s) (members : Slice Member)
+theorem local_methods_give {s : Schema} (linked : Ready s) (members : Slice Member)
     (available : Slice Resource) (logical : Option Str) (advisory : Bool)
     (valid : members.val.length ≤ 16777216 ∧ ∀ m ∈ members.val,
       m.1.val < s.services.val.length ∧ m.2.1.imported.val.length ≤ 16777216)

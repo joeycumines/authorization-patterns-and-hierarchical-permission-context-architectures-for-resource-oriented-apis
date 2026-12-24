@@ -191,7 +191,6 @@ import all AuthzProof.Hoisting
 import all AuthzProof.IdField
 import all AuthzProof.ImplementedReads
 import all AuthzProof.ImportCompleteness
-import all AuthzProof.ImportReads
 import all AuthzProof.ImportRoster
 import all AuthzProof.ImportedSymbol
 import all AuthzProof.IndexedReads
@@ -361,7 +360,6 @@ import all AuthzProof.Schedule
 import all AuthzProof.SchemaDecodeColumnExact
 import all AuthzProof.SchemaDecodeExact
 import all AuthzProof.SchemaDecodeFieldsExact
-import all AuthzProof.SchemaDecodeFilesImportsExact
 import all AuthzProof.SchemaExtent
 import all AuthzProof.SchemaLinks
 import all AuthzProof.SchemaOptionsBound
@@ -463,6 +461,9 @@ import all AuthzProof.PlanPairs
 import all AuthzProof.AliasViews
 import all AuthzProof.AdviceAgreed
 import all AuthzProof.AdviceComplete
+import all AuthzProof.AdviceInformed
+import all AuthzProof.EffectOf
+import all AuthzProof.GuardsEnforced
 import all AuthzProof.AdviceScope
 import all AuthzProof.AdviceListing
 import all AuthzProof.AdviceRoot
@@ -474,6 +475,7 @@ import all AuthzProof.PendingDemand
 import all AuthzProof.PendingNames
 import all AuthzProof.PendingCoverage
 import all AuthzProof.AliasHints
+import all AuthzProof.Annotators
 import all AuthzProof.ContextExpands
 import all AuthzProof.ContextJsonFields
 import all AuthzProof.ContextJsonScope
@@ -506,13 +508,16 @@ import all AuthzProof.GatewayEcho
 import all AuthzProof.GatewayNormalize
 import all AuthzProof.GatewayServe
 import all AuthzProof.Evolution
+import all AuthzProof.ImportLinks
 import all AuthzProof.ImportOrder
 import all AuthzProof.Lifetime
+import all AuthzProof.MetamodelNames
 import all AuthzProof.NameTables
 import all AuthzProof.PublicViews
 import all AuthzProof.RuleSites
 import all AuthzProof.Table
 import all AuthzProof.TableShape
+import all AuthzProof.Visibility
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

@@ -15,19 +15,14 @@ The second command installs the pinned Rust nightly and OCaml switch if they
 are missing, builds both translators and runs `gmake toolchain.check`. All of
 it is in `make/toolchain.mk`.
 
-The pinned Aeneas gitlink is `f962ee48` over `448b26f4`, `2e0d312a`,
-`bd4f5e26`, `a0bd042e` and upstream `ab0f2177`. Its five patches in order are
-`toolchain/patches/aeneas-a0bd042e-lean-bounded.patch`,
-`toolchain/patches/aeneas-reduction-scale.patch`,
-`toolchain/patches/aeneas-stack-reduction.patch`,
-`toolchain/patches/aeneas-bounded-collections.patch`,
-`toolchain/patches/aeneas-skew-push.patch`,
-`toolchain/patches/aeneas-slice-index.patch` and
-`toolchain/patches/aeneas-slice-index-tests.patch`. The fourth adds bounded
-strings, UTF-8 operations, membership and skew-list storage. The fifth keeps a
-stack's cost per step constant when it is popped and pushed. The last two give
-a slice an index of its elements and test it. The Charon translator pin is `e9543fedb` over `a6031c2cc`, with delta
-`toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`.
+The gitlinks pin the tools. Each local change to a tool's source has a
+patch in `toolchain/patches`, listed in order in `make/toolchain.mk`:
+
+| Tool | Upstream | Local commits |
+|---|---|---|
+| Aeneas `f67da2d2` | `ab0f2177` | the `-lean-bounded` mode; shared suffixes and prefixes; stack pops from a shared reverse view; bounded strings, membership and skew-list storage; constant-cost pushes; an index of a slice's elements, and its tests |
+| Charon `a844f686` | `a6031c2cc` | borrowed constant arrays become globals (`e9543fedb`); expected test output, without a patch |
+
 `gmake toolchain.check` compares every patch byte-for-byte with its commit
 diff and rejects any local source change or untracked file in either checkout.
 The bounded backend is part of the pinned commits; do not apply the patches
@@ -136,6 +131,8 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck` |
+| `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
+| `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. The method must have a writer; see [what the theorems assume](#what-the-theorems-assume) | `GuardsEnforced` | `WellKnownCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
 | expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
@@ -149,6 +146,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `capability_diff`, `expand_role` | §3.7 | `Evolution.release_exact`, `Evolution.expand_exact` | `Evolution` | `EvolutionCheck`, `ListWidgets` |
 | `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck` |
 | `Name`, `Pattern`, `Region` | §3.1, §3.4 | `NameParse.exact_result`, `Hierarchy.pattern_reaches_iff_realizes`, `Region.covers_true_iff` | `NameParse`, `Pattern`, `Region` | `NameBoundaryCheck`, `PublicValuesCheck` |
+| a service and its clients, over any sequence of events | §1.1, §1.4, §3.8, §4.4 | `Lifetime.deployment_exact`, `Lifetime.asked_heard` | `Lifetime`, `AdviceInformed` | `WalkthroughCheck` |
 | accessors, builders, status constructors | | `PublicViews`, `Construction`, `Handler` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |
 
 `WalkthroughCheck.lean` follows §4.6 on both sides: a root query, an offered
@@ -183,6 +181,24 @@ of all three targets.
 - `offer_agrees` and `hinted_agrees` compare the client with a server that still
   has the policy the replies came from. A stale client may offer a call that the
   server then refuses.
+- `deployment_exact` takes the client's knowledge from the run instead of
+  assuming it. It needs `Vouched`: the host gives one snapshot token to one
+  publication and one caller. It states both directions. Every verdict a client
+  gives is what the service answers. Every call the rules allow is offered,
+  once the client's last answer about each place in it is live, comes from one
+  snapshot and states the key there; `asked_heard` shows that asking for the
+  anchor is enough. An answer does not state a key when a private rule may sit
+  under the anchor, when the key has more rule scopes there than the store
+  lists, or when the profile is Grant-Shaped and no rule scope over the place
+  is allowed throughout. A client also defers a wildcard whose rows only the server can
+  filter.
+- `guarded_write` speaks of methods that have a writer. Interpretation attaches
+  one to an RPC with permissions when its name, request and response are those of
+  a standard Create or Update of a resource. That step is stated in
+  `AttachShape` as the code performs it, not yet as a law that every guarded
+  writer has one. Two shapes are known to be missed: a second resource with the
+  same type name in one package, and an imported RPC over a resource that only
+  the imported package declares.
 - `descriptor_etag_iff` covers what the interpreter reads. A descriptor change
   the interpreter ignores leaves the tag alone.
 - An accepted or refused JSON body is characterized exactly; which refusal label

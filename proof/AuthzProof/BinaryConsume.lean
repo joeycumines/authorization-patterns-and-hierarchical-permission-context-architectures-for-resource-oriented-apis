@@ -159,7 +159,7 @@ theorem skip_any (loc : Located bytes off f.end.val t after) (stack : dec.frames
     simp only [Agrees, ha.2, stack]
     exact took_unknown loc (fun h => e (UScalar.val_inj h)) h4 no ha.1
 
-theorem nested_any {m : descriptor.schema.Message} (c : descriptor.schema.Column) (limit : Std.Usize)
+theorem nested_any [NameTables.Indexed s] {m : descriptor.schema.Message} (c : descriptor.schema.Column) (limit : Std.Usize)
     (loc : Located bytes off f.end.val t after) (stack : dec.frames.val.reverse = f :: fs) :
     ⦃⌜True⌝⦄ request.binary.Decoder.nested dec s f m.map_entry c t limit ⦃⇓? o => ⌜∀ i, f.message = some i →
       s.messages.val[i.val]? = some m → Declares m t.number.val c → c.kind.val = 11 → limit.val = most d f.row.val c →
@@ -340,7 +340,7 @@ theorem refuses_unencoded {c : descriptor.schema.Column} {i : Std.Usize} {m : de
   · cases record with
     | bytes e' | packed e' | number e' => cases e.unique e'
 
-theorem consume_any (bs : Slice Std.U8) (loc : Located bs.val off f.end.val t after) (stack : dec.frames.val.reverse = f :: fs) :
+theorem consume_any [NameTables.Indexed s] (bs : Slice Std.U8) (loc : Located bs.val off f.end.val t after) (stack : dec.frames.val.reverse = f :: fs) :
     ⦃⌜True⌝⦄ request.binary.Decoder.consume dec s d bs f t ⦃⇓? o => ⌜Agrees s d bs.val f fs off dec.rows.val o⌝⦄ := by
   have skip := skip_any (s := s) (d := d) loc stack
   have nested := fun {m} c limit => nested_any (s := s) (d := d) (m := m) c limit loc stack

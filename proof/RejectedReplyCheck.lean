@@ -15,7 +15,9 @@ set_option pp.maxSteps 500000
 def catalog : descriptor.Catalog :=
   ⟨t%"shop.v1.Shop",some t%"s",⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,
     ⟨t%"authz.v1",descriptor.extensions.AuthzExtensions.REFERENCE,false,
-      ⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩⟩
+      ⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨⟨[],by decide⟩,⟨[],by decide⟩⟩,
+      ⟨⟨[],by decide⟩,⟨[],by decide⟩⟩,⟨⟨[],by decide⟩,⟨[],by decide⟩⟩,
+      ⟨⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩⟩⟩
 def time (nanos : Std.U32) : freshness.Timestamp := ⟨⟨1,by decide⟩,nanos⟩
 /-- The reply expires at one second and one nanosecond. -/
 def before := time ⟨0,by decide⟩

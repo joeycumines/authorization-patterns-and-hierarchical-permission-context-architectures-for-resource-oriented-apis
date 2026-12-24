@@ -202,13 +202,13 @@ theorem DocumentOutcome.unique {schema method doc visit a b}
       subst_vars
       exact one.unique deterministic other
 
-theorem document_outcome_sound {schema : descriptor.schema.Schema} {method : descriptor.Method}
+theorem document_outcome_sound {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {method : descriptor.Method}
     {bytes : Slice Std.U8} {doc : json.Document} {visit : TaskReading}
     (parse : json.parse bytes false = .ok (.Ok doc)) (task : TaskSound schema method doc visit) :
     ⦃⌜True⌝⦄ request.json.decode schema method bytes
     ⦃⇓? r => ⌜DocumentOutcome schema method doc visit r⌝⦄ := by
   obtain ⟨root, run, resolved⟩ := total (message_id_spec schema method.input) trivial
-  simp only [request.json.decode, parse, bind_ok, run]
+  simp only [request.json.decode, parse, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, run]
   cases resolved with
   | refused missing =>
     refine partial_iff.mpr fun _ _ eq => ?_
@@ -225,7 +225,7 @@ theorem document_outcome_sound {schema : descriptor.schema.Schema} {method : des
     have result := of_ok (schedule_sound schema method doc visit task (RootRows, work, zero)) trivial exec
     exact .read (.found named first) result
 
-theorem decode_document_iff (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_document_iff (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (doc : json.Document) (visit : TaskReading)
     (parsed : json.parse bytes false = .ok (.Ok doc))
     (short : bytes.val.length ≤ 4194304) (bounded : JsonParse.Bounded doc (2 * bytes.val.length))
@@ -247,7 +247,7 @@ inductive BytesOutcome (rawRefuses : List Std.U8 → json.Error → Prop)
 
 /-- Composition of exact raw ingress and exact task readings. Byte rejection
     is part of the theorem: no parsed document or successful message is assumed. -/
-theorem decode_iff_of_readers (schema : descriptor.schema.Schema) (method : descriptor.Method)
+theorem decode_iff_of_readers (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (method : descriptor.Method)
     (bytes : Slice Std.U8) (rawRefuses : List Std.U8 → json.Error → Prop)
     (reading : json.Document → TaskReading)
     (accepts : ∀ doc, json.parse bytes false = .ok (.Ok doc) ↔ JsonRules.Reads 10000 bytes.val doc)

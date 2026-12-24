@@ -113,7 +113,7 @@ def WithMessage {α : Type} (s : Schema) (x : Str) (next : Message → Ans α �
      | none => Refuse .UnresolvedType
      | some m => next m) o
 
-theorem with_message_gives {α : Type} {s : Schema} {x : Str} {g : Option Message → Result (Ans α)}
+theorem with_message_gives {α : Type} {s : Schema} [NameTables.Indexed s] {x : Str} {g : Option Message → Result (Ans α)}
     {next : Message → Ans α → Prop}
     (on : ∀ m ∈ s.messages.val, Gives Eq (g (some m)) (next m))
     (off : g none = .ok (.Err .UnresolvedType)) :
@@ -230,7 +230,7 @@ structure DeclaredLaws (rules : DeclaredRules) (s : Schema) (svc : descriptor.sc
       m.writer free) (rules.effect m free)
 
 set_option maxHeartbeats 1200000 in
-theorem declared_method_gives {rules : DeclaredRules} {s : Schema} {svc : descriptor.schema.Service}
+theorem declared_method_gives {rules : DeclaredRules} {s : Schema} [NameTables.Indexed s] {svc : descriptor.schema.Service}
     {rpc : descriptor.schema.Rpc} {path : Str} {opts : Record} {free : Bool}
     {own available : Slice Resource} {logical : Option Str}
     (fit : Fit opts) (laws : DeclaredLaws rules s svc rpc path opts free own available logical) :

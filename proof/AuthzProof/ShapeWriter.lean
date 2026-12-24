@@ -60,6 +60,7 @@ set_option maxRecDepth 6000 in
 theorem shape_writer_gives {s r} (valid : ShapeInput s r) (names : FieldsKnown s)
     (input : Message) (a : descriptor.Address) :
     Gives Eq (descriptor.register.Schema.shape_writer s input r a) (ShapeWriter s input r a) := by
+  have := valid.linked.indexed
   unfold descriptor.register.Schema.shape_writer ShapeWriter
   cases a.operation <;> simp only [bind_ok,ite_true,Bool.false_eq_true,ite_false] <;> try exact ret rfl
   all_goals
@@ -77,6 +78,7 @@ theorem shape_writer_gives {s r} (valid : ShapeInput s r) (names : FieldsKnown s
 theorem writer_small {s input r a w} (h : ShapeWriter s input r a (.Ok (some w)))
     (valid : ShapeInput s r) (fields : SchemaTotalBound.schemaFields s ≤ 16777216)
     (binding : SmallBinding a.binding) : SmallWriter w := by
+  have := valid.linked.indexed
   have finish {body op flag} (step : FinishWriter s r a body op flag (.Ok (some w))) : SmallWriter w := by
     obtain ⟨_,built,eq⟩ := Then.ok step
     cases eq;exact ⟨binding,shape_guard_limit fields valid built,closed_shape built⟩

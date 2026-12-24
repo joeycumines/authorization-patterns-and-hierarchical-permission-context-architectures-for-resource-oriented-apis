@@ -17,21 +17,8 @@ theorem require_known {p : Prop} {b : Bool} (h : b = true ↔ p) :
     Gives Eq (extensions.require b) (Required p) :=
   pick_iff h (fun _ => ret rfl) (fun _ => ret rfl)
 
-theorem eq_str (a b : Str) :
-    alloc.string.String.eq_str a b = .ok (decide (a = b)) := textEquality a b
-
-theorem eq_slice (a b : Str) :
-    alloc.string.String.eq_slice a b = .ok (decide (a = b)) := textEquality a b
-
 theorem ne_str (a b : Str) :
     alloc.string.String.ne_str a b = .ok (!decide (a = b)) := stringNe a b
-
-theorem imported_known (files : Slice Str) (file : Str) :
-    ∃ b, extensions.imported files file = .ok b ∧ (b = true ↔ file ∈ files.val) := by
-  obtain ⟨b,e,h⟩ := Scan.any (extensions.imported_loop.body file) (· = file) rfl
-    (by intro x tail; by_cases hx : x = file <;> simp [extensions.imported_loop.body,eq_slice,hx])
-    files.val
-  exact ⟨b,e,by simpa using h⟩
 
 def Layout (s : Schema) (short : Str) (size : Std.Usize) : Ans schema.Message → Prop :=
   Named s.extension_package short fun name result =>
@@ -47,7 +34,7 @@ theorem qualified_room {s : Schema} (fits : FitsPackage s) {short : Str} (small 
     s.extension_package.bytes.val.length + 1 + short.bytes.val.length < UScalarTy.Usize.size :=
   named_room (Nat.le_trans fits (by decide)) small
 
-theorem layout_gives {s : Schema} (fits : FitsPackage s) (short : Str)
+theorem layout_gives {s : Schema} [NameTables.Indexed s] (fits : FitsPackage s) (short : Str)
     (small : DescriptorSize.Short short) (size) :
     Gives Eq (extensions.Schema.payload s short size) (Layout s short size) := by
   refine known rfl (named_gives (qualified_room fits small) fun name _ => ?_)
@@ -55,7 +42,7 @@ theorem layout_gives {s : Schema} (fits : FitsPackage s) (short : Str)
   have uniq : ∀ x, Scan.Lookup (fun m => m.name = name) s.messages.val x ↔ x = m :=
     fun _ => ⟨fun h => h.unique look, fun e => e.symm ▸ look⟩
   conv => arg 3; simp only [uniq,exists_eq_left]
-  refine known eq ?_
+  refine known rfl (known eq ?_)
   cases m with
   | none => exact refuses _
   | some m =>
@@ -148,14 +135,14 @@ def Variant (s : Schema) (ty : Str) (n : Std.I32) (word : Str) : Ans Unit → Pr
       | none => Refuse .InvalidExtension answer
       | some kind => Required (DenotesVariant kind.values.val n word) answer
 
-theorem variant_exact {s : Schema} (fits : FitsPackage s) (ty : Str) (small : DescriptorSize.Short ty) (n word) :
+theorem variant_exact {s : Schema} [NameTables.Indexed s] (fits : FitsPackage s) (ty : Str) (small : DescriptorSize.Short ty) (n word) :
     Gives Eq (extensions.Schema.variant s ty n word) (Variant s ty n word) := by
   refine known rfl (named_gives (qualified_room fits small) fun symbol _ => ?_)
   obtain ⟨e,eq,look⟩ := Lookup.enumeration s symbol
   have uniq : ∀ x, Scan.Lookup (fun e => e.name = symbol) s.enums.val x ↔ x = e :=
     fun _ => ⟨fun h => h.unique look,fun h => h.symm ▸ look⟩
   conv => arg 3; simp only [uniq,exists_eq_left]
-  refine known eq ?_
+  refine known rfl (known eq ?_)
   cases e with
   | none => exact refuses _
   | some kind => exact check_variant_exact kind.values n word

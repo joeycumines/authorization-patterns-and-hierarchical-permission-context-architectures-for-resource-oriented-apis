@@ -18,7 +18,7 @@ def WritableTarget (s : Schema) (v : Vec Str) (c : descriptor.schema.Column) :
           (Refuse .UnresolvedType) (InsertName v x))
     (Ok v)
 
-theorem writable_target_gives (s : Schema) (v : Vec Str) (c : descriptor.schema.Column)
+theorem writable_target_gives (s : Schema) [NameTables.Indexed s] (v : Vec Str) (c : descriptor.schema.Column)
     (fit : Fit c.options) (room : v.val.length + 1 < UScalarTy.Usize.size) :
     Gives Settled (descriptor.field_guards.collect_writable_target s c v)
       (WritableTarget s v c) := by
@@ -33,7 +33,7 @@ theorem writable_target_gives (s : Schema) (v : Vec Str) (c : descriptor.schema.
   | none => exact ret .err
   | some x =>
     obtain ⟨found, run, spec⟩ := Lookup.message s x
-    refine known run ?_
+    refine known rfl (known run ?_)
     dsimp only
     cases found with
     | none =>
@@ -73,7 +73,7 @@ theorem QueueBound.room {all v} (h : QueueBound all v)
     (cap : all.length + 1 < UScalarTy.Usize.size) : v.val.length + 1 < UScalarTy.Usize.size :=
   Nat.lt_of_le_of_lt (Nat.succ_le_succ (h.1.length_le_of_subset h.2)) cap
 
-private theorem QueueBound.target {all v} {s : Schema} {c w} (h : QueueBound all v)
+private theorem QueueBound.target {all v} {s : Schema} [NameTables.Indexed s] {c w} (h : QueueBound all v)
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (step : WritableTarget s v c (.Ok w)) : QueueBound all w := by
   rcases step with ⟨_, step⟩ | ⟨_, same⟩
@@ -149,7 +149,7 @@ private theorem keeps_queue {α : Type} {step : Vec Str → α → Ans (Vec Str)
       exact ih rest (keep x (by simp) _ _ inv first)
         fun y hy => keep y (List.mem_cons_of_mem _ hy)
 
-private theorem extend_writable {s : Schema} {all : List Str}
+private theorem extend_writable {s : Schema} [NameTables.Indexed s] {all : List Str}
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (cap : all.length + 1 < UScalarTy.Usize.size) (m : Message)
     (fit : ∀ c ∈ m.fields.val, Fit c.options) {v} (inv : QueueBound all v) :
@@ -189,7 +189,7 @@ inductive Explore (s : Schema) : Vec Str → Nat → Ans (Vec Str) → Prop
 def Writable (s : Schema) (rs : Slice Resource) (o : Ans (Vec Str)) : Prop :=
   ∃ v, Goes Seed Ok (alloc.vec.Vec.new _) rs.val (.Ok v) ∧ Explore s v 0 o
 
-private theorem expand_turn {s : Schema} {all : List Str}
+private theorem expand_turn {s : Schema} [NameTables.Indexed s] {all : List Str}
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (cap : all.length + 1 < UScalarTy.Usize.size)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
@@ -203,7 +203,7 @@ private theorem expand_turn {s : Schema} {all : List Str}
   obtain ⟨found, run, spec⟩ := Lookup.message s x
   unfold descriptor.field_guards.writable_messages_loop.body
   simp only [ite_eq_left (show i < alloc.vec.Vec.len v from ShapeBound.below.mpr lt), idx, bind_ok,
-    textClone, advance_known i j next]
+    alloc.string.String.deref, alloc.string.String.as_str, textClone, advance_known i j next]
   change descriptor.schema.Schema.message s v.val[i.val] = _ at run
   rw [run]
   cases found with
@@ -229,7 +229,7 @@ private theorem expand_turn {s : Schema} {all : List Str}
     | ok => exact ⟨_, _, rfl, .on, iff⟩
     | err => exact ⟨_, _, rfl, .err rfl, iff⟩
 
-private theorem explore_scan {s : Schema} {all : List Str}
+private theorem explore_scan {s : Schema} [NameTables.Indexed s] {all : List Str}
     (covered : ∀ m ∈ s.messages.val, m.name ∈ all)
     (cap : all.length + 1 < UScalarTy.Usize.size)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
@@ -293,7 +293,7 @@ private theorem explore_scan {s : Schema} {all : List Str}
       | finish => rfl
       | error here _ | visit here _ _ => rw [List.getElem?_eq_none over] at here; cases here
 
-theorem writable_gives {s : Schema} (_linked : Linked s)
+theorem writable_gives {s : Schema} (_linked : Ready s)
     (fit : ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options)
     (rs : Slice Resource)
     (room : rs.val.length + s.messages.val.length + 1 < UScalarTy.Usize.size) :

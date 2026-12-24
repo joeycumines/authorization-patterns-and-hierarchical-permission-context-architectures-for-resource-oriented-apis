@@ -22,6 +22,9 @@ structure CatalogFacts (c : descriptor.Catalog) : Prop where
   guards : ∃ available guards, ValidGuards c.schema available (.Ok ()) ∧
     Definitions (WriterShape c.schema) available (.Ok guards) ∧ GuardsAgree guards c.keys
 
+/-- The catalog's names are in its tables, so a lookup finds what the schema declares. -/
+theorem CatalogFacts.indexed {c : descriptor.Catalog} (h : CatalogFacts c) : NameTables.Indexed c.schema := h.schema.linked.indexed
+
 private theorem reference_sizes {available reserved own xs out}
     (sizes : SizedList available) (start : SizedList own)
     (read : Goes (Reference available reserved) Ok own xs (.Ok out)) : SizedList out := by
@@ -44,15 +47,15 @@ private theorem reference_sizes {available reserved own xs out}
 
 private theorem config_source {bytes service tags lite s i}
     (config : Configured bytes service tags lite (.Ok (s,i))) :
-    ∃ raw package, Declares bytes tags (.Ok raw) ∧
-      s = {raw with extension_package := package,core_client := lite} := by
+    ∃ raw package a, Declares bytes tags (.Ok raw) ∧
+      s = {raw with extension_package := package,core_client := lite,annotators := a} := by
   obtain ⟨⟨_,_⟩,loc,rest⟩ := Then.ok config
-  obtain ⟨_,_,eq⟩ := Then.ok rest
+  obtain ⟨_,_,a,_,eq⟩ := Then.ok rest
   cases eq
   obtain ⟨raw,decl,_ | _,_,loc⟩ := Then.ok loc
   · cases loc
   obtain ⟨package,_,same⟩ := Then.ok loc
-  cases same;exact ⟨raw,package,decl,rfl⟩
+  cases same;exact ⟨raw,package,a,decl,rfl⟩
 
 private theorem roster_source {p ms own available advisory methods}
     (roster : MethodRoster MethodReaders p ms own available advisory (.Ok methods)) :
@@ -77,8 +80,8 @@ private theorem roster_source {p ms own available advisory methods}
 
 private theorem guarded_source {bytes service tags lite p ms own available}
     (h : Guarded bytes service tags lite (.Ok (p,ms,own,available))) :
-    (∃ raw package, Declares bytes tags (.Ok raw) ∧
-      p.schema = {raw with extension_package := package,core_client := lite}) ∧
+    (∃ raw package a, Declares bytes tags (.Ok raw) ∧
+      p.schema = {raw with extension_package := package,core_client := lite,annotators := a}) ∧
     LocalResources p.schema p.package (.Ok p.resources) ∧
     AuthzProof.Service.ApiNameResult p.resources.val p.options.api (.Ok p.logical) ∧
     ReadyForMethods p ms own available ∧ ValidGuards p.schema available (.Ok ()) := by
@@ -110,9 +113,9 @@ theorem catalog_facts {bytes service tags advisory lite c}
   obtain ⟨⟨_,ms,_,_⟩,guarded,interpret⟩ := Then.ok interpret
   obtain ⟨_,roster,eq⟩ := Then.ok interpret
   cases eq
-  obtain ⟨⟨raw,package,decl,config⟩,loc,name,ready,guards⟩ := guarded_source guarded
+  obtain ⟨⟨raw,package,a,decl,config⟩,loc,name,ready,guards⟩ := guarded_source guarded
   obtain ⟨b,locals,entries,localRead,resolved⟩ := roster_source roster
-  have small := (readers_complete bytes tags advisory lite).method_sizes raw decl package p ms own
+  have small := (readers_complete bytes tags advisory lite).method_sizes raw decl package a p ms own
     available config loc name ready guards b locals entries localRead methods resolved
   have stated := all_methods unknown_stated localRead resolved (fun _ _ _ _ _ _ _ _ _ _ => local_method_stated)
     (fun _ _ _ => imported_method_stated)
@@ -129,7 +132,7 @@ theorem catalog_facts {bytes service tags advisory lite c}
   obtain ⟨_,⟨agree,_⟩ | ⟨_,bad⟩,eq⟩ := Then.ok final
   case inr => cases bad
   cases eq
-  refine ⟨rfl,?_,?_,method_inputs decl package lite config ready.linked ready.fits,
+  refine ⟨rfl,?_,?_,method_inputs decl package lite a config ready.linked ready.fits,
     api_short loc name,reference_sizes all prior refs,count,small,stated,keys,filters,available,_,guards,defs,agree⟩
   · change p.schema.tags = tags;rw [config];exact (SchemaTotalBound.declared_budget decl).1
   · change p.schema.core_client = lite;rw [config]
@@ -137,7 +140,7 @@ theorem catalog_facts {bytes service tags advisory lite c}
 /-- A catalog keeps the schema that its descriptor bytes declare. -/
 theorem catalog_declared {bytes service tags advisory lite c}
     (read : CatalogMeaning MethodReaders bytes service tags advisory lite (.Ok c)) :
-    ∃ raw package, Declares bytes tags (.Ok raw) ∧ c.schema = {raw with extension_package := package,core_client := lite} := by
+    ∃ raw package a, Declares bytes tags (.Ok raw) ∧ c.schema = {raw with extension_package := package,core_client := lite,annotators := a} := by
   obtain ⟨⟨p,own,available,methods⟩,interpret,final⟩ := Then.ok read
   obtain ⟨⟨_,ms,_,_⟩,guarded,interpret⟩ := Then.ok interpret
   obtain ⟨_,_,eq⟩ := Then.ok interpret

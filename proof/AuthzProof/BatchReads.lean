@@ -69,7 +69,7 @@ private theorem items_for (input : Message) (initial : Vec Str)
   conv => arg 3;ext;simp only [ItemsFor,pick_false off,exists_eq_left]
   exact becomes (ite_eq_right (mt decide_eq_true_iff.mp empty)) (after initial)
 
-theorem all_failed_text {s : Schema} (linked : Linked s) {svc} (mem : svc ∈ s.services.val) (rpc : Rpc) (mode : PartialMode) :
+theorem all_failed_text {s : Schema} (linked : Ready s) {svc} (mem : svc ∈ s.services.val) (rpc : Rpc) (mode : PartialMode) :
     Gives Eq (match (generalizing := false) mode with
       | .Never => alloc.string.String.new
       | .Always => descriptor.register.Schema.failure_message s svc rpc
@@ -79,7 +79,7 @@ theorem all_failed_text {s : Schema} (linked : Linked s) {svc} (mem : svc ∈ s.
   | Always | RequestSelected => exact failure_text linked mem rpc
 
 set_option maxHeartbeats 1000000 in
-theorem batch_gives {s : Schema} (linked : Linked s) {svc} (mem : svc ∈ s.services.val)
+theorem batch_gives {s : Schema} (linked : Ready s) {svc} (mem : svc ∈ s.services.val)
     (rpc : Rpc) {rs} (sizes : SizedList rs) {input} (outer : input ∈ s.messages.val)
     (output : Message) (m : descriptor.Method) (room : m.requirements.val.length + 1 < UScalarTy.Usize.size)
     (decl : Option Std.U64) (vars : Vec Str) :

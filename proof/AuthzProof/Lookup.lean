@@ -1,6 +1,7 @@
 module
 public import AuthzProof.Prefix
 public import AuthzProof.Scan
+public import AuthzProof.NameTables
 
 /-! Exact first-match lookups, even before symbol uniqueness has been
     established. A caller cannot replace a missing method with a suffix or
@@ -43,37 +44,32 @@ theorem key (c : Catalog) (tag : Str) :
     intro item rest eq
     simp [Catalog.key_loop.body, show alloc.string.String.eq_str = alloc.string.String.eq from rfl, equal, eq]
 
-theorem message (s : schema.Schema) (id : Str) :
+/-! In a schema whose tables number what it holds, a search by name gives what a scan would. -/
+
+theorem message (s : schema.Schema) [h : NameTables.Indexed s] (id : Str) :
     ∃ result, s.message id = .ok result ∧
-      Scan.Lookup (fun m => m.name = id) s.messages.val result := by
-  apply Scan.lookup (schema.Schema.message_loop.body id) _ rfl _ _ s.messages.val
-  all_goals
-    intro item rest eq
-    simp [schema.Schema.message_loop.body, equal, eq]
+      Scan.Lookup (fun m => m.name = id) s.messages.val result := NameTables.message h id
 
-theorem file (s : schema.Schema) (id : Str) :
-    ∃ result, s.file id = .ok result ∧
-      Scan.Lookup (fun f => f.name = id) s.files.val result := by
-  apply Scan.lookup (schema.Schema.file_loop.body id) _ rfl _ _ s.files.val
-  all_goals
-    intro item rest eq
-    simp [schema.Schema.file_loop.body, equal, eq]
+/-- The position of a message by name, alone or not at all. -/
+theorem message_index (s : schema.Schema) [h : NameTables.Indexed s] (id : Str) :
+    ∃ r, s.message_index id = .ok r ∧ match r with
+      | some i => ∃ m, s.messages.val[i.val]? = some m ∧ m.name = id ∧ ∀ (j : Nat) x, s.messages.val[j]? = some x → x.name = id → j = i.val
+      | none => ∀ (j : Nat) x, s.messages.val[j]? = some x → x.name ≠ id := by
+  obtain ⟨r, run, at_⟩ := NameTables.message_index h id
+  refine ⟨r, run, ?_⟩
+  cases r with
+  | none => exact fun j x here => at_ x (List.mem_of_getElem? here)
+  | some i =>
+    obtain ⟨m, here, e⟩ := at_
+    exact ⟨m, here, e, fun j x hj e' => NameTables.alone h.message_names hj here (e'.trans e.symm)⟩
 
-theorem service (s : schema.Schema) (id : Str) :
+theorem service (s : schema.Schema) [h : NameTables.Indexed s] (id : Str) :
     ∃ result, s.service id = .ok result ∧
-      Scan.Lookup (fun svc => svc.name = id) s.services.val result := by
-  apply Scan.lookup (schema.Schema.service_loop.body id) _ rfl _ _ s.services.val
-  all_goals
-    intro item rest eq
-    simp [schema.Schema.service_loop.body, equal, eq]
+      Scan.Lookup (fun svc => svc.name = id) s.services.val result := NameTables.service h id
 
-theorem enumeration (s : schema.Schema) (id : Str) :
+theorem enumeration (s : schema.Schema) [h : NameTables.Indexed s] (id : Str) :
     ∃ result, s.enumeration id = .ok result ∧
-      Scan.Lookup (fun e => e.name = id) s.enums.val result := by
-  apply Scan.lookup (schema.Schema.enumeration_loop.body id) _ rfl _ _ s.enums.val
-  all_goals
-    intro item rest eq
-    simp [schema.Schema.enumeration_loop.body, equal, eq]
+      Scan.Lookup (fun e => e.name = id) s.enums.val result := NameTables.enumeration h id
 
 theorem named (m : schema.Message) (id : Slice Std.U8) :
     ∃ result, m.named id = .ok result ∧

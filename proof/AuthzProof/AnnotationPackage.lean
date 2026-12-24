@@ -69,12 +69,14 @@ theorem owner_gives {s : Schema} (linked : Linked s) :
 theorem owner_size {s : Schema} (linked : Linked s) {p} (h : Owner s s.extensions.val (.Ok p)) :
     p.bytes.val.length ≤ 16777216 := by
   obtain ⟨_,_,f,here,rfl⟩ := h
-  exact (linked.sound f (List.mem_of_getElem? here)).2.2.2
+  exact (linked.sound f (List.mem_of_getElem? here)).2.2.2.1
 
-theorem configure_linked {s : Schema} (h : Linked s) (p : Str) (advice : Bool) :
-    Linked {s with extension_package := p,core_client := advice} :=
+/-- What the tables and links tell does not depend on how the catalog is read. -/
+theorem configure_linked {s : Schema} (h : Linked s) (p : Str) (advice : Bool) (a : extensions.Annotators) :
+    Linked {s with extension_package := p,core_client := advice,annotators := a} :=
   ⟨⟨h.wide.files,h.wide.messages,h.wide.enums,h.wide.services,h.wide.extensions⟩,h.few,
-    h.complete,h.sound,⟨h.placed.messages,h.placed.services,h.placed.extensions⟩⟩
+    h.complete,h.sound,⟨h.placed.messages,h.placed.services,h.placed.extensions,h.placed.enums⟩,
+    ⟨h.indexed.files,h.indexed.symbols⟩,h.linking⟩
 
 /-- Service selection precedes tag resolution even for an invalid family.
 The captured index names the first exact protobuf-symbol match. -/
@@ -99,7 +101,7 @@ theorem located_facts {bytes service tags coreClient s j}
     cases eq
     obtain ⟨lt,atIndex,_⟩ := pos
     have linked := declared_linked decl
-    exact ⟨configure_linked linked p coreClient,lt,by
+    exact ⟨configure_linked linked p coreClient raw.annotators,lt,by
       dsimp; rw [List.getElem?_eq_getElem lt]; simp [atIndex],owner_size linked owner⟩
 
 /-- The early refusals of both the server and advisory interpreters,
@@ -109,8 +111,9 @@ theorem read_located (bytes service tags advisory coreClient) :
       (Located bytes service tags coreClient) := by
   unfold register.Catalog.read Located
   refine prefix_then (decode_gives bytes tags) (fun s decl => ?_) (fun _ => rfl)
+  have linked := declared_linked decl
   obtain ⟨i,hi,spec⟩ := CatalogInterpret.service_index_meaning s service
-  simp only [alloc.string.String.from_str, bind_ok, hi]
+  simp only [alloc.string.String.from_str, alloc.string.String.deref, alloc.string.String.as_str, bind_ok, hi]
   have unique : ∀ j, CatalogInterpret.ServiceIndexMeaning s service j ↔ j = i :=
     fun j => ⟨fun h => selection_unique h spec, fun h => h.symm ▸ spec⟩
   conv => arg 2; simp only [unique,exists_eq_left]
@@ -118,7 +121,7 @@ theorem read_located (bytes service tags advisory coreClient) :
   | none => exact ⟨.Err .MissingService,fun _ => Iff.rfl,fun _ h => by cases h; rfl⟩
   | some j =>
     have owner : Gives Eq (extensions.Schema.annotation_package {s with core_client := coreClient})
-        (Owner s s.extensions.val) := owner_gives (s := s) (declared_linked decl)
+        (Owner s s.extensions.val) := owner_gives (s := s) linked
     refine prefix_then owner (fun p _ => ?_) (fun _ => rfl)
     exact ⟨_,fun _ => Iff.rfl,fun _ h => by cases h⟩
 

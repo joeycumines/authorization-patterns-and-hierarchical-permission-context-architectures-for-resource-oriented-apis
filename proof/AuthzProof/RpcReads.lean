@@ -56,7 +56,7 @@ private theorem residual_gives (path : Str) (rpc : Rpc) (d e) :
   exact ret rfl
 
 set_option maxRecDepth 4096 in
-theorem rpc_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+theorem rpc_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     (svc : Service) (member : svc ∈ s.services.val) (required : Bool)
     (paths : PathRoom svc) (rpc : Rpc) (localRpc : rpc ∈ svc.methods.val)
     (own available : Slice Resource) (logical : Option Str)
@@ -70,16 +70,15 @@ theorem rpc_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
         (explicit svc rpc path opts free)) :
     Gives Eq (descriptor.register.Schema.method s svc rpc required own available logical)
       (RpcDecl s standard explicit svc required rpc) := by
-  have here := List.getElem?_eq_getElem (linked.placed.services svc member)
+  have here := List.getElem?_eq_getElem (linked.service_file svc member)
   obtain ⟨path,join,word⟩ := member_path svc.name rpc.name (paths rpc localRpc)
   have uniq (z) : RpcPath svc.name rpc.name z ↔ z = path :=
     ⟨fun h => NameParse.str_ext (h.trans word.symm),fun e => e.symm ▸ word⟩
   unfold descriptor.register.Schema.method RpcDecl
   refine within_gives here ?_
   conv => arg 3; ext; simp only [uniq,exists_eq_left]
-  refine known rfl (known rfl (known join (known rfl (known rfl
-    (named_gives (qualified_room fits (by unfold Short; decide)) fun payload _ => known rfl ?_)))))
-  refine tries (annotation_gives linked here rpc.options _ _ _) ?_ (by passes)
+  refine known rfl (known rfl (known join (named_known (qualified_room fits (by unfold Short; decide)) fun payload q => ?_)))
+  refine tries (annotation_gives here rpc.options _ (linked.method payload q)) ?_ (by passes)
   intro opt ann
   cases opt with
   | none =>

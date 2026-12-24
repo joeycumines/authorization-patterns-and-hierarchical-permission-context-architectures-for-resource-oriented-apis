@@ -68,7 +68,7 @@ inductive HeaderRefusal (schema : descriptor.schema.Schema) (method : descriptor
   | absentType {doc} (missing : ∀ i, ¬ NamedMessage schema method.input i) :
       HeaderRefusal schema method (.Ok doc) .UnknownType
 
-theorem decode_header_refusal {schema : descriptor.schema.Schema} {method : descriptor.Method}
+theorem decode_header_refusal {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {method : descriptor.Method}
     {bytes : Slice Std.U8} {parsed : core.result.Result json.Document json.Error}
     (parse : json.parse bytes false = .ok parsed) {error : wire.DecodeError}
     (refusal : HeaderRefusal schema method parsed error) :
@@ -83,11 +83,11 @@ theorem decode_header_refusal {schema : descriptor.schema.Schema} {method : desc
     rfl
   | absentType missing =>
     rw [bind_ok]
-    dsimp only
-    rw [(message_id_iff schema method.input _).mpr (.refused missing)]
+    dsimp only [alloc.string.String.deref, alloc.string.String.as_str]
+    rw [bind_ok, (message_id_iff schema method.input _).mpr (.refused missing)]
     rfl
 
-theorem decode_parse_error_iff {schema : descriptor.schema.Schema} {method : descriptor.Method}
+theorem decode_parse_error_iff {schema : descriptor.schema.Schema} [NameTables.Indexed schema] {method : descriptor.Method}
     {bytes : Slice Std.U8} {raw : json.Error}
     (parse : json.parse bytes false = .ok (.Err raw)) (error : wire.DecodeError) :
     request.json.decode schema method bytes = .ok (.Err error) ↔ MappedError raw error := by
@@ -153,7 +153,11 @@ private def testSchema : descriptor.schema.Schema :=
   ⟨Str.ofBytes [], ⟨⟨0, by decide⟩, ⟨0, by decide⟩, none⟩, false, alloc.vec.Vec.new _,
     ⟨[⟨⟨0, by decide⟩, Str.ofBytes [77], ⟨[firstColumn, secondColumn], by decide⟩,
       false, ⟨alloc.vec.Vec.new _⟩⟩], by decide⟩, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
-    alloc.vec.Vec.new _⟩
+    alloc.vec.Vec.new _, ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩,
+    ⟨⟨[(Str.ofBytes [77]).bytes], by decide⟩, ⟨[.Key ⟨0, by decide⟩], by decide⟩⟩,
+    ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩,
+    ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
+      alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩⟩
 
 private def testMethod : descriptor.Method :=
   ⟨Str.ofBytes [109], Str.ofBytes [77], .Requirements, .ReadOnly, alloc.vec.Vec.new _,

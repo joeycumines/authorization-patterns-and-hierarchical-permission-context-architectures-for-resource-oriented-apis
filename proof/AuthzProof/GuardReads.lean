@@ -930,7 +930,7 @@ private theorem unsupported_scan {s : Schema} (fits : FitsPackage s) (c : descri
       | false => simp only [Bool.false_eq_true,and_false,false_or]; exact ih
     · rw [ite_eq_right (mt of_decide_eq_true eq)]; simp only [eq,false_and,false_or]; exact ih
 
-theorem field_authz_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s)
+theorem field_authz_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     {file : Std.Usize} {f : descriptor.schema.File}
     (here : s.files.val[file.val]? = some f) (column : descriptor.schema.Column) :
     Gives Eq (descriptor.field_guards.field_authz s file column) (FieldAuthzDecl s f column) := by
@@ -938,11 +938,11 @@ theorem field_authz_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s
   cases s.core_client with
   | true => exact ret rfl
   | false =>
-    cases s.tags.field with
+    cases tagged : s.tags.field with
     | none => exact unsupported_scan fits column _
     | some n =>
-      refine known rfl (known rfl (named_gives (qualified_room fits (by unfold Short; decide)) fun payload _ => known rfl ?_))
-      refine tries (annotation_gives linked here column.options _ n _) (fun o _ => ?_) (by passes)
+      refine named_known (qualified_room fits (by unfold Short; decide)) fun payload q => ?_
+      refine tries (annotation_gives here column.options n (linked.field n payload tagged q)) (fun o _ => ?_) (by passes)
       cases o with
       | none => exact ret rfl
       | some record =>
@@ -1035,7 +1035,7 @@ theorem firstMatch_none_not_some {p : α → Prop} {xs : List α} {x : α}
     (h : Scan.Lookup p xs none) (k : Scan.Lookup p xs (some x)) : False :=
   h _ (Scan.First.mem k) k.1
 
-theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (out : Vec Str)
+theorem targets_scan {s : Schema} [NameTables.Indexed s] (ms : Message) (fuel : Nat) (i : Std.Usize) (out : Vec Str)
     (le : i.val ≤ ms.fields.val.length)
     (small : out.val.length ≤ i.val)
     (budget : ms.fields.val.length - i.val < fuel) :
@@ -1099,7 +1099,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
               rw [ite_eq_left (show i < alloc.vec.Vec.len ms.fields from ShapeBound.below.mpr lt), idx]
               simp only [bind_ok]
               rw [hk, tn]
-              simp only [run, bind_ok]
+              simp only [alloc.string.String.deref, alloc.string.String.as_str, run, bind_ok]
               rw [show core.option.Option.is_none none = true from rfl]
               rfl
             rw [iterate_done body, drop]
@@ -1144,7 +1144,7 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
               simp only [bind_ok]
               rw [hk, tn]
               simp only [↓reduceIte]
-              simp only [run, bind_ok]
+              simp only [alloc.string.String.deref, alloc.string.String.as_str, run, bind_ok]
               rw [show core.option.Option.is_none (some m) = false from rfl]
               simp only [Bool.false_eq_true, ite_false, textClone, bind_ok, push, add]
             rw [iterate_step (x := (out, i)) (x' := (next, j)) body, drop]
@@ -1197,10 +1197,11 @@ theorem targets_scan {s : Schema} (ms : Message) (fuel : Nat) (i : Std.Usize) (o
 
 
 set_option maxRecDepth 4096 in
-theorem direct_targets_gives (s : Schema) (name1 : Str) :
+theorem direct_targets_gives (s : Schema) [NameTables.Indexed s] (name1 : Str) :
     Gives Eq (descriptor.field_guards.direct_targets s name1) (DirectTargets s name1) := by
   unfold descriptor.field_guards.direct_targets DirectTargets
   obtain ⟨found, run, spec⟩ := Lookup.message s name1
+  simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok]
   rw [run]
   cases found with
   | none =>
@@ -1810,7 +1811,7 @@ def SearchInv (s : Schema) (name1 : Str) (queue seen : Vec Str) (i : Std.Usize) 
 
 
 set_option maxRecDepth 4096 in
-theorem recursive_scan (s : Schema) (name1 : Str) (fuel : Nat) (queue seen : Vec Str) (i : Std.Usize)
+theorem recursive_scan (s : Schema) [NameTables.Indexed s] (name1 : Str) (fuel : Nat) (queue seen : Vec Str) (i : Std.Usize)
     (few : s.messages.val.length ≤ 1099511627776)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096)
     (inv : SearchInv s name1 queue seen i)
@@ -1971,7 +1972,7 @@ theorem recursive_scan (s : Schema) (name1 : Str) (fuel : Nat) (queue seen : Vec
       exact ret rfl
 
 set_option maxRecDepth 4096 in
-theorem is_recursive_gives (s : Schema) (name1 : Str)
+theorem is_recursive_gives (s : Schema) [NameTables.Indexed s] (name1 : Str)
     (few : s.messages.val.length ≤ 1099511627776)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) :
     Gives Eq (descriptor.field_guards.is_recursive s name1)

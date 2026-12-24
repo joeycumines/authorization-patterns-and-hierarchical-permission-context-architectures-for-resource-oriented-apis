@@ -93,7 +93,7 @@ def ItemMessage (s : Schema) (input : Message) (items : Str) (child : Option Mes
       else child = none
     | none => child = none
 
-theorem item_message_gives (s : Schema) (input : Message) (items : Str) :
+theorem item_message_gives (s : Schema) [NameTables.Indexed s] (input : Message) (items : Str) :
     Gives Eq (descriptor.register.Schema.item_message s input items) (ItemMessage s input items) := by
   obtain ⟨c,run,spec⟩ := field_choice input items
   conv => arg 3;ext;simp only [ItemMessage,spec,exists_eq_left]

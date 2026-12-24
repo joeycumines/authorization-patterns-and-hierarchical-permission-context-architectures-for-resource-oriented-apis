@@ -26,6 +26,22 @@ theorem nothing : ∃ t, schema.table.Table.new = .ok t ∧ Numbers t [] :=
 /-- What the names of a list of declarations spell. -/
 abbrev spellings {α : Type} (name : α → Str) (xs : List α) : List Bytes := xs.map fun x => (name x).bytes.val
 
+theorem insert_known {t ks} (h : Numbers t ks) (k : Slice Std.U8) (old : k.val ∈ ks) :
+    ∃ i, schema.table.Table.insert t k = .ok ((i, false), t) := by
+  obtain ⟨holds, rfl⟩ := h
+  obtain ⟨j, hj, at_j⟩ := List.getElem_of_mem old
+  have fits : j < UScalarTy.Usize.size := by
+    have : (spelled t).length = t.keys.val.length := List.length_map ..
+    have := t.keys.bound; omega
+  exact ⟨⟨j, fits⟩, Table.insert_known holds k (by rw [List.getElem?_eq_getElem hj, at_j])⟩
+
+theorem insert_new {t ks} (h : Numbers t ks) (k : Slice Std.U8) (new : k.val ∉ ks)
+    (room : 2 * ks.length + 1 < UScalarTy.Usize.size) (short : Short k.val) :
+    ∃ i t', schema.table.Table.insert t k = .ok ((i, true), t') ∧ Numbers t' (ks ++ [k.val]) := by
+  obtain ⟨holds, rfl⟩ := h
+  obtain ⟨i, t', run, _, grown, holds'⟩ := Table.insert_new holds k new room short
+  exact ⟨i, t', run, holds', grown⟩
+
 theorem add_known {t ks} (h : Numbers t ks) (n : Str) (e) (old : n.bytes.val ∈ ks) :
     schema.add_name t n e = .ok (.Err e, t) := by
   obtain ⟨holds, rfl⟩ := h
@@ -169,7 +185,7 @@ theorem name_symbols (s : schema.Schema) (room : 2 * (declared s).length < UScal
 /-! ## Where a name is -/
 
 /-- The tables of a schema number what it holds. -/
-structure Indexed (s : schema.Schema) : Prop where
+class Indexed (s : schema.Schema) : Prop where
   files : Numbers s.file_names (spellings (·.name) s.files.val)
   symbols : Numbers s.symbols (declared s)
 
@@ -181,6 +197,19 @@ def At {α : Type} (name : α → Str) (id : Str) (xs : List α) : Option Std.Us
 theorem spelled_alike {a b : Str} (h : a.bytes.val = b.bytes.val) : a = b := by
   obtain ⟨a⟩ := a; obtain ⟨b⟩ := b
   exact congrArg Str.mk (Slice.val_inj h)
+
+/-- In names without repeats, one position alone holds a name. -/
+theorem alone {α : Type} {name : α → Str} {xs : List α} (nd : (spellings name xs).Nodup) {i j : Nat} {x y} (hi : xs[i]? = some x)
+    (hj : xs[j]? = some y) (e : name x = name y) : i = j := by
+  obtain ⟨li, rfl⟩ := List.getElem?_eq_some_iff.mp hi
+  obtain ⟨lj, rfl⟩ := List.getElem?_eq_some_iff.mp hj
+  exact (List.Nodup.getElem_inj nd (hi := by simpa using li) (hj := by simpa using lj)).mp (by simp [spellings, e])
+
+theorem Indexed.message_names {s : schema.Schema} (h : Indexed s) : (spellings (·.name) s.messages.val).Nodup :=
+  (List.nodup_append.mp (List.nodup_append.mp h.symbols.distinct).1).1
+
+theorem Indexed.service_names {s : schema.Schema} (h : Indexed s) : (spellings (·.name) s.services.val).Nodup :=
+  (List.nodup_append.mp (List.nodup_append.mp h.symbols.distinct).1).2.1
 
 /-- In names without repeats, the item at a position is the first with its name. -/
 theorem At.first {α : Type} {name : α → Str} {id : Str} {xs : List α} (nd : (spellings name xs).Nodup) {i : Std.Usize} {x}

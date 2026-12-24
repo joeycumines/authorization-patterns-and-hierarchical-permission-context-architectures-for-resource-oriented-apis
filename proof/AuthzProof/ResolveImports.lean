@@ -114,7 +114,7 @@ abbrev ImportLaw (s : Schema) (own available : Slice Resource) (logical : Option
       ∀ free, Gives Eq (descriptor.register.Schema.read_declared s svc rpc entry.method opts free own available logical)
         (explicit svc rpc entry.method opts free)
 
-theorem imported_method_gives (s : Schema) (own available : Slice Resource) (logical : Option Str)
+theorem imported_method_gives (s : Schema) [NameTables.Indexed s] (own available : Slice Resource) (logical : Option Str)
     (explicit : ExplicitRule) (advisory : Bool) (entry : ImportedEntry) (valid : SoundEntry entry)
     (law : ImportLaw s own available logical explicit entry) :
     Gives Eq (descriptor.register.Schema.resolve_imported_method s entry own available logical advisory)
@@ -126,7 +126,7 @@ theorem imported_method_gives (s : Schema) (own available : Slice Resource) (log
   have unique (w) : Scan.Lookup (fun svc => svc.name = name) s.services.val w ↔ w = v :=
     ⟨fun h => h.unique spec,fun h => h.symm ▸ spec⟩
   conv => arg 3; ext; simp only [unique,exists_eq_left]
-  refine known run ?_
+  refine known rfl (known run ?_)
   cases v with
   | none => exact ret rfl
   | some svc =>
@@ -179,7 +179,7 @@ theorem imported_method_gives (s : Schema) (own available : Slice Resource) (log
 def Resolve (s : Schema) (explicit : ExplicitRule) (advisory : Bool) (methods : MethodList) (entries : ImportList) :=
   Goes (fun ms entry => Then (ImportedMethod s explicit advisory entry) fun m => Adds ms m Ok) Ok methods entries.val
 
-theorem resolve_gives (s : Schema) (own available : Slice Resource) (logical : Option Str)
+theorem resolve_gives (s : Schema) [NameTables.Indexed s] (own available : Slice Resource) (logical : Option Str)
     (explicit : ExplicitRule) (advisory : Bool) (methods : MethodList) (entries : ImportList)
     (room : methods.val.length + entries.val.length < UScalarTy.Usize.size)
     (sound : ∀ e ∈ entries.val, SoundEntry e)

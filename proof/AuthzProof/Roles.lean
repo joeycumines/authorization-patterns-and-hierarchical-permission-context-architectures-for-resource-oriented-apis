@@ -351,7 +351,8 @@ private def catalog : descriptor.Catalog :=
   ⟨empty,none, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
     ⟨empty,descriptor.extensions.AuthzExtensions.REFERENCE,false,
       alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
-      alloc.vec.Vec.new _⟩⟩
+      alloc.vec.Vec.new _, ⟨.new _, .new _⟩, ⟨.new _, .new _⟩, ⟨.new _, .new _⟩,
+      ⟨.new _, .new _, .new _, .new _, .new _, .new _, .new _⟩⟩⟩
 
 private def table (entries : List policy.document.Role)
     (fits : entries.length < UScalarTy.Usize.size := by decide) : policy.document.Policy :=

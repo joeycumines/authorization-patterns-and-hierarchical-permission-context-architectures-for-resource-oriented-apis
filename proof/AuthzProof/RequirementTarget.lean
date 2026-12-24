@@ -50,6 +50,7 @@ theorem target_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m ∈ s.m
     (root : Bool) (path stated : Str) (parent : Bool) {rs} (sizes : SizedList rs) {api} (room : ApiRoom api) :
     Gives Eq (descriptor.register.Schema.resolve_requirement_target s m root path stated parent rs api)
       (RequirementTarget s m root path stated parent rs api) := by
+  have := inputs.linked.indexed
   unfold descriptor.register.Schema.resolve_requirement_target RequirementTarget
   refine pick (fun _ => ?_) (fun _ => ?_)
   · exact tries (at_service room rs stated) (fun _ _ => ret rfl) (by passes)

@@ -285,7 +285,8 @@ private def catalog : descriptor.Catalog :=
     ⟨empty,empty,empty,empty,empty,empty,⟨[pattern],by decide⟩⟩
   ⟨empty,none,⟨[resource],by decide⟩,Vec.new _,Vec.new _,
     ⟨empty,⟨⟨1,by decide⟩,⟨2,by decide⟩,none⟩,false,
-      Vec.new _,Vec.new _,Vec.new _,Vec.new _,Vec.new _⟩⟩
+      Vec.new _,Vec.new _,Vec.new _,Vec.new _,Vec.new _,⟨Vec.new _,Vec.new _⟩,⟨Vec.new _,Vec.new _⟩,⟨Vec.new _,Vec.new _⟩,
+      ⟨Vec.new _,Vec.new _,Vec.new _,Vec.new _,Vec.new _,Vec.new _,Vec.new _⟩⟩⟩
 
 private theorem verified_distinct :
     alias.Aliases.valid_for_catalog

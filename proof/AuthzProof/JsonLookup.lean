@@ -35,7 +35,7 @@ open Triple JsonText JsonParse
 
 /-! ## Searches -/
 
-@[spec] theorem message_id_spec (schema : descriptor.schema.Schema) (n : Str) :
+@[spec] theorem message_id_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (n : Str) :
     ⦃⌜True⌝⦄ request.json.message_id schema n
     ⦃⇓ r => ⌜∀ i, r = .Ok i → i.val < schema.messages.val.length⌝⦄ := by
   refine total_iff.mpr fun _ => ?_
@@ -76,13 +76,10 @@ open Triple JsonText JsonParse
     (fun it => it.remaining.length) (fun _ => True) ?_ _ trivial (Nat.lt_succ_self _)) trivial
   intro it _; unfold request.json.enum_has_value_loop.body; mvcgen <;> grind
 
-@[spec] theorem enumeration_spec (s n) : ⦃⌜True⌝⦄ descriptor.schema.Schema.enumeration s n ⦃⇓ _ => ⌜True⌝⦄ := by
-  unfold descriptor.schema.Schema.enumeration
-  mvcgen
-  unfold descriptor.schema.Schema.enumeration_loop
-  refine (loop_total (body := fun it => descriptor.schema.Schema.enumeration_loop.body n it) (fun _ => True)
-    (fun it => it.remaining.length) (fun _ => True) ?_ _ trivial (Nat.lt_succ_self _)) trivial
-  intro it _; unfold descriptor.schema.Schema.enumeration_loop.body; mvcgen <;> grind
+@[spec] theorem enumeration_spec (s) [NameTables.Indexed s] (n) :
+    ⦃⌜True⌝⦄ descriptor.schema.Schema.enumeration s n ⦃⇓ _ => ⌜True⌝⦄ := by
+  obtain ⟨r, run, _⟩ := Lookup.enumeration s n
+  exact total_iff.mpr fun _ => ⟨r, run, trivial⟩
 
 /-- Seen sets grow by at most one member at a time. -/
 @[spec] theorem presence_room_spec (c v) (ns : alloc.vec.Vec Std.U32) (gs : alloc.vec.Vec Str) :
@@ -162,7 +159,7 @@ def Slim (most : Nat) (v : request.Value) : Prop := ∀ b, v = .Bytes b → b.va
   fun _ e => by cases e; exact h
 theorem Slim.mono {m n v} (h : Slim m v) (le : m ≤ n) : Slim n v := fun b e => Nat.le_trans (h b e) le
 
-@[spec] theorem decode_enum_spec (s c) (v : json.Value) :
+@[spec] theorem decode_enum_spec (s) [NameTables.Indexed s] (c) (v : json.Value) :
     ⦃⌜own v < 2 ^ 40⌝⦄ request.json.decode_enum s c v
     ⦃⇓ r => ⌜∀ p, r = .Ok p → Slim (own v) p.1⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
@@ -171,7 +168,7 @@ theorem Slim.mono {m n v} (h : Slim m v) (le : m ≤ n) : Slim n v := fun b e =>
   all_goals grind [own]
 
 set_option maxHeartbeats 4000000 in
-@[spec] theorem decode_scalar_spec (s c) (v : json.Value) :
+@[spec] theorem decode_scalar_spec (s) [NameTables.Indexed s] (c) (v : json.Value) :
     ⦃⌜own v < 2 ^ 40⌝⦄ request.json.decode_scalar s c v
     ⦃⇓ r => ⌜∀ p, r = .Ok p → Slim (own v) p.1⌝⦄ := by
   refine total_iff.mpr fun short => total (P := True) ?_ trivial

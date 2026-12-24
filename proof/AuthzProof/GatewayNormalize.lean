@@ -130,7 +130,7 @@ structure Fitting (g : Gateway) : Prop where
 
 /-- **`normalize` is exact.** It returns a call exactly when the request says
     that call, and in every other case it returns an error. -/
-theorem normalize_accepts (g : Gateway) (verb : HttpMethod) (target : Str) (body : Slice Std.U8) (headers : Slice Header) (fit : Fitting g)
+theorem normalize_accepts (g : Gateway) [NameTables.Indexed g.catalog.schema] (verb : HttpMethod) (target : Str) (body : Slice Std.U8) (headers : Slice Header) (fit : Fitting g)
     (live : ∀ h ∈ headers.val, h.1.bytes.val.length ≤ Capacity.isizeMax) :
     Accepts (g.normalize verb target body headers) (Normalized g verb target.bytes.val body.val headers.val) := by
   have wide : 2 ^ 45 < UScalarTy.Usize.size := by decide

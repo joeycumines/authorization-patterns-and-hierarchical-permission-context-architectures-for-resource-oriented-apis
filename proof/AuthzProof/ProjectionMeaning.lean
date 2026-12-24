@@ -46,6 +46,15 @@ theorem Same.symm {a b : name.Name} (h : Same rules key a b) : Same rules key b 
 theorem Same.trans {a b c : name.Name} (h : Same rules key a b) (g : Same rules key b c) : Same rules key a c :=
   fun k => (h k).trans (g k)
 
+/-- Between an allowed name and an allowed name beneath it, everything is allowed. -/
+theorem allow_between {f m n : name.Name} (above : CellVerdict rules key f .Allow) (fm : Covers f m) (mn : Covers m n)
+    (below : CellVerdict rules key n .Allow) : CellVerdict rules key m .Allow := by
+  obtain ⟨⟨r, mr, ⟨over, has⟩, sure⟩, _⟩ := above
+  exact ⟨⟨r, mr, ⟨cover_trans over fm, has⟩, sure⟩, fun ⟨x, mx, ⟨over, has⟩, forbid⟩ => below.2 ⟨x, mx, ⟨cover_trans over mn, has⟩, forbid⟩⟩
+
+theorem allow_same {a b : name.Name} (ha : CellVerdict rules key a .Allow) (hb : CellVerdict rules key b .Allow) : Same rules key a b :=
+  fun _ => ⟨fun h => h.unique ha ▸ hb, fun h => h.unique hb ▸ ha⟩
+
 /-- Among starts satisfying `P`, one is deepest. -/
 private theorem deepest {P : name.Name → Prop} (n : name.Name) (within : ∀ s, P s → Covers s n)
     (some_ : ∃ s, P s) : ∃ s, P s ∧ ∀ r, P r → r.segments.val.length ≤ s.segments.val.length := by
@@ -386,12 +395,61 @@ theorem grants_cover {s n : name.Name} (cn : Canonical n) (hs : Starts rules.val
   have := high e ⟨enc.1, cover_trans enc.2.1.1 tn, all, ((all t ht enc.2.1) _).mp va⟩
   have : e.segments.val.length < t.segments.val.length := enc.2.1.2
   omega
+
+/-- **An allowed place is under one ALLOW.** Where the rules allow a place and some name the key can target beneath it, an
+    answer lists an ALLOW from at or above the place, and no hole of it is over an allowed name. A Grant-Shaped answer
+    does so once a scope over the place is allowed throughout. -/
+theorem place_told (room : rules.val.length + 1 < UScalarTy.Usize.size) {place n : name.Name} (over : Covers anchor place)
+    (here : CellVerdict rules.val key place .Allow) (cn : Canonical n) (under : Covers place n) (target : Targets entry n)
+    (allowed : CellVerdict rules.val key n .Allow)
+    (whole : profile = .GrantShaped → ∃ s, Starts rules.val key anchor s ∧ Covers s place ∧
+      ∀ m, Canonical m → Covers s m → CellVerdict rules.val key m .Allow) :
+    ∃ c, Claimed rules.val key anchor catalog entry profile c ∧ c.1 = .Allow ∧ Covers c.2.1 place ∧
+      ∀ h ∈ c.2.2.val, ∀ m, Covers (ScopeName h) m → ¬ CellVerdict rules.val key m .Allow := by
+  cases profile with
+  | GrantShaped =>
+    obtain ⟨s, hs, sp, throughout⟩ := whole rfl
+    obtain ⟨c, claimed, within⟩ := grants_cover (catalog := catalog) ca canon cn hs (cover_trans sp under) throughout target
+    refine ⟨c, claimed, claimed.2.2.2.1, ?_, fun h m => by rw [claimed.2.2.2.2.1] at m; cases m⟩
+    rcases above_or ca canon hs claimed.1 (cover_trans sp under) within.1 with e | below | above
+    · exact e ▸ sp
+    · have ne : c.2.1 ≠ anchor := fun e => by
+        have := below.2; rw [e] at this
+        have := (hs.elim (· ▸ List.prefix_rfl) (·.1.1) : Covers anchor s).length_le; omega
+      obtain ⟨e, enc⟩ := enclosing ca canon claimed.1 ne
+      have se : Covers s e := (enc.2.2 s hs below).elim (· ▸ List.prefix_rfl) (·.1)
+      refine (claimed.2.2.2.2.2.2 e enc fun r hr er => ?_).elim
+      exact allow_same (throughout r (hr.canonical ca canon) (cover_trans se er.1)) (throughout e (enc.1.canonical ca canon) se)
+    · exact cover_trans above.1 sp
+  | ScopedClaims =>
+    obtain ⟨c, claimed, within⟩ := scoped_covers (catalog := catalog) ca canon room cn (cover_trans over under) target
+    have kind : c.1 = .Allow := (claim_true ca canon claimed within).unique allowed
+    have start : CellVerdict rules.val key c.2.1 .Allow := kind ▸ claimed.2.1
+    obtain ⟨d, hd, dp, same, _⟩ := owner ca canon over
+    have top : CellVerdict rules.val key d .Allow := (same _).mpr here
+    refine ⟨c, claimed, kind, ?_, fun h mh m hm yes => ?_⟩
+    · rcases above_or ca canon hd claimed.1 (cover_trans dp under) within.1 with e | below | above
+      · exact e ▸ dp
+      · have ne : c.2.1 ≠ anchor := fun e => by
+          have := below.2; rw [e] at this
+          have := (hd.elim (· ▸ List.prefix_rfl) (·.1.1) : Covers anchor d).length_le; omega
+        obtain ⟨e, enc⟩ := enclosing ca canon claimed.1 ne
+        have de : Covers d e := (enc.2.2 d hd below).elim (· ▸ List.prefix_rfl) (·.1)
+        exact (claimed.2.2.2.1 e enc (allow_same start (allow_between top de (cover_trans enc.2.1.1 within.1) allowed))).elim
+      · exact cover_trans above.1 dp
+    · obtain ⟨t, turn, tag⟩ := (claimed.2.2.2.2.2 h).mp mh
+      have named : Covers t m := by
+        cases h with
+        | Root => show t.segments.val <+: _; rw [show t.segments.val = [] from tag]; exact List.nil_prefix
+        | Resource y | Collection y => exact (show y = t from tag.1) ▸ hm
+      exact turn.2.2.1 (allow_same (allow_between start turn.2.1.1 named yes) start)
 end
 
 #print axioms claim_true
 #print axioms claims_apart
 #print axioms scoped_covers
 #print axioms grants_cover
+#print axioms place_told
 #print axioms allow_enforced
 #print axioms deny_enforced
 end AuthzProof.ProjectionMeaning

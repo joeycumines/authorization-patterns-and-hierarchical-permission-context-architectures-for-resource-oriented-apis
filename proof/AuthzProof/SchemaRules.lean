@@ -1,6 +1,6 @@
 module
 public import AuthzProof.Gives
-public import AuthzProof.SchemaDecodeFilesImportsExact
+public import AuthzProof.MetamodelNames
 public import AuthzProof.SchemaDecodeColumnExact
 
 /-! What schema a descriptor set declares, and why one is refused (§4.2).
@@ -10,8 +10,8 @@ The first thing wrong, in the order given here, is what registration reports. -/
 @[expose] public section
 open Aeneas.Bounded authz
 open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning FeaturesFileMeaning FileMeaning RevisionMeaning)
-open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal CheckSymbolMeaning SyntheticMeaning)
-open AuthzProof.SchemaDecodeFilesImportsExact (CheckMetamodelNamesMeaning)
+open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal SyntheticMeaning)
+open AuthzProof.MetamodelNames (CheckMetamodelNamesMeaning)
 
 namespace AuthzProof.SchemaRules
 open Gives
@@ -65,7 +65,6 @@ def EnumValues (d : Record) : Ans (Vec (Str × Std.I32)) → Prop :=
 
 def EnumDecl (parent : Str) (base : Features) (s : Schema) (d : Record) : Ans Schema → Prop :=
   Then (Local d) fun n => Named parent n fun name =>
-  Then (CheckSymbolMeaning s name) fun _ =>
   Then (Merged d (tag 3)) fun options =>
   Then (InheritMeaning base options (tag 7)) fun features =>
   Then (EnumValues d) fun values =>
@@ -94,7 +93,6 @@ def Methods (d : Record) : Ans (Vec descriptor.schema.Rpc) → Prop :=
 
 def ServiceDecl (file : Std.Usize) (package : Str) (s : Schema) (d : Record) : Ans Schema → Prop :=
   Then (Local d) fun n => Named package n fun name =>
-  Then (CheckSymbolMeaning s name) fun _ =>
   Then (Methods d) fun methods =>
   Then (Merged d (tag 3)) fun options =>
   Adds s.services { file, «name» := name, methods, options } fun v => Ok { s with services := v }
@@ -198,7 +196,6 @@ def MessageDecl (file : Std.Usize) (base : Features) (proto3 : Bool) (depth : Na
     Ans (Schema × Vec Declaration) → Prop :=
   Pick (depth = 64 ∧ Has d.record (tag 3)) (Refuse .TooDeep) <|
   Then (Local d.record) fun n => Named d.parent n fun name =>
-  Then (CheckSymbolMeaning s.1 name) fun _ =>
   Then (Merged d.record (tag 7)) fun options =>
   Then (InheritMeaning d.features options (tag 12)) fun features =>
   Then (Fields features proto3 d.record) fun fields =>
@@ -248,7 +245,6 @@ def Metamodel (f : descriptor.schema.File) (r : Record) : Ans Unit → Prop :=
 def FileDecl (s : Schema) (bytes : Slice Std.U8) : Ans Schema → Prop :=
   Then (DescriptorFrames.RecordParse.Meaning bytes) fun r =>
   Then (FileMeaning r) fun f =>
-  Pick (∃ g ∈ s.files.val, g.name = f.name) (Refuse .InvalidImport) <|
   Pick (f.name.bytes.val = descriptorProto) (Then (Metamodel f r) fun _ => Adds s.files f fun v => Ok { s with files := v }) <|
   Then (RevisionMeaning r) fun proto3 =>
   Then (FeaturesFileMeaning f.options proto3) fun base =>
@@ -264,6 +260,33 @@ inductive Rests (files : List descriptor.schema.File) : Str → Prop
 /-- Every file has its own name and rests on the others. -/
 def Complete (files : List descriptor.schema.File) : Prop := (files.map (·.name)).Nodup ∧ ∀ f ∈ files, Rests files f.name
 
+/-- The names a schema declares: messages, services and enums share one namespace. -/
+def names (s : Schema) : List Str := s.messages.val.map (·.name) ++ s.services.val.map (·.name) ++ s.enums.val.map (·.name)
+
+/-- The schema with its names numbered and its imports resolved. How the code lays its tables out says nothing about the descriptor;
+what they answer is the subject of `NameTables` and `ImportLinks`. -/
+def Numbered (s : Schema) (o : Ans Schema) : Prop :=
+  ∃ files symbols links, s.name_files = .ok (.Ok files) ∧ descriptor.schema.Schema.name_symbols { s with file_names := files } = .ok (.Ok symbols) ∧
+    descriptor.schema.imports.Links.resolve (alloc.vec.Vec.deref s.files) files = .ok (.Ok links) ∧
+    Ok { s with file_names := files, symbols, links } o
+
+/-- Once every file is read: names are declared once, and every import is there. -/
+def Settle (s : Schema) : Ans Schema → Prop :=
+  Pick (¬ (s.files.val.map (·.name)).Nodup) (Refuse .InvalidImport) <|
+  Pick (¬ (names s).Nodup) (Refuse .DuplicateSymbol) <|
+  Pick (Complete s.files.val) (Numbered s) (Refuse .InvalidImport)
+
+/-- A table without names. -/
+def noNames : descriptor.schema.table.Table := { keys := .new _, nodes := .new _ }
+
+/-- A schema that declares nothing yet. -/
+def blank (tags : descriptor.extensions.AuthzExtensions) : Schema :=
+  { extension_package := Str.ofBytes [], tags, core_client := false, files := .new _,
+    messages := .new _, enums := .new _, services := .new _, extensions := .new _,
+    file_names := noNames, symbols := noNames, links := { imports := .new _, order := .new _ },
+    annotators := { service := .new _, method := .new _, field := .new _, resource := .new _, definitions := .new _,
+                    reference := .new _, operation := .new _ } }
+
 /-- What one field of a descriptor set adds: a file if it is field 1, and otherwise nothing. -/
 def SetField (s : Schema) (field : wire.Field) : Ans Schema → Prop := match field.value with
   | .Bytes data => Pick (field.number = tag 1) (FileDecl s data) (Ok s)
@@ -272,8 +295,6 @@ def SetField (s : Schema) (field : wire.Field) : Ans Schema → Prop := match fi
 /-- The schema that a descriptor set declares, or the first thing wrong with it. -/
 def Declares (bytes : Slice Std.U8) (tags : descriptor.extensions.AuthzExtensions) : Ans Schema → Prop :=
   Then (DescriptorFrames.RecordParse.Meaning bytes) fun set =>
-    Goes SetField (fun s => Pick (Complete s.files.val) (Ok s) (Refuse .InvalidImport))
-      { extension_package := Str.ofBytes [], tags, core_client := false, files := .new _,
-        messages := .new _, enums := .new _, services := .new _, extensions := .new _ } set.fields.val
+    Goes SetField Settle (blank tags) set.fields.val
 
 end AuthzProof.SchemaRules

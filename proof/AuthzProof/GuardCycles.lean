@@ -136,7 +136,7 @@ theorem recursive_iff {s : Schema} {a : Str} {ts : Vec Str} {answer : Bool}
 
 /-- Successful searches decide containment. On failure retain the initial
 lookup error or the exact first error encountered in queue order. -/
-theorem is_recursive_exact (s : Schema) (a : Str)
+theorem is_recursive_exact (s : Schema) [NameTables.Indexed s] (a : Str)
     (few : s.messages.val.length ≤ 1099511627776)
     (small : ∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) :
     Gives Eq (descriptor.field_guards.is_recursive s a)

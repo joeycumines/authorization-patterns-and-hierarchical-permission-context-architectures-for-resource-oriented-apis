@@ -32,7 +32,6 @@ private theorem methods_cost {d ms} (h : Methods d (.Ok ms)) :
 private theorem service_cost {i p d s t} (fit : Fit d) (h : ServiceDecl i p s d (.Ok t)) :
     ServiceWeight t ≤ ServiceWeight s + 2 * allCost d.fields.val := by
   obtain ⟨_,_,_,_,h⟩ := Then.ok h
-  obtain ⟨_,_,h⟩ := Then.ok h
   obtain ⟨_,methods,h⟩ := Then.ok h
   obtain ⟨_,options,_,eq,same⟩ := Then.ok h
   cases same
@@ -66,8 +65,7 @@ private theorem complete_file_cost {s bytes t} (decl : FileDecl s bytes (.Ok t))
   obtain ⟨r,read,h⟩ := Then.ok decl
   obtain ⟨size,cost⟩ := parse_cost read
   obtain ⟨_,_,h⟩ := Then.ok h
-  rcases h with ⟨_,bad⟩ | ⟨_,⟨_,header⟩ | ⟨_,h⟩⟩
-  · cases bad
+  rcases h with ⟨_,header⟩ | ⟨_,h⟩
   · obtain ⟨_,_,_,_,same⟩ := Then.ok header
     cases same;exact Nat.le_add_right _ _
   obtain ⟨_,_,h⟩ := Then.ok h
@@ -85,20 +83,18 @@ theorem total_service_cost {bytes tags s} (decl : Declares bytes tags (.Ok s)) :
     ServiceWeight s ≤ 2 * 16777216 := by
   obtain ⟨_,read,run⟩ := Then.ok decl
   obtain ⟨size,cost⟩ := parse_cost read
-  suffices aux : ∀ {xs v}, Goes SetField
-      (fun sc => Pick (Complete sc.files.val) (Ok sc) (Refuse .InvalidImport)) v xs (.Ok s) →
+  suffices aux : ∀ {xs v}, Goes SetField Settle v xs (.Ok s) →
       ServiceWeight v + 2 * allCost xs ≤ 2 * 16777216 → ServiceWeight s ≤ 2 * 16777216 by
     apply aux run
-    simp [ServiceWeight];omega
+    simp [ServiceWeight,blank];omega
   intro xs
   induction xs with
   | nil =>
     intro v h room
     cases h with
     | nil stop =>
-      rcases stop with ⟨_,eq⟩ | ⟨_,bad⟩
-      · cases eq;omega
-      · cases bad
+      obtain ⟨_,_,_,rfl⟩ := settle_ok stop
+      simpa [SchemaTotalBound.allCost_nil,ServiceWeight] using room
   | cons x xs ih =>
     intro v h room
     rw [allCost_cons] at room

@@ -110,7 +110,7 @@ private theorem create_item {r : Resource} {ps} (parents : Parents r.patterns ps
 
 set_option maxHeartbeats 1200000 in
 set_option maxRecDepth 6000 in
-theorem address_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s)
+theorem address_gives {s : Schema} (linked : Ready s) (names : FieldsKnown s)
     {input} (mem : input ∈ s.messages.val) {r} (size : SizedResource r) (op) :
     Gives Eq (descriptor.register.Schema.shape_address s input r op) (AddressRule s input r op) := by
   unfold descriptor.register.Schema.shape_address AddressRule
@@ -118,7 +118,7 @@ theorem address_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s)
   cases op with
   | Get | Delete =>
     exact known rfl (tries (string_field_gives input _) (fun c _ =>
-      tries (reference_gives linked (linked.placed.messages input mem) c _ _)
+      tries (reference_gives linked (linked.message_file input mem) c _ _)
         (fun _ _ => ret rfl) (by passes)) (by passes))
   | List | Create =>
     exact bind_fact (parents_give r.patterns) fun ps _ =>
@@ -138,7 +138,7 @@ theorem address_gives {s : Schema} (linked : Linked s) (names : FieldsKnown s)
     obtain ⟨_,run,present⟩ := has_field child pb%"parent"
     refine known rfl (known run (pick_iff present (fun _ => ?_) (fun _ => known rfl (create_item hp))))
     exact known rfl (tries (string_field_gives child _) (fun c _ =>
-      tries (reference_gives linked (linked.placed.messages child (child_mem hc)) c _ _)
+      tries (reference_gives linked (linked.message_file child (child_mem hc)) c _ _)
         (fun _ _ => known rfl (create_item hp)) (by passes)) (by passes))
   | BatchUpdate =>
     refine tries (mask_rule_gives input) (fun _ _ => ?_) (by passes)

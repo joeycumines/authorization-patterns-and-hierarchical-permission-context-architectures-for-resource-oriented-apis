@@ -86,7 +86,7 @@ theorem nested_test (c : Column) : Tests (is_message c) (Nested c) := by
 
 abbrev Columns := alloc.vec.Vec Column
 
-private theorem walk_run (s : Schema) (segs : alloc.vec.Vec Str) :
+private theorem walk_run (s : Schema) [NameTables.Indexed s] (segs : alloc.vec.Vec Str) :
     ∀ (ns : List Str) (m : Str) (out : Columns) (fuel : Nat), ns ≠ [] → out.val.length + ns.length = segs.val.length → ns.length < fuel →
       Accepts (iterate (fun t : core.slice.iter.Iter Str × Str × Columns => resolve_path_loop.body s segs t.1 t.2.1 t.2.2) fuel (⟨ns⟩, m, out))
         (fun v => ∃ cs, Walk s m ns cs ∧ v.val = out.val ++ cs) := by
@@ -103,13 +103,13 @@ private theorem walk_run (s : Schema) (segs : alloc.vec.Vec Str) :
     obtain ⟨o, look, found⟩ := Lookup.message s m
     cases o with
     | none =>
-      rw [iterate_done (y := .Err .UnknownField) (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look])]
+      rw [iterate_done (y := .Err .UnknownField) (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look])]
       exact .err fun v ⟨cs, h, _⟩ => by obtain ⟨_, _, _, l, _⟩ := first h; cases Scan.Lookup.unique found l
     | some input =>
     obtain ⟨r, column, law⟩ := total (ProtoJson.resolve_column_spec (alloc.vec.Vec.deref input.fields) n) trivial
     cases r with
     | Err e =>
-      rw [iterate_done (y := .Err .UnknownField) (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look, column])]
+      rw [iterate_done (y := .Err .UnknownField) (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look, column])]
       refine .err fun v ⟨cs, h, _⟩ => ?_
       obtain ⟨_, _, _, l, u, _⟩ := first h
       cases Scan.Lookup.unique found l
@@ -129,7 +129,7 @@ private theorem walk_run (s : Schema) (segs : alloc.vec.Vec Str) :
     · subst last
       have stop : ¬ next < alloc.vec.Vec.len segs := by change ¬ next.val < (alloc.vec.Vec.len segs).val; rw [alloc.vec.Vec.len_val]; simp at len; dsimp [next]; omega
       rw [iterate_step (x' := (⟨[]⟩, m, ⟨out.val ++ [c], by simpa using fits⟩)) (by
-        simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look, column, read, inc, stop, ite_false, copy_column, alloc.vec.Vec.push_of_lt out c fits])]
+        simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look, column, read, inc, stop, ite_false, copy_column, alloc.vec.Vec.push_of_lt out c fits])]
       match k, budget with
       | j + 1, _ =>
       rw [iterate_done (y := .Ok ⟨out.val ++ [c], by simpa using fits⟩) (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_nil, bind_ok])]
@@ -150,21 +150,21 @@ private theorem walk_run (s : Schema) (segs : alloc.vec.Vec Str) :
       obtain ⟨b, nested, isNested⟩ := nested_test c
       cases b with
       | false =>
-        exact refuse (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look, column, read, inc, more, ite_true, nested, Bool.false_eq_true, ite_false])
+        exact refuse (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look, column, read, inc, more, ite_true, nested, Bool.false_eq_true, ite_false])
           fun _ a _ _ => by cases isNested.mpr a
       | true =>
       cases many : c.repeated with
       | true =>
-        exact refuse (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look, column, read, inc, more, ite_true, nested, many])
+        exact refuse (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look, column, read, inc, more, ite_true, nested, many])
           fun _ _ a _ => by rw [many] at a; cases a
       | false =>
       cases child : c.type_name with
       | none =>
-        exact refuse (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look, column, read, inc, more, ite_true, nested, many, Bool.false_eq_true, ite_false, child])
+        exact refuse (by simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look, column, read, inc, more, ite_true, nested, many, Bool.false_eq_true, ite_false, child])
           fun _ _ _ a => by rw [child] at a; cases a
       | some d =>
       rw [iterate_step (x' := (⟨ns⟩, d, ⟨out.val ++ [c], by simpa using fits⟩)) (by
-        simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, look, column, read, inc, more, ite_true, nested, many, Bool.false_eq_true, ite_false, child,
+        simp only [resolve_path_loop.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok, alloc.string.String.deref, alloc.string.String.as_str, look, column, read, inc, more, ite_true, nested, many, Bool.false_eq_true, ite_false, child,
           textClone, copy_column, alloc.vec.Vec.push_of_lt out c fits])]
       refine (ih d _ k last (by simp; omega) (by omega)).same fun v => ⟨fun ⟨cs, w, e⟩ => ⟨c :: cs, .child declared (isNested.mp rfl) many child last w, by rw [e]; simp⟩, fun ⟨cs, w, e⟩ => ?_⟩
       obtain ⟨_, _, d', rest, t, rfl, w⟩ := inner w
@@ -204,7 +204,7 @@ theorem dotted_label {raw : List Std.U8} (h : Dotted raw) : (raw.splitOn period)
 theorem names_unique {a b : List Str} (h : a.map (fun n => n.bytes.val) = b.map (fun n => n.bytes.val)) : a = b :=
   (List.map_inj_right fun _ _ e => NameParse.str_ext e).mp h
 
-theorem resolve_accepts (s : Schema) (m : descriptor.Method) (raw : Str) (live : Live raw.bytes.val) :
+theorem resolve_accepts (s : Schema) [NameTables.Indexed s] (m : descriptor.Method) (raw : Str) (live : Live raw.bytes.val) :
     Accepts (resolve_path s m raw) (fun v => FieldPath s m.input raw.bytes.val v.val) := by
   obtain ⟨b, r, i⟩ := dotted raw.bytes live.room
   rw [resolve_path, core.str.Str.as_bytes, bind_ok, r, bind_ok]
@@ -340,7 +340,7 @@ private def Leaves (P : Prop) (seen : List Str) (next : Std.Usize) (x : Result C
   (P ∧ ∃ v : Seen, x = .ok (.cont (v, next)) ∧ v.val = seen) ∨ (¬ P ∧ ∃ e, x = .ok (.done (.Err e)))
 
 set_option maxHeartbeats 1000000 in
-private theorem field_step (s : Schema) (m : descriptor.Method) (fields : Slice PathField) (seen : Seen) (i j : Std.Usize) (lt : i.val < fields.val.length)
+private theorem field_step (s : Schema) [NameTables.Indexed s] (m : descriptor.Method) (fields : Slice PathField) (seen : Seen) (i j : Std.Usize) (lt : i.val < fields.val.length)
     (next : j.val = i.val + 1) (few : seen.val.length + 1 < UScalarTy.Usize.size) (live : Live fields.val[i.val].name.bytes.val) :
     Leaves ((j.val < fields.val.length → ¬ EndsOpen fields.val[i.val]) ∧ Fresh s m.input seen.val fields.val[i.val]) (after seen.val fields.val[i.val]) j
       (validate_fields_loop.body s m fields seen i) := by
@@ -435,7 +435,7 @@ def Checks (s : Schema) (m : Str) : List Str → List PathField → Prop
   | _, [] => True
   | seen, f :: fs => (fs ≠ [] → ¬ EndsOpen f) ∧ Fresh s m seen f ∧ Checks s m (after seen f) fs
 
-private theorem checks_run (s : Schema) (m : descriptor.Method) (fields : Slice PathField) (live : ∀ f ∈ fields.val, Live f.name.bytes.val) :
+private theorem checks_run (s : Schema) [NameTables.Indexed s] (m : descriptor.Method) (fields : Slice PathField) (live : ∀ f ∈ fields.val, Live f.name.bytes.val) :
     ∀ (fs : List PathField) (seen : Seen) (i : Std.Usize) (fuel : Nat), fields.val.drop i.val = fs → i.val + fs.length = fields.val.length → seen.val.length ≤ i.val → fs.length < fuel →
       Accepts (iterate (fun t : Seen × Std.Usize => validate_fields_loop.body s m fields t.1 t.2) fuel (seen, i)) (fun _ => Checks s m.input seen.val fs) := by
   have big := fields.bound
@@ -515,7 +515,7 @@ theorem checks_iff {s m} : ∀ {fs : List PathField} {seen : List Str}, Checks s
         · exact u g (by simp [m]) h k
         · exact o.1 (List.mem_filter.mpr ⟨List.mem_map.mpr ⟨g, m, List.mem_singleton.mp k⟩, by simpa using bare⟩)
 
-theorem validate_accepts (s : Schema) (m : descriptor.Method) (fields : Slice PathField) (live : ∀ f ∈ fields.val, Live f.name.bytes.val) :
+theorem validate_accepts (s : Schema) [NameTables.Indexed s] (m : descriptor.Method) (fields : Slice PathField) (live : ∀ f ∈ fields.val, Live f.name.bytes.val) :
     Accepts (validate_fields s m fields) (fun _ => Routes s m.input fields.val) :=
   (checks_run s m fields live fields.val (alloc.vec.Vec.new _) ⟨0, by decide⟩ _ rfl (Nat.zero_add _) (Nat.le_refl _) (by
     have := fields.bound; simp only [LoopBound.steps]; omega)).same fun _ => checks_iff.trans (and_iff_left (by simp))
@@ -555,7 +555,7 @@ def BodyOf (s : Schema) (m : Str) (verb : HttpMethod) (fields : List PathField) 
        (path ≠ starText ∧ ∃ input c, Scan.Lookup (fun d : descriptor.schema.Message => d.name = m) s.messages.val (some input) ∧
           FieldLookup.Named input path.bytes.val = some c ∧ c.repeated = false ∧ (∀ f ∈ fields, f.name ≠ c.name) ∧ out = some c.json_name))
 
-theorem body_accepts (s : Schema) (m : descriptor.Method) (verb : HttpMethod) (fields : Slice PathField) (body : Option Str) :
+theorem body_accepts (s : Schema) [NameTables.Indexed s] (m : descriptor.Method) (verb : HttpMethod) (fields : Slice PathField) (body : Option Str) :
     Accepts (body_mapping s m verb fields body) (BodyOf s m.input verb fields.val body) := by
   cases body with
   | none => exact .ok fun _ => Iff.rfl
@@ -687,7 +687,7 @@ theorem Template.short {raw fields suffix} (h : Template raw fields suffix) (liv
   have b := h.short
   omega
 
-theorem new_accepts (c : descriptor.Catalog) (rpc : Str) (verb : HttpMethod) (template : Str) (body : Option Str) (live : Live template.bytes.val) :
+theorem new_accepts (c : descriptor.Catalog) [NameTables.Indexed c.schema] (rpc : Str) (verb : HttpMethod) (template : Str) (body : Option Str) (live : Live template.bytes.val) :
     Accepts (Gateway.new c rpc verb template body) (Registered c rpc verb template body) := by
   unfold Gateway.new
   obtain ⟨o, look, found⟩ := Lookup.rpc c rpc

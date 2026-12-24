@@ -24,7 +24,7 @@ theorem not_operation (output : Message) :
   simp only [Bool.not_eq_true',decide_eq_false_iff_not,text_ext]
   rfl
 
-theorem infer_partial {s : Schema} (linked : Linked s) {svc : Service} (mem : svc ∈ s.services.val)
+theorem infer_partial {s : Schema} (linked : Ready s) {svc : Service} (mem : svc ∈ s.services.val)
     (rpc : Rpc) (input output : Message) :
     Gives Eq (descriptor.register.Schema.derive_partial s svc rpc input output)
       (InferredPartial s svc rpc input output) := by
@@ -105,7 +105,7 @@ macro "accept_partial" : tactic => `(tactic| (
         (fun _ => ret rfl) (fun _ => ret rfl)))
 
 set_option maxHeartbeats 1500000 in
-theorem partial_gives {s : Schema} (linked : Linked s) {svc : Service} (mem : svc ∈ s.services.val)
+theorem partial_gives {s : Schema} (linked : Ready s) {svc : Service} (mem : svc ∈ s.services.val)
     (rpc : Rpc) (m : descriptor.Method) (input output : Message) (decl : Option Std.U64) (n : Std.Usize) :
     Gives Eq (descriptor.register.Schema.read_partial s svc rpc m input output decl n)
       (PartialRule s svc rpc m input output decl n.val) := by

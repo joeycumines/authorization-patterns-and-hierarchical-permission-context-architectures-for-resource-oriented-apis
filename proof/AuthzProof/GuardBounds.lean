@@ -77,7 +77,7 @@ private theorem enums_safe {p b r t s s'} (h : Enums p b r t s (.Ok s')) (safe :
   obtain ⟨_, _, h⟩ := Then.ok h
   refine Goes.keeps (fun _ => SafeMessages) (fun _ _ _ _ inv h => ?_) safe h
   obtain ⟨_, _, _, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq; exact inv
 
@@ -92,7 +92,7 @@ private theorem services_safe {file p r s s'} (h : Services file p r s (.Ok s'))
   obtain ⟨_, _, h⟩ := Then.ok h
   refine Goes.keeps (fun _ => SafeMessages) (fun _ _ _ _ inv h => ?_) safe h
   obtain ⟨_, _, _, _, h⟩ := Then.ok h
-  obtain ⟨_, _, h⟩ := Then.ok h; obtain ⟨_, _, h⟩ := Then.ok h
+  obtain ⟨_, _, h⟩ := Then.ok h
   obtain ⟨_, _, _, _, eq⟩ := Then.ok h
   cases eq; exact inv
 
@@ -107,7 +107,6 @@ private theorem level_safe {file b p depth s ds s' w}
   rcases step with ⟨_, bad⟩ | ⟨_, step⟩
   · cases bad
   obtain ⟨_, _, _, _, step⟩ := Then.ok step
-  obtain ⟨_, _, step⟩ := Then.ok step
   obtain ⟨_, _, step⟩ := Then.ok step
   obtain ⟨_, _, step⟩ := Then.ok step
   obtain ⟨_, fields, step⟩ := Then.ok step
@@ -140,8 +139,7 @@ private theorem file_safe {s bytes s'} (h : FileDecl s bytes (.Ok s'))
   have ⟨most, cost⟩ := parse_cost read
   have fit : Fit r := Nat.le_trans cost most
   obtain ⟨_, _, h⟩ := Then.ok h
-  rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
-  · cases bad
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · obtain ⟨_, _, _, _, eq⟩ := Then.ok h
     cases eq; exact safe
   obtain ⟨_, _, h⟩ := Then.ok h
@@ -157,15 +155,14 @@ private theorem file_safe {s bytes s'} (h : FileDecl s bytes (.Ok s'))
   exact result
 
 private theorem set_safe {fs : List wire.Field} {s s' : Schema}
-    (h : Goes SetField (fun s => Pick (Complete s.files.val) (Ok s) (Refuse .InvalidImport)) s fs (.Ok s'))
+    (h : Goes SetField Settle s fs (.Ok s'))
     (safe : SafeMessages s) : SafeMessages s' := by
   induction fs generalizing s with
   | nil =>
     cases h with
     | nil h =>
-      rcases h with ⟨_, h⟩ | ⟨_, h⟩
-      · cases h; exact safe
-      · cases h
+      obtain ⟨_, _, _, rfl⟩ := settle_ok h
+      exact safe
   | cons f fs ih =>
     cases h with
     | on step rest =>
@@ -184,20 +181,20 @@ theorem declared_guard_bounds {bytes : Slice Std.U8} {tags s} (h : Declares byte
     (∀ m ∈ s.messages.val, m.fields.val.length ≤ 4096) ∧
     (∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Fit c.options) := by
   obtain ⟨_, _, h⟩ := Then.ok h
-  have safe := set_safe h (by simp [SafeMessages])
+  have safe := set_safe h (by simp [SafeMessages, blank])
   exact ⟨fun m hm => (safe m hm).1, fun m hm c hc => ((safe m hm).2 c hc).1⟩
 
 theorem declared_column_names {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
     ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Short c.name := by
   obtain ⟨_, _, h⟩ := Then.ok h
-  have safe := set_safe h (by simp [SafeMessages])
+  have safe := set_safe h (by simp [SafeMessages, blank])
   exact fun m hm c hc => ((safe m hm).2 c hc).2.1
 
 /-- A JSON name, given or made from the field's name, fits the descriptor too. -/
 theorem declared_json_names {bytes : Slice Std.U8} {tags s} (h : Declares bytes tags (.Ok s)) :
     ∀ m ∈ s.messages.val, ∀ c ∈ m.fields.val, Short c.json_name := by
   obtain ⟨_, _, h⟩ := Then.ok h
-  have safe := set_safe h (by simp [SafeMessages])
+  have safe := set_safe h (by simp [SafeMessages, blank])
   exact fun m hm c hc => ((safe m hm).2 c hc).2.2
 
 end AuthzProof.SchemaRules

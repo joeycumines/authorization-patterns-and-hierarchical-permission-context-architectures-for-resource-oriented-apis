@@ -1,5 +1,6 @@
 module
 public import AuthzProof.SchemaSize
+public import AuthzProof.Lookup
 public import AuthzProof.Alternation
 
 /-! The texts and records interpretation reads out of a schema, and the
@@ -88,42 +89,24 @@ attribute [local spec] qualified_spec parts_spec
 
 /-! ## Lookups -/
 
-theorem annotation_spec (s f o t n m) : ⦃⌜True⌝⦄ descriptor.schema.imports.Schema.annotation s f o t n m
+theorem annotation_spec (f o n v) : ⦃⌜True⌝⦄ descriptor.schema.imports.annotation f o n v
     ⦃⇓? r => ⌜∀ x, r = .Ok (some x) → Parsed x⌝⦄ := by
-  have walk : ∀ iter pkg tags lite a b c d e v names found, Parsed v →
-      ⦃⌜True⌝⦄ descriptor.schema.imports.Schema.annotation_loop iter pkg tags lite a b c d e t n m v names found
-      ⦃⇓? r => ⌜∀ x, r = .Ok (some x) → Parsed x⌝⦄ := fun iter pkg tags lite a b c d e v names found ok => loop_partial
-    (body := fun (x : core.slice.iter.Iter descriptor.schema.Extension × Bool) =>
-      descriptor.schema.imports.Schema.annotation_loop.body pkg tags lite a b c d e t n m v names x.1 x.2)
-    (fun _ => True) (fun r => ∀ x, r = .Ok (some x) → Parsed x)
-    (by
-      rintro ⟨iter, found⟩ _
-      unfold descriptor.schema.imports.Schema.annotation_loop.body
-      returned <;> grind) (iter, found) trivial
-  unfold descriptor.schema.imports.Schema.annotation
-  returned [walk] <;> grind
+  unfold descriptor.schema.imports.annotation
+  returned <;> grind
 
-theorem message_spec (s n) : ⦃⌜True⌝⦄ descriptor.schema.Schema.message s n
+theorem message_spec (s) [NameTables.Indexed s] (n) : ⦃⌜True⌝⦄ descriptor.schema.Schema.message s n
     ⦃⇓? r => ⌜∀ m, r = some m → m ∈ s.messages.val⌝⦄ := by
-  have walk := loop_partial (body := fun i => descriptor.schema.Schema.message_loop.body n i)
-    (fun i => ∀ m ∈ i.remaining, m ∈ s.messages.val) (fun r => ∀ m, r = some m → m ∈ s.messages.val)
-    (by
-      intro i ok
-      unfold descriptor.schema.Schema.message_loop.body
-      returned <;> grind)
-  unfold descriptor.schema.Schema.message descriptor.schema.Schema.message_loop
-  returned [walk] <;> grind
+  obtain ⟨r, run, look⟩ := Lookup.message s n
+  refine partial_iff.mpr fun _ r' e m got => ?_
+  cases run.symm.trans e; subst got
+  rw [Scan.Lookup] at look; exact look.mem
 
-theorem service_spec (s n) : ⦃⌜True⌝⦄ descriptor.schema.Schema.service s n
+theorem service_spec (s) [NameTables.Indexed s] (n) : ⦃⌜True⌝⦄ descriptor.schema.Schema.service s n
     ⦃⇓? r => ⌜∀ m, r = some m → m ∈ s.services.val⌝⦄ := by
-  have walk := loop_partial (body := fun i => descriptor.schema.Schema.service_loop.body n i)
-    (fun i => ∀ m ∈ i.remaining, m ∈ s.services.val) (fun r => ∀ m, r = some m → m ∈ s.services.val)
-    (by
-      intro i ok
-      unfold descriptor.schema.Schema.service_loop.body
-      returned <;> grind)
-  unfold descriptor.schema.Schema.service descriptor.schema.Schema.service_loop
-  returned [walk] <;> grind
+  obtain ⟨r, run, look⟩ := Lookup.service s n
+  refine partial_iff.mpr fun _ r' e m got => ?_
+  cases run.symm.trans e; subst got
+  rw [Scan.Lookup] at look; exact look.mem
 
 theorem named_spec (m n) : ⦃⌜True⌝⦄ descriptor.schema.Message.named m n
     ⦃⇓? r => ⌜∀ c, r = some c → c ∈ m.fields.val⌝⦄ := by

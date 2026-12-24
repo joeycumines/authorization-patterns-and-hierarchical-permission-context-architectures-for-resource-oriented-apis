@@ -66,18 +66,10 @@ theorem field_number_spec (msg : descriptor.schema.Message) (number : Std.U32) :
 def EnumType (schema : descriptor.schema.Schema) (name : Str) : Option descriptor.schema.Enum :=
   schema.enums.val.find? fun e => decide (e.name = name)
 
-theorem enum_type_spec (schema : descriptor.schema.Schema) (name : Str) :
+theorem enum_type_spec (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (name : Str) :
     ⦃⌜True⌝⦄ descriptor.schema.Schema.enumeration schema name ⦃⇓ r => ⌜r = EnumType schema name⌝⦄ := by
-  have walk (it : Iter descriptor.schema.Enum) :
-      ⦃⌜True⌝⦄ descriptor.schema.Schema.enumeration_loop it name
-      ⦃⇓ r => ⌜r = it.remaining.find? (fun e => decide (e.name = name))⌝⦄ := by
-    unfold descriptor.schema.Schema.enumeration_loop
-    simpa only [firstMatch_id] using
-      first_match_spec (fun (e : descriptor.schema.Enum) => decide (e.name = name)) some none
-        (descriptor.schema.Schema.enumeration_loop.body name)
-        (by unfold descriptor.schema.Schema.enumeration_loop.body; first_match_step) it
-  unfold descriptor.schema.Schema.enumeration
-  mvcgen [walk] <;> simp_all [EnumType]
+  obtain ⟨r, run, look⟩ := Lookup.enumeration schema name
+  exact total_iff.mpr fun _ => ⟨r, run, look.find⟩
 
 def EnumName (values : List (Str × Std.I32)) (name : Str) : Option Std.I32 :=
   (values.find? fun e => decide (e.1 = name)).map (·.2)

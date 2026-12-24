@@ -9,22 +9,6 @@ open Aeneas.Bounded authz descriptor
 namespace AuthzProof.SchemaRules
 open Gives
 
-def Describes (e : schema.Extension) (number : Std.U32) (target payload : Str) (many : Bool) : Prop :=
-  e.field.type_name = some payload ∧ e.field.number = number ∧ e.target = target ∧
-    e.field.kind = Kind 11 ∧ e.field.repeated = many
-
-theorem describes_known (e : schema.Extension) (number target payload many) :
-    ∃ b, schema.Extension.describes e number target payload many = .ok b ∧
-      (b = true ↔ Describes e number target payload many) := by
-  unfold schema.Extension.describes Describes
-  cases e.field.type_name with
-  | none => exact ⟨false,rfl,by simp⟩
-  | some t =>
-    by_cases num : e.field.number = number <;> by_cases ext : e.target = target <;>
-      by_cases kind : e.field.kind = Kind 11 <;> by_cases rep : e.field.repeated = many <;>
-      simp [eq_str,eq_slice,num,ext,kind,rep,show Kind 11 = ⟨11,by decide⟩ from rfl] <;>
-      simp_all [Kind]
-
 def CanImport (s : Schema) (i : Std.Usize) (name : Str) : Prop :=
   ∃ f, s.files.val[i.val]? = some f ∧ Visible s.files.val f false name
 
@@ -48,17 +32,21 @@ def OptionRole (s : Schema) (role : Str) (number : Std.U32) (target payload : St
         false s.extensions.val)
     (Refuse .InvalidExtension)
 
-theorem resolved_option {s : Schema} {e : schema.Extension} {payload : Str}
-    {seen : Vec Str} {m : schema.Message}
-    (owner : e.file.val < s.files.val.length)
-    (vis : ∀ n, n ∈ seen.val ↔ Visible s.files.val s.files.val[e.file.val] false n)
-    (placed : m.file.val < s.files.val.length)
-    (lookup : Scan.Lookup (fun m => m.name = payload) s.messages.val (some m)) :
-    ResolvedOption s e payload ↔
-      pb%"google/protobuf/descriptor.proto" ∈ seen.val ∧ s.files.val[m.file.val].name ∈ seen.val := by
-  rw [ResolvedOption,refers_some lookup (List.getElem?_eq_getElem owner)
-    (List.getElem?_eq_getElem placed),vis,vis]
-  simp [CanImport,List.getElem?_eq_getElem owner]
+theorem imports_known_file {s : Schema} (linked : Linked s) {i : Std.Usize} (owner : i.val < s.files.val.length) (name : Str) {o}
+    (at_ : NameTables.At (·.name) name s.files.val o) :
+    (∃ k g, o = some k ∧ s.files.val[k.val]? = some g ∧ Visible s.files.val s.files.val[i.val] false g.name) ↔ CanImport s i name := by
+  have here := List.getElem?_eq_getElem owner
+  constructor
+  · rintro ⟨k,g,rfl,eg,v⟩
+    obtain ⟨x,ex,e⟩ := at_
+    cases eg.symm.trans ex
+    exact ⟨_,here,e ▸ v⟩
+  · rintro ⟨f,ef,v⟩
+    cases here.symm.trans ef
+    obtain ⟨g,mem,e⟩ := List.mem_map.mp (visible_there linked (List.getElem_mem owner) v)
+    cases o with
+    | none => exact (at_ g mem e).elim
+    | some k => obtain ⟨x,ex,e'⟩ := at_; exact ⟨k,x,rfl,ex,(show x.name = name from e').symm ▸ e ▸ v⟩
 
 private theorem absent_payload {s : Schema} {payload} (e : schema.Extension)
     (look : Scan.Lookup (fun m => m.name = payload) s.messages.val none) :
@@ -71,7 +59,7 @@ variable {s : Schema} {number : Std.U32} {target symbol payload : Str} {optional
   {e : schema.Extension} {xs : List schema.Extension} {seen : Bool}
 
 local notation "roleBody" => extensions.Schema.role_loop.body s.extension_package s.tags s.core_client
-  s.files s.messages s.enums s.services s.extensions number target optional symbol payload
+  s.files s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators number target optional symbol payload
 
 set_option maxHeartbeats 900000 in
 theorem role_entry (linked : Linked s) (owner : e.file.val < s.files.val.length) :
@@ -109,22 +97,26 @@ theorem role_entry (linked : Linked s) (owner : e.file.val < s.files.val.length)
     rw [pick_false (by simp [absent_payload e look])]
     exact ret (.err rfl)
   | some m =>
-    obtain ⟨files,run,vis⟩ := direct_visibility linked owner
-    have placed := linked.placed.messages m ((first_iff look m).mpr rfl).mem
-    obtain ⟨metamodel,meq,membership⟩ := imported_known files pb%"google/protobuf/descriptor.proto"
-    obtain ⟨imported,ieq,source⟩ := imported_known files s.files.val[m.file.val].name
-    have resolved := resolved_option (e := e) owner vis placed look
-    rw [← membership,← source] at resolved
-    have continuation : schema.imports.Schema.visible
-        { extension_package := s.extension_package, tags := s.tags, core_client := s.core_client,
-          files := s.files, messages := s.messages, enums := s.enums, services := s.services, extensions := s.extensions }
-        e.file false = .ok (.Ok files) := run
-    simp only [continuation,bind_ok,core.result.Result.Insts.CoreOpsTry.branch,alloc.vec.Vec.deref_eq,
-      meq,ShapeBound.index_eq _ _ placed,ieq]
-    cases metamodel <;> cases imported <;>
-      simp only [named,desc,Bool.eq_false_iff.mpr delim,resolved,Bool.false_eq_true,and_false,false_and,
-        true_and,pick_true True.intro,pick_false id] <;>
-      first | exact ret .on | exact ret (.err rfl)
+    obtain ⟨options,find,at_⟩ := NameTables.file_index linked.indexed pb%"google/protobuf/descriptor.proto"
+    obtain ⟨metamodel,meq,membership⟩ := sees_known linked owner options fun k e => by
+      subst e; obtain ⟨_,at_,_⟩ := at_; exact (List.getElem?_eq_some_iff.mp at_).1
+    obtain ⟨imported,ieq,source⟩ := refers_known linked owner payload look
+    have resolved : ResolvedOption s e payload ↔ metamodel = true ∧ imported = true :=
+      and_congr ((membership.trans (imports_known_file linked owner _ at_)).symm) source.symm
+    refine known find (known meq ?_)
+    cases metamodel with
+    | false =>
+      rw [pick_false (by simp [resolved])]
+      exact ret (.err rfl)
+    | true =>
+      refine known rfl (known rfl (known ieq ?_))
+      cases imported with
+      | false =>
+        rw [pick_false (by simp [resolved])]
+        exact ret (.err rfl)
+      | true =>
+        rw [pick_true ⟨named,desc,Bool.eq_false_iff.mpr delim,resolved.mpr ⟨rfl,rfl⟩⟩]
+        exact ret .on
 end
 
 theorem role_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s) (role number target payload optional)
@@ -143,7 +135,7 @@ theorem role_gives {s : Schema} (linked : Linked s) (fits : FitsPackage s) (role
   refine known rfl (named_gives (qualified_room fits rs) fun symbol _ =>
     named_gives (qualified_room fits ps) fun message _ => ?_)
   refine each (body := fun x => extensions.Schema.role_loop.body s.extension_package s.tags s.core_client
-    s.files s.messages s.enums s.services s.extensions number target optional symbol message x.1 x.2)
+    s.files s.messages s.enums s.services s.extensions s.file_names s.symbols s.links s.annotators number target optional symbol message x.1 x.2)
     (fun xs _ => ∀ e ∈ xs, e.file.val < s.files.val.length)
     (fun seen _ => ?_) (fun e xs seen all => ⟨role_entry linked (all e List.mem_cons_self),
       fun _ _ x hx => all x (List.mem_cons_of_mem _ hx)⟩)

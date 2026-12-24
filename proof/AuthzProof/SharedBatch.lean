@@ -59,7 +59,7 @@ def Hoisted (s : Schema) (m : descriptor.Method) (input child : Message) (items 
     (Then (SharedControl input child pb%"update_mask") fun _ =>
       Then (SharedControl input child pb%"allow_missing") fun _ => done) done
 
-private theorem hoist_rows {s : Schema} (linked : Linked s) {input child}
+private theorem hoist_rows {s : Schema} (linked : Ready s) {input child}
     (outer : input ∈ s.messages.val) (inner : child ∈ s.messages.val) (v : Vec Str)
     (xs : List descriptor.Requirement) :
     Gives Eq (descriptor.register.Schema.hoisted_fields_loop0 ⟨xs⟩ s input child v)
@@ -93,7 +93,7 @@ private theorem hoist_rows {s : Schema} (linked : Linked s) {input child}
       | err step => cases (only _).mp step
       | on _ tail => exact tail
 
-theorem hoisted_gives {s : Schema} (linked : Linked s) {input child}
+theorem hoisted_gives {s : Schema} (linked : Ready s) {input child}
     (outer : input ∈ s.messages.val) (inner : child ∈ s.messages.val) (m : descriptor.Method) (items : Str) :
     Gives Eq (descriptor.register.Schema.hoisted_fields s m input child items) (Hoisted s m input child items) := by
   unfold descriptor.register.Schema.hoisted_fields Hoisted
@@ -153,12 +153,12 @@ macro "find_parent" id:term : tactic => `(tactic| (
     | exact bind_fact (parents_give r.patterns) (fun _ _ => ret rfl)
     | exact known rfl (bind_fact (parents_give r.patterns) (fun _ _ => ret rfl))))
 
-theorem batch_parent_gives {s : Schema} (linked : Linked s) {input} (outer : input ∈ s.messages.val)
+theorem batch_parent_gives {s : Schema} (linked : Ready s) {input} (outer : input ∈ s.messages.val)
     (m : descriptor.Method) (rs : Vec Resource) (vars : Vec Str) :
     Gives Eq (descriptor.register.Schema.batch_parent s m input rs vars) (BatchParent s m input rs vars) := by
   unfold descriptor.register.Schema.batch_parent BatchParent
   refine known rfl (column_named fun c _ => ?_)
-  have place := linked.placed.messages input outer
+  have place := linked.message_file input outer
   cases c with
   | none => exact ret rfl
   | some c =>

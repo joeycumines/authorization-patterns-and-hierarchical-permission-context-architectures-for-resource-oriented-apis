@@ -124,10 +124,11 @@ theorem bind_single_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogF
     (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m) :
     Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (PlanLaw.BodyPlan json (SinglePlan AddressRead (fun _ => True)) c d call aliases) :=
+  have := facts.indexed
   PlanLaw.bind_exact facts live d mem call aliases json _ jsonExact jsonTree
     (fun small m read => single_verified_plan live mem small single paths unconditional m read aliases targets)
 
-theorem bind_single_input {c : descriptor.Catalog} (live : Resident c)
+theorem bind_single_input {c : descriptor.Catalog} [NameTables.Indexed c.schema] (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val) {call aliases json plan}
     (jsonTree : call.encoding = .ProtoJson → ∀ m, json c.schema d call.body m → Readable m)
     (made : PlanLaw.BodyPlan json (SinglePlan AddressRead (fun _ => True)) c d call aliases (some plan)) :
@@ -142,6 +143,7 @@ theorem bind_single_protobuf {c : descriptor.Catalog} (facts : SchemaRules.Catal
     (targets : PlanNames.Targets aliases) (json : BodyMeaning) :
     Gives Enforcement.Decoded (request.bind_with_aliases c d call aliases)
       (PlanLaw.BodyPlan json (SinglePlan AddressRead (fun _ => True)) c d call aliases) :=
+  have := facts.indexed
   bind_single_exact facts live d mem call aliases single paths unconditional targets json
     (fun h => by cases protobuf.symm.trans h) (fun h => by cases protobuf.symm.trans h)
 
@@ -170,7 +172,9 @@ private def listCatalog : descriptor.Catalog :=
     ⟨pb%"authz.v1", ⟨⟨50000, by decide⟩, ⟨50001, by decide⟩, none⟩, false, ⟨[], by decide⟩,
       ⟨[⟨⟨0, by decide⟩, pb%"widgets.ListWidgetsRequest", ⟨[validationFlag], by decide⟩,
         false, ⟨⟨[], by decide⟩⟩⟩], by decide⟩,
-      ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
+      ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, ⟨.new _, .new _⟩,
+      ⟨⟨[(pb%"widgets.ListWidgetsRequest").bytes], by decide⟩, ⟨[.Key ⟨0, by decide⟩], by decide⟩⟩, ⟨.new _, .new _⟩,
+      ⟨.new _, .new _, .new _, .new _, .new _, .new _, .new _⟩⟩⟩
 
 private def expectedValidation : request.Plan :=
   let check : request.Check :=

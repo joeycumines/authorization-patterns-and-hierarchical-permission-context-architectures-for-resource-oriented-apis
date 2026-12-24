@@ -64,7 +64,7 @@ theorem unwinds_whole {s : descriptor.schema.Schema} {d : descriptor.Method} {by
   · intro r
     exact ⟨_, out, Nat.le_refl _, by rw [win_self]; exact r, rfl⟩
 
-theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) :
+theorem decode_any (s : descriptor.schema.Schema) [NameTables.Indexed s] (d : descriptor.Method) (bytes : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.binary.decode s d bytes ⦃⇓? o => ⌜match o with
       | .Ok m => ∀ m', Reads s d bytes.val m' ↔ m' = m
       | .Err _ => ∀ m, ¬ Reads s d bytes.val m⌝⦄ := by
@@ -188,6 +188,7 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
     · exact fun run => ⟨small, _, ty, run⟩
     · rintro ⟨_, i, ty', run⟩
       cases ty.unique ty'; exact run
+  simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok]
   mvcgen [message_id_any, empty_any, push_any, loop]
   · rename_i big
     rintro m ⟨small, _⟩
@@ -216,7 +217,7 @@ theorem decode_any (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes
 
 /-- The decoder terminates for every input. On success the bytes mean exactly
     the returned message; on refusal they mean no message. -/
-theorem decode_spec (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) :
+theorem decode_spec (s : descriptor.schema.Schema) [NameTables.Indexed s] (d : descriptor.Method) (bytes : Slice Std.U8) :
     ⦃⌜True⌝⦄ request.binary.decode s d bytes ⦃⇓ o => ⌜match o with
       | .Ok m => ∀ m', Reads s d bytes.val m' ↔ m' = m
       | .Err _ => ∀ m, ¬ Reads s d bytes.val m⌝⦄ := by
@@ -225,7 +226,7 @@ theorem decode_spec (s : descriptor.schema.Schema) (d : descriptor.Method) (byte
   exact ⟨o, run, of_ok (decode_any s d bytes) trivial run⟩
 
 /-- The protobuf decoder returns a message exactly when the bytes are a request that means it. -/
-theorem decode_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) (m : request.Message) :
+theorem decode_exact (s : descriptor.schema.Schema) [NameTables.Indexed s] (d : descriptor.Method) (bytes : Slice Std.U8) (m : request.Message) :
     request.binary.decode s d bytes = .ok (.Ok m) ↔ Reads s d bytes.val m := by
   refine ⟨fun run => (of_ok (decode_any s d bytes) trivial run m).mpr rfl, fun reads => ?_⟩
   obtain ⟨o, run, law⟩ := total (decode_spec s d bytes) trivial
@@ -234,7 +235,7 @@ theorem decode_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (byt
   | Ok m' => exact (law m).mp reads ▸ run
 
 /-- It refuses exactly the bytes that are no such request. -/
-theorem refuse_exact (s : descriptor.schema.Schema) (d : descriptor.Method) (bytes : Slice Std.U8) :
+theorem refuse_exact (s : descriptor.schema.Schema) [NameTables.Indexed s] (d : descriptor.Method) (bytes : Slice Std.U8) :
     (∃ e, request.binary.decode s d bytes = .ok (.Err e)) ↔ ∀ m, ¬ Reads s d bytes.val m := by
   constructor
   · rintro ⟨e, run⟩
@@ -266,7 +267,11 @@ private def singleFieldSchema : descriptor.schema.Schema :=
       ⟨⟨[], by decide⟩⟩⟩], by decide⟩
     enums := ⟨[], by decide⟩
     services := ⟨[], by decide⟩
-    extensions := ⟨[], by decide⟩ }
+    extensions := ⟨[], by decide⟩
+    file_names := ⟨.new _, .new _⟩
+    symbols := ⟨⟨[(Str.ofBytes [77]).bytes], by decide⟩, ⟨[.Key ⟨0, by decide⟩], by decide⟩⟩
+    links := ⟨.new _, .new _⟩
+    annotators := ⟨.new _, .new _, .new _, .new _, .new _, .new _, .new _⟩ }
 
 private def byteMethod : descriptor.Method :=
   ⟨Str.ofBytes [], Str.ofBytes [77], .Requirements, .ReadOnly, ⟨[], by decide⟩,

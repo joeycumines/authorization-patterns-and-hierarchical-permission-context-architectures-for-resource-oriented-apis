@@ -114,7 +114,7 @@ def HoistedPath (s : Schema) (input child : Message) (v : Vec Str) (path : Str) 
         | _,_ => Ok ())
       (Ok ())) o
 
-theorem hoisted_path_gives {s : Schema} (linked : Linked s) {input child}
+theorem hoisted_path_gives {s : Schema} (linked : Ready s) {input child}
     (outer : input ∈ s.messages.val) (inner : child ∈ s.messages.val) (v : Vec Str) (path : Str) :
     Gives Eq (descriptor.register.Schema.check_hoisted_path s input child path v)
       (HoistedPath s input child v path) := by
@@ -130,9 +130,9 @@ theorem hoisted_path_gives {s : Schema} (linked : Linked s) {input child}
     refine pick_iff bne_iff_ne (fun _ => ret rfl) (fun _ => ?_)
     refine pick_test (option_same _ _) (fun _ => ?_) (fun _ => ret rfl)
     refine pick (fun _ => ?_) (fun _ => ret rfl)
-    refine tries (reference_info_gives linked (linked.placed.messages input outer) a)
+    refine tries (reference_info_gives linked (linked.message_file input outer) a)
       (fun top _ => ?_) (by passes)
-    exact tries (reference_info_gives linked (linked.placed.messages child inner) b)
+    exact tries (reference_info_gives linked (linked.message_file child inner) b)
       (fun down _ => pick_test (reference_same top down) (fun _ => ret rfl) (fun _ => ret rfl)) (by passes)
 
 def IfHoisted (s : Schema) (input child : Message) (v : Vec Str) (path : Option Str)
@@ -143,7 +143,7 @@ def HoistedRequirement (s : Schema) (input child : Message) (v : Vec Str) (req :
   IfHoisted s input child v (TargetPath req.binding.target) <|
     IfHoisted s input child v req.condition (Ok ())
 
-theorem hoisted_requirement_gives {s : Schema} (linked : Linked s) {input child}
+theorem hoisted_requirement_gives {s : Schema} (linked : Ready s) {input child}
     (outer : input ∈ s.messages.val) (inner : child ∈ s.messages.val) (v : Vec Str)
     (req : descriptor.Requirement) :
     Gives Eq (descriptor.register.Schema.check_hoisted_requirement s input child req v)

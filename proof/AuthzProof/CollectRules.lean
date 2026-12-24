@@ -1,4 +1,5 @@
 module
+public import AuthzProof.OptionReads
 public import AuthzProof.PatternRules
 public import AuthzProof.ImportedSymbol
 public import AuthzProof.AnnotationFields
@@ -15,9 +16,6 @@ abbrev ServiceOptions := descriptor.register.ServiceOptions
 abbrev ImportedEntry := descriptor.register.ImportedEntry
 abbrev Message := descriptor.schema.Message
 abbrev Service := descriptor.schema.Service
-
-/-- The bytes of an ASCII word. -/
-def ascii (s : String) : List Std.U8 := s.toList.map fun c => ⟨c.toNat % 256, Nat.mod_lt _ (by decide)⟩
 
 /-- The file with this index. -/
 def Within (s : Schema) (file : Std.Usize) (K : descriptor.schema.File → Ans β → Prop) (o : Ans β) : Prop :=
@@ -88,14 +86,9 @@ def MessageResource (s : Schema) (rs : Vec Resource) (m : Message) : Ans (Vec Re
     | none => Ok rs
     | some v => Offer m.name rs v
 
-/-- The extension behind `google.api.resource_definition`. -/
-def DefinesResources (s : Schema) (f : descriptor.schema.File) (e : descriptor.schema.Extension) : Prop :=
-  Describes e (tag 1053) pb%"google.protobuf.FileOptions" pb%"google.api.ResourceDescriptor" true ∧
-  ∃ g, s.files.val[e.file.val]? = some g ∧ Visible s.files.val f true g.name
-
 /-- The resources a file defines by option, if it can see the extension. -/
 def FileDefinitions (s : Schema) (f : descriptor.schema.File) : Ans (Vec Record) → Prop :=
-  Pick (∃ e ∈ s.extensions.val, DefinesResources s f e) (Kids f.options (tag 1053)) (Ok (alloc.vec.Vec.new _))
+  Pick (Described s (tag 1053) pb%"google.protobuf.FileOptions" pb%"google.api.ResourceDescriptor" true f) (Kids f.options (tag 1053)) (Ok (alloc.vec.Vec.new _))
 
 def FileResource (s : Schema) (rs : Vec Resource) (f : descriptor.schema.File) : Ans (Vec Resource) → Prop :=
   Then (FileDefinitions s f) fun defs => Goes (Offer (Str.ofBytes [])) Ok rs defs.val

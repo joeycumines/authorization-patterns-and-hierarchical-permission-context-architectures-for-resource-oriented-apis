@@ -202,6 +202,11 @@ def batches : Result (List Answer) := do
 kernel_reduction failures : batches = .ok [
   .Ok (.Ready ⟨⟨[.Read right],by decide⟩,⟨[(⟨0,by decide⟩,denyLeft)],by decide⟩,
     ⟨[],by decide⟩,some plan,⟨[],by decide⟩⟩),.Err failed,.Err fault]
+-- Request 0 failed, so request 1 owns the only effect. There is no request 2.
+def survivors : Ready := ⟨⟨[.Read right],by decide⟩,⟨[(⟨0,by decide⟩,denyLeft)],by decide⟩,⟨[],by decide⟩,some plan,⟨[],by decide⟩⟩
+def byRequest : Result (List (Option server.Effect)) := do
+  return [← Ready.effect_of survivors ⟨0,by decide⟩,← Ready.effect_of survivors ⟨1,by decide⟩,← Ready.effect_of survivors ⟨2,by decide⟩]
+kernel_reduction effect_of_request : byRequest = .ok [none,some (.Read right),none]
 def details := server.Status.failed_requests failed
 kernel_reduction retain_indices : details = .ok ⟨[(⟨0,by decide⟩,denyLeft),(⟨1,by decide⟩,late)],by decide⟩
 

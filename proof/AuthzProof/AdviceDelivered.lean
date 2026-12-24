@@ -90,6 +90,19 @@ theorem catalog_kept {P : descriptor.Catalog → Prop} {c inputs outputs last} (
     · rw [same]; exact first
     · rw [same]; exact later cat etag List.mem_cons_self
 
+/-- Every frame held came with a reply among these inputs, read with descriptors the client held then. -/
+theorem held_by {Q : descriptor.Catalog → Prop} {P : client.Frame → Prop} {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last)
+    (first : ∀ fr ∈ c.history.val, P fr) (starts : Q c.catalog) (refreshed : ∀ cat etag, .refresh cat etag ∈ inputs → Q cat)
+    (later : ∀ i ∈ inputs, ∀ cat fr, Q cat → Brings cat i fr → P fr) : ∀ fr ∈ last.history.val, P fr := by
+  induction trace with
+  | nil => exact first
+  | cons step _ ih =>
+    refine ih (fun fr m => ?_) ?_ (fun cat etag m => refreshed cat etag (List.mem_cons_of_mem _ m)) fun i m => later i (List.mem_cons_of_mem _ m)
+    · exact (step_frames step fr m).elim (first fr) (later _ List.mem_cons_self _ fr starts)
+    · rcases step_catalog step with same | ⟨cat, etag, rfl, same⟩
+      · rw [same]; exact starts
+      · rw [same]; exact refreshed cat etag List.mem_cons_self
+
 theorem initial_state {cat session retention c} (h : Initializes cat session retention (.Ok c)) : c.catalog = cat ∧ c.history.val = [] := by
   rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, eq⟩⟩
   · cases bad
@@ -124,7 +137,8 @@ theorem delivered_from {world : World} (cat : descriptor.Catalog) (session : Str
     ∃ inputs initial, List.Forall₂ Decodes events inputs ∧ client.Client.new cat session retention = .ok initial ∧
       Initializes cat session retention initial ∧
       ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ Trace Law start inputs outputs last ∧ Informed world last ∧
-        ∀ P : descriptor.Catalog → Prop, P cat → (∀ c etag own, .local (.refresh c etag) own ∈ events → P c) → P last.catalog := by
+        ∀ Q : descriptor.Catalog → Prop, Q cat → (∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) → Q last.catalog ∧
+          ∀ fr ∈ last.history.val, ∃ t e wire now r c, .bytes t e wire now ∈ events ∧ e.read wire = .ok (.Ok r) ∧ Q c ∧ Leaves c r fr := by
   obtain ⟨inputs, initial, read, run, init, rest⟩ := wire_history cat session retention events faithful.once
   refine ⟨inputs, initial, read, run, init, ?_⟩
   rintro start rfl
@@ -148,16 +162,29 @@ theorem delivered_from {world : World} (cat : descriptor.Catalog) (session : Str
         cases eq
         exact ⟨rules, at_, served⟩
       · cases Result.ok.inj (go.symm.trans bad); cases eq
-  have kept (P : descriptor.Catalog → Prop) (first : P cat) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → P c) : P last.catalog := by
-    refine catalog_kept (P := P) law (cat0 ▸ first) fun c etag m => ?_
+  have given (Q : descriptor.Catalog → Prop) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) : ∀ c etag, .refresh c etag ∈ inputs → Q c :=
+    fun c etag m => by
+      obtain ⟨e, me, d⟩ := came _ m
+      cases e with
+      | «local» input own => cases d; exact later c etag own me
+      | bytes t e wire now =>
+        obtain ⟨answer, _, eq⟩ := d
+        cases answer <;> cases eq
+  have kept (Q : descriptor.Catalog → Prop) (first : Q cat) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) : Q last.catalog :=
+    catalog_kept (P := Q) law (cat0 ▸ first) (given Q later)
+  have origins (Q : descriptor.Catalog → Prop) (first : Q cat) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) :
+      ∀ fr ∈ last.history.val, ∃ t e wire now r c, .bytes t e wire now ∈ events ∧ e.read wire = .ok (.Ok r) ∧ Q c ∧ Leaves c r fr := by
+    refine held_by (Q := Q) law (by simp [empty]) (cat0 ▸ first) (given Q later) ?_
+    rintro i m c fr good ⟨t, r, now, rfl, leaves⟩
     obtain ⟨e, me, d⟩ := came _ m
     cases e with
-    | «local» input own => cases d; exact later c etag own me
-    | bytes t e wire now =>
-      obtain ⟨answer, _, eq⟩ := d
+    | «local» input own => cases d; exact (own t r now rfl).elim
+    | bytes t' e wire now' =>
+      obtain ⟨answer, go, eq⟩ := d
       cases answer <;> cases eq
+      exact ⟨_, e, wire, _, _, c, me, go, good, leaves⟩
   exact ⟨outputs, last, trace, law, ⟨kept _ faithful.catalog faithful.refreshed, fun held => history_clean law (Initializes.well init) empty arrived (by rw [← read.length_eq]; exact faithful.few) held,
-    history_honest law empty sincere, one_caller final⟩, kept⟩
+    history_honest law empty sincere, one_caller final⟩, fun Q first later => ⟨kept Q first later, origins Q first later⟩⟩
 
 theorem delivered_state {world : World} (cat : descriptor.Catalog) (session : Str) (retention : client.Retention)
     (events : List Event) (faithful : Faithful world cat events) :

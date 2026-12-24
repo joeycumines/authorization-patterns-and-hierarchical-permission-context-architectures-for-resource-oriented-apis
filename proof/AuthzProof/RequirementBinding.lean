@@ -33,7 +33,7 @@ def ConditionPath (s : Schema) (input : Message) (r : Record) : Ans (Option Str)
       Pick (field.field.repeated = true) (Refuse .InvalidMethodShape) (Ok (some path)))
     (Ok none)
 
-theorem condition_gives (s : Schema) (input : Message) (r : Record) :
+theorem condition_gives (s : Schema) [NameTables.Indexed s] (input : Message) (r : Record) :
     Gives Eq (descriptor.register.read_requirement_condition s input r) (ConditionPath s input r) := by
   unfold descriptor.register.read_requirement_condition ConditionPath
   refine pick_test (has_known _ _) (fun _ => ?_) (fun _ => ret rfl)
@@ -44,10 +44,10 @@ theorem condition_gives (s : Schema) (input : Message) (r : Record) :
   exact pick_iff (Iff.rfl : n > (⟨1,by decide⟩ : Std.Usize) ↔ n.val > 1) (fun _ => ret rfl)
     (fun _ => pick_iff bne_iff_ne (fun _ => ret rfl) fun _ => pick (fun _ => ret rfl) (fun _ => ret rfl))
 
-theorem located_file {s : Schema} (linked : Linked s) {input path field count}
+theorem located_file {s : Schema} (linked : Ready s) {input path field count}
     (h : ResolvePath s input path (.Ok (field,count))) : field.file.val < s.files.val.length := by
   obtain ⟨m,mem,_,eq,_⟩ := resolved_origin h
-  rw [eq];exact linked.placed.messages m mem
+  rw [eq];exact linked.message_file m mem
 
 def IsParent (s : Schema) (input : Message) (path : Str) : Ans Bool → Prop :=
   Then (ResolvePath s input path) fun (f,_) =>
@@ -55,7 +55,7 @@ def IsParent (s : Schema) (input : Message) (path : Str) : Ans Bool → Prop :=
     | none => Ok false
     | some (_,parent) => Ok parent
 
-theorem parent_gives {s : Schema} (linked : Linked s) (input : Message) (path : Str) :
+theorem parent_gives {s : Schema} (linked : Ready s) (input : Message) (path : Str) :
     Gives Eq (descriptor.register.is_parent_reference s input path) (IsParent s input path) := by
   unfold descriptor.register.is_parent_reference IsParent
   refine tries (resolve_path_gives s input path) (fun f read => ?_) (by passes)
@@ -69,7 +69,7 @@ def TargetKind (s : Schema) (input : Message) (path : Str) (parent : Bool) : Ans
   Then (IsParent s input path) fun direct =>
   Pick (direct = true) (Ok (.Parent path)) (Ok (.Resource path))
 
-theorem target_kind {s : Schema} (linked : Linked s) (input : Message) (path : Str) (parent : Bool) :
+theorem target_kind {s : Schema} (linked : Ready s) (input : Message) (path : Str) (parent : Bool) :
     Gives Eq (descriptor.register.Schema.resolve_requirement_target_kind s input path parent)
       (TargetKind s input path parent) := by
   unfold descriptor.register.Schema.resolve_requirement_target_kind TargetKind
@@ -94,7 +94,7 @@ def PatternsFor (s : Schema) (input : Message) (rs : Vec Resource) (id path : St
     (Then (TypePatterns rs id) fun ps o => ∃ parents, Parents ps parents ∧ o = .Ok parents)
     (TypePatterns rs id)
 
-theorem patterns_for {s : Schema} (linked : Linked s) (input : Message) (rs : Vec Resource)
+theorem patterns_for {s : Schema} (linked : Ready s) (input : Message) (rs : Vec Resource)
     (id path : Str) (parent : Bool) :
     Gives Eq (descriptor.register.Schema.resolve_requirement_patterns s input rs id path parent)
       (PatternsFor s input rs id path parent) := by

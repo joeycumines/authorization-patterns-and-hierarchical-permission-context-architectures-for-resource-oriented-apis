@@ -11,7 +11,7 @@ namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 
 structure MethodInputs (s : Schema) : Prop where
-  linked : Linked s
+  linked : Ready s
   fits : FitsPackage s
   fields : SchemaTotalBound.schemaFields s ≤ 16777216
   names : FieldsKnown s
@@ -19,9 +19,9 @@ structure MethodInputs (s : Schema) : Prop where
   paths : ∀ svc ∈ s.services.val, ∀ f, s.files.val[svc.file.val]? = some f →
     ∀ rpc ∈ svc.methods.val, f.package.bytes.val.length + rpc.name.bytes.val.length + 9 < UScalarTy.Usize.size
 
-theorem method_inputs {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool)
-    {s} (configured : s = {raw with extension_package := package,core_client := lite})
-    (linked : Linked s) (fits : FitsPackage s) : MethodInputs s := by
+theorem method_inputs {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str) (lite : Bool) (a : descriptor.extensions.Annotators)
+    {s} (configured : s = {raw with extension_package := package,core_client := lite,annotators := a})
+    (linked : Ready s) (fits : FitsPackage s) : MethodInputs s := by
   have extent := SchemaTotalBound.declared_budget decl
   subst s
   refine ⟨linked,fits,Nat.le_trans (Nat.le_add_left _ _) (Nat.le_trans extent.2.2.2.2 extent.2.2.2.1),
@@ -45,6 +45,7 @@ theorem reqs_bound {a key extra} : (RequirementsOf a key extra).length ≤ 2 := 
 theorem standard_layout {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ s.services.val)
     {rs} (sizes : SizedList rs) (rpc : Rpc) (path : Str) (opts : Record) :
     LayoutLaws (LayoutOf s svc rpc rs) s svc rpc path opts rs := by
+  have := inputs.linked.indexed
   refine ⟨fun _ hi r hr => address_gives inputs.linked inputs.names hi (sizes r hr),
     fun i _ r hr _ _ _ _ _ => shape_writer_gives (inputs.shape (sizes r hr)) inputs.names i _,?_⟩
   intro input hi output _ r _ op a _ vars _ key _ extra _ reqs eq writer _
@@ -59,6 +60,7 @@ theorem standard_reader {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc �
     (path : Str) (opts : Record) :
     Gives Eq (descriptor.register.Schema.read_standard s svc rpc path opts rs)
       (StandardMethod (LayoutOf s svc rpc rs) s rpc path f.package opts rs) :=
+  have := inputs.linked.indexed
   standard_gives here (inputs.paths svc hs f here rpc hr) (shape_room localDecl)
     (standard_layout inputs hs (local_sizes localDecl) rpc path opts)
 
@@ -86,6 +88,7 @@ private theorem standard_requirements_small {s svc rpc rs path input output r op
     (inputs : MethodInputs s) (size : SizedResource r) (small : SmallBinding a.binding)
     (read : StandardRequirements (LayoutOf s svc rpc rs) s rpc path input output r op a vars (.Ok m)) :
     SmallMethod m := by
+  have := inputs.linked.indexed
   obtain ⟨key,_,read⟩ := read
   obtain ⟨extra,up,reqs,eq,read⟩ := Then.ok read
   obtain ⟨writer,hw,read⟩ := Then.ok read
@@ -111,6 +114,7 @@ theorem standard_small {s svc rpc rs path pkg opts m}
     (inputs : MethodInputs s) (sizes : SizedList rs)
     (read : StandardMethod (LayoutOf s svc rpc rs) s rpc path pkg opts rs (.Ok m)) :
     SmallMethod m := by
+  have := inputs.linked.indexed
   rcases read with ⟨_,read⟩ | ⟨_,bad⟩
   case inr => cases bad
   obtain ⟨_ | input,_,read⟩ := read

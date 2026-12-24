@@ -338,13 +338,13 @@ macro "integer_steps" : tactic => `(tactic| (
 
 set_option maxHeartbeats 4000000 in
 private theorem entry_sound (integer : IntegerReading) (scalar : ScalarReading)
-    (schema : descriptor.schema.Schema) (doc : json.Document) (row : Std.Usize)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document) (row : Std.Usize)
     (c keyed valued : descriptor.schema.Column)
     (readInteger : ∀ raw w u, ⦃⌜raw.val.length ≤ 8388608⌝⦄ json.scalar.parse_integer raw w u ⦃⇓? r => ⌜integer raw.val w u r⌝⦄)
     (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (t : Cursor) (short : ShortNames t.1.remaining) :
     ⦃⌜True⌝⦄ request.json.decode_map_entries_loop.body schema.extension_package schema.tags
-      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions
+      schema.core_client schema.files schema.messages schema.enums schema.services schema.extensions schema.file_names schema.symbols schema.links schema.annotators
       doc row c keyed valued t.1 t.2.1 t.2.2
     ⦃⇓? flow => ⌜WalkStep (MapEntry integer scalar schema doc row c keyed valued)
       (fun t : Cursor => ShortNames t.1.remaining) (·.1.remaining) (·.2) FieldReport t flow⌝⦄ := by
@@ -352,11 +352,11 @@ private theorem entry_sound (integer : IntegerReading) (scalar : ScalarReading)
   have scalarStep c v :
       ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-          schema.enums, schema.services, schema.extensions⟩ c v ⦃⇓? r => ⌜scalar c v r⌝⦄ := readScalar c v
+          schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ c v ⦃⇓? r => ⌜scalar c v r⌝⦄ := readScalar c v
   have typeStep name :
       ⦃⌜True⌝⦄ request.json.message_id
         ⟨schema.extension_package, schema.tags, schema.core_client, schema.files, schema.messages,
-          schema.enums, schema.services, schema.extensions⟩ name
+          schema.enums, schema.services, schema.extensions, schema.file_names, schema.symbols, schema.links, schema.annotators⟩ name
       ⦃⇓ r => ⌜ResolvesMessage schema name r⌝⦄ := message_id_spec schema name
   unfold request.json.decode_map_entries_loop.body
   obtain ⟨⟨o, rest⟩, eq, fin, next⟩ := total (next_spec iter) trivial
@@ -412,7 +412,7 @@ private theorem entry_sound (integer : IntegerReading) (scalar : ScalarReading)
 
 /-- Every map field, whatever its bytes: the rows and queue it leaves, or its first refusal. -/
 theorem map_field_sound (integer : IntegerReading) (scalar : ScalarReading)
-    (schema : descriptor.schema.Schema) (doc : json.Document)
+    (schema : descriptor.schema.Schema) [NameTables.Indexed schema] (doc : json.Document)
     (readInteger : ∀ raw w u, ⦃⌜raw.val.length ≤ 8388608⌝⦄ json.scalar.parse_integer raw w u ⦃⇓? r => ⌜integer raw.val w u r⌝⦄)
     (readScalar : ∀ c v, ⦃⌜v ∈ doc.nodes.val⌝⦄ request.json.decode_scalar schema c v ⦃⇓? r => ⌜scalar c v r⌝⦄)
     (named : ∀ entries, json.Value.Object entries ∈ doc.nodes.val → ShortNames entries.val) :
@@ -453,7 +453,7 @@ theorem map_field_sound (integer : IntegerReading) (scalar : ScalarReading)
         refine .entries fits type keyIs.symm valueIs.symm (of_ok (walk_sound
           (body := fun t : Cursor => request.json.decode_map_entries_loop.body schema.extension_package
             schema.tags schema.core_client schema.files schema.messages schema.enums schema.services
-            schema.extensions doc row c keyed valued t.1 t.2.1 t.2.2)
+            schema.extensions schema.file_names schema.symbols schema.links schema.annotators doc row c keyed valued t.1 t.2.1 t.2.2)
           (MapEntry integer scalar schema doc row c keyed valued) (fun t => ShortNames t.1.remaining)
           (·.1.remaining) (·.2) FieldReport (fun t short => entry_sound integer scalar schema doc row c keyed valued
             readInteger readScalar t short)
