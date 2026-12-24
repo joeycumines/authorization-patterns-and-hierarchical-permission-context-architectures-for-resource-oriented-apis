@@ -35,8 +35,11 @@ PROOF_CHECKS ?= PolicyPartsCheck PublicSurfaceCheck ServerFlowCheck OfferCheck R
 	WalkthroughCheck RejectedReplyCheck RefusalsCheck
 PROOF_CHECK_STAMPS := $(addprefix $(PROOF_CHECK_DIR)/stamps/,$(addsuffix .done,$(PROOF_CHECKS)))
 # Every kernel reads the libraries the standard one built. A check adds only
-# the support modules compiled for its own kernel.
-PROOF_CHECK_ENV = LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$(lean --print-prefix)/lib/lean:$${LEAN_PATH:-}" $(LEAN) --no-cache env
+# the support modules compiled for its own kernel. Lake's environment also names
+# the shared libraries of the standard toolchain, and a program that inherits
+# those runs the standard kernel whatever its own. proof.kernel asks the program.
+PROOF_CHECK_ENV = LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$(lean --print-prefix)/lib/lean:$${LEAN_PATH:-}" $(LEAN) --no-cache env \
+	env -u DYLD_LIBRARY_PATH -u LD_LIBRARY_PATH
 # A check depends on what it can import, so editing one check or law does not
 # discard the others. Lake builds these modules before any check starts.
 PROOF_CHECK_DEPS := $(PROOF_DIR)/Suite.lean $(wildcard $(PROOF_DIR)/Suite/*.lean) \
@@ -102,13 +105,23 @@ proof.build: $(PROOF_GENERATED)
 proof.audit: $(PROOF_GENERATED) | proof.build ## Check transitive axiom/computation dependencies.
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean Check.lean
 
-$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support $(KERNEL_READY) proof.build
+.PHONY: proof.kernel
+proof.kernel: | $(KERNEL_READY) proof.build ## Show which Lean commit the checks run on for KERNEL.
+	@set -euo pipefail; \
+	cd "$(PROOF_DIR)"; \
+	loaded="$$($(PROOF_CHECK_ENV) "$(KERNEL_LEAN)" --githash)"; \
+	built="$(if $(filter standard,$(KERNEL)),,$$(cat "$(call _kernel_commit,$(KERNEL))"))"; \
+	test "$$loaded" = "$${built:-$$loaded}" || { \
+		printf 'The %s program loaded the kernel of Lean commit %s\n' "$(KERNEL)" "$$loaded" >&2; exit 1; }; \
+	printf 'checks run on the %s kernel, Lean commit %s\n' "$(KERNEL)" "$$loaded"
+
+$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.kernel
 	cd "$(PROOF_DIR)" && $(PROOF_CHECK_ENV) "$(KERNEL_LEAN)" -o "$@" "ContextWireCheck.lean"
 
 $(PROOF_CHECK_DIR)/support $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs:
 	@mkdir -p "$@"
 
-$(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs $(KERNEL_READY) proof.build
+$(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs proof.kernel
 	@set -euo pipefail; \
 	log="$(PROOF_CHECK_DIR)/logs/$*.out"; \
 	time_log="$(PROOF_CHECK_DIR)/logs/$*.time"; \
@@ -133,7 +146,7 @@ _proof_sizes := $(addprefix proof.size.,$(PROOF_SIZES))
 
 .PHONY: proof.sizes $(_proof_sizes)
 proof.sizes: $(_proof_sizes) ## Reduce inputs of the sizes in PROOF_SIZES on KERNEL and print the cost of each.
-$(_proof_sizes): proof.size.%: $(PROOF_GENERATED) | $(PROOF_CHECK_DIR)/logs $(KERNEL_READY) proof.build
+$(_proof_sizes): proof.size.%: $(PROOF_GENERATED) | $(PROOF_CHECK_DIR)/logs proof.kernel
 	@set -euo pipefail; \
 	log="$(PROOF_CHECK_DIR)/logs/size.$*.out"; \
 	time_log="$(PROOF_CHECK_DIR)/logs/size.$*.time"; \

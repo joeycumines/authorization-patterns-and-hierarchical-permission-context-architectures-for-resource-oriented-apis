@@ -110,7 +110,8 @@ terms by need instead of substituting, so a long computation keeps only the data
 it still uses. It is more code to trust than the released kernel. It reads what the
 released kernel built and writes only below `proof/.lake/checks/evaluator`, so
 nothing it accepts is an input to a proof or to a result of the released kernel.
-Every check prints the kernel it ran on. `gmake kernel.check` compares the build
+Every check prints the kernel it ran on, and `gmake proof.kernel` first asks the
+program which Lean commit it loaded. `gmake kernel.check` compares the build
 with its pin and its patch, and `gmake kernel.test` runs Lean's own test suite.
 `make/kernel.mk` says how to add another.
 
