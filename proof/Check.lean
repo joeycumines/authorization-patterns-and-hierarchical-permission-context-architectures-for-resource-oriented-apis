@@ -463,6 +463,7 @@ import all AuthzProof.AdviceAgreed
 import all AuthzProof.AdviceComplete
 import all AuthzProof.AdviceInformed
 import all AuthzProof.EffectOf
+import all AuthzProof.HiddenRow
 import all AuthzProof.GuardsEnforced
 import all AuthzProof.ReleasedSchedule
 import all AuthzProof.ReleasedHistory

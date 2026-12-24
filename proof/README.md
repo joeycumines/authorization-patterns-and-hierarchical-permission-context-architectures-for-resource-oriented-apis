@@ -131,6 +131,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
+| `Pending::resume` on a row the caller may not see | §4.3 | `Enforcement.unseen_row`: where some requirement keeps absence from the caller, a missing row, a row outside the addressed collection and a row that refuses the caller all give the same step. `Enforcement.refused_row` says so of an upsert. See [what the theorems assume](#what-the-theorems-assume) | `HiddenRow` | `ServerFlowCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
 | `Pin::authorize_with_aliases`, then `Pending::resume` to a release | §4.3 | `Released.release_proven`: a call is released only when each permission its method declares for that request was granted, on the rules alone or on evidence given for this call, and so was each guard and each name to be listed. `Released.life_proven` says the same of every call in a service's life, under the policy current when it arrived. `PlanRequires.plan_requires` is the step from a declared permission to a check. See [what the theorems assume](#what-the-theorems-assume) | `ReleasedCall`, `ReleasedRun`, `PlanRequires` | `ServerFlowCheck`, `SuiteReadCheck`, `PartialBatchCheck` |
 | `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. The method must have a writer; see [what the theorems assume](#what-the-theorems-assume) | `GuardsEnforced` | `WellKnownCheck` |
@@ -200,6 +201,11 @@ of all three targets.
   failed. Permissions declared for each request are stated for a batch field that
   is not empty; a batch without a request is never released. When the handler or the
   deployment decides a method's permissions, they say only that the host answered yes.
+- `unseen_row` is about names read as the caller wrote them. The library does not yet
+  keep the same rule everywhere. When a method has two requirements on one resource,
+  the caller can hold the first at the target of an alias, or at the match of a
+  wildcard. The refusal then names the second permission if the target exists and the
+  first if it does not. The spec asks for one answer.
 - `private_unseen` needs answers without an operator notice because of one case. A
   private forbid can take a name from a caller. A grant the caller supplies at that
   name is then hidden, and if no boundary covers it, its permission is withheld above

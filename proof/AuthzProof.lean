@@ -139,6 +139,7 @@ public import AuthzProof.PublicViews
 public import AuthzProof.AdviceComplete
 public import AuthzProof.AdviceInformed
 public import AuthzProof.EffectOf
+public import AuthzProof.HiddenRow
 public import AuthzProof.GuardsEnforced
 public import AuthzProof.ReleasedSchedule
 public import AuthzProof.ReleasedHistory
