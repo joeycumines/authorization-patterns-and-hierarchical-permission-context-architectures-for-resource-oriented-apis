@@ -297,7 +297,7 @@ private theorem decode_truncated_reduce :
 private def repeatedZero (n : Std.Usize) : Slice Std.U8 :=
   let bytes := List.replicate n.val (⟨0, by decide⟩ : Std.U8)
   @Slice.mk Std.U8 bytes (by simpa [bytes] using n.bound)
-    ⟨Skew.build bytes.reverse, rfl, n.val, by simp [bytes]⟩
+    ⟨_, rfl, n.val, by simp [bytes], _, Skew.index_eq _⟩
 
 private def missingTypeMethod : descriptor.Method :=
   { byteMethod with input := Str.ofBytes [78] }

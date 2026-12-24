@@ -258,7 +258,7 @@ private theorem item_field_hit_step (path container : Str) (i : Std.Usize)
     unfold core.slice.Slice.split_at
     rw [dite_eq_left (by simpa [raw.len_val] using st_le)]
     congr 1
-    exact Prod.ext (Slice.val_inj (by rw [Slice.window_val])) (Slice.val_inj (by rw [Slice.window_val, suffix_eq_drop]))
+    exact Prod.ext (Slice.val_inj (by rw [Slice.window_val])) (Slice.val_inj (by rw [Slice.rest_val]))
   let tailSlice : Slice Std.U8 :=
     ⟨raw.val.drop stVal, by rw [List.length_drop]; exact Nat.lt_of_le_of_lt (Nat.sub_le ..) raw.bound⟩
   have tail_live : tailSlice.val.length ≤ Aeneas.Bounded.Capacity.isizeMax := by

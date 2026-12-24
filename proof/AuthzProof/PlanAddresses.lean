@@ -110,7 +110,7 @@ theorem edit_item {its : Vec request.Item} (h : Items G its) (i : Std.Usize) :
   · exfalso
     simp only [Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize, Slice.lookup_eq, Slice.index_usize] at run
     have out : ¬ i.val < (Slice.len its).val := by simpa using lt
-    rw [dite_eq_right out] at run
+    rw [ite_eq_right out] at run
     cases run
 
 /-! ## Where an address comes from -/

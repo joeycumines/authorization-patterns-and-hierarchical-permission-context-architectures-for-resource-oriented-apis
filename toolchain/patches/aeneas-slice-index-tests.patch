@@ -1,0 +1,53 @@
+From f67da2d2aa7547df13dc0c147103de39729b416c Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Thu, 24 Dec 2026 14:02:22 +1000
+Subject: [PATCH] Test borrows made from borrows of a bounded slice
+
+The new reduction regression walks a slice as a parser does: it reads the
+first element and borrows what follows, down to the empty slice, and
+checks every element read and the final borrow. The slice test derives
+split_at from Slice.rest_val.
+---
+ backends/lean/Aeneas/Bounded/Reduction.lean | 15 +++++++++++++++
+ tests/lean/BoundedSlices/Properties.lean    |  2 +-
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/backends/lean/Aeneas/Bounded/Reduction.lean b/backends/lean/Aeneas/Bounded/Reduction.lean
+index 5ef237f4c749e2cf503ac1ecb3dec6f8047c835d..5bc9dbbbe16532c4c64c2d440ecd47c4d59f6750 100644
+--- a/backends/lean/Aeneas/Bounded/Reduction.lean
++++ b/backends/lean/Aeneas/Bounded/Reduction.lean
+@@ -54,6 +54,21 @@ theorem drained : (build 512 >>= drain 513) =
+     .ok (((List.range 512).reverse.map some) ++ [none], Vec.new Nat) := by
+   exact Eq.refl (build 512 >>= drain 513)
+ 
++-- A parser's cursor: read the first element, then borrow what follows it. Each
++-- borrow is made from the one before, down to the empty slice at the end.
++private def consume : Nat → Slice Nat → Result (List Nat × Slice Nat)
++  | 0, xs => .ok ([], xs)
++  | n + 1, xs => do
++    let x ← xs.index_usize ⟨0, by decide⟩
++    let (_, rest) ← core.slice.Slice.split_at xs ⟨1, by decide⟩
++    let (seen, last) ← consume n rest
++    return (x :: seen, last)
++
++theorem consumed : (build 512 >>= consume 512) = .ok (List.range 512, Vec.new Nat) := by
++  exact Eq.refl (build 512 >>= consume 512)
++
++example : (build 512 >>= consume 513) = .fail .arrayOutOfBounds := rfl
++
+ -- A growing row arena: immediately update each new row, then edit the
+ -- first row without rebuilding all its successors. Check the entire arena.
+ private def rows : Nat → Result (Vec Nat)
+diff --git a/tests/lean/BoundedSlices/Properties.lean b/tests/lean/BoundedSlices/Properties.lean
+index 53d1cbd43d8cedca6b256b29abb92f768e2fa6f5..f9e6e01724e2fd0ecdea39b9656ab1073aea1928 100644
+--- a/tests/lean/BoundedSlices/Properties.lean
++++ b/tests/lean/BoundedSlices/Properties.lean
+@@ -33,7 +33,7 @@ private theorem split_at_exact (xs : Slice Std.U8) (n : Std.Usize)
+     ∃ left right, core.slice.Slice.split_at xs n = .ok (left, right) ∧
+       left.val = xs.val.take n.val ∧ right.val = xs.val.drop n.val := by
+   rw [core.slice.Slice.split_at, dite_eq_left (by simpa using fits)]
+-  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
++  exact ⟨_, _, rfl, rfl, Slice.rest_val ..⟩
+ 
+ theorem take_split (xs : Slice Std.U8) (n : Std.Usize) (fits : n.val ≤ xs.val.length) :
+     ∃ left right, take xs n = .ok (.Ok (left, right)) ∧

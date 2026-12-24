@@ -100,7 +100,7 @@ private theorem split_at (input : Slice Std.U8) (n : Std.Usize) (h : n.val ≤ i
     ∃ front rest, core.slice.Slice.split_at input n = .ok (front, rest) ∧
       front.val = input.val.take n.val ∧ rest.val = input.val.drop n.val := by
   rw [core.slice.Slice.split_at, dite_eq_left (show n.val ≤ input.len.val by simpa using h)]
-  exact ⟨_, _, rfl, rfl, suffix_eq_drop _ _⟩
+  exact ⟨_, _, rfl, rfl, by simp⟩
 
 private theorem room (input : Slice Std.U8) (a b : Std.Usize)
     (h : b.val ≤ (input.val.drop a.val).length) (ha : a.val ≤ input.val.length) :

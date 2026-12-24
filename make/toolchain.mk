@@ -28,7 +28,8 @@ OPAM_REPOSITORY_URL ?= git+https://github.com/ocaml/opam-repository.git\#75ac149
 PATCHES_DIR ?= $(PROJECT_ROOT)/toolchain/patches
 AENEAS_PATCH_BASE ?= ab0f2177190919e93e9ad19ede397c239ab229eb
 AENEAS_PATCHES ?= aeneas-a0bd042e-lean-bounded aeneas-reduction-scale \
-	aeneas-stack-reduction aeneas-bounded-collections aeneas-skew-push
+	aeneas-stack-reduction aeneas-bounded-collections aeneas-skew-push \
+	aeneas-slice-index aeneas-slice-index-tests
 CHARON_PATCH_BASE ?= a6031c2cc17e5e9612bcaa7257c715e2d3d49a61
 CHARON_PATCHES ?= charon-e9543fedb-borrowed-arrays
 TOOLCHAIN_PATCH_FILES := $(patsubst %,$(PATCHES_DIR)/%.patch,$(CHARON_PATCHES) $(AENEAS_PATCHES))
@@ -80,7 +81,7 @@ toolchain.aeneas: toolchain.ocaml toolchain.links ## Rebuild pinned Aeneas from 
 
 .PHONY: toolchain.submodules toolchain.links toolchain.rust toolchain.ocaml
 toolchain.submodules: ## Check out the translators at their pinned gitlinks.
-	git -C "$(PROJECT_ROOT)" submodule update --init --recursive
+	git -C "$(PROJECT_ROOT)" submodule update --init --recursive -- "$(TOOLCHAIN_AENEAS_DIR)" "$(TOOLCHAIN_CHARON_DIR)"
 
 toolchain.links: ## Point Aeneas at the pinned Charon checkout.
 	@test -e "$(TOOLCHAIN_AENEAS_DIR)/charon" || ln -s ../charon "$(TOOLCHAIN_AENEAS_DIR)/charon"

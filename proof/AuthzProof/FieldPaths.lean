@@ -62,7 +62,7 @@ theorem split_bytes (bytes : Slice Std.U8) (n : Std.Usize) (le : n.val ≤ bytes
     ∃ a b, core.slice.Slice.split_at bytes n = .ok (a,b) ∧
       a.val = bytes.val.take n.val ∧ b.val = bytes.val.drop n.val := by
   rw [core.slice.Slice.split_at,dite_eq_left (by simpa using le)]
-  exact ⟨_,_,rfl,rfl,suffix_eq_drop ..⟩
+  exact ⟨_,_,rfl,rfl,by simp⟩
 
 def Marked (bs : PathBytes) := 2 ≤ bs.length ∧ Brackets bs (bs.length - 2)
 

@@ -1,0 +1,361 @@
+From 8d633af519860829d5dc86e7e1dc938244cc23db Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Thu, 24 Dec 2026 13:45:16 +1000
+Subject: [PATCH] Let bounded slices carry an index of their own elements
+
+Reading an immutable slice walked its list from the front, sharing the
+walk through a chain of tails. The chain is linear only while a kernel
+remembers every step, so a loop that reads one long input kept a cached
+reduction for each offset, and a borrow of the rest of the input kept
+the whole input before it.
+
+A slice now also carries the skew index of its list, first element
+newest. Reading an element takes a logarithmic walk, and split_at drops
+elements from that index a branch at a time and derives the list of the
+right half from it. Slice.fromIndex evaluates its index and length
+before it stores them. Kept as computations, they held the vector they
+came from and through it every earlier version of that vector.
+
+Skew.skip, spread and index are recursor definitions with compiled
+twins. skip_build, spread_build and index_eq state what they compute.
+No library function changes its result.
+---
+ .../lean/Aeneas/Bounded/CollectionLaws.lean   |   3 +-
+ backends/lean/Aeneas/Bounded/Collections.lean |  57 ++++---
+ backends/lean/Aeneas/Bounded/Skew.lean        | 147 ++++++++++++++++++
+ backends/lean/Aeneas/Bounded/Slice.lean       |  16 +-
+ backends/lean/Aeneas/Bounded/StringLaws.lean  |   4 +-
+ 5 files changed, 195 insertions(+), 32 deletions(-)
+
+diff --git a/backends/lean/Aeneas/Bounded/CollectionLaws.lean b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+index 78ad79ed65b7a06d87b93d4af808bdbcbc11d4e5..377f0df8577415b45f9b2c5330406aa87c1d8b26 100644
+--- a/backends/lean/Aeneas/Bounded/CollectionLaws.lean
++++ b/backends/lean/Aeneas/Bounded/CollectionLaws.lean
+@@ -81,8 +81,7 @@ theorem index_usize_eq_fail_iff {s : Slice α} {i : Std.Usize} {e : Error} :
+ 
+ theorem index_usize_ne_exhausted (s : Slice α) (i : Std.Usize) :
+     s.index_usize i ≠ .exhausted := by
+-  unfold index_usize
+-  split <;> intro h <;> cases h
++  by_cases h : i.val < s.val.length <;> simp [index_usize, h]
+ 
+ theorem index_mut_usize_of_lt (s : Slice α) (i : Std.Usize) (h : i.val < s.val.length) :
+     s.index_mut_usize i = .ok (s.val[i.val], s.set i) := by
+diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
+index e484f7cdcf64b5f265297bd41eaea75e3196caf2..ddf002a0a7ee1f7f56486f6fcdeebbba4c67edd6 100644
+--- a/backends/lean/Aeneas/Bounded/Collections.lean
++++ b/backends/lean/Aeneas/Bounded/Collections.lean
+@@ -37,17 +37,6 @@ def core.option.Option.clone (inst : core.clone.Clone α) (x : Option α) : Resu
+   | none => .ok none
+   | some y => do return some (← inst.clone y)
+ 
+-/-- Successive splits at increasing offsets share the reductions of earlier
+-    suffixes. Keep the list fixed in the recursive call. -/
+-def suffix (xs : List α) : Nat → List α
+-  | 0 => xs
+-  | n + 1 => (suffix xs n).tail
+-
+-@[simp] theorem suffix_eq_drop (xs : List α) (n : Nat) : suffix xs n = xs.drop n := by
+-  induction n with
+-  | zero => rfl
+-  | succ n ih => rw [suffix, ih, List.tail_drop]
+-
+ /-- Canonical metadata for live storage. In particular, observing the length
+ between two pushes must not force the forward list at every intermediate
+ version. The instance argument keeps list literals usable. -/
+@@ -56,14 +45,18 @@ class ReverseView (xs : List α) where
+   correct : blocks = Skew.build xs.reverse
+   count : Nat
+   length : count = xs.length
++  /-- The index of the list itself: here the first element is the newest one. A borrow of the rest
++      of a slice drops the elements before it from this index, without a walk from the front. -/
++  ahead : Skew.Blocks α
++  leads : ahead = Skew.build xs
+ deriving DecidableEq, Repr
+ 
+-instance (xs : List α) : ReverseView xs := ⟨_, rfl, _, rfl⟩
++instance (xs : List α) : ReverseView xs := ⟨_, rfl, _, rfl, _, Skew.index_eq xs⟩
+ 
+ instance (xs : List α) : Subsingleton (ReverseView xs) where
+   allEq a b := by
+-    rcases a with ⟨_, rfl, _, rfl⟩
+-    rcases b with ⟨_, rfl, _, rfl⟩
++    rcases a with ⟨_, rfl, _, rfl, _, rfl⟩
++    rcases b with ⟨_, rfl, _, rfl, _, rfl⟩
+     rfl
+ 
+ /-- A logical view of live elements, not a promise that every such list
+@@ -76,17 +69,29 @@ structure Slice (α : Type u) where
+ deriving DecidableEq, Repr
+ 
+ /-- Materialize the forward list only for a consumer that needs it. In
+-particular, the proof argument `live` does not compute the new elements. -/
++particular, the proof argument `live` does not compute the new elements. The index and the length
++are evaluated first: stored as computations, they would keep the vector they were computed from,
++and with it every earlier one. -/
+ def Slice.fromIndex (ts : Skew.Blocks α) (n : Nat) {live : List α}
+     (eq : ts = Skew.build live.reverse) (len : n = live.length)
+     (h : n < UScalarTy.Usize.size) : Slice α :=
+-  @Slice.mk α (Skew.unpack ts).reverse (by simpa [eq, ← len] using h)
+-    ⟨ts, by simp [eq], n, by simp [eq, len]⟩
++  match ts, n, eq, len, h with
++  | [], 0, eq, len, h => make [] 0 eq len h
++  | [], n + 1, eq, len, h => make [] n.succ eq len h
++  | t :: ts, 0, eq, len, h => make (t :: ts) 0 eq len h
++  | t :: ts, n + 1, eq, len, h => make (t :: ts) n.succ eq len h
++where
++  make (ts : Skew.Blocks α) (n : Nat) {live : List α} (eq : ts = Skew.build live.reverse)
++      (len : n = live.length) (h : n < UScalarTy.Usize.size) : Slice α :=
++    @Slice.mk α (Skew.unpack ts).reverse (by simpa [eq, ← len] using h)
++      ⟨ts, by simp [eq], n, by simp [eq, len], _, Skew.index_eq _⟩
+ 
+ @[simp] theorem Slice.fromIndex_val (ts : Skew.Blocks α) (n : Nat) {live : List α}
+     (eq : ts = Skew.build live.reverse) (len h) :
+     (Slice.fromIndex ts n eq len h).val = live := by
+-  simp [Slice.fromIndex, eq]
++  have made : (fromIndex.make ts n eq len h).val = live := by simp [fromIndex.make, eq]
++  refine Eq.trans (congrArg Slice.val ?_) made
++  cases ts <;> cases n <;> rfl
+ 
+ @[simp] theorem Slice.view_blocks (s : Slice α) : s.view.blocks = Skew.build s.val.reverse :=
+   s.view.correct
+@@ -94,20 +99,22 @@ def Slice.fromIndex (ts : Skew.Blocks α) (n : Nat) {live : List α}
+ @[simp] theorem Slice.view_count (s : Slice α) : s.view.count = s.val.length :=
+   s.view.length
+ 
++@[simp] theorem Slice.view_ahead (s : Slice α) : s.view.ahead = Skew.build s.val :=
++  s.view.leads
++
+ def Slice.len (xs : Slice α) : Std.Usize := ⟨xs.view.count, by simpa using xs.bound⟩
+ 
+ @[simp] theorem Slice.len_val (s : Slice α) : s.len.val = s.val.length := s.view.length
+ 
+ def Slice.index_usize (xs : Slice α) (i : Std.Usize) : Result α :=
+-  if h : i.val < xs.len.val then
+-    .ok ((suffix xs.val i.val).head (by
+-      simp only [suffix_eq_drop, ne_eq, List.drop_eq_nil_iff]
+-      exact Nat.not_le_of_lt (xs.len_val ▸ h)))
++  if i.val < xs.len.val then
++    match Skew.get xs.view.ahead i.val with
++    | some x => .ok x
++    | none => .fail .arrayOutOfBounds
+   else .fail .arrayOutOfBounds
+ 
+-/-- Scalar indexing of a vector and mutable indexing use the persistent
+-view. Immutable subslices use `suffix` above: successive offsets then
+-share the same input, even when the borrow extends to the frame end. -/
++/-- Scalar indexing of a vector and mutable indexing use the index that a push extends. Borrowed
++slices use the one above, which a borrow of the rest of a slice carries along. -/
+ def Slice.lookup (xs : Slice α) (i : Std.Usize) : Result α :=
+   if i.val < xs.len.val then
+     match Skew.get xs.view.blocks (xs.len.val - 1 - i.val) with
+diff --git a/backends/lean/Aeneas/Bounded/Skew.lean b/backends/lean/Aeneas/Bounded/Skew.lean
+index 1a3fde414727da2a61d2bfc079e894db6d36facf..236d9087abaca522774e3b2c572b1abec5c6c577 100644
+--- a/backends/lean/Aeneas/Bounded/Skew.lean
++++ b/backends/lean/Aeneas/Bounded/Skew.lean
+@@ -162,4 +162,151 @@ theorem set_push_succ (x y : α) (ts : Blocks α) (i : Nat) :
+   | cons a xs ih =>
+     cases i <;> simp [build, set_push_zero, set_push_succ, ih]
+ 
++/-! ## Dropping from the front
++
++An index of a list whose first element is the newest one. Dropping elements then leaves the
++canonical index of the rest: undoing pushes, but a whole branch at a time. -/
++
++noncomputable def Block.skip (t : Block α) : Nat → Blocks α → Blocks α :=
++  Block.rec (fun x i ts => match i with | 0 => .leaf x :: ts | _ + 1 => ts)
++    (fun h x l r left right i ts => match i with
++      | 0 => .node h x l r :: ts
++      | i + 1 => if i < h then left i (r :: ts) else right (Nat.sub i h) ts) t
++
++noncomputable def skip (ts : Blocks α) : Nat → Blocks α :=
++  List.rec (fun _ => []) (fun t ts next i =>
++    if i < t.size then t.skip i ts else next (Nat.sub i t.size)) ts
++
++theorem skip_cons (t : Block α) (ts : Blocks α) (i : Nat) :
++    skip (t :: ts) i = if i < t.size then t.skip i ts else skip ts (i - t.size) := rfl
++
++theorem Block.skip_node (h : Nat) (x : α) (l r : Block α) (i : Nat) (ts : Blocks α) :
++    (Block.node h x l r).skip (i + 1) ts = if i < h then l.skip i (r :: ts) else r.skip (i - h) ts :=
++  rfl
++
++theorem skip_zero (ts : Blocks α) : skip ts 0 = ts := by
++  cases ts with
++  | nil => rfl
++  | cons t ts => cases t <;> rfl
++
++theorem skip_push (x : α) (ts : Blocks α) (i : Nat) : skip (push x ts) (i + 1) = skip ts i := by
++  match ts with
++  | [] | [_] => rfl
++  | l :: r :: ts =>
++    by_cases same : l.size = r.size
++    · rw [push, ite_eq_left same]
++      simp only [skip_cons, size_node, Block.skip_node, Nat.succ_lt_succ_iff, same]
++      by_cases a : i < r.size
++      · simp [a, show i < r.size + r.size by omega]
++      · by_cases b : i - r.size < r.size
++        · simp [a, b, show i < r.size + r.size by omega]
++        · simp [a, b, show ¬ i < r.size + r.size by omega,
++            show i - (r.size + r.size) = i - r.size - r.size by omega]
++    · rw [push, ite_eq_right same]
++      rfl
++
++@[simp] theorem skip_build (xs : List α) (i : Nat) : skip (build xs) i = build (xs.drop i) := by
++  induction xs generalizing i with
++  | nil => cases i <;> rfl
++  | cons x xs ih =>
++    cases i with
++    | zero => rw [skip_zero, List.drop_zero]
++    | succ i => rw [build, skip_push, ih, List.drop_succ_cons]
++
++def Block.dropped : Block α → Nat → Blocks α → Blocks α
++  | .leaf x, 0, ts => .leaf x :: ts
++  | .leaf _, _ + 1, ts => ts
++  | .node h x l r, 0, ts => .node h x l r :: ts
++  | .node h _ l r, i + 1, ts => if i < h then l.dropped i (r :: ts) else r.dropped (i - h) ts
++
++@[csimp] theorem Block.skip_eq_dropped : @Block.skip = @Block.dropped := by
++  funext α t i ts
++  induction t generalizing i ts with
++  | leaf x => cases i <;> rfl
++  | node h x l r left right =>
++    cases i with
++    | zero => rfl
++    | succ i => rw [Block.skip_node, left, right, Block.dropped]
++
++def dropped : Blocks α → Nat → Blocks α
++  | [], _ => []
++  | t :: ts, i => if i < t.size then t.dropped i ts else dropped ts (i - t.size)
++
++@[csimp] theorem skip_eq_dropped : @skip = @dropped := by
++  funext α ts i
++  induction ts generalizing i with
++  | nil => rfl
++  | cons t ts ih => rw [skip_cons, ih, Block.skip_eq_dropped, dropped]
++
++/-- Front to back, one element at a time. -/
++noncomputable def Block.spread (t : Block α) : List α → List α :=
++  Block.rec (fun x rest => x :: rest) (fun _ x _ _ left right rest => x :: left (right rest)) t
++
++noncomputable def spread (ts : Blocks α) : List α := List.rec [] (fun t _ rest => t.spread rest) ts
++
++@[csimp] theorem Block.spread_eq_emit : @Block.spread = @Block.emit := by
++  funext α t rest
++  induction t generalizing rest with
++  | leaf x => rfl
++  | node h x l r left right =>
++    change x :: l.spread (r.spread rest) = _
++    rw [left, right, Block.emit]
++
++@[csimp] theorem spread_eq_unpack : @spread = @unpack := by
++  funext α ts
++  induction ts with
++  | nil => rfl
++  | cons t ts ih =>
++    change t.spread (spread ts) = _
++    rw [ih, Block.spread_eq_emit, unpack]
++
++@[simp] theorem spread_build (xs : List α) : spread (build xs) = xs := by
++  rw [spread_eq_unpack, unpack_build]
++
++noncomputable def reverse (xs : List α) : List α → List α :=
++  List.rec (fun rest => rest) (fun x _ next rest => next (x :: rest)) xs
++
++@[csimp] theorem reverse_eq_reverseAux : @reverse = @List.reverseAux := by
++  funext α xs rest
++  induction xs generalizing rest with
++  | nil => rfl
++  | cons x xs ih => exact ih _
++
++/-- Push each element in turn, evaluating the index before the next. -/
++noncomputable def pushAll (xs : List α) : Blocks α → Blocks α :=
++  List.rec (fun ts => ts) (fun x _ next ts => match push x ts with
++    | [] => next []
++    | t :: ts => next (t :: ts)) xs
++
++theorem pushAll_cons (x : α) (xs : List α) (ts : Blocks α) :
++    pushAll (x :: xs) ts = pushAll xs (push x ts) := by
++  change (match push x ts with | [] => pushAll xs [] | t :: ts => pushAll xs (t :: ts)) = _
++  split <;> simp only [*]
++
++def pushEach : List α → Blocks α → Blocks α
++  | [], ts => ts
++  | x :: xs, ts => pushEach xs (push x ts)
++
++@[csimp] theorem pushAll_eq_pushEach : @pushAll = @pushEach := by
++  funext α xs ts
++  induction xs generalizing ts with
++  | nil => rfl
++  | cons x xs ih => rw [pushAll_cons, ih]; rfl
++
++theorem pushAll_build (xs ys : List α) :
++    pushAll xs (build ys) = build (xs.reverse ++ ys) := by
++  induction xs generalizing ys with
++  | nil => rfl
++  | cons x xs ih => rw [pushAll_cons, ← build, ih]; simp
++
++/-- `build`, from the last element to the first. -/
++noncomputable def index (xs : List α) : Blocks α := pushAll (reverse xs []) []
++
++@[csimp] theorem index_eq_build : @index = @build := by
++  funext α xs
++  rw [index, reverse_eq_reverseAux]
++  exact (pushAll_build _ []).trans (by simp)
++
++theorem index_eq (xs : List α) : index xs = build xs := by rw [index_eq_build]
++
+ end Aeneas.Bounded.Skew
+diff --git a/backends/lean/Aeneas/Bounded/Slice.lean b/backends/lean/Aeneas/Bounded/Slice.lean
+index 1043115fd51ab3270fd1138ea7e6b87d5d46d24b..7c10904bb7013528ef280b4fc6179af0f5c83105 100644
+--- a/backends/lean/Aeneas/Bounded/Slice.lean
++++ b/backends/lean/Aeneas/Bounded/Slice.lean
+@@ -10,17 +10,27 @@ def core.slice.Slice.is_empty (xs : Slice α) : Result Bool := .ok xs.val.isEmpt
+ does not force `take` or the suffix. -/
+ def Slice.window (xs : List α) (n : Nat) (eq : n = xs.length)
+     (h : n < UScalarTy.Usize.size) : Slice α :=
+-  @Slice.mk α xs (eq ▸ h) ⟨_, rfl, n, eq⟩
++  @Slice.mk α xs (eq ▸ h) ⟨_, rfl, n, eq, _, Skew.index_eq xs⟩
+ 
+ @[simp] theorem Slice.window_val (xs : List α) (n eq h) :
+     (Slice.window xs n eq h).val = xs := rfl
+ 
++/-- A borrow that reaches the end of a slice, given by the index of its elements. -/
++def Slice.rest (ts : Skew.Blocks α) (n : Nat) {live : List α} (leads : ts = Skew.build live)
++    (eq : n = live.length) (h : n < UScalarTy.Usize.size) : Slice α :=
++  @Slice.mk α (Skew.spread ts) (by simpa [leads, ← eq] using h)
++    ⟨_, rfl, n, by simp [leads, eq], ts, by simp [leads]⟩
++
++@[simp] theorem Slice.rest_val (ts : Skew.Blocks α) (n : Nat) {live : List α}
++    (leads : ts = Skew.build live) (eq h) : (Slice.rest ts n leads eq h).val = live := by
++  simp [Slice.rest, leads]
++
+ def core.slice.Slice.split_at (xs : Slice α) (i : Std.Usize) : Result (Slice α × Slice α) :=
+   if h : i.val ≤ xs.len.val then
+     .ok (Slice.window (xs.val.take i.val) i.val (by
+             rw [List.length_take, Nat.min_eq_left (xs.len_val ▸ h)]) i.bound,
+-         Slice.window (suffix xs.val i.val) (xs.len.val - i.val) (by simp)
+-            (Nat.lt_of_le_of_lt (Nat.sub_le _ _) xs.len.bound))
++         Slice.rest (Skew.skip xs.view.ahead i.val) (xs.len.val - i.val) (live := xs.val.drop i.val)
++            (by simp) (by simp) (Nat.lt_of_le_of_lt (Nat.sub_le _ _) xs.len.bound))
+   else .fail .arrayOutOfBounds
+ 
+ theorem split_at_spec (xs : Slice α) (i : Std.Usize) (h : i.val ≤ xs.val.length) :
+diff --git a/backends/lean/Aeneas/Bounded/StringLaws.lean b/backends/lean/Aeneas/Bounded/StringLaws.lean
+index 20e4e3d0a9f862264520a9125fa8b01708a2cc0e..da7ba761469f30fe4106b08b0700e4dd8de4beef 100644
+--- a/backends/lean/Aeneas/Bounded/StringLaws.lean
++++ b/backends/lean/Aeneas/Bounded/StringLaws.lean
+@@ -251,12 +251,12 @@ theorem core.str.Str.split_spec (s : Str) (i : Std.Usize) (valid : Utf8Valid s.b
+   by_cases fit : i.val ≤ s.bytes.len.val
+   · rw [dite_eq_left fit]
+     rw [Slice.len_val] at fit
+-    simp only [Slice.window_val, suffix_eq_drop]
++    simp only [Slice.rest_val]
+     split
+     · rename_i bad
+       exact .inr ⟨fun h => Bool.eq_false_iff.mp h.2 bad, rfl⟩
+     · rename_i good
+-      exact .inl ⟨⟨fit, Bool.eq_false_iff.mpr good⟩, _, _, rfl, rfl, rfl⟩
++      exact .inl ⟨⟨fit, Bool.eq_false_iff.mpr good⟩, _, _, rfl, rfl, by simp⟩
+   · rw [dite_eq_right fit]
+     rw [Slice.len_val] at fit
+     exact .inr ⟨fun h => fit h.1, rfl⟩
