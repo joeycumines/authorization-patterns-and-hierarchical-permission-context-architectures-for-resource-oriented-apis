@@ -25,7 +25,7 @@ KERNELS ?= standard evaluator
 # Evaluates closed terms in a call-by-need machine instead of substituting.
 KERNEL_DIR.evaluator ?= $(PROJECT_ROOT)/toolchain/lean4
 KERNEL_BASE.evaluator ?= 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9
-KERNEL_PATCHES.evaluator ?= lean4-closed-evaluator
+KERNEL_PATCHES.evaluator ?= lean4-closed-evaluator lean4-closed-evaluator-sharing
 
 KERNEL_CMAKE ?= cmake
 KERNEL_CMAKE_FLAGS ?=

@@ -1,0 +1,340 @@
+From 571b63258f7209a1fafe6de8ddc28f59424f629f Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Thu, 24 Dec 2026 15:41:20 +1000
+Subject: [PATCH] fix: bound the closed evaluator on shared terms and reject
+ loose variables
+
+Comparing two values visited a shared part once for every path to it, so
+equal trees of depth 200 never finished, and the steps of a comparison
+were not counted against `maxHeartbeats`. A pair of shared cells that was
+found equal is now remembered until the comparison ends, and every goal
+counts as a step.
+
+A shared subterm with variables is evaluated for each of its uses. A body
+with more than 2 ^ 20 terms, counted that way, is left to the ordinary
+algorithm, whose cache finds shared terms.
+
+`Kernel.isDefEq` accepts terms with loose bound variables, for which the
+machine has no value. It crashed and now leaves them to the ordinary
+algorithm. A definition that unfolds to a constructor application is left
+to it too, so that `rfl` proofs about its fields do not evaluate them.
+
+The test `wrong` was decided without the evaluator. It now reaches it.
+---
+ src/kernel/closed_evaluator.cpp       | 74 +++++++++++++++++++++++----
+ src/kernel/type_checker.cpp           | 36 ++++++++++++-
+ src/kernel/type_checker.h             |  1 +
+ tests/elab/kernelClosedEvaluator.lean | 45 +++++++++++++++-
+ 4 files changed, 143 insertions(+), 13 deletions(-)
+
+diff --git a/src/kernel/closed_evaluator.cpp b/src/kernel/closed_evaluator.cpp
+index 2b1d58b1b85c28f54f62d9469cf9039037da853c..20bf83b4f917c82881f45e982387238efb63b4c9 100644
+--- a/src/kernel/closed_evaluator.cpp
++++ b/src/kernel/closed_evaluator.cpp
+@@ -96,6 +96,9 @@ struct node {
+     int                   m_slot   = 0;
+     unsigned              m_idx    = 0;
+     unsigned              m_arity  = 0;
++    /* Closures only: the number of terms in the body, where a shared term counts for each use and a
++       closed term counts once. */
++    uint64_t              m_weight = 1;
+     cell *                m_static = nullptr;
+     constant *            m_const  = nullptr;
+     /* Body, applied head or projected structure. */
+@@ -143,6 +146,9 @@ struct cell {
+ 
+ constexpr uint32_t max_refs = std::numeric_limits<uint32_t>::max();
+ constexpr uint64_t max_nat  = static_cast<uint64_t>(1) << 63;
++/* Every use of a shared term with variables is evaluated on its own. Bodies with more terms than this are
++   left to the ordinary algorithm, whose cache finds shared terms. */
++constexpr uint64_t max_weight = static_cast<uint64_t>(1) << 20;
+ 
+ enum class frame_kind : uint8_t { Update, Proj, Recursor, Nat, Quot };
+ 
+@@ -173,6 +179,7 @@ struct scope {
+     node *             m_closure;
+     std::vector<int>   m_slots;
+     unsigned           m_nlocals = 0;
++    uint64_t           m_weight  = 0;
+ };
+ }
+ 
+@@ -221,6 +228,7 @@ class closed_evaluator::imp {
+ 
+     std::vector<goal>                     m_goals;
+     std::unordered_map<cell *, std::unordered_set<cell *>> m_equal;
++    std::vector<std::pair<cell *, cell *>> m_pinned;
+ 
+     // ----- memory
+ 
+@@ -401,7 +409,10 @@ class closed_evaluator::imp {
+                     e = skip_mdata(binding_body(e));
+                 }
+             }
+-            n->m_fn = translate(e, s);
++            n->m_fn     = translate(e, s);
++            n->m_weight = s.m_weight;
++            if (n->m_weight > max_weight)
++                throw blocked();
+         }
+         /* Evaluation never looks at binder domains, `let` types and skipped proofs, so a closure does
+            not hold on to the variables that occur only there. `read_back` cannot do without them. It
+@@ -497,6 +508,7 @@ class closed_evaluator::imp {
+     /* Translate a term that is stored, not evaluated now. */
+     node * translate_arg(expr const & e0, scope & s) {
+         check_system("kernel evaluator");
++        s.m_weight++;
+         expr const & e = skip_mdata(e0);
+         if (is_bvar(e)) {
+             node * n  = mk_node(node_kind::Local, e);
+@@ -515,6 +527,7 @@ class closed_evaluator::imp {
+         node * n = &m_nodes.back();
+         for (unsigned i : n->m_vars)
+             n->m_captured.push_back(slot_of(s, i));
++        s.m_weight += n->m_weight;
+         return n;
+     }
+ 
+@@ -1190,25 +1203,50 @@ class closed_evaluator::imp {
+         return it != m_equal.end() && it->second.count(b);
+     }
+ 
++    /* Whether `a` and `b` are the same closed term, so that there is nothing to evaluate. */
++    static bool same_term(cell * a, cell * b) {
++        a = target(a);
++        b = target(b);
++        if (a == b)
++            return true;
++        if (a->m_kind != b->m_kind || a->m_size != 0 || b->m_size != 0 ||
++            (a->m_kind != cell_kind::Thunk && a->m_kind != cell_kind::Lambda && a->m_kind != cell_kind::Type))
++            return false;
++        expr const & e = a->m_node->m_expr;
++        return !has_loose_bvars(e) && e == b->m_node->m_expr;
++    }
++
+     /* Whether `a` and `b` are equal. Consumes a reference to each. `m_goals` holds the pairs that
+        remain. A goal between arguments of the same constructor is a pair of terms of the same type
+-       once the goals before it hold, so proofs need not be compared. */
++       once the goals before it hold, so proofs need not be compared.
++
++       `m_equal` holds the pairs that were found equal. A pair of cells that can be released is held in
++       `m_pinned` until the comparison ends. Neither of them can stand for the other: a part of `a` may
++       be a closure that refers to `b`, and `a` would then contain itself. */
+     lbool compare(cell * a, cell * b) {
+         scope_rec_depth guard; // `check_k` calls this function during evaluation
+         check_system("kernel evaluator");
+-        size_t const floor = m_goals.size();
++        size_t const floor  = m_goals.size();
++        size_t const pinned = m_pinned.size();
+         m_goals.push_back(goal{a, b, false});
+         while (m_goals.size() > floor) {
++            if (++m_steps == 1 << 12)
++                poll();
+             goal const g = m_goals.back();
+             m_goals.pop_back();
+             a = g.m_fst;
+             b = g.m_snd;
++            bool const kept = a->m_refs == max_refs && b->m_refs == max_refs;
+             if (g.m_proved) {
+-                m_equal[a].insert(b);
++                if (m_equal[a].insert(b).second && !kept) {
++                    m_pinned.emplace_back(a, b);
++                } else {
++                    drop(a);
++                    drop(b);
++                }
+                 continue;
+             }
+-            bool const kept = a->m_refs == max_refs && b->m_refs == max_refs;
+-            if (target(a) == target(b) || (kept && known_equal(a, b))) {
++            if (same_term(a, b) || known_equal(a, b) || known_equal(target(a), target(b))) {
+                 drop(a);
+                 drop(b);
+                 continue;
+@@ -1236,6 +1274,9 @@ class closed_evaluator::imp {
+                     r = l_false;
+                 } else if (a->m_const == b->m_const || m_tc->is_def_eq(a->m_const->m_expr, b->m_const->m_expr)) {
+                     std::vector<bool> const & proof = proofs(a->m_const);
++                    /* Values share their parts, so the same pair can come up again and again. */
++                    if (!kept && a->m_refs > 1 && b->m_refs > 1)
++                        m_goals.push_back(goal{share(a), share(b), true});
+                     for (unsigned i = a->m_size; i > 0; i--)
+                         if (!proof[i - 1])
+                             m_goals.push_back(goal{share(field(a->m_args[i - 1])), share(field(b->m_args[i - 1])), false});
+@@ -1248,18 +1289,31 @@ class closed_evaluator::imp {
+             drop(b);
+             if (r != l_true) {
+                 while (m_goals.size() > floor) {
+-                    if (!m_goals.back().m_proved) {
+-                        drop(m_goals.back().m_fst);
+-                        drop(m_goals.back().m_snd);
+-                    }
++                    drop(m_goals.back().m_fst);
++                    drop(m_goals.back().m_snd);
+                     m_goals.pop_back();
+                 }
++                unpin(pinned);
+                 return r;
+             }
+         }
++        unpin(pinned);
+         return l_true;
+     }
+ 
++    void unpin(size_t floor) {
++        while (m_pinned.size() > floor) {
++            auto [a, b] = m_pinned.back();
++            m_pinned.pop_back();
++            auto it = m_equal.find(a);
++            it->second.erase(b);
++            if (it->second.empty())
++                m_equal.erase(it);
++            drop(a);
++            drop(b);
++        }
++    }
++
+     /* The term a cell stands for. */
+     expr read_back(cell * c) {
+         std::unordered_map<cell *, expr> cache;
+diff --git a/src/kernel/type_checker.cpp b/src/kernel/type_checker.cpp
+index d6f4e691d5cdbc36127867deda18348d386e8305..75b21ab139667884059c0bf9939759c1d6e71596 100644
+--- a/src/kernel/type_checker.cpp
++++ b/src/kernel/type_checker.cpp
+@@ -1149,11 +1149,43 @@ bool type_checker::is_value(expr const & e) const {
+     return get_app_num_args(e) == val.get_nparams() + val.get_nfields();
+ }
+ 
++/* Return `true` if unfolding the definitions at the head of `e` is enough to reach a value. Both sides are
++   values then, and arguments that agree are never evaluated. */
++bool type_checker::unfolds_to_value(expr const & e) const {
++    expr b = e;
++    /* An unsafe definition can unfold to itself. */
++    for (unsigned i = 0; i < 16; i++) {
++        expr const & f = get_app_fn(b);
++        if (!is_constant(f))
++            return false;
++        optional<constant_info> info = env().find(const_name(f));
++        if (!info || !info->is_definition())
++            return false;
++        unsigned nargs = get_app_num_args(b);
++        expr v = info->get_value();
++        while (true) {
++            if (is_mdata(v))
++                v = expr(mdata_expr(v));
++            else if (is_lambda(v) && nargs > 0) {
++                v = expr(binding_body(v));
++                nargs--;
++            } else
++                break;
++        }
++        if (nargs > 0)
++            return false;
++        if (is_value(v))
++            return true;
++        b = v;
++    }
++    return false;
++}
++
+ /* If only one side is a value, the other one has to be reduced to a value whatever its definitions are,
+    so nothing is gained by unfolding them step by step. Evaluate closed terms instead. If both sides are
+    values, the arguments are compared one by one, and evaluation is left to those that need it. */
+ lbool type_checker::is_def_eq_closed(expr const & t, expr const & s) {
+-    if (has_fvar(t) || has_fvar(s) || has_mvar(t) || has_mvar(s))
++    if (has_fvar(t) || has_fvar(s) || has_mvar(t) || has_mvar(s) || has_loose_bvars(t) || has_loose_bvars(s))
+         return l_undef;
+     bool t_value = is_value(t);
+     if (t_value == is_value(s))
+@@ -1162,6 +1194,8 @@ lbool type_checker::is_def_eq_closed(expr const & t, expr const & s) {
+     expr const & e = t_value ? s : t;
+     if (is_string_lit(t_value ? t : s) && is_app(e) && app_fn(e) == *g_string_mk)
+         return l_undef;
++    if (unfolds_to_value(e))
++        return l_undef;
+     if (is_prop(infer_type(t_value ? t : s)))
+         return l_undef;
+     return m_st->m_evaluator.is_def_eq(*this, t, s);
+diff --git a/src/kernel/type_checker.h b/src/kernel/type_checker.h
+index 7f104c5c028680d6ea0d1910b00dd0ee2ed3f3f6..e7cdbed56b0451da4250c2cb86f2c531b7c284a4 100644
+--- a/src/kernel/type_checker.h
++++ b/src/kernel/type_checker.h
+@@ -114,6 +114,7 @@ private:
+     lbool lazy_delta_reduction(expr & t_n, expr & s_n);
+     bool lazy_delta_proj_reduction(expr & t_n, expr & s_n, name const & sname, nat const & idx);
+     bool is_value(expr const & e) const;
++    bool unfolds_to_value(expr const & e) const;
+     lbool is_def_eq_closed(expr const & t, expr const & s);
+     std::vector<bool> get_proof_fields(expr const & constructor, unsigned num_args);
+     static bool is_nat_op(expr const & e, unsigned num_args);
+diff --git a/tests/elab/kernelClosedEvaluator.lean b/tests/elab/kernelClosedEvaluator.lean
+index e266e3543fdac97d7dd582301c4e498e7077225b..68e2e4370a7ffef39cd148283ed093a2763bd6d4 100644
+--- a/tests/elab/kernelClosedEvaluator.lean
++++ b/tests/elab/kernelClosedEvaluator.lean
+@@ -46,6 +46,37 @@ run_meta do
+   let same ← ofExceptKernelException (Kernel.isDefEq (← getEnv) {} (doubled 200) (mkRawNatLit (2 ^ 200)))
+   unless same do throwError "2 ^ 200 expected"
+ 
++/- The same for terms with variables, whose uses are evaluated one by one. -/
++private def doubledIn : Nat → Expr
++  | 0 => .bvar 0
++  | n + 1 => let e := doubledIn n; mkApp2 (mkConst ``Nat.add) e e
++
++run_meta do
++  let t := mkApp (.lam `x (mkConst ``Nat) (doubledIn 60) .default) (mkRawNatLit 1)
++  addDecl <| .thmDecl {
++    name := `sharedVariables, levelParams := [], type := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) t (mkRawNatLit (2 ^ 60)),
++    value := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Nat) (mkRawNatLit (2 ^ 60)) }
++
++/- The same for values. Two trees with `2 ^ 200` leaves are equal if their halves are. -/
++private inductive Tree | leaf | node (l r : Tree)
++private noncomputable def tree (n : Nat) : Tree := Nat.rec .leaf (fun _ t => .node t t) n
++private noncomputable def tree' (n : Nat) : Tree := Nat.rec .leaf (fun _ t => (fun u => .node u u) t) n
++example : tree' 200 = .node (tree 199) (tree 199) := rfl
++
++/- A value can contain a closure that refers to a value equal to it. -/
++private structure Fn where (run : Nat → Nat)
++private def twoFns (n : Nat) : Fn × Fn := let a : Fn := ⟨fun k => k + n⟩; (a, ⟨fun k => a.run k⟩)
++private def fns : Fn × Fn := twoFns 2
++#equal (fun p : Fn × Fn => (p.1, p.1, p.1.run 5)) fns, (fun p : Fn × Fn => (p.2, p.2, 7)) fns
++
++/- Equal terms need no evaluation. -/
++private def slow (n : Nat) : Nat := Nat.rec (motive := fun _ => Nat → Nat) (fun k => k + 1) (fun _ f k => f (f k)) n 0
++private structure Entry where (size : Nat) (total : Nat)
++private def entry : Entry := { size := 2 + 1, total := slow 60 }
++private def entryOf (n : Nat) : Entry := { size := n + 1, total := slow 60 }
++example : entry = { size := 2 + 1, total := slow 60 } := rfl
++example : entryOf 2 = { size := 2 + 1, total := slow 60 } := rfl
++
+ /-! Variables that occur only where evaluation never looks: binder domains, `let` types and proofs. -/
+ 
+ private def T (b : Bool) : Type := Bool.rec Bool Unit b
+@@ -65,9 +96,9 @@ private def inProof (n : Nat) (h : 0 < n) : Unit × (Nat → Fin n) := ((), fun
+ #equal (inProof 5 (by decide)).2, (fun _ : Nat => (⟨0, by decide⟩ : Fin 5))
+ #distinct (inProof 5 (by decide)).2, (fun _ : Nat => (⟨1, by decide⟩ : Fin 5))
+ 
+-private def wrong : Prop := (0, (fst false).2) = (0, (snd false).2)
++private def wrong : Prop := id (0, (fst false).2) = (0, (snd false).2)
+ /-- error: (kernel) declaration type mismatch, 'projections' has type
+-  (0, (fst false).snd) = (0, (fst false).snd)
++  id (0, (fst false).snd) = id (0, (fst false).snd)
+ but it is expected to have type
+   wrong -/
+ #guard_msgs in
+@@ -78,6 +109,16 @@ run_meta do
+     name := `projections, levelParams := [], type := mkConst ``wrong,
+     value := mkApp2 (mkConst ``Eq.refl [1]) type a }
+ 
++/-! The public interface takes any terms. Those with loose bound variables are not evaluated. -/
++
++private def first (n _m : Nat) : Nat := n
++run_meta do
++  for i in [0, 7] do
++    let t := mkApp2 (mkConst ``first) (.bvar i) (mkRawNatLit 1)
++    for (a, b) in [(t, mkRawNatLit 0), (mkRawNatLit 0, t)] do
++      if let .ok true := Kernel.isDefEq (← getEnv) {} a b then
++        throwError "a loose bound variable is not 0"
++
+ /-! Rules that do not look at the major premise apply only when its type is that of the constructor. -/
+ 
+ axiom zeroIsOne : (0 : Nat) = 1

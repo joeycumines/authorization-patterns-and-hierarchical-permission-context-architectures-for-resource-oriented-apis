@@ -109,10 +109,10 @@ gmake kernel.build.evaluator          # build one from its pinned source
 gmake proof.checks KERNEL=evaluator   # run the closed checks on it
 ```
 
-`evaluator` is Lean 4.36.0 with one change, recorded in
-`toolchain/patches/lean4-closed-evaluator.patch`: it evaluates closed terms by
-need instead of substituting, so a long computation keeps only the data it still
-uses. It is more code to trust than the released kernel. It reads what the
+`evaluator` is Lean 4.36.0 with one change, recorded in the
+`toolchain/patches/lean4-closed-evaluator*.patch` files: it evaluates closed
+terms by need instead of substituting, so a long computation keeps only the data
+it still uses. It is more code to trust than the released kernel. It reads what the
 released kernel built and writes only below `proof/.lake/checks/evaluator`, so
 nothing it accepts is an input to a proof or to a result of the released kernel.
 Every check prints the kernel it ran on. `gmake kernel.check` compares the build
