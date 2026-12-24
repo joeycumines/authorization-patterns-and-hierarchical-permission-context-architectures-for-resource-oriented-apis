@@ -77,7 +77,7 @@ theorem starts_within {rules key anchor n} (h : ProjectionCells.Starts rules key
 
 /-- **Every claim the client reads out of a served answer is true.** -/
 theorem expanded_true {b r} (served : Served b r) {cat : descriptor.Catalog} {raw : context.Context} {p : client.Projected}
-    (m : raw ∈ r.contexts.val) (h : Expands cat r.key_sets r.profile raw (some p)) : ∀ k ∈ p.claims.val, Holds b k := by
+    (once : (r.key_sets.val.map (·.id)).Nodup) (m : raw ∈ r.contexts.val) (h : Expands cat r.key_sets r.profile raw (some p)) : ∀ k ∈ p.claims.val, Holds b k := by
   intro k mk
   obtain ⟨canon, sc, q, snapshot, etag, subject, aliases, mode, names, answer⟩ := served
   rcases answer with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨token, expires, _, _, reply⟩⟩⟩
@@ -92,7 +92,7 @@ theorem expanded_true {b r} (served : Served b r) {cat : descriptor.Catalog} {ra
   obtain ⟨g, mg, s, found, has, kind, region⟩ := (expansion_origin h.2 mk).resolve_left (by simp)
   obtain ⟨pool, mp, described, _⟩ := ProjectionServer.behind listed.each raw m
   obtain ⟨s', ms', id_, told⟩ := described.keys g mg
-  obtain rfl := listed.table.named found.mem ms' (found.1.trans id_.symm)
+  obtain rfl := List.inj_on_of_nodup_map once found.mem ms' (found.1.trans id_.symm)
   obtain ⟨entry, _, same, open_, _, c, claimed, tag, ek, eh⟩ := (told k.key).mp has
   have ca := (resolved.2.2.2.1 pool mp).1
   have scope : ScopeName g.scope = c.2.1 := tag_name (claimed.1.canonical ca canon) tag
@@ -107,9 +107,10 @@ theorem expanded_true {b r} (served : Served b r) {cat : descriptor.Catalog} {ra
 
 /-! ## Every step of the client -/
 
-/-- The frame a reply left in the history: its stamp and profile, and the contexts the client could believe. -/
+/-- The frame a reply left in the history: its stamp and profile, and the contexts the client could believe, read
+    from a table that numbers no two key sets alike. -/
 def Leaves (cat : descriptor.Catalog) (r : context.Response) (fr : client.Frame) : Prop :=
-  fr.stamp = r.stamp ∧ fr.profile = r.profile ∧ r.contexts.val.length ≤ ReceiptLimit ∧
+  fr.stamp = r.stamp ∧ fr.profile = r.profile ∧ (r.contexts.val.length ≤ ReceiptLimit ∧ (r.key_sets.val.map (·.id)).Nodup) ∧
     ProjectedInOrder (ProjectsContext cat r.key_sets r.profile) r.contexts.val fr.contexts.val
 
 /-- A frame the client did not hold before this input came with it. -/
@@ -170,7 +171,7 @@ theorem step_frames {c i out} (h : ClientHistory.Law c i out) :
     · exact fun fr m => .inl (by have := refusal_history _ _ fr m; rwa [(base_history c).1] at this)
     rw [(base_history c).2] at listed
     have few : r.contexts.val.length ≤ ReceiptLimit := by have := env.bounds; omega
-    have leaves : Leaves c.catalog r (StampedFrame r contexts) := ⟨rfl, rfl, few, listed⟩
+    have leaves : Leaves c.catalog r (StampedFrame r contexts) := ⟨rfl, rfl, ⟨few, env.accepted.2.2.2.2.2⟩, listed⟩
     have added {b : client.Client} (installs : Installs b r contexts discarded d) (old : ∀ fr ∈ b.history.val, fr ∈ c.history.val) :
         ∀ fr ∈ d.2.history.val, fr ∈ c.history.val ∨ Brings c.catalog (.receive t r now) fr := by
       obtain ⟨history, eq, rfl⟩ := installs
@@ -226,10 +227,10 @@ theorem believed {cat keys profile raw p} (h : ProjectsContext cat keys profile 
 
 theorem leaves_honest {world : World} {rules cat r fr} (at_ : world r.stamp rules) (served : Served rules r) (h : Leaves cat r fr) :
     Honest world fr := by
-  obtain ⟨stamp, _, _, listed⟩ := h
+  obtain ⟨stamp, _, ⟨_, once⟩, listed⟩ := h
   refine ⟨rules, stamp ▸ at_, fun c m => ?_⟩
   obtain ⟨raw, mr, step⟩ := projected_from listed c m
-  exact expanded_true served mr (believed step)
+  exact expanded_true served once mr (believed step)
 
 /-- **Everything the client holds is true**, after any finite run of calls in any order. -/
 theorem history_honest {world : World} {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last)
@@ -253,7 +254,7 @@ def Tidy (fr : client.Frame) : Prop :=
     ∀ k ∈ c.claims.val, Neat k.region
 
 theorem leaves_tidy {cat r fr} (arrived : Received r.contexts.val) (h : Leaves cat r fr) : Tidy fr := by
-  obtain ⟨_, _, few, listed⟩ := h
+  obtain ⟨_, _, ⟨few, _⟩, listed⟩ := h
   refine ⟨Nat.le_trans listed.length_le few, fun c m => ?_⟩
   obtain ⟨raw, mr, step⟩ := projected_from listed c m
   obtain ⟨anchor, h⟩ := believed step

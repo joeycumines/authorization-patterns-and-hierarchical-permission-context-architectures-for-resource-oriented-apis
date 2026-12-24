@@ -38,7 +38,7 @@ def Allows (rules : List policy.Rule) (key : Str) (place : name.Name) (claims : 
 /-- **What the server states, the client reads.** -/
 theorem expanded_allows {cat : descriptor.Catalog} {b : Basis} {anchor : name.Name} {profile : context.Profile} {budget : Option Std.Usize}
     {sets : Slice context.KeySet} {raw : context.Context} {p : client.Projected} (canon : ∀ r ∈ b.rules, Canonical r.scope)
-    (few : b.rules.length + 1 < UScalarTy.Usize.size) (ca : Canonical anchor) (table : Table sets.val)
+    (few : b.rules.length + 1 < UScalarTy.Usize.size) (ca : Canonical anchor) (once : (sets.val.map (·.id)).Nodup)
     (d : ProjectionContext.Described cat b.rules b.boundaries anchor profile budget sets.val raw) (read : Expands cat sets profile raw (some p))
     {k : descriptor.Key} (mk : k ∈ cat.keys.val) {place n : name.Name} (states : States b budget profile anchor place k)
     (here : CellVerdict b.rules k.permission.key place .Allow) (cn : Canonical n) (under : Covers place n) (target : Targets k n)
@@ -49,7 +49,7 @@ theorem expanded_allows {cat : descriptor.Catalog} {b : Basis} {anchor : name.Na
   obtain ⟨g, mg, shaped⟩ := d.all k.permission.key (tag, c.1, c.2.2) ⟨k, mk, rfl, states.exposed, states.within, c, claimed, tagged, rfl, rfl⟩
   obtain ⟨s, ms, id_, told⟩ := d.keys g mg
   obtain ⟨s', first⟩ := ContextExpands.first_of (P := fun s => s.id = g.key_set) ⟨s, ms, id_⟩
-  obtain rfl := table.named first.mem ms (first.1.trans id_.symm)
+  obtain rfl := List.inj_on_of_nodup_map once first.mem ms (first.1.trans id_.symm)
   have has : k.permission.key ∈ s'.keys.val := (told _).mpr (shaped ▸ ⟨k, mk, rfl, states.exposed, states.within, c, claimed, tagged, rfl, rfl⟩)
   unfold shape at shaped
   obtain ⟨es, eks⟩ := Prod.mk.inj shaped
@@ -82,7 +82,7 @@ theorem leaves_full {cat : descriptor.Catalog} {b : Basis} {q : context.Query} {
     {pools : Vec Pool} {r : context.Response} {fr : client.Frame} (canon : ∀ x ∈ b.rules, Canonical x.scope) (few : b.rules.length + 1 < UScalarTy.Usize.size)
     (resolved : Resolves cat aliases q.anchors.val (.Ok pools))
     (listed : Listed cat b.rules b.boundaries r.profile budget pools.val r.contexts.val r.key_sets.val) (h : Leaves cat r fr) : Full cat b budget fr := by
-  obtain ⟨_, profile, _, kept⟩ := h
+  obtain ⟨_, profile, ⟨_, unique⟩, kept⟩ := h
   have paths : r.contexts.val.map (·.anchor.path) = pools.val.map (·.1.path) := by
     have each := listed.each
     generalize pools.val = gs at each
@@ -103,7 +103,7 @@ theorem leaves_full {cat : descriptor.Catalog} {b : Basis} {q : context.Query} {
   have read := believed one
   have at_ : p.anchor = pool.1 := read.1.trans described.here
   rw [at_, profile] at states
-  exact expanded_allows canon few (resolved.2.2.2.1 pool mg).1 listed.table described read mk states here cn under target allowed
+  exact expanded_allows canon few (resolved.2.2.2.1 pool mg).1 unique described read mk states here cn under target allowed
 
 /-! ## What the client goes by -/
 
@@ -481,7 +481,7 @@ theorem accepted_last {c : client.Client} {ticket : client.Ticket} {r : context.
   rcases law with ⟨_, bad⟩ | ⟨_, contexts, dropped, listed, _, law⟩
   · exact (refused _ _ bad.symm).elim
   rw [(base_history c).2] at listed
-  refine ⟨StampedFrame r contexts, ⟨rfl, rfl, by have := env.bounds; omega, listed⟩, fun f speaks => ?_⟩
+  refine ⟨StampedFrame r contexts, ⟨rfl, rfl, ⟨by have := env.bounds; omega, env.accepted.2.2.2.2.2⟩, listed⟩, fun f speaks => ?_⟩
   have last {base : client.Client} (h : Installs base r contexts dropped (.Accepted action discarded, next)) :
       Scan.First (Speaks f) next.history.val.reverse (StampedFrame r contexts) := by
     obtain ⟨history, eq, e⟩ := h
@@ -500,7 +500,7 @@ theorem asked_kept {cat : descriptor.Catalog} {b : Basis} {q : context.Query} {s
     {mode : context.Projection} {r : context.Response} {fr : client.Frame} (ground : ContextExpands.Grounded cat b.rules q) (own : ∀ n ∈ q.anchors.val, LocalAnchor cat n)
     (answer : Answers cat b.rules q snapshot etag subject aliases mode b.boundaries (.Ok r)) (leaves : Leaves cat r fr)
     {n a : name.Name} (asked : n ∈ q.anchors.val) (lands : Lands cat aliases n (.Ok (some a))) : ∃ p ∈ fr.contexts.val, p.anchor = a := by
-  have all := ContextExpands.answer_expands ground own answer
+  have all := ContextExpands.answer_expands ground own leaves.2.2.1.2 answer
   rcases answer with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨_, _, _, _, reply⟩⟩⟩
   · cases bad
   · cases bad

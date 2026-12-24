@@ -33,14 +33,14 @@ theorem rising_sorted {keys : List Str} (h : keys.Pairwise (Lt text)) : Rising k
   obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hb
   exact List.pairwise_iff_getElem.mp h i (i + 1) hi hj (Nat.lt_succ_self i)
 
-theorem numbered_once {sets : List context.KeySet} (t : Table sets) : (sets.map (·.id)).Nodup := by
+theorem numbered_once {sets : List context.KeySet} (t : Table sets) (short : sets.length < 2 ^ 31) : (sets.map (·.id)).Nodup := by
   rw [List.nodup_iff_getElem?_ne_getElem?]
   intro i j lt hj same
   rw [List.length_map] at hj
   simp only [List.getElem?_map, List.getElem?_eq_getElem hj, List.getElem?_eq_getElem (Nat.lt_trans lt hj),
     Option.map_some, Option.some.injEq] at same
-  have x := t.ids i _ (List.getElem?_eq_getElem (Nat.lt_trans lt hj))
-  have y := t.ids j _ (List.getElem?_eq_getElem hj)
+  have x := t.number short (List.getElem?_eq_getElem (Nat.lt_trans lt hj))
+  have y := t.number short (List.getElem?_eq_getElem hj)
   rw [same] at x
   omega
 
@@ -58,22 +58,22 @@ theorem behind {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List
 
 /-- Every key set in an answer can be sent and will pass the client's check. -/
 theorem sets_sendable {catalog rules boundaries profile budget pools contexts sets} (speak : Speakable catalog)
-    (h : Listed catalog rules boundaries profile budget pools contexts sets) :
+    (h : Listed catalog rules boundaries profile budget pools contexts sets) (short : sets.length < 2 ^ 31) :
     (∀ s ∈ sets, KeySetSendable s) ∧ KeyTable sets := by
   have pos : ∀ s ∈ sets, 0 < s.id.val := fun s m => by
     obtain ⟨i, hi⟩ := List.getElem?_of_mem m
-    have := h.table.ids i s hi
+    have := h.table.number short hi
     omega
-  refine ⟨fun s m => ⟨pos s m, fun k mk => ?_⟩, fun s m => ⟨pos s m, rising_sorted (h.table.sorted s m).1⟩, numbered_once h.table⟩
+  refine ⟨fun s m => ⟨pos s m, fun k mk => ?_⟩, fun s m => ⟨pos s m, rising_sorted (h.table.sorted s m).1⟩, numbered_once h.table short⟩
   obtain ⟨c, mc, g, mg, same⟩ := h.used s m
   obtain ⟨_, _, described, _⟩ := behind h.each c mc
   obtain ⟨s', ms', id', keys⟩ := described.keys g mg
-  obtain rfl := h.table.named ms' m (id'.trans same)
+  obtain rfl := h.table.named short ms' m (id'.trans same)
   obtain ⟨entry, me, rfl, _⟩ := (keys k).mp mk
   exact speak entry me
 
 /-- Each context in an answer can be sent. -/
-theorem context_sendable {catalog rules boundaries anchor profile budget sets c} (table : Table sets) (ca : Canonical anchor)
+theorem context_sendable {catalog rules boundaries anchor profile budget sets c} (table : Table sets) (short : sets.length < 2 ^ 31) (ca : Canonical anchor)
     (canon : ∀ r ∈ rules, Canonical r.scope) (d : Described catalog rules boundaries anchor profile budget sets c)
     (requested : ∀ n ∈ c.requested_anchors.val, Canonical n) : ContextSendable c := by
   refine ⟨d.here ▸ ca, fun g m => ?_, requested⟩
@@ -84,7 +84,7 @@ theorem context_sendable {catalog rules boundaries anchor profile budget sets c}
   obtain ⟨cn, chs⟩ := claimed_neat ca canon claimed
   refine ⟨tag_sendable cn tag, ?_, fun t mt => ?_⟩
   · obtain ⟨i, hi⟩ := List.getElem?_of_mem ms
-    have := table.ids i s hi
+    have := table.number short hi
     rw [← id]; omega
   · rw [show g.holes = claim.2.2 from holes] at mt
     have rest := claimed.2.2.2
@@ -157,13 +157,13 @@ theorem served_token {snapshot : context.Snapshot} {q : context.Query} {token : 
     | absent => exact reply _ h
     | reference => exact reply _ h
 
-/-- **Any answer the projection gives can be sent.** -/
+/-- **Any answer the projection gives can be sent**, unless it lists more key sets than the wire can number. -/
 theorem answer_sendable {catalog : descriptor.Catalog} {rules : List policy.Rule} {q : context.Query}
     {snapshot : context.Snapshot} {etag subject : Str} {aliases : Slice alias.Alias} {mode : context.Projection}
     {boundaries : Slice policy.document.Boundary} {r : context.Response}
     (answer : Answers catalog rules q snapshot etag subject aliases mode boundaries (.Ok r)) (speak : Speakable catalog)
     (names : ∀ n ∈ q.anchors.val, Canonical n) (canon : ∀ r ∈ rules, Canonical r.scope)
-    (genuine : Genuine q snapshot etag subject) : ResponseSendable r ∧ r.discarded = ⟨0, by decide⟩ := by
+    (genuine : Genuine q snapshot etag subject) (short : r.key_sets.val.length < 2 ^ 31) : ResponseSendable r ∧ r.discarded = ⟨0, by decide⟩ := by
   rcases answer with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨token, expires, wire, least, reply⟩⟩⟩
   · cases bad
   · cases bad
@@ -173,7 +173,7 @@ theorem answer_sendable {catalog : descriptor.Catalog} {rules : List policy.Rule
   | some budget =>
   rw [b] at reply
   obtain ⟨pools, resolved, stamp, _, dropped, listed⟩ := reply
-  obtain ⟨sets, table⟩ := sets_sendable speak listed
+  obtain ⟨sets, table⟩ := sets_sendable speak listed short
   have pooled := resolved.2.2.2.1
   refine ⟨⟨?_, ?_, ?_, ?_, ?_, sets, table, fun c m => ?_, contexts_apart listed.each (pools_apart names resolved)⟩,
     UScalar.val_inj dropped⟩
@@ -186,7 +186,7 @@ theorem answer_sendable {catalog : descriptor.Catalog} {rules : List policy.Rule
     · unfold Minimum at least; rw [pick_true first] at least; exact least ▸ genuine.proof
     · unfold Minimum at least; rw [pick_false first] at least; exact least ▸ genuine.session
   · obtain ⟨g, mg, described, asked⟩ := behind listed.each c m
-    refine context_sendable listed.table (pooled g mg).1 canon described fun n mn => ?_
+    refine context_sendable listed.table short (pooled g mg).1 canon described fun n mn => ?_
     rw [asked] at mn
     exact names n (((pooled g mg).2.2.2 n).mp mn).1
 
@@ -224,6 +224,7 @@ theorem query_delivered {i s} (current : Current i s) (caller : server.Caller) (
       · cases same
     obtain ⟨sendable, none⟩ := answer_sendable told.1 (SchemaRules.catalog_spoken current.1) names canon
       ⟨supplied.service, tag_text current.2.tag, subject ▸ supplied.subject, supplied.token, supplied.proof, supplied.session⟩
+      (Nat.lt_of_le_of_lt (Nat.le_trans (written_sets e sent) fits) (by decide))
     have back := written_read e sendable sent fits
     rw [← none] at back
     exact back

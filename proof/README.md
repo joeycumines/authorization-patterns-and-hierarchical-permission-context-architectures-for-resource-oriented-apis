@@ -182,8 +182,8 @@ of all three targets.
   has the policy the replies came from. A stale client may offer a call that the
   server then refuses.
 - `deployment_exact` takes the client's knowledge from the run instead of
-  assuming it. It needs `Vouched`: the host gives one snapshot token to one
-  publication and one caller. It states both directions. Every verdict a client
+  assuming it; [its premises](#what-deployment_exact-assumes) are listed below. It
+  states both directions. Every verdict a client
   gives is what the service answers. Every call the rules allow is offered,
   once the client's last answer about each place in it is live, comes from one
   snapshot and states the key there; `asked_heard` shows that asking for the
@@ -203,6 +203,34 @@ of all three targets.
   the interpreter ignores leaves the tag alone.
 - An accepted or refused JSON body is characterized exactly; which refusal label
   the decoder reports is not. Enforcement answers every such refusal alike.
+
+### What `deployment_exact` assumes
+
+The host's part:
+
+- `Vouched`: a snapshot token shown to one subject context names one publication
+  and one caller.
+- `Borrowed`: a proof shared between sessions came from an answer of this library,
+  and the host keeps the promise of `Dependencies`: equal values mean equal rules,
+  declarations and boundaries.
+- `Hears`: a client is given the service's own descriptors, and only bytes the
+  service wrote or bytes that do not decode. No ticket is answered twice.
+- `Question`: the aliases the host verified are valid for the catalog, and the
+  client's hints do not contradict them.
+
+What safe Rust values already satisfy: names are canonical, text is UTF-8 and
+times are in range (`PolicyInput`, `CallerData`, `Asks`, `Targets`).
+
+What memory already limits: the catalog (`Resident`), a caller's rules
+(`CoResident`), a request's checks (`PlanResident`, `Question`) and the claims a
+client holds (`InMemory`) have addresses. The entries of an answer, one for each
+key, rule and anchor, can be counted in 64 bits (`Presentable`). A route template
+is shorter than 4 GiB, and a client meets at most 2^38 events.
+
+The table of key sets in an answer is numbered in a 32-bit field. The theorems do
+not ask the host to keep it small: `Table` gives the numbers at every size, and
+`written_sets` shows that an answer that fits a message is far too short for them
+to repeat.
 
 ## Trust, assumptions and host duties
 

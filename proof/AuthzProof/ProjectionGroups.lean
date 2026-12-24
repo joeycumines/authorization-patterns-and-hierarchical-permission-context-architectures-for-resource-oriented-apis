@@ -240,20 +240,29 @@ theorem add_form_exact {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec.V
 
 /-! ## Numbering key sets -/
 
-/-- Each set of keys is sorted, nonempty and listed once, numbered from one. -/
+/-- Each set of keys is sorted, nonempty and listed once, numbered from one in the wire's 32-bit field. The field
+    wraps, so the numbers tell the sets apart as long as there are fewer than `2 ^ 31` of them. -/
 structure Table (sets : List context.KeySet) : Prop where
-  ids : ∀ (i : Nat) s, sets[i]? = some s → s.id.val = i + 1
+  ids : ∀ (i : Nat) s, sets[i]? = some s → s.id = IScalar.wrap .I32 ((i + 1 : Nat) : Int)
   sorted : ∀ s ∈ sets, s.keys.val.Pairwise (Lt text) ∧ s.keys.val ≠ []
   once : (sets.map (·.keys)).Nodup
 
 theorem Table.nil : Table [] := ⟨fun _ _ h => (List.not_mem_nil (List.mem_of_getElem? h)).elim, fun _ h => (List.not_mem_nil h).elim, List.nodup_nil⟩
 
+theorem Table.number {sets} (t : Table sets) (short : sets.length < 2 ^ 31) {i : Nat} {s} (at_ : sets[i]? = some s) : s.id.val = i + 1 := by
+  have inside := (List.getElem?_eq_some_iff.mp at_).1
+  rw [t.ids i s at_]
+  refine (IScalar.wrap_val_of_in_range .I32 _ ?_).trans rfl
+  have h : (IScalarTy.I32.half : Int) = 2 ^ 31 := rfl
+  rw [h]; omega
+
 /-- A number names one set. -/
-theorem Table.named {sets} (t : Table sets) {a b : context.KeySet} (ha : a ∈ sets) (hb : b ∈ sets) (e : a.id = b.id) : a = b := by
+theorem Table.named {sets} (t : Table sets) (short : sets.length < 2 ^ 31) {a b : context.KeySet} (ha : a ∈ sets) (hb : b ∈ sets)
+    (e : a.id = b.id) : a = b := by
   obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
   obtain ⟨j, hj⟩ := List.getElem?_of_mem hb
-  have x := t.ids i a hi
-  have y := t.ids j b hj
+  have x := t.number short hi
+  have y := t.number short hj
   rw [e] at x
   have : i = j := by omega
   subst this; rw [hi] at hj; exact Option.some.inj hj
@@ -337,11 +346,10 @@ private theorem same_keys (sets : alloc.vec.Vec context.KeySet) (keys : Slice St
 
 /-- A set already listed keeps its number; a new one is appended under the next. -/
 theorem key_set_id_exact (sets : alloc.vec.Vec context.KeySet) (keys : alloc.vec.Vec Str) (t : Table sets.val)
-    (sorted : keys.val.Pairwise (Lt text)) (some_ : keys.val ≠ []) (room : sets.val.length + 1 < 2 ^ 31) :
+    (sorted : keys.val.Pairwise (Lt text)) (some_ : keys.val ≠ []) (room : sets.val.length + 1 < UScalarTy.Usize.size) :
     ∃ id out, context.key_set_id sets keys = .ok (id, out) ∧ Table out.val ∧
       (∃ s ∈ out.val, s.id = id ∧ s.keys = keys) ∧
       (out = sets ∨ ∃ s, out.val = sets.val ++ [s] ∧ s.id = id) := by
-  have wide : 2 ^ 31 < UScalarTy.Usize.size := by decide
   have walk : ⦃⌜True⌝⦄ context.key_set_id_loop0 sets keys ⟨0, by decide⟩
       ⦃⇓ r => ⌜Table r.2.val ∧ (∃ s ∈ r.2.val, s.id = r.1 ∧ s.keys = keys) ∧
         (r.2 = sets ∨ ∃ s, r.2.val = sets.val ++ [s] ∧ s.id = r.1)⌝⦄ := by
@@ -363,10 +371,7 @@ theorem key_set_id_exact (sets : alloc.vec.Vec context.KeySet) (keys : alloc.vec
         alloc.vec.CloneVec.clone_eq_self_iff.mpr fun s _ => textClone s
       obtain ⟨out, ro, eo⟩ := total (push_spec sets ⟨UScalar.hcast .I32 j, keys⟩) (by omega)
       simp only [lt, ite_false, rj, lift, copy, ro, bind_ok]
-      have num : (UScalar.hcast .I32 j : Std.I32).val = sets.val.length + 1 := by
-        refine (IScalar.wrap_val_of_in_range .I32 _ ?_).trans (by rw [ej]; rfl)
-        have h : (IScalarTy.I32.half : Int) = 2 ^ 31 := rfl
-        rw [h, ej]; omega
+      have num : (UScalar.hcast .I32 j : Std.I32) = IScalar.wrap .I32 ((sets.val.length + 1 : Nat) : Int) := by rw [← ej]; rfl
       refine ⟨_, rfl, ⟨fun k s h => ?_, fun s m => ?_, ?_⟩, ⟨⟨UScalar.hcast .I32 j, keys⟩, by rw [eo]; exact List.mem_append_right _ List.mem_cons_self, rfl, rfl⟩,
         .inr ⟨⟨UScalar.hcast .I32 j, keys⟩, eo, rfl⟩⟩
       · rw [eo] at h

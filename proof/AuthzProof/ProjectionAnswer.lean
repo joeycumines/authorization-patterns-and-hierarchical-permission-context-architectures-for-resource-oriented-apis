@@ -36,7 +36,7 @@ theorem listed (catalog : descriptor.Catalog) (rules : Slice policy.Rule) (bound
     (profile : context.Profile) (budget : Option Std.Usize) (pools : List Pool)
     (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (names : ∀ g ∈ pools, Canonical g.1)
     (canon : ∀ r ∈ rules.val, Canonical r.scope) (room : 512 * rules.val.length + 70000 < UScalarTy.Usize.size)
-    (wide : pools.length * (catalog.keys.val.length * (rules.val.length + 1)) + 2 < 2 ^ 31)
+    (wide : pools.length * (catalog.keys.val.length * (rules.val.length + 1)) + 2 < UScalarTy.Usize.size)
     (few : pools.length + 1 < UScalarTy.Usize.size) :
     ∃ r, context.project_loop1 ⟨pools⟩ catalog rules boundaries profile budget (alloc.vec.Vec.new _) (alloc.vec.Vec.new _) = .ok r ∧
       Listed catalog rules.val boundaries profile budget pools r.1.val r.2.val := by
@@ -65,10 +65,10 @@ theorem listed (catalog : descriptor.Catalog) (rules : Slice policy.Rule) (bound
       have mg : (anchor, requested) ∈ pools := by rw [split]; simp
       have len := congrArg List.length split
       simp only [List.length_append, List.length_cons] at len
-      have wide' : (pre.length + 1) * K + 2 < 2 ^ 31 := by
+      have wide' : (pre.length + 1) * K + 2 < UScalarTy.Usize.size := by
         have : (pre.length + 1) * K ≤ pools.length * K := Nat.mul_le_mul_right K (by omega)
         show _ < _
-        have w : pools.length * K + 2 < 2 ^ 31 := wide
+        have w : pools.length * K + 2 < UScalarTy.Usize.size := wide
         omega
       rw [Nat.add_mul, Nat.one_mul] at wide'
       obtain ⟨c, out, run, told, asked, table, keep, grew, use⟩ := project_context_exact catalog rules boundaries anchor
@@ -143,7 +143,7 @@ theorem project_exact (catalog : descriptor.Catalog) (rules : Slice policy.Rule)
     (anchors : ∀ n ∈ q.anchors.val, Canonical n) (targets : Targets (.Verified aliases))
     (floor : ∀ text, q.floor = some text → Utf8Valid text.bytes.val)
     (canon : ∀ r ∈ rules.val, Canonical r.scope) (room : 512 * rules.val.length + 70000 < UScalarTy.Usize.size)
-    (wide : q.anchors.val.length * (catalog.keys.val.length * (rules.val.length + 1)) + 2 < 2 ^ 31) :
+    (wide : q.anchors.val.length * (catalog.keys.val.length * (rules.val.length + 1)) + 2 < UScalarTy.Usize.size) :
     ∃ r, context.project catalog rules q snapshot etag subject aliases mode boundaries = .ok r ∧
       Answers catalog rules.val q snapshot etag subject aliases mode boundaries r := by
   obtain ⟨admitted, rq, lq⟩ := validate_query_exact catalog q aliases anchors targets
