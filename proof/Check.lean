@@ -471,6 +471,8 @@ import all AuthzProof.ReleasedListing
 import all AuthzProof.PlanRequires
 import all AuthzProof.ReleasedCall
 import all AuthzProof.ReleasedRun
+import all AuthzProof.PrivateUnseen
+import all AuthzProof.PrivateChange
 import all AuthzProof.AdviceScope
 import all AuthzProof.AdviceListing
 import all AuthzProof.AdviceRoot

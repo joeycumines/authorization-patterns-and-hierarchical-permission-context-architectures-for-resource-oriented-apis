@@ -138,6 +138,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
 | expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
 | `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck`, `RefusalsCheck` |
+| `query_permission_contexts`, before and after a private grant changes | §3.6 | `PrivateChange.stored_unseen`: take two servers that differ only in stored grants, and a caller who supplies none. At every anchor strictly above the privacy boundary of each permission the differing grants carry, both give the same claims in the same order, the same holes, keys and requested anchors, and the same word on omitted descendants; and one refuses only when the other gives the same refusal. `PrivateChange.private_unseen` says it of the answers to a caller who also supplies grants, when neither answer notifies the operator. `PrivateUnseen.budget_disclosable` says that a budget counts no private rule | `PrivateChange`, `PrivateUnseen` | `ProjectionCheck` |
 | `Pin::restamp`, `QueryOutput::shared_proof` | §3.8 | `ProjectionCache.restamp_exact`, `ProjectionCache.shared_proof_exact` | `ProjectionCache` | `ReuseCheck` |
 | `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck` |
 | `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck`, `RejectedReplyCheck` |
@@ -199,6 +200,10 @@ of all three targets.
   failed. Permissions declared for each request are stated for a batch field that
   is not empty; a batch without a request is never released. When the handler or the
   deployment decides a method's permissions, they say only that the host answered yes.
+- `private_unseen` needs answers without an operator notice because of one case. A
+  private forbid can take a name from a caller. A grant the caller supplies at that
+  name is then hidden, and if no boundary covers it, its permission is withheld above
+  it, which can be seen. The library raises `AlertKind::PrivateRule` for such a grant.
 - `guarded_write` speaks of methods that have a writer. Interpretation attaches
   one to an RPC with permissions when its name, request and response are those of
   a standard Create or Update of a resource. That step is stated in

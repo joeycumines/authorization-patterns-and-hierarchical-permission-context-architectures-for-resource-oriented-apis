@@ -177,7 +177,7 @@ section
 variable {catalog : descriptor.Catalog} {rules : Slice policy.Rule} {boundaries : Slice policy.document.Boundary}
   {anchor : name.Name} {profile : context.Profile} {budget : Option Std.Usize}
 
-private theorem swept (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (ca : Canonical anchor)
+theorem swept (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (ca : Canonical anchor)
     (canon : ∀ r ∈ rules.val, Canonical r.scope) (region : domain.Pattern)
     (here : region.atoms.val = anchor.segments.val.map .Literal)
     (room : 512 * rules.val.length + 70000 < UScalarTy.Usize.size)
@@ -299,7 +299,7 @@ private theorem group_turn {forms : alloc.vec.Vec Form} {keys : alloc.vec.Vec (a
   simp -implicitDefEqProofs only [lt, ite_true, ProjectionMerge.known hk, copy, ry, alloc.vec.Vec.deref_eq, ro, ProjectionMerge.known hf,
     scopeClone, holesClone, rc, rj, bind_ok]
 
-private theorem numbered {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec.Vec (alloc.vec.Vec Str))
+theorem numbered {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec.Vec (alloc.vec.Vec Str))
     (g : Grouped told n forms.val keys.val) (sets : alloc.vec.Vec context.KeySet) (t : Table sets.val)
     (room : sets.val.length + n + 2 < UScalarTy.Usize.size) :
     ∃ out claims, context.project_context_loop1 sets (alloc.vec.Vec.new context.Group) forms keys ⟨0, by decide⟩ =

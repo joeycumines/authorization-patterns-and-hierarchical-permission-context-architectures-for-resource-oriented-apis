@@ -147,6 +147,8 @@ public import AuthzProof.ReleasedListing
 public import AuthzProof.PlanRequires
 public import AuthzProof.ReleasedCall
 public import AuthzProof.ReleasedRun
+public import AuthzProof.PrivateUnseen
+public import AuthzProof.PrivateChange
 public import AuthzProof.Lifetime
 public import AuthzProof.RuleSites
 public import AuthzProof.ContextExpands
