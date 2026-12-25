@@ -175,8 +175,8 @@ theorem finalize (text : TextRead) (c : descriptor.Catalog) (live : Resident c) 
     refine known eq (pick_iff isCreate (fun yes => ?_) fun _ => ret rfl)
     refine known rfl (SchemaRules.bind_fact (chosen_id c live m a.resource_type text (read a h yes))
       (fun id _ => known rfl ?_))
-    exact pick_test (can_create c a.resource_type base.target id real.target)
-      (fun _ => ret rfl) (fun _ => ret rfl)
+    obtain ⟨_, run, possible⟩ := can_create c a.resource_type base.target id real.target
+    exact known run (pick_iff possible (fun _ => ret rfl) (fun _ => ret rfl))
 
 #print axioms chosen_id
 #print axioms finalize

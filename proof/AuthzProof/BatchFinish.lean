@@ -118,6 +118,9 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
       conv => arg 3;ext; simp only [AfterScheduling,ite_true]
       have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
           Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room
+      dsimp only
+      rw [ite_eq_left rfl]
+      extract_lets -underBinder +onlyGivenNames shapeless write
       have places : Gives Eq (if core.option.Option.is_none b.method.address
           then Pending.batch_destinations state b.server.store.catalog b.method b.plan
           else do
@@ -130,7 +133,12 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
         rw [pick_or]
         exact pick_iff (by cases b.method.address <;> simp [core.option.Option.is_none]) (fun _ => dest)
           (fun _ => known check (pick_iff meaning (fun _ => dest) (fun _ => ret rfl)))
-      refine bind_fact places (fun q made => join q ?_)
+      refine via (y := _ >>= write) ?_ (bind_fact places (fun q made => join q ?_))
+      · dsimp only [shapeless]
+        cases core.option.Option.is_none b.method.address
+        · simp only [Bool.false_eq_true,ite_false,bind_assoc]
+          congr 1;funext created;cases created <;> rfl
+        · rfl
       rcases made with ⟨_,h⟩ | ⟨_,rfl⟩
       · have := (destReady q h).queue.size;omega
       · omega

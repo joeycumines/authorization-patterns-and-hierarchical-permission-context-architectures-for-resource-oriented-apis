@@ -10,6 +10,10 @@ open alloc.vec (Vec)
 namespace AuthzProof.Enforcement
 open Grants
 
+/-- The same call in other words. A step after an `if` is written once in each branch. -/
+theorem via {β γ : Type} {V : γ → β → Prop} {x y : Result γ} {P : β → Prop} (same : x = y) (h : Gives V y P) :
+    Gives V x P := same ▸ h
+
 abbrev FirstSlot : Std.Usize := ⟨0, by decide⟩
 
 def DeniedSlot (s : Option server.Status) : Prop :=

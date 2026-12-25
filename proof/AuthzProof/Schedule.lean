@@ -303,8 +303,6 @@ variable {s : server.Server} {a : server.Authority} {m : descriptor.Method} {c :
 private theorem hidden_none (c : request.Check) : core.option.Option.is_none c.hidden = decide (c.hidden = none) := by
   cases c.hidden <;> rfl
 
-private theorem via {α : Type} {x y : Result α} {P : α → Prop} (same : x = y) (h : Gives Eq y P) : Gives Eq x P := same ▸ h
-
 theorem explain_absence (input : CheckInput c) (at_ : Placed p item) (addressed : Bool)
     (queue : Queue a slots cost p.tasks) (room : cost+1 < UScalarTy.Usize.size)
     (rules : a.rules.val.length ≤ Storage.userEnd) :
