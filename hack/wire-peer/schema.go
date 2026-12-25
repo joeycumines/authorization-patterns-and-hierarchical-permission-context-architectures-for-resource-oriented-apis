@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -87,10 +88,19 @@ const (
 	formJSON   = "ProtoJson"
 )
 
+// errPanic is a fault of the library. In protobuf-go 1.36.12 a map entry that
+// has its key once in the right encoding and once more in a wrong one is such.
+var errPanic = errors.New("the library panics")
+
 // read decodes a body into an empty message. Fields that the message does not
 // declare are left out of a binary one. In JSON they are an error, unless
 // lenient.
-func (s *schema) read(form string, body []byte, into *dynamicpb.Message, lenient bool) error {
+func (s *schema) read(form string, body []byte, into *dynamicpb.Message, lenient bool) (err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fmt.Errorf("%w: %v", errPanic, fault)
+		}
+	}()
 	switch form {
 	case formBinary:
 		return proto.UnmarshalOptions{Resolver: s.types, DiscardUnknown: true}.Unmarshal(body, into)

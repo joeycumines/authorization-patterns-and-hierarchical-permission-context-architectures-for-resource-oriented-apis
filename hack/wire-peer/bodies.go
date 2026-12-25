@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -10,8 +13,12 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-// wildcardMask ends the library's refusal of a mask that AIP-134 allows.
-const wildcardMask = `google.protobuf.FieldMask.paths contains invalid path: "*"`
+// wildcardMask is the library's refusal of a mask with the `*` that AIP-134 has
+// for a whole resource, and AIP-161 for each part of a collection.
+var wildcardMask = regexp.MustCompile(`google.protobuf.FieldMask.paths contains invalid path: "([^"]*\.)?\*(\.[^"]*)?"$`)
+
+// inAny reports a body with an Any. The crate does not read what one holds.
+func inAny(body []byte) bool { return bytes.Contains(body, []byte(`"@type"`)) }
 
 // body checks that a request the crate has a plan for is one that the library
 // reads, and that both see the same fields in what it writes.
@@ -26,10 +33,13 @@ func (s *schema) body(call, said value) value {
 	}
 	request := dynamicpb.NewMessage(method.Input())
 	if err := s.read(call.arg(1).name, call.arg(2).text, request, false); err != nil {
-		if strings.HasSuffix(err.Error(), wildcardMask) {
+		if inAny(call.arg(2).text) || errors.Is(err, errPanic) || lenient.MatchString(err.Error()) || wildcardMask.MatchString(err.Error()) {
 			return unstated
 		}
 		return refused(said, err.Error())
+	}
+	if undeclared(request) {
+		return unstated
 	}
 	for _, write := range plans[0].find("WriteSelection") {
 		if listed := write.arg(2); listed.is("some") {
@@ -46,6 +56,37 @@ func (s *schema) body(call, said value) value {
 		}
 	}
 	return ok(unstated)
+}
+
+// undeclared reports a closed enum with a number that it does not declare. Such
+// a field is unset, but the library takes every enum for an open one
+// (protobuf.dev/programming-guides/enum).
+func undeclared(message protoreflect.Message) bool {
+	found := false
+	message.Range(func(field protoreflect.FieldDescriptor, part protoreflect.Value) bool {
+		one := func(field protoreflect.FieldDescriptor, part protoreflect.Value) {
+			if enum := field.Enum(); enum != nil {
+				found = found || enum.IsClosed() && enum.Values().ByNumber(part.Enum()) == nil
+			} else if field.Message() != nil {
+				found = found || undeclared(part.Message())
+			}
+		}
+		switch {
+		case field.IsMap():
+			part.Map().Range(func(_ protoreflect.MapKey, part protoreflect.Value) bool {
+				one(field.MapValue(), part)
+				return !found
+			})
+		case field.IsList():
+			for i := range part.List().Len() {
+				one(field, part.List().Get(i))
+			}
+		default:
+			one(field, part)
+		}
+		return !found
+	})
+	return found
 }
 
 // written is the resource that a write carries, or nil if there is none. Its

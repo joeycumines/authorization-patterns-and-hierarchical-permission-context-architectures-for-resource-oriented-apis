@@ -304,9 +304,10 @@ UTF-8 invariant; `Formatter` records host replies/calls; scalar panic vs
 subject context; trusted descriptor delivery and service selection; coherent
 policy and row observations at the claimed revision; an authoritative time
 source for `now`/expiry comparisons; revision fencing and snapshot authority;
-and actual transaction/effect enforcement and audit logging. The library's
-client offers confer no authority, and `PROCEED` never discharges pending
-obligations without the host's row facts and effects.
+a handler that reads the request as protobuf specifies, where a closed enum with
+a number it does not declare is unset; and actual transaction/effect enforcement
+and audit logging. The library's client offers confer no authority, and `PROCEED`
+never discharges pending obligations without the host's row facts and effects.
 
 **Tested Rust behavior:** the library, integration, supplemental and
 documentation tests (`cargo test --locked --offline`) and the outside-consumer

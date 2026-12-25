@@ -154,7 +154,7 @@ FUZZ_PEER_DEPS.spec ?= $(INDEX_HTML) $(wildcard $(SPEC_DIR)/*.mjs)
 FUZZ_PEER_WORLDS.spec ?= catalog client declarations enforcement evolution publication rollout
 FUZZ_PEER_CMD.go ?= "$(_fuzz_wire_peer)" "$(BUF_DESCRIPTOR_SET)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.go ?= $(_fuzz_wire_peer) buf.descriptor-set
-FUZZ_PEER_WORLDS.go ?= context_wire encodings gateway request_binary request_json
+FUZZ_PEER_WORLDS.go ?= context_wire encodings fields gateway request_binary request_json
 
 # A setting, or its value for one target.
 _fuzz_get = $(or $($(1).$(2)),$($(1)))

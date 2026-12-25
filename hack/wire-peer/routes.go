@@ -41,10 +41,21 @@ var (
 	variable = regexp.MustCompile(`\{([a-zA-Z0-9_.]+)=`)
 	// capital begins a mask path in JSON whose field begins with an underscore.
 	// AIP-140 has no such name.
-	capital   = regexp.MustCompile(`"([^"]*[,.])?[A-Z][^"]*"`)
+	capital   = regexp.MustCompile(`"([^"]*[,.])?([A-Z]|\\u00[45])[^"]*"`)
 	nested    = regexp.MustCompile(`\{[^}]*\{`)
 	fieldPath = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
-	decimal   = regexp.MustCompile(`value for type \\"u?int\d+\\": -?\d+[.eE]`)
+	// spaced is a mask in JSON with space in it, which the library trims.
+	// ProtoJSON has no such mask.
+	spaced = regexp.MustCompile(`"update_?[mM]ask"\s*:\s*"[^"]*\s[^"]*"`)
+	// lenient is a refusal of a value that ProtoJSON has, or does not rule out.
+	lenient = regexp.MustCompile(strings.Join([]string{
+		// An integer such as 1.0 or 10e-1.
+		`(value for type \\?"([su]?int|s?fixed)\d+\\?"|unknown enum|value for ([su]?int|s?fixed)\d+ key): \\?"?-?\d+[.eE]`,
+		// A map key that is given twice, and a duration that begins with a zero.
+		`duplicate map key`, `Duration value \\?"-?0\d`,
+		// A number beyond the range of the field, which the crate does not hold.
+		`value for (float|double) field \w+: -?\d`,
+	}, "|"))
 	// customVerb ends the path of a custom method (AIP-136).
 	customVerb = regexp.MustCompile(`:([a-zA-Z][a-zA-Z0-9]*)?$`)
 )
@@ -65,6 +76,7 @@ func (r *route) Handle(_ string, handler http.Handler) { r.handler = handler }
 var (
 	errNoMethod = errors.New("no such method")
 	errTwice    = errors.New("the path and the body bind the same field (google/api/http.proto)")
+	errLeaf     = errors.New("a variable that is a whole message (google/api/http.proto)")
 	errSegment  = errors.New("a segment that no name can have (§3.4)")
 	errNested   = errors.New("a variable within a variable (google/api/http.proto)")
 	errQuery    = errors.New("a parameter that is not a path of fields (google/api/http.proto)")
@@ -102,6 +114,9 @@ func (s *schema) newRoute(rpc, verb, template string, body value) (*route, error
 	for _, bound := range variable.FindAllStringSubmatch(template, -1) {
 		if bound[1] == rule.Body {
 			return nil, errTwice
+		}
+		if field := method.Input().Fields().ByName(protoreflect.Name(bound[1])); field != nil && field.Message() != nil {
+			return nil, errLeaf
 		}
 	}
 	made := &route{schema: s, rule: rule, input: method.Input(), verb: customVerb.FindString(template)}
@@ -205,7 +220,7 @@ func (r *route) exempt(target string, body []byte, said value, refusal error) bo
 		return true
 	case refusal == nil && said.arg(0).is("ConflictingField"):
 		return r.twice(query, body)
-	case refusal == nil && capital.Match(body):
+	case refusal == nil && (capital.Match(body) || spaced.Match(body) || capitalMask(query)):
 		return true
 	case refusal == nil && query == "":
 		return false
@@ -218,9 +233,20 @@ func (r *route) exempt(target string, body []byte, said value, refusal error) bo
 		// colon can belong to the last segment of a route without a verb.
 		return strings.Contains(fmt.Sprint(r.rule.Pattern), "**") || r.verb == "" && strings.Contains(path[strings.LastIndexByte(path, '/'):], ":")
 	}
-	// The mask that the library refuses and AIP-134 allows. ProtoJSON has an
-	// integer such as 1.0, and a null that leaves a field unset.
-	return strings.Contains(refusal.Error(), "*") || decimal.MatchString(refusal.Error()) || string(bytes.TrimSpace(body)) == "null"
+	// The mask that the library refuses and AIP-134 allows. ProtoJSON has a null
+	// that leaves a field unset.
+	return strings.Contains(refusal.Error(), "*") || inAny(body) || lenient.MatchString(refusal.Error()) || string(bytes.TrimSpace(body)) == "null"
+}
+
+// capitalMask is capital for a mask among the parameters.
+func capitalMask(query string) bool {
+	given, _ := url.ParseQuery(query)
+	for _, values := range given {
+		if slices.ContainsFunc(values, func(value string) bool { return capital.MatchString(`"` + value + `"`) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // twice reports a request that gives one field in two places. For the library
