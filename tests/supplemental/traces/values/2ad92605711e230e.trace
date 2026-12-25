@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt TooDeep []
+= (pair (Ok unit) ["descriptor nesting exceeds 64 levels"])

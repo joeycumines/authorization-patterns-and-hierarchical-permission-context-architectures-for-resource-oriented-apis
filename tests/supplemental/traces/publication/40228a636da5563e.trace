@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #2 #3 "r1") (Query "" [(Name "" [])] ScopedClaims none) [] (Dependencies (Revision "a" 1 1) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= none
+server::Pin::query_with_aliases (server::Server::pin #2 #3 "r1") (Query "" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0)) []
+= (Err (QueryError InvalidQuery []))
+server::Pin::query_permission_contexts (server::Server::pin #2 #3 "r1") (Query "" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Err (QueryError InvalidQuery []))
+server::Server::query_permission_contexts #2 #3 (Query "" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Err (QueryError InvalidQuery []))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)

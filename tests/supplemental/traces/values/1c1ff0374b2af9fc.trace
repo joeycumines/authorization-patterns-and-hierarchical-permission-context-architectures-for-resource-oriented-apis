@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt ConflictingPlural []
+= (pair (Ok unit) ["missing, reserved or conflicting resource plural"])

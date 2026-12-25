@@ -1,0 +1,6 @@
+domain::RegionError::Display::fmt InvalidHole []
+= (pair (Ok unit) ["region holes must be strict descendants of the scope"])
+context::Group::Clone::clone (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional [Root Root])
+= (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional [Root Root])
+context::Group::Clone::clone (Group (Resource (Name "other/x" ["other" "x"])) 1 Allow [Root (Resource (Name "" []))])
+= (Group (Resource (Name "other/x" ["other" "x"])) 1 Allow [Root (Resource (Name "" []))])

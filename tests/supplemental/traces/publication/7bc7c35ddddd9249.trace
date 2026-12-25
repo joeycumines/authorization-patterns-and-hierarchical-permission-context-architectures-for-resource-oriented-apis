@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)

@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::proto_json "widgets.v1.WidgetService/GetWidget" "{\"name\":\"companies/A/teams/B/widgets/w1\"}"
+= (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}")
+request::Call::Clone::clone (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}")
+= (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}")
+= (Ok (Pending (new #4 (Pending (Read (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "widgets.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] (some (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]))) [] 0 false false none)) none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}")
+= (Ok (Pending (new #5 (Pending (Read (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "widgets.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] (some (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]))) [] 0 false false none)) none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "\x00\"name\":\"companies/A/teams/B/widgets/w1\"}")
+= (Err (new #6 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "\x00\"name\":\"companies/A/teams/B/widgets/w1\"}")
+= (Err (new #7 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "\x00\"name\":\"companies/A/teams/B/widgets/w1\"}")
+= (Err (new #8 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [] [])))

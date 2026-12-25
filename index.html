@@ -3376,7 +3376,7 @@ message FieldAuthz {
           <p>At request time, both server enforcement (<code>authorize</code>) and opting-in clients (<code>offer</code>) call one pure hook, <code>extract_field_guards(interpretation, method, request)</code>, and append its requirements to the method's active requirements before checking the credential ceiling and evaluating targets. Because written fields are computed from the request alone, client and server always derive the exact same guard requirements:</p>
           <ul>
             <li><em>Standard Update and BatchUpdate.</em> An omitted <code>update_mask</code> writes populated fields: walk singular submessages down to populated leaves, count an explicitly present scalar or enum even at its default value, and treat a populated repeated or map field as replacing the whole collection (so replacing <code>items</code> triggers a guard on <code>items.*.owner</code>). A number that a closed enum does not declare counts as written, because some protobuf runtimes keep it. An explicit mask writes its listed paths (a present empty mask writes nothing), while a wildcard mask (<code>*</code>) or an Update request declaring no mask writes every writable field.</li>
-            <li><em>Oneof members.</em> Under an omitted mask, an empty ordinary submessage writes nothing (AIP-134 counts only non-empty values), whereas a selected real oneof message counts even when empty. A <code>BoolValue</code> of <code>false</code>, a zero <code>Duration</code> and an empty <code>Struct</code> are empty messages, so a caller names the field in the mask to write one. The binary and JSON forms of a request trigger the same guards. Under any mask, selecting one oneof member on Update can clear its siblings, so check guarded descendants on those siblings too (Create has no prior member to clear). Ignore the synthetic oneof protobuf creates for a <code>proto3_optional</code> field and apply the ordinary scalar or submessage rule.</li>
+            <li><em>Oneof members.</em> Under an omitted mask, an empty ordinary submessage writes nothing (AIP-134 counts only non-empty values), whereas a selected real oneof message counts even when empty. A <code>BoolValue</code> of <code>false</code>, a zero <code>Duration</code> and an empty <code>Struct</code> are empty messages, so a caller names the field in the mask to write one. The binary and JSON forms of a request trigger the same guards. Under any mask, selecting one oneof member on Update can clear its siblings, so check guarded descendants on those siblings too (Create has no prior member to clear). A mask that names a member selects it, whether or not the request gives it a value. Ignore the synthetic oneof protobuf creates for a <code>proto3_optional</code> field and apply the ordinary scalar or submessage rule.</li>
             <li><em>Upserts and unknown field presence.</em> When <code>allow_missing = true</code>, union the populated fields with any explicit mask paths (since creation writes populated fields regardless of mask) and check every triggered guard on both the named resource and its parent. Whenever an implementation needs populated fields and cannot recover them, select every writable field.</li>
             <li><em>Standard Create and BatchCreate.</em> Written fields are the populated fields of the resource, checked on the parent (or service root for top-level resources).</li>
             <li><em>Resource identifiers.</em> The resource name identifies the target of an Update, including an upsert. It is not a field the caller can change. Create ignores the name in the resource body. Exclude the resource name field and fields marked <code>IDENTIFIER</code> from the written set, even under <code>*</code> or an explicit mask path. This does not make the name <code>OUTPUT_ONLY</code> on Update: the service still binds and authorizes it. A reference to another resource is not itself an identifier field (AIP-133, AIP-134, AIP-203) <a class="cite" data-cite="26">[26]</a> <a class="cite" data-cite="31">[31]</a>.</li>
@@ -4568,7 +4568,7 @@ function effectiveMask(req, fields) {
   const written = writable(m, fields);
   const arms = Object.entries(fields).filter(([, f]) => realOneof(f));
   for (const [arm, field] of arms) {
-    if (!touches(written, arm) || (req.populated !== undefined && !touches(populated, arm))) continue;
+    if (!touches(written, arm)) continue;
     const parent = splitPath(arm).slice(0, -1);
     for (const [sibling, f] of arms) if (sibling !== arm && f.oneof === field.oneof && sameName(splitPath(sibling).slice(0, -1), parent)) m.push(sibling);
   }
@@ -10178,6 +10178,10 @@ function checks(M) {
     const fields = { plan: {}, 'plan.business': { oneof: 'kind', message: true }, 'plan.personal': { oneof: 'kind', message: true } };
     return M.effectiveMask({ mask: ['plan.business.title'], populated: ['plan.business.title'] }, fields);
   }, ['plan.business.title', 'plan.personal']);
+  expect('[FieldGuard] A mask that names a oneof member selects it even where the request gives it no value', () => {
+    const fields = { plan: {}, 'plan.business': { oneof: 'kind', message: true }, 'plan.personal': { oneof: 'kind', message: true } };
+    return M.effectiveMask({ mask: ['plan.business'], populated: [] }, fields);
+  }, ['plan.business', 'plan.personal']);
   expect('[AIP-234] A batch update_mask or allow_missing must have a corresponding child field to hoist', () => {
     const batch = FIXTURE.methods.find((m) => m.name === 'BatchUpdateWidgets');
     const build = (fields) => M.interpret({ ...FIXTURE, methods: [{ ...batch, request: { ...batch.request, update_mask: {}, requests: fields } }] }).errors.length;

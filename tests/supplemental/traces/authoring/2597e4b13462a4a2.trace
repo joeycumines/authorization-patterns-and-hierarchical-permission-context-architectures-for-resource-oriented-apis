@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted) (ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted)] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted) (ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted)] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted) (ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted)] [])
+= (Ok 1)
+store::Store::revision #1
+= 1
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted) (ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Unrestricted)] [])

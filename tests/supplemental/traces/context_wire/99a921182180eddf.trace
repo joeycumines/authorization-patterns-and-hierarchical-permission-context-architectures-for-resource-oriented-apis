@@ -1,0 +1,8 @@
+context::Query::decode_protobuf "\"\\\x00"
+= (Err MalformedWire)
+context::Query::decode_protojson "\"\\\x00"
+= (Err MalformedWire)
+context::Response::decode_protobuf "\"\\\x00"
+= (Err MalformedWire)
+context::Response::decode_protojson "\"\\\x00"
+= (Err MalformedWire)

@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::descriptor_etag #2
+= "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Replace [(policy::Grant::fallible (policy::Grant::forbid (Name "widgets/A" ["widgets" "A"]) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))])
+= #3
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Server::authorize #2 #3 (Call "wire.v1.WidgetService/GetWidget" Protobuf "\x0a\x09widgets/A\x12\x12\x0a\x01x\x1a\x0d\x0a\x01x\x1a\x08\x0a\x01x\x1a\x03\x0a\x01x\x1a\x12\x0a\x01x\x1a\x0d\x0a\x01x\x1a\x08\x0a\x01x\x1a\x03\x0a\x01x2\x12\x0a\x01x\x1a\x0d\x0a\x01x\x1a\x08\x0a\x01x\x1a\x03\x0a\x01xB\x01x")
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'widgets/A' (or it might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "widgets/A" [(Alert PrivateRule "widgets.get" (Name "widgets/A" ["widgets" "A"]))] [])))
+server::Status::Clone::clone #5
+= (new #6 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'widgets/A' (or it might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "widgets/A" [(Alert PrivateRule "widgets.get" (Name "widgets/A" ["widgets" "A"]))] []))
+server::Status::Debug::fmt #5 []
+= (pair (Ok unit) ["PermissionDenied"])
+server::Status::Display::fmt #5 []
+= (pair (Ok unit) ["Permission 'widgets.get' denied on resource 'widgets/A' (or it might not exist)."])
+policy::Alert::Clone::clone (at (server::Status::alerts #5) 0)
+= (Alert PrivateRule "widgets.get" (Name "widgets/A" ["widgets" "A"]))
+policy::Alert::Debug::fmt (at (server::Status::alerts #5) 0) []
+= (pair (Ok unit) ["PrivateRule"])
+policy::Alert::Display::fmt (at (server::Status::alerts #5) 0) []
+= (pair (Ok unit) ["private rule outside the disclosure policy"])

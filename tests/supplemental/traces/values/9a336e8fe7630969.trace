@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+context::Group::Clone::clone (Group (Collection (Name "" [])) 1 Deny [])
+= (Group (Collection (Name "" [])) 1 Deny [])

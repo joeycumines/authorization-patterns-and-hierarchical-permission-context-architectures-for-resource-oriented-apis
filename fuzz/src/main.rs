@@ -9,7 +9,7 @@ use authz_fuzz::trace::transitions;
 use authz_fuzz::trace::val::Val;
 use authz_fuzz::trace::worlds::limits::LIMITS;
 use authz_fuzz::trace::worlds::{WORLDS, World, explore};
-use authz_fuzz::{shrink, world_named};
+use authz_fuzz::{reach, shrink, world_named};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -125,18 +125,75 @@ struct Made {
     input: Vec<u8>,
     session: Session,
     text: String,
+    shows: BTreeSet<Shown>,
 }
 
-impl Made {
-    fn new(world: World, input: Vec<u8>) -> Self {
-        let session = explore(world, &input);
+/// A longer trace is not stored for the code that it runs.
+const LONG: usize = 1 << 14;
+
+/// What the traces of a world are chosen for.
+struct Wanted {
+    world: World,
+    /// The transitions that the world has to make.
+    transitions: BTreeSet<String>,
+    /// The code that the stored traces of the other worlds run.
+    elsewhere: BTreeSet<u32>,
+}
+
+impl Wanted {
+    /// The parent of a world's directory holds one for each world.
+    fn new(name: &str, world: World, directory: &Path) -> Result<Self, Failure> {
+        let mut paths = Vec::new();
+        for (other, _) in WORLDS.iter().filter(|(other, _)| *other != name) {
+            let other = directory.with_file_name(other);
+            if other.is_dir() {
+                files(&other, &mut paths)?;
+            }
+        }
+        let mut elsewhere = BTreeSet::new();
+        for (_, world) in WORLDS {
+            for seed in 0..64 {
+                let input = seeded(seed, 12 * seed as usize);
+                elsewhere.extend(reach::during(|| explore(*world, &input)).1);
+            }
+        }
+        for path in paths {
+            let text = fs::read_to_string(path)?;
+            elsewhere.extend(reach::during(|| Session::from_text(&text)).1);
+        }
+        Ok(Self {
+            world,
+            transitions: transitions::of(name).expected(),
+            elsewhere,
+        })
+    }
+
+    fn make(&self, input: Vec<u8>) -> Made {
+        let (session, reached) = reach::during(|| explore(self.world, &input));
         let text = session.to_text();
-        Self {
+        let results = shows(&session, &self.transitions).into_iter();
+        let code = reached
+            .into_iter()
+            .filter(|one| text.len() < LONG && !self.elsewhere.contains(one));
+        Made {
             input,
             session,
+            shows: results
+                .map(Shown::Result)
+                .chain(code.map(Shown::Code))
+                .collect(),
             text,
         }
     }
+}
+
+/// One thing that a trace can be stored for.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Shown {
+    /// A transition, or what a function came to.
+    Result(String),
+    /// A part of the crate that ran.
+    Code(u32),
 }
 
 /// The constructors of a value down to some depth, without what they hold.
@@ -156,7 +213,7 @@ fn shape(value: &Val, depth: usize) -> String {
     }
 }
 
-/// What a trace shows: the transitions that a world has to make, and what
+/// The transitions in a trace that a world has to make, and what
 /// each function came to, with enough detail to tell an answer of `true` from
 /// one of `false`.
 fn shows(session: &Session, expected: &BTreeSet<String>) -> BTreeSet<String> {
@@ -174,15 +231,14 @@ fn shows(session: &Session, expected: &BTreeSet<String>) -> BTreeSet<String> {
 
 /// Choose traces that together show all that the given ones do, and make
 /// each as short as what it was chosen for allows.
-fn select(world: World, expected: &BTreeSet<String>, mut traces: Vec<Made>) -> Vec<Made> {
+fn select(wanted: &Wanted, mut traces: Vec<Made>) -> Vec<Made> {
     traces.sort_by(|one, other| (one.text.len(), &one.text).cmp(&(other.text.len(), &other.text)));
-    let mut counts = BTreeMap::<String, usize>::new();
+    let mut counts = BTreeMap::<Shown, usize>::new();
     traces.retain(|made| {
-        let shown = shows(&made.session, expected);
-        let is_new = shown.iter().any(|one| !counts.contains_key(one));
+        let is_new = made.shows.iter().any(|one| !counts.contains_key(one));
         if is_new {
-            for one in shown {
-                *counts.entry(one).or_default() += 1;
+            for one in &made.shows {
+                *counts.entry(one.clone()).or_default() += 1;
             }
         }
         is_new
@@ -191,7 +247,7 @@ fn select(world: World, expected: &BTreeSet<String>, mut traces: Vec<Made>) -> V
     let mut chosen = Vec::new();
     for made in traces.into_iter().rev() {
         let mut needed = BTreeSet::new();
-        for one in shows(&made.session, expected) {
+        for one in made.shows {
             let count = counts.get_mut(&one).expect("each one is counted");
             if *count == 1 {
                 needed.insert(one);
@@ -203,11 +259,11 @@ fn select(world: World, expected: &BTreeSet<String>, mut traces: Vec<Made>) -> V
             continue;
         }
         let length = made.text.len();
-        let input = shrink::shrink(made.input.clone(), |input| {
-            let small = Made::new(world, input.to_vec());
-            small.text.len() <= length && shows(&small.session, expected).is_superset(&needed)
+        let input = shrink::shrink(made.input, |input| {
+            let small = wanted.make(input.to_vec());
+            small.text.len() <= length && small.shows.is_superset(&needed)
         });
-        chosen.push(Made::new(world, input));
+        chosen.push(wanted.make(input));
     }
     chosen
 }
@@ -217,13 +273,14 @@ fn select(world: World, expected: &BTreeSet<String>, mut traces: Vec<Made>) -> V
 fn promote(name: &str, directory: &Path, args: &[&str]) -> Result<bool, Failure> {
     let world = world_named(name).ok_or(format!("unknown world {name}"))?;
     let (args, command) = split(args)?;
+    let wanted = Wanted::new(name, world, directory)?;
     let mut traces = Vec::new();
     for input in Inputs::read(args)?.each() {
-        traces.push(Made::new(world, input?.1));
+        traces.push(wanted.make(input?.1));
     }
     let mut peer = Peer::start(&command)?;
     let mut stored = BTreeMap::new();
-    for made in select(world, &transitions::of(name).expected(), traces) {
+    for made in select(&wanted, traces) {
         let file = format!("{:016x}.trace", hash(&made.text));
         if let Err(mismatch) = peer.compare(&made.session) {
             report(name, &file, &mismatch);

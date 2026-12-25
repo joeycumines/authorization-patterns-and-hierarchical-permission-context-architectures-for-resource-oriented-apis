@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "\x00\x00\xef\xbf\xbd\x00\x00" [] ScopedClaims none)
+= "\x0a\x07\x00\x00\xef\xbf\xbd\x00\x00\x18\x02"
+context::Query::decode_protobuf "\x0a\x07\x00\x00\xef\xbf\xbd\x00\x00\x18\x02"
+= (Err InvalidQuery)
+context::Query::decode_protobuf "\x0a\x07\x00\x00\xef\xbf\xbd\x00\x00\x18\x02"
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "\x00\x00\xef\xbf\xbd\x00\x00" [] ScopedClaims none)
+= "{\"service\":\"\\u0000\\u0000\xef\xbf\xbd\\u0000\\u0000\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"\\u0000\\u0000\xef\xbf\xbd\\u0000\\u0000\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"\\u000\\u0000\xef\xbf\xbd\\u0000\\u0000\",\"anchors\""
+= (Err MalformedWire)

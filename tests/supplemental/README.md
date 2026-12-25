@@ -37,7 +37,9 @@ cargo test --locked --offline --test supplemental
   - `worlds/limits.rs` gives each limit in the main README an input of one
     below, at and one above it.
 - `traces/` — stored traces, one directory for each world. Together they show
-  every transition and every kind of result that the kept fuzzing inputs do.
+  every transition and every kind of result that the kept fuzzing inputs do,
+  and run the code that those run. Code that takes a trace of more than 16 KiB
+  is left out.
 - `replay.rs` — runs each world on reproducible bytes, then runs the trace
   again from its text and requires the same results. It also runs the stored
   traces and the limits.

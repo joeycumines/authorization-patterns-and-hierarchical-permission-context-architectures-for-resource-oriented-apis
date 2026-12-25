@@ -1,0 +1,12 @@
+context::Response::encode_protobuf (Response (Stamp "widgets.example" "e1" "alice" "" (Timestamp 99 999999999)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0)
+= "\x0a\x0fwidgets.example\x12\x02e1\x1a\x05alice*\x08\x08c\x10\xff\x93\xeb\xdc\x030\x02:\x0f\x08\x01\x12\x0bwidgets.get"
+context::Response::decode_protobuf "\x0a\x0fwidgets.example\x12\x02e1\x1a\x05alice*\x08\x08c\x10\xff\x93\xeb\xdc\x030\x02:\x0f\x08\x01\x12\x0bwidgets.get"
+= (Ok (Response (Stamp "widgets.example" "e1" "alice" "" (Timestamp 99 999999999)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0))
+context::Response::decode_protobuf "\x0a\x0fwidgets.example\x12\x02e1\x1a\x05alice*\x08\x08c\x10\xff\x93\xeb\xdc]0\x02:\x0f\x08\x01\x12\x0bwidgets.get"
+= (Err MalformedWire)
+context::Response::encode_protojson (Response (Stamp "widgets.example" "e1" "alice" "" (Timestamp 99 999999999)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0)
+= "{\"service\":\"widgets.example\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"\",\"expireTime\":\"1970-01-01T00:01:39.999999999Z\",\"profile\":\"PROFILE_SCOPED_CLAIMS\",\"keySets\":[{\"id\":1,\"keys\":[\"widgets.get\"]}],\"contexts\":[]}"
+context::Response::decode_protojson "{\"service\":\"widgets.example\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"\",\"expireTime\":\"1970-01-01T00:01:39.999999999Z\",\"profile\":\"PROFILE_SCOPED_CLAIMS\",\"keySets\":[{\"id\":1,\"keys\":[\"widgets.get\"]}],\"contexts\":[]}"
+= (Ok (Response (Stamp "widgets.example" "e1" "alice" "" (Timestamp 99 999999999)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0))
+context::Response::decode_protojson "{\"service\":\"widgets.example\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"\",\"expireTime\":\"1970-01-01T00:01:39.999999999Z\",\"profile\":\"PROFILE_SCOPED_CLAIMS\",\"keySets\":[{\"id\":1,\"keys\":[\"widgets.get\"]}],\"contexts\":[]}"
+= (Ok (Response (Stamp "widgets.example" "e1" "alice" "" (Timestamp 99 999999999)) ScopedClaims [(KeySet 1 ["widgets.get"])] [] 0))

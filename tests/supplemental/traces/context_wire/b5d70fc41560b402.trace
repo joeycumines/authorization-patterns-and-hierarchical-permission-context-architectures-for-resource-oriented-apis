@@ -1,0 +1,12 @@
+context::Response::encode_protobuf (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 [])] [] 0)
+= "\x0a\x0fwidgets.example\x12\x02e1\x1a\x05alice\"\x02t1*\x02\x08d0\x02:\x02\x08\x01"
+context::Response::decode_protobuf "\x0a\x0fwidgets.example\x12\x02e1\x1a\x05alice\"\x02t1*\x02\x08d0\x02:\x02\x08\x01"
+= (Ok (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 [])] [] 0))
+context::Response::decode_protobuf ""
+= (Err MalformedWire)
+context::Response::encode_protojson (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 [])] [] 0)
+= "{\"service\":\"widgets.example\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"t1\",\"expireTime\":\"1970-01-01T00:01:40Z\",\"profile\":\"PROFILE_SCOPED_CLAIMS\",\"keySets\":[{\"id\":1,\"keys\":[]}],\"contexts\":[]}"
+context::Response::decode_protojson "{\"service\":\"widgets.example\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"t1\",\"expireTime\":\"1970-01-01T00:01:40Z\",\"profile\":\"PROFILE_SCOPED_CLAIMS\",\"keySets\":[{\"id\":1,\"keys\":[]}],\"contexts\":[]}"
+= (Ok (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 [])] [] 0))
+context::Response::decode_protojson "{\"service\":\"widgets.example\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"t1\",\"expireTime\":\"1970-01-01T00:01:40Z\",\"profile\":\"PROFILE_SCOPED_CLAIMS\",\"keySets\":[{\"d\":1,\"keys\":[]}],\"contexts\":[]}"
+= (Err MalformedWire)

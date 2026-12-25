@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::is_resource #0 (Name "" [])
+= false
+descriptor::Catalog::is_collection #0 (Name "" [])
+= false
+descriptor::Key::reaches (at (descriptor::Catalog::keys #0) 0) (Name "" [])
+= true
+server::etag::descriptor_etag #0
+= "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;19:wellknown.v1.Widget;15:widgets.example;6:Widget;4:name;1[4(L5:teams;V4:team;L7:widgets;V6:widget;)]]K4[14:widgets.create;22:widgets.example/Widget;6:create;c01[2(L5:teams;V4:team;)]17:widgets.setLabels;22:widgets.example/Widget;9:setLabels;u01[2(L5:teams;V4:team;)]15:widgets.setRows;22:widgets.example/Widget;7:setRows;u01[2(L5:teams;V4:team;)]16:widgets.setExtra;22:widgets.example/Widget;8:setExtra;u01[2(L5:teams;V4:team;)]]M1[39:wellknown.v1.WidgetService/CreateWidget;32:wellknown.v1.CreateWidgetRequest;QWU1[14:widgets.create;22:widgets.example/Widget;6:create;c0P6:parent;1[2(L5:teams;V4:team;)]00()-]--Ac22:widgets.example/Widget;P6:parent;1[2(L5:teams;V4:team;)]00()C06:widget;P6:parent;1[2(L5:teams;V4:team;)]00()1515{4:name;1os0-8:archived;1wm1;0-5:total;1wm2;0-5:small;1wm3;0-5:ratio;1wm4;0-4:note;1wm5;0-4:blob;1wm6;0-3:ttl;1wm7;0-4:seen;1wm8;0-7:watched;1wm9;0-6:labels;1wm10;0g17:widgets.setLabels;22:widgets.example/Widget;9:setLabels;u08:anything;1wm11;0-4:rows;1wm12;0g15:widgets.setRows;22:widgets.example/Widget;7:setRows;u06:marker;1wm13;0-5:extra;1wm14;0g16:widgets.setExtra;22:widgets.example/Widget;8:setExtra;u0}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}2{7:seconds;1ws0-5:nanos;1ws0-}2{7:seconds;1ws0-5:nanos;1ws0-}1{5:paths;cws0-}1{6:fields;cwm11;0-}6{10:null_value;1ws14:kind;-12:number_value;1ws14:kind;-12:string_value;1ws14:kind;-10:bool_value;1ws14:kind;-12:struct_value;1wm10;14:kind;-10:list_value;1wm12;14:kind;-}1{6:values;cwm11;0-}0{}2{8:type_url;1ws0-5:value;1ws0-}]\""
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\x94\x08\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\xb2\x01\x0a\x06Widget\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:e\xeaAb\x0a\x12gen.example/Widget\x121companies/{company}/teams/{team}/widgets/{widget}\x12\x01-\x1a\x05t\xfbtle*\x07widgets2\x06widget\"9\x0a\x10GetWidgetRequest\x12%\x0a\x04name\x18\x01 \x01(\x09B\x17\xfaA\x14\x0a\x12gen.example/Widget\"8\x0a\x13ListWidgetsResponse\x12!\x0a\x07widgets\x18\x01 \x03(\x0b2\x0e.gen.v1.WidgetB\x00\"R\x0a\x12ListWidgetsRequest\x12'\x0a\x06parent\x18\x01 \x01(\x09B\x17\xfaA\x14\x12\x12gen.example/Widget\x12\x13\x0a\x09page_size\x18\x02 \x01(\x05B\x00\"u\x0a\x13CreateWidgetRequest\x12'\x0a\x06parent\x18\x01 \x01(\x09B\x17\xfaA\x14\x12\x12gen.example/Widget\x12 \x0a\x06widget\x18\x02 \x01(\x0b2\x0e.gen.v1.WidgetB\x00\x12\x13\x0a\x09widget_id\x18\x03 \x01(\x09B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002\xf0\x01\x0a\x07Service\x12=\x0a\x09GetWidget\x12\x18.gen.v1.GetWidgetRequest\x1a\x0e.gen.v1.Widget\"\x06\xca\xf3\x18\x02\x0a\x00\x12N\x0a\x0bListWidgets\x12\x1a.gen.v1.ListWidgetsRequest\x1a\x1b.gen.v1.ListWidgetsResponse\"\x06\xca\xf3\x18\x02\x0a\x00\x12C\x0a\x0cCreateWidget\x12\x1b.gen.v1.CreateWidgetRequest\x1a\x0e.gen.v1.Widget\"\x06\xca\xf3\x18\x02\x0a\x00\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Err InvalidUtf8)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

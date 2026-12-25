@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "wire.v1.WidgetService/GetWidget" Post "/v1/fixed" (some "name")
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "wire.v1.WidgetService/GetWidget" Post "/v1/fixed" (some "name")) Post "/v1/fixed" "" []
+= (Ok (GatewayRequest (EncodedCall "wire.v1.WidgetService/GetWidget" ProtoJson "{}") []))
+request::EncodedCall::as_call (EncodedCall "wire.v1.WidgetService/GetWidget" ProtoJson "{}")
+= (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "wire.v1.WidgetService/GetWidget" ProtoJson "{}"))
+= (Err (new #4 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "wire.v1.WidgetService/GetWidget" Post "/v1/fixed" (some "name")) Post "/v1/fixed" "null" []
+= (Ok (GatewayRequest (EncodedCall "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":null}") []))
+request::EncodedCall::as_call (EncodedCall "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":null}")
+= (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":null}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":null}"))
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "wire.v1.WidgetService/GetWidget" Post "/v1/fixed" (some "name")) Post "//v1/fixed" "null" []
+= (Err NoRoute)

@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+descriptor::RegistrationError::Display::fmt InvalidExtension []
+= (pair (Ok unit) ["invalid protobuf option extension"])

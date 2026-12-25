@@ -1,0 +1,40 @@
+client::Client::from_descriptors @"widgets.pb" "widgets.v1.Missing" (AuthzExtensions 51001 51002 (some 51003)) Core "s1" Single
+= (Err (Descriptors MissingService))
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" Multi
+= (Ok #1)
+client::Client::dispatch !1 [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims
+= (Ok (pair (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none) #2))
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::discover (client::Client::at #1 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive !1 #2 (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 ["widgets.get"])] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [(Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Allow [(Resource (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]))]) (Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Allow []) (Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Allow [])] false)] 0) (Timestamp 50 0)
+= (Accepted None 0)
+client::Receipt::accepted (Accepted None 0)
+= true
+client::Receipt::discarded_contexts (Accepted None 0)
+= 0
+client::Receipt::refresh (Accepted None 0)
+= None
+client::Client::subject_context #1
+= (some "alice")
+client::Client::loaded_etag #1
+= (some "e1")
+client::Advice::offer_with_aliases (client::Client::at #1 (Timestamp 50 0)) (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}") Unrestricted [(InPlace (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]))]
+= (Ok (Atomic Allow))

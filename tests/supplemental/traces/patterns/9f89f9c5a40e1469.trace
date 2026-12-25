@@ -1,0 +1,32 @@
+domain::Pattern::parse "a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}"
+= (Err RepeatedVariable)
+domain::Pattern::FromStr::from_str "a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}/a/{b}"
+= (Err RepeatedVariable)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)
+domain::Pattern::parse ""
+= (Err InvalidSegment)
+domain::Pattern::FromStr::from_str ""
+= (Err InvalidSegment)

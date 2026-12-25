@@ -10,6 +10,7 @@ pub mod trace;
 
 pub mod edges;
 pub mod peer;
+pub mod reach;
 pub mod roster;
 pub mod shrink;
 pub mod splice;

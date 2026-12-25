@@ -1,0 +1,8 @@
+context::Query::decode_protobuf "*\x07n\x00n\x00\x00\x00;"
+= (Err InvalidQuery)
+context::Query::decode_protojson "*\x07n\x00n\x00\x00\x00;"
+= (Err MalformedWire)
+context::Response::decode_protobuf "*\x07n\x00n\x00\x00\x00;"
+= (Err MalformedWire)
+context::Response::decode_protojson "*\x07n\x00n\x00\x00\x00;"
+= (Err MalformedWire)

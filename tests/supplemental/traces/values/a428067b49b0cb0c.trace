@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+policy::Selector::Clone::clone (Selector Any (Class Admin))
+= (Selector Any (Class Admin))

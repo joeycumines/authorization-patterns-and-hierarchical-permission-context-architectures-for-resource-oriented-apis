@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt MissingService []
+= (pair (Ok unit) ["selected protobuf service was not found"])

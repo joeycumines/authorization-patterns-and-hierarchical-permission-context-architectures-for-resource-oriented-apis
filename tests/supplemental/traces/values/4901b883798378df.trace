@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt InvalidResource []
+= (pair (Ok unit) ["invalid or duplicate resource type"])

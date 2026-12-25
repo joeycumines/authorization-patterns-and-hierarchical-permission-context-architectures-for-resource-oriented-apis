@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "////////" [] ScopedClaims (some "\x00/\x00\x00\x00\x00\x00\x00"))
+= "\x0a\x08////////\x18\x02\"\x08\x00/\x00\x00\x00\x00\x00\x00"
+context::Query::decode_protobuf "\x0a\x08////////\x18\x02\"\x08\x00/\x00\x00\x00\x00\x00\x00"
+= (Err InvalidQuery)
+context::Query::decode_protobuf ""
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "////////" [] ScopedClaims (some "\x00/\x00\x00\x00\x00\x00\x00"))
+= "{\"service\":\"////////\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"\\u0000/\\u0000\\u0000\\u0000\\u0000\\u0000\\u0000\"}"
+context::Query::decode_protojson "{\"service\":\"////////\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"\\u0000/\\u0000\\u0000\\u0000\\u0000\\u0000\\u0000\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"////////\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"\\u000"
+= (Err MalformedWire)

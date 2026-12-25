@@ -1,4 +1,0 @@
-policy::Grant::when (policy::Grant::permit (Name "" []) (Roles [])) ""
-= (Err InvalidPredicate)
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

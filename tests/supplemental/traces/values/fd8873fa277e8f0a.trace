@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt MissingDeclaration []
+= (pair (Ok unit) ["a required RPC declaration is missing"])

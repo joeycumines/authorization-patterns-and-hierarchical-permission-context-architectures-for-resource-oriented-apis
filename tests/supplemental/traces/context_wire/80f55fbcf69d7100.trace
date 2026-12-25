@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "" [(Name "other/x" ["other" "x"]) (Name "other/x" ["other" "x"]) (Name "other/x" ["other" "x"])] ScopedClaims none)
+= "\x12\x09\x12\x07other/x\x12\x09\x12\x07other/x\x12\x09\x12\x07other/x\x18\x02"
+context::Query::decode_protobuf "\x12\x09\x12\x07other/x\x12\x09\x12\x07other/x\x12\x09\x12\x07other/x\x18\x02"
+= (Err InvalidQuery)
+context::Query::decode_protobuf ""
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "" [(Name "other/x" ["other" "x"]) (Name "other/x" ["other" "x"]) (Name "other/x" ["other" "x"])] ScopedClaims none)
+= "{\"service\":\"\",\"anchors\":[{\"resource\":\"other/x\"},{\"resource\":\"other/x\"},{\"resource\":\"other/x\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[{\"resource\":\"other/x\"},{\"resource\":\"other/x\"},{\"resource\":\"other/x\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[{\"resource\":\"other/x\"},{\"resource\":\"other/x\",\"resource\":\"other/x\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err MalformedWire)

@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "widgets.example" [] ScopedClaims (some "t1"))
+= "\x0a\x0fwidgets.example\x18\x02\"\x02t1"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x18\x02\"\x02t1"
+= (Err InvalidQuery)
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x18\x02\"\x02\xcd1"
+= (Err InvalidUtf8)
+context::Query::encode_protojson (Query "widgets.example" [] ScopedClaims (some "t1"))
+= "{\"service\":\"widgets.example\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"t1\"}"
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"t1\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"t1\"}"
+= (Err InvalidQuery)

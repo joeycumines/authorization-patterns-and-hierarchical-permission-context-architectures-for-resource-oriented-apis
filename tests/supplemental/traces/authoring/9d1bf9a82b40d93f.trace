@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] [])
+policy::document::Policy::assign_subject (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) "alice" (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))])) "owner")
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (new #2 (Grant (Name "" []) Permit (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))) (Assignment (Subject "alice") (new #3 (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))]))))] [] [] [] [] [])
+policy::document::Policy::Clone::clone (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))])) "owner"))] [] [] [] [] [])
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (new #4 (Grant (Name "" []) Permit (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))) (Assignment (Subject "alice") (new #5 (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))]))))] [] [] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))])) "owner"))] [] [] [] [] [])
+= (Err NotAdditive)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] [])

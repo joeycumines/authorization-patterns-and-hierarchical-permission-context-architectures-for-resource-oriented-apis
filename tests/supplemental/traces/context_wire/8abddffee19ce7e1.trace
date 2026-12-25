@@ -1,0 +1,12 @@
+context::Response::encode_protobuf (Response (Stamp "\x00\x00\x00\x00\x00\x00" "e1" "alice" "" (Timestamp 100 1)) GrantShaped [(KeySet 1 ["widgets.get" "widgets.list"])] [] 0)
+= "\x0a\x06\x00\x00\x00\x00\x00\x00\x12\x02e1\x1a\x05alice*\x04\x08d\x10\x010\x01:\x1d\x08\x01\x12\x0bwidgets.get\x12\x0cwidgets.list"
+context::Response::decode_protobuf "\x0a\x06\x00\x00\x00\x00\x00\x00\x12\x02e1\x1a\x05alice*\x04\x08d\x10\x010\x01:\x1d\x08\x01\x12\x0bwidgets.get\x12\x0cwidgets.list"
+= (Ok (Response (Stamp "\x00\x00\x00\x00\x00\x00" "e1" "alice" "" (Timestamp 100 1)) GrantShaped [(KeySet 1 ["widgets.get" "widgets.list"])] [] 0))
+context::Response::decode_protobuf "\x0a\x06\x00\x00\x00\x00\x00\x00\x12\x02e1\x1a\x05alice*\x04\x08d\x10\x010\x01:\x1d\x08\x01\x12\x0bwidgets.get\x12\x0cwidgets.list"
+= (Ok (Response (Stamp "\x00\x00\x00\x00\x00\x00" "e1" "alice" "" (Timestamp 100 1)) GrantShaped [(KeySet 1 ["widgets.get" "widgets.list"])] [] 0))
+context::Response::encode_protojson (Response (Stamp "\x00\x00\x00\x00\x00\x00" "e1" "alice" "" (Timestamp 100 1)) GrantShaped [(KeySet 1 ["widgets.get" "widgets.list"])] [] 0)
+= "{\"service\":\"\\u0000\\u0000\\u0000\\u0000\\u0000\\u0000\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"\",\"expireTime\":\"1970-01-01T00:01:40.000000001Z\",\"profile\":\"PROFILE_GRANT_SHAPED\",\"keySets\":[{\"id\":1,\"keys\":[\"widgets.get\",\"widgets.list\"]}],\"contexts\":[]}"
+context::Response::decode_protojson "{\"service\":\"\\u0000\\u0000\\u0000\\u0000\\u0000\\u0000\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"\",\"expireTime\":\"1970-01-01T00:01:40.000000001Z\",\"profile\":\"PROFILE_GRANT_SHAPED\",\"keySets\":[{\"id\":1,\"keys\":[\"widgets.get\",\"widgets.list\"]}],\"contexts\":[]}"
+= (Ok (Response (Stamp "\x00\x00\x00\x00\x00\x00" "e1" "alice" "" (Timestamp 100 1)) GrantShaped [(KeySet 1 ["widgets.get" "widgets.list"])] [] 0))
+context::Response::decode_protojson "{\"service\":\"\\u0000\\u0000\\u0000\\u0000\\u0000\\u0000\",\"descriptorEtag\":\"e1\",\"subjectContextId\":\"alice\",\"snapshotToken\":\"\",\"expireTime\":\"1970-01-01T00:01:40.00{}0000001Z\",\"profile\":\"PROFILE_GRANT_SHAPED\",\"keySets\":[{\"id\":1,\"keys\":[\"widgets.get\",\"widgets.list\"]}],\"contexts\":[]}"
+= (Err MalformedWire)

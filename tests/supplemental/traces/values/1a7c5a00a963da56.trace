@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt InvalidUtf8 []
+= (pair (Ok unit) ["descriptor string is not UTF-8"])

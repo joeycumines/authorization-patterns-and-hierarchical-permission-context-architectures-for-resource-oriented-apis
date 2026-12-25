@@ -15,7 +15,7 @@ export function decoded(bytes) {
   try { return utf8.decode(bytes); } catch { throw new Uncovered('text that is not UTF-8'); }
 }
 
-/** The fields of a message, as [number, value] in wire order. */
+/** The fields of a message, as [number, value, wire type] in wire order. */
 export function fields(bytes) {
   const out = [];
   let at = 0;
@@ -34,13 +34,13 @@ export function fields(bytes) {
     return bytes.subarray(at, at += length);
   };
   while (at < bytes.length) {
-    const tag = varint(), number = Number(tag >> 3n);
+    const tag = varint(), number = Number(tag >> 3n), wire = Number(tag & 7n);
     if (!number) throw new Uncovered('a malformed message');
-    switch (Number(tag & 7n)) {
-      case 0: out.push([number, varint()]); break;
-      case 1: out.push([number, take(8)]); break;
-      case 2: out.push([number, take(Number(varint()))]); break;
-      case 5: out.push([number, take(4)]); break;
+    switch (wire) {
+      case 0: out.push([number, varint(), wire]); break;
+      case 1: out.push([number, take(8), wire]); break;
+      case 2: out.push([number, take(Number(varint())), wire]); break;
+      case 5: out.push([number, take(4), wire]); break;
       default: throw new Uncovered('a wire type');
     }
   }

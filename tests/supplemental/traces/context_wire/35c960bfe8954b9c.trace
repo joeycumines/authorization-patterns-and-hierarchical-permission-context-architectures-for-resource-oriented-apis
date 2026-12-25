@@ -1,0 +1,8 @@
+context::Query::decode_protobuf ";<"
+= (Err InvalidQuery)
+context::Query::decode_protojson ";<"
+= (Err MalformedWire)
+context::Response::decode_protobuf ";<"
+= (Err MalformedWire)
+context::Response::decode_protojson ";<"
+= (Err MalformedWire)

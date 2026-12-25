@@ -4,12 +4,20 @@
 
 import { Uncovered, bare, decoded, fields as records } from './descriptors.mjs';
 
-const REPEATED = 3, DOUBLE = 1, FLOAT = 2, FIXED64 = 6, FIXED32 = 7, BOOL = 8, STRING = 9, GROUP = 10, MESSAGE = 11, BYTES = 12, SFIXED32 = 15, SFIXED64 = 16;
+const REPEATED = 3, EXPLICIT = 1, IMPLICIT = 2, PROTO3 = 999, DOUBLE = 1, FLOAT = 2, FIXED64 = 6, FIXED32 = 7, BOOL = 8, STRING = 9, GROUP = 10, MESSAGE = 11, BYTES = 12, ENUM = 14, SFIXED32 = 15, SFIXED64 = 16;
 const FIXED = new Map([[DOUBLE, 8], [FIXED64, 8], [SFIXED64, 8], [FLOAT, 4], [FIXED32, 4], [SFIXED32, 4]]);
 
 const fieldsOf = (descriptors, type) => descriptors.messages.get(type)?.record.records(2) ?? [];
 const oneofOf = (field) => (field.fields.some(([n]) => n === 9) && !field.flag(17) ? field.number(9) : null);
-const explicit = (field) => field.number(5) === MESSAGE || field.flag(17) || oneofOf(field) !== null;
+
+/** Whether a field tells its default from no value at all. An edition says so by its features, which a file sets for its fields. */
+function explicit(descriptors, type, field) {
+  if (field.number(5) === MESSAGE || field.flag(17) || oneofOf(field) !== null) return true;
+  const file = descriptors.messages.get(type).file.record, syntax = file.string(12);
+  const presence = (options, features) => options?.message(features)?.number(1);
+  if (syntax === 'editions') return (presence(field.message(8), 21) || presence(file.message(8), 50) || (file.number(14) === PROTO3 ? IMPLICIT : EXPLICIT)) !== IMPLICIT;
+  return syntax !== 'proto3';
+}
 
 /** Set a field, which clears the other members of its oneof. */
 function put(tree, field, all, value) {
@@ -29,13 +37,12 @@ function scalar(kind, value) {
 /** A protobuf message as a Map from field names, merged into `tree`. */
 export function binary(descriptors, type, bytes, tree = new Map()) {
   const all = fieldsOf(descriptors, type);
-  for (const [number, value] of records(bytes)) {
+  for (const [number, value, wire] of records(bytes)) {
     const field = all.find((f) => f.number(3) === number);
     if (!field) continue;
     const kind = field.number(5), name = field.string(1), many = field.number(4) === REPEATED;
-    const delimited = value instanceof Uint8Array && !FIXED.has(kind);
-    if (kind === GROUP || ([STRING, BYTES, MESSAGE].includes(kind) !== delimited && !(many && value instanceof Uint8Array))) throw new Uncovered('a wire type');
-    if (many && value instanceof Uint8Array && ![STRING, BYTES, MESSAGE].includes(kind)) throw new Uncovered('a packed field');
+    const own = [STRING, BYTES, MESSAGE].includes(kind) ? 2 : { 8: 1, 4: 5 }[FIXED.get(kind)] ?? 0;
+    if (kind === GROUP || wire !== own) throw new Uncovered(many && wire === 2 ? 'a packed field' : 'a wire type');
     const old = tree.get(name);
     if (kind === MESSAGE) {
       const inner = binary(descriptors, bare(field.string(6)), value, !many && old ? old : new Map());
@@ -68,7 +75,7 @@ function parsed(source) {
 /** A ProtoJSON message as the same Map. Only the plain forms are read. */
 function json(descriptors, type, value) {
   if (type === 'google.protobuf.FieldMask') {
-    if (typeof value !== 'string' || !/^([a-z][A-Za-z0-9.]*(,(?!$)|$))*$/.test(value)) throw new Uncovered('a mask');
+    if (typeof value !== 'string' || !/^([a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*(,(?!$)|$))*$/.test(value)) throw new Uncovered('a mask');
     const snake = value.replace(/[A-Z]/g, (letter) => '_' + letter.toLowerCase());
     return new Map([['paths', snake ? snake.split(',') : []]]);
   }
@@ -78,11 +85,18 @@ function json(descriptors, type, value) {
     const field = all.find((f) => f.string(1) === key || (f.has(10) ? f.string(10) : camel(f.string(1))) === key);
     if (!field) throw new Uncovered('an unknown member');
     const name = field.string(1), kind = field.number(5), many = field.number(4) === REPEATED;
-    if (inner === null) continue;
     if (tree.has(name)) throw new Uncovered('a repeated field');
+    if (inner === null) {
+      // Null is a value of these two types. Elsewhere it leaves the field unset.
+      const of = bare(field.string(6));
+      if (many || !['google.protobuf.Value', 'google.protobuf.NullValue'].includes(of)) continue;
+      if (kind !== ENUM || oneofOf(field) !== null) throw new Uncovered('a JSON null');
+      tree.set(name, 0n);
+      continue;
+    }
     const one = (item) => {
       if (kind === MESSAGE) return json(descriptors, bare(field.string(6)), item);
-      if (typeof item !== (kind === STRING ? 'string' : kind === BOOL ? 'boolean' : 'none')) throw new Uncovered('a JSON value');
+      if (typeof item !== (kind === STRING ? 'string' : kind === BOOL ? 'boolean' : 'none') || (kind === STRING && !item.isWellFormed())) throw new Uncovered('a JSON value');
       return item;
     };
     if (many && !Array.isArray(inner)) throw new Uncovered('a map');
@@ -104,7 +118,7 @@ const isDefault = (value) => value === false || value === 0n || value === '' || 
 function populated(descriptors, type, tree, prefix = '', out = []) {
   for (const field of fieldsOf(descriptors, type)) {
     const name = field.string(1), value = tree.get(name);
-    if (value === undefined || (Array.isArray(value) ? !value.length : !explicit(field) && isDefault(value))) continue;
+    if (value === undefined || (Array.isArray(value) ? !value.length : !explicit(descriptors, type, field) && isDefault(value))) continue;
     out.push(prefix + name);
     if (value instanceof Map) populated(descriptors, bare(field.string(6)), value, prefix + name + '.', out);
   }

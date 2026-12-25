@@ -1,0 +1,40 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/CreateWidget" Post "/v1/{parent=companies/*/teams/*}" (some "widget")
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/CreateWidget" Post "/v1/{parent=companies/*/teams/*}" (some "widget")) Post "/v1/companies/A/teams/B?widget_id=w1" "{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"}" []
+= (Ok (GatewayRequest (EncodedCall "widgets.v1.WidgetService/CreateWidget" ProtoJson "{\"widget\":{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"},\"parent\":\"companies/A/teams/B\",\"widgetId\":\"w1\"}") []))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/CreateWidget" ProtoJson "{\"parent\":\"companies/A/teams/B\",\"widget\":{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"},\"widgetId\":\"w1\"}")
+= (Ok (Pending (new #4 (Pending (Destination (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "w1" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.create" false) (Check (Permission "widgets.setOwner" "widgets.example/Widget" "setOwner" Admin false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.setOwner" false)] (some (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))) [(WriteSelection none "widget" (some ["display_name" "owner"]) [] false false [(pair 0 1) (pair 0 2)])] 0 false false none)) none [] none))))
+request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/CreateWidget" ProtoJson "{\"widget\":{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"},\"parent\":\"companies/A/teams/B\",\"widgetId\":\"w1\"}")
+= (Call "widgets.v1.WidgetService/CreateWidget" ProtoJson "{\"widget\":{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"},\"parent\":\"companies/A/teams/B\",\"widgetId\":\"w1\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/CreateWidget" ProtoJson "{\"widget\":{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"},\"parent\":\"companies/A/teams/B\",\"widgetId\":\"w1\"}"))
+= (Ok (Pending (new #5 (Pending (Destination (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "w1" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.create" false) (Check (Permission "widgets.setOwner" "widgets.example/Widget" "setOwner" Admin false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.setOwner" false)] (some (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))) [(WriteSelection none "widget" (some ["display_name" "owner"]) [] false false [(pair 0 1) (pair 0 2)])] 0 false false none)) none [] none))))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/CreateWidget" Post "/v1/{parent=companies/*/teams/*}" (some "widget")) Post "//v1/companies/A/teams/B?widget_id=w1" "{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"}" []
+= (Err NoRoute)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/CreateWidget" Post "/v1/{parent=companies/*/teams/*}" (some "widget")) Post "/v1/companies/A/teams/B?widget_id=w1" "{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"}" [(pair "Min-Snapshot-Token" "v1:a:1:0") (pair "Min-Snapshot-Token" "v1:a:1:0")]
+= (Err InvalidMetadata)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/InspectAccessPolicy" Get "/v1/fixed" none
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/InspectAccessPolicy" Get "/v1/fixed" none) Get "/v1/fixed?name=companies/A/teams/-" "" []
+= (Ok (GatewayRequest (EncodedCall "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/-\"}") []))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/-\"}")
+= (Err (new #6 (Status PermissionDenied "Permission 'teams.inspectAccessPolicy' denied on resource 'companies/A/teams/-' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "teams.inspectAccessPolicy" "companies/A/teams/-" [] [])))
+request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/-\"}")
+= (Call "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/-\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/-\"}"))
+= (Err (new #7 (Status PermissionDenied "Permission 'teams.inspectAccessPolicy' denied on resource 'companies/A/teams/-' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "teams.inspectAccessPolicy" "companies/A/teams/-" [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/InspectAccessPolicy" Get "/v1/fixed" none) Get "/v1/fixed?name=companies/A/teams/.." "" []
+= (Ok (GatewayRequest (EncodedCall "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/..\"}") []))
+request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/..\"}")
+= (Call "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/..\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/InspectAccessPolicy" ProtoJson "{\"name\":\"companies/A/teams/..\"}"))
+= (Err (new #8 (Status PermissionDenied "Permission 'teams.inspectAccessPolicy' denied on resource 'companies/A/teams/..' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "teams.inspectAccessPolicy" "companies/A/teams/.." [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/InspectAccessPolicy" Get "/v1/fixed" none) Get "//v1/fixed?name=companies/A/teams/-" "null" []
+= (Err NoRoute)

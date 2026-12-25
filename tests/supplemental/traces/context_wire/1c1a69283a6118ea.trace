@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "\x0a" [] ScopedClaims none)
+= "\x0a\x01\x0a\x18\x02"
+context::Query::decode_protobuf "\x0a\x01\x0a\x18\x02"
+= (Err InvalidQuery)
+context::Query::decode_protobuf "\x0a\x01\x0a\x18\x02"
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "\x0a" [] ScopedClaims none)
+= "{\"service\":\"\\n\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"\\n\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"\\n\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)

@@ -393,7 +393,9 @@ function authorize(caller, given, said) {
   if (m?.disposition !== 'REQUIREMENTS') return ANY;
   if (!caller.valid) return said.con === 'Ok' ? err(ANY) : ANY;
   if (caller.secret && faulty(said)) return ANY;
-  made.request = bindable(descriptors, m.input, m, decode(descriptors, m.input, call.args[1].con, call.args[2]));
+  const body = decode(descriptors, m.input, call.args[1].con, call.args[2]);
+  if (m.writerBinding && !plainMasks(descriptors, m, body)) throw new Uncovered('a mask');
+  made.request = bindable(descriptors, m.input, m, body);
   const code = policies.answer(model, caller, rpc, made.request);
   // The crate asks for a row even where the same predicate permits and forbids, and a batch may be found invalid after its rows are read.
   if (code === 'InvalidArgument' && !standardBatch(rpc)) return ANY;

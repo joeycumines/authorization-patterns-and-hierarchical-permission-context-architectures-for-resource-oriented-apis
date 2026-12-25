@@ -66,7 +66,8 @@ FUZZ_OUT_DIR ?= $(PROJECT_ROOT)/.rust-out/fuzz
 FUZZ_CORPUS_DIR ?= $(PROJECT_ROOT)/.rust-out/corpus
 
 # The traces that the tests replay, and the size they may reach together. The
-# published crate carries them.
+# published crate carries them. They reach each part of the crate that a kept
+# input reaches, unless only a trace of more than 16 KiB does.
 FUZZ_TRACES_DIR ?= $(PROJECT_ROOT)/tests/supplemental/traces
 FUZZ_TRACES_BYTES ?= 4000000
 
@@ -151,7 +152,7 @@ FUZZ_PEER_CMD.lean ?= "$(PROOF_REPLAY)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.lean ?= $(PROOF_REPLAY)
 FUZZ_PEER_CMD.spec ?= $(NODE) "$(SPEC_DIR)/peer.mjs" "$(INDEX_HTML)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.spec ?= $(INDEX_HTML) $(wildcard $(SPEC_DIR)/*.mjs)
-FUZZ_PEER_WORLDS.spec ?= catalog client declarations enforcement evolution publication rollout
+FUZZ_PEER_WORLDS.spec ?= catalog client declarations enforcement evolution fields publication rollout
 FUZZ_PEER_CMD.go ?= "$(_fuzz_wire_peer)" "$(BUF_DESCRIPTOR_SET)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.go ?= $(_fuzz_wire_peer) buf.descriptor-set
 FUZZ_PEER_WORLDS.go ?= context_wire encodings fields gateway request_binary request_json
@@ -165,6 +166,7 @@ _fuzz_wire_dir = $(PROJECT_ROOT)/hack/wire-peer
 _fuzz_wire_peer = $(FUZZ_OUT_DIR)/wire-peer
 _fuzz_libfuzzer = CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/libfuzzer" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) fuzz
 _fuzz_libfuzzer_flags = --fuzz-dir "$(FUZZ_DIR)" --features libfuzzer
+_fuzz_reach = $(FUZZ_OUT_DIR)/reach
 _fuzz_cover = $(FUZZ_OUT_DIR)/cover
 _fuzz_covered = $(_fuzz_cover)/target/release/authz-fuzz
 # The LLVM tools of the compiler, which rustup installs as llvm-tools.
@@ -263,10 +265,19 @@ fuzz.states: $(call _fuzz_goals,fuzz.states,$(FUZZ_TARGETS)) ## Require every de
 $(call _fuzz_goals,fuzz.states,$(FUZZ_TARGETS)): fuzz.states.%: fuzz.cli | $(FUZZ_CORPUS_DIR)/%
 	@"$(_fuzz_tool)" states $* --random $(call _fuzz_get,FUZZ_RANDOM,$*) "$(FUZZ_CORPUS_DIR)/$*"
 
+# A world stores no trace for code that another world's traces run, so they take
+# turns. The build has counters in the crate and nowhere else.
+.PHONY: fuzz.reach-cli
+fuzz.reach-cli:
+	@CARGO_TARGET_DIR="$(_fuzz_reach)" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) -Z profile-rustflags build --release \
+		--config 'profile.release.package.authz.rustflags=["-Cinstrument-coverage"]' --quiet $(FUZZ_CARGO_FLAGS) \
+		--manifest-path "$(FUZZ_DIR)/Cargo.toml" --bin authz-fuzz --features reach
+
+.NOTPARALLEL: fuzz.promote
 .PHONY: fuzz.promote $(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS))
 fuzz.promote: $(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS)) ## Store a choice of the kept traces for the tests, once the translation agrees. Accepts .<target>.
-$(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS)): fuzz.promote.%: fuzz.cli $(FUZZ_PEER_DEPS.lean) | $(FUZZ_CORPUS_DIR)/%
-	@"$(_fuzz_tool)" promote $* "$(FUZZ_TRACES_DIR)/$*" "$(FUZZ_CORPUS_DIR)/$*" -- $(FUZZ_PEER_CMD.lean)
+$(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS)): fuzz.promote.%: fuzz.reach-cli $(FUZZ_PEER_DEPS.lean) | $(FUZZ_CORPUS_DIR)/%
+	@LLVM_PROFILE_FILE=/dev/null "$(_fuzz_reach)/release/authz-fuzz" promote $* "$(FUZZ_TRACES_DIR)/$*" "$(FUZZ_CORPUS_DIR)/$*" -- $(FUZZ_PEER_CMD.lean)
 
 # The corpus as it was moves aside, so a reduction never loses an input.
 .PHONY: fuzz.minimize $(call _fuzz_goals,fuzz.minimize,$(FUZZ_TARGETS))

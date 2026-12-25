@@ -18,6 +18,8 @@ cargo-fuzz = true
 libfuzzer = ["dep:libfuzzer-sys"]
 libafl = ["dep:libafl_libfuzzer"]
 afl = ["dep:afl"]
+# Lets fuzz.promote see which parts of the crate a trace reaches.
+reach = []
 
 [dependencies]
 authz = { path = ".." }

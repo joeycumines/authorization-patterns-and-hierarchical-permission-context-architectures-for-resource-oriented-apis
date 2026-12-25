@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "google.longrunning.Operations/WaitOperation" Get "/v1/fixed" none
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "google.longrunning.Operations/WaitOperation" Get "/v1/fixed" none) Get "/v1/fixed?name=teams/A/widgets/-" "" []
+= (Ok (GatewayRequest (EncodedCall "google.longrunning.Operations/WaitOperation" ProtoJson "{\"name\":\"teams/A/widgets/-\"}") []))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "google.longrunning.Operations/WaitOperation" ProtoJson "{\"name\":\"teams/A/widgets/-\"}")
+= (Err (new #4 (Status Unimplemented "Method not implemented." "UNIMPLEMENTED" "widgets.example" "" "" [] [])))
+request::EncodedCall::as_call (EncodedCall "google.longrunning.Operations/WaitOperation" ProtoJson "{\"name\":\"teams/A/widgets/-\"}")
+= (Call "google.longrunning.Operations/WaitOperation" ProtoJson "{\"name\":\"teams/A/widgets/-\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "google.longrunning.Operations/WaitOperation" ProtoJson "{\"name\":\"teams/A/widgets/-\"}"))
+= (Err (new #5 (Status Unimplemented "Method not implemented." "UNIMPLEMENTED" "widgets.example" "" "" [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "google.longrunning.Operations/WaitOperation" Get "/v1/fixed" none) Get "/v1/fixed?name=teams/A/widgets/-" "null" []
+= (Err InvalidBodyMapping)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "google.longrunning.Operations/WaitOperation" Get "/v1/fixed" none) Get "/v1/fixename=teams/A/widgets/-" "null" []
+= (Err NoRoute)

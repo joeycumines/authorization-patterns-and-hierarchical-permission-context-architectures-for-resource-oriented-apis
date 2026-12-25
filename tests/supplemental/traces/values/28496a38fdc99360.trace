@@ -1,0 +1,2 @@
+policy::Grant::when (policy::Grant::permit (Name "" []) (Roles ["" ""])) ""
+= (Err InvalidPredicate)

@@ -1,0 +1,38 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\x9d\x06\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\x81\x01\x0a\x05Thing\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:5\xeaA2\x0a\x11gen.example/Thing\x12\x0ethings/{thing}*\x06things2\x05thing\"\xec\x01\x0a\x0bAct0Request\x12$\x0a\x04name\x18\x01 \x01(\x09B\x16\xfaA\x13\x0a\x11gen.example/Thing\x12&\x0a\x06parent\x18\x02 \x01(\x09B\x16\xfaA\x13\x12\x11gen.example/Thing\x12%\x0a\x05names\x18\x03 \x03(\x09B\x16\xfaA\x13\x0a\x11gen.example/Thing\x12\x0e\x0a\x04flag\x18\x04 \x01(\x08B\x00\x12\x1d\x0a\x04body\x18\x05 \x01(\x0b2\x0d.gen.v1.ThingB\x00\x12 \x0a\x16return_partial_success\x18\x06 \x01(\x08B\x00\x12\x17\x0a\x0dallow_missing\x18\x07 \x01(\x08B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002|\x0a\x07Service\x12^\x0a\x04Act0\x12\x13.gen.v1.Act0Request\x1a\x16.google.protobuf.Empty\")\xca\xf3\x18%\x1a\x09\x08\x01\x12\x03use\"\x00\x1a\x0d\x08\x03\x12\x03use\x1a\x04name\x1a\x09\x08\x02\x12\x05audit\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "gen.example/Thing") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "other.example/Thing") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Declarations
+= (Err InvalidResourceType)
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\x9d\x06\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\x81\x01\x0a\x05Thing\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:5\xeaA2\x0a\x11gen.example/Thing\x12\x0ethings/{thing}*\x06things2\x05thing\"\xec\x01\x0a\x0bAct0Request\x12$\x0a\x04name\x18\x01 \x01(\x09B\x16\xfaA\x13\x0a\x11gen.example/Thing\x12&\x0a\x06parent\x18\x02 \x01(\x09B\x16\xfaA\x13\x12\x11gen.example/Thing\x12%\x0a\x05names\x18\x03 \x03(\x09B\x16\xfaA\x13\x0a\x11gen.example/Thing\x12\x0e\x0a\x04flag\x18\x04 \x01(\x08B\x00\x12\x1d\x0a\x04body\x18\x05 \x01(\x0b2\x0d.gen.v1.ThingB\x00\x12 \x0a\x16return_partial_success\x18\x06 \x01(\x08B\x00\x12\x17\x0a\x0dallow_missing\x18\x07 \x01(\x08B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002|\x0a\x07Service\x12^\x0a\x04Act0\x12\x13.gen.v1.Act0Request\x1a\x16.google.protobuf.Empty\")\xca\xf3\x18%\x1a\x09\x08\x01\x12\x03use\"\x00\x1a\x0d\x08\x03\x12\x03use\x1a\x04name\x1a\x09\x08\x02\x12\x05audit\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #1)
+store::Store::new #1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Server::descriptor_etag #3
+= "\"v1S11:gen.example;R1[17:gen.example/Thing;6:things;12:gen.v1.Thing;11:gen.example;5:Thing;4:name;1[2(L6:things;V5:thing;)]]K3[11:service.use;19:gen.example/service;3:use;r01[0()]10:things.use;17:gen.example/Thing;3:use;u01[2(L6:things;V5:thing;)]12:things.audit;17:gen.example/Thing;5:audit;c01[2(L6:things;V5:thing;)]]M1[19:gen.v1.Service/Act0;18:gen.v1.Act0Request;QWU3[11:service.use;19:gen.example/service;3:use;r0R1[0()]00()-10:things.use;17:gen.example/Thing;3:use;u0X4:name;1[2(L6:things;V5:thing;)]00()-12:things.audit;17:gen.example/Thing;5:audit;c0X4:name;1[2(L6:things;V5:thing;)]00()-]----]\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x08things/A\x12\x00 \x01*\x12\x0a\x08things/A\x12\x01x\x1a\x03\x0a\x01x0\x018\x01")
+= (Ok (Pending (new #6 (Pending (Read (Demand (Name "things/A" ["things" "A"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "service.use" "gen.example/service" "use" Read false) Root (Concrete (Name "" [])) "" "service.use" false) (Check (Permission "things.use" "gen.example/Thing" "use" Update false) (Resource "name") (Concrete (Name "things/A" ["things" "A"])) "things/A" "things.use" false) (Check (Permission "things.audit" "gen.example/Thing" "audit" Create false) (Resource "name") (Concrete (Name "things/A" ["things" "A"])) "things/A" "things.audit" false)] none [] 0 false true none)) none [] none))))
+server::flow::Pending::demand_for #6 (Name "things/A" ["things" "A"])
+= (some (new #7 (Demand (Name "things/A" ["things" "A"]) [] [])))
+server::point::Demand::Clone::clone #7
+= (new #8 (Demand (Name "things/A" ["things" "A"]) [] []))
+server::flow::Pending::resume #6 (Row (Observation (Name "things/A" ["things" "A"]) "r1" Absent))
+= (Ok (Ready (new #9 (Ready [(Write (Name "things/A" ["things" "A"]))] [] [] (some (Plan [(Check (Permission "service.use" "gen.example/service" "use" Read false) Root (Concrete (Name "" [])) "" "service.use" false) (Check (Permission "things.use" "gen.example/Thing" "use" Update false) (Resource "name") (Concrete (Name "things/A" ["things" "A"])) "things/A" "things.use" false) (Check (Permission "things.audit" "gen.example/Thing" "audit" Create false) (Resource "name") (Concrete (Name "things/A" ["things" "A"])) "things/A" "things.audit" false)] none [] 0 false true none)) [] none))))
+server::Pin::check (server::Server::pin #3 #4 "r1") "service.use" (some (Name "" []))
+= (Allowed [])
+&server::point::Point::alerts (server::Pin::check (server::Server::pin #3 #4 "r1") "service.use" (some (Name "" [])))
+= []
+server::Pin::check (server::Server::pin #3 #4 "r1") "things.use" (some (Name "things/A" ["things" "A"]))
+= (Allowed [])
+&server::point::Point::alerts (server::Pin::check (server::Server::pin #3 #4 "r1") "things.use" (some (Name "things/A" ["things" "A"])))
+= []
+server::Pin::check (server::Server::pin #3 #4 "r1") "things.audit" (some (Name "things/A" ["things" "A"]))
+= (Allowed [])
+&server::point::Point::alerts (server::Pin::check (server::Server::pin #3 #4 "r1") "things.audit" (some (Name "things/A" ["things" "A"])))
+= []

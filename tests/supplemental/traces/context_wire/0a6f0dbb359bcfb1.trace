@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "" [] GrantShaped none)
+= "\x18\x01"
+context::Query::decode_protobuf "\x18\x01"
+= (Err InvalidQuery)
+context::Query::decode_protobuf "\x18\x01"
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "" [] GrantShaped none)
+= "{\"service\":\"\",\"anchors\":[],\"maxProfile\":\"PROFILE_GRANT_SHAPED\"}"
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[],\"maxProfile\":\"PROFILE_GRANT_SHAPED\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "\"\\u\x00800\"{0.5\"service\":\"\",\"anchors\":[],\"maxProfile\":\"PROFILE_GRANT_SHAPED\"}"
+= (Err MalformedWire)

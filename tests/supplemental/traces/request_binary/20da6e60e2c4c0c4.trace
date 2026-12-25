@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] ["suite.v1.WidgetService/SearchWidgets"] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::protobuf "suite.v1.WidgetService/BatchUpdateWidgets" "\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01"
+= (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+request::Call::Clone::clone (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+= (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+= (Err (new #4 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+= (Err (new #6 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+= (Err (new #7 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x04\x12\x00\x18\x01\x0a\x04\x12\x00\x18\x01\x12\x00\x18\x01")
+= (Err (new #8 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))

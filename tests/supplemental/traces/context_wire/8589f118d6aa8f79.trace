@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "" [(Name "companies" ["companies"]) (Name "" []) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] ScopedClaims none)
+= "\x12\x0b\x12\x09companies\x12\x02\x0a\x00\x12 \x12\x1ecompanies/A/teams/B/widgets/w1\x18\x02"
+context::Query::decode_protobuf "\x12\x0b\x12\x09companies\x12\x02\x0a\x00\x12 \x12\x1ecompanies/A/teams/B/widgets/w1\x18\x02"
+= (Err InvalidQuery)
+context::Query::decode_protobuf ""
+= (Err InvalidQuery)
+context::Query::encode_protojson (Query "" [(Name "companies" ["companies"]) (Name "" []) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] ScopedClaims none)
+= "{\"service\":\"\",\"anchors\":[{\"resource\":\"companies\"},{\"serviceRoot\":{}},{\"resource\":\"companies/A/teams/B/widgets/w1\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[{\"resource\":\"companies\"},{\"serviceRoot\":{}},{\"resource\":\"companies/A/teams/B/widgets/w1\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"\",\"anchors\":[{\"resource\":\"companies\",\"serviceRoot\":{}},{\"resource\":\"companies/A/teams/B/widgets/w1\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err MalformedWire)

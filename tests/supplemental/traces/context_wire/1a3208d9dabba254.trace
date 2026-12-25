@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "widgets.example" [(Name "" []) (Name "" [])] ScopedClaims (some "t1"))
+= "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x12\x02\x0a\x00\x18\x02\"\x02t1"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x12\x02\x0a\x00\x18\x02\"\x02t1"
+= (Err InvalidQuery)
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x0a\x12\x02\x0a\x00\x18\x02\"\x02t1"
+= (Ok (Query "widgets.example" [(Name "\x0a\x00" ["\x0a\x00"])] GrantShaped none))
+context::Query::encode_protojson (Query "widgets.example" [(Name "" []) (Name "" [])] ScopedClaims (some "t1"))
+= "{\"service\":\"widgets.example\",\"anchors\":[{\"serviceRoot\":{}},{\"serviceRoot\":{}}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"t1\"}"
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[{\"serviceRoot\":{}},{\"serviceRoot\":{}}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"t1\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[{\"serviceRoot\":{}},{\"serviceRoot\":{}}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\",\"minSnapshotToken\":\"t1\"}"
+= (Err InvalidQuery)
