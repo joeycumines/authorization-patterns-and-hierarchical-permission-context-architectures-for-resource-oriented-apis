@@ -23,6 +23,11 @@ struct Api {
     widget: Vec<u8>,
     messages: Vec<Vec<u8>>,
     service: Vec<u8>,
+    /// The options of further services beside `WidgetService`, which have no
+    /// methods of their own.
+    siblings: Vec<Vec<u8>>,
+    /// The files of other packages.
+    files: Vec<Vec<u8>>,
 }
 
 impl Api {
@@ -38,6 +43,8 @@ impl Api {
             widget: widget_message(),
             messages: vec![],
             service: service_options("widgets.example", true),
+            siblings: vec![],
+            files: vec![],
         }
     }
 
@@ -67,6 +74,10 @@ impl Api {
     }
 
     fn error(&self) -> Option<RegistrationError> {
+        self.interpret().err()
+    }
+
+    fn interpret(&self) -> Result<Catalog, RegistrationError> {
         let request = message_def(&format!("{}Request", self.rpc), &self.fields, &[]);
         let mut method = vec![rec(51001, &self.authz)];
         method.extend(self.options.iter().cloned());
@@ -83,6 +94,10 @@ impl Api {
             6,
             &service_def("WidgetService", &[rec(3, &self.service)], &[rpc]),
         ));
+        for (index, options) in self.siblings.iter().enumerate() {
+            let service = service_def(&format!("Sibling{index}"), &[rec(3, options)], &[]);
+            parts.push(rec(6, &service));
+        }
         let field_mask = proto3_file(
             "google/protobuf/field_mask.proto",
             "google.protobuf",
@@ -127,7 +142,8 @@ impl Api {
             ],
             &parts,
         ));
-        Catalog::interpret(&file_set(&files), SERVICE).err()
+        files.extend(self.files.iter().cloned());
+        Catalog::interpret(&file_set(&files), SERVICE)
     }
 }
 
@@ -349,6 +365,112 @@ fn imported_methods_are_spelled_listed_and_declared_exactly_once() {
         }),
         |api| api.service = service_options("widgets.example", true),
     );
+}
+
+/// Sibling services of one API can share an import. Two entries for one RPC
+/// have to say the same (§4.2).
+#[test]
+fn sibling_services_agree_on_the_methods_they_import() {
+    type Entry = (&'static str, Option<Vec<u8>>, bool, bool);
+    let service = |entries: Vec<Entry>| service_imported("widgets.example", &entries);
+    let get = "google.longrunning.Operations/GetOperation";
+    let wait = "google.longrunning.Operations/WaitOperation";
+    let unimplemented = || (wait, None, false, true);
+    let declared = |authz: Vec<u8>, quiet| (get, Some(authz), quiet, false);
+    let look = |operation: &str| at_root(operation);
+    let shared = [
+        declared(handler_policy("creator"), false),
+        declared(handler_policy("creator"), true),
+        declared(requirements(&[look("look")]), false),
+        declared(requirements(&[look("look"), look("stare")]), false),
+        (get, None, false, true),
+    ];
+    for (index, entry) in shared.iter().enumerate() {
+        let api = Api::get().with(|api| {
+            api.service = service(vec![entry.clone(), unimplemented()]);
+            api.siblings = vec![service(vec![entry.clone()])];
+        });
+        let catalog = api.interpret().expect("both say the same");
+        let named = |rpc: &str| {
+            let methods = catalog.methods().iter();
+            methods.filter(|method| method.rpc() == rpc).count()
+        };
+        assert_eq!([named(get), named(wait)], [1, 1], "each is listed once");
+        for (other, different) in shared.iter().enumerate() {
+            if other != index {
+                rejects("two entries that differ", &api, |api| {
+                    api.siblings = vec![service(vec![different.clone()])];
+                });
+            }
+        }
+        rejects("another operation", &api, |api| {
+            api.siblings = vec![service(vec![declared(
+                requirements(&[look("glance")]),
+                false,
+            )])];
+        });
+    }
+
+    // Together they have to list every RPC of the imported service.
+    let split = Api::get().with(|api| {
+        api.service = service(vec![declared(handler_policy("creator"), false)]);
+        api.siblings = vec![service(vec![unimplemented()])];
+    });
+    rejects("an RPC that neither lists", &split, |api| {
+        api.siblings = vec![service_options("widgets.example", false)];
+    });
+    rejects("an RPC that only another API lists", &split, |api| {
+        let mut others = service_imported("gears.example", &[unimplemented()]);
+        std::mem::swap(&mut api.siblings[0], &mut others);
+    });
+}
+
+/// Services that share an API service name are interpreted together,
+/// whatever their packages (§4.2).
+#[test]
+fn services_of_one_name_form_one_api_across_packages() {
+    let gears = |type_name: &str, api_service: &str, plural: &str| {
+        let gear = resource("Gear", type_name, &["gears/{gear}"], plural);
+        let request = child(
+            "GetGearRequest",
+            &[reference("name", 1, &resource_reference(type_name))],
+        );
+        let rpc = rpc_def(
+            "GetGear",
+            ".gears.v1.GetGearRequest",
+            ".gears.v1.Gear",
+            &[rec(4, &method_options(standard(&[])))],
+            &[],
+        );
+        let options = rec(3, &service_options(api_service, true));
+        let service = service_def("GearService", &[options], &[rpc]);
+        proto3_file(
+            "gears.proto",
+            "gears.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[rec(4, &gear), rec(4, &request), rec(6, &service)],
+        )
+    };
+    let keys = |type_name: &str, api_service: &str| {
+        let api = Api::get().with(|api| {
+            api.files = vec![gears(type_name, api_service, "gears")];
+        });
+        let catalog = api.interpret().expect("a valid API");
+        let keys = catalog.keys().iter();
+        keys.map(|key| key.permission().key().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let both = ["widgets.get", "gears.get"];
+    assert_eq!(keys("widgets.example/Gear", "widgets.example"), both);
+    // Its resources supply the name that the other service leaves out.
+    assert_eq!(keys("widgets.example/Gear", ""), both);
+    assert_eq!(keys("gears.example/Gear", "gears.example"), both[..1]);
+    assert_eq!(keys("gears.example/Gear", ""), both[..1]);
+
+    let valid = Api::get().with(|api| api.files = vec![gears("widgets.example/Gear", "", "gears")]);
+    rejects("two types of the API with one plural", &valid, |api| {
+        api.files = vec![gears("widgets.example/Gear", "", "widgets")];
+    });
 }
 
 #[test]
@@ -726,6 +848,39 @@ fn a_requirement_names_its_class_operation_and_target() {
             api.authz = requirements(&[requirement(1, "get", Some("parent"), None, &[num(9, 1)])]);
         },
     );
+    // The reference of a default target has to agree with a stated type too,
+    // and the type alone does not say which field names the resource.
+    for (field, stated) in [
+        (name_request_field(), Some(TYPE)),
+        (parent_request_field(), Some(TYPE)),
+    ] {
+        let valid = Api::custom(&[requirement(1, "get", None, stated, &[])])
+            .with(|api| api.fields = vec![field]);
+        assert!(
+            valid
+                .clone()
+                .with(|api| api.authz = requirements(&[requirement(1, "get", None, None, &[])]))
+                .accepted(),
+            "the reference supplies the type"
+        );
+        rejects("a default field of another type", &valid, |api| {
+            let other = Some(TEAM_TYPE);
+            api.messages = vec![resource("Team", TEAM_TYPE, &["teams/{team}"], "teams")];
+            api.authz = requirements(&[requirement(1, "get", None, other, &[])]);
+        });
+        rejects("an undeclared type", &valid, |api| {
+            let other = Some("widgets.example/Other");
+            api.authz = requirements(&[requirement(1, "get", None, other, &[])]);
+        });
+        rejects("no field that names a resource", &valid, |api| {
+            api.fields = vec![field_def("note", 1, 9, &[])];
+        });
+    }
+    let unannotated = Api::custom(&[requirement(1, "get", None, Some(TYPE), &[])])
+        .with(|api| api.fields = vec![field_def("name", 1, 9, &[])]);
+    rejects("a default field with no type at all", &unannotated, |api| {
+        api.authz = requirements(&[requirement(1, "get", None, None, &[])]);
+    });
     let nested =
         Api::custom(&[requirement(1, "get", Some("outer[].name"), None, &[])]).with(|api| {
             api.messages = vec![
@@ -1009,6 +1164,9 @@ fn partial_success_needs_one_list_of_separate_items() {
     });
     rejects("a request that cannot choose", &valid, |api| {
         api.authz = partial(&[item("names[]", "purge")], 3);
+    });
+    rejects("an undefined mode", &valid, |api| {
+        api.authz = partial(&[item("names[]", "purge")], 4);
     });
 
     // No target identifies the item list. A unique message field can

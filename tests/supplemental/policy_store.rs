@@ -474,6 +474,14 @@ fn capability_diff_reports_gains_losses_issues_and_effect_changes() {
         vec![b"widgets.list".as_slice()]
     );
     assert!(back.roles[0].gained.is_empty());
+
+    assert_eq!(
+        next.expand_role(&roles[0]).unwrap(),
+        ["widgets.get", "widgets.list"].map(text)
+    );
+    let nameless = Role::new("", vec![read_selector()]);
+    let refused = next.expand_role(&nameless).err();
+    assert_eq!(refused, Some(PolicyError::InvalidRole));
 }
 
 #[test]
@@ -512,6 +520,49 @@ fn policy_registration_errors_fail_closed() {
             },
             PolicyError::InvalidSubject,
         ),
+        (
+            "membership of no group",
+            drafted(|p| {
+                p.memberships.push(Membership {
+                    group: text(""),
+                    subject: text("alice"),
+                })
+            }),
+            PolicyError::InvalidSubject,
+        ),
+        (
+            "membership of no subject",
+            drafted(|p| {
+                p.memberships.push(Membership {
+                    group: text("staff"),
+                    subject: text(""),
+                })
+            }),
+            PolicyError::InvalidSubject,
+        ),
+        (
+            "a scope visible to nobody",
+            drafted(|p| {
+                p.visible_parents.push(VisibleParent {
+                    subject: text(""),
+                    scope: nm(TEAM),
+                })
+            }),
+            PolicyError::InvalidSubject,
+        ),
+        (
+            "a grant of no roles",
+            drafted(|p| {
+                let grant = Grant::permit(Name::root(), Selection::Roles(vec![]));
+                p.assign_subject("alice", grant)
+            }),
+            PolicyError::EmptySelection,
+        ),
+        (
+            "a type evaluated as written that the service does not have",
+            drafted(|p| p.as_written_types.push(text("widgets.example/Gadget"))),
+            PolicyError::InvalidResourceType,
+        ),
     ] {
         assert_eq!(
             authz::store::Store::new(widgets_catalog(), policy, Projection::Direct)
@@ -525,6 +576,96 @@ fn policy_registration_errors_fail_closed() {
             "{label}"
         );
     }
+}
+
+fn drafted(edit: impl Fn(&mut Policy)) -> Policy {
+    let mut policy = Policy::new();
+    edit(&mut policy);
+    policy
+}
+
+/// §3.4: a second spelling of a widget needs no lookup before the policy only
+/// while no rule sits at or below the widget.
+#[test]
+fn a_type_evaluated_as_written_takes_rules_only_above_it() {
+    let rule = |scope: Name, forbids: bool| {
+        let policy = drafted(|p| {
+            p.as_written_types.push(text(TYPE));
+            let get = || vec![operation_selector("get")];
+            // Her own permit names its scope, so she may learn of a forbid.
+            p.assign_subject("alice", permit(scope.clone(), get()));
+            if forbids {
+                p.assign_subject("alice", forbid(scope.clone(), get()));
+            }
+        });
+        indexed(widgets_catalog(), policy).err()
+    };
+    for forbids in [false, true] {
+        for above in ["companies/A", TEAM] {
+            assert_eq!(rule(nm(above), forbids), None, "{above}");
+        }
+        assert_eq!(rule(Name::root(), forbids), None);
+        assert_eq!(rule(nm(CHILD), forbids), Some(PolicyError::InvalidScope));
+    }
+}
+
+/// §3.6: a boundary is at a level of the hierarchy, not at one resource.
+#[test]
+fn a_boundary_is_declared_for_a_level_that_its_key_has() {
+    let bounded = |key: &str, level: authz::Pattern| {
+        let policy = drafted(|p| {
+            p.boundaries.push(Boundary {
+                key: text(key),
+                level: level.clone(),
+            })
+        });
+        indexed(widgets_catalog(), policy).err()
+    };
+    let team = || pattern(&["companies", "{company}", "teams", "{team}"]);
+    let widget = || pattern(&[&team_text(), "widgets", "{widget}"]);
+    let deeper = pattern(&[&team_text(), "widgets", "{widget}", "parts", "{part}"]);
+    let elsewhere = pattern(&["folders", "{folder}"]);
+    let invalid = Some(PolicyError::InvalidPrivacy);
+    assert_eq!(bounded("widgets.get", team()), None);
+    assert_eq!(bounded("widgets.get", widget()), None);
+    assert_eq!(bounded("widgets.list", team()), None);
+    assert_eq!(bounded("widgets.list", widget()), invalid);
+    assert_eq!(bounded("widgets.get", deeper), invalid);
+    assert_eq!(bounded("widgets.get", elsewhere), invalid);
+    assert_eq!(bounded("widgets.retired", team()), invalid);
+
+    // What a wildcard Get may return is a range in which some IDs are fixed.
+    let wildcard = standard(&["team"]);
+    let descriptors = build_service(
+        "GetWidget",
+        wildcard,
+        &[name_request_field()],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    let rpc = "etag.v1.WidgetService/GetWidget";
+    let mut handlers = suite_handlers();
+    handlers.wildcard_gets.push(text(rpc));
+    let reader =
+        drafted(|p| p.assign_subject("alice", permit(nm(TEAM), vec![operation_selector("get")])));
+    let store = indexed(catalog(&descriptors, "etag.v1.WidgetService"), reader).unwrap();
+    let server = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+    let get = call(rpc, bytes_field(1, b"companies/A/teams/-/widgets/w1"));
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let Ok(Step::Pending(pending)) = pin.authorize(get.as_call()) else {
+        panic!("a wildcard Get must be resolved")
+    };
+    let authz::server::Obligation::Resolve { candidates, .. } = pending.obligation() else {
+        panic!("expected the candidates of the Get")
+    };
+    assert_eq!(bounded("widgets.get", candidates.clone()), invalid);
+}
+
+fn team_text() -> String {
+    text("companies/{company}/teams/{team}")
 }
 
 #[test]

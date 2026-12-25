@@ -117,7 +117,9 @@ export const bare = (name) => name.replace(/^\./, '');
 const STRING = 9, BOOL = 8, MESSAGE = 11, REPEATED = 3, NO_SIDE_EFFECTS = 1, IDEMPOTENCY = 34;
 /** Deep enough for every target path. A recursive message stops here. */
 const DEPTH = 6;
-const MAP_ENTRY = 7;
+const MAP_ENTRY = 7, OPERATIONS = 'google.longrunning.Operations';
+/** What a List or a batch can return without listing the resources. */
+const UNLISTED = ['google.longrunning.Operation', 'google.protobuf.Empty'];
 
 export class Descriptors {
   constructor(bytes) {
@@ -196,7 +198,7 @@ export class Descriptors {
     for (const field of message.record.records(2)) {
       const at = field.string(1), shape = this.fieldShape(field, depth);
       // The model takes a message without fields for a mask, so say what is not one.
-      out[at] = at === 'update_mask' && shape?.type !== 'FieldMask' ? true : shape;
+      out[at] = at === 'update_mask' && shape?.type !== 'FieldMask' && !shape?.resource ? true : shape;
     }
     return out;
   }
@@ -212,7 +214,7 @@ export class Descriptors {
       }
       case MESSAGE: {
         const type = bare(field.string(6)), resource = this.resourceOf(type);
-        if (type === 'google.protobuf.FieldMask') return { type: 'FieldMask' };
+        if (type === 'google.protobuf.FieldMask') return field.number(4) === REPEATED ? {} : { type: 'FieldMask' };
         if (!resource) return this.shape(type, depth - 1);
         // The model takes a resource field for a singular one, so describe the items of a list by their fields.
         return field.number(4) === REPEATED ? { ...this.shape(type, depth - 1), name: { type: resource.string(1) } } : { resource: resource.string(1) };
@@ -224,13 +226,16 @@ export class Descriptors {
   method(service, record) {
     const options = record.message(4), output = bare(record.string(3)), input = bare(record.string(2));
     const authz = authorization(options?.message(EXTENSIONS.method));
-    if (authz?.standard && record.string(1).startsWith('List') && !this.listed(output)) throw new Uncovered('a List response without a resource');
-    const targets = ['name', 'parent', ...(authz?.requirements ?? []).map((r) => r.targetField).filter(Boolean)];
+    if (authz && /^(List|Batch)/.test(record.string(1)) && !this.listed(output) && !UNLISTED.includes(output)) throw new Uncovered('a response without the resources');
+    const items = this.messages.get(input)?.record.records(2).find((f) => f.string(1) === 'requests');
+    if (items && this.resourceOf(bare(items.string(6)))) throw new Uncovered('a batch of resources, not of requests');
+    const targets = ['name', 'parent', ...(record.string(1).startsWith('Batch') ? ['names[]', 'requests[].name', 'requests[].parent'] : []),
+      ...(authz?.requirements ?? []).map((r) => r.targetField).filter(Boolean)];
     if (!targets.every((path) => this.expands(input, path))) throw new Uncovered('a target that repeats, or does not, against its path');
     const info = options?.message(OPERATION_INFO)?.string(2), pkg = service.file.package;
-    const metadata = info && (this.messages.get((pkg ? pkg + '.' : '') + info) ?? this.messages.get(info));
+    const metadata = info ? this.messages.get((pkg ? pkg + '.' : '') + info) ?? this.messages.get(info) : undefined;
     return {
-      request: this.shape(input), returns: output, resourceType: this.listed(output),
+      request: this.shape(input), takes: input, returns: output, resourceType: this.listed(output),
       noSideEffects: options?.number(IDEMPOTENCY) === NO_SIDE_EFFECTS,
       failedRequests: !!metadata?.record.records(2).some((f) => f.string(1) === 'failed_requests'),
       clientStreaming: record.flag(5), serverStreaming: record.flag(6),
@@ -279,6 +284,12 @@ export class Descriptors {
     return { apiService: service.authz?.string(1) ?? '', required: !!service.authz?.flag(2), methods, imported };
   }
 
+  /** The services with declarations that are not part of this one's API. */
+  others(symbol) {
+    const name = this.apiName(this.services.get(symbol));
+    return [...this.services.values()].filter((s) => s.name !== symbol && s.authz && !(name && this.apiName(s) === name)).map((s) => s.name);
+  }
+
   /** The model's input for the API that `symbol` belongs to, or null if there is no such service. */
   api(symbol) {
     const service = this.services.get(symbol);
@@ -286,19 +297,34 @@ export class Descriptors {
     const name = this.apiName(service);
     const members = name ? [...this.services.values()].filter((s) => s === service || (s.authz && this.apiName(s) === name)) : [service];
     const packages = new Set(members.map((s) => s.file.package));
-    const resources = {};
-    for (const message of this.messages.values()) {
+    const resources = {}, known = new Map();
+    // A package can define the types of another for its own use. The API's own
+    // definition is the one that counts, and no rule chooses between others.
+    const define = (key, entry) => {
+      const said = JSON.stringify([entry.patterns, entry.plural]), earlier = known.get(entry.type);
+      if (entry.external && earlier) {
+        if (earlier.external && earlier.said !== said) throw new Uncovered('two definitions of an imported type');
+        return;
+      }
+      known.set(entry.type, { external: entry.external, said });
+      resources[key] = entry;
+    };
+    const local = (message) => packages.has(message.file.package);
+    for (const message of [...this.messages.values()].sort((a, b) => local(b) - local(a))) {
       const record = message.options?.message(RESOURCE);
       if (!record) continue;
-      if (!['', 'name'].includes(record.string(3)) || !message.record.records(2).some((f) => f.string(1) === 'name')) throw new Uncovered('a resource without `name`');
-      resources[message.name] = { ...this.resourceEntry(record, !packages.has(message.file.package)), fields: this.writeFields(message.name) };
+      const named = message.record.records(2).find((f) => f.string(1) === 'name');
+      if (!['', 'name'].includes(record.string(3)) || named?.number(5) !== STRING || named.number(4) === REPEATED) throw new Uncovered('a resource without a `name`');
+      define(message.name, { ...this.resourceEntry(record, !local(message)), fields: this.writeFields(message.name) });
     }
     for (const file of this.files) {
-      for (const record of file.record.message(8)?.records(RESOURCE_DEFINITION) ?? []) resources[record.string(1)] = this.resourceEntry(record, true);
+      for (const record of file.record.message(8)?.records(RESOURCE_DEFINITION) ?? []) define(record.string(1), this.resourceEntry(record, true));
     }
     const [own, ...siblings] = [service, ...members.filter((s) => s !== service)].map((s) => this.serviceShape(s));
     const importedServices = [...this.services.values()].filter((s) => !members.includes(s))
       .map((s) => [s.name, s.record.records(2).map((rpc) => rpc.string(1))]);
+    // The model knows this service even where the set does not define it.
+    if (!this.services.has(OPERATIONS) && [own, ...siblings].some((s) => s.imported.some((entry) => entry.method.startsWith(OPERATIONS)))) importedServices.push([OPERATIONS, []]);
     return { ...own, apiService: own.apiService || siblings.map((s) => s.apiService).find(Boolean) || '', resources, services: siblings, importedServices };
   }
 }

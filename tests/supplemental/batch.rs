@@ -1207,6 +1207,117 @@ fn an_unreadable_item_mask_fails_only_its_item_of_a_partial_batch() {
     assert_eq!(failures, vec![(1, Code::InvalidArgument)]);
 }
 
+/// AIP-133 names the field for a chosen ID after the resource. An ID that no
+/// name can have, or that two items choose, is a defect of its item (§4.3).
+#[test]
+fn a_chosen_id_that_cannot_be_created_fails_its_batch_or_only_its_item() {
+    let part = message_def(
+        "WidgetPart",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options(
+                "widgets.example/WidgetPart",
+                "companies/{company}/teams/{team}/widgetParts/{widget_part}",
+                "widgetParts",
+            ),
+        )],
+    );
+    let parent = || {
+        let reference = child_reference("widgets.example/WidgetPart");
+        field_def("parent", 1, 9, &[rec(8, &reference)])
+    };
+    let messages = [
+        message_def(
+            "CreateWidgetPartRequest",
+            &[
+                parent(),
+                field_def("widget_part", 2, 11, &[str_field(6, ".etag.v1.WidgetPart")]),
+                field_def("widget_part_id", 3, 9, &[]),
+            ],
+            &[],
+        ),
+        message_def(
+            "BatchCreateWidgetPartsRequest",
+            &[
+                parent(),
+                repeated_field_def(
+                    "requests",
+                    2,
+                    11,
+                    &[str_field(6, ".etag.v1.CreateWidgetPartRequest")],
+                ),
+                field_def("return_partial_success", 3, 8, &[]),
+            ],
+            &[],
+        ),
+    ];
+    let rpc = "etag.v1.WidgetService/BatchCreateWidgetParts";
+    let server = |held: bool| {
+        let catalog = api_over(
+            part.clone(),
+            "BatchCreateWidgetParts",
+            standard(&[]),
+            ".google.longrunning.Operation",
+            false,
+            &messages,
+        );
+        let mut policy = Policy::new();
+        if held {
+            let create = Selector::operation("widgets.example/WidgetPart", "create");
+            policy.assign_subject("alice", permit(nm(TEAM), vec![create]));
+        }
+        let mut handlers = Handlers::none();
+        handlers.partial_batches.push(text(rpc));
+        authz::store::Store::new(catalog, policy, Projection::Direct)
+            .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+            .unwrap()
+    };
+    let (holder, other) = (server(true), server(false));
+    let body = |ids: &[&str], partial: bool| {
+        let items: Vec<_> = ids.iter().map(|id| bytes_field(3, id.as_bytes())).collect();
+        concat(&[parented(TEAM, &items), int_field(3, partial.into())])
+    };
+    let failures = |ids: &[&str]| -> Vec<(usize, Code)> {
+        let mut step = holder
+            .pin(&caller(), "r1")
+            .and_then(|pin| pin.authorize(call(rpc, body(ids, true)).as_call()))
+            .expect("some item can be created");
+        loop {
+            let Step::Pending(pending) = step else {
+                panic!("partial results must be acknowledged")
+            };
+            let Obligation::Destination { parent, id, .. } = pending.obligation() else {
+                let outcome = finish_partial(Step::Pending(pending));
+                let failed = outcome.failed_requests().iter();
+                return failed
+                    .map(|(index, status)| (*index, status.code()))
+                    .collect();
+            };
+            let id = if id.is_empty() { "assigned" } else { id };
+            let name = nm(&format!("{parent}/widgetParts/{id}"));
+            let free = observation(&name, "r1", authz::server::Presence::Absent);
+            step = pending
+                .resume(authz::server::Evidence::Destination(free))
+                .unwrap();
+        }
+    };
+    let invalid = Code::InvalidArgument;
+    assert_eq!(failures(&["a", "b", ""]), []);
+    assert_eq!(failures(&["", "", "a"]), [], "the server assigns two IDs");
+    let long = "w".repeat(65_536);
+    for id in ["-", "..", "a/b", "%2F", &long] {
+        assert_eq!(failures(&["a", id, "b"]), [(1, invalid)], "{id:.9}");
+        for (server, expected) in [(&holder, invalid), (&other, Code::PermissionDenied)] {
+            let refused = code(server, rpc, body(&["a", id], false));
+            assert_eq!(refused, Some(expected), "{id:.9}");
+        }
+    }
+    assert_eq!(failures(&["a", "b", "a"]), [(0, invalid), (2, invalid)]);
+    assert_eq!(code(&holder, rpc, body(&["a", "a"], false)), Some(invalid));
+    assert_eq!(code(&holder, rpc, body(&["a", "b"], false)), None);
+}
+
 fn finish_partial(step: Step) -> authz::server::Ready {
     let Step::Pending(pending) = step else {
         panic!("partial results must be acknowledged")
@@ -1224,9 +1335,13 @@ fn finish_partial(step: Step) -> authz::server::Ready {
 
 /// An AIP `BatchGetWidgets` over `names`, with a top-level parent.
 fn batch_get(requirement_list: &[Vec<u8>]) -> Catalog {
+    batch_get_declared(requirements(requirement_list))
+}
+
+fn batch_get_declared(authz: Vec<u8>) -> Catalog {
     api(
         "BatchGetWidgets",
-        requirements(requirement_list),
+        authz,
         ".etag.v1.BatchGetWidgetsResponse",
         false,
         &[
@@ -1250,6 +1365,34 @@ fn batch_get(requirement_list: &[Vec<u8>]) -> Catalog {
             ),
         ],
     )
+}
+
+/// A wildcard parent holds the items of every parent it matches (§4.2).
+#[test]
+fn a_wildcard_batch_parent_bounds_its_items_like_a_concrete_one() {
+    let rpc = "etag.v1.WidgetService/BatchGetWidgets";
+    let refused = |scope: Name, names: &[&str]| {
+        let catalog = batch_get_declared(standard(&["team"]));
+        let server = server_with(catalog, holding(scope, &["get"]));
+        let mut body = bytes_field(1, b"companies/A/teams/-");
+        for name in names {
+            body.extend(bytes_field(2, name.as_bytes()));
+        }
+        code(&server, rpc, body)
+    };
+    let company = || nm("companies/A");
+    let other_team = "companies/A/teams/C/widgets/w1";
+    let other_company = "companies/B/teams/B/widgets/w1";
+    let (invalid, denied) = (Code::InvalidArgument, Code::PermissionDenied);
+    assert_eq!(refused(company(), &[CHILD, other_team]), None);
+    let outside = [CHILD, other_company];
+    assert_eq!(refused(Name::root(), &outside), Some(invalid));
+    assert_eq!(refused(company(), &outside), Some(denied));
+    // A name that binds nothing is malformed only to a caller who holds the
+    // key below every parent that the wildcard matches (§4.3).
+    let unbound = [CHILD, "widgets/w1"];
+    assert_eq!(refused(company(), &unbound), Some(invalid));
+    assert_eq!(refused(nm(TEAM), &unbound), Some(denied));
 }
 
 #[test]

@@ -1314,8 +1314,8 @@ fn a_batch_authorized_at_root_still_observes_missing_aliases() {
     assert_eq!(result.err().unwrap().code(), Code::NotFound);
 }
 
-#[test]
-fn a_get_requiring_another_field_cannot_disclose_a_collision() {
+/// `CreateWidget` beside the reads that could show the caller a taken name.
+fn create_beside(get: &[Vec<u8>], list: &[Vec<u8>]) -> Catalog {
     let mut files = base_files();
     files.push(proto3_file(
         "api.proto",
@@ -1328,6 +1328,23 @@ fn a_get_requiring_another_field_cannot_disclose_a_collision() {
                 &message_def(
                     "GetWidgetRequest",
                     &[name_request_field(), widget_field("other", 2)],
+                    &[],
+                ),
+            ),
+            rec(
+                4,
+                &message_def("ListWidgetsRequest", &[parent_request_field()], &[]),
+            ),
+            rec(
+                4,
+                &message_def(
+                    "ListWidgetsResponse",
+                    &[repeated_field_def(
+                        "widgets",
+                        1,
+                        11,
+                        &[str_field(6, ".etag.v1.Widget")],
+                    )],
                     &[],
                 ),
             ),
@@ -1353,13 +1370,14 @@ fn a_get_requiring_another_field_cannot_disclose_a_collision() {
                             "GetWidget",
                             ".etag.v1.GetWidgetRequest",
                             ".etag.v1.Widget",
-                            &[rec(
-                                4,
-                                &method_options(requirements(&[
-                                    requirement(1, "get", Some("name"), None, &[]),
-                                    requirement(1, "compare", Some("other"), None, &[]),
-                                ])),
-                            )],
+                            &[rec(4, &method_options(requirements(get)))],
+                            &[],
+                        ),
+                        rpc_def(
+                            "ListWidgets",
+                            ".etag.v1.ListWidgetsRequest",
+                            ".etag.v1.ListWidgetsResponse",
+                            &[rec(4, &method_options(requirements(list)))],
                             &[],
                         ),
                         rpc_def(
@@ -1374,8 +1392,122 @@ fn a_get_requiring_another_field_cannot_disclose_a_collision() {
             ),
         ],
     ));
+    catalog(&file_set(&files), TEST_SERVICE)
+}
+
+/// What a caller with these grants learns by creating a widget whose name is
+/// taken. `enter` is a permission on the service itself.
+fn collision(catalog: Catalog, held: &[&str], owned: &[&str], enter: bool) -> Code {
+    let mut policy = grants(held, owned);
+    if enter {
+        let selector = Selector::operation("widgets.example/service", "enter");
+        policy.assign_subject("alice", permit(Name::root(), vec![selector]));
+    }
+    let server = registered(catalog, policy);
+    let body = concat(&[str_field(1, TEAM), rec(2, &[]), str_field(3, "w1")]);
+    let step = invoke(&server, "etag.v1.WidgetService/CreateWidget", body).unwrap();
+    let mut facts = Facts::unknown();
+    facts.predicate_result("owner", true);
+    let taken = observation(&nm(CHILD), "r1", Presence::Member(facts));
+    let refusal = pending(step).resume(Evidence::Destination(taken)).err();
+    refusal.unwrap().code()
+}
+
+/// AIP-133 answers ALREADY_EXISTS only to a caller who could have seen the
+/// resource. One method has to show it, with all of its requirements.
+#[test]
+fn a_collision_is_shown_only_by_a_read_that_holds_as_a_whole() {
+    let get = || requirement(1, "get", Some("name"), None, &[]);
+    let list = || requirement(1, "list", Some("parent"), None, &[]);
+    let enter = || requirement(1, "enter", None, None, &[rec(4, &[])]);
+    let guarded_get = || create_beside(&[enter(), get()], &[list()]);
+    let guarded_list = || create_beside(&[get()], &[list(), enter()]);
+    let (hidden, shown) = (Code::PermissionDenied, Code::AlreadyExists);
+    for (catalog, held, owned, enter, expected) in [
+        (guarded_get(), &["create"][..], &[][..], true, hidden),
+        (guarded_get(), &["create", "get"], &[], true, shown),
+        (guarded_get(), &["create", "get"], &[], false, hidden),
+        (guarded_get(), &["create"], &["get"], true, shown),
+        (guarded_get(), &["create"], &["get"], false, hidden),
+        (guarded_get(), &["create", "list"], &[], false, shown),
+        (guarded_list(), &["create", "list"], &[], true, shown),
+        (guarded_list(), &["create", "list"], &[], false, hidden),
+        (guarded_list(), &["create", "get"], &[], false, shown),
+        // Half of each read is not one read.
+        (guarded_get(), &["create"], &[], true, hidden),
+        (guarded_list(), &["create"], &[], true, hidden),
+    ] {
+        let label = format!("{held:?} {owned:?} {enter}");
+        assert_eq!(collision(catalog, held, owned, enter), expected, "{label}");
+    }
+}
+
+/// A caller who may see an absent widget only on a condition is told that it
+/// is absent if a List of its collection would show the same (§4.3).
+#[test]
+fn an_absence_is_shown_only_by_a_list_that_holds_as_a_whole() {
+    let get = [requirement(
+        1,
+        "get",
+        Some("name"),
+        None,
+        &[str_field(8, "team")],
+    )];
+    let list = || requirement(1, "list", Some("parent"), None, &[]);
+    let enter = || requirement(1, "enter", None, None, &[rec(4, &[])]);
+    let reply = |lists: &[Vec<u8>], held: &[&str], enters: bool, name: &str| {
+        let mut policy = grants(held, &["get"]);
+        if enters {
+            let selector = Selector::operation("widgets.example/service", "enter");
+            policy.assign_subject("alice", permit(Name::root(), vec![selector]));
+        }
+        let server = registered(create_beside(&get, lists), policy);
+        let step = pending(invoke(&server, GET_WIDGET, str_field(1, name)).unwrap());
+        let absent = if name == STAR {
+            Evidence::Matches {
+                revision: "r1".into(),
+                rows: vec![],
+            }
+        } else {
+            row(name, None)
+        };
+        step.resume(absent).err().unwrap().code()
+    };
+    for name in [CHILD, STAR] {
+        for (lists, held, enters, expected) in [
+            (vec![list()], &["list"][..], false, Code::NotFound),
+            (vec![list()], &[], false, Code::PermissionDenied),
+            (vec![list(), enter()], &["list"], true, Code::NotFound),
+            (
+                vec![list(), enter()],
+                &["list"],
+                false,
+                Code::PermissionDenied,
+            ),
+            (
+                vec![enter(), list()],
+                &["list"],
+                false,
+                Code::PermissionDenied,
+            ),
+            (vec![enter(), list()], &[], true, Code::PermissionDenied),
+        ] {
+            let got = reply(&lists, held, enters, name);
+            let count = lists.len();
+            assert_eq!(got, expected, "{name} {count} {held:?} {enters}");
+        }
+    }
+}
+
+#[test]
+fn a_get_requiring_another_field_cannot_disclose_a_collision() {
+    let get = [
+        requirement(1, "get", Some("name"), None, &[]),
+        requirement(1, "compare", Some("other"), None, &[]),
+    ];
+    let list = [requirement(1, "list", Some("parent"), None, &[])];
     let s = registered(
-        catalog(&file_set(&files), TEST_SERVICE),
+        create_beside(&get, &list),
         grants(&["get", "compare", "create"], &[]),
     );
     let single = invoke(&s, GET_WIDGET, str_field(1, CHILD)).err().unwrap();

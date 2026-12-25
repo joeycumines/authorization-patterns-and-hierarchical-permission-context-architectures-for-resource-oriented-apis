@@ -1,7 +1,7 @@
 use authz::freshness::{
     FenceError, ReplicaState, Revision, SnapshotToken, Source, SourceError, Timestamp,
 };
-use authz::{Name, NameError};
+use authz::{Name, NameError, Pattern, Region};
 
 use crate::corpus::{INVALID_UTF8, SEGMENTS, VALID_UNICODE};
 use crate::support::{nm, text, ts};
@@ -69,6 +69,66 @@ fn name_bounds_are_inclusive() {
             assert_eq!(result.err(), Some(NameError::TooManySegments));
         }
     }
+}
+
+/// Every segment of one byte or of two, by the grammar of §3.4.
+fn short_segments(length: usize) -> Vec<String> {
+    let ascii = || (0..128u8).filter(|byte| !b"/%\\".contains(byte));
+    let mut out: Vec<String> = match length {
+        1 => ascii().map(|byte| char::from(byte).into()).collect(),
+        _ => ascii()
+            .flat_map(|first| ascii().map(move |next| [first, next].map(char::from)))
+            .map(String::from_iter)
+            .chain(('\u{80}'..='\u{7ff}').map(String::from))
+            .collect(),
+    };
+    out.retain(|segment| !matches!(segment.as_str(), "." | ".." | "-"));
+    out
+}
+
+/// A name has at most 65,536 bytes, so a pattern with little room left has
+/// finitely many names, and a region can exclude them all.
+#[test]
+fn a_region_is_empty_once_its_holes_cover_every_name_that_fits() {
+    // `room` is how much longer than one byte the IDs can be together.
+    let filled = |ids: &str, room: usize| {
+        let spelled = ids.replace(['{', '}'], "").len();
+        let rest = "z".repeat(65_536 - spelled - 1 - room);
+        Pattern::parse(&format!("{ids}/{rest}")).unwrap()
+    };
+    let meets = |holes: &[String], pattern: &Pattern| {
+        let holes = holes.iter().map(|hole| nm(hole)).collect();
+        let region = Region::new(Name::root(), holes).unwrap();
+        region.intersects(pattern)
+    };
+    let below = |prefix: &str, ids: &[String]| -> Vec<String> {
+        ids.iter().map(|id| format!("{prefix}/{id}")).collect()
+    };
+    let (ones, twos) = (short_segments(1), short_segments(2));
+
+    let mut holes = below("b", &ones);
+    let last = holes.pop().unwrap();
+    assert!(meets(&holes, &filled("b/{b}", 0)), "one ID is left");
+    holes.push(last.clone());
+    assert!(!meets(&holes, &filled("b/{b}", 0)), "none is left");
+    assert!(meets(&holes, &filled("b/{b}", 1)), "two bytes fit");
+    holes.extend(below("b", &twos));
+    assert!(!meets(&holes, &filled("b/{b}", 1)), "none of two bytes");
+    assert!(meets(&holes, &filled("b/{b}", 2)), "three bytes fit");
+    let spare = holes.pop().unwrap();
+    assert!(meets(&holes, &filled("b/{b}", 1)), "{spare} is left");
+
+    // The only first ID left has IDs of its own below it.
+    let mut holes = below("b", &ones);
+    holes.retain(|hole| *hole != last);
+    let inner = below(&format!("{last}/c"), &ones);
+    holes.extend_from_slice(&inner[1..]);
+    for room in [0, 1] {
+        assert!(meets(&holes, &filled("b/{b}/c/{c}", room)));
+    }
+    holes.extend_from_slice(&inner[..1]);
+    assert!(!meets(&holes, &filled("b/{b}/c/{c}", 0)));
+    assert!(meets(&holes, &filled("b/{b}/c/{c}", 1)));
 }
 
 #[test]

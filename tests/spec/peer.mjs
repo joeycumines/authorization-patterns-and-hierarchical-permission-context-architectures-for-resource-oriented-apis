@@ -94,7 +94,9 @@ function interpret([file, symbol], said, line) {
   }
   if (made.model && !made.model.errors.length) {
     if (said.con === 'Ok') { slots.set(said.args[0].slot, made); return ok(ANY); }
-    return RULES.includes(said.args[0].con) ? ok(ANY) : ANY;
+    // Whether a wrong declaration of another API in the set matters, no rule says.
+    const wrong = (other) => { const api = made.descriptors.api(other); return M.interpret(api, { fieldGuards: true }).errors.length > 0; };
+    return RULES.includes(said.args[0].con) && !made.descriptors.others(text(symbol)).some(wrong) ? ok(ANY) : ANY;
   }
   return err(ANY);
 }
