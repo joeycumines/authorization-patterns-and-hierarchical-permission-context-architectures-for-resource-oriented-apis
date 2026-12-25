@@ -293,9 +293,8 @@ private theorem resource_name_valid {m v required r} (h : ResourceDecl m v requi
       · cases bad
     · cases bad
 
-private theorem added_resource_name {v r w} (prior : ValidResourceNames v)
-    (hr : Utf8Valid r.name_field.bytes.val ∧ Utf8Valid r.plural.bytes.val) (step : Adds v r Ok (.Ok w)) :
-    ValidResourceNames w := by
+private theorem added_resource {P : Resource → Prop} {v r w} (prior : ∀ r ∈ v.val, P r) (hr : P r) (step : Adds v r Ok (.Ok w)) :
+    ∀ r ∈ w.val, P r := by
   obtain ⟨_, append, same⟩ := step
   cases same
   intro x mem
@@ -305,9 +304,10 @@ private theorem added_resource_name {v r w} (prior : ValidResourceNames v)
   · cases List.mem_singleton.mp last
     exact hr
 
-private theorem local_resource_names {s pkg rs} (h : LocalResources s pkg (.Ok rs)) :
-    ValidResourceNames rs := by
-  refine Goes.keeps (fun _ v => ValidResourceNames v) (fun _ _ v w inv turn => ?_) (by simp [ValidResourceNames]) h
+/-- What every resource declaration guarantees, the resources of a package have. -/
+theorem local_resources_all {P : Resource → Prop} (declared : ∀ {m v required r}, ResourceDecl m v required (.Ok r) → P r)
+    {s pkg rs} (h : LocalResources s pkg (.Ok rs)) : ∀ r ∈ rs.val, P r := by
+  refine Goes.keeps (fun _ (v : Vec Resource) => ∀ r ∈ v.val, P r) (fun _ _ v w inv turn => ?_) (by simp) h
   obtain ⟨_, _, turn⟩ := turn
   rcases turn with ⟨_, turn⟩ | ⟨_, eq⟩
   · obtain ⟨a, _, turn⟩ := Then.ok turn
@@ -319,13 +319,13 @@ private theorem local_resource_names {s pkg rs} (h : LocalResources s pkg (.Ok r
       obtain ⟨_, decl, turn⟩ := Then.ok turn
       obtain ⟨_, _, turn⟩ := Then.ok turn
       obtain ⟨_, _, turn⟩ := Then.ok turn
-      exact added_resource_name inv (resource_name_valid decl) turn
+      exact added_resource inv (declared decl) turn
   · cases eq; exact inv
 
-private theorem combined_resource_names {p ms own} (sources : RosterSources p ms)
-    (combined : Combined ms (.Ok own)) : ValidResourceNames own := by
-  have inv := Goes.through combined (fun st => ValidResourceNames st.1)
-    (by simp [ValidResourceNames]) (fun m hm _ _ prior step => ?_)
+/-- And so have the resources of an API, gathered from its packages. -/
+theorem combined_resources_all {P : Resource → Prop} (declared : ∀ {m v required r}, ResourceDecl m v required (.Ok r) → P r)
+    {p ms own} (sources : RosterSources p ms) (combined : Combined ms (.Ok own)) : ∀ r ∈ own.val, P r := by
+  have inv := Goes.through combined (fun st => ∀ r ∈ st.1.val, P r) (by simp) (fun m hm _ _ prior step => ?_)
   · obtain ⟨_, good, same⟩ := inv
     cases same
     exact good
@@ -333,16 +333,23 @@ private theorem combined_resource_names {p ms own} (sources : RosterSources p ms
   · cases same; exact prior
   obtain ⟨_, insert, same⟩ := Then.ok h
   cases same
-  have valid : ValidResourceNames m.2.2.2 := by
+  have valid : ∀ r ∈ m.2.2.2.val, P r := by
     rcases sources.2 m hm with empty | decl
-    · simp [ValidResourceNames, empty]
-    · exact local_resource_names decl
-  have keep := Goes.through insert ValidResourceNames prior (fun x mem _ _ good turn => ?_)
+    · simp [empty]
+    · exact local_resources_all declared decl
+  have keep := Goes.through insert (fun v => ∀ r ∈ v.val, P r) prior (fun x mem _ _ good turn => ?_)
   · obtain ⟨_, good, eq⟩ := keep
     cases eq
     exact good
   obtain ⟨_, _, add⟩ := Then.ok turn
-  exact added_resource_name good (valid _ mem) add
+  exact added_resource good (valid _ mem) add
+
+private theorem local_resource_names {s pkg rs} (h : LocalResources s pkg (.Ok rs)) : ValidResourceNames rs :=
+  local_resources_all resource_name_valid h
+
+private theorem combined_resource_names {p ms own} (sources : RosterSources p ms)
+    (combined : Combined ms (.Ok own)) : ValidResourceNames own :=
+  combined_resources_all resource_name_valid sources combined
 
 private theorem offer_resource_names {message v r w} (prior : ValidResourceNames v)
     (offer : Offer message v r (.Ok w)) : ValidResourceNames w := by
@@ -352,7 +359,7 @@ private theorem offer_resource_names {message v r w} (prior : ValidResourceNames
   | Ok resource =>
     rcases offer with ⟨_, same⟩ | ⟨_, added⟩
     · cases same; exact prior
-    · exact added_resource_name prior (resource_name_valid read) added
+    · exact added_resource prior (resource_name_valid read) added
 
 private theorem available_resource_names {s own available} (ownOk : ValidResourceNames own)
     (read : AvailableResources s own (.Ok available)) : ValidResourceNames available := by
@@ -1135,7 +1142,8 @@ private theorem imported_method_inputs {p own available advisory e m}
     exact explicit_inputs cols names (roster.all ownNames fun _ _ _ _ _ read => resource_name_valid read) availNames done
   · cases bad
 
-private theorem all_methods_prop {P : descriptor.Method → Prop}
+/-- What every way of reading a method guarantees, every method has. -/
+theorem all_methods_prop {P : descriptor.Method → Prop}
     {s ms advisory readers required locals entries explicit methods}
     (localRead : MethodsOf s ms advisory readers (.Ok (required, locals, entries)))
     (resolved : Resolve s explicit advisory locals entries (.Ok methods))
@@ -1189,7 +1197,7 @@ private theorem all_methods_prop {P : descriptor.Method → Prop}
 
 /-! ## Unpacking `CatalogMeaning` -/
 
-private theorem unpack_roster {p ms own available advisory methods}
+theorem unpack_roster {p ms own available advisory methods}
     (roster : MethodRoster MethodReaders p ms own available advisory (.Ok methods)) :
     ∃ b locals entries,
       MethodsOf p.schema ms advisory (MethodReaders p.schema available p.logical)
@@ -1214,7 +1222,7 @@ private theorem unpack_roster {p ms own available advisory methods}
     rw [done served]
     exact read
 
-private theorem unpack_guarded {bytes service tags lite p ms own available}
+theorem unpack_guarded {bytes service tags lite p ms own available}
     (h : Guarded bytes service tags lite (.Ok (p, ms, own, available))) :
     (∃ raw package a, Declares bytes tags (.Ok raw) ∧
       p.schema = { raw with extension_package := package, core_client := lite, annotators := a }) ∧

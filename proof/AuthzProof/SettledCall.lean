@@ -801,8 +801,10 @@ theorem prepared_settles {s a m plan p} (h : Prepare s a m plan (.Ok (.Pending p
         have firm := (Released.all_asked sch (Released.unplaced _) nofun).1.firm
         have alone : Single r := quiet.single ⟨firm.batch, List.eq_nil_of_length_eq_zero firm.slots⟩
         have there := quiet.settled settled
-        obtain ⟨_, _, _, i, _, _, _, rfl⟩ := Released.launch h
-        exact ⟨⟨there.first, there.own, there.ahead⟩, alone.batch, alone.slots⟩
+        rcases h with ⟨_, i, _, _, _, rfl⟩ | ⟨_, ⟨_, e⟩ | ⟨_, i, _, _, _, rfl⟩⟩
+        · exact ⟨⟨there.first, there.own, there.ahead⟩, alone.batch, alone.slots⟩
+        · cases e
+        · exact ⟨⟨there.first, there.own, there.ahead⟩, alone.batch, alone.slots⟩
 
 /-- **What a name led to is no part of its denial.** An unknown alias and one whose target the caller may not see are refused in the same words. -/
 theorem denial_of_name {domain : Str} {c : request.Check} {d : server.Status} (address : request.Address) (hidden : Option request.Address) :

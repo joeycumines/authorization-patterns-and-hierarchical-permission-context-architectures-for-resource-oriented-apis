@@ -13,6 +13,7 @@ public import AuthzProof.BinderWriterInput
 public import AuthzProof.CatalogEtagNested
 public import AuthzProof.EtagHeader
 public import AuthzProof.CatalogMethodInputs
+public import AuthzProof.CreatingMethods
 public import AuthzProof.ClientHistory
 public import AuthzProof.Collect
 public import AuthzProof.ContextCodecOrdering
@@ -144,11 +145,14 @@ public import AuthzProof.HiddenRow
 public import AuthzProof.GuardsEnforced
 public import AuthzProof.ReleasedSchedule
 public import AuthzProof.ReleasedHistory
+public import AuthzProof.Worded
 public import AuthzProof.Released
+public import AuthzProof.Validated
 public import AuthzProof.SettledCall
 public import AuthzProof.ReleasedListing
 public import AuthzProof.PlanRequires
 public import AuthzProof.ReleasedCall
+public import AuthzProof.ValidatedCall
 public import AuthzProof.ReleasedRun
 public import AuthzProof.PrivateUnseen
 public import AuthzProof.PrivateChange

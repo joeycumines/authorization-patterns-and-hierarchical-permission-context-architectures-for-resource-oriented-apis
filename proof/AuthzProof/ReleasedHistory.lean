@@ -19,6 +19,9 @@ open SchemaRules hiding Placed
 def Quiet (e : server.Effect) : Prop := e = .NoChange ∨ ∃ n, e = .Read n
 def Harmless (p : Pending) : Prop := ∀ e ∈ p.effects.val, Quiet e
 
+/-- Only a batch with partial results is left to its handler. -/
+def Handled (p : Pending) : Prop := p.partial = false → ∀ t ∈ p.tasks.val, t.work ≠ .PartialBatch
+
 /-- `q` is `p` some evidence later. -/
 structure Later (p q : Pending) : Prop extends Firm p q where
   tasks : q.tasks = p.tasks
@@ -32,24 +35,26 @@ structure Later (p q : Pending) : Prop extends Firm p q where
   allow : q.allow_missing = p.allow_missing
   missing : p.missing = true → q.missing = true
   harmless : NoDestination p.tasks → Harmless p → Harmless q
+  spares : Handled p → Spares p q
 
-theorem Later.refl (p : Pending) : Later p p := ⟨.refl p, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+theorem Later.refl (p : Pending) : Later p p := ⟨.refl p, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .refl p⟩
 theorem Later.trans {p q r : Pending} (a : Later p q) (b : Later q r) : Later p r :=
   ⟨a.toFirm.trans b.toFirm, b.tasks.trans a.tasks, b.rules.trans a.rules, b.predicates.trans a.predicates, b.errors.trans a.errors, b.subject.trans a.subject,
     b.revision.trans a.revision, b.invalid.trans a.invalid, b.kind.trans a.kind, b.allow.trans a.allow, fun h => b.missing (a.missing h),
-    fun n h => b.harmless (a.tasks.symm ▸ n) (a.harmless n h)⟩
+    fun n h => b.harmless (a.tasks.symm ▸ n) (a.harmless n h),
+    fun h => (a.spares h).trans (b.spares fun m => by rw [a.tasks]; exact h (a.mode.symm.trans m))⟩
 
 /-- A step that touches no task, no verdict and nothing of the batch takes nothing back. -/
-theorem Later.of_firm {p q : Pending} (f : Firm p q) (h : Judged p q) : Later p q := by
+theorem Later.of_firm {p q : Pending} (f : Firm p q) (s : Spares p q) (h : Judged p q) : Later p q := by
   have same := h.same
-  refine ⟨f, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => ?_⟩ <;> rw [same] <;> first | rfl | exact id
+  refine ⟨f, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => ?_, fun _ => s⟩ <;> rw [same] <;> first | rfl | exact id
 
 theorem Later.cursor (p : Pending) (i : Std.Usize) : Later p {p with cursor := i} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
 
-theorem Later.finding (p : Pending) (i : Std.Usize) (s : server.Status) : Later p (WithFinding p i s) :=
+theorem Later.finding (p : Pending) (i : Std.Usize) (s : server.Status) (plain : p.partial = false → Review (some s)) : Later p (WithFinding p i s) :=
   ⟨⟨rfl, rfl, rfl, by simp [WithFinding], rfl, rfl, Nat.le_refl _, fun _ => set_failed, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl (by simp [WithFinding])⟩,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .set i s plain⟩
 theorem Later.effect (p : Pending) (i : Std.Usize) (e : server.Effect) (quiet : NoDestination p.tasks → Quiet e) : Later p (WithEffect p i e) :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, by simp [WithEffect], Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun n h x m => by
@@ -57,51 +62,58 @@ theorem Later.effect (p : Pending) (i : Std.Usize) (e : server.Effect) (quiet : 
     rw [Slice.set_val] at m
     rcases List.mem_or_eq_of_mem_set m with m | rfl
     · exact h x m
-    · exact quiet n⟩
+    · exact quiet n, fun _ => .same rfl rfl rfl⟩
 theorem Later.absent (p : Pending) : Later p {p with missing := true} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => id, fun _ => .same rfl rfl rfl⟩
 theorem Later.parents (p : Pending) (names) : Later p {p with parents := some names} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
 theorem Later.selected (p : Pending) (names) : Later p {p with selected := names} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
 theorem Later.alerted (p : Pending) (alerts) : Later p {p with alerts := alerts} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
-theorem Later.explained (p item group order denial) : Later p (Explained p item group order denial) := .of_firm (explained_firm ..) (explained_judged ..)
-theorem Later.refuse {p item} (cause : Caused p item) : Later p (RefuseNow p item) := .of_firm (refuse_firm cause) (refused_judged ..)
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
+theorem Later.explained (p item group order denial) : Later p (Explained p item group order denial) := .of_firm (explained_firm ..) (explained_spares ..) (explained_judged ..)
+theorem Later.refuse {p item} (cause : Caused p item) : Later p (RefuseNow p item) := .of_firm (refuse_firm cause) (refused_spares ..) (refused_judged ..)
 
 /-! ## One piece of evidence -/
+
+/-- What a step that did not find a row leaves: the request it was for has failed, or the call reports the absence, or a delete may find nothing. -/
+def Lost (p q : Pending) (item : Option Std.Usize) (addressed : Bool) : Prop :=
+  (∃ i, item = some i ∧ Failed q i.val) ∨
+    item = none ∧ (q.missing = true ∨ addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧ (NoDestination p.tasks → Harmless q))
 
 /-- What an item says about the row it did not find. -/
 theorem absent_failed {p : Pending} {i : Std.Usize} {q} (h : AbsentItem p i q) (lt : i.val < p.statuses.val.length) : Later p q ∧ Failed q i.val := by
   rcases h with ⟨⟨s, _, _, _, at_, _⟩, rfl⟩ | ⟨_, rfl⟩
   · exact ⟨.refl _, s, Option.join_eq_some_iff.mp at_⟩
-  · refine ⟨.finding _ _ _, Handler.absent p.domain, ?_⟩
+  · refine ⟨.finding _ _ _ (fun _ => .inr rfl), Handler.absent p.domain, ?_⟩
     change (p.statuses.set i _).val[i.val]? = _
     rw [Slice.set_val]; exact List.getElem?_set_self lt
 
 /-- **A lost row leaves nothing to release**, except where a delete may find nothing. -/
 theorem lost {p item addressed q} (h : Loses p item addressed q) (at_ : Placed p item) (o : item ≠ none → OuterFirst p) :
-    Later p q ∧ (Turned q item ∨ item = none ∧ (q.missing = true ∨ addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧
-      (NoDestination p.tasks → Harmless q))) := by
+    Later p q ∧ (Turned q item ∨ Lost p q item addressed) := by
   rcases h with ⟨⟨_, c, first, _⟩, rfl⟩ | ⟨_, h⟩
   · have cause : Caused p item := by unfold Caused; rw [first]; nofun
     exact ⟨.refuse cause, .inl (refuse_turned cause at_ o)⟩
   cases item with
-  | some i => have := absent_failed h (at_.status i rfl); exact ⟨this.1, .inl (.inl this.2)⟩
+  | some i => have := absent_failed h (at_.status i rfl); exact ⟨this.1, .inr (.inl ⟨i, rfl, this.2⟩)⟩
   | none =>
     rcases h with ⟨⟨own, delete, allow, one⟩, rfl⟩ | ⟨_, rfl⟩
-    · refine ⟨.effect _ _ _ fun _ => .inl rfl, .inr ⟨rfl, .inr ⟨own, delete, allow, fun _ e me => ?_⟩⟩⟩
+    · refine ⟨.effect _ _ _ fun _ => .inl rfl, .inr (.inr ⟨rfl, .inr ⟨own, delete, allow, fun _ e me => ?_⟩⟩)⟩
       change e ∈ (p.effects.set FirstSlot _).val at me
       rw [Slice.set_val] at me
       obtain ⟨x, only⟩ := List.length_eq_one_iff.mp one
       rw [only] at me
       exact .inl (List.mem_singleton.mp me)
-    · exact ⟨.absent p, .inr ⟨rfl, .inl rfl⟩⟩
+    · exact ⟨.absent p, .inr (.inr ⟨rfl, .inl rfl⟩)⟩
+
+theorem Lost.from {p r q item own} (h : Lost r q item own) (l : Later p r) : Lost p q item own :=
+  h.imp_right (.imp_right (.imp_right fun ⟨own, del, allow, quiet⟩ =>
+    ⟨own, l.kind.symm.trans del, l.allow.symm.trans allow, fun no => quiet (by rw [l.tasks]; exact no)⟩))
 
 /-- A requirement whose row was seen passed, or its call or request is refused, or the row was lost and the caller may know that. -/
 theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : Placed p n.item) (o : n.item ≠ none → OuterFirst p) :
-    Later p q ∧ (n.witness = true ∨ Passes p n.key row ∨ Turned q n.item ∨ n.item = none ∧ absent = true ∧ n.disclose = true ∧
-      (q.missing = true ∨ n.addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧ (NoDestination p.tasks → Harmless q))) := by
+    Later p q ∧ (n.witness = true ∨ Passes p n.key row ∨ Turned q n.item ∨ absent = true ∧ n.disclose = true ∧ Lost p q n.item n.addressed) := by
   have noted : Later p (Noted p n) := .explained ..
   rcases h with ⟨passes, rfl⟩ | ⟨_, ⟨⟨gone, tell, _⟩, ⟨only, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩
   · exact ⟨.refl _, .inr (.inl passes)⟩
@@ -113,8 +125,7 @@ theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : 
     unfold Absents at h
     generalize (if n.addressed = false ∧ n.group = INDEPENDENT then Noted p n else p) = r at first h
     obtain ⟨later, ends⟩ := lost h (first.placed at_) fun ne => first.ordered (o ne)
-    refine ⟨first.trans later, .inr (.inr (ends.imp_right fun ⟨none_, rest⟩ => ⟨none_, gone, tell, rest.imp_right fun ⟨own, del, allow, quiet⟩ =>
-      ⟨own, first.kind.symm.trans del, first.allow.symm.trans allow, fun no => quiet (by rw [first.tasks]; exact no)⟩⟩))⟩
+    exact ⟨first.trans later, .inr (.inr (ends.imp_right fun lost => ⟨gone, tell, lost.from first⟩))⟩
   · unfold Denies
     split
     · exact ⟨noted, .inl ‹_›⟩
@@ -167,8 +178,7 @@ theorem explains_later {item n p q} (h : ExplainsShared item n p q) : Later p q 
 /-- **A search for one resource found it and it passed**, or the call or request is refused, or nothing was found and the caller may know that. -/
 theorem searched {t : server.flow.Task} {p key range rows q n ns} (h : ResolvesMatches t p key range rows (.Ok (),q)) (only : t.needs.val = n :: ns)
     (work : t.work = .Resolve key range) (sound : Sound p t n) : Later p q ∧
-    ((∃ row, rows = [row] ∧ ParentCandidate p range row ∧ Passes p key row) ∨ Turned q n.item ∨ n.item = none ∧ rows = [] ∧ n.disclose = true ∧
-      (q.missing = true ∨ n.addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧ (NoDestination p.tasks → Harmless q))) := by
+    ((∃ row, rows = [row] ∧ ParentCandidate p range row ∧ Passes p key row) ∨ Turned q n.item ∨ rows = [] ∧ n.disclose = true ∧ Lost p q n.item n.addressed) := by
   obtain ⟨at_, o, excuse⟩ := sound
   have refuse {r} (first : Later p r) (group order denial) : Later p (RefuseNow (Explained r n.item group order denial) n.item) ∧
       Turned (RefuseNow (Explained r n.item group order denial) n.item) n.item := by
@@ -186,8 +196,7 @@ theorem searched {t : server.flow.Task} {p key range rows q n ns} (h : ResolvesM
     rcases h with ⟨tell, h⟩ | ⟨shy, rfl⟩
     · generalize (if n.addressed then p else Explained p n.item INDEPENDENT n.order n.denial) = r at first h
       obtain ⟨later, ends⟩ := lost h (first.placed at_) fun ne => first.ordered (o ne)
-      exact ⟨first.trans later, .inr (ends.imp_right fun ⟨none_, rest⟩ => ⟨none_, rfl, tell, rest.imp_right fun ⟨own, del, allow, quiet⟩ =>
-        ⟨own, first.kind.symm.trans del, first.allow.symm.trans allow, fun no => quiet (by rw [first.tasks]; exact no)⟩⟩)⟩
+      exact ⟨first.trans later, .inr (ends.imp_right fun lost => ⟨rfl, tell, lost.from first⟩)⟩
     · have cause : Caused (if n.addressed then p else Explained p n.item INDEPENDENT n.order n.denial) n.item := by
         cases own : n.addressed with
         | true => rw [ite_eq_left rfl]; exact excuse ⟨_, _, work⟩ own (Bool.eq_false_iff.mpr shy)
@@ -285,7 +294,7 @@ theorem applied {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p.task
         unfold CollisionUpdate at h
         cases item with
         | none => cases h
-        | some i => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; exact .finding ..
+        | some i => rcases h with ⟨mode, h⟩ | ⟨_, h⟩ <;> cases h; exact .finding _ _ _ fun no => Bool.noConfusion (mode.symm.trans no)
       all_goals exact placed h
     · cases h
   case PartialBatch.Batch =>
@@ -293,7 +302,7 @@ theorem applied {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p.task
     · cases eq
       obtain ⟨len, keep, open_⟩ := recorded h
       exact ⟨⟨rfl, rfl, rfl, len, rfl, rfl, Nat.le_refl _, keep, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl len⟩,
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id⟩
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun h => ⟨rfl, fun m => (h m t here work).elim, fun m => (h m t here work).elim⟩⟩
     · cases h
   all_goals cases h
 
@@ -315,50 +324,87 @@ structure Final (f : Pending) (ready : Ready) : Prop where
   passed : Preflights f (.Ok ())
   gives : Releases f ready
 
-theorem advanced {p ready} (h : Advances p (.Ok (.Ready ready))) (E : List Evidence) : ∃ f, Later p f ∧ Final f ready ∧
-    ∀ (j : Nat) t, p.cursor.val ≤ j → p.tasks.val[j]? = some t → Visited p f E t := by
-  obtain ⟨i, next, pre, over, gives⟩ := h
-  refine ⟨_, .cursor p i, ⟨over, pre, gives⟩, fun j t from_ at_ => .inl ⟨p, .refl p, .cursor p i, ?_⟩⟩
-  exact next.skipped j from_ (Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp at_).1 over) t at_
+/-- Nothing is reported yet, and the task at the cursor needs its answer. -/
+def Waits (p : Pending) : Prop := Preflights p (.Ok ()) ∧ ∃ t, p.tasks.val[p.cursor.val]? = some t ∧ ¬ Skippable p t
 
-theorem through {p E reply rest} (h : Histories p E reply rest) (reasoned : Reasoned p) {ready} (eq : reply = .Ok (.Ready ready)) : ∃ f, Later p f ∧ Final f ready ∧
-    ∀ (j : Nat) t, p.cursor.val ≤ j → p.tasks.val[j]? = some t → Visited p f E t := by
-  -- One piece of evidence answers the task at the cursor, and moves on.
-  have turn {p q : Pending} (reasoned : Reasoned p) {e : Evidence} {i : Std.Usize} {f E} (used : AppliesEvidence p e (.Ok (),q)) (inc : i.val = q.cursor.val + 1) (later : Later {q with cursor := i} f)
-      (all : ∀ (j : Nat) t, i.val ≤ j → q.tasks.val[j]? = some t → Visited {q with cursor := i} f E t) : Later p f ∧
-      ∀ (j : Nat) t, p.cursor.val ≤ j → p.tasks.val[j]? = some t → Visited p f (e :: E) t := by
+/-- How a call stands after its evidence, in its last state `f`: released, waiting, or answered with an error. The error is one that the call reports
+    once it has moved on as far as it can, or one that an answer brings. `waits` says that the call was waiting before. -/
+def Ends (waits : Prop) (f : Pending) : Reply → Prop
+  | .Ok (.Ready ready) => Final f ready
+  | .Ok (.Pending next) => f = next ∧ (waits → Waits f)
+  | .Err st =>
+    (∃ s, Preflights f (.Err s) ∧ st = {s with alerts := f.alerts} ∧ (f.tasks.val.length ≤ f.cursor.val ∨ ∃ t, f.tasks.val[f.cursor.val]? = some t ∧ ¬ Skippable f t)) ∨
+      (waits → Waits f) ∧ ∃ t e s q, f.tasks.val[f.cursor.val]? = some t ∧ AppliesFor f t e (.Err s,q) ∧ st = {s with alerts := q.alerts}
+
+theorem Ends.mono {w w' : Prop} {f reply} (h : Ends w f reply) (sub : w' → w) : Ends w' f reply := by
+  match reply, h with
+  | .Ok (.Ready _), h => exact h
+  | .Ok (.Pending _), h => exact ⟨h.1, h.2 ∘ sub⟩
+  | .Err _, h => exact h.imp_right fun ⟨w, h⟩ => ⟨w ∘ sub, h⟩
+
+theorem advanced {p reply} (h : Advances p reply) (E : List Evidence) : ∃ i : Std.Usize, Ends True {p with cursor := i} reply ∧
+    ∀ (j : Nat) t, p.cursor.val ≤ j → j < i.val → p.tasks.val[j]? = some t → Visited p {p with cursor := i} E t := by
+  obtain ⟨i, next, ends⟩ := h
+  have stop : p.tasks.val.length ≤ i.val ∨ ∃ t, p.tasks.val[i.val]? = some t ∧ ¬ Skippable p t := next.stop.symm.imp_left (by omega)
+  refine ⟨i, ?_, fun j t from_ lt at_ => .inl ⟨p, .refl p, .cursor p i, next.skipped j from_ lt t at_⟩⟩
+  match reply, ends with
+  | .Ok (.Ready _), ⟨pre, over, gives⟩ => exact ⟨over, pre, gives⟩
+  | .Ok (.Pending _), ⟨pre, lt, eq⟩ => exact ⟨eq.symm, fun _ => ⟨pre, stop.resolve_left (Nat.not_le_of_lt lt)⟩⟩
+  | .Err _, ⟨s, pre, eq⟩ => exact .inl ⟨s, pre, eq, stop⟩
+
+/-- **Whatever a call answers in the end, each task that it moved past had its answer or needed none.** What no answer changes still holds. -/
+theorem walked {I : Pending → Prop} (keep : ∀ {p t e q}, t ∈ p.tasks.val → AppliesFor p t e (.Ok (),q) → I p → I q) (move : ∀ {p} (i : Std.Usize), I p → I {p with cursor := i})
+    {p E reply rest} (h : Histories p E reply rest) (reasoned : Reasoned p) (inv : I p) : ∃ f, Later p f ∧ Ends (Waits p) f reply ∧ I f ∧
+      ∀ (j : Nat) t, p.cursor.val ≤ j → j < f.cursor.val → p.tasks.val[j]? = some t → Visited p f E t := by
+  -- One piece of evidence answers the task at the cursor, and the call moves on.
+  have turn {p q : Pending} (reasoned : Reasoned p) (inv : I p) {e : Evidence} {i : Std.Usize} {next E} (used : AppliesEvidence p e (.Ok (),q)) (inc : i.val = q.cursor.val + 1)
+      (adv : Advances {q with cursor := i} next) : ∃ k : Std.Usize, Later p {q with cursor := k} ∧ Ends True {q with cursor := k} next ∧ I {q with cursor := k} ∧
+        ∀ (j : Nat) t, p.cursor.val ≤ j → j < k.val → p.tasks.val[j]? = some t → Visited p {q with cursor := k} (e :: E) t := by
     have frame := used.answered
     obtain ⟨t, at_, h⟩ := used
     have step := applied h (List.mem_of_getElem? at_) reasoned
-    have moved := step.trans (.cursor q i)
-    refine ⟨moved.trans later, fun j u from_ au => ?_⟩
+    obtain ⟨k, ends, all⟩ := advanced adv E
+    refine ⟨k, step.trans (.cursor q k), ends, move k (keep (List.mem_of_getElem? at_) h inv), fun j u from_ lt au => ?_⟩
     by_cases same : p.cursor.val = j
     · subst same; cases at_.symm.trans au
-      exact .inr ⟨e, List.mem_cons_self, p, q, .refl p, (Later.cursor q i).trans later, h⟩
-    · refine (all j u (by rw [inc, frame.cursor]; omega) (by rw [step.tasks]; exact au)).after moved fun _ m => List.mem_cons_of_mem _ m
+      exact .inr ⟨e, List.mem_cons_self, p, q, .refl p, .cursor q k, h⟩
+    · refine (all j u ?_ lt (by change q.tasks.val[j]? = _; rw [step.tasks]; exact au)).after (step.trans (.cursor q i)) fun _ m => List.mem_cons_of_mem _ m
+      change i.val ≤ j
+      rw [inc, frame.cursor]; omega
   induction h with
-  | waiting => cases eq
-  | @released p e ready' tail used =>
-    cases eq
+  | waiting => exact ⟨_, .refl _, ⟨rfl, id⟩, inv, fun j t from_ lt => absurd lt (Nat.not_lt.mpr from_)⟩
+  | @released p e ready tail used =>
     obtain ⟨⟨_ | _, q⟩, used, more⟩ := used
     · obtain ⟨i, inc, adv⟩ := more
-      obtain ⟨f, later, final, all⟩ := advanced adv tail
-      exact ⟨f, (turn reasoned used inc later all).1, final, (turn reasoned used inc later all).2⟩
+      obtain ⟨k, later, ends, inv, all⟩ := turn (E := tail) reasoned inv used inc adv
+      exact ⟨_, later, ends, inv, all⟩
     · cases more
-  | refused => cases eq
+  | @refused p e st tail used =>
+    obtain ⟨⟨_ | _, q⟩, used, more⟩ := used
+    · obtain ⟨i, inc, adv⟩ := more
+      obtain ⟨k, later, ends, inv, all⟩ := turn (E := tail) reasoned inv used inc adv
+      exact ⟨_, later, ends.mono fun _ => trivial, inv, all⟩
+    · cases more
+      obtain ⟨t, at_, h⟩ := used
+      exact ⟨p, .refl p, .inr ⟨id, t, e, _, q, at_, h, rfl⟩, inv, fun j t from_ lt => absurd lt (Nat.not_lt.mpr from_)⟩
   | @advanced p e next tail reply remaining used _ ih =>
     obtain ⟨⟨_ | _, q⟩, used, more⟩ := used
-    · obtain ⟨i, inc, k, cursor, _, _, rfl⟩ := more
-      obtain ⟨f, later, final, all⟩ := ih (by
-        obtain ⟨t, at_, h⟩ := used
-        exact ((applied h (List.mem_of_getElem? at_) reasoned).sound reasoned).moved rfl rfl rfl rfl rfl) eq
-      have on : Later {q with cursor := i} f := (Later.cursor {q with cursor := i} k).trans later
-      have rest : ∀ (j : Nat) t, i.val ≤ j → q.tasks.val[j]? = some t → Visited {q with cursor := i} f tail t := fun j t from_ at_ => by
-        by_cases lt : j < k.val
-        · exact .inl ⟨_, .refl _, on, cursor.skipped j from_ lt t at_⟩
-        · exact (all j t (Nat.le_of_not_lt lt) at_).after (.cursor {q with cursor := i} k) fun _ m => m
-      exact ⟨f, (turn reasoned used inc on rest).1, final, (turn reasoned used inc on rest).2⟩
+    · obtain ⟨i, inc, adv⟩ := more
+      obtain ⟨k, first, ⟨rfl, waits⟩, inv, seen⟩ := turn (E := tail) reasoned inv used inc adv
+      obtain ⟨f, later, ends, inv, all⟩ := ih (first.sound reasoned) inv
+      refine ⟨f, first.trans later, ends.mono fun _ => waits trivial, inv, fun j t from_ lt at_ => ?_⟩
+      by_cases below : j < k.val
+      · rcases seen j t from_ below at_ with ⟨r, a, b, c⟩ | ⟨x, m, r, r', a, b, c⟩
+        · exact .inl ⟨r, a, b.trans later, c⟩
+        · exact .inr ⟨x, m, r, r', a, b.trans later, c⟩
+      · exact (all j t (Nat.le_of_not_lt below) lt (by rw [first.tasks]; exact at_)).after first fun _ m => List.mem_cons_of_mem _ m
     · cases more
+
+theorem through {p E ready rest} (h : Histories p E (.Ok (.Ready ready)) rest) (reasoned : Reasoned p) : ∃ f, Later p f ∧ Final f ready ∧
+    ∀ (j : Nat) t, p.cursor.val ≤ j → p.tasks.val[j]? = some t → Visited p f E t := by
+  obtain ⟨f, later, final, _, all⟩ := walked (I := fun _ => True) (fun _ _ => id) (fun _ => id) h reasoned trivial
+  refine ⟨f, later, final, fun j t from_ at_ => all j t from_ (Nat.lt_of_lt_of_le ?_ final.over) at_⟩
+  rw [later.tasks]; exact (List.getElem?_eq_some_iff.mp at_).1
 
 #print axioms through
 end AuthzProof.Released

@@ -26,7 +26,7 @@ theorem granted_within {c} {cs : List request.Check} {P : request.Check → Prop
 theorem policy_answered {domain id work denial E ready rest} (kind : work = .HandlerPolicy id ∨ work = .DeploymentPolicy id)
     (consumed : Consume Resumes E (.Ok (PolicyWork a domain work denial)) (.Ok (.Ready ready)) rest) : ∃ used, E = used ++ rest ∧ Evidence.Policy id a.revision true ∈ used := by
   obtain ⟨used, split, consumed⟩ := history_used consumed
-  obtain ⟨f, _, final, all⟩ := through consumed ⟨nofun, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩ rfl
+  obtain ⟨f, _, final, all⟩ := through consumed ⟨nofun, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
   refine ⟨used, split, ?_⟩
   rcases all 0 _ (Nat.zero_le 0) rfl with ⟨q, before, after, skip⟩ | ⟨e, me, q, q', before, _, h⟩
   · by_cases no : q.verdict.refused = true
@@ -44,6 +44,20 @@ theorem policy_answered {domain id work denial E ready rest} (kind : work = .Han
         · rw [← revision, ← rev, ← yes]; exact me
         · cases h
         · cases h
+
+/-- What the plan's checks satisfy, each declared permission that applies to the request satisfies. -/
+theorem declared_requires {msg : request.Message} {under : alias.Aliases} {plan : request.Plan} {cat : descriptor.Catalog} {base}
+    (made : FullPlan m msg under base) (fin : Finalized RootText cat m msg base plan) {P : request.Check → Prop} {Q : Std.Usize → request.Check → Prop}
+    (ops : ∀ c ∈ plan.operation.val, P c) (items : ∀ (i : Std.Usize) it, plan.items.val[i.val]? = some it → ∀ c ∈ it.checks.val, Q i c)
+    (same : ∀ (k : request.Check) x, P k → P {k with reported := x}) (same' : ∀ i (k : request.Check) x, Q i k → Q i {k with reported := x}) :
+    ∀ r ∈ m.requirements.val, (r.binding.per_item = true → ¬ IsEmptyBatch msg m) → PlanRequires.Requires msg m under r P Q := fun r mr given => by
+  obtain ⟨id, finished, _, rfl, kept⟩ := AdviceAgreed.final_shape fin
+  refine (PlanRequires.plan_requires made r mr given).mono (fun c w => granted_within ops w same) fun _ i c w => ?_
+  obtain ⟨it, at_, w⟩ := w
+  have lt := (List.getElem?_eq_some_iff.mp at_).1
+  have at' := List.getElem?_eq_getElem (l := finished.val) (i := i.val) (by rw [← kept.length_eq]; exact lt)
+  obtain ⟨_, e⟩ := PlanPairs.each_at kept at_ at'
+  exact granted_within (fun k mk => items i _ at' k (by rw [e]; exact mk)) w (same' i)
 
 /-- What stands behind a release of a method that declares its permissions. The request was read. Each declared permission that applies to it was
     granted on what the request names, for the call or, in a batch, for each request not reported as failed. So was everything else the plan checks,
@@ -98,15 +112,29 @@ theorem released_call {call aliases out E ready rest} (answer : Answer Bound cal
       obtain ⟨used', split', names⟩ := listed prep consumed
       cases List.append_cancel_right (split.symm.trans split')
       have ⟨msg, reads, base, made, fin⟩ := binds
-      refine ⟨used, split, msg, plan, reads, binds, some_, fun r mr given => ?_, ops, items, names⟩
-      obtain ⟨id, finished, _, rfl, kept⟩ := AdviceAgreed.final_shape fin
-      refine (PlanRequires.plan_requires made r mr given).mono (fun c w => ?_) fun _ i c w fine => ?_
-      · exact granted_within (P := fun c => Granted s a m used c ∨ Gone s a m _ used ready c) ops w fun _ _ h => h
-      · obtain ⟨it, at_, w⟩ := w
-        have lt := (List.getElem?_eq_some_iff.mp at_).1
-        have at' := List.getElem?_eq_getElem (l := finished.val) (i := i.val) (by rw [← kept.length_eq]; exact lt)
-        obtain ⟨_, e⟩ := PlanPairs.each_at kept at_ at'
-        exact granted_within (P := Granted s a m used) (fun k mk => items i _ at' fine k (by rw [e]; exact mk)) w fun _ _ h => h
+      exact ⟨used, split, msg, plan, reads, binds, some_, declared_requires made fin ops (fun i it at_ c mc fine => items i it at_ fine c mc) (fun _ _ h => h) (fun _ _ _ h => h), ops, items, names⟩
+
+open Publication FromDescriptors Authorization in
+/-- What the public functions say of a call, and of the evidence given for it, is what the specification allows. -/
+theorem answered_by {i : Installation} {caller : server.Caller} (inputs : Inputs i caller) {revision : Str} {call : request.Call} {aliases : Mappings}
+    (input : CallInput i call aliases) {pin reply} (run : PublicCall i caller revision call aliases = .ok (.served pin reply)) {observations out rest}
+    (rep : HistoryRepresentation observations) (told : ObservationCalls observations reply out rest) :
+    Answer Bound call aliases pin reply ∧ Consume Resumes observations reply out rest := by
+  obtain ⟨initial, run', served, settles⟩ := authorize_exact inputs revision input
+  cases Result.ok.inj (run.symm.trans run')
+  obtain ⟨final, remaining, calls, _, only, _⟩ := settles pin reply rfl observations rep
+  have same : out = final ∧ rest = remaining := by
+    rcases reply with (ready' | p) | e
+    · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
+    · exact RunsHistory.unique told calls
+    · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
+  refine ⟨?_, (only _ _).mpr same⟩
+  rcases (served _).mpr rfl with ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, _, h, e⟩⟩⟩⟩
+  · cases bad
+  · cases bad
+  · cases bad
+  · cases bad
+  · cases e; exact h
 
 open Publication FromDescriptors Authorization in
 /-- **§4.3. No call is released without its permissions.** Install any descriptors and policy, pin any caller, send any bytes under any name, and
@@ -117,22 +145,8 @@ theorem release_proven {i : Installation} {caller : server.Caller} (inputs : Inp
     (rep : HistoryRepresentation observations) (told : ObservationCalls observations reply (.Ok (.Ready ready)) rest) :
     ∃ used m, observations = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) ∧
       Proven pin.server pin.authority call aliases used ready m := by
-  obtain ⟨initial, run', served, settles⟩ := authorize_exact inputs revision input
-  cases Result.ok.inj (run.symm.trans run')
-  obtain ⟨final, remaining, calls, _, only, _⟩ := settles pin reply rfl observations rep
-  have same : (.Ok (.Ready ready) : Reply) = final ∧ rest = remaining := by
-    rcases reply with (ready' | p) | e
-    · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
-    · exact RunsHistory.unique told calls
-    · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
-  have answer : Answer Bound call aliases pin reply := by
-    rcases (served _).mpr rfl with ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, _, h, e⟩⟩⟩⟩
-    · cases bad
-    · cases bad
-    · cases bad
-    · cases bad
-    · cases e; exact h
-  exact released_call answer ((only _ _).mpr same)
+  obtain ⟨answer, consumed⟩ := answered_by inputs input run rep told
+  exact released_call answer consumed
 
 #print axioms release_proven
 end AuthzProof.Released
