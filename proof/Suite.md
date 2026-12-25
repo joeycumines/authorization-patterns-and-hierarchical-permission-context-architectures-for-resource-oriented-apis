@@ -141,7 +141,7 @@ of a reply is what a client accepts; a query asks for at most 1,024 contexts.
 | `contexts` | context query, anchors | 1,024 | 50 in 33 s, 7.6 GB | 100 by memory | 718 s, 1.7 GB |
 | `messages` | descriptor set of 16,777,216 bytes, messages beside the suite's | 1,861,353 | 1,000 in 66 s, 13.6 GB | 10,000 by memory | 5,484 s, 9.5 GB |
 | `reply` | protobuf context reply, contexts | 4,096 | 100 in 26 s, 6.9 GB | 400 by memory | 1,529 s, 1.7 GB |
-| `reply_json` | the same reply in ProtoJSON | 4,096 | 100 in 50 s, 11.6 GB | 400 by memory | 1,024 in 99 s, 1.6 GB |
+| `reply_json` | the same reply in ProtoJSON | 4,096 | 100 in 50 s, 11.6 GB | 400 by memory | 1,419 s, 1.7 GB |
 | `bindings` | bindings in the policy | none | 200 in 76 s, 14.0 GB | 400 by memory | 4,000 in 793 s, 1.5 GB; 10,000 stopped at 1,200 s |
 
 On `evaluator`, each size one past a limit is refused in 6 to 104 seconds.
