@@ -52,11 +52,23 @@ def Turned (p : Pending) : Option Std.Usize → Prop
   | none => p.verdict.refused = true ∧ Caused p none
   | some i => Failed p i.val ∨ Stopped p
 
-/-- A search for one resource whose emptiness the caller may not learn of already has its cause. -/
-def Excused (p : Pending) (t : server.flow.Task) (n : Need) : Prop :=
-  (∃ key range, t.work = .Resolve key range) → n.addressed = true → n.disclose = false → Caused p n.item
+/-- What a requirement that waits needs of the call: a slot for its request, and the call's own checks ahead of it. A search for one resource
+    whose emptiness the caller may not learn of already has its cause. -/
+structure Sound (p : Pending) (t : server.flow.Task) (n : Need) : Prop where
+  place : Placed p n.item
+  outer : n.item ≠ none → OuterFirst p
+  excuse : (∃ key range, t.work = .Resolve key range) → n.addressed = true → n.disclose = false → Caused p n.item
 /-- **A refusal always says why.** -/
-def Reasoned (p : Pending) : Prop := (p.verdict.refused = true → Caused p none) ∧ ∀ t ∈ p.tasks.val, ∀ n ∈ t.needs.val, Excused p t n
+def Reasoned (p : Pending) : Prop := (p.verdict.refused = true → Caused p none) ∧ ∀ t ∈ p.tasks.val, ∀ n ∈ t.needs.val, Sound p t n
+
+theorem Reasoned.moved {p q : Pending} (h : Reasoned p) (tasks : q.tasks = p.tasks) (outer : q.outer = p.outer) (verdict : q.verdict = p.verdict)
+    (verdicts : q.verdicts = p.verdicts) (slots : q.statuses.val.length = p.statuses.val.length) : Reasoned q := by
+  have same : ∀ item, VerdictOf q item = VerdictOf p item := fun item => by cases item <;> simp only [VerdictOf, verdict, verdicts]
+  refine ⟨fun yes => ?_, fun t mt n mn => ?_⟩
+  · unfold Caused; rw [same]; exact h.1 (verdict ▸ yes)
+  · obtain ⟨place, first, excuse⟩ := h.2 t (tasks ▸ mt) n mn
+    exact ⟨⟨by rw [verdicts]; exact place.verdict, by rw [slots]; exact place.status⟩, fun ne => by unfold OuterFirst; rw [outer, tasks]; exact first ne,
+      fun a b c => by unfold Caused; rw [same]; exact excuse a b c⟩
 
 /-- `q` takes back nothing that `p` had decided. -/
 structure Firm (p q : Pending) : Prop where
@@ -161,7 +173,9 @@ theorem firm_verdict {p : Pending} {v : server.verdict.Verdict} {item} (cause : 
     | some i =>
       exact caused none (h.1 (by change (Shown {p with verdicts := p.verdicts.set i v} i).verdict.refused = true at yes; rw [(shown_same _ i).2] at yes; exact yes))
   · rw [tasks]
-    exact fun t mt n mn range own shy => caused _ (h.2 t mt n mn range own shy)
+    intro t mt n mn
+    obtain ⟨place, outer, excuse⟩ := h.2 t mt n mn
+    exact ⟨(with_verdict_judged p v item).placed place, fun ne => by unfold OuterFirst; rw [same]; exact outer ne, fun a b c => caused _ (excuse a b c)⟩
 
 theorem with_caused (v : server.verdict.Verdict) (group order denial) : (v.with group order denial).first ≠ none := by
   unfold server.verdict.Verdict.with; split
@@ -192,7 +206,7 @@ theorem deferring_firm (p item) : Firm p (Deferring p item) := by
   | some i =>
     unfold Deferring; dsimp only; split
     · exact .refl p
-    · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun o _ => ⟨p.outer, rfl, o⟩, id, fun _ => id, id⟩
+    · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun o _ => ⟨p.outer, rfl, o⟩, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩
 
 theorem deferring_verdict (p item x) : VerdictOf (Deferring p item) x = VerdictOf p x := by
   unfold Deferring; split
@@ -316,16 +330,18 @@ theorem appended {P : server.flow.Task → Prop} {ts us : Tasks} {t} (e : us.val
   rw [e] at mx
   exact (List.mem_append.mp mx).imp_right fun mx => by cases List.mem_singleton.mp mx; exact h
 
-/-- New tasks take nothing back, if a search among them already has its cause. -/
+/-- New tasks take nothing back, if their requirements are sound. -/
 theorem Firm.queued {p : Pending} {ts : Tasks} (le : p.tasks.val.length ≤ ts.val.length)
-    (new : ∀ t ∈ ts.val, t ∈ p.tasks.val ∨ ∀ n ∈ t.needs.val, Excused p t n) : Firm p {p with tasks := ts} :=
+    (new : Reasoned p → ∀ t ∈ ts.val, t ∈ p.tasks.val ∨ ∀ n ∈ t.needs.val, Sound p t n) : Firm p {p with tasks := ts} :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, le, fun _ => id, fun _ ⟨o, at_, small⟩ => ⟨o, at_, Nat.le_trans small le⟩, id, fun _ => id,
-    fun h => ⟨h.1, fun t mt => (new t mt).elim (h.2 t) id⟩⟩
+    fun h => ⟨h.1, fun t mt n mn => by
+      obtain ⟨place, outer, excuse⟩ := (new h t mt).elim (fun old => h.2 t old n mn) (· n mn)
+      exact ⟨⟨place.verdict, place.status⟩, fun ne => Nat.le_trans (outer ne) le, excuse⟩⟩⟩
 
-theorem Firm.pushed {p : Pending} {ts : Tasks} {t} (e : ts.val = p.tasks.val ++ [t]) (new : ∀ n ∈ t.needs.val, Excused p t n) : Firm p {p with tasks := ts} :=
-  .queued (by rw [e, List.length_append]; exact Nat.le_add_right _ _) (appended e new)
+theorem Firm.pushed {p : Pending} {ts : Tasks} {t} (e : ts.val = p.tasks.val ++ [t]) (new : ∀ n ∈ t.needs.val, Sound p t n) : Firm p {p with tasks := ts} :=
+  .queued (by rw [e, List.length_append]; exact Nat.le_add_right _ _) fun _ => appended e new
 
-theorem add_task {m cs} {p q : Pending} {t} (h : AddTask p t q) (ok : Ordinary m cs t) (new : ∀ n ∈ t.needs.val, Excused p t n) :
+theorem add_task {m cs} {p q : Pending} {t} (h : AddTask p t q) (ok : Ordinary m cs t) (new : ∀ n ∈ t.needs.val, Sound p t n) :
     Adds m cs p q ∧ ∃ j : Nat, q.tasks.val[j]? = some t := by
   obtain ⟨ts, e, rfl⟩ := h
   exact ⟨⟨.refl _, .append e, appended e ok, .pushed e new⟩, p.tasks.val.length, by change ts.val[_]? = _; rw [e]; simp⟩
@@ -335,7 +351,7 @@ theorem placed {m cs} {p : Pending} {n diag out} (h : Placement p n diag out) : 
   · rw [e]; exact .refl p
   · rw [eq]; exact ⟨.refl _, .append e, appended e trivial, .pushed e fun _ m => absurd m List.not_mem_nil⟩
 
-theorem read_row {a m cs n need p q} (h : ReadRow a n need p q) :
+theorem read_row {a m cs n need p q} (h : ReadRow a n need p q) (at_ : Placed p need.item) (o : need.item ≠ none → OuterFirst p) :
     Adds m cs p q ∧ ∃ (j : Nat) (t : _), q.tasks.val[j]? = some t ∧ (∃ d, t.work = .Read d ∧ d.target.path = n.path) ∧ need ∈ t.needs.val := by
   obtain ⟨⟨k, q⟩, place, t, atT, d, read, demand, req, needs, add, rfl⟩ := h
   have target := (required req).1
@@ -351,14 +367,20 @@ theorem read_row {a m cs n need p q} (h : ReadRow a n need p q) :
     rcases List.mem_or_eq_of_mem_set mx with mx | rfl
     · exact .inl mx
     · exact .inr h
-  refine ⟨(placed place).trans ⟨.refl _, fun j x at_ => ?_, was trivial, .queued ?_ (was ?_)⟩, k.val, _, put, ⟨demand, rfl, ?_⟩, ?_⟩
+  have first : Adds m cs p q := placed place
+  refine ⟨first.trans ⟨.refl _, fun j x at_ => ?_, was trivial, .queued ?_ fun old => was fun x mx => ?_⟩, k.val, _, put, ⟨demand, rfl, ?_⟩, ?_⟩
   · by_cases e : k.val = j
     · subst e; cases there.symm.trans at_; exact ⟨_, put, grown⟩
     · refine ⟨x, ?_, .refl x⟩
       change (q.tasks.set k _).val[j]? = _
       rw [Slice.set_val, List.getElem?_set_ne e]; exact at_
   · rw [Slice.set_val, List.length_set]; exact Nat.le_refl _
-  · rintro _ _ ⟨_, _, bad⟩; cases bad
+  · suffices all : Placed q x.item ∧ (x.item ≠ none → OuterFirst q) from ⟨all.1, all.2, fun ⟨_, _, bad⟩ => by cases bad⟩
+    change x ∈ needs.val at mx
+    rw [add] at mx
+    rcases List.mem_append.mp mx with mx | mx
+    · have := old.2 t (List.mem_of_getElem? there) x mx; exact ⟨this.place, this.outer⟩
+    · cases List.mem_singleton.mp mx; exact ⟨first.firm.placed at_, fun ne => first.firm.ordered (o ne)⟩
   · rw [target]
     obtain ⟨t', d', at', w, path⟩ := place.read
     cases atT.symm.trans at'; cases read.symm.trans w; exact path
@@ -389,7 +411,7 @@ theorem absence {addressed} (h : ExplainsAbsence s a c item i addressed p q) (at
     refine ⟨?_, fun plain ps e => by rw [Absent.plain plain, e] at away; cases away⟩
   case Concrete parent =>
     rcases h with ⟨_, ⟨_, _, _, row⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩
-    · exact (read_row row).1
+    · exact (read_row row at_ o).1
     all_goals exact .refl _
   all_goals exact h ▸ .refl _
 
@@ -404,8 +426,10 @@ theorem read_concrete {n addressed} (h : ReadsConcrete s a c item i n addressed 
     split
     · exact .of_firm (explained_judged ..) (explained_firm ..)
     · exact .refl _
-  obtain ⟨adds, j, t, atT, reads, mem⟩ := read_row (m := m) (cs := cs) row
-  refine ⟨((noted _).trans (noted _)).trans adds, .inl ⟨j, t, atT, ?_⟩⟩
+  have before := (noted (r := p) (group := server.verdict.UNDISCLOSED) (c.hidden = none ∧ Group c addressed = server.verdict.MATCHED ∧ disclose = false)).trans
+    (noted (group := server.verdict.INDEPENDENT) (c.hidden = none ∧ shared = true))
+  obtain ⟨adds, j, t, atT, reads, mem⟩ := read_row (m := m) (cs := cs) row (before.firm.placed at_) fun ne => before.firm.ordered (o ne)
+  refine ⟨before.trans adds, .inl ⟨j, t, atT, ?_⟩⟩
   unfold Asks; rw [addr]
   refine ⟨reads, _, mem, rfl, rfl, rfl, visible.mp, fun yes => ?_⟩
   simp only [Bool.or_eq_true, decide_eq_true_eq] at yes
@@ -417,17 +441,20 @@ theorem read_concrete {n addressed} (h : ReadsConcrete s a c item i n addressed 
     · rfl
   · exact .inr ⟨place, here, (near.mp yes).2⟩
 
-theorem ranged {range need primary rel} (h : AddRange range need primary rel p q) (at_ : Placed p need.item) :
+theorem ranged {range need primary rel} (h : AddRange range need primary rel p q) (at_ : Placed p need.item) (o : need.item ≠ none → OuterFirst p) :
     Adds m cs p q ∧ ∃ j : Nat, q.tasks.val[j]? = some {TaskFor (.Resolve need.key range) primary with needs := singleton need, release := rel} := by
   unfold AddRange at h
+  have first := explained_firm p need.item server.verdict.UNDISCLOSED need.order need.denial
   by_cases shy : need.addressed = true ∧ need.disclose = false
   · rw [ite_eq_left shy] at h
-    obtain ⟨adds, there⟩ := add_task (m := m) (cs := cs) h trivial fun n mn _ _ _ => by
-      cases List.mem_singleton.mp (show n ∈ [need] from mn); exact explained_caused at_ _ _ _
-    exact ⟨(Adds.of_firm (explained_judged ..) (explained_firm ..)).trans adds, there⟩
+    obtain ⟨adds, there⟩ := add_task (m := m) (cs := cs) h trivial fun n mn => by
+      cases List.mem_singleton.mp (show n ∈ [need] from mn)
+      exact ⟨first.placed at_, fun ne => first.ordered (o ne), fun _ _ _ => explained_caused at_ _ _ _⟩
+    exact ⟨(Adds.of_firm (explained_judged ..) first).trans adds, there⟩
   · rw [ite_eq_right shy] at h
-    exact add_task h trivial fun n mn _ own no => by
-      cases List.mem_singleton.mp (show n ∈ [need] from mn); exact (shy ⟨own, no⟩).elim
+    exact add_task h trivial fun n mn => by
+      cases List.mem_singleton.mp (show n ∈ [need] from mn)
+      exact ⟨at_, o, fun _ own no => (shy ⟨own, no⟩).elim⟩
 
 /-- One check. Even a round of checks that ends early keeps what was asked before. -/
 theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : AddressedRow target cs place) (mc : c ∈ cs.val) (at_ : Placed p item)
@@ -457,7 +484,7 @@ theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : Addres
       exact ⟨adds.trans more, fun _ => .inr (ends.imp_right .inl)⟩
     case Wildcard range =>
       rcases work with ⟨res, disclose, visible, primary, _, r, add, rfl⟩ | ⟨no, ⟨search, r, add, rfl⟩ | ⟨_, rfl⟩⟩
-      · obtain ⟨more, j, there⟩ := ranged (m := m) (cs := cs) add at'
+      · obtain ⟨more, j, there⟩ := ranged (m := m) (cs := cs) add at' o'
         refine ⟨adds.trans more, fun _ => .inr (.inl ⟨j, _, there, ?_⟩)⟩
         unfold Asks; rw [addr]
         exact .inl ⟨res, rfl, _, rfl, rfl, visible.mp, own.mp⟩
