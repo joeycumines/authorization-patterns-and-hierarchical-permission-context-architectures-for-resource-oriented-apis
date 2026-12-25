@@ -24,8 +24,8 @@ elab "descriptorBytes" : term => do
 def fds : Slice Std.U8 := ⟨descriptorBytes, by decide +kernel⟩
 def createRpc := t%"wellknown.v1.WidgetService/CreateWidget"
 
-/-- The body fields each JSON widget writes, or none where the text is refused. -/
-def written (widgets : List (Slice Std.U8)) : Result (Option (List (Option (List (List Str))))) := do
+/-- The body fields each JSON widget writes, or why its text is refused. -/
+def written (widgets : List (Slice Std.U8)) : Result (Option (List (core.result.Result (List (List Str)) wire.DecodeError))) := do
   match ← descriptor.register.Catalog.interpret fds t%"wellknown.v1.WidgetService" with
   | .Err _ => return none
   | .Ok c =>
@@ -35,8 +35,8 @@ def written (widgets : List (Slice Std.U8)) : Result (Option (List (Option (List
     let opened ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 b%"{\"parent\":\"teams/a\",\"widget\":" json
     let body ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 opened b%"}"
     match ← request.bind_with_aliases c m ⟨createRpc,.ProtoJson,body⟩ (.Verified ⟨[],by decide⟩) with
-    | .Err _ => return none
-    | .Ok p => return some (← p.writes.val.mapM fun w => do
+    | .Err e => return .Err e
+    | .Ok p => return .Ok (← p.writes.val.mapM fun w => do
       return ((← request.WriteSelection.impl.populated w).map (·.val)).getD []))
 
 kernel_reduction special_forms : written [
@@ -44,10 +44,10 @@ kernel_reduction special_forms : written [
   b%"{\"archived\":false,\"total\":\"0\",\"small\":0,\"ratio\":0,\"note\":\"\",\"blob\":\"\",\"ttl\":\"0s\",\"seen\":\"1970-01-01T00:00:00Z\",\"watched\":\"\",\"labels\":{},\"anything\":[],\"rows\":[],\"marker\":{}}",
   b%"{\"archived\":null,\"total\":null,\"small\":null,\"ratio\":null,\"note\":null,\"blob\":null,\"ttl\":null,\"seen\":null,\"watched\":null,\"labels\":null,\"anything\":null,\"rows\":null,\"marker\":null}"] =
   .ok (some [
-    some [[t%"archived.value",t%"total.value",t%"small.value",t%"ratio.value",t%"note.value",t%"blob.value",
+    .Ok [[t%"archived.value",t%"total.value",t%"small.value",t%"ratio.value",t%"note.value",t%"blob.value",
       t%"ttl.seconds",t%"ttl.nanos",t%"seen.seconds",t%"seen.nanos",t%"watched.paths",t%"labels.fields",t%"anything.bool_value",t%"rows.values"]],
-    some [[t%"anything.list_value"]],
-    some [[t%"anything.null_value"]]])
+    .Ok [[t%"anything.list_value"]],
+    .Ok [[t%"anything.null_value"]]])
 
 /-- The permissions that creating each widget needs. -/
 def needs (calls : List (request.Encoding × Slice Std.U8)) : Result (Option (List (Option (List Str)))) := do
@@ -80,7 +80,26 @@ kernel_reduction guarded_containers : needs [
     some [t%"widgets.create",t%"widgets.setRows"],some [t%"widgets.create",t%"widgets.setRows"],
     some [t%"widgets.create"],some [t%"widgets.create"]])
 
--- Each form refuses what its type cannot hold.
+/-- A create whose rows are lists inside each other. The request and the widget are two more containers. -/
+def rowsWithin (depth : Nat) (small : depth < 100 := by decide) : Slice Std.U8 :=
+  ⟨(b%"{\"parent\":\"teams/a\",\"widget\":{\"rows\":").val ++ (List.replicate depth ⟨91,by decide⟩ ++ (List.replicate depth ⟨93,by decide⟩ ++ (b%"}}").val)),by
+    have opened : (b%"{\"parent\":\"teams/a\",\"widget\":{\"rows\":").val.length = 37 := rfl
+    have closed : (b%"}}").val.length = 2 := rfl
+    simp only [List.length_append,List.length_replicate,opened,closed]
+    exact Nat.lt_trans (by omega : _ < 300) (by decide)⟩
+
+-- An object gives each field at most once, and only fields of its message. 64 containers may be open at once.
+kernel_reduction objects : needs [
+  (.ProtoJson,b%"{\"widget\":{\"note\":\"n\"},\"parent\":\"teams/a\"}"),(.ProtoJson,rowsWithin 62),(.ProtoJson,rowsWithin 63),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"note\":\"n\",\"note\":\"n\"}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"parent\":\"teams/a\",\"widget\":{}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"colour\":1}}"),(.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{},\"colour\":1}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":[]}"),(.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":\"w\"}"),
+  (.ProtoJson,b%"{\"parent\":1,\"widget\":{}}"),(.ProtoJson,b%"[]"),(.ProtoJson,b%"null"),(.ProtoJson,b%""),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{}")] =
+  .ok (some ([some [t%"widgets.create"],some [t%"widgets.create",t%"widgets.setRows"]] ++ List.replicate 12 none))
+
+-- Each form refuses what its type cannot hold. The thirteenth is a field mask, whose paths JSON spells in lowerCamelCase.
 kernel_reduction refused_forms : written [
   b%"{\"archived\":\"false\"}",b%"{\"archived\":{\"value\":true}}",
   b%"{\"total\":\"9223372036854775808\"}",b%"{\"total\":1.5}",b%"{\"small\":-1}",b%"{\"ratio\":\"nan\"}",
@@ -88,10 +107,11 @@ kernel_reduction refused_forms : written [
   b%"{\"ttl\":\"1\"}",b%"{\"ttl\":\"315576000001s\"}",
   b%"{\"seen\":\"1972-01-01T10:00:20\"}",b%"{\"seen\":\"1972-02-30T00:00:00Z\"}",
   b%"{\"watched\":\"owner_name\"}",b%"{\"labels\":[]}",b%"{\"rows\":{}}",b%"{\"marker\":{\"x\":1}}"] =
-  .ok (some (List.replicate 16 none))
+  .ok (some (List.replicate 12 (.Err .Malformed) ++ [.Err .InvalidMask] ++ List.replicate 3 (.Err .Malformed)))
 
 #print axioms special_forms
 #print axioms guarded_containers
+#print axioms objects
 #print axioms refused_forms
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``written,``needs])
 end WellKnownCheck

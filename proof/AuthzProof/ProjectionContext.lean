@@ -177,7 +177,7 @@ section
 variable {catalog : descriptor.Catalog} {rules : Slice policy.Rule} {boundaries : Slice policy.document.Boundary}
   {anchor : name.Name} {profile : context.Profile} {budget : Option Std.Usize}
 
-private theorem swept (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (ca : Canonical anchor)
+theorem swept (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (ca : Canonical anchor)
     (canon : ∀ r ∈ rules.val, Canonical r.scope) (region : domain.Pattern)
     (here : region.atoms.val = anchor.segments.val.map .Literal)
     (room : 512 * rules.val.length + 70000 < UScalarTy.Usize.size)
@@ -299,18 +299,15 @@ private theorem group_turn {forms : alloc.vec.Vec Form} {keys : alloc.vec.Vec (a
   simp -implicitDefEqProofs only [lt, ite_true, ProjectionMerge.known hk, copy, ry, alloc.vec.Vec.deref_eq, ro, ProjectionMerge.known hf,
     scopeClone, holesClone, rc, rj, bind_ok]
 
-private theorem numbered {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec.Vec (alloc.vec.Vec Str))
+theorem numbered {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec.Vec (alloc.vec.Vec Str))
     (g : Grouped told n forms.val keys.val) (sets : alloc.vec.Vec context.KeySet) (t : Table sets.val)
-    (room : sets.val.length + n + 2 < 2 ^ 31) :
+    (room : sets.val.length + n + 2 < UScalarTy.Usize.size) :
     ∃ out claims, context.project_context_loop1 sets (alloc.vec.Vec.new context.Group) forms keys ⟨0, by decide⟩ =
         .ok (out, claims) ∧ Table out.val ∧ sets.val <+: out.val ∧ out.val.length ≤ sets.val.length + n ∧
       claims.val.map shape = forms.val ∧
       (∀ c ∈ claims.val, ∃ s ∈ out.val, s.id = c.key_set ∧ ∀ k, k ∈ s.keys.val ↔ told k (shape c)) ∧
       ∀ s ∈ out.val, s ∈ sets.val ∨ ∃ c ∈ claims.val, c.key_set = s.id := by
-  have big : 2 ^ 31 < UScalarTy.Usize.size := by decide
   have size := g.size
-  obtain ⟨cap, limit⟩ : ∃ cap : Nat, cap = 2 ^ 31 := ⟨_, rfl⟩
-  rw [← limit] at room big
   let Good (i : Nat) (out : alloc.vec.Vec context.KeySet) (claims : alloc.vec.Vec context.Group) : Prop :=
     Table out.val ∧ sets.val <+: out.val ∧ out.val.length ≤ sets.val.length + i ∧ claims.val.map shape = forms.val.take i ∧
       (∀ c ∈ claims.val, ∃ s ∈ out.val, s.id = c.key_set ∧ ∀ k, k ∈ s.keys.val ↔ told k (shape c)) ∧
@@ -345,7 +342,7 @@ private theorem numbered {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec
     have some_ : ys.val ≠ [] := by
       obtain ⟨x, m⟩ := List.exists_mem_of_ne_nil _ (g.some_ ks mk)
       exact List.ne_nil_of_mem ((mem x).mpr m)
-    obtain ⟨id, out', ro, tab', ⟨new, mn, idn, keysn⟩, grew⟩ := key_set_id_exact out ys tab sorted some_ (limit ▸ by omega)
+    obtain ⟨id, out', ro, tab', ⟨new, mn, idn, keysn⟩, grew⟩ := key_set_id_exact out ys tab sorted some_ (by omega)
     have cl : claims.val.length = i.val := by have := congrArg List.length shapes; simp at this; omega
     obtain ⟨claims', rc, ec⟩ := total (push_spec claims ⟨s, id, k, v⟩) (by omega)
     obtain ⟨j, rj, ej⟩ := total (add_spec i ⟨1, by decide⟩) (by show i.val + 1 < _; omega)
@@ -388,13 +385,12 @@ theorem project_context_exact (catalog : descriptor.Catalog) (rules : Slice poli
     (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (ca : Canonical anchor)
     (canon : ∀ r ∈ rules.val, Canonical r.scope) (t : Table sets.val)
     (room : 512 * rules.val.length + 70000 < UScalarTy.Usize.size)
-    (wide : sets.val.length + catalog.keys.val.length * (rules.val.length + 1) + 2 < 2 ^ 31) :
+    (wide : sets.val.length + catalog.keys.val.length * (rules.val.length + 1) + 2 < UScalarTy.Usize.size) :
     ∃ c out, context.project_context catalog rules boundaries anchor requested profile budget sets = .ok (c, out) ∧
       Described catalog rules.val boundaries anchor profile budget out.val c ∧ c.requested_anchors = requested ∧
       Table out.val ∧ sets.val <+: out.val ∧
       out.val.length ≤ sets.val.length + catalog.keys.val.length * (rules.val.length + 1) ∧
       ∀ s ∈ out.val, s ∈ sets.val ∨ ∃ g ∈ c.claims.val, g.key_set = s.id := by
-  have big : 2 ^ 31 < UScalarTy.Usize.size := by decide
   obtain ⟨region, _, rr, same, rl⟩ := Enforcement.exactly anchor
   have here := (rl region).mpr same
   obtain ⟨⟨fs, ks, omitted⟩, r0, g, om⟩ := swept (boundaries := boundaries) (profile := profile) (budget := budget)

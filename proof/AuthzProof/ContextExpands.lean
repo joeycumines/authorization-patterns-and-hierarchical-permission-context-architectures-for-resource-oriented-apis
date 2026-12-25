@@ -162,13 +162,29 @@ theorem count_places {α β : Type} {R : α → β → Prop} {xs : List α} {ys 
     exact List.mem_map.mpr ⟨y, my, e.symm⟩
   simpa using (nd.subperm sub).length_le
 
-theorem sum_most {xs : List Nat} {b : Nat} (h : ∀ x ∈ xs, x ≤ b) : xs.sum ≤ xs.length * b := by
-  induction xs with
-  | nil => simp
-  | cons x xs ih =>
-    have := h x List.mem_cons_self
-    have := ih fun x m => h x (List.mem_cons_of_mem _ m)
-    simp only [List.sum_cons, List.length_cons, Nat.succ_mul]; omega
+/-- Each key of each group, with what tells the group apart. -/
+def Spread (gs : List context.Group) (ss : List context.KeySet) : List (ProjectionGroups.Form × Str) :=
+  (List.zipWith (fun g (s : context.KeySet) => s.keys.val.map fun k => (shape g, k)) gs ss).flatten
+
+theorem spread {R : context.Group → context.KeySet → Prop} {gs ss} (each : List.Forall₂ R gs ss) (keys : ∀ g s, R g s → s.keys.val.Nodup)
+    (once : (gs.map shape).Nodup) : (Spread gs ss).Nodup ∧ (Spread gs ss).length = (ss.map (·.keys.val.length)).sum ∧
+      ∀ x ∈ Spread gs ss, ∃ g ∈ gs, ∃ s, R g s ∧ x.1 = shape g ∧ x.2 ∈ s.keys.val := by
+  induction each with
+  | nil => simp [Spread]
+  | @cons g s gs ss one _ ih =>
+    obtain ⟨fresh, once⟩ := List.nodup_cons.mp once
+    obtain ⟨nd, len, from_⟩ := ih once
+    simp only [Spread, List.zipWith_cons_cons, List.flatten_cons] at nd len from_ ⊢
+    refine ⟨List.nodup_append.mpr ⟨(keys g s one).map_on fun a _ b _ e => (Prod.mk.inj e).2, nd, fun a ma b mb e => ?_⟩, ?_, fun x m => ?_⟩
+    · obtain ⟨k, _, rfl⟩ := List.mem_map.mp ma
+      obtain ⟨g', mg, _, _, same, _⟩ := from_ b mb
+      exact fresh (List.mem_map.mpr ⟨g', mg, (same.symm.trans (congrArg (·.1) e.symm))⟩)
+    · simp only [List.length_append, List.length_map, List.map_cons, List.sum_cons, len]
+    · rcases List.mem_append.mp m with m | m
+      · obtain ⟨k, mk, rfl⟩ := List.mem_map.mp m
+        exact ⟨g, List.mem_cons_self, s, one, rfl, mk⟩
+      · obtain ⟨g', mg, rest⟩ := from_ x m
+        exact ⟨g', List.mem_cons_of_mem _ mg, rest⟩
 
 theorem told_few {cat : descriptor.Catalog} {R : context.Group → context.KeySet → Prop} {gs ss} (each : List.Forall₂ R gs ss) :
     (List.zipWith (fun g (s : context.KeySet) => ClientExpand.Told cat g (RegionOf g) s.keys.val) gs ss).flatten.length ≤
@@ -198,54 +214,37 @@ theorem described_expands {cat : descriptor.Catalog} {rules : List policy.Rule} 
     {anchor : name.Name} {profile : context.Profile} {budget : Option Std.Usize} {sets : Slice context.KeySet} {c : context.Context}
     (distinct : (cat.keys.val.map (·.permission.key)).Nodup) (seated : ∀ r ∈ rules, Seated cat r)
     (local_ : LocalAnchor cat anchor) (ca : Canonical anchor) (canon : ∀ r ∈ rules, Canonical r.scope) (table : Table sets.val)
-    (numbers : cat.keys.val.length * (rules.length + 1) < 2 ^ 31)
+    (once : (sets.val.map (·.id)).Nodup) (room : cat.keys.val.length * (rules.length + 1) < UScalarTy.Usize.size - 1)
     (d : ProjectionContext.Described cat rules boundaries anchor profile budget sets.val c) :
     ∃ p, Expands cat sets profile c (some p) := by
   let T := ProjectionContext.Told cat rules boundaries anchor profile budget cat.keys.val
   -- The set each group names, and what its keys say.
   obtain ⟨chosen, each⟩ := choose_all (R := fun g s => (SetOf sets.val g s ∧ ClientExpand.Sound cat profile anchor g s.keys.val) ∧
-      s.keys.val.length ≤ cat.keys.val.length ∧ ∀ k ∈ s.keys.val, T k (shape g)) (xs := c.claims.val) fun g m => by
+      s.keys.val.Nodup ∧ ∀ k ∈ s.keys.val, T k (shape g)) (xs := c.claims.val) fun g m => by
     obtain ⟨s, ms, id_, told⟩ := d.keys g m
     obtain ⟨s', first⟩ := first_of (P := fun s => s.id = g.key_set) ⟨s, ms, id_⟩
-    obtain rfl := table.named first.mem ms (first.1.trans id_.symm)
+    obtain rfl := List.inj_on_of_nodup_map once first.mem ms (first.1.trans id_.symm)
     obtain ⟨sorted, some_⟩ := table.sorted s' ms
-    have once : s'.keys.val.Nodup := sorted.imp fun h e => by subst e; exact before_irrefl _ h
-    have sub : s'.keys.val ⊆ cat.keys.val.map (·.permission.key) := fun k mk => by
-      obtain ⟨e, me, same, _⟩ := (told k).mp mk
-      exact List.mem_map.mpr ⟨e, me, same⟩
     exact ⟨s', ⟨first, listed_sound distinct seated local_ ca canon some_ fun k mk => (told k).mp mk⟩,
-      by simpa using (once.subperm sub).length_le, fun k mk => (told k).mp mk⟩
-  -- No more groups than keys and places a cell can start.
-  have groups : c.claims.val.length ≤ cat.keys.val.length * (rules.length + 1) := by
+      sorted.imp fun h e => by subst e; exact before_irrefl _ h, fun k mk => (told k).mp mk⟩
+  -- No more claims than keys and places a cell can start.
+  obtain ⟨pairs, size, origins⟩ := spread each (fun _ _ h => h.2.1) d.once
+  have total : (chosen.map (·.keys.val.length)).sum ≤ cat.keys.val.length * (rules.length + 1) := by
     let places := cat.keys.val.flatMap fun k => (anchor :: rules.map (·.scope)).map fun n => (k, n)
-    have size : places.length = cat.keys.val.length * (rules.length + 1) := by simp [places, List.length_flatMap]
-    have := count_places (R := fun f (y : descriptor.Key × name.Name) => ∃ cl, Claimed rules y.1.permission.key anchor cat y.1 profile cl ∧
-        cl.2.1 = y.2 ∧ Shaped cat cl f) (ys := places) d.once ?_ ?_
-    · rw [size] at this; simpa using this
-    · intro f m
-      obtain ⟨g, mg, rfl⟩ := List.mem_map.mp m
-      obtain ⟨s, ms, _, told⟩ := d.keys g mg
-      obtain ⟨key, mk⟩ := List.exists_mem_of_ne_nil _ (table.sorted s ms).2
-      obtain ⟨k, mem, rfl, _, _, cl, claimed, shaped⟩ := (told key).mp mk
-      refine ⟨(k, cl.2.1), List.mem_flatMap.mpr ⟨k, mem, List.mem_map.mpr ⟨cl.2.1, ?_, rfl⟩⟩, cl, claimed, rfl, shaped⟩
+    have count : places.length = cat.keys.val.length * (rules.length + 1) := by simp [places, List.length_flatMap]
+    rw [← size, ← count]
+    refine count_places (R := fun x (y : descriptor.Key × name.Name) => y.1.permission.key = x.2 ∧
+      ∃ cl, Claimed rules y.1.permission.key anchor cat y.1 profile cl ∧ cl.2.1 = y.2 ∧ Shaped cat cl x.1) pairs ?_ ?_
+    · rintro ⟨f, key⟩ m
+      obtain ⟨g, _, s, one, rfl, mk⟩ := origins _ m
+      obtain ⟨k, mem, rfl, _, _, cl, claimed, shaped⟩ := one.2.2 key mk
+      refine ⟨(k, cl.2.1), List.mem_flatMap.mpr ⟨k, mem, List.mem_map.mpr ⟨cl.2.1, ?_, rfl⟩⟩, rfl, cl, claimed, rfl, shaped⟩
       rcases claimed.1 with e | ⟨_, r, mr, _, e⟩
       · exact e ▸ List.mem_cons_self
       · exact List.mem_cons_of_mem _ (List.mem_map.mpr ⟨r, mr, e⟩)
-    · rintro a _ b _ y ⟨ca', ha, ea, ta, ka, la⟩ ⟨cb', hb, eb, tb, kb, lb⟩
+    · rintro a _ b _ y ⟨na, ca', ha, ea, ta, ka, la⟩ ⟨nb, cb', hb, eb, tb, kb, lb⟩
       obtain rfl := ha.unique hb (ea.trans eb.symm)
-      exact Prod.ext (Tag.unique ta tb) (Prod.ext (ka.trans kb.symm) (la.trans lb.symm))
-  have lengths := each.length_eq
-  have total : (chosen.map (·.keys.val.length)).sum ≤ 2 ^ 62 := by
-    have most : ∀ x ∈ chosen.map (·.keys.val.length), x ≤ cat.keys.val.length := by
-      intro x m
-      obtain ⟨s, ms, rfl⟩ := List.mem_map.mp m
-      obtain ⟨g, _, h⟩ := ProjectionServer.behind each s ms
-      exact h.2.1
-    have sum := sum_most most
-    have keys : cat.keys.val.length ≤ cat.keys.val.length * (rules.length + 1) := Nat.le_mul_of_pos_right _ (Nat.succ_pos _)
-    rw [List.length_map, ← lengths] at sum
-    exact sum.trans ((Nat.mul_le_mul (groups.trans (Nat.le_of_lt numbers)) (keys.trans (Nat.le_of_lt numbers))).trans (by decide))
-  have cap : 2 ^ 62 < UScalarTy.Usize.size - 1 := by decide
+      exact Prod.ext (Prod.ext (Tag.unique ta tb) (Prod.ext (ka.trans kb.symm) (la.trans lb.symm))) (na.symm.trans nb)
   let claims := (List.zipWith (fun g (s : context.KeySet) => ClientExpand.Told cat g (RegionOf g) s.keys.val) c.claims.val chosen).flatten
   have few : claims.length ≤ (chosen.map (·.keys.val.length)).sum := told_few each
   have origin : ∀ k ∈ claims, ∃ g, T k.key (shape g) ∧ k = ⟨k.key, g.kind, RegionOf g⟩ := fun k m => by
@@ -305,13 +304,13 @@ structure Grounded (cat : descriptor.Catalog) (rules : List policy.Rule) (q : co
   distinct : (cat.keys.val.map (·.permission.key)).Nodup
   seated : ∀ r ∈ rules, Seated cat r
   canon : ∀ r ∈ rules, Canonical r.scope
-  numbers : q.anchors.val.length * (cat.keys.val.length * (rules.length + 1)) + 2 < 2 ^ 31
+  room : q.anchors.val.length * (cat.keys.val.length * (rules.length + 1)) + 2 < UScalarTy.Usize.size
 
 /-- **Every context of an answer expands** on a client with the same descriptors that asked for anchors its descriptors
     know, and with it every claim the server listed. -/
 theorem answer_expands {cat : descriptor.Catalog} {rules : List policy.Rule} {q : context.Query} {snapshot : context.Snapshot} {etag subject : Str}
     {aliases : Slice alias.Alias} {mode : context.Projection} {boundaries : Slice policy.document.Boundary} {r : context.Response}
-    (ground : Grounded cat rules q) (own : ∀ n ∈ q.anchors.val, LocalAnchor cat n)
+    (ground : Grounded cat rules q) (own : ∀ n ∈ q.anchors.val, LocalAnchor cat n) (once : (r.key_sets.val.map (·.id)).Nodup)
     (answer : Answers cat rules q snapshot etag subject aliases mode boundaries (.Ok r)) :
     ∀ raw ∈ r.contexts.val, ∃ p, ProjectsContext cat r.key_sets r.profile raw (some p) := by
   rcases answer with ⟨_, bad⟩ | ⟨asked, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨token, expires, _, _, reply⟩⟩⟩
@@ -330,9 +329,9 @@ theorem answer_expands {cat : descriptor.Catalog} {rules : List policy.Rule} {q 
   obtain ⟨sent, landed⟩ := (lands first).mp mf
   have local_ := landed_local (asked.2.2.2.1 first sent) landed
   have one : 0 < q.anchors.val.length := List.length_pos_of_ne_nil asked.2.1
-  have numbers := ground.numbers
+  have room := ground.room
   have := Nat.le_mul_of_pos_left (cat.keys.val.length * (rules.length + 1)) one
-  obtain ⟨p, expands⟩ := described_expands ground.distinct ground.seated local_ ca ground.canon listed.table (by omega) described
+  obtain ⟨p, expands⟩ := described_expands ground.distinct ground.seated local_ ca ground.canon listed.table once (by omega) described
   refine ⟨p, .inl ⟨⟨described.here ▸ local_, fun n mn => ?_⟩, same ▸ expands⟩⟩
   rw [requested] at mn
   exact own n ((lands n).mp mn).1

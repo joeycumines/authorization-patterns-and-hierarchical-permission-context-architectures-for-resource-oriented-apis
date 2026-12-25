@@ -140,7 +140,17 @@ public import AuthzProof.PublicViews
 public import AuthzProof.AdviceComplete
 public import AuthzProof.AdviceInformed
 public import AuthzProof.EffectOf
+public import AuthzProof.HiddenRow
 public import AuthzProof.GuardsEnforced
+public import AuthzProof.ReleasedSchedule
+public import AuthzProof.ReleasedHistory
+public import AuthzProof.Released
+public import AuthzProof.ReleasedListing
+public import AuthzProof.PlanRequires
+public import AuthzProof.ReleasedCall
+public import AuthzProof.ReleasedRun
+public import AuthzProof.PrivateUnseen
+public import AuthzProof.PrivateChange
 public import AuthzProof.Lifetime
 public import AuthzProof.RuleSites
 public import AuthzProof.ContextExpands

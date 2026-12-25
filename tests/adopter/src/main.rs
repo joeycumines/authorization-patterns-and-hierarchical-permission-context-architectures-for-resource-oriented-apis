@@ -1,13 +1,16 @@
 use authz::Name;
 mod delegation;
-use authz::client::{Client, Offer, Retention, Verdict};
+use authz::client::{Client, Offer, RefreshAction, Retention, Verdict};
 use authz::context::{Profile, Projection as ContextProjection, Snapshot};
 use authz::descriptor::{AccessClass, Catalog};
 use authz::freshness::{Source, Timestamp};
-use authz::policy::{Ceiling, ErrorPolicy, Grant, Selection, Selector};
+use authz::policy::{Alert, Ceiling, ErrorPolicy, Facts, Grant, Selection, Selector};
 use authz::policy::{Policy, Role};
-use authz::request::{EncodedCall, Encoding, Gateway, HttpMethod};
-use authz::server::{Caller, Code, Effect, Handlers, Observation, Presence, Server, Status, Step};
+use authz::request::{Call, EncodedCall, Encoding, Gateway, HttpMethod};
+use authz::server::{
+    Caller, Code, Effect, Evidence, Handlers, Obligation, Observation, Presence, Ready, Server,
+    Status, Step,
+};
 
 const SUITE_SERVICE: &str = "suite.v1.WidgetService";
 const SUITE_BYTES: &[u8] = include_bytes!("../../fixtures/suite.pb");
@@ -49,6 +52,41 @@ fn patch(catalog: &Catalog, target: &str) -> EncodedCall {
         .call
 }
 
+/// Alerts are for whoever runs the service. They never go to the caller.
+fn tell_operator(alerts: &[Alert]) {
+    for alert in alerts {
+        eprintln!("authz: {alert}");
+    }
+}
+
+/// What every handler does with a step, inside the transaction that will run
+/// the call: answer what it asks for until the call is released or refused.
+fn settle(mut step: Step, stored: &[Name]) -> Result<Ready, Status> {
+    loop {
+        tell_operator(step.alerts());
+        let pending = match step {
+            Step::Ready(ready) => return Ok(ready),
+            Step::Pending(pending) => pending,
+        };
+        let row = match pending.obligation() {
+            Obligation::Read(demand) => Observation {
+                name: demand.target().clone(),
+                revision: pending.revision().into(),
+                row: if stored.contains(demand.target()) {
+                    Presence::Member(Facts::unknown())
+                } else {
+                    Presence::Absent
+                },
+            },
+            // This handler can answer nothing else, so the call is refused.
+            _ => return Err(pending.deny()),
+        };
+        step = pending
+            .resume(Evidence::Row(row))
+            .inspect_err(|refused| tell_operator(refused.alerts()))?;
+    }
+}
+
 fn json(rpc: &str, body: &str) -> EncodedCall {
     EncodedCall {
         rpc: rpc.into(),
@@ -83,7 +121,10 @@ fn suite_policy(writer_binding: bool) -> Policy {
         "bob",
         Grant::permit(
             Name::parse("companies/A/teams/B").expect("team name"),
-            Selection::Selectors(vec![Selector::operation("widgets.example/Widget", "update")]),
+            Selection::Selectors(vec![Selector::operation(
+                "widgets.example/Widget",
+                "update",
+            )]),
         ),
     );
     if writer_binding {
@@ -145,18 +186,19 @@ fn fetch(
     token: &str,
 ) {
     let (query, ticket) = client.dispatch(anchors, maximum).expect("dispatch");
-    let response = server
+    let (response, alerts) = server
         .query_permission_contexts(&caller(), &query, &snapshot(token))
         .expect("projection")
-        .into_parts()
-        .0;
+        .into_parts();
+    tell_operator(&alerts);
     let receipt = client.receive(ticket, &response, now);
     assert!(receipt.accepted(), "snapshot accepted");
+    assert_eq!(receipt.refresh(), RefreshAction::None);
 }
 
-fn offer_is(client: &Client, call: &EncodedCall, verdict: Verdict, now: Timestamp) -> bool {
+fn offer_is(client: &Client, call: Call<'_>, verdict: Verdict, now: Timestamp) -> bool {
     matches!(
-        client.at(now).offer(call.as_call(), &Ceiling::Unrestricted).ok(),
+        client.at(now).offer(call, &Ceiling::Unrestricted).ok(),
         Some(Offer::Atomic(found)) if found == verdict
     )
 }
@@ -193,37 +235,42 @@ fn main() -> Result<(), Status> {
     );
     let server = Server::new(catalog, policy).expect("invalid policy");
     let rpc = "widgets.v1.WidgetService/ListWidgets";
-    let list = authz::request::Call::protobuf(rpc, b"\x0a\x13companies/A/teams/B");
+    let list = Call::protobuf(rpc, b"\x0a\x13companies/A/teams/B");
     let ready = server.authorize(&caller(), list)?.require_ready()?;
     assert_eq!(ready.list_parent(), Some(&team));
-    let outside = authz::request::Call::protobuf(rpc, b"\x0a\x13companies/Z/teams/B");
+    let outside = Call::protobuf(rpc, b"\x0a\x13companies/Z/teams/B");
     assert_eq!(
         server.authorize(&caller(), outside).err().unwrap().code(),
         Code::PermissionDenied
     );
-    let mut single = Client::new(
-        Catalog::interpret(
-            include_bytes!("../../fixtures/widgets.pb"),
-            "widgets.v1.WidgetService",
-        )
-        .unwrap(),
-        "browser/1",
-        Retention::Single,
+    // A browser tab still has the descriptors from before ListWidgets, under
+    // the tag they were served with. The reply tells it to load the new ones,
+    // and then it offers the method.
+    let poll = |client: &mut Client, token: &str| {
+        let (query, ticket) = client.dispatch_root().unwrap();
+        let (response, alerts) = server
+            .query_permission_contexts(&caller(), &query, &snapshot(token))
+            .unwrap()
+            .into_parts();
+        tell_operator(&alerts);
+        let receipt = client.receive(ticket, &response, at(1000));
+        assert!(receipt.accepted());
+        receipt.refresh()
+    };
+    let mut tab = Client::new(previous, "browser/1", Retention::Single)
+        .and_then(|client| client.with_etag("yesterday"))
+        .unwrap();
+    assert_eq!(poll(&mut tab, "one"), RefreshAction::RefreshDescriptors);
+    assert!(!offer_is(&tab, list, Verdict::Allow, at(1000)));
+    let current = Catalog::interpret(
+        include_bytes!("../../fixtures/widgets.pb"),
+        "widgets.v1.WidgetService",
     )
     .unwrap();
-    let (query, ticket) = single.dispatch_root().unwrap();
-    let reply = server
-        .query_permission_contexts(&caller(), &query, &snapshot("one"))
+    tab.refresh_catalog(current, server.descriptor_etag())
         .unwrap();
-    assert!(
-        single
-            .receive(ticket, reply.response(), at(1000))
-            .accepted()
-    );
-    assert!(matches!(
-        single.at(at(1000)).offer(list, &Ceiling::Unrestricted),
-        Ok(Offer::Atomic(Verdict::Allow))
-    ));
+    assert_eq!(poll(&mut tab, "two"), RefreshAction::None);
+    assert!(offer_is(&tab, list, Verdict::Allow, at(1000)));
 
     // In a service these three values come from authentication, a consistent
     // storage snapshot and the RPC transport, respectively.
@@ -233,32 +280,13 @@ fn main() -> Result<(), Status> {
         encoding: Encoding::Protobuf,
         body: b"\x0a\x1ecompanies/A/teams/B/widgets/w1".to_vec(),
     };
-    let gate = server
-        .pin(&caller(), revision)
-        .and_then(|pin| pin.authorize(call.as_call()))?;
-    let result = match gate {
-        Step::Pending(read) => {
-            let authz::server::Obligation::Read(demand) = read.obligation() else {
-                return Err(read.deny());
-            };
-            // The host reads only after the demand, using the specified
-            // revision. This example's store contains exactly one member.
-            let stored = Name::parse("companies/A/teams/B/widgets/w1").unwrap();
-            assert_eq!(read.revision().as_bytes(), revision.as_bytes());
-            let row = if demand.target() == &stored {
-                Presence::Member(authz::policy::Facts::unknown())
-            } else {
-                Presence::Absent
-            };
-            read.resume(authz::server::Evidence::Row(Observation {
-                name: stored,
-                revision: revision.into(),
-                row,
-            }))?
-            .require_ready()?
-        }
-        Step::Ready(outcome) => outcome,
-    };
+    // The handler reads only what a step asks for, at the pinned revision.
+    let stored = [Name::parse("companies/A/teams/B/widgets/w1").unwrap()];
+    let step = server
+        .pin(&caller(), revision)?
+        .authorize(call.as_call())
+        .inspect_err(|refused| tell_operator(refused.alerts()))?;
+    let result = settle(step, &stored)?;
     let [Effect::Read(name)] = result.effects() else {
         panic!("expected one authorized read");
     };
@@ -315,22 +343,29 @@ fn main() -> Result<(), Status> {
             "Team B listing includes {rpc}"
         );
     }
-    let widget = b"companies/A/teams/B/widgets/w1";
     let update = patch(client.catalog(), "/v1/companies/A/teams/B/widgets/w1");
-    assert!(offer_is(&client, &update, Verdict::Allow, now));
+    assert!(offer_is(&client, update.as_call(), Verdict::Allow, now));
     let step = server.pin(&caller(), "r42")?.authorize(update.as_call())?;
-    let Step::Pending(pending) = step else {
-        panic!("expected a row check")
-    };
-    let row = Observation {
-        name: Name::from_bytes(widget).unwrap(),
-        revision: pending.revision().into(),
-        row: Presence::Member(authz::policy::Facts::unknown()),
-    };
-    let ready = pending
-        .resume(authz::server::Evidence::Row(row))?
-        .require_ready()?;
-    assert!(matches!(ready.effects(),[Effect::Write(name)] if name.as_str().as_bytes()==widget));
+    let ready = settle(step, &stored)?;
+    assert!(matches!(ready.effects(), [Effect::Write(name)] if name == &stored[0]));
+
+    // A batch asks for one row at a time. Match effects with requests by
+    // index: a batch that may succeed in part leaves out what it refused.
+    let batch = json(
+        "suite.v1.WidgetService/BatchGetWidgets",
+        r#"{"requests":[
+            {"name":"companies/A/teams/B/widgets/w1"},
+            {"name":"companies/A/teams/D/widgets/w7"}]}"#,
+    );
+    let rows = [
+        stored[0].clone(),
+        Name::parse("companies/A/teams/D/widgets/w7").unwrap(),
+    ];
+    let step = server.pin(&caller(), "r42")?.authorize(batch.as_call())?;
+    let ready = settle(step, &rows)?;
+    for (request, row) in rows.iter().enumerate() {
+        assert!(matches!(ready.effect_of(request), Some(Effect::Read(name)) if name == row));
+    }
 
     // An upsert needs create as well as update (AIP-134). Alice holds both.
     // Bob holds only update, so he is refused before any row is read.
@@ -338,7 +373,7 @@ fn main() -> Result<(), Status> {
         client.catalog(),
         "/v1/companies/A/teams/B/widgets/w2?allowMissing=true",
     );
-    assert!(offer_is(&client, &upsert, Verdict::Allow, now));
+    assert!(offer_is(&client, upsert.as_call(), Verdict::Allow, now));
     assert!(matches!(
         server.pin(&caller(), "r42")?.authorize(upsert.as_call())?,
         Step::Pending(_)
@@ -372,7 +407,12 @@ fn main() -> Result<(), Status> {
     );
     let everywhere = r#"{"parent":"companies/A/teams/-"}"#;
     let list_all = json("suite.v1.WidgetService/ListWidgets", everywhere);
-    assert!(offer_is(&client, &list_all, Verdict::DenyPolicy, now));
+    assert!(offer_is(
+        &client,
+        list_all.as_call(),
+        Verdict::DenyPolicy,
+        now
+    ));
     assert_eq!(
         server
             .authorize(&caller(), list_all.as_call())
@@ -398,7 +438,7 @@ fn main() -> Result<(), Status> {
     );
     assert!(offer_is(
         &client,
-        &confidential_get,
+        confidential_get.as_call(),
         Verdict::DenyPolicy,
         now
     ));
@@ -407,7 +447,7 @@ fn main() -> Result<(), Status> {
     // shows the action until the denial tells it to evict and refresh.
     server.replace_policy(suite_policy(false)).unwrap();
     let revoked = server;
-    assert!(offer_is(&client, &update, Verdict::Allow, now));
+    assert!(offer_is(&client, update.as_call(), Verdict::Allow, now));
     let denied = revoked
         .pin(&caller(), "r43")
         .and_then(|pin| pin.authorize(update.as_call()))
@@ -415,7 +455,7 @@ fn main() -> Result<(), Status> {
         .expect("the writer grant is gone");
     assert_eq!(denied.code(), Code::PermissionDenied);
     client.invalidate();
-    assert!(offer_is(&client, &update, Verdict::Unloaded, now));
+    assert!(offer_is(&client, update.as_call(), Verdict::Unloaded, now));
     let edited = Name::parse(denied.resource()).expect("the denial names the widget");
     assert!(team.covers(&edited));
     fetch(
@@ -433,6 +473,11 @@ fn main() -> Result<(), Status> {
             .iter()
             .any(|entry| entry.as_bytes() == b"suite.v1.WidgetService/UpdateWidget")
     );
-    assert!(offer_is(&client, &update, Verdict::DenyPolicy, now));
+    assert!(offer_is(
+        &client,
+        update.as_call(),
+        Verdict::DenyPolicy,
+        now
+    ));
     Ok(())
 }

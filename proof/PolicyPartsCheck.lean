@@ -74,28 +74,24 @@ def document (role : policy.document.Role) : Result policy.document.Policy := do
 /-- What a reply says to its caller, and what it says to operators. -/
 structure Said where
   alerts : Slice policy.Alert
-  code : Option server.Code
-def heard (p : server.point.Point) : Result Said := do
-  let alerts ← server.point.Point.alerts p
-  match p with
-  | .Denied s => return ⟨alerts,some (← server.Status.code s)⟩
-  | _ => return ⟨alerts,none⟩
+  outcome : server.point.Point
+def heard (p : server.point.Point) : Result Said := do return ⟨← server.point.Point.alerts p,p⟩
 
 structure Asked where
   scope : name.Name
   keys : Slice Str
   effect : policy.Effect
   predicate : Option Str
+/-- An answer, borrowed from the output and taken out of it with what operators should see. -/
 structure Queried where
-  same : Bool
+  borrowed : context.Response
+  taken : context.Response
   alerts : Slice policy.Alert
-  keySets : Slice context.KeySet
-  contexts : Slice context.Context
 /-- How a call stands: it may proceed, it waits for one row, or it was refused. -/
 inductive Stands where
   | ready
   | waiting (row : server.Obligation)
-  | refused (code : server.Code)
+  | refused (status : server.Status)
 structure Heard where
   alerts : Slice policy.Alert
   stands : Stands
@@ -104,13 +100,13 @@ structure Session where
   alerts : Slice policy.Alert
   alert : Option (policy.AlertKind × Str × name.Name)
   asked : List Asked
-  thawed : core.result.Result Said Unit
-  blocked : core.result.Result Said Unit
-  broken : core.result.Result Said Unit
+  thawed : core.result.Result Said server.Status
+  blocked : core.result.Result Said server.Status
+  broken : core.result.Result Said server.Status
   get : Heard
   listing : Heard
   capped : Said
-  queried : Option Queried
+  queried : core.result.Result Queried server.QueryError
 inductive Outcome where
   | bad (error : policy.expand.PolicyError)
   | refused (status : server.Status)
@@ -119,15 +115,15 @@ inductive Outcome where
 
 /-- Report the rule's own run and the predicate, then ask again. -/
 def finish (read : server.point.PointRead) (rule : policy.Evaluation) (ran : policy.Fault) (isFrozen : Bool) :
-    Result (core.result.Result Said Unit) := do
+    Result (core.result.Result Said server.Status) := do
   let facts ← policy.Facts.evaluation_result (← policy.Facts.predicate_result (← policy.Facts.unknown) t%"frozen" isFrozen) rule ran
   match ← server.point.PointRead.finish read ⟨widget,t%"r1",.Member facts⟩ with
-  | .Err _ => return .Err ()
+  | .Err s => return .Err s
   | .Ok p => return .Ok (← heard p)
 
 def stand (r : core.result.Result server.flow.Step server.Status) : Result Heard := do
   match r with
-  | .Err s => return ⟨← server.Status.impl.alerts s,.refused (← server.Status.code s)⟩
+  | .Err s => return ⟨← server.Status.impl.alerts s,.refused s⟩
   | .Ok s =>
     let alerts ← server.flow.Step.alerts s
     match s with
@@ -139,13 +135,12 @@ def only (alerts : Slice policy.Alert) : Result (Option (policy.AlertKind × Str
   | [a] => do return some (← policy.Alert.impl.kind a,← policy.Alert.impl.key a,← policy.Alert.impl.scope a)
   | _ => return none
 
-def query (pin : server.Pin) : Result (Option Queried) := do
+def query (pin : server.Pin) : Result (core.result.Result Queried server.QueryError) := do
   match ← server.point.Pin.query_permission_contexts pin ⟨t%"widgets.example",one team,.GrantShaped,none⟩ ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩ with
-  | .Err _ => return none
+  | .Err e => return .Err e
   | .Ok out =>
-    let (response,alerts) ← server.QueryOutput.into_parts out
-    let again ← server.QueryOutput.impl.response out
-    return some ⟨← alloc.string.String.eq response.stamp.token again.stamp.token,alerts,response.key_sets,response.contexts⟩
+    let (taken,alerts) ← server.QueryOutput.into_parts out
+    return .Ok ⟨← server.QueryOutput.impl.response out,taken,alerts⟩
 
 def session (mode : context.Projection) : Result Outcome := do
   let parts ← write
@@ -188,14 +183,19 @@ def session (mode : context.Projection) : Result Outcome := do
 /-! ## What §§3.3 and 3.6 say of it -/
 
 def alarm : Slice policy.Alert := one ⟨t%"widgets.get",company,.PrivateRule⟩
-def allowed : Said := ⟨alarm,none⟩
-def denied : Said := ⟨alarm,some .PermissionDenied⟩
+/-- A refusal names the permission and the widget, and says the same whether or not the widget exists (AIP-211). -/
+def refusal : server.Status := ⟨.Single (.Denied
+  t%"Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."
+  t%"widgets.get" widget.path),t%"widgets.example",alarm⟩
+def allowed : Said := ⟨alarm,.Allowed alarm⟩
+def denied : Said := ⟨alarm,.Denied refusal⟩
 /-- Every read the role gives except the one the hidden rule may take away, and no hint that it is missing.
     `authz/v1` lists keys sorted. -/
-def shown : Queried := {
-  same := true
-  alerts := alarm
-  keySets := one ⟨⟨1,by decide⟩,⟨[t%"widgets.compare",t%"widgets.inspect",t%"widgets.list",t%"widgets.search"],by change 4 < UScalarTy.Usize.size; decide⟩⟩
+def shown : context.Response := {
+  stamp := ⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",t%"t1",seconds 1500⟩
+  profile := .GrantShaped
+  discarded := ⟨0,by decide⟩
+  key_sets := one ⟨⟨1,by decide⟩,⟨[t%"widgets.compare",t%"widgets.inspect",t%"widgets.list",t%"widgets.search"],by change 4 < UScalarTy.Usize.size; decide⟩⟩
   contexts := one ⟨team,one team,one ⟨.Resource team,⟨1,by decide⟩,.Allow,nil⟩,false⟩ }
 
 /-- Her stored assignment is rule 0, so the session's grant is rule 1. -/
@@ -213,7 +213,7 @@ kernel_reduction restricted : session (.Indexed .GrantShaped none) = .ok (.done 
   get := ⟨alarm,.waiting (.Read ⟨widget,one t%"frozen",one ⟨t%"alice/1",t%"r1",widget,hidden⟩⟩)⟩
   listing := ⟨alarm,.ready⟩
   capped := denied
-  queried := some shown })
+  queried := .Ok ⟨shown,shown,alarm⟩ })
 
 -- An additive store takes no forbid, even from a session. It still tells its operators why.
 kernel_reduction additive : session .Direct = .ok (.refused ⟨.Single .ServerFault,t%"widgets.example",alarm⟩)

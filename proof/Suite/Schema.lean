@@ -372,12 +372,65 @@ def extensions : Slice Extension :=
     ⟨⟨4, by decide⟩, t%"google.api.resource_definition", t%"google.protobuf.FileOptions", ⟨t%"resource_definition", t%"resourceDefinition", ⟨1053, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceDescriptor"), true, none, false, true, false, noOpts⟩⟩,
     ⟨⟨4, by decide⟩, t%"google.api.resource", t%"google.protobuf.MessageOptions", ⟨t%"resource", t%"resource", ⟨1053, by decide⟩, ⟨11, by decide⟩, (some t%"google.api.ResourceDescriptor"), false, none, true, true, false, noOpts⟩⟩], by decide⟩
 
-/-- Files are numbered in the order of the set. The search tree beside the names is left out: only its answers matter. -/
-def fileNames : table.Table := ⟨⟨files.val.map (·.name.bytes), by decide⟩, ⟨[], by decide⟩⟩
+/-! The search trees over the names have the layout that `src/descriptor/schema/table.rs` describes. Each name after the first adds a
+copy of the node it displaces, then its own, and forks at the first bit where it leaves every earlier name. -/
+
+def fileNodes : Slice table.Node := ⟨[
+    .Fork ⟨4, by decide⟩ ⟨12, by decide⟩ ⟨23, by decide⟩ ⟨24, by decide⟩, .Fork ⟨67, by decide⟩ ⟨3, by decide⟩ ⟨6, by decide⟩ ⟨5, by decide⟩, .Fork ⟨87, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ ⟨4, by decide⟩,
+    .Key ⟨1, by decide⟩, .Key ⟨2, by decide⟩, .Fork ⟨148, by decide⟩ ⟨9, by decide⟩ ⟨17, by decide⟩ ⟨18, by decide⟩,
+    .Fork ⟨103, by decide⟩ ⟨4, by decide⟩ ⟨7, by decide⟩ ⟨8, by decide⟩, .Key ⟨3, by decide⟩, .Key ⟨4, by decide⟩,
+    .Fork ⟨151, by decide⟩ ⟨7, by decide⟩ ⟨13, by decide⟩ ⟨14, by decide⟩, .Key ⟨5, by decide⟩, .Key ⟨0, by decide⟩,
+    .Key ⟨6, by decide⟩, .Fork ⟨157, by decide⟩ ⟨6, by decide⟩ ⟨11, by decide⟩ ⟨12, by decide⟩, .Fork ⟨152, by decide⟩ ⟨8, by decide⟩ ⟨15, by decide⟩ ⟨16, by decide⟩,
+    .Key ⟨7, by decide⟩, .Key ⟨8, by decide⟩, .Fork ⟨150, by decide⟩ ⟨5, by decide⟩ ⟨10, by decide⟩ ⟨9, by decide⟩,
+    .Fork ⟨149, by decide⟩ ⟨11, by decide⟩ ⟨21, by decide⟩ ⟨22, by decide⟩, .Key ⟨9, by decide⟩, .Key ⟨10, by decide⟩,
+    .Fork ⟨152, by decide⟩ ⟨10, by decide⟩ ⟨19, by decide⟩ ⟨20, by decide⟩, .Key ⟨11, by decide⟩, .Fork ⟨5, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩ ⟨1, by decide⟩,
+    .Key ⟨12, by decide⟩], by change 25 < UScalarTy.Usize.size; decide⟩
+
+/-- Files are numbered in the order of the set. -/
+def fileNames : table.Table := ⟨⟨files.val.map (·.name.bytes), by decide⟩, fileNodes⟩
+
+def symbolNodes : Slice table.Node := ⟨[
+    .Fork ⟨4, by decide⟩ ⟨27, by decide⟩ ⟨53, by decide⟩ ⟨54, by decide⟩, .Fork ⟨87, by decide⟩ ⟨3, by decide⟩ ⟨6, by decide⟩ ⟨5, by decide⟩, .Fork ⟨86, by decide⟩ ⟨6, by decide⟩ ⟨12, by decide⟩ ⟨11, by decide⟩,
+    .Key ⟨1, by decide⟩, .Fork ⟨183, by decide⟩ ⟨47, by decide⟩ ⟨93, by decide⟩ ⟨94, by decide⟩, .Fork ⟨94, by decide⟩ ⟨4, by decide⟩ ⟨7, by decide⟩ ⟨8, by decide⟩,
+    .Fork ⟨183, by decide⟩ ⟨48, by decide⟩ ⟨95, by decide⟩ ⟨96, by decide⟩, .Fork ⟨148, by decide⟩ ⟨5, by decide⟩ ⟨9, by decide⟩ ⟨10, by decide⟩, .Key ⟨4, by decide⟩,
+    .Key ⟨0, by decide⟩, .Key ⟨5, by decide⟩, .Fork ⟨87, by decide⟩ ⟨2, by decide⟩ ⟨3, by decide⟩ ⟨4, by decide⟩,
+    .Fork ⟨174, by decide⟩ ⟨49, by decide⟩ ⟨97, by decide⟩ ⟨98, by decide⟩, .Fork ⟨85, by decide⟩ ⟨1, by decide⟩ ⟨2, by decide⟩ ⟨1, by decide⟩, .Fork ⟨67, by decide⟩ ⟨9, by decide⟩ ⟨17, by decide⟩ ⟨18, by decide⟩,
+    .Fork ⟨264, by decide⟩ ⟨51, by decide⟩ ⟨101, by decide⟩ ⟨102, by decide⟩, .Key ⟨8, by decide⟩, .Fork ⟨103, by decide⟩ ⟨50, by decide⟩ ⟨100, by decide⟩ ⟨99, by decide⟩,
+    .Fork ⟨148, by decide⟩ ⟨13, by decide⟩ ⟨25, by decide⟩ ⟨26, by decide⟩, .Fork ⟨152, by decide⟩ ⟨24, by decide⟩ ⟨47, by decide⟩ ⟨48, by decide⟩, .Fork ⟨151, by decide⟩ ⟨11, by decide⟩ ⟨21, by decide⟩ ⟨22, by decide⟩,
+    .Fork ⟨159, by decide⟩ ⟨18, by decide⟩ ⟨36, by decide⟩ ⟨35, by decide⟩, .Fork ⟨152, by decide⟩ ⟨12, by decide⟩ ⟨23, by decide⟩ ⟨24, by decide⟩, .Key ⟨11, by decide⟩,
+    .Fork ⟨159, by decide⟩ ⟨19, by decide⟩ ⟨37, by decide⟩ ⟨38, by decide⟩, .Fork ⟨149, by decide⟩ ⟨15, by decide⟩ ⟨29, by decide⟩ ⟨30, by decide⟩, .Fork ⟨151, by decide⟩ ⟨14, by decide⟩ ⟨27, by decide⟩ ⟨28, by decide⟩,
+    .Fork ⟨152, by decide⟩ ⟨17, by decide⟩ ⟨33, by decide⟩ ⟨34, by decide⟩, .Fork ⟨152, by decide⟩ ⟨21, by decide⟩ ⟨42, by decide⟩ ⟨41, by decide⟩, .Fork ⟨150, by decide⟩ ⟨10, by decide⟩ ⟨19, by decide⟩ ⟨20, by decide⟩,
+    .Fork ⟨150, by decide⟩ ⟨20, by decide⟩ ⟨40, by decide⟩ ⟨39, by decide⟩, .Key ⟨13, by decide⟩, .Key ⟨16, by decide⟩,
+    .Fork ⟨175, by decide⟩ ⟨25, by decide⟩ ⟨50, by decide⟩ ⟨49, by decide⟩, .Key ⟨17, by decide⟩, .Key ⟨10, by decide⟩,
+    .Key ⟨18, by decide⟩, .Key ⟨12, by decide⟩, .Key ⟨19, by decide⟩,
+    .Fork ⟨151, by decide⟩ ⟨53, by decide⟩ ⟨105, by decide⟩ ⟨106, by decide⟩, .Fork ⟨178, by decide⟩ ⟨22, by decide⟩ ⟨44, by decide⟩ ⟨43, by decide⟩, .Key ⟨14, by decide⟩,
+    .Fork ⟨187, by decide⟩ ⟨23, by decide⟩ ⟨46, by decide⟩ ⟨45, by decide⟩, .Key ⟨20, by decide⟩, .Key ⟨22, by decide⟩,
+    .Key ⟨21, by decide⟩, .Key ⟨23, by decide⟩, .Key ⟨9, by decide⟩,
+    .Fork ⟨158, by decide⟩ ⟨26, by decide⟩ ⟨51, by decide⟩ ⟨52, by decide⟩, .Fork ⟨201, by decide⟩ ⟨16, by decide⟩ ⟨31, by decide⟩ ⟨32, by decide⟩, .Key ⟨25, by decide⟩,
+    .Key ⟨24, by decide⟩, .Key ⟨26, by decide⟩, .Fork ⟨5, by decide⟩ ⟨7, by decide⟩ ⟨13, by decide⟩ ⟨14, by decide⟩,
+    .Fork ⟨85, by decide⟩ ⟨28, by decide⟩ ⟨56, by decide⟩ ⟨55, by decide⟩, .Fork ⟨86, by decide⟩ ⟨31, by decide⟩ ⟨62, by decide⟩ ⟨61, by decide⟩, .Fork ⟨86, by decide⟩ ⟨32, by decide⟩ ⟨64, by decide⟩ ⟨63, by decide⟩,
+    .Fork ⟨88, by decide⟩ ⟨33, by decide⟩ ⟨65, by decide⟩ ⟨66, by decide⟩, .Fork ⟨204, by decide⟩ ⟨30, by decide⟩ ⟨59, by decide⟩ ⟨60, by decide⟩, .Key ⟨29, by decide⟩,
+    .Key ⟨30, by decide⟩, .Fork ⟨137, by decide⟩ ⟨46, by decide⟩ ⟨91, by decide⟩ ⟨92, by decide⟩, .Fork ⟨88, by decide⟩ ⟨34, by decide⟩ ⟨68, by decide⟩ ⟨67, by decide⟩,
+    .Fork ⟨87, by decide⟩ ⟨29, by decide⟩ ⟨57, by decide⟩ ⟨58, by decide⟩, .Fork ⟨87, by decide⟩ ⟨35, by decide⟩ ⟨70, by decide⟩ ⟨69, by decide⟩, .Fork ⟨228, by decide⟩ ⟨43, by decide⟩ ⟨85, by decide⟩ ⟨86, by decide⟩,
+    .Key ⟨33, by decide⟩, .Key ⟨31, by decide⟩, .Fork ⟨94, by decide⟩ ⟨54, by decide⟩ ⟨107, by decide⟩ ⟨108, by decide⟩,
+    .Key ⟨32, by decide⟩, .Fork ⟨130, by decide⟩ ⟨37, by decide⟩ ⟨73, by decide⟩ ⟨74, by decide⟩, .Key ⟨35, by decide⟩,
+    .Key ⟨36, by decide⟩, .Fork ⟨240, by decide⟩ ⟨36, by decide⟩ ⟨71, by decide⟩ ⟨72, by decide⟩, .Fork ⟨267, by decide⟩ ⟨38, by decide⟩ ⟨75, by decide⟩ ⟨76, by decide⟩,
+    .Key ⟨37, by decide⟩, .Key ⟨38, by decide⟩, .Key ⟨27, by decide⟩,
+    .Fork ⟨149, by decide⟩ ⟨42, by decide⟩ ⟨84, by decide⟩ ⟨83, by decide⟩, .Key ⟨39, by decide⟩, .Key ⟨40, by decide⟩,
+    .Fork ⟨182, by decide⟩ ⟨40, by decide⟩ ⟨80, by decide⟩ ⟨79, by decide⟩, .Key ⟨41, by decide⟩, .Fork ⟨150, by decide⟩ ⟨41, by decide⟩ ⟨81, by decide⟩ ⟨82, by decide⟩,
+    .Fork ⟨255, by decide⟩ ⟨44, by decide⟩ ⟨87, by decide⟩ ⟨88, by decide⟩, .Key ⟨28, by decide⟩, .Key ⟨43, by decide⟩,
+    .Key ⟨42, by decide⟩, .Fork ⟨266, by decide⟩ ⟨45, by decide⟩ ⟨89, by decide⟩ ⟨90, by decide⟩, .Key ⟨44, by decide⟩,
+    .Key ⟨45, by decide⟩, .Fork ⟨138, by decide⟩ ⟨39, by decide⟩ ⟨77, by decide⟩ ⟨78, by decide⟩, .Key ⟨46, by decide⟩,
+    .Key ⟨2, by decide⟩, .Key ⟨47, by decide⟩, .Key ⟨3, by decide⟩,
+    .Key ⟨48, by decide⟩, .Key ⟨6, by decide⟩, .Key ⟨49, by decide⟩,
+    .Fork ⟨175, by decide⟩ ⟨8, by decide⟩ ⟨15, by decide⟩ ⟨16, by decide⟩, .Key ⟨50, by decide⟩, .Key ⟨7, by decide⟩,
+    .Fork ⟨274, by decide⟩ ⟨52, by decide⟩ ⟨103, by decide⟩ ⟨104, by decide⟩, .Key ⟨51, by decide⟩, .Key ⟨52, by decide⟩,
+    .Key ⟨15, by decide⟩, .Key ⟨53, by decide⟩, .Key ⟨34, by decide⟩,
+    .Key ⟨54, by decide⟩], by change 109 < UScalarTy.Usize.size; decide⟩
 
 /-- One name space: messages, then services, then enumerations. -/
 def symbols : table.Table :=
-  ⟨⟨messages.val.map (·.name.bytes) ++ services.val.map (·.name.bytes) ++ enums.val.map (·.name.bytes), by decide⟩, ⟨[], by decide⟩⟩
+  ⟨⟨messages.val.map (·.name.bytes) ++ services.val.map (·.name.bytes) ++ enums.val.map (·.name.bytes), by decide⟩, symbolNodes⟩
 
 def at_ (i : Nat) (h : i < UScalarTy.Usize.size := by decide) : Std.Usize := ⟨i, h⟩
 

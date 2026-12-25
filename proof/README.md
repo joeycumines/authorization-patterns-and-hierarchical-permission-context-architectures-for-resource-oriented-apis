@@ -110,7 +110,8 @@ terms by need instead of substituting, so a long computation keeps only the data
 it still uses. It is more code to trust than the released kernel. It reads what the
 released kernel built and writes only below `proof/.lake/checks/evaluator`, so
 nothing it accepts is an input to a proof or to a result of the released kernel.
-Every check prints the kernel it ran on. `gmake kernel.check` compares the build
+Every check prints the kernel it ran on, and `gmake proof.kernel` first asks the
+program which Lean commit it loaded. `gmake kernel.check` compares the build
 with its pin and its patch, and `gmake kernel.test` runs Lean's own test suite.
 `make/kernel.mk` says how to add another.
 
@@ -124,34 +125,38 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | Public operation | Rule | Theorem | File | Closed check |
 |---|---|---|---|---|
 | `Catalog::interpret`, `interpret_with` | §4.2 | `SchemaRules.interpret_exact`, `SchemaRules.interpret_with_iff` | `InterpretReads` | `SuiteCatalogCheck`, `Archetype*Check`, `PartialBatchCheck` |
-| `Server::new`, `register` | §4.2, §4.3 | `Publication.new_server`, `Deployment.register_exact` | `Publication`, `Install` | `PublicSurfaceCheck` |
+| `Server::new`, `register` | §4.2, §4.3 | `Publication.new_server`, `Deployment.register_exact` | `Publication`, `Install` | `PublicSurfaceCheck`, `RefusalsCheck` |
 | `Server::replace_policy`, `Store::replace` | §3.6 | `Publication.replace_policy`, `Publication.publish` | `Publication` | `PublicationCheck`, `PublicSurfaceCheck` |
 | `Call::protobuf` bodies | §4.1 | `BinaryRules.decode_exact`, `BinaryRules.refuse_exact` | `BinaryExact` | `ServerFlowCheck` |
-| `Call::proto_json` bodies | §4.1 | `ProtoJson.decode_accepts_iff`, `ProtoJson.decode_refuses_iff` | `ProtoJsonTaskExact` | `WellKnownCheck` |
+| `Call::proto_json` bodies | §4.1 | `ProtoJson.decode_accepts_iff`, `ProtoJson.decode_refuses_iff` | `ProtoJsonTaskExact` | `JsonCheck`, `WellKnownCheck` |
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
-| `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck` |
+| `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
+| `Pending::resume` on a row the caller may not see | §4.3 | `Enforcement.unseen_row`: where some requirement keeps absence from the caller, a missing row, a row outside the addressed collection and a row that refuses the caller all give the same step. `Enforcement.refused_row` says so of an upsert. See [what the theorems assume](#what-the-theorems-assume) | `HiddenRow` | `ServerFlowCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
+| `Pin::authorize_with_aliases`, then `Pending::resume` to a release | §4.3 | `Released.release_proven`: a call is released only when each permission its method declares for that request was granted, on the rules alone or on evidence given for this call, and so was each guard and each name to be listed. `Released.life_proven` says the same of every call in a service's life, under the policy current when it arrived. `PlanRequires.plan_requires` is the step from a declared permission to a check. See [what the theorems assume](#what-the-theorems-assume) | `ReleasedCall`, `ReleasedRun`, `PlanRequires` | `ServerFlowCheck`, `SuiteReadCheck`, `PartialBatchCheck` |
 | `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. The method must have a writer; see [what the theorems assume](#what-the-theorems-assume) | `GuardsEnforced` | `WellKnownCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
 | expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
-| `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck` |
+| `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck`, `RefusalsCheck` |
+| `query_permission_contexts`, before and after a private grant changes | §3.6 | `PrivateChange.stored_unseen`: take two servers that differ only in stored grants, and a caller who supplies none. At every anchor strictly above the privacy boundary of each permission the differing grants carry, both give the same claims in the same order, the same holes, keys and requested anchors, and the same word on omitted descendants; and one refuses only when the other gives the same refusal. `PrivateChange.private_unseen` says it of the answers to a caller who also supplies grants, when neither answer notifies the operator. `PrivateUnseen.budget_disclosable` says that a budget counts no private rule | `PrivateChange`, `PrivateUnseen` | `ProjectionCheck` |
 | `Pin::restamp`, `QueryOutput::shared_proof` | §3.8 | `ProjectionCache.restamp_exact`, `ProjectionCache.shared_proof_exact` | `ProjectionCache` | `ReuseCheck` |
-| `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck` |
+| `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck`, `ReplyCheck` |
 | `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck`, `RejectedReplyCheck` |
-| `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck` |
+| `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck`, `RefusalsCheck` |
 | `root_snapshot`, `discover`, `usable_methods_at`, `allowed_keys` | §4.4 | `AdviceSnapshot.root_snapshot`, `AdviceSnapshot.informed_listings` | `AdviceSnapshot` | `RootCheck`, `RejectedReplyCheck` |
 | `descriptor_etag` | §3.7 | `CatalogEtagNested.descriptor_etag_iff` | `CatalogEtagNested` | `SuiteEtagCheck` |
 | `capability_diff`, `expand_role` | §3.7 | `Evolution.release_exact`, `Evolution.expand_exact` | `Evolution` | `EvolutionCheck`, `ListWidgets` |
-| `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck` |
+| `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck`, `RefusalsCheck` |
 | `Name`, `Pattern`, `Region` | §3.1, §3.4 | `NameParse.exact_result`, `Hierarchy.pattern_reaches_iff_realizes`, `Region.covers_true_iff` | `NameParse`, `Pattern`, `Region` | `NameBoundaryCheck`, `PublicValuesCheck` |
 | a service and its clients, over any sequence of events | §1.1, §1.4, §3.8, §4.4 | `Lifetime.deployment_exact`, `Lifetime.asked_heard` | `Lifetime`, `AdviceInformed` | `WalkthroughCheck` |
-| accessors, builders, status constructors | | `PublicViews`, `Construction`, `Handler` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |
+| accessors, builders and status constructors, one theorem for each type, such as | | `PublicViews.method`, `PublicViews.grant_builders`, `Construction.caller`, `Construction.permit`, `Handler.status_views`, `Handler.observable` | `PublicViews`, `Construction`, `Status` | `PublicSurfaceCheck`, `PolicyPartsCheck` |
 
 `WalkthroughCheck.lean` follows §4.6 on both sides: a root query, an offered
 update, a revocation, the refusal and the refresh. [Suite.md](Suite.md)
-describes how the closed checks stay affordable.
+says what the closed checks compute and cost, and how large an input finishes on
+each kernel.
 
 `Check.lean` walks the dependencies of every imported declaration. It accepts
 only `propext`, `Classical.choice` and `Quot.sound`, and rejects opaque or
@@ -182,8 +187,8 @@ of all three targets.
   has the policy the replies came from. A stale client may offer a call that the
   server then refuses.
 - `deployment_exact` takes the client's knowledge from the run instead of
-  assuming it. It needs `Vouched`: the host gives one snapshot token to one
-  publication and one caller. It states both directions. Every verdict a client
+  assuming it; [its premises](#what-deployment_exact-assumes) are listed below. It
+  states both directions. Every verdict a client
   gives is what the service answers. Every call the rules allow is offered,
   once the client's last answer about each place in it is live, comes from one
   snapshot and states the key there; `asked_heard` shows that asking for the
@@ -192,6 +197,21 @@ of all three targets.
   lists, or when the profile is Grant-Shaped and no rule scope over the place
   is allowed throughout. A client also defers a wildcard whose rows only the server can
   filter.
+- `release_proven` and `life_proven` let one thing through without its permission: an idempotent
+  delete whose resource is not there. The caller may learn that it is missing, and
+  nothing is changed. In a partial batch they speak of the requests not reported as
+  failed. Permissions declared for each request are stated for a batch field that
+  is not empty; a batch without a request is never released. When the handler or the
+  deployment decides a method's permissions, they say only that the host answered yes.
+- `unseen_row` is about names read as the caller wrote them. The library does not yet
+  keep the same rule everywhere. When a method has two requirements on one resource,
+  the caller can hold the first at the target of an alias, or at the match of a
+  wildcard. The refusal then names the second permission if the target exists and the
+  first if it does not. The spec asks for one answer.
+- `private_unseen` needs answers without an operator notice because of one case. A
+  private forbid can take a name from a caller. A grant the caller supplies at that
+  name is then hidden, and if no boundary covers it, its permission is withheld above
+  it, which can be seen. The library raises `AlertKind::PrivateRule` for such a grant.
 - `guarded_write` speaks of methods that have a writer. Interpretation attaches
   one to an RPC with permissions when its name, request and response are those of
   a standard Create or Update of a resource. That step is stated in
@@ -203,6 +223,34 @@ of all three targets.
   the interpreter ignores leaves the tag alone.
 - An accepted or refused JSON body is characterized exactly; which refusal label
   the decoder reports is not. Enforcement answers every such refusal alike.
+
+### What `deployment_exact` assumes
+
+The host's part:
+
+- `Vouched`: a snapshot token shown to one subject context names one publication
+  and one caller.
+- `Borrowed`: a proof shared between sessions came from an answer of this library,
+  and the host keeps the promise of `Dependencies`: equal values mean equal rules,
+  declarations and boundaries.
+- `Hears`: a client is given the service's own descriptors, and only bytes the
+  service wrote or bytes that do not decode. No ticket is answered twice.
+- `Question`: the aliases the host verified are valid for the catalog, and the
+  client's hints do not contradict them.
+
+What safe Rust values already satisfy: names are canonical, text is UTF-8 and
+times are in range (`PolicyInput`, `CallerData`, `Asks`, `Targets`).
+
+What memory already limits: the catalog (`Resident`), a caller's rules
+(`CoResident`), a request's checks (`PlanResident`, `Question`) and the claims a
+client holds (`InMemory`) have addresses. The entries of an answer, one for each
+key, rule and anchor, can be counted in 64 bits (`Presentable`). A route template
+is shorter than 4 GiB, and a client meets at most 2^38 events.
+
+The table of key sets in an answer is numbered in a 32-bit field. The theorems do
+not ask the host to keep it small: `Table` gives the numbers at every size, and
+`written_sets` shows that an answer that fits a message is far too short for them
+to repeat.
 
 ## Trust, assumptions and host duties
 

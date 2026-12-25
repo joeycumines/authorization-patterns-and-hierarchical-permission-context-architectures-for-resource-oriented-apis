@@ -89,7 +89,7 @@ theorem root_snapshot (cat : descriptor.Catalog) (r : context.Response) (etag : 
 theorem Taken.leaves {cat r etag now out} (h : Taken cat r etag now out) : ∀ fr ∈ out.history.val, Leaves cat r fr := by
   obtain ⟨_, _, ⟨⟨service, _, en⟩, contexts, kept, _, ⟨_, h, _⟩ | ⟨_, h, _⟩⟩ | ⟨_, h, _⟩⟩ := h <;> rw [h]
   · intro fr m; cases List.mem_singleton.mp m
-    exact ⟨rfl, rfl, by have := en.bounds; omega, kept⟩
+    exact ⟨rfl, rfl, ⟨by have := en.bounds; omega, en.accepted.2.2.2.2.2⟩, kept⟩
   · exact fun _ m => absurd m List.not_mem_nil
   · exact fun _ m => absurd m List.not_mem_nil
 

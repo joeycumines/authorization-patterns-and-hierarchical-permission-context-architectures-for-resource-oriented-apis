@@ -82,11 +82,11 @@ theorem pinned_usable {s caller revision pin} (ready : Serving s) (inv : Invocat
 /-! ## One query -/
 
 /-- A query the host can present: names came from the parser, text is text, and
-    the answer's key table can number its sets in the wire's 32-bit field. -/
+    the machine can index one entry for each key, rule and anchor of the answer. -/
 structure Presentable (s : server.Server) (rules : Nat) (q : context.Query) : Prop where
   anchors : ∀ n ∈ q.anchors.val, Canonical n
   floor : ∀ text, q.floor = some text → Utf8Valid text.bytes.val
-  numbers : q.anchors.val.length * (s.store.catalog.keys.val.length * (rules + 1)) + 2 < 2 ^ 31
+  room : q.anchors.val.length * (s.store.catalog.keys.val.length * (rules + 1)) + 2 < UScalarTy.Usize.size
 
 def Limits (s : server.Server) : Slice policy.document.Boundary :=
   match s.store.projection with
@@ -122,7 +122,7 @@ theorem project_server (s : server.Server) (a : server.Authority) (q : context.Q
     s.store.projection (Limits s) (distinct_keys ready.store.catalog) asked.anchors targets asked.floor usable.scopes
     (by have := usable.fits.rules
         have : 512 * Storage.userEnd + 70000 < UScalarTy.Usize.size := by decide
-        omega) asked.numbers
+        omega) asked.room
   have limits : server.Server.boundaries s = .ok (Limits s) := by
     unfold server.Server.boundaries Limits
     cases s.store.projection <;> rfl
