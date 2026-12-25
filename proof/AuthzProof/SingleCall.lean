@@ -44,13 +44,28 @@ private theorem single_resident {m aliases active plan d}
   change op.val.length + 0 + 0 ≤ Storage.userEnd
   unfold Storage.userEnd;omega
 
-private theorem finalized_resident {c d m base plan}
-    (h : Finalized RootText c d m base plan) (live : PlanResident base) : PlanResident plan := by
+/-- The chosen IDs mark a plan. They add no check and no item. -/
+theorem finalized_counts {text c d m base plan} (h : Finalized text c d m base plan) :
+    plan.operation = base.operation ∧ plan.items.val.length = base.items.val.length ∧
+      CheckCount plan.items.val = CheckCount base.items.val := by
   unfold Finalized at h
   cases addr : d.address <;> rw [addr] at h <;> dsimp only at h
-  · subst plan;exact live
-  ·
-    rcases h with ⟨_,_,_,rfl⟩ | ⟨_,rfl⟩ <;> exact live
+  · subst plan; exact ⟨rfl,rfl,rfl⟩
+  rcases h with ⟨_,checked⟩ | ⟨_,⟨_,_,_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ | ⟨_,rfl⟩⟩
+  · refine ⟨by rw [checked.rest],checked.size,congrArg List.sum (List.ext_getElem? fun k => ?_)⟩
+    simp only [List.getElem?_map]
+    cases old : base.items.val[k]? with
+    | none =>
+      rw [List.getElem?_eq_none (checked.size ▸ List.getElem?_eq_none_iff.mp old)]
+    | some x =>
+      obtain ⟨y,here,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ := checked.items k x old <;> rw [here] <;> rfl
+  all_goals exact ⟨rfl,rfl,rfl⟩
+
+private theorem finalized_resident {c d m base plan}
+    (h : Finalized RootText c d m base plan) (live : PlanResident base) : PlanResident plan := by
+  obtain ⟨operation,items,checks⟩ := finalized_counts h
+  unfold PlanResident at live ⊢
+  rw [operation,items,checks];exact live
 
 def BinaryCall (rpc : Str) (body : Slice Std.U8) : request.Call :=
   ⟨rpc,.Protobuf,body⟩

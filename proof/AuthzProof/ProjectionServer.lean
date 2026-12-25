@@ -197,9 +197,8 @@ theorem plain_lands (catalog : descriptor.Catalog) (n : name.Name) (out) :
   have still {w r} (h : Resolved (.Verified Plain) w r) : r.missing.val = [] ∧ r.visible = true ∧ r.indirect = false := by
     induction h with
     | initial => exact ⟨rfl, rfl, rfl⟩
-    | next prior _ step ih =>
+    | next prior _ _ step ih =>
       obtain ⟨a, b, c⟩ := ih
-      simp only [Step, a, ite_true] at step
       obtain ⟨picked, found, effect⟩ := step
       cases picked with
       | none => cases effect; exact ⟨a, b, c⟩
@@ -210,15 +209,15 @@ theorem plain_lands (catalog : descriptor.Catalog) (n : name.Name) (out) :
     simpa [AnchorOutcome, a, b, c] using law
   · rintro rfl
     have reach (w : List Str) (size : w.length < UScalarTy.Usize.size) :
-        ∃ r, Resolved (.Verified Plain) w r ∧ r.segments.val = w := by
+        ∃ r, Resolved (.Verified Plain) w r ∧ r.segments.val = w ∧ r.known.val = w := by
       induction w using List.reverseRecOn with
-      | nil => exact ⟨_, .initial, rfl⟩
+      | nil => exact ⟨_, .initial, rfl, rfl⟩
       | append_singleton w x ih =>
-        obtain ⟨r, h, e⟩ := ih (by simp at size; omega)
-        refine ⟨{r with segments := ⟨w ++ [x], size⟩}, .next (appended := ⟨w ++ [x], size⟩) h (by rw [e]) ?_, rfl⟩
-        simp only [Step, (still h).1, ite_true]
-        exact ⟨none, by simp [Scan.Lookup, Plain], rfl⟩
-    obtain ⟨r, h, _⟩ := reach n.segments.val n.segments.bound
+        obtain ⟨r, h, e, k⟩ := ih (by simp at size; omega)
+        exact ⟨{r with segments := ⟨w ++ [x], size⟩, known := ⟨w ++ [x], size⟩},
+          .next (appended := ⟨w ++ [x], size⟩) (known := ⟨w ++ [x], size⟩) h (by rw [e]) (by rw [k])
+            ⟨none, by simp [Scan.Lookup, Plain], rfl⟩, rfl, rfl⟩
+    obtain ⟨r, h, _, _⟩ := reach n.segments.val n.segments.bound
     obtain ⟨a, b, c⟩ := still h
     exact ⟨r, h, by simp [AnchorOutcome, a, b, c]⟩
 

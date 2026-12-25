@@ -100,19 +100,18 @@ theorem choose_ids (m : request.Message) (d : descriptor.Method) (items : ItemVe
         mvcgen [one]
         all_goals try (have more : idx.val < items.val.length := at_len ▸ (show idx.val < cur.len.val from by assumption))
         all_goals try omega
-        · rename_i id chosen r found put inc
-          have puts := ‹∀ x, _›
+        · rename_i id chosen r cell next inc
+          obtain ⟨found, puts⟩ := cell
           refine ⟨⟨by omega, ?_, ?_, ?_⟩, by omega⟩
           · rw [puts, List.length_set, count]
           · intro i old new lt ho hn
             rw [puts] at hn
             by_cases same : i.val = idx.val
-            · cases UScalar.val_inj same
-              rw [List.getElem?_set_self (by omega)] at hn
+            · rw [same, List.getElem?_set_self (by omega)] at hn
               cases Option.some.inj hn
-              have here := (rest i.val (Nat.le_refl _)).trans ho
-              cases Option.some.inj (‹cur.val[i.val]? = some _›.symm.trans here)
-              exact ⟨rfl, ‹ItemChosen m b i _›⟩
+              rw [same] at ho
+              cases Option.some.inj (found.symm.trans ((rest idx.val (Nat.le_refl _)).trans ho))
+              exact ⟨rfl, UScalar.val_inj same ▸ chosen⟩
             · rw [List.getElem?_set_ne (Ne.symm same)] at hn
               exact done i old new (by omega) ho hn
           · intro k hk
@@ -127,7 +126,7 @@ theorem choose_ids (m : request.Message) (d : descriptor.Method) (items : ItemVe
     obtain ⟨out, run, law⟩ := total walk trivial
     refine ⟨out, ?_, law⟩
     unfold request.choose_ids
-    simp only [batch, core.option.Option.is_none, Bool.false_eq_true, ite_false]
+    simp only [batch, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ite_false]
     exact run
 
 private theorem write_invalid (xs : ItemVector) (i : Std.Usize) (bad : Bool) {old : request.Item}

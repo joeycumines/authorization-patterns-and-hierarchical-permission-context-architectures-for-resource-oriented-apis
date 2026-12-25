@@ -1438,14 +1438,6 @@ theorem reads_body_sound {c : descriptor.Catalog} [NameTables.Indexed c.schema] 
   · rw [he] at reads
     exact jsonSound he m reads
 
-theorem finalized_preserves_shape {c d m base plan}
-    (h : Finalized RootText c d m base plan) :
-    plan.operation = base.operation ∧ plan.items = base.items := by
-  unfold Finalized at h
-  cases hd : d.address <;> rw [hd] at h <;> dsimp only at h
-  · subst plan; exact ⟨rfl, rfl⟩
-  · rcases h with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl⟩
-
 theorem bind_full_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFacts c) (live : Resident c)
     (d : descriptor.Method) (mem : d ∈ c.methods.val) (call : request.Call) (aliases : alias.Aliases)
     (targets : PlanNames.Targets aliases)
@@ -1459,6 +1451,9 @@ theorem bind_full_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogFac
   have := facts.indexed
   bind_exact_between live d call aliases json RootText FullPlan jsonExact
     (fun m hm => message_exact facts live mem m (reads_body_sound jsonSound hm) aliases targets paths named)
+    (fun _ hm _ made =>
+      have input := full_plan_input facts live mem (reads_body_sound jsonSound hm) targets paths named made
+      ⟨input.target, input.itemTargets⟩)
     (fun _ hm _ _ _ _ res _ _ field =>
       chosen_text live (sound_readable (reads_body_sound jsonSound hm)) res field)
 
@@ -1489,12 +1484,12 @@ theorem bind_full_resident {c : descriptor.Catalog} (facts : SchemaRules.Catalog
     Enforcement.PlanResident plan := by
   have := facts.indexed
   obtain ⟨m, reads, base, hbase, hfin⟩ := made
-  have ⟨hop_eq, hit_eq⟩ := finalized_preserves_shape hfin
+  have ⟨hop_eq, hit_eq, hcc_eq⟩ := Enforcement.finalized_counts hfin
   have ⟨hop, _, _, hcc⟩ := full_plan_counts facts live mem (reads_body_sound jsonSound reads)
     targets paths named hbase
   refine full_plan_resident_of_counts (d := d) ?_ ?_ fits
   · rw [hop_eq]; exact hop
-  · rw [hit_eq]; exact hcc
+  · rw [hit_eq, hcc_eq]; exact hcc
 
 theorem full_binding {i : FromDescriptors.Installation} {json : BodyMeaning}
     {call : request.Call} {aliases : Enforcement.Mappings}
