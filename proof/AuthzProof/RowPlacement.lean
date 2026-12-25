@@ -148,7 +148,7 @@ theorem row_index (p : Pending) (n : name.Name) (denial : server.Status)
   unfold task NewRead ReadDenial at push
   cases e : p.batch_denial <;> cases mode : p.partial <;>
     simp [e,mode] at push <;>
-    simp [stop,e,mode,Handler.statusClone,fresh,taskNew,push]
+    simp [stop,Handler.statusClone,fresh,taskNew,push]
 
 #print axioms row_index
 end AuthzProof.Enforcement

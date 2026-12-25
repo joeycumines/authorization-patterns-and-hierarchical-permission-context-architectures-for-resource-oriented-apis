@@ -220,7 +220,7 @@ theorem declares_upsert (cs : Checks) : Tests (server.declares_upsert cs) (Decla
     simp only [DeclaresUpsert,only,exists_eq_left,isCls,isRes,isLoop]
   cases b
   · exact ⟨false,rfl,by simp [means]⟩
-  simp only [Bool.not_true,Bool.false_eq_true,ite_false,res,bind_ok]
+  simp only [Bool.not_true,res,bind_ok]
   cases r
   · exact ⟨false,rfl,by simp [means]⟩
   exact ⟨q,loop,by simp [means]⟩

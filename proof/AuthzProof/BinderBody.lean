@@ -129,7 +129,7 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
         refine congrArg (descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .BatchCreate >>= ·)
           (funext fun b => ?_)
         split
-        · simp only [bind_assoc, bind_ok]
+        · simp only [bind_assoc]
         simp only [bind_assoc]
         refine congrArg (descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .Create >>= ·)
           (funext fun b => ?_)

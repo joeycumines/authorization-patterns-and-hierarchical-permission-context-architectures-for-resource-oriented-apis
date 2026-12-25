@@ -129,6 +129,6 @@ theorem check_grant {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c
     cases direct <;> cases hp : g.predicate <;> cases he : g.effect <;>
       cases r <;>
       simp [core.option.Option.is_some,
-        Guardrail, Check, Additive, he, hp, textIsEmpty] at h ⊢ <;> grind
+        Guardrail, Check, Additive, he, hp] at h ⊢ <;> grind
 
 end AuthzProof.Admission

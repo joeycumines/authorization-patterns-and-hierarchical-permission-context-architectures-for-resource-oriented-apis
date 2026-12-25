@@ -173,7 +173,7 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : ali
       simp only [ite_eq_right canCreate] at reporting ⊢
       cases reporting
     all_goals simp only [request.reserve_items, single.noBatch, bind_ok, no_items d m aliases single,
-      request.is_empty_batch, request.choose_ids, core.option.Option.is_none, ite_true, Bool.false_eq_true, ite_false, request.batch_parent, request.batch_partial,
+      request.is_empty_batch, request.choose_ids, core.option.Option.is_none, Bool.false_eq_true, ite_false, request.batch_parent, request.batch_partial,
       alloc.string.String.new, targetRun]
     all_goals
       change (request.flag m allowName >>= _) = _
