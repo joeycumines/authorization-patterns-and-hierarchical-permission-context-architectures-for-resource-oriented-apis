@@ -128,9 +128,14 @@ theorem bind_one (m b p s) : Post (request.bind_one m b p s aliases) (fun c => G
   unfold request.bind_one
   refine Post.bind (P := fun n => request.resolve_name b s aliases = Result.ok n) (fun _ h => h) fun n hn => ?_
   refine Post.bind (P := fun a => request.target_address b n.address = Result.ok a) (fun _ h => h) fun a ha => ?_
-  refine Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.bind (P := (· = s)) (Post.ret rfl) fun t same => ?_
-  subst same
-  exact Post.ret (src.made _ _ _ _ hn ha)
+  joined jp (fun _ => True)
+  · refine fun _ _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.bind (P := (· = s)) (Post.ret rfl) fun t same => ?_
+    subst same
+    exact Post.ret (src.made _ _ _ _ hn ha)
+  intro next; clear_value jp
+  split
+  · exact Post.go next trivial
+  · exact Post.past fun _ => Post.go next trivial
 
 theorem collect_permission (m b p) : Post (request.collect_permission m b p aliases) (fun c => G c.supplied c.address) := by
   unfold request.collect_permission
@@ -228,8 +233,8 @@ theorem report_update {cs} (d) (h : Fine G cs) : Post (request.report_update d c
   · exact h x m
   · exact h c (List.mem_of_getElem? found)
 
-theorem apply_writer_step {op its} (m d i sel) (h : Both G (op, its)) :
-    Post (request.apply_writer_step m d i op its sel aliases) fun s => Both G (s.2.1, s.2.2.1) := by
+theorem apply_writer_step {op its} (m d mask i sel) (h : Both G (op, its)) :
+    Post (request.apply_writer_step m d mask i op its sel aliases) fun s => Both G (s.2.1, s.2.2.1) := by
   unfold request.apply_writer_step
   split
   · exact Post.ret h
@@ -247,18 +252,18 @@ theorem apply_writer_step {op its} (m d i sel) (h : Both G (op, its)) :
         refine Post.bind (edit_item good i) fun ⟨it, back⟩ ⟨a, b⟩ => ?_
         exact Post.bind (report_update _ a) fun _ f => Post.ret ⟨h.1, b _ f⟩
 
-theorem apply_writer {op its} (m d sel) (h : Both G (op, its)) :
-    Post (request.apply_writer m d op its sel aliases) fun s => Both G (s.2.1, s.2.2.1) := by
+theorem apply_writer {op its} (m d mask sel) (h : Both G (op, its)) :
+    Post (request.apply_writer m d mask op its sel aliases) fun s => Both G (s.2.1, s.2.2.1) := by
   unfold request.apply_writer
   split
   · exact Post.ret h
   unfold request.apply_writer_loop
-  refine Post.past fun _ => Post.loop (I := fun s => Both G (s.1, s.2.1)) ?_ h
+  refine Post.past fun _ => Post.past fun _ => Post.loop (I := fun s => Both G (s.1, s.2.1)) ?_ h
   rintro ⟨op, its, sel, bad, i⟩ h
   dsimp -zeta -zetaHave only at h ⊢
   unfold request.apply_writer_loop.body
   refine Post.ite (fun _ => ?_) fun _ => Post.ret h
-  refine Post.bind (apply_writer_step src _ _ _ _ (h : Both G (_, _))) fun ⟨_, op, its, _⟩ h => ?_
+  refine Post.bind (apply_writer_step src _ _ _ _ _ (h : Both G (_, _))) fun ⟨_, op, its, _⟩ h => ?_
   dsimp -zeta -zetaHave only at h ⊢
   joined jp (fun s => Both G (s.1, s.2.1))
   · exact fun ⟨_, _, _, _⟩ h => Post.past fun _ => Post.ret h
@@ -341,6 +346,23 @@ theorem reserve_items {its} (m d) (h : Items G its) : Post (request.reserve_item
   exact Post.bind (ensure_item h i) fun ⟨_, _⟩ h => Post.ret h
 
 omit src in
+theorem choose_ids {its} (m d) (h : Items G its) : Post (request.choose_ids m d its) (Items G) := by
+  unfold request.choose_ids
+  refine Post.ite (fun _ => Post.ret h) fun _ => ?_
+  unfold request.choose_ids_loop
+  refine Post.loop (I := fun s => Items G s.1) ?_ h
+  rintro ⟨its, i⟩ h
+  dsimp -zeta -zetaHave only at h ⊢
+  unfold request.choose_ids_loop.body
+  refine Post.ite (fun _ => ?_) fun _ => Post.ret h
+  joined jp (Items G)
+  · exact fun _ h => Post.past fun _ => Post.ret h
+  intro next; clear_value jp
+  split
+  · exact Post.go next h
+  · exact Post.past fun _ => Post.bind (edit_item h i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.go next (b _ a)
+
+omit src in
 theorem finish_items {its} (s s1 d me v o o1 o2 b o3 m bad p q i) (h : Items G its) :
     Post (request.bind_message_with_aliases_loop1 s s1 d me v o o1 o2 b o3 m its bad p q i) (Items G ·.1) := by
   unfold request.bind_message_with_aliases_loop1
@@ -349,13 +371,6 @@ theorem finish_items {its} (s s1 d me v o o1 o2 b o3 m bad p q i) (h : Items G i
   dsimp -zeta -zetaHave only at h ⊢
   unfold request.bind_message_with_aliases_loop1.body
   refine Post.ite (fun _ => ?_) fun _ => Post.ret h
-  joined jp (Items G)
-  rotate_left
-  · intro next; clear_value jp
-    split
-    · exact Post.go next h
-    · exact Post.past fun _ => Post.bind (edit_item h i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.go next (b _ a)
-  refine fun its h => ?_
   refine Post.past fun _ => ?_
   joined jp (Items G)
   rotate_left
@@ -371,6 +386,22 @@ theorem finish_items {its} (s s1 d me v o o1 o2 b o3 m bad p q i) (h : Items G i
 /-- Every check of the plan, on the whole call or on one item of it, has a `G` address. -/
 def Placed (G : Str → request.Address → Prop) (p : request.Plan) : Prop := Fine G p.operation ∧ Items G p.items
 
+omit src in
+theorem check_chosen_ids {c ty plan} (h : Placed G plan) : Post (request.check_chosen_ids c ty plan) (Placed G) := by
+  unfold request.check_chosen_ids request.check_chosen_ids_loop
+  refine Post.bind (P := fun s => Both G (s.1, s.2.1)) (Post.loop (I := fun s => Placed G s.1) ?_ h) fun _ h => Post.ret (show Placed G _ from ⟨h.1, h.2⟩)
+  rintro ⟨plan, i⟩ h
+  dsimp -zeta -zetaHave only at h ⊢
+  unfold request.check_chosen_ids_loop.body
+  refine Post.ite (fun _ => ?_) fun _ => Post.ret h
+  refine Post.past fun _ => Post.past fun _ => Post.past fun _ => ?_
+  joined jp (fun s => Items G s.1)
+  · exact fun ⟨_, _⟩ f => Post.past fun _ => Post.ret ⟨h.1, f⟩
+  intro next; clear_value jp
+  refine Post.ite (fun _ => Post.go next h.2) fun _ => ?_
+  refine Post.bind (edit_item h.2 i) fun ⟨it, back⟩ ⟨a, b⟩ => ?_
+  exact Post.ite (fun _ => Post.go next (b _ a)) fun _ => Post.go next (b _ a)
+
 theorem bind_message (d m) : Post (request.bind_message_with_aliases d m aliases) (Placed G) := by
   unfold request.bind_message_with_aliases request.bind_message_with_aliases_loop0
   refine Post.bind (P := fun s => Both G s.2.2.2.2.2.2.2.2.2.2) (Post.loop (I := fun s => Both G (s.1, s.2.1)) ?_ ⟨fine_new, items_new⟩) ?_
@@ -381,7 +412,7 @@ theorem bind_message (d m) : Post (request.bind_message_with_aliases d m aliases
     exact Post.past fun _ => Post.bind (collect_requirement src _ _ _ h) fun ⟨_, _⟩ h => Post.past fun _ => Post.ret h
   rintro ⟨s, s1, d, me, v, o, o1, o2, b, o3, op, its⟩ h
   dsimp -zeta -zetaHave only at h ⊢
-  refine Post.bind (apply_writer src _ _ _ h) fun ⟨_, op, its, _⟩ ⟨f, g⟩ => ?_
+  refine Post.past fun _ => Post.bind (apply_writer src _ _ _ _ h) fun ⟨_, op, its, _⟩ ⟨f, g⟩ => ?_
   dsimp -zeta -zetaHave only at f g ⊢
   refine Post.past fun _ => Post.past fun _ => ?_
   joined jp (Fine G)
@@ -401,7 +432,7 @@ theorem bind_message (d m) : Post (request.bind_message_with_aliases d m aliases
     exact fun it m => g it (List.dropLast_subset _ (by simpa using m))
   refine fun ⟨its, _⟩ g => ?_
   dsimp -zeta -zetaHave only at g ⊢
-  refine Post.past fun _ => Post.past fun _ => Post.bind (finish_items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ g) fun ⟨its, _⟩ g => ?_
+  refine Post.past fun _ => Post.past fun _ => Post.bind (choose_ids _ _ g) fun _ g => Post.bind (finish_items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ g) fun ⟨its, _⟩ g => ?_
   exact Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.ret ⟨f, g⟩
 
 /-- **Every check a call binds to has an address the resolver gave.** -/
@@ -415,7 +446,10 @@ theorem bind_call (c d call) {plan} (run : request.bind_with_aliases c d call al
       · refine Post.bind (bind_message src _ _) fun plan h => ?_
         split
         · exact Post.ret fun _ e => by cases e; exact h
-        · refine Post.past fun _ => Post.ite (fun _ => Post.past fun _ => Post.past fun _ => Post.ret fun _ e => ?_) fun _ => Post.ret fun _ e => ?_ <;> cases e <;> exact h
+        · refine Post.past fun _ => Post.ite (fun _ => Post.past fun _ => Post.bind (check_chosen_ids h) fun _ h => Post.ret fun _ e => by cases e; exact h) fun _ => ?_
+          refine Post.past fun _ => Post.ite (fun _ => ?_) fun _ => Post.ret fun _ e => by cases e; exact h
+          refine Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => ?_
+          refine Post.ite (fun _ => ?_) fun _ => ?_ <;> exact Post.ret fun _ e => by cases e; exact h
       · rename_i residual
         intro r run p e
         subst e

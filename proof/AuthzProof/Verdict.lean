@@ -52,7 +52,9 @@ theorem yields_to (v : Verdict) (group : Std.U8) (order : Std.Usize) :
     by_cases lt : group.val < c.group.val
     · exact ⟨true, by simp [less, lt], by simp [Before, lt]⟩
     by_cases same : group = c.group
-    · exact ⟨decide (order < c.order), by simp [less, same], by simp [Before, same, early]⟩
+    · refine ⟨decide (order < c.order), ?_, by simp [Before, same, early]⟩
+      dsimp only
+      rw [ite_eq_right (fun h => lt (less.mp h)), ite_eq_left same]
     · exact ⟨false, by simp [less, lt, same], by simp [Before, lt, same]⟩
 
 theorem is_undisclosed (v : Verdict) : Tests (Verdict.is_undisclosed v) (Undisclosed v) := by
@@ -81,7 +83,7 @@ def _root_.authz.server.verdict.Verdict.all (v : Verdict) (cs : List Cause) : Ve
   cs.foldl (fun v c => v.with c.group c.order c.denial) v
 
 /-- The first position among some causes, and one that holds it. -/
-structure Leads (cs : List Cause) (c : Cause) : Prop where
+structure Foremost (cs : List Cause) (c : Cause) : Prop where
   found : c ∈ cs
   least : ∀ d ∈ cs, ¬ Before d.group d.order c
 
@@ -108,10 +110,10 @@ theorem Before.level {a b : Cause} (h : ¬ Before a.group a.order b) (k : ¬ Bef
 theorem Verdict.leads (cs : List Cause) (refused : Bool) :
     match (Verdict.all ⟨refused, none⟩ cs).first with
     | none => cs = []
-    | some c => Leads cs c := by
+    | some c => Foremost cs c := by
   suffices aux : ∀ (cs seen : List Cause) (v : Verdict),
-      (match v.first with | none => seen = [] | some c => Leads seen c) →
-      match (v.all cs).first with | none => seen ++ cs = [] | some c => Leads (seen ++ cs) c by
+      (match v.first with | none => seen = [] | some c => Foremost seen c) →
+      match (v.all cs).first with | none => seen ++ cs = [] | some c => Foremost (seen ++ cs) c by
     simpa using aux cs [] ⟨refused, none⟩ rfl
   intro cs
   induction cs with
@@ -119,7 +121,7 @@ theorem Verdict.leads (cs : List Cause) (refused : Bool) :
   | cons c cs ih =>
     intro seen v h
     have step : match (v.with c.group c.order c.denial).first with
-        | none => seen ++ [c] = [] | some d => Leads (seen ++ [c]) d := by
+        | none => seen ++ [c] = [] | some d => Foremost (seen ++ [c]) d := by
       unfold Verdict.with
       cases now : v.first with
       | none =>
@@ -152,7 +154,6 @@ theorem Verdict.reordered {cs ds : List Cause} (refused : Bool) (same : ∀ c, c
   unfold Verdict.reason
   cases x : (Verdict.all ⟨refused, none⟩ cs).first <;> cases y : (Verdict.all ⟨refused, none⟩ ds).first <;>
     rw [x] at a <;> rw [y] at b <;> dsimp only at a b
-  · rfl
   · subst a; exact absurd ((same _).mpr b.found) (by simp)
   · subst b; exact absurd ((same _).mp a.found) (by simp)
   · rename_i c d

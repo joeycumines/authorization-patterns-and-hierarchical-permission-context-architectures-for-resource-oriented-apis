@@ -49,7 +49,7 @@ theorem write_trace (m : request.Message) (d : descriptor.Method) (shared : Opti
     WriteTrace w shared select count.val prior.val out.2.2.2.val := by
   let body := fun (x : alloc.vec.Vec request.Check × alloc.vec.Vec request.Item × alloc.vec.Vec request.WriteSelection × Bool × Std.Usize) =>
     request.apply_writer_loop.body m d.rpc d.input d.disposition d.effect d.requirements d.address d.batch d.item_filter
-      d.server_streaming (some w) aliases b count w.binding.per_item x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2
+      d.server_streaming (some w) aliases count w.binding.per_item b x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2
   have written (i : Std.Usize) (op : alloc.vec.Vec request.Check) (it : alloc.vec.Vec request.Item)
       (ps : alloc.vec.Vec request.WriteSelection) :
       ⦃⌜True⌝⦄ request.apply_writer_step m d b i op it ps aliases

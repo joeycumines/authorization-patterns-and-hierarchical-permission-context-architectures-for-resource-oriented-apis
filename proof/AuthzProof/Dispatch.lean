@@ -126,7 +126,7 @@ theorem start (a : server.Authority) (domain : Str) (kind) (errors) :
   rfl
 
 def TaskFor (work : server.Obligation) (diagnostic : server.Status) : server.flow.Task :=
-  ⟨work,diagnostic,alloc.vec.Vec.new _,false,.CheckOnly,alloc.vec.Vec.new _⟩
+  ⟨work,diagnostic,alloc.vec.Vec.new _,.CheckOnly,alloc.vec.Vec.new _⟩
 
 def PolicyWork (a : server.Authority) (domain : Str) (work : server.Obligation) (s : server.Status) : Step :=
   .Pending { Initial a domain .Read .FailClosed with

@@ -78,6 +78,7 @@ theorem resolution_fits {s caller} {a : server.Authority} (ready : Serving s) (i
     unfold Storage.userEnd at *
     omega
   · simp only at cap
+    unfold AlertMax
     omega
 
 theorem pinned_fits {s caller pin revision} (ready : Serving s) (inv : Invocation s caller)
