@@ -45,8 +45,9 @@
 #   FUZZ_PEER_DEPS.<name>     the files to build before it runs
 #   FUZZ_PEER_WORLDS.<name>   the targets it implements, by default all
 #
-# A finding is an input under FUZZ_OUT_DIR/findings. To make one smaller, with
-# the peer it differs on unless it panics:
+# A finding is an input under FUZZ_OUT_DIR/findings, and fuzz.run fails until
+# it is moved away. To make one smaller, with the peer it differs on unless it
+# panics:
 #
 #   gmake fuzz.shrink.client FUZZ_INPUT=<file> [FUZZ_PEER=lean]
 #
@@ -95,7 +96,7 @@ FUZZ_CARGO ?= cargo
 FUZZ_CARGO_FLAGS ?= --locked --offline
 
 FUZZ_ENGINE ?= libfuzzer
-FUZZ_ENGINES ?= libfuzzer
+FUZZ_ENGINES ?= libfuzzer libafl afl
 FUZZ_SECONDS ?= 60
 FUZZ_JOBS ?= 1
 FUZZ_ARGS ?=
@@ -113,9 +114,38 @@ FUZZ_ENGINE_TOOL.libfuzzer ?= fuzz 0.13.2
 FUZZ_ENGINE_BUILD.libfuzzer ?= $(_fuzz_libfuzzer) build $(_fuzz_libfuzzer_flags) $(1)
 FUZZ_ENGINE_RUN.libfuzzer ?= $(_fuzz_libfuzzer) run $(_fuzz_libfuzzer_flags) $(1) "$(FUZZ_CORPUS_DIR)/$(1)" -- \
 	-artifact_prefix="$(FUZZ_OUT_DIR)/findings/$(1)/" -max_total_time=$(call _fuzz_get,FUZZ_SECONDS,$(1)) \
-	-fork=$(call _fuzz_get,FUZZ_JOBS,$(1)) -max_len=8192 -timeout=20 $(call _fuzz_get,FUZZ_ARGS,$(1))
+	-fork=$(call _fuzz_get,FUZZ_JOBS,$(1)) -len_control=100 -max_len=8192 -timeout=20 $(call _fuzz_get,FUZZ_ARGS,$(1))
 FUZZ_ENGINE_MERGE.libfuzzer ?= $(_fuzz_libfuzzer) run $(_fuzz_libfuzzer_flags) $(1) -- \
 	-merge=1 -max_len=8192 "$(2)" "$(FUZZ_CORPUS_DIR)/$(1)"
+
+# The other engines copy every input that they start from, so a run writes to a
+# directory of its own and what is new there is kept. Each runs one job.
+_fuzz_own = out="$(FUZZ_OUT_DIR)/$(FUZZ_ENGINE)-runs/$(1).$$(date +%Y%m%dT%H%M%S)" && mkdir -p "$$out/inputs"
+_fuzz_keep = "$(_fuzz_tool)" keep "$(FUZZ_CORPUS_DIR)/$(1)"
+
+# LibAFL takes the options of libFuzzer except for the time limit, so timeout
+# ends it.
+FUZZ_TIMEOUT ?= timeout
+FUZZ_ENGINE_TOOL.libafl ?= fuzz 0.13.2
+FUZZ_ENGINE_BUILD.libafl ?= CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/libafl" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) \
+	fuzz build --fuzz-dir "$(FUZZ_DIR)" --features libafl $(1)
+FUZZ_ENGINE_RUN.libafl ?= $(_fuzz_own) && cd "$$out" && { \
+	$(FUZZ_TIMEOUT) $(call _fuzz_get,FUZZ_SECONDS,$(1)) "$(FUZZ_OUT_DIR)"/libafl/*/release/$(1) \
+	-artifact_prefix="$(FUZZ_OUT_DIR)/findings/$(1)/" -max_len=8192 -timeout=20 \
+	$(call _fuzz_get,FUZZ_ARGS,$(1)) inputs "$(FUZZ_CORPUS_DIR)/$(1)"; \
+	ended=$$?; $(_fuzz_keep) inputs && test $$ended -eq 124; }
+
+# The settings let AFL++ run on a host as it is.
+FUZZ_ENGINE_TOOL.afl ?= afl 0.19.2
+FUZZ_ENGINE_BUILD.afl ?= CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/afl" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) afl build \
+	--release $(FUZZ_CARGO_FLAGS) --manifest-path "$(FUZZ_DIR)/Cargo.toml" --features afl --bin $(1)
+FUZZ_ENGINE_RUN.afl ?= $(_fuzz_own) && \
+	AFL_NO_UI=1 AFL_SKIP_CPUFREQ=1 AFL_NO_AFFINITY=1 AFL_FAST_CAL=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
+	AFLRS_NO_UPDATE_CHECK=1 $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) afl fuzz -i "$(FUZZ_CORPUS_DIR)/$(1)" \
+	-o "$$out/inputs" -G 8192 -t 20000 -V $(call _fuzz_get,FUZZ_SECONDS,$(1)) $(call _fuzz_get,FUZZ_ARGS,$(1)) \
+	-- "$(FUZZ_OUT_DIR)/afl/release/$(1)" && $(_fuzz_keep) "$$out/inputs/default/queue" && \
+	find "$$out/inputs/default/crashes" "$$out/inputs/default/hangs" -name 'id*' \
+		-exec "$(_fuzz_tool)" keep "$(FUZZ_OUT_DIR)/findings/$(1)" {} +
 
 FUZZ_PEER_CMD.lean ?= "$(PROOF_REPLAY)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.lean ?= $(PROOF_REPLAY)
@@ -163,9 +193,9 @@ fuzz.compare: $(call _fuzz_goals,fuzz.compare,$(FUZZ_TARGETS)) ## Run every kept
 .PHONY: fuzz.tool
 fuzz.tool:
 	@found="$$($(FUZZ_CARGO) $(firstword $(FUZZ_ENGINE_TOOL.$(FUZZ_ENGINE))) --version 2>/dev/null)"; \
-	test "$${found##* }" = "$(lastword $(FUZZ_ENGINE_TOOL.$(FUZZ_ENGINE)))" || { \
+	case "$$found " in *" $(lastword $(FUZZ_ENGINE_TOOL.$(FUZZ_ENGINE))) "*) ;; *) \
 		printf 'The %s engine needs: cargo install cargo-%s --version %s --locked\n' "$(FUZZ_ENGINE)" \
-			$(FUZZ_ENGINE_TOOL.$(FUZZ_ENGINE)) >&2; exit 1; }
+			$(FUZZ_ENGINE_TOOL.$(FUZZ_ENGINE)) >&2; exit 1;; esac
 
 .PHONY: $(foreach g,fuzz.build fuzz.seed fuzz.run fuzz.compare,$(call _fuzz_goals,$(g),$(FUZZ_TARGETS)))
 $(call _fuzz_goals,fuzz.build,$(FUZZ_TARGETS)): fuzz.build.%: fuzz.tool
@@ -177,8 +207,10 @@ _fuzz_seed = "$(_fuzz_tool)" seed $(1) "$(FUZZ_CORPUS_DIR)/$(1)" $(call _fuzz_ge
 $(call _fuzz_goals,fuzz.seed,$(FUZZ_TARGETS)): fuzz.seed.%: fuzz.cli
 	@$(call _fuzz_seed,$*)
 
-$(call _fuzz_goals,fuzz.run,$(FUZZ_TARGETS)): fuzz.run.%: fuzz.build.% | $(FUZZ_CORPUS_DIR)/% $(FUZZ_OUT_DIR)/findings/%
+$(call _fuzz_goals,fuzz.run,$(FUZZ_TARGETS)): fuzz.run.%: fuzz.build.% | fuzz.cli $(FUZZ_CORPUS_DIR)/% $(FUZZ_OUT_DIR)/findings/%
 	$(call FUZZ_ENGINE_RUN.$(FUZZ_ENGINE),$*)
+	@found="$$(find "$(FUZZ_OUT_DIR)/findings/$*" -type f)"; \
+	test -z "$$found" || { printf 'These inputs fail:\n%s\n' "$$found" >&2; exit 1; }
 
 # One goal for each target and peer, so that -j runs them side by side.
 define _fuzz_peer_rules
@@ -241,7 +273,7 @@ $(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS)): fuzz.promote.%: fuzz.cli $(FUZ
 fuzz.minimize: $(call _fuzz_goals,fuzz.minimize,$(FUZZ_TARGETS)) ## Set aside kept inputs that add no coverage. Accepts .<target>.
 $(call _fuzz_goals,fuzz.minimize,$(FUZZ_TARGETS)): fuzz.minimize.%: fuzz.build.% fuzz.cli | $(FUZZ_CORPUS_DIR)/%
 	@mkdir -p "$(FUZZ_OUT_DIR)/minimized/$*" "$(FUZZ_OUT_DIR)/replaced"
-	$(call FUZZ_ENGINE_MERGE.$(FUZZ_ENGINE),$*,$(FUZZ_OUT_DIR)/minimized/$*)
+	$(or $(call FUZZ_ENGINE_MERGE.$(FUZZ_ENGINE),$*,$(FUZZ_OUT_DIR)/minimized/$*),$(error Use FUZZ_ENGINE=libfuzzer))
 	@old="$(FUZZ_OUT_DIR)/replaced/$*.$$(date +%Y%m%dT%H%M%S)"; \
 	mv "$(FUZZ_CORPUS_DIR)/$*" "$$old" && mv "$(FUZZ_OUT_DIR)/minimized/$*" "$(FUZZ_CORPUS_DIR)/$*" && \
 	printf 'The inputs as they were are in %s\n' "$$old"

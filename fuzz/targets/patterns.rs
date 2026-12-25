@@ -1,2 +1,2 @@
-#![cfg_attr(feature = "libfuzzer", no_main)]
+#![cfg_attr(any(feature = "libfuzzer", feature = "libafl"), no_main)]
 authz_fuzz::target!("patterns");

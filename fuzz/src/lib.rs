@@ -12,11 +12,12 @@ pub mod edges;
 pub mod peer;
 pub mod roster;
 pub mod shrink;
+pub mod splice;
 
 use trace::worlds::{WORLDS, World, explore};
 
-#[cfg(feature = "libfuzzer")]
-pub use libfuzzer_sys;
+#[cfg(feature = "afl")]
+pub use afl;
 
 pub fn world_named(name: &str) -> Option<World> {
     WORLDS
@@ -37,10 +38,28 @@ pub fn run(world: &str, input: &[u8]) {
 #[macro_export]
 macro_rules! target {
     ($world:literal) => {
-        #[cfg(feature = "libfuzzer")]
-        $crate::libfuzzer_sys::fuzz_target!(|input: &[u8]| $crate::run($world, input));
+        // LibAFL has the interface of libFuzzer, whose macros name its crate.
+        #[cfg(feature = "libafl")]
+        extern crate libafl_libfuzzer as libfuzzer_sys;
 
-        #[cfg(not(feature = "libfuzzer"))]
+        #[cfg(any(feature = "libfuzzer", feature = "libafl"))]
+        libfuzzer_sys::fuzz_target!(|input: &[u8]| $crate::run($world, input));
+        #[cfg(any(feature = "libfuzzer", feature = "libafl"))]
+        libfuzzer_sys::fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
+            let bytes = libfuzzer_sys::fuzzer_mutate;
+            $crate::splice::mutate($world, data, size, max_size, seed, bytes)
+        });
+        #[cfg(any(feature = "libfuzzer", feature = "libafl"))]
+        libfuzzer_sys::fuzz_crossover!(|one: &[u8], other: &[u8], out: &mut [u8], seed: u32| {
+            $crate::splice::cross($world, one, other, out, seed)
+        });
+
+        #[cfg(feature = "afl")]
+        fn main() {
+            $crate::afl::fuzz!(|input: &[u8]| $crate::run($world, input));
+        }
+
+        #[cfg(not(any(feature = "libfuzzer", feature = "libafl", feature = "afl")))]
         fn main() {
             for path in ::std::env::args_os().skip(1) {
                 let input = ::std::fs::read(&path).expect("the input file is readable");

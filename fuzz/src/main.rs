@@ -23,6 +23,7 @@ usage: authz-fuzz worlds
        authz-fuzz shrink <world> <input> <output> [-- <peer command>...]
        authz-fuzz promote <world> <directory> [<input file or directory>]... -- <peer command>...
        authz-fuzz seed <world> <directory> <count> <jobs>
+       authz-fuzz keep <directory> [<input file or directory>]...
        authz-fuzz states <world> [--random <count>] [<input file or directory>]...
        authz-fuzz roster <rustdoc json> [--random <count>] [<corpus directory>] -- <peer command>...
        authz-fuzz traces <directory> <most bytes> -- <peer command>...
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
         }
         ["promote", world, directory, rest @ ..] => promote(world, Path::new(directory), rest),
         ["seed", world, directory, count, jobs] => seed(world, Path::new(directory), count, jobs),
+        ["keep", directory, rest @ ..] => keep_new(Path::new(directory), rest),
         ["states", world, rest @ ..] => states(world, rest),
         ["roster", api, rest @ ..] => roster(Path::new(api), rest),
         ["traces", directory, most, rest @ ..] => traces(Path::new(directory), most, rest),
@@ -383,11 +385,6 @@ fn seed(name: &str, directory: &Path, count: &str, jobs: &str) -> Result<bool, F
         Ok(kept)
     };
     fs::create_dir_all(directory)?;
-    let store = |input: &Vec<u8>| -> io::Result<PathBuf> {
-        let path = directory.join(format!("{:016x}.seed", hash(input)));
-        fs::write(&path, input)?;
-        Ok(path)
-    };
     let mut kept = BTreeMap::new();
     thread::scope(|scope| {
         let running: Vec<_> = (0..jobs)
@@ -396,7 +393,10 @@ fn seed(name: &str, directory: &Path, count: &str, jobs: &str) -> Result<bool, F
         for one in running {
             let found = match one.join().map_err(|_| "a search ended early")? {
                 Ok(found) => found,
-                Err(input) => return Err(format!("{} fails", store(&input)?.display()).into()),
+                Err(input) => {
+                    let path = store(directory, &input)?;
+                    return Err(format!("{} fails", path.display()).into());
+                }
             };
             for (transition, input) in found {
                 keep(&mut kept, transition, &input);
@@ -406,7 +406,7 @@ fn seed(name: &str, directory: &Path, count: &str, jobs: &str) -> Result<bool, F
     })?;
     let inputs: BTreeSet<&Vec<u8>> = kept.values().collect();
     for input in &inputs {
-        store(input)?;
+        store(directory, input)?;
     }
     println!(
         "{name}: {} inputs make {} transitions",
@@ -421,6 +421,34 @@ fn keep(kept: &mut BTreeMap<String, Vec<u8>>, transition: String, input: &[u8]) 
     if (input.len(), input) < (best.len(), best) {
         *best = input.to_vec();
     }
+}
+
+/// Copy the inputs that a directory does not hold yet, which can have other
+/// names there. An engine with a store of its own needs this.
+fn keep_new(directory: &Path, args: &[&str]) -> Result<bool, Failure> {
+    fs::create_dir_all(directory)?;
+    let mut known = Vec::new();
+    files(directory, &mut known)?;
+    let mut known = known
+        .iter()
+        .map(|path| Ok(hash(&fs::read(path)?)))
+        .collect::<io::Result<BTreeSet<_>>>()?;
+    let before = known.len();
+    for input in Inputs::read(args)?.each() {
+        let (_, input) = input?;
+        if known.insert(hash(&input)) {
+            store(directory, &input)?;
+        }
+    }
+    println!("{} new in {}", known.len() - before, directory.display());
+    Ok(true)
+}
+
+/// Write an input to a file with the name of its content.
+fn store(directory: &Path, input: &[u8]) -> io::Result<PathBuf> {
+    let path = directory.join(format!("{:016x}.seed", hash(input)));
+    fs::write(&path, input)?;
+    Ok(path)
 }
 
 /// Count the inputs that make each transition of a world. Together they must

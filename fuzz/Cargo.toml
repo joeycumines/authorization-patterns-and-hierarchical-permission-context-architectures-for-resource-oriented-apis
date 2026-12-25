@@ -16,10 +16,14 @@ cargo-fuzz = true
 # One engine at a time drives the targets. Without one, a target runs the
 # input files it is given.
 libfuzzer = ["dep:libfuzzer-sys"]
+libafl = ["dep:libafl_libfuzzer"]
+afl = ["dep:afl"]
 
 [dependencies]
 authz = { path = ".." }
 libfuzzer-sys = { version = "0.4.13", optional = true }
+afl = { version = "0.19.2", optional = true }
+libafl_libfuzzer = { version = "0.16.1", optional = true }
 # Reads the public API from the output of rustdoc.
 serde_json = "1"
 

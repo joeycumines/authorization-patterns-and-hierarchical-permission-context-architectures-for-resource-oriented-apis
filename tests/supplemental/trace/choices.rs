@@ -4,15 +4,28 @@
 /// plainest case first.
 pub struct Choices<'a> {
     rest: &'a [u8],
+    /// How much was left at the start of each step.
+    left: Vec<usize>,
 }
 
 impl<'a> Choices<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { rest: bytes }
+        Self {
+            rest: bytes,
+            left: Vec::new(),
+        }
     }
 
-    pub fn is_empty(&self) -> bool {
+    /// Whether to end here. Each world asks this once before each step.
+    pub fn is_empty(&mut self) -> bool {
+        self.left.push(self.rest.len());
         self.rest.is_empty()
+    }
+
+    /// Where each step began in the input.
+    #[allow(dead_code, reason = "only the fuzz crate splices inputs")]
+    pub fn steps(&self, input: &[u8]) -> Vec<usize> {
+        self.left.iter().map(|left| input.len() - left).collect()
     }
 
     pub fn byte(&mut self) -> u8 {
