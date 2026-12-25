@@ -514,22 +514,41 @@ impl Pending {
         if passes(self, &need.key, row) {
             return;
         }
+        if absent && self.may_lose(need) {
+            self.lose_need(i);
+        } else {
+            self.deny_need(i);
+        }
+    }
+
+    /// Whether an absence is what the caller learns, not a denial. An upsert
+    /// creates the row instead.
+    fn may_lose(&self, need: &Need) -> bool {
+        need.disclose && (need.witness || !self.upsert(need.item))
+    }
+
+    fn lose_need(&mut self, i: usize) {
+        let need = &self.tasks[self.cursor].needs[i];
+        if need.witness {
+            return;
+        }
+        let independent = is_independent(need);
         let item = need.item;
         let addressed = need.addressed;
         let group = need.group;
         let order = need.order;
         let denial = need.denial.clone();
-        if absent && need.disclose && (need.witness || !self.upsert(item)) {
-            if need.witness {
-                return;
-            }
-            if !addressed && group == INDEPENDENT {
-                self.explain(item, group, order, &denial);
-            }
-            self.lose(item, addressed);
-            return;
-        }
+        self.explain_if(independent, item, group, order, &denial);
+        self.lose(item, addressed);
+    }
+
+    fn deny_need(&mut self, i: usize) {
+        let need = &self.tasks[self.cursor].needs[i];
+        let item = need.item;
+        let group = need.group;
+        let order = need.order;
         let witness = need.witness;
+        let denial = need.denial.clone();
         self.explain(item, group, order, &denial);
         if !witness {
             self.refuse(item);
@@ -591,8 +610,7 @@ impl Pending {
             self.explain_shared(item, &row.name);
         }
         if !passed {
-            let group = if addressed { MATCHED } else { INDEPENDENT };
-            self.explain(item, group, order, &denial);
+            self.explain(item, matched_group(addressed), order, &denial);
             self.refuse(item);
             return Ok(());
         }
@@ -608,13 +626,9 @@ impl Pending {
     /// A requirement on another field that names the matched row would fail
     /// if that row were absent, so it explains a refusal either way.
     fn explain_shared(&mut self, item: Option<usize>, name: &Name) {
-        let mut found = 0;
-        while found < self.tasks.len() {
-            if reads_row(&self.tasks[found], name) {
-                self.explain_task(item, found);
-                return;
-            }
-            found += 1;
+        let found = first_reading(&self.tasks, name);
+        if found < self.tasks.len() {
+            self.explain_task(item, found);
         }
     }
 
@@ -1214,18 +1228,9 @@ impl Pending {
         );
         state.invalid = super::is_malformed(&plan);
         let batch = super::is_batch(method, &plan);
-        // A field spelling alone does not turn a custom mutation (or
-        // the source of a Move) into an upsert or an idempotent Delete.
-        // Its requirements can.
-        state.allow_missing = !batch
-            && if method.address.is_some() {
-                plan.allow_missing
-                    && (method.is_standard(Standard::Update)
-                        || method.is_standard(Standard::Delete))
-            } else {
-                super::declares_upsert(&plan.operation)
-            };
-        if !batch && plan.operation.is_empty() {
+        state.allow_missing = !batch && allows_missing(method, &plan);
+        let unnamed = !batch && plan.operation.is_empty();
+        if unnamed {
             return Err(Status::denied(&state.domain, &method.primary_key(), ""));
         }
         // Outer requirements always precede per-item decisions.
@@ -1235,28 +1240,50 @@ impl Pending {
             return Err(status);
         }
         state.schedule_checks(server, auth, method, &plan.target, &plan.operation, None)?;
-        if super::has_missing(&plan.operation) || matches!(plan.target, Some(Address::Missing(_))) {
-            state.missing = !(state.allow_missing
-                && state.kind == ReadKind::Delete
-                && matches!(plan.target, Some(Address::Missing(_))));
-            state.effects.push(Effect::NoChange);
-        } else if batch {
-            state.batch(server, auth, method, &plan);
-        } else {
-            state.singular(server, method, &plan)?;
-        }
+        state.aim(server, auth, method, &plan)?;
         state.plan = Some(plan);
-        if !state.tasks.is_empty() {
-            if state.revision.is_empty() {
-                return Err(match state.verdict.refusal() {
-                    Some(denial) => denial.clone(),
-                    None => Status::failed_precondition(&state.domain),
-                });
-            }
-            state.rules = auth.rules.clone();
-            state.predicates = server.handlers.predicates.clone();
+        state.launch(server, auth)
+    }
+
+    /// What the call may do once every requirement holds.
+    fn aim(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        method: &Method,
+        plan: &Plan,
+    ) -> Result<(), Status> {
+        if is_missing(&plan.target) {
+            self.missing = !(self.allow_missing && self.kind == ReadKind::Delete);
+            self.effects.push(Effect::NoChange);
+            return Ok(());
         }
-        state.advance()
+        if super::has_missing(&plan.operation) {
+            self.missing = true;
+            self.effects.push(Effect::NoChange);
+            return Ok(());
+        }
+        if super::is_batch(method, plan) {
+            self.batch(server, auth, method, plan);
+            return Ok(());
+        }
+        self.singular(server, method, plan)
+    }
+
+    /// Reads need a storage version, and the grants to judge them by.
+    fn launch(mut self, server: &Server, auth: &Authority) -> Result<Step, Status> {
+        if self.tasks.is_empty() {
+            return self.advance();
+        }
+        if self.revision.is_empty() {
+            return Err(match self.verdict.refusal() {
+                Some(denial) => denial.clone(),
+                None => Status::failed_precondition(&self.domain),
+            });
+        }
+        self.rules = auth.rules.clone();
+        self.predicates = server.handlers.predicates.clone();
+        self.advance()
     }
 
     fn schedule_checks(
@@ -1402,25 +1429,19 @@ impl Pending {
             Address::Wildcard(pattern) if check.target.is_resource() => {
                 let mut ranges = Vec::new();
                 ranges.push(pattern.clone());
-                let disclose = server.may_disclose_zero(auth, check, &ranges);
-                self.explain_if(addressed && !disclose, item, UNDISCLOSED, order, &status);
-                let work = Obligation::Resolve {
-                    key: key.clone(),
-                    candidates: pattern.clone(),
-                };
-                let mut task = Task::new(work, primary_denial(&self.domain, method, checks));
-                task.release = wildcard_release(method, item, addressed);
-                task.needs.push(Need {
+                let need = Need {
                     key: key.clone(),
                     denial: status,
                     item,
-                    group: if addressed { MATCHED } else { INDEPENDENT },
+                    group: matched_group(addressed),
                     order,
-                    disclose,
+                    disclose: server.may_disclose_zero(auth, check, &ranges),
                     addressed,
                     witness: false,
-                });
-                self.tasks.push(task);
+                };
+                let primary = primary_denial(&self.domain, method, checks);
+                let release = wildcard_release(method, item, addressed);
+                self.resolve_range(pattern, need, primary, release);
                 Ok(())
             }
             Address::Wildcard(pattern) if super::search_filter_check(method, check) => {
@@ -1447,25 +1468,18 @@ impl Pending {
         order: usize,
     ) {
         let status = super::check_denial(&self.domain, check);
-        if check.hidden.is_some()
-            && !super::supported(
-                &auth.rules,
-                &check.permission.key,
-                name,
-                &server.handlers.predicates,
-            )
-        {
+        if is_unsupported(server, auth, check, name) {
             self.explain(item, denied_group(check, addressed), order, &status);
             self.refuse(item);
             return;
         }
         let disclose = discloses_absence(server, auth, check, name);
         let group = denied_group(check, addressed);
-        let shared = matches!(place, Some(row) if *row == *name);
+        let shared = group == INDEPENDENT && is_place(place, name);
         let known = check.hidden.is_none();
         let kept = known && group == MATCHED && !disclose;
         self.explain_if(kept, item, UNDISCLOSED, order, &status);
-        let doubled = known && group == INDEPENDENT && shared;
+        let doubled = known && shared;
         self.explain_if(doubled, item, INDEPENDENT, order, &status);
         let need = Need {
             key: check.permission.key.clone(),
@@ -1474,21 +1488,36 @@ impl Pending {
             group,
             order,
             disclose,
-            addressed: group == MATCHED || (group == INDEPENDENT && shared),
+            addressed: group == MATCHED || shared,
             witness: false,
         };
         self.read_row(auth, name, need);
     }
 
+    /// One row must stand for the wildcard. Which one is not known yet.
+    fn resolve_range(
+        &mut self,
+        candidates: &Pattern,
+        need: Need,
+        primary: Status,
+        release: Release,
+    ) {
+        let kept = need.addressed && !need.disclose;
+        self.explain_if(kept, need.item, UNDISCLOSED, need.order, &need.denial);
+        let work = Obligation::Resolve {
+            key: need.key.clone(),
+            candidates: candidates.clone(),
+        };
+        let mut task = Task::new(work, primary);
+        task.release = release;
+        task.needs.push(need);
+        self.tasks.push(task);
+    }
+
     fn row_index(&mut self, name: &Name, denial: &Status) -> usize {
-        let mut i = 0;
-        while i < self.tasks.len() {
-            if let Obligation::Read(demand) = &self.tasks[i].work
-                && demand.target == *name
-            {
-                return i;
-            }
-            i += 1;
+        let i = first_reading(&self.tasks, name);
+        if i < self.tasks.len() {
+            return i;
         }
         let status = match &self.batch_denial {
             Some(batch) if !self.partial => batch.clone(),
@@ -1847,21 +1876,31 @@ impl Pending {
         if self.verdict.is_refused() {
             return !improves(&self.verdict, task);
         }
-        if let Obligation::Destination { item: Some(i), .. } = &task.work {
-            return self.statuses[*i].is_some();
+        if let Some(i) = created_item(task) {
+            return self.statuses[i].is_some();
         }
+        self.settles(task)
+    }
+
+    /// Whether every requirement that waits for this work is settled.
+    fn settles(&self, task: &Task) -> bool {
         if task.needs.is_empty() {
             return false;
         }
         for need in task.needs.iter() {
-            let Some(i) = need.item else {
-                return false;
-            };
-            if !is_denial(&self.statuses[i]) || self.verdicts[i].yields_to(need.group, need.order) {
+            if !self.is_settled(need) {
                 return false;
             }
         }
         true
+    }
+
+    /// Whether an item is denied already, for a cause that comes before this.
+    fn is_settled(&self, need: &Need) -> bool {
+        let Some(i) = need.item else {
+            return false;
+        };
+        is_denial(&self.statuses[i]) && !self.verdicts[i].yields_to(need.group, need.order)
     }
 
     fn awaiting_policy(&self) -> bool {
@@ -1876,24 +1915,52 @@ impl Pending {
 
     // No validation result may escape while a policy check is outstanding.
     fn preflight(&self) -> Result<(), Status> {
-        if self.cursor >= self.tasks.len()
-            && let Some(denial) = self.verdict.refusal()
-        {
+        if let Some(denial) = self.final_refusal() {
             return Err(denial.clone());
         }
-        if let Some(outer) = self.refuse_after
-            && self.cursor >= outer
-            && let Some(denial) = &self.batch_denial
-        {
+        if let Some(denial) = self.deferred_refusal() {
             return Err(denial.clone());
         }
         if self.awaiting_policy() {
             return Ok(());
         }
+        self.validate()
+    }
+
+    /// The operation's own refusal, once nothing is left that could precede it.
+    fn final_refusal(&self) -> Option<&Status> {
+        if self.cursor < self.tasks.len() {
+            return None;
+        }
+        self.verdict.refusal()
+    }
+
+    /// An atomic batch refuses for its items after its outer requirements.
+    fn deferred_refusal(&self) -> Option<&Status> {
+        let Some(outer) = self.refuse_after else {
+            return None;
+        };
+        if self.cursor < outer {
+            return None;
+        }
+        self.batch_denial.as_ref()
+    }
+
+    fn validate(&self) -> Result<(), Status> {
         if self.missing {
             return Err(Status::not_found(&self.domain));
         }
-        if self.partial && every_item_failed(&self.statuses) {
+        if self.partial {
+            return self.validate_items();
+        }
+        if self.invalid {
+            return Err(Status::invalid_argument(&self.domain));
+        }
+        first_failure(&self.statuses)
+    }
+
+    fn validate_items(&self) -> Result<(), Status> {
+        if every_item_failed(&self.statuses) {
             return Err(Status::all_failed(
                 &self.domain,
                 &self.all_failed,
@@ -1902,15 +1969,6 @@ impl Pending {
         }
         if self.invalid {
             return Err(Status::invalid_argument(&self.domain));
-        }
-        if !self.partial {
-            let mut i = 0;
-            while i < self.statuses.len() {
-                if let Some(error) = &self.statuses[i] {
-                    return Err(error.clone());
-                }
-                i += 1;
-            }
         }
         Ok(())
     }
@@ -1945,6 +2003,29 @@ fn discloses_absence(server: &Server, auth: &Authority, check: &Check, name: &Na
         return server.may_disclose_zero(auth, check, ranges);
     }
     server.may_report_missing(&auth.rules, check, name)
+}
+
+fn is_place(place: &Option<Name>, name: &Name) -> bool {
+    match place {
+        Some(row) => *row == *name,
+        None => false,
+    }
+}
+
+/// The group of a denial that one matched row would give.
+fn matched_group(addressed: bool) -> u8 {
+    if addressed { MATCHED } else { INDEPENDENT }
+}
+
+/// A hidden target is refused outright if no handler can evaluate its grants.
+fn is_unsupported(server: &Server, auth: &Authority, check: &Check, name: &Name) -> bool {
+    check.hidden.is_some()
+        && !super::supported(
+            &auth.rules,
+            &check.permission.key,
+            name,
+            &server.handlers.predicates,
+        )
 }
 
 /// Whether a hidden target has another parent than the name it was given.
@@ -2008,6 +2089,44 @@ fn improves(verdict: &Verdict, task: &Task) -> bool {
     false
 }
 
+fn is_missing(target: &Option<Address>) -> bool {
+    matches!(target, Some(Address::Missing(_)))
+}
+
+/// Whether a missing target is no failure. A flag of a custom method says
+/// nothing on its own. Its requirements do.
+fn allows_missing(method: &Method, plan: &Plan) -> bool {
+    if method.address.is_none() {
+        return super::declares_upsert(&plan.operation);
+    }
+    plan.allow_missing
+        && (method.is_standard(Standard::Update) || method.is_standard(Standard::Delete))
+}
+
+/// Where a row is read, or the number of tasks if none reads it.
+fn first_reading(tasks: &[Task], name: &Name) -> usize {
+    let mut i = 0;
+    while i < tasks.len() {
+        if reads_row(&tasks[i], name) {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The item whose new name this task looks up.
+fn created_item(task: &Task) -> Option<usize> {
+    match &task.work {
+        Obligation::Destination { item, .. } => *item,
+        _ => None,
+    }
+}
+
+fn is_independent(need: &Need) -> bool {
+    !need.addressed && need.group == INDEPENDENT
+}
+
 fn reads_row(task: &Task, name: &Name) -> bool {
     match &task.work {
         Obligation::Read(demand) => demand.target == *name,
@@ -2026,6 +2145,17 @@ fn wildcard_release(method: &Method, item: Option<usize>, addressed: bool) -> Re
     } else {
         Release::CheckOnly
     }
+}
+
+fn first_failure(statuses: &[Option<Status>]) -> Result<(), Status> {
+    let mut i = 0;
+    while i < statuses.len() {
+        if let Some(error) = &statuses[i] {
+            return Err(error.clone());
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 fn every_item_failed(statuses: &[Option<Status>]) -> bool {
