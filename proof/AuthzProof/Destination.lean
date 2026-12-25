@@ -112,8 +112,8 @@ def Remakes (src dst : request.Check) := Relation src dst .Relocate ∧ SamePlac
 def NamedDestination (p : Pending) (catalog : descriptor.Catalog) (src c : request.Check)
     (n : name.Name) (item : Option Std.Usize) : Update Pending → Prop :=
   Pick (Remakes src c)
-    (· = (.Ok (),if src.permission.class = .Delete
-      then WithEffect p (item.getD FirstSlot) (.DeleteAndCreate n n) else p)) <|
+    (Pick (src.permission.class = .Delete)
+      (· = (.Ok (),WithEffect p (item.getD FirstSlot) (.DeleteAndCreate n n))) (· = (.Ok (),p))) <|
   Pick (n.segments.val = []) (· = (.Ok (),p)) fun out =>
     ∃ id, n.segments.val.getLast? = some id ∧
     ∃ parent, Canonical parent ∧ parent.segments.val = Hierarchy.above n.segments.val ∧
@@ -131,7 +131,7 @@ theorem has_destination (catalog : descriptor.Catalog) (c : request.Check) :
     Tests (server.flow.has_destination catalog c) (CreationSite catalog c) := by
   obtain ⟨b,cls,isCls⟩ := is_class c.permission.class .Create
   obtain ⟨r,res,isRes⟩ := resource_target c.target
-  obtain ⟨_,o,look,rfl,only⟩ := resource_patterns catalog c.permission.resource_type
+  obtain ⟨o,_,look,rfl,only⟩ := resource_patterns catalog c.permission.resource_type
   unfold server.flow.has_destination CreationSite
   simp only [core.cmp.PartialEq.ne.trait_default,cls,bind_ok]
   cases b
@@ -142,22 +142,17 @@ theorem has_destination (catalog : descriptor.Catalog) (c : request.Check) :
     exact ⟨false,by simp [up],by simp [up]⟩
   cases place : c.address
   case Concrete n =>
-    have sites : (∃ m, request.Address.Concrete n = .Concrete m ∧
-        ∃ ps, Resources c.permission.resource_type catalog.resources.val (some ps) ∧
-          (ResourceTarget c.target ∨ HoldsChild ps.val m)) ↔
-        ∃ ps, o = some ps ∧ (ResourceTarget c.target ∨ HoldsChild ps.val n) := by
-      simp only [request.Address.Concrete.injEq,exists_eq_left',only,eq_comm]
     cases o with
     | none =>
-      refine ⟨false,?_,by simp [create,up,sites]⟩
-      cases t : c.target <;> simp_all [alloc.string.String.deref]
+      refine ⟨false,?_,by simp [only]⟩
+      cases t : c.target <;> simp_all [alloc.string.String.deref,alloc.string.String.as_str]
     | some ps =>
       obtain ⟨q,run,iff⟩ := holds_child ps n
       cases r
-      · refine ⟨q,?_,by simp [create,up,sites,iff,← isRes]⟩
-        cases t : c.target <;> simp_all [alloc.string.String.deref]
-      · refine ⟨true,?_,by simp [create,up,sites,isRes.mp rfl]⟩
-        cases t : c.target <;> simp_all [alloc.string.String.deref]
+      · refine ⟨q,?_,by simp [create,up,only,iff,← isRes]⟩
+        cases t : c.target <;> simp_all [alloc.string.String.deref,alloc.string.String.as_str]
+      · refine ⟨true,?_,by simp [create,up,only,isRes.mp rfl]⟩
+        cases t : c.target <;> simp_all [alloc.string.String.deref,alloc.string.String.as_str]
   all_goals
     refine ⟨false,?_,by simp⟩
     cases t : c.target <;> simp_all
@@ -192,7 +187,7 @@ private theorem site_from (catalog : descriptor.Catalog) (cs : Checks) (fuel : N
           Bool.false_eq_true,ite_false,inc]
       rw [iterate_step go]
       refine ih next lt (by dsimp [next];omega) (fun d mem => ?_)
-      rw [show next.val = i.val+1 from rfl,← List.take_concat_get' _ _ lt] at mem
+      rw [show next.val = i.val+1 from rfl,← List.take_append_getElem lt] at mem
       rcases List.mem_append.mp mem with old | new
       · exact earlier d old
       cases List.mem_singleton.mp new
@@ -210,7 +205,7 @@ theorem creation_check (catalog : descriptor.Catalog) (cs : Checks) :
 
 theorem remakes (src dst : request.Check) :
     Tests (server.flow.remakes src dst) (Remakes src dst) := by
-  obtain ⟨_,how,run,rfl,only⟩ := relation src dst
+  obtain ⟨how,_,run,rfl,only⟩ := relation src dst
   obtain ⟨b,at_,iff⟩ := same_place src.address dst.address
   unfold server.flow.remakes Remakes
   simp only [run,bind_ok,only]
@@ -250,52 +245,41 @@ theorem named_destination (p : Pending) (catalog : descriptor.Catalog) (src c : 
   unfold Pending.named_destination NamedDestination
   refine known same (pick_iff anew (fun _ => ?_) (fun _ => ?_))
   · obtain ⟨_,del,isDel⟩ := is_class src.permission.class .Delete
-    refine known del ?_
-    split
-    · rename_i yes
-      simp only [isDel.mp yes,ite_true,nameClone,slotOf,bind_ok,alloc.vec.Vec.index_mut_usize_eq,
-        alloc.vec.Vec.deref_eq,Slice.index_mut_usize_of_lt _ _ slot]
-      exact ret rfl
-    · rename_i no
-      rw [ite_eq_right (mt isDel.mpr no)]
-      exact ret rfl
-  refine known (nameSegments n) (known (empty n.segments) (pick_iff decide_eq_true_iff
+    refine known del (pick_iff isDel (fun _ => ?_) (fun _ => ret rfl))
+    simp only [nameClone,slotOf,bind_ok,alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,
+      Slice.index_mut_usize_of_lt _ _ slot]
+    exact ret rfl
+  refine known (nameSegments n) (known (Primitives.slice_is_empty_exact _) (pick_iff decide_eq_true_iff
     (fun _ => ret rfl) (fun ne => ?_)))
-  have pos : 1 ≤ n.segments.len.val := by
-    rw [Slice.len_val];exact List.length_pos_iff.mpr ne
-  let i : Std.Usize := ⟨n.segments.len.val-1,Nat.lt_of_le_of_lt (Nat.sub_le ..) n.segments.len.bound⟩
+  have pos : 1 ≤ (Slice.len n.segments).val := (Slice.len_val n.segments).symm ▸ List.length_pos_iff.mpr ne
+  let i : Std.Usize := ⟨(Slice.len n.segments).val-1,Nat.lt_of_le_of_lt (Nat.sub_le ..) (Slice.len n.segments).bound⟩
   have sub : Slice.len n.segments - (⟨1,by decide⟩ : Std.Usize) = Result.ok i := UScalar.sub_of_le _ _ pos
-  obtain ⟨id,read,last⟩ := last_segment (n := n) (i := i) (by
-    have := Slice.len_val n.segments
-    simp only [i];omega)
+  obtain ⟨id,read,last⟩ := last_segment (n := n) (i := i) ((Nat.sub_add_cancel pos).trans (Slice.len_val _))
   obtain ⟨parent,up,parentOk,above⟩ := NameBytes.parent_closed canonical
   have only : ∀ q, (Canonical q ∧ q.segments.val = Hierarchy.above n.segments.val) ↔ q = parent :=
     fun q => ⟨fun h => (NameBytes.components_equal h.1 parentOk).mp (h.2.trans above.symm),
       fun e => e ▸ ⟨parentOk,above⟩⟩
-  obtain ⟨_,how,run,rfl,isHow⟩ := relation src c
-  obtain ⟨_,diag,deny,rfl,isDiag⟩ := input.denial p.domain
+  obtain ⟨how,_,run,rfl,isHow⟩ := relation src c
+  obtain ⟨diag,_,deny,rfl,isDiag⟩ := input.denial p.domain
   refine known sub (known read (known run (known deny (known rfl (known up (known rfl ?_))))))
   exact (collision p catalog c.permission.resource_type parent id item diag how room).same
     (by intro; simp [last,only,isHow,isDiag,← and_assoc])
 
 theorem custom_destination (p : Pending) (catalog : descriptor.Catalog) {cs : Checks}
     (ne : cs.val ≠ []) (id : Str) (item : Option Std.Usize) (c : request.Check)
-    (site : CreationSite catalog c) (input : CheckInput c)
+    (input : CheckInput c) {n : name.Name} (place : c.address = .Concrete n)
     (slot : (item.getD FirstSlot).val < p.effects.val.length)
     (room : p.tasks.val.length+1 < UScalarTy.Usize.size) :
-    Gives Eq (match c.address with
-      | .Concrete name1 => do
-        let i ← server.action_check cs
-        let action ← Slice.index_usize cs i
-        let b ← descriptor.Target.is_resource c.target
-        if b then Pending.named_destination p catalog action c name1 item
-        else
-          let release ← server.flow.creation_release action c
-          let denial ← server.check_denial p.domain c
-          let s ← alloc.string.String.deref c.permission.resource_type
-          Pending.check_destination p catalog s name1 id item denial release
-      | _ => .ok (.Ok (),p)) (CustomDestination p catalog cs id item c) := by
-  obtain ⟨_,_,n,place,_⟩ := site
+    Gives Eq (do
+      let i ← server.action_check cs
+      let action ← Slice.index_usize cs i
+      let b ← descriptor.Target.is_resource c.target
+      if b then Pending.named_destination p catalog action c n item
+      else
+        let release ← server.flow.creation_release action c
+        let denial ← server.check_denial p.domain c
+        let s ← alloc.string.String.deref c.permission.resource_type
+        Pending.check_destination p catalog s n id item denial release) (CustomDestination p catalog cs id item c) := by
   obtain ⟨i,src,call,get,only⟩ := action ne
   obtain ⟨_,named,isNamed⟩ := resource_target c.target
   unfold CustomDestination
@@ -327,9 +311,11 @@ theorem destination (p : Pending) (catalog : descriptor.Catalog) (m : descriptor
           fun h => .inr ⟨site,h⟩⟩)
     | some i =>
       obtain ⟨c,read,first⟩ := site
+      obtain ⟨_,_,n,place,_⟩ := first.1
       refine known read ?_
-      exact (custom_destination p catalog (List.ne_nil_of_mem first.mem) id item c first.1
-        (inputs c first.mem) slot room).same (by
+      rw [place]
+      exact (custom_destination p catalog (List.ne_nil_of_mem first.mem) id item c
+        (inputs c first.mem) place slot room).same (by
           intro
           exact ⟨fun h => h.elim (fun ⟨_,other,hit⟩ => other.unique first ▸ hit)
             (fun ⟨no,_⟩ => (no _ first.mem first.1).elim),fun h => .inl ⟨c,first,h⟩⟩)
@@ -379,11 +365,9 @@ theorem Destination.keeps {a slots cost p catalog m target cs id item out}
     rcases h with ⟨c,first,n,at_,src,_,step⟩ | ⟨_,rfl⟩
     · have canonical := (inputs _ first.mem).name _ at_
       rcases step with ⟨_,step⟩ | ⟨_,_,_,_,_,check⟩
-      · rcases step with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,_,_,_,parentOk,_,_,_,_,_,check⟩⟩
-        · dsimp only
-          split
-          · exact ⟨wider,by simp [WithEffect],rfl⟩
-          · exact skip
+      · rcases step with ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,_,_,_,parentOk,_,_,_,_,_,check⟩⟩
+        · exact ⟨wider,by simp [WithEffect],rfl⟩
+        · exact skip
         · exact skip
         · exact (check.keeps queue slot parentOk).held
       · exact (check.keeps queue slot canonical).held

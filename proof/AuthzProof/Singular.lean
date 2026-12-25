@@ -144,7 +144,8 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
     cases found with
     | none => exact ret rfl
     | some ps =>
-      simp only [concrete_parents,textClone,patterns_copy,server.flow.Task.new,bind_ok,TaskFor]
+      simp only [concrete_parents,textClone,server.flow.Task.new,bind_ok,TaskFor]
+      refine known (patterns_copy ps) ?_
       refine bind_fact (append_result _ _ space) (fun tasks _ => ?_)
       cases m.server_streaming <;> simp only [base.push,bind_ok] <;> exact ret rfl
   | none =>

@@ -16,7 +16,7 @@ public import AuthzProof.PlanAddress
 open Aeneas.Bounded authz
 
 namespace AuthzProof.Binder
-open Gives
+open Gives Grants SchemaRules
 
 /-- The pattern names a child of this parent with this ID, within the limit. -/
 def ChildFits (p : domain.Pattern) (parent : name.Name) (id : Str) : Prop :=
@@ -50,7 +50,7 @@ theorem child_fits (p : domain.Pattern) (parent : name.Name) (id : Str) (canonic
     rcases canonical with ⟨root,_⟩ | ⟨_,_,_,_,few,_⟩
     · exact (shallow (by simp [root])).elim
     · exact (shallow few).elim
-  have two : ∃ d, depth + (⟨2,by decide⟩ : Std.Usize) = .ok d ∧ d.val = parent.segments.val.length + 2 :=
+  have two : ∃ d : Std.Usize, depth + (⟨2,by decide⟩ : Std.Usize) = Result.ok d ∧ d.val = parent.segments.val.length + 2 :=
     ⟨⟨depth.val+2,by have : (258 : Nat) < UScalarTy.Usize.size := by decide
                      omega⟩,UScalar.add_eq_ok_iff.mpr rfl,by simp [depthVal]⟩
   obtain ⟨d,add2,dVal⟩ := two
@@ -61,12 +61,12 @@ theorem child_fits (p : domain.Pattern) (parent : name.Name) (id : Str) (canonic
   unfold request.child_fits ChildFits
   rw [nameSegments,bind_ok]
   dsimp only
-  rw [show Slice.len parent.segments + (⟨2,by decide⟩ : Std.Usize) = .ok d from add2,bind_ok]
+  rw [show Slice.len parent.segments + (⟨2,by decide⟩ : Std.Usize) = Result.ok d from add2,bind_ok]
   by_cases len : p.atoms.val.length = parent.segments.val.length + 2
   case neg =>
     rw [ite_eq_left (count.mpr len)]
     exact ⟨false,rfl,by simp [len]⟩
-  rw [ite_eq_right (mt count.mp (not_not.mpr len)),reach,bind_ok]
+  rw [ite_eq_right (mt count.mp (fun ne => ne len)),reach,bind_ok]
   cases r
   · exact ⟨false,rfl,by simp [← isReach]⟩
   have reaches := isReach.mp rfl
@@ -78,7 +78,7 @@ theorem child_fits (p : domain.Pattern) (parent : name.Name) (id : Str) (canonic
     rw [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq];exact Slice.index_usize_of_lt _ _ lt
   have big : (200000 : Nat) < UScalarTy.Usize.size := by decide
   have idLen : id.bytes.len.val = id.bytes.val.length := Slice.len_val _
-  simp only [core.str.Str.len,bind_ok]
+  simp only [core.str.Str.len,bind_ok,ite_true]
   by_cases long : id.bytes.val.length > 65536
   · rw [ite_eq_left (show id.bytes.len > (⟨65536,by decide⟩ : Std.Usize) by change 65536 < _; omega)]
     refine ⟨false,rfl,⟨nofun,fun ⟨_,_,c,_,fits⟩ => ?_⟩⟩
@@ -92,8 +92,8 @@ theorem child_fits (p : domain.Pattern) (parent : name.Name) (id : Str) (canonic
         (spelling (parent.segments.val ++ [d,id])).length ≤ 65536) ↔
         (spelling (parent.segments.val ++ [c,id])).length ≤ 65536 := by
       simp only [atom,at_,Option.some.injEq,domain.Atom.Literal.injEq,exists_eq_left']
-    simp only [len,reaches,true_and,only,child_length,← path]
-    dsimp only
+    simp only [len,reaches,true_and,only]
+    rw [child_length,← path]
     simp only [alloc.string.String.len,core.str.Str.len,bind_ok]
     by_cases wide : c.bytes.val.length > 65536
     · rw [ite_eq_left (show c.bytes.len > (⟨65536,by decide⟩ : Std.Usize) by change 65536 < _; omega)]
@@ -108,7 +108,7 @@ theorem child_fits (p : domain.Pattern) (parent : name.Name) (id : Str) (canonic
       change 0 < depth.val ↔ _
       rw [depthVal];exact List.length_pos_iff
     by_cases top : parent.segments.val = []
-    · rw [ite_eq_right (mt under.mp (not_not.mpr top)),bind_ok]
+    · rw [ite_eq_right (mt under.mp (fun ne => ne top))]
       refine ⟨_,rfl,?_⟩
       rw [decide_eq_true_iff,ite_eq_left top]
       change _ + _ + _ + 1 ≤ 65536 ↔ _
@@ -141,8 +141,12 @@ private theorem declared_child (ty : Str) (parent : name.Name) (id : Str) (canon
       (∀ ps, Enforcement.Resources ty rs (some ps) → ∃ p ∈ ps.val, ChildFits p parent id) := by
   induction rs with
   | nil =>
-    refine ⟨true,SchemaRules.iterate_done rfl,?_⟩
-    simp [Enforcement.Resources,Scan.Lookup,Option.map_eq_some_iff,Scan.First]
+    change Tests (iterate (request.can_create_loop.body ty parent id) (0+1) ⟨[]⟩) _
+    refine ⟨true,iterate_done rfl,?_⟩
+    simp only [true_iff]
+    rintro ps ⟨_ | g,seen,eq⟩
+    · cases eq
+    · exact absurd (Scan.First.mem (P := fun x : descriptor.Resource => x.resource_type = ty) seen) (by simp)
   | cons r rs ih =>
     have equal : alloc.string.String.eq_str r.resource_type ty = .ok (decide (r.resource_type = ty)) :=
       textEquality _ _
@@ -153,22 +157,22 @@ private theorem declared_child (ty : Str) (parent : name.Name) (id : Str) (canon
       · rintro ⟨_ | g,seen,eq⟩
         · cases eq
         cases eq
-        rcases Scan.First.cons.mp seen with ⟨rfl,yes⟩ | ⟨no,later⟩
+        rcases (Scan.First.cons (P := fun x : descriptor.Resource => x.resource_type = ty)).mp seen with ⟨rfl,yes⟩ | ⟨no,later⟩
         · exact .inl ⟨yes,rfl⟩
         · exact .inr ⟨no,some g,later,rfl⟩
       · rintro (⟨yes,rfl⟩ | ⟨no,_ | g,seen,eq⟩)
-        · exact ⟨some r,Scan.First.cons.mpr (.inl ⟨rfl,yes⟩),rfl⟩
+        · exact ⟨some r,(Scan.First.cons (P := fun x : descriptor.Resource => x.resource_type = ty)).mpr (.inl ⟨rfl,yes⟩),rfl⟩
         · cases eq
-        · exact ⟨some g,Scan.First.cons.mpr (.inr ⟨no,seen⟩),eq⟩
+        · exact ⟨some g,(Scan.First.cons (P := fun x : descriptor.Resource => x.resource_type = ty)).mpr (.inr ⟨no,seen⟩),eq⟩
     by_cases yes : r.resource_type = ty
     · obtain ⟨b,run,iff⟩ := names_child r.patterns parent id canonical
-      refine ⟨b,SchemaRules.iterate_done ?_,iff.trans ?_⟩
+      refine ⟨b,iterate_done ?_,iff.trans ?_⟩
       · simp only [request.can_create_loop.body,core.slice.iter.IteratorSliceIter.next_cons,bind_ok,equal,
-          decide_eq_true yes,ite_true,descriptor.Resource.impl.patterns,run]
+          decide_eq_true yes,ite_true,descriptor.Resource.impl.patterns,alloc.vec.Vec.deref_eq,run]
       · simp only [view,pick_true yes,forall_eq']
     · have step : request.can_create_loop.body ty parent id ⟨r::rs⟩ = .ok (.cont ⟨rs⟩) := by
         simp [request.can_create_loop.body,core.slice.iter.IteratorSliceIter.next_cons,equal,yes]
-      rw [SchemaRules.iterate_step step]
+      rw [iterate_step step]
       exact ih.same (by simp only [view,pick_false yes])
 
 theorem can_create (c : descriptor.Catalog) (ty : Str) (target : Option request.Address) (id : Str)
@@ -223,10 +227,10 @@ theorem IdsChecked.unique {c ty old a b} (h : IdsChecked c ty old a) (k : IdsChe
   rw [h.rest,k.rest,items,invalid]
 
 private abbrev Fields := request.Plan → (alloc.vec.Vec request.Check) × (alloc.vec.Vec request.Item) × Str ×
-  (alloc.vec.Vec request.WriteSelection) × (Option request.Item) × (Option request.Address) ×
+  (alloc.vec.Vec request.WriteSelection) × (Option (alloc.vec.Vec Str)) × (Option request.Item) × (Option request.Address) ×
   (Option request.Check) × Bool × Bool × Bool × Bool
 
-private abbrev fields : Fields := fun p => (p.operation,p.items,p.chosen_id,p.writes,p.blank,p.target,p.parent,
+private abbrev fields : Fields := fun p => (p.operation,p.items,p.chosen_id,p.writes,p.batch_mask,p.blank,p.target,p.parent,
   p.partial,p.allow_missing,p.validate_only,p.invalid)
 
 /-- The items before `i` are checked, and the rest are as they were bound. -/
@@ -242,7 +246,7 @@ private theorem ids_from (c : descriptor.Catalog) (ty : Str) (old : request.Plan
     (real : ∀ x ∈ old.items.val, RealTarget x.address) (fuel : Nat) (now : request.Plan) (i : Std.Usize)
     (state : CheckedTo c ty old now i.val) (le : i.val ≤ old.items.val.length)
     (budget : old.items.val.length - i.val < fuel) :
-    ∃ out, SchemaRules.iterate (fun p : request.Plan × Std.Usize => request.check_chosen_ids_loop.body c ty p.1 p.2)
+    ∃ out, iterate (fun p : request.Plan × Std.Usize => request.check_chosen_ids_loop.body c ty p.1 p.2)
       fuel (now,i) = .ok (fields out) ∧ CheckedTo c ty old out old.items.val.length := by
   induction fuel generalizing now i with
   | zero => omega
@@ -250,7 +254,7 @@ private theorem ids_from (c : descriptor.Catalog) (ty : Str) (old : request.Plan
     by_cases lt : i.val < old.items.val.length
     case neg =>
       have stop : ¬ i < alloc.vec.Vec.len now.items := mt ShapeBound.below.mp (by rw [state.size];exact lt)
-      refine ⟨now,SchemaRules.iterate_done (by simp [request.check_chosen_ids_loop.body,stop]),?_⟩
+      refine ⟨now,iterate_done (by simp [request.check_chosen_ids_loop.body,stop]),?_⟩
       exact (show i.val = old.items.val.length by omega) ▸ state
     have here : i.val < now.items.val.length := state.size ▸ lt
     let x := old.items.val[i.val]
@@ -275,7 +279,7 @@ private theorem ids_from (c : descriptor.Catalog) (ty : Str) (old : request.Plan
         simp only [request.check_chosen_ids_loop.body,test,ite_true,alloc.vec.Vec.index_usize_eq,
           alloc.vec.Vec.deref_eq,Slice.index_usize_of_lt _ _ here,same,bind_ok,alloc.string.String.deref,
           alloc.string.String.as_str,run,inc]
-      rw [SchemaRules.iterate_step go]
+      rw [iterate_step go]
       refine ih now j ⟨state.rest,state.size,fun k lt' y h => ?_,fun k le' => state.ahead k (by
         change i.val+1 ≤ k at le';omega),state.invalid.trans ?_⟩ lt (by dsimp [j];omega)
       · rcases earlier lt' h with old' | ⟨rfl,rfl⟩
@@ -296,8 +300,8 @@ private theorem ids_from (c : descriptor.Catalog) (ty : Str) (old : request.Plan
         alloc.string.String.as_str,run,inc,Bool.false_eq_true,ite_false,alloc.vec.Vec.index_mut_usize_eq,
         Slice.index_mut_usize_of_lt _ _ here,next]
       cases now.partial <;> rfl
-    rw [SchemaRules.iterate_step go]
-    have items : next.items.val = now.items.val.set i.val {x with invalid := true} := rfl
+    rw [iterate_step go]
+    have items : next.items.val = now.items.val.set i.val {x with invalid := true} := by simp [next]
     refine ih next j ⟨?_,by rw [items,List.length_set];exact state.size,fun k lt' y h => ?_,fun k le' => ?_,?_⟩
       lt (by dsimp [j];omega)
     · simp only [next];rw [state.rest]
@@ -308,10 +312,10 @@ private theorem ids_from (c : descriptor.Catalog) (ty : Str) (old : request.Plan
       rw [items,List.getElem?_set_ne (by omega)];exact state.ahead k (by omega)
     · have now' := state.invalid
       simp only [next,part] at now' ⊢
-      cases old.partial
+      cases whole : old.partial
       · simp only [Bool.false_eq_true,ite_false,true_and,true_iff]
         exact .inr ⟨i.val,Nat.lt_succ_self _,x,atX,bad⟩
-      · simpa using now'
+      · simpa [whole] using now'
 
 theorem check_chosen_ids (c : descriptor.Catalog) (ty : Str) (old : request.Plan)
     (real : ∀ x ∈ old.items.val, RealTarget x.address) :

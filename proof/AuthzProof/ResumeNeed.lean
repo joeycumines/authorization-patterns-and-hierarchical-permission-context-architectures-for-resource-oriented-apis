@@ -15,7 +15,7 @@ def Upserts (p : Pending) (item : Option Std.Usize) : Prop :=
   | none => p.allow_missing = true
   | some i => ∃ plan, p.plan = some plan ∧
       Pick (∃ it, plan.items.val[i.val]? = some it ∧ it.address = none)
-        (fun _ => ∃ it, plan.items.val[i.val]? = some it ∧ DeclaresUpsert it.checks.val)
+        (fun _ => ∃ it, plan.items.val[i.val]? = some it ∧ DeclaresUpsert it.checks)
         (fun _ => ∃ write, plan.writes.val[i.val]? = some write ∧ write.upsert = true) ()
 
 private theorem not_write (k : server.ReadKind) :
@@ -62,7 +62,8 @@ theorem upserts (p : Pending) (item : Option Std.Usize) :
           obtain ⟨b, run, means⟩ := write
           exact ⟨b, by simpa [address, core.option.Option.is_none] using run, by
             simp [means, Pick, List.getElem?_eq_getElem here, address]⟩
-      · have stop : ¬ i < Vec.len plan.items := by change ¬ i.val < (Vec.len plan.items).val; simpa
+      · have stop : ¬ i < Vec.len plan.items := by
+          change ¬ i.val < (Vec.len plan.items).val; simpa using here
         obtain ⟨b, run, means⟩ := write
         refine ⟨b, by simpa [stop] using run, ?_⟩
         simp [means, Pick, List.getElem?_eq_none (Nat.le_of_not_gt here)]

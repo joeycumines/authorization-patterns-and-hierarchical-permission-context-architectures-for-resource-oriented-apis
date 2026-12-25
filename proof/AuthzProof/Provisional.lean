@@ -88,8 +88,8 @@ theorem item_effect (m : descriptor.Method) (it : request.Item) :
     settles this; otherwise the action does (§4.2 rule 9). -/
 def CreatesNamed (m : descriptor.Method) (act : request.Check) :=
   match m.address with
-  | some a => a.operation = .Create
-  | none => act.permission.class = .Create ∧ ResourceTarget act.target
+  | some a => a.operation = descriptor.Standard.Create
+  | none => act.permission.class = descriptor.AccessClass.Create ∧ ResourceTarget act.target
 
 theorem creates_named (m : descriptor.Method) (act : request.Check) :
     Tests (server.flow.creates_named m act) (CreatesNamed m act) := by
