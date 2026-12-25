@@ -26,11 +26,15 @@ theorem granted_within {c} {cs : List request.Check} {P : request.Check → Prop
 theorem policy_answered {domain id work denial E ready rest} (kind : work = .HandlerPolicy id ∨ work = .DeploymentPolicy id)
     (consumed : Consume Resumes E (.Ok (PolicyWork a domain work denial)) (.Ok (.Ready ready)) rest) : ∃ used, E = used ++ rest ∧ Evidence.Policy id a.revision true ∈ used := by
   obtain ⟨used, split, consumed⟩ := history_used consumed
-  obtain ⟨f, _, _, all⟩ := through consumed rfl
+  obtain ⟨f, _, final, all⟩ := through consumed ⟨nofun, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩ rfl
   refine ⟨used, split, ?_⟩
-  rcases all 0 _ (Nat.zero_le 0) rfl with ⟨q, _, _, skip⟩ | ⟨e, me, q, q', before, _, h⟩
-  · unfold Skippable at skip
-    rcases kind with rfl | rfl <;> exact (skip.1 rfl).elim
+  rcases all 0 _ (Nat.zero_le 0) rfl with ⟨q, before, after, skip⟩ | ⟨e, me, q, q', before, _, h⟩
+  · by_cases no : q.verdict.refused = true
+    · have reasoned := before.sound ⟨nofun, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
+      exact (final.granted ⟨after.refused no, after.caused none (reasoned.1 no)⟩).elim
+    · unfold Skippable at skip
+      rw [ite_eq_right no] at skip
+      rcases kind with rfl | rfl <;> exact (skip.1 rfl).elim
   · have revision : q.revision = a.revision := before.revision
     unfold AppliesFor at h
     rcases kind with rfl | rfl <;> cases e <;> dsimp only [TaskFor] at h
@@ -95,11 +99,14 @@ theorem released_call {call aliases out E ready rest} (answer : Answer Bound cal
       cases List.append_cancel_right (split.symm.trans split')
       have ⟨msg, reads, base, made, fin⟩ := binds
       refine ⟨used, split, msg, plan, reads, binds, some_, fun r mr given => ?_, ops, items, names⟩
-      obtain ⟨id, rfl⟩ := AdviceAgreed.final_shape fin
+      obtain ⟨id, finished, _, rfl, kept⟩ := AdviceAgreed.final_shape fin
       refine (PlanRequires.plan_requires made r mr given).mono (fun c w => ?_) fun _ i c w fine => ?_
       · exact granted_within (P := fun c => Granted s a m used c ∨ Gone s a m _ used ready c) ops w fun _ _ h => h
       · obtain ⟨it, at_, w⟩ := w
-        exact granted_within (P := Granted s a m used) (items i it at_ fine) w fun _ _ h => h
+        have lt := (List.getElem?_eq_some_iff.mp at_).1
+        have at' := List.getElem?_eq_getElem (l := finished.val) (i := i.val) (by rw [← kept.length_eq]; exact lt)
+        obtain ⟨_, e⟩ := PlanPairs.each_at kept at_ at'
+        exact granted_within (P := Granted s a m used) (fun k mk => items i _ at' fine k (by rw [e]; exact mk)) w fun _ _ h => h
 
 open Publication FromDescriptors Authorization in
 /-- **§4.3. No call is released without its permissions.** Install any descriptors and policy, pin any caller, send any bytes under any name, and
