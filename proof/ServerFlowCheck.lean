@@ -4,7 +4,7 @@ import Suite.Catalog
     cannot answer the second requirement. A failure there hides absence.
     The inputs to registration are the independent suite.proto constructor
     values checked separately by SuiteCatalogCheck. -/
-open Aeneas.Bounded authz server.flow
+open Aeneas.Bounded authz server.flow server.verdict
 namespace ServerFlow
 set_option Elab.async false
 set_option maxRecDepth 200000
@@ -79,27 +79,46 @@ def denyRight : server.Status :=
   ⟨.Single (.Denied
     t%"Permission 'widgets.compare' denied on resource 'companies/A/teams/C/widgets/w2' (or it might not exist)."
     compareKey t%"companies/A/teams/C/widgets/w2"),service,⟨[],by decide⟩⟩
-def plan : request.Plan :=
-  ⟨⟨[⟨Suite.inspectKey,.Resource t%"widget.name",inspect,left.path,false,.Concrete left⟩,
-      ⟨Suite.compareKey,.Resource t%"other",compareKey,right.path,false,.Concrete right⟩],by decide⟩,
-    ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,none,false,false,false,false⟩
+def plan : request.Plan := {
+  operation := ⟨[⟨Suite.inspectKey,.Resource t%"widget.name",inspect,left.path,false,.Concrete left,none⟩,
+      ⟨Suite.compareKey,.Resource t%"other",compareKey,right.path,false,.Concrete right,none⟩],by decide⟩
+  items := ⟨[],by decide⟩, chosen_id := t%"", writes := ⟨[],by decide⟩, batch_mask := none, blank := none, target := none, parent := none
+  «partial» := false, allow_missing := false, validate_only := false, invalid := false }
 def demand (n : name.Name) : server.point.Demand :=
   ⟨n,⟨[predicateName],by decide⟩,⟨[],by decide⟩⟩
+/-! §4.3 explains a refusal by the first of three groups: a requirement on the addressed field that keeps an
+    absence undisclosed, a requirement on another field, then one that the matched row fails. -/
+def undisclosed : Std.U8 := ⟨0,by decide⟩
+def independent : Std.U8 := ⟨1,by decide⟩
+def matched : Std.U8 := ⟨2,by decide⟩
+def undecided : Verdict := ⟨false,none⟩
+def cause (group : Std.U8) (order : Std.Usize) (denial : server.Status) : Option Cause := some ⟨group,order,denial⟩
+/-- What is left to do, with nothing required of a row. -/
+def job (work : server.Obligation) (denial : server.Status) (release : Release := .CheckOnly) : Task :=
+  { work, denial, needs := ⟨[],by decide⟩, release, reads := ⟨[],by decide⟩ }
 def task (n : name.Name) (diagnostic : server.Status) (key : Str) (visible : Bool)
     (order : Std.Usize) (addressed : Bool) : Task :=
-  ⟨.Read (demand n),diagnostic,⟨[⟨key,diagnostic,none,order,visible,addressed⟩],
-    by change 1 < UScalarTy.Usize.size; decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩
-def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending :=
-  ⟨revision,subject,service,⟨[],by decide⟩,rules,⟨[predicateName],by decide⟩,.FailClosed,some plan,
-    ⟨[task left denyLeft inspect visible ⟨0,by decide⟩ true,
-      task right denyRight compareKey visible ⟨1,by decide⟩ false],by change 2 < UScalarTy.Usize.size; decide⟩,
-    ⟨0,by decide⟩,⟨[.Read left],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,none,⟨0,by decide⟩,none,false,false,t%"",false,false,.Read,
-    none,⟨[],by decide⟩⟩
+  { job (.Read (demand n)) diagnostic with
+    needs := ⟨[{ key, denial := diagnostic, item := none, group := if addressed then matched else independent, order,
+                 disclose := visible, addressed, witness := false }],by change 1 < UScalarTy.Usize.size; decide⟩ }
+/-- Without a List permission the caller may not learn that the addressed row is absent, which is known at once. -/
+def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending := {
+  revision, subject, domain := service, alerts := ⟨[],by decide⟩, rules, predicates := ⟨[predicateName],by decide⟩
+  errors := .FailClosed, plan := some plan
+  tasks := ⟨[task left denyLeft inspect visible ⟨0,by decide⟩ true,
+      task right denyRight compareKey visible ⟨1,by decide⟩ false],by change 2 < UScalarTy.Usize.size; decide⟩
+  cursor := ⟨0,by decide⟩, effects := ⟨[.Read left],by decide⟩, statuses := ⟨[],by decide⟩
+  verdict := ⟨false,if visible then none else cause undisclosed ⟨0,by decide⟩ denyLeft⟩
+  verdicts := ⟨[],by decide⟩, batch_denial := none, outer := ⟨0,by decide⟩, refuse_after := none
+  missing := false, «partial» := false, all_failed := t%"", invalid := false, allow_missing := false, kind := .Read
+  parents := none, selected := ⟨[],by decide⟩ }
 def pointRead (rules : Slice policy.Rule) : server.point.PointRead :=
   ⟨demand left,denyLeft,revision,subject,rules,.FailClosed⟩
 def first := requestRows supplemented true
 def second : Pending := { first with cursor := ⟨1,by decide⟩ }
 def afterMiss : Pending := { second with missing := true }
+/-- The addressed row refuses the caller. The other field still decides which denial is told. -/
+def afterDenial : Pending := { second with verdict := ⟨true,cause matched ⟨0,by decide⟩ denyLeft⟩ }
 def alert : policy.Alert := ⟨t%"widgets.get",left,.PrivateRule⟩
 kernel_reduction pending_alerts : Pending.impl.alerts {first with alerts := ⟨[alert],by decide⟩} = .ok ⟨[alert],by decide⟩
 def absent : Evidence := .Row ⟨left,revision,.Absent⟩
@@ -126,11 +145,16 @@ def observations : Result (List Answer) := do
     ← Pending.resume first (.Row ⟨left,t%"r2",.Member (facts true)⟩),
     ← Pending.resume first (.Policy predicateName revision true),
     ← Pending.resume first (row left true),
-    ← Pending.resume second (row right true)]
+    ← Pending.resume second (row right true),
+    ← Pending.resume first (row left false),
+    ← Pending.resume afterDenial (row right true),
+    ← Pending.resume afterDenial (row right false),
+    ← Pending.resume afterDenial (.Row ⟨right,revision,.Absent⟩)]
 
 kernel_reduction resumes : observations = .ok [
   .Ok (.Pending afterMiss),.Err denyLeft,.Err denyRight,.Err late,.Err fault,.Err fault,.Err fault,
-  .Ok (.Pending second),.Ok ready]
+  .Ok (.Pending second),.Ok ready,
+  .Ok (.Pending afterDenial),.Err denyLeft,.Err denyRight,.Err denyRight]
 
 def refused := Step.require_ready (.Pending first)
 kernel_reduction not_ready : refused = .ok (.Err denyLeft)
@@ -159,12 +183,12 @@ def missingWrite : Pending :=
   { missingDelete with kind := .Write, effects := ⟨[.Write left],by decide⟩ }
 def admittedWrite : Pending :=
   { missingWrite with tasks :=
-    ⟨[⟨.Read ⟨left,⟨[],by decide⟩,⟨[],by decide⟩⟩,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by decide⟩ }
+    ⟨[job (.Read ⟨left,⟨[],by decide⟩,⟨[],by decide⟩⟩) denyLeft],by decide⟩ }
 def target : name.Name :=
   ⟨t%"companies/A/teams/C",⟨[t%"companies",t%"A",t%"teams",t%"C"],by decide⟩⟩
 def moving : Pending :=
   { missingDelete with allow_missing := false, tasks :=
-    ⟨[⟨.Destination target t%"w2" Suite.widgets none,denyRight,⟨[],by decide⟩,false,.Relocate,⟨[],by decide⟩⟩],by decide⟩ }
+    ⟨[job (.Destination target t%"w2" Suite.widgets none) denyRight .Relocate],by decide⟩ }
 def outcome (effect : server.Effect) (p : request.Plan) : Answer :=
   .Ok (.Ready ⟨⟨[effect],by change 1 < UScalarTy.Usize.size; decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,some p,⟨[],by decide⟩⟩)
 def transactions : Result (List Answer) := do
@@ -186,8 +210,8 @@ def partialBatch : Pending :=
   { first with
     «partial» := true, all_failed := t%"None of the requests succeeded.", statuses := ⟨[some denyLeft,none],by decide⟩,
     effects := ⟨[.Read left,.Read right],by decide⟩,
-    failed_at := ⟨[⟨0,by decide⟩,⟨18446744073709551615,by decide⟩],by decide⟩,
-    tasks := ⟨[⟨.PartialBatch,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by decide⟩ }
+    verdicts := ⟨[⟨true,cause matched ⟨0,by decide⟩ denyLeft⟩,undecided],by decide⟩,
+    tasks := ⟨[job .PartialBatch denyLeft],by decide⟩ }
 def failed : server.Status :=
   ⟨.AllFailed t%"None of the requests succeeded." ⟨[
     ⟨⟨0,by decide⟩,service,.Denied
@@ -213,7 +237,7 @@ kernel_reduction retain_indices : details = .ok ⟨[(⟨0,by decide⟩,denyLeft)
 def policyPending : Pending :=
   { first with
     effects := ⟨[.NoChange],by decide⟩,
-    tasks := ⟨[⟨.HandlerPolicy predicateName,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by decide⟩ }
+    tasks := ⟨[job (.HandlerPolicy predicateName) denyLeft],by decide⟩ }
 def policyOutcomes : Result (List Answer) := do
   return [
     ← Pending.resume policyPending (.Policy predicateName t%"r0" true),
@@ -224,7 +248,7 @@ kernel_reduction policy_evidence : policyOutcomes = .ok [
 
 /-! What a handler reads from a pending call before it fetches anything. -/
 def asks (work : server.Obligation) (rules : Slice policy.Rule) : Pending :=
-  { first with rules := rules, tasks := ⟨[⟨work,denyLeft,⟨[],by decide⟩,false,.CheckOnly,⟨[],by decide⟩⟩],by change 1 < UScalarTy.Usize.size; decide⟩ }
+  { first with rules := rules, tasks := ⟨[job work denyLeft],by change 1 < UScalarTy.Usize.size; decide⟩ }
 def faultyRule : policy.Rule := { rowRule ⟨4,by decide⟩ with may_error := true }
 def faulty : Slice policy.Rule := ⟨[faultyRule],by decide⟩
 def teamB : name.Name := ⟨t%"companies/A/teams/B",⟨[t%"companies",t%"A",t%"teams",t%"B"],by decide⟩⟩

@@ -134,7 +134,7 @@ kernel_reduction catalog_parts : listing = .ok ⟨t%"suite.v1.WidgetService",[(S
 
 /-! ## A bound request
 
-One item writes `display_name` under the batch's shared mask and may create its widget, so it
+One item writes `display_name` under the batch's shared mask, has no mask of its own, and may create its widget, so it
 needs the update and its guard on the widget, and create and the same guard on its team (§§4.3, 4.5). -/
 
 abbrev CheckParts := descriptor.Permission × descriptor.Target × request.Address × Str × Str × Bool
@@ -158,6 +158,7 @@ structure Bound where
   firstTarget : Option request.Address
   pastTarget : Option request.Address
   writes : List Write
+  batchMask : Option (Slice Str)
   validateOnly : Bool
   allowMissing : Bool
 def parts : Option (Slice request.Check) → Result (Option (List CheckParts))
@@ -181,6 +182,7 @@ def bind (rpc : Str) (body : Slice Std.U8) : Result (Option (core.result.Result 
         return ⟨← request.WriteSelection.impl.item w,← request.WriteSelection.impl.body w,← request.WriteSelection.impl.populated w,
           ← request.WriteSelection.impl.masks w,← request.WriteSelection.impl.upsert w,← request.WriteSelection.replaces w,
           ← request.WriteSelection.impl.fields w⟩
+      batchMask := ← request.Plan.impl.batch_mask p
       validateOnly := ← request.Plan.impl.validate_only p
       allowMissing := ← request.Plan.impl.allow_missing p })
 
@@ -200,7 +202,8 @@ kernel_reduction shared_mask : bind batchRpc shared = .ok (some (.Ok {
   past := none
   firstTarget := some (.Concrete widget)
   pastTarget := none
-  writes := [⟨some u(0),t%"requests[].widget",some (one t%"display_name"),one (one t%"display_name"),true,false,one (u(0),u(1))⟩]
+  writes := [⟨some u(0),t%"requests[].widget",some (one t%"display_name"),nil,true,false,one (u(0),u(1))⟩]
+  batchMask := some (one t%"display_name")
   validateOnly := false
   allowMissing := true }))
 
@@ -208,7 +211,7 @@ kernel_reduction shared_mask : bind batchRpc shared = .ok (some (.Ok {
 def getRpc := t%"suite.v1.WidgetService/GetWidget"
 def getPlan : Bound :=
   ⟨[(Suite.getKey,.Resource t%"name",.Concrete widget,named,t%"widgets.get",false)],
-    some (.Concrete widget),u(0),none,none,none,none,[],false,false⟩
+    some (.Concrete widget),u(0),none,none,none,none,[],none,false,false⟩
 kernel_reduction single_read : bind getRpc b%"\x0a\x1ecompanies/A/teams/B/widgets/w1" = .ok (some (.Ok getPlan))
 kernel_reduction truncated : bind getRpc b%"\x0a\x1fcompanies/A/teams/B/widgets/w1" = .ok (some (.Err .Malformed))
 
