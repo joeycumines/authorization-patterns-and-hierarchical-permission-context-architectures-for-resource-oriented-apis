@@ -89,7 +89,8 @@ structure Open (aliases : Slice alias.Alias) (w : List Str) (c r : alias.Resolut
   same : ∀ j : Nat, j ≠ i → c.segments.val[j]? = r.segments.val[j]?
   here : ∀ t, c.segments.val[i]? = some t → Segment t.bytes.val
   there : ∀ t, r.segments.val[i]? = some t → Segment t.bytes.val
-  kept : r.missing.val ≠ [] → r.known.val = c.segments.val ∧ r.open.val.map UScalar.val = [i]
+  lost : r.missing.val ≠ [] → r.open.val ≠ []
+  kept : r.open.val ≠ [] → r.known.val = c.segments.val ∧ r.open.val.map UScalar.val = [i]
 
 theorem canonical_last {n : name.Name} {xs : List Str} {s : Str} (h : Canonical n) (e : segs n = xs ++ [s]) : Segment s.bytes.val :=
   ((NameBytes.limits h).2.2.2 s (by change s ∈ segs n; rw [e]; exact List.mem_append_right _ List.mem_cons_self)).1
@@ -168,7 +169,7 @@ theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified
       have wide : xs.val.length = w.length + 1 := (lenX lev).trans (by simp)
       have seg : Segment s.bytes.val := canonical_last canon (ends hit).choose_spec
       refine .inr (.inr ⟨w.length, by rw [gap, wide]; rfl, fun j m => ?_, by simp, by rw [ex.1]; exact lenX lev, by rw [ey.segments]; change ys.val.length = _; rw [both]; exact lenX lev,
-        fun a m => long ▸ (all a m).1, fun j _ => by rw [ex.1, ey.segments]; change xs.val[j]? = ys.val[j]?; rw [both], fun q e => ?_, fun q e => ?_, fun _ => ⟨?_, ?_⟩⟩)
+        fun a m => long ▸ (all a m).1, fun j _ => by rw [ex.1, ey.segments]; change xs.val[j]? = ys.val[j]?; rw [both], fun q e => ?_, fun q e => ?_, fun _ e => ?_, fun _ => ⟨?_, ?_⟩⟩)
       · have lost := ey.missing
         rw [ite_eq_left st.theirs] at lost
         rw [show r'.missing.val.map UScalar.val = _ from lost, st.theirs] at m
@@ -176,6 +177,8 @@ theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified
         rw [List.mem_singleton.mp m, both, wide]; rfl
       · rw [ex.1] at e; cases (inside wide).symm.trans e; exact seg
       · rw [ey.segments] at e; change ys.val[_]? = _ at e; rw [both] at e; cases (inside wide).symm.trans e; exact seg
+      · have gap := ey.gap
+        rw [e] at gap; simp at gap
       · rw [ey.known, ex.1]; exact told
       · rw [show r'.open.val.map UScalar.val = _ from ey.gap, st.shown.2]
         change [ks.val.length - 1] = _
@@ -195,7 +198,7 @@ theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified
       rw [ite_eq_left st.theirs] at path
       have found : r'.missing.val = [] := by rw [ey.missing]; exact st.theirs
       refine .inr (.inr ⟨w.length, by rw [gap, wide]; rfl, fun j m => ?_, by simp, by rw [ex.1]; exact lenX lev, by rw [path.1]; exact deep.trans (by simp),
-        fun a m => Nat.le_of_eq ((all a m).1.trans long), fun j ne => ?_, fun q e => ?_, fun q e => ?_, fun lost => (lost found).elim⟩)
+        fun a m => Nat.le_of_eq ((all a m).1.trans long), fun j ne => ?_, fun q e => ?_, fun q e => ?_, fun lost => (lost found).elim, fun shut => ?_⟩)
       · rw [found] at m; cases m
       · rw [ex.1, path.1]; change xs.val[j]? = (segs m)[j]?
         rw [← written]
@@ -209,6 +212,14 @@ theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified
         exact canonical_last canon (ends hit).choose_spec
       · rw [path.1] at e
         exact ((NameBytes.limits (targets _ _ _ ma)).2.2.2 q (List.mem_of_getElem? e)).1
+      · have shown := ey.shows_
+        unfold PlanNames.Shows at shown
+        split at shown
+        · exact (shut (by rw [shown.2]; exact st.shown.2)).elim
+        · refine ⟨by rw [shown.1, ex.1]; exact told, ?_⟩
+          rw [shown.2, st.shown.2]
+          change [ks.val.length - 1] = _
+          rw [told, wide]; rfl
 
 theorem step_open (mirror : Mirrors hints aliases) {w : List Str} {s : Str} {c r c' r' : alias.Resolution} {xs ys kc ks : Vec Str} {i : Nat}
     (st : Open aliases w c r i) (hx : xs.val = c.segments.val ++ [s]) (hy : ys.val = r.segments.val ++ [s])
@@ -246,7 +257,7 @@ theorem step_open (mirror : Mirrors hints aliases) {w : List Str} {s : Str} {c r
   subst ec; subst er
   have g := grown (s := s) (st.lenC.trans st.lenR.symm) (i := i) (by rw [st.lenC]; exact hi)
   refine ⟨st.mine, st.theirs, by rw [List.length_append]; omega, lx.trans (by simp), ly.trans (by simp), st.shallow, fun j ne => ?_, fun t e => st.here t ?_, fun t e => st.there t ?_,
-    fun lost => ⟨by change ks.val = xs.val; rw [hk, hx, (st.kept lost).1], (st.kept lost).2⟩⟩
+    st.lost, fun lost => ⟨by change ks.val = xs.val; rw [hk, hx, (st.kept lost).1], (st.kept lost).2⟩⟩
   · change xs.val[j]? = ys.val[j]?; rw [hx, hy]; exact g.2.2 j (st.same j ne)
   · change xs.val[i]? = _ at e; rw [hx, g.1] at e; exact e
   · change ys.val[i]? = _ at e; rw [hy, g.2.1] at e; exact e
@@ -299,36 +310,42 @@ theorem resolved_weight {M : Nat} (big : ∀ n m v, alias.Alias.Resolved n m v �
 theorem mirrors_agree (mirror : Mirrors hints aliases) (targets : Targets (.Verified aliases)) {s : Str} {M : Nat}
     (big : ∀ n m v, alias.Alias.Resolved n m v ∈ aliases.val → weight (segs m) ≤ M) (room : s.bytes.val.length + M ≤ 65536) : Agreeing hints aliases s := by
   intro parts split _ c r hc hr known
-  have small : (spelling (Serves r).segments.val).length ≤ 65536 := by
-    have a : weight (Serves r).segments.val ≤ weight parts + M := by
-      unfold Serves; split; exacts [(resolved_weight big hr).1, (resolved_weight big hr).2]
-    have b := spelling_weight (Serves r).segments.val
-    have c : weight parts = s.bytes.val.length + 1 := by
-      rw [← split_weight s.bytes.val, ← split, List.map_map]; rfl
+  have weigh : weight parts = s.bytes.val.length + 1 := by
+    rw [← split_weight s.bytes.val, ← split, List.map_map]; rfl
+  have small {xs : List Str} (h : weight xs ≤ weight parts + M) : (spelling xs).length ≤ 65536 := by
+    have b := spelling_weight xs
     split at b <;> rename_i empty
     · rw [empty]; exact Nat.zero_le _
     · omega
+  obtain ⟨found, told⟩ := resolved_weight big hr
+  have found := small found
+  have told := small told
   rcases alike mirror targets hc hr with bad | same | ⟨i, op⟩
   · rw [known] at bad; cases bad
-  · rw [Serves.found same.theirs] at small ⊢
-    refine ⟨by rw [same.text], fun j _ => ⟨by rw [same.theirs]; simp, by rw [same.text]⟩, ?_, ?_, fun _ => small⟩ <;> intro i m <;> rw [same.mine] at m <;> cases m
-  · by_cases found : r.missing.val = []
-    case neg =>
-      obtain ⟨told, open_⟩ := op.kept found
-      have shut : r.open.val ≠ [] := by intro e; rw [e] at open_; cases open_
-      have goes : (Serves r).segments = r.known ∧ (Serves r).missing = r.open := by simp [Serves, shut, found]
-      rw [goes.1] at small
-      refine ⟨by rw [goes.1, told], fun j no => ?_, fun j m => ?_, fun j m => ?_, fun _ => goes.1 ▸ small⟩
-      · rw [goes.1, goes.2, told, open_, ← op.mine]; exact ⟨no, rfl⟩
-      · rw [op.mine] at m; cases List.mem_singleton.mp m; exact op.here
-      · rw [op.mine] at m; cases List.mem_singleton.mp m; rw [goes.1, told]; exact op.here
-    rw [Serves.found found] at small ⊢
-    refine ⟨op.lenC.trans op.lenR.symm, fun j no => ?_, fun j m => ?_, fun j m => ?_, fun _ => small⟩
-    · rw [op.mine] at no
-      have ne : j ≠ i := fun e => no (e ▸ List.mem_cons_self)
-      exact ⟨fun m => ne (op.theirs j m), op.same j ne⟩
+  · refine ⟨?_, fun shut => (shut same.shown.2).elim⟩
+    rw [Serves.found same.theirs]
+    refine ⟨by rw [same.text], fun j _ => ⟨by rw [same.theirs]; simp, by rw [same.text]⟩, ?_, ?_, fun _ => found⟩ <;> intro i m <;> rw [same.mine] at m <;> cases m
+  -- What the caller may know is what the client was told: the name with one segment open.
+  have veiled (shut : r.open.val ≠ []) : Keeps c (Veils r) := by
+    obtain ⟨as, open_⟩ := op.kept shut
+    unfold Veils
+    refine ⟨by rw [as], fun j no => ?_, fun j m => ?_, fun j m => ?_, fun _ => told⟩
+    · rw [as, open_, ← op.mine]; exact ⟨no, rfl⟩
     · rw [op.mine] at m; cases List.mem_singleton.mp m; exact op.here
-    · rw [op.mine] at m; cases List.mem_singleton.mp m; exact op.there
+    · rw [op.mine] at m; cases List.mem_singleton.mp m; rw [as]; exact op.here
+  refine ⟨?_, veiled⟩
+  by_cases miss : r.missing.val = []
+  case neg =>
+    have shut := op.lost miss
+    rw [show Serves r = Veils r by simp [Serves, shut, miss]]
+    exact veiled shut
+  rw [Serves.found miss]
+  refine ⟨op.lenC.trans op.lenR.symm, fun j no => ?_, fun j m => ?_, fun j m => ?_, fun _ => found⟩
+  · rw [op.mine] at no
+    have ne : j ≠ i := fun e => no (e ▸ List.mem_cons_self)
+    exact ⟨fun m => ne (op.theirs j m), op.same j ne⟩
+  · rw [op.mine] at m; cases List.mem_singleton.mp m; exact op.here
+  · rw [op.mine] at m; cases List.mem_singleton.mp m; exact op.there
 
 open AdviceAgreed Binder in
 /-- **A call's hints, made from its aliases, are consistent with them.** -/

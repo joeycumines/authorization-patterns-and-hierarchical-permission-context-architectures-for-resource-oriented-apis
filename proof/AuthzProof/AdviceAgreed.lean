@@ -39,7 +39,7 @@ theorem allowed_item {out} (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (a
   · exact (granted_open canon (all c first.mem) first.1).elim
   · rcases unbound with bad | ⟨c, mc, bad⟩
     · exact (named bad).elim
-    · have g := (all c mc).granted
+    · have g := (all c mc).1.granted
       unfold Granted at g; rw [show c.address = .Unbound from bad] at g; exact g.elim
   · exact ⟨fun ⟨_, _, _, bad⟩ => (by cases bad), fun _ => .inr ⟨missing, rfl⟩⟩
   · refine ⟨fun ⟨_, _, _, bad⟩ => (by cases bad), fun ok => ?_⟩
@@ -56,11 +56,11 @@ theorem refused_item {out c} (mc : c ∈ it.checks.val) (blocked : CheckBlocked 
 
 /-- An allowed item leaves no policy work and keeps its place. -/
 theorem allowed_schedule {i p out} (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ it.checks.val, Clears s m a c)
-    (h : ScheduleItem s a m i it p out) : out = .inl p := by
+    (h : ScheduleItem s a m i it p out) : ∃ q, out = .inl q ∧ Calm p q := by
   obtain ⟨_, _, ⟨_, u, run, eq⟩ | ⟨_, rfl⟩⟩ := h
-  · cases nothing_scheduled (fun c mc => cleared_settled _ canon (all c mc)) run
-    exact eq
-  · rfl
+  · obtain ⟨q, rfl, calm⟩ := nothing_scheduled canon all run
+    exact ⟨q, eq, calm⟩
+  · exact ⟨p, rfl, .refl p⟩
 end
 
 /-! ## Every item of a batch -/
@@ -94,20 +94,24 @@ theorem partial_statuses {out} (apart : b.partialMode = true) (h : BatchSetup.No
       obtain ⟨w, ⟨sts, same, each⟩, done⟩ := ih _ _ rest
       exact ⟨w, ⟨st :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, .cons law each⟩, done⟩
 
+/-- Nothing has been refused yet, for the call or for any item. -/
+def Unrefused (p : Pending) : Prop := ∀ item, (VerdictOf p item).refused = false
+
 /-- A batch decided as one passes whole when every item of it was allowed: nothing is denied and no policy work is left. -/
 theorem allowed_batch {out} (canon : ∀ r ∈ b.authority.rules.val, Canonical r.scope)
     (all : ∀ it ∈ b.plan.items.val, (∀ c ∈ it.checks.val, Clears b.server b.method b.authority c) ∧ ¬ Unnamed it)
     (h : BatchSetup.NonemptyBatch b out) :
     ∃ v : BatchSetup.Slots, (∃ sts, v.2.1.val = b.start.2.1.val ++ sts ∧ sts.length = b.plan.items.val.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧
-      BatchSetup.AfterScheduling b (true, b.frame v) out := by
+      (∃ n, v.2.2.val = b.start.2.2.val ++ List.replicate n ⟨false, none⟩) ∧ ∃ w, Calm (b.frame v) w ∧ BatchSetup.AfterScheduling b (true, w) out := by
   unfold BatchSetup.NonemptyBatch at h
   have calm {it st} (m : it ∈ b.plan.items.val) (law : ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key st) : ¬ IsDenial st := by
     exact (allowed_item canon (all it m).1 (all it m).2 law).1
   have screened : ∀ (its : List request.Item) n (v : BatchSetup.Slots), (∀ it ∈ its, it ∈ b.plan.items.val) → Pass b.Turn b.Finish n its v out →
-      ∃ w : BatchSetup.Slots, (∃ sts, w.2.1.val = v.2.1.val ++ sts ∧ sts.length = its.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧ BatchSetup.Finish b w out := by
+      ∃ w : BatchSetup.Slots, (∃ sts, w.2.1.val = v.2.1.val ++ sts ∧ sts.length = its.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧
+        (∃ n, w.2.2.val = v.2.2.val ++ List.replicate n ⟨false, none⟩) ∧ BatchSetup.Finish b w out := by
     intro its
     induction its with
-    | nil => intro n v _ h; cases h with | endAt h => exact ⟨v, ⟨[], by simp, rfl, by simp⟩, h⟩
+    | nil => intro n v _ h; cases h with | endAt h => exact ⟨v, ⟨[], by simp, rfl, by simp⟩, ⟨0, by simp⟩, h⟩
     | cons it its ih =>
       intro n v sub h
       have here := sub it List.mem_cons_self
@@ -117,28 +121,33 @@ theorem allowed_batch {out} (canon : ∀ r ∈ b.authority.rules.val, Canonical 
         · exact (calm here law bad).elim
         · cases bad
       | more _ turn rest =>
-        obtain ⟨st, law, ⟨_, bad⟩ | ⟨_, statuses, grew, _, _, _, _, _, _, eq⟩⟩ := turn
+        obtain ⟨st, law, ⟨_, bad⟩ | ⟨_, statuses, grew, verdicts, more, _, _, _, _, eq⟩⟩ := turn
         · cases bad
         cases eq
-        obtain ⟨w, ⟨sts, same, len, each⟩, done⟩ := ih _ _ (fun it m => sub it (List.mem_cons_of_mem _ m)) rest
-        refine ⟨w, ⟨st :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, by simp [len], fun x mx => ?_⟩, done⟩
+        obtain ⟨w, ⟨sts, same, len, each⟩, ⟨k, fresh⟩, done⟩ := ih _ _ (fun it m => sub it (List.mem_cons_of_mem _ m)) rest
+        refine ⟨w, ⟨st :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, by simp [len], fun x mx => ?_⟩,
+          ⟨k + 1, by rw [fresh]; change verdicts.val ++ _ = _; rw [more, List.replicate_succ]; simp⟩, done⟩
         rcases List.mem_cons.mp mx with rfl | mx
         · exact calm here law
         · exact each x mx
-  obtain ⟨v, statuses, result, scheduled, after⟩ := screened _ _ _ (fun _ m => m) h
-  have still : ∀ (its : List request.Item) n, (∀ it ∈ its, it ∈ b.plan.items.val) →
-      Pass (ScheduleItem b.server b.authority b.method) (fun q => (· = (true, q))) n its (b.frame v) result → result = (true, b.frame v) := by
+  obtain ⟨v, statuses, verdicts, result, scheduled, after⟩ := screened _ _ _ (fun _ m => m) h
+  have still : ∀ (its : List request.Item) n p, (∀ it ∈ its, it ∈ b.plan.items.val) →
+      Pass (ScheduleItem b.server b.authority b.method) (fun q => (· = (true, q))) n its p result → ∃ w, result = (true, w) ∧ Calm p w := by
     intro its
     induction its with
-    | nil => intro n _ h; cases h with | endAt h => exact h
+    | nil => intro n p _ h; cases h with | endAt h => exact ⟨p, h, .refl p⟩
     | cons it its ih =>
-      intro n sub h
+      intro n p sub h
       have clear := (all it (sub it List.mem_cons_self)).1
       cases h with
-      | stop _ turn => cases allowed_schedule (p := b.frame v) canon clear turn
-      | more _ turn rest => cases allowed_schedule (p := b.frame v) canon clear turn; exact ih _ (fun it m => sub it (List.mem_cons_of_mem _ m)) rest
-  cases still _ _ (fun _ m => m) scheduled
-  exact ⟨v, statuses, after⟩
+      | stop _ turn => obtain ⟨_, bad, _⟩ := allowed_schedule canon clear turn; cases bad
+      | more _ turn rest =>
+        obtain ⟨q, e, calm⟩ := allowed_schedule canon clear turn
+        cases e
+        obtain ⟨w, e, more⟩ := ih _ _ (fun it m => sub it (List.mem_cons_of_mem _ m)) rest
+        exact ⟨w, e, calm.trans more⟩
+  obtain ⟨w, rfl, calm⟩ := still _ _ _ (fun _ m => m) scheduled
+  exact ⟨v, statuses, verdicts, w, calm, after⟩
 
 /-- A batch decided as one is refused when any item of it was: the refusal waits only for the call's own checks. -/
 theorem refused_batch {out it c} (whole : b.partialMode = false) (mi : it ∈ b.plan.items.val) (mc : c ∈ it.checks.val)
@@ -168,7 +177,7 @@ end
 /-! ## From the client's checks to the server's -/
 
 open PlanPairs (Alike Slots Paired Speaks)
-open AliasViews (Near Agreeing Wider Fit)
+open AliasViews (Near Over Agreeing Wider Fit Direct)
 
 theorem fit_stands {q : domain.Pattern} (h : Fit q) : ∃ n, Stands q n := by
   by_cases empty : q.atoms.val = []
@@ -186,27 +195,25 @@ theorem throughout_narrow {b key r q} (w : Wider r q) (h : Throughout b key r) :
 section
 variable {m : descriptor.Method} {c k : request.Check}
 
-theorem shorthand_alike (al : Alike Near c k) : Shorthand m c ↔ Shorthand m k := by
-  unfold Shorthand; rw [al.permission, al.target]
-
-/-- **A check the client was allowed clears the server's check of the same place.** -/
-theorem cleared_across {b : Basis} {credential} (al : Alike Near c k) (g : Granted b c) (direct : Direct m c)
+/-- What the client was allowed clears whatever its own address covers. -/
+theorem cleared_over {b : Basis} {credential} (perm : c.permission = k.permission) (target : c.target = k.target) (supplied : c.supplied = k.supplied)
+    (over : Over c.supplied c.address k.address) (g : Granted b c) (direct : Direct m c)
     (within : Selectors.Permits credential c.permission) : Cleared b.rules b.boundaries credential m k := by
-  obtain ⟨cover, shows_⟩ := al.address
-  have key := al.permission
+  obtain ⟨cover, shows_⟩ := over
+  have short : Shorthand m c ↔ Shorthand m k := by unfold Shorthand; rw [perm, target]
   have wild (e : ∃ q, k.address = .Wildcard q) : ¬ Shorthand m k := by
     obtain ⟨q, e⟩ := e
-    rw [← shorthand_alike al]
+    rw [← short]
     unfold AliasViews.Covers at cover
     unfold Granted at g
     cases a : c.address <;> rw [a] at g cover <;> dsimp only at g cover
     · rw [cover] at e; cases e
     · exact direct.wildcard _ a
     · exact fun short => direct.missing _ a ⟨short, by have := shows_ _ a q e; exact this⟩
-  refine ⟨?_, ⟨fun q e => wild ⟨q, e⟩, fun qs e both => ?_⟩, fun q e => ?_, fun qs e => ?_, key ▸ within⟩
+  refine ⟨?_, ⟨fun q e => wild ⟨q, e⟩, fun qs e both => ?_⟩, fun q e => ?_, fun qs e => ?_, perm ▸ within⟩
   · unfold Granted at g ⊢
     unfold AliasViews.Covers at cover
-    rw [← key]
+    rw [← perm]
     cases a : c.address <;> rw [a] at g cover <;> dsimp only at g cover
     · rw [cover]; exact g
     · obtain ⟨q', e, wide, _⟩ := cover; rw [e]; exact throughout_narrow wide g
@@ -219,8 +226,8 @@ theorem cleared_across {b : Basis} {credential} (al : Alike Near c k) (g : Grant
     cases a : c.address <;> rw [a] at g cover <;> dsimp only at g cover
     · rw [cover] at e; cases e
     · obtain ⟨_, e', _⟩ := cover; rw [e'] at e; cases e
-    · refine direct.missing _ a ⟨(shorthand_alike al).mpr both.1, ?_⟩
-      unfold Dashed; rw [al.supplied]; exact both.2
+    · refine direct.missing _ a ⟨short.mpr both.1, ?_⟩
+      unfold Dashed; rw [supplied]; exact both.2
   · unfold AliasViews.Covers at cover
     unfold Granted at g
     cases a : c.address <;> rw [a] at g cover <;> dsimp only at g cover
@@ -234,18 +241,35 @@ theorem cleared_across {b : Basis} {credential} (al : Alike Near c k) (g : Grant
     · obtain ⟨_, e', _⟩ := cover; rw [e'] at e; cases e
     · rw [e] at cover; exact ⟨cover.1, fun q mq => fit_stands (cover.2 q mq).2⟩
 
-/-- **A check the client was refused is refused at the server's check of the same place.** -/
-theorem refused_across {b : Basis} (al : Alike Near c k) (r : AdviceTruth.Refused b c) (direct : Direct m c) : AdviceTruth.Refused b k ∧ Direct m k := by
-  obtain ⟨cover, _⟩ := al.address
+/-- **A check the client was allowed clears the server's check of the same place**, and what is left of it where the
+    caller may not learn that the name led there. -/
+theorem cleared_across {s : server.Server} {a : server.Authority} (al : Alike Near c k) (g : Granted (Of s a) c) (direct : Direct m c)
+    (within : Selectors.Permits a.credential c.permission) : Clears s m a k :=
+  ⟨cleared_over al.permission al.target al.supplied al.address.1 g direct within, fun v e =>
+    ⟨(al.address.2 v e).1, cleared_over (k := {k with address := v, hidden := none}) al.permission al.target al.supplied (al.address.2 v e).2 g direct within⟩⟩
+
+/-- **A check the client was refused is refused at the server's check of the same place**, even where the caller may not
+    learn that the name led there. -/
+theorem refused_across {b : Basis} (al : Alike Near c k) (r : AdviceTruth.Refused b c) (direct : Direct m c) :
+    AdviceTruth.Refused b (Unseen k) ∧ Direct m (Unseen k) := by
+  have cover : AliasViews.Covers c.address (Absent k) := by
+    unfold Absent
+    cases e : k.hidden with
+    | none => exact al.address.1.1
+    | some v => exact (al.address.2 v e).2.1
+  have short : Shorthand m c ↔ Shorthand m (Unseen k) := by unfold Shorthand; rw [al.permission, al.target]
   unfold AdviceTruth.Refused at r ⊢
   unfold AliasViews.Covers at cover
+  dsimp only
   rw [← al.permission]
   cases a : c.address <;> rw [a] at r cover <;> dsimp only at r cover
-  · rw [cover]; exact ⟨r, ⟨fun _ e => (by rw [cover] at e; cases e), fun _ e => (by rw [cover] at e; cases e)⟩⟩
+  · have off {x} (e : Absent k = x) (ne : ∀ n, x ≠ .Concrete n) : False := ne _ (e.symm.trans cover)
+    rw [cover]; exact ⟨r, ⟨fun _ e => (off e nofun).elim, fun _ e => (off e nofun).elim⟩⟩
   · obtain ⟨q', e, _, back, _⟩ := cover
     obtain ⟨n, real, small, v⟩ := r
+    have off {qs} (e' : Absent k = .Missing qs) : False := by rw [e] at e'; cases e'
     rw [e]
-    exact ⟨⟨n, back.realizes real, small, v⟩, ⟨fun _ _ short => direct.wildcard _ a ((shorthand_alike al).mpr short), fun _ e' => by rw [e] at e'; cases e'⟩⟩
+    exact ⟨⟨n, back.realizes real, small, v⟩, ⟨fun _ _ s => direct.wildcard _ a (short.mpr s), fun _ e' => (off e').elim⟩⟩
 end
 
 /-! ## The two plans of one call -/
@@ -264,13 +288,25 @@ theorem reads_one {cat : descriptor.Catalog} [NameTables.Indexed cat.schema] {d 
   · exact Option.some.inj ((Binder.binary cat.schema d call.body).unique (a := some x) (b := some y) hx hy)
   · exact Option.some.inj ((json_exact cat.schema d call.body).unique (a := some x) (b := some y) hx hy)
 
-theorem final_shape {cat : descriptor.Catalog} {d msg base p} (h : Finalized RootText cat d msg base p) : ∃ id, p = { base with chosen_id := id } := by
+/-- Finishing a plan fills in the ID a create chose, and marks what no server could make. It asks nothing else. -/
+theorem final_shape {cat : descriptor.Catalog} {d msg base p} (h : Finalized RootText cat d msg base p) :
+    ∃ id items bad, p = { base with chosen_id := id, items := items, invalid := bad } ∧
+      List.Forall₂ (fun (x y : request.Item) => ∃ bad, y = { x with invalid := bad }) base.items.val items.val := by
+  have still : List.Forall₂ (fun (x y : request.Item) => ∃ bad, y = { x with invalid := bad }) base.items.val base.items.val :=
+    List.forall₂_same.mpr fun x _ => ⟨x.invalid, rfl⟩
   unfold Finalized at h
   split at h
-  · exact ⟨base.chosen_id, h⟩
-  · rcases h with ⟨_, id, _, e⟩ | ⟨_, e⟩
-    · exact ⟨id, e⟩
-    · exact ⟨base.chosen_id, e⟩
+  · exact ⟨base.chosen_id, base.items, base.invalid, h, still⟩
+  rcases h with ⟨_, checked⟩ | ⟨_, ⟨_, id, _, ⟨_, e⟩ | ⟨_, e⟩⟩ | ⟨_, e⟩⟩
+  · refine ⟨base.chosen_id, p.items, p.invalid, checked.rest, PlanPairs.each_of checked.size.symm fun i x y hx hy => ?_⟩
+    obtain ⟨z, hz, one⟩ := checked.items i x hx
+    cases hy.symm.trans hz
+    rcases one with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+    · exact ⟨true, rfl⟩
+  · exact ⟨id, base.items, base.invalid, e, still⟩
+  · exact ⟨id, base.items, true, e, still⟩
+  · exact ⟨base.chosen_id, base.items, base.invalid, e, still⟩
 
 /-- Two views of one body ask the same questions. -/
 theorem bodies_pair {N Spoken A B} (views : PlanPairs.Views N Spoken A B) {cat : descriptor.Catalog} (known : Described cat) {d} (mem : d ∈ cat.methods.val) {call p q}
@@ -282,9 +318,18 @@ theorem bodies_pair {N Spoken A B} (views : PlanPairs.Views N Spoken A B) {cat :
   cases reads_one reads reads'
   obtain ⟨_, _, _, _, _, desc⟩ := known.read
   have pair := PlanPairs.plan_pair views (speaks msg reads) ((catalog_facts desc).2.2.2.methods d mem) made made'
-  obtain ⟨_, rfl⟩ := final_shape fin
-  obtain ⟨_, rfl⟩ := final_shape fin'
-  exact ⟨pair.operation, pair.items, pair.blank, pair.apart, pair.missing, pair.dry⟩
+  obtain ⟨_, _, _, rfl, left⟩ := final_shape fin
+  obtain ⟨_, _, _, rfl, right⟩ := final_shape fin'
+  have items : PlanPairs.Slots N _ _ := PlanPairs.each_of (left.length_eq.symm.trans (pair.items.length_eq.trans right.length_eq)) fun i u v hu hv => by
+    have iu := (List.getElem?_eq_some_iff.mp hu).1
+    have iv := (List.getElem?_eq_some_iff.mp hv).1
+    have hx := List.getElem?_eq_getElem (l := base.items.val) (i := i) (by rw [left.length_eq]; exact iu)
+    have hy := List.getElem?_eq_getElem (l := base'.items.val) (i := i) (by rw [right.length_eq]; exact iv)
+    obtain ⟨_, rfl⟩ := PlanPairs.each_at left hx hu
+    obtain ⟨_, rfl⟩ := PlanPairs.each_at right hy hv
+    have slot := PlanPairs.each_at pair.items hx hy
+    exact ⟨slot.checks, slot.address⟩
+  exact ⟨pair.operation, items, pair.target, pair.blank, pair.apart, pair.missing, pair.dry⟩
 
 theorem speaks_text {cat : descriptor.Catalog} [NameTables.Indexed cat.schema] {d call msg} (reads : ReadsBody JsonBody cat.schema d call msg) : Speaks (fun s => Utf8Valid s.bytes.val) msg d := by
   have sound := sound_readable (reads_body_sound (fun _ _ r => json_sound r) reads)
@@ -298,10 +343,21 @@ theorem hinted_judged {cat : descriptor.Catalog} (known : Described cat) {call h
     let b := agree m mem rpc msg reads
     ⟨fun p s t => ⟨a.text p s t, b.text p s t⟩, fun e f i p vs v s ms => ⟨a.item e f i p vs v s ms, b.item e f i p vs v s ms⟩⟩) x y
 
+/-- With no aliases there is nothing to hide. -/
+theorem nothing_hidden {parts r} (h : PlanNames.Resolved (.Verified (Vec.new alias.Alias)) parts r) : r.open.val = [] := by
+  induction h with
+  | initial => rfl
+  | next _ _ _ step ih =>
+    rcases AliasViews.step_effect step with same | ⟨a, ma, _⟩
+    · rw [same]; exact ih
+    · cases ma
+
 /-- With no hints and no aliases there is nothing to disagree about. -/
 theorem nothing_disagrees (s : Str) : Agreeing (Vec.new _) (Vec.new _) s := fun parts _ _ c r hc hr _ => by
   obtain ⟨a, b, _⟩ := AliasViews.resolved_plain (aliases := .Advisory (Vec.new _)) rfl hc
   obtain ⟨a', b', _⟩ := AliasViews.resolved_plain (aliases := .Verified (Vec.new _)) rfl hr
+  refine ⟨?_, fun shut => (shut (nothing_hidden hr)).elim⟩
+  rw [AliasViews.Serves.found b']
   refine ⟨by rw [a, a'], fun i _ => ⟨by rw [b']; simp, by rw [a, a']⟩, ?_, ?_, fun no => (no b).elim⟩ <;> intro i m <;> rw [b] at m <;> cases m
 
 theorem plain_judged {cat : descriptor.Catalog} (known : Described cat) (call : request.Call) : Judged cat call Hintless.Plainly (Vec.new _) := fun m mem rpc p q x y =>
@@ -316,12 +372,12 @@ theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem :
     (x : FullBodyUnder JsonBody cat m call Hintless.Plainly (some p)) (y : FullBody JsonBody cat m call (Vec.new _) (some q)) :
     p = q ∧ ∀ it ∈ p.items.val, Known it := by
   have := known.indexed
-  have plain : PlanPairs.Views (fun _ v _ => AliasViews.Direct v) (fun s => Utf8Valid s.bytes.val) Hintless.Plainly Hintless.Plainly := by
-    refine ⟨fun _ => trivial, fun _ => trivial, fun b small s _ x _ hx _ v _ tv _ => ?_⟩
+  have plain : PlanPairs.Views (fun _ v _ _ => Direct v) (fun s => Utf8Valid s.bytes.val) Hintless.Plainly Hintless.Plainly := by
+    refine ⟨fun _ => trivial, fun _ _ _ => trivial, fun b small s _ x _ hx _ v _ _ tv _ _ => ?_⟩
     change RequestAddress.ResolvedName b s.bytes.val _ x at hx
     unfold RequestAddress.ResolvedName at hx
     rw [ite_eq_left (.inl rfl)] at hx
-    exact AliasViews.targeted_direct (AliasViews.located_direct small hx.2) tv
+    exact AliasViews.targeted_direct (AliasViews.located_direct small hx.2.2) tv
   have pair := bodies_pair plain known mem (fun _ => speaks_text) x x
   have one : p = q := by
     obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
@@ -336,7 +392,7 @@ theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem :
     rw [e] at near
     split at near
     · rename_i bad _; cases bad
-    · rename_i a _ ea _; cases ea; exact near.choose_spec
+    · rename_i a _ ea _; cases ea; obtain ⟨_, _, near⟩ := near; exact near
     · exact near
 
 /-! ## The whole call -/
@@ -362,7 +418,7 @@ theorem permitted_cleared {cs ks : List request.Check} (same : Unchanged world c
   have granted := proves_here same proof
   intro k mk
   obtain ⟨x, mx, al⟩ := rel k mk
-  exact cleared_across (b := Of s a) al (granted x mx) (within x mx).2.1 (within x mx).1
+  exact cleared_across al (granted x mx) (within x mx).2.1 (within x mx).1
 
 theorem rejected_blocked {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ x ∈ cs, ∃ k ∈ ks, Alike Near x k)
     (h : Rejected world c m cs) : ∃ k ∈ ks, ∀ item, CheckBlocked s m a item k := by
@@ -406,7 +462,7 @@ theorem named_across {it jt : request.Item} (slot : PlanPairs.Slot Near it jt) (
   · rename_i bad; cases bad
   · rename_i v w ev ew
     cases ew
-    obtain ⟨_, cover, _⟩ := near
+    obtain ⟨_, _, ⟨cover, _⟩, _⟩ := near
     unfold AliasViews.Covers at cover
     cases v <;> first
       | exact named ev
@@ -449,8 +505,8 @@ theorem same_call {out} (known : Described c.catalog) (same : c.catalog = s.stor
 theorem apart_partial (bound : FullBodyUnder JsonBody c.catalog m call under (some p)) : AdviceOffer.Apart m p ↔ Enforcement.IsPartial m p := by
   obtain ⟨msg, _, base, made, fin⟩ := bound
   have flag : p.partial = true ↔ Binder.IsPartial m msg := by
-    obtain ⟨_, _, _, _, _, _, _, _, part, _, _, _, _, _, _, _, _, _, _, _, _, _, _, selected, _, _, rfl⟩ := made
-    obtain ⟨_, rfl⟩ := final_shape fin
+    obtain ⟨_, _, _, _, _, _, _, _, part, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, selected, _, _, rfl⟩ := made
+    obtain ⟨_, _, _, rfl, _⟩ := final_shape fin
     exact selected
   unfold AdviceOffer.Apart Enforcement.IsPartial
   rw [flag]
@@ -462,14 +518,15 @@ theorem apart_partial (bound : FullBodyUnder JsonBody c.catalog m call under (so
 theorem apart_across (pair : Paired Near p q) : AdviceOffer.Apart m p ↔ AdviceOffer.Apart m q := by
   unfold AdviceOffer.Apart; rw [pair.apart]
 
-/-- What the server's work looks like once the whole call was allowed: no policy question is open.
+/-- What the server's work looks like once the whole call was allowed: no policy question is open and nothing is refused.
     `p` is the client's plan of the call and `q` the server's. -/
 structure Unhindered (s : server.Server) (a : server.Authority) (m : descriptor.Method) (p q : request.Plan) (work : Pending) (out : Reply) : Prop where
   idle : work.tasks.val = []
+  free : Unrefused work
   valid : work.invalid = true ↔ IsMalformed q
   goes : AfterOuter s a m q work out
-  batch : q.items.val ≠ [] → (∀ it ∈ p.items.val, Known it) → ∀ r, Batch work s a m q r → ∃ (b : BatchSetup) (v : BatchSetup.Slots), b.plan = q ∧
-    v.2.1.val.length = q.items.val.length ∧ (∀ st ∈ v.2.1.val, ¬ IsDenial st) ∧ (b.frame v).tasks.val = [] ∧ b.AfterScheduling (true, b.frame v) r
+  batch : q.items.val ≠ [] → (∀ it ∈ p.items.val, Known it) → ∀ r, Batch work s a m q r → ∃ (b : BatchSetup) (w : Pending), b.plan = q ∧
+    w.statuses.val.length = q.items.val.length ∧ (∀ st ∈ w.statuses.val, ¬ IsDenial st) ∧ w.tasks.val = [] ∧ Unrefused w ∧ b.AfterScheduling (true, w) r
 
 /-- **An allowed call is one the server lets through.** From the same bytes it finds no check to
     refuse and none left to ask the policy, and turns to the effects. -/
@@ -490,17 +547,31 @@ theorem allowed_answer {out} (known : Described c.catalog) (same : Unchanged wor
       obtain ⟨k, mk, _⟩ := (all_across pair).1 x mx
       unfold AllChecks at mk; rw [none_, items] at mk; cases mk
     · exact .inl (.inl items)
-  obtain ⟨k, _, invalid, bad, allow, _, idle, goes⟩ := allowed_prepare canon enough (fun c mc => clear c (List.mem_append_left _ mc)) prep
-  refine ⟨_, idle, bad, goes, ?_⟩
+  obtain ⟨k, _, invalid, bad, allow, _, idle, work, calm, goes⟩ := allowed_prepare canon enough (fun c mc => clear c (List.mem_append_left _ mc)) prep
+  have idle : work.tasks.val = [] := by rw [calm.tasks]; exact idle
+  have start : Unrefused (Outer s a k invalid allow) := fun item => by cases item <;> rfl
+  have free : Unrefused work := fun item => (calm.refused item).trans (start item)
+  have none_ : work.statuses.val = [] := by rw [calm.statuses start]; rfl
+  have fresh : work.verdicts.val = [] := List.eq_nil_of_length_eq_zero calm.judged.verdicts
+  refine ⟨work, idle, free, by rw [calm.invalid]; exact bad, goes, ?_⟩
   intro items told r batch
-  obtain ⟨key, _, denial, _, mode, _, region, _, ⟨none_, _⟩ | ⟨_, pass⟩⟩ := batch
-  · exact (items none_).elim
+  obtain ⟨key, _, denial, _, mode, _, region, _, ⟨empty, _⟩ | ⟨_, pass⟩⟩ := batch
+  · exact (items empty).elim
   have own : ∀ jt ∈ q.items.val, (∀ c ∈ jt.checks.val, Clears s m a c) ∧ ¬ Unnamed jt := fun jt mj => by
     obtain ⟨it, mi, slot⟩ := ProjectionServer.behind pair.items jt mj
     exact ⟨fun c mc => clear c (List.mem_append_right _ (List.mem_flatMap.mpr ⟨jt, mj, mc⟩)), named_across slot (named it mi) (told it mi)⟩
-  obtain ⟨v, ⟨sts, stat, len, calm⟩, after⟩ := allowed_batch (b := ⟨Outer s a k invalid allow, s, a, m, q, key, denial, region, mode⟩) canon own pass
-  have fresh : v.2.1.val = sts := by rw [stat]; rfl
-  exact ⟨_, v, rfl, by rw [fresh, len], by rw [fresh]; exact calm, rfl, after⟩
+  obtain ⟨v, ⟨sts, stat, len, quiet⟩, ⟨n, verdicts⟩, w, still, after⟩ := allowed_batch (b := ⟨work, s, a, m, q, key, denial, region, mode⟩) canon own pass
+  have stat : v.2.1.val = sts := by rw [stat]; change work.statuses.val ++ sts = sts; rw [none_]; rfl
+  have verdicts : v.2.2.val = List.replicate n ⟨false, none⟩ := by rw [verdicts]; change work.verdicts.val ++ _ = _; rw [fresh]; rfl
+  have base : Unrefused (BatchSetup.frame ⟨work, s, a, m, q, key, denial, region, mode⟩ v) := fun item => by
+    cases item with
+    | none => exact free none
+    | some i =>
+      change ((v.2.2.val[i.val]?).getD ⟨false, none⟩).refused = false
+      rw [verdicts, List.getElem?_replicate]
+      split <;> rfl
+  have same : w.statuses.val = sts := by rw [still.statuses base]; exact stat
+  exact ⟨_, w, rfl, by rw [same]; exact len, by rw [same]; exact quiet, by rw [still.tasks]; exact idle, fun item => (still.refused item).trans (base item), after⟩
 
 /-- What the server does once some check of the call is known to fail: its own check that fails first is refused at once;
     otherwise an item's refusal is recorded, to be given as soon as the call's own checks are settled. -/
