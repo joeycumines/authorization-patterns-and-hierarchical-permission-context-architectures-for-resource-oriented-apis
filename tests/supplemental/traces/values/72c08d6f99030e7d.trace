@@ -1,0 +1,4 @@
+policy::Grant::permit (Name "" []) (Selectors [])
+= (new #0 (Grant (Name "" []) Permit (Selectors [])))
+policy::Grant::Clone::clone #0
+= (new #1 (Grant (Name "" []) Permit (Selectors [])))

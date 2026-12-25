@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+&descriptor::Catalog::method #0 "missing"
+= none
+&descriptor::Catalog::key #0 ""
+= none
+descriptor::Resource::Clone::clone (at (descriptor::Catalog::resources #0) 0)
+= (Resource "widgets.example/Widget" "widgets" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])])
+descriptor::Binding::Clone::clone (descriptor::Requirement::binding (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 3)) 1))
+= (Binding (ParentOf "widget.name") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] false [])
+descriptor::Permission::Clone::clone (descriptor::Requirement::permission (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 3)) 1))
+= (Permission "widgets.create" "widgets.example/Widget" "create" Create false)
+descriptor::Requirement::Clone::clone (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 3)) 1)
+= (Requirement (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Binding (ParentOf "widget.name") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] false []) (some "allow_missing"))
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

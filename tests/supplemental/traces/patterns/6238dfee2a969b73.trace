@@ -1,0 +1,20 @@
+domain::Pattern::parse "a"
+= (Ok (Pattern [(Literal "a")]))
+domain::Pattern::FromStr::from_str "a"
+= (Ok (Pattern [(Literal "a")]))
+domain::Pattern::atoms (Pattern [(Literal "a")])
+= [(Literal "a")]
+domain::Pattern::reaches (Pattern [(Literal "a")]) (Name "a" ["a"])
+= true
+domain::Pattern::matches (Pattern [(Literal "a")]) (Name "a" ["a"])
+= true
+domain::Region::new (Name "a" ["a"]) []
+= (Ok (Region (Name "a" ["a"]) []))
+domain::Region::scope (Region (Name "a" ["a"]) [])
+= (Name "a" ["a"])
+domain::Region::holes (Region (Name "a" ["a"]) [])
+= []
+domain::Region::covers (Region (Name "a" ["a"]) []) (Name "a" ["a"])
+= true
+domain::Region::intersects (Region (Name "a" ["a"]) []) (Pattern [(Literal "a")])
+= true

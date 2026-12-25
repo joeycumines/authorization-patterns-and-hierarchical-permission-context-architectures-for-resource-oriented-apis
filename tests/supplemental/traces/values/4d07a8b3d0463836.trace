@@ -1,0 +1,2 @@
+freshness::ReplicaState::Debug::fmt Active [false true true]
+= (pair (Err unit) ["Active"])

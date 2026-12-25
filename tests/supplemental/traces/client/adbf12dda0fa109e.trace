@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.Missing"
+= (Err MissingService)
+client::Client::dispatch_root !1
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #2))
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+&descriptor::Catalog::root_snapshot (client::Client::catalog #1) (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [] 0) none (Timestamp 50 0)
+= (RootSnapshot false None 0 none Advice)
+client::Advice::offer (client::RootSnapshot::advice (descriptor::Catalog::root_snapshot (client::Client::catalog #1) (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [] 0) none (Timestamp 50 0))) (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"\"}") Unrestricted
+= (Ok (Atomic Defer))
+client::Advice::allowed_keys (client::RootSnapshot::advice (descriptor::Catalog::root_snapshot (client::Client::catalog #1) (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [] 0) none (Timestamp 50 0))) (Name "" [])
+= none
+descriptor::Catalog::offer_from_root (client::Client::catalog #1) (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [] 0) (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"\"}") Unrestricted (Timestamp 50 0)
+= (Ok (Atomic Defer))
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none

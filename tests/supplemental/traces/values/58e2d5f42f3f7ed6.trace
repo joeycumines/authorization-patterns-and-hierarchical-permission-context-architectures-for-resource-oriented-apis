@@ -1,0 +1,2 @@
+name::Name::PartialEq::eq (Name "a\xc3\xa9" ["a\xc3\xa9"]) (Name "" [])
+= false

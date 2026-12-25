@@ -34,12 +34,25 @@ cargo test --locked --offline --test supplemental
   - `codec.rs` and `val.rs` hold the text form of arguments and results.
   - `transitions.rs` declares the state transitions that each world can make,
     with the reason for each one that is ruled out. A test fails on any other.
+  - `worlds/limits.rs` gives each limit in the main README an input of one
+    below, at and one above it.
+- `traces/` — stored traces, one directory for each world. Together they show
+  every transition and every kind of result that the kept fuzzing inputs do.
 - `replay.rs` — runs each world on reproducible bytes, then runs the trace
-  again from its text and requires the same results.
+  again from its text and requires the same results. It also runs the stored
+  traces and the limits.
 
 The `fuzz/` crate compiles the same `trace/` files. It guides the worlds by the
 coverage of the Rust code, and compares what it keeps with the compiled Lean
 translation. Run `gmake fuzz.targets` for the list of worlds.
+
+A stored trace records what the crate and its translation agreed on, so never
+edit one by hand. After an intended change of behaviour, review what
+`stored_traces_give_the_same_values` reports, then run `gmake fuzz.promote`.
+It chooses traces from the inputs that fuzzing kept, asks the translation
+about each, and writes none if the two differ. `gmake fuzz.check` requires the
+traces to agree on both sides and to show a list of faults put into a copy of
+the crate. `gmake fuzz.limits` runs the limits on both sides.
 
 ## Fixtures and dependencies
 

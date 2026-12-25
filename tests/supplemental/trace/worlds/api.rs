@@ -466,6 +466,11 @@ impl Api {
         Tree::Message(present)
     }
 
+    /// Whether an item of this RPC can fail while others succeed.
+    pub fn may_be_partial(&self, rpc: &str) -> bool {
+        self.handlers[4].iter().any(|path| path == rpc)
+    }
+
     pub fn request(&self, choices: &mut Choices<'_>) -> Request {
         let rpc = &self.rpcs[choices.below(self.rpcs.len())];
         let mut tree = self.message(choices, &rpc.fields);
@@ -575,6 +580,25 @@ enum Tree {
 }
 
 impl Tree {
+    /// Whether both are masks, and one has a path unlike any of the other.
+    fn masks_apart(&self, other: &Self) -> bool {
+        let (Self::Mask(own), Self::Mask(top)) = (self, other) else {
+            return false;
+        };
+        let alike = |one: &String, other: &String| {
+            let (one, other) = (format!("{one}."), format!("{other}."));
+            one.starts_with(&other) || other.starts_with(&one)
+        };
+        let unlike = |one: &[String], other: &[String]| {
+            one.iter().any(|path| {
+                !path.is_empty()
+                    && !other.is_empty()
+                    && other.iter().all(|known| !alike(path, known))
+            })
+        };
+        unlike(own, top) || unlike(top, own)
+    }
+
     /// Put a wildcard for one identifier of the first name.
     fn widen(&mut self, choices: &mut Choices<'_>) {
         let Self::Message(fields) = self else { return };
@@ -746,6 +770,25 @@ impl Request {
         call(&self.rpc, encoding, body)
     }
 
+    /// Whether an item's mask has a path that the mask of its batch neither
+    /// has nor covers, nor the other way about, so that the two differ.
+    pub fn has_two_masks(&self) -> bool {
+        let Tree::Message(batch) = &self.tree else {
+            return false;
+        };
+        let items = batch.iter().filter_map(|(_, _, value)| match value {
+            Tree::List(items) => Some(items),
+            _ => None,
+        });
+        items.flatten().any(|item| match item {
+            Tree::Message(fields) => fields.iter().any(|(_, name, own)| {
+                let top = batch.iter().find(|(_, other, _)| other == name);
+                top.is_some_and(|(_, _, top)| own.masks_apart(top))
+            }),
+            _ => false,
+        })
+    }
+
     /// The same message in another valid encoding.
     pub fn respelled(&self, choices: &mut Choices<'_>, encoding: Encoding) -> Val {
         let body = match encoding {
@@ -865,20 +908,26 @@ fn percent(choices: &mut Choices<'_>, text: &str, query: bool) -> String {
     out
 }
 
-/// JSON with white space between its tokens.
+/// JSON with white space between its tokens. A text after the widest space
+/// starts with an escape.
 fn spaced(choices: &mut Choices<'_>, json: &str) -> Vec<u8> {
+    const WIDE: &str = "\t\r ";
     let mut out = Vec::new();
     let mut quoted = false;
     for byte in json.bytes() {
         let edge = !quoted && matches!(byte, b'{' | b'}' | b'[' | b']' | b':' | b',');
-        if byte == b'"' {
-            quoted = !quoted;
-        }
-        let space = |choices: &mut Choices<'_>| choices.pick(&["", "", " ", "\n", "\t\r "]);
+        let space = |choices: &mut Choices<'_>| choices.pick(&["", "", " ", "\n", WIDE]);
         if edge {
             out.extend(space(choices).bytes());
         }
-        out.push(byte);
+        if quoted && byte != b'"' && out.ends_with(b"\t\r \"") {
+            out.extend(format!("\\u{byte:04x}").bytes());
+        } else {
+            out.push(byte);
+        }
+        if byte == b'"' {
+            quoted = !quoted;
+        }
         if edge {
             out.extend(space(choices).bytes());
         }

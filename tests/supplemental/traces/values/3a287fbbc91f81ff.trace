@@ -1,0 +1,4 @@
+name::NameError::PartialEq::eq TooLong TooLong
+= true
+name::NameError::PartialEq::eq TooManySegments TooLong
+= false

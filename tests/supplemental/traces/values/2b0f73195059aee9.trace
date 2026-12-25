@@ -1,0 +1,2 @@
+policy::Selector::Clone::clone (Selector Any (Class Delete))
+= (Selector Any (Class Delete))

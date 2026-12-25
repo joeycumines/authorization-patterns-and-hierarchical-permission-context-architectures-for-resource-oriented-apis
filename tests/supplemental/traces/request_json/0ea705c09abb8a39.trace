@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::proto_json "partials.v1.WidgetService/RenewWidgets" "{\"names\":[\"teams/A/widgets/B\"]}"
+= (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "{\"names\":[\"teams/A/widgets/B\"]}")
+request::Call::Clone::clone (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "{\"names\":[\"teams/A/widgets/B\"]}")
+= (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "{\"names\":[\"teams/A/widgets/B\"]}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "{\"names\":[\"teams/A/widgets/B\"]}")
+= (Ok (Ready (new #4 (Ready [(Write (Name "teams/A/widgets/B" ["teams" "A" "widgets" "B"]))] [] [] (some (Plan [] none [] 1 false false none)) [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "{\x09\x0d \"\\u006eames\":[\"teams/A/widgets/B\"]}")
+= (Ok (Ready (new #5 (Ready [(Write (Name "teams/A/widgets/B" ["teams" "A" "widgets" "B"]))] [] [] (some (Plan [] none [] 1 false false none)) [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "\x00\"names\":[\"teams/A/widgets/B\"]}")
+= (Err (new #6 (Status PermissionDenied "Permission 'widgets.renew' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.renew" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "\x00\"names\":[\"teams/A/widgets/B\"]}")
+= (Err (new #7 (Status PermissionDenied "Permission 'widgets.renew' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.renew" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/RenewWidgets" ProtoJson "\x00\"names\":[\"teams/A/widgets/B\"]}")
+= (Err (new #8 (Status PermissionDenied "Permission 'widgets.renew' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.renew" "" [] [])))

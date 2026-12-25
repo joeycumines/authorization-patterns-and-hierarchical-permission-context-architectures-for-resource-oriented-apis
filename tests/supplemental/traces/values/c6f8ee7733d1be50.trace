@@ -1,0 +1,2 @@
+server::Effect::Clone::clone (Move (Name "" []) (Name "" []))
+= (Move (Name "" []) (Name "" []))

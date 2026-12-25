@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+server::Effect::Clone::clone (Delete (Name "" []))
+= (Delete (Name "" []))

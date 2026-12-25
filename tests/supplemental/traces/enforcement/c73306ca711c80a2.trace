@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xc7\x05\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\xac\x01\x0a\x04Part\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:a\xeaA^\x0a\x10gen.example/Part\x12 companies/{company}/parts/{part}\x12\x1bthings/{thing}/parts/{part}*\x05parts2\x04part\"2\x0a\x11ListPartsResponse\x12\x1d\x0a\x05parts\x18\x01 \x03(\x0b2\x0c.gen.v1.PartB\x00\"N\x0a\x10ListPartsRequest\x12%\x0a\x06parent\x18\x01 \x01(\x09B\x15\xfaA\x12\x12\x10gen.example/Part\x12\x13\x0a\x09page_size\x18\x02 \x01(\x05B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002f\x0a\x07Service\x12H\x0a\x09ListParts\x12\x18.gen.v1.ListPartsRequest\x1a\x19.gen.v1.ListPartsResponse\"\x06\xca\xf3\x18\x02\x0a\x00\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "gen.example/Part") (Class Read))]) (Role "editor" [(Selector (Exact "gen.example/Part") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "gen.example/Part") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::descriptor_etag #2
+= "\"v1S11:gen.example;R1[16:gen.example/Part;5:parts;11:gen.v1.Part;11:gen.example;4:Part;4:name;2[4(L9:companies;V7:company;L5:parts;V4:part;)4(L6:things;V5:thing;L5:parts;V4:part;)]]K1[10:parts.list;16:gen.example/Part;4:list;r02[2(L9:companies;V7:company;)2(L6:things;V5:thing;)]]M1[24:gen.v1.Service/ListParts;23:gen.v1.ListPartsRequest;QRU1[10:parts.list;16:gen.example/Part;4:list;r0P6:parent;2[2(L9:companies;V7:company;)2(L6:things;V5:thing;)]00()-]--Al16:gen.example/Part;P6:parent;2[2(L9:companies;V7:company;)2(L6:things;V5:thing;)]00()-]\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Server::authorize #2 #3 (Call "gen.v1.Service/ListParts" Protobuf "\x0a\x0bcompanies/A\x10\x0a")
+= (Ok (Ready (new #5 (Ready [(List (Name "companies/A" ["companies" "A"]))] [] [] (some (Plan [(Check (Permission "parts.list" "gen.example/Part" "list" Read false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "parts.list" false)] (some (Concrete (Name "companies/A" ["companies" "A"]))) [] 0 false false none)) [] (some (Name "companies/A" ["companies" "A"]))))))
+&request::Plan::item_checks (server::flow::Ready::plan #5) 0
+= none
+&request::Plan::item_target (server::flow::Ready::plan #5) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Ready::plan #5)) 0)
+= (Check (Permission "parts.list" "gen.example/Part" "list" Read false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "parts.list" false)
+server::flow::Ready::effect_of #5 0
+= (some (List (Name "companies/A" ["companies" "A"])))
+server::flow::Ready::effect_of #5 1
+= none

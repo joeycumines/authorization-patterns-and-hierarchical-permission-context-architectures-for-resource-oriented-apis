@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+&descriptor::Catalog::method #0 "suite.v1.WidgetService/SearchWidgets"
+= (some (Method "suite.v1.WidgetService/SearchWidgets" "suite.v1.SearchWidgetsRequest" Requirements ReadOnly [(Requirement (Permission "widgets.search" "widgets.example/Widget" "search" Read false) (Binding (Parent "parent") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")])] false []) none)] none none (some (Permission "widgets.get" "widgets.example/Widget" "get" Read false)) false []))
+&descriptor::Catalog::key #0 "widgets.get"
+= (some (Key (Permission "widgets.get" "widgets.example/Widget" "get" Read false) [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])]))
+descriptor::Resource::Clone::clone (at (descriptor::Catalog::resources #0) 0)
+= (Resource "widgets.example/Widget" "widgets" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])])
+descriptor::Binding::Clone::clone (descriptor::Requirement::binding (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 5)) 0))
+= (Binding (Parent "parent") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")])] false [])
+descriptor::Permission::Clone::clone (descriptor::Requirement::permission (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 5)) 0))
+= (Permission "widgets.search" "widgets.example/Widget" "search" Read false)
+descriptor::Requirement::Clone::clone (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 5)) 0)
+= (Requirement (Permission "widgets.search" "widgets.example/Widget" "search" Read false) (Binding (Parent "parent") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")])] false []) none)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

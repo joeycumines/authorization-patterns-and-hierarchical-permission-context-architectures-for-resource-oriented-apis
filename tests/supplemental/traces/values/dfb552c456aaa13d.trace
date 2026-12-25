@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+request::Encoding::Debug::fmt Protobuf [false true]
+= (pair (Err unit) ["Protobuf"])

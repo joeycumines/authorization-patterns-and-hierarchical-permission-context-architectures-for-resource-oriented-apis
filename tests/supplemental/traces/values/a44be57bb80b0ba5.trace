@@ -1,0 +1,2 @@
+descriptor::PartialSuccess::PartialEq::eq RequestSelected Never
+= false

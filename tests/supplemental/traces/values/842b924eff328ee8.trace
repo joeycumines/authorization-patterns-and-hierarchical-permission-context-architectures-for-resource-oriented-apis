@@ -1,0 +1,2 @@
+domain::PatternError::PartialEq::eq RepeatedVariable InvalidSegment
+= false

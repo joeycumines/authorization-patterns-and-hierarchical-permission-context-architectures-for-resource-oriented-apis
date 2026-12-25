@@ -1,0 +1,2 @@
+context::Context::Clone::clone (Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow []) (Group Root 1 Allow [])] true)
+= (Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow []) (Group Root 1 Allow [])] true)

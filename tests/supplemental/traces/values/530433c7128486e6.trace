@@ -1,0 +1,2 @@
+domain::Pattern::Clone::clone (Pattern [(Literal "a") (Id "b")])
+= (Pattern [(Literal "a") (Id "b")])

@@ -214,6 +214,16 @@ fn body(
         &in_order(&same),
         format_args!("{respelled} is read differently"),
     );
+    if let Some([_, _, Val::Bytes(body)]) = respelled.args("Call")
+        && body.windows(2).any(|pair| pair == b"\\u")
+    {
+        session.saw(format!("escaped/{}", same.outcome()));
+    }
+    // An item whose mask contradicts the one of its batch is not written.
+    if request.has_two_masks() && !api.may_be_partial(&request.rpc) {
+        assert_ne!(plain.outcome(), "Ready", "{} has two masks", request.json);
+        session.saw(format!("two masks/{}", plain.outcome()));
+    }
     for _ in 0..3 {
         let body = match encoding {
             Encoding::Protobuf => damaged(choices, &request.protobuf, 0),

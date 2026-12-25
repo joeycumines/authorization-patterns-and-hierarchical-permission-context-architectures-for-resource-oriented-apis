@@ -1,0 +1,4 @@
+policy::Selector::class "a" Create
+= (Selector (Exact "a") (Class Create))
+client::Features::PartialEq::eq Core Core
+= true

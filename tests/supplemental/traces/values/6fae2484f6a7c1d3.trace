@@ -1,0 +1,4 @@
+policy::Selector::class "a" Update
+= (Selector (Exact "a") (Class Update))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

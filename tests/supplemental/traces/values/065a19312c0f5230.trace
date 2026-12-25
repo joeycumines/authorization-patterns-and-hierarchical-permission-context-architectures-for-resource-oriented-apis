@@ -1,0 +1,2 @@
+context::Response::Clone::clone (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [] false)] 0)
+= (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [] false)] 0)

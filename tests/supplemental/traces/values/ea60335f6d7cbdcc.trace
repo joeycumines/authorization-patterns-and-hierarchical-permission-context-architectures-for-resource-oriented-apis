@@ -1,0 +1,2 @@
+descriptor::Target::Clone::clone (ParentOf "a")
+= (ParentOf "a")

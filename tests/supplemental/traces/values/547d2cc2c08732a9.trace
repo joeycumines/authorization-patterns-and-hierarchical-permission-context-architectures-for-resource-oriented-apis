@@ -1,0 +1,4 @@
+policy::document::Role::new "a" [(Selector Any (Class Read)) (Selector Any (Class Read))]
+= (Role "a" [(Selector Any (Class Read)) (Selector Any (Class Read))])
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

@@ -1,0 +1,2 @@
+client::Unavailable::Debug::fmt Unimplemented [false]
+= (pair (Err unit) ["Unimplemented"])

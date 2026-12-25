@@ -9,33 +9,33 @@ pub const SERVICE: &str = "gen.v1.Service";
 
 /// A message under construction.
 #[derive(Default, Clone)]
-struct Message(Vec<u8>);
+pub struct Message(pub Vec<u8>);
 
 impl Message {
-    fn text(mut self, number: u32, value: &str) -> Self {
+    pub fn text(mut self, number: u32, value: &str) -> Self {
         wire::put_bytes(number, value.as_bytes(), &mut self.0);
         self
     }
     /// Text that is left out when empty.
-    fn text_if(self, number: u32, value: &str) -> Self {
+    pub fn text_if(self, number: u32, value: &str) -> Self {
         if value.is_empty() {
             self
         } else {
             self.text(number, value)
         }
     }
-    fn number(mut self, number: u32, value: u64) -> Self {
+    pub fn number(mut self, number: u32, value: u64) -> Self {
         wire::put_number(number, value, &mut self.0);
         self
     }
-    fn flag(self, number: u32, value: bool) -> Self {
+    pub fn flag(self, number: u32, value: bool) -> Self {
         if value { self.number(number, 1) } else { self }
     }
-    fn message(mut self, number: u32, value: &Message) -> Self {
+    pub fn message(mut self, number: u32, value: &Message) -> Self {
         wire::put_bytes(number, &value.0, &mut self.0);
         self
     }
-    fn each<'a>(mut self, number: u32, values: impl IntoIterator<Item = &'a Message>) -> Self {
+    pub fn each<'a>(mut self, number: u32, values: impl IntoIterator<Item = &'a Message>) -> Self {
         for value in values {
             self = self.message(number, value);
         }
@@ -43,7 +43,7 @@ impl Message {
     }
 }
 
-fn message() -> Message {
+pub fn message() -> Message {
     Message::default()
 }
 
@@ -92,19 +92,19 @@ const SHAPES: &[Shape] = &[
     },
 ];
 
-const TEXT: u64 = 9;
+pub const TEXT: u64 = 9;
 const BOOL: u64 = 8;
 const INT: u64 = 5;
 const STRUCT: u64 = 11;
 
-struct FieldOf {
+pub struct FieldOf {
     number: u32,
     body: Message,
     options: Message,
 }
 
 /// A field, whose options can still be added.
-fn field(name: &str, number: u32, kind: u64, repeated: bool, of: &str) -> FieldOf {
+pub fn field(name: &str, number: u32, kind: u64, repeated: bool, of: &str) -> FieldOf {
     FieldOf {
         number,
         body: message()
@@ -139,7 +139,7 @@ impl FieldOf {
     }
 }
 
-fn define(name: &str, fields: Vec<FieldOf>) -> Message {
+pub fn define(name: &str, fields: Vec<FieldOf>) -> Message {
     let fields: Vec<_> = fields.into_iter().map(FieldOf::done).collect();
     message().text(1, name).each(2, &fields)
 }

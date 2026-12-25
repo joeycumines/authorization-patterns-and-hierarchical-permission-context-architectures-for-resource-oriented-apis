@@ -1,0 +1,4 @@
+policy::Selector::class "a" Execute
+= (Selector (Exact "a") (Class Execute))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

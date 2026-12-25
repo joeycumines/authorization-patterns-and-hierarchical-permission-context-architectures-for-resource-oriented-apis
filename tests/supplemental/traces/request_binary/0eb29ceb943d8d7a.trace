@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] ["suite.v1.WidgetService/SearchWidgets"] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::protobuf "suite.v1.WidgetService/BatchUpdateWidgets" "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01"
+= (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+request::Call::Clone::clone (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+= (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+= (Err (new #4 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+= (Err (new #5 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+= (Err (new #6 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+= (Err (new #7 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x0aD\x0a&\x0a\x1ecompanies/A/teams/B/widgets/w1\x1a\x00J\x02\x0a\x00\x12\x18\x0a\x08metadata\x0a\x0creview_owner\x18\x01\x12\x1c\x0a\x0creview_owner\x0a\x0creview_owner\x18\x01")
+= (Err (new #8 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))

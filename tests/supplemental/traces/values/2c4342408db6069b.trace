@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+domain::PatternError::Debug::fmt InvalidSegment [false true]
+= (pair (Err unit) ["InvalidSegment"])

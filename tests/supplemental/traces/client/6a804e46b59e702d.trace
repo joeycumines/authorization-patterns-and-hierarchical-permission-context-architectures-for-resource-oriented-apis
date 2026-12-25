@@ -1,0 +1,42 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+client::Client::new #2 "s1" Single
+= (Ok #3)
+client::Client::dispatch_root !3
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #4))
+client::Client::subject_context #3
+= none
+client::Client::loaded_etag #3
+= none
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #3
+= none
+client::Client::loaded_etag #3
+= none
+client::Advice::discover (client::Client::at #3 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive !3 #4 (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [] false)] 0) (Timestamp 100 0)
+= (Cleared Expired)
+client::Receipt::accepted (Cleared Expired)
+= false
+client::Receipt::discarded_contexts (Cleared Expired)
+= 0
+client::Receipt::refresh (Cleared Expired)
+= None
+client::Client::subject_context #3
+= none
+client::Client::loaded_etag #3
+= none
+client::Advice::allowed_keys (client::Client::at #3 (Timestamp 50 0)) (Name "" [])
+= none

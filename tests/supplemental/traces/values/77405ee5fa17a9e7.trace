@@ -1,0 +1,4 @@
+name::NameError::Display::fmt TooLong []
+= (pair (Ok unit) ["name exceeds 65536 bytes"])
+name::NameError::Display::fmt TooLong [false true true]
+= (pair (Err unit) ["name exceeds 65536 bytes"])

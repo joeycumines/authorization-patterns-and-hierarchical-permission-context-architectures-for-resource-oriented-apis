@@ -1,0 +1,42 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+client::Client::with_etag #1 "e1"
+= (Ok #2)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.Missing"
+= (Err MissingService)
+client::Client::dispatch_root !2
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #3))
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::discover (client::Client::at #2 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive !2 #3 (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow []) (Group Root 1 Allow [])] false)] 0) (Timestamp 50 0)
+= (Accepted None 0)
+client::Receipt::accepted (Accepted None 0)
+= true
+client::Receipt::discarded_contexts (Accepted None 0)
+= 0
+client::Receipt::refresh (Accepted None 0)
+= None
+client::Client::subject_context #2
+= (some "alice")
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::offer_with_aliases (client::Client::at #2 (Timestamp 50 0)) (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}") Unrestricted []
+= (Ok (Atomic Allow))

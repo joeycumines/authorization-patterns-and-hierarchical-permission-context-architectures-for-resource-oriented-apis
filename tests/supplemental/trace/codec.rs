@@ -112,13 +112,17 @@ impl Enc for &Vec<u8> {
         self.as_slice().enc(fresh)
     }
 }
-/// Bytes, the fixture that holds them, or `cat` of several.
+/// Bytes, the fixture that holds them, `cat` of several or `repeat` of one.
 pub struct Body(pub Vec<u8>);
 impl Body {
     fn read(value: &Val) -> Result<Vec<u8>, String> {
         if let Some(parts) = value.args("cat") {
             let parts = parts.iter().map(Self::read);
             return Ok(parts.collect::<Result<Vec<_>, String>>()?.concat());
+        }
+        if let Some([Val::Num(count), part]) = value.args("repeat") {
+            let count = usize::try_from(*count).map_err(|error| error.to_string())?;
+            return Ok(Self::read(part)?.repeat(count));
         }
         match value {
             Val::Bytes(bytes) => Ok(bytes.clone()),

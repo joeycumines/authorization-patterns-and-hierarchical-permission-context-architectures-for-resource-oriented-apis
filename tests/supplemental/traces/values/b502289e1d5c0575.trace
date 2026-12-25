@@ -1,0 +1,2 @@
+policy::document::Role::Clone::clone (Role "a" [(Selector Any (Class Read))])
+= (Role "a" [(Selector Any (Class Read))])

@@ -114,7 +114,7 @@ gmake help       # complete target catalog
 gmake adopter    # build and run the outside-consumer example
 gmake test       # locked, offline Rust tests
 gmake check      # Rust, Buf/api-linter, Playwright spec checks and proof build
-gmake release    # check plus closed kernel-reduction checks
+gmake release    # check, closed kernel reductions, and the crate against its compiled translation
 ```
 
 Adopters can also use Cargo directly:
@@ -135,11 +135,13 @@ regression checks in `index.html` run through `gmake spec-check`.
 
 Larger inputs are refused. A request over a limit is answered like a malformed
 one, with `PERMISSION_DENIED`, so a service that takes large batches should
-state the batch limit in its own API.
+state the batch limit in its own API. An update mask over its limit is an
+invalid mask, which gets `INVALID_ARGUMENT` once the caller is known to be
+allowed to write every field.
 
 | Input | Limit |
 | --- | --- |
-| Descriptor set | 16 MiB, 64 nested messages, 2,048 resource types |
+| Descriptor set | 16 MiB, 64 nested messages, 4,096 fields in a message, 2,048 resource types, 64 patterns for each |
 | Request or context message, binary or ProtoJSON | 4 MiB |
 | Requests in one batch | 1,000 |
 | Entries in any other repeated field | 10,000 |

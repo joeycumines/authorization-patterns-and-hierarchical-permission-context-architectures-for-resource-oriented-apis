@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Group "team") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Group "team") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))]) (Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Group "team") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+= (Err InvalidRole)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Group "team") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])

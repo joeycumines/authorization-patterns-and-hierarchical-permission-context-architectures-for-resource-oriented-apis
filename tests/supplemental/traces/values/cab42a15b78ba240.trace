@@ -1,0 +1,2 @@
+policy::document::Recipient::Clone::clone (Subject "a")
+= (Subject "a")

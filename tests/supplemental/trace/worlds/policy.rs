@@ -367,7 +367,7 @@ pub fn callers(
 pub fn open_server(session: &mut Session, api: &Api) -> Option<Val> {
     let policy = plain(vec![everything("alice", None)]);
     let catalog = api.interpret(session)?;
-    let args = [catalog, policy, con("Declarations", [])];
+    let args = [catalog, policy, val(Projection::Direct)];
     let store = session.call("store::Store::new", args).slot()?;
     let handlers = handlers(&mut Choices::new(&[]), api);
     let args = [Val::Slot(store), handlers, val(ErrorPolicy::FailClosed)];

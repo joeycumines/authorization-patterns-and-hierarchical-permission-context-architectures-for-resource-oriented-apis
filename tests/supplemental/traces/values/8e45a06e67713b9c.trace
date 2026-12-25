@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+policy::Limit::Clone::clone (Limit (Exact "a") Create)
+= (Limit (Exact "a") Create)

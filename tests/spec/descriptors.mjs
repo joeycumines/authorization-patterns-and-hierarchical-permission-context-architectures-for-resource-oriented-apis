@@ -5,7 +5,15 @@
 const EXTENSIONS = { method: 51001, service: 51002, field: 51003 };
 const RESOURCE = 1053, RESOURCE_DEFINITION = 1053, RESOURCE_REFERENCE = 1055, OPERATION_INFO = 1049, FIELD_BEHAVIOR = 1052;
 const OUTPUT_ONLY = 3, IDENTIFIER = 8;
-const text = new TextDecoder('utf-8', { fatal: true });
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** The input says something that the model has no place for, or is not a
+ *  message at all, about which the model has no rule. */
+export class Uncovered extends Error {}
+
+export function decoded(bytes) {
+  try { return utf8.decode(bytes); } catch { throw new Uncovered('text that is not UTF-8'); }
+}
 
 /** The fields of a message, as [number, value] in wire order. */
 export function fields(bytes) {
@@ -14,15 +22,15 @@ export function fields(bytes) {
   const varint = () => {
     let value = 0n;
     for (let shift = 0n; shift < 70n; shift += 7n) {
-      if (at >= bytes.length) throw Error('truncated');
+      if (at >= bytes.length) throw new Uncovered('truncated');
       const byte = bytes[at++];
       value |= BigInt(byte & 127) << shift;
       if (byte < 128) return value;
     }
-    throw Error('long varint');
+    throw new Uncovered('a long varint');
   };
   const take = (length) => {
-    if (at + length > bytes.length) throw Error('truncated');
+    if (at + length > bytes.length) throw new Uncovered('truncated');
     return bytes.subarray(at, at += length);
   };
   while (at < bytes.length) {
@@ -32,7 +40,7 @@ export function fields(bytes) {
       case 1: out.push([number, take(8)]); break;
       case 2: out.push([number, take(Number(varint()))]); break;
       case 5: out.push([number, take(4)]); break;
-      default: throw Error('unsupported wire type');
+      default: throw new Uncovered('a wire type');
     }
   }
   return out;
@@ -56,8 +64,8 @@ class Record {
   constructor(bytes) { this.fields = fields(bytes); }
   all(number) { return this.fields.filter(([n, v]) => n === number && isBytes(v)).map(([, v]) => v); }
   has(number) { return this.all(number).length > 0; }
-  string(number) { const all = this.all(number); return all.length ? text.decode(all.at(-1)) : ''; }
-  strings(number) { return this.all(number).map((v) => text.decode(v)); }
+  string(number) { const all = this.all(number); return all.length ? decoded(all.at(-1)) : ''; }
+  strings(number) { return this.all(number).map((v) => decoded(v)); }
   /** A repeated enum, packed or not. */
   numbers(number) {
     return this.fields.filter(([n]) => n === number).flatMap(([, v]) => (isBytes(v) ? varints(v) : [Number(v)]));
@@ -76,8 +84,6 @@ const CLASSES = [undefined, 'READ', 'CREATE', 'UPDATE', 'DELETE', 'ADMIN', 'EXEC
 const PARTIAL = [undefined, 'NEVER', 'ALWAYS', 'REQUEST_SELECTED'];
 const GUARD_CLASSES = [undefined, 'UPDATE', 'ADMIN'];
 
-/** The descriptors say something that the model's input has no place for. */
-export class Uncovered extends Error {}
 const orUnset = (value) => value || undefined;
 
 function requirement(record) {
@@ -106,7 +112,7 @@ function authorization(record) {
   };
 }
 
-const bare = (name) => name.replace(/^\./, '');
+export const bare = (name) => name.replace(/^\./, '');
 const STRING = 9, BOOL = 8, MESSAGE = 11, REPEATED = 3, NO_SIDE_EFFECTS = 1, IDEMPOTENCY = 34;
 /** Deep enough for every target path. A recursive message stops here. */
 const DEPTH = 6;
@@ -130,6 +136,13 @@ export class Descriptors {
         this.services.set(name, { name, file, record: service, authz: service.message(3)?.message(EXTENSIONS.service) });
       }
     }
+  }
+
+  /** The request message of an RPC, by its `package.Service/Method` name. */
+  input(path) {
+    const [service, name] = path.split('/');
+    const rpc = this.services.get(service)?.record.records(2).find((r) => r.string(1) === name);
+    return rpc && bare(rpc.string(2));
   }
 
   resourceOf(name) { return this.messages.get(name)?.options?.message(RESOURCE) ?? null; }
@@ -199,7 +212,9 @@ export class Descriptors {
       case MESSAGE: {
         const type = bare(field.string(6)), resource = this.resourceOf(type);
         if (type === 'google.protobuf.FieldMask') return { type: 'FieldMask' };
-        return resource ? { resource: resource.string(1) } : this.shape(type, depth - 1);
+        if (!resource) return this.shape(type, depth - 1);
+        // The model takes a resource field for a singular one, so describe the items of a list by their fields.
+        return field.number(4) === REPEATED ? { ...this.shape(type, depth - 1), name: { type: resource.string(1) } } : { resource: resource.string(1) };
       }
       default: return undefined;
     }
@@ -209,6 +224,8 @@ export class Descriptors {
     const options = record.message(4), output = bare(record.string(3)), input = bare(record.string(2));
     const authz = authorization(options?.message(EXTENSIONS.method));
     if (authz?.standard && record.string(1).startsWith('List') && !this.listed(output)) throw new Uncovered('a List response without a resource');
+    const targets = ['name', 'parent', ...(authz?.requirements ?? []).map((r) => r.targetField).filter(Boolean)];
+    if (!targets.every((path) => this.expands(input, path))) throw new Uncovered('a target that repeats, or does not, against its path');
     const info = options?.message(OPERATION_INFO)?.string(2), pkg = service.file.package;
     const metadata = info && (this.messages.get((pkg ? pkg + '.' : '') + info) ?? this.messages.get(info));
     return {
@@ -218,6 +235,17 @@ export class Descriptors {
       clientStreaming: record.flag(5), serverStreaming: record.flag(6),
       authz,
     };
+  }
+
+  /** Whether a path marks the fields that repeat, which the model is not told. */
+  expands(type, path) {
+    for (const part of path.split('.')) {
+      const field = this.messages.get(type)?.record.records(2).find((f) => f.string(1) === part.replace('[]', ''));
+      if (!field) return true;
+      if ((field.number(4) === REPEATED) !== part.endsWith('[]')) return false;
+      type = bare(field.string(6));
+    }
+    return true;
   }
 
   /** What a response lists: the resource of its one repeated resource field. */
@@ -250,18 +278,18 @@ export class Descriptors {
     return { apiService: service.authz?.string(1) ?? '', required: !!service.authz?.flag(2), methods, imported };
   }
 
-  /** The model's input for the API that `symbol` belongs to, or null if there is none. */
+  /** The model's input for the API that `symbol` belongs to, or null if there is no such service. */
   api(symbol) {
     const service = this.services.get(symbol);
-    if (!service?.authz) return null;
+    if (!service) return null;
     const name = this.apiName(service);
-    const members = name ? [...this.services.values()].filter((s) => s.authz && this.apiName(s) === name) : [service];
+    const members = name ? [...this.services.values()].filter((s) => s === service || (s.authz && this.apiName(s) === name)) : [service];
     const packages = new Set(members.map((s) => s.file.package));
     const resources = {};
     for (const message of this.messages.values()) {
       const record = message.options?.message(RESOURCE);
       if (!record) continue;
-      if (!['', 'name'].includes(record.string(3))) throw new Uncovered('a name field that is not `name`');
+      if (!['', 'name'].includes(record.string(3)) || !message.record.records(2).some((f) => f.string(1) === 'name')) throw new Uncovered('a resource without `name`');
       resources[message.name] = { ...this.resourceEntry(record, !packages.has(message.file.package)), fields: this.writeFields(message.name) };
     }
     for (const file of this.files) {

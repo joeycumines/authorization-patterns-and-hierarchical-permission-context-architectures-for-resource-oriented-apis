@@ -1,0 +1,2 @@
+policy::ErrorPolicy::Debug::fmt FailClosed [false true true]
+= (pair (Err unit) ["FailClosed"])

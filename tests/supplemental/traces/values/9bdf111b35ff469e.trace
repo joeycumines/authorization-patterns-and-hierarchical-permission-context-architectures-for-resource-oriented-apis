@@ -1,0 +1,2 @@
+server::Effect::Clone::clone (ListRange (Pattern [(Literal "a")]))
+= (ListRange (Pattern [(Literal "a")]))

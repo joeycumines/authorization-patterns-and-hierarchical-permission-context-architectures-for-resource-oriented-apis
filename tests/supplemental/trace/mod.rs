@@ -81,6 +81,21 @@ impl Session {
         self.try_call(name.strip_prefix('&').unwrap_or(name), &val::parse(args)?)
     }
 
+    /// Run a trace from its text, and require the values that it records.
+    pub fn from_text(text: &str) -> Result<Self, String> {
+        let mut session = Self::default();
+        let mut lines = text.lines();
+        while let Some(call) = lines.next() {
+            let value = session.replay(call);
+            let value = value.map_err(|error| format!("{call}\n  {error}"))?;
+            let (made, recorded) = (format!("= {value}"), lines.next().unwrap_or_default());
+            if made != recorded {
+                return Err(format!("{call}\n  now    {made}\n  stored {recorded}"));
+            }
+        }
+        Ok(session)
+    }
+
     /// Every call, and its value on the next line.
     pub fn to_text(&self) -> String {
         let lines = self.steps.iter();

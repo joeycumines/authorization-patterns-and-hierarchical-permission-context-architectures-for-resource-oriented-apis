@@ -1,0 +1,2 @@
+alias::Visibility::Debug::fmt OwnResource [false true]
+= (pair (Err unit) ["OwnResource"])

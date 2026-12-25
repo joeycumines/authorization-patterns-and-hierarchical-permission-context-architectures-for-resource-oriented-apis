@@ -1,11 +1,13 @@
 //! Work on traces outside a fuzzing engine.
 
 use authz_fuzz::edges::hash;
-use authz_fuzz::peer::{Mismatch, Peer, Slowest};
+use authz_fuzz::peer::{Agreement, Mismatch, Peer};
 use authz_fuzz::roster::{Used, public};
 use authz_fuzz::trace::Session;
 use authz_fuzz::trace::choices::{Choices, seeded};
 use authz_fuzz::trace::transitions;
+use authz_fuzz::trace::val::Val;
+use authz_fuzz::trace::worlds::limits::LIMITS;
 use authz_fuzz::trace::worlds::{WORLDS, World, explore};
 use authz_fuzz::{shrink, world_named};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +25,8 @@ usage: authz-fuzz worlds
        authz-fuzz seed <world> <directory> <count> <jobs>
        authz-fuzz states <world> [--random <count>] [<input file or directory>]...
        authz-fuzz roster <rustdoc json> [--random <count>] [<corpus directory>] -- <peer command>...
+       authz-fuzz traces <directory> <most bytes> -- <peer command>...
+       authz-fuzz limits -- <peer command>...
        authz-fuzz compare <world> [--random <count>] [<input file or directory>]... -- <peer command>...";
 
 type Failure = Box<dyn error::Error>;
@@ -44,6 +48,8 @@ fn main() -> ExitCode {
         ["seed", world, directory, count, jobs] => seed(world, Path::new(directory), count, jobs),
         ["states", world, rest @ ..] => states(world, rest),
         ["roster", api, rest @ ..] => roster(Path::new(api), rest),
+        ["traces", directory, most, rest @ ..] => traces(Path::new(directory), most, rest),
+        ["limits", rest @ ..] => limits(rest),
         ["compare", world, rest @ ..] => compare(world, rest),
         _ => Err(USAGE.into()),
     };
@@ -131,12 +137,34 @@ impl Made {
     }
 }
 
+/// The constructors of a value down to some depth, without what they hold.
+/// Items of a list count once each, so that its length does not matter.
+fn shape(value: &Val, depth: usize) -> String {
+    match value {
+        Val::Con(name, items) if depth > 0 && !items.is_empty() => {
+            let items: Vec<String> = items.iter().map(|item| shape(item, depth - 1)).collect();
+            format!("({name} {})", items.join(" "))
+        }
+        Val::Con(name, _) => name.clone(),
+        Val::List(items) if depth > 0 => {
+            let items: BTreeSet<String> = items.iter().map(|item| shape(item, depth - 1)).collect();
+            format!("{items:?}")
+        }
+        _ => "_".into(),
+    }
+}
+
 /// What a trace shows: the transitions that a world has to make, and what
-/// each function came to.
+/// each function came to, with enough detail to tell an answer of `true` from
+/// one of `false`.
 fn shows(session: &Session, expected: &BTreeSet<String>) -> BTreeSet<String> {
     let calls = session.steps.iter().map(|step| {
         let function = step.call.split(' ').next().unwrap_or_default();
-        format!("{function} {}", step.value.outcome())
+        format!(
+            "{function} {} {}",
+            step.value.outcome(),
+            shape(&step.value, 2)
+        )
     });
     let made = session.seen.iter().filter(|one| expected.contains(*one));
     calls.chain(made.cloned()).collect()
@@ -476,7 +504,7 @@ fn compare(name: &str, args: &[&str]) -> Result<bool, Failure> {
     let inputs = Inputs::read(args)?;
     let mut peer = Peer::start(&command)?;
     let (mut traces, mut calls, mut failed) = (0_usize, 0, 0_usize);
-    let mut slowest = Slowest::default();
+    let mut total = Agreement::default();
     let start = Instant::now();
     let mut crate_time = Duration::ZERO;
     for input in inputs.each() {
@@ -487,8 +515,12 @@ fn compare(name: &str, args: &[&str]) -> Result<bool, Failure> {
         traces += 1;
         calls += session.steps.len();
         match peer.compare(&session) {
-            Ok(one) if one.time > slowest.time => slowest = one,
-            Ok(_) => {}
+            Ok(one) => {
+                total.stated += one.stated;
+                if one.slowest > total.slowest {
+                    (total.slowest, total.call) = (one.slowest, one.call);
+                }
+            }
             Err(mismatch) => {
                 failed += 1;
                 report(name, &input.0, &mismatch);
@@ -498,12 +530,78 @@ fn compare(name: &str, args: &[&str]) -> Result<bool, Failure> {
         }
     }
     println!(
-        "{name}: {traces} traces, {calls} calls, {failed} mismatches in {:.1?} \
+        "{name}: {traces} traces, {calls} calls, {} compared, {failed} mismatches in {:.1?} \
         (crate {crate_time:.1?}); slowest call {:.1?} {}",
+        total.stated,
         start.elapsed(),
-        slowest.time,
-        slowest.call.split(' ').next().unwrap_or_default(),
+        total.slowest,
+        total.call.split(' ').next().unwrap_or_default(),
     );
+    Ok(failed == 0)
+}
+
+/// Run the stored traces of every world here and on the peer. Both must give
+/// the values that are stored.
+fn traces(directory: &Path, most: &str, args: &[&str]) -> Result<bool, Failure> {
+    let most: usize = most.parse()?;
+    let (_, command) = split(args)?;
+    let mut peer = Peer::start(&command)?;
+    let (mut count, mut bytes, mut failed) = (0_usize, 0, 0_usize);
+    for (name, _) in WORLDS {
+        let mut stored = Vec::new();
+        files(&directory.join(name), &mut stored)?;
+        if stored.is_empty() {
+            return Err(format!("{name} has no stored trace").into());
+        }
+        for path in stored {
+            let text = fs::read_to_string(&path)?;
+            count += 1;
+            bytes += text.len();
+            match Session::from_text(&text) {
+                Err(error) => {
+                    failed += 1;
+                    println!("{}: {error}", path.display());
+                }
+                Ok(session) => {
+                    if let Err(mismatch) = peer.compare(&session) {
+                        failed += 1;
+                        report(name, &path.display().to_string(), &mismatch);
+                        peer = Peer::start(&command)?;
+                    }
+                }
+            }
+        }
+    }
+    println!("{count} stored traces, {bytes} of at most {most} bytes, {failed} mismatches");
+    Ok(failed == 0 && bytes <= most)
+}
+
+/// Run the sizes next to each limit here and on the peer.
+fn limits(args: &[&str]) -> Result<bool, Failure> {
+    let (_, command) = split(args)?;
+    let mut failed = 0_usize;
+    for limit in LIMITS {
+        for size in limit.sizes() {
+            let start = Instant::now();
+            let session = limit.explore(size);
+            let crate_time = start.elapsed();
+            // Each has a process of its own, so none waits for another's memory.
+            let mut peer = Peer::start(&command)?;
+            peer.patience = Duration::from_secs(600);
+            let start = Instant::now();
+            let compared = peer.compare(&session);
+            println!(
+                "{} {size}: crate {crate_time:.1?}, peer {:.1?}",
+                limit.name,
+                start.elapsed()
+            );
+            if let Err(mismatch) = compared {
+                failed += 1;
+                report(limit.name, &size.to_string(), &mismatch);
+            }
+        }
+    }
+    println!("{} limits, {failed} mismatches", LIMITS.len());
     Ok(failed == 0)
 }
 

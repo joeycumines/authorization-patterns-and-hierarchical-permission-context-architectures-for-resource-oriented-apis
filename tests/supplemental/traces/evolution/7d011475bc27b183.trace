@@ -1,0 +1,12 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+&descriptor::Catalog::method #0 "google.longrunning.Operations/GetOperation"
+= (some (Method "google.longrunning.Operations/GetOperation" "google.longrunning.GetOperationRequest" (HandlerPolicy "operation_creator_recheck") ReadOnly [] none none none false []))
+&descriptor::Catalog::key #0 "widgets.get"
+= (some (Key (Permission "widgets.get" "widgets.example/Widget" "get" Read false) [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])]))
+descriptor::Resource::Clone::clone (at (descriptor::Catalog::resources #0) 0)
+= (Resource "widgets.example/Team" "teams" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")])])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

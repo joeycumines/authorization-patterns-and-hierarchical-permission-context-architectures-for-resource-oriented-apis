@@ -1,0 +1,4 @@
+policy::Action::Clone::clone (Class Delete)
+= (Class Delete)
+policy::Action::Clone::clone (Class Admin)
+= (Class Admin)

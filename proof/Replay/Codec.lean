@@ -288,19 +288,18 @@ instance (priority := low) [Dec O α] : Dec O (Slice α) := ⟨fun
 
 instance : Enc O (Slice Std.U8) := ⟨fun s =>
   pure (.bytes (s.val.foldl (init := .empty) fun out b => out.push (.ofNat b.val)))⟩
-instance : Dec O (Slice Std.U8) := ⟨fun
-  | .bytes b => bytes b
-  -- Descriptor sets concatenate, so one can name a file and go on from it.
-  | .con "cat" parts => do
-    let mut out := ByteArray.empty
-    for part in parts do
-      let .bytes b := part | unexpected "bytes" part
-      out := out ++ b
-    bytes out
-  | v => unexpected "bytes" v⟩
-where
-  bytes (b : ByteArray) : M O (Slice Std.U8) :=
-    toSlice (b.data.foldr (init := []) fun x xs => ⟨x.toNat, x.toNat_lt⟩ :: xs)
+/-- Bytes, `cat` of several or `repeat` of one. Descriptor sets concatenate, so one can name a
+    file and go on from it, and a long input can be written as a count. -/
+partial def contents : Val → M O ByteArray
+  | .bytes b => pure b
+  | .con "cat" parts => parts.foldlM (init := .empty) fun out part => return out ++ (← contents part)
+  | .con "repeat" [.num (.ofNat n), part] => do
+    let b ← contents part
+    return n.fold (init := .empty) fun _ _ out => out ++ b
+  | v => unexpected "bytes" v
+instance : Dec O (Slice Std.U8) := ⟨fun v => do
+  let b ← contents v
+  toSlice (b.data.foldr (init := []) fun x xs => ⟨x.toNat, x.toNat_lt⟩ :: xs)⟩
 instance : Enc O Str := ⟨fun s => enc s.bytes⟩
 instance : Dec O Str := ⟨fun v => return ⟨← dec v⟩⟩
 

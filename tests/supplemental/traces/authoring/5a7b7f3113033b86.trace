@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] ["widgets.example/Team" "widgets.example/Team"]) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] ["widgets.example/Team" "widgets.example/Team"])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] ["widgets.example/Team" "widgets.example/Team"])
+= (Ok 1)
+store::Store::revision #1
+= 1
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] ["widgets.example/Team" "widgets.example/Team"])

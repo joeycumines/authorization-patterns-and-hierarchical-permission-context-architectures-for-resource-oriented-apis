@@ -1,0 +1,2 @@
+policy::Ceiling::Clone::clone (Restricted [(Limit Any Read)])
+= (Restricted [(Limit Any Read)])

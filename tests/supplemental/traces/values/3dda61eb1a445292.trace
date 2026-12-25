@@ -1,0 +1,2 @@
+name::Name::Clone::clone (Name "a\xc3\xa9" ["a\xc3\xa9"])
+= (Name "a\xc3\xa9" ["a\xc3\xa9"])

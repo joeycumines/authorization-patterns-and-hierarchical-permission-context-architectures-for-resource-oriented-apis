@@ -1,0 +1,6 @@
+client::Client::from_descriptors @"widgets.pb" "widgets.v1.WidgetService" (AuthzExtensions 50001 51002 (some 51003)) Core "s1" Single
+= (Err (Descriptors InvalidExtension))
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "" Single
+= (Err EmptySession)

@@ -1,0 +1,2 @@
+freshness::FenceError::Debug::fmt InvalidFloor [false true true]
+= (pair (Err unit) ["InvalidFloor"])

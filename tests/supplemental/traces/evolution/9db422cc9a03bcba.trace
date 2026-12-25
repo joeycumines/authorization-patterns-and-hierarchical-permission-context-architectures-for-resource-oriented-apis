@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+&descriptor::Catalog::method #0 "wire.v1.WidgetService/GetWidget"
+= (some (Method "wire.v1.WidgetService/GetWidget" "wire.v1.GetWidgetRequest" Requirements ReadOnly [(Requirement (Permission "widgets.get" "wire.example/Widget" "get" Read false) (Binding (Resource "name") [(Pattern [(Literal "widgets") (Id "widget")])] false []) none)] (some (Address Get "wire.example/Widget" (Binding (Resource "name") [(Pattern [(Literal "widgets") (Id "widget")])] false []))) none none false []))
+&descriptor::Catalog::key #0 "widgets.get"
+= (some (Key (Permission "widgets.get" "wire.example/Widget" "get" Read false) [(Pattern [(Literal "widgets") (Id "widget")])]))
+descriptor::Resource::Clone::clone (at (descriptor::Catalog::resources #0) 0)
+= (Resource "wire.example/Widget" "widgets" [(Pattern [(Literal "widgets") (Id "widget")])])
+descriptor::Binding::Clone::clone (descriptor::Requirement::binding (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 0)) 0))
+= (Binding (Resource "name") [(Pattern [(Literal "widgets") (Id "widget")])] false [])
+descriptor::Permission::Clone::clone (descriptor::Requirement::permission (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 0)) 0))
+= (Permission "widgets.get" "wire.example/Widget" "get" Read false)
+descriptor::Requirement::Clone::clone (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 0)) 0)
+= (Requirement (Permission "widgets.get" "wire.example/Widget" "get" Read false) (Binding (Resource "name") [(Pattern [(Literal "widgets") (Id "widget")])] false []) none)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

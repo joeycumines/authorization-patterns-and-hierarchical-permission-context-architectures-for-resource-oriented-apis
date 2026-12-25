@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+descriptor::Standard::Debug::fmt Get [false true]
+= (pair (Err unit) ["Get"])

@@ -1,0 +1,2 @@
+freshness::FenceError::Display::fmt InvalidFloor [false]
+= (pair (Err unit) ["invalid minimum snapshot token"])

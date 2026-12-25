@@ -1,0 +1,6 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+domain::Pattern::Clone::clone (Pattern [(Literal "a")])
+= (Pattern [(Literal "a")])

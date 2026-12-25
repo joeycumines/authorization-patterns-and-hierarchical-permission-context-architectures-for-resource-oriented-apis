@@ -1,0 +1,2 @@
+policy::Selection::Clone::clone (Roles ["a" "a"])
+= (Roles ["a" "a"])

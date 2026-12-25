@@ -1,0 +1,2 @@
+client::Features::Debug::fmt Core [false true]
+= (pair (Err unit) ["Core"])

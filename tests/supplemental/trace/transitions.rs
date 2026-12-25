@@ -167,6 +167,7 @@ const CLIENT: Transitions = Transitions {
         "{Single,Multi}/{Live,Superseded,Foreign,Shared}/{Ignored,Incomplete}",
         "{Single,Multi}/{Live,Superseded,Foreign,Shared}/Accepted/{None,RefreshDescriptors}",
         "{Single,Multi}/{Live,Superseded,Foreign,Shared}/{Cleared,Rejected}/{Malformed,WrongService,WrongProfile,Expired,StaleFloor}",
+        "claimed twice/{Cleared,Rejected}",
         concat!("offer/{Atomic,Partial}/{", verdicts!(), "}"),
         "offer/Err/{Unimplemented,Ceiling,Effect}",
         "wait/{same,fewer}",
@@ -433,7 +434,10 @@ const PUBLICATION: Transitions = Transitions {
 };
 
 const REQUESTS: Transitions = Transitions {
-    all: &[concat!("read/{Ready,Pending,", codes!(), "}")],
+    all: &[
+        concat!("read/{Ready,Pending,", codes!(), "}"),
+        "two masks/InvalidArgument",
+    ],
     never: &[
         (
             "read/{NotFound,AlreadyExists,Unavailable}",
@@ -444,7 +448,26 @@ const REQUESTS: Transitions = Transitions {
             "the server is complete and pinned",
         ),
     ],
-    optional: &[],
+    optional: &[(
+        "two masks/{Pending,PermissionDenied}",
+        "the call waits or is refused before its items are compared",
+    )],
+};
+
+const REQUESTS_JSON: Transitions = Transitions {
+    all: &[
+        concat!("read/{Ready,Pending,", codes!(), "}"),
+        "two masks/InvalidArgument",
+        "escaped/{Ready,Pending}",
+    ],
+    never: REQUESTS.never,
+    optional: &[
+        REQUESTS.optional[0],
+        (
+            concat!("escaped/{", codes!(), "}"),
+            "an error does not show how a text was read",
+        ),
+    ],
 };
 
 const ROLLOUT: Transitions = Transitions {
@@ -580,7 +603,8 @@ pub fn of(world: &str) -> &'static Transitions {
         "gateway" => &GATEWAY,
         "patterns" => &PATTERNS,
         "publication" => &PUBLICATION,
-        "request_binary" | "request_json" => &REQUESTS,
+        "request_binary" => &REQUESTS,
+        "request_json" => &REQUESTS_JSON,
         "rollout" => &ROLLOUT,
         "values" => &VALUES,
         _ => &NONE,

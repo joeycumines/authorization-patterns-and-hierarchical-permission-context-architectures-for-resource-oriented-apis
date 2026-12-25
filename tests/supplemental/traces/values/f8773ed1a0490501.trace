@@ -1,0 +1,2 @@
+descriptor::MethodEffect::Clone::clone ReadOnly
+= ReadOnly

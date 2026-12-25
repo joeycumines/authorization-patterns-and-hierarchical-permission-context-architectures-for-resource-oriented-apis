@@ -1,0 +1,46 @@
+freshness::Source::current "v1:a:1:0"
+= (Ok #0)
+freshness::Timestamp::new 100 0
+= (some (Timestamp 100 0))
+freshness::Timestamp::seconds (Timestamp 50 0)
+= 50
+freshness::Timestamp::nanos (Timestamp 50 0)
+= 0
+freshness::Timestamp::as_millis (Timestamp 50 0)
+= 50000
+freshness::Timestamp::earlier (Timestamp 50 0) (Timestamp 100 0)
+= (Timestamp 50 0)
+freshness::Timestamp::is_expired_at (Timestamp 50 0) (Timestamp 100 0)
+= true
+freshness::Source::fence #0 none
+= (Ok "v1:a:1:0")
+freshness::Source::accepts #0 none "v1:a:1:0"
+= true
+freshness::SnapshotToken::new "v1:a:1:0"
+= (Ok "v1:a:1:0")
+freshness::SnapshotToken::as_str "v1:a:1:0"
+= "v1:a:1:0"
+freshness::SnapshotToken::is_new_to "v1:a:1:0" []
+= true
+freshness::Timestamp::new 100 0
+= (some (Timestamp 100 0))
+freshness::Timestamp::seconds (Timestamp 100 0)
+= 100
+freshness::Timestamp::nanos (Timestamp 100 0)
+= 0
+freshness::Timestamp::as_millis (Timestamp 100 0)
+= 100000
+freshness::Timestamp::earlier (Timestamp 100 0) (Timestamp 100 0)
+= (Timestamp 100 0)
+freshness::Timestamp::is_expired_at (Timestamp 100 0) (Timestamp 100 0)
+= true
+freshness::Source::fence #0 none
+= (Ok "v1:a:1:0")
+freshness::Source::accepts #0 none "v1:a:1:0"
+= true
+freshness::SnapshotToken::new "v1:a:1:0"
+= (Ok "v1:a:1:0")
+freshness::SnapshotToken::as_str "v1:a:1:0"
+= "v1:a:1:0"
+freshness::SnapshotToken::is_new_to "v1:a:1:0" ["v1:a:1:0"]
+= false

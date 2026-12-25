@@ -1,0 +1,2 @@
+domain::Region::Clone::clone (Region (Name "a" ["a"]) [(Name "a/b" ["a" "b"])])
+= (Region (Name "a" ["a"]) [(Name "a/b" ["a" "b"])])

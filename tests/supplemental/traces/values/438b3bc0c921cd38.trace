@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+policy::Limit::Clone::clone (Limit (Exact "a") Update)
+= (Limit (Exact "a") Update)

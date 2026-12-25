@@ -1,0 +1,16 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Multi
+= (Ok #1)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+client::Client::new #2 "" Single
+= (Err EmptySession)
+client::Client::refresh_descriptors !1 @"widgets.pb" "widgets.v1.WidgetService" (AuthzExtensions 50001 51002 (some 51003)) Core "e1"
+= (Err (Descriptors InvalidExtension))
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none

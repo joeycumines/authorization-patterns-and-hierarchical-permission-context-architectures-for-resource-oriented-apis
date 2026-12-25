@@ -1,0 +1,66 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Multi
+= (Ok #1)
+client::Client::with_etag #1 "e1"
+= (Ok #2)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #3)
+client::Client::new #3 "s1" Multi
+= (Ok #4)
+client::Client::with_etag #4 "e1"
+= (Ok #5)
+client::Client::dispatch_root !5
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #6))
+client::Client::subject_context #5
+= none
+client::Client::loaded_etag #5
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #5 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::dispatch_root !2
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #7))
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::discover (client::Client::at #2 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive !2 #6 (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [] false)] 0) (Timestamp 50 0)
+= (Rejected WrongProfile)
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::discover (client::Client::at #2 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Receipt::accepted (Rejected WrongProfile)
+= false
+client::Receipt::discarded_contexts (Rejected WrongProfile)
+= 0
+client::Receipt::refresh (Rejected WrongProfile)
+= None
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none

@@ -16,6 +16,11 @@
 # model or this harness. Besides those it trusts the layout that compiled Lean
 # gives slices, which the proofs do not cover.
 #
+# The `spec` peer is the reference model in index.html, which was written from
+# the specification and not from the crate. It judges what descriptors declare,
+# offers, and a client's snapshots. Where the two differ, the specification
+# says which is wrong.
+#
 # To add a target, add its world and its file. To add an engine, add a feature
 # of its name to fuzz/Cargo.toml, its name to FUZZ_ENGINES, and here or in
 # project.mk, where $(1) is the target:
@@ -28,8 +33,10 @@
 #
 # To add a peer, add its name to FUZZ_PEERS, and:
 #
-#   FUZZ_PEER_CMD.<name>      a command that reads calls, one on each line, and
-#                             answers each with `= value` or `! reason`
+#   FUZZ_PEER_CMD.<name>      a command that reads a call on one line and the
+#                             crate's value on the next, and answers each call
+#                             with `= value` or `! reason`. `_` stands for a
+#                             part that the peer has no answer for
 #   FUZZ_PEER_DEPS.<name>     the files to build before it runs
 #   FUZZ_PEER_WORLDS.<name>   the targets it implements, by default all
 #
@@ -52,9 +59,30 @@ FUZZ_TARGETS ?= $(sort $(basename $(notdir $(wildcard $(FUZZ_DIR)/targets/*.rs))
 FUZZ_OUT_DIR ?= $(PROJECT_ROOT)/.rust-out/fuzz
 FUZZ_CORPUS_DIR ?= $(PROJECT_ROOT)/.rust-out/corpus
 
-# The traces that the tests replay, and the size they may reach together.
+# The traces that the tests replay, and the size they may reach together. The
+# published crate carries them.
 FUZZ_TRACES_DIR ?= $(PROJECT_ROOT)/tests/supplemental/traces
 FUZZ_TRACES_BYTES ?= 4000000
+
+# Faults that the stored traces must show. Each is the name of one change that
+# cargo-mutants can make to the crate, with dots for its spaces.
+FUZZ_MUTANTS_VERSION ?= 27.1.0
+FUZZ_FAULTS ?= \
+	replace.Name::covers.->.bool.with.true \
+	replace.Pattern::overlaps.->.bool.with.false \
+	replace.Region::covers.->.bool.with.true \
+	replace.Catalog::is_collection.->.bool.with.true \
+	replace.Ceiling::permits.->.bool.with.true \
+	replace.Rule::selects.->.bool.with.true \
+	replace.push_writer_check.with \
+	replace.hoisted_conflict.->.bool.with.false \
+	replace.outside_parent.->.bool.with.false \
+	replace.Facts::predicate_result.with \
+	replace.Timestamp::is_expired_at.->.bool.with.false \
+	replace.Source::accepts.->.bool.with.true \
+	replace.Client::invalidate.with \
+	replace.requested_lists_collide.->.bool.with.false \
+	replace.push_utf8.with
 
 # Engines need a nightly compiler. This is the one the translation is pinned to.
 FUZZ_TOOLCHAIN ?= $(PROOF_RUST_TOOLCHAIN)
@@ -69,7 +97,7 @@ FUZZ_ARGS ?=
 # Inputs that the search for seeds tries, which is the same search each time.
 FUZZ_SEEDS ?= 100000
 
-FUZZ_PEERS ?= lean
+FUZZ_PEERS ?= lean spec
 # The input that fuzz.shrink works on, and the peer it differs on, if any.
 FUZZ_INPUT ?=
 FUZZ_PEER ?=
@@ -86,6 +114,9 @@ FUZZ_ENGINE_MERGE.libfuzzer ?= $(_fuzz_libfuzzer) run $(_fuzz_libfuzzer_flags) $
 
 FUZZ_PEER_CMD.lean ?= "$(PROOF_REPLAY)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.lean ?= $(PROOF_REPLAY)
+FUZZ_PEER_CMD.spec ?= $(NODE) "$(SPEC_DIR)/peer.mjs" "$(INDEX_HTML)" "$(PROJECT_ROOT)/tests/fixtures"
+FUZZ_PEER_DEPS.spec ?= $(INDEX_HTML) $(wildcard $(SPEC_DIR)/*.mjs)
+FUZZ_PEER_WORLDS.spec ?= catalog client evolution rollout
 
 # A setting, or its value for one target.
 _fuzz_get = $(or $($(1).$(2)),$($(1)))
@@ -156,6 +187,28 @@ fuzz.roster: fuzz.cli $(FUZZ_PEER_DEPS.lean) | $(addprefix $(FUZZ_CORPUS_DIR)/,$
 	@CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/api" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) rustdoc --quiet --lib $(FUZZ_CARGO_FLAGS) \
 		--manifest-path "$(PROJECT_ROOT)/Cargo.toml" -- -Zunstable-options --output-format json
 	@"$(_fuzz_tool)" roster "$(_fuzz_api)" --random $(FUZZ_RANDOM) "$(FUZZ_CORPUS_DIR)" -- $(FUZZ_PEER_CMD.lean)
+
+.PHONY: fuzz.check fuzz.traces fuzz.faults
+fuzz.check: fuzz.roster fuzz.states fuzz.traces fuzz.faults ## Require traces that reach everything, agree on both sides and show faults.
+
+fuzz.traces: fuzz.cli $(FUZZ_PEER_DEPS.lean) ## Run the stored traces on both sides, within FUZZ_TRACES_BYTES.
+	@"$(_fuzz_tool)" traces "$(FUZZ_TRACES_DIR)" $(FUZZ_TRACES_BYTES) -- $(FUZZ_PEER_CMD.lean)
+
+# The translation gave the stored values too, so a fault that changes one would
+# make the two sides differ. A name that no longer exists fails as well.
+fuzz.faults: ## Require the stored traces to show each of FUZZ_FAULTS, in a copy of the crate.
+	@test "$$($(FUZZ_CARGO) mutants --version 2>/dev/null)" = "cargo-mutants $(FUZZ_MUTANTS_VERSION)" || { \
+		printf 'This needs: cargo install cargo-mutants --version %s --locked\n' "$(FUZZ_MUTANTS_VERSION)" >&2; exit 1; }
+	@mkdir -p "$(FUZZ_OUT_DIR)/faults"
+	@$(FUZZ_CARGO) mutants --dir "$(PROJECT_ROOT)" --package authz --output "$(FUZZ_OUT_DIR)/faults" --colors never \
+		$(foreach f,$(FUZZ_FAULTS),--re '$(f)') -- $(FUZZ_CARGO_FLAGS) --test supplemental stored_traces
+	@found="$$(wc -l < "$(FUZZ_OUT_DIR)/faults/mutants.out/caught.txt" | tr -d ' ')"; \
+	test "$$found" = $(words $(FUZZ_FAULTS)) || { \
+		printf 'FUZZ_FAULTS names %s faults, and %s were shown\n' $(words $(FUZZ_FAULTS)) "$$found" >&2; exit 1; }
+
+.PHONY: fuzz.limits
+fuzz.limits: fuzz.cli $(FUZZ_PEER_DEPS.lean) ## Run each documented limit at one below, at and one above, on both sides.
+	@"$(_fuzz_tool)" limits -- $(FUZZ_PEER_CMD.lean)
 
 .PHONY: fuzz.states $(call _fuzz_goals,fuzz.states,$(FUZZ_TARGETS))
 fuzz.states: $(call _fuzz_goals,fuzz.states,$(FUZZ_TARGETS)) ## Require every declared transition of each world. Accepts .<target>.

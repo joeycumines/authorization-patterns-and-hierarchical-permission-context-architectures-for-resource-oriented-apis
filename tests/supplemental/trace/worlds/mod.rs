@@ -9,6 +9,7 @@ mod context_wire;
 mod enforcement;
 mod evolution;
 mod freshness;
+pub mod limits;
 mod names;
 mod patterns;
 mod policy;
@@ -196,7 +197,13 @@ fn response(
                 .collect();
             if choices.rarely(20) {
                 let anchor = name(choices);
-                contexts.push(context(choices, anchor));
+                let mut extra = context(choices, anchor);
+                if choices.rarely(2)
+                    && let Some(first) = contexts.first()
+                {
+                    extra.requested_anchors.clone_from(&first.requested_anchors);
+                }
+                contexts.push(extra);
             }
             if choices.rarely(20) {
                 contexts.pop();

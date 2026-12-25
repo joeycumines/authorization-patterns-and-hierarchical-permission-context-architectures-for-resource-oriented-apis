@@ -3,10 +3,11 @@ import Aeneas.Bounded.LayoutCheck
 import Std.Data.HashMap
 
 /-!
-Replays call traces of the Rust crate on its translation. Each line of input
-is one call. Each line of output is `= value`, or `! reason` if the call has
-no value. `reset` drops the objects of the last trace, `roster` lists what can
-be called and `types` the shape of every value.
+Replays call traces of the Rust crate on its translation. The input is a call
+on each line and the crate's `= value` on the next, which is passed over. The
+output is a line for each call: `= value`, or `! reason` if it has none.
+`reset` drops the objects of the last trace, `roster` lists what can be called
+and `types` the shape of every value.
 -/
 open Replay
 
@@ -64,7 +65,8 @@ partial def serve (fixtures : System.FilePath) (calls : Std.HashMap String Call)
     IO Unit := do
   let line := (← input.getLine).trimAsciiEnd.toString
   if line.isEmpty then return
-  match line with
+  if line.startsWith "=" then serve fixtures calls input output state
+  else match line with
   | "reset" => serve fixtures calls input output { state with objects := #[] }
   | "roster" =>
     output.putStrLn (" ".intercalate (Table.table.toList.map (·.1)))

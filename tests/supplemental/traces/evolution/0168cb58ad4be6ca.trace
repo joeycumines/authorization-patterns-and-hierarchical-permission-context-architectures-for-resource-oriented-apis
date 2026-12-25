@@ -1,0 +1,12 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::is_resource #0 (Name "widgets/A" ["widgets" "A"])
+= true
+descriptor::Catalog::is_collection #0 (Name "widgets/A" ["widgets" "A"])
+= false
+descriptor::Key::reaches (at (descriptor::Catalog::keys #0) 0) (Name "widgets/A" ["widgets" "A"])
+= true
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

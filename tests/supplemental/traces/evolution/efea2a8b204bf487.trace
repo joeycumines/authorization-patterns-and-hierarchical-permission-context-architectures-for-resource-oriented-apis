@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+&descriptor::Catalog::method #0 "suite.v1.WidgetService/BatchGetWidgets"
+= (some (Method "suite.v1.WidgetService/BatchGetWidgets" "suite.v1.BatchGetWidgetsRequest" Requirements ReadOnly [(Requirement (Permission "widgets.get" "widgets.example/Widget" "get" Read false) (Binding (Resource "requests[].name") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] true []) none)] (some (Address BatchGet "widgets.example/Widget" (Binding (Resource "requests[].name") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] true []))) (some (Batch "requests" none [] Never)) none false []))
+&descriptor::Catalog::key #0 "widgets.get"
+= (some (Key (Permission "widgets.get" "widgets.example/Widget" "get" Read false) [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])]))
+descriptor::Resource::Clone::clone (at (descriptor::Catalog::resources #0) 0)
+= (Resource "widgets.example/Widget" "widgets" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])])
+descriptor::Binding::Clone::clone (descriptor::Requirement::binding (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 6)) 0))
+= (Binding (Resource "requests[].name") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] true [])
+descriptor::Permission::Clone::clone (descriptor::Requirement::permission (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 6)) 0))
+= (Permission "widgets.get" "widgets.example/Widget" "get" Read false)
+descriptor::Requirement::Clone::clone (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 6)) 0)
+= (Requirement (Permission "widgets.get" "widgets.example/Widget" "get" Read false) (Binding (Resource "requests[].name") [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] true []) none)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

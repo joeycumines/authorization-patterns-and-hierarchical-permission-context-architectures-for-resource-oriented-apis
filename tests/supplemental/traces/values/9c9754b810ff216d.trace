@@ -1,0 +1,4 @@
+policy::Selector::Clone::clone (Selector (Exact "a") (Class Admin))
+= (Selector (Exact "a") (Class Admin))
+policy::Selector::Clone::clone (Selector (Exact "a") (Class Update))
+= (Selector (Exact "a") (Class Update))

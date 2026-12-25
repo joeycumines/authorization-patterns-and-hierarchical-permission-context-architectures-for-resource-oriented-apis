@@ -1,0 +1,4 @@
+policy::AlertKind::Debug::fmt PrivateRule [false]
+= (pair (Err unit) ["PrivateRule"])
+domain::RegionError::Debug::fmt InvalidHole [false true]
+= (pair (Err unit) ["InvalidHole"])

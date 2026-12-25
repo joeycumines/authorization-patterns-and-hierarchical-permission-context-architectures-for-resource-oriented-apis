@@ -1,0 +1,2 @@
+context::Kind::Debug::fmt Allow [false true]
+= (pair (Err unit) ["Allow"])

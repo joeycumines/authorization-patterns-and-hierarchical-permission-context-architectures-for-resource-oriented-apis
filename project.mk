@@ -47,6 +47,11 @@ LEAN_TOOLCHAIN ?= leanprover/lean4:v4.36.0
 # ------------------------------------------------------------- Fixtures
 FIXTURES_DIR ?= $(PROJECT_ROOT)/tests/fixtures
 
+# ----------------------------------------------------------------- Fuzz
+# The stored traces need 4.2 MB to show every transition of every world and
+# each of FUZZ_FAULTS.
+FUZZ_TRACES_BYTES ?= 5000000
+
 # ----------------------------------------------------------- Spec checks
 INDEX_HTML ?= $(PROJECT_ROOT)/index.html
 SPEC_JS_SCRIPT ?= $(PROJECT_ROOT)/tests/spec/index.mjs

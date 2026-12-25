@@ -1,0 +1,44 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xa3\x06\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\x8f\x01\x0a\x04Team\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:D\xeaAA\x0a\x10gen.example/Team\x12 companies/{company}/teams/{team}*\x05teams2\x04team\"\xe8\x01\x0a\x0bAct0Request\x12#\x0a\x04name\x18\x01 \x01(\x09B\x15\xfaA\x12\x0a\x10gen.example/Team\x12%\x0a\x06parent\x18\x02 \x01(\x09B\x15\xfaA\x12\x12\x10gen.example/Team\x12$\x0a\x05names\x18\x03 \x03(\x09B\x15\xfaA\x12\x0a\x10gen.example/Team\x12\x0e\x0a\x04flag\x18\x04 \x01(\x08B\x00\x12\x1c\x0a\x04body\x18\x05 \x01(\x0b2\x0c.gen.v1.TeamB\x00\x12 \x0a\x16return_partial_success\x18\x06 \x01(\x08B\x00\x12\x17\x0a\x0dallow_missing\x18\x07 \x01(\x08B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002x\x0a\x07Service\x12Z\x0a\x04Act0\x12\x13.gen.v1.Act0Request\x1a\x16.google.protobuf.Empty\"%\xca\xf3\x18!\x1a\x0e\x08\x04\x12\x04take\x1a\x04name\x1a\x0f\x08\x02\x12\x03put\x1a\x06parent\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::descriptor_etag #2
+= "\"v1S11:gen.example;R1[16:gen.example/Team;5:teams;11:gen.v1.Team;11:gen.example;4:Team;4:name;1[4(L9:companies;V7:company;L5:teams;V4:team;)]]K2[10:teams.take;16:gen.example/Team;4:take;d01[4(L9:companies;V7:company;L5:teams;V4:team;)]9:teams.put;16:gen.example/Team;3:put;c01[2(L9:companies;V7:company;)]]M1[19:gen.v1.Service/Act0;18:gen.v1.Act0Request;QDU2[10:teams.take;16:gen.example/Team;4:take;d0X4:name;1[4(L9:companies;V7:company;L5:teams;V4:team;)]00()-9:teams.put;16:gen.example/Team;3:put;c0P6:parent;1[2(L9:companies;V7:company;)]00()-]----]\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Server::authorize #2 #3 (Call "gen.v1.Service/Act0" Protobuf "\x0a\x13companies/A/teams/B8\x01")
+= (Err (new #5 (Status PermissionDenied "Permission 'teams.put' denied (or the resource might not exist)." "PERMISSION_DENIED" "gen.example" "teams.put" "" [] [])))
+server::Status::Clone::clone #5
+= (new #6 (Status PermissionDenied "Permission 'teams.put' denied (or the resource might not exist)." "PERMISSION_DENIED" "gen.example" "teams.put" "" [] []))
+server::Status::Debug::fmt #5 []
+= (pair (Ok unit) ["PermissionDenied"])
+server::Status::Display::fmt #5 []
+= (pair (Ok unit) ["Permission 'teams.put' denied (or the resource might not exist)."])
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x13companies/A/teams/B\x12\x0bcompanies/A \x018\x01")
+= (Ok (Pending (new #7 (Pending (Read (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "teams.take" "gen.example/Team" "take" Delete false) (Resource "name") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "teams.take" false) (Check (Permission "teams.put" "gen.example/Team" "put" Create false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "teams.put" false)] none [] 0 false true none)) none [] none))))
+&request::Plan::item_checks (server::flow::Pending::plan #7) 0
+= none
+&request::Plan::item_target (server::flow::Pending::plan #7) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Pending::plan #7)) 0)
+= (Check (Permission "teams.take" "gen.example/Team" "take" Delete false) (Resource "name") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "teams.take" false)
+server::flow::Pending::demand_for #7 (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])
+= (some (new #8 (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [] [])))
+server::point::Demand::Clone::clone #8
+= (new #9 (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [] []))
+policy::Facts::unknown
+= #10
+server::flow::Pending::resume #7 (Row (Observation (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "r1" (Member #10)))
+= (Ok (Pending (new #11 (Pending (Destination (Name "companies/A" ["companies" "A"]) "" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")])] none) "r1" "alice/s1" [] (some (Plan [(Check (Permission "teams.take" "gen.example/Team" "take" Delete false) (Resource "name") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "teams.take" false) (Check (Permission "teams.put" "gen.example/Team" "put" Create false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "teams.put" false)] none [] 0 false true none)) none [] none))))
+&request::Plan::item_checks (server::flow::Pending::plan #11) 0
+= none
+&request::Plan::item_target (server::flow::Pending::plan #11) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Pending::plan #11)) 0)
+= (Check (Permission "teams.take" "gen.example/Team" "take" Delete false) (Resource "name") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "teams.take" false)

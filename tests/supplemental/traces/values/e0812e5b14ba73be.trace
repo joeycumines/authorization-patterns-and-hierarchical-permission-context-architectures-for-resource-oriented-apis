@@ -1,0 +1,2 @@
+name::Name::Debug::fmt (Name "" []) [false true]
+= (pair (Err unit) ["Name::root()"])

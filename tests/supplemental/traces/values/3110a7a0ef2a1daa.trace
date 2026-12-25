@@ -1,0 +1,2 @@
+policy::Effect::PartialEq::eq Forbid Permit
+= false

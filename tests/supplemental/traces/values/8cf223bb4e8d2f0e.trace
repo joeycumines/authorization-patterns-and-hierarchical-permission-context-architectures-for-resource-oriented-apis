@@ -1,0 +1,2 @@
+context::Group::Clone::clone (Group (Resource (Name "" [])) 1 Deny [])
+= (Group (Resource (Name "" [])) 1 Deny [])

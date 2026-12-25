@@ -1,0 +1,2 @@
+policy::ScopedCeiling::Clone::clone (ScopedCeiling (Name "" []) (Restricted []))
+= (ScopedCeiling (Name "" []) (Restricted []))

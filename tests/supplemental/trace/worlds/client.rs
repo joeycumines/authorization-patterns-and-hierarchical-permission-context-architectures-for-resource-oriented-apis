@@ -8,7 +8,7 @@ use crate::trace::codec::val;
 use crate::trace::val::{Val, con, text as string};
 use authz::Name;
 use authz::client::{AliasHint, Client, Features, Retention};
-use authz::context::Profile;
+use authz::context::{Context, Profile};
 use authz::descriptor::{AccessClass, AuthzExtensions};
 use authz::policy::{Ceiling, Limit, ResourceType};
 use authz::request::Encoding;
@@ -297,6 +297,19 @@ fn settle(
     receipt
 }
 
+/// Whether two contexts for different anchors claim one requested anchor.
+fn is_claimed_twice(contexts: &[Context]) -> bool {
+    contexts.iter().enumerate().any(|(index, one)| {
+        contexts[..index].iter().any(|other| {
+            one.anchor != other.anchor
+                && one
+                    .requested_anchors
+                    .iter()
+                    .any(|name| other.requested_anchors.contains(name))
+        })
+    })
+}
+
 /// Usually the oldest reply this client waits for, and sometimes any.
 fn deliver(choices: &mut Choices<'_>, peer: &Peer, open: &mut Vec<Open>) -> Open {
     let own = open.iter().position(|open| open.from == peer.slot);
@@ -424,6 +437,22 @@ fn act(choices: &mut Choices<'_>, session: &mut Session, peer: &mut Peer, open: 
                 let args = [client, ticket, val(&reply), now];
                 session.call("client::Client::receive", args)
             });
+            // Such a reply is discarded as a whole, whatever else is right.
+            if is_claimed_twice(&reply.contexts) {
+                let Val::Con(kind, reason) = &receipt else {
+                    panic!("a receipt is a variant")
+                };
+                assert!(
+                    matches!(kind.as_str(), "Cleared" | "Rejected" | "Ignored"),
+                    "an anchor claimed twice gave {receipt}"
+                );
+                if reason
+                    .first()
+                    .is_some_and(|reason| *reason == con("Malformed", []))
+                {
+                    session.saw(format!("claimed twice/{kind}"));
+                }
+            }
             if receipt.args("Accepted").is_some() {
                 let subject = &reply.stamp.subject;
                 // Overlapping replies must not switch the subject back.

@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read))])))] [] [(Boundary "widgets.get" (Pattern [(Literal "widgets") (Id "widget")]))] [] [] ["wire.example/Widget"]) Declarations
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read))])))] [] [(Boundary "widgets.get" (Pattern [(Literal "widgets") (Id "widget")]))] [] [] ["wire.example/Widget"])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))]) (Role "viewer" [(Selector (Exact "wire.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read))])))] [] [(Boundary "widgets.get" (Pattern [(Literal "widgets") (Id "widget")]))] [] [] ["wire.example/Widget"])
+= (Err InvalidRole)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read))])))] [] [(Boundary "widgets.get" (Pattern [(Literal "widgets") (Id "widget")]))] [] [] ["wire.example/Widget"])
