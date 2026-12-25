@@ -80,25 +80,26 @@ end
 /-! ## Two plans in step -/
 
 section
-variable {N : Str → request.Address → request.Address → Prop}
+variable {N : Str → request.Address → request.Address → Option request.Address → Prop}
 
-/-- The same question about the same supplied name, whose addresses are `N`. -/
-structure Alike (N : Str → request.Address → request.Address → Prop) (c k : request.Check) : Prop where
+/-- The same question about the same supplied name, whose addresses are `N`. The second plan also says what the name
+    would stand for if it led nowhere, when its caller may not learn where it leads. -/
+structure Alike (N : Str → request.Address → request.Address → Option request.Address → Prop) (c k : request.Check) : Prop where
   permission : c.permission = k.permission
   target : c.target = k.target
   supplied : c.supplied = k.supplied
-  address : N c.supplied c.address k.address
+  address : N c.supplied c.address k.address k.hidden
 
-def Near (N : Str → request.Address → request.Address → Prop) : Option request.Address → Option request.Address → Prop
+def Near (N : Str → request.Address → request.Address → Option request.Address → Prop) : Option request.Address → Option request.Address → Prop
   | none, none => True
-  | some a, some b => ∃ s, N s a b
+  | some a, some b => ∃ s h, N s a b h
   | _, _ => False
 
-structure Slot (N : Str → request.Address → request.Address → Prop) (it jt : request.Item) : Prop where
+structure Slot (N : Str → request.Address → request.Address → Option request.Address → Prop) (it jt : request.Item) : Prop where
   checks : List.Forall₂ (Alike N) it.checks.val jt.checks.val
   address : Near N it.address jt.address
 
-abbrev Slots (N : Str → request.Address → request.Address → Prop) := List.Forall₂ (Slot N)
+abbrev Slots (N : Str → request.Address → request.Address → Option request.Address → Prop) := List.Forall₂ (Slot N)
 
 /-- The same place changed in both, each to a slot that matches the other. -/
 theorem put {xs ys : List request.Item} {u v : request.Item} (h : List.Forall₂ (Slot N) xs ys) (i : Nat)
@@ -107,7 +108,7 @@ theorem put {xs ys : List request.Item} {u v : request.Item} (h : List.Forall₂
 
 theorem blank_slot : Slot N EmptyItem EmptyItem := ⟨.nil, trivial⟩
 
-def Both (N : Str → request.Address → request.Address → Prop) (s t : ChecksAndItems) : Prop :=
+def Both (N : Str → request.Address → request.Address → Option request.Address → Prop) (s t : ChecksAndItems) : Prop :=
   List.Forall₂ (Alike N) s.1.val t.1.val ∧ Slots N s.2.val t.2.val
 
 theorem padded {xs ys} {i : Std.Usize} {ps qs} (h : Slots N xs ys) (a : Reserved xs i (true, ps)) (b : Reserved ys i (true, qs)) : Slots N ps.val qs.val := by
@@ -146,11 +147,11 @@ end
 /-! ## The two resolutions -/
 
 /-- How two sets of aliases relate over the names one call supplies. -/
-structure Views (N : Str → request.Address → request.Address → Prop) (Spoken : Str → Prop) (A B : alias.Aliases) : Prop where
-  unbound : ∀ s, N s .Unbound .Unbound
-  root : ∀ s, N s (.Concrete PlanPlaces.RootName) (.Concrete PlanPlaces.RootName)
+structure Views (N : Str → request.Address → request.Address → Option request.Address → Prop) (Spoken : Str → Prop) (A B : alias.Aliases) : Prop where
+  unbound : ∀ s, N s .Unbound .Unbound none
+  root : ∀ s h, (∀ a, h = some a → a = .Concrete PlanPlaces.RootName) → N s (.Concrete PlanPlaces.RootName) (.Concrete PlanPlaces.RootName) h
   made : ∀ b, SmallBinding b → ∀ s, Spoken s → ∀ x y, AddressRead b s A x → AddressRead b s B y →
-    ∀ v w, PlanAddress.Targeted b x.address v → PlanAddress.Targeted b y.address w → N s v w
+    ∀ v w h, PlanAddress.Targeted b x.address v → PlanAddress.Targeted b y.address w → RequestAddress.AbsentTarget b y.hidden h → N s v w h
 
 /-- Every name the binder reads from this message. -/
 structure Speaks (Spoken : Str → Prop) (m : request.Message) (d : descriptor.Method) : Prop where
@@ -158,23 +159,29 @@ structure Speaks (Spoken : Str → Prop) (m : request.Message) (d : descriptor.M
   item : ∀ b container i path vs, ItemValuesOf m d b container i path vs → ∀ s ∈ vs.val, Spoken s
 
 section
-variable {N : Str → request.Address → request.Address → Prop} {Spoken : Str → Prop} {A B : alias.Aliases} (views : Views N Spoken A B)
+variable {N : Str → request.Address → request.Address → Option request.Address → Prop} {Spoken : Str → Prop} {A B : alias.Aliases} (views : Views N Spoken A B)
   {m : request.Message} {d : descriptor.Method} (speaks : Speaks Spoken m d)
 
 include views in
 theorem binds_pair {b p s c k} (small : SmallBinding b) (here : b.target = .Root ∨ Spoken s) (x : BindsName AddressRead b p s A c) (y : BindsName AddressRead b p s B k) : Alike N c k := by
   obtain ⟨u, ru, v, tv, _, _, rfl⟩ := x
-  obtain ⟨u', ru', w, tw, _, _, rfl⟩ := y
+  obtain ⟨u', ru', w, tw, h, th, rfl⟩ := y
   refine ⟨rfl, rfl, rfl, ?_⟩
-  change N s v w
+  change N s v w h
   rcases here with top | here
   · unfold PlanAddress.Targeted at tv tw
     rw [top] at tv tw
-    rw [tv, tw]; exact views.root s
-  · exact views.made b small s here _ _ ru ru' _ _ tv tw
+    rw [tv, tw]
+    refine views.root s h fun a e => ?_
+    unfold RequestAddress.AbsentTarget PlanAddress.Targeted at th
+    split at th
+    · rw [th] at e; cases e
+    · obtain ⟨t, rfl, place⟩ := th
+      rw [top] at place; cases e; exact place
+  · exact views.made b small s here _ _ ru ru' _ _ _ tv tw th
 
 include views in
-theorem root_pair (p : descriptor.Permission) : Alike N (RootCheck p) (RootCheck p) := ⟨rfl, rfl, rfl, views.root _⟩
+theorem root_pair (p : descriptor.Permission) : Alike N (RootCheck p) (RootCheck p) := ⟨rfl, rfl, rfl, views.root _ _ nofun⟩
 
 include views speaks in
 theorem direct_pair {b p c k} (small : SmallBinding b) (x : DirectCheck AddressRead m b p A c) (y : DirectCheck AddressRead m b p B k) : Alike N c k := by
@@ -486,10 +493,10 @@ theorem reserved_pair {xs ys ps qs} (h : Slots N xs ys) (x : BatchReserved m d x
     exact each_append h (each_replicate blank_slot _)
 
 include views speaks in
-theorem item_address_pair {b container i x y} (small : SmallBinding b) (hx : ItemAddressOf m d b container i A x) (hy : ItemAddressOf m d b container i B y) : ∃ s, N s x y := by
+theorem item_address_pair {b container i x y} (small : SmallBinding b) (hx : ItemAddressOf m d b container i A x) (hy : ItemAddressOf m d b container i B y) : ∃ s h, N s x y h := by
   unfold ItemAddressOf at hx hy
   cases t : TargetPath b.target with
-  | none => rw [t] at hx hy; rw [hx, hy]; exact ⟨pb%"", views.root _⟩
+  | none => rw [t] at hx hy; rw [hx, hy]; exact ⟨pb%"", none, views.root _ _ nofun⟩
   | some path =>
     rw [t] at hx hy
     obtain ⟨r, vs, own, c, hr, hv, last, bc, rfl⟩ := hx
@@ -497,7 +504,7 @@ theorem item_address_pair {b container i x y} (small : SmallBinding b) (hx : Ite
     cases hr.symm.trans hr'
     cases hv.unique hv'
     cases last.symm.trans last'
-    exact ⟨_, (binds_pair views small (.inr (speaks.item _ _ _ _ _ hv own (List.mem_of_getLast? last))) bc bk).address⟩
+    exact ⟨_, _, (binds_pair views small (.inr (speaks.item _ _ _ _ _ hv own (List.mem_of_getLast? last))) bc bk).address⟩
 
 include views speaks in
 theorem named_pair {b container count i xs ys xs' ys'} (small : SmallBinding b) (h : Slots N xs ys)
@@ -537,7 +544,7 @@ theorem addresses_pair {xs ys xs' ys'} (small : ∀ a, d.address = some a → Sm
       rw [x, y]; exact h
 
 /-- What two plans of one call share. -/
-structure Paired (N : Str → request.Address → request.Address → Prop) (p q : request.Plan) : Prop where
+structure Paired (N : Str → request.Address → request.Address → Option request.Address → Prop) (p q : request.Plan) : Prop where
   operation : List.Forall₂ (Alike N) p.operation.val q.operation.val
   items : Slots N p.items.val q.items.val
   target : Near N p.target q.target
@@ -572,7 +579,7 @@ theorem target_pair {x y} (small : ∀ a, d.address = some a → SmallBinding a.
     · rw [ite_eq_right per] at hy
       obtain ⟨c, dc, rfl⟩ := hx
       obtain ⟨k, dk, rfl⟩ := hy
-      exact ⟨_, (direct_pair views speaks (small a ha) dc dk).address⟩
+      exact ⟨_, _, (direct_pair views speaks (small a ha) dc dk).address⟩
   · rename_i none_
     split at hy
     · rename_i ha hr; exact (none_ _ _ ha hr).elim

@@ -833,7 +833,7 @@ end
 /-! ## From the text of a name to its address -/
 
 open RequestAddress (Routed EmptyAliases IsAdvisory ResolvedName)
-open PlanNames (Targets VerifiedEffect AdvisoryEffect)
+open PlanNames (Targets VerifiedEffect AdvisoryEffect advisory_shown)
 open Binder (AddressRead)
 
 theorem canonical_plain {n : name.Name} (h : Canonical n) : Dash ∉ n.segments.val :=
@@ -911,43 +911,52 @@ theorem verified_known {entries parts r} (h : Resolved (.Verified entries) parts
       | Resolved _ _ _ => exact effect.unknown.trans ih
       | Missing _ => exact effect.unknown.trans ih
 
+/-- §4.3. The name as the caller may know it. -/
+def Veils (r : alias.Resolution) : alias.Resolution := {r with segments := r.known, missing := r.open}
+
 /-- §4.3. The name as the server goes on with it. Once a lookup misses, that is the name as the caller may know it. -/
 def Serves (r : alias.Resolution) : alias.Resolution :=
-  if r.open.val = [] ∨ r.missing.val = [] then r else {r with segments := r.known, missing := r.open}
+  if r.open.val = [] ∨ r.missing.val = [] then r else Veils r
 
 theorem Serves.found {r} (h : r.missing.val = []) : Serves r = r := by simp [Serves, h]
 theorem Serves.shown {r} (h : r.open.val = []) : Serves r = r := by simp [Serves, h]
 theorem Serves.unknown (r) : (Serves r).unknown = r.unknown := by unfold Serves; split <;> rfl
 
-/-- Where the name leads. A target that the binding cannot hold may be answered like a name that found nothing. -/
-def Answers (b : descriptor.Binding) (aliases : alias.Aliases) (r : alias.Resolution) (a : request.Address) : Prop :=
-  Routed b aliases (Serves r) a ∨ r.open.val ≠ [] ∧ r.missing.val = [] ∧ PlanPlaces.Located b (spelling r.segments.val) .Unbound
+/-- Where the name leads. A target that the binding cannot hold may be answered like a name that found nothing. If the
+    caller may not learn that the name led somewhere, the answer also keeps what the name says without it. -/
+structure Answers (b : descriptor.Binding) (aliases : alias.Aliases) (r : alias.Resolution) (out : request.Located) : Prop where
+  leads : Routed b aliases (Serves r) out.address ∨ r.open.val ≠ [] ∧ r.missing.val = [] ∧ PlanPlaces.Located b (spelling r.segments.val) .Unbound
+  veiled : ∀ a, out.hidden = some a → r.open.val ≠ [] ∧ PlanPlaces.Located b (spelling r.segments.val) out.address ∧ Routed b aliases (Veils r) a
 
 theorem Answers.settled {b aliases parts r out} (res : Resolved aliases parts r) (h : RequestAddress.Settles b aliases r out) :
-    Answers b aliases r out.address := by
+    Answers b aliases r out := by
   unfold RequestAddress.Settles at h
   split at h <;> rename_i shut
-  · exact .inl (by rw [Serves.shown shut]; exact h.2.2)
+  · exact ⟨.inl (by rw [Serves.shown shut]; exact h.2.2), fun a e => by rw [h.1] at e; cases e⟩
   cases aliases with
   | Advisory hints => exact (shut (advisory_shown res)).elim
   | Verified entries =>
     have known := verified_known res
     obtain ⟨absent, cand, _, law⟩ := h
+    have veiled : Routed b (.Verified entries) (Veils r) absent := by
+      unfold Routed Veils
+      rw [ite_eq_right (by simp [known])]
+      simp only [shut, ite_false, IsAdvisory]
+      exact cand
     split at law <;> rename_i miss
     · obtain ⟨found, loc, law⟩ := law
       split at law <;> rename_i lost
-      · exact .inr ⟨shut, miss, lost ▸ loc⟩
-      · refine .inl ?_
-        rw [Serves.found miss, law.1]
-        unfold Routed
-        rw [ite_eq_right (by rw [known]; exact Bool.noConfusion), ite_eq_left miss]
-        exact loc
-    · refine .inl ?_
-      rw [law.1]
-      unfold Routed
-      rw [ite_eq_right (by rw [Serves.unknown, known]; exact Bool.noConfusion)]
-      simp only [Serves, shut, miss, or_self, ite_false, IsAdvisory]
-      exact cand
+      · exact ⟨.inr ⟨shut, miss, lost ▸ loc⟩, fun a e => by rw [law.2] at e; cases e⟩
+      · refine ⟨.inl ?_, fun a e => ?_⟩
+        · rw [Serves.found miss, law.1]
+          unfold Routed
+          rw [ite_eq_right (by rw [known]; exact Bool.noConfusion), ite_eq_left miss]
+          exact loc
+        · rw [law.2] at e; cases e
+          exact ⟨shut, law.1 ▸ loc, veiled⟩
+    · refine ⟨.inl ?_, fun a e => by rw [law.2] at e; cases e⟩
+      rw [law.1, show Serves r = Veils r by simp [Serves, shut, miss]]
+      exact veiled
 
 theorem deep_unbound {b : descriptor.Binding} {bytes : List Std.U8} {parts : List Str} {a} (small : SmallBinding b) (split : parts.map NameFields.octets = bytes.splitOn Slash)
     (deep : 256 < parts.length) (loc : PlanPlaces.Located b bytes a) : a = .Unbound := by
@@ -968,12 +977,18 @@ theorem deep_unbound {b : descriptor.Binding} {bytes : List Std.U8} {parts : Lis
       omega
     · exact e
 
+/-- Names in the text, with the open places in order. -/
+structure Readable (r : alias.Resolution) : Prop where
+  text : ∀ t ∈ r.segments.val, Utf8Valid t.bytes.val
+  sorted : (r.missing.val.map UScalar.val).Pairwise (· < ·)
+
+theorem Readable.serves {r} (a : Readable r) (b : Readable (Veils r)) : Readable (Serves r) := by unfold Serves; split <;> assumption
+
 /-- One name's address, by way of the parts it was written in, whether or not any alias was given. -/
 theorem read_parts {b : descriptor.Binding} {s : Str} {aliases x} (small : SmallBinding b) (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
     (fits : s.bytes.val.length ≤ 65536) (h : AddressRead b s aliases x) :
-    ∃ parts : List Str, parts.map NameFields.octets = s.bytes.val.splitOn Slash ∧ (256 < parts.length ∧ x.address = .Unbound ∨
-      parts.length ≤ 256 ∧ ∃ r, Resolved aliases parts r ∧ (∀ t ∈ (Serves r).segments.val, Utf8Valid t.bytes.val) ∧
-        ((Serves r).missing.val.map UScalar.val).Pairwise (· < ·) ∧ Answers b aliases r x.address) := by
+    ∃ parts : List Str, parts.map NameFields.octets = s.bytes.val.splitOn Slash ∧ (256 < parts.length ∧ x.address = .Unbound ∧ x.hidden = none ∨
+      parts.length ≤ 256 ∧ ∃ r, Resolved aliases parts r ∧ Readable r ∧ Readable (Veils r) ∧ Answers b aliases r x) := by
   obtain ⟨parts, _, bytes, wt, utf8⟩ := PlanNames.parts_exact s valid fits
   refine ⟨parts.val, bytes, ?_⟩
   by_cases deep : 256 < parts.val.length
@@ -981,19 +996,18 @@ theorem read_parts {b : descriptor.Binding} {s : Str} {aliases x} (small : Small
     change ResolvedName b s.bytes.val aliases x at h
     unfold ResolvedName at h
     split at h
-    · exact deep_unbound small bytes deep h.2.2
+    · exact ⟨deep_unbound small bytes deep h.2.2, h.2.1⟩
     · obtain ⟨parts', bytes', h⟩ := h
       cases (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (bytes'.trans bytes.symm)
-      rw [ite_eq_left deep] at h; exact h.2.2
+      rw [ite_eq_left deep] at h; exact ⟨h.2.2, h.2.1⟩
   refine .inr ⟨Nat.le_of_not_gt deep, ?_⟩
   obtain ⟨r, _, res, bounds⟩ := PlanNames.resolve_exact aliases targets parts (by omega) (Nat.le_of_not_gt deep) utf8
-  refine ⟨r, res, by unfold Serves; split; exacts [bounds.found.utf8, bounds.shown.utf8],
-    by unfold Serves; split; exacts [bounds.found.ordered, bounds.shown.ordered], ?_⟩
+  refine ⟨r, res, ⟨bounds.found.utf8, bounds.found.ordered⟩, ⟨bounds.shown.utf8, bounds.shown.ordered⟩, ?_⟩
   change ResolvedName b s.bytes.val aliases x at h
   unfold ResolvedName at h
   split at h <;> rename_i direct
   · obtain ⟨segs, gaps, known⟩ := resolved_plain (direct.resolve_right (Nat.not_lt.mpr fits)) res
-    refine .inl ?_
+    refine ⟨.inl ?_, fun a e => by rw [h.2.1] at e; cases e⟩
     rw [Serves.found gaps]
     unfold Routed
     rw [ite_eq_right (by rw [known]; exact Bool.noConfusion), ite_eq_left gaps, segs]
@@ -1014,15 +1028,24 @@ structure Keeps (c s : alias.Resolution) : Prop where
   theirs : ∀ i ∈ c.missing.val.map UScalar.val, ∀ t : Str, s.segments.val[i]? = some t → Segment t.bytes.val
   size : c.missing.val ≠ [] → (spelling s.segments.val).length ≤ 65536
 
-/-- The hints told the client nothing about this name that the server's aliases contradict. -/
+/-- The hints told the client nothing about this name that the server's aliases contradict, nor
+    anything that is false of the name as the caller may know it. -/
 def Agreeing (hints : Slice alias.AliasHint) (aliases : Slice alias.Alias) (s : Str) : Prop :=
   ∀ parts : List Str, parts.map NameFields.octets = s.bytes.val.splitOn Slash → parts.length ≤ 256 →
-    ∀ c r, Resolved (.Advisory hints) parts c → Resolved (.Verified aliases) parts r → c.unknown = false → Keeps c (Serves r)
+    ∀ c r, Resolved (.Advisory hints) parts c → Resolved (.Verified aliases) parts r → c.unknown = false →
+      Keeps c (Serves r) ∧ (r.open.val ≠ [] → Keeps c (Veils r))
 
 /-- The client's address covers the server's, and where the client was left a range the server
     finds a wildcard only if the caller wrote one. -/
-def Near (s : Str) (v w : request.Address) : Prop :=
+def Over (s : Str) (v w : request.Address) : Prop :=
   Covers v w ∧ ∀ rs, v = .Missing rs → ∀ q, w = .Wildcard q → Dash.bytes.val ∈ s.bytes.val.splitOn Slash
+
+/-- The same, and where the caller may not learn that the name led somewhere, the client's address covers what the
+    name says without it too. -/
+def Near (s : Str) (v w : request.Address) (h : Option request.Address) : Prop :=
+  Over s v w ∧ ∀ a, h = some a → (∀ qs, w ≠ .Missing qs) ∧ Over s v a
+
+theorem Near.shown {s v w} (h : Over s v w) : Near s v w none := ⟨h, nofun⟩
 
 /-- A client that covers even a name nothing holds promised nothing, so it covers any answer. -/
 theorem Shows.lost {b : descriptor.Binding} {cs x y v w} (h : ∀ w', Targeted b .Unbound w' → Shows cs v w')
@@ -1046,71 +1069,97 @@ theorem Shows.lost {b : descriptor.Binding} {cs x y v w} (h : ∀ w', Targeted b
 /-- **The two sides' views of every name a call may supply.** -/
 theorem views {hints : Slice alias.AliasHint} {aliases : Slice alias.Alias} (mine : Targets (.Advisory hints)) (theirs : Targets (.Verified aliases)) :
     PlanPairs.Views Near (fun s => Utf8Valid s.bytes.val ∧ Agreeing hints aliases s) (.Advisory hints) (.Verified aliases) := by
-  refine ⟨fun _ => ⟨trivial, nofun⟩, fun _ => ⟨rfl, nofun⟩, ?_⟩
-  rintro b small s ⟨valid, agree⟩ x y hx hy v w tv tw
-  have exact_ {bytes} (lx : PlanPlaces.Located b bytes x.address) (ly : PlanPlaces.Located b bytes y.address) : Near s v w := by
+  refine ⟨fun _ => .shown ⟨trivial, nofun⟩, fun _ h only => ⟨⟨rfl, nofun⟩, fun a e => ?_⟩, ?_⟩
+  · cases only a e; exact ⟨nofun, rfl, nofun⟩
+  rintro b small s ⟨valid, agree⟩ x y hx hy v w h tv tw th
+  have exact_ {bytes} (lx : PlanPlaces.Located b bytes x.address) (ly : PlanPlaces.Located b bytes y.address) : Over s v w := by
     have one := lx.unique ly
     rw [← one] at tw
     refine ⟨covers_exact small lx tv tw, fun rs e => ?_⟩
     have := targeted_direct (located_direct small lx) tv
     rw [e] at this; exact this.elim
+  have open_ (seen : y.hidden = none) (o : Over s v w) : Near s v w h := by
+    rw [seen] at th; cases th; exact .shown o
   by_cases long : 65536 < s.bytes.val.length
   · change ResolvedName b s.bytes.val _ x at hx
     change ResolvedName b s.bytes.val _ y at hy
     unfold ResolvedName at hx hy
     rw [ite_eq_left (.inr long)] at hx hy
-    exact exact_ hx.2.2 hy.2.2
+    exact open_ hy.2.1 (exact_ hx.2.2 hy.2.2)
   obtain ⟨parts, bytes, hx⟩ := read_parts small valid mine (Nat.le_of_not_gt long) hx
   obtain ⟨parts', bytes', hy⟩ := read_parts small valid theirs (Nat.le_of_not_gt long) hy
   cases (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (bytes'.trans bytes.symm)
-  rcases hx with ⟨deep, ex⟩ | ⟨few, c, rc, textC, _, routeC⟩ <;> rcases hy with ⟨deep', ey⟩ | ⟨few', r, rr, textS, sorted, routeS⟩
-  · rw [ex] at tv; rw [ey] at tw
+  rcases hx with ⟨deep, ex, _⟩ | ⟨few, c, rc, readC, _, routeC⟩ <;> rcases hy with ⟨deep', ey, seen⟩ | ⟨few', r, rr, readS, readV, routeS⟩
+  · refine open_ seen ?_
+    rw [ex] at tv; rw [ey] at tw
     cases tv.unique tw
     refine ⟨Direct.covers (targeted_direct (a := .Unbound) trivial tv), fun rs e => ?_⟩
     have := targeted_direct (a := .Unbound) trivial tv
     rw [e] at this; exact this.elim
   · omega
   · omega
+  have textC := readC.text
   have routeC : Routed b (.Advisory hints) c x.address := by
-    rcases routeC with route | ⟨shut, _⟩
+    rcases routeC.leads with route | ⟨shut, _⟩
     · rwa [Serves.shown (advisory_shown rc)] at route
     · exact (shut (advisory_shown rc)).elim
-  rw [Serves.shown (advisory_shown rc)] at textC
+  have readS := readS.serves readV
+  have served : (Serves r).unknown = false := (Serves.unknown r).trans (verified_known rr)
+  have veiled : (Veils r).unknown = false := (show r.unknown = false from verified_known rr)
+  -- A name that is hidden from the caller still led to a place, and the client's address covers what is left without it.
+  have both (o : Over s v w) (rest : ∀ a t, r.open.val ≠ [] → Routed b (.Verified aliases) (Veils r) a → Targeted b a t → Over s v t) : Near s v w h := by
+    refine ⟨o, fun t e => ?_⟩
+    unfold AbsentTarget at th
+    split at th <;> rename_i seen
+    · rw [th] at e; cases e
+    · obtain ⟨_, rfl, ta⟩ := th
+      cases e
+      obtain ⟨shut, loc, route⟩ := routeS.veiled _ seen
+      refine ⟨fun qs e => ?_, rest _ _ shut route ta⟩
+      have := targeted_direct (located_direct small loc) tw
+      rw [e] at this; exact this
   unfold Routed at routeC
   split at routeC <;> rename_i known
-  · rw [routeC] at tv
-    unfold Targeted at tv tw
-    cases target : b.target <;> rw [target] at tv tw <;> dsimp only at tv tw
-    · subst tv; subst tw; exact ⟨rfl, nofun⟩
-    · subst tv; exact ⟨trivial, nofun⟩
-    · subst tv; exact ⟨trivial, nofun⟩
-    · obtain ⟨_, _, proj⟩ := tv
-      cases (proj : v = .Unknown); exact ⟨trivial, nofun⟩
-  have keep := agree parts bytes few c r rc rr (by simpa using known)
-  have near (h : Shows c.segments.val v w) : Near s v w :=
+  · have blind {y' w'} (tw : Targeted b y' w') : Over s v w' := by
+      rw [routeC] at tv
+      unfold Targeted at tv tw
+      cases target : b.target <;> rw [target] at tv tw <;> dsimp only at tv tw
+      · subst tv; subst tw; exact ⟨rfl, nofun⟩
+      · subst tv; exact ⟨trivial, nofun⟩
+      · subst tv; exact ⟨trivial, nofun⟩
+      · obtain ⟨_, _, proj⟩ := tv
+        cases (proj : v = .Unknown); exact ⟨trivial, nofun⟩
+    exact both (blind tw) fun _ _ _ _ ta => blind ta
+  obtain ⟨keep, keepV⟩ := agree parts bytes few c r rc rr (by simpa using known)
+  have near {w'} (h : Shows c.segments.val v w') : Over s v w' :=
     ⟨h.1, fun rs e q e' => bytes ▸ List.mem_map.mpr ⟨Dash, resolved_dash mine rc (h.2 rs e q e'), rfl⟩⟩
-  have served : (Serves r).unknown = false := (Serves.unknown r).trans (verified_known rr)
   split at routeC <;> rename_i gaps
-  · have none_ : (Serves r).missing.val = [] := List.eq_nil_iff_forall_not_mem.mpr fun i m => (keep.same i.val (by rw [gaps]; simp)).1 (mem_gap.mpr m)
+  · refine both ?_ fun _ _ shut _ _ => (shut (List.eq_nil_iff_forall_not_mem.mpr fun i m => ((keepV shut).same i.val (by rw [gaps]; simp)).1 (mem_gap.mpr m))).elim
+    have none_ : (Serves r).missing.val = [] := List.eq_nil_iff_forall_not_mem.mpr fun i m => (keep.same i.val (by rw [gaps]; simp)).1 (mem_gap.mpr m)
     have segs : c.segments.val = (Serves r).segments.val := List.ext_getElem? fun i => (keep.same i (by rw [gaps]; simp)).2
-    rcases routeS with routeS | ⟨_, miss, lost⟩
+    rcases routeS.leads with routeS | ⟨_, miss, lost⟩
     · unfold Routed at routeS
       rw [ite_eq_right (by rw [served]; exact Bool.noConfusion), ite_eq_left none_, ← segs] at routeS
       exact exact_ routeC routeS
     · rw [Serves.found miss] at segs
-      cases (segs ▸ routeC).unique lost
+      rw [show x.address = .Unbound from (segs ▸ routeC).unique lost] at tv routeC
       exact near (.lost (fun w' t => ⟨covers_exact small (segs ▸ routeC) tv t, fun rs e => by
         have := targeted_direct (located_direct small (segs ▸ routeC)) tv
         rw [e] at this; exact this.elim⟩) tv tw)
-  · have t : Tracks c.segments.val (Serves r).segments.val c.missing.val (Serves r).missing.val :=
-      ⟨keep.len, keep.same, keep.mine, keep.theirs, textS, keep.size gaps⟩
-    rcases routeS with routeS | ⟨_, miss, lost⟩
-    · unfold Routed at routeS
-      rw [ite_eq_right (by rw [served]; exact Bool.noConfusion)] at routeS
-      exact near (covers small t gaps sorted textC routeC routeS tv tw)
-    · rw [Serves.found miss] at t
-      rw [Serves.found miss] at sorted
-      exact near (.lost (fun w' tw' => covers small t gaps sorted textC routeC (by rw [ite_eq_left miss]; exact lost) tv tw') tv tw)
+  · have tracks {q : alias.Resolution} (k : Keeps c q) (d : Readable q) : Tracks c.segments.val q.segments.val c.missing.val q.missing.val :=
+      ⟨k.len, k.same, k.mine, k.theirs, d.text, k.size gaps⟩
+    refine both ?_ fun a t shut route ta => ?_
+    · have t := tracks keep readS
+      rcases routeS.leads with routeS | ⟨_, miss, lost⟩
+      · unfold Routed at routeS
+        rw [ite_eq_right (by rw [served]; exact Bool.noConfusion)] at routeS
+        exact near (covers small t gaps readS.sorted textC routeC routeS tv tw)
+      · have sorted := readS.sorted
+        rw [Serves.found miss] at t sorted
+        exact near (.lost (fun w' tw' => covers small t gaps sorted textC routeC (by rw [ite_eq_left miss]; exact lost) tv tw') tv tw)
+    · unfold Routed at route
+      rw [ite_eq_right (by rw [veiled]; exact Bool.noConfusion)] at route
+      exact near (covers small (tracks (keepV shut) readV) gaps readV.sorted textC routeC route tv ta)
 
 #print axioms views
 end AuthzProof.AliasViews

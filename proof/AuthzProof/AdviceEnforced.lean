@@ -8,7 +8,7 @@ public import AuthzProof.Prepare
     and one it was refused ends the call before any read. -/
 
 @[expose] public section
-open Aeneas.Bounded authz
+open Aeneas.Bounded authz server.flow server.verdict
 open alloc.vec (Vec)
 set_option linter.deprecated.syntax false
 
@@ -152,103 +152,214 @@ theorem held_open {bs key} {q : domain.Pattern} (canon : ∀ r ∈ rules, Canoni
 
 theorem preview_one {m c errors v w} (a : Enforcement.MethodPreview m c rules errors v) (b : Enforcement.MethodPreview m c rules errors w)
     (size : rules.length < UScalarTy.Usize.size) : v = w := by
-  obtain ⟨x, _, _, rfl, only⟩ := Enforcement.method_check_preview m c ⟨rules, size⟩ errors
+  obtain ⟨x, _, _, rfl, only⟩ := Enforcement.method_check_preview m c c.address ⟨rules, size⟩ errors
+  exact ((only v).mp a).trans ((only w).mp b).symm
+
+theorem point_one {n errors v w} (a : Enforcement.PointPreview rules key n errors v) (b : Enforcement.PointPreview rules key n errors w)
+    (size : rules.length < UScalarTy.Usize.size) : v = w := by
+  obtain ⟨x, _, _, rfl, only⟩ := Enforcement.point_preview ⟨rules, size⟩ key n errors
   exact ((only v).mp a).trans ((only w).mp b).symm
 
 /-- What this server decides this caller's calls from. -/
 def Of (s : server.Server) (a : server.Authority) : ClientTruth.Basis := ⟨a.rules.val, Enforcement.Boundaries s⟩
 
-/-- A check these rules, boundaries and credential clear. -/
-abbrev Clears (s : server.Server) (m : descriptor.Method) (a : server.Authority) (c : request.Check) : Prop :=
-  Cleared a.rules.val (Enforcement.Boundaries s) a.credential m c
+/-- A check these rules, boundaries and credential clear. Where the caller may not learn that a name led somewhere,
+    they also clear what the name says without it. -/
+def Clears (s : server.Server) (m : descriptor.Method) (a : server.Authority) (c : request.Check) : Prop :=
+  Cleared a.rules.val (Enforcement.Boundaries s) a.credential m c ∧ ∀ v, c.hidden = some v →
+    (∀ qs, c.address ≠ .Missing qs) ∧ Cleared a.rules.val (Enforcement.Boundaries s) a.credential m {c with address := v, hidden := none}
+
+/-- The check as it is where the name led nowhere. -/
+abbrev Unseen (c : request.Check) : request.Check := {c with address := Enforcement.Absent c, hidden := none}
+
+theorem Clears.unseen {s m a c} (ok : Clears s m a c) : Cleared a.rules.val (Enforcement.Boundaries s) a.credential m (Unseen c) := by
+  unfold Unseen Enforcement.Absent
+  cases seen : c.hidden with
+  | none =>
+    have : ({c with address := c.address, hidden := none} : request.Check) = c := by rw [← seen]
+    exact this ▸ ok.1
+  | some v => exact (ok.2 v seen).2
+
+/-- The absence of a name that found nothing may be told. -/
+theorem cleared_zero {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c} {ps : Slice domain.Pattern} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
+    (ok : Cleared a.rules.val (Enforcement.Boundaries s) a.credential m c) (at_ : c.address = .Missing ps) :
+    Enforcement.DisclosesZero s.store.catalog a.rules.val (Enforcement.Boundaries s) s.errors c.permission.key ps := by
+  have g := ok.granted
+  unfold Granted at g
+  rw [at_] at g
+  obtain ⟨ne, each⟩ := ok.ranges ps at_
+  refine ⟨?_, .inl ⟨ne, fun q mq => (held_open canon (g q mq) (each q mq) s.errors).1⟩⟩
+  rintro ⟨_, denied⟩
+  obtain ⟨q, mq⟩ := List.exists_mem_of_ne_nil _ ne
+  exact (held_open canon (g q mq) (each q mq) s.errors).2 (denied q mq)
+
+/-- A check that searches still does when the name led nowhere. -/
+theorem search_unseen {m : descriptor.Method} {c q} (h : ¬ Enforcement.SearchCheck m (Unseen c)) (a : Enforcement.Absent c = .Wildcard q) :
+    ¬ Enforcement.SearchCheck m c := fun ⟨f, r, t, _⟩ => h ⟨f, r, t, q, a⟩
 
 /-- **A check the client was allowed passes the server's screen.** -/
 theorem granted_open {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c item} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
     (ok : Clears s m a c) : ¬ Enforcement.CheckBlocked s m a item c := by
-  have view := cleared_preview s.errors canon ok
-  have only {v} (plain : ∀ qs, c.address ≠ .Missing qs) (h : Enforcement.MethodPreview m c a.rules.val s.errors v) : v = .Allowed :=
-    preview_one h (view.resolve_right fun ⟨⟨qs, e⟩, _⟩ => plain qs e) a.rules.bound
+  have ok := ok.unseen
   have g := ok.granted
   rintro (no | blocked)
   · exact no ok.within
   unfold Enforcement.AddressBlocked at blocked
   unfold Granted at g
-  cases at_ : c.address with
+  dsimp only at g
+  cases at_ : Enforcement.Absent c with
   | Unbound | Unknown => rw [at_] at g; exact g
   | Missing ps =>
-    simp only [at_] at blocked g
-    obtain ⟨ne, each⟩ := ok.ranges ps at_
-    refine blocked ⟨?_, .inl ⟨ne, fun q mq => (held_open canon (g q mq) (each q mq) s.errors).1⟩⟩
-    rintro ⟨_, denied⟩
-    obtain ⟨q, mq⟩ := List.exists_mem_of_ne_nil _ ne
-    exact (held_open canon (g q mq) (each q mq) s.errors).2 (denied q mq)
+    simp only [at_] at blocked
+    exact (cleared_zero canon ok at_).1 blocked
   | Concrete n =>
-    simp only [at_] at blocked
-    rcases blocked with h | ⟨h, _⟩ <;> cases only (fun qs e => by rw [at_] at e; cases e) h
+    simp only [at_] at blocked g
+    have not {v} (h : Enforcement.PointPreview a.rules.val c.permission.key n s.errors v) : v = .Allowed := point_one h (allow_established g) a.rules.bound
+    rcases blocked with h | ⟨h, _⟩
+    · cases not (v := .Refuse) h
+    · cases not (v := .Pending) h
   | Wildcard q =>
-    simp only [at_] at blocked
-    rcases blocked with ⟨res, _⟩ | h | h
-    · exact (direct_uniform ok.direct at_).2 res
-    · unfold Enforcement.Withheld at h; rw [at_] at h g
-      exact (g.2 (ok.some_ q at_)).2.2 h.2.2
-    · cases only (fun qs e => by rw [at_] at e; cases e) h
+    simp only [at_] at blocked g
+    have plain := direct_uniform ok.direct at_
+    rcases blocked with ⟨res, _⟩ | h | ⟨h, _⟩ | ⟨_, _, h⟩
+    · exact plain.2 res
+    · exact (g.2 (ok.some_ q at_)).2.2 h.2.2
+    · exact search_unseen plain.1 at_ h
+    · exact h (throughout_universal canon g (ok.some_ q at_))
 
 /-- **A check the client was refused is one the server's screen refuses.** -/
 theorem refused_blocked {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c item}
-    (r : AdviceTruth.Refused (Of s a) c) (direct : Direct m c) : Enforcement.CheckBlocked s m a item c := by
+    (r : AdviceTruth.Refused (Of s a) (Unseen c)) (direct : Direct m (Unseen c)) : Enforcement.CheckBlocked s m a item c := by
   refine .inr ?_
   unfold AdviceTruth.Refused at r
   unfold Enforcement.AddressBlocked
-  cases at_ : c.address with
+  dsimp only at r
+  cases at_ : Enforcement.Absent c with
   | Unbound | Unknown | Missing _ => rw [at_] at r; exact r.elim
   | Concrete n =>
     rw [at_] at r
-    refine .inl ?_
-    unfold Enforcement.MethodPreview; rw [at_]
-    exact deny_refused r s.errors
+    exact .inl (deny_refused r s.errors)
   | Wildcard q =>
     rw [at_] at r
     obtain ⟨n, real, small, v⟩ := r
-    refine .inr (.inr ?_)
-    unfold Enforcement.MethodPreview; rw [at_]
-    exact .inr ⟨(direct_uniform direct at_).1, (direct_uniform direct at_).2, deny_partial real small v⟩
+    have plain := direct_uniform direct at_
+    exact .inr (.inr (.inr ⟨search_unseen plain.1 at_, plain.2, deny_partial real small v⟩))
 
 /-! ## The checks of a call -/
 
-/-- When no check is left open, scheduling them adds no work. -/
-theorem nothing_scheduled {s : server.Server} {a : server.Authority} {m : descriptor.Method} {cs : Enforcement.Checks} {item p out}
-    (all : ∀ c ∈ cs.val, ¬ Enforcement.MethodPreview m c a.rules.val p.errors .Pending) (h : Enforcement.Scheduled s a m cs item p out) :
-    out = (.Ok (), p) := by
-  unfold Enforcement.Scheduled at h
-  have still {i c t} (mc : c ∈ cs.val) (one : Enforcement.ScheduleOne s a m cs item i c p t) : t = (.Ok (), p) := by
-    rcases one with ⟨pending, _⟩ | ⟨_, rfl⟩
-    · exact (all c mc pending).elim
-    · rfl
-  have walk : ∀ (xs : List request.Check) n, (∀ c ∈ xs, c ∈ cs.val) →
-      Enforcement.Walk (Enforcement.ScheduleOne s a m cs item) n xs p out → out = (.Ok (), p) := by
+/-- Causes may be noted, for a refusal that some other finding brings. Nothing is refused, and there is no more work. -/
+structure Calm (p q : Pending) : Prop where
+  judged : Enforcement.Judged p q
+  refused : ∀ item, (Enforcement.VerdictOf q item).refused = (Enforcement.VerdictOf p item).refused
+  statuses : (∀ item, (Enforcement.VerdictOf p item).refused = false) → q.statuses = p.statuses
+  after : q.refuse_after = p.refuse_after
+
+theorem Calm.refl (p : Pending) : Calm p p := ⟨.refl p, fun _ => rfl, fun _ => rfl, rfl⟩
+theorem Calm.trans {p q r : Pending} (a : Calm p q) (b : Calm q r) : Calm p r :=
+  ⟨a.judged.trans b.judged, fun i => (b.refused i).trans (a.refused i),
+    fun open_ => (b.statuses fun i => (a.refused i).trans (open_ i)).trans (a.statuses open_), b.after.trans a.after⟩
+
+theorem Calm.tasks {p q : Pending} (h : Calm p q) : q.tasks = p.tasks := by rw [h.judged.same]
+theorem Calm.invalid {p q : Pending} (h : Calm p q) : q.invalid = p.invalid := by rw [h.judged.same]
+
+theorem explained_calm (p : Pending) (item group order denial) : Calm p (Enforcement.Explained p item group order denial) := by
+  have keep : ∀ v : Verdict, (v.with group order denial).refused = v.refused := fun v => by unfold Verdict.with; split <;> rfl
+  have shown (p : Pending) (i : Std.Usize) (item) : Enforcement.VerdictOf (Enforcement.Shown p i) item = Enforcement.VerdictOf p item := by
+    unfold Enforcement.Shown; split <;> cases item <;> rfl
+  refine ⟨Enforcement.explained_judged .., fun j => ?_, fun open_ => ?_, ?_⟩ <;> unfold Enforcement.Explained Enforcement.WithVerdict <;> cases item with
+  | none => first | (cases j with | none => exact keep _ | some _ => rfl) | rfl
+  | some i =>
+    first
+    | (dsimp only
+       rw [shown]
+       cases j with
+       | none => rfl
+       | some j =>
+         unfold Enforcement.VerdictOf
+         by_cases same : i.val = j.val
+         · by_cases lt : i.val < p.verdicts.val.length
+           · simp [← same, lt, keep]
+           · simp [← same, lt]
+         · simp [same])
+    | (dsimp only
+       have quiet : ((Enforcement.VerdictOf p (some i)).with group order denial).said = none := by
+         unfold Verdict.said; rw [keep, open_]; rfl
+       unfold Enforcement.Shown
+       split
+       · rename_i said
+         by_cases lt : i.val < p.verdicts.val.length
+         · simp [Enforcement.VerdictOf, lt] at said
+           simp [Enforcement.VerdictOf, lt] at quiet
+           rw [quiet] at said; cases said
+         · simp [Enforcement.VerdictOf, lt, Verdict.said] at said
+       · rfl)
+    | (dsimp only; unfold Enforcement.Shown; split <;> rfl)
+
+/-- **An allowed check asks nothing and refuses nothing.** At most it notes what a refusal would say. -/
+theorem cleared_one {s : server.Server} {a : server.Authority} {m : descriptor.Method} {c item i cs place p out} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
+    (ok : Clears s m a c) (h : Enforcement.ScheduleOne s a m c item i cs place p out) : ∃ q, out = (.Ok (), q) ∧ Calm p q := by
+  obtain ⟨addressed, _, q, absence, view, saw, h⟩ := h
+  have calm : Calm p q := by
+    obtain ⟨d, _, law⟩ := absence
+    have unseen := ok.unseen
+    dsimp only at law
+    split at law <;> rename_i away
+    · rcases law with ⟨_, rfl⟩ | ⟨no, _⟩
+      · split
+        · exact explained_calm ..
+        · exact .refl p
+      · exact (no (cleared_zero (c := Unseen c) canon unseen away)).elim
+    · rcases law with ⟨_, ⟨pending, _⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩
+      · have g := unseen.granted
+        unfold Granted at g
+        simp only [away] at g
+        cases point_one pending (w := .Allowed) (allow_established g) a.rules.bound
+      · exact .refl _
+      · exact .refl _
+    · subst law; exact .refl _
+  have told := cleared_preview q.errors canon ok.1
+  cases view with
+  | Allowed => exact ⟨q, h, calm⟩
+  | Pending =>
+    rcases told with t | ⟨_, t⟩ <;> cases preview_one saw t a.rules.bound
+  | Refuse =>
+    rcases told with t | ⟨⟨qs, e⟩, _⟩
+    · cases preview_one saw t a.rules.bound
+    · rcases h with ⟨_, rfl⟩ | ⟨hid, _⟩
+      · exact ⟨q, rfl, calm⟩
+      · obtain ⟨v, eq⟩ := Option.ne_none_iff_exists'.mp hid
+        exact ((ok.2 v eq).1 qs e).elim
+
+/-- Scheduling checks that were all allowed adds no work and refuses nothing. -/
+theorem nothing_scheduled {s : server.Server} {a : server.Authority} {m : descriptor.Method} {target} {cs : Enforcement.Checks} {item p out}
+    (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ cs.val, Clears s m a c) (h : Enforcement.Scheduled s a m target cs item p out) :
+    ∃ q, out = (.Ok (), q) ∧ Calm p q := by
+  obtain ⟨place, _, h⟩ := h
+  have walk : ∀ (xs : List request.Check) n p, (∀ c ∈ xs, c ∈ cs.val) →
+      Enforcement.Walk (fun i c => Enforcement.ScheduleOne s a m c item i cs place) n xs p out → ∃ q, out = (.Ok (), q) ∧ Calm p q := by
     intro xs
     induction xs with
-    | nil => intro n _ h; cases h; rfl
+    | nil => intro n p _ h; cases h; exact ⟨p, rfl, .refl p⟩
     | cons c xs ih =>
-      intro n sub h
+      intro n p sub h
       cases h with
-      | more _ one rest => cases still (sub c List.mem_cons_self) one; exact ih _ (fun c m => sub c (List.mem_cons_of_mem _ m)) rest
-      | stop _ one => cases still (sub c List.mem_cons_self) one
-  exact walk cs.val 0 (fun _ m => m) h
-
-theorem cleared_settled {s : server.Server} {a : server.Authority} {m : descriptor.Method} {c} (errors : policy.ErrorPolicy) (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
-    (ok : Clears s m a c) : ¬ Enforcement.MethodPreview m c a.rules.val errors .Pending := fun pending => by
-  rcases cleared_preview errors canon ok with h | ⟨_, h⟩ <;> cases preview_one pending h a.rules.bound
+      | more _ one rest =>
+        obtain ⟨q, e, calm⟩ := cleared_one canon (all c (sub c List.mem_cons_self)) one
+        cases e
+        obtain ⟨r, e, more⟩ := ih _ _ (fun c m => sub c (List.mem_cons_of_mem _ m)) rest
+        exact ⟨r, e, calm.trans more⟩
+      | stop _ one => obtain ⟨_, e, _⟩ := cleared_one canon (all c (sub c List.mem_cons_self)) one; cases e
+  exact walk cs.val 0 p (fun _ m => m) h
 
 /-- **An allowed call meets no policy refusal and leaves no policy work.** The server goes straight from
-    the checks to the effects, exactly as if it had none to make. -/
+    the checks to the effects, as if it had none to make. -/
 theorem allowed_prepare {s : server.Server} {a : server.Authority} {m : descriptor.Method} {p : request.Plan} {out}
     (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (some_ : Enforcement.IsBatch m p ∨ p.operation.val ≠ []) (all : ∀ c ∈ p.operation.val, Clears s m a c)
     (h : Enforcement.Prepare s a m p out) :
     ∃ k, Enforcement.Kind m p.operation k ∧ ∃ invalid : Bool, (invalid = true ↔ Enforcement.IsMalformed p) ∧
       ∃ allow : Bool, (allow = true ↔ Enforcement.Idempotent m p) ∧
         (Enforcement.Outer s a k invalid allow).tasks.val = [] ∧
-        Enforcement.AfterOuter s a m p (Enforcement.Outer s a k invalid allow) out := by
+        ∃ q, Calm (Enforcement.Outer s a k invalid allow) q ∧ Enforcement.AfterOuter s a m p q out := by
   obtain ⟨k, kind, invalid, bad, allow, idem, ⟨⟨alone, none_⟩, _⟩ | ⟨_, refusal, screened, rest⟩⟩ := h
   · exact (some_.elim alone fun some_ => some_ none_).elim
   refine ⟨k, kind, invalid, bad, allow, idem, rfl, ?_⟩
@@ -257,9 +368,9 @@ theorem allowed_prepare {s : server.Server} {a : server.Authority} {m : descript
     obtain ⟨c, first, _⟩ := screened
     exact (granted_open canon (all c first.mem) first.1).elim
   | none =>
-    obtain ⟨q, scheduled, next⟩ := rest
-    cases nothing_scheduled (fun c mc => cleared_settled _ canon (all c mc)) scheduled
-    exact next
+    obtain ⟨_, scheduled, next⟩ := rest
+    obtain ⟨q, rfl, calm⟩ := nothing_scheduled canon all scheduled
+    exact ⟨q, calm, next⟩
 
 /-- **A refused call is refused.** Before any read, with the status of the first check that fails. -/
 theorem refused_prepare {s : server.Server} {a : server.Authority} {m : descriptor.Method} {p : request.Plan} {out c}
