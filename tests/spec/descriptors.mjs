@@ -1,0 +1,275 @@
+// Read a FileDescriptorSet into the form that the reference model interprets.
+// The model takes resources, methods and request fields as plain objects. This
+// file only transcribes descriptors: every rule about them is the model's.
+
+const EXTENSIONS = { method: 51001, service: 51002, field: 51003 };
+const RESOURCE = 1053, RESOURCE_DEFINITION = 1053, RESOURCE_REFERENCE = 1055, OPERATION_INFO = 1049, FIELD_BEHAVIOR = 1052;
+const OUTPUT_ONLY = 3, IDENTIFIER = 8;
+const text = new TextDecoder('utf-8', { fatal: true });
+
+/** The fields of a message, as [number, value] in wire order. */
+export function fields(bytes) {
+  const out = [];
+  let at = 0;
+  const varint = () => {
+    let value = 0n;
+    for (let shift = 0n; shift < 70n; shift += 7n) {
+      if (at >= bytes.length) throw Error('truncated');
+      const byte = bytes[at++];
+      value |= BigInt(byte & 127) << shift;
+      if (byte < 128) return value;
+    }
+    throw Error('long varint');
+  };
+  const take = (length) => {
+    if (at + length > bytes.length) throw Error('truncated');
+    return bytes.subarray(at, at += length);
+  };
+  while (at < bytes.length) {
+    const tag = varint(), number = Number(tag >> 3n);
+    switch (Number(tag & 7n)) {
+      case 0: out.push([number, varint()]); break;
+      case 1: out.push([number, take(8)]); break;
+      case 2: out.push([number, take(Number(varint()))]); break;
+      case 5: out.push([number, take(4)]); break;
+      default: throw Error('unsupported wire type');
+    }
+  }
+  return out;
+}
+
+const isBytes = (value) => value instanceof Uint8Array;
+
+function varints(bytes) {
+  const out = [];
+  let value = 0, scale = 1;
+  for (const byte of bytes) {
+    value += (byte & 127) * scale;
+    if (byte & 128) scale *= 128;
+    else { out.push(value); value = 0; scale = 1; }
+  }
+  return out;
+}
+
+/** One message, with the last value of a singular field and every value of a repeated one. */
+class Record {
+  constructor(bytes) { this.fields = fields(bytes); }
+  all(number) { return this.fields.filter(([n, v]) => n === number && isBytes(v)).map(([, v]) => v); }
+  has(number) { return this.all(number).length > 0; }
+  string(number) { const all = this.all(number); return all.length ? text.decode(all.at(-1)) : ''; }
+  strings(number) { return this.all(number).map((v) => text.decode(v)); }
+  /** A repeated enum, packed or not. */
+  numbers(number) {
+    return this.fields.filter(([n]) => n === number).flatMap(([, v]) => (isBytes(v) ? varints(v) : [Number(v)]));
+  }
+  number(number) { const found = this.fields.filter(([n, v]) => n === number && !isBytes(v)); return found.length ? Number(found.at(-1)[1]) : 0; }
+  flag(number) { return this.number(number) !== 0; }
+  records(number) { return this.all(number).map((v) => new Record(v)); }
+  /** A singular message, whose parts on the wire merge. */
+  message(number) {
+    const all = this.all(number);
+    return all.length ? new Record(Buffer.concat(all)) : null;
+  }
+}
+
+const CLASSES = [undefined, 'READ', 'CREATE', 'UPDATE', 'DELETE', 'ADMIN', 'EXECUTE'];
+const PARTIAL = [undefined, 'NEVER', 'ALWAYS', 'REQUEST_SELECTED'];
+const GUARD_CLASSES = [undefined, 'UPDATE', 'ADMIN'];
+
+/** The descriptors say something that the model's input has no place for. */
+export class Uncovered extends Error {}
+const orUnset = (value) => value || undefined;
+
+function requirement(record) {
+  return {
+    accessClass: CLASSES[record.number(1)],
+    operation: record.string(2),
+    ...(record.has(3) ? { targetField: record.string(3) } : {}),
+    ...(record.has(4) ? { serviceRoot: true } : {}),
+    resourceType: orUnset(record.string(5)),
+    condition: orUnset(record.string(6)),
+    explicitGrantOnly: record.flag(7),
+    wildcardVariables: record.strings(8),
+    parentTarget: record.flag(9),
+  };
+}
+
+function authorization(record) {
+  if (!record) return undefined;
+  const partial = record.number(5);
+  return {
+    ...(record.has(1) ? { standard: { wildcardVariables: record.message(1).strings(1) } } : {}),
+    ...(record.has(2) ? { handlerPolicy: record.string(2) } : {}),
+    ...(record.has(3) ? { requirements: record.records(3).map(requirement) } : {}),
+    itemFilter: orUnset(record.string(4)),
+    ...(partial ? { partialSuccess: PARTIAL[partial] ?? partial } : {}),
+  };
+}
+
+const bare = (name) => name.replace(/^\./, '');
+const STRING = 9, BOOL = 8, MESSAGE = 11, REPEATED = 3, NO_SIDE_EFFECTS = 1, IDEMPOTENCY = 34;
+/** Deep enough for every target path. A recursive message stops here. */
+const DEPTH = 6;
+const MAP_ENTRY = 7;
+
+export class Descriptors {
+  constructor(bytes) {
+    this.files = new Record(bytes).records(1).map((file) => ({ record: file, package: file.string(2) }));
+    this.messages = new Map();
+    this.services = new Map();
+    for (const file of this.files) {
+      const inside = file.package ? file.package + '.' : '';
+      const add = (record, scope) => {
+        const name = scope + record.string(1);
+        this.messages.set(name, { name, file, record, options: record.message(7) });
+        for (const nested of record.records(3)) add(nested, name + '.');
+      };
+      for (const message of file.record.records(4)) add(message, inside);
+      for (const service of file.record.records(6)) {
+        const name = inside + service.string(1);
+        this.services.set(name, { name, file, record: service, authz: service.message(3)?.message(EXTENSIONS.service) });
+      }
+    }
+  }
+
+  resourceOf(name) { return this.messages.get(name)?.options?.message(RESOURCE) ?? null; }
+
+  resourceEntry(record, external) {
+    return { type: record.string(1), patterns: record.strings(2), plural: orUnset(record.string(5)), ...(external ? { external } : {}) };
+  }
+
+  /** What §4.5 needs to know of each field below a message, by path. */
+  writeFields(name, prefix = '', within = [], out = {}) {
+    const message = this.messages.get(name);
+    if (!message) return out;
+    const oneofs = message.record.records(8).map((oneof) => oneof.string(1));
+    for (const field of message.record.records(2)) {
+      const path = prefix + field.string(1), options = field.message(8);
+      const behavior = options?.numbers(FIELD_BEHAVIOR) ?? [], guard = options?.message(EXTENSIONS.field);
+      const repeatedOrMap = field.number(4) === REPEATED;
+      let type = field.number(5) === MESSAGE ? bare(field.string(6)) : null;
+      const recursive = within.includes(name) || this.reaches(name, name);
+      out[path] = {
+        decl: name + '.' + field.string(1),
+        ...(guard ? { guard: { accessClass: GUARD_CLASSES[guard.number(1)], operation: guard.string(2), explicitGrantOnly: guard.flag(3) }, recursive } : {}),
+        outputOnly: behavior.includes(OUTPUT_ONLY), identifier: behavior.includes(IDENTIFIER),
+        message: !!type, repeatedOrMap, proto3Optional: field.flag(17),
+        ...(field.fields.some(([n]) => n === 9) ? { oneof: oneofs[field.number(9)] } : {}),
+      };
+      if (type && this.messages.get(type)?.options?.flag(MAP_ENTRY)) {
+        const value = this.messages.get(type).record.records(2).find((f) => f.number(3) === 2);
+        type = value?.number(5) === MESSAGE ? bare(value.string(6)) : null;
+      }
+      if (type && type !== name && !within.includes(type)) {
+        this.writeFields(type, path + (repeatedOrMap ? '.*.' : '.'), [...within, name], out);
+      }
+    }
+    return out;
+  }
+
+  /** Whether a message can hold, at some depth, a message of the other type. */
+  reaches(from, to, seen = new Set()) {
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (this.messages.get(from)?.record.records(2) ?? []).filter((f) => f.number(5) === MESSAGE).map((f) => bare(f.string(6)))
+      .some((type) => type === to || this.reaches(type, to, seen));
+  }
+
+  /** The request fields as the model describes them. */
+  shape(name, depth = DEPTH) {
+    const message = this.messages.get(name), out = {};
+    if (!message || depth === 0) return out;
+    for (const field of message.record.records(2)) {
+      const at = field.string(1), shape = this.fieldShape(field, depth);
+      // The model takes a message without fields for a mask, so say what is not one.
+      out[at] = at === 'update_mask' && shape?.type !== 'FieldMask' ? true : shape;
+    }
+    return out;
+  }
+
+  fieldShape(field, depth) {
+    switch (field.number(5)) {
+      case BOOL: return field.number(4) === REPEATED ? {} : true;
+      case STRING: {
+        const reference = field.message(8)?.message(RESOURCE_REFERENCE);
+        if (!reference) return {};
+        const child = reference.string(2);
+        return child ? { childType: child } : reference.string(1) ? { type: reference.string(1) } : {};
+      }
+      case MESSAGE: {
+        const type = bare(field.string(6)), resource = this.resourceOf(type);
+        if (type === 'google.protobuf.FieldMask') return { type: 'FieldMask' };
+        return resource ? { resource: resource.string(1) } : this.shape(type, depth - 1);
+      }
+      default: return undefined;
+    }
+  }
+
+  method(service, record) {
+    const options = record.message(4), output = bare(record.string(3)), input = bare(record.string(2));
+    const authz = authorization(options?.message(EXTENSIONS.method));
+    if (authz?.standard && record.string(1).startsWith('List') && !this.listed(output)) throw new Uncovered('a List response without a resource');
+    const info = options?.message(OPERATION_INFO)?.string(2), pkg = service.file.package;
+    const metadata = info && (this.messages.get((pkg ? pkg + '.' : '') + info) ?? this.messages.get(info));
+    return {
+      request: this.shape(input), returns: output, resourceType: this.listed(output),
+      noSideEffects: options?.number(IDEMPOTENCY) === NO_SIDE_EFFECTS,
+      failedRequests: !!metadata?.record.records(2).some((f) => f.string(1) === 'failed_requests'),
+      clientStreaming: record.flag(5), serverStreaming: record.flag(6),
+      authz,
+    };
+  }
+
+  /** What a response lists: the resource of its one repeated resource field. */
+  listed(output) {
+    const types = (this.messages.get(output)?.record.records(2) ?? [])
+      .filter((f) => f.number(4) === REPEATED && f.number(5) === MESSAGE)
+      .map((f) => this.resourceOf(bare(f.string(6)))?.string(1)).filter(Boolean);
+    return types.length === 1 ? types[0] : undefined;
+  }
+
+  /** The API names that a service's own package allows: declared, or shared by its resources. */
+  apiName(service) {
+    const declared = service.authz?.string(1);
+    if (declared) return declared;
+    const own = new Set([...this.messages.values()].filter((m) => m.file.package === service.file.package)
+      .map((m) => m.options?.message(RESOURCE)?.string(1).split('/')[0]).filter(Boolean));
+    return own.size === 1 ? [...own][0] : null;
+  }
+
+  serviceShape(service) {
+    const methods = service.record.records(2).map((rpc) => ({ name: service.name + '/' + rpc.string(1), ...this.method(service, rpc) }));
+    const imported = (service.authz?.records(3) ?? []).map((entry) => {
+      const [owner, name] = entry.string(1).split('/');
+      const source = this.services.get(owner);
+      const rpc = source?.record.records(2).find((r) => r.string(1) === name);
+      const own = rpc ? this.method({ ...source, file: service.file }, rpc) : {};
+      return { ...own, method: entry.string(1), authz: authorization(entry.message(2)),
+        noSideEffects: entry.flag(3) || !!own.noSideEffects, unimplemented: entry.flag(4) };
+    });
+    return { apiService: service.authz?.string(1) ?? '', required: !!service.authz?.flag(2), methods, imported };
+  }
+
+  /** The model's input for the API that `symbol` belongs to, or null if there is none. */
+  api(symbol) {
+    const service = this.services.get(symbol);
+    if (!service?.authz) return null;
+    const name = this.apiName(service);
+    const members = name ? [...this.services.values()].filter((s) => s.authz && this.apiName(s) === name) : [service];
+    const packages = new Set(members.map((s) => s.file.package));
+    const resources = {};
+    for (const message of this.messages.values()) {
+      const record = message.options?.message(RESOURCE);
+      if (!record) continue;
+      if (!['', 'name'].includes(record.string(3))) throw new Uncovered('a name field that is not `name`');
+      resources[message.name] = { ...this.resourceEntry(record, !packages.has(message.file.package)), fields: this.writeFields(message.name) };
+    }
+    for (const file of this.files) {
+      for (const record of file.record.message(8)?.records(RESOURCE_DEFINITION) ?? []) resources[record.string(1)] = this.resourceEntry(record, true);
+    }
+    const [own, ...siblings] = [service, ...members.filter((s) => s !== service)].map((s) => this.serviceShape(s));
+    const importedServices = [...this.services.values()].filter((s) => !members.includes(s))
+      .map((s) => [s.name, s.record.records(2).map((rpc) => rpc.string(1))]);
+    return { ...own, apiService: own.apiService || siblings.map((s) => s.apiService).find(Boolean) || '', resources, services: siblings, importedServices };
+  }
+}
