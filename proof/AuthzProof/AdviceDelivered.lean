@@ -32,7 +32,7 @@ def Posted (world : World) (e : Encoding) (wire : Slice Std.U8) : Prop :=
 theorem posted_served {world : World} {e : Encoding} {wire : Slice Std.U8} (h : Posted world e wire) :
     ∃ r b, e.read wire = .ok (.Ok r) ∧ world r.stamp b ∧ Served b r := by
   obtain ⟨i, s, a, q, snapshot, aliases, r, current, scopes, names, genuine, told, sent, fits, record⟩ := h
-  obtain ⟨sendable, none⟩ := answer_sendable told (SchemaRules.catalog_spoken current.1) names scopes genuine
+  obtain ⟨sendable, none⟩ := answer_sendable told (fun k m => (SchemaRules.catalog_spoken current.1 k m).2) names scopes genuine
     (Nat.lt_of_le_of_lt (Nat.le_trans (ContextWire.written_sets e sent) fits) (by decide))
   have back := written_read e sendable sent fits
   rw [← none] at back
