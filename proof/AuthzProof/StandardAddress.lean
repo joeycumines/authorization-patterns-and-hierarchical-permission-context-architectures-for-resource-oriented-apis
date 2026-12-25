@@ -12,8 +12,10 @@ def Addressed (r : Resource) (op : descriptor.Standard) (ps : Vec Pattern) (item
     (target : descriptor.Target) : Ans descriptor.Address → Prop :=
   Ok ⟨op,r.resource_type,⟨target,ps,item,alloc.vec.Vec.new _⟩⟩
 
-def CreateItem (r : Resource) (ps : Vec Pattern) :=
-  Pick (RootsOnly ps) (Addressed r .BatchCreate ps true .Root)
+/-- Where an item of a batch creates. An item that has a `parent` field names the place there, and what it writes there is checked
+    against the patterns. Without the field an item takes the batch's parent, and the service root when that is the only one. -/
+def CreateItem (r : Resource) (ps : Vec Pattern) (named : Prop) :=
+  Pick (¬ named ∧ RootsOnly ps) (Addressed r .BatchCreate ps true .Root)
     (Addressed r .BatchCreate ps true (.Parent pb%"requests[].parent"))
 
 /-- AIP-134: an update mask is one `google.protobuf.FieldMask`. Nothing would read a mask of another type,
@@ -57,8 +59,8 @@ def AddressRule (s : Schema) (input : Message) (r : Resource) (op : descriptor.S
       Then (MessageField child r.message) fun _ =>
       Pick (HasField child pb%"parent")
         (Then (StringFieldMeaning child pb%"parent") fun c =>
-        Then (ReferenceTo s child.file c r.resource_type true) fun _ => CreateItem r ps)
-        (CreateItem r ps)) o
+        Then (ReferenceTo s child.file c r.resource_type true) fun _ => CreateItem r ps (HasField child pb%"parent"))
+        (CreateItem r ps (HasField child pb%"parent"))) o
   | .BatchUpdate =>
     Then (MaskRule input) fun _ =>
     Then (ChildRequest s input) fun child =>
@@ -95,18 +97,20 @@ theorem mask_rule_gives (m : Message) :
           · rename_i same
             rw [pick_true ⟨by simpa using kind,by simpa using many,by simpa [typed] using same⟩];exact ret rfl
 
-private theorem create_item {r : Resource} {ps} (parents : Parents r.patterns ps) :
-    Gives Eq (descriptor.register.batch_create_target r pb%"requests" >>= fun t => do
+private theorem create_item (r : Resource) (ps) (declared : Bool) {named : Prop} (iff : declared = true ↔ named) :
+    Gives Eq (descriptor.register.batch_create_target ps declared pb%"requests" >>= fun t => do
       let id ← alloc.string.String.clone r.resource_type
       Result.ok (core.result.Result.Ok (⟨.BatchCreate,id,⟨t,ps,true,alloc.vec.Vec.new _⟩⟩ : descriptor.Address)))
-      (CreateItem r ps) := by
-  have run := ((parents_give r.patterns).iff _).mpr parents
+      (CreateItem r ps named) := by
   obtain ⟨b,roots,eq⟩ := roots_only ps
   unfold CreateItem descriptor.register.batch_create_target
-  simp only [alloc.vec.Vec.deref,run,bind_ok,roots]
-  cases b with
-  | true => rw [pick_true (eq.mp rfl)];exact ret rfl
-  | false => rw [pick_false (mt eq.mpr Bool.false_ne_true)];exact ret rfl
+  cases declared with
+  | true => rw [pick_false (fun h => h.1 (iff.mp rfl))];exact ret rfl
+  | false =>
+    simp only [Bool.false_eq_true,ite_false,bind_ok,roots]
+    cases b with
+    | true => rw [pick_true ⟨mt iff.mpr Bool.false_ne_true,eq.mp rfl⟩];exact ret rfl
+    | false => rw [pick_false (fun h => Bool.false_ne_true (eq.mpr h.2))];exact ret rfl
 
 set_option maxHeartbeats 1200000 in
 set_option maxRecDepth 6000 in
@@ -135,11 +139,11 @@ theorem address_gives {s : Schema} (linked : Ready s) (names : FieldsKnown s)
     refine bind_fact (parents_give r.patterns) (fun ps hp => ?_)
     refine tries (child_gives s input) (fun child hc => ?_) (by passes)
     refine tries (message_field_gives child _) (fun _ _ => ?_) (by passes)
-    obtain ⟨_,run,present⟩ := has_field child pb%"parent"
-    refine known rfl (known run (pick_iff present (fun _ => ?_) (fun _ => known rfl (create_item hp))))
+    obtain ⟨declared,run,present⟩ := has_field child pb%"parent"
+    refine known rfl (known run (pick_iff present (fun _ => ?_) (fun _ => known rfl (create_item r ps declared.isSome present))))
     exact known rfl (tries (string_field_gives child _) (fun c _ =>
       tries (reference_gives linked (linked.message_file child (child_mem hc)) c _ _)
-        (fun _ _ => known rfl (create_item hp)) (by passes)) (by passes))
+        (fun _ _ => known rfl (create_item r ps declared.isSome present)) (by passes)) (by passes))
   | BatchUpdate =>
     refine tries (mask_rule_gives input) (fun _ _ => ?_) (by passes)
     refine tries (child_gives s input) (fun child hc => ?_) (by passes)
@@ -169,12 +173,12 @@ theorem address_patterns {s input r op a} (h : AddressRule s input r op (.Ok a))
     obtain ⟨ps,hp,h⟩ := h
     obtain ⟨_,_,h⟩ := Then.ok h
     obtain ⟨_,_,h⟩ := Then.ok h
-    have done : CreateItem r ps (.Ok a) := by
+    have done : ∃ named, CreateItem r ps named (.Ok a) := by
       rcases h with ⟨_,h⟩ | ⟨_,h⟩
       · obtain ⟨_,_,h⟩ := Then.ok h
-        obtain ⟨_,_,h⟩ := Then.ok h;exact h
-      exact h
-    rcases done with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact limit hp
+        obtain ⟨_,_,h⟩ := Then.ok h;exact ⟨_,h⟩
+      exact ⟨_,h⟩
+    rcases done with ⟨_,⟨_,eq⟩ | ⟨_,eq⟩⟩ <;> cases eq <;> exact limit hp
   | BatchUpdate =>
     obtain ⟨_,_,h⟩ := Then.ok h
     obtain ⟨_,_,h⟩ := Then.ok h

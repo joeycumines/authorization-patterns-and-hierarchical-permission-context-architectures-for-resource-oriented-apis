@@ -75,7 +75,7 @@ theorem ObligationFor.checks_only {s a m c item i cs place p out} (h : Obligatio
     · exact ((explained_judged ..).trans (refused_judged ..)).checks_only old
     · exact row.checks_only (either_checks_only (explained_judged ..) (either_checks_only (explained_judged ..) old))
   case Wildcard =>
-    rcases h with ⟨_,_,_,_,_,_,add,rfl⟩ | ⟨_,⟨_,_,add,rfl⟩ | ⟨_,rfl⟩⟩
+    rcases h with ⟨_,_,_,_,_,_,_,_,add,rfl⟩ | ⟨_,⟨_,_,add,rfl⟩ | ⟨_,rfl⟩⟩
     · unfold AddRange at add
       exact add.checks_only (either_checks_only (explained_judged ..) old) (by simp [NeedsSlot,TaskFor])
     · exact add.checks_only old (by simp [NeedsSlot,TaskFor])

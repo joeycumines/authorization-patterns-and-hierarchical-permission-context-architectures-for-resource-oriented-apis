@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [(ScopedCeiling (Name "companies/A" ["companies" "A"]) (Restricted []))] []) Declarations
+= (Err BroaderThanCeiling)
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Server::descriptor_etag #3
+= "\"v1S12:shop.example;R1[19:shop.example/Widget;7:widgets;14:shop.v1.Widget;12:shop.example;6:Widget;4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]K3[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r01[0()]15:widgets.preview;19:shop.example/Widget;7:preview;r01[4(L9:companies;V7:company;L7:widgets;V6:widget;)]15:widgets.relabel;19:shop.example/Widget;7:relabel;u11[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]M3[26:shop.v1.Shop/BrowseCatalog;28:shop.v1.BrowseCatalogRequest;QRU1[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r0R1[0()]00()-]----20:shop.v1.Shop/Preview;22:shop.v1.PreviewRequest;QRU1[15:widgets.preview;19:shop.example/Widget;7:preview;r0X4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]00()-]----20:shop.v1.Shop/Relabel;22:shop.v1.RelabelRequest;QWU1[15:widgets.relabel;19:shop.example/Widget;7:relabel;u1X4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]00()-]----]\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "shop.v1.Shop/BrowseCatalog" Protobuf "")
+= (Err (new #6 (Status PermissionDenied "Permission 'service.browseCatalog' denied (or the resource might not exist)." "PERMISSION_DENIED" "shop.example" "service.browseCatalog" "" [] [])))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "shop.v1.Shop/BrowseCatalog" ProtoJson "{}")
+= (Err (new #7 (Status PermissionDenied "Permission 'service.browseCatalog' denied (or the resource might not exist)." "PERMISSION_DENIED" "shop.example" "service.browseCatalog" "" [] [])))

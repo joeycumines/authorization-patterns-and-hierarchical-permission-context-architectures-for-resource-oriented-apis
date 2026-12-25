@@ -1,0 +1,16 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Server::descriptor_etag #1
+= "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #1 #2 "r1") (Call "wire.v1.WidgetService/GetWidget" Protobuf "\x0a\x00B\x01x")
+= (Err (new #4 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))
+server::Pin::authorize (server::Server::pin #1 #2 "r1") (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"\",\"raw\":\"x\"}")
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))

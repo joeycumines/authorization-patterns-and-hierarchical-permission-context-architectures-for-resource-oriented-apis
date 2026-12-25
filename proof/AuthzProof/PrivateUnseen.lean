@@ -32,7 +32,7 @@ theorem Agree.symm {key a b} (h : Agree key a b) : Agree key b a := ⟨h.2, h.1�
 /-- Every private rule is certain and has a declared boundary at or beneath its scope. A policy write demands this, and
     the operator is alerted of a supplied grant that lacks it. -/
 def Bounded (boundaries : Slice policy.document.Boundary) (rules : List policy.Rule) : Prop :=
-  ∀ r ∈ rules, ∀ key ∈ r.hidden.val, Sure r ∧ ∃ b ∈ boundaries.val, b.key = key ∧ Reaches b.level r.scope
+  ∀ r ∈ rules, r.hidden = true → ∀ key ∈ r.keys.val, Sure r ∧ ∃ b ∈ boundaries.val, b.key = key ∧ Reaches b.level r.scope
 
 /-! ## The anchor's side of the boundary -/
 
@@ -63,8 +63,8 @@ theorem overhead_iff {boundaries key anchor} {region : domain.Pattern}
 
 theorem risk_overhead {boundaries rules key anchor r} (safe : Bounded boundaries rules) (m : r ∈ rules)
     (risk : HiddenRisk key anchor r) : Overhead boundaries key anchor := by
-  obtain ⟨hidden, _, where_⟩ := risk
-  obtain ⟨sure, b, mb, e, reach⟩ := safe r m key hidden
+  obtain ⟨hidden, carries, where_⟩ := risk
+  obtain ⟨sure, b, mb, e, reach⟩ := safe r m hidden key carries
   rcases where_ with ⟨_, no⟩ | ⟨out, under⟩
   · exact absurd sure no
   have under : anchor.segments.val <+: r.scope.segments.val := under
@@ -81,7 +81,7 @@ theorem risk_overhead {boundaries rules key anchor r} (safe : Bounded boundaries
 /-- **A budget counts disclosable rules only.** Where a key is described, no rule the count sees is private. -/
 theorem budget_disclosable {rules boundaries anchor} {k : descriptor.Key} (shown : Exposed rules boundaries anchor k)
     {r : policy.Rule} (m : r ∈ rules) (carries : k.permission.key ∈ r.keys.val) (below : Cuts rules k.permission.key anchor r.scope) :
-    k.permission.key ∉ r.hidden.val := fun hidden =>
+    r.hidden = false := Bool.eq_false_iff.mpr fun hidden =>
   shown.2.2 ⟨r, m, hidden, carries, .inr ⟨fun back => absurd back.length_le (Nat.not_le.mpr below.1.2), below.1.1⟩⟩
 
 /-! ## Claims depend only on what the rules say of the key -/

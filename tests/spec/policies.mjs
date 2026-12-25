@@ -79,13 +79,13 @@ export class Policies {
   }
 
   /** Whether the document holds something that the model does not judge: a
-   *  sight of the root, of no scope or of a resource that no method reads, a boundary off its
-   *  key's levels, or a subject's own permit that is private or, on another reading, grants nothing. */
-  unjudged(model, { visibility, boundaries, ceilings, grants }) {
-    const { M } = this, read = new Set(Object.entries(model.methods).filter(([name]) => /^(Get|List)/.test(name.split('/').pop())).map(([, m]) => m.resourceTarget?.type));
-    const types = (site) => model.resources.filter(({ patterns }) => patterns.some((p) => p.length === site.length && M.reach(p, site)));
-    return visibility.some(({ path: site }) => !site.length || !M.isResourceName(model.resourcePatterns, site) || types(site).some(({ type }) => !read.has(type)))
-      || grants.some((one) => one.effect === 'permit' && one.subject !== undefined && (one.hidden || !M.keysFor(M.narrowGrant(one, ceilings), model.keys).length))
+   *  principal without a name, a sight of the root or of no scope, a boundary
+   *  off its key's levels, or a subject's own permit that is private. */
+  unjudged(model, { visibility, boundaries, grants, memberships }) {
+    const { M } = this;
+    return [...grants, ...memberships, ...visibility].some((one) => one.subject === '' || one.group === '')
+      || visibility.some(({ path: site }) => !site.length || !M.isResourceName(model.resourcePatterns, site))
+      || grants.some((one) => one.effect === 'permit' && one.subject !== undefined && one.hidden)
       || boundaries.some(({ key, pattern: level }) => !(model.keys[key]?.patterns ?? []).some((p) => p.length >= level.length && M.regionsOverlap(
         { path: level, holes: [] }, { path: p.slice(0, level.length), holes: [] }, [p])));
   }

@@ -271,6 +271,7 @@ impl Schema {
             if required {
                 return Err(Error::MissingDeclaration);
             }
+            self.check_unguarded(service, rpc, standard_resources)?;
             return Ok(Method::residual(
                 path,
                 rpc,
@@ -303,6 +304,7 @@ impl Schema {
             if handler.is_empty() || has_requirements || has_filter || has_partial {
                 return Err(Error::AmbiguousDeclaration);
             }
+            self.check_unguarded(service, rpc, standard_resources)?;
             let effect = if rpc.options.number(34) == 1 {
                 MethodEffect::ReadOnly
             } else {
@@ -446,11 +448,12 @@ impl Schema {
                 patterns = parents(&resource.patterns);
                 let child = self.request_message(input)?;
                 child.message_field(&resource.message)?;
-                if child.named(b"parent").is_some() {
+                let declared = child.named(b"parent").is_some();
+                if declared {
                     let field = child.string_field(&String::from("parent"))?;
                     self.reference(child.file, field, &resource.resource_type, true)?;
                 }
-                batch_create_target(resource, &String::from("requests"))
+                batch_create_target(&patterns, declared, &String::from("requests"))
             }
             Standard::BatchUpdate => {
                 per_item = true;
@@ -892,6 +895,45 @@ impl Schema {
         Ok(kept)
     }
 
+    /// A handler or the deployment decides this RPC, and neither learns which
+    /// guards a call needs. So it cannot be a standard writer of a guarded
+    /// resource, of which the server must enforce every guard (§4.5).
+    fn check_unguarded(
+        &self,
+        service: &Service,
+        rpc: &Rpc,
+        resources: &[Resource],
+    ) -> Result<(), Error> {
+        if !self.standard_request(service, rpc) {
+            return Ok(());
+        }
+        let package = &self.files[service.file].package;
+        for resource in resources {
+            if self.writes_guarded(rpc, resource, package)? {
+                return Err(Error::InvalidMethodShape);
+            }
+        }
+        Ok(())
+    }
+
+    fn writes_guarded(
+        &self,
+        rpc: &Rpc,
+        resource: &Resource,
+        package: &String,
+    ) -> Result<bool, Error> {
+        let Some(operation) = named_operation(&rpc.name, resource) else {
+            return Ok(false);
+        };
+        if !operation.writes_fields() || !field_guards::guarded(self, resource)? {
+            return Ok(false);
+        }
+        let Some(output) = self.message(&rpc.output) else {
+            return Err(Error::UnresolvedType);
+        };
+        Ok(self.standard_output(operation, rpc, resource, output, package))
+    }
+
     fn standard_output(
         &self,
         operation: Standard,
@@ -1198,6 +1240,9 @@ impl Schema {
             if handler.is_empty() || has_requirements || has_filter || has_partial {
                 return Err(Error::AmbiguousDeclaration);
             }
+            let package = &self.files[service.file].package;
+            let resources = self.import_resources(package, rpc, roster)?;
+            self.check_unguarded(service, rpc, &resources)?;
             let read_only = imported_method_side_effect_free(rpc, entry);
             return Ok(Method::residual(
                 entry.method.clone(),
@@ -2476,9 +2521,10 @@ fn collect_keys(methods: &[Method]) -> Result<Vec<Key>, Error> {
     Ok(keys)
 }
 
-fn batch_create_target(resource: &Resource, items: &String) -> Target {
-    let parents = parents(&resource.patterns);
-    if super::only_root(&parents) {
+/// An item without a `parent` field takes the batch's, and one of a top-level
+/// resource the service root. A field binds the value it holds.
+fn batch_create_target(parents: &[Pattern], declared: bool, items: &String) -> Target {
+    if !declared && super::only_root(parents) {
         Target::Root
     } else {
         Target::Parent(item_request_path(items, "parent"))
@@ -2855,18 +2901,32 @@ fn resolve_imports(
     Ok(())
 }
 
-fn filter_declared(keys: &[Key], filter: &Permission) -> bool {
+/// Whether the filter is a declared READ of the items themselves. One that is
+/// checked only on their parents decides nothing about an item (§4.2).
+fn filter_declared(keys: &[Key], resources: &[Resource], filter: &Permission) -> bool {
+    let Some(resource) = find_resource(resources, &filter.resource_type) else {
+        return false;
+    };
     let mut k = 0;
     while k < keys.len() {
         if keys[k].permission.resource_type == filter.resource_type
             && keys[k].permission.operation == filter.operation
             && keys[k].permission.class == AccessClass::Read
         {
-            return true;
+            return binds_all(&keys[k].patterns, &resource.patterns);
         }
         k += 1;
     }
     false
+}
+
+fn binds_all(bound: &[Pattern], names: &[Pattern]) -> bool {
+    for name in names {
+        if !crate::domain::overlaps_any(bound, name) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Keep the validated closure: policy selectors, anchors and client checks
@@ -2941,11 +3001,15 @@ fn referenced_resources(
     Ok(known)
 }
 
-fn validate_item_filters(methods: &[Method], keys: &[Key]) -> Result<(), Error> {
+fn validate_item_filters(
+    methods: &[Method],
+    keys: &[Key],
+    resources: &[Resource],
+) -> Result<(), Error> {
     let mut filter_index = 0;
     while filter_index < methods.len() {
         if let Some(filter) = &methods[filter_index].item_filter {
-            if !filter_declared(keys, filter) {
+            if !filter_declared(keys, resources, filter) {
                 return Err(Error::InvalidReference);
             }
         }
@@ -3033,7 +3097,7 @@ impl Catalog {
             return Err(Error::InvalidServiceName);
         }
         let keys = collect_keys(&methods)?;
-        validate_item_filters(&methods, &keys)?;
+        validate_item_filters(&methods, &keys, &available)?;
         let resources = referenced_resources(&resources, &available, &methods, &logical)?;
         let guard_definitions = field_guards::definitions(&schema, &available)?;
         field_guards::check_against_keys(&guard_definitions, &keys)?;

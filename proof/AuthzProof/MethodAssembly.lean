@@ -168,6 +168,7 @@ theorem shape_room {s pkg rs} (h : LocalResources s pkg (.Ok rs)) : ShapeRoom rs
 structure Readers where
   standard : Service → Rpc → Vec Resource → StandardLayout
   explicit : Service → Rpc → Vec Resource → DeclaredRules
+  unguarded : Service → Rpc → Vec Resource → Ans Unit → Prop
 
 def RpcMeaning (s : Schema) (readers : Readers) : ServiceRule :=
   fun svc required own =>
@@ -176,6 +177,7 @@ def RpcMeaning (s : Schema) (readers : Readers) : ServiceRule :=
         StandardMethod (readers.standard svc rpc own) s rpc path f.package option own)
       (fun svc rpc path option free =>
         DeclaredMethod (readers.explicit svc rpc own) s rpc path option free)
+      (fun svc rpc => readers.unguarded svc rpc own)
       svc required
 
 structure MethodLaws (s : Schema) (available : Slice Resource) (logical : Option Str)
@@ -189,6 +191,9 @@ structure MethodLaws (s : Schema) (available : Slice Resource) (logical : Option
     ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val,
     ∀ path, RpcPath svc.name rpc.name path → ∀ opt, Fit opt → rpc.client_streaming ≠ true →
     ∀ free, DeclaredLaws (readers.explicit svc rpc own) s svc rpc path opt free own available logical
+  unguarded : ∀ svc ∈ s.services.val, ∀ f, s.files.val[svc.file.val]? = some f →
+    ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val,
+    Gives Eq (descriptor.register.Schema.check_unguarded s svc rpc own) (readers.unguarded svc rpc own)
 
 def MethodsOf (s : Schema) (ms : Slice Member) (advisory : Bool) (readers : Readers) :=
   LocalMethods s ms (ServiceMethods s advisory (RpcMeaning s readers)) (ServiceImports MergeImport)
@@ -216,7 +221,8 @@ theorem methods_of {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (pack
     merge_service_import_gives (fun _ _ _ h => merge_import_length h)
   intro svc mem req f here own localDecl rpc atRpc
   unfold RpcMeaning
-  refine rpc_gives linked fits svc mem req (paths svc mem) rpc atRpc own available logical _ _ ?_ ?_
+  refine rpc_gives linked fits svc mem req (paths svc mem) rpc atRpc own available logical _ _ _ ?_ ?_
+    (laws.unguarded svc mem f here own localDecl rpc atRpc)
   · intro path word opt fit client stream
     refine within_gives here (standard_gives here ?_ (shape_room localDecl)
       (laws.standard svc mem f here own localDecl rpc atRpc path word opt fit client stream))

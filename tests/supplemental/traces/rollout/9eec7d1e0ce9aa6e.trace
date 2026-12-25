@@ -1,0 +1,28 @@
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "teams/A/widgets/B" ["teams" "A" "widgets" "B"]) (Roles ["viewer"])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #4)
+client::Client::new #4 "alice/s1" Single
+= (Ok #5)
+client::Client::with_etag #5 "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;19:wellknown.v1.Widget;15:widgets.example;6:Widget;4:name;1[4(L5:teams;V4:team;L7:widgets;V6:widget;)]]K4[14:widgets.create;22:widgets.example/Widget;6:create;c01[2(L5:teams;V4:team;)]17:widgets.setLabels;22:widgets.example/Widget;9:setLabels;u01[2(L5:teams;V4:team;)]15:widgets.setRows;22:widgets.example/Widget;7:setRows;u01[2(L5:teams;V4:team;)]16:widgets.setExtra;22:widgets.example/Widget;8:setExtra;u01[2(L5:teams;V4:team;)]]M1[39:wellknown.v1.WidgetService/CreateWidget;32:wellknown.v1.CreateWidgetRequest;QWU1[14:widgets.create;22:widgets.example/Widget;6:create;c0P6:parent;1[2(L5:teams;V4:team;)]00()-]--Ac22:widgets.example/Widget;P6:parent;1[2(L5:teams;V4:team;)]00()C06:widget;P6:parent;1[2(L5:teams;V4:team;)]00()1515{4:name;1os0-8:archived;1wm1;0-5:total;1wm2;0-5:small;1wm3;0-5:ratio;1wm4;0-4:note;1wm5;0-4:blob;1wm6;0-3:ttl;1wm7;0-4:seen;1wm8;0-7:watched;1wm9;0-6:labels;1wm10;0g17:widgets.setLabels;22:widgets.example/Widget;9:setLabels;u08:anything;1wm11;0-4:rows;1wm12;0g15:widgets.setRows;22:widgets.example/Widget;7:setRows;u06:marker;1wm13;0-5:extra;1wm14;0g16:widgets.setExtra;22:widgets.example/Widget;8:setExtra;u0}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}2{7:seconds;1ws0-5:nanos;1ws0-}2{7:seconds;1ws0-5:nanos;1ws0-}1{5:paths;cws0-}1{6:fields;cwm11;0-}6{10:null_value;1ws14:kind;-12:number_value;1ws14:kind;-12:string_value;1ws14:kind;-10:bool_value;1ws14:kind;-12:struct_value;1wm10;14:kind;-10:list_value;1wm12;14:kind;-}1{6:values;cwm11;0-}0{}2{8:type_url;1ws0-5:value;1ws0-}]\""
+= (Ok #6)
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #7)
+client::Client::new #7 "alice/s1" Single
+= (Ok #8)
+client::Client::with_etag #8 "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;19:wellknown.v1.Widget;15:widgets.example;6:Widget;4:name;1[4(L5:teams;V4:team;L7:widgets;V6:widget;)]]K4[14:widgets.create;22:widgets.example/Widget;6:create;c01[2(L5:teams;V4:team;)]17:widgets.setLabels;22:widgets.example/Widget;9:setLabels;u01[2(L5:teams;V4:team;)]15:widgets.setRows;22:widgets.example/Widget;7:setRows;u01[2(L5:teams;V4:team;)]16:widgets.setExtra;22:widgets.example/Widget;8:setExtra;u01[2(L5:teams;V4:team;)]]M1[39:wellknown.v1.WidgetService/CreateWidget;32:wellknown.v1.CreateWidgetRequest;QWU1[14:widgets.create;22:widgets.example/Widget;6:create;c0P6:parent;1[2(L5:teams;V4:team;)]00()-]--Ac22:widgets.example/Widget;P6:parent;1[2(L5:teams;V4:team;)]00()C06:widget;P6:parent;1[2(L5:teams;V4:team;)]00()1515{4:name;1os0-8:archived;1wm1;0-5:total;1wm2;0-5:small;1wm3;0-5:ratio;1wm4;0-4:note;1wm5;0-4:blob;1wm6;0-3:ttl;1wm7;0-4:seen;1wm8;0-7:watched;1wm9;0-6:labels;1wm10;0g17:widgets.setLabels;22:widgets.example/Widget;9:setLabels;u08:anything;1wm11;0-4:rows;1wm12;0g15:widgets.setRows;22:widgets.example/Widget;7:setRows;u06:marker;1wm13;0-5:extra;1wm14;0g16:widgets.setExtra;22:widgets.example/Widget;8:setExtra;u0}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}1{5:value;1ws0-}2{7:seconds;1ws0-5:nanos;1ws0-}2{7:seconds;1ws0-5:nanos;1ws0-}1{5:paths;cws0-}1{6:fields;cwm11;0-}6{10:null_value;1ws14:kind;-12:number_value;1ws14:kind;-12:string_value;1ws14:kind;-10:bool_value;1ws14:kind;-12:struct_value;1wm10;14:kind;-10:list_value;1wm12;14:kind;-}1{6:values;cwm11;0-}0{}2{8:type_url;1ws0-5:value;1ws0-}]\""
+= (Ok #9)
+client::Client::dispatch_root !6
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #10))
+context::Query::encode_protobuf (Query "widgets.example" [(Name "" [])] GrantShaped none)
+= "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x01"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18"
+= (Err MalformedWire)

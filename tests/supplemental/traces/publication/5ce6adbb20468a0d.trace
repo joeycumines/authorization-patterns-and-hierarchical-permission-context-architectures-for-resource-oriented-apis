@@ -1,0 +1,16 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "companies/A/teams/me" ["companies" "A" "teams" "me"])] ScopedClaims (some "bad")) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))] (Dependencies (Revision "a" 1 1) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= none
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "companies/A/teams/me" ["companies" "A" "teams" "me"])] ScopedClaims (some "bad")) (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Active) (Timestamp 200 0) (Timestamp 300 0)) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))]
+= (Err (QueryError InvalidSnapshot []))
+context::Snapshot::expires (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Active) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)

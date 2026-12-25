@@ -1,5 +1,6 @@
 module
 public import AuthzProof.Explain
+public import AuthzProof.ScreenBatchFlags
 
 @[expose] public section
 open Aeneas.Bounded authz server.flow
@@ -112,9 +113,30 @@ private theorem first_status (v : Slice (Option server.Status)) :
 def FinalRefusal (p : Pending) (s : server.Status) : Prop :=
   p.tasks.val.length ≤ p.cursor.val ∧ p.verdict.said = some s
 
+/-- One of the operation's own names leads to what the caller may not see. -/
+def Hides (p : Pending) : Prop := ∃ plan, p.plan = some plan ∧ HasHidden plan.operation.val
+
+/-- **What an atomic batch is refused with** for the sake of its items. Where a name leads to what the caller may not see, it is refused as if that
+    name led nowhere. The cause of that refusal is known by then. -/
+def BatchRefusal (p : Pending) (s : server.Status) : Prop :=
+  Pick (Hides p ∧ p.verdict.reason ≠ none) (fun o => p.verdict.reason = o) (fun o => p.batch_denial = o) (some s)
+
 /-- An atomic batch refuses once the operation's own checks are done. -/
 def DeferredRefusal (p : Pending) (s : server.Status) : Prop :=
-  ∃ outer, p.refuse_after = some outer ∧ outer.val ≤ p.cursor.val ∧ p.batch_denial = some s
+  ∃ outer, p.refuse_after = some outer ∧ outer.val ≤ p.cursor.val ∧ BatchRefusal p s
+
+theorem BatchRefusal.some {p : Pending} (batch : p.batch_denial ≠ none) : ∃ s, BatchRefusal p s := by
+  by_cases h : Hides p ∧ p.verdict.reason ≠ none
+  · obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp h.2
+    exact ⟨s, .inl ⟨h, at_⟩⟩
+  · obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp batch
+    exact ⟨s, .inr ⟨h, at_⟩⟩
+
+private theorem hides_target (p : Pending) : Tests (Pending.hides_target p) (Hides p) := by
+  unfold Pending.hides_target Hides
+  cases p.plan with
+  | none => exact ⟨false, rfl, by simp⟩
+  | some plan => simpa using has_hidden plan.operation
 
 def AllFailedStatus (p : Pending) (s : server.Status) : Prop :=
   ∃ entries, s = ⟨.AllFailed p.all_failed entries, p.domain, Vec.new _⟩ ∧
@@ -164,9 +186,18 @@ private theorem deferred_refusal (p : Pending) :
   | some outer =>
     by_cases lt : p.cursor < outer
     · exact ⟨none, by simp [lt], by simpa using fun s h => absurd (show p.cursor.val < outer.val from lt) (Nat.not_lt.mpr h)⟩
-    · exact ⟨p.batch_denial, by simp [lt, core.option.Option.as_ref], by
-        have : outer.val ≤ p.cursor.val := Nat.le_of_not_gt lt
-        simp [this]⟩
+    · have there : outer.val ≤ p.cursor.val := Nat.le_of_not_gt lt
+      obtain ⟨b, hides, means⟩ := hides_target p
+      unfold BatchRefusal
+      by_cases h : Hides p ∧ p.verdict.reason ≠ none
+      · refine ⟨p.verdict.reason, ?_, by simp only [pick_true h]; simp [there]⟩
+        obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp h.2
+        simp [lt, hides, means.mpr h.1, verdict_cause, at_]
+      · refine ⟨p.batch_denial, ?_, by simp only [pick_false h]; simp [there]⟩
+        cases b
+        · simp [lt, hides, core.option.Option.as_ref]
+        · have none_ : p.verdict.reason = none := Classical.byContradiction fun ne => h ⟨means.mp rfl, ne⟩
+          simp [lt, hides, verdict_cause, none_, core.option.Option.as_ref]
 
 private theorem validate (p : Pending) : Gives Eq (Pending.validate p) (Validates p) := by
   have invalid := (Handler.constructors p.domain).1

@@ -3,7 +3,7 @@
 
 use authz::Name;
 use authz::context::{Profile, Projection};
-use authz::descriptor::{Catalog, PartialSuccess};
+use authz::descriptor::{AccessClass, Catalog, PartialSuccess};
 use authz::policy::{Boundary, Policy, VisibleParent};
 use authz::policy::{ErrorPolicy, Grant, Selection, Selector};
 use authz::server::{Code, Effect, Handlers, Obligation, Server, Status, Step};
@@ -893,6 +893,156 @@ fn a_guard_on_a_batch_create_item_uses_the_parent_it_inherits() {
     );
 }
 
+/// §4.2: a parent that matches no binding pattern binds no target, and the
+/// root is the parent of a top-level resource only when none is supplied.
+/// §4.3: such an item is invalid for a caller who may create at the root.
+#[test]
+fn a_top_level_batch_create_item_cannot_name_a_parent() {
+    let shelf = message_def(
+        "Widget",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options(TYPE, "widgets/{widget}", "widgets"),
+        )],
+    );
+    let created = |parent: &[Vec<u8>]| {
+        let mut fields = parent.to_vec();
+        fields.push(field_def(
+            "widget",
+            2,
+            11,
+            &[str_field(6, ".etag.v1.Widget")],
+        ));
+        api_over(
+            shelf.clone(),
+            "BatchCreateWidgets",
+            standard(&[]),
+            ".google.longrunning.Operation",
+            false,
+            &[
+                message_def("CreateWidgetRequest", &fields, &[]),
+                message_def(
+                    "BatchCreateWidgetsRequest",
+                    &[repeated_field_def(
+                        "requests",
+                        2,
+                        11,
+                        &[str_field(6, ".etag.v1.CreateWidgetRequest")],
+                    )],
+                    &[],
+                ),
+            ],
+        )
+    };
+    let rpc = "etag.v1.WidgetService/BatchCreateWidgets";
+    let widget = || message_field(2, &[]);
+    let under = |parent: &[u8]| concat(&[bytes_field(1, parent), widget()]);
+    let holder = || holding(Name::root(), &["create"]);
+    let creator = server_with(created(&[parent_request_field()]), holder());
+    let stranger = server_with(created(&[parent_request_field()]), Policy::new());
+    assert_eq!(code(&creator, rpc, parented("", &[widget()])), None);
+    for parent in ["companies/A", "widgets/w1", "-", "/"] {
+        let body = || parented("", &[under(parent.as_bytes())]);
+        assert_eq!(code(&creator, rpc, body()), Some(Code::InvalidArgument));
+        assert_eq!(code(&stranger, rpc, body()), Some(Code::PermissionDenied));
+    }
+    let undeclared = server_with(created(&[]), holder());
+    assert_eq!(code(&undeclared, rpc, parented("", &[widget()])), None);
+}
+
+/// §4.4: a batch without items binds nothing, so advice leaves it to the
+/// server even where policy refuses what the batch itself requires.
+#[test]
+fn advice_leaves_an_empty_batch_to_the_server() {
+    use authz::client::{Offer, Retention, Verdict};
+    use authz::policy::Ceiling;
+    // The batch reads `name` once and uses each of `names`.
+    let batch = || {
+        api_over(
+            widget_message(),
+            "UseWidgets",
+            requirements(&[
+                requirement(1, "get", Some("name"), None, &[]),
+                requirement(6, "use", Some("names[]"), None, &[]),
+            ]),
+            ".etag.v1.Widget",
+            false,
+            &[message_def(
+                "UseWidgetsRequest",
+                &[
+                    name_request_field(),
+                    repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+                ],
+                &[],
+            )],
+        )
+    };
+    let mut policy = holding(nm(TEAM), &["get", "use"]);
+    // Only her own permit lets Alice name the scope of the forbid.
+    policy.assign_subject("alice", permit(nm(CHILD), operations(&["get"])));
+    policy.assign_subject("alice", forbid(nm(CHILD), operations(&["get"])));
+    let server = indexed(batch(), policy);
+    let mut client = client_for(batch(), Retention::Multi);
+    let (query, ticket) = client
+        .dispatch(vec![nm(TEAM), nm(CHILD)], Profile::ScopedClaims)
+        .unwrap();
+    let reply = server
+        .query_permission_contexts(&caller(), &query, &snapshot_current("v1:auth:1:1", 2_000))
+        .unwrap();
+    let now = ts(1_000, 0);
+    assert!(client.receive(ticket, reply.response(), now).accepted());
+    let offered = |name: &str, items: &[&str]| {
+        let mut body = bytes_field(1, name.as_bytes());
+        for item in items {
+            body.extend(bytes_field(2, item.as_bytes()));
+        }
+        let request = call("etag.v1.WidgetService/UseWidgets", body);
+        match client
+            .at(now)
+            .offer(request.as_call(), &Ceiling::Unrestricted)
+        {
+            Ok(Offer::Atomic(verdict)) => verdict,
+            _ => panic!("one verdict for the whole batch"),
+        }
+    };
+    assert_eq!(offered(SECOND, &[SECOND]), Verdict::Allow);
+    assert_eq!(offered(CHILD, &[SECOND]), Verdict::DenyPolicy);
+    assert_eq!(offered(SECOND, &[]), Verdict::Defer);
+    assert_eq!(offered(CHILD, &[]), Verdict::Defer);
+}
+
+/// §4.4: a ceiling is checked before anything is bound, so it settles what a
+/// batch would require of each item even when it has none.
+#[test]
+fn advice_applies_a_ceiling_to_an_empty_batch() {
+    use authz::client::{Offer, Retention, Verdict};
+    use authz::policy::{Ceiling, Limit, ResourceType};
+    let only = |classes: &[AccessClass]| {
+        let limit = |class: &AccessClass| Limit {
+            resource: ResourceType::Exact(text(TYPE)),
+            class: *class,
+        };
+        Ceiling::Restricted(classes.iter().map(limit).collect())
+    };
+    let client = client_for(suite_catalog(), Retention::Multi);
+    let offered = |allow_missing: bool, ceiling: Ceiling| {
+        let body = batch_update_body(&[], None, allow_missing);
+        match client
+            .at(ts(1_000, 0))
+            .offer(call(SUITE_BATCH_UPDATE, body).as_call(), &ceiling)
+        {
+            Ok(Offer::Atomic(verdict)) => verdict,
+            _ => panic!("one verdict for the whole batch"),
+        }
+    };
+    let update = [AccessClass::Update];
+    let upsert = [AccessClass::Update, AccessClass::Create];
+    assert_eq!(offered(false, only(&update)), Verdict::Defer);
+    assert_eq!(offered(true, only(&update)), Verdict::DenyCeiling);
+    assert_eq!(offered(true, only(&upsert)), Verdict::Defer);
+}
+
 /// §4.3: a guard is item-level only when an item's field triggers it. The
 /// widget below is written once, whatever the names beside it are.
 #[test]
@@ -1203,6 +1353,50 @@ fn a_batch_authorized_at_the_root_still_validates_its_item_names() {
         code(&nobody, rpc, body(TEAM, &[CHILD, CHILD])),
         Some(Code::PermissionDenied)
     );
+}
+
+/// §4.3: AIP-231 to AIP-235 make the items of a standard batch distinct and put
+/// them under its parent, also where the RPC declares its own permissions. A
+/// custom batch has neither rule. In both, an item outside the parent is
+/// authorized by itself, and nothing is said of the request before that.
+#[test]
+fn only_a_standard_batch_requires_distinct_items_under_its_parent() {
+    let checked = |rpc: &str| {
+        let widgets = repeated_field_def("widgets", 1, 11, &[str_field(6, ".etag.v1.Widget")]);
+        let names = repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]);
+        let fields = [parent_request_field(), names];
+        api(
+            rpc,
+            requirements(&[requirement(1, "check", Some("names[]"), None, &[])]),
+            &format!(".etag.v1.{rpc}Response"),
+            false,
+            &[
+                message_def(&format!("{rpc}Request"), &fields, &[]),
+                message_def(&format!("{rpc}Response"), &[widgets], &[]),
+            ],
+        )
+    };
+    let body = |names: &[&str]| {
+        let mut body = bytes_field(1, TEAM.as_bytes());
+        for name in names {
+            body.extend(bytes_field(2, name.as_bytes()));
+        }
+        body
+    };
+    for (rpc, due) in [
+        ("BatchGetWidgets", Some(Code::InvalidArgument)),
+        ("CompareWidgets", None),
+    ] {
+        let path = format!("{API}/{rpc}");
+        let run = |scope: &str, names: &[&str]| {
+            let server = indexed(checked(rpc), holding(nm(scope), &["check"]));
+            code(&server, &path, body(names))
+        };
+        assert_eq!(run(TEAM, &[CHILD, SECOND]), None);
+        assert_eq!(run(TEAM, &[CHILD, CHILD]), due);
+        assert_eq!(run(TEAM, &[CHILD, OTHER]), Some(Code::PermissionDenied));
+        assert_eq!(run("companies/A", &[CHILD, OTHER]), due);
+    }
 }
 
 #[test]

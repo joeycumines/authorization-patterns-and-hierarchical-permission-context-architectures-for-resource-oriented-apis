@@ -9,12 +9,6 @@ open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives descriptor.register
 
-theorem find_type (available : Slice Resource) (id : Str) :
-    ∃ r, find_resource available id = .ok r ∧
-      Scan.Lookup (fun r => r.resource_type = id) available.val r := by
-  refine Scan.lookup (find_resource_loop.body id) _ rfl ?_ ?_ available.val
-  all_goals intro r rs test; simp [find_resource_loop.body,Lookup.equal,test]
-
 private theorem already (rs : Vec Resource) (r : Resource) :
     ∃ b, referenced_resources_loop2_loop0 rs r ⟨0,by decide⟩ = .ok (r,b) ∧
       referenced_resources_loop2_loop1 rs r ⟨0,by decide⟩ = .ok (r,b) ∧

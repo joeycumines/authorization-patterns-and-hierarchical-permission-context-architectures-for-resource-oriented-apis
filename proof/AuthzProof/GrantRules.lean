@@ -50,6 +50,11 @@ def AddressOnly (m : descriptor.Method) : Prop :=
   ∃ a, m.address = some a ∧
     ∀ r ∈ m.requirements.val, r.condition = none → FromAddress a.binding.target r
 
+/-- The grant leaves its holder a key at or below its scope, once every stored ceiling has narrowed it. The
+    ceiling of a credential does not count: it applies to one request and not to stored policy. -/
+def GrantsAny (p : policy.document.Policy) (c : descriptor.Catalog) (g : policy.Grant) : Prop :=
+  ∃ k ∈ c.keys.val, Eligible p g k ∧ Kept p g .Unrestricted k ∧ ¬ Conflict p g .Unrestricted k
+
 section
 variable (p : policy.document.Policy) (c : descriptor.Catalog) (subject : Str) (known : name.Name → Prop)
 
@@ -61,7 +66,6 @@ def Applies (key : descriptor.Key) (target : name.Name) (a : policy.document.Ass
     ceiling. One held through a group counts only from a strict ancestor the subject can already name. -/
 def Attests (candidate : name.Name) (key : descriptor.Key) (a : policy.document.Assignment) : Prop :=
   a.grant.private = false ∧ a.grant.predicate = none ∧ a.grant.may_error = false ∧
-    ¬ Crosses p key.permission.key a.grant.scope ∧
     Kept p a.grant .Unrestricted key ∧ ¬ Conflict p a.grant .Unrestricted key ∧
     ∀ g, a.recipient = .Group g → Covers a.grant.scope candidate ∧ a.grant.scope ≠ candidate ∧ known a.grant.scope
 
@@ -87,7 +91,7 @@ def Observes (candidate : name.Name) : Prop :=
 /-- One reason the subject can name `n`, given the names they know already. -/
 def Reveals (n : name.Name) : Prop :=
   (∃ a ∈ p.bindings.val, a.recipient = .Subject subject ∧ a.grant.effect = .Permit ∧ a.grant.private = false ∧
-    a.grant.scope = n) ∨
+    a.grant.scope = n ∧ GrantsAny p c a.grant) ∨
   (∃ e ∈ p.visible_parents.val, e.subject = subject ∧ e.scope = n) ∨
   (IsResource c n ∧ Observes p c subject known n) ∨
   (¬ IsResource c n ∧ IsCollection c n ∧
@@ -102,10 +106,10 @@ inductive Nameable (p : policy.document.Policy) (c : descriptor.Catalog) (subjec
 
 /-! ## Rules -/
 
-/-- The subject may not learn that this rule applies to the key: it is private, sits below the key's
-    boundary, or stands at a scope the subject cannot name. A permit held directly names its own scope. -/
-def Hidden (p : policy.document.Policy) (c : descriptor.Catalog) (subject : Str) (g : policy.Grant) (direct : Prop)
-    (key : Str) : Prop :=
-  g.private = true ∨ Crosses p key g.scope ∨ (¬ (direct ∧ g.effect = .Permit) ∧ ¬ Nameable p c subject g.scope)
+/-- The subject may not learn that this rule exists: it is private, or it stands at a scope the subject cannot
+    name. A permit held directly is no secret from its holder. -/
+def Hidden (p : policy.document.Policy) (c : descriptor.Catalog) (subject : Str) (g : policy.Grant) (direct : Prop) :
+    Prop :=
+  g.private = true ∨ (¬ (direct ∧ g.effect = .Permit) ∧ ¬ Nameable p c subject g.scope)
 
 end AuthzProof.Grants

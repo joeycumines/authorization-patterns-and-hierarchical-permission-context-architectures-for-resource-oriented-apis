@@ -1,5 +1,6 @@
 module
 public import AuthzProof.MethodEffect
+public import AuthzProof.UnguardedWriter
 
 /-! §4.2. Instantiate the shared method reader. Local methods look for
     standard shapes in their own package. Imported declarations instead
@@ -22,7 +23,7 @@ def Explicit (s : Schema) (available : Vec Resource) (api : Option Str)
   effect := DeclaredEffect
 
 def MethodReaders : ReaderFamily := fun s available api =>
-  ⟨LayoutOf s,Explicit s available api⟩
+  ⟨LayoutOf s,Explicit s available api,Unguarded s⟩
 
 theorem declared_fit {s available api svc rpc own input opts rs}
     (sizes : SizedList available) (fit : Fit opts)
@@ -110,7 +111,7 @@ theorem local_method_small {s available api svc required own rpc m}
   | none =>
     rcases read with ⟨_,bad⟩ | ⟨_,done⟩
     · cases bad
-    exact residual done
+    exact residual (after_check done)
   | some opts =>
     obtain ⟨_,_,read⟩ := Then.ok read
     obtain ⟨_,_,read⟩ := Then.ok read
@@ -122,7 +123,7 @@ theorem local_method_small {s available api svc required own rpc m}
       exact standard_small inputs sizes standard
     rcases read with ⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,bad⟩⟩
     · cases bad
-    · exact residual done
+    · exact residual (after_check done)
     · cases bad
     · exact explicit_small inputs sizes all (annotation_fit ann) done
     · cases bad
@@ -153,7 +154,7 @@ theorem imported_method_small {p : Selection} {own available advisory e m}
   obtain ⟨_,_,read⟩ := Then.ok read
   rcases read with ⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,bad⟩⟩
   · cases bad
-  · cases done;simp [SmallMethod]
+  · cases after_check done;simp [SmallMethod]
   · cases bad
   · obtain ⟨_,_,done⟩ := done
     obtain ⟨_,roster,done⟩ := Then.ok done

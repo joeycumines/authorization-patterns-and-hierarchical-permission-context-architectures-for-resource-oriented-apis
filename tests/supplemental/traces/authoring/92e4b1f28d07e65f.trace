@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+= (Ok 1)
+store::Store::revision #1
+= 1
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+policy::document::Policy::assign_subject (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] []) "alice" (policy::Grant::permit (Name "" []) (Roles ["viewer"]))
+= (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (new #2 (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"])))) (Assignment (Subject "alice") (new #3 (Grant (Name "" []) Permit (Roles ["viewer"]))))] [(Membership "team" "alice")] [] [] [] [])
+policy::document::Policy::Clone::clone (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+= (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (new #4 (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"])))) (Assignment (Subject "alice") (new #5 (Grant (Name "" []) Permit (Roles ["viewer"]))))] [(Membership "team" "alice")] [] [] [] [])
+store::Store::revision #1
+= 1
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])
+= (Ok 2)
+store::Store::revision #1
+= 2
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"]))) (Assignment (Subject "alice") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice")] [] [] [] [])

@@ -35,6 +35,7 @@ export function fields(bytes) {
   };
   while (at < bytes.length) {
     const tag = varint(), number = Number(tag >> 3n);
+    if (!number) throw new Uncovered('a malformed message');
     switch (Number(tag & 7n)) {
       case 0: out.push([number, varint()]); break;
       case 1: out.push([number, take(8)]); break;

@@ -99,10 +99,17 @@ def Single (s : client.Advice) (m : descriptor.Method) (p : request.Plan) (ceili
 /-- Every check of the call, its items' included. -/
 def AllChecks (p : request.Plan) : List request.Check := p.operation.val ++ p.items.val.flatMap (·.checks.val)
 
-/-- One verdict for the whole call. An empty batch is never allowed: only its refusals are certain. -/
+/-- What each item would ask for, when the call has none. -/
+def BlankChecks (p : request.Plan) : List request.Check :=
+  match p.blank with
+  | some blank => blank.checks.val
+  | none => []
+
+/-- One verdict for the whole call. An empty batch is never allowed: only its refusals are certain. What its items would ask for is
+    held against the ceiling, and otherwise left to the server, as there is no item to bind it to. -/
 def Whole (s : client.Advice) (m : descriptor.Method) (p : request.Plan) (ceiling : policy.Ceiling) : client.Verdict → Prop :=
-  Pick (Beyond ceiling (AllChecks p)) (· = .DenyCeiling)
-    (Pick (p.invalid = true ∨ (∃ it ∈ p.items.val, Unnamed it) ∨ AllChecks p = []) (· = .Defer) fun v =>
+  Pick (Beyond ceiling (AllChecks p ++ BlankChecks p)) (· = .DenyCeiling)
+    (Pick (p.invalid = true ∨ (∃ it ∈ p.items.val, Unnamed it) ∨ BlankChecks p ≠ [] ∨ AllChecks p = []) (· = .Defer) fun v =>
       ∃ w, Evaluated s m (AllChecks p) ceiling s.now w ∧ v = if p.blank ≠ none ∧ w = .Allow then .Defer else w)
 
 /-- What a plan asks, a name left open counting once for each of its candidate ranges. -/
@@ -114,7 +121,7 @@ theorem breadth_append (a b : List request.Check) : Breadth (a ++ b) = Breadth a
 structure Ready (p : request.Plan) : Prop where
   operation : ∀ c ∈ p.operation.val, Askable c
   items : ∀ it ∈ p.items.val, ∀ c ∈ it.checks.val, Askable c
-  room : (AllChecks p).length < UScalarTy.Usize.size
+  room : (AllChecks p ++ BlankChecks p).length < UScalarTy.Usize.size
   breadth : Breadth (AllChecks p) < UScalarTy.Usize.size
 
 theorem settled_width {cs : List request.Check} (h : ∀ c ∈ cs, Settled c.address) : Breadth cs = cs.length := by
@@ -278,52 +285,97 @@ theorem gather (p : request.Plan) (room : (AllChecks p).length < UScalarTy.Usize
       · rintro ⟨a, all⟩; exact ⟨a, fun x m => m.elim (all x) fun e => e ▸ named⟩
       · rintro ⟨a, all⟩; exact ⟨a, fun x m => all x (.inl m)⟩
 
-theorem atomic (s : client.Advice) (clean : Clean s.history.val) (m : descriptor.Method) (p : request.Plan) (ready : Ready p) (ceiling : policy.Ceiling) :
-    ∃ v, client.Advice.atomic_batch_verdict s m p ceiling s.now = .ok v ∧ Whole s m p ceiling v := by
-  obtain ⟨a, first, ea⟩ := push_checks (Vec.new _) p.operation (by have := p.operation.bound; simpa [Vec.new] using this)
-  replace ea : a.val = p.operation.val := by simpa [Vec.new] using ea
-  obtain ⟨⟨all, good⟩, walk, eq, law⟩ := gather p ready.room a ea (Bool.not p.invalid)
-  dsimp only at eq law
+/-- What is said once the checks are gathered: the ceiling first, then whether the call can be bound, then the rules. -/
+private theorem settled (s : client.Advice) (clean : Clean s.history.val) (m : descriptor.Method) (p : request.Plan) (ready : Ready p) (ceiling : policy.Ceiling)
+    {all : Vec request.Check} {good : Bool} (eq : all.val = AllChecks p ++ BlankChecks p)
+    (law : good = true ↔ (p.invalid = false ∧ ∀ it ∈ p.items.val, ¬ Unnamed it) ∧ BlankChecks p = []) :
+    ∃ v, (do
+      let b ← client.ceiling_denies all.deref ceiling (⟨0, by decide⟩ : Std.Usize)
+      if b then .ok .DenyCeiling
+      else if good then do
+        let none_ ← alloc.vec.Vec.is_empty all
+        if none_ then .ok .Defer
+        else do
+          let verdict ← client.Advice.evaluate_checks s m all.deref ceiling s.now
+          if core.option.Option.is_some p.blank then do
+            let allow ← client.Verdict.Insts.CoreCmpPartialEqVerdict.eq verdict .Allow
+            if allow then .ok .Defer else .ok verdict
+          else .ok verdict
+      else .ok .Defer : Result client.Verdict) = .ok v ∧ Whole s m p ceiling v := by
   obtain ⟨b, over, beyond⟩ := ceiling_denies all ceiling
-  obtain ⟨e, em, empty⟩ := empty_vec all
-  obtain ⟨w, run, found⟩ := evaluate s clean m all ceiling (fun c m => by
-    rw [eq] at m
-    rcases List.mem_append.mp m with m | m
-    · exact ready.operation c m
-    · obtain ⟨it, mi, m⟩ := List.mem_flatMap.mp m; exact ready.items it mi c m) (by rw [eq]; exact ready.breadth)
-  rw [eq] at beyond found empty
-  unfold client.Advice.atomic_batch_verdict
-  simp only [Vec.deref_eq, first, walk, over, bind_ok]
+  rw [eq] at beyond
+  simp only [Vec.deref_eq, over, bind_ok]
   cases b with
   | true => exact ⟨_, rfl, .inl ⟨beyond.mp rfl, rfl⟩⟩
   | false =>
-  have within : ¬ Beyond ceiling (AllChecks p) := fun h => Bool.noConfusion (beyond.mpr h)
+  have within : ¬ Beyond ceiling (AllChecks p ++ BlankChecks p) := fun h => Bool.noConfusion (beyond.mpr h)
   simp only [Bool.false_eq_true, ↓reduceIte]
   cases good with
   | false =>
     refine ⟨.Defer, rfl, .inr ⟨within, .inl ⟨?_, rfl⟩⟩⟩
     apply Classical.byContradiction
     intro no
-    refine Bool.noConfusion (law.mpr ⟨?_, fun it m u => no (.inr (.inl ⟨it, m, u⟩))⟩)
+    refine Bool.noConfusion (law.mpr ⟨⟨?_, fun it m u => no (.inr (.inl ⟨it, m, u⟩))⟩, Classical.byContradiction fun h => no (.inr (.inr (.inl h)))⟩)
     cases i : p.invalid
     · rfl
     · exact (no (.inl i)).elim
   | true =>
-  obtain ⟨valid, named⟩ := law.mp rfl
+  obtain ⟨⟨valid, named⟩, bare⟩ := law.mp rfl
+  rw [bare, List.append_nil] at eq
+  obtain ⟨e, em, empty⟩ := empty_vec all
+  obtain ⟨w, run, found⟩ := evaluate s clean m all ceiling (fun c m => by
+    rw [eq] at m
+    rcases List.mem_append.mp m with m | m
+    · exact ready.operation c m
+    · obtain ⟨it, mi, m⟩ := List.mem_flatMap.mp m; exact ready.items it mi c m) (by rw [eq]; exact ready.breadth)
+  rw [eq] at found empty
   simp only [↓reduceIte, em, bind_ok]
   cases e with
-  | true => exact ⟨.Defer, rfl, .inr ⟨within, .inl ⟨.inr (.inr (empty.mp rfl)), rfl⟩⟩⟩
+  | true => exact ⟨.Defer, rfl, .inr ⟨within, .inl ⟨.inr (.inr (.inr (empty.mp rfl))), rfl⟩⟩⟩
   | false =>
-  have proper : ¬ (p.invalid = true ∨ (∃ it ∈ p.items.val, Unnamed it) ∨ AllChecks p = []) := by
-    rintro (h | ⟨it, m, u⟩ | h)
+  have proper : ¬ (p.invalid = true ∨ (∃ it ∈ p.items.val, Unnamed it) ∨ BlankChecks p ≠ [] ∨ AllChecks p = []) := by
+    rintro (h | ⟨it, m, u⟩ | h | h)
     · rw [h] at valid; cases valid
     · exact named it m u
+    · exact h bare
     · exact Bool.noConfusion (empty.mpr h)
   simp only [Bool.false_eq_true, ↓reduceIte, run, bind_ok, verdict_is, core.option.Option.is_some]
   refine ⟨if p.blank ≠ none ∧ w = .Allow then .Defer else w, ?_, .inr ⟨within, .inr ⟨proper, w, found, rfl⟩⟩⟩
   cases p.blank with
   | none => simp
   | some _ => by_cases h : w = .Allow <;> simp [h]
+
+theorem atomic (s : client.Advice) (clean : Clean s.history.val) (m : descriptor.Method) (p : request.Plan) (ready : Ready p) (ceiling : policy.Ceiling) :
+    ∃ v, client.Advice.atomic_batch_verdict s m p ceiling s.now = .ok v ∧ Whole s m p ceiling v := by
+  obtain ⟨a, first, ea⟩ := push_checks (Vec.new _) p.operation (by have := p.operation.bound; simpa [Vec.new] using this)
+  replace ea : a.val = p.operation.val := by simpa [Vec.new] using ea
+  have room := ready.room
+  rw [List.length_append] at room
+  obtain ⟨⟨some_, fine⟩, walk, sum, bound⟩ := gather p (by omega) a ea (Bool.not p.invalid)
+  dsimp only at sum bound
+  have valid : (Bool.not p.invalid) = true ↔ p.invalid = false := by cases p.invalid <;> decide
+  rw [valid] at bound
+  have last := fun {all good} => settled s clean m p ready ceiling (all := all) (good := good)
+  unfold BlankChecks at last room
+  unfold client.Advice.atomic_batch_verdict
+  simp only [Vec.deref_eq, first, walk, bind_ok]
+  cases blank : p.blank with
+  | none =>
+    rw [blank] at last
+    exact last (by rw [sum]; exact (List.append_nil _).symm) (by simp only [and_true]; exact bound)
+  | some it =>
+    rw [blank] at last room
+    dsimp only at last room ⊢
+    obtain ⟨n, none_, iff⟩ := empty_vec it.checks
+    cases n with
+    | true =>
+      have nil := iff.mp rfl
+      simp only [none_, bind_ok, ↓reduceIte]
+      exact last (by rw [sum, nil, List.append_nil]) (by simp only [nil, and_true]; exact bound)
+    | false =>
+      obtain ⟨more, push, grown⟩ := push_checks some_ it.checks (by rw [sum]; exact room)
+      simp only [none_, push, bind_ok, Bool.false_eq_true, ↓reduceIte]
+      exact last (all := more) (good := false) (by rw [grown, sum]) ⟨nofun, fun h => iff.mpr h.2⟩
 
 /-! ## Whether the method can be called at all -/
 
@@ -448,14 +500,14 @@ theorem read_of_run {x : Result (core.result.Result request.Plan wire.DecodeErro
 
 /-- Every plan of a described method, under aliases that name resources, holds fewer checks than a list can. -/
 theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described c) (mem : d ∈ c.methods.val)
-    (targets : PlanNames.Targets under) (made : FullBodyUnder JsonBody c d call under (some p)) : (AllChecks p).length < UScalarTy.Usize.size := by
+    (targets : PlanNames.Targets under) (made : FullBodyUnder JsonBody c d call under (some p)) : (AllChecks p ++ BlankChecks p).length < UScalarTy.Usize.size := by
   have := known.indexed
   obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
   have facts := (SchemaRules.catalog_facts desc).2.2.2
   obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
   obtain ⟨m, reads, base, made, hfin⟩ := made
   obtain ⟨opEq, itEq, sumEq⟩ := Enforcement.finalized_counts hfin
-  obtain ⟨few, count, _, total⟩ := full_plan_counts facts live mem (reads_body_sound (fun _ _ r => json_sound r) reads) targets paths named made
+  obtain ⟨few, count, _, total, spare⟩ := full_plan_counts facts live mem (reads_body_sound (fun _ _ r => json_sound r) reads) targets paths named made
   have reqs := (facts.methods d mem).1
   have guards : WriterGuards d ≤ 16777216 := by
     unfold WriterGuards
@@ -466,9 +518,14 @@ theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described 
     Nat.mul_le_mul count (by omega)
   have sum : (p.items.val.flatMap (·.checks.val)).length = Enforcement.CheckCount p.items.val := by
     unfold Enforcement.CheckCount; rw [List.length_flatMap]
+  have blank : (BlankChecks p).length ≤ 2 * d.requirements.val.length + 4 * WriterGuards d := by
+    unfold BlankChecks
+    cases here : p.blank with
+    | none => exact Nat.zero_le _
+    | some it => exact spare it ((Enforcement.finalized_blank hfin).symm.trans here)
   unfold AllChecks
-  rw [List.length_append, sum, opEq, sumEq]
-  have : 16777216 + 2 * 16777216 + 268435456 * (6 * 16777216) < UScalarTy.Usize.size := by decide
+  rw [List.length_append, List.length_append, sum, opEq, sumEq]
+  have : 16777216 + 2 * 16777216 + 268435456 * (6 * 16777216) + 6 * 16777216 < UScalarTy.Usize.size := by decide
   omega
 
 /-- **A plan bound under any hints is one the client can evaluate**, given room for the ranges its checks hold. -/
@@ -677,7 +734,8 @@ theorem offer (s : client.Advice) (known : Described s.catalog) (clean : Clean s
     rw [settled_width all]
     have ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
     obtain ⟨paths, named⟩ := catalog_method_inputs desc m mem
-    refine plan_count (call := call) known mem no_hint_targets ?_
+    refine Nat.lt_of_le_of_lt ?_ (plan_count (call := call) (p := p) known mem no_hint_targets ?_)
+    · rw [List.length_append]; exact Nat.le_add_right ..
     exact read_of_run (bind_full_exact (SchemaRules.catalog_facts desc).2.2.2 live m mem call Hintless.Hintless no_hint_targets paths named JsonBody
       (fun _ => json_exact s.catalog.schema m call.body) (fun _ _ reads => json_sound reads)) run
   exact ⟨out, run, hintless_offer known law⟩
@@ -768,13 +826,15 @@ theorem evaluated_ceiling {cs now} (h : Evaluated s m cs ceiling now .DenyCeilin
   · cases bad
 
 omit honest in
-theorem whole_ceiling (h : Whole s m p ceiling .DenyCeiling) : Beyond ceiling (AllChecks p) := by
+theorem whole_ceiling (h : Whole s m p ceiling .DenyCeiling) : Beyond ceiling (AllChecks p ++ BlankChecks p) := by
   rcases h with ⟨beyond, _⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, w, law, eq⟩⟩
   · exact beyond
   · cases bad
   split at eq
   · cases eq
-  · subst eq; exact evaluated_ceiling law
+  · subst eq
+    obtain ⟨c, mc, no⟩ := evaluated_ceiling law
+    exact ⟨c, List.mem_append_left _ mc, no⟩
 
 omit honest in
 theorem single_ceiling {it} (h : Single s m p ceiling it .DenyCeiling) : Beyond ceiling (p.operation.val ++ it.checks.val) := by
@@ -816,7 +876,7 @@ def KeptUnder (under : alias.Aliases) (world : World) (s : client.Advice) (call 
       (v = .DenyPolicy → ∃ m, Called s.catalog call m ∧ ∃ p, FullBodyUnder JsonBody s.catalog m call under (some p) ∧
         ¬ Apart m p ∧ Rejected world s m (AllChecks p)) ∧
       (v = .DenyCeiling → ∃ m, Called s.catalog call m ∧ ∃ p, FullBodyUnder JsonBody s.catalog m call under (some p) ∧
-        ¬ Apart m p ∧ Beyond ceiling (AllChecks p))
+        ¬ Apart m p ∧ Beyond ceiling (AllChecks p ++ BlankChecks p))
   | .Partial _ vs => ∃ m, Called s.catalog call m ∧ ∃ p, FullBodyUnder JsonBody s.catalog m call under (some p) ∧ Apart m p ∧
       List.Forall₂ (fun it v => (v = .Allow → p.invalid = false ∧ it.invalid = false ∧ ¬ Unnamed it ∧ it.checks.val ≠ [] ∧
           Permitted world s m ceiling (p.operation.val ++ it.checks.val)) ∧

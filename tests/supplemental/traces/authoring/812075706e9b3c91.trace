@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [(Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")]))] [] [] []) Declarations
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (Grant (Name "" []) Permit (Roles ["viewer"])))] [] [(Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")]))] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))]) (Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [(Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")]))] [] [] [])
+= (Err InvalidRole)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (Grant (Name "" []) Permit (Roles ["viewer"])))] [] [(Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")]))] [] [] [])

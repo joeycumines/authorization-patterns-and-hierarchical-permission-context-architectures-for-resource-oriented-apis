@@ -394,8 +394,8 @@ pub(crate) struct Rule {
     pub predicate: Option<String>,
     pub may_error: bool,
     pub final_rule: bool,
-    /// The keys for which the caller may not learn that this rule exists.
-    pub hidden: Vec<String>,
+    /// Whether the caller may not learn that this rule exists (§3.6).
+    pub hidden: bool,
     pub source: usize,
 }
 

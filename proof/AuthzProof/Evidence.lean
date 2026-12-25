@@ -451,8 +451,7 @@ private def source : Std.Usize := ⟨7, by decide⟩
 private def maxSource : Std.Usize := ⟨18446744073709551615, by decide⟩
 
 private def checkRule : policy.Rule :=
-  ⟨root, ⟨[other, owner, owner], by decide⟩, .Forbid, some owner, true, false,
-    ⟨[], by decide⟩, source⟩
+  ⟨root, ⟨[other, owner, owner], by decide⟩, .Forbid, some owner, true, false, false, source⟩
 
 private def report : policy.Evaluation := ⟨owner,other,root,checkRule⟩
 private def lastReport : policy.Evaluation := { report with rule := { checkRule with source := maxSource } }

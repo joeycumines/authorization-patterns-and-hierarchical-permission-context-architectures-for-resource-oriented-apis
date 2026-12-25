@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::proto_json "wire.v1.WidgetService/GetWidget" "{\"name\":\"widgets/A\"}"
+= (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"widgets/A\"}")
+request::Call::Clone::clone (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"widgets/A\"}")
+= (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"widgets/A\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"widgets/A\"}")
+= (Ok (Pending (new #4 (Pending (Read (Demand (Name "widgets/A" ["widgets" "A"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "wire.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "widgets/A" ["widgets" "A"])) "widgets/A" "widgets.get" false)] (some (Concrete (Name "widgets/A" ["widgets" "A"]))) [] 0 false false none)) none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wire.v1.WidgetService/GetWidget" ProtoJson "{\x09\x0d \"\\u006eame\":\"widgets/A\"}")
+= (Ok (Pending (new #5 (Pending (Read (Demand (Name "widgets/A" ["widgets" "A"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "wire.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "widgets/A" ["widgets" "A"])) "widgets/A" "widgets.get" false)] (some (Concrete (Name "widgets/A" ["widgets" "A"]))) [] 0 false false none)) none [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wire.v1.WidgetService/GetWidget" ProtoJson "\x00\"name\":\"widgets/A\"}")
+= (Err (new #6 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wire.v1.WidgetService/GetWidget" ProtoJson "\x00\"name\":\"widgets/A\"}")
+= (Err (new #7 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wire.v1.WidgetService/GetWidget" ProtoJson "\x00\"name\":\"widgets/A\"}")
+= (Err (new #8 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "wire.example" "widgets.get" "" [] [])))

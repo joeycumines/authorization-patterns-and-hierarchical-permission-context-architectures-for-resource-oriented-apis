@@ -18,24 +18,37 @@ def PrivateAlert (r : policy.Rule) (key : Str) : policy.Alert :=
 open Classical in
 def Report (p : Policy) (r : policy.Rule) (before after : Alerts) :=
   after.val = before.val ++
-    (r.hidden.val.filter (fun key => decide (Reportable p r key))).map (PrivateAlert r)
+    (r.keys.val.filter (fun key => decide (r.hidden = true ∧ Reportable p r key))).map (PrivateAlert r)
 
 theorem report_bound {p r before after} (h : Report p r before after) :
-    after.val.length ≤ before.val.length + r.hidden.val.length := by
+    after.val.length ≤ before.val.length + r.keys.val.length := by
   rw [h,List.length_append,List.length_map]
   exact Nat.add_le_add_left (List.length_filter_le ..) _
 
 theorem report_private (p : Policy) (r : policy.Rule) (before : Alerts)
-    (room : before.val.length + r.hidden.val.length < UScalarTy.Usize.size) :
+    (room : before.val.length + r.keys.val.length < UScalarTy.Usize.size) :
     Gives Eq (policy.expand.report_private p r before) (Report p r before) := by
   classical
+  cases marked : r.hidden with
+  | false =>
+    refine ⟨before,_,by simp [policy.expand.report_private,marked],rfl,fun t => ?_⟩
+    have quiet : r.keys.val.filter (fun key => decide (r.hidden = true ∧ Reportable p r key)) = [] :=
+      List.filter_eq_nil_iff.mpr (by simp [marked])
+    rw [Report,quiet,List.map_nil,List.append_nil]
+    exact ⟨fun h => Slice.val_inj h,fun e => e ▸ rfl⟩
+  | true =>
+  suffices told : Gives Eq (policy.expand.report_private p r before) (fun after => after.val = before.val ++
+      (r.keys.val.filter (fun key => decide (Reportable p r key))).map (PrivateAlert r)) from
+    told.same fun after => by simp [Report,marked]
   let body := fun t : core.slice.iter.Iter Str × Alerts =>
     policy.expand.report_private_loop.body p r.scope r.predicate r.may_error t.1 t.2
   suffices aux : ∀ (keys : List Str) (v : Alerts), v.val.length + keys.length < UScalarTy.Usize.size →
       ∃ w, loop body (⟨keys⟩,v) = .ok w ∧
         w.val = v.val ++ (keys.filter fun key => decide (Reportable p r key)).map (PrivateAlert r) by
     obtain ⟨w,run,eq⟩ := aux _ _ room
-    exact ⟨w,_,run,rfl,fun t => ⟨fun h => Slice.val_inj (h.trans eq.symm),fun e => e.symm ▸ eq⟩⟩
+    refine ⟨w,_,?_,rfl,fun t => ⟨fun h => Slice.val_inj (h.trans eq.symm),fun e => e.symm ▸ eq⟩⟩
+    simp only [policy.expand.report_private,marked,ite_true]
+    exact run
   intro keys
   induction keys with
   | nil => exact fun v _ => ⟨v,rfl,by simp⟩
@@ -104,7 +117,7 @@ def Stop (err : Fault) (alerts : Alerts) (out : Outcome) := out = .Err (err,aler
 
 def SessionGate (c : descriptor.Catalog) (p : Policy) (who : Str) (direct : Bool)
     (g : policy.Grant) (v : Rules) (r : policy.Rule) (notes : Alerts) :=
-  Pick (direct = true ∧ (g.private = true ∨ r.hidden.val ≠ [])) (Stop .InvalidPrivacy notes) <|
+  Pick (direct = true ∧ r.hidden = true) (Stop .InvalidPrivacy notes) <|
   Pick (direct = true ∧ NotAdditive g) (Stop .NotAdditive notes) <|
   Pick (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c who g.scope) (Stop .InvalidPrivacy notes) <|
   Checkpoint notes (Privacy p r.keys g False direct) fun _ => RecordRule v r notes
@@ -113,7 +126,7 @@ def SessionStep (p : Policy) (c : descriptor.Catalog) (who : Str) (cred : policy
     (state : Acc) (g : policy.Grant) :=
   Checkpoint state.1 (GrantCheck c p g false false) fun _ =>
   Checkpoint state.1 (Expansion.Meaning p g cred c state.2.len) fun rule out =>
-    ∃ hidden, Marks p c who g true rule.keys hidden ∧
+    ∃ hidden, Marks p c who g true hidden ∧
       let r := {rule with hidden}
       ∃ notes, Report p r state.1 notes ∧ SessionGate c p who direct g state.2 r notes out
 

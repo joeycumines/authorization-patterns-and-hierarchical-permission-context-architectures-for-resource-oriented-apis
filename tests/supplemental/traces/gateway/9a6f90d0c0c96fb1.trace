@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/BatchUpdateWidgets" Get "/v1/{parent=companies/*/teams/*}" none
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/BatchUpdateWidgets" Get "/v1/{parent=companies/*/teams/*}" none) Get "/v1/companies/A/teams/B" "" []
+= (Ok (GatewayRequest (EncodedCall "widgets.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"parent\":\"companies/A/teams/B\"}") []))
+request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"parent\":\"companies/A/teams/B\"}")
+= (Call "widgets.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"parent\":\"companies/A/teams/B\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "widgets.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"parent\":\"companies/A/teams/B\"}"))
+= (Err (new #4 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/BatchUpdateWidgets" Get "/v1/{parent=companies/*/teams/*}" none) Get "//v1/companies/A/teams/B" "null" []
+= (Err NoRoute)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "widgets.v1.WidgetService/BatchUpdateWidgets" Get "/v1/{parent=companies/*/teams/*}" none) Get "//v1/companies/A/teams/B" "null" []
+= (Err NoRoute)

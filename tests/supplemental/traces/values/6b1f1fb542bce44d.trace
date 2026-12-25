@@ -1,4 +1,0 @@
-policy::Selector::operation "a" "a"
-= (Selector (Exact "a") (Operation "a"))
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

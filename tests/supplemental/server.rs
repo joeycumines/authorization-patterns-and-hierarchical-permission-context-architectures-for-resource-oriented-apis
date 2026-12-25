@@ -1290,7 +1290,7 @@ fn a_wildcard_search_does_not_drop_another_unresolved_requirement() {
                 requirement(1, "search", Some("parent"), None, &[wildcard]),
                 requirement(1, "inspect", Some("other"), None, &[]),
             ]),
-            item_filter("search"),
+            item_filter("inspect"),
         ]),
         &[
             field_def("parent", 1, 9, &[rec(8, &child_reference(TYPE))]),

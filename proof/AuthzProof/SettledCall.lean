@@ -347,8 +347,8 @@ variable {s : server.Server} {a : server.Authority} {m : descriptor.Method} {cs 
   {c : request.Check} {p q : Pending}
 
 /-- The caller may not learn that what this requirement names on the addressed field is missing. -/
-def Concealed (s : server.Server) (a : server.Authority) (m : descriptor.Method) (cs : Checks) (errors : policy.ErrorPolicy) (c : request.Check) : Prop :=
-  Addressed m c cs ∧
+def Concealed (s : server.Server) (a : server.Authority) (m : descriptor.Method) (errors : policy.ErrorPolicy) (c : request.Check) : Prop :=
+  Addressed m c ∧
     ((∃ rs, Absent c = .Missing rs ∧ ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key rs) ∨
       MethodPreview m c a.rules.val errors .Pending ∧ match c.address with
         | .Concrete n => c.hidden = none ∧ (∀ path, c.target ≠ .ParentOf path) ∧ ¬ DisclosesAbsence s a c n
@@ -359,10 +359,10 @@ def Concealed (s : server.Server) (a : server.Authority) (m : descriptor.Method)
 def Derived (c : request.Check) : Prop := (∃ path, c.target = .ParentOf path) ∨ Moved c
 
 /-- The groups in which a requirement can add a cause. Only one that keeps absence, or a derived parent, is in the first. -/
-def Allowed (s : server.Server) (a : server.Authority) (m : descriptor.Method) (cs : Checks) (errors : policy.ErrorPolicy) (c : request.Check) (g : Std.U8) : Prop :=
-  g = UNDISCLOSED → Concealed s a m cs errors c ∨ Derived c
+def Allowed (s : server.Server) (a : server.Authority) (m : descriptor.Method) (errors : policy.ErrorPolicy) (c : request.Check) (g : Std.U8) : Prop :=
+  g = UNDISCLOSED → Concealed s a m errors c ∨ Derived c
 
-private theorem grouped {errors} (addressed : Bool) : Allowed s a m cs errors c (Group c addressed) := by
+private theorem grouped {errors} (addressed : Bool) : Allowed s a m errors c (Group c addressed) := by
   intro own
   unfold Group at own
   split at own
@@ -371,12 +371,12 @@ private theorem grouped {errors} (addressed : Bool) : Allowed s a m cs errors c 
     · exact .inr (.inl (‹_ ∧ _›).1)
     · cases own
 
-private theorem absence_causes {addressed : Bool} (own : addressed = true ↔ Addressed m c cs) (h : ExplainsAbsence s a c none i addressed p q) :
-    Causes i c (Allowed s a m cs p.errors c) p q ∧
-      ((∃ rs, Absent c = .Missing rs ∧ ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key rs) → Addressed m c cs → Undisclosed q.verdict) := by
+private theorem absence_causes {addressed : Bool} (own : addressed = true ↔ Addressed m c) (h : ExplainsAbsence s a c none i addressed p q) :
+    Causes i c (Allowed s a m p.errors c) p q ∧
+      ((∃ rs, Absent c = .Missing rs ∧ ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key rs) → Addressed m c → Undisclosed q.verdict) := by
   obtain ⟨d, denial, h⟩ := h
   dsimp only at h
-  have late : Allowed s a m cs p.errors c INDEPENDENT := fun e => absurd e (by decide)
+  have late : Allowed s a m p.errors c INDEPENDENT := fun e => absurd e (by decide)
   cases away : Absent c <;> rw [away] at h <;> dsimp only at h
   case Missing rs =>
     rcases h with ⟨yes, rfl⟩ | ⟨no, rfl⟩
@@ -384,7 +384,7 @@ private theorem absence_causes {addressed : Bool} (own : addressed = true ↔ Ad
       split
       · rename_i free; rw [free.2]; exact explains late denial
       · exact .refl
-    · have ok : Allowed s a m cs p.errors c (if addressed then UNDISCLOSED else INDEPENDENT) := by
+    · have ok : Allowed s a m p.errors c (if addressed then UNDISCLOSED else INDEPENDENT) := by
         split
         · exact fun _ => .inl ⟨own.mp ‹_›, .inl ⟨rs, away, no⟩⟩
         · exact late
@@ -403,8 +403,8 @@ private theorem absence_causes {addressed : Bool} (own : addressed = true ↔ Ad
   all_goals exact h ▸ .refl
 
 /-- **What one requirement can say.** Only one that keeps absence, or a derived parent, adds a cause of the first group. -/
-theorem one_causes (h : ScheduleOne s a m c none i cs place p (.Ok (),q)) : Causes i c (Allowed s a m cs p.errors c) p q ∧
-    (Concealed s a m cs p.errors c → Undisclosed q.verdict) := by
+theorem one_causes (h : ScheduleOne s a m c none i cs place p (.Ok (),q)) : Causes i c (Allowed s a m p.errors c) p q ∧
+    (Concealed s a m p.errors c → Undisclosed q.verdict) := by
   obtain ⟨addressed, own, r, first, view, preview, h⟩ := h
   obtain ⟨start, away⟩ := absence_causes (p := p) own first
   rw [start.errors] at preview
@@ -414,19 +414,19 @@ theorem one_causes (h : ScheduleOne s a m c none i cs place p (.Ok (),q)) : Caus
     cases h
     refine ⟨start, fun ⟨on, kept⟩ => kept.elim (away · on) fun ⟨w, _⟩ => by cases only w⟩
   | Refuse =>
-    have no (h : Concealed s a m cs p.errors c) : Undisclosed r.verdict := h.2.elim (away · h.1) fun ⟨w, _⟩ => by cases only w
+    have no (h : Concealed s a m p.errors c) : Undisclosed r.verdict := h.2.elim (away · h.1) fun ⟨w, _⟩ => by cases only w
     rcases h with ⟨_, eq⟩ | ⟨_, d, denial, eq⟩ <;> cases eq
     · exact ⟨start, no⟩
-    · have more : Causes i c (Allowed s a m cs p.errors c) r (RefuseNow (Explained r none (Group c addressed) i d) none) := (explains (grouped addressed) denial).trans refuses
+    · have more : Causes i c (Allowed s a m p.errors c) r (RefuseNow (Explained r none (Group c addressed) i d) none) := (explains (grouped addressed) denial).trans refuses
       exact ⟨start.trans more, fun h => more.undisclosed (no h)⟩
   | Pending =>
     obtain ⟨addressed', own', d, denial, work⟩ := h
-    have late : Allowed s a m cs p.errors c INDEPENDENT := fun e => absurd e (by decide)
-    have close (more : Causes i c (Allowed s a m cs p.errors c) r q) (kept : Addressed m c cs → (match c.address with
+    have late : Allowed s a m p.errors c INDEPENDENT := fun e => absurd e (by decide)
+    have close (more : Causes i c (Allowed s a m p.errors c) r q) (kept : Addressed m c → (match c.address with
           | .Concrete n => c.hidden = none ∧ (∀ path, c.target ≠ .ParentOf path) ∧ ¬ DisclosesAbsence s a c n
           | .Wildcard q => ResourceTarget c.target ∧ ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key (singleton q)
           | _ => False) → Undisclosed q.verdict) :
-        Causes i c (Allowed s a m cs p.errors c) p q ∧ (Concealed s a m cs p.errors c → Undisclosed q.verdict) :=
+        Causes i c (Allowed s a m p.errors c) p q ∧ (Concealed s a m p.errors c → Undisclosed q.verdict) :=
       ⟨start.trans more, fun ⟨on, h⟩ => h.elim (fun h => more.undisclosed (away h on)) fun h => kept on h.2⟩
     cases addr : c.address <;> rw [addr] at work close <;> dsimp only at work close
     case Concrete n =>
@@ -437,7 +437,7 @@ theorem one_causes (h : ScheduleOne s a m c none i cs place p (.Ok (),q)) : Caus
       dsimp only at row
       have shown (h : ∀ path, c.target ≠ .ParentOf path) : Group c true = MATCHED := by
         unfold Group; rw [ite_eq_right (by decide), ite_eq_right fun ⟨⟨path, e⟩, _⟩ => h path e]
-      have kept : c.hidden = none ∧ Group c addressed' = MATCHED ∧ disclose = false → Concealed s a m cs p.errors c := by
+      have kept : c.hidden = none ∧ Group c addressed' = MATCHED ∧ disclose = false → Concealed s a m p.errors c := by
         rintro ⟨seen, matched, shy⟩
         unfold Group at matched
         split at matched
@@ -450,7 +450,7 @@ theorem one_causes (h : ScheduleOne s a m c none i cs place p (.Ok (),q)) : Caus
         rw [addr]
         refine ⟨seen, fun path e => whole ⟨⟨path, e⟩, fun ⟨_, _, _, hid, _⟩ => by rw [seen] at hid; cases hid⟩, fun yes => ?_⟩
         rw [visible.mpr yes] at shy; cases shy
-      have before := explains_if (i := i) (p := r) (G := Allowed s a m cs p.errors c) (P := c.hidden = none ∧ Group c addressed' = MATCHED ∧ disclose = false) (g := UNDISCLOSED)
+      have before := explains_if (i := i) (p := r) (G := Allowed s a m p.errors c) (P := c.hidden = none ∧ Group c addressed' = MATCHED ∧ disclose = false) (g := UNDISCLOSED)
         (fun h _ => .inl (kept h)) denial
       have rest := (explains_if (P := c.hidden = none ∧ shared = true) (fun _ => late) (before.domain ▸ denial)).trans (row_causes row (grouped addressed') rfl)
       refine close (before.trans rest) fun on ⟨seen, plain, no⟩ => rest.undisclosed ?_
@@ -458,13 +458,13 @@ theorem one_causes (h : ScheduleOne s a m c none i cs place p (.Ok (),q)) : Caus
       rw [ite_eq_left ⟨seen, shown plain, Bool.eq_false_iff.mpr fun yes => no (visible.mp yes)⟩]
       exact own_undisclosed ..
     case Wildcard range =>
-      rcases work with ⟨res, disclose, visible, primary, _, w, add, eq⟩ | ⟨other, ⟨_, w, add, eq⟩ | ⟨_, eq⟩⟩
+      rcases work with ⟨res, disclose, visible, primary, _, _, _, w, add, eq⟩ | ⟨other, ⟨_, w, add, eq⟩ | ⟨_, eq⟩⟩
       · cases eq
         unfold AddRange at add
         dsimp only at add
-        have before := explains_if (i := i) (p := r) (G := Allowed s a m cs p.errors c) (P := addressed' = true ∧ disclose = false) (g := UNDISCLOSED) (fun ⟨on, shy⟩ _ => .inl ⟨own'.mp on, .inr ⟨preview, by
+        have before := explains_if (i := i) (p := r) (G := Allowed s a m p.errors c) (P := addressed' = true ∧ disclose = false) (g := UNDISCLOSED) (fun ⟨on, shy⟩ _ => .inl ⟨own'.mp on, .inr ⟨preview, by
           rw [addr]; exact ⟨res, fun yes => by rw [visible.mpr yes] at shy; cases shy⟩⟩⟩) denial
-        have rest := adds_task (c := c) (i := i) (G := Allowed s a m cs p.errors c) add fun n mn => by
+        have rest := adds_task (c := c) (i := i) (G := Allowed s a m p.errors c) add fun n mn => by
           cases List.mem_singleton.mp (show n ∈ [_] from mn)
           exact ⟨by dsimp only; split <;> exact fun e => absurd e (by decide), rfl⟩
         refine close (before.trans rest) fun on ⟨_, no⟩ => rest.undisclosed ?_
@@ -506,8 +506,8 @@ private structure Open (p : Pending) : Prop where
 addressed name is missing, where none before it is on a derived parent. Once the checks are scheduled, and before any row is
 read, its denial is the call's cause and nothing still to be read can come before it. -/
 theorem scheduled_settles {target : Option request.Address} (h : Scheduled s a m target cs none p (.Ok (),q)) (fresh : p.verdict.first = none)
-    (empty : p.tasks.val = []) {k : Std.Usize} (at_ : cs.val[k.val]? = some c) (kept : Concealed s a m cs p.errors c)
-    (sole : ∀ (j : Nat) x, j < k.val → cs.val[j]? = some x → ¬ Concealed s a m cs p.errors x ∧ ¬ Derived x) :
+    (empty : p.tasks.val = []) {k : Std.Usize} (at_ : cs.val[k.val]? = some c) (kept : Concealed s a m p.errors c)
+    (sole : ∀ (j : Nat) x, j < k.val → cs.val[j]? = some x → ¬ Concealed s a m p.errors x ∧ ¬ Derived x) :
     ∃ d, Denial.ForCheck p.domain c d ∧ Settled q ⟨UNDISCLOSED, k, d⟩ := by
   obtain ⟨place, _, h⟩ := h
   have start : Open p := ⟨fun x e => (by rw [fresh] at e; cases e), fun t mt => (by rw [empty] at mt; cases mt)⟩
@@ -543,7 +543,7 @@ theorem scheduled_settles {target : Option request.Address} (h : Scheduled s a m
       · rw [e]; exact Nat.le_refl _
     · have lt : n < k.val := Nat.lt_of_le_of_ne le last
       have ⟨no, whole⟩ := sole n x lt mine
-      have never {g} (h : Allowed s a m cs p.errors x g) : g ≠ UNDISCLOSED := fun e => (h e).elim no whole
+      have never {g} (h : Allowed s a m p.errors x g) : g ≠ UNDISCLOSED := fun e => (h e).elim no whole
       refine ih ok lt (fun j => ?_) (causes.domain.trans dom) (causes.errors.trans err) ⟨fun y e => ?_, fun u mu z mz none_ => ?_⟩
       · have := same (j + 1); rw [List.getElem?_cons_succ] at this; rw [this]; congr 1; omega
       · rcases causes.first with old | ⟨g, d, ok, _, _, e'⟩
@@ -570,13 +570,17 @@ private theorem denied_at_end {p : Pending} {c : Cause} (settled : p.verdict.fir
   obtain ⟨i, _, s, pre, rfl⟩ := h
   obtain ⟨message, key, resource, failure⟩ := denial
   change Handler.reason s.failure = _ at failure
-  rcases pre with ⟨_, s', ⟨_, said⟩, e⟩ | ⟨_, ⟨_, s', ⟨_, _, _, bad⟩, _⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, rest⟩⟩⟩
+  rcases pre with ⟨_, s', ⟨_, said⟩, e⟩ | ⟨_, ⟨_, s', ⟨_, _, _, bad⟩, e⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, rest⟩⟩⟩
   · cases e
     change (if p.verdict.refused then p.verdict.first.map (·.denial) else none) = _ at said
     split at said
     · rw [settled] at said; cases said; rfl
     · cases said
-  · exact absurd (bad.symm.trans single.batch) nofun
+  · cases e
+    rcases bad with ⟨_, said⟩ | ⟨_, bad⟩
+    · change p.verdict.first.map (·.denial) = _ at said
+      rw [settled] at said; cases said; rfl
+    · exact absurd (bad.symm.trans single.batch) nofun
   · cases bad
   · rcases rest with ⟨_, e⟩ | ⟨_, ⟨_, ⟨_, s', ⟨_, e', _⟩, e⟩ | ⟨_, ⟨_, e⟩ | ⟨_, e⟩⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨_, first⟩⟩⟩
     · cases e; cases failure
@@ -772,8 +776,8 @@ private theorem aims {p cat m plan out} (h : Singular p cat m plan out) : Quiet 
 is missing, where none before it is on a derived parent. Its denial names what the caller wrote and the requirement's own key. It is already the call's
 cause when the host is first asked for a row, so by `settled_refusal` and `settled_denial` no row can change what a refusal says. -/
 theorem prepared_settles {s a m plan p} (h : Prepare s a m plan (.Ok (.Pending p))) (single : ¬ IsBatch m plan) {k : Std.Usize} {c : request.Check}
-    (at_ : plan.operation.val[k.val]? = some c) (kept : Concealed s a m plan.operation s.errors c)
-    (sole : ∀ (j : Nat) x, j < k.val → plan.operation.val[j]? = some x → ¬ Concealed s a m plan.operation s.errors x ∧ ¬ Derived x) :
+    (at_ : plan.operation.val[k.val]? = some c) (kept : Concealed s a m s.errors c)
+    (sole : ∀ (j : Nat) x, j < k.val → plan.operation.val[j]? = some x → ¬ Concealed s a m s.errors x ∧ ¬ Derived x) :
     ∃ d, Denial.ForCheck (Domain s) c d ∧ Settled p ⟨UNDISCLOSED, k, d⟩ ∧ Single p := by
   obtain ⟨kind, _, invalid, _, allow, _, ⟨_, _, _, _, _, bad⟩ | ⟨_, refusal, _, h⟩⟩ := h
   · cases bad

@@ -92,6 +92,7 @@ public import AuthzProof.AdviceOffer
 public import AuthzProof.AdviceDelivered
 public import AuthzProof.DeclaredMethods
 public import AuthzProof.KeyPatterns
+public import AuthzProof.ItemFilters
 public import AuthzProof.AdviceEnforced
 public import AuthzProof.PlanPairs
 public import AuthzProof.AliasViews

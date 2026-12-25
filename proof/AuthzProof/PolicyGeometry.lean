@@ -109,43 +109,28 @@ theorem indexed_all (body : Std.Usize → Result (ControlFlow Std.Usize Bool))
 def Agrees (p : domain.Pattern) (n : name.Name) (k : Nat) :=
   ∀ text, p.atoms.val[k]? = some (.Literal text) → n.segments.val[k]? = some text
 
-def Beneath (level : domain.Pattern) (n : name.Name) :=
-  level.atoms.val.length < n.segments.val.length ∧ ∀ k < level.atoms.val.length, Agrees level n k
-
 def Under (p : domain.Pattern) (s : name.Name) :=
   p.atoms.val.length ≤ s.segments.val.length ∧ ∀ k < p.atoms.val.length, Agrees p s k
 
 private theorem prefix_atoms (p : domain.Pattern) (s : name.Name)
     (long : p.atoms.val.length ≤ s.segments.val.length) :
-    Tests (policy.expand.below_pattern_loop p.atoms s ⟨0,by decide⟩)
+    Tests (policy.expand.as_written_pattern_covers_loop p.atoms s ⟨0,by decide⟩)
       (∀ k < p.atoms.val.length, Agrees p s k) := by
-  refine indexed_all (policy.expand.below_pattern_loop.body p.atoms s) _ _ p.atoms.bound ?_ ?_
+  refine indexed_all (policy.expand.as_written_pattern_covers_loop.body p.atoms s) _ _ p.atoms.bound ?_ ?_
   · intro i eq
     have stop : ¬ i < alloc.vec.Vec.len p.atoms := mt ShapeBound.below.mp (by omega)
-    simp [policy.expand.below_pattern_loop.body,stop]
+    simp [policy.expand.as_written_pattern_covers_loop.body,stop]
   intro i j lt next
   have hi := Nat.lt_of_lt_of_le lt long
   have more : i < alloc.vec.Vec.len p.atoms := ShapeBound.below.mpr lt
   simp only [Agrees,List.getElem?_eq_getElem lt,List.getElem?_eq_getElem hi,
-    Option.some.injEq,policy.expand.below_pattern_loop.body,more,ite_true,
+    Option.some.injEq,policy.expand.as_written_pattern_covers_loop.body,more,ite_true,
     alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_usize_of_lt _ _ lt,
     nameSegments,Slice.index_usize_of_lt _ _ hi,bind_ok,stringNe,SchemaRules.advance_known i j next]
   cases p.atoms.val[i.val] with
   | Id _ => simp
   | Literal text =>
     by_cases eq : text = s.segments.val[i.val] <;> simp [eq,eq_comm]
-
-theorem below (p : domain.Pattern) (s : name.Name) :
-    Tests (policy.expand.below_pattern p s) (Beneath p s) := by
-  have test : Slice.len s.segments ≤ alloc.vec.Vec.len p.atoms ↔ s.segments.val.length ≤ p.atoms.val.length := by
-    change s.segments.len.val ≤ p.atoms.len.val ↔ _
-    simp
-  simp only [policy.expand.below_pattern,nameSegments,bind_ok,Beneath,Tests]
-  by_cases lt : p.atoms.val.length < s.segments.val.length
-  · rw [ite_eq_right (mt test.mp (Nat.not_le_of_gt lt)),and_iff_right lt]
-    exact prefix_atoms p s (Nat.le_of_lt lt)
-  rw [ite_eq_left (test.mpr (Nat.le_of_not_gt lt))]
-  exact ⟨_,rfl,by simp [lt]⟩
 
 theorem under (p : domain.Pattern) (s : name.Name) :
     Tests (policy.expand.as_written_pattern_covers p s) (Under p s) := by
@@ -158,20 +143,8 @@ theorem under (p : domain.Pattern) (s : name.Name) :
   rw [ite_eq_left (test.mpr (Nat.lt_of_not_ge le))]
   exact ⟨_,rfl,by simp [le]⟩
 
-def Crosses (p : policy.document.Policy) (key : Str) (scope : name.Name) : Prop :=
-  ∃ b ∈ p.boundaries.val, b.key = key ∧ Beneath b.level scope
-
 def MayBePrivate (p : policy.document.Policy) (key : Str) (scope : name.Name) : Prop :=
   ∃ b ∈ p.boundaries.val, b.key = key ∧ Reaches b.level scope
-
-theorem crosses (p : policy.document.Policy) (key : Str) (scope : name.Name) :
-    Tests (policy.expand.Policy.below_boundary p key scope) (Crosses p key scope) := by
-  refine Scan.any (policy.expand.Policy.below_boundary_loop.body key scope)
-    (fun b => b.key = key ∧ Beneath b.level scope) rfl ?_ p.boundaries.val
-  intro b xs
-  obtain ⟨v,run,iff⟩ := below b.level scope
-  by_cases eq : b.key = key <;> cases v <;>
-    simp [policy.expand.Policy.below_boundary_loop.body,Lookup.equal,eq,run,← iff]
 
 theorem capable (p : policy.document.Policy) (key : Str) (scope : name.Name) :
     Tests (policy.expand.Policy.private_capable p key scope) (MayBePrivate p key scope) := by
@@ -182,6 +155,6 @@ theorem capable (p : policy.document.Policy) (key : Str) (scope : name.Name) :
   by_cases eq : b.key = key <;> cases v <;>
     simp [policy.expand.Policy.private_capable_loop.body,Lookup.equal,eq,run,← iff]
 
-#print axioms crosses
+#print axioms capable
 #print axioms is_collection
 end AuthzProof.Grants

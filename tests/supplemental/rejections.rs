@@ -867,15 +867,13 @@ fn an_item_filter_belongs_to_a_custom_collection_read() {
     });
     // At the root, the type searched for has to be stated. The service's own
     // type has a permission of that name here, but no items to check it on.
-    let at_root = |ty: Option<&str>| {
-        let search = |operation| requirement(1, operation, None, ty, &[rec(4, &[])]);
-        requirements(&[search("search"), search("get")])
-    };
+    let at_root = |operation, ty| requirement(1, operation, None, ty, &[rec(4, &[])]);
     let rooted = valid.clone().with(|api| {
-        api.authz = concat(&[at_root(Some(TYPE)), item_filter("get")]);
+        api.authz = search(at_root("search", Some(TYPE)), "get");
     });
     rejects("a filter on the service's own type", &rooted, |api| {
-        api.authz = concat(&[at_root(None), item_filter("get")]);
+        let own = [at_root("search", None), at_root("get", None)];
+        api.authz = concat(&[requirements(&own), item_filter("get")]);
     });
     // The parent of a named resource is a parent too.
     let siblings = requirement(1, "search", Some("sample"), None, &[num(9, 1)]);
@@ -908,6 +906,14 @@ fn an_item_filter_belongs_to_a_custom_collection_read() {
     });
     rejects("an operation that writes", &valid, |api| {
         api.authz = search(parent(), "touch");
+    });
+    // §4.2: each returned item must pass, and only a parent can pass these.
+    rejects("an operation checked only on parents", &valid, |api| {
+        api.authz = search(parent(), "search");
+    });
+    rejects("an operation checked only at the root", &rooted, |api| {
+        let both = [at_root("search", Some(TYPE)), at_root("get", Some(TYPE))];
+        api.authz = concat(&[requirements(&both), item_filter("get")]);
     });
 }
 

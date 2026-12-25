@@ -100,7 +100,7 @@ theorem Ordered.membership {selected ks keys} (h : Ordered selected ks keys) (na
 
 def Metadata (g : policy.Grant) (id : Std.Usize) (r : policy.Rule) : Prop :=
   r.scope = g.scope ∧ r.effect = g.effect ∧ r.predicate = g.predicate ∧
-  r.may_error = g.may_error ∧ r.hidden.val = [] ∧ r.source = id ∧
+  r.may_error = g.may_error ∧ r.hidden = false ∧ r.source = id ∧
   (r.final_rule = true ↔ g.effect = .Forbid ∧ g.predicate = none ∧ g.may_error = false)
 
 def Expanded (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
@@ -115,7 +115,6 @@ theorem Expanded.unique {p g cred catalog id r r'} (h : Expanded p g cred catalo
   have right := h'.1
   cases r; cases r'
   unfold Metadata at left right
-  have hh : _ = _ := Slice.val_inj (left.2.2.2.2.1.trans right.2.2.2.2.1.symm)
   grind
 
 private abbrev body (p : policy.document.Policy) (g : policy.Grant) (cred : policy.Ceiling)
@@ -134,7 +133,7 @@ private theorem finished (p : policy.document.Policy) (g : policy.Grant) (cred :
   have no : policy.Effect.Insts.CoreCmpPartialEqEffect.eq .Permit .Forbid = .ok false := rfl
   have yes : policy.Effect.Insts.CoreCmpPartialEqEffect.eq .Forbid .Forbid = .ok true := rfl
   cases hf : g.effect <;> cases hp : g.predicate <;>
-    simp [policy.expand.is_final, core.option.Option.is_none, Metadata, hf, hp, alloc.vec.Vec.new, no, yes]
+    simp [policy.expand.is_final, core.option.Option.is_none, Metadata, hf, hp, no, yes]
 
 private theorem step (reach : Reachability) (p : policy.document.Policy) (g : policy.Grant)
     (cred : policy.Ceiling) (id : Std.Usize) (k : descriptor.Key) (ks : List descriptor.Key)

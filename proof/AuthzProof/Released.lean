@@ -46,7 +46,7 @@ def Vanished (s : server.Server) (a : server.Authority) (E : List Evidence) (c :
 def Owned (m : descriptor.Method) (target : Option request.Address) (cs : Checks) (c : request.Check) : Prop :=
   match c.address with
   | .Concrete n => OnTarget m target cs c n
-  | .Wildcard _ => Enforcement.Addressed m c cs
+  | .Wildcard _ => Enforcement.Addressed m c
   | _ => True
 
 /-- The one thing released without its permission: deleting, when missing resources are allowed, what is not there. Nothing is changed. -/
@@ -73,7 +73,7 @@ theorem Final.granted {f ready} (h : Final f ready) : ¬ Turned f none := fun �
   rw [refused, show f.verdict.first = some c from first]; rfl
 
 theorem Final.going {f ready} (h : Final f ready) (batch : f.batch_denial ≠ none) : ¬ Stopped f := fun ⟨o, stop, le⟩ => by
-  obtain ⟨s, d⟩ := Option.ne_none_iff_exists'.mp batch
+  obtain ⟨s, d⟩ := BatchRefusal.some batch
   exact h.validates.2.1 ⟨s, o, stop, Nat.le_trans le h.over, d⟩
 
 theorem Final.present {f ready} (h : Final f ready) : f.missing ≠ true := fun gone => by

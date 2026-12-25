@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Restricted []))] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Restricted []))] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Restricted []))] [])
+= (Err BroaderThanCeiling)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Permit (Roles ["viewer"])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Restricted []))] [])

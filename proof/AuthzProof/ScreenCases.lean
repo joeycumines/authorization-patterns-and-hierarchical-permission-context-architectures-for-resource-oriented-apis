@@ -18,8 +18,14 @@ private def listMethod : descriptor.Method :=
     ⟨[⟨listKey, listBinding, none⟩], by decide⟩, some ⟨.List, resourceType, listBinding⟩,
     none, none, false, none⟩
 
+private def widgets : Slice domain.Pattern :=
+  ⟨[⟨⟨[.Literal pb%"widgets", .Id pb%"widget"], by decide⟩⟩], by decide⟩
+
+private def widget : descriptor.Resource :=
+  ⟨pb%"widgets.Widget", pb%"widgets.example", pb%"Widget", pb%"name", resourceType, pb%"widgets", widgets⟩
+
 private def catalog : descriptor.Catalog :=
-  ⟨pb%"widgets.Widgets", some domain, emptyVec, ⟨[listMethod], by decide⟩, emptyVec,
+  ⟨pb%"widgets.Widgets", some domain, ⟨[widget], by decide⟩, ⟨[listMethod], by decide⟩, emptyVec,
     ⟨pb%"", ⟨⟨50000, by decide⟩, ⟨50001, by decide⟩, none⟩, false,
       emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, ⟨emptyVec, emptyVec⟩, ⟨emptyVec, emptyVec⟩, ⟨emptyVec, emptyVec⟩,
       ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩⟩⟩
@@ -34,13 +40,10 @@ private def childCheck : request.Check :=
     .Concrete ⟨pb%"widgets/w1", ⟨[pb%"widgets", pb%"w1"], by decide⟩⟩, none⟩
 
 private def permit (key : Str) : policy.Rule :=
-  ⟨root, ⟨[key], by change 1 < UScalarTy.Usize.size; decide⟩, .Permit, none, false, false, emptyVec, ⟨0, by decide⟩⟩
+  ⟨root, ⟨[key], by change 1 < UScalarTy.Usize.size; decide⟩, .Permit, none, false, false, false, ⟨0, by decide⟩⟩
 
 private def caller : server.Authority :=
   ⟨⟨[permit listKey.key], by decide⟩, emptyVec, pb%"alice", pb%"alice", .Unrestricted, pb%"r1"⟩
-
-private def widgets : Slice domain.Pattern :=
-  ⟨[⟨⟨[.Literal pb%"widgets", .Id pb%"widget"], by decide⟩⟩], by decide⟩
 
 example :
     server.first_static_denial srv listMethod ⟨[parentCheck], by decide⟩ caller domain false =
@@ -68,7 +71,7 @@ example :
       .ok false := rfl
 
 example :
-    server.Server.may_report_missing srv caller.rules childCheck
+    server.Server.may_report_missing srv caller.rules
       ⟨pb%"widgets/w1", ⟨[pb%"widgets", pb%"w1"], by decide⟩⟩ = .ok true := rfl
 
 end AuthzProof.Enforcement

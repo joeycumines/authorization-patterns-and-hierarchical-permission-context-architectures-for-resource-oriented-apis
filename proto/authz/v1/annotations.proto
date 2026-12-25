@@ -89,9 +89,10 @@ message MethodAuthz {
   // The independent requirements of a custom method. All must hold.
   repeated Requirement requirements = 3;
 
-  // Search-style methods: the operation each returned item must pass,
-  // on the resource type of the first requirement. Some method of the
-  // service must declare that operation.
+  // Search-style methods: the READ operation each returned item must
+  // pass, on the resource type of the first requirement. Some method of
+  // the service must declare that operation on the resource itself, not
+  // only on its parent.
   string item_filter = 4;
 
   // Whether a batch-like custom method may partly succeed. Frozen.

@@ -195,6 +195,7 @@ import all AuthzProof.Hierarchy
 import all AuthzProof.History
 import all AuthzProof.Hoisting
 import all AuthzProof.Identify
+import all AuthzProof.UnguardedWriter
 import all AuthzProof.IdField
 import all AuthzProof.ImplementedReads
 import all AuthzProof.ImportCompleteness
@@ -471,6 +472,7 @@ import all AuthzProof.AdviceOffer
 import all AuthzProof.AdviceDelivered
 import all AuthzProof.DeclaredMethods
 import all AuthzProof.KeyPatterns
+import all AuthzProof.ItemFilters
 import all AuthzProof.AdviceEnforced
 import all AuthzProof.PlanPairs
 import all AuthzProof.AliasViews

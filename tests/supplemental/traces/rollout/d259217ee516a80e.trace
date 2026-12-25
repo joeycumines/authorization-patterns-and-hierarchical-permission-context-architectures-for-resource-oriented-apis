@@ -1,0 +1,12 @@
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::forbid (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Err NotAdditive)
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+server::Server::new #1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Widget") Read) (Limit (Exact "widgets.example/Widget") Read)])
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "widgets.example" "" "" [] []))

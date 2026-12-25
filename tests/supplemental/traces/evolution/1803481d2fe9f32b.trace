@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+policy::Selector::selects (Selector (Exact "widgets.example/Team") (Class Read)) (descriptor::Key::permission (at (descriptor::Catalog::keys #0) 0)) Permit
+= false
+policy::Ceiling::permits (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Team") Read) (Limit (Exact "widgets.example/Team") Read)]) (descriptor::Key::permission (at (descriptor::Catalog::keys #0) 0))
+= false
+policy::Ceiling::read_only (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Team") Read) (Limit (Exact "widgets.example/Team") Read)])
+= true
+policy::Ceiling::validate (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Team") Read) (Limit (Exact "widgets.example/Team") Read)])
+= (Err InvalidResourceType)

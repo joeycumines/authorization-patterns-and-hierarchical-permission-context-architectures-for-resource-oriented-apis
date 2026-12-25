@@ -42,11 +42,11 @@ private theorem session_slots {p c who cred direct stored grants final}
       obtain ⟨len,growth⟩ := grows step
       have cap : next.1.val.length ≤ Storage.userEnd + Storage.userEnd := by
         obtain ⟨_,_,h⟩ := checkpoint_ok step
-        obtain ⟨_,expanded,hidden,marks,notes,report,gate⟩ := checkpoint_ok h
+        obtain ⟨rule,expanded,hidden,_,notes,report,gate⟩ := checkpoint_ok h
         have same := (established gate).1
-        have marked := Nat.le_trans (marks_count marks) (Storage.key_count expanded.2.1)
+        have marked := Storage.key_count expanded.2.1
         have size := report_bound report
-        change notes.val.length ≤ state.1.val.length + hidden.val.length at size
+        change notes.val.length ≤ state.1.val.length + rule.keys.val.length at size
         rw [same];omega
       obtain ⟨count,bound⟩ := ih (pre := pre ++ [g]) (by simp [eq]) (session_snoc seen step)
         (by omega) cap tail

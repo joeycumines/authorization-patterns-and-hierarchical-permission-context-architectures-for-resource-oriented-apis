@@ -1359,7 +1359,8 @@ theorem full_plan_counts {c : descriptor.Catalog} (facts : SchemaRules.CatalogFa
     plan.items.val.length ≤ MessageCap ∧
     (∀ it ∈ plan.items.val, it.checks.val.length ≤ 2 * d.requirements.val.length + 4 * WriterGuards d) ∧
     Enforcement.CheckCount plan.items.val ≤
-      plan.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) := by
+      plan.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) ∧
+    (∀ it, plan.blank = some it → it.checks.val.length ≤ 2 * d.requirements.val.length + 4 * WriterGuards d) := by
   obtain ⟨afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate, _,
     hreq, hwa, _, _, _, hrep, hres, hbia, hpop, _, _, hfin, _, rfl⟩ := h
   have hbw := before_writer_of_req_loop live mem sound hreq
@@ -1396,6 +1397,11 @@ theorem full_plan_counts {c : descriptor.Catalog} (facts : SchemaRules.CatalogFa
     by_cases he : IsEmptyBatch m d
     · rw [ite_eq_left he] at hpop; rw [hpop.2] at hit; exact mem_of_mem_dropLast hit
     · rw [ite_eq_right he] at hpop; rw [hpop.1] at hit; exact hit
+  have h_blank : ∀ it, blank = some it → it ∈ items3.val := by
+    intro it here
+    by_cases he : IsEmptyBatch m d
+    · rw [ite_eq_left he] at hpop; exact List.mem_of_getLast? (hpop.1.symm.trans here)
+    · rw [ite_eq_right he] at hpop; rw [hpop.2] at here; cases here
   have h5_K : ∀ it ∈ items5.val, it.checks.val.length ≤ 2 * d.requirements.val.length + 4 * WriterGuards d := by
     intro it hit
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hit
@@ -1408,7 +1414,8 @@ theorem full_plan_counts {c : descriptor.Catalog} (facts : SchemaRules.CatalogFa
   exact ⟨by rw [hop_len]; exact haw.checks.opCount,
     by rw [hfin.count]; exact h4_len,
     h5_K,
-    checkCount_le_mul h5_K⟩
+    checkCount_le_mul h5_K,
+    fun it here => hbia_p.2.2.2.1 _ hres_p.2.2.2.1 it (h_blank it here)⟩
 
 theorem full_plan_resident_of_counts {d : descriptor.Method} {plan : request.Plan}
     (hop : plan.operation.val.length ≤ d.requirements.val.length + 2 * WriterGuards d)
@@ -1486,7 +1493,7 @@ theorem bind_full_resident {c : descriptor.Catalog} (facts : SchemaRules.Catalog
   have := facts.indexed
   obtain ⟨m, reads, base, hbase, hfin⟩ := made
   have ⟨hop_eq, hit_eq, hcc_eq⟩ := Enforcement.finalized_counts hfin
-  have ⟨hop, _, _, hcc⟩ := full_plan_counts facts live mem (reads_body_sound jsonSound reads)
+  have ⟨hop, _, _, hcc, _⟩ := full_plan_counts facts live mem (reads_body_sound jsonSound reads)
     targets paths named hbase
   refine full_plan_resident_of_counts (d := d) ?_ ?_ fits
   · rw [hop_eq]; exact hop

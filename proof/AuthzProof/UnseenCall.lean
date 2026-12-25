@@ -20,8 +20,8 @@ variable {s : server.Server} {a : server.Authority} {m : descriptor.Method} {pla
 /-- The call is on one resource, and some requirement keeps from the caller that the addressed name is missing. None before it is on a parent derived from
     the name: what such a parent says is not about the name itself. -/
 def Shielded (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (k : Std.Usize) (c : request.Check) : Prop :=
-  ¬ IsBatch m plan ∧ plan.operation.val[k.val]? = some c ∧ Concealed s a m plan.operation s.errors c ∧
-    ∀ (j : Nat) x, j < k.val → plan.operation.val[j]? = some x → ¬ Concealed s a m plan.operation s.errors x ∧ ¬ Derived x
+  ¬ IsBatch m plan ∧ plan.operation.val[k.val]? = some c ∧ Concealed s a m s.errors c ∧
+    ∀ (j : Nat) x, j < k.val → plan.operation.val[j]? = some x → ¬ Concealed s a m s.errors x ∧ ¬ Derived x
 
 /-- The evidence `E` leaves some permission of the call ungranted, and the caller may not be told that this is because the resource is missing. -/
 def Withheld (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (E : List Evidence) : Prop :=
@@ -79,7 +79,12 @@ theorem one_refusal {p k c} (prep : Prepare s a m plan (.Ok (.Pending p))) (shie
       split at said
       · cases said; rfl
       · cases said
-    · rw [single'.batch] at batch; cases batch
+    · rcases batch with ⟨_, said⟩ | ⟨_, batch⟩
+      · refine .inr ⟨f.alerts, ?_⟩
+        unfold server.verdict.Verdict.reason at said
+        rw [settled.first] at said
+        cases said; rfl
+      · rw [single'.batch] at batch; cases batch
     · exact .inl ⟨_, _, rfl⟩
     · exact ((operation_passes arr later (clear none) (fun j t at_ asking => all j t (behind j t (by rw [later.tasks]; exact at_) asking) at_) x mx).elim
         ungranted fun h => untold h.1).elim

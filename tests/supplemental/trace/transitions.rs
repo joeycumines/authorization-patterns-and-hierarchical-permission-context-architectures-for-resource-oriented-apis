@@ -532,6 +532,10 @@ const ROLLOUT: Transitions = Transitions {
             "a call that does not bind has no verdict but `Defer`",
         ),
         (
+            "current/Atomic/Unloaded/InvalidArgument",
+            "a call that does not bind has no verdict but `Defer`",
+        ),
+        (
             "current/Atomic/{Allow,Conditional,DenyPolicy,DenyCeiling,Unloaded}/Aborted",
             "only a partial batch fails item by item",
         ),

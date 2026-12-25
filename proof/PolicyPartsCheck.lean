@@ -200,7 +200,7 @@ def shown : context.Response := {
 
 /-- Her stored assignment is rule 0, so the session's grant is rule 1. -/
 def hidden : policy.Rule :=
-  ⟨company,one t%"widgets.get",.Forbid,some t%"frozen",true,false,one t%"widgets.get",⟨1,by decide⟩⟩
+  ⟨company,one t%"widgets.get",.Forbid,some t%"frozen",true,false,true,⟨1,by decide⟩⟩
 
 kernel_reduction restricted : session (.Indexed .GrantShaped none) = .ok (.done {
   revision := t%"r1"

@@ -379,10 +379,13 @@ theorem evaluated_informed (back : Behind s.catalog world source s.history.val) 
 theorem whole_informed (back : Behind s.catalog world source s.history.val) (distinct : (s.catalog.keys.val.map (·.permission.key)).Nodup) {p : request.Plan}
     (proper : p.invalid = false) (written : p.blank = none) (named : ∀ it ∈ p.items.val, ¬ Unnamed it) (some_ : AllChecks p ≠ [])
     (free : ∀ c ∈ AllChecks p, Free source b t s m ceiling c) {v} (h : Whole s m p ceiling v) : v = .Allow := by
-  rcases h with ⟨⟨c, mc, no⟩, _⟩ | ⟨_, ⟨bad | ⟨it, mi, bad⟩ | bad, _⟩ | ⟨_, w, law, rfl⟩⟩
+  have bare : BlankChecks p = [] := by rw [BlankChecks, written]
+  rw [Whole, bare, List.append_nil] at h
+  rcases h with ⟨⟨c, mc, no⟩, _⟩ | ⟨_, ⟨bad | ⟨it, mi, bad⟩ | bad | bad, _⟩ | ⟨_, w, law, rfl⟩⟩
   · exact (no (free c mc).within).elim
   · rw [proper] at bad; cases bad
   · exact (named it mi bad).elim
+  · exact (bad rfl).elim
   · exact (some_ bad).elim
   · cases evaluated_informed back distinct some_ free law
     rw [ite_eq_right fun h => h.1 written]

@@ -30,16 +30,8 @@ def Sound (p : policy.document.Policy) (c : descriptor.Catalog) (direct : Bool) 
       Disclosable p a.grant (¬ VisibleTo p c a ∧ ¬ (Direct a.recipient = true ∧ a.grant.effect = .Permit)) direct k.permission.key
 
 theorem sound {c p direct} (h : Validation c p direct (.Ok ())) : Sound p c direct := by
-  rcases h with ⟨_, bad⟩ | ⟨_, h⟩
-  · cases bad
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
   intro a m
-  obtain ⟨_, checked, _⟩ := SchemaRules.Then.ok (RuleSites.inspected h a m)
+  obtain ⟨_, checked, _⟩ := SchemaRules.Then.ok (RuleSites.inspected (checked_assignments h) a m)
   rcases checked with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, checked⟩⟩
   · cases bad
   · cases bad
@@ -54,13 +46,12 @@ theorem sound {c p direct} (h : Validation c p direct (.Ok ())) : Sound p c dire
 
 theorem hidden_covered {p c who direct} {a : policy.document.Assignment} {k : descriptor.Key} (valid : Sound p c direct)
     (m : a ∈ p.bindings.val) (mk : k ∈ c.keys.val) (inc : Included p a.grant .Unrestricted k) (ours : Member p who a.recipient)
-    (h : Hidden p c who a.grant (Direct a.recipient = true) k.permission.key) :
+    (h : Hidden p c who a.grant (Direct a.recipient = true)) :
     direct = false ∧ (a.grant.predicate = none ∧ a.grant.may_error = false) ∧ MayBePrivate p k.permission.key a.grant.scope := by
   refine (valid a m).2 k mk inc ?_
-  rcases h with h | h | ⟨own, blind⟩
+  rcases h with h | ⟨own, blind⟩
   · exact .inl h
-  · exact .inr (.inl h)
-  refine .inr (.inr ⟨fun seen => ?_, own⟩)
+  refine .inr ⟨fun seen => ?_, own⟩
   unfold VisibleTo at seen
   cases e : a.recipient with
   | Subject id =>
@@ -96,13 +87,10 @@ theorem stored_bounded {p c who cred direct rules} (valid : Sound p c direct) (h
           rcases List.mem_append.mp m with m | m
           · exact held r m
           rw [List.mem_singleton.mp m]
-          intro key mk
-          have mk : key ∈ hidden.val := mk
-          rw [marks] at mk
-          simp only [List.mem_filter, decide_eq_true_eq] at mk
-          obtain ⟨k, mc, rfl, inc⟩ := (made.2.1.membership key).mp mk.1
+          intro mark key mk
+          obtain ⟨k, mc, rfl, inc⟩ := (made.2.1.membership key).mp mk
           obtain ⟨rfl, ⟨e1, e2⟩, b, mb, eb, reach⟩ := hidden_covered valid (sub List.mem_cons_self) mc ⟨inc.1, kept_open inc.2⟩
-            ours mk.2
+            ours (marks.mp mark)
           obtain ⟨m1, _, m3, m4, _⟩ := made.1
           exact ⟨⟨m3.trans e1, m4.trans e2⟩, b, mb, eb, show Reaches b.level rule.scope from m1.symm ▸ reach⟩
         · cases eq; exact held
@@ -142,17 +130,16 @@ theorem session_bounded {p c who cred direct grants start final} (held : Bounded
       rcases List.mem_append.mp m with m | m
       · exact held r m
       rw [List.mem_singleton.mp m]
-      intro key mk
-      have mk : key ∈ hidden.val := mk
+      intro mark key mk
       have covered : ¬ Reportable p {rule with hidden} key := fun bad =>
-        List.not_mem_nil (none_ ▸ List.mem_filter.mpr ⟨mk, by simpa using bad⟩ : key ∈ [])
+        List.not_mem_nil (none_ ▸ List.mem_filter.mpr ⟨mk, by simpa using ⟨mark, bad⟩⟩ : key ∈ [])
       simp only [Reportable, not_or, not_not, Bool.not_eq_true] at covered
       obtain ⟨e1, e2, b, mb, eb, reach⟩ := covered
       cases direct with
       | true =>
         rcases gate with ⟨_, bad⟩ | ⟨no, _⟩
         · cases bad
-        · exact absurd ⟨rfl, .inr (List.ne_nil_of_mem mk)⟩ no
+        · exact absurd ⟨rfl, mark⟩ no
       | false => exact ⟨⟨e2, e1⟩, b, mb, eb, reach⟩
 
 /-- **A served caller's private rules are covered**, unless the operator is told otherwise. -/

@@ -649,7 +649,7 @@ fn campaign_forbid_covers(
     errors: ErrorPolicy,
 ) -> bool {
     for rule in rules {
-        if !rule.hidden.contains(key) && forbids_throughout(rule, key, pattern, errors) {
+        if !rule.hidden && forbids_throughout(rule, key, pattern, errors) {
             return true;
         }
     }
@@ -1285,9 +1285,11 @@ impl Server {
         )
     }
 
-    fn may_report_missing(&self, rules: &[Rule], check: &Check, target: &Name) -> bool {
+    /// Whether the caller can list the collection this name would be in, and so
+    /// could see that it holds no such row (§4.3).
+    fn may_report_missing(&self, rules: &[Rule], target: &Name) -> bool {
         for method in self.store.catalog.methods() {
-            if method.observes(&check.permission.resource_type, Standard::List)
+            if lists(&self.store.catalog, method, target)
                 && can_disclose(rules, method, target, self.errors)
             {
                 return true;
@@ -1412,6 +1414,32 @@ fn has_missing(checks: &[Check]) -> bool {
     for check in checks {
         if let Address::Missing(_) = &check.address {
             return true;
+        }
+    }
+    false
+}
+
+fn has_hidden(checks: &[Check]) -> bool {
+    for check in checks {
+        if check.hidden.is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a List returns the resource of this name. For a check on a parent
+/// that is the parent's own type, not the type the permission is for.
+fn lists(catalog: &Catalog, method: &Method, name: &Name) -> bool {
+    let Some(address) = &method.address else {
+        return false;
+    };
+    if !method.observes(&address.resource_type, Standard::List) {
+        return false;
+    }
+    for resource in catalog.resources.iter() {
+        if resource.resource_type == address.resource_type {
+            return in_domain(&resource.patterns, name);
         }
     }
     false

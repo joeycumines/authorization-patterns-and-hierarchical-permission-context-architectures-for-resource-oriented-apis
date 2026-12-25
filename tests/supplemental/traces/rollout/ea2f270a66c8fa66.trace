@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["missing"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) (Roles ["viewer"])))] [] [] [] [] [])
+= (Err InvalidRole)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) (Roles ["viewer"])))] [] [] [] [] []) Direct
+= (Err InvalidRole)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #2)
+store::Store::new #2 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "other/x" ["other" "x"]) (Roles ["viewer"])))] [] [] [] [] []) Direct
+= (Err InvalidScope)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #3)
+store::Store::new #3 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] ["widgets.example/service"]) Direct
+= (Err InvalidResourceType)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #4)
+store::Store::new #4 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #5)
+server::Server::register #5 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #6)
+server::Server::new #6 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "alice") (policy::Grant::private (policy::Grant::permit (Name "" []) (Selectors []))))] [] [] [] [] [])
+= (Err InvalidPrivacy)

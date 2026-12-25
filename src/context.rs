@@ -889,7 +889,7 @@ fn key_set_id(key_sets: &mut Vec<KeySet>, keys: &[String]) -> i32 {
 /// change with a row (§3.6).
 fn key_has_private_rule(rules: &[Rule], key: &String, anchor: &Name) -> bool {
     for rule in rules.iter() {
-        if !rule.hidden.contains(key) || !rule.selects(key) {
+        if !rule.hidden || !rule.selects(key) {
             continue;
         }
         if rule.scope.covers(anchor) {
@@ -960,7 +960,7 @@ mod tests {
         }
         Rule {
             scope: nm(scope),
-            hidden: if private { list.clone() } else { Vec::new() },
+            hidden: private,
             keys: list,
             effect,
             predicate: predicate.map(String::from),

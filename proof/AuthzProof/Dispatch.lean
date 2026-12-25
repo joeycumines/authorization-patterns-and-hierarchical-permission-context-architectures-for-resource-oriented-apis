@@ -14,22 +14,32 @@ abbrev Reply := core.result.Result Step server.Status
 abbrev Roster := Slice descriptor.Requirement
 abbrev Mappings := Slice alias.Alias
 
-def DirectRequirement (a : descriptor.Address) (r : descriptor.Requirement) :=
-  r.condition = none ∧ r.permission.resource_type = a.resource_type ∧
-    r.binding.target = a.binding.target
+/-- The target that a method addresses and the type it is checked for: those of its standard shape, or else of its first declared
+    requirement. No access class outranks another (§3.2). -/
+def AddressOf (m : descriptor.Method) : Option (descriptor.Target × Str) :=
+  match m.address with
+  | some a => some (a.binding.target,a.resource_type)
+  | none => match m.requirements.val with
+    | [] => none
+    | r::_ => some (r.binding.target,r.permission.resource_type)
+
+/-- A requirement that always applies, on the addressed target and of its type. -/
+def DirectRequirement (a : descriptor.Target × Str) (r : descriptor.Requirement) :=
+  r.condition = none ∧ r.permission.resource_type = a.2 ∧ r.binding.target = a.1
 
 def Fallback (rs : Roster) : Str :=
   match rs.val with
   | [] => pb%""
   | r::_ => r.permission.key
 
-def SelectedKey (a : descriptor.Address) (rs : Roster) (xs : List descriptor.Requirement)
+def SelectedKey (a : descriptor.Target × Str) (rs : Roster) (xs : List descriptor.Requirement)
     (k : Str) :=
   (∃ r, Scan.First (DirectRequirement a) xs r ∧ k = r.permission.key) ∨
   ((∀ r ∈ xs, ¬ DirectRequirement a r) ∧ k = Fallback rs)
 
+/-- The primary permission: that of the first direct requirement, or else of the first one declared. -/
 def Primary (m : descriptor.Method) : Str → Prop :=
-  match m.address with
+  match AddressOf m with
   | some a => SelectedKey a m.requirements m.requirements.val
   | none => (· = Fallback m.requirements)
 
@@ -38,12 +48,12 @@ theorem empty (v : alloc.vec.Vec α) :
   rw [alloc.vec.Vec.is_empty,alloc.vec.Vec.len_val]
   cases v.val <;> rfl
 
-private theorem selected (a : descriptor.Address) (rs : Roster) (xs : List descriptor.Requirement) :
-    Gives Eq (descriptor.Method.primary_key_loop ⟨xs⟩ rs a) (SelectedKey a rs xs) := by
-  let body := descriptor.Method.primary_key_loop.body rs a
+private theorem selected (a : descriptor.Target × Str) (rs : Roster) (xs : List descriptor.Requirement) :
+    Gives Eq (descriptor.Method.primary_key_loop ⟨xs⟩ rs a.1 a.2) (SelectedKey a rs xs) := by
+  let body := descriptor.Method.primary_key_loop.body rs a.1 a.2
   induction xs with
   | nil =>
-    have call : descriptor.Method.primary_key_loop ⟨[]⟩ rs a = .ok (Fallback rs) := by
+    have call : descriptor.Method.primary_key_loop ⟨[]⟩ rs a.1 a.2 = .ok (Fallback rs) := by
       change iterate body 1 ⟨[]⟩ = _
       rw [iterate]
       simp only [body,descriptor.Method.primary_key_loop.body,core.slice.iter.IteratorSliceIter.next_nil,
@@ -57,7 +67,7 @@ private theorem selected (a : descriptor.Address) (rs : Roster) (xs : List descr
     exact (ret rfl).same (fun k => by simp [SelectedKey,Scan.First])
   | cons r rest ih =>
     change Gives Eq (iterate body (rest.length + 1 + 1) ⟨r::rest⟩) _
-    obtain ⟨hit,test,same⟩ := SchemaRules.target_same r.binding.target a.binding.target
+    obtain ⟨hit,test,same⟩ := SchemaRules.target_same r.binding.target a.1
     by_cases direct : DirectRequirement a r
     · have stop : body ⟨r::rest⟩ = .ok (.done r.permission.key) := by
         simp [body,descriptor.Method.primary_key_loop.body,core.option.Option.is_none,
@@ -68,7 +78,7 @@ private theorem selected (a : descriptor.Address) (rs : Roster) (xs : List descr
       cases cond : r.condition with
       | some _ => simp [body,descriptor.Method.primary_key_loop.body,cond,core.option.Option.is_none]
       | none =>
-        by_cases eq : r.permission.resource_type = a.resource_type
+        by_cases eq : r.permission.resource_type = a.2
         · have no := Bool.eq_false_iff.mpr (fun ok => direct ⟨cond,eq,same.mp ok⟩)
           simp [body,descriptor.Method.primary_key_loop.body,cond,core.option.Option.is_none,
             Lookup.equal,eq,test,no]
@@ -76,10 +86,23 @@ private theorem selected (a : descriptor.Address) (rs : Roster) (xs : List descr
     rw [SchemaRules.iterate_step go]
     exact ih.same (fun k => by simp [SelectedKey,Scan.First.cons,direct])
 
+theorem address_of (m : descriptor.Method) : descriptor.Method.addressed m = .ok (AddressOf m) := by
+  unfold descriptor.Method.addressed AddressOf
+  cases m.address with
+  | some a => rfl
+  | none =>
+    rw [empty,bind_ok]
+    cases eq : m.requirements.val with
+    | nil => rfl
+    | cons r rest =>
+      have first : m.requirements.val[(⟨0,by decide⟩ : Std.Usize).val]? = some r := by rw [eq];rfl
+      simp only [List.cons_ne_nil,decide_false,Bool.false_eq_true,ite_false,SchemaRules.index_known first,bind_ok]
+
 theorem primary (m : descriptor.Method) :
     Gives Eq (descriptor.Method.primary_key m) (Primary m) := by
   unfold descriptor.Method.primary_key Primary
-  cases m.address with
+  rw [address_of,bind_ok]
+  cases AddressOf m with
   | some a => exact selected a m.requirements _
   | none =>
     rw [empty,bind_ok,Fallback]
@@ -108,7 +131,7 @@ theorem primary_live {c m k} (live : Resident c) (mem : m ∈ c.methods.val)
     | nil => exact Nat.zero_le _
     | cons r rest => exact req r (by rw [eq];simp)
   unfold Primary at key
-  cases eq : m.address <;> rw [eq] at key
+  cases eq : AddressOf m <;> rw [eq] at key
   · cases key;exact first
   rcases key with ⟨r,h,rfl⟩ | ⟨_,rfl⟩
   · exact req r h.mem

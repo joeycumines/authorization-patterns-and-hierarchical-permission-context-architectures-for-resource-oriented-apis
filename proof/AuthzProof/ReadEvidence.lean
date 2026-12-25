@@ -35,7 +35,7 @@ theorem strict {a b : name.Name} (ha : Canonical a) (hb : Canonical b) :
     rw [eq];rfl
   cases p <;> cases e <;> simp [Tests,policy.expand.strict_descendant,run,ne,← iff,Ne,← same]
 
-private theorem allowed (p : Policy) (g : policy.Grant) (k : descriptor.Key) :
+theorem allowed (p : Policy) (g : policy.Grant) (k : descriptor.Key) :
     ∃ answer, policy.expand.Policy.permitted p g k .Unrestricted = .ok answer ∧
       (answer = .Ok true ↔ Kept p g .Unrestricted k ∧ ¬ Conflict p g .Unrestricted k) := by
   rcases Expansion.attenuation reach p g k .Unrestricted with ⟨conflict,run⟩ | ⟨lost,run⟩ | ⟨yes,no,run⟩
@@ -46,7 +46,6 @@ private theorem allowed (p : Policy) (g : policy.Grant) (k : descriptor.Key) :
 theorem attests (p : Policy) (a : Assignment) (ha : Canonical a.grant.scope)
     (k : descriptor.Key) {n} (hn : Canonical n) {xs} (known : Known xs) :
     Tests (policy.expand.Policy.proves_read p a k n xs) (Attests p (· ∈ xs.val) n k a) := by
-  obtain ⟨cross,atBoundary,boundary⟩ := crosses p k.permission.key a.grant.scope
   obtain ⟨ans,run,pass⟩ := allowed p a.grant k
   have tail : Tests (match a.recipient with
     | .Subject _ => Result.ok true
@@ -70,19 +69,14 @@ theorem attests (p : Policy) (a : Assignment) (ha : Canonical a.grant.scope)
   | none =>
     cases fallible : a.grant.may_error
     case true => exact ⟨false,by simp [hidden,core.option.Option.is_some],by simp⟩
-    simp only [Bool.eq_false_iff.mpr hidden,core.option.Option.is_some,atBoundary,run,bind_ok,
-      Bool.false_eq_true,ite_false,← boundary,true_and,← and_assoc]
-    cases cross with
-    | true => exact ⟨_,rfl,by simp⟩
-    | false =>
-      rw [show ¬ false = true ↔ True by simp]
-      simp only [true_and]
-      rw [← pass]
-      rcases ans with (_ | _) | _
-      · exact ⟨false,rfl,by simp⟩
-      · rw [and_iff_right rfl]
-        exact tail.same (by simp [and_assoc])
-      · exact ⟨false,rfl,by simp⟩
+    simp only [Bool.eq_false_iff.mpr hidden,core.option.Option.is_some,run,bind_ok,
+      Bool.false_eq_true,ite_false,true_and,← and_assoc]
+    rw [← pass]
+    rcases ans with (_ | _) | _
+    · exact ⟨false,rfl,by simp⟩
+    · rw [and_iff_right rfl]
+      exact tail.same (by simp [and_assoc])
+    · exact ⟨false,rfl,by simp⟩
 
 private abbrev readBody (p : Policy) (subject : Str) (candidate target : name.Name) (k : descriptor.Key)
     (xs : Slice name.Name) (state : core.slice.iter.Iter Assignment × Bool) :=

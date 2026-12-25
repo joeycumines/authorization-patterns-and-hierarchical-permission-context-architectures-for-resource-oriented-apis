@@ -30,22 +30,38 @@ theorem owns_scope (g : policy.Grant) (direct : Bool) :
   cases direct <;> cases g.effect <;>
     first | exact ⟨false,rfl,by simp⟩ | exact ⟨true,rfl,by simp⟩
 
-def DirectSite (p : Policy) (who : Str) (n : name.Name) :=
-  ∃ a ∈ p.bindings.val, a.recipient = .Subject who ∧ a.grant.effect = .Permit ∧
-    a.grant.private = false ∧ a.grant.scope = n
+theorem grants_any (p : Policy) (c : descriptor.Catalog) (g : policy.Grant) :
+    Tests (policy.expand.Policy.grants_any p c g) (GrantsAny p c g) := by
+  refine Scan.any (policy.expand.Policy.grants_any_loop.body p g)
+    (fun k => Expansion.Eligible p g k ∧ Selection.Kept p g .Unrestricted k ∧
+      ¬ Selection.Conflict p g .Unrestricted k) rfl ?_ c.keys.val
+  intro k rest
+  obtain ⟨r,reaches,near⟩ := reach k g.scope
+  obtain ⟨s,selects,chosen⟩ := Selection.grant p g k.permission
+  obtain ⟨answer,run,pass⟩ := allowed p g k
+  simp only [Expansion.Eligible,← near,← chosen,← pass]
+  cases r <;> cases s <;> rcases answer with (_ | _) | _ <;>
+    simp [policy.expand.Policy.grants_any_loop.body,reaches,selects,run]
 
-theorem direct_site {p} (valid : ScopeNames p) (who : Str) {n} (hn : Canonical n) :
-    Tests (policy.expand.Policy.direct_visibility p who n) (DirectSite p who n) := by
-  refine any_member (policy.expand.Policy.direct_visibility_loop.body who n) _ p.bindings.val rfl ?_
+def DirectSite (p : Policy) (c : descriptor.Catalog) (who : Str) (n : name.Name) :=
+  ∃ a ∈ p.bindings.val, a.recipient = .Subject who ∧ a.grant.effect = .Permit ∧
+    a.grant.private = false ∧ a.grant.scope = n ∧ GrantsAny p c a.grant
+
+theorem direct_site {p} (valid : ScopeNames p) (c : descriptor.Catalog) (who : Str) {n} (hn : Canonical n) :
+    Tests (policy.expand.Policy.direct_visibility p c who n) (DirectSite p c who n) := by
+  refine any_member (policy.expand.Policy.direct_visibility_loop.body p.roles p.bindings p.memberships
+    p.boundaries p.visible_parents p.ceilings p.as_written_types c who n) _ p.bindings.val rfl ?_
   intro a mem rest
   obtain ⟨b,perm,yes⟩ := owns_scope a.grant true
   obtain ⟨v,call,eq⟩ := same_name (valid.assignments a mem) hn
+  obtain ⟨w,some,any⟩ := grants_any p c a.grant
   rw [and_iff_right rfl] at yes
   cases recipient : a.recipient with
   | Group _ => simp [policy.expand.Policy.direct_visibility_loop.body,recipient]
   | Subject id =>
-    by_cases matchesId : id = who <;> cases b <;> cases v <;> cases mark : a.grant.private <;>
-      simp [policy.expand.Policy.direct_visibility_loop.body,recipient,Lookup.equal,matchesId,perm,← yes,call,← eq,mark]
+    by_cases matchesId : id = who <;> cases b <;> cases v <;> cases w <;> cases mark : a.grant.private <;>
+      simp [policy.expand.Policy.direct_visibility_loop.body,recipient,Lookup.equal,matchesId,perm,← yes,call,← eq,mark,
+        some,← any]
 
 def DeclaredVisible (p : Policy) (who : Str) (n : name.Name) :=
   ∃ e ∈ p.visible_parents.val, e.subject = who ∧ e.scope = n
@@ -82,11 +98,11 @@ theorem parent_unique {n a b} (h : Parent n a) (k : Parent n b) : a = b :=
 theorem visible_step {p} (valid : ScopeNames p) (c : descriptor.Catalog) (who : Str)
     {n} (hn : Canonical n) {xs} (seen : Known xs) :
     Tests (policy.expand.Policy.visible_step p c who n xs) (Reveals p c who (· ∈ xs.val) n) := by
-  obtain ⟨a,direct,site⟩ := direct_site valid who hn
+  obtain ⟨a,direct,site⟩ := direct_site valid c who hn
   obtain ⟨b,decl,declared⟩ := declared_visible valid who hn
   unfold Tests policy.expand.Policy.visible_step
   rw [direct,bind_ok]
-  change ∃ value, _ = Result.ok value ∧ (value = true ↔ DirectSite p who n ∨
+  change ∃ value, _ = Result.ok value ∧ (value = true ↔ DirectSite p c who n ∨
     DeclaredVisible p who n ∨ (IsResource c n ∧ Observes p c who (· ∈ xs.val) n) ∨
       (¬ IsResource c n ∧ IsCollection c n ∧ ∃ m, Parent n m ∧ m ∈ xs.val))
   rw [← site,← declared]

@@ -45,16 +45,8 @@ theorem inspected {α : Type} {rule : α → Expansion.Checked Unit → Prop} {x
 
 theorem validated {c p direct} (h : Validation c p direct (.Ok ())) :
     ∀ a ∈ p.bindings.val, a.grant.scope.segments.val = [] ∨ IsResource c a.grant.scope := by
-  rcases h with ⟨_, bad⟩ | ⟨_, h⟩
-  · cases bad
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
-  obtain ⟨_, _, h⟩ := SchemaRules.Then.ok h
   intro a m
-  obtain ⟨_, checked, _⟩ := SchemaRules.Then.ok (inspected h a m)
+  obtain ⟨_, checked, _⟩ := SchemaRules.Then.ok (inspected (checked_assignments h) a m)
   rcases checked with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, checked⟩⟩
   · cases bad
   · cases bad

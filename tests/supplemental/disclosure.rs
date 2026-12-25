@@ -186,13 +186,13 @@ fn expected(
         Held::OnSecond if on_name(key) => supplied == LATEST,
         Held::OnSecond => other.0 == SECOND,
     };
-    // "the first denial that request and policy establish before lookup"
+    // "A requirement that the request and the policy already deny before any lookup."
     if let Some(key) = order.into_iter().find(|key| !possible(*key)) {
         return echo(key);
     }
     let undisclosed =
         |key: usize| !(held[key] == Held::Everywhere || direct && holds(held[key], FIRST, None));
-    // "against the rows that would remain if the addressed matches were absent"
+    // "every row matched through the addressed field is treated as missing"
     let remaining = if other.0 == FIRST { None } else { other.1 };
     let explained = order
         .into_iter()

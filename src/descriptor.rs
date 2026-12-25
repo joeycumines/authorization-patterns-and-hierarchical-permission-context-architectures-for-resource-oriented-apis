@@ -570,16 +570,29 @@ impl Method {
         self.server_streaming
     }
 
-    /// The diagnostic fallback for an unbindable call. A registered
-    /// declarative method always has an unconditional requirement.
-    pub(crate) fn primary_key(&self) -> String {
-        // A method may declare an independent outer permission first. That
-        // does not make it the diagnostic for a refusal at the address.
+    /// The target that a refusal is about first, and the type it is checked
+    /// for (§4.3): those of the standard shape, or else of the first
+    /// requirement. No access class outranks another.
+    pub(crate) fn addressed(&self) -> Option<(&Target, &String)> {
         if let Some(address) = &self.address {
+            return Some((&address.binding.target, &address.resource_type));
+        }
+        if self.requirements.is_empty() {
+            return None;
+        }
+        let first = &self.requirements[0];
+        Some((&first.binding.target, &first.permission.resource_type))
+    }
+
+    /// The permission that a refusal names if no requirement explains it, as
+    /// for an unbindable call. A method may declare an independent or a
+    /// conditional requirement first, and neither is the one for its address.
+    pub(crate) fn primary_key(&self) -> String {
+        if let Some((target, resource_type)) = self.addressed() {
             for requirement in self.requirements.iter() {
                 if requirement.condition.is_none()
-                    && requirement.permission.resource_type == address.resource_type
-                    && requirement.binding.target.is_same(&address.binding.target)
+                    && requirement.permission.resource_type == *resource_type
+                    && requirement.binding.target.is_same(target)
                 {
                     return requirement.permission.key.clone();
                 }

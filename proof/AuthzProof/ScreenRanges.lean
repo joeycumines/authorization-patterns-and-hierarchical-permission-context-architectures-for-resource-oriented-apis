@@ -18,7 +18,7 @@ def Settles (key : Str) (range : domain.Pattern) (errors : policy.ErrorPolicy) (
 other rules or the row itself are unknown. -/
 def CoveringForbid (rules : List policy.Rule) (key : Str) (range : domain.Pattern)
     (errors : policy.ErrorPolicy) : Prop :=
-  ∃ r ∈ rules, key ∉ r.hidden.val ∧ Settles key range errors r
+  ∃ r ∈ rules, r.hidden = false ∧ Settles key range errors r
 
 private theorem effect_forbid (e : policy.Effect) :
     policy.Effect.Insts.CoreCmpPartialEqEffect.eq e .Forbid =
@@ -51,11 +51,11 @@ theorem covering_forbid (rules : Slice policy.Rule) (key : Str) (range : domain.
   unfold CoveringForbid server.campaign_forbid_covers server.campaign_forbid_covers_loop
   rw [into_iter_eq_ok, bind_ok]
   refine Scan.any (server.campaign_forbid_covers_loop.body key range errors)
-    (fun r => key ∉ r.hidden.val ∧ Settles key range errors r) rfl ?_ rules.val
+    (fun r => r.hidden = false ∧ Settles key range errors r) rfl ?_ rules.val
   intro r rs
   obtain ⟨b, run, spec⟩ := settles r key range errors
-  cases b <;> by_cases hidden : key ∈ r.hidden.val <;>
-    simp [server.campaign_forbid_covers_loop.body, containsString, hidden, run, ← spec]
+  cases b <;> cases hidden : r.hidden <;>
+    simp [server.campaign_forbid_covers_loop.body, hidden, run, ← spec]
 
 def RangeForbid (key : Str) (range : domain.Pattern) (r : policy.Rule) : Prop :=
   key ∈ r.keys.val ∧ r.effect = .Forbid ∧ Reaches range r.scope

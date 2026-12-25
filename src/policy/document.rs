@@ -43,7 +43,8 @@ pub struct Boundary {
     pub level: Pattern,
 }
 
-/// Only for local parents that do not have a served Get or List.
+/// Only for a resource that the API declares no Get or List of. Those say who
+/// can name any other (§3.6).
 #[derive(Clone)]
 pub struct VisibleParent {
     pub subject: String,

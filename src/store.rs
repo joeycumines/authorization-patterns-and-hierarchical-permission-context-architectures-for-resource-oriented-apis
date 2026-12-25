@@ -192,7 +192,14 @@ mod tests {
             },
         });
         // Direct subject permit at the full widget scope is nameable.
-        let store = Store::new(cat, policy, Projection::Direct);
+        let store = Store::new(
+            cat,
+            policy,
+            Projection::Indexed {
+                maximum: crate::context::Profile::ScopedClaims,
+                descendant_budget: None,
+            },
+        );
         assert!(store.is_ok());
     }
 

@@ -146,7 +146,7 @@ def element(ty, layouts, crate=None):
         known = {
             ("alloc::string::String", "bool"): (32, 8),
             ("alloc::string::String", "i32"): (32, 8),
-            ("authz::policy::Evaluation", "authz::policy::Fault"): (240, 8),
+            ("authz::policy::Evaluation", "authz::policy::Fault"): (216, 8),
             ("usize", "authz::server::Status"): (128, 8),
         }
         if parts in known:
@@ -308,11 +308,11 @@ def check(out):
     expected = {
         "authz::wire::Field": (32, 8), "authz::name::Name": (48, 8),
         "authz::server::Status": (120, 8),
-        "authz::policy::Evaluation": (232, 8),
+        "authz::policy::Evaluation": (208, 8),
         "authz::server::ItemFailure": (104, 8),
         "authz::policy::document::Role": (48, 8),
         "authz::policy::document::Assignment": (168, 8),
-        "authz::policy::Grant": (136, 8), "authz::policy::Rule": (136, 8),
+        "authz::policy::Grant": (136, 8), "authz::policy::Rule": (112, 8),
     }
     types = local(crate, "type_decls")
     for tid, decl in types.items():

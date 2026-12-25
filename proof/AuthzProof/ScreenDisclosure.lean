@@ -294,23 +294,53 @@ theorem can_disclose (rs : Slice policy.Rule) (m : descriptor.Method) {n : name.
   · exact ⟨false, by simp [empty, reqs], by simp [only, reqs, Mandatory]⟩
   simpa [empty, reqs, run, alloc.vec.Vec.deref_eq, iter_eq_ok, server.can_disclose_loop, only, body] using scan
 
-def ReportsMissing (srv : server.Server) (rs : List policy.Rule) (c : request.Check) (n : name.Name) : Prop :=
-  ∃ m ∈ srv.store.catalog.methods.val,
-    ReadAs c.permission.resource_type .List m ∧ AddressOnly m ∧ DisclosesAt rs m n
+/-- The method lists the collection that a row of this name would be in. -/
+def ListsRow (c : descriptor.Catalog) (m : descriptor.Method) (n : name.Name) : Prop :=
+  ∃ a, m.address = some a ∧ (ReadAs a.resource_type .List m ∧ AddressOnly m) ∧
+    ∃ r, Scan.First (fun r => r.resource_type = a.resource_type) c.resources.val r ∧ ∃ p ∈ r.patterns.val, Hierarchy.Binds p n
 
-theorem may_report_missing (srv : server.Server) (rs : Slice policy.Rule) (c : request.Check)
+private theorem lists (c : descriptor.Catalog) (m : descriptor.Method) (n : name.Name) :
+    Tests (server.lists c m n) (ListsRow c m n) := by
+  unfold server.lists ListsRow
+  cases m.address with
+  | none => exact ⟨false, rfl, by simp⟩
+  | some a =>
+    obtain ⟨b, run, read⟩ := served_read m a.resource_type .List
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, run, Option.some.injEq, exists_eq_left', ← read]
+    cases b with
+    | false => exact ⟨false, rfl, by simp⟩
+    | true =>
+      simp only [ite_true, true_and, alloc.vec.Vec.deref_eq, iter_eq_ok, bind_ok]
+      generalize c.resources.val = rs
+      induction rs with
+      | nil =>
+        change Tests (iterate (server.lists_loop.body n a.resource_type) (0 + 1) ⟨[]⟩) _
+        exact ⟨false, SchemaRules.iterate_done rfl, by simp [Scan.First]⟩
+      | cons r rs ih =>
+        change Tests (iterate (server.lists_loop.body n a.resource_type) (rs.length + 1 + 1) ⟨r :: rs⟩) _
+        by_cases hit : r.resource_type = a.resource_type
+        · obtain ⟨d, test, inside⟩ := in_domain r.patterns n
+          refine ⟨d, SchemaRules.iterate_done (by simp [server.lists_loop.body, Lookup.equal, hit, test]), inside.trans ?_⟩
+          simp only [Scan.First.cons, hit, not_true, false_and, or_false, and_true, exists_eq_left]
+        · rw [SchemaRules.iterate_step (x' := ⟨rs⟩) (by simp [server.lists_loop.body, Lookup.equal, hit])]
+          exact ih.same (by simp only [Scan.First.cons, hit, not_false_eq_true, true_and, and_false, false_or])
+
+/-- §4.3. The caller could list the collection the row would be in, and so may learn that it is not there. For a parent that is
+    the collection of the parent's own type, whatever type the permission is for. -/
+def ReportsMissing (srv : server.Server) (rs : List policy.Rule) (n : name.Name) : Prop :=
+  ∃ m ∈ srv.store.catalog.methods.val, ListsRow srv.store.catalog m n ∧ DisclosesAt rs m n
+
+theorem may_report_missing (srv : server.Server) (rs : Slice policy.Rule)
     {n : name.Name} (hn : Canonical n) :
-    Tests (server.Server.may_report_missing srv rs c n) (ReportsMissing srv rs.val c n) := by
+    Tests (server.Server.may_report_missing srv rs n) (ReportsMissing srv rs.val n) := by
   unfold server.Server.may_report_missing server.Server.may_report_missing_loop ReportsMissing
   simp only [descriptor.Catalog.impl.methods, alloc.vec.Vec.deref_eq, into_iter_eq_ok, bind_ok]
-  refine Scan.any (server.Server.may_report_missing_loop.body srv.errors rs c n)
-    (fun m => ReadAs c.permission.resource_type .List m ∧ AddressOnly m ∧ DisclosesAt rs.val m n)
-    rfl ?_ srv.store.catalog.methods.val
+  refine Scan.any (server.Server.may_report_missing_loop.body srv.store.catalog srv.errors rs n)
+    (fun m => ListsRow srv.store.catalog m n ∧ DisclosesAt rs.val m n) rfl ?_ srv.store.catalog.methods.val
   intro m xs
-  obtain ⟨a, test, read⟩ := served_read m c.permission.resource_type .List
+  obtain ⟨a, test, read⟩ := lists srv.store.catalog m n
   obtain ⟨b, run, access⟩ := can_disclose rs m hn srv.errors
   cases a <;> cases b <;>
-    simp [server.Server.may_report_missing_loop.body, alloc.string.String.deref,
-      alloc.string.String.as_str, test, run, ← and_assoc, ← read, ← access]
+    simp [server.Server.may_report_missing_loop.body, test, run, ← read, ← access]
 
 end AuthzProof.Enforcement

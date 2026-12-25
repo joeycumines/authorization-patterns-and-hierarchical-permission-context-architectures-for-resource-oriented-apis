@@ -2220,6 +2220,13 @@ impl Advice<'_> {
             push_checks(&mut checks, &item.checks, 0);
             item_index += 1;
         }
+        // Without items there is nothing to bind what each item requires.
+        if let Some(blank) = &plan.blank
+            && !blank.checks.is_empty()
+        {
+            bindable = false;
+            push_checks(&mut checks, &blank.checks, 0);
+        }
         // The ceiling is static, so it decides before anything is bound.
         if ceiling_denies(&checks, ceiling, 0) {
             return Verdict::DenyCeiling;
@@ -3380,6 +3387,31 @@ mod tests {
             .unwrap();
         empty.stamp.token = String::from("t3");
         assert!(client.receive(t3, &empty, now()).accepted());
+    }
+
+    #[test]
+    fn an_exhausted_counter_never_reuses_a_dispatch() {
+        for retention in [Retention::Single, Retention::Multi] {
+            let mut client = Client::new(catalog(), "s1", retention).unwrap();
+            client.issued = u64::MAX - 1;
+            let (_, last) = client.dispatch_root().unwrap();
+            assert_eq!(
+                client.dispatch_root().err(),
+                Some(ClientError::GenerationExhausted)
+            );
+            // The refused fetch leaves the last one in flight.
+            let reply = response(
+                stamp("alice", "t1", "e1", 2_000),
+                Profile::GrantShaped,
+                vec![Context {
+                    anchor: Name::root(),
+                    requested_anchors: vec![Name::root()],
+                    claims: vec![],
+                    descendants_omitted: false,
+                }],
+            );
+            assert!(client.receive(last, &reply, now()).accepted());
+        }
     }
 
     #[test]

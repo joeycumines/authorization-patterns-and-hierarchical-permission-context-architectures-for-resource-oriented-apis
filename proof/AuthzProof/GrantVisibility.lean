@@ -15,9 +15,9 @@ theorem Reveals.narrow {p c subject n} {known known' : name.Name → Prop} (h : 
   · exact .inl h
   · exact .inr (.inl h)
   · refine .inr (.inr (.inl ⟨res, r, hr, q, m, hm, a, e1, e2, e3, read, fun r hr hc => ?_⟩))
-    obtain ⟨key, f, t, rt, tg, ⟨x, hx, ap, a1, a2, a3, a4, a5, a6, a7⟩, no⟩ := all r hr hc
-    exact ⟨key, f, t, rt, tg, ⟨x, hx, ap, a1, a2, a3, a4, a5, a6, fun g e => by
-      obtain ⟨b1, b2, b3⟩ := a7 g e; exact ⟨b1, b2, sub _ b1 b2 b3⟩⟩, no⟩
+    obtain ⟨key, f, t, rt, tg, ⟨x, hx, ap, a1, a2, a3, a4, a5, a6⟩, no⟩ := all r hr hc
+    exact ⟨key, f, t, rt, tg, ⟨x, hx, ap, a1, a2, a3, a4, a5, fun g e => by
+      obtain ⟨b1, b2, b3⟩ := a6 g e; exact ⟨b1, b2, sub _ b1 b2 b3⟩⟩, no⟩
   · refine .inr (.inr (.inr ⟨res, collection, m, par, sub m (by unfold Covers; rw [par.2]; exact List.take_prefix ..) ?_ k⟩))
     rintro rfl
     have odd := collection.1
@@ -154,15 +154,13 @@ theorem nameable {p} (valid : ScopeNames p) (c : descriptor.Catalog) (who : Str)
   exact (contains_name canonical hn).same ((all n).trans (and_iff_right List.prefix_rfl))
 
 theorem hidden {p} (valid : ScopeNames p) (c : descriptor.Catalog) (who : Str)
-    (g : policy.Grant) (hg : Canonical g.scope) (direct : Bool) (key : Str) :
-    Tests (policy.expand.Policy.is_private_for_subject_and_key p c who g direct key)
-      (Hidden p c who g (direct = true) key) := by
-  obtain ⟨x,run,below⟩ := crosses p key g.scope
+    (g : policy.Grant) (hg : Canonical g.scope) (direct : Bool) :
+    Tests (policy.expand.Policy.is_private_for_subject p c who g direct)
+      (Hidden p c who g (direct = true)) := by
   obtain ⟨y,own,holds⟩ := owns_scope g direct
   obtain ⟨z,visible,iff⟩ := nameable valid c who hg
-  cases mark : g.private <;> cases x <;> cases y <;> cases z <;>
-    simp [Tests,policy.expand.Policy.is_private_for_subject_and_key,mark,run,own,visible,Hidden,
-      ← below,← holds,← iff]
+  cases mark : g.private <;> cases y <;> cases z <;>
+    simp [Tests,policy.expand.Policy.is_private_for_subject,mark,own,visible,Hidden,← holds,← iff]
 
 #print axioms nameable
 #print axioms hidden

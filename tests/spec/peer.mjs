@@ -383,7 +383,9 @@ const wants = (said) => waits(said) || (said.con === 'Err' && said.args[0].args[
 const standardBatch = (rpc) => /\/Batch(Get|Create|Update|Delete)/.test(rpc);
 const carry = (said, made) => { if (waits(said)) slots.set(said.args[0].args[0].args[0].slot, made); };
 
-function authorize(caller, call, said) {
+function authorize(caller, given, said) {
+  const call = given.con === 'request::EncodedCall::as_call' ? given.args[0] : given;
+  if (!call.args) throw new Uncovered('a call from a gateway');
   const { model, descriptors } = caller.known, rpc = text(call.args[0]), m = model.methods[rpc], made = { caller, rpc, rows: [] };
   carry(said, made);
   if (m?.disposition !== 'REQUIREMENTS') return ANY;

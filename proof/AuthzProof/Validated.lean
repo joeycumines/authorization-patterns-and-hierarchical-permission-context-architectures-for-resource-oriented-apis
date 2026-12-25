@@ -65,7 +65,7 @@ theorem Ordered.move {p} (i : Std.Usize) (o : Ordered p) : Ordered {p with curso
 /-- **How a call ends in an error**: it is refused, the host gave an answer that its question does not allow, or no question about permission is left
     and nothing refuses the call. -/
 theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) :
-    (∃ s, ((∃ d, FinalRefusal f d ∧ s = d) ∨ f.batch_denial = some s) ∧ st = {s with alerts := f.alerts}) ∨
+    (∃ s, ((∃ d, FinalRefusal f d ∧ s = d) ∨ BatchRefusal f s) ∧ st = {s with alerts := f.alerts}) ∨
     (∃ domain alerts, st = {Handler.unavailable domain with alerts}) ∨
     (∀ item, Unrefused f item) ∧ ∀ (j : Nat) t, f.tasks.val[j]? = some t → Asking t → j < f.cursor.val := by
   refine Classical.byCases .inl fun allowed => .inr (Classical.byCases .inl fun sane => .inr ?_)
@@ -103,7 +103,7 @@ theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) :
       exact List.mem_of_getElem? at_
   have going : ¬ Stopped f := fun ⟨x, after, _⟩ => by
     obtain ⟨rfl, some_⟩ := o.worded.after x after
-    obtain ⟨s, batch⟩ := Option.ne_none_iff_exists'.mp some_
+    obtain ⟨s, batch⟩ := BatchRefusal.some some_
     exact deferred ⟨s, _, after, Nat.le_trans outer behind, batch⟩
   refine ⟨fun item => ⟨fun ⟨refused, caused⟩ => ?_, fun _ => going⟩, fun j t at_ asking => ?_⟩
   · rcases stop with over | ⟨t, at_, asking, live⟩
@@ -139,7 +139,7 @@ theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st 
   obtain ⟨f, later, ends, ordered, all⟩ := carried Ordered.keep Ordered.move adv l.reasoned l.start ⟨l.reasoned, arr.worded, arr.order⟩ consumed
   obtain ⟨clear, behind⟩ := ((past ordered ends).resolve_left fun ⟨s, by_, e⟩ => by
     have found : Finding s := by subst e; exact found
-    exact found.allowed (by_.elim (fun ⟨_, said, e⟩ => e ▸ ordered.worded.said said.2) (ordered.worded.batch s))).resolve_left fun ⟨_, _, e⟩ => by
+    exact found.allowed (by_.elim (fun ⟨_, said, e⟩ => e ▸ ordered.worded.said said.2) ordered.worded.refuses_batch)).resolve_left fun ⟨_, _, e⟩ => by
       subst e; exact found
   have visited (j : Nat) t (at_ : p.tasks.val[j]? = some t) (asking : Asking t) := all j t (behind j t (by rw [later.tasks]; exact at_) asking) at_
   refine ⟨used, split, fun c mc => (operation_passes arr later (clear none) visited c mc).imp_right (·.1), fun here => ⟨fun is none_ => ?_, fun whole sited it mt c mc => ?_⟩⟩

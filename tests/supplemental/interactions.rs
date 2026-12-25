@@ -315,6 +315,74 @@ fn a_shared_row_cannot_short_circuit_an_outer_check() {
     assert_eq!(e.resource(), CHILD);
 }
 
+/// §4.3: a caller who can list a collection can observe that a member of it is
+/// absent. The row that `ListWidgets` needs is a team, so `ListTeams` decides.
+#[test]
+fn listing_teams_tells_that_a_named_team_is_absent() {
+    const TEAM_TYPE: &str = "widgets.example/Team";
+    let team = message_def(
+        "Team",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options(TEAM_TYPE, "companies/{company}/teams/{team}", "teams"),
+        )],
+    );
+    let lists = |plural: &str, noun: &str, child: &str| {
+        let request = field_def("parent", 1, 9, &[rec(8, &child_reference(child))]);
+        let items = repeated_field_def(plural, 1, 11, &[str_field(6, &format!(".etag.v1.{noun}"))]);
+        let rpc = format!("List{noun}s");
+        let messages = [
+            rec(4, &message_def(&format!("{rpc}Request"), &[request], &[])),
+            rec(4, &message_def(&format!("{rpc}Response"), &[items], &[])),
+        ];
+        let method = rpc_def(
+            &rpc,
+            &format!(".etag.v1.{rpc}Request"),
+            &format!(".etag.v1.{rpc}Response"),
+            &[rec(4, &method_options(standard(&[])))],
+            &[],
+        );
+        (messages, method)
+    };
+    let (team_messages, list_teams) = lists("teams", "Team", TEAM_TYPE);
+    let (widget_messages, list_widgets) = lists("widgets", "Widget", TYPE);
+    let service = service_def(
+        "WidgetService",
+        &[rec(3, &service_options(DOMAIN, true))],
+        &[list_teams, list_widgets],
+    );
+    let mut parts = vec![rec(4, &team), rec(4, &widget_message())];
+    parts.extend(team_messages);
+    parts.extend(widget_messages);
+    parts.push(rec(6, &service));
+    let mut files = base_files();
+    files.push(proto3_file(
+        "api.proto",
+        "etag.v1",
+        &["authz/v1/annotations.proto", "google/api/resource.proto"],
+        &parts,
+    ));
+    let bytes = file_set(&files);
+    let ask = |teams: bool, state| {
+        let mut policy = grants(&[], &["list"]);
+        if teams {
+            let list = Selector::operation(TEAM_TYPE, "list");
+            policy.assign_subject("alice", permit(nm("companies/A"), vec![list]));
+        }
+        let s = registered(catalog(&bytes, TEST_SERVICE), policy);
+        let list = invoke(&s, "etag.v1.WidgetService/ListWidgets", str_field(1, DEST));
+        let step = pending(list.unwrap());
+        assert_eq!(row_demand(&step).target().as_str(), DEST);
+        step.resume(row(DEST, state)).err().map(|e| e.code())
+    };
+    assert_eq!(ask(true, None), Some(Code::NotFound));
+    assert_eq!(ask(false, None), Some(Code::PermissionDenied));
+    // A row that exists and fails is a denial, whoever may see it.
+    assert_eq!(ask(true, Some(false)), Some(Code::PermissionDenied));
+    assert_eq!(ask(true, Some(true)), None);
+}
+
 fn move_shape(class: u64, reverse: bool) {
     let mut rs = vec![
         requirement(class, "move", Some("name"), None, &[]),
@@ -360,6 +428,218 @@ fn move_shape(class: u64, reverse: bool) {
         [Effect::Write(n)] => panic!("single independent write {}", n.as_str()),
         _ => panic!("unexpected"),
     }
+}
+
+/// §4.3: a custom method addresses its first requirement, but the call's effect
+/// is on what it creates. The widget read through a wildcard changes neither.
+#[test]
+fn a_wildcard_read_beside_a_creation_leaves_the_creation_as_the_effect() {
+    let destination = field_def(
+        "destination_parent",
+        2,
+        9,
+        &[rec(8, &child_reference(TYPE))],
+    );
+    let c = explicit_method(
+        "CopyWidget",
+        &[
+            requirement(1, "get", Some("name"), None, &[str_field(8, "team")]),
+            requirement(2, "create", Some("destination_parent"), None, &[]),
+        ],
+        &[name_request_field(), destination],
+    );
+    let rpc = "etag.v1.WidgetService/CopyWidget";
+    let mut handlers = suite_handlers();
+    handlers.wildcard_gets.push(rpc.into());
+    let store = Store::new(c, grants(&["get", "create"], &[]), Projection::Direct).unwrap();
+    let s = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+    let body = concat(&[str_field(1, STAR), str_field(2, DEST)]);
+    let found = pending(invoke(&s, rpc, body).unwrap())
+        .resume(Evidence::Matches {
+            revision: "r1".into(),
+            rows: vec![observation(&nm(CHILD), "r1", member())],
+        })
+        .unwrap();
+    let copy = nm(&format!("{DEST}/widgets/w9"));
+    let team = pending(found).resume(row(DEST, Some(true))).unwrap();
+    let ready = pending(team)
+        .resume(Evidence::Destination(observation(
+            &copy,
+            "r1",
+            Presence::Absent,
+        )))
+        .unwrap()
+        .require_ready()
+        .unwrap();
+    match ready.effects() {
+        [Effect::Write(created)] => assert!(*created == copy),
+        _ => panic!("the call creates one widget"),
+    }
+}
+
+/// §4.3: within a refusal the order is that of the declaration. No access class
+/// outranks another (§3.2), so a custom method is about its first requirement.
+#[test]
+fn a_custom_method_addresses_the_field_of_its_first_requirement() {
+    let refusal = |reverse: bool, row_of: &str, state| {
+        let mut rs = vec![
+            requirement(2, "create", Some("destination_parent"), None, &[]),
+            requirement(4, "delete", Some("name"), None, &[]),
+        ];
+        if reverse {
+            rs.reverse()
+        }
+        let destination = field_def(
+            "destination_parent",
+            2,
+            9,
+            &[rec(8, &child_reference(TYPE))],
+        );
+        let c = explicit_method("MoveWidget", &rs, &[name_request_field(), destination]);
+        let s = registered(c, grants(&[], &["create", "delete"]));
+        let mut step = invoke(&s, MOVE, concat(&[str_field(1, CHILD), str_field(2, DEST)]));
+        loop {
+            let p = pending(step.unwrap());
+            let name = row_demand(&p).target().as_str().to_string();
+            let own = if name == row_of { state } else { Some(true) };
+            step = p.resume(row(&name, own));
+            if let Err(status) = &step {
+                return show(status);
+            }
+        }
+    };
+    // Both rows are hidden from this caller, so an absent one and a denied one
+    // give one answer, and it names the first requirement.
+    for state in [None, Some(false)] {
+        for row_of in [CHILD, DEST] {
+            assert_eq!(
+                refusal(false, row_of, state),
+                format!("PermissionDenied widgets.create {DEST}")
+            );
+            assert_eq!(
+                refusal(true, row_of, state),
+                format!("PermissionDenied widgets.delete {CHILD}")
+            );
+        }
+    }
+}
+
+/// §4.3: where no requirement explains a refusal, it names the first permission
+/// that every call needs on the addressed target. A conditional one is no such
+/// permission, even if it comes first and this call needs it.
+#[test]
+fn an_ambiguous_custom_call_reports_its_first_unconditional_permission() {
+    let team = || str_field(8, "team");
+    let c = explicit_method(
+        "InspectWidget",
+        &[
+            requirement(
+                1,
+                "peek",
+                Some("name"),
+                None,
+                &[team(), str_field(6, "deep")],
+            ),
+            requirement(1, "scan", Some("name"), None, &[team()]),
+        ],
+        &[name_request_field(), field_def("deep", 2, 8, &[])],
+    );
+    let rpc = "etag.v1.WidgetService/InspectWidget";
+    let mut handlers = suite_handlers();
+    handlers.wildcard_gets.push(rpc.into());
+    let store = Store::new(c, grants(&["peek", "scan"], &[]), Projection::Direct).unwrap();
+    let s = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+    for deep in [0, 1] {
+        let mut step = invoke(&s, rpc, concat(&[str_field(1, STAR), num(2, deep)]));
+        let refused = loop {
+            match step {
+                Err(status) => break status,
+                Ok(next) => {
+                    step = pending(next).resume(Evidence::Matches {
+                        revision: "r1".into(),
+                        rows: vec![
+                            observation(&nm(CHILD), "r1", member()),
+                            observation(&nm(OTHER), "r1", member()),
+                        ],
+                    });
+                }
+            }
+        };
+        assert_eq!(
+            show(&refused),
+            format!("PermissionDenied widgets.scan {STAR}")
+        );
+    }
+}
+
+/// §4.3: a denial that grants settle by themselves stands, whether or not the
+/// row exists. Only a requirement that needs the row's attributes gives way to
+/// `List` on its parent, and then for every field that names an absent row.
+#[test]
+fn an_absent_second_resource_is_not_found_only_where_its_row_mattered() {
+    let compare = |p: Policy| {
+        let mut files = base_files();
+        let get = requirements(&[
+            requirement(1, "get", Some("name"), None, &[]),
+            requirement(1, "compare", Some("other"), None, &[]),
+        ]);
+        let request = [name_request_field(), widget_field("other", 2)];
+        let widgets = repeated_field_def("widgets", 1, 11, &[str_field(6, ".etag.v1.Widget")]);
+        let rpc = |name: &str, output: &str, authz| {
+            rpc_def(
+                name,
+                &format!(".etag.v1.{name}Request"),
+                output,
+                &[rec(4, &method_options(authz))],
+                &[],
+            )
+        };
+        let service = service_def(
+            "WidgetService",
+            &[rec(3, &service_options(DOMAIN, true))],
+            &[
+                rpc("GetWidget", ".etag.v1.Widget", get),
+                rpc("ListWidgets", ".etag.v1.ListWidgetsResponse", standard(&[])),
+            ],
+        );
+        files.push(proto3_file(
+            "api.proto",
+            "etag.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[
+                rec(4, &widget_message()),
+                rec(4, &message_def("GetWidgetRequest", &request, &[])),
+                rec(
+                    4,
+                    &message_def("ListWidgetsRequest", &[parent_request_field()], &[]),
+                ),
+                rec(4, &message_def("ListWidgetsResponse", &[widgets], &[])),
+                rec(6, &service),
+            ],
+        ));
+        let s = registered(catalog(&file_set(&files), TEST_SERVICE), p);
+        let body = concat(&[str_field(1, CHILD), str_field(2, OTHER)]);
+        let (mut step, mut read) = (invoke(&s, GET_WIDGET, body), Vec::new());
+        loop {
+            let p = match step {
+                Err(status) => return (read, show(&status)),
+                Ok(step) => pending(step),
+            };
+            let name = row_demand(&p).target().as_str().to_string();
+            step = p.resume(row(&name, (name == CHILD).then_some(true)));
+            read.push(name);
+        }
+    };
+    let denied = format!("PermissionDenied widgets.compare {OTHER}");
+    // No grant could allow `compare`, so no row is read.
+    let unread = compare(grants(&["get", "list"], &[]));
+    assert_eq!(unread, (vec![], denied.clone()));
+    // The row would have decided, and a caller who can list may learn of it.
+    let (read, answer) = compare(grants(&["get", "list"], &["compare"]));
+    assert!(read.iter().any(|name| name == OTHER));
+    assert!(answer.starts_with("NotFound"), "{answer}");
+    let (_, unlisted) = compare(grants(&["get"], &["compare"]));
+    assert_eq!(unlisted, denied);
 }
 
 #[test]
@@ -1182,6 +1462,59 @@ fn a_wildcard_on_the_operation_does_not_retarget_the_first_item() {
     match r.effects() {
         [Effect::Read(n)] => assert_eq!(n.as_str(), OTHER),
         _ => panic!("unexpected"),
+    }
+}
+
+/// §4.3: an unknown alias and one whose target the caller may not see give the
+/// same status, also where only the items of the batch are refused.
+#[test]
+fn a_refused_batch_does_not_show_that_a_hidden_alias_led_somewhere() {
+    let c = explicit_method(
+        "RunWidgets",
+        &[
+            requirement(1, "inspect", Some("first"), None, &[]),
+            requirement(1, "get", Some("names[]"), None, &[]),
+        ],
+        &[
+            widget_field("first", 1),
+            repeated_field_def("names", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+        ],
+    );
+    let mut p = Policy::new();
+    p.assign_subject(
+        "alice",
+        permit(nm(CHILD), vec![operation_selector("inspect")]),
+    );
+    let s = registered(c, p);
+    let refusal = |alias: Alias, names: &[&str]| {
+        let mut body = str_field(1, ALIAS);
+        for name in names {
+            body.extend(str_field(2, name));
+        }
+        let request = call("etag.v1.WidgetService/RunWidgets", body);
+        let step = s
+            .pin(&caller(), "r1")
+            .unwrap()
+            .authorize_with_aliases(request.as_call(), &[alias]);
+        show(&step.err().unwrap())
+    };
+    let leading = |visibility| Alias::Resolved {
+        supplied: nm(ALIAS),
+        target: nm(CHILD),
+        visibility,
+    };
+    for names in [&[][..], &[OTHER], &[CHILD, OTHER]] {
+        let unknown = Alias::Missing {
+            supplied: nm(ALIAS),
+        };
+        let denied = format!("PermissionDenied widgets.inspect {ALIAS}");
+        assert_eq!(refusal(unknown, names), denied);
+        assert_eq!(refusal(leading(Visibility::Hidden), names), denied);
+        // The caller knows where its own alias leads, and learns no more.
+        assert_eq!(
+            refusal(leading(Visibility::OwnResource), names),
+            "PermissionDenied widgets.inspect "
+        );
     }
 }
 

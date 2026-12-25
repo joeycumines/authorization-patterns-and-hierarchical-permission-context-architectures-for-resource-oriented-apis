@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [(VisibleParent "alice" (Name "companies/A" ["companies" "A"]))] [] ["widgets.example/Team"]) Declarations
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [(VisibleParent "alice" (Name "companies/A" ["companies" "A"]))] [] ["widgets.example/Team"])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector Any (Class Read))]) (Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [(VisibleParent "alice" (Name "companies/A" ["companies" "A"]))] [] ["widgets.example/Team"])
+= (Err InvalidRole)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Roles ["viewer"])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [(VisibleParent "alice" (Name "companies/A" ["companies" "A"]))] [] ["widgets.example/Team"])

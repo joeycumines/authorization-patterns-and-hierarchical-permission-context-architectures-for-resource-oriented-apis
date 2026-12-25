@@ -1295,7 +1295,7 @@ impl Pending {
         checks: &[Check],
         item: Option<usize>,
     ) -> Result<(), Status> {
-        let place = addressed_row(target, checks);
+        let place = addressed_row(target, method, checks);
         let mut order = 0;
         while order < checks.len() {
             self.consider(server, auth, method, checks, &place, item, order)?;
@@ -1315,7 +1315,7 @@ impl Pending {
         order: usize,
     ) -> Result<(), Status> {
         let check = &checks[order];
-        let addressed = addressed_field(method, check, checks);
+        let addressed = addressed_field(method, check);
         self.explain_absence(server, auth, check, addressed, item, order);
         match super::method_check_preview(method, check, &check.address, &auth.rules, self.errors) {
             Preview::Allowed => return Ok(()),
@@ -1391,7 +1391,7 @@ impl Pending {
             item,
             group,
             order,
-            disclose: server.may_report_missing(&auth.rules, check, parent),
+            disclose: server.may_report_missing(&auth.rules, parent),
             addressed: false,
             witness: true,
         };
@@ -1418,7 +1418,7 @@ impl Pending {
         order: usize,
     ) -> Result<(), Status> {
         let check = &checks[order];
-        let addressed = addressed_field(method, check, checks);
+        let addressed = addressed_field(method, check);
         let status = super::check_denial(&self.domain, check);
         let key = &check.permission.key;
         match &check.address {
@@ -1440,7 +1440,7 @@ impl Pending {
                     witness: false,
                 };
                 let primary = primary_denial(&self.domain, method, checks);
-                let release = wildcard_release(method, item, addressed);
+                let release = wildcard_release(method, item, is_acted_on(method, check, checks));
                 self.resolve_range(pattern, need, primary, release);
                 Ok(())
             }
@@ -1935,7 +1935,9 @@ impl Pending {
         self.verdict.refusal()
     }
 
-    /// An atomic batch refuses for its items after its outer requirements.
+    /// An atomic batch refuses for its items after its outer requirements. If
+    /// one of those is on a name whose target the caller may not see, the
+    /// batch refuses as if that name led nowhere.
     fn deferred_refusal(&self) -> Option<&Status> {
         let Some(outer) = self.refuse_after else {
             return None;
@@ -1943,7 +1945,19 @@ impl Pending {
         if self.cursor < outer {
             return None;
         }
+        if self.hides_target()
+            && let Some(denial) = self.verdict.cause()
+        {
+            return Some(denial);
+        }
         self.batch_denial.as_ref()
+    }
+
+    fn hides_target(&self) -> bool {
+        match &self.plan {
+            Some(plan) => super::has_hidden(&plan.operation),
+            None => false,
+        }
     }
 
     fn validate(&self) -> Result<(), Status> {
@@ -1974,15 +1988,21 @@ impl Pending {
     }
 }
 
-fn addressed_field(method: &Method, check: &Check, checks: &[Check]) -> bool {
-    match &method.address {
-        Some(address) => check.target.same_field(&address.binding.target),
-        None => {
-            !checks.is_empty()
-                && check
-                    .target
-                    .same_field(&checks[super::action_check(checks)].target)
-        }
+/// Whether the call's effect is on the target of this check. A custom method
+/// can address one resource and create or change another.
+fn is_acted_on(method: &Method, check: &Check, checks: &[Check]) -> bool {
+    let target = match &method.address {
+        Some(address) => &address.binding.target,
+        None => &checks[super::action_check(checks)].target,
+    };
+    check.target.same_field(target)
+}
+
+/// Whether a check is on the field that the method addresses (§4.3).
+fn addressed_field(method: &Method, check: &Check) -> bool {
+    match method.addressed() {
+        Some((target, _)) => check.target.same_field(target),
+        None => false,
     }
 }
 
@@ -2002,7 +2022,7 @@ fn discloses_absence(server: &Server, auth: &Authority, check: &Check, name: &Na
     if let Address::Missing(ranges) = check.absent() {
         return server.may_disclose_zero(auth, check, ranges);
     }
-    server.may_report_missing(&auth.rules, check, name)
+    server.may_report_missing(&auth.rules, name)
 }
 
 fn is_place(place: &Option<Name>, name: &Name) -> bool {
@@ -2037,23 +2057,21 @@ fn moved(check: &Check) -> bool {
 }
 
 /// The row the request is about, if the call names one.
-fn addressed_row(target: &Option<Address>, checks: &[Check]) -> Option<Name> {
+fn addressed_row(target: &Option<Address>, method: &Method, checks: &[Check]) -> Option<Name> {
     match target {
         Some(Address::Concrete(name)) => return Some(name.clone()),
         Some(_) => return None,
         None => {}
     }
-    if checks.is_empty() {
-        return None;
+    for check in checks {
+        if addressed_field(method, check) && !matches!(check.target, Target::ParentOf(_)) {
+            return match &check.address {
+                Address::Concrete(name) => Some(name.clone()),
+                _ => None,
+            };
+        }
     }
-    let action = &checks[super::action_check(checks)];
-    if let Target::ParentOf(_) = &action.target {
-        return None;
-    }
-    match &action.address {
-        Address::Concrete(name) => Some(name.clone()),
-        _ => None,
-    }
+    None
 }
 
 /// The method's primary permission and the name supplied for it.
@@ -2134,12 +2152,12 @@ fn reads_row(task: &Task, name: &Name) -> bool {
     }
 }
 
-fn wildcard_release(method: &Method, item: Option<usize>, addressed: bool) -> Release {
+fn wildcard_release(method: &Method, item: Option<usize>, acted_on: bool) -> Release {
     if item.is_none()
         && method.batch.is_none()
         && method.item_filter.is_none()
         && !method.server_streaming
-        && addressed
+        && acted_on
     {
         Release::ResolveRead
     } else {

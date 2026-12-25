@@ -14,7 +14,7 @@ open Gives
 def CatalogFields (selected : Str) (p : Selection)
     (own available : Vec Resource) (methods : MethodList) : Ans descriptor.Catalog → Prop :=
   Then (CollectedKeys methods) fun keys =>
-  Then (Checked (FiltersValid methods keys) .InvalidReference) fun _ =>
+  Then (Checked (FiltersValid available methods keys) .InvalidReference) fun _ =>
   Then (Referenced own available methods p.logical) fun resources =>
   Then (Definitions (WriterShape p.schema) available) fun guards =>
   Then (Checked (GuardsAgree guards keys) .ConflictingPermission) fun _ =>

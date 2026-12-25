@@ -66,9 +66,9 @@ def openCall (grants : server.ResolvedGrants) : Result Start := do
           return .call point (← server.point.Pin.authorize pin req)
 
 def listRule : policy.Rule :=
-  ⟨root,⟨[t%"widgets.list"],by decide⟩,.Permit,none,false,false,⟨[],by decide⟩,⟨0,by decide⟩⟩
+  ⟨root,⟨[t%"widgets.list"],by decide⟩,.Permit,none,false,false,false,⟨0,by decide⟩⟩
 def rowRule (source : Std.Usize) : policy.Rule :=
-  ⟨root,⟨[inspect,compareKey],by decide⟩,.Permit,some predicateName,false,false,⟨[],by decide⟩,source⟩
+  ⟨root,⟨[inspect,compareKey],by decide⟩,.Permit,some predicateName,false,false,false,source⟩
 def supplemented : Slice policy.Rule := ⟨[listRule,rowRule ⟨1,by decide⟩],by decide⟩
 def replaced : Slice policy.Rule := ⟨[rowRule ⟨0,by decide⟩],by decide⟩
 def denyLeft : server.Status :=

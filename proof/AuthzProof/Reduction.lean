@@ -40,10 +40,10 @@ theorem negative_fraction :
 @[expose] def key : Str := pb%"teams.get"
 
 @[expose] def permit : policy.Rule :=
-  ⟨team, ⟨[key], by decide⟩, .Permit, none, false, false, ⟨[],by decide⟩, ⟨0, by decide⟩⟩
+  ⟨team, ⟨[key], by decide⟩, .Permit, none, false, false, false, ⟨0, by decide⟩⟩
 
 @[expose] def forbid : policy.Rule :=
-  ⟨team, ⟨[key], by decide⟩, .Forbid, none, true, false, ⟨[],by decide⟩, ⟨1, by decide⟩⟩
+  ⟨team, ⟨[key], by decide⟩, .Forbid, none, true, false, false, ⟨1, by decide⟩⟩
 
 @[expose] def unknown : policy.Facts := ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩
 

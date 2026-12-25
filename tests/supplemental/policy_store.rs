@@ -1,6 +1,6 @@
 use authz::Name;
 use authz::context::{Profile, Projection};
-use authz::descriptor::AccessClass;
+use authz::descriptor::{AccessClass, Catalog};
 use authz::policy::{Assignment, Boundary, Membership, Policy, Recipient, Role, VisibleParent};
 use authz::policy::{
     Ceiling, ErrorPolicy, Grant, Limit, PolicyError, ResourceType, Selection, Selector,
@@ -8,6 +8,7 @@ use authz::policy::{
 use authz::server::{Code, Handlers, Server, Step};
 use authz::store::Store;
 
+use crate::support::desc::*;
 use crate::support::*;
 
 #[test]
@@ -228,18 +229,164 @@ fn store_transactions_are_atomic_and_keep_monotonic_revisions() {
         ceiling: Ceiling::Unrestricted,
     });
     assert_eq!(store.replace(draft.clone()).unwrap(), before + 1);
-    draft.boundaries.push(Boundary {
-        key: text("widgets.get"),
-        level: pattern(&[
-            "companies",
-            "{company}",
-            "teams",
-            "{team}",
-            "widgets",
-            "{widget}",
-        ]),
+}
+
+fn indexed(catalog: Catalog, policy: Policy) -> Result<Store, PolicyError> {
+    let projection = Projection::Indexed {
+        maximum: Profile::ScopedClaims,
+        descendant_budget: None,
+    };
+    Store::new(catalog, policy, projection)
+}
+
+fn boundary(key: &str, level: &[&str]) -> Boundary {
+    Boundary {
+        key: text(key),
+        level: pattern(level),
+    }
+}
+
+/// §3.5: a boundary withholds claims from anchors above it, which a direct
+/// projection cannot do.
+#[test]
+fn a_direct_projection_takes_no_boundary() {
+    let mut store = Store::new(
+        widgets_catalog(),
+        viewer_policy(nm(TEAM)),
+        Projection::Direct,
+    )
+    .unwrap();
+    let mut bounded = store.policy().clone();
+    bounded.boundaries.push(boundary(
+        "widgets.get",
+        &["companies", "{company}", "teams", "{team}"],
+    ));
+    assert_eq!(
+        store.replace(bounded.clone()),
+        Err(PolicyError::NotAdditive)
+    );
+    assert_eq!(store.revision(), 0);
+    assert!(store.policy().boundaries.is_empty());
+    assert!(indexed(widgets_catalog(), bounded).is_ok());
+}
+
+/// §3.6: a boundary limits where private rules may sit. A rule that its
+/// subject can name may sit below it, whatever it says.
+#[test]
+fn a_rule_below_its_boundary_is_not_private_for_that_reason() {
+    let level = ["companies", "{company}", "teams", "{team}"];
+    let mut policy = Policy::new();
+    policy.boundaries.push(boundary("widgets.get", &level));
+    policy.assign_subject("alice", permit(nm(CHILD), vec![operation_selector("get")]));
+    // Her get proves that she can name the widget, so she may learn of a rule
+    // there that has a condition.
+    let conditional = |scope: &str| {
+        permit(nm(scope), vec![operation_selector("get")])
+            .when("owner")
+            .unwrap()
+    };
+    let group = |scope| Assignment {
+        recipient: Recipient::Group(text("staff")),
+        grant: conditional(scope),
+    };
+    policy.memberships.push(Membership {
+        group: text("staff"),
+        subject: text("alice"),
     });
-    assert_eq!(store.replace(draft).unwrap(), before + 2);
+    policy.bindings.push(group(CHILD));
+    let store = indexed(widgets_catalog(), policy.clone()).unwrap();
+    let server = Server::register(store, suite_handlers(), ErrorPolicy::FailClosed).unwrap();
+    let replied = server
+        .query_permission_contexts(
+            &caller(),
+            &query_for(&[CHILD], Profile::ScopedClaims),
+            &snapshot_current("v1:auth:1:1", 2_000),
+        )
+        .unwrap();
+    assert!(replied.alerts().is_empty());
+    assert_eq!(replied.response().contexts[0].claims.len(), 1);
+    // A widget she cannot name is another matter.
+    policy.bindings.push(group(OTHER));
+    assert_eq!(
+        indexed(widgets_catalog(), policy).err(),
+        Some(PolicyError::InvalidPrivacy)
+    );
+}
+
+/// §3.6: a permit held directly names its scope because it says what its holder
+/// may do there. One that grants nothing there says nothing.
+#[test]
+fn a_direct_permit_that_grants_nothing_does_not_name_its_scope() {
+    // Alice reads the whole team except one widget. If she can name that
+    // widget, the forbid is an open one and may sit anywhere.
+    let forbidden = |granted: &str| {
+        let mut policy = Policy::new();
+        policy.assign_subject("alice", permit(nm(TEAM), vec![operation_selector("get")]));
+        policy.assign_subject("alice", forbid(nm(CHILD), vec![operation_selector("get")]));
+        policy.assign_subject(
+            "alice",
+            permit(nm(CHILD), vec![operation_selector(granted)]),
+        );
+        policy
+    };
+    assert!(indexed(suite_catalog(), forbidden("update")).is_ok());
+    // `list` is checked on the widget's parent, never at or below the widget.
+    assert_eq!(
+        indexed(suite_catalog(), forbidden("list")).err(),
+        Some(PolicyError::InvalidPrivacy)
+    );
+    // A stored ceiling above the widget removes the only key of the permit.
+    let mut limited = forbidden("update");
+    limited.ceilings.push(authz::policy::ScopedCeiling {
+        scope: nm("companies/A"),
+        ceiling: read_only_ceiling(),
+    });
+    assert_eq!(
+        indexed(suite_catalog(), limited).err(),
+        Some(PolicyError::InvalidPrivacy)
+    );
+}
+
+/// §3.6: whoever can invoke Get or List decides who can name the resource,
+/// except where the service has neither.
+#[test]
+fn only_a_resource_without_a_get_or_list_has_declared_visibility() {
+    let declaring = |catalog: Catalog, scope: &str| {
+        let mut policy = Policy::new();
+        policy.visible_parents.push(VisibleParent {
+            subject: text("alice"),
+            scope: nm(scope),
+        });
+        Store::new(catalog, policy, Projection::Direct).err()
+    };
+    let listed = || {
+        catalog(
+            &build_service(
+                "ListWidgets",
+                standard(&[]),
+                &[parent_request_field()],
+                "ListWidgetsResponse",
+                &[message_def(
+                    "ListWidgetsResponse",
+                    &[repeated_field_def(
+                        "widgets",
+                        1,
+                        11,
+                        &[str_field(6, ".etag.v1.Widget")],
+                    )],
+                    &[],
+                )],
+                &[],
+                vec![],
+                &[],
+            ),
+            "etag.v1.WidgetService",
+        )
+    };
+    for catalog in [get_catalog, listed] {
+        assert_eq!(declaring(catalog(), TEAM), None);
+        assert_eq!(declaring(catalog(), CHILD), Some(PolicyError::InvalidScope));
+    }
 }
 
 #[test]

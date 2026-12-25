@@ -67,7 +67,11 @@ theorem read_only_import (rpc : Rpc) (entry : ImportedEntry) :
   · rw [ite_eq_left (eq.mpr flag)];simp [ReadOnlyImport,flag]
   · rw [ite_eq_right (mt eq.mp flag)];simp [ReadOnlyImport,flag]
 
-def ImportedOptions (explicit : ExplicitRule) (svc : Service) (rpc : Rpc) (entry : ImportedEntry)
+structure ImportRules where
+  explicit : ExplicitRule
+  unguarded : ResidualRule
+
+def ImportedOptions (rules : ImportRules) (svc : Service) (rpc : Rpc) (entry : ImportedEntry)
     (opts : Record) : Ans descriptor.Method → Prop :=
   Then (ClosedFields .Method opts) fun _ =>
   Pick (Has opts (tag 1)) (Refuse .InvalidMethodShape) <|
@@ -78,20 +82,21 @@ def ImportedOptions (explicit : ExplicitRule) (svc : Service) (rpc : Rpc) (entry
     (Pick (handler.bytes.val = [] ∨ Has opts (tag 3) ∨ filter.bytes.val ≠ [] ∨
        SchemaDecodeFieldsExact.numberVal opts (tag 5) ≠ (⟨0,by decide⟩ : Std.U64))
       (Refuse .AmbiguousDeclaration)
-      (Residual entry.method rpc (.HandlerPolicy handler) (if free then .ReadOnly else .Unknown)))
+      (Then (rules.unguarded svc rpc) fun _ =>
+        Residual entry.method rpc (.HandlerPolicy handler) (if free then .ReadOnly else .Unknown)))
     (Pick (Has opts (tag 3))
       (Pick (rpc.client_streaming = true) (Refuse .AmbiguousDeclaration)
-        (explicit svc rpc entry.method opts free)) (Refuse .AmbiguousDeclaration))
+        (rules.explicit svc rpc entry.method opts free)) (Refuse .AmbiguousDeclaration))
 
-def ImportedDeclaration (explicit : ExplicitRule) (svc : Service) (rpc : Rpc)
+def ImportedDeclaration (rules : ImportRules) (svc : Service) (rpc : Rpc)
     (entry : ImportedEntry) : Ans descriptor.Method → Prop :=
   match entry.authz with
   | none => Refuse .AmbiguousDeclaration
-  | some opts => ImportedOptions explicit svc rpc entry opts
+  | some opts => ImportedOptions rules svc rpc entry opts
 
 /-- Advisory interpretation can preserve a resolved RPC with unknown
     permissions, but cannot invent the input type of a missing RPC. -/
-def ImportedMethod (s : Schema) (explicit : ExplicitRule) (advisory : Bool) (entry : ImportedEntry) :
+def ImportedMethod (s : Schema) (rules : ImportRules) (advisory : Bool) (entry : ImportedEntry) :
     Ans descriptor.Method → Prop :=
   Then (CatalogInterpret.SplitMeaning entry.method) fun (name,rpcName) o =>
     ∃ service, Scan.Lookup (fun svc => svc.name = name) s.services.val service ∧
@@ -102,15 +107,15 @@ def ImportedMethod (s : Schema) (explicit : ExplicitRule) (advisory : Bool) (ent
         | none => Refuse .InvalidReference
         | some rpc =>
           Pick (entry.unimplemented = true) (Residual entry.method rpc .Unimplemented .Unknown)
-            (fun out : Ans descriptor.Method => ∃ result, ImportedDeclaration explicit svc rpc entry result ∧
+            (fun out : Ans descriptor.Method => ∃ result, ImportedDeclaration rules svc rpc entry result ∧
               match result with
               | .Ok m => out = core.result.Result.Ok m
               | .Err e => if advisory then out = core.result.Result.Ok (UnknownMethod rpc entry.method)
                           else out = core.result.Result.Err e)) o
 
-abbrev ImportLaw (s : Schema) (own available : Slice Resource) (logical : Option Str)
-    (explicit : ExplicitRule) (entry : ImportedEntry) :=
-  ∀ svc ∈ s.services.val, ∀ rpc ∈ svc.methods.val, RpcPath svc.name rpc.name entry.method →
+structure ImportLaw (s : Schema) (own available : Slice Resource) (logical : Option Str)
+    (rules : ImportRules) (entry : ImportedEntry) : Prop where
+  declared : ∀ svc ∈ s.services.val, ∀ rpc ∈ svc.methods.val, RpcPath svc.name rpc.name entry.method →
     ∀ opts, entry.authz = some opts → Fit opts → rpc.client_streaming ≠ true →
       ∀ free, Gives Eq (do
           let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
@@ -119,7 +124,48 @@ abbrev ImportLaw (s : Schema) (own available : Slice Resource) (logical : Option
           match c with
           | .Continue rs => descriptor.register.Schema.read_declared s svc rpc entry.method opts free rs available logical
           | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e)
-        (explicit svc rpc entry.method opts free)
+        (rules.explicit svc rpc entry.method opts free)
+  unguarded : ∀ svc ∈ s.services.val, ∀ rpc ∈ svc.methods.val,
+    Gives Eq (do
+        let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
+        let r ← descriptor.register.Schema.import_resources s f.package rpc own
+        let c ← core.result.Result.Insts.CoreOpsTry.branch r
+        match c with
+        | .Continue rs => descriptor.register.Schema.check_unguarded s svc rpc (alloc.vec.Vec.deref rs)
+        | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e)
+      (rules.unguarded svc rpc)
+
+/-- What follows the check runs once it has passed. -/
+theorem checked_import {s : Schema} {own : Slice Resource} {svc : Service} {rpc : Rpc} {P}
+    {next : Result (Ans descriptor.Method)} {Q}
+    (law : Gives Eq (do
+        let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
+        let r ← descriptor.register.Schema.import_resources s f.package rpc own
+        let c ← core.result.Result.Insts.CoreOpsTry.branch r
+        match c with
+        | .Continue rs => descriptor.register.Schema.check_unguarded s svc rpc (alloc.vec.Vec.deref rs)
+        | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e) P)
+    (rest : Gives Eq next Q) :
+    Gives Eq (do
+        let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
+        let r ← descriptor.register.Schema.import_resources s f.package rpc own
+        let c ← core.result.Result.Insts.CoreOpsTry.branch r
+        match c with
+        | .Continue rs => do
+          let u ← descriptor.register.Schema.check_unguarded s svc rpc (alloc.vec.Vec.deref rs)
+          let c ← core.result.Result.Insts.CoreOpsTry.branch u
+          match c with
+          | .Continue _ => next
+          | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e
+        | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e)
+      (Then P fun _ => Q) := by
+  refine becomes ?_ (tries law (g := fun
+    | .Continue _ => next
+    | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e)
+    (fun _ _ => rest) (by passes))
+  simp only [bind_assoc]
+  refine congrArg _ (funext fun f => congrArg _ (funext fun r => ?_))
+  cases r <;> rfl
 
 /-- The declared path and read-only flag are the entry's own. -/
 theorem declared_import {s : Schema} {own available : Slice Resource} {logical : Option Str}
@@ -154,10 +200,10 @@ theorem declared_import {s : Schema} {own available : Slice Resource} {logical :
   | Break e => rfl
 
 theorem imported_method_gives (s : Schema) [NameTables.Indexed s] (own available : Slice Resource) (logical : Option Str)
-    (explicit : ExplicitRule) (advisory : Bool) (entry : ImportedEntry) (valid : SoundEntry entry)
-    (law : ImportLaw s own available logical explicit entry) :
+    (rules : ImportRules) (advisory : Bool) (entry : ImportedEntry) (valid : SoundEntry entry)
+    (law : ImportLaw s own available logical rules entry) :
     Gives Eq (descriptor.register.Schema.resolve_imported_method s entry own available logical advisory)
-      (ImportedMethod s explicit advisory entry) := by
+      (ImportedMethod s rules advisory entry) := by
   unfold descriptor.register.Schema.resolve_imported_method ImportedMethod
   refine known rfl (tries (CatalogInterpret.split_gives _ valid.1) (fun parts word => ?_) (by passes))
   obtain ⟨name,member⟩ := parts
@@ -182,7 +228,7 @@ theorem imported_method_gives (s : Schema) [NameTables.Indexed s] (own available
       refine pick (fun _ => ret rfl) (fun _ => ?_)
       suffices declaration : Gives Eq
           (descriptor.register.Schema.imported_declaration s svc rpc entry own available logical)
-          (ImportedDeclaration explicit svc rpc entry) by
+          (ImportedDeclaration rules svc rpc entry) by
         obtain ⟨r,_,run,rfl,only⟩ := declaration
         refine known run ?_
         conv => arg 3; ext; simp only [only,exists_eq_left]
@@ -207,27 +253,27 @@ theorem imported_method_gives (s : Schema) [NameTables.Indexed s] (own available
           refine pick_iff req (fun _ => ret rfl) (fun _ => ?_)
           refine pick_iff filters (fun _ => ret rfl) (fun _ => ?_)
           refine pick_iff bne_iff_ne (fun _ => ret rfl) (fun _ => ?_)
-          refine known (read_only_import _ _) ?_
+          refine checked_import (law.unguarded svc spec.mem rpc found.mem) (known (read_only_import _ _) ?_)
           cases ReadOnlyImport rpc entry <;> exact ret rfl
         · intro _
           refine pick_iff req ?_ (fun _ => ret rfl)
           intro _
           refine pick (fun _ => ret rfl) (fun client => ?_)
-          exact declared_import (law svc spec.mem rpc found.mem path opts option (valid.2.2 opts option) client _)
+          exact declared_import (law.declared svc spec.mem rpc found.mem path opts option (valid.2.2 opts option) client _)
 
-def Resolve (s : Schema) (explicit : ExplicitRule) (advisory : Bool) (methods : MethodList) (entries : ImportList) :=
-  Goes (fun ms entry => Then (ImportedMethod s explicit advisory entry) fun m => Adds ms m Ok) Ok methods entries.val
+def Resolve (s : Schema) (rules : ImportRules) (advisory : Bool) (methods : MethodList) (entries : ImportList) :=
+  Goes (fun ms entry => Then (ImportedMethod s rules advisory entry) fun m => Adds ms m Ok) Ok methods entries.val
 
 theorem resolve_gives (s : Schema) [NameTables.Indexed s] (own available : Slice Resource) (logical : Option Str)
-    (explicit : ExplicitRule) (advisory : Bool) (methods : MethodList) (entries : ImportList)
+    (rules : ImportRules) (advisory : Bool) (methods : MethodList) (entries : ImportList)
     (room : methods.val.length + entries.val.length < UScalarTy.Usize.size)
     (sound : ∀ e ∈ entries.val, SoundEntry e)
-    (law : ∀ e ∈ entries.val, ImportLaw s own available logical explicit e) :
+    (law : ∀ e ∈ entries.val, ImportLaw s own available logical rules e) :
     Gives Settled (descriptor.register.resolve_imports s entries own available logical methods advisory)
-      (Resolve s explicit advisory methods entries) := by
+      (Resolve s rules advisory methods entries) := by
   refine indexed (body := fun p : MethodList × Std.Usize =>
       descriptor.register.resolve_imports_loop.body s entries own available logical advisory p.1 p.2)
-    (V := Settled) (step := fun ms e => Then (ImportedMethod s explicit advisory e) fun m => Adds ms m Ok)
+    (V := Settled) (step := fun ms e => Then (ImportedMethod s rules advisory e) fun m => Adds ms m Ok)
     (stop := Ok) entries Prod.mk (fun xs st => st.val.length + xs.length < UScalarTy.Usize.size)
     (fun i eq st _ => ?_) (fun i j x xs st lt here next small => ⟨?_,?_⟩) methods room
   · have stop : ¬ i < Slice.len entries := mt ShapeBound.below.mp (by omega)
@@ -238,7 +284,7 @@ theorem resolve_gives (s : Schema) [NameTables.Indexed s] (own available : Slice
     have mem := List.mem_of_getElem? here
     unfold descriptor.register.resolve_imports_loop.body
     rw [ite_eq_left (show i < Slice.len entries from ShapeBound.below.mpr lt)]
-    refine known get (tries (imported_method_gives s own available logical explicit advisory x (sound x mem) (law x mem))
+    refine known get (tries (imported_method_gives s own available logical rules advisory x (sound x mem) (law x mem))
       (fun _ _ => ?_) (by passes))
     simp only [List.length_cons] at small
     exact push_gives (by dsimp only; omega) fun _ _ => known (advance_known i j next) (ret .on)

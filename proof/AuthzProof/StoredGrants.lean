@@ -36,45 +36,15 @@ theorem expand_gives (p : Policy) (c : descriptor.Catalog) (g : policy.Grant) (c
   of_iff (by obtain ⟨r,run,_⟩ := total_of_reach reach p g cred c id;exact ⟨r,run⟩)
     (exact_of_reach reach p g cred c id)
 
-open Classical in
-def Marks (p : Policy) (c : descriptor.Catalog) (principal : Str) (g : policy.Grant)
-    (direct : Bool) (keys out : Keys) :=
-  out.val = keys.val.filter fun k => decide (Hidden p c principal g (direct = true) k)
+/-- Whether the principal may not learn that this rule exists. -/
+def Marks (p : Policy) (c : descriptor.Catalog) (principal : Str) (g : policy.Grant) (direct hidden : Bool) : Prop :=
+  hidden = true ↔ Hidden p c principal g (direct = true)
 
-theorem hidden_keys {p} (valid : ScopeNames p) (c : descriptor.Catalog) (principal : Str)
-    (g : policy.Grant) (hg : Canonical g.scope) (direct : Bool) (keys : Keys) :
-    Gives Eq (policy.expand.hidden_keys c p principal g direct keys) (Marks p c principal g direct keys) := by
-  classical
-  let body := fun t : core.slice.iter.Iter Str × Keys =>
-    policy.expand.hidden_keys_loop.body c p principal g direct t.1 t.2
-  let hide := Hidden p c principal g (direct = true)
-  suffices aux : ∀ (xs : List Str) (v : Keys), v.val.length + xs.length < UScalarTy.Usize.size →
-      ∃ out, loop body (⟨xs⟩,v) = .ok out ∧
-        out.val = v.val ++ xs.filter (fun k => decide (hide k)) by
-    obtain ⟨out,run,eq⟩ := aux keys.val (alloc.vec.Vec.new _) (by simpa using keys.bound)
-    have spec : Marks p c principal g direct keys out := by simpa [Marks,hide] using eq
-    exact ⟨out,_,run,rfl,fun x => ⟨fun h => Slice.val_inj (h.trans spec.symm),fun e => e.symm ▸ spec⟩⟩
-  intro xs
-  induction xs with
-  | nil => exact fun v _ => ⟨v,rfl,by simp⟩
-  | cons x xs ih =>
-    intro v cap
-    rw [List.length_cons] at cap
-    obtain ⟨b,test,law⟩ := hidden valid c principal g hg direct x
-    change b = true ↔ hide x at law
-    cases b with
-    | false =>
-      have go : body (⟨x::xs⟩,v) = .ok (.cont (⟨xs⟩,v)) := by
-        simp [body,policy.expand.hidden_keys_loop.body,test]
-      obtain ⟨w,run,eq⟩ := ih v (by omega)
-      exact ⟨w,(SchemaRules.iterate_step go).trans run,by simp [eq,mt law.mpr Bool.false_ne_true]⟩
-    | true =>
-      let mid : Keys := ⟨v.val ++ [x],by simp;omega⟩
-      have push : alloc.vec.Vec.push v x = .ok mid := alloc.vec.Vec.push_eq_ok_iff.mpr rfl
-      have go : body (⟨x::xs⟩,v) = .ok (.cont (⟨xs⟩,mid)) := by
-        simp [body,policy.expand.hidden_keys_loop.body,test,textClone,push]
-      obtain ⟨w,run,eq⟩ := ih mid (by simp [mid];omega)
-      exact ⟨w,(SchemaRules.iterate_step go).trans run,by simp [eq,mid,law.mp rfl]⟩
+theorem marks {p} (valid : ScopeNames p) (c : descriptor.Catalog) (principal : Str)
+    (g : policy.Grant) (hg : Canonical g.scope) (direct : Bool) :
+    Gives Eq (policy.expand.Policy.is_private_for_subject p c principal g direct) (Marks p c principal g direct) := by
+  obtain ⟨b,run,law⟩ := hidden valid c principal g hg direct
+  exact ⟨b,b,run,rfl,fun x => ⟨fun h => Bool.eq_iff_iff.mpr (h.trans law.symm),fun e => e.symm ▸ law⟩⟩
 
 def Direct : Recipient → Bool
   | .Subject _ => true
@@ -84,7 +54,7 @@ def StoredStep (p : Policy) (c : descriptor.Catalog) (principal : Str) (cred : p
     (v : Rules) (a : Assignment) : Checked Rules → Prop :=
   Pick (Member p principal a.recipient)
     (Then (Expansion.Meaning p a.grant cred c v.len) fun rule o =>
-      ∃ hidden, Marks p c principal a.grant (Direct a.recipient) rule.keys hidden ∧
+      ∃ hidden, Marks p c principal a.grant (Direct a.recipient) hidden ∧
         Append v {rule with hidden} o)
     (Accept v)
 
@@ -134,7 +104,7 @@ theorem assigned_gives {p} (valid : ScopeNames p) (c : descriptor.Catalog)
     refine known rfl (known call (pick_iff spec (fun _ => ?_) (fun _ => ret .on)))
     refine tries (expand_gives p c a.grant cred _) (fun rule _ => ?_) (fun _ => ⟨_,rfl,.err rfl⟩)
     cases a.recipient <;> refine known rfl (SchemaRules.bind_fact
-      (hidden_keys valid c principal a.grant hg _ rule.keys) (fun marks _ => ?_))
+      (marks valid c principal a.grant hg _) (fun _ _ => ?_))
     all_goals exact append (v := v) (by omega) fun _ => ⟨_,rfl,.on⟩
   · intro w step
     have cap := h.1

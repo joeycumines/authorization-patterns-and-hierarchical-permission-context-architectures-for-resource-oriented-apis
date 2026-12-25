@@ -574,11 +574,25 @@ theorem allowed_answer {out} (known : Described c.catalog) (same : Unchanged wor
   exact ⟨_, w, rfl, by rw [same]; exact len, by rw [same]; exact quiet, by rw [still.tasks]; exact idle, fun item => (still.refused item).trans (base item), after⟩
 
 /-- What the server does once some check of the call is known to fail: its own check that fails first is refused at once;
-    otherwise an item's refusal is recorded, to be given as soon as the call's own checks are settled. -/
+    otherwise an item's refusal is recorded, to be given as soon as the call's own checks are settled. A batch without items is
+    refused whatever the rules allow: as invalid if the caller may learn that much, and as denied if not. -/
 def Barred (s : server.Server) (a : server.Authority) (m : descriptor.Method) (p : request.Plan) (r : Reply) : Prop :=
   (∃ st first, r = .Err st ∧ Scan.First (CheckBlocked s m a false) p.operation.val first ∧ Denial.ForCheck (Grants.Domain s) first st) ∨
     ((∃ it ∈ p.items.val, ∃ c ∈ it.checks.val, CheckBlocked s m a true c) ∧ Prepare s a m p r ∧
-      ∀ q w, Batch q s a m p w → ∃ (b : BatchSetup) (v : BatchSetup.Slots), b.plan = p ∧ w = b.deferred (b.frame v))
+      ∀ q w, Batch q s a m p w → ∃ (b : BatchSetup) (v : BatchSetup.Slots), b.plan = p ∧ w = b.deferred (b.frame v)) ∨
+    (p.blank ≠ none ∧ Prepare s a m p r ∧ ∀ q w, Batch q s a m p w → p.items.val = [] → ∃ b : BatchSetup, b.plan = p ∧
+      (w = {b.frame b.start with invalid := true} ∨ w = b.deferred (b.frame b.start)))
+
+theorem blank_barred {r} (blank : p.blank ≠ none) (prep : Prepare s a m p r) : Barred s a m p r := by
+  refine .inr (.inr ⟨blank, prep, fun q w batch none_ => ?_⟩)
+  obtain ⟨key, _, denial, _, mode, _, region, _, ⟨_, empty⟩ | ⟨some_, _⟩⟩ := batch
+  · refine ⟨⟨q, s, a, m, p, key, denial, region, mode⟩, rfl, ?_⟩
+    unfold EmptyBatch at empty
+    dsimp only at empty
+    cases some_ : p.blank with
+    | none => exact (blank some_).elim
+    | some it => rw [some_] at empty; exact empty.imp And.right And.right
+  · exact (some_ none_).elim
 
 theorem blocked_barred {r k} (bound : FullBody JsonBody c.catalog m call aliases (some p)) (apart : ¬ AdviceOffer.Apart m p)
     (mk : k ∈ AllChecks p) (blocked : ∀ item, CheckBlocked s m a item k) (prep : Prepare s a m p r) : Barred s a m p r := by
@@ -586,7 +600,7 @@ theorem blocked_barred {r k} (bound : FullBody JsonBody c.catalog m call aliases
   · obtain ⟨st, e, first, at_, denied⟩ := refused_prepare mk (blocked _) prep
     exact .inl ⟨st, first, e, at_, denied⟩
   obtain ⟨it, mi, mc⟩ := List.mem_flatMap.mp mk
-  refine .inr ⟨⟨it, mi, k, mc, blocked _⟩, prep, fun q w batch => ?_⟩
+  refine .inr (.inl ⟨⟨it, mi, k, mc, blocked _⟩, prep, fun q w batch => ?_⟩)
   obtain ⟨key, _, denial, _, mode, part, region, _, ⟨none_, _⟩ | ⟨_, pass⟩⟩ := batch
   · rw [none_] at mi; cases mi
   have whole : mode = false := by
@@ -614,7 +628,14 @@ theorem refused_answer {v out} (known : Described c.catalog) (same : Unchanged w
   · obtain ⟨m, called, p, bound, apart, rejected⟩ := kept.2.1 rfl
     exact go called bound apart fun q pair => rejected_blocked same (all_across pair).1 rejected
   · obtain ⟨m, called, p, bound, apart, beyond⟩ := kept.2.2 rfl
-    exact go called bound apart fun q pair => beyond_blocked (all_across pair).1 beyond
+    obtain ⟨c, mc, no⟩ := beyond
+    rcases List.mem_append.mp mc with mc | mc
+    · exact go called bound apart fun q pair => beyond_blocked (all_across pair).1 ⟨c, mc, no⟩
+    obtain ⟨q, r, bound', prep, eq⟩ := same_call known same.1 valid called bound h
+    have pair := judged m (called_mem called).1 (called_mem called).2 p q bound bound'
+    refine ⟨m, q, r, called, bound', eq, blank_barred (fun none_ => ?_) prep⟩
+    rw [AdviceOffer.BlankChecks, pair.blank.mpr none_] at mc
+    cases mc
 
 /-- What a partial batch's offer says of each item: an allowed item is not denied; a refused item is
     denied, unless one of the call's own checks already refuses the call. -/

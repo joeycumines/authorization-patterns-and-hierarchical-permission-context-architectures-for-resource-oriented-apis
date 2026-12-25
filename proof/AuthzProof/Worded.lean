@@ -31,6 +31,12 @@ theorem Worded.said {p : Pending} (h : Worded p) {st} (e : p.verdict.said = some
   · obtain ⟨c, at_, rfl⟩ := Option.map_eq_some_iff.mp e; exact h.first c at_
   · cases e
 
+theorem Worded.refuses_batch {p : Pending} (h : Worded p) {st} (e : BatchRefusal p st) : IsDenial (some st) := by
+  rcases e with ⟨_, e⟩ | ⟨_, e⟩
+  · unfold server.verdict.Verdict.reason at e
+    obtain ⟨c, at_, rfl⟩ := Option.map_eq_some_iff.mp e; exact h.first c at_
+  · exact h.batch st e
+
 /-- A step that only asks about permission, and after which the call still refuses only in such words. -/
 structure Says (p q : Pending) : Prop where
   batch : q.batch_denial = p.batch_denial
@@ -179,7 +185,7 @@ theorem one_says {s a m c item i cs place p out} (h : ScheduleOne s a m c item i
           (Says.explained_if r item UNDISCLOSED i (check_denial denial) a).trans (.explained_if _ item INDEPENDENT i (check_denial denial) b)
         exact (two _ _).trans (.read_row row (check_denial denial) fun ne => by rw [(two _ _).batch]; exact of' ne)
     case Wildcard range =>
-      rcases work with ⟨_, _, _, primary, prime, w, ⟨ts, add, rfl⟩, eq⟩ | ⟨_, ⟨_, w, ⟨ts, add, rfl⟩, eq⟩ | ⟨_, eq⟩⟩
+      rcases work with ⟨_, _, _, primary, prime, _, _, w, ⟨ts, add, rfl⟩, eq⟩ | ⟨_, ⟨_, w, ⟨ts, add, rfl⟩, eq⟩ | ⟨_, eq⟩⟩
       · cases eq
         have one (P : Prop) [Decidable P] := Says.explained_if r item UNDISCLOSED i ok P
         refine (one _).trans (.pushed add (fun n mn => ?_) (fun _ => ?_) trivial)
@@ -601,7 +607,7 @@ theorem scheduled_error {s a m target cs item p e q} (h : Scheduled s a m target
       cases addr : (request.Check.address _) <;> rw [addr] at work <;> dsimp only at work
       case Concrete => obtain ⟨_, _, h⟩ := work; cases h
       case Wildcard =>
-        rcases work with ⟨_, _, _, _, _, _, _, h⟩ | ⟨_, ⟨_, _, _, h⟩ | ⟨_, h⟩⟩ <;> cases h
+        rcases work with ⟨_, _, _, _, _, _, _, _, _, h⟩ | ⟨_, ⟨_, _, _, h⟩ | ⟨_, h⟩⟩ <;> cases h
         exact ok
       all_goals cases work; exact ok
 

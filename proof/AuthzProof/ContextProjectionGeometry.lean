@@ -192,7 +192,7 @@ theorem region_nonempty_exact (k : descriptor.Key) (scope : name.Name) (holes : 
     nameClone,descriptor.Key.impl.patterns,Vec.deref_eq] using scan
 
 def HiddenRisk (key : Str) (anchor : name.Name) (r : policy.Rule) : Prop :=
-  key ∈ r.hidden.val ∧ key ∈ r.keys.val ∧
+  r.hidden = true ∧ key ∈ r.keys.val ∧
     ((Covers r.scope anchor ∧ ¬ Sure r) ∨ (¬ Covers r.scope anchor ∧ Covers anchor r.scope))
 
 theorem private_rule_exact (rules : Slice policy.Rule) (key : Str) (anchor : name.Name) :
@@ -203,11 +203,9 @@ theorem private_rule_exact (rules : Slice policy.Rule) (key : Str) (anchor : nam
   obtain ⟨above,outer,outerLaw⟩ := prefixTest r.scope anchor
   obtain ⟨below,inner,innerLaw⟩ := prefixTest anchor r.scope
   have selects := Evidence.selects textEquality r key
-  have hidden := containsString r.hidden key
-  change core.slice.Slice.contains alloc.string.PartialEqString r.hidden key = _ at hidden
-  by_cases yes : key ∈ r.hidden.val <;> by_cases picked : key ∈ r.keys.val <;> cases above <;> cases below <;>
+  cases yes : r.hidden <;> by_cases picked : key ∈ r.keys.val <;> cases above <;> cases below <;>
     cases predicate : r.predicate <;> cases err : r.may_error <;>
-    simp [HiddenRisk,context.key_has_private_rule_loop.body,IteratorSliceIter.next_cons,Vec.deref_eq,hidden,
+    simp [HiddenRisk,context.key_has_private_rule_loop.body,IteratorSliceIter.next_cons,
       selects,yes,picked,alloc.string.String.deref,alloc.string.String.as_str,outer,inner,
       ← outerLaw,← innerLaw,Sure,predicate,err,core.option.Option.is_some]
 

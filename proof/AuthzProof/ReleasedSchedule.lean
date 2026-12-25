@@ -297,7 +297,7 @@ theorem denied {p item} (at_ : Placed p item) (o : item ≠ none → OuterFirst 
 
 /-- Check `c` is about the row that the call addresses: through the addressed field, or through another field that names the same row. -/
 def OnTarget (m : descriptor.Method) (target : Option request.Address) (cs : Checks) (c : request.Check) (n : name.Name) : Prop :=
-  Enforcement.Addressed m c cs ∨ ∃ place, AddressedRow target cs place ∧ Placing place n
+  Enforcement.Addressed m c ∨ ∃ place, AddressedRow target m cs place ∧ Placing place n
 
 /-- What the task asks is whether check `c`, one of `cs`, holds on behalf of `item`. -/
 def Asks (s : server.Server) (a : server.Authority) (m : descriptor.Method) (target : Option request.Address) (cs : Checks) (item : Option Std.Usize)
@@ -309,7 +309,7 @@ def Asks (s : server.Server) (a : server.Authority) (m : descriptor.Method) (tar
   | .Wildcard q =>
       (ResourceTarget c.target ∧ t.work = .Resolve c.permission.key q ∧ ∃ need, t.needs.val = [need] ∧ need.item = item ∧
         (need.disclose = true → DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key (singleton q)) ∧
-        (need.addressed = true → Enforcement.Addressed m c cs)) ∨
+        (need.addressed = true → Enforcement.Addressed m c)) ∨
       (SearchCheck m c ∧ t.work = .FilterParents c.permission.key q ∧ t.needs.val = [])
   | _ => False
 
@@ -471,7 +471,7 @@ theorem absence {addressed} (h : ExplainsAbsence s a c item i addressed p q) (at
   all_goals exact h ▸ .refl _
 
 theorem read_concrete {n addressed} (h : ReadsConcrete s a c item i n addressed place p q) (addr : c.address = .Concrete n)
-    (own : addressed = true ↔ Enforcement.Addressed m c cs) (here : AddressedRow target cs place) (at_ : Placed p item) (o : item ≠ none → OuterFirst p) :
+    (own : addressed = true ↔ Enforcement.Addressed m c) (here : AddressedRow target m cs place) (at_ : Placed p item) (o : item ≠ none → OuterFirst p) :
     Adds m cs p q ∧ (Asked s a m target cs item c q.tasks ∨ Turned q item) := by
   obtain ⟨d, _, ⟨_, rfl⟩ | ⟨_, disclose, visible, shared, near, row⟩⟩ := h
   · have refused := denied at_ o (Group c addressed) i d
@@ -512,7 +512,7 @@ theorem ranged {range need primary rel} (h : AddRange range need primary rel p q
       exact ⟨at_, o, fun _ own no => (shy ⟨own, no⟩).elim⟩
 
 /-- One check. Even a round of checks that ends early keeps what was asked before. -/
-theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : AddressedRow target cs place) (mc : c ∈ cs.val) (at_ : Placed p item)
+theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : AddressedRow target m cs place) (mc : c ∈ cs.val) (at_ : Placed p item)
     (o : item ≠ none → OuterFirst p) : Adds m cs p out.2 ∧ (out.1 = .Ok () → Settled s a m target cs item p.errors c out.2) := by
   obtain ⟨addressed, own, q, first, view, preview, h⟩ := h
   obtain ⟨adds, gone⟩ := absence (m := m) (cs := cs) first at_ o
@@ -538,7 +538,7 @@ theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : Addres
       obtain ⟨more, ends⟩ := read_concrete (m := m) (cs := cs) reads addr own here at' o'
       exact ⟨adds.trans more, fun _ => .inr (ends.imp_right .inl)⟩
     case Wildcard range =>
-      rcases work with ⟨res, disclose, visible, primary, _, r, add, rfl⟩ | ⟨_, ⟨search, r, add, rfl⟩ | ⟨_, rfl⟩⟩
+      rcases work with ⟨res, disclose, visible, primary, _, _, _, r, add, rfl⟩ | ⟨_, ⟨search, r, add, rfl⟩ | ⟨_, rfl⟩⟩
       · obtain ⟨more, j, there⟩ := ranged (m := m) (cs := cs) add at' o'
         refine ⟨adds.trans more, fun _ => .inr (.inl ⟨j, _, there, ?_⟩)⟩
         unfold Asks; rw [addr]

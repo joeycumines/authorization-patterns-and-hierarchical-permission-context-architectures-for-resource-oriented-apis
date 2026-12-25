@@ -1166,6 +1166,130 @@ fn a_guarded_writer_that_cannot_be_read_is_refused() {
     );
 }
 
+/// §4.5: the server enforces every guard on the fields that a standard writer
+/// writes. Neither a handler policy nor the deployment learns which guards a
+/// call needs, so such a writer cannot be served.
+#[test]
+fn a_guarded_writer_needs_declared_permissions() {
+    use authz::client::{Client, Features, Retention};
+    use authz::descriptor::AuthzExtensions;
+    let body = || field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]);
+    let build = |widget: Vec<u8>, name: &str, options: &[Vec<u8>]| {
+        let request = format!("{name}Request");
+        let rpc = rpc_def(
+            name,
+            &format!(".etag.v1.{request}"),
+            ".etag.v1.Widget",
+            options,
+            &[],
+        );
+        let service = service_def(
+            "WidgetService",
+            &[rec(3, &service_options(DOMAIN, false))],
+            &[rpc],
+        );
+        let mut files = base_files();
+        files.push(proto3_file(
+            "api.proto",
+            "etag.v1",
+            &["authz/v1/annotations.proto", "google/api/resource.proto"],
+            &[
+                rec(4, &widget),
+                rec(
+                    4,
+                    &message_def(&request, &[parent_request_field(), body()], &[]),
+                ),
+                rec(6, &service),
+            ],
+        ));
+        file_set(&files)
+    };
+    let managed = || vec![rec(4, &method_options(str_field(2, "manage")))];
+    for options in [managed(), Vec::new()] {
+        let guarded = build(guarded_widget(), "CreateWidget", &options);
+        assert_eq!(
+            interpret(&guarded).err(),
+            Some(RegistrationError::InvalidMethodShape)
+        );
+        // A client lets the server decide such a call (§4.2).
+        for features in [Features::Core, Features::FieldGuards] {
+            assert!(
+                Client::from_descriptors(
+                    &guarded,
+                    "etag.v1.WidgetService",
+                    AuthzExtensions::REFERENCE,
+                    features,
+                    "one",
+                    Retention::Single,
+                )
+                .is_ok()
+            );
+        }
+        // Without a guard, or without the shape of a writer, nothing is lost.
+        assert!(interpret(&build(plain_widget(), "CreateWidget", &options)).is_ok());
+        assert!(interpret(&build(guarded_widget(), "ImportWidget", &options)).is_ok());
+    }
+}
+
+/// §4.5 holds for an RPC that this API only implements. One that it does not
+/// implement is never served.
+#[test]
+fn an_imported_guarded_writer_needs_declared_permissions() {
+    let request = message_def(
+        "CreateWidgetRequest",
+        &[
+            parent_request_field(),
+            field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+        ],
+        &[],
+    );
+    let operations = service_def(
+        "Operations",
+        &[],
+        &[rpc_def(
+            "CreateWidget",
+            ".ops.v1.CreateWidgetRequest",
+            ".etag.v1.Widget",
+            &[],
+            &[],
+        )],
+    );
+    let imported = proto3_file(
+        "ops.proto",
+        "ops.v1",
+        &["google/api/resource.proto", "authz/v1/annotations.proto"],
+        &[rec(4, &request), rec(6, &operations)],
+    );
+    let build = |widget: Vec<u8>, authz: Option<Vec<u8>>, unimplemented: bool| {
+        let entry = (
+            "ops.v1.Operations/CreateWidget",
+            authz,
+            false,
+            unimplemented,
+        );
+        interpret(&build_service_with_widget(
+            widget,
+            "GetWidget",
+            standard(&[]),
+            &[name_request_field()],
+            "Widget",
+            &[],
+            &[],
+            vec![imported.clone()],
+            &["ops.proto"],
+            rec(3, &service_imported(DOMAIN, &[entry])),
+        ))
+        .err()
+    };
+    let managed = || Some(str_field(2, "manage"));
+    assert_eq!(
+        build(guarded_widget(), managed(), false),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+    assert_eq!(build(plain_widget(), managed(), false), None);
+    assert_eq!(build(guarded_widget(), None, true), None);
+}
+
 /// AIP-134: `update_mask` is a FieldMask. Any other type would be ignored and
 /// the fields it names written without their guards.
 #[test]

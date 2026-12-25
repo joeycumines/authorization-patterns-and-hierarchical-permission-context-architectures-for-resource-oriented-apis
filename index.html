@@ -2098,7 +2098,7 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
             <li><strong>Complete responses.</strong> Every context sets <code>descendants_omitted = false</code>.</li>
           </ul>
           <p><strong>Additive-only guardrail.</strong> A server running direct additive projection MUST reject any forbid, conditional rule, possibly erroring rule, private rule, malformed ceiling, or scoped ceiling that fails the condition above, so a policy that outgrows direct projection cannot emit an unsound ALLOW. Check unattenuated grants where policy first enters—at policy write time, in CI over role-mapping tables, or at startup—and check every request's grant set again inside <code>effective_grants(ctx)</code>, failing closed as a server fault for both RPC enforcement and <code>QueryPermissionContexts</code>.</p>
-          <p>Under these boundaries nothing below a claim's scope can falsify it. By Theorem 1.1, a permit at or above a scope proves the universal over that scope, and with no forbid, condition, or private rule below it, a descendant-rule index and privacy boundaries have nothing to withhold. The response is direct: for each effective grant whose scope is an ancestor or descendant of the anchor, emit one hole-free ALLOW claim at the deeper of the two carrying the non-empty keys of <span class="math"><i>K</i>(<i>g</i>)</span> that can bind there (§4.4). These claims are exact: a target in the key's binding domain at or below the anchor is allowed if and only if some claim covers it.</p>
+          <p>Under these boundaries nothing below a claim's scope can falsify it. By Theorem 1.1, a permit at or above a scope proves the universal over that scope, and with no forbid, condition, or private rule below it, a descendant-rule index and privacy boundaries have nothing to withhold. The response is direct: for each effective grant whose scope is an ancestor or descendant of the anchor, emit one hole-free ALLOW claim at the deeper of the two carrying the non-empty keys of <span class="math"><i>K</i>(<i>g</i>)</span> that can bind there (§4.4). A server MAY merge the claims at one scope, and MAY omit a key that a claim at an enclosing scope already carries. These claims are exact: a target in the key's binding domain at or below the anchor is allowed if and only if some claim covers it.</p>
           <p><strong>Wire indistinguishability and absent keys.</strong> On the wire, a complete direct additive response and an indexed Grant-Shaped response with <code>descendants_omitted = false</code> carry identical fields (<code>PROFILE_GRANT_SHAPED</code>, hole-free ALLOW claims, <code>descendants_omitted = false</code>). A generic client therefore treats an absent key as <code>UNLOADED</code>, never as a denial. Only a client that knows out-of-band that its server runs additive-only complete projection (such as a service's own first-party UI) may treat a key absent from a complete root response as usable nowhere and hide it.</p>
 
           <h4>Indexed Grant-Shaped projection</h4>
@@ -2202,11 +2202,11 @@ Evaluate(Π, k, t) =  ALLOW  iff  some (s, permit, K) ∈ Π has  s ⪯ t  and  
           <p>This is also why an explicit forbid and the absence of any permit share the <code>DENY</code> kind: seeing <code>DENY</code> on Team D does not reveal whether a forbid exists there. Deployments without private rules declare none and project everything. The same disclosure rule governs the server's universal checks (wildcard <code>List</code>, batch top-level parent checks, and §4.3's zero-match proofs): above a key's privacy boundary, no universal proof may depend on which private rules exist. Wildcard <code>List</code> refuses there, and a batch parent shortcut refuses and falls back to per-item checks. For zero matches, a credential ceiling or a disclosable final forbid still proves denial across all candidates, whereas a hidden forbid or the absence of permits cannot, so the check falls through to the next step of §4.3's zero-match rule.</p>
 
           <h4>Policy-plane authoring invariant</h4>
-          <p>At policy write time, validate every expanded key against the pinned descriptor and reject any binding whose key is undeclared or cannot target anything at or below its scope. A caller can always name the scope of a permit they hold directly, whereas a group or external-identifier permit is private wherever its holder lacks independent visibility evidence for that scope.</p>
+          <p>At policy write time, validate every expanded key against the pinned descriptor and reject any binding whose key is undeclared or cannot target anything at or below its scope. A caller can name the scope of a permit they hold directly if, after every scoped ceiling (§3.3), the permit still grants at least one key at or below that scope. A permit that grants no key, for example because its operations were retired, does not let its holder name the scope. This check ignores credential ceilings, which apply to one request and not to stored policy. A group or external-identifier permit is private wherever its holder lacks independent visibility evidence for that scope.</p>
 
           <p>Derive durable visibility from the service root down: a caller can name a resource when they can invoke <code>Get</code> on it or <code>List</code> on its parent, with every active permission of that read backed by a disclosable, unconditional, error-free permit and blocked by no applicable forbid. Exclude hidden permits, and count a group or external-identifier permit only when it sits at a strict ancestor the caller can already name. Row-dependent rules (such as Team B ownership) cannot establish durable visibility because ownership can change without a policy write.</p>
 
-          <p>Under this rule, a direct <code>widgets.get</code> permit at Company A can make <code>companies/A/teams/B/widgets/w1</code> nameable even when the caller cannot list teams; deployments that keep team names confidential declare a team-level privacy boundary. For a local non-represented parent (§3.4), the deployment defines its own visibility rule. A collection is nameable if and only if its parent resource is, because <code>companies/A/teams/B/widgets</code> already names Team B.</p>
+          <p>Under this rule, a direct <code>widgets.get</code> permit at Company A can make <code>companies/A/teams/B/widgets/w1</code> nameable even when the caller cannot list teams; deployments that keep team names confidential declare a team-level privacy boundary. For a local non-represented parent (§3.4), the deployment defines its own visibility rule. A policy write MUST reject such a rule for a resource that has a declarative Get or List, because the permissions of those methods decide who can name it. A collection is nameable if and only if its parent resource is, because <code>companies/A/teams/B/widgets</code> already names Team B.</p>
 
           <p>Runtime withholding cannot prevent the one-bit leak of Counterexample 3. If an undeclared private rule appears on a key that previously projected ALLOW, withholding claims at runtime still tells a caller who saw ALLOW yesterday and nothing today that a rule was added. When an undeclared private rule is encountered at runtime, withholding claims for that key above the rule (and at and below it if the rule has a condition or can fail), raising an operator alert, and still returning the response serves only as a last-resort safety net.</p>
 
@@ -2495,9 +2495,10 @@ message MethodAuthz {
   // The independent requirements of a custom method. All must hold.
   repeated Requirement requirements = 3;
 
-  // Search-style methods: the operation each returned item must pass,
-  // on the resource type of the first requirement. Some method of the
-  // service must declare that operation.
+  // Search-style methods: the READ operation each returned item must
+  // pass, on the resource type of the first requirement. Some method of
+  // the service must declare that operation on the resource itself, not
+  // only on its parent.
   string item_filter = 4;
 
   // Whether a batch-like custom method may partly succeed. Frozen.
@@ -2875,7 +2876,7 @@ enum Profile {
               <p>An empty <code>parent</code> string binds to the service root if and only if the service root is among the requirement's derived binding patterns (such as a multi-pattern resource combining a top-level pattern with parented patterns, §3.4); everywhere else an absent, empty, malformed, or non-matching value binds no target, and zero targets never satisfy a requirement. On a batch, where proto3 cannot tell an empty <code>parent</code> from an omitted one, an empty top-level parent means none was supplied unless the service root is the items' only parent pattern; an empty <code>BatchCreate</code> item parent inherits a concrete top-level parent (AIP-233), fails to bind under a wildcard one, and binds the service root only when no top-level parent is set and the root matches its pattern. Other per-item parent fields bind their own values, including the empty default for omitted proto3 strings.</p></li>
             <li><em>Resource type.</em> The target field's <code>google.api.resource_reference</code> supplies the resource type: <code>type</code> names the resource itself, and <code>child_type</code> names the resource type whose parent the field holds <a class="cite" data-cite="3">[3]</a>. A resource message's own name field supplies its type; a top-level List uses the response's repeated resource field, and a top-level Create uses the resource field in its request. Where none applies, <code>resource_type</code> is stated explicitly and must agree with any reference annotation on the field. A field holding a parent's name is bound as a parent only through its <code>child_type</code> reference, and a field naming a resource binds that resource's parent only through <code>parent_target</code>. Resource types are represented by their full AIP-123 <code>{Service Name}/{Type}</code> string (such as <code>widgets.example/Widget</code>) in descriptors, role selectors, credential ceilings, and derived interpretations. A root-bound requirement with no type uses the reserved lowercase service type <code>{api_service}/service</code> (for example, <code>widgets.example/service</code>), which cannot collide with any <code>UpperCamelCase</code> AIP-123 resource type.</li>
             <li><em>Binding patterns.</em> Every resource name must match at most one declared pattern across the API catalog, even when variable names differ, while a resource may parent itself through a longer pattern (such as <code>nodes/{parent}/children/{child}</code> alongside <code>nodes/{node}</code>). Patterns on local resource types and referenced imports MUST alternate literal collection segments with whole-segment, non-repeating ID variables, with an optional trailing literal for an AIP-156 singleton (such as <code>companies/{company}/teams/{team}/settings</code>); a singleton name MUST NOT also name a collection in another pattern. To serve an AIP-156 singleton with a child collection, keep the child type outside the local binding catalog (for example, in an imported package) and register its methods with <code>handler_policy</code>. A resource requirement binds to that type's patterns, and a parent requirement drops each pattern's trailing collection and ID (or its trailing literal for an AIP-156 singleton <a class="cite" data-cite="6">[6]</a>), mapping a top-level pattern to the service root. A key required by multiple methods binds to the union of their patterns.</li>
-            <li><em>Permission key.</em> The permission key is the resource type's <code>plural</code>, a dot, and the lower-camel-case operation: <code>widgets.get</code>. AIP-123 defines <code>plural</code> and AIP-156 requires it for singletons <a class="cite" data-cite="3">[3]</a> <a class="cite" data-cite="6">[6]</a>; this specification requires <code>plural</code> on every resource type referenced by an authorization declaration (methods, requirements, and enabled §4.5 field guards), while unreferenced external <code>google.api.resource_definition</code> imports need not set or reserve one. Every operation, and the <code>plural</code> of every local type and referenced imported type, MUST match ASCII <code>[a-z][A-Za-z0-9]*</code> (aligning with AIP-122 collection identifiers and Google's API linter so case mapping in rule 3 never diverges across languages); anything else fails the build. The reserved service type has plural <code>service</code> (for example, <code>service.exportAuditLog</code>). Only a custom collection fetch such as Search may declare <code>item_filter</code>, whose first requirement must target a parent or the service root and whose filter must name a declared READ operation on that requirement's resource type.</li>
+            <li><em>Permission key.</em> The permission key is the resource type's <code>plural</code>, a dot, and the lower-camel-case operation: <code>widgets.get</code>. AIP-123 defines <code>plural</code> and AIP-156 requires it for singletons <a class="cite" data-cite="3">[3]</a> <a class="cite" data-cite="6">[6]</a>; this specification requires <code>plural</code> on every resource type referenced by an authorization declaration (methods, requirements, and enabled §4.5 field guards), while unreferenced external <code>google.api.resource_definition</code> imports need not set or reserve one. Every operation, and the <code>plural</code> of every local type and referenced imported type, MUST match ASCII <code>[a-z][A-Za-z0-9]*</code> (aligning with AIP-122 collection identifiers and Google's API linter so case mapping in rule 3 never diverges across languages); anything else fails the build. The reserved service type has plural <code>service</code> (for example, <code>service.exportAuditLog</code>). Only a custom collection fetch such as Search may declare <code>item_filter</code>, whose first requirement must target a parent or the service root and whose filter must name a declared READ operation on that requirement's resource type. The binding domain of the filter's key must include every name of that type, so an operation that only targets the parent or the service root cannot be a filter.</li>
             <li><em>Access class and explicit grants.</em> A standard method's class is fixed by its kind. Every custom requirement states its <code>access_class</code>; unspecified or unknown values are rejected. All requirements sharing a key must agree on resource type, class, and <code>explicit_grant_only</code>. For soft-delete recovery (AIP-164 <a class="cite" data-cite="28">[28]</a>), <code>Undelete</code> is declared UPDATE class (so a delete forbid does not block recovery), while <code>Expunge</code> is declared DELETE class with <code>explicit_grant_only = true</code>.</li>
             <li><em>Conditional requirements and upserts.</em> A requirement with <code>condition</code> applies only when the named bool request field is true. On a <code>standard</code> <code>Update</code> or <code>BatchUpdate</code>, setting <code>allow_missing</code> activates <code>create</code> on the bound resource's parent (per item in a batch); an explicit <code>requirements</code> declaration defines its own upsert permissions (typically <code>create</code> with <code>condition: "allow_missing"</code> and <code>parent_target</code>), while both forms enforce field guards on the resource and its parent (§4.5). Any field hoisted to the top level of a batch request (AIP-233, AIP-234), including explicit permission targets and conditions, counts as set on every item, and when both levels supply a value the server authorizes both before checking that they agree (comparing hoisted <code>FieldMask</code> paths as sets even in Core). A <code>BatchCreate</code> item inherits the top-level parent only when the batch request declares that field.</li>
             <li><em>Method effect.</em> A declarative method is <code>READ_ONLY</code> if every declared or derived requirement is READ, including conditional requirements and enabled Field Guards (§4.5), or if it declares <code>idempotency_level = NO_SIDE_EFFECTS</code> (or <code>no_side_effects</code> on an imported RPC) and none of its requirements is CREATE, UPDATE, DELETE, or EXECUTE. Otherwise it is <code>DESTRUCTIVE</code> if any requirement is DELETE, and <code>MUTATING</code> if none is. A <code>handler_policy</code> method is <code>READ_ONLY</code> when its descriptor sets <code>NO_SIDE_EFFECTS</code> or its <code>imported_methods</code> entry sets <code>no_side_effects</code>; otherwise its effect is <code>UNKNOWN</code>, and read-only credentials exclude it.</li>
@@ -2943,8 +2944,8 @@ enum Profile {
                 <tr><td><code>parent_target</code> beside <code>service_root</code>, or on a field whose reference is <code>child_type</code></td><td>Only a field naming a resource has a parent to derive; the other targets already name a parent or the root.</td></tr>
                 <tr><td>A local or referenced resource type whose <code>plural</code> does not match ASCII <code>[a-z][A-Za-z0-9]*</code>, equals <code>service</code>, or collides with another local or referenced type's <code>plural</code>; or a referenced resource type with no <code>plural</code></td><td>Keys could not be derived unambiguously across languages, or they would collide with each other or with root-bound service keys.</td></tr>
                 <tr><td>One key with conflicting resource types, access classes, or <code>explicit_grant_only</code> values</td><td>Proposition 3.1 fails (Counterexample 1).</td></tr>
-                <tr><td>A wildcard variable absent from the resource's patterns, or naming the resource's own ID; a wildcard on a root-bound or per-item target; <code>wildcard_variables</code> on a standard singular Create, Update, or Delete, or on a custom non-READ requirement (on standard batch methods, <code>Standard.wildcard_variables</code> requires a top-level <code>parent</code> field and applies only to that field)</td><td>The wildcard names would be undefined, a single resource would be read as many, or a write check would authorize an arbitrary set of targets. An import that accepts <code>-</code> as its parent (AIP-153) declares a <code>handler_policy</code>, which checks each parent the import writes to; an export is a READ requirement and may declare the wildcard.</td></tr>
-                <tr><td>An <code>item_filter</code> on a standard-shaped RPC, including a List with explicit permissions, on a method whose first requirement targets a single resource, or on one with a per-item requirement. A filter that fails to name a declared READ operation on the item's resource type.</td><td>List must return the same collection for every authorized caller. Search checks access to the parent or service root and filters items before paging. A method that names its items is a batch, not a collection fetch.</td></tr>
+                <tr><td>A wildcard variable absent from the resource's patterns, or naming the resource's own ID; a wildcard on a root-bound or per-item target; <code>wildcard_variables</code> beside <code>parent_target</code>; <code>wildcard_variables</code> on a standard singular Create, Update, or Delete, or on a custom non-READ requirement (on standard batch methods, <code>Standard.wildcard_variables</code> requires a top-level <code>parent</code> field and applies only to that field)</td><td>The wildcard names would be undefined, a single resource would be read as many, or a write check would authorize an arbitrary set of targets. The field beside <code>parent_target</code> names one resource, which has one parent, so <code>-</code> has nothing to range over. An import that accepts <code>-</code> as its parent (AIP-153) declares a <code>handler_policy</code>, which checks each parent the import writes to; an export is a READ requirement and may declare the wildcard.</td></tr>
+                <tr><td>An <code>item_filter</code> on a standard-shaped RPC, including a List with explicit permissions, on a method whose first requirement targets a single resource, or on one with a per-item requirement. A filter that fails to name a declared READ operation on the item's resource type, or whose key's binding domain leaves out names of that type.</td><td>List must return the same collection for every authorized caller. Search checks access to the parent or service root and filters items before paging. A method that names its items is a batch, not a collection fetch. A key that cannot target an item cannot decide whether to return it.</td></tr>
                 <tr><td>Two distinct declared patterns in the API catalog, or two binding patterns of one key, can match the same name</td><td>The service cannot tell which binding the caller supplied.</td></tr>
                 <tr><td>A resource pattern contains a fixed ID, a repeated variable, or several variables in one segment (rule 6)</td><td>Each ID occupies one variable segment. For example, reject <code>configs/default/items/{item}</code> and <code>items/{a}_{b}</code>.</td></tr>
                 <tr><td>A singleton name also names a collection in another pattern (rule 6)</td><td>Reject <code>companies/{company}/settings</code> together with <code>companies/{parent}/settings/{setting}</code>. Both assign a meaning to <code>companies/A/settings</code>.</td></tr>
@@ -2968,7 +2969,7 @@ enum Profile {
                 <tr><th style="width:17%;">Method</th><th style="width:24%;">Requirement</th><th>Server rule</th><th style="width:13%;">Source</th></tr>
               </thead>
               <tbody>
-                <tr><td>Get</td><td><code>get</code> on the resource</td><td>Permission is decided before existence. An absent resource follows the missing-resource rule below.</td><td>AIP-131, 193, 211</td></tr>
+                <tr><td>Get</td><td><code>get</code> on the resource</td><td>Permission is decided before existence. A missing resource follows the rule below.</td><td>AIP-131, 193, 211</td></tr>
                 <tr><td>List</td><td><code>list</code> on the parent</td><td>Every caller allowed to list receives identical items, counts, and page tokens. No per-caller filtering.</td><td>AIP-132 (should)</td></tr>
                 <tr><td>Search (custom fetch)</td><td><code>search</code> on the parent, plus an item filter</td><td>Returns only items passing the filter operation for both concrete and wildcard parents. Handler applies the filter (never post-filtered after paging); counts, sizes, and tokens reveal nothing about rejected items.</td><td>AIP-132, 136</td></tr>
                 <tr><td>Create</td><td><code>create</code> on the parent</td><td>A taken name returns <code>ALREADY_EXISTS</code> only to a caller who can see the existing resource; otherwise <code>PERMISSION_DENIED</code>. The derived Create permission and any triggered Field Guards (§4.5) apply at the parent. A rule on the future resource name cannot grant or forbid its creation.</td><td>AIP-133 (must)</td></tr>
@@ -2989,8 +2990,17 @@ enum Profile {
           <p>A service checks authorization before validating a request (AIP-211, must) and before learning whether the resource or its parent exists (AIP-193, must) <a class="cite" data-cite="8">[8]</a> <a class="cite" data-cite="27">[27]</a>. It parses only enough of the request to bind the declared targets. If any required permission already settles the decision against the caller, return the denial before reading row attributes for another permission. A requirement whose target cannot be bound has no scope to authorize, and the request is denied. Existing APIs adopting this rule should note that malformed or missing target names shift from <code>INVALID_ARGUMENT</code> to <code>PERMISSION_DENIED</code> under AIP-211.</p>
           <p>Read row attributes only if they can affect the decision. For example, if an unconditional permit authorizes <code>widgets.get</code> on <code>companies/A/teams/B/widgets/w1</code> and no applicable forbid can block it, the permission check can finish before storage is called. The handler still reads the widget to serve a Get.</p>
 
-          <p>A denial returns <code>PERMISSION_DENIED</code>. Following AIP-211, when a resource or parent name applies, the message reads <em>Permission '{permission}' denied on resource '{resource}' (or it might not exist).</em> with the permission key and the name exactly as the caller supplied it; when no resource name applies (such as a root-bound operation, a derived service-root parent, or an unparented batch refusal), it reads <em>Permission '{permission}' denied (or the resource might not exist).</em> and leaves <code>resource</code> empty in <code>ErrorInfo.metadata</code>. AIP-193 requires an <code>ErrorInfo</code> on every error, every dynamic part of the message in its metadata, and every metadata key used for the same (reason, domain) pair to stay present. Disclosure rules therefore cover the whole status: code, message, reason, domain, metadata, and any other detail. Cases that must be indistinguishable (a hidden row and an absent row whose absence the caller cannot discover on Get, Update, Delete (including <code>allow_missing</code>), or a custom singular method; a non-member of the addressed collection and an absent row; a hidden duplicate and any other denial; an unknown alias or secondary key and one whose target the caller may not see) MUST produce the same status in every field. Echo only values the caller supplied (never a resolved canonical name, an alias target, an owning parent, or a policy identifier), and bound and escape echoed values so a supplied name cannot forge log lines. An authorized Create with a caller-chosen ID succeeds when that ID is free. A hidden collision produces the ordinary denial payload. Use server-assigned IDs when the caller must not learn whether a chosen ID is available.</p>
-          <p>When a singular method has multiple active requirements, report the first denial that request and policy establish before lookup, in declaration order. If lookup yields an opaque refusal, select the diagnostic in three stages: first, check which requirement on the addressed field (including its derived parent and writer guards) prevents disclosing absence; next, check which independent request field's requirement is denied against the rows that would remain if the addressed matches were absent (two request fields stay independent even when both carry the same name); within each group follow method declaration order and then guard declaration order, reporting the first failure in the first group that has one. If neither group explains the refusal, a single matched row reports its first failed addressed-field requirement, while a single row with no such failure, multiple matches, and resolver failures report the method's primary permission (the first unconditional requirement bound directly to the addressed field, target kind, and resource type, falling back to the first declared permission) and the supplied address. A direct upsert that would create the resource reports the requirement that failed, including any triggered write guard; an indirect upsert follows the update-key rule below throughout.</p>
+          <p>A denial returns <code>PERMISSION_DENIED</code>. Following AIP-211, when a resource or parent name applies, the message reads <em>Permission '{permission}' denied on resource '{resource}' (or it might not exist).</em> with the permission key and the name exactly as the caller supplied it; when no resource name applies (such as a root-bound operation, a derived service-root parent, or an unparented batch refusal), it reads <em>Permission '{permission}' denied (or the resource might not exist).</em> and leaves <code>resource</code> empty in <code>ErrorInfo.metadata</code>. AIP-193 requires an <code>ErrorInfo</code> on every error, every dynamic part of the message in its metadata, and every metadata key used for the same (reason, domain) pair to stay present. Disclosure rules therefore cover the whole status: code, message, reason, domain, metadata, and any other detail. Cases that must be indistinguishable (a hidden row and a missing row that the caller may not learn is missing, on Get, Update, Delete (including <code>allow_missing</code>), or a custom singular method; a non-member of the collection in the supplied name and a missing row; a hidden duplicate and any other denial; an unknown alias or secondary key and one whose target the caller may not see) MUST produce the same status in every field. Echo only values the caller supplied (never a resolved canonical name, an alias target, an owning parent, or a policy identifier), and bound and escape echoed values so a supplied name cannot forge log lines. An authorized Create with a caller-chosen ID succeeds when that ID is free. A hidden collision produces the ordinary denial payload. Use server-assigned IDs when the caller must not learn whether a chosen ID is available.</p>
+          <p>The rules for denials use three terms. The <em>supplied name</em> is a name exactly as the caller wrote it. A method <em>addresses</em> the target of its standard shape or, if it is not a standard method, the target of its first declared requirement, whatever that requirement's access class. The request field of that target, if it has one, is the <em>addressed field</em>. The <em>primary permission</em> is that of the first unconditional requirement with the same target and resource type, or of the first declared requirement if there is none.</p>
+          <p>When a singular method has several active requirements, a denial reports one of them. The first rule below that applies selects it. Within a rule, declared requirements come before field guards, each in declaration order.</p>
+          <ol>
+            <li>A requirement that the request and the policy already deny before any lookup.</li>
+            <li>After a lookup, a requirement on the addressed field, its derived parent, or its field guards that does not let the caller learn that the row is missing (see Missing Resources below).</li>
+            <li>A requirement on another request field that fails when every row matched through the addressed field is treated as missing. Two request fields are separate even when both carry the same name.</li>
+            <li>If exactly one row matched, a requirement on the addressed field that this row fails.</li>
+            <li>Otherwise, as when several rows matched or the resolver failed, the primary permission with the supplied name.</li>
+          </ol>
+          <p>Rules 2 and 3 do not depend on whether the row exists, so a hidden row and a missing row give the same status. A direct upsert that would create the resource reports the requirement that failed, including any triggered field guard. An upsert through an alias or a resolved secondary key follows the next paragraph throughout.</p>
           <p>Where a requirement targets a parent derived from a supplied name (such as <code>widgets.create</code> triggered by <code>allow_missing = true</code> on <code>UpdateWidget</code>), the denial names only what the caller wrote. If the supplied name was an alias, or a secondary key the server resolved before policy (§3.4), the denial carries it as written, whatever it resolved to, so the status never reveals where or at what depth it resolved. For a singular upsert through such a name, the denial reports the invoked update key (<code>widgets.update</code> for <code>UpdateWidget</code>), even when the parent or a field guard caused the denial. A secondary key decided as written is not resolved and takes the rules below. Otherwise, when the derived parent is the service root, the denial carries only the permission; and when it is not, the parent is a literal segment prefix of the supplied name (<code>companies/A/teams/B</code> from <code>companies/A/teams/B/widgets/w1</code>) and the denial carries that prefix. A literal segment prefix of a supplied value counts as supplied.</p>
           <p>When the authorization interceptor produces unresolved residuals for the handler to enforce at the query or commit boundary (such as a Search <code>item_filter</code>, a wildcard <code>Get</code> resolution, an attribute-predicate condition, or per-item denials in a partial-success batch), a residual that no handler is known to resolve MUST be denied (<code>PERMISSION_DENIED</code>). For handler obligations visible in the descriptors (<code>item_filter</code>, wildcard <code>Get</code>, and partial-success batches), a server that cannot establish that the handler fulfills them MUST NOT serve the method; failing at startup or descriptor load surfaces the misconfiguration before production traffic arrives. A handler that resolves residuals for an atomic batch still follows the batch steps below: if any item fails once its residuals resolve, it denies the whole batch without naming the item, and it validates the request only after every item passes.</p>
           <p>The same checks apply when <code>validate_only</code> is set: AIP-163 requires permission checks on dry runs <a class="cite" data-cite="28">[28]</a>. A page token continues a query; AIP-158 forbids it from carrying authorization, so every page is authorized again. A permission change between pages therefore takes effect on subsequent pages, and a token never extends what the caller may see.</p>
@@ -2999,10 +3009,12 @@ enum Profile {
           <p>Existence and authorization are determined in one consistent policy snapshot. For a resource that does not exist:</p>
           <ul>
             <li>If the caller's grants already decide the request for that name, the decision stands: an allow yields <code>NOT_FOUND</code>, and a denial yields <code>PERMISSION_DENIED</code>.</li>
-            <li>If the decision cannot be made solely because the row is absent (for example, because a rule depends on the row's attributes), the service checks whether the caller can invoke the collection's List method on the parent (AIP-211's "authorization to read children on the parent"). If allowed, the status is <code>NOT_FOUND</code>; otherwise <code>PERMISSION_DENIED</code>.</li>
+            <li>If the decision cannot be made solely because the row is missing (for example, because a rule depends on the row's attributes), the service checks whether the caller can invoke List on the collection that the row would be in (AIP-211's "authorization to read children on the parent"). If allowed, the status is <code>NOT_FOUND</code>; otherwise <code>PERMISSION_DENIED</code>.</li>
           </ul>
-          <p>A caller who can list a collection can observe a child's absence, so the check evaluates every active requirement of the served List method (including any service-root permission) without recursing or reading rows: if the parent's decision is indeterminate too, or the resource type has no declarative List method (a <code>handler_policy</code> List proves nothing), the status is <code>PERMISSION_DENIED</code>. For a top-level resource the parent is the service root, and a method with multiple requirements returns <code>NOT_FOUND</code> only when every requirement depending on the missing row passes this check. On multi-collection resources (§3.4), the handler MUST bind every ancestor segment of the supplied name in its lookup query so an entity belonging only to another collection behaves identically to an absent row. A caller holding neither the served Get nor its parent List cannot discover the resource through those methods, whereas a caller who can list the parent can see the child even if Get is denied; a parent allow never overrides a denial on an existing resource, and an absent or unbindable request field is not an absent row.</p>
-          <p>When a floating-alias lookup (<code>revisions/latest</code>), a resolved-before-policy secondary-key lookup (<code>users/alice@acme.example</code>), or a wildcard Get matches zero rows, no single canonical name decides the request. If the caller's grants decide the invoked key uniformly at every candidate name regardless of private rules (§3.6), that decision stands: <code>PERMISSION_DENIED</code> for a denial, or <code>NOT_FOUND</code> for an allow (<code>OK</code> for Delete with <code>allow_missing</code>). Otherwise the service returns <code>NOT_FOUND</code> (<code>OK</code> for Delete with <code>allow_missing</code>) only to a caller who can list every candidate parent or get every candidate resource with no private rules permitted there for the proving keys, and returns <code>PERMISSION_DENIED</code> echoing the supplied name verbatim otherwise. For a resolved-before-policy upsert, check every active requirement (for a standard upsert, update, conditional create, and triggered guards) in descriptor order across every candidate target or derived parent (evaluating a known parent directly); any denial wins, and a singular upsert through such a name reports the invoked update key and supplied name on both matches and misses so the status never distinguishes internal failures. If every check permits disclosing absence, return <code>NOT_FOUND</code>.</p>
+          <p>A caller who can list a collection can see that a child is missing. The check evaluates every active requirement of the served List method (including any service-root permission) without recursing or reading rows. If the parent's decision is indeterminate too, or the resource type has no declarative List method (a <code>handler_policy</code> List proves nothing), the status is <code>PERMISSION_DENIED</code>.</p>
+          <p>The List is that of the missing row's own type, whichever type the permission is on. For a missing widget it is <code>ListWidgets</code> on the team. For a missing team, even one named as the parent in a <code>ListWidgets</code> request, it is <code>ListTeams</code> on the company. For a top-level resource the parent is the service root. A method returns <code>NOT_FOUND</code> only when every requirement that depends on a missing row passes this check, whichever request fields name the rows.</p>
+          <p>On multi-collection resources (§3.4), the handler MUST bind every ancestor segment of the supplied name in its lookup query so an entity belonging only to another collection behaves identically to a missing row. A caller holding neither the served Get nor its parent List cannot discover the resource through those methods, whereas a caller who can list the parent can see the child even if Get is denied; a parent allow never overrides a denial on an existing resource, and an absent or unbindable request field is not a missing row.</p>
+          <p>When a floating-alias lookup (<code>revisions/latest</code>), a resolved-before-policy secondary-key lookup (<code>users/alice@acme.example</code>), or a wildcard Get matches zero rows, no single canonical name decides the request, and the <em>zero-match rule</em> applies. If the caller's grants decide the invoked key uniformly at every candidate name regardless of private rules (§3.6), that decision stands: <code>PERMISSION_DENIED</code> for a denial, or <code>NOT_FOUND</code> for an allow (<code>OK</code> for Delete with <code>allow_missing</code>). Otherwise the service returns <code>NOT_FOUND</code> (<code>OK</code> for Delete with <code>allow_missing</code>) only to a caller who can list every candidate parent or get every candidate resource with no private rules permitted there for the proving keys, and returns <code>PERMISSION_DENIED</code> echoing the supplied name verbatim otherwise. For a resolved-before-policy upsert, check every active requirement (for a standard upsert, update, conditional create, and triggered guards) in descriptor order across every candidate target or derived parent (evaluating a known parent directly); any denial wins, and a singular upsert through such a name reports the invoked update key and supplied name on both matches and misses so the status never distinguishes internal failures. If every check lets the caller learn that the resource is missing, return <code>NOT_FOUND</code>.</p>
 
           <h4>List and Search</h4>
           <p>AIP-132 says a List should return the same results to any caller permitted to list the collection, and that Search methods are more relaxed <a class="cite" data-cite="26">[26]</a>. This specification requires uniform List results. An existing API whose List filters by caller changes what those callers see when adopting this rule, so it ships a Search RPC first. With <code>standard</code>, List checks the <code>list</code> key on the parent. An explicit declaration can require additional or different permissions. For example, if it requires both <code>widgets.list</code> on the team and <code>service.observe</code> at the service root, the caller needs both. Every permitted caller receives the full collection with the same <code>total_size</code> and page tokens.</p>
@@ -3033,7 +3045,7 @@ enum Profile {
           <p>A batch method applies its singular method's requirement to each item. Take the item names from the RPC request even when the permission is checked once at the service root. For example, a <code>BatchGetWidgets</code> guarded by <code>service.readInventory</code> still validates the names of the requested widgets. AIP-231 notes that the top-level <code>parent</code> field exists "to permit a single permissions check" <a class="cite" data-cite="9">[9]</a>. In this model, that check asks whether the item's key holds everywhere under the stated parent; if so, every item under it is authorized at once. Server execution follows these steps in order:</p>
           <ol>
             <li>Authorize the operation-level requirements (defined below) as for a singular method; a failure returns that method's <code>PERMISSION_DENIED</code>. Then bind every item that can be bound and authorize it, even if another item is unbindable. Items under the top-level <code>parent</code> (or under the service root when every item requirement is root-bound or names only top-level resources) may be authorized by one universal check on that parent. When the top-level parent contains a wildcard (such as <code>companies/A/teams/-</code>), that check covers everything under every team the wildcard matches, so a forbid on one widget in one team fails the shortcut. Any item outside that parent, and every item when the universal check fails or is refused because private rules are permitted below the parent (§3.6), is authorized individually. An unauthorized item from another parent is therefore denied before step 4 could reveal a parent mismatch.</li>
-            <li>If any bound item is unauthorized, a synchronous or atomic batch returns <code>PERMISSION_DENIED</code> without identifying the item: the message names the top-level parent if present, and otherwise only the permission. No validation result is revealed first.</li>
+            <li>If any bound item is unauthorized, a synchronous or atomic batch returns <code>PERMISSION_DENIED</code> without identifying the item: the message names the top-level parent if present, and otherwise only the permission. If an operation-level requirement is on an alias or a resolved secondary key whose target the caller may not see, the denial in this step and the next is instead the one that an unknown name would get. No validation result is revealed first.</li>
             <li>An unbindable item or an empty batch has no scope to authorize. Return <code>INVALID_ARGUMENT</code> only when the universal check on the top-level parent (the service root in the root-only case of step 1, even when no parent is supplied) passes for every key its items would require (including optional field guards an unbindable item's write would trigger when §4.5 is enabled); with no such parent, or when the check fails, return <code>PERMISSION_DENIED</code>.</li>
             <li>After authorization, return <code>INVALID_ARGUMENT</code> for duplicate items, malformed fields, conflicting hoisted values, or an item whose direct parent differs from the top-level parent (AIP-231 through AIP-235).</li>
             <li>Atomic mutations are fully authorized before any partial commit becomes visible.</li>
@@ -3252,7 +3264,7 @@ combine(results, op_results = []):
           <p>The client accepts a later snapshot in a lower profile and uses only the claims it contains. If <code>descriptor_etag</code> differs from the ETag of the client's loaded descriptors (browser HTTP <code>ETag</code> or reflection client's last recorded value), the client continues to evaluate requests under §3.7's drift rules and schedules a background descriptor refresh without resetting the snapshot state (a host that gates user consent on declared effect refreshes descriptors before sending further calls, §3.7).</p>
 
           <h4>Validating a context</h4>
-          <p>Before matching, response-wide errors discard the entire response, while an error inside one context discards only that context completely (every claim for every key). Response-wide errors include a malformed key-set table, a key set with id outside positive signed 32-bit integers (<code>1..2147483647</code>), duplicate key-set ids, unsorted or duplicate keys within a key set, duplicate canonical anchors, or one requested anchor claimed by multiple contexts (checked as soon as segments and anchor arms parse, even without a loaded descriptor catalog, and even when another error discards one of those contexts).</p>
+          <p>Before matching, response-wide errors discard the entire response, while an error inside one context discards only that context completely (every claim for every key). Response-wide errors include a malformed key-set table, a key set with id outside positive signed 32-bit integers (<code>1..2147483647</code>), duplicate key-set ids, unsorted or duplicate keys within a key set, duplicate canonical anchors, or one requested anchor claimed by multiple contexts. The two anchor checks need no loaded descriptor catalog. They count every context whose own anchors parse, even if a later error discards it.</p>
           <p>Per-context errors discard that context alone: an unknown or unspecified kind; a reference to a missing key set; an unset anchor or scope arm, or an anchor that is neither the root nor a resource name; a scope with malformed segments (§3.4), outside the anchor or outside the key's binding hierarchy; a hole that is malformed, not a strict descendant of its scope, or outside the key's binding hierarchy; a scope arm that disagrees with its string (such as a <code>resource</code> arm holding a collection); any hole or non-ALLOW claim in <code>PROFILE_GRANT_SHAPED</code>; an overlap between claims of different kinds for one key; or an invalid entry in <code>requested_anchors</code> (validated like a canonical anchor). One missing hole shows the producer's remaining claims cannot be trusted, so nothing from that context is used.</p>
           <p>Overlap between claims of the same kind is redundant rather than corrupt, and a key absent from the client's descriptors is skipped (§3.7): checks needing a key's patterns (binding hierarchy, scope-arm agreement, and overlap) apply only to keys the client defines, while structural scope and hole checks still invalidate the context. A production client that treats any discarded malformed context in an authenticated newer reply as a producer fault may also clear prior offers for that service until a valid snapshot arrives, keeping its current <code>snapshot_token</code>, subject, and reset generation so a late reply cannot restore them.</p>
 
@@ -3303,7 +3315,7 @@ combine(results, op_results = []):
 
           <h3 id="p4-extensions">4.5 Optional Extensions: Field Guards</h3>
           <p>Core authorization works at the method level. Most resource-oriented APIs keep privileged mutations explicit by moving sensitive changes (transferring ownership, changing billing tiers, or approving releases) into dedicated custom RPCs such as <code>TransferWidget</code>. Dedicated RPCs keep write surfaces obvious in audit logs and spare clients from parsing protobuf update masks. When an API already exposes sensitive fields inside standard <code>Create</code> or <code>Update</code> messages and cannot break callers by splitting them out, it can opt into the Field Guards extension defined below.</p>
-          <p>A standard Create or Update, including each item in its batch form, must enforce every guard on the fields it writes, even when the RPC declares its permissions explicitly. At method registration, a server that cannot enforce Field Guards MUST NOT serve any standard writer whose resource reaches a guard through a writable path. Core clients and MCP tool hosts that do not opt into Field Guards ignore <code>(authz.v1.field)</code> and skip update-mask and field traversal. That is a deliberate exception to §4.2's rule that unknown data never produces an allow: against a guard-enabled service, a Core client can return ALLOW for a write touching a guarded field the caller may not write and let the server refuse it, while clients needing exact answers opt in (capping every write on a guarded resource to DEFER would lose ALLOW on ordinary unguarded edits, §4.6).</p>
+          <p>A <em>standard writer</em> is an RPC with the shape of a standard Create or Update, or of its batch form, whatever it declares. It must enforce every guard on the fields it writes, for each item of a batch. At method registration, a server that cannot enforce Field Guards MUST NOT serve any standard writer whose resource reaches a guard through a writable path. A server that can enforce them MUST NOT serve such a writer either if its RPC is undeclared or a <code>handler_policy</code>. The server derives guards only for a <code>standard</code> or <code>requirements</code> declaration, so on any other RPC no guard would run and the handler would not learn that one applies. Core clients and MCP tool hosts that do not opt into Field Guards ignore <code>(authz.v1.field)</code> and skip update-mask and field traversal. That is a deliberate exception to §4.2's rule that unknown data never produces an allow: against a guard-enabled service, a Core client can return ALLOW for a write touching a guarded field the caller may not write and let the server refuse it, while clients needing exact answers opt in (capping every write on a guarded resource to DEFER would lose ALLOW on ordinary unguarded edits, §4.6).</p>
 
           <div class="code-wrap">
             <div class="code-header">
@@ -3387,6 +3399,7 @@ message FieldAuthz {
               <tbody>
                 <tr><td>A guarded path is missing descriptor metadata for an enclosing field</td><td>To interpret <code>config.owner</code>, the build needs the entry for <code>config</code>. In <code>items.*.owner</code>, <code>items</code> is the enclosing field and <code>*</code> stands for an element.</td></tr>
                 <tr><td>A field guard with an unspecified access class, missing operation, an operation not matching ASCII <code>[a-z][A-Za-z0-9]*</code>, or a key definition that conflicts with another requirement's resource type, class, or <code>explicit_grant_only</code> flag</td><td>Every guard key must follow Proposition 3.1 and never infer a class implicitly.</td></tr>
+                <tr><td>A standard writer, local or imported, that is undeclared or a <code>handler_policy</code>, when its resource reaches a guard through a writable path</td><td>The server derives guards only for a <code>standard</code> or <code>requirements</code> declaration, so these guards would never run.</td></tr>
                 <tr><td>A field guard on an <code>OUTPUT_ONLY</code> or <code>IDENTIFIER</code> field, on a field that no resource reaches through a path free of <code>OUTPUT_ONLY</code> fields, or on any field of a recursive message type (a type that can contain itself directly or indirectly)</td><td>Output-only and identifier fields are never written, and a recursive message creates unbounded candidate paths. Evaluate reachability across the full descriptor set: reuse under an <code>OUTPUT_ONLY</code> field adds no guard key or plural reference on its enclosing type, while writable guard keys on referenced types are still checked for consistency against one another and custom requirements even when no standard writer supplies a binding domain.</td></tr>
               </tbody>
             </table>
@@ -3437,6 +3450,7 @@ message FieldAuthz {
       <section id="version-history"><h2>Version History</h2><p>Changes are listed newest first. Item numbers in v1.4 refer to the v1.4 review list; section numbers in older entries refer to the edition they describe.</p><h3>v1.8 (November 2026)</h3>
         <ol>
           <li><strong>Composable architecture, direct additive projection, and Single-Snapshot Client (§3.3, §3.5, §3.8, §4.1, §4.2, §4.4, §4.6, simulator, reference model, Lean).</strong> Keeps the three wire-level conformance profiles matching <code>permission_context.proto</code> (Declarations, Grant-Shaped, Scoped Claims) and separates server and client choices into composable building blocks over that invariant wire contract. Adds direct additive projection for Grant-Shaped (unconditional, error-free, non-private permits enforced by a fail-closed additive-only guardrail, emitting claims directly from <code>effective_grants(ctx)</code> and startup <code>K(g)</code> with no descendant-rule index, privacy boundaries, or proof cache); scoped ceilings for tenant plans and licenses (validating raw ceilings fail-closed, applying delegated credential ceilings before scoped ceilings at request time, and rejecting unattenuated violations at policy write/CI/startup); stateless per-request and Single-Snapshot Client modes (retaining <code>lastToken</code> across denials, incomplete replies, and expiry for fenced-replica non-rollback and tracking <code>descriptor_etag</code> refreshes); direct uncached evaluation as the recommended default; vendor-neutral entitlement sourcing topologies behind <code>effective_grants(ctx)</code>; a <code>snapshot_token</code> strategy guide documenting the Multi-Snapshot token-reuse hazards (concurrent ABA rollback and sequential expiry resurrection) of pure content digests; and a server-verified interpretation manifest for first-party browser apps. The Lean core proves scoped-ceiling exactness under delegated credentials, invalid-ceiling rejection, monotonicity, direct-claim exactness, and Single-Snapshot non-resurrection, ETag refresh, and fenced non-rollback.</li>
+          <li><strong>Denials, missing rows and registration (§3.5, §3.6, §4.2, §4.3, §4.5).</strong> Defines the supplied name, the addressed field and the primary permission, and lists the rules that select which requirement a denial reports. States that a refused batch does not show that an alias led to something the caller may not see, that the List which decides for a missing row is that of the row's own type, that a direct permit names its scope only while it grants a key there, that an <code>item_filter</code> must bind the items themselves, that <code>wildcard_variables</code> cannot accompany <code>parent_target</code>, and that even a server with Field Guards refuses an undeclared or handler-managed standard writer of a guarded resource.</li>
           <li><strong>Reference schemas, pure <code>handler_policy</code> services, and DNS examples (§4.1, §4.2, reference model, Lean).</strong> Clarifies that the proto files are reference schemas using organization-private extension numbers (50000–99999) intended to be adapted under each organization's own packages, options, and profile, and sets <code>java_package</code> on the repository's reference files to <code>io.github.joeycumines.authz.v1</code> to satisfy AIP-191 cleanly. Rule 1 makes <code>ServiceAuthz.api_service</code> optional for a pure <code>handler_policy</code> service with no local resources, at least one <code>handler_policy</code> RPC, and no requirement-bearing or undeclared RPCs, treats an empty value as omitted, and states the DNS label and length limits on service names, removing the placeholder domain from <code>PermissionContextService</code> (with a matching Lean theorem). Illustrative domains and addresses use RFC 2606 <code>.example</code>, and §4.2 documents ICANN's reserved <code>.internal</code> TLD for strictly private APIs.</li>
           <li><strong>Policy visibility and revision tokens (§3.6, §3.8).</strong> Policy writes validate every binding against declared keys and derive durable group visibility from the root down, while allowing a direct resource permit to establish widget visibility without <code>teams.list</code>. Deployments with private rules use a shared store revision in both profiles, and clients accept a subject change only when the request carried the current revision floor, even if the reply repeats that token.</li>
           <li><strong>Descriptor registration and guarded updates (§4.2, §4.5).</strong> Standard upserts derive the parent create permission, while explicit-requirements updates use their declared upsert policy, which <code>Requirement.parent_target</code> can bind to the parent of the named resource, and still check triggered guards on both the resource and its parent. Unknown field population fails closed to every writable field when the mask is omitted or creation is possible, and replacing a repeated field or map triggers guards on its elements.</li>
@@ -4105,6 +4119,7 @@ function interpret(desc, opts = {}) {
       const named = f.childType || f.resource || f.type;
       if (spec.resourceType && named && canonType(spec.resourceType) !== canonType(named)) return fail(m.name, 'resource_type ' + spec.resourceType + ' conflicts with the type the target field names');
       if (f.childType && spec.parentTarget) return fail(m.name, 'parent_target requires a field naming a resource');
+      if (spec.parentTarget && spec.wildcardVariables?.length) return fail(m.name, 'wildcard_variables beside parent_target; a resource name has one parent');
       if (f.childType) { kind = 'parent'; type = type || f.childType; }
       else if (f.resource) {
         if (spec.targetField) return fail(m.name, 'target path ' + field + ' ends at a message; name its name field, as in ' + field + '.name');
@@ -4214,8 +4229,8 @@ function interpret(desc, opts = {}) {
       }
     }
   }
-  const unhandledGuards = fields => !enableFieldGuards && opts?.rejectUnhandledFieldGuards && fields &&
-    Object.entries(fields).some(([path, f]) => f?.guard && writable([path], fields).length);
+  const reachesGuard = fields => fields && Object.entries(fields).some(([path, f]) => f?.guard && writable([path], fields).length);
+  const unhandledGuards = fields => !enableFieldGuards && opts?.rejectUnhandledFieldGuards && reachesGuard(fields);
   const seen = new Set();
   for (const m of declared) {
     if (typeof m.name !== 'string' || !m.name.length) { fail('method', 'missing RPC name'); continue; }
@@ -4230,12 +4245,12 @@ function interpret(desc, opts = {}) {
       methods[m.name] = { disposition: 'UNIMPLEMENTED', effect: 'UNKNOWN', requirements: [], fieldGuards: [] };
       continue;
     }
-    // A named policy or an optional method still needs a guard-capable server when it writes a guarded resource.
-    if ((!a || a.handlerPolicy) && !enableFieldGuards && opts?.rejectUnhandledFieldGuards &&
+    // The server hands these to other code before it derives a guard, so even one that enforces guards cannot serve them.
+    if ((!a || a.handlerPolicy) && (enableFieldGuards || opts?.rejectUnhandledFieldGuards) &&
         /^(Batch)?(Create|Update)/.test(m.name.split('/').pop())) {
       const addressed = rpcTarget(m, m.request || {});
-      if (addressed && unhandledGuards(resource(addressed.type)?.fields)) {
-        fail(m.name, 'standard writer requires Field Guards enforcement'); continue;
+      if (addressed && reachesGuard(resource(addressed.type)?.fields)) {
+        fail(m.name, 'standard writer requires Field Guards enforcement and a standard or requirements declaration'); continue;
       }
     }
     if (!a) { if (m.required) fail(m.name, 'no authorization declaration'); else if (typeof m.name === 'string') undeclared.add(m.name); continue; }
@@ -4442,6 +4457,8 @@ function interpret(desc, opts = {}) {
     const fk = first.key.replace(/\.[^.]+$/, '.') + m.itemFilter;
     if (!keys[fk]) fail(name, 'item_filter names an operation no method declares');
     else if (keys[fk].cls !== 'READ' || first.type === serviceRootType) fail(name, 'item_filter names an operation that is not a READ of a resource');
+    else if (!resources.find(res => res.type === first.type).patterns.every(p => keys[fk].patterns.some(bound => patternCovers(bound, p))))
+      fail(name, 'item_filter names an operation that no method checks on the resource itself');
   }
   for (const k of Object.values(keys)) {
     Object.defineProperty(k.patterns, resourceCatalog, { value: resourcePatterns });
@@ -5407,6 +5424,13 @@ function storeScopeKind(store, p) {
   if (!isResourceName(patterns, p)) return null;
   return patterns.some((pat) => pat.length === p.length && reach(pat, p)) ? 'resource' : 'localParent';
 }
+/* The deployment decides who can name a resource only if no declarative Get or List of it does (§3.6). */
+function storeDecidesVisibility(store, path) {
+  const resources = store.descriptor?.resources ?? store.resources;
+  const types = resources.filter(r => r.patterns.some(p => p.length === path.length && reach(p, path))).map(r => r.type);
+  return !Object.entries(store.descriptor?.methods ?? {}).some(([name, m]) => m.disposition === 'REQUIREMENTS' &&
+    /^(Get|List)/.test(name.split('/').pop()) && types.includes(m.resourceTarget?.type));
+}
 function storeKeyReaches(store, key, path) {
   const keys = store.descriptor?.keys;
   return !!keys && Object.hasOwn(keys, key) && keys[key].patterns.some(pattern => reach(pattern, path));
@@ -5428,7 +5452,7 @@ function storeCanName(store, holder, scope) {
     if (!kind) continue;
     const direct = bindings.some(b => b.group === undefined && b.effect === 'permit' && !b.hidden &&
       sameName(b.path, site) && effectiveStoreRule(store, b).keys.some(key => storeKeyReaches(store, key, site)));
-    const declared = kind === 'localParent' && store.visibility.some(v =>
+    const declared = storeDecidesVisibility(store, site) && store.visibility.some(v =>
       v.kind === 'declared' && v.subject === holder && sameName(v.path, site));
     if (direct || declared) {
       namedLengths.add(length);
@@ -5481,7 +5505,8 @@ function acceptPolicyTransaction(store, writes) {
   const capable = (key, path) => candidate.boundaries.some((b) => b.key === key && reach(b.pattern, path));
   const resources = candidate.descriptor?.resources ?? candidate.resources;
   const catalog = resources.flatMap(r => r.patterns), domain = asWrittenDomain(candidate.asWrittenTypes, resources);
-  const accepted = domain !== null && (!candidate.descriptor || candidate.descriptor.errors.length === 0) && candidate.bindings.every((b) => {
+  const visible = candidate.visibility.every(v => v.kind !== 'declared' || storeDecidesVisibility(candidate, v.path));
+  const accepted = domain !== null && visible && (!candidate.descriptor || candidate.descriptor.errors.length === 0) && candidate.bindings.every((b) => {
     const kind = storeScopeKind(candidate, b.path);
     const tag = b.scopeKind || (Array.isArray(b.path) && b.path.length ? 'resource' : 'serviceRoot');
     if (!kind || !namePolicyAllows(domain, catalog, b.path) || (kind === 'serviceRoot' ? tag !== 'serviceRoot' : tag !== 'resource')) return false;
@@ -5585,7 +5610,7 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
   const m = declaredMethod(I, methodName), first = m?.requirements?.[0];
   if (!first) return outcome(DENIED, methodName, []);
   const shape = m.resourceTarget || first;
-  const primary = m.requirements.find(r => !r.condition && !r.parentOf && r.field === shape.field &&
+  const primary = m.requirements.find(r => !r.condition && !r.parentOf === !shape.parentOf && r.field === shape.field &&
     r.kind === shape.kind && r.type === shape.type) || first;
   const raw = shape.field ? request?.[shape.field] : undefined;
   const supplied = Array.isArray(raw) && raw.every(v => typeof v === 'string') ? raw : [];
@@ -5677,8 +5702,7 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
   const echoed = e => e.parentOf
     ? derivedDenialTarget(e.source, e.target, { alias: indirect(e.source) || isWildcard(e.source) })
     : (indirect(e.source) || isWildcard(e.source) ? e.source : e.target);
-  const readMethods = op => servedReadMethods(I, resource, op);
-  const readAt = (op, target, available) => rowsAt(available, target).length <= 1 && readMethods(op).some(([name, method]) => {
+  const readAt = (op, target, available, of = resource) => rowsAt(available, target).length <= 1 && servedReadMethods(I, of, op).some(([name, method]) => {
     const a = method.resourceTarget;
     return matches(a.patterns, target) && completeAuthorization(authorizeRequest(rules, I, name,
       a.field ? {[a.field]:target} : {}, {...joinedOptions(available), resolvePrefix:undefined}));
@@ -5739,7 +5763,7 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
     for (const kind of ['DENY','ALLOW']) if (cells.every(c => c.kind === kind) || uniform(key, domain, kind === 'ALLOW')) return kind;
     return 'UNKNOWN';
   };
-  const readRegion = (op, domain) => domain.length && readMethods(op).some(([name, method]) => {
+  const readRegion = (op, domain, of = resource) => domain.length && servedReadMethods(I, of, op).some(([name, method]) => {
     const a = method.resourceTarget;
     if (!domain.every(p => matches(a.patterns, p))) return false;
     return method.requirements.every((r, i) => {
@@ -5781,6 +5805,17 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
     return !indirect(e.source) && !isWildcard(e.target) && beforeJoin(e.key, e.target);
   });
   if (preflight) return reject(preflight);
+  // Whether the zero-match rule denies the key over this region.
+  const zeroBlocked = (key, domain, of, names, parents) => zeroMatchStatus({region:restriction(key, domain), regionDenyFinal:finalDenial(key, domain),
+    nonprojectingKey:nonprojectingAt(opts, key, anchor(domain)),
+    regionGet:readRegion('get', names, of) ? 'ALLOW' : 'UNKNOWN', regionList:readRegion('list', parents, of) ? 'ALLOW' : 'UNKNOWN'}) === DENIED;
+  // Whether a requirement on a missing row denies. If only the row could decide it, the List of the row's own collection does.
+  const rowBlocked = (key, name, available) => {
+    if (permissionAt(key, name, available)) return false;
+    const own = I.resources.find(res => matches(res.patterns, name)), pattern = own?.patterns.find(p => patternCovers(p, name));
+    return !pattern || rowsAt(available, name).length > 0 || missingKnowledge(key, name) !== 'UNKNOWN' ||
+      !readAt('list', parentName(name, pattern), available, own);
+  };
   const absenceBlocked = (e, available) => {
     const domain = regionOf(e);
     if (upsert && floating && e.parentOf) return !domain.every(p => {
@@ -5789,16 +5824,26 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
         !nonprojectingAt(opts, e.key, anchor([p])) && restriction(e.key, [p]) === 'ALLOW';
     });
     const name = singleLookupName(domain);
-    if (name && e.parentOf) return !permissionAt(e.key, name, available);
+    if (name && e.parentOf) return rowBlocked(e.key, name, available);
     if (name && !floating) {
       const target = missingKnowledge(e.key, name), parent = singleLookupName(parents);
       return readStatus({exists:false, target, parentList:target === 'UNKNOWN' && parent && readAt('list', parent, available) ? 'ALLOW' : 'DENY'}) === DENIED;
     }
-    return zeroMatchStatus({region:restriction(e.key, domain), regionDenyFinal:finalDenial(e.key, domain),
-      nonprojectingKey:nonprojectingAt(opts, e.key, anchor(domain)),
-      regionGet:readRegion('get', names) ? 'ALLOW' : 'UNKNOWN', regionList:readRegion('list', parents) ? 'ALLOW' : 'UNKNOWN'}) === DENIED;
+    return zeroBlocked(e.key, domain, resource, names, parents);
   };
   const independentFailure = available => entries.find(e => e.field !== shape.field && targetDenied(e, available));
+  // Whether a failed requirement on another field denies, or only shows that its row is missing.
+  const independentBlocked = (e, available) => {
+    if (e.field === shape.field || !targetDenied(e, available)) return false;
+    const hit = resolved(e.source), at = hit.name && targetAt(e, hit.name);
+    if (hit.fault || isWildcard(e.source) || (hit.name && !inRange(e.source, hit.name)) || (at && rowsAt(available, at).length)) return true;
+    if (!indirect(e.source)) return !at || rowBlocked(e.key, at, available);
+    const own = I.resources.find(res => matches(res.patterns, e.source)), range = publicRange(e.source) ?? own?.patterns;
+    const pairs = own && validRange(range) ? lookupRegionPairs(own.patterns, range) : [];
+    const [reached, above] = [uniq(pairs.map(p => p.name)), uniq(pairs.map(p => p.parent))];
+    return !pairs.length || zeroBlocked(e.key, e.parentOf ? above : reached, own, reached, above);
+  };
+  const independentRefusal = available => entries.some(e => independentBlocked(e, available));
   const absentFailure = available => entries.find(e => e.field === shape.field && absenceBlocked(e, available)) || independentFailure(available);
   const opaque = available => { const failed = absentFailure(available); return failed ? reject(failed) : finish(DENIED); };
   const mapping = resolved(supplied);
@@ -5810,7 +5855,9 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
   if (hits.length > 1) return opaque(rows.filter(row => !hits.includes(row)));
   if (!hits.length) {
     const failed = absentFailure(rows);
-    if (failed) return reject(failed);
+    if (failed && (upsert || failed.field === shape.field || independentRefusal(rows))) return reject(failed);
+    // Another field can carry the same name. A row that is missing under any other name is NOT_FOUND, even for allow_missing.
+    if (entries.some(e => e.field !== shape.field && !sameName(e.source, supplied) && targetDenied(e, rows))) return finish('NOT_FOUND');
     if (request.allow_missing === true && rpc === 'Delete' + singular && m.resourceTarget?.field === 'name') return finish('OK');
     if (upsert && !floating) {
       if (completeAuthorization(authorizeRequest(rules, I, methodName, request, joinedOptions(rows)))) return finish('OK');
@@ -5823,11 +5870,14 @@ function handleResourceRequest(rules, I, methodName, request, store = {}, option
   const evidence = joinedOptions(rows, policyName, row);
   const check = authorizeRequest(rules, I, methodName, {...request, [shape.field]:policyName}, evidence);
   if (completeAuthorization(check) && !independentFailure(rows)) return finish('OK');
-  const failed = absentFailure(rows.filter(r => r !== row)) || entries.find(e => {
+  const failing = entries.filter(e => {
     if (e.field !== shape.field) return false;
     const target = targetAt(e, policyName);
     return !target || !allowedAt(e.key, target, evidence);
   });
+  const mismatched = failing.find(e => upsert || !e.parentOf || rowBlocked(e.key, targetAt(e, policyName), rows));
+  if (!mismatched && !upsert && (failing.length || independentFailure(rows)) && !independentRefusal(rows)) return finish('NOT_FOUND');
+  const failed = absentFailure(rows.filter(r => r !== row)) || mismatched;
   return failed ? reject(failed) : finish(DENIED);
 }
 
@@ -7217,6 +7267,8 @@ function checks(M) {
       'a standard BatchList': add({ name: 'BatchListWidgets', authz: { standard: {} }, request: { parent: { childType: 'Widget' } } }),
       'every requirement conditional': add({ name: 'PokeWidget', authz: { requirements: [need('EXECUTE', 'poke', { condition: 'force' })] }, request: { name: { type: 'Widget' }, force: true } }),
       'a condition on a field the request lacks': add({ name: 'NudgeWidget', authz: { requirements: [need('EXECUTE', 'nudge'), need('ADMIN', 'override', { condition: 'no_such_flag' })] }, request: { name: { type: 'Widget' } } }),
+      'an item filter checked only on the parent of the items': swap('SearchWidgets', { authz: { ...FIXTURE.methods.find((m) => m.name === 'SearchWidgets').authz, itemFilter: 'search' } }),
+      'a wildcard beside parent_target': add({ name: 'PeekWidget', authz: { requirements: [need('READ', 'peek', { targetField: 'name' }), need('READ', 'glance', { targetField: 'name', parentTarget: true, wildcardVariables: ['team'] })] }, request: { name: { type: 'Widget' } } }),
       'an item filter that is not a read of the item': swap('SearchWidgets', { authz: { ...FIXTURE.methods.find((m) => m.name === 'SearchWidgets').authz, itemFilter: 'create' } }),
       'an item filter on the type of the service': add({ name: 'SearchAll', authz: { requirements: [need('READ', 'search', { serviceRoot: true })], itemFilter: 'search' }, request: {} }),
       'an item filter on a method that also names its items': add({ name: 'SearchNamed', authz: { requirements: [need('READ', 'search', { targetField: 'parent' }), need('READ', 'get', { targetField: 'names[]' })], itemFilter: 'get' }, request: { parent: { childType: 'Widget' }, names: { type: 'Widget' } } }),
@@ -7636,6 +7688,26 @@ function checks(M) {
     return [trial(d, [get], []), trial(d, [get], [block]), trial(d, [local(d)], []),
       trial(a, [local(a)], []), trial(['unrelated', 'x'], [local(['unrelated', 'x'])], [])];
   }, [true, false, false, true, false]);
+  expect('[Disclosure] The deployment declares who can name a resource only if no declarative Get or List of it decides that', () => {
+    const method = name => FIXTURE.methods.find(m => m.name === name);
+    const accepts = (methods, path) => M.acceptPolicyTransaction({ descriptor: M.interpret({ ...FIXTURE, methods }), roles: [], bindings: [],
+      memberships: [], boundaries: [], visibility: [{ kind: 'declared', subject: 'alice', path }] }, []).accepted;
+    const widgets = [method('GetWidget')], teams = [...widgets, method('ListTeams')];
+    return [accepts(widgets, a), accepts(widgets, b), accepts(teams, b), accepts(widgets, w),
+      accepts([...widgets, { ...method('ListTeams'), authz: { handlerPolicy: 'teams' } }], b)];
+  }, [true, true, false, false, true]);
+  expect('[Disclosure] A direct permit names its scope only while it grants a key there', () => {
+    const on = (type, op) => [{ type: 'widgets.example/' + type, op }];
+    const selectors = on('Widget', 'get'), retired = on('Widget', 'inspectLegacy'), above = on('Company', 'get');
+    const readOnly = [{ scope: a, ceiling: [{ type: '*', cls: 'READ' }] }], writeOnly = [{ scope: a, ceiling: [{ type: '*', cls: 'UPDATE' }] }];
+    const named = (grant, ceilings = []) => {
+      const [rule] = M.rulesFromGrants([M.narrowGrant({ scope: b, effect: 'permit', ...grant }, ceilings)], K);
+      return M.storeCanName({ descriptor: I, resources: I.resources, roles: [], memberships: [], visibility: [], boundaries: [],
+        bindings: [{ ...rule, subject: 'alice', roles: [] }] }, 'alice', b);
+    };
+    return [named({ selectors }), named({ selectors, condition: 'owner' }), named({ selectors: retired }), named({ selectors: above }),
+      named({ selectors }, readOnly), named({ selectors }, writeOnly)];
+  }, [true, true, false, false, true, false]);
   expect('[Disclosure] Only an independent unconditional permit establishes API visibility', () => {
     const base = { descriptor: teamDescriptor, roles: [], bindings: [], memberships: [{ group: 'review', subject: 'alice' }],
       visibility: [{ kind: 'declared', subject: 'alice', path: a }], boundaries: [{ key: 'teams.get', pattern: P.team }] };
@@ -7807,6 +7879,50 @@ function checks(M) {
       {name:w, review_team:b}, {rows:[{name:w}]});
     return [result.status, result.error.metadata.permission, result.error.metadata.resource];
   }, ['PERMISSION_DENIED', 'teams.inspect', b.join('/')]);
+  {
+    const other = [...b, 'widgets', 'w2'], team = [...a, 'teams', 'Z'];
+    const permit = (key, pred) => ({ path: [], keys: [key], effect: 'permit', ...(pred && { pred }) });
+    const lists = FIXTURE.methods.filter(m => ['ListWidgets', 'ListTeams'].includes(m.name));
+    const custom = (name, requirements, request) => ({ name, authz: { requirements }, request: { name: { type: 'Widget' }, ...request } });
+    const model = M.interpret({ ...FIXTURE, methods: [...lists,
+      custom('CompareWidget', [need('READ', 'inspect', { targetField: 'name' }), need('READ', 'compare', { targetField: 'other' })], { other: { type: 'Widget' } }),
+      custom('ReviewWidget', [need('READ', 'inspect', { targetField: 'name' }), need('READ', 'review', { targetField: 'review_team' })], { review_team: { type: 'Team' } }),
+      custom('SurveyWidget', [need('READ', 'inspect', { targetField: 'name' }), need('READ', 'survey', { targetField: 'name', parentTarget: true })]),
+      custom('ArchiveWidget', [need('READ', 'compare', { targetField: 'other' }), need('READ', 'approve', { targetField: 'other', condition: 'urgent' }),
+        need('DELETE', 'archive', { targetField: 'name' })], { other: { type: 'Widget' }, urgent: true }),
+    ] });
+    const ask = (rpc, request, rows, ...rules) => {
+      const { status, error } = M.handleResourceRequest(rules, model, rpc, { name: w, ...request }, { rows });
+      return status === 'PERMISSION_DENIED' ? error.metadata.permission : status;
+    };
+    const inspect = permit('widgets.inspect'), mine = permit('widgets.compare', 'owner');
+    const row = (name, owner) => ({ name, predicates: [['owner', owner]] });
+    expect('[AIP-211] A missing row under a second field is NOT_FOUND only if the decision needed the row and the caller can list it', () => [
+      model.errors.length,
+      ask('CompareWidget', { other }, [row(w)], inspect, mine, permit('widgets.list')),
+      ask('CompareWidget', { other }, [row(w)], inspect, mine),
+      ask('CompareWidget', { other }, [row(w)], inspect, permit('widgets.list')),
+      ask('CompareWidget', { other }, [row(w), row(other, false)], inspect, mine, permit('widgets.list')),
+      ask('CompareWidget', { other }, [row(w), row(other, true)], inspect, mine),
+      // The first row fails, which is a denial, and rule 3 names the requirement on the other field.
+      ask('CompareWidget', { other }, [row(w, false)], permit('widgets.inspect', 'owner'), mine, permit('widgets.list')),
+    ], [0, 'NOT_FOUND', 'widgets.compare', 'widgets.compare', 'widgets.compare', 'OK', 'widgets.compare']);
+    expect('[AIP-211] The List that decides for a missing row is that of its own type', () => {
+      const review = permit('teams.review', 'owner'), survey = permit('widgets.survey', 'owner');
+      return ['teams.list', 'widgets.list'].flatMap(key => [
+        ask('ReviewWidget', { review_team: team }, [row(w)], inspect, review, permit(key)),
+        ask('SurveyWidget', {}, [row(w)], inspect, survey, permit(key))]);
+    }, ['NOT_FOUND', 'NOT_FOUND', 'teams.review', 'widgets.survey']);
+    expect('[Lookup] A custom method addresses the field of its first requirement, and its first unconditional permission there explains several matches', () => {
+      const method = model.methods.ArchiveWidget.requirements;
+      const alias = [...b, 'widgets', 'latest'], options = { isIndirect: p => p.at(-1) === 'latest', resolvePrefix: p => p.at(-1) === 'latest' ? other : p };
+      const every = [permit('widgets.compare'), permit('widgets.approve'), permit('widgets.archive'), permit('widgets.get')];
+      const twice = M.handleResourceRequest(every, model, 'ArchiveWidget', { name: w, other: alias }, { rows: [row(w), row(other), row(other)] }, options);
+      // The row of the addressed field is missing, and rule 3 names `archive` on the other field.
+      const absent = ask('ArchiveWidget', { other }, [row(w, false)], mine, permit('widgets.archive', 'owner'), permit('widgets.list'));
+      return [method.map(r => r.field), twice.status, twice.error.metadata, absent];
+    }, [['other', 'other', 'name'], 'PERMISSION_DENIED', { permission: 'widgets.compare', resource: [...b, 'widgets', 'latest'].join('/') }, 'widgets.archive']);
+  }
   expect('[AIP-211] The list key on the parent permits NOT_FOUND for an absent child', () => M.readStatus({ exists: false, target: 'INDETERMINATE', parentList: 'ALLOW' }), 'NOT_FOUND');
   expect('[AIP-211] Without it, absent and hidden children are indistinguishable', () => [M.readStatus({ exists: true, target: 'DENY' }), M.readStatus({ exists: false, target: 'INDETERMINATE', parentList: 'DENY' })], ['PERMISSION_DENIED', 'PERMISSION_DENIED']);
   expect('[AIP-133] A collision with a resource the caller cannot see returns PERMISSION_DENIED', () => M.createStatus({ authorized: true, nameTaken: true, getExisting: 'DENY', listParent: 'DENY' }), 'PERMISSION_DENIED');
@@ -8437,13 +8553,14 @@ function checks(M) {
       M.batchRequestStatus(rules, model, 'BatchCreateWidgets', { ...request, approved: true }),
       M.authorizeRequest(rules, model, 'BatchCreateWidgets', request).decision];
   }, ['PERMISSION_DENIED', 'OK', 'DENY']);
-  expect('[FieldGuard] Registration refuses an explicit, handler-managed or undeclared standard writer when writable guards cannot run', () => {
+  expect('[FieldGuard] Registration refuses a standard writer whose guards cannot run: every one without guard support, and a handler-managed or undeclared one with it', () => {
     const actual = FIXTURE.methods.find(m => m.name === 'UpdateWidget');
     return [{ requirements: [need('UPDATE', 'modify', { targetField: 'widget.name' })] }, { handlerPolicy: 'manage' }, null].map(authz => {
       const descriptor = { resources: FIXTURE.resources, methods: [{ ...actual, authz }] };
-      return M.interpret(descriptor, { rejectUnhandledFieldGuards: true }).errors.some(error => error.includes('Field Guards enforcement'));
+      return [{ rejectUnhandledFieldGuards: true }, { fieldGuards: true }, {}].map(server =>
+        M.interpret(descriptor, server).errors.some(error => error.includes('Field Guards enforcement')));
     });
-  }, [true, true, true]);
+  }, [[true, false, false], [true, true, false], [true, true, false]]);
   expect('[FieldGuard] Optional extension validates guard class/operation/output-only/recursive rules while Core ignores them', () => {
     const WF = FIXTURE.resources.Widget.fields;
     const cases = {

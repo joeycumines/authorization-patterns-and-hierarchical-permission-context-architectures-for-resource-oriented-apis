@@ -13,6 +13,8 @@ open Gives DescriptorSize
 abbrev Rpc := descriptor.schema.Rpc
 abbrev StandardRule := Service → Rpc → Str → Record → Ans descriptor.Method → Prop
 abbrev ExplicitRule := Service → Rpc → Str → Record → Bool → Ans descriptor.Method → Prop
+/-- What an RPC has to meet when a handler or the deployment decides it. -/
+abbrev ResidualRule := Service → Rpc → Ans Unit → Prop
 
 def Residual (path : Str) (rpc : Rpc) (d : descriptor.Disposition) (e : descriptor.MethodEffect) :
     Ans descriptor.Method → Prop :=
@@ -22,7 +24,7 @@ def Residual (path : Str) (rpc : Rpc) (d : descriptor.Disposition) (e : descript
 
 /-- `item_filter` and `partial_success` have no presence on the wire. Written
     with their default value they say what leaving them out says. -/
-def RpcOptions (standard : StandardRule) (explicit : ExplicitRule)
+def RpcOptions (standard : StandardRule) (explicit : ExplicitRule) (unguarded : ResidualRule)
     (svc : Service) (rpc : Rpc) (path : Str) (opts : Record) : Ans descriptor.Method → Prop :=
   Then (ClosedFields .Method opts) fun _ =>
   Then (Record.StringMeaning opts (tag 2)) fun handler =>
@@ -37,20 +39,26 @@ def RpcOptions (standard : StandardRule) (explicit : ExplicitRule)
     (Pick (Has opts (tag 2))
       (Pick (handler.bytes.val = [] ∨ Has opts (tag 3) ∨ filterFlag ∨ partialFlag)
         (Refuse .AmbiguousDeclaration)
-        (Residual path rpc (.HandlerPolicy handler) (if readOnly then .ReadOnly else .Unknown)))
+        (Then (unguarded svc rpc) fun _ =>
+          Residual path rpc (.HandlerPolicy handler) (if readOnly then .ReadOnly else .Unknown)))
       (Pick (Has opts (tag 3))
         (Pick (rpc.client_streaming = true) (Refuse .AmbiguousDeclaration) <|
           explicit svc rpc path opts (decide readOnly))
         (Refuse .AmbiguousDeclaration)))
 
-def RpcDecl (s : Schema) (standard : StandardRule) (explicit : ExplicitRule)
+def RpcDecl (s : Schema) (standard : StandardRule) (explicit : ExplicitRule) (unguarded : ResidualRule)
     (svc : Service) (required : Bool) (rpc : Rpc) : Ans descriptor.Method → Prop :=
   Within s svc.file fun f =>
   fun o => ∃ path, RpcPath svc.name rpc.name path ∧
   (Named s.extension_package pb%"MethodAuthz" fun payload =>
   Then (Annotation s f rpc.options (ascii "google.protobuf.MethodOptions") s.tags.method payload.bytes.val) fun
-    | none => Pick (required = true) (Refuse .MissingDeclaration) (Residual path rpc .Undeclared .Unknown)
-    | some opts => RpcOptions standard explicit svc rpc path opts) o
+    | none => Pick (required = true) (Refuse .MissingDeclaration) <|
+        Then (unguarded svc rpc) fun _ => Residual path rpc .Undeclared .Unknown
+    | some opts => RpcOptions standard explicit unguarded svc rpc path opts) o
+
+/-- The answer after a check that has passed. -/
+theorem after_check {P : Ans Unit → Prop} {Q : Ans α → Prop} {a} (h : Then P (fun _ => Q) (.Ok a)) : Q (.Ok a) := by
+  obtain ⟨_,_,h⟩ := Then.ok h; exact h
 
 private theorem residual_gives (path : Str) (rpc : Rpc) (d e) :
     Gives Eq (do let m ← descriptor.register.Method.residual path rpc d e; pure (.Ok m))
@@ -64,16 +72,17 @@ theorem rpc_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     (svc : Service) (member : svc ∈ s.services.val) (required : Bool)
     (paths : PathRoom svc) (rpc : Rpc) (localRpc : rpc ∈ svc.methods.val)
     (own available : Slice Resource) (logical : Option Str)
-    (standard : StandardRule) (explicit : ExplicitRule)
+    (standard : StandardRule) (explicit : ExplicitRule) (unguarded : ResidualRule)
     (std : ∀ path, RpcPath svc.name rpc.name path → ∀ opt, Fit opt →
       rpc.client_streaming ≠ true → rpc.server_streaming ≠ true →
       Gives Eq (descriptor.register.Schema.read_standard s svc rpc path opt own)
         (standard svc rpc path opt))
     (exp : ∀ path, RpcPath svc.name rpc.name path → ∀ opts, Fit opts → rpc.client_streaming ≠ true →
       ∀ free, Gives Eq (descriptor.register.Schema.read_declared s svc rpc path opts free own available logical)
-        (explicit svc rpc path opts free)) :
+        (explicit svc rpc path opts free))
+    (free : Gives Eq (descriptor.register.Schema.check_unguarded s svc rpc own) (unguarded svc rpc)) :
     Gives Eq (descriptor.register.Schema.method s svc rpc required own available logical)
-      (RpcDecl s standard explicit svc required rpc) := by
+      (RpcDecl s standard explicit unguarded svc required rpc) := by
   have here := List.getElem?_eq_getElem (linked.service_file svc member)
   obtain ⟨path,join,word⟩ := member_path svc.name rpc.name (paths rpc localRpc)
   have uniq (z) : RpcPath svc.name rpc.name z ↔ z = path :=
@@ -86,7 +95,7 @@ theorem rpc_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
   intro opt ann
   cases opt with
   | none =>
-    exact pick (fun _ => ret rfl) (fun _ => residual_gives _ _ _ _)
+    exact pick (fun _ => ret rfl) (fun _ => tries free (fun _ _ => residual_gives _ _ _ _) (by passes))
   | some opts =>
     have fit := annotation_fit ann
     obtain ⟨_, h1, stdFlag⟩ := Record.has_total opts (tag 1)
@@ -117,7 +126,7 @@ theorem rpc_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
         refine pick_iff reqFlag (fun _ => ret rfl) fun _ => ?_
         refine pick_iff filterFlag (fun _ => ret rfl) fun _ => ?_
         refine pick_iff bne_iff_ne (fun _ => ret rfl) fun _ => ?_
-        refine known (number_known _ _) ?_
+        refine tries free (fun _ _ => known (number_known _ _) ?_) (by passes)
         split <;> exact known rfl (residual_gives _ _ _ _)
       · intro _
         refine pick_iff reqFlag ?_ (fun _ => ret rfl)

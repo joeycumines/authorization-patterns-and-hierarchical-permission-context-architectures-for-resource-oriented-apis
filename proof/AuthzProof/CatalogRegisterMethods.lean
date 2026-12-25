@@ -3,35 +3,99 @@ public import AuthzProof.KeyReads
 public import AuthzProof.ImportCompleteness
 
 /-! §4.2. Every Search filter must name a declared read on that resource
-    type. §4.5. A guard must agree with **each** occurrence of its key.
+    type, and one that can target the items. §4.5. A guard must agree with **each** occurrence of its key.
     Neither check can infer a permission from the spelling alone. -/
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives CatalogRegisterMethodsKeys
 
-def ReadFilter (keys : Keys) (filter : descriptor.Permission) : Prop :=
-  ∃ k ∈ keys.val, k.permission.resource_type = filter.resource_type ∧
-    k.permission.operation = filter.operation ∧ k.permission.class = .Read
+/-- The key can target the names of the type: each of the type's patterns has one of the key's own patterns over it. -/
+def BindsItems (k : descriptor.Key) (r : Resource) : Prop :=
+  ∀ name ∈ r.patterns.val, ∃ bound ∈ k.patterns.val, Hierarchy.Overlaps bound name
+
+/-- The key of the read that the filter names. -/
+def FilterKey (filter : descriptor.Permission) (k : descriptor.Key) : Prop :=
+  k.permission.resource_type = filter.resource_type ∧ k.permission.operation = filter.operation ∧ k.permission.class = .Read
+
+def ReadFilter (rs : Vec Resource) (keys : Keys) (filter : descriptor.Permission) : Prop :=
+  ∃ r, Scan.First (fun r => r.resource_type = filter.resource_type) rs.val r ∧
+    ∃ k, Scan.First (FilterKey filter) keys.val k ∧ BindsItems k r
 
 theorem slice_at {v : Slice α} {i : Std.Usize} {x : α} (here : v.val[i.val]? = some x) :
     Slice.index_usize v i = .ok x := by
   obtain ⟨lt,eq⟩ := List.getElem?_eq_some_iff.mp here
   rw [Slice.index_usize_of_lt _ _ lt,eq]
 
-theorem filter_declared (keys : Keys) (filter : descriptor.Permission) :
-    ∃ b, descriptor.register.filter_declared keys filter = .ok b ∧ (b = true ↔ ReadFilter keys filter) := by
-  unfold ReadFilter
-  refine indexed_any keys (descriptor.register.filter_declared_loop.body keys filter) _
-    (fun i eq => ?_) (fun i j x lt here next => ?_)
-  · have stop : ¬ i < Slice.len keys := mt ShapeBound.below.mp (by omega)
-    simp [descriptor.register.filter_declared_loop.body,stop]
-  obtain ⟨b,test,iff⟩ := Primitives.access_class_eq_iff x.permission.class .Read
-  have more : i < Slice.len keys := ShapeBound.below.mpr lt
-  by_cases ty : x.permission.resource_type = filter.resource_type <;>
-    by_cases op : x.permission.operation = filter.operation <;> cases b <;>
-    simp [descriptor.register.filter_declared_loop.body,more,slice_at here,Lookup.equal,
-      advance_known i j next,ty,op,test,← iff]
+theorem find_type (available : Slice Resource) (id : Str) :
+    ∃ r, descriptor.register.find_resource available id = .ok r ∧
+      Scan.Lookup (fun r => r.resource_type = id) available.val r := by
+  refine Scan.lookup (descriptor.register.find_resource_loop.body id) _ rfl ?_ ?_ available.val
+  all_goals intro r rs test; simp [descriptor.register.find_resource_loop.body,Lookup.equal,test]
+
+private theorem binds_all (k : descriptor.Key) (r : Resource) :
+    ∃ b, descriptor.register.binds_all k.patterns r.patterns = .ok b ∧ (b = true ↔ BindsItems k r) := by
+  refine Scan.all (descriptor.register.binds_all_loop.body k.patterns) (fun q => ∃ p ∈ k.patterns.val, Hierarchy.Overlaps p q) rfl
+    (fun q qs => ?_) r.patterns.val
+  obtain ⟨b,run,iff⟩ := parent_duplicate q k.patterns
+  cases b with
+  | true => exact .inr ⟨iff.mp rfl,by simp [descriptor.register.binds_all_loop.body,run]⟩
+  | false => exact .inl ⟨fun h => Bool.false_ne_true (iff.mpr h),by simp [descriptor.register.binds_all_loop.body,run]⟩
+
+theorem filter_declared (rs : Vec Resource) (keys : Keys) (filter : descriptor.Permission) :
+    ∃ b, descriptor.register.filter_declared keys rs filter = .ok b ∧ (b = true ↔ ReadFilter rs keys filter) := by
+  obtain ⟨found,run,look⟩ := find_type rs filter.resource_type
+  unfold descriptor.register.filter_declared ReadFilter
+  simp only [run,bind_ok]
+  cases found with
+  | none => exact ⟨false,rfl,by simpa using fun r (h : Scan.First _ _ _) => (look r h.mem h.1).elim⟩
+  | some r =>
+  have only (P : Resource → Prop) : (∃ x, Scan.First (fun r => r.resource_type = filter.resource_type) rs.val x ∧ P x) ↔ P r :=
+    ⟨fun ⟨x,h,p⟩ => (Scan.First.unique h look) ▸ p,fun p => ⟨r,look,p⟩⟩
+  rw [only]
+  let body := descriptor.register.filter_declared_loop.body keys filter.resource_type filter.operation r
+  suffices aux : ∀ (xs : List descriptor.Key) (i : Std.Usize) (fuel : Nat),
+      i.val + xs.length = keys.val.length → keys.val.drop i.val = xs → xs.length < fuel →
+      ∃ b, iterate body fuel i = .ok b ∧ (b = true ↔ ∃ k, Scan.First (FilterKey filter) xs k ∧ BindsItems k r) from
+    aux _ ⟨0,by decide⟩ _ (Nat.zero_add _) rfl keys.bound
+  intro xs
+  induction xs with
+  | nil =>
+    intro i fuel len _ budget
+    have stop : ¬ i < Slice.len keys := mt ShapeBound.below.mp (by simp at len;omega)
+    cases fuel with
+    | zero => omega
+    | succ n =>
+      exact ⟨false,iterate_done (by simp [body,descriptor.register.filter_declared_loop.body,stop]),
+        by simpa using fun k (h : Scan.First _ _ _) => absurd h.mem (by simp)⟩
+  | cons x xs ih =>
+    intro i fuel len drop budget
+    rw [List.length_cons] at len budget
+    have lt : i.val < keys.val.length := by omega
+    have more : i < Slice.len keys := ShapeBound.below.mpr lt
+    rw [List.drop_eq_getElem_cons lt,List.cons.injEq] at drop
+    have here : keys.val[i.val]? = some x := by rw [List.getElem?_eq_getElem lt,drop.1]
+    cases fuel with
+    | zero => omega
+    | succ n =>
+      obtain ⟨c,test,iff⟩ := Primitives.access_class_eq_iff x.permission.class .Read
+      by_cases hit : FilterKey filter x
+      · obtain ⟨b,all,means⟩ := binds_all x r
+        have read : c = true := iff.mpr hit.2.2
+        refine ⟨b,iterate_done (by simp [body,descriptor.register.filter_declared_loop.body,more,slice_at here,Lookup.equal,hit.1,hit.2.1,test,read,all]),
+          means.trans ⟨fun h => ⟨x,Scan.First.cons.mpr (.inl ⟨rfl,hit⟩),h⟩,fun ⟨k,first,h⟩ => ?_⟩⟩
+        rwa [Scan.First.unique first (Scan.First.cons.mpr (.inl ⟨rfl,hit⟩))] at h
+      let j : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt lt keys.bound⟩
+      obtain ⟨b,rest,means⟩ := ih j n (by dsimp [j];omega) drop.2 (by omega)
+      have step : body i = .ok (.cont j) := by
+        by_cases ty : x.permission.resource_type = filter.resource_type
+        · by_cases op : x.permission.operation = filter.operation
+          · have other : c = false := Bool.eq_false_iff.mpr fun yes => hit ⟨ty,op,iff.mp yes⟩
+            simp [body,descriptor.register.filter_declared_loop.body,more,slice_at here,Lookup.equal,ty,op,test,other,advance_known i j rfl]
+          · simp [body,descriptor.register.filter_declared_loop.body,more,slice_at here,Lookup.equal,ty,op,advance_known i j rfl]
+        · simp [body,descriptor.register.filter_declared_loop.body,more,slice_at here,Lookup.equal,ty,advance_known i j rfl]
+      exact ⟨b,(iterate_step step).trans rest,means.trans ⟨fun ⟨k,first,h⟩ => ⟨k,Scan.First.cons.mpr (.inr ⟨hit,first⟩),h⟩,
+        fun ⟨k,first,h⟩ => ⟨k,((Scan.First.cons.mp first).resolve_left fun h => hit h.2).2,h⟩⟩⟩
 
 def Checked (P : Prop) (error : descriptor.RegistrationError) : Ans Unit → Prop :=
   Pick P (Ok ()) (Refuse error)
@@ -81,14 +145,14 @@ private theorem checked {α : Type} {P : α → Prop} {error : descriptor.Regist
                      · contradiction
                      · cases eq; rfl
 
-def FiltersValid (ms : MethodList) (keys : Keys) : Prop :=
-  ∀ m ∈ ms.val, ∀ f, m.item_filter = some f → ReadFilter keys f
+def FiltersValid (rs : Vec Resource) (ms : MethodList) (keys : Keys) : Prop :=
+  ∀ m ∈ ms.val, ∀ f, m.item_filter = some f → ReadFilter rs keys f
 
-theorem filters_give (ms : MethodList) (keys : Keys) :
-    Gives Eq (descriptor.register.validate_item_filters ms keys)
-      (Checked (FiltersValid ms keys) .InvalidReference) := by
+theorem filters_give (rs : Vec Resource) (ms : MethodList) (keys : Keys) :
+    Gives Eq (descriptor.register.validate_item_filters ms keys rs)
+      (Checked (FiltersValid rs ms keys) .InvalidReference) := by
   unfold FiltersValid
-  refine checked (body := descriptor.register.validate_item_filters_loop.body ms keys)
+  refine checked (body := descriptor.register.validate_item_filters_loop.body ms keys rs)
     ms (fun i eq => ?_) (fun i j m lt here inc => ?_)
   · have stop : ¬ i < Slice.len ms := mt ShapeBound.below.mp (by omega)
     simp [descriptor.register.validate_item_filters_loop.body,stop]
@@ -98,7 +162,7 @@ theorem filters_give (ms : MethodList) (keys : Keys) :
   cases m.item_filter with
   | none => simp
   | some f =>
-    obtain ⟨b,run,test⟩ := filter_declared keys f
+    obtain ⟨b,run,test⟩ := filter_declared rs keys f
     cases b <;> simp [run,← test]
 
 def AgreesWith (guard p : descriptor.Permission) : Prop :=

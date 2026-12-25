@@ -20,8 +20,8 @@ const _: () = {
     check::<Name>(48, 8);
     check::<(String, bool)>(32, 8);
     check::<(String, i32)>(32, 8);
-    check::<Evaluation>(232, 8);
-    check::<(Evaluation, Fault)>(240, 8);
+    check::<Evaluation>(208, 8);
+    check::<(Evaluation, Fault)>(216, 8);
     check::<Status>(120, 8);
     check::<(usize, Status)>(128, 8);
 };

@@ -2,10 +2,10 @@ module
 public import AuthzProof.CreatingMethods
 public import AuthzProof.CatalogFacts
 
-/-! §4.5. **No standard writer is served without its guards.** Take any method that a catalog holds and that declares its permissions. If its
-    name, request and response make it a standard writer of a resource that its own package declares, then either no writable path of that
-    resource reaches a guard, or the method writes that resource and knows every guard on it. Declaring the permissions one by one changes
-    nothing, and neither does taking the method from another service. -/
+/-! §4.5. **No standard writer is served without its guards.** Take any method that a catalog serves. If its name, request and response
+    make it a standard writer of a resource that its own package declares, then either no writable path of that resource reaches a guard,
+    or the method writes that resource and knows every guard on it. Declaring the permissions one by one changes nothing. Neither does
+    leaving the method to a handler or undeclared, or taking it from another service. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -28,12 +28,16 @@ def Guards (s : Schema) (input : Message) (d : descriptor.Method) (r : Resource)
 def Watches (s : Schema) (package : Str) (rpc : Rpc) (input output : Message) (d : descriptor.Method) : Prop :=
   StandardRequest package rpc → ∀ r op, DeclaredIn s package r → Fits package rpc output r op → WritesFields op → HasGuard s r (.Ok false) ∨ Guards s input d r
 
+/-- The schema has the RPC's request and response messages. -/
+def Typed (s : Schema) (rpc : Rpc) (input output : Message) : Prop :=
+  Scan.Lookup (fun m : Message => m.name = rpc.input) s.messages.val (some input) ∧
+    Scan.Lookup (fun m : Message => m.name = rpc.output) s.messages.val (some output)
+
 /-- The method comes from this RPC, and watches what it writes. -/
 def Watched (s : Schema) (d : descriptor.Method) : Prop :=
-  d.disposition = .Requirements → ∃ svc ∈ s.services.val, ∃ rpc ∈ svc.methods.val, ∃ f input output,
-    s.files.val[svc.file.val]? = some f ∧ RpcPath svc.name rpc.name d.rpc ∧
-    Scan.Lookup (fun m : Message => m.name = rpc.input) s.messages.val (some input) ∧ Scan.Lookup (fun m : Message => m.name = rpc.output) s.messages.val (some output) ∧
-    Watches s f.package rpc input output d
+  ∃ svc ∈ s.services.val, ∃ rpc ∈ svc.methods.val, ∃ f, s.files.val[svc.file.val]? = some f ∧ RpcPath svc.name rpc.name d.rpc ∧
+    (d.disposition = .Requirements → ∃ input output, Typed s rpc input output) ∧
+    ∀ input output, Typed s rpc input output → Watches s f.package rpc input output d
 
 theorem option_one {s : Schema} (linked : Ready s) {m : Message} {f a b} (here : s.files.val[m.file.val]? = some f) (x : ResourceOption s m f a)
     (y : ResourceOption s m f b) : a = b := by
@@ -200,7 +204,7 @@ theorem imported_has {s package rpc roster rs r op} (linked : Ready s) (own : �
 
 /-- What a writer addresses is of the resource's type. -/
 theorem addressed_type {s input r op a} (h : AddressRule s input r op (.Ok a)) (writes : WritesFields op) : a.resource_type = r.resource_type ∧ a.operation = op := by
-  have item {ps} (h : CreateItem r ps (.Ok a)) : a.resource_type = r.resource_type ∧ a.operation = .BatchCreate := by
+  have item {ps named} (h : CreateItem r ps named (.Ok a)) : a.resource_type = r.resource_type ∧ a.operation = .BatchCreate := by
     rcases h with ⟨_, e⟩ | ⟨_, e⟩ <;> cases e <;> exact ⟨rfl, rfl⟩
   unfold AddressRule at h
   rcases writes with rfl | rfl | rfl | rfl <;> dsimp only at h
@@ -330,9 +334,103 @@ theorem explicit_watched {s available api svc rpc own path opts free m f} (here 
   obtain ⟨_, _, read⟩ := Then.ok read
   exact attached rfl read
 
-/-- §4.5. Every method that declares its permissions knows the guards of every resource it writes as a standard method. -/
+/-- What is known of the two messages holds of whichever the schema has. -/
+theorem Typed.one {s rpc a b c d} (h : Typed s rpc a b) (k : Typed s rpc c d) : a = c ∧ b = d :=
+  ⟨Option.some.inj (h.1.unique k.1),Option.some.inj (h.2.unique k.2)⟩
+
+theorem local_watched {s available api svc required f mine rpc m} (ready : Ready s) (hs : svc ∈ s.services.val)
+    (here : s.files.val[svc.file.val]? = some f) (loc : LocalResources s f.package (.Ok mine)) (hr : rpc ∈ svc.methods.val)
+    (read : RpcMeaning s (MethodReaders s available api) svc required mine rpc (.Ok m)) : Watched s m := by
+  obtain ⟨g, there, path, named, _, _, read⟩ := read
+  cases there.symm.trans here
+  have done (h : Resolved s f.package rpc path mine.val m) : Watched s m := by
+    obtain ⟨rfl, input, output, a, b, law⟩ := h
+    refine ⟨svc, hs, rpc, hr, f, here, named, fun _ => ⟨input, output, a, b⟩, fun i o t std r op inside fit w => ?_⟩
+    obtain ⟨rfl, rfl⟩ := t.one ⟨a, b⟩
+    exact law std r op (local_has ready loc inside) fit w
+  have left {d e} (ne : d ≠ .Requirements) (h : Then (Unguarded s svc rpc mine) (fun _ => Residual path rpc d e) (.Ok m)) : Watched s m := by
+    obtain ⟨_, checked, eq⟩ := Then.ok h
+    cases eq
+    exact ⟨svc, hs, rpc, hr, f, here, named, fun yes => (ne yes).elim, fun _ _ t std _ _ inside fit w =>
+      .inl (checked.free here std t.2 (local_has ready loc inside) fit w)⟩
+  obtain ⟨opt, _, read⟩ := Then.ok read
+  cases opt with
+  | none =>
+    rcases read with ⟨_, bad⟩ | ⟨_, h⟩
+    · cases bad
+    · refine left ?_ h; nofun
+  | some _ =>
+    obtain ⟨_, _, read⟩ := Then.ok read
+    obtain ⟨_, _, read⟩ := Then.ok read
+    obtain ⟨_, _, read⟩ := Then.ok read
+    rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, read⟩
+    · cases bad
+    · obtain ⟨_, _, read⟩ := Then.ok read
+      obtain ⟨_, _, _, there, standard⟩ := Then.ok read
+      cases there.symm.trans here
+      exact done (standard_watched here standard)
+    rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, h⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, bad⟩⟩
+    · cases bad
+    · refine left ?_ h; nofun
+    · cases bad
+    · exact done (explicit_watched here read)
+    · cases bad
+
+theorem imported_watched {p own available advisory entry m} (ready : Ready p.schema)
+    (known : ∀ q ∈ own.val, ∃ package, DeclaredIn p.schema package q)
+    (read : ImportedMethod p.schema (ReadImportsWith MethodReaders p own available) advisory entry (.Ok m))
+    (needs : m.disposition ≠ .Unimplemented) (declared : advisory = true → m.disposition ≠ .Undeclared) : Watched p.schema m := by
+  obtain ⟨⟨name, member⟩, split_, found, look, read⟩ := Then.ok read
+  match found with
+  | none => cases read
+  | some svc =>
+  obtain ⟨_ | rpc, lookup, read⟩ := read
+  · cases read
+  rcases read with ⟨_, e⟩ | ⟨_, read⟩
+  · cases e; exact (needs rfl).elim
+  obtain ⟨out, read, eq⟩ := read
+  cases out
+  case Err =>
+    cases advisory <;> cases eq
+    exact (declared rfl rfl).elim
+  cases eq
+  unfold ImportedDeclaration at read
+  cases authz : entry.authz <;> rw [authz] at read
+  · cases read
+  have hs : svc ∈ p.schema.services.val := Scan.First.mem (P := fun svc : Service => svc.name = name) look
+  have hr : rpc ∈ svc.methods.val := Scan.First.mem (P := fun rpc : Rpc => rpc.name = member) lookup
+  have same : svc.name = name := look.1
+  have rest : rpc.name = member := lookup.1
+  have path : RpcPath svc.name rpc.name entry.method := by rw [same, rest]; exact split_.1
+  obtain ⟨_, _, ⟨_, bad⟩ | ⟨_, read⟩⟩ := Then.ok read
+  · cases bad
+  obtain ⟨_, _, read⟩ := Then.ok read
+  obtain ⟨_, _, read⟩ := Then.ok read
+  rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, h⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, bad⟩⟩
+  · cases bad
+  · obtain ⟨_, checked, eq⟩ := Then.ok h
+    cases eq
+    obtain ⟨f, here, checked⟩ := checked
+    obtain ⟨_, taken, checked⟩ := Then.ok checked
+    refine ⟨svc, hs, rpc, hr, f, here, path, nofun, fun _ _ t std r op inside fit w => .inl ?_⟩
+    rcases imported_has ready known taken inside fit.1 w with free | mem
+    · exact free
+    · exact checked.free here std t.2 mem fit w
+  · cases bad
+  · obtain ⟨f, here, read⟩ := read
+    obtain ⟨_, taken, read⟩ := Then.ok read
+    obtain ⟨named, input, output, a, b, law⟩ := explicit_watched here read
+    refine ⟨svc, hs, rpc, hr, f, here, by rw [named]; exact path, fun _ => ⟨input, output, a, b⟩, fun i o t std r op inside fit w => ?_⟩
+    obtain ⟨rfl, rfl⟩ := t.one ⟨a, b⟩
+    rcases imported_has ready known taken inside fit.1 w with free | mem
+    · exact .inl free
+    · exact law std r op mem fit w
+  · cases bad
+
+/-- §4.5. Every method that is served knows the guards of every resource it writes as a standard method. A catalog that only advises
+    keeps an RPC whose declaration it cannot read as undeclared, so there the undeclared ones are left out. -/
 theorem catalog_watched {bytes service tags advisory lite c} (h : CatalogMeaning MethodReaders bytes service tags advisory lite (.Ok c)) :
-    ∀ d ∈ c.methods.val, Watched c.schema d := by
+    ∀ d ∈ c.methods.val, d.disposition ≠ .Unimplemented → (advisory = true → d.disposition ≠ .Undeclared) → Watched c.schema d := by
   have ready : Ready c.schema := (catalog_facts h).2.2.2.schema.linked
   obtain ⟨⟨p, own, available, methods⟩, interpret, final⟩ := Then.ok h
   obtain ⟨⟨_, ms, _, _⟩, guarded, interpret⟩ := Then.ok interpret
@@ -349,71 +447,9 @@ theorem catalog_watched {bytes service tags advisory lite c} (h : CatalogMeaning
   case inr => cases bad
   cases eq
   have ready : Ready p.schema := ready
-  refine all_methods_prop localRead resolved (fun _ _ => nofun) (fun svc hs _ f here mine loc rpc hr m read needs => ?_) (fun entry _ m read needs => ?_)
-  · obtain ⟨g, there, path, named, _, _, read⟩ := read
-    cases there.symm.trans here
-    have done (h : Resolved p.schema f.package rpc path mine.val m) : ∃ svc ∈ p.schema.services.val, ∃ rpc ∈ svc.methods.val, ∃ f input output,
-        p.schema.files.val[svc.file.val]? = some f ∧ RpcPath svc.name rpc.name m.rpc ∧
-        Scan.Lookup (fun m : Message => m.name = rpc.input) p.schema.messages.val (some input) ∧ Scan.Lookup (fun m : Message => m.name = rpc.output) p.schema.messages.val (some output) ∧
-        Watches p.schema f.package rpc input output m := by
-      obtain ⟨rfl, input, output, a, b, law⟩ := h
-      exact ⟨svc, hs, rpc, hr, f, input, output, here, named, a, b, fun std r op inside fit w => law std r op (local_has ready loc inside) fit w⟩
-    obtain ⟨opt, _, read⟩ := Then.ok read
-    cases opt with
-    | none =>
-      rcases read with ⟨_, bad⟩ | ⟨_, e⟩
-      · cases bad
-      · cases e; cases needs
-    | some _ =>
-      obtain ⟨_, _, read⟩ := Then.ok read
-      obtain ⟨_, _, read⟩ := Then.ok read
-      obtain ⟨_, _, read⟩ := Then.ok read
-      rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, read⟩
-      · cases bad
-      · obtain ⟨_, _, read⟩ := Then.ok read
-        obtain ⟨_, _, _, there, standard⟩ := Then.ok read
-        cases there.symm.trans here
-        exact done (standard_watched here standard)
-      rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, e⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, bad⟩⟩
-      · cases bad
-      · cases e; cases needs
-      · cases bad
-      · exact done (explicit_watched here read)
-      · cases bad
-  · obtain ⟨⟨name, member⟩, split_, found, look, read⟩ := Then.ok read
-    match found with
-    | none => cases read
-    | some svc =>
-    obtain ⟨_ | rpc, lookup, read⟩ := read
-    · cases read
-    rcases read with ⟨_, e⟩ | ⟨_, read⟩
-    · cases e; cases needs
-    obtain ⟨out, read, eq⟩ := read
-    cases out
-    case Err => cases advisory <;> cases eq; cases needs
-    cases eq
-    unfold ImportedDeclaration at read
-    cases authz : entry.authz <;> rw [authz] at read
-    · cases read
-    obtain ⟨_, _, ⟨_, bad⟩ | ⟨_, read⟩⟩ := Then.ok read
-    · cases bad
-    obtain ⟨_, _, read⟩ := Then.ok read
-    obtain ⟨_, _, read⟩ := Then.ok read
-    rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, e⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, bad⟩⟩
-    · cases bad
-    · cases e; cases needs
-    · cases bad
-    · obtain ⟨f, here, read⟩ := read
-      obtain ⟨_, taken, read⟩ := Then.ok read
-      obtain ⟨named, input, output, a, b, law⟩ := explicit_watched here read
-      have same : svc.name = name := look.1
-      have rest : rpc.name = member := lookup.1
-      refine ⟨svc, Scan.First.mem (P := fun svc : Service => svc.name = name) look, rpc, Scan.First.mem (P := fun rpc : Rpc => rpc.name = member) lookup, f, input, output, here, ?_, a, b, fun std r op mine fit w => ?_⟩
-      · rw [named, same, rest]; exact split_.1
-      · rcases imported_has ready (roster_declared (member_sources loc members) combined) taken mine fit.1 w with free | mem
-        · exact .inl free
-        · exact law std r op mem fit w
-    · cases bad
+  exact all_methods (fun adv _ _ _ known => (known adv rfl).elim) localRead resolved
+    (fun _ hs _ _ here _ loc _ hr _ read _ _ => local_watched ready hs here loc hr read)
+    (fun _ _ _ read => imported_watched ready (roster_declared (member_sources loc members) combined) read)
 
 #print axioms catalog_watched
 end AuthzProof.SchemaRules

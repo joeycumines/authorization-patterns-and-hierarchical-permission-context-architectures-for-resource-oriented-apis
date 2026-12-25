@@ -246,7 +246,7 @@ theorem Creates.bare {m : descriptor.Method} (h : m.address = none) : Creates m 
 theorem creating_shape {s input r op a} (h : AddressRule s input r op (.Ok a)) (creates : a.operation = .Create ∨ a.operation = .BatchCreate) :
     a.resource_type = r.resource_type ∧ a.binding.wildcard_variables.val = [] ∧
       (a.binding.per_item = true → a.binding.target = .Root ∨ a.binding.target = .Parent pb%"requests[].parent") := by
-  have item {ps} (h : CreateItem r ps (.Ok a)) : a.resource_type = r.resource_type ∧ a.binding.wildcard_variables.val = [] ∧
+  have item {ps named} (h : CreateItem r ps named (.Ok a)) : a.resource_type = r.resource_type ∧ a.binding.wildcard_variables.val = [] ∧
       (a.binding.per_item = true → a.binding.target = .Root ∨ a.binding.target = .Parent pb%"requests[].parent") := by
     rcases h with ⟨_, e⟩ | ⟨_, e⟩ <;> cases e
     · exact ⟨rfl, rfl, fun _ => .inl rfl⟩
@@ -454,7 +454,7 @@ theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning
   case inr => cases bad
   cases eq
   have types : ∀ r ∈ own.val, ResourceType r.resource_type := combined_resources_all declared_type (member_sources loc members) combined
-  have all : ∀ d ∈ methods.val, Creates d := all_methods_prop localRead resolved (fun _ _ => .bare rfl)
+  have all : ∀ d ∈ methods.val, Creates d := all_methods (fun _ _ _ => .bare rfl) localRead resolved
     (fun _ _ _ _ _ _ loc _ _ _ read => by
       obtain ⟨_, _, _, _, _, _, read⟩ := read
       obtain ⟨opt, _, read⟩ := Then.ok read
@@ -462,7 +462,7 @@ theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning
       | none =>
         rcases read with ⟨_, bad⟩ | ⟨_, done⟩
         · cases bad
-        · cases done; exact .bare rfl
+        · cases after_check done; exact .bare rfl
       | some _ =>
         obtain ⟨_, _, read⟩ := Then.ok read
         obtain ⟨_, _, read⟩ := Then.ok read
@@ -474,7 +474,7 @@ theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning
           exact standard_creates (local_resources_all declared_type loc) standard
         rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, bad⟩⟩
         · cases bad
-        · cases done; exact .bare rfl
+        · cases after_check done; exact .bare rfl
         · cases bad
         · exact explicit_creates (local_resources_all declared_type loc) done
         · cases bad)
@@ -498,7 +498,7 @@ theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning
       obtain ⟨_, _, read⟩ := Then.ok read
       rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, bad⟩⟩
       · cases bad
-      · cases done; exact .bare rfl
+      · cases after_check done; exact .bare rfl
       · cases bad
       · obtain ⟨_, _, done⟩ := done
         obtain ⟨_, roster, done⟩ := Then.ok done

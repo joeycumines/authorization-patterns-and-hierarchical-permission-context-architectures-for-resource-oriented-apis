@@ -705,16 +705,34 @@ fn bulk_and_collision_obligations_expose_demands_for_conditional_and_fallible_ru
     let wildcard_search_bytes = desc::build_service(
         "SearchWidgets",
         concat(&[
-            desc::requirements(&[desc::requirement(
-                1,
-                "search",
-                Some("parent"),
-                None,
-                &[desc::str_field(8, "team")],
-            )]),
-            desc::item_filter("search"),
+            desc::requirements(&[
+                desc::requirement(
+                    1,
+                    "search",
+                    Some("parent"),
+                    None,
+                    &[desc::str_field(8, "team")],
+                ),
+                desc::requirement(
+                    1,
+                    "get",
+                    Some("sample"),
+                    None,
+                    &[desc::str_field(6, "with_sample")],
+                ),
+            ]),
+            desc::item_filter("get"),
         ]),
-        &[desc::parent_request_field()],
+        &[
+            desc::parent_request_field(),
+            desc::field_def(
+                "sample",
+                2,
+                9,
+                &[desc::rec(8, &desc::resource_reference(TYPE))],
+            ),
+            desc::field_def("with_sample", 3, 8, &[]),
+        ],
         "SearchWidgetsResponse",
         &[wildcard_search_response],
         &[],

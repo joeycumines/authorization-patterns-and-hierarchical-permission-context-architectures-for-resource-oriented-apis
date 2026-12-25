@@ -95,7 +95,7 @@ theorem local_method_stated {s available api svc required own rpc m}
   | none =>
     rcases read with ⟨_,bad⟩ | ⟨_,done⟩
     · cases bad
-    exact residual done nofun
+    exact residual (after_check done) nofun
   | some opts =>
     obtain ⟨_,_,read⟩ := Then.ok read
     obtain ⟨_,_,read⟩ := Then.ok read
@@ -107,7 +107,7 @@ theorem local_method_stated {s available api svc required own rpc m}
       exact standard_stated standard
     rcases read with ⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,bad⟩⟩
     · cases bad
-    · exact residual done nofun
+    · exact residual (after_check done) nofun
     · cases bad
     · exact explicit_stated done
     · cases bad
@@ -137,7 +137,7 @@ theorem imported_method_stated {p own available advisory e m}
   obtain ⟨_,_,read⟩ := Then.ok read
   rcases read with ⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,bad⟩⟩
   · cases bad
-  · cases done; exact nofun
+  · cases after_check done; exact nofun
   · cases bad
   · obtain ⟨_,_,done⟩ := done
     obtain ⟨_,_,done⟩ := Then.ok done

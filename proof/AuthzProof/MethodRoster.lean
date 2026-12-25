@@ -57,10 +57,12 @@ roster and what the RPC's own package adds to it, whereas explicit local
 shape detection uses the local package. -/
 abbrev ReaderFamily := Schema → Vec Resource → Option Str → Readers
 
-def ReadImportsWith (family : ReaderFamily) (p : Selection) (own available : Vec Resource) : ExplicitRule :=
-  fun svc rpc path opts free => Within p.schema svc.file fun f =>
+def ReadImportsWith (family : ReaderFamily) (p : Selection) (own available : Vec Resource) : ImportRules where
+  explicit svc rpc path opts free := Within p.schema svc.file fun f =>
     Then (ImportResources p.schema f.package rpc own) fun rs => DeclaredMethod
       ((family p.schema available p.logical).explicit svc rpc rs) p.schema rpc path opts free
+  unguarded svc rpc := Within p.schema svc.file fun f =>
+    Then (ImportResources p.schema f.package rpc own) ((family p.schema available p.logical).unguarded svc rpc)
 
 def Served (p : Selection) (methods : MethodList) : Ans MethodList → Prop :=
   Pick (p.logical = none) (Pick (Pure methods.val) (Ok methods) (Refuse .InvalidServiceName))

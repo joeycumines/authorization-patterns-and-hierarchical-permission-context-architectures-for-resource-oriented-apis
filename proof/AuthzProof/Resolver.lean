@@ -69,12 +69,12 @@ theorem Origins.distinct {p caller sources} (h : Origins p caller sources) :
   exact List.nodup_range'
 
 /-- Privacy changes the disclosure of rule keys, not their applicability.
-    Compare with the expansion before adding its subject-specific marks. -/
-def unmarked (r : policy.Rule) := {r with hidden := alloc.vec.Vec.new _}
+    Compare with the expansion before it is marked for its subject. -/
+def unmarked (r : policy.Rule) := {r with hidden := false}
 
 private theorem restore {p g cred keys id r} (h : Expanded p g cred keys id r) (marks) :
     unmarked {r with hidden := marks} = r := by
-  have empty : alloc.vec.Vec.new Str = r.hidden := Slice.val_inj h.1.2.2.2.2.1.symm
+  have empty : false = r.hidden := h.1.2.2.2.2.1.symm
   unfold unmarked
   rw [empty]
 

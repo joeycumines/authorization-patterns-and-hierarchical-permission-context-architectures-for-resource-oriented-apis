@@ -3,7 +3,7 @@ public import AuthzProof.GrantCheck
 
 /-! §3.6. Policy writes check every affected subject. A hidden rule
     must be unconditional, infallible and covered by a declared boundary
-    for each key it hides. The test applies to the expanded domain. -/
+    for each of its keys. The test applies to the expanded domain. -/
 @[expose] public section
 open Aeneas.Bounded authz policy.document
 namespace AuthzProof.Grants
@@ -30,37 +30,46 @@ theorem all_checked {α : Type}
     exact ret rfl
 
 def Disclosable (p : Policy) (g : policy.Grant) (unnameable : Prop) (direct : Bool) (key : Str) :=
-  (g.private = true ∨ Crosses p key g.scope ∨ unnameable) →
+  (g.private = true ∨ unnameable) →
   direct = false ∧ (g.predicate = none ∧ g.may_error = false) ∧ MayBePrivate p key g.scope
 
 def Privacy (p : Policy) (keys : Keys) (g : policy.Grant) (unnameable : Prop) (direct : Bool) :=
   Check (∀ key ∈ keys.val, Disclosable p g unnameable direct key) .InvalidPrivacy
 
 private theorem privacy_loop (p : Policy) (keys : Keys) (g : policy.Grant) (u direct flag : Bool)
-    (conditional : flag = false ↔ g.predicate = none ∧ g.may_error = false) :
-    Gives Eq (policy.expand.Policy.check_grant_privacy_loop ⟨keys.val⟩ p g.scope g.private u direct flag)
+    (conditional : flag = false ↔ g.predicate = none ∧ g.may_error = false)
+    (secret : g.private = true ∨ u = true) :
+    Gives Eq (policy.expand.Policy.check_grant_privacy_loop ⟨keys.val⟩ p g.scope direct flag)
       (Privacy p keys g (u = true) direct) := by
-  refine all_checked (policy.expand.Policy.check_grant_privacy_loop.body p g.scope g.private u direct flag)
+  refine all_checked (policy.expand.Policy.check_grant_privacy_loop.body p g.scope direct flag)
     (Disclosable p g (u = true) direct) _ keys.val rfl ?_
   intro key _ rest
-  obtain ⟨a,call,below⟩ := crosses p key g.scope
   obtain ⟨b,test,scope⟩ := capable p key g.scope
   simp only [Disclosable,policy.expand.Policy.check_grant_privacy_loop.body,
-    core.slice.iter.IteratorSliceIter.next_cons,bind_ok,call,test,← below,← scope,← conditional]
-  cases g.private <;> cases a <;> cases u <;> cases direct <;> cases flag <;> cases b <;> simp
+    core.slice.iter.IteratorSliceIter.next_cons,bind_ok,test,← scope,← conditional,secret,true_implies]
+  cases direct <;> cases flag <;> cases b <;> simp
 
 theorem grant_privacy (p : Policy) (keys : Keys) (g : policy.Grant) (u direct : Bool)
     {claim : Prop} (iff : u = true ↔ claim) :
     Gives Eq (policy.expand.Policy.check_grant_privacy p keys g u direct)
       (Privacy p keys g claim direct) := by
   rw [← iff]
+  by_cases secret : g.private = true ∨ u = true
+  case neg =>
+    have all : ∀ key ∈ keys.val, Disclosable p g (u = true) direct key := fun _ _ yes => absurd yes secret
+    have run : policy.expand.Policy.check_grant_privacy p keys g u direct = .ok (.Ok ()) := by
+      rw [not_or,Bool.not_eq_true,Bool.not_eq_true] at secret
+      simp [policy.expand.Policy.check_grant_privacy,secret.1,secret.2]
+    rw [run,Privacy,Check,pick_true all]
+    exact ret rfl
   let flag := core.option.Option.is_some g.predicate || g.may_error
   have conditional : flag = false ↔ g.predicate = none ∧ g.may_error = false := by
     unfold flag;cases g.predicate <;> simp [core.option.Option.is_some]
-  have scan := privacy_loop p keys g u direct flag conditional
+  have scan := privacy_loop p keys g u direct flag conditional secret
   unfold policy.expand.Policy.check_grant_privacy
-  cases pred : g.predicate <;> simp only [flag,pred,core.option.Option.is_some,Option.isSome_none,
-    Option.isSome_some,Bool.false_or,Bool.true_or] at scan ⊢ <;> exact scan
+  cases mark : g.private <;> cases u <;> cases pred : g.predicate <;>
+    simp only [mark,flag,pred,core.option.Option.is_some,Option.isSome_none,Option.isSome_some,Bool.false_or,
+      Bool.true_or,Bool.false_eq_true,or_false] at secret scan ⊢ <;> exact scan
 
 def Unseen (p : Policy) (c : descriptor.Catalog) (group : Str) (n : name.Name) :=
   ∃ l ∈ p.memberships.val, l.group = group ∧ ¬ Nameable p c l.subject n

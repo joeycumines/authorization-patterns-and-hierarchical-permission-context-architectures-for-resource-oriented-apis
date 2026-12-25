@@ -209,21 +209,30 @@ theorem readers_complete (bytes : Slice Std.U8) (tags advisory lite) :
     have sizes := combined_sizes (member_sources selected ready.members) ready.combined
     have all := available_sizes ready.linked sizes ready.references
     have room : ApiRoom p.logical := api_short selected api
-    refine ⟨⟨?_,?_⟩,?_⟩
+    have roomy : own.val.length + p.schema.messages.val.length < UScalarTy.Usize.size := by
+      have few := Nat.le_trans ready.count inputs.linked.wide.services
+      have roster := combined_limit (fun m h => (ready.entries m h).1) ready.combined
+      have wide := inputs.linked.wide.messages
+      have big : 2048 * 1099511627776 + 1099511627776 < UScalarTy.Usize.size := by decide
+      omega
+    refine ⟨⟨?_,?_,?_⟩,fun entry _ => ⟨?_,?_⟩⟩
     · intro svc hs f _ localList loc rpc hr path _ opts _ _ _
       exact standard_layout inputs hs (local_sizes loc) hr path opts
     · intro svc hs f _ localList loc rpc hr path _ opts fit _ free
       exact explicit_laws inputs hs hr (local_sizes loc) all room path fit free
-    · intro entry _ svc hs rpc hr _ opts _ fit _ free
+    · intro svc hs f here localList loc rpc hr
+      exact unguarded_gives inputs.fields here (inputs.paths svc hs f here rpc hr) fun r mem => ⟨local_sizes loc r mem,inputs.shape (local_sizes loc r mem)⟩
+    · intro svc hs rpc hr _ opts _ fit _ free
       have here := List.getElem?_eq_getElem (inputs.linked.service_file svc hs)
       refine within_gives here (known (index_known here) ?_)
-      refine tries (import_resources_gives inputs.linked inputs.fits inputs.options inputs.fields _ rpc own ?_) (fun rs read => ?_) (by passes)
-      · have few := Nat.le_trans ready.count inputs.linked.wide.services
-        have roster := combined_limit (fun m h => (ready.entries m h).1) ready.combined
-        have wide := inputs.linked.wide.messages
-        have big : 2048 * 1099511627776 + 1099511627776 < UScalarTy.Usize.size := by decide
-        omega
-      · exact explicit_reader inputs hs hr (import_resources_sized sizes read) all room entry.method fit free
+      refine tries (import_resources_gives inputs.linked inputs.fits inputs.options inputs.fields _ rpc own roomy) (fun rs read => ?_) (by passes)
+      exact explicit_reader inputs hs hr (import_resources_sized sizes read) all room entry.method fit free
+    · intro svc hs rpc hr
+      have here := List.getElem?_eq_getElem (inputs.linked.service_file svc hs)
+      refine within_gives here (known (index_known here) ?_)
+      refine tries (import_resources_gives inputs.linked inputs.fits inputs.options inputs.fields _ rpc own roomy) (fun rs read => ?_) (by passes)
+      have small := import_resources_sized sizes read
+      exact unguarded_gives inputs.fields here (inputs.paths svc hs _ here rpc hr) fun r mem => ⟨small r mem,inputs.shape (small r mem)⟩
   intro raw decl package a p ms own available configured selected _ ready _ required locals entries
     read methods resolved
   have := ready.linked.indexed
@@ -246,7 +255,7 @@ theorem readers_complete (bytes : Slice Std.U8) (tags advisory lite) :
 set_option hygiene false in
 macro "assemble_keys" : tactic => `(tactic| (
   refine full_then (collect_keys_gives methods work.1) (fun keys _ => ?_) (fun _ => rfl)
-  refine full_then (filters_give methods keys) (fun _ _ => ?_) (fun _ => rfl)
+  refine full_then (filters_give available methods keys) (fun _ _ => ?_) (fun _ => rfl)
   refine full_then (references_give own available methods _ (api_short loc apiName) work.2)
     (fun resources _ => ?_) (fun _ => rfl)
   refine full_then definitions (fun guards _ => ?_) (fun _ => rfl)

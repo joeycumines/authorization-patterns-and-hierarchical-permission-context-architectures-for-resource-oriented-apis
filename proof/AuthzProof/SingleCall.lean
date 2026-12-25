@@ -44,6 +44,15 @@ private theorem single_resident {m aliases active plan d}
   change op.val.length + 0 + 0 ≤ Storage.userEnd
   unfold Storage.userEnd;omega
 
+/-- The chosen IDs leave the blank item of an empty batch alone. -/
+theorem finalized_blank {text c d m base plan} (h : Finalized text c d m base plan) : plan.blank = base.blank := by
+  unfold Finalized at h
+  cases addr : d.address <;> rw [addr] at h <;> dsimp only at h
+  · rw [h]
+  rcases h with ⟨_,checked⟩ | ⟨_,⟨_,_,_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ | ⟨_,rfl⟩⟩
+  · rw [checked.rest]
+  all_goals rfl
+
 /-- The chosen IDs mark a plan. They add no check and no item. -/
 theorem finalized_counts {text c d m base plan} (h : Finalized text c d m base plan) :
     plan.operation = base.operation ∧ plan.items.val.length = base.items.val.length ∧

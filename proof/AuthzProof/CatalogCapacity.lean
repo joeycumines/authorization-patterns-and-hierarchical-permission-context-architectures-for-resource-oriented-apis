@@ -123,8 +123,10 @@ theorem shape_guard_limit {s r sh} (fields : SchemaTotalBound.schemaFields s ≤
   have run := ((shape_gives valid).iff _).mpr built
   exact Nat.le_trans (guard_count _) (Nat.le_trans (ShapeBound.shape_members run) fields)
 
-/-- What every local and imported method satisfies, and an unreadable one too, every method of the roster does. -/
-theorem all_methods {P : descriptor.Method → Prop} (unknown : ∀ rpc path, P (UnknownMethod rpc path)) {s ms advisory readers required locals entries explicit methods}
+/-- What every local and imported method satisfies, every method of the roster does. A catalog that only advises also holds unreadable
+    ones. -/
+theorem all_methods {P : descriptor.Method → Prop} {s ms advisory readers required locals entries explicit methods}
+    (unknown : advisory = true → ∀ rpc path, P (UnknownMethod rpc path))
     (localRead : MethodsOf s ms advisory readers (.Ok (required,locals,entries)))
     (resolved : Resolve s explicit advisory locals entries (.Ok methods))
     (localBound : ∀ svc ∈ s.services.val, ∀ req f, s.files.val[svc.file.val]? = some f →
@@ -165,7 +167,7 @@ theorem all_methods {P : descriptor.Method → Prop} (unknown : ∀ rpc path, P 
     | false => cases append
     | true =>
       obtain ⟨_,_,added⟩ := append
-      exact extend good (unknown _ _) added
+      exact extend good (unknown rfl _ _) added
 
 theorem all_small {s ms advisory readers required locals entries explicit methods}
     (localRead : MethodsOf s ms advisory readers (.Ok (required,locals,entries)))
@@ -175,7 +177,7 @@ theorem all_small {s ms advisory readers required locals entries explicit method
         RpcMeaning s readers svc req own rpc (.Ok m) → SmallMethod m)
     (importedBound : ∀ e ∈ entries.val, ∀ m, ImportedMethod s explicit advisory e (.Ok m) → SmallMethod m) :
     ∀ m ∈ methods.val, SmallMethod m :=
-  all_methods (fun _ _ => by simp [UnknownMethod,SmallMethod]) localRead resolved localBound importedBound
+  all_methods (fun _ _ _ => by simp [UnknownMethod,SmallMethod]) localRead resolved localBound importedBound
 
 #print axioms methods_limit
 #print axioms catalog_room

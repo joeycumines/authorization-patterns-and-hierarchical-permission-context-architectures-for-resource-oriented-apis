@@ -62,7 +62,7 @@ def execution : Result Trace := do
 
 def key := t%"widgets.get"
 def rule : policy.Rule :=
-  ⟨team,⟨[key],by decide⟩,.Permit,none,false,false,⟨[],by decide⟩,⟨0,by decide⟩⟩
+  ⟨team,⟨[key],by decide⟩,.Permit,none,false,false,false,⟨0,by decide⟩⟩
 def denial : server.Status :=
   ⟨.Single (.Denied
     t%"Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."

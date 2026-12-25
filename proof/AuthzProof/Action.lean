@@ -225,20 +225,32 @@ theorem declares_upsert (cs : Checks) : Tests (server.declares_upsert cs) (Decla
   · exact ⟨false,rfl,by simp [means]⟩
   exact ⟨q,loop,by simp [means]⟩
 
-def Addressed (m : descriptor.Method) (c : request.Check) (cs : Checks) :=
+/-- §4.3. The check is on the field that the method addresses. -/
+def Addressed (m : descriptor.Method) (c : request.Check) : Prop :=
+  ∃ a, AddressOf m = some a ∧ TargetPath c.target = TargetPath a.1
+
+theorem addressed (m : descriptor.Method) (c : request.Check) :
+    Tests (server.flow.addressed_field m c) (Addressed m c) := by
+  rw [server.flow.addressed_field,address_of,bind_ok]
+  unfold Addressed
+  cases AddressOf m with
+  | none => exact ⟨false,rfl,by simp⟩
+  | some a => exact (same_field c.target a.1).same (by simp)
+
+/-- The call's effect is on the target of this check. A custom method can address one resource and change another. -/
+def ActedOn (m : descriptor.Method) (c : request.Check) (cs : Checks) : Prop :=
   match m.address with
   | some a => TargetPath c.target = TargetPath a.binding.target
   | none => ∃ x, Action cs x ∧ TargetPath c.target = TargetPath x.target
 
-theorem addressed (m : descriptor.Method) (c : request.Check) {cs : Checks} (ne : cs.val ≠ []) :
-    Tests (server.flow.addressed_field m c cs) (Addressed m c cs) := by
-  rw [server.flow.addressed_field,Addressed]
+theorem acted_on (m : descriptor.Method) (c : request.Check) {cs : Checks} (ne : cs.val ≠ []) :
+    Tests (server.flow.is_acted_on m c cs) (ActedOn m c cs) := by
+  rw [server.flow.is_acted_on,ActedOn]
   cases m.address with
   | some a => exact same_field _ _
   | none =>
     obtain ⟨i,x,call,get,only⟩ := action ne
-    simp only [Primitives.slice_is_empty_exact,ne,decide_false,bind_ok,Bool.false_eq_true,
-      ite_false,call,get,only,exists_eq_left]
+    simp only [call,get,only,bind_ok,exists_eq_left]
     exact same_field _ _
 
 def Operation : descriptor.Standard → server.ReadKind

@@ -589,13 +589,13 @@ private theorem address_paths {s input r op a} (cols : ValidColumnNames s) (hi :
     obtain ⟨ps, _, h⟩ := h
     obtain ⟨_, _, h⟩ := Then.ok h
     obtain ⟨_, _, h⟩ := Then.ok h
-    have done : CreateItem r ps (.Ok a) := by
+    have done : ∃ named, CreateItem r ps named (.Ok a) := by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩
       · obtain ⟨_, _, h⟩ := Then.ok h
         obtain ⟨_, _, h⟩ := Then.ok h
-        exact h
-      · exact h
-    rcases done with ⟨_, eq⟩ | ⟨_, eq⟩ <;> cases eq <;> intro p hp <;>
+        exact ⟨_, h⟩
+      · exact ⟨_, h⟩
+    rcases done with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> cases eq <;> intro p hp <;>
       rcases hp with e | e | e <;> cases e
     exact Utf8Valid.of_ascii (by decide)
   | BatchUpdate =>
@@ -1092,7 +1092,7 @@ private theorem local_method_inputs {s available api svc required own rpc m}
   | none =>
     rcases read with ⟨_, bad⟩ | ⟨_, done⟩
     · cases bad
-    · exact methodPaths_residual done
+    · exact methodPaths_residual (after_check done)
   | some _ =>
     obtain ⟨_, _, read⟩ := Then.ok read
     obtain ⟨_, _, read⟩ := Then.ok read
@@ -1104,7 +1104,7 @@ private theorem local_method_inputs {s available api svc required own rpc m}
       exact standard_inputs cols names ownNames standard
     rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, bad⟩⟩
     · cases bad
-    · exact methodPaths_residual done
+    · exact methodPaths_residual (after_check done)
     · cases bad
     · exact explicit_inputs cols names ownNames availNames done
     · cases bad
@@ -1135,67 +1135,12 @@ private theorem imported_method_inputs {p own available advisory e m}
   obtain ⟨_, _, read⟩ := Then.ok read
   rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, bad⟩⟩
   · cases bad
-  · exact methodPaths_residual done
+  · exact methodPaths_residual (after_check done)
   · cases bad
   · obtain ⟨_, _, done⟩ := done
     obtain ⟨_, roster, done⟩ := Then.ok done
     exact explicit_inputs cols names (roster.all ownNames fun _ _ _ _ _ read => resource_name_valid read) availNames done
   · cases bad
-
-/-- What every way of reading a method guarantees, every method has. -/
-theorem all_methods_prop {P : descriptor.Method → Prop}
-    {s ms advisory readers required locals entries explicit methods}
-    (localRead : MethodsOf s ms advisory readers (.Ok (required, locals, entries)))
-    (resolved : Resolve s explicit advisory locals entries (.Ok methods))
-    (unknownOk : ∀ rpc path, P (UnknownMethod rpc path))
-    (localBound : ∀ svc ∈ s.services.val, ∀ req f, s.files.val[svc.file.val]? = some f →
-      ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val, ∀ m,
-        RpcMeaning s readers svc req own rpc (.Ok m) → P m)
-    (importedBound : ∀ e ∈ entries.val, ∀ m, ImportedMethod s explicit advisory e (.Ok m) → P m) :
-    ∀ m ∈ methods.val, P m := by
-  let Good := fun v : MethodList => ∀ m ∈ v.val, P m
-  have extend {v : MethodList} {m w} (prior : Good v) (ok : P m)
-      (h : Adds v m Ok (.Ok w)) : Good w := by
-    obtain ⟨_, eq, same⟩ := h
-    cases same
-    intro x mem
-    rw [eq] at mem
-    rcases List.mem_append.mp mem with old | last
-    · exact prior x old
-    · cases List.mem_singleton.mp last
-      exact ok
-  have inv := Goes.through localRead (fun st => Good st.1) (by simp [Good])
-    (fun _ _ _ _ prior step => ?_)
-  · obtain ⟨_, good, eq⟩ := inv
-    cases eq
-    have complete := Goes.through resolved Good good (fun e he _ _ prior step => ?_)
-    · obtain ⟨_, done, eq⟩ := complete
-      cases eq
-      exact done
-    obtain ⟨_, read, added⟩ := Then.ok step
-    exact extend prior (importedBound e he _ read) added
-  obtain ⟨svc, here, step⟩ := step
-  obtain ⟨_, steps, step⟩ := Then.ok step
-  obtain ⟨_, _, done⟩ := Then.ok step
-  cases done
-  obtain ⟨f, file, steps⟩ := steps
-  obtain ⟨own, loc, steps⟩ := Then.ok steps
-  have members := Goes.through steps Good prior (fun rpc atRpc _ _ good st => ?_)
-  · obtain ⟨_, ok, eq⟩ := members
-    cases eq
-    exact ok
-  obtain ⟨answer, decl, append⟩ := st
-  cases answer with
-  | Ok method =>
-    exact extend good (localBound svc (List.mem_of_getElem? here) _ f file own loc rpc atRpc _ decl) append
-  | Err _ =>
-    cases advisory with
-    | false => cases append
-    | true =>
-      obtain ⟨_, _, added⟩ := append
-      exact extend good (unknownOk rpc _) added
-
-/-! ## Unpacking `CatalogMeaning` -/
 
 theorem unpack_roster {p ms own available advisory methods}
     (roster : MethodRoster MethodReaders p ms own available advisory (.Ok methods)) :
@@ -1287,8 +1232,7 @@ theorem catalog_method_inputs {bytes service tags advisory lite c}
     combined_resource_names (member_sources loc members) combined
   have availNames : ValidResourceNames available :=
     available_resource_names ownNames refsAvail
-  exact all_methods_prop (P := fun d => MethodPaths d ∧ MethodNamed d) localRead resolved
-    methodPaths_unknown
+  exact all_methods (P := fun d => MethodPaths d ∧ MethodNamed d) (fun _ => methodPaths_unknown) localRead resolved
     (fun _ _ _ _ _ ownLocal locLocal _ _ _ hr =>
       local_method_inputs cols names (local_resource_names locLocal) availNames hr)
     (fun _ _ _ hr =>

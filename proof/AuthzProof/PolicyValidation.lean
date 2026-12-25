@@ -63,9 +63,43 @@ theorem sites {p} (input : PolicyInput p) (c : descriptor.Catalog) :
   exact tries (Ceiling.validate s.ceiling (input.sites s mem)) (fun _ _ => ret Inspected.next)
     (fun _ => ⟨_,rfl,.err⟩)
 
+/-- The API declares a Get or a List of the resource, so the permissions of those methods decide who can name it. -/
+def ReadDeclared (c : descriptor.Catalog) (n : name.Name) : Prop :=
+  ∃ m ∈ c.methods.val, ∃ a, m.address = some a ∧ (a.operation = .Get ∨ a.operation = .List) ∧
+    ∃ r ∈ c.resources.val, r.resource_type = a.resource_type ∧ ∃ p ∈ r.patterns.val, Binds p n
+
+theorem names_type (c : descriptor.Catalog) (id : Str) (n : name.Name) :
+    Tests (policy.expand.names_type c id n) (∃ r ∈ c.resources.val, r.resource_type = id ∧ ∃ p ∈ r.patterns.val, Binds p n) := by
+  refine Scan.any (policy.expand.names_type_loop.body id n)
+    (fun r => r.resource_type = id ∧ ∃ p ∈ r.patterns.val, Binds p n) rfl ?_ c.resources.val
+  intro r rs
+  obtain ⟨b,run,iff⟩ := in_domain r.patterns n
+  by_cases same : r.resource_type = id <;> cases b <;>
+    simp [policy.expand.names_type_loop.body,Lookup.equal,same,run,← iff]
+
+private theorem operation_is (a b : descriptor.Standard) :
+    Tests (descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a b) (a = b) := by
+  cases a <;> cases b <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
+
+theorem has_served_read (c : descriptor.Catalog) (n : name.Name) :
+    Tests (policy.expand.has_served_read c n) (ReadDeclared c n) := by
+  refine Scan.any (policy.expand.has_served_read_loop.body c n)
+    (fun m => ∃ a, m.address = some a ∧ (a.operation = .Get ∨ a.operation = .List) ∧
+      ∃ r ∈ c.resources.val, r.resource_type = a.resource_type ∧ ∃ p ∈ r.patterns.val, Binds p n) rfl ?_ c.methods.val
+  intro m ms
+  cases at_ : m.address with
+  | none => simp [policy.expand.has_served_read_loop.body,at_]
+  | some a =>
+    obtain ⟨b,run,iff⟩ := names_type c a.resource_type n
+    obtain ⟨g,get,isGet⟩ := operation_is a.operation .Get
+    obtain ⟨l,list,isList⟩ := operation_is a.operation .List
+    cases g <;> cases l <;> cases b <;>
+      simp [policy.expand.has_served_read_loop.body,at_,get,list,run,← iff,← isGet,← isList]
+
+/-- §3.6. The deployment may say who can name a resource only where no Get or List of it decides that. -/
 def VisibleSite (c : descriptor.Catalog) (e : VisibleParent) :=
   Pick (e.subject.bytes.val = []) (Reject .InvalidSubject) <|
-  Check (IsResource c e.scope) .InvalidScope
+  Check (IsResource c e.scope ∧ ¬ ReadDeclared c e.scope) .InvalidScope
 
 theorem parents (p : Policy) (c : descriptor.Catalog) :
     Gives Eq (policy.expand.Policy.validate_visible_parents p c) (Inspect (VisibleSite c) p.visible_parents.val) := by
@@ -75,11 +109,20 @@ theorem parents (p : Policy) (c : descriptor.Catalog) :
   refine known rfl (known (textIsEmpty _) (SchemaRules.pick_known (fun _ => ret Inspected.err) (fun _ => ?_)))
   refine known (nameIsRoot _) ?_
   by_cases root : e.scope.segments.val = []
-  · rw [pick_false (fun h => h.1 root)]
+  · rw [pick_false (fun h => h.1.1 root)]
     exact SchemaRules.becomes (ite_eq_left (decide_eq_true root)) (ret Inspected.err)
   refine SchemaRules.becomes (ite_eq_right (mt decide_eq_true_iff.mp root)) ?_
-  exact SchemaRules.pick_test (catalog_is_resource c e.scope)
-    (fun _ => ret Inspected.next) (fun _ => ret Inspected.err)
+  obtain ⟨b,known_,there⟩ := catalog_is_resource c e.scope
+  obtain ⟨d,read,served⟩ := has_served_read c e.scope
+  cases b with
+  | false =>
+    rw [pick_false (fun h => Bool.false_ne_true (there.mpr h.1))]
+    exact known known_ (ret Inspected.err)
+  | true =>
+    refine known known_ (known read ?_)
+    cases d with
+    | true => rw [pick_false (fun h => h.2 (served.mp rfl))];exact ret Inspected.err
+    | false => rw [pick_true ⟨there.mp rfl,mt served.mpr Bool.false_ne_true⟩];exact ret Inspected.next
 
 def LinkedPeople (p : Policy) :=
   ∀ link ∈ p.memberships.val, link.group.bytes.val ≠ [] ∧ link.subject.bytes.val ≠ []
@@ -120,13 +163,13 @@ theorem as_written_types (p : Policy) (c : descriptor.Catalog) :
   cases b <;> simp [policy.expand.Policy.validate_as_written_loop0.body,run,← spec]
 
 theorem assignments_checked {p} (input : PolicyInput p) {c} (fit : Authoring.ServiceBound c) (direct : Bool) :
-    Gives Eq (policy.expand.validate_loop ⟨p.bindings.val⟩ c p.roles p.bindings p.memberships
+    Gives Eq (policy.expand.validate_loop0 ⟨p.bindings.val⟩ c p.roles p.bindings p.memberships
       p.boundaries p.visible_parents p.ceilings p.as_written_types direct)
       (Inspect (fun a => Then (CheckAssignment p c a direct) (fun _ => Accept ())) p.bindings.val) := by
-  refine inspect (policy.expand.validate_loop.body c p.roles p.bindings p.memberships p.boundaries
+  refine inspect (policy.expand.validate_loop0.body c p.roles p.bindings p.memberships p.boundaries
     p.visible_parents p.ceilings p.as_written_types direct) _ _ rfl ?_
   intro a mem rest
-  unfold policy.expand.validate_loop.body
+  unfold policy.expand.validate_loop0.body
   exact known rfl (tries (assignment_check input.toScopeNames fit a (input.assignments a mem)
     (input.credential a mem) direct) (fun _ _ => ret Inspected.next) (fun _ => ⟨_,rfl,.err⟩))
 
@@ -134,6 +177,7 @@ def Validation (c : descriptor.Catalog) (p : Policy) (direct : Bool) : Checked U
   Pick (262144 < p.bindings.val.length) (Reject .Capacity) <|
   Then (Roles.RolesMeaning c p) fun _ =>
   Then (Inspect (Site c) p.ceilings.val) fun _ =>
+  Pick (direct = true ∧ p.boundaries.val ≠ []) (Reject .NotAdditive) <|
   Then (Check (∀ b ∈ p.boundaries.val, BoundaryValid c b) .InvalidPrivacy) fun _ =>
   Then (Inspect (VisibleSite c) p.visible_parents.val) fun _ =>
   Then (Check (LinkedPeople p) .InvalidSubject) fun _ =>
@@ -147,16 +191,57 @@ theorem validate {p} (input : PolicyInput p) {c} (fit : Authoring.ServiceBound c
   refine pick_iff ShapeBound.below (fun _ => ret rfl) (fun _ => ?_)
   refine tries roles (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
   refine tries (sites input c) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
-  refine tries (boundaries c p input.levels) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
-  refine tries (parents p c) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
-  refine tries (memberships p) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
-  exact tries (as_written_types p c) (fun _ _ => known rfl (assignments_checked input fit direct))
-    (fun _ => ⟨_,rfl,rfl⟩)
+  have bare : alloc.vec.Vec.is_empty p.boundaries = .ok (decide (p.boundaries.val = [])) := by
+    cases h : p.boundaries.val <;> simp [alloc.vec.Vec.is_empty,h]
+  cases direct with
+  | false =>
+    rw [pick_false (fun h => Bool.false_ne_true h.1)]
+    refine tries (boundaries c p input.levels) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+    refine tries (parents p c) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+    refine tries (memberships p) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+    exact tries (as_written_types p c) (fun _ _ => known rfl (assignments_checked input fit false))
+      (fun _ => ⟨_,rfl,rfl⟩)
+  | true =>
+    refine known bare ?_
+    by_cases none_ : p.boundaries.val = []
+    · rw [pick_false (fun h => h.2 none_)]
+      refine SchemaRules.becomes (ite_eq_left (decide_eq_true none_)) ?_
+      refine tries (boundaries c p input.levels) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+      refine tries (parents p c) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+      refine tries (memberships p) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+      exact tries (as_written_types p c) (fun _ _ => known rfl (assignments_checked input fit true))
+        (fun _ => ⟨_,rfl,rfl⟩)
+    · rw [pick_true ⟨rfl,none_⟩]
+      exact SchemaRules.becomes (ite_eq_right (mt decide_eq_true_iff.mp none_)) (ret rfl)
 
 theorem binding_limit {c p direct} (h : Validation c p direct (.Ok ())) : p.bindings.val.length ≤ 262144 := by
   rcases h with ⟨_,bad⟩ | ⟨le,_⟩
   · cases bad
   exact Nat.le_of_not_gt le
 
+/-- §3.5. A direct projection never has a declared boundary. -/
+theorem direct_open {c p} (h : Validation c p true (.Ok ())) : p.boundaries.val = [] := by
+  rcases h with ⟨_,bad⟩ | ⟨_,h⟩
+  · cases bad
+  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
+  obtain ⟨_,_,⟨_,bad⟩ | ⟨open_,_⟩⟩ := SchemaRules.Then.ok h
+  · cases bad
+  · exact Classical.byContradiction fun h => open_ ⟨rfl,h⟩
+
+/-- Each stored grant of a policy that was accepted passed its own check. -/
+theorem checked_assignments {c p direct} (h : Validation c p direct (.Ok ())) :
+    Inspect (fun a => Then (CheckAssignment p c a direct) (fun _ => Accept ())) p.bindings.val (.Ok ()) := by
+  rcases h with ⟨_,bad⟩ | ⟨_,h⟩
+  · cases bad
+  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
+  obtain ⟨_,_,⟨_,bad⟩ | ⟨_,h⟩⟩ := SchemaRules.Then.ok h
+  · cases bad
+  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
+  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
+  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
+  obtain ⟨_,_,h⟩ := SchemaRules.Then.ok h
+  exact h
+
 #print axioms validate
+#print axioms direct_open
 end AuthzProof.Grants

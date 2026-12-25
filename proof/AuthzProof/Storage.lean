@@ -81,7 +81,7 @@ def supplied (c : server.Caller) : Slice policy.Grant :=
 theorem resolver_capacity (p : policy.document.Policy) (caller : server.Caller)
     (stored : Addressable 168 p.bindings.val.length)
     (provided : Addressable 136 (supplied caller).val.length) :
-    UniformAmortizedBound 136 (p.bindings.val.length + (supplied caller).val.length) :=
+    UniformAmortizedBound 112 (p.bindings.val.length + (supplied caller).val.length) :=
   two_intervals stored provided (by decide)
 
 -- A common envelope for vectors indexed by an ingress byte position.
