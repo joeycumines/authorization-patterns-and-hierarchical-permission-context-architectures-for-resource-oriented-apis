@@ -108,7 +108,7 @@ theorem reported_check_input {c : descriptor.Catalog} (live : Resident c)
   · intro y hy
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
     exact ⟨(before x hx).text, (before x hx).bytes, Enforcement.primary_live live mem primary,
-      (before x hx).name, (before x hx).wild⟩
+      (before x hx).name, (before x hx).wild, (before x hx).absent⟩
   · exact before
 
 #print axioms report_update

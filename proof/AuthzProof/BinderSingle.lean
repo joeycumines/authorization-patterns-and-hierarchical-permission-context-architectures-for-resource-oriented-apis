@@ -42,7 +42,7 @@ def SinglePlan (resolve : NameRead) (active : ActiveRequirement) (d : descriptor
     Pick (allow = true ∧ Standard d .Update) (Reported d checks.val) (· = checks.val) reported.val ∧
     TargetOf resolve m d aliases target ∧
     plan = ⟨reported, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _,
-      none, target, none, false, allow, validate, false⟩
+      none, none, target, none, false, allow, validate, false⟩
 
 theorem single_target (resolve : NameRead) (d : descriptor.Method) (m : request.Message) (aliases : alias.Aliases)
     (single : Single d)
@@ -75,6 +75,10 @@ private theorem no_items (d : descriptor.Method) (m : request.Message) (aliases 
   cases addr : d.address with
   | none => rfl
   | some a => simp [single.address a addr]
+
+private theorem no_batch_mask (d : descriptor.Method) (m : request.Message) (single : Single d) :
+    request.hoisted_mask m d = .ok none := by
+  simp [request.hoisted_mask, request.is_hoisted, single.noBatch, lift]
 
 private theorem check_tail (d : descriptor.Method) (allow : Bool) (checks : alloc.vec.Vec request.Check) :
     Gives Eq (if allow then do
@@ -142,7 +146,7 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : ali
   obtain ⟨op, _, reporting, rfl, reportRule⟩ := check_tail d allow checks
   obtain ⟨target, _, targetRun, rfl, targetRule⟩ := single_target resolve d m aliases single targetCheck
   let expected : request.Plan :=
-    ⟨op, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _, none, target, none, false, allow, validate, false⟩
+    ⟨op, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _, none, none, target, none, false, allow, validate, false⟩
   have done : request.bind_message_with_aliases d m aliases = .ok expected := by
     unfold request.bind_message_with_aliases
     unfold InitialChecks at run
@@ -151,7 +155,7 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : ali
     have eta : (⟨d.rpc, d.input, d.disposition, d.effect, d.requirements, d.address,
         d.batch, d.item_filter, d.server_streaming, d.writer⟩ : descriptor.Method) = d := by cases d; rfl
     simp only [eta] at ⊢
-    simp only [request.apply_writer, single.noWriter, bind_ok, lift]
+    simp only [request.apply_writer, single.noWriter, bind_ok, lift, no_batch_mask d m single]
     change (request.flag m allowName >>= _) = _
     rw [allowing, bind_ok]
     by_cases canCreate : allow = true
@@ -169,7 +173,7 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : ali
       simp only [ite_eq_right canCreate] at reporting ⊢
       cases reporting
     all_goals simp only [request.reserve_items, single.noBatch, bind_ok, no_items d m aliases single,
-      request.is_empty_batch, Bool.false_eq_true, ite_false, request.batch_parent, request.batch_partial,
+      request.is_empty_batch, request.choose_ids, core.option.Option.is_none, ite_true, Bool.false_eq_true, ite_false, request.batch_parent, request.batch_partial,
       alloc.string.String.new, targetRun]
     all_goals
       change (request.flag m allowName >>= _) = _

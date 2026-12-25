@@ -1,0 +1,2 @@
+policy::document::Boundary::Clone::clone (Boundary "" (Pattern [(Literal "a")]))
+= (Boundary "" (Pattern [(Literal "a")]))

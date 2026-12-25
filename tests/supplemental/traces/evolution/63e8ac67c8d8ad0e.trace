@@ -1,0 +1,12 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+descriptor::Catalog::is_resource #0 (Name "" [])
+= false
+descriptor::Catalog::is_collection #0 (Name "" [])
+= false
+descriptor::Key::reaches (at (descriptor::Catalog::keys #0) 0) (Name "" [])
+= true
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

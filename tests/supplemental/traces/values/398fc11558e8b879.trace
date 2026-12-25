@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt InvalidPattern []
+= (pair (Ok unit) ["invalid resource pattern"])

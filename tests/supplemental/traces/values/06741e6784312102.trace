@@ -1,0 +1,2 @@
+request::Encoding::Debug::fmt Protobuf []
+= (pair (Ok unit) ["Protobuf"])

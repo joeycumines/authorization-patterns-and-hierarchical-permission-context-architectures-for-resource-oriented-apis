@@ -1663,3 +1663,335 @@ fn client_refreshes_advisory_and_core_descriptors_in_place_preserving_floor() {
         Some("tok-1")
     );
 }
+
+fn gadget(resource_type: &str) -> Vec<u8> {
+    message_def(
+        "Gadget",
+        &[
+            field_def("name", 1, 9, &[]),
+            field_def(
+                "owner",
+                2,
+                9,
+                &[rec(8, &msg(&[field_authz(1, "setOwner")]))],
+            ),
+        ],
+        &[rec(
+            7,
+            &resource_options(
+                resource_type,
+                "companies/{company}/gadgets/{gadget}",
+                "gadgets",
+            ),
+        )],
+    )
+}
+
+fn plain_widget() -> Vec<u8> {
+    message_def(
+        "Widget",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options(
+                TYPE,
+                "companies/{company}/teams/{team}/widgets/{widget}",
+                "widgets",
+            ),
+        )],
+    )
+}
+
+/// §4.2 lets one package declare resources under several service names, so two
+/// types can end in `Widget`. The response and request say which one is meant.
+#[test]
+fn a_type_name_shared_by_two_resources_does_not_hide_a_guard() {
+    let catalog = interpret(&build_service_with_widget(
+        plain_widget(),
+        "UpdateWidget",
+        method_authz_custom(
+            vec![requirement(
+                3,
+                "modify",
+                Some("gadget.name"),
+                Some("other.example/Widget"),
+                &[],
+            )],
+            vec![],
+        ),
+        &[field_def(
+            "gadget",
+            1,
+            11,
+            &[str_field(6, ".etag.v1.Gadget")],
+        )],
+        "Gadget",
+        &[gadget("other.example/Widget")],
+        &[],
+        vec![],
+        &[],
+        rec(3, &service_options(DOMAIN, true)),
+    ))
+    .unwrap();
+    let method = catalog
+        .method("etag.v1.WidgetService/UpdateWidget")
+        .unwrap();
+    assert_eq!(method.address().unwrap().operation(), Standard::Update);
+    assert!(catalog.key("gadgets.setOwner").is_some());
+}
+
+/// An operation response does not say which resource is written. The request
+/// decides, unless the RPC might also write a guarded resource unwatched.
+#[test]
+fn an_operation_that_may_write_an_unmatched_guarded_resource_is_refused() {
+    let build = |gadget: Vec<u8>| {
+        let operations = proto3_file(
+            "operations.proto",
+            "google.longrunning",
+            &[],
+            &[
+                rec(4, &message_def("Operation", &[], &[])),
+                rec(6, &service_def("Operations", &[], &[])),
+            ],
+        );
+        let modify = requirement(3, "modify", Some("widget.name"), None, &[]);
+        let rpc = rpc_def(
+            "UpdateWidget",
+            ".etag.v1.UpdateWidgetRequest",
+            ".google.longrunning.Operation",
+            &[rec(4, &method_options(requirements(&[modify])))],
+            &[],
+        );
+        let request = message_def(
+            "UpdateWidgetRequest",
+            &[field_def(
+                "widget",
+                1,
+                11,
+                &[str_field(6, ".etag.v1.Widget")],
+            )],
+            &[],
+        );
+        let service = service_def(
+            "WidgetService",
+            &[rec(3, &service_options(DOMAIN, false))],
+            &[rpc],
+        );
+        let mut files = base_files();
+        files.push(operations);
+        files.push(proto3_file(
+            "api.proto",
+            "etag.v1",
+            &[
+                "authz/v1/annotations.proto",
+                "google/api/resource.proto",
+                "operations.proto",
+            ],
+            &[
+                rec(4, &gadget),
+                rec(4, &guarded_widget()),
+                rec(4, &request),
+                rec(6, &service),
+            ],
+        ));
+        interpret(&file_set(&files))
+    };
+    let options = resource_options(
+        "other.example/Widget",
+        "companies/{company}/gadgets/{gadget}",
+        "gadgets",
+    );
+    let plain = message_def(
+        "Gadget",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(7, &options)],
+    );
+    let catalog = build(plain).unwrap();
+    let method = catalog
+        .method("etag.v1.WidgetService/UpdateWidget")
+        .unwrap();
+    assert!(matches!(
+        method.address().unwrap().binding().target(),
+        Target::Resource(path) if path == "widget.name"
+    ));
+    assert!(catalog.key("widgets.setOwner").is_some());
+    assert_eq!(
+        build(gadget("other.example/Widget")).err(),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+}
+
+/// §4.5 holds for an imported RPC that this API implements, whichever package
+/// declares the resource it writes.
+#[test]
+fn an_imported_writer_keeps_the_guards_of_its_own_package() {
+    let build = |resource: Vec<u8>, fields: &[Vec<u8>]| {
+        let service = service_def(
+            "Gadgets",
+            &[],
+            &[
+                rpc_def(
+                    "GetGadget",
+                    ".ops.v1.GetGadgetRequest",
+                    ".ops.v1.Gadget",
+                    &[],
+                    &[],
+                ),
+                rpc_def(
+                    "UpdateGadget",
+                    ".ops.v1.UpdateGadgetRequest",
+                    ".ops.v1.Gadget",
+                    &[],
+                    &[],
+                ),
+            ],
+        );
+        let file = proto3_file(
+            "ops.proto",
+            "ops.v1",
+            &["google/api/resource.proto", "authz/v1/annotations.proto"],
+            &[
+                rec(4, &resource),
+                rec(
+                    4,
+                    &message_def("GetGadgetRequest", &[name_request_field()], &[]),
+                ),
+                rec(4, &message_def("UpdateGadgetRequest", fields, &[])),
+                rec(6, &service),
+            ],
+        );
+        let inspect = requirement(1, "inspect", None, Some(TYPE), &[rec(4, &msg(&[]))]);
+        let modify = requirement(3, "modify", None, Some(TYPE), &[rec(4, &msg(&[]))]);
+        interpret(&build_service_with_widget(
+            plain_widget(),
+            "GetWidget",
+            standard(&[]),
+            &[name_request_field()],
+            "Widget",
+            &[],
+            &[],
+            vec![file],
+            &["ops.proto"],
+            rec(
+                3,
+                &service_imported(
+                    DOMAIN,
+                    &[
+                        (
+                            "ops.v1.Gadgets/GetGadget",
+                            Some(requirements(&[inspect])),
+                            false,
+                            false,
+                        ),
+                        (
+                            "ops.v1.Gadgets/UpdateGadget",
+                            Some(requirements(&[modify])),
+                            false,
+                            false,
+                        ),
+                    ],
+                ),
+            ),
+        ))
+    };
+    let body = [field_def(
+        "gadget",
+        1,
+        11,
+        &[str_field(6, ".ops.v1.Gadget")],
+    )];
+    let catalog = build(gadget("other.example/Gadget"), &body).unwrap();
+    let method = catalog.method("ops.v1.Gadgets/UpdateGadget").unwrap();
+    assert_eq!(method.address().unwrap().operation(), Standard::Update);
+    assert!(catalog.key("gadgets.setOwner").is_some());
+    // Reads write no guarded field, so they stay this API's own custom methods.
+    let read = catalog.method("ops.v1.Gadgets/GetGadget").unwrap();
+    assert!(read.address().is_none());
+    // Nothing can say what a request without the resource writes.
+    let flat = [field_def("name", 1, 9, &[]), field_def("owner", 2, 9, &[])];
+    assert_eq!(
+        build(gadget("other.example/Gadget"), &flat).err(),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+    // Without a guard the resource is none of this API's business.
+    let plain = message_def(
+        "Gadget",
+        &[field_def("name", 1, 9, &[])],
+        &[rec(
+            7,
+            &resource_options(
+                "other.example/Gadget",
+                "companies/{company}/gadgets/{gadget}",
+                "",
+            ),
+        )],
+    );
+    let catalog = build(plain, &body).unwrap();
+    let method = catalog.method("ops.v1.Gadgets/UpdateGadget").unwrap();
+    assert!(method.address().is_none());
+}
+
+/// §4.2 gives a requirement without a target field a default one, and a parent
+/// target is the parent of whichever field that is.
+#[test]
+fn a_parent_target_can_use_the_default_field() {
+    let build = |reference: Vec<u8>, name: &str| {
+        let create = requirement(2, "create", None, None, &[int_field(9, 1)]);
+        interpret(&build_service(
+            "ImportWidget",
+            requirements(&[create]),
+            &[field_def(name, 1, 9, &[rec(8, &reference)])],
+            "Widget",
+            &[],
+            &[],
+            vec![],
+            &[],
+        ))
+    };
+    let catalog = build(resource_reference(TYPE), "name").unwrap();
+    let method = catalog
+        .method("etag.v1.WidgetService/ImportWidget")
+        .unwrap();
+    let binding = method.requirements()[0].binding();
+    assert!(matches!(binding.target(), Target::ParentOf(path) if path == "name"));
+    // A field that already names a parent has no parent to derive (§4.2).
+    assert_eq!(
+        build(child_reference(TYPE), "parent").err(),
+        Some(RegistrationError::InvalidMethodShape)
+    );
+}
+
+/// Proto3 text and enum fields have no presence, so a default value that is
+/// written out means the same as one that is left out (AIP-149).
+#[test]
+fn an_explicit_default_is_an_unset_option() {
+    let build = |rpc: &str, authz: &[Vec<u8>]| {
+        interpret(&build_service(
+            rpc,
+            msg(authz),
+            &[name_request_field()],
+            "Widget",
+            &[],
+            &[],
+            vec![],
+            &[],
+        ))
+        .map(|_| ())
+    };
+    let get = |extra: &[Vec<u8>]| requirements(&[requirement(1, "get", None, None, extra)]);
+    let filter = str_field(4, "");
+    let partial = int_field(5, 0);
+    for authz in [
+        get(&[]),
+        get(&[str_field(5, ""), str_field(6, "")]),
+        handler_policy("owner"),
+        standard(&[]),
+    ] {
+        let explicit = [authz, filter.clone(), partial.clone()];
+        assert_eq!(build("GetWidget", &explicit), Ok(()));
+    }
+    // A member of a oneof does have presence.
+    let named = requirements(&[requirement(1, "get", Some(""), None, &[])]);
+    assert!(build("GetWidget", &[named]).is_err());
+    assert!(build("GetWidget", &[handler_policy("")]).is_err());
+}

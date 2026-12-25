@@ -46,7 +46,7 @@ theorem holds_some {ms : List Members} {i j m} (h : Holds ms i j m) : ms ≠ [] 
   rintro rfl; obtain ⟨_, e, _⟩ := h; simp at e
 
 section
-variable {op : descriptor.Write} {ms : List Members} {s : guards.Selection}
+variable {op : descriptor.Write} {ms : List Members} {s : Asked}
 
 /-- If every field is written, the whole messages are exactly those of the resource. -/
 theorem whole_everything (all : Everything op ms s) (some_message : ms ≠ []) {i} : Whole op ms s i ↔ Reach ms i := by

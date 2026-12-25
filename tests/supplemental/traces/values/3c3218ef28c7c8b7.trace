@@ -1,0 +1,4 @@
+server::Status::failed_precondition "a"
+= (new #0 (Status FailedPrecondition "Failed precondition." "FAILED_PRECONDITION" "a" "" "" [] []))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

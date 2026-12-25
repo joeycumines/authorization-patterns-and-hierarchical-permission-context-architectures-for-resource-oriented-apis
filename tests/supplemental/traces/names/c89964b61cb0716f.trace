@@ -1,0 +1,8 @@
+name::Name::root
+= (Name "" [])
+name::Name::from_bytes ""
+= (Err InvalidSegment)
+name::Name::parse ""
+= (Err InvalidSegment)
+name::Name::FromStr::from_str ""
+= (Err InvalidSegment)

@@ -1,9 +1,11 @@
 module
 public import AuthzProof.Dispatch
 public import AuthzProof.IdField
+public import AuthzProof.BinderPossible
 
 /-! §4.3, AIP-133. Only singular Create fills the plan's chosen ID from the
-    resource declaration. Its field is read from the root request row. -/
+    resource declaration. Its field is read from the root request row. A batch
+    has the ID of each item already. Neither can choose an impossible one. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
@@ -26,9 +28,17 @@ def Finalized (text : TextRead) (c : descriptor.Catalog) (d : descriptor.Method)
     (m : request.Message) (base plan : request.Plan) : Prop :=
   match d.address with
   | none => plan = base
-  | some a => Pick (a.operation = .Create)
-      (fun p => ∃ id, Choice text m a.resource_type c.resources.val id ∧ p = { base with chosen_id := id })
-      (· = base) plan
+  | some a => Pick (a.operation = .BatchCreate) (IdsChecked c a.resource_type base)
+      (Pick (a.operation = .Create)
+        (fun p => ∃ id, Choice text m a.resource_type c.resources.val id ∧
+          Pick (Possible c a.resource_type base.target id) (· = { base with chosen_id := id })
+            (· = { base with chosen_id := id, invalid := true }) p)
+        (· = base)) plan
+
+/-- Every name the plan already has is a real one. -/
+structure RealPlan (p : request.Plan) : Prop where
+  target : RealTarget p.target
+  items : ∀ i ∈ p.items.val, RealTarget i.address
 
 theorem noun_live {c : descriptor.Catalog} (live : Resident c)
     {r : descriptor.Resource} (mem : r ∈ c.resources.val) :
@@ -126,7 +136,7 @@ theorem chosen_id (c : descriptor.Catalog) (live : Resident c)
   exact choose c live m ty text read _ (fun _ h => h)
 
 theorem finalize (text : TextRead) (c : descriptor.Catalog) (live : Resident c) (d : descriptor.Method)
-    (m : request.Message) (base : request.Plan)
+    (m : request.Message) (base : request.Plan) (real : RealPlan base)
     (read : ∀ a, d.address = some a → a.operation = .Create →
       ∀ r ∈ c.resources.val, r.resource_type = a.resource_type →
       ∀ path, IdField.NameOf r.noun path →
@@ -134,24 +144,39 @@ theorem finalize (text : TextRead) (c : descriptor.Catalog) (live : Resident c) 
     Gives Eq (match d.address with
       | none => .ok base
       | some a => do
+        let isBatch ← descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .BatchCreate
+        if isBatch then
+          let ty ← alloc.string.String.deref a.resource_type
+          request.check_chosen_ids c ty base
+        else
         let isCreate ← descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .Create
         if isCreate then
           let ty ← alloc.string.String.deref a.resource_type
           let id ← request.create_id c ty m
-          .ok { base with chosen_id := id }
+          let s ← alloc.string.String.deref id
+          let possible ← request.can_create c ty base.target s
+          if possible then .ok { base with chosen_id := id }
+          else .ok { base with chosen_id := id, invalid := true }
         else .ok base)
       (Finalized text c d m base) := by
   unfold Finalized
   cases h : d.address with
   | none => exact ret rfl
   | some a =>
-    have check : ∃ b, descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .Create = .ok b ∧
-        (b = true ↔ a.operation = .Create) := by
-      cases a.operation <;> exact ⟨_, rfl, by simp [descriptor.Standard.read_discriminant]⟩
-    obtain ⟨_, eq, isCreate⟩ := check
+    have check (op : descriptor.Standard) :
+        ∃ b, descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation op = .ok b ∧
+          (b = true ↔ a.operation = op) := by
+      cases a.operation <;> cases op <;> exact ⟨_, rfl, by simp [descriptor.Standard.read_discriminant]⟩
+    obtain ⟨_, eqBatch, isBatch⟩ := check .BatchCreate
+    obtain ⟨_, eq, isCreate⟩ := check .Create
+    refine known eqBatch (pick_iff isBatch (fun _ => ?_) fun _ => ?_)
+    · obtain ⟨out, run, checked⟩ := check_chosen_ids c a.resource_type base real.items
+      exact known rfl ⟨out, out, run, rfl, fun _ => ⟨fun h => h.unique checked, fun e => e ▸ checked⟩⟩
     refine known eq (pick_iff isCreate (fun yes => ?_) fun _ => ret rfl)
-    exact known rfl (SchemaRules.bind_fact (chosen_id c live m a.resource_type text (read a h yes))
-      (fun _ _ => ret rfl))
+    refine known rfl (SchemaRules.bind_fact (chosen_id c live m a.resource_type text (read a h yes))
+      (fun id _ => known rfl ?_))
+    exact pick_test (can_create c a.resource_type base.target id real.target)
+      (fun _ => ret rfl) (fun _ => ret rfl)
 
 #print axioms chosen_id
 #print axioms finalize

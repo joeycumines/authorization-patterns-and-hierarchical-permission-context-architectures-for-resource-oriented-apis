@@ -159,10 +159,8 @@ pub enum ContextError {
     /// This replica is retired, on a superseded epoch, or behind the caller's
     /// snapshot floor. Another replica may answer (`UNAVAILABLE`, §3.8).
     Unavailable,
-    Unrepresentable,
     MalformedWire,
     TooLarge,
-    TooManyItems,
     InvalidUtf8,
     UnknownProfile,
     /// One context is malformed. Decoders drop it and count it, so this never
@@ -178,10 +176,8 @@ impl core::fmt::Display for ContextError {
             Self::Fault => "permission context source failed",
             Self::InvalidSnapshot => "invalid snapshot floor",
             Self::Unavailable => "snapshot unavailable",
-            Self::Unrepresentable => "context cannot be represented",
             Self::MalformedWire => "malformed permission context message",
             Self::TooLarge => "permission context message exceeds the byte limit",
-            Self::TooManyItems => "permission context message exceeds the item limit",
             Self::InvalidUtf8 => "permission context string is not UTF-8",
             Self::UnknownProfile => "unsupported permission context profile",
             Self::InvalidContext => "invalid claims for an anchor",

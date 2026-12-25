@@ -38,7 +38,7 @@ def TargetRequirement (s : Schema) (m : Message) (rs : Vec Resource) (api : Opti
     (root : Bool) : Ans descriptor.Requirement → Prop :=
   let parent := numberVal r (tag 9) != (⟨0,by decide⟩ : Std.U64)
   let explicit := numberVal r (tag 7) != (⟨0,by decide⟩ : Std.U64)
-  Pick (parent = true ∧ (root = true ∨ field.bytes.val = [])) (Refuse .InvalidMethodShape) <|
+  Pick (parent = true ∧ root = true) (Refuse .InvalidMethodShape) <|
   Then (ConditionPath s m r) fun cond =>
   Then (RequirementTarget s m root field stated parent rs api) fun (id,path,n) =>
   let per := if root then false else decide (n = ⟨1,by decide⟩)
@@ -166,8 +166,7 @@ theorem requirement_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m �
   case' true =>
     refine becomes (ite_eq_left rfl) (known (textIsEmpty field) (pick_iff
       (decide_eq_true_iff.trans (and_iff_right (iff.mp rfl)).symm) (fun _ => ret rfl)
-      (fun nonempty => known rootCheck ?_)))
-    have nonzero : field.bytes.val ≠ [] := fun e => nonempty ⟨iff.mp rfl,e⟩
+      (fun _ => known rootCheck ?_)))
   case' false =>
     rw [pick_false (fun h => Bool.false_ne_true (iff.mpr h.1))]
     refine becomes (ite_eq_right Bool.false_ne_true) (known rootCheck ?_)
@@ -189,13 +188,9 @@ theorem requirement_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m �
     case' pos =>
       refine becomes (ite_eq_left parent) ?_
       first
-      | rw [pick_true ⟨parent,.inl rfl⟩];exact ret rfl
-      | refine becomes (ite_eq_right Bool.false_ne_true) ?_
-        first
-        | rw [pick_false (by simp [nonzero])]
-          refine becomes (ite_eq_right (mt decide_eq_true_iff.mp nonzero)) ?_
-        | refine known (textIsEmpty field) (pick_iff
-            (decide_eq_true_iff.trans (by simp [parent])) (fun _ => ret rfl) (fun _ => ?_))
+      | rw [pick_true ⟨parent,rfl⟩];exact ret rfl
+      | rw [pick_false (fun h => Bool.false_ne_true h.2)]
+        refine becomes (ite_eq_right Bool.false_ne_true) ?_
   all_goals bind_requirement
 
 #print axioms requirement_gives

@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+&descriptor::Catalog::method #0 "missing"
+= none
+&descriptor::Catalog::key #0 ""
+= none
+descriptor::Resource::Clone::clone (at (descriptor::Catalog::resources #0) 0)
+= (Resource "shop.example/Widget" "widgets" [(Pattern [(Literal "companies") (Id "company") (Literal "widgets") (Id "widget")])])
+descriptor::Binding::Clone::clone (descriptor::Requirement::binding (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 0)) 0))
+= (Binding Root [(Pattern [])] false [])
+descriptor::Permission::Clone::clone (descriptor::Requirement::permission (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 0)) 0))
+= (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false)
+descriptor::Requirement::Clone::clone (at (descriptor::Method::requirements (at (descriptor::Catalog::methods #0) 0)) 0)
+= (Requirement (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) (Binding Root [(Pattern [])] false []) none)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

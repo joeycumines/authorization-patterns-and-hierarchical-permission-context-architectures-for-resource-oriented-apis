@@ -84,26 +84,52 @@ theorem item_effect (m : descriptor.Method) (it : request.Item) :
     refine bind_fact (kind m it.checks) (fun k _ => ?_)
     rw [proposed];exact ret rfl
 
-def Membership (p : Pending) (m : descriptor.Method) (n : name.Name) (diag : server.Status) :=
-  Pick (Shaped m .Create ∨ n.segments.val = []) (· = p)
+/-- The call's own target is a resource that need not exist yet. A shape
+    settles this; otherwise the action does (§4.2 rule 9). -/
+def CreatesNamed (m : descriptor.Method) (act : request.Check) :=
+  match m.address with
+  | some a => a.operation = .Create
+  | none => act.permission.class = .Create ∧ ResourceTarget act.target
+
+theorem creates_named (m : descriptor.Method) (act : request.Check) :
+    Tests (server.flow.creates_named m act) (CreatesNamed m act) := by
+  unfold server.flow.creates_named CreatesNamed
+  cases addr : m.address with
+  | some a =>
+    obtain ⟨b,run,iff⟩ := shaped m .Create
+    exact ⟨b,by simpa [core.option.Option.is_some] using run,by simp [iff,Shaped,addr]⟩
+  | none =>
+    obtain ⟨b,cls,isCls⟩ := is_class act.permission.class .Create
+    obtain ⟨r,res,isRes⟩ := resource_target act.target
+    simp only [core.option.Option.is_some,Option.isSome_none,Bool.false_eq_true,ite_false,cls,bind_ok]
+    cases b
+    · exact ⟨false,rfl,by simp [← isCls]⟩
+    exact ⟨r,res,by simp [← isCls,isRes]⟩
+
+/-- A row whose existence is still to be read decides between a refusal and
+    a missing resource, unless the call creates it. -/
+def Membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
+    (diag : server.Status) :=
+  Pick (n.segments.val = [] ∨ CreatesNamed m act) (· = p)
     (fun state => ∃ i, Placement p n diag (i,state))
 
-theorem membership (p : Pending) (m : descriptor.Method) (n : name.Name) (diag : server.Status)
+theorem membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
+    (diag : server.Status)
     (room : p.tasks.val.length+1 < UScalarTy.Usize.size) :
-    Gives Eq (Pending.request_membership p m n diag) (Membership p m n diag) := by
-  obtain ⟨b,run,iff⟩ := shaped m .Create
+    Gives Eq (Pending.request_membership p m n act diag) (Membership p m n act diag) := by
+  obtain ⟨b,run,iff⟩ := creates_named m act
   unfold Pending.request_membership Membership
   rw [pick_or]
-  refine known run (pick_iff iff (fun _ => ret rfl) (fun _ => ?_))
   refine known (empty n.segments) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun _ => ?_))
+  refine known run (pick_iff iff (fun _ => ret rfl) (fun _ => ?_))
   obtain ⟨⟨i,q⟩,_,call,rfl,unique⟩ := row_index p n diag room
   refine known call ?_
   exact (ret rfl).same (by intro; simp [unique])
 
-theorem Membership.keeps {a slots cost p m n diag state} (h : Membership p m n diag state)
-    (q : Queue a slots cost p.tasks) : Enqueued a slots (cost+1) p state := by
+theorem Membership.keeps {a slots cost p m n act diag state} (h : Membership p m n act diag state)
+    (q : Queue a slots cost p.tasks) : Added a slots (cost+1) p state := by
   rcases h with ⟨_,rfl⟩ | ⟨_,i,place⟩
-  · exact ⟨q.more (Nat.le_refl _) (Nat.le_succ _),rfl⟩
+  · exact .refl (q.more (Nat.le_refl _) (Nat.le_succ _))
   exact ⟨(q.row place).1,(q.row place).2.2⟩
 
 def ConcreteParents (c : request.Check) : Option (Slice name.Name) :=

@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector (Exact "other.example/Thing") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err InvalidResourceType)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (Grant (Name "" []) Permit (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])

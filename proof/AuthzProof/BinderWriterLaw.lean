@@ -1,6 +1,7 @@
 module
 public import AuthzProof.BinderRequirements
 public import AuthzProof.GuardList
+public import AuthzProof.BinderWriterInput
 
 /-! The handoff between declaration checks and writer checks in the binder.
     The writer judgment describes selections, guard checks, and reporting,
@@ -47,8 +48,8 @@ structure WriterRoom (d : descriptor.Method) (cap : Nat) : Prop where
     `bounds` exports the invariants consumed by reservation and validation. -/
 structure WriterLaw (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases)
     (cap : Nat) (judgment : WriterJudgment) : Prop where
-  apply : ∀ state, WriterRoom d cap → BeforeWriter d cap state →
-    Gives Eq (request.apply_writer m d state.1 state.2 (alloc.vec.Vec.new _) aliases)
+  apply : ∀ shared state, HoistedMaskOf m d shared → WriterRoom d cap → BeforeWriter d cap state →
+    Gives Eq (request.apply_writer m d shared state.1 state.2 (alloc.vec.Vec.new _) aliases)
       (judgment state)
   bounds : ∀ state out, BeforeWriter d cap state → judgment state out → AfterWriter d cap out
 

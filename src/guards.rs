@@ -15,12 +15,21 @@ fn wildcard_depth_limit() -> usize {
 }
 
 /// `None` means unavailable population, while `Some([])` is positive evidence
-/// that nothing is populated. No mask at all means an omitted one, and an
-/// empty mask writes nothing.
+/// that nothing is populated. The masks are the write's own. No mask at all,
+/// here or for the whole batch, means an omitted one, and an empty mask
+/// writes nothing.
 pub(crate) struct Selection {
     pub populated: Option<Vec<String>>,
     pub masks: Vec<Vec<String>>,
     pub upsert: bool,
+}
+
+/// What a mask for a whole batch adds to each of its writes. It is read once,
+/// since a request can pair a long mask with many short items.
+pub(crate) struct BatchMask {
+    present: bool,
+    valid: bool,
+    written: Written,
 }
 
 pub(crate) struct Writes {
@@ -113,6 +122,20 @@ fn insert_indices(values: &mut Vec<usize>, indices: &[usize]) {
 struct Written {
     fields: Vec<(usize, usize)>,
     whole: Vec<usize>,
+}
+
+impl Written {
+    fn copy(&self) -> Self {
+        let mut fields = Vec::new();
+        for (message, member) in self.fields.iter() {
+            fields.push((*message, *member));
+        }
+        let mut whole = Vec::new();
+        for message in self.whole.iter() {
+            whole.push(*message);
+        }
+        Self { fields, whole }
+    }
 }
 
 impl Written {
@@ -462,11 +485,29 @@ impl Writer {
         }
     }
 
+    pub(crate) fn read_batch_mask(&self, mask: &Option<Vec<String>>) -> BatchMask {
+        let mut written = nothing_written();
+        let Some(paths) = mask else {
+            return BatchMask {
+                present: false,
+                valid: true,
+                written,
+            };
+        };
+        let valid = self.write_mask(paths, &mut written);
+        BatchMask {
+            present: true,
+            valid,
+            written,
+        }
+    }
+
     /// The guards a request triggers (§4.5). An invalid mask triggers every
     /// guard, so reporting it later cannot reveal more than a full write would.
-    pub(crate) fn select(&self, selection: &Selection) -> Writes {
-        let mut written = nothing_written();
-        let mut valid = true;
+    pub(crate) fn select(&self, selection: &Selection, batch: &BatchMask) -> Writes {
+        let mut written = batch.written.copy();
+        let mut valid = batch.valid;
+        let masked = batch.present || !selection.masks.is_empty();
         for mask in selection.masks.iter() {
             if !self.write_mask(mask, &mut written) {
                 valid = false;
@@ -476,9 +517,9 @@ impl Writer {
             // A mask never narrows or extends a Create.
             written = nothing_written();
             self.write_population(&selection.populated, &mut written);
-        } else if selection.masks.is_empty() && matches!(self.operation, Write::Replace) {
+        } else if !masked && matches!(self.operation, Write::Replace) {
             self.shape.write_all(&mut written);
-        } else if selection.masks.is_empty() || selection.upsert {
+        } else if !masked || selection.upsert {
             self.write_population(&selection.populated, &mut written);
         }
         if !valid {
@@ -603,11 +644,25 @@ mod tests {
             shape,
             upsert_declared: false,
         };
-        let writes = writer.select(&Selection {
+        let selection = Selection {
             populated: populated.map(texts),
             masks: mask.map(texts).into_iter().collect(),
             upsert,
-        });
+        };
+        let writes = writer.select(&selection, &writer.read_batch_mask(&None));
+        // A mask for the whole batch means what the write's own mask means.
+        let batch = writer.read_batch_mask(&mask.map(texts));
+        let shared = writer.select(
+            &Selection {
+                populated: populated.map(texts),
+                masks: Vec::new(),
+                upsert,
+            },
+            &batch,
+        );
+        assert_eq!(shared.fields, writes.fields);
+        assert_eq!(shared.invalid, writes.invalid);
+        assert_eq!(shared.guards.len(), writes.guards.len());
         let guards = writes
             .guards
             .iter()

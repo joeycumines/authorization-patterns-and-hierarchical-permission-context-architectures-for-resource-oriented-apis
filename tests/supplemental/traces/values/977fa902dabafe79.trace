@@ -1,0 +1,2 @@
+descriptor::PartialSuccess::Debug::fmt Never []
+= (pair (Ok unit) ["Never"])

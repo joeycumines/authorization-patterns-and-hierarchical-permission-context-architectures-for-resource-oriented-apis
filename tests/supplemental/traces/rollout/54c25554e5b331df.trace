@@ -1,0 +1,34 @@
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [(Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])) (Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])) (Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")]))] [(VisibleParent "alice" (Name "" [])) (VisibleParent "alice" (Name "" []))] [] [])
+= (Err InvalidScope)
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #4
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #5)
+client::Client::new #5 "alice/s1" Single
+= (Ok #6)
+client::Client::with_etag #6 "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;17:widgets.v1.Widget;15:widgets.example;6:Widget;4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]K1[11:widgets.get;22:widgets.example/Widget;3:get;r01[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]M1[34:widgets.v1.WidgetService/GetWidget;27:widgets.v1.GetWidgetRequest;QRU1[11:widgets.get;22:widgets.example/Widget;3:get;r0X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]--Ag22:widgets.example/Widget;X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]\""
+= (Ok #7)
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #8)
+client::Client::new #8 "alice/s1" Single
+= (Ok #9)
+client::Client::with_etag #9 "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;17:widgets.v1.Widget;15:widgets.example;6:Widget;4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]K1[11:widgets.get;22:widgets.example/Widget;3:get;r01[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]M1[34:widgets.v1.WidgetService/GetWidget;27:widgets.v1.GetWidgetRequest;QRU1[11:widgets.get;22:widgets.example/Widget;3:get;r0X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]--Ag22:widgets.example/Widget;X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]\""
+= (Ok #10)
+client::Client::dispatch_root !7
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #11))
+context::Query::encode_protobuf (Query "widgets.example" [(Name "" [])] GrantShaped none)
+= "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x01"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x01"
+= (Ok (Query "widgets.example" [(Name "" [])] GrantShaped none))
+server::Pin::query_permission_contexts (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 100 0) (Timestamp 100 0))
+= (Err (QueryError Disabled []))

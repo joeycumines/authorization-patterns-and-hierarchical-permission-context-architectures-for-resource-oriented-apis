@@ -1,0 +1,2 @@
+policy::AlertKind::Debug::fmt PrivateRule []
+= (pair (Ok unit) ["PrivateRule"])

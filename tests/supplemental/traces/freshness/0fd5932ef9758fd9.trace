@@ -1,0 +1,14 @@
+freshness::Revision::new "" 2 0
+= (Err InvalidRevision)
+freshness::Timestamp::new 100 0
+= (some (Timestamp 100 0))
+freshness::Timestamp::seconds (Timestamp 100 0)
+= 100
+freshness::Timestamp::nanos (Timestamp 100 0)
+= 0
+freshness::Timestamp::as_millis (Timestamp 100 0)
+= 100000
+freshness::Timestamp::earlier (Timestamp 100 0) (Timestamp 100 0)
+= (Timestamp 100 0)
+freshness::Timestamp::is_expired_at (Timestamp 100 0) (Timestamp 100 0)
+= true

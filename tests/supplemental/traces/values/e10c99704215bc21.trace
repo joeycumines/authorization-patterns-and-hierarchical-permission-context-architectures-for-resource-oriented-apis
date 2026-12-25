@@ -1,0 +1,2 @@
+client::Unavailable::Display::fmt Unimplemented []
+= (pair (Ok unit) ["method is not implemented"])

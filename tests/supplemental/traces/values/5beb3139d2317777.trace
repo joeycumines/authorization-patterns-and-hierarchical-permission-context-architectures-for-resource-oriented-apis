@@ -1,0 +1,2 @@
+descriptor::RegistrationError::PartialEq::eq TooLarge TooLarge
+= true

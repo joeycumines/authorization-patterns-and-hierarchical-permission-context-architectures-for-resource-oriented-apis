@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Operation "get"))])))] [] [] [] [] []) Direct
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #2)
+server::Server::register #2 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Team") Read)])
+= #4
+&server::Server::pin #3 #4 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "widgets.example" "" "" [] []))

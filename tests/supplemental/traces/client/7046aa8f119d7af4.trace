@@ -1,0 +1,4 @@
+client::Client::from_descriptors @"widgets.pb" "widgets.v1.Missing" (AuthzExtensions 51001 51002 (some 51003)) Core "s1" Single
+= (Err (Descriptors MissingService))
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.Missing"
+= (Err MissingService)

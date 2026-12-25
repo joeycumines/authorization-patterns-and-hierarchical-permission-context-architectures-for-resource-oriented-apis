@@ -210,7 +210,7 @@ def hexDigitNat (value : Nat) : Nat :=
   if value < 10 then 48 + value else 97 + (value - 10)
 
 def escapeByteNat (value : Nat) : List Nat :=
-  if 33 ≤ value ∧ value ≤ 126 ∧ value ≠ 34 ∧ value ≠ 37 then [value]
+  if 33 ≤ value ∧ value ≤ 126 ∧ value ≠ 34 ∧ value ≠ 37 ∧ value ≠ 44 then [value]
   else [37, hexDigitNat (value / 16), hexDigitNat (value % 16)]
 
 def escapeBytes (bytes : List Std.U8) : List Std.U8 :=
@@ -798,14 +798,14 @@ theorem escapeBytes_eq (bytes : List Std.U8) :
     escapeBytes bytes = tag 34 ++ bytes.flatMap escapeByteSpec ++ tag 34 := rfl
 
 private theorem escapeByteSpec_print {b : Std.U8}
-    (hp : 33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) :
+    (hp : 33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) :
     escapeByteSpec b = [b] := by
   unfold escapeByteSpec escapeByteNat
   rw [ite_eq_left hp]
   simp [nbyte_val_self b]
 
 private theorem escapeByteSpec_hex {b : Std.U8}
-    (hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37)) :
+    (hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44)) :
     escapeByteSpec b =
       [nbyte 37, nbyte (hexDigitNat (b.val / 16)), nbyte (hexDigitNat (b.val % 16))] := by
   unfold escapeByteSpec escapeByteNat
@@ -874,7 +874,7 @@ private def escapeHexCode (out : alloc.vec.Vec Std.U8) (b : Std.U8) :
   alloc.vec.Vec.push out2 i5
 
 private theorem escapeHexCode_exact (out : alloc.vec.Vec Std.U8) (b : Std.U8)
-    (hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37))
+    (hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44))
     (hroom : out.val.length + (escapeByteSpec b).length + 21 < UScalarTy.Usize.size) :
     ∃ out1, escapeHexCode out b = Result.ok out1 ∧
       out1.val = out.val ++ escapeByteSpec b := by
@@ -920,10 +920,10 @@ private theorem escapeHexCode_exact (out : alloc.vec.Vec Std.U8) (b : Std.U8)
   rfl
 
 def printableByte (v : Nat) : Bool :=
-  decide (33 ≤ v ∧ v ≤ 126 ∧ v ≠ 34 ∧ v ≠ 37)
+  decide (33 ≤ v ∧ v ≤ 126 ∧ v ≠ 34 ∧ v ≠ 37 ∧ v ≠ 44)
 
 private theorem printableByte_true {v : Nat} :
-    printableByte v = true ↔ 33 ≤ v ∧ v ≤ 126 ∧ v ≠ 34 ∧ v ≠ 37 := by
+    printableByte v = true ↔ 33 ≤ v ∧ v ≤ 126 ∧ v ≠ 34 ∧ v ≠ 37 ∧ v ≠ 44 := by
   simp [printableByte, decide_eq_true_eq]
 
 private def quoted_escape_cont {β : Type} (out : alloc.vec.Vec Std.U8) (b : Std.U8)
@@ -932,7 +932,9 @@ private def quoted_escape_cont {β : Type} (out : alloc.vec.Vec Std.U8) (b : Std
     if b <= (⟨126, by decide⟩ : Std.U8) then
       if b != (⟨34, by decide⟩ : Std.U8) then
         if b != (⟨37, by decide⟩ : Std.U8) then
-          (alloc.vec.Vec.push out b >>= k)
+          if b != (⟨44, by decide⟩ : Std.U8) then
+            (alloc.vec.Vec.push out b >>= k)
+          else escapeHexCode out b >>= k
         else escapeHexCode out b >>= k
       else escapeHexCode out b >>= k
     else escapeHexCode out b >>= k
@@ -955,8 +957,12 @@ private theorem quoted_escape_cont_eq {β : Type} (out : alloc.vec.Vec Std.U8) (
     have h37 : (b != (⟨37, by decide⟩ : Std.U8)) = true := by
       apply bne_iff_ne.mpr
       intro hb
-      exact hp'.2.2.2 (by have := congrArg UScalar.val hb; exact this)
-    simp only [quoted_escape_cont, hp, ite_true, h33, h126, h34, h37]
+      exact hp'.2.2.2.1 (by have := congrArg UScalar.val hb; exact this)
+    have h44 : (b != (⟨44, by decide⟩ : Std.U8)) = true := by
+      apply bne_iff_ne.mpr
+      intro hb
+      exact hp'.2.2.2.2 (by have := congrArg UScalar.val hb; exact this)
+    simp only [quoted_escape_cont, hp, ite_true, h33, h126, h34, h37, h44]
   · have hpFalse : printableByte b.val = false := by
       cases h : printableByte b.val <;> simp_all
     simp only [hpFalse, quoted_escape_cont, Bool.false_eq_true, ite_false]
@@ -964,16 +970,20 @@ private theorem quoted_escape_cont_eq {β : Type} (out : alloc.vec.Vec Std.U8) (
     · by_cases h2 : b ≤ (⟨126, by decide⟩ : Std.U8)
       · by_cases h3 : (b != (⟨34, by decide⟩ : Std.U8)) = true
         · by_cases h4 : (b != (⟨37, by decide⟩ : Std.U8)) = true
-          · exfalso
-            apply hp
-            rw [printableByte_true]
-            refine ⟨?_, ?_, ?_, ?_⟩
-            · change 33 ≤ b.val at h1; exact h1
-            · change b.val ≤ 126 at h2; exact h2
-            · intro hv
-              exact (bne_iff_ne.mp h3) (UScalar.val_inj hv)
-            · intro hv
-              exact (bne_iff_ne.mp h4) (UScalar.val_inj hv)
+          · by_cases h5 : (b != (⟨44, by decide⟩ : Std.U8)) = true
+            · exfalso
+              apply hp
+              rw [printableByte_true]
+              refine ⟨?_, ?_, ?_, ?_, ?_⟩
+              · change 33 ≤ b.val at h1; exact h1
+              · change b.val ≤ 126 at h2; exact h2
+              · intro hv
+                exact (bne_iff_ne.mp h3) (UScalar.val_inj hv)
+              · intro hv
+                exact (bne_iff_ne.mp h4) (UScalar.val_inj hv)
+              · intro hv
+                exact (bne_iff_ne.mp h5) (UScalar.val_inj hv)
+            · simp only [ite_eq_left h1, ite_eq_left h2, ite_eq_left h3, ite_eq_left h4, ite_eq_right h5]
           · simp only [ite_eq_left h1, ite_eq_left h2, ite_eq_left h3, ite_eq_right h4]
         · simp only [ite_eq_left h1, ite_eq_left h2, ite_eq_right h3]
       · simp only [ite_eq_left h1, ite_eq_right h2]
@@ -1059,7 +1069,7 @@ private theorem quoted_etag_loop_exact (canonical : Slice Std.U8)
       rw [hspec]
     · have hpFalse : printableByte b.val = false := by
         cases h : printableByte b.val <;> simp_all
-      have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+      have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
         intro h
         exact hp (printableByte_true.mpr h)
       have hspec : escapeByteSpec b =
@@ -1105,7 +1115,7 @@ private theorem escapeByteSpec_ascii (b : Std.U8) :
     omega
   · have hpFalse : printableByte b.val = false := by
       cases h : printableByte b.val <;> simp_all
-    have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+    have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
       intro h
       exact hp (printableByte_true.mpr h)
     have heq := escapeByteSpec_hex hn
@@ -1130,6 +1140,29 @@ private theorem escapeByteSpec_ascii (b : Std.U8) :
           Nat.lt_trans (hexDigitNat_lt_128 hmod) (by decide)
         rw [nbyte_val_of_lt hsafe]
         exact hexDigitNat_lt_128 hmod
+
+/-- A tag is one header value: it has no comma, which could join two values,
+    and nothing that ends or breaks a header line. -/
+theorem escapeBytes_one_value (bytes : List Std.U8) :
+    ∀ x ∈ escapeBytes bytes, 33 ≤ x.val ∧ x.val ≠ 44 := by
+  have digit {n} (h : n < 16) : 33 ≤ (nbyte (hexDigitNat n)).val ∧ (nbyte (hexDigitNat n)).val ≠ 44 := by
+    rw [nbyte_val_of_lt (Nat.lt_trans (hexDigitNat_lt_128 h) (by decide))]
+    unfold hexDigitNat; split <;> omega
+  have quote : 33 ≤ (nbyte 34).val ∧ (nbyte 34).val ≠ 44 := by decide
+  intro x hx
+  rw [escapeBytes_eq, List.mem_append, List.mem_append, List.mem_flatMap] at hx
+  rcases hx with (hx | ⟨b, _, hx⟩) | hx
+  · obtain rfl := List.mem_singleton.mp hx; exact quote
+  · by_cases hp : 33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44
+    · rw [escapeByteSpec_print hp] at hx
+      obtain rfl := List.mem_singleton.mp hx; exact ⟨hp.1, hp.2.2.2.2⟩
+    · rw [escapeByteSpec_hex hp] at hx
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl | rfl
+      · decide
+      · exact digit (div16_bound b)
+      · exact digit (Nat.mod_lt _ (by decide))
+  · obtain rfl := List.mem_singleton.mp hx; exact quote
 
 theorem escapeBytes_ascii (bytes : List Std.U8) :
     ∀ x ∈ escapeBytes bytes, x.val < 128 := by
@@ -1208,7 +1241,7 @@ private theorem escapeByteSpec_length_pos (b : Std.U8) : 1 ≤ (escapeByteSpec b
   by_cases hp : printableByte b.val = true
   · have h := escapeByteSpec_print (printableByte_true.mp hp)
     rw [h]; simp
-  · have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+  · have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
       intro h; exact hp (printableByte_true.mpr h)
     have h := escapeByteSpec_hex hn
     rw [h]; simp
@@ -1245,15 +1278,15 @@ private theorem escapeByteSpec_injective : Function.Injective escapeByteSpec := 
     · have hcb : escapeByteSpec b = [b] := escapeByteSpec_print (printableByte_true.mp hb)
       rw [hcb] at h
       simpa using h
-    · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+    · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
         intro hh; exact hb (printableByte_true.mpr hh)
       rw [escapeByteSpec_hex hnb] at h
       simp only [List.cons.injEq, List.nil_eq] at h
       obtain ⟨hfirst, _⟩ := h
       have aval := congrArg UScalar.val hfirst
       simp [nbyte] at aval
-      exact False.elim (ha'.2.2.2 aval)
-  · have hna : ¬ (33 ≤ a.val ∧ a.val ≤ 126 ∧ a.val ≠ 34 ∧ a.val ≠ 37) := by
+      exact False.elim (ha'.2.2.2.1 aval)
+  · have hna : ¬ (33 ≤ a.val ∧ a.val ≤ 126 ∧ a.val ≠ 34 ∧ a.val ≠ 37 ∧ a.val ≠ 44) := by
       intro hh; exact ha (printableByte_true.mpr hh)
     have hca := escapeByteSpec_hex hna
     rw [hca] at h
@@ -1262,7 +1295,7 @@ private theorem escapeByteSpec_injective : Function.Injective escapeByteSpec := 
       rw [hcb] at h
       have hlen := congrArg List.length h
       simp at hlen
-    · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+    · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
         intro hh; exact hb (printableByte_true.mpr hh)
       rw [escapeByteSpec_hex hnb] at h
       injection h with _ htail1
@@ -1325,7 +1358,7 @@ private theorem flatMap_escapeByteSpec_injective_aux :
           subst a
           congr 1
           exact ih ys htail
-        · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+        · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
             intro hh; exact hb (printableByte_true.mpr hh)
           rw [escapeByteSpec_hex hnb] at h
           simp only [List.cons_append, List.nil_append] at h
@@ -1333,8 +1366,8 @@ private theorem flatMap_escapeByteSpec_injective_aux :
           have aval := congrArg UScalar.val hfirst
           simp [nbyte] at aval
           have ha' := printableByte_true.mp ha
-          exact False.elim (ha'.2.2.2 aval)
-      · have hna : ¬ (33 ≤ a.val ∧ a.val ≤ 126 ∧ a.val ≠ 34 ∧ a.val ≠ 37) := by
+          exact False.elim (ha'.2.2.2.1 aval)
+      · have hna : ¬ (33 ≤ a.val ∧ a.val ≤ 126 ∧ a.val ≠ 34 ∧ a.val ≠ 37 ∧ a.val ≠ 44) := by
           intro hh; exact ha (printableByte_true.mpr hh)
         rw [escapeByteSpec_hex hna] at h
         by_cases hb : printableByte b.val = true
@@ -1345,8 +1378,8 @@ private theorem flatMap_escapeByteSpec_injective_aux :
           have bval := congrArg UScalar.val hfirst
           simp [nbyte] at bval
           have hb' := printableByte_true.mp hb
-          exact False.elim (hb'.2.2.2 bval.symm)
-        · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+          exact False.elim (hb'.2.2.2.1 bval.symm)
+        · have hnb : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
             intro hh; exact hb (printableByte_true.mpr hh)
           rw [escapeByteSpec_hex hnb] at h
           simp only [List.cons_append, List.nil_append] at h
@@ -1383,7 +1416,7 @@ theorem escapeByteSpec_cases (b : Std.U8) :
   · right
     have hpFalse : printableByte b.val = false := by
       cases h : printableByte b.val <;> simp_all
-    have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37) := by
+    have hn : ¬ (33 ≤ b.val ∧ b.val ≤ 126 ∧ b.val ≠ 34 ∧ b.val ≠ 37 ∧ b.val ≠ 44) := by
       intro hh; exact hp (printableByte_true.mpr hh)
     exact ⟨hpFalse, escapeByteSpec_hex hn⟩
 

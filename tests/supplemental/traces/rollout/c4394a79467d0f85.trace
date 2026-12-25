@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #4)
+client::Client::new #4 "alice/s1" Single
+= (Ok #5)
+client::Client::with_etag #5 "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;17:widgets.v1.Widget;15:widgets.example;6:Widget;4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]K2[11:widgets.get;22:widgets.example/Widget;3:get;r01[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]12:widgets.list;22:widgets.example/Widget;4:list;r01[4(L9:companies;V7:company;L5:teams;V4:team;)]]M2[34:widgets.v1.WidgetService/GetWidget;27:widgets.v1.GetWidgetRequest;QRU1[11:widgets.get;22:widgets.example/Widget;3:get;r0X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]--Ag22:widgets.example/Widget;X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-36:widgets.v1.WidgetService/ListWidgets;29:widgets.v1.ListWidgetsRequest;QRU1[12:widgets.list;22:widgets.example/Widget;4:list;r0P6:parent;1[4(L9:companies;V7:company;L5:teams;V4:team;)]01(4:team;)-]--Al22:widgets.example/Widget;P6:parent;1[4(L9:companies;V7:company;L5:teams;V4:team;)]01(4:team;)-]\""
+= (Ok #6)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #7)
+client::Client::new #7 "alice/s1" Single
+= (Ok #8)
+client::Client::with_etag #8 "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;17:widgets.v1.Widget;15:widgets.example;6:Widget;4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]K2[11:widgets.get;22:widgets.example/Widget;3:get;r01[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]12:widgets.list;22:widgets.example/Widget;4:list;r01[4(L9:companies;V7:company;L5:teams;V4:team;)]]M2[34:widgets.v1.WidgetService/GetWidget;27:widgets.v1.GetWidgetRequest;QRU1[11:widgets.get;22:widgets.example/Widget;3:get;r0X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]--Ag22:widgets.example/Widget;X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-36:widgets.v1.WidgetService/ListWidgets;29:widgets.v1.ListWidgetsRequest;QRU1[12:widgets.list;22:widgets.example/Widget;4:list;r0P6:parent;1[4(L9:companies;V7:company;L5:teams;V4:team;)]01(4:team;)-]--Al22:widgets.example/Widget;P6:parent;1[4(L9:companies;V7:company;L5:teams;V4:team;)]01(4:team;)-]\""
+= (Ok #9)
+client::Advice::offer (client::Client::at #6 (Timestamp 60 0)) (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1") Unrestricted
+= (Ok (Atomic Unloaded))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Ok (Pending (new #10 (Pending (Read (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "widgets.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] (some (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]))) [] 0 false false none)) none [] none))))

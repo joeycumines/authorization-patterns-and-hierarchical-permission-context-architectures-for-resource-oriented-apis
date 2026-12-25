@@ -157,6 +157,14 @@ $(_proof_sizes): proof.size.%: $(PROOF_GENERATED) | $(PROOF_CHECK_DIR)/logs proo
 	awk '/ real /{s=$$1} /maximum resident/{m=$$1} END {printf "size %s reduced on the %s kernel in %s s and %.1f GB\n", c, k, s, m/2^30}' \
 		c="$*" k="$(KERNEL)" "$$time_log"
 
+# The translation as a program, for modules that compare it with the crate. It
+# reads traces on standard input and needs no proof to build.
+PROOF_REPLAY ?= $(PROOF_LAKE_DIR)/build/bin/replay
+$(PROOF_REPLAY): $(PROOF_GENERATED) $(PROOF_DIR)/lakefile.lean $(PROOF_DIR)/Replay.lean \
+	$(wildcard $(PROOF_DIR)/Replay/*.lean $(TOOLCHAIN_AENEAS_DIR)/backends/lean/Aeneas/Bounded/*.lean)
+	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) $(PROOF_LAKE_FLAGS) build replay
+	@touch "$@"
+
 .PHONY: proof.clean proof.mostlyclean proof.distclean
 proof.mostlyclean: ## Remove proof build outputs but retain Lake packages.
 	@rm -rf "$(PROOF_LAKE_DIR)/checks" "$(PROOF_LAKE_DIR)/build"

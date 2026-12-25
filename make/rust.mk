@@ -108,7 +108,7 @@
 # For cargo-c list its final installed paths, without DESTDIR, in
 # RUST_CINSTALL_FILES.<slug> for installcheck, install-strip and uninstall.
 # POSIX staging uses cmp and cksum. Native cmd uses fc and copy. Run linker
-# capture and oracle comparisons in a POSIX shell. On Windows give make
+# capture in a POSIX shell. On Windows give make
 # forward-slash paths and keep shell metacharacters out of flag buckets.
 # Set RUST_USE_DEP_INFO=true to supplement source prerequisites with .d files.
 # Set RUST_EXTRA_DEPS.<slug> for external sources and generated inputs. Cargo's
@@ -433,8 +433,9 @@ RUST_MIRI_SYSROOT ?=
 RUST_AUDIT_FLAGS ?=
 RUST_DENY_FLAGS ?=
 RUST_SEMVER_FLAGS ?=
+RUST_MUTANTS_FLAGS ?=
 # Executables to probe in addition to cargo, rustc and rustup.
-RUST_TOOLS ?= jq python3 python node rustfmt clippy-driver cargo-cbuild cargo-cinstall cargo-ctest cargo-nextest cargo-llvm-cov cargo-miri cargo-audit cargo-deny cargo-expand cargo-hack cargo-semver-checks cargo-udeps cargo-fuzz cbindgen
+RUST_TOOLS ?= jq python3 python node rustfmt clippy-driver cargo-cbuild cargo-cinstall cargo-ctest cargo-nextest cargo-llvm-cov cargo-miri cargo-mutants cargo-audit cargo-deny cargo-expand cargo-hack cargo-semver-checks cargo-udeps cbindgen
 
 # Opt in by path or by unit name with RUST_RUSTC_SOURCE.<unit>.
 RUST_SINGLE_FILE_SOURCES ?=
@@ -447,20 +448,6 @@ RUST_RUSTC_LINK_SUFFIX ?=
 RUST_RUSTC_FLAGS ?=
 RUST_RUSTC_DEPS ?=
 RUST_RUSTC_TEST_RUNNER ?=
-# cargo-fuzz harness directory, targets, compiler, corpus root and seconds per run.
-RUST_FUZZ_DIR ?= $(PROJECT_ROOT)/fuzz
-RUST_FUZZ_TARGETS ?=
-RUST_FUZZ_TOOLCHAIN ?= nightly
-RUST_FUZZ_CORPUS ?= $(RUST_OUT_DIR)/corpus
-RUST_FUZZ_SECONDS ?= 60
-# Each program reads one input on stdin. Optionally check NAME.out and NAME.status.
-RUST_ORACLE_BINARY ?=
-RUST_ORACLE_TARGET ?= $(call _r_file,$(call _r_enc,$(RUST_ORACLE_BINARY)))
-RUST_ORACLE_HARNESS ?=
-RUST_ORACLE_CORPUS ?= $(RUST_OUT_DIR)/corpus
-RUST_ORACLE_EXPECTED ?=
-RUST_ORACLE_TIMEOUT ?= 10
-RUST_TIMEOUT ?= timeout
 
 # configurable, but unlikely to need to be configured
 
@@ -834,7 +821,7 @@ _r_safe = $(if $(or $(if $(strip $1),,1),$(filter / %: %:/ $(_r_root) $(call _r_
 _r_delete = $(call _r_safe,$1)$(if $(_r_cmd),if exist "$(call _r_win,$1)\." (rmdir /s /q "$(call _r_win,$1)") else ($(call _r_rm,$1)),rm -rf -- $(call _r_q,$1))
 _r_remove_list = $(foreach f,$1,$(call _r_delete,$(call _r_dec,$f))$(_r_nl))
 _r_most = $(call _r_enc,$(RUST_COVERAGE_DIR)) $(call _r_enc,$(RUST_OUT_DIR)/logs)
-_r_clean = $(call _r_enc,$(RUST_OUT_DIR)/rustc) $(call _r_enc,$(RUST_OUT_DIR)/fuzz) $(call _r_enc,$(RUST_OUT_DIR)/records) $(if $(filter $(call _r_enc,$(RUST_OUT_DIR)/stage),$(call _r_enc,$(RUST_STAGE_DIR))),$(call _r_enc,$(RUST_STAGE_DIR))) $(_r_generated) $($(_r_v)CLEAN_PATHS)
+_r_clean = $(call _r_enc,$(RUST_OUT_DIR)/rustc) $(call _r_enc,$(RUST_OUT_DIR)/records) $(if $(filter $(call _r_enc,$(RUST_OUT_DIR)/stage),$(call _r_enc,$(RUST_STAGE_DIR))),$(call _r_enc,$(RUST_STAGE_DIR))) $(_r_generated) $($(_r_v)CLEAN_PATHS)
 _r_dist = $(call _r_enc,$(RUST_METADATA_FILE)) $(call _r_enc,$(RUST_METADATA_DIR)) $(call _r_enc,$(RUST_VENDOR_DIR)) $(RUST_DISTCLEAN_PATHS)
 # Refuse a non-empty target directory with no evidence that Cargo owns it.
 _r_cache_guard = $(if $(and $(wildcard $1/*),$(if $(wildcard $1/.rustc_info.json $1/CACHEDIR.TAG $1/*/.cargo-lock $1/*/*/.cargo-lock $1/doc/.lock),,1)),$(error Refusing cargo clean in unrecognized nonempty directory $1))
@@ -1183,8 +1170,8 @@ $(eval $(call _r_rules,ctest,CTEST,LIB,,pre))
 
 # Give direct misspellings a useful diagnostic without adding broad implicit
 # rules that could interfere with pattern rules in other included files.
-_r_verbs := all build check cargo-check test fmt format lint lint-format clippy doc bench bin-run example example-run update fetch vendor package publish generate fix cover stage export native-static-libs install uninstall install-strip installcheck cbuild cinstall ctest miri expand hack udeps msrv semver-checks audit deny lock-check
-_r_catalog := $(_r_verbs) run run-example html dist installdirs clean mostlyclean distclean maintainer-clean metadata lock-update print-crates print-target-dir print-package-name print-artifact-path print-native-static-libs toolchain-show toolchain-install toolchain-update tools debug-vars rustc rustc-test fuzz conformance oracle-run
+_r_verbs := all build check cargo-check test fmt format lint lint-format clippy doc bench bin-run example example-run update fetch vendor package publish generate fix cover stage export native-static-libs install uninstall install-strip installcheck cbuild cinstall ctest miri mutants expand hack udeps msrv semver-checks audit deny lock-check
+_r_catalog := $(_r_verbs) run run-example html dist installdirs clean mostlyclean distclean maintainer-clean metadata lock-update print-crates print-target-dir print-package-name print-artifact-path print-native-static-libs toolchain-show toolchain-install toolchain-update tools debug-vars rustc rustc-test
 _r_suffix = $(patsubst $1.%,%,$(filter $1.%,$(_r_goals)))
 _r_known := $(RUST_CRATE_SLUGS) $(foreach f,$(RUST_PROFILES),$(addsuffix .$f,$(RUST_CRATE_SLUGS)))
 $(foreach v,$(_r_verbs),$(foreach s,$(filter-out $(_r_known),$(call _r_suffix,$v)),$(if $(call _r_valid,$s),)))
@@ -1263,35 +1250,6 @@ $(if $(findstring $(_r_space),$(call _r_bd,$1)),,-include $(wildcard $(call rust
 endef
 $(foreach u,$(sort $(RUST_RUSTC_UNITS)),$(if $(and $(filter 1,$(words $(call _r_bs,$u))),$(call _r_be,$u)),$(eval $(call _r_brule,$u)),$(error Check RUST_RUSTC_SOURCE.$u and RUST_RUSTC_EMIT.$u)))
 
-##@ Fuzz and Conformance
-
-_r_fuzz := $(sort $(addprefix $(_r_p)fuzz.,$(RUST_FUZZ_TARGETS)) $(filter $(_r_p)fuzz.%,$(MAKECMDGOALS)))
-.PHONY: $(_r_p)fuzz $(_r_p)conformance $(_r_p)oracle-run $(_r_fuzz)
-$(RUST_TARGET_PREFIX)fuzz: $(_r_fuzz) ## Fuzz all RUST_FUZZ_TARGETS.
-	@$(if $(_r_fuzz),,$(error Set RUST_FUZZ_TARGETS))
-##+ $(RUST_TARGET_PREFIX)fuzz.<target>: Run one nightly cargo-fuzz target.
-$(_r_fuzz): $(_r_p)fuzz.%:
-	@$(call _r_need,cargo-fuzz,cargo install cargo-fuzz)$(call _r_need,$(RUSTUP),Install rustup)$(if $(or $(_r_dry),$(and $(filter nightly%,$(RUST_FUZZ_TOOLCHAIN)),$(shell $(call _r_q,$(RUSTUP)) which --toolchain $(RUST_FUZZ_TOOLCHAIN) rustc 2>$(_r_null)))),,$(error Set RUST_FUZZ_TOOLCHAIN to nightly and run rustup toolchain install $(or $(filter nightly%,$(RUST_FUZZ_TOOLCHAIN)),nightly)))
-	@$(call _r_mkdir,$(RUST_FUZZ_CORPUS)/$*)
-	@$(_r_plus)$(if $(_r_cmd),set "CARGO_TARGET_DIR=$(RUST_OUT_DIR)/fuzz" &&,CARGO_TARGET_DIR="$(RUST_OUT_DIR)/fuzz") $(RUST_CARGO_CMD) +$(RUST_FUZZ_TOOLCHAIN) fuzz run --fuzz-dir "$(RUST_FUZZ_DIR)" $(call _r_q,$*) "$(RUST_FUZZ_CORPUS)/$*" -- -max_total_time=$(RUST_FUZZ_SECONDS) $(call _r_args,$(ARGS))
-
-$(RUST_TARGET_PREFIX)conformance: $(_r_p)oracle-run ## Compare the harness with a reference binary.
-$(RUST_TARGET_PREFIX)oracle-run: $(RUST_ORACLE_TARGET) ## Check exit status and exact stdout on each corpus input.
-	@$(if $(_r_cmd),$(error oracle-run needs a POSIX shell))$(call _r_need,$(RUST_TIMEOUT),Install coreutils or set RUST_TIMEOUT=gtimeout)$(if $(and $(RUST_ORACLE_BINARY),$(RUST_ORACLE_HARNESS)),,$(error Set RUST_ORACLE_BINARY and RUST_ORACLE_HARNESS))
-	@set -eu; mkdir -p "$(RUST_OUT_DIR)"; d="$(RUST_OUT_DIR)/oracle.$$$$"; mkdir "$$d"; \
-	trap 'rm -rf "$$d"' 0; seen=; expected=$(call _r_q,$(RUST_ORACLE_EXPECTED)); \
-	for f in "$(RUST_ORACLE_CORPUS)"/*; do \
-		test -f "$$f" || continue; seen=yes; echo "Checking $$f"; a=0; b=0; \
-		"$(RUST_TIMEOUT)" -k 2 $(RUST_ORACLE_TIMEOUT) "$(RUST_ORACLE_BINARY)" <"$$f" >"$$d/ref" || a=$$?; \
-		"$(RUST_TIMEOUT)" -k 2 $(RUST_ORACLE_TIMEOUT) $(RUST_ORACLE_HARNESS) <"$$f" >"$$d/out" || b=$$?; \
-		test "$$a" -lt 124 && test "$$a" = "$$b" || { echo "Reference $$a, harness $$b (124 means timeout)" >&2; exit 1; }; \
-		cmp "$$d/ref" "$$d/out"; \
-		if test -n "$$expected"; then \
-			n="$$expected/$$(basename "$$f")"; cmp "$$d/ref" "$$n.out"; \
-			test "$$a" = "$$(cat "$$n.status")"; \
-		fi; \
-	done; test -n "$$seen" || { echo "Empty RUST_ORACLE_CORPUS" >&2; exit 1; }
-
 ##@ [Rust] Toolchain
 
 _r_up = $(call _r_q,$(RUSTUP))
@@ -1339,6 +1297,11 @@ define _r_opt_miri
 $(call _r_nightly_check,$*,Miri)$(if $(or $(_r_dry),$(shell $(call _r_cd,$(call _r_dir,$*)) $(_r_up) $(call _r_tc,$*) which cargo-miri 2>$(_r_null))),,$(error $(call _r_miri_hint,$*)))$(call _r_miri,$*) setup $(if $(call _r_target,$*),--target $(call _r_q,$(call _r_target,$*)))
 	@$(_r_plus)$(call _r_miri,$*) test $(call rust_cargo_flags,$*,TEST)
 endef
+
+##+ $(RUST_TARGET_PREFIX)mutants: Check that the tests catch changes to the code. Accepts .<slug>.
+$(eval $(call _r_optional_rules,mutants,$(RUST_DEFAULT_SLUGS)))
+# It tests a changed copy, so no path to the original may reach cargo test.
+_r_opt_mutants = $(call _r_opt,$*,mutants) -p $(call _r_field,$*,4) --output $(call _r_q,$(call _r_absolute,$(RUST_OUT_DIR))/mutants/$*) $(call _r_args,$(call _r_get,RUST_MUTANTS_FLAGS,$*) $(OPTIONS)) -- $(call _r_policy,$*) $(call _r_features,$*,TEST)
 
 ##+ $(RUST_TARGET_PREFIX)expand: Display expanded macros. Accepts .<slug>.
 $(eval $(call _r_optional_rules,expand,$(RUST_DEFAULT_SLUGS)))

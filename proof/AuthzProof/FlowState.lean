@@ -16,6 +16,7 @@ structure CheckInput (c : request.Check) : Prop where
   key : c.reported.bytes.val.length ≤ Storage.userEnd
   name : ∀ n, c.address = .Concrete n → Canonical n
   wild : ∀ p, c.address = .Wildcard p → PlanNames.Shown p
+  absent : ∀ n, c.hidden = some (.Concrete n) → Canonical n
 
 def InSlot (n : Nat) (item : Option Std.Usize) :=
   ∀ i, item = some i → i.val < n
@@ -25,11 +26,17 @@ structure TaskSlots (n : Nat) (task : server.flow.Task) : Prop where
   destination : ∀ p id ps item, task.work = .Destination p id ps item → InSlot n item
   named : ∀ p id ps item, task.work = .Destination p id ps item → Canonical p
 
+/-- What one call can hold in memory: its alerts, and the reads it waits for. -/
+def AlertMax := Storage.userEnd + Storage.userEnd
+def TaskMax := Storage.userEnd + Storage.userEnd + Storage.userEnd
+
+theorem call_room : TaskMax + AlertMax + 1 < UScalarTy.Usize.size := by decide
+
 /-- Every parent chosen so far is a real name. -/
 def KnownParents (ps : Option (alloc.vec.Vec name.Name)) : Prop := ∀ names, ps = some names → ∀ n ∈ names.val, Canonical n
 
 structure Aligned (p : Pending) : Prop where
-  order : p.failed_at.val.length = p.statuses.val.length
+  order : p.verdicts.val.length = p.statuses.val.length
   effects : p.statuses.val = [] ∨ p.effects.val.length = p.statuses.val.length
   tasks : ∀ task ∈ p.tasks.val, TaskSlots p.statuses.val.length task
 

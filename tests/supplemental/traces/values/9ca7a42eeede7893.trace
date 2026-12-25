@@ -1,0 +1,4 @@
+server::Status::invalid_argument "a"
+= (new #0 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "a" "" "" [] []))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

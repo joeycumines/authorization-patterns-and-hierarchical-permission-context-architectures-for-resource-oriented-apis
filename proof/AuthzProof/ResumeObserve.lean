@@ -1,6 +1,5 @@
 module
 public import AuthzProof.ResumeNeed
-public import AuthzProof.HandlerScan
 
 @[expose] public section
 open Aeneas.Bounded authz server.flow
@@ -11,148 +10,74 @@ open Gives
 def AbsentRow (r : server.Observation) : Bool :=
   match r.row with | .Member _ => false | _ => true
 
-def NoNeedObservation (p : Pending) (row : server.Observation) : ApplyResult → Prop :=
-  Pick (AbsentRow row = false ∨ p.allow_missing = true ∧ p.kind = .Write) (· = (.Ok (),p))
-    (Pick (p.allow_missing = true ∧ p.kind = .Delete)
-      (· = (.Ok (),WithEffect p FirstSlot .NoChange)) (· = (.Ok (),{p with missing := true})))
+/-- A row that no requirement waits for is read only to learn whether the resource exists. -/
+def ObservesRow (t : Task) (row : server.Observation) (p q : Pending) : Prop :=
+  ∃ seen, Through (fun _ => ObservesNeed row (AbsentRow row)) 0 t.needs.val p seen ∧
+    Pick (AbsentRow row = true ∧ t.needs.val = [] ∧ ¬ Upserts seen none) (Loses seen none true) (· = seen) q
 
-def ObservesRow (t : Task) (row : server.Observation) (p : Pending) (out : ApplyResult) : Prop :=
-  Pick (t.needs.val = []) (NoNeedObservation p row)
-    (Walk (fun _ => ObservesNeed t row (AbsentRow row)) 0 t.needs.val p) out
-
-private theorem walk_frame {t row i ns p out}
-    (h : Walk (fun _ => ObservesNeed t row (AbsentRow row)) i ns p out) : ResumeFrame p out.2 := by
-  induction h with
-  | nil => exact .refl _
-  | more _ step _ ih => exact (ObservesNeed.frame step).trans ih
-  | stop _ step => exact ObservesNeed.frame step
-
-theorem ObservesRow.frame {t row p out} (h : ObservesRow t row p out) : ResumeFrame p out.2 := by
-  rcases h with ⟨_, ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_,rfl⟩⟩⟩ | ⟨_, h⟩
-  · exact .refl _
-  · exact effect_frame ..
-  · exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact walk_frame h
+theorem ObservesRow.frame {t row p q} (h : ObservesRow t row p q) : ResumeFrame p q := by
+  obtain ⟨seen, walk, last⟩ := h
+  have first : ResumeFrame p seen := walk.rel ResumeFrame.refl .trans ObservesNeed.frame
+  rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
+  · exact first.trans h.frame
+  · exact first
 
 private abbrev observeBody (row : server.Observation) (count : Std.Usize) (x : Pending × Std.Usize) :=
   Pending.observe_loop.body row.name row.revision row.row (AbsentRow row) count x.1 x.2
 
-private theorem count_zero (t : Task) (nil : t.needs.val = []) : Vec.len t.needs = FirstSlot :=
-  UScalar.val_inj (by simp [nil])
-
-set_option linter.unusedSimpArgs false in
-private theorem no_need_observation {p : Pending} (state : Resumable p)
-    {t : Task} (taskAt : p.tasks.val[p.cursor.val]? = some t) {demand}
-    (work : t.work = .Read demand) (nil : t.needs.val = []) (row : server.Observation) :
-    Gives Eq (loop (observeBody row (Vec.len t.needs)) (p,FirstSlot)) (NoNeedObservation p row) := by
-  have finish : ∃ out, observeBody row (Vec.len t.needs) (p,FirstSlot) = .ok (.done out) ∧
-      ∀ other, NoNeedObservation p row other ↔ other = out := by
-    rw [count_zero t nil]
-    have endAt : ¬ FirstSlot < FirstSlot := by decide
-    have fuel (kind : p.kind = .Delete) (allow : p.allow_missing = true) :
-        FirstSlot.val < p.effects.val.length :=
-      state.emptyDelete t (List.mem_of_getElem? taskAt) demand work nil kind allow
-    have write : server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq p.kind .Write =
-        .ok (match p.kind with | .Write => true | _ => false) := by cases p.kind <;> rfl
-    have delete : server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq p.kind .Delete =
-        .ok (match p.kind with | .Delete => true | _ => false) := by cases p.kind <;> rfl
-    by_cases a : AbsentRow row = false
-    · exact ⟨(.Ok (),p), by simp [observeBody, Pending.observe_loop.body, endAt, a],
-        fun other => by simp [NoNeedObservation, Pick, a]⟩
-    have absent : AbsentRow row = true := Bool.eq_true_of_ne_false a
-    by_cases writeAllowed : p.allow_missing = true ∧ p.kind = .Write
-    · have recognizes : server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq .Write .Write = .ok true := rfl
-      exact ⟨(.Ok (),p), by
-        simp [observeBody, Pending.observe_loop.body, endAt, absent, recognizes, writeAllowed.1, writeAllowed.2],
-        fun other => by simp [NoNeedObservation, Pick, a, writeAllowed]⟩
-    by_cases deleteAllowed : p.allow_missing = true ∧ p.kind = .Delete
-    · have read := Slice.index_mut_usize_of_lt p.effects FirstSlot (fuel deleteAllowed.2 deleteAllowed.1)
-      have notWrite : server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq .Delete .Write = .ok false := rfl
-      have recognizes : server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq .Delete .Delete = .ok true := rfl
-      refine ⟨(.Ok (),WithEffect p FirstSlot .NoChange), ?_, fun other => ?_⟩
-      · simp [observeBody, Pending.observe_loop.body, endAt, absent, deleteAllowed.1, deleteAllowed.2,
-          notWrite, recognizes, Vec.index_mut_usize_eq, Vec.deref_eq, read, WithEffect]
-      · simp [NoNeedObservation, Pick, a, writeAllowed, deleteAllowed]
-    refine ⟨(.Ok (),{p with missing := true}), ?_, fun other => by
-      simp [NoNeedObservation, Pick, a, writeAllowed, deleteAllowed]⟩
-    cases k : p.kind <;> cases m : p.allow_missing <;>
-      simp_all [observeBody, Pending.observe_loop.body]
-  obtain ⟨out, call, spec⟩ := finish
-  have fit : 1 ≤ LoopBound.steps (p, FirstSlot) := by
-    change 1 ≤ UScalarTy.Usize.size - 0
-    decide
-  exact ⟨out,out,(Runs.done call).iterate_eq fit,rfl,spec⟩
-
-set_option linter.unusedSimpArgs false in
 private theorem observe_walk {p : Pending} (state : Resumable p) {t : Task}
-    (atTask : p.tasks.val[p.cursor.val]? = some t) (nonempty : t.needs.val ≠ [])
-    (row : server.Observation) :
-    Gives Eq (loop (observeBody row (Vec.len t.needs)) (p,FirstSlot))
-      (Walk (fun _ => ObservesNeed t row (AbsentRow row)) 0 t.needs.val p) := by
-  let inv (_ : Nat) (q : Pending) : Prop := Resumable q ∧ q.tasks.val[q.cursor.val]? = some t
-  refine walk t.needs (observeBody row (Vec.len t.needs)) _ inv ?_ ?_ p ⟨state,atTask⟩
+    (atTask : p.tasks.val[p.cursor.val]? = some t) (row : server.Observation) :
+    Gives Eq (Pending.observe_loop p row.name row.revision row.row (AbsentRow row) (Vec.len t.needs) FirstSlot)
+      (Through (fun _ => ObservesNeed row (AbsentRow row)) 0 t.needs.val p) := by
+  refine through t.needs (observeBody row (Vec.len t.needs)) _
+    (fun q => Resumable q ∧ q.tasks.val[q.cursor.val]? = some t) ?_ ?_ p ⟨state,atTask⟩
   · intro q i finish _
     have stop : ¬ i < Vec.len t.needs := by change ¬ i.val < (Vec.len t.needs).val; simp [finish]
-    have count : Vec.len t.needs ≠ FirstSlot := by
-      intro h
-      exact nonempty (List.length_eq_zero_iff.mp (by simpa using congrArg UScalar.val h))
-    simp [observeBody, Pending.observe_loop.body, stop, count]
+    simp only [observeBody, Pending.observe_loop.body, stop, ite_false]
   · intro q i j n read step start
     obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp read
     have more : i < Vec.len t.needs := by change i.val < (Vec.len t.needs).val; simpa
     have inc : (i + (⟨1,by decide⟩ : Std.Usize)) = Result.ok j := by
       have fit := Nat.lt_of_le_of_lt lt t.needs.bound
       exact (UScalar.add_of_lt i ⟨1,by decide⟩ fit).trans (congrArg Result.ok (UScalar.val_inj step.symm))
-    have keep {out} (h : ObservesNeed t row (AbsentRow row) n q out) : inv j.val out.2 := by
-      have frame := h.frame
-      refine ⟨start.1.move frame, ?_⟩
-      rw [frame.tasks, frame.cursor]; exact start.2
-    refine ⟨?_, fun _ h => keep h⟩
+    refine ⟨?_, fun q' h => ⟨start.1.move h.frame, by rw [h.frame.tasks, h.frame.cursor]; exact start.2⟩⟩
     obtain ⟨out, _, call, rfl, spec⟩ := observe_requirement_exact start.1 start.2 row (AbsentRow row) i read
-    have eqRow : ({ name := row.name, revision := row.revision, row := row.row } : server.Observation) = row :=
-      by cases row; rfl
-    rcases out with ⟨result, next⟩
-    simp only [observeBody, Pending.observe_loop.body, more, ite_true, eqRow, call, bind_ok]
-    cases result with
-    | Ok u => cases u; exact ⟨_,_,by rw [inc];rfl,.more,spec⟩
-    | Err s => exact ⟨_,_,rfl,.stop,spec⟩
-
-private theorem presence_bind {α : Type} (presence : server.Presence) (task : Result Task)
-    (tail : server.Presence → Bool → Task → Result α) :
-    (do
-      let (p,b) ← match presence with
-        | .Absent => Result.ok (server.Presence.Absent,false)
-        | .NonMember => Result.ok (server.Presence.NonMember,false)
-        | .Member _ => Result.ok (presence,true)
-      let t ← task
-      tail p (!b) t) =
-    (task >>= tail presence (match presence with | .Member _ => false | _ => true)) := by
-  cases presence <;> rfl
-
-private theorem observe_entry {p : Pending} {t : Task}
-    (atTask : p.tasks.val[p.cursor.val]? = some t) (row : server.Observation) {out : ApplyResult}
-    (called : Pending.observe_loop p row.name row.revision row.row (AbsentRow row)
-      (Vec.len t.needs) FirstSlot = .ok out) : Pending.observe p row = .ok out := by
-  let taskCall := Vec.index (core.slice.index.SliceIndexUsizeSlice Task) p.tasks p.cursor
-  let tail := fun pres absent (task : Task) =>
-    Pending.observe_loop p row.name row.revision pres absent (Vec.len task.needs) FirstSlot
-  have callTask : taskCall = .ok t := SchemaRules.index_known atTask
-  have pack : Pending.observe p row = (taskCall >>= tail row.row (AbsentRow row)) :=
-    presence_bind row.row taskCall tail
-  exact pack.trans ((congrArg (fun x => x >>= tail row.row (AbsentRow row)) callTask).trans called)
+    exact ⟨_, out, by
+      simp only [observeBody, Pending.observe_loop.body, more, ite_true, call, bind_ok, inc], rfl, spec⟩
 
 theorem observe_exact {p : Pending} (state : Resumable p) {t : Task}
-    (atTask : p.tasks.val[p.cursor.val]? = some t) {demand} (work : t.work = .Read demand)
-    (row : server.Observation) :
-    Gives Eq (Pending.observe p row) (ObservesRow t row p) := by
-  have law :
-      Gives Eq (loop (observeBody row (Vec.len t.needs)) (p,FirstSlot)) (ObservesRow t row p) := by
-    by_cases nil : t.needs.val = []
-    · exact (no_need_observation state atTask work nil row).same (fun out => by simp [ObservesRow, Pick, nil])
-    · exact (observe_walk state atTask nil row).same (fun out => by simp [ObservesRow, Pick, nil])
-  obtain ⟨out,_,run,rfl,spec⟩ := law
-  have called : Pending.observe_loop p row.name row.revision row.row (AbsentRow row)
-      (Vec.len t.needs) FirstSlot = .ok out := run
-  exact ⟨out,out,observe_entry atTask row called,rfl,spec⟩
+    (atTask : p.tasks.val[p.cursor.val]? = some t) (row : server.Observation) :
+    Gives Eq (Pending.observe p row) (fun out => ∃ q, ObservesRow t row p q ∧ out = (.Ok (),q)) := by
+  obtain ⟨seen, _, walk, rfl, spec⟩ := observe_walk state atTask row
+  have frame : ResumeFrame p seen := ((spec _).mpr rfl).rel ResumeFrame.refl .trans ObservesNeed.frame
+  have safe := state.move frame
+  obtain ⟨u, upsert, upserting⟩ := upserts seen none
+  obtain ⟨lost, _, loses, rfl, losing⟩ := lose (p := seen) (item := none) ⟨nofun, nofun⟩ true
+  have none_waits : (Vec.len t.needs = FirstSlot) ↔ t.needs.val = [] := by
+    constructor
+    · intro h; exact List.length_eq_zero_iff.mp (by simpa using congrArg UScalar.val h)
+    · intro h; exact UScalar.val_inj (by simp [h])
+  have only (q : Pending) : ObservesRow t row p q ↔
+      Pick (AbsentRow row = true ∧ t.needs.val = [] ∧ u = false) (· = lost) (· = seen) q := by
+    simp only [ObservesRow, spec, exists_eq_left, ← upserting, Bool.not_eq_true]
+    simp only [Pick, losing]
+  have call : Pending.observe p row = (do
+      if AbsentRow row then
+        if Vec.len t.needs = FirstSlot then do
+          let b1 ← Pending.upsert seen none
+          if b1 then Result.ok (.Ok (),seen) else do
+            let q ← Pending.lose seen none true
+            Result.ok (.Ok (),q)
+        else Result.ok (.Ok (),seen)
+      else Result.ok (.Ok (),seen)) := by
+    unfold Pending.observe
+    cases r : row.row <;>
+      simp only [AbsentRow, r, bind_ok, SchemaRules.index_known atTask, Bool.not_false, Bool.not_true] at walk ⊢ <;>
+      rw [walk, bind_ok]
+  rw [call, upsert, loses]
+  by_cases w : t.needs.val = [] <;> cases a : AbsentRow row <;> cases u <;>
+    simp only [none_waits, w, ite_true, ite_false, Bool.false_eq_true, bind_ok] <;>
+    exact (ret rfl).same fun out => by simp [only, Pick, w, a]
 
+#print axioms observe_exact
 end AuthzProof.Enforcement

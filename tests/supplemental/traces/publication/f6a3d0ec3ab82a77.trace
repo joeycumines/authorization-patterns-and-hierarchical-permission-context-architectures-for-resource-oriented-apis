@@ -1,0 +1,12 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Server::replace_policy !2 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Ok 1)

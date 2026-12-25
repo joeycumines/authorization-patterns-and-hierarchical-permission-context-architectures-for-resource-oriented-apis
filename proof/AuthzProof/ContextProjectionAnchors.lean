@@ -210,11 +210,11 @@ theorem resolve_anchor_exact (catalog : descriptor.Catalog) (aliases : Slice ali
     · exact ⟨r,.Ok (some requested),by simp [Vec.is_empty,lost,nameClone],resolved,
         by simp [AnchorOutcome,vis,lost,indirect],by simpa using names⟩
     have size : weight r.segments.val < UScalarTy.Usize.size := by
-      have w := bounds.weight_le
+      have w := bounds.found.weight_le
       have limit := canonical_weight names
       have room : 131074 < UScalarTy.Usize.size := by decide
       omega
-    obtain ⟨text,join,bytes,valid⟩ := join_exact r.segments size bounds.utf8
+    obtain ⟨text,join,bytes,valid⟩ := join_exact r.segments size bounds.found.utf8
     obtain ⟨parsed,call,law⟩ := NameParse.parse_total text valid
     change alias.join r.segments = _ at join
     simp only [show r.missing.is_empty = .ok true from Vec.is_empty_eq_ok_true_iff.mpr (by simp [lost]),ite_true,bind_ok,join,

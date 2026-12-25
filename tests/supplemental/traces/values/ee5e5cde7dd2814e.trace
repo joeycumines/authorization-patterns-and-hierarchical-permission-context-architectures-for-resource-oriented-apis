@@ -1,0 +1,2 @@
+client::Verdict::Debug::fmt Allow []
+= (pair (Ok unit) ["Allow"])

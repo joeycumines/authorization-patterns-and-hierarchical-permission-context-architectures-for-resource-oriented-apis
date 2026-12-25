@@ -49,29 +49,86 @@ theorem addresses_set {xs : List request.Item} {i : Nat} {old new : request.Item
   rw [List.map_set, same]
   exact same_slot (xs := xs.map (·.address)) (i := i) (by rw [List.getElem?_map, atI]; rfl)
 
-private theorem write_id (m : request.Message) (d : descriptor.Method) (i : Std.Usize)
-    (xs : ItemVector) {old : request.Item} (atI : xs.val[i.val]? = some old)
-    (choose : ∀ b, d.batch = some b → Gives Eq (request.chosen_id m b i) (ItemChosen m b i)) :
-    ∃ ys id,
-      (match d.batch with
-      | none => Result.ok xs
-      | some batch => do
-        let id ← request.chosen_id m batch i
-        let (item, put) ← alloc.vec.Vec.index_mut
-          (core.slice.index.SliceIndexUsizeSlice request.Item) xs i
-        .ok (put { item with chosen_id := id })) = .ok ys ∧
-      ys.val = xs.val.set i.val { old with chosen_id := id } ∧ IdAfter m d i old id := by
+/-- Each item with the ID its request chose. Nothing else about it changes. -/
+structure ChosenIds (m : request.Message) (d : descriptor.Method) (before out : List request.Item) : Prop where
+  count : out.length = before.length
+  items : ∀ (i : Std.Usize) old new, before[i.val]? = some old → out[i.val]? = some new →
+    new = { old with chosen_id := new.chosen_id } ∧ IdAfter m d i old new.chosen_id
+
+theorem ChosenIds.addresses {m d before out} (h : ChosenIds m d before out) (small : before.length < UScalarTy.Usize.size) :
+    Addresses out = Addresses before := by
+  refine List.ext_getElem? fun k => ?_
+  simp only [Addresses, List.getElem?_map]
+  by_cases lt : k < before.length
+  · have lt' : k < out.length := h.count ▸ lt
+    have one := (h.items ⟨k, Nat.lt_trans lt small⟩ _ _ (List.getElem?_eq_getElem lt) (List.getElem?_eq_getElem lt')).1
+    rw [List.getElem?_eq_getElem lt, List.getElem?_eq_getElem lt', Option.map_some, Option.map_some, one]
+  · rw [List.getElem?_eq_none (Nat.le_of_not_lt lt), List.getElem?_eq_none (h.count ▸ Nat.le_of_not_lt lt)]
+
+theorem ChosenIds.identified {m d before out batch} (h : ChosenIds m d before out) (some_batch : d.batch = some batch) :
+    Identified m batch out := by
+  intro i item here
+  have lt : i.val < before.length := h.count ▸ (List.getElem?_eq_some_iff.mp here).1
+  simpa only [IdAfter, some_batch] using (h.items i _ item (List.getElem?_eq_getElem lt) here).2
+
+/-- **Every item of a batch gets the ID its request chose**, before any two items are compared. -/
+theorem choose_ids (m : request.Message) (d : descriptor.Method) (items : ItemVector)
+    (choose : ∀ b, d.batch = some b → ∀ i, Gives Eq (request.chosen_id m b i) (ItemChosen m b i)) :
+    ∃ out, request.choose_ids m d items = .ok out ∧ ChosenIds m d items.val out.val := by
   cases batch : d.batch with
-  | none => exact ⟨xs, old.chosen_id, rfl, (same_slot atI).symm, by simp [IdAfter, batch]⟩
+  | none =>
+    refine ⟨items, by simp [request.choose_ids, batch, core.option.Option.is_none], rfl, fun i old new ho hn => ?_⟩
+    cases ho.symm.trans hn
+    exact ⟨rfl, by simp [IdAfter, batch]⟩
   | some b =>
-    obtain ⟨id, _, read, rfl, law⟩ := choose b batch
-    obtain ⟨⟨item, put⟩, edit, found, writes⟩ := total (vec_index_mut_spec xs i)
-      (List.getElem?_eq_some_iff.mp atI).1
-    have same : item = old := Option.some.inj (found.symm.trans atI)
-    subst item
-    refine ⟨put { old with chosen_id := id }, id, ?_, writes _, ?_⟩
-    · simp only [read, edit, bind_ok]
-    · simpa only [IdAfter, batch] using (law id).mpr rfl
+    have one (i : Std.Usize) : ⦃⌜True⌝⦄ request.chosen_id m b i ⦃⇓ id => ⌜ItemChosen m b i id⌝⦄ :=
+      total_iff.mpr fun _ => let ⟨id, _, run, same, law⟩ := choose b batch i; ⟨id, run, (law id).mpr same⟩
+    have len := items.bound
+    have walk := loop_total
+      (body := fun (s : ItemVector × Std.Usize) => request.choose_ids_loop.body m (some b) s.1 s.2)
+      (fun s => s.2.val ≤ items.val.length ∧ s.1.val.length = items.val.length ∧
+        (∀ (i : Std.Usize) old new, i.val < s.2.val → items.val[i.val]? = some old → s.1.val[i.val]? = some new →
+          new = { old with chosen_id := new.chosen_id } ∧ ItemChosen m b i new.chosen_id) ∧
+        ∀ k, s.2.val ≤ k → s.1.val[k]? = items.val[k]?)
+      (fun s => items.val.length - s.2.val)
+      (fun out => ChosenIds m d items.val out.val)
+      (by
+        rintro ⟨cur, idx⟩ ⟨le, count, done, rest⟩
+        dsimp only at le count done rest ⊢
+        have at_len : cur.len.val = items.val.length := by rw [cur.len_val, count]
+        unfold request.choose_ids_loop.body
+        mvcgen [one]
+        all_goals try (have more : idx.val < items.val.length := at_len ▸ (show idx.val < cur.len.val from by assumption))
+        all_goals try omega
+        · rename_i id chosen r found put inc
+          have puts := ‹∀ x, _›
+          refine ⟨⟨by omega, ?_, ?_, ?_⟩, by omega⟩
+          · rw [puts, List.length_set, count]
+          · intro i old new lt ho hn
+            rw [puts] at hn
+            by_cases same : i.val = idx.val
+            · cases UScalar.val_inj same
+              rw [List.getElem?_set_self (by omega)] at hn
+              cases Option.some.inj hn
+              have here := (rest i.val (Nat.le_refl _)).trans ho
+              cases Option.some.inj (‹cur.val[i.val]? = some _›.symm.trans here)
+              exact ⟨rfl, ‹ItemChosen m b i _›⟩
+            · rw [List.getElem?_set_ne (Ne.symm same)] at hn
+              exact done i old new (by omega) ho hn
+          · intro k hk
+            rw [puts, List.getElem?_set_ne (by omega)]
+            exact rest k (by omega)
+        · have stop : ¬ idx.val < items.val.length := at_len ▸ (show ¬ idx.val < cur.len.val from by assumption)
+          refine ⟨count, fun i old new ho hn => ?_⟩
+          have lt := (List.getElem?_eq_some_iff.mp ho).1
+          simpa only [IdAfter, batch] using done i old new (by omega) ho hn)
+      (items, ⟨0, by decide⟩) ⟨Nat.zero_le _, rfl, fun _ _ _ h => (Nat.not_lt_zero _ h).elim, fun _ _ => rfl⟩
+      (by simpa [LoopBound.steps] using len)
+    obtain ⟨out, run, law⟩ := total walk trivial
+    refine ⟨out, ?_, law⟩
+    unfold request.choose_ids
+    simp only [batch, core.option.Option.is_none, Bool.false_eq_true, ite_false]
+    exact run
 
 private theorem write_invalid (xs : ItemVector) (i : Std.Usize) (bad : Bool) {old : request.Item}
     (atI : xs.val[i.val]? = some old) :
@@ -103,7 +160,7 @@ def finalizeBody (m : request.Message) (d : descriptor.Method) (parent : Option 
     d.address d.batch d.item_filter d.server_streaming d.writer m parent isPartial s.1 s.2.1 s.2.2
 
 #print axioms addresses_set
-#print axioms write_id
+#print axioms choose_ids
 #print axioms write_invalid
 
 end AuthzProof.Binder

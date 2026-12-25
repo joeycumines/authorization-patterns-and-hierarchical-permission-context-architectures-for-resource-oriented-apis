@@ -122,6 +122,7 @@ struct Authority {
 mod point;
 pub use point::{Demand, Point, PointRead};
 mod flow;
+mod verdict;
 pub use flow::{Evidence, Pending, Ready, Step};
 
 /// A context reply for the client and separate operator-only diagnostics.
@@ -221,7 +222,8 @@ pub enum Obligation {
     DeploymentPolicy(String),
 }
 
-/// RPC result code. A `Code` alone is never a permission denial.
+/// RPC result code. All but [`Code::ServerFault`] are gRPC codes by name. The
+/// permission and resource of a denial are in its [`Status`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     PermissionDenied,
@@ -232,6 +234,8 @@ pub enum Code {
     Unavailable,
     FailedPrecondition,
     Aborted,
+    /// The policy, the descriptors or the host's evidence is at fault, never
+    /// the caller. Send it as `INTERNAL`.
     ServerFault,
 }
 
@@ -532,9 +536,14 @@ enum ReadKind {
 /// Effects permitted only by a [`Ready`] result. The host performs them.
 ///
 /// The library asks the host about a collision before it releases a Create, a
-/// BatchCreate or a single Move. A custom method with several destinations, or
-/// one that moves a batch, has all of its permissions checked, but its handler
-/// must check each destination name and answer a collision as §4.3 requires.
+/// BatchCreate or the first destination of a custom method that is not a
+/// batch. Any other destination has its permissions checked, but the handler
+/// must check its name and answer a collision as §4.3 requires. That includes
+/// one whose permission is checked on the parent of a name in the request.
+///
+/// The effect names the strongest change to an existing resource, and that
+/// first destination. A custom method that changes more than one has the
+/// permissions for each checked, and its handler knows which they are.
 #[derive(Clone)]
 pub enum Effect {
     NoChange,
@@ -547,6 +556,17 @@ pub enum Effect {
     Move {
         source: Name,
         destination: Name,
+    },
+    /// One atomic operation of a method with independent targets: a change to
+    /// `target`, and a new resource elsewhere.
+    WriteAndCreate {
+        target: Name,
+        created: Name,
+    },
+    /// The same, where the method deletes `target`.
+    DeleteAndCreate {
+        target: Name,
+        created: Name,
     },
     OpenStream,
 }
@@ -652,8 +672,8 @@ fn scopes_touch(left: &Pattern, right: &Name) -> bool {
 /// Whether a wildcard needs a proof over every match that private rules the
 /// deployment permits could falsify. The refusal is the same whether or not
 /// such a rule exists (§3.6).
-fn is_withheld(method: &Method, check: &Check, boundaries: &[Boundary]) -> bool {
-    let Address::Wildcard(pattern) = &check.address else {
+fn is_withheld(method: &Method, check: &Check, address: &Address, boundaries: &[Boundary]) -> bool {
+    let Address::Wildcard(pattern) = address else {
         return false;
     };
     if search_filter_check(method, check) || check.target.is_resource() {
@@ -665,10 +685,11 @@ fn is_withheld(method: &Method, check: &Check, boundaries: &[Boundary]) -> bool 
 fn method_check_preview(
     method: &Method,
     check: &Check,
+    address: &Address,
     rules: &[Rule],
     errors: ErrorPolicy,
 ) -> Preview {
-    if let Address::Wildcard(pattern) = &check.address {
+    if let Address::Wildcard(pattern) = address {
         if search_filter_check(method, check) {
             if campaign_forbid_covers(rules, &check.permission.key, pattern, errors) {
                 return Preview::Refuse;
@@ -683,7 +704,7 @@ fn method_check_preview(
         }
         return Preview::Allowed;
     }
-    match &check.address {
+    match address {
         Address::Concrete(target) => policy::preview(rules, &check.permission.key, target, errors),
         _ => Preview::Refuse,
     }
@@ -716,8 +737,10 @@ fn supported(rules: &[Rule], key: &String, target: &Name, predicates: &[String])
     true
 }
 
-/// Evaluate all reasons for each requirement together. A ceiling on a
-/// later key must not displace an earlier, already certain denial (§4.3).
+/// The first denial that the request and the policy settle before any lookup
+/// (§4.3). Evaluate all reasons for each requirement together. A ceiling on a
+/// later key must not displace an earlier, already certain denial. A hidden
+/// target counts as not found, so nothing here depends on it.
 fn first_static_denial(
     server: &Server,
     method: &Method,
@@ -726,63 +749,52 @@ fn first_static_denial(
     domain: &String,
     item: bool,
 ) -> Option<Status> {
-    let boundaries = server.boundaries();
     for check in checks {
-        if !caller.credential.permits(&check.permission) {
-            return Some(check_denial(domain, check));
-        }
-        if matches!(check.address, Address::Unbound) && item {
+        if matches!(check.absent(), Address::Unbound) && item {
             // The universal parent check settles unbindable batch items.
-            continue;
-        }
-        if let Address::Missing(ranges) = &check.address {
-            if !may_disclose_zero(
-                &server.store.catalog,
-                &caller.rules,
-                boundaries,
-                server.errors,
-                &check.permission.key,
-                ranges,
-            ) {
+            if !caller.credential.permits(&check.permission) {
                 return Some(check_denial(domain, check));
             }
-            // This is a disclosable absence, not an allow. Independent
-            // checks, including those needing a row, must still run.
             continue;
         }
-        if let Address::Wildcard(range) = &check.address
-            && check.target.is_resource()
-            && denied_range(
-                &caller.rules,
-                boundaries,
-                &check.permission.key,
-                range,
-                server.errors,
-            )
-        {
+        if is_denied(server, method, check, caller) {
             return Some(check_denial(domain, check));
-        }
-        if is_withheld(method, check, boundaries) {
-            return Some(check_denial(domain, check));
-        }
-        match method_check_preview(method, check, &caller.rules, server.errors) {
-            Preview::Refuse => return Some(check_denial(domain, check)),
-            Preview::Pending => {
-                if let Address::Concrete(name) = &check.address
-                    && !supported(
-                        &caller.rules,
-                        &check.permission.key,
-                        name,
-                        &server.handlers.predicates,
-                    )
-                {
-                    return Some(check_denial(domain, check));
-                }
-            }
-            Preview::Allowed => {}
         }
     }
     None
+}
+
+fn is_denied(server: &Server, method: &Method, check: &Check, caller: &Authority) -> bool {
+    if !caller.credential.permits(&check.permission) {
+        return true;
+    }
+    let boundaries = server.boundaries();
+    let key = &check.permission.key;
+    let address = check.absent();
+    if let Address::Missing(ranges) = address {
+        // An absence the caller may not learn of is refused later, after
+        // every denial that needs no lookup.
+        return denied_everywhere(&caller.rules, boundaries, key, ranges, server.errors);
+    }
+    if let Address::Wildcard(range) = address
+        && check.target.is_resource()
+        && denied_range(&caller.rules, boundaries, key, range, server.errors)
+    {
+        return true;
+    }
+    if is_withheld(method, check, address, boundaries) {
+        return true;
+    }
+    match method_check_preview(method, check, address, &caller.rules, server.errors) {
+        Preview::Refuse => true,
+        Preview::Allowed => false,
+        Preview::Pending => match address {
+            Address::Concrete(name) => {
+                !supported(&caller.rules, key, name, &server.handlers.predicates)
+            }
+            _ => false,
+        },
+    }
 }
 
 fn is_batch(method: &Method, plan: &request::Plan) -> bool {
@@ -1262,6 +1274,17 @@ impl Server {
         }
     }
 
+    fn may_disclose_zero(&self, auth: &Authority, check: &Check, ranges: &[Pattern]) -> bool {
+        may_disclose_zero(
+            &self.store.catalog,
+            &auth.rules,
+            self.boundaries(),
+            self.errors,
+            &check.permission.key,
+            ranges,
+        )
+    }
+
     fn may_report_missing(&self, rules: &[Rule], check: &Check, target: &Name) -> bool {
         for method in self.store.catalog.methods() {
             if method.observes(&check.permission.resource_type, Standard::List)
@@ -1424,16 +1447,16 @@ fn is_malformed(plan: &request::Plan) -> bool {
 }
 
 /// The descriptor effect describes every possible invocation, for consent.
-/// Storage effects instead follow this invocation's active checks. In a
-/// move the source is the resource being updated or deleted, irrespective
-/// of the order in which the destination and source were declared.
+/// Storage effects instead follow this invocation's active checks, in any
+/// order. The action is the strongest change to something that already
+/// exists. Without one it is the creation. In a move it is the source.
 fn action_check(checks: &[Check]) -> usize {
     // Called only on a nonempty set of active requirements.
     let mut selected = 0;
-    let mut priority = action_priority(checks[0].permission.class);
+    let mut priority = action_priority(&checks[0], checks);
     let mut i = 1;
     while i < checks.len() {
-        let rank = action_priority(checks[i].permission.class);
+        let rank = action_priority(&checks[i], checks);
         if rank > priority {
             selected = i;
             priority = rank;
@@ -1443,14 +1466,77 @@ fn action_check(checks: &[Check]) -> usize {
     selected
 }
 
-fn action_priority(class: AccessClass) -> u8 {
-    match class {
-        AccessClass::Delete => 4,
-        AccessClass::Update => 3,
-        AccessClass::Create => 2,
-        AccessClass::Admin | AccessClass::Execute => 1,
+fn action_priority(check: &Check, checks: &[Check]) -> u8 {
+    match check.permission.class {
         AccessClass::Read => 0,
+        AccessClass::Create => 2,
+        AccessClass::Delete => 5,
+        AccessClass::Update => {
+            if guards_creation(check, checks) {
+                1
+            } else {
+                4
+            }
+        }
+        AccessClass::Admin | AccessClass::Execute => {
+            if guards_creation(check, checks) {
+                1
+            } else {
+                3
+            }
+        }
     }
+}
+
+/// Whether a check only adds a permission to a creation: it is for the type
+/// created, on the target the creation is checked on (§4.5). An update of a
+/// named resource is not one. Beside its creation it makes an upsert.
+fn guards_creation(check: &Check, checks: &[Check]) -> bool {
+    if updates_named(check) {
+        return false;
+    }
+    for creation in checks {
+        if creation.permission.class == AccessClass::Create
+            && creation.permission.resource_type == check.permission.resource_type
+            && same_place(&creation.address, &check.address)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn updates_named(check: &Check) -> bool {
+    check.permission.class == AccessClass::Update && check.target.is_resource()
+}
+
+fn same_place(left: &Address, right: &Address) -> bool {
+    match (left, right) {
+        (Address::Concrete(left), Address::Concrete(right)) => *left == *right,
+        _ => false,
+    }
+}
+
+/// Whether the requirements of a custom method make its update an upsert
+/// (§4.2): they also ask for a creation of the resource it names, checked on
+/// that name or on its parent.
+fn declares_upsert(checks: &[Check]) -> bool {
+    if checks.is_empty() {
+        return false;
+    }
+    let action = &checks[action_check(checks)];
+    if action.permission.class != AccessClass::Update || !action.target.is_resource() {
+        return false;
+    }
+    for check in checks {
+        if check.permission.class == AccessClass::Create
+            && check.permission.resource_type == action.permission.resource_type
+            && check.target.same_field(&action.target)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn read_kind(method: &Method, checks: &[Check]) -> ReadKind {

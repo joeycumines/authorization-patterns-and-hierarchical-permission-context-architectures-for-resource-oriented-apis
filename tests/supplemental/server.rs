@@ -263,8 +263,8 @@ fn create_with_a_guarded_field_requires_the_guard() {
     );
 }
 
-/// `Struct` and `ListValue` write their members without naming a field. The
-/// guard must still see them, exactly as it does in the binary encoding.
+/// `Struct`, `ListValue` and `Any` write what they hold without naming a
+/// field. The guard must still see it, exactly as in the binary encoding.
 #[test]
 fn json_containers_reach_their_guards() {
     let rpc = "wellknown.v1.WidgetService/CreateWidget";
@@ -298,17 +298,28 @@ fn json_containers_reach_their_guards() {
         decide(call(rpc, concat(&[bytes_field(1, b"teams/a"), widget])))
     };
     let entry = message_field(1, &bytes_field(1, b"k"));
+    let url = "type.googleapis.com/google.protobuf.Empty";
+    let any = format!(r#""extra":{{"@type":"{url}"}}"#);
     for (text, field, value) in [
         (r#""labels":{"k":null}"#, 11, &entry[..]),
         (r#""rows":[null]"#, 13, &message_field(1, b"")[..]),
+        (&any, 15, &bytes_field(1, url.as_bytes())[..]),
     ] {
         assert_eq!(json(text), Some(Code::PermissionDenied), "{text}");
         assert_eq!(binary(field, value), Some(Code::PermissionDenied), "{text}");
     }
     // An empty message writes nothing (§4.5).
-    for (text, field) in [(r#""labels":{}"#, 11), (r#""rows":[]"#, 13)] {
+    for (text, field) in [
+        (r#""labels":{}"#, 11),
+        (r#""rows":[]"#, 13),
+        (r#""extra":{}"#, 15),
+    ] {
         assert_eq!(json(text), None, "{text}");
         assert_eq!(binary(field, b""), None, "{text}");
+    }
+    // An Any that holds something must say what.
+    for text in [r#""extra":{"value":"1s"}"#, r#""extra":{"@type":""}"#] {
+        assert_eq!(json(text), Some(Code::PermissionDenied), "{text}");
     }
 }
 
@@ -1366,13 +1377,25 @@ fn a_wildcard_search_does_not_drop_another_unresolved_requirement() {
             }
         }
     }
-    let Step::Pending(filter) = start(false, TEAM) else {
-        panic!("concrete Search still filters items")
+    let filter = || match start(false, TEAM) {
+        Step::Pending(filter) => filter,
+        Step::Ready(_) => panic!("concrete Search still filters items"),
     };
-    assert!(matches!(
-        filter.obligation(),
-        Obligation::FilterItems { .. }
-    ));
+    // The items are widgets, though every method checks this key on a team.
+    let items = |names: &[&str]| Evidence::Items {
+        revision: "r1".into(),
+        rows: names
+            .iter()
+            .map(|name| observation(&nm(name), "r1", member()))
+            .collect(),
+    };
+    assert!(filter().demand_for(&nm(CHILD)).is_some());
+    let elsewhere = "companies/A/teams/B2/widgets/w9";
+    let ready = filter().resume(items(&[CHILD, elsewhere])).unwrap();
+    assert_eq!(ready.require_ready().unwrap().selected(), [nm(CHILD)]);
+    assert!(filter().demand_for(&nm(TEAM)).is_none());
+    let status = filter().resume(items(&[TEAM])).err().unwrap();
+    assert_eq!(status.code(), Code::ServerFault);
 }
 
 #[test]

@@ -1,0 +1,2 @@
+policy::AlertKind::PartialEq::eq PrivateRule PrivateRule
+= true

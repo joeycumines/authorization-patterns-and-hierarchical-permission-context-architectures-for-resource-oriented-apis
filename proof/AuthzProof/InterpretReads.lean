@@ -210,12 +210,20 @@ theorem readers_complete (bytes : Slice Std.U8) (tags advisory lite) :
     have all := available_sizes ready.linked sizes ready.references
     have room : ApiRoom p.logical := api_short selected api
     refine ⟨⟨?_,?_⟩,?_⟩
-    · intro svc hs f _ localList loc rpc _ path _ opts _ _ _
-      exact standard_layout inputs hs (local_sizes loc) rpc path opts
+    · intro svc hs f _ localList loc rpc hr path _ opts _ _ _
+      exact standard_layout inputs hs (local_sizes loc) hr path opts
     · intro svc hs f _ localList loc rpc hr path _ opts fit _ free
       exact explicit_laws inputs hs hr (local_sizes loc) all room path fit free
     · intro entry _ svc hs rpc hr _ opts _ fit _ free
-      exact explicit_reader inputs hs hr sizes all room entry.method fit free
+      have here := List.getElem?_eq_getElem (inputs.linked.service_file svc hs)
+      refine within_gives here (known (index_known here) ?_)
+      refine tries (import_resources_gives inputs.linked inputs.fits inputs.options inputs.fields _ rpc own ?_) (fun rs read => ?_) (by passes)
+      · have few := Nat.le_trans ready.count inputs.linked.wide.services
+        have roster := combined_limit (fun m h => (ready.entries m h).1) ready.combined
+        have wide := inputs.linked.wide.messages
+        have big : 2048 * 1099511627776 + 1099511627776 < UScalarTy.Usize.size := by decide
+        omega
+      · exact explicit_reader inputs hs hr (import_resources_sized sizes read) all room entry.method fit free
   intro raw decl package a p ms own available configured selected _ ready _ required locals entries
     read methods resolved
   have := ready.linked.indexed

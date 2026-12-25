@@ -1,0 +1,2 @@
+descriptor::Standard::Debug::fmt Get []
+= (pair (Ok unit) ["Get"])

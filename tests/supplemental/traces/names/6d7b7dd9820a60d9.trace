@@ -1,0 +1,4 @@
+name::Name::root
+= (Name "" [])
+name::Name::from_bytes "\x9a"
+= (Err InvalidUtf8)

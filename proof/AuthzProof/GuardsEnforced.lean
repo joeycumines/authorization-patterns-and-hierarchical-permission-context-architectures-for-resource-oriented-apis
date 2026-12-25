@@ -125,7 +125,7 @@ theorem name_steps {w : descriptor.Writer} {i upsert gs aliases ns a b} (h : Nam
 /-- What the plan owes request `i`: every guard on a field it writes, on every name it gives its target. -/
 def Owed (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (aliases : alias.Aliases) (i : Std.Usize)
     (ops : List request.Check) (items : List request.Item) : Prop :=
-  ∃ s r names, WriterSelectionOf m d w i s ∧ Triggered w s r ∧ WriterNamesOf m d w i names ∧
+  ∃ s r names, WriterSelectionOf m d w i s ∧ TriggeredBy m d w s r ∧ WriterNamesOf m d w i names ∧
     ∀ n ∈ names.val, ∀ g ∈ r.guards.val, Guarded w s.upsert g n aliases i.val ops items
 
 theorem Owed.kept {m d w aliases i} {a b : ChecksAndItems} (h : Owed m d w aliases i a.1.val a.2.val) (k : Kept a b) :
@@ -231,7 +231,7 @@ theorem final_same {m d defect xs part initial} {out : ItemVector × Bool} (h : 
 /-- What the checks were bound to stays in the finished plan, unless the batch names no request at all. -/
 theorem finished {m d aliases plan} (h : FullPlan d m aliases plan) : ∃ (first : ChecksAndItems) (out : WriterOutput), ReqLoopOf m d aliases first ∧
     WriterAppliedOf m d aliases first out ∧ (∀ c, Within c out.2.1.val → Within c plan.operation.val) ∧ (¬ IsEmptyBatch m d → Kept (out.2.1, out.2.2.1) (plan.operation, plan.items)) := by
-  obtain ⟨first, out, op2, items2, items3, items4, blank, parent, part, items5, invalid, target, allow, validate, collected, applied, _, _, ops, reserved, named, split_, _, _, final, _, rfl⟩ := h
+  obtain ⟨first, out, op2, items2, items3, items4, blank, parent, part, items5, invalid, target, allow, validate, _, collected, applied, _, _, _, ops, reserved, named, split_, _, _, final, _, rfl⟩ := h
   have call (c) (m : Within c out.2.1.val) : Within c op2.val := by
     rcases ops with ⟨_, rep⟩ | ⟨_, e⟩
     · exact m.reported rep
@@ -264,7 +264,7 @@ theorem firsts_key {ps : List descriptor.Permission} {p} (m : p ∈ ps) : ∃ q 
     · exact ⟨x, List.mem_cons_self, same.symm.trans e⟩
     · exact ⟨q, List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨mq, decide_eq_true same⟩), e⟩
 
-theorem triggered_guard {w : descriptor.Writer} {s r a b f g} (h : Triggered w s r) (written : Written w.operation w.shape.messages.val s a b)
+theorem triggered_guard {w : descriptor.Writer} {s : Asked} {r a b f g} (h : Triggered w s r) (written : Written w.operation w.shape.messages.val s a b)
     (here : Holds w.shape.messages.val a b f) (writable_ : f.excluded = false) (guard : f.guard = some g) : ∃ q ∈ r.guards.val, q.key = g.key := by
   rw [h.guards]
   refine firsts_key (List.mem_map.mpr ⟨((a, b), g), List.mem_filter.mpr ⟨?_, decide_eq_true written⟩, rfl⟩)
@@ -330,8 +330,8 @@ theorem guarded_write {s : server.Server} {a : server.Authority} {call aliases m
     (valid : ValidMappings s.store.catalog aliases) (called : Called s.store.catalog call m) (writes : m.writer = some w)
     (reads : ReadsBody JsonBody s.store.catalog.schema m call msg) (some_item : ¬ IsEmptyBatch msg m) (h : Answer Bound call aliases ⟨s, a⟩ out) :
     ∃ p r count, FullBody JsonBody s.store.catalog m call aliases (some p) ∧ Prepare s a m p r ∧ (out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts}) ∧
-      WriterCountOf msg m w count ∧ ∀ i : Std.Usize, i.val < count.val → ∃ sel names, WriterSelectionOf msg m w i sel ∧ WriterNamesOf msg m w i names ∧ names.val ≠ [] ∧
-        ∀ x y f g, Written w.operation w.shape.messages.val sel x y → Holds w.shape.messages.val x y f → f.excluded = false → f.guard = some g →
+      WriterCountOf msg m w count ∧ ∀ i : Std.Usize, i.val < count.val → ∃ sel shared names, WriterSelectionOf msg m w i sel ∧ HoistedMaskOf msg m shared ∧ WriterNamesOf msg m w i names ∧ names.val ≠ [] ∧
+        ∀ x y f g, Written w.operation w.shape.messages.val (sel.asked shared) x y → Holds w.shape.messages.val x y f → f.excluded = false → f.guard = some g →
           ∃ q : descriptor.Permission, q.key = g.key ∧ ∀ n ∈ names.val, ∀ c,
             (BindsName AddressRead w.binding q n (.Verified aliases) c ∨
               NeedsParentCheck w sel.upsert ∧ ∃ path, w.binding.target = .Resource path ∧ BindsName AddressRead (ParentBinding w.binding path) q n (.Verified aliases) c) →
@@ -344,8 +344,8 @@ theorem guarded_write {s : server.Server} {a : server.Authority} {call aliases m
   obtain ⟨id, rfl⟩ := final_shape fin
   obtain ⟨count, counted, all⟩ := plan_owed writes some_item made
   refine ⟨_, r, count, bound, prep, eq, counted, fun i lt => ?_⟩
-  obtain ⟨sel, wr, names, selected, triggered, named, owed⟩ := all i lt
-  refine ⟨sel, names, selected, named, names_some named, fun x y f g written here ok guard => ?_⟩
+  obtain ⟨sel, wr, names, selected, ⟨shared, hoisted, triggered⟩, named, owed⟩ := all i lt
+  refine ⟨sel, shared, names, selected, hoisted, named, names_some named, fun x y f g written here ok guard => ?_⟩
   obtain ⟨q, mq, key⟩ := triggered_guard triggered written here ok guard
   refine ⟨q, key, fun n mn c binds => ?_⟩
   have there : Checks w.binding.per_item i.val c base.operation.val base.items.val := by

@@ -10,7 +10,7 @@ namespace AuthzProof.Enforcement.BatchSetup
 open Gives SchemaRules Grants
 
 def Work (plan : request.Plan) :=
-  CheckCount plan.items.val + plan.items.val.length + 1
+  2*CheckCount plan.items.val + plan.items.val.length + 1
 
 structure ReadyForItems (b : BatchSetup) (cost : Nat) : Prop where
   base : BeforeEffects b.authority cost b.initial
@@ -20,7 +20,7 @@ structure ReadyForItems (b : BatchSetup) (cost : Nat) : Prop where
   key : Primary b.method b.key
   size : KeyFits b.method
   rules : b.authority.rules.val.length ≤ Storage.userEnd
-  space : cost + Work b.plan < UScalarTy.Usize.size
+  space : cost + Work b.plan ≤ TaskMax
 
 def AddPartial (b : BatchSetup) (p : Pending) :=
   Pick (p.partial = true)
@@ -30,7 +30,7 @@ def AddPartial (b : BatchSetup) (p : Pending) :=
 
 def AfterScheduling (b : BatchSetup) (answer : Decisions) (out : Pending) :=
   if answer.1 then
-    ∃ q, Pick (Shaped b.method .BatchCreate)
+    ∃ q, Pick (b.method.address = none ∨ Shaped b.method .BatchCreate)
       (Destinations b.server.store.catalog b.method b.plan answer.2) (· = answer.2) q ∧
       b.AddPartial q out
   else out = b.deferred answer.2
@@ -43,28 +43,29 @@ def NonemptyBatch (b : BatchSetup) :=
   Pass b.Turn b.Finish 0 b.plan.items.val b.start
 
 theorem AddPartial.framed {b p out} {n cost} (step : AddPartial b p out)
-    (h : Slotted b.authority n cost p) (ne : 0 < n) : Framed out := by
+    (h : Slotted b.authority n cost p) (ne : 0 < n) (small : cost+1 ≤ TaskMax) : Framed out := by
   rcases step with ⟨_,ts,append,rfl⟩ | ⟨_,rfl⟩
   · have valid : Queued b.authority n (cost+1) (TaskFor .PartialBatch b.denial) :=
       ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
-    exact (Slotted.enqueued (q := {p with tasks := ts}) h ⟨h.queue.add valid append,rfl⟩).framed ne
-  exact h.framed ne
+    exact (Slotted.enqueued (q := {p with tasks := ts}) h ⟨h.queue.add valid append,.refl _⟩).framed ne small
+  exact h.framed ne (by omega)
 
 theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
     {answer out} (prior : Slotted b.authority b.plan.items.val.length
-      (cost + CheckCount b.plan.items.val) answer.2)
+      (cost + 2*CheckCount b.plan.items.val) answer.2)
     (step : AfterScheduling b answer out) : Framed out := by
+  have room := ready.space
+  unfold Work at room
+  have := call_room
   unfold AfterScheduling at step
   split at step
   · obtain ⟨q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
-    · have room := ready.space
-      unfold Work at room
-      have post := (batch_destinations b.server.store.catalog b.method b.plan prior ready.size ready.checks ready.named
+    · have post := (batch_destinations b.server.store.catalog b.method b.plan prior ready.size ready.checks ready.named
         (by omega)).2 q places
-      exact done.framed post ready.nonempty
-    exact done.framed prior ready.nonempty
+      exact done.framed post ready.nonempty (by omega)
+    exact done.framed prior ready.nonempty (by omega)
   subst out
-  have valid := prior.framed ready.nonempty
+  have valid := prior.framed ready.nonempty (by omega)
   exact ⟨⟨valid.aligned.order,valid.aligned.effects,valid.aligned.tasks⟩,valid.slots,valid.alerts,valid.parents⟩
 
 def AddPartialCall (b : BatchSetup) (q : Pending) :=
@@ -94,6 +95,7 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
       size.order.trans last,size.effects.trans last,ready.base.alerts,ready.base.parents⟩
   have cap := ready.space
   unfold Work at cap
+  have := call_room
   obtain ⟨run,safe⟩ := schedule_items b.server b.authority b.method b.plan prior
     ready.checks ready.rules (by omega)
   refine ⟨?_,?_⟩
@@ -109,23 +111,29 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     cases flag with
     | false => exact ret rfl
     | true =>
-      obtain ⟨created,check,meaning⟩ := shaped b.method .BatchCreate
       have bound := staged.queue.size
       dsimp only at bound
       obtain ⟨dest,destReady⟩ := batch_destinations b.server.store.catalog b.method b.plan staged
         ready.size ready.checks ready.named (by omega)
-      refine known check ?_
       conv => arg 3;ext; simp only [AfterScheduling,ite_true]
-      open_join resume
       have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
-          Gives (EndsAt pack) (resume q) (b.AddPartial q) := add_partial room
-      by_cases yes : created = true
-      · rw [ite_eq_left yes,pick_true (meaning.mp yes)]
-        refine bind_fact dest (fun q h => join q ?_)
-        have := (destReady q h).queue.size;omega
-      rw [ite_eq_right yes,pick_false (mt meaning.mpr yes)]
-      simp only [exists_eq_left,bind_ok]
-      exact join state (by omega)
+          Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room
+      have places : Gives Eq (if core.option.Option.is_none b.method.address
+          then Pending.batch_destinations state b.server.store.catalog b.method b.plan
+          else do
+            let created ← descriptor.Method.is_standard b.method .BatchCreate
+            if created then Pending.batch_destinations state b.server.store.catalog b.method b.plan
+            else Result.ok state)
+          (Pick (b.method.address = none ∨ Shaped b.method .BatchCreate)
+            (Destinations b.server.store.catalog b.method b.plan state) (· = state)) := by
+        obtain ⟨created,check,meaning⟩ := shaped b.method .BatchCreate
+        rw [pick_or]
+        exact pick_iff (by cases b.method.address <;> simp [core.option.Option.is_none]) (fun _ => dest)
+          (fun _ => known check (pick_iff meaning (fun _ => dest) (fun _ => ret rfl)))
+      refine bind_fact places (fun q made => join q ?_)
+      rcases made with ⟨_,h⟩ | ⟨_,rfl⟩
+      · have := (destReady q h).queue.size;omega
+      · omega
   · rintro q ⟨answer,schedule,result⟩
     exact after_framed ready (safe _ schedule) result
 
@@ -142,7 +150,7 @@ theorem screened {b cost} (ready : ReadyForItems b cost) :
   refine ⟨fun _ _ => finish ready,?_⟩
   intro v i j it xs atItem inc size
   exact ⟨turn b atItem inc size (ready.checks it (List.mem_of_getElem? atItem)) (ready.size _ ready.key),
-    fun _ h => h.more size inc,fun _ h => h.stop size ready.base⟩
+    fun _ h => h.more size inc,fun _ h => h.stop size ready.base (by have := ready.space;omega)⟩
 
 #print axioms screened
 end AuthzProof.Enforcement.BatchSetup

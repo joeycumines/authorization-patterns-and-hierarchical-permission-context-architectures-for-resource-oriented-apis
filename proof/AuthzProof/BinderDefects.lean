@@ -94,7 +94,8 @@ theorem item_invalid (m : request.Message) (d : descriptor.Method) (parent : Opt
     (hoisted : ∀ batch, d.batch = some batch →
       Gives Eq (request.hoisted_conflict m batch index) (fun b => b = true ↔ hoist batch index))
     (chosen : ∀ batch, d.batch = some batch → ∀ k,
-      Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) :
+      Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k))
+    (ids : ∀ batch, d.batch = some batch → Identified m batch items.val) :
     Gives Eq (request.item_invalid m d parent items index)
       (fun b => b = true ↔ ItemDefect hoist m d parent items.val index) := by
   unfold request.item_invalid ItemDefect
@@ -118,7 +119,7 @@ theorem item_invalid (m : request.Message) (d : descriptor.Method) (parent : Opt
         exact (ret (V := Eq) (b := false) rfl).same (fun b => by cases b <;> simp)
       | some a =>
         simp only [core.option.Option.is_none, Option.isSome_some, true_and]
-        have duplicateCheck := duplicate m d cfg items index inside (chosen cfg batch)
+        have duplicateCheck := duplicate m d cfg items index inside (chosen cfg batch) (ids cfg batch)
         cases parent with
         | none => simpa using duplicateCheck
         | some p =>

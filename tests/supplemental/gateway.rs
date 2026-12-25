@@ -1,5 +1,6 @@
 use crate::corpus::GATEWAY_INVALID_SEGMENTS;
 use crate::support::*;
+use authz::descriptor::Catalog;
 use authz::request::{
     Gateway, GatewayError,
     HttpMethod::{Get, Patch, Post},
@@ -110,6 +111,23 @@ fn query_metadata_and_path_preserve_identity() {
             Some(InvalidMetadata)
         );
     }
+}
+
+/// A client sends the ETag it was given (AIP-154), and a gateway refuses a
+/// header that could be two values joined by a comma.
+#[test]
+fn an_issued_etag_is_one_header_value() {
+    let bytes = include_bytes!("../fixtures/partials.pb");
+    let catalog = Catalog::interpret(bytes, "partials.v1.WidgetService").unwrap();
+    let rpc = "partials.v1.WidgetService/BatchDeleteWidgets";
+    let etag = authz::server::descriptor_etag(&catalog);
+    assert!(etag.contains("%2c"), "this catalog has text with a comma");
+    let gateway = Gateway::new(&catalog, rpc, Post, "/v1/widgets:batchDelete", Some("*")).unwrap();
+    let headers = gateway_pairs(&[("descriptor-etag", &etag)]);
+    let request = gateway
+        .normalize(Post, "/v1/widgets:batchDelete", b"{}", &headers)
+        .unwrap();
+    assert_eq!(request.metadata, [(text("descriptor_etag"), etag)]);
 }
 
 #[test]

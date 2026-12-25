@@ -1,0 +1,12 @@
+context::Query::encode_protobuf (Query "widgets.example" [] ScopedClaims none)
+= "\x0a\x0fwidgets.example\x18\x02"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x18\x02"
+= (Err InvalidQuery)
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x18\xee\x02"
+= (Err UnknownProfile)
+context::Query::encode_protojson (Query "widgets.example" [] ScopedClaims none)
+= "{\"service\":\"widgets.example\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Err InvalidQuery)

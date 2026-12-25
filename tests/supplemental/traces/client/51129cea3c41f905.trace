@@ -1,0 +1,10 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+client::Client::with_etag #1 ""
+= (Err EmptyEtag)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+client::Client::new #2 "" Multi
+= (Err EmptySession)

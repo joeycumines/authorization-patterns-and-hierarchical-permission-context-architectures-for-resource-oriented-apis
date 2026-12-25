@@ -5,8 +5,8 @@ use crate::support::{desc::*, *};
 use authz::Name;
 use authz::client::{AliasHint, Offer, Retention, Verdict};
 use authz::context::{Profile, Projection};
-use authz::descriptor::Catalog;
-use authz::policy::{Ceiling, ErrorPolicy, Facts, Policy};
+use authz::descriptor::{AccessClass, Catalog};
+use authz::policy::{Ceiling, ErrorPolicy, Facts, Policy, Selector};
 use authz::server::*;
 use authz::store::Store;
 
@@ -308,8 +308,11 @@ fn a_shared_row_cannot_short_circuit_an_outer_check() {
     );
     let o = step.resume(row(CHILD, Some(true)));
     let next = pending(o.unwrap_or_else(|e| panic!("before second outer: {}", show(&e))));
+    // The refusal comes from `second`, but naming `approve` would show that
+    // the row the call addresses exists and passes (§4.3).
     let e = next.resume(row(OTHER, Some(false))).err().unwrap();
-    assert_eq!(e.permission(), "widgets.approve");
+    assert_eq!(e.permission(), "widgets.inspect");
+    assert_eq!(e.resource(), CHILD);
 }
 
 fn move_shape(class: u64, reverse: bool) {
@@ -387,6 +390,355 @@ fn a_custom_flag_does_not_authorize_writing_an_absent_resource() {
     );
     let error = step.resume(row(CHILD, None)).err().unwrap();
     assert_eq!(error.code(), Code::NotFound);
+}
+
+/// A CREATE permission on the service or on a resource's own name has no
+/// collection to create in, so there is no destination to look at.
+#[test]
+fn a_create_permission_on_the_service_asks_for_no_destination() {
+    let service = explicit_method(
+        "ProvisionQuota",
+        &[requirement(
+            2,
+            "provision",
+            None,
+            None,
+            &[rec(4, &msg(&[]))],
+        )],
+        &[],
+    );
+    let mut policy = Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(
+            Name::root(),
+            vec![Selector::operation("widgets.example/service", "provision")],
+        ),
+    );
+    let ready = invoke(
+        &registered(service, policy),
+        "etag.v1.WidgetService/ProvisionQuota",
+        Vec::new(),
+    )
+    .unwrap()
+    .require_ready()
+    .unwrap();
+    assert!(matches!(ready.effects(), [Effect::Write(name)] if name.is_root()));
+}
+
+/// §4.2 lets the root carry a permission of any type. Only a top-level
+/// resource is created under it, so only that has a name to look at.
+#[test]
+fn a_create_permission_on_the_root_asks_only_for_a_top_level_name() {
+    let import = |pattern| {
+        let bytes = build_service_with_widget(
+            message_def(
+                "Widget",
+                &[field_def("name", 1, 9, &[])],
+                &[rec(7, &resource_options(TYPE, pattern, "widgets"))],
+            ),
+            "ImportWidgets",
+            requirements(&[requirement(
+                2,
+                "import",
+                None,
+                Some(TYPE),
+                &[rec(4, &msg(&[]))],
+            )]),
+            &[],
+            "Widget",
+            &[],
+            &[],
+            vec![],
+            &[],
+            rec(3, &service_options("widgets.example", false)),
+        );
+        let mut policy = Policy::new();
+        let selector = Selector::operation(TYPE, "import");
+        policy.assign_subject("alice", permit(Name::root(), vec![selector]));
+        let server = registered(catalog(&bytes, TEST_SERVICE), policy);
+        invoke(&server, "etag.v1.WidgetService/ImportWidgets", Vec::new()).unwrap()
+    };
+    let nested = import("companies/{company}/widgets/{widget}");
+    let ready = nested.require_ready().unwrap();
+    assert!(matches!(ready.effects(), [Effect::Write(name)] if name.is_root()));
+    let top = pending(import("widgets/{widget}"));
+    assert!(matches!(
+        top.obligation(),
+        Obligation::Destination { parent, .. } if parent.is_root()
+    ));
+}
+
+const ARRANGE: &str = "etag.v1.WidgetService/ArrangeWidget";
+const NOTE: &str = "widgets.example/Note";
+
+/// A custom method over widgets and notes, and a caller holding every key.
+fn arrange(rs: &[Vec<u8>]) -> Server {
+    let bytes = build_service(
+        "ArrangeWidget",
+        requirements(rs),
+        &[
+            name_request_field(),
+            field_def("new_name", 2, 9, &[rec(8, &resource_reference(TYPE))]),
+            field_def("parent", 3, 9, &[rec(8, &child_reference(TYPE))]),
+            field_def("note", 4, 9, &[rec(8, &resource_reference(NOTE))]),
+            field_def("note_parent", 5, 9, &[rec(8, &child_reference(NOTE))]),
+        ],
+        "Widget",
+        &[message_def(
+            "Note",
+            &[field_def("name", 1, 9, &[])],
+            &[rec(
+                7,
+                &resource_options(
+                    NOTE,
+                    "companies/{company}/teams/{team}/notes/{note}",
+                    "notes",
+                ),
+            )],
+        )],
+        &[],
+        vec![],
+        &[],
+    );
+    let mut selectors = Vec::new();
+    for class in [
+        AccessClass::Create,
+        AccessClass::Update,
+        AccessClass::Delete,
+        AccessClass::Execute,
+    ] {
+        selectors.push(Selector::class(TYPE, class));
+        selectors.push(Selector::class(NOTE, class));
+    }
+    let mut policy = Policy::new();
+    policy.assign_subject("alice", permit(Name::root(), selectors));
+    registered(catalog(&bytes, TEST_SERVICE), policy)
+}
+
+/// What the call may do when every row it names exists and every name it
+/// creates is free, with the names it asked about.
+fn arranged(rs: &[Vec<u8>], body: &[Vec<u8>]) -> (Vec<String>, String) {
+    let mut step = invoke(&arrange(rs), ARRANGE, concat(body)).unwrap();
+    let mut asked = Vec::new();
+    loop {
+        let task = match step {
+            Step::Pending(task) => task,
+            Step::Ready(ready) => {
+                let effect = match ready.effects() {
+                    [Effect::Write(name)] => format!("write {name}"),
+                    [Effect::Delete(name)] => format!("delete {name}"),
+                    [
+                        Effect::Move {
+                            source,
+                            destination,
+                        },
+                    ] => format!("move {source} {destination}"),
+                    [Effect::WriteAndCreate { target, created }] => {
+                        format!("write {target} create {created}")
+                    }
+                    [Effect::DeleteAndCreate { target, created }] => {
+                        format!("delete {target} create {created}")
+                    }
+                    _ => panic!("unexpected effects"),
+                };
+                return (asked, effect);
+            }
+        };
+        let evidence = match task.obligation() {
+            Obligation::Read(demand) => {
+                asked.push(text(demand.target().as_str()));
+                Evidence::Row(observation(demand.target(), "r1", member()))
+            }
+            Obligation::Destination {
+                parent,
+                id,
+                patterns,
+                ..
+            } => {
+                let id = if id.is_empty() { "new" } else { id };
+                let name = ["widgets", "notes"]
+                    .iter()
+                    .map(|kind| nm(&format!("{parent}/{kind}/{id}")))
+                    .find(|name| patterns.iter().any(|p| p.matches(name)))
+                    .unwrap();
+                asked.push(format!("{name}?"));
+                Evidence::Destination(observation(&name, "r1", Presence::Absent))
+            }
+            _ => panic!("unexpected obligation"),
+        };
+        step = task.resume(evidence).unwrap();
+    }
+}
+
+#[test]
+fn a_custom_creation_is_released_beside_what_else_the_call_changes() {
+    let new = "companies/A/teams/B2/widgets/w9";
+    let note = "companies/A/teams/B/notes/n1";
+    let create = |field| requirement(2, "create", Some(field), None, &[]);
+    let update = |field| requirement(3, "update", Some(field), None, &[]);
+    let delete = |field| requirement(4, "delete", Some(field), None, &[]);
+    let guard = requirement(3, "setOwner", Some("parent"), None, &[]);
+    for (rs, body, asked, effect) in [
+        // The name to create is the destination, not a collection.
+        (
+            vec![create("name")],
+            vec![str_field(1, CHILD)],
+            vec![format!("{CHILD}?")],
+            format!("write {CHILD}"),
+        ),
+        (
+            vec![delete("name"), create("new_name")],
+            vec![str_field(1, CHILD), str_field(2, new)],
+            vec![text(CHILD), format!("{new}?")],
+            format!("move {CHILD} {new}"),
+        ),
+        // An upsert on one name may find it taken.
+        (
+            vec![update("name"), create("name")],
+            vec![str_field(1, CHILD)],
+            vec![text(CHILD)],
+            format!("write {CHILD}"),
+        ),
+        // A guard on the collection adds no target.
+        (
+            vec![guard, create("parent")],
+            vec![str_field(3, DEST)],
+            vec![text(DEST), format!("{DEST}/widgets/new?")],
+            format!("write {DEST}/widgets/new"),
+        ),
+        // Another type, or another collection, is an independent target.
+        (
+            vec![delete("name"), create("note_parent")],
+            vec![str_field(1, CHILD), str_field(5, TEAM)],
+            vec![text(CHILD), format!("{TEAM}/notes/new?")],
+            format!("delete {CHILD} create {TEAM}/notes/new"),
+        ),
+        (
+            vec![create("parent"), update("note")],
+            vec![str_field(3, DEST), str_field(4, note)],
+            vec![text(note), format!("{DEST}/widgets/new?")],
+            format!("write {note} create {DEST}/widgets/new"),
+        ),
+        // Any change beside a creation is one, whatever its class.
+        (
+            vec![
+                create("note_parent"),
+                requirement(6, "run", Some("name"), None, &[]),
+            ],
+            vec![str_field(1, CHILD), str_field(5, TEAM)],
+            vec![text(CHILD), format!("{TEAM}/notes/new?")],
+            format!("write {CHILD} create {TEAM}/notes/new"),
+        ),
+        // A guard declared before the update does not stand in for it.
+        (
+            vec![
+                requirement(3, "setOwner", Some("parent"), None, &[]),
+                update("name"),
+                create("parent"),
+            ],
+            vec![str_field(1, CHILD), str_field(3, DEST)],
+            vec![text(CHILD), format!("{DEST}/widgets/new?")],
+            format!("move {CHILD} {DEST}/widgets/new"),
+        ),
+        // One name replaced in one operation, so it may be taken.
+        (
+            vec![delete("name"), create("name")],
+            vec![str_field(1, CHILD)],
+            vec![text(CHILD)],
+            format!("delete {CHILD} create {CHILD}"),
+        ),
+        (
+            vec![delete("parent"), create("note_parent")],
+            vec![str_field(3, DEST), str_field(5, TEAM)],
+            vec![text(DEST), format!("{TEAM}/notes/new?")],
+            format!("delete {DEST} create {TEAM}/notes/new"),
+        ),
+    ] {
+        assert_eq!(arranged(&rs, &body), (asked, effect));
+    }
+}
+
+/// §3.4 keeps these out of names, so no host could say whether one is taken.
+/// A caller without the permission learns nothing about the ID.
+#[test]
+fn an_impossible_chosen_id_is_an_invalid_argument() {
+    let bytes = build_service(
+        "CreateWidget",
+        standard(&[]),
+        &[
+            field_def("parent", 1, 9, &[rec(8, &child_reference(TYPE))]),
+            field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]),
+            field_def("widget_id", 3, 9, &[]),
+        ],
+        "Widget",
+        &[],
+        &[],
+        vec![],
+        &[],
+    );
+    let create = "etag.v1.WidgetService/CreateWidget";
+    let mut policy = Policy::new();
+    let selector = Selector::class(TYPE, AccessClass::Create);
+    policy.assign_subject("alice", permit(Name::root(), vec![selector]));
+    let holder = registered(catalog(&bytes, TEST_SERVICE), policy);
+    let other = registered(catalog(&bytes, TEST_SERVICE), Policy::new());
+    let long = "w".repeat(65_536);
+    for id in ["-", ".", "..", "a/b", "a\\b", "%2F", &long] {
+        let body = concat(&[str_field(1, TEAM), str_field(3, id)]);
+        let code = |server| invoke(server, create, body.clone()).err().unwrap().code();
+        assert_eq!(code(&holder), Code::InvalidArgument, "{id:.9}");
+        assert_eq!(code(&other), Code::PermissionDenied, "{id:.9}");
+    }
+    // The longest name that there can be under this parent.
+    let longest = "w".repeat(65_536 - TEAM.len() - "/widgets/".len());
+    let body = concat(&[str_field(1, TEAM), str_field(3, &longest)]);
+    let step = pending(invoke(&holder, create, body).unwrap());
+    assert!(matches!(step.obligation(), Obligation::Destination { .. }));
+}
+
+/// §4.2 lets requirements define an upsert. Without the creation an absent
+/// resource stays an error, as it does for a standard update.
+#[test]
+fn a_custom_update_that_also_creates_its_target_is_an_upsert() {
+    let update = requirement(3, "update", Some("name"), None, &[]);
+    let own = requirement(2, "create", Some("name"), None, &[]);
+    let parent = requirement(2, "create", Some("name"), None, &[int_field(9, 1)]);
+    let absent = |rs: &[Vec<u8>]| {
+        let step = pending(invoke(&arrange(rs), ARRANGE, str_field(1, CHILD)).unwrap());
+        step.resume(row(CHILD, None))
+    };
+    for creation in [own, parent] {
+        let ready = absent(&[update.clone(), creation])
+            .unwrap()
+            .require_ready()
+            .unwrap();
+        assert!(matches!(ready.effects(), [Effect::Write(name)] if *name == nm(CHILD)));
+    }
+    assert_eq!(absent(&[update]).err().unwrap().code(), Code::NotFound);
+}
+
+#[test]
+fn a_named_creation_hides_a_taken_name_from_a_caller_who_cannot_see_it() {
+    let step = pending(
+        invoke(
+            &arrange(&[requirement(2, "create", Some("name"), None, &[])]),
+            ARRANGE,
+            str_field(1, CHILD),
+        )
+        .unwrap(),
+    );
+    let denied = step
+        .resume(Evidence::Destination(observation(
+            &nm(CHILD),
+            "r1",
+            member(),
+        )))
+        .err()
+        .unwrap();
+    assert_eq!(denied.code(), Code::PermissionDenied);
+    assert_eq!(denied.permission(), "widgets.create");
+    assert_eq!(denied.resource(), CHILD);
 }
 
 #[test]
@@ -484,7 +836,9 @@ fn a_shared_parent_does_not_change_singular_item_diagnostics() {
         }
     };
     assert_eq!(e.code(), Code::Aborted);
-    assert_eq!(requested, [CHILD, TEAM, second]);
+    // The parent's row settles the second item. Its own cannot change what is
+    // reported, so it is not read (§4.3).
+    assert_eq!(requested, [CHILD, TEAM]);
     let v = e.failed_requests();
     assert!(
         v[1].1.wire_eq(&single),
@@ -829,4 +1183,83 @@ fn a_wildcard_on_the_operation_does_not_retarget_the_first_item() {
         [Effect::Read(n)] => assert_eq!(n.as_str(), OTHER),
         _ => panic!("unexpected"),
     }
+}
+
+/// A batch of moves holds each item to what the move alone would ask (§4.3).
+#[test]
+fn each_item_of_a_custom_batch_checks_the_name_it_creates() {
+    let item = message_def(
+        "MoveItem",
+        &[
+            name_request_field(),
+            field_def(
+                "destination_parent",
+                2,
+                9,
+                &[rec(8, &child_reference(TYPE))],
+            ),
+        ],
+        &[],
+    );
+    let bytes = build_service(
+        "MoveWidgets",
+        requirements(&[
+            requirement(4, "delete", Some("moves[].name"), None, &[]),
+            requirement(2, "create", Some("moves[].destination_parent"), None, &[]),
+        ]),
+        &[repeated_field_def(
+            "moves",
+            1,
+            11,
+            &[str_field(6, ".etag.v1.MoveItem")],
+        )],
+        "Widget",
+        &[item],
+        &[],
+        vec![],
+        &[],
+    );
+    let s = registered(
+        catalog(&bytes, TEST_SERVICE),
+        grants(&["delete", "create"], &[]),
+    );
+    let moves = [CHILD, OTHER].map(|name| {
+        let fields = [str_field(1, name), str_field(2, DEST)];
+        rec(1, &concat(&fields))
+    });
+    let run = |taken: Option<&str>| {
+        let rpc = "etag.v1.WidgetService/MoveWidgets";
+        let mut step = invoke(&s, rpc, concat(&moves))?;
+        loop {
+            let task = match step {
+                Step::Ready(ready) => return Ok(ready),
+                Step::Pending(task) => task,
+            };
+            let evidence = match task.obligation() {
+                Obligation::Read(demand) => row(demand.target().as_str(), Some(true)),
+                Obligation::Destination { parent, item, .. } => {
+                    let name = format!("{parent}/widgets/new{}", item.unwrap());
+                    let presence = if taken == Some(name.as_str()) {
+                        member()
+                    } else {
+                        Presence::Absent
+                    };
+                    Evidence::Destination(observation(&nm(&name), "r1", presence))
+                }
+                _ => panic!("a move asks for its source and destination"),
+            };
+            step = task.resume(evidence)?;
+        }
+    };
+    let created = |i: usize| nm(&format!("{DEST}/widgets/new{i}"));
+    let ready = run(None).unwrap_or_else(|e: Status| panic!("{}", show(&e)));
+    let sources = [CHILD, OTHER].map(nm);
+    assert_eq!(ready.effects().len(), 2);
+    for (i, effect) in ready.effects().iter().enumerate() {
+        assert!(matches!(effect, Effect::Move { source, destination }
+            if *source == sources[i] && *destination == created(i)));
+    }
+    let taken = run(Some(created(1).as_str())).err().unwrap();
+    assert_eq!(taken.code(), Code::PermissionDenied, "no item is named");
+    assert_eq!(taken.resource(), "");
 }

@@ -68,9 +68,9 @@ theorem point_preview (rules : Slice policy.Rule) (key : Str) (n : name.Name) (e
 /-- Search may refuse with a public covering forbid; other wildcard
     Search checks and wildcard resource checks remain for the handler.
     A uniform parent check requires a proof over the full range. -/
-def MethodPreview (m : descriptor.Method) (c : request.Check) (rules : List policy.Rule)
+def PreviewAt (m : descriptor.Method) (c : request.Check) (address : request.Address) (rules : List policy.Rule)
     (errors : policy.ErrorPolicy) (view : policy.Preview) : Prop :=
-  match c.address with
+  match address with
   | .Concrete n => PointPreview rules c.permission.key n errors view
   | .Wildcard p =>
     let campaign := CoveringForbid rules c.permission.key p errors
@@ -83,12 +83,17 @@ def MethodPreview (m : descriptor.Method) (c : request.Check) (rules : List poli
     | .Allowed => ¬ SearchCheck m c ∧ ¬ ResourceTarget c.target ∧ all
   | _ => view = .Refuse
 
-theorem method_check_preview (m : descriptor.Method) (c : request.Check)
+/-- What the rules settle about the target a check really has. -/
+def MethodPreview (m : descriptor.Method) (c : request.Check) (rules : List policy.Rule)
+    (errors : policy.ErrorPolicy) (view : policy.Preview) : Prop :=
+  PreviewAt m c c.address rules errors view
+
+theorem method_check_preview (m : descriptor.Method) (c : request.Check) (address : request.Address)
     (rs : Slice policy.Rule) (errors : policy.ErrorPolicy) :
-    Gives Eq (server.method_check_preview m c rs errors) (MethodPreview m c rs.val errors) := by
-  unfold server.method_check_preview MethodPreview
-  cases addr : c.address with
-  | Concrete n => simpa [addr, alloc.string.String.deref, alloc.string.String.as_str]
+    Gives Eq (server.method_check_preview m c address rs errors) (PreviewAt m c address rs.val errors) := by
+  unfold server.method_check_preview PreviewAt
+  cases address with
+  | Concrete n => simpa [alloc.string.String.deref, alloc.string.String.as_str]
       using point_preview rs c.permission.key n errors
   | Wildcard p =>
     obtain ⟨search, test, searchSpec⟩ := search_check m c
@@ -99,17 +104,19 @@ theorem method_check_preview (m : descriptor.Method) (c : request.Check)
       simp only [test, resource, cover, run, bind_ok, Bool.false_eq_true, ite_false, ite_true] <;>
       refine (ret rfl).same (fun q => ?_) <;> cases q <;>
       simp [← searchSpec, ← targetSpec, ← forbidSpec, ← allSpec]
-  | _ => simp only [addr]; exact ret rfl
+  | _ => exact ret rfl
 
-def Withheld (m : descriptor.Method) (c : request.Check) (bs : Slice policy.document.Boundary) : Prop :=
-  match c.address with
+def Withheld (m : descriptor.Method) (c : request.Check) (address : request.Address)
+    (bs : Slice policy.document.Boundary) : Prop :=
+  match address with
   | .Wildcard p => ¬ SearchCheck m c ∧ ¬ ResourceTarget c.target ∧ PrivateBelow bs c.permission.key p
   | _ => False
 
-theorem withheld (m : descriptor.Method) (c : request.Check) (bs : Slice policy.document.Boundary) :
-    Tests (server.is_withheld m c bs) (Withheld m c bs) := by
+theorem withheld (m : descriptor.Method) (c : request.Check) (address : request.Address)
+    (bs : Slice policy.document.Boundary) :
+    Tests (server.is_withheld m c address bs) (Withheld m c address bs) := by
   unfold server.is_withheld Withheld
-  cases c.address with
+  cases address with
   | Wildcard p =>
     obtain ⟨search, test, searchSpec⟩ := search_check m c
     obtain ⟨isRes, resource, targetSpec⟩ := resource_target c.target

@@ -1,0 +1,2 @@
+context::ContextError::Debug::fmt Disabled []
+= (pair (Ok unit) ["Disabled"])

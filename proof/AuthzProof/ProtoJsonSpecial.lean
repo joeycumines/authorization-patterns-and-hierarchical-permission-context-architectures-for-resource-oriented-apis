@@ -113,7 +113,11 @@ inductive SpecialMeans (schema : descriptor.schema.Schema) (doc : json.Document)
   | badMask {s e} (read : Mask s.bytes.val (.Err e)) : SpecialMeans schema doc .FieldMask (.String s) (.Err e)
   | any {entries i url r} (type : TypeMember doc entries.val i) (node : doc.nodes.val[i.val]? = some (.String url))
       (means : AnyMeans schema entries.val url r) : SpecialMeans schema doc .Any (.Object entries) r
-  | untypedAny {entries : alloc.vec.Vec Member} (none : ¬ ∃ i, TypeMember doc entries.val i) :
+  /-- With no members at all it holds nothing, as an empty binary message does. -/
+  | emptyAny {entries : alloc.vec.Vec Member} (empty : entries.val = []) :
+      SpecialMeans schema doc .Any (.Object entries) (.Ok [])
+  | untypedAny {entries : alloc.vec.Vec Member} (some : entries.val ≠ [])
+      (none : ¬ ∃ i, TypeMember doc entries.val i) :
       SpecialMeans schema doc .Any (.Object entries) (.Err .Malformed)
   | notAny {v} (wrong : ∀ entries, v ≠ .Object entries) : SpecialMeans schema doc .Any v (.Err .Malformed)
   | value {v name} (arm : ValueArm v name) (finite : ∀ raw, v = .Number raw → ¬ JsonOverflow.Overflows raw.val) :
@@ -140,7 +144,7 @@ theorem SpecialMeans.unique {schema doc k v a b} (h : SpecialMeans schema doc k 
   cases h <;> cases h' <;> first
     | rfl
     | (exfalso; simp_all; done)
-    | grind [→ Instant.unique, → TypeMember.unique, → AnyMeans.unique, → ValueArm.unique]
+    | grind [→ Instant.unique, → TypeMember.filled, → TypeMember.unique, → AnyMeans.unique, → ValueArm.unique]
 
 /-! ## The decoder -/
 
@@ -394,9 +398,15 @@ theorem special_sound (schema : descriptor.schema.Schema) [NameTables.Indexed sc
     | Object entries =>
       have inside : ∀ e ∈ entries.val, e.2.val < doc.nodes.val.length := fun e h =>
         Nat.lt_trans (grounded _ _ node e.2.val (List.mem_map_of_mem h)) (List.getElem?_eq_some_iff.mp node).1
+      refine pcut (fun b => b = decide (entries.val = [])) (by returned; cases entries.val <;> rfl) fun b hb => ?_
+      subst hb
+      by_cases empty : entries.val = []
+      · rw [ite_eq_left (decide_eq_true empty)]
+        exact finish ⟨_, .emptyAny empty, .none, rfl⟩
+      rw [ite_eq_right fun h => empty (of_decide_eq_true h)]
       refine pcut _ (weaken (find_any_exact doc entries.deref (by simpa using inside)) trivial) fun r found => ?_
       cases found with
-      | malformed none => exact refuse (.untypedAny (by simpa using none))
+      | malformed none => exact refuse (.untypedAny empty (by simpa using none))
       | @value i type =>
         have type : TypeMember doc entries.val i := by simpa using type
         obtain ⟨e, one, same, url, text⟩ := type

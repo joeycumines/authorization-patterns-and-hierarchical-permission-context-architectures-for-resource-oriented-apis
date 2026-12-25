@@ -1,0 +1,34 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "a/{b}" ["a" "{b}"]) (Roles ["viewer"])))] [] [] [] [] []) Declarations
+= (Err InvalidScope)
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "wire.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "wire.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #4
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #5)
+client::Client::new #5 "alice/s1" Single
+= (Ok #6)
+client::Client::with_etag #6 "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+= (Ok #7)
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #8)
+client::Client::new #8 "alice/s1" Single
+= (Ok #9)
+client::Client::with_etag #9 "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+= (Ok #10)
+client::Client::dispatch_root !7
+= (Ok (pair (Query "wire.example" [(Name "" [])] GrantShaped none) #11))
+context::Query::encode_protobuf (Query "wire.example" [(Name "" [])] GrantShaped none)
+= "\x0a\x0cwire.example\x12\x02\x0a\x00\x18\x01"
+context::Query::decode_protobuf "\x0a\x0cwire.example\x12\x02\x0a\x00\x18\x01"
+= (Ok (Query "wire.example" [(Name "" [])] GrantShaped none))
+server::Pin::query_permission_contexts (server::Server::pin #3 #4 "r1") (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 100 0) (Timestamp 100 0))
+= (Err (QueryError Disabled []))

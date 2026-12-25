@@ -1,5 +1,6 @@
 module
 public import AuthzProof.BatchReads
+public import AuthzProof.Identify
 
 /-! §4.2. No geometry or capacity oracle is needed for a standard
     method. Membership in the selected package gives its name, domain
@@ -37,18 +38,25 @@ theorem MethodInputs.shape {s r} (inputs : MethodInputs s) (size : SizedResource
   ⟨inputs.linked,inputs.fits,size.2.2.1,inputs.options⟩
 
 def LayoutOf (s : Schema) (svc : Service) (rpc : Rpc) (rs : Vec Resource) : StandardLayout :=
-  ⟨AddressRule s,ShapeWriter s,fun input output m => BatchRule s svc rpc rs input output m none⟩
+  ⟨fun input output => Identified s svc rpc input output rs,ShapeWriter s,fun input output m => BatchRule s svc rpc rs input output m none⟩
 
 theorem reqs_bound {a key extra} : (RequirementsOf a key extra).length ≤ 2 := by
   cases extra <;> simp [RequirementsOf]
 
+theorem MethodInputs.identify {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ s.services.val) {rpc} (hr : rpc ∈ svc.methods.val)
+    {rs} (sizes : SizedList rs) {input} (hi : input ∈ s.messages.val) (output : Message) :
+    Gives Eq (descriptor.register.Schema.identify s svc rpc input output rs) (Identified s svc rpc input output rs) := by
+  have here := List.getElem?_eq_getElem (inputs.linked.service_file svc hs)
+  exact identify_gives inputs.linked inputs.names inputs.fields here (inputs.paths svc hs _ here rpc hr) hi output fun r mem => ⟨sizes r mem,inputs.shape (sizes r mem)⟩
+
 theorem standard_layout {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈ s.services.val)
-    {rs} (sizes : SizedList rs) (rpc : Rpc) (path : Str) (opts : Record) :
+    {rs} (sizes : SizedList rs) {rpc : Rpc} (hr : rpc ∈ svc.methods.val) (path : Str) (opts : Record) :
     LayoutLaws (LayoutOf s svc rpc rs) s svc rpc path opts rs := by
   have := inputs.linked.indexed
-  refine ⟨fun _ hi r hr => address_gives inputs.linked inputs.names hi (sizes r hr),
-    fun i _ r hr _ _ _ _ _ => shape_writer_gives (inputs.shape (sizes r hr)) inputs.names i _,?_⟩
-  intro input hi output _ r _ op a _ vars _ key _ extra _ reqs eq writer _
+  refine ⟨fun _ hi output _ => inputs.identify hs hr sizes hi output,fun _ _ _ _ h => ?_,
+    fun i _ r mem _ _ _ => shape_writer_gives (inputs.shape (sizes r mem)) inputs.names i _,?_⟩
+  · obtain ⟨_,r,_,_,at_,_⟩ := Identified.at h; exact ⟨r,at_⟩
+  intro input hi output _ r _ op a vars _ key _ extra _ reqs eq writer _
   exact batch_gives inputs.linked hs rpc sizes hi output _ (by
     change reqs.val.length + 1 < UScalarTy.Usize.size
     rw [eq]
@@ -62,7 +70,7 @@ theorem standard_reader {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc �
       (StandardMethod (LayoutOf s svc rpc rs) s rpc path f.package opts rs) :=
   have := inputs.linked.indexed
   standard_gives here (inputs.paths svc hs f here rpc hr) (shape_room localDecl)
-    (standard_layout inputs hs (local_sizes localDecl) rpc path opts)
+    (standard_layout inputs hs (local_sizes localDecl) hr path opts)
 
 private theorem extra_small {s input r a extra} (size : SizedResource r)
     (decl : Upsert s input r a (.Ok (some extra))) : SmallBinding extra.binding := by
@@ -121,12 +129,13 @@ theorem standard_small {s svc rpc rs path pkg opts m}
   · cases read
   obtain ⟨_ | output,_,read⟩ := read
   · cases read
-  obtain ⟨⟨i,op⟩,_,⟨_,bad⟩ | ⟨_,r,here,read⟩⟩ := Then.ok read
+  obtain ⟨found,matched,read⟩ := Then.ok read
+  obtain ⟨⟨i,a⟩,rfl,⟨_,bad⟩ | ⟨_,r,here,read⟩⟩ := Then.ok read
   · cases bad
+  obtain ⟨_,r',_,_,here',_,addr⟩ := Identified.at matched
+  cases here.symm.trans here'
   have size := sizes r (List.mem_of_getElem? here)
   obtain ⟨vars,_,⟨_,read⟩ | ⟨_,bad⟩⟩ := Then.ok read
-  case inr => cases bad
-  obtain ⟨a,addr,⟨_,read⟩ | ⟨_,bad⟩⟩ := Then.ok read
   case inr => cases bad
   have small : SmallBinding (WithVariables a vars).binding :=
     address_patterns (a := a) addr size.2.2.2.2.1

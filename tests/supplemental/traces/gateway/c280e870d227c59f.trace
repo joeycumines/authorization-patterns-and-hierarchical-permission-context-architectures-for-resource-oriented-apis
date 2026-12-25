@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "partials.v1.WidgetService/BatchDeleteWidgets" Get "/v1/{parent=teams/*}" none
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "partials.v1.WidgetService/BatchDeleteWidgets" Get "/v1/{parent=teams/*}" none) Get "/v1/teams/A?names=teams/A" "" []
+= (Ok (GatewayRequest (EncodedCall "partials.v1.WidgetService/BatchDeleteWidgets" ProtoJson "{\"parent\":\"teams/A\",\"names\":[\"teams/A\"]}") []))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/BatchDeleteWidgets" ProtoJson "{\"parent\":\"teams/A\",\"names\":[\"teams/A\"]}")
+= (Err (new #4 (Status Aborted "None of the requests succeeded, refer to the BatchMetadata.failed_requests for individual error details" "ABORTED" "widgets.example" "" "" [] [(pair 0 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] []))])))
+request::EncodedCall::as_call (EncodedCall "partials.v1.WidgetService/BatchDeleteWidgets" ProtoJson "{\"parent\":\"teams/A\",\"names\":[\"teams/A\"]}")
+= (Call "partials.v1.WidgetService/BatchDeleteWidgets" ProtoJson "{\"parent\":\"teams/A\",\"names\":[\"teams/A\"]}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "partials.v1.WidgetService/BatchDeleteWidgets" ProtoJson "{\"parent\":\"teams/A\",\"names\":[\"teams/A\"]}"))
+= (Err (new #5 (Status Aborted "None of the requests succeeded, refer to the BatchMetadata.failed_requests for individual error details" "ABORTED" "widgets.example" "" "" [] [(pair 0 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] []))])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "partials.v1.WidgetService/BatchDeleteWidgets" Get "/v1/{parent=teams/*}" none) Get "//v1/teams/A?names=teams/A" "null" []
+= (Err NoRoute)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "partials.v1.WidgetService/BatchDeleteWidgets" Get "/v1/{parent=teams/*}" none) Get "//v1/teams/A?names=teams/A" "null" []
+= (Err NoRoute)

@@ -603,22 +603,19 @@ private theorem address_paths {s input r op a} (cols : ValidColumnNames s) (hi :
 
 private theorem condition_path_valid {s input r cond} (h : ConditionPath s input r (.Ok cond)) :
     ∀ c, cond = some c → Utf8Valid c.bytes.val := by
-  rcases h with ⟨_, h⟩ | ⟨_, eq⟩
-  · obtain ⟨path, read, h⟩ := Then.ok h
-    rcases h with ⟨_, bad⟩ | ⟨_, h⟩
-    · cases bad
-    obtain ⟨_, _, h⟩ := Then.ok h
-    rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, eq⟩⟩⟩
-    · cases bad
-    · cases bad
-    · cases bad
-    · cases eq
-      intro c hc
-      cases hc
-      exact Record.StringMeaning.valid read
+  obtain ⟨path, read, ⟨_, eq⟩ | ⟨_, h⟩⟩ := Then.ok h
   · cases eq
     intro _ hc
     cases hc
+  obtain ⟨_, _, h⟩ := Then.ok h
+  rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, eq⟩⟩⟩
+  · cases bad
+  · cases bad
+  · cases bad
+  cases eq
+  intro c hc
+  cases hc
+  exact Record.StringMeaning.valid read
 
 private theorem body_default_valid {s input stated rs cs id path}
     (cols : ValidColumnNames s) (resNames : ValidResourceNames rs) (hi : input ∈ s.messages.val)
@@ -760,8 +757,12 @@ private theorem requirement_paths {s rs api input rec req}
     have hpath : Utf8Valid path.bytes.val := by
       rcases htarget with ⟨_, hrt⟩ | ⟨_, ⟨_, hrt⟩ | ⟨_, hrt⟩⟩
       · obtain ⟨_, _, eq'⟩ := Then.ok hrt; cases eq'; exact .nil
-      · obtain ⟨⟨_, _⟩, defT, eq'⟩ := Then.ok hrt; cases eq'
-        exact default_target_valid cols resNames hi defT
+      · obtain ⟨⟨_, _⟩, defT, hrt⟩ := Then.ok hrt
+        rcases hrt with ⟨_, hrt⟩ | ⟨_, eq'⟩
+        · obtain ⟨_, _, ⟨_, bad⟩ | ⟨_, eq'⟩⟩ := Then.ok hrt
+          · cases bad
+          cases eq'; exact default_target_valid cols resNames hi defT
+        cases eq'; exact default_target_valid cols resNames hi defT
       · rw [explicit_path_eq hrt]; exact hfield
     exact ⟨fun p hp => (target_kind_path htk p hp) ▸ hpath, condition_path_valid hcond,
       spoken_qualified (requirement_plural_valid resNames hplural) (camel_spoken camel (Record.StringMeaning.valid opRead)) spelled⟩
@@ -925,13 +926,15 @@ private theorem standard_inputs {s svc rpc rs path pkg opts m}
   · cases read
   obtain ⟨_ | output, _, read⟩ := read
   · cases read
-  obtain ⟨⟨_, op⟩, _, ⟨_, bad⟩ | ⟨_, r, here, read⟩⟩ := Then.ok read
+  obtain ⟨found, matched, read⟩ := Then.ok read
+  obtain ⟨⟨_, a⟩, rfl, ⟨_, bad⟩ | ⟨_, r, here, read⟩⟩ := Then.ok read
   · cases bad
+  obtain ⟨_, _, _, _, here', _, addr⟩ := Identified.at matched
+  cases here.symm.trans here'
+  generalize a.operation = op at read
   have hi : input ∈ s.messages.val := by rw [Scan.Lookup] at inputLookup; exact inputLookup.mem
   obtain ⟨hr, plural⟩ := resNames r (List.mem_of_getElem? here)
   obtain ⟨vars, _, ⟨_, read⟩ | ⟨_, bad⟩⟩ := Then.ok read
-  case inr => cases bad
-  obtain ⟨a, addr, ⟨_, read⟩ | ⟨_, bad⟩⟩ := Then.ok read
   case inr => cases bad
   have aPaths : ∀ p, PathOf (WithVariables a vars).binding p → Utf8Valid p.bytes.val :=
     fun p hp => address_paths cols hi hr addr p (pathOf_withVariables.mp hp)
@@ -1038,21 +1041,9 @@ private theorem explicit_inputs {s available api svc rpc own path opts free m}
       MethodPaths m ∧ MethodNamed m := by
     obtain ⟨attached, hatt, _, _, h⟩ := Then.ok h
     have ⟨attPaths, attNamed⟩ : MethodPaths attached ∧ MethodNamed attached := by
-      have unchanged (eq : Ok base (.Ok attached)) : MethodPaths attached ∧ MethodNamed attached := by
-        cases eq; exact ⟨baseOk, baseNamed⟩
-      obtain ⟨_, _, ⟨_, shape, _, hr⟩ | ⟨_, eq⟩⟩ := hatt
-      case inr => exact unchanged eq
-      rcases shape with ⟨_, _⟩ | _
-      case Err => exact unchanged hr
-      obtain ⟨r, idx, ⟨_, result, addr, hr⟩ | ⟨_, eq⟩⟩ := hr
-      case inr => exact unchanged eq
-      cases result with
-      | Err _ => exact unchanged hr.kept
-      | Ok a =>
-        obtain ⟨hrName, plural⟩ := ownNames r (List.mem_of_getElem? idx)
-        obtain ⟨vars, _, hr⟩ := hr
-        obtain ⟨writer, hw, eq⟩ := Then.ok hr
-        cases eq
+      rcases hatt.ok with rfl | ⟨_, r, _, a, vars, writer, idx, addr, hw, rfl⟩
+      · exact ⟨baseOk, baseNamed⟩
+      · obtain ⟨hrName, plural⟩ := ownNames r (List.mem_of_getElem? idx)
         have aPaths : ∀ p, PathOf (SetVars a vars).binding p → Utf8Valid p.bytes.val :=
           fun p hp => address_paths cols hi hrName addr p (pathOf_setVars.mp hp)
         have writerOk : (∀ w, writer = some w →
@@ -1078,15 +1069,11 @@ private theorem explicit_inputs {s available api svc rpc own path opts free m}
     ⟨⟨fun r m => ⟨(reqsOk r m).1, (reqsOk r m).2.1⟩, by simp [BaseDeclared], by simp [BaseDeclared], by simp [BaseDeclared],
         checks_spoken (fun r m => (reqsOk r m).2.2) (by simp [GuardPermissions, BaseDeclared])⟩,
       by simp [MethodNamed, BaseDeclared]⟩
-  rcases read with ⟨_, shape, _, read⟩ | ⟨_, read⟩
-  · cases shape with
-    | Ok _ => cases read
-    | Err _ =>
-      obtain ⟨_, _, read⟩ := read
-      obtain ⟨_, _, read⟩ := Then.ok read
-      obtain ⟨_, _, read⟩ := Then.ok read
-      exact afterAttach (baseOk _).1 (baseOk _).2 read
+  obtain ⟨_, _, ⟨_, read⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, _, _, read⟩⟩⟩ := Then.ok read
   · exact afterAttach (baseOk _).1 (baseOk _).2 read
+  · cases bad
+  obtain ⟨_, _, read⟩ := Then.ok read
+  exact afterAttach (baseOk _).1 (baseOk _).2 read
 
 private theorem local_method_inputs {s available api svc required own rpc m}
     (cols : ValidColumnNames s) (names : FieldsKnown s)
@@ -1101,6 +1088,7 @@ private theorem local_method_inputs {s available api svc required own rpc m}
     · cases bad
     · exact methodPaths_residual done
   | some _ =>
+    obtain ⟨_, _, read⟩ := Then.ok read
     obtain ⟨_, _, read⟩ := Then.ok read
     obtain ⟨_, _, read⟩ := Then.ok read
     rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, read⟩⟩ | ⟨_, read⟩
@@ -1138,11 +1126,14 @@ private theorem imported_method_inputs {p own available advisory e m}
   obtain ⟨_, _, ⟨_, bad⟩ | ⟨_, read⟩⟩ := Then.ok read
   · cases bad
   obtain ⟨_, _, read⟩ := Then.ok read
+  obtain ⟨_, _, read⟩ := Then.ok read
   rcases read with ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, ⟨_, ⟨_, bad⟩ | ⟨_, done⟩⟩ | ⟨_, bad⟩⟩
   · cases bad
   · exact methodPaths_residual done
   · cases bad
-  · exact explicit_inputs cols names ownNames availNames done
+  · obtain ⟨_, _, done⟩ := done
+    obtain ⟨_, roster, done⟩ := Then.ok done
+    exact explicit_inputs cols names (roster.all ownNames fun _ _ _ _ _ read => resource_name_valid read) availNames done
   · cases bad
 
 private theorem all_methods_prop {P : descriptor.Method → Prop}

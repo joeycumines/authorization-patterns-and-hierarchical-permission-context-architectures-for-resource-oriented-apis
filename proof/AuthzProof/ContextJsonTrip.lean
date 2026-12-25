@@ -146,7 +146,7 @@ theorem claim_text {g : context.Group} (ok : ClaimSendable g) : Spelled 4 (claim
 
 theorem key_set_text {s : context.KeySet} (ok : KeySetSendable s) : Spelled 2 (keySetText s) fun doc i => KeySetAt doc i (.Ok s) := by
   refine (object_text (h := 1) (ready (bytes% "id") (by decide) (number_text s.id) (by decide))
-    [ready (bytes% "keys") (by decide) (array_text (read := Text) s.keys fun x m => quoted_spelled (ok.keys x m).2) (by decide)]
+    [ready (bytes% "keys") (by decide) (array_text (read := Text) s.keys fun x m => quoted_spelled (ok.keys x m)) (by decide)]
     (by simp)).imp fun doc i ⟨pairs, at_, held⟩ => ?_
   obtain ⟨a, fa, id⟩ := field_held (camel := (bytes% "id").val) (snake := (bytes% "id").val) held rfl
   obtain ⟨b, fb, items, keys, all⟩ := field_held (camel := (bytes% "keys").val) (snake := (bytes% "keys").val) held rfl

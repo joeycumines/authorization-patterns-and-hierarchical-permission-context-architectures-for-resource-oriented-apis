@@ -1,0 +1,2 @@
+domain::RegionError::Display::fmt InvalidHole []
+= (pair (Ok unit) ["region holes must be strict descendants of the scope"])

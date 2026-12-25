@@ -60,6 +60,7 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
     (decoded : Gives Enforcement.Decoded decode (DecodedAs reads))
     (bind : ∀ m, reads m →
       Gives Eq (request.bind_message_with_aliases d m aliases) (plans d m aliases))
+    (real : ∀ m, reads m → ∀ base, plans d m aliases base → RealPlan base)
     (read : ∀ m, reads m → ∀ a, d.address = some a → a.operation = .Create →
       ∀ r ∈ c.resources.val, r.resource_type = a.resource_type →
       ∀ path, IdField.NameOf r.noun path →
@@ -73,11 +74,20 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
         match d.address with
         | none => .ok (.Ok base)
         | some a => do
+          let isBatch ← descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .BatchCreate
+          if isBatch then
+            let ty ← alloc.string.String.deref a.resource_type
+            let p ← request.check_chosen_ids c ty base
+            .ok (.Ok p)
+          else
           let isCreate ← descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .Create
           if isCreate then
             let ty ← alloc.string.String.deref a.resource_type
             let id ← request.create_id c ty m
-            .ok (.Ok { base with chosen_id := id })
+            let s ← alloc.string.String.deref id
+            let possible ← request.can_create c ty base.target s
+            if possible then .ok (.Ok { base with chosen_id := id })
+            else .ok (.Ok { base with chosen_id := id, invalid := true })
           else .ok (.Ok base)
       | .Break e =>
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -99,7 +109,8 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
   | @yes m =>
     have yes : reads m := (meaning (some m)).mpr rfl
     obtain ⟨base, _, made, rfl, onlyBase⟩ := bind m yes
-    obtain ⟨plan, _, finished, rfl, onlyPlan⟩ := finalize text c live d m base (read m yes)
+    obtain ⟨plan, _, finished, rfl, onlyPlan⟩ := finalize text c live d m base
+      (real m yes base ((onlyBase _).mpr rfl)) (read m yes)
     rw [run, bind_ok]
     refine ⟨_, some plan, ?_, .yes, ?_⟩
     · simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, made]
@@ -115,10 +126,17 @@ private theorem body_after_decode (c : descriptor.Catalog) (live : Resident c) (
           x >>= fun p => .ok (core.result.Result.Ok p : core.result.Result request.Plan wire.DecodeError)) finished
         simp only [bind_assoc, bind_ok] at wrap
         rw [← wrap]
-        apply congrArg (fun k : Bool → Result (core.result.Result request.Plan wire.DecodeError) =>
-          descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .Create >>= k)
-        funext b
+        refine congrArg (descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .BatchCreate >>= ·)
+          (funext fun b => ?_)
+        split
+        · simp only [bind_assoc, bind_ok]
+        simp only [bind_assoc]
+        refine congrArg (descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq a.operation .Create >>= ·)
+          (funext fun b => ?_)
         split <;> simp only [bind_assoc, bind_ok]
+        refine congrArg (request.create_id c a.resource_type m >>= ·) (funext fun id => ?_)
+        refine congrArg (request.can_create c a.resource_type base.target id >>= ·) (funext fun b => ?_)
+        split <;> simp only [bind_ok]
     · intro out
       cases out with
       | none => exact ⟨fun no => (no m yes).elim, fun eq => by cases eq⟩
@@ -140,6 +158,7 @@ theorem bind_exact_between {c : descriptor.Catalog} [NameTables.Indexed c.schema
       Gives Enforcement.Decoded (request.json.decode c.schema d call.body) (DecodedAs (json c.schema d call.body)))
     (bind : ∀ m, ReadsBody json c.schema d call m →
       Gives Eq (request.bind_message_with_aliases d m aliases) (plans d m aliases))
+    (real : ∀ m, ReadsBody json c.schema d call m → ∀ base, plans d m aliases base → RealPlan base)
     (read : ∀ m, ReadsBody json c.schema d call m → ∀ a, d.address = some a → a.operation = .Create →
       ∀ r ∈ c.resources.val, r.resource_type = a.resource_type →
       ∀ path, IdField.NameOf r.noun path →
@@ -148,10 +167,10 @@ theorem bind_exact_between {c : descriptor.Catalog} [NameTables.Indexed c.schema
       (BodyPlan json text plans c d call aliases) := by
   unfold request.bind_with_aliases BodyPlan ReadsBody at *
   cases h : call.encoding
-  · rw [h] at bind read
-    exact body_after_decode c live d aliases text plans (binary c.schema d call.body) bind read
-  · rw [h] at bind read
-    exact body_after_decode c live d aliases text plans (jsonExact h) bind read
+  · rw [h] at bind real read
+    exact body_after_decode c live d aliases text plans (binary c.schema d call.body) bind real read
+  · rw [h] at bind real read
+    exact body_after_decode c live d aliases text plans (jsonExact h) bind real read
 
 #print axioms binary
 #print axioms bind_exact_between

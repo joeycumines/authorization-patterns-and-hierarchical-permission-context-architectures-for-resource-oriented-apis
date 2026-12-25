@@ -12,33 +12,22 @@ open Aeneas.Bounded authz server.flow
 namespace AuthzProof.Enforcement
 open Gives SchemaRules Grants
 
-def Launch (s : server.Server) (a : server.Authority) (plan : request.Plan) (p : Pending) :=
-  Pick (p.tasks.val = [])
-    (Advances {p with plan := some plan})
+/-- Without a revision there is nothing to check reads against. A refusal already found needs none. -/
+def Launch (s : server.Server) (a : server.Authority) (p : Pending) :=
+  Pick (p.tasks.val = []) (Advances p)
     (Pick (p.revision.bytes.val = [])
-      (· = .Err ⟨.Single .FailedPrecondition,p.domain,alloc.vec.Vec.new _⟩)
-      (Advances {p with rules := a.rules,predicates := s.handlers.predicates,plan := some plan}))
+      (· = .Err (p.verdict.said.getD ⟨.Single .FailedPrecondition,p.domain,alloc.vec.Vec.new _⟩))
+      (Advances {p with rules := a.rules,predicates := s.handlers.predicates}))
 
-theorem launch (s : server.Server) (a : server.Authority) (plan : request.Plan) (p : Pending)
-    (h : Framed p) :
-    Gives Eq (do
-      let idle ← alloc.vec.Vec.is_empty p.tasks
-      if idle then Pending.advance {p with plan := some plan}
-      else
-        let missing ← alloc.string.String.is_empty p.revision
-        if missing then
-          let domain ← alloc.string.String.deref p.domain
-          let status ← server.Status.failed_precondition domain
-          Result.ok (core.result.Result.Err status)
-        else
-          let rules ← alloc.vec.CloneVec.clone policy.Rule.Insts.CoreCloneClone a.rules
-          let predicates ← alloc.vec.CloneVec.clone alloc.string.CloneString s.handlers.predicates
-          Pending.advance {p with rules,predicates,plan := some plan})
-      (Launch s a plan p) := by
-  unfold Launch
-  refine known (empty _) (pick_iff decide_eq_true_iff (fun _ => advance ?_) (fun _ => ?_))
-  · exact ⟨h.aligned.order,h.aligned.effects,h.aligned.tasks⟩
-  refine known (textIsEmpty _) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun _ => ?_))
+theorem launch (s : server.Server) (a : server.Authority) (p : Pending) (h : Framed p) :
+    Gives Eq (Pending.launch p s a) (Launch s a p) := by
+  unfold Pending.launch Launch
+  refine known (empty _) (pick_iff decide_eq_true_iff (fun _ => advance h.aligned) (fun _ => ?_))
+  refine known (textIsEmpty _) (pick_iff decide_eq_true_iff (fun _ => ?_) (fun _ => ?_))
+  · rw [verdict_refusal,bind_ok]
+    cases p.verdict.said with
+    | none => exact ret rfl
+    | some _ => exact known (Handler.statusClone _) (ret rfl)
   rw [PointCheck.rules_copy,strings_copy,bind_ok,bind_ok]
   exact advance ⟨h.aligned.order,h.aligned.effects,h.aligned.tasks⟩
 
@@ -49,47 +38,43 @@ theorem Advances.resumable {p next} (h : Advances p (.Ok (.Pending next))) (fram
     ⟨⟨frame.aligned.order,frame.aligned.effects,frame.aligned.tasks⟩,frame.slots,frame.alerts,frame.parents⟩
   exact safe.resume live
 
-theorem Launch.resumable {s a plan p next} (h : Launch s a plan p (.Ok (.Pending next)))
-    (f : Framed p) : Resumable next := by
+theorem Framed.with_plan {p : Pending} (f : Framed p) (plan : request.Plan) : Framed {p with plan := some plan} :=
+  ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
+
+theorem Launch.resumable {s a p next} (h : Launch s a p (.Ok (.Pending next))) (f : Framed p) : Resumable next := by
   rcases h with ⟨_,step⟩ | ⟨_,⟨_,bad⟩ | ⟨_,step⟩⟩
-  · exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
+  · exact step.resumable f
   · cases bad
   exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
 
 def MissingTarget (plan : request.Plan) := ∃ ps, plan.target = some (.Missing ps)
 
-def Absent (s : server.Server) (a : server.Authority) (plan : request.Plan) (p : Pending) :=
-  Pick (p.allow_missing = true ∧ p.kind = .Delete ∧ MissingTarget plan)
-    (Launch s a plan {Sole p .NoChange with missing := false})
-    (Launch s a plan {Sole p .NoChange with missing := true})
+theorem missing_target (plan : request.Plan) : Tests (server.flow.is_missing plan.target) (MissingTarget plan) := by
+  unfold server.flow.is_missing MissingTarget
+  cases plan.target with
+  | none => exact ⟨false,rfl,by simp⟩
+  | some a => cases a <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
 
-theorem BeforeEffects.miss {a cost p} (base : BeforeEffects a cost p) (missing : Bool) :
+/-- The call names a row that does not exist. Only a delete can ask for that to be no failure. -/
+def MissedTarget (p : Pending) : Pending → Prop :=
+  Pick (p.allow_missing = true ∧ p.kind = .Delete)
+    (· = {Sole p .NoChange with missing := false}) (· = {Sole p .NoChange with missing := true})
+
+/-- What the call is about, once the operation's own checks are scheduled. -/
+def Aim (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (p : Pending)
+    (out : Update Pending) : Prop :=
+  Pick (MissingTarget plan) (fun out => ∃ q, MissedTarget p q ∧ out = (.Ok (),q))
+    (Pick (HasMissing plan.operation.val) (· = (.Ok (),{Sole p .NoChange with missing := true}))
+      (Pick (IsBatch m plan) (fun out => ∃ q, Batch p s a m plan q ∧ out = (.Ok (),q))
+        (Singular p s.store.catalog m plan))) out
+
+theorem BeforeEffects.miss {a cost p} (base : BeforeEffects a cost p) (small : cost ≤ TaskMax) (missing : Bool) :
     Framed {Sole p .NoChange with missing} := by
-  have f := base.sole .NoChange
+  have f := base.sole small .NoChange
   exact ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
 
-theorem Absent.resumable {s a plan p next cost}
-    (h : Absent s a plan p (.Ok (.Pending next))) (base : BeforeEffects a cost p) :
-    Resumable next := by
-  rcases h with ⟨_,step⟩ | ⟨_,step⟩ <;> exact step.resumable (base.miss _)
-
 theorem delete_kind (k : server.ReadKind) :
-    Tests (server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq k .Delete) (k = .Delete) := by
-  cases k <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
-
-theorem missing_target (plan : request.Plan) :
-    ∃ b, (match plan.target with
-      | none => Result.ok false
-      | some addr =>
-        match addr with
-        | .Unbound => Result.ok false
-        | .Concrete _ => Result.ok false
-        | .Wildcard _ => Result.ok false
-        | .Missing _ => Result.ok true
-        | .Unknown => Result.ok false) = .ok b ∧ (b = true ↔ MissingTarget plan) := by
-  cases h : plan.target with
-  | none => simp [MissingTarget,h]
-  | some a => cases a <;> simp [MissingTarget,h]
+    Tests (server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq k .Delete) (k = .Delete) := delete_test k
 
 #print axioms launch
 #print axioms Launch.resumable

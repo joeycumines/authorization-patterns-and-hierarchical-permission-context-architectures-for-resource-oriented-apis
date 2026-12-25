@@ -1,0 +1,32 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #2
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #3)
+client::Client::new #3 "alice/s1" Multi
+= (Ok #4)
+client::Client::with_etag #4 "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+= (Ok #5)
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #6)
+client::Client::new #6 "alice/s1" Single
+= (Ok #7)
+client::Client::with_etag #7 "\"v1S12:wire.example;R1[19:wire.example/Widget;7:widgets;14:wire.v1.Widget;12:wire.example;6:Widget;4:name;1[2(L7:widgets;V6:widget;)]]K1[11:widgets.get;19:wire.example/Widget;3:get;r01[2(L7:widgets;V6:widget;)]]M1[31:wire.v1.WidgetService/GetWidget;24:wire.v1.GetWidgetRequest;QRU1[11:widgets.get;19:wire.example/Widget;3:get;r0X4:name;1[2(L7:widgets;V6:widget;)]00()-]--Ag19:wire.example/Widget;X4:name;1[2(L7:widgets;V6:widget;)]00()-]\""
+= (Ok #8)
+client::Advice::offer (client::Client::at #5 (Timestamp 60 0)) (Call "wire.v1.WidgetService/GetWidget" Protobuf "\x0a\x09widgets/A2\x12\x0a\x01x\x1a\x0d\x0a\x01x\x1a\x08\x0a\x01x\x1a\x03\x0a\x01xB\x01x") Unrestricted
+= (Ok (Atomic Unloaded))
+server::Pin::authorize (server::Server::pin #1 #2 "r1") (Call "wire.v1.WidgetService/GetWidget" Protobuf "\x0a\x09widgets/A2\x12\x0a\x01x\x1a\x0d\x0a\x01x\x1a\x08\x0a\x01x\x1a\x03\x0a\x01xB\x01x")
+= (Ok (Pending (new #9 (Pending (Read (Demand (Name "widgets/A" ["widgets" "A"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "wire.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "widgets/A" ["widgets" "A"])) "widgets/A" "widgets.get" false)] (some (Concrete (Name "widgets/A" ["widgets" "A"]))) [] 0 false false none)) none [] none))))
+client::Client::dispatch !5 [(Name "widgets/A" ["widgets" "A"])] ScopedClaims
+= (Ok (pair (Query "wire.example" [(Name "widgets/A" ["widgets" "A"])] ScopedClaims none) #10))
+context::Query::encode_protojson (Query "wire.example" [(Name "widgets/A" ["widgets" "A"])] ScopedClaims none)
+= "{\"service\":\"wire.example\",\"anchors\":[{\"resource\":\"widgets/A\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"wire.example\",\"anchors\":[{\"resource\":\"widges/A\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+= (Ok (Query "wire.example" [(Name "widges/A" ["widges" "A"])] ScopedClaims none))
+server::Pin::query_permission_contexts (server::Server::pin #1 #2 "r1") (Query "wire.example" [(Name "widges/A" ["widges" "A"])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 100 0) (Timestamp 100 0))
+= (Err (QueryError InvalidQuery []))

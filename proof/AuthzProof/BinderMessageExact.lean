@@ -699,11 +699,17 @@ private theorem same_slot_local {α : Type} {xs : List α} {i : Nat} {x : α}
   obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp atI
   rw [← eq, List.set_getElem_self]
 
+/-- What the last walk does to an item: it adds the defects found, and nothing else. -/
+structure MarkedItem (defect : Std.Usize → Prop) (i : Std.Usize) (old out : request.Item) : Prop where
+  same : out = { old with invalid := out.invalid }
+  invalid : out.invalid = true ↔ old.invalid = true ∨ defect i
+
 theorem loop1_step_exact (m : request.Message) (d : descriptor.Method)
     (parent : Option request.Check) (isPartial : Bool)
     (before : List request.Item) (xs : ItemVector) (inv : Bool) (index : Std.Usize)
     (lt : index.val < xs.val.length)
     (sameAddr : Addresses xs.val = Addresses before)
+    (ids : ∀ b, d.batch = some b → Identified m b xs.val)
     (canon : ∀ it n, xs.val[index.val]? = some it → it.address = some (.Concrete n) → Canonical n)
     (sound : Sound m)
     (batchOk : ∀ cfg, d.batch = some cfg →
@@ -717,88 +723,47 @@ theorem loop1_step_exact (m : request.Message) (d : descriptor.Method)
       Addresses ys.val = Addresses xs.val ∧
       (∀ k, k ≠ index.val → ys.val[k]? = xs.val[k]?) ∧
       (∀ old new, xs.val[index.val]? = some old → ys.val[index.val]? = some new →
-        FinalItem m d (ItemDefect (HoistedConflict m) m d parent before) index old new) ∧
+        MarkedItem (ItemDefect (HoistedConflict m) m d parent before) index old new) ∧
       (inv1 = true ↔ inv = true ∨ isPartial = false ∧ ∃ it, ys.val[index.val]? = some it ∧ it.invalid = true) := by
   let old := xs.val[index.val]'lt
   have atOld : xs.val[index.val]? = some old := List.getElem?_eq_getElem lt
-  have hchoose : ∀ b, d.batch = some b → Gives Eq (request.chosen_id m b index) (ItemChosen m b index) := by
-    intro b hb
-    obtain ⟨bv, br, hid⟩ := batchOk b hb
-    exact chosen_item m b index (sound_readable sound) ⟨bv, br⟩ hid
   have hhoist : ∀ b, d.batch = some b →
       Gives Eq (request.hoisted_conflict m b index) (fun x => x = true ↔ HoistedConflict m b index) := by
     intro b hb
     obtain ⟨bv, br, _⟩ := batchOk b hb
     exact hoisted_conflict_exact m b index sound bv br
-  -- Step 1: write_id
-  have wid : ∃ items1 id,
-      (match d.batch with
-      | none => Result.ok xs
-      | some batch => do
-        let s2 ← request.chosen_id m batch index
-        let (i1, index_mut_back) ← alloc.vec.Vec.index_mut
-          (core.slice.index.SliceIndexUsizeSlice request.Item) xs index
-        .ok (index_mut_back { i1 with chosen_id := s2 })) = .ok items1 ∧
-      items1.val = xs.val.set index.val { old with chosen_id := id } ∧
-      IdAfter m d index old id := by
-    cases hb : d.batch with
-    | none =>
-      exact ⟨xs, old.chosen_id, rfl, (same_slot_local atOld).symm, by simp [IdAfter, hb]⟩
-    | some b =>
-      obtain ⟨id, _, hrun, rfl, hlaw⟩ := hchoose b hb
-      obtain ⟨⟨it, put⟩, hmut, hfound, hback⟩ := Triple.total (Triple.vec_index_mut_spec xs index) lt
-      have same : it = old := Option.some.inj (hfound.symm.trans atOld)
-      subst it
-      refine ⟨put { old with chosen_id := id }, id, ?_, hback _, ?_⟩
-      · simp only [hrun, bind_ok, hmut]
-      · simpa only [IdAfter, hb] using (hlaw id).mpr rfl
-  obtain ⟨items1, id, hwid_run, hitems1_val, hid_after⟩ := wid
-  have hlen1 : items1.val.length = xs.val.length := by rw [hitems1_val, List.length_set]
-  have lt1 : index.val < items1.val.length := by omega
-  have haddr1 : Addresses items1.val = Addresses xs.val := by
-    rw [hitems1_val]
-    exact addresses_set atOld rfl
-  have at1 : items1.val[index.val]? = some { old with chosen_id := id } := by
-    rw [hitems1_val, List.getElem?_set_self lt]
-  have hcanon1 : ∀ it n, items1.val[index.val]? = some it → it.address = some (.Concrete n) → Canonical n := by
-    intro it n hit ha
-    rw [at1] at hit
-    cases Option.some.inj hit
-    exact canon old n atOld ha
   -- Step 2: item_invalid
   have hd_eta : descriptor.Method.mk d.rpc d.input d.disposition d.effect d.requirements d.address
       d.batch d.item_filter d.server_streaming d.writer = d := by cases d; rfl
   obtain ⟨bad, _, hbad_run, rfl, hbad_law⟩ :=
-    item_invalid m d parent items1.deref index lt1 hcanon1 (HoistedConflict m) hhoist
+    item_invalid m d parent xs.deref index lt canon (HoistedConflict m) hhoist
       (fun b hb k => by
         obtain ⟨bv, br, hid⟩ := batchOk b hb
-        exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid)
+        exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid) ids
   have hbad_iff : bad = true ↔ ItemDefect (HoistedConflict m) m d parent before index :=
-    ((hbad_law bad).mpr rfl).trans (itemDefect_of_addresses_eq (haddr1.trans sameAddr))
+    ((hbad_law bad).mpr rfl).trans (itemDefect_of_addresses_eq sameAddr)
   -- Step 3: write_invalid
   have winv : ∃ items2,
       (if bad then do
         let (i1, index_mut_back) ← alloc.vec.Vec.index_mut
-          (core.slice.index.SliceIndexUsizeSlice request.Item) items1 index
+          (core.slice.index.SliceIndexUsizeSlice request.Item) xs index
         .ok (index_mut_back { i1 with invalid := true })
-      else .ok items1) = .ok items2 ∧
-      items2.val = items1.val.set index.val { old with chosen_id := id, invalid := old.invalid || bad } := by
+      else .ok xs) = .ok items2 ∧
+      items2.val = xs.val.set index.val { old with invalid := old.invalid || bad } := by
     cases bad with
     | false =>
-      refine ⟨items1, rfl, ?_⟩
+      refine ⟨xs, rfl, ?_⟩
       simp only [Bool.or_false]
-      rw [hitems1_val, List.set_set]
+      exact (same_slot_local atOld).symm
     | true =>
-      obtain ⟨⟨it, put⟩, hmut, hfound, hback⟩ := Triple.total (Triple.vec_index_mut_spec items1 index) lt1
-      have same : it = { old with chosen_id := id } := Option.some.inj (hfound.symm.trans at1)
+      obtain ⟨⟨it, put⟩, hmut, hfound, hback⟩ := Triple.total (Triple.vec_index_mut_spec xs index) lt
+      have same : it = old := Option.some.inj (hfound.symm.trans atOld)
       subst it
-      exact ⟨put { old with chosen_id := id, invalid := true }, by simp only [ite_true, hmut, bind_ok],
+      exact ⟨put { old with invalid := true }, by simp only [ite_true, hmut, bind_ok],
         by simpa only [Bool.or_true] using hback _⟩
-  obtain ⟨items2, hwinv_run, hitems2_val⟩ := winv
-  have hitems2_xs : items2.val = xs.val.set index.val { old with chosen_id := id, invalid := old.invalid || bad } := by
-    rw [hitems2_val, hitems1_val, List.set_set]
+  obtain ⟨items2, hwinv_run, hitems2_xs⟩ := winv
   have hlen2 : items2.val.length = xs.val.length := by rw [hitems2_xs, List.length_set]
-  have at2 : items2.val[index.val]? = some { old with chosen_id := id, invalid := old.invalid || bad } := by
+  have at2 : items2.val[index.val]? = some { old with invalid := old.invalid || bad } := by
     rw [hitems2_xs, List.getElem?_set_self lt]
   have haddr2 : Addresses items2.val = Addresses xs.val := by
     rw [hitems2_xs]; exact addresses_set atOld rfl
@@ -812,54 +777,26 @@ theorem loop1_step_exact (m : request.Message) (d : descriptor.Method)
     unfold finalizeBody request.bind_message_with_aliases_loop1.body
     rw [ite_eq_left idx_lt]
     dsimp only
-    cases hb : d.batch with
-    | none =>
-      simp only [hb] at hwid_run ⊢
-      cases hwid_run
-      rw [show descriptor.Method.mk d.rpc d.input d.disposition d.effect
-          d.requirements d.address none d.item_filter d.server_streaming d.writer = d by
-          rw [← hb], bind_ok, hbad_run, bind_ok]
-      cases bad with
-      | false =>
-        cases hwinv_run
-        simp only [Bool.false_eq_true, ite_false, bind_ok, SchemaRules.index_known at2]
-        cases h_iv : old.invalid <;> cases isPartial <;>
-          simp only [newInv, h_iv, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, bind_ok, hinc]
-      | true =>
-        simp only [ite_true] at hwinv_run ⊢
-        obtain ⟨⟨i1, back⟩, hmut, hfin_w⟩ := Follow.passed hwinv_run
-        cases hfin_w
-        simp only [hmut, bind_ok, SchemaRules.index_known at2]
-        cases isPartial <;>
-          simp only [newInv, Bool.or_true, ite_true, Bool.false_eq_true, ite_false, bind_ok, hinc]
-    | some batch =>
-      simp only [hb] at hwid_run ⊢
-      obtain ⟨s2, hs2, hrest1⟩ := Follow.passed hwid_run
-      obtain ⟨⟨i1, back⟩, hmut, hrest2⟩ := Follow.passed hrest1
-      cases hrest2
-      simp only [hs2, bind_ok, hmut]
-      rw [show descriptor.Method.mk d.rpc d.input d.disposition d.effect
-          d.requirements d.address (some batch) d.item_filter d.server_streaming d.writer = d by
-          rw [← hb], hbad_run, bind_ok]
-      cases bad with
-      | false =>
-        cases hwinv_run
-        simp only [Bool.false_eq_true, ite_false, bind_ok, SchemaRules.index_known at2]
-        cases h_iv : old.invalid <;> cases isPartial <;>
-          simp only [newInv, h_iv, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, bind_ok, hinc]
-      | true =>
-        simp only [ite_true] at hwinv_run ⊢
-        obtain ⟨⟨i1', back'⟩, hmut', hfin_w⟩ := Follow.passed hwinv_run
-        cases hfin_w
-        simp only [hmut', bind_ok, SchemaRules.index_known at2]
-        cases isPartial <;>
-          simp only [newInv, Bool.or_true, ite_true, Bool.false_eq_true, ite_false, bind_ok, hinc]
+    rw [hd_eta, hbad_run, bind_ok]
+    cases bad with
+    | false =>
+      cases hwinv_run
+      simp only [Bool.false_eq_true, ite_false, bind_ok, SchemaRules.index_known at2]
+      cases h_iv : old.invalid <;> cases isPartial <;>
+        simp only [newInv, h_iv, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, bind_ok, hinc]
+    | true =>
+      simp only [ite_true] at hwinv_run ⊢
+      obtain ⟨⟨i1, back⟩, hmut, hfin_w⟩ := Follow.passed hwinv_run
+      cases hfin_w
+      simp only [hmut, bind_ok, SchemaRules.index_known at2]
+      cases isPartial <;>
+        simp only [newInv, Bool.or_true, ite_true, Bool.false_eq_true, ite_false, bind_ok, hinc]
   refine ⟨items2, newInv, next, hstep, rfl, hlen2, haddr2, ?_, ?_, ?_⟩
   · intro k hk; rw [hitems2_xs, List.getElem?_set_ne (Ne.symm hk)]
   · intro o n ho hn
     cases Option.some.inj (ho.symm.trans atOld)
     cases Option.some.inj (hn.symm.trans at2)
-    refine ⟨rfl, rfl, hid_after, ?_⟩
+    refine ⟨rfl, ?_⟩
     change (old.invalid || bad) = true ↔ _
     rw [Bool.or_eq_true, hbad_iff]
   · simp only [newInv, at2, Option.some.injEq, exists_eq_left']
@@ -874,18 +811,26 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
       Utf8Valid cfg.items.bytes.val ∧ cfg.items.bytes.val.length + 2 < UScalarTy.Usize.size ∧
       ∀ id, cfg.item_id = some id →
         Utf8Valid id.bytes.val ∧ id.bytes.val.length + 1 < UScalarTy.Usize.size) :
+    ∃ chosen, request.choose_ids m d items = .ok chosen ∧
     Gives Eq (request.bind_message_with_aliases_loop1 d.rpc d.input d.disposition d.effect
         d.requirements d.address d.batch d.item_filter d.server_streaming d.writer
-        m items initial parent isPartial ⟨0, by decide⟩)
+        m chosen initial parent isPartial ⟨0, by decide⟩)
       (FinalItems m d (ItemDefect (HoistedConflict m) m d parent items.val) items.val isPartial initial) := by
+  obtain ⟨chosen, choosing, picked⟩ := choose_ids m d items fun b hb k => by
+    obtain ⟨bv, br, hid⟩ := batchOk b hb
+    exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid
+  have addressed := picked.addresses items.bound
+  have count := picked.count
+  refine ⟨chosen, choosing, ?_⟩
   have walk : ∀ (k : Nat) (cur : ItemVector) (inv : Bool) (idx : Std.Usize)
       (hle : idx.val ≤ items.val.length), items.val.length - idx.val = k →
       cur.val.length = items.val.length →
       Addresses cur.val = Addresses items.val →
-      (∀ (j : Nat) old new, (hj : j < idx.val) → items.val[j]? = some old → cur.val[j]? = some new →
-        FinalItem m d (ItemDefect (HoistedConflict m) m d parent items.val)
+      (∀ b, d.batch = some b → Identified m b cur.val) →
+      (∀ (j : Nat) old new, (hj : j < idx.val) → chosen.val[j]? = some old → cur.val[j]? = some new →
+        MarkedItem (ItemDefect (HoistedConflict m) m d parent items.val)
           ⟨j, Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hj hle) (Nat.le_of_lt items.bound)⟩ old new) →
-      (∀ (j : Nat), idx.val ≤ j → cur.val[j]? = items.val[j]?) →
+      (∀ (j : Nat), idx.val ≤ j → cur.val[j]? = chosen.val[j]?) →
       (inv = true ↔ initial = true ∨ isPartial = false ∧
         ∃ (j : Nat) (it : request.Item), j < idx.val ∧ cur.val[j]? = some it ∧ it.invalid = true) →
       ∃ ticks out, ticks ≤ k + 1 ∧
@@ -894,7 +839,7 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
     intro k
     induction k with
     | zero =>
-      intro cur inv idx hle hk hlen _ hdone _ hinv
+      intro cur inv idx hle hk hlen _ _ hdone _ hinv
       have not_lt : ¬ idx < cur.len := by
         change ¬ idx.val < cur.len.val; rw [cur.len_val]; omega
       have hstop : finalizeBody m d parent isPartial (cur, inv, idx) = .ok (.done (cur, inv)) := by
@@ -903,8 +848,12 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
       refine ⟨1, (cur, inv), Nat.le_refl _, .done hstop, hlen, ?_, ?_⟩
       · intro i old new ho hn
         have hi_lt : i.val < items.val.length := (List.getElem?_eq_some_iff.mp ho).1
-        have := hdone i.val old new (by omega) ho hn
-        exact this
+        have lt' : i.val < chosen.val.length := by omega
+        have named := picked.items i old _ ho (List.getElem?_eq_getElem lt')
+        have marked := hdone i.val _ new (by omega) (List.getElem?_eq_getElem lt') hn
+        have same := marked.same
+        exact ⟨by rw [same, named.1], by rw [same, named.1], by rw [same]; exact named.2,
+          marked.invalid.trans (by rw [named.1])⟩
       · refine hinv.trans ?_
         constructor
         · rintro (h | ⟨hp, j, it, _, hjt, hit⟩)
@@ -916,16 +865,27 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
             dsimp only at hj
             exact .inr ⟨hp, j, it, by have := (List.getElem?_eq_some_iff.mp hj).1; omega, hj, hbad⟩
     | succ k ih =>
-      intro cur inv idx hle hk hlen haddr hdone hrest hinv
+      intro cur inv idx hle hk hlen haddr hids hdone hrest hinv
       have lt : idx.val < cur.val.length := by omega
       have hcanon : ∀ it n, cur.val[idx.val]? = some it → it.address = some (.Concrete n) → Canonical n := by
         intro it n hit ha
-        rw [hrest idx.val (Nat.le_refl _)] at hit
-        exact canon it (List.mem_of_getElem? hit) n ha
+        have there := congrArg (·[idx.val]?) haddr
+        simp only [Addresses, List.getElem?_map, hit, Option.map_some, ha] at there
+        obtain ⟨it', here, same⟩ := Option.map_eq_some_iff.mp there.symm
+        exact canon it' (List.mem_of_getElem? here) n same
       obtain ⟨ys, inv1, next, hstep, hnext, hlen1, haddr1, hother, hfi, hinv1⟩ :=
-        loop1_step_exact m d parent isPartial items.val cur inv idx lt haddr hcanon sound batchOk
+        loop1_step_exact m d parent isPartial items.val cur inv idx lt haddr hids hcanon sound batchOk
       obtain ⟨ticks, out, ht, hrun, hfin⟩ := ih ys inv1 next
         (by omega) (by omega) (hlen1.trans hlen) (haddr1.trans haddr)
+        (by
+          intro b hb k it here
+          by_cases he : k.val = idx.val
+          · cases UScalar.val_inj he
+            have before := List.getElem?_eq_getElem lt
+            rw [(hfi _ it before here).same]
+            exact hids b hb k _ before
+          · rw [hother k.val he] at here
+            exact hids b hb k it here)
         (by
           intro j old new hj ho hn
           by_cases he : j = idx.val
@@ -955,15 +915,15 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
               · rw [hother j he] at hjt
                 exact .inl (hinv.mpr (.inr ⟨hp, j, it, by omega, hjt, hbad⟩)))
       exact ⟨ticks + 1, out, Nat.succ_le_succ ht, .cont hstep hrun, hfin⟩
-  obtain ⟨ticks, out, ht, hrun, hfin⟩ := walk items.val.length items initial ⟨0, by decide⟩
-    (Nat.zero_le _) (by simp) rfl rfl (by simp) (by simp) (by simp)
-  have budget : ticks ≤ LoopBound.steps (items, initial, (⟨0, by decide⟩ : Std.Usize)) := by
+  obtain ⟨ticks, out, ht, hrun, hfin⟩ := walk items.val.length chosen initial ⟨0, by decide⟩
+    (Nat.zero_le _) (by simp) count addressed (fun b hb => picked.identified hb) (by simp) (by simp) (by simp)
+  have budget : ticks ≤ LoopBound.steps (chosen, initial, (⟨0, by decide⟩ : Std.Usize)) := by
     simp only [LoopBound.steps]
-    have := items.bound
+    have := chosen.bound
     omega
   have hcall : request.bind_message_with_aliases_loop1 d.rpc d.input d.disposition d.effect
       d.requirements d.address d.batch d.item_filter d.server_streaming d.writer
-      m items initial parent isPartial ⟨0, by decide⟩ = .ok out := hrun.iterate_eq budget
+      m chosen initial parent isPartial ⟨0, by decide⟩ = .ok out := hrun.iterate_eq budget
   refine of_total ⟨out, hcall, hfin⟩ ?_
   rintro a b ha hb
   have hlen : a.1.val.length = b.1.val.length := ha.count.trans hb.count.symm
@@ -1008,9 +968,10 @@ def FullPlan (d : descriptor.Method) (m : request.Message)
   ∃ (afterReq : ChecksAndItems) (writerOut : WriterOutput) (op2 : alloc.vec.Vec request.Check)
     (items2 items3 items4 : ItemVector) (blank : Option request.Item) (parent : Option request.Check)
     (isPartial : Bool) (items5 : ItemVector) (invalid : Bool) (target : Option request.Address)
-    (allow validate : Bool),
+    (allow validate : Bool) (mask : Option (alloc.vec.Vec Str)),
     ReqLoopOf m d aliases afterReq ∧
     WriterAppliedOf m d aliases afterReq writerOut ∧
+    HoistedMaskOf m d mask ∧
     (allow = true ↔ Flag m (Str.ofBytes [97,108,108,111,119,95,109,105,115,115,105,110,103]).bytes.val) ∧
     (validate = true ↔ Flag m (Str.ofBytes [118,97,108,105,100,97,116,101,95,111,110,108,121]).bytes.val) ∧
     Pick (allow = true ∧ Standard d .Update) (Reported d writerOut.2.1.val) (· = writerOut.2.1.val) op2.val ∧
@@ -1022,7 +983,7 @@ def FullPlan (d : descriptor.Method) (m : request.Message)
     (isPartial = true ↔ IsPartial d m) ∧
     FinalItems m d (ItemDefect (HoistedConflict m) m d parent items4.val) items4.val isPartial writerOut.1 (items5, invalid) ∧
     SingularTargetOf m d aliases target ∧
-    plan = ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, blank, target, parent, isPartial, allow, validate, invalid⟩
+    plan = ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, mask, blank, target, parent, isPartial, allow, validate, invalid⟩
 
 def FullBodyUnder (json : BodyMeaning) :=
   Binder.BodyPlan json Binder.RootText FullPlan
@@ -1055,7 +1016,9 @@ theorem message_exact
   have hready : WriterReady m d aliases MessageCap :=
     writer_ready_of_catalog facts live mem sound targets paths named
   have hwlaw := writer_law m d aliases MessageCap hready
-  have hwriter_gives := hwlaw.apply afterReq hroom hbw
+  obtain ⟨mask, _, hmask_run, rfl, hmask_law⟩ := hoisted_mask_exact m d sound
+  have hmask := (hmask_law mask).mpr rfl
+  have hwriter_gives := hwlaw.apply mask afterReq hmask hroom hbw
   obtain ⟨writerOut, _, hwriter_run, rfl, hwriter_law⟩ := hwriter_gives
   have hwa := (hwriter_law writerOut).mpr rfl
   have haw : AfterWriter d MessageCap writerOut := hwlaw.bounds afterReq writerOut hbw hwa
@@ -1167,7 +1130,9 @@ theorem message_exact
   obtain ⟨isPartial, _, hpar_run, rfl, hpar_law⟩ := hpar_gives
   have hpar := (hpar_law isPartial).mpr rfl
   -- loop 1
-  have hfin_gives := finalize_items_exact m d parent isPartial items4 writerOut.1 hitems4_canon sound hbatch_all
+  obtain ⟨chosen, hchoose_run, hfin_gives⟩ :=
+    finalize_items_exact m d parent isPartial items4 writerOut.1 hitems4_canon sound hbatch_all
+  have hfin_once := hfin_gives
   obtain ⟨⟨items5, invalid⟩, _, hfin_run, rfl, hfin_law⟩ := hfin_gives
   have hfin := (hfin_law (items5, invalid)).mpr rfl
   -- singular_target
@@ -1178,14 +1143,14 @@ theorem message_exact
   have hst := (hst_law target).mpr rfl
   -- Assemble plan
   let expected : request.Plan :=
-    ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, blank, target, parent, isPartial, allow, validate, invalid⟩
+    ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, mask, blank, target, parent, isPartial, allow, validate, invalid⟩
   have hd_eta : descriptor.Method.mk d.rpc d.input d.disposition d.effect d.requirements d.address
       d.batch d.item_filter d.server_streaming d.writer = d := by cases d; rfl
   have hcall : request.bind_message_with_aliases d m aliases = .ok expected := by
     unfold request.bind_message_with_aliases
     rw [hreq_run, bind_ok]
     dsimp only [CollectedAs]
-    simp only [hd_eta, hwriter_run, bind_ok, lift]
+    simp only [hd_eta, hmask_run, hwriter_run, bind_ok, lift]
     change (request.flag m allowName >>= _) = _
     rw [hallow_run, bind_ok]
     by_cases ha : allow = true
@@ -1208,7 +1173,7 @@ theorem message_exact
       | false =>
         simp only [Bool.false_eq_true, ite_false] at hpop_run ⊢
         cases hpop_run
-        rw [hbp_run, bind_ok, hpar_run, bind_ok, hfin_run, bind_ok,
+        rw [hbp_run, bind_ok, hpar_run, bind_ok, hchoose_run, bind_ok, hfin_run, bind_ok,
           alloc.string.String.new, hst_run]
         change (request.flag m allowName >>= _) = _
         rw [hallow_run, bind_ok]
@@ -1219,7 +1184,7 @@ theorem message_exact
         simp only [ite_true] at hpop_run ⊢
         obtain ⟨⟨blank1, items5'⟩, hvec_pop, hfin_pop⟩ := Follow.passed hpop_run
         cases hfin_pop
-        rw [hvec_pop, bind_ok, hbp_run, bind_ok, hpar_run, bind_ok, hfin_run, bind_ok,
+        rw [hvec_pop, bind_ok, hbp_run, bind_ok, hpar_run, bind_ok, hchoose_run, bind_ok, hfin_run, bind_ok,
           alloc.string.String.new, hst_run]
         change (request.flag m allowName >>= _) = _
         rw [hallow_run, bind_ok]
@@ -1227,13 +1192,13 @@ theorem message_exact
         rw [hval_run, bind_ok]
         rfl
   refine of_total ⟨expected, hcall,
-    afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate,
-    haReq, hwa, hallow, hval, hrep, hres, hbia, hpop, hbp, hpar, hfin, hst, rfl⟩ ?_
+    afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate, mask,
+    haReq, hwa, hmask, hallow, hval, hrep, hres, hbia, hpop, hbp, hpar, hfin, hst, rfl⟩ ?_
   rintro a b
-    ⟨arA, woA, opA, i2A, i3A, i4A, blA, paA, ipA, i5A, ivA, tgA, alA, vaA,
-     hA1, hA2, hA3, hA4, hA5, hA6, hA7, hA8, hA9, hA10, hA11, hA12, rfl⟩
-    ⟨arB, woB, opB, i2B, i3B, i4B, blB, paB, ipB, i5B, ivB, tgB, alB, vaB,
-     hB1, hB2, hB3, hB4, hB5, hB6, hB7, hB8, hB9, hB10, hB11, hB12, rfl⟩
+    ⟨arA, woA, opA, i2A, i3A, i4A, blA, paA, ipA, i5A, ivA, tgA, alA, vaA, mkA,
+     hA1, hA2, hmA, hA3, hA4, hA5, hA6, hA7, hA8, hA9, hA10, hA11, hA12, rfl⟩
+    ⟨arB, woB, opB, i2B, i3B, i4B, blB, paB, ipB, i5B, ivB, tgB, alB, vaB, mkB,
+     hB1, hB2, hmB, hB3, hB4, hB5, hB6, hB7, hB8, hB9, hB10, hB11, hB12, rfl⟩
   have har_eqA : arA = afterReq := by
     have h1 := (hreq_law (CollectedAs d arA)).mp ⟨arA, hA1, rfl⟩
     simp only [CollectedAs, Prod.mk.injEq, true_and] at h1
@@ -1243,9 +1208,10 @@ theorem message_exact
     simp only [CollectedAs, Prod.mk.injEq, true_and] at h2
     exact Prod.ext h2.1 h2.2
   subst arA; subst arB
-  have hwo_eqA : woA = writerOut := Gives.unique (hwlaw.apply afterReq hroom hbw) hA2 hwa
-  have hwo_eqB : woB = writerOut := Gives.unique (hwlaw.apply afterReq hroom hbw) hB2 hwa
+  have hwo_eqA : woA = writerOut := Gives.unique (hwlaw.apply mask afterReq hmask hroom hbw) hA2 hwa
+  have hwo_eqB : woB = writerOut := Gives.unique (hwlaw.apply mask afterReq hmask hroom hbw) hB2 hwa
   subst woA; subst woB
+  cases hoisted_mask_unique hmA hmB
   have hal_eqA : alA = allow := (hallow_law alA).mp hA3
   have hal_eqB : alB = allow := (hallow_law alB).mp hB3
   subst alA; subst alB
@@ -1310,7 +1276,7 @@ theorem message_exact
   have hip_eqB : ipB = isPartial := (hpar_law ipB).mp hB10
   subst ipA; subst ipB
   have hf_eq : (i5A, ivA) = (i5B, ivB) :=
-    Gives.unique (finalize_items_exact m d parent isPartial items4 writerOut.1 hitems4_canon sound hbatch_all) hA11 hB11
+    Gives.unique hfin_once hA11 hB11
   cases hf_eq
   have htg_eq : tgA = tgB :=
     Gives.unique (singular_target_exact m d aliases read targets (fun a ha =>
@@ -1329,8 +1295,8 @@ theorem full_plan_input {c : descriptor.Catalog} (facts : SchemaRules.CatalogFac
     {plan : request.Plan} (h : FullPlan d m aliases plan) :
     PlanLaw.PlanInput plan := by
   have read := sound_readable sound
-  obtain ⟨afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate,
-    hreq, hwa, _, _, hrep, hres, hbia, hpop, hbp, _, hfin, hst, rfl⟩ := h
+  obtain ⟨afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate, _,
+    hreq, hwa, _, _, _, hrep, hres, hbia, hpop, hbp, _, hfin, hst, rfl⟩ := h
   have hbw := before_writer_of_req_loop live mem sound hreq
   have hready := writer_ready_of_catalog facts live mem sound targets paths named
   have haw := (writer_law m d aliases MessageCap hready).bounds afterReq writerOut hbw hwa
@@ -1393,8 +1359,8 @@ theorem full_plan_counts {c : descriptor.Catalog} (facts : SchemaRules.CatalogFa
     (∀ it ∈ plan.items.val, it.checks.val.length ≤ 2 * d.requirements.val.length + 4 * WriterGuards d) ∧
     Enforcement.CheckCount plan.items.val ≤
       plan.items.val.length * (2 * d.requirements.val.length + 4 * WriterGuards d) := by
-  obtain ⟨afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate,
-    hreq, hwa, _, _, hrep, hres, hbia, hpop, _, _, hfin, _, rfl⟩ := h
+  obtain ⟨afterReq, writerOut, op2, items2, items3, items4, blank, parent, isPartial, items5, invalid, target, allow, validate, _,
+    hreq, hwa, _, _, _, hrep, hres, hbia, hpop, _, _, hfin, _, rfl⟩ := h
   have hbw := before_writer_of_req_loop live mem sound hreq
   have hready := writer_ready_of_catalog facts live mem sound targets paths named
   have haw := (writer_law m d aliases MessageCap hready).bounds afterReq writerOut hbw hwa

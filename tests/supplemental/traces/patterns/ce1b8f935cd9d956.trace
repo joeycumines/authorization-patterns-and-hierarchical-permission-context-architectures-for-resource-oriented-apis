@@ -1,0 +1,24 @@
+domain::Pattern::parse "a/{v0}/a/{v1}/a/{v2}/a/{v3}/a/{v4}/a/{v5}/a/{v6}/a/{v7}/a/{v8}/a/{v9}/a/{v10}/a/{v11}/a/{v12}/a/{v13}/a/{v14}/a/{v15}/a/{v16}/a/{v17}/a/{v18}/a/{v19}/a/{v20}/a/{v21}/a/{v22}/a/{v23}/a/{v24}/a/{v25}/a/{v26}/a/{v27}/a/{v28}/a/{v29}/a/{v30}/a/{v31}/a/{v32}/a/{v33}/a/{v34}/a/{v35}/a/{v36}/a/{v37}/a/{v38}/a/{v39}/a/{v40}/a/{v41}/a/{v42}/a/{v43}/a/{v44}/a/{v45}/a/{v46}/a/{v47}/a/{v48}/a/{v49}/a/{v50}/a/{v51}/a/{v52}/a/{v53}/a/{v54}/a/{v55}/a/{v56}/a/{v57}/a/{v58}/a/{v59}/a/{v60}/a/{v61}/a/{v62}/a/{v63}/a/{v64}/a/{v65}/a/{v66}/a/{v67}/a/{v68}/a/{v69}/a/{v70}/a/{v71}/a/{v72}/a/{v73}/a/{v74}/a/{v75}/a/{v76}/a/{v77}/a/{v78}/a/{v79}/a/{v80}/a/{v81}/a/{v82}/a/{v83}/a/{v84}/a/{v85}/a/{v86}/a/{v87}/a/{v88}/a/{v89}/a/{v90}/a/{v91}/a/{v92}/a/{v93}/a/{v94}/a/{v95}/a/{v96}/a/{v97}/a/{v98}/a/{v99}/a/{v100}/a/{v101}/a/{v102}/a/{v103}/a/{v104}/a/{v105}/a/{v106}/a/{v107}/a/{v108}/a/{v109}/a/{v110}/a/{v111}/a/{v112}/a/{v113}/a/{v114}/a/{v115}/a/{v116}/a/{v117}/a/{v118}/a/{v119}/a/{v120}/a/{v121}/a/{v122}/a/{v123}/a/{v124}/a/{v125}/a/{v126}/a/{v127}/a/{v128}"
+= (Err TooLong)
+domain::Pattern::FromStr::from_str "a/{v0}/a/{v1}/a/{v2}/a/{v3}/a/{v4}/a/{v5}/a/{v6}/a/{v7}/a/{v8}/a/{v9}/a/{v10}/a/{v11}/a/{v12}/a/{v13}/a/{v14}/a/{v15}/a/{v16}/a/{v17}/a/{v18}/a/{v19}/a/{v20}/a/{v21}/a/{v22}/a/{v23}/a/{v24}/a/{v25}/a/{v26}/a/{v27}/a/{v28}/a/{v29}/a/{v30}/a/{v31}/a/{v32}/a/{v33}/a/{v34}/a/{v35}/a/{v36}/a/{v37}/a/{v38}/a/{v39}/a/{v40}/a/{v41}/a/{v42}/a/{v43}/a/{v44}/a/{v45}/a/{v46}/a/{v47}/a/{v48}/a/{v49}/a/{v50}/a/{v51}/a/{v52}/a/{v53}/a/{v54}/a/{v55}/a/{v56}/a/{v57}/a/{v58}/a/{v59}/a/{v60}/a/{v61}/a/{v62}/a/{v63}/a/{v64}/a/{v65}/a/{v66}/a/{v67}/a/{v68}/a/{v69}/a/{v70}/a/{v71}/a/{v72}/a/{v73}/a/{v74}/a/{v75}/a/{v76}/a/{v77}/a/{v78}/a/{v79}/a/{v80}/a/{v81}/a/{v82}/a/{v83}/a/{v84}/a/{v85}/a/{v86}/a/{v87}/a/{v88}/a/{v89}/a/{v90}/a/{v91}/a/{v92}/a/{v93}/a/{v94}/a/{v95}/a/{v96}/a/{v97}/a/{v98}/a/{v99}/a/{v100}/a/{v101}/a/{v102}/a/{v103}/a/{v104}/a/{v105}/a/{v106}/a/{v107}/a/{v108}/a/{v109}/a/{v110}/a/{v111}/a/{v112}/a/{v113}/a/{v114}/a/{v115}/a/{v116}/a/{v117}/a/{v118}/a/{v119}/a/{v120}/a/{v121}/a/{v122}/a/{v123}/a/{v124}/a/{v125}/a/{v126}/a/{v127}/a/{v128}"
+= (Err TooLong)
+domain::Pattern::parse "a"
+= (Ok (Pattern [(Literal "a")]))
+domain::Pattern::FromStr::from_str "a"
+= (Ok (Pattern [(Literal "a")]))
+domain::Pattern::atoms (Pattern [(Literal "a")])
+= [(Literal "a")]
+domain::Pattern::reaches (Pattern [(Literal "a")]) (Name "" [])
+= true
+domain::Pattern::matches (Pattern [(Literal "a")]) (Name "" [])
+= false
+domain::Region::new (Name "" []) []
+= (Ok (Region (Name "" []) []))
+domain::Region::scope (Region (Name "" []) [])
+= (Name "" [])
+domain::Region::holes (Region (Name "" []) [])
+= []
+domain::Region::covers (Region (Name "" []) []) (Name "a" ["a"])
+= true
+domain::Region::intersects (Region (Name "" []) []) (Pattern [(Literal "a")])
+= true

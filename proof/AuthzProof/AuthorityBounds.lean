@@ -11,7 +11,7 @@ open Grants Publication
 
 structure AuthorityFits (a : server.Authority) : Prop where
   rules : a.rules.val.length ≤ Storage.userEnd
-  alerts : a.alerts.val.length + 1 < UScalarTy.Usize.size
+  alerts : a.alerts.val.length ≤ AlertMax
 
 private theorem session_slots {p c who cred direct stored grants final}
     (mem : CoResident p c who cred grants direct)
@@ -78,6 +78,7 @@ theorem resolution_fits {s caller} {a : server.Authority} (ready : Serving s) (i
     unfold Storage.userEnd at *
     omega
   · simp only at cap
+    unfold AlertMax
     omega
 
 theorem pinned_fits {s caller pin revision} (ready : Serving s) (inv : Invocation s caller)

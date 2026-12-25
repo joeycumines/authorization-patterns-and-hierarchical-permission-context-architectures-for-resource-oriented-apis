@@ -1,0 +1,2 @@
+request::gateway::GatewayError::Display::fmt UnknownMethod []
+= (pair (Ok unit) ["RPC not in this catalog"])

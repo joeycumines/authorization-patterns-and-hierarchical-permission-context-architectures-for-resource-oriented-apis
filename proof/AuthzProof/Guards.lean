@@ -67,23 +67,26 @@ private theorem split_path_reduce :
     guards.split_path (txt [128]) = .ok none :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+/-- No mask covers the whole batch. -/
+private def alone : guards.BatchMask := ⟨false, true, ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
+
 private theorem writer_select_reduce :
     -- Create with populated ["owner", "secret"]: output_only "secret" is stripped, only setOwner triggers
     guards.Writer.select (writer .Create)
       ⟨some ⟨[txt [111, 119, 110, 101, 114], txt [115, 101, 99, 114, 101, 116]], by decide⟩,
-       ⟨[], by decide⟩, false⟩ = .ok (allWritable false) ∧
+       ⟨[], by decide⟩, false⟩ alone = .ok (allWritable false) ∧
     -- Update with empty explicit mask Some([]): zero guards, valid
     guards.Writer.select (writer .Update)
       ⟨some ⟨[txt [111, 119, 110, 101, 114]], by decide⟩,
-       ⟨[⟨[], by decide⟩], by decide⟩, false⟩ =
+       ⟨[⟨[], by decide⟩], by decide⟩, false⟩ alone =
       .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
     -- An invalid path escalates to all writable fields and reports the error.
-    guards.Writer.select (writer .Update) (masked (txt [98, 97, 100, 46, 46, 112])) = .ok (allWritable true) ∧
-    guards.Writer.select (writer .Update) (masked (txt [42])) = .ok (allWritable false) ∧
-    guards.Writer.select (writer .Update) (masked (txt [96, 42, 96])) = .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
-    guards.Writer.select (writer .Replace) ⟨some ⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ =
+    guards.Writer.select (writer .Update) (masked (txt [98, 97, 100, 46, 46, 112])) alone = .ok (allWritable true) ∧
+    guards.Writer.select (writer .Update) (masked (txt [42])) alone = .ok (allWritable false) ∧
+    guards.Writer.select (writer .Update) (masked (txt [96, 42, 96])) alone = .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
+    guards.Writer.select (writer .Replace) ⟨some ⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ alone =
       .ok (allWritable false) ∧
-    guards.Writer.select (writer .Update) { masked (txt [115, 101, 99, 114, 101, 116]) with upsert := true } =
+    guards.Writer.select (writer .Update) { masked (txt [115, 101, 99, 114, 101, 116]) with upsert := true } alone =
       .ok (allWritable false) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -91,15 +94,15 @@ private def emptyWriter : descriptor.Writer :=
   { writer .Update with shape := ⟨⟨[], by decide⟩⟩ }
 
 private theorem wildcard_depth_reduce :
-    guards.Writer.select emptyWriter (masked (txt [42,46,42,46,42,46,42,46,42,46,42,46,42,46,42])) =
+    guards.Writer.select emptyWriter (masked (txt [42,46,42,46,42,46,42,46,42,46,42,46,42,46,42])) alone =
       .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, false⟩ ∧
-    guards.Writer.select emptyWriter (masked (txt [42,46,42,46,42,46,42,46,42,46,42,46,42,46,42,46,42])) =
+    guards.Writer.select emptyWriter (masked (txt [42,46,42,46,42,46,42,46,42,46,42,46,42,46,42,46,42])) alone =
       .ok ⟨⟨[], by decide⟩, ⟨[], by decide⟩, true⟩ :=
   ⟨rfl, rfl⟩
 
 #reduce guards.split_path (txt [97, 46, 96, 42, 96])
 #reduce guards.Writer.select (writer .Update)
-  ⟨none, ⟨[⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩], by decide⟩, false⟩
+  ⟨none, ⟨[⟨[txt [98, 97, 100, 46, 46, 112]], by decide⟩], by decide⟩, false⟩ alone
 
 end Closed
 

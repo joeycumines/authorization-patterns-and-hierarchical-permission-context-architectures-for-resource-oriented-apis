@@ -15,6 +15,15 @@
   observed output. When readings disagree, stop and show the user the smallest
   distinguishing input and both outcomes; only the user makes specification or
   policy rulings.
+- The Rust code together with its Lean proofs is normative. Every other
+  implementation, including the `index.html` model and third-party codecs, is a
+  cross-check: useful for finding bugs, never the authority.
+- The compiled Lean translation is not another implementation. It is derived
+  from the Rust and proved against the laws, so it must always agree with the
+  compiled crate. A disagreement is a bug in the trusted base (rustc, LLVM,
+  Charon, Aeneas, library models, the Lean compiler or runtime) or in the
+  harness. Find the layer and fix it there. Never add an exception to make a
+  comparison pass.
 - Use neutral examples and configurable numeric extension numbers. Never embed
   organization-specific names, messages or option numbers in code, tests or
   docs; `AuthzExtensions` carries literal method/service/field numbers and the
@@ -62,6 +71,8 @@
   release interface; run `gmake help` for the target catalog. `make` on macOS
   may be GNU Make 3.81 and is rejected. Put durable project configuration in
   `project.mk` and machine-local overrides only in gitignored `config.mk`.
+- A Make target's prefix names the `make/*.mk` module that defines it.
+  `rust.mk` keeps its configurable prefix.
 - Do not add ad hoc shell scripts for build, extraction, fixture generation or
   proof workflows. Put those steps in the `make/*.mk` modules. Use Buf (not
   protoc) with the repository configs for protobuf lint/build/fixtures, and
@@ -108,6 +119,12 @@
   Do not add meta-tests over docs, source text, other tests or internal
   declarations to pad coverage (soundness, axiom and extraction-freshness checks
   are distinct).
+- Fuzzing exercises the Rust. Guide it by, and report, coverage of the Rust
+  only. Never instrument generated Lean or count its coverage.
+- Fuzz code is ordinary Rust. The restrictions on `src/` exist for translation
+  and do not apply to it.
+- Record expected results in `tests/supplemental/traces` only through
+  `gmake fuzz.promote`, which requires the Rust and its translation to agree.
 - Never reference session-scoped artifacts (task numbers, review-round IDs,
   finding numbers, ephemeral nicknames) in code, proofs, tests, docs or
   commits; cite the spec clause, invariant, behavior or commit instead.

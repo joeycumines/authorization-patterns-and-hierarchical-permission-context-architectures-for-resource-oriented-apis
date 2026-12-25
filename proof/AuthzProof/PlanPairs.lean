@@ -387,7 +387,7 @@ theorem step_pair {w : descriptor.Writer} {i a b sa sb x' y'} (small : SmallBind
   obtain ⟨s, r, ns, mid, hs, hr, bad, _, hn, steps, op, its⟩ := x
   obtain ⟨s', r', ns', mid', hs', hr', bad', _, hn', steps', op', its'⟩ := y
   cases WriterSelectionOf.unique hs hs'
-  cases GuardRules.Triggered.unique hr hr'
+  cases TriggeredBy.unique hr hr'
   cases writer_names_unique hn hn'
   have next := name_steps_pair views small (writer_names_spoken speaks hn) h steps steps'
   refine ⟨bad.trans bad'.symm, ?_⟩

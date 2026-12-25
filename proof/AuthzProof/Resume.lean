@@ -24,13 +24,13 @@ theorem resume {p : Pending} (safe : Resumable p) (evidence : Evidence)
   | Err s => exact (ret rfl).same (fun out => by simp [Resumes, applied])
   | Ok u =>
     cases u
-    have safeNext := safe.move law.frame
-    let i : Std.Usize := ⟨next.cursor.val+1, safeNext.nextFits⟩
-    have inc : (next.cursor + (⟨1,by decide⟩ : Std.Usize)) = Result.ok i :=
-      UScalar.add_of_lt _ _ safeNext.nextFits
+    have step := law.answered
+    have fits : next.cursor.val + 1 < UScalarTy.Usize.size := by rw [step.cursor]; exact safe.nextFits
+    let i : Std.Usize := ⟨next.cursor.val+1, fits⟩
+    have inc : (next.cursor + (⟨1,by decide⟩ : Std.Usize)) = Result.ok i := UScalar.add_of_lt _ _ fits
     rw [inc,bind_ok]
-    have align : Aligned {next with cursor := i} :=
-      ⟨safeNext.aligned.order,safeNext.aligned.effects,safeNext.aligned.tasks⟩
+    have valid := step.aligned safe.aligned
+    have align : Aligned {next with cursor := i} := ⟨valid.order,valid.effects,valid.tasks⟩
     exact (advance align).same (fun out => by
       have index (j : Std.Usize) : j.val = next.cursor.val + 1 ↔ j = i :=
         ⟨fun h => UScalar.val_inj (show j.val = i.val from h), fun h => congrArg UScalar.val h⟩
@@ -45,20 +45,16 @@ theorem Resumes.pending {p : Pending} (safe : Resumable p) {evidence next}
   | Ok u =>
     cases u
     obtain ⟨i,inc,adv⟩ := continuation
-    have frame := applied.frame
-    have currentSafe := safe.move frame
-    have align : Aligned {current with cursor := i} :=
-      ⟨currentSafe.aligned.order,currentSafe.aligned.effects,currentSafe.aligned.tasks⟩
+    have step := applied.answered
+    have valid := step.aligned safe.aligned
+    have align : Aligned {current with cursor := i} := ⟨valid.order,valid.effects,valid.tasks⟩
     obtain ⟨_,live,same,ordered,_⟩ := adv.pending align
-    have sameTasks : next.tasks = p.tasks := by rw [same]; exact frame.tasks
-    have liveCurrent : next.cursor.val < current.tasks.val.length := by
-      rw [sameTasks] at live
-      simpa only [frame.tasks] using live
-    refine ⟨same.symm ▸ currentSafe.atCursor next.cursor liveCurrent, ?_, sameTasks⟩
+    have sameTasks : next.tasks = p.tasks := by rw [same]; exact step.tasks
     have on := ordered.forward
     change i.val ≤ next.cursor.val at on
-    rw [frame.cursor] at inc
-    omega
+    rw [step.cursor] at inc
+    have later : p.cursor.val < next.cursor.val := by omega
+    exact ⟨same.symm ▸ safe.later step next.cursor later (sameTasks ▸ live), later, sameTasks⟩
 
 theorem resume_pending {p : Pending} (safe : Resumable p) {evidence next}
     (rep : EvidenceRepresentation evidence) (call : Pending.resume p evidence = .ok (.Ok (.Pending next))) :
@@ -71,7 +67,7 @@ def RequiresReady (step : Step) (reply : ReadyReply) : Prop :=
   match step with
   | .Ready ready => reply = .Ok ready
   | .Pending p => ∃ t, p.tasks.val[p.cursor.val]? = some t ∧
-      reply = .Err {t.denial with alerts := p.alerts}
+      ∃ status, GivenUp p t status ∧ reply = .Err status
 
 def LiveStep : Step → Prop
   | .Ready _ => True
@@ -94,8 +90,8 @@ theorem require_ready {step : Step} (live : CanRequireReady step) :
     have lt : p.cursor.val < p.tasks.val.length := live
     let t := p.tasks.val[p.cursor.val]'lt
     have read : p.tasks.val[p.cursor.val]? = some t := List.getElem?_eq_getElem lt
-    simp only [Step.require_ready, Pending.deny, SchemaRules.index_known read, bind_ok, Handler.statusClone]
-    exact (ret rfl).same (fun out => by simp [RequiresReady, read])
+    refine (SchemaRules.bind_fact (deny read) (fun _ _ => ret rfl)).same (fun out => ?_)
+    simp [RequiresReady, read]
 
 #print axioms resume
 #print axioms resume_pending

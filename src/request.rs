@@ -8,7 +8,7 @@ use crate::descriptor::{
     Batch, Binding, Catalog, Method, Permission, Requirement, Standard, Target,
 };
 use crate::descriptor::{Write, Writer, repeated_container};
-use crate::guards::Selection;
+use crate::guards::{BatchMask, Selection};
 use crate::{Atom, Name, Pattern};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -600,6 +600,7 @@ fn item_values(
 
 struct Located {
     address: Address,
+    hidden: Option<Address>,
     indirect: bool,
 }
 
@@ -609,6 +610,7 @@ fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> L
     if aliases.is_empty() || supplied.len() > 65_536 {
         return Located {
             address: locate(binding, supplied),
+            hidden: None,
             indirect: false,
         };
     }
@@ -616,10 +618,14 @@ fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> L
     if parts.len() > 256 {
         return Located {
             address: Address::Unbound,
+            hidden: None,
             indirect: false,
         };
     }
     let resolution = alias::resolve(aliases, &parts);
+    if !resolution.open.is_empty() {
+        return withheld(binding, &resolution);
+    }
     let address = if resolution.unknown {
         Address::Unknown
     } else if resolution.missing.is_empty() {
@@ -634,7 +640,34 @@ fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> L
     };
     Located {
         address,
+        hidden: None,
         indirect: resolution.indirect,
+    }
+}
+
+/// A name the caller may not learn the resolution of. A target outside the
+/// binding's domain is no member of it, like a name that found nothing.
+fn withheld(binding: &Binding, resolution: &alias::Resolution) -> Located {
+    let absent = candidates(binding, &resolution.known, &resolution.open, false);
+    if !resolution.missing.is_empty() {
+        return Located {
+            address: absent,
+            hidden: None,
+            indirect: true,
+        };
+    }
+    let address = locate(binding, &alias::join(&resolution.segments));
+    if address.is_unbound() {
+        return Located {
+            address: absent,
+            hidden: None,
+            indirect: true,
+        };
+    }
+    Located {
+        address,
+        hidden: Some(absent),
+        indirect: true,
     }
 }
 
@@ -728,6 +761,10 @@ fn bind_one(
     let named = resolve_name(binding, supplied, aliases);
     let indirect = named.indirect;
     let address = target_address(binding, named.address);
+    let hidden = match named.hidden {
+        Some(absent) => Some(target_address(binding, absent)),
+        None => None,
+    };
     Check {
         permission: permission.clone(),
         target: binding.target.clone(),
@@ -735,6 +772,7 @@ fn bind_one(
         supplied: supplied.clone(),
         indirect,
         address,
+        hidden,
     }
 }
 
@@ -759,6 +797,7 @@ fn collect_permission(
             supplied: String::new(),
             indirect: false,
             address: Address::Concrete(Name::root()),
+            hidden: None,
         },
         Target::Resource(path) | Target::Parent(path) | Target::ParentOf(path) => {
             let supplied = row_string_or_empty(message, 0, path);
@@ -861,6 +900,7 @@ fn collect_requirement(
                 supplied: String::new(),
                 indirect: false,
                 address: Address::Unbound,
+                hidden: None,
             });
         }
         return;
@@ -1031,14 +1071,8 @@ fn resource_row(message: &Message, writer: &Writer, index: usize) -> Option<usiz
     Some(current)
 }
 
-/// Every mask that applies to one write. A batch mask counts for each item
-/// beside the item's own, and both are authorized before they are compared.
-fn writer_masks(
-    message: &Message,
-    method: &Method,
-    writer: &Writer,
-    index: usize,
-) -> Vec<Vec<String>> {
+/// The mask a write has of its own, if any.
+fn writer_masks(message: &Message, writer: &Writer, index: usize) -> Vec<Vec<String>> {
     let mut masks = Vec::new();
     let own = if writer.binding.per_item {
         item_child_mask(message, &writer_container(&writer.body), index)
@@ -1049,9 +1083,6 @@ fn writer_masks(
         }
     };
     if let Some(mask) = own {
-        masks.push(mask);
-    }
-    if let Some(mask) = hoisted_mask(message, method) {
         masks.push(mask);
     }
     masks
@@ -1209,7 +1240,7 @@ fn writer_selection(
     };
     Selection {
         populated: Some(populated),
-        masks: writer_masks(message, method, writer, index),
+        masks: writer_masks(message, writer, index),
         upsert: writer_upsert(message, method, writer, index),
     }
 }
@@ -1293,6 +1324,7 @@ fn writer_item_count(message: &Message, method: &Method, writer: &Writer) -> usi
 fn apply_writer_step(
     message: &Message,
     method: &Method,
+    batch_mask: &BatchMask,
     index: usize,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
@@ -1304,7 +1336,7 @@ fn apply_writer_step(
     };
     let selection = writer_selection(message, method, writer, index);
     let upsert = selection.upsert;
-    let writes = writer.select(&selection);
+    let writes = writer.select(&selection, batch_mask);
     selections.push(WriteSelection {
         item: if writer.binding.per_item {
             Some(index)
@@ -1338,19 +1370,23 @@ fn apply_writer_step(
 }
 
 /// Add the checks of every write, and mark an item whose own write is
-/// malformed. Returns whether a write of the request itself is.
+/// malformed. Returns whether a write of the request itself is. A batch mask
+/// counts for each item beside the item's own, and both are authorized before
+/// they are compared.
 fn apply_writer(
     message: &Message,
     method: &Method,
+    batch_mask: &Option<Vec<String>>,
     operation: &mut Vec<Check>,
     items: &mut Vec<Item>,
     selections: &mut Vec<WriteSelection>,
     aliases: Aliases<'_>,
 ) -> bool {
-    let (count, per_item) = match &method.writer {
+    let (count, per_item, shared) = match &method.writer {
         Some(writer) => (
             writer_item_count(message, method, writer),
             writer.binding.per_item,
+            writer.read_batch_mask(batch_mask),
         ),
         None => return false,
     };
@@ -1358,7 +1394,7 @@ fn apply_writer(
     let mut index = 0;
     while index < count {
         if apply_writer_step(
-            message, method, index, operation, items, selections, aliases,
+            message, method, &shared, index, operation, items, selections, aliases,
         ) {
             if per_item {
                 ensure_item(items, index);
@@ -1551,37 +1587,36 @@ fn chosen_id(message: &Message, batch: &Batch, index: usize) -> String {
     String::new()
 }
 
-/// Two items naming one resource. Creates without a chosen ID never collide.
-fn same_resource(
-    message: &Message,
-    method: &Method,
-    batch: &Batch,
-    items: &[Item],
-    left: usize,
-    right: usize,
-) -> bool {
-    if method.is_standard(Standard::BatchCreate) {
-        let id = chosen_id(message, batch, left);
-        if id.is_empty() || id != chosen_id(message, batch, right) {
-            return false;
-        }
+fn choose_ids(message: &Message, method: &Method, items: &mut Vec<Item>) {
+    if method.batch.is_none() {
+        return;
     }
-    match (&items[left].address, &items[right].address) {
+    let mut index = 0;
+    while index < items.len() {
+        if let Some(batch) = &method.batch {
+            items[index].chosen_id = chosen_id(message, batch, index);
+        }
+        index += 1;
+    }
+}
+
+/// Two items naming one resource. Creates without a chosen ID never collide.
+fn same_resource(method: &Method, left: &Item, right: &Item) -> bool {
+    if method.is_standard(Standard::BatchCreate)
+        && (left.chosen_id.is_empty() || left.chosen_id != right.chosen_id)
+    {
+        return false;
+    }
+    match (&left.address, &right.address) {
         (Some(Address::Concrete(a)), Some(Address::Concrete(b))) => a == b,
         _ => false,
     }
 }
 
-fn is_duplicate(
-    message: &Message,
-    method: &Method,
-    batch: &Batch,
-    items: &[Item],
-    index: usize,
-) -> bool {
+fn is_duplicate(method: &Method, items: &[Item], index: usize) -> bool {
     let mut other = 0;
     while other < items.len() {
-        if other != index && same_resource(message, method, batch, items, index, other) {
+        if other != index && same_resource(method, &items[index], &items[other]) {
             return true;
         }
         other += 1;
@@ -1612,7 +1647,7 @@ fn item_invalid(
     {
         return true;
     }
-    is_duplicate(message, method, batch, items, index)
+    is_duplicate(method, items, index)
 }
 
 fn singular_target(message: &Message, method: &Method, aliases: Aliases<'_>) -> Option<Address> {
@@ -1700,12 +1735,85 @@ pub(crate) fn bind_with_aliases(
         Encoding::ProtoJson => json::decode(&catalog.schema, method, call.body)?,
     };
     let mut plan = bind_message_with_aliases(method, &message, aliases);
-    if let Some(address) = &method.address
-        && address.operation == Standard::Create
-    {
-        plan.chosen_id = create_id(catalog, &address.resource_type, &message);
+    let Some(address) = &method.address else {
+        return Ok(plan);
+    };
+    let ty = &address.resource_type;
+    if address.operation == Standard::BatchCreate {
+        return Ok(check_chosen_ids(catalog, ty, plan));
+    }
+    if address.operation == Standard::Create {
+        plan.chosen_id = create_id(catalog, ty, &message);
+        if !can_create(catalog, ty, &plan.target, &plan.chosen_id) {
+            plan.invalid = true;
+        }
     }
     Ok(plan)
+}
+
+/// A partial batch reports an item's defect as that item's status.
+fn check_chosen_ids(catalog: &Catalog, ty: &str, mut plan: Plan) -> Plan {
+    let mut index = 0;
+    while index < plan.items.len() {
+        let item = &plan.items[index];
+        let possible = can_create(catalog, ty, &item.address, &item.chosen_id);
+        if !possible {
+            plan.items[index].invalid = true;
+            if !plan.partial {
+                plan.invalid = true;
+            }
+        }
+        index += 1;
+    }
+    plan
+}
+
+/// Whether a resource created under `target` can have the ID that the request
+/// chose, if it chose one (§3.4).
+fn can_create(catalog: &Catalog, ty: &str, target: &Option<Address>, id: &str) -> bool {
+    if id.is_empty() {
+        return true;
+    }
+    if !crate::name::valid_segment(id.as_bytes()) {
+        return false;
+    }
+    let Some(Address::Concrete(parent)) = target else {
+        return true;
+    };
+    for resource in catalog.resources() {
+        if resource.resource_type == ty {
+            return names_child(resource.patterns(), parent, id);
+        }
+    }
+    true
+}
+
+fn names_child(patterns: &[Pattern], parent: &Name, id: &str) -> bool {
+    for pattern in patterns {
+        if child_fits(pattern, parent, id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the pattern has a name for this child that keeps to the length limit.
+fn child_fits(pattern: &Pattern, parent: &Name, id: &str) -> bool {
+    let depth = parent.segments().len();
+    if pattern.atoms.len() != depth + 2 || !pattern.reaches(parent) || id.len() > 65_536 {
+        return false;
+    }
+    let Atom::Literal(collection) = &pattern.atoms[depth] else {
+        return false;
+    };
+    if collection.len() > 65_536 {
+        return false;
+    }
+    let mut length = parent.as_str().len() + collection.len() + id.len() + 1;
+    if depth > 0 {
+        length += 1;
+    }
+    length <= 65_536
 }
 
 fn create_id(catalog: &Catalog, ty: &str, message: &Message) -> String {
@@ -1743,9 +1851,11 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
         i += 1;
     }
     let mut writes = Vec::new();
+    let batch_mask = hoisted_mask(message, method);
     if apply_writer(
         message,
         method,
+        &batch_mask,
         &mut operation,
         &mut items,
         &mut writes,
@@ -1765,11 +1875,9 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
     };
     let parent = batch_parent(message, method, aliases);
     let partial = batch_partial(method, message);
+    choose_ids(message, method, &mut items);
     let mut index = 0;
     while index < items.len() {
-        if let Some(batch) = &method.batch {
-            items[index].chosen_id = chosen_id(message, batch, index);
-        }
         if item_invalid(message, method, &parent, &items, index) {
             items[index].invalid = true;
         }
@@ -1781,6 +1889,7 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
     }
     Plan {
         writes,
+        batch_mask,
         chosen_id: String::new(),
         operation,
         items,
@@ -1826,9 +1935,21 @@ pub struct Check {
     /// A prefix of the supplied name was resolved before policy.
     pub(crate) indirect: bool,
     pub(crate) address: Address,
+    /// For a target the caller may not see, what the supplied name would
+    /// mean had its lookup found nothing.
+    pub(crate) hidden: Option<Address>,
 }
 
 impl Check {
+    /// Where the check would apply if the supplied name led nowhere. What a
+    /// refusal says can depend on this address, but not on a hidden one.
+    pub(crate) fn absent(&self) -> &Address {
+        match &self.hidden {
+            Some(address) => address,
+            None => &self.address,
+        }
+    }
+
     pub(crate) fn has_wildcard(&self) -> bool {
         crate::name::parts(&self.supplied).contains(&String::from("-"))
     }
@@ -1893,6 +2014,8 @@ impl WriteSelection {
             None => None,
         }
     }
+    /// The mask this write has of its own, if any. A batch can also have one
+    /// for all its writes: see [`Plan::batch_mask`].
     pub fn masks(&self) -> &[Vec<String>] {
         &self.masks
     }
@@ -1917,6 +2040,7 @@ pub struct Plan {
     pub(crate) items: Vec<Item>,
     pub(crate) chosen_id: String,
     writes: Vec<WriteSelection>,
+    batch_mask: Option<Vec<String>>,
     /// What an item naming nothing would require, for an empty batch.
     pub(crate) blank: Option<Item>,
     /// What an AIP singular request names, whatever its permissions.
@@ -1940,6 +2064,14 @@ impl Plan {
     }
     pub fn writes(&self) -> &[WriteSelection] {
         &self.writes
+    }
+    /// The mask given once for a whole batch. It applies to every write,
+    /// beside the write's own.
+    pub fn batch_mask(&self) -> Option<&[String]> {
+        match &self.batch_mask {
+            Some(paths) => Some(paths),
+            None => None,
+        }
     }
     pub fn item_count(&self) -> usize {
         self.items.len()

@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+client::Client::new #2 "s1" Single
+= (Ok #3)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #4)
+client::Client::refresh_catalog !1 #4 "e1"
+= (Ok unit)
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none

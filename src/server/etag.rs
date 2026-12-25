@@ -41,7 +41,7 @@ fn quoted_etag(canonical: &[u8]) -> String {
     let mut i = 0;
     while i < canonical.len() {
         let b = canonical[i];
-        if b >= 0x21 && b <= 0x7e && b != b'"' && b != b'%' {
+        if b >= 0x21 && b <= 0x7e && b != b'"' && b != b'%' && b != b',' {
             out.push(b);
         } else {
             out.push(b'%');

@@ -1,0 +1,2 @@
+policy::expand::PolicyError::Display::fmt EmptySelection []
+= (pair (Ok unit) ["empty role or selector list"])

@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.Missing"
+= (Err MissingService)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Single
+= (Ok #1)
+client::Client::with_etag #1 "e1"
+= (Ok #2)
+client::Client::subject_context #2
+= none
+client::Client::loaded_etag #2
+= (some "e1")
+client::Advice::allowed_keys (client::Client::at #2 (Timestamp 50 0)) (Name "" [])
+= none

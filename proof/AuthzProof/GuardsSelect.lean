@@ -120,15 +120,20 @@ theorem writes_in_any (sh : descriptor.Shape) (clears : Bool) : Stepwise sh clea
     all_goals contradiction
 
 /-- **Exactness.** A write over a grounded shape triggers the guards on the fields it writes, and no others. -/
-theorem select_exact (wr : descriptor.Writer) (s : guards.Selection)
-    (good : GuardsTotal.Grounded wr.shape.messages.val) (fits : GuardsTotal.Fitting s) :
-    ∃ r, guards.Writer.select wr s = .ok r ∧ Triggered wr s r :=
-  GuardsExact.select_exact wr (writes_in_any wr.shape) s good fits
+theorem select_exact (wr : descriptor.Writer) (shared : Option (alloc.vec.Vec Str)) (s : guards.Selection)
+    (good : GuardsTotal.Grounded wr.shape.messages.val) (short : ∀ m ∈ shared, GuardsTotal.Short m.val)
+    (fits : GuardsTotal.Fitting s) :
+    ∃ b r, guards.Writer.read_batch_mask wr shared = .ok b ∧ guards.Writer.select wr s b = .ok r ∧
+      Triggered wr (s.asked shared) r :=
+  GuardsExact.select_exact wr (writes_in_any wr.shape) shared s good short fits
 
 /-- **Both directions.** Over a grounded shape a write has one right answer, and that is what `select` returns. -/
-theorem select_iff (wr : descriptor.Writer) (s : guards.Selection) (good : GuardsTotal.Grounded wr.shape.messages.val)
-    (fits : GuardsTotal.Fitting s) (r : guards.Writes) : guards.Writer.select wr s = .ok r ↔ Triggered wr s r := by
-  obtain ⟨r', e, h⟩ := select_exact wr s good fits
+theorem select_iff (wr : descriptor.Writer) (shared : Option (alloc.vec.Vec Str)) (s : guards.Selection)
+    (good : GuardsTotal.Grounded wr.shape.messages.val) (short : ∀ m ∈ shared, GuardsTotal.Short m.val)
+    (fits : GuardsTotal.Fitting s) {b} (read : guards.Writer.read_batch_mask wr shared = .ok b) (r : guards.Writes) :
+    guards.Writer.select wr s b = .ok r ↔ Triggered wr (s.asked shared) r := by
+  obtain ⟨b', r', read', e, h⟩ := select_exact wr shared s good short fits
+  cases read.symm.trans read'
   exact ⟨fun h' => by rw [e] at h'; cases h'; exact h, fun h' => by rw [e, h.unique h']⟩
 
 #print axioms select_exact

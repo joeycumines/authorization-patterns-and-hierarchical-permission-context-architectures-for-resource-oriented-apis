@@ -1,0 +1,2 @@
+freshness::SourceError::Display::fmt EmptyToken []
+= (pair (Ok unit) ["empty snapshot token"])

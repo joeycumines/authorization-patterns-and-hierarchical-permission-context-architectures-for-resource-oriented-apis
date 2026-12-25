@@ -11,6 +11,7 @@ mod conformance;
 mod context_client;
 mod corpus;
 mod descriptors;
+mod disclosure;
 mod gateway;
 mod interactions;
 mod names;
@@ -18,8 +19,10 @@ mod policy_store;
 mod properties;
 mod protocol;
 mod rejections;
+mod replay;
 mod server;
 mod support;
+mod trace;
 mod wire;
 
 #[test]

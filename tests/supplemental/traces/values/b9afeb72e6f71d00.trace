@@ -1,0 +1,2 @@
+freshness::SourceError::Debug::fmt EmptyToken []
+= (pair (Ok unit) ["EmptyToken"])

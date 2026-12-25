@@ -72,10 +72,11 @@ def ImportedOptions (explicit : ExplicitRule) (svc : Service) (rpc : Rpc) (entry
   Then (ClosedFields .Method opts) fun _ =>
   Pick (Has opts (tag 1)) (Refuse .InvalidMethodShape) <|
   Then (Record.StringMeaning opts (tag 2)) fun handler =>
+  Then (Record.StringMeaning opts (tag 4)) fun filter =>
   let free := ReadOnlyImport rpc entry
   Pick (Has opts (tag 2))
-    (Pick (handler.bytes.val = [] ∨ Has opts (tag 3) ∨ Has opts (tag 4) ∨
-       (SchemaDecodeFieldsExact.integerVal opts (tag 5)).isSome = true)
+    (Pick (handler.bytes.val = [] ∨ Has opts (tag 3) ∨ filter.bytes.val ≠ [] ∨
+       SchemaDecodeFieldsExact.numberVal opts (tag 5) ≠ (⟨0,by decide⟩ : Std.U64))
       (Refuse .AmbiguousDeclaration)
       (Residual entry.method rpc (.HandlerPolicy handler) (if free then .ReadOnly else .Unknown)))
     (Pick (Has opts (tag 3))
@@ -111,8 +112,46 @@ abbrev ImportLaw (s : Schema) (own available : Slice Resource) (logical : Option
     (explicit : ExplicitRule) (entry : ImportedEntry) :=
   ∀ svc ∈ s.services.val, ∀ rpc ∈ svc.methods.val, RpcPath svc.name rpc.name entry.method →
     ∀ opts, entry.authz = some opts → Fit opts → rpc.client_streaming ≠ true →
-      ∀ free, Gives Eq (descriptor.register.Schema.read_declared s svc rpc entry.method opts free own available logical)
+      ∀ free, Gives Eq (do
+          let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
+          let r ← descriptor.register.Schema.import_resources s f.package rpc own
+          let c ← core.result.Result.Insts.CoreOpsTry.branch r
+          match c with
+          | .Continue rs => descriptor.register.Schema.read_declared s svc rpc entry.method opts free rs available logical
+          | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e)
         (explicit svc rpc entry.method opts free)
+
+/-- The declared path and read-only flag are the entry's own. -/
+theorem declared_import {s : Schema} {own available : Slice Resource} {logical : Option Str}
+    {svc : Service} {rpc : Rpc} {path : Str} {opts : Record} {entry : ImportedEntry} {Q}
+    (law : Gives Eq (do
+          let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
+          let r ← descriptor.register.Schema.import_resources s f.package rpc own
+          let c ← core.result.Result.Insts.CoreOpsTry.branch r
+          match c with
+          | .Continue rs => descriptor.register.Schema.read_declared s svc rpc path opts (ReadOnlyImport rpc entry) rs available logical
+          | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e) Q) :
+    Gives Eq (do
+          let f ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice descriptor.schema.File) s.files svc.file
+          let r ← descriptor.register.Schema.import_resources s f.package rpc own
+          let c ← core.result.Result.Insts.CoreOpsTry.branch r
+          match c with
+          | .Continue rs => do
+            let p ← alloc.string.String.clone path
+            let free ← descriptor.register.imported_method_side_effect_free rpc entry
+            descriptor.register.Schema.read_declared s svc rpc p opts free (alloc.vec.Vec.deref rs) available logical
+          | .Break e => core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual _ (core.convert.FromSame _) e) Q := by
+  refine becomes (congrArg _ (funext fun f => congrArg _ (funext fun r => congrArg _ (funext fun c => ?_)))) law
+  cases c with
+  | Continue rs =>
+    change (do
+      let p ← alloc.string.String.clone path
+      let free ← descriptor.register.imported_method_side_effect_free rpc entry
+      descriptor.register.Schema.read_declared s svc rpc p opts free (alloc.vec.Vec.deref rs) available logical) =
+      descriptor.register.Schema.read_declared s svc rpc path opts (ReadOnlyImport rpc entry) (alloc.vec.Vec.deref rs)
+        available logical
+    rw [textClone,bind_ok,read_only_import,bind_ok]
+  | Break e => rfl
 
 theorem imported_method_gives (s : Schema) [NameTables.Indexed s] (own available : Slice Resource) (logical : Option Str)
     (explicit : ExplicitRule) (advisory : Bool) (entry : ImportedEntry) (valid : SoundEntry entry)
@@ -157,24 +196,24 @@ theorem imported_method_gives (s : Schema) [NameTables.Indexed s] (own available
         refine pick_test (has_known _ _) (fun _ => ret rfl) (fun _ => ?_)
         obtain ⟨_,h2,handler⟩ := has_known opts (tag 2)
         obtain ⟨_,h3,req⟩ := has_known opts (tag 3)
-        obtain ⟨_,h4,filter⟩ := has_known opts (tag 4)
         refine known h2 (tries (string_gives _ _) (fun text _ => ?_) (by passes))
-        refine known h3 (known h4 (known (integer_known _ _) ?_))
+        refine known h3 (tries (string_gives _ _) (fun filter _ => ?_) (by passes))
+        have filters : (!decide (filter.bytes.val = [])) = true ↔ filter.bytes.val ≠ [] := by simp
+        refine known (textIsEmpty _) (known (number_known _ _) ?_)
         conv => arg 3; simp only [pick_or]
         refine pick_iff handler ?_ ?_
         · intro _
           refine known (textIsEmpty _) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun _ => ?_))
           refine pick_iff req (fun _ => ret rfl) (fun _ => ?_)
-          refine pick_iff filter (fun _ => ret rfl) (fun _ => ?_)
-          refine pick (fun _ => ret rfl) (fun _ => ?_)
+          refine pick_iff filters (fun _ => ret rfl) (fun _ => ?_)
+          refine pick_iff bne_iff_ne (fun _ => ret rfl) (fun _ => ?_)
           refine known (read_only_import _ _) ?_
           cases ReadOnlyImport rpc entry <;> exact ret rfl
         · intro _
           refine pick_iff req ?_ (fun _ => ret rfl)
           intro _
           refine pick (fun _ => ret rfl) (fun client => ?_)
-          exact known (textClone _) (known (read_only_import _ _)
-            (law svc spec.mem rpc found.mem path opts option (valid.2.2 opts option) client _))
+          exact declared_import (law svc spec.mem rpc found.mem path opts option (valid.2.2 opts option) client _)
 
 def Resolve (s : Schema) (explicit : ExplicitRule) (advisory : Bool) (methods : MethodList) (entries : ImportList) :=
   Goes (fun ms entry => Then (ImportedMethod s explicit advisory entry) fun m => Adds ms m Ok) Ok methods entries.val

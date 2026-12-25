@@ -1,0 +1,2 @@
+request::gateway::GatewayError::Debug::fmt UnknownMethod []
+= (pair (Ok unit) ["UnknownMethod"])

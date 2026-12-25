@@ -25,8 +25,23 @@ structure PreparedInputs (a : server.Authority) (m : descriptor.Method)
   itemTargets : ∀ it ∈ plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
   live : PlanResident plan
 
+/-- §4.2 rule 9. A standard method says so with its flag. A custom method declares an upsert by its requirements. -/
 def Idempotent (m : descriptor.Method) (plan : request.Plan) :=
-  ¬ IsBatch m plan ∧ plan.allow_missing = true ∧ (Shaped m .Update ∨ Shaped m .Delete)
+  ¬ IsBatch m plan ∧ if m.address = none then DeclaresUpsert plan.operation
+    else plan.allow_missing = true ∧ (Shaped m .Update ∨ Shaped m .Delete)
+
+theorem allows_missing (m : descriptor.Method) (plan : request.Plan) : Tests (server.flow.allows_missing m plan)
+    (if m.address = none then DeclaresUpsert plan.operation
+      else plan.allow_missing = true ∧ (Shaped m .Update ∨ Shaped m .Delete)) := by
+  unfold server.flow.allows_missing
+  cases addr : m.address with
+  | none => simpa [core.option.Option.is_none] using declares_upsert plan.operation
+  | some _ =>
+    obtain ⟨u,update,hu⟩ := shaped m .Update
+    obtain ⟨d,delete,hd⟩ := shaped m .Delete
+    simp only [core.option.Option.is_none,Option.isNone_some,Bool.false_eq_true,ite_false,reduceCtorEq,update,delete,
+      bind_ok,← hu,← hd]
+    cases plan.allow_missing <;> cases u <;> exact ⟨_,rfl,by simp⟩
 
 def Outer (s : server.Server) (a : server.Authority) (kind : server.ReadKind) (invalid allow : Bool) :=
   {Initial a (Domain s) kind s.errors with invalid,allow_missing := allow}
@@ -39,17 +54,14 @@ def Follow (run : Update Pending → Prop) (next : Pending → Reply → Prop) (
 
 def AfterOuter (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) (p : Pending) :=
-  Pick (HasMissing plan.operation.val ∨ MissingTarget plan) (Absent s a plan p)
-    (Pick (IsBatch m plan)
-      (fun out => ∃ q, Batch p s a m plan q ∧ Launch s a plan q out)
-      (Follow (Singular p s.store.catalog m plan) (Launch s a plan)))
+  Follow (Aim s a m plan p) (fun q => Launch s a {q with plan := some plan})
 
 def ScreenAndRun (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) (p : Pending) (out : Reply) :=
   ∃ refusal, Screening s m plan.operation a (Domain s) false refusal ∧
     match refusal with
     | some e => out = .Err e
-    | none => Follow (Scheduled s a m plan.operation none p) (AfterOuter s a m plan) out
+    | none => Follow (Scheduled s a m plan.target plan.operation none p) (AfterOuter s a m plan) out
 
 def Prepare (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) (out : Reply) :=
@@ -60,29 +72,34 @@ def Prepare (s : server.Server) (a : server.Authority) (m : descriptor.Method)
       (fun r => ∃ key, Primary m key ∧ Refused (Domain s) key r)
       (ScreenAndRun s a m plan (Outer s a k invalid allow)) out
 
+/-- The work that the operation's own checks can add. -/
+def OuterWork (plan : request.Plan) := 2*plan.operation.val.length
+
 theorem PreparedInputs.room {a m plan} (h : PreparedInputs a m plan) :
-    plan.operation.val.length + 2 < UScalarTy.Usize.size ∧
-      plan.operation.val.length + BatchSetup.Work plan < UScalarTy.Usize.size := by
+    OuterWork plan + 2 ≤ TaskMax ∧ OuterWork plan + BatchSetup.Work plan ≤ TaskMax := by
   have live := h.live
-  have cap : Storage.userEnd + 2 < UScalarTy.Usize.size := by decide
+  have cap : 2 ≤ Storage.userEnd := by decide
   unfold PlanResident at live
-  unfold BatchSetup.Work
+  unfold BatchSetup.Work OuterWork TaskMax
   omega
 
 theorem PreparedInputs.batch {a m plan} (h : PreparedInputs a m plan)
-    {p} (base : BeforeEffects a plan.operation.val.length p) :
-    BatchInputs p a m plan plan.operation.val.length :=
+    {p} (base : BeforeEffects a (OuterWork plan) p) : BatchInputs p a m plan (OuterWork plan) :=
   ⟨base,h.parent,h.items,h.itemTargets,h.size,h.authority.rules,h.room.2⟩
 
-theorem Scheduled.outer {s a m cs k invalid allow result}
-    (h : Scheduled s a m cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
-    BeforeEffects a cs.val.length result.2 := by
+theorem Scheduled.outer {s a m target cs k invalid allow result}
+    (h : Scheduled s a m target cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
+    BeforeEffects a (2*cs.val.length) result.2 := by
   have before : Queue a 0 0 (Outer s a k invalid allow).tasks := Queue.empty a 0 0
-  obtain ⟨queue,same⟩ := h.keeps before (by simp [InSlot])
+  obtain ⟨queue,judged⟩ := h.keeps before (by simp [InSlot])
   rw [Nat.zero_add] at queue
   have checks := h.checks_only (by simp [ChecksOnly,Outer,Initial])
-  rw [same]
-  exact ⟨queue,checks,rfl,rfl,rfl,fit.alerts,nofun⟩
+  have same := judged.same
+  refine ⟨queue,checks,?_,List.length_eq_zero_iff.mp judged.statuses,List.length_eq_zero_iff.mp judged.verdicts,?_,?_⟩ <;>
+    rw [same]
+  · rfl
+  · exact fit.alerts
+  · nofun
 
 theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
     ∃ q, run (.Ok (),q) ∧ next q (.Ok step) := by
@@ -90,18 +107,24 @@ theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
   · exact ⟨q,prior,branch⟩
   cases branch
 
+theorem Aim.framed {s a m plan p q} (h : Aim s a m plan p (.Ok (),q)) (base : BeforeEffects a (OuterWork plan) p)
+    (inputs : PreparedInputs a m plan) : Framed q := by
+  have small : OuterWork plan ≤ TaskMax := by have := inputs.room.1;omega
+  rcases h with ⟨_,_,miss,eq⟩ | ⟨_,⟨_,eq⟩ | ⟨_,⟨_,_,built,eq⟩ | ⟨_,one⟩⟩⟩
+  · cases eq
+    rcases miss with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> exact base.miss small _
+  · cases eq;exact base.miss small _
+  · cases eq;exact built.framed (inputs.batch base)
+  · exact one.framed base inputs.room.1 inputs.operation inputs.target
+
 theorem Prepare.resumable {s a m plan next} (h : Prepare s a m plan (.Ok (.Pending next)))
     (inputs : PreparedInputs a m plan) : Resumable next := by
   obtain ⟨_,_,_,_,_,_,⟨_,_,_,_,_,bad⟩ | ⟨_,(_ | _),_,step⟩⟩ := h
   case inl => cases bad
   case some => cases step
   obtain ⟨p,schedule,work⟩ := Follow.accepted step
-  have base : BeforeEffects a plan.operation.val.length p := schedule.outer inputs.authority
-  rcases work with ⟨_,absent⟩ | ⟨_,⟨_,_,built,done⟩ | ⟨_,one⟩⟩
-  · exact absent.resumable base
-  · exact done.resumable (built.framed (inputs.batch base))
-  obtain ⟨_,singular,launch⟩ := Follow.accepted one
-  exact launch.resumable (singular.framed base inputs.operation inputs.target)
+  obtain ⟨q,aimed,launch⟩ := Follow.accepted work
+  exact launch.resumable ((aimed.framed (schedule.outer inputs.authority) inputs).with_plan plan)
 
 theorem follow {x : Result (Update Pending)} {run next} {g : Update Pending → Result Reply}
     (law : Gives Eq x run)

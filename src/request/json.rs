@@ -988,6 +988,10 @@ fn decode_task(
             let JVal::Object(entries) = node else {
                 return Err(Error::Malformed);
             };
+            // With no type, there is nothing it could hold.
+            if entries.is_empty() {
+                return Ok(());
+            }
             let url_idx = find_any_type(doc, entries)?;
             let JVal::String(url) = &doc.nodes[url_idx] else {
                 return Err(Error::Malformed);

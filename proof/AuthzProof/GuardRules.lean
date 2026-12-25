@@ -110,29 +110,40 @@ def Fills (ms : List Members) (clears : Bool) (ts : List Str) (i : Nat) : Prop :
 
 /-! ## What a request writes -/
 
+/-- What a request says about one write: the fields it populates, every mask
+    that applies to it and whether it may create the resource. -/
+structure Asked where
+  populated : Option (alloc.vec.Vec Str)
+  masks : List (alloc.vec.Vec Str)
+  upsert : Bool
+
+/-- A batch's own mask applies to each of its writes, beside the write's own. -/
+def _root_.authz.guards.Selection.asked (s : guards.Selection) (shared : Option (alloc.vec.Vec Str)) : Asked :=
+  ⟨s.populated, shared.toList ++ s.masks.val, s.upsert⟩
+
 def GoodMask (ms : List Members) (mask : List Str) : Prop := mask.length ≤ 1024 ∧ ∀ p ∈ mask, Valid ms p
 
 section
-variable (op : descriptor.Write) (ms : List Members) (s : guards.Selection)
+variable (op : descriptor.Write) (ms : List Members) (s : Asked)
 
 /-- The populated fields are written: always by a Create, without a mask by an Update, and beside one by an upsert. -/
 def Populates : Prop :=
-  op = .Create ∨ (s.masks.val = [] ∧ op ≠ .Replace) ∨ (s.masks.val ≠ [] ∧ s.upsert = true)
+  op = .Create ∨ (s.masks = [] ∧ op ≠ .Replace) ∨ (s.masks ≠ [] ∧ s.upsert = true)
 
 def KnownPopulation : Prop :=
   ∃ ps, s.populated = some ps ∧ ps.val.length ≤ 10000 ∧ ∀ p ∈ ps.val, Valid ms p
 
 /-- Every writable field is written. -/
 def Everything : Prop :=
-  (∃ mask ∈ s.masks.val, ¬ GoodMask ms mask.val) ∨
-  (op ≠ .Create ∧ ∃ mask ∈ s.masks.val, ∃ p ∈ mask.val, Wild p) ∨
-  (op = .Replace ∧ s.masks.val = []) ∨
+  (∃ mask ∈ s.masks, ¬ GoodMask ms mask.val) ∨
+  (op ≠ .Create ∧ ∃ mask ∈ s.masks, ∃ p ∈ mask.val, Wild p) ∨
+  (op = .Replace ∧ s.masks = []) ∨
   (Populates op s ∧ ¬ KnownPopulation ms s)
 
 /-- The paths that count, and whether setting a oneof field through one clears the others. A Create
     ignores its masks, and has no earlier field to clear. -/
 def Counts (p : Str) (clears : Bool) : Prop :=
-  (op ≠ .Create ∧ clears = true ∧ ∃ mask ∈ s.masks.val, p ∈ mask.val) ∨
+  (op ≠ .Create ∧ clears = true ∧ ∃ mask ∈ s.masks, p ∈ mask.val) ∨
   (Populates op s ∧ clears = decide (op ≠ .Create) ∧ ∃ ps, s.populated = some ps ∧ p ∈ ps.val)
 
 /-- Message types written as a whole, with every type below them. -/
@@ -178,7 +189,7 @@ def declared (ms : List Members) : List ((Nat × Nat) × descriptor.Permission) 
   (writable ms).filterMap fun (at_, m) => m.guard.map fun g => (at_, g)
 
 /-- The effective written cells, including cells with no guard. -/
-noncomputable def effective (op : descriptor.Write) (ms : List Members) (s : guards.Selection) :
+noncomputable def effective (op : descriptor.Write) (ms : List Members) (s : Asked) :
     List (Nat × Nat) :=
   ((writable ms).filter fun f => decide (Written op ms s f.1.1 f.1.2)).map (·.1)
 
@@ -196,11 +207,11 @@ theorem mem_effective_iff {op ms s i j} :
       ⟨mem_writable_iff.mpr field, decide_eq_true reached⟩, rfl⟩
 
 /-- The effective fields, their guards (each key once), and whether a mask is malformed. -/
-structure Triggered (w : descriptor.Writer) (s : guards.Selection) (r : guards.Writes) : Prop where
+structure Triggered (w : descriptor.Writer) (s : Asked) (r : guards.Writes) : Prop where
   guards : r.guards.val = firsts (((declared w.shape.messages.val).filter fun g =>
     decide (Written w.operation w.shape.messages.val s g.1.1 g.1.2)).map (·.2))
   fields : (r.fields.val.map fun (i, j) => (i.val, j.val)) = effective w.operation w.shape.messages.val s
-  invalid : r.invalid = true ↔ ∃ mask ∈ s.masks.val, ¬ GoodMask w.shape.messages.val mask.val
+  invalid : r.invalid = true ↔ ∃ mask ∈ s.masks, ¬ GoodMask w.shape.messages.val mask.val
 
 theorem Triggered.mem_fields_iff {w s r} (h : Triggered w s r) (i j : Std.Usize) :
     (i, j) ∈ r.fields.val ↔ Written w.operation w.shape.messages.val s i.val j.val ∧

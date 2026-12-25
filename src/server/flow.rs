@@ -2,6 +2,7 @@
 //! for several checks on one physical row, but each check retains its own
 //! public denial and batch position. No effects escape before the last task.
 
+use super::verdict::{INDEPENDENT, MATCHED, UNDISCLOSED, Verdict};
 use super::{
     Authority, Code, Demand, Effect, Method, Obligation, Observation, Presence, ReadKind, Server,
     Status,
@@ -134,7 +135,9 @@ pub enum Evidence {
     },
     /// Destination selected in the transaction. A member means a collision.
     Destination(Observation),
-    /// Late storage or validation failures, not authorization decisions.
+    /// Late storage or validation failures, not authorization decisions. Give
+    /// each index once, and none that has failed already. A permission denial
+    /// or a taken name is not a late failure. Any of these is a server fault.
     Batch {
         revision: String,
         failures: Vec<(usize, Status)>,
@@ -145,35 +148,32 @@ struct Need {
     key: String,
     denial: Status,
     item: Option<usize>,
+    // The place of its denial among the causes of a refusal.
+    group: u8,
     // Declaration order within the operation or item, not physical read order.
     order: usize,
-    disclose_missing: bool,
+    // The caller may learn that this row is absent.
+    disclose: bool,
+    // This is the row the request addresses.
     addressed: bool,
-}
-
-impl Need {
-    fn belongs_to(&self, item: Option<usize>) -> bool {
-        match (self.item, item) {
-            (None, None) => true,
-            (Some(left), Some(right)) => left == right,
-            _ => false,
-        }
-    }
+    // The row decides nothing. It only explains a refusal.
+    witness: bool,
 }
 
 #[derive(PartialEq, Eq)]
 enum Release {
     CheckOnly,
     ResolveRead,
+    /// The destination takes over what the source held.
     Relocate,
+    /// The destination is independent of what else the call changes.
+    Beside,
 }
 
 struct Task {
     work: Obligation,
     denial: Status,
     needs: Vec<Need>,
-    // For a wildcard miss there may be no single name to check.
-    disclose_zero: bool,
     release: Release,
     // Each alternative is a complete served read, never just its first key.
     reads: Vec<Vec<(String, Target)>>,
@@ -185,7 +185,6 @@ impl Task {
             work,
             denial,
             needs: Vec::new(),
-            disclose_zero: false,
             release: Release::CheckOnly,
             reads: Vec::new(),
         }
@@ -209,7 +208,8 @@ pub struct Pending {
     cursor: usize,
     effects: Vec<Effect>,
     statuses: Vec<Option<Status>>,
-    failed_at: Vec<usize>,
+    verdict: Verdict,
+    verdicts: Vec<Verdict>,
     batch_denial: Option<Status>,
     outer: usize,
     // A known atomic refusal waits for the outer requirements, but never
@@ -384,7 +384,11 @@ impl Pending {
 
     /// Use this if the handler cannot discharge the requested obligation.
     pub fn deny(self) -> Status {
-        let mut status = self.tasks[self.cursor].denial.clone();
+        let task = &self.tasks[self.cursor];
+        let mut status = match self.verdict.cause() {
+            Some(denial) if serves_operation(task) => denial.clone(),
+            _ => task.denial.clone(),
+        };
         status.alerts = self.alerts;
         status
     }
@@ -430,36 +434,10 @@ impl Pending {
                     Err(task.denial.clone())
                 }
             }
-            (Obligation::Resolve { key, candidates }, Evidence::Matches { revision, rows })
+            (Obligation::Resolve { .. }, Evidence::Matches { revision, rows })
                 if revision == self.revision =>
             {
-                if rows.is_empty() {
-                    if task.disclose_zero {
-                        self.missing = true;
-                        return Ok(());
-                    }
-                    return Err(task.denial.clone());
-                }
-                if rows.len() != 1 {
-                    self.alerts.push(Alert::non_unique(key, Name::root()));
-                    return Err(task.denial.clone());
-                }
-                let row = &rows[0];
-                if row.revision != self.revision || !candidates.matches(&row.name) {
-                    return Err(Status::fault(&self.domain));
-                }
-                if !passes(self, key, row) {
-                    return Err(task.denial.clone());
-                }
-                // An operation-level wildcard in a batch authorizes the
-                // operation; it does not address item zero (which may not exist).
-                if task.release == Release::ResolveRead {
-                    if self.effects.len() != 1 || self.batch_denial.is_some() {
-                        return Err(Status::fault(&self.domain));
-                    }
-                    self.effects[0] = Effect::Read(row.name.clone());
-                }
-                Ok(())
+                self.resolve(&rows)
             }
             (
                 Obligation::FilterParents { key, candidates },
@@ -522,87 +500,230 @@ impl Pending {
         let count = self.tasks[self.cursor].needs.len();
         let mut i = 0;
         while i < count {
-            self.observe_requirement(&row, i, absent)?;
+            self.observe_requirement(&row, i, absent);
             i += 1;
         }
-        if absent && count == 0 && !(self.allow_missing && self.kind == ReadKind::Write) {
-            if self.kind == ReadKind::Delete && self.allow_missing {
-                self.effects[0] = Effect::NoChange;
-            } else {
-                self.missing = true;
-            }
+        if absent && count == 0 && !self.upsert(None) {
+            self.lose(None, true);
         }
         Ok(())
     }
 
-    /// Two fields can reference one physical row. A hidden match must
-    /// fail with the same diagnostic as its absence, even when a check
-    /// on the independent field was declared first (§4.3).
-    fn opaque_refusal(needs: &[Need], item: Option<usize>) -> Option<Status> {
-        for need in needs {
-            if need.addressed && !need.disclose_missing && need.belongs_to(item) {
-                return Some(need.denial.clone());
-            }
+    fn observe_requirement(&mut self, row: &Observation, i: usize, absent: bool) {
+        let need = &self.tasks[self.cursor].needs[i];
+        if passes(self, &need.key, row) {
+            return;
         }
-        None
+        if absent && self.may_lose(need) {
+            self.lose_need(i);
+        } else {
+            self.deny_need(i);
+        }
     }
 
-    fn observe_requirement(
-        &mut self,
-        row: &Observation,
-        i: usize,
-        missing: bool,
-    ) -> Result<(), Status> {
+    /// Whether an absence is what the caller learns, not a denial. An upsert
+    /// creates the row instead.
+    fn may_lose(&self, need: &Need) -> bool {
+        need.disclose && (need.witness || !self.upsert(need.item))
+    }
+
+    fn lose_need(&mut self, i: usize) {
+        let need = &self.tasks[self.cursor].needs[i];
+        if need.witness {
+            return;
+        }
+        let independent = is_independent(need);
+        let item = need.item;
+        let addressed = need.addressed;
+        let group = need.group;
+        let order = need.order;
+        let denial = need.denial.clone();
+        self.explain_if(independent, item, group, order, &denial);
+        self.lose(item, addressed);
+    }
+
+    fn deny_need(&mut self, i: usize) {
+        let need = &self.tasks[self.cursor].needs[i];
+        let item = need.item;
+        let group = need.group;
+        let order = need.order;
+        let witness = need.witness;
+        let denial = need.denial.clone();
+        self.explain(item, group, order, &denial);
+        if !witness {
+            self.refuse(item);
+        }
+    }
+
+    /// Exactly one match may stand for a wildcard. Whatever else was found
+    /// reads as the denial it would be with no match at all.
+    fn resolve(&mut self, rows: &[Observation]) -> Result<(), Status> {
         let task = &self.tasks[self.cursor];
-        let need = &task.needs[i];
-        if passes(self, &need.key, row) {
+        let Obligation::Resolve { key, candidates } = &task.work else {
+            return Err(Status::fault(&self.domain));
+        };
+        if task.needs.is_empty() {
+            return Err(Status::fault(&self.domain));
+        }
+        let need = &task.needs[0];
+        let item = need.item;
+        let addressed = need.addressed;
+        let order = need.order;
+        let denial = need.denial.clone();
+        if rows.is_empty() {
+            let disclose = need.disclose;
+            if !addressed {
+                self.explain(item, INDEPENDENT, order, &denial);
+            }
+            if disclose {
+                self.lose(item, addressed);
+            } else {
+                self.refuse(item);
+            }
             return Ok(());
         }
-        if !self.upsert(need.item)
-            && let Some(denial) = Self::opaque_refusal(&task.needs, need.item)
-        {
-            if let Some(index) = need.item {
-                if self.partial {
-                    self.failed_at[index] = 0;
-                    self.statuses[index] = Some(denial);
-                } else {
+        if !are_candidates(rows, candidates, &self.revision) {
+            return Err(Status::fault(&self.domain));
+        }
+        if rows.len() != 1 {
+            let alert = Alert::non_unique(key, Name::root());
+            let primary = task.denial.clone();
+            self.alerts.push(alert);
+            if addressed {
+                for row in rows {
+                    self.explain_shared(item, &row.name);
+                }
+                // Several rows have no requirement of their own to report.
+                self.explain(item, MATCHED, 0, &primary);
+            } else {
+                self.explain(item, INDEPENDENT, order, &denial);
+            }
+            self.refuse(item);
+            return Ok(());
+        }
+        let row = &rows[0];
+        let passed = passes(self, key, row);
+        // An operation-level wildcard in a batch authorizes the operation. It
+        // does not address item zero (which may not exist).
+        let fills = task.release == Release::ResolveRead;
+        if addressed {
+            self.explain_shared(item, &row.name);
+        }
+        if !passed {
+            self.explain(item, matched_group(addressed), order, &denial);
+            self.refuse(item);
+            return Ok(());
+        }
+        if fills {
+            if self.effects.len() != 1 || self.batch_denial.is_some() {
+                return Err(Status::fault(&self.domain));
+            }
+            self.effects[0] = Effect::Read(row.name.clone());
+        }
+        Ok(())
+    }
+
+    /// A requirement on another field that names the matched row would fail
+    /// if that row were absent, so it explains a refusal either way.
+    fn explain_shared(&mut self, item: Option<usize>, name: &Name) {
+        let found = first_reading(&self.tasks, name);
+        if found < self.tasks.len() {
+            self.explain_task(item, found);
+        }
+    }
+
+    fn explain_task(&mut self, item: Option<usize>, index: usize) {
+        let count = self.tasks[index].needs.len();
+        let mut i = 0;
+        while i < count {
+            let need = &self.tasks[index].needs[i];
+            if same_item(need.item, item) && need.group == INDEPENDENT {
+                let order = need.order;
+                let denial = need.denial.clone();
+                self.explain(item, INDEPENDENT, order, &denial);
+            }
+            i += 1;
+        }
+    }
+
+    /// Record a denial that would explain a refusal, without refusing.
+    fn explain(&mut self, item: Option<usize>, group: u8, order: usize, denial: &Status) {
+        match item {
+            None => self.verdict.add(group, order, denial),
+            Some(index) => {
+                self.verdicts[index].add(group, order, denial);
+                self.publish(index);
+            }
+        }
+    }
+
+    fn explain_if(
+        &mut self,
+        applies: bool,
+        item: Option<usize>,
+        group: u8,
+        order: usize,
+        denial: &Status,
+    ) {
+        if !applies {
+            return;
+        }
+        self.explain(item, group, order, denial);
+    }
+
+    fn refuse(&mut self, item: Option<usize>) {
+        match item {
+            None => self.verdict.refuse(),
+            Some(index) => {
+                self.verdicts[index].refuse();
+                if !self.partial {
+                    // The evidence may have been requested for an outer
+                    // permission too. Finish the outer phase before reporting
+                    // a refusal due to any item sharing this physical row.
                     self.refuse_after = Some(self.outer);
                 }
-                return Ok(());
+                self.publish(index);
             }
-            return Err(denial);
         }
-        if missing && need.disclose_missing && !self.upsert(need.item) {
-            if let Some(index) = need.item {
-                record_item(&mut self.statuses, index, Status::not_found(&self.domain));
-                return Ok(());
-            }
-            if self.kind == ReadKind::Delete
-                && self.allow_missing
-                && need.addressed
-                && self.effects.len() == 1
-            {
-                self.effects[0] = Effect::NoChange;
-                return Ok(());
-            }
-            self.missing = true;
-            return Ok(());
+    }
+
+    /// An atomic batch never names an item.
+    fn publish(&mut self, index: usize) {
+        if !self.partial {
+            return;
         }
-        if let Some(index) = need.item {
-            if !self.partial {
-                // The evidence may have been requested for an outer
-                // permission too. Finish the outer phase before reporting
-                // a refusal due to any item sharing this physical row.
-                self.refuse_after = Some(self.outer);
-                return Ok(());
-            }
-            if need.order < self.failed_at[index] {
-                self.failed_at[index] = need.order;
-                self.statuses[index] = Some(need.denial.clone());
-            }
-            return Ok(());
+        if let Some(denial) = self.verdicts[index].refusal() {
+            self.statuses[index] = Some(denial.clone());
         }
-        Err(need.denial.clone())
+    }
+
+    fn is_undisclosed(&self, item: Option<usize>) -> bool {
+        match item {
+            None => self.verdict.is_undisclosed(),
+            Some(index) => self.verdicts[index].is_undisclosed(),
+        }
+    }
+
+    /// A row is absent and its own requirements let the caller know. The
+    /// addressed row has one absence, which any of its requirements can keep.
+    fn lose(&mut self, item: Option<usize>, addressed: bool) {
+        if addressed && self.is_undisclosed(item) {
+            self.refuse(item);
+            return;
+        }
+        if let Some(index) = item {
+            record_item(&mut self.statuses, index, Status::not_found(&self.domain));
+            return;
+        }
+        if addressed
+            && self.kind == ReadKind::Delete
+            && self.allow_missing
+            && self.effects.len() == 1
+        {
+            self.effects[0] = Effect::NoChange;
+            return;
+        }
+        self.missing = true;
     }
 
     fn upsert(&self, item: Option<usize>) -> bool {
@@ -615,6 +736,10 @@ impl Pending {
         let Some(plan) = &self.plan else {
             return false;
         };
+        let items = &plan.items;
+        if index < items.len() && items[index].address.is_none() {
+            return super::declares_upsert(&items[index].checks);
+        }
         let writes = plan.writes();
         index < writes.len() && writes[index].upsert()
     }
@@ -653,19 +778,32 @@ fn matches_id(id: &str, name: &Name) -> bool {
     id.is_empty() || (!segments.is_empty() && segments[segments.len() - 1] == id)
 }
 
+/// What the call may do once its destination is known to be free. The source
+/// of a relocation is a resource, updated or deleted.
 fn destination_effect(release: &Release, prior: &Effect, destination: Name) -> Option<Effect> {
-    if *release == Release::Relocate {
-        return match prior {
-            Effect::Delete(source) | Effect::Write(source) => Some(Effect::Move {
-                source: source.clone(),
-                destination,
-            }),
-            _ => None,
-        };
-    }
-    match prior {
-        Effect::Write(_) => Some(Effect::Write(destination)),
+    match (prior, release) {
+        (Effect::Write(source) | Effect::Delete(source), Release::Relocate) => Some(Effect::Move {
+            source: source.clone(),
+            destination,
+        }),
+        (Effect::Write(target), Release::Beside) => Some(Effect::WriteAndCreate {
+            target: target.clone(),
+            created: destination,
+        }),
+        (Effect::Delete(target), Release::Beside) => Some(Effect::DeleteAndCreate {
+            target: target.clone(),
+            created: destination,
+        }),
+        (Effect::Write(_), _) => Some(Effect::Write(destination)),
         _ => None,
+    }
+}
+
+fn same_item(a: Option<usize>, b: Option<usize>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b,
+        _ => false,
     }
 }
 
@@ -703,6 +841,15 @@ fn authorized(state: &Pending, key: &String, target: &Name, facts: &Facts) -> bo
         &state.subject,
         &state.revision,
     ) == Decision::Allow
+}
+
+fn are_candidates(rows: &[Observation], candidates: &Pattern, revision: &String) -> bool {
+    for row in rows {
+        if row.revision != *revision || !candidates.matches(&row.name) {
+            return false;
+        }
+    }
+    true
 }
 
 fn filter_parents(
@@ -1042,7 +1189,8 @@ impl Pending {
             cursor: 0,
             effects: Vec::new(),
             statuses: Vec::new(),
-            failed_at: Vec::new(),
+            verdict: Verdict::open(),
+            verdicts: Vec::new(),
             batch_denial: None,
             outer: 0,
             refuse_after: None,
@@ -1080,12 +1228,9 @@ impl Pending {
         );
         state.invalid = super::is_malformed(&plan);
         let batch = super::is_batch(method, &plan);
-        // A field spelling alone does not turn a custom mutation (or
-        // the source of a Move) into an upsert or an idempotent Delete.
-        state.allow_missing = !batch
-            && plan.allow_missing
-            && (method.is_standard(Standard::Update) || method.is_standard(Standard::Delete));
-        if !batch && plan.operation.is_empty() {
+        state.allow_missing = !batch && allows_missing(method, &plan);
+        let unnamed = !batch && plan.operation.is_empty();
+        if unnamed {
             return Err(Status::denied(&state.domain, &method.primary_key(), ""));
         }
         // Outer requirements always precede per-item decisions.
@@ -1094,26 +1239,51 @@ impl Pending {
         {
             return Err(status);
         }
-        state.schedule_checks(server, auth, method, &plan.operation, None)?;
-        if super::has_missing(&plan.operation) || matches!(plan.target, Some(Address::Missing(_))) {
-            state.missing = !(state.allow_missing
-                && state.kind == ReadKind::Delete
-                && matches!(plan.target, Some(Address::Missing(_))));
-            state.effects.push(Effect::NoChange);
-        } else if batch {
-            state.batch(server, auth, method, &plan);
-        } else {
-            state.singular(server, method, &plan)?;
-        }
+        state.schedule_checks(server, auth, method, &plan.target, &plan.operation, None)?;
+        state.aim(server, auth, method, &plan)?;
         state.plan = Some(plan);
-        if !state.tasks.is_empty() {
-            if state.revision.is_empty() {
-                return Err(Status::failed_precondition(&state.domain));
-            }
-            state.rules = auth.rules.clone();
-            state.predicates = server.handlers.predicates.clone();
+        state.launch(server, auth)
+    }
+
+    /// What the call may do once every requirement holds.
+    fn aim(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        method: &Method,
+        plan: &Plan,
+    ) -> Result<(), Status> {
+        if is_missing(&plan.target) {
+            self.missing = !(self.allow_missing && self.kind == ReadKind::Delete);
+            self.effects.push(Effect::NoChange);
+            return Ok(());
         }
-        state.advance()
+        if super::has_missing(&plan.operation) {
+            self.missing = true;
+            self.effects.push(Effect::NoChange);
+            return Ok(());
+        }
+        if super::is_batch(method, plan) {
+            self.batch(server, auth, method, plan);
+            return Ok(());
+        }
+        self.singular(server, method, plan)
+    }
+
+    /// Reads need a storage version, and the grants to judge them by.
+    fn launch(mut self, server: &Server, auth: &Authority) -> Result<Step, Status> {
+        if self.tasks.is_empty() {
+            return self.advance();
+        }
+        if self.revision.is_empty() {
+            return Err(match self.verdict.refusal() {
+                Some(denial) => denial.clone(),
+                None => Status::failed_precondition(&self.domain),
+            });
+        }
+        self.rules = auth.rules.clone();
+        self.predicates = server.handlers.predicates.clone();
+        self.advance()
     }
 
     fn schedule_checks(
@@ -1121,82 +1291,233 @@ impl Pending {
         server: &Server,
         auth: &Authority,
         method: &Method,
+        target: &Option<Address>,
         checks: &[Check],
         item: Option<usize>,
     ) -> Result<(), Status> {
-        let mut position = 0;
-        while position < checks.len() {
-            let order = position;
-            let check = &checks[order];
-            position += 1;
-            if !matches!(
-                super::method_check_preview(method, check, &auth.rules, self.errors),
-                Preview::Pending
-            ) {
-                continue;
-            }
-            let status = super::check_denial(&self.domain, check);
-            let key = &check.permission.key;
-            match &check.address {
-                Address::Concrete(name) => {
-                    let index = self.row_index(name, &status);
-                    let addressed = addressed_field(method, check, checks);
-                    let task = &mut self.tasks[index];
-                    let Obligation::Read(demand) = &mut task.work else {
-                        return Err(Status::fault(&self.domain));
-                    };
-                    demand.include(auth, key);
-                    task.needs.push(Need {
-                        key: key.clone(),
-                        denial: status,
-                        item,
-                        order,
-                        addressed,
-                        disclose_missing: server.may_report_missing(&auth.rules, check, name),
-                    });
-                }
-                Address::Wildcard(pattern) if check.target.is_resource() => {
-                    let release = wildcard_release(method, item, check, checks);
-                    let work = Obligation::Resolve {
-                        key: key.clone(),
-                        candidates: pattern.clone(),
-                    };
-                    let mut task = Task::new(work, status);
-                    task.release = release;
-                    let mut ranges = Vec::new();
-                    ranges.push(pattern.clone());
-                    task.disclose_zero = super::may_disclose_zero(
-                        &server.store.catalog,
-                        &auth.rules,
-                        server.boundaries(),
-                        self.errors,
-                        key,
-                        &ranges,
-                    );
-                    self.tasks.push(task);
-                }
-                Address::Wildcard(pattern) if super::search_filter_check(method, check) => {
-                    let work = Obligation::FilterParents {
-                        key: key.clone(),
-                        candidates: pattern.clone(),
-                    };
-                    self.tasks.push(Task::new(work, status));
-                }
-                _ => return Err(status),
-            }
+        let place = addressed_row(target, checks);
+        let mut order = 0;
+        while order < checks.len() {
+            self.consider(server, auth, method, checks, &place, item, order)?;
+            order += 1;
         }
         Ok(())
     }
 
-    fn row_index(&mut self, name: &Name, denial: &Status) -> usize {
-        let mut i = 0;
-        while i < self.tasks.len() {
-            if let Obligation::Read(demand) = &self.tasks[i].work
-                && demand.target == *name
-            {
-                return i;
+    fn consider(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        method: &Method,
+        checks: &[Check],
+        place: &Option<Name>,
+        item: Option<usize>,
+        order: usize,
+    ) -> Result<(), Status> {
+        let check = &checks[order];
+        let addressed = addressed_field(method, check, checks);
+        self.explain_absence(server, auth, check, addressed, item, order);
+        match super::method_check_preview(method, check, &check.address, &auth.rules, self.errors) {
+            Preview::Allowed => return Ok(()),
+            Preview::Pending => {
+                return self.schedule_check(server, auth, method, checks, place, item, order);
             }
-            i += 1;
+            Preview::Refuse => {}
+        }
+        // Only a hidden target can still be refused outright.
+        if check.hidden.is_none() {
+            return Ok(());
+        }
+        let status = super::check_denial(&self.domain, check);
+        self.explain(item, denied_group(check, addressed), order, &status);
+        self.refuse(item);
+        Ok(())
+    }
+
+    /// What the request would say if the supplied name led nowhere. A name
+    /// that did lead somewhere gives the same causes, and only then its own.
+    fn explain_absence(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        check: &Check,
+        addressed: bool,
+        item: Option<usize>,
+        order: usize,
+    ) {
+        let group = if addressed { UNDISCLOSED } else { INDEPENDENT };
+        let status = super::check_denial(&self.domain, check);
+        match check.absent() {
+            Address::Missing(ranges) => {
+                let disclose = server.may_disclose_zero(auth, check, ranges);
+                let missing = check.hidden.is_none();
+                if !disclose || (missing && !addressed) {
+                    self.explain(item, group, order, &status);
+                }
+                if !disclose && missing {
+                    self.refuse(item);
+                }
+            }
+            Address::Concrete(parent) if moved(check) => {
+                self.witness(server, auth, check, parent, group, item, order, status)
+            }
+            _ => {}
+        }
+    }
+
+    /// The name hides which parent its target has. The parent it was written
+    /// under decides what a refusal says.
+    fn witness(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        check: &Check,
+        parent: &Name,
+        group: u8,
+        item: Option<usize>,
+        order: usize,
+        denial: Status,
+    ) {
+        let key = &check.permission.key;
+        if !matches!(
+            policy::preview(&auth.rules, key, parent, self.errors),
+            Preview::Pending
+        ) {
+            return;
+        }
+        let need = Need {
+            key: key.clone(),
+            denial,
+            item,
+            group,
+            order,
+            disclose: server.may_report_missing(&auth.rules, check, parent),
+            addressed: false,
+            witness: true,
+        };
+        self.read_row(auth, parent, need);
+    }
+
+    fn read_row(&mut self, auth: &Authority, name: &Name, need: Need) {
+        let index = self.row_index(name, &need.denial);
+        let task = &mut self.tasks[index];
+        if let Obligation::Read(demand) = &mut task.work {
+            demand.include(auth, &need.key);
+        }
+        task.needs.push(need);
+    }
+
+    fn schedule_check(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        method: &Method,
+        checks: &[Check],
+        place: &Option<Name>,
+        item: Option<usize>,
+        order: usize,
+    ) -> Result<(), Status> {
+        let check = &checks[order];
+        let addressed = addressed_field(method, check, checks);
+        let status = super::check_denial(&self.domain, check);
+        let key = &check.permission.key;
+        match &check.address {
+            Address::Concrete(name) => {
+                self.schedule_row(server, auth, check, name, addressed, place, item, order);
+                Ok(())
+            }
+            Address::Wildcard(pattern) if check.target.is_resource() => {
+                let mut ranges = Vec::new();
+                ranges.push(pattern.clone());
+                let need = Need {
+                    key: key.clone(),
+                    denial: status,
+                    item,
+                    group: matched_group(addressed),
+                    order,
+                    disclose: server.may_disclose_zero(auth, check, &ranges),
+                    addressed,
+                    witness: false,
+                };
+                let primary = primary_denial(&self.domain, method, checks);
+                let release = wildcard_release(method, item, addressed);
+                self.resolve_range(pattern, need, primary, release);
+                Ok(())
+            }
+            Address::Wildcard(pattern) if super::search_filter_check(method, check) => {
+                let work = Obligation::FilterParents {
+                    key: key.clone(),
+                    candidates: pattern.clone(),
+                };
+                self.tasks.push(Task::new(work, status));
+                Ok(())
+            }
+            _ => Err(status),
+        }
+    }
+
+    fn schedule_row(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        check: &Check,
+        name: &Name,
+        addressed: bool,
+        place: &Option<Name>,
+        item: Option<usize>,
+        order: usize,
+    ) {
+        let status = super::check_denial(&self.domain, check);
+        if is_unsupported(server, auth, check, name) {
+            self.explain(item, denied_group(check, addressed), order, &status);
+            self.refuse(item);
+            return;
+        }
+        let disclose = discloses_absence(server, auth, check, name);
+        let group = denied_group(check, addressed);
+        let shared = group == INDEPENDENT && is_place(place, name);
+        let known = check.hidden.is_none();
+        let kept = known && group == MATCHED && !disclose;
+        self.explain_if(kept, item, UNDISCLOSED, order, &status);
+        let doubled = known && shared;
+        self.explain_if(doubled, item, INDEPENDENT, order, &status);
+        let need = Need {
+            key: check.permission.key.clone(),
+            denial: status,
+            item,
+            group,
+            order,
+            disclose,
+            addressed: group == MATCHED || shared,
+            witness: false,
+        };
+        self.read_row(auth, name, need);
+    }
+
+    /// One row must stand for the wildcard. Which one is not known yet.
+    fn resolve_range(
+        &mut self,
+        candidates: &Pattern,
+        need: Need,
+        primary: Status,
+        release: Release,
+    ) {
+        let kept = need.addressed && !need.disclose;
+        self.explain_if(kept, need.item, UNDISCLOSED, need.order, &need.denial);
+        let work = Obligation::Resolve {
+            key: need.key.clone(),
+            candidates: candidates.clone(),
+        };
+        let mut task = Task::new(work, primary);
+        task.release = release;
+        task.needs.push(need);
+        self.tasks.push(task);
+    }
+
+    fn row_index(&mut self, name: &Name, denial: &Status) -> usize {
+        let i = first_reading(&self.tasks, name);
+        if i < self.tasks.len() {
+            return i;
         }
         let status = match &self.batch_denial {
             Some(batch) if !self.partial => batch.clone(),
@@ -1210,21 +1531,23 @@ impl Pending {
     fn singular(&mut self, server: &Server, method: &Method, plan: &Plan) -> Result<(), Status> {
         let first = &plan.operation[0];
         let action = &plan.operation[super::action_check(&plan.operation)];
-        let primary = super::check_denial(&self.domain, first);
+        let primary = primary_denial(&self.domain, method, &plan.operation);
         let target = match &plan.target {
             Some(address) => address,
             None => &action.address,
         };
         let catalog = &server.store.catalog;
         if let Some(filter) = &method.item_filter {
-            let Some(key) = catalog.key(&filter.key) else {
+            // An item is a resource of the filter's type. Other methods can
+            // check the key on parents, which are not items.
+            let Some(patterns) = resource_patterns(catalog, &filter.resource_type) else {
                 return Err(Status::fault(&self.domain));
             };
             self.parents = concrete_parents(first);
             self.tasks.push(Task::new(
                 Obligation::FilterItems {
                     key: filter.key.clone(),
-                    patterns: key.patterns.clone(),
+                    patterns: patterns.to_vec(),
                 },
                 primary,
             ));
@@ -1252,7 +1575,7 @@ impl Pending {
                 return Ok(());
             }
             self.effects.push(effect(self.kind, name));
-            self.request_membership(method, name, &primary);
+            self.request_membership(method, name, action, &primary);
         } else {
             self.invalid = true;
             return Ok(());
@@ -1267,8 +1590,14 @@ impl Pending {
         )
     }
 
-    fn request_membership(&mut self, method: &Method, name: &Name, primary: &Status) {
-        if !method.is_standard(Standard::Create) && !name.is_root() {
+    fn request_membership(
+        &mut self,
+        method: &Method,
+        name: &Name,
+        action: &Check,
+        primary: &Status,
+    ) {
+        if !name.is_root() && !creates_named(method, action) {
             self.row_index(name, primary);
         }
     }
@@ -1297,36 +1626,56 @@ impl Pending {
                     id,
                     item,
                     denial,
-                    false,
+                    Release::CheckOnly,
                 )?;
             }
             return Ok(());
         }
-        for check in checks {
-            if check.permission.class != AccessClass::Create
-                || matches!(check.target, Target::ParentOf(_))
-            {
-                continue;
-            }
-            let Address::Concrete(parent) = &check.address else {
-                continue;
-            };
-            let source = &checks[super::action_check(checks)];
-            let moving = is_move(source, check);
-            self.check_destination(
-                catalog,
-                &check.permission.resource_type,
-                parent,
-                id,
-                item,
-                super::check_denial(&self.domain, check),
-                moving,
-            )?;
-            // Other write guards on the same destination do not introduce
-            // a second collision check.
-            break;
+        let Some(index) = creation_check(catalog, checks) else {
+            return Ok(());
+        };
+        let creation = &checks[index];
+        let Address::Concrete(name) = &creation.address else {
+            return Ok(());
+        };
+        let action = &checks[super::action_check(checks)];
+        if creation.target.is_resource() {
+            return self.named_destination(catalog, action, creation, name, item);
         }
-        Ok(())
+        let ty = &creation.permission.resource_type;
+        let release = creation_release(action, creation);
+        let denial = super::check_denial(&self.domain, creation);
+        self.check_destination(catalog, ty, name, id, item, denial, release)
+    }
+
+    /// The name itself is to be created, not something under it.
+    fn named_destination(
+        &mut self,
+        catalog: &Catalog,
+        action: &Check,
+        creation: &Check,
+        name: &Name,
+        item: Option<usize>,
+    ) -> Result<(), Status> {
+        if remakes(action, creation) {
+            // Both are about one name, which the call may find taken.
+            if action.permission.class == AccessClass::Delete {
+                self.effects[effect_index(item)] = Effect::DeleteAndCreate {
+                    target: name.clone(),
+                    created: name.clone(),
+                };
+            }
+            return Ok(());
+        }
+        let segments = name.segments();
+        if segments.is_empty() {
+            return Ok(());
+        }
+        let id = &segments[segments.len() - 1];
+        let ty = &creation.permission.resource_type;
+        let release = creation_release(action, creation);
+        let denial = super::check_denial(&self.domain, creation);
+        self.check_destination(catalog, ty, &name.parent(), id, item, denial, release)
     }
 
     fn check_destination(
@@ -1337,7 +1686,7 @@ impl Pending {
         id: &str,
         item: Option<usize>,
         denial: Status,
-        moving: bool,
+        release: Release,
     ) -> Result<(), Status> {
         let Some(patterns) = resource_patterns(catalog, ty) else {
             return Err(denial);
@@ -1353,9 +1702,7 @@ impl Pending {
             item,
         };
         let mut task = Task::new(work, status);
-        if moving {
-            task.release = Release::Relocate;
-        }
+        task.release = release;
         task.reads = served_reads(catalog, ty);
         self.tasks.push(task);
         Ok(())
@@ -1392,7 +1739,7 @@ impl Pending {
                 return;
             }
             self.statuses.push(status);
-            self.failed_at.push(usize::MAX);
+            self.verdicts.push(Verdict::open());
             self.effects.push(item_effect(method, item));
             index += 1;
         }
@@ -1400,7 +1747,7 @@ impl Pending {
             self.refuse_after = Some(outer);
             return;
         }
-        if method.is_standard(Standard::BatchCreate) {
+        if method.address.is_none() || method.is_standard(Standard::BatchCreate) {
             self.batch_destinations(&server.store.catalog, method, plan);
         }
         if self.partial {
@@ -1423,6 +1770,7 @@ impl Pending {
                     server,
                     auth,
                     method,
+                    &plan.items[index].address,
                     &plan.items[index].checks,
                     Some(index),
                 )
@@ -1431,7 +1779,6 @@ impl Pending {
                     return false;
                 }
                 self.statuses[index] = Some(error);
-                self.failed_at[index] = 0;
             }
             index += 1;
         }
@@ -1455,9 +1802,14 @@ impl Pending {
         item: &crate::request::Item,
         i: usize,
     ) {
-        let Some(address) = &item.address else {
-            self.statuses[i] = Some(Status::invalid_argument(&self.domain));
-            return;
+        let address = match &item.address {
+            Some(address) => address,
+            None if method.address.is_some() => {
+                self.statuses[i] = Some(Status::invalid_argument(&self.domain));
+                return;
+            }
+            None if item.checks.is_empty() => return,
+            None => &item.checks[super::action_check(&item.checks)].address,
         };
         if let Err(error) = self.destination(
             catalog,
@@ -1521,21 +1873,34 @@ impl Pending {
     }
 
     fn skip(&self, task: &Task) -> bool {
-        if let Obligation::Destination { item: Some(i), .. } = &task.work {
-            return self.statuses[*i].is_some();
+        if self.verdict.is_refused() {
+            return !improves(&self.verdict, task);
         }
+        if let Some(i) = created_item(task) {
+            return self.statuses[i].is_some();
+        }
+        self.settles(task)
+    }
+
+    /// Whether every requirement that waits for this work is settled.
+    fn settles(&self, task: &Task) -> bool {
         if task.needs.is_empty() {
             return false;
         }
         for need in task.needs.iter() {
-            let Some(i) = need.item else {
-                return false;
-            };
-            if !is_denial(&self.statuses[i]) || need.order < self.failed_at[i] {
+            if !self.is_settled(need) {
                 return false;
             }
         }
         true
+    }
+
+    /// Whether an item is denied already, for a cause that comes before this.
+    fn is_settled(&self, need: &Need) -> bool {
+        let Some(i) = need.item else {
+            return false;
+        };
+        is_denial(&self.statuses[i]) && !self.verdicts[i].yields_to(need.group, need.order)
     }
 
     fn awaiting_policy(&self) -> bool {
@@ -1550,19 +1915,52 @@ impl Pending {
 
     // No validation result may escape while a policy check is outstanding.
     fn preflight(&self) -> Result<(), Status> {
-        if let Some(outer) = self.refuse_after
-            && self.cursor >= outer
-            && let Some(denial) = &self.batch_denial
-        {
+        if let Some(denial) = self.final_refusal() {
+            return Err(denial.clone());
+        }
+        if let Some(denial) = self.deferred_refusal() {
             return Err(denial.clone());
         }
         if self.awaiting_policy() {
             return Ok(());
         }
+        self.validate()
+    }
+
+    /// The operation's own refusal, once nothing is left that could precede it.
+    fn final_refusal(&self) -> Option<&Status> {
+        if self.cursor < self.tasks.len() {
+            return None;
+        }
+        self.verdict.refusal()
+    }
+
+    /// An atomic batch refuses for its items after its outer requirements.
+    fn deferred_refusal(&self) -> Option<&Status> {
+        let Some(outer) = self.refuse_after else {
+            return None;
+        };
+        if self.cursor < outer {
+            return None;
+        }
+        self.batch_denial.as_ref()
+    }
+
+    fn validate(&self) -> Result<(), Status> {
         if self.missing {
             return Err(Status::not_found(&self.domain));
         }
-        if self.partial && every_item_failed(&self.statuses) {
+        if self.partial {
+            return self.validate_items();
+        }
+        if self.invalid {
+            return Err(Status::invalid_argument(&self.domain));
+        }
+        first_failure(&self.statuses)
+    }
+
+    fn validate_items(&self) -> Result<(), Status> {
+        if every_item_failed(&self.statuses) {
             return Err(Status::all_failed(
                 &self.domain,
                 &self.all_failed,
@@ -1571,15 +1969,6 @@ impl Pending {
         }
         if self.invalid {
             return Err(Status::invalid_argument(&self.domain));
-        }
-        if !self.partial {
-            let mut i = 0;
-            while i < self.statuses.len() {
-                if let Some(error) = &self.statuses[i] {
-                    return Err(error.clone());
-                }
-                i += 1;
-            }
         }
         Ok(())
     }
@@ -1597,22 +1986,176 @@ fn addressed_field(method: &Method, check: &Check, checks: &[Check]) -> bool {
     }
 }
 
-fn wildcard_release(
-    method: &Method,
-    item: Option<usize>,
-    check: &Check,
-    checks: &[Check],
-) -> Release {
+/// Where a failure at the target itself belongs. A derived parent is not the
+/// addressed row, so its failure says nothing about that row.
+fn denied_group(check: &Check, addressed: bool) -> u8 {
+    if !addressed {
+        return INDEPENDENT;
+    }
+    if !matches!(check.target, Target::ParentOf(_)) {
+        return MATCHED;
+    }
+    if moved(check) { MATCHED } else { UNDISCLOSED }
+}
+
+fn discloses_absence(server: &Server, auth: &Authority, check: &Check, name: &Name) -> bool {
+    if let Address::Missing(ranges) = check.absent() {
+        return server.may_disclose_zero(auth, check, ranges);
+    }
+    server.may_report_missing(&auth.rules, check, name)
+}
+
+fn is_place(place: &Option<Name>, name: &Name) -> bool {
+    match place {
+        Some(row) => *row == *name,
+        None => false,
+    }
+}
+
+/// The group of a denial that one matched row would give.
+fn matched_group(addressed: bool) -> u8 {
+    if addressed { MATCHED } else { INDEPENDENT }
+}
+
+/// A hidden target is refused outright if no handler can evaluate its grants.
+fn is_unsupported(server: &Server, auth: &Authority, check: &Check, name: &Name) -> bool {
+    check.hidden.is_some()
+        && !super::supported(
+            &auth.rules,
+            &check.permission.key,
+            name,
+            &server.handlers.predicates,
+        )
+}
+
+/// Whether a hidden target has another parent than the name it was given.
+fn moved(check: &Check) -> bool {
+    match (&check.address, &check.hidden) {
+        (Address::Concrete(found), Some(Address::Concrete(written))) => *found != *written,
+        _ => false,
+    }
+}
+
+/// The row the request is about, if the call names one.
+fn addressed_row(target: &Option<Address>, checks: &[Check]) -> Option<Name> {
+    match target {
+        Some(Address::Concrete(name)) => return Some(name.clone()),
+        Some(_) => return None,
+        None => {}
+    }
+    if checks.is_empty() {
+        return None;
+    }
+    let action = &checks[super::action_check(checks)];
+    if let Target::ParentOf(_) = &action.target {
+        return None;
+    }
+    match &action.address {
+        Address::Concrete(name) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// The method's primary permission and the name supplied for it.
+fn primary_denial(domain: &String, method: &Method, checks: &[Check]) -> Status {
+    let key = method.primary_key();
+    for check in checks {
+        if check.permission.key == key {
+            return super::check_denial(domain, check);
+        }
+    }
+    if checks.is_empty() {
+        return Status::denied(domain, &key, "");
+    }
+    super::check_denial(domain, &checks[0])
+}
+
+fn serves_operation(task: &Task) -> bool {
+    for need in task.needs.iter() {
+        if need.item.is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a denial found here could be the one to report.
+fn improves(verdict: &Verdict, task: &Task) -> bool {
+    for need in task.needs.iter() {
+        if need.item.is_none() && verdict.yields_to(need.group, need.order) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_missing(target: &Option<Address>) -> bool {
+    matches!(target, Some(Address::Missing(_)))
+}
+
+/// Whether a missing target is no failure. A flag of a custom method says
+/// nothing on its own. Its requirements do.
+fn allows_missing(method: &Method, plan: &Plan) -> bool {
+    if method.address.is_none() {
+        return super::declares_upsert(&plan.operation);
+    }
+    plan.allow_missing
+        && (method.is_standard(Standard::Update) || method.is_standard(Standard::Delete))
+}
+
+/// Where a row is read, or the number of tasks if none reads it.
+fn first_reading(tasks: &[Task], name: &Name) -> usize {
+    let mut i = 0;
+    while i < tasks.len() {
+        if reads_row(&tasks[i], name) {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The item whose new name this task looks up.
+fn created_item(task: &Task) -> Option<usize> {
+    match &task.work {
+        Obligation::Destination { item, .. } => *item,
+        _ => None,
+    }
+}
+
+fn is_independent(need: &Need) -> bool {
+    !need.addressed && need.group == INDEPENDENT
+}
+
+fn reads_row(task: &Task, name: &Name) -> bool {
+    match &task.work {
+        Obligation::Read(demand) => demand.target == *name,
+        _ => false,
+    }
+}
+
+fn wildcard_release(method: &Method, item: Option<usize>, addressed: bool) -> Release {
     if item.is_none()
         && method.batch.is_none()
         && method.item_filter.is_none()
         && !method.server_streaming
-        && addressed_field(method, check, checks)
+        && addressed
     {
         Release::ResolveRead
     } else {
         Release::CheckOnly
     }
+}
+
+fn first_failure(statuses: &[Option<Status>]) -> Result<(), Status> {
+    let mut i = 0;
+    while i < statuses.len() {
+        if let Some(error) = &statuses[i] {
+            return Err(error.clone());
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 fn every_item_failed(statuses: &[Option<Status>]) -> bool {
@@ -1683,13 +2226,83 @@ fn creation_denial(domain: &String, method: &Method, checks: &[Check]) -> Status
     Status::denied(domain, &primary, "")
 }
 
-fn is_move(source: &Check, destination: &Check) -> bool {
-    source.target.is_resource()
+/// Whether the name a call is about need not hold a resource yet.
+fn creates_named(method: &Method, action: &Check) -> bool {
+    if method.address.is_some() {
+        return method.is_standard(Standard::Create);
+    }
+    action.permission.class == AccessClass::Create && action.target.is_resource()
+}
+
+/// The creation whose destination the host is asked about.
+fn creation_check(catalog: &Catalog, checks: &[Check]) -> Option<usize> {
+    let mut i = 0;
+    while i < checks.len() {
+        if has_destination(catalog, &checks[i]) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether a check is for a creation, of its target or of something that can
+/// be right under it. The service has a permission for creating the resources
+/// of any type, but only a top-level one is under the root, and none of the
+/// service's own type. `ParentOf` is the parent of a name the call supplies,
+/// which an upsert may find taken.
+fn has_destination(catalog: &Catalog, creation: &Check) -> bool {
+    if creation.permission.class != AccessClass::Create
+        || matches!(creation.target, Target::ParentOf(_))
+    {
+        return false;
+    }
+    let Address::Concrete(name) = &creation.address else {
+        return false;
+    };
+    match resource_patterns(catalog, &creation.permission.resource_type) {
+        Some(_) if creation.target.is_resource() => true,
+        Some(patterns) => holds_child(patterns, name),
+        None => false,
+    }
+}
+
+/// Whether one of these patterns has names right under this one.
+fn holds_child(patterns: &[Pattern], name: &Name) -> bool {
+    for pattern in patterns {
+        if pattern.parent().matches(name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the call changes the very name it asks to create.
+fn remakes(action: &Check, creation: &Check) -> bool {
+    creation_release(action, creation) == Release::Relocate
+        && super::same_place(&action.address, &creation.address)
+}
+
+/// How a creation relates to the call's action. Updating or deleting a
+/// resource of the type created moves it. Any other change is to an
+/// independent target, and a call without one only creates.
+fn creation_release(action: &Check, creation: &Check) -> Release {
+    if matches!(
+        action.permission.class,
+        AccessClass::Create | AccessClass::Read
+    ) {
+        return Release::CheckOnly;
+    }
+    if action.target.is_resource()
         && matches!(
-            source.permission.class,
-            AccessClass::Delete | AccessClass::Update
+            action.permission.class,
+            AccessClass::Update | AccessClass::Delete
         )
-        && source.permission.resource_type == destination.permission.resource_type
+        && action.permission.resource_type == creation.permission.resource_type
+    {
+        return Release::Relocate;
+    }
+    Release::Beside
 }
 
 fn served_reads(catalog: &Catalog, ty: &str) -> Vec<Vec<(String, Target)>> {

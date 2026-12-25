@@ -26,7 +26,8 @@ def BatchUpdateResult (p : Pending) (failures : BatchFailures) (out : ApplyResul
 def AppliesFor (p : Pending) (t : Task) (evidence : Evidence) : ApplyResult → Prop :=
   match t.work, evidence with
   | .Read demand, .Row row =>
-    Pick (row.name.path = demand.target.path ∧ row.revision = p.revision) (ObservesRow t row p)
+    Pick (row.name.path = demand.target.path ∧ row.revision = p.revision)
+      (fun out => ∃ q, ObservesRow t row p q ∧ out = (.Ok (),q))
       (· = HostFault p)
   | .HandlerPolicy expected, .Policy name revision allowed
   | .DeploymentPolicy expected, .Policy name revision allowed => PolicyReport p t expected name revision allowed
@@ -63,20 +64,20 @@ private theorem filter_frame {p valid visible rows update q}
   | Ok names => cases eq; exact frame names
   | Err _ => cases eq
 
-theorem AppliesEvidence.frame {p evidence q} (law : AppliesEvidence p evidence (.Ok (),q)) : ResumeFrame p q := by
+theorem AppliesEvidence.answered {p evidence q} (law : AppliesEvidence p evidence (.Ok (),q)) : Answered p q := by
   obtain ⟨t,_,h⟩ := law
   cases work : t.work <;> cases evidence <;> simp only [AppliesFor, work] at h <;>
-    first | (solve | cases h) | exact policy_frame h | exact DestinationUpdate.frame h | skip
+    first | (solve | cases h) | exact (policy_frame h).answered | exact (DestinationUpdate.frame h).answered | skip
   all_goals
     rcases h with ⟨_,h⟩ | ⟨_,h⟩
   all_goals first
     | (solve | cases h)
-    | exact ObservesRow.frame h
-    | exact ResolvesMatches.frame h
-    | exact filter_frame h (fun _ => ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩)
+    | (obtain ⟨_,seen,eq⟩ := h; cases eq; exact seen.frame.answered)
+    | exact ResolvesMatches.answered h
+    | exact (filter_frame h (fun _ => ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩)).answered
     | obtain ⟨r,statuses,batch,eq⟩ := h
       cases eq
-      exact ⟨rfl,rfl,batch.length,rfl,rfl,rfl,rfl,rfl⟩
+      exact ⟨rfl,rfl,batch.length,rfl,rfl,Nat.le_succ _⟩
 
 set_option linter.unusedSimpArgs false in
 theorem apply_evidence {p : Pending} (safe : Resumable p) (evidence : Evidence)
@@ -100,7 +101,7 @@ theorem apply_evidence {p : Pending} (safe : Resumable p) (evidence : Evidence)
     by_cases name : row.name.path = demand.target.path <;> by_cases rev : row.revision = p.revision <;>
       simp [name_ne, name, stringNe, rev, alloc.string.String.deref, alloc.string.String.as_str, Handler.fault] <;>
       first
-      | exact (observe_exact safe atTask work row).same (fun out => by simp [Pick,name,rev])
+      | exact (observe_exact safe atTask row).same (fun out => by simp [Pick,name,rev])
       | exact (ret rfl).same (fun out => by simp [Pick,name,rev,HostFault])
   case FilterParents.Parents key range revision rows =>
     by_cases rev : revision = p.revision <;> simp [rev]

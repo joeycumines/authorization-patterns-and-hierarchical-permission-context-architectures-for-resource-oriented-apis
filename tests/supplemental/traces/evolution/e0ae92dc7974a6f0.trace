@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+policy::Selector::selects (Selector Any (Class Read)) (descriptor::Key::permission (at (descriptor::Catalog::keys #0) 0)) Permit
+= true
+policy::Ceiling::permits Unrestricted (descriptor::Key::permission (at (descriptor::Catalog::keys #0) 0))
+= true
+policy::Ceiling::read_only Unrestricted
+= false
+policy::Ceiling::validate Unrestricted
+= (Ok unit)
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])
+descriptor::Catalog::capability_diff #0 #0 []
+= (CapabilityDiff [] [])

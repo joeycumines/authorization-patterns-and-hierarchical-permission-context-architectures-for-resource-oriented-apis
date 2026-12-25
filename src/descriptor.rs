@@ -73,7 +73,6 @@ pub enum RegistrationError {
     InvalidExtension,
     InvalidWildcard,
     ConflictingPermission,
-    TooManyMethods,
     TooManyResources,
     TooManyPatterns,
 }
@@ -111,7 +110,6 @@ impl core::fmt::Display for RegistrationError {
             Self::InvalidExtension => "invalid protobuf option extension",
             Self::InvalidWildcard => "wildcard does not name an eligible parent ID",
             Self::ConflictingPermission => "inconsistent definitions of a permission key",
-            Self::TooManyMethods => "too many methods in the API",
             Self::TooManyResources => "too many resource types in the API",
             Self::TooManyPatterns => "resource declares too many name patterns",
         })

@@ -33,10 +33,10 @@ structure BatchSetup where
   partialMode : Bool
 
 namespace BatchSetup
-abbrev Slots := Slice server.Effect × Slice (Option server.Status) × Slice Std.Usize
+abbrev Slots := Slice server.Effect × Slice (Option server.Status) × Slice server.verdict.Verdict
 
 def start (b : BatchSetup) : Slots :=
-  (b.initial.effects,b.initial.statuses,b.initial.failed_at)
+  (b.initial.effects,b.initial.statuses,b.initial.verdicts)
 
 /-- What the batch says when every item fails, as registered. -/
 def failure (b : BatchSetup) : Str :=
@@ -46,7 +46,7 @@ def failure (b : BatchSetup) : Str :=
 
 def frame (b : BatchSetup) (v : Slots) : Pending :=
   {b.initial with
-    effects := v.1,statuses := v.2.1,failed_at := v.2.2,
+    effects := v.1,statuses := v.2.1,verdicts := v.2.2,
     batch_denial := some b.denial,outer := b.initial.tasks.len,«partial» := b.partialMode,
     all_failed := b.failure}
 
@@ -55,10 +55,10 @@ def deferred (b : BatchSetup) (p : Pending) : Pending :=
 
 def pack (p : Pending) :=
   (p.revision,p.subject,p.domain,p.alerts,p.rules,p.predicates,p.errors,p.plan,p.tasks,
-    p.cursor,p.effects,p.statuses,p.failed_at,p.batch_denial,p.outer,p.refuse_after,p.missing,
+    p.cursor,p.effects,p.statuses,p.verdict,p.verdicts,p.batch_denial,p.outer,p.refuse_after,p.missing,
     p.partial,p.all_failed,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
 
-abbrev Cursor := Slice server.Effect × Slice (Option server.Status) × Slice Std.Usize × Std.Usize
+abbrev Cursor := Slice server.Effect × Slice (Option server.Status) × Slice server.verdict.Verdict × Std.Usize
 def cursor (v : Slots) (i : Std.Usize) : Cursor := (v.1,v.2.1,v.2.2,i)
 
 abbrev body (b : BatchSetup) (x : Cursor) :=
@@ -66,10 +66,10 @@ abbrev body (b : BatchSetup) (x : Cursor) :=
   let plan := b.plan
   let m := b.method
   Pending.batch_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors
-    p.plan p.tasks p.cursor b.denial p.tasks.len p.refuse_after p.missing b.partialMode b.failure
+    p.plan p.tasks p.cursor p.verdict b.denial p.tasks.len p.refuse_after p.missing b.partialMode b.failure
     p.invalid p.allow_missing p.kind p.parents p.selected b.server b.authority m.rpc m.input
     m.disposition m.effect m.requirements m.address m.batch m.item_filter m.server_streaming m.writer plan.operation
-    plan.items plan.chosen_id plan.writes plan.blank plan.target plan.parent plan.partial plan.allow_missing
+    plan.items plan.chosen_id plan.writes plan.batch_mask plan.blank plan.target plan.parent plan.partial plan.allow_missing
     plan.validate_only plan.invalid b.key b.denial p.tasks.len b.region x.1 x.2.1 x.2.2.1 x.2.2.2
 
 structure Sized (i : Nat) (v : Slots) : Prop where
@@ -80,7 +80,7 @@ structure Sized (i : Nat) (v : Slots) : Prop where
 def Append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Option server.Status)
     (out : Sum Slots Pending) :=
   ∃ statuses : Slice (Option server.Status), statuses.val = v.2.1.val ++ [st] ∧
-  ∃ order : Slice Std.Usize, order.val = v.2.2.val ++ [core.num.Usize.MAX] ∧
+  ∃ order : Slice server.verdict.Verdict, order.val = v.2.2.val ++ [⟨false,none⟩] ∧
   ∃ e, ItemEffect b.method it e ∧
   ∃ effects : Slice server.Effect, effects.val = v.1.val ++ [e] ∧ out = .inl (effects,statuses,order)
 
@@ -98,11 +98,11 @@ theorem Turn.more {b i it v w j} (step : Turn b i it v (.inl w)) (size : Sized i
   constructor <;> simp [statuses,order,effects,size.effects,size.status,size.order,inc]
 
 theorem Turn.stop {b i it v q cost} (step : Turn b i it v (.inr q)) (size : Sized i.val v)
-    (base : BeforeEffects b.authority cost b.initial) : Framed q := by
+    (base : BeforeEffects b.authority cost b.initial) (small : cost ≤ TaskMax) : Framed q := by
   obtain ⟨_,_,⟨_,eq⟩ | ⟨_,_,_,_,_,_,_,_,_,bad⟩⟩ := step
   · cases eq
     refine ⟨⟨size.order.trans size.status.symm,.inr (size.effects.trans size.status.symm),?_⟩,
-      fun _ => base.outer,base.alerts,base.parents⟩
+      fun _ => base.outer,base.fits small,base.parents⟩
     exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
   cases bad
 
@@ -110,7 +110,8 @@ private theorem append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Op
     (i j : Std.Usize) (inc : j.val = i.val + 1) (size : Sized i.val v) :
     Gives (PassView cursor pack j) (do
       let statuses ← alloc.vec.Vec.push v.2.1 st
-      let order ← alloc.vec.Vec.push v.2.2 core.num.Usize.MAX
+      let fresh ← server.verdict.Verdict.open
+      let order ← alloc.vec.Vec.push v.2.2 fresh
       let e ← server.flow.item_effect b.method it
       let effects ← alloc.vec.Vec.push v.1 e
       let k ← i + (⟨1,by decide⟩ : Std.Usize)
@@ -118,7 +119,7 @@ private theorem append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Op
   have limit := j.bound
   unfold Append
   refine bind_fact (append_result _ _ (by rw [size.status];omega)) (fun _ _ => ?_)
-  refine bind_fact (append_result _ _ (by rw [size.order];omega)) (fun _ _ => ?_)
+  refine known verdict_open (bind_fact (append_result _ _ (by rw [size.order];omega)) (fun _ _ => ?_))
   refine bind_fact (item_effect _ _) (fun _ _ => ?_)
   refine bind_fact (append_result _ _ (by rw [size.effects];omega)) (fun _ _ => ?_)
   exact known (advance_known i j inc) (ret (PassView.more (t := (_,_,_))))

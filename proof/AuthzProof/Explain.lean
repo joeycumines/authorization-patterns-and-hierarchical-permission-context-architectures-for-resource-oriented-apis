@@ -1,0 +1,298 @@
+module
+public import AuthzProof.FlowState
+public import AuthzProof.Verdict
+
+/-! §4.3. The denials of one call. The operation has a verdict of its own, and so has each item of a batch.
+    An item's refusal shows in its slot only in partial mode. An atomic batch never names an item. -/
+@[expose] public section
+open Aeneas.Bounded authz server.flow server.verdict
+open alloc.vec (Vec)
+namespace AuthzProof.Enforcement
+open Grants
+
+abbrev FirstSlot : Std.Usize := ⟨0, by decide⟩
+
+def DeniedSlot (s : Option server.Status) : Prop :=
+  ∃ status message key resource, s = some status ∧ status.failure = .Single (.Denied message key resource)
+
+theorem denied_slot (s : Option server.Status) : Tests (is_denial s) (DeniedSlot s) := by
+  cases s with
+  | none => exact ⟨false, rfl, by simp [DeniedSlot]⟩
+  | some s =>
+    obtain ⟨failure, domain, alerts⟩ := s
+    cases failure with
+    | AllFailed _ _ => exact ⟨false, rfl, by simp [DeniedSlot]⟩
+    | Single refusal =>
+      cases refusal <;> first | exact ⟨true, rfl, by simp [DeniedSlot]⟩ | exact ⟨false, rfl, by simp [DeniedSlot]⟩
+
+def VerdictOf (p : Pending) : Option Std.Usize → Verdict
+  | none => p.verdict
+  | some i => (p.verdicts.val[i.val]?).getD ⟨false, none⟩
+
+/-- In partial mode a refused item shows its denial. -/
+def Shown (p : Pending) (i : Std.Usize) : Pending :=
+  match p.partial, (VerdictOf p (some i)).said with
+  | true, some denial => {p with statuses := p.statuses.set i (some denial)}
+  | _, _ => p
+
+def WithVerdict (p : Pending) (v : Verdict) : Option Std.Usize → Pending
+  | none => {p with verdict := v}
+  | some i => Shown {p with verdicts := p.verdicts.set i v} i
+
+/-- A cause is known. Alone it refuses nothing. -/
+def Explained (p : Pending) (item : Option Std.Usize) (group : Std.U8) (order : Std.Usize) (denial : server.Status) :
+    Pending := WithVerdict p ((VerdictOf p item).with group order denial) item
+
+/-- An atomic batch that refuses an item still finishes the operation's own checks first. -/
+def Deferring (p : Pending) : Option Std.Usize → Pending
+  | none => p
+  | some _ => if p.partial then p else {p with refuse_after := some p.outer}
+
+def RefuseNow (p : Pending) (item : Option Std.Usize) : Pending :=
+  WithVerdict (Deferring p item) {VerdictOf p item with refused := true} item
+
+/-- What a call changes while it explains and refuses. -/
+structure Judged (p q : Pending) : Prop where
+  same : q = {p with
+    verdict := q.verdict, verdicts := q.verdicts, statuses := q.statuses, refuse_after := q.refuse_after}
+  verdicts : q.verdicts.val.length = p.verdicts.val.length
+  statuses : q.statuses.val.length = p.statuses.val.length
+
+theorem Judged.refl (p : Pending) : Judged p p := ⟨rfl, rfl, rfl⟩
+theorem Judged.trans {p q r : Pending} (a : Judged p q) (b : Judged q r) : Judged p r :=
+  ⟨by rw [b.same, a.same], b.verdicts.trans a.verdicts, b.statuses.trans a.statuses⟩
+
+theorem shown_judged (p : Pending) (i : Std.Usize) : Judged p (Shown p i) := by
+  unfold Shown; split
+  · exact ⟨rfl, rfl, by simp⟩
+  · exact .refl p
+
+theorem with_verdict_judged (p : Pending) (v : Verdict) (item : Option Std.Usize) : Judged p (WithVerdict p v item) := by
+  cases item with
+  | none => exact ⟨rfl, rfl, rfl⟩
+  | some i => exact Judged.trans (q := {p with verdicts := p.verdicts.set i v}) ⟨rfl, by simp, rfl⟩ (shown_judged _ i)
+
+theorem explained_judged (p item group order denial) : Judged p (Explained p item group order denial) :=
+  with_verdict_judged ..
+
+theorem refused_judged (p item) : Judged p (RefuseNow p item) := by
+  refine Judged.trans ?_ (with_verdict_judged ..)
+  cases item with
+  | none => exact .refl p
+  | some i => unfold Deferring; dsimp only; split <;> exact ⟨rfl, rfl, rfl⟩
+
+/-- An item has a verdict and a status in its own slot. -/
+structure Placed (p : Pending) (item : Option Std.Usize) : Prop where
+  verdict : InSlot p.verdicts.val.length item
+  status : InSlot p.statuses.val.length item
+
+theorem Judged.placed {p q item} (h : Judged p q) (at_ : Placed p item) : Placed q item :=
+  ⟨h.verdicts ▸ at_.verdict, h.statuses ▸ at_.status⟩
+
+theorem Aligned.placed {p item} (h : Aligned p) (slot : InSlot p.statuses.val.length item) : Placed p item :=
+  ⟨h.order ▸ slot, slot⟩
+
+private theorem publish {p : Pending} {i : Std.Usize} (at_ : Placed p (some i)) :
+    Pending.publish p i = .ok (Shown p i) := by
+  have ltV := at_.verdict i rfl
+  have ltS := at_.status i rfl
+  unfold Pending.publish Shown VerdictOf
+  cases p.partial with
+  | false => rfl
+  | true =>
+    simp only [ite_true, Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.verdicts i ltV, bind_ok,
+      verdict_refusal, List.getElem?_eq_getElem ltV, Option.getD_some]
+    cases p.verdicts.val[i.val].said <;>
+      simp [Handler.statusClone, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i ltS]
+
+theorem explain {p : Pending} {item} (at_ : Placed p item) (group : Std.U8) (order : Std.Usize) (denial : server.Status) :
+    Pending.explain p item group order denial = .ok (Explained p item group order denial) := by
+  cases item with
+  | none => simp [Pending.explain, verdict_add, Explained, WithVerdict, VerdictOf]
+  | some i =>
+    have lt := at_.verdict i rfl
+    simp only [Pending.explain, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.verdicts i lt,
+      bind_ok, verdict_add, Explained, WithVerdict, VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some]
+    exact publish ⟨fun j h => by simpa using at_.verdict j h, at_.status⟩
+
+theorem explain_if {p : Pending} {item} (at_ : Placed p item) (applies : Bool) (group : Std.U8) (order : Std.Usize)
+    (denial : server.Status) : Pending.explain_if p applies item group order denial =
+      .ok (if applies then Explained p item group order denial else p) := by
+  cases applies
+  · rfl
+  · exact explain at_ ..
+
+theorem refuse {p : Pending} {item} (at_ : Placed p item) : Pending.refuse p item = .ok (RefuseNow p item) := by
+  cases item with
+  | none => simp [Pending.refuse, verdict_refuse, RefuseNow, Deferring, WithVerdict, VerdictOf]
+  | some i =>
+    have lt := at_.verdict i rfl
+    simp only [Pending.refuse, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.verdicts i lt,
+      bind_ok, verdict_refuse, RefuseNow, Deferring, WithVerdict, VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some]
+    cases part : p.partial <;> simp only [part, Bool.false_eq_true, ite_false, ite_true] <;>
+      exact publish ⟨fun j h => by simpa using at_.verdict j h, at_.status⟩
+
+theorem undisclosed {p : Pending} {item} (at_ : Placed p item) :
+    Tests (Pending.is_undisclosed p item) (Undisclosed (VerdictOf p item)) := by
+  cases item with
+  | none => exact is_undisclosed _
+  | some i =>
+    have lt := at_.verdict i rfl
+    simp only [Pending.is_undisclosed, Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.verdicts i lt, bind_ok,
+      VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some]
+    exact is_undisclosed _
+
+/-! ## An absent row -/
+
+/-- An item's own denial outlives a later absence. -/
+def AbsentItem (p : Pending) (i : Std.Usize) (q : Pending) : Prop :=
+  Gives.Pick (DeniedSlot (p.statuses.val[i.val]?.join)) (· = p)
+    (· = {p with statuses := p.statuses.set i (some (Handler.absent p.domain))}) q
+
+/-- A delete that allows a missing resource has nothing to do. Any other call reports the absence, once every
+    independent check has passed. -/
+def AbsentCall (p : Pending) (addressed : Bool) : Pending → Prop :=
+  Gives.Pick (addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧ p.effects.val.length = 1)
+    (· = {p with effects := p.effects.set FirstSlot .NoChange}) (· = {p with missing := true})
+
+def AbsentAt (p : Pending) (addressed : Bool) : Option Std.Usize → Pending → Prop
+  | some i => AbsentItem p i
+  | none => AbsentCall p addressed
+
+/-- **An absence is one fact.** If any requirement on the addressed row keeps it from the caller, no other
+    requirement discloses it. -/
+def Loses (p : Pending) (item : Option Std.Usize) (addressed : Bool) : Pending → Prop :=
+  Gives.Pick (addressed = true ∧ Undisclosed (VerdictOf p item)) (· = RefuseNow p item)
+    (AbsentAt p addressed item)
+
+private theorem record_item {p : Pending} {i : Std.Usize} (lt : i.val < p.statuses.val.length) :
+    Gives Eq (do
+      let s ← alloc.string.String.deref p.domain
+      let s1 ← server.Status.not_found s
+      let v ← server.flow.record_item p.statuses i s1
+      Result.ok {p with statuses := v}) (AbsentItem p i) := by
+  have missing : server.Status.not_found p.domain = .ok (Handler.absent p.domain) := Handler.missing p.domain
+  simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, missing, server.flow.record_item,
+    Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.statuses i lt]
+  obtain ⟨b, test, means⟩ := denied_slot p.statuses.val[i.val]
+  cases cell : p.statuses.val[i.val] with
+  | none =>
+    simp only [Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i lt, bind_ok]
+    exact (Gives.ret rfl).same fun out => by simp [AbsentItem, Gives.Pick, DeniedSlot, List.getElem?_eq_getElem lt, cell]
+  | some s =>
+    rw [cell] at test means
+    have code : (do let c ← server.Status.code s; server.Code.Insts.CoreCmpPartialEqCode.eq c .PermissionDenied) = .ok b := by
+      rw [← test]
+      obtain ⟨failure, _, _⟩ := s
+      cases failure with
+      | AllFailed _ _ => rfl
+      | Single refusal => cases refusal <;> rfl
+    simp only [← bind_assoc, code, bind_ok, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i lt]
+    cases b <;> simp only [Bool.false_eq_true, ite_false, ite_true, bind_ok] <;>
+      exact (Gives.ret rfl).same fun out => by simp [AbsentItem, Gives.Pick, List.getElem?_eq_getElem lt, cell, ← means]
+
+theorem delete_test (k : server.ReadKind) :
+    Tests (server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq k .Delete) (k = .Delete) := by
+  cases k <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨false, rfl, by simp⟩
+
+theorem lose {p : Pending} {item} (at_ : Placed p item) (addressed : Bool) :
+    Gives Eq (Pending.lose p item addressed) (Loses p item addressed) := by
+  obtain ⟨u, test, means⟩ := undisclosed at_
+  obtain ⟨d, isDelete, deleting⟩ := delete_test p.kind
+  have rest (applies : Bool) (h : applies = true → u = false) : ∀ {x : Result Pending}, (addressed = applies) →
+      Gives Eq x (AbsentAt p addressed item) →
+      Gives Eq x (Loses p item addressed) := by
+    intro x same law
+    refine law.same fun out => ?_
+    have no : ¬ (addressed = true ∧ Undisclosed (VerdictOf p item)) := by
+      rintro ⟨yes, hidden⟩
+      have := h (same ▸ yes)
+      rw [means.mpr hidden] at this; cases this
+    simp [Loses, Gives.Pick, no]
+  have call (x : Bool) (is : addressed = x) : Gives Eq (if x then (do
+        let b ← server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq p.kind .Delete
+        if b then
+          if p.allow_missing then
+            let i := Vec.len p.effects
+            if i = (⟨1, by decide⟩ : Std.Usize) then do
+              let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) p.effects ⟨0, by decide⟩
+              Result.ok {p with effects := back .NoChange}
+            else Result.ok {p with missing := true}
+          else Result.ok {p with missing := true}
+        else Result.ok {p with missing := true})
+      else Result.ok {p with missing := true}) (AbsentCall p addressed) := by
+    subst is
+    by_cases one : p.effects.val.length = 1
+    · have eq : Vec.len p.effects = (⟨1, by decide⟩ : Std.Usize) := UScalar.val_inj (by simpa)
+      have lt : FirstSlot.val < p.effects.val.length := by simp [one]
+      cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
+        simp only [isDelete, bind_ok, eq, ite_true, ite_false, Bool.false_eq_true, Vec.index_mut_usize_eq, Vec.deref_eq,
+          Slice.index_mut_usize_of_lt p.effects FirstSlot lt] <;>
+        exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, ← deleting, one, allow]
+    · have ne : Vec.len p.effects ≠ (⟨1, by decide⟩ : Std.Usize) := fun h => one (by simpa using congrArg UScalar.val h)
+      cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
+        simp only [isDelete, bind_ok, ne, ite_true, ite_false, Bool.false_eq_true] <;>
+        exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, one, allow]
+  unfold Pending.lose
+  cases addressed with
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
+    refine rest false (by simp) rfl ?_
+    cases item with
+    | none => simpa [AbsentAt] using call false rfl
+    | some i => exact record_item (at_.status i rfl)
+  | true =>
+    simp only [ite_true, test, bind_ok]
+    cases u with
+    | true =>
+      rw [ite_eq_left rfl, refuse at_]
+      exact (Gives.ret rfl).same fun out => by simp [Loses, Gives.Pick, means.mp rfl]
+    | false =>
+      simp only [Bool.false_eq_true, ite_false]
+      refine rest true (fun _ => rfl) rfl ?_
+      cases item with
+      | none => simpa [AbsentAt] using call true rfl
+      | some i => exact record_item (at_.status i rfl)
+
+/-! ## Giving up on a demand -/
+
+/-- Some requirement of this task is the operation's own, not an item's. -/
+def ServesOperation (t : Task) : Prop := ∃ n ∈ t.needs.val, n.item = none
+
+/-- What a host that cannot meet the demand reports: the operation's first cause so far if the demand serves the
+    operation, else the demand's own denial. -/
+def GivenUp (p : Pending) (t : Task) : server.Status → Prop :=
+  Gives.Pick (ServesOperation t ∧ p.verdict.reason ≠ none)
+    (fun status => ∃ d, p.verdict.reason = some d ∧ status = {d with alerts := p.alerts})
+    (· = {t.denial with alerts := p.alerts})
+
+theorem serves_operation (t : Task) : Tests (server.flow.serves_operation t) (ServesOperation t) := by
+  unfold server.flow.serves_operation
+  simp only [Vec.deref_eq, core.slice.Slice.iter, bind_ok]
+  refine Scan.any (fun it => serves_operation_loop.body it) (fun n : Need => n.item = none) rfl (fun n xs => ?_) t.needs.val
+  cases h : n.item <;> simp [serves_operation_loop.body, core.slice.iter.IteratorSliceIter.next_cons, h,
+    core.option.Option.is_none]
+
+theorem deny {p : Pending} {t : Task} (at_ : p.tasks.val[p.cursor.val]? = some t) :
+    Gives Eq (Pending.deny p) (GivenUp p t) := by
+  obtain ⟨b, run, serves⟩ := serves_operation t
+  simp only [Pending.deny, SchemaRules.index_known at_, bind_ok, verdict_cause]
+  unfold GivenUp
+  cases h : p.verdict.reason with
+  | none =>
+    simp only [Handler.statusClone, bind_ok]
+    exact (Gives.ret rfl).same (fun out => by simp [Gives.Pick])
+  | some d =>
+    cases b
+    · have no : ¬ ServesOperation t := fun h => Bool.false_ne_true (serves.mpr h)
+      simp only [run, bind_ok, Bool.false_eq_true, ite_false, Handler.statusClone]
+      exact (Gives.ret rfl).same (fun out => by simp [Gives.Pick, no])
+    · have yes := serves.mp rfl
+      simp only [run, bind_ok, ite_true, Handler.statusClone]
+      exact (Gives.ret rfl).same (fun out => by simp [Gives.Pick, yes])
+
+#print axioms deny
+#print axioms explain
+#print axioms refuse
+#print axioms lose
+end AuthzProof.Enforcement

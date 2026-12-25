@@ -1,0 +1,6 @@
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.Missing"
+= (Err MissingService)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "" Multi
+= (Err EmptySession)

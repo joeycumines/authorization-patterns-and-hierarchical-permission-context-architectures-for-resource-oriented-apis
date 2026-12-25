@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

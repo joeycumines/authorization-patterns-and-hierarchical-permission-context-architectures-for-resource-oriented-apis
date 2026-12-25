@@ -1,0 +1,2 @@
+domain::PatternError::Debug::fmt InvalidSegment []
+= (pair (Ok unit) ["InvalidSegment"])
