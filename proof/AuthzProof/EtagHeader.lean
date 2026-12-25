@@ -16,7 +16,7 @@ theorem issued_passes_gateway {c : descriptor.Catalog} (facts : SchemaRules.Cata
   obtain ⟨out,run,eq,_⟩ := quoted c (writer_indices facts fits) (StorageCost.fits fits)
   obtain ⟨b,check,iff⟩ := Transcoding.header_value out.bytes
   refine ⟨out,run,check.trans (congrArg _ (iff.mpr fun x mem => ?_))⟩
-  rw [eq,etagSpec] at mem
+  rw [eq,CatalogExtraLaws.etagSpec] at mem
   have := CatalogExtraLaws.escapeBytes_one_value _ x mem
   exact ⟨by omega,by omega,by omega,this.2⟩
 

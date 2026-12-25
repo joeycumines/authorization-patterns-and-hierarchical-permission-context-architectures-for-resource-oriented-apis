@@ -25,11 +25,23 @@ def Collision (m : request.Message) (d : descriptor.Method) (batch : descriptor.
 
 private theorem concrete_eq (a b : request.Item) :
     ∃ hit, (match a.address with
-      | some (.Concrete x) =>
+      | none => Result.ok false
+      | some x =>
         match b.address with
-        | some (.Concrete y) => name.Name.Insts.CoreCmpPartialEqName.eq x y
-        | _ => .ok false
-      | _ => .ok false) = .ok hit ∧ (hit = true ↔ SameConcrete a b) := by
+        | none => Result.ok false
+        | some y =>
+          match x with
+          | .Unbound => Result.ok false
+          | .Concrete x =>
+            match y with
+            | .Unbound => Result.ok false
+            | .Concrete y => name.Name.Insts.CoreCmpPartialEqName.eq x y
+            | .Wildcard _ => Result.ok false
+            | .Missing _ => Result.ok false
+            | .Unknown => Result.ok false
+          | .Wildcard _ => Result.ok false
+          | .Missing _ => Result.ok false
+          | .Unknown => Result.ok false) = .ok hit ∧ (hit = true ↔ SameConcrete a b) := by
   rcases left : a.address with _ | (_ | x | _ | _ | _) <;>
     rcases right : b.address with _ | (_ | y | _ | _ | _) <;>
     first
@@ -69,9 +81,9 @@ theorem same_resource (m : request.Message) (d : descriptor.Method) (batch : des
   have shared : SharedId m batch i j ↔ a.chosen_id = b.chosen_id ∧ a.chosen_id.bytes.val ≠ [] := by
     constructor
     · rintro ⟨id, hl, hr, some_id⟩
-      cases Gives.unique (chosen i) hl (ids i a left)
-      cases Gives.unique (chosen j) hr (ids j b right)
-      exact ⟨by assumption, some_id⟩
+      have first := Gives.unique (chosen i) hl (ids i a left)
+      have second := Gives.unique (chosen j) hr (ids j b right)
+      exact ⟨first.symm.trans second, first ▸ some_id⟩
     · exact fun ⟨same, some_id⟩ => ⟨a.chosen_id, ids i a left, same ▸ ids j b right, some_id⟩
   obtain ⟨mode, _, test, rfl, exactMode⟩ := standard d .BatchCreate
   have create := (exactMode mode).mpr rfl
@@ -80,16 +92,11 @@ theorem same_resource (m : request.Message) (d : descriptor.Method) (batch : des
       (means : b₁ = true ↔ Collision m d batch items i j) :
       Gives Eq (request.same_resource d a b) (fun yes => yes = true ↔ Collision m d batch items i j) :=
     ⟨b₁, b₁, run, rfl, fun b => ⟨fun h => Bool.eq_iff_iff.mpr (h.trans means.symm), fun h => h.symm ▸ means⟩⟩
-  have compared (run : request.same_resource d a b = (match a.address with
-      | some (.Concrete x) =>
-        match b.address with
-        | some (.Concrete y) => name.Name.Insts.CoreCmpPartialEqName.eq x y
-        | _ => .ok false
-      | _ => .ok false)) : request.same_resource d a b = .ok hit := run.trans matchRun
   cases mode
   · have no := mt create.mpr Bool.false_ne_true
-    refine pack hit (compared ?_) (by rw [collision]; simp [matchRule, no])
+    refine pack hit ?_ (by rw [collision]; simp [matchRule, no])
     simp only [request.same_resource, test, bind_ok, Bool.false_eq_true, ite_false]
+    exact matchRun
   · have yes := create.mp rfl
     have eqTest : alloc.string.PartialEqString.eq a.chosen_id b.chosen_id =
         .ok (decide (a.chosen_id = b.chosen_id)) := textEquality _ _
@@ -97,10 +104,11 @@ theorem same_resource (m : request.Message) (d : descriptor.Method) (batch : des
     · refine pack false ?_ (by rw [collision, shared]; simp [yes, noId])
       simp [request.same_resource, test, textIsEmpty, noId]
     · by_cases same : a.chosen_id = b.chosen_id
-      · refine pack hit (compared ?_) (by rw [collision, matchRule, shared]; simp [yes, same, same ▸ noId])
+      · refine pack hit ?_ (by rw [collision, matchRule, shared]; simp [yes, same, same ▸ noId])
         simp only [request.same_resource, test, bind_ok, ite_true, textIsEmpty,
           decide_eq_false_iff_not.mpr noId, Bool.false_eq_true, ite_false, Primitives.trait_ne_exact,
           eqTest, decide_eq_true same, Bool.not_true]
+        exact matchRun
       · refine pack false ?_ (by rw [collision, shared]; simp [yes, same])
         simp [request.same_resource, test, textIsEmpty, noId, Primitives.trait_ne_exact, eqTest, same]
 
@@ -139,8 +147,8 @@ theorem duplicate (m : request.Message) (d : descriptor.Method) (batch : descrip
       unfold request.is_duplicate_loop.body
       mvcgen [known]
       all_goals try solve | exact lt (by assumption) | (have := lt (by assumption); omega)
-      · rename_i _ more different hit yes law
-        exact ⟨fun _ => ⟨k, lt more, bne_iff_ne.mp different, law.mp yes⟩, fun _ => trivial⟩
+      · rename_i more different _ first _ second _ yes law
+        exact ⟨fun _ => ⟨k, lt more, bne_iff_ne.mp different, (law k first second).mp yes⟩, fun _ => trivial⟩
       all_goals first
         | (rename UScalar.val _ = k.val + 1 => inc
            have room := lt ‹_›
@@ -149,7 +157,8 @@ theorem duplicate (m : request.Message) (d : descriptor.Method) (batch : descrip
            · cases UScalar.val_inj eq
              exact (by
                first
-               | exact ‹¬ _ = true› ((‹_ = true ↔ Collision m d batch items.val i k›).mpr same)
+               | (rename ∀ _, _ → _ → _ => law
+                  exact ‹¬ _ = true› ((law k (by assumption) (by assumption)).mpr same))
                | exact ‹¬ (k != i) = true› (bne_iff_ne.mpr ne))
            · exact hk.2 j (by omega) ne same)
         | (have stopped : ¬ k < items.len := by assumption

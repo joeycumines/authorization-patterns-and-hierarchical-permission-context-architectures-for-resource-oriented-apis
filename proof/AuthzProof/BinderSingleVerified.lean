@@ -127,6 +127,9 @@ theorem bind_single_exact {c : descriptor.Catalog} (facts : SchemaRules.CatalogF
   have := facts.indexed
   PlanLaw.bind_exact facts live d mem call aliases json _ jsonExact jsonTree
     (fun small m read => single_verified_plan live mem small single paths unconditional m read aliases targets)
+    (fun _ reads _ made =>
+      have input := single_verified_input live mem (PlanLaw.body_readable jsonTree reads) made
+      ⟨input.target, input.itemTargets⟩)
 
 theorem bind_single_input {c : descriptor.Catalog} [NameTables.Indexed c.schema] (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val) {call aliases json plan}
@@ -178,9 +181,19 @@ private def listCatalog : descriptor.Catalog :=
 
 private def expectedValidation : request.Plan :=
   let check : request.Check :=
-    ⟨listPermission, .Root, pb%"widgets.list", pb%"", false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩⟩
-  ⟨⟨[check], by change 1 < UScalarTy.Usize.size; decide⟩, ⟨[], by decide⟩, pb%"", ⟨[], by decide⟩,
-    none, none, none, false, false, true, false⟩
+    ⟨listPermission, .Root, pb%"widgets.list", pb%"", false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩, none⟩
+  { operation := ⟨[check], by change 1 < UScalarTy.Usize.size; decide⟩
+    items := ⟨[], by decide⟩
+    chosen_id := pb%""
+    writes := ⟨[], by decide⟩
+    batch_mask := none
+    blank := none
+    target := none
+    parent := none
+    «partial» := false
+    allow_missing := false
+    validate_only := true
+    invalid := false }
 
 -- Field 1 holds the boolean validate_only. The plan still asks for widgets.list.
 private theorem validates_reduce :

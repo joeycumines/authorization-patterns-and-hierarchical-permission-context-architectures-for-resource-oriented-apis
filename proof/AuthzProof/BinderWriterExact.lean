@@ -297,9 +297,10 @@ theorem GuardStepOf.unique {w i upsert g supplied aliases before a b}
   have bind_unique : ∀ bd c1 c2,
       BindsName AddressRead bd g supplied aliases c1 →
       BindsName AddressRead bd g supplied aliases c2 → c1 = c2 := by
-    rintro bd c1 c2 ⟨s1, hs1, a1, ha1, rfl⟩ ⟨s2, hs2, a2, ha2, rfl⟩
+    rintro bd c1 c2 ⟨s1, hs1, a1, ha1, h1, hh1, rfl⟩ ⟨s2, hs2, a2, ha2, h2, hh2, rfl⟩
     cases RequestAddress.ResolvedName.unique hs1 hs2
     cases PlanAddress.Targeted.unique ha1 ha2
+    cases hh1.unique hh2
     rfl
   obtain ⟨ca, ma, hca, hma, hra⟩ := h
   obtain ⟨cb, mb, hcb, hmb, hrb⟩ := j
@@ -1732,7 +1733,7 @@ theorem apply_writer_exact
         alloc.vec.Vec request.WriteSelection × Bool × Std.Usize) =>
       request.apply_writer_loop.body m d.rpc d.input d.disposition d.effect d.requirements
         d.address d.batch d.item_filter d.server_streaming (some w) aliases
-        count w.binding.per_item s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2
+        count w.binding.per_item batch s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2
     have hd_eta : (⟨d.rpc, d.input, d.disposition, d.effect, d.requirements,
         d.address, d.batch, d.item_filter, d.server_streaming, some w⟩ : descriptor.Method) = d := by
       rw [← hw]
@@ -1867,7 +1868,7 @@ theorem apply_writer_exact
       simp only [LoopBound.steps]; have := count.bound; omega
     have call : request.apply_writer_loop m d.rpc d.input d.disposition d.effect d.requirements
         d.address d.batch d.item_filter d.server_streaming (some w) state.1 state.2
-        (alloc.vec.Vec.new _) aliases count w.binding.per_item false ⟨0, by decide⟩ =
+        (alloc.vec.Vec.new _) aliases count w.binding.per_item batch false ⟨0, by decide⟩ =
         .ok out := hrun.iterate_eq budget
     refine of_total ⟨out, by dsimp only; rw [hc_run, bind_ok, hread, bind_ok]; exact call, count, hcount, hloop⟩ ?_
     rintro a b ⟨ca, hca, hla⟩ ⟨cb, hcb, hlb⟩

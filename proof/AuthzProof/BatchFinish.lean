@@ -82,6 +82,17 @@ theorem add_partial {b : BatchSetup} {q : Pending} (room : q.tasks.val.length+1 
   exact pick (fun _ => known rfl (bind_fact (append_result _ _ room) (fun _ _ => ret rfl)))
     (fun _ => ret rfl)
 
+/-- The step after both calls is written once in each branch. -/
+private theorem destined {α β : Type} (made : Result α) (created : Result Bool) (state : α) (rest : α → Result β)
+    {shapeless : Bool} :
+    (if shapeless then made >>= rest
+      else created >>= fun yes => if yes then made >>= rest else rest state) =
+      (if shapeless then made else created >>= fun yes => if yes then made else .ok state) >>= rest := by
+  cases shapeless
+  · simp only [Bool.false_eq_true,ite_false,bind_assoc]
+    exact congrArg (Bind.bind created) (funext fun yes => by cases yes <;> rfl)
+  · rfl
+
 set_option maxHeartbeats 1400000 in
 theorem finish {b cost} (ready : ReadyForItems b cost)
     {v : Slots} {i : Std.Usize} (last : i.val = b.plan.items.val.length)
@@ -120,7 +131,6 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
           Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room
       dsimp only
       rw [ite_eq_left rfl]
-      extract_lets -underBinder +onlyGivenNames shapeless write
       have places : Gives Eq (if core.option.Option.is_none b.method.address
           then Pending.batch_destinations state b.server.store.catalog b.method b.plan
           else do
@@ -133,12 +143,8 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
         rw [pick_or]
         exact pick_iff (by cases b.method.address <;> simp [core.option.Option.is_none]) (fun _ => dest)
           (fun _ => known check (pick_iff meaning (fun _ => dest) (fun _ => ret rfl)))
-      refine via (y := _ >>= write) ?_ (bind_fact places (fun q made => join q ?_))
-      · dsimp only [shapeless]
-        cases core.option.Option.is_none b.method.address
-        · simp only [Bool.false_eq_true,ite_false,bind_assoc]
-          congr 1;funext created;cases created <;> rfl
-        · rfl
+      refine via (y := _ >>= b.AddPartialCall) ?_ (bind_fact places (fun q made => join q ?_))
+      · exact destined (state.batch_destinations b.server.store.catalog b.method b.plan) _ state b.AddPartialCall
       rcases made with ⟨_,h⟩ | ⟨_,rfl⟩
       · have := (destReady q h).queue.size;omega
       · omega

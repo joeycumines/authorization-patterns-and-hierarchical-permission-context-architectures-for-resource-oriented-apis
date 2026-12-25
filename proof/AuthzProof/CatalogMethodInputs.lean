@@ -931,14 +931,13 @@ private theorem standard_inputs {s svc rpc rs path pkg opts m}
   · cases bad
   obtain ⟨_, _, _, _, here', _, addr⟩ := Identified.at matched
   cases here.symm.trans here'
-  generalize a.operation = op at read
   have hi : input ∈ s.messages.val := by rw [Scan.Lookup] at inputLookup; exact inputLookup.mem
   obtain ⟨hr, plural⟩ := resNames r (List.mem_of_getElem? here)
   obtain ⟨vars, _, ⟨_, read⟩ | ⟨_, bad⟩⟩ := Then.ok read
   case inr => cases bad
   have aPaths : ∀ p, PathOf (WithVariables a vars).binding p → Utf8Valid p.bytes.val :=
     fun p hp => address_paths cols hi hr addr p (pathOf_withVariables.mp hp)
-  have finish (reqsRead : StandardRequirements (LayoutOf s svc rpc rs) s rpc path input output r op
+  have finish (reqsRead : StandardRequirements (LayoutOf s svc rpc rs) s rpc path input output r a.operation
       (WithVariables a vars) vars (.Ok m)) : MethodPaths m ∧ MethodNamed m := by
     obtain ⟨key, own, reqsRead⟩ := reqsRead
     obtain ⟨extra, up, reqs, reqsEq, reqsRead⟩ := Then.ok reqsRead
@@ -995,7 +994,7 @@ private theorem standard_inputs {s svc rpc rs path pkg opts m}
       | some w =>
         have ⟨wp, wn, guards⟩ := shape_writer_ok cols names plural hi aPaths hw
         exact ⟨fun _ e => by cases e; exact wp, fun _ e => by cases e; exact wn, guards⟩
-    let base := StandardBase rpc path op (WithVariables a vars) reqs writer
+    let base := StandardBase rpc path a.operation (WithVariables a vars) reqs writer
     have basePaths : MethodPaths base :=
       ⟨fun r m => ⟨(reqsOk r m).1, (reqsOk r m).2.1⟩, fun _ e => by cases e; exact aPaths, by simp [base, StandardBase], writerOk.1,
         checks_spoken (fun r m => (reqsOk r m).2.2) writerOk.2.2⟩

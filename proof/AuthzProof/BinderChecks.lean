@@ -57,20 +57,15 @@ theorem bind_one (resolve : NameRead) (m : request.Message) (b : descriptor.Bind
   have real := canonical source seen
   obtain ⟨address, projected, meaning, _⟩ := PlanAddress.target_address_exact b source.address real.1
   obtain ⟨hidden, turned, unmet, _⟩ := RequestAddress.absent_target_exact b real.2
-  have rest : ∀ {f : Option request.Address → Result request.Check}, (match source.hidden with
-      | none => f none
-      | some absent => do
-        let a ← request.target_address b absent
-        f (some a)) = f hidden := by
-    intro f
-    cases h : source.hidden with
+  simp only [projected, bind_ok, permission_clone, target_clone, textClone]
+  refine Enforcement.via (y := .ok ⟨p, b.target, p.key, text, source.indirect, address, hidden⟩) ?_ ?_
+  · cases h : source.hidden with
     | none => rw [h] at turned; cases turned; rfl
     | some absent =>
       rw [h] at turned
       obtain ⟨a, run, _⟩ := PlanAddress.target_address_exact b absent (real.2 absent h)
       simp only [run, bind_ok] at turned ⊢
       cases turned; rfl
-  simp only [projected, bind_ok, permission_clone, target_clone, textClone]
   refine (ret rfl).same fun out => ?_
   constructor
   · rintro ⟨want, aimed, absent, kept, rfl⟩

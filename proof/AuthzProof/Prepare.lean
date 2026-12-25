@@ -21,7 +21,7 @@ theorem aim {s : server.Server} {a : server.Authority} {m : descriptor.Method} {
     obtain ⟨d,run,means⟩ := delete_kind p.kind
     cases allow : p.allow_missing <;> cases d <;>
       simp only [ite_true,ite_false,Bool.false_eq_true,run,bind_ok,base.push] <;>
-      exact (ret rfl).same (by simp [Pick,allow,← means])
+      exact (ret rfl).same (by simp [Pick,allow,← means,Sole])
   refine known among (pick_iff isAmong (fun _ => known (base.push _) (ret rfl)) (fun _ => ?_))
   refine known many (pick_iff isMany (fun _ => ?_) (fun no => ?_))
   · exact bind_fact (batch s (inputs.batch base)) (fun _ _ => ret rfl)
@@ -44,10 +44,15 @@ theorem prepare (s : server.Server) (a : server.Authority) (m : descriptor.Metho
   refine known (server_domain _) (bind_fact (kind _ _) (fun k _ => ?_))
   refine known (start _ _ _ _) (bind_fact (test_result (is_malformed plan)) (fun invalid _ => ?_))
   obtain ⟨mode,run,meaning⟩ := is_batch m plan
-  refine known run (bind_fact (test_result (idempotent m plan meaning)) (fun allow _ => ?_))
-  have unnamed : (if mode then Result.ok false else alloc.vec.Vec.is_empty plan.operation) =
-      .ok (!mode && decide (plan.operation.val = [])) := by cases mode <;> simp [empty]
-  refine known unnamed (pick_iff (by rw [← meaning];cases mode <;> simp) (fun _ => ?_) (fun some => ?_))
+  refine known run ?_
+  extract_lets -underBinder +onlyGivenNames next
+  refine via (y := _ >>= next) (by cases mode <;> rfl) (bind_fact (test_result (idempotent m plan meaning)) (fun allow _ => ?_))
+  dsimp -zeta -zetaHave only [next]
+  extract_lets -underBinder +onlyGivenNames named
+  have unnamed : (if mode then named false else do
+      let none' ← alloc.vec.Vec.is_empty plan.operation
+      named none') = named (!mode && decide (plan.operation.val = [])) := by cases mode <;> simp [empty]
+  refine via unnamed (pick_iff (by rw [← meaning];cases mode <;> simp) (fun _ => ?_) (fun some => ?_))
   · exact known rfl (bind_fact (primary m) (fun key chosen => known rfl
       (refused _ _ (inputs.size key chosen))))
   have populated : ¬ IsBatch m plan → plan.operation.val ≠ [] := fun no nil => some ⟨no,nil⟩

@@ -45,9 +45,8 @@ theorem Named.live {a domain work reply} (h : Named a domain work reply) (fit : 
     (named : ∃ id, work = .HandlerPolicy id ∨ work = .DeploymentPolicy id) : LiveReply reply := by
   obtain ⟨status,_,rfl⟩ := h
   simp only [LiveReply,PolicyWork,LiveStep]
-  refine ⟨⟨rfl,.inl rfl,?_⟩,Nat.zero_lt_succ _,
-    fun _ _ _ _ _ _ => Nat.zero_lt_succ _,fun _ _ _ _ _ _ _ => Nat.zero_lt_succ _,
-    fun _ _ _ _ _ => fit.alerts⟩
+  refine ⟨⟨rfl,.inl rfl,?_⟩,Nat.zero_lt_succ _,fun _ _ _ _ _ _ => Nat.zero_lt_succ _,
+    Nat.lt_of_le_of_lt (Nat.add_le_add_right fit.alerts 1) (by decide)⟩
   simp only [List.mem_singleton,forall_eq]
   obtain ⟨_,rfl | rfl⟩ := named <;> exact ⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩
 
