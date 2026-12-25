@@ -43,16 +43,18 @@ cargo test --locked --offline --test supplemental
   traces and the limits.
 
 The `fuzz/` crate compiles the same `trace/` files. It guides the worlds by the
-coverage of the Rust code, and compares what it keeps with the compiled Lean
-translation. Run `gmake fuzz.targets` for the list of worlds.
+coverage of the Rust code, and compares what it keeps with other programs: the
+compiled Lean translation, the reference model in `index.html`, and
+`hack/wire-peer`, which uses protobuf-go and vanguard. Run `gmake fuzz.targets`
+for the list of worlds and `gmake fuzz.peers` for the worlds of each program.
 
 A stored trace records what the crate and its translation agreed on, so never
 edit one by hand. After an intended change of behaviour, review what
 `stored_traces_give_the_same_values` reports, then run `gmake fuzz.promote`.
 It chooses traces from the inputs that fuzzing kept, asks the translation
 about each, and writes none if the two differ. `gmake fuzz.check` requires the
-traces to agree on both sides and to show a list of faults put into a copy of
-the crate. `gmake fuzz.limits` runs the limits on both sides.
+traces to agree with every one of those programs, and to show a list of faults
+put into a copy of the crate. `gmake fuzz.limits` runs the limits on both sides.
 
 ## Fixtures and dependencies
 

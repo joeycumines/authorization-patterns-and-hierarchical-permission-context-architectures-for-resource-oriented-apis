@@ -5,8 +5,8 @@
 # `check`: the Rust build/lint/tests, protobuf and AIP checks, Playwright spec
 # checks and the Lean proof build. Run `gmake proof.checks` for direct kernel
 # reductions, `gmake fuzz.check` to run the crate against its compiled
-# translation, `gmake release` for all of it and `gmake extract` for a fresh
-# translation.
+# translation and the other implementations, `gmake release` for all of it and
+# `gmake extract` for a fresh translation.
 #
 # Adopters need only Rust; the Makefile keeps the proof toolchain separate.
 # Machine-local overrides belong in config.mk (gitignored); durable project
@@ -42,7 +42,7 @@ include $(PROJECT_ROOT)/make/fuzz.mk
 ##@ Project Targets
 
 .PHONY: all check release adopter fmt lint clean mostlyclean distclean
-all: proto-lint spec-check ## Build, lint and test Rust plus schema/AIP and spec checks.
+all: go.all proto-lint spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
 check: all proof ## Complete uninstalled verification, including the Lake proof build.
 release: check toolchain.test proof.checks fuzz.limits fuzz.check ## Run all checks plus backend tests, closed kernel-reduction checks and the comparison with the compiled translation.
 adopter: bin-run.tests.adopter ## Build and run the outside adopter example.

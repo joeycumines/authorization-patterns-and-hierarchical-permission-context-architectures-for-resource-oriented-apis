@@ -21,6 +21,10 @@
 # offers, and a client's snapshots. Where the two differ, the specification
 # says which is wrong.
 #
+# The `go` peer is hack/wire-peer. It reads and writes the same messages with
+# protobuf-go and calls the same routes with vanguard, which know nothing of
+# this crate. Each difference it allows names the document that permits it.
+#
 # To add a target, add its world and its file. To add an engine, add a feature
 # of its name to fuzz/Cargo.toml, its name to FUZZ_ENGINES, and here or in
 # project.mk, where $(1) is the target:
@@ -36,7 +40,8 @@
 #   FUZZ_PEER_CMD.<name>      a command that reads a call on one line and the
 #                             crate's value on the next, and answers each call
 #                             with `= value` or `! reason`. `_` stands for a
-#                             part that the peer has no answer for
+#                             part that the peer has no answer for, and `reset`
+#                             on a line starts a new trace
 #   FUZZ_PEER_DEPS.<name>     the files to build before it runs
 #   FUZZ_PEER_WORLDS.<name>   the targets it implements, by default all
 #
@@ -97,7 +102,7 @@ FUZZ_ARGS ?=
 # Inputs that the search for seeds tries, which is the same search each time.
 FUZZ_SEEDS ?= 100000
 
-FUZZ_PEERS ?= lean spec
+FUZZ_PEERS ?= lean spec go
 # The input that fuzz.shrink works on, and the peer it differs on, if any.
 FUZZ_INPUT ?=
 FUZZ_PEER ?=
@@ -117,12 +122,17 @@ FUZZ_PEER_DEPS.lean ?= $(PROOF_REPLAY)
 FUZZ_PEER_CMD.spec ?= $(NODE) "$(SPEC_DIR)/peer.mjs" "$(INDEX_HTML)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.spec ?= $(INDEX_HTML) $(wildcard $(SPEC_DIR)/*.mjs)
 FUZZ_PEER_WORLDS.spec ?= catalog client enforcement evolution publication rollout
+FUZZ_PEER_CMD.go ?= "$(_fuzz_wire_peer)" "$(BUF_DESCRIPTOR_SET)" "$(PROJECT_ROOT)/tests/fixtures"
+FUZZ_PEER_DEPS.go ?= $(_fuzz_wire_peer) buf.descriptor-set
+FUZZ_PEER_WORLDS.go ?= context_wire encodings gateway request_binary request_json
 
 # A setting, or its value for one target.
 _fuzz_get = $(or $($(1).$(2)),$($(1)))
 _fuzz_peer_targets = $(or $(FUZZ_PEER_WORLDS.$(1)),$(FUZZ_TARGETS))
 _fuzz_goals = $(addprefix $(1).,$(2))
 _fuzz_tool = $(FUZZ_OUT_DIR)/target/release/authz-fuzz
+_fuzz_wire_dir = $(PROJECT_ROOT)/hack/wire-peer
+_fuzz_wire_peer = $(FUZZ_OUT_DIR)/wire-peer
 _fuzz_libfuzzer = CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/libfuzzer" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) fuzz
 _fuzz_libfuzzer_flags = --fuzz-dir "$(FUZZ_DIR)" --features libfuzzer
 _fuzz_cover = $(FUZZ_OUT_DIR)/cover
@@ -189,10 +199,16 @@ fuzz.roster: fuzz.cli $(FUZZ_PEER_DEPS.lean) | $(addprefix $(FUZZ_CORPUS_DIR)/,$
 	@"$(_fuzz_tool)" roster "$(_fuzz_api)" --random $(FUZZ_RANDOM) "$(FUZZ_CORPUS_DIR)" -- $(FUZZ_PEER_CMD.lean)
 
 .PHONY: fuzz.check fuzz.traces fuzz.faults
-fuzz.check: fuzz.roster fuzz.states fuzz.traces fuzz.faults ## Require traces that reach everything, agree on both sides and show faults.
+fuzz.check: fuzz.roster fuzz.states fuzz.traces fuzz.faults ## Require traces that reach everything, agree on all sides and show faults.
 
-fuzz.traces: fuzz.cli $(FUZZ_PEER_DEPS.lean) ## Run the stored traces on both sides, within FUZZ_TRACES_BYTES.
-	@"$(_fuzz_tool)" traces "$(FUZZ_TRACES_DIR)" $(FUZZ_TRACES_BYTES) -- $(FUZZ_PEER_CMD.lean)
+fuzz.traces: $(call _fuzz_goals,fuzz.traces,$(FUZZ_PEERS)) ## Run the stored traces here and on each peer, within FUZZ_TRACES_BYTES. Accepts .<peer>.
+
+define _fuzz_traces_rules
+.PHONY: fuzz.traces.$(1)
+fuzz.traces.$(1): $(FUZZ_PEER_DEPS.$(1)) | fuzz.cli
+	@"$(_fuzz_tool)" traces "$(FUZZ_TRACES_DIR)" $(FUZZ_TRACES_BYTES) -- $(FUZZ_PEER_CMD.$(1))
+endef
+$(foreach p,$(FUZZ_PEERS),$(eval $(call _fuzz_traces_rules,$(p))))
 
 # The translation gave the stored values too, so a fault that changes one would
 # make the two sides differ. A name that no longer exists fails as well.
@@ -255,6 +271,12 @@ $(FUZZ_TARGETS:%=$(_fuzz_cover)/%.profdata): $(_fuzz_cover)/%.profdata: fuzz.cov
 	@LLVM_PROFILE_FILE="$(_fuzz_cover)/$*.profraw" "$(_fuzz_covered)" run $* \
 		--random $(call _fuzz_get,FUZZ_RANDOM,$*) "$(FUZZ_CORPUS_DIR)/$*"
 	@$(_fuzz_llvm)/llvm-profdata merge -sparse "$(_fuzz_cover)/$*.profraw" -o "$@"
+
+$(_fuzz_wire_peer): $(wildcard $(_fuzz_wire_dir)/*.go $(_fuzz_wire_dir)/go.*)
+	@$(GO) build -C "$(_fuzz_wire_dir)" -o "$@" .
+
+# Its tests read the context messages from there.
+$(addprefix $(GO_TARGET_PREFIX),test.hack.wire-peer cover.hack.wire-peer): buf.descriptor-set
 
 .PHONY: fuzz.cli
 fuzz.cli:
