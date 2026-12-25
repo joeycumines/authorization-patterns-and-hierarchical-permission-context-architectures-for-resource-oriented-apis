@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Descriptors, Uncovered } from './descriptors.mjs';
+import { Policies, carried, ceiling as limits, path, policy, selector } from './policies.mjs';
 import { bindable, decode, plainMasks } from './requests.mjs';
 import { ANY, con, none, parse, print, some, text, bytes } from './values.mjs';
 
@@ -13,7 +14,7 @@ const [indexPath, fixtures] = process.argv.slice(2);
 const script = [...readFileSync(indexPath, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('AuthzModel = '));
 const host = { exports: {} };
 new Function('module', script)(host);
-const M = host.exports.MODEL;
+const M = host.exports.MODEL, policies = new Policies(M);
 
 const title = (word) => word[0].toUpperCase() + word.slice(1).toLowerCase();
 const camel = (word) => word.split('_').map(title).join('');
@@ -47,16 +48,12 @@ function method([name, m], said, resources) {
 }
 
 const effect = (m) => con(camel(m.effect));
-const cls = (value) => value.con.toUpperCase();
-const type = (value) => (value.con === 'Any' ? '*' : text(value.args[0]));
-const selector = ({ args: [resource, action] }) => ({ type: type(resource), ...(action.con === 'Class' ? { cls: cls(action.args[0]) } : { op: text(action.args[0]) }) });
-const ceiling = (value) => (value.con === 'Restricted' ? { ceiling: value.args[0].map(({ args }) => ({ type: type(args[0]), cls: cls(args[1]) })) } : {});
-const path = (name) => name.args[1].map(text);
+const ceiling = (value) => { const limit = limits(value); return limit ? { ceiling: limit } : {}; };
 const time = (stamp) => Number(stamp.args[0]) * 1000 + Number(stamp.args[1]) / 1e6;
 
 /** The model reads milliseconds. */
 function clock(...stamps) {
-  if (!stamps.every((s) => Number.isSafeInteger(time(s)) && time(s) >= 0)) throw new Uncovered('a time between milliseconds');
+  if (!stamps.every(({ args: [seconds, nanos] }) => seconds >= 0n && nanos % 1000000n === 0n)) throw new Uncovered('a time between milliseconds');
   return stamps.map(time);
 }
 
@@ -76,7 +73,7 @@ function live(value) {
 const catalog = (value) => (value.con === 'client::Client::catalog' ? live(value.args[0]).known : live(value));
 /** The crate may have changed these in ways that the model did not follow. */
 function forget(args) {
-  for (const arg of args) if ('update' in arg) slots.delete(arg.update);
+  for (const { update } of args) if (update !== undefined) slots.delete(update);
   return ANY;
 }
 const remember = (said, made) => { if (said.con === 'Ok') slots.set(said.args[0].slot, made); };
@@ -139,12 +136,15 @@ function advice({ descriptors, model }, frames, now, call, limit, said) {
 const anchor = (name) => (path(name).length ? { resource: path(name).join('/') } : { serviceRoot: {} });
 const scope = (value) => (value.con === 'Root' ? { serviceRoot: {} } : { [value.con.toLowerCase()]: path(value.args[0]).join('/') });
 
+const PROFILE = { GrantShaped: 'PROFILE_GRANT_SHAPED', ScopedClaims: 'PROFILE_SCOPED_CLAIMS' };
+const PROFILES = Object.fromEntries(Object.entries(PROFILE).map(([ours, theirs]) => [theirs, ours]));
+
 function response(value) {
   const [stamp, profile, sets, contexts, unread] = value.args, [service, etag, subject, token, expires] = stamp.args;
   clock(expires);
   return {
     service: text(service), descriptorEtag: text(etag), subjectContextId: text(subject), snapshotToken: text(token),
-    expireTime: new Date(time(expires)).toISOString(), profile: profile.con === 'GrantShaped' ? 'PROFILE_GRANT_SHAPED' : 'PROFILE_SCOPED_CLAIMS',
+    expireTime: new Date(time(expires)).toISOString(), profile: PROFILE[profile.con],
     keySets: sets.map(({ args: [id, keys] }) => ({ id: Number(id), keys: keys.map(text) })),
     contexts: [...contexts.map(({ args: [at, asked, claims, omitted] }) => ({
       anchor: anchor(at), requestedAnchors: asked.map(anchor), descendantsOmitted: omitted.con === 'true',
@@ -195,6 +195,181 @@ function adviser(value) {
   return { known, frames: M.rootSnapshotFrames(state, { now }), now };
 }
 
+// A deployment: a policy of one service, and who calls it (§3.3, §3.5, §3.6).
+const DIRECT = con('Direct');
+
+/** Handlers are a matter of the host, which the model does not have. */
+function judged(known, document, direct, said) {
+  const accepted = policies.accepts(known.model, document, direct);
+  if (accepted === (said.con === 'Ok')) return accepted ? ok(ANY) : err(ANY);
+  return (said.args[0].con === 'MissingHandler' && accepted) || policies.unjudged(known.model, document) ? ANY : accepted ? ok(ANY) : err(ANY);
+}
+
+function deploy(known, document, projection, said) {
+  const made = { known, policy: policy(document), projection };
+  remember(said, made);
+  return judged(known, made.policy, projection.con === 'Direct', said);
+}
+
+function replace([at, document], said) {
+  const one = live(at), next = policy(document);
+  if (said.con === 'Ok') one.policy = next;
+  return judged(one.known, next, one.projection.con === 'Direct', said);
+}
+
+function caller(value) {
+  if ('slot' in value) return live(value);
+  const [first, second] = value.args;
+  switch (value.con) {
+    case 'server::Caller::new': return { subject: text(first.args[0]), context: text(first.args[1]) };
+    case 'server::Caller::with_ceiling': return { ...caller(first), limit: limits(second) };
+    case 'server::Caller::with_grants': return { ...caller(first), mapped: second };
+    default: throw new Uncovered('a caller');
+  }
+}
+
+/** What a caller may do at one revision of the server's policy. */
+function pinned(server, who) {
+  const { known, policy: document, projection } = live(server), from = caller(who);
+  const mapped = from.mapped && { replace: from.mapped.con === 'Replace', grants: carried(from.mapped, document) };
+  const { rules, valid, secret, canName, nonprojecting } = policies.caller(known.model, document, { ...from, mapped, direct: projection.con === 'Direct' });
+  const options = { canName, nonprojecting, ...(from.limit ? { ceiling: from.limit } : {}), handlerResolvesResiduals: true, ...(live(server).errors === 'SkipErrors' ? { authority: 'skipErrors' } : {}) };
+  return { known, projection, document, from, rules, valid, secret, canName, nonprojecting, options };
+}
+const pin = ({ con: name, args }) => { if (name !== 'server::Server::pin') throw new Uncovered('a pin'); return { ...pinned(args[0], args[1]), revision: text(args[2]) }; };
+
+const arm = (value) => (value.serviceRoot ? con('Root') : value.collection === undefined ? con('Resource', named(value.resource)) : con('Collection', named(value.collection)));
+const named = (value) => con('Name', bytes(value), value ? value.split('/').map((s) => bytes(s)) : []);
+const site = (value) => named(value.resource ?? '');
+
+/** Drop claims that say again what a claim above them says. A direct
+ *  projection states one for each grant, and the crate states the union. */
+function union(groups) {
+  const above = (a, b) => a.site.length < b.site.length && a.site.every((part, i) => part === b.site[i]);
+  return groups.map((one) => ({ ...one, keys: one.keys.filter((key) => !groups.some((other) => above(other, one) && other.keys.includes(key))) })).filter(({ keys }) => keys.length);
+}
+
+/** The model's reply in the crate's order of claims, which the specification
+ *  leaves open. Sets of keys then have to be numbered by first use. */
+function reply(got, told, direct) {
+  const ids = new Map(), sets = [], keysOf = new Map(got.keySets.map(({ id, keys }) => [id, keys]));
+  const toldKeys = new Map((told?.args[2] ?? []).map(({ args: [id, keys] }) => [id, print(keys)]));
+  const contexts = got.contexts.map((one, i) => {
+    const signed = ({ args: [scope, id, kind, holes] }) => [print(scope), toldKeys.get(id), kind.con, print(holes)].join();
+    const stated = one.claims.map(({ scope, keySet, kind, holes }) => ({ scope: arm(scope), site: scope.resource?.split('/') ?? [], keys: keysOf.get(keySet), kind: con(title(kind)), holes: holes.map(arm) }));
+    const groups = (direct ? union(stated) : stated).map((group) => ({ ...group, keys: group.keys.map((k) => bytes(k)) }));
+    const order = new Map((told?.args[3]?.[i]?.args[2] ?? []).map((group, j) => [signed(group), j]));
+    const rank = (group) => order.get([print(group.scope), print(group.keys), group.kind.con, print(group.holes)].join()) ?? Infinity;
+    const claims = groups.sort((a, b) => rank(a) - rank(b)).map(({ scope, keys, kind, holes }) => {
+      const key = print(keys);
+      if (!ids.has(key)) { ids.set(key, BigInt(ids.size + 1)); sets.push(con('KeySet', ids.get(key), keys)); }
+      return con('Group', scope, ids.get(key), kind, holes);
+    });
+    return con('Context', site(one.anchor), one.requestedAnchors.map(site), claims, con(String(one.descendantsOmitted)));
+  });
+  return { sets, contexts };
+}
+
+function query([from, asked, view, aliases = []], said) {
+  const { known: { model }, projection, from: who, rules, canName, nonprojecting } = pin(from);
+  if (projection.con === 'Declarations') return err(con('QueryError', ANY, ANY));
+  const [service, anchors, profile, floor] = asked.args, [source, proof, session] = view.args;
+  if (source.con !== 'freshness::Source::current' || aliases.length) throw new Uncovered('a replica or an alias');
+  const until = time(proof) <= time(session) ? proof : session;
+  clock(until);
+  const direct = projection.con === 'Direct', [maximum, budget] = projection.args;
+  const lesser = !direct && maximum.con === 'GrantShaped' ? maximum : profile;
+  const got = M.queryPermissionContexts(rules, model, {
+    service: text(service), anchors: anchors.map(anchor), maxProfile: PROFILE[profile.con],
+  }, { expireTime: new Date(time(until)).toISOString(), subjectContextId: who.context, descriptorEtag: 'e', snapshotToken: text(source.args[0]) },
+  direct ? { direct } : { profile: PROFILE[lesser.con], canName, nonprojecting, ...(budget.con === 'some' ? { budget: Number(budget.args[0]) } : {}) });
+  if (got.error) return err(con('QueryError', got.error === 'INVALID_ARGUMENT' ? con('InvalidQuery') : ANY, ANY));
+  const told = said.con === 'Ok' ? said.args[0].args[1].args[0] : undefined, { sets, contexts } = reply(got, told, direct);
+  return ok(con('new', ANY, con('QueryOutput', con('Response',
+    con('Stamp', service, ANY, bytes(got.subjectContextId), bytes(got.snapshotToken), until), con(PROFILES[got.profile]), sets, contexts, 0n), ANY)));
+}
+
+/** What the caller's rules say of one name before any row is read. */
+function check([from, key, at]) {
+  const { known: { model }, rules } = pin(from), one = model.keys[text(key)];
+  if (at.con !== 'some') throw new Uncovered('no name');
+  if (!one) return con('UnknownKey', ANY);
+  const target = path(at.args[0]);
+  if (!one.patterns.some((p) => p.length === target.length && M.reach(p, target))) return con('Denied', ANY);
+  const cell = M.projectCell(rules, one.key, target);
+  return cell === 'CONDITIONAL' ? ANY : con(cell === 'ALLOW' ? 'Allowed' : 'Denied', ANY);
+}
+
+// A call, from its bytes to its answer (§4.3).
+
+/** The parts of a refusal that the specification fixes: all of a denial, and the code of any other. */
+function refusal({ code, message, permission, resource }) {
+  const part = (value) => (value === undefined || code !== 'PermissionDenied' ? ANY : bytes(value));
+  return err(con('new', ANY, con('Status', con(code), part(message), ANY, ANY, part(permission), part(resource), ANY, ANY)));
+}
+
+/** What the crate may say to a call with this answer. A call that is permitted
+ *  can still be invalid, or meet a fault of the host. */
+function due(said, answer) {
+  if (answer?.code === undefined) return ANY;
+  if (answer.code !== 'OK') return refusal(answer);
+  return said.con === 'Err' && ['PermissionDenied', 'NotFound'].includes(said.args[0].args[1].args[0].con) ? ok(ANY) : ANY;
+}
+const waits = (said) => said.con === 'Ok' && said.args[0].con === 'Pending';
+const faulty = (said) => said.con === 'Err' && said.args[0].args[1].args[0].con === 'ServerFault';
+/** Whether the crate needs a row. It says so with this code to a host that named no revision. */
+const wants = (said) => waits(said) || (said.con === 'Err' && said.args[0].args[1].args[0].con === 'FailedPrecondition');
+/** The model holds every batch to the rules of AIP-231 to AIP-235, and the crate the standard ones. */
+const standardBatch = (rpc) => /\/Batch(Get|Create|Update|Delete)/.test(rpc);
+const carry = (said, made) => { if (waits(said)) slots.set(said.args[0].args[0].args[0].slot, made); };
+
+function authorize(caller, call, said) {
+  const { model, descriptors } = caller.known, rpc = text(call.args[0]), m = model.methods[rpc], made = { caller, rpc, rows: [] };
+  carry(said, made);
+  if (m?.disposition !== 'REQUIREMENTS') return ANY;
+  if (!caller.valid) return said.con === 'Ok' ? err(ANY) : ANY;
+  if (caller.secret && faulty(said)) return ANY;
+  made.request = bindable(descriptors, m.input, m, decode(descriptors, m.input, call.args[1].con, call.args[2]));
+  const code = policies.answer(model, caller, rpc, made.request);
+  // The crate asks for a row even where the same predicate permits and forbids, and a batch may be found invalid after its rows are read.
+  if (code === 'InvalidArgument' && !standardBatch(rpc)) return ANY;
+  if (wants(said) && code !== 'OK' && (code === 'InvalidArgument' || caller.rules.some((rule) => rule.mayError)
+    || policies.answer(model, { ...caller, rules: caller.rules.filter((rule) => rule.effect !== 'forbid' || rule.pred === null) }, rpc, made.request) !== code)) return ANY;
+  return due(said, { code });
+}
+
+/** A row that the host read, or null if there is none in the collection. */
+function row({ args: [name, revision, presence] }, caller) {
+  if (caller.revision !== undefined && text(revision) !== caller.revision) throw new Uncovered('another revision');
+  if (presence.con !== 'Member') return null;
+  const { predicates, faults } = live(presence.args[0]);
+  if (faults) throw new Uncovered('a fault of a rule');
+  return { name: path(name), predicates: [...predicates].filter(([, values]) => values.size === 1).map(([key, [value]]) => [key, value]) };
+}
+
+function resume([at, evidence], said) {
+  const { caller, rpc, request, rows, destination } = live(at), { model } = caller.known, m = model.methods[rpc];
+  if (!request || m.requirements.some((r) => r.perItem)) throw new Uncovered('a batch');
+  const seen = evidence.con === 'Row' ? evidence.args : evidence.con === 'Destination' ? evidence.args : evidence.con === 'Matches' ? evidence.args[1] : null;
+  if (!seen) throw new Uncovered('other evidence');
+  const made = { caller, rpc, request, rows: [...rows, ...seen.map((one) => row(one, caller)).filter(Boolean)], destination: evidence.con === 'Destination' ? path(seen[0].args[0]) : destination };
+  carry(said, made);
+  // An answer to something that was not asked is the host's fault.
+  if (waits(said) || faulty(said)) return ANY;
+  if (caller.rules.some((rule) => rule.mayError)) throw new Uncovered('a fallible rule');
+  const { kind } = m.resourceTarget ?? m.requirements[0];
+  // The model knows of no method that makes one resource while it reads another.
+  if (made.destination && m.writes !== 'create') throw new Uncovered('a custom creation');
+  return due(said, kind === 'resource' || made.destination ? policies.settle(model, caller, rpc, request, made.rows, made.destination) : { code: policies.answer(model, caller, rpc, request) });
+}
+
+function observe([at, name, value]) {
+  const { predicates } = live(at), key = text(name);
+  if (!predicates.has(key)) predicates.set(key, new Set());
+  predicates.get(key).add(value.con === 'true');
+  return ANY;
+}
+
 const CALLS = {
   'descriptor::Catalog::interpret': interpret,
   'descriptor::Catalog::api_service': ([at]) => { const name = catalog(at).model.apiService; return name ? some(bytes(name)) : none; },
@@ -230,6 +405,25 @@ const CALLS = {
     const { known, frames, now: clocked } = root(at, reply, now);
     return advice(known, frames, clocked, call, limit, said);
   },
+  'store::Store::new': ([at, document, projection], said) => deploy(catalog(at), document, projection, said),
+  'server::Server::new': ([at, document], said) => deploy(catalog(at), document, DIRECT, said),
+  'store::Store::replace': replace,
+  'server::Server::replace_policy': replace,
+  'server::Server::register': ([at, , errors], said) => { remember(said, Object.assign(live(at), { errors: errors.con })); return ANY; },
+  'server::Caller::new': ([identity], said) => { remember(said, caller(con('server::Caller::new', identity))); return ANY; },
+  'server::Caller::with_ceiling': ([at, limit], said) => { slots.set(said.slot, caller(con('server::Caller::with_ceiling', at, limit))); return ANY; },
+  'server::Caller::with_grants': ([at, grants], said) => { slots.set(said.slot, caller(con('server::Caller::with_grants', at, grants))); return ANY; },
+  'server::Pin::query_permission_contexts': query,
+  'server::Pin::query_with_aliases': query,
+  'server::Server::query_permission_contexts': ([server, who, asked, view], said) => query([con('server::Server::pin', server, who), asked, view], said),
+  'server::Pin::check': check,
+  'server::Pin::authorize': ([from, call], said) => authorize(pin(from), call, said),
+  'server::Pin::authorize_with_aliases': ([from, call, aliases], said) => { if (aliases.length) throw new Uncovered('an alias'); return authorize(pin(from), call, said); },
+  'server::Server::authorize': ([server, who, call], said) => authorize(pinned(server, who), call, said),
+  'server::flow::Pending::resume': resume,
+  'policy::Facts::unknown': (_, said) => { slots.set(said.slot, { predicates: new Map() }); return ANY; },
+  'policy::Facts::predicate_result': observe,
+  'policy::Facts::evaluation_result': ([at]) => { live(at).faults = true; return ANY; },
   'client::Client::new': client,
   'client::Client::with_etag': ([at, etag], said) => {
     const one = live(at);

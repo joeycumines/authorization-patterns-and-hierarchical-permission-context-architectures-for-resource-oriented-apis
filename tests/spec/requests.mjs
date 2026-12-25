@@ -68,7 +68,7 @@ function parsed(source) {
 /** A ProtoJSON message as the same Map. Only the plain forms are read. */
 function json(descriptors, type, value) {
   if (type === 'google.protobuf.FieldMask') {
-    if (typeof value !== 'string' || !/^[a-z][A-Za-z0-9.,]*$|^$/.test(value)) throw new Uncovered('a mask');
+    if (typeof value !== 'string' || !/^([a-z][A-Za-z0-9.]*(,(?!$)|$))*$/.test(value)) throw new Uncovered('a mask');
     const snake = value.replace(/[A-Z]/g, (letter) => '_' + letter.toLowerCase());
     return new Map([['paths', snake ? snake.split(',') : []]]);
   }
@@ -145,7 +145,7 @@ export function bindable(descriptors, type, method, tree) {
   };
   for (const path of paths) read(path, (name) => (name === '' ? '' : typeof name === 'string' ? name.split('/') : name));
   for (const path of flags) read(path, (flag) => flag);
-  if (tree.has('return_partial_success')) out.return_partial_success = tree.get('return_partial_success');
+  for (const flag of ['return_partial_success', 'allow_missing']) if (tree.has(flag)) out[flag] = tree.get(flag);
   // AIP-133 names the ID that a caller chooses after the resource.
   const chosen = (request, of) => request.get(fieldsOf(descriptors, of).map((f) => f.string(1)).find((name) => name === snake(method.requirements[0].type) + '_id')) ?? '';
   if (method.requirements.some((r) => r.cls === 'CREATE')) {

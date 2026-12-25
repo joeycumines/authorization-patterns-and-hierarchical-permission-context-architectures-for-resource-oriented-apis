@@ -116,7 +116,7 @@ FUZZ_PEER_CMD.lean ?= "$(PROOF_REPLAY)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.lean ?= $(PROOF_REPLAY)
 FUZZ_PEER_CMD.spec ?= $(NODE) "$(SPEC_DIR)/peer.mjs" "$(INDEX_HTML)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.spec ?= $(INDEX_HTML) $(wildcard $(SPEC_DIR)/*.mjs)
-FUZZ_PEER_WORLDS.spec ?= catalog client evolution rollout
+FUZZ_PEER_WORLDS.spec ?= catalog client enforcement evolution publication rollout
 
 # A setting, or its value for one target.
 _fuzz_get = $(or $($(1).$(2)),$($(1)))
