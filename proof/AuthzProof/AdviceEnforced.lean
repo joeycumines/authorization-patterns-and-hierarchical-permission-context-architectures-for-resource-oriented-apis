@@ -197,10 +197,9 @@ theorem cleared_zero {s : server.Server} {m : descriptor.Method} {a : server.Aut
 theorem search_unseen {m : descriptor.Method} {c q} (h : ¬ Enforcement.SearchCheck m (Unseen c)) (a : Enforcement.Absent c = .Wildcard q) :
     ¬ Enforcement.SearchCheck m c := fun ⟨f, r, t, _⟩ => h ⟨f, r, t, q, a⟩
 
-/-- **A check the client was allowed passes the server's screen.** -/
-theorem granted_open {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c item} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
-    (ok : Clears s m a c) : ¬ Enforcement.CheckBlocked s m a item c := by
-  have ok := ok.unseen
+/-- What the rules clear where the name led nowhere passes the server's screen, which looks no further. -/
+theorem cleared_open {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c item} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
+    (ok : Cleared a.rules.val (Enforcement.Boundaries s) a.credential m (Unseen c)) : ¬ Enforcement.CheckBlocked s m a item c := by
   have g := ok.granted
   rintro (no | blocked)
   · exact no ok.within
@@ -226,6 +225,10 @@ theorem granted_open {s : server.Server} {m : descriptor.Method} {a : server.Aut
     · exact (g.2 (ok.some_ q at_)).2.2 h.2.2
     · exact search_unseen plain.1 at_ h
     · exact h (throughout_universal canon g (ok.some_ q at_))
+
+/-- **A check the client was allowed passes the server's screen.** -/
+theorem granted_open {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c item} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
+    (ok : Clears s m a c) : ¬ Enforcement.CheckBlocked s m a item c := cleared_open canon ok.unseen
 
 /-- **A check the client was refused is one the server's screen refuses.** -/
 theorem refused_blocked {s : server.Server} {m : descriptor.Method} {a : server.Authority} {c item}

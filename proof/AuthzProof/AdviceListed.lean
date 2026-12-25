@@ -100,18 +100,19 @@ theorem keys_true {cat target} {out : Option (Vec Str)} (k : Keys cat h now maxi
 end
 
 /-- **Listed, then let through.** Where a listed method's snapshot is the one the server decides by, no
-    direct check of an unconditional requirement on anything beneath the scope is blocked. -/
+    direct check of an unconditional requirement on anything beneath the scope is blocked. Of a name whose target the
+    caller may not learn, only what it says without that target counts. -/
 theorem listed_passes {world : World} {h : List client.Frame} {now maximum cat scope ceiling} {m : descriptor.Method} {srv : server.Server} {a : server.Authority}
     (honest : ∀ fr ∈ h, Honest world fr) (coherent : Coherent world) (one : OneCaller h) (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
     (l : Listed cat h scope now maximum ceiling m) :
     ∃ t, (∃ fr ∈ h, fr.stamp.token = t ∧ Live now maximum fr) ∧ ((∀ fr ∈ h, fr.stamp.token = t → world fr.stamp (Of srv a)) →
-      ∀ (c : request.Check) item, (∃ r ∈ m.requirements.val, r.condition = none ∧ r.permission.key = c.permission.key) → Inside scope c.address →
-        Direct m c → (∀ q, c.address = .Wildcard q → ∃ n, Stands q n) → (∀ qs, c.address = .Missing qs → qs.val ≠ [] ∧ ∀ q ∈ qs.val, ∃ n, Stands q n) →
+      ∀ (c : request.Check) item, (∃ r ∈ m.requirements.val, r.condition = none ∧ r.permission.key = c.permission.key) → Inside scope (Enforcement.Absent c) →
+        Direct m (Unseen c) → (∀ q, Enforcement.Absent c = .Wildcard q → ∃ n, Stands q n) → (∀ qs, Enforcement.Absent c = .Missing qs → qs.val ≠ [] ∧ ∀ q ∈ qs.val, ∃ n, Stands q n) →
         Selectors.Permits a.credential c.permission → ¬ Enforcement.CheckBlocked srv m a item c) := by
   obtain ⟨t, fr, mf, tok, live, b, says_, all⟩ := listed_open honest coherent one l
   refine ⟨t, ⟨fr, mf, tok, live⟩, fun same c item ⟨r, mr, free, key⟩ inside direct wild miss within => ?_⟩
   cases coherent _ _ rfl rfl rfl _ _ says_ (same fr mf tok)
-  exact granted_open canon ⟨(key ▸ all r mr free : Open _ c.permission.key scope).granted inside, direct, wild, miss, within⟩
+  exact cleared_open canon ⟨(key ▸ all r mr free : Open _ c.permission.key scope).granted (c := Unseen c) inside, direct, wild, miss, within⟩
 
 #print axioms listed_passes
 #print axioms coverage_true

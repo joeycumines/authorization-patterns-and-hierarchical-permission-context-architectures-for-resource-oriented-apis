@@ -429,7 +429,7 @@ theorem Ran.read_back (ran : Ran i s seen last) {p : Post} (m : p ∈ Posts seen
     (fits : wire.val.length ≤ 4194304) : e.read wire = .ok (.Ok p.response) := by
   have sound := ran.sound p m
   obtain ⟨_, _, _, _, usable, genuine, told⟩ := sound.genuine
-  obtain ⟨sendable, none_⟩ := answer_sendable told (SchemaRules.catalog_spoken sound.current.1) sound.asks.names usable.scopes genuine
+  obtain ⟨sendable, none_⟩ := answer_sendable told (fun k m => (SchemaRules.catalog_spoken sound.current.1 k m).2) sound.asks.names usable.scopes genuine
     (Nat.lt_of_le_of_lt (Nat.le_trans (ContextWire.written_sets e sent) fits) (by decide))
   have back := ContextWire.written_read e sendable sent fits
   rwa [← none_] at back

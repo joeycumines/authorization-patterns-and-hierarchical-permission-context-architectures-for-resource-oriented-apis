@@ -273,10 +273,11 @@ theorem triggered_guard {w : descriptor.Writer} {s : Asked} {r a b f g} (h : Tri
 /-! ## The answer -/
 
 theorem binds_one {b p text aliases x y} (h : BindsName AddressRead b p text aliases x) (k : BindsName AddressRead b p text aliases y) : x = y := by
-  obtain ⟨s, hs, t, ht, rfl⟩ := h
-  obtain ⟨s', hs', t', ht', rfl⟩ := k
+  obtain ⟨s, hs, t, ht, v, hv, rfl⟩ := h
+  obtain ⟨s', hs', t', ht', v', hv', rfl⟩ := k
   cases RequestAddress.ResolvedName.unique hs hs'
   cases PlanAddress.Targeted.unique ht ht'
+  cases hv.unique hv'
   rfl
 
 theorem blocked_same {s m a item} {c k : request.Check} (e : { k with reported := c.reported } = c) (h : CheckBlocked s m a item c) : CheckBlocked s m a item k := by
@@ -341,7 +342,7 @@ theorem guarded_write {s : server.Server} {a : server.Authority} {call aliases m
   have ⟨msg', reads', base, made, fin⟩ := bound
   have := known.indexed
   cases reads_one reads reads'
-  obtain ⟨id, rfl⟩ := final_shape fin
+  obtain ⟨id, items, _, rfl, kept⟩ := final_shape fin
   obtain ⟨count, counted, all⟩ := plan_owed writes some_item made
   refine ⟨_, r, count, bound, prep, eq, counted, fun i lt => ?_⟩
   obtain ⟨sel, wr, names, selected, ⟨shared, hoisted, triggered⟩, named, owed⟩ := all i lt
@@ -354,6 +355,16 @@ theorem guarded_write {s : server.Server} {a : server.Authority} {call aliases m
     · cases binds_one b b'; exact k
     · obtain ⟨c', b', k⟩ := up need path t
       cases binds_one b b'; exact k
+  have there : Checks w.binding.per_item i.val c base.operation.val items.val := by
+    unfold Checks at there ⊢
+    split at there
+    · rw [ite_eq_left ‹_›]
+      obtain ⟨it, at_, rest⟩ := there
+      have lt := (List.getElem?_eq_some_iff.mp at_).1
+      have at' := List.getElem?_eq_getElem (l := items.val) (i := i.val) (by rw [← kept.length_eq]; exact lt)
+      obtain ⟨_, e⟩ := PlanPairs.each_at kept at_ at'
+      exact ⟨_, at', by rw [e]; exact rest⟩
+    · rw [ite_eq_right ‹_›]; exact there
   exact ⟨there, withheld bound prep there⟩
 
 #print axioms guarded_write

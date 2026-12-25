@@ -177,7 +177,7 @@ theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified
         rw [List.mem_singleton.mp m, both, wide]; rfl
       · rw [ex.1] at e; cases (inside wide).symm.trans e; exact seg
       · rw [ey.segments] at e; change ys.val[_]? = _ at e; rw [both] at e; cases (inside wide).symm.trans e; exact seg
-      · have gap := ey.gap
+      · have gap : r'.open.val.map UScalar.val = _ := ey.gap
         rw [e] at gap; simp at gap
       · rw [ey.known, ex.1]; exact told
       · rw [show r'.open.val.map UScalar.val = _ from ey.gap, st.shown.2]
@@ -327,12 +327,12 @@ theorem mirrors_agree (mirror : Mirrors hints aliases) (targets : Targets (.Veri
     refine ⟨by rw [same.text], fun j _ => ⟨by rw [same.theirs]; simp, by rw [same.text]⟩, ?_, ?_, fun _ => found⟩ <;> intro i m <;> rw [same.mine] at m <;> cases m
   -- What the caller may know is what the client was told: the name with one segment open.
   have veiled (shut : r.open.val ≠ []) : Keeps c (Veils r) := by
-    obtain ⟨as, open_⟩ := op.kept shut
+    obtain ⟨own, open_⟩ := op.kept shut
     unfold Veils
-    refine ⟨by rw [as], fun j no => ?_, fun j m => ?_, fun j m => ?_, fun _ => told⟩
-    · rw [as, open_, ← op.mine]; exact ⟨no, rfl⟩
+    refine ⟨by rw [own], fun j no => ?_, fun j m => ?_, fun j m => ?_, fun _ => told⟩
+    · rw [own, open_, ← op.mine]; exact ⟨no, rfl⟩
     · rw [op.mine] at m; cases List.mem_singleton.mp m; exact op.here
-    · rw [op.mine] at m; cases List.mem_singleton.mp m; rw [as]; exact op.here
+    · rw [op.mine] at m; cases List.mem_singleton.mp m; rw [own]; exact op.here
   refine ⟨?_, veiled⟩
   by_cases miss : r.missing.val = []
   case neg =>
