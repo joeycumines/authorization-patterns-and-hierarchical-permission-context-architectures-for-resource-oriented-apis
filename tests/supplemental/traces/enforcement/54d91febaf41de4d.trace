@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Err InvalidRole)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+server::Server::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+server::Server::new #2 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #3)
+store::Store::new #3 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [(Boundary "widgets.list" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")]))] [] [] []) Declarations
+= (Err InvalidPrivacy)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #4)
+server::Server::new #4 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #5)
+store::Store::new #5 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::forbid (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] []) Declarations
+= (Err InvalidPrivacy)

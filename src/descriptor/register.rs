@@ -282,8 +282,9 @@ impl Schema {
         let has_handler = options.has_bytes(2);
         let handler = options.string(2)?;
         let has_requirements = options.has_bytes(3);
-        let has_filter = options.has_bytes(4);
-        let has_partial = options.integer(5).is_some();
+        // These fields have no presence: a default value is an unset one.
+        let has_filter = !options.string(4)?.is_empty();
+        let has_partial = options.number(5) != 0;
         if options.has_bytes(1) {
             if has_handler
                 || has_requirements
@@ -340,11 +341,7 @@ impl Schema {
         option: &Record,
         resources: &[Resource],
     ) -> Result<Method, Error> {
-        let package = &self.files[service.file].package;
-        if rpc.input != rpc_message(package, &rpc.name, "Request") {
-            return Err(Error::InvalidMethodShape);
-        }
-        if rpc.client_streaming || rpc.server_streaming {
+        if !self.standard_request(service, rpc) {
             return Err(Error::InvalidMethodShape);
         }
         let Some(input) = self.message(&rpc.input) else {
@@ -353,7 +350,8 @@ impl Schema {
         let Some(output) = self.message(&rpc.output) else {
             return Err(Error::UnresolvedType);
         };
-        let (index, operation) = read_shape(rpc, resources)?;
+        let (index, mut address) = self.identify(service, rpc, input, output, resources)??;
+        let operation = address.operation;
         if rpc.options.number(34) == 1
             && matches!(
                 operation,
@@ -369,10 +367,6 @@ impl Schema {
         }
         let resource = &resources[index];
         let wildcard_variables = option.strings(1)?;
-        if !self.standard_output(operation, rpc, resource, output, package) {
-            return Err(Error::InvalidMethodShape);
-        }
-        let mut address = self.shape_address(input, resource, operation)?;
         if !wildcard_variables.is_empty() && !takes_wildcards(input, &address) {
             return Err(Error::InvalidWildcard);
         }
@@ -595,30 +589,16 @@ impl Schema {
         output: &Message,
         standard_resources: &[Resource],
     ) -> Result<(), Error> {
-        let package = &self.files[service.file].package;
-        if rpc.input != rpc_message(package, &rpc.name, "Request")
-            || rpc.client_streaming
-            || rpc.server_streaming
-        {
+        if !self.standard_request(service, rpc) {
             return Ok(());
         }
-        let Ok((index, operation)) = read_shape(rpc, standard_resources) else {
-            return Ok(());
-        };
+        let (index, mut address) =
+            match self.identify(service, rpc, input, output, standard_resources) {
+                Ok(Ok(found)) => found,
+                Ok(Err(_)) => return Ok(()),
+                Err(_) => return Err(Error::InvalidMethodShape),
+            };
         let resource = &standard_resources[index];
-        if !self.standard_output(operation, rpc, resource, output, package) {
-            return Ok(());
-        }
-        let Ok(mut address) = self.shape_address(input, resource, operation) else {
-            // Its name and response make it a standard writer. Nothing would
-            // check its writes to a guarded field, so it cannot be served (§4.5).
-            if operation.writes_fields()
-                && !field_guards::shape(self, resource)?.guards().is_empty()
-            {
-                return Err(Error::InvalidMethodShape);
-            }
-            return Ok(());
-        };
         address.binding.wildcard_variables =
             declared_wildcards(&method.requirements, &address.binding.target);
         method.writer = self.shape_writer(input, resource, &address)?;
@@ -849,6 +829,69 @@ impl Schema {
         Ok(())
     }
 
+    /// Whether an RPC is unary and takes the request message of its name (§4.2).
+    fn standard_request(&self, service: &Service, rpc: &Rpc) -> bool {
+        let package = &self.files[service.file].package;
+        rpc.input == rpc_message(package, &rpc.name, "Request")
+            && !rpc.client_streaming
+            && !rpc.server_streaming
+    }
+
+    /// The resource an RPC's name, response and request make it a standard
+    /// method of, and what it addresses (§4.2). Two resources of one package
+    /// can share a type name under different service names, so the name alone
+    /// does not say which is meant. The inner error says why there is none.
+    /// The outer error is final: see `consider`.
+    fn identify(
+        &self,
+        service: &Service,
+        rpc: &Rpc,
+        input: &Message,
+        output: &Message,
+        resources: &[Resource],
+    ) -> Result<Result<(usize, Address), Error>, Error> {
+        let package = &self.files[service.file].package;
+        let mut found = Err(Error::InvalidMethodShape);
+        let mut index = 0;
+        while index < resources.len() {
+            let resource = &resources[index];
+            if let Some(operation) = named_operation(&rpc.name, resource)
+                && self.standard_output(operation, rpc, resource, output, package)
+            {
+                found = self.consider(found, input, resource, index, operation)?;
+            }
+            index += 1;
+        }
+        Ok(found)
+    }
+
+    /// Match an RPC to a resource its name and response fit, unless it has a
+    /// match already. A writer that fits a guarded resource and is not matched
+    /// to it cannot be served: nothing would check those guards (§4.5).
+    fn consider(
+        &self,
+        found: Result<(usize, Address), Error>,
+        input: &Message,
+        resource: &Resource,
+        index: usize,
+        operation: Standard,
+    ) -> Result<Result<(usize, Address), Error>, Error> {
+        let kept = match found {
+            Ok(found) => Ok(found),
+            Err(_) => match self.shape_address(input, resource, operation) {
+                Ok(address) => return Ok(Ok((index, address))),
+                Err(error) => Err(error),
+            },
+        };
+        if operation.writes_fields() && field_guards::guarded(self, resource)? {
+            return match kept {
+                Ok(_) => Err(Error::InvalidMethodShape),
+                Err(error) => Err(error),
+            };
+        }
+        Ok(kept)
+    }
+
     fn standard_output(
         &self,
         operation: Standard,
@@ -1017,17 +1060,13 @@ impl Schema {
         if all_conditional(&method.requirements) {
             return Err(Error::InvalidMethodShape);
         }
-        if options.has_bytes(4) {
-            if let Ok(_) = read_shape(rpc, standard_resources) {
+        let filter = options.string(4)?;
+        if !filter.is_empty() {
+            if names_standard(&rpc.name, standard_resources) || names_items(&method.requirements) {
                 return Err(Error::InvalidMethodShape);
             }
             let first = &method.requirements[0];
-            method.item_filter = Some(read_item_filter(
-                options.string(4)?,
-                first,
-                available,
-                api_service,
-            )?);
+            method.item_filter = Some(read_item_filter(filter, first, available, api_service)?);
         }
         self.attach_shape(service, rpc, &mut method, input, output, standard_resources)?;
         let parent = Target::Parent(String::from("parent"));
@@ -1049,9 +1088,44 @@ impl Schema {
         Ok(method)
     }
 
-    /// An imported RPC is an explicit declaration of the API that implements
-    /// it, so its shape binds to the API's resource roster. Standard forms
-    /// are rejected on imported methods (§4.2).
+    /// The resources an imported RPC can be a standard method of. It is an
+    /// explicit declaration of the API that implements it, so its shape binds
+    /// to the API's resource roster (§4.2). A resource of its own package
+    /// counts too when its name writes one that needs a guard checked (§4.5).
+    fn import_resources(
+        &self,
+        package: &String,
+        rpc: &Rpc,
+        roster: &[Resource],
+    ) -> Result<Vec<Resource>, Error> {
+        let mut resources = roster.to_vec();
+        for message in self.messages.iter() {
+            if self.files[message.file].package != *package
+                || is_resource_message(roster, &message.name)
+            {
+                continue;
+            }
+            let Some(option) = annotation(
+                message.file,
+                &message.options,
+                1053,
+                &self.annotators.resource,
+            )?
+            else {
+                continue;
+            };
+            // Names no declaration refers to need not be ones this API can bind.
+            let Ok(resource) = Resource::read_optional(&message.name, &option, false) else {
+                continue;
+            };
+            if names_writer(&rpc.name, &resource) && field_guards::guarded(self, &resource)? {
+                resources.push(resource);
+            }
+        }
+        Ok(resources)
+    }
+
+    /// Standard forms are rejected on imported methods (§4.2).
     fn resolve_imported_method(
         &self,
         entry: &ImportedEntry,
@@ -1117,8 +1191,9 @@ impl Schema {
         let has_handler = options.has_bytes(2);
         let handler = options.string(2)?;
         let has_requirements = options.has_bytes(3);
-        let has_filter = options.has_bytes(4);
-        let has_partial = options.integer(5).is_some();
+        // These fields have no presence: a default value is an unset one.
+        let has_filter = !options.string(4)?.is_empty();
+        let has_partial = options.number(5) != 0;
         if has_handler {
             if handler.is_empty() || has_requirements || has_filter || has_partial {
                 return Err(Error::AmbiguousDeclaration);
@@ -1134,13 +1209,15 @@ impl Schema {
         if !has_requirements || rpc.client_streaming {
             return Err(Error::AmbiguousDeclaration);
         }
+        let package = &self.files[service.file].package;
+        let resources = self.import_resources(package, rpc, roster)?;
         self.read_declared(
             service,
             rpc,
             entry.method.clone(),
             options,
             imported_method_side_effect_free(rpc, entry),
-            roster,
+            &resources,
             available,
             api_service,
         )
@@ -1190,6 +1267,9 @@ impl Schema {
             Ok((resource_type, target_field, repeated_count))
         } else {
             let (resource_type, path) = self.default_target(input, stated_type, resources)?;
+            if parent_target && is_parent_reference(self, input, &path)? {
+                return Err(Error::InvalidMethodShape);
+            }
             Ok((resource_type, path, 0))
         }
     }
@@ -1253,7 +1333,7 @@ impl Schema {
             Annotation::ServiceRoot.check(&option.merged(4)?)?;
         }
         let parent_target = option.number(9) != 0;
-        if parent_target && (service_root || target_field.is_empty()) {
+        if parent_target && service_root {
             return Err(Error::InvalidMethodShape);
         }
         let condition = read_requirement_condition(self, input, option)?;
@@ -1734,7 +1814,7 @@ fn chosen_id_field(method: &Method, child: &Message, available: &[Resource]) -> 
 }
 
 /// `item_filter` names a READ operation on what the first requirement's
-/// parent collection holds (§4.2).
+/// parent collection holds (§4.2). The service's own type has no items.
 fn read_item_filter(
     filter: String,
     first: &Requirement,
@@ -1743,6 +1823,9 @@ fn read_item_filter(
 ) -> Result<Permission, Error> {
     if !lower_camel(&filter) || !target_is_parent_or_root(&first.binding.target) {
         return Err(Error::InvalidMethodShape);
+    }
+    if find_resource(available, &first.permission.resource_type).is_none() {
+        return Err(Error::InvalidReference);
     }
     let plural = plural_for_requirement(available, &first.permission.resource_type, api_service)?;
     Ok(Permission {
@@ -1786,40 +1869,53 @@ fn spells(name: &str, verb: &str, noun: &str) -> bool {
     true
 }
 
-fn read_shape(rpc: &Rpc, resources: &[Resource]) -> Result<(usize, Standard), Error> {
-    let mut index = 0;
-    while index < resources.len() {
-        let resource = &resources[index];
-        if spells(&rpc.name, "Get", &resource.noun) {
-            return Ok((index, Standard::Get));
-        }
-        if spells(&rpc.name, "List", &resource.plural) {
-            return Ok((index, Standard::List));
-        }
-        if spells(&rpc.name, "Create", &resource.noun) {
-            return Ok((index, Standard::Create));
-        }
-        if spells(&rpc.name, "Update", &resource.noun) {
-            return Ok((index, Standard::Update));
-        }
-        if spells(&rpc.name, "Delete", &resource.noun) {
-            return Ok((index, Standard::Delete));
-        }
-        if spells(&rpc.name, "BatchGet", &resource.plural) {
-            return Ok((index, Standard::BatchGet));
-        }
-        if spells(&rpc.name, "BatchCreate", &resource.plural) {
-            return Ok((index, Standard::BatchCreate));
-        }
-        if spells(&rpc.name, "BatchUpdate", &resource.plural) {
-            return Ok((index, Standard::BatchUpdate));
-        }
-        if spells(&rpc.name, "BatchDelete", &resource.plural) {
-            return Ok((index, Standard::BatchDelete));
-        }
-        index += 1;
+/// The standard operation an RPC of this name performs on a resource (§4.2).
+fn named_operation(name: &str, resource: &Resource) -> Option<Standard> {
+    if spells(name, "Get", &resource.noun) {
+        return Some(Standard::Get);
     }
-    Err(Error::InvalidMethodShape)
+    if spells(name, "List", &resource.plural) {
+        return Some(Standard::List);
+    }
+    if spells(name, "Create", &resource.noun) {
+        return Some(Standard::Create);
+    }
+    if spells(name, "Update", &resource.noun) {
+        return Some(Standard::Update);
+    }
+    if spells(name, "Delete", &resource.noun) {
+        return Some(Standard::Delete);
+    }
+    if spells(name, "BatchGet", &resource.plural) {
+        return Some(Standard::BatchGet);
+    }
+    if spells(name, "BatchCreate", &resource.plural) {
+        return Some(Standard::BatchCreate);
+    }
+    if spells(name, "BatchUpdate", &resource.plural) {
+        return Some(Standard::BatchUpdate);
+    }
+    if spells(name, "BatchDelete", &resource.plural) {
+        return Some(Standard::BatchDelete);
+    }
+    None
+}
+
+/// Whether an RPC of this name creates or updates a resource (§4.5).
+fn names_writer(name: &str, resource: &Resource) -> bool {
+    match named_operation(name, resource) {
+        Some(operation) => operation.writes_fields(),
+        None => false,
+    }
+}
+
+fn names_standard(name: &str, resources: &[Resource]) -> bool {
+    for resource in resources {
+        if named_operation(name, resource).is_some() {
+            return true;
+        }
+    }
+    false
 }
 
 fn batch_names_or_requests(
@@ -1895,6 +1991,15 @@ fn validate_wildcards(resource: &Resource, variables: &[String]) -> Result<(), E
 fn has_resource_type(resources: &[Resource], name: &String) -> bool {
     for resource in resources {
         if resource.resource_type == *name {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_resource_message(resources: &[Resource], name: &String) -> bool {
+    for resource in resources {
+        if resource.message == *name {
             return true;
         }
     }
@@ -2083,6 +2188,17 @@ fn all_conditional(requirements: &[Requirement]) -> bool {
     true
 }
 
+/// Whether a requirement binds each item of a repeated field. Such a method
+/// is a batch over named resources, not a collection fetch.
+fn names_items(requirements: &[Requirement]) -> bool {
+    for requirement in requirements.iter() {
+        if requirement.binding.per_item {
+            return true;
+        }
+    }
+    false
+}
+
 fn imported_method_side_effect_free(rpc: &Rpc, entry: &ImportedEntry) -> bool {
     if rpc.options.number(34) == 1 {
         return true;
@@ -2098,13 +2214,10 @@ fn handler_effect(read_only: bool) -> MethodEffect {
 }
 
 fn target_is_parent_or_root(target: &Target) -> bool {
-    if let Target::Parent(_) = target {
-        return true;
+    match target {
+        Target::Root | Target::Parent(_) | Target::ParentOf(_) => true,
+        Target::Resource(_) => false,
     }
-    if let Target::Root = target {
-        return true;
-    }
-    false
 }
 
 fn update_writer_operation(message: &Message) -> Write {
@@ -2396,12 +2509,9 @@ fn read_requirement_condition(
     input: &Message,
     option: &Record,
 ) -> Result<Option<String>, Error> {
-    if !option.has_bytes(6) {
-        return Ok(None);
-    }
     let value = option.string(6)?;
     if value.is_empty() {
-        return Err(Error::InvalidMethodShape);
+        return Ok(None);
     }
     let (resolved, repeated) = schema.resolve_field_path(input, &value)?;
     if repeated > 1 || resolved.field.kind != 8 || resolved.field.repeated {

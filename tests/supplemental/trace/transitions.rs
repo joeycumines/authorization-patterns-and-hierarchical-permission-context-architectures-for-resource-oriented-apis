@@ -98,7 +98,7 @@ macro_rules! registration {
         InvalidImport,UnresolvedType,InvalidField,DuplicateOption,MissingService,\
         InvalidServiceName,InvalidResource,InvalidPattern,ConflictingPatterns,ConflictingPlural,\
         MissingDeclaration,AmbiguousDeclaration,InvalidMethodShape,InvalidReference,\
-        InvalidExtension,InvalidWildcard,ConflictingPermission,TooManyMethods,TooManyResources,\
+        InvalidExtension,InvalidWildcard,ConflictingPermission,TooManyResources,\
         TooManyPatterns"
     };
 }
@@ -111,8 +111,8 @@ macro_rules! policy_errors {
 }
 macro_rules! context_errors {
     () => {
-        "Disabled,InvalidQuery,Fault,InvalidSnapshot,Unavailable,Unrepresentable,MalformedWire,\
-        TooLarge,TooManyItems,InvalidUtf8,UnknownProfile,InvalidContext"
+        "Disabled,InvalidQuery,Fault,InvalidSnapshot,Unavailable,MalformedWire,\
+        TooLarge,InvalidUtf8,UnknownProfile,InvalidContext"
     };
 }
 macro_rules! gateway_errors {
@@ -123,7 +123,6 @@ macro_rules! gateway_errors {
 }
 
 const LIMIT: &str = "only a set past a limit";
-const NOTHING_RETURNS_IT: &str = "nothing returns this variant";
 
 const AUTHORING: Transitions = Transitions {
     all: &[concat!("{replace,register}/{Ok,", policy_errors!(), "}")],
@@ -141,13 +140,10 @@ const AUTHORING: Transitions = Transitions {
 
 const CATALOG: Transitions = Transitions {
     all: &[concat!("interpret/{Ok,", registration!(), "}")],
-    never: &[
-        (
-            "interpret/{TooLarge,TooManyFields,TooDeep,TooManyResources,TooManyPatterns}",
-            LIMIT,
-        ),
-        ("interpret/TooManyMethods", NOTHING_RETURNS_IT),
-    ],
+    never: &[(
+        "interpret/{TooLarge,TooManyFields,TooDeep,TooManyResources,TooManyPatterns}",
+        LIMIT,
+    )],
     optional: &[(
         "interpret/{ConflictingPatterns,ConflictingPermission,InvalidWildcard}",
         "`evolution` makes it",
@@ -218,7 +214,6 @@ const CONTEXT_WIRE: Transitions = Transitions {
             "*/*/{Disabled,Fault,InvalidSnapshot,Unavailable}",
             "a server's answer, not a decoder's",
         ),
-        ("*/*/{Unrepresentable,TooManyItems}", NOTHING_RETURNS_IT),
         ("*/*/TooLarge", "only a message past the limit"),
         (
             "*/protojson/InvalidUtf8",
@@ -276,8 +271,7 @@ const ENFORCEMENT: Transitions = Transitions {
         ),
         "{check,replace}/{true,false}",
         "settle/{ready,refused}",
-        "replaces/ServerFault",
-        "unfiltered/Ready",
+        "hide/{told,kept,passed}",
     ],
     never: &[
         (
@@ -290,19 +284,11 @@ const ENFORCEMENT: Transitions = Transitions {
         ),
         (
             concat!(
-                "{Read,FilterParents,FilterItems,Destination,PartialBatch,HandlerPolicy,DeploymentPolicy}/Rows/{Ready,",
+                "{Read,Resolve,FilterParents,FilterItems,Destination,PartialBatch,HandlerPolicy,DeploymentPolicy}/Rows/{Ready,",
                 obligations!(),
                 ",PermissionDenied,InvalidArgument,NotFound,AlreadyExists,Unimplemented,Unavailable,FailedPrecondition,Aborted}"
             ),
             "evidence about another row is a fault of the host",
-        ),
-        (
-            concat!(
-                "Resolve/Rows/{Ready,",
-                obligations!(),
-                ",InvalidArgument,NotFound,AlreadyExists,Unimplemented,Unavailable,FailedPrecondition,Aborted}"
-            ),
-            "a row too many is a fault of the host, or an ambiguous name",
         ),
         ("*/{None,Facts}/ServerFault", "the host did its part"),
         (
@@ -439,13 +425,10 @@ const PUBLICATION: Transitions = Transitions {
         concat!("query/{Ok,", context_errors!(), "}"),
         "restamp/{hit,miss,error}",
     ],
-    never: &[
-        (
-            "query/{MalformedWire,TooLarge,InvalidUtf8,UnknownProfile,InvalidContext}",
-            "a decoder's answer, not a server's",
-        ),
-        ("query/{Unrepresentable,TooManyItems}", NOTHING_RETURNS_IT),
-    ],
+    never: &[(
+        "query/{MalformedWire,TooLarge,InvalidUtf8,UnknownProfile,InvalidContext}",
+        "a decoder's answer, not a server's",
+    )],
     optional: &[],
 };
 
@@ -479,7 +462,6 @@ const ROLLOUT: Transitions = Transitions {
             "}"
         ),
         "receipt/{Ignored,Cleared,Incomplete,Rejected,Accepted}",
-        "root creation/PermissionDenied",
     ],
     never: &[
         (

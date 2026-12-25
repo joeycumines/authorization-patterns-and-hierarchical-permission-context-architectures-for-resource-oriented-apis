@@ -1,0 +1,42 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Multi
+= (Ok #1)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+client::Client::new #2 "s1" Single
+= (Ok #3)
+client::Client::dispatch !1 [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] ScopedClaims
+= (Ok (pair (Query "widgets.example" [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] ScopedClaims none) #4))
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::discover (client::Client::at #1 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Client::receive !1 #4 (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) ScopedClaims [(KeySet 1 ["widgets.get"])] [(Context (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])] [(Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional []) (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional []) (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional [])] false)] 0) (Timestamp 50 0)
+= (Accepted None 0)
+client::Receipt::accepted (Accepted None 0)
+= true
+client::Receipt::discarded_contexts (Accepted None 0)
+= 0
+client::Receipt::refresh (Accepted None 0)
+= None
+client::Client::subject_context #1
+= (some "alice")
+client::Client::loaded_etag #1
+= (some "e1")
+client::Advice::offer_with_aliases (client::Client::at #1 (Timestamp 50 0)) (Call "widgets.v1.WidgetService/GetWidget" ProtoJson "{\"name\":\"companies/A/teams/B/widgets/w1\"}") Unrestricted []
+= (Ok (Atomic Conditional))

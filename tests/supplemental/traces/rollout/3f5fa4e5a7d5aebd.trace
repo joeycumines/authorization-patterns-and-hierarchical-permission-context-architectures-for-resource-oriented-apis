@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] ["widgets.example/service"])
+= (Err InvalidResourceType)
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #2)
+server::Server::register #2 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Widget") Read) (Limit (Exact "widgets.example/Widget") Read)])
+= #4
+&server::Server::pin #3 #4 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "widgets.example" "" "" [] []))

@@ -1,0 +1,2 @@
+server::QueryError::Display::fmt (QueryError Fault []) []
+= (pair (Ok unit) ["permission context source failed"])

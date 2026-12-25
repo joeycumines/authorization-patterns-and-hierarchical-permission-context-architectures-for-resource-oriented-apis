@@ -865,6 +865,44 @@ fn an_item_filter_belongs_to_a_custom_collection_read() {
     rejects("a first requirement on one resource", &valid, |api| {
         api.authz = search(requirement(1, "search", Some("sample"), None, &[]), "get");
     });
+    // At the root, the type searched for has to be stated. The service's own
+    // type has a permission of that name here, but no items to check it on.
+    let at_root = |ty: Option<&str>| {
+        let search = |operation| requirement(1, operation, None, ty, &[rec(4, &[])]);
+        requirements(&[search("search"), search("get")])
+    };
+    let rooted = valid.clone().with(|api| {
+        api.authz = concat(&[at_root(Some(TYPE)), item_filter("get")]);
+    });
+    rejects("a filter on the service's own type", &rooted, |api| {
+        api.authz = concat(&[at_root(None), item_filter("get")]);
+    });
+    // The parent of a named resource is a parent too.
+    let siblings = requirement(1, "search", Some("sample"), None, &[num(9, 1)]);
+    let siblings = valid
+        .clone()
+        .with(|api| api.authz = search(siblings, "get"));
+    rejects(
+        "a first requirement that loses its parent target",
+        &siblings,
+        |api| {
+            api.authz = search(requirement(1, "search", Some("sample"), None, &[]), "get");
+        },
+    );
+    // A list of named resources is a batch (AIP-231), not a collection.
+    let items = requirements(&[parent(), requirement(1, "get", Some("names[]"), None, &[])]);
+    let named = valid.clone().with(|api| {
+        api.authz = items.clone();
+        api.fields.push(repeated_field_def(
+            "names",
+            3,
+            9,
+            &[rec(8, &resource_reference(TYPE))],
+        ));
+    });
+    rejects("a requirement on each named item", &named, |api| {
+        api.authz = concat(&[items, item_filter("get")]);
+    });
     rejects("an undeclared operation", &valid, |api| {
         api.authz = search(parent(), "nothing");
     });

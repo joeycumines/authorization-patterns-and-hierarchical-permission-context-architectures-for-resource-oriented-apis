@@ -1,2 +1,0 @@
-server::QueryError::Display::fmt (QueryError Disabled []) []
-= (pair (Ok unit) ["permission contexts are disabled"])

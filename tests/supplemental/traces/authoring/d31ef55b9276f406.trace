@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] ["wire.example/service"]) Direct
+= (Err InvalidResourceType)
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #2)
+&store::Store::policy #2
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] [])
+store::Store::revision #2
+= 0
+store::Store::replace !2 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))]) (Role "viewer" [(Selector (Exact "wire.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Err InvalidRole)
+store::Store::revision #2
+= 0
+&store::Store::policy #2
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] [])

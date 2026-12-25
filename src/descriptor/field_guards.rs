@@ -415,6 +415,11 @@ pub(super) fn shape(schema: &Schema, resource: &Resource) -> Result<Shape, Error
     Ok(Shape { messages })
 }
 
+/// Whether a write to this resource can need a guard checked.
+pub(super) fn guarded(schema: &Schema, resource: &Resource) -> Result<bool, Error> {
+    Ok(!shape(schema, resource)?.guards().is_empty())
+}
+
 fn same_permission(left: &Permission, right: &Permission) -> bool {
     left.key == right.key
         && left.resource_type == right.resource_type

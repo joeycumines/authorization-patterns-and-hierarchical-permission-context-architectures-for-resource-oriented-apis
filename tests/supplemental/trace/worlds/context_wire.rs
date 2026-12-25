@@ -80,16 +80,6 @@ fn round_trip(choices: &mut Choices<'_>, session: &mut Session, kind: &str, valu
         session.saw(format!("{kind}/{form}/{}", changed.outcome()));
         read.args("Ok").map(|read| read[0].clone())
     });
-    // The Protobuf writer leaves out an empty key, which no catalog declares.
-    let has_empty_key = |set: &Val| {
-        set.args("KeySet")
-            .is_some_and(|set| matches!(&set[1], Val::List(keys) if keys.contains(&text(""))))
-    };
-    let sendable = !matches!(value.args("Response"), Some([_, _, Val::List(sets), ..])
-        if sets.iter().any(has_empty_key));
-    if !sendable {
-        return;
-    }
     let [binary, json] = &read;
     assert!(binary == json, "the encodings of {value} read differently");
     if let Some(read) = binary

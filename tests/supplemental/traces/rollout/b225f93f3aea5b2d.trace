@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "bad type") Read) (Limit Any Read)])
+= #2
+&server::Server::pin #1 #2 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "widgets.example" "" "" [] []))

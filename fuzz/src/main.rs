@@ -17,6 +17,7 @@ use std::{env, error, fs, io, panic, thread};
 const USAGE: &str = "\
 usage: authz-fuzz worlds
        authz-fuzz trace <world> <input>
+       authz-fuzz run <world> [--random <count>] [<input file or directory>]...
        authz-fuzz shrink <world> <input> <output> [-- <peer command>...]
        authz-fuzz promote <world> <directory> [<input file or directory>]... -- <peer command>...
        authz-fuzz seed <world> <directory> <count> <jobs>
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
             Ok(true)
         }
         ["trace", world, input] => trace(world, Path::new(input)),
+        ["run", world, rest @ ..] => run(world, rest),
         ["shrink", world, input, output, rest @ ..] => {
             shrink_input(world, Path::new(input), Path::new(output), rest)
         }
@@ -57,8 +59,18 @@ fn main() -> ExitCode {
 
 fn trace(name: &str, input: &Path) -> Result<bool, Failure> {
     let world = world_named(name).ok_or(format!("unknown world {name}"))?;
-    for step in explore(world, &fs::read(input)?).steps {
-        println!("{}\n= {}", step.call, step.value);
+    // A failing input panics, so its steps cannot wait for the end.
+    let mut session = Session::default();
+    session.prints = true;
+    world(&mut Choices::new(&read(input)?), &mut session);
+    Ok(true)
+}
+
+/// Run inputs on the crate alone, for what that shows by itself.
+fn run(name: &str, args: &[&str]) -> Result<bool, Failure> {
+    let world = world_named(name).ok_or(format!("unknown world {name}"))?;
+    for input in Inputs::read(args)?.each() {
+        explore_named(world, &input?);
     }
     Ok(true)
 }
@@ -90,7 +102,7 @@ fn shrink_input(name: &str, input: &Path, output: &Path, args: &[&str]) -> Resul
         }
         differs
     };
-    let input = fs::read(input)?;
+    let input = read(input)?;
     if !fails(&input) {
         return Err("the input does not fail".into());
     }
@@ -248,13 +260,41 @@ impl Inputs {
         let stored = self
             .paths
             .iter()
-            .map(|path| Ok((path.display().to_string(), fs::read(path)?)));
-        let made = (0..self.random).map(|seed| Ok((format!("--random seed {seed}"), random(seed))));
+            .map(|path| Ok((path.display().to_string(), read(path)?)));
+        let made = (0..self.random).map(|seed| Ok((format!("{SEED}{seed}"), random(seed))));
         stored.chain(made)
     }
 }
 
-/// The input that a seed stands for.
+/// Names a reproducible input where a file could be given.
+const SEED: &str = "seed:";
+
+/// The input that a file holds or a seed stands for.
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let seed = path.to_str().and_then(|name| name.strip_prefix(SEED));
+    match seed.map(str::parse) {
+        Some(Ok(seed)) => Ok(random(seed)),
+        _ => fs::read(path),
+    }
+}
+
+/// Says which input was running if an invariant fails.
+struct Named<'a>(&'a str);
+
+impl Drop for Named<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            eprintln!("The input is {}", self.0);
+        }
+    }
+}
+
+/// Explore an input that did not come from the command line by itself.
+fn explore_named(world: World, (name, input): &(String, Vec<u8>)) -> Session {
+    let _named = Named(name);
+    explore(world, input)
+}
+
 fn random(seed: u64) -> Vec<u8> {
     seeded(seed, 16 + 40 * (seed as usize % 50))
 }
@@ -363,7 +403,7 @@ fn states(name: &str, args: &[&str]) -> Result<bool, Failure> {
     let expected = declared.expected();
     let mut counts = BTreeMap::<String, usize>::new();
     for input in Inputs::read(args)?.each() {
-        for transition in explore(world, &input?.1).seen {
+        for transition in explore_named(world, &input?).seen {
             *counts.entry(transition).or_default() += 1;
         }
     }
@@ -412,7 +452,7 @@ fn roster(api: &Path, args: &[&str]) -> Result<bool, Failure> {
             }
         }
         for input in inputs.each() {
-            used.add(&explore(*world, &input?.1));
+            used.add(&explore_named(*world, &input?));
         }
     }
     let unused: Vec<_> = public.iter().filter(|name| !used.contains(name)).collect();
@@ -440,9 +480,9 @@ fn compare(name: &str, args: &[&str]) -> Result<bool, Failure> {
     let start = Instant::now();
     let mut crate_time = Duration::ZERO;
     for input in inputs.each() {
-        let (input, bytes) = input?;
+        let input = input?;
         let start = Instant::now();
-        let session = explore(world, &bytes);
+        let session = explore_named(world, &input);
         crate_time += start.elapsed();
         traces += 1;
         calls += session.steps.len();
@@ -451,7 +491,7 @@ fn compare(name: &str, args: &[&str]) -> Result<bool, Failure> {
             Ok(_) => {}
             Err(mismatch) => {
                 failed += 1;
-                report(name, &input, &mismatch);
+                report(name, &input.0, &mismatch);
                 // The answers that are left belong to the failed trace.
                 peer = Peer::start(&command)?;
             }

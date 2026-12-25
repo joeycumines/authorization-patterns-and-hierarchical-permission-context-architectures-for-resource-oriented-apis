@@ -9,10 +9,9 @@ use crate::trace::Session;
 use crate::trace::choices::Choices;
 use crate::trace::codec::val;
 use crate::trace::val::{Val, con, text};
-use authz::descriptor::{AccessClass, Target};
 use authz::policy::Fault;
 use authz::request::{Address, Plan};
-use authz::server::{Obligation, Pending, Ready, Visibility};
+use authz::server::{Code, Obligation, Pending, Ready, Status, Visibility};
 use authz::{Atom, Name, Pattern};
 
 /// The state of a row that policies and handlers can observe.
@@ -144,32 +143,19 @@ fn child(obligation: &Obligation, free: &str) -> Option<Name> {
     };
     let id = if id.is_empty() { free } else { id };
     patterns.iter().find_map(|pattern| {
-        let Atom::Literal(plural) = pattern.atoms().iter().nth_back(1)? else {
+        let depth = parent.segments().len();
+        let Atom::Literal(literal) = pattern.atoms().get(depth)? else {
             return None;
         };
         let mut path = parent.segments().to_vec();
-        path.extend([plural.clone(), id.to_owned()]);
+        path.push(literal.clone());
+        // A singleton has no ID.
+        if pattern.atoms().len() > depth + 1 {
+            path.push(id.to_owned());
+        }
         let name = Name::parse(&path.join("/")).ok()?;
         pattern.matches(&name).then_some(name)
     })
-}
-
-/// Whether a call deletes one resource and creates another that is not the
-/// same one moved. The spec does not say what such a call may do, and the
-/// crate refuses it once the new name is free.
-fn replaces(pending: &Pending) -> bool {
-    let Some(plan) = pending.plan() else {
-        return false;
-    };
-    let class = |wanted| {
-        let mut checks = plan.checks().iter();
-        checks.find(move |check| check.permission().class() == wanted)
-    };
-    let (Some(from), Some(to)) = (class(AccessClass::Delete), class(AccessClass::Create)) else {
-        return false;
-    };
-    !matches!(from.target(), Target::Resource(_))
-        || from.permission().resource_type() != to.permission().resource_type()
 }
 
 /// What a step or an error is, for the record of transitions.
@@ -180,6 +166,9 @@ fn outcome(session: &Session, value: &Val) -> String {
         .map(obligation);
     pending.unwrap_or(value.outcome()).into()
 }
+
+/// Names that a call can use in place of a canonical one.
+const ALIASES: [&str; 2] = ["companies/A/teams/me", "companies/A/teams/me/widgets/w1"];
 
 impl World<'_> {
     /// A pin that holds, as the call that makes it.
@@ -199,9 +188,9 @@ impl World<'_> {
     }
 
     fn aliases(&self, choices: &mut Choices<'_>) -> Val {
-        let sources: &[&str] = &["companies/A/teams/me", "companies/A/teams/me/widgets/w1"];
         let entries = choices.list(2, |choices| {
-            let supplied = val(Name::parse(choices.pick(sources)).expect("listed names are valid"));
+            let supplied =
+                val(Name::parse(choices.pick(&ALIASES)).expect("listed names are valid"));
             if choices.rarely(4) {
                 return con("Missing", [supplied]);
             }
@@ -563,31 +552,15 @@ impl World<'_> {
     ) -> Val {
         let state = session.get::<Pending>(pending).expect("an open call");
         let from = obligation(state);
-        // No row can have a name that the resource does not allow. The crate
-        // asks for one if a permission of the class CREATE is on a resource
-        // itself and not on a parent.
-        let impossible = from == "Destination" && child(state.obligation(), FREE).is_none();
-        let lie = if impossible && matches!(lie, Lie::None | Lie::Facts) {
-            Lie::Rows
-        } else {
-            lie
-        };
-        let replaces = from == "Destination" && replaces(state);
         let evidence = self.evidence(choices, session, pending, lie);
         let value = session.call(
             "server::flow::Pending::resume",
             [Val::Slot(pending), evidence],
         );
         let to = outcome(session, &value);
-        if replaces && matches!(lie, Lie::None | Lie::Facts) && to == "ServerFault" {
-            session.saw("replaces/ServerFault".into());
-            return value;
-        }
-        // Rows that are too many can also mean that a wildcard is ambiguous.
-        let ambiguous = from == "Resolve" && lie == Lie::Rows && to == "PermissionDenied";
         let is_false = matches!(lie, Lie::Kind | Lie::Revision | Lie::Rows);
         assert!(
-            ambiguous || is_false == (to == "ServerFault"),
+            is_false == (to == "ServerFault"),
             "{from} with evidence {lie:?} gave {to}"
         );
         session.saw(format!("{from}/{lie:?}/{to}"));
@@ -655,7 +628,7 @@ impl World<'_> {
         };
         // A batch decides about its items too, and about having none.
         let is_batch = self.api.is_batch(&call);
-        let mut unfiltered = self.api.filters_items(&call);
+        let mut filtered = !self.api.filters_items(&call);
         let mut value = session.call("server::Pin::authorize", [pin.clone(), call]);
         let mut sites = None;
         while let Some(slot) = value.slot() {
@@ -667,7 +640,7 @@ impl World<'_> {
             let Some(pending) = session.get::<Pending>(slot) else {
                 break;
             };
-            unfiltered &= obligation(pending) != "FilterItems";
+            filtered |= obligation(pending) == "FilterItems";
             // A collision or a batch failure is not a decision of the policy.
             if matches!(
                 obligation(session.get(slot).unwrap()),
@@ -679,12 +652,11 @@ impl World<'_> {
             }
             value = self.resume(choices, session, slot, Lie::None);
         }
-        if unfiltered && outcome(session, &value) == "Ready" {
-            // The spec adds the filter to every call of such a method. The
-            // crate leaves it out if the method is a batch too.
-            assert!(is_batch, "a search is ready before its items are filtered");
-            session.saw("unfiltered/Ready".into());
-        }
+        // Every call of a search is subject to its filter.
+        assert!(
+            filtered || outcome(session, &value) != "Ready",
+            "a search is ready before its items are filtered"
+        );
         let Some(sites) = sites.filter(|_| !is_batch) else {
             return;
         };
@@ -803,7 +775,95 @@ impl World<'_> {
                     session.saw(format!("check/{allowed}"));
                 }
             }
+            14 => self.hide(choices, session),
             _ => self.settle(choices, session),
+        }
+    }
+
+    /// One call twice: through names that lead to something the caller may
+    /// not see, and through names that lead nowhere. The first can pass, but
+    /// its refusal must not show that there was something (§4.3).
+    fn hide(&mut self, choices: &mut Choices<'_>, session: &mut Session) {
+        let named = |call: &Val| call.to_string().contains(ALIASES[0]);
+        let Some(call) = (0..16).map(|_| self.api.any_call(choices)).find(named) else {
+            return;
+        };
+        let Some(pin) = self.pin(choices, session) else {
+            return;
+        };
+        let mut found = Vec::new();
+        let mut unknown = Vec::new();
+        for supplied in ALIASES {
+            let supplied = val(Name::parse(supplied).expect("listed names are valid"));
+            let target = if choices.rarely(3) {
+                self.api.parent(choices)
+            } else {
+                self.api.name(choices)
+            };
+            let missing = con("Missing", [supplied.clone()]);
+            found.push(match Name::parse(target) {
+                Ok(target) if !choices.rarely(6) => {
+                    con("Resolved", [supplied, val(target), val(Visibility::Hidden)])
+                }
+                _ => missing.clone(),
+            });
+            unknown.push(missing);
+        }
+        let [seen, blank] = [found, unknown].map(|aliases| {
+            let args = [pin.clone(), call.clone(), Val::List(aliases)];
+            let value = session.call("server::Pin::authorize_with_aliases", args);
+            self.decide(session, value)
+        });
+        for (index, blank) in blank.iter().enumerate() {
+            let Some(blank) = blank
+                .as_ref()
+                .filter(|s| s.code() == Code::PermissionDenied)
+            else {
+                session.saw("hide/told".into());
+                continue;
+            };
+            // One refusal can stand for every item.
+            let refused = seen.get(index).unwrap_or(&seen[0]).as_ref();
+            let refused = refused
+                .filter(|status| matches!(status.code(), Code::PermissionDenied | Code::NotFound));
+            assert!(
+                refused.is_none_or(|status| status.wire_eq(blank)),
+                "{refused:?} shows that a name led somewhere, not {blank:?}"
+            );
+            let end = if refused.is_some() { "kept" } else { "passed" };
+            session.saw(format!("hide/{end}"));
+        }
+    }
+
+    /// The refusal of a call, or of each item of a partial batch, once the
+    /// policy has decided.
+    fn decide(&mut self, session: &mut Session, mut value: Val) -> Vec<Option<Status>> {
+        let plain = &mut Choices::new(&[]);
+        loop {
+            let Some(slot) = value.slot() else {
+                return vec![None];
+            };
+            if let Some(status) = session.get::<Status>(slot) {
+                let items = status.failed_requests();
+                return if items.is_empty() {
+                    vec![Some(status.clone())]
+                } else {
+                    items
+                        .into_iter()
+                        .map(|(_, item)| Some(item.clone()))
+                        .collect()
+                };
+            }
+            let Some(pending) = session.get::<Pending>(slot) else {
+                return vec![None];
+            };
+            if let Some(failures) = pending.batch_failures() {
+                return failures.to_vec();
+            }
+            if obligation(pending) == "Destination" {
+                return vec![None];
+            }
+            value = self.resume(plain, session, slot, Lie::None);
         }
     }
 }

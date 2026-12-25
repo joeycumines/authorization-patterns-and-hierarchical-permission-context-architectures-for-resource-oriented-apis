@@ -879,11 +879,6 @@ fn check_grant(
     if direct && (grant.effect == Effect::Forbid || grant.predicate.is_some() || grant.may_error) {
         return Err(PolicyError::NotAdditive);
     }
-    if let Some(predicate) = &grant.predicate {
-        if predicate.is_empty() {
-            return Err(PolicyError::InvalidPredicate);
-        }
-    }
     Ok(())
 }
 

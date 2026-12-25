@@ -264,7 +264,7 @@ objects! {
         Evaluation [scope, predicate, effect, keys],
         Check [permission, target, address, supplied, reported_key, is_indirect],
         WriteSelection [item, body, populated, masks, upsert, replaces, fields],
-        Plan [checks, target, writes, item_count, validate_only, allow_missing],
+        Plan [checks, target, writes, item_count, validate_only, allow_missing, batch_mask],
         Coverage [key, regions],
         UsableMethod [rpc, requirements],
     }

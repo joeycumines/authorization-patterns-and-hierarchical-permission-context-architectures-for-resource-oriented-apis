@@ -226,7 +226,8 @@ fn encode_scope(out: &mut Vec<u8>, scope: &Scope) {
 fn encode_key_set(out: &mut Vec<u8>, set: &KeySet) {
     put_varint_field(out, 1, set.id as u64);
     for key in set.keys.iter() {
-        put_bytes_field(out, 2, key.as_bytes());
+        // A repeated field states every element, an empty one too.
+        put_bytes_field_always(out, 2, key.as_bytes());
     }
 }
 

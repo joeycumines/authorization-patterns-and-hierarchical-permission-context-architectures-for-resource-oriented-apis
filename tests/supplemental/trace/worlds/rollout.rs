@@ -314,12 +314,6 @@ impl<'a> World<'a> {
         let Some(Val::Con(verdict, _)) = parts.first() else {
             return;
         };
-        // The crate refuses each call that creates at the root, as if it
-        // created a resource of the type of the service.
-        if verdict == "Allow" && answer == "PermissionDenied" && api.creates_at_root(&call) {
-            session.saw("root creation/PermissionDenied".into());
-            return;
-        }
         session.saw(format!("{current_or_stale}/{kind}/{verdict}/{answer}"));
         if current {
             match verdict.as_str() {

@@ -23,6 +23,8 @@
 #   FUZZ_ENGINE_TOOL.<name>   the cargo subcommand it needs, and its version
 #   FUZZ_ENGINE_BUILD.<name>  the command that builds a target
 #   FUZZ_ENGINE_RUN.<name>    the command that explores one
+#   FUZZ_ENGINE_MERGE.<name>  the command that copies to the directory $(2) the
+#                             kept inputs that matter
 #
 # To add a peer, add its name to FUZZ_PEERS, and:
 #
@@ -30,6 +32,11 @@
 #                             answers each with `= value` or `! reason`
 #   FUZZ_PEER_DEPS.<name>     the files to build before it runs
 #   FUZZ_PEER_WORLDS.<name>   the targets it implements, by default all
+#
+# A finding is an input under FUZZ_OUT_DIR/findings. To make one smaller, with
+# the peer it differs on unless it panics:
+#
+#   gmake fuzz.shrink.client FUZZ_INPUT=<file> [FUZZ_PEER=lean]
 #
 # A new corpus starts from an input for each state transition that a quick
 # search finds. Run fuzz.seed again after changing a world.
@@ -63,6 +70,9 @@ FUZZ_ARGS ?=
 FUZZ_SEEDS ?= 100000
 
 FUZZ_PEERS ?= lean
+# The input that fuzz.shrink works on, and the peer it differs on, if any.
+FUZZ_INPUT ?=
+FUZZ_PEER ?=
 # Reproducible random traces to run besides the corpus.
 FUZZ_RANDOM ?= 200
 
@@ -71,6 +81,8 @@ FUZZ_ENGINE_BUILD.libfuzzer ?= $(_fuzz_libfuzzer) build $(_fuzz_libfuzzer_flags)
 FUZZ_ENGINE_RUN.libfuzzer ?= $(_fuzz_libfuzzer) run $(_fuzz_libfuzzer_flags) $(1) "$(FUZZ_CORPUS_DIR)/$(1)" -- \
 	-artifact_prefix="$(FUZZ_OUT_DIR)/findings/$(1)/" -max_total_time=$(call _fuzz_get,FUZZ_SECONDS,$(1)) \
 	-fork=$(call _fuzz_get,FUZZ_JOBS,$(1)) -max_len=8192 -timeout=20 $(call _fuzz_get,FUZZ_ARGS,$(1))
+FUZZ_ENGINE_MERGE.libfuzzer ?= $(_fuzz_libfuzzer) run $(_fuzz_libfuzzer_flags) $(1) -- \
+	-merge=1 -max_len=8192 "$(2)" "$(FUZZ_CORPUS_DIR)/$(1)"
 
 FUZZ_PEER_CMD.lean ?= "$(PROOF_REPLAY)" "$(PROJECT_ROOT)/tests/fixtures"
 FUZZ_PEER_DEPS.lean ?= $(PROOF_REPLAY)
@@ -82,6 +94,15 @@ _fuzz_goals = $(addprefix $(1).,$(2))
 _fuzz_tool = $(FUZZ_OUT_DIR)/target/release/authz-fuzz
 _fuzz_libfuzzer = CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/libfuzzer" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) fuzz
 _fuzz_libfuzzer_flags = --fuzz-dir "$(FUZZ_DIR)" --features libfuzzer
+_fuzz_cover = $(FUZZ_OUT_DIR)/cover
+_fuzz_covered = $(_fuzz_cover)/target/release/authz-fuzz
+# The LLVM tools of the compiler, which rustup installs as llvm-tools.
+_fuzz_llvm = "$$(rustc +$(FUZZ_TOOLCHAIN) --print target-libdir)/../bin"
+_fuzz_cov = $(_fuzz_llvm)/llvm-cov $(1) "$(_fuzz_covered)" -instr-profile="$(_fuzz_cover)/$(2).profdata" \
+	-sources "$(PROJECT_ROOT)/src"
+_fuzz_report = $(call _fuzz_cov,report,$(1)) -show-branch-summary && \
+	$(call _fuzz_cov,show,$(1)) -format=html -show-branches=count -output-dir="$(_fuzz_cover)/$(1)" && \
+	printf 'The lines are in %s\n' "$(_fuzz_cover)/$(1)/index.html"
 # A directory to remove, which an empty setting must not widen.
 _fuzz_dir = $(or $(strip $($(1))),$(error Set $(1) to a directory))
 
@@ -145,6 +166,42 @@ $(call _fuzz_goals,fuzz.states,$(FUZZ_TARGETS)): fuzz.states.%: fuzz.cli | $(FUZ
 fuzz.promote: $(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS)) ## Store a choice of the kept traces for the tests, once the translation agrees. Accepts .<target>.
 $(call _fuzz_goals,fuzz.promote,$(FUZZ_TARGETS)): fuzz.promote.%: fuzz.cli $(FUZZ_PEER_DEPS.lean) | $(FUZZ_CORPUS_DIR)/%
 	@"$(_fuzz_tool)" promote $* "$(FUZZ_TRACES_DIR)/$*" "$(FUZZ_CORPUS_DIR)/$*" -- $(FUZZ_PEER_CMD.lean)
+
+# The corpus as it was moves aside, so a reduction never loses an input.
+.PHONY: fuzz.minimize $(call _fuzz_goals,fuzz.minimize,$(FUZZ_TARGETS))
+fuzz.minimize: $(call _fuzz_goals,fuzz.minimize,$(FUZZ_TARGETS)) ## Set aside kept inputs that add no coverage. Accepts .<target>.
+$(call _fuzz_goals,fuzz.minimize,$(FUZZ_TARGETS)): fuzz.minimize.%: fuzz.build.% fuzz.cli | $(FUZZ_CORPUS_DIR)/%
+	@mkdir -p "$(FUZZ_OUT_DIR)/minimized/$*" "$(FUZZ_OUT_DIR)/replaced"
+	$(call FUZZ_ENGINE_MERGE.$(FUZZ_ENGINE),$*,$(FUZZ_OUT_DIR)/minimized/$*)
+	@old="$(FUZZ_OUT_DIR)/replaced/$*.$$(date +%Y%m%dT%H%M%S)"; \
+	mv "$(FUZZ_CORPUS_DIR)/$*" "$$old" && mv "$(FUZZ_OUT_DIR)/minimized/$*" "$(FUZZ_CORPUS_DIR)/$*" && \
+	printf 'The inputs as they were are in %s\n' "$$old"
+	@$(call _fuzz_seed,$*)
+
+.PHONY: fuzz.shrink $(call _fuzz_goals,fuzz.shrink,$(FUZZ_TARGETS))
+fuzz.shrink: ## Reduce one failing input, FUZZ_INPUT. Needs .<target>.
+	$(error Name the target of the input: fuzz.shrink.<target> FUZZ_INPUT=<file>)
+$(call _fuzz_goals,fuzz.shrink,$(FUZZ_TARGETS)): fuzz.shrink.%: fuzz.cli $(if $(FUZZ_PEER),$(FUZZ_PEER_DEPS.$(FUZZ_PEER)))
+	@"$(_fuzz_tool)" shrink $* "$(or $(FUZZ_INPUT),$(error Set FUZZ_INPUT to the failing input))" "$(FUZZ_INPUT).small" \
+		$(if $(FUZZ_PEER),-- $(or $(FUZZ_PEER_CMD.$(FUZZ_PEER)),$(error Unknown peer '$(FUZZ_PEER)')))
+
+# Coverage of the crate alone, by the corpus and the random traces.
+.PHONY: fuzz.cover $(call _fuzz_goals,fuzz.cover,$(FUZZ_TARGETS)) fuzz.cover-cli
+fuzz.cover: $(FUZZ_TARGETS:%=$(_fuzz_cover)/%.profdata) ## Report what of src/ the kept inputs cover. Accepts .<target>.
+	@$(_fuzz_llvm)/llvm-profdata merge -sparse $(^:%="%") -o "$(_fuzz_cover)/all.profdata"
+	@$(call _fuzz_report,all)
+$(call _fuzz_goals,fuzz.cover,$(FUZZ_TARGETS)): fuzz.cover.%: $(_fuzz_cover)/%.profdata
+	@$(call _fuzz_report,$*)
+
+fuzz.cover-cli: fuzz.cli
+	@RUSTFLAGS="-C instrument-coverage -Z coverage-options=condition" CARGO_TARGET_DIR="$(_fuzz_cover)/target" \
+		$(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) build --release --quiet $(FUZZ_CARGO_FLAGS) \
+		--manifest-path "$(FUZZ_DIR)/Cargo.toml" --bin authz-fuzz
+
+$(FUZZ_TARGETS:%=$(_fuzz_cover)/%.profdata): $(_fuzz_cover)/%.profdata: fuzz.cover-cli | $(FUZZ_CORPUS_DIR)/%
+	@LLVM_PROFILE_FILE="$(_fuzz_cover)/$*.profraw" "$(_fuzz_covered)" run $* \
+		--random $(call _fuzz_get,FUZZ_RANDOM,$*) "$(FUZZ_CORPUS_DIR)/$*"
+	@$(_fuzz_llvm)/llvm-profdata merge -sparse "$(_fuzz_cover)/$*.profraw" -o "$@"
 
 .PHONY: fuzz.cli
 fuzz.cli:

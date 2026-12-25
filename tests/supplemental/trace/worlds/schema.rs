@@ -504,7 +504,7 @@ impl Builder<'_, '_> {
             }
             // A change to one resource that creates another, like a move.
             5 | 6 => {
-                let class = self.choices.pick(&[3, 4]);
+                let class = self.choices.pick(&[3, 4, 5, 6]);
                 let from = message().number(1, class).text(2, "take").text(3, "name");
                 let to = message().number(1, 2).text(2, "put").text(3, "parent");
                 Some(message().message(3, &from).message(3, &to))

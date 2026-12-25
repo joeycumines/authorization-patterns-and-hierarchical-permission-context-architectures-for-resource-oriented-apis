@@ -23,7 +23,7 @@ replay_bridge
   both policy.Grant [scope, effect, selection]
   view request.Check [permission, target, address, supplied, reported_key, is_indirect]
   view request.WriteSelection [item, body, populated, masks, upsert, replaces, fields]
-  view request.Plan [checks, target, writes, item_count, validate_only, allow_missing]
+  view request.Plan [checks, target, writes, item_count, validate_only, allow_missing, batch_mask]
   slot request.gateway.Gateway
   slot store.Store
   both server.Status [code, message, reason, domain, permission, resource, alerts, failed_requests]

@@ -1,0 +1,34 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector (Exact "shop.example/service") (Operation "relabel"))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read)) (Selector (Exact "shop.example/Widget") (Class Read)) (Selector Any (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read)) (Selector (Exact "shop.example/Widget") (Operation "browseCatalog")) (Selector Any (Class Read))])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [] [] []) Declarations
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #2)
+store::Store::new #2 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #3)
+server::Server::register #3 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #4)
+server::Server::descriptor_etag #4
+= "\"v1S12:shop.example;R1[19:shop.example/Widget;7:widgets;14:shop.v1.Widget;12:shop.example;6:Widget;4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]K3[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r01[0()]15:widgets.preview;19:shop.example/Widget;7:preview;r01[4(L9:companies;V7:company;L7:widgets;V6:widget;)]15:widgets.relabel;19:shop.example/Widget;7:relabel;u11[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]M3[26:shop.v1.Shop/BrowseCatalog;28:shop.v1.BrowseCatalogRequest;QRU1[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r0R1[0()]00()-]----20:shop.v1.Shop/Preview;22:shop.v1.PreviewRequest;QRU1[15:widgets.preview;19:shop.example/Widget;7:preview;r0X4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]00()-]----20:shop.v1.Shop/Relabel;22:shop.v1.RelabelRequest;QWU1[15:widgets.relabel;19:shop.example/Widget;7:relabel;u1X4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]00()-]----]\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #6)
+server::Server::authorize #4 #5 (Call "shop.v1.Shop/BrowseCatalog" Protobuf "")
+= (Ok (Ready (new #7 (Ready [(Read (Name "" []))] [] [] (some (Plan [(Check (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) Root (Concrete (Name "" [])) "" "service.browseCatalog" false)] none [] 0 false false none)) [] none))))
+&request::Plan::item_checks (server::flow::Ready::plan #7) 0
+= none
+&request::Plan::item_target (server::flow::Ready::plan #7) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Ready::plan #7)) 0)
+= (Check (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) Root (Concrete (Name "" [])) "" "service.browseCatalog" false)
+server::flow::Ready::effect_of #7 0
+= (some (Read (Name "" [])))
+server::flow::Ready::effect_of #7 1
+= none
+server::Server::replace_policy !4 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::forbid (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] [])
+= (Err NotAdditive)

@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (Grant (Name "" []) Permit (Roles ["viewer"])))] [] [] [] [] [])
+policy::document::Policy::assign_subject (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) "" (policy::Grant::permit (Name "" []) (Roles ["viewer"]))
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (new #2 (Grant (Name "" []) Permit (Roles ["viewer"])))) (Assignment (Subject "") (new #3 (Grant (Name "" []) Permit (Roles ["viewer"]))))] [] [] [] [] [])
+policy::document::Policy::Clone::clone (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (new #4 (Grant (Name "" []) Permit (Roles ["viewer"])))) (Assignment (Subject "") (new #5 (Grant (Name "" []) Permit (Roles ["viewer"]))))] [] [] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"]))) (Assignment (Subject "") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Err InvalidSubject)
+store::Store::revision #1
+= 0
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "bob") (Grant (Name "" []) Permit (Roles ["viewer"])))] [] [] [] [] [])

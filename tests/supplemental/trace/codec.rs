@@ -373,7 +373,7 @@ values! {
         RegistrationError::AmbiguousDeclaration {}, RegistrationError::InvalidMethodShape {},
         RegistrationError::InvalidReference {}, RegistrationError::InvalidExtension {},
         RegistrationError::InvalidWildcard {}, RegistrationError::ConflictingPermission {},
-        RegistrationError::TooManyMethods {}, RegistrationError::TooManyResources {},
+        RegistrationError::TooManyResources {},
         RegistrationError::TooManyPatterns {},
     }
 
@@ -394,8 +394,8 @@ values! {
     ContextError {
         ContextError::Disabled {}, ContextError::InvalidQuery {}, ContextError::Fault {},
         ContextError::InvalidSnapshot {}, ContextError::Unavailable {},
-        ContextError::Unrepresentable {}, ContextError::MalformedWire {},
-        ContextError::TooLarge {}, ContextError::TooManyItems {}, ContextError::InvalidUtf8 {},
+        ContextError::MalformedWire {},
+        ContextError::TooLarge {}, ContextError::InvalidUtf8 {},
         ContextError::UnknownProfile {}, ContextError::InvalidContext {},
     }
 
@@ -504,6 +504,8 @@ values! {
         authz::server::Effect::List { 0: a }, authz::server::Effect::ListRange { 0: a },
         authz::server::Effect::Write { 0: a }, authz::server::Effect::Delete { 0: a },
         authz::server::Effect::Move { source: a, destination: b },
+        authz::server::Effect::WriteAndCreate { target: a, created: b },
+        authz::server::Effect::DeleteAndCreate { target: a, created: b },
         authz::server::Effect::OpenStream {},
     }
     ResolvedGrants { ResolvedGrants::Replace { 0: a }, ResolvedGrants::Supplement { 0: a } }

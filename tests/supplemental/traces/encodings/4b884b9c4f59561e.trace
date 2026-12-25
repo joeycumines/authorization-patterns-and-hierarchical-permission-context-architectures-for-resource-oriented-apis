@@ -1,0 +1,12 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Server::descriptor_etag #1
+= "\"v1S12:shop.example;R1[19:shop.example/Widget;7:widgets;14:shop.v1.Widget;12:shop.example;6:Widget;4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]K3[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r01[0()]15:widgets.preview;19:shop.example/Widget;7:preview;r01[4(L9:companies;V7:company;L7:widgets;V6:widget;)]15:widgets.relabel;19:shop.example/Widget;7:relabel;u11[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]M3[26:shop.v1.Shop/BrowseCatalog;28:shop.v1.BrowseCatalogRequest;QRU1[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r0R1[0()]00()-]----20:shop.v1.Shop/Preview;22:shop.v1.PreviewRequest;QRU1[15:widgets.preview;19:shop.example/Widget;7:preview;r0X4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]00()-]----20:shop.v1.Shop/Relabel;22:shop.v1.RelabelRequest;QWU1[15:widgets.relabel;19:shop.example/Widget;7:relabel;u1X4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]00()-]----]\""
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "bad type") Read) (Limit (Exact "bad type") Read)])
+= #2
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "shop.example" "" "" [] []))

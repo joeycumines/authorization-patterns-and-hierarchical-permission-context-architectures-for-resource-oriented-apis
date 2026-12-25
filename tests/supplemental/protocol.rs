@@ -437,9 +437,10 @@ fn one_row_supplies_two_checks_but_two_rows_need_two_observations() {
     let separate = start(OTHER);
     let later = pending(separate.resume(observed(CHILD, true)).unwrap());
     assert_eq!(row_demand(&later).target(), &nm(OTHER));
+    // Naming the other field would show that the addressed row exists (§4.3).
     let denied = later.resume(observed(OTHER, false)).err().unwrap();
-    assert_eq!(denied.permission(), "widgets.compare");
-    assert_eq!(denied.resource(), OTHER);
+    assert_eq!(denied.permission(), "widgets.inspect");
+    assert_eq!(denied.resource(), CHILD);
     assert_eq!(
         start(OTHER)
             .resume(observed(OTHER, true))

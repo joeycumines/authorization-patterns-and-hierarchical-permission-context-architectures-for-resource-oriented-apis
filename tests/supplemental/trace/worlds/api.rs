@@ -6,7 +6,7 @@ use crate::trace::Session;
 use crate::trace::choices::Choices;
 use crate::trace::codec::val;
 use crate::trace::val::{Val, con, fixture, text};
-use authz::descriptor::{AccessClass, Catalog, Disposition, PartialSuccess, Resource, Target};
+use authz::descriptor::{Catalog, Disposition, PartialSuccess, Resource};
 use authz::request::Encoding;
 use authz::{Atom, Name, Pattern};
 use std::collections::HashMap;
@@ -129,7 +129,6 @@ struct Rpc {
     takes_wildcards: bool,
     is_batch: bool,
     filters_items: bool,
-    creates_at_root: bool,
     fields: Vec<Field>,
 }
 
@@ -343,10 +342,6 @@ impl Api {
                 takes_wildcards,
                 is_batch: method.batch().is_some(),
                 filters_items: method.item_filter().is_some(),
-                creates_at_root: method.requirements().iter().any(|requirement| {
-                    requirement.permission().class() == AccessClass::Create
-                        && matches!(requirement.binding().target(), Target::Root)
-                }),
                 fields: reader.fields(message, 4),
             });
         }
@@ -507,12 +502,6 @@ impl Api {
     /// Whether a call is to a method that declares a filter for its results.
     pub fn filters_items(&self, call: &Val) -> bool {
         self.rpc_of(call).is_some_and(|rpc| rpc.filters_items)
-    }
-
-    /// Whether a call is to a method that needs a permission of the class
-    /// CREATE on the service itself.
-    pub fn creates_at_root(&self, call: &Val) -> bool {
-        self.rpc_of(call).is_some_and(|rpc| rpc.creates_at_root)
     }
 
     fn rpc_of(&self, call: &Val) -> Option<&Rpc> {

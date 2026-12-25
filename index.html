@@ -2944,7 +2944,7 @@ enum Profile {
                 <tr><td>A local or referenced resource type whose <code>plural</code> does not match ASCII <code>[a-z][A-Za-z0-9]*</code>, equals <code>service</code>, or collides with another local or referenced type's <code>plural</code>; or a referenced resource type with no <code>plural</code></td><td>Keys could not be derived unambiguously across languages, or they would collide with each other or with root-bound service keys.</td></tr>
                 <tr><td>One key with conflicting resource types, access classes, or <code>explicit_grant_only</code> values</td><td>Proposition 3.1 fails (Counterexample 1).</td></tr>
                 <tr><td>A wildcard variable absent from the resource's patterns, or naming the resource's own ID; a wildcard on a root-bound or per-item target; <code>wildcard_variables</code> on a standard singular Create, Update, or Delete, or on a custom non-READ requirement (on standard batch methods, <code>Standard.wildcard_variables</code> requires a top-level <code>parent</code> field and applies only to that field)</td><td>The wildcard names would be undefined, a single resource would be read as many, or a write check would authorize an arbitrary set of targets. An import that accepts <code>-</code> as its parent (AIP-153) declares a <code>handler_policy</code>, which checks each parent the import writes to; an export is a READ requirement and may declare the wildcard.</td></tr>
-                <tr><td>An <code>item_filter</code> on a standard-shaped RPC, including a List with explicit permissions, or on a method whose first requirement targets a single resource. A filter that fails to name a declared READ operation on the item's resource type.</td><td>List must return the same collection for every authorized caller. Search checks access to the parent or service root and filters items before paging.</td></tr>
+                <tr><td>An <code>item_filter</code> on a standard-shaped RPC, including a List with explicit permissions, on a method whose first requirement targets a single resource, or on one with a per-item requirement. A filter that fails to name a declared READ operation on the item's resource type.</td><td>List must return the same collection for every authorized caller. Search checks access to the parent or service root and filters items before paging. A method that names its items is a batch, not a collection fetch.</td></tr>
                 <tr><td>Two distinct declared patterns in the API catalog, or two binding patterns of one key, can match the same name</td><td>The service cannot tell which binding the caller supplied.</td></tr>
                 <tr><td>A resource pattern contains a fixed ID, a repeated variable, or several variables in one segment (rule 6)</td><td>Each ID occupies one variable segment. For example, reject <code>configs/default/items/{item}</code> and <code>items/{a}_{b}</code>.</td></tr>
                 <tr><td>A singleton name also names a collection in another pattern (rule 6)</td><td>Reject <code>companies/{company}/settings</code> together with <code>companies/{parent}/settings/{setting}</code>. Both assign a meaning to <code>companies/A/settings</code>.</td></tr>
@@ -3020,7 +3020,7 @@ enum Profile {
           <p>AIP-159 permits a wildcard on Get only where IDs are unique across parents. The service resolves the resource first and then applies the Get rule to the resolved resource. A hidden match and a denied match return the same <code>PERMISSION_DENIED</code>, and no match takes the zero-match status under Missing Resources. Multiple matches indicate a broken uniqueness invariant: log a server fault and answer with the same <code>PERMISSION_DENIED</code>.</p>
 
           <h4>Name Collisions</h4>
-          <p>Any method that can collide with an existing name follows one rule: Create with a caller-chosen ID, Move or Rename to a destination, and each item of a BatchCreate. Update with <code>allow_missing</code> is not among them: on a taken name it updates that resource (AIP-134). Suppose Alice may create widgets in Team B and asks for ID <code>w7</code>, which already exists but is hidden from her. Answering <code>ALREADY_EXISTS</code> would tell her <code>w7</code> exists. The service therefore authorizes the operation's own requirements first. If the name is taken, it checks in the same policy snapshot whether the caller can invoke Get on the existing resource or List on its parent. It returns <code>ALREADY_EXISTS</code> only if that check allows, and otherwise returns <code>PERMISSION_DENIED</code> naming the method's own permission and caller-supplied target (such as <code>widgets.create</code> on the parent, never the visibility check), so a hidden collision is identical in every field to an ordinary denial.</p>
+          <p>Any method that can collide with an existing name follows one rule: Create with a caller-chosen ID, Move or Rename to a destination, a custom method that creates one resource while it changes another, and each item of a batch of these. Update with <code>allow_missing</code> is not among them: on a taken name it updates that resource (AIP-134). Suppose Alice may create widgets in Team B and asks for ID <code>w7</code>, which already exists but is hidden from her. Answering <code>ALREADY_EXISTS</code> would tell her <code>w7</code> exists. The service therefore authorizes the operation's own requirements first. If the name is taken, it checks in the same policy snapshot whether the caller can invoke Get on the existing resource or List on its parent. It returns <code>ALREADY_EXISTS</code> only if that check allows, and otherwise returns <code>PERMISSION_DENIED</code> naming the method's own permission and caller-supplied target (such as <code>widgets.create</code> on the parent, never the visibility check), so a hidden collision is identical in every field to an ordinary denial.</p>
           <p>The singular reference handler performs the collision check for Create. For Move and Rename it authorizes the source and the declared destination permissions. The service’s operation handler must then check the actual destination name for a collision and apply the same Get-or-List rule before committing the change. The destination check and the write must use a consistent policy and storage snapshot.</p>
           <p>Here AIP-133 and AIP-211 pull in opposite directions, and AIP-133 governs. AIP-211 (Authorization Checks) says a method <em>should</em> check only its own permission when selecting an error and not consult a related read permission. Followed alone, Create would return <code>ALREADY_EXISTS</code> and leak the hidden widget. AIP-133 (Create) states as a <em>must</em> that a duplicate ID returns <code>ALREADY_EXISTS</code> only if the caller has permission to see the duplicate, and <code>PERMISSION_DENIED</code> otherwise. Because a MUST overrides a SHOULD, Create consults visibility for this one error decision after its own permission passes.</p>
           <p>One inference remains: a caller who can create widgets under a parent and is refused for one specific ID can infer that something hidden holds that name. The status reveals nothing further, and no permission snapshot predicts the refusal (§1.1). Services that cannot accept that inference assign IDs on the server.</p>
@@ -3901,7 +3901,7 @@ const patternsCollide = (a, b) => a.length === b.length && a.every((s, i) => s =
 
 function interpret(desc, opts = {}) {
   const enableFieldGuards = !!(opts && opts.fieldGuards);
-  const errors = [], methods = Object.create(null), keys = {}, resourceKeys = new Set(), undeclared = new Set(), referencedTypes = new Set();
+  const errors = [], methods = Object.create(null), keys = {}, undeclared = new Set(), referencedTypes = new Set();
   const fail = (m, why) => { errors.push(m + ': ' + why); return null; };
   if (!desc || typeof desc !== 'object') {
     return { apiService: null, required: false, fieldGuardsEnabled: enableFieldGuards, declaredTypes: new Set(), referencedTypes, undeclared, methods, keys, domains: {}, resourcePatterns: [], errors: ['descriptor: malformed'] };
@@ -4294,7 +4294,7 @@ function interpret(desc, opts = {}) {
       if (!ok) continue;
     }
     const rpc = m.name.split('/').pop();
-    if (resourceTarget && a.itemFilter) { fail(m.name, 'item_filter requires a custom collection fetch method'); continue; }
+    if (a.itemFilter && (resourceTarget || reqs.some((r) => r.perItem))) { fail(m.name, 'item_filter requires a custom collection fetch method'); continue; }
     const batchReadOrDelete = resourceTarget && /^(BatchGet|BatchDelete)/.test(rpc);
     const itemOp = batchReadOrDelete && STANDARD[rpc.startsWith('BatchGet') ? 'Get' : 'Delete'];
     const itemRes = itemOp && resource(resourceTarget.type);
@@ -4380,7 +4380,7 @@ function interpret(desc, opts = {}) {
     const fieldGuards = guarded ? Object.entries(guarded).filter(([path, f]) => f && f.guard && writable([path], guarded).length).map(([field, f]) => ({ field, key: writerRec.res.plural + '.' + f.guard.operation,
       type: writerRec.fullType, op: f.guard.operation, cls: f.guard.accessClass, explicitOnly: !!f.guard.explicitGrantOnly, patterns: guardPatterns, named: guardNamed })) : [];
 
-    reqs.forEach((r) => { addKey(m.name, r); if (r.kind === 'resource') resourceKeys.add(r.key); });
+    reqs.forEach((r) => addKey(m.name, r));
     fieldGuards.forEach((g) => addKey(m.name, g));
     const classes = [...reqs, ...fieldGuards].map(r => r.cls);
     if (m.noSideEffects && classes.some(c => ['CREATE', 'UPDATE', 'DELETE', 'EXECUTE'].includes(c))) { fail(m.name, 'NO_SIDE_EFFECTS conflicts with a declared or derived create, update, delete or execute requirement'); continue; }
@@ -4441,7 +4441,7 @@ function interpret(desc, opts = {}) {
     if (!first || first.kind === 'resource') { fail(name, 'item_filter requires the first requirement to target a parent or the service root, not a single resource'); continue; }
     const fk = first.key.replace(/\.[^.]+$/, '.') + m.itemFilter;
     if (!keys[fk]) fail(name, 'item_filter names an operation no method declares');
-    else if (keys[fk].cls !== 'READ' || !resourceKeys.has(fk)) fail(name, 'item_filter names an operation that is not a READ of the resource itself');
+    else if (keys[fk].cls !== 'READ' || first.type === serviceRootType) fail(name, 'item_filter names an operation that is not a READ of a resource');
   }
   for (const k of Object.values(keys)) {
     Object.defineProperty(k.patterns, resourceCatalog, { value: resourcePatterns });
@@ -7218,6 +7218,8 @@ function checks(M) {
       'every requirement conditional': add({ name: 'PokeWidget', authz: { requirements: [need('EXECUTE', 'poke', { condition: 'force' })] }, request: { name: { type: 'Widget' }, force: true } }),
       'a condition on a field the request lacks': add({ name: 'NudgeWidget', authz: { requirements: [need('EXECUTE', 'nudge'), need('ADMIN', 'override', { condition: 'no_such_flag' })] }, request: { name: { type: 'Widget' } } }),
       'an item filter that is not a read of the item': swap('SearchWidgets', { authz: { ...FIXTURE.methods.find((m) => m.name === 'SearchWidgets').authz, itemFilter: 'create' } }),
+      'an item filter on the type of the service': add({ name: 'SearchAll', authz: { requirements: [need('READ', 'search', { serviceRoot: true })], itemFilter: 'search' }, request: {} }),
+      'an item filter on a method that also names its items': add({ name: 'SearchNamed', authz: { requirements: [need('READ', 'search', { targetField: 'parent' }), need('READ', 'get', { targetField: 'names[]' })], itemFilter: 'get' }, request: { parent: { childType: 'Widget' }, names: { type: 'Widget' } } }),
       'an imported method listed twice': { ...FIXTURE, imported: [...FIXTURE.imported, FIXTURE.imported[0]] },
       'a resource whose plural is service': { ...FIXTURE, resources: { ...FIXTURE.resources, Gadget: { type: 'widgets.example/Gadget', plural: 'service', patterns: ['gadgets/{gadget}'] } } },
       'two resource types sharing a plural': { ...FIXTURE, resources: { ...FIXTURE.resources, Gizmo: { type: 'widgets.example/Gizmo', plural: 'widgets', patterns: ['gizmos/{gizmo}'] } } },

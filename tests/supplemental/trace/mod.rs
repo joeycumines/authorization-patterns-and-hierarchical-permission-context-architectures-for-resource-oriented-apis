@@ -31,6 +31,8 @@ pub struct Session {
     pub steps: Vec<Step>,
     /// Transitions of a world's state, each with its outcome.
     pub seen: BTreeSet<String>,
+    /// Print each step as it happens.
+    pub prints: bool,
 }
 
 impl Session {
@@ -57,7 +59,14 @@ impl Session {
         }
         let mut fresh = Fresh::after(self.objects.next());
         fresh.shows = borrows;
+        // Print the call first, so that one that panics is seen too.
+        if self.prints {
+            println!("{call}");
+        }
         let value = invoke(name, args, &mut self.objects, &mut fresh)?;
+        if self.prints {
+            println!("= {value}");
+        }
         self.objects.add(fresh);
         self.steps.push(Step {
             call,

@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Direct
+= (Ok #1)
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (Grant (Name "" []) Permit (Roles ["viewer"])))] [] [] [] [] [])
+store::Store::revision #1
+= 0
+store::Store::replace !1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [] [] [] [] [] [])
+= (Ok 1)
+store::Store::revision #1
+= 1
+&store::Store::policy #1
+= (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [] [] [] [] [] [])
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #2)
+store::Store::new #2 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [] [] [] [] [] []) Direct
+= (Ok #3)
+server::Server::register #3 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #4)

@@ -17,6 +17,9 @@ pub enum Visibility {
 
 /// Trusted server observation. A missing prefix has no visibility evidence.
 /// Resolve every prefix in the same transaction as the protected operation.
+/// List every indirect prefix of a name, also one below a prefix that is
+/// missing. Give that one as the caller wrote it, as missing too. Otherwise
+/// a refusal can show which prefix was found.
 pub enum Alias {
     Resolved {
         supplied: Name,
@@ -116,6 +119,11 @@ pub(crate) struct Resolution {
     pub missing: Vec<usize>,
     /// No defensible range, even for the derived parent.
     pub unknown: bool,
+    /// The name as the caller may know it. A prefix that found nothing, or
+    /// whose target the caller may not see, stays as written.
+    pub known: Vec<String>,
+    /// Where `known` has such a prefix. Its ID could be any.
+    pub open: Vec<usize>,
 }
 
 fn names_segments(name: &Name, segments: &[String]) -> bool {
@@ -139,25 +147,40 @@ fn matches(supplied: &Name, written: &[String], canonical: &[String]) -> bool {
 
 fn verified(aliases: &[Alias], written: &[String], state: &mut Resolution) {
     for entry in aliases {
-        match entry {
-            Alias::Resolved {
-                supplied,
-                target,
-                visibility,
-            } if matches(supplied, written, &state.segments) => {
-                state.indirect = true;
-                if *visibility == Visibility::Hidden {
-                    state.visible = false;
-                }
+        let supplied = match entry {
+            Alias::Resolved { supplied, .. } | Alias::Missing { supplied } => supplied,
+        };
+        if matches(supplied, written, &state.segments) {
+            state.indirect = true;
+            follow(entry, state);
+            return;
+        }
+    }
+}
+
+/// Replace the prefix read so far with what it resolved to.
+fn follow(entry: &Alias, state: &mut Resolution) {
+    let last = state.known.len() - 1;
+    match entry {
+        Alias::Resolved {
+            target, visibility, ..
+        } => {
+            let hidden = *visibility == Visibility::Hidden;
+            if hidden || !state.open.is_empty() {
+                state.open.push(last);
+            } else {
+                state.known = target.segments().to_vec();
+            }
+            if state.missing.is_empty() {
+                state.visible = state.visible && !hidden;
                 state.segments = target.segments().to_vec();
-                return;
             }
-            Alias::Missing { supplied } if matches(supplied, written, &state.segments) => {
-                state.indirect = true;
+        }
+        Alias::Missing { .. } => {
+            state.open.push(last);
+            if state.missing.is_empty() {
                 state.missing.push(state.segments.len() - 1);
-                return;
             }
-            _ => {}
         }
     }
 }
@@ -194,16 +217,17 @@ pub(crate) fn resolve(aliases: Aliases<'_>, supplied: &[String]) -> Resolution {
         visible: true,
         missing: Vec::new(),
         unknown: false,
+        known: Vec::new(),
+        open: Vec::new(),
     };
     let mut written = Vec::new();
     let mut i = 0;
     while i < supplied.len() {
         written.push(supplied[i].clone());
         state.segments.push(supplied[i].clone());
+        state.known.push(supplied[i].clone());
         match aliases {
-            Aliases::Verified(entries) if state.missing.is_empty() => {
-                verified(entries, &written, &mut state)
-            }
+            Aliases::Verified(entries) => verified(entries, &written, &mut state),
             Aliases::Advisory(hints) if !state.unknown => advisory(hints, &written, &mut state),
             _ => {}
         }

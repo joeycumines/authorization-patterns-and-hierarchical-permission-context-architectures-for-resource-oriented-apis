@@ -1,2 +1,0 @@
-server::QueryError::Debug::fmt (QueryError Fault []) []
-= (pair (Ok unit) ["Fault"])

@@ -11,6 +11,7 @@ mod conformance;
 mod context_client;
 mod corpus;
 mod descriptors;
+mod disclosure;
 mod gateway;
 mod interactions;
 mod names;

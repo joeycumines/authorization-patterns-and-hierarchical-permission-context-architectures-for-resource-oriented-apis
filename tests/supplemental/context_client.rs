@@ -319,6 +319,25 @@ fn direct_projection_round_trips_stamps_and_profiles() {
     );
 }
 
+/// A repeated string keeps its empty elements, so both encodings of a reply
+/// carry the same key sets.
+#[test]
+fn an_empty_permission_key_survives_both_encodings() {
+    let mut response = reply("alice/session-1", "v1:auth:1:1", TEAM, Kind::Allow);
+    response.key_sets = vec![KeySet {
+        id: 1,
+        keys: vec![text(""), text("widgets.get")],
+    }];
+    for decoded in [
+        Response::decode_protobuf(&response.encode_protobuf()).unwrap(),
+        Response::decode_protojson(&response.encode_protojson()).unwrap(),
+    ] {
+        let keys = &decoded.key_sets[0].keys;
+        assert_eq!(keys.len(), 2);
+        assert!(keys[0].is_empty());
+    }
+}
+
 #[test]
 fn profile_negotiation_and_direct_additivity() {
     let direct = direct_query_server();
