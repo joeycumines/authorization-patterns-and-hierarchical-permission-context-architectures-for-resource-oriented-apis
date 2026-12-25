@@ -6,7 +6,7 @@ public import AuthzProof.Execution
     host observations, the facts announced before fetching rows include every
     fact a row then asks for. -/
 @[expose] public section
-open Aeneas.Bounded authz server.flow
+open Aeneas.Bounded authz server.flow server.verdict
 set_option linter.deprecated.syntax false
 namespace AuthzProof.Enforcement
 open Gives SchemaRules Grants Publication FromDescriptors
@@ -25,7 +25,7 @@ theorem Advances.truthful {p next} (h : Advances p (.Ok (.Pending next))) (t : T
   obtain ⟨i, _, _, _, rfl⟩ := h
   exact ⟨t.rules, t.parents⟩
 
-theorem Launch.truthful {s a plan p next} (h : Launch s a plan p (.Ok (.Pending next))) (f : Framed p) (fit : AuthorityFits a) : Truthful next := by
+theorem Launch.truthful {s a p next} (h : Launch s a p (.Ok (.Pending next))) (f : Framed p) (fit : AuthorityFits a) : Truthful next := by
   rcases h with ⟨idle, step⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, step⟩⟩
   · obtain ⟨i, _, _, live, _⟩ := step
     change i.val < p.tasks.val.length at live
@@ -38,12 +38,8 @@ theorem Prepare.truthful {s a m plan next} (h : Prepare s a m plan (.Ok (.Pendin
   case inl => cases bad
   case some => cases step
   obtain ⟨p, schedule, work⟩ := Follow.accepted step
-  have base : BeforeEffects a plan.operation.val.length p := schedule.outer inputs.authority
-  rcases work with ⟨_, absent⟩ | ⟨_, ⟨_, _, built, done⟩ | ⟨_, one⟩⟩
-  · rcases absent with ⟨_, step⟩ | ⟨_, step⟩ <;> exact step.truthful (base.miss _) inputs.authority
-  · exact done.truthful (built.framed (inputs.batch base)) inputs.authority
-  · obtain ⟨_, singular, launch⟩ := Follow.accepted one
-    exact launch.truthful (singular.framed base inputs.operation inputs.target) inputs.authority
+  obtain ⟨q, aimed, launch⟩ := Follow.accepted work
+  exact launch.truthful ((aimed.framed (schedule.outer inputs.authority) inputs).with_plan plan) inputs.authority
 
 def TruthfulReply : Reply → Prop
   | .Ok (.Pending p) => Truthful p
@@ -87,38 +83,73 @@ def RealParents : Evidence → Prop
 /-- The policy and the chosen parents are untouched. -/
 def Steady (p q : Pending) : Prop := q.rules = p.rules ∧ q.parents = p.parents
 
-private theorem denying_steady {p n s hidden out} (h : DenyingNeed p n s hidden out) : Steady p out.2 := by
-  unfold DenyingNeed at h
-  cases item : n.item <;> rw [item] at h
-  · subst out; exact ⟨rfl, rfl⟩
-  · rcases h with ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl⟩
+theorem Steady.refl (p : Pending) : Steady p p := ⟨rfl, rfl⟩
+theorem Steady.trans {p q r : Pending} (a : Steady p q) (b : Steady q r) : Steady p r := ⟨b.1.trans a.1, b.2.trans a.2⟩
+theorem Judged.steady {p q : Pending} (h : Judged p q) : Steady p q := by
+  have same := h.same
+  exact ⟨by rw [same], by rw [same]⟩
 
-private theorem need_steady {t row absent n p out} (h : ObservesNeed t row absent n p out) : Steady p out.2 := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, _, _, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩⟩
-  · exact ⟨rfl, rfl⟩
-  · exact denying_steady h
-  · unfold ExposesAbsence at h
-    cases item : n.item <;> rw [item] at h <;> rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl⟩
-  · exact denying_steady h
+theorem Loses.steady {p item addressed q} (h : Loses p item addressed q) : Steady p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
+  · exact (refused_judged ..).steady
+  cases item <;> rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl⟩
 
-private theorem walk_steady {t row absent i ns p out} (h : Walk (fun _ => ObservesNeed t row absent) i ns p out) : Steady p out.2 := by
-  induction h with
-  | nil => exact ⟨rfl, rfl⟩
-  | more _ step _ ih => have := need_steady step; exact ⟨ih.1.trans this.1, ih.2.trans this.2⟩
-  | stop _ step => exact need_steady step
+private theorem need_steady {row absent n p q} (h : ObservesNeed row absent n p q) : Steady p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, ⟨_, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩
+  · exact .refl _
+  · exact .refl _
+  · refine .trans ?_ h.steady
+    split
+    · exact (noted_judged ..).steady
+    · exact .refl _
+  · exact (denies_judged ..).steady
 
-private theorem row_steady {t row p out} (h : ObservesRow t row p out) : Steady p out.2 := by
-  rcases h with ⟨_, ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩⟩ | ⟨_, h⟩
-  iterate 3 exact ⟨rfl, rfl⟩
-  exact walk_steady h
+private theorem row_steady {t row p q} (h : ObservesRow t row p q) : Steady p q := by
+  obtain ⟨seen, walk, last⟩ := h
+  have first : Steady p seen := walk.rel Steady.refl .trans need_steady
+  rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
+  · exact first.trans h.steady
+  · exact first
 
 private theorem match_steady {t p key range rows q} (h : ResolvesMatches t p key range rows (.Ok (), q)) : Steady p q := by
-  cases rows with
-  | nil => rcases h with ⟨_, eq⟩ | ⟨_, eq⟩ <;> cases eq; exact ⟨rfl, rfl⟩
-  | cons row tail =>
-    cases tail with
-    | cons second rest => obtain ⟨_, _, eq⟩ := h; cases eq
-    | nil => rcases h with ⟨_, ⟨_, ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq <;> exact ⟨rfl, rfl⟩
+  unfold ResolvesMatches at h
+  cases needs : t.needs.val with
+  | nil => rw [needs] at h; cases h
+  | cons n ns =>
+    rw [needs] at h
+    match rows, h with
+    | [], ⟨r, h, eq⟩ =>
+      cases eq
+      have first : Steady p (if n.addressed then p else Explained p n.item INDEPENDENT n.order n.denial) := by
+        split
+        · exact .refl _
+        · exact (explained_judged ..).steady
+      rcases h with ⟨_, h⟩ | ⟨_, rfl⟩
+      · exact first.trans h.steady
+      · exact first.trans (refused_judged ..).steady
+    | [row], h =>
+      rcases h with ⟨_, r, first, h⟩ | ⟨_, bad⟩
+      case inr => cases bad
+      have first : Steady p r := by
+        split at first
+        · exact first.judged.steady
+        · exact first ▸ .refl _
+      refine first.trans ?_
+      rcases h with ⟨_, ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq
+      · exact ⟨rfl, rfl⟩
+      · exact .refl _
+      · exact ((explained_judged ..).trans (refused_judged ..)).steady
+    | _ :: _ :: _, h =>
+      rcases h with ⟨_, r, ⟨alerts, _, h⟩, eq⟩ | ⟨_, bad⟩
+      case inr => cases bad
+      cases eq
+      have start : Steady p {p with alerts} := ⟨rfl, rfl⟩
+      split at h
+      · obtain ⟨r, seen, rfl⟩ := h
+        exact start.trans ((seen.rel Steady.refl .trans fun h => h.judged.steady).trans
+          ((explained_judged ..).trans (refused_judged ..)).steady)
+      · subst h
+        exact start.trans ((explained_judged ..).trans (refused_judged ..)).steady
 
 private theorem destination_steady {t p parent id ranges item row q} (h : DestinationUpdate t p parent id ranges item row (.Ok (), q)) : Steady p q := by
   rcases h with ⟨_, h⟩ | ⟨_, err⟩
@@ -156,7 +187,7 @@ theorem AppliesEvidence.truthful {p evidence q} (law : AppliesEvidence p evidenc
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
   all_goals first
     | (solve | cases h)
-    | exact keep (row_steady h)
+    | (obtain ⟨_, seen, eq⟩ := h; cases eq; exact keep (row_steady seen))
     | exact keep (match_steady h)
     | obtain ⟨r, statuses, _, eq⟩ := h
       cases eq
