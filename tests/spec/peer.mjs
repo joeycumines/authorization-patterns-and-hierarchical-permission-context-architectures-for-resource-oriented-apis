@@ -111,8 +111,8 @@ function invalid(model, rpc, request, items) {
   return M.batchRequestStatus(every, model, rpc, kept) === 'INVALID_ARGUMENT';
 }
 
-function advice({ descriptors, model }, frames, now, call, limit, said) {
-  const rpc = text(call.args[0]), options = { ...ceiling(limit), now };
+function advice({ descriptors, model }, frames, at, call, limit, said) {
+  const rpc = text(call.args[0]), options = { ...ceiling(limit), ...at };
   const available = M.methodAvailable(model, rpc, options);
   if (!available.available) return err(con(title(available.reason)));
   const m = model.methods[rpc];
@@ -161,28 +161,48 @@ function root(value, reply, at) {
   return { known, frames: M.rootSnapshotFrames(state, { now }), now };
 }
 
-// A client that keeps one snapshot of the service root (§4.4).
+// A client that keeps one snapshot of the service root, or several (§3.8, §4.4).
 function client([at, session, retention], said) {
-  const known = catalog(at);
+  const known = catalog(at), service = known.model.apiService, many = retention.con === 'Multi';
   if (!session.length) return err(con('EmptySession'));
-  if (retention.con === 'Single') remember(said, { known, state: M.rootSnapshotState(known.model.apiService, text(session)) });
+  remember(said, { known, many, state: many ? { service, sessionId: text(session) } : M.rootSnapshotState(service, text(session)) });
   return ANY;
 }
 
+/** What a client keeps when it drops its snapshots: the floor of the next query. */
+const dropped = ({ many, state }) => (many ? { ...state, resetGeneration: (state.resetGeneration ?? 0) + 1, snapshots: [] } : M.evictRootSnapshot(state));
+const frames = ({ many, state }, now) => (many ? state.snapshots ?? [] : M.rootSnapshotFrames(state, { now }));
+
+function dispatch([at, anchors, maximum], said) {
+  const one = live(at), { service, sessionId, currentToken } = one.state;
+  if (!one.many) return anchors.length === 1 && !path(anchors[0]).length && maximum.con === 'GrantShaped' ? ask([at], said) : err(ANY);
+  if (said.con !== 'Ok') throw new Uncovered('a refused query');
+  slots.set(said.args[0].args[1].slot, { by: at.update, tag: M.snapshotRequestTag(one.state, sessionId, { service, maxProfile: PROFILE[maximum.con] }) });
+  return ok(con('pair', con('Query', bytes(service), anchors, maximum, currentToken ? some(bytes(currentToken)) : none), ANY));
+}
+
 function ask([at], said) {
+  if (live(at).many) return dispatch([at, [con('Name', bytes(''), [])], con('GrantShaped')], said);
   const one = live(at), { state, tag, request } = M.rootSnapshotDispatch(one.state);
   one.state = state;
-  if (said.con === 'Ok') slots.set(said.args[0].args[1].slot, { tag });
+  if (said.con === 'Ok') slots.set(said.args[0].args[1].slot, { by: at.update, tag });
   return ok(con('pair', con('Query', bytes(request.service), [con('Name', bytes(''), [])], con('GrantShaped'),
     request.minSnapshotToken === undefined ? none : some(bytes(request.minSnapshotToken))), ANY));
 }
 
 function hear([at, asked, reply, when], said) {
-  const one = live(at), { tag } = live(asked);
-  const [now] = clock(when);
+  const one = live(at), { by, tag } = live(asked);
+  if (by !== at.update) throw new Uncovered('the query of another client');
+  const [now] = clock(when), refresh = (heard) => con('Accepted', con(heard.refreshDescriptors ? 'RefreshDescriptors' : 'None'), ANY);
+  if (one.many) {
+    const heard = M.acceptNextSnapshot(one.state, response(reply), tag.sentMinToken, { ...tag, domains: one.known.model.domains, now });
+    slots.set(at.update, { ...one, state: heard.state });
+    if (heard.accepted) return refresh(heard);
+    return said.con === 'Accepted' ? con('Rejected', ANY) : ANY;
+  }
   const heard = M.acceptRootSnapshot(one.state, tag, response(reply), { domains: one.known.model.domains, now });
   slots.set(at.update, { ...one, state: heard.state });
-  if (heard.accepted) return con('Accepted', con(heard.refreshDescriptors ? 'RefreshDescriptors' : 'None'), ANY);
+  if (heard.accepted) return refresh(heard);
   if (heard.reason === 'SUPERSEDED') return con('Ignored');
   if (['Accepted', 'Ignored'].includes(said.con)) return con('Cleared', ANY);
   return ANY;
@@ -190,9 +210,49 @@ function hear([at, asked, reply, when], said) {
 
 function adviser(value) {
   if (value.con === 'client::RootSnapshot::advice') { const [at, reply, , now] = value.args[0].args; return root(at, reply, now); }
+  if (value.con === 'client::Advice::with_profile') return { ...adviser(value.args[0]), maxProfile: PROFILE[value.args[1].con] };
   if (value.con !== 'client::Client::at') throw new Uncovered('another source of advice');
-  const { known, state } = live(value.args[0]), [now] = clock(value.args[1]);
-  return { known, frames: M.rootSnapshotFrames(state, { now }), now };
+  const one = live(value.args[0]), [now] = clock(value.args[1]);
+  return { known: one.known, frames: frames(one, now), now };
+}
+
+/** The keys that a client proves for all of a scope, or somewhere at all if the scope is the root. */
+function allowed([from, at], said) {
+  const { known: { model }, frames: kept, now, maxProfile } = adviser(from), scope = path(at), options = { now, maxProfile };
+  const keys = Object.keys(model.keys).filter((key) => (scope.length
+    ? M.isResourceName(model.resourcePatterns, scope) && M.evaluateScope(kept, model.domains, key, scope, options).result === 'ALLOW'
+    : M.usableRegions(kept, model.domains, key, options).length));
+  // The crate says apart from this whether it holds any evidence at all.
+  return keys.length || said.con === 'some' ? some(keys.sort().map((k) => bytes(k))) : ANY;
+}
+
+/** The methods to list: declared, available, and with something to prove (§4.4). */
+function listable({ model }, limit, now) {
+  const kept = Object.entries(model.methods).filter(([name, m]) => m.disposition === 'REQUIREMENTS' && M.methodAvailable(model, name, { ...ceiling(limit), now }).available);
+  return kept.map(([name, m]) => [name, m.requirements.filter((r) => !r.condition)]).filter(([, needs]) => needs.length);
+}
+
+function usable([from, at, limit], said) {
+  const { known, frames: kept, now, maxProfile } = adviser(from), scope = path(at);
+  const proven = listable(known, limit, now).filter(([, needs]) => {
+    const found = needs.map((r) => (r.patterns.some((p) => M.reach(p, scope)) ? M.evaluateScope(kept, known.model.domains, r.key, scope, { now, maxProfile }) : { result: 'UNLOADED' }));
+    return found.every(({ result, snapshot }) => result === 'ALLOW' && snapshot === found[0].snapshot);
+  });
+  return ordered(proven.map(([name]) => bytes(name)), said);
+}
+
+function discover([from, limit], said) {
+  const { known, frames: kept, now, maxProfile } = adviser(from), told = new Map(said.map((one) => [text(one.args[0]), one.args[1]]));
+  const place = (site) => con('Name', bytes(site.join('/')), site.map((s) => bytes(s)));
+  return ordered(listable(known, limit, now).map(([name, needs]) => [name, needs.map((r, i) => {
+    const stated = told.get(name)?.[i]?.args[1] ?? [];
+    const regions = new Map(M.usableRegions(kept, known.model.domains, r.key, { now, maxProfile }).map((one) => {
+      const like = stated.find((s) => print(s.args[0]) === print(place(one.path)));
+      const region = con('Region', place(one.path), ordered(one.holes.map(place), like?.args[1]));
+      return [print(region), region];
+    }));
+    return con('Coverage', bytes(r.key), ordered([...regions.values()], stated));
+  })]).filter(([, covered]) => covered.every(({ args }) => args[1].length)).map(([name, covered]) => con('UsableMethod', bytes(name), covered)), said, (one) => text(one.args[0]));
 }
 
 // A deployment: a policy of one service, and who calls it (§3.3, §3.5, §3.6).
@@ -403,7 +463,7 @@ const CALLS = {
   },
   'descriptor::Catalog::offer_from_root': ([at, reply, call, limit, now], said) => {
     const { known, frames, now: clocked } = root(at, reply, now);
-    return advice(known, frames, clocked, call, limit, said);
+    return advice(known, frames, { now: clocked }, call, limit, said);
   },
   'store::Store::new': ([at, document, projection], said) => deploy(catalog(at), document, projection, said),
   'server::Server::new': ([at, document], said) => deploy(catalog(at), document, DIRECT, said),
@@ -432,25 +492,41 @@ const CALLS = {
     return ok(ANY);
   },
   'client::Client::dispatch_root': ask,
+  'client::Client::dispatch': dispatch,
   'client::Client::receive': hear,
   'client::Client::receive_malformed': ([at, asked]) => {
-    const one = live(at), heard = M.acceptRootSnapshot(one.state, live(asked).tag, null, { domains: one.known.model.domains, now: 0 });
+    const one = live(at);
+    if (one.many) return ANY;
+    const heard = M.acceptRootSnapshot(one.state, live(asked).tag, null, { domains: one.known.model.domains, now: 0 });
     one.state = heard.state;
     return heard.reason === 'SUPERSEDED' ? con('Ignored') : con('Cleared', con('Malformed'));
   },
-  'client::Client::invalidate': ([at]) => { const one = live(at); one.state = M.evictRootSnapshot(one.state); return con('unit'); },
+  'client::Client::invalidate': ([at]) => { const one = live(at); one.state = dropped(one); return con('unit'); },
   'client::Client::sign_in': ([at, session]) => {
     const one = live(at);
     if (!session.length) return err(con('EmptySession'));
-    one.state = M.rootSnapshotSignIn(one.state, text(session));
+    const { service, loadedDescriptorEtag, resetGeneration } = dropped(one);
+    one.state = one.many ? { service, loadedDescriptorEtag, resetGeneration, sessionId: text(session) } : M.rootSnapshotSignIn(one.state, text(session));
     return ok(con('unit'));
+  },
+  'client::Client::refresh_catalog': ([at, next, etag], said) => {
+    const one = live(at), known = catalog(next);
+    if (!etag.length || known.model.apiService !== one.known.model.apiService) return err(ANY);
+    Object.assign(one, { known, state: { ...dropped(one), loadedDescriptorEtag: text(etag) } });
+    return ok(ANY);
   },
   'client::Client::loaded_etag': ([at]) => { const etag = live(at).state.loadedDescriptorEtag; return etag ? some(bytes(etag)) : none; },
   // The model keeps the subject with the snapshot, and the crate for the session.
-  'client::Client::subject_context': ([at]) => { const { active } = live(at).state; return active ? some(bytes(active.subjectContextId)) : ANY; },
+  'client::Client::subject_context': ([at]) => {
+    const { many, state } = live(at), subject = many ? state.subjectContextId : state.active?.subjectContextId;
+    return subject ? some(bytes(subject)) : many ? none : ANY;
+  },
+  'client::Advice::allowed_keys': allowed,
+  'client::Advice::usable_methods_at': usable,
+  'client::Advice::discover': discover,
   'client::Advice::offer': ([from, call, limit], said) => {
-    const { known, frames, now } = adviser(from);
-    return advice(known, frames, now, call, limit, said);
+    const { known, frames, now, maxProfile } = adviser(from);
+    return advice(known, frames, { now, maxProfile }, call, limit, said);
   },
 };
 
