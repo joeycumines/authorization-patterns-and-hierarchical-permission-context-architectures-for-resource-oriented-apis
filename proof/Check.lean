@@ -111,6 +111,7 @@ import all AuthzProof.ContextWireFraming
 import all AuthzProof.ContextWireLists
 import all AuthzProof.Cover
 import all AuthzProof.CreatingMethods
+import all AuthzProof.WritersMatched
 import all AuthzProof.Decision
 import all AuthzProof.DeclaredVars
 import all AuthzProof.DecodedSound

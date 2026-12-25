@@ -14,6 +14,7 @@ public import AuthzProof.CatalogEtagNested
 public import AuthzProof.EtagHeader
 public import AuthzProof.CatalogMethodInputs
 public import AuthzProof.CreatingMethods
+public import AuthzProof.WritersMatched
 public import AuthzProof.ClientHistory
 public import AuthzProof.Collect
 public import AuthzProof.ContextCodecOrdering

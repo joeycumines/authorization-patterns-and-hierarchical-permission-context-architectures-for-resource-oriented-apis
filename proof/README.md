@@ -132,10 +132,12 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
-| `Pending::resume` on a row the caller may not see | §4.3 | `Enforcement.unseen_row`: where some requirement keeps absence from the caller, a missing row, a row outside the addressed collection and a row that refuses the caller all give the same step. `Enforcement.refused_row` says so of an upsert. See [what the theorems assume](#what-the-theorems-assume) | `HiddenRow` | `ServerFlowCheck` |
+| `Pending::resume` on a row the caller may not see | §4.3 | `Enforcement.unseen_row`: where some requirement keeps absence from the caller, a missing row, a row outside the addressed collection and a row that refuses the caller all give the same step. `Enforcement.refused_row` says so of an upsert, `Enforcement.unmatched_row` and `Enforcement.crowded_row` of a lookup that finds nothing, a row it refuses, or several. See [what the theorems assume](#what-the-theorems-assume) | `HiddenRow` | `ServerFlowCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
 | `Pin::authorize_with_aliases`, then `Pending::resume` to a release | §4.3 | `Released.release_proven`: a call is released only when each permission its method declares for that request was granted, on the rules alone or on evidence given for this call, and so was each guard and each name to be listed. `Released.life_proven` says the same of every call in a service's life, under the policy current when it arrived. `PlanRequires.plan_requires` is the step from a declared permission to a check. See [what the theorems assume](#what-the-theorems-assume) | `ReleasedCall`, `ReleasedRun`, `PlanRequires` | `ServerFlowCheck`, `SuiteReadCheck`, `PartialBatchCheck` |
-| `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. The method must have a writer; see [what the theorems assume](#what-the-theorems-assume) | `GuardsEnforced` | `WellKnownCheck` |
+| `Pin::authorize_with_aliases` and `Pending::resume`, when they answer INVALID_ARGUMENT, NOT_FOUND, ALREADY_EXISTS or ABORTED | §4.3 | `Released.finding_examined`: a finding about the request or its resources is given only after each permission the method declares for that request was granted. See [what the theorems assume](#what-the-theorems-assume) | `ValidatedCall` | `ServerFlowCheck`, `RefusalsCheck` |
+| `Catalog::interpret`: which methods get guards | §4.5 | `SchemaRules.catalog_watched`: a method with declared permissions, whether `standard` or explicit, local or imported, that is a standard Create or Update of a resource of its own package has that resource's writer, or no path it can write has a guard | `WritersMatched` | `WellKnownCheck` |
+| `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. `SchemaRules.catalog_watched` says which methods have a writer | `GuardsEnforced` | `WellKnownCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
 | expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
@@ -203,22 +205,20 @@ of all three targets.
   failed. Permissions declared for each request are stated for a batch field that
   is not empty; a batch without a request is never released. When the handler or the
   deployment decides a method's permissions, they say only that the host answered yes.
-- `unseen_row` is about names read as the caller wrote them. The library does not yet
-  keep the same rule everywhere. When a method has two requirements on one resource,
-  the caller can hold the first at the target of an alias, or at the match of a
-  wildcard. The refusal then names the second permission if the target exists and the
-  first if it does not. The spec asks for one answer.
+- `unseen_row`, `refused_row`, `unmatched_row` and `crowded_row` each compare two pieces of evidence at one step.
+  They are not yet joined into one law about two whole calls. In particular, a lookup can find a row that passes the
+  first requirement and fails a second one, and no law compares that call with one whose lookup finds nothing.
+  `tests/supplemental/disclosure.rs` checks those answers for every order of three requirements, each held in one of
+  five ways, over each kind of lookup.
+- `finding_examined` speaks of the operation's own permissions in a partial batch, and of each request that is not
+  reported as failed. A call whose own resource name cannot exist is answered NOT_FOUND before its requests are looked at.
 - `private_unseen` needs answers without an operator notice because of one case. A
   private forbid can take a name from a caller. A grant the caller supplies at that
   name is then hidden, and if no boundary covers it, its permission is withheld above
   it, which can be seen. The library raises `AlertKind::PrivateRule` for such a grant.
-- `guarded_write` speaks of methods that have a writer. Interpretation attaches
-  one to an RPC with permissions when its name, request and response are those of
-  a standard Create or Update of a resource. That step is stated in
-  `AttachShape` as the code performs it, not yet as a law that every guarded
-  writer has one. Two shapes are known to be missed: a second resource with the
-  same type name in one package, and an imported RPC over a resource that only
-  the imported package declares.
+- `catalog_watched` is about the resources of the package that declares the RPC. An RPC that
+  writes a resource of another package is a custom method (§4.2). It gets no writer, and §4.5
+  makes its author list the guard's operation among its requirements.
 - `descriptor_etag_iff` covers what the interpreter reads. A descriptor change
   the interpreter ignores leaves the tag alone.
 - An accepted or refused JSON body is characterized exactly; which refusal label
