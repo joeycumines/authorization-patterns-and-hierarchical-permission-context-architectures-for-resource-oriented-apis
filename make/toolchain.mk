@@ -29,7 +29,7 @@ PATCHES_DIR ?= $(PROJECT_ROOT)/toolchain/patches
 AENEAS_PATCH_BASE ?= ab0f2177190919e93e9ad19ede397c239ab229eb
 AENEAS_PATCHES ?= aeneas-a0bd042e-lean-bounded aeneas-reduction-scale \
 	aeneas-stack-reduction aeneas-bounded-collections aeneas-skew-push \
-	aeneas-slice-index aeneas-slice-index-tests
+	aeneas-slice-index aeneas-slice-index-tests aeneas-slice-layout
 CHARON_PATCH_BASE ?= a6031c2cc17e5e9612bcaa7257c715e2d3d49a61
 CHARON_PATCHES ?= charon-e9543fedb-borrowed-arrays
 TOOLCHAIN_PATCH_FILES := $(patsubst %,$(PATCHES_DIR)/%.patch,$(CHARON_PATCHES) $(AENEAS_PATCHES))

@@ -1,0 +1,337 @@
+From f6de63168a2f26f890e95622997c9f5a13df10fe Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Fri, 25 Dec 2026 10:32:46 +1000
+Subject: [PATCH] Keep the parts of a bounded slice as thunks in compiled code
+
+The kernel evaluates a field when something needs it. Compiled code
+evaluates every field when it builds a value, so a sequence of pushes
+built the forward list and both indices of each intermediate vector, in
+quadratic time.
+
+Compiled code now stores the list and the indices as thunks. The code
+generator replaces each projection by a function that reads that layout,
+and each function that builds a slice by one that writes it. split_at
+reads its left part from the index (Skew.prefix) and shares the right.
+Only the layout differs: no definition changes, and the kernel does not
+see any of this.
+
+The code generator does not replace a `match` on a slice, which would
+read the fields as they are declared. Layout.check walks the compiled
+code of an executable and fails if anything it reaches does that.
+---
+ backends/lean/Aeneas/Bounded/Collections.lean | 88 ++++++++++++++++++-
+ backends/lean/Aeneas/Bounded/LayoutCheck.lean | 45 ++++++++++
+ backends/lean/Aeneas/Bounded/Skew.lean        | 86 ++++++++++++++++++
+ backends/lean/Aeneas/Bounded/Slice.lean       | 24 +++++
+ 4 files changed, 242 insertions(+), 1 deletion(-)
+ create mode 100644 backends/lean/Aeneas/Bounded/LayoutCheck.lean
+
+diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
+index ddf002a0a7ee1f7f56486f6fcdeebbba4c67edd6..091e8347e0658725c659c8e7533da4cc8379d341 100644
+--- a/backends/lean/Aeneas/Bounded/Collections.lean
++++ b/backends/lean/Aeneas/Bounded/Collections.lean
+@@ -51,7 +51,7 @@ class ReverseView (xs : List α) where
+   leads : ahead = Skew.build xs
+ deriving DecidableEq, Repr
+ 
+-instance (xs : List α) : ReverseView xs := ⟨_, rfl, _, rfl, _, Skew.index_eq xs⟩
++instance instReverseView (xs : List α) : ReverseView xs := ⟨_, rfl, _, rfl, _, Skew.index_eq xs⟩
+ 
+ instance (xs : List α) : Subsingleton (ReverseView xs) where
+   allEq a b := by
+@@ -68,10 +68,96 @@ structure Slice (α : Type u) where
+   [view : ReverseView val]
+ deriving DecidableEq, Repr
+ 
++/-! ## The compiled representation
++
++The kernel evaluates a field when something needs it. Compiled code evaluates every field when it
++builds a value, so a sequence of pushes would build the forward list and both indices of each
++intermediate vector, in quadratic time. Compiled code therefore keeps them as thunks.
++
++Only the layout differs. The definitions above, and everything proved about them, are what they
++would be without this section. The code generator replaces each projection by the function below
++that reads the layout, and each function that builds a slice by one that writes it. It does not
++replace a `match` on a slice or on its view, which would read the fields as they are declared:
++an executable has to be checked for those with `Aeneas.Bounded.Layout.check`. -/
++
++namespace Layout
++
++structure View (α : Type u) where
++  blocks : Thunk (Skew.Blocks α)
++  count : Nat
++  ahead : Thunk (Skew.Blocks α)
++
++structure Owned (α : Type u) where
++  val : Thunk (List α)
++  view : View α
++
++@[instance_reducible] unsafe def viewOf (xs : List α) : ReverseView xs :=
++  unsafeCast (View.mk ⟨fun _ => Skew.build xs.reverse⟩ xs.length ⟨fun _ => Skew.build xs⟩)
++
++@[instance_reducible] unsafe def makeView (xs : List α) (blocks : Skew.Blocks α) (_ : blocks = Skew.build xs.reverse)
++    (count : Nat) (_ : count = xs.length) (ahead : Skew.Blocks α) (_ : ahead = Skew.build xs) :
++    ReverseView xs :=
++  unsafeCast (View.mk (.pure blocks) count (.pure ahead))
++
++unsafe def blocksOf (xs : List α) (v : ReverseView xs) : Skew.Blocks α :=
++  (unsafeCast v : View α).blocks.get
++unsafe def countOf (xs : List α) (v : ReverseView xs) : Nat := (unsafeCast v : View α).count
++unsafe def aheadOf (xs : List α) (v : ReverseView xs) : Skew.Blocks α :=
++  (unsafeCast v : View α).ahead.get
++
++unsafe def make (val : List α) (_ : val.length < UScalarTy.Usize.size) (view : ReverseView val) :
++    Slice α :=
++  unsafeCast (Owned.mk (.pure val) (unsafeCast view))
++unsafe def valOf (s : Slice α) : List α := (unsafeCast s : Owned α).val.get
++@[instance_reducible] unsafe def viewOfSlice (s : Slice α) : ReverseView s.val :=
++  unsafeCast (unsafeCast s : Owned α).view
++
++@[implemented_by blocksOf] def blocks (xs : List α) (v : ReverseView xs) := v.blocks
++@[implemented_by countOf] def count (xs : List α) (v : ReverseView xs) := v.count
++@[implemented_by aheadOf] def ahead (xs : List α) (v : ReverseView xs) := v.ahead
++@[implemented_by valOf] def val (s : Slice α) := s.val
++@[implemented_by viewOfSlice, instance_reducible] def view (s : Slice α) : ReverseView s.val := s.view
++
++@[csimp] theorem blocks_eq : @ReverseView.blocks = @blocks := rfl
++@[csimp] theorem count_eq : @ReverseView.count = @count := rfl
++@[csimp] theorem ahead_eq : @ReverseView.ahead = @ahead := rfl
++@[csimp] theorem val_eq : @Slice.val = @val := rfl
++@[csimp] theorem view_eq : @Slice.view = @view := rfl
++
++attribute [implemented_by makeView] ReverseView.mk
++attribute [implemented_by viewOf] instReverseView
++attribute [implemented_by make] Slice.mk
++
++@[instance_reducible]
++unsafe def decEq [DecidableEq α] : DecidableEq (Slice α) := fun a b =>
++  if valOf a = valOf b then .isTrue lcProof else .isFalse lcProof
++attribute [implemented_by decEq] instDecidableEqSlice
++
++/-- A slice given by the index that a push extends. -/
++unsafe def fromIndex (ts : Skew.Blocks α) (n : Nat) : Slice α :=
++  let val : Thunk (List α) := ⟨fun _ => (Skew.unpack ts).reverse⟩
++  unsafeCast (Owned.mk val ⟨.pure ts, n, ⟨fun _ => Skew.build val.get⟩⟩)
++
++/-- A slice given by the index of its own elements. -/
++unsafe def rest (ts : Skew.Blocks α) (n : Nat) : Slice α :=
++  let val : Thunk (List α) := ⟨fun _ => Skew.unpack ts⟩
++  unsafeCast (Owned.mk val ⟨⟨fun _ => Skew.build val.get.reverse⟩, n, .pure ts⟩)
++
++unsafe def window (xs : List α) (n : Nat) : Slice α :=
++  unsafeCast (Owned.mk (.pure xs)
++    ⟨⟨fun _ => Skew.build xs.reverse⟩, n, ⟨fun _ => Skew.build xs⟩⟩)
++
++unsafe def fromIndexProved (ts : Skew.Blocks α) (n : Nat) {live : List α}
++    (_ : ts = Skew.build live.reverse) (_ : n = live.length) (_ : n < UScalarTy.Usize.size) :
++    Slice α := fromIndex ts n
++
++end Layout
++
+ /-- Materialize the forward list only for a consumer that needs it. In
+ particular, the proof argument `live` does not compute the new elements. The index and the length
+ are evaluated first: stored as computations, they would keep the vector they were computed from,
+ and with it every earlier one. -/
++@[implemented_by Layout.fromIndexProved]
+ def Slice.fromIndex (ts : Skew.Blocks α) (n : Nat) {live : List α}
+     (eq : ts = Skew.build live.reverse) (len : n = live.length)
+     (h : n < UScalarTy.Usize.size) : Slice α :=
+diff --git a/backends/lean/Aeneas/Bounded/LayoutCheck.lean b/backends/lean/Aeneas/Bounded/LayoutCheck.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd7dd432aeae98f679862c697ed1281221b45142
+--- /dev/null
++++ b/backends/lean/Aeneas/Bounded/LayoutCheck.lean
+@@ -0,0 +1,45 @@
++import Aeneas.Bounded.Collections
++import Lean
++
++/-!
++Compiled code stores a slice in the layout of `Aeneas.Bounded.Layout`. The code generator is told
++to replace the projections and the constructors, but it cannot be told to replace a `match`. Code
++that matches on a slice, or that was compiled before the replacements were known, would read
++thunks as if they were the declared fields.
++-/
++namespace Aeneas.Bounded.Layout
++open Lean Compiler LCNF
++
++private def laidOut : List Name := [``Slice, ``ReverseView]
++
++/-- What a body calls, and whether it touches a field of a slice as it is declared. -/
++private partial def visit (code : Code .pure) (acc : Array Name × Bool) : Array Name × Bool :=
++  match code with
++  | .let decl rest => visit rest <| match decl.value with
++    | .proj type .. => (acc.1, acc.2 || laidOut.contains type)
++    | .const name .. => (acc.1.push name, acc.2 || laidOut.any (· ++ `mk == name))
++    | _ => acc
++  | .fun decl rest | .jp decl rest => visit rest (visit decl.value acc)
++  | .cases c =>
++    c.alts.foldl (fun acc alt => visit alt.getCode acc) (acc.1, acc.2 || laidOut.contains c.typeName)
++  | _ => acc
++
++/-- Fail if anything that `root` can reach reads or builds a slice as it is declared. -/
++def check (root : Name) : CoreM Unit := do
++  let env ← getEnv
++  if (getDeclCore? env monoExt root).isNone then throwError "`{root}` has no compiled code to check"
++  let mut todo := #[root]
++  let mut seen : NameSet := {}
++  let mut raw : Array Name := #[]
++  while !todo.isEmpty do
++    let name := todo.back!
++    todo := todo.pop
++    if seen.contains name then continue
++    seen := seen.insert name
++    let some { value := .code code, .. } := getDeclCore? env monoExt name | continue
++    let (calls, touches) := visit code (#[], false)
++    if touches then raw := raw.push name
++    todo := todo ++ calls
++  unless raw.isEmpty do throwError "compiled code ignores the layout of slices: {raw}"
++
++end Aeneas.Bounded.Layout
+diff --git a/backends/lean/Aeneas/Bounded/Skew.lean b/backends/lean/Aeneas/Bounded/Skew.lean
+index 236d9087abaca522774e3b2c572b1abec5c6c577..4f4ed51c90a9adafb54865365d97ff5b671002c3 100644
+--- a/backends/lean/Aeneas/Bounded/Skew.lean
++++ b/backends/lean/Aeneas/Bounded/Skew.lean
+@@ -238,6 +238,92 @@ def dropped : Blocks α → Nat → Blocks α
+   | nil => rfl
+   | cons t ts ih => rw [skip_cons, ih, Block.skip_eq_dropped, dropped]
+ 
++/-! ## Reading a prefix
++
++Only the elements that are asked for, so that a short borrow deep in a long slice costs what it
++shows and not what precedes it or follows it. -/
++
++def Block.prefix : Block α → Nat → List α
++  | _, 0 => []
++  | .leaf x, _ + 1 => [x]
++  | .node h x l r, n + 1 => x :: if n ≤ h then l.prefix n else l.emit (r.prefix (n - h))
++
++def «prefix» : Blocks α → Nat → List α
++  | [], _ => []
++  | t :: ts, n => if n ≤ t.size then t.prefix n else t.emit («prefix» ts (n - t.size))
++
++/-- Every subtree has the size that its parent records. -/
++def Block.Sized : Block α → Prop
++  | .leaf _ => True
++  | .node h _ l r => l.size = h ∧ r.size = h ∧ l.Sized ∧ r.Sized
++
++theorem Block.emit_eq (t : Block α) (rest : List α) : t.emit rest = t.emit [] ++ rest := by
++  induction t generalizing rest with
++  | leaf x => rfl
++  | node h x l r left right => rw [emit, emit, left, right, left (r.emit [])]; simp
++
++theorem Block.length_emit (t : Block α) (sized : t.Sized) : (t.emit []).length = t.size := by
++  induction t with
++  | leaf x => rfl
++  | node h x l r left right =>
++    obtain ⟨hl, hr, sl, sr⟩ := sized
++    rw [emit, emit_eq]
++    simp [left sl, right sr, hl, hr]
++
++theorem Block.prefix_eq (t : Block α) (n : Nat) (sized : t.Sized) :
++    t.prefix n = (t.emit []).take n := by
++  induction t generalizing n with
++  | leaf x => cases n <;> simp [Block.prefix, emit]
++  | node h x l r left right =>
++    obtain ⟨hl, hr, sl, sr⟩ := sized
++    cases n with
++    | zero => rfl
++    | succ n =>
++      have len := l.length_emit sl
++      rw [Block.prefix, emit, List.take_succ_cons, l.emit_eq (r.emit []), List.take_append, len, hl]
++      split
++      · rename_i le
++        rw [left n sl, Nat.sub_eq_zero_of_le le]; simp
++      · rename_i gt
++        rw [l.emit_eq, right _ sr, List.take_of_length_le (l := l.emit []) (by rw [len, hl]; omega)]
++
++theorem sized_push (x : α) (ts : Blocks α) (sized : ∀ t ∈ ts, t.Sized) :
++    ∀ t ∈ push x ts, t.Sized := by
++  unfold push
++  split
++  · simp [Block.Sized]
++  · simpa [Block.Sized] using sized
++  · rename_i l r tail
++    simp only [List.mem_cons, forall_eq_or_imp] at sized
++    split
++    · rename_i same
++      simp only [List.mem_cons, forall_eq_or_imp]
++      exact ⟨⟨rfl, same.symm, sized.1, sized.2.1⟩, sized.2.2⟩
++    · simp only [List.mem_cons, forall_eq_or_imp]
++      exact ⟨trivial, sized⟩
++
++theorem sized_build (xs : List α) : ∀ t ∈ build xs, t.Sized := by
++  induction xs with
++  | nil => simp [build]
++  | cons x xs ih => exact sized_push x _ ih
++
++theorem prefix_eq (ts : Blocks α) (n : Nat) (sized : ∀ t ∈ ts, t.Sized) :
++    «prefix» ts n = (unpack ts).take n := by
++  induction ts generalizing n with
++  | nil => simp [«prefix», unpack]
++  | cons t ts ih =>
++    simp only [List.mem_cons, forall_eq_or_imp] at sized
++    have len := t.length_emit sized.1
++    rw [«prefix», unpack, t.emit_eq (unpack ts), List.take_append, len]
++    split
++    · rename_i le
++      rw [t.prefix_eq n sized.1, Nat.sub_eq_zero_of_le le]; simp
++    · rename_i gt
++      rw [t.emit_eq, ih _ sized.2, List.take_of_length_le (l := t.emit []) (by omega)]
++
++theorem prefix_build (xs : List α) (n : Nat) : «prefix» (build xs) n = xs.take n := by
++  rw [prefix_eq _ _ (sized_build xs), unpack_build]
++
+ /-- Front to back, one element at a time. -/
+ noncomputable def Block.spread (t : Block α) : List α → List α :=
+   Block.rec (fun x rest => x :: rest) (fun _ x _ _ left right rest => x :: left (right rest)) t
+diff --git a/backends/lean/Aeneas/Bounded/Slice.lean b/backends/lean/Aeneas/Bounded/Slice.lean
+index 7c10904bb7013528ef280b4fc6179af0f5c83105..8e7af8867ecc8fd9315b23ae0b37621854bac167 100644
+--- a/backends/lean/Aeneas/Bounded/Slice.lean
++++ b/backends/lean/Aeneas/Bounded/Slice.lean
+@@ -6,8 +6,16 @@ namespace Aeneas.Bounded
+ 
+ def core.slice.Slice.is_empty (xs : Slice α) : Result Bool := .ok xs.val.isEmpty
+ 
++unsafe def Layout.windowProved (xs : List α) (n : Nat) (_ : n = xs.length)
++    (_ : n < UScalarTy.Usize.size) : Slice α := window xs n
++
++unsafe def Layout.restProved (ts : Skew.Blocks α) (n : Nat) {live : List α}
++    (_ : ts = Skew.build live) (_ : n = live.length) (_ : n < UScalarTy.Usize.size) :
++    Slice α := rest ts n
++
+ /-- A borrow changes the bounds, not the contents. Querying either length
+ does not force `take` or the suffix. -/
++@[implemented_by Layout.windowProved]
+ def Slice.window (xs : List α) (n : Nat) (eq : n = xs.length)
+     (h : n < UScalarTy.Usize.size) : Slice α :=
+   @Slice.mk α xs (eq ▸ h) ⟨_, rfl, n, eq, _, Skew.index_eq xs⟩
+@@ -16,6 +24,7 @@ def Slice.window (xs : List α) (n : Nat) (eq : n = xs.length)
+     (Slice.window xs n eq h).val = xs := rfl
+ 
+ /-- A borrow that reaches the end of a slice, given by the index of its elements. -/
++@[implemented_by Layout.restProved]
+ def Slice.rest (ts : Skew.Blocks α) (n : Nat) {live : List α} (leads : ts = Skew.build live)
+     (eq : n = live.length) (h : n < UScalarTy.Usize.size) : Slice α :=
+   @Slice.mk α (Skew.spread ts) (by simpa [leads, ← eq] using h)
+@@ -25,6 +34,21 @@ def Slice.rest (ts : Skew.Blocks α) (n : Nat) {live : List α} (leads : ts = Sk
+     (leads : ts = Skew.build live) (eq h) : (Slice.rest ts n leads eq h).val = live := by
+   simp [Slice.rest, leads]
+ 
++/-- The left part reads its own elements from the index (`Skew.prefix_build`), and the right one
++shares those of `xs`. A parser that keeps borrowing pieces of its input copies only the pieces. -/
++unsafe def Layout.splitAt (xs : Slice α) (i : Std.Usize) : Result (Slice α × Slice α) :=
++  let whole : Owned α := unsafeCast xs
++  let n := whole.view.count
++  if i.val ≤ n then
++    let left : Thunk (List α) := ⟨fun _ => Skew.prefix whole.view.ahead.get i.val⟩
++    let right : Thunk (List α) := ⟨fun _ => whole.val.get.drop i.val⟩
++    .ok (unsafeCast (Owned.mk left ⟨⟨fun _ => Skew.build left.get.reverse⟩, i.val,
++          ⟨fun _ => Skew.build left.get⟩⟩),
++         unsafeCast (Owned.mk right ⟨⟨fun _ => Skew.build right.get.reverse⟩, n - i.val,
++          ⟨fun _ => Skew.skip whole.view.ahead.get i.val⟩⟩))
++  else .fail .arrayOutOfBounds
++
++@[implemented_by Layout.splitAt]
+ def core.slice.Slice.split_at (xs : Slice α) (i : Std.Usize) : Result (Slice α × Slice α) :=
+   if h : i.val ≤ xs.len.val then
+     .ok (Slice.window (xs.val.take i.val) i.val (by

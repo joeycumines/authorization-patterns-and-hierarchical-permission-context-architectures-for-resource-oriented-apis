@@ -20,7 +20,7 @@ patch in `toolchain/patches`, listed in order in `make/toolchain.mk`:
 
 | Tool | Upstream | Local commits |
 |---|---|---|
-| Aeneas `f67da2d2` | `ab0f2177` | the `-lean-bounded` mode; shared suffixes and prefixes; stack pops from a shared reverse view; bounded strings, membership and skew-list storage; constant-cost pushes; an index of a slice's elements, and its tests |
+| Aeneas `f6de6316` | `ab0f2177` | the `-lean-bounded` mode; shared suffixes and prefixes; stack pops from a shared reverse view; bounded strings, membership and skew-list storage; constant-cost pushes; an index of a slice's elements, and its tests; a compiled layout that keeps a slice's parts as thunks |
 | Charon `a844f686` | `a6031c2cc` | borrowed constant arrays become globals (`e9543fedb`); expected test output, without a patch |
 
 `gmake toolchain.check` compares every patch byte-for-byte with its commit
