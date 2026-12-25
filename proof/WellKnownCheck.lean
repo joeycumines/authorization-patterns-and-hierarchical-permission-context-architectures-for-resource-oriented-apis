@@ -80,6 +80,24 @@ kernel_reduction guarded_containers : needs [
     some [t%"widgets.create",t%"widgets.setRows"],some [t%"widgets.create",t%"widgets.setRows"],
     some [t%"widgets.create"],some [t%"widgets.create"]])
 
+-- An Any says which type it holds. Naming one writes the field, and an Any without a type is empty. A JSON type name has a slash, and the
+-- descriptors must have the type. What it holds is not read in either encoding, because no guard can name a field in there.
+kernel_reduction any_values : needs [
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"1s\"}}}"),
+  (.Protobuf,binary (tagged 18 (tagged 122 (tagged 10 (b%"type.googleapis.com/google.protobuf.Duration").val)))),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"1\"}}}"),
+  (.Protobuf,binary (tagged 18 (tagged 122 (tagged 10 (b%"type.googleapis.com/google.protobuf.Duration").val ++ tagged 18 [⟨255,by decide⟩])))),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{}}}"),(.Protobuf,binary (tagged 18 (tagged 122 []))),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":null}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"value\":\"1s\"}}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"@type\":1}}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"@type\":\"google.protobuf.Duration\",\"value\":\"1s\"}}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"@type\":\"type.googleapis.com/none.v1.None\"}}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":{\"@type\":\"type.googleapis.com/google.protobuf.Empty\",\"@type\":\"type.googleapis.com/google.protobuf.Empty\"}}}"),
+  (.ProtoJson,b%"{\"parent\":\"teams/a\",\"widget\":{\"extra\":[]}}")] =
+  .ok (some (List.replicate 4 (some [t%"widgets.create",t%"widgets.setExtra"]) ++ List.replicate 3 (some [t%"widgets.create"]) ++
+    List.replicate 6 none))
+
 /-- A create whose rows are lists inside each other. The request and the widget are two more containers. -/
 def rowsWithin (depth : Nat) (small : depth < 100 := by decide) : Slice Std.U8 :=
   ⟨(b%"{\"parent\":\"teams/a\",\"widget\":{\"rows\":").val ++ (List.replicate depth ⟨91,by decide⟩ ++ (List.replicate depth ⟨93,by decide⟩ ++ (b%"}}").val)),by
@@ -111,6 +129,7 @@ kernel_reduction refused_forms : written [
 
 #print axioms special_forms
 #print axioms guarded_containers
+#print axioms any_values
 #print axioms objects
 #print axioms refused_forms
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``written,``needs])

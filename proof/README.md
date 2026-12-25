@@ -223,6 +223,9 @@ of all three targets.
   the interpreter ignores leaves the tag alone.
 - An accepted or refused JSON body is characterized exactly; which refusal label
   the decoder reports is not. Enforcement answers every such refusal alike.
+- The contents of a `google.protobuf.Any` are not read, in either encoding, so a body
+  can be accepted whose `Any` does not hold what its type says. No guard can name a
+  field in there, and the guard on the `Any` itself applies either way.
 
 ### What `deployment_exact` assumes
 
