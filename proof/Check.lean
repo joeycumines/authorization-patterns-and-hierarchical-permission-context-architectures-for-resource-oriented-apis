@@ -426,6 +426,7 @@ import all AuthzProof.Triple
 import all AuthzProof.Utf8
 import all AuthzProof.Validated
 import all AuthzProof.ValidatedCall
+import all AuthzProof.UnseenCall
 import all AuthzProof.Varint
 import all AuthzProof.Verdict
 import all AuthzProof.VisibleStep

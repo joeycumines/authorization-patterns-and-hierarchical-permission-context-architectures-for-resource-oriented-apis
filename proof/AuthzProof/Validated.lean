@@ -14,8 +14,8 @@ open Enforcement Gives Grants
 open SchemaRules hiding Placed
 
 /-- An error that comes with the answer to a question about permission is the server's own fault. -/
-theorem asked_error {p t e s q} (h : AppliesFor p t e (.Err s,q)) (asking : Asking t) : ¬ Finding s := by
-  have fault {domain} (e : s = Handler.unavailable domain) : ¬ Finding s := by subst e; exact id
+theorem asked_error {p t e s q} (h : AppliesFor p t e (.Err s,q)) (asking : Asking t) : ∃ domain, s = Handler.unavailable domain := by
+  have fault {domain} (e : s = Handler.unavailable domain) : ∃ domain, s = Handler.unavailable domain := ⟨_, e⟩
   unfold AppliesFor at h
   unfold Asking at asking
   cases work : t.work <;> rw [work] at asking <;> dsimp only at asking
@@ -62,28 +62,30 @@ theorem Ordered.keep {p t e q} (here : t ∈ p.tasks.val) (h : AppliesFor p t e 
 theorem Ordered.move {p} (i : Std.Usize) (o : Ordered p) : Ordered {p with cursor := i} :=
   ⟨o.reasoned.moved rfl rfl rfl rfl rfl, ⟨o.worded.first, o.worded.batch, o.worded.after, o.worded.needs, o.worded.primary⟩, o.order⟩
 
-/-- **What a finding says of the state it is reported from**: no question about permission is left, and nothing refuses the call. -/
-theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) (found : Finding st) :
+/-- **How a call ends in an error**: it is refused, the host gave an answer that its question does not allow, or no question about permission is left
+    and nothing refuses the call. -/
+theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) :
+    (∃ s, ((∃ d, FinalRefusal f d ∧ s = d) ∨ f.batch_denial = some s) ∧ st = {s with alerts := f.alerts}) ∨
+    (∃ domain alerts, st = {Handler.unavailable domain with alerts}) ∨
     (∀ item, Unrefused f item) ∧ ∀ (j : Nat) t, f.tasks.val[j]? = some t → Asking t → j < f.cursor.val := by
+  refine Classical.byCases .inl fun allowed => .inr (Classical.byCases .inl fun sane => .inr ?_)
   obtain ⟨final, deferred, stop⟩ : (¬ ∃ s, FinalRefusal f s) ∧ (¬ ∃ s, DeferredRefusal f s) ∧
       (f.tasks.val.length ≤ f.cursor.val ∨ ∃ t, f.tasks.val[f.cursor.val]? = some t ∧ ¬ Asking t ∧ ¬ Skippable f t) := by
     rcases ends with ⟨s, pre, rfl, stop⟩ | ⟨waits, t, e, s, q, at_, h, rfl⟩
-    · have found : Finding s := found
-      rcases pre with ⟨_, _, ⟨_, said⟩, e⟩ | ⟨final, ⟨_, _, ⟨_, _, _, batch⟩, e⟩ | ⟨deferred, ⟨_, e⟩ | ⟨free, _⟩⟩⟩
-      · cases e; exact (found.allowed (o.worded.said said)).elim
-      · cases e; exact (found.allowed (o.worded.batch _ batch)).elim
+    · rcases pre with ⟨_, d, said, e⟩ | ⟨final, ⟨_, d, ⟨_, _, _, batch⟩, e⟩ | ⟨deferred, ⟨_, e⟩ | ⟨free, _⟩⟩⟩
+      · cases e; exact (allowed ⟨_, .inl ⟨_, said, rfl⟩, rfl⟩).elim
+      · cases e; exact (allowed ⟨_, .inr batch, rfl⟩).elim
       · cases e
       · refine ⟨final, deferred, stop.imp_right fun ⟨t, at_, live⟩ => ⟨t, at_, fun asking => free ⟨t, at_, ?_⟩, live⟩⟩
         unfold Asking at asking
         unfold PolicyWorkKind
         split at asking <;> first | exact asking.elim | simp_all
-    · have found : Finding s := found
-      obtain ⟨pre, u, at', live⟩ := waits trivial
+    · obtain ⟨pre, u, at', live⟩ := waits trivial
       cases at_.symm.trans at'
       rcases pre with ⟨_, _, _, e⟩ | ⟨final, ⟨_, _, _, e⟩ | ⟨deferred, _⟩⟩
       · cases e
       · cases e
-      · exact ⟨final, deferred, .inr ⟨t, at_, fun asking => asked_error h asking found, live⟩⟩
+      · exact ⟨final, deferred, .inr ⟨t, at_, fun asking => by obtain ⟨_, rfl⟩ := asked_error h asking; exact sane ⟨_, _, rfl⟩, live⟩⟩
   obtain ⟨ts, ds, eq, asks, trail, outer⟩ := o.order
   have quiet (t) (mt : t ∈ ds) : ¬ Asking t ∧ t.needs.val = [] := by
     have := trail t mt
@@ -135,7 +137,10 @@ theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st 
   obtain ⟨used, split, consumed⟩ := consumed_used consumed
   have l := arr.launched
   obtain ⟨f, later, ends, ordered, all⟩ := carried Ordered.keep Ordered.move adv l.reasoned l.start ⟨l.reasoned, arr.worded, arr.order⟩ consumed
-  obtain ⟨clear, behind⟩ := past ordered ends found
+  obtain ⟨clear, behind⟩ := ((past ordered ends).resolve_left fun ⟨s, by_, e⟩ => by
+    have found : Finding s := by subst e; exact found
+    exact found.allowed (by_.elim (fun ⟨_, said, e⟩ => e ▸ ordered.worded.said said.2) (ordered.worded.batch s))).resolve_left fun ⟨_, _, e⟩ => by
+      subst e; exact found
   have visited (j : Nat) t (at_ : p.tasks.val[j]? = some t) (asking : Asking t) := all j t (behind j t (by rw [later.tasks]; exact at_) asking) at_
   refine ⟨used, split, fun c mc => (operation_passes arr later (clear none) visited c mc).imp_right (·.1), fun here => ⟨fun is none_ => ?_, fun whole sited it mt c mc => ?_⟩⟩
   · rcases arr.empty is none_ with bad | stopped | told

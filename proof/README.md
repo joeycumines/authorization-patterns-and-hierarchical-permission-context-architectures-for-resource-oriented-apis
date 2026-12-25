@@ -132,6 +132,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Gateway::new`, `normalize` | §4.1, AIP-127 | `Transcoding.new_accepts`, `Transcoding.normalize_accepts`, `Transcoding.serve_exact` | `GatewayNew`, `GatewayNormalize`, `GatewayServe` | `GatewayCheck` |
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
+| `Pin::authorize_with_aliases`, then `Pending::resume` to the end, on a name whose absence the caller may not learn | §4.3 | `Released.unseen_call`: resume one call on one resource with two histories of evidence, each of which leaves a permission of the call ungranted. The two replies are the same, except in the notices for the operator. So a call that finds nothing, one that finds several rows and one that finds a row which refuses the caller at the first or a later requirement all read the same. See [what the theorems assume](#what-the-theorems-assume) | `UnseenCall` | `ServerFlowCheck` |
 | `Pending::resume` on a row the caller may not see | §4.3 | `Enforcement.unseen_row`: where some requirement keeps absence from the caller, a missing row, a row outside the addressed collection and a row that refuses the caller all give the same step. `Enforcement.refused_row` says so of an upsert, `Enforcement.unmatched_row` and `Enforcement.crowded_row` of a lookup that finds nothing, a row it refuses, or several. See [what the theorems assume](#what-the-theorems-assume) | `HiddenRow` | `ServerFlowCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
 | `Pin::authorize_with_aliases`, then `Pending::resume` to a release | §4.3 | `Released.release_proven`: a call is released only when each permission its method declares for that request was granted, on the rules alone or on evidence given for this call, and so was each guard and each name to be listed. `Released.life_proven` says the same of every call in a service's life, under the policy current when it arrived. `PlanRequires.plan_requires` is the step from a declared permission to a check. See [what the theorems assume](#what-the-theorems-assume) | `ReleasedCall`, `ReleasedRun`, `PlanRequires` | `ServerFlowCheck`, `SuiteReadCheck`, `PartialBatchCheck` |
@@ -205,9 +206,11 @@ of all three targets.
   failed. Permissions declared for each request are stated for a batch field that
   is not empty; a batch without a request is never released. When the handler or the
   deployment decides a method's permissions, they say only that the host answered yes.
-- `unseen_row`, `refused_row`, `unmatched_row` and `crowded_row` each compare two pieces of evidence at one step.
-  They are not yet joined into one law about two whole calls. In particular, a lookup can find a row that passes the
-  first requirement and fails a second one, and no law compares that call with one whose lookup finds nothing.
+- `unseen_call` is about a call on one resource. It takes the first requirement that keeps from the caller that the
+  addressed name is missing, and assumes that none before it is on a parent derived from the name. It allows a
+  different reply only where the host gave an answer that the question does not allow, such as a row of another name.
+- `unseen_row`, `refused_row`, `unmatched_row` and `crowded_row` each compare two pieces of evidence at one step. They
+  also hold for the requests of a batch, about which there is no law over two whole calls.
   `tests/supplemental/disclosure.rs` checks those answers for every order of three requirements, each held in one of
   five ways, over each kind of lookup.
 - `finding_examined` speaks of the operation's own permissions in a partial batch, and of each request that is not

@@ -155,6 +155,7 @@ public import AuthzProof.PlanRequires
 public import AuthzProof.ItemPlaces
 public import AuthzProof.ReleasedCall
 public import AuthzProof.ValidatedCall
+public import AuthzProof.UnseenCall
 public import AuthzProof.ReleasedRun
 public import AuthzProof.PrivateUnseen
 public import AuthzProof.PrivateChange
