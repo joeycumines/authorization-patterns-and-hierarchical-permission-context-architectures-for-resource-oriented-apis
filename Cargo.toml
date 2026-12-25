@@ -8,7 +8,7 @@ description = "Descriptor-based authorization and scoped permission contexts for
 repository = "https://github.com/joeycumines/authorization-patterns-and-hierarchical-permission-context-architectures-for-resource-oriented-apis"
 categories = ["authentication", "no-std"]
 keywords = ["authorization", "grpc", "protobuf", "permissions"]
-include = ["/src", "/tests", "/LICENSE", "/README.md"]
+include = ["/src", "/proto", "/tests", "!/tests/spec", "/LICENSE", "/README.md"]
 
 [[test]]
 name = "supplemental"
