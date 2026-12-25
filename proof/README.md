@@ -155,7 +155,8 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 
 `WalkthroughCheck.lean` follows §4.6 on both sides: a root query, an offered
 update, a revocation, the refusal and the refresh. [Suite.md](Suite.md)
-describes how the closed checks stay affordable.
+says what the closed checks compute and cost, and how large an input finishes on
+each kernel.
 
 `Check.lean` walks the dependencies of every imported declaration. It accepts
 only `propext`, `Classical.choice` and `Quot.sound`, and rejects opaque or
