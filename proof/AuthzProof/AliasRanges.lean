@@ -169,11 +169,11 @@ theorem named {b s hints} (text : Utf8Valid s.bytes.val) (targets : Targets (.Ad
   dsimp only
   refine Post.ite (fun _ => Post.ret (.of_settled nofun)) fun deep => ?_
   have deep : parts.val.length ≤ 256 := by rw [← Vec.len_val]; exact Nat.le_of_not_gt deep
-  obtain ⟨r, run, _, bounds⟩ := resolve_exact (.Advisory hints) targets parts (by omega) deep valid
-  rw [Vec.deref_eq, run, bind_ok]
+  obtain ⟨r, run, found, bounds⟩ := resolve_exact (.Advisory hints) targets parts (by omega) deep valid
+  rw [Vec.deref_eq, run, bind_ok, PlanNames.is_empty, bind_ok, ite_eq_left (by simpa using advisory_shown found)]
   refine Post.ite (fun _ => Post.ret (.of_settled nofun)) fun _ => Post.past fun _ => Post.ite (fun _ => ?_) fun _ => ?_
   · exact Post.past fun _ => Post.bind (locate_settled _ _) fun _ h => Post.ret (.of_settled h)
-  · have := bounds.weight_le
+  · have := bounds.found.weight_le
     simp only [bind_ok]
     exact Post.bind (candidates (by rw [Vec.deref_eq]; unfold Longest; omega)) fun a h => Post.ret fun ps e => ⟨short, h ps e⟩
 

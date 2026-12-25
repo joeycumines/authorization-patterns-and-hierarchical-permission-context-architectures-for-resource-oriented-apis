@@ -911,15 +911,6 @@ theorem verified_known {entries parts r} (h : Resolved (.Verified entries) parts
       | Resolved _ _ _ => exact effect.unknown.trans ih
       | Missing _ => exact effect.unknown.trans ih
 
-/-- A hint never makes a client hide where a name leads. -/
-theorem advisory_shown {hints parts r} (h : Resolved (.Advisory hints) parts r) : r.open.val = [] := by
-  induction h with
-  | initial => rfl
-  | next _ _ _ step ih =>
-    rcases step_effect step with same | ⟨a, _, effect⟩
-    · rw [same]; exact ih
-    · rw [effect.2.2]; exact ih
-
 /-- §4.3. The name as the server goes on with it. Once a lookup misses, that is the name as the caller may know it. -/
 def Serves (r : alias.Resolution) : alias.Resolution :=
   if r.open.val = [] ∨ r.missing.val = [] then r else {r with segments := r.known, missing := r.open}

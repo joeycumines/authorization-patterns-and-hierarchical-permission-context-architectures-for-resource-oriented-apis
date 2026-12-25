@@ -451,6 +451,19 @@ inductive Resolved (aliases : alias.Aliases) : List Str → alias.Resolution →
       Step aliases (written ++ [s]) { prior with segments := appended, known } out →
       Resolved aliases (written ++ [s]) out
 
+/-- A hint never makes a client hide where a name leads. -/
+theorem advisory_shown {hints parts r} (h : Resolved (.Advisory hints) parts r) : r.open.val = [] := by
+  induction h with
+  | initial => rfl
+  | next _ _ _ step ih =>
+    unfold Step at step
+    dsimp only at step
+    split at step
+    · rw [step]; exact ih
+    · obtain ⟨_ | _, _, effect⟩ := step
+      · rw [effect]; exact ih
+      · rw [effect.2.2]; exact ih
+
 /-- The literal segments a pattern opens with, up to its first variable. -/
 def leading : List domain.Atom → List Str
   | .Literal w :: rest => w :: leading rest

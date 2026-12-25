@@ -163,8 +163,8 @@ variable {N : Str → request.Address → request.Address → Prop} {Spoken : St
 
 include views in
 theorem binds_pair {b p s c k} (small : SmallBinding b) (here : b.target = .Root ∨ Spoken s) (x : BindsName AddressRead b p s A c) (y : BindsName AddressRead b p s B k) : Alike N c k := by
-  obtain ⟨u, ru, v, tv, rfl⟩ := x
-  obtain ⟨u', ru', w, tw, rfl⟩ := y
+  obtain ⟨u, ru, v, tv, _, _, rfl⟩ := x
+  obtain ⟨u', ru', w, tw, _, _, rfl⟩ := y
   refine ⟨rfl, rfl, rfl, ?_⟩
   change N s v w
   rcases here with top | here
@@ -540,6 +540,7 @@ theorem addresses_pair {xs ys xs' ys'} (small : ∀ a, d.address = some a → Sm
 structure Paired (N : Str → request.Address → request.Address → Prop) (p q : request.Plan) : Prop where
   operation : List.Forall₂ (Alike N) p.operation.val q.operation.val
   items : Slots N p.items.val q.items.val
+  target : Near N p.target q.target
   blank : p.blank = none ↔ q.blank = none
   apart : p.partial = q.partial
   missing : p.allow_missing = q.allow_missing
@@ -559,10 +560,29 @@ theorem finished_pair {x y : Std.Usize → Prop} {xs ys pa ia pb ib} {u v : Item
   exact ⟨by rw [fa.checks, fb.checks]; exact here.checks, by rw [fa.address, fb.address]; exact here.address⟩
 
 include views speaks in
+theorem target_pair {x y} (small : ∀ a, d.address = some a → SmallBinding a.binding) (hx : SingularTargetOf m d A x) (hy : SingularTargetOf m d B y) : Near N x y := by
+  unfold SingularTargetOf at hx hy
+  split at hx
+  · rename_i a r ha hr
+    rw [ha, hr] at hy
+    dsimp only at hy
+    split at hx <;> rename_i per
+    · rw [ite_eq_left per] at hy
+      rw [hx, hy]; trivial
+    · rw [ite_eq_right per] at hy
+      obtain ⟨c, dc, rfl⟩ := hx
+      obtain ⟨k, dk, rfl⟩ := hy
+      exact ⟨_, (direct_pair views speaks (small a ha) dc dk).address⟩
+  · rename_i none_
+    split at hy
+    · rename_i ha hr; exact (none_ _ _ ha hr).elim
+    · rw [hx, hy]; trivial
+
+include views speaks in
 /-- **Two views of one call ask the same questions.** -/
 theorem plan_pair {p q} (small : SmallMethod d) (x : FullPlan d m A p) (y : FullPlan d m B q) : Paired N p q := by
-  obtain ⟨r, w, op, i2, i3, i4, bl, par, part, i5, inv, tgt, al, va, req, wr, hal, hva, rep, res, addr, empty, _, hp, fin, _, rfl⟩ := x
-  obtain ⟨r', w', op', i2', i3', i4', bl', par', part', i5', inv', tgt', al', va', req', wr', hal', hva', rep', res', addr', empty', _, hp', fin', _, rfl⟩ := y
+  obtain ⟨r, w, op, i2, i3, i4, bl, par, part, i5, inv, tgt, al, va, _, req, wr, _, hal, hva, rep, res, addr, empty, _, hp, fin, at_, rfl⟩ := x
+  obtain ⟨r', w', op', i2', i3', i4', bl', par', part', i5', inv', tgt', al', va', _, req', wr', _, hal', hva', rep', res', addr', empty', _, hp', fin', at', rfl⟩ := y
   have first := requirements_pair views speaks small.2.1 ⟨.nil, .nil⟩ req req'
   have second := writer_pair views speaks (fun w e => (small.2.2.1 w e).1) first wr wr'
   have third := addresses_pair views speaks small.2.2.2 (reserved_pair second.2 res res') addr addr'
@@ -577,7 +597,7 @@ theorem plan_pair {p q} (small : SmallMethod d) (x : FullPlan d m A p) (y : Full
     · rw [ite_eq_right none_] at empty'
       rw [empty.1, empty.2, empty'.1, empty'.2]
       exact ⟨third, Iff.rfl⟩
-  refine ⟨?_, finished_pair fourth.1 fin fin', fourth.2, Bool.eq_iff_iff.mpr (hp.trans hp'.symm), sameAl, Bool.eq_iff_iff.mpr (hva.trans hva'.symm)⟩
+  refine ⟨?_, finished_pair fourth.1 fin fin', target_pair views speaks small.2.2.2 at_ at', fourth.2, Bool.eq_iff_iff.mpr (hp.trans hp'.symm), sameAl, Bool.eq_iff_iff.mpr (hva.trans hva'.symm)⟩
   change List.Forall₂ _ op.val op'.val
   subst sameAl
   rcases rep with ⟨on, rep⟩ | ⟨off, rep⟩
