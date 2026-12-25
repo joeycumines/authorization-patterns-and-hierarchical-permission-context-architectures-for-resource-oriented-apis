@@ -151,6 +151,7 @@ public import AuthzProof.Validated
 public import AuthzProof.SettledCall
 public import AuthzProof.ReleasedListing
 public import AuthzProof.PlanRequires
+public import AuthzProof.ItemPlaces
 public import AuthzProof.ReleasedCall
 public import AuthzProof.ValidatedCall
 public import AuthzProof.ReleasedRun

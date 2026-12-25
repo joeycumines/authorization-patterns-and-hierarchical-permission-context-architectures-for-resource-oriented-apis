@@ -1,6 +1,7 @@
 module
 public import AuthzProof.Validated
 public import AuthzProof.ReleasedCall
+public import AuthzProof.ItemPlaces
 
 /-! §4.3. **What a finding proves**, in one statement: from descriptor bytes, policy, caller, request bytes and evidence, to an answer that says
     something about the request or its resources. Whatever permission the method declares for that request was checked first. -/
@@ -78,9 +79,8 @@ theorem policy_silent {domain id work denial E st rest} (kind : work = .HandlerP
 def Checked (s : server.Server) (a : server.Authority) (m : descriptor.Method) (used : List Evidence) (c : request.Check) : Prop :=
   Granted s a m used c ∨ Vanished s a used c
 
-/-- The batch succeeds or fails as one, and what the call itself names can exist. An item that creates a resource says where. -/
-def Whole (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) : Prop :=
-  ¬ Nowhere plan ∧ ¬ IsPartial m plan ∧ ∀ it ∈ plan.items.val, Sited cat m it
+/-- The batch succeeds or fails as one, and what the call itself names can exist. -/
+def Whole (m : descriptor.Method) (plan : request.Plan) : Prop := ¬ Nowhere plan ∧ ¬ IsPartial m plan
 
 /-- What stands behind a finding about a request. The request was read. Each declared permission that applies to it was checked on what the request
     names: for the call, and in a batch that succeeds or fails as one, for every item. So was everything else the plan checks, guards included.
@@ -90,12 +90,30 @@ def Examined (s : server.Server) (a : server.Authority) (call : request.Call) (a
     (¬ Nowhere plan → IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
     (∀ r ∈ m.requirements.val, (r.binding.per_item = true → ¬ IsEmptyBatch msg m) →
       PlanRequires.Requires msg m (.Verified aliases) r (Checked s a m used)
-        (fun i c => Whole s.store.catalog m plan → Checked s a m used c ∨ c.address = .Unbound ∧ ∃ it, plan.items.val[i.val]? = some it ∧ Told s a m plan it)) ∧
+        (fun i c => Whole m plan → Checked s a m used c ∨ c.address = .Unbound ∧ ∃ it, plan.items.val[i.val]? = some it ∧ Told s a m plan it)) ∧
     (∀ c ∈ plan.operation.val, Checked s a m used c) ∧
-    (Whole s.store.catalog m plan → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it)
+    (Whole m plan → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it)
 
-/-- The law for any answer the specification allows. -/
-theorem validated_call {call aliases out E st rest} (answer : Answer Bound call aliases ⟨s, a⟩ out) (consumed : Consume Resumes E out (.Err st) rest) (found : Finding st) :
+/-- Where a request in a batch creates a resource, it names no more than one parent, and the catalog knows the type. -/
+theorem bound_sited {bytes service tags cat m call aliases plan} (known : CatalogMeaning MethodReaders bytes service tags false false (.Ok cat)) (mm : m ∈ cat.methods.val)
+    (h : Bound cat m call aliases (some plan)) : ∀ it ∈ plan.items.val, Sited cat m it := by
+  obtain ⟨msg, _, base, made, fin⟩ := h
+  obtain ⟨_, items, _, rfl, kept⟩ := AdviceAgreed.final_shape fin
+  intro it mt addr at_ creates
+  obtain ⟨shape, typed⟩ := catalog_creates known m mm
+  refine ⟨fun ⟨r, look, none_⟩ => ?_, fun t e => ?_⟩
+  · obtain ⟨x, mx, same⟩ := typed addr at_ creates
+    cases r with
+    | some _ => cases none_
+    | none => exact look x mx same
+  · obtain ⟨j, lt, eq⟩ := List.getElem_of_mem mt
+    have lt' : j < base.items.val.length := by rw [kept.length_eq]; exact lt
+    obtain ⟨_, same⟩ := PlanPairs.each_at kept (List.getElem?_eq_getElem lt') (List.getElem?_eq_some_iff.mpr ⟨lt, eq⟩)
+    exact ItemPlaces.creating_single shape (fun a e => ((catalog_facts known).2.2.2.methods m mm).2.2.2 a e) made at_ creates _ (List.getElem_mem lt') t (by rw [same] at e; exact e)
+
+/-- The law for any answer the specification allows, over any catalog where a request that creates says where. -/
+theorem validated_call {call aliases out E st rest} (sited : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) →
+      ∀ it ∈ plan.items.val, Sited s.store.catalog m it) (answer : Answer Bound call aliases ⟨s, a⟩ out) (consumed : Consume Resumes E out (.Err st) rest) (found : Finding st) :
     ∃ used m, E = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) s.store.catalog.methods.val (some m) ∧ m.disposition = .Requirements ∧
       Examined s a call aliases used m := by
   obtain ⟨r, routed, eq⟩ := answer
@@ -123,8 +141,8 @@ theorem validated_call {call aliases out E st rest} (answer : Answer Bound call 
     | none => obtain ⟨_, denial, bad⟩ := prep; exact (silent bad fun f => f.allowed (issued_denial denial)).elim
     | some plan =>
       obtain ⟨used, split, ops, rest_⟩ := validated prep consumed found
-      have items (whole : Whole s.store.catalog m plan) it (mt : it ∈ plan.items.val) c (mc : c ∈ it.checks.val) :
-          Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it := or_assoc.mpr ((rest_ whole.1).2 whole.2.1 whole.2.2 it mt c mc)
+      have items (whole : Whole m plan) it (mt : it ∈ plan.items.val) c (mc : c ∈ it.checks.val) :
+          Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it := or_assoc.mpr ((rest_ whole.1).2 whole.2 (sited m (Scan.First.mem (P := fun m : descriptor.Method => m.rpc = call.rpc) look) plan binds) it mt c mc)
       have ⟨msg, reads, base, made, fin⟩ := binds
       exact ⟨rfl, used, split, msg, plan, reads, binds, fun here => (rest_ here).1,
         declared_requires made fin ops (fun i it at_ c mc whole => (items whole it (List.mem_of_getElem? at_) c mc).imp_right fun ⟨no, told⟩ => ⟨no, it, at_, told⟩)
@@ -139,8 +157,8 @@ theorem finding_examined {i : Installation} {caller : server.Caller} (inputs : I
     (rep : HistoryRepresentation observations) (told : ObservationCalls observations reply (.Err st) rest) (found : Finding st) :
     ∃ used m, observations = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) ∧
       m.disposition = .Requirements ∧ Examined pin.server pin.authority call aliases used m := by
-  obtain ⟨answer, consumed⟩ := answered_by inputs input run rep told
-  exact validated_call answer consumed found
+  obtain ⟨known, answer, consumed⟩ := answered_by inputs input run rep told
+  exact validated_call (fun _ mm _ => bound_sited known mm) answer consumed found
 
 #print axioms finding_examined
 end AuthzProof.Released

@@ -119,7 +119,7 @@ open Publication FromDescriptors Authorization in
 theorem answered_by {i : Installation} {caller : server.Caller} (inputs : Inputs i caller) {revision : Str} {call : request.Call} {aliases : Mappings}
     (input : CallInput i call aliases) {pin reply} (run : PublicCall i caller revision call aliases = .ok (.served pin reply)) {observations out rest}
     (rep : HistoryRepresentation observations) (told : ObservationCalls observations reply out rest) :
-    Answer Bound call aliases pin reply ∧ Consume Resumes observations reply out rest := by
+    Interpreted i (.Ok pin.server.store.catalog) ∧ Answer Bound call aliases pin reply ∧ Consume Resumes observations reply out rest := by
   obtain ⟨initial, run', served, settles⟩ := authorize_exact inputs revision input
   cases Result.ok.inj (run.symm.trans run')
   obtain ⟨final, remaining, calls, _, only, _⟩ := settles pin reply rfl observations rep
@@ -128,13 +128,16 @@ theorem answered_by {i : Installation} {caller : server.Caller} (inputs : Inputs
     · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
     · exact RunsHistory.unique told calls
     · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
-  refine ⟨?_, (only _ _).mpr same⟩
-  rcases (served _).mpr rfl with ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, ⟨_, _, bad⟩ | ⟨_, _, _, h, e⟩⟩⟩⟩
+  refine and_assoc.mp ⟨?_, (only _ _).mpr same⟩
+  rcases (served _).mpr rfl with ⟨_, _, bad⟩ | ⟨_, desc, ⟨_, _, bad⟩ | ⟨_, created, ⟨_, _, bad⟩ | ⟨_, installed, ⟨_, _, bad⟩ | ⟨_, pinned, _, h, e⟩⟩⟩⟩
   · cases bad
   · cases bad
   · cases bad
   · cases bad
-  · cases e; exact h
+  · cases e
+    refine ⟨?_, h⟩
+    rw [(pinned_fields pinned).2.1]
+    exact (invocation inputs desc created installed).1
 
 open Publication FromDescriptors Authorization in
 /-- **§4.3. No call is released without its permissions.** Install any descriptors and policy, pin any caller, send any bytes under any name, and
@@ -145,7 +148,7 @@ theorem release_proven {i : Installation} {caller : server.Caller} (inputs : Inp
     (rep : HistoryRepresentation observations) (told : ObservationCalls observations reply (.Ok (.Ready ready)) rest) :
     ∃ used m, observations = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) ∧
       Proven pin.server pin.authority call aliases used ready m := by
-  obtain ⟨answer, consumed⟩ := answered_by inputs input run rep told
+  obtain ⟨_, answer, consumed⟩ := answered_by inputs input run rep told
   exact released_call answer consumed
 
 #print axioms release_proven

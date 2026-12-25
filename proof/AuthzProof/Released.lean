@@ -330,28 +330,32 @@ theorem settle_follows {p : Pending} {i : Std.Usize} {u : Update Pending} (h : F
   · exact h
   · exact h.trans (.mark ..)
 
+theorem destination_turn {c m i it p q} (step : DestinationTurn c m i it p (.inl q)) : Follows p q := by
+  rcases step with ⟨_, r, h, e⟩ | ⟨_, e⟩ <;> cases e
+  · unfold ItemDestination at h
+    cases at_ : it.address <;> rw [at_] at h <;> dsimp only at h
+    · rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, _, _, _, h, rfl⟩⟩
+      · exact .mark ..
+      · exact .refl _
+      · exact settle_follows (destined h)
+    · obtain ⟨_, h, rfl⟩ := h
+      exact settle_follows (destined h)
+  · exact .refl _
+
 theorem destinations {c m n xs p q} (h : Pass (DestinationTurn c m) (fun q => (· = q)) n xs p q) : Follows p q := by
   induction h with
   | endAt e => cases e; exact .refl _
   | stop _ step => rcases step with ⟨_, _, _, bad⟩ | ⟨_, bad⟩ <;> cases bad
-  | @more n it s t xs q i _ step _ ih =>
-    refine .trans ?_ ih
-    rcases step with ⟨_, r, h, e⟩ | ⟨_, e⟩ <;> cases e
-    · unfold ItemDestination at h
-      cases at_ : it.address <;> rw [at_] at h <;> dsimp only at h
-      · rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, _, _, _, h, rfl⟩⟩
-        · exact .mark ..
-        · exact .refl _
-        · exact settle_follows (destined h)
-      · obtain ⟨_, h, rfl⟩ := h
-        exact settle_follows (destined h)
-    · exact .refl _
+  | more _ step _ ih => exact (destination_turn step).trans ih
 
-/-- Where a request creates a resource, it names one parent, and the catalog knows the type. A method whose requests could name many parents is
-    not registered. -/
+/-- Where a request creates a resource, the catalog knows the type, and the request names no more than one parent. Every method that a catalog
+    holds creates in this way. -/
 def Sited (cat : descriptor.Catalog) (m : descriptor.Method) (it : request.Item) : Prop :=
   ∀ addr, m.address = some addr → addr.operation = .Create ∨ addr.operation = .BatchCreate →
-    ¬ Resources addr.resource_type cat.resources.val none ∧ ∀ t, it.address = some t → ∃ n, t = .Concrete n
+    ¬ Resources addr.resource_type cat.resources.val none ∧ ∀ t, it.address = some t → t ≠ .Unknown ∧ ∀ q, t ≠ .Wildcard q
+
+/-- What the request names can exist, if it names anything. -/
+def CanExist (it : request.Item) : Prop := it.address ≠ some .Unbound ∧ ∀ ps, it.address ≠ some (.Missing ps)
 
 theorem known_type {ty rs} {ps qs : Option Patterns} (a : Resources ty rs ps) (b : Resources ty rs qs) : ps = qs := by
   obtain ⟨_, a, rfl⟩ := a; obtain ⟨_, b, rfl⟩ := b
@@ -366,7 +370,7 @@ theorem collided_spares {p c ty parent name item diag moving out} (h : Collision
 
 /-- A request that creates where it says asks about its new name, and is not refused for that. -/
 theorem destined_spares {p c m it target id item out} (h : Destination p c m target it.checks id item out) (sited : Sited c m it)
-    (mine : ∀ addr, m.address = some addr → it.address = some target) : Spares p out.2 ∧ out.1 = .Ok () := by
+    (placed : CanExist it) (mine : ∀ addr, m.address = some addr → it.address = some target) : Spares p out.2 ∧ out.1 = .Ok () := by
   have still : Spares p p := .refl p
   unfold Destination at h
   cases at_ : m.address <;> rw [at_] at h <;> dsimp only at h
@@ -384,27 +388,45 @@ theorem destined_spares {p c m it target id item out} (h : Destination p c m tar
   · rename_i addr
     rcases h with ⟨creates, h⟩ | ⟨_, h⟩
     · obtain ⟨known, one⟩ := sited addr at_ creates
-      obtain ⟨n, rfl⟩ := one _ (mine addr at_)
-      obtain ⟨_, _, h⟩ := h; exact collided_spares h known
+      have mine := mine addr at_
+      cases target <;> dsimp only at h
+      case Concrete => obtain ⟨_, _, h⟩ := h; exact collided_spares h known
+      case Unbound => exact (placed.1 mine).elim
+      case Missing => exact (placed.2 _ mine).elim
+      case Unknown => exact ((one _ mine).1 rfl).elim
+      case Wildcard => exact ((one _ mine).2 _ rfl).elim
     · cases h; exact ⟨still, rfl⟩
 
-theorem destinations_spare {c m n xs p q} (h : Pass (DestinationTurn c m) (fun q => (· = q)) n xs p q) (sited : ∀ it ∈ xs, Sited c m it) : Spares p q := by
+/-- What a step leaves without a refusal had none before it. -/
+theorem Follows.still {p q : Pending} (h : Follows p q) {k : Nat} (at_ : q.statuses.val[k]? = some none) : p.statuses.val[k]? = some none := by
+  have lt : k < p.statuses.val.length := by rw [← h.slots]; exact (List.getElem?_eq_some_iff.mp at_).1
+  cases old : p.statuses.val[k]? with
+  | none => rw [List.getElem?_eq_getElem lt] at old; cases old
+  | some st =>
+    cases st with
+    | none => rfl
+    | some st => obtain ⟨_, new⟩ := h.failed k ⟨st, old⟩; rw [at_] at new; cases new
+
+theorem destinations_spare {c m n xs p q} (h : Pass (DestinationTurn c m) (fun q => (· = q)) n xs p q) (sited : ∀ it ∈ xs, Sited c m it)
+    (placed : ∀ (k : Nat) it, xs[k]? = some it → p.statuses.val[n + k]? = some none → CanExist it) : Spares p q := by
   induction h with
   | endAt e => cases e; exact .refl _
   | stop _ step => rcases step with ⟨_, _, _, bad⟩ | ⟨_, bad⟩ <;> cases bad
   | @more n it p t xs q i _ step _ ih =>
-    refine .trans ?_ (ih fun x mx => sited x (List.mem_cons_of_mem _ mx))
+    refine .trans ?_ (ih (fun x mx => sited x (List.mem_cons_of_mem _ mx)) fun k x at_ none_ => placed (k + 1) x (by simpa using at_)
+      (by rw [show n + (k + 1) = n + 1 + k by omega]; exact (destination_turn step).still none_))
     have here := sited it List.mem_cons_self
     have settles {u : Update Pending} (h : Spares p u.2 ∧ u.1 = .Ok ()) : Spares p (Settle i u) := by unfold Settle; rw [h.2]; exact h.1
-    rcases step with ⟨_, r, h, e⟩ | ⟨_, e⟩ <;> cases e
-    · unfold ItemDestination at h
+    rcases step with ⟨free, r, h, e⟩ | ⟨_, e⟩ <;> cases e
+    · have there : CanExist it := placed 0 it rfl (by rw [Nat.add_zero, ← ‹i.val = n›]; exact free)
+      unfold ItemDestination at h
       cases at_ : it.address <;> rw [at_] at h <;> dsimp only at h
       · rcases h with ⟨_, rfl⟩ | ⟨custom, ⟨_, rfl⟩ | ⟨_, _, _, _, h, rfl⟩⟩
         · exact .set _ _ fun _ => .inl rfl
         · exact .refl _
-        · exact settles (destined_spares h here fun addr e => (custom (by rw [e]; nofun)).elim)
+        · exact settles (destined_spares h here there fun addr e => (custom (by rw [e]; nofun)).elim)
       · obtain ⟨_, h, rfl⟩ := h
-        exact settles (destined_spares h here fun _ _ => at_)
+        exact settles (destined_spares h here there fun _ _ => at_)
     · exact .refl _
 
 /-! ### The items of a batch -/
@@ -414,17 +436,18 @@ theorem destinations_spare {c m n xs p q} (h : Pass (DestinationTurn c m) (fun q
 def Open (s : server.Server) (m : descriptor.Method) (a : server.Authority) (it : request.Item) (told failed : Prop) : Prop :=
   ∀ c ∈ it.checks.val, ¬ CheckBlocked s m a true c ∧ (c.address = .Unbound ∨ (∃ ps, c.address = .Missing ps) → failed) ∧ (c.address = .Unbound → told)
 
-theorem opened {s m region it a domain key st} (h : ItemStatus s m region it a domain key st) : IsDenial st ∨ Review st ∧ Open s m a it (ReportsUnbindable region it a.rules.val (Boundaries s)) (st ≠ none) := by
+theorem opened {s m region it a domain key st} (h : ItemStatus s m region it a domain key st) : IsDenial st ∨
+    Review st ∧ Open s m a it (ReportsUnbindable region it a.rules.val (Boundaries s)) (st ≠ none) ∧ (st = none → CanExist it) := by
   rcases h with ⟨status, ⟨_, _, denial⟩, rfl⟩ | ⟨clear, h⟩
   · exact .inl (check_denial denial)
   rcases h with ⟨_, ⟨told, rfl⟩ | ⟨_, _, denial, rfl⟩⟩ | ⟨bound, ⟨_, rfl⟩ | ⟨here, last⟩⟩
-  · exact .inr ⟨.inl rfl, fun c mc => ⟨clear c mc, fun _ => nofun, fun _ => told⟩⟩
+  · exact .inr ⟨.inl rfl, fun c mc => ⟨clear c mc, fun _ => nofun, fun _ => told⟩, nofun⟩
   · exact .inl (by
       rcases denial with ⟨_, _, denial⟩ | ⟨_, denial⟩
       · exact check_denial denial
       · exact issued_denial denial)
-  · exact .inr ⟨.inr rfl, fun c mc => ⟨clear c mc, fun _ => nofun, fun e => (bound (.inr ⟨c, mc, e⟩)).elim⟩⟩
-  · refine .inr ⟨?_, fun c mc => ⟨clear c mc, fun no => ?_, fun e => (bound (.inr ⟨c, mc, e⟩)).elim⟩⟩
+  · exact .inr ⟨.inr rfl, fun c mc => ⟨clear c mc, fun _ => nofun, fun e => (bound (.inr ⟨c, mc, e⟩)).elim⟩, nofun⟩
+  · refine .inr ⟨?_, fun c mc => ⟨clear c mc, fun no => ?_, fun e => (bound (.inr ⟨c, mc, e⟩)).elim⟩, fun _ => ⟨fun e => bound (.inl e), fun ps e => here (.inl ⟨ps, e⟩)⟩⟩
     · rcases last with ⟨_, rfl⟩ | ⟨_, rfl⟩
       · exact .inl rfl
       · trivial
@@ -437,7 +460,7 @@ theorem first_look {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n xs v 
     (∃ w, q = b.deferred (b.frame w)) ∨ ∃ (w : BatchSetup.Slots) (sts : List (Option server.Status)), BatchSetup.Sized (n + xs.length) w ∧ w.2.1.val = v.2.1.val ++ sts ∧
       sts.length = xs.length ∧
       (∀ (k : Nat) it, xs[k]? = some it → ∃ st, sts[k]? = some st ∧
-        (b.partialMode = true ∧ IsDenial st ∨ Review st ∧ Open b.server b.method b.authority it (ReportsUnbindable b.region it b.authority.rules.val (Boundaries b.server)) (st ≠ none))) ∧ b.Finish w q := by
+        (b.partialMode = true ∧ IsDenial st ∨ Review st ∧ Open b.server b.method b.authority it (ReportsUnbindable b.region it b.authority.rules.val (Boundaries b.server)) (st ≠ none) ∧ (st = none → CanExist it))) ∧ b.Finish w q := by
   induction h with
   | endAt fin => exact .inr ⟨_, [], by simpa using sized, by simp, rfl, by simp, fin⟩
   | stop _ step =>
@@ -614,7 +637,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
           have failed (ne : st ≠ none) : Failed q k := by
             obtain ⟨e, rfl⟩ := Option.ne_none_iff_exists'.mp ne
             exact all.failed k ⟨e, by change w.2.1.val[k]? = _; rw [stat]; exact at'⟩
-          rcases look with ⟨mode, denial⟩ | ⟨_, look⟩
+          rcases look with ⟨mode, denial⟩ | ⟨_, look, _⟩
           · exact .inl ⟨all.mode.trans mode, failed fun e => by rw [e] at denial; exact denial⟩
           · refine .inr ⟨?_, ?_⟩
             · have := fun c mc => (look c mc).imp_right fun ⟨h, told⟩ =>
@@ -629,10 +652,16 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
         · have onward : Spares result.2 q := by
             refine .trans (q := r) ?_ ?_
             · rcases place with ⟨_, place⟩ | ⟨_, rfl⟩
-              · refine destinations_spare place fun it mt => ?_
-                rw [plan_] at mt
-                have := sited it mt
-                subst setup; exact this
+              · refine destinations_spare place (fun it mt => ?_) fun k it at_ none_ => ?_
+                · rw [plan_] at mt
+                  have := sited it mt
+                  subst setup; exact this
+                · rw [plan_] at at_
+                  obtain ⟨st, at', look⟩ := opens k it at_
+                  have free : w.2.1.val[k]? = some none := by rw [Nat.zero_add] at none_; exact follows.still none_
+                  rw [stat, at'] at free
+                  cases Option.some.inj free
+                  exact (look.resolve_left fun ⟨_, denial⟩ => denial).2.2 rfl
               · exact .refl _
             · rcases last with ⟨mode, ts, e, rfl⟩ | ⟨_, rfl⟩
               · exact .pushed e fun m => Bool.noConfusion (mode.symm.trans m)
@@ -640,7 +669,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
           have all := spares.trans onward
           refine ⟨fun m t mt w' => ?_, fun m i => all.review (all.mode.symm.trans m) i (fine (all.mode.symm.trans m) i)⟩
           have old := all.work (all.mode.symm.trans m) t mt w'
-          exact handled t (by subst setup; exact old) w' 
+          exact handled t (by subst setup; exact old) w'
       · subst fin
         have all := follows.trans (.deferred b (by exact follows.grown.length))
         exact with_ (through all) (.inr (.stopped follows))
