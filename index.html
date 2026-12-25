@@ -3047,7 +3047,7 @@ enum Profile {
           <ol>
             <li>Authorize the operation-level requirements (defined below) as for a singular method; a failure returns that method's <code>PERMISSION_DENIED</code>, and a missing resource is reported in step 4. Then bind every item that can be bound and authorize it, even if another item is unbindable. Items under the top-level <code>parent</code> (or under the service root when every item requirement is root-bound or names only top-level resources) may be authorized by one universal check on that parent. When the top-level parent contains a wildcard (such as <code>companies/A/teams/-</code>), that check covers everything under every team the wildcard matches, so a forbid on one widget in one team fails the shortcut. Any item outside that parent, and every item when the universal check fails or is refused because private rules are permitted below the parent (§3.6), is authorized individually. An unauthorized item from another parent is therefore denied before step 4 could reveal a parent mismatch.</li>
             <li>If any bound item is unauthorized, a synchronous or atomic batch returns <code>PERMISSION_DENIED</code> without identifying the item: the message names the top-level parent if present, and otherwise only the permission. If an operation-level requirement is on an alias or a resolved secondary key whose target the caller may not see, the denial in this step and the next is instead the one that an unknown name would get. No validation result is revealed first.</li>
-            <li>An unbindable item or an empty batch has no scope to authorize. Return <code>INVALID_ARGUMENT</code> only when the universal check on the top-level parent (the service root in the root-only case of step 1, even when no parent is supplied) passes for every key its items would require (including optional field guards an unbindable item's write would trigger when §4.5 is enabled); with no such parent, or when the check fails, return <code>PERMISSION_DENIED</code>.</li>
+            <li>An unbindable item or an empty batch has no scope to authorize. Return <code>INVALID_ARGUMENT</code> only when the universal check on the top-level parent (the service root in the root-only case of step 1, even when no parent is supplied) passes for every key that the unbindable items require or, for an empty batch, that its items would require. When §4.5 is enabled, both include the field guards of what those items write, and the items of an empty batch would write what a mask given once for the whole batch names. With no such parent, or when the check fails, return <code>PERMISSION_DENIED</code>.</li>
             <li>After authorization, return <code>NOT_FOUND</code> if a resource is missing (in a partial batch, an operation-level one), even when step 3 or another item would give <code>INVALID_ARGUMENT</code>. Otherwise return <code>INVALID_ARGUMENT</code> for duplicate items, malformed fields, conflicting hoisted values, or an item whose direct parent differs from the top-level parent (AIP-231 through AIP-235).</li>
             <li>Atomic mutations are fully authorized before any partial commit becomes visible.</li>
           </ol>
@@ -4604,6 +4604,12 @@ function extractFieldGuards(I, m, request, _boundRequirements, base, upsert) {
   /* Compute guards for unbindable batch items AND unbound singular Create/Update requests (so ceiling checks
      and §4.3 step 3 parent gates see triggered guards even when target binding fails). */
   const indices = new Set([...base.items, ...(base.perItem ? Array.from({ length: count }, (_, i) => i) : [0])]);
+  /* An empty batch writes nothing. Its items would write what it gives once for all of them. */
+  const blank = !indices.size && m.writes === 'update' && (m.fullReplacement || (m.batchLevel.includes('update_mask') && request.update_mask !== undefined));
+  if (blank) {
+    const written = effectiveMask({ mask: m.fullReplacement ? ['*'] : request.update_mask, populated: [], allow_missing: isUpsertFor(0) }, m.guardFields);
+    for (const g of m.fieldGuards) if (touches(written, g.field)) guarded.get(g.key).unbound = true;
+  }
   for (const i of indices) {
     const targets = base.itemTargets.get(i) || [];
     const parents = upsert?.itemTargets.get(i) || [];
@@ -4641,7 +4647,7 @@ function extractFieldGuards(I, m, request, _boundRequirements, base, upsert) {
   }
   const extra = [];
   for (const { g, targets, items, itemTargets, unboundItems, unbound } of guarded.values()) {
-    if (items.length) extra.push({ key: g.key, cls: g.cls, perItem: base.perItem, targets: uniq(targets), items: [...new Set(items)],
+    if (items.length || (blank && unbound)) extra.push({ key: g.key, cls: g.cls, perItem: base.perItem, targets: uniq(targets), items: [...new Set(items)],
       itemTargets, unboundItems, unbound: unbound || base.unbound || !targets.length, wildcard: null,
       resolverFault: base.resolverFault || !!upsert?.resolverFault });
   }
@@ -5979,8 +5985,12 @@ function batchItemStatus(rules, I, m, reqObj, safeOpts, reqs, physical, hasOuter
     const actual = authorizeRow(rules, r.key, t, rowOpts, safeOpts);
     if (actual !== 'ALLOW') return actual === 'SERVER_FAULT' ? actual : 'PERMISSION_DENIED';
   }
-  if (!physicalItems.length || physical?.unbound || reqs.some(r => r.unbound))
-    return parent && parentOk && physicalItems.length && reqs.every(universal) ? 'INVALID_ARGUMENT' : 'PERMISSION_DENIED';
+  if (!physicalItems.length || physical?.unbound || reqs.some(r => r.unbound)) {
+    /* What a bound item requires was settled at its own target. An empty batch has no item, so every key counts. */
+    const open = [...new Set([physical, ...reqs].flatMap(r => [...(r?.unboundItems ?? [])]))];
+    const theirs = open.length ? reqs.filter(r => open.some(i => r.items.includes(i) || r.unboundItems.has(i))) : reqs;
+    return parent && parentOk && physicalItems.length && theirs.every(universal) ? 'INVALID_ARGUMENT' : 'PERMISSION_DENIED';
+  }
   if (!parentOk || !hoistedFieldsMatch(m, reqObj)) return 'INVALID_ARGUMENT';
   const source = r => physical ? itemBinding : decl.find(d => d.key === r.key && d.field === r.field && !!d.parentOf === !!r.parentOf);
   const itemParent = (r, t) => {
@@ -8488,6 +8498,18 @@ function checks(M) {
       M.batchRequestStatus([update, owner], IFG, 'BatchUpdateWidgets', batch(malformed)),
       M.batchRequestStatus([update], IFG, 'BatchUpdateWidgets', batch(empty))];
   }, [true, [], 'DENY', 'PROCEED', 'PROCEED', [[...b, 'widgets', 'other']], 'DENY', 'PERMISSION_DENIED', 'OK', 'OK']);
+  expect('[FieldGuard] An empty batch needs the guards of the mask it gives once for its items', () => {
+    const J = M.interpret({ ...FIXTURE, methods: FIXTURE.methods.map(m => m.name === 'BatchUpdateWidgets' ? { ...m, request: { ...m.request, update_mask: {} } } : m) }, { fieldGuards: true });
+    const update = permitKeys(b, 'widgets.update'), owner = permitKeys(b, 'widgets.setOwner');
+    const status = (rules, mask) => M.batchRequestStatus(rules, J, 'BatchUpdateWidgets', { parent: b, 'requests[].widget.name': [], update_mask: mask });
+    return [J.errors.length, status([update], []), status([update], ['owner']), status([update, owner], ['owner'])];
+  }, [0, 'INVALID_ARGUMENT', 'PERMISSION_DENIED', 'INVALID_ARGUMENT']);
+  expect('[FieldGuard] An unbindable item is reported only to a caller who holds its own keys under the parent, whatever its siblings needed', () => {
+    const update = permitKeys(b, 'widgets.update'), owner = permitKeys(w, 'widgets.setOwner');
+    const status = (...masks) => M.batchRequestStatus([update, owner], IFG, 'BatchUpdateWidgets', { parent: b, 'requests[].widget.name': [null, w],
+      'requests[].update': masks.map(mask => ({ mask })) });
+    return [status([], ['owner']), status(['owner'], []), status(['owner'], ['owner'])];
+  }, ['INVALID_ARGUMENT', 'PERMISSION_DENIED', 'PERMISSION_DENIED']);
   expect('[FieldGuard] The writer’s request shape determines which fields each guard checks', () => {
     const update = permitKeys(b, 'widgets.update'), create = permitKeys(b, 'widgets.create');
     return [M.authorizeRequest([update], IFG, 'UpdateWidget', {

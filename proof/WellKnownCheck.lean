@@ -24,7 +24,7 @@ elab "descriptorBytes" : term => do
 def fds : Slice Std.U8 := ⟨descriptorBytes, by decide +kernel⟩
 def createRpc := t%"wellknown.v1.WidgetService/CreateWidget"
 
-/-- The body fields each JSON widget writes, or why its text is refused. -/
+/-- The body fields each JSON widget writes, or why its text is refused. The order of the fields means nothing. -/
 def written (widgets : List (Slice Std.U8)) : Result (Option (List (core.result.Result (List (List Str)) wire.DecodeError))) := do
   match ← descriptor.register.Catalog.interpret fds t%"wellknown.v1.WidgetService" with
   | .Err _ => return none
@@ -50,8 +50,8 @@ kernel_reduction special_forms : written [
       t%"ttl.seconds",t%"ttl.nanos",t%"seen.seconds",t%"seen.nanos",t%"watched.paths",t%"labels.fields",t%"anything.bool_value",t%"rows.values"]],
     .Ok [[t%"anything.list_value"]],
     .Ok [[t%"anything.null_value"]],
-    .Ok [[t%"anything.list_value.values",t%"extra.type_url",t%"extra.value"]],
-    .Ok [[t%"anything.struct_value.fields",t%"extra.type_url"]],
+    .Ok [[t%"extra.type_url",t%"extra.value",t%"anything.list_value.values"]],
+    .Ok [[t%"extra.type_url",t%"anything.struct_value.fields"]],
     .Ok [[t%"anything.struct_value"]]])
 
 /-- The permissions that creating each widget needs. -/

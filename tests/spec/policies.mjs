@@ -116,6 +116,8 @@ export class Policies {
     // The model takes a batch whose items need no permission this time for one without items.
     const m = model.methods[rpc], items = m.requirements.filter((r) => r.perItem);
     if (reason === 'BATCH' && items.length && items.every((r) => r.condition && request[r.condition] !== true) && items.some((r) => request[r.field]?.length)) return undefined;
+    // Nor does it wait for a row of one item if another item of the batch cannot be bound.
+    if (reason === 'BATCH' && status === 'PERMISSION_DENIED' && rules.some((rule) => rule.pred || rule.mayError)) return undefined;
     if (decision === 'DENY') return reason === 'SERVER_FAULT' || reason === 'UNDECLARED' ? undefined : CODES[status ?? 'PERMISSION_DENIED'];
     return decision === 'PROCEED' && !residuals.length ? 'OK' : undefined;
   }

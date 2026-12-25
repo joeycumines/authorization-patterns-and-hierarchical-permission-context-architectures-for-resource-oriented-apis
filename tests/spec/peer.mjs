@@ -423,7 +423,9 @@ function resume([at, evidence], said) {
   // An answer to something that was not asked is the host's fault.
   if (waits(said) || faulty(said)) return ANY;
   if (caller.rules.some((rule) => rule.mayError)) throw new Uncovered('a fallible rule');
-  const { kind } = m.resourceTarget ?? m.requirements[0];
+  const { kind, field } = m.resourceTarget ?? m.requirements[0];
+  // The model looks for the row of the addressed field only, and denies if that field is empty.
+  if (kind === 'resource' ? !request[field]?.length : seen.some((one) => one.args.at(-1).con === 'Absent' || one.args.at(-1).con === 'NonMember')) throw new Uncovered('a row of another field');
   // The model knows of no method that makes one resource while it reads another.
   if (made.destination && m.writes !== 'create') throw new Uncovered('a custom creation');
   return due(said, kind === 'resource' || made.destination ? policies.settle(model, caller, rpc, request, made.rows, made.destination) : { code: policies.answer(model, caller, rpc, request) });

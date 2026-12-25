@@ -35,7 +35,7 @@ export function fields(bytes) {
   };
   while (at < bytes.length) {
     const tag = varint(), number = Number(tag >> 3n), wire = Number(tag & 7n);
-    if (!number) throw new Uncovered('a malformed message');
+    if (!number || tag > 0xffffffffn) throw new Uncovered('a malformed message');
     switch (wire) {
       case 0: out.push([number, varint(), wire]); break;
       case 1: out.push([number, take(8), wire]); break;
