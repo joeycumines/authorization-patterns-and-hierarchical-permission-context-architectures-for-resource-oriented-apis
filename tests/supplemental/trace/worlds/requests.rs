@@ -1,7 +1,7 @@
 //! Request bodies on the wire: well formed ones in several spellings, ones
 //! with a few changes, and HTTP requests for the same messages.
 
-use super::api::{Api, call, wire};
+use super::api::{Api, Request, call, wire};
 use super::policy::open_server;
 use super::{option, schema};
 use crate::trace::Session;
@@ -67,6 +67,10 @@ fn damaged(choices: &mut Choices<'_>, body: &[u8], depth: usize) -> Vec<u8> {
         let mut field = Vec::new();
         match value {
             wire::Value::Number(value) => wire::put_number(number, value, &mut field),
+            wire::Value::Raw(kind, value) => {
+                wire::put_tag(number, kind, &mut field);
+                field.extend(value);
+            }
             wire::Value::Bytes(value) => {
                 let nested = depth < 3 && choices.rarely(3);
                 let value = if nested {
@@ -187,14 +191,25 @@ fn damaged_json(choices: &mut Choices<'_>, json: &str) -> Vec<u8> {
     out
 }
 
-fn body(
+/// Read one message in both encodings, which must say the same.
+pub fn compared(session: &mut Session, pin: &Val, request: &Request) {
+    let [binary, json] = [Encoding::Protobuf, Encoding::ProtoJson]
+        .map(|encoding| in_order(&authorize(session, pin, request.call(encoding))));
+    binary.assert_same(
+        &json,
+        format_args!("the encodings of {} differ", request.json),
+    );
+}
+
+/// Read a message as it is, in another spelling and with mistakes.
+pub fn body(
     choices: &mut Choices<'_>,
     session: &mut Session,
-    api: &Api,
     pin: &Val,
+    request: &Request,
     encoding: Encoding,
+    is_partial: bool,
 ) {
-    let request = api.request(choices);
     if matches!(encoding, Encoding::ProtoJson) && !request.has_both_forms {
         return;
     }
@@ -220,7 +235,7 @@ fn body(
         session.saw(format!("escaped/{}", same.outcome()));
     }
     // An item whose mask contradicts the one of its batch is not written.
-    if request.has_two_masks() && !api.may_be_partial(&request.rpc) {
+    if request.has_two_masks() && !is_partial {
         assert_ne!(plain.outcome(), "Ready", "{} has two masks", request.json);
         session.saw(format!("two masks/{}", plain.outcome()));
     }
@@ -233,15 +248,27 @@ fn body(
     }
 }
 
+fn any_body(
+    choices: &mut Choices<'_>,
+    session: &mut Session,
+    api: &Api,
+    pin: &Val,
+    encoding: Encoding,
+) {
+    let request = api.request(choices);
+    let is_partial = api.may_be_partial(&request.rpc);
+    body(choices, session, pin, &request, encoding, is_partial);
+}
+
 pub fn binary(choices: &mut Choices<'_>, session: &mut Session) {
     with_server(choices, session, |choices, session, api, pin| {
-        body(choices, session, api, pin, Encoding::Protobuf);
+        any_body(choices, session, api, pin, Encoding::Protobuf);
     });
 }
 
 pub fn json(choices: &mut Choices<'_>, session: &mut Session) {
     with_server(choices, session, |choices, session, api, pin| {
-        body(choices, session, api, pin, Encoding::ProtoJson);
+        any_body(choices, session, api, pin, Encoding::ProtoJson);
     });
 }
 
@@ -274,8 +301,8 @@ const HEADERS: &[(&str, &str)] = &[
     ("Authorization", "\u{e9}"),
 ];
 
-fn route(choices: &mut Choices<'_>, session: &mut Session, api: &Api, pin: &Val) {
-    let request = api.request(choices);
+/// Send a message over HTTP, by its own route and by altered ones.
+pub fn route(choices: &mut Choices<'_>, session: &mut Session, pin: &Val, request: &Request) {
     let http = request.http(choices);
     let template = if choices.rarely(2) {
         altered(choices, &http.template)
@@ -380,5 +407,8 @@ fn route(choices: &mut Choices<'_>, session: &mut Session, api: &Api, pin: &Val)
 }
 
 pub fn gateway(choices: &mut Choices<'_>, session: &mut Session) {
-    with_server(choices, session, route);
+    with_server(choices, session, |choices, session, api, pin| {
+        let request = api.request(choices);
+        route(choices, session, pin, &request);
+    });
 }

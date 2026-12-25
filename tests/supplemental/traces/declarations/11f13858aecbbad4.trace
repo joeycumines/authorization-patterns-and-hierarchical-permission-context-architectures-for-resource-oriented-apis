@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xcd\x03\x0a\x10delegation.proto\x12\x07shop.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x19google/api/resource.proto\"m\x0a\x06Widget\x12\x12\x0a\x04name\x18\x01 \x01(\x09R\x04name:O\xeaAL\x0a\x13shop.example/Widget\x12$companies/{company}/widgets/{widget}*\x07widgets2\x06widget\"\x16\x0a\x14BrowseCatalogRequest\">\x0a\x0ePreviewRequest\x12,\x0a\x04name\x18\x01 \x01(\x09B\x18\xfaA\x15\x0a\x13shop.example/WidgetR\x04name\">\x0a\x0eRelabelRequest\x12,\x0a\x04name\x18\x01 \x01(\x09B\x18\xfaA\x15\x0a\x13shop.example/WidgetR\x04name2j\x0a\x04Shop\x12Z\x0a\x0dBrowseCatalog\x12\x1d.shop.v1.BrowseCatalogRequest\x1a\x0f.shop.v1.Widget\"\x19\xca\xf3\x18\x15\x1a\x13\x08\x01\x12\x0dbrowseCatalog\"\x00\x1a\x06\xd2\xf3\x18\x02\x10\x01b\x06proto3") "shop.v1.Shop"
+= (Ok #0)
+&descriptor::Catalog::service_symbol #0
+= "shop.v1.Shop"
+&descriptor::Catalog::api_service #0
+= (some "shop.example")
+&descriptor::Catalog::resources #0
+= [(Resource "shop.example/Widget" "widgets" [(Pattern [(Literal "companies") (Id "company") (Literal "widgets") (Id "widget")])])]
+&descriptor::Catalog::methods #0
+= [(Method "shop.v1.Shop/BrowseCatalog" "shop.v1.BrowseCatalogRequest" Requirements ReadOnly [(Requirement (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) (Binding Root [(Pattern [])] false []) none)] none none none false [])]
+&descriptor::Catalog::keys #0
+= [(Key (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) [(Pattern [])])]
+server::etag::descriptor_etag #0
+= "\"v1S12:shop.example;R1[19:shop.example/Widget;7:widgets;14:shop.v1.Widget;12:shop.example;6:Widget;4:name;1[4(L9:companies;V7:company;L7:widgets;V6:widget;)]]K1[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r01[0()]]M1[26:shop.v1.Shop/BrowseCatalog;28:shop.v1.BrowseCatalogRequest;QRU1[21:service.browseCatalog;20:shop.example/service;13:browseCatalog;r0R1[0()]00()-]----]\""

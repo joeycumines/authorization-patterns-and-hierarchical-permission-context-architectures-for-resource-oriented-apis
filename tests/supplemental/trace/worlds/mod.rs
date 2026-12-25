@@ -6,8 +6,10 @@ mod authoring;
 mod catalog;
 mod client;
 mod context_wire;
+mod declarations;
 mod enforcement;
 mod evolution;
+mod fields;
 mod freshness;
 pub mod limits;
 mod names;
@@ -33,9 +35,11 @@ pub const WORLDS: &[(&str, World)] = &[
     ("catalog", catalog::run),
     ("client", client::run),
     ("context_wire", context_wire::run),
+    ("declarations", declarations::run),
     ("encodings", enforcement::encodings_agree),
     ("enforcement", enforcement::run),
     ("evolution", evolution::run),
+    ("fields", fields::run),
     ("freshness", freshness::run),
     ("gateway", requests::gateway),
     ("names", names::run),

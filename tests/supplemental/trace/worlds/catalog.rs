@@ -47,6 +47,10 @@ fn change(choices: &mut Choices<'_>, body: &[u8], depth: usize) -> Vec<u8> {
                 }
             }
             wire::Value::Bytes(value) => wire::put_bytes(number, value, &mut field),
+            wire::Value::Raw(kind, value) => {
+                wire::put_tag(number, kind, &mut field);
+                field.extend(value);
+            }
         }
         fields.push(field);
     }

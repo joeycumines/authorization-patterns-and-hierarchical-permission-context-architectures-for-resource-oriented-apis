@@ -195,8 +195,10 @@ export class Descriptors {
   shape(name, depth = DEPTH) {
     const message = this.messages.get(name), out = {};
     if (!message || depth === 0) return out;
+    const resource = this.resourceOf(name);
     for (const field of message.record.records(2)) {
       const at = field.string(1), shape = this.fieldShape(field, depth);
+      if (resource && at === (resource.string(4) || 'name') && field.number(5) === STRING && !Object.keys(shape).length) shape.type = resource.string(1);
       // The model takes a message without fields for a mask, so say what is not one.
       out[at] = at === 'update_mask' && shape?.type !== 'FieldMask' && !shape?.resource ? true : shape;
     }
@@ -217,7 +219,7 @@ export class Descriptors {
         if (type === 'google.protobuf.FieldMask') return field.number(4) === REPEATED ? {} : { type: 'FieldMask' };
         if (!resource) return this.shape(type, depth - 1);
         // The model takes a resource field for a singular one, so describe the items of a list by their fields.
-        return field.number(4) === REPEATED ? { ...this.shape(type, depth - 1), name: { type: resource.string(1) } } : { resource: resource.string(1) };
+        return field.number(4) === REPEATED ? this.shape(type, depth - 1) : { resource: resource.string(1) };
       }
       default: return undefined;
     }

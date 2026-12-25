@@ -115,6 +115,21 @@ macro_rules! context_errors {
         TooLarge,InvalidUtf8,UnknownProfile,InvalidContext"
     };
 }
+macro_rules! message_types {
+    () => {
+        "Child,DoubleValue,FloatValue,Int64Value,UInt64Value,Int32Value,UInt32Value,BoolValue,\
+        StringValue,BytesValue,Any,Duration,Empty,FieldMask,ListValue,Struct,Timestamp,Value"
+    };
+}
+macro_rules! field_types {
+    () => {
+        concat!(
+            "Double,Float,Int64,Uint64,Int32,Fixed64,Fixed32,Bool,String,Bytes,Uint32,Sfixed32,\
+            Sfixed64,Sint32,Sint64,Open,Closed,Null,",
+            message_types!()
+        )
+    };
+}
 macro_rules! gateway_errors {
     () => {
         "UnknownMethod,InvalidTemplate,InvalidBodyMapping,NoRoute,InvalidMetadata,InvalidQuery,\
@@ -148,6 +163,12 @@ const CATALOG: Transitions = Transitions {
         "interpret/{ConflictingPatterns,ConflictingPermission,InvalidWildcard}",
         "`evolution` makes it",
     )],
+};
+
+const DECLARATIONS: Transitions = Transitions {
+    all: CATALOG.all,
+    never: CATALOG.never,
+    optional: &[("interpret/InvalidMetamodel", "`catalog` makes it")],
 };
 
 const EVOLUTION: Transitions = Transitions {
@@ -582,6 +603,38 @@ const ROLLOUT: Transitions = Transitions {
     ],
 };
 
+const FIELDS: Transitions = Transitions {
+    all: &[
+        concat!(
+            "{Implicit,Explicit,Oneof,Repeated,Map}/{",
+            field_types!(),
+            "}"
+        ),
+        "Group/Child",
+        concat!("read/{Ready,Pending,", codes!(), "}"),
+        concat!("{route,normalize}/{Ok,", gateway_errors!(), "}"),
+        "escaped/Pending",
+    ],
+    never: &[
+        (
+            concat!("Implicit/{", message_types!(), "}"),
+            "a message always has presence",
+        ),
+        (
+            "read/{Aborted,Unimplemented}",
+            "both methods are single and declared",
+        ),
+        ("read/Ready", "a writer waits for the state of its target"),
+        ("read/InvalidArgument", "a write is judged after its target"),
+        REQUESTS.never[0],
+        REQUESTS.never[1],
+        GATEWAY.never[0],
+        GATEWAY.never[1],
+        GATEWAY.never[2],
+    ],
+    optional: &[REQUESTS_JSON.optional[1]],
+};
+
 const VALUES: Transitions = Transitions {
     all: &["when/{Ok,InvalidPredicate}"],
     never: &[],
@@ -600,9 +653,11 @@ pub fn of(world: &str) -> &'static Transitions {
         "catalog" => &CATALOG,
         "client" => &CLIENT,
         "context_wire" => &CONTEXT_WIRE,
+        "declarations" => &DECLARATIONS,
         "encodings" => &ENCODINGS,
         "enforcement" => &ENFORCEMENT,
         "evolution" => &EVOLUTION,
+        "fields" => &FIELDS,
         "freshness" => &FRESHNESS,
         "gateway" => &GATEWAY,
         "patterns" => &PATTERNS,

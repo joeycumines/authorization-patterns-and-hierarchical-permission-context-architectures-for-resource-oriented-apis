@@ -119,13 +119,23 @@ pub fn field(name: &str, number: u32, kind: u64, repeated: bool, of: &str) -> Fi
 
 impl FieldOf {
     /// Refer to a resource, or to the parent of one.
-    fn refers(mut self, resource: &str, child: bool) -> Self {
+    pub fn refers(mut self, resource: &str, child: bool) -> Self {
         let target = format!("gen.example/{resource}");
         let reference = message().text(if child { 2 } else { 1 }, &target);
         self.options = self.options.message(1055, &reference);
         self
     }
-    fn guard(mut self, class: u64, operation: &str, explicit: bool) -> Self {
+    /// Set a feature of its edition.
+    pub fn feature(mut self, number: u32, value: u64) -> Self {
+        self.options = self.options.message(21, &message().number(number, value));
+        self
+    }
+    /// Make it a member of the first oneof.
+    pub fn member(mut self) -> Self {
+        self.body = self.body.number(9, 0);
+        self
+    }
+    pub fn guard(mut self, class: u64, operation: &str, explicit: bool) -> Self {
         let guard = message()
             .number(1, class)
             .text(2, operation)

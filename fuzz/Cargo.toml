@@ -62,6 +62,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "declarations"
+path = "targets/declarations.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "encodings"
 path = "targets/encodings.rs"
 test = false
@@ -78,6 +85,13 @@ bench = false
 [[bin]]
 name = "evolution"
 path = "targets/evolution.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fields"
+path = "targets/fields.rs"
 test = false
 doc = false
 bench = false

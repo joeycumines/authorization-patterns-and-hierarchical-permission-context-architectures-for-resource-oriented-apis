@@ -12,11 +12,14 @@ use authz::{Atom, Name, Pattern};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// The parts of the wire format that descriptors use.
+/// The wire format, as far as the generators need it.
 pub mod wire {
     pub enum Value<'a> {
         Number(u64),
         Bytes(&'a [u8]),
+        /// What follows any other tag, with its wire type. A group is a
+        /// start, its fields and an end.
+        Raw(u32, &'a [u8]),
     }
 
     fn varint(bytes: &mut &[u8]) -> Option<u64> {
@@ -44,6 +47,13 @@ pub mod wire {
                         bytes = rest;
                         Value::Bytes(value)
                     }),
+                kind @ (1 | 3..=5) => {
+                    let length = [0, 8, 0, 0, 0, 4][kind as usize];
+                    bytes.split_at_checked(length).map(|(value, rest)| {
+                        bytes = rest;
+                        Value::Raw(kind as u32, value)
+                    })
+                }
                 _ => None,
             };
             let Some(value) = value else { break };
@@ -90,6 +100,10 @@ pub mod wire {
     pub fn put_number(number: u32, value: u64, out: &mut Vec<u8>) {
         put_varint(u64::from(number) << 3, out);
         put_varint(value, out);
+    }
+
+    pub fn put_tag(number: u32, kind: u32, out: &mut Vec<u8>) {
+        put_varint(u64::from(number << 3 | kind), out);
     }
 
     pub fn put_bytes(number: u32, value: &[u8], out: &mut Vec<u8>) {
@@ -477,13 +491,7 @@ impl Api {
         if rpc.takes_wildcards && choices.rarely(2) {
             tree.widen(choices);
         }
-        Request {
-            rpc: rpc.path.clone(),
-            protobuf: tree.fields(),
-            json: tree.json(),
-            has_both_forms: !tree.has_empty_path(),
-            tree,
-        }
+        Request::new(rpc.path.clone(), tree)
     }
 
     /// Mostly a well formed request.
@@ -570,13 +578,64 @@ pub fn releases() -> &'static [Api] {
 }
 
 #[derive(Clone)]
-enum Tree {
+pub enum Tree {
     Text(String),
     Number(i32),
     Flag(bool),
     Mask(Vec<String>),
     Message(Vec<(u32, String, Tree)>),
     List(Vec<Tree>),
+    Leaf(Leaf),
+}
+
+/// What a field holds, written in each encoding.
+#[derive(Clone)]
+pub struct Leaf {
+    pub wires: Vec<Wire>,
+    pub json: String,
+    /// Its values as query parameters, if they can be.
+    pub texts: Option<Vec<String>>,
+}
+
+/// What follows the tag of a field.
+#[derive(Clone)]
+pub enum Wire {
+    Number(u64),
+    Fixed64(u64),
+    Fixed32(u32),
+    Bytes(Vec<u8>),
+    Group(Vec<u8>),
+}
+
+impl Wire {
+    /// The value alone, as in a packed list.
+    pub fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Number(value) => wire::put_varint(*value, out),
+            Self::Fixed64(value) => out.extend(value.to_le_bytes()),
+            Self::Fixed32(value) => out.extend(value.to_le_bytes()),
+            Self::Bytes(value) => {
+                wire::put_varint(value.len() as u64, out);
+                out.extend(value);
+            }
+            Self::Group(value) => out.extend(value),
+        }
+    }
+
+    pub fn put_field(&self, number: u32, out: &mut Vec<u8>) {
+        let kind = match self {
+            Self::Number(_) => 0,
+            Self::Fixed64(_) => 1,
+            Self::Fixed32(_) => 5,
+            Self::Bytes(_) => 2,
+            Self::Group(_) => 3,
+        };
+        wire::put_tag(number, kind, out);
+        self.put(out);
+        if let Self::Group(_) = self {
+            wire::put_tag(number, 4, out);
+        }
+    }
 }
 
 impl Tree {
@@ -647,6 +706,10 @@ impl Tree {
             }
             Tree::Message(_) => wire::put_bytes(number, &self.fields(), out),
             Tree::List(items) => items.iter().for_each(|item| item.protobuf(number, out)),
+            Tree::Leaf(leaf) => leaf
+                .wires
+                .iter()
+                .for_each(|wire| wire.put_field(number, out)),
         }
     }
 
@@ -682,6 +745,12 @@ impl Tree {
     /// The query parameters for this value, unless some part has none.
     fn query(&self, name: &str, choices: &mut Choices<'_>, out: &mut Vec<String>) -> bool {
         let text = match self {
+            Tree::Leaf(leaf) => {
+                for text in leaf.texts.iter().flatten() {
+                    out.push(format!("{name}={}", percent(choices, text, true)));
+                }
+                return leaf.texts.is_some();
+            }
             Tree::Text(text) => text.clone(),
             Tree::Number(value) => value.to_string(),
             Tree::Flag(value) => value.to_string(),
@@ -723,6 +792,7 @@ impl Tree {
         match self {
             // Every text here is printable ASCII without quotes.
             Tree::Text(text) => format!("\"{text}\""),
+            Tree::Leaf(leaf) => leaf.json.clone(),
             Tree::Number(value) => value.to_string(),
             Tree::Flag(value) => value.to_string(),
             Tree::Mask(paths) => {
@@ -762,6 +832,16 @@ pub struct Request {
 }
 
 impl Request {
+    pub fn new(rpc: String, tree: Tree) -> Self {
+        Self {
+            rpc,
+            protobuf: tree.fields(),
+            json: tree.json(),
+            has_both_forms: !tree.has_empty_path(),
+            tree,
+        }
+    }
+
     pub fn call(&self, encoding: Encoding) -> Val {
         let body = match encoding {
             Encoding::Protobuf => self.protobuf.clone(),
@@ -912,27 +992,35 @@ fn percent(choices: &mut Choices<'_>, text: &str, query: bool) -> String {
 /// starts with an escape.
 fn spaced(choices: &mut Choices<'_>, json: &str) -> Vec<u8> {
     const WIDE: &str = "\t\r ";
-    let mut out = Vec::new();
+    let mut out = String::new();
     let mut quoted = false;
-    for byte in json.bytes() {
-        let edge = !quoted && matches!(byte, b'{' | b'}' | b'[' | b']' | b':' | b',');
+    let mut chars = json.chars();
+    while let Some(next) = chars.next() {
+        let edge = !quoted && "{}[]:,".contains(next);
         let space = |choices: &mut Choices<'_>| choices.pick(&["", "", " ", "\n", WIDE]);
         if edge {
-            out.extend(space(choices).bytes());
+            out.push_str(space(choices));
         }
-        if quoted && byte != b'"' && out.ends_with(b"\t\r \"") {
-            out.extend(format!("\\u{byte:04x}").bytes());
+        if quoted && next == '\\' {
+            out.push(next);
+            out.extend(chars.next());
+            continue;
+        }
+        if quoted && next != '"' && out.ends_with("\t\r \"") {
+            for unit in next.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
         } else {
-            out.push(byte);
+            out.push(next);
         }
-        if byte == b'"' {
+        if next == '"' {
             quoted = !quoted;
         }
         if edge {
-            out.extend(space(choices).bytes());
+            out.push_str(space(choices));
         }
     }
-    out
+    out.into_bytes()
 }
 
 pub fn call(rpc: &str, encoding: Encoding, body: Vec<u8>) -> Val {

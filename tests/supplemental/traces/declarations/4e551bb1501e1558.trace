@@ -1,0 +1,2 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xf4\x01\x0a\x10delegation.proto\x12\x07shop.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x19google/api/resource.proto\"\x16\x0a\x14BrowseCatalogRequest\">\x0a\x0ePreviewRequest\x12,\x0a\x04name\x18\x01 \x01(\x09B\x18\xfaA\x15\x0a\x13shop.example/WidgetR\x04name\">\x0a\x0eRelabelRequest\x12,\x0a\x04name\x18\x01 \x01(\x09B\x18\xfaA\x15\x0a\x13shop.example/WidgetR\x04name2\x00b\x06proto3") "shop.v1.Shop"
+= (Err InvalidIdentifier)
