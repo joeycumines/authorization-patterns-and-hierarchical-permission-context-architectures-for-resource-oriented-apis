@@ -104,7 +104,7 @@ theorem Of.collected {r a b} (h : Of P a.2.val) (s : CollectRequirementOf m d r 
   · rcases s with ⟨_, _, _, _, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact h
 
 theorem Of.named {b container count i xs ys} (h : Of P xs) (s : NamedItemsOf m d b container aliases count i xs ys)
-    (found : ∀ i t, ItemAddressOf m d b container i aliases t → P t) : Of P ys := by
+    (found : ∀ i t, ItemAddressOf m d b container i aliases t → P t.1) : Of P ys := by
   induction s with
   | done => exact h
   | step _ _ here res at_ _ ih =>
@@ -115,9 +115,9 @@ theorem Of.named {b container count i xs ys} (h : Of P xs) (s : NamedItemsOf m d
 
 /-- An item's address is the one its method's shape reads for it. -/
 theorem item_address {plan} (h : FullPlan d m aliases plan) :
-    Of (fun t => ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ItemAddressOf m d a.binding container i aliases t) plan.items.val := by
+    Of (fun t => ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ∃ hidden, ItemAddressOf m d a.binding container i aliases (t, hidden)) plan.items.val := by
   obtain ⟨first, out, _, items2, items3, items4, _, _, _, items5, _, _, _, _, _, collected, applied, _, _, _, _, reserved, named, split_, _, _, final, _, rfl⟩ := h
-  generalize goal : (fun t => ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ItemAddressOf m d a.binding container i aliases t) = Q
+  generalize goal : (fun t => ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ∃ hidden, ItemAddressOf m d a.binding container i aliases (t, hidden)) = Q
   have one : Of Q first.2.val := by
     have start : Of Q InitialChecks.2.val := fun _ m => (List.not_mem_nil m).elim
     clear applied
@@ -145,7 +145,7 @@ theorem item_address {plan} (h : FullPlan d m aliases plan) :
       split at named
       · rename_i per
         obtain ⟨container, _, _, _, steps⟩ := named
-        exact three.named steps fun i t here => by rw [← goal]; exact ⟨a, container, i, at_, per.1, here⟩
+        exact three.named steps fun i t here => by rw [← goal]; exact ⟨a, container, i, at_, per.1, t.2, here⟩
       · rw [named]; exact three
   have five : Of Q items4.val := by
     split at split_
@@ -221,14 +221,14 @@ theorem read_single {b : descriptor.Binding} {s entries x} (small : ∀ p ∈ b.
   change ResolvedName b s.bytes.val _ x at h
   unfold ResolvedName at h
   split at h
-  · exact located_single small plain h.2.2
+  · exact located_single small plain h.2.2.2
   obtain ⟨_, _, h⟩ := h
   split at h
-  · rw [h.2.2]; exact ⟨nofun, nofun⟩
+  · rw [h.2.2.2]; exact ⟨nofun, nofun⟩
   obtain ⟨r, resolved, h⟩ := h
   unfold Settles at h
   split at h
-  · obtain ⟨_, _, h⟩ := h
+  · obtain ⟨_, _, _, h⟩ := h
     unfold Routed at h
     rw [ite_eq_right (by rw [AliasViews.verified_known resolved]; exact Bool.noConfusion)] at h
     split at h
@@ -246,16 +246,17 @@ theorem read_single {b : descriptor.Binding} {s entries x} (small : ∀ p ∈ b.
 theorem creating_single {entries plan} (shape : SchemaRules.Creates d) (small : ∀ a, d.address = some a → SchemaRules.SmallBinding a.binding)
     (h : FullPlan d m (.Verified entries) plan) {a} (at_ : d.address = some a) (creates : a.operation = .Create ∨ a.operation = .BatchCreate) :
     Of Single plan.items.val := fun it mt t e => by
-  obtain ⟨a', _, _, at', per, here⟩ := item_address h it mt t e
+  obtain ⟨a', _, _, at', per, _, here⟩ := item_address h it mt t e
   cases at_.symm.trans at'
   unfold ItemAddressOf at here
   rcases (shape a at_ creates).2 per with root | ⟨parent, plain⟩
-  · rw [root] at here; rw [here]; exact ⟨nofun, nofun⟩
+  · rw [root] at here; cases here; exact ⟨nofun, nofun⟩
   rw [parent] at here
   obtain ⟨_, _, _, _, _, _, _, ⟨source, read, address, target, _, _, made⟩, eq⟩ := here
   unfold PlanAddress.Targeted at target
   rw [parent] at target
-  rw [eq, made]
+  cases eq
+  rw [made]
   dsimp only
   rw [show address = source.address from target]
   exact read_single (small a at_).brief plain read

@@ -21,25 +21,34 @@ private theorem routed_real {b aliases r a} (h : Routed b aliases r a) : Real a 
   · exact PlanAddress.Located.real h
   · exact AddressBindingRanges.Candidate.real h
 
+private theorem routed_gone {b aliases r a ps} (h : Routed b aliases r a) (none_ : a = .Missing ps) : ¬ r.missing.val = [] := by
+  unfold Routed at h
+  split at h
+  · exact nomatch h.symm.trans none_
+  split at h
+  · exact (PlanAddress.Located.present h ps none_).elim
+  · assumption
+
 theorem address_real {b text aliases named} (read : AddressRead b text aliases named) : Honest named := by
   unfold AddressRead ResolvedName at read
   split at read
-  · exact ⟨PlanAddress.Located.real read.2.2, by simp [read.2.1]⟩
+  · exact ⟨PlanAddress.Located.real read.2.2.2, by simp [read.2.1], fun ps h => (PlanAddress.Located.present read.2.2.2 ps h).elim⟩
   obtain ⟨_, _, branch⟩ := read
   split at branch
-  · exact ⟨by rw [branch.2.2]; trivial, by simp [branch.2.1]⟩
+  · exact ⟨by rw [branch.2.2.2]; trivial, by simp [branch.2.1], fun ps h => nomatch branch.2.2.2.symm.trans h⟩
   obtain ⟨r, _, settled⟩ := branch
   unfold Settles at settled
   split at settled
-  · exact ⟨routed_real settled.2.2, by simp [settled.1]⟩
+  · exact ⟨routed_real settled.2.2.2, by simp [settled.1], fun ps h => by simp [settled.2.2.1, routed_gone settled.2.2.2 h]⟩
   obtain ⟨absent, candidate, _, rest⟩ := settled
   have real := AddressBindingRanges.Candidate.real candidate
   split at rest
   · obtain ⟨found, located, rest⟩ := rest
     split at rest
-    · exact ⟨rest.1 ▸ real, by simp [rest.2]⟩
-    · exact ⟨rest.1 ▸ PlanAddress.Located.real located, fun a h => Option.some.inj (rest.2.symm.trans h) ▸ real⟩
-  · exact ⟨rest.1 ▸ real, by simp [rest.2]⟩
+    · exact ⟨rest.1 ▸ real, by simp [rest.2.1], fun _ _ => rest.2.2⟩
+    · exact ⟨rest.1 ▸ PlanAddress.Located.real located, fun a h => Option.some.inj (rest.2.1.symm.trans h) ▸ real,
+        fun ps h => (PlanAddress.Located.present located ps (rest.1.symm.trans h)).elim⟩
+  · exact ⟨rest.1 ▸ real, by simp [rest.2.1], fun _ _ => rest.2.2⟩
 
 theorem resolve (b : descriptor.Binding) (text : Str) (aliases : alias.Aliases)
     (utf8 : Utf8Valid text.bytes.val) (targets : PlanNames.Targets aliases)

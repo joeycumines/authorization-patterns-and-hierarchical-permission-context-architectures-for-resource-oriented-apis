@@ -163,7 +163,53 @@ end
 
 /-! ## The checks -/
 
-theorem one_says {s a m c item i cs place p out} (h : ScheduleOne s a m c item i cs place p out) (of : item ≠ none → p.batch_denial ≠ none) : Says p out.2 := by
+theorem lacked_says {p item addressed q} (h : Lacks p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
+  refine Says.trans (q := MissNow p item) (.decided p item rfl of) ?_
+  unfold Lacks at h
+  generalize MissNow p item = r at h
+  cases item with
+  | none =>
+    rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · unfold Spared; split <;> exact .same rfl rfl rfl rfl rfl
+    · exact .same rfl rfl rfl rfl rfl
+  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact .same rfl rfl rfl rfl rfl
+
+theorem lost_says {p item addressed q} (h : Loses p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
+  · exact .refused _ _ of
+  · exact lacked_says h of
+
+theorem reads_says {s a c item i n addressed place role p q} (h : ReadsConcrete s a c item i n addressed place role p q) (of : item ≠ none → p.batch_denial ≠ none) :
+    Says p q := by
+  obtain ⟨d, denial, _, _, _, _, row⟩ := h
+  have ok := check_denial denial
+  have two (a b : Prop) [Decidable a] [Decidable b] : Says p (if b then Explained (if a then Explained p item UNDISCLOSED i d else p) item INDEPENDENT i d
+        else if a then Explained p item UNDISCLOSED i d else p) :=
+      (Says.explained_if p item UNDISCLOSED i ok a).trans (.explained_if _ item INDEPENDENT i ok b)
+  exact (two _ _).trans (.read_row row ok fun ne => by rw [(two _ _).batch]; exact of ne)
+
+theorem obliged_says {s a m c item i cs place p out} (h : ObligationFor s a m c item i cs place p out) (of : item ≠ none → p.batch_denial ≠ none) :
+    Says p out.2 ∧ ∀ e, out.1 = .Err e → IsDenial (some e) := by
+  obtain ⟨on, _, d, denial, work⟩ := h
+  have ok := check_denial denial
+  have stops {q : Pending} : ∀ e, (.Err d : core.result.Result Unit server.Status) = .Err e → IsDenial (some e) := fun e same => by cases same; exact ok
+  cases addr : c.address <;> rw [addr] at work <;> dsimp only at work
+  case Concrete n =>
+    rcases work with ⟨_, rfl⟩ | ⟨_, w, reads, rfl⟩
+    · exact ⟨.refl p, stops (q := p)⟩
+    · exact ⟨reads_says reads of, nofun⟩
+  case Wildcard range =>
+    rcases work with ⟨_, _, _, primary, prime, _, _, w, ⟨ts, add, rfl⟩, rfl⟩ | ⟨_, ⟨_, w, ⟨ts, add, rfl⟩, rfl⟩ | ⟨_, rfl⟩⟩
+    · have one (P : Prop) [Decidable P] := Says.explained_if p item UNDISCLOSED i ok P
+      refine ⟨(one _).trans (.pushed add (fun n mn => ?_) (fun _ => ?_) trivial), nofun⟩
+      · cases List.mem_singleton.mp (show n ∈ [_] from mn); exact ⟨ok, fun ne => by rw [(one _).batch]; exact of ne⟩
+      · obtain ⟨_, _, _, denial, _⟩ := prime; exact check_denial denial
+    · exact ⟨.pushed add nofun (fun _ => ok) trivial, nofun⟩
+    · exact ⟨.refl p, stops (q := p)⟩
+  all_goals subst work; exact ⟨.refl p, stops (q := p)⟩
+
+theorem one_says {s a m c item i cs place p out} (h : ScheduleOne s a m c item i cs place p out) (of : item ≠ none → p.batch_denial ≠ none) :
+    Says p out.2 ∧ ∀ e, out.1 = .Err e → IsDenial (some e) := by
   obtain ⟨addressed, _, r, ⟨d, denial, first⟩, view, _, h⟩ := h
   have start : Says p r := by
     have ok := check_denial denial
@@ -177,43 +223,27 @@ theorem one_says {s a m c item i cs place p out} (h : ScheduleOne s a m c item i
         · have first := Says.explained p item (if addressed then UNDISCLOSED else INDEPENDENT) i ok
           exact first.trans (.decided _ _ rfl fun ne => by rw [first.batch]; exact of ne)
     case Concrete parent =>
-      rcases first with ⟨_, ⟨_, _, _, row⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩
-      · exact .read_row row ok of
-      all_goals exact .refl _
+      rcases first with ⟨_, row⟩ | ⟨_, rfl⟩
+      · exact reads_says row of
+      · exact .refl _
     all_goals exact first ▸ .refl _
   have of' : item ≠ none → r.batch_denial ≠ none := fun ne => by rw [start.batch]; exact of ne
-  cases view with
-  | Allowed => cases h; exact start
-  | Refuse =>
-    rcases h with ⟨_, eq⟩ | ⟨_, d, denial, eq⟩ <;> cases eq
-    · exact start
-    · exact start.trans (.denied r _ _ _ (check_denial denial) of')
-  | Pending =>
-    obtain ⟨on, _, d, denial, work⟩ := h
-    have ok := check_denial denial
-    refine start.trans ?_
-    cases addr : c.address <;> rw [addr] at work <;> dsimp only at work
-    case Concrete n =>
-      obtain ⟨w, reads, eq⟩ := work
-      cases eq
-      obtain ⟨d, denial, ⟨_, rfl⟩ | ⟨_, _, _, _, _, row⟩⟩ := reads
-      · exact .denied r _ _ _ (check_denial denial) of'
-      · have two (a b : Prop) [Decidable a] [Decidable b] : Says r (if b then Explained (if a then Explained r item UNDISCLOSED i d else r) item INDEPENDENT i d
-            else if a then Explained r item UNDISCLOSED i d else r) :=
-          (Says.explained_if r item UNDISCLOSED i (check_denial denial) a).trans (.explained_if _ item INDEPENDENT i (check_denial denial) b)
-        exact (two _ _).trans (.read_row row (check_denial denial) fun ne => by rw [(two _ _).batch]; exact of' ne)
-    case Wildcard range =>
-      rcases work with ⟨_, _, _, primary, prime, _, _, w, ⟨ts, add, rfl⟩, eq⟩ | ⟨_, ⟨_, w, ⟨ts, add, rfl⟩, eq⟩ | ⟨_, eq⟩⟩
-      · cases eq
-        have one (P : Prop) [Decidable P] := Says.explained_if r item UNDISCLOSED i ok P
-        refine (one _).trans (.pushed add (fun n mn => ?_) (fun _ => ?_) trivial)
-        · cases List.mem_singleton.mp (show n ∈ [_] from mn); exact ⟨ok, fun ne => by rw [(one _).batch]; exact of' ne⟩
-        · obtain ⟨_, _, _, denial, _⟩ := prime; exact check_denial denial
-      · cases eq; exact .pushed add nofun (fun _ => ok) trivial
-      · cases eq; exact .refl r
-    all_goals cases work; exact .refl r
+  rcases h with ⟨_, h⟩ | ⟨_, ⟨holds, u⟩, pursued, w, last, rfl⟩
+  · cases view with
+    | Pending => obtain ⟨says, stops⟩ := obliged_says h of'; exact ⟨start.trans says, stops⟩
+    | _ => subst h; exact ⟨start, nofun⟩
+  have more : Says r u := by
+    rcases pursued with ⟨_, e⟩ | ⟨_, h⟩
+    · cases e; exact .refl _
+    cases view with
+    | Pending => obtain ⟨r', h, e⟩ := h; cases e; exact (obliged_says h of').1
+    | _ => cases h; exact .refl _
+  refine ⟨(start.trans more).trans ?_, nofun⟩
+  rcases last with ⟨_, rfl⟩ | ⟨_, lost⟩
+  · exact .refl _
+  · exact lost_says lost fun ne => by rw [more.batch]; exact of' ne
 
-theorem scheduled_says {s a m target cs item p out} (h : Scheduled s a m target cs item p out) (of : item ≠ none → p.batch_denial ≠ none) : Says p out.2 := by
+theorem scheduled_says {s a m target hidden cs item p out} (h : Scheduled s a m target hidden cs item p out) (of : item ≠ none → p.batch_denial ≠ none) : Says p out.2 := by
   obtain ⟨place, _, q, marks, h⟩ := h
   have first : Says p q := by
     rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
@@ -225,26 +255,18 @@ theorem scheduled_says {s a m target cs item p out} (h : Scheduled s a m target 
   intro n xs r out walk
   induction walk with
   | nil => exact fun _ => .refl _
-  | more _ head _ ih => exact fun of => have one := one_says head of; one.trans (ih fun ne => by rw [one.batch]; exact of ne)
-  | stop _ head => exact one_says head
+  | more _ head _ ih => exact fun of => have one := (one_says head of).1; one.trans (ih fun ne => by rw [one.batch]; exact of ne)
+  | stop _ head => exact fun of => (one_says head of).1
 
 /-! ## The evidence -/
 
-theorem lost_says {p item addressed q} (h : Loses p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
-  · exact .refused _ _ of
-  refine Says.trans (q := MissNow p item) (.decided p item rfl of) ?_
-  generalize MissNow p item = r at h
-  cases item with
-  | none => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact .same rfl rfl rfl rfl rfl
-  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact .same rfl rfl rfl rfl rfl
-
 theorem need_says {row absent n p q} (h : ObservesNeed row absent n p q) (ok : IsDenial (some n.denial)) (of : n.item ≠ none → p.batch_denial ≠ none) : Says p q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, ⟨_, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩
+  have first : Says p (Kept p n) := .explained_if p n.item n.group n.order ok (n.addressed = false ∧ n.group = INDEPENDENT)
+  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, h⟩ | ⟨_, ⟨_, ⟨_, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩⟩
   · exact .refl _
-  · exact .refl _
-  · have first := Says.explained_if p n.item n.group n.order ok (n.addressed = false ∧ n.group = INDEPENDENT)
-    exact first.trans (lost_says h fun ne => by rw [first.batch]; exact of ne)
+  · exact lost_says h of
+  · exact first
+  · exact first.trans (lost_says h fun ne => by rw [first.batch]; exact of ne)
   · unfold Denies; split
     · have first := Says.explained p n.item n.group n.order ok
       exact first.trans (.decided _ _ rfl fun ne => by rw [first.batch]; exact of ne)
@@ -270,6 +292,9 @@ theorem explains_says {item n p q} (h : ExplainsShared item n p q) (w : Worded p
   · rename_i t at_; exact shared_says fun n mn => (w.needs t (List.mem_of_getElem? at_) n mn).1
   · exact .refl _
 
+theorem filled_says {t p n q} (h : Fills t p n (.Ok (),q)) : Says p q := by
+  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq <;> exact .same rfl rfl rfl rfl rfl
+
 theorem searched_says {t p key range rows q} (h : ResolvesMatches t p key range rows (.Ok (),q)) (w : Worded p)
     (needs : ∀ n ∈ t.needs.val, IsDenial (some n.denial) ∧ (n.item ≠ none → p.batch_denial ≠ none)) (primary : IsDenial (some t.denial)) : Says p q := by
   unfold ResolvesMatches at h
@@ -279,6 +304,15 @@ theorem searched_says {t p key range rows q} (h : ResolvesMatches t p key range 
     rw [at_] at h
     obtain ⟨ok, of⟩ := needs n (at_ ▸ List.mem_cons_self)
     dsimp only at h
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩
+    · rcases h with ⟨_, h⟩ | ⟨_, bad⟩
+      case inr => cases bad
+      match rows, h with
+      | [], ⟨_, h, eq⟩ => cases eq; exact lost_says h of
+      | [_], .inl ⟨_, h⟩ => exact filled_says h
+      | [_], .inr ⟨_, _, h, eq⟩ => cases eq; exact lost_says h of
+      | _ :: _ :: _, ⟨alerts, _, _, h, eq⟩ => cases eq; exact .trans (q := {p with alerts}) (.same rfl rfl rfl rfl rfl) (lost_says h of)
+    unfold KnownMatches at h
     match rows, h with
     | [], ⟨r, h, eq⟩ =>
       cases eq
@@ -297,10 +331,10 @@ theorem searched_says {t p key range rows q} (h : ResolvesMatches t p key range 
         split at seen
         · exact explains_says seen w
         · exact seen ▸ .refl _
-      rcases h with ⟨_, ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq
-      · exact seen.trans (.same rfl rfl rfl rfl rfl)
-      · exact seen
-      · exact seen.trans (.denied _ _ _ _ ok fun ne => by rw [seen.batch]; exact of ne)
+      rcases h with ⟨_, h⟩ | ⟨_, eq⟩
+      · exact seen.trans (filled_says h)
+      · cases eq
+        exact seen.trans (.denied _ _ _ _ ok fun ne => by rw [seen.batch]; exact of ne)
     | _ :: _ :: _, h =>
       rcases h with ⟨_, r, ⟨alerts, _, h⟩, eq⟩ | ⟨_, bad⟩
       case inr => cases bad
@@ -326,7 +360,7 @@ theorem applied_says {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p
     · cases eq
       have walked := walk_says walk (w.needs t here)
       rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
-      · exact walked.trans (lost_says h nofun)
+      · exact walked.trans (lacked_says h nofun)
       · exact walked
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
@@ -615,28 +649,20 @@ theorem singular_order {p cat m plan out} (h : Singular p cat m plan out) (o : O
     all_goals cases h; exact fine (.same rfl rfl rfl rfl rfl)
 
 /-- An error of the scheduling itself is a denial, or the server's own fault. -/
-theorem scheduled_error {s a m target cs item p e q} (h : Scheduled s a m target cs item p (.Err e,q)) : IsDenial (some e) := by
-  obtain ⟨place, _, _, _, h⟩ := h
-  suffices go : ∀ {n xs r out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs r out → (.Err e,q) = out → IsDenial (some e) from go h rfl
-  intro n xs r out h eq
+theorem scheduled_error {s a m target hidden cs item p e q} (h : Scheduled s a m target hidden cs item p (.Err e,q)) (of : item ≠ none → p.batch_denial ≠ none) :
+    IsDenial (some e) := by
+  obtain ⟨place, _, r, marks, h⟩ := h
+  replace of : item ≠ none → r.batch_denial ≠ none := fun ne => by
+    rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · rw [(Released.missed_firm p item).batch]; exact of ne
+    · exact of ne
+  suffices go : ∀ {n xs r out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs r out → (item ≠ none → r.batch_denial ≠ none) →
+      (.Err e,q) = out → IsDenial (some e) from go h of rfl
+  intro n xs r out h of eq
   induction h with
   | nil => cases eq
-  | more _ _ _ ih => exact ih eq
-  | stop _ h =>
-    cases eq
-    obtain ⟨_, _, _, _, view, _, h⟩ := h
-    cases view with
-    | Allowed => cases h
-    | Refuse => rcases h with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
-    | Pending =>
-      obtain ⟨_, _, d, denial, work⟩ := h
-      have ok := check_denial denial
-      cases addr : (request.Check.address _) <;> rw [addr] at work <;> dsimp only at work
-      case Concrete => obtain ⟨_, _, h⟩ := work; cases h
-      case Wildcard =>
-        rcases work with ⟨_, _, _, _, _, _, _, _, _, h⟩ | ⟨_, ⟨_, _, _, h⟩ | ⟨_, h⟩⟩ <;> cases h
-        exact ok
-      all_goals cases work; exact ok
+  | more _ head _ ih => exact ih (fun ne => by rw [(one_says head of).1.batch]; exact of ne) eq
+  | stop _ h => cases eq; exact (one_says h of).2 e rfl
 
 private theorem collision_error {p c ty parent name item diag moving e q} (h : Collision p c ty parent name item diag moving (.Err e,q)) (ok : IsDenial (some diag)) : IsDenial (some e) := by
   obtain ⟨ps, _, h⟩ := h

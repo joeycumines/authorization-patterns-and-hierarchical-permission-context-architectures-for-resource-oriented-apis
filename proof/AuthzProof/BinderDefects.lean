@@ -82,13 +82,13 @@ theorem outside_parent (d : descriptor.Method) (parent : request.Address) (item 
       cases b <;> cases holds <;> decide
 
 def ItemDefect (hoist : descriptor.Batch → Std.Usize → Prop) (m : request.Message) (d : descriptor.Method)
-    (parent : Option request.Check) (items : List request.Item) (i : Std.Usize) : Prop :=
+    (parent : Option request.Check) (items : List request.Item) (isPartial : Bool) (i : Std.Usize) : Prop :=
   ∃ batch, d.batch = some batch ∧
     (hoist batch i ∨ d.address.isSome = true ∧
-      ((∃ p it, parent = some p ∧ items[i.val]? = some it ∧ Outside d p.address it) ∨ Duplicate m d batch items i))
+      ((∃ p it, parent = some p ∧ items[i.val]? = some it ∧ Outside d p.address it) ∨ Duplicate m d batch items isPartial i))
 
 theorem item_invalid (m : request.Message) (d : descriptor.Method) (parent : Option request.Check)
-    (items : Slice request.Item) (index : Std.Usize) (inside : index.val < items.val.length)
+    (items : Slice request.Item) (isPartial : Bool) (index : Std.Usize) (inside : index.val < items.val.length)
     (canonical : ∀ it n, items.val[index.val]? = some it → it.address = some (.Concrete n) → Canonical n)
     (hoist : descriptor.Batch → Std.Usize → Prop)
     (hoisted : ∀ batch, d.batch = some batch →
@@ -96,8 +96,8 @@ theorem item_invalid (m : request.Message) (d : descriptor.Method) (parent : Opt
     (chosen : ∀ batch, d.batch = some batch → ∀ k,
       Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k))
     (ids : ∀ batch, d.batch = some batch → Identified m batch items.val) :
-    Gives Eq (request.item_invalid m d parent items index)
-      (fun b => b = true ↔ ItemDefect hoist m d parent items.val index) := by
+    Gives Eq (request.item_invalid m d parent items isPartial index)
+      (fun b => b = true ↔ ItemDefect hoist m d parent items.val isPartial index) := by
   unfold request.item_invalid ItemDefect
   cases batch : d.batch with
   | none => exact (ret (V := Eq) (b := false) rfl).same (fun b => by cases b <;> simp)
@@ -119,7 +119,7 @@ theorem item_invalid (m : request.Message) (d : descriptor.Method) (parent : Opt
         exact (ret (V := Eq) (b := false) rfl).same (fun b => by cases b <;> simp)
       | some a =>
         simp only [core.option.Option.is_none, Option.isSome_some, true_and]
-        have duplicateCheck := duplicate m d cfg items index inside (chosen cfg batch) (ids cfg batch)
+        have duplicateCheck := duplicate m d cfg items isPartial index inside (chosen cfg batch) (ids cfg batch)
         cases parent with
         | none => simpa using duplicateCheck
         | some p =>

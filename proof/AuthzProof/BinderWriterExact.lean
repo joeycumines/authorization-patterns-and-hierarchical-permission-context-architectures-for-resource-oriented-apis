@@ -1541,7 +1541,7 @@ private theorem writer_step_preserves
         · intro x hx; rw [eq] at hx
           obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
           have hyi := hcs_in y hy
-          exact ⟨hyi.text, hyi.bytes, ready.primaryKey key hprim, hyi.name, hyi.wild, hyi.absent⟩
+          exact ⟨hyi.text, hyi.bytes, ready.primaryKey key hprim, hyi.name, hyi.wild, hyi.absent, hyi.gone⟩
         · rw [eq]; exact hcs_in
       have hpad_mem : ∀ P : request.Item → Prop, (∀ x ∈ mid.2.val, P x) → P EmptyItem →
           ∀ x ∈ padded.val, P x := fun P hm' he x hx => by

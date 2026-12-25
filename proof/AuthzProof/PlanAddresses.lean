@@ -135,7 +135,7 @@ theorem bind_one (m b p s) : Post (request.bind_one m b p s aliases) (fun c => G
   intro next; clear_value jp
   split
   · exact Post.go next trivial
-  · exact Post.past fun _ => Post.go next trivial
+  · exact Post.past fun _ => Post.past fun _ => Post.go next trivial
 
 theorem collect_permission (m b p) : Post (request.collect_permission m b p aliases) (fun c => G c.supplied c.address) := by
   unfold request.collect_permission
@@ -277,10 +277,12 @@ theorem apply_writer {op its} (m d mask sel) (h : Both G (op, its)) :
   exact Post.bind (edit_item good i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.go next (b _ a)
 
 omit src in
-theorem name_item {its} (h : Items G its) (i a) : Post (request.name_item its i a) (Items G) := by
+theorem name_item {its} (h : Items G its) (i a) (hidden : Bool) : Post (request.name_item its i a hidden) (Items G) := by
   unfold request.name_item
   refine Post.bind (ensure_item h i) fun ⟨_, its⟩ good => ?_
-  exact Post.bind (edit_item good i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.ret (b _ a)
+  refine Post.bind (edit_item good i) fun ⟨it, back⟩ ⟨a, b⟩ => ?_
+  dsimp only at a b ⊢
+  exact Post.bind (edit_item (b { it with address := some _ } a) i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.ret (b _ a)
 
 omit src in
 theorem bind_item_addresses {its} (m d) (h : Items G its) : Post (request.bind_item_addresses m d its aliases) (Items G) := by
@@ -294,7 +296,7 @@ theorem bind_item_addresses {its} (m d) (h : Items G its) : Post (request.bind_i
   dsimp -zeta -zetaHave only at h ⊢
   unfold request.name_items_loop.body
   refine Post.ite (fun _ => ?_) fun _ => Post.ret h
-  exact Post.past fun _ => Post.bind (name_item h _ _) fun _ h => Post.past fun _ => Post.ret h
+  exact Post.past fun ⟨_, _⟩ => Post.bind (name_item h _ _ _) fun _ h => Post.past fun _ => Post.ret h
 
 theorem bind_item_checks {its} (m d r c i) (h : Items G its) : Post (request.bind_item_checks m d r c i its aliases) (Items G) := by
   unfold request.bind_item_checks

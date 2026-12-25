@@ -870,6 +870,56 @@ pub mod desc {
         vec![metadata_file(), resource_proto(), annotations_proto()]
     }
 
+    /// `google.longrunning.Operations` with its one method in use.
+    pub fn operations_proto() -> Vec<u8> {
+        proto3_file(
+            "google/longrunning/operations.proto",
+            "google.longrunning",
+            &["google/protobuf/descriptor.proto"],
+            &[
+                rec(4, &message_def("Operation", &[], &[])),
+                rec(4, &message_def("GetOperationRequest", &[], &[])),
+                rec(4, &message_def("OperationInfo", &[], &[])),
+                rec(
+                    7,
+                    &extension_def(
+                        "operation_info",
+                        "google.protobuf.MethodOptions",
+                        1049,
+                        ".google.longrunning.OperationInfo",
+                    ),
+                ),
+                rec(
+                    6,
+                    &service_def(
+                        "Operations",
+                        &[],
+                        &[rpc_def(
+                            "GetOperation",
+                            ".google.longrunning.GetOperationRequest",
+                            ".google.longrunning.Operation",
+                            &[],
+                            &[],
+                        )],
+                    ),
+                ),
+            ],
+        )
+    }
+
+    /// The options of a service that returns operations and serves none.
+    pub fn operation_options() -> Vec<u8> {
+        service_imported(
+            DOMAIN,
+            &[(
+                "google.longrunning.Operations/GetOperation",
+                None,
+                false,
+                true,
+            )],
+        )
+    }
+
     pub fn widget_message() -> Vec<u8> {
         message_def(
             "Widget",
@@ -971,6 +1021,62 @@ pub mod desc {
         }
         file_parts.push(rec(6, &service));
         files.push(proto3_file("api.proto", "etag.v1", &file_deps, &file_parts));
+        file_set(&files)
+    }
+
+    pub const TEAM_TYPE: &str = "widgets.example/Team";
+
+    /// The standard List of teams or widgets.
+    pub fn list_of(plural: &str) -> Vec<u8> {
+        let rpc = if plural == "teams" {
+            "ListTeams"
+        } else {
+            "ListWidgets"
+        };
+        let options = rec(4, &method_options(standard(&[])));
+        let (input, output) = (
+            format!(".etag.v1.{rpc}Request"),
+            format!(".etag.v1.{rpc}Response"),
+        );
+        rpc_def(rpc, &input, &output, &[options], &[])
+    }
+
+    /// A service of both teams and widgets, whose Lists have their messages.
+    pub fn team_service(messages: &[Vec<u8>], methods: &[Vec<u8>]) -> Vec<u8> {
+        team_service_with(&service_options(DOMAIN, true), messages, methods)
+    }
+
+    /// The same, over the complete `ServiceOptions`.
+    pub fn team_service_with(options: &[u8], messages: &[Vec<u8>], methods: &[Vec<u8>]) -> Vec<u8> {
+        let pattern = "companies/{company}/teams/{team}";
+        let team = message_def(
+            "Team",
+            &[field_def("name", 1, 9, &[])],
+            &[rec(7, &resource_options(TEAM_TYPE, pattern, "teams"))],
+        );
+        let mut all = vec![team, widget_message()];
+        for (rpc, noun, child) in [
+            ("ListTeams", "Team", TEAM_TYPE),
+            ("ListWidgets", "Widget", TYPE),
+        ] {
+            let request = field_def("parent", 1, 9, &[rec(8, &child_reference(child))]);
+            let item = str_field(6, &format!(".etag.v1.{noun}"));
+            let items = repeated_field_def("items", 1, 11, &[item]);
+            all.push(message_def(&format!("{rpc}Request"), &[request], &[]));
+            all.push(message_def(&format!("{rpc}Response"), &[items], &[]));
+        }
+        all.extend_from_slice(messages);
+        let service = service_def("WidgetService", &[rec(3, options)], methods);
+        let mut parts: Vec<_> = all.iter().map(|message| rec(4, message)).collect();
+        parts.push(rec(6, &service));
+        let deps = [
+            "authz/v1/annotations.proto",
+            "google/api/resource.proto",
+            "google/longrunning/operations.proto",
+        ];
+        let mut files = base_files();
+        files.push(operations_proto());
+        files.push(proto3_file("api.proto", "etag.v1", &deps, &parts));
         file_set(&files)
     }
 

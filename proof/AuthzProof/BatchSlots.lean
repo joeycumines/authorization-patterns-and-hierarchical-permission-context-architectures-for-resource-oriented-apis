@@ -69,7 +69,7 @@ abbrev body (b : BatchSetup) (x : Cursor) :=
     p.plan p.tasks p.cursor p.verdict b.denial p.tasks.len p.refuse_after p.missing b.partialMode b.failure
     p.invalid p.allow_missing p.kind p.parents p.selected b.server b.authority m.rpc m.input
     m.disposition m.effect m.requirements m.address m.batch m.item_filter m.server_streaming m.writer plan.operation
-    plan.items plan.chosen_id plan.writes plan.batch_mask plan.blank plan.target plan.parent plan.partial plan.allow_missing
+    plan.items plan.chosen_id plan.writes plan.batch_mask plan.blank plan.target plan.hidden plan.parent plan.partial plan.allow_missing
     plan.validate_only plan.invalid b.key b.denial p.tasks.len b.region x.1 x.2.1 x.2.2.1 x.2.2.2
 
 structure Sized (i : Nat) (v : Slots) : Prop where

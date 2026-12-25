@@ -13,7 +13,7 @@ def AbsentRow (r : server.Observation) : Bool :=
 /-- A row that no requirement waits for is read only to learn whether the resource exists. -/
 def ObservesRow (t : Task) (row : server.Observation) (p q : Pending) : Prop :=
   ∃ seen, Through (fun _ => ObservesNeed row (AbsentRow row)) 0 t.needs.val p seen ∧
-    Pick (AbsentRow row = true ∧ t.needs.val = [] ∧ ¬ Upserts seen none) (Loses seen none true) (· = seen) q
+    Pick (AbsentRow row = true ∧ t.needs.val = [] ∧ ¬ Upserts seen none) (Lacks seen none true) (· = seen) q
 
 theorem ObservesRow.frame {t row p q} (h : ObservesRow t row p q) : ResumeFrame p q := by
   obtain ⟨seen, walk, last⟩ := h
@@ -52,7 +52,7 @@ theorem observe_exact {p : Pending} (state : Resumable p) {t : Task}
   have frame : ResumeFrame p seen := ((spec _).mpr rfl).rel ResumeFrame.refl .trans ObservesNeed.frame
   have safe := state.move frame
   obtain ⟨u, upsert, upserting⟩ := upserts seen none
-  obtain ⟨lost, _, loses, rfl, losing⟩ := lose (p := seen) (item := none) ⟨nofun, nofun⟩ true
+  obtain ⟨lost, _, lacks, rfl, losing⟩ := lack (p := seen) (item := none) ⟨nofun, nofun⟩ true
   have none_waits : (Vec.len t.needs = FirstSlot) ↔ t.needs.val = [] := by
     constructor
     · intro h; exact List.length_eq_zero_iff.mp (by simpa using congrArg UScalar.val h)
@@ -66,7 +66,7 @@ theorem observe_exact {p : Pending} (state : Resumable p) {t : Task}
         if Vec.len t.needs = FirstSlot then do
           let b1 ← Pending.upsert seen none
           if b1 then Result.ok (.Ok (),seen) else do
-            let q ← Pending.lose seen none true
+            let q ← Pending.lack seen none true
             Result.ok (.Ok (),q)
         else Result.ok (.Ok (),seen)
       else Result.ok (.Ok (),seen)) := by
@@ -74,7 +74,7 @@ theorem observe_exact {p : Pending} (state : Resumable p) {t : Task}
     cases r : row.row <;>
       simp only [AbsentRow, r, bind_ok, SchemaRules.index_known atTask, Bool.not_false, Bool.not_true] at walk ⊢ <;>
       rw [walk, bind_ok]
-  rw [call, upsert, loses]
+  rw [call, upsert, lacks]
   by_cases w : t.needs.val = [] <;> cases a : AbsentRow row <;> cases u <;>
     simp only [none_waits, w, ite_true, ite_false, Bool.false_eq_true, bind_ok] <;>
     exact (ret rfl).same fun out => by simp [only, Pick, w, a]

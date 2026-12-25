@@ -34,9 +34,9 @@ private def srv : server.Server :=
   ⟨pb%"etag", ⟨catalog, ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩,
     ⟨1, by decide⟩, .Direct⟩, ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩, .FailClosed⟩
 
-private def parentCheck : request.Check := ⟨listKey, .Root, listKey.key, pb%"", false, .Concrete root, none⟩
+private def parentCheck : request.Check := ⟨listKey, .Root, listKey.key, pb%"", false, false, .Concrete root, none⟩
 private def childCheck : request.Check :=
-  ⟨getKey, .Resource pb%"name", getKey.key, pb%"widgets/w1", false,
+  ⟨getKey, .Resource pb%"name", getKey.key, pb%"widgets/w1", false, false,
     .Concrete ⟨pb%"widgets/w1", ⟨[pb%"widgets", pb%"w1"], by decide⟩⟩, none⟩
 
 private def permit (key : Str) : policy.Rule :=

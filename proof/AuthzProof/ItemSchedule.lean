@@ -35,7 +35,7 @@ theorem Slotted.enqueued {a n v w p q} (h : Slotted a n v p) (add : Enqueued a n
     Slotted a n w q := by
   obtain ⟨queue,judged⟩ := add
   have same := judged.same
-  exact ⟨queue,judged.statuses.trans h.statuses,judged.verdicts.trans h.order,by rw [same];exact h.effects,
+  exact ⟨queue,judged.statuses.trans h.statuses,judged.verdicts.trans h.order,judged.effects.trans h.effects,
     by rw [same];exact h.alerts,by rw [same];exact h.parents⟩
 
 theorem Slotted.held {a n v w p q} (h : Slotted a n v p) (add : Held a n w p q) :
@@ -74,7 +74,7 @@ def ScheduleItem (s : server.Server) (a : server.Authority) (m : descriptor.Meth
     (i : Std.Usize) (it : request.Item) (p : Pending) (out : Sum Pending Decisions) :=
   ∃ status, p.statuses.val[i.val]? = some status ∧
     Pick (Review status)
-      (fun result => ∃ u, Scheduled s a m it.address it.checks (some i) p u ∧
+      (fun result => ∃ u, Scheduled s a m it.address it.hidden it.checks (some i) p u ∧
         match u.1 with
         | .Ok _ => result = .inl u.2
         | .Err e => result = if u.2.partial then .inl (MarkItem u.2 i e) else .inr (false,u.2))
@@ -115,7 +115,7 @@ theorem schedule_item (s : server.Server) (a : server.Authority) (m : descriptor
     alloc.vec.Vec.deref_eq,run,bind_ok,advance_known i j inc,List.getElem?_eq_getElem valid,
     Option.some.injEq,exists_eq_left']
   refine pick_iff meaning (fun _ => ?_) (fun _ => ret .more)
-  refine bind_fact (schedule_checks s a m _ _ _ _ inputs (prior.placed lt) prior.queue
+  refine bind_fact (schedule_checks s a m _ _ _ _ _ inputs (prior.placed lt) prior.queue
     (by simpa [InSlot] using lt) room rules) ?_
   rintro ⟨r,q⟩ done
   cases r with

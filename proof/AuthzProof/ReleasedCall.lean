@@ -81,8 +81,25 @@ def Proven (s : server.Server) (a : server.Authority) (call : request.Call) (ali
   | .HandlerPolicy name => Evidence.Policy name a.revision true ∈ used
   | .Requirements => Declared s a call aliases used ready m
 
-/-- The law for any answer the specification allows. -/
-theorem released_call {call aliases out E ready rest} (answer : Answer Bound call aliases ⟨s, a⟩ out) (consumed : Consume Resumes E out (.Ok (.Ready ready)) rest) :
+/-- Binding marks every check whose name cannot exist. -/
+theorem bound_marked {bytes service tags advisory lite cat m call aliases plan} (known : CatalogMeaning MethodReaders bytes service tags advisory lite (.Ok cat))
+    (mm : m ∈ cat.methods.val) (h : Bound cat m call aliases (some plan)) : MarkedPlan plan := by
+  obtain ⟨msg, _, base, made, fin⟩ := h
+  obtain ⟨_, items, _, rfl, kept⟩ := AdviceAgreed.final_shape fin
+  have views : PlanPairs.Views (fun _ _ _ _ => True) (fun _ => True) (.Verified aliases) (.Verified aliases) :=
+    ⟨fun _ => trivial, fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial⟩
+  have pair := PlanPairs.plan_pair views ⟨fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial⟩ ((catalog_facts known).2.2.2.methods m mm) made made
+  have each {cs : List request.Check} (h : List.Forall₂ (PlanPairs.Alike fun _ _ _ _ => True) cs cs) : Marked cs := fun c mc => (List.forall₂_same.mp h c mc).marked
+  refine ⟨each pair.operation, fun it mt => ?_⟩
+  obtain ⟨j, lt, eq⟩ := List.getElem_of_mem mt
+  have lt' : j < base.items.val.length := by rw [kept.length_eq]; exact lt
+  obtain ⟨_, same⟩ := PlanPairs.each_at kept (List.getElem?_eq_getElem lt') (List.getElem?_eq_some_iff.mpr ⟨lt, eq⟩)
+  rw [same]
+  exact each (List.forall₂_same.mp pair.items _ (List.getElem_mem lt')).checks
+
+/-- The law for any answer the specification allows, over any catalog where binding marks a name that cannot exist. -/
+theorem released_call {call aliases out E ready rest} (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan plan)
+    (answer : Answer Bound call aliases ⟨s, a⟩ out) (consumed : Consume Resumes E out (.Ok (.Ready ready)) rest) :
     ∃ used m, E = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) s.store.catalog.methods.val (some m) ∧ Proven s a call aliases used ready m := by
   obtain ⟨r, routed, eq⟩ := answer
   obtain ⟨step, rfl⟩ : ∃ step, r = .Ok step := by
@@ -108,8 +125,9 @@ theorem released_call {call aliases out E ready rest} (answer : Answer Bound cal
     cases bound with
     | none => obtain ⟨_, _, bad⟩ := prep; cases bad
     | some plan =>
-      obtain ⟨used, split, some_, ops, items⟩ := released prep consumed
-      obtain ⟨used', split', names⟩ := listed prep consumed
+      have marked := marks m (Scan.First.mem (P := fun m : descriptor.Method => m.rpc = call.rpc) look) plan binds
+      obtain ⟨used, split, some_, ops, items⟩ := released prep marked consumed
+      obtain ⟨used', split', names⟩ := listed prep marked consumed
       cases List.append_cancel_right (split.symm.trans split')
       have ⟨msg, reads, base, made, fin⟩ := binds
       exact ⟨used, split, msg, plan, reads, binds, some_, declared_requires made fin ops (fun i it at_ c mc fine => items i it at_ fine c mc) (fun _ _ h => h) (fun _ _ _ h => h), ops, items, names⟩
@@ -148,8 +166,8 @@ theorem release_proven {i : Installation} {caller : server.Caller} (inputs : Inp
     (rep : HistoryRepresentation observations) (told : ObservationCalls observations reply (.Ok (.Ready ready)) rest) :
     ∃ used m, observations = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) ∧
       Proven pin.server pin.authority call aliases used ready m := by
-  obtain ⟨_, answer, consumed⟩ := answered_by inputs input run rep told
-  exact released_call answer consumed
+  obtain ⟨known, answer, consumed⟩ := answered_by inputs input run rep told
+  exact released_call (fun _ mm _ => bound_marked known mm) answer consumed
 
 #print axioms release_proven
 end AuthzProof.Released

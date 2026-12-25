@@ -73,17 +73,24 @@ def Noted (p : Pending) (n : Need) : Pending := Explained p n.item n.group n.ord
 
 /-- A row read only to explain a refusal never causes one. It shows that the name led somewhere. -/
 def Denies (p : Pending) (n : Need) : Pending :=
-  if n.witness then ConcealNow (Noted p n) n.item else RefuseNow (Noted p n) n.item
+  if n.role = .Witness then ConcealNow (Noted p n) n.item else RefuseNow (Noted p n) n.item
 
-/-- An absence that the requirement lets the caller learn of. On another field it still explains a refusal that has
-    some other cause. -/
+/-- The requirement lets the caller learn that the row is absent, and the write does not create it. -/
+def MayLose (p : Pending) (n : Need) : Prop := n.disclose = true ∧ ¬ Upserts p n.item
+
+/-- An independent requirement explains a refusal that has some other cause. -/
+def Kept (p : Pending) (n : Need) : Pending := if n.addressed = false ∧ n.group = INDEPENDENT then Noted p n else p
+
+/-- An absence that the requirement lets the caller learn of. A row read only to explain a refusal loses nothing. -/
 def Absents (p : Pending) (n : Need) : Pending → Prop :=
-  Loses (if n.addressed = false ∧ n.group = INDEPENDENT then Noted p n else p) n.item n.addressed
+  Pick (n.role = .Witness) (· = Kept p n) (Loses (Kept p n) n.item n.addressed)
 
+/-- What one row does for one requirement. Behind a name that led where the caller may not see, a row that does not pass
+    counts as no row, whether it exists or not. -/
 def ObservesNeed (row : server.Observation) (absent : Bool) (n : Need) (p : Pending) : Pending → Prop :=
   Pick (Passes p n.key row) (· = p)
-    (Pick (absent = true ∧ n.disclose = true ∧ (n.witness = true ∨ ¬ Upserts p n.item))
-      (Pick (n.witness = true) (· = p) (Absents p n)) (· = Denies p n))
+    (Pick (n.role = .Hidden) (Loses p n.item n.addressed)
+      (Pick (absent = true ∧ MayLose p n) (Absents p n) (· = Denies p n)))
 
 theorem noted_judged (p n) : Judged p (Noted p n) := explained_judged ..
 
@@ -92,15 +99,24 @@ theorem denies_judged (p n) : Judged p (Denies p n) := by
   · exact (noted_judged p n).trans (decided_judged ..)
   · exact (noted_judged p n).trans (refused_judged ..)
 
-theorem ObservesNeed.frame {row absent n p q} (h : ObservesNeed row absent n p q) : ResumeFrame p q := by
-  rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,⟨_,rfl⟩ | ⟨_,h⟩⟩ | ⟨_,rfl⟩⟩
+theorem kept_judged (p n) : Judged p (Kept p n) := by
+  unfold Kept; split
+  · exact noted_judged p n
+  · exact .refl p
+
+theorem Absents.reported {p n q} (h : Absents p n q) : Reported p q := by
+  rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
+  · exact (kept_judged p n).reported
+  · exact (kept_judged p n).reported.trans h.reported
+
+theorem ObservesNeed.reported {row absent n p q} (h : ObservesNeed row absent n p q) : Reported p q := by
+  rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,h⟩ | ⟨_,⟨_,h⟩ | ⟨_,rfl⟩⟩⟩
   · exact .refl _
-  · exact .refl _
-  · refine .trans ?_ (Loses.frame h)
-    split
-    · exact (noted_judged p n).frame
-    · exact .refl _
-  · exact (denies_judged p n).frame
+  · exact h.reported
+  · exact h.reported
+  · exact (denies_judged p n).reported
+
+theorem ObservesNeed.frame {row absent n p q} (h : ObservesNeed row absent n p q) : ResumeFrame p q := h.reported.frame
 
 theorem is_independent (n : Need) :
     Tests (server.flow.is_independent n) (n.addressed = false ∧ n.group = INDEPENDENT) := by
@@ -109,46 +125,40 @@ theorem is_independent (n : Need) :
   | true => exact ⟨false, rfl, by simp⟩
   | false => exact ⟨decide (n.group = INDEPENDENT), rfl, by simp⟩
 
-/-- The requirement lets the caller learn that the row is absent, and the write does not create it. -/
-theorem may_lose (p : Pending) (n : Need) :
-    Tests (Pending.may_lose p n) (n.disclose = true ∧ (n.witness = true ∨ ¬ Upserts p n.item)) := by
-  unfold Pending.may_lose
+theorem may_lose (p : Pending) (n : Need) : Tests (Pending.may_lose p n) (MayLose p n) := by
+  unfold Pending.may_lose MayLose
   cases n.disclose with
   | false => exact ⟨false, rfl, by simp⟩
   | true =>
-    cases n.witness with
-    | true => exact ⟨true, rfl, by simp⟩
-    | false =>
-      obtain ⟨u, run, means⟩ := upserts p n.item
-      exact ⟨!u, by simp [run], by cases u <;> simp [← means]⟩
+    obtain ⟨u, run, means⟩ := upserts p n.item
+    exact ⟨!u, by simp [run], by cases u <;> simp [← means]⟩
+
+theorem role_test (r s : Role) : Tests (Role.Insts.CoreCmpPartialEqRole.eq r s) (r = s) := by
+  cases r <;> cases s <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨false, rfl, by simp⟩
 
 section
 variable {p : Pending} {t : Task} {n : Need} {i : Std.Usize}
 
 theorem lose_need (taskAt : p.tasks.val[p.cursor.val]? = some t) (needAt : t.needs.val[i.val]? = some n)
     (at_ : Placed p n.item) :
-    Gives Eq (Pending.lose_need p i) (Pick (n.witness = true) (· = p) (Absents p n)) := by
+    Gives Eq (Pending.lose_need p i) (Absents p n) := by
   obtain ⟨b, run, means⟩ := is_independent n
-  simp only [Pending.lose_need, SchemaRules.index_known taskAt, SchemaRules.index_known needAt, bind_ok]
-  cases w : n.witness with
-  | true => exact (ret rfl).same fun q => by simp [Pick]
-  | false =>
-    simp only [Bool.false_eq_true, ite_false, run, Handler.statusClone, explain_if at_, bind_ok]
-    have goes : ∀ q, Placed q n.item → Gives Eq (Pending.lose q n.item n.addressed) (Loses q n.item n.addressed) :=
-      fun q h => lose h _
-    cases b
-    · have no : ¬ (n.addressed = false ∧ n.group = INDEPENDENT) := fun h => Bool.false_ne_true (means.mpr h)
-      exact (goes p at_).same fun q => by simp [Pick, Absents, no]
-    · have yes := means.mp rfl
-      exact (goes (Noted p n) ((noted_judged p n).placed at_)).same fun q => by simp [Pick, Absents, yes]
+  obtain ⟨w, test, witness⟩ := role_test n.role .Witness
+  have kept : (if b = true then Explained p n.item n.group n.order n.denial else p) = Kept p n := by
+    unfold Kept Noted; simp only [means]
+  simp only [Pending.lose_need, SchemaRules.index_known taskAt, SchemaRules.index_known needAt, bind_ok, test, run,
+    Handler.statusClone, explain_if at_, kept]
+  exact pick_iff witness (fun _ => ret rfl) fun _ => lose ((kept_judged p n).placed at_) _
 
 theorem deny_need (taskAt : p.tasks.val[p.cursor.val]? = some t) (needAt : t.needs.val[i.val]? = some n)
     (at_ : Placed p n.item) : Pending.deny_need p i = .ok (Denies p n) := by
   have noted : Placed (Noted p n) n.item := (noted_judged p n).placed at_
+  obtain ⟨w, test, witness⟩ := role_test n.role .Witness
   simp only [Pending.deny_need, SchemaRules.index_known taskAt, SchemaRules.index_known needAt, bind_ok,
-    Handler.statusClone, explain at_]
+    Handler.statusClone, explain at_, test]
   unfold Denies
-  cases n.witness
+  simp only [← witness]
+  cases w
   · exact refuse noted
   · exact conceal noted
 end
@@ -166,6 +176,9 @@ theorem observe_requirement_exact {p : Pending} (state : Resumable p)
   simp only [Pending.observe_requirement, SchemaRules.index_known taskAt, SchemaRules.index_known needAt, bind_ok, pass]
   unfold ObservesNeed
   refine pick_iff passed (fun _ => ret rfl) fun _ => ?_
+  obtain ⟨h, test, hides⟩ := role_test n.role .Hidden
+  rw [test, bind_ok]
+  refine pick_iff hides (fun _ => lose at_ _) fun _ => ?_
   cases absent with
   | false => exact denied.same fun q => by simp [Pick]
   | true =>

@@ -377,7 +377,7 @@ theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem :
     change RequestAddress.ResolvedName b s.bytes.val _ x at hx
     unfold RequestAddress.ResolvedName at hx
     rw [ite_eq_left (.inl rfl)] at hx
-    exact AliasViews.targeted_direct (AliasViews.located_direct small hx.2.2) tv
+    exact AliasViews.targeted_direct (AliasViews.located_direct small hx.2.2.2) tv
   have pair := bodies_pair plain known mem (fun _ => speaks_text) x x
   have one : p = q := by
     obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known

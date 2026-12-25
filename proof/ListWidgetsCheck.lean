@@ -51,10 +51,10 @@ def team : name.Name :=
   ⟨t%"companies/A/teams/B",⟨[t%"companies",t%"A",t%"teams",t%"B"],by decide⟩⟩
 def check : request.Check :=
   ⟨⟨t%"widgets.list",t%"widgets.example/Widget",t%"list",.Read,false⟩,
-    .Parent t%"parent",t%"widgets.list",t%"companies/A/teams/B",false,.Concrete team,none⟩
+    .Parent t%"parent",t%"widgets.list",t%"companies/A/teams/B",false,false,.Concrete team,none⟩
 def plan : request.Plan :=
   ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete team),
-    none,false,false,false,false⟩
+    false,none,false,false,false,false⟩
 def expected : Deployment := .calls
   (.Ok (.Ready ⟨⟨[.List team],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,some plan,⟨[],by decide⟩⟩))
   (.Err ⟨.Single (.Denied

@@ -80,9 +80,9 @@ def denyRight : server.Status :=
     t%"Permission 'widgets.compare' denied on resource 'companies/A/teams/C/widgets/w2' (or it might not exist)."
     compareKey t%"companies/A/teams/C/widgets/w2"),service,⟨[],by decide⟩⟩
 def plan : request.Plan := {
-  operation := ⟨[⟨Suite.inspectKey,.Resource t%"widget.name",inspect,left.path,false,.Concrete left,none⟩,
-      ⟨Suite.compareKey,.Resource t%"other",compareKey,right.path,false,.Concrete right,none⟩],by decide⟩
-  items := ⟨[],by decide⟩, chosen_id := t%"", writes := ⟨[],by decide⟩, batch_mask := none, blank := none, target := none, parent := none
+  operation := ⟨[⟨Suite.inspectKey,.Resource t%"widget.name",inspect,left.path,false,false,.Concrete left,none⟩,
+      ⟨Suite.compareKey,.Resource t%"other",compareKey,right.path,false,false,.Concrete right,none⟩],by decide⟩
+  items := ⟨[],by decide⟩, chosen_id := t%"", writes := ⟨[],by decide⟩, batch_mask := none, blank := none, target := none, hidden := false, parent := none
   «partial» := false, allow_missing := false, validate_only := false, invalid := false }
 def demand (n : name.Name) : server.point.Demand :=
   ⟨n,⟨[predicateName],by decide⟩,⟨[],by decide⟩⟩
@@ -100,7 +100,7 @@ def task (n : name.Name) (diagnostic : server.Status) (key : Str) (visible : Boo
     (order : Std.Usize) (addressed : Bool) : Task :=
   { job (.Read (demand n)) diagnostic with
     needs := ⟨[{ key, denial := diagnostic, item := none, group := if addressed then matched else independent, order,
-                 disclose := visible, addressed, witness := false }],by change 1 < UScalarTy.Usize.size; decide⟩ }
+                 disclose := visible, addressed, role := .Known }],by change 1 < UScalarTy.Usize.size; decide⟩ }
 /-- Without a List permission the caller may not learn that the addressed row is absent, which is known at once. -/
 def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending := {
   revision, subject, domain := service, alerts := ⟨[],by decide⟩, rules, predicates := ⟨[predicateName],by decide⟩

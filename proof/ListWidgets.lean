@@ -56,9 +56,9 @@ def upgrade : Result Release := do
 def change : policy.evolution.RoleChange :=
   ⟨t%"viewer",⟨[t%"widgets.list"],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩
 def plan : request.Plan :=
-  ⟨⟨[⟨⟨t%"widgets.list",widgetType,t%"list",.Read,false⟩,.Parent t%"parent",t%"widgets.list",team.path,false,
+  ⟨⟨[⟨⟨t%"widgets.list",widgetType,t%"list",.Read,false⟩,.Parent t%"parent",t%"widgets.list",team.path,false,false,
       .Concrete team,none⟩],by decide⟩,
-    ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete team),none,false,false,false,false⟩
+    ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete team),false,none,false,false,false,false⟩
 def expected : Release := .deployed ⟨⟨[change],by decide⟩,⟨[],by decide⟩⟩
   (.Ok (.Ready ⟨⟨[.List team],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,some plan,⟨[],by decide⟩⟩))
 

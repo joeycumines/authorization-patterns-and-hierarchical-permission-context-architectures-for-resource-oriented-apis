@@ -138,7 +138,7 @@ private theorem root_canonical : Canonical PlanPlaces.RootName :=
 private theorem root_check_input {p : descriptor.Permission}
     (keyRoom : p.key.bytes.val.length ≤ Storage.userEnd) :
     Enforcement.CheckInput (RootCheck p) := by
-  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun, nofun⟩
+  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun, nofun, nofun⟩
   intro n eq
   cases eq
   exact root_canonical
@@ -147,8 +147,8 @@ private theorem unbound_check_input {p : descriptor.Permission} {t : descriptor.
     (keyRoom : p.key.bytes.val.length ≤ Storage.userEnd) :
     Enforcement.CheckInput
       ({ permission := p, target := t, reported := p.key, supplied := Str.ofBytes [],
-         indirect := false, address := .Unbound, hidden := none } : request.Check) := by
-  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun, nofun⟩
+         indirect := false, missing := false, address := .Unbound, hidden := none } : request.Check) := by
+  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun, nofun, nofun⟩
   intro n eq
   cases eq
 
@@ -865,7 +865,7 @@ private theorem collect_requirement_loop_runs (m : request.Message) (d : descrip
 
 def UnboundCheck (r : descriptor.Requirement) : request.Check :=
   { permission := r.permission, target := r.binding.target, reported := r.permission.key,
-    supplied := Str.ofBytes [], indirect := false, address := .Unbound, hidden := none }
+    supplied := Str.ofBytes [], indirect := false, missing := false, address := .Unbound, hidden := none }
 
 def CollectRequirementOf (m : request.Message) (d : descriptor.Method) (r : descriptor.Requirement)
     (aliases : alias.Aliases) (before after : ChecksAndItems) : Prop :=
@@ -967,7 +967,7 @@ theorem collect_requirement_exact (m : request.Message) (d : descriptor.Method)
             let s1 ← alloc.string.String.new
             let operation1 ← alloc.vec.Vec.push before.1
               ({ permission := p, target := t, reported := s, supplied := s1,
-                 indirect := false, address := .Unbound, hidden := none } : request.Check)
+                 indirect := false, missing := false, address := .Unbound, hidden := none } : request.Check)
             Result.ok (operation1, before.2)) = .ok (op1, before.2) := by
           simp only [permission_clone, target_clone, textClone, alloc.string.String.new, bind_ok]
           change (alloc.vec.Vec.push before.1 (UnboundCheck r) >>= _) = _
@@ -1171,20 +1171,21 @@ theorem collectRequirementOf_preserves {m d r aliases before after} {cap : Nat}
 
 /-! ## 5. `item_address`, `name_items`, `bind_item_addresses` -/
 
+/-- The place that an item names, and whether the caller may not see what that name led to. -/
 def ItemAddressOf (m : request.Message) (d : descriptor.Method) (b : descriptor.Binding)
-    (container : Str) (index : Std.Usize) (aliases : alias.Aliases) (out : request.Address) : Prop :=
+    (container : Str) (index : Std.Usize) (aliases : alias.Aliases) (out : request.Address × Bool) : Prop :=
   match SchemaRules.TargetPath b.target with
-  | none => out = .Concrete PlanPlaces.RootName
+  | none => out = (.Concrete PlanPlaces.RootName, false)
   | some path =>
     ∃ req0 values own c,
       d.requirements.val[0]? = some req0 ∧
       ItemValuesOf m d b container index path values ∧
       values.val.getLast? = some own ∧
       BindsName AddressRead b req0.permission own aliases c ∧
-      out = c.address
+      out = (c.address, c.hidden.isSome)
 
 theorem itemAddressOf_real {m d b container index aliases out}
-    (h : ItemAddressOf m d b container index aliases out) : PlanAddress.Real out := by
+    (h : ItemAddressOf m d b container index aliases out) : PlanAddress.Real out.1 := by
   unfold ItemAddressOf at h
   cases ht : SchemaRules.TargetPath b.target with
   | none => rw [ht] at h; subst out; exact root_canonical
@@ -1246,7 +1247,7 @@ theorem item_address_exact (m : request.Message) (d : descriptor.Method) (b : de
     subst cEq
     have hc := (hc_law c).mpr rfl
     simp only [hvals_run, bind_ok, hsub, SchemaRules.index_known atOwn, hc_run]
-    refine of_total ⟨c.address, rfl, req0, values, own, c, atReq, hvals, hlast, hc, rfl⟩ ?_
+    refine of_total ⟨(c.address, c.hidden.isSome), rfl, req0, values, own, c, atReq, hvals, hlast, hc, rfl⟩ ?_
     rintro a z ⟨ra, va, oa, ca, hra, hva, hoa, hca, rfl⟩ ⟨rz, vz, oz, cz, hrz, hvz, hoz, hcz, rfl⟩
     have hra' : ra = req0 := Option.some.inj (hra.symm.trans atReq)
     have hrz' : rz = req0 := Option.some.inj (hrz.symm.trans atReq)
@@ -1257,7 +1258,7 @@ theorem item_address_exact (m : request.Message) (d : descriptor.Method) (b : de
     have hoa' : oa = own := Option.some.inj (hoa.symm.trans hlast)
     have hoz' : oz = own := Option.some.inj (hoz.symm.trans hlast)
     subst hoa'; subst hoz'
-    exact congrArg request.Check.address (Gives.unique hbo hca hcz)
+    rw [Gives.unique hbo hca hcz]
 
 inductive NamedItemsOf (m : request.Message) (d : descriptor.Method) (b : descriptor.Binding)
     (container : Str) (aliases : alias.Aliases) (count : Std.Usize) :
@@ -1270,7 +1271,7 @@ inductive NamedItemsOf (m : request.Message) (d : descriptor.Method) (b : descri
       (res : Reserved items i (true, padded))
       (atSlot : padded.val[i.val]? = some it)
       (rest : NamedItemsOf m d b container aliases count i1
-        (padded.val.set i.val { it with address := some addr }) out) :
+        (padded.val.set i.val { it with address := some addr.1, hidden := addr.2 }) out) :
       NamedItemsOf m d b container aliases count i items out
 
 private theorem name_items_loop_runs (m : request.Message) (d : descriptor.Method)
@@ -1326,11 +1327,22 @@ private theorem name_items_loop_runs (m : request.Message) (d : descriptor.Metho
     obtain ⟨⟨seen, put⟩, hidx, hfound, hback⟩ := Triple.total (Triple.vec_index_mut_spec padded i) hin
     have same : seen = it := Option.some.inj (hfound.symm.trans atI)
     subst seen
-    let items1 := put { it with address := some addr }
-    have hitems1_val : items1.val = padded.val.set i.val { it with address := some addr } := hback _
-    have hname : request.name_item items i addr = .ok items1 := by
+    let placed : request.Item := { it with address := some addr.1 }
+    have hplaced_val : (put placed).val = padded.val.set i.val placed := hback _
+    have hin1 : i.val < (put placed).val.length := by rw [hplaced_val, List.length_set]; exact hin
+    obtain ⟨⟨seen, put1⟩, hidx1, hfound1, hback1⟩ := Triple.total (Triple.vec_index_mut_spec (put placed) i) hin1
+    have same1 : seen = placed := by
+      rw [hplaced_val, List.getElem?_set_self hin] at hfound1
+      exact (Option.some.inj hfound1).symm
+    subst seen
+    let items1 := put1 { placed with hidden := addr.2 }
+    have hitems1_val : items1.val = padded.val.set i.val { it with address := some addr.1, hidden := addr.2 } :=
+      (hback1 _).trans (by rw [hplaced_val, List.set_set])
+    have hname : request.name_item items i addr.1 addr.2 = .ok items1 := by
       unfold request.name_item
       simp only [hres_run, bind_ok, hidx]
+      change (alloc.vec.Vec.index_mut _ (put placed) i >>= _) = _
+      rw [hidx1]
       rfl
     have hbody : request.name_items_loop.body m d b container aliases count items i = .ok (.cont (items1, i1)) := by
       unfold request.name_items_loop.body
@@ -1392,8 +1404,8 @@ private theorem list_sum_map_replicate_zero {n : Nat} :
     simp [List.replicate_succ, EmptyItem]
 
 private theorem list_sum_map_set_same (xs : List request.Item) (i : Nat) (it : request.Item)
-    (addr : request.Address) (atSlot : xs[i]? = some it) :
-    ((xs.set i { it with address := some addr }).map (fun x => x.checks.val.length)).sum =
+    (addr : request.Address × Bool) (atSlot : xs[i]? = some it) :
+    ((xs.set i { it with address := some addr.1, hidden := addr.2 }).map (fun x => x.checks.val.length)).sum =
       (xs.map (fun x => x.checks.val.length)).sum := by
   rw [List.map_set]
   have hsame : (xs.map (fun x => x.checks.val.length)).set i it.checks.val.length =
@@ -1434,9 +1446,9 @@ theorem namedItemsOf_preserves {m d b container aliases count i before after}
       · exact hchosen x h1
       · rw [List.eq_of_mem_replicate h2]; rfl
     have hit_mem : it ∈ padded.val := List.mem_of_getElem? atSlot
-    have hreal : PlanAddress.Real addr := itemAddressOf_real haddr
-    have hmem_set : ∀ x ∈ padded.val.set i.val { it with address := some addr },
-        x ∈ padded.val ∨ x = { it with address := some addr } := by
+    have hreal : PlanAddress.Real addr.1 := itemAddressOf_real haddr
+    have hmem_set : ∀ x ∈ padded.val.set i.val { it with address := some addr.1, hidden := addr.2 },
+        x ∈ padded.val ∨ x = { it with address := some addr.1, hidden := addr.2 } := by
       intro x hx
       obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hx
       by_cases ke : k = i.val
@@ -1448,12 +1460,15 @@ theorem namedItemsOf_preserves {m d b container aliases count i before after}
     have hsum1 : (padded.val.map (fun x => x.checks.val.length)).sum =
         (items.map (fun x => x.checks.val.length)).sum := by
       rw [res.2, List.map_append, List.sum_append, list_sum_map_replicate_zero, Nat.add_zero]
-    have hsum2 : ((padded.val.set i.val { it with address := some addr }).map (fun x => x.checks.val.length)).sum =
+    have hsum2 : ((padded.val.set i.val { it with address := some addr.1, hidden := addr.2 }).map (fun x => x.checks.val.length)).sum =
         (padded.val.map (fun x => x.checks.val.length)).sum :=
       list_sum_map_set_same padded.val i.val it addr atSlot
     obtain ⟨hlen, hca, hch, hci, hmax, hsum⟩ := ih
       (fun x hx n e => (hmem_set x hx).elim (fun hm => hcanon1 x hm n e)
-        (fun he => by subst he; cases Option.some.inj e; exact hreal))
+        (fun he => by
+          subst he
+          have at_ : addr.1 = .Concrete n := Option.some.inj e
+          rw [at_] at hreal; exact hreal))
       (fun x hx => (hmem_set x hx).elim (hchecks1 x)
         (fun he => by subst he; exact hchecks1 it hit_mem))
       (fun x hx => (hmem_set x hx).elim (hchosen1 x)
@@ -1470,7 +1485,7 @@ theorem namedItemsOf_preserves {m d b container aliases count i before after}
         rcases List.mem_append.mp hx with h1 | h2
         · exact hK x h1
         · rw [List.eq_of_mem_replicate h2]; simp [EmptyItem]
-      have hK2 : ∀ x ∈ padded.val.set i.val { it with address := some addr }, x.checks.val.length ≤ K :=
+      have hK2 : ∀ x ∈ padded.val.set i.val { it with address := some addr.1, hidden := addr.2 }, x.checks.val.length ≤ K :=
         fun x hx => (hmem_set x hx).elim (hK1 x) (fun he => by subst he; exact hK1 it hit_mem)
       exact hmax K hK2
 

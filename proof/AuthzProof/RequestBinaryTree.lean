@@ -115,7 +115,12 @@ open Triple RequestPaths RequestTree
 
 @[local spec] theorem numeric_spec (r : request.Row) (s c n l) :
     ⦃⌜True⌝⦄ request.binary.Row.numeric r s c n l ⦃⇓? o => ⌜∀ x, inRow o.2 x ≤ inRow r x⌝⦄ := by
-  have mark : ∀ (s : request.Row) (u x), inRow { s with unknown := u } x = inRow s x := fun _ _ _ => rfl
+  have written : ∀ (s : request.Row) (i : Std.Usize) (m : request.Field × (request.Field → alloc.vec.Vec request.Field)),
+      s.fields.val[i.val]? = some m.1 → (∀ y, (m.2 y).val = s.fields.val.set i.val y) →
+      ∀ (g : request.Field) (u x), g.values = m.1.values → inRow ⟨m.2 g, u⟩ x = inRow s x := by
+    intro s i m h e g u x v
+    have := inRow_set (s := ⟨m.2 g, u⟩) h (e g) x
+    have := inField_same (f := m.1) (g := g) (by rw [v]) x; omega
   unfold request.binary.Row.numeric
   returned <;> grind
 

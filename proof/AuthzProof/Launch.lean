@@ -47,23 +47,34 @@ theorem Launch.resumable {s a p next} (h : Launch s a p (.Ok (.Pending next))) (
   · cases bad
   exact step.resumable ⟨⟨f.aligned.order,f.aligned.effects,f.aligned.tasks⟩,f.slots,f.alerts,f.parents⟩
 
-def MissingTarget (plan : request.Plan) := ∃ ps, plan.target = some (.Missing ps)
+/-- One of the names that the call supplies led nowhere, in a field other than the addressed one. -/
+def MissesAnother (m : descriptor.Method) (cs : List request.Check) : Prop := ∃ c ∈ cs, c.missing = true ∧ ¬ Addressed m c
 
-theorem missing_target (plan : request.Plan) : Tests (server.flow.is_missing plan.target) (MissingTarget plan) := by
-  exact is_missing plan.target
+theorem misses_another (m : descriptor.Method) (cs : Slice request.Check) :
+    Tests (server.flow.misses_another m cs) (MissesAnother m cs.val) := by
+  unfold server.flow.misses_another server.flow.misses_another_loop MissesAnother
+  rw [core.slice.iter.into_iter_eq_ok, bind_ok]
+  refine Scan.any (server.flow.misses_another_loop.body m) (fun c => c.missing = true ∧ ¬ Addressed m c) rfl ?_ cs.val
+  intro c rest
+  obtain ⟨b,run,means⟩ := addressed m c
+  cases missing : c.missing <;> cases b <;>
+    simp [server.flow.misses_another_loop.body, missing, run, ← means]
 
-/-- The call names a row that does not exist. Only a delete can ask for that to be no failure. -/
-def MissedTarget (p : Pending) : Pending → Prop :=
-  Pick (p.allow_missing = true ∧ p.kind = .Delete)
-    (· = {Sole p .NoChange with missing := false}) (· = {Sole p .NoChange with missing := true})
+/-- An absence that the call reports. A delete that allows its own resource to be missing still reports that of another. -/
+def Unspared (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Prop :=
+  p.missing = true ∨ ¬ (p.allow_missing = true ∧ p.kind = .Delete) ∨ MissesAnother m plan.operation.val
 
-/-- What the call is about, once the operation's own checks are scheduled. -/
+/-- What the call is about, once the operation's own checks are scheduled. A batch still schedules its items if a row that
+    the operation names is missing. -/
 def Aim (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (p : Pending)
     (out : Update Pending) : Prop :=
-  Pick (MissingTarget plan) (fun out => ∃ q, MissedTarget p q ∧ out = (.Ok (),q))
-    (Pick (HasMissing plan.operation.val) (· = (.Ok (),{Sole p .NoChange with missing := true}))
-      (Pick (IsBatch m plan) (fun out => ∃ q, Batch p s a m plan q ∧ out = (.Ok (),q))
-        (Singular p s.store.catalog m plan))) out
+  Pick (IsBatch m plan) (fun out => ∃ q, Batch {p with missing := p.verdict.absent} s a m plan q ∧ out = (.Ok (),q))
+    (Pick (p.verdict.absent = true)
+      (fun out => ∃ missing : Bool, (missing = true ↔ Unspared m plan p) ∧ out = (.Ok (),{Sole p .NoChange with missing}))
+      (Singular p s.store.catalog m plan)) out
+
+theorem BeforeEffects.told {a cost p} (base : BeforeEffects a cost p) (missing : Bool) :
+    BeforeEffects a cost {p with missing} := { base with }
 
 theorem BeforeEffects.miss {a cost p} (base : BeforeEffects a cost p) (small : cost ≤ TaskMax) (missing : Bool) :
     Framed {Sole p .NoChange with missing} := by

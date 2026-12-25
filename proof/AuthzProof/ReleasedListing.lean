@@ -179,13 +179,13 @@ theorem Bounded.step (o : Searching s a m plan origin filter ranges first ts dia
 /-- **§4.3. Nothing is listed without its permission.** The names a released call may list are names the host reported for this call.
     The caller passed the listing's own check on each of them, and each lies below a parent the caller passed the search check on, or below the
     parent the call names when it searches just one. -/
-theorem listed {reply E ready rest} (prep : Prepare s a m plan reply) (consumed : Consume Resumes E reply (.Ok (.Ready ready)) rest) :
+theorem listed {reply E ready rest} (prep : Prepare s a m plan reply) (marked : MarkedPlan plan) (consumed : Consume Resumes E reply (.Ok (.Ready ready)) rest) :
     ∃ used, E = used ++ rest ∧ ∀ n ∈ ready.selected.val, Listed s a m plan used n := by
   obtain ⟨step, rfl⟩ : ∃ step, reply = .Ok step := by
     cases reply with
     | Ok step => exact ⟨step, rfl⟩
     | Err e => cases consumed.1
-  obtain ⟨p, arr, adv⟩ := arranged prep
+  obtain ⟨p, arr, adv⟩ := arranged prep marked
   -- Whichever way the call goes, its last state satisfies an invariant that the launch and every step keep.
   have go {I : List Evidence → Pending → Prop} (skip : ∀ {E p} {i : Std.Usize}, I E p → NextCursor p p.cursor.val i.val → I E {p with cursor := i})
       (one : ∀ {E p e q} {i : Std.Usize}, I E p → AppliesEvidence p e (.Ok (),q) → i.val = q.cursor.val + 1 → I (E ++ [e]) {q with cursor := i}) (start : I [] p) :
@@ -214,18 +214,8 @@ theorem listed {reply E ready rest} (prep : Prepare s a m plan reply) (consumed 
         · exact (plain t (later.tasks ▸ here) k ranges work).elim) ⟨.refl p, arr.selected⟩
     exact ⟨used, split, fun n mn => by rw [fin.gives.2.2.1, empty] at mn; cases mn⟩
   · have o : Searching s a m plan p filter ranges first ts diag := by
-      refine ⟨arr.launched, is, known, starts, tasks, checks, parents, fun live c mc search => ?_⟩
-      obtain ⟨_, _, other, q, addr⟩ := id search
-      rcases arr.operation c mc with allowed | ⟨j, t, at_, asks⟩ | turned | ⟨seen, refused, _⟩
-      · unfold MethodPreview at allowed; rw [addr] at allowed; exact (allowed.1 search).elim
-      · unfold Asks at asks
-        rw [addr] at asks
-        exact ⟨t, List.mem_of_getElem? at_, _, q, asks.elim (fun h => (other h.1).elim) (·.2.1)⟩
-      · exact (live turned.1).elim
-      · refine (arr.clear c mc (.inr ?_)).elim
-        unfold AddressBlocked; rw [Absent.plain seen, addr]
-        unfold MethodPreview at refused; rw [addr] at refused
-        exact .inr (.inr refused)
+      refine ⟨arr.launched, is, known, starts, tasks, checks, parents, arr.searches.resolve_left fun plain => ?_⟩
+      exact plain _ (by rw [tasks]; exact List.mem_append_right _ List.mem_cons_self) _ _ rfl
     obtain ⟨used, f, F, split, ⟨later, h⟩, fin, sub⟩ := go (I := Bounded s a m plan p) (fun h next => h.skip o next) (fun h used inc => h.step o used inc)
       ⟨.refl p, fun _ => ⟨.inl ⟨rfl, fun _ _ lt => by rw [arr.launched.start] at lt; exact (Nat.not_lt_zero _ lt).elim⟩, fun n mn => by rw [arr.selected] at mn; cases mn⟩⟩
     have open_ : f.verdict.refused ≠ true := fun refused => fin.granted ⟨refused, (later.sound arr.launched.reasoned).1 refused⟩

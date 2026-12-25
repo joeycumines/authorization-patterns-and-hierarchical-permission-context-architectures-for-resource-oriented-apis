@@ -17,9 +17,10 @@ theorem same_item (a b : Option Std.Usize) : Tests (server.flow.same_item a b) (
   cases a <;> cases b <;> simp [Tests, server.flow.same_item]
 
 open Classical in
-/-- Each independent requirement of this item that waits for the row. -/
+/-- Each independent requirement of this item that waits for the row, except behind a name that led where the caller may
+    not see. -/
 noncomputable def SharedDenials (item : Option Std.Usize) (p : Pending) (ns : List Need) : Pending :=
-  ns.foldl (fun q n => if n.item = item ∧ n.group = INDEPENDENT then Explained q item INDEPENDENT n.order n.denial else q) p
+  ns.foldl (fun q n => if n.item = item ∧ n.group = INDEPENDENT ∧ n.role ≠ .Hidden then Explained q item INDEPENDENT n.order n.denial else q) p
 
 def ExplainsShared (item : Option Std.Usize) (n : name.Name) (p q : Pending) : Prop :=
   ∃ i, FirstReading p.tasks.val n i ∧
@@ -44,6 +45,9 @@ theorem ExplainsShared.judged {item n p q} (h : ExplainsShared item n p q) : Jud
   · exact shared_judged ..
   · exact .refl p
 
+private theorem seen_role (r : Role) : core.cmp.PartialEq.ne.trait_default Role.Insts.CoreCmpPartialEqRole r .Hidden =
+    .ok (decide (r ≠ .Hidden)) := by cases r <;> rfl
+
 private theorem explain_task {p : Pending} {item} (at_ : Placed p item) {i : Std.Usize} {t : Task}
     (here : p.tasks.val[i.val]? = some t) :
     Pending.explain_task p item i = .ok (SharedDenials item p t.needs.val) := by
@@ -64,9 +68,9 @@ private theorem explain_task {p : Pending} {item} (at_ : Placed p item) {i : Std
       have task : q.tasks.val[i.val]? = some t := start.2 ▸ here
       refine ⟨⟨_, SharedDenials item q [n], ?_, rfl, fun _ => Iff.rfl⟩, ?_⟩
       · simp only [Pending.explain_task_loop.body, more, ite_true, SchemaRules.index_known task,
-          SchemaRules.index_known read, bind_ok, same, SharedDenials, List.foldl_cons, List.foldl_nil, ← means]
-        cases b <;> by_cases g : n.group = INDEPENDENT <;>
-          simp [g, explain start.1, inc, Handler.statusClone]
+          SchemaRules.index_known read, bind_ok, same, SharedDenials, List.foldl_cons, List.foldl_nil, ← means, seen_role]
+        cases b <;> by_cases g : n.group = INDEPENDENT <;> by_cases r : n.role = .Hidden <;>
+          simp [g, r, explain start.1, inc, Handler.statusClone]
       · rintro _ rfl
         have judged := shared_judged item q [n]
         exact ⟨judged.placed start.1, judged.frame.tasks.trans start.2⟩
@@ -135,29 +139,67 @@ def ManyMatches (p : Pending) (primary : server.Status) (n : Need) (key : Str) (
         out = RefuseNow (Explained q n.item MATCHED FirstSlot primary) n.item
     else out = RefuseNow (Explained {p with alerts} n.item INDEPENDENT n.order n.denial) n.item
 
+/-- The match that passed is the row that the call reads, if the call reads what the wildcard names. -/
+def Fills (t : Task) (q : Pending) (name : name.Name) : ApplyResult → Prop :=
+  Pick (t.release = .ResolveRead)
+    (Pick (q.effects.val.length = 1 ∧ q.batch_denial = none)
+      (· = (.Ok (), WithEffect q FirstSlot (.Read name))) (· = HostFault q))
+    (· = (.Ok (),q))
+
 /-- One row matched. Its own requirement decides. -/
 def OneMatch (t : Task) (p : Pending) (n : Need) (key : Str) (row : server.Observation) (out : ApplyResult) : Prop :=
   ∃ q, (if n.addressed then ExplainsShared n.item row.name p q else q = p) ∧
-    Pick (Passes p key row)
-      (Pick (t.release = .ResolveRead)
-        (Pick (q.effects.val.length = 1 ∧ q.batch_denial = none)
-          (· = (.Ok (), WithEffect q FirstSlot (.Read row.name))) (· = HostFault q))
-        (· = (.Ok (),q)))
+    Pick (Passes p key row) (Fills t q row.name)
       (· = (.Ok (), RefuseNow
         (Explained q n.item (if n.addressed then MATCHED else INDEPENDENT) n.order n.denial) n.item)) out
+
+def KnownMatches (t : Task) (p : Pending) (n : Need) (key : Str) (range : domain.Pattern) (rows : List server.Observation)
+    (out : ApplyResult) : Prop :=
+  match rows with
+  | [] => ∃ q, NoMatch p n q ∧ out = (.Ok (),q)
+  | [row] => Pick (AllCandidates p range [row]) (OneMatch t p n key row) (· = HostFault p) out
+  | many => Pick (AllCandidates p range many) (fun out => ∃ q, ManyMatches p t.denial n key many q ∧ out = (.Ok (),q))
+    (· = HostFault p) out
+
+/-- The matches of a wildcard behind a name that led where the caller may not see. Only a match that passes counts, and any
+    other answer counts as no resource. The operator is still told of several. -/
+def HiddenMatches (t : Task) (p : Pending) (n : Need) (key : Str) (range : domain.Pattern) (rows : List server.Observation) :
+    ApplyResult → Prop :=
+  Pick (AllCandidates p range rows)
+    (fun out => match rows with
+      | [] => ∃ q, Loses p n.item n.addressed q ∧ out = (.Ok (),q)
+      | [row] => Pick (Passes p key row) (Fills t p row.name) (fun out => ∃ q, Loses p n.item n.addressed q ∧ out = (.Ok (),q)) out
+      | _ => ∃ alerts : Vec policy.Alert, alerts.val = p.alerts.val ++ [ResolutionAlert key] ∧
+          ∃ q, Loses {p with alerts} n.item n.addressed q ∧ out = (.Ok (),q))
+    (· = HostFault p)
 
 def ResolvesMatches (t : Task) (p : Pending) (key : Str) (range : domain.Pattern) (rows : List server.Observation)
     (out : ApplyResult) : Prop :=
   match t.needs.val with
   | [] => out = HostFault p
-  | n::_ =>
-    match rows with
-    | [] => ∃ q, NoMatch p n q ∧ out = (.Ok (),q)
-    | [row] => Pick (AllCandidates p range [row]) (OneMatch t p n key row) (· = HostFault p) out
-    | many => Pick (AllCandidates p range many) (fun out => ∃ q, ManyMatches p t.denial n key many q ∧ out = (.Ok (),q))
-      (· = HostFault p) out
+  | n::_ => Pick (n.role = .Hidden) (HiddenMatches t p n key range rows) (KnownMatches t p n key range rows) out
 
 theorem ExplainsShared.frame {item n p q} (h : ExplainsShared item n p q) : ResumeFrame p q := h.judged.frame
+
+theorem Fills.frame {t p n q} (h : Fills t p n (.Ok (),q)) : ResumeFrame p q := by
+  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq
+  · exact effect_frame ..
+  · exact .refl _
+
+theorem HiddenMatches.answered {t p n key range rows q} (h : HiddenMatches t p n key range rows (.Ok (),q)) :
+    Answered p q := by
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
+  · match rows, h with
+    | [], ⟨_, h, eq⟩ => cases eq; exact h.frame.answered
+    | [row], h =>
+      rcases h with ⟨_, h⟩ | ⟨_, _, h, eq⟩
+      · exact h.frame.answered
+      · cases eq; exact h.frame.answered
+    | row::second::rest, ⟨alerts, grown, _, h, eq⟩ =>
+      cases eq
+      have first : Answered p {p with alerts} := ⟨rfl, rfl, rfl, rfl, rfl, by simp [grown]⟩
+      exact first.then h.frame
+  · cases h
 
 theorem ResolvesMatches.answered {t p key range rows q} (h : ResolvesMatches t p key range rows (.Ok (),q)) :
     Answered p q := by
@@ -166,6 +208,8 @@ theorem ResolvesMatches.answered {t p key range rows q} (h : ResolvesMatches t p
   | nil => rw [needs] at h; cases h
   | cons n ns =>
     rw [needs] at h
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩
+    · exact h.answered
     match rows, h with
     | [], ⟨r, h, eq⟩ =>
       cases eq
@@ -182,10 +226,10 @@ theorem ResolvesMatches.answered {t p key range rows q} (h : ResolvesMatches t p
           split at shared
           · exact shared.frame
           · exact shared ▸ .refl _
-        rcases h with ⟨_, ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq
-        · exact (first.trans (effect_frame ..)).answered
-        · exact first.answered
-        · exact (first.trans ((explained_judged ..).trans (refused_judged ..)).frame).answered
+        rcases h with ⟨_, h⟩ | ⟨_, eq⟩
+        · exact (first.trans h.frame).answered
+        · cases eq
+          exact (first.trans ((explained_judged ..).trans (refused_judged ..)).frame).answered
       · cases h
     | row::second::rest, h =>
       rcases h with ⟨_, r, ⟨alerts, grown, h⟩, eq⟩ | ⟨_, h⟩
@@ -199,8 +243,57 @@ theorem ResolvesMatches.answered {t p key range rows q} (h : ResolvesMatches t p
           exact first.then ((explained_judged ..).trans (refused_judged ..)).frame
       · cases h
 
+/-- An answer to a search fails only where no true host gives it. -/
+theorem ResolvesMatches.faulted {t p key range rows s q} (h : ResolvesMatches t p key range rows (.Err s,q)) : ∃ domain, s = Handler.unavailable domain := by
+  have fill {r n} (h : Fills t r n (.Err s,q)) : ∃ domain, s = Handler.unavailable domain := by
+    rcases h with ⟨_, ⟨_, e⟩ | ⟨_, e⟩⟩ | ⟨_, e⟩ <;> cases e; exact ⟨_, rfl⟩
+  unfold ResolvesMatches at h
+  cases needs : t.needs.val with
+  | nil => rw [needs] at h; cases h; exact ⟨_, rfl⟩
+  | cons n ns =>
+    rw [needs] at h
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩
+    · rcases h with ⟨_, h⟩ | ⟨_, h⟩
+      · match rows, h with
+        | [], ⟨_, _, e⟩ => cases e
+        | [_], .inl ⟨_, h⟩ => exact fill h
+        | [_], .inr ⟨_, _, _, e⟩ => cases e
+        | _ :: _ :: _, ⟨_, _, _, _, e⟩ => cases e
+      · cases h; exact ⟨_, rfl⟩
+    · match rows, h with
+      | [], ⟨_, _, e⟩ => cases e
+      | [_], .inl ⟨_, _, _, h⟩ =>
+        rcases h with ⟨_, h⟩ | ⟨_, e⟩
+        · exact fill h
+        · cases e
+      | [_], .inr ⟨_, h⟩ => cases h; exact ⟨_, rfl⟩
+      | _ :: _ :: _, .inl ⟨_, _, _, e⟩ => cases e
+      | _ :: _ :: _, .inr ⟨_, h⟩ => cases h; exact ⟨_, rfl⟩
+
 private theorem release_read (r : Release) : Tests (Release.Insts.CoreCmpPartialEqRelease.eq r .ResolveRead)
     (r = .ResolveRead) := by cases r <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
+
+private theorem fill {p : Pending} (t : Task) (h : t.release = .ResolveRead) (n : name.Name) :
+    Gives Eq (Pending.fill p n) (Fills t p n) := by
+  unfold Pending.fill
+  by_cases one : p.effects.val.length = 1
+  · have eq : Vec.len p.effects = (⟨1, by decide⟩ : Std.Usize) := UScalar.val_inj (by simpa)
+    have lt : FirstSlot.val < p.effects.val.length := by simp [one]
+    cases batch : p.batch_denial <;>
+      simp [eq, Handler.fault, core.option.Option.is_some, nameClone, Vec.index_mut_usize_eq, Vec.deref_eq,
+        Slice.index_mut_usize_of_lt p.effects FirstSlot lt, alloc.string.String.deref, alloc.string.String.as_str] <;>
+      exact (ret rfl).same fun out => by simp [Fills, Pick, h, one, batch, HostFault, WithEffect]
+  · have ne : Vec.len p.effects ≠ (⟨1, by decide⟩ : Std.Usize) := fun h => one (by simpa using congrArg UScalar.val h)
+    simp [bne_iff_ne.mpr ne, alloc.string.String.deref, alloc.string.String.as_str, Handler.fault]
+    exact (ret rfl).same fun out => by simp [Fills, Pick, h, one, HostFault]
+
+private theorem fills_if (p : Pending) (t : Task) (n : name.Name) {b : Bool} (i : b = true ↔ t.release = .ResolveRead) :
+    Gives Eq (if b then Pending.fill p n else Result.ok (core.result.Result.Ok (), p)) (Fills t p n) := by
+  cases b with
+  | true => exact fill t (i.mp rfl) n
+  | false =>
+    have no : t.release ≠ .ResolveRead := fun h => Bool.false_ne_true (i.mpr h)
+    exact (ret rfl).same fun out => by simp [Fills, Pick, no]
 
 private theorem no_match {p : Pending} {n : Need} (at_ : Placed p n.item) :
     Gives Eq (do
@@ -258,7 +351,6 @@ private theorem many_matches {p : Pending} {n : Need} (at_ : Placed p n.item) (p
     simp only [Bool.false_eq_true, ite_false, explain placed, bind_ok, refuse ((explained_judged ..).placed placed)]
     exact (ret rfl).same fun out => by simp [ManyMatches, only, a]
 
-set_option linter.unusedSimpArgs false in
 private theorem one_match {p : Pending} {t : Task} {n : Need} (at_ : Placed p n.item) (key : Str) (row : server.Observation) :
     Gives Eq (do
       let passed ← server.flow.passes p key row
@@ -268,24 +360,7 @@ private theorem one_match {p : Pending} {t : Task} {n : Need} (at_ : Placed p n.
           Result.ok (self2, row)
         else Result.ok (p, row)
       if passed then
-        if fills then
-          let i1 := Vec.len self1.effects
-          if i1 != (⟨1, by decide⟩ : Std.Usize) then do
-            let s ← alloc.string.String.deref self1.domain
-            let s1 ← server.Status.fault s
-            Result.ok (core.result.Result.Err s1, self1)
-          else
-            let b3 := core.option.Option.is_some self1.batch_denial
-            if b3 then do
-              let s ← alloc.string.String.deref self1.domain
-              let s1 ← server.Status.fault s
-              Result.ok (core.result.Result.Err s1, self1)
-            else do
-              let n ← name.Name.Insts.CoreCloneClone.clone row1.name
-              let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) self1.effects (⟨0, by decide⟩ : Std.Usize)
-              let v := back (server.Effect.Read n)
-              Result.ok (core.result.Result.Ok (), {self1 with effects := v})
-        else Result.ok (core.result.Result.Ok (), self1)
+        if fills then Pending.fill self1 row1.name else Result.ok (core.result.Result.Ok (), self1)
       else do
         let group ← server.flow.matched_group n.addressed
         let self2 ← Pending.explain self1 n.item group n.order n.denial
@@ -303,59 +378,73 @@ private theorem one_match {p : Pending} {t : Task} {n : Need} (at_ : Placed p n.
     split at this
     · exact this.judged.placed at_
     · exact this ▸ at_
-  have means (out : ApplyResult) : OneMatch t p n key row out ↔
-      Pick (passed = true) (Pick (fills = true) (Pick (q.effects.val.length = 1 ∧ q.batch_denial = none)
-          (· = (.Ok (), WithEffect q FirstSlot (.Read row.name))) (· = HostFault q)) (· = (.Ok (),q)))
-        (· = (.Ok (), RefuseNow
-          (Explained q n.item (if n.addressed then MATCHED else INDEPENDENT) n.order n.denial) n.item)) out := by
-    simp only [OneMatch, sharing, exists_eq_left, ← passSpec, ← fillSpec]
-  let rest (q : Pending) : Result ApplyResult := do
+  have group : server.flow.matched_group n.addressed =
+      Result.ok (if n.addressed then MATCHED else INDEPENDENT) := by cases n.addressed <;> rfl
+  refine Gives.same (Q := Pick (Passes p key row) (Fills t q row.name)
+      (· = (.Ok (), RefuseNow
+        (Explained q n.item (if n.addressed then MATCHED else INDEPENDENT) n.order n.denial) n.item))) ?_
+    fun out => by simp only [OneMatch, sharing, exists_eq_left]
+  refine via (y := do
     if passed then
-      if fills then
-        if Vec.len q.effects != (⟨1, by decide⟩ : Std.Usize) then do
-          let s ← alloc.string.String.deref q.domain
-          let s1 ← server.Status.fault s
-          Result.ok (core.result.Result.Err s1, q)
-        else if core.option.Option.is_some q.batch_denial then do
-          let s ← alloc.string.String.deref q.domain
-          let s1 ← server.Status.fault s
-          Result.ok (core.result.Result.Err s1, q)
-        else do
-          let n ← name.Name.Insts.CoreCloneClone.clone row.name
-          let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) q.effects (⟨0, by decide⟩ : Std.Usize)
-          Result.ok (core.result.Result.Ok (), {q with effects := back (server.Effect.Read n)})
-      else Result.ok (core.result.Result.Ok (), q)
+      if fills then Pending.fill q row.name else Result.ok (core.result.Result.Ok (), q)
     else do
       let group ← server.flow.matched_group n.addressed
       let r ← Pending.explain q n.item group n.order n.denial
       let s ← Pending.refuse r n.item
-      Result.ok (core.result.Result.Ok (), s)
-  refine via (y := rest q) ?_ ?_
-  · simp only [passCall, fillCall, bind_ok, rest]
+      Result.ok (core.result.Result.Ok (), s)) ?_ ?_
+  · simp only [passCall, fillCall, bind_ok]
     cases a : n.addressed <;> simp only [a, Bool.false_eq_true, ite_true, ite_false] at shared ⊢
     · cases shared; rfl
     · simp only [shared, bind_ok]
-  dsimp only [rest]
-  cases passed with
-  | false =>
-    have group : server.flow.matched_group n.addressed =
-        Result.ok (if n.addressed then MATCHED else INDEPENDENT) := by cases n.addressed <;> rfl
-    simp only [Bool.false_eq_true, ite_false, group, bind_ok, explain placed, refuse ((explained_judged ..).placed placed)]
-    exact (ret rfl).same fun out => by simp [means, Pick]
-  | true =>
-    cases fills with
-    | false => exact (ret rfl).same fun out => by simp [means, Pick]
-    | true =>
-      by_cases one : q.effects.val.length = 1
-      · have eq : Vec.len q.effects = (⟨1, by decide⟩ : Std.Usize) := UScalar.val_inj (by simpa)
-        have lt : FirstSlot.val < q.effects.val.length := by simp [one]
-        cases batch : q.batch_denial <;>
-          simp [eq, batch, Handler.fault, core.option.Option.is_some, nameClone, Vec.index_mut_usize_eq, Vec.deref_eq,
-            Slice.index_mut_usize_of_lt q.effects FirstSlot lt, alloc.string.String.deref, alloc.string.String.as_str] <;>
-          exact (ret rfl).same fun out => by simp [means, Pick, one, batch, HostFault, WithEffect]
-      · have ne : Vec.len q.effects ≠ (⟨1, by decide⟩ : Std.Usize) := fun h => one (by simpa using congrArg UScalar.val h)
-        simp [bne_iff_ne.mpr ne, alloc.string.String.deref, alloc.string.String.as_str, Handler.fault]
-        exact (ret rfl).same fun out => by simp [means, Pick, one, HostFault]
+  refine pick_iff passSpec (fun _ => fills_if q t row.name fillSpec) fun _ => ?_
+  simp only [group, bind_ok, explain placed, refuse ((explained_judged ..).placed placed)]
+  exact ret rfl
+
+private theorem loses_then {p : Pending} {n : Need} (at_ : Placed p n.item) :
+    Gives Eq (do
+      let q ← Pending.lose p n.item n.addressed
+      Result.ok (core.result.Result.Ok (), q) : Result ApplyResult)
+      (fun out => ∃ q, Loses p n.item n.addressed q ∧ out = (.Ok (),q)) := by
+  obtain ⟨q, _, run, rfl, spec⟩ := lose at_ n.addressed
+  rw [run, bind_ok]
+  exact (ret rfl).same fun out => by simp [spec]
+
+private theorem hidden_matches {p : Pending} {t : Task} (taskAt : p.tasks.val[p.cursor.val]? = some t) {key range}
+    (work : t.work = .Resolve key range) {n : Need} (needAt : t.needs.val[FirstSlot.val]? = some n) (at_ : Placed p n.item)
+    (room : p.alerts.val.length + 1 < UScalarTy.Usize.size) (rows : Slice server.Observation) :
+    Gives Eq (Pending.resolve_hidden p rows) (HiddenMatches t p n key range rows.val) := by
+  have fault : server.Status.fault p.domain = .ok (Handler.unavailable p.domain) := Handler.fault _
+  have empties : core.slice.Slice.is_empty rows = .ok (decide (rows.val = [])) := Primitives.slice_is_empty_exact _
+  obtain ⟨valid, validCall, validSpec⟩ := are_candidates p range rows
+  obtain ⟨fills, fillCall, fillSpec⟩ := release_read t.release
+  have alert : policy.Alert.non_unique key ResumeRoot = .ok (ResolutionAlert key) := rfl
+  unfold Pending.resolve_hidden HiddenMatches
+  simp only [SchemaRules.index_known taskAt, bind_ok, work, SchemaRules.index_known needAt, fillCall, validCall,
+    alloc.string.String.deref, alloc.string.String.as_str, fault, empties, nameRoot, alert]
+  refine pick_iff validSpec (fun _ => ?_) fun _ => ret rfl
+  match shape : rows.val with
+  | [] =>
+    have few : ¬ Slice.len rows > (⟨1, by decide⟩ : Std.Usize) := by
+      change ¬ 1 < (Slice.len rows).val; simp [shape]
+    simp only [few, ite_false, decide_true, ite_true]
+    exact loses_then at_
+  | [row] =>
+    have few : ¬ Slice.len rows > (⟨1, by decide⟩ : Std.Usize) := by
+      change ¬ 1 < (Slice.len rows).val; simp [shape]
+    have read : Slice.index_usize rows FirstSlot = .ok row :=
+      (Slice.index_usize_of_lt rows FirstSlot (by simp [shape])).trans (by simp [shape])
+    obtain ⟨passed, passCall, passSpec⟩ := passes_exact p key row
+    simp only [few, ite_false, reduceCtorEq, decide_false, Bool.false_eq_true, read, bind_ok, passCall]
+    exact pick_iff passSpec (fun _ => fills_if p t row.name fillSpec) fun _ => loses_then at_
+  | row::second::rest =>
+    have many : Slice.len rows > (⟨1, by decide⟩ : Std.Usize) := by
+      change 1 < (Slice.len rows).val; simp [shape]
+    let alerts : Vec policy.Alert := ⟨p.alerts.val ++ [ResolutionAlert key], by simpa using room⟩
+    have push : Vec.push p.alerts (ResolutionAlert key) = .ok alerts := Vec.push_eq_ok_iff.mpr rfl
+    have only (v : Vec policy.Alert) : v.val = p.alerts.val ++ [ResolutionAlert key] ↔ v = alerts :=
+      ⟨fun eq => Slice.val_inj (show v.val = alerts.val from eq), fun h => h.symm ▸ rfl⟩
+    simp only [many, ite_true, push, bind_ok]
+    exact (loses_then (p := {p with alerts}) ⟨at_.verdict, at_.status⟩).same fun out => by simp only [only, exists_eq_left]
 
 set_option linter.unusedSimpArgs false in
 theorem resolve_exact {p : Pending} (safe : Resumable p) {t : Task}
@@ -377,9 +466,12 @@ theorem resolve_exact {p : Pending} (safe : Resumable p) {t : Task}
       safe.aligned.placed ((safe.aligned.tasks t (List.mem_of_getElem? taskAt)).needs n mem)
     have room : p.alerts.val.length + 1 < UScalarTy.Usize.size := by
       have := safe.alertRoom; have := safe.live; omega
-    obtain ⟨valid, validCall, validSpec⟩ := are_candidates p range rows
+    obtain ⟨hidden, test, hides⟩ := role_test n.role .Hidden
     simp only [empty, needs, reduceCtorEq, decide_false, bind_ok, Bool.false_eq_true, ite_false,
-      SchemaRules.index_known needAt, Handler.statusClone, empties]
+      SchemaRules.index_known needAt, Handler.statusClone, empties, test]
+    refine pick_iff hides (fun _ => hidden_matches taskAt work needAt at_ room rows) fun _ => ?_
+    unfold KnownMatches
+    obtain ⟨valid, validCall, validSpec⟩ := are_candidates p range rows
     match shape : rows.val with
     | [] => simpa only [shape, decide_true, ite_true, bind_ok] using no_match at_
     | row::rest =>

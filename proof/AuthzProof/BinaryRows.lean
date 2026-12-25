@@ -489,9 +489,11 @@ theorem numeric_any (r : request.Row) (raw : Std.U64) :
   have put : ∀ {x : request.Row} {i f b r'} {n : Std.U64}, Slot limit.val c r x i f → n.val = stored c.kind.val raw.val →
       Known s c n.val b → b = true → Put c (.Word n) i x r' → Number s limit.val c raw.val r r' :=
     fun slot e known y h => ⟨_, _, _, _, _, e, slot, known, .inl ⟨y, h⟩⟩
-  have mark : ∀ {x : request.Row} {i f b} {n : Std.U64}, Slot limit.val c r x i f → n.val = stored c.kind.val raw.val →
-      Known s c n.val b → ¬ b = true → Number s limit.val c raw.val r ⟨x.fields, true⟩ :=
-    fun slot e known y => ⟨_, _, _, _, _, e, slot, known, .inr ⟨y, rfl, rfl⟩⟩
+  have mark : ∀ {x : request.Row} {i f b} {n : Std.U64} {g : request.Field} {v : alloc.vec.Vec request.Field},
+      Slot limit.val c r x i f → n.val = stored c.kind.val raw.val → Known s c n.val b → ¬ b = true →
+      x.fields.val[i]? = some g → v.val = x.fields.val.set i { g with populated := true } →
+      Number s limit.val c raw.val r ⟨v, true⟩ :=
+    fun slot e known y at_ set_ => ⟨_, _, _, _, _, e, slot, known, .inr ⟨y, _, at_, set_, rfl⟩⟩
   have no : ∀ {n : Std.U64}, n.val = stored c.kind.val raw.val →
       Undecided s c n.val → Barren (Number s limit.val c raw.val r) := by
     rintro n e unknown r' ⟨n', p, _, _, _, e', _, known, _⟩

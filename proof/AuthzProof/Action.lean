@@ -29,13 +29,14 @@ theorem same_place (a b : request.Address) : Tests (server.same_place a b) (Same
     | exact ⟨_,nameEquality _ _,by simp [SamePlace]⟩
     | exact ⟨false,rfl,by simp [SamePlace]⟩
 
-/-- A creation of this type is checked at this place. -/
+/-- A creation of this type is checked at this place. That a name led somewhere the caller may not see must not
+    decide what kind of call this is, so such a name counts as unknown (§4.3). -/
 def CreatedAt (ty : Str) (place : request.Address) (d : request.Check) :=
-  d.permission.class = .Create ∧ d.permission.resource_type = ty ∧ SamePlace d.address place
+  d.permission.class = .Create ∧ d.permission.resource_type = ty ∧ SamePlace (Absent d) place
 
 def GuardsCreation (cs : Checks) (c : request.Check) :=
   ¬ (c.permission.class = .Update ∧ ResourceTarget c.target) ∧
-    ∃ d ∈ cs.val, CreatedAt c.permission.resource_type c.address d
+    ∃ d ∈ cs.val, CreatedAt c.permission.resource_type (Absent c) d
 
 theorem is_class (x y : descriptor.AccessClass) :
     Tests (descriptor.AccessClass.Insts.CoreCmpPartialEqAccessClass.eq x y) (x = y) := by
@@ -43,14 +44,14 @@ theorem is_class (x y : descriptor.AccessClass) :
 
 private theorem created_at (cs : Checks) (c : request.Check) :
     Tests (server.guards_creation_loop ⟨cs.val⟩ c)
-      (∃ d ∈ cs.val, CreatedAt c.permission.resource_type c.address d) := by
+      (∃ d ∈ cs.val, CreatedAt c.permission.resource_type (Absent c) d) := by
   unfold server.guards_creation_loop
-  refine Scan.any (server.guards_creation_loop.body c) (CreatedAt c.permission.resource_type c.address) rfl
+  refine Scan.any (server.guards_creation_loop.body c) (CreatedAt c.permission.resource_type (Absent c)) rfl
     (fun d _ => ?_) cs.val
   obtain ⟨b,cls,isCls⟩ := is_class d.permission.class .Create
-  obtain ⟨q,at_,isAt⟩ := same_place d.address c.address
+  obtain ⟨q,at_,isAt⟩ := same_place (Absent d) (Absent c)
   by_cases same : d.permission.resource_type = c.permission.resource_type <;> cases b <;> cases q <;>
-    simp_all [server.guards_creation_loop.body,CreatedAt,Lookup.equal]
+    simp_all [server.guards_creation_loop.body,CreatedAt,Lookup.equal,absent]
 
 theorem updates_named (c : request.Check) :
     Tests (server.updates_named c) (c.permission.class = .Update ∧ ResourceTarget c.target) := by

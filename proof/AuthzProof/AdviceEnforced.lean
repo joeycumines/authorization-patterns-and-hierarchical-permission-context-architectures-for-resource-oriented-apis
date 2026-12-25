@@ -323,31 +323,41 @@ theorem cleared_one {s : server.Server} {a : server.Authority} {m : descriptor.M
         · exact explained_calm ..
         · exact .refl p
       · exact (no (cleared_zero (c := Unseen c) canon unseen away)).elim
-    · rcases law with ⟨_, ⟨pending, _⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩
+    · rcases law with ⟨⟨_, pending⟩, _⟩ | ⟨_, rfl⟩
       · have g := unseen.granted
         unfold Granted at g
         simp only [away] at g
         cases point_one pending (w := .Allowed) (allow_established g) a.rules.bound
       · exact .refl _
-      · exact .refl _
     · subst law; exact .refl _
   have told := cleared_preview q.errors canon ok.1
-  cases view with
-  | Allowed => exact ⟨q, h, calm⟩
-  | Pending =>
-    rcases told with t | ⟨_, t⟩ <;> cases preview_one saw t a.rules.bound
-  | Refuse =>
+  rcases h with ⟨_, h⟩ | ⟨hid, u, pursued, r, last, rfl⟩
+  · cases view with
+    | Allowed | Refuse => exact ⟨q, h, calm⟩
+    | Pending => rcases told with t | ⟨_, t⟩ <;> cases preview_one saw t a.rules.bound
+  obtain ⟨v, eq⟩ := Option.ne_none_iff_exists'.mp hid
+  have allowed : view = .Allowed := by
     rcases told with t | ⟨⟨qs, e⟩, _⟩
-    · cases preview_one saw t a.rules.bound
-    · rcases h with ⟨_, rfl⟩ | ⟨hid, _⟩
-      · exact ⟨q, rfl, calm⟩
-      · obtain ⟨v, eq⟩ := Option.ne_none_iff_exists'.mp hid
-        exact ((ok.2 v eq).1 qs e).elim
+    · exact preview_one saw t a.rules.bound
+    · exact ((ok.2 v eq).1 qs e).elim
+  subst allowed
+  rcases pursued with ⟨kept, _⟩ | ⟨_, rfl⟩
+  · unfold Enforcement.Withheld at kept
+    split at kept
+    · rename_i range at_
+      have g := ok.1.granted
+      unfold Granted at g
+      rw [at_] at g
+      exact ((g.2 (ok.1.some_ range at_)).2.2 kept.2.2).elim
+    · exact kept.elim
+  rcases last with ⟨_, rfl⟩ | ⟨no, _⟩
+  · exact ⟨_, rfl, calm⟩
+  · exact (no rfl).elim
 
 /-- Scheduling checks that were all allowed adds no work and refuses nothing. -/
-theorem nothing_scheduled {s : server.Server} {a : server.Authority} {m : descriptor.Method} {target} {cs : Enforcement.Checks} {item p out}
+theorem nothing_scheduled {s : server.Server} {a : server.Authority} {m : descriptor.Method} {target hidden} {cs : Enforcement.Checks} {item p out}
     (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ cs.val, Clears s m a c) (u : Unhurt p item)
-    (h : Enforcement.Scheduled s a m target cs item p out) : ∃ q, out = (.Ok (), q) ∧ Calm p q := by
+    (h : Enforcement.Scheduled s a m target hidden cs item p out) : ∃ q, out = (.Ok (), q) ∧ Calm p q := by
   obtain ⟨place, _, q, marks, h⟩ := h
   have first : Calm p q := by
     rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩

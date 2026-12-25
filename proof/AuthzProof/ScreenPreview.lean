@@ -7,6 +7,16 @@ set_option linter.unusedSimpArgs false
 namespace AuthzProof.Enforcement
 open Grants Gives
 
+/-- What a request says about a target the caller may not see: the same as if its name led nowhere (§4.3). -/
+def Absent (c : request.Check) : request.Address := c.hidden.getD c.address
+
+theorem absent (c : request.Check) : request.Check.absent c = .ok (Absent c) := by
+  unfold request.Check.absent Absent
+  cases c.hidden <;> rfl
+
+theorem Absent.plain {c : request.Check} (seen : c.hidden = none) : Absent c = c.address := by
+  simp [Absent, seen]
+
 def ResourceTarget (t : descriptor.Target) : Prop := ∃ path, t = .Resource path
 
 theorem resource_target (t : descriptor.Target) :

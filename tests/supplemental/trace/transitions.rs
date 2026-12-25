@@ -293,7 +293,7 @@ const ENFORCEMENT: Transitions = Transitions {
         ),
         "{check,replace}/{true,false}",
         "settle/{ready,refused}",
-        "hide/{told,kept,passed}",
+        "hide/{passed,partial,PermissionDenied,NotFound}",
     ],
     never: &[
         (

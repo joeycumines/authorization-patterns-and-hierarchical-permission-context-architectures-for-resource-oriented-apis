@@ -37,6 +37,21 @@ theorem PatternParent.shown {p} (h : PlanNames.Shown p) : PlanNames.Shown (Patte
   obtain ⟨segs, each, small⟩ := h
   exact ⟨segs.take _, prefixes _ each, Nat.le_trans (PlanNames.weight_take_le ..) small⟩
 
+/-- A name that the binding placed is not missing. -/
+theorem Located.present {b bytes a} (h : Located b bytes a) : ∀ ps, a ≠ .Missing ps := by
+  rintro ps rfl
+  unfold Located at h
+  split at h
+  · cases h
+  split at h
+  · split at h
+    · unfold RootParent at h; split at h <;> cases h
+    · cases h
+  split at h
+  · obtain ⟨n,_,concrete⟩ := h
+    unfold PlanPlaces.Concrete at concrete; split at concrete <;> cases concrete
+  · obtain ⟨_,_,⟨_,_,_,_,bad⟩ | ⟨bad,_⟩⟩ := h <;> cases bad
+
 theorem Concrete.real {ps n a} (hn : Canonical n) (h : Concrete ps n a) : Real a := by
   unfold Concrete at h
   split at h <;> subst a
@@ -177,6 +192,21 @@ theorem Projected.unique {patterns source x y}
     obtain ⟨q,rfl,eq'⟩ := hy
     exact congrArg request.Address.Missing (Slice.val_inj (eq.trans eq'.symm))
   | Unknown | Unbound => exact hx.trans hy.symm
+
+/-- A parent is missing only where the name is. -/
+theorem Targeted.missing {b source ps} (h : Targeted b source (.Missing ps)) : ∃ ranges, source = .Missing ranges := by
+  unfold Targeted at h
+  split at h
+  · cases h
+  · obtain ⟨_,_,h⟩ := h
+    cases source <;> dsimp only [Projected] at h
+    case Concrete =>
+      obtain ⟨_,_,_,h⟩ := h
+      unfold PlanPlaces.Concrete at h; split at h <;> cases h
+    case Wildcard => split at h <;> cases h
+    case Missing ranges => exact ⟨ranges,rfl⟩
+    all_goals cases h
+  all_goals exact ⟨ps,h.symm⟩
 
 theorem Targeted.unique {b source x y} (hx : Targeted b source x) (hy : Targeted b source y) :
     x = y := by

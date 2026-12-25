@@ -124,12 +124,13 @@ private theorem pattern_copy (p : domain.Pattern) :
 /-- The service root as a pattern, fixed at depth zero. -/
 def RootRegion : domain.Pattern := ⟨alloc.vec.Vec.new _⟩
 
-/-- A malformed supplied parent cannot fall back to the service root. -/
+/-- A malformed supplied parent cannot fall back to the service root. A parent whose name led where the caller may not see
+    bounds the items as it would if the name had led nowhere. -/
 def BatchRegion (m : descriptor.Method) (plan : request.Plan) (region : Option domain.Pattern) : Prop :=
   match plan.parent with
   | none => Pick (RootItems m) (· = some RootRegion) (· = none) region
   | some c =>
-    match c.address with
+    match Absent c with
     | .Concrete n => ∃ p, p.atoms.val = n.segments.val.map .Literal ∧ region = some p
     | .Wildcard p => region = some p
     | _ => region = none
@@ -143,12 +144,13 @@ theorem batch_region (m : descriptor.Method) (plan : request.Plan) :
     cases b <;> simp only [run, bind_ok, Bool.false_eq_true, ite_false, ite_true] <;>
       exact (ret rfl).same (by intro; simp [Pick, RootRegion, ← spec])
   | some c =>
-    cases addr : c.address <;> simp only [addr]
+    simp only [absent, bind_ok]
+    cases Absent c
     case Concrete n =>
       obtain ⟨p, _, run, rfl, only⟩ := exactly n
       simp only [run, bind_ok]
       exact (ret rfl).same (by intro o; simp [only])
-    case Wildcard p => rw [pattern_copy, bind_ok]; exact ret rfl
+    case Wildcard p => simp only [pattern_copy, bind_ok]; exact ret rfl
     all_goals exact ret rfl
 
 #print axioms batch_region

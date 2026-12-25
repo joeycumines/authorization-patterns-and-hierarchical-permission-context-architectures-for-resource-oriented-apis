@@ -101,6 +101,12 @@ theorem Marked.unique {r a b : request.Row} (h : Marked r a) (k : Marked r b) : 
   obtain ⟨h, u⟩ := h; obtain ⟨k, v⟩ := k
   cases a; cases b; simp_all
 
+theorem Undeclared.unique {i} {r a b : request.Row} (h : Undeclared i r a) (k : Undeclared i r b) : a = b := by
+  obtain ⟨f, at_, h, u⟩ := h; obtain ⟨g, at', k, v⟩ := k
+  cases at_.symm.trans at'
+  have := Slice.val_inj (h.trans k.symm)
+  cases a; cases b; simp_all
+
 theorem Recognized.unique {s c n p q} (h : Recognized s c n p) (k : Recognized s c n q) : p ↔ q := by
   unfold Recognized at h k
   split at h

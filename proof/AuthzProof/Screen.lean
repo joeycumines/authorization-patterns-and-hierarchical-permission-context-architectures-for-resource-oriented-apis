@@ -21,16 +21,6 @@ theorem boundaries_for (s : server.Server) :
   unfold Boundaries server.Server.boundaries
   cases s.store.projection <;> rfl
 
-/-- What a request says about a target the caller may not see: the same as if its name led nowhere (§4.3). -/
-def Absent (c : request.Check) : request.Address := c.hidden.getD c.address
-
-theorem absent (c : request.Check) : request.Check.absent c = .ok (Absent c) := by
-  unfold request.Check.absent Absent
-  cases c.hidden <;> rfl
-
-theorem Absent.plain {c : request.Check} (seen : c.hidden = none) : Absent c = c.address := by
-  simp [Absent, seen]
-
 def AddressBlocked (s : server.Server) (m : descriptor.Method) (a : server.Authority)
     (item : Bool) (c : request.Check) : Prop :=
   let k := c.permission.key

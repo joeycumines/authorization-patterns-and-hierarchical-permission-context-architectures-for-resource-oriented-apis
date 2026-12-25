@@ -407,7 +407,7 @@ fn api_over(
 }
 
 /// The same, over the complete `MethodOptions` of its RPC.
-fn api_with_options(
+pub fn api_with_options(
     widget: Vec<u8>,
     rpc: &str,
     options: &[u8],
@@ -427,15 +427,7 @@ fn api_with_options(
         &extras,
     );
     let options = if output == ".google.longrunning.Operation" {
-        service_imported(
-            DOMAIN,
-            &[(
-                "google.longrunning.Operations/GetOperation",
-                None,
-                false,
-                true,
-            )],
-        )
+        operation_options()
     } else {
         service_options(DOMAIN, true)
     };
@@ -444,39 +436,7 @@ fn api_with_options(
     parts.extend(messages.iter().map(|message| rec(4, message)));
     parts.push(rec(6, &service));
     let mut files = base_files();
-    files.push(proto3_file(
-        "google/longrunning/operations.proto",
-        "google.longrunning",
-        &["google/protobuf/descriptor.proto"],
-        &[
-            rec(4, &message_def("Operation", &[], &[])),
-            rec(4, &message_def("GetOperationRequest", &[], &[])),
-            rec(4, &message_def("OperationInfo", &[], &[])),
-            rec(
-                7,
-                &extension_def(
-                    "operation_info",
-                    "google.protobuf.MethodOptions",
-                    1049,
-                    ".google.longrunning.OperationInfo",
-                ),
-            ),
-            rec(
-                6,
-                &service_def(
-                    "Operations",
-                    &[],
-                    &[rpc_def(
-                        "GetOperation",
-                        ".google.longrunning.GetOperationRequest",
-                        ".google.longrunning.Operation",
-                        &[],
-                        &[],
-                    )],
-                ),
-            ),
-        ],
-    ));
+    files.push(operations_proto());
     files.push(proto3_file(
         "google/protobuf/field_mask.proto",
         "google.protobuf",

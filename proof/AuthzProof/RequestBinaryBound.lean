@@ -1227,6 +1227,26 @@ private theorem row_put_spec (self : request.Row) (idx : Std.Usize)
       · exact hval
     · exact hok1 n m hrow f hmem
 
+/-- Counting a field as written holds no more and refers to no more. -/
+private theorem row_written_spec (self : request.Row) (idx : Std.Usize) (hidx : idx.val < self.fields.val.length) :
+    ∃ row', (do
+        let (f, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Field) self.fields idx
+        let v := back { f with populated := true }
+        Result.ok ((core.result.Result.Ok () : core.result.Result Unit wire.DecodeError),
+          (⟨v, true⟩ : request.Row))) = .ok (.Ok (), row') ∧
+      rowWeight row' ≤ rowWeight self ∧
+      ∀ n m, RowOk n m self → RowOk n m row' := by
+  simp only [vec_index_mut_eq _ _ hidx, bind_ok]
+  refine ⟨_, rfl, ?_, ?_⟩
+  · exact rowWeight_set_field_le_add self idx { self.fields.val[idx.val]'hidx with populated := true } hidx 0
+      (by unfold fieldWeight; simp)
+  · intro n m h f hf
+    simp only [Slice.set_val] at hf
+    rcases mem_list_set hf with rfl | hmem
+    · intro v hv
+      exact h (self.fields.val[idx.val]'hidx) (List.getElem_mem hidx) v hv
+    · exact h f hmem
+
 private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schema.Schema) [NameTables.Indexed schema]
     (col : descriptor.schema.Column) (n : Std.U64) (lim : Std.Usize)
     (hcap : rowWeight self + 3 < UScalarTy.Usize.size) :
@@ -1257,20 +1277,19 @@ private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schem
         exact ⟨.Err e, s2, by simp only [bind_ok, from_residual_eq], by omega,
           fun nr m h => hok2 nr m (hok1 nr m h)⟩
       | Ok okb =>
+        have hidx2 : idx.val < s2.fields.val.length := by
+          unfold request.binary.Row.count at hcnt
+          simp only [vec_index_mut_eq _ _ hidx, bind_ok] at hcnt
+          split at hcnt
+          · cases hcnt
+          · obtain ⟨_, _, hcnt⟩ := bind_ok_iff.mp hcnt
+            cases hcnt; simp [hidx]
         cases okb with
         | false =>
-          refine ⟨.Ok (), { s2 with unknown := true }, rfl, ?_, ?_⟩
-          · change rowWeight s2 ≤ rowWeight self + 3; omega
-          · intro nr m h; exact hok2 nr m (hok1 nr m h)
+          obtain ⟨s3, hmark, hw3, hok3⟩ := row_written_spec s2 idx hidx2
+          exact ⟨.Ok (), s3, by simpa only [bind_ok, Bool.false_eq_true, ite_false] using hmark, by omega,
+            fun nr m h => hok3 nr m (hok2 nr m (hok1 nr m h))⟩
         | true =>
-          have hidx2 : idx.val < s2.fields.val.length := by
-            have := congrArg (fun x => x.fields.val.length) (show s2 = s2 from rfl)
-            unfold request.binary.Row.count at hcnt
-            simp only [vec_index_mut_eq _ _ hidx, bind_ok] at hcnt
-            split at hcnt
-            · cases hcnt
-            · obtain ⟨_, _, hcnt⟩ := bind_ok_iff.mp hcnt
-              cases hcnt; simp [hidx]
           obtain ⟨s3, hput, hw3, hok3⟩ := row_put_spec s2 idx col (.Word val) hidx2 (by omega)
           exact ⟨.Ok (), s3, by simp [hput], by omega,
             fun nr m h => hok3 nr m (hok2 nr m (hok1 nr m h)) trivial⟩
@@ -1283,8 +1302,9 @@ private theorem row_numeric_spec (self : request.Row) (schema : descriptor.schem
     | Ok okb =>
       cases okb with
       | false =>
-        refine ⟨.Ok (), { s1 with unknown := true }, rfl, ?_, hok1⟩
-        change rowWeight s1 ≤ rowWeight self + 3; omega
+        obtain ⟨s2, hmark, hw2, hok2⟩ := row_written_spec s1 idx hidx
+        exact ⟨.Ok (), s2, by simpa only [bind_ok, Bool.false_eq_true, ite_false] using hmark, by omega,
+          fun nr m h => hok2 nr m (hok1 nr m h)⟩
       | true =>
         obtain ⟨s2, hput, hw2, hok2⟩ := row_put_spec s1 idx col (.Word val) hidx (by omega)
         exact ⟨.Ok (), s2, by simp [hput], by omega,

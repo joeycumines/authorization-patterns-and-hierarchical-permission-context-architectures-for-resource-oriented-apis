@@ -81,10 +81,10 @@ def denial : server.Status :=
     t%"widgets.example", ⟨[], by decide⟩⟩
 def check : request.Check :=
   ⟨⟨permission,t%"widgets.example/Widget",t%"get",.Read,false⟩, .Resource t%"name",
-    permission,t%"companies/A/teams/B/widgets/w1",false,.Concrete child,none⟩
+    permission,t%"companies/A/teams/B/widgets/w1",false,false,.Concrete child,none⟩
 def plan : request.Plan :=
   ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),
-    none,false,false,false,false⟩
+    false,none,false,false,false,false⟩
 def task : server.flow.Task :=
   ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, .CheckOnly, ⟨[],by decide⟩⟩
 def gate : server.flow.Step :=

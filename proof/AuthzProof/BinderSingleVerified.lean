@@ -110,7 +110,7 @@ theorem single_verified_input {c : descriptor.Catalog} (live : Resident c)
     · rename_i a r _ first
       obtain ⟨check, made, eq⟩ := selected
       have present : r ∈ d.requirements.val := List.mem_of_head? first
-      exact (safe r present a.binding check made).name n (Option.some.inj (eq.symm.trans saved))
+      exact (safe r present a.binding check made).name n (Option.some.inj ((congrArg Prod.fst eq).symm.trans saved))
     · rw [selected] at saved
       cases saved
 
@@ -181,7 +181,7 @@ private def listCatalog : descriptor.Catalog :=
 
 private def expectedValidation : request.Plan :=
   let check : request.Check :=
-    ⟨listPermission, .Root, pb%"widgets.list", pb%"", false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩, none⟩
+    ⟨listPermission, .Root, pb%"widgets.list", pb%"", false, false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩, none⟩
   { operation := ⟨[check], by change 1 < UScalarTy.Usize.size; decide⟩
     items := ⟨[], by decide⟩
     chosen_id := pb%""
@@ -189,6 +189,7 @@ private def expectedValidation : request.Plan :=
     batch_mask := none
     blank := none
     target := none
+    hidden := false
     parent := none
     «partial» := false
     allow_missing := false

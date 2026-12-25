@@ -156,8 +156,20 @@ struct Need {
     disclose: bool,
     // This is the row the request addresses.
     addressed: bool,
-    // The row decides nothing. It only explains a refusal.
-    witness: bool,
+    role: Role,
+}
+
+/// What a row that fails means for the call (§4.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// The caller named the row openly. The call is refused.
+    Known,
+    /// The caller may not see that its name led here. The call goes on as if
+    /// the name were unknown.
+    Hidden,
+    /// An unknown name in place of a hidden one would need this row, so the
+    /// row tells only what a refusal says.
+    Witness,
 }
 
 #[derive(PartialEq, Eq)]
@@ -503,8 +515,9 @@ impl Pending {
             self.observe_requirement(&row, i, absent);
             i += 1;
         }
+        // No requirement needed this row, so none keeps its absence.
         if absent && count == 0 && !self.upsert(None) {
-            self.lose(None, true);
+            self.lack(None, true);
         }
         Ok(())
     }
@@ -514,7 +527,10 @@ impl Pending {
         if passes(self, &need.key, row) {
             return;
         }
-        if absent && self.may_lose(need) {
+        if need.role == Role::Hidden {
+            let (item, addressed) = (need.item, need.addressed);
+            self.lose(item, addressed);
+        } else if absent && self.may_lose(need) {
             self.lose_need(i);
         } else {
             self.deny_need(i);
@@ -524,14 +540,12 @@ impl Pending {
     /// Whether an absence is what the caller learns, not a denial. An upsert
     /// creates the row instead.
     fn may_lose(&self, need: &Need) -> bool {
-        need.disclose && (need.witness || !self.upsert(need.item))
+        need.disclose && !self.upsert(need.item)
     }
 
     fn lose_need(&mut self, i: usize) {
         let need = &self.tasks[self.cursor].needs[i];
-        if need.witness {
-            return;
-        }
+        let witness = need.role == Role::Witness;
         let independent = is_independent(need);
         let item = need.item;
         let addressed = need.addressed;
@@ -539,7 +553,9 @@ impl Pending {
         let order = need.order;
         let denial = need.denial.clone();
         self.explain_if(independent, item, group, order, &denial);
-        self.lose(item, addressed);
+        if !witness {
+            self.lose(item, addressed);
+        }
     }
 
     fn deny_need(&mut self, i: usize) {
@@ -547,7 +563,7 @@ impl Pending {
         let item = need.item;
         let group = need.group;
         let order = need.order;
-        let witness = need.witness;
+        let witness = need.role == Role::Witness;
         let denial = need.denial.clone();
         self.explain(item, group, order, &denial);
         if witness {
@@ -568,6 +584,9 @@ impl Pending {
             return Err(Status::fault(&self.domain));
         }
         let need = &task.needs[0];
+        if need.role == Role::Hidden {
+            return self.resolve_hidden(rows);
+        }
         let item = need.item;
         let addressed = need.addressed;
         let order = need.order;
@@ -616,12 +635,45 @@ impl Pending {
             self.refuse(item);
             return Ok(());
         }
-        if fills {
-            if self.effects.len() != 1 || self.batch_denial.is_some() {
-                return Err(Status::fault(&self.domain));
-            }
-            self.effects[0] = Effect::Read(row.name.clone());
+        if fills { self.fill(&row.name) } else { Ok(()) }
+    }
+
+    /// The same for a wildcard under a hidden name. Unless one row passes, the
+    /// name counts as unknown.
+    fn resolve_hidden(&mut self, rows: &[Observation]) -> Result<(), Status> {
+        let task = &self.tasks[self.cursor];
+        let Obligation::Resolve { key, candidates } = &task.work else {
+            return Err(Status::fault(&self.domain));
+        };
+        let item = task.needs[0].item;
+        let addressed = task.needs[0].addressed;
+        let fills = task.release == Release::ResolveRead;
+        if !are_candidates(rows, candidates, &self.revision) {
+            return Err(Status::fault(&self.domain));
         }
+        if rows.len() > 1 {
+            let alert = Alert::non_unique(key, Name::root());
+            self.alerts.push(alert);
+            self.lose(item, addressed);
+            return Ok(());
+        }
+        if rows.is_empty() || !passes(self, key, &rows[0]) {
+            self.lose(item, addressed);
+            return Ok(());
+        }
+        if fills {
+            self.fill(&rows[0].name)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The one resource that a wildcard read returns.
+    fn fill(&mut self, name: &Name) -> Result<(), Status> {
+        if self.effects.len() != 1 || self.batch_denial.is_some() {
+            return Err(Status::fault(&self.domain));
+        }
+        self.effects[0] = Effect::Read(name.clone());
         Ok(())
     }
 
@@ -639,7 +691,9 @@ impl Pending {
         let mut i = 0;
         while i < count {
             let need = &self.tasks[index].needs[i];
-            if same_item(need.item, item) && need.group == INDEPENDENT {
+            // A denial under a hidden name is never what a refusal says.
+            let explains = need.group == INDEPENDENT && need.role != Role::Hidden;
+            if explains && same_item(need.item, item) {
                 let order = need.order;
                 let denial = need.denial.clone();
                 self.explain(item, INDEPENDENT, order, &denial);
@@ -736,19 +790,23 @@ impl Pending {
     fn lose(&mut self, item: Option<usize>, addressed: bool) {
         if addressed && self.is_undisclosed(item) {
             self.refuse(item);
-            return;
+        } else {
+            self.lack(item, addressed);
         }
+    }
+
+    /// The caller may learn that a row is absent.
+    fn lack(&mut self, item: Option<usize>, addressed: bool) {
         self.mark_absent(item);
         if let Some(index) = item {
             record_item(&mut self.statuses, index, Status::not_found(&self.domain));
             return;
         }
-        if addressed
-            && self.kind == ReadKind::Delete
-            && self.allow_missing
-            && self.effects.len() == 1
-        {
-            self.effects[0] = Effect::NoChange;
+        if addressed && self.kind == ReadKind::Delete && self.allow_missing {
+            // The call has no effect yet while its checks are scheduled.
+            if self.effects.len() == 1 {
+                self.effects[0] = Effect::NoChange;
+            }
             return;
         }
         self.missing = true;
@@ -1267,7 +1325,8 @@ impl Pending {
         {
             return Err(status);
         }
-        state.schedule_checks(server, auth, method, &plan.target, &plan.operation, None)?;
+        let (target, checks) = (&plan.target, &plan.operation);
+        state.schedule_checks(server, auth, method, target, plan.hidden, checks, None)?;
         state.aim(server, auth, method, &plan)?;
         state.plan = Some(plan);
         state.launch(server, auth)
@@ -1281,18 +1340,15 @@ impl Pending {
         method: &Method,
         plan: &Plan,
     ) -> Result<(), Status> {
-        if is_missing(&plan.target) {
-            self.missing = !(self.allow_missing && self.kind == ReadKind::Delete);
-            self.effects.push(Effect::NoChange);
-            return Ok(());
-        }
-        if super::has_missing(&plan.operation) {
-            self.missing = true;
-            self.effects.push(Effect::NoChange);
-            return Ok(());
-        }
         if super::is_batch(method, plan) {
+            self.missing = self.verdict.is_absent();
             self.batch(server, auth, method, plan);
+            return Ok(());
+        }
+        if self.verdict.is_absent() {
+            let spares = self.allow_missing && self.kind == ReadKind::Delete;
+            self.missing = self.missing || !spares || misses_another(method, &plan.operation);
+            self.effects.push(Effect::NoChange);
             return Ok(());
         }
         self.singular(server, method, plan)
@@ -1320,10 +1376,15 @@ impl Pending {
         auth: &Authority,
         method: &Method,
         target: &Option<Address>,
+        hidden: bool,
         checks: &[Check],
         item: Option<usize>,
     ) -> Result<(), Status> {
-        let place = addressed_row(target, method, checks);
+        let place = if hidden {
+            None
+        } else {
+            addressed_row(target, method, checks)
+        };
         if is_missing(target) || super::has_missing(checks) {
             self.mark_absent(item);
         }
@@ -1347,22 +1408,50 @@ impl Pending {
     ) -> Result<(), Status> {
         let check = &checks[order];
         let addressed = addressed_field(method, check);
-        self.explain_absence(server, auth, check, addressed, item, order);
-        match super::method_check_preview(method, check, &check.address, &auth.rules, self.errors) {
-            Preview::Allowed => return Ok(()),
-            Preview::Pending => {
-                return self.schedule_check(server, auth, method, checks, place, item, order);
+        self.explain_absence(server, auth, check, addressed, place, item, order);
+        let preview =
+            super::method_check_preview(method, check, &check.address, &auth.rules, self.errors);
+        if check.hidden.is_some() {
+            if !self.pursue(server, auth, method, checks, preview, item, order) {
+                self.lose(item, addressed);
             }
-            Preview::Refuse => {}
-        }
-        // Only a hidden target can still be refused outright.
-        if check.hidden.is_none() {
             return Ok(());
         }
-        let status = super::check_denial(&self.domain, check);
-        self.explain(item, denied_group(check, addressed), order, &status);
-        self.refuse(item);
-        Ok(())
+        match preview {
+            Preview::Pending => {
+                self.schedule_check(server, auth, method, checks, place, item, order)
+            }
+            // What is refused before any lookup was reported before this.
+            Preview::Allowed | Preview::Refuse => Ok(()),
+        }
+    }
+
+    /// Whether a requirement on a hidden target can still hold. If it cannot,
+    /// the name counts as unknown (§4.3).
+    fn pursue(
+        &mut self,
+        server: &Server,
+        auth: &Authority,
+        method: &Method,
+        checks: &[Check],
+        preview: Preview,
+        item: Option<usize>,
+        order: usize,
+    ) -> bool {
+        let check = &checks[order];
+        if super::is_withheld(method, check, &check.address, server.boundaries()) {
+            return false;
+        }
+        match preview {
+            Preview::Allowed => true,
+            Preview::Refuse => false,
+            Preview::Pending => {
+                match self.schedule_check(server, auth, method, checks, &None, item, order) {
+                    Ok(()) => true,
+                    Err(_) => false,
+                }
+            }
+        }
     }
 
     /// What the request would say if the supplied name led nowhere. A name
@@ -1373,6 +1462,7 @@ impl Pending {
         auth: &Authority,
         check: &Check,
         addressed: bool,
+        place: &Option<Name>,
         item: Option<usize>,
         order: usize,
     ) {
@@ -1391,44 +1481,19 @@ impl Pending {
                     self.conceal(item);
                 }
             }
-            Address::Concrete(parent) if moved(check) => {
-                self.witness(server, auth, check, parent, group, item, order, status)
+            // The name hides which parent its target has. The parent it was
+            // written under decides what a refusal says.
+            Address::Concrete(parent) if check.hidden.is_some() => {
+                let key = &check.permission.key;
+                if let Preview::Pending = policy::preview(&auth.rules, key, parent, self.errors) {
+                    let role = Role::Witness;
+                    self.schedule_row(
+                        server, auth, check, parent, addressed, place, item, order, role,
+                    );
+                }
             }
             _ => {}
         }
-    }
-
-    /// The name hides which parent its target has. The parent it was written
-    /// under decides what a refusal says.
-    fn witness(
-        &mut self,
-        server: &Server,
-        auth: &Authority,
-        check: &Check,
-        parent: &Name,
-        group: u8,
-        item: Option<usize>,
-        order: usize,
-        denial: Status,
-    ) {
-        let key = &check.permission.key;
-        if !matches!(
-            policy::preview(&auth.rules, key, parent, self.errors),
-            Preview::Pending
-        ) {
-            return;
-        }
-        let need = Need {
-            key: key.clone(),
-            denial,
-            item,
-            group,
-            order,
-            disclose: server.may_report_missing(&auth.rules, parent),
-            addressed: false,
-            witness: true,
-        };
-        self.read_row(auth, parent, need);
     }
 
     fn read_row(&mut self, auth: &Authority, name: &Name, need: Need) {
@@ -1456,7 +1521,13 @@ impl Pending {
         let key = &check.permission.key;
         match &check.address {
             Address::Concrete(name) => {
-                self.schedule_row(server, auth, check, name, addressed, place, item, order);
+                if is_unsupported(server, auth, check, name) {
+                    return Err(status);
+                }
+                let role = named_role(check);
+                self.schedule_row(
+                    server, auth, check, name, addressed, place, item, order, role,
+                );
                 Ok(())
             }
             Address::Wildcard(pattern) if check.target.is_resource() => {
@@ -1470,7 +1541,7 @@ impl Pending {
                     order,
                     disclose: server.may_disclose_zero(auth, check, &ranges),
                     addressed,
-                    witness: false,
+                    role: named_role(check),
                 };
                 let primary = primary_denial(&self.domain, method, checks);
                 let release = wildcard_release(method, item, is_acted_on(method, check, checks));
@@ -1499,20 +1570,16 @@ impl Pending {
         place: &Option<Name>,
         item: Option<usize>,
         order: usize,
+        role: Role,
     ) {
         let status = super::check_denial(&self.domain, check);
-        if is_unsupported(server, auth, check, name) {
-            self.explain(item, denied_group(check, addressed), order, &status);
-            self.refuse(item);
-            return;
-        }
-        let disclose = discloses_absence(server, auth, check, name);
-        let group = denied_group(check, addressed);
+        let disclose = server.may_report_missing(&auth.rules, name);
+        let group = denied_group(check, addressed, role);
         let shared = group == INDEPENDENT && is_place(place, name);
-        let known = check.hidden.is_none();
-        let kept = known && group == MATCHED && !disclose;
+        let open = role != Role::Hidden;
+        let kept = open && group == MATCHED && !disclose;
         self.explain_if(kept, item, UNDISCLOSED, order, &status);
-        let doubled = known && shared;
+        let doubled = open && shared;
         self.explain_if(doubled, item, INDEPENDENT, order, &status);
         let need = Need {
             key: check.permission.key.clone(),
@@ -1522,7 +1589,7 @@ impl Pending {
             order,
             disclose,
             addressed: group == MATCHED || shared,
-            witness: false,
+            role,
         };
         self.read_row(auth, name, need);
     }
@@ -1535,7 +1602,7 @@ impl Pending {
         primary: Status,
         release: Release,
     ) {
-        let kept = need.addressed && !need.disclose;
+        let kept = need.addressed && !need.disclose && need.role == Role::Known;
         self.explain_if(kept, need.item, UNDISCLOSED, need.order, &need.denial);
         let work = Obligation::Resolve {
             key: need.key.clone(),
@@ -1804,6 +1871,7 @@ impl Pending {
                     auth,
                     method,
                     &plan.items[index].address,
+                    plan.items[index].hidden,
                     &plan.items[index].checks,
                     Some(index),
                 )
@@ -1921,7 +1989,7 @@ impl Pending {
             return false;
         }
         for need in task.needs.iter() {
-            if !self.is_settled(need) {
+            if !self.is_settled(task, need) {
                 return false;
             }
         }
@@ -1929,11 +1997,11 @@ impl Pending {
     }
 
     /// Whether an item is denied already, for a cause that comes before this.
-    fn is_settled(&self, need: &Need) -> bool {
+    fn is_settled(&self, task: &Task, need: &Need) -> bool {
         let Some(i) = need.item else {
             return false;
         };
-        is_denial(&self.statuses[i]) && !self.verdicts[i].yields_to(need.group, need.order)
+        is_denial(&self.statuses[i]) && !explains_better(&self.verdicts[i], task, need)
     }
 
     fn awaiting_policy(&self) -> bool {
@@ -2010,8 +2078,11 @@ impl Pending {
         absent && concealed
     }
 
+    /// A missing resource is reported before anything that is wrong with the
+    /// request. An atomic batch has one answer, so the order of its items must
+    /// not decide which of the two it is.
     fn validate(&self) -> Result<(), Status> {
-        if self.missing {
+        if self.missing || (!self.partial && lacks_item(&self.statuses)) {
             return Err(Status::not_found(&self.domain));
         }
         if self.partial {
@@ -2058,21 +2129,23 @@ fn addressed_field(method: &Method, check: &Check) -> bool {
 
 /// Where a failure at the target itself belongs. A derived parent is not the
 /// addressed row, so its failure says nothing about that row.
-fn denied_group(check: &Check, addressed: bool) -> u8 {
+fn denied_group(check: &Check, addressed: bool, role: Role) -> u8 {
     if !addressed {
         return INDEPENDENT;
     }
-    if !matches!(check.target, Target::ParentOf(_)) {
-        return MATCHED;
+    if role != Role::Hidden && matches!(check.target, Target::ParentOf(_)) {
+        return UNDISCLOSED;
     }
-    if moved(check) { MATCHED } else { UNDISCLOSED }
+    MATCHED
 }
 
-fn discloses_absence(server: &Server, auth: &Authority, check: &Check, name: &Name) -> bool {
-    if let Address::Missing(ranges) = check.absent() {
-        return server.may_disclose_zero(auth, check, ranges);
+/// How the caller named the target of a check.
+fn named_role(check: &Check) -> Role {
+    if check.hidden.is_some() {
+        Role::Hidden
+    } else {
+        Role::Known
     }
-    server.may_report_missing(&auth.rules, name)
 }
 
 fn is_place(place: &Option<Name>, name: &Name) -> bool {
@@ -2098,15 +2171,18 @@ fn is_unsupported(server: &Server, auth: &Authority, check: &Check, name: &Name)
         )
 }
 
-/// Whether a hidden target has another parent than the name it was given.
-fn moved(check: &Check) -> bool {
-    match (&check.address, &check.hidden) {
-        (Address::Concrete(found), Some(Address::Concrete(written))) => *found != *written,
-        _ => false,
+/// Whether a requirement is on an unknown name in another field than the one
+/// the method addresses.
+fn misses_another(method: &Method, checks: &[Check]) -> bool {
+    for check in checks {
+        if check.missing && !addressed_field(method, check) {
+            return true;
+        }
     }
+    false
 }
 
-/// The row the request is about, if the call names one.
+/// The row the request is about, if the call names one openly.
 fn addressed_row(target: &Option<Address>, method: &Method, checks: &[Check]) -> Option<Name> {
     match target {
         Some(Address::Concrete(name)) => return Some(name.clone()),
@@ -2116,7 +2192,7 @@ fn addressed_row(target: &Option<Address>, method: &Method, checks: &[Check]) ->
     for check in checks {
         if addressed_field(method, check) && !matches!(check.target, Target::ParentOf(_)) {
             return match &check.address {
-                Address::Concrete(name) => Some(name.clone()),
+                Address::Concrete(name) if check.hidden.is_none() => Some(name.clone()),
                 _ => None,
             };
         }
@@ -2150,11 +2226,20 @@ fn serves_operation(task: &Task) -> bool {
 /// Whether a denial found here could be the one to report.
 fn improves(verdict: &Verdict, task: &Task) -> bool {
     for need in task.needs.iter() {
-        if need.item.is_none() && verdict.yields_to(need.group, need.order) {
+        if need.item.is_none() && explains_better(verdict, task, need) {
             return true;
         }
     }
     false
+}
+
+/// A search through the addressed field finds more than its own failure: a
+/// requirement on another field may name the same row.
+fn explains_better(verdict: &Verdict, task: &Task, need: &Need) -> bool {
+    if need.addressed && matches!(task.work, Obligation::Resolve { .. }) {
+        return verdict.yields_to(INDEPENDENT, 0);
+    }
+    verdict.yields_to(need.group, need.order)
 }
 
 fn is_missing(target: &Option<Address>) -> bool {
@@ -2224,6 +2309,15 @@ fn first_failure(statuses: &[Option<Status>]) -> Result<(), Status> {
         i += 1;
     }
     Ok(())
+}
+
+fn lacks_item(statuses: &[Option<Status>]) -> bool {
+    for status in statuses {
+        if matches!(status, Some(s) if s.code() == Code::NotFound) {
+            return true;
+        }
+    }
+    false
 }
 
 fn every_item_failed(statuses: &[Option<Status>]) -> bool {

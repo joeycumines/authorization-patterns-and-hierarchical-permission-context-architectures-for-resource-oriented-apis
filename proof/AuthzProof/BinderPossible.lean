@@ -228,9 +228,9 @@ theorem IdsChecked.unique {c ty old a b} (h : IdsChecked c ty old a) (k : IdsChe
 
 private abbrev Fields := request.Plan → (alloc.vec.Vec request.Check) × (alloc.vec.Vec request.Item) × Str ×
   (alloc.vec.Vec request.WriteSelection) × (Option (alloc.vec.Vec Str)) × (Option request.Item) × (Option request.Address) ×
-  (Option request.Check) × Bool × Bool × Bool × Bool
+  Bool × (Option request.Check) × Bool × Bool × Bool × Bool
 
-private abbrev fields : Fields := fun p => (p.operation,p.items,p.chosen_id,p.writes,p.batch_mask,p.blank,p.target,p.parent,
+private abbrev fields : Fields := fun p => (p.operation,p.items,p.chosen_id,p.writes,p.batch_mask,p.blank,p.target,p.hidden,p.parent,
   p.partial,p.allow_missing,p.validate_only,p.invalid)
 
 /-- The items before `i` are checked, and the rest are as they were bound. -/

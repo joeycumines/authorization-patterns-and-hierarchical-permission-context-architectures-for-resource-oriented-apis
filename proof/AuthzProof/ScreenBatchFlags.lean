@@ -41,19 +41,17 @@ theorem is_malformed (plan : request.Plan) :
   rename_i a
   cases a <;> simp
 
-def AddressMissing (addr : request.Address) : Prop :=
-  ∃ ranges, addr = .Missing ranges
-
+/-- A supplied name led nowhere. Its parent can still be known. -/
 def HasMissing (cs : List request.Check) : Prop :=
-  ∃ c ∈ cs, AddressMissing c.address
+  ∃ c ∈ cs, c.missing = true
 
 theorem has_missing (cs : Slice request.Check) :
     Tests (server.has_missing cs) (HasMissing cs.val) := by
   unfold server.has_missing server.has_missing_loop HasMissing
   rw [into_iter_eq_ok, bind_ok]
-  refine Scan.any server.has_missing_loop.body (fun c => AddressMissing c.address) rfl ?_ cs.val
+  refine Scan.any server.has_missing_loop.body (fun c => c.missing = true) rfl ?_ cs.val
   intro c rest
-  cases addr : c.address <;> simp [server.has_missing_loop.body, AddressMissing, addr]
+  cases missing : c.missing <;> simp [server.has_missing_loop.body, missing]
 
 def CheckUnbound (c : request.Check) : Prop := c.address = .Unbound
 

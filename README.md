@@ -74,9 +74,9 @@ Only `Ready` says what the handler may do, in the transaction that read the
 rows. Everything else is an error with the AIP status to send back.
 
 The handler must read the same fields in the request as the crate does. One case
-needs care: a proto2 or closed enum with a number it does not declare. Protobuf
-calls that field unset, and so does the crate, but prost and protobuf-go keep the
-number. If such a field has a guard, reject the number in the handler.
+needs care: a closed enum with a number it does not declare. Protobuf calls that
+field unset, but prost and protobuf-go keep the number. So the crate runs the
+field's guard, as for any written field, and otherwise treats it as unset.
 
 `Catalog::capability_diff` compares the old and new descriptors and lists what
 each role gains and loses. Run it in CI, so that adding `ListWidgets` shows who

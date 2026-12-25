@@ -27,10 +27,10 @@ def RequirementFor (resolve : NameRead) (active : ActiveRequirement) (m : reques
   fun r => OperationAdds (active r) (DirectCheck resolve m r.binding r.permission aliases)
 
 def TargetOf (resolve : NameRead) (m : request.Message) (d : descriptor.Method)
-    (aliases : alias.Aliases) (out : Option request.Address) : Prop :=
+    (aliases : alias.Aliases) (out : Option request.Address × Bool) : Prop :=
   match d.address, d.requirements.val.head? with
-  | some a, some r => ∃ c, DirectCheck resolve m a.binding r.permission aliases c ∧ out = some c.address
-  | _, _ => out = none
+  | some a, some r => ∃ c, DirectCheck resolve m a.binding r.permission aliases c ∧ out = (some c.address, c.hidden.isSome)
+  | _, _ => out = (none, false)
 
 def SinglePlan (resolve : NameRead) (active : ActiveRequirement) (d : descriptor.Method) (m : request.Message)
     (aliases : alias.Aliases) (plan : request.Plan) : Prop :=
@@ -42,7 +42,7 @@ def SinglePlan (resolve : NameRead) (active : ActiveRequirement) (d : descriptor
     Pick (allow = true ∧ Standard d .Update) (Reported d checks.val) (· = checks.val) reported.val ∧
     TargetOf resolve m d aliases target ∧
     plan = ⟨reported, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _,
-      none, none, target, none, false, allow, validate, false⟩
+      none, none, target.1, target.2, none, false, allow, validate, false⟩
 
 theorem single_target (resolve : NameRead) (d : descriptor.Method) (m : request.Message) (aliases : alias.Aliases)
     (single : Single d)
@@ -146,7 +146,7 @@ theorem single_plan (d : descriptor.Method) (m : request.Message) (aliases : ali
   obtain ⟨op, _, reporting, rfl, reportRule⟩ := check_tail d allow checks
   obtain ⟨target, _, targetRun, rfl, targetRule⟩ := single_target resolve d m aliases single targetCheck
   let expected : request.Plan :=
-    ⟨op, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _, none, none, target, none, false, allow, validate, false⟩
+    ⟨op, alloc.vec.Vec.new _, Str.ofBytes [], alloc.vec.Vec.new _, none, none, target.1, target.2, none, false, allow, validate, false⟩
   have done : request.bind_message_with_aliases d m aliases = .ok expected := by
     unfold request.bind_message_with_aliases
     unfold InitialChecks at run

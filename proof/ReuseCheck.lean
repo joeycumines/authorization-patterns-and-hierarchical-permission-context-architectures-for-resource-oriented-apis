@@ -53,8 +53,8 @@ def lists (aliases : Slice alias.Alias) : Result Enforced := do
       (← request.Call.protobuf t%"suite.v1.WidgetService/ListWidgets" b%"\x0a\x18companies/A/teams/latest") aliases
 def calls := do return [← lists (to teamB .Readable),← lists gone]
 def plan (address : request.Address) : request.Plan :=
-  ⟨one ⟨Suite.listKey,.Parent t%"parent",t%"widgets.list",latest.path,true,address,none⟩,nil,t%"",nil,none,none,
-    some address,none,false,false,false,false⟩
+  ⟨one ⟨Suite.listKey,.Parent t%"parent",t%"widgets.list",latest.path,true,false,address,none⟩,nil,t%"",nil,none,none,
+    some address,false,none,false,false,false,false⟩
 /-- Every sibling of a missing team is allowed, so its absence may be told. -/
 def callAnswers : List Enforced := [
   .Ok (.Ready ⟨one (.List teamB),nil,nil,some (plan (.Concrete teamB)),nil⟩),

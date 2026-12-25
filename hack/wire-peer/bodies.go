@@ -38,9 +38,6 @@ func (s *schema) body(call, said value) value {
 		}
 		return refused(said, err.Error())
 	}
-	if undeclared(request) {
-		return unstated
-	}
 	for _, write := range plans[0].find("WriteSelection") {
 		if listed := write.arg(2); listed.is("some") {
 			want := populated(written(request, write))
@@ -56,37 +53,6 @@ func (s *schema) body(call, said value) value {
 		}
 	}
 	return ok(unstated)
-}
-
-// undeclared reports a closed enum with a number that it does not declare. Such
-// a field is unset, but the library takes every enum for an open one
-// (protobuf.dev/programming-guides/enum).
-func undeclared(message protoreflect.Message) bool {
-	found := false
-	message.Range(func(field protoreflect.FieldDescriptor, part protoreflect.Value) bool {
-		one := func(field protoreflect.FieldDescriptor, part protoreflect.Value) {
-			if enum := field.Enum(); enum != nil {
-				found = found || enum.IsClosed() && enum.Values().ByNumber(part.Enum()) == nil
-			} else if field.Message() != nil {
-				found = found || undeclared(part.Message())
-			}
-		}
-		switch {
-		case field.IsMap():
-			part.Map().Range(func(_ protoreflect.MapKey, part protoreflect.Value) bool {
-				one(field.MapValue(), part)
-				return !found
-			})
-		case field.IsList():
-			for i := range part.List().Len() {
-				one(field, part.List().Get(i))
-			}
-		default:
-			one(field, part)
-		}
-		return !found
-	})
-	return found
 }
 
 // written is the resource that a write carries, or nil if there is none. Its

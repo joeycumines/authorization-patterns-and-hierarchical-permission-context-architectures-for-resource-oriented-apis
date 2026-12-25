@@ -48,12 +48,12 @@ theorem Judged.frame {p q : Pending} (h : Judged p q) : ResumeFrame p q := by
   have same := h.same
   exact ⟨by rw [same],by rw [same],h.statuses,by rw [same],h.verdicts,by rw [same],by rw [same],by rw [same]⟩
 
-theorem Loses.frame {p item addressed q} (h : Loses p item addressed q) : ResumeFrame p q := by
-  rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
-  · exact (refused_judged ..).frame
-  refine .trans (decided_judged ..).frame (?_ : ResumeFrame (MissNow p item) q)
-  generalize MissNow p item = r at h
-  cases item <;> rcases h with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> exact ⟨rfl,rfl,by simp,by simp,rfl,rfl,rfl,rfl⟩
+theorem Reported.frame {p q : Pending} (h : Reported p q) : ResumeFrame p q := by
+  have same := h.same
+  exact ⟨by rw [same],by rw [same],h.statuses,h.effects,h.verdicts,by rw [same],by rw [same],by rw [same]⟩
+
+theorem Lacks.frame {p item addressed q} (h : Lacks p item addressed q) : ResumeFrame p q := h.reported.frame
+theorem Loses.frame {p item addressed q} (h : Loses p item addressed q) : ResumeFrame p q := h.reported.frame
 
 theorem Resumable.move {p q : Pending} (h : Resumable p) (frame : ResumeFrame p q) :
     Resumable q := by

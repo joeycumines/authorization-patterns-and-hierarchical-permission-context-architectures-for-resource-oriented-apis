@@ -44,7 +44,7 @@ private theorem unbindable_denial (domain key : Str) (cs : List request.Check)
     by_cases unbound : CheckUnbound c
     · obtain ⟨st, _, run, rfl, only⟩ := (inputs c List.mem_cons_self).denial domain
       have addr : c.address = .Unbound := unbound
-      have same : request.Check.mk c.permission c.target c.reported c.supplied c.indirect .Unbound c.hidden = c := by
+      have same : request.Check.mk c.permission c.target c.reported c.supplied c.indirect c.missing .Unbound c.hidden = c := by
         rw [← addr]
       have stop : body ⟨c::cs⟩ = .ok (.done st) := by
         simp [body, server.item_status_loop.body, addr, same, run]

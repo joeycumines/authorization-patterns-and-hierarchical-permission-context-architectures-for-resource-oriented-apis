@@ -7,7 +7,7 @@ use crate::support::{desc::*, *};
 use authz::Name;
 use authz::context::{Profile, Projection};
 use authz::descriptor::Catalog;
-use authz::policy::{ErrorPolicy, Facts, Policy};
+use authz::policy::{ErrorPolicy, Facts, Policy, Selector};
 use authz::server::*;
 use authz::store::Store;
 
@@ -330,7 +330,7 @@ fn refusal(server: &Server, rpc: &str, body: Vec<u8>, aliases: &[Alias]) -> Stat
     }
 }
 
-fn found(supplied: &str, target: &str) -> Alias {
+pub fn found(supplied: &str, target: &str) -> Alias {
     Alias::Resolved {
         supplied: nm(supplied),
         target: nm(target),
@@ -338,7 +338,7 @@ fn found(supplied: &str, target: &str) -> Alias {
     }
 }
 
-fn unknown(supplied: &str) -> Alias {
+pub fn unknown(supplied: &str) -> Alias {
     Alias::Missing {
         supplied: nm(supplied),
     }
@@ -435,12 +435,21 @@ fn a_refusal_does_not_show_that_an_alias_left_its_parent() {
     }
 }
 
-/// The reply to a Get of two resources, where one name is an alias and the
-/// host answers from `rows`.
-fn paired(server: &Server, names: [&str; 2], alias: Alias, rows: [Option<bool>; 2]) -> Reply {
-    let body = concat(&[str_field(1, names[0]), str_field(2, names[1])]);
+/// The reply to a call whose fields hold these names, one of them an alias.
+fn answer(
+    server: &Server,
+    method: &str,
+    names: &[&str],
+    alias: Alias,
+    host: impl Fn(&Obligation) -> Evidence,
+) -> Reply {
+    let fields: Vec<_> = (1..)
+        .zip(names)
+        .map(|(number, name)| str_field(number, name))
+        .collect();
+    let body = concat(&fields);
     let pin = server.pin(&caller(), "r1").unwrap();
-    let mut step = pin.authorize_with_aliases(call(GET, body).as_call(), &[alias]);
+    let mut step = pin.authorize_with_aliases(call(method, body).as_call(), &[alias]);
     loop {
         let pending = match step {
             Err(status) => {
@@ -453,13 +462,31 @@ fn paired(server: &Server, names: [&str; 2], alias: Alias, rows: [Option<bool>; 
             Ok(Step::Ready(_)) => return Reply::Ready,
             Ok(Step::Pending(pending)) => pending,
         };
-        let Obligation::Read(demand) = pending.obligation() else {
+        let evidence = host(pending.obligation());
+        step = pending.resume(evidence);
+    }
+}
+
+/// The same where the names ask for rows alone: that of the first widget, and
+/// that of any other.
+fn answered(
+    server: &Server,
+    method: &str,
+    names: &[&str],
+    alias: Alias,
+    rows: [Option<bool>; 2],
+) -> Reply {
+    answer(server, method, names, alias, |obligation| {
+        let Obligation::Read(demand) = obligation else {
             panic!("only rows are needed")
         };
-        let name = demand.target().as_str().to_string();
-        let row = rows[usize::from(name != FIRST)];
-        step = pending.resume(Evidence::Row(observed(&name, row)));
-    }
+        let name = demand.target().as_str();
+        Evidence::Row(observed(name, rows[usize::from(name != FIRST)]))
+    })
+}
+
+fn paired(server: &Server, names: [&str; 2], alias: Alias, rows: [Option<bool>; 2]) -> Reply {
+    answered(server, GET, &names, alias, rows)
 }
 
 /// §4.3: an unknown alias and one whose target the caller may not see give the
@@ -495,12 +522,462 @@ fn a_missing_row_does_not_show_that_another_name_led_somewhere() {
     assert!(passed > 0 && refused > 0);
 }
 
+/// A hidden target can have another parent than the name it was given. What the
+/// caller may do at the written parent then decides what a refusal says.
+#[test]
+fn a_missing_row_does_not_show_that_a_name_left_its_parent() {
+    let requirements = requirements(&[
+        requirement(1, "survey", Some("name"), None, &[num(9, 1)]),
+        requirement(1, "get", Some("other"), None, &[]),
+    ]);
+    let other = field_def("other", 2, 9, &[rec(8, &resource_reference(TYPE))]);
+    let request = message_def("GetWidgetRequest", &[name_request_field(), other], &[]);
+    let get = rpc_def(
+        "GetWidget",
+        ".etag.v1.GetWidgetRequest",
+        ".etag.v1.Widget",
+        &[rec(4, &method_options(requirements))],
+        &[],
+    );
+    let bytes = team_service(&[request], &[get, list_of("teams"), list_of("widgets")]);
+    let states = [None, Some(false), Some(true)];
+    let (mut passed, mut refused) = (0, 0);
+    for lists in [vec![], vec![TEAM_TYPE], vec![TYPE], vec![TEAM_TYPE, TYPE]] {
+        let mut policy = Policy::new();
+        let everywhere = |selector| permit(Name::root(), vec![selector]);
+        policy.assign_subject("alice", everywhere(Selector::operation(TYPE, "get")));
+        let survey = everywhere(Selector::operation(TYPE, "survey"));
+        policy.assign_subject("alice", survey.when("owner").unwrap());
+        for kind in &lists {
+            policy.assign_subject("alice", everywhere(Selector::operation(kind, "list")));
+        }
+        let projection = Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        };
+        let store = Store::new(catalog(&bytes, SERVICE), policy, projection).unwrap();
+        let server = Server::register(store, suite_handlers(), ErrorPolicy::FailClosed).unwrap();
+        for combination in 0..81 {
+            let [written, target, other, twin] = [1, 3, 9, 27].map(|i| states[combination / i % 3]);
+            let ask = |alias| {
+                let body = concat(&[str_field(1, LATEST), str_field(2, SECOND)]);
+                let pin = server.pin(&caller(), "r1").unwrap();
+                let mut step = pin.authorize_with_aliases(call(GET, body).as_call(), &[alias]);
+                loop {
+                    let pending = match step {
+                        Err(status) => {
+                            return Reply::Failed(
+                                status.code(),
+                                status.permission().into(),
+                                status.resource().into(),
+                            );
+                        }
+                        Ok(Step::Ready(_)) => return Reply::Ready,
+                        Ok(Step::Pending(pending)) => pending,
+                    };
+                    let Obligation::Read(demand) = pending.obligation() else {
+                        panic!("only rows are needed")
+                    };
+                    let name = demand.target().as_str().to_string();
+                    let row = match name.as_str() {
+                        "companies/A/teams/B" => written,
+                        "companies/A/teams/C" => target,
+                        SECOND => other,
+                        TWIN => twin,
+                        _ => panic!("{name} decides nothing"),
+                    };
+                    step = pending.resume(Evidence::Row(observed(&name, row)));
+                }
+            };
+            let nowhere = ask(unknown(LATEST));
+            let reply = ask(found(LATEST, TWIN));
+            if reply == Reply::Ready {
+                passed += 1;
+            } else {
+                refused += 1;
+                let rows = [written, target, other, twin];
+                assert_eq!(reply, nowhere, "{lists:?} {rows:?}");
+            }
+        }
+    }
+    assert!(passed > 0 && refused > 0);
+}
+
+/// A custom method on some fields, for a caller whose grants need evidence. The
+/// caller may learn that a team or a widget is missing.
+fn acting(fields: &[Vec<u8>], list: &[Vec<u8>], grants: &[(&str, &str)]) -> Server {
+    let everywhere = |kind, key| permit(Name::root(), vec![Selector::operation(kind, key)]);
+    let mut policy = Policy::new();
+    for kind in [TEAM_TYPE, TYPE] {
+        policy.assign_subject("alice", everywhere(kind, "list"));
+    }
+    for (kind, key) in grants {
+        policy.assign_subject("alice", everywhere(kind, key).when("owner").unwrap());
+    }
+    acting_under(policy, fields, list)
+}
+
+fn acting_under(policy: Policy, fields: &[Vec<u8>], list: &[Vec<u8>]) -> Server {
+    let method = rpc_def(
+        "ActOnWidgets",
+        ".etag.v1.ActOnWidgetsRequest",
+        ".etag.v1.ActOnWidgetsResponse",
+        &[rec(4, &method_options(requirements(list)))],
+        &[],
+    );
+    let messages = [
+        message_def("ActOnWidgetsRequest", fields, &[]),
+        message_def("ActOnWidgetsResponse", &[], &[]),
+    ];
+    let bytes = team_service(&messages, &[method, list_of("teams"), list_of("widgets")]);
+    let projection = Projection::Indexed {
+        maximum: Profile::ScopedClaims,
+        descendant_budget: None,
+    };
+    let store = Store::new(catalog(&bytes, SERVICE), policy, projection).unwrap();
+    let mut handlers = suite_handlers();
+    handlers.wildcard_gets.push(ACT.into());
+    Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap()
+}
+
+const ACT: &str = "etag.v1.WidgetService/ActOnWidgets";
+
+fn reference(name: &str, number: u64, kind: &str) -> Vec<u8> {
+    field_def(name, number, 9, &[rec(8, &resource_reference(kind))])
+}
+
+/// A custom method is about the resource that its first requirement names. If
+/// an alias hides which one that is, another field that names it openly is
+/// still a field like any other.
+#[test]
+fn a_refusal_does_not_show_that_an_alias_led_to_a_row_named_openly() {
+    let names = ["name", "other", "third"];
+    let fields = [1, 2, 3].map(|n| reference(names[n as usize - 1], n, TYPE));
+    let list = [("use", 0), ("copy", 1), ("move", 2)]
+        .map(|(key, i)| requirement(4, key, Some(names[i]), None, &[]));
+    let held = [(TYPE, "use"), (TYPE, "copy"), (TYPE, "move")];
+    let server = acting(&fields, &list, &held);
+    let states = [None, Some(false), Some(true)];
+    let (mut passed, mut refused) = (0, 0);
+    for rows in states.iter().flat_map(|a| states.map(|b| [*a, b])) {
+        for names in [[LATEST, FIRST, SECOND], [LATEST, SECOND, FIRST]] {
+            let ask = |alias| answered(&server, ACT, &names, alias, rows);
+            let nowhere = ask(unknown(LATEST));
+            let reply = ask(found(LATEST, FIRST));
+            if reply == Reply::Ready {
+                passed += 1;
+            } else {
+                refused += 1;
+                assert_eq!(reply, nowhere, "{names:?} {rows:?}");
+            }
+        }
+    }
+    assert!(passed > 0 && refused > 0);
+}
+
+/// A wildcard can match the row that a hidden alias led to. What the caller
+/// may do there under the other name explains nothing.
+#[test]
+fn a_refusal_does_not_show_that_a_wildcard_matched_where_an_alias_led() {
+    let fields = [
+        reference("team", 1, TEAM_TYPE),
+        reference("name", 2, TYPE),
+        reference("other", 3, TYPE),
+    ];
+    let list = [
+        requirement(1, "use", Some("team"), None, &[str_field(8, "company")]),
+        requirement(4, "enter", Some("name"), None, &[num(9, 1)]),
+        requirement(4, "move", Some("other"), None, &[]),
+    ];
+    let held = [(TEAM_TYPE, "use"), (TYPE, "enter"), (TYPE, "move")];
+    let server = acting(&fields, &list, &held);
+    let states = [Some(false), Some(true)];
+    let (mut passed, mut refused) = (0, 0);
+    for combination in 0..8 {
+        let [written, target, other] = [1, 2, 4].map(|i| states[combination / i % 2]);
+        let ask = |alias| {
+            let names = ["companies/-/teams/C", LATEST, SECOND];
+            answer(&server, ACT, &names, alias, |obligation| match obligation {
+                Obligation::Read(demand) => {
+                    let name = demand.target().as_str();
+                    let row = match name {
+                        "companies/A/teams/B" => written,
+                        "companies/A/teams/C" => target,
+                        SECOND => other,
+                        _ => panic!("{name} decides nothing"),
+                    };
+                    Evidence::Row(observed(name, row))
+                }
+                Obligation::Resolve { .. } => Evidence::Matches {
+                    revision: "r1".into(),
+                    rows: vec![observed("companies/A/teams/C", target)],
+                },
+                _ => panic!("the names ask for rows and matches only"),
+            })
+        };
+        let nowhere = ask(unknown(LATEST));
+        let reply = ask(found(LATEST, TWIN));
+        if reply == Reply::Ready {
+            passed += 1;
+        } else {
+            refused += 1;
+            assert_eq!(reply, nowhere, "{written:?} {target:?} {other:?}");
+        }
+    }
+    assert!(passed > 0 && refused > 0);
+}
+
+/// The parent of a name can be known where the name itself led nowhere. The
+/// call still names a resource that is missing.
+#[test]
+fn a_name_that_led_nowhere_is_missing_even_if_only_its_parent_is_checked() {
+    let fields = [reference("name", 1, TYPE)];
+    let list = [requirement(4, "use", Some("name"), None, &[num(9, 1)])];
+    let server = acting(&fields, &list, &[(TYPE, "use")]);
+    let ask = |name, alias, owned| {
+        answer(&server, ACT, &[name], alias, |obligation| {
+            let Obligation::Read(demand) = obligation else {
+                panic!("the parent asks for a row")
+            };
+            assert_eq!(demand.target().as_str(), "companies/A/teams/B");
+            Evidence::Row(observed(demand.target().as_str(), Some(owned)))
+        })
+    };
+    let missing = Reply::Failed(Code::NotFound, String::new(), String::new());
+    let refused = Reply::Failed(Code::PermissionDenied, "widgets.use".into(), LATEST.into());
+    assert_eq!(ask(LATEST, unknown(LATEST), true), missing);
+    assert_eq!(ask(LATEST, unknown(LATEST), false), refused);
+    assert_eq!(ask(LATEST, found(LATEST, FIRST), true), Reply::Ready);
+    assert_eq!(ask(FIRST, unknown(LATEST), true), Reply::Ready);
+}
+
+/// A custom method can remove another resource than the one it addresses. If
+/// that one is missing, what the addressed one may show has no say in it.
+#[test]
+fn a_missing_target_of_the_change_is_not_a_denial_of_the_addressed_resource() {
+    let fields = [reference("name", 1, TYPE), reference("other", 2, TYPE)];
+    let list = [
+        requirement(3, "copy", Some("name"), None, &[]),
+        requirement(4, "use", Some("other"), None, &[]),
+    ];
+    let everywhere = |key| permit(Name::root(), vec![Selector::operation(TYPE, key)]);
+    let mut policy = Policy::new();
+    policy.assign_subject("alice", everywhere("copy").when("owner").unwrap());
+    policy.assign_subject("alice", everywhere("use"));
+    let server = acting_under(policy, &fields, &list);
+    let ask = |rows| answered(&server, ACT, &[FIRST, SECOND], unknown(LATEST), rows);
+    let missing = Reply::Failed(Code::NotFound, String::new(), String::new());
+    let refused = Reply::Failed(Code::PermissionDenied, "widgets.copy".into(), FIRST.into());
+    assert_eq!(ask([Some(true), None]), missing);
+    assert_eq!(ask([Some(false), None]), refused);
+    assert_eq!(ask([None, None]), refused);
+    assert_eq!(ask([Some(true), Some(false)]), Reply::Ready);
+}
+
+/// Rule 3 of §4.3 treats the row that a wildcard matched as missing for the
+/// other fields. So the search runs even in a call that is refused already.
+#[test]
+fn a_refused_wildcard_get_still_finds_which_other_field_names_its_match() {
+    let names = ["name", "other", "third"];
+    let fields = [1, 2, 3].map(|n| reference(names[n as usize - 1], n, TYPE));
+    let list = [
+        requirement(1, "use", Some("name"), None, &[str_field(8, "team")]),
+        requirement(1, "enter", Some("other"), None, &[]),
+        requirement(1, "copy", Some("third"), None, &[]),
+    ];
+    let mut policy = Policy::new();
+    for key in ["use", "enter", "copy"] {
+        let grant = permit(Name::root(), vec![Selector::operation(TYPE, key)]);
+        let grant = match key {
+            "use" => grant,
+            _ => grant.when("owner").unwrap(),
+        };
+        policy.assign_subject("alice", grant);
+    }
+    let server = acting_under(policy, &fields, &list);
+    for (matched, denied) in [
+        (FIRST, ("widgets.enter", FIRST)),
+        (TWIN, ("widgets.copy", LATEST)),
+    ] {
+        let asked = [ANY_TEAM, FIRST, LATEST];
+        let reply = answer(
+            &server,
+            ACT,
+            &asked,
+            unknown(LATEST),
+            |obligation| match obligation {
+                Obligation::Resolve { .. } => Evidence::Matches {
+                    revision: "r1".into(),
+                    rows: vec![observed(matched, Some(true))],
+                },
+                Obligation::Read(demand) => {
+                    Evidence::Row(observed(demand.target().as_str(), Some(true)))
+                }
+                _ => panic!("the names ask for rows and matches only"),
+            },
+        );
+        let (key, name) = denied;
+        let told = Reply::Failed(Code::PermissionDenied, key.into(), name.into());
+        assert_eq!(reply, told, "{matched}");
+    }
+}
+
+const BATCH: &str = "etag.v1.WidgetService/BatchUpdateWidgets";
+
+/// A batch of updates that can be atomic or partial, of widgets whose owner
+/// needs a permission of its own. The caller has it below another team only,
+/// and may learn that a widget is missing.
+fn updating() -> Server {
+    let owner = rec(8, &msg(&[field_authz(1, "setOwner")]));
+    let pattern = "companies/{company}/teams/{team}/widgets/{widget}";
+    let widget = message_def(
+        "Widget",
+        &[
+            field_def("name", 1, 9, &[]),
+            field_def("owner", 2, 9, &[owner]),
+        ],
+        &[rec(7, &resource_options(TYPE, pattern, "widgets"))],
+    );
+    let of = |message| str_field(6, message);
+    let one = [
+        field_def("widget", 1, 11, &[of(".etag.v1.Widget")]),
+        field_def("update_mask", 2, 11, &[of(".google.protobuf.FieldMask")]),
+    ];
+    let all = [
+        parent_request_field(),
+        repeated_field_def("requests", 2, 11, &[of(".etag.v1.UpdateWidgetRequest")]),
+        field_def("return_partial_success", 3, 8, &[]),
+    ];
+    let catalog = crate::batch::api_with_options(
+        widget,
+        "BatchUpdateWidgets",
+        &method_options(standard(&[])),
+        ".google.longrunning.Operation",
+        false,
+        &[
+            message_def("UpdateWidgetRequest", &one, &[]),
+            message_def("BatchUpdateWidgetsRequest", &all, &[]),
+        ],
+    );
+    let mut policy = Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("update")]),
+    );
+    let other = permit(
+        nm("companies/A/teams/C"),
+        vec![operation_selector("setOwner")],
+    );
+    policy.assign_subject("alice", other);
+    let mut handlers = suite_handlers();
+    handlers.partial_batches.push(BATCH.into());
+    let store = Store::new(catalog, policy, Projection::Direct).unwrap();
+    Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap()
+}
+
+const GONE: &str = "companies/A/teams/B/widgets/gone";
+
+/// The answer to a batch, or that to each of its items.
+fn updated(
+    server: &Server,
+    partial: bool,
+    parent: &str,
+    items: &[Vec<u8>],
+    aliases: &[Alias],
+) -> Vec<Option<Code>> {
+    let mut body = str_field(1, parent);
+    for item in items {
+        body.extend(rec(2, &rec(1, item)));
+    }
+    body.extend(num(3, u64::from(partial)));
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let step = pin.authorize_with_aliases(call(BATCH, body).as_call(), aliases);
+    match step {
+        Err(status) => vec![Some(status.code())],
+        Ok(Step::Ready(_)) => vec![None],
+        Ok(Step::Pending(pending)) => {
+            let failures = pending.batch_failures().expect("no name asks for a row");
+            let told = |item: &Option<Status>| item.as_ref().map(Status::code);
+            failures.iter().map(told).collect()
+        }
+    }
+}
+
+/// §4.3: an atomic batch that lacks a row says so, whatever else is wrong with
+/// it. Were the first of the two to decide, an alias that led to another item's
+/// resource, outside the parent, or to the parent, would show that it did.
+#[test]
+fn an_atomic_batch_that_lacks_a_row_does_not_show_that_a_name_led_somewhere() {
+    let server = updating();
+    let item = |name| str_field(1, name);
+    let now = "companies/A/teams/now";
+    let team = "companies/A/teams/B";
+    let cases = [
+        (team, [LATEST, FIRST, GONE], LATEST, FIRST),
+        (team, [FIRST, LATEST, GONE], LATEST, FIRST),
+        (team, [LATEST, SECOND, GONE], LATEST, TWIN),
+        (now, [FIRST, SECOND, GONE], now, team),
+    ];
+    for (parent, names, supplied, target) in cases {
+        let ask = |alias| {
+            let aliases = [alias, unknown(GONE)];
+            updated(&server, false, parent, &names.map(item), &aliases)
+        };
+        assert_eq!(ask(unknown(supplied)), [Some(Code::NotFound)], "{names:?}");
+        assert_eq!(
+            ask(found(supplied, target)),
+            [Some(Code::NotFound)],
+            "{names:?}"
+        );
+    }
+    // With every row there, the batch is told what is wrong with it.
+    let ask = |names: [&'static str; 2]| {
+        let alias = found(LATEST, FIRST);
+        updated(&server, false, team, &names.map(item), &[alias])
+    };
+    assert_eq!(ask([LATEST, FIRST]), [Some(Code::InvalidArgument)]);
+    assert_eq!(ask([LATEST, SECOND]), [None]);
+}
+
+/// An item of a partial batch is not told that the alias of another one leads
+/// to its resource, whether or not the other may be written.
+#[test]
+fn an_item_does_not_show_that_the_alias_of_another_led_to_its_resource() {
+    const NEWEST: &str = "companies/A/teams/B/widgets/newest";
+    let server = updating();
+    let owned = concat(&[str_field(1, LATEST), str_field(2, "bob")]);
+    let team = "companies/A/teams/B";
+    let ask = |other: &[u8], name, aliases: &[Alias]| {
+        let item = str_field(1, name);
+        let ahead = updated(
+            &server,
+            true,
+            team,
+            &[item.clone(), other.to_vec()],
+            aliases,
+        );
+        let behind = updated(&server, true, team, &[other.to_vec(), item], aliases);
+        (ahead[0], behind[1])
+    };
+    for other in [owned, str_field(1, LATEST)] {
+        for name in [FIRST, NEWEST] {
+            for alias in [unknown(LATEST), found(LATEST, FIRST)] {
+                let told = ask(&other, name, &[alias, found(NEWEST, FIRST)]);
+                assert_eq!(told, (None, None), "{name}");
+            }
+        }
+    }
+    // What another item names openly is no secret.
+    let items = [LATEST, FIRST, SECOND].map(|name| str_field(1, name));
+    let told = updated(&server, true, team, &items, &[found(LATEST, FIRST)]);
+    assert_eq!(told, [Some(Code::InvalidArgument), None, None]);
+}
+
 /// The same holds within a batch. An atomic one has a single answer, and each
 /// item of a partial one has its own.
 #[test]
 fn a_batch_does_not_show_by_a_missing_row_that_a_name_led_somewhere() {
     const RPC: &str = "etag.v1.WidgetService/RunWidgets";
-    const GONE: &str = "companies/A/teams/B/widgets/gone";
     let reference = |name, number| field_def(name, number, 9, &[rec(8, &resource_reference(TYPE))]);
     let runs = [str_field(6, ".etag.v1.RunItem")];
     let catalog = api(

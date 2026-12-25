@@ -199,7 +199,10 @@ impl Row {
         if recognized(schema, column, value)? {
             self.put(i, column, Value::Word(value));
         } else {
+            // Protobuf says that a closed enum is unset then, but some
+            // runtimes keep the number. A guard must run for those (§4.5).
             self.unknown = true;
+            self.fields[i].populated = true;
         }
         Ok(())
     }
@@ -466,17 +469,22 @@ mod tests {
         }
     }
 
+    fn written(row: &Row) -> Vec<&str> {
+        let fields = row.fields.iter().filter(|field| field.populated);
+        fields.map(|field| field.name.as_str()).collect()
+    }
+
     #[test]
-    fn closed_unknowns_do_not_replace_a_value_or_switch_a_oneof() {
+    fn closed_unknowns_count_as_written_and_leave_the_values_alone() {
         let m = request(&[32, 1, 34, 3, 2, 0, 1, 40, 1, 40, 2, 56, 2]).unwrap();
         let row = &m.rows[0];
-        assert!(row.unknown);
         assert_eq!(row.field(b"codes").unwrap().occurrences, 4);
         assert_eq!(words(row, b"codes"), [1, 0, 1]);
         assert_eq!(words(row, b"selection"), [1]);
         assert_eq!(words(row, b"open"), [2]);
         let m = request(&[50, 3, 10, 1, b'x', 40, 2]).unwrap();
         assert!(m.rows[0].field(b"alternate").is_some());
+        assert_eq!(written(&m.rows[0]), ["alternate", "selection"]);
         let m = request(&[50, 3, 10, 1, b'x', 40, 0, 50, 0]).unwrap();
         assert!(m.rows[0].field(b"selection").is_none());
         assert!(m.rows[0].field(b"alternate").unwrap().populated);
@@ -512,8 +520,8 @@ mod tests {
             let result = request(&bytes);
             if n <= 10_000 {
                 let m = result.unwrap();
-                assert!(m.rows[0].unknown);
                 assert!(m.rows[0].field(b"codes").is_none());
+                assert_eq!(written(&m.rows[0]), ["codes"]);
             } else {
                 assert_eq!(result.err(), Some(Error::TooManyItems));
             }

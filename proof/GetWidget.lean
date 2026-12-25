@@ -68,8 +68,8 @@ def denial : server.Status :=
     t%"Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."
     key child.path),t%"widgets.example",⟨[],by decide⟩⟩
 def plan : request.Plan :=
-  ⟨⟨[⟨⟨key,widgetType,t%"get",.Read,false⟩,.Resource t%"name",key,child.path,false,.Concrete child,none⟩],by decide⟩,
-    ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),none,false,false,false,false⟩
+  ⟨⟨[⟨⟨key,widgetType,t%"get",.Read,false⟩,.Resource t%"name",key,child.path,false,false,.Concrete child,none⟩],by decide⟩,
+    ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),false,none,false,false,false,false⟩
 def task : server.flow.Task :=
   ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩,denial,⟨[],by decide⟩,.CheckOnly,⟨[],by decide⟩⟩
 def pending : server.flow.Step :=

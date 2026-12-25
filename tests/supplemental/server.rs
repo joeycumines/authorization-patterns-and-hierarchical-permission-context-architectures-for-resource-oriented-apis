@@ -323,6 +323,74 @@ fn json_containers_reach_their_guards() {
     }
 }
 
+/// Some runtimes keep a number that a closed enum does not declare, so a
+/// handler could write it. The guard on the field runs for it (§4.5).
+#[test]
+fn an_undeclared_number_of_a_closed_enum_is_written() {
+    let label = |name, number| rec(2, &msg(&[str_field(1, name), num(2, number)]));
+    let closed = rec(3, &rec(7, &num(2, 2)));
+    let color = msg(&[
+        str_field(1, "Color"),
+        label("COLOR_UNSPECIFIED", 0),
+        label("RED", 1),
+        closed,
+    ]);
+    let guard = rec(8, &msg(&[field_authz(1, "setColor")]));
+    let pattern = "companies/{company}/teams/{team}/widgets/{widget}";
+    let widget = message_def(
+        "Widget",
+        &[
+            field_def("name", 1, 9, &[]),
+            field_def("color", 2, 14, &[str_field(6, ".etag.v1.Color"), guard]),
+        ],
+        &[rec(7, &resource_options(TYPE, pattern, "widgets"))],
+    );
+    let of = |message| str_field(6, message);
+    let request = [
+        field_def("widget", 1, 11, &[of(".etag.v1.Widget")]),
+        field_def("update_mask", 2, 11, &[of(".google.protobuf.FieldMask")]),
+    ];
+    let update = rpc_def(
+        "UpdateWidget",
+        ".etag.v1.UpdateWidgetRequest",
+        ".etag.v1.Widget",
+        &[rec(4, &method_options(standard(&[])))],
+        &[],
+    );
+    let options = rec(3, &service_options(DOMAIN, true));
+    let mut files = base_files();
+    files.push(msg(&[
+        str_field(1, "api.proto"),
+        str_field(2, "etag.v1"),
+        str_field(3, "authz/v1/annotations.proto"),
+        str_field(3, "google/api/resource.proto"),
+        rec(4, &widget),
+        rec(4, &message_def("UpdateWidgetRequest", &request, &[])),
+        rec(5, &color),
+        rec(6, &service_def("WidgetService", &[options], &[update])),
+        str_field(12, "editions"),
+        num(14, 1000),
+    ]));
+    let server = |keys| {
+        let catalog = catalog(&file_set(&files), "etag.v1.WidgetService");
+        server_with(catalog, writer_policy(keys))
+    };
+    let ask = |keys, color: &[u8]| {
+        let widget = concat(&[str_field(1, CHILD), color.to_vec()]);
+        let call = call("etag.v1.WidgetService/UpdateWidget", rec(1, &widget));
+        let server = server(keys);
+        let pin = server.pin(&caller(), "r1").unwrap();
+        let status = pin.authorize(call.as_call()).err();
+        status.map(|status| status.permission().to_string())
+    };
+    let guarded = Some("widgets.setColor".to_string());
+    for number in [0, 1, 7] {
+        assert_eq!(ask(&["update"], &num(2, number)), guarded, "{number}");
+        assert_eq!(ask(&["update", "setColor"], &num(2, number)), None);
+    }
+    assert_eq!(ask(&["update"], &[]), None);
+}
+
 /// An omitted mask writes the populated leaves (§4.5), and JSON text names none
 /// of those inside a dynamic value. They are the same as in the binary form.
 #[test]

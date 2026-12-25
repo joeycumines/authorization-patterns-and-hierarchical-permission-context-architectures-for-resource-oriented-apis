@@ -89,6 +89,7 @@ structure Alike (N : Str → request.Address → request.Address → Option requ
   target : c.target = k.target
   supplied : c.supplied = k.supplied
   address : N c.supplied c.address k.address k.hidden
+  marked : ∀ ps, k.address = .Missing ps → k.missing = true
 
 def Near (N : Str → request.Address → request.Address → Option request.Address → Prop) : Option request.Address → Option request.Address → Prop
   | none, none => True
@@ -137,10 +138,10 @@ theorem Appended.pair {per i c k s t s' t'} (h : Both N s t) (one : Alike N c k)
 theorem reported_pair {d xs ys xs' ys'} (h : List.Forall₂ (Alike N) xs ys) (a : Reported d xs xs') (b : Reported d ys ys') : List.Forall₂ (Alike N) xs' ys' := by
   have left : List.Forall₂ (Alike N) xs' ys := by
     rcases a with ⟨_, key, _, rfl⟩ | ⟨_, rfl⟩
-    · exact each_mapLeft h fun x y r => ⟨r.permission, r.target, r.supplied, r.address⟩
+    · exact each_mapLeft h fun x y r => ⟨r.permission, r.target, r.supplied, r.address, r.marked⟩
     · exact h
   rcases b with ⟨_, key, _, rfl⟩ | ⟨_, rfl⟩
-  · exact each_mapRight left fun x y r => ⟨r.permission, r.target, r.supplied, r.address⟩
+  · exact each_mapRight left fun x y r => ⟨r.permission, r.target, r.supplied, r.address, r.marked⟩
   · exact left
 end
 
@@ -151,7 +152,7 @@ structure Views (N : Str → request.Address → request.Address → Option requ
   unbound : ∀ s, N s .Unbound .Unbound none
   root : ∀ s h, (∀ a, h = some a → a = .Concrete PlanPlaces.RootName) → N s (.Concrete PlanPlaces.RootName) (.Concrete PlanPlaces.RootName) h
   made : ∀ b, SmallBinding b → ∀ s, Spoken s → ∀ x y, AddressRead b s A x → AddressRead b s B y →
-    ∀ v w h, PlanAddress.Targeted b x.address v → PlanAddress.Targeted b y.address w → RequestAddress.AbsentTarget b y.hidden h → N s v w h
+    ∀ v w h, PlanAddress.Targeted b x.address v → PlanAddress.Targeted b y.address w → RequestAddress.AbsentTarget b w y.hidden h → N s v w h
 
 /-- Every name the binder reads from this message. -/
 structure Speaks (Spoken : Str → Prop) (m : request.Message) (d : descriptor.Method) : Prop where
@@ -166,7 +167,10 @@ include views in
 theorem binds_pair {b p s c k} (small : SmallBinding b) (here : b.target = .Root ∨ Spoken s) (x : BindsName AddressRead b p s A c) (y : BindsName AddressRead b p s B k) : Alike N c k := by
   obtain ⟨u, ru, v, tv, _, _, rfl⟩ := x
   obtain ⟨u', ru', w, tw, h, th, rfl⟩ := y
-  refine ⟨rfl, rfl, rfl, ?_⟩
+  refine ⟨rfl, rfl, rfl, ?_, fun ps e => ?_⟩
+  case refine_2 =>
+    obtain ⟨ranges, gone⟩ := (show PlanAddress.Targeted b u'.address (.Missing ps) from e ▸ tw).missing
+    exact (address_real ru').gone ranges gone
   change N s v w h
   rcases here with top | here
   · unfold PlanAddress.Targeted at tv tw
@@ -176,12 +180,13 @@ theorem binds_pair {b p s c k} (small : SmallBinding b) (here : b.target = .Root
     unfold RequestAddress.AbsentTarget PlanAddress.Targeted at th
     split at th
     · rw [th] at e; cases e
-    · obtain ⟨t, rfl, place⟩ := th
-      rw [top] at place; cases e; exact place
+    · obtain ⟨t, place, same⟩ := th
+      rw [top] at place; subst place
+      exact RequestAddress.Differing.only (same.symm.trans e)
   · exact views.made b small s here _ _ ru ru' _ _ _ tv tw th
 
 include views in
-theorem root_pair (p : descriptor.Permission) : Alike N (RootCheck p) (RootCheck p) := ⟨rfl, rfl, rfl, views.root _ _ nofun⟩
+theorem root_pair (p : descriptor.Permission) : Alike N (RootCheck p) (RootCheck p) := ⟨rfl, rfl, rfl, views.root _ _ nofun, nofun⟩
 
 include views speaks in
 theorem direct_pair {b p c k} (small : SmallBinding b) (x : DirectCheck AddressRead m b p A c) (y : DirectCheck AddressRead m b p B k) : Alike N c k := by
@@ -303,7 +308,7 @@ theorem requirement_pair {r s t s' t'} (small : SmallBinding r.binding) (h : Bot
     · rw [ite_eq_left zero] at y
       rcases x with ⟨on, a, b⟩ | ⟨off, rfl⟩
       · rcases y with ⟨_, a', b'⟩ | ⟨off, _⟩
-        · exact ⟨by rw [a, a']; exact each_append h.1 (.cons ⟨rfl, rfl, rfl, views.unbound _⟩ .nil), by rw [b, b']; exact h.2⟩
+        · exact ⟨by rw [a, a']; exact each_append h.1 (.cons ⟨rfl, rfl, rfl, views.unbound _, nofun⟩ .nil), by rw [b, b']; exact h.2⟩
         · exact (off on).elim
       · rcases y with ⟨on, _⟩ | ⟨_, rfl⟩
         · exact (off on).elim
@@ -493,7 +498,7 @@ theorem reserved_pair {xs ys ps qs} (h : Slots N xs ys) (x : BatchReserved m d x
     exact each_append h (each_replicate blank_slot _)
 
 include views speaks in
-theorem item_address_pair {b container i x y} (small : SmallBinding b) (hx : ItemAddressOf m d b container i A x) (hy : ItemAddressOf m d b container i B y) : ∃ s h, N s x y h := by
+theorem item_address_pair {b container i x y} (small : SmallBinding b) (hx : ItemAddressOf m d b container i A x) (hy : ItemAddressOf m d b container i B y) : ∃ s h, N s x.1 y.1 h := by
   unfold ItemAddressOf at hx hy
   cases t : TargetPath b.target with
   | none => rw [t] at hx hy; rw [hx, hy]; exact ⟨pb%"", none, views.root _ _ nofun⟩
@@ -567,7 +572,7 @@ theorem finished_pair {x y : Std.Usize → Prop} {xs ys pa ia pb ib} {u v : Item
   exact ⟨by rw [fa.checks, fb.checks]; exact here.checks, by rw [fa.address, fb.address]; exact here.address⟩
 
 include views speaks in
-theorem target_pair {x y} (small : ∀ a, d.address = some a → SmallBinding a.binding) (hx : SingularTargetOf m d A x) (hy : SingularTargetOf m d B y) : Near N x y := by
+theorem target_pair {x y} (small : ∀ a, d.address = some a → SmallBinding a.binding) (hx : SingularTargetOf m d A x) (hy : SingularTargetOf m d B y) : Near N x.1 y.1 := by
   unfold SingularTargetOf at hx hy
   split at hx
   · rename_i a r ha hr

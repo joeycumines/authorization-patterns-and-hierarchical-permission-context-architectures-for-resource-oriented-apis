@@ -7,24 +7,41 @@ open alloc.vec (Vec)
 namespace AuthzProof.Enforcement
 open Grants server.verdict
 
+/-- A search through the addressed field finds more than its own failure: a requirement on another field may name the
+    same row. -/
+def Betters (v : Verdict) (t : Task) (need : Need) : Prop :=
+  Gives.Pick (need.addressed = true ∧ ∃ key range, t.work = .Resolve key range)
+    (fun _ => Yields v INDEPENDENT FirstSlot) (fun _ => Yields v need.group need.order) ()
+
+theorem explains_better (v : Verdict) (t : Task) (need : Need) :
+    Tests (server.flow.explains_better v t need) (Betters v t need) := by
+  unfold server.flow.explains_better Betters
+  have own := yields_to v need.group need.order
+  have first := yields_to v INDEPENDENT FirstSlot
+  cases need.addressed with
+  | false => exact own.same (by simp [Gives.Pick])
+  | true =>
+    cases work : t.work <;>
+      first | exact own.same (by simp [Gives.Pick]) | exact first.same (by simp [Gives.Pick])
+
 /-- A later requirement cannot change what a refused item says. An operation's own need is never settled this way. -/
-def SettledNeed (p : Pending) (need : Need) : Prop :=
+def SettledNeed (p : Pending) (t : Task) (need : Need) : Prop :=
   ∃ i, need.item = some i ∧ DeniedSlot (p.statuses.val[i.val]?.join) ∧
-    ¬ Yields (VerdictOf p (some i)) need.group need.order
+    ¬ Betters (VerdictOf p (some i)) t need
 
 /-- A refused operation still looks for the cause it has to name. -/
 def Improves (v : server.verdict.Verdict) (t : Task) : Prop :=
-  ∃ need ∈ t.needs.val, need.item = none ∧ Yields v need.group need.order
+  ∃ need ∈ t.needs.val, need.item = none ∧ Betters v t need
 
 /-- A read is omitted if nothing it finds can affect the result (§4.3). -/
 def Skippable (p : Pending) (task : Task) : Prop :=
   if p.verdict.refused then ¬ Improves p.verdict task
   else match task.work with
     | .Destination _ _ _ (some i) => ∃ s, p.statuses.val[i.val]? = some (some s)
-    | _ => task.needs.val ≠ [] ∧ ∀ need ∈ task.needs.val, SettledNeed p need
+    | _ => task.needs.val ≠ [] ∧ ∀ need ∈ task.needs.val, SettledNeed p task need
 
-theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val.length) (need : Need)
-    (slot : InSlot p.statuses.val.length need.item) : Tests (Pending.is_settled p need) (SettledNeed p need) := by
+theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val.length) (t : Task) (need : Need)
+    (slot : InSlot p.statuses.val.length need.item) : Tests (Pending.is_settled p t need) (SettledNeed p t need) := by
   unfold Pending.is_settled SettledNeed
   cases item : need.item with
   | none => exact ⟨false, rfl, by simp⟩
@@ -32,7 +49,7 @@ theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val
     have lt := slot i item
     have lt' : i.val < p.verdicts.val.length := by rwa [order]
     obtain ⟨b, test, means⟩ := denied_slot p.statuses.val[i.val]
-    obtain ⟨c, yields, yielding⟩ := yields_to p.verdicts.val[i.val] need.group need.order
+    obtain ⟨c, yields, yielding⟩ := explains_better p.verdicts.val[i.val] t need
     simp only [Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.statuses i lt, bind_ok, test,
       Slice.index_usize_of_lt p.verdicts i lt', yields, Option.some.injEq, exists_eq_left', VerdictOf,
       List.getElem?_eq_getElem lt, List.getElem?_eq_getElem lt', Option.join_some, Option.getD_some, ← means, ← yielding]
@@ -43,27 +60,27 @@ theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val
 theorem improves (v : server.verdict.Verdict) (t : Task) : Tests (server.flow.improves v t) (Improves v t) := by
   unfold server.flow.improves Improves
   simp only [Vec.deref_eq, core.slice.Slice.iter, bind_ok]
-  refine Scan.any (fun it => improves_loop.body v it) (fun n : Need => n.item = none ∧ Yields v n.group n.order) rfl
+  refine Scan.any (fun it => improves_loop.body v t.work t.denial t.needs t.release t.reads it) (fun n : Need => n.item = none ∧ Betters v t n) rfl
     (fun n xs => ?_) t.needs.val
-  obtain ⟨b, yields, means⟩ := yields_to v n.group n.order
+  obtain ⟨b, yields, means⟩ := explains_better v t n
   cases h : n.item <;> cases b <;> simp [improves_loop.body, core.slice.iter.IteratorSliceIter.next_cons, h,
     core.option.Option.is_none, yields, ← means]
 
 private theorem settles_task {p : Pending} (aligned : Aligned p) (t : Task)
     (slots : ∀ need ∈ t.needs.val, InSlot p.statuses.val.length need.item) :
-    Tests (Pending.settles p t) (t.needs.val ≠ [] ∧ ∀ need ∈ t.needs.val, SettledNeed p need) := by
+    Tests (Pending.settles p t) (t.needs.val ≠ [] ∧ ∀ need ∈ t.needs.val, SettledNeed p t need) := by
   unfold Pending.settles
   rw [empty, bind_ok]
   by_cases nil : t.needs.val = []
   · exact ⟨false, by simp [nil], by simp [nil]⟩
   simp only [nil, decide_false, Bool.false_eq_true, ite_false, Vec.deref_eq, core.slice.Slice.iter, bind_ok, ne_eq,
     not_false_eq_true, true_and]
-  change Tests (iterate (fun it => Pending.settles_loop.body p it) (t.needs.val.length + 1) ⟨t.needs.val⟩) _
+  change Tests (iterate (fun it => Pending.settles_loop.body p t.work t.denial t.needs t.release t.reads it) (t.needs.val.length + 1) ⟨t.needs.val⟩) _
   generalize t.needs.val = xs at slots
   induction xs with
   | nil => exact ⟨true, rfl, by simp⟩
   | cons need xs ih =>
-    obtain ⟨b, run, means⟩ := is_settled aligned.order need (slots need List.mem_cons_self)
+    obtain ⟨b, run, means⟩ := is_settled aligned.order t need (slots need List.mem_cons_self)
     cases b with
     | false =>
       rw [List.length_cons, SchemaRules.iterate_done (y := false) (by

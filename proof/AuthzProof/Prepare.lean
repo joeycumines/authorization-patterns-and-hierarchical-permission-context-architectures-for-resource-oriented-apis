@@ -12,19 +12,23 @@ theorem aim {s : server.Server} {a : server.Authority} {m : descriptor.Method} {
     (inputs : PreparedInputs a m plan) (base : BeforeEffects a (OuterWork plan) p)
     (populated : ¬ IsBatch m plan → plan.operation.val ≠ []) :
     Gives Eq (Pending.aim p s a m plan) (Aim s a m plan p) := by
-  obtain ⟨_,target,isTarget⟩ := missing_target plan
-  obtain ⟨_,among,isAmong⟩ := has_missing plan.operation
   obtain ⟨_,many,isMany⟩ := is_batch m plan
   unfold Pending.aim Aim
-  refine known target (pick_iff isTarget (fun _ => ?_) (fun _ => ?_))
-  · unfold MissedTarget
-    obtain ⟨d,run,means⟩ := delete_kind p.kind
-    cases allow : p.allow_missing <;> cases d <;>
-      simp only [ite_true,ite_false,Bool.false_eq_true,run,bind_ok,base.push] <;>
-      exact (ret rfl).same (by simp [Pick,allow,← means,Sole])
-  refine known among (pick_iff isAmong (fun _ => known (base.push _) (ret rfl)) (fun _ => ?_))
   refine known many (pick_iff isMany (fun _ => ?_) (fun no => ?_))
-  · exact bind_fact (batch s (inputs.batch base)) (fun _ _ => ret rfl)
+  · exact known (verdict_is_absent _) (bind_fact (batch s (inputs.batch (base.told _))) (fun _ _ => ret rfl))
+  refine known (verdict_is_absent _) (pick (fun _ => ?_) (fun _ => ?_))
+  · obtain ⟨d,run,means⟩ := delete_kind p.kind
+    obtain ⟨o,other,others⟩ := misses_another m plan.operation
+    have push := base.push .NoChange
+    let missing := p.missing || !(p.allow_missing && d) || o
+    have told : missing = true ↔ Unspared m plan p := by
+      simp only [missing,Unspared,← means,← others,Bool.or_eq_true,Bool.not_eq_true',← Bool.not_eq_true,Bool.and_eq_true,or_assoc]
+    refine via (y := .ok (.Ok (),{Sole p .NoChange with missing})) ?_
+      ((ret rfl).same fun out => ⟨fun ⟨x,is,h⟩ => ?_,fun h => ⟨missing,told,h⟩⟩)
+    · cases early : p.missing <;> cases allow : p.allow_missing <;> cases d <;>
+        simp only [run,push,other,missing,early,allow,Sole,bind_ok,Bool.false_eq_true,ite_true,ite_false,alloc.vec.Vec.deref_eq,
+          Bool.true_or,Bool.false_or,Bool.or_true,Bool.and_true,Bool.and_false,Bool.not_true,Bool.not_false]
+    · cases Bool.eq_iff_iff.mpr (is.trans told.symm);exact h
   · exact singular base s m plan (populated no) inputs.size inputs.operation
       (by have := inputs.room.1;have := call_room;omega)
 
@@ -64,7 +68,7 @@ theorem prepare (s : server.Server) (a : server.Authority) (m : descriptor.Metho
   case some => exact ret rfl
   let p := Outer s a k invalid allow
   have startQueue : Queue a 0 0 p.tasks := Queue.empty a 0 0
-  refine follow (schedule_checks s a m plan.target plan.operation none p inputs.operation
+  refine follow (schedule_checks s a m plan.target plan.hidden plan.operation none p inputs.operation
     ⟨by simp [InSlot],by simp [InSlot]⟩ startQueue (by simp [InSlot]) (by unfold OuterWork at room;omega)
     inputs.authority.rules) ?_ (fun _ _ => rfl)
   intro state scheduled

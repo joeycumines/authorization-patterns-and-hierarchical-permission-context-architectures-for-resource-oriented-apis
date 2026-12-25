@@ -23,25 +23,7 @@ theorem asked_error {p t e s q} (h : AppliesFor p t e (.Err s,q)) (asking : Aski
   all_goals try solve | cases h; exact fault rfl
   all_goals rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> try solve | cases h; exact fault rfl
   case Read.Row => obtain ⟨_, _, h⟩ := h; cases h
-  case Resolve.Matches =>
-    refine fault (domain := p.domain) ?_
-    unfold ResolvesMatches at h
-    cases needs : t.needs.val with
-    | nil => rw [needs] at h; cases h; rfl
-    | cons n ns =>
-      rw [needs] at h
-      split at h
-      · cases h; rfl
-      · cases ‹_ = _›
-        split at h
-        · obtain ⟨_, _, h⟩ := h; cases h
-        · rcases h with ⟨_, r, shared, ⟨_, ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩ <;> cases h
-          · split at shared
-            · rw [shared.judged.same]
-            · rw [shared]
-          · rfl
-        · rcases h with ⟨_, _, _, h⟩ | ⟨_, h⟩ <;> cases h
-          rfl
+  case Resolve.Matches => exact h.faulted
   all_goals
     obtain ⟨r, filters, h⟩ := h
     cases r <;> cases h
@@ -125,16 +107,16 @@ theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) :
     exact (quiet t (List.mem_of_getElem? at_)).1 asking
 
 /-- **§4.3. No finding is revealed before every permission.** Suppose that a call ends with INVALID_ARGUMENT, NOT_FOUND, ALREADY_EXISTS or ABORTED. Then
-    every check of the call itself was granted, or its resource is not there and the caller may know that. Unless the call names what cannot exist,
-    an empty batch is reported only to a caller who holds every permission an item would need everywhere under the parent, and without partial results
-    the same holds of an item that names nothing. Every other check of every item was granted, or its resource is not there and the caller may know that. -/
-theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st rest} (prep : Prepare s a m plan reply)
+    every check of the call itself was granted, or its resource is not there and the caller may know that. An empty batch is reported only to a caller
+    who holds every permission an item would need everywhere under the parent, and without partial results the same holds of an item that names nothing.
+    Every other check of every item was granted, or its resource is not there and the caller may know that. -/
+theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st rest} (prep : Prepare s a m plan reply) (marked : MarkedPlan plan)
     (consumed : Consume Resumes E reply (.Err st) rest) (found : Finding st) : ∃ used, E = used ++ rest ∧
     (∀ c ∈ plan.operation.val, Granted s a m used c ∨ Vanished s a used c) ∧
-    (¬ Nowhere plan → (IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
-      (¬ IsPartial m plan → (∀ it ∈ plan.items.val, Sited s.store.catalog m it) → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val,
-        Granted s a m used c ∨ Vanished s a used c ∨ c.address = .Unbound ∧ Told s a m plan it)) := by
-  obtain ⟨p, arr, adv⟩ := (arranged_any prep).resolve_left fun ⟨_, e, silent⟩ => by subst e; cases consumed.1; exact silent found
+    (IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
+    (¬ IsPartial m plan → (∀ it ∈ plan.items.val, Sited s.store.catalog m it) → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val,
+      Granted s a m used c ∨ Vanished s a used c ∨ c.address = .Unbound ∧ Told s a m plan it) := by
+  obtain ⟨p, arr, adv⟩ := (arranged_any prep marked).resolve_left fun ⟨_, e, silent⟩ => by subst e; cases consumed.1; exact silent found
   obtain ⟨used, split, consumed⟩ := consumed_used consumed
   have l := arr.launched
   obtain ⟨f, later, ends, ordered, all⟩ := carried Ordered.keep Ordered.move adv l.reasoned l.start ⟨l.reasoned, arr.worded, arr.order⟩ consumed
@@ -143,9 +125,8 @@ theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st 
     exact found.allowed (by_.elim (fun ⟨_, said, e⟩ => e ▸ ordered.worded.said said.2) ordered.worded.refuses_batch)).resolve_left fun ⟨_, _, e⟩ => by
       subst e; exact found
   have visited (j : Nat) t (at_ : p.tasks.val[j]? = some t) (asking : Asking t) := all j t (behind j t (by rw [later.tasks]; exact at_) asking) at_
-  refine ⟨used, split, fun c mc => (operation_passes arr later (clear none) visited c mc).imp_right (·.1), fun here => ⟨fun is none_ => ?_, fun whole sited it mt c mc => ?_⟩⟩
-  · rcases arr.empty is none_ with bad | stopped | told
-    · exact (here bad).elim
+  refine ⟨used, split, fun c mc => (operation_passes arr later (clear none) visited c mc).imp_right (·.1), fun is none_ => ?_, fun whole sited it mt c mc => ?_⟩
+  · rcases arr.empty is none_ with stopped | told
     · have outer : OuterFirst p := by
         obtain ⟨ts, ds, eq, _, _, outer⟩ := arr.order
         unfold OuterFirst; rw [eq, List.length_append]; omega
@@ -154,7 +135,7 @@ theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st 
   · obtain ⟨i, lt, eq⟩ := List.getElem_of_mem mt
     have fits : i < UScalarTy.Usize.size := Nat.lt_of_lt_of_le lt (Nat.le_of_lt plan.items.bound)
     have at_ : plan.items.val[i]? = some it := by rw [List.getElem?_eq_getElem lt, eq]
-    exact ((items_pass arr later (fun _ => clear _) (fun bad => here bad.2) (.inr sited) visited ⟨i, fits⟩ it at_).2 c mc).imp_right
+    exact ((items_pass arr later (fun _ => clear _) (.inr sited) visited ⟨i, fits⟩ it at_).2 c mc).imp_right
       fun ⟨_, h⟩ => h.resolve_left whole
 
 #print axioms validated

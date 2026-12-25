@@ -781,8 +781,8 @@ impl World<'_> {
     }
 
     /// One call twice: through names that lead to something the caller may
-    /// not see, and through names that lead nowhere. The first can pass, but
-    /// its refusal must not show that there was something (§4.3).
+    /// not see, and through names that lead nowhere. The first can pass. If it
+    /// is refused, or lacks a row, it must end as the second does (§4.3).
     fn hide(&mut self, choices: &mut Choices<'_>, session: &mut Session) {
         let named = |call: &Val| call.to_string().contains(ALIASES[0]);
         let Some(call) = (0..16).map(|_| self.api.any_call(choices)).find(named) else {
@@ -814,54 +814,58 @@ impl World<'_> {
             let value = session.call("server::Pin::authorize_with_aliases", args);
             self.decide(session, value)
         });
+        let [(seen, by_item), (blank, blank_by_item)] = [seen, blank];
+        // The operation of a partial batch passed, so its items have results.
+        if by_item && !blank_by_item {
+            session.saw("hide/partial".into());
+            return;
+        }
         for (index, blank) in blank.iter().enumerate() {
-            let Some(blank) = blank
-                .as_ref()
-                .filter(|s| s.code() == Code::PermissionDenied)
-            else {
-                session.saw("hide/told".into());
-                continue;
-            };
             // One refusal can stand for every item.
             let refused = seen.get(index).unwrap_or(&seen[0]).as_ref();
-            let refused = refused
-                .filter(|status| matches!(status.code(), Code::PermissionDenied | Code::NotFound));
+            let refused = refused.filter(|status| match status.code() {
+                Code::PermissionDenied | Code::NotFound => true,
+                // A permitted call can be told that it is invalid, but not
+                // because of what another item names.
+                Code::InvalidArgument => blank.is_none(),
+                _ => false,
+            });
+            let Some(status) = refused else {
+                session.saw("hide/passed".into());
+                continue;
+            };
             assert!(
-                refused.is_none_or(|status| status.wire_eq(blank)),
-                "{refused:?} shows that a name led somewhere, not {blank:?}"
+                blank.as_ref().is_some_and(|blank| status.wire_eq(blank)),
+                "{status:?} shows that a name led somewhere, not {blank:?}"
             );
-            let end = if refused.is_some() { "kept" } else { "passed" };
-            session.saw(format!("hide/{end}"));
+            session.saw(format!("hide/{:?}", status.code()));
         }
     }
 
     /// The refusal of a call, or of each item of a partial batch, once the
-    /// policy has decided.
-    fn decide(&mut self, session: &mut Session, mut value: Val) -> Vec<Option<Status>> {
+    /// policy has decided. The flag says which.
+    fn decide(&mut self, session: &mut Session, mut value: Val) -> (Vec<Option<Status>>, bool) {
         let plain = &mut Choices::new(&[]);
         loop {
             let Some(slot) = value.slot() else {
-                return vec![None];
+                return (vec![None], false);
             };
             if let Some(status) = session.get::<Status>(slot) {
                 let items = status.failed_requests();
-                return if items.is_empty() {
-                    vec![Some(status.clone())]
-                } else {
-                    items
-                        .into_iter()
-                        .map(|(_, item)| Some(item.clone()))
-                        .collect()
-                };
+                if items.is_empty() {
+                    return (vec![Some(status.clone())], false);
+                }
+                let items = items.into_iter();
+                return (items.map(|(_, item)| Some(item.clone())).collect(), true);
             }
             let Some(pending) = session.get::<Pending>(slot) else {
-                return vec![None];
+                return (vec![None], false);
             };
             if let Some(failures) = pending.batch_failures() {
-                return failures.to_vec();
+                return (failures.to_vec(), true);
             }
             if obligation(pending) == "Destination" {
-                return vec![None];
+                return (vec![None], false);
             }
             value = self.resume(plain, session, slot, Lie::None);
         }

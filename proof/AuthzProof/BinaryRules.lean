@@ -110,6 +110,11 @@ def Put (c : descriptor.schema.Column) (v : request.Value) (i : Nat) (r r' : req
 
 def Marked (r r' : request.Row) : Prop := r'.fields = r.fields ∧ r'.unknown = true
 
+/-- §4.5. An undeclared number of a closed enum is no value of the field, but the field counts as written: some runtimes
+    keep the number, so a guard on the field must run. -/
+def Undeclared (i : Nat) (r r' : request.Row) : Prop :=
+  ∃ f, r.fields.val[i]? = some f ∧ r'.fields.val = r.fields.val.set i { f with populated := true } ∧ r'.unknown = true
+
 /-! ## One record of a field that holds no message -/
 
 section
@@ -118,7 +123,7 @@ variable (s : descriptor.schema.Schema) (limit : Nat) (c : descriptor.schema.Col
 def Number (raw : Nat) (r r' : request.Row) : Prop :=
   ∃ (n : Std.U64) (known : Prop) (r₁ : request.Row) (i : Nat) (f : request.Field),
     n.val = stored c.kind.val raw ∧ Slot limit c r r₁ i f ∧ Recognized s c n.val known ∧
-    ((known ∧ Put c (.Word n) i r₁ r') ∨ (¬ known ∧ Marked r₁ r'))
+    ((known ∧ Put c (.Word n) i r₁ r') ∨ (¬ known ∧ Undeclared i r₁ r'))
 
 inductive Packed (wire : Nat) : Bytes → request.Row → request.Row → Prop
   | none {r} : Packed wire [] r r

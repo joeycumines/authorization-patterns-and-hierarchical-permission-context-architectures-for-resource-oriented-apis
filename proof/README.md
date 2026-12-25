@@ -202,7 +202,8 @@ of all three targets.
   filter.
 - `release_proven` and `life_proven` let one thing through without its permission: an idempotent
   delete whose resource is not there. The caller may learn that it is missing, and
-  nothing is changed. In a partial batch they speak of the requests not reported as
+  nothing is changed. A name that led where the caller may not see counts as not there,
+  unless its permission was granted. In a partial batch they speak of the requests not reported as
   failed. Permissions declared for each request are stated for a batch field that
   is not empty; a batch without a request is never released. When the handler or the
   deployment decides a method's permissions, they say only that the host answered yes.
@@ -214,7 +215,9 @@ of all three targets.
   `tests/supplemental/disclosure.rs` checks those answers for every order of three requirements, each held in one of
   five ways, over each kind of lookup.
 - `finding_examined` speaks of the operation's own permissions in a partial batch, and of each request that is not
-  reported as failed. A call whose own resource name cannot exist is answered NOT_FOUND before its requests are looked at.
+  reported as failed. Each permission was granted, or what it is about is not there and the caller may learn that. A name
+  that led where the caller may not see counts as not there. That a refused call through such a name reads the same as one
+  through an unknown name is tested (`tests/supplemental/hidden.rs`), not proved.
 - `private_unseen` needs answers without an operator notice because of one case. A
   private forbid can take a name from a caller. A grant the caller supplies at that
   name is then hidden, and if no boundary covers it, its permission is withheld above
@@ -273,12 +276,12 @@ compiler binary, deployed native binary or host. Separately:
   `Unwind`. Risk: the nightly toolchain and Miri sysroot can change codegen/MIR;
   extraction rejects mismatched commits, target flags and fresh sysroot use.
   Release-mode optimization is a separate unproved configuration.
-- Charon `e9543fedb` over upstream `a6031c2cc` (one local delta commit promoting
-  borrowed constant arrays; patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
+- Charon `a844f686` over upstream `a6031c2cc`. Its one change to the translator, `e9543fedb`, promotes
+  borrowed constant arrays (patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `f67da2d2` adds bounded strings, collection sharing and a reverse view
-  for stack pops to upstream `ab0f2177`. `Vec.pop_eq` and `Slice.rest_val` prove
+- Aeneas `f6de6316` adds bounded strings, collection sharing, a reverse view
+  for stack pops and lazily built slice parts in compiled code to upstream `ab0f2177`. `Vec.pop_eq` and `Slice.rest_val` prove
   the shared forms equal to the plain list definitions. Risk: the local changes
   are in no public release. A change there needs a rebuilt binary and library,
   a clean extraction and every proof that imports it.
@@ -304,10 +307,10 @@ UTF-8 invariant; `Formatter` records host replies/calls; scalar panic vs
 subject context; trusted descriptor delivery and service selection; coherent
 policy and row observations at the claimed revision; an authoritative time
 source for `now`/expiry comparisons; revision fencing and snapshot authority;
-a handler that reads the request as protobuf specifies, where a closed enum with
-a number it does not declare is unset; and actual transaction/effect enforcement
-and audit logging. The library's client offers confer no authority, and `PROCEED`
-never discharges pending obligations without the host's row facts and effects.
+a handler that reads the request as protobuf specifies; and actual
+transaction/effect enforcement and audit logging. The library's client offers
+confer no authority, and `PROCEED` never discharges pending obligations without
+the host's row facts and effects.
 
 **Tested Rust behavior:** the library, integration, supplemental and
 documentation tests (`cargo test --locked --offline`) and the outside-consumer

@@ -14,8 +14,9 @@ open Gives Triple
 
 abbrev ItemVector := alloc.vec.Vec request.Item
 
-def Addresses (xs : List request.Item) : List (Option request.Address) :=
-  xs.map (·.address)
+/-- The place that each item names, and whether the caller may not see what that name led to. -/
+def Addresses (xs : List request.Item) : List (Option request.Address × Bool) :=
+  xs.map fun it => (it.address, it.hidden)
 
 def IdAfter (m : request.Message) (d : descriptor.Method) (i : Std.Usize) (old : request.Item)
     (id : Str) : Prop :=
@@ -27,6 +28,7 @@ structure FinalItem (m : request.Message) (d : descriptor.Method) (defect : Std.
     (i : Std.Usize) (old out : request.Item) : Prop where
   checks : out.checks = old.checks
   address : out.address = old.address
+  hidden : out.hidden = old.hidden
   id : IdAfter m d i old out.chosen_id
   invalid : out.invalid = true ↔ old.invalid = true ∨ defect i
 
@@ -43,11 +45,11 @@ private theorem same_slot {xs : List α} {i : Nat} {item : α}
   rw [← value, List.set_getElem_self]
 
 theorem addresses_set {xs : List request.Item} {i : Nat} {old new : request.Item}
-    (atI : xs[i]? = some old) (same : new.address = old.address) :
+    (atI : xs[i]? = some old) (same : new.address = old.address) (hides : new.hidden = old.hidden) :
     Addresses (xs.set i new) = Addresses xs := by
   unfold Addresses
-  rw [List.map_set, same]
-  exact same_slot (xs := xs.map (·.address)) (i := i) (by rw [List.getElem?_map, atI]; rfl)
+  rw [List.map_set, same, hides]
+  exact same_slot (xs := xs.map fun it => (it.address, it.hidden)) (i := i) (by rw [List.getElem?_map, atI]; rfl)
 
 /-- Each item with the ID its request chose. Nothing else about it changes. -/
 structure ChosenIds (m : request.Message) (d : descriptor.Method) (before out : List request.Item) : Prop where

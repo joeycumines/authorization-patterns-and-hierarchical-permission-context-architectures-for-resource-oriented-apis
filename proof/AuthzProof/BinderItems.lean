@@ -11,7 +11,7 @@ set_option linter.deprecated.syntax false
 namespace AuthzProof.Binder
 open Gives Triple
 
-def EmptyItem : request.Item := ⟨Str.ofBytes [], alloc.vec.Vec.new _, none, false⟩
+def EmptyItem : request.Item := ⟨Str.ofBytes [], alloc.vec.Vec.new _, none, false, false⟩
 
 def Reserved (xs : List request.Item) (i : Std.Usize) (out : Bool × alloc.vec.Vec request.Item) : Prop :=
   out.1 = true ∧ out.2.val = xs ++ List.replicate (i.val + 1 - xs.length) EmptyItem

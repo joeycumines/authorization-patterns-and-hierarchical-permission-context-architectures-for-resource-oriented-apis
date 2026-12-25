@@ -78,7 +78,7 @@ private def emptyMessage : request.Message := ⟨⟨[⟨⟨[], by decide⟩, fal
 private def noBatchMask : guards.BatchMask := ⟨false, true, ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
 
 private def ownerCheck : request.Check :=
-  ⟨changeOwner, .Root, pb%"widgets.setOwner", pb%"", false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩, none⟩
+  ⟨changeOwner, .Root, pb%"widgets.setOwner", pb%"", false, false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩, none⟩
 
 private def ownerSelection : request.WriteSelection :=
   ⟨none, pb%"widget", some ⟨[], by decide⟩, ⟨[], by decide⟩, false, true,

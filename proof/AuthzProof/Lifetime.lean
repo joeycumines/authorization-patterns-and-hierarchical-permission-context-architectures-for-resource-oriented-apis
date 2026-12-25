@@ -330,9 +330,15 @@ structure Ran (i : Installation) (s : server.Server) (seen : List (Seen × serve
   between : ∀ p ∈ Posts seen, Follows s p.state ∧ Follows p.state last
   ordered : ∀ p ∈ Posts seen, ∀ p' ∈ Posts seen, Follows p.state p'.state ∨ Follows p'.state p.state
 
+theorem _root_.AuthzProof.History.Trace.weaken {S I O : Type} {step weak : S → I → O × S → Prop} (le : ∀ {s i o}, step s i o → weak s i o) {s is os last}
+    (h : Trace step s is os last) : Trace weak s is os last := by
+  induction h with
+  | nil => exact .nil
+  | cons one _ ih => exact .cons (le one) ih
+
 /-- **Every service life runs to completion under the rules**, queries included. -/
 theorem runs {i s} (current : Current i s) (acts : List Act) (presents : Presents i s acts) :
-    ∃ seen last, Trace (Executes act) s acts seen last ∧ Trace Rule s acts seen last ∧ Ran i s seen last := by
+    ∃ seen last, Trace (Executes act) s acts seen last ∧ Trace (fun s x out => Current i s ∧ Rule s x out) s acts seen last ∧ Ran i s seen last := by
   induction acts generalizing s with
   | nil => exact ⟨[], s, .nil, .nil, current, fun _ m => absurd m List.not_mem_nil, fun _ m => absurd m List.not_mem_nil, .inl rfl, fun _ m => absurd m List.not_mem_nil, fun _ m => absurd m List.not_mem_nil⟩
   | cons x xs ih =>
@@ -341,7 +347,7 @@ theorem runs {i s} (current : Current i s) (acts : List Act) (presents : Present
     have on := step_follows current law
     have split {p} (m : p ∈ Posts (out :: seen)) : p ∈ out.1.posts ∨ p ∈ Posts seen := by
       simpa [Posts, List.flatMap_cons] using m
-    refine ⟨out :: seen, last, .cons run exec, .cons law rules, ran.current,
+    refine ⟨out :: seen, last, .cons run exec, .cons ⟨current, law⟩ rules, ran.current,
       fun o m => (List.mem_cons.mp m).elim (fun h => h ▸ goes) (ran.continues o), fun p m => ?_, on.trans ran.ends, fun p m => ?_, fun p m p' m' => ?_⟩
     · exact (split m).elim (fun m => (came p m).2.2) (ran.sound p)
     · rcases split m with m | m
@@ -629,7 +635,7 @@ theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (liv
   refine ⟨start, run, booted, fun s same acts presents => ?_⟩
   have current := Boots.current policy live ((booted _).mpr same.symm)
   obtain ⟨seen, last, exec, rules, ran⟩ := runs current acts presents
-  refine ⟨seen, last, exec, rules, ran, fun vouched cat session retention events hears => ?_⟩
+  refine ⟨seen, last, exec, rules.weaken And.right, ran, fun vouched cat session retention events hears => ?_⟩
   have faithful : Faithful (Learned (Posts seen)) cat events :=
     ⟨interpreted_described live hears.catalog, fun c etag own m => interpreted_described live (hears.refreshed c etag own m),
       fun t e wire now m => (hears.replies t e wire now m).imp_left ran.posted, hears.once, hears.few⟩

@@ -189,9 +189,29 @@ private theorem all_failed_exact (p : Pending) :
   · rintro rfl
     exact ⟨entries, rfl, filed⟩
 
-/-- §4.3. Validation is reported once nothing is left to authorize. An absence comes first. -/
+/-- Some item lacks its row. -/
+def LacksItem (xs : List (Option server.Status)) : Prop :=
+  ∃ o ∈ xs, ∃ s, o = some s ∧ Handler.reason s.failure = .NotFound
+
+theorem lacks_item (statuses : Slice (Option server.Status)) :
+    Tests (server.flow.lacks_item statuses) (LacksItem statuses.val) := by
+  unfold server.flow.lacks_item LacksItem
+  refine Scan.any server.flow.lacks_item_loop.body
+    (fun o : Option server.Status => ∃ s, o = some s ∧ Handler.reason s.failure = .NotFound) rfl (fun o rest => ?_) statuses.val
+  cases o with
+  | none => simp [server.flow.lacks_item_loop.body, core.slice.iter.IteratorSliceIter.next_cons]
+  | some s =>
+    cases code : Handler.reason s.failure <;>
+      simp [server.flow.lacks_item_loop.body, core.slice.iter.IteratorSliceIter.next_cons, server.Status.code,
+        Handler.status_reason, code, server.Code.Insts.CoreCmpPartialEqCode.eq, server.Code.read_discriminant]
+
+/-- A row that the caller may know to be missing. An atomic batch has one answer for all its items. -/
+def Missed (p : Pending) : Prop := p.missing = true ∨ p.partial = false ∧ LacksItem p.statuses.val
+
+/-- §4.3. Validation is reported once nothing is left to authorize. A missing resource is reported before anything that
+    is wrong with the request. -/
 def Validates (p : Pending) : PreflightReply → Prop :=
-  Pick (p.missing = true) (· = .Err (Handler.absent p.domain))
+  Pick (Missed p) (· = .Err (Handler.absent p.domain))
     (Pick (p.partial = true)
       (Pick (EveryItemFailed p.statuses.val) (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s)
         (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩) (· = .Ok ())))
@@ -228,16 +248,41 @@ private theorem deferred_refusal (p : Pending) :
 
 private theorem validate (p : Pending) : Gives Eq (Pending.validate p) (Validates p) := by
   have invalid := (Handler.constructors p.domain).1
-  unfold Pending.validate Validates
-  refine pick (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => first_status _)))
-  · simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, Handler.missing]; exact ret rfl
-  · unfold Pending.validate_items
+  have told : Gives Eq (do
+      let s ← alloc.string.String.deref p.domain
+      let s1 ← server.Status.not_found s
+      Result.ok (core.result.Result.Err s1 : PreflightReply)) (· = .Err (Handler.absent p.domain)) := by
+    simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, Handler.missing]; exact ret rfl
+  have rest : Gives Eq (if p.partial then Pending.validate_items p else if p.invalid then (do
+        let s ← alloc.string.String.deref p.domain
+        let s1 ← server.Status.invalid_argument s
+        Result.ok (core.result.Result.Err s1 : PreflightReply)) else server.flow.first_failure (Vec.deref p.statuses))
+      (Pick (p.partial = true)
+        (Pick (EveryItemFailed p.statuses.val) (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s)
+          (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩) (· = .Ok ())))
+        (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩)
+          (FirstItemRefusal p.statuses.val))) := by
+    refine pick (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => first_status _))
+    case refine_2 => exact known rfl (known invalid (ret rfl))
+    unfold Pending.validate_items
     obtain ⟨b, run, means⟩ := every_item_failed_exact p.statuses
     simp only [Vec.deref_eq, run, bind_ok]
     refine pick_iff means (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => ret rfl))
     · exact known rfl (known rfl (SchemaRules.bind_fact (all_failed_exact p) (fun _ _ => ret rfl)))
     · exact known rfl (known invalid (ret rfl))
-  · exact known rfl (known invalid (ret rfl))
+  unfold Pending.validate Validates Missed
+  cases gone : p.missing with
+  | true => simpa only [ite_true, true_or, pick_true] using told
+  | false =>
+    cases apart : p.partial with
+    | true =>
+      rw [pick_false (by simp)]
+      simpa only [apart, Bool.false_eq_true, ite_false, ite_true] using rest
+    | false =>
+      obtain ⟨b, run, means⟩ := lacks_item (Vec.deref p.statuses)
+      simp only [Bool.false_eq_true, ite_false, run, bind_ok, false_or, true_and]
+      refine pick_iff means (fun _ => told) (fun _ => ?_)
+      simpa only [apart, Bool.false_eq_true, ite_false] using rest
 
 theorem preflight (p : Pending) : Gives Eq (Pending.preflight p) (Preflights p) := by
   have choose {o : Option server.Status} {P : server.Status → Prop} (means : ∀ s, o = some s ↔ P s)

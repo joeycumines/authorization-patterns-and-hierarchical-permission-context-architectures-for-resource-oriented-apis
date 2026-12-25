@@ -932,7 +932,7 @@ theorem Answers.settled {b aliases parts r out} (res : Resolved aliases parts r)
     Answers b aliases r out := by
   unfold RequestAddress.Settles at h
   split at h <;> rename_i shut
-  · exact ⟨.inl (by rw [Serves.shown shut]; exact h.2.2), fun a e => by rw [h.1] at e; cases e⟩
+  · exact ⟨.inl (by rw [Serves.shown shut]; exact h.2.2.2), fun a e => by rw [h.1] at e; cases e⟩
   cases aliases with
   | Advisory hints => exact (shut (advisory_shown res)).elim
   | Verified entries =>
@@ -946,15 +946,15 @@ theorem Answers.settled {b aliases parts r out} (res : Resolved aliases parts r)
     split at law <;> rename_i miss
     · obtain ⟨found, loc, law⟩ := law
       split at law <;> rename_i lost
-      · exact ⟨.inr ⟨shut, miss, lost ▸ loc⟩, fun a e => by rw [law.2] at e; cases e⟩
+      · exact ⟨.inr ⟨shut, miss, lost ▸ loc⟩, fun a e => by rw [law.2.1] at e; cases e⟩
       · refine ⟨.inl ?_, fun a e => ?_⟩
         · rw [Serves.found miss, law.1]
           unfold Routed
           rw [ite_eq_right (by rw [known]; exact Bool.noConfusion), ite_eq_left miss]
           exact loc
-        · rw [law.2] at e; cases e
+        · rw [law.2.1] at e; cases e
           exact ⟨shut, law.1 ▸ loc, veiled⟩
-    · refine ⟨.inl ?_, fun a e => by rw [law.2] at e; cases e⟩
+    · refine ⟨.inl ?_, fun a e => by rw [law.2.1] at e; cases e⟩
       rw [law.1, show Serves r = Veils r by simp [Serves, shut, miss]]
       exact veiled
 
@@ -996,10 +996,10 @@ theorem read_parts {b : descriptor.Binding} {s : Str} {aliases x} (small : Small
     change ResolvedName b s.bytes.val aliases x at h
     unfold ResolvedName at h
     split at h
-    · exact ⟨deep_unbound small bytes deep h.2.2, h.2.1⟩
+    · exact ⟨deep_unbound small bytes deep h.2.2.2, h.2.1⟩
     · obtain ⟨parts', bytes', h⟩ := h
       cases (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (bytes'.trans bytes.symm)
-      rw [ite_eq_left deep] at h; exact ⟨h.2.2, h.2.1⟩
+      rw [ite_eq_left deep] at h; exact ⟨h.2.2.2, h.2.1⟩
   refine .inr ⟨Nat.le_of_not_gt deep, ?_⟩
   obtain ⟨r, _, res, bounds⟩ := PlanNames.resolve_exact aliases targets parts (by omega) (Nat.le_of_not_gt deep) utf8
   refine ⟨r, res, ⟨bounds.found.utf8, bounds.found.ordered⟩, ⟨bounds.shown.utf8, bounds.shown.ordered⟩, ?_⟩
@@ -1012,7 +1012,7 @@ theorem read_parts {b : descriptor.Binding} {s : Str} {aliases x} (small : Small
     unfold Routed
     rw [ite_eq_right (by rw [known]; exact Bool.noConfusion), ite_eq_left gaps, segs]
     have : spelling parts.val = s.bytes.val := by unfold spelling; rw [bytes]; exact List.intercalate_splitOn Slash
-    rw [this]; exact h.2.2
+    rw [this]; exact h.2.2.2
   · obtain ⟨parts', bytes', h⟩ := h
     cases (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (bytes'.trans bytes.symm)
     rw [ite_eq_right deep] at h
@@ -1085,7 +1085,7 @@ theorem views {hints : Slice alias.AliasHint} {aliases : Slice alias.Alias} (min
     change ResolvedName b s.bytes.val _ y at hy
     unfold ResolvedName at hx hy
     rw [ite_eq_left (.inr long)] at hx hy
-    exact open_ hy.2.1 (exact_ hx.2.2 hy.2.2)
+    exact open_ hy.2.1 (exact_ hx.2.2.2 hy.2.2.2)
   obtain ⟨parts, bytes, hx⟩ := read_parts small valid mine (Nat.le_of_not_gt long) hx
   obtain ⟨parts', bytes', hy⟩ := read_parts small valid theirs (Nat.le_of_not_gt long) hy
   cases (List.map_inj_right (fun _ _ => NameParse.str_ext)).mp (bytes'.trans bytes.symm)
@@ -1112,8 +1112,8 @@ theorem views {hints : Slice alias.AliasHint} {aliases : Slice alias.Alias} (min
     unfold AbsentTarget at th
     split at th <;> rename_i seen
     · rw [th] at e; cases e
-    · obtain ⟨_, rfl, ta⟩ := th
-      cases e
+    · obtain ⟨_, ta, same⟩ := th
+      obtain rfl := RequestAddress.Differing.only (same.symm.trans e)
       obtain ⟨shut, loc, route⟩ := routeS.veiled _ seen
       refine ⟨fun qs e => ?_, rest _ _ shut route ta⟩
       have := targeted_direct (located_direct small loc) tw

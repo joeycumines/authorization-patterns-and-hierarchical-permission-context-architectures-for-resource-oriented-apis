@@ -61,7 +61,7 @@ def ScreenAndRun (s : server.Server) (a : server.Authority) (m : descriptor.Meth
   ∃ refusal, Screening s m plan.operation a (Domain s) false refusal ∧
     match refusal with
     | some e => out = .Err e
-    | none => Follow (Scheduled s a m plan.target plan.operation none p) (AfterOuter s a m plan) out
+    | none => Follow (Scheduled s a m plan.target plan.hidden plan.operation none p) (AfterOuter s a m plan) out
 
 def Prepare (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) (out : Reply) :=
@@ -87,17 +87,17 @@ theorem PreparedInputs.batch {a m plan} (h : PreparedInputs a m plan)
     {p} (base : BeforeEffects a (OuterWork plan) p) : BatchInputs p a m plan (OuterWork plan) :=
   ⟨base,h.parent,h.items,h.itemTargets,h.size,h.authority.rules,h.room.2⟩
 
-theorem Scheduled.outer {s a m target cs k invalid allow result}
-    (h : Scheduled s a m target cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
+theorem Scheduled.outer {s a m target hidden cs k invalid allow result}
+    (h : Scheduled s a m target hidden cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
     BeforeEffects a (2*cs.val.length) result.2 := by
   have before : Queue a 0 0 (Outer s a k invalid allow).tasks := Queue.empty a 0 0
   obtain ⟨queue,judged⟩ := h.keeps before (by simp [InSlot])
   rw [Nat.zero_add] at queue
   have checks := h.checks_only (by simp [ChecksOnly,Outer,Initial])
   have same := judged.same
-  refine ⟨queue,checks,?_,List.length_eq_zero_iff.mp judged.statuses,List.length_eq_zero_iff.mp judged.verdicts,?_,?_⟩ <;>
+  refine ⟨queue,checks,List.length_eq_zero_iff.mp judged.effects,List.length_eq_zero_iff.mp judged.statuses,
+    List.length_eq_zero_iff.mp judged.verdicts,?_,?_⟩ <;>
     rw [same]
-  · rfl
   · exact fit.alerts
   · nofun
 
@@ -110,11 +110,9 @@ theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
 theorem Aim.framed {s a m plan p q} (h : Aim s a m plan p (.Ok (),q)) (base : BeforeEffects a (OuterWork plan) p)
     (inputs : PreparedInputs a m plan) : Framed q := by
   have small : OuterWork plan ≤ TaskMax := by have := inputs.room.1;omega
-  rcases h with ⟨_,_,miss,eq⟩ | ⟨_,⟨_,eq⟩ | ⟨_,⟨_,_,built,eq⟩ | ⟨_,one⟩⟩⟩
-  · cases eq
-    rcases miss with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> exact base.miss small _
+  rcases h with ⟨_,_,built,eq⟩ | ⟨_,⟨_,_,_,eq⟩ | ⟨_,one⟩⟩
+  · cases eq;exact built.framed (inputs.batch (base.told _))
   · cases eq;exact base.miss small _
-  · cases eq;exact built.framed (inputs.batch base)
   · exact one.framed base inputs.room.1 inputs.operation inputs.target
 
 theorem Prepare.resumable {s a m plan next} (h : Prepare s a m plan (.Ok (.Pending next)))

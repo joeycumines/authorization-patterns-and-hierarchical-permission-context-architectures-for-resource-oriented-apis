@@ -3,14 +3,15 @@ public import AuthzProof.BinderChosen
 public import AuthzProof.BinderFlags
 
 /-! §§4.2–4.3. Two concrete item addresses may collide. In BatchCreate a
-    collision additionally needs the same nonempty caller-chosen ID. -/
+    collision additionally needs the same nonempty caller-chosen ID. An item
+    with an answer of its own is not told where the hidden name of another leads. -/
 
 @[expose] public section
-open Aeneas.Bounded authz Std.Do
+open Aeneas.Bounded authz
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.Binder
-open Gives Triple
+open Gives
 
 def SameConcrete (a b : request.Item) : Prop :=
   ∃ x y, a.address = some (.Concrete x) ∧ b.address = some (.Concrete y) ∧ x.path = y.path
@@ -112,67 +113,84 @@ theorem same_resource (m : request.Message) (d : descriptor.Method) (batch : des
       · refine pack false ?_ (by rw [collision, shared]; simp [yes, same])
         simp [request.same_resource, test, textIsEmpty, noId, Primitives.trait_ne_exact, eqTest, same]
 
+/-- The answers about other items may depend on where this item's name leads. -/
+def Told (isPartial : Bool) (items : List request.Item) (j : Std.Usize) : Prop :=
+  isPartial = true → ∀ b, items[j.val]? = some b → b.hidden = false
+
 def Duplicate (m : request.Message) (d : descriptor.Method) (batch : descriptor.Batch)
-    (items : List request.Item) (i : Std.Usize) : Prop :=
-  ∃ j : Std.Usize, j.val < items.length ∧ j ≠ i ∧ Collision m d batch items i j
+    (items : List request.Item) (isPartial : Bool) (i : Std.Usize) : Prop :=
+  ∃ j : Std.Usize, j.val < items.length ∧ j ≠ i ∧ Told isPartial items j ∧ Collision m d batch items i j
+
+private theorem told_test (items : Slice request.Item) (isPartial : Bool) (j : Std.Usize) (inside : j.val < items.val.length) :
+    ∃ r, (if isPartial = true then do
+        let it ← Slice.index_usize items j
+        .ok (Bool.not it.hidden)
+      else .ok true) = .ok r ∧ (r = true ↔ Told isPartial items.val j) := by
+  cases isPartial with
+  | false => exact ⟨true, rfl, by simp [Told]⟩
+  | true =>
+    refine ⟨!items.val[j.val].hidden, by simp [Slice.index_usize_of_lt items j inside], ?_⟩
+    simp [Told, List.getElem?_eq_getElem inside]
+
+private theorem duplicate_scan (m : request.Message) (d : descriptor.Method) (batch : descriptor.Batch)
+    (items : Slice request.Item) (isPartial : Bool) (i : Std.Usize) (inside : i.val < items.val.length)
+    (chosen : ∀ k, Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) (ids : Identified m batch items.val) :
+    ∀ (n : Nat) (k : Std.Usize), k.val ≤ items.val.length → items.val.length - k.val = n →
+      ∃ steps b, steps ≤ n + 1 ∧
+        Runs (fun other => request.is_duplicate_loop.body d items isPartial i other) k steps (.ok b) ∧
+        (b = true ↔ ∃ j : Std.Usize, k.val ≤ j.val ∧ j.val < items.val.length ∧ j ≠ i ∧ Told isPartial items.val j ∧
+          Collision m d batch items.val i j) := by
+  intro n
+  induction n with
+  | zero =>
+    intro k le eq
+    have stop : ¬ k < items.len := by change ¬ k.val < items.len.val; rw [items.len_val]; omega
+    refine ⟨1, false, by decide, .done (by simp [request.is_duplicate_loop.body, stop]), ?_⟩
+    constructor
+    · nofun
+    · rintro ⟨j, le', lt, _⟩; omega
+  | succ n ih =>
+    intro k le eq
+    have lt : k.val < items.val.length := by omega
+    have more : k < items.len := by change k.val < items.len.val; rwa [items.len_val]
+    have room : k.val + 1 < UScalarTy.Usize.size := Nat.lt_of_le_of_lt lt items.bound
+    let next : Std.Usize := ⟨k.val + 1, room⟩
+    have inc : (k + (⟨1, by decide⟩ : Std.Usize) : Result Std.Usize) = .ok next := UScalar.add_of_lt k ⟨1, by decide⟩ room
+    obtain ⟨told, test, tells⟩ := told_test items isPartial k lt
+    obtain ⟨same, _, run, rfl, collides⟩ :=
+      same_resource m d batch items.val i k (List.getElem?_eq_getElem inside) (List.getElem?_eq_getElem lt) chosen ids
+    have hit : same = true ↔ Collision m d batch items.val i k := (collides same).mpr rfl
+    have atI : Slice.index_usize items i = .ok items.val[i.val] := Slice.index_usize_of_lt _ _ inside
+    have atK : Slice.index_usize items k = .ok items.val[k.val] := Slice.index_usize_of_lt _ _ lt
+    have body : request.is_duplicate_loop.body d items isPartial i k =
+        .ok (if k ≠ i ∧ told = true ∧ same = true then .done true else .cont next) := by
+      unfold request.is_duplicate_loop.body
+      cases isPartial <;> cases seen : items.val[k.val].hidden <;>
+        simp only [atK, seen, bind_ok, Bool.false_eq_true, ite_true, ite_false, Bool.not_true, Bool.not_false, Result.ok.injEq] at test <;>
+        subst test <;> cases same <;> rcases Decidable.em (k = i) with rfl | eq <;> simp_all
+    by_cases here : k ≠ i ∧ told = true ∧ same = true
+    · refine ⟨1, true, by omega, .done (by rw [body, ite_eq_left here]), ⟨fun _ => ?_, fun _ => rfl⟩⟩
+      exact ⟨k, Nat.le_refl _, lt, here.1, tells.mp here.2.1, hit.mp here.2.2⟩
+    · obtain ⟨steps, b, bound, runs, means⟩ := ih next lt (by change _ - (k.val + 1) = n; omega)
+      refine ⟨steps + 1, b, by omega, .cont (by rw [body, ite_eq_right here]) runs, means.trans ?_⟩
+      constructor
+      · exact fun ⟨j, le, rest⟩ => ⟨j, Nat.le_of_succ_le le, rest⟩
+      · rintro ⟨j, le, lt', ne, tell, clash⟩
+        rcases Nat.lt_or_eq_of_le le with lt | eq
+        · exact ⟨j, lt, lt', ne, tell, clash⟩
+        · cases UScalar.val_inj eq
+          exact (here ⟨ne, tells.mpr tell, hit.mpr clash⟩).elim
 
 theorem duplicate (m : request.Message) (d : descriptor.Method) (batch : descriptor.Batch)
-    (items : Slice request.Item) (i : Std.Usize) (inside : i.val < items.val.length)
+    (items : Slice request.Item) (isPartial : Bool) (i : Std.Usize) (inside : i.val < items.val.length)
     (chosen : ∀ k, Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) (ids : Identified m batch items.val) :
-    Gives Eq (request.is_duplicate d items i) (fun b => b = true ↔ Duplicate m d batch items.val i) := by
-  have known (a b : request.Item) :
-      ⦃⌜True⌝⦄ request.same_resource d a b
-        ⦃⇓ r => ⌜∀ j : Std.Usize, items.val[i.val]? = some a → items.val[j.val]? = some b →
-          (r = true ↔ Collision m d batch items.val i j)⌝⦄ := by
-    refine total_iff.mpr fun _ => ?_
-    by_cases here : ∃ j : Std.Usize, items.val[i.val]? = some a ∧ items.val[j.val]? = some b
-    · obtain ⟨j, left, right⟩ := here
-      obtain ⟨r, _, run, rfl, _⟩ := same_resource m d batch items.val i j left right chosen ids
-      refine ⟨r, run, fun k left right => ?_⟩
-      obtain ⟨r', _, run', rfl, law⟩ := same_resource m d batch items.val i k left right chosen ids
-      cases run.symm.trans run'
-      exact (law r).mpr rfl
-    · obtain ⟨r, run⟩ := same_resource_runs d a b
-      exact ⟨r, run, fun j left right => (here ⟨j, left, right⟩).elim⟩
-  have len := items.bound
-  have walk := loop_total (body := fun j => request.is_duplicate_loop.body d items i j)
-    (fun j => j.val ≤ items.val.length ∧
-      ∀ k : Std.Usize, k.val < j.val → k ≠ i → ¬ Collision m d batch items.val i k)
-    (fun j => items.val.length - j.val)
-    (fun b => b = true ↔ Duplicate m d batch items.val i)
-    (by
-      intro k hk
-      have lt : k < items.len → k.val < items.val.length := by
-        intro h; exact items.len_val ▸ (show k.val < items.len.val from h)
-      unfold request.is_duplicate_loop.body
-      mvcgen [known]
-      all_goals try solve | exact lt (by assumption) | (have := lt (by assumption); omega)
-      · rename_i more different _ first _ second _ yes law
-        exact ⟨fun _ => ⟨k, lt more, bne_iff_ne.mp different, (law k first second).mp yes⟩, fun _ => trivial⟩
-      all_goals first
-        | (rename UScalar.val _ = k.val + 1 => inc
-           have room := lt ‹_›
-           refine ⟨⟨by omega, fun j hj ne same => ?_⟩, by omega⟩
-           by_cases eq : j.val = k.val
-           · cases UScalar.val_inj eq
-             exact (by
-               first
-               | (rename ∀ _, _ → _ → _ => law
-                  exact ‹¬ _ = true› ((law k (by assumption) (by assumption)).mpr same))
-               | exact ‹¬ (k != i) = true› (bne_iff_ne.mpr ne))
-           · exact hk.2 j (by omega) ne same)
-        | (have stopped : ¬ k < items.len := by assumption
-           have stop : ¬ k.val < items.val.length := by
-             change ¬ k.val < items.len.val at stopped
-             simpa using stopped
-           constructor
-           · intro h; cases h
-           · rintro ⟨j, inside, ne, same⟩
-             exact (hk.2 j (by omega) ne same).elim))
-    ⟨0, by decide⟩ ⟨Nat.zero_le _, fun _ h => (Nat.not_lt_zero _ h).elim⟩
-    (by simpa [LoopBound.steps] using len)
-  obtain ⟨b, run, law⟩ := total walk trivial
-  exact ⟨b, b, run, rfl, fun out =>
+    Gives Eq (request.is_duplicate d items isPartial i) (fun b => b = true ↔ Duplicate m d batch items.val isPartial i) := by
+  obtain ⟨steps, b, bound, runs, means⟩ := duplicate_scan m d batch items isPartial i inside chosen ids
+    items.val.length ⟨0, by decide⟩ (Nat.zero_le _) (Nat.sub_zero _)
+  have budget : steps ≤ LoopBound.steps (⟨0, by decide⟩ : Std.Usize) := by
+    simp only [LoopBound.steps]; have := items.bound; omega
+  have law : b = true ↔ Duplicate m d batch items.val isPartial i := means.trans (by simp [Duplicate])
+  exact ⟨b, b, runs.iterate_eq budget, rfl, fun out =>
     ⟨fun h => Bool.eq_iff_iff.mpr (h.trans law.symm), fun h => h.symm ▸ law⟩⟩
 
 #print axioms same_resource

@@ -17,6 +17,7 @@ structure CheckInput (c : request.Check) : Prop where
   name : ∀ n, c.address = .Concrete n → Canonical n
   wild : ∀ p, c.address = .Wildcard p → PlanNames.Shown p
   absent : ∀ n, c.hidden = some (.Concrete n) → Canonical n
+  gone : ∀ ps, c.address = .Missing ps → c.missing = true
 
 def InSlot (n : Nat) (item : Option Std.Usize) :=
   ∀ i, item = some i → i.val < n

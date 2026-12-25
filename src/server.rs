@@ -955,7 +955,7 @@ fn items_at_root(method: &Method) -> bool {
 /// can live nowhere else. A malformed parent bounds nothing.
 fn batch_region(method: &Method, plan: &request::Plan) -> Option<Pattern> {
     match &plan.parent {
-        Some(check) => match &check.address {
+        Some(check) => match check.absent() {
             Address::Concrete(name) => Some(Pattern::exactly(name)),
             Address::Wildcard(pattern) => Some(pattern.clone()),
             Address::Missing(_) | Address::Unknown | Address::Unbound => None,
@@ -1412,7 +1412,7 @@ fn may_disclose_zero(
 
 fn has_missing(checks: &[Check]) -> bool {
     for check in checks {
-        if let Address::Missing(_) = &check.address {
+        if check.missing {
             return true;
         }
     }
@@ -1509,7 +1509,9 @@ fn action_priority(check: &Check, checks: &[Check]) -> u8 {
 
 /// Whether a check only adds a permission to a creation: it is for the type
 /// created, on the target the creation is checked on (§4.5). An update of a
-/// named resource is not one. Beside its creation it makes an upsert.
+/// named resource is not one. Beside its creation it makes an upsert. A hidden
+/// target must not decide what kind of call this is, so its name counts here
+/// as unknown (§4.3).
 fn guards_creation(check: &Check, checks: &[Check]) -> bool {
     if updates_named(check) {
         return false;
@@ -1517,7 +1519,7 @@ fn guards_creation(check: &Check, checks: &[Check]) -> bool {
     for creation in checks {
         if creation.permission.class == AccessClass::Create
             && creation.permission.resource_type == check.permission.resource_type
-            && same_place(&creation.address, &check.address)
+            && same_place(creation.absent(), check.absent())
         {
             return true;
         }

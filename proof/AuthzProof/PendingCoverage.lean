@@ -85,33 +85,20 @@ def Steady (p q : Pending) : Prop := q.rules = p.rules ∧ q.parents = p.parents
 
 theorem Steady.refl (p : Pending) : Steady p p := ⟨rfl, rfl, rfl⟩
 theorem Steady.trans {p q r : Pending} (a : Steady p q) (b : Steady q r) : Steady p r := ⟨b.1.trans a.1, b.2.1.trans a.2.1, b.2.2.trans a.2.2⟩
-theorem Judged.steady {p q : Pending} (h : Judged p q) : Steady p q := by
+theorem Reported.steady {p q : Pending} (h : Reported p q) : Steady p q := by
   have same := h.same
   exact ⟨by rw [same], by rw [same], by rw [same]⟩
-
-theorem Loses.steady {p item addressed q} (h : Loses p item addressed q) : Steady p q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
-  · exact (refused_judged ..).steady
-  refine .trans (decided_judged ..).steady (?_ : Steady (MissNow p item) q)
-  generalize MissNow p item = r at h
-  cases item <;> rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩
-
-private theorem need_steady {row absent n p q} (h : ObservesNeed row absent n p q) : Steady p q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, ⟨_, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩
-  · exact .refl _
-  · exact .refl _
-  · refine .trans ?_ h.steady
-    split
-    · exact (noted_judged ..).steady
-    · exact .refl _
-  · exact (denies_judged ..).steady
+theorem Judged.steady {p q : Pending} (h : Judged p q) : Steady p q := h.reported.steady
 
 private theorem row_steady {t row p q} (h : ObservesRow t row p q) : Steady p q := by
   obtain ⟨seen, walk, last⟩ := h
-  have first : Steady p seen := walk.rel Steady.refl .trans need_steady
+  have first : Steady p seen := walk.rel Steady.refl .trans fun h => h.reported.steady
   rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
-  · exact first.trans h.steady
+  · exact first.trans h.reported.steady
   · exact first
+
+private theorem fills_steady {t p n q} (h : Fills t p n (.Ok (), q)) : Steady p q := by
+  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq <;> exact ⟨rfl, rfl, rfl⟩
 
 private theorem match_steady {t p key range rows q} (h : ResolvesMatches t p key range rows (.Ok (), q)) : Steady p q := by
   unfold ResolvesMatches at h
@@ -119,6 +106,15 @@ private theorem match_steady {t p key range rows q} (h : ResolvesMatches t p key
   | nil => rw [needs] at h; cases h
   | cons n ns =>
     rw [needs] at h
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩
+    · rcases h with ⟨_, h⟩ | ⟨_, bad⟩
+      case inr => cases bad
+      match rows, h with
+      | [], ⟨_, h, eq⟩ => cases eq; exact h.reported.steady
+      | [_], .inl ⟨_, h⟩ => exact fills_steady h
+      | [_], .inr ⟨_, _, h, eq⟩ => cases eq; exact h.reported.steady
+      | _ :: _ :: _, ⟨alerts, _, _, h, eq⟩ => cases eq; exact .trans (q := {p with alerts}) ⟨rfl, rfl, rfl⟩ h.reported.steady
+    unfold KnownMatches at h
     match rows, h with
     | [], ⟨r, h, eq⟩ =>
       cases eq
@@ -127,7 +123,7 @@ private theorem match_steady {t p key range rows q} (h : ResolvesMatches t p key
         · exact .refl _
         · exact (explained_judged ..).steady
       rcases h with ⟨_, h⟩ | ⟨_, rfl⟩
-      · exact first.trans h.steady
+      · exact first.trans h.reported.steady
       · exact first.trans (refused_judged ..).steady
     | [row], h =>
       rcases h with ⟨_, r, first, h⟩ | ⟨_, bad⟩
@@ -137,10 +133,10 @@ private theorem match_steady {t p key range rows q} (h : ResolvesMatches t p key
         · exact first.judged.steady
         · exact first ▸ .refl _
       refine first.trans ?_
-      rcases h with ⟨_, ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq
-      · exact ⟨rfl, rfl, rfl⟩
-      · exact .refl _
-      · exact ((explained_judged ..).trans (refused_judged ..)).steady
+      rcases h with ⟨_, h⟩ | ⟨_, eq⟩
+      · exact fills_steady h
+      · cases eq
+        exact ((explained_judged ..).trans (refused_judged ..)).steady
     | _ :: _ :: _, h =>
       rcases h with ⟨_, r, ⟨alerts, _, h⟩, eq⟩ | ⟨_, bad⟩
       case inr => cases bad

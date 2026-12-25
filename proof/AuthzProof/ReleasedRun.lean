@@ -27,7 +27,7 @@ def Safe (s : server.Server) : Act → Seen → Prop
     ∃ r, Transcoding.Asks s.store.catalog rest r ∧ Cleared s caller revision ⟨r.call.rpc, r.call.encoding, r.call.body⟩ aliases reply
   | _, _ => True
 
-theorem cleared {s caller revision a call aliases reply} (allowed : AuthorityFor s caller revision (.Ok a)) (answer : Answer Bound call aliases ⟨s, a⟩ reply)
+theorem cleared {i s caller revision a call aliases reply} (known : Interpreted i (.Ok s.store.catalog)) (allowed : AuthorityFor s caller revision (.Ok a)) (answer : Answer Bound call aliases ⟨s, a⟩ reply)
     (settles : Settles reply) : Cleared s caller revision call aliases reply := fun observations ready rest rep told => by
   obtain ⟨final, remaining, calls, _, only, _⟩ := settles observations rep
   have same : (.Ok (.Ready ready) : Reply) = final ∧ rest = remaining := by
@@ -35,15 +35,15 @@ theorem cleared {s caller revision a call aliases reply} (allowed : AuthorityFor
     · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
     · exact RunsHistory.unique told calls
     · exact ⟨told.1.trans calls.1.symm, told.2.trans calls.2.symm⟩
-  obtain ⟨used, m, split, look, proven⟩ := released_call answer ((only _ _).mpr same)
+  obtain ⟨used, m, split, look, proven⟩ := released_call (fun _ mm _ => bound_marked known mm) answer ((only _ _).mpr same)
   exact ⟨a, used, m, allowed, split, look, proven⟩
 
-theorem safe {i s x out} (rule : Lifetime.Rule s x out) (goes : ∀ e, out.1 = .served e → Continues i e) : Safe s x out.1 := by
+theorem safe {i s x out} (known : Interpreted i (.Ok s.store.catalog)) (rule : Lifetime.Rule s x out) (goes : ∀ e, out.1 = .served e → Continues i e) : Safe s x out.1 := by
   have rpc {caller revision call aliases o} (h : ServerHistory.Rule Bound s (.rpc caller revision call aliases) o) (goes : Continues i o.1) :
       ∀ pin reply, o.1 = .rpc pin reply → Cleared s caller revision call aliases reply := fun pin reply e => by
     rcases h with ⟨_, _, rfl⟩ | ⟨pin', pinned, r, answer, rfl⟩ <;> cases e
     obtain ⟨same, allowed⟩ := pinned_for pinned
-    refine cleared allowed ?_ goes.2
+    refine cleared known allowed ?_ goes.2
     rw [← same]; exact answer
   cases x with
   | serve input =>
@@ -52,7 +52,7 @@ theorem safe {i s x out} (rule : Lifetime.Rule s x out) (goes : ∀ e, out.1 = .
     | immediate caller call =>
       obtain ⟨r, answer, rfl⟩ := rule
       rcases answer with ⟨a, allowed, answer⟩ | ⟨e, _, rfl⟩
-      · exact cleared allowed answer (goes _ rfl)
+      · exact cleared known allowed answer (goes _ rfl)
       · exact fun _ _ _ _ told => by cases told.1
     | rpc caller revision call aliases =>
       obtain ⟨e, t⟩ := o
@@ -82,7 +82,7 @@ theorem life_proven {i : Installation} (policy : PolicyInput i.policy) (live : �
   clear exec presents ran running
   induction rules with
   | nil => exact .nil
-  | cons rule _ ih => exact .cons ⟨rule, safe rule (goes _ List.mem_cons_self)⟩ (ih fun o m => goes o (List.mem_cons_of_mem _ m))
+  | cons rule _ ih => exact .cons ⟨rule.2, safe rule.1.1 rule.2 (goes _ List.mem_cons_self)⟩ (ih fun o m => goes o (List.mem_cons_of_mem _ m))
 
 #print axioms life_proven
 end AuthzProof.Released

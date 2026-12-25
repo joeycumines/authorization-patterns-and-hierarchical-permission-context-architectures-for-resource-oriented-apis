@@ -602,6 +602,7 @@ struct Located {
     address: Address,
     hidden: Option<Address>,
     indirect: bool,
+    missing: bool,
 }
 
 /// Replace indirect prefixes before locating a name. A name longer than any
@@ -612,6 +613,7 @@ fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> L
             address: locate(binding, supplied),
             hidden: None,
             indirect: false,
+            missing: false,
         };
     }
     let parts = crate::name::parts(supplied);
@@ -620,6 +622,7 @@ fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> L
             address: Address::Unbound,
             hidden: None,
             indirect: false,
+            missing: false,
         };
     }
     let resolution = alias::resolve(aliases, &parts);
@@ -642,6 +645,7 @@ fn resolve_name(binding: &Binding, supplied: &String, aliases: Aliases<'_>) -> L
         address,
         hidden: None,
         indirect: resolution.indirect,
+        missing: !resolution.missing.is_empty(),
     }
 }
 
@@ -654,6 +658,7 @@ fn withheld(binding: &Binding, resolution: &alias::Resolution) -> Located {
             address: absent,
             hidden: None,
             indirect: true,
+            missing: true,
         };
     }
     let address = locate(binding, &alias::join(&resolution.segments));
@@ -662,12 +667,14 @@ fn withheld(binding: &Binding, resolution: &alias::Resolution) -> Located {
             address: absent,
             hidden: None,
             indirect: true,
+            missing: true,
         };
     }
     Located {
         address,
         hidden: Some(absent),
         indirect: true,
+        missing: false,
     }
 }
 
@@ -751,6 +758,17 @@ fn target_address(binding: &Binding, named: Address) -> Address {
     }
 }
 
+/// What an unknown name in place of a hidden one gives, if the two differ. A
+/// name and its target can have one parent, which hides nothing.
+fn withheld_address(found: &Address, absent: Address) -> Option<Address> {
+    if let (Address::Concrete(target), Address::Concrete(written)) = (found, &absent)
+        && *target == *written
+    {
+        return None;
+    }
+    Some(absent)
+}
+
 fn bind_one(
     _message: &Message,
     binding: &Binding,
@@ -759,10 +777,10 @@ fn bind_one(
     aliases: Aliases<'_>,
 ) -> Check {
     let named = resolve_name(binding, supplied, aliases);
-    let indirect = named.indirect;
+    let (indirect, missing) = (named.indirect, named.missing);
     let address = target_address(binding, named.address);
     let hidden = match named.hidden {
-        Some(absent) => Some(target_address(binding, absent)),
+        Some(absent) => withheld_address(&address, target_address(binding, absent)),
         None => None,
     };
     Check {
@@ -771,6 +789,7 @@ fn bind_one(
         reported: permission.key.clone(),
         supplied: supplied.clone(),
         indirect,
+        missing,
         address,
         hidden,
     }
@@ -796,6 +815,7 @@ fn collect_permission(
             reported: permission.key.clone(),
             supplied: String::new(),
             indirect: false,
+            missing: false,
             address: Address::Concrete(Name::root()),
             hidden: None,
         },
@@ -813,6 +833,7 @@ fn ensure_item(items: &mut Vec<Item>, index: usize) -> bool {
             chosen_id: String::new(),
             checks: Vec::new(),
             address: None,
+            hidden: false,
             invalid: false,
         });
         cur += 1;
@@ -899,6 +920,7 @@ fn collect_requirement(
                 reported: requirement.permission.key.clone(),
                 supplied: String::new(),
                 indirect: false,
+                missing: false,
                 address: Address::Unbound,
                 hidden: None,
             });
@@ -983,15 +1005,16 @@ fn name_items(
     let count = items_to_bind(message, method, container);
     let mut i = 0;
     while i < count {
-        let bound = item_address(message, method, binding, container, i, aliases);
-        name_item(items, i, bound);
+        let (bound, hidden) = item_address(message, method, binding, container, i, aliases);
+        name_item(items, i, bound, hidden);
         i += 1;
     }
 }
 
-fn name_item(items: &mut Vec<Item>, index: usize, address: Address) {
+fn name_item(items: &mut Vec<Item>, index: usize, address: Address, hidden: bool) {
     ensure_item(items, index);
     items[index].address = Some(address);
+    items[index].hidden = hidden;
 }
 
 fn item_address(
@@ -1001,15 +1024,16 @@ fn item_address(
     container: &String,
     index: usize,
     aliases: Aliases<'_>,
-) -> Address {
+) -> (Address, bool) {
     let Some(path) = binding.target.path() else {
-        return Address::Concrete(Name::root());
+        return (Address::Concrete(Name::root()), false);
     };
     let permission = &method.requirements[0].permission;
     let values = item_values(message, method, binding, container, index, path);
     // The item's own value comes last.
     let own = &values[values.len() - 1];
-    bind_one(message, binding, permission, own, aliases).address
+    let check = bind_one(message, binding, permission, own, aliases);
+    (check.address, check.hidden.is_some())
 }
 
 fn maybe_push_mask_value(val: &Value, paths: &mut Vec<String>) {
@@ -1613,10 +1637,13 @@ fn same_resource(method: &Method, left: &Item, right: &Item) -> bool {
     }
 }
 
-fn is_duplicate(method: &Method, items: &[Item], index: usize) -> bool {
+/// An item with an answer of its own is not told where the hidden name of
+/// another one leads (§4.3).
+fn is_duplicate(method: &Method, items: &[Item], partial: bool, index: usize) -> bool {
     let mut other = 0;
     while other < items.len() {
-        if other != index && same_resource(method, &items[index], &items[other]) {
+        let told = !partial || !items[other].hidden;
+        if other != index && told && same_resource(method, &items[index], &items[other]) {
             return true;
         }
         other += 1;
@@ -1631,6 +1658,7 @@ fn item_invalid(
     method: &Method,
     parent: &Option<Check>,
     items: &[Item],
+    partial: bool,
     index: usize,
 ) -> bool {
     let Some(batch) = &method.batch else {
@@ -1647,18 +1675,23 @@ fn item_invalid(
     {
         return true;
     }
-    is_duplicate(method, items, index)
+    is_duplicate(method, items, partial, index)
 }
 
-fn singular_target(message: &Message, method: &Method, aliases: Aliases<'_>) -> Option<Address> {
+fn singular_target(
+    message: &Message,
+    method: &Method,
+    aliases: Aliases<'_>,
+) -> (Option<Address>, bool) {
     let Some(address) = &method.address else {
-        return None;
+        return (None, false);
     };
     if address.binding.per_item || method.requirements.is_empty() {
-        return None;
+        return (None, false);
     }
     let permission = &method.requirements[0].permission;
-    Some(collect_permission(message, &address.binding, permission, aliases).address)
+    let check = collect_permission(message, &address.binding, permission, aliases);
+    (Some(check.address), check.hidden.is_some())
 }
 
 /// The top-level parent, if one is supplied. An empty string supplies none
@@ -1878,7 +1911,7 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
     choose_ids(message, method, &mut items);
     let mut index = 0;
     while index < items.len() {
-        if item_invalid(message, method, &parent, &items, index) {
+        if item_invalid(message, method, &parent, &items, partial, index) {
             items[index].invalid = true;
         }
         // A partial batch reports an item's defect as that item's status.
@@ -1887,6 +1920,7 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
         }
         index += 1;
     }
+    let (target, hidden) = singular_target(message, method, aliases);
     Plan {
         writes,
         batch_mask,
@@ -1894,7 +1928,8 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
         operation,
         items,
         blank,
-        target: singular_target(message, method, aliases),
+        target,
+        hidden,
         parent,
         partial,
         allow_missing: flag(message, b"allow_missing"),
@@ -1934,6 +1969,8 @@ pub struct Check {
     pub(crate) supplied: String,
     /// A prefix of the supplied name was resolved before policy.
     pub(crate) indirect: bool,
+    /// The supplied name led nowhere. Its parent can still be known.
+    pub(crate) missing: bool,
     pub(crate) address: Address,
     /// For a target the caller may not see, what the supplied name would
     /// mean had its lookup found nothing.
@@ -1979,6 +2016,8 @@ pub(crate) struct Item {
     pub checks: Vec<Check>,
     /// The name an AIP batch gives this item, whatever its permissions.
     pub address: Option<Address>,
+    /// The caller may not see what that name led to.
+    pub hidden: bool,
     pub invalid: bool,
 }
 
@@ -2045,6 +2084,8 @@ pub struct Plan {
     pub(crate) blank: Option<Item>,
     /// What an AIP singular request names, whatever its permissions.
     pub(crate) target: Option<Address>,
+    /// The caller may not see what that name led to.
+    pub(crate) hidden: bool,
     /// The supplied top-level parent of a batch.
     pub(crate) parent: Option<Check>,
     pub(crate) partial: bool,

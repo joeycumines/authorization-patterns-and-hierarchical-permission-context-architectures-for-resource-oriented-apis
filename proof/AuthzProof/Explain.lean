@@ -247,26 +247,70 @@ theorem undisclosed {p : Pending} {item} (at_ : Placed p item) :
 
 /-! ## An absent row -/
 
+/-- What a call changes while its checks are scheduled, beside its tasks. -/
+structure Reported (p q : Pending) : Prop where
+  same : q = {p with
+    verdict := q.verdict, verdicts := q.verdicts, statuses := q.statuses, refuse_after := q.refuse_after,
+    effects := q.effects, missing := q.missing}
+  verdicts : q.verdicts.val.length = p.verdicts.val.length
+  statuses : q.statuses.val.length = p.statuses.val.length
+  effects : q.effects.val.length = p.effects.val.length
+
+theorem Judged.reported {p q : Pending} (h : Judged p q) : Reported p q :=
+  have same := h.same
+  ⟨by rw [same], h.verdicts, h.statuses, by rw [same]⟩
+
+theorem Reported.refl (p : Pending) : Reported p p := (Judged.refl p).reported
+theorem Reported.trans {p q r : Pending} (a : Reported p q) (b : Reported q r) : Reported p r :=
+  ⟨by rw [b.same, a.same], b.verdicts.trans a.verdicts, b.statuses.trans a.statuses, b.effects.trans a.effects⟩
+
+theorem Reported.placed {p q item} (h : Reported p q) (at_ : Placed p item) : Placed q item :=
+  ⟨h.verdicts ▸ at_.verdict, h.statuses ▸ at_.status⟩
+
 /-- An item's own denial outlives a later absence. -/
 def AbsentItem (p : Pending) (i : Std.Usize) (q : Pending) : Prop :=
   Gives.Pick (DeniedSlot (p.statuses.val[i.val]?.join)) (· = p)
     (· = {p with statuses := p.statuses.set i (some (Handler.absent p.domain))}) q
 
+/-- What a delete that allows a missing resource may do. While its checks are scheduled, it has no effect yet. -/
+def Spared (p : Pending) : Pending :=
+  if p.effects.val.length = 1 then {p with effects := p.effects.set FirstSlot .NoChange} else p
+
 /-- A delete that allows a missing resource has nothing to do. Any other call reports the absence, once every
     independent check has passed. -/
 def AbsentCall (p : Pending) (addressed : Bool) : Pending → Prop :=
-  Gives.Pick (addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧ p.effects.val.length = 1)
-    (· = {p with effects := p.effects.set FirstSlot .NoChange}) (· = {p with missing := true})
+  Gives.Pick (addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true) (· = Spared p) (· = {p with missing := true})
 
 def AbsentAt (p : Pending) (addressed : Bool) : Option Std.Usize → Pending → Prop
   | some i => AbsentItem p i
   | none => AbsentCall p addressed
 
+/-- The caller may learn that a row is absent. -/
+def Lacks (p : Pending) (item : Option Std.Usize) (addressed : Bool) : Pending → Prop :=
+  AbsentAt (MissNow p item) addressed item
+
 /-- **An absence is one fact.** If any requirement on the addressed row keeps it from the caller, no other
     requirement discloses it. An absence that may be told is not told beside a concealed name: that refuses. -/
 def Loses (p : Pending) (item : Option Std.Usize) (addressed : Bool) : Pending → Prop :=
   Gives.Pick (addressed = true ∧ Undisclosed (VerdictOf p item)) (· = RefuseNow p item)
-    (AbsentAt (MissNow p item) addressed item)
+    (Lacks p item addressed)
+
+theorem Lacks.reported {p item addressed q} (h : Lacks p item addressed q) : Reported p q := by
+  refine (decided_judged ..).reported.trans (?_ : Reported (MissNow p item) q)
+  unfold Lacks at h
+  generalize MissNow p item = r at h ⊢
+  cases item <;> rcases h with ⟨_,rfl⟩ | ⟨_,rfl⟩
+  · unfold Spared; split
+    · exact ⟨rfl,rfl,rfl,by simp⟩
+    · exact .refl _
+  · exact ⟨rfl,rfl,rfl,rfl⟩
+  · exact .refl _
+  · exact ⟨rfl,rfl,by simp,rfl⟩
+
+theorem Loses.reported {p item addressed q} (h : Loses p item addressed q) : Reported p q := by
+  rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
+  · exact (refused_judged ..).reported
+  · exact h.reported
 
 private theorem record_item {p : Pending} {i : Std.Usize} (lt : i.val < p.statuses.val.length) :
     Gives Eq (do
@@ -306,7 +350,7 @@ private theorem absent_call (p : Pending) (addressed : Bool) : Gives Eq (if addr
           if i = (⟨1, by decide⟩ : Std.Usize) then do
             let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) p.effects ⟨0, by decide⟩
             Result.ok {p with effects := back .NoChange}
-          else Result.ok {p with missing := true}
+          else Result.ok p
         else Result.ok {p with missing := true}
       else Result.ok {p with missing := true})
     else Result.ok {p with missing := true}) (AbsentCall p addressed) := by
@@ -317,32 +361,33 @@ private theorem absent_call (p : Pending) (addressed : Bool) : Gives Eq (if addr
     cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
       simp only [isDelete, bind_ok, eq, ite_true, ite_false, Bool.false_eq_true, Vec.index_mut_usize_eq, Vec.deref_eq,
         Slice.index_mut_usize_of_lt p.effects FirstSlot lt] <;>
-      exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, ← deleting, one, allow]
+      exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Spared, Gives.Pick, ← deleting, one, allow]
   · have ne : Vec.len p.effects ≠ (⟨1, by decide⟩ : Std.Usize) := fun h => one (by simpa using congrArg UScalar.val h)
     cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
       simp only [isDelete, bind_ok, ne, ite_true, ite_false, Bool.false_eq_true] <;>
-      exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, one, allow]
+      exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Spared, Gives.Pick, ← deleting, one, allow]
+
+theorem lack {p : Pending} {item} (at_ : Placed p item) (addressed : Bool) :
+    Gives Eq (Pending.lack p item addressed) (Lacks p item addressed) := by
+  have marked := (decided_judged p (VerdictOf p item).missed item).placed at_
+  unfold Pending.lack Lacks
+  rw [mark_absent at_, bind_ok]
+  cases item with
+  | none => exact absent_call (MissNow p none) addressed
+  | some i => exact record_item (marked.status i rfl)
 
 theorem lose {p : Pending} {item} (at_ : Placed p item) (addressed : Bool) :
     Gives Eq (Pending.lose p item addressed) (Loses p item addressed) := by
-  have marked := (decided_judged p (VerdictOf p item).missed item).placed at_
   unfold Pending.lose Loses
   cases addressed with
   | false =>
     rw [Gives.pick_false (fun h => Bool.noConfusion h.1)]
-    simp only [Bool.false_eq_true, ite_false, mark_absent at_, bind_ok]
-    cases item with
-    | none => simpa [AbsentAt] using absent_call (MissNow p none) false
-    | some i => exact record_item (marked.status i rfl)
+    exact lack at_ false
   | true =>
     obtain ⟨u, test, means⟩ := undisclosed at_
     simp only [ite_true, test, bind_ok, true_and]
-    refine Gives.pick_iff means (fun _ => ?_) (fun _ => ?_)
-    · rw [refuse at_]; exact Gives.ret rfl
-    · simp only [mark_absent at_, bind_ok]
-      cases item with
-      | none => simpa [AbsentAt] using absent_call (MissNow p none) true
-      | some i => exact record_item (marked.status i rfl)
+    refine Gives.pick_iff means (fun _ => ?_) (fun _ => lack at_ true)
+    rw [refuse at_]; exact Gives.ret rfl
 
 /-! ## Giving up on a demand -/
 
@@ -384,5 +429,6 @@ theorem deny {p : Pending} {t : Task} (at_ : p.tasks.val[p.cursor.val]? = some t
 #print axioms deny
 #print axioms explain
 #print axioms refuse
+#print axioms lack
 #print axioms lose
 end AuthzProof.Enforcement

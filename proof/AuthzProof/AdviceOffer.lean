@@ -53,7 +53,7 @@ theorem same_list {α : Type} {xs ys : List α} (h : List.Forall₂ (fun x y => 
 /-! ## Copying checks -/
 
 theorem check_clone (c : request.Check) : request.Check.Insts.CoreCloneClone.clone c = .ok c := by
-  obtain ⟨p, t, rep, sup, ind, a, hidden⟩ := c
+  obtain ⟨p, t, rep, sup, ind, missing, a, hidden⟩ := c
   have hp : descriptor.Permission.Insts.CoreCloneClone.clone p = .ok p := by cases p with | mk k r o a e => cases a <;> rfl
   have ht : descriptor.Target.Insts.CoreCloneClone.clone t = .ok t := by cases t <;> rfl
   have ha (a : request.Address) : request.Address.Insts.CoreCloneClone.clone a = .ok a := by

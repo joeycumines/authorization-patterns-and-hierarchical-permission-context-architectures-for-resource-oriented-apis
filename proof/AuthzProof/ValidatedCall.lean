@@ -30,9 +30,12 @@ theorem Unmarked.passes {p : Pending} (u : Unmarked p) {st} : ¬ Preflights p (.
   · rw [said, bare] at gone
     rcases gone with e | ⟨_, m, _⟩ <;> [cases e; cases m]
   unfold Validates at h
-  rw [missing, partial_, invalid] at h
+  rw [partial_, invalid] at h
   rcases h with ⟨e, _⟩ | ⟨_, ⟨e, _⟩ | ⟨_, ⟨e, _⟩ | ⟨_, h⟩⟩⟩
-  iterate 3 cases e
+  · rcases e with e | ⟨_, _, m, _⟩
+    · rw [missing] at e; cases e
+    · rw [slots] at m; cases m
+  iterate 2 cases e
   rw [slots] at h
   obtain ⟨_, _, _, e, _⟩ := h
   exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _) e.symm
@@ -81,20 +84,17 @@ theorem policy_silent {domain id work denial E st rest} (kind : work = .HandlerP
 def Checked (s : server.Server) (a : server.Authority) (m : descriptor.Method) (used : List Evidence) (c : request.Check) : Prop :=
   Granted s a m used c ∨ Vanished s a used c
 
-/-- The batch succeeds or fails as one, and what the call itself names can exist. -/
-def Whole (m : descriptor.Method) (plan : request.Plan) : Prop := ¬ Nowhere plan ∧ ¬ IsPartial m plan
-
 /-- What stands behind a finding about a request. The request was read. Each declared permission that applies to it was checked on what the request
     names: for the call, and in a batch that succeeds or fails as one, for every item. So was everything else the plan checks, guards included.
     That a batch is empty, or that an item names nothing, is told only to a caller who holds the permissions everywhere under its parent. -/
 def Examined (s : server.Server) (a : server.Authority) (call : request.Call) (aliases : Mappings) (used : List Evidence) (m : descriptor.Method) : Prop :=
   ∃ msg plan, ReadsBody JsonBody s.store.catalog.schema m call msg ∧ Bound s.store.catalog m call aliases (some plan) ∧
-    (¬ Nowhere plan → IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
+    (IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
     (∀ r ∈ m.requirements.val, (r.binding.per_item = true → ¬ IsEmptyBatch msg m) →
       PlanRequires.Requires msg m (.Verified aliases) r (Checked s a m used)
-        (fun i c => Whole m plan → Checked s a m used c ∨ c.address = .Unbound ∧ ∃ it, plan.items.val[i.val]? = some it ∧ Told s a m plan it)) ∧
+        (fun i c => ¬ IsPartial m plan → Checked s a m used c ∨ c.address = .Unbound ∧ ∃ it, plan.items.val[i.val]? = some it ∧ Told s a m plan it)) ∧
     (∀ c ∈ plan.operation.val, Checked s a m used c) ∧
-    (Whole m plan → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it)
+    (¬ IsPartial m plan → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it)
 
 /-- Where a request in a batch creates a resource, it names no more than one parent, and the catalog knows the type. -/
 theorem bound_sited {bytes service tags cat m call aliases plan} (known : CatalogMeaning MethodReaders bytes service tags false false (.Ok cat)) (mm : m ∈ cat.methods.val)
@@ -114,7 +114,8 @@ theorem bound_sited {bytes service tags cat m call aliases plan} (known : Catalo
     exact ItemPlaces.creating_single shape (fun a e => ((catalog_facts known).2.2.2.methods m mm).2.2.2 a e) made at_ creates _ (List.getElem_mem lt') t (by rw [same] at e; exact e)
 
 /-- The law for any answer the specification allows, over any catalog where a request that creates says where. -/
-theorem validated_call {call aliases out E st rest} (sited : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) →
+theorem validated_call {call aliases out E st rest} (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan plan)
+    (sited : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) →
       ∀ it ∈ plan.items.val, Sited s.store.catalog m it) (answer : Answer Bound call aliases ⟨s, a⟩ out) (consumed : Consume Resumes E out (.Err st) rest) (found : Finding st) :
     ∃ used m, E = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) s.store.catalog.methods.val (some m) ∧ m.disposition = .Requirements ∧
       Examined s a call aliases used m := by
@@ -142,11 +143,12 @@ theorem validated_call {call aliases out E st rest} (sited : ∀ m ∈ s.store.c
     cases bound with
     | none => obtain ⟨_, denial, bad⟩ := prep; exact (silent bad fun f => f.allowed (issued_denial denial)).elim
     | some plan =>
-      obtain ⟨used, split, ops, rest_⟩ := validated prep consumed found
-      have items (whole : Whole m plan) it (mt : it ∈ plan.items.val) c (mc : c ∈ it.checks.val) :
-          Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it := or_assoc.mpr ((rest_ whole.1).2 whole.2 (sited m (Scan.First.mem (P := fun m : descriptor.Method => m.rpc = call.rpc) look) plan binds) it mt c mc)
+      have mm := Scan.First.mem (P := fun m : descriptor.Method => m.rpc = call.rpc) look
+      obtain ⟨used, split, ops, empty, rest_⟩ := validated prep (marks m mm plan binds) consumed found
+      have items (whole : ¬ IsPartial m plan) it (mt : it ∈ plan.items.val) c (mc : c ∈ it.checks.val) :
+          Checked s a m used c ∨ c.address = .Unbound ∧ Told s a m plan it := or_assoc.mpr (rest_ whole (sited m mm plan binds) it mt c mc)
       have ⟨msg, reads, base, made, fin⟩ := binds
-      exact ⟨rfl, used, split, msg, plan, reads, binds, fun here => (rest_ here).1,
+      exact ⟨rfl, used, split, msg, plan, reads, binds, empty,
         declared_requires made fin ops (fun i it at_ c mc whole => (items whole it (List.mem_of_getElem? at_) c mc).imp_right fun ⟨no, told⟩ => ⟨no, it, at_, told⟩)
           (fun _ _ h => h) (fun _ _ _ h => h), ops, items⟩
 
@@ -160,7 +162,7 @@ theorem finding_examined {i : Installation} {caller : server.Caller} (inputs : I
     ∃ used m, observations = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) ∧
       m.disposition = .Requirements ∧ Examined pin.server pin.authority call aliases used m := by
   obtain ⟨known, answer, consumed⟩ := answered_by inputs input run rep told
-  exact validated_call (fun _ mm _ => bound_sited known mm) answer consumed found
+  exact validated_call (fun _ mm _ => bound_marked known mm) (fun _ mm _ => bound_sited known mm) answer consumed found
 
 #print axioms finding_examined
 end AuthzProof.Released

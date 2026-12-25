@@ -288,13 +288,14 @@ theorem pop_batch_preserves {isEmpty : Bool} {items : alloc.vec.Vec request.Item
       rw [hblank] at heq
       exact hchecks it (List.mem_of_getLast? heq)
 
+/-- What the call names, and whether the caller may not see what that name led to. -/
 def SingularTargetOf (m : request.Message) (d : descriptor.Method)
-    (aliases : alias.Aliases) (out : Option request.Address) : Prop :=
+    (aliases : alias.Aliases) (out : Option request.Address × Bool) : Prop :=
   match d.address, d.requirements.val.head? with
   | some a, some r =>
-    if a.binding.per_item then out = none
-    else ∃ c, DirectCheck AddressRead m a.binding r.permission aliases c ∧ out = some c.address
-  | _, _ => out = none
+    if a.binding.per_item then out = (none, false)
+    else ∃ c, DirectCheck AddressRead m a.binding r.permission aliases c ∧ out = (some c.address, c.hidden.isSome)
+  | _, _ => out = (none, false)
 
 theorem singular_target_exact (m : request.Message) (d : descriptor.Method)
     (aliases : alias.Aliases) (sound : Readable m)
@@ -335,7 +336,7 @@ theorem singular_target_input {c : descriptor.Catalog} (live : Resident c)
     {d : descriptor.Method} (mem : d ∈ c.methods.val)
     {m : request.Message} (sound : Readable m) {aliases out n}
     (h : SingularTargetOf m d aliases out)
-    (saved : out = some (.Concrete n)) : Canonical n := by
+    (saved : out.1 = some (.Concrete n)) : Canonical n := by
   unfold SingularTargetOf at h
   cases haddr : d.address with
   | none => rw [haddr] at h; simp [h] at saved
@@ -351,7 +352,7 @@ theorem singular_target_input {c : descriptor.Catalog} (live : Resident c)
         obtain ⟨chk, hdir, eq⟩ := h
         have hcin := direct_check_input sound hdir
           (requirement_key_live live mem (List.mem_of_head? hhead)) (fun _ _ => address_real)
-        exact hcin.name n (Option.some.inj (eq.symm.trans saved))
+        exact hcin.name n (Option.some.inj ((congrArg Prod.fst eq).symm.trans saved))
 
 /-! ## 3. Loop 0 (requirements collection) and `BeforeWriter` -/
 
@@ -606,16 +607,23 @@ private theorem outside_of_address_eq {d : descriptor.Method} {parent : request.
   simp only [Outside, h]
 
 private theorem duplicate_of_addresses_eq {m : request.Message} {d : descriptor.Method}
-    {batch : descriptor.Batch} {xs ys : List request.Item} {i : Std.Usize}
+    {batch : descriptor.Batch} {xs ys : List request.Item} {isPartial : Bool} {i : Std.Usize}
     (h : Addresses xs = Addresses ys) :
-    Duplicate m d batch xs i ↔ Duplicate m d batch ys i := by
+    Duplicate m d batch xs isPartial i ↔ Duplicate m d batch ys isPartial i := by
   have hlen : xs.length = ys.length := by
     have := congrArg List.length h
     simpa [Addresses] using this
-  have haddr : ∀ k : Nat, xs[k]?.map (·.address) = ys[k]?.map (·.address) := by
+  have hboth : ∀ k : Nat, xs[k]?.map (fun it => (it.address, it.hidden)) = ys[k]?.map (fun it => (it.address, it.hidden)) := by
     intro k
     have := congrArg (fun l => l[k]?) h
-    simpa [Addresses, List.getElem?_map] using this
+    simpa only [Addresses, List.getElem?_map] using this
+  have haddr : ∀ k : Nat, xs[k]?.map (·.address) = ys[k]?.map (·.address) := fun k => by
+    simpa only [Option.map_map, Function.comp_def] using congrArg (Option.map Prod.fst) (hboth k)
+  have htold : ∀ j : Std.Usize, Told isPartial xs j ↔ Told isPartial ys j := fun j => by
+    have hides : xs[j.val]?.map (·.hidden) = ys[j.val]?.map (·.hidden) := by
+      simpa only [Option.map_map, Function.comp_def] using congrArg (Option.map Prod.snd) (hboth j.val)
+    unfold Told
+    cases hx : xs[j.val]? <;> cases hy : ys[j.val]? <;> simp_all
   have hcoll : ∀ j : Std.Usize, Collision m d batch xs i j ↔ Collision m d batch ys i j := by
     intro j
     constructor
@@ -647,17 +655,17 @@ private theorem duplicate_of_addresses_eq {m : request.Message} {d : descriptor.
           simp [hxa'] at ha'
           simp [hxb'] at hb'
           exact ⟨a', b', hxa', hxb', ⟨x, y, ha'.symm.trans hxa, hb'.symm.trans hyb, hxy⟩, hsh⟩
-  simp only [Duplicate, hlen, hcoll]
+  simp only [Duplicate, hlen, hcoll, htold]
 
 private theorem itemDefect_of_addresses_eq {hoist : descriptor.Batch → Std.Usize → Prop}
     {m : request.Message} {d : descriptor.Method} {parent : Option request.Check}
-    {xs ys : List request.Item} {i : Std.Usize}
+    {xs ys : List request.Item} {isPartial : Bool} {i : Std.Usize}
     (h : Addresses xs = Addresses ys) :
-    ItemDefect hoist m d parent xs i ↔ ItemDefect hoist m d parent ys i := by
+    ItemDefect hoist m d parent xs isPartial i ↔ ItemDefect hoist m d parent ys isPartial i := by
   have haddr : ∀ k : Nat, xs[k]?.map (·.address) = ys[k]?.map (·.address) := by
     intro k
-    have := congrArg (fun l => l[k]?) h
-    simpa [Addresses, List.getElem?_map] using this
+    have := congrArg (fun l => l[k]?.map Prod.fst) h
+    simpa only [Addresses, List.getElem?_map, Option.map_map, Function.comp_def] using this
   have hout : ∀ p : request.Check,
       (∃ it, xs[i.val]? = some it ∧ Outside d p.address it) ↔
       (∃ it, ys[i.val]? = some it ∧ Outside d p.address it) := by
@@ -679,7 +687,7 @@ private theorem itemDefect_of_addresses_eq {hoist : descriptor.Batch → Std.Usi
       | some it' =>
         simp only [hx, Option.map_some, Option.some.injEq] at hi'
         exact ⟨it', rfl, (outside_of_address_eq hi').mp ho⟩
-  have hdup : ∀ batch, Duplicate m d batch xs i ↔ Duplicate m d batch ys i :=
+  have hdup : ∀ batch, Duplicate m d batch xs isPartial i ↔ Duplicate m d batch ys isPartial i :=
     fun _ => duplicate_of_addresses_eq h
   unfold ItemDefect
   constructor
@@ -723,7 +731,7 @@ theorem loop1_step_exact (m : request.Message) (d : descriptor.Method)
       Addresses ys.val = Addresses xs.val ∧
       (∀ k, k ≠ index.val → ys.val[k]? = xs.val[k]?) ∧
       (∀ old new, xs.val[index.val]? = some old → ys.val[index.val]? = some new →
-        MarkedItem (ItemDefect (HoistedConflict m) m d parent before) index old new) ∧
+        MarkedItem (ItemDefect (HoistedConflict m) m d parent before isPartial) index old new) ∧
       (inv1 = true ↔ inv = true ∨ isPartial = false ∧ ∃ it, ys.val[index.val]? = some it ∧ it.invalid = true) := by
   let old := xs.val[index.val]'lt
   have atOld : xs.val[index.val]? = some old := List.getElem?_eq_getElem lt
@@ -736,11 +744,11 @@ theorem loop1_step_exact (m : request.Message) (d : descriptor.Method)
   have hd_eta : descriptor.Method.mk d.rpc d.input d.disposition d.effect d.requirements d.address
       d.batch d.item_filter d.server_streaming d.writer = d := by cases d; rfl
   obtain ⟨bad, _, hbad_run, rfl, hbad_law⟩ :=
-    item_invalid m d parent xs.deref index lt canon (HoistedConflict m) hhoist
+    item_invalid m d parent xs.deref isPartial index lt canon (HoistedConflict m) hhoist
       (fun b hb k => by
         obtain ⟨bv, br, hid⟩ := batchOk b hb
         exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid) ids
-  have hbad_iff : bad = true ↔ ItemDefect (HoistedConflict m) m d parent before index :=
+  have hbad_iff : bad = true ↔ ItemDefect (HoistedConflict m) m d parent before isPartial index :=
     ((hbad_law bad).mpr rfl).trans (itemDefect_of_addresses_eq sameAddr)
   -- Step 3: write_invalid
   have winv : ∃ items2,
@@ -766,7 +774,7 @@ theorem loop1_step_exact (m : request.Message) (d : descriptor.Method)
   have at2 : items2.val[index.val]? = some { old with invalid := old.invalid || bad } := by
     rw [hitems2_xs, List.getElem?_set_self lt]
   have haddr2 : Addresses items2.val = Addresses xs.val := by
-    rw [hitems2_xs]; exact addresses_set atOld rfl
+    rw [hitems2_xs]; exact addresses_set atOld rfl rfl
   let newInv : Bool := if old.invalid || bad then (if isPartial then inv else true) else inv
   have idx_lt : index < xs.len := by change index.val < xs.len.val; rw [xs.len_val]; exact lt
   have hnext_room : index.val + 1 < UScalarTy.Usize.size := by have := xs.bound; omega
@@ -815,7 +823,7 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
     Gives Eq (request.bind_message_with_aliases_loop1 d.rpc d.input d.disposition d.effect
         d.requirements d.address d.batch d.item_filter d.server_streaming d.writer
         m chosen initial parent isPartial ⟨0, by decide⟩)
-      (FinalItems m d (ItemDefect (HoistedConflict m) m d parent items.val) items.val isPartial initial) := by
+      (FinalItems m d (ItemDefect (HoistedConflict m) m d parent items.val isPartial) items.val isPartial initial) := by
   obtain ⟨chosen, choosing, picked⟩ := choose_ids m d items fun b hb k => by
     obtain ⟨bv, br, hid⟩ := batchOk b hb
     exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid
@@ -828,14 +836,14 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
       Addresses cur.val = Addresses items.val →
       (∀ b, d.batch = some b → Identified m b cur.val) →
       (∀ (j : Nat) old new, (hj : j < idx.val) → chosen.val[j]? = some old → cur.val[j]? = some new →
-        MarkedItem (ItemDefect (HoistedConflict m) m d parent items.val)
+        MarkedItem (ItemDefect (HoistedConflict m) m d parent items.val isPartial)
           ⟨j, Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hj hle) (Nat.le_of_lt items.bound)⟩ old new) →
       (∀ (j : Nat), idx.val ≤ j → cur.val[j]? = chosen.val[j]?) →
       (inv = true ↔ initial = true ∨ isPartial = false ∧
         ∃ (j : Nat) (it : request.Item), j < idx.val ∧ cur.val[j]? = some it ∧ it.invalid = true) →
       ∃ ticks out, ticks ≤ k + 1 ∧
         Runs (finalizeBody m d parent isPartial) (cur, inv, idx) ticks (.ok out) ∧
-        FinalItems m d (ItemDefect (HoistedConflict m) m d parent items.val) items.val isPartial initial out := by
+        FinalItems m d (ItemDefect (HoistedConflict m) m d parent items.val isPartial) items.val isPartial initial out := by
     intro k
     induction k with
     | zero =>
@@ -852,7 +860,7 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
         have named := picked.items i old _ ho (List.getElem?_eq_getElem lt')
         have marked := hdone i.val _ new (by omega) (List.getElem?_eq_getElem lt') hn
         have same := marked.same
-        exact ⟨by rw [same, named.1], by rw [same, named.1], by rw [same]; exact named.2,
+        exact ⟨by rw [same, named.1], by rw [same, named.1], by rw [same, named.1], by rw [same]; exact named.2,
           marked.invalid.trans (by rw [named.1])⟩
       · refine hinv.trans ?_
         constructor
@@ -872,7 +880,7 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
         have there := congrArg (·[idx.val]?) haddr
         simp only [Addresses, List.getElem?_map, hit, Option.map_some, ha] at there
         obtain ⟨it', here, same⟩ := Option.map_eq_some_iff.mp there.symm
-        exact canon it' (List.mem_of_getElem? here) n same
+        exact canon it' (List.mem_of_getElem? here) n (congrArg Prod.fst same)
       obtain ⟨ys, inv1, next, hstep, hnext, hlen1, haddr1, hother, hfi, hinv1⟩ :=
         loop1_step_exact m d parent isPartial items.val cur inv idx lt haddr hids hcanon sound batchOk
       obtain ⟨ticks, out, ht, hrun, hfin⟩ := ih ys inv1 next
@@ -954,7 +962,8 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
       have hxy : x = y := by
         have hc := fa.checks.trans fb.checks.symm
         have ha' := fa.address.trans fb.address.symm
-        exact congr (congr (congr (congrArg request.Item.mk hid) hc) ha') hinv
+        have hh := fa.hidden.trans fb.hidden.symm
+        exact congr (congr (congr (congr (congrArg request.Item.mk hid) hc) ha') hh) hinv
       rw [hx, hy, hxy]
     · rw [List.getElem?_eq_none (by rw [ha.count]; omega),
           List.getElem?_eq_none (by rw [hb.count]; omega)])
@@ -968,7 +977,7 @@ def FullPlan (d : descriptor.Method) (m : request.Message)
     (aliases : alias.Aliases) (plan : request.Plan) : Prop :=
   ∃ (afterReq : ChecksAndItems) (writerOut : WriterOutput) (op2 : alloc.vec.Vec request.Check)
     (items2 items3 items4 : ItemVector) (blank : Option request.Item) (parent : Option request.Check)
-    (isPartial : Bool) (items5 : ItemVector) (invalid : Bool) (target : Option request.Address)
+    (isPartial : Bool) (items5 : ItemVector) (invalid : Bool) (target : Option request.Address × Bool)
     (allow validate : Bool) (mask : Option (alloc.vec.Vec Str)),
     ReqLoopOf m d aliases afterReq ∧
     WriterAppliedOf m d aliases afterReq writerOut ∧
@@ -982,9 +991,9 @@ def FullPlan (d : descriptor.Method) (m : request.Message)
      else items4 = items3 ∧ blank = none) ∧
     BatchParent AddressRead m d aliases parent ∧
     (isPartial = true ↔ IsPartial d m) ∧
-    FinalItems m d (ItemDefect (HoistedConflict m) m d parent items4.val) items4.val isPartial writerOut.1 (items5, invalid) ∧
+    FinalItems m d (ItemDefect (HoistedConflict m) m d parent items4.val isPartial) items4.val isPartial writerOut.1 (items5, invalid) ∧
     SingularTargetOf m d aliases target ∧
-    plan = ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, mask, blank, target, parent, isPartial, allow, validate, invalid⟩
+    plan = ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, mask, blank, target.1, target.2, parent, isPartial, allow, validate, invalid⟩
 
 def FullBodyUnder (json : BodyMeaning) :=
   Binder.BodyPlan json Binder.RootText FullPlan
@@ -1144,7 +1153,7 @@ theorem message_exact
   have hst := (hst_law target).mpr rfl
   -- Assemble plan
   let expected : request.Plan :=
-    ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, mask, blank, target, parent, isPartial, allow, validate, invalid⟩
+    ⟨op2, items5, Str.ofBytes [], writerOut.2.2.2, mask, blank, target.1, target.2, parent, isPartial, allow, validate, invalid⟩
   have hd_eta : descriptor.Method.mk d.rpc d.input d.disposition d.effect d.requirements d.address
       d.batch d.item_filter d.server_streaming d.writer = d := by cases d; rfl
   have hcall : request.bind_message_with_aliases d m aliases = .ok expected := by

@@ -319,51 +319,7 @@ fn a_shared_row_cannot_short_circuit_an_outer_check() {
 /// absent. The row that `ListWidgets` needs is a team, so `ListTeams` decides.
 #[test]
 fn listing_teams_tells_that_a_named_team_is_absent() {
-    const TEAM_TYPE: &str = "widgets.example/Team";
-    let team = message_def(
-        "Team",
-        &[field_def("name", 1, 9, &[])],
-        &[rec(
-            7,
-            &resource_options(TEAM_TYPE, "companies/{company}/teams/{team}", "teams"),
-        )],
-    );
-    let lists = |plural: &str, noun: &str, child: &str| {
-        let request = field_def("parent", 1, 9, &[rec(8, &child_reference(child))]);
-        let items = repeated_field_def(plural, 1, 11, &[str_field(6, &format!(".etag.v1.{noun}"))]);
-        let rpc = format!("List{noun}s");
-        let messages = [
-            rec(4, &message_def(&format!("{rpc}Request"), &[request], &[])),
-            rec(4, &message_def(&format!("{rpc}Response"), &[items], &[])),
-        ];
-        let method = rpc_def(
-            &rpc,
-            &format!(".etag.v1.{rpc}Request"),
-            &format!(".etag.v1.{rpc}Response"),
-            &[rec(4, &method_options(standard(&[])))],
-            &[],
-        );
-        (messages, method)
-    };
-    let (team_messages, list_teams) = lists("teams", "Team", TEAM_TYPE);
-    let (widget_messages, list_widgets) = lists("widgets", "Widget", TYPE);
-    let service = service_def(
-        "WidgetService",
-        &[rec(3, &service_options(DOMAIN, true))],
-        &[list_teams, list_widgets],
-    );
-    let mut parts = vec![rec(4, &team), rec(4, &widget_message())];
-    parts.extend(team_messages);
-    parts.extend(widget_messages);
-    parts.push(rec(6, &service));
-    let mut files = base_files();
-    files.push(proto3_file(
-        "api.proto",
-        "etag.v1",
-        &["authz/v1/annotations.proto", "google/api/resource.proto"],
-        &parts,
-    ));
-    let bytes = file_set(&files);
+    let bytes = team_service(&[], &[list_of("teams"), list_of("widgets")]);
     let ask = |teams: bool, state| {
         let mut policy = grants(&[], &["list"]);
         if teams {

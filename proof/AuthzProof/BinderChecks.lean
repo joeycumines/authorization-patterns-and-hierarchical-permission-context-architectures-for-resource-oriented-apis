@@ -19,11 +19,11 @@ def BindsName (resolve : NameRead) (b : descriptor.Binding) (p : descriptor.Perm
     (aliases : alias.Aliases) (out : request.Check) : Prop :=
   ∃ source, resolve b text aliases source ∧
     ∃ address, PlanAddress.Targeted b source.address address ∧
-    ∃ hidden, RequestAddress.AbsentTarget b source.hidden hidden ∧
-      out = ⟨p, b.target, p.key, text, source.indirect, address, hidden⟩
+    ∃ hidden, RequestAddress.AbsentTarget b address source.hidden hidden ∧
+      out = ⟨p, b.target, p.key, text, source.indirect, source.missing, address, hidden⟩
 
 def RootCheck (p : descriptor.Permission) : request.Check :=
-  ⟨p, .Root, p.key, Str.ofBytes [], false, .Concrete PlanPlaces.RootName, none⟩
+  ⟨p, .Root, p.key, Str.ofBytes [], false, false, .Concrete PlanPlaces.RootName, none⟩
 
 def PathOf (b : descriptor.Binding) (path : Str) : Prop :=
   b.target = .Resource path ∨ b.target = .Parent path ∨ b.target = .ParentOf path
@@ -56,20 +56,21 @@ theorem bind_one (resolve : NameRead) (m : request.Message) (b : descriptor.Bind
   refine SchemaRules.bind_fact locates (fun source seen => ?_)
   have real := canonical source seen
   obtain ⟨address, projected, meaning, _⟩ := PlanAddress.target_address_exact b source.address real.1
-  obtain ⟨hidden, turned, unmet, _⟩ := RequestAddress.absent_target_exact b real.2
+  obtain ⟨hidden, turned, unmet, _⟩ := RequestAddress.absent_target_exact b address real.2
   simp only [projected, bind_ok, permission_clone, target_clone, textClone]
-  refine Enforcement.via (y := .ok ⟨p, b.target, p.key, text, source.indirect, address, hidden⟩) ?_ ?_
+  refine Enforcement.via (y := .ok ⟨p, b.target, p.key, text, source.indirect, source.missing, address, hidden⟩) ?_ ?_
   · cases h : source.hidden with
     | none => rw [h] at turned; cases turned; rfl
     | some absent =>
       rw [h] at turned
       obtain ⟨a, run, _⟩ := PlanAddress.target_address_exact b absent (real.2 absent h)
       simp only [run, bind_ok] at turned ⊢
-      cases turned; rfl
+      rw [turned]; rfl
   refine (ret rfl).same fun out => ?_
   constructor
   · rintro ⟨want, aimed, absent, kept, rfl⟩
-    rw [PlanAddress.Targeted.unique aimed meaning, kept.unique unmet]
+    obtain rfl := PlanAddress.Targeted.unique aimed meaning
+    rw [kept.unique unmet]
   · rintro rfl
     exact ⟨address, meaning, hidden, unmet, rfl⟩
 
@@ -81,12 +82,14 @@ theorem check_input {resolve : NameRead} {b p text aliases out}
     Enforcement.CheckInput out := by
   obtain ⟨source, seen, address, aimed, hidden, unmet, rfl⟩ := made
   obtain ⟨found, _, meaning, valid⟩ := PlanAddress.target_address_exact b source.address (real source seen).1
-  obtain ⟨other, _, law, honest⟩ := RequestAddress.absent_target_exact b (real source seen).2
+  obtain ⟨other, _, law, honest⟩ := RequestAddress.absent_target_exact b address (real source seen).2
   have same := PlanAddress.Targeted.unique meaning aimed
-  refine ⟨textValid, textRoom, keyRoom, fun n eq => ?_, fun p eq => ?_, fun n eq => ?_⟩
+  refine ⟨textValid, textRoom, keyRoom, fun n eq => ?_, fun p eq => ?_, fun n eq => ?_, fun ps eq => ?_⟩
   · exact (show PlanAddress.Real (.Concrete n) from (same.trans eq) ▸ valid)
   · exact (show PlanAddress.Real (.Wildcard p) from (same.trans eq) ▸ valid)
   · exact (show PlanAddress.Real (.Concrete n) from honest _ ((law.unique unmet).trans eq))
+  · obtain ⟨ranges, at_⟩ := (show PlanAddress.Targeted b source.address (.Missing ps) from eq ▸ aimed).missing
+    exact (real source seen).gone ranges at_
 
 theorem requirement_key_live {c : descriptor.Catalog} (live : Resident c)
     {m : descriptor.Method} (inCatalog : m ∈ c.methods.val) {r : descriptor.Requirement}
@@ -138,7 +141,7 @@ theorem direct_check_input {resolve m b p aliases out}
   cases target : b.target
   · simp only [target] at made
     subst out
-    refine ⟨.nil, Nat.zero_le _, key, ?_, nofun, nofun⟩
+    refine ⟨.nil, Nat.zero_le _, key, ?_, nofun, nofun, nofun⟩
     intro n eq
     cases eq
     exact Or.inl ⟨rfl, rfl⟩
