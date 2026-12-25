@@ -24,19 +24,16 @@ theorem access_gives (n : Std.U64) :
   rcases n with ⟨_|_|_|_|_|_|_|n,h⟩ <;> exact ret rfl
 
 def ConditionPath (s : Schema) (input : Message) (r : Record) : Ans (Option Str) → Prop :=
-  Pick (Has r (tag 6))
-    (Then (Record.StringMeaning r (tag 6)) fun path =>
-      Pick (path.bytes.val = []) (Refuse .InvalidMethodShape) <|
-      Then (ResolvePath s input path) fun (field,repeats) =>
+  Then (Record.StringMeaning r (tag 6)) fun path =>
+  Pick (path.bytes.val = []) (Ok none)
+     (Then (ResolvePath s input path) fun (field,repeats) =>
       Pick (repeats.val > 1) (Refuse .InvalidMethodShape) <|
       Pick (field.field.kind ≠ ⟨8,by decide⟩) (Refuse .InvalidMethodShape) <|
       Pick (field.field.repeated = true) (Refuse .InvalidMethodShape) (Ok (some path)))
-    (Ok none)
 
 theorem condition_gives (s : Schema) [NameTables.Indexed s] (input : Message) (r : Record) :
     Gives Eq (descriptor.register.read_requirement_condition s input r) (ConditionPath s input r) := by
   unfold descriptor.register.read_requirement_condition ConditionPath
-  refine pick_test (has_known _ _) (fun _ => ?_) (fun _ => ret rfl)
   refine tries (string_gives _ _) (fun path _ => known (textIsEmpty path)
     (pick_known (fun _ => ret rfl) (fun _ => ?_))) (by passes)
   refine tries (resolve_path_gives s input _) (fun f _ => ?_) (by passes)

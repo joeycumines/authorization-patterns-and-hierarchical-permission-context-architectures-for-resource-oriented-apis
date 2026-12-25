@@ -33,7 +33,7 @@ structure BatchInputs (p : Pending) (a : server.Authority)
   named : ∀ it ∈ plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
   size : KeyFits m
   rules : a.rules.val.length ≤ Storage.userEnd
-  space : cost + Work plan < UScalarTy.Usize.size
+  space : cost + Work plan ≤ TaskMax
 
 theorem BatchInputs.ready {p a m plan cost} (h : BatchInputs p a m plan cost)
     (s : server.Server) {key} (primary : Primary m key) (denial region mode) (ne : plan.items.val ≠ []) :
@@ -50,7 +50,7 @@ theorem Batch.framed {p s a m plan q cost} (h : Batch p s a m plan q)
     cases blank : plan.blank <;> rw [blank] at empty <;> dsimp only at empty
     all_goals first | subst q | rcases empty with ⟨_,rfl⟩ | ⟨_,rfl⟩
     all_goals
-      refine ⟨⟨?_,.inl base.statuses,?_⟩,fun _ => base.outer,base.alerts,base.parents⟩
+      refine ⟨⟨?_,.inl base.statuses,?_⟩,fun _ => base.outer,base.fits (by have := inputs.space;omega),base.parents⟩
       · exact (List.length_eq_zero_iff.mpr base.order).trans (List.length_eq_zero_iff.mpr base.statuses).symm
       exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
   exact (screened (inputs.ready s primary diag region mode ne)).2 q done

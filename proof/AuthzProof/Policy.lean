@@ -2,9 +2,8 @@ module
 public import AuthzProof.Prefix
 public import AuthzProof.PointFinish
 
-/-! §4.3. Only a finished gate exposes effects. For pending work, failing
-closed preserves both the diagnostic for the current demand and every
-operator alert. Wire equality deliberately does not compare alerts. -/
+/-! §4.3. Only a finished gate exposes effects. For pending work the host sees one demand and every operator
+alert. Wire equality deliberately does not compare alerts. -/
 @[expose] public section
 open Aeneas.Bounded authz server.flow
 namespace AuthzProof
@@ -16,13 +15,10 @@ namespace Handler
 def Waiting (p : Pending) : Prop := p.cursor.val < p.tasks.val.length
 
 theorem demand (p : Pending) (h : Waiting p) :
-    let task := p.tasks.val[p.cursor.val]'h
-    Pending.obligation p = .ok task.work ∧
-    Pending.deny p = .ok {task.denial with alerts := p.alerts} ∧
-    Step.require_ready (.Pending p) = .ok (.Err {task.denial with alerts := p.alerts}) := by
-  simp only [Step.require_ready,Pending.deny,Pending.obligation,
+    Pending.obligation p = .ok (p.tasks.val[p.cursor.val]'h).work := by
+  simp only [Pending.obligation,
     alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_usize_of_lt _ _ h,
-    bind_ok,statusClone,and_self]
+    bind_ok]
 
 theorem pending_views (p : Pending) :
     Pending.impl.revision p = .ok p.revision ∧ Pending.subject_context p = .ok p.subject ∧

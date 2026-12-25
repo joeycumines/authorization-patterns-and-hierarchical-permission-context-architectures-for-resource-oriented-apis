@@ -13,7 +13,7 @@ open Gives DescriptorSize
 def Explicit (s : Schema) (available : Vec Resource) (api : Option Str)
     (svc : Service) (rpc : Rpc) (own : Vec Resource) : DeclaredRules where
   requirement := RequirementRule s available api
-  shape := ShapeFrom rpc.name.bytes.val own.val 0
+  standard := NamesStandard rpc.name.bytes.val own.val
   filter := ItemFilter available api
   attach := Attach s svc rpc own
   wildcards := fun m => DeclaredVars m.requirements (.Parent pb%"parent")
@@ -37,7 +37,7 @@ theorem explicit_laws {s : Schema} (inputs : MethodInputs s) {svc} (hs : svc ∈
     DeclaredLaws (Explicit s available api svc rpc own) s svc rpc path opts free own available api := by
   have := inputs.linked.indexed
   refine ⟨fun _ hi _ ok => requirement_gives inputs hi ok all room,
-    read_shape_gives rpc own (sizes_room sizes),?_,?_,?_⟩
+    names_standard_exact rpc.name own fun r mem => sized_name (sizes r mem),?_,?_,?_⟩
   · intro _ _ _ _ filter first text _
     have short := string_fact (((string_gives _ _).iff _).mpr text) fit.small
     exact item_filter_gives all room short first
@@ -92,14 +92,10 @@ theorem explicit_small {s available api svc rpc own path opts free m}
   obtain ⟨rs,reqs,⟨_,bad⟩ | ⟨_,read⟩⟩ := Then.ok read
   · cases bad
   have bounds := requirements_fit all fit kids reqs
-  rcases read with ⟨_,shape,_,read⟩ | ⟨_,read⟩
-  · cases shape with
-    | Ok _ => cases read
-    | Err _ =>
-      obtain ⟨_,_,read⟩ := read
-      obtain ⟨_,_,read⟩ := Then.ok read
-      obtain ⟨_,_,read⟩ := Then.ok read
-      exact after_attach_small inputs sizes bounds rfl rfl read
+  obtain ⟨_,_,⟨_,read⟩ | ⟨_,⟨_,bad⟩ | ⟨_,_,_,read⟩⟩⟩ := Then.ok read
+  · exact after_attach_small inputs sizes bounds rfl rfl read
+  · cases bad
+  obtain ⟨_,_,read⟩ := Then.ok read
   exact after_attach_small inputs sizes bounds rfl rfl read
 
 theorem local_method_small {s available api svc required own rpc m}
@@ -116,6 +112,7 @@ theorem local_method_small {s available api svc required own rpc m}
     · cases bad
     exact residual done
   | some opts =>
+    obtain ⟨_,_,read⟩ := Then.ok read
     obtain ⟨_,_,read⟩ := Then.ok read
     obtain ⟨_,_,read⟩ := Then.ok read
     rcases read with ⟨_,⟨_,bad⟩ | ⟨_,read⟩⟩ | ⟨_,read⟩
@@ -153,11 +150,14 @@ theorem imported_method_small {p : Selection} {own available advisory e m}
   obtain ⟨_,_,⟨_,bad⟩ | ⟨_,read⟩⟩ := Then.ok read
   · cases bad
   obtain ⟨_,_,read⟩ := Then.ok read
+  obtain ⟨_,_,read⟩ := Then.ok read
   rcases read with ⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,bad⟩⟩
   · cases bad
   · cases done;simp [SmallMethod]
   · cases bad
-  · exact explicit_small inputs sizes all (valid.2.2 _ authz) done
+  · obtain ⟨_,_,done⟩ := done
+    obtain ⟨_,roster,done⟩ := Then.ok done
+    exact explicit_small inputs (import_resources_sized sizes roster) all (valid.2.2 _ authz) done
   · cases bad
 
 #print axioms explicit_reader

@@ -16,9 +16,13 @@ structure BeforeEffects (a : server.Authority) (cost : Nat) (p : Pending) : Prop
   outer : ChecksOnly p.tasks
   effects : p.effects.val = []
   statuses : p.statuses.val = []
-  order : p.failed_at.val = []
-  alerts : p.alerts.val.length + 1 < UScalarTy.Usize.size
+  order : p.verdicts.val = []
+  alerts : p.alerts.val.length ≤ AlertMax
   parents : KnownParents p.parents
+
+theorem BeforeEffects.fits {a cost p} (h : BeforeEffects a cost p) (small : cost ≤ TaskMax) :
+    p.alerts.val.length + p.tasks.val.length < UScalarTy.Usize.size := by
+  have := h.queue.size; have := h.alerts; have := call_room; omega
 
 def Sole (p : Pending) (e : server.Effect) : Pending := {p with effects := singleton e}
 
@@ -27,28 +31,45 @@ theorem BeforeEffects.push {a cost p} (h : BeforeEffects a cost p) (e : server.E
   apply alloc.vec.Vec.push_eq_ok_iff.mpr
   rw [h.effects];rfl
 
-theorem BeforeEffects.sole {a cost p} (h : BeforeEffects a cost p) (e : server.Effect) :
+theorem BeforeEffects.sole {a cost p} (h : BeforeEffects a cost p) (small : cost ≤ TaskMax) (e : server.Effect) :
     Framed (Sole p e) :=
   ⟨⟨by simp [Sole,h.statuses,h.order],.inl h.statuses,by
     simp only [Sole,h.statuses,List.length_nil]
-    exact fun t mem => (h.queue.all t mem).valid⟩,by simp [Sole,singleton],h.alerts,h.parents⟩
+    exact fun t mem => (h.queue.all t mem).valid⟩,by simp [Sole,singleton],h.fits small,h.parents⟩
 
-theorem Framed.enqueued {a cost p q} (h : Framed p) (has : 0 < p.effects.val.length)
-    (add : Enqueued a 0 cost p q) : Framed q := by
-  obtain ⟨queue,same⟩ := add
+/-- One target has one slot, however many checks it takes. -/
+structure OneSlot (a : server.Authority) (cost : Nat) (p : Pending) : Prop where
+  queue : Queue a 0 cost p.tasks
+  effects : p.effects.val.length = 1
+  statuses : p.statuses.val = []
+  order : p.verdicts.val = []
+  alerts : p.alerts.val.length ≤ AlertMax
+  parents : KnownParents p.parents
+
+theorem BeforeEffects.slot {a cost p} (h : BeforeEffects a cost p) (e : server.Effect) : OneSlot a cost (Sole p e) :=
+  ⟨h.queue,rfl,h.statuses,h.order,h.alerts,h.parents⟩
+
+theorem OneSlot.held {a v w p q} (h : OneSlot a v p) (add : Held a 0 w p q) : OneSlot a w q := by
+  obtain ⟨queue,count,same⟩ := add
+  have effects := count.trans h.effects
   rw [same]
-  refine ⟨⟨h.aligned.order,h.aligned.effects,?_⟩,fun e => (Nat.ne_of_gt has e).elim,h.alerts,h.parents⟩
-  intro t mem
-  exact ((queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
+  exact ⟨queue,effects,h.statuses,h.order,h.alerts,h.parents⟩
 
+theorem OneSlot.framed {a cost p} (h : OneSlot a cost p) (small : cost ≤ TaskMax) : Framed p := by
+  refine ⟨⟨by simp [h.statuses,h.order],.inl h.statuses,?_⟩,fun e => by simp [h.effects] at e,?_,h.parents⟩
+  · exact fun t mem => ((h.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
+  · have := h.queue.size; have := h.alerts; have := call_room; omega
+
+/-- §4.2 rule 7: an item is a resource of the filter's type. Its key can also
+    be checked on parents, which are not items. -/
 def Filter (p : Pending) (cat : descriptor.Catalog) (stream : Bool)
     (first : request.Check) (diag : server.Status) (filter : descriptor.Permission)
     (out : Update Pending) :=
-  ∃ key, Scan.Lookup (fun k => k.permission.key = filter.key) cat.keys.val key ∧
-  match key with
+  ∃ found, Resources filter.resource_type cat.resources.val found ∧
+  match found with
   | none => out = (.Err (Handler.unavailable p.domain),p)
-  | some k => ∃ tasks : Tasks,
-      tasks.val = p.tasks.val ++ [TaskFor (.FilterItems filter.key k.patterns) diag] ∧
+  | some ps => ∃ tasks : Tasks,
+      tasks.val = p.tasks.val ++ [TaskFor (.FilterItems filter.key ps) diag] ∧
       out = (.Ok (),{Sole p (if stream then .OpenStream else .NoChange) with
         tasks, parents := ConcreteParents first})
 
@@ -62,9 +83,9 @@ theorem concrete_known {c : request.Check} (h : CheckInput c) : KnownParents (Co
   · cases eq
 
 def Concrete (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
-    (plan : request.Plan) (diag : server.Status) (n : name.Name) :=
+    (plan : request.Plan) (lead : request.Check) (diag : server.Status) (n : name.Name) :=
   Pick (p.kind = .List) (· = (core.result.Result.Ok (),Sole p (.List n)))
-    (fun out => ∃ state, Membership (Sole p (Proposed n p.kind)) m n diag state ∧
+    (fun out => ∃ state, Membership (Sole p (Proposed n p.kind)) m n lead diag state ∧
       Destination state cat m (.Concrete n) plan.operation plan.chosen_id none out)
 
 def AtTarget (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
@@ -75,7 +96,7 @@ def AtTarget (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
   | none =>
     Pick (m.server_streaming = true) (· = (.Ok (),Sole p .OpenStream)) <|
     match target with
-    | .Concrete n => Concrete p cat m plan diag n
+    | .Concrete n => Concrete p cat m plan lead diag n
     | .Wildcard pat =>
       Pick (p.kind = .List ∨ ¬ ResourceTarget lead.target)
         (· = (.Ok (),Sole p (.ListRange pat))) (· = (.Ok (),Sole p .NoChange))
@@ -84,7 +105,7 @@ def AtTarget (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
 def Singular (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
     (plan : request.Plan) (out : Update Pending) :=
   ∃ first, plan.operation.val[0]? = some first ∧ ∃ lead, Action plan.operation lead ∧
-    ∃ diag, Denial.ForCheck p.domain first diag ∧
+    ∃ diag, PrimaryDenial p.domain m plan.operation.val diag ∧
       AtTarget p cat m plan first lead diag (plan.target.getD lead.address) out
 
 private theorem list_kind (k : server.ReadKind) :
@@ -109,7 +130,7 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
   simp -zeta only [alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,head,bind_ok,
     firstAt,Option.some.injEq,exists_eq_left',unique,exists_eq_left]
   refine known choose (known read ?_)
-  refine bind_fact ((inputs _ (List.mem_of_getElem? firstAt)).denial p.domain) (fun diag _ => ?_)
+  refine bind_fact (primary_denial p.domain m ne inputs) (fun diag _ => ?_)
   open_join atSite
   suffices site : ∀ target, Gives Eq (atSite (lead,target))
       (AtTarget p s.store.catalog m plan first lead diag target) by
@@ -119,14 +140,10 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
   cases m.item_filter with
   | some f =>
     unfold Filter
-    obtain ⟨key,run,selected⟩ := Lookup.key s.store.catalog f.key
-    have lookup : Gives Eq (descriptor.Catalog.key s.store.catalog f.key)
-        (Scan.Lookup (fun k => k.permission.key = f.key) s.store.catalog.keys.val) :=
-      of_total ⟨_,run,selected⟩ (fun _ _ => Scan.Lookup.unique)
-    refine known rfl (bind_fact lookup (fun k _ => ?_))
-    cases k with
+    refine known rfl (bind_fact (resource_patterns s.store.catalog f.resource_type) (fun found _ => ?_))
+    cases found with
     | none => exact ret rfl
-    | some k =>
+    | some ps =>
       simp only [concrete_parents,textClone,patterns_copy,server.flow.Task.new,bind_ok,TaskFor]
       refine bind_fact (append_result _ _ space) (fun tasks _ => ?_)
       cases m.server_streaming <;> simp only [base.push,bind_ok] <;> exact ret rfl
@@ -138,10 +155,11 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
       refine known test (pick_iff iff (fun _ => known (nameClone _) (known (base.push _) (ret rfl)))
         (fun _ => ?_))
       refine known (proposed _ _) (known (base.push _) ?_)
-      refine bind_fact (membership (Sole p (Proposed n p.kind)) m n diag space) (fun state placed => ?_)
+      refine bind_fact (membership (Sole p (Proposed n p.kind)) m n lead diag space) (fun state placed => ?_)
       have kept := placed.keeps (a := a) (slots := 0) (cost := cost) base.queue
       have count := kept.1.size
-      exact known rfl (destination state s.store.catalog m (.Concrete n) _ _ none size inputs (by omega))
+      exact known rfl (destination state s.store.catalog m (.Concrete n) _ _ none size inputs
+        (by rw [kept.2];exact Nat.zero_lt_succ _) (by omega))
     case Wildcard pat =>
       dsimp only
       rw [pick_or]
@@ -154,7 +172,7 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
     all_goals exact ret rfl
 
 theorem Singular.framed {a cost p cat m plan q} (h : Singular p cat m plan (.Ok (),q))
-    (base : BeforeEffects a cost p) (inputs : ∀ c ∈ plan.operation.val, CheckInput c)
+    (base : BeforeEffects a cost p) (small : cost+2 ≤ TaskMax) (inputs : ∀ c ∈ plan.operation.val, CheckInput c)
     (named : ∀ n, plan.target = some (.Concrete n) → Canonical n) : Framed q := by
   obtain ⟨first,first_,lead,lead_,diag,_,step⟩ := h
   unfold AtTarget at step
@@ -166,27 +184,31 @@ theorem Singular.framed {a cost p cat m plan q} (h : Singular p cat m plan (.Ok 
     cases same
     have queue := base.queue.add (ys := ts)
       ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩ append
-    refine ⟨⟨?_,.inl base.statuses,?_⟩,by simp [Sole,singleton],base.alerts,concrete_known (inputs _ (List.mem_of_getElem? first_))⟩
+    refine ⟨⟨?_,.inl base.statuses,?_⟩,by simp [Sole,singleton],?_,concrete_known (inputs _ (List.mem_of_getElem? first_))⟩
     · simp [Sole,base.order,base.statuses]
-    intro t mem
-    exact ((queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
+    · intro t mem
+      exact ((queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
+    · have := queue.size; have := base.alerts; have := call_room
+      change p.alerts.val.length + ts.val.length < _
+      omega
   rcases step with ⟨_,eq⟩ | ⟨_,step⟩
-  · cases eq;exact base.sole _
+  · cases eq;exact base.sole (by omega) _
   cases addr : plan.target.getD lead.address <;> rw [addr] at step <;> dsimp only at step
   case Concrete n =>
     rcases step with ⟨_,eq⟩ | ⟨_,state,placed,collision⟩
-    · cases eq;exact base.sole _
+    · cases eq;exact base.sole (by omega) _
     have row := placed.keeps (a := a) (slots := 0) (cost := cost) base.queue
     have canonical : Canonical n := by
       cases t : plan.target with
       | none => rw [t] at addr; exact (inputs _ (List.mem_of_getElem? lead_.choose_spec.2.1)).name _ addr
       | some _ => rw [t] at addr; exact named _ (t.trans (congrArg some addr))
-    exact (base.sole _).enqueued (Nat.zero_lt_succ _) (row.trans (collision.keeps row.1 (by simp [InSlot]) inputs (fun _ e => by cases e; exact canonical)))
+    have rest := collision.keeps row.1 (by simp [InSlot]) inputs (fun _ e => by cases e; exact canonical)
+    exact (((base.slot _).held row.held).held rest).framed small
   case Wildcard =>
-    rcases step with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact base.sole _
+    rcases step with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact base.sole (by omega) _
   all_goals
     cases step
-    refine ⟨⟨by simp [base.order,base.statuses],.inl base.statuses,?_⟩,fun _ => base.outer,base.alerts,base.parents⟩
+    refine ⟨⟨by simp [base.order,base.statuses],.inl base.statuses,?_⟩,fun _ => base.outer,base.fits (by omega),base.parents⟩
     exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
 
 #print axioms singular

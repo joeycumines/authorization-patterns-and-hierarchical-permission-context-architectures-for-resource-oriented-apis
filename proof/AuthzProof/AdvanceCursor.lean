@@ -1,112 +1,101 @@
 module
-public import AuthzProof.FlowState
+public import AuthzProof.Explain
 
 @[expose] public section
 open Aeneas.Bounded authz server.flow
 open alloc.vec (Vec)
 namespace AuthzProof.Enforcement
-open Grants
+open Grants server.verdict
 
-def DeniedSlot (s : Option server.Status) : Prop :=
-  ∃ status message key resource, s = some status ∧
-    status.failure = .Single (.Denied message key resource)
+/-- A later requirement cannot change what a refused item says. An operation's own need is never settled this way. -/
+def SettledNeed (p : Pending) (need : Need) : Prop :=
+  ∃ i, need.item = some i ∧ DeniedSlot (p.statuses.val[i.val]?.join) ∧
+    ¬ Yields (VerdictOf p (some i)) need.group need.order
 
-/-- A later check can be omitted after a denial at the same or an earlier
-declaration position. An operation-level need is never omitted. -/
-def CoveredNeed (p : Pending) (need : Need) : Prop :=
-  ∃ i atOrder, need.item = some i ∧
-    DeniedSlot (p.statuses.val[i.val]?.join) ∧
-    p.failed_at.val[i.val]? = some atOrder ∧ atOrder.val ≤ need.order.val
+/-- A refused operation still looks for the cause it has to name. -/
+def Improves (v : verdict.Verdict) (t : Task) : Prop :=
+  ∃ need ∈ t.needs.val, need.item = none ∧ Yields v need.group need.order
 
+/-- A read is omitted if nothing it finds can affect the result (§4.3). -/
 def Skippable (p : Pending) (task : Task) : Prop :=
-  match task.work with
-  | .Destination _ _ _ (some i) => ∃ s, p.statuses.val[i.val]? = some (some s)
-  | _ => task.needs.val ≠ [] ∧ ∀ need ∈ task.needs.val, CoveredNeed p need
+  if p.verdict.refused then ¬ Improves p.verdict task
+  else match task.work with
+    | .Destination _ _ _ (some i) => ∃ s, p.statuses.val[i.val]? = some (some s)
+    | _ => task.needs.val ≠ [] ∧ ∀ need ∈ task.needs.val, SettledNeed p need
 
-private theorem denial_test (s : Option server.Status) : Tests (is_denial s) (DeniedSlot s) := by
-  cases s with
-  | none => exact ⟨false, rfl, by simp [DeniedSlot]⟩
-  | some s =>
-    cases s with
-    | mk failure domain alerts =>
-      cases failure with
-      | AllFailed _ _ => exact ⟨false, rfl, by simp [DeniedSlot]⟩
-      | Single refusal =>
-        cases refusal <;> first
-          | exact ⟨true, rfl, by simp [DeniedSlot]⟩
-          | exact ⟨false, rfl, by simp [DeniedSlot]⟩
+theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val.length) (need : Need)
+    (slot : InSlot p.statuses.val.length need.item) : Tests (Pending.is_settled p need) (SettledNeed p need) := by
+  unfold Pending.is_settled SettledNeed
+  cases item : need.item with
+  | none => exact ⟨false, rfl, by simp⟩
+  | some i =>
+    have lt := slot i item
+    have lt' : i.val < p.verdicts.val.length := by rwa [order]
+    obtain ⟨b, test, means⟩ := denied_slot p.statuses.val[i.val]
+    obtain ⟨c, yields, yielding⟩ := yields_to p.verdicts.val[i.val] need.group need.order
+    simp only [Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.statuses i lt, bind_ok, test,
+      Slice.index_usize_of_lt p.verdicts i lt', yields, Option.some.injEq, exists_eq_left', VerdictOf,
+      List.getElem?_eq_getElem lt, List.getElem?_eq_getElem lt', Option.join_some, Option.getD_some, ← means, ← yielding]
+    cases b
+    · exact ⟨false, rfl, by simp⟩
+    · exact ⟨!c, rfl, by simp⟩
 
-private theorem skip_needs (p : Pending) (order : p.failed_at.val.length = p.statuses.val.length)
-    (xs : List Need) (slots : ∀ need ∈ xs, InSlot p.statuses.val.length need.item) :
-    Tests (loop (Pending.skip_loop0.body p) ⟨xs⟩) (∀ need ∈ xs, CoveredNeed p need) := by
-  let body := Pending.skip_loop0.body p
-  change Tests (iterate body (xs.length + 1) ⟨xs⟩) _
+theorem improves (v : verdict.Verdict) (t : Task) : Tests (server.flow.improves v t) (Improves v t) := by
+  unfold server.flow.improves Improves
+  simp only [Vec.deref_eq, core.slice.Slice.iter, bind_ok]
+  refine Scan.any (fun it => improves_loop.body v it) (fun n : Need => n.item = none ∧ Yields v n.group n.order) rfl
+    (fun n xs => ?_) t.needs.val
+  obtain ⟨b, yields, means⟩ := yields_to v n.group n.order
+  cases h : n.item <;> cases b <;> simp [improves_loop.body, core.slice.iter.IteratorSliceIter.next_cons, h,
+    core.option.Option.is_none, yields, ← means]
+
+private theorem settles {p : Pending} (aligned : Aligned p) (t : Task)
+    (slots : ∀ need ∈ t.needs.val, InSlot p.statuses.val.length need.item) :
+    Tests (Pending.settles p t) (t.needs.val ≠ [] ∧ ∀ need ∈ t.needs.val, SettledNeed p need) := by
+  unfold Pending.settles
+  rw [empty, bind_ok]
+  by_cases nil : t.needs.val = []
+  · exact ⟨false, by simp [nil], by simp [nil]⟩
+  simp only [nil, decide_false, Bool.false_eq_true, ite_false, Vec.deref_eq, core.slice.Slice.iter, bind_ok, ne_eq,
+    not_false_eq_true, true_and]
+  change Tests (iterate (fun it => Pending.settles_loop.body p it) (t.needs.val.length + 1) ⟨t.needs.val⟩) _
+  generalize t.needs.val = xs at slots
   induction xs with
   | nil => exact ⟨true, rfl, by simp⟩
   | cons need xs ih =>
-    have tail (h : CoveredNeed p need) := (ih (fun n mem => slots n (.tail _ mem))).same
-      (show (∀ n ∈ xs, CoveredNeed p n) ↔ (∀ n ∈ need :: xs, CoveredNeed p n) by
-        simp [h])
-    have stop (h : ¬ CoveredNeed p need) (step : body ⟨need::xs⟩ = .ok (.done false)) :
-        Tests (iterate body ((need::xs).length + 1) ⟨need::xs⟩)
-          (∀ n ∈ need :: xs, CoveredNeed p n) := by
-      rw [List.length_cons, SchemaRules.iterate_done step]
-      exact ⟨false, rfl, by simp [h]⟩
-    cases item : need.item with
-    | none =>
-      exact stop (by simp [CoveredNeed, item]) (by
-        simp [body, Pending.skip_loop0.body, core.slice.iter.IteratorSliceIter.next_cons, item])
-    | some i =>
-      have lt := slots need (by simp) i item
-      have lt' : i.val < p.failed_at.val.length := by rwa [order]
-      have readStatus := Slice.index_usize_of_lt p.statuses i lt
-      have readOrder := Slice.index_usize_of_lt p.failed_at i lt'
-      have covered : CoveredNeed p need ↔
-          DeniedSlot p.statuses.val[i.val] ∧ p.failed_at.val[i.val].val ≤ need.order.val := by
-        simp [CoveredNeed, item, List.getElem?_eq_getElem lt, List.getElem?_eq_getElem lt']
-      have go (h : CoveredNeed p need) (step : body ⟨need::xs⟩ = .ok (.cont ⟨xs⟩)) :
-          Tests (iterate body ((need::xs).length + 1) ⟨need::xs⟩)
-            (∀ n ∈ need :: xs, CoveredNeed p n) := by
-        rw [List.length_cons, SchemaRules.iterate_step step]
-        exact tail h
-      by_cases denied : DeniedSlot p.statuses.val[i.val]
-      · have test := (denial_test _).pass denied
-        by_cases earlier : need.order < p.failed_at.val[i.val]
-        · apply stop (fun h => Nat.not_lt_of_ge (covered.mp h).2 earlier)
-          simp [body, Pending.skip_loop0.body, core.slice.iter.IteratorSliceIter.next_cons,
-            item, Vec.index_usize_eq, readStatus, test, readOrder, earlier]
-        · apply go (covered.mpr ⟨denied, Nat.le_of_not_gt earlier⟩)
-          simp [body, Pending.skip_loop0.body, core.slice.iter.IteratorSliceIter.next_cons,
-            item, Vec.index_usize_eq, readStatus, test, readOrder, earlier]
-      · have test := (denial_test _).reject denied
-        apply stop (fun h => denied (covered.mp h).1)
-        simp [body, Pending.skip_loop0.body, core.slice.iter.IteratorSliceIter.next_cons,
-          item, Vec.index_usize_eq, readStatus, test]
+    obtain ⟨b, run, means⟩ := is_settled aligned.order need (slots need List.mem_cons_self)
+    cases b with
+    | false =>
+      rw [List.length_cons, SchemaRules.iterate_done (y := false) (by
+        simp [Pending.settles_loop.body, core.slice.iter.IteratorSliceIter.next_cons, run])]
+      exact ⟨false, rfl, by simp [← means]⟩
+    | true =>
+      rw [List.length_cons, SchemaRules.iterate_step (y := ⟨xs⟩) (by
+        simp [Pending.settles_loop.body, core.slice.iter.IteratorSliceIter.next_cons, run])]
+      exact (ih fun n mem => slots n (.tail _ mem)).same (by simp [means.mp rfl])
 
 theorem skip {p : Pending} (aligned : Aligned p) (t : Task) (mem : t ∈ p.tasks.val) :
     Tests (Pending.skip p t) (Skippable p t) := by
   have slots := aligned.tasks t mem
-  have needs : Tests (do
-      let b ← Vec.is_empty t.needs
-      if b then .ok false else loop (Pending.skip_loop0.body p) ⟨t.needs.val⟩)
-      (t.needs.val ≠ [] ∧ ∀ need ∈ t.needs.val, CoveredNeed p need) := by
-    rw [empty, bind_ok]
-    by_cases nil : t.needs.val = []
-    · simp only [nil, decide_true, ite_true]
-      exact ⟨false, rfl, by simp⟩
-    · simp [nil]
-      exact skip_needs p aligned.order _ slots.needs
+  have needs := settles aligned t slots.needs
   unfold Pending.skip Skippable
-  cases work : t.work with
-  | Destination parent id patterns item =>
-    cases item with
-    | none => exact needs
-    | some i =>
-      have lt := slots.destination parent id patterns (some i) work i rfl
-      simp only [Vec.index_usize_eq, Vec.deref, Slice.index_usize_of_lt p.statuses i lt,
-        bind_ok, List.getElem?_eq_getElem lt]
-      cases p.statuses.val[i.val] <;> exact ⟨_, rfl, by simp⟩
-  | _ => exact needs
+  simp only [verdict_is_refused, bind_ok]
+  cases p.verdict.refused with
+  | true =>
+    obtain ⟨b, run, means⟩ := improves p.verdict t
+    exact ⟨!b, by simp [run], by simp [← means]⟩
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
+    cases work : t.work with
+    | Destination parent id patterns item =>
+      cases item with
+      | none => simpa [created_item, work] using needs
+      | some i =>
+        have lt := slots.destination parent id patterns (some i) work i rfl
+        simp only [created_item, work, bind_ok, Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.statuses i lt,
+          List.getElem?_eq_getElem lt]
+        cases p.statuses.val[i.val] <;> exact ⟨_, rfl, by simp [core.option.Option.is_some]⟩
+    | _ => simpa [created_item, work] using needs
 
 /-- The first surviving task, or exhaustion. The skipped interval retains
 the cause for each original task; a cursor already past the end stays put. -/
@@ -142,7 +131,7 @@ theorem NextCursor.live {p start i} (h : NextCursor p start i) (inside : i < p.t
 
 private abbrev nextBody (p : Pending) :=
   Pending.next_task_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors p.plan
-    p.tasks p.cursor p.effects p.statuses p.failed_at p.batch_denial p.outer p.refuse_after
+    p.tasks p.cursor p.effects p.statuses p.verdict p.verdicts p.batch_denial p.outer p.refuse_after
     p.missing p.partial p.all_failed p.invalid p.allow_missing p.kind p.parents p.selected
 
 private theorem next_scan {p : Pending} (aligned : Aligned p) (n : Nat) (start : Std.Usize)

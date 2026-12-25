@@ -12,22 +12,34 @@ open Gives PlanAddress RequestAddress
 
 abbrev AddressRead : NameRead := fun b text aliases => ResolvedName b text.bytes.val aliases
 
-theorem address_real {b text aliases named} (read : AddressRead b text aliases named) : Real named.address := by
+private theorem routed_real {b aliases r a} (h : Routed b aliases r a) : Real a := by
+  unfold Routed at h
+  split at h
+  · rw [h]
+    trivial
+  split at h
+  · exact PlanAddress.Located.real h
+  · exact AddressBindingRanges.Candidate.real h
+
+theorem address_real {b text aliases named} (read : AddressRead b text aliases named) : Honest named := by
   unfold AddressRead ResolvedName at read
   split at read
-  · exact PlanAddress.Located.real read.2
+  · exact ⟨PlanAddress.Located.real read.2.2, by simp [read.2.1]⟩
   obtain ⟨_, _, branch⟩ := read
   split at branch
-  · rw [branch.2]
-    trivial
-  obtain ⟨_, _, _, routed⟩ := branch
-  unfold Routed at routed
-  split at routed
-  · rw [routed]
-    trivial
-  split at routed
-  · exact PlanAddress.Located.real routed
-  · exact AddressBindingRanges.Candidate.real routed
+  · exact ⟨by rw [branch.2.2]; trivial, by simp [branch.2.1]⟩
+  obtain ⟨r, _, settled⟩ := branch
+  unfold Settles at settled
+  split at settled
+  · exact ⟨routed_real settled.2.2, by simp [settled.1]⟩
+  obtain ⟨absent, candidate, _, rest⟩ := settled
+  have real := AddressBindingRanges.Candidate.real candidate
+  split at rest
+  · obtain ⟨found, located, rest⟩ := rest
+    split at rest
+    · exact ⟨rest.1 ▸ real, by simp [rest.2]⟩
+    · exact ⟨rest.1 ▸ PlanAddress.Located.real located, fun a h => Option.some.inj (rest.2.symm.trans h) ▸ real⟩
+  · exact ⟨rest.1 ▸ real, by simp [rest.2]⟩
 
 theorem resolve (b : descriptor.Binding) (text : Str) (aliases : alias.Aliases)
     (utf8 : Utf8Valid text.bytes.val) (targets : PlanNames.Targets aliases)

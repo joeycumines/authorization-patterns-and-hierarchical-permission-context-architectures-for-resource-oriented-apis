@@ -65,62 +65,90 @@ theorem Placement.read {p n denial out} (h : Placement p n denial out) :
   simp only [same,last,eq,List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]
   rfl
 
-private def packed (i : Std.Usize) (p : Pending) :=
-  (i,p.revision,p.subject,p.domain,p.alerts,p.rules,p.predicates,p.errors,p.plan,p.tasks,
-    p.cursor,p.effects,p.statuses,p.failed_at,p.batch_denial,p.outer,p.refuse_after,p.missing,
-    p.partial,p.all_failed,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
+theorem reads_row (t : server.flow.Task) (n : name.Name) : Grants.Tests (server.flow.reads_row t n) (Reads n t) := by
+  unfold server.flow.reads_row Reads
+  cases t.work <;> first
+    | exact ⟨_, nameEquality _ _, by simp⟩
+    | exact ⟨false, rfl, by simp⟩
 
-private theorem rowStep (p : Pending) (n : name.Name) (denial : server.Status) (i next : Std.Usize)
-    (lt : i.val < p.tasks.val.length) (inc : next.val = i.val+1) :
-    let step := Pending.row_index_loop.body p n denial i
-    (AtRow p n i.val ∧ step = .ok (.done (packed i p))) ∨
-      (¬ AtRow p n i.val ∧ step = .ok (.cont next)) := by
-  have test : i < alloc.vec.Vec.len p.tasks := ShapeBound.below.mpr lt
-  simp only [Pending.row_index_loop.body,test,ite_true,ShapeBound.index_eq _ _ lt,bind_ok,
-    AtRow,List.getElem?_eq_getElem lt,Option.some.injEq,exists_eq_left',Reads]
-  cases p.tasks.val[i.val].work <;>
-    simp [nameEquality,advance_known i next inc,packed]
-  exact Classical.em _
+/-- The first task that reads the row, or one past the last when none does. -/
+def FirstReading (ts : List server.flow.Task) (n : name.Name) (i : Nat) : Prop :=
+  (∀ j < i, ∀ t, ts[j]? = some t → ¬ Reads n t) ∧ ((∃ t, ts[i]? = some t ∧ Reads n t) ∨ i = ts.length)
+
+theorem FirstReading.unique {ts n i j} (a : FirstReading ts n i) (b : FirstReading ts n j) : i = j := by
+  have ordered {i j} (a : FirstReading ts n i) (b : FirstReading ts n j) : j ≤ i := by
+    rcases a.2 with ⟨t, seen, hit⟩ | rfl
+    · exact Nat.le_of_not_gt fun lt => b.1 _ lt t seen hit
+    rcases b.2 with ⟨t, seen, _⟩ | rfl
+    · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp seen).1
+    · exact Nat.le_refl _
+  exact Nat.le_antisymm (ordered b a) (ordered a b)
+
+private theorem reading_step (ts : Slice server.flow.Task) (n : name.Name) (i next : Std.Usize)
+    (lt : i.val < ts.val.length) (inc : next.val = i.val + 1) :
+    let step := server.flow.first_reading_loop.body ts n i
+    (Reads n ts.val[i.val] ∧ step = .ok (.done i)) ∨ (¬ Reads n ts.val[i.val] ∧ step = .ok (.cont next)) := by
+  have test : i < Slice.len ts := by change i.val < (Slice.len ts).val; simpa
+  obtain ⟨b, run, means⟩ := reads_row ts.val[i.val] n
+  simp only [server.flow.first_reading_loop.body, test, ite_true, Slice.index_usize_of_lt ts i lt, bind_ok, run,
+    advance_known i next inc, ← means]
+  cases b <;> simp
+
+theorem first_reading (ts : Slice server.flow.Task) (n : name.Name) :
+    Gives Eq (server.flow.first_reading ts n) (fun i => FirstReading ts.val n i.val) := by
+  have scan : ∀ (fuel : Nat) (i : Std.Usize), i.val ≤ ts.val.length →
+      (∀ j < i.val, ∀ t, ts.val[j]? = some t → ¬ Reads n t) → ts.val.length - i.val < fuel →
+      ∃ index, iterate (server.flow.first_reading_loop.body ts n) fuel i = .ok index ∧
+        FirstReading ts.val n index.val := by
+    intro fuel
+    induction fuel with
+    | zero => intros; omega
+    | succ fuel ih =>
+      intro i le earlier budget
+      by_cases more : i.val < ts.val.length
+      · let next : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt more ts.bound⟩
+        rcases reading_step ts n i next more rfl with ⟨hit,done⟩ | ⟨miss,go⟩
+        · exact ⟨i,iterate_done done,earlier,.inl ⟨_,List.getElem?_eq_getElem more,hit⟩⟩
+        rw [iterate_step go]
+        refine ih next more (fun j lt t seen => ?_) (by dsimp [next];omega)
+        change j < i.val + 1 at lt
+        rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ lt) with before | rfl
+        · exact earlier j before t seen
+        · cases Option.some.inj ((List.getElem?_eq_getElem more).symm.trans seen); exact miss
+      have stop : ¬ i < Slice.len ts := by change ¬ i.val < (Slice.len ts).val; simpa using more
+      exact ⟨i,iterate_done (by simp only [server.flow.first_reading_loop.body, stop, ite_false]),earlier,
+        .inr (Nat.le_antisymm le (Nat.le_of_not_gt more))⟩
+  let z : Std.Usize := ⟨0,by decide⟩
+  exact of_total (scan (LoopBound.steps z) z (Nat.zero_le _) (fun _ lt => (Nat.not_lt_zero _ lt).elim)
+    (by simp [LoopBound.steps,z,ts.bound])) (fun _ _ a b => UScalar.val_inj (a.unique b))
 
 theorem row_index (p : Pending) (n : name.Name) (denial : server.Status)
     (space : p.tasks.val.length + 1 < UScalarTy.Usize.size) :
     Gives Eq (Pending.row_index p n denial) (Placement p n denial) := by
-  let body := Pending.row_index_loop.body p n denial
-  have scan : ∀ (fuel : Nat) (i : Std.Usize), i.val ≤ p.tasks.val.length →
-      (∀ j < i.val, ¬ AtRow p n j) → p.tasks.val.length - i.val < fuel →
-      ∃ index state, iterate body fuel i = .ok (packed index state) ∧
-        Placement p n denial (index,state) := by
-    intro fuel
-    induction fuel with
-    | zero => intros;omega
-    | succ fuel ih =>
-      intro i le earlier budget
-      by_cases more : i.val < p.tasks.val.length
-      · let next : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt more p.tasks.bound⟩
-        rcases rowStep p n denial i next more rfl with ⟨hit,done⟩ | ⟨miss,go⟩
-        · exact ⟨i,p,iterate_done done,earlier,.inl ⟨hit,rfl⟩⟩
-        rw [iterate_step go]
-        refine ih next more (fun j lt => ?_) (by dsimp [next];omega)
-        change j < i.val + 1 at lt
-        exact (Nat.lt_or_eq_of_le (Nat.le_of_lt_succ lt)).elim (earlier j) (fun e => e.symm ▸ miss)
-      have stop : ¬ i < alloc.vec.Vec.len p.tasks := mt ShapeBound.below.mp more
-      let task := NewRead p n denial
-      let ts : Tasks := ⟨p.tasks.val ++ [task],by simpa using space⟩
-      have push : alloc.vec.Vec.push p.tasks task = .ok ts := alloc.vec.Vec.push_eq_ok_iff.mpr rfl
-      refine ⟨i,{p with tasks := ts},iterate_done ?_,earlier,.inr ⟨Nat.le_antisymm le (Nat.le_of_not_gt more),ts,rfl,rfl⟩⟩
-      have fresh : server.point.Demand.new n = .ok (PointCheck.Empty n) := by
-        simp [server.point.Demand.new,PointCheck.Empty,nameClone]
-      have taskNew (work diagnostic) : server.flow.Task.new work diagnostic = .ok (TaskFor work diagnostic) := rfl
-      unfold task NewRead ReadDenial at push
-      cases e : p.batch_denial <;> cases mode : p.partial <;>
-        simp [e,mode] at push <;>
-        simp [body,Pending.row_index_loop.body,stop,e,mode,Handler.statusClone,fresh,taskNew,push,packed]
-  let z : Std.Usize := ⟨0,by decide⟩
-  obtain ⟨i,state,run,ok⟩ := scan (LoopBound.steps z) z (Nat.zero_le _)
-    (fun _ lt => (Nat.not_lt_zero _ lt).elim) (by simp [LoopBound.steps,z,p.tasks.bound])
-  have found : Pending.row_index_loop p n denial z = .ok (packed i state) := run
-  refine of_total ⟨(i,state),?_,ok⟩ (fun _ _ => Placement.unique)
-  rw [Pending.row_index,found,bind_ok];rfl
+  obtain ⟨i, _, run, rfl, spec⟩ := first_reading p.tasks n
+  have first := (spec i).mpr rfl
+  have earlier : ∀ j < i.val, ¬ AtRow p n j := fun j lt ⟨t, seen, hit⟩ => first.1 j lt t seen hit
+  unfold Pending.row_index
+  simp only [alloc.vec.Vec.deref_eq, run, bind_ok]
+  by_cases more : i.val < p.tasks.val.length
+  · have test : i < alloc.vec.Vec.len p.tasks := ShapeBound.below.mpr more
+    have hit : AtRow p n i.val := first.2.resolve_right (Nat.ne_of_lt more)
+    simp only [test, ite_true]
+    exact of_total ⟨(i, p), rfl, earlier, .inl ⟨hit, rfl⟩⟩ (fun _ _ => Placement.unique)
+  have stop : ¬ i < alloc.vec.Vec.len p.tasks := mt ShapeBound.below.mp more
+  have last : i.val = p.tasks.val.length := first.2.resolve_left fun ⟨_, seen, _⟩ =>
+    more (List.getElem?_eq_some_iff.mp seen).1
+  let task := NewRead p n denial
+  let ts : Tasks := ⟨p.tasks.val ++ [task],by simpa using space⟩
+  have push : alloc.vec.Vec.push p.tasks task = .ok ts := alloc.vec.Vec.push_eq_ok_iff.mpr rfl
+  refine of_total ⟨(i, {p with tasks := ts}), ?_, earlier, .inr ⟨last, ts, rfl, rfl⟩⟩ (fun _ _ => Placement.unique)
+  have fresh : server.point.Demand.new n = .ok (PointCheck.Empty n) := by
+    simp [server.point.Demand.new,PointCheck.Empty,nameClone]
+  have taskNew (work diagnostic) : server.flow.Task.new work diagnostic = .ok (TaskFor work diagnostic) := rfl
+  unfold task NewRead ReadDenial at push
+  cases e : p.batch_denial <;> cases mode : p.partial <;>
+    simp [e,mode] at push <;>
+    simp [stop,e,mode,Handler.statusClone,fresh,taskNew,push]
 
 #print axioms row_index
 end AuthzProof.Enforcement

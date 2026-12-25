@@ -19,14 +19,15 @@ private def one : Std.Usize := ⟨1, by decide⟩
 private def demand : server.Obligation := .Read ⟨root, Vec.new _, Vec.new _⟩
 private def row : Task :=
   { TaskFor demand denied with
-    needs := ⟨[⟨pb%"widgets.get", denied, some zero, zero, false, true⟩], by decide⟩ }
+    needs := ⟨[⟨pb%"widgets.get", denied, some zero, verdict.MATCHED, zero, false, true, false⟩], by decide⟩ }
+private def denial_at (order : Std.Usize) : verdict.Verdict := ⟨true, some ⟨verdict.MATCHED, order, denied⟩⟩
 private def policyTask := TaskFor (.HandlerPolicy pb%"owner") denied
 private def waiting : Pending :=
   { initial with
     tasks := ⟨[row, policyTask], by decide⟩
     effects := ⟨[.Write root], by decide⟩
     statuses := ⟨[some denied], by decide⟩
-    failed_at := ⟨[zero], by decide⟩
+    verdicts := ⟨[denial_at zero], by decide⟩
     invalid := true
     «partial» := true
     all_failed := pb%"None of the requests succeeded." }
@@ -34,8 +35,8 @@ private def waiting : Pending :=
 -- The earlier declared check still runs; at equal order the task is skipped.
 -- In both cases a pending policy check withholds the validation error.
 example :
-    Pending.advance {waiting with failed_at := ⟨[one], by decide⟩} =
-      .ok (.Ok (.Pending {waiting with failed_at := ⟨[one], by decide⟩})) := rfl
+    Pending.advance {waiting with verdicts := ⟨[denial_at one], by decide⟩} =
+      .ok (.Ok (.Pending {waiting with verdicts := ⟨[denial_at one], by decide⟩})) := rfl
 
 example :
     Pending.advance waiting = .ok (.Ok (.Pending {waiting with cursor := one})) := rfl
@@ -57,7 +58,7 @@ private def mixed : Pending :=
     plan := some dryPlan
     effects := ⟨[.Write root, .Delete root], by decide⟩
     statuses := ⟨[none, some invalid], by decide⟩
-    failed_at := ⟨[zero, zero], by decide⟩
+    verdicts := ⟨[⟨false, none⟩, ⟨false, none⟩], by decide⟩
     «partial» := true
     all_failed := pb%"None of the requests succeeded." }
 

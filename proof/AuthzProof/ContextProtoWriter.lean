@@ -266,6 +266,8 @@ theorem always_adds (number : Std.U32) (payload : Slice Std.U8) {t d : Bytes}
 
 /-- An empty string or byte field is absent (proto3 implicit presence). -/
 def text (n : Nat) (payload : Bytes) : Tree := if payload = [] then .nil else .bytes n payload .nil
+/-- A repeated string field states every element, an empty one too. -/
+def element (n : Nat) (payload : Bytes) : Tree := .bytes n payload .nil
 def flag (n v : Nat) : Tree := if v = 0 then .nil else .word n v .nil
 
 theorem bytes_puts (number : Std.U32) (payload : Slice Std.U8) :
@@ -287,6 +289,15 @@ theorem bytes_puts (number : Std.U32) (payload : Slice Std.U8) :
       intro out r
       simp only [context.codec.put_bytes_field, full, bind_ok, Bool.false_eq_true, ↓reduceIte, List.append_nil]
       exact always_adds number payload tag size out r
+
+theorem element_puts (number : Std.U32) (payload : Slice Std.U8) :
+    Puts (fun out => context.codec.put_bytes_field_always out number payload) (element number.val payload.val) := by
+  intro bs h out r
+  cases h with
+  | bytes tag size rest =>
+    cases rest
+    rw [List.append_nil]
+    exact always_adds number payload tag size out r
 
 theorem word_puts (number : Std.U32) (value : Std.U64) :
     Puts (fun out => context.codec.put_varint_field_always out number value) (.word number.val value.val .nil) := by
@@ -388,7 +399,7 @@ def twos (z : Int) : Nat := (z % 2 ^ 64).toNat
 def within {α : Type} (n : Nat) (tree : α → Tree) (x : α) : Tree := .message n (tree x) .nil
 
 def keySetTree (s : context.KeySet) : Tree :=
-  flag 1 (twos s.id.val) ++ each (fun k : Str => text 2 k.bytes.val) s.keys.val
+  flag 1 (twos s.id.val) ++ each (fun k : Str => element 2 k.bytes.val) s.keys.val
 
 def claimTree (g : context.Group) : Tree :=
   within 1 scopeTree g.scope ++ (flag 2 (twos g.key_set.val) ++
@@ -448,9 +459,9 @@ theorem hcast_twos {t : IScalarTy} (z : IScalar t) : (IScalar.hcast .U64 z).val 
 theorem key_set_puts (s : context.KeySet) :
     Puts (fun out => context.codec.encode_key_set out s) (keySetTree s) := by
   have keys : Puts (fun out => context.codec.encode_key_set_loop ⟨s.keys.val⟩ out)
-      (each (fun k : Str => text 2 k.bytes.val) s.keys.val) :=
-    each_puts (fun (k : Str) out => context.codec.put_bytes_field out ⟨2, by decide⟩ k.bytes)
-      (fun k => bytes_puts ⟨2, by decide⟩ k.bytes) (fun _ => rfl)
+      (each (fun k : Str => element 2 k.bytes.val) s.keys.val) :=
+    each_puts (fun (k : Str) out => context.codec.put_bytes_field_always out ⟨2, by decide⟩ k.bytes)
+      (fun k => element_puts ⟨2, by decide⟩ k.bytes) (fun _ => rfl)
       (fun k xs out => by simp [context.codec.encode_key_set_loop.body, alloc.string.String.as_bytes]) _
   have whole := (hcast_twos s.id ▸ flag_puts ⟨1, by decide⟩ (IScalar.hcast .U64 s.id)).seq keys
   intro bs h out r

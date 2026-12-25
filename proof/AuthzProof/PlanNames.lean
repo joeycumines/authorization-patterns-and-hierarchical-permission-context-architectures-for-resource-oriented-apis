@@ -76,28 +76,54 @@ def Visible : alias.Visibility → Bool
   | .Hidden => false
   | .OwnResource | .Readable => true
 
-/-- The fields changed by a verified observation; a miss widens the last
-    segment of the prefix currently under consideration. -/
+/-- The last segment of the prefix read so far could be any ID. -/
+def Gap (prior : Vec Std.Usize) (parts : Vec Str) (out : Vec Std.Usize) : Prop :=
+  out.val.map UScalar.val = prior.val.map UScalar.val ++ [parts.val.length - 1]
+
+/-- §4.3. The name as the caller may know it. Once one prefix stays as written, so does every prefix below it: its
+    target would give away what the first one hides. -/
+def Shows (prior out : alias.Resolution) (target : name.Name) (visibility : alias.Visibility) : Prop :=
+  if Visible visibility = true ∧ prior.open.val = [] then out.known = target.segments ∧ out.open = prior.open
+  else out.known = prior.known ∧ Gap prior.open prior.known out.open
+
+/-- A prefix resolved. After a miss the rest of the name stays as written. -/
+structure Follows (prior out : alias.Resolution) (target : name.Name) (visibility : alias.Visibility) : Prop where
+  indirect : out.indirect = true
+  unknown : out.unknown = prior.unknown
+  missing : out.missing = prior.missing
+  path : if prior.missing.val = [] then out.segments = target.segments ∧ out.visible = (prior.visible && Visible visibility)
+    else out.segments = prior.segments ∧ out.visible = prior.visible
+  shows_ : Shows prior out target visibility
+
+/-- A prefix found nothing. The first miss widens the last segment of that prefix. -/
+structure Misses (prior out : alias.Resolution) : Prop where
+  indirect : out.indirect = true
+  unknown : out.unknown = prior.unknown
+  segments : out.segments = prior.segments
+  visible : out.visible = prior.visible
+  missing : if prior.missing.val = [] then Gap prior.missing prior.segments out.missing else out.missing = prior.missing
+  known : out.known = prior.known
+  gap : Gap prior.open prior.known out.open
+
 def VerifiedEffect (prior out : alias.Resolution) : Option alias.Alias → Prop
   | none => out = prior
-  | some (.Resolved _ target visibility) => out.segments = target.segments ∧
-      out.indirect = true ∧ out.visible = (prior.visible && Visible visibility) ∧
-      out.missing = prior.missing ∧ out.unknown = prior.unknown
-  | some (.Missing _) => out.segments = prior.segments ∧ out.indirect = true ∧
-      out.visible = prior.visible ∧ out.unknown = prior.unknown ∧
-      out.missing.val.map UScalar.val = prior.missing.val.map UScalar.val ++ [prior.segments.val.length - 1]
+  | some (.Resolved _ target visibility) => Follows prior out target visibility
+  | some (.Missing _) => Misses prior out
 
 /-- An advisory resolution supersedes previous in-place doubts. Unknown
     ranges remain unknown, and hints do not supply visibility. -/
+def AdvisoryCore (prior out : alias.Resolution) : alias.AliasHint → Prop
+  | .Resolved _ target => out.segments = target.segments ∧ out.indirect = true ∧
+      out.visible = prior.visible ∧ out.unknown = prior.unknown ∧ out.missing.val = []
+  | .InPlace _ => out.segments = prior.segments ∧ out.indirect = true ∧
+      out.visible = prior.visible ∧ out.unknown = prior.unknown ∧ Gap prior.missing prior.segments out.missing
+  | .Unknown _ => out.segments = prior.segments ∧ out.indirect = true ∧
+      out.visible = prior.visible ∧ out.unknown = true ∧ out.missing = prior.missing
+
+/-- A hint reveals nothing to a refusal, so it leaves the known name alone. -/
 def AdvisoryEffect (prior out : alias.Resolution) : Option alias.AliasHint → Prop
   | none => out = prior
-  | some (.Resolved _ target) => out.segments = target.segments ∧ out.indirect = true ∧
-      out.visible = prior.visible ∧ out.unknown = prior.unknown ∧ out.missing.val = []
-  | some (.InPlace _) => out.segments = prior.segments ∧ out.indirect = true ∧
-      out.visible = prior.visible ∧ out.unknown = prior.unknown ∧
-      out.missing.val.map UScalar.val = prior.missing.val.map UScalar.val ++ [prior.segments.val.length - 1]
-  | some (.Unknown _) => out.segments = prior.segments ∧ out.indirect = true ∧
-      out.visible = prior.visible ∧ out.unknown = true ∧ out.missing = prior.missing
+  | some hint => AdvisoryCore prior out hint ∧ out.known = prior.known ∧ out.open = prior.open
 
 private theorem copy_segments (n : name.Name) :
     (do
@@ -106,22 +132,71 @@ private theorem copy_segments (n : name.Name) :
   rw [nameSegments,bind_ok]
   exact alloc.slice.Slice.to_vec_eq_self_iff.mpr (fun _ _ => rfl)
 
-private theorem append_gap (state : alias.Resolution) (nonempty : state.segments.val ≠ [])
-    (room : state.missing.val.length + 1 < UScalarTy.Usize.size) :
-    ∃ back out, state.segments.len - (⟨1,by decide⟩ : Std.Usize) = Result.ok back ∧
-      state.missing.push back = .ok out ∧
-      out.val.map UScalar.val = state.missing.val.map UScalar.val ++ [state.segments.val.length - 1] := by
+private theorem append_gap (gaps : Vec Std.Usize) (parts : Vec Str) (nonempty : parts.val ≠ [])
+    (room : gaps.val.length + 1 < UScalarTy.Usize.size) :
+    ∃ back out, parts.len - (⟨1,by decide⟩ : Std.Usize) = Result.ok back ∧
+      gaps.push back = .ok out ∧ Gap gaps parts out := by
   have someSegments := List.length_pos_iff.mpr nonempty
-  let back : Std.Usize := ⟨state.segments.val.length - 1,by have := state.segments.bound; omega⟩
-  have sub : state.segments.len - (⟨1,by decide⟩ : Std.Usize) = Result.ok back := by
+  let back : Std.Usize := ⟨parts.val.length - 1,by have := parts.bound; omega⟩
+  have sub : parts.len - (⟨1,by decide⟩ : Std.Usize) = Result.ok back := by
     apply UScalar.sub_eq_ok_iff.mpr
     simp [back]
     omega
-  exact ⟨back,⟨state.missing.val ++ [back],by simpa using room⟩,sub,
-    Vec.push_of_lt _ _ room,by simp [back]⟩
+  exact ⟨back,⟨gaps.val ++ [back],by simpa using room⟩,sub,
+    Vec.push_of_lt _ _ room,by simp [Gap,back]⟩
 
-private theorem verified_runs (written : Slice Str) (state : alias.Resolution)
-    (nz : state.segments.val ≠ []) (room : state.missing.val.length + 1 < UScalarTy.Usize.size)
+theorem is_empty {α : Type} (v : Vec α) : Vec.is_empty v = .ok (decide (v.val = [])) := by
+  rw [Vec.is_empty,Vec.len_val]
+  cases v.val <;> rfl
+
+/-- There is a prefix to widen, and room to say so. -/
+structure Roomy (state : alias.Resolution) : Prop where
+  segments : state.segments.val ≠ []
+  known : state.known.val ≠ []
+  missing : state.missing.val.length + 1 < UScalarTy.Usize.size
+  gaps : state.open.val.length + 1 < UScalarTy.Usize.size
+
+set_option linter.unusedSimpArgs false in
+private theorem follow_exact (entry : alias.Alias) {state : alias.Resolution} (h : Roomy state) :
+    ∃ out, alias.follow entry {state with indirect := true} = .ok out ∧ VerifiedEffect state out (some entry) := by
+  obtain ⟨last,wide,sub,push,gap⟩ := append_gap state.open state.known h.known h.gaps
+  obtain ⟨back,missed,subM,pushM,gapM⟩ := append_gap state.missing state.segments h.segments h.missing
+  have opens := is_empty state.open
+  have misses := is_empty state.missing
+  unfold alias.follow
+  simp only [sub,bind_ok]
+  cases entry with
+  | Missing supplied =>
+    by_cases first : state.missing.val = []
+    · exact ⟨{state with indirect := true,missing := missed,«open» := wide},
+        by simp [push,misses,first,subM,pushM],⟨rfl,rfl,rfl,rfl,by simpa [first] using gapM,rfl,gap⟩⟩
+    · exact ⟨{state with indirect := true,«open» := wide},
+        by simp [push,misses,first],⟨rfl,rfl,rfl,rfl,by simp [first],rfl,gap⟩⟩
+  | Resolved supplied target visibility =>
+    have copy := copy_segments target
+    rw [nameSegments,bind_ok] at copy
+    have flag : alias.Visibility.Insts.CoreCmpPartialEqVisibility.eq visibility .Hidden =
+        .ok (!Visible visibility) := by cases visibility <;> rfl
+    let shown := Visible visibility = true ∧ state.open.val = []
+    refine ⟨{state with
+        indirect := true
+        segments := if state.missing.val = [] then target.segments else state.segments
+        visible := if state.missing.val = [] then state.visible && Visible visibility else state.visible
+        known := if shown then target.segments else state.known
+        «open» := if shown then state.open else wide},?_,?_⟩
+    · simp only [flag,bind_ok]
+      cases visibility <;> cases state.visible <;> by_cases first : state.missing.val = [] <;>
+        by_cases closed : state.open.val = [] <;>
+        simp [shown,Visible,first,closed,push,opens,misses,nameSegments,copy]
+    · refine ⟨rfl,rfl,rfl,?_,?_⟩
+      · by_cases first : state.missing.val = [] <;> simp [first]
+      · unfold Shows
+        by_cases yes : shown
+        · simp only [show Visible visibility = true ∧ state.open.val = [] from yes,yes,ite_true,and_self]
+        · simp only [show ¬ (Visible visibility = true ∧ state.open.val = []) from yes,yes,ite_false,true_and]
+          exact gap
+
+private theorem verified_runs (written : Slice Str) (state : alias.Resolution) (roomy : Roomy state)
     (entries : List alias.Alias) :
     ∃ k out chosen, k ≤ entries.length + 1 ∧
       Runs (alias.verified_loop.body written state) ⟨entries⟩ k (.ok out) ∧
@@ -145,33 +220,18 @@ private theorem verified_runs (written : Slice Str) (state : alias.Resolution)
       have first : Scan.Lookup (fun a => Matches (Alias.Spelling a) written.val state.segments.val)
           (entry :: rest) (some entry) := by
         exact ⟨yes,[],rest,rfl,by simp⟩
-      cases entry with
-      | Missing supplied =>
-        obtain ⟨_,out,sub,push,eq⟩ := append_gap state nz room
-        simp only [Alias.Spelling] at run
-        refine ⟨1,{state with indirect := true,missing := out},_,by simp,.done ?_,first,?_⟩
-        · simp only [alias.verified_loop.body,core.slice.iter.IteratorSliceIter.next_cons,bind_ok,
-            Vec.deref_eq,run,ite_true,sub,push]
-        · exact ⟨rfl,rfl,rfl,rfl,eq⟩
-      | Resolved supplied target visibility =>
-        simp only [Alias.Spelling] at run
-        have copy := copy_segments target
-        rw [nameSegments,bind_ok] at copy
-        refine ⟨1,⟨target.segments,true,state.visible && Visible visibility,state.missing,state.unknown⟩,
-          _,by simp,.done ?_,first,?_⟩
-        · have flag : alias.Visibility.Insts.CoreCmpPartialEqVisibility.eq visibility .Hidden =
-              .ok (!Visible visibility) := by cases visibility <;> rfl
-          cases visibility <;>
-            simp [alias.verified_loop.body,core.slice.iter.IteratorSliceIter.next_cons,
-              run,flag,nameSegments,copy,Visible]
-        · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+      obtain ⟨out,follow,effect⟩ := follow_exact entry roomy
+      refine ⟨1,out,_,by simp,.done ?_,first,effect⟩
+      cases entry <;> simp only [Alias.Spelling] at run <;>
+        simp only [alias.verified_loop.body,core.slice.iter.IteratorSliceIter.next_cons,bind_ok,
+          Vec.deref_eq,run,ite_true,follow]
 
 theorem verified_exact (entries : Slice alias.Alias) (written : Slice Str) (state : alias.Resolution)
-    (nz : state.segments.val ≠ []) (room : state.missing.val.length + 1 < UScalarTy.Usize.size) :
+    (roomy : Roomy state) :
     ∃ out chosen, alias.verified entries written state = .ok out ∧
       Scan.Lookup (fun a => Matches (Alias.Spelling a) written.val state.segments.val) entries.val chosen ∧
       VerifiedEffect state out chosen := by
-  obtain ⟨_,out,chosen,limit,steps,lookup,effect⟩ := verified_runs written state nz room entries.val
+  obtain ⟨_,out,chosen,limit,steps,lookup,effect⟩ := verified_runs written state roomy entries.val
   exact ⟨out,chosen,steps.iterate_eq limit,lookup,effect⟩
 
 private theorem advisory_runs (written : Slice Str) (state : alias.Resolution)
@@ -201,25 +261,25 @@ private theorem advisory_runs (written : Slice Str) (state : alias.Resolution)
         exact ⟨yes,[],rest,rfl,by simp⟩
       cases hint with
       | InPlace supplied =>
-        obtain ⟨_,out,sub,push,eq⟩ := append_gap state nz room
+        obtain ⟨_,out,sub,push,eq⟩ := append_gap state.missing state.segments nz room
         simp only [HintName] at run
         refine ⟨1,{state with indirect := true,missing := out},_,by simp,.done ?_,first,?_⟩
         · simp only [alias.advisory_loop.body,core.slice.iter.IteratorSliceIter.next_cons,bind_ok,
             Vec.deref_eq,run,ite_true,sub,push]
-        · exact ⟨rfl,rfl,rfl,rfl,eq⟩
+        · exact ⟨⟨rfl,rfl,rfl,rfl,eq⟩,rfl,rfl⟩
       | Resolved supplied target =>
         simp only [HintName] at run
         have copy := copy_segments target
         rw [nameSegments,bind_ok] at copy
-        refine ⟨1,⟨target.segments,true,state.visible,Vec.new _,state.unknown⟩,
+        refine ⟨1,{state with segments := target.segments,indirect := true,missing := Vec.new _},
           _,by simp,.done ?_,first,?_⟩
         · simp [alias.advisory_loop.body,core.slice.iter.IteratorSliceIter.next_cons,run,nameSegments,copy]
-        · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+        · exact ⟨⟨rfl,rfl,rfl,rfl,rfl⟩,rfl,rfl⟩
       | Unknown supplied =>
         simp only [HintName] at run
         refine ⟨1,{state with indirect := true,unknown := true},_,by simp,.done ?_,first,?_⟩
         · simp [alias.advisory_loop.body,core.slice.iter.IteratorSliceIter.next_cons,run]
-        · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+        · exact ⟨⟨rfl,rfl,rfl,rfl,rfl⟩,rfl,rfl⟩
 
 theorem advisory_exact (hints : Slice alias.AliasHint) (written : Slice Str)
     (state : alias.Resolution) (nz : state.segments.val ≠ [])
@@ -356,25 +416,25 @@ theorem parts_exact (s : Str) (valid : Utf8Valid s.bytes.val) (small : s.bytes.v
   intro p hp
   exact NameParse.fields_utf8 this p.bytes.val (List.mem_map.mpr ⟨p,hp,rfl⟩)
 
-def Gaps (r : alias.Resolution) : Prop :=
-  (r.missing.val.map UScalar.val).Pairwise (· < ·) ∧
-    ∀ i ∈ r.missing.val.map UScalar.val, i < r.segments.val.length
+/-- A name with some of its IDs open. -/
+structure Ranged (processed : List Str) (parts : Vec Str) (gaps : Vec Std.Usize) : Prop where
+  weight_le : weight parts.val ≤ 65537 + weight processed
+  gaps_le : gaps.val.length ≤ processed.length
+  ordered : (gaps.val.map UScalar.val).Pairwise (· < ·)
+  inside : ∀ i ∈ gaps.val.map UScalar.val, i < parts.val.length
+  utf8 : ∀ s ∈ parts.val, Utf8Valid s.bytes.val
 
 structure BoundedState (processed : List Str) (r : alias.Resolution) : Prop where
-  weight_le : weight r.segments.val ≤ 65537 + weight processed
-  gaps_le : r.missing.val.length ≤ processed.length
-  gaps : Gaps r
-  utf8 : ∀ s ∈ r.segments.val, Utf8Valid s.bytes.val
+  found : Ranged processed r.segments r.missing
+  shown : Ranged processed r.known r.open
 
-def Initial : alias.Resolution := ⟨Vec.new _,false,true,Vec.new _,false⟩
+def Initial : alias.Resolution := ⟨Vec.new _,false,true,Vec.new _,false,Vec.new _,Vec.new _⟩
 
 def Step (aliases : alias.Aliases) (written : List Str) (prior out : alias.Resolution) : Prop :=
   match aliases with
   | .Verified entries =>
-    if prior.missing.val = [] then
-      ∃ picked, Scan.Lookup (fun a => Matches (Alias.Spelling a) written prior.segments.val)
-        entries.val picked ∧ VerifiedEffect prior out picked
-    else out = prior
+    ∃ picked, Scan.Lookup (fun a => Matches (Alias.Spelling a) written prior.segments.val)
+      entries.val picked ∧ VerifiedEffect prior out picked
   | .Advisory hints =>
     if prior.unknown then out = prior else
       ∃ picked, Scan.Lookup (fun h => Matches (HintName h) written prior.segments.val)
@@ -384,10 +444,11 @@ def Step (aliases : alias.Aliases) (written : List Str) (prior out : alias.Resol
     lookup key, even after replacing a prefix. -/
 inductive Resolved (aliases : alias.Aliases) : List Str → alias.Resolution → Prop
   | initial : Resolved aliases [] Initial
-  | next {written s prior appended out} :
+  | next {written s prior appended known out} :
       Resolved aliases written prior →
       appended.val = prior.segments.val ++ [s] →
-      Step aliases (written ++ [s]) { prior with segments := appended } out →
+      known.val = prior.known.val ++ [s] →
+      Step aliases (written ++ [s]) { prior with segments := appended, known } out →
       Resolved aliases (written ++ [s]) out
 
 /-- The literal segments a pattern opens with, up to its first variable. -/
@@ -474,118 +535,118 @@ theorem weight_take_le (parts : List Str) (i : Nat) : weight (parts.take i) ≤ 
   conv => rhs; rw [← List.take_append_drop i parts,weight_append]
   omega
 
-private theorem appended_bound {prior : alias.Resolution} {written : List Str} {s : Str} {out : Vec Str}
-    (bound : BoundedState written prior) (eq : out.val = prior.segments.val ++ [s])
-    (utf8 : Utf8Valid s.bytes.val) :
-    BoundedState (written ++ [s]) { prior with segments := out } := by
-  refine ⟨?_,by simpa using Nat.le_succ_of_le bound.gaps_le,⟨bound.gaps.1,?_⟩,?_⟩
+private theorem Ranged.append {parts out : Vec Str} {gaps : Vec Std.Usize} {written : List Str} {s : Str}
+    (bound : Ranged written parts gaps) (eq : out.val = parts.val ++ [s]) (utf8 : Utf8Valid s.bytes.val) :
+    Ranged (written ++ [s]) out gaps := by
+  refine ⟨?_,by simpa using Nat.le_succ_of_le bound.gaps_le,bound.ordered,?_,?_⟩
   · have h := bound.weight_le
     simp only [eq,weight_append]
     omega
   · intro i mem
-    have lt := bound.gaps.2 i mem
-    show i < out.val.length
+    have lt := bound.inside i mem
     rw [eq]; simp; omega
   · intro t mem
-    change t ∈ out.val at mem
     rw [eq] at mem
     rcases List.mem_append.mp mem with earlier | last
     · exact bound.utf8 t earlier
     · exact List.mem_singleton.mp last ▸ utf8
 
-private theorem known_bound {written : List Str} {n : name.Name} {out : alias.Resolution}
-    (canonical : Canonical n) (changed : out.segments = n.segments) (empty : out.missing.val = []) :
-    BoundedState written out := by
+private theorem Ranged.canonical {written : List Str} {n : name.Name} {gaps : Vec Std.Usize}
+    (canonical : Canonical n) (empty : gaps.val = []) : Ranged written n.segments gaps := by
   have w := canonical_weight canonical
   have parts := (NameBytes.limits canonical).2.2.2
-  refine ⟨?_,by simp [empty],by simp [Gaps,empty],fun t ht => (parts t ?_).2⟩
-  · rw [changed]; omega
-  · rwa [changed] at ht
+  exact ⟨by omega,by simp [empty],by simp [empty],by simp [empty],fun t ht => (parts t ht).2⟩
 
-private theorem new_gap_bound {written : List Str} {s : Str} {prior out : alias.Resolution} {appended : Vec Str}
-    (bound : BoundedState written prior) (app : appended.val = prior.segments.val ++ [s])
-    (utf8 : Utf8Valid s.bytes.val) (same : out.segments = appended)
-    (gaps : out.missing.val.map UScalar.val = prior.missing.val.map UScalar.val ++ [appended.val.length - 1]) :
-    BoundedState (written ++ [s]) out := by
-  have initial := appended_bound bound app utf8
-  have count := congrArg List.length gaps
+private theorem Ranged.gap {parts out : Vec Str} {gaps more : Vec Std.Usize} {written : List Str} {s : Str}
+    (bound : Ranged written parts gaps) (eq : out.val = parts.val ++ [s]) (utf8 : Utf8Valid s.bytes.val)
+    (gap : Gap gaps out more) : Ranged (written ++ [s]) out more := by
+  have initial := bound.append eq utf8
+  have count := congrArg List.length gap
   simp only [List.length_map,List.length_append,List.length_singleton] at count
-  refine ⟨?_,?_,⟨?_,?_⟩,?_⟩
-  · rw [same]; exact initial.weight_le
+  refine ⟨initial.weight_le,?_,?_,?_,initial.utf8⟩
   · have w := bound.gaps_le
     simp; omega
-  · rw [gaps,List.pairwise_append]
-    refine ⟨bound.gaps.1,by simp,fun i hi j hj => ?_⟩
+  · rw [gap,List.pairwise_append]
+    refine ⟨bound.ordered,by simp,fun i hi j hj => ?_⟩
     obtain rfl := List.mem_singleton.mp hj
-    have lt := bound.gaps.2 i hi
-    rw [app]; simp; exact lt
-  · simp only [gaps,List.mem_append,List.mem_singleton]
+    have lt := bound.inside i hi
+    rw [eq]; simp; exact lt
+  · simp only [Gap] at gap
+    simp only [gap,List.mem_append,List.mem_singleton]
     intro i hi
-    rw [same]
     rcases hi with hi | rfl
-    · exact initial.gaps.2 i hi
-    · rw [app]; simp
-  · rw [same]; exact initial.utf8
-
-private theorem unchanged_bound {written : List Str} {a b : alias.Resolution}
-    (bound : BoundedState written a) (same : b.segments = a.segments) (gaps : b.missing = a.missing) :
-    BoundedState written b := by
-  exact ⟨by simpa [same] using bound.weight_le,by simpa [gaps] using bound.gaps_le,
-    by simpa [Gaps,same,gaps] using bound.gaps,by simpa [same] using bound.utf8⟩
+    · exact initial.inside i hi
+    · rw [eq]; simp
 
 private theorem step_bound {aliases : alias.Aliases} (targets : Targets aliases)
-    {written : List Str} {s : Str} {prior out : alias.Resolution} {appended : Vec Str}
+    {written : List Str} {s : Str} {prior out : alias.Resolution} {appended known : Vec Str}
     (bound : BoundedState written prior) (app : appended.val = prior.segments.val ++ [s])
-    (utf8 : Utf8Valid s.bytes.val)
-    (step : Step aliases (written ++ [s]) { prior with segments := appended } out) :
+    (kept : known.val = prior.known.val ++ [s]) (utf8 : Utf8Valid s.bytes.val)
+    (step : Step aliases (written ++ [s]) { prior with segments := appended, known } out) :
     BoundedState (written ++ [s]) out := by
-  have base := appended_bound bound app utf8
+  have found := bound.found.append app utf8
+  have shown := bound.shown.append kept utf8
+  have base : BoundedState (written ++ [s]) { prior with segments := appended, known } := ⟨found,shown⟩
   cases aliases with
   | Verified entries =>
-    by_cases empty : prior.missing.val = []
-    · simp only [Step,ite_eq_left empty] at step
-      obtain ⟨chosen,first,effect⟩ := step
-      cases chosen with
-      | none => exact effect.symm ▸ base
-      | some a =>
-        cases a with
-        | Missing _ => exact new_gap_bound bound app utf8 effect.1 effect.2.2.2.2
-        | Resolved _ target _ =>
-          simp only [Scan.Lookup] at first
-          exact known_bound (targets _ target _ first.mem) effect.1 (by rw [effect.2.2.2.1];exact empty)
-    · simp only [Step,ite_eq_right empty] at step
-      exact step.symm ▸ base
+    obtain ⟨chosen,first,effect⟩ := step
+    cases chosen with
+    | none => exact effect.symm ▸ base
+    | some a =>
+      cases a with
+      | Missing _ =>
+        have effect : Misses _ out := effect
+        constructor
+        · have gap := effect.missing
+          rw [effect.segments]
+          split at gap
+          · exact bound.found.gap app utf8 gap
+          · rw [gap]; exact found
+        · rw [effect.known]; exact bound.shown.gap kept utf8 effect.gap
+      | Resolved _ target visibility =>
+        have effect : Follows _ out target visibility := effect
+        simp only [Scan.Lookup] at first
+        have good : Canonical target := targets _ target _ first.mem
+        constructor
+        · have path := effect.path
+          rw [effect.missing]
+          split at path
+          case isTrue none_ => rw [path.1]; exact .canonical good none_
+          case isFalse => rw [path.1]; exact found
+        · have shows_ := effect.shows_
+          unfold Shows at shows_
+          split at shows_
+          case isTrue both => rw [shows_.1,shows_.2]; exact .canonical good both.2
+          case isFalse => rw [shows_.1]; exact bound.shown.gap kept utf8 shows_.2
   | Advisory hints =>
-    cases flag : prior.unknown
-    · simp only [Step,flag,Bool.false_eq_true,ite_false] at step
-      obtain ⟨chosen,first,effect⟩ := step
-      cases chosen with
-      | none => exact effect.symm ▸ (by simpa [flag] using base)
-      | some a =>
-        cases a with
-        | InPlace _ => exact new_gap_bound bound app utf8 effect.1 effect.2.2.2.2
-        | Resolved _ target =>
-          simp only [Scan.Lookup] at first
-          exact known_bound (targets _ target first.mem) effect.1 effect.2.2.2.2
-        | Unknown _ => exact unchanged_bound base effect.1 effect.2.2.2.2
-    · simp only [Step,flag,ite_true] at step
-      exact step.symm ▸ (by simpa [flag] using base)
+    simp only [Step] at step
+    split at step
+    · exact step.symm ▸ base
+    obtain ⟨chosen,first,effect⟩ := step
+    cases chosen with
+    | none => exact effect.symm ▸ base
+    | some a =>
+      obtain ⟨core,same,opens⟩ := effect
+      refine ⟨?_,by rw [same,opens]; exact shown⟩
+      cases a with
+      | InPlace _ => rw [core.1]; exact bound.found.gap app utf8 core.2.2.2.2
+      | Resolved _ target =>
+        simp only [Scan.Lookup] at first
+        rw [core.1]; exact .canonical (targets _ target first.mem) core.2.2.2.2
+      | Unknown _ => rw [core.1,core.2.2.2.2]; exact found
 
-private theorem apply_step (aliases : alias.Aliases) (written : Vec Str) (prior : alias.Resolution)
-    (nonempty : prior.segments.val ≠ []) (room : prior.missing.val.length + 1 < UScalarTy.Usize.size) :
+private theorem apply_step (aliases : alias.Aliases) (written : Vec Str) (prior : alias.Resolution) (roomy : Roomy prior) :
     ∃ out, (match aliases with
-      | .Verified entries => if prior.missing.val = [] then alias.verified entries written prior else .ok prior
+      | .Verified entries => alias.verified entries written prior
       | .Advisory hints => if prior.unknown then .ok prior else alias.advisory hints written prior) = .ok out ∧
       Step aliases written.val prior out := by
   cases aliases with
   | Verified entries =>
-    by_cases empty : prior.missing.val = []
-    · obtain ⟨out,chosen,run,first,changed⟩ := verified_exact entries written prior nonempty room
-      exact ⟨out,by simp [empty,run],by simp only [Step,ite_eq_left empty]; exact ⟨chosen,first,changed⟩⟩
-    · exact ⟨prior,by simp [empty,Step]⟩
+    obtain ⟨out,chosen,run,first,changed⟩ := verified_exact entries written prior roomy
+    exact ⟨out,run,chosen,first,changed⟩
   | Advisory hints =>
     cases flag : prior.unknown
-    · obtain ⟨out,chosen,run,first,changed⟩ := advisory_exact hints written prior nonempty room
+    · obtain ⟨out,chosen,run,first,changed⟩ := advisory_exact hints written prior roomy.segments roomy.missing
       refine ⟨out,by simp [run],?_⟩
       simp only [Step,flag,Bool.false_eq_true,ite_false]
       exact ⟨chosen,first,changed⟩
@@ -621,25 +682,28 @@ private theorem resolve_runs (aliases : alias.Aliases) (targets : Targets aliase
       rw [wlen];exact Nat.lt_of_le_of_lt lt supplied.bound
     have wgt := weight_take_le supplied.val i.val
     rw [← read] at wgt
-    have segFit : prior.segments.val.length + 1 < UScalarTy.Usize.size := by
-      have h := length_le_weight prior.segments.val
-      have bound := priorBound.weight_le
+    have segFit {parts : Vec Str} {gaps} (h : Ranged written.val parts gaps) :
+        parts.val.length + 1 < UScalarTy.Usize.size := by
+      have len := length_le_weight parts.val
+      have bound := h.weight_le
       have large : 131075 < UScalarTy.Usize.size := by decide
       omega
-    have gapFit : prior.missing.val.length + 1 < UScalarTy.Usize.size := by
-      have bound := priorBound.gaps_le
+    have gapFit {parts gaps} (h : Ranged written.val parts gaps) : gaps.val.length + 1 < UScalarTy.Usize.size := by
+      have bound := h.gaps_le
       have slots := Nat.le_trans inside depth
       have word : 257 < UScalarTy.Usize.size := by decide
       omega
     let wrote : Vec Str := ⟨written.val ++ [s],by simpa using writeFit⟩
-    let appended : Vec Str := ⟨prior.segments.val ++ [s],by simpa using segFit⟩
+    let appended : Vec Str := ⟨prior.segments.val ++ [s],by simpa using segFit priorBound.found⟩
+    let shown : Vec Str := ⟨prior.known.val ++ [s],by simpa using segFit priorBound.shown⟩
     have write : written.push s = .ok wrote := Vec.push_of_lt _ _ writeFit
-    have push : prior.segments.push s = .ok appended := Vec.push_of_lt _ _ segFit
-    have nonempty : appended.val ≠ [] := by simp [appended]
-    obtain ⟨out,call,law⟩ := apply_step aliases wrote {prior with segments := appended} nonempty gapFit
+    have push : prior.segments.push s = .ok appended := Vec.push_of_lt _ _ (segFit priorBound.found)
+    have pushShown : prior.known.push s = .ok shown := Vec.push_of_lt _ _ (segFit priorBound.shown)
+    obtain ⟨out,call,law⟩ := apply_step aliases wrote {prior with segments := appended,known := shown}
+      ⟨by simp [appended],by simp [shown],gapFit priorBound.found,gapFit priorBound.shown⟩
     have utf8 := valid s (List.mem_of_getElem? here)
-    have nextBound : BoundedState wrote.val out := step_bound targets priorBound rfl utf8 law
-    have resolvedNext : Resolved aliases wrote.val out := resolved.next rfl law
+    have nextBound : BoundedState wrote.val out := step_bound targets priorBound rfl rfl utf8 law
+    have resolvedNext : Resolved aliases wrote.val out := resolved.next rfl rfl law
     have tail : supplied.val.drop next.val = rest := by
       change supplied.val.drop (i.val + 1) = rest
       rw [← List.tail_drop,suffix]; rfl
@@ -649,14 +713,11 @@ private theorem resolve_runs (aliases : alias.Aliases) (targets : Targets aliase
     obtain ⟨k,result,limit,steps,meaning,bounds⟩ :=
       ih next wrote out lt tail readNext resolvedNext nextBound
     refine ⟨k+1,result,by simp;omega,.cont ?_ steps,meaning,bounds⟩
-    simp only [alias.resolve_loop.body,hit,ite_true,get,bind_ok,alloc.string.String.clone,write,push]
+    simp only [alias.resolve_loop.body,hit,ite_true,get,bind_ok,alloc.string.String.clone,write,push,pushShown]
     cases aliases with
     | Verified entries =>
-      by_cases empty : prior.missing.val = []
-      · simp only [ite_eq_left empty] at call
-        simp [Vec.is_empty,empty,inc,Vec.deref_eq,call]
-      · simp only [ite_eq_right empty,Result.ok.injEq] at call
-        simp [Vec.is_empty,empty,inc,call]
+      simp only at call
+      simp [inc,Vec.deref_eq,call]
     | Advisory hints =>
       cases flag : prior.unknown
       · simp only [flag,Bool.false_eq_true,ite_false] at call
@@ -671,7 +732,8 @@ theorem resolve_exact (aliases : alias.Aliases) (targets : Targets aliases)
       Resolved aliases supplied.val out ∧ BoundedState supplied.val out := by
   obtain ⟨k,out,bound,steps,resolved,ranges⟩ := resolve_runs aliases targets supplied small depth valid
     supplied.val ⟨0,by decide⟩ (Vec.new _) Initial (Nat.zero_le _) rfl rfl .initial
-    ⟨by decide,by decide,by simp [Initial,Gaps],by simp [Initial]⟩
+    ⟨⟨by decide,by decide,by simp [Initial],by simp [Initial],by simp [Initial]⟩,
+      ⟨by decide,by decide,by simp [Initial],by simp [Initial],by simp [Initial]⟩⟩
   have fits : k ≤ LoopBound.steps (Initial,Vec.new Str,(⟨0,by decide⟩ : Std.Usize)) := by
     change k ≤ UScalarTy.Usize.size - 0
     have := supplied.bound
@@ -680,12 +742,39 @@ theorem resolve_exact (aliases : alias.Aliases) (targets : Targets aliases)
 
 private theorem resolution_ext {x y : alias.Resolution} (segs : x.segments = y.segments)
     (indirect : x.indirect = y.indirect) (visible : x.visible = y.visible)
-    (missing : x.missing = y.missing) (unknown : x.unknown = y.unknown) : x = y := by
-  cases x; cases y; cases segs; cases indirect; cases visible; cases missing; cases unknown; rfl
+    (missing : x.missing = y.missing) (unknown : x.unknown = y.unknown)
+    (known : x.known = y.known) (gaps : x.open = y.open) : x = y := by
+  cases x; cases y; cases segs; cases indirect; cases visible; cases missing; cases unknown; cases known; cases gaps; rfl
 
-private theorem gaps_ext {x y : Vec Std.Usize}
-    (same : x.val.map UScalar.val = y.val.map UScalar.val) : x = y :=
-  Slice.val_inj ((List.map_inj_right (fun _ _ => UScalar.val_inj)).mp same)
+private theorem Gap.unique {prior : Vec Std.Usize} {parts : Vec Str} {x y : Vec Std.Usize}
+    (a : Gap prior parts x) (b : Gap prior parts y) : x = y :=
+  Slice.val_inj ((List.map_inj_right (fun _ _ => UScalar.val_inj)).mp (a.trans b.symm))
+
+private theorem Follows.unique {prior x y target visibility}
+    (a : Follows prior x target visibility) (b : Follows prior y target visibility) : x = y := by
+  have path : x.segments = y.segments ∧ x.visible = y.visible := by
+    have p := a.path; have q := b.path
+    split at p <;> rename_i h
+    · rw [ite_eq_left h] at q; exact ⟨p.1.trans q.1.symm,p.2.trans q.2.symm⟩
+    · rw [ite_eq_right h] at q; exact ⟨p.1.trans q.1.symm,p.2.trans q.2.symm⟩
+  have shown : x.known = y.known ∧ x.open = y.open := by
+    have p := a.shows_; have q := b.shows_
+    unfold Shows at p q
+    split at p <;> rename_i h
+    · rw [ite_eq_left h] at q; exact ⟨p.1.trans q.1.symm,p.2.trans q.2.symm⟩
+    · rw [ite_eq_right h] at q; exact ⟨p.1.trans q.1.symm,p.2.unique q.2⟩
+  exact resolution_ext path.1 (a.indirect.trans b.indirect.symm) path.2 (a.missing.trans b.missing.symm)
+    (a.unknown.trans b.unknown.symm) shown.1 shown.2
+
+private theorem Misses.unique {prior x y} (a : Misses prior x) (b : Misses prior y) : x = y := by
+  have missing : x.missing = y.missing := by
+    have p := a.missing; have q := b.missing
+    split at p <;> rename_i h
+    · rw [ite_eq_left h] at q; exact p.unique q
+    · rw [ite_eq_right h] at q; exact p.trans q.symm
+  exact resolution_ext (a.segments.trans b.segments.symm) (a.indirect.trans b.indirect.symm)
+    (a.visible.trans b.visible.symm) missing (a.unknown.trans b.unknown.symm) (a.known.trans b.known.symm)
+    (a.gap.unique b.gap)
 
 theorem VerifiedEffect.unique {prior x y pick}
     (hx : VerifiedEffect prior x pick) (hy : VerifiedEffect prior y pick) : x = y := by
@@ -693,45 +782,33 @@ theorem VerifiedEffect.unique {prior x y pick}
   | none => exact hx.trans hy.symm
   | some entry =>
     cases entry with
-    | Resolved _ _ _ =>
-      exact resolution_ext (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm)
-        (hx.2.2.1.trans hy.2.2.1.symm) (hx.2.2.2.1.trans hy.2.2.2.1.symm) (hx.2.2.2.2.trans hy.2.2.2.2.symm)
-    | Missing _ =>
-      exact resolution_ext (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm)
-        (hx.2.2.1.trans hy.2.2.1.symm) (gaps_ext (hx.2.2.2.2.trans hy.2.2.2.2.symm))
-        (hx.2.2.2.1.trans hy.2.2.2.1.symm)
+    | Resolved _ _ _ => exact Follows.unique hx hy
+    | Missing _ => exact Misses.unique hx hy
 
 theorem AdvisoryEffect.unique {prior x y pick}
     (hx : AdvisoryEffect prior x pick) (hy : AdvisoryEffect prior y pick) : x = y := by
   cases pick with
   | none => exact hx.trans hy.symm
   | some hint =>
-    cases hint with
-    | Resolved _ _ =>
-      exact resolution_ext (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm)
-        (hx.2.2.1.trans hy.2.2.1.symm) (Slice.val_inj (hx.2.2.2.2.trans hy.2.2.2.2.symm))
-        (hx.2.2.2.1.trans hy.2.2.2.1.symm)
-    | InPlace _ =>
-      exact resolution_ext (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm)
-        (hx.2.2.1.trans hy.2.2.1.symm) (gaps_ext (hx.2.2.2.2.trans hy.2.2.2.2.symm))
-        (hx.2.2.2.1.trans hy.2.2.2.1.symm)
-    | Unknown _ =>
-      exact resolution_ext (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm)
-        (hx.2.2.1.trans hy.2.2.1.symm) (hx.2.2.2.2.trans hy.2.2.2.2.symm)
-        (hx.2.2.2.1.trans hy.2.2.2.1.symm)
+    obtain ⟨hx,knownX,openX⟩ := hx
+    obtain ⟨hy,knownY,openY⟩ := hy
+    have missing : x.missing = y.missing := by
+      cases hint with
+      | Resolved _ _ => exact Slice.val_inj (hx.2.2.2.2.trans hy.2.2.2.2.symm)
+      | InPlace _ => exact hx.2.2.2.2.unique hy.2.2.2.2
+      | Unknown _ => exact hx.2.2.2.2.trans hy.2.2.2.2.symm
+    cases hint <;>
+      exact resolution_ext (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm) (hx.2.2.1.trans hy.2.2.1.symm)
+        missing (hx.2.2.2.1.trans hy.2.2.2.1.symm) (knownX.trans knownY.symm) (openX.trans openY.symm)
 
 theorem Step.unique {aliases written before x y}
     (hx : Step aliases written before x) (hy : Step aliases written before y) : x = y := by
   cases aliases
   case Verified entries =>
-    by_cases empty : before.missing.val = []
-    · simp only [Step,ite_eq_left empty] at hx hy
-      obtain ⟨a,first,effect⟩ := hx
-      obtain ⟨a',first',effect'⟩ := hy
-      obtain rfl := first.unique first'
-      exact effect.unique effect'
-    · simp only [Step,ite_eq_right empty] at hx hy
-      exact hx.trans hy.symm
+    obtain ⟨a,first,effect⟩ := hx
+    obtain ⟨a',first',effect'⟩ := hy
+    obtain rfl := first.unique first'
+    exact effect.unique effect'
   case Advisory hints =>
     by_cases unknown : before.unknown = true
     · simp only [Step,ite_eq_left unknown] at hx hy
@@ -749,26 +826,27 @@ private theorem resolved_empty {aliases s} (h : Resolved aliases [] s) : s = Ini
   | next => simp at eq
 
 theorem resolved_more {aliases written s out} (h : Resolved aliases (written ++ [s]) out) :
-    ∃ (prior : alias.Resolution) (appended : Vec Str), Resolved aliases written prior ∧
-      appended.val = prior.segments.val ++ [s] ∧
-      Step aliases (written ++ [s]) {prior with segments := appended} out := by
+    ∃ (prior : alias.Resolution) (appended known : Vec Str), Resolved aliases written prior ∧
+      appended.val = prior.segments.val ++ [s] ∧ known.val = prior.known.val ++ [s] ∧
+      Step aliases (written ++ [s]) {prior with segments := appended, known} out := by
   generalize eq : written ++ [s] = parts at h
   cases h with
   | initial => simp at eq
-  | next prior eqParts step =>
+  | next prior eqParts eqKnown step =>
     obtain ⟨rfl,hs⟩ := List.append_inj' eq (by rfl)
     obtain rfl := (List.cons.inj hs).1
-    exact ⟨_,_,prior,eqParts,step⟩
+    exact ⟨_,_,_,prior,eqParts,eqKnown,step⟩
 
 theorem Resolved.unique {aliases parts x y} (hx : Resolved aliases parts x)
     (hy : Resolved aliases parts y) : x = y := by
   induction hx generalizing y with
   | initial => exact (resolved_empty hy).symm
-  | next history appended step ih =>
-    obtain ⟨prior',appended',history',eq',step'⟩ := resolved_more hy
+  | next history appended known step ih =>
+    obtain ⟨prior',appended',known',history',eq',eqKnown',step'⟩ := resolved_more hy
     obtain rfl := ih history'
     have same := Slice.val_inj (appended.trans eq'.symm)
-    exact step.unique (same.symm ▸ step')
+    have sameKnown := Slice.val_inj (known.trans eqKnown'.symm)
+    exact step.unique (same.symm ▸ sameKnown.symm ▸ step')
 
 #print axioms names_segments
 #print axioms verified_exact

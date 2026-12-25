@@ -28,19 +28,7 @@ theorem requirements_some {rule} {records : Slice Record} {rs} (some_ : records.
 
 private theorem attached_stated {s svc rpc rs input output base m} (some_ : base.requirements.val ≠ [])
     (read : Attach s svc rpc rs input output base (.Ok m)) : m.requirements.val ≠ [] := by
-  have same (h : Ok base (.Ok m)) : m.requirements.val ≠ [] := by cases h; exact some_
-  obtain ⟨_,_,⟨_,shape,_,read⟩ | ⟨_,eq⟩⟩ := read
-  case inr => exact same eq
-  rcases shape with ⟨i,op⟩ | e
-  case Err => exact same read
-  obtain ⟨r,idx,⟨_,result,addr,read⟩ | ⟨_,eq⟩⟩ := read
-  case inr => exact same eq
-  cases result with
-  | Err _ => exact same read.kept
-  | Ok a =>
-    obtain ⟨vars,_,read⟩ := read
-    obtain ⟨writer,hw,eq⟩ := Then.ok read
-    cases eq; exact some_
+  rcases read.ok with rfl | ⟨_,_,_,_,_,_,_,_,_,rfl⟩ <;> exact some_
 
 private theorem after_attach_stated {s available api svc rpc own input output opts free base m} (some_ : base.requirements.val ≠ [])
     (read : AttachDeclared (Explicit s available api svc rpc own) input output opts free base (.Ok m)) : Stated m := by
@@ -65,14 +53,10 @@ theorem explicit_stated {s available api svc rpc own path opts free m}
   obtain ⟨rs,reqs,⟨_,bad⟩ | ⟨_,read⟩⟩ := Then.ok read
   · cases bad
   have own := requirements_some some_ reqs
-  rcases read with ⟨_,shape,_,read⟩ | ⟨_,read⟩
-  · cases shape with
-    | Ok _ => cases read
-    | Err _ =>
-      obtain ⟨_,_,read⟩ := read
-      obtain ⟨_,_,read⟩ := Then.ok read
-      obtain ⟨_,_,read⟩ := Then.ok read
-      exact after_attach_stated own read
+  obtain ⟨_,_,⟨_,read⟩ | ⟨_,⟨_,bad⟩ | ⟨_,_,_,read⟩⟩⟩ := Then.ok read
+  · exact after_attach_stated own read
+  · cases bad
+  obtain ⟨_,_,read⟩ := Then.ok read
   exact after_attach_stated own read
 
 theorem standard_stated {layout s rpc path pkg opts rs m} (read : StandardMethod layout s rpc path pkg opts rs (.Ok m)) : Stated m := by
@@ -82,11 +66,10 @@ theorem standard_stated {layout s rpc path pkg opts rs m} (read : StandardMethod
   · cases read
   obtain ⟨_ | output,_,read⟩ := read
   · cases read
-  obtain ⟨⟨i,op⟩,_,⟨_,bad⟩ | ⟨_,r,here,read⟩⟩ := Then.ok read
+  obtain ⟨_,_,read⟩ := Then.ok read
+  obtain ⟨⟨_,_⟩,_,⟨_,bad⟩ | ⟨_,r,here,read⟩⟩ := Then.ok read
   · cases bad
   obtain ⟨vars,_,⟨_,read⟩ | ⟨_,bad⟩⟩ := Then.ok read
-  case inr => cases bad
-  obtain ⟨a,addr,⟨_,read⟩ | ⟨_,bad⟩⟩ := Then.ok read
   case inr => cases bad
   have done {input output r op a vars} (read : StandardRequirements layout s rpc path input output r op a vars (.Ok m)) : Stated m := by
     obtain ⟨key,_,read⟩ := read
@@ -114,6 +97,7 @@ theorem local_method_stated {s available api svc required own rpc m}
     · cases bad
     exact residual done nofun
   | some opts =>
+    obtain ⟨_,_,read⟩ := Then.ok read
     obtain ⟨_,_,read⟩ := Then.ok read
     obtain ⟨_,_,read⟩ := Then.ok read
     rcases read with ⟨_,⟨_,bad⟩ | ⟨_,read⟩⟩ | ⟨_,read⟩
@@ -150,11 +134,14 @@ theorem imported_method_stated {p own available advisory e m}
   obtain ⟨_,_,⟨_,bad⟩ | ⟨_,read⟩⟩ := Then.ok read
   · cases bad
   obtain ⟨_,_,read⟩ := Then.ok read
+  obtain ⟨_,_,read⟩ := Then.ok read
   rcases read with ⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,⟨_,⟨_,bad⟩ | ⟨_,done⟩⟩ | ⟨_,bad⟩⟩
   · cases bad
   · cases done; exact nofun
   · cases bad
-  · exact explicit_stated done
+  · obtain ⟨_,_,done⟩ := done
+    obtain ⟨_,_,done⟩ := Then.ok done
+    exact explicit_stated done
   · cases bad
 
 #print axioms local_method_stated

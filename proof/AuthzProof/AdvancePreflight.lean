@@ -1,5 +1,5 @@
 module
-public import AuthzProof.FlowState
+public import AuthzProof.Explain
 
 @[expose] public section
 open Aeneas.Bounded authz server.flow
@@ -64,28 +64,28 @@ def FirstItemRefusal (xs : List (Option server.Status)) : PreflightReply → Pro
   | .Ok _ => ∀ s ∈ xs, s = none
   | .Err s => Scan.First (· ≠ none) xs (some s)
 
-private theorem first_scan (v : Vec (Option server.Status)) (xs : List (Option server.Status))
+private theorem first_scan (v : Slice (Option server.Status)) (xs : List (Option server.Status))
     (i : Std.Usize) (tail : v.val.drop i.val = xs) (fit : i.val + xs.length = v.val.length) :
     ∃ steps r, steps ≤ xs.length + 1 ∧
-      Runs (Pending.preflight_loop0.body v) i steps (.ok r) ∧
+      Runs (first_failure_loop.body v) i steps (.ok r) ∧
       ∀ r', FirstItemRefusal xs r' ↔ r' = r := by
   induction xs generalizing i with
   | nil =>
-    have stop : ¬ i < Vec.len v := by change ¬ i.val < (Vec.len v).val; simp at fit ⊢; omega
-    refine ⟨1, .Ok (), by decide, .done (by simp [Pending.preflight_loop0.body, stop]), ?_⟩
+    have stop : ¬ i < Slice.len v := by change ¬ i.val < (Slice.len v).val; simp at fit ⊢; omega
+    refine ⟨1, .Ok (), by decide, .done (by simp [first_failure_loop.body, stop]), ?_⟩
     intro r
     cases r with
     | Ok u => cases u; simp [FirstItemRefusal]
     | Err s => simp [FirstItemRefusal, Scan.First]
   | cons s xs ih =>
     have lt : i.val < v.val.length := by simp at fit; omega
-    have more : i < Vec.len v := by change i.val < (Vec.len v).val; simpa
+    have more : i < Slice.len v := by change i.val < (Slice.len v).val; simpa
     rw [List.drop_eq_getElem_cons lt, List.cons.injEq] at tail
     have readStatus := Slice.index_usize_of_lt v i lt
     cases s with
     | some s =>
       refine ⟨1, .Err s, by simp, .done ?_, ?_⟩
-      · simp [Pending.preflight_loop0.body, more, Vec.index_usize_eq, readStatus, tail.1, Handler.statusClone]
+      · simp [first_failure_loop.body, more, readStatus, tail.1, Handler.statusClone]
       · intro r
         cases r <;> simp [FirstItemRefusal, Scan.First.cons]
     | none =>
@@ -97,18 +97,23 @@ private theorem first_scan (v : Vec (Option server.Status)) (xs : List (Option s
         simp at fit
         omega)
       refine ⟨steps + 1, r, by simp; omega, .cont ?_ run, ?_⟩
-      · simp [Pending.preflight_loop0.body, more, Vec.index_usize_eq, readStatus, tail.1, inc]
+      · simp [first_failure_loop.body, more, readStatus, tail.1, inc]
       · intro r'
         cases r' with
         | Ok u => simpa [FirstItemRefusal] using spec (.Ok u)
         | Err s => simpa [FirstItemRefusal, Scan.First.cons] using spec (.Err s)
 
-private theorem first_status (v : Vec (Option server.Status)) :
-    Gives Eq (Pending.preflight_loop0 v ⟨0,by decide⟩) (FirstItemRefusal v.val) := by
+private theorem first_status (v : Slice (Option server.Status)) :
+    Gives Eq (first_failure v) (FirstItemRefusal v.val) := by
   obtain ⟨_, r, bound, run, spec⟩ := first_scan v v.val ⟨0,by decide⟩ rfl (Nat.zero_add _)
   exact ⟨r, r, run.iterate_eq (Nat.le_trans bound v.bound), rfl, spec⟩
 
-def AtomicRefusal (p : Pending) (s : server.Status) : Prop :=
+/-- With no work left, a refused operation names its first cause. -/
+def FinalRefusal (p : Pending) (s : server.Status) : Prop :=
+  p.tasks.val.length ≤ p.cursor.val ∧ p.verdict.said = some s
+
+/-- An atomic batch refuses once the operation's own checks are done. -/
+def DeferredRefusal (p : Pending) (s : server.Status) : Prop :=
   ∃ outer, p.refuse_after = some outer ∧ outer.val ≤ p.cursor.val ∧ p.batch_denial = some s
 
 def AllFailedStatus (p : Pending) (s : server.Status) : Prop :=
@@ -127,63 +132,76 @@ private theorem all_failed_exact (p : Pending) :
   · rintro rfl
     exact ⟨entries, rfl, filed⟩
 
-/-- A known atomic refusal is gated by the outer phase. Remaining policy
-work withholds validation diagnostics, even for a dry run. -/
+/-- §4.3. Validation is reported once nothing is left to authorize. An absence comes first. -/
+def Validates (p : Pending) : PreflightReply → Prop :=
+  Pick (p.missing = true) (· = .Err (Handler.absent p.domain))
+    (Pick (p.partial = true)
+      (Pick (EveryItemFailed p.statuses.val) (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s)
+        (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩) (· = .Ok ())))
+      (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩)
+        (FirstItemRefusal p.statuses.val)))
+
+/-- Remaining policy work withholds validation diagnostics, even for a dry run. -/
 def Preflights (p : Pending) : PreflightReply → Prop :=
-  Pick (∃ s, AtomicRefusal p s) (fun r => ∃ s, AtomicRefusal p s ∧ r = .Err s)
-    (Pick (AwaitingPolicy p) (· = .Ok ())
-      (Pick (p.missing = true) (· = .Err (Handler.absent p.domain))
-        (Pick (p.partial = true ∧ EveryItemFailed p.statuses.val)
-          (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s)
-          (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩)
-            (Pick (p.partial = true) (· = .Ok ()) (FirstItemRefusal p.statuses.val))))))
+  Pick (∃ s, FinalRefusal p s) (fun r => ∃ s, FinalRefusal p s ∧ r = .Err s)
+    (Pick (∃ s, DeferredRefusal p s) (fun r => ∃ s, DeferredRefusal p s ∧ r = .Err s)
+      (Pick (AwaitingPolicy p) (· = .Ok ()) (Validates p)))
 
-private theorem pick_true (a b : α → Prop) : Pick True a b = a :=
-  funext fun x => by simp [Pick]
+private theorem final_refusal (p : Pending) :
+    ∃ o, Pending.final_refusal p = .ok o ∧ ∀ s, o = some s ↔ FinalRefusal p s := by
+  unfold Pending.final_refusal FinalRefusal
+  by_cases lt : p.cursor.val < p.tasks.val.length
+  · have more : p.cursor < Vec.len p.tasks := by change p.cursor.val < _; simpa
+    exact ⟨none, by simp [more], by simp; omega⟩
+  · have stop : ¬ p.cursor < Vec.len p.tasks := by change ¬ p.cursor.val < _; simpa
+    exact ⟨p.verdict.said, by simp [stop, verdict_refusal], by simp [Nat.le_of_not_gt lt]⟩
 
-private theorem pick_false (a b : α → Prop) : Pick False a b = b :=
-  funext fun x => by simp [Pick]
+private theorem deferred_refusal (p : Pending) :
+    ∃ o, Pending.deferred_refusal p = .ok o ∧ ∀ s, o = some s ↔ DeferredRefusal p s := by
+  unfold Pending.deferred_refusal DeferredRefusal
+  cases p.refuse_after with
+  | none => exact ⟨none, rfl, by simp⟩
+  | some outer =>
+    by_cases lt : p.cursor < outer
+    · exact ⟨none, by simp [lt], by simpa using fun s h => absurd (show p.cursor.val < outer.val from lt) (Nat.not_lt.mpr h)⟩
+    · exact ⟨p.batch_denial, by simp [lt, core.option.Option.as_ref], by
+        have : outer.val ≤ p.cursor.val := Nat.le_of_not_gt lt
+        simp [this]⟩
+
+private theorem validate (p : Pending) : Gives Eq (Pending.validate p) (Validates p) := by
+  have invalid := (Handler.constructors p.domain).1
+  unfold Pending.validate Validates
+  refine pick (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => first_status _)))
+  · simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, Handler.missing]; exact ret rfl
+  · unfold Pending.validate_items
+    obtain ⟨b, run, means⟩ := every_item_failed_exact p.statuses
+    simp only [Vec.deref_eq, run, bind_ok]
+    refine pick_iff means (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => ret rfl))
+    · exact known rfl (known rfl (bind_fact (all_failed_exact p) (fun _ _ => ret rfl)))
+    · exact known rfl (known invalid (ret rfl))
+  · exact known rfl (known invalid (ret rfl))
 
 theorem preflight (p : Pending) : Gives Eq (Pending.preflight p) (Preflights p) := by
-  obtain ⟨b, await, awaitIff⟩ := awaiting_policy p
-  obtain ⟨c, failed, failedIff⟩ := every_item_failed_exact p.statuses
-  obtain ⟨s, _, allRun, rfl, allSpec⟩ := all_failed_exact p
-  obtain ⟨r, _, scan, rfl, scanSpec⟩ := first_status p.statuses
-  have scan1 : Pending.preflight_loop1 p.statuses ⟨0,by decide⟩ = .ok r := scan
-  have scan3 : Pending.preflight_loop3 p.statuses ⟨0,by decide⟩ = .ok r := scan
-  have scan5 : Pending.preflight_loop5 p.statuses ⟨0,by decide⟩ = .ok r := scan
-  have invalid := (Handler.constructors p.domain).1
+  have choose {o : Option server.Status} {P : server.Status → Prop} (means : ∀ s, o = some s ↔ P s)
+      {x : Result PreflightReply} {Q} (rest : o = none → Gives Eq x Q) :
+      Gives Eq (match o with
+        | none => x
+        | some denial => do
+          let s ← server.Status.Insts.CoreCloneClone.clone denial
+          Result.ok (.Err s)) (Pick (∃ s, P s) (fun r => ∃ s, P s ∧ r = .Err s) Q) := by
+    cases o with
+    | none =>
+      have no : ¬ ∃ s, P s := fun ⟨s, h⟩ => by cases (means s).mpr h
+      rw [pick_false no]; exact rest rfl
+    | some d =>
+      have only : ∀ s, P s ↔ s = d := fun s => (means s).symm.trans (by simp [eq_comm])
+      simp only [only, exists_eq, pick_true, exists_eq_left, Handler.statusClone, bind_ok]
+      exact ret rfl
+  obtain ⟨o, first, isFirst⟩ := final_refusal p
+  obtain ⟨o', next, isNext⟩ := deferred_refusal p
+  obtain ⟨b, await, awaiting⟩ := awaiting_policy p
   unfold Pending.preflight Preflights
-  by_cases atomic : ∃ s, AtomicRefusal p s
-  · obtain ⟨refusal, outer, after, ordering, denial⟩ := atomic
-    have reached : outer ≤ p.cursor := ordering
-    simp [after, reached, denial, Handler.statusClone, pick_true, AtomicRefusal, ordering]
-    exact ret rfl
-  simp [atomic, pick_false]
-  cases after : p.refuse_after
-  case' some outer =>
-    by_cases reached : outer ≤ p.cursor
-    all_goals simp only [reached, ite_true, ite_false]
-    case' pos =>
-      have noDenial : p.batch_denial = none := by
-        cases denial : p.batch_denial with
-        | none => rfl
-        | some refusal => exact (atomic ⟨refusal, outer, after, reached, denial⟩).elim
-      simp only [noDenial]
-  all_goals
-    cases b <;>
-      simp [await, ← awaitIff, pick_true, pick_false]
-  all_goals first | exact ret rfl | skip
-  all_goals
-    cases p.missing <;>
-      simp [pick_true, pick_false, alloc.string.String.deref, alloc.string.String.as_str, Handler.missing]
-  all_goals first | exact ret rfl | skip
-  all_goals
-    cases p.partial <;> cases c <;>
-      simp [pick_true, pick_false, failed, ← failedIff, allRun, allSpec]
-  all_goals first | exact ret rfl | skip
-  all_goals
-    cases p.invalid <;> simp [pick_true, pick_false, invalid, scan1, scan3, scan5]
-  all_goals first | exact ret rfl | exact (ret rfl).same scanSpec
+  simp only [first, next, await, bind_ok]
+  exact choose isFirst (fun _ => choose isNext (fun _ => pick_iff awaiting (fun _ => ret rfl) (fun _ => validate p)))
 
 end AuthzProof.Enforcement

@@ -21,20 +21,31 @@ theorem boundaries_for (s : server.Server) :
   unfold Boundaries server.Server.boundaries
   cases s.store.projection <;> rfl
 
+/-- What a request says about a target the caller may not see: the same as if its name led nowhere (§4.3). -/
+def Absent (c : request.Check) : request.Address := c.hidden.getD c.address
+
+theorem absent (c : request.Check) : request.Check.absent c = .ok (Absent c) := by
+  unfold request.Check.absent Absent
+  cases c.hidden <;> rfl
+
+theorem Absent.plain {c : request.Check} (seen : c.hidden = none) : Absent c = c.address := by
+  simp [Absent, seen]
+
 def AddressBlocked (s : server.Server) (m : descriptor.Method) (a : server.Authority)
     (item : Bool) (c : request.Check) : Prop :=
   let k := c.permission.key
-  match c.address with
+  match Absent c with
   | .Unbound => item = false
   | .Unknown => True
-  | .Missing ps => ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors k ps
+  -- An absence the caller may not learn of is refused only after every denial that needs no lookup.
+  | .Missing ps => Across ps.val fun p => RangeDenied a.rules.val (Boundaries s) k p s.errors
   | .Concrete n =>
-      MethodPreview m c a.rules.val s.errors .Refuse ∨
-        (MethodPreview m c a.rules.val s.errors .Pending ∧
+      PreviewAt m c (.Concrete n) a.rules.val s.errors .Refuse ∨
+        (PreviewAt m c (.Concrete n) a.rules.val s.errors .Pending ∧
           ¬ Demands.Supported a.rules.val k n s.handlers.predicates.val)
   | .Wildcard p =>
       (ResourceTarget c.target ∧ RangeDenied a.rules.val (Boundaries s) k p s.errors) ∨
-        Withheld m c (Boundaries s) ∨ MethodPreview m c a.rules.val s.errors .Refuse
+        Withheld m c (.Wildcard p) (Boundaries s) ∨ PreviewAt m c (.Wildcard p) a.rules.val s.errors .Refuse
 
 def CheckBlocked (s : server.Server) (m : descriptor.Method) (a : server.Authority)
     (item : Bool) (c : request.Check) : Prop :=
@@ -50,59 +61,66 @@ def Screening (s : server.Server) (m : descriptor.Method) (cs : Slice request.Ch
     (a : server.Authority) (domain : Str) (item : Bool) (result : Option server.Status) : Prop :=
   Screened s m cs.val a domain item result
 
-private theorem address_update (c : request.Check) (x : request.Address) (h : c.address = x) :
-    { c with address := x } = c := by
-  cases c
-  subst x
-  rfl
-
 private abbrev screenBody (s : server.Server) (m : descriptor.Method) (a : server.Authority)
     (domain : Str) (item : Bool) :=
-  server.first_static_denial_loop.body s m a domain item (Boundaries s)
+  server.first_static_denial_loop.body s m a domain item
+
+/-- One check alone, whatever its place in a batch. -/
+theorem is_denied (s : server.Server) (m : descriptor.Method) (c : request.Check) (a : server.Authority) :
+    Tests (server.is_denied s m c a) (CheckBlocked s m a false c) := by
+  let bs := Boundaries s
+  let k := c.permission.key
+  unfold server.is_denied CheckBlocked
+  obtain ⟨permitted, permit, permittedIff⟩ := Selectors.permits textEquality a.credential c.permission
+  rw [permit, bind_ok]
+  cases permitted with
+  | false => exact ⟨true, rfl, by simp [← permittedIff]⟩
+  | true =>
+    simp only [← permittedIff, not_true_eq_false, false_or, ite_true, boundaries_for, absent, bind_ok]
+    cases addr : Absent c with
+    | Unbound => exact ⟨true, by simp [server.is_withheld, server.method_check_preview], by simp [AddressBlocked, addr]⟩
+    | Unknown => exact ⟨true, by simp [server.is_withheld, server.method_check_preview], by simp [AddressBlocked, addr]⟩
+    | Missing ps =>
+      obtain ⟨d, run, iff⟩ := denied_everywhere a.rules bs k ps s.errors
+      exact ⟨d, by simp [alloc.vec.Vec.deref_eq, run, bs, k], by simp [AddressBlocked, addr, iff, bs, k]⟩
+    | Concrete n =>
+      obtain ⟨v, _, preview, rfl, only⟩ := method_check_preview m c (.Concrete n) a.rules s.errors
+      obtain ⟨b, supports, iff⟩ := Demands.supported a.rules k n s.handlers.predicates
+      cases v <;> cases b <;>
+        simp [Tests, AddressBlocked, addr, server.is_withheld, alloc.vec.Vec.deref_eq,
+          preview, only, supports, ← iff, k]
+    | Wildcard p =>
+      obtain ⟨isRes, resource, target⟩ := resource_target c.target
+      obtain ⟨d, denies, byDeny⟩ := range_denied a.rules bs k p s.errors
+      obtain ⟨w, withhold, byWithhold⟩ := withheld m c (.Wildcard p) bs
+      obtain ⟨v, _, preview, rfl, only⟩ := method_check_preview m c (.Wildcard p) a.rules s.errors
+      cases isRes <;> cases d <;> cases w <;> cases v <;>
+        simp [Tests, AddressBlocked, addr, alloc.vec.Vec.deref_eq, resource, denies, withhold,
+          preview, only, ← target, ← byDeny, ← byWithhold, bs, k]
 
 private theorem screen_turn (s : server.Server) (m : descriptor.Method) (a : server.Authority)
     (domain : Str) (item : Bool) (c : request.Check) (cs : List request.Check) (status : server.Status)
     (denial : server.check_denial domain c = .ok status) :
     (CheckBlocked s m a item c ∧ screenBody s m a domain item ⟨c::cs⟩ = .ok (.done (some status))) ∨
     (¬ CheckBlocked s m a item c ∧ screenBody s m a domain item ⟨c::cs⟩ = .ok (.cont ⟨cs⟩)) := by
-  let bs := Boundaries s
-  let k := c.permission.key
-  obtain ⟨permitted, permit, permittedIff⟩ := Selectors.permits textEquality a.credential c.permission
-  cases permitted with
-  | false => simp [CheckBlocked, ← permittedIff, screenBody, server.first_static_denial_loop.body, permit, denial]
-  | true =>
-    simp only [CheckBlocked, ← permittedIff, not_true_eq_false, false_or]
-    simp only [screenBody, server.first_static_denial_loop.body, IteratorSliceIter.next_cons,
-      bind_ok, permit, ite_true]
-    cases addr : c.address with
-    | Unbound =>
-      have reset := address_update c .Unbound addr
-      cases item <;> simp [reset, AddressBlocked, addr, server.is_withheld, server.method_check_preview, denial]
-    | Unknown =>
-      have reset := address_update c .Unknown addr
-      simp [reset, AddressBlocked, addr, server.is_withheld, server.method_check_preview, denial]
-    | Missing ps =>
-      obtain ⟨d, run, iff⟩ := may_disclose_zero s.store.catalog a.rules bs s.errors k ps
-      have reset := address_update c (.Missing ps) addr
-      cases d <;>
-        simp [reset, AddressBlocked, addr,
-          alloc.vec.Vec.deref_eq, run, ← iff, bs, k, denial]
-    | Concrete n =>
-      obtain ⟨v, _, preview, rfl, only⟩ := method_check_preview m c a.rules s.errors
-      obtain ⟨b, supports, iff⟩ := Demands.supported a.rules k n s.handlers.predicates
-      have reset := address_update c (.Concrete n) addr
-      cases v <;> cases b <;>
-        simp [reset, AddressBlocked, addr, server.is_withheld, alloc.vec.Vec.deref_eq,
-          preview, only, supports, ← iff, k, denial]
-    | Wildcard p =>
-      obtain ⟨isRes, resource, target⟩ := resource_target c.target
-      obtain ⟨d, denies, byDeny⟩ := range_denied a.rules bs k p s.errors
-      obtain ⟨w, withhold, byWithhold⟩ := withheld m c bs
-      obtain ⟨v, _, preview, rfl, only⟩ := method_check_preview m c a.rules s.errors
-      have reset := address_update c (.Wildcard p) addr
-      cases isRes <;> cases d <;> cases w <;> cases v <;>
-        simp [reset, AddressBlocked, addr, alloc.vec.Vec.deref_eq, resource, denies, withhold,
-          preview, only, ← target, ← byDeny, ← byWithhold, bs, k, denial]
+  obtain ⟨denied, test, means⟩ := is_denied s m c a
+  have plain (h : ¬ (Absent c = .Unbound ∧ item = true)) : CheckBlocked s m a item c ↔ CheckBlocked s m a false c := by
+    unfold CheckBlocked AddressBlocked
+    cases item
+    · rfl
+    · cases addr : Absent c <;> simp_all
+  by_cases loose : Absent c = .Unbound ∧ item = true
+  · obtain ⟨addr, rfl⟩ := loose
+    obtain ⟨permitted, permit, permittedIff⟩ := Selectors.permits textEquality a.credential c.permission
+    have means : CheckBlocked s m a true c ↔ ¬ permitted = true := by
+      simp [CheckBlocked, AddressBlocked, addr, permittedIff]
+    cases permitted <;>
+      simp [means, screenBody, server.first_static_denial_loop.body, absent, addr, permit, denial]
+  · rw [plain loose, ← means]
+    have run : screenBody s m a domain item ⟨c::cs⟩ = (if denied then .ok (.done (some status)) else .ok (.cont ⟨cs⟩)) := by
+      simp only [screenBody, server.first_static_denial_loop.body, IteratorSliceIter.next_cons, bind_ok, absent]
+      cases addr : Absent c <;> cases item <;> simp_all <;> cases denied <;> simp_all
+    cases denied <;> simp [run]
 
 theorem screen (s : server.Server) (m : descriptor.Method) (cs : Slice request.Check)
     (a : server.Authority) (domain : Str) (item : Bool)
@@ -111,7 +129,7 @@ theorem screen (s : server.Server) (m : descriptor.Method) (cs : Slice request.C
   let body := screenBody s m a domain item
   suffices scan : ∀ xs, (∀ c ∈ xs, CheckInput c) →
       Gives Eq (loop body ⟨xs⟩) (Screened s m xs a domain item) by
-    simp only [server.first_static_denial, server.first_static_denial_loop, boundaries_for, into_iter_eq_ok, bind_ok]
+    simp only [server.first_static_denial, server.first_static_denial_loop, into_iter_eq_ok, bind_ok]
     exact scan cs.val inputs
   intro xs
   induction xs with
@@ -133,6 +151,7 @@ theorem screen (s : server.Server) (m : descriptor.Method) (cs : Slice request.C
     cases out <;> simp [Screened, Scan.First.cons, clear]
 
 #print axioms screen
+#print axioms is_denied
 #print axioms method_check_preview
 #print axioms may_disclose_zero
 #print axioms may_report_missing

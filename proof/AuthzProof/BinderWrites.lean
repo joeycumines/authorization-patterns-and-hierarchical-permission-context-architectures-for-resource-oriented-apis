@@ -22,19 +22,19 @@ def Entry (w : descriptor.Writer) (i : Std.Usize) (s : guards.Selection) (r : gu
     match w.operation with | .Replace => true | _ => false, r.fields⟩
 
 theorem entry_cells {w : descriptor.Writer} {i : Std.Usize} {s : guards.Selection} {r : guards.Writes}
-    (meaning : GuardRules.Triggered w s r) (row col : Std.Usize) :
+    {shared : Option (alloc.vec.Vec Str)} (meaning : GuardRules.Triggered w (s.asked shared) r) (row col : Std.Usize) :
     (row, col) ∈ (Entry w i s r).fields.val ↔
-      GuardRules.Written w.operation w.shape.messages.val s row.val col.val ∧
+      GuardRules.Written w.operation w.shape.messages.val (s.asked shared) row.val col.val ∧
         ∃ f, GuardRules.Holds w.shape.messages.val row.val col.val f ∧ f.excluded = false :=
   meaning.mem_fields_iff row col
 
-theorem step_records (m : request.Message) (d : descriptor.Method) (i : Std.Usize)
+theorem step_records (m : request.Message) (d : descriptor.Method) (b : guards.BatchMask) (i : Std.Usize)
     (operation : alloc.vec.Vec request.Check) (items : alloc.vec.Vec request.Item)
     (prior : alloc.vec.Vec request.WriteSelection) (aliases : alias.Aliases)
     {w : descriptor.Writer} (writer : d.writer = some w)
     {s : guards.Selection} (select : request.writer_selection m d w i = .ok s)
-    {r : guards.Writes} (writes : guards.Writer.select w s = .ok r) {out : WriterResult}
-    (run : request.apply_writer_step m d i operation items prior aliases = .ok out) :
+    {r : guards.Writes} (writes : guards.Writer.select w s b = .ok r) {out : WriterResult}
+    (run : request.apply_writer_step m d b i operation items prior aliases = .ok out) :
     out.1 = r.invalid ∧ out.2.2.2.val = prior.val ++ [Entry w i s r] := by
   have standard d op := any (descriptor.Method.is_standard d op)
   have names m d w i := any (request.writer_names m d w i)
@@ -49,11 +49,11 @@ theorem step_records (m : request.Message) (d : descriptor.Method) (i : Std.Usiz
     out.1 = r.invalid ∧ out.2.2.2.val = prior.val ++ [Entry w i s r]) ?_ trivial run
   returned [standard, names, guards, reserve, update] <;> simp_all [Entry]
 
-theorem step_no_writer (m : request.Message) (d : descriptor.Method) (i : Std.Usize)
+theorem step_no_writer (m : request.Message) (d : descriptor.Method) (b : guards.BatchMask) (i : Std.Usize)
     (operation : alloc.vec.Vec request.Check) (items : alloc.vec.Vec request.Item)
     (prior : alloc.vec.Vec request.WriteSelection) (aliases : alias.Aliases)
     (writer : d.writer = none) :
-    request.apply_writer_step m d i operation items prior aliases = .ok (false, operation, items, prior) := by
+    request.apply_writer_step m d b i operation items prior aliases = .ok (false, operation, items, prior) := by
   simp [request.apply_writer_step, writer]
 
 #print axioms entry_cells
@@ -75,6 +75,8 @@ private def replaceMethod : descriptor.Method :=
 
 private def emptyMessage : request.Message := ⟨⟨[⟨⟨[], by decide⟩, false⟩], by decide⟩⟩
 
+private def noBatchMask : guards.BatchMask := ⟨false, true, ⟨⟨[], by decide⟩, ⟨[], by decide⟩⟩⟩
+
 private def ownerCheck : request.Check :=
   ⟨changeOwner, .Root, pb%"widgets.setOwner", pb%"", false, .Concrete ⟨pb%"", ⟨[], by decide⟩⟩⟩
 
@@ -85,7 +87,7 @@ private def ownerSelection : request.WriteSelection :=
 -- Replacement selects the writable owner cell, even with no populated
 -- resource body. The name cell is excluded and does not enter the selection.
 private theorem replacement_reduce :
-    request.apply_writer_step emptyMessage replaceMethod ⟨0, by decide⟩
+    request.apply_writer_step emptyMessage replaceMethod noBatchMask ⟨0, by decide⟩
       ⟨[], by decide⟩ ⟨[], by decide⟩ ⟨[], by decide⟩ (.Verified ⟨[], by decide⟩) =
       .ok (false, ⟨[ownerCheck], by decide⟩, ⟨[], by decide⟩, ⟨[ownerSelection], by decide⟩) := rfl
 

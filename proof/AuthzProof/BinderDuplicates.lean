@@ -38,62 +38,71 @@ private theorem concrete_eq (a b : request.Item) :
         simp only [decide_eq_true_eq, SameConcrete, left, right, Option.some.injEq, request.Address.Concrete.injEq]
         exact ⟨fun h => ⟨_, _, rfl, rfl, h⟩, fun ⟨_, _, rfl, rfl, h⟩ => h⟩⟩
 
+/-- Every item holds the ID its request chose. -/
+def Identified (m : request.Message) (batch : descriptor.Batch) (items : List request.Item) : Prop :=
+  ∀ (i : Std.Usize) item, items[i.val]? = some item → ItemChosen m batch i item.chosen_id
+
+theorem same_resource_runs (d : descriptor.Method) (a b : request.Item) :
+    ∃ r, request.same_resource d a b = .ok r := by
+  obtain ⟨mode, _, test, _, _⟩ := standard d .BatchCreate
+  obtain ⟨hit, matchRun, _⟩ := concrete_eq a b
+  have eqTest : alloc.string.PartialEqString.eq a.chosen_id b.chosen_id =
+      .ok (decide (a.chosen_id = b.chosen_id)) := textEquality _ _
+  unfold request.same_resource
+  rw [test, bind_ok]
+  cases mode <;> simp only [Bool.false_eq_true, ite_false, ite_true, textIsEmpty, bind_ok, Primitives.trait_ne_exact, eqTest]
+  · exact ⟨hit, matchRun⟩
+  · split
+    · exact ⟨_, rfl⟩
+    · split
+      · exact ⟨_, rfl⟩
+      · exact ⟨hit, matchRun⟩
+
 theorem same_resource (m : request.Message) (d : descriptor.Method) (batch : descriptor.Batch)
-    (items : Slice request.Item) (i j : Std.Usize) (inside : i.val < items.val.length ∧ j.val < items.val.length)
-    (chosen : ∀ k, Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) :
-    Gives Eq (request.same_resource m d batch items i j)
-      (fun yes => yes = true ↔ Collision m d batch items.val i j) := by
-  let a := items.val[i.val]'inside.1
-  let b := items.val[j.val]'inside.2
-  have left : items.val[i.val]? = some a := List.getElem?_eq_getElem inside.1
-  have right : items.val[j.val]? = some b := List.getElem?_eq_getElem inside.2
-  have ida : items.index_usize i = .ok a := Slice.index_usize_of_lt _ _ inside.1
-  have idb : items.index_usize j = .ok b := Slice.index_usize_of_lt _ _ inside.2
-  have collision : Collision m d batch items.val i j ↔
+    (items : List request.Item) (i j : Std.Usize) {a b : request.Item}
+    (left : items[i.val]? = some a) (right : items[j.val]? = some b)
+    (chosen : ∀ k, Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) (ids : Identified m batch items) :
+    Gives Eq (request.same_resource d a b) (fun yes => yes = true ↔ Collision m d batch items i j) := by
+  have collision : Collision m d batch items i j ↔
       SameConcrete a b ∧ (Standard d .BatchCreate → SharedId m batch i j) := by
     simp [Collision, left, right]
+  have shared : SharedId m batch i j ↔ a.chosen_id = b.chosen_id ∧ a.chosen_id.bytes.val ≠ [] := by
+    constructor
+    · rintro ⟨id, hl, hr, some_id⟩
+      cases Gives.unique (chosen i) hl (ids i a left)
+      cases Gives.unique (chosen j) hr (ids j b right)
+      exact ⟨by assumption, some_id⟩
+    · exact fun ⟨same, some_id⟩ => ⟨a.chosen_id, ids i a left, same ▸ ids j b right, some_id⟩
   obtain ⟨mode, _, test, rfl, exactMode⟩ := standard d .BatchCreate
   have create := (exactMode mode).mpr rfl
   obtain ⟨hit, matchRun, matchRule⟩ := concrete_eq a b
-  have pack (b₁ : Bool) (run : request.same_resource m d batch items i j = .ok b₁)
-      (means : b₁ = true ↔ Collision m d batch items.val i j) :
-      Gives Eq (request.same_resource m d batch items i j)
-        (fun yes => yes = true ↔ Collision m d batch items.val i j) :=
+  have pack (b₁ : Bool) (run : request.same_resource d a b = .ok b₁)
+      (means : b₁ = true ↔ Collision m d batch items i j) :
+      Gives Eq (request.same_resource d a b) (fun yes => yes = true ↔ Collision m d batch items i j) :=
     ⟨b₁, b₁, run, rfl, fun b => ⟨fun h => Bool.eq_iff_iff.mpr (h.trans means.symm), fun h => h.symm ▸ means⟩⟩
+  have compared (run : request.same_resource d a b = (match a.address with
+      | some (.Concrete x) =>
+        match b.address with
+        | some (.Concrete y) => name.Name.Insts.CoreCmpPartialEqName.eq x y
+        | _ => .ok false
+      | _ => .ok false)) : request.same_resource d a b = .ok hit := run.trans matchRun
   cases mode
   · have no := mt create.mpr Bool.false_ne_true
-    refine pack hit ?_ (by rw [collision]; simp [matchRule, no])
-    simp only [request.same_resource, test, bind_ok, Bool.false_eq_true, ite_false, ida, idb]
-    rcases h : a.address with _ | (_ | x | _ | _ | _) <;>
-      rcases k : b.address with _ | (_ | y | _ | _ | _) <;> simpa only [h, k] using matchRun
+    refine pack hit (compared ?_) (by rw [collision]; simp [matchRule, no])
+    simp only [request.same_resource, test, bind_ok, Bool.false_eq_true, ite_false]
   · have yes := create.mp rfl
-    obtain ⟨li, _, readLeft, rfl, leftId⟩ := chosen i
-    by_cases noId : li.bytes.val = []
-    · refine pack false ?_ ?_
-      · simp [request.same_resource, test, readLeft, textIsEmpty, noId]
-      · rw [collision]
-        simp only [yes, true_implies, Bool.false_eq_true, false_iff, not_and]
-        rintro _ ⟨id, seen, _, nonempty⟩
-        exact nonempty ((congrArg (fun t : Str => t.bytes.val) ((leftId id).mp seen)).trans noId)
-    · obtain ⟨ri, _, readRight, rfl, rightId⟩ := chosen j
-      have matchId : SharedId m batch i j ↔ li = ri := by
-        unfold SharedId
-        constructor
-        · rintro ⟨id, hl, hr, _⟩
-          exact ((leftId id).mp hl).symm.trans ((rightId id).mp hr)
-        · intro same
-          exact ⟨li, (leftId li).mpr rfl, (rightId li).mpr same, noId⟩
-      have eqTest : alloc.string.PartialEqString.eq li ri = .ok (decide (li = ri)) := textEquality _ _
-      by_cases same : li = ri
-      · refine pack hit ?_ (by rw [collision, matchRule]; simp [yes, matchId, same])
-        simp only [request.same_resource, test, bind_ok, ite_true, readLeft, readRight, textIsEmpty,
+    have eqTest : alloc.string.PartialEqString.eq a.chosen_id b.chosen_id =
+        .ok (decide (a.chosen_id = b.chosen_id)) := textEquality _ _
+    by_cases noId : a.chosen_id.bytes.val = []
+    · refine pack false ?_ (by rw [collision, shared]; simp [yes, noId])
+      simp [request.same_resource, test, textIsEmpty, noId]
+    · by_cases same : a.chosen_id = b.chosen_id
+      · refine pack hit (compared ?_) (by rw [collision, matchRule, shared]; simp [yes, same, same ▸ noId])
+        simp only [request.same_resource, test, bind_ok, ite_true, textIsEmpty,
           decide_eq_false_iff_not.mpr noId, Bool.false_eq_true, ite_false, Primitives.trait_ne_exact,
-          eqTest, decide_eq_true same, Bool.not_true, ida, idb]
-        rcases h : a.address with _ | (_ | x | _ | _ | _) <;>
-          rcases k : b.address with _ | (_ | y | _ | _ | _) <;> simpa only [h, k] using matchRun
-      · refine pack false ?_ (by rw [collision]; simp [yes, matchId, same])
-        simp [request.same_resource, test, readLeft, readRight, textIsEmpty, noId,
-          Primitives.trait_ne_exact, eqTest, same]
+          eqTest, decide_eq_true same, Bool.not_true]
+      · refine pack false ?_ (by rw [collision, shared]; simp [yes, same])
+        simp [request.same_resource, test, textIsEmpty, noId, Primitives.trait_ne_exact, eqTest, same]
 
 def Duplicate (m : request.Message) (d : descriptor.Method) (batch : descriptor.Batch)
     (items : List request.Item) (i : Std.Usize) : Prop :=
@@ -101,16 +110,24 @@ def Duplicate (m : request.Message) (d : descriptor.Method) (batch : descriptor.
 
 theorem duplicate (m : request.Message) (d : descriptor.Method) (batch : descriptor.Batch)
     (items : Slice request.Item) (i : Std.Usize) (inside : i.val < items.val.length)
-    (chosen : ∀ k, Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) :
-    Gives Eq (request.is_duplicate m d batch items i) (fun b => b = true ↔ Duplicate m d batch items.val i) := by
-  have known (j : Std.Usize) :
-      ⦃⌜j.val < items.val.length⌝⦄ request.same_resource m d batch items i j
-        ⦃⇓ b => ⌜b = true ↔ Collision m d batch items.val i j⌝⦄ := by
-    refine total_iff.mpr fun lt => ?_
-    obtain ⟨b, _, run, rfl, law⟩ := same_resource m d batch items i j ⟨inside, lt⟩ chosen
-    exact ⟨b, run, (law b).mpr rfl⟩
+    (chosen : ∀ k, Gives Eq (request.chosen_id m batch k) (ItemChosen m batch k)) (ids : Identified m batch items.val) :
+    Gives Eq (request.is_duplicate d items i) (fun b => b = true ↔ Duplicate m d batch items.val i) := by
+  have known (a b : request.Item) :
+      ⦃⌜True⌝⦄ request.same_resource d a b
+        ⦃⇓ r => ⌜∀ j : Std.Usize, items.val[i.val]? = some a → items.val[j.val]? = some b →
+          (r = true ↔ Collision m d batch items.val i j)⌝⦄ := by
+    refine total_iff.mpr fun _ => ?_
+    by_cases here : ∃ j : Std.Usize, items.val[i.val]? = some a ∧ items.val[j.val]? = some b
+    · obtain ⟨j, left, right⟩ := here
+      obtain ⟨r, _, run, rfl, _⟩ := same_resource m d batch items.val i j left right chosen ids
+      refine ⟨r, run, fun k left right => ?_⟩
+      obtain ⟨r', _, run', rfl, law⟩ := same_resource m d batch items.val i k left right chosen ids
+      cases run.symm.trans run'
+      exact (law r).mpr rfl
+    · obtain ⟨r, run⟩ := same_resource_runs d a b
+      exact ⟨r, run, fun j left right => (here ⟨j, left, right⟩).elim⟩
   have len := items.bound
-  have walk := loop_total (body := fun j => request.is_duplicate_loop.body m d batch items i j)
+  have walk := loop_total (body := fun j => request.is_duplicate_loop.body d items i j)
     (fun j => j.val ≤ items.val.length ∧
       ∀ k : Std.Usize, k.val < j.val → k ≠ i → ¬ Collision m d batch items.val i k)
     (fun j => items.val.length - j.val)

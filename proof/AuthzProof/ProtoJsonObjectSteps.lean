@@ -120,7 +120,7 @@ private theorem map_applies_err {scalar : ScalarReading} {map : MapReading} {doc
   .map cap (reports_err err ▸ read)
 
 private theorem kind_ne_eleven {k : Std.U8}
-    (h : ¬ k = (⟨11, descriptor.register.Schema.resolve_field_path_loop.body._proof_1⟩ : Std.U8)) :
+    (h : ¬ k = (⟨11, by decide⟩ : Std.U8)) :
     k.val ≠ 11 := fun hk => h (UScalar.val_inj hk)
 
 macro "member_reference" : tactic => `(tactic| (

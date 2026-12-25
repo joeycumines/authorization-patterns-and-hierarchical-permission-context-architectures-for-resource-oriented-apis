@@ -31,14 +31,31 @@ def Routed (b : descriptor.Binding) (aliases : alias.Aliases) (r : alias.Resolut
   else Candidate b r.segments.val r.missing.val (IsAdvisory aliases) a
 
 open scoped Classical in
+/-- §4.3. The caller may not learn where the name leads, so the check also keeps the range that the name could stand
+    for as far as the caller knows. A target that the binding cannot hold is no member of it, like a name that found
+    nothing. -/
+def Withheld (b : descriptor.Binding) (r : alias.Resolution) (out : request.Located) : Prop :=
+  ∃ absent, Candidate b r.known.val r.open.val false absent ∧ out.indirect = true ∧
+    if r.missing.val = [] then ∃ found, Located b (spelling r.segments.val) found ∧
+      if found = .Unbound then out.address = absent ∧ out.hidden = none
+      else out.address = found ∧ out.hidden = some absent
+    else out.address = absent ∧ out.hidden = none
+
+def Settles (b : descriptor.Binding) (aliases : alias.Aliases) (r : alias.Resolution) (out : request.Located) : Prop :=
+  if r.open.val = [] then out.hidden = none ∧ out.indirect = r.indirect ∧ Routed b aliases r out.address
+  else Withheld b r out
+
+open scoped Classical in
 def ResolvedName (b : descriptor.Binding) (supplied : List Std.U8) (aliases : alias.Aliases)
     (out : request.Located) : Prop :=
   if EmptyAliases aliases ∨ 65536 < supplied.length then
-    out.indirect = false ∧ Located b supplied out.address
+    out.indirect = false ∧ out.hidden = none ∧ Located b supplied out.address
   else ∃ parts : List Str, parts.map NameFields.octets = supplied.splitOn Slash ∧
-    if 256 < parts.length then out.indirect = false ∧ out.address = .Unbound
-    else ∃ resolution, Resolved aliases parts resolution ∧
-      out.indirect = resolution.indirect ∧ Routed b aliases resolution out.address
+    if 256 < parts.length then out.indirect = false ∧ out.hidden = none ∧ out.address = .Unbound
+    else ∃ resolution, Resolved aliases parts resolution ∧ Settles b aliases resolution out
+
+/-- Every name in it is one that the binding could hold. -/
+def Honest (out : request.Located) : Prop := Real out.address ∧ ∀ a, out.hidden = some a → Real a
 
 theorem wildcard_capacity (b : descriptor.Binding)
     (size : b.wildcard_variables.val.length ≤ 16777216 * 16777216) :
@@ -53,18 +70,50 @@ theorem wildcard_capacity_of_live_vector (b : descriptor.Binding)
   have word : 9223372036854776063 < UScalarTy.Usize.size := by decide
   omega
 
+theorem is_unbound (a : request.Address) :
+    ∃ b, request.Address.is_unbound a = .ok b ∧ (b = true ↔ a = .Unbound) := by
+  cases a <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
+
+private theorem withheld_exact (b : descriptor.Binding) {r : alias.Resolution} {written : List Str}
+    (bounds : BoundedState written r) (few : written.length ≤ 256) (small : weight written ≤ 65537)
+    (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) :
+    ∃ out, request.withheld b r = .ok out ∧ Withheld b r out ∧ Honest out := by
+  have word : 131074 < UScalarTy.Usize.size := by decide
+  have inside : ∀ i ∈ r.open.val, i.val < r.known.val.length := fun i hi =>
+    bounds.shown.inside i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
+  obtain ⟨absent,candidate,spec⟩ := candidates_exact b r.known r.open false inside bounds.shown.ordered
+    bounds.shown.utf8 (by have := bounds.shown.weight_le; omega) (by have := bounds.shown.gaps_le; omega)
+  have realAbsent : Real absent := Candidate.real spec
+  have gone : Honest ⟨absent,none,true⟩ := ⟨realAbsent,nofun⟩
+  unfold request.withheld
+  simp only [Vec.deref_eq,candidate,bind_ok,PlanNames.is_empty]
+  by_cases gaps : r.missing.val = []
+  · obtain ⟨joined,join,spelled,utf8⟩ := join_exact r.segments (by have := bounds.found.weight_le; omega) bounds.found.utf8
+    obtain ⟨found,loc,law⟩ := locate_exact b joined utf8
+    obtain ⟨u,test,means⟩ := is_unbound found
+    simp only [gaps,decide_true,ite_true,join,loc,test,bind_ok]
+    cases u
+    · have no : ¬ found = .Unbound := fun h => Bool.false_ne_true (means.mpr h)
+      exact ⟨⟨found,some absent,true⟩,rfl,
+        ⟨absent,spec,rfl,by rw [ite_eq_left gaps];exact ⟨found,spelled ▸ law,by simp [no]⟩⟩,
+        PlanAddress.Located.real law,fun a h => Option.some.inj h ▸ realAbsent⟩
+    · exact ⟨⟨absent,none,true⟩,rfl,
+        ⟨absent,spec,rfl,by rw [ite_eq_left gaps];exact ⟨found,spelled ▸ law,by simp [means.mp rfl]⟩⟩,gone⟩
+  · simp only [gaps,decide_false]
+    exact ⟨⟨absent,none,true⟩,rfl,⟨absent,spec,rfl,by simp [gaps]⟩,gone⟩
+
 theorem resolve_name_exact (b : descriptor.Binding) (s : Str) (aliases : alias.Aliases)
     (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
     (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) :
     ∃ out, request.resolve_name b s aliases = .ok out ∧
-      ResolvedName b s.bytes.val aliases out ∧ Real out.address := by
+      ResolvedName b s.bytes.val aliases out ∧ Honest out := by
   classical
   obtain ⟨empty,check,emptyIff⟩ := empty_aliases aliases
   have direct (why : EmptyAliases aliases ∨ 65536 < s.bytes.val.length) :
       ∃ a, request.locate b s = .ok a ∧
-        ResolvedName b s.bytes.val aliases ⟨a,false⟩ ∧ Real a := by
+        ResolvedName b s.bytes.val aliases ⟨a,none,false⟩ ∧ Honest ⟨a,none,false⟩ := by
     obtain ⟨a,call,law⟩ := locate_exact b s valid
-    exact ⟨a,call,by simp [ResolvedName,why,law],PlanAddress.Located.real law⟩
+    exact ⟨a,call,by simp [ResolvedName,why,law],PlanAddress.Located.real law,nofun⟩
   unfold request.resolve_name
   rw [check,bind_ok]
   cases empty
@@ -75,7 +124,7 @@ theorem resolve_name_exact (b : descriptor.Binding) (s : Str) (aliases : alias.A
     simp only [Bool.false_eq_true,ite_false,alloc.string.String.len,core.str.Str.len,bind_ok]
     by_cases large : 65536 < s.bytes.val.length
     · obtain ⟨a,call,law,real⟩ := direct (.inr large)
-      exact ⟨⟨a,false⟩,by simp [long.mpr large,call],law,real⟩
+      exact ⟨⟨a,none,false⟩,by simp [long.mpr large,call],law,real⟩
     have fits : ¬ s.bytes.len > (⟨65536,by decide⟩ : Std.Usize) := mt long.mp large
     obtain ⟨parts,split,bytes,weightEq,allValid⟩ := parts_exact s valid (Nat.le_of_not_gt large)
     simp only [ite_eq_right fits,alloc.string.String.deref,alloc.string.String.as_str,bind_ok,split]
@@ -85,39 +134,47 @@ theorem resolve_name_exact (b : descriptor.Binding) (s : Str) (aliases : alias.A
     have indirectCase : ¬ (EmptyAliases aliases ∨ 65536 < s.bytes.val.length) :=
       fun h => h.elim nonempty large
     by_cases many : 256 < parts.val.length
-    · exact ⟨⟨.Unbound,false⟩,by simp [deep.mpr many],
+    · exact ⟨⟨.Unbound,none,false⟩,by simp [deep.mpr many],
         by simp only [ResolvedName,ite_eq_right indirectCase]; exact ⟨parts.val,bytes,by simp [many]⟩,
-        trivial⟩
+        trivial,nofun⟩
     have short : ¬ parts.len > (⟨256,by decide⟩ : Std.Usize) := mt deep.mp many
     have weightBound : weight parts.val ≤ 65537 := by omega
     obtain ⟨r,call,trace,bounds⟩ := resolve_exact aliases targets parts weightBound (Nat.le_of_not_gt many) allValid
-    simp only [ite_eq_right short,Vec.deref_eq,call,bind_ok]
-    have publish (a : request.Address) (routed : Routed b aliases r a) :
-        ResolvedName b s.bytes.val aliases ⟨a,r.indirect⟩ := by
+    simp only [ite_eq_right short,Vec.deref_eq,call,bind_ok,PlanNames.is_empty]
+    have settle (out : request.Located) (settled : Settles b aliases r out) :
+        ResolvedName b s.bytes.val aliases out := by
       simp only [ResolvedName,ite_eq_right indirectCase]
-      exact ⟨parts.val,bytes,by rw [ite_eq_right many]; exact ⟨r,trace,rfl,routed⟩⟩
+      exact ⟨parts.val,bytes,by rw [ite_eq_right many]; exact ⟨r,trace,settled⟩⟩
+    by_cases shut : r.open.val = []
+    case neg =>
+      obtain ⟨out,run,law,honest⟩ := withheld_exact b bounds (Nat.le_of_not_gt many) weightBound capacity
+      exact ⟨out,by simp [shut,run],settle _ (by simpa [Settles,shut] using law),honest⟩
+    simp only [shut,decide_true,ite_true]
+    have publish (a : request.Address) (routed : Routed b aliases r a) :
+        ResolvedName b s.bytes.val aliases ⟨a,none,r.indirect⟩ :=
+      settle _ (by simpa [Settles,shut] using routed)
     have space : weight r.segments.val < UScalarTy.Usize.size := by
       have enough : 131074 < UScalarTy.Usize.size := by decide
-      have := bounds.weight_le
+      have := bounds.found.weight_le
       omega
     by_cases unknown : r.unknown = true
-    · exact ⟨⟨.Unknown,r.indirect⟩,by simp [unknown],publish _ (by simp [Routed,unknown]),trivial⟩
+    · exact ⟨⟨.Unknown,none,r.indirect⟩,by simp [unknown],publish _ (by simp [Routed,unknown]),trivial,nofun⟩
     by_cases gaps : r.missing.val = []
-    · obtain ⟨joined,join,spelled,utf8⟩ := join_exact r.segments space bounds.utf8
+    · obtain ⟨joined,join,spelled,utf8⟩ := join_exact r.segments space bounds.found.utf8
       obtain ⟨a,loc,law⟩ := locate_exact b joined utf8
-      exact ⟨⟨a,r.indirect⟩,by simp [unknown,Vec.is_empty,gaps,join,loc],
-        publish _ (by simpa [Routed,unknown,gaps,← spelled] using law),PlanAddress.Located.real law⟩
+      exact ⟨⟨a,none,r.indirect⟩,by simp [unknown,gaps,join,loc],
+        publish _ (by simpa [Routed,unknown,gaps,← spelled] using law),PlanAddress.Located.real law,nofun⟩
     · have inside : ∀ i ∈ r.missing.val, i.val < r.segments.val.length := fun i hi =>
-        bounds.gaps.2 i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
+        bounds.found.inside i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
       have room : b.wildcard_variables.val.length + r.missing.val.length < UScalarTy.Usize.size := by
-        have := bounds.gaps_le
+        have := bounds.found.gaps_le
         omega
       obtain ⟨a,candidate,spec⟩ :=
-        candidates_exact b r.segments r.missing (IsAdvisory aliases) inside bounds.gaps.1 bounds.utf8 space room
-      refine ⟨⟨a,r.indirect⟩,?_,publish _ (by simpa [Routed,unknown,gaps] using spec),Candidate.real spec⟩
-      cases aliases <;> simp [unknown,Vec.is_empty,gaps,IsAdvisory] at candidate ⊢ <;> simp [candidate]
+        candidates_exact b r.segments r.missing (IsAdvisory aliases) inside bounds.found.ordered bounds.found.utf8 space room
+      refine ⟨⟨a,none,r.indirect⟩,?_,publish _ (by simpa [Routed,unknown,gaps] using spec),Candidate.real spec,nofun⟩
+      cases aliases <;> simp [unknown,gaps,IsAdvisory] at candidate ⊢ <;> simp [candidate]
   · obtain ⟨a,call,law,real⟩ := direct (.inl (emptyIff.mp rfl))
-    exact ⟨⟨a,false⟩,by simp [call],law,real⟩
+    exact ⟨⟨a,none,false⟩,by simp [call],law,real⟩
 
 theorem Routed.unique {b aliases r x y} (hx : Routed b aliases r x) (hy : Routed b aliases r y) :
     x = y := by
@@ -133,15 +190,42 @@ theorem Routed.unique {b aliases r x y} (hx : Routed b aliases r x) (hy : Routed
     exact hx.unique hy
 
 private theorem located_ext {x y : request.Located}
-    (a : x.address = y.address) (i : x.indirect = y.indirect) : x = y := by
-  cases x; cases y; cases a; cases i; rfl
+    (a : x.address = y.address) (h : x.hidden = y.hidden) (i : x.indirect = y.indirect) : x = y := by
+  cases x; cases y; cases a; cases h; cases i; rfl
+
+theorem Withheld.unique {b r x y} (hx : Withheld b r x) (hy : Withheld b r y) : x = y := by
+  obtain ⟨absent,spec,flag,shape⟩ := hx
+  obtain ⟨absent',spec',flag',shape'⟩ := hy
+  obtain rfl := spec.unique spec'
+  have both : x.address = y.address ∧ x.hidden = y.hidden := by
+    split at shape <;> rename_i gaps
+    · rw [ite_eq_left gaps] at shape'
+      obtain ⟨found,law,shape⟩ := shape
+      obtain ⟨found',law',shape'⟩ := shape'
+      obtain rfl := law.unique law'
+      split at shape <;> rename_i none_
+      · rw [ite_eq_left none_] at shape'
+        exact ⟨shape.1.trans shape'.1.symm,shape.2.trans shape'.2.symm⟩
+      · rw [ite_eq_right none_] at shape'
+        exact ⟨shape.1.trans shape'.1.symm,shape.2.trans shape'.2.symm⟩
+    · rw [ite_eq_right gaps] at shape'
+      exact ⟨shape.1.trans shape'.1.symm,shape.2.trans shape'.2.symm⟩
+  exact located_ext both.1 both.2 (flag.trans flag'.symm)
+
+theorem Settles.unique {b aliases r x y} (hx : Settles b aliases r x) (hy : Settles b aliases r y) : x = y := by
+  unfold Settles at hx hy
+  split at hx <;> rename_i shut
+  · rw [ite_eq_left shut] at hy
+    exact located_ext (hx.2.2.unique hy.2.2) (hx.1.trans hy.1.symm) (hx.2.1.trans hy.2.1.symm)
+  · rw [ite_eq_right shut] at hy
+    exact Withheld.unique hx hy
 
 theorem ResolvedName.unique {b bytes aliases x y}
     (hx : ResolvedName b bytes aliases x) (hy : ResolvedName b bytes aliases y) : x = y := by
   unfold ResolvedName at hx hy
   by_cases direct : EmptyAliases aliases ∨ 65536 < bytes.length
   · simp only [ite_eq_left direct] at hx hy
-    exact located_ext (hx.2.unique hy.2) (hx.1.trans hy.1.symm)
+    exact located_ext (hx.2.2.unique hy.2.2) (hx.2.1.trans hy.2.1.symm) (hx.1.trans hy.1.symm)
   simp only [ite_eq_right direct] at hx hy
   obtain ⟨parts,split,xLaw⟩ := hx
   obtain ⟨parts',split',yLaw⟩ := hy
@@ -149,12 +233,12 @@ theorem ResolvedName.unique {b bytes aliases x y}
   subst parts'
   by_cases deep : 256 < parts.length
   · simp only [ite_eq_left deep] at xLaw yLaw
-    exact located_ext (xLaw.2.trans yLaw.2.symm) (xLaw.1.trans yLaw.1.symm)
+    exact located_ext (xLaw.2.2.trans yLaw.2.2.symm) (xLaw.2.1.trans yLaw.2.1.symm) (xLaw.1.trans yLaw.1.symm)
   simp only [ite_eq_right deep] at xLaw yLaw
-  obtain ⟨r,trace,xFlag,xAddr⟩ := xLaw
-  obtain ⟨r',trace',yFlag,yAddr⟩ := yLaw
+  obtain ⟨r,trace,xLaw⟩ := xLaw
+  obtain ⟨r',trace',yLaw⟩ := yLaw
   obtain rfl := trace.unique trace'
-  exact located_ext (xAddr.unique yAddr) (xFlag.trans yFlag.symm)
+  exact xLaw.unique yLaw
 
 theorem resolve_name_iff (b : descriptor.Binding) (s : Str) (aliases : alias.Aliases)
     (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
@@ -164,41 +248,79 @@ theorem resolve_name_iff (b : descriptor.Binding) (s : Str) (aliases : alias.Ali
   rw [call,Result.ok.injEq]
   exact ⟨fun eq => eq ▸ law,law.unique⟩
 
+/-- What the check would be on if the name led nowhere. -/
+def AbsentTarget (b : descriptor.Binding) : Option request.Address → Option request.Address → Prop
+  | none, out => out = none
+  | some a, out => ∃ t, out = some t ∧ Targeted b a t
+
 def Made (b : descriptor.Binding) (p : descriptor.Permission) (spelling : List Std.U8)
     (aliases : alias.Aliases) (check : request.Check) : Prop :=
   check.permission = p ∧ check.target = b.target ∧ check.reported = p.key ∧
   check.supplied.bytes.val = spelling ∧
   ∃ named, ResolvedName b spelling aliases named ∧
-    check.indirect = named.indirect ∧ Targeted b named.address check.address
+    check.indirect = named.indirect ∧ Targeted b named.address check.address ∧ AbsentTarget b named.hidden check.hidden
+
+theorem absent_target_exact (b : descriptor.Binding) {hidden : Option request.Address}
+    (real : ∀ a, hidden = some a → Real a) : ∃ out, (match hidden with
+      | none => Result.ok none
+      | some absent => do
+        let a ← request.target_address b absent
+        Result.ok (some a)) = .ok out ∧ AbsentTarget b hidden out ∧ ∀ a, out = some a → Real a := by
+  cases hidden with
+  | none => exact ⟨none,rfl,rfl,nofun⟩
+  | some absent =>
+    obtain ⟨a,run,law,good⟩ := target_address_exact b absent (real absent rfl)
+    exact ⟨some a,by simp [run],⟨a,rfl,law⟩,fun x e => Option.some.inj e ▸ good⟩
 
 theorem bind_one_exact (m : request.Message) (b : descriptor.Binding) (p : descriptor.Permission)
     (s : Str) (aliases : alias.Aliases) (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
     (capacity : b.wildcard_variables.val.length + 256 < UScalarTy.Usize.size) :
     ∃ check, request.bind_one m b p s aliases = .ok check ∧
-      Made b p s.bytes.val aliases check ∧ Real check.address := by
+      Made b p s.bytes.val aliases check ∧ Real check.address ∧ ∀ a, check.hidden = some a → Real a := by
   obtain ⟨named,resolve,nameLaw,real⟩ := resolve_name_exact b s aliases valid targets capacity
-  obtain ⟨address,target,targetLaw,addressReal⟩ := target_address_exact b named.address real
+  obtain ⟨address,target,targetLaw,addressReal⟩ := target_address_exact b named.address real.1
+  obtain ⟨hidden,turn,hiddenLaw,hiddenReal⟩ := absent_target_exact b real.2
   have pclone : descriptor.Permission.Insts.CoreCloneClone.clone p = .ok p := by
     cases p with
     | mk key ty operation access grantOnly => cases access <;> rfl
   have tclone : descriptor.Target.Insts.CoreCloneClone.clone b.target = .ok b.target := by
     cases b.target <;> rfl
-  exact ⟨⟨p,b.target,p.key,s,named.indirect,address⟩,
-    by simp [request.bind_one,resolve,target,pclone,tclone,alloc.string.String.clone],
-    ⟨rfl,rfl,rfl,rfl,named,nameLaw,rfl,targetLaw⟩,addressReal⟩
+  exact ⟨⟨p,b.target,p.key,s,named.indirect,address,hidden⟩,by
+      simp only [request.bind_one,resolve,target,bind_ok]
+      cases h : named.hidden with
+      | none =>
+        rw [h] at turn
+        cases turn
+        simp [pclone,tclone,alloc.string.String.clone]
+      | some absent =>
+        obtain ⟨a,run,_⟩ := target_address_exact b absent (real.2 absent h)
+        rw [h] at turn
+        simp only [run,bind_ok] at turn ⊢
+        cases turn
+        simp [pclone,tclone,alloc.string.String.clone],
+    ⟨rfl,rfl,rfl,rfl,named,nameLaw,rfl,targetLaw,hiddenLaw⟩,addressReal,hiddenReal⟩
+
+theorem AbsentTarget.unique {b h x y} (hx : AbsentTarget b h x) (hy : AbsentTarget b h y) : x = y := by
+  cases h with
+  | none => exact hx.trans hy.symm
+  | some a =>
+    obtain ⟨_,rfl,p⟩ := hx
+    obtain ⟨_,rfl,q⟩ := hy
+    rw [p.unique q]
 
 theorem Made.unique {b perm spelling aliases x y}
     (hx : Made b perm spelling aliases x) (hy : Made b perm spelling aliases y) : x = y := by
-  obtain ⟨permX,targetX,keyX,bytesX,nx,nameX,flagX,addressX⟩ := hx
-  obtain ⟨permY,targetY,keyY,bytesY,ny,nameY,flagY,addressY⟩ := hy
+  obtain ⟨permX,targetX,keyX,bytesX,nx,nameX,flagX,addressX,hiddenX⟩ := hx
+  obtain ⟨permY,targetY,keyY,bytesY,ny,nameY,flagY,addressY,hiddenY⟩ := hy
   obtain rfl := nameX.unique nameY
   have supplied : x.supplied = y.supplied := NameParse.str_ext (bytesX.trans bytesY.symm)
   have addr := addressX.unique addressY
+  have hidden := hiddenX.unique hiddenY
   have permEq := permX.trans permY.symm
   have targetEq := targetX.trans targetY.symm
   have keyEq := keyX.trans keyY.symm
   have flagEq := flagX.trans flagY.symm
-  cases x; cases y; cases permEq; cases targetEq; cases keyEq; cases supplied; cases addr; cases flagEq; rfl
+  cases x; cases y; cases permEq; cases targetEq; cases keyEq; cases supplied; cases addr; cases hidden; cases flagEq; rfl
 
 theorem bind_one_iff (m : request.Message) (b : descriptor.Binding) (p : descriptor.Permission)
     (s : Str) (aliases : alias.Aliases) (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)
@@ -242,33 +364,47 @@ private def verified : alias.Aliases :=
 private def oneOpenId : domain.Pattern :=
   ⟨⟨[.Literal collection,.Id firstId,.Literal childCollection,.Literal secondId],by decide⟩⟩
 
+private def knownParent : domain.Pattern :=
+  ⟨⟨[.Literal collection,.Literal firstId,.Literal childCollection,.Id secondId],by decide⟩⟩
+
 private theorem two_advisory_gaps :
     request.resolve_name binding suppliedChild.path advice =
-      .ok ⟨.Missing binding.patterns,true⟩ := rfl
+      .ok ⟨.Missing binding.patterns,none,true⟩ := rfl
 
-private theorem verified_stops_at_first_miss :
+-- Each miss leaves its own ID open, so the second one is not taken as known.
+private theorem verified_misses_stay_open :
     request.resolve_name binding suppliedChild.path verified =
-      .ok ⟨.Missing ⟨[oneOpenId],by decide⟩,true⟩ := rfl
+      .ok ⟨.Missing binding.patterns,none,true⟩ := rfl
+
+-- An ID that no lookup was made for stays as written.
+private theorem verified_miss_keeps_the_rest :
+    request.resolve_name binding suppliedChild.path (.Verified ⟨[.Missing suppliedParent],by decide⟩) =
+      .ok ⟨.Missing ⟨[oneOpenId],by decide⟩,none,true⟩ := rfl
+
+-- A target that the caller may not see is kept beside the range the name could stand for.
+private theorem hidden_target_keeps_both :
+    request.resolve_name binding suppliedChild.path (.Verified ⟨[.Resolved suppliedChild suppliedChild .Hidden],by decide⟩) =
+      .ok ⟨.Concrete suppliedChild,some (.Missing ⟨[knownParent],by decide⟩),true⟩ := rfl
 
 private theorem advisory_preserves_declared_wildcard :
     request.resolve_name { binding with wildcard_variables := ⟨[secondId],by decide⟩ }
       (Str.ofBytes [97,47,120,47,98,47,45]) advice =
-      .ok ⟨.Missing binding.patterns,true⟩ := rfl
+      .ok ⟨.Missing binding.patterns,none,true⟩ := rfl
 
 private theorem malformed_address :
     request.resolve_name binding (Str.ofBytes [97,47,37,47,98,47,121]) advice =
-      .ok ⟨.Unbound,false⟩ := rfl
+      .ok ⟨.Unbound,none,false⟩ := rfl
 
 private def misplaced : name.Name :=
   ⟨Str.ofBytes [98,47,120],⟨[childCollection,firstId],by decide⟩⟩
 
 private theorem verified_fallback :
     request.resolve_name binding misplaced.path (.Verified ⟨[.Missing misplaced],by decide⟩) =
-      .ok ⟨.Missing binding.patterns,true⟩ := rfl
+      .ok ⟨.Missing binding.patterns,none,true⟩ := rfl
 
 private theorem advisory_outside_binding :
     request.resolve_name binding misplaced.path (.Advisory ⟨[.InPlace misplaced],by decide⟩) =
-      .ok ⟨.Unknown,true⟩ := rfl
+      .ok ⟨.Unknown,none,true⟩ := rfl
 
 private theorem concrete_parent_projection :
     request.target_address { binding with target := .ParentOf pathField } (.Concrete suppliedChild) =
@@ -284,11 +420,11 @@ private theorem advisory_rewrite_input :
 
 private theorem advisory_root_rewrite :
     request.resolve_name rootParent firstId (.Advisory ⟨[.Resolved oneComponent RootName],by decide⟩) =
-      .ok ⟨.Concrete RootName,true⟩ := rfl
+      .ok ⟨.Concrete RootName,none,true⟩ := rfl
 
 private theorem root_binding_without_rewrite :
     request.resolve_name rootParent firstId (.Advisory ⟨[],by decide⟩) =
-      .ok ⟨.Unbound,false⟩ := rfl
+      .ok ⟨.Unbound,none,false⟩ := rfl
 
 #reduce request.resolve_name binding misplaced.path (.Advisory ⟨[.InPlace misplaced],by decide⟩)
 

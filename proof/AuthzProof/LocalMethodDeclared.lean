@@ -137,7 +137,7 @@ theorem with_message_gives {α : Type} {s : Schema} [NameTables.Indexed s] {x : 
 
 structure DeclaredRules where
   requirement : Message → ReqRule
-  shape : Ans (Std.Usize × descriptor.Standard) → Prop
+  standard : Prop
   filter : Str → descriptor.Requirement → Ans descriptor.Permission → Prop
   attach : Message → Message → descriptor.Method → Ans descriptor.Method → Prop
   wildcards : descriptor.Method → Vec Str → Prop
@@ -165,17 +165,25 @@ def AttachDeclared (rules : DeclaredRules) (input output : Message)
             (Refuse .InvalidMethodShape) (EndDeclared rules free m batch) o)
           (EndDeclared rules free m batch)) o
 
+/-- A method with a per-item requirement names its items: it is a batch, not
+    a read of a collection. -/
+def NamesItems (rs : Vec descriptor.Requirement) : Prop := ∃ r ∈ rs.val, r.binding.per_item = true
+
+theorem names_items (rs : Vec descriptor.Requirement) :
+    ∃ b, descriptor.register.names_items rs = .ok b ∧ (b = true ↔ NamesItems rs) :=
+  Scan.any descriptor.register.names_items_loop.body (fun r => r.binding.per_item = true) rfl
+    (fun r _ => by cases h : r.binding.per_item <;> simp [descriptor.register.names_items_loop.body,h]) rs.val
+
+/-- §4.2 rule 7. An empty filter is the field's default and declares none. -/
 def FilterDeclared (rules : DeclaredRules) (rpc : descriptor.schema.Rpc) (path : Str)
     (input output : Message) (opts : Record) (free : Bool) (rs : Vec descriptor.Requirement) :=
-  Pick (Has opts (tag 4))
-    (fun o => ∃ shape, rules.shape shape ∧
-      (match shape with
-       | .Ok _ => Refuse .InvalidMethodShape
-       | .Err _ => fun o => ∃ first, rs.val[0]? = some first ∧
-          Then (Record.StringMeaning opts (tag 4)) (fun filter =>
-            Then (rules.filter filter first) fun perm =>
-              AttachDeclared rules input output opts free (BaseDeclared rpc path rs (some perm))) o) o)
+  Then (Record.StringMeaning opts (tag 4)) fun filter =>
+  Pick (filter.bytes.val = [])
     (AttachDeclared rules input output opts free (BaseDeclared rpc path rs none))
+    (Pick (rules.standard ∨ NamesItems rs) (Refuse .InvalidMethodShape) fun o =>
+      ∃ first, rs.val[0]? = some first ∧
+        Then (rules.filter filter first) (fun perm =>
+          AttachDeclared rules input output opts free (BaseDeclared rpc path rs (some perm))) o)
 
 def DeclaredMethod (rules : DeclaredRules) (s : Schema) (rpc : descriptor.schema.Rpc) (path : Str)
     (opts : Record) (free : Bool) :=
@@ -207,7 +215,7 @@ structure DeclaredLaws (rules : DeclaredRules) (s : Schema) (svc : descriptor.sc
   read : ∀ input ∈ s.messages.val, ∀ r, Fit r →
     Gives Eq (descriptor.register.Schema.read_requirement s input r available logical)
       (rules.requirement input r)
-  shape : Gives Eq (descriptor.register.read_shape rpc own) rules.shape
+  standard : ∃ b, descriptor.register.names_standard rpc.name own = .ok b ∧ (b = true ↔ rules.standard)
   filter : ∀ i ∈ s.messages.val, ∀ rs, DeclaredRequirements rules i opts rs →
     ∀ x first, Record.StringMeaning opts (tag 4) (.Ok x) → rs.val[0]? = some first →
     Gives Eq (descriptor.register.read_item_filter x first available logical)
@@ -251,26 +259,23 @@ theorem declared_method_gives {rules : DeclaredRules} {s : Schema} [NameTables.I
   intro uncond
   have valid : DeclaredRequirements rules input opts rs := ⟨records, kids, nonempty, hr, uncond⟩
   unfold FilterDeclared
-  obtain ⟨_, has, flag⟩ := Record.has_total opts (tag 4)
-  refine known has (pick_iff flag ?_ ?_)
-  case' refine_1 =>
-    intro _
-    refine bind_fact laws.shape ?_
-    intro shape _
-    cases shape
-    case Ok => exact ret rfl
-    case' Err =>
-      have len := requirements_length hr
-      have pos : 0 < rs.val.length := by rw [len]; exact List.length_pos_iff.mpr nonempty
-      have idx : rs.val[(⟨0, by decide⟩ : Std.Usize).val]? = some rs.val[0] :=
-        List.getElem?_eq_getElem pos
-      conv => arg 3; simp only [List.getElem?_eq_getElem pos, Option.some.injEq, exists_eq_left']
-      refine known (index_known idx) (tries (string_gives _ _) (fun x hx => ?_) (fun _ => ⟨_, rfl, rfl⟩))
-      refine tries (laws.filter input hi rs valid x rs.val[0] hx idx) (fun perm _ => ?_) (fun _ => ⟨_, rfl, rfl⟩)
-      unfold AttachDeclared
-      refine tries_state (laws.attach input hi output ho rs (some perm) valid)
-        (fun m hm => ?_) (fun _ _ => ⟨_, rfl, rfl⟩)
+  refine tries (string_gives _ _) (fun x hx => ?_) (fun _ => ⟨_, rfl, rfl⟩)
+  refine known (textIsEmpty x) (pick_known ?_ ?_)
   case' refine_2 =>
+    intro _
+    rw [pick_or]
+    refine known rfl (pick_test laws.standard (fun _ => ret rfl) (fun _ => ?_))
+    refine pick_test (names_items rs) (fun _ => ret rfl) (fun _ => ?_)
+    have len := requirements_length hr
+    have pos : 0 < rs.val.length := by rw [len]; exact List.length_pos_iff.mpr nonempty
+    have idx : rs.val[(⟨0, by decide⟩ : Std.Usize).val]? = some rs.val[0] :=
+      List.getElem?_eq_getElem pos
+    conv => arg 3; simp only [List.getElem?_eq_getElem pos, Option.some.injEq, exists_eq_left']
+    refine known (index_known idx) (tries (laws.filter input hi rs valid x rs.val[0] hx idx) (fun perm _ => ?_) (fun _ => ⟨_, rfl, rfl⟩))
+    unfold AttachDeclared
+    refine tries_state (laws.attach input hi output ho rs (some perm) valid)
+      (fun m hm => ?_) (fun _ _ => ⟨_, rfl, rfl⟩)
+  case' refine_1 =>
     intro _
     unfold AttachDeclared
     refine tries_state (laws.attach input hi output ho rs none valid)

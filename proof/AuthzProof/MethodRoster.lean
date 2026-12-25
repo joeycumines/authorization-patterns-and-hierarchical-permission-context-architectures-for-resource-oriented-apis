@@ -1,6 +1,7 @@
 module
 public import AuthzProof.ImportCompleteness
 public import AuthzProof.ResolveImports
+public import AuthzProof.ImportResources
 
 /-! §4.2, service-wide registration. The fallback for a package without a
     service name requires a real handler. An empty service or a service
@@ -52,12 +53,14 @@ theorem pure_handler (ms : MethodList) :
   exact ⟨b,run,by simpa [Pure] using h⟩
 
 /-- The reader contracts are per descriptor. Imports use the combined
-roster, whereas explicit local shape detection uses the local package. -/
+roster and what the RPC's own package adds to it, whereas explicit local
+shape detection uses the local package. -/
 abbrev ReaderFamily := Schema → Vec Resource → Option Str → Readers
 
 def ReadImportsWith (family : ReaderFamily) (p : Selection) (own available : Vec Resource) : ExplicitRule :=
-  fun svc rpc path opts free => DeclaredMethod
-    ((family p.schema available p.logical).explicit svc rpc own) p.schema rpc path opts free
+  fun svc rpc path opts free => Within p.schema svc.file fun f =>
+    Then (ImportResources p.schema f.package rpc own) fun rs => DeclaredMethod
+      ((family p.schema available p.logical).explicit svc rpc rs) p.schema rpc path opts free
 
 def Served (p : Selection) (methods : MethodList) : Ans MethodList → Prop :=
   Pick (p.logical = none) (Pick (Pure methods.val) (Ok methods) (Refuse .InvalidServiceName))

@@ -20,23 +20,36 @@ theorem count_cons (x : request.Item) (xs : List request.Item) :
 structure Slotted (a : server.Authority) (n cost : Nat) (p : Pending) : Prop where
   queue : Queue a n cost p.tasks
   statuses : p.statuses.val.length = n
-  order : p.failed_at.val.length = n
+  order : p.verdicts.val.length = n
   effects : p.effects.val.length = n
-  alerts : p.alerts.val.length + 1 < UScalarTy.Usize.size
+  alerts : p.alerts.val.length ≤ AlertMax
   parents : KnownParents p.parents
 
 theorem Slotted.more {a n v w p} (h : Slotted a n v p) (le : v ≤ w) : Slotted a n w p :=
   { h with queue := h.queue.more (Nat.le_refl _) le }
 
+theorem Slotted.placed {a n v p} {i : Std.Usize} (h : Slotted a n v p) (lt : i.val < n) : Placed p (some i) :=
+  ⟨by simpa [InSlot,h.order] using lt,by simpa [InSlot,h.statuses] using lt⟩
+
 theorem Slotted.enqueued {a n v w p q} (h : Slotted a n v p) (add : Enqueued a n w p q) :
     Slotted a n w q := by
-  rw [add.2]
-  exact ⟨add.1,h.statuses,h.order,h.effects,h.alerts,h.parents⟩
+  obtain ⟨queue,judged⟩ := add
+  have same := judged.same
+  exact ⟨queue,judged.statuses.trans h.statuses,judged.verdicts.trans h.order,by rw [same];exact h.effects,
+    by rw [same];exact h.alerts,by rw [same];exact h.parents⟩
 
-theorem Slotted.framed {a n v p} (h : Slotted a n v p) (nonempty : 0 < n) : Framed p := by
+theorem Slotted.held {a n v w p q} (h : Slotted a n v p) (add : Held a n w p q) :
+    Slotted a n w q := by
+  obtain ⟨queue,count,same⟩ := add
+  have effects := count.trans h.effects
+  rw [same]
+  exact ⟨queue,h.statuses,h.order,effects,h.alerts,h.parents⟩
+
+theorem Slotted.framed {a n v p} (h : Slotted a n v p) (nonempty : 0 < n) (small : v ≤ TaskMax) : Framed p := by
   refine ⟨⟨h.order.trans h.statuses.symm,.inr (h.effects.trans h.statuses.symm),?_⟩,
-    fun eq => (Nat.ne_of_gt nonempty (h.effects.symm.trans eq)).elim,h.alerts,h.parents⟩
-  rw [h.statuses];exact fun t mem => (h.queue.all t mem).valid
+    fun eq => (Nat.ne_of_gt nonempty (h.effects.symm.trans eq)).elim,?_,h.parents⟩
+  · rw [h.statuses];exact fun t mem => (h.queue.all t mem).valid
+  · have := h.queue.size; have := h.alerts; have := call_room; omega
 
 def Review : Option server.Status → Prop
   | none => True
@@ -50,17 +63,21 @@ theorem review (st : Option server.Status) : Tests (server.flow.needs_screening 
     simp only [Handler.status_reason,bind_ok]
     cases Handler.reason s.failure <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
 
-def MarkFirst (p : Pending) (i : Std.Usize) (e : server.Status) :=
-  {p with statuses := p.statuses.set i (some e),failed_at := p.failed_at.set i ⟨0,by decide⟩}
+def MarkItem (p : Pending) (i : Std.Usize) (e : server.Status) :=
+  {p with statuses := p.statuses.set i (some e)}
+
+theorem Slotted.mark {a n cost p} (h : Slotted a n cost p) (i : Std.Usize) (e : server.Status) :
+    Slotted a n cost (MarkItem p i e) :=
+  ⟨h.queue,by simpa [MarkItem] using h.statuses,h.order,h.effects,h.alerts,h.parents⟩
 
 def ScheduleItem (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (i : Std.Usize) (it : request.Item) (p : Pending) (out : Sum Pending Decisions) :=
   ∃ status, p.statuses.val[i.val]? = some status ∧
     Pick (Review status)
-      (fun result => ∃ u, Scheduled s a m it.checks (some i) p u ∧
+      (fun result => ∃ u, Scheduled s a m it.address it.checks (some i) p u ∧
         match u.1 with
         | .Ok _ => result = .inl u.2
-        | .Err e => result = if u.2.partial then .inl (MarkFirst u.2 i e) else .inr (false,u.2))
+        | .Err e => result = if u.2.partial then .inl (MarkItem u.2 i e) else .inr (false,u.2))
       (· = .inl p) out
 
 def ScheduleItems (s : server.Server) (a : server.Authority) (m : descriptor.Method)
@@ -69,7 +86,7 @@ def ScheduleItems (s : server.Server) (a : server.Authority) (m : descriptor.Met
 
 theorem ScheduleItem.keeps {s a m i it p result n cost}
     (step : ScheduleItem s a m i it p result) (prior : Slotted a n cost p) (lt : i.val < n) :
-    Slotted a n (cost+it.checks.val.length) (Sum.elim id Prod.snd result) := by
+    Slotted a n (cost+2*it.checks.val.length) (Sum.elim id Prod.snd result) := by
   obtain ⟨_,_,⟨_,⟨r,q⟩,h,same⟩ | ⟨_,rfl⟩⟩ := step
   · have post := prior.enqueued (h.keeps prior.queue (by simpa [InSlot] using lt))
     cases r with
@@ -77,8 +94,7 @@ theorem ScheduleItem.keeps {s a m i it p result n cost}
     | Err e =>
       simp only at same
       split at same <;> cases same
-      · exact ⟨post.queue,by simpa [MarkFirst] using post.statuses,by simpa [MarkFirst] using post.order,
-          post.effects,post.alerts,post.parents⟩
+      · exact post.mark _ _
       exact post
   exact prior.more (Nat.le_add_right ..)
 
@@ -87,7 +103,7 @@ theorem schedule_item (s : server.Server) (a : server.Authority) (m : descriptor
     {i j : Std.Usize} {it} (atItem : plan.items.val[i.val]? = some it)
     (inc : j.val = i.val+1) (inputs : ∀ c ∈ it.checks.val, CheckInput c)
     (rules : a.rules.val.length ≤ Storage.userEnd)
-    (room : cost + it.checks.val.length < UScalarTy.Usize.size) :
+    (room : cost + 2*it.checks.val.length < UScalarTy.Usize.size) :
     Gives (PassView Prod.mk (id : Decisions → Decisions) j)
       (Pending.schedule_items_loop.body s a m plan p i) (ScheduleItem s a m i it p) := by
   obtain ⟨lt,element⟩ := List.getElem?_eq_some_iff.mp atItem
@@ -99,7 +115,7 @@ theorem schedule_item (s : server.Server) (a : server.Authority) (m : descriptor
     alloc.vec.Vec.deref_eq,run,bind_ok,advance_known i j inc,List.getElem?_eq_getElem valid,
     Option.some.injEq,exists_eq_left']
   refine pick_iff meaning (fun _ => ?_) (fun _ => ret .more)
-  refine bind_fact (schedule_checks s a m _ _ _ inputs prior.queue
+  refine bind_fact (schedule_checks s a m _ _ _ _ inputs (prior.placed lt) prior.queue
     (by simpa [InSlot] using lt) room rules) ?_
   rintro ⟨r,q⟩ done
   cases r with
@@ -110,23 +126,22 @@ theorem schedule_item (s : server.Server) (a : server.Authority) (m : descriptor
     | false => exact ret .stop
     | true =>
       have left : i.val < q.statuses.val.length := by rw [sl.statuses];exact lt
-      have right : i.val < q.failed_at.val.length := by rw [sl.order];exact lt
       simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,
-        Slice.index_mut_usize_of_lt _ _ left,Slice.index_mut_usize_of_lt _ _ right,bind_ok,
-        mode,MarkFirst,ite_true]
+        Slice.index_mut_usize_of_lt _ _ left,bind_ok,
+        mode,MarkItem,ite_true]
       exact ret .more
 
 theorem schedule_items (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) {p cost} (start : Slotted a plan.items.val.length cost p)
     (inputs : ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, CheckInput c)
     (rules : a.rules.val.length ≤ Storage.userEnd)
-    (room : cost + CheckCount plan.items.val < UScalarTy.Usize.size) :
+    (room : cost + 2*CheckCount plan.items.val < UScalarTy.Usize.size) :
     Gives Eq (Pending.schedule_items p s a m plan) (ScheduleItems s a m plan p) ∧
       ∀ r, ScheduleItems s a m plan p r →
-        Slotted a plan.items.val.length (cost + CheckCount plan.items.val) r.2 := by
+        Slotted a plan.items.val.length (cost + 2*CheckCount plan.items.val) r.2 := by
   let n := plan.items.val.length
-  let total := cost + CheckCount plan.items.val
-  let inv := fun (_ : Nat) xs w => ∃ k, k + CheckCount xs ≤ total ∧ Slotted a n k w
+  let total := cost + 2*CheckCount plan.items.val
+  let inv := fun (_ : Nat) xs w => ∃ k, k + 2*CheckCount xs ≤ total ∧ Slotted a n k w
   let body := fun x : Pending × Std.Usize => Pending.schedule_items_loop.body s a m plan x.1 x.2
   suffices law : PassLaw plan.items Prod.mk id body (ScheduleItem s a m) (fun q => (· = (true,q)))
       inv (fun r => Slotted a n total r.2) by
@@ -144,7 +159,7 @@ theorem schedule_items (s : server.Server) (a : server.Authority) (m : descripto
   have lt := (List.getElem?_eq_some_iff.mp atX).1
   change total < _ at room
   exact ⟨schedule_item s a m plan prior atX inc (inputs _ (List.mem_of_getElem? atX)) rules (by omega),
-    fun t h => ⟨k+x.checks.val.length,by omega,h.keeps prior lt⟩,
+    fun t h => ⟨k+2*x.checks.val.length,by omega,h.keeps prior lt⟩,
     fun r h => (h.keeps prior lt).more (by omega)⟩
 
 #print axioms schedule_items

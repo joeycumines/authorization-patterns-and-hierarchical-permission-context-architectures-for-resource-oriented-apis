@@ -600,7 +600,7 @@ def HoistedMaskOf (m : request.Message) (d : descriptor.Method) (out : Option (a
       | some f => MaskFromFieldOf m f o)
     (· = none) out
 
-private theorem hoisted_mask_unique {m d a b}
+theorem hoisted_mask_unique {m d a b}
     (h : HoistedMaskOf m d a) (j : HoistedMaskOf m d b) : a = b := by
   unfold HoistedMaskOf at h j
   by_cases hc : IsHoisted d (pb%"update_mask").bytes.val
@@ -790,22 +790,23 @@ theorem item_child_allow_missing_exact (m : request.Message) (sound : Sound m) (
 
 /-! ## `writer_masks` and `writer_upsert` -/
 
-def WriterMasksOf (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (i : Std.Usize)
+/-- The mask a write has of its own. A batch's shared mask is read once,
+    beside the selections (`HoistedMaskOf`). -/
+def WriterMasksOf (m : request.Message) (w : descriptor.Writer) (i : Std.Usize)
     (out : alloc.vec.Vec (alloc.vec.Vec Str)) : Prop :=
-  ∃ own hoisted,
+  ∃ own,
     (if w.binding.per_item then
       ∃ c, WriterContainerOf w.body c ∧ ItemChildMaskOf m c i own
     else
       match m.rows.val[0]?.bind (fun r => named r (pb%"update_mask").bytes.val) with
       | none => own = none
       | some fld => MaskFromFieldOf m fld own) ∧
-    HoistedMaskOf m d hoisted ∧
-    out.val = own.toList ++ hoisted.toList
+    out.val = own.toList
 
-private theorem writer_masks_unique {m d w i a b}
-    (h : WriterMasksOf m d w i a) (j : WriterMasksOf m d w i b) : a = b := by
-  obtain ⟨oa, ha1, hown_a, hho_a, eqa⟩ := h
-  obtain ⟨ob, hb1, hown_b, hho_b, eqb⟩ := j
+private theorem writer_masks_unique {m w i a b}
+    (h : WriterMasksOf m w i a) (j : WriterMasksOf m w i b) : a = b := by
+  obtain ⟨oa, hown_a, eqa⟩ := h
+  obtain ⟨ob, hown_b, eqb⟩ := j
   have hoa : oa = ob := by
     by_cases hp : w.binding.per_item = true
     · rw [ite_eq_left hp] at hown_a hown_b
@@ -818,14 +819,13 @@ private theorem writer_masks_unique {m d w i a b}
       | none => rw [hf] at hown_a hown_b; exact hown_a.trans hown_b.symm
       | some fld => rw [hf] at hown_a hown_b; exact MaskFromFieldOf.unique hown_a hown_b
   cases hoa
-  cases hoisted_mask_unique hho_a hho_b
   exact Slice.val_inj (eqa.trans eqb.symm)
 
-theorem writer_masks_exact (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (i : Std.Usize)
+theorem writer_masks_exact (m : request.Message) (w : descriptor.Writer) (i : Std.Usize)
     (sound : Sound m)
     (bodyValid : Utf8Valid w.body.bytes.val)
     (bodyRoom : w.body.bytes.val.length + 10 < UScalarTy.Usize.size) :
-    Gives Eq (request.writer_masks m d w i) (WriterMasksOf m d w i) := by
+    Gives Eq (request.writer_masks m w i) (WriterMasksOf m w i) := by
   refine of_total ?_ (fun _ _ => writer_masks_unique)
   unfold request.writer_masks
   have finish : ∀ (own : Option (alloc.vec.Vec Str)),
@@ -837,40 +837,15 @@ theorem writer_masks_exact (m : request.Message) (d : descriptor.Method) (w : de
         | some fld => MaskFromFieldOf m fld own) →
       ∃ out, (do
         match own with
-        | none =>
-          let o ← request.hoisted_mask m d
-          match o with
-          | none => Result.ok (alloc.vec.Vec.new (alloc.vec.Vec alloc.string.String))
-          | some mask => alloc.vec.Vec.push (alloc.vec.Vec.new (alloc.vec.Vec alloc.string.String)) mask
-        | some ownMask =>
-          let masks1 ← alloc.vec.Vec.push (alloc.vec.Vec.new (alloc.vec.Vec alloc.string.String)) ownMask
-          let o ← request.hoisted_mask m d
-          match o with
-          | none => Result.ok masks1
-          | some mask => alloc.vec.Vec.push masks1 mask) = .ok out ∧
-      WriterMasksOf m d w i out := by
+        | none => Result.ok (alloc.vec.Vec.new (alloc.vec.Vec alloc.string.String))
+        | some mask => alloc.vec.Vec.push (alloc.vec.Vec.new (alloc.vec.Vec alloc.string.String)) mask) = .ok out ∧
+      WriterMasksOf m w i out := by
     intro own hown
-    obtain ⟨hoisted, _, hho_run, rfl, hho_law⟩ := hoisted_mask_exact m d sound
-    have hho := (hho_law hoisted).mpr rfl
     cases own with
-    | none =>
-      dsimp only
-      rw [hho_run, bind_ok]
-      cases hoisted with
-      | none => exact ⟨alloc.vec.Vec.new _, rfl, none, none, hown, hho, rfl⟩
-      | some mask =>
-        obtain ⟨out, hpush, hout⟩ := Triple.total (Triple.push_spec (alloc.vec.Vec.new _) mask) (by decide)
-        exact ⟨out, hpush, none, some mask, hown, hho, by simpa using hout⟩
-    | some ownMask =>
-      obtain ⟨masks1, hp1, hm1⟩ := Triple.total (Triple.push_spec (alloc.vec.Vec.new _) ownMask) (by decide)
-      dsimp only
-      rw [hp1, bind_ok, hho_run, bind_ok]
-      cases hoisted with
-      | none => exact ⟨masks1, rfl, some ownMask, none, hown, hho, by simpa using hm1⟩
-      | some mask =>
-        have hlen : masks1.val.length = 1 := by simp [hm1]
-        obtain ⟨out, hp2, hout⟩ := Triple.total (Triple.push_spec masks1 mask) (by omega)
-        exact ⟨out, hp2, some ownMask, some mask, hown, hho, by simp [hout, hm1]⟩
+    | none => exact ⟨alloc.vec.Vec.new _, rfl, none, hown, rfl⟩
+    | some mask =>
+      obtain ⟨out, hpush, hout⟩ := Triple.total (Triple.push_spec (alloc.vec.Vec.new _) mask) (by decide)
+      exact ⟨out, hpush, some mask, hown, by simpa using hout⟩
   by_cases hp : w.binding.per_item = true
   · obtain ⟨c, _, hc_run, rfl, hc_law⟩ := writer_container_exact w.body
     have hc := (hc_law c).mpr rfl
@@ -928,34 +903,28 @@ theorem writer_masks_exact (m : request.Message) (d : descriptor.Method) (w : de
       | none => exact hout_run
       | some _ => exact hout_run
 
-theorem writer_masks_short {m d w i masks} (sound : Sound m) (h : WriterMasksOf m d w i masks) :
+theorem writer_masks_short {m w i masks} (sound : Sound m) (h : WriterMasksOf m w i masks) :
     ∀ mask ∈ masks.val, GuardsTotal.Short mask.val := by
-  obtain ⟨own, hoisted, hown, hho, eq⟩ := h
+  obtain ⟨own, hown, eq⟩ := h
   intro mask hm
   rw [eq] at hm
-  rcases List.mem_append.mp hm with h1 | h2
-  · cases own with
-    | none => cases h1
-    | some p =>
-      cases List.mem_singleton.mp h1
-      by_cases hp : w.binding.per_item = true
-      · rw [ite_eq_left hp] at hown
-        obtain ⟨_, _, hic⟩ := hown
-        exact item_child_mask_short sound hic
-      · rw [ite_eq_right hp] at hown
-        cases at0 : m.rows.val[0]? with
-        | none => simp [at0] at hown
-        | some row =>
-          cases hf : named row (pb%"update_mask").bytes.val with
-          | none => simp [at0, hf] at hown
-          | some fld =>
-            simp only [at0, hf, Option.bind_some] at hown
-            exact mask_from_field_short sound (sound.get_root at0 hf) hown
-  · cases hoisted with
-    | none => cases h2
-    | some p =>
-      cases List.mem_singleton.mp h2
-      exact hoisted_mask_short sound hho
+  cases own with
+  | none => cases hm
+  | some p =>
+    cases List.mem_singleton.mp hm
+    by_cases hp : w.binding.per_item = true
+    · rw [ite_eq_left hp] at hown
+      obtain ⟨_, _, hic⟩ := hown
+      exact item_child_mask_short sound hic
+    · rw [ite_eq_right hp] at hown
+      cases at0 : m.rows.val[0]? with
+      | none => simp [at0] at hown
+      | some row =>
+        cases hf : named row (pb%"update_mask").bytes.val with
+        | none => simp [at0, hf] at hown
+        | some fld =>
+          simp only [at0, hf, Option.bind_some] at hown
+          exact mask_from_field_short sound (sound.get_root at0 hf) hown
 
 def WriterUpsertOf (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (i : Std.Usize) : Prop :=
   (if w.binding.per_item then
@@ -1878,7 +1847,7 @@ def WriterSelectionOf (m : request.Message) (d : descriptor.Method) (w : descrip
       | none => pop.val = []
       | some row => PopulatedOf m w row pop) ∧
     s.populated = some pop ∧
-    WriterMasksOf m d w i s.masks ∧
+    WriterMasksOf m w i s.masks ∧
     (s.upsert = true ↔ WriterUpsertOf m d w i)
 
 theorem WriterSelectionOf.unique {m d w i a b}
@@ -1930,7 +1899,7 @@ theorem writer_selection_exact (m : request.Message) (d : descriptor.Method) (w 
         (collect_populated_exact m row w sound hro.under hnamed).1
       exact ⟨pop, hp_run, (hp_law pop).mpr rfl⟩
   obtain ⟨pop, hpop_run, hpop⟩ := hpop_runs
-  obtain ⟨masks, _, hm_run, rfl, hm_law⟩ := writer_masks_exact m d w i sound bodyValid (by omega)
+  obtain ⟨masks, _, hm_run, rfl, hm_law⟩ := writer_masks_exact m w i sound bodyValid (by omega)
   have hm := (hm_law masks).mpr rfl
   obtain ⟨up, _, hu_run, rfl, hu_law⟩ := writer_upsert_exact m d w i sound bodyValid (by omega)
   have hu := (hu_law up).mpr rfl

@@ -59,10 +59,7 @@ def NotAdditive (g : policy.Grant) :=
   g.effect = .Forbid ∨ g.predicate ≠ none ∨ g.may_error = true
 
 def DisclosureMode (g : policy.Grant) (direct : Bool) :=
-  Pick (direct = true ∧ NotAdditive g) (Reject .NotAdditive)
-    (match g.predicate with
-     | none => Accept ()
-     | some id => Pick (id.bytes.val = []) (Reject .InvalidPredicate) (Accept ()))
+  Pick (direct = true ∧ NotAdditive g) (Reject .NotAdditive) (Accept ())
 
 def Selectable (p : Policy) (c : descriptor.Catalog) (authoring : Bool) :
     policy.Selection → Checked Unit → Prop
@@ -113,7 +110,7 @@ theorem check_grant {c} (fit : Authoring.ServiceBound c) (p : Policy) (g : polic
     unfold DisclosureMode NotAdditive
     cases direct <;> cases b <;> cases pred : g.predicate <;> cases fallible : g.may_error <;>
       simp [run,← law,core.option.Option.is_some,pick_true trivial,pick_false (not_false : ¬ False)] <;>
-      first | exact ret rfl | exact known (textIsEmpty _) (SchemaRules.pick_known (fun _ => ret rfl) (fun _ => ret rfl))
+      exact ret rfl
 
 #print axioms check_grant
 end AuthzProof.Grants

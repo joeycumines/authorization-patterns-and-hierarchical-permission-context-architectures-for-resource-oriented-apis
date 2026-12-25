@@ -16,9 +16,9 @@ open Gives ProjectionAnswer ProjectionAnchors ProjectionContext ProjectionClaims
 open Grants Hierarchy PlanNames NameOrder Publication FromDescriptors Enforcement ServerHistory FreshnessComplete
 open ContextWire hiding Claimed Path Then Named
 
-/-- Permission keys are text with something in it. -/
+/-- Permission keys are text. -/
 def Speakable (catalog : descriptor.Catalog) : Prop :=
-  ∀ k ∈ catalog.keys.val, k.permission.key.bytes.val ≠ [] ∧ Utf8Valid k.permission.key.bytes.val
+  ∀ k ∈ catalog.keys.val, Utf8Valid k.permission.key.bytes.val
 
 theorem tag_sendable {catalog n t} (cn : Canonical n) (h : Tag catalog n t) : ScopeSendable t := by
   cases t with

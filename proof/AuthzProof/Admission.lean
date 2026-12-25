@@ -44,12 +44,8 @@ def Choice (c : descriptor.Catalog) (p : policy.document.Policy) (authoring : Bo
 def Additive (g : policy.Grant) : Prop :=
   g.effect = .Permit ∧ g.predicate = none ∧ g.may_error = false
 
-def PredicateOK (g : policy.Grant) : Prop :=
-  ∀ pred, g.predicate = some pred → pred.bytes.val ≠ []
-
 def Guardrail (g : policy.Grant) (direct : Bool) : Checked Unit → Prop :=
-  FollowedBy (Check (direct = true → Additive g) .NotAdditive)
-    (fun _ => Check (PredicateOK g) .InvalidPredicate)
+  Check (direct = true → Additive g) .NotAdditive
 
 def Grant (valid : policy.Ceiling → Prop) (c : descriptor.Catalog) (p : policy.document.Policy)
     (g : policy.Grant) (direct authoring : Bool) : Checked Unit → Prop :=
@@ -62,21 +58,19 @@ def Grant (valid : policy.Ceiling → Prop) (c : descriptor.Catalog) (p : policy
 theorem grant_ok {valid c p g direct authoring} :
     Grant valid c p g direct authoring (.Ok ()) ↔
       Site c g.scope ∧ ¬ Grants.AsWritten p c g.scope ∧ valid g.ceiling ∧ Choice c p authoring g.selection (.Ok ()) ∧
-      (direct = true → Additive g) ∧ PredicateOK g := by
+      (direct = true → Additive g) := by
   have singleton (P : Unit → Prop) : (∃ x, P x) ↔ P () :=
     ⟨by rintro ⟨⟨⟩, h⟩; exact h, fun h => ⟨(), h⟩⟩
   simp [Grant, Guardrail, Check, singleton]
 
 theorem additive_guard {valid c p g authoring} (h : Grant valid c p g true authoring (.Ok ())) :
-    Additive g := (grant_ok.mp h).2.2.2.2.1 rfl
+    Additive g := (grant_ok.mp h).2.2.2.2 rfl
 
 private theorem guardrail_total (g : policy.Grant) (direct : Bool) :
     ∃ r, Guardrail g direct r := by
   by_cases ok : direct = true → Additive g
-  · by_cases pred : PredicateOK g
-    · exact ⟨.Ok (), .inr ⟨(), ok, pred⟩⟩
-    · exact ⟨.Err .InvalidPredicate, .inr ⟨(), ok, pred, rfl⟩⟩
-  · exact ⟨.Err .NotAdditive, .inl ⟨_, ⟨ok, rfl⟩, rfl⟩⟩
+  · exact ⟨.Ok (), ok⟩
+  · exact ⟨.Err .NotAdditive, ok, rfl⟩
 
 private theorem guardrail_unique {g direct r s}
     (h : Guardrail g direct r) (k : Guardrail g direct s) : r = s := by
@@ -135,6 +129,6 @@ theorem check_grant {valid c} (limit : LimitLaw valid) (resource : ResourceLaw c
     cases direct <;> cases hp : g.predicate <;> cases he : g.effect <;>
       cases r <;>
       simp [core.option.Option.is_some,
-        Guardrail, Check, Additive, PredicateOK, he, hp, textIsEmpty] at h ⊢ <;> grind
+        Guardrail, Check, Additive, he, hp, textIsEmpty] at h ⊢ <;> grind
 
 end AuthzProof.Admission

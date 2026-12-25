@@ -50,10 +50,15 @@ def DestinationFits (p : Pending) (parent : name.Name) (id : Str) (ranges : Vec 
   row.revision = p.revision ∧ ParentSpelling row.name parent.path ∧
     (∃ range ∈ ranges.val, Hierarchy.Binds range row.name) ∧ ChosenID id row.name
 
+/-- §4.3: what the call may commit once its destination is free. A source is
+    moved there. A change to an independent target is stated beside the new
+    resource, so that neither is lost. A call that only creates writes it. -/
 def DestinationEffect (release : Release) (prior : server.Effect) (dest : name.Name)
     (out : server.Effect) : Prop :=
   (release = .Relocate ∧ ∃ source, (prior = .Write source ∨ prior = .Delete source) ∧ out = .Move source dest) ∨
-  (release ≠ .Relocate ∧ (∃ source, prior = .Write source) ∧ out = .Write dest)
+  (release = .Beside ∧ ∃ target, (prior = .Write target ∧ out = .WriteAndCreate target dest) ∨
+    (prior = .Delete target ∧ out = .DeleteAndCreate target dest)) ∨
+  (release ≠ .Relocate ∧ release ≠ .Beside ∧ (∃ parent, prior = .Write parent) ∧ out = .Write dest)
 
 def OptionEffect (release : Release) (prior : server.Effect) (dest : name.Name) : Option server.Effect → Prop
   | none => ∀ e, ¬ DestinationEffect release prior dest e
@@ -61,10 +66,8 @@ def OptionEffect (release : Release) (prior : server.Effect) (dest : name.Name) 
 
 theorem destination_effect_exact (release : Release) (prior : server.Effect) (dest : name.Name) :
     Gives Eq (destination_effect release prior dest) (OptionEffect release prior dest) := by
-  have compare : Release.Insts.CoreCmpPartialEqRelease.eq release .Relocate =
-      .ok (match release with | .Relocate => true | _ => false) := by cases release <;> rfl
   cases release <;> cases prior <;>
-    simp only [destination_effect, compare, bind_ok, Bool.false_eq_true, ite_false, ite_true, nameClone] <;>
+    simp only [destination_effect, bind_ok, nameClone] <;>
     refine (ret rfl).same (fun out => ?_) <;> cases out <;> simp [OptionEffect, DestinationEffect]
 
 def CollisionUpdate (p : Pending) (item : Option Std.Usize) (s : server.Status) (out : ApplyResult) : Prop :=

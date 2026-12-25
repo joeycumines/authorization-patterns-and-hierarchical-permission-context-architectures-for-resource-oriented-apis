@@ -138,7 +138,7 @@ private theorem root_canonical : Canonical PlanPlaces.RootName :=
 private theorem root_check_input {p : descriptor.Permission}
     (keyRoom : p.key.bytes.val.length ≤ Storage.userEnd) :
     Enforcement.CheckInput (RootCheck p) := by
-  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun⟩
+  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun, nofun⟩
   intro n eq
   cases eq
   exact root_canonical
@@ -147,17 +147,17 @@ private theorem unbound_check_input {p : descriptor.Permission} {t : descriptor.
     (keyRoom : p.key.bytes.val.length ≤ Storage.userEnd) :
     Enforcement.CheckInput
       ({ permission := p, target := t, reported := p.key, supplied := Str.ofBytes [],
-         indirect := false, address := .Unbound } : request.Check) := by
-  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun⟩
+         indirect := false, address := .Unbound, hidden := none } : request.Check) := by
+  refine ⟨.nil, Nat.zero_le _, keyRoom, ?_, nofun, nofun⟩
   intro n eq
   cases eq
 
 private theorem itemAddress_real_of_binds {b : descriptor.Binding} {p : descriptor.Permission}
     {text : Str} {aliases : alias.Aliases} {c : request.Check}
     (h : BindsName AddressRead b p text aliases c) : PlanAddress.Real c.address := by
-  obtain ⟨source, seen, addr, aimed, rfl⟩ := h
+  obtain ⟨source, seen, addr, aimed, _, _, rfl⟩ := h
   obtain ⟨found, _, meaning, valid⟩ :=
-    PlanAddress.target_address_exact b source.address (address_real seen)
+    PlanAddress.target_address_exact b source.address (address_real seen).1
   have eq : found = addr := PlanAddress.Targeted.unique meaning aimed
   exact eq ▸ valid
 
@@ -865,7 +865,7 @@ private theorem collect_requirement_loop_runs (m : request.Message) (d : descrip
 
 def UnboundCheck (r : descriptor.Requirement) : request.Check :=
   { permission := r.permission, target := r.binding.target, reported := r.permission.key,
-    supplied := Str.ofBytes [], indirect := false, address := .Unbound }
+    supplied := Str.ofBytes [], indirect := false, address := .Unbound, hidden := none }
 
 def CollectRequirementOf (m : request.Message) (d : descriptor.Method) (r : descriptor.Requirement)
     (aliases : alias.Aliases) (before after : ChecksAndItems) : Prop :=
@@ -967,7 +967,7 @@ theorem collect_requirement_exact (m : request.Message) (d : descriptor.Method)
             let s1 ← alloc.string.String.new
             let operation1 ← alloc.vec.Vec.push before.1
               ({ permission := p, target := t, reported := s, supplied := s1,
-                 indirect := false, address := .Unbound } : request.Check)
+                 indirect := false, address := .Unbound, hidden := none } : request.Check)
             Result.ok (operation1, before.2)) = .ok (op1, before.2) := by
           simp only [permission_clone, target_clone, textClone, alloc.string.String.new, bind_ok]
           change (alloc.vec.Vec.push before.1 (UnboundCheck r) >>= _) = _

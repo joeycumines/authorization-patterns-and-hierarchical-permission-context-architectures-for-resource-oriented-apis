@@ -150,19 +150,19 @@ theorem resource_patterns (c : descriptor.Catalog) (ty : Str) :
     exact ih.same (by intro; simp [Resources,Option.exists,Scan.Lookup,Scan.First.cons,hit])
 
 def Collision (p : Pending) (c : descriptor.Catalog) (ty : Str) (parent : name.Name) (id : Str)
-    (item : Option Std.Usize) (diagnostic : server.Status) (moving : Bool) (out : Update Pending) :=
+    (item : Option Std.Usize) (diagnostic : server.Status) (release : Release) (out : Update Pending) :=
   ∃ ps, Resources ty c.resources.val ps ∧
   match ps with
   | none => out = (.Err diagnostic,p)
-  | some ranges => ∃ reads, Visibility c ty reads ∧
+  | some ranges => ∃ reads, Visibility c ty reads ∧ ∃ q,
     AddTask p {TaskFor (.Destination parent id ranges item) (ReadDenial p diagnostic) with
-      reads, release := if moving then .Relocate else .CheckOnly} out
+      reads, release} q ∧ out = (.Ok (),q)
 
 theorem collision (p : Pending) (c : descriptor.Catalog) (ty : Str) (parent : name.Name) (id : Str)
-    (item : Option Std.Usize) (diagnostic : server.Status) (moving : Bool)
+    (item : Option Std.Usize) (diagnostic : server.Status) (release : Release)
     (room : p.tasks.val.length+1 < UScalarTy.Usize.size) :
-    Gives Eq (Pending.check_destination p c ty parent id item diagnostic moving)
-      (Collision p c ty parent id item diagnostic moving) := by
+    Gives Eq (Pending.check_destination p c ty parent id item diagnostic release)
+      (Collision p c ty parent id item diagnostic release) := by
   unfold Pending.check_destination Collision
   refine bind_fact (resource_patterns c ty) (fun ps _ => ?_)
   cases ps with
@@ -173,26 +173,28 @@ theorem collision (p : Pending) (c : descriptor.Catalog) (ty : Str) (parent : na
     dsimp -zeta only
     open_join finish
     suffices done : Gives Eq (finish (p.batch_denial,ReadDenial p diagnostic))
-        (fun out => ∃ reads, Visibility c ty reads ∧
+        (fun out => ∃ reads, Visibility c ty reads ∧ ∃ q,
           AddTask p {TaskFor (.Destination parent id ranges item) (ReadDenial p diagnostic) with
-            reads, release := if moving then .Relocate else .CheckOnly} out) by
+            reads, release} q ∧ out = (.Ok (),q)) by
       cases h : p.batch_denial <;> cases e : p.partial <;>
         simpa only [h,e,ReadDenial,Handler.statusClone,ite_true,Bool.false_eq_true,ite_false,bind_ok]
           using done
-    cases moving <;>
-      simp only [finish,nameClone,copy,alloc.string.String.from_str,server.flow.Task.new,bind_ok,
-        ite_true,Bool.false_eq_true,ite_false,AddTask,TaskFor] <;>
-      exact bind_fact (served_reads c ty) (fun reads _ =>
-        bind_fact (append_result _ _ room) (fun _ _ => ret rfl))
+    simp only [finish,nameClone,copy,alloc.string.String.from_str,server.flow.Task.new,bind_ok,
+      AddTask,TaskFor]
+    refine bind_fact (served_reads c ty) (fun reads _ => ?_)
+    exact (bind_fact (append_result _ _ room) (fun _ _ => ret rfl)).same fun out => by
+      constructor
+      · rintro ⟨_,⟨ts,h,rfl⟩,rfl⟩;exact ⟨ts,h,rfl⟩
+      · rintro ⟨ts,h,rfl⟩;exact ⟨_,⟨ts,h,rfl⟩,rfl⟩
 
-theorem Collision.keeps {a slots cost p c ty parent id item diagnostic moving out}
-    (h : Collision p c ty parent id item diagnostic moving out)
+theorem Collision.keeps {a slots cost p c ty parent id item diagnostic release out}
+    (h : Collision p c ty parent id item diagnostic release out)
     (queue : Queue a slots cost p.tasks) (slot : InSlot slots item) (named : Canonical parent) :
-    Enqueued a slots (cost+1) p out.2 := by
+    Added a slots (cost+1) p out.2 := by
   obtain ⟨_ | ps,_,h⟩ := h
-  · cases h;exact ⟨queue.more (Nat.le_refl _) (Nat.le_succ _),rfl⟩
-  obtain ⟨_,_,add⟩ := h
-  refine add.keeps queue ⟨⟨by simp [TaskFor],?_,?_⟩,Nat.zero_le _,by simp [TaskFor]⟩
+  · cases h;exact .refl (queue.more (Nat.le_refl _) (Nat.le_succ _))
+  obtain ⟨_,_,_,add,rfl⟩ := h
+  refine add.added queue ⟨⟨by simp [TaskFor],?_,?_⟩,Nat.zero_le _,by simp [TaskFor]⟩
   · intro _ _ _ _ eq;cases eq;exact slot
   intro _ _ _ _ eq;cases eq;exact named
 

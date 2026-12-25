@@ -122,19 +122,22 @@ theorem key_room {rs id api plural op} (sizes : SizedList rs)
   have room : limit + 1 + limit < UScalarTy.Usize.size := by decide
   unfold Short at *;omega
 
+/-- §4.2 rule 7: the items are found below the first requirement's target. -/
 def ParentOrRoot : descriptor.Target → Prop
-  | .Root | .Parent _ => True
+  | .Root | .Parent _ | .ParentOf _ => True
   | _ => False
 
 theorem parent_or_root (t : descriptor.Target) :
     ∃ b, descriptor.register.target_is_parent_or_root t = .ok b ∧ (b = true ↔ ParentOrRoot t) := by
   cases t <;> first | exact ⟨true,rfl,by simp [ParentOrRoot]⟩ | exact ⟨false,rfl,by simp [ParentOrRoot]⟩
 
+/-- The items are resources of a declared type. The service's own type has a
+    plural for its permissions, but no resources to list. -/
 def ItemFilter (rs : Vec Resource) (api : Option Str) (filter : Str) (first : descriptor.Requirement) :=
   let id := first.permission.resource_type
   Pick (Authoring.LowerCamel filter)
     (Pick (ParentOrRoot first.binding.target)
-      (Then (RequirementPlural rs id api) fun plural =>
+      (FromResource rs id fun _ => Then (RequirementPlural rs id api) fun plural =>
         Named plural filter fun key => Ok (descriptor.Permission.mk key id filter .Read false))
       (Refuse .InvalidMethodShape))
     (Refuse .InvalidMethodShape)
@@ -145,8 +148,8 @@ theorem item_filter_gives {rs api} (sizes : SizedList rs) (room : ApiRoom api)
   unfold descriptor.register.read_item_filter ItemFilter
   refine known rfl (pick_test (Authoring.lower_camel_total filter) (fun _ => ?_) (fun _ => ret rfl))
   refine pick_test (parent_or_root _) (fun _ => ?_) (fun _ => ret rfl)
-  exact tries (requirement_plural room rs _) (fun _ h => known rfl
-    (named_gives (key_room sizes h short) (fun _ _ => ret rfl))) (by passes)
+  exact from_resource (fun _ _ => tries (requirement_plural room rs _) (fun _ h => known rfl
+    (named_gives (key_room sizes h short) (fun _ _ => ret rfl))) (by passes)) rfl
 
 def ResourceMessage (rs : Vec Resource) (name : Str) :=
   Scan.Lookup (fun r => r.message = name) rs.val

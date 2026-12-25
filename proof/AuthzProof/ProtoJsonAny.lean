@@ -33,6 +33,11 @@ theorem TypeMember.unique {doc entries i j} (h : TypeMember doc entries i) (h' :
   cases a.symm.trans a'
   rfl
 
+theorem TypeMember.filled {doc entries i} (h : TypeMember doc entries i) : entries ≠ [] := by
+  rintro rfl
+  obtain ⟨_, one, _⟩ := h
+  cases one
+
 private theorem is_text (doc : json.Document) (i : Std.Usize) (inside : i.val < doc.nodes.val.length) :
     ⦃⌜True⌝⦄ request.json.is_json_string doc i ⦃⇓ b => ⌜b = true ↔ IsText doc i.val⌝⦄ := by
   unfold request.json.is_json_string

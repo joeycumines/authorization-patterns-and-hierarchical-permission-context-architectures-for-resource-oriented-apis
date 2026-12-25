@@ -9,61 +9,91 @@ open Aeneas.Bounded authz server.flow
 namespace AuthzProof.Enforcement
 open Gives SchemaRules Grants
 
-def MarkItem (p : Pending) (i : Std.Usize) (e : server.Status) :=
-  {p with statuses := p.statuses.set i (some e)}
+def Settle (i : Std.Usize) (u : Update Pending) : Pending :=
+  match u.1 with
+  | .Ok _ => u.2
+  | .Err e => MarkItem u.2 i e
 
-theorem Slotted.mark {a n cost p} (h : Slotted a n cost p) (i : Std.Usize) (e : server.Status) :
-    Slotted a n cost (MarkItem p i e) :=
-  ⟨h.queue,by simpa [MarkItem] using h.statuses,h.order,h.effects,h.alerts,h.parents⟩
-
+/-- A standard item without a parent is malformed. A custom item's creation is in its checks. -/
 def ItemDestination (p : Pending) (c : descriptor.Catalog) (m : descriptor.Method)
-    (it : request.Item) (i : Std.Usize) : Pending → Prop :=
+    (it : request.Item) (i : Std.Usize) (out : Pending) : Prop :=
   match it.address with
-  | none => (· = MarkItem p i (ItemInvalidStatus p.domain))
-  | some addr => fun out =>
-    ∃ u, Destination p c m addr it.checks it.chosen_id (some i) u ∧
-      out = match u.1 with
-        | .Ok _ => u.2
-        | .Err e => MarkItem u.2 i e
+  | some addr => ∃ u, Destination p c m addr it.checks it.chosen_id (some i) u ∧ out = Settle i u
+  | none => Pick (m.address ≠ none) (· = MarkItem p i (ItemInvalidStatus p.domain))
+      (Pick (it.checks.val = []) (· = p) (fun out => ∃ x, Action it.checks x ∧
+        ∃ u, Destination p c m x.address it.checks it.chosen_id (some i) u ∧ out = Settle i u)) out
+
+private theorem settled {a n cost p q r} {i : Std.Usize} (prior : Slotted a n cost p) (held : Held a n (cost+1) p q) :
+    Slotted a n (cost+1) (Settle i (r,q)) := by
+  have next := prior.held held
+  cases r with
+  | Ok _ => exact next
+  | Err _ => exact next.mark _ _
 
 theorem ItemDestination.keeps {a n cost p c m it i out}
     (h : ItemDestination p c m it i out) (prior : Slotted a n cost p) (lt : i.val < n)
     (inputs : ∀ x ∈ it.checks.val, CheckInput x) (named : ∀ n, it.address = some (.Concrete n) → Canonical n) :
     Slotted a n (cost+1) out := by
+  have slot : InSlot n (some i) := by simpa [InSlot] using lt
   unfold ItemDestination at h
   cases addr : it.address <;> rw [addr] at h <;> dsimp only at h
-  · subst out;exact (prior.mark _ _).more (Nat.le_succ _)
-  obtain ⟨⟨r,q⟩,dest,rfl⟩ := h
-  have next := prior.enqueued (dest.keeps prior.queue (by simpa [InSlot] using lt) inputs (fun n e => named n (addr.trans (congrArg some e))))
+  · rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,x,act,_,dest,rfl⟩⟩
+    · exact (prior.mark _ _).more (Nat.le_succ _)
+    · exact prior.more (Nat.le_succ _)
+    · exact settled prior (dest.keeps prior.queue slot inputs (inputs x act.mem).name)
+  obtain ⟨_,dest,rfl⟩ := h
+  exact settled prior (dest.keeps prior.queue slot inputs (fun n e => named n (addr.trans (congrArg some e))))
+
+private theorem settle {p : Pending} {i : Std.Usize} {a n cost} (prior : Slotted a n cost p) (lt : i.val < n)
+    {x : Result (Update Pending)} {P} (law : Gives Eq x P) (keeps : ∀ u, P u → Held a n (cost+1) p u.2) :
+    Gives Eq (do
+      let (r,q) ← x
+      match r with
+      | .Ok _ => Result.ok q
+      | .Err error => do
+        let (_,back) ← alloc.vec.Vec.index_mut
+          (core.slice.index.SliceIndexUsizeSlice (Option server.Status)) q.statuses i
+        Result.ok {q with statuses := back (some error)}) (fun out => ∃ u, P u ∧ out = Settle i u) := by
+  refine bind_fact law ?_
+  rintro ⟨r,q⟩ step
   cases r with
-  | Ok _ => exact next
-  | Err _ => exact next.mark _ _
+  | Ok _ => exact ret rfl
+  | Err e =>
+    have next := prior.held (keeps _ step)
+    have inside : i.val < q.statuses.val.length := by rw [next.statuses];exact lt
+    simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,
+      Slice.index_mut_usize_of_lt _ _ inside,bind_ok]
+    exact ret rfl
 
 theorem item_destination (p : Pending) (c : descriptor.Catalog) (m : descriptor.Method)
     (it : request.Item) (i : Std.Usize) {a n cost} (prior : Slotted a n cost p)
     (lt : i.val < n) (size : KeyFits m) (inputs : ∀ x ∈ it.checks.val, CheckInput x)
     (named : ∀ n, it.address = some (.Concrete n) → Canonical n) (room : cost + 1 < UScalarTy.Usize.size) :
     Gives Eq (Pending.batch_destination p c m it i) (ItemDestination p c m it i) := by
+  have slot : InSlot n (some i) := by simpa [InSlot] using lt
+  have space := prior.queue.size
+  have effect : ((some i : Option Std.Usize).getD FirstSlot).val < p.effects.val.length := by
+    rw [prior.effects];exact lt
   unfold Pending.batch_destination ItemDestination
   cases address : it.address with
   | none =>
-    have inside : i.val < p.statuses.val.length := by rw [prior.statuses];exact lt
-    simp only [alloc.string.String.deref,alloc.string.String.as_str,server.Status.invalid_argument,
-      bind_ok,alloc.vec.Vec.index_mut_usize_eq,
-      alloc.vec.Vec.deref_eq,Slice.index_mut_usize_of_lt _ _ inside]
-    exact ret rfl
-  | some addr =>
-    have space := prior.queue.size
-    refine known rfl (bind_fact (destination p c m addr _ _ _ size inputs (by omega)) ?_)
-    rintro ⟨r,q⟩ step
-    cases r with
-    | Ok _ => exact ret rfl
-    | Err e =>
-      have next := prior.enqueued (step.keeps prior.queue (by simpa [InSlot] using lt) inputs (fun n e => named n (address.trans (congrArg some e))))
-      have inside : i.val < q.statuses.val.length := by rw [next.statuses];exact lt
-      simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,
-        Slice.index_mut_usize_of_lt _ _ inside,bind_ok]
+    dsimp only
+    refine pick_iff (p := m.address ≠ none) (by cases m.address <;> simp [core.option.Option.is_some])
+      (fun _ => ?_) (fun _ => ?_)
+    · have inside : i.val < p.statuses.val.length := by rw [prior.statuses];exact lt
+      simp only [alloc.string.String.deref,alloc.string.String.as_str,server.Status.invalid_argument,
+        bind_ok,alloc.vec.Vec.index_mut_usize_eq,
+        alloc.vec.Vec.deref_eq,Slice.index_mut_usize_of_lt _ _ inside]
       exact ret rfl
+    refine known (empty _) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun ne => ?_))
+    obtain ⟨k,x,call,get,only⟩ := action ne
+    simp only [alloc.vec.Vec.deref_eq,alloc.vec.Vec.index_usize_eq,call,get,bind_ok,only,exists_eq_left]
+    have mem : x ∈ it.checks.val := ((only x).mpr rfl).mem
+    exact known rfl (settle prior lt (destination p c m x.address _ _ _ size inputs effect (by omega))
+      (fun _ h => h.keeps prior.queue slot inputs (inputs x mem).name))
+  | some addr =>
+    exact known rfl (settle prior lt (destination p c m addr _ _ _ size inputs effect (by omega))
+      (fun _ h => h.keeps prior.queue slot inputs (fun n e => named n (address.trans (congrArg some e)))))
 
 def DestinationTurn (c : descriptor.Catalog) (m : descriptor.Method) (i : Std.Usize)
     (it : request.Item) (p : Pending) :=

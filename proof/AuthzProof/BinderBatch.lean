@@ -122,7 +122,7 @@ theorem batch_parent (resolve : NameRead) (m : request.Message) (d : descriptor.
 theorem batch_parent_input {resolve : NameRead} {m : request.Message} {d : descriptor.Method} {aliases c}
     (out : BatchParent resolve m d aliases (some c)) (sound : Readable m)
     (rooms : ∀ r ∈ d.requirements.val, r.permission.key.bytes.val.length ≤ Storage.userEnd)
-    (canonical : ∀ b t loc, resolve b t aliases loc → PlanAddress.Real loc.address) : Enforcement.CheckInput c := by
+    (canonical : ∀ b t loc, resolve b t aliases loc → RequestAddress.Honest loc) : Enforcement.CheckInput c := by
   unfold BatchParent at out
   split at out
   · rename_i binding r _ atHead

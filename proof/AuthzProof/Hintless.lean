@@ -109,20 +109,20 @@ theorem apply_writer_names (x0 x1 x2 x3 x4 x5 x6 x7) :
     request.apply_writer_names x0 x1 x2 x3 x4 x5 x6 x7 Hintless = request.apply_writer_names x0 x1 x2 x3 x4 x5 x6 x7 Plainly := by
   simp only [request.apply_writer_names, apply_writer_names_loop]
 
-theorem apply_writer_step (x0 x1 x2 x3 x4 x5) :
-    request.apply_writer_step x0 x1 x2 x3 x4 x5 Hintless = request.apply_writer_step x0 x1 x2 x3 x4 x5 Plainly := by
+theorem apply_writer_step (x0 x1 x2 x3 x4 x5 x6) :
+    request.apply_writer_step x0 x1 x2 x3 x4 x5 x6 Hintless = request.apply_writer_step x0 x1 x2 x3 x4 x5 x6 Plainly := by
   simp only [request.apply_writer_step, apply_writer_names]
 
-theorem apply_writer_loop_body (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17) :
-    request.apply_writer_loop.body x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 Hintless x11 x12 x13 x14 x15 x16 x17 = request.apply_writer_loop.body x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 Plainly x11 x12 x13 x14 x15 x16 x17 := by
+theorem apply_writer_loop_body (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18) :
+    request.apply_writer_loop.body x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 Hintless x11 x12 x13 x14 x15 x16 x17 x18 = request.apply_writer_loop.body x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 Plainly x11 x12 x13 x14 x15 x16 x17 x18 := by
   simp only [request.apply_writer_loop.body, apply_writer_step]
 
-theorem apply_writer_loop (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17) :
-    request.apply_writer_loop x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 Hintless x14 x15 x16 x17 = request.apply_writer_loop x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 Plainly x14 x15 x16 x17 := by
+theorem apply_writer_loop (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18) :
+    request.apply_writer_loop x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 Hintless x14 x15 x16 x17 x18 = request.apply_writer_loop x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 Plainly x14 x15 x16 x17 x18 := by
   simp only [request.apply_writer_loop, apply_writer_loop_body]
 
-theorem apply_writer (x0 x1 x2 x3 x4) :
-    request.apply_writer x0 x1 x2 x3 x4 Hintless = request.apply_writer x0 x1 x2 x3 x4 Plainly := by
+theorem apply_writer (x0 x1 x2 x3 x4 x5) :
+    request.apply_writer x0 x1 x2 x3 x4 x5 Hintless = request.apply_writer x0 x1 x2 x3 x4 x5 Plainly := by
   simp only [request.apply_writer, apply_writer_loop]
 
 theorem item_address (x0 x1 x2 x3 x4) :

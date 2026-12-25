@@ -114,7 +114,7 @@ theorem declared_length_le (ms : List GuardsTotal.Members) :
   rw [heq]
   exact declared_zipIdx_le ms 0
 
-theorem triggered_guards_le {w : descriptor.Writer} {s : guards.Selection} {r : guards.Writes}
+theorem triggered_guards_le {w : descriptor.Writer} {s : GuardRules.Asked} {r : guards.Writes}
     (h : GuardRules.Triggered w s r) :
     r.guards.val.length ≤ (SchemaRules.AllGuards w.shape.messages.val).length := by
   rw [h.guards]
@@ -124,7 +124,7 @@ theorem triggered_guards_le {w : descriptor.Writer} {s : guards.Selection} {r : 
     _ ≤ (GuardRules.declared w.shape.messages.val).length := List.length_filter_le ..
     _ ≤ (SchemaRules.AllGuards w.shape.messages.val).length := declared_length_le _
 
-theorem triggered_guards_mem {w : descriptor.Writer} {s : guards.Selection} {r : guards.Writes}
+theorem triggered_guards_mem {w : descriptor.Writer} {s : GuardRules.Asked} {r : guards.Writes}
     (h : GuardRules.Triggered w s r) :
     ∀ g ∈ r.guards.val, ∃ ms ∈ w.shape.messages.val, ∃ f ∈ ms.val, f.guard = some g := by
   intro g hg
@@ -1102,12 +1102,22 @@ theorem apply_writer_names_exact
 
 /-! ## `apply_writer_step`, `apply_writer`, and `writer_law` -/
 
+/-- What one write triggers, under its own mask and the mask its batch shares. -/
+def TriggeredBy (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (s : guards.Selection)
+    (r : guards.Writes) : Prop :=
+  ∃ shared, HoistedMaskOf m d shared ∧ GuardRules.Triggered w (s.asked shared) r
+
+theorem TriggeredBy.unique {m d w s a b} (h : TriggeredBy m d w s a) (j : TriggeredBy m d w s b) : a = b := by
+  obtain ⟨_, ha, h⟩ := h; obtain ⟨_, hb, j⟩ := j
+  cases hoisted_mask_unique ha hb
+  exact h.unique j
+
 def WriterStepOf (m : request.Message) (d : descriptor.Method) (w : descriptor.Writer) (i : Std.Usize)
     (aliases : alias.Aliases) (before : ChecksAndItems × alloc.vec.Vec request.WriteSelection)
     (out : WriterOutput) : Prop :=
   ∃ s r names mid,
     WriterSelectionOf m d w i s ∧
-    GuardRules.Triggered w s r ∧
+    TriggeredBy m d w s r ∧
     out.1 = r.invalid ∧
     out.2.2.2.val = before.2.val ++ [Entry w i s r] ∧
     WriterNamesOf m d w i names ∧
@@ -1123,6 +1133,8 @@ theorem apply_writer_step_exact
     (op : alloc.vec.Vec request.Check) (xs : alloc.vec.Vec request.Item)
     (sels : alloc.vec.Vec request.WriteSelection)
     (aliases : alias.Aliases) (cap : Nat)
+    {shared : Option (alloc.vec.Vec Str)} (hoisted : HoistedMaskOf m d shared)
+    {b : guards.BatchMask} (read : guards.Writer.read_batch_mask w shared = .ok b)
     (writer : d.writer = some w)
     (ready : WriterReady m d aliases cap)
     (selRoom : sels.val.length + 1 < UScalarTy.Usize.size)
@@ -1131,7 +1143,7 @@ theorem apply_writer_step_exact
       op.val.length + 2 * WriterGuards d < UScalarTy.Usize.size)
     (itemRoom : w.binding.per_item = true →
       (xs.val.getD i.val EmptyItem).checks.val.length + 4 * WriterGuards d < UScalarTy.Usize.size) :
-    Gives Eq (request.apply_writer_step m d i op xs sels aliases)
+    Gives Eq (request.apply_writer_step m d b i op xs sels aliases)
       (WriterStepOf m d w i aliases ((op, xs), sels)) := by
   obtain ⟨hground, hnamed, hbv, hbr, hbl, hpaths, hwc, hgkeys, hcb⟩ := ready.writer w writer
   have hvg : WriterGuards d = (SchemaRules.AllGuards w.shape.messages.val).length := by
@@ -1142,7 +1154,7 @@ theorem apply_writer_step_exact
     rintro a b ⟨sa, ra, na, ma, hsa, hra, hia, hwa, hna, hstepa, hopa, hita⟩
       ⟨sb, rb, nb, mb, hsb, hrb, hib, hwb, hnb, hstepb, hopb, hitb⟩
     cases WriterSelectionOf.unique hsa hsb
-    cases GuardRules.Triggered.unique hra hrb
+    cases TriggeredBy.unique hra hrb
     have hneq : na = nb := Gives.unique
       (writer_names_exact m d w i ready.sound hbv (by omega) hpaths) hna hnb
     cases hneq
@@ -1175,7 +1187,9 @@ theorem apply_writer_step_exact
   refine of_total ?_ step_unique
   obtain ⟨s, _, hs_run, rfl, hs_law⟩ := writer_selection_exact m d w i ready.sound hnamed hbv hbr hbl
   have hs := (hs_law s).mpr rfl
-  obtain ⟨r, hr_run, hr⟩ := GuardsSelect.select_exact w s hground (hs.fitting ready.sound hnamed)
+  obtain ⟨_, r, hread, hr_run, hr⟩ := GuardsSelect.select_exact w shared s hground
+    (fun _ h => hoisted_mask_short ready.sound (h ▸ hoisted)) (hs.fitting ready.sound hnamed)
+  cases read.symm.trans hread
   have hguards_le : r.guards.val.length ≤ WriterGuards d := by
     rw [hvg]; exact triggered_guards_le hr
   obtain ⟨names, _, hn_run, rfl, hn_law⟩ := writer_names_exact m d w i ready.sound hbv (by omega) hpaths
@@ -1238,7 +1252,7 @@ theorem apply_writer_step_exact
         exact ⟨padded, it, hres, atI, cs, hrep, hback _⟩
   obtain ⟨outItems, htail_run, htail_law⟩ := tail_runs
   refine ⟨(r.invalid, mid.1, outItems, sels1), ?_,
-    s, r, names, mid, hs, hr, rfl, hsels_val, hn, hmid, rfl, htail_law⟩
+    s, r, names, mid, hs, ⟨shared, hoisted, hr⟩, rfl, hsels_val, hn, hmid, rfl, htail_law⟩
   unfold request.apply_writer_step
   rw [writer]
   dsimp only
@@ -1472,7 +1486,7 @@ private theorem writer_step_preserves
         (r < before.1.2.val.length → out.2.2.1.val[r]? = before.1.2.val[r]?) ∧
         (r ≥ before.1.2.val.length → ∀ it, out.2.2.1.val[r]? = some it → it = EmptyItem)) ∧
     out.2.2.2.val.length = before.2.val.length + 1 := by
-  obtain ⟨s, r, names, mid, _, hr, _, hws, hn, hns, hop, hrep_branch⟩ := hstep
+  obtain ⟨s, r, names, mid, _, ⟨_, _, hr⟩, _, hws, hn, hns, hop, hrep_branch⟩ := hstep
   obtain ⟨_, _, _, _, _, _, _, hgkeys, _⟩ := ready.writer w writer
   have hvg : WriterGuards d = (SchemaRules.AllGuards w.shape.messages.val).length := by
     simp [WriterGuards, writer]
@@ -1526,7 +1540,7 @@ private theorem writer_step_preserves
         · intro x hx; rw [eq] at hx
           obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
           have hyi := hcs_in y hy
-          exact ⟨hyi.text, hyi.bytes, ready.primaryKey key hprim, hyi.name, hyi.wild⟩
+          exact ⟨hyi.text, hyi.bytes, ready.primaryKey key hprim, hyi.name, hyi.wild, hyi.absent⟩
         · rw [eq]; exact hcs_in
       have hpad_mem : ∀ P : request.Item → Prop, (∀ x ∈ mid.2.val, P x) → P EmptyItem →
           ∀ x ∈ padded.val, P x := fun P hm' he x hx => by
@@ -1682,18 +1696,21 @@ private theorem writer_step_and_mark
 
 theorem apply_writer_exact
     (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases) (cap : Nat)
-    (state : ChecksAndItems)
+    (shared : Option (alloc.vec.Vec Str)) (state : ChecksAndItems)
+    (hoisted : HoistedMaskOf m d shared)
     (room : WriterRoom d cap)
     (before : BeforeWriter d cap state)
     (ready : WriterReady m d aliases cap) :
-    Gives Eq (request.apply_writer m d state.1 state.2 (alloc.vec.Vec.new _) aliases)
+    Gives Eq (request.apply_writer m d shared state.1 state.2 (alloc.vec.Vec.new _) aliases)
       (WriterAppliedOf m d aliases state) := by
   unfold request.apply_writer WriterAppliedOf
   cases hw : d.writer with
   | none => exact ret rfl
   | some w =>
     have hcb := (ready.writer w hw).2.2.2.2.2.2.2.2
-    obtain ⟨_, _, hbv, hbr, _, hpaths, _, _, _⟩ := ready.writer w hw
+    obtain ⟨hground, _, hbv, hbr, _, hpaths, _, _, _⟩ := ready.writer w hw
+    obtain ⟨batch, hread, _⟩ := Triple.total (GuardsTotal.read_batch_mask_spec w shared)
+      ⟨hground, fun _ h => hoisted_mask_short ready.sound (h ▸ hoisted)⟩
     obtain ⟨count, _, hc_run, rfl, hc_law⟩ := writer_item_count_exact m d w ready.sound hbv (by omega)
     have hcount := (hc_law count).mpr rfl
     have hcount_pi : w.binding.per_item = true → count.val ≤ cap := by
@@ -1764,7 +1781,7 @@ theorem apply_writer_exact
           | some it =>
             simpa [List.getD_eq_getElem?_getD, hget] using hit_base hp idx.val (Nat.le_refl _) it hget
         obtain ⟨⟨sb, op1, it1, sels1⟩, _, hstep_run, rfl, hstep_law⟩ :=
-          apply_writer_step_exact m d w idx op xs sels aliases cap hw ready
+          apply_writer_step_exact m d w idx op xs sels aliases cap hoisted hread hw ready
             (by omega) hidx_room
             (fun hp => by have := hop_base hp (hidx_zero hp); omega)
             (fun hp => by have := hit_idx_base hp; omega)
@@ -1812,7 +1829,7 @@ theorem apply_writer_exact
       obtain ⟨sa, ra, na, ma, hsa, hra, hia, hwa, hna, hstepa, hopa, hita⟩ := hx
       obtain ⟨sb, rb, nb, mb, hsb, hrb, hib, hwb, hnb, hstepb, hopb, hitb⟩ := hy
       cases WriterSelectionOf.unique hsa hsb
-      cases GuardRules.Triggered.unique hra hrb
+      cases TriggeredBy.unique hra hrb
       cases Gives.unique (writer_names_exact m d w idx ready.sound hbv (by omega) hpaths) hna hnb
       cases NameStepsOf.unique hstepa hstepb
       have h1 : x.1 = y.1 := hia.trans hib.symm
@@ -1852,7 +1869,7 @@ theorem apply_writer_exact
         d.address d.batch d.item_filter d.server_streaming (some w) state.1 state.2
         (alloc.vec.Vec.new _) aliases count w.binding.per_item false ⟨0, by decide⟩ =
         .ok out := hrun.iterate_eq budget
-    refine of_total ⟨out, by dsimp only; rw [hc_run, bind_ok]; exact call, count, hcount, hloop⟩ ?_
+    refine of_total ⟨out, by dsimp only; rw [hc_run, bind_ok, hread, bind_ok]; exact call, count, hcount, hloop⟩ ?_
     rintro a b ⟨ca, hca, hla⟩ ⟨cb, hcb, hlb⟩
     have hcab : ca = cb := Gives.unique (writer_item_count_exact m d w ready.sound hbv (by omega)) hca hcb
     subst cb
@@ -1863,7 +1880,7 @@ theorem apply_writer_exact
 theorem writer_law (m : request.Message) (d : descriptor.Method) (aliases : alias.Aliases) (cap : Nat)
     (ready : WriterReady m d aliases cap) :
     WriterLaw m d aliases cap (WriterAppliedOf m d aliases) where
-  apply state room before := apply_writer_exact m d aliases cap state room before ready
+  apply shared state hoisted room before := apply_writer_exact m d aliases cap shared state hoisted room before ready
   bounds state out before applied := by
     unfold WriterAppliedOf at applied
     cases hw : d.writer with

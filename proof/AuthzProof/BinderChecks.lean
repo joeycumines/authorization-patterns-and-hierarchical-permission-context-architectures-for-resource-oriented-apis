@@ -1,7 +1,7 @@
 module
 public import AuthzProof.BinderText
 public import AuthzProof.FlowState
-public import AuthzProof.PlanAddress
+public import AuthzProof.RequestAddress
 
 /-! A check retains the requested permission, target declaration, and
     supplied spelling. The selected address may be different from that spelling. -/
@@ -19,10 +19,11 @@ def BindsName (resolve : NameRead) (b : descriptor.Binding) (p : descriptor.Perm
     (aliases : alias.Aliases) (out : request.Check) : Prop :=
   ∃ source, resolve b text aliases source ∧
     ∃ address, PlanAddress.Targeted b source.address address ∧
-      out = ⟨p, b.target, p.key, text, source.indirect, address⟩
+    ∃ hidden, RequestAddress.AbsentTarget b source.hidden hidden ∧
+      out = ⟨p, b.target, p.key, text, source.indirect, address, hidden⟩
 
 def RootCheck (p : descriptor.Permission) : request.Check :=
-  ⟨p, .Root, p.key, Str.ofBytes [], false, .Concrete PlanPlaces.RootName⟩
+  ⟨p, .Root, p.key, Str.ofBytes [], false, .Concrete PlanPlaces.RootName, none⟩
 
 def PathOf (b : descriptor.Binding) (path : Str) : Prop :=
   b.target = .Resource path ∨ b.target = .Parent path ∨ b.target = .ParentOf path
@@ -48,32 +49,49 @@ private theorem target_clone (t : descriptor.Target) :
 theorem bind_one (resolve : NameRead) (m : request.Message) (b : descriptor.Binding)
     (p : descriptor.Permission) (text : Str) (aliases : alias.Aliases) :
     (Gives Eq (request.resolve_name b text aliases) (resolve b text aliases)) →
-    (∀ n, resolve b text aliases n → PlanAddress.Real n.address) →
+    (∀ n, resolve b text aliases n → RequestAddress.Honest n) →
     Gives Eq (request.bind_one m b p text aliases) (BindsName resolve b p text aliases) := by
   intro locates canonical
   unfold request.bind_one BindsName
   refine SchemaRules.bind_fact locates (fun source seen => ?_)
-  obtain ⟨address, projected, meaning, _⟩ := PlanAddress.target_address_exact b source.address (canonical source seen)
+  have real := canonical source seen
+  obtain ⟨address, projected, meaning, _⟩ := PlanAddress.target_address_exact b source.address real.1
+  obtain ⟨hidden, turned, unmet, _⟩ := RequestAddress.absent_target_exact b real.2
+  have rest : ∀ {f : Option request.Address → Result request.Check}, (match source.hidden with
+      | none => f none
+      | some absent => do
+        let a ← request.target_address b absent
+        f (some a)) = f hidden := by
+    intro f
+    cases h : source.hidden with
+    | none => rw [h] at turned; cases turned; rfl
+    | some absent =>
+      rw [h] at turned
+      obtain ⟨a, run, _⟩ := PlanAddress.target_address_exact b absent (real.2 absent h)
+      simp only [run, bind_ok] at turned ⊢
+      cases turned; rfl
   simp only [projected, bind_ok, permission_clone, target_clone, textClone]
   refine (ret rfl).same fun out => ?_
   constructor
-  · rintro ⟨want, aimed, rfl⟩
-    rw [PlanAddress.Targeted.unique aimed meaning]
+  · rintro ⟨want, aimed, absent, kept, rfl⟩
+    rw [PlanAddress.Targeted.unique aimed meaning, kept.unique unmet]
   · rintro rfl
-    exact ⟨address, meaning, rfl⟩
+    exact ⟨address, meaning, hidden, unmet, rfl⟩
 
 theorem check_input {resolve : NameRead} {b p text aliases out}
     (made : BindsName resolve b p text aliases out)
     (textValid : Utf8Valid text.bytes.val) (textRoom : text.bytes.val.length ≤ Storage.userEnd)
     (keyRoom : p.key.bytes.val.length ≤ Storage.userEnd)
-    (real : ∀ source, resolve b text aliases source → PlanAddress.Real source.address) :
+    (real : ∀ source, resolve b text aliases source → RequestAddress.Honest source) :
     Enforcement.CheckInput out := by
-  obtain ⟨source, seen, address, aimed, rfl⟩ := made
-  obtain ⟨found, _, meaning, valid⟩ := PlanAddress.target_address_exact b source.address (real source seen)
+  obtain ⟨source, seen, address, aimed, hidden, unmet, rfl⟩ := made
+  obtain ⟨found, _, meaning, valid⟩ := PlanAddress.target_address_exact b source.address (real source seen).1
+  obtain ⟨other, _, law, honest⟩ := RequestAddress.absent_target_exact b (real source seen).2
   have same := PlanAddress.Targeted.unique meaning aimed
-  refine ⟨textValid, textRoom, keyRoom, fun n eq => ?_, fun p eq => ?_⟩
+  refine ⟨textValid, textRoom, keyRoom, fun n eq => ?_, fun p eq => ?_, fun n eq => ?_⟩
   · exact (show PlanAddress.Real (.Concrete n) from (same.trans eq) ▸ valid)
   · exact (show PlanAddress.Real (.Wildcard p) from (same.trans eq) ▸ valid)
+  · exact (show PlanAddress.Real (.Concrete n) from honest _ ((law.unique unmet).trans eq))
 
 theorem requirement_key_live {c : descriptor.Catalog} (live : Resident c)
     {m : descriptor.Method} (inCatalog : m ∈ c.methods.val) {r : descriptor.Requirement}
@@ -96,7 +114,7 @@ theorem collect_permission (resolve : NameRead) (m : request.Message) (b : descr
       Gives Eq (request.row_string_or_empty m ⟨0, by decide⟩ path) (RootText m path))
     (resolveName : ∀ path, PathOf b path → ∀ text, RootText m path text →
       Gives Eq (request.resolve_name b text aliases) (resolve b text aliases))
-    (canonical : ∀ text n, resolve b text aliases n → PlanAddress.Real n.address) :
+    (canonical : ∀ text n, resolve b text aliases n → RequestAddress.Honest n) :
     Gives Eq (request.collect_permission m b p aliases) (DirectCheck resolve m b p aliases) := by
   unfold DirectCheck
   cases h : b.target with
@@ -119,13 +137,13 @@ theorem collect_permission (resolve : NameRead) (m : request.Message) (b : descr
 theorem direct_check_input {resolve m b p aliases out}
     (sound : Readable m) (made : DirectCheck resolve m b p aliases out)
     (key : p.key.bytes.val.length ≤ Storage.userEnd)
-    (canonical : ∀ text n, resolve b text aliases n → PlanAddress.Real n.address) :
+    (canonical : ∀ text n, resolve b text aliases n → RequestAddress.Honest n) :
     Enforcement.CheckInput out := by
   unfold DirectCheck at made
   cases target : b.target
   · simp only [target] at made
     subst out
-    refine ⟨.nil, Nat.zero_le _, key, ?_, nofun⟩
+    refine ⟨.nil, Nat.zero_le _, key, ?_, nofun, nofun⟩
     intro n eq
     cases eq
     exact Or.inl ⟨rfl, rfl⟩

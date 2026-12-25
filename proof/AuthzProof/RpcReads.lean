@@ -20,18 +20,22 @@ def Residual (path : Str) (rpc : Rpc) (d : descriptor.Disposition) (e : descript
        address := none, batch := none, item_filter := none, server_streaming := rpc.server_streaming,
        writer := none }
 
+/-- `item_filter` and `partial_success` have no presence on the wire. Written
+    with their default value they say what leaving them out says. -/
 def RpcOptions (standard : StandardRule) (explicit : ExplicitRule)
     (svc : Service) (rpc : Rpc) (path : Str) (opts : Record) : Ans descriptor.Method → Prop :=
   Then (ClosedFields .Method opts) fun _ =>
   Then (Record.StringMeaning opts (tag 2)) fun handler =>
-  let partialFlag := (integerVal opts (tag 5)).isSome = true
+  Then (Record.StringMeaning opts (tag 4)) fun filter =>
+  let filterFlag := filter.bytes.val ≠ []
+  let partialFlag := numberVal opts (tag 5) ≠ (⟨0, by decide⟩ : Std.U64)
   let readOnly := numberVal rpc.options (tag 34) = (⟨1, by decide⟩ : Std.U64)
   Pick (Has opts (tag 1))
-    (Pick (Has opts (tag 2) ∨ Has opts (tag 3) ∨ Has opts (tag 4) ∨ partialFlag ∨
+    (Pick (Has opts (tag 2) ∨ Has opts (tag 3) ∨ filterFlag ∨ partialFlag ∨
         rpc.client_streaming = true ∨ rpc.server_streaming = true) (Refuse .InvalidMethodShape)
       (Then (Merged opts (tag 1)) fun d => Then (ClosedFields .Standard d) fun _ => standard svc rpc path d))
     (Pick (Has opts (tag 2))
-      (Pick (handler.bytes.val = [] ∨ Has opts (tag 3) ∨ Has opts (tag 4) ∨ partialFlag)
+      (Pick (handler.bytes.val = [] ∨ Has opts (tag 3) ∨ filterFlag ∨ partialFlag)
         (Refuse .AmbiguousDeclaration)
         (Residual path rpc (.HandlerPolicy handler) (if readOnly then .ReadOnly else .Unknown)))
       (Pick (Has opts (tag 3))
@@ -88,19 +92,20 @@ theorem rpc_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
     obtain ⟨_, h1, stdFlag⟩ := Record.has_total opts (tag 1)
     obtain ⟨_, h2, handlerFlag⟩ := Record.has_total opts (tag 2)
     obtain ⟨_, h3, reqFlag⟩ := Record.has_total opts (tag 3)
-    obtain ⟨_, h4, filterFlag⟩ := Record.has_total opts (tag 4)
     unfold RpcOptions
     refine tries (fields_give .Method opts) (fun _ _ => ?_) (by passes)
     refine known h2 (tries (string_gives _ _) ?_ (fun _ => ⟨_, rfl, rfl⟩))
     intro handler _
-    refine known h3 (known h4 (known (integer_known _ _) (known h1 ?_)))
+    refine known h3 (tries (string_gives _ _) (fun filter _ => ?_) (by passes))
+    have filterFlag : (!decide (filter.bytes.val = [])) = true ↔ filter.bytes.val ≠ [] := by simp
+    refine known (textIsEmpty _) (known (number_known _ _) (known h1 ?_))
     simp only [pick_or]
     refine pick_iff stdFlag ?_ ?_
     · intro _
       refine pick_iff handlerFlag (fun _ => ret rfl) fun _ => ?_
       refine pick_iff reqFlag (fun _ => ret rfl) fun _ => ?_
       refine pick_iff filterFlag (fun _ => ret rfl) fun _ => ?_
-      refine pick (fun _ => ret rfl) fun _ => ?_
+      refine pick_iff bne_iff_ne (fun _ => ret rfl) fun _ => ?_
       refine pick (fun _ => ret rfl) fun client => ?_
       refine pick (fun _ => ret rfl) fun server => ?_
       exact tries (merged_gives _ fit) (fun derived h =>
@@ -111,7 +116,7 @@ theorem rpc_gives {s : Schema} (linked : Ready s) (fits : FitsPackage s)
         refine known (textIsEmpty _) (pick_iff decide_eq_true_iff (fun _ => ret rfl) fun _ => ?_)
         refine pick_iff reqFlag (fun _ => ret rfl) fun _ => ?_
         refine pick_iff filterFlag (fun _ => ret rfl) fun _ => ?_
-        refine pick (fun _ => ret rfl) fun _ => ?_
+        refine pick_iff bne_iff_ne (fun _ => ret rfl) fun _ => ?_
         refine known (number_known _ _) ?_
         split <;> exact known rfl (residual_gives _ _ _ _)
       · intro _

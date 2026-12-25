@@ -666,13 +666,58 @@ structure Fitting (s : guards.Selection) : Prop where
   masks : ∀ m ∈ s.masks.val, Short m.val
   populated : ∀ p, s.populated = some p → Short p.val
 
+/-- **Termination and bounds.** Reading a batch's own mask records only members of the shape. -/
+@[spec] theorem read_batch_mask_spec (wr : descriptor.Writer) (mask : Option (alloc.vec.Vec Str)) :
+    ⦃⌜Grounded wr.shape.messages.val ∧ ∀ m ∈ mask, Short m.val⌝⦄ guards.Writer.read_batch_mask wr mask
+    ⦃⇓ b => ⌜Marked wr.shape.messages.val b.written⌝⦄ := by
+  refine total_iff.mpr fun ⟨good, fits⟩ => total (P := True) ?_ trivial
+  have none := Marked.none wr.shape.messages.val
+  unfold guards.Writer.read_batch_mask guards.nothing_written
+  cases mask with
+  | none => mvcgen
+  | some m =>
+    have short := fits m rfl
+    mvcgen <;> grind
+
+private theorem gathered {α : Type}
+    (body : core.slice.iter.Iter α × alloc.vec.Vec α → Result (ControlFlow (core.slice.iter.Iter α × alloc.vec.Vec α) (alloc.vec.Vec α)))
+    (stop : ∀ out, body (⟨[]⟩, out) = .ok (.done out))
+    (next : ∀ x xs out, body (⟨x :: xs⟩, out) = (alloc.vec.Vec.push out x >>= fun out' => .ok (.cont (⟨xs⟩, out'))))
+    (xs : List α) (out all : alloc.vec.Vec α) (whole : all.val = out.val ++ xs) :
+    loop body (⟨xs⟩, out) = .ok all := by
+  change iterate body (xs.length + 1) (⟨xs⟩, out) = _
+  induction xs generalizing out with
+  | nil =>
+    have same : out = all := Slice.val_inj (by simpa using whole.symm)
+    rw [List.length_nil, iterate, stop out, same]
+  | cons x xs ih =>
+    have fits : out.val.length + 1 < UScalarTy.Usize.size := by
+      have := all.bound
+      rw [whole] at this
+      simp only [List.length_append, List.length_cons] at this
+      omega
+    have step := next x xs out
+    rw [alloc.vec.Vec.push_of_lt out x fits, bind_ok] at step
+    rw [List.length_cons, iterate, step]
+    exact ih _ (by simp [whole])
+
+/-- The copy is the record itself. -/
+theorem written_copy (w : guards.Written) : guards.Written.copy w = .ok w := by
+  have fields : guards.Written.copy_loop0 ⟨w.fields.val⟩ (alloc.vec.Vec.new _) = .ok w.fields :=
+    gathered (fun s => guards.Written.copy_loop0.body s.1 s.2) (fun _ => rfl) (fun _ _ _ => rfl) _ _ _ rfl
+  have whole : guards.Written.copy_loop1 ⟨w.whole.val⟩ (alloc.vec.Vec.new _) = .ok w.whole :=
+    gathered (fun s => guards.Written.copy_loop1.body s.1 s.2) (fun _ => rfl) (fun _ _ _ => rfl) _ _ _ rfl
+  change (guards.Written.copy_loop0 ⟨w.fields.val⟩ (alloc.vec.Vec.new _) >>= fun fields =>
+    guards.Written.copy_loop1 ⟨w.whole.val⟩ (alloc.vec.Vec.new _) >>= fun whole => Result.ok (⟨fields, whole⟩ : guards.Written)) = _
+  rw [fields, bind_ok, whole, bind_ok]
+
 /-- **Termination and bounds.** The guards and effective fields each fit within
     the number of members in the shape. -/
-theorem select_bounded (wr : descriptor.Writer) (s : guards.Selection) :
-    ⦃⌜Grounded wr.shape.messages.val ∧ Fitting s⌝⦄ guards.Writer.select wr s
+theorem select_bounded (wr : descriptor.Writer) (s : guards.Selection) (b : guards.BatchMask) :
+    ⦃⌜Grounded wr.shape.messages.val ∧ Fitting s ∧ Marked wr.shape.messages.val b.written⌝⦄ guards.Writer.select wr s b
     ⦃⇓ r => ⌜(r.guards.val.length ≤ size wr.shape.messages.val ∧
       ∀ g ∈ r.guards.val, Declared wr.shape.messages.val g) ∧ r.fields.val.length ≤ size wr.shape.messages.val⌝⦄ := by
-  refine total_iff.mpr fun ⟨good, fits⟩ => total (P := True) ?_ trivial
+  refine total_iff.mpr fun ⟨good, fits, read⟩ => total (P := True) ?_ trivial
   have populated := fits.populated
   have none := Marked.none wr.shape.messages.val
   have walk := loop_total
@@ -685,16 +730,16 @@ theorem select_bounded (wr : descriptor.Writer) (s : guards.Selection) :
       dsimp only at marked short ⊢
       unfold guards.Writer.select_loop.body
       mvcgen <;> grind)
-    (⟨s.masks.deref.val⟩, ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩, true) ⟨none, fits.masks⟩
+    (⟨s.masks.deref.val⟩, b.written, b.valid) ⟨read, fits.masks⟩
     (Nat.lt_succ_self _)
   unfold guards.Writer.select guards.Writer.select_loop
-  mvcgen [walk] <;> grind
+  mvcgen [walk, written_copy] <;> grind
 
-@[spec] theorem select_spec (wr : descriptor.Writer) (s : guards.Selection) :
-    ⦃⌜Grounded wr.shape.messages.val ∧ Fitting s⌝⦄ guards.Writer.select wr s
+@[spec] theorem select_spec (wr : descriptor.Writer) (s : guards.Selection) (b : guards.BatchMask) :
+    ⦃⌜Grounded wr.shape.messages.val ∧ Fitting s ∧ Marked wr.shape.messages.val b.written⌝⦄ guards.Writer.select wr s b
     ⦃⇓ r => ⌜r.guards.val.length ≤ size wr.shape.messages.val ∧
       ∀ g ∈ r.guards.val, Declared wr.shape.messages.val g⌝⦄ :=
-  total_iff.mpr fun h => let ⟨r, run, bounded⟩ := total (select_bounded wr s) h; ⟨r, run, bounded.1⟩
+  total_iff.mpr fun h => let ⟨r, run, bounded⟩ := total (select_bounded wr s b) h; ⟨r, run, bounded.1⟩
 
 #print axioms select_bounded
 #print axioms select_spec

@@ -189,14 +189,13 @@ theorem pick_each {α : Type} (n m) (tree : α → Tree) (xs : List α) :
   | nil => simp [each, pick_nil]
   | cons x xs ih => rw [each, pick_append, ih, pick_within]; by_cases h : m = n <;> simp [h]
 
-theorem pick_texts (n m) (keys : List Str) (full : ∀ k ∈ keys, k.bytes.val ≠ []) :
-    pick n (each (fun k : Str => text m k.bytes.val) keys) = if m = n then keys.map (fun k => .bytes k.bytes.val) else [] := by
+theorem pick_elements (n m) (keys : List Str) :
+    pick n (each (fun k : Str => element m k.bytes.val) keys) = if m = n then keys.map (fun k => .bytes k.bytes.val) else [] := by
   induction keys with
   | nil => simp [each, pick_nil]
   | cons x xs ih =>
-    rw [each, pick_append, ih (fun k h => full k (by simp [h])), pick_text]
-    have := full x (by simp)
-    by_cases h : m = n <;> simp [h, this]
+    rw [each, pick_append, ih]
+    by_cases h : m = n <;> simp [h, element, pick, items]
 
 /-! ## Every tree fits the wire -/
 
@@ -215,6 +214,9 @@ theorem fit_text {n} (b : Bytes) (low : 1 ≤ n) (high : n < 16) : Fit (text n b
   split at m
   · simp [items] at m
   · simp only [items, List.mem_singleton] at m; subst m; exact ⟨low, high, fun w h => by cases h⟩
+theorem fit_element {n} (b : Bytes) (low : 1 ≤ n) (high : n < 16) : Fit (element n b) := by
+  intro i m; simp only [element, items, List.mem_singleton] at m; subst m
+  exact ⟨low, high, fun w h => by cases h⟩
 theorem fit_flag {n v} (low : 1 ≤ n) (high : n < 16) (wide : v < 2 ^ 64) : Fit (flag n v) := by
   unfold flag; split
   · exact fit_nil
@@ -547,27 +549,26 @@ theorem claim_trip {g : context.Group} (ok : ClaimSendable g) (bs : Bytes) (h : 
 
 structure KeySetSendable (s : context.KeySet) : Prop where
   id : 0 < s.id.val
-  keys : ∀ k ∈ s.keys.val, k.bytes.val ≠ [] ∧ Utf8Valid k.bytes.val
+  keys : ∀ k ∈ s.keys.val, Utf8Valid k.bytes.val
 
 theorem key_set_fit (s : context.KeySet) : Fit (keySetTree s) :=
-  fit_append (fit_flag (by decide) (by decide) (twos_lt _)) (fit_each (fun _ => fit_text _ (by decide) (by decide)) _)
+  fit_append (fit_flag (by decide) (by decide) (twos_lt _)) (fit_each (fun _ => fit_element _ (by decide) (by decide)) _)
 
 theorem key_set_trip {s : context.KeySet} (ok : KeySetSendable s) (bs : Bytes) (h : Emits (keySetTree s) bs)
     (total : bs.length ≤ 4194304) : KeySetReads bs (.Ok s) := by
   refine read_back h (key_set_fit s) total fun fs sent => ?_
-  have texts := fun n => pick_texts n 2 s.keys.val fun k m => (ok.keys k m).1
   have p1 : pick 1 (keySetTree s) = if twos s.id.val = 0 then [] else [.word (twos s.id.val)] := by
-    rw [keySetTree, pick_append, pick_flag, texts]; simp
+    rw [keySetTree, pick_append, pick_flag, pick_elements]; simp
   have p2 : pick 2 (keySetTree s) = s.keys.val.map fun k => .bytes k.bytes.val := by
-    rw [keySetTree, pick_append, pick_flag, texts]; simp
+    rw [keySetTree, pick_append, pick_flag, pick_elements]; simp
   have h2 := sent_many sent 2 (by decide) (by simp [p2])
   rw [p2] at h2
   refine .ok (key_trip ok.id (sent_flag sent 1 (by decide) p1)) (.ok (a := s.keys) ?_ rfl)
   change ListReads KeyText _ (.Ok s.keys.val)
-  have valid := fun k m => (ok.keys k m).2
+  have valid := ok.keys
   generalize payloads _ fs = raw at h2 ⊢
   generalize s.keys.val = ks at h2 valid
-  clear p1 p2 texts
+  clear p1 p2
   induction ks generalizing raw with
   | nil => cases h2; exact .empty
   | cons k ks ih =>
