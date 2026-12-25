@@ -883,7 +883,8 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
           · cases UScalar.val_inj he
             have before := List.getElem?_eq_getElem lt
             rw [(hfi _ it before here).same]
-            exact hids b hb k _ before
+            have kept := hids b hb _ _ before
+            exact kept
           · rw [hother k.val he] at here
             exact hids b hb k it here)
         (by

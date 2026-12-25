@@ -222,7 +222,7 @@ theorem query_delivered {i s} (current : Current i s) (caller : server.Caller) (
       obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := law
       · cases same; exact ⟨(resolution_usable current.2 inv resolved).scopes, rfl⟩
       · cases same
-    obtain ⟨sendable, none⟩ := answer_sendable told.1 (SchemaRules.catalog_spoken current.1) names canon
+    obtain ⟨sendable, none⟩ := answer_sendable told.1 (fun k m => (SchemaRules.catalog_spoken current.1 k m).2) names canon
       ⟨supplied.service, tag_text current.2.tag, subject ▸ supplied.subject, supplied.token, supplied.proof, supplied.session⟩
       (Nat.lt_of_le_of_lt (Nat.le_trans (written_sets e sent) fits) (by decide))
     have back := written_read e sendable sent fits
