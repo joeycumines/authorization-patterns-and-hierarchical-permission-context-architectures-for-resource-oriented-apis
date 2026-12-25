@@ -4,18 +4,18 @@ public import AuthzProof.Resume
 /-! §4.3. A row the caller may not see and no row at all must get the same status in every field. `resume` gives each
 answer as a relation of the evidence, but does not compare two.
 
-`unseen_row` compares any two reports on one name that refuse the caller: no row, a row outside the addressed
-collection, or a row with any facts. Where some requirement keeps absence from the caller, the library returns the same
-step for all of them, so nothing it says or asks for later can tell them apart either. `refused_row` says so of an
-upsert, which creates what is not there and so has no absence to report. `unmatched_row` is one lookup of a wildcard
-`Get`. It does not compare whole calls: a method with two requirements on the wildcard asks about each, and refuses a
-match that passes only the first under the second's permission, but no match under the first's. -/
+Where a requirement on the addressed name keeps absence from the caller, that is a cause of the verdict before any row is
+read, and no cause found on the row itself comes before it. `unseen_row` compares any two reports on such a name that
+refuse the caller: no row, a row outside the addressed collection, or a row with any facts. The library returns the same
+step for all of them, so nothing it says or asks for later can tell them apart either. `refused_row` also covers a write
+that creates what is not there and so has no absence to report. `unmatched_row` and `crowded_row` compare what a wildcard
+or a secondary key can match. -/
 
 @[expose] public section
-open Aeneas.Bounded authz server.flow
+open Aeneas.Bounded authz server.flow server.verdict
 open alloc.vec (Vec)
 namespace AuthzProof.Enforcement
-open Gives
+open Gives Grants
 
 /-! ## Marking slots in any order -/
 
@@ -55,293 +55,537 @@ private theorem marked (comm : ∀ s a b, f (f s a) b = f (f s b) a) (idem : ∀
 
 end Folding
 
+/-! ## A refusal that has its reason -/
+
+/-- Once absence is kept from the caller, only another requirement that keeps it can be reported instead. -/
+theorem Undisclosed.with_other {v : Verdict} (h : Undisclosed v) {group : Std.U8} (other : group ≠ UNDISCLOSED) (order denial) :
+    v.with group order denial = v := by
+  obtain ⟨c, first, own⟩ := h
+  have no : ¬ Yields v group order := by
+    unfold Yields
+    rw [first]
+    rintro (lt | ⟨same, _⟩)
+    · rw [own] at lt; exact Nat.not_lt_zero _ lt
+    · exact other (same.trans own)
+  unfold Verdict.with
+  rw [ite_eq_right no]
+
+theorem Undisclosed.with {v : Verdict} (h : Undisclosed v) (group order denial) : Undisclosed (v.with group order denial) := by
+  by_cases own : group = UNDISCLOSED
+  · unfold Verdict.with
+    split
+    · exact ⟨_, rfl, own⟩
+    · exact h
+  · rw [h.with_other own]; exact h
+
+private theorem shown_of (p : Pending) (i : Std.Usize) (item) : VerdictOf (Shown p i) item = VerdictOf p item := by
+  unfold Shown; split <;> cases item <;> rfl
+
+/-- Changing the verdict of one item leaves every other as it was. -/
+private theorem with_verdict_of (p : Pending) (v : Verdict) (item x) :
+    VerdictOf (WithVerdict p v item) x = VerdictOf p x ∨ x = item ∧ VerdictOf (WithVerdict p v item) x = v := by
+  cases item with
+  | none => cases x with
+    | none => exact .inr ⟨rfl, rfl⟩
+    | some j => exact .inl rfl
+  | some i =>
+    unfold WithVerdict
+    dsimp only
+    rw [shown_of]
+    cases x with
+    | none => exact .inl rfl
+    | some j =>
+      by_cases same : i = j
+      · subst same
+        unfold VerdictOf
+        dsimp only
+        rw [Slice.set_val]
+        by_cases lt : i.val < p.verdicts.val.length
+        · right; rw [List.getElem?_set_self lt]; exact ⟨rfl, rfl⟩
+        · left; rw [List.set_eq_of_length_le (Nat.le_of_not_lt lt)]
+      · left
+        unfold VerdictOf
+        dsimp only
+        rw [Slice.set_val, List.getElem?_set_ne (fun e => same (UScalar.val_inj e))]
+
+private theorem deferring_of (p item x) : VerdictOf (Deferring p item) x = VerdictOf p x := by
+  unfold Deferring; split
+  · rfl
+  · split <;> cases x <;> rfl
+
+theorem Undisclosed.explained {p : Pending} {x} (h : Undisclosed (VerdictOf p x)) (item group order denial) :
+    Undisclosed (VerdictOf (Explained p item group order denial) x) := by
+  unfold Explained
+  rcases with_verdict_of p ((VerdictOf p item).with group order denial) item x with e | ⟨rfl, e⟩ <;> rw [e]
+  · exact h
+  · exact h.with ..
+
+theorem Undisclosed.refused {p : Pending} {x} (h : Undisclosed (VerdictOf p x)) (item) : Undisclosed (VerdictOf (RefuseNow p item) x) := by
+  unfold RefuseNow
+  rcases with_verdict_of (Deferring p item) {VerdictOf p item with refused := true} item x with e | ⟨rfl, e⟩ <;> rw [e]
+  · rw [deferring_of]; exact h
+  · exact h
+
+private theorem in_place {p : Pending} {i : Std.Usize} (h : Undisclosed (VerdictOf p (some i))) :
+    {p with verdicts := p.verdicts.set i (VerdictOf p (some i))} = p := by
+  have lt : i.val < p.verdicts.val.length := by
+    refine Nat.lt_of_not_le fun le => ?_
+    obtain ⟨c, first, _⟩ := h
+    unfold VerdictOf at first
+    dsimp only at first
+    rw [List.getElem?_eq_none le] at first
+    cases first
+  have same : p.verdicts.set i (VerdictOf p (some i)) = p.verdicts := Slice.val_inj (by
+    rw [Slice.set_val]
+    unfold VerdictOf
+    dsimp only
+    rw [List.getElem?_eq_getElem lt, Option.getD_some, List.set_getElem_self])
+  rw [same]
+
+/-- In partial mode the slot of a refused item shows its reason. -/
+private def paint (mode : Bool) (reason : Option server.Status) (i : Std.Usize) (s : Slice (Option server.Status)) : Slice (Option server.Status) :=
+  match mode, reason with
+  | true, some denial => s.set i (some denial)
+  | _, _ => s
+
+private theorem shown_form (p : Pending) (i : Std.Usize) :
+    Shown p i = {p with statuses := paint p.partial (VerdictOf p (some i)).said i p.statuses} := by
+  unfold Shown
+  split
+  · rename_i mode said; rw [mode, said]; rfl
+  · rename_i none_
+    have same : paint p.partial (VerdictOf p (some i)).said i p.statuses = p.statuses := by
+      unfold paint; split
+      · rename_i mode said; exact (none_ _ mode said).elim
+      · rfl
+    rw [same]
+
+private theorem paint_twice (mode reason i s) : paint mode reason i (paint mode reason i s) = paint mode reason i s := by
+  cases mode <;> cases reason <;> first | rfl | exact Slice.val_inj (by simp [paint])
+
+private theorem paint_comm (mode r r' s) {i j : Std.Usize} (apart : i.val ≠ j.val) :
+    paint mode r i (paint mode r' j s) = paint mode r' j (paint mode r i s) := by
+  cases mode with
+  | false => rfl
+  | true => cases r <;> cases r' <;> first | rfl | exact Slice.val_inj (by simp [paint, List.set_comm _ _ apart])
+
+private def refusing (p : Pending) (i : Std.Usize) : Verdict := {VerdictOf p (some i) with refused := true}
+
+private theorem set_of (p : Pending) (i j : Std.Usize) (v : Verdict) : VerdictOf {p with verdicts := p.verdicts.set i v} (some j) =
+    if i = j ∧ i.val < p.verdicts.val.length then v else VerdictOf p (some j) := by
+  unfold VerdictOf
+  dsimp only
+  rw [Slice.set_val]
+  by_cases same : i = j
+  · subst same
+    by_cases lt : i.val < p.verdicts.val.length
+    · rw [List.getElem?_set_self lt, ite_eq_left ⟨rfl, lt⟩]; rfl
+    · rw [List.set_eq_of_length_le (Nat.le_of_not_lt lt), ite_eq_right (fun h => lt h.2)]
+  · rw [List.getElem?_set_ne (fun e => same (UScalar.val_inj e)), ite_eq_right (fun h => same h.1)]
+
+private theorem outside {p : Pending} {i : Std.Usize} (out : ¬ i.val < p.verdicts.val.length) : VerdictOf p (some i) = ⟨false, none⟩ := by
+  unfold VerdictOf; dsimp only; rw [List.getElem?_eq_none (Nat.le_of_not_lt out)]; rfl
+
+private theorem refuse_form (p : Pending) (i : Std.Usize) : RefuseNow p (some i) = {p with
+    verdicts := p.verdicts.set i (refusing p i)
+    statuses := paint p.partial (VerdictOf p (some i)).reason i p.statuses
+    refuse_after := if p.partial then p.refuse_after else some p.outer} := by
+  have said : (VerdictOf {p with verdicts := p.verdicts.set i (refusing p i)} (some i)).said = (VerdictOf p (some i)).reason := by
+    rw [set_of]
+    split
+    · rfl
+    · rename_i out; rw [outside fun lt => out ⟨rfl, lt⟩]; rfl
+  have deferred : Deferring p (some i) = {p with refuse_after := if p.partial then p.refuse_after else some p.outer} := by
+    unfold Deferring; dsimp only
+    split <;> rfl
+  unfold RefuseNow WithVerdict
+  dsimp only
+  rw [shown_form, deferred]
+  exact congrArg (fun r => ({p with verdicts := p.verdicts.set i (refusing p i), statuses := paint p.partial r i p.statuses, refuse_after := if p.partial then p.refuse_after else some p.outer} : Pending)) said
+
+/-- Applying a refusal again changes nothing, nor does the order of two. -/
+theorem refuse_again (p : Pending) (item) : RefuseNow (RefuseNow p item) item = RefuseNow p item := by
+  cases item with
+  | none => rfl
+  | some i =>
+    have own : VerdictOf (RefuseNow p (some i)) (some i) = if i = i ∧ i.val < p.verdicts.val.length then refusing p i else VerdictOf p (some i) := by
+      rw [refuse_form]; exact set_of p i i _
+    have reason : (VerdictOf (RefuseNow p (some i)) (some i)).reason = (VerdictOf p (some i)).reason := by rw [own]; split <;> rfl
+    have verdicts : p.verdicts.set i (refusing (RefuseNow p (some i)) i) = p.verdicts.set i (refusing p i) := by
+      unfold refusing; rw [own]; split <;> rfl
+    rw [refuse_form (RefuseNow p (some i)), reason]
+    rw [refuse_form] at verdicts ⊢
+    dsimp only
+    rw [paint_twice]
+    have set2 : (p.verdicts.set i (refusing p i)).set i (refusing (RefuseNow p (some i)) i) = p.verdicts.set i (refusing p i) := by
+      rw [show (p.verdicts.set i (refusing p i)).set i (refusing (RefuseNow p (some i)) i) = p.verdicts.set i (refusing (RefuseNow p (some i)) i) from Slice.val_inj (by simp)]
+      rw [refuse_form]; exact verdicts
+    rw [refuse_form] at set2
+    rw [set2]
+    cases p.partial <;> rfl
+
+theorem refuse_order (p : Pending) (a b) : RefuseNow (RefuseNow p a) b = RefuseNow (RefuseNow p b) a := by
+  cases a with
+  | none => cases b with
+    | none => rfl
+    | some j => rw [refuse_form, refuse_form]; rfl
+  | some i => cases b with
+    | none => rw [refuse_form, refuse_form]; rfl
+    | some j =>
+      by_cases same : i = j
+      · rw [same]
+      have ne : i.val ≠ j.val := fun e => same (UScalar.val_inj e)
+      have left : VerdictOf (RefuseNow p (some i)) (some j) = VerdictOf p (some j) := by
+        rw [refuse_form]; exact (set_of p i j _).trans (ite_eq_right fun h => same h.1)
+      have right : VerdictOf (RefuseNow p (some j)) (some i) = VerdictOf p (some i) := by
+        rw [refuse_form]; exact (set_of p j i _).trans (ite_eq_right fun h => same h.1.symm)
+      rw [refuse_form (RefuseNow p (some i)) j, refuse_form (RefuseNow p (some j)) i]
+      unfold refusing
+      rw [left, right, refuse_form, refuse_form]
+      dsimp only
+      rw [paint_comm _ _ _ _ ne]
+      have verdicts : (p.verdicts.set i (refusing p i)).set j (refusing p j) = (p.verdicts.set j (refusing p j)).set i (refusing p i) :=
+        Slice.val_inj (by simp [List.set_comm _ _ ne])
+      unfold refusing at verdicts ⊢
+      rw [verdicts]
+
+/-- **The refusal says what it would have said.** A cause found once absence is kept from the caller changes no refusal. -/
+theorem refuse_settled {p : Pending} {item} (h : Undisclosed (VerdictOf p item)) {group : Std.U8} (other : group ≠ UNDISCLOSED) (order denial) :
+    RefuseNow (Explained p item group order denial) item = RefuseNow p item := by
+  unfold Explained
+  rw [h.with_other other]
+  cases item with
+  | none => rfl
+  | some i =>
+    unfold WithVerdict
+    dsimp only
+    rw [in_place h, refuse_form, refuse_form, show refusing (Shown p i) i = refusing p i by unfold refusing; rw [shown_of], shown_of, shown_form]
+    dsimp only
+    congr 1
+    cases p.partial with
+    | false => rfl
+    | true =>
+      unfold Verdict.said
+      split
+      · exact paint_twice ..
+      · rfl
+
 /-! ## Two reports on one name -/
 
-/-- Some requirement on the addressed name keeps absence from this caller, and the call would not create it. -/
-def Secret (p : Pending) (ns : List Need) (item : Option Std.Usize) : Prop :=
-  (∃ n ∈ ns, HidesAbsence item n) ∧ ¬ Upserts p item
+/-- The absence of this requirement's row is kept from the caller, and the row can only refuse the item. -/
+structure Secret (p : Pending) (n : Need) : Prop where
+  kept : Undisclosed (VerdictOf p n.item)
+  later : n.group ≠ UNDISCLOSED
+  decides : n.witness = false
+  own : n.disclose = true → n.addressed = true
+
+theorem Secret.refused {p n} (h : Secret p n) (item) : Secret (RefuseNow p item) n := ⟨h.kept.refused item, h.later, h.decides, h.own⟩
 
 /-- Every item this row decides, it refuses. -/
 def Unseen (p : Pending) (ns : List Need) (row : server.Observation) : Prop :=
   ∀ n ∈ ns, ∃ m ∈ ns, m.item = n.item ∧ ¬ Passes p m.key row
 
-open Classical in
-private noncomputable def told (ns : List Need) (item : Option Std.Usize) : server.Status :=
-  if h : ∃ s, OpaqueRefusal ns item (some s) then h.choose else Handler.absent pb%""
+private theorem Secret.lost {p : Pending} {n : Need} {row absent q} (h : Secret p n) (fails : ¬ Passes p n.key row) (seen : ObservesNeed row absent n p q) :
+    q = RefuseNow p n.item := by
+  have only : n.witness ≠ true := by rw [h.decides]; nofun
+  rcases seen with ⟨passes, _⟩ | ⟨_, ⟨⟨_, tell, _⟩, ⟨w, _⟩ | ⟨_, lost⟩⟩ | ⟨_, rfl⟩⟩
+  · exact (fails passes).elim
+  · exact (only w).elim
+  · have addressed := h.own tell
+    unfold Absents at lost
+    rw [ite_eq_right (fun e => by rw [addressed] at e; cases e.1)] at lost
+    rcases lost with ⟨_, rfl⟩ | ⟨no, _⟩
+    · rfl
+    · exact (no ⟨addressed, h.kept⟩).elim
+  · unfold Denies Noted
+    rw [ite_eq_right only]
+    exact refuse_settled h.kept h.later ..
 
-private theorem told_only {p ns item s} (secret : Secret p ns item) (h : OpaqueRefusal ns item s) :
-    s = some (told ns item) := by
-  have unique {a b} (x : OpaqueRefusal ns item a) (y : OpaqueRefusal ns item b) : a = b := by
-    obtain ⟨_,l,rfl⟩ := x; obtain ⟨_,m,rfl⟩ := y; rw [l.unique m]
-  obtain ⟨n,look,eq⟩ := id h
-  cases n with
-  | none => obtain ⟨⟨m,mem,hides⟩,_⟩ := secret; exact absurd hides (look m mem)
-  | some n =>
-    have some : ∃ s, OpaqueRefusal ns item (.some s) := ⟨n.denial,.some n,look,rfl⟩
-    unfold told; rw [dite_eq_left some]; exact unique h some.choose_spec
-
-private noncomputable def mark (ns : List Need) (p : Pending) (i : Std.Usize) : Pending :=
-  if p.partial = true then WithOrderedFinding p i FirstSlot (told ns (some i)) else {p with refuse_after := some p.outer}
-
-private theorem mark_idem (ns p i) : mark ns (mark ns p i) i = mark ns p i := by
-  by_cases h : p.partial = true
-  · simp only [mark, h, ite_true, WithOrderedFinding, WithFinding]
-    congr 1 <;> exact Slice.val_inj (by simp)
-  · simp only [mark, h, ite_false, Bool.false_eq_true]
-
-private theorem mark_comm (ns p i j) : mark ns (mark ns p i) j = mark ns (mark ns p j) i := by
-  by_cases same : i = j
-  · subst same; rfl
-  by_cases h : p.partial = true
-  · have apart : i.val ≠ j.val := fun e => same (UScalar.val_inj e)
-    simp only [mark, h, ite_true, WithOrderedFinding, WithFinding]
-    congr 1 <;> exact Slice.val_inj (by simp [List.set_comm _ _ apart])
-  · simp only [mark, h, ite_false, Bool.false_eq_true]
-
-/-- What a state decides by, which marking a slot leaves alone. -/
-private structure Alike (p q : Pending) : Prop where
-  passes : ∀ k r, Passes q k r ↔ Passes p k r
-  upserts : ∀ i, Upserts q i ↔ Upserts p i
-  alerts : q.alerts = p.alerts
-
-private theorem mark_alike (ns p i) : Alike p (mark ns p i) := by
-  unfold mark; split <;> exact ⟨fun _ _ => Iff.rfl, fun _ => Iff.rfl, rfl⟩
+private theorem passes_refused (p : Pending) (item key row) : Passes (RefuseNow p item) key row ↔ Passes p key row := by
+  rw [(refused_judged p item).same]; rfl
 
 open Classical in
-private noncomputable def refusing (p : Pending) (row : server.Observation) (ns : List Need) : List Std.Usize :=
-  ns.filterMap (fun n => if Passes p n.key row then none else n.item)
+private noncomputable def refusals (p : Pending) (row : server.Observation) (ns : List Need) : List (Option Std.Usize) :=
+  ns.filterMap (fun n => if Passes p n.key row then none else some n.item)
 
-private theorem step {p : Pending} {t : Task} {row absent n out} (secret : Secret p t.needs.val n.item)
-    (h : ObservesNeed t row absent n p out) :
-    (Passes p n.key row ∧ out = (.Ok (),p)) ∨ (¬ Passes p n.key row ∧
-      match n.item with
-      | none => out = (.Err (told t.needs.val none),p)
-      | some i => out = (.Ok (),mark t.needs.val p i)) := by
-  rcases h with ⟨pass,rfl⟩ | ⟨fails,s,refusal,h⟩
-  · exact .inl ⟨pass,rfl⟩
-  refine .inr ⟨fails,?_⟩
-  cases told_only secret refusal
-  rcases h with ⟨_,_,eq,h⟩ | ⟨no,_⟩
-  · cases eq
-    unfold DenyingNeed at h
-    cases item : n.item <;> simp only [item] at h ⊢
-    · exact h
-    · unfold mark
-      rcases h with ⟨part,⟨_,rfl⟩ | ⟨no,_⟩⟩ | ⟨whole,rfl⟩
-      · simp only [part, ite_true]
-      · exact absurd (.inl trivial) no
-      · simp only [whole, Bool.false_eq_true, ite_false]
-  · exact absurd ⟨secret.2,rfl⟩ no
-
-private theorem swept {t : Task} {row absent k ns p out} (h : Walk (fun _ => ObservesNeed t row absent) k ns p out)
-    (secret : ∀ n ∈ ns, Secret p t.needs.val n.item) :
-    ((∃ n ∈ ns, n.item = none ∧ ¬ Passes p n.key row) ∧ out.1 = .Err (told t.needs.val none) ∧ out.2.alerts = p.alerts) ∨
-    ((∀ n ∈ ns, n.item = none → Passes p n.key row) ∧
-      out = (.Ok (),List.foldl (mark t.needs.val) p (refusing p row ns))) := by
-  induction h with
-  | nil => exact .inr ⟨nofun,rfl⟩
-  | @more i n x xs s q out _ turned _ ih =>
-    rcases step (secret x (.head _)) turned with ⟨pass,eq⟩ | ⟨fails,eq⟩
-    · cases eq
-      rcases ih (fun n m => secret n (.tail _ m)) with ⟨⟨n,mem,h⟩,rest⟩ | ⟨all,eq⟩
-      · exact .inl ⟨⟨n,.tail _ mem,h⟩,rest⟩
-      · refine .inr ⟨fun n mem no => ?_,by simpa [refusing, pass] using eq⟩
-        rcases List.mem_cons.mp mem with rfl | mem
-        · exact pass
-        · exact all n mem no
-    · cases item : x.item with
-      | none => rw [item] at eq; cases eq
-      | some i =>
-        rw [item] at eq; cases eq
-        have keep := mark_alike t.needs.val s i
-        have secrets : ∀ n ∈ xs, Secret (mark t.needs.val s i) t.needs.val n.item := fun n m =>
-          ⟨(secret n (.tail _ m)).1, fun u => (secret n (.tail _ m)).2 ((keep.upserts _).mp u)⟩
-        have list : refusing (mark t.needs.val s i) row xs = refusing s row xs := by
-          unfold refusing; exact congrArg (List.filterMap · xs) (funext fun n => by rw [propext (keep.passes n.key row)])
-        rcases ih secrets with ⟨⟨n,mem,no,h⟩,rest,al⟩ | ⟨all,eq⟩
-        · exact .inl ⟨⟨n,.tail _ mem,no,fun g => h ((keep.passes _ _).mpr g)⟩,rest,al.trans keep.alerts⟩
-        · refine .inr ⟨fun n mem no => ?_,?_⟩
-          · rcases List.mem_cons.mp mem with rfl | mem
-            · rw [item] at no; cases no
-            · exact (keep.passes _ _).mp (all n mem no)
-          · rw [eq, list]
-            have cons : refusing s row (x :: xs) = i :: refusing s row xs := by simp [refusing, fails, item]
-            rw [cons]; rfl
-  | @stop i n x xs s q e _ turned =>
-    rcases step (secret x (.head _)) turned with ⟨_,eq⟩ | ⟨fails,eq⟩
-    · cases eq
-    · cases item : x.item with
-      | some i => rw [item] at eq; cases eq
-      | none => rw [item] at eq; cases eq; exact .inl ⟨⟨x,.head _,item,fails⟩,rfl,rfl⟩
-
-private theorem refusing_mem {p row ns i} : i ∈ refusing p row ns ↔ ∃ n ∈ ns, n.item = some i ∧ ¬ Passes p n.key row := by
+private theorem swept {row absent k ns p q} (h : Through (fun _ => ObservesNeed row absent) k ns p q) (secret : ∀ n ∈ ns, Secret p n) :
+    q = List.foldl RefuseNow p (refusals p row ns) := by
   classical
-  simp only [refusing, List.mem_filterMap]
+  induction h with
+  | nil => rfl
+  | @cons i k n ns p r q _ step _ ih =>
+    by_cases passes : Passes p n.key row
+    · have same : r = p := by
+        rcases step with ⟨_, e⟩ | ⟨no, _⟩
+        · exact e
+        · exact (no passes).elim
+      subst same
+      rw [ih fun x mx => secret x (List.mem_cons_of_mem _ mx)]
+      simp [refusals, passes]
+    · have := (secret n List.mem_cons_self).lost passes step
+      subst this
+      rw [ih fun x mx => (secret x (List.mem_cons_of_mem _ mx)).refused _]
+      have rest : refusals (RefuseNow p n.item) row ns = refusals p row ns := by
+        unfold refusals
+        exact congrArg (List.filterMap · ns) (funext fun x => by rw [propext (passes_refused p n.item x.key row)])
+      rw [rest]
+      simp [refusals, passes]
+
+private theorem refusals_mem {p row ns item} : item ∈ refusals p row ns ↔ ∃ n ∈ ns, n.item = item ∧ ¬ Passes p n.key row := by
+  classical
+  simp only [refusals, List.mem_filterMap]
   constructor
-  · rintro ⟨n,mem,h⟩
+  · rintro ⟨n, mem, h⟩
     split at h
     · cases h
-    · exact ⟨n,mem,h,‹_›⟩
-  · rintro ⟨n,mem,item,fails⟩; exact ⟨n,mem,by rw [ite_eq_right fails]; exact item⟩
+    · exact ⟨n, mem, Option.some.inj h, ‹_›⟩
+  · rintro ⟨n, mem, own, fails⟩; exact ⟨n, mem, by rw [ite_eq_right fails, own]⟩
 
-/-- Two outcomes that give the call the same reply. -/
-private def SameReply (a b : ApplyResult) : Prop :=
-  a = b ∨ ∃ s, a.1 = .Err s ∧ b.1 = .Err s ∧ a.2.alerts = b.2.alerts
-
-private theorem same_reply {p : Pending} (safe : Resumable p) {t : Task} {demand : server.point.Demand}
-    (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) {a b : server.Observation}
-    (one : a.name.path = b.name.path) (when' : a.revision = b.revision)
-    (h : ∀ x y, ObservesRow t a p x → ObservesRow t b p y → SameReply x y) :
-    Pending.resume p (.Row a) = Pending.resume p (.Row b) := by
-  obtain ⟨x,_,cx,rfl,lx⟩ := apply_evidence safe (.Row a) trivial
-  obtain ⟨y,_,cy,rfl,ly⟩ := apply_evidence safe (.Row b) trivial
-  have same : SameReply x y := by
-    obtain ⟨s,atTask,hx⟩ := (lx _).mpr rfl
-    cases current.symm.trans atTask
-    obtain ⟨s,atTask,hy⟩ := (ly _).mpr rfl
-    cases current.symm.trans atTask
-    simp only [AppliesFor, work] at hx hy
-    rcases hx with ⟨ok,hx⟩ | ⟨no,hx⟩ <;> rcases hy with ⟨ok',hy⟩ | ⟨no',hy⟩
-    · exact h x y hx hy
-    · exact absurd ⟨one ▸ ok.1,when' ▸ ok.2⟩ no'
-    · exact absurd ⟨one.symm ▸ ok'.1,when'.symm ▸ ok'.2⟩ no
-    · exact .inl (hx.trans hy.symm)
+/-- Two pieces of evidence that change the state alike get the same step. -/
+private theorem same_step {p : Pending} (safe : Resumable p) {a b : Evidence} (repA : EvidenceRepresentation a) (repB : EvidenceRepresentation b)
+    (h : ∀ x y, AppliesEvidence p a x → AppliesEvidence p b y → x = y) : Pending.resume p a = Pending.resume p b := by
+  obtain ⟨x, _, cx, rfl, lx⟩ := apply_evidence safe a repA
+  obtain ⟨y, _, cy, rfl, ly⟩ := apply_evidence safe b repB
   unfold Pending.resume
-  rw [cx,cy]
-  rcases same with rfl | ⟨s,ex,ey,al⟩
-  · rfl
-  · obtain ⟨_,p1⟩ := x; obtain ⟨_,p2⟩ := y
-    cases ex; cases ey; simp only at al
-    simp only [bind_ok, al]
+  rw [cx, cy, h x y ((lx _).mpr rfl) ((ly _).mpr rfl)]
 
-/-- **A row the caller may not see is answered as no row is.** Take a point read in which every item of the call has a
-requirement that keeps absence from the caller. Any two reports on its name that refuse the caller, whether of no
-row, of a row outside the collection or of a row with any facts, make the library return the same step. -/
+private theorem same_reply {p : Pending} (safe : Resumable p) {t : Task} {demand : server.point.Demand} (current : p.tasks.val[p.cursor.val]? = some t)
+    (work : t.work = .Read demand) {a b : server.Observation} (one : a.name.path = b.name.path) (when' : a.revision = b.revision)
+    (h : ∀ x y, ObservesRow t a p x → ObservesRow t b p y → x = y) : Pending.resume p (.Row a) = Pending.resume p (.Row b) := by
+  refine same_step safe trivial trivial ?_
+  rintro x y ⟨s, atTask, hx⟩ ⟨s', atTask', hy⟩
+  cases current.symm.trans atTask
+  cases current.symm.trans atTask'
+  simp only [AppliesFor, work] at hx hy
+  rcases hx with ⟨ok, x, hx, rfl⟩ | ⟨no, hx⟩ <;> rcases hy with ⟨ok', y, hy, rfl⟩ | ⟨no', hy⟩
+  · rw [h x y hx hy]
+  · exact absurd ⟨one ▸ ok.1, when' ▸ ok.2⟩ no'
+  · exact absurd ⟨one.symm ▸ ok'.1, when'.symm ▸ ok'.2⟩ no
+  · exact hx.trans hy.symm
+
+private theorem observed {t : Task} {row p q} (needed : t.needs.val ≠ []) (h : ObservesRow t row p q) :
+    Through (fun _ => ObservesNeed row (AbsentRow row)) 0 t.needs.val p q := by
+  obtain ⟨seen, walk, ⟨⟨_, none_, _⟩, _⟩ | ⟨_, rfl⟩⟩ := h
+  · exact (needed none_).elim
+  · exact walk
+
+/-- **A row the caller may not see is answered as no row is.** Take a read of a name whose absence the caller may not
+learn. Any two reports on it that refuse the caller, whether of no row, of a row outside the collection or of a row with
+any facts, make the library return the same step. -/
 theorem unseen_row {p : Pending} (safe : Resumable p) {t : Task} {demand : server.point.Demand}
     (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) (needed : t.needs.val ≠ [])
-    (secret : ∀ n ∈ t.needs.val, Secret p t.needs.val n.item) {a b : server.Observation}
+    (secret : ∀ n ∈ t.needs.val, Secret p n) {a b : server.Observation}
     (one : a.name.path = b.name.path) (when' : a.revision = b.revision)
     (hidden : Unseen p t.needs.val a) (hidden' : Unseen p t.needs.val b) :
     Pending.resume p (.Row a) = Pending.resume p (.Row b) := by
   refine same_reply safe current work one when' fun x y hx hy => ?_
-  rcases hx with ⟨no,_⟩ | ⟨_,hx⟩
-  · exact absurd no needed
-  rcases hy with ⟨no,_⟩ | ⟨_,hy⟩
-  · exact absurd no needed
-  rcases swept hx secret with ⟨⟨n,mem,item,_⟩,ex,ax⟩ | ⟨all,ex⟩ <;>
-    rcases swept hy secret with ⟨⟨n',mem',item',_⟩,ey,ay⟩ | ⟨all',ey⟩
-  · exact .inr ⟨_,ex,ey,ax.trans ay.symm⟩
-  · obtain ⟨m,mem,eq,fails⟩ := hidden' n mem
-    exact absurd (all' m mem (eq.trans item)) fails
-  · obtain ⟨m,mem,eq,fails⟩ := hidden n' mem'
-    exact absurd (all m mem (eq.trans item')) fails
-  · left
-    rw [ex,ey]
-    refine congrArg (Prod.mk _) (marked (mark_comm _) (mark_idem _) (fun i => ?_) p)
-    rw [refusing_mem,refusing_mem]
-    exact ⟨fun ⟨n,mem,item,_⟩ => (hidden' n mem).imp fun m h => ⟨h.1,h.2.1.trans item,h.2.2⟩,
-      fun ⟨n,mem,item,_⟩ => (hidden n mem).imp fun m h => ⟨h.1,h.2.1.trans item,h.2.2⟩⟩
+  rw [swept (observed needed hx) secret, swept (observed needed hy) secret]
+  refine marked refuse_order refuse_again (fun item => ?_) p
+  rw [refusals_mem, refusals_mem]
+  exact ⟨fun ⟨n, mem, own, _⟩ => (hidden' n mem).imp fun m h => ⟨h.1, h.2.1.trans own, h.2.2⟩,
+    fun ⟨n, mem, own, _⟩ => (hidden n mem).imp fun m h => ⟨h.1, h.2.1.trans own, h.2.2⟩⟩
 
-private theorem denying_alike {p n s hidden out} (h : DenyingNeed p n s hidden out) : Alike p out.2 := by
-  unfold DenyingNeed at h
-  cases item : n.item <;> simp only [item] at h
-  · subst h; exact ⟨fun _ _ => Iff.rfl, fun _ => Iff.rfl, rfl⟩
-  · rcases h with ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ | ⟨_,rfl⟩ <;> exact ⟨fun _ _ => Iff.rfl, fun _ => Iff.rfl, rfl⟩
+/-- This requirement never tells the caller that its row is absent: the caller may not learn it, or the write would
+create the row. -/
+def Silent (p : Pending) (n : Need) : Prop := n.disclose = false ∨ n.witness = false ∧ Upserts p n.item ∨ Secret p n
 
-private theorem lone {p : Pending} {t : Task} {a b : server.Observation} {x y n out out'}
-    (silent : Upserts p n.item ∨ Secret p t.needs.val n.item) (judged : Passes p n.key a ↔ Passes p n.key b)
-    (h : ObservesNeed t a x n p out) (g : ObservesNeed t b y n p out') : out = out' ∧ Alike p out.2 := by
-  have denied {s hidden o o'} (d : DenyingNeed p n s hidden o) (e : DenyingNeed p n s hidden o') : o = o' := by
-    unfold DenyingNeed at d e
-    cases item : n.item <;> simp only [item] at d e
-    · exact d.trans e.symm
-    · rcases d with ⟨u,⟨v,rfl⟩ | ⟨v,rfl⟩⟩ | ⟨u,rfl⟩ <;> rcases e with ⟨u',⟨v',rfl⟩ | ⟨v',rfl⟩⟩ | ⟨u',rfl⟩ <;>
-        first | rfl | contradiction
-  rcases h with ⟨pass,rfl⟩ | ⟨fails,s,refusal,h⟩ <;> rcases g with ⟨pass',rfl⟩ | ⟨fails',s',refusal',g⟩
-  · exact ⟨rfl,fun _ _ => Iff.rfl, fun _ => Iff.rfl, rfl⟩
-  · exact absurd (judged.mp pass) fails'
-  · exact absurd (judged.mpr pass') fails
-  rcases silent with up | secret
-  · rcases h with ⟨no,_⟩ | ⟨_,⟨no,_⟩ | ⟨_,h⟩⟩
-    · exact absurd up no.1
-    · exact absurd up no.2.2
-    rcases g with ⟨no,_⟩ | ⟨_,⟨no,_⟩ | ⟨_,g⟩⟩
-    · exact absurd up no.1
-    · exact absurd up no.2.2
-    exact ⟨denied h g,denying_alike h⟩
-  · cases told_only secret refusal
-    cases told_only secret refusal'
-    rcases h with ⟨_,_,eq,h⟩ | ⟨no,_⟩
-    · rcases g with ⟨_,_,eq',g⟩ | ⟨no,_⟩
-      · cases eq; cases eq'; exact ⟨denied h g,denying_alike h⟩
-      · exact absurd ⟨secret.2,rfl⟩ no
-    · exact absurd ⟨secret.2,rfl⟩ no
+private theorem Silent.moved {p q n} (h : Silent p n) (same : Judged p q) (kept : Undisclosed (VerdictOf p n.item) → Undisclosed (VerdictOf q n.item)) :
+    Silent q n := by
+  refine h.imp id (Or.imp (fun ⟨w, up⟩ => ⟨w, ?_⟩) fun s => ⟨kept s.kept, s.later, s.decides, s.own⟩)
+  rw [same.same]; exact up
 
-private theorem abreast {t : Task} {a b : server.Observation} {x y k ns p out}
-    (h : Walk (fun _ => ObservesNeed t a x) k ns p out)
-    (alike : ∀ n ∈ ns, (Upserts p n.item ∨ Secret p t.needs.val n.item) ∧ (Passes p n.key a ↔ Passes p n.key b)) :
-    ∀ out', Walk (fun _ => ObservesNeed t b y) k ns p out' → out = out' := by
+private theorem lone {p : Pending} {n : Need} {a b : server.Observation} {x y q r} (silent : Silent p n) (judged : Passes p n.key a ↔ Passes p n.key b)
+    (h : ObservesNeed a x n p q) (g : ObservesNeed b y n p r) : q = r ∧ (q = p ∨ q = Denies p n ∨ q = RefuseNow p n.item) := by
+  have denied {row absent q} (fails : ¬ Passes p n.key row) (no : ¬ Secret p n) (h : ObservesNeed row absent n p q) : q = Denies p n := by
+    rcases h with ⟨passes, _⟩ | ⟨_, ⟨⟨_, tell, up⟩, _⟩ | ⟨_, e⟩⟩
+    · exact (fails passes).elim
+    · rcases silent with shy | ⟨w, create⟩ | s
+      · rw [shy] at tell; cases tell
+      · rcases up with w' | no
+        · rw [w] at w'; cases w'
+        · exact (no create).elim
+      · exact (no s).elim
+    · exact e
+  by_cases passes : Passes p n.key a
+  · have left : q = p := by
+      rcases h with ⟨_, e⟩ | ⟨no, _⟩
+      · exact e
+      · exact (no passes).elim
+    have right : r = p := by
+      rcases g with ⟨_, e⟩ | ⟨no, _⟩
+      · exact e
+      · exact (no (judged.mp passes)).elim
+    exact ⟨left.trans right.symm, .inl left⟩
+  · have fails := fun h => passes (judged.mpr h)
+    by_cases secret : Secret p n
+    · have left := secret.lost passes h
+      exact ⟨left.trans (secret.lost fails g).symm, .inr (.inr left)⟩
+    · have left := denied passes secret h
+      exact ⟨left.trans (denied fails secret g).symm, .inr (.inl left)⟩
+
+private theorem abreast {a b : server.Observation} {x y k ns p q} (h : Through (fun _ => ObservesNeed a x) k ns p q)
+    (alike : ∀ n ∈ ns, Silent p n ∧ (Passes p n.key a ↔ Passes p n.key b)) :
+    ∀ r, Through (fun _ => ObservesNeed b y) k ns p r → q = r := by
   induction h with
   | nil => intro _ g; cases g; rfl
-  | @more i n m xs s q out _ first _ ih =>
-    intro out' g
-    have here := alike m (.head _)
+  | @cons i k n ns p s q _ step _ ih =>
+    intro r g
     cases g with
-    | stop _ g => obtain ⟨eq,_⟩ := lone here.1 here.2 first g; cases eq
-    | more _ g rest =>
-      obtain ⟨eq,keep⟩ := lone here.1 here.2 first g
-      cases eq
-      refine ih (fun n mem => ?_) out' rest
-      have old := alike n (.tail _ mem)
-      refine ⟨old.1.imp (keep.upserts _).mpr fun s => ⟨s.1,fun u => s.2 ((keep.upserts _).mp u)⟩,?_⟩
-      exact (keep.passes _ _).trans (old.2.trans (keep.passes _ _).symm)
-  | @stop i n m xs s q e _ first =>
-    intro out' g
-    have here := alike m (.head _)
-    cases g with
-    | stop _ g => exact (lone here.1 here.2 first g).1
-    | more _ g _ => obtain ⟨eq,_⟩ := lone here.1 here.2 first g; cases eq
+    | cons _ step' rest =>
+      have here := alike n List.mem_cons_self
+      obtain ⟨rfl, moves⟩ := lone here.1 here.2 step step'
+      have same : Judged p s := by
+        rcases moves with rfl | rfl | rfl
+        · exact .refl _
+        · exact denies_judged ..
+        · exact refused_judged ..
+      have kept {item} (u : Undisclosed (VerdictOf p item)) : Undisclosed (VerdictOf s item) := by
+        rcases moves with rfl | rfl | rfl
+        · exact u
+        · unfold Denies Noted
+          split
+          · exact u.explained ..
+          · exact (u.explained ..).refused _
+        · exact u.refused _
+      refine ih (fun m mem => ?_) r rest
+      have old := alike m (List.mem_cons_of_mem _ mem)
+      refine ⟨old.1.moved same kept, ?_⟩
+      have passes (row) : Passes s m.key row ↔ Passes p m.key row := by rw [same.same]; rfl
+      exact (passes a).trans (old.2.trans (passes b).symm)
 
-/-- **An upsert says no more of a row it may not see.** It would create the row, so it never reports absence. Two reports
+/-- **A write says no more of a row it may not see.** One that would create the row never reports absence. Two reports
 that every requirement judges alike, such as no row and a row that refuses each of them, get the same step. -/
 theorem refused_row {p : Pending} (safe : Resumable p) {t : Task} {demand : server.point.Demand}
     (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) (needed : t.needs.val ≠ [])
-    (silent : ∀ n ∈ t.needs.val, Upserts p n.item ∨ Secret p t.needs.val n.item) {a b : server.Observation}
+    (silent : ∀ n ∈ t.needs.val, Silent p n) {a b : server.Observation}
     (one : a.name.path = b.name.path) (when' : a.revision = b.revision)
     (judged : ∀ n ∈ t.needs.val, Passes p n.key a ↔ Passes p n.key b) :
-    Pending.resume p (.Row a) = Pending.resume p (.Row b) := by
-  refine same_reply safe current work one when' fun x y hx hy => ?_
-  rcases hx with ⟨no,_⟩ | ⟨_,hx⟩
-  · exact absurd no needed
-  rcases hy with ⟨no,_⟩ | ⟨_,hy⟩
-  · exact absurd no needed
-  exact .inl (abreast hx (fun n mem => ⟨silent n mem,judged n mem⟩) y hy)
+    Pending.resume p (.Row a) = Pending.resume p (.Row b) :=
+  same_reply safe current work one when' fun _ y hx hy =>
+    abreast (observed needed hx) (fun n mem => ⟨silent n mem, judged n mem⟩) y (observed needed hy)
 
-/-- **One lookup of a wildcard `Get` says the same of a match it refuses and of none.** -/
-theorem unmatched_row {p : Pending} (safe : Resumable p) {t : Task} {key : Str} {range : domain.Pattern}
-    (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Resolve key range) (secret : t.disclose_zero = false)
-    {revision : Str} {none' one : Vec server.Observation} {row : server.Observation} (empty : none'.val = [])
+/-! ## A search for one resource -/
+
+private theorem shared_settled {p : Pending} {item} (h : Undisclosed (VerdictOf p item)) (ns : List Need) :
+    Undisclosed (VerdictOf (SharedDenials item p ns) item) ∧ RefuseNow (SharedDenials item p ns) item = RefuseNow p item := by
+  unfold SharedDenials
+  induction ns generalizing p with
+  | nil => exact ⟨h, rfl⟩
+  | cons n ns ih =>
+    simp only [List.foldl_cons]
+    split
+    · have rest := ih (h.explained item INDEPENDENT n.order n.denial)
+      exact ⟨rest.1, rest.2.trans (refuse_settled h (by decide) ..)⟩
+    · exact ih h
+
+private theorem explains_settled {p q : Pending} {item name} (h : Undisclosed (VerdictOf p item)) (e : ExplainsShared item name p q) :
+    Undisclosed (VerdictOf q item) ∧ RefuseNow q item = RefuseNow p item := by
+  obtain ⟨i, _, rfl⟩ := e
+  split
+  · exact shared_settled h _
+  · exact ⟨h, rfl⟩
+
+/-- The next step says and does the same, though the operator may be told more. -/
+def SameButAlerts (x y : ApplyResult) : Prop := ∃ alerts, y = (x.1, {x.2 with alerts})
+
+section
+variable {p : Pending} {t : Task} {key : Str} {range : domain.Pattern} {n : Need} {ns : List Need}
+  (shy : n.disclose = false) (secret : n.addressed = true → Undisclosed (VerdictOf p n.item))
+
+private theorem unmatched {q} (shy : n.disclose = false) (h : NoMatch p n q) :
+    q = RefuseNow (if n.addressed then p else Explained p n.item INDEPENDENT n.order n.denial) n.item := by
+  rcases h with ⟨tell, _⟩ | ⟨_, e⟩
+  · rw [shy] at tell; cases tell
+  · exact e
+
+include shy secret in
+/-- **One lookup says the same of a match it refuses and of none**, where the caller may not learn that nothing matched. -/
+theorem unmatched_row (safe : Resumable p) (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Resolve key range)
+    (needs : t.needs.val = n :: ns) {revision : Str} {none' one : Vec server.Observation} {row : server.Observation} (empty : none'.val = [])
     (only : one.val = [row]) (listed : ParentCandidate p range row) (hidden : ¬ Passes p key row) :
     Pending.resume p (.Matches revision none') = Pending.resume p (.Matches revision one) := by
-  obtain ⟨x,_,cx,rfl,lx⟩ := apply_evidence safe (.Matches revision none') trivial
-  obtain ⟨y,_,cy,rfl,ly⟩ := apply_evidence safe (.Matches revision one) trivial
-  have same : x = y := by
-    obtain ⟨s,atTask,hx⟩ := (lx _).mpr rfl
-    cases current.symm.trans atTask
-    obtain ⟨s,atTask,hy⟩ := (ly _).mpr rfl
-    cases current.symm.trans atTask
-    simp only [AppliesFor, work, empty, only, ResolvesMatches, ResolvesOne] at hx hy
-    rcases hx with ⟨ok,⟨no,_⟩ | ⟨_,rfl⟩⟩ | ⟨no,rfl⟩
-    · rw [secret] at no; cases no
-    · rcases hy with ⟨_,⟨_,⟨pass,_⟩ | ⟨_,rfl⟩⟩ | ⟨out,_⟩⟩ | ⟨no,_⟩
-      · exact absurd pass hidden
-      · rfl
-      · exact absurd listed out
-      · exact absurd ok no
-    · rcases hy with ⟨ok,_⟩ | ⟨_,rfl⟩
-      · exact absurd ok no
-      · rfl
-  unfold Pending.resume
-  rw [cx,cy,same]
+  refine same_step safe trivial trivial ?_
+  rintro x y ⟨s, atTask, hx⟩ ⟨s', atTask', hy⟩
+  cases current.symm.trans atTask
+  cases current.symm.trans atTask'
+  simp only [AppliesFor, work, empty, only] at hx hy
+  rcases hx with ⟨ok, hx⟩ | ⟨no, rfl⟩
+  · rcases hy with ⟨_, hy⟩ | ⟨no, _⟩
+    · unfold ResolvesMatches at hx hy
+      rw [needs] at hx hy
+      dsimp only at hx hy
+      obtain ⟨q, hx, rfl⟩ := hx
+      rw [unmatched shy hx]
+      rcases hy with ⟨_, r, first, ⟨passes, _⟩ | ⟨_, rfl⟩⟩ | ⟨out, _⟩
+      · exact (hidden passes).elim
+      · cases own : n.addressed with
+        | false => rw [own] at first; simp only [Bool.false_eq_true, ite_false] at first ⊢; rw [first]
+        | true =>
+          rw [own] at first
+          simp only [ite_true] at first ⊢
+          obtain ⟨undisclosed, same⟩ := explains_settled (secret own) first
+          rw [refuse_settled undisclosed (by decide), same]
+      · exact (out fun x mx => by cases List.mem_singleton.mp mx; exact listed).elim
+    · exact (no ok).elim
+  · rcases hy with ⟨ok, _⟩ | ⟨_, rfl⟩
+    · exact (no ok).elim
+    · rfl
 
+private theorem refuse_alerted (p : Pending) (item alerts) : RefuseNow {p with alerts} item = {RefuseNow p item with alerts} := by
+  cases item with
+  | none => rfl
+  | some i => rw [refuse_form, refuse_form]; rfl
+
+private theorem explain_alerted (p : Pending) (item group order denial alerts) :
+    Explained {p with alerts} item group order denial = {Explained p item group order denial with alerts} := by
+  cases item with
+  | none => rfl
+  | some i => unfold Explained WithVerdict; dsimp only; rw [shown_form, shown_form]; rfl
+
+include shy secret in
+/-- **Several matches say the same as none.** The operator is told that the name is ambiguous. The caller is not. -/
+theorem crowded_row (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Resolve key range) (needs : t.needs.val = n :: ns)
+    {revision : Str} {none' many : Vec server.Observation} (empty : none'.val = []) (several : 1 < many.val.length)
+    (listed : AllCandidates p range many.val) {x y : ApplyResult} (hx : AppliesEvidence p (.Matches revision none') x)
+    (hy : AppliesEvidence p (.Matches revision many) y) : SameButAlerts x y := by
+  obtain ⟨s, atTask, hx⟩ := hx
+  obtain ⟨s', atTask', hy⟩ := hy
+  cases current.symm.trans atTask
+  cases current.symm.trans atTask'
+  simp only [AppliesFor, work, empty] at hx hy
+  rcases hx with ⟨ok, hx⟩ | ⟨no, rfl⟩
+  · rcases hy with ⟨_, hy⟩ | ⟨no, _⟩
+    · unfold ResolvesMatches at hx hy
+      rw [needs] at hx hy
+      dsimp only at hx
+      obtain ⟨q, hx, rfl⟩ := hx
+      rw [unmatched shy hx]
+      match all : many.val with
+      | [] => rw [all] at several; cases several
+      | [_] => rw [all] at several; exact absurd several (Nat.lt_irrefl _)
+      | a :: b :: rest =>
+        rw [all] at hy listed
+        dsimp only at hy
+        rcases hy with ⟨_, r, ⟨alerts, _, hy⟩, rfl⟩ | ⟨out, _⟩
+        · refine ⟨alerts, congrArg (Prod.mk _) ?_⟩
+          split at hy
+          · rename_i own
+            obtain ⟨q, seen, rfl⟩ := hy
+            have kept : Undisclosed (VerdictOf {p with alerts} n.item) := by cases item : n.item <;> (have := secret own; rw [item] at this; exact this)
+            obtain ⟨undisclosed, same⟩ : Undisclosed (VerdictOf q n.item) ∧ RefuseNow q n.item = RefuseNow {p with alerts} n.item :=
+              seen.rel (R := fun a b => Undisclosed (VerdictOf a n.item) → Undisclosed (VerdictOf b n.item) ∧ RefuseNow b n.item = RefuseNow a n.item)
+                (fun _ h => ⟨h, rfl⟩) (fun f g h => ⟨(g (f h).1).1, (g (f h).1).2.trans (f h).2⟩) (fun e h => explains_settled h e) kept
+            rw [ite_eq_left own, refuse_settled undisclosed (by decide), same, refuse_alerted]
+          · rename_i own; rw [ite_eq_right own, hy, explain_alerted, refuse_alerted]
+        · exact (out listed).elim
+    · exact (no ok).elim
+  · rcases hy with ⟨ok, _⟩ | ⟨_, rfl⟩
+    · exact (no ok).elim
+    · exact ⟨p.alerts, rfl⟩
+end
+
+#print axioms unseen_row
+#print axioms refused_row
+#print axioms unmatched_row
+#print axioms crowded_row
 end AuthzProof.Enforcement
