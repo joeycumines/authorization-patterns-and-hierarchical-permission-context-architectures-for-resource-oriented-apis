@@ -24,12 +24,6 @@ def ReferenceInfo (s : Schema) (file : Std.Usize) (c : Column) :
       Pick (direct.bytes.val = []) (Ok (some (child,true))) <|
       Pick (child.bytes.val = []) (Ok (some (direct,false))) (Refuse .InvalidReference)
 
-def ReferenceText (s : Schema) (file : Std.Usize) (c : Column) (parent : Bool) :
-    Ans (Option Str) → Prop :=
-  Then (ReferenceInfo s file c) fun
-    | none => Ok none
-    | some (id,child) => Pick (child ≠ parent) (Refuse .InvalidReference) (Ok (some id))
-
 def ReferenceTo (s : Schema) (file : Std.Usize) (c : Column) (id : Str) (parent : Bool) :
     Ans Unit → Prop :=
   Within s file fun f =>
@@ -58,15 +52,6 @@ theorem reference_info_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
     rw [pick_false d]
     simp only [d,decide_false,Bool.false_eq_true,ite_false]
     exact known (textIsEmpty child) (pick_known (fun _ => ret rfl) (fun _ => ret rfl))
-
-theorem reference_text_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
-    (placed : i.val < s.files.val.length) (c : Column) (parent : Bool) :
-    Gives Eq (descriptor.register.Schema.reference_text s i c parent) (ReferenceText s i c parent) := by
-  unfold descriptor.register.Schema.reference_text ReferenceText
-  refine tries (reference_info_gives linked placed c) (fun ref _ => ?_) (by passes)
-  cases ref with
-  | none => exact ret rfl
-  | some pair => obtain ⟨_,_⟩ := pair;exact pick_iff bne_iff_ne (fun _ => ret rfl) (fun _ => ret rfl)
 
 theorem reference_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
     (placed : i.val < s.files.val.length) (c : Column) (id : Str) (parent : Bool) :

@@ -876,6 +876,13 @@ fn a_requirement_names_its_class_operation_and_target() {
             api.fields = vec![field_def("note", 1, 9, &[])];
         });
     }
+    let carried = Api::custom(&[requirement(1, "get", None, Some(TYPE), &[])]).with(|api| {
+        api.fields = vec![field_def("widget", 1, 11, &[of(".etag.v1.Widget")])];
+        api.messages = vec![resource("Team", TEAM_TYPE, &["teams/{team}"], "teams")];
+    });
+    rejects("a default resource of another type", &carried, |api| {
+        api.authz = requirements(&[requirement(1, "get", None, Some(TEAM_TYPE), &[])]);
+    });
     let unannotated = Api::custom(&[requirement(1, "get", None, Some(TYPE), &[])])
         .with(|api| api.fields = vec![field_def("name", 1, 9, &[])]);
     rejects("a default field with no type at all", &unannotated, |api| {

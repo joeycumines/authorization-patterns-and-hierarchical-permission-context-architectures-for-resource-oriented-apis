@@ -141,7 +141,7 @@ def Initial (a : server.Authority) (domain : Str) (kind : server.ReadKind)
     (errors : policy.ErrorPolicy) : Pending :=
   ⟨a.revision,a.subject,domain,a.alerts,alloc.vec.Vec.new _,alloc.vec.Vec.new _,errors,
     none,alloc.vec.Vec.new _,⟨0,by decide⟩,alloc.vec.Vec.new _,alloc.vec.Vec.new _,
-    ⟨false,none⟩,alloc.vec.Vec.new _,none,⟨0,by decide⟩,none,false,false,pb%"",false,false,kind,none,alloc.vec.Vec.new _⟩
+    ⟨false,false,false,none⟩,alloc.vec.Vec.new _,none,⟨0,by decide⟩,none,false,false,pb%"",false,false,kind,none,alloc.vec.Vec.new _⟩
 
 theorem start (a : server.Authority) (domain : Str) (kind) (errors) :
     Pending.start a domain kind errors = .ok (Initial a domain kind errors) := by

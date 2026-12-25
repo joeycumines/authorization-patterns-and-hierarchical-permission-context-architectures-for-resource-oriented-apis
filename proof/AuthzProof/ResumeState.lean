@@ -51,6 +51,8 @@ theorem Judged.frame {p q : Pending} (h : Judged p q) : ResumeFrame p q := by
 theorem Loses.frame {p item addressed q} (h : Loses p item addressed q) : ResumeFrame p q := by
   rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
   · exact (refused_judged ..).frame
+  refine .trans (decided_judged ..).frame (?_ : ResumeFrame (MissNow p item) q)
+  generalize MissNow p item = r at h
   cases item <;> rcases h with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> exact ⟨rfl,rfl,by simp,by simp,rfl,rfl,rfl,rfl⟩
 
 theorem Resumable.move {p q : Pending} (h : Resumable p) (frame : ResumeFrame p q) :

@@ -23,6 +23,11 @@ struct Cause {
 /// known before anything is refused. It then waits for a refusal to explain.
 pub(super) struct Verdict {
     refused: bool,
+    /// A row that the request names is absent.
+    absent: bool,
+    /// A name led to something that the caller may not see, and the request
+    /// would be refused if it led nowhere.
+    concealed: bool,
     first: Option<Cause>,
 }
 
@@ -30,12 +35,22 @@ impl Verdict {
     pub(super) fn open() -> Self {
         Self {
             refused: false,
+            absent: false,
+            concealed: false,
             first: None,
         }
     }
 
     pub(super) fn is_refused(&self) -> bool {
         self.refused
+    }
+
+    pub(super) fn is_absent(&self) -> bool {
+        self.absent
+    }
+
+    pub(super) fn is_concealed(&self) -> bool {
+        self.concealed
     }
 
     /// Whether a denial at this position would be the one to report.
@@ -66,6 +81,19 @@ impl Verdict {
 
     pub(super) fn refuse(&mut self) {
         self.refused = true;
+    }
+
+    /// To report the absence would show that a concealed name led somewhere,
+    /// so the two together refuse, whichever is found first.
+    pub(super) fn mark_absent(&mut self) {
+        self.absent = true;
+        self.refused = self.refused || self.concealed;
+    }
+
+    /// See [`Self::mark_absent`].
+    pub(super) fn conceal(&mut self) {
+        self.concealed = true;
+        self.refused = self.refused || self.absent;
     }
 
     /// The cause that would explain a refusal now.

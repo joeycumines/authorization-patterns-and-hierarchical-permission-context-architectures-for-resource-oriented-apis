@@ -80,7 +80,7 @@ structure Sized (i : Nat) (v : Slots) : Prop where
 def Append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Option server.Status)
     (out : Sum Slots Pending) :=
   ∃ statuses : Slice (Option server.Status), statuses.val = v.2.1.val ++ [st] ∧
-  ∃ order : Slice server.verdict.Verdict, order.val = v.2.2.val ++ [⟨false,none⟩] ∧
+  ∃ order : Slice server.verdict.Verdict, order.val = v.2.2.val ++ [NoVerdict] ∧
   ∃ e, ItemEffect b.method it e ∧
   ∃ effects : Slice server.Effect, effects.val = v.1.val ++ [e] ∧ out = .inl (effects,statuses,order)
 

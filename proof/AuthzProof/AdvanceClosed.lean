@@ -20,7 +20,7 @@ private def demand : server.Obligation := .Read ⟨root, Vec.new _, Vec.new _⟩
 private def row : Task :=
   { TaskFor demand denied with
     needs := ⟨[⟨pb%"widgets.get", denied, some zero, server.verdict.MATCHED, zero, false, true, false⟩], by decide⟩ }
-private def denial_at (order : Std.Usize) : server.verdict.Verdict := ⟨true, some ⟨server.verdict.MATCHED, order, denied⟩⟩
+private def denial_at (order : Std.Usize) : server.verdict.Verdict := ⟨true, false, false, some ⟨server.verdict.MATCHED, order, denied⟩⟩
 private def policyTask := TaskFor (.HandlerPolicy pb%"owner") denied
 private def waiting : Pending :=
   { initial with
@@ -58,7 +58,7 @@ private def mixed : Pending :=
     plan := some dryPlan
     effects := ⟨[.Write root, .Delete root], by decide⟩
     statuses := ⟨[none, some invalid], by decide⟩
-    verdicts := ⟨[⟨false, none⟩, ⟨false, none⟩], by decide⟩
+    verdicts := ⟨[NoVerdict, NoVerdict], by decide⟩
     «partial» := true
     all_failed := pb%"None of the requests succeeded." }
 

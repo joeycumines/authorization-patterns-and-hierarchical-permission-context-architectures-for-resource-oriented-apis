@@ -56,9 +56,9 @@ theorem refused_item {out c} (mc : c ∈ it.checks.val) (blocked : CheckBlocked 
 
 /-- An allowed item leaves no policy work and keeps its place. -/
 theorem allowed_schedule {i p out} (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ it.checks.val, Clears s m a c)
-    (h : ScheduleItem s a m i it p out) : ∃ q, out = .inl q ∧ Calm p q := by
+    (clean : Unhurt p (some i)) (h : ScheduleItem s a m i it p out) : ∃ q, out = .inl q ∧ Calm p q := by
   obtain ⟨_, _, ⟨_, u, run, eq⟩ | ⟨_, rfl⟩⟩ := h
-  · obtain ⟨q, rfl, calm⟩ := nothing_scheduled canon all run
+  · obtain ⟨q, rfl, calm⟩ := nothing_scheduled canon all clean run
     exact ⟨q, eq, calm⟩
   · exact ⟨p, rfl, .refl p⟩
 end
@@ -95,20 +95,20 @@ theorem partial_statuses {out} (apart : b.partialMode = true) (h : BatchSetup.No
       exact ⟨w, ⟨st :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, .cons law each⟩, done⟩
 
 /-- Nothing has been refused yet, for the call or for any item. -/
-def Unrefused (p : Pending) : Prop := ∀ item, (VerdictOf p item).refused = false
+def Unrefused (p : Pending) : Prop := ∀ item, Unhurt p item
 
 /-- A batch decided as one passes whole when every item of it was allowed: nothing is denied and no policy work is left. -/
 theorem allowed_batch {out} (canon : ∀ r ∈ b.authority.rules.val, Canonical r.scope)
     (all : ∀ it ∈ b.plan.items.val, (∀ c ∈ it.checks.val, Clears b.server b.method b.authority c) ∧ ¬ Unnamed it)
-    (h : BatchSetup.NonemptyBatch b out) :
+    (base : ∀ (v : BatchSetup.Slots) n, v.2.2.val = b.start.2.2.val ++ List.replicate n NoVerdict → Unrefused (b.frame v)) (h : BatchSetup.NonemptyBatch b out) :
     ∃ v : BatchSetup.Slots, (∃ sts, v.2.1.val = b.start.2.1.val ++ sts ∧ sts.length = b.plan.items.val.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧
-      (∃ n, v.2.2.val = b.start.2.2.val ++ List.replicate n ⟨false, none⟩) ∧ ∃ w, Calm (b.frame v) w ∧ BatchSetup.AfterScheduling b (true, w) out := by
+      (∃ n, v.2.2.val = b.start.2.2.val ++ List.replicate n NoVerdict) ∧ ∃ w, Calm (b.frame v) w ∧ BatchSetup.AfterScheduling b (true, w) out := by
   unfold BatchSetup.NonemptyBatch at h
   have calm {it st} (m : it ∈ b.plan.items.val) (law : ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key st) : ¬ IsDenial st := by
     exact (allowed_item canon (all it m).1 (all it m).2 law).1
   have screened : ∀ (its : List request.Item) n (v : BatchSetup.Slots), (∀ it ∈ its, it ∈ b.plan.items.val) → Pass b.Turn b.Finish n its v out →
       ∃ w : BatchSetup.Slots, (∃ sts, w.2.1.val = v.2.1.val ++ sts ∧ sts.length = its.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧
-        (∃ n, w.2.2.val = v.2.2.val ++ List.replicate n ⟨false, none⟩) ∧ BatchSetup.Finish b w out := by
+        (∃ n, w.2.2.val = v.2.2.val ++ List.replicate n NoVerdict) ∧ BatchSetup.Finish b w out := by
     intro its
     induction its with
     | nil => intro n v _ h; cases h with | endAt h => exact ⟨v, ⟨[], by simp, rfl, by simp⟩, ⟨0, by simp⟩, h⟩
@@ -131,22 +131,22 @@ theorem allowed_batch {out} (canon : ∀ r ∈ b.authority.rules.val, Canonical 
         · exact calm here law
         · exact each x mx
   obtain ⟨v, statuses, verdicts, result, scheduled, after⟩ := screened _ _ _ (fun _ m => m) h
-  have still : ∀ (its : List request.Item) n p, (∀ it ∈ its, it ∈ b.plan.items.val) →
+  have still : ∀ (its : List request.Item) n p, (∀ it ∈ its, it ∈ b.plan.items.val) → Unrefused p →
       Pass (ScheduleItem b.server b.authority b.method) (fun q => (· = (true, q))) n its p result → ∃ w, result = (true, w) ∧ Calm p w := by
     intro its
     induction its with
-    | nil => intro n p _ h; cases h with | endAt h => exact ⟨p, h, .refl p⟩
+    | nil => intro n p _ _ h; cases h with | endAt h => exact ⟨p, h, .refl p⟩
     | cons it its ih =>
-      intro n p sub h
+      intro n p sub free h
       have clear := (all it (sub it List.mem_cons_self)).1
       cases h with
-      | stop _ turn => obtain ⟨_, bad, _⟩ := allowed_schedule canon clear turn; cases bad
+      | stop _ turn => obtain ⟨_, bad, _⟩ := allowed_schedule canon clear (free _) turn; cases bad
       | more _ turn rest =>
-        obtain ⟨q, e, calm⟩ := allowed_schedule canon clear turn
+        obtain ⟨q, e, calm⟩ := allowed_schedule canon clear (free _) turn
         cases e
-        obtain ⟨w, e, more⟩ := ih _ _ (fun it m => sub it (List.mem_cons_of_mem _ m)) rest
+        obtain ⟨w, e, more⟩ := ih _ _ (fun it m => sub it (List.mem_cons_of_mem _ m)) (fun item => calm.unhurt (free item)) rest
         exact ⟨w, e, calm.trans more⟩
-  obtain ⟨w, rfl, calm⟩ := still _ _ _ (fun _ m => m) scheduled
+  obtain ⟨w, rfl, calm⟩ := still _ _ _ (fun _ m => m) (verdicts.elim (base v)) scheduled
   exact ⟨v, statuses, verdicts, w, calm, after⟩
 
 /-- A batch decided as one is refused when any item of it was: the refusal waits only for the call's own checks. -/
@@ -549,9 +549,9 @@ theorem allowed_answer {out} (known : Described c.catalog) (same : Unchanged wor
     · exact .inl (.inl items)
   obtain ⟨k, _, invalid, bad, allow, _, idle, work, calm, goes⟩ := allowed_prepare canon enough (fun c mc => clear c (List.mem_append_left _ mc)) prep
   have idle : work.tasks.val = [] := by rw [calm.tasks]; exact idle
-  have start : Unrefused (Outer s a k invalid allow) := fun item => by cases item <;> rfl
-  have free : Unrefused work := fun item => (calm.refused item).trans (start item)
-  have none_ : work.statuses.val = [] := by rw [calm.statuses start]; rfl
+  have start : Unrefused (Outer s a k invalid allow) := fun item => by cases item <;> exact ⟨rfl, rfl⟩
+  have free : Unrefused work := fun item => calm.unhurt (start item)
+  have none_ : work.statuses.val = [] := by rw [calm.statuses fun item => (start item).1]; rfl
   have fresh : work.verdicts.val = [] := List.eq_nil_of_length_eq_zero calm.judged.verdicts
   refine ⟨work, idle, free, by rw [calm.invalid]; exact bad, goes, ?_⟩
   intro items told r batch
@@ -560,18 +560,21 @@ theorem allowed_answer {out} (known : Described c.catalog) (same : Unchanged wor
   have own : ∀ jt ∈ q.items.val, (∀ c ∈ jt.checks.val, Clears s m a c) ∧ ¬ Unnamed jt := fun jt mj => by
     obtain ⟨it, mi, slot⟩ := ProjectionServer.behind pair.items jt mj
     exact ⟨fun c mc => clear c (List.mem_append_right _ (List.mem_flatMap.mpr ⟨jt, mj, mc⟩)), named_across slot (named it mi) (told it mi)⟩
-  obtain ⟨v, ⟨sts, stat, len, quiet⟩, ⟨n, verdicts⟩, w, still, after⟩ := allowed_batch (b := ⟨work, s, a, m, q, key, denial, region, mode⟩) canon own pass
-  have stat : v.2.1.val = sts := by rw [stat]; change work.statuses.val ++ sts = sts; rw [none_]; rfl
-  have verdicts : v.2.2.val = List.replicate n ⟨false, none⟩ := by rw [verdicts]; change work.verdicts.val ++ _ = _; rw [fresh]; rfl
-  have base : Unrefused (BatchSetup.frame ⟨work, s, a, m, q, key, denial, region, mode⟩ v) := fun item => by
+  have base (v : BatchSetup.Slots) n (order : v.2.2.val = work.verdicts.val ++ List.replicate n NoVerdict) :
+      Unrefused (BatchSetup.frame ⟨work, s, a, m, q, key, denial, region, mode⟩ v) := fun item => by
     cases item with
     | none => exact free none
     | some i =>
-      change ((v.2.2.val[i.val]?).getD ⟨false, none⟩).refused = false
-      rw [verdicts, List.getElem?_replicate]
-      split <;> rfl
-  have same : w.statuses.val = sts := by rw [still.statuses base]; exact stat
-  exact ⟨_, w, rfl, by rw [same]; exact len, by rw [same]; exact quiet, by rw [still.tasks]; exact idle, fun item => (still.refused item).trans (base item), after⟩
+      have here : (v.2.2.val[i.val]?).getD NoVerdict = NoVerdict := by
+        rw [order, fresh, List.nil_append, List.getElem?_replicate]
+        split <;> rfl
+      change ((v.2.2.val[i.val]?).getD NoVerdict).refused = false ∧ ((v.2.2.val[i.val]?).getD NoVerdict).concealed = false
+      rw [here]; exact ⟨rfl, rfl⟩
+  obtain ⟨v, ⟨sts, stat, len, quiet⟩, ⟨n, verdicts⟩, w, still, after⟩ := allowed_batch (b := ⟨work, s, a, m, q, key, denial, region, mode⟩) canon own base pass
+  have stat : v.2.1.val = sts := by rw [stat]; change work.statuses.val ++ sts = sts; rw [none_]; rfl
+  have base := base v n verdicts
+  have same : w.statuses.val = sts := by rw [still.statuses fun item => (base item).1]; exact stat
+  exact ⟨_, w, rfl, by rw [same]; exact len, by rw [same]; exact quiet, by rw [still.tasks]; exact idle, fun item => still.unhurt (base item), after⟩
 
 /-- What the server does once some check of the call is known to fail: its own check that fails first is refused at once;
     otherwise an item's refusal is recorded, to be given as soon as the call's own checks are settled. A batch without items is

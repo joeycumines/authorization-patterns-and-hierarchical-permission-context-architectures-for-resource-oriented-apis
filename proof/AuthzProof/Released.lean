@@ -60,10 +60,11 @@ theorem Final.at_end {f ready} (h : Final f ready) : ¬ AwaitingPolicy f := fun 
   Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp at_).1 h.over)
 
 theorem Final.validates {f ready} (h : Final f ready) : (¬ ∃ s, FinalRefusal f s) ∧ (¬ ∃ s, DeferredRefusal f s) ∧ Validates f (.Ok ()) := by
-  rcases h.passed with ⟨_, _, _, bad⟩ | ⟨final, ⟨_, _, _, bad⟩ | ⟨deferred, ⟨wait, _⟩ | ⟨_, rest⟩⟩⟩
+  rcases h.passed with ⟨_, _, _, bad⟩ | ⟨final, ⟨_, _, _, bad⟩ | ⟨deferred, ⟨wait, _⟩ | ⟨_, ⟨_, _, _, bad⟩ | ⟨_, rest⟩⟩⟩⟩
   · cases bad
   · cases bad
   · exact (h.at_end wait).elim
+  · cases bad
   · exact ⟨final, deferred, rest⟩
 
 theorem Final.granted {f ready} (h : Final f ready) : ¬ Turned f none := fun ⟨refused, cause⟩ => by
@@ -193,7 +194,7 @@ theorem answered {s a m plan p f E target cs item c t} (l : Launched s a m plan 
         rcases h with ⟨⟨same, rev⟩, _, h, eq⟩ | ⟨_, h⟩
         case inr => cases h
         cases eq
-        have sound := (before.sound l.reasoned).2 t (by rw [before.tasks]; exact mem)
+        have sound := (before.sound l.reasoned).needs t (by rw [before.tasks]; exact mem)
         obtain ⟨_, all⟩ := row_seen h sound
         obtain ⟨r, r', to, from_, observed⟩ := all need mn
         have way := before.trans to
@@ -224,7 +225,7 @@ theorem answered {s a m plan p f E target cs item c t} (l : Launched s a m plan 
         rcases h with ⟨same, h⟩ | ⟨_, h⟩
         case inr => cases h
         have rev' : rev = a.revision := same.trans (before.revision.trans l.revision)
-        obtain ⟨step, ends⟩ := searched h only work ((before.sound l.reasoned).2 t (by rw [before.tasks]; exact mem) need mn)
+        obtain ⟨step, ends⟩ := searched h only work ((before.sound l.reasoned).needs t (by rw [before.tasks]; exact mem) need mn)
         rcases ends with ⟨row, all, ⟨here, binds⟩, passes⟩ | turned | ⟨all, tell, rest⟩
         · refine .inl ⟨permits, ?_⟩
           rw [addr]
@@ -455,17 +456,20 @@ theorem opened {s m region it a domain key st} (h : ItemStatus s m region it a d
       · exact (bound (.inr ⟨c, mc, e⟩)).elim
       · exact (here (.inr ⟨c, mc, ps, e⟩)).elim
 
+/-- No request of the batch has a verdict yet. -/
+def Unjudged (v : BatchSetup.Slots) : Prop := ∀ x ∈ v.2.2.val, x = NoVerdict
+
 /-- Every item gets a slot, unless the first look already refuses the whole batch. -/
-theorem first_look {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n xs v q) (sized : BatchSetup.Sized n v) :
-    (∃ w, q = b.deferred (b.frame w)) ∨ ∃ (w : BatchSetup.Slots) (sts : List (Option server.Status)), BatchSetup.Sized (n + xs.length) w ∧ w.2.1.val = v.2.1.val ++ sts ∧
+theorem first_look {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n xs v q) (sized : BatchSetup.Sized n v) (clean : Unjudged v) :
+    (∃ w, Unjudged w ∧ q = b.deferred (b.frame w)) ∨ ∃ (w : BatchSetup.Slots) (sts : List (Option server.Status)), Unjudged w ∧ BatchSetup.Sized (n + xs.length) w ∧ w.2.1.val = v.2.1.val ++ sts ∧
       sts.length = xs.length ∧
       (∀ (k : Nat) it, xs[k]? = some it → ∃ st, sts[k]? = some st ∧
         (b.partialMode = true ∧ IsDenial st ∨ Review st ∧ Open b.server b.method b.authority it (ReportsUnbindable b.region it b.authority.rules.val (Boundaries b.server)) (st ≠ none) ∧ (st = none → CanExist it))) ∧ b.Finish w q := by
   induction h with
-  | endAt fin => exact .inr ⟨_, [], by simpa using sized, by simp, rfl, by simp, fin⟩
+  | endAt fin => exact .inr ⟨_, [], clean, by simpa using sized, by simp, rfl, by simp, fin⟩
   | stop _ step =>
     obtain ⟨_, _, ⟨_, e⟩ | ⟨_, _, _, _, _, _, _, _, _, e⟩⟩ := step
-    · cases e; exact .inl ⟨_, rfl⟩
+    · cases e; exact .inl ⟨_, clean, rfl⟩
     · cases e
   | @more n x v t xs q i _ step _ ih =>
     obtain ⟨st, status, ⟨_, e⟩ | ⟨kept, sts, es, order, eo, e, _, effects, ee, eq⟩⟩ := step
@@ -476,9 +480,13 @@ theorem first_look {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n xs v 
       · change effects.val.length = _; rw [ee, List.length_append, sized.effects]; rfl
       · change sts.val.length = _; rw [es, List.length_append, sized.status]; rfl
       · change order.val.length = _; rw [eo, List.length_append, sized.order]; rfl
-    rcases ih sized' with h | ⟨w, more, sizes, stat, len, all, fin⟩
+    have clean' : Unjudged (effects, sts, order) := fun x mx => by
+      change x ∈ order.val at mx
+      rw [eo] at mx
+      exact (List.mem_append.mp mx).elim (clean x) List.mem_singleton.mp
+    rcases ih sized' clean' with h | ⟨w, more, fresh, sizes, stat, len, all, fin⟩
     · exact .inl h
-    · refine .inr ⟨w, st :: more, ?_, ?_, by simp [len], fun k it at_ => ?_, fin⟩
+    · refine .inr ⟨w, st :: more, fresh, ?_, ?_, by simp [len], fun k it at_ => ?_, fin⟩
       · rw [List.length_cons]; have e : n + (xs.length + 1) = n + 1 + xs.length := by omega
         rw [e]; exact sizes
       · rw [stat]; change sts.val ++ more = _; rw [es, List.append_assoc]; rfl
@@ -559,11 +567,20 @@ theorem Itemized.stopped {s a m plan errors} {b : BatchSetup} {v p} (f : Follows
   rw [outer]; exact le
 
 /-- Before a batch looks at its items, no requirement belongs to one. -/
-theorem Reasoned.bare {p q : Pending} (h : Reasoned p) (bare : p.verdicts.val = []) (tasks : q.tasks = p.tasks) (verdict : q.verdict = p.verdict) : Reasoned q := by
+theorem Reasoned.bare {p q : Pending} (h : Reasoned p) (bare : p.verdicts.val = []) (tasks : q.tasks = p.tasks) (verdict : q.verdict = p.verdict)
+    (fresh : ∀ v ∈ q.verdicts.val, v = NoVerdict) : Reasoned q := by
   have same : VerdictOf q none = VerdictOf p none := verdict
-  refine ⟨fun yes => ?_, fun t mt n mn => ?_⟩
-  · unfold Caused; rw [same]; exact h.1 (verdict ▸ yes)
-  · obtain ⟨place, _, excuse⟩ := h.2 t (tasks ▸ mt) n mn
+  refine ⟨fun yes => ?_, fun item yes => ?_, fun t mt n mn => ?_⟩
+  · unfold Caused; rw [same]; exact h.refused (verdict ▸ yes)
+  · cases item with
+    | none => unfold Caused; rw [same] at yes ⊢; exact h.veiled none yes
+    | some i =>
+      unfold VerdictOf at yes
+      dsimp only at yes
+      cases at_ : q.verdicts.val[i.val]? with
+      | none => rw [at_] at yes; cases yes
+      | some v => rw [at_, fresh v (List.mem_of_getElem? at_)] at yes; cases yes
+  · obtain ⟨place, _, excuse⟩ := h.needs t (tasks ▸ mt) n mn
     have none_ : n.item = none := Option.eq_none_iff_forall_ne_some.mpr fun i e => by
       have := place.verdict i e; rw [bare] at this; exact absurd this (Nat.not_lt_zero _)
     refine ⟨by rw [none_]; exact unplaced q, fun ne => (ne none_).elim, fun a b c => ?_⟩
@@ -577,27 +594,28 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
   dsimp only at h
   generalize setup : (⟨p, s, a, m, plan, key, denial, region, mode⟩ : BatchSetup) = b at h
   have framed (v) : Same p (b.frame v) := by subst setup; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id⟩
-  have reasoned (v) (old : Reasoned p) : Reasoned (b.frame v) := by subst setup; exact old.bare order rfl rfl
+  have reasoned (v) (clean : Unjudged v) (old : Reasoned p) : Reasoned (b.frame v) := by subst setup; exact old.bare order rfl rfl clean
   have same (v) : (b.frame v).tasks = p.tasks := by subst setup; rfl
-  have through {v r} (f : Follows (b.frame v) r) : Same p r ∧ (Reasoned p → Reasoned r) ∧ (NoItems p.tasks → NoItems r.tasks) :=
-    ⟨(framed v).trans f.toSame, fun h => f.sound (reasoned v h), fun old => f.plain (same v ▸ old)⟩
+  have start : Unjudged b.start := fun x mx => by subst setup; change x ∈ p.verdicts.val at mx; rw [order] at mx; cases mx
+  have through {v r} (clean : Unjudged v) (f : Follows (b.frame v) r) : Same p r ∧ (Reasoned p → Reasoned r) ∧ (NoItems p.tasks → NoItems r.tasks) :=
+    ⟨(framed v).trans f.toSame, fun h => f.sound (reasoned v clean h), fun old => f.plain (same v ▸ old)⟩
   have with_ {r} {P : Prop} (h : Same p r ∧ (Reasoned p → Reasoned r) ∧ (NoItems p.tasks → NoItems r.tasks)) (rest : P) :
       Same p r ∧ (Reasoned p → Reasoned r) ∧ (NoItems p.tasks → NoItems r.tasks) ∧ P := ⟨h.1, h.2.1, h.2.2, rest⟩
   rcases h with ⟨none_, h⟩ | ⟨some_, h⟩
   · have deferred : Follows (b.frame b.start) (b.deferred (b.frame b.start)) := .deferred b (Nat.le_refl _)
     unfold EmptyBatch at h
     cases at_ : b.plan.blank <;> rw [at_] at h <;> dsimp only at h
-    · rw [h]; exact with_ (through deferred) (.inr (.stopped (.refl _)))
+    · rw [h]; exact with_ (through start deferred) (.inr (.stopped (.refl _)))
     · rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [h]
-      · exact with_ (through (v := b.start) (r := {b.frame b.start with invalid := true}) ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id⟩,
+      · exact with_ (through (v := b.start) start (r := {b.frame b.start with invalid := true}) ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id⟩,
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩) (.inl ⟨none_, rfl⟩)
-      · exact with_ (through deferred) (.inr (.stopped (.refl _)))
+      · exact with_ (through start deferred) (.inr (.stopped (.refl _)))
   · have plan_ : b.plan = plan := by subst setup; rfl
     unfold BatchSetup.NonemptyBatch at h
     rw [plan_] at h
     have fresh : b.start.1.val = [] ∧ b.start.2.1.val = [] ∧ b.start.2.2.val = [] := by subst setup; exact ⟨effects, statuses, order⟩
-    rcases first_look h ⟨by simp [fresh.1], by simp [fresh.2.1], by simp [fresh.2.2]⟩ with ⟨w, rfl⟩ | ⟨w, sts, sized, stat, len, opens, result, sch, fin⟩
-    · exact with_ (through (.deferred b (Nat.le_refl _))) (.inr (.stopped (.refl _)))
+    rcases first_look h ⟨by simp [fresh.1], by simp [fresh.2.1], by simp [fresh.2.2]⟩ start with ⟨w, clean, rfl⟩ | ⟨w, sts, clean, sized, stat, len, opens, result, sch, fin⟩
+    · exact with_ (through clean (.deferred b (Nat.le_refl _))) (.inr (.stopped (.refl _)))
     · rw [fresh.2.1, List.nil_append] at stat
       rw [Nat.zero_add] at sized
       unfold ScheduleItems at sch
@@ -630,7 +648,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
             · exact .append e nofun rfl
             · exact .refl _
         have all := follows.trans onward
-        refine with_ (through all) (.inr ⟨by rw [all.batch]; exact nofun, all.ordered first, .inr ⟨some_, ?_, ?_, fun k it at_ => ?_, fun yes => ?_, fun sited => ?_⟩⟩)
+        refine with_ (through clean all) (.inr ⟨by rw [all.batch]; exact nofun, all.ordered first, .inr ⟨some_, ?_, ?_, fun k it at_ => ?_, fun yes => ?_, fun sited => ?_⟩⟩)
         · rw [all.slots]; exact sized.status
         · rw [all.proposals]; exact sized.effects
         · obtain ⟨st, at', look⟩ := opens k it at_
@@ -672,7 +690,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
           exact handled t (by subst setup; exact old) w'
       · subst fin
         have all := follows.trans (.deferred b (by exact follows.grown.length))
-        exact with_ (through all) (.inr (.stopped follows))
+        exact with_ (through clean all) (.inr (.stopped follows))
 
 /-! ### A call about one resource -/
 
@@ -776,7 +794,7 @@ theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) : Silent 
       obtain ⟨adds, settled⟩ := all_asked sch (unplaced _) nofun
       have settled := settled rfl
       have base := adds.follows
-      have reasoned : Reasoned p := base.sound ⟨nofun, fun _ mt => (List.not_mem_nil mt).elim⟩
+      have reasoned : Reasoned p := base.sound (.mk nofun (fun item yes => by cases item <;> exact Bool.noConfusion yes) fun _ mt => (List.not_mem_nil mt).elim)
       have asks : ∀ t ∈ p.tasks.val, Ordinary m plan.operation t := fun t mt => (adds.fresh t mt).resolve_left List.not_mem_nil
       have nothing : NoDestination p.tasks := fun t mt => (asks t mt).keeps.1
       have plain : NoItems p.tasks := fun t mt => (asks t mt).keeps.2

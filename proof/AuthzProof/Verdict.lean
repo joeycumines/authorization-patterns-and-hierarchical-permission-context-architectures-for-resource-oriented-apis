@@ -3,7 +3,8 @@ public import AuthzProof.HandlerScan
 
 /-! §4.3. Which denial explains a refusal. Every cause has a position: its group, then its place among the
     declared requirements. The cause in the first position speaks for them all, whatever order the lookups
-    that found them ran in. A cause alone refuses nothing. -/
+    that found them ran in. A cause alone refuses nothing. Nor does a missing row alone, or a name that the caller
+    may not see through. Found together, in either order, they refuse. -/
 @[expose] public section
 open Aeneas.Bounded authz server.verdict
 namespace AuthzProof.Enforcement
@@ -37,9 +38,27 @@ def _root_.authz.server.verdict.Verdict.reason (v : Verdict) : Option server.Sta
 def _root_.authz.server.verdict.Verdict.said (v : Verdict) : Option server.Status :=
   if v.refused then v.reason else none
 
-theorem verdict_open : Verdict.open = .ok ⟨false, none⟩ := rfl
+/-- Nothing is known yet. -/
+abbrev NoVerdict : Verdict := ⟨false, false, false, none⟩
+
+/-- A row that the request names is absent. To report that would show that a concealed name led somewhere. -/
+def _root_.authz.server.verdict.Verdict.missed (v : Verdict) : Verdict :=
+  {v with absent := true, refused := v.refused || v.concealed}
+
+/-- A name led to something that the caller may not see, and the request would be refused if it led nowhere. -/
+def _root_.authz.server.verdict.Verdict.veiled (v : Verdict) : Verdict :=
+  {v with concealed := true, refused := v.refused || v.absent}
+
+theorem verdict_open : Verdict.open = .ok NoVerdict := rfl
+theorem verdict_is_absent (v : Verdict) : Verdict.is_absent v = .ok v.absent := rfl
+theorem verdict_is_concealed (v : Verdict) : Verdict.is_concealed v = .ok v.concealed := rfl
 theorem verdict_is_refused (v : Verdict) : Verdict.is_refused v = .ok v.refused := rfl
 theorem verdict_refuse (v : Verdict) : Verdict.refuse v = .ok {v with refused := true} := rfl
+
+theorem verdict_mark_absent (v : Verdict) : Verdict.mark_absent v = .ok v.missed := by
+  unfold Verdict.mark_absent Verdict.missed; cases v.refused <;> rfl
+theorem verdict_conceal (v : Verdict) : Verdict.conceal v = .ok v.veiled := by
+  unfold Verdict.conceal Verdict.veiled; cases v.refused <;> rfl
 
 theorem yields_to (v : Verdict) (group : Std.U8) (order : Std.Usize) :
     Tests (Verdict.yields_to v group order) (Yields v group order) := by
@@ -79,6 +98,11 @@ theorem verdict_refusal (v : Verdict) : Verdict.refusal v = .ok v.said := by
 
 /-! ## The order of discovery does not matter -/
 
+/-- **A missing row and a concealed name refuse together**, whichever is found first. -/
+theorem Verdict.meet (v : Verdict) : v.missed.veiled = v.veiled.missed ∧ v.missed.veiled.refused = true := by
+  obtain ⟨r, a, c, f⟩ := v
+  cases r <;> cases a <;> cases c <;> exact ⟨rfl, rfl⟩
+
 def _root_.authz.server.verdict.Verdict.all (v : Verdict) (cs : List Cause) : Verdict :=
   cs.foldl (fun v c => v.with c.group c.order c.denial) v
 
@@ -107,14 +131,15 @@ theorem Before.level {a b : Cause} (h : ¬ Before a.group a.order b) (k : ¬ Bef
   exact ⟨group, UScalar.val_inj (by omega)⟩
 
 /-- **The report is the first cause.** It is one of those found, and none of them comes before it. -/
-theorem Verdict.leads (cs : List Cause) (refused : Bool) :
-    match (Verdict.all ⟨refused, none⟩ cs).first with
+theorem Verdict.leads (cs : List Cause) {v : Verdict} (fresh : v.first = none) :
+    match (v.all cs).first with
     | none => cs = []
     | some c => Foremost cs c := by
   suffices aux : ∀ (cs seen : List Cause) (v : Verdict),
       (match v.first with | none => seen = [] | some c => Foremost seen c) →
       match (v.all cs).first with | none => seen ++ cs = [] | some c => Foremost (seen ++ cs) c by
-    simpa using aux cs [] ⟨refused, none⟩ rfl
+    simpa using aux cs [] v (by rw [fresh])
+  clear fresh v
   intro cs
   induction cs with
   | nil => intro seen v h; simpa [Verdict.all] using h
@@ -146,13 +171,13 @@ theorem Verdict.leads (cs : List Cause) (refused : Bool) :
     simpa [Verdict.all] using ih (seen ++ [c]) _ step
 
 /-- **One answer.** The same causes found in any order, any number of times, give the same report. -/
-theorem Verdict.reordered {cs ds : List Cause} (refused : Bool) (same : ∀ c, c ∈ cs ↔ c ∈ ds)
+theorem Verdict.reordered {cs ds : List Cause} {v : Verdict} (fresh : v.first = none) (same : ∀ c, c ∈ cs ↔ c ∈ ds)
     (one : ∀ c ∈ cs, ∀ d ∈ cs, c.group = d.group → c.order = d.order → c.denial = d.denial) :
-    (Verdict.all ⟨refused, none⟩ cs).reason = (Verdict.all ⟨refused, none⟩ ds).reason := by
-  have a := Verdict.leads cs refused
-  have b := Verdict.leads ds refused
+    (v.all cs).reason = (v.all ds).reason := by
+  have a := Verdict.leads cs fresh
+  have b := Verdict.leads ds fresh
   unfold Verdict.reason
-  cases x : (Verdict.all ⟨refused, none⟩ cs).first <;> cases y : (Verdict.all ⟨refused, none⟩ ds).first <;>
+  cases x : (v.all cs).first <;> cases y : (v.all ds).first <;>
     rw [x] at a <;> rw [y] at b <;> dsimp only at a b
   · subst a; exact absurd ((same _).mpr b.found) (by simp)
   · subst b; exact absurd ((same _).mp a.found) (by simp)
@@ -160,5 +185,6 @@ theorem Verdict.reordered {cs ds : List Cause} (refused : Bool) (same : ∀ c, c
     obtain ⟨group, order⟩ := Before.level (b.least c ((same c).mp a.found)) (a.least d ((same d).mpr b.found))
     simp [one c a.found d ((same d).mpr b.found) group order]
 
+#print axioms Verdict.meet
 #print axioms Verdict.reordered
 end AuthzProof.Enforcement

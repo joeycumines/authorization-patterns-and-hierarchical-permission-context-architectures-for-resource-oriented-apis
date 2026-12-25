@@ -2055,6 +2055,41 @@ fn an_imported_writer_keeps_the_guards_of_its_own_package() {
     assert!(method.address().is_none());
 }
 
+/// The default target is a field like any other: its reference says whether it
+/// holds the name of a resource or that of a parent (§4.2).
+#[test]
+fn a_default_target_binds_what_its_reference_says() {
+    let target = |name: &str, reference: Vec<u8>| {
+        let catalog = interpret(&build_service(
+            "InspectWidget",
+            requirements(&[requirement(1, "inspect", None, None, &[])]),
+            &[field_def(name, 1, 9, &[rec(8, &reference)])],
+            "Widget",
+            &[],
+            &[],
+            vec![],
+            &[],
+        ))
+        .unwrap();
+        let method = catalog
+            .method("etag.v1.WidgetService/InspectWidget")
+            .unwrap();
+        let requirement = &method.requirements()[0];
+        assert_eq!(requirement.permission().resource_type(), TYPE);
+        requirement.binding().target().clone()
+    };
+    for name in ["name", "parent"] {
+        assert!(
+            matches!(target(name, resource_reference(TYPE)), Target::Resource(path) if path == name),
+            "{name} holds a resource"
+        );
+        assert!(
+            matches!(target(name, child_reference(TYPE)), Target::Parent(path) if path == name),
+            "{name} holds a parent"
+        );
+    }
+}
+
 /// §4.2 gives a requirement without a target field a default one, and a parent
 /// target is the parent of whichever field that is.
 #[test]

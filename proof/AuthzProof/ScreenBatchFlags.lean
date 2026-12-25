@@ -55,16 +55,6 @@ theorem has_missing (cs : Slice request.Check) :
   intro c rest
   cases addr : c.address <;> simp [server.has_missing_loop.body, AddressMissing, addr]
 
-/-- One of the names leads to what the caller may not see. -/
-def HasHidden (cs : List request.Check) : Prop := ∃ c ∈ cs, c.hidden ≠ none
-
-theorem has_hidden (cs : Slice request.Check) : Tests (server.has_hidden cs) (HasHidden cs.val) := by
-  unfold server.has_hidden server.has_hidden_loop HasHidden
-  rw [into_iter_eq_ok, bind_ok]
-  refine Scan.any server.has_hidden_loop.body (fun c => c.hidden ≠ none) rfl ?_ cs.val
-  intro c rest
-  cases at_ : c.hidden <;> simp [server.has_hidden_loop.body, core.option.Option.is_some, at_]
-
 def CheckUnbound (c : request.Check) : Prop := c.address = .Unbound
 
 def ItemUnbound (item : request.Item) : Prop :=
@@ -91,5 +81,4 @@ theorem item_unbound (item : request.Item) :
 #print axioms is_partial
 #print axioms is_malformed
 #print axioms has_missing
-#print axioms has_hidden
 end AuthzProof.Enforcement

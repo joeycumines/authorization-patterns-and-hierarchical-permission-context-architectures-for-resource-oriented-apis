@@ -55,6 +55,7 @@ def PathsName : Str := Str.ofBytes [112, 97, 116, 104, 115]
 def ValuesName : Str := Str.ofBytes [118, 97, 108, 117, 101, 115]
 def FieldsName : Str := Str.ofBytes [102, 105, 101, 108, 100, 115]
 def TypeUrlName : Str := Str.ofBytes [116, 121, 112, 101, 95, 117, 114, 108]
+def ContentsName : Str := Str.ofBytes [118, 97, 108, 117, 101]
 def EmptyName : Str :=
   Str.ofBytes [103, 111, 111, 103, 108, 101, 46, 112, 114, 111, 116, 111, 98, 117, 102, 46, 69, 109, 112, 116, 121]
 
@@ -73,6 +74,9 @@ theorem Instant.unique {secs ns a b} (h : Instant secs ns a) (h' : Instant secs 
   subst_vars
   rfl
 
+/-- What an `Any` holds beside its type. It is not read, so any member at all counts as written. -/
+def Contents (entries : List Member) : List Synthetic := if 1 < entries.length then [⟨ContentsName, [.Word one], true⟩] else []
+
 /-- The target of an `Any`: the named type is declared, and an `Empty` carries nothing else. -/
 inductive AnyMeans (schema : descriptor.schema.Schema) (entries : List Member) (url : Str) :
     Answer (List Synthetic) wire.DecodeError → Prop
@@ -86,7 +90,7 @@ inductive AnyMeans (schema : descriptor.schema.Schema) (entries : List Member) (
   | named {name i} {bytes : alloc.vec.Vec Std.U8} (named : TypeName url name) (text : Utf8Valid name.bytes.val)
       (type : ResolvesMessage schema name (.Ok i)) (fits : name = EmptyName → entries.length = 1)
       (same : bytes.val = url.bytes.val) :
-      AnyMeans schema entries url (.Ok [⟨TypeUrlName, [.Bytes bytes], true⟩])
+      AnyMeans schema entries url (.Ok (⟨TypeUrlName, [.Bytes bytes], true⟩ :: Contents entries))
 
 theorem AnyMeans.unique {schema entries url a b} (h : AnyMeans schema entries url a)
     (h' : AnyMeans schema entries url b) : a = b := by
@@ -120,7 +124,8 @@ inductive SpecialMeans (schema : descriptor.schema.Schema) (doc : json.Document)
       (none : ¬ ∃ i, TypeMember doc entries.val i) :
       SpecialMeans schema doc .Any (.Object entries) (.Err .Malformed)
   | notAny {v} (wrong : ∀ entries, v ≠ .Object entries) : SpecialMeans schema doc .Any v (.Err .Malformed)
-  | value {v name} (arm : ValueArm v name) (finite : ∀ raw, v = .Number raw → ¬ JsonOverflow.Overflows raw.val) :
+  /-- A list or a struct has a row of its own instead. -/
+  | value {v name} (plain : ¬ ∃ inner some, Holds v inner some) (arm : ValueArm v name) (finite : ∀ raw, v = .Number raw → ¬ JsonOverflow.Overflows raw.val) :
       SpecialMeans schema doc .Value v (.Ok [⟨name, [.Word one], true⟩])
   | infinite {raw} (over : JsonOverflow.Overflows raw.val) :
       SpecialMeans schema doc .Value (.Number raw) (.Err .Malformed)
@@ -271,23 +276,45 @@ theorem instant_sound {schema doc k v} {rows : alloc.vec.Vec request.Row}
   add_one push_synthetic_sound with hn as back1 r4 second
   exact finish ⟨_, means _ ⟨_, _, wide, narrow, rfl⟩, .more first (.more second .none), rfl⟩
 
-theorem any_store {schema doc v} {rows : alloc.vec.Vec request.Row}
+theorem any_store {schema doc v} {rows : alloc.vec.Vec request.Row} {entries : alloc.vec.Vec Member}
     {work : alloc.vec.Vec request.json.Task} {row : Std.Usize} {url : Str}
     (means : ∀ bytes : alloc.vec.Vec Std.U8, bytes.val = url.bytes.val →
-      SpecialMeans schema doc .Any v (.Ok [⟨TypeUrlName, [.Bytes bytes], true⟩])) :
+      SpecialMeans schema doc .Any v (.Ok (⟨TypeUrlName, [.Bytes bytes], true⟩ :: Contents entries.val))) :
     ⦃⌜True⌝⦄ (do
       let v2 ← alloc.slice.Slice.to_vec core.clone.CloneU8 url.bytes
       let tv ← alloc.vec.Vec.push (alloc.vec.Vec.new request.Value) (request.Value.Bytes v2)
       let (r3, index_mut_back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) rows row
       let r4 ← request.json.push_synthetic_field r3 (Str.ofBytes [116, 121, 112, 101, 95, 117, 114, 108]) tv true
-      let rows1 := index_mut_back r4
-      Aeneas.Bounded.Result.ok ((.Ok () : Answer Unit wire.DecodeError), rows1, work))
+      let i := alloc.vec.Vec.len entries
+      if i > (⟨1, by decide⟩ : Std.Usize)
+      then
+        let cv ← alloc.vec.Vec.push (alloc.vec.Vec.new request.Value) (request.Value.Word (⟨1, by decide⟩ : Std.U64))
+        let rows1 := index_mut_back r4
+        let (r5, index_mut_back1) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) rows1 row
+        let r6 ← request.json.push_synthetic_field r5 (Str.ofBytes [118, 97, 108, 117, 101]) cv true
+        let rows2 := index_mut_back1 r6
+        Aeneas.Bounded.Result.ok ((.Ok () : Answer Unit wire.DecodeError), rows2, work)
+      else
+        let rows1 := index_mut_back r4
+        Aeneas.Bounded.Result.ok ((.Ok () : Answer Unit wire.DecodeError), rows1, work))
     ⦃⇓? o => ⌜∃ r, SpecialMeans schema doc .Any v r ∧ Added row.val rows work r o⌝⦄ := by
   refine pcut (fun b => b = url.bytes) (by returned) fun b hb => ?_
   subst hb
   refine pcut _ (vec_one _) fun tv ht => ?_
   add_one push_synthetic_sound with ht as back r2 added
-  exact finish ⟨_, means _ rfl, .more added .none, rfl⟩
+  have more : alloc.vec.Vec.len entries > (⟨1, by decide⟩ : Std.Usize) ↔ 1 < entries.val.length := by
+    change (⟨1, by decide⟩ : Std.Usize).val < (alloc.vec.Vec.len entries).val ↔ _; simp
+  have means := means _ rfl
+  unfold Contents at means
+  by_cases contents : 1 < entries.val.length
+  · rw [ite_eq_left (more.mpr contents)]
+    rw [ite_eq_left contents] at means
+    refine pcut _ (vec_one _) fun cv hc => ?_
+    add_one push_synthetic_sound with hc as back1 r4 second
+    exact finish ⟨_, means, .more added (.more second .none), rfl⟩
+  · rw [ite_eq_right fun h => contents (more.mp h)]
+    rw [ite_eq_right contents] at means
+    exact finish ⟨_, means, .more added .none, rfl⟩
 
 /-- A container stores one mark, and says whether it has members. -/
 theorem container_store {schema doc k v name} {α : Type} {rows : alloc.vec.Vec request.Row}
@@ -325,7 +352,7 @@ theorem special_sound (schema : descriptor.schema.Schema) [NameTables.Indexed sc
     (msg : descriptor.schema.Message) (v : json.Value) (k : request.json.Wkt)
     (message : schema.messages.val[t.message_idx.val]? = some msg)
     (node : doc.nodes.val[t.node_idx.val]? = some v) (kind : request.json.classify_wkt msg.name = .ok k)
-    (special : k ≠ .Wrapper ∧ k ≠ .Ordinary) (grounded : JsonParse.Grounded doc.nodes.val) (light : Light doc) :
+    (special : k ≠ .Wrapper ∧ k ≠ .Ordinary) (flat : k = .Value → ¬ ∃ inner some, Holds v inner some) (grounded : JsonParse.Grounded doc.nodes.val) (light : Light doc) :
     ⦃⌜True⌝⦄ request.json.decode_task schema method doc rows work t
     ⦃⇓? o => ⌜∃ r, SpecialMeans schema doc k v r ∧ Added t.row_idx.val rows work r o⌝⦄ := by
   have own := light v (List.mem_of_getElem? node)
@@ -444,7 +471,7 @@ theorem special_sound (schema : descriptor.schema.Schema) [NameTables.Indexed sc
             | Err e => exact refuse (means (.unknown named text type))
             | Ok target =>
               have store (fits : name = EmptyName → entries.val.length = 1) := @any_store schema doc
-                (.Object entries) rows work t.row_idx url fun bytes same => means (.named named text type fits same)
+                (.Object entries) rows entries work t.row_idx url fun bytes same => means (.named named text type fits same)
               simp only [bind_ok]
               refine pcut (fun s => s = name) (finish rfl) fun s hs => ?_
               subst hs
@@ -464,6 +491,7 @@ theorem special_sound (schema : descriptor.schema.Schema) [NameTables.Indexed sc
                 exact store fun same => (empty same).elim
     | _ => exact refuse (.notAny (by intro _ e; cases e))
   | Value =>
+    have plain := flat rfl
     have write {name} (arm : ValueArm v name) (finite : ∀ raw, v = .Number raw → ¬ JsonOverflow.Overflows raw.val) :
         ⦃⌜True⌝⦄ (do
           let arm ← request.json.value_arm_name v
@@ -475,13 +503,57 @@ theorem special_sound (schema : descriptor.schema.Schema) [NameTables.Indexed sc
       rw [(value_arm_iff v name).mpr arm, bind_ok]
       refine pcut _ (vec_one _) fun w hw => ?_
       add_one push_synthetic_text_sound with hw as back out added
-      exact finish ⟨_, .value arm finite, .more added .none, rfl⟩
+      exact finish ⟨_, .value plain arm finite, .more added .none, rfl⟩
     cases v with
     | Number raw =>
       refine pcut _ (weaken (JsonOverflow.overflows_exact raw) (by simp [JsonParse.own] at own; omega)) fun b hb => ?_
       cases b with
       | true => exact refuse (.infinite (hb.mp rfl))
       | false => exact write (.number raw) fun _ e => by cases e; exact fun h => nomatch hb.mpr h
+    | Array items => exact (plain ⟨_, _, .list items⟩).elim
+    | Object entries => exact (plain ⟨_, _, .struct entries⟩).elim
     | _ => exact write (by constructor) (by intro _ e; cases e)
+
+/-- A list or a struct in a dynamic value gets a row of its own, which the value points at. -/
+theorem held_sound (schema : descriptor.schema.Schema) (doc : json.Document) (method : descriptor.Method)
+    (rows : alloc.vec.Vec request.Row) (work : alloc.vec.Vec request.json.Task) (t : request.json.Task)
+    (msg : descriptor.schema.Message) (v : json.Value) (message : schema.messages.val[t.message_idx.val]? = some msg)
+    (node : doc.nodes.val[t.node_idx.val]? = some v) (kind : request.json.classify_wkt msg.name = .ok .Value)
+    {inner some} (holds : Holds v inner some) :
+    ⦃⌜True⌝⦄ request.json.decode_task schema method doc rows work t
+    ⦃⇓? o => ⌜o.1 = .Ok () ∧ o.2.2 = work ∧ ∃ name child, ValueArm v name ∧
+      WritesSynthetic ⟨alloc.vec.Vec.new _, false⟩ inner [.Word one] some child ∧
+      AddsOne t.row_idx.val ⟨name, [.Message rows.len], true⟩ (rows.val ++ [child]) o.2.1.val⌝⦄ := by
+  have store {α : Type} (members : alloc.vec.Vec α) {name inner : Str} (arm : ValueArm v name) :
+      ⦃⌜True⌝⦄ (do
+        let arm ← request.json.value_arm_name v
+        let w ← alloc.vec.Vec.push (alloc.vec.Vec.new request.Value) (request.Value.Message (alloc.vec.Vec.len rows))
+        let b ← alloc.vec.Vec.is_empty members
+        let r ← request.json.container_row inner (Bool.not b)
+        let rows1 ← alloc.vec.Vec.push rows r
+        let (r1, index_mut_back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice request.Row) rows1 t.row_idx
+        let r2 ← request.json.push_synthetic_text_field r1 arm w true
+        let rows2 := index_mut_back r2
+        Aeneas.Bounded.Result.ok ((.Ok () : Answer Unit wire.DecodeError), rows2, work))
+      ⦃⇓? o => ⌜o.1 = .Ok () ∧ o.2.2 = work ∧ ∃ name child, ValueArm v name ∧
+        WritesSynthetic ⟨alloc.vec.Vec.new _, false⟩ inner [.Word one] (decide (members.val ≠ [])) child ∧
+        AddsOne t.row_idx.val ⟨name, [.Message rows.len], true⟩ (rows.val ++ [child]) o.2.1.val⌝⦄ := by
+    rw [(value_arm_iff v name).mpr arm, bind_ok]
+    refine pcut _ (vec_one _) fun w hw => ?_
+    refine pcut (fun b => b = decide (members.val = [])) (by returned; cases members.val <;> rfl) fun b hb => ?_
+    have pop : Bool.not b = decide (members.val ≠ []) := by rw [hb]; cases members.val <;> simp
+    simp only [pop, request.json.container_row, request.json.push_container_field, bind_assoc]
+    refine pcut _ (vec_one _) fun mark hm => ?_
+    refine pcut _ (push_synthetic_sound _ _ _ _) fun child fresh => ?_
+    rw [hm] at fresh
+    refine pcut _ (push_any rows child) fun grown more => ?_
+    add_one push_synthetic_text_sound with hw as back out added
+    rw [more] at added
+    exact finish ⟨rfl, rfl, name, child, arm, fresh, added⟩
+  unfold request.json.decode_task
+  simp only [node_read message, bind_ok, node_read node, kind]
+  cases holds with
+  | list items => exact store items (.list items)
+  | struct entries => exact store entries (.struct entries)
 
 end AuthzProof.ProtoJson

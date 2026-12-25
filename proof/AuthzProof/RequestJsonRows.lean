@@ -107,15 +107,16 @@ theorem inField_plain {f : request.Field} (plain : ∀ v ∈ f.values.val, Plain
   have := inRow_push (r := r) (s := ⟨_, r.unknown⟩) e x
   rw [inField_plain plain] at this; exact Nat.le_of_eq this
 
-@[local spec] theorem push_synthetic_text_spec (r : request.Row) (n vs p)
-    (plain : ∀ v ∈ vs.val, Plain v) : ⦃⌜True⌝⦄ request.json.push_synthetic_text_field r n vs p
-    ⦃⇓? o => ⌜∀ x, inRow o x ≤ inRow r x⌝⦄ := by
+@[local spec] theorem push_synthetic_text_spec (r : request.Row) (n vs p) :
+    ⦃⌜True⌝⦄ request.json.push_synthetic_text_field r n vs p
+    ⦃⇓? o => ⌜∀ v, vs.val = [v] → ∀ x, inRow o x ≤ inRow r x + refers v x⌝⦄ := by
   unfold request.json.push_synthetic_text_field
   returned
   rename_i e
-  intro x
-  have := inRow_push (r := r) (s := ⟨_, r.unknown⟩) e x
-  rw [inField_plain plain] at this; exact Nat.le_of_eq this
+  intro v one x
+  rw [inRow_push (r := r) (s := ⟨_, r.unknown⟩) e x, inField_values (vs := [v]) one x]
+  refine Nat.le_of_eq (congrArg _ ?_)
+  simp only [refers]; cases e : child v <;> simp [e]
 
 /-! ## Messages -/
 

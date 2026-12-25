@@ -1,9 +1,9 @@
 module
 public import AuthzProof.RequirementBinding
 
-/-! §4.2. In the absence of a target annotation, `name` takes precedence
-    over `parent`, then the first singular resource body supplies its own
-    name. A present but malformed higher-priority field stops the search. -/
+/-! §4.2. **A requirement that names no field still targets one.** It targets `name`, then `parent`, then the name of the first resource
+    that the request carries. Which field that is depends on the request message alone: what a reference on it says is read afterwards, as
+    for a field that the requirement names. -/
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
@@ -19,150 +19,100 @@ def ResolveType (rs : Vec Resource) (stated : Str) (ref : Option Str) (k : Str �
     | none => checked
     | some name => Pick (name ≠ stated) (Refuse .InvalidReference) checked)
 
-def DefaultReference (s : Schema) (m : Message) (stated : Str) (rs : Vec Resource) (path : Str)
-    (parent : Bool) :=
-  Then (StringFieldMeaning m path) fun c =>
-  Then (ReferenceText s m.file c parent) fun ref =>
-  ResolveType rs stated ref fun id => Ok (id,path)
+/-- A field holds one message, and that message is this resource. -/
+def CarriesResource (rs : Vec Resource) (c : Column) (r : Resource) : Prop :=
+  c.kind = ⟨11,by decide⟩ ∧ c.repeated = false ∧ ∃ message, c.type_name = some message ∧ ResourceMessage rs message (some r)
 
-def InBody (s : Schema) (input : Message) (rs : Vec Resource) (c : Column) (r : Resource) :=
-  Then (RequiredType rs r.resource_type) fun id =>
-  Named c.name r.name_field fun path =>
-  Then (ResolvePath s input path) fun (field,n) =>
-  Pick (n.val > 0) (Refuse .InvalidMethodShape) <|
-  Pick (field.field.kind ≠ ⟨9,by decide⟩) (Refuse .InvalidMethodShape) <|
-  Pick (field.field.repeated = true) (Refuse .InvalidMethodShape) (Ok (id,path))
+/-- The name of the first resource among these fields. -/
+def Carried (rs : Vec Resource) (cs : List Column) : Option Str → Prop
+  | none => ∀ c ∈ cs, ¬ ∃ r, CarriesResource rs c r
+  | some path => ∃ c, Scan.First (fun c => ∃ r, CarriesResource rs c r) cs c ∧ ∃ r, CarriesResource rs c r ∧ SchemaDecodeExact.Qualified c.name r.name_field path
 
-def BodyDefault (s : Schema) (input : Message) (stated : Str) (rs : Vec Resource) :
-    List Column → Ans (Str × Str) → Prop
-  | [] => Pick (stated.bytes.val = []) (Refuse .InvalidMethodShape)
-      (Then (RequiredType rs stated) fun id => Ok (id,pb%"name"))
-  | c :: cs =>
-    let rest := BodyDefault s input stated rs cs
-    Pick (c.kind = ⟨11,by decide⟩ ∧ c.repeated = false)
-      (match c.type_name with
-      | none => rest
-      | some message => fun o => ∃ r, ResourceMessage rs message r ∧
-          (match r with | none => rest | some r => InBody s input rs c r) o)
-      rest
+def DefaultTarget (m : Message) (rs : Vec Resource) : Option Str → Prop :=
+  Pick (HasField m pb%"name") (· = some pb%"name") <|
+  Pick (HasField m pb%"parent") (· = some pb%"parent") (Carried rs m.fields.val)
 
-def DefaultTarget (s : Schema) (m : Message) (stated : Str) (rs : Vec Resource) :=
-  Pick (HasField m pb%"name") (DefaultReference s m stated rs pb%"name" false) <|
-  Pick (HasField m pb%"parent") (DefaultReference s m stated rs pb%"parent" true)
-    (BodyDefault s m stated rs m.fields.val)
+theorem CarriesResource.unique {rs c r r'} (h : CarriesResource rs c r) (h' : CarriesResource rs c r') : r = r' := by
+  obtain ⟨_,_,_,ty,found⟩ := h
+  obtain ⟨_,_,_,ty',found'⟩ := h'
+  cases ty.symm.trans ty'
+  exact Option.some.inj (Scan.Lookup.unique found found')
 
-theorem finishes {α β : Type} {body : α → Result (ControlFlow α β)} {x n Q}
-    (done : Gives (Ended Eq) (body x) Q) : Gives Eq (iterate body (n+1) x) Q := by
-  obtain ⟨_,_,run,⟨rfl⟩,spec⟩ := done
-  exact ⟨_,_,iterate_done run,rfl,spec⟩
+theorem Carried.unique {rs cs o o'} (h : Carried rs cs o) (h' : Carried rs cs o') : o = o' := by
+  cases o with
+  | none =>
+    cases o' with
+    | none => rfl
+    | some _ => obtain ⟨c,first,_⟩ := h'; exact (h c first.mem first.1).elim
+  | some _ =>
+    obtain ⟨c,first,r,one,path⟩ := h
+    cases o' with
+    | none => exact (h' c first.mem first.1).elim
+    | some _ =>
+      obtain ⟨_,first',_,one',path'⟩ := h'
+      cases first.unique first'
+      cases one.unique one'
+      exact congrArg some (path.unique path')
 
-set_option maxHeartbeats 1200000 in
-private theorem body_default_gives {s : Schema} [NameTables.Indexed s] (names : FieldsKnown s) {m} (mem : m ∈ s.messages.val)
-    (stated : Str) {rs} (sizes : SizedList rs) :
-    Gives Eq (descriptor.register.Schema.default_target_loop s m stated rs ⟨0,by decide⟩)
-      (BodyDefault s m stated rs m.fields.val) := by
-  let body := descriptor.register.Schema.default_target_loop.body s m stated rs
-  suffices aux : ∀ (xs : List Column) (i : Std.Usize) (fuel : Nat),
-      i.val + xs.length = m.fields.val.length → m.fields.val.drop i.val = xs → xs.length < fuel →
-      Gives Eq (iterate body fuel i) (BodyDefault s m stated rs xs) from
-    aux _ ⟨0,by decide⟩ _ (Nat.zero_add _) rfl m.fields.bound
-  intro xs
-  induction xs with
-  | nil =>
-    intro i fuel len _ budget
-    have stop : ¬ i < alloc.vec.Vec.len m.fields := mt ShapeBound.below.mp (by simp at len;omega)
-    cases fuel with
-    | zero => omega
-    | succ n =>
-      apply finishes
-      unfold body descriptor.register.Schema.default_target_loop.body
-      rw [ite_eq_right stop,BodyDefault]
-      exact known (textIsEmpty stated) (pick_known (fun _ => ret (.done rfl)) fun _ =>
-        tries (required_type rs stated) (fun _ _ => ret (.done rfl)) (fun _ => ⟨_,rfl,.done rfl⟩))
-  | cons c xs ih =>
-    intro i fuel len drop budget
-    rw [List.length_cons] at len budget
-    have lt : i.val < m.fields.val.length := by omega
-    have more : i < alloc.vec.Vec.len m.fields := ShapeBound.below.mpr lt
-    rw [List.drop_eq_getElem_cons lt,List.cons.injEq] at drop
-    have here : m.fields.val[i.val]? = some c := by rw [List.getElem?_eq_getElem lt,drop.1]
-    let j : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt lt m.fields.bound⟩
-    cases fuel with
-    | zero => omega
-    | succ n =>
-      have tail := ih j n (by dsimp [j];omega) drop.2 (by omega)
-      rw [BodyDefault]
-      by_cases message : c.kind = ⟨11,by decide⟩ ∧ c.repeated = false
-      case neg =>
-        have go : body i = .ok (.cont j) := by
-          by_cases kind : c.kind = ⟨11,by decide⟩
-          · have rep : c.repeated = true := by
-              cases e : c.repeated
-              · exact (message ⟨kind,e⟩).elim
-              rfl
-            simp [body,descriptor.register.Schema.default_target_loop.body,more,index_known here,kind,rep,
-              advance_known i j rfl]
-          simp [body,descriptor.register.Schema.default_target_loop.body,more,index_known here,kind,
-            advance_known i j rfl]
-        rw [pick_false message,iterate_step go];exact tail
-      rw [pick_true message]
-      cases ty : c.type_name with
+private theorem carried_gives {rs : Vec Resource} (sizes : SizedList rs) (cs : List Column) (short : ∀ c ∈ cs, Short c.name) :
+    ∃ o, loop (descriptor.register.default_target_loop.body rs) ⟨cs⟩ = .ok o ∧ Carried rs cs o := by
+  suffices ∃ n o, n ≤ cs.length + 1 ∧ Runs (descriptor.register.default_target_loop.body rs) ⟨cs⟩ n (.ok o) ∧ Carried rs cs o by
+    obtain ⟨_,o,bound,run,spec⟩ := this
+    exact ⟨o,run.iterate_eq bound,spec⟩
+  induction cs with
+  | nil => exact ⟨1,none,Nat.le_refl _,.done rfl,nofun⟩
+  | cons c cs ih =>
+    have skip (go : descriptor.register.default_target_loop.body rs ⟨c :: cs⟩ = .ok (.cont ⟨cs⟩)) (no : ¬ ∃ r, CarriesResource rs c r) :
+        ∃ n o, n ≤ (c :: cs).length + 1 ∧ Runs (descriptor.register.default_target_loop.body rs) ⟨c :: cs⟩ n (.ok o) ∧ Carried rs (c :: cs) o := by
+      obtain ⟨n,o,bound,run,spec⟩ := ih fun x m => short x (List.mem_cons_of_mem _ m)
+      refine ⟨n+1,o,Nat.succ_le_succ bound,.cont go run,?_⟩
+      cases o with
       | none =>
-        have go : body i = .ok (.cont j) := by
-          simp [body,descriptor.register.Schema.default_target_loop.body,more,index_known here,
-            message.1,message.2,ty,advance_known i j rfl]
-        rw [iterate_step go];exact tail
-      | some id =>
-        obtain ⟨r,_,run,rfl,only⟩ := resource_message rs id
-        conv => arg 3;ext;simp only [only,exists_eq_left]
-        cases r with
-        | none =>
-          have go : body i = .ok (.cont j) := by
-            simp [body,descriptor.register.Schema.default_target_loop.body,more,index_known here,
-              message.1,message.2,ty,run,advance_known i j rfl]
-          rw [iterate_step go];exact tail
-        | some r =>
-          have found := (only _).mpr rfl
-          simp only [ResourceMessage,Scan.Lookup] at found
-          have first := names m mem c (List.mem_of_getElem? here)
-          have second := (sizes r found.mem).2.2.2.1
-          have max : limit + 1 + limit < UScalarTy.Usize.size := by decide
-          apply finishes
-          simp only [body,descriptor.register.Schema.default_target_loop.body,more,ite_true,index_known here,
-            message.1,message.2,ty,run,bind_ok,Bool.false_eq_true,ite_false]
-          refine tries (required_type rs _) (fun _ _ => known rfl (known rfl ?_))
-            (fun _ => ⟨_,rfl,.done rfl⟩)
-          refine named_gives (by unfold Short at *;omega) (fun path _ => ?_)
-          refine tries (resolve_path_gives s m path) (fun pair _ => ?_) (fun _ => ⟨_,rfl,.done rfl⟩)
-          obtain ⟨_,k⟩ := pair
-          exact pick_iff (Iff.rfl : k > (⟨0,by decide⟩ : Std.Usize) ↔ k.val > 0)
-            (fun _ => ret (.done rfl)) (fun _ =>
-            pick_iff bne_iff_ne (fun _ => ret (.done rfl)) (fun _ =>
-            pick (fun _ => ret (.done rfl)) (fun _ => ret (.done rfl))))
+        intro x m
+        rcases List.mem_cons.mp m with rfl | m
+        · exact no
+        · exact spec x m
+      | some path => obtain ⟨x,first,rest⟩ := spec; exact ⟨x,Scan.First.cons.mpr (.inr ⟨no,first⟩),rest⟩
+    by_cases message : c.kind = ⟨11,by decide⟩ ∧ c.repeated = false
+    case neg =>
+      refine skip ?_ fun ⟨_,kind,one,_⟩ => message ⟨kind,one⟩
+      by_cases kind : c.kind = ⟨11,by decide⟩
+      · have rep : c.repeated = true := by
+          cases e : c.repeated
+          · exact (message ⟨kind,e⟩).elim
+          rfl
+        simp [descriptor.register.default_target_loop.body,core.slice.iter.IteratorSliceIter.next_cons,kind,rep]
+      simp [descriptor.register.default_target_loop.body,core.slice.iter.IteratorSliceIter.next_cons,kind]
+    cases ty : c.type_name with
+    | none =>
+      refine skip ?_ fun ⟨_,_,_,_,some_,_⟩ => by rw [ty] at some_; cases some_
+      simp [descriptor.register.default_target_loop.body,core.slice.iter.IteratorSliceIter.next_cons,message.1,message.2,ty]
+    | some id =>
+      obtain ⟨r,_,run,rfl,only⟩ := resource_message rs id
+      have found := (only _).mpr rfl
+      cases r with
+      | none =>
+        refine skip ?_ fun ⟨r,_,_,_,some_,hit⟩ => by
+          rw [ty] at some_; cases some_
+          exact nomatch Scan.Lookup.unique found hit
+        simp [descriptor.register.default_target_loop.body,core.slice.iter.IteratorSliceIter.next_cons,message.1,message.2,ty,run]
+      | some r =>
+        have carries : CarriesResource rs c r := ⟨message.1,message.2,id,ty,found⟩
+        have first := short c List.mem_cons_self
+        have second := (sizes r (Scan.First.mem (show Scan.First (fun r => r.message = id) rs.val r from found))).2.2.2.1
+        have max : limit + 1 + limit < UScalarTy.Usize.size := by decide
+        obtain ⟨path,made,spec⟩ := SchemaDecodeExact.qualified_total c.name r.name_field (by unfold Short at *;omega)
+        refine ⟨1,some path,by simp,.done ?_,c,Scan.First.cons.mpr (.inl ⟨rfl,_,carries⟩),r,carries,spec⟩
+        simp [descriptor.register.default_target_loop.body,core.slice.iter.IteratorSliceIter.next_cons,message.1,message.2,ty,run,alloc.string.String.deref,alloc.string.String.as_str,made]
 
-set_option hygiene false in
-macro "implicit_reference" : tactic => `(tactic| (
-  refine known rfl (tries (string_field_gives m _) (fun c _ => ?_) (by passes))
-  refine tries (reference_text_gives linked (linked.message_file m mem) c _)
-    (fun ref _ => ?_) (by passes)
-  refine known (textIsEmpty stated) (pick_known (fun _ => ?_) (fun _ => ?_))
-  · cases ref <;> exact ret rfl
-  cases ref with
-  | none => exact tries (required_type rs stated) (fun _ _ => ret rfl) (by passes)
-  | some _ => exact known (ne_default _ _) (pick_known (fun _ => ret rfl) (fun _ =>
-      tries (required_type rs stated) (fun _ _ => ret rfl) (by passes)))))
-
-theorem default_gives {s : Schema} (linked : Ready s) (names : FieldsKnown s) {m}
-    (mem : m ∈ s.messages.val) (stated : Str) {rs} (sizes : SizedList rs) :
-    Gives Eq (descriptor.register.Schema.default_target s m stated rs) (DefaultTarget s m stated rs) := by
-  unfold descriptor.register.Schema.default_target DefaultTarget
+theorem default_gives {s : Schema} (names : FieldsKnown s) {m} (mem : m ∈ s.messages.val) {rs} (sizes : SizedList rs) :
+    Gives Eq (descriptor.register.default_target m rs) (DefaultTarget m rs) := by
+  unfold descriptor.register.default_target DefaultTarget
   obtain ⟨_,name,test⟩ := has_field m pb%"name"
   obtain ⟨_,parent,above⟩ := has_field m pb%"parent"
-  refine known rfl (known name (pick_iff test (fun _ => ?_) (fun _ => ?_)))
-  · implicit_reference
-  refine known rfl (known parent (pick_iff above (fun _ => ?_)
-    (fun _ => body_default_gives names mem stated sizes)))
-  implicit_reference
+  refine known rfl (known name (pick_iff test (fun _ => ret rfl) (fun _ => ?_)))
+  refine known rfl (known parent (pick_iff above (fun _ => ret rfl) (fun _ => ?_)))
+  exact of_total (carried_gives sizes _ (names m mem)) fun _ _ => Carried.unique
 
 #print axioms default_gives
 end AuthzProof.SchemaRules

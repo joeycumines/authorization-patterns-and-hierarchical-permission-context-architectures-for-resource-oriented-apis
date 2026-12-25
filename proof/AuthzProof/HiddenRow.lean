@@ -78,41 +78,6 @@ theorem Undisclosed.with {v : Verdict} (h : Undisclosed v) (group order denial) 
     · exact h
   · rw [h.with_other own]; exact h
 
-private theorem shown_of (p : Pending) (i : Std.Usize) (item) : VerdictOf (Shown p i) item = VerdictOf p item := by
-  unfold Shown; split <;> cases item <;> rfl
-
-/-- Changing the verdict of one item leaves every other as it was. -/
-private theorem with_verdict_of (p : Pending) (v : Verdict) (item x) :
-    VerdictOf (WithVerdict p v item) x = VerdictOf p x ∨ x = item ∧ VerdictOf (WithVerdict p v item) x = v := by
-  cases item with
-  | none => cases x with
-    | none => exact .inr ⟨rfl, rfl⟩
-    | some j => exact .inl rfl
-  | some i =>
-    unfold WithVerdict
-    dsimp only
-    rw [shown_of]
-    cases x with
-    | none => exact .inl rfl
-    | some j =>
-      by_cases same : i = j
-      · subst same
-        unfold VerdictOf
-        dsimp only
-        rw [Slice.set_val]
-        by_cases lt : i.val < p.verdicts.val.length
-        · right; rw [List.getElem?_set_self lt]; exact ⟨rfl, rfl⟩
-        · left; rw [List.set_eq_of_length_le (Nat.le_of_not_lt lt)]
-      · left
-        unfold VerdictOf
-        dsimp only
-        rw [Slice.set_val, List.getElem?_set_ne (fun e => same (UScalar.val_inj e))]
-
-private theorem deferring_of (p item x) : VerdictOf (Deferring p item) x = VerdictOf p x := by
-  unfold Deferring; split
-  · rfl
-  · split <;> cases x <;> rfl
-
 theorem Undisclosed.explained {p : Pending} {x} (h : Undisclosed (VerdictOf p x)) (item group order denial) :
     Undisclosed (VerdictOf (Explained p item group order denial) x) := by
   unfold Explained
@@ -123,8 +88,15 @@ theorem Undisclosed.explained {p : Pending} {x} (h : Undisclosed (VerdictOf p x)
 theorem Undisclosed.refused {p : Pending} {x} (h : Undisclosed (VerdictOf p x)) (item) : Undisclosed (VerdictOf (RefuseNow p item) x) := by
   unfold RefuseNow
   rcases with_verdict_of (Deferring p item) {VerdictOf p item with refused := true} item x with e | ⟨rfl, e⟩ <;> rw [e]
-  · rw [deferring_of]; exact h
+  · rw [deferring_verdict]; exact h
   · exact h
+
+/-- A verdict with the same cause keeps the absence as it was. -/
+theorem Undisclosed.decided {p : Pending} {x} (h : Undisclosed (VerdictOf p x)) {v : Verdict} {item} (same : v.first = (VerdictOf p item).first) :
+    Undisclosed (VerdictOf (Decided p v item) x) := by
+  rcases decided_of p v item x with e | ⟨rfl, e⟩ <;> rw [e]
+  · exact h
+  · unfold Undisclosed; rw [same]; exact h
 
 private theorem in_place {p : Pending} {i : Std.Usize} (h : Undisclosed (VerdictOf p (some i))) :
     {p with verdicts := p.verdicts.set i (VerdictOf p (some i))} = p := by
@@ -183,7 +155,7 @@ private theorem set_of (p : Pending) (i j : Std.Usize) (v : Verdict) : VerdictOf
     · rw [List.set_eq_of_length_le (Nat.le_of_not_lt lt), ite_eq_right (fun h => lt h.2)]
   · rw [List.getElem?_set_ne (fun e => same (UScalar.val_inj e)), ite_eq_right (fun h => same h.1)]
 
-private theorem outside {p : Pending} {i : Std.Usize} (out : ¬ i.val < p.verdicts.val.length) : VerdictOf p (some i) = ⟨false, none⟩ := by
+private theorem outside {p : Pending} {i : Std.Usize} (out : ¬ i.val < p.verdicts.val.length) : VerdictOf p (some i) = NoVerdict := by
   unfold VerdictOf; dsimp only; rw [List.getElem?_eq_none (Nat.le_of_not_lt out)]; rfl
 
 private theorem refuse_form (p : Pending) (i : Std.Usize) : RefuseNow p (some i) = {p with
@@ -259,7 +231,7 @@ theorem refuse_settled {p : Pending} {item} (h : Undisclosed (VerdictOf p item))
   | some i =>
     unfold WithVerdict
     dsimp only
-    rw [in_place h, refuse_form, refuse_form, show refusing (Shown p i) i = refusing p i by unfold refusing; rw [shown_of], shown_of, shown_form]
+    rw [in_place h, refuse_form, refuse_form, show refusing (Shown p i) i = refusing p i by unfold refusing; rw [shown_verdict], shown_verdict, shown_form]
     dsimp only
     congr 1
     cases p.partial with
@@ -444,7 +416,7 @@ private theorem abreast {a b : server.Observation} {x y k ns p q} (h : Through (
         · exact u
         · unfold Denies Noted
           split
-          · exact u.explained ..
+          · exact (u.explained ..).decided rfl
           · exact (u.explained ..).refused _
         · exact u.refused _
       refine ih (fun m mem => ?_) r rest

@@ -128,45 +128,6 @@ theorem supplied_same {rs stated path parent n ref id p k} (h : Supplied rs stat
       · cases bad
       · exact checked h
 
-/-- Where nothing says what a permission is checked on, it is no part of an item. -/
-theorem default_near {s input stated rs id} (h : DefaultTarget s input stated rs (.Ok (id, pb%"requests[].parent"))) : False := by
-  have named {path parent} (h : DefaultReference s input stated rs path parent (.Ok (id, pb%"requests[].parent"))) : path = pb%"requests[].parent" := by
-    obtain ⟨_, _, h⟩ := Then.ok h
-    obtain ⟨ref, _, h⟩ := Then.ok h
-    unfold ResolveType at h
-    rcases h with ⟨_, h⟩ | ⟨_, h⟩
-    · cases ref with
-      | none => cases h
-      | some => cases h; rfl
-    · cases ref with
-      | none => obtain ⟨_, _, e⟩ := Then.ok h; cases e; rfl
-      | some =>
-        rcases h with ⟨_, bad⟩ | ⟨_, h⟩
-        · cases bad
-        · obtain ⟨_, _, e⟩ := Then.ok h; cases e; rfl
-  rcases h with ⟨_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
-  · exact absurd (named h) (by decide)
-  · exact absurd (named h) (by decide)
-  generalize input.fields.val = cs at h
-  induction cs with
-  | nil =>
-    rcases h with ⟨_, bad⟩ | ⟨_, h⟩
-    · cases bad
-    · obtain ⟨_, _, e⟩ := Then.ok h; cases e
-  | cons c cs ih =>
-    rcases h with ⟨_, h⟩ | ⟨_, h⟩
-    case inr => exact ih h
-    cases ty : c.type_name <;> rw [ty] at h
-    · exact ih h
-    obtain ⟨_ | r, _, h⟩ := h
-    · exact ih h
-    obtain ⟨_, _, path, _, h⟩ := Then.ok h
-    obtain ⟨⟨_, n⟩, resolved, ⟨_, bad⟩ | ⟨none_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, e⟩⟩⟩⟩ := Then.ok h
-    · cases bad
-    · cases bad
-    · cases bad
-    · cases e; exact none_ (item_parent_counts resolved)
-
 /-- A permission bound to each item's parent belongs to the items, not to the call. -/
 theorem parent_item {s rs api input rec req} (h : RequirementRule s rs api input rec (.Ok req))
     (item : req.binding.target = .Parent pb%"requests[].parent") : req.binding.per_item = true := by
@@ -195,18 +156,9 @@ theorem parent_item {s rs api input rec req} (h : RequirementRule s rs api input
       · cases eq; cases item
       · obtain ⟨_, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ := Then.ok h <;> cases eq <;> cases item
         exact ⟨some_, rfl⟩
-    have far {b} (h : DefaultPath s input stated b rs (.Ok (id, pb%"requests[].parent", n))) : False := by
-      obtain ⟨⟨_, _⟩, first, last⟩ := Then.ok h
-      have same : DefaultTarget s input stated rs (.Ok (id, pb%"requests[].parent")) := by
-        rcases last with ⟨_, last⟩ | ⟨_, e⟩
-        · obtain ⟨_, _, ⟨_, bad⟩ | ⟨_, e⟩⟩ := Then.ok last
-          · cases bad
-          · cases e; exact first
-        · cases e; exact first
-      exact default_near same
-    rcases found with ⟨yes, h⟩ | ⟨no, ⟨_, h⟩ | ⟨_, h⟩⟩
+    rcases found with ⟨yes, h⟩ | ⟨no, _ | field, _, h⟩
     · obtain ⟨_, _, eq⟩ := Then.ok h; cases eq
-    · exact (far h).elim
+    · cases h
     · obtain ⟨⟨_, k⟩, resolved, ⟨_, bad⟩ | ⟨one, ⟨_, bad⟩ | ⟨_, h⟩⟩⟩ := Then.ok h
       · cases bad
       · cases bad

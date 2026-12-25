@@ -71,9 +71,9 @@ theorem upserts (p : Pending) (item : Option Std.Usize) :
 /-- The denial of a requirement, in its own place. -/
 def Noted (p : Pending) (n : Need) : Pending := Explained p n.item n.group n.order n.denial
 
-/-- A row read only to explain a refusal never causes one. -/
+/-- A row read only to explain a refusal never causes one. It shows that the name led somewhere. -/
 def Denies (p : Pending) (n : Need) : Pending :=
-  if n.witness then Noted p n else RefuseNow (Noted p n) n.item
+  if n.witness then ConcealNow (Noted p n) n.item else RefuseNow (Noted p n) n.item
 
 /-- An absence that the requirement lets the caller learn of. On another field it still explains a refusal that has
     some other cause. -/
@@ -89,7 +89,7 @@ theorem noted_judged (p n) : Judged p (Noted p n) := explained_judged ..
 
 theorem denies_judged (p n) : Judged p (Denies p n) := by
   unfold Denies; split
-  · exact noted_judged p n
+  · exact (noted_judged p n).trans (decided_judged ..)
   · exact (noted_judged p n).trans (refused_judged ..)
 
 theorem ObservesNeed.frame {row absent n p q} (h : ObservesNeed row absent n p q) : ResumeFrame p q := by
@@ -150,7 +150,7 @@ theorem deny_need (taskAt : p.tasks.val[p.cursor.val]? = some t) (needAt : t.nee
   unfold Denies
   cases n.witness
   · exact refuse noted
-  · rfl
+  · exact conceal noted
 end
 
 theorem observe_requirement_exact {p : Pending} (state : Resumable p)

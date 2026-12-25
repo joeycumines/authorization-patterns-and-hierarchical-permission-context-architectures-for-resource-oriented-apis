@@ -196,20 +196,25 @@ def Fresh (rows : List request.Row) (x : Std.Usize) : Prop :=
   (x.val ≠ 0 ∧ x.val < rows.length) ∧ inRows rows x = 0
 
 /-- A new empty row is fresh, and older fresh rows stay fresh. -/
-theorem make_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r : request.Row}
-    (none : r.fields.val = []) {grown : alloc.vec.Vec request.Row} (g : grown.val = base.val ++ [r]) :
+theorem add_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r : request.Row}
+    (none : ∀ x, inRow r x = 0) {grown : alloc.vec.Vec request.Row} (g : grown.val = base.val ++ [r]) :
     Once grown.val ∧ Fresh grown.val base.len ∧
       ∀ x, Fresh base.val x → Fresh grown.val x ∧ x ≠ base.len := by
   have len : base.len.val = base.val.length := by simp
   have more := fun x => inRows_push base.val r x
   rw [← g] at more
   have some := once.root
-  refine ⟨g ▸ once.make (inRow_empty none), ⟨⟨by omega, by rw [g, len]; simp⟩, ?_⟩,
+  refine ⟨g ▸ once.make none, ⟨⟨by omega, by rw [g, len]; simp⟩, ?_⟩,
     fun x h => ⟨⟨⟨h.1.1, ?_⟩, ?_⟩, ?_⟩⟩
-  · rw [more, inRow_empty none, once.made _ (.inr (Nat.le_of_eq len.symm))]
+  · rw [more, none, once.made _ (.inr (Nat.le_of_eq len.symm))]
   · rw [g]; simp; exact Nat.lt_succ_of_lt h.1.2
-  · rw [more, inRow_empty none, h.2]
+  · rw [more, none, h.2]
   · rintro rfl; have := h.1.2; omega
+
+theorem make_back {base : alloc.vec.Vec request.Row} (once : Once base.val) {r : request.Row}
+    (none : r.fields.val = []) {grown : alloc.vec.Vec request.Row} (g : grown.val = base.val ++ [r]) :
+    Once grown.val ∧ Fresh grown.val base.len ∧
+      ∀ x, Fresh base.val x → Fresh grown.val x ∧ x ≠ base.len := add_back once (inRow_empty none) g
 
 /-- Writing back a row without a new reference. -/
 theorem keep_back {rows : List request.Row} (once : Once rows) {i : Nat}

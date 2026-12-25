@@ -1419,15 +1419,6 @@ fn has_missing(checks: &[Check]) -> bool {
     false
 }
 
-fn has_hidden(checks: &[Check]) -> bool {
-    for check in checks {
-        if check.hidden.is_some() {
-            return true;
-        }
-    }
-    false
-}
-
 /// Whether a List returns the resource of this name. For a check on a parent
 /// that is the parent's own type, not the type the permission is for.
 fn lists(catalog: &Catalog, method: &Method, name: &Name) -> bool {

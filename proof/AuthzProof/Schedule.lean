@@ -2,6 +2,7 @@ module
 public import AuthzProof.HandlerScan
 public import AuthzProof.Screen
 public import AuthzProof.Explain
+public import AuthzProof.ScreenBatchFlags
 
 /-! §4.3. The checks that wait for the store. Each reads a row or asks for the rows of a range, and all that read one
     row share that read. A check also says, before any lookup, what a refusal would name if its row were absent. -/
@@ -259,15 +260,15 @@ def Witnesses (group : Std.U8) (parent : name.Name) (d : server.Status) (p : Pen
       ReadRow a parent ⟨c.permission.key,d,item,group,i,disclose,false,true⟩ p q) (· = p)
 
 /-- What the call would say if the name led nowhere. An absence that the caller may not learn of refuses the call. If
-    the name does lead somewhere, that is only a cause: the row found decides. -/
+    the name does lead somewhere, that is a cause, and that it led there may not show: the row found decides. -/
 def ExplainsAbsence (addressed : Bool) (p q : Pending) : Prop :=
   ∃ d, Denial.ForCheck p.domain c d ∧
     let group := if addressed then UNDISCLOSED else INDEPENDENT
     match Absent c with
     | .Missing rs =>
       Pick (DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key rs)
-        (· = if c.hidden = none ∧ addressed = false then Explained p item group i d else p)
-        (· = if c.hidden = none then RefuseNow (Explained p item group i d) item else Explained p item group i d) q
+        (· = if addressed = false then Explained p item group i d else p)
+        (· = if c.hidden = none then RefuseNow (Explained p item group i d) item else ConcealNow (Explained p item group i d) item) q
     | .Concrete parent => Pick (Moved c) (Witnesses s a c item i group parent d p) (· = p) q
     | _ => q = p
 
@@ -327,9 +328,20 @@ def ScheduleOne (cs : Checks) (place : Option name.Name) (p : Pending) (out : Up
           out = (.Ok (),RefuseNow (Explained q item (Group c addressed) i d) item)) out
 end
 
+/-- A row that the call or the item names is absent. A name that leads somewhere the caller may not see is not absent. -/
+def NamesNothing (target : Option request.Address) (cs : List request.Check) : Prop :=
+  (∃ ranges, target = some (.Missing ranges)) ∨ HasMissing cs
+
+theorem is_missing (target : Option request.Address) : Tests (server.flow.is_missing target) (∃ ranges, target = some (.Missing ranges)) := by
+  unfold server.flow.is_missing
+  cases target with
+  | none => exact ⟨false, rfl, by simp⟩
+  | some a => cases a <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨false, rfl, by simp⟩
+
 def Scheduled (s : server.Server) (a : server.Authority) (m : descriptor.Method) (target : Option request.Address)
     (cs : Checks) (item : Option Std.Usize) (p : Pending) (out : Update Pending) : Prop :=
-  ∃ place, AddressedRow target m cs place ∧ Walk (fun i c => ScheduleOne s a m c item i cs place) 0 cs.val p out
+  ∃ place, AddressedRow target m cs place ∧ ∃ q, Pick (NamesNothing target cs.val) (· = MissNow p item) (· = p) q ∧
+    Walk (fun i c => ScheduleOne s a m c item i cs place) 0 cs.val q out
 
 section
 variable {s : server.Server} {a : server.Authority} {m : descriptor.Method} {c : request.Check}
@@ -373,16 +385,15 @@ theorem explain_absence (input : CheckInput c) (at_ : Placed p item) (addressed 
         (fun disclose _ => read_row queue parent room rules)).same fun q => by simp [Pick, only]
   | Missing rs =>
     obtain ⟨b, run, means⟩ := disclose_zero s a c rs
-    simp only [alloc.vec.Vec.deref_eq, run, bind_ok, hidden_none, explain at_]
+    simp only [alloc.vec.Vec.deref_eq, run, bind_ok, hidden_none, explain_if at_]
     have later : Placed (Explained p item group i d) item := (explained_judged ..).placed at_
     cases b
     · have no : ¬ DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key rs :=
         fun h => Bool.false_ne_true (means.mpr h)
       by_cases plain : c.hidden = none <;> simp only [plain, decide_true, decide_false, Bool.false_eq_true, ite_true,
-        ite_false, refuse later] <;> exact (ret rfl).same fun q => by simp [Pick, no]
+        ite_false, refuse later, conceal later] <;> exact (ret rfl).same fun q => by simp [Pick, no]
     · have yes := means.mp rfl
-      by_cases plain : c.hidden = none <;> cases addressed <;> simp only [plain, decide_true, decide_false,
-        Bool.false_eq_true, ite_true, ite_false] <;>
+      cases addressed <;> simp only [Bool.false_eq_true, ite_true, ite_false, Bool.not_false, Bool.not_true] <;>
         exact (ret rfl).same fun q => by simp [Pick, yes]
 
 theorem ExplainsAbsence.keeps {addressed q} (h : ExplainsAbsence s a c item i addressed p q)
@@ -401,7 +412,7 @@ theorem ExplainsAbsence.keeps {addressed q} (h : ExplainsAbsence s a c item i ad
     · exact stay (explained_judged ..)
     · exact stay (.refl _)
     · exact stay ((explained_judged ..).trans (refused_judged ..))
-    · exact stay (explained_judged ..)
+    · exact stay ((explained_judged ..).trans (decided_judged ..))
   all_goals exact h ▸ stay (.refl _)
 
 private theorem is_unsupported (n : name.Name) : Tests (server.flow.is_unsupported s a c n)
@@ -597,10 +608,16 @@ theorem ScheduleOne.keeps {cs place out} (step : ScheduleOne s a m c item i cs p
 theorem Scheduled.keeps {target cs out} (done : Scheduled s a m target cs item p out)
     (queue : Queue a slots cost p.tasks) (slot : InSlot slots item) :
     Enqueued a slots (cost+2*cs.val.length) p out.2 := by
-  obtain ⟨place, _, done⟩ := done
+  obtain ⟨place, _, q, marks, done⟩ := done
+  have first : Judged p q := by
+    rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact decided_judged ..
+    · exact .refl _
+  have held := Enqueued.of_judged queue first
+  refine held.trans ?_
   suffices aux : ∀ {n xs p out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs p out →
       ∀ {cost}, Queue a slots cost p.tasks → Enqueued a slots (cost+2*xs.length) p out.2 from
-    aux done queue
+    aux done held.1
   intro n xs p out h
   induction h with
   | nil => exact fun q => .refl q
@@ -620,9 +637,26 @@ theorem schedule_checks (s : server.Server) (a : server.Authority) (m : descript
     Gives Eq (Pending.schedule_checks p s a m target cs item) (Scheduled s a m target cs item p) := by
   unfold Pending.schedule_checks Scheduled
   refine bind_fact (addressed_row target m cs) (fun place _ => ?_)
+  obtain ⟨b, run, missing⟩ := is_missing target
+  obtain ⟨b', run', row⟩ := has_missing cs
+  suffices rest : ∀ q, Judged p q → Gives Eq (Pending.schedule_checks_loop q s a m cs item place ⟨0, by decide⟩)
+      (Walk (fun i c => ScheduleOne s a m c item i cs place) 0 cs.val q) by
+    simp only [run, run', bind_ok, mark_absent at_]
+    have marked := rest _ (decided_judged p (VerdictOf p item).missed item)
+    cases b with
+    | true => exact marked.same fun out => by simp [pick_true (show NamesNothing target cs.val from .inl (missing.mp rfl)), MissNow]
+    | false =>
+      cases b' with
+      | true => exact marked.same fun out => by simp [pick_true (show NamesNothing target cs.val from .inr (row.mp rfl)), MissNow]
+      | false =>
+        have no : ¬ NamesNothing target cs.val := fun h => h.elim (fun h => Bool.noConfusion (missing.mpr h)) fun h => Bool.noConfusion (row.mpr h)
+        exact (rest p (.refl p)).same fun out => by simp [pick_false no]
+  intro q first
+  have queue := (Enqueued.of_judged queue first).1
+  have at_ := first.placed at_
   refine walk cs (fun x => Pending.schedule_checks_loop.body s a m cs item place x.1 x.2)
     (fun i c => ScheduleOne s a m c item i cs place)
-    (fun i w => Queue a slots (cost+2*i) w.tasks ∧ Placed w item) ?_ ?_ p ⟨queue,at_⟩
+    (fun i w => Queue a slots (cost+2*i) w.tasks ∧ Placed w item) ?_ ?_ q ⟨queue,at_⟩
   · intro w i last _
     have stop : ¬ i < cs.len := mt ShapeBound.below.mp (Nat.not_lt.mpr (Nat.le_of_eq last.symm))
     simp [Pending.schedule_checks_loop.body,stop]

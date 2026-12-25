@@ -256,47 +256,58 @@ structure Calm (p q : Pending) : Prop where
   refused : ∀ item, (Enforcement.VerdictOf q item).refused = (Enforcement.VerdictOf p item).refused
   statuses : (∀ item, (Enforcement.VerdictOf p item).refused = false) → q.statuses = p.statuses
   after : q.refuse_after = p.refuse_after
+  veiled : ∀ item, (Enforcement.VerdictOf q item).concealed = (Enforcement.VerdictOf p item).concealed
 
-theorem Calm.refl (p : Pending) : Calm p p := ⟨.refl p, fun _ => rfl, fun _ => rfl, rfl⟩
+theorem Calm.refl (p : Pending) : Calm p p := ⟨.refl p, fun _ => rfl, fun _ => rfl, rfl, fun _ => rfl⟩
 theorem Calm.trans {p q r : Pending} (a : Calm p q) (b : Calm q r) : Calm p r :=
   ⟨a.judged.trans b.judged, fun i => (b.refused i).trans (a.refused i),
-    fun open_ => (b.statuses fun i => (a.refused i).trans (open_ i)).trans (a.statuses open_), b.after.trans a.after⟩
+    fun open_ => (b.statuses fun i => (a.refused i).trans (open_ i)).trans (a.statuses open_), b.after.trans a.after, fun i => (b.veiled i).trans (a.veiled i)⟩
 
 theorem Calm.tasks {p q : Pending} (h : Calm p q) : q.tasks = p.tasks := by rw [h.judged.same]
 theorem Calm.invalid {p q : Pending} (h : Calm p q) : q.invalid = p.invalid := by rw [h.judged.same]
 
-theorem explained_calm (p : Pending) (item group order denial) : Calm p (Enforcement.Explained p item group order denial) := by
-  have keep : ∀ v : Verdict, (v.with group order denial).refused = v.refused := fun v => by unfold Verdict.with; split <;> rfl
-  have shown (p : Pending) (i : Std.Usize) (item) : Enforcement.VerdictOf (Enforcement.Shown p i) item = Enforcement.VerdictOf p item := by
-    unfold Enforcement.Shown; split <;> cases item <;> rfl
-  refine ⟨Enforcement.explained_judged .., fun j => ?_, fun open_ => ?_, ?_⟩ <;> unfold Enforcement.Explained Enforcement.WithVerdict <;> cases item with
-  | none => first | (cases j with | none => exact keep _ | some _ => rfl) | rfl
-  | some i =>
-    first
-    | (dsimp only
-       rw [shown]
-       cases j with
-       | none => rfl
-       | some j =>
-         unfold Enforcement.VerdictOf
-         by_cases same : i.val = j.val
-         · by_cases lt : i.val < p.verdicts.val.length
-           · simp [← same, lt, keep]
-           · simp [← same, lt]
-         · simp [same])
-    | (dsimp only
-       have quiet : ((Enforcement.VerdictOf p (some i)).with group order denial).said = none := by
-         unfold Verdict.said; rw [keep, open_]; rfl
-       unfold Enforcement.Shown
-       split
-       · rename_i said
-         by_cases lt : i.val < p.verdicts.val.length
-         · simp [Enforcement.VerdictOf, lt] at said
-           simp [Enforcement.VerdictOf, lt] at quiet
-           rw [quiet] at said; cases said
-         · simp [Enforcement.VerdictOf, lt, Verdict.said] at said
-       · rfl)
-    | (dsimp only; unfold Enforcement.Shown; split <;> rfl)
+/-- Nothing refuses the call or the item yet, and no name of it leads where the caller may not see. -/
+def Unhurt (p : Pending) (item : Option Std.Usize) : Prop := (Enforcement.VerdictOf p item).refused = false ∧ (Enforcement.VerdictOf p item).concealed = false
+
+theorem Calm.unhurt {p q item} (h : Calm p q) (u : Unhurt p item) : Unhurt q item := ⟨(h.refused item).trans u.1, (h.veiled item).trans u.2⟩
+
+theorem verdict_calm (p : Pending) {v : Verdict} (item) (refused : v.refused = (Enforcement.VerdictOf p item).refused)
+    (veiled : v.concealed = (Enforcement.VerdictOf p item).concealed) : Calm p (Enforcement.WithVerdict p v item) := by
+  have other := Enforcement.with_verdict_of p v item
+  refine ⟨Enforcement.with_verdict_judged .., fun x => ?_, fun open_ => ?_, ?_, fun x => ?_⟩
+  · rcases other x with e | ⟨rfl, e⟩ <;> rw [e]; exact refused
+  · cases item with
+    | none => rfl
+    | some i =>
+      have same := other (some i)
+      unfold Enforcement.WithVerdict at same ⊢
+      dsimp only at same ⊢
+      rw [Enforcement.shown_verdict] at same
+      have quiet : (Enforcement.VerdictOf {p with verdicts := p.verdicts.set i v} (some i)).refused = false := by
+        rcases same with e | ⟨_, e⟩ <;> rw [e]
+        · exact open_ _
+        · exact refused.trans (open_ _)
+      unfold Enforcement.Shown
+      split
+      · rename_i said
+        unfold Verdict.said at said; rw [quiet] at said; cases said
+      · rfl
+  · cases item with
+    | none => rfl
+    | some i => unfold Enforcement.WithVerdict Enforcement.Shown; dsimp only; split <;> rfl
+  · rcases other x with e | ⟨rfl, e⟩ <;> rw [e]; exact veiled
+
+theorem explained_calm (p : Pending) (item group order denial) : Calm p (Enforcement.Explained p item group order denial) :=
+  verdict_calm p item (by unfold Verdict.with; split <;> rfl) (by unfold Verdict.with; split <;> rfl)
+
+/-- A missing row alone refuses nothing. -/
+theorem missed_calm {p : Pending} {item} (u : Unhurt p item) : Calm p (Enforcement.MissNow p item) := by
+  have quiet : (Enforcement.VerdictOf p item).missed.refused = false := by
+    change ((Enforcement.VerdictOf p item).refused || (Enforcement.VerdictOf p item).concealed) = false
+    rw [u.1, u.2]; rfl
+  unfold Enforcement.MissNow Enforcement.Decided
+  rw [quiet, ite_eq_right Bool.false_ne_true]
+  exact verdict_calm p item (quiet.trans u.1.symm) rfl
 
 /-- **An allowed check asks nothing and refuses nothing.** At most it notes what a refusal would say. -/
 theorem cleared_one {s : server.Server} {a : server.Authority} {m : descriptor.Method} {c item i cs place p out} (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
@@ -335,9 +346,13 @@ theorem cleared_one {s : server.Server} {a : server.Authority} {m : descriptor.M
 
 /-- Scheduling checks that were all allowed adds no work and refuses nothing. -/
 theorem nothing_scheduled {s : server.Server} {a : server.Authority} {m : descriptor.Method} {target} {cs : Enforcement.Checks} {item p out}
-    (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ cs.val, Clears s m a c) (h : Enforcement.Scheduled s a m target cs item p out) :
-    ∃ q, out = (.Ok (), q) ∧ Calm p q := by
-  obtain ⟨place, _, h⟩ := h
+    (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ cs.val, Clears s m a c) (u : Unhurt p item)
+    (h : Enforcement.Scheduled s a m target cs item p out) : ∃ q, out = (.Ok (), q) ∧ Calm p q := by
+  obtain ⟨place, _, q, marks, h⟩ := h
+  have first : Calm p q := by
+    rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact missed_calm u
+    · exact .refl _
   have walk : ∀ (xs : List request.Check) n p, (∀ c ∈ xs, c ∈ cs.val) →
       Enforcement.Walk (fun i c => Enforcement.ScheduleOne s a m c item i cs place) n xs p out → ∃ q, out = (.Ok (), q) ∧ Calm p q := by
     intro xs
@@ -352,7 +367,8 @@ theorem nothing_scheduled {s : server.Server} {a : server.Authority} {m : descri
         obtain ⟨r, e, more⟩ := ih _ _ (fun c m => sub c (List.mem_cons_of_mem _ m)) rest
         exact ⟨r, e, calm.trans more⟩
       | stop _ one => obtain ⟨_, e, _⟩ := cleared_one canon (all c (sub c List.mem_cons_self)) one; cases e
-  exact walk cs.val 0 p (fun _ m => m) h
+  obtain ⟨r, e, calm⟩ := walk cs.val 0 q (fun _ m => m) h
+  exact ⟨r, e, first.trans calm⟩
 
 /-- **An allowed call meets no policy refusal and leaves no policy work.** The server goes straight from
     the checks to the effects, as if it had none to make. -/
@@ -372,7 +388,7 @@ theorem allowed_prepare {s : server.Server} {a : server.Authority} {m : descript
     exact (granted_open canon (all c first.mem) first.1).elim
   | none =>
     obtain ⟨_, scheduled, next⟩ := rest
-    obtain ⟨q, rfl, calm⟩ := nothing_scheduled canon all scheduled
+    obtain ⟨q, rfl, calm⟩ := nothing_scheduled canon all ⟨rfl, rfl⟩ scheduled
     exact ⟨q, calm, next⟩
 
 /-- **A refused call is refused.** Before any read, with the status of the first check that fails. -/

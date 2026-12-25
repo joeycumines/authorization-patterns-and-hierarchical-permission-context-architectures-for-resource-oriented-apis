@@ -624,63 +624,13 @@ private theorem condition_path_valid {s input r cond} (h : ConditionPath s input
   cases hc
   exact Record.StringMeaning.valid read
 
-private theorem body_default_valid {s input stated rs cs id path}
+private theorem default_target_valid {s input rs path}
     (cols : ValidColumnNames s) (resNames : ValidResourceNames rs) (hi : input ∈ s.messages.val)
-    (sub : ∀ c ∈ cs, c ∈ input.fields.val)
-    (h : BodyDefault s input stated rs cs (.Ok (id, path))) : Utf8Valid path.bytes.val := by
-  induction cs with
-  | nil =>
-    rcases h with ⟨_, bad⟩ | ⟨_, h⟩
-    · cases bad
-    obtain ⟨_, _, eq⟩ := Then.ok h
-    cases eq
-    exact Utf8Valid.of_ascii (by decide)
-  | cons c cs ih =>
-    have tail := fun h' => ih (fun x hx => sub x (List.mem_cons_of_mem _ hx)) h'
-    rcases h with ⟨_, h⟩ | ⟨_, h⟩
-    · cases ty : c.type_name with
-      | none => rw [ty] at h; exact tail h
-      | some message =>
-        rw [ty] at h
-        obtain ⟨_ | res, lookup, step⟩ := h
-        · exact tail step
-        · obtain ⟨_, _, _, word, rest⟩ := Then.ok step
-          obtain ⟨_, _, rest⟩ := Then.ok rest
-          rcases rest with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, eq⟩⟩⟩
-          · cases bad
-          · cases bad
-          · cases bad
-          · cases eq
-            rw [ResourceMessage, Scan.Lookup] at lookup
-            exact utf8_qualified (cols input hi c (sub c List.mem_cons_self))
-              (resNames res lookup.mem).1 word
-    · exact tail h
-
-private theorem default_target_valid {s input stated rs id path}
-    (cols : ValidColumnNames s) (resNames : ValidResourceNames rs) (hi : input ∈ s.messages.val)
-    (h : DefaultTarget s input stated rs (.Ok (id, path))) : Utf8Valid path.bytes.val := by
-  have refPath {target parent} (hr : DefaultReference s input stated rs target parent (.Ok (id, path))) :
-      path = target := by
-    obtain ⟨_, _, hr⟩ := Then.ok hr
-    obtain ⟨ref, _, hr⟩ := Then.ok hr
-    unfold ResolveType at hr
-    rcases hr with ⟨_, hr⟩ | ⟨_, hr⟩
-    · cases ref with
-      | none => cases hr
-      | some _ => cases hr; rfl
-    · cases ref with
-      | none =>
-        obtain ⟨_, _, eq⟩ := Then.ok hr
-        cases eq; rfl
-      | some _ =>
-        rcases hr with ⟨_, bad⟩ | ⟨_, hr⟩
-        · cases bad
-        obtain ⟨_, _, eq⟩ := Then.ok hr
-        cases eq; rfl
-  rcases h with ⟨_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
-  · rw [refPath h]; exact Utf8Valid.of_ascii (by decide)
-  · rw [refPath h]; exact Utf8Valid.of_ascii (by decide)
-  · exact body_default_valid cols resNames hi (fun _ hc => hc) h
+    (h : DefaultTarget input rs (some path)) : Utf8Valid path.bytes.val := by
+  rcases h with ⟨_, e⟩ | ⟨_, ⟨_, e⟩ | ⟨_, c, first, r, ⟨_, _, _, _, found⟩, word⟩⟩
+  · cases e; exact Utf8Valid.of_ascii (by decide)
+  · cases e; exact Utf8Valid.of_ascii (by decide)
+  · exact utf8_qualified (cols input hi c first.mem) (resNames r (Scan.First.mem (show Scan.First (fun r => r.message = _) rs.val r from found))).1 word
 
 private theorem explicit_path_eq {s input field stated parent rs id path n}
     (h : ExplicitPath s input field stated parent rs (.Ok (id, path, n))) : path = field := by
@@ -762,15 +712,13 @@ private theorem requirement_paths {s rs api input rec req}
     obtain ⟨_, spelled, eq⟩ := hbound
     cases eq
     have hpath : Utf8Valid path.bytes.val := by
-      rcases htarget with ⟨_, hrt⟩ | ⟨_, ⟨_, hrt⟩ | ⟨_, hrt⟩⟩
+      rcases htarget with ⟨_, hrt⟩ | ⟨_, _ | stated, which, hrt⟩
       · obtain ⟨_, _, eq'⟩ := Then.ok hrt; cases eq'; exact .nil
-      · obtain ⟨⟨_, _⟩, defT, hrt⟩ := Then.ok hrt
-        rcases hrt with ⟨_, hrt⟩ | ⟨_, eq'⟩
-        · obtain ⟨_, _, ⟨_, bad⟩ | ⟨_, eq'⟩⟩ := Then.ok hrt
-          · cases bad
-          cases eq'; exact default_target_valid cols resNames hi defT
-        cases eq'; exact default_target_valid cols resNames hi defT
-      · rw [explicit_path_eq hrt]; exact hfield
+      · cases hrt
+      · rw [explicit_path_eq hrt]
+        rcases which with ⟨_, default_⟩ | ⟨_, e⟩
+        · exact default_target_valid cols resNames hi default_
+        · cases e; exact hfield
     exact ⟨fun p hp => (target_kind_path htk p hp) ▸ hpath, condition_path_valid hcond,
       spoken_qualified (requirement_plural_valid resNames hplural) (camel_spoken camel (Record.StringMeaning.valid opRead)) spelled⟩
   rcases h with ⟨_, h⟩ | ⟨_, h⟩

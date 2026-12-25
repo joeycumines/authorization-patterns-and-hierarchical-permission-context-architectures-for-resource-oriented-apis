@@ -82,6 +82,11 @@ inductive KindMeans (schema : descriptor.schema.Schema) (method : descriptor.Met
       KindMeans schema method doc row msg v rows .Wrapper (.Err e)
   | special {k fields} {out : alloc.vec.Vec request.Row} (means : SpecialMeans schema doc k v (.Ok fields))
       (added : Adds row.val fields rows.val out.val) : KindMeans schema method doc row msg v rows k (.Ok (out, []))
+  /-- A dynamic value that is a list or a struct points at a row that says whether it has members. -/
+  | held {name inner some child} {out : alloc.vec.Vec request.Row} (holds : Holds v inner some) (arm : ValueArm v name)
+      (fresh : WritesSynthetic ⟨alloc.vec.Vec.new _, false⟩ inner [.Word one] some child)
+      (added : AddsOne row.val ⟨name, [.Message rows.len], true⟩ (rows.val ++ [child]) out.val) :
+      KindMeans schema method doc row msg v rows .Value (.Ok (out, []))
   | badSpecial {k e} (means : SpecialMeans schema doc k v (.Err e)) :
       KindMeans schema method doc row msg v rows k (.Err e)
 
@@ -90,6 +95,13 @@ def TaskMeaning (schema : descriptor.schema.Schema) (method : descriptor.Method)
     TaskReading := fun t rows r =>
   ∃ msg v k, schema.messages.val[t.message_idx.val]? = some msg ∧ doc.nodes.val[t.node_idx.val]? = some v ∧
     request.json.classify_wkt msg.name = .ok k ∧ KindMeans schema method doc t.row_idx msg v rows k r
+
+/-- Only a task that says something plain has a fixed list of fields. -/
+theorem SpecialMeans.flat {schema doc v r inner some} (h : SpecialMeans schema doc .Value v r) (holds : Holds v inner some) : False := by
+  cases h with
+  | notText kind => rcases kind with h | h | h <;> cases h
+  | value plain => exact plain ⟨_, _, holds⟩
+  | infinite => cases holds
 
 theorem SpecialMeans.kind {schema doc k v r} (h : SpecialMeans schema doc k v r) : k ≠ .Wrapper ∧ k ≠ .Ordinary := by
   cases h <;> simp_all <;> rename_i h _ <;> rcases h with rfl | rfl | rfl <;> simp
@@ -107,7 +119,21 @@ theorem KindMeans.unique {schema method doc row msg v rows k a b}
   have specials {k x y} (p : SpecialMeans schema doc k v x) (q : SpecialMeans schema doc k v y) : x = y := p.unique q
   have kinds {k r} (p : SpecialMeans schema doc k v r) := p.kind
   have adding {fs x y} (p : Adds row.val fs rows.val x) (q : Adds row.val fs rows.val y) : x = y := p.unique q
-  cases h <;> cases h' <;> grind
+  cases h with
+  | held holds arm fresh added =>
+    cases h' with
+    | held holds' arm' fresh' added' =>
+      obtain ⟨rfl, rfl⟩ := holds.unique holds'
+      cases arm.unique arm'
+      cases fresh.unique fresh'
+      cases Slice.val_inj (added.unique added')
+      rfl
+    | special means | badSpecial means => exact (means.flat holds).elim
+  | special means | badSpecial means =>
+    cases h' with
+    | held holds => exact (means.flat holds).elim
+    | _ => grind
+  | _ => cases h' <;> grind
 
 theorem task_deterministic (schema : descriptor.schema.Schema) (method : descriptor.Method) (doc : json.Document) :
     TaskDeterministic (TaskMeaning schema method doc) := by
@@ -203,8 +229,12 @@ theorem task_sound (schema : descriptor.schema.Schema) [NameTables.Indexed schem
         obtain ⟨out', queue'⟩ := b
         obtain ⟨rfl, more⟩ := ahead
         exact ⟨_, more, meaning (.object means')⟩
+  by_cases inside : k = .Value ∧ ∃ inner some, Holds v inner some
+  · obtain ⟨rfl, inner, some, holds⟩ := inside
+    obtain ⟨rfl, rfl, name, child, arm, fresh, added⟩ := of_ok (held_sound schema doc method rows work t msg v message node kind holds) trivial run
+    exact ⟨[], by simp, meaning (.held holds arm fresh added)⟩
   obtain ⟨r, means, added⟩ := of_ok (special_sound schema doc method rows work t msg v k message node kind
-    ⟨wrap, plain⟩ grounded light) trivial run
+    ⟨wrap, plain⟩ (fun is h => inside ⟨is, h⟩) grounded light) trivial run
   cases r <;> cases result <;> simp only [Added] at added
   · obtain ⟨added, rfl⟩ := added
     exact ⟨[], by simp, meaning (.special means added)⟩

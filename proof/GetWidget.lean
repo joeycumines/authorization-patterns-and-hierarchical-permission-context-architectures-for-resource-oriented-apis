@@ -74,7 +74,7 @@ def task : server.flow.Task :=
   ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩,denial,⟨[],by decide⟩,.CheckOnly,⟨[],by decide⟩⟩
 def pending : server.flow.Step :=
   .Pending ⟨t%"r42",t%"alice/1",t%"widgets.example",⟨[],by decide⟩,⟨[rule],by decide⟩,⟨[],by decide⟩,
-    .FailClosed,some plan,⟨[task],by decide⟩,⟨0,by decide⟩,⟨[.Read child],by decide⟩,⟨[],by decide⟩,⟨false,none⟩,⟨[],by decide⟩,
+    .FailClosed,some plan,⟨[task],by decide⟩,⟨0,by decide⟩,⟨[.Read child],by decide⟩,⟨[],by decide⟩,⟨false,false,false,none⟩,⟨[],by decide⟩,
     none,⟨0,by decide⟩,none,false,false,t%"",false,false,.Read,none,⟨[],by decide⟩⟩
 
 kernel_reduction from_wire : execution = .ok (.read pending

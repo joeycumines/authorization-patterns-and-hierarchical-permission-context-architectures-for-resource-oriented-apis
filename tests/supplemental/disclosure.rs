@@ -2,6 +2,7 @@
 //! here from the text of the section, over every small policy, and compared
 //! with what a call says once the host has answered all it asked for.
 
+use crate::batch::api;
 use crate::support::{desc::*, *};
 use authz::Name;
 use authz::context::{Profile, Projection};
@@ -432,4 +433,169 @@ fn a_refusal_does_not_show_that_an_alias_left_its_parent() {
         assert!(missing.wire_eq(&ask(found(LATEST, FIRST))));
         assert!(missing.wire_eq(&ask(found(LATEST, TWIN))));
     }
+}
+
+/// The reply to a Get of two resources, where one name is an alias and the
+/// host answers from `rows`.
+fn paired(server: &Server, names: [&str; 2], alias: Alias, rows: [Option<bool>; 2]) -> Reply {
+    let body = concat(&[str_field(1, names[0]), str_field(2, names[1])]);
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let mut step = pin.authorize_with_aliases(call(GET, body).as_call(), &[alias]);
+    loop {
+        let pending = match step {
+            Err(status) => {
+                return Reply::Failed(
+                    status.code(),
+                    status.permission().into(),
+                    status.resource().into(),
+                );
+            }
+            Ok(Step::Ready(_)) => return Reply::Ready,
+            Ok(Step::Pending(pending)) => pending,
+        };
+        let Obligation::Read(demand) = pending.obligation() else {
+            panic!("only rows are needed")
+        };
+        let name = demand.target().as_str().to_string();
+        let row = rows[usize::from(name != FIRST)];
+        step = pending.resume(Evidence::Row(observed(&name, row)));
+    }
+}
+
+/// §4.3: an unknown alias and one whose target the caller may not see give the
+/// same status. A call can pass through the second. If it is refused, or finds
+/// that another row is missing, the reply is that of an unknown alias.
+#[test]
+fn a_missing_row_does_not_show_that_another_name_led_somewhere() {
+    let states = [None, Some(false), Some(true)];
+    let (mut passed, mut refused) = (0, 0);
+    for order in ORDERS {
+        for combination in 0..HELD.len().pow(3) {
+            let held = [0, 1, 2].map(|i| HELD[combination / HELD.len().pow(i) % HELD.len()]);
+            let server = server(order, false, held);
+            for names in [[LATEST, FIRST], [LATEST, SECOND], [FIRST, LATEST]] {
+                let nowhere = paired(&server, names, unknown(LATEST), [Some(true); 2]);
+                let Reply::Failed(Code::PermissionDenied, ..) = nowhere else {
+                    continue;
+                };
+                for rows in states.iter().flat_map(|a| states.map(|b| [*a, b])) {
+                    let nowhere = paired(&server, names, unknown(LATEST), rows);
+                    for target in [FIRST, SECOND] {
+                        let reply = paired(&server, names, found(LATEST, target), rows);
+                        passed += usize::from(reply == Reply::Ready);
+                        if reply != Reply::Ready {
+                            refused += 1;
+                            assert_eq!(reply, nowhere, "{order:?} {held:?} {names:?} {rows:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(passed > 0 && refused > 0);
+}
+
+/// The same holds within a batch. An atomic one has a single answer, and each
+/// item of a partial one has its own.
+#[test]
+fn a_batch_does_not_show_by_a_missing_row_that_a_name_led_somewhere() {
+    const RPC: &str = "etag.v1.WidgetService/RunWidgets";
+    const GONE: &str = "companies/A/teams/B/widgets/gone";
+    let reference = |name, number| field_def(name, number, 9, &[rec(8, &resource_reference(TYPE))]);
+    let runs = [str_field(6, ".etag.v1.RunItem")];
+    let catalog = api(
+        "RunWidgets",
+        requirements(&[
+            requirement(1, "inspect", Some("runs[].first"), None, &[]),
+            requirement(1, "get", Some("runs[].second"), None, &[]),
+        ]),
+        ".google.longrunning.Operation",
+        false,
+        &[
+            message_def(
+                "RunItem",
+                &[reference("first", 1), reference("second", 2)],
+                &[],
+            ),
+            message_def(
+                "RunWidgetsRequest",
+                &[
+                    repeated_field_def("runs", 1, 11, &runs),
+                    field_def("return_partial_success", 2, 8, &[]),
+                ],
+                &[],
+            ),
+        ],
+    );
+    // Only one target may be inspected, so an unknown name is denied. Every
+    // widget may be read, so an absence may be told.
+    let mut policy = Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(nm(FIRST), vec![operation_selector("inspect")]),
+    );
+    policy.assign_subject(
+        "alice",
+        permit(Name::root(), vec![operation_selector("get")]),
+    );
+    let mut handlers = Handlers::none();
+    handlers.partial_batches.push(text(RPC));
+    let server = Store::new(catalog, policy, Projection::Direct)
+        .and_then(|store| Server::register(store, handlers, ErrorPolicy::FailClosed))
+        .unwrap();
+    let run = |alias: Alias, partial: bool, items: &[[&str; 2]]| {
+        let mut body = Vec::new();
+        for [first, second] in items {
+            let fields = [str_field(1, first), str_field(2, second)];
+            body.extend(rec(1, &concat(&fields)));
+        }
+        body.extend(int_field(2, u64::from(partial)));
+        let pin = server.pin(&caller(), "r1").unwrap();
+        pin.authorize_with_aliases(call(RPC, body).as_call(), &[alias, unknown(GONE)])
+    };
+    let whole = |alias, items: &[[&str; 2]]| {
+        let status = run(alias, false, items).err().expect("a row is missing");
+        (
+            status.code(),
+            status.permission().to_string(),
+            status.resource().to_string(),
+        )
+    };
+    let denied = (
+        Code::PermissionDenied,
+        "widgets.inspect".to_string(),
+        String::new(),
+    );
+    for items in [
+        &[[LATEST, GONE]][..],
+        &[[LATEST, SECOND], [FIRST, GONE]],
+        &[[FIRST, GONE], [LATEST, SECOND]],
+    ] {
+        assert_eq!(whole(unknown(LATEST), items), denied, "{items:?}");
+        assert_eq!(whole(found(LATEST, FIRST), items), denied, "{items:?}");
+    }
+    let absent = [[FIRST, GONE]];
+    assert_eq!(whole(found(LATEST, FIRST), &absent).0, Code::NotFound);
+
+    let each = |alias| {
+        let items = [
+            [LATEST, GONE],
+            [LATEST, SECOND],
+            [FIRST, GONE],
+            [FIRST, SECOND],
+        ];
+        let Ok(Step::Pending(pending)) = run(alias, true, &items) else {
+            panic!("one item passes")
+        };
+        let failures = pending.batch_failures().unwrap().iter();
+        let told = |status: &Status| (status.code(), status.resource().to_string());
+        failures
+            .map(|status| status.as_ref().map(told))
+            .collect::<Vec<_>>()
+    };
+    let hidden = Some((Code::PermissionDenied, LATEST.to_string()));
+    let gone = Some((Code::NotFound, String::new()));
+    let nowhere = [hidden.clone(), hidden.clone(), gone.clone(), None];
+    assert_eq!(each(unknown(LATEST)), nowhere);
+    assert_eq!(each(found(LATEST, FIRST)), [hidden, None, gone, None]);
 }

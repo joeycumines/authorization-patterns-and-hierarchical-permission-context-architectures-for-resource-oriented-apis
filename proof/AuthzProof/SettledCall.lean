@@ -60,9 +60,17 @@ theorem refused_keeps (p : Pending) (item) (c : Cause) : Keeps p (RefuseNow p it
     unfold RefuseNow; rw [verdict_none]
     unfold Deferring; dsimp only; split <;> exact h
 
+theorem decided_keeps (p : Pending) {v : Verdict} (item) (c : Cause) (same : v.first = (VerdictOf p item).first) : Keeps p (Decided p v item) c := by
+  refine ⟨fun h => ?_, by rw [(decided_judged ..).same], by rw [(decided_judged ..).same], (decided_judged ..).statuses⟩
+  rcases decided_of p v item none with e | ⟨rfl, e⟩
+  · exact (congrArg _ e).trans h
+  · exact ((congrArg _ e).trans same).trans h
+
 private theorem lost_keeps {p : Pending} {item addressed q} (h : Loses p item addressed q) (c) : Keeps p q c := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
   · exact refused_keeps ..
+  refine Keeps.trans (q := MissNow p item) (decided_keeps p item c rfl) ?_
+  generalize MissNow p item = r at h
   cases item with
   | none => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding]⟩
   | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨id, rfl, rfl, by first | rfl | simp⟩
@@ -78,7 +86,7 @@ private theorem need_keeps {row absent n p q c} (own : c.group = UNDISCLOSED) (l
     · exact noted
     · exact .refl ..
   · unfold Denies; split
-    · exact noted
+    · exact noted.trans (decided_keeps _ _ _ rfl)
     · exact noted.trans (refused_keeps ..)
 
 private theorem shared_keeps {c : Cause} (own : c.group = UNDISCLOSED) (item p ns) : Keeps p (SharedDenials item p ns) c := by
@@ -282,6 +290,7 @@ private theorem explains_if {P : Prop} [Decidable P] {g d} (ok : P → G g) (den
   · exact .refl
 
 private theorem refuses : Causes i c G p (RefuseNow p none) := .same rfl rfl rfl rfl
+private theorem conceals : Causes i c G p (ConcealNow p none) := by unfold ConcealNow; rw [decided_call]; exact .same rfl rfl rfl rfl
 
 private theorem row_causes {a n} {need : Need} (h : ReadRow a n need p q) (ok : G need.group) (place : need.order = i) : Causes i c G p q := by
   obtain ⟨⟨k, r⟩, place', t, atT, d, _, demand, _, needs, add, rfl⟩ := h
@@ -382,7 +391,7 @@ private theorem absence_causes {addressed : Bool} (own : addressed = true ↔ Ad
     rcases h with ⟨yes, rfl⟩ | ⟨no, rfl⟩
     · refine ⟨?_, fun ⟨rs', e, no⟩ => by cases e; exact (no yes).elim⟩
       split
-      · rename_i free; rw [free.2]; exact explains late denial
+      · rename_i free; rw [free]; exact explains late denial
       · exact .refl
     · have ok : Allowed s a m p.errors c (if addressed then UNDISCLOSED else INDEPENDENT) := by
         split
@@ -391,10 +400,12 @@ private theorem absence_causes {addressed : Bool} (own : addressed = true ↔ Ad
       refine ⟨?_, fun _ yes => ?_⟩
       · split
         · exact (explains ok denial).trans refuses
-        · exact explains ok denial
+        · exact (explains ok denial).trans conceals
       · rw [own.mpr yes, ite_eq_left rfl]
         have := own_undisclosed p.verdict i d
-        split <;> exact this
+        split
+        · exact this
+        · unfold ConcealNow; rw [decided_call]; exact this
   all_goals refine ⟨?_, fun ⟨_, e, _⟩ => by cases e⟩
   case Concrete parent =>
     rcases h with ⟨moved, ⟨_, _, _, row⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩
@@ -509,12 +520,16 @@ theorem scheduled_settles {target : Option request.Address} (h : Scheduled s a m
     (empty : p.tasks.val = []) {k : Std.Usize} (at_ : cs.val[k.val]? = some c) (kept : Concealed s a m p.errors c)
     (sole : ∀ (j : Nat) x, j < k.val → cs.val[j]? = some x → ¬ Concealed s a m p.errors x ∧ ¬ Derived x) :
     ∃ d, Denial.ForCheck p.domain c d ∧ Settled q ⟨UNDISCLOSED, k, d⟩ := by
-  obtain ⟨place, _, h⟩ := h
-  have start : Open p := ⟨fun x e => (by rw [fresh] at e; cases e), fun t mt => (by rw [empty] at mt; cases mt)⟩
+  obtain ⟨place, _, b, marks, h⟩ := h
+  obtain ⟨first, tasks, domain, errors⟩ : b.verdict.first = none ∧ b.tasks.val = [] ∧ b.domain = p.domain ∧ b.errors = p.errors := by
+    rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · unfold MissNow; rw [decided_call]; exact ⟨fresh, empty, rfl, rfl⟩
+    · exact ⟨fresh, empty, rfl, rfl⟩
+  have start : Open b := ⟨fun x e => (by rw [first] at e; cases e), fun t mt => (by rw [tasks] at mt; cases mt)⟩
   suffices go : ∀ {n xs r out}, Walk (fun i c => ScheduleOne s a m c none i cs place) n xs r out → out.1 = .Ok () → n ≤ k.val →
       (∀ j : Nat, xs[j]? = cs.val[n + j]?) → r.domain = p.domain → r.errors = p.errors → Open r →
       ∃ d, Denial.ForCheck p.domain c d ∧ Settled out.2 ⟨UNDISCLOSED, k, d⟩ from
-    go h rfl (Nat.zero_le _) (fun j => by rw [Nat.zero_add]) rfl rfl start
+    go h rfl (Nat.zero_le _) (fun j => by rw [Nat.zero_add]) domain errors start
   intro n xs r out walk
   induction walk with
   | @nil n _ =>
@@ -568,20 +583,24 @@ theorem Single.keeps {p q c} (h : Single p) (k : Keeps p q c) : Single q :=
 private theorem denied_at_end {p : Pending} {c : Cause} (settled : p.verdict.first = some c) (single : Single p) {st} (h : Advances p (.Err st)) (denial : IsDenial (some st)) :
     st = {c.denial with alerts := p.alerts} := by
   obtain ⟨i, _, s, pre, rfl⟩ := h
+  have batch {s'} (h : BatchRefusal {p with cursor := i} s') : ({s' with alerts := p.alerts} : server.Status) = {c.denial with alerts := p.alerts} := by
+    rcases h with ⟨_, said⟩ | ⟨_, bad⟩
+    · change p.verdict.first.map (·.denial) = _ at said
+      rw [settled] at said; cases said; rfl
+    · exact absurd (bad.symm.trans single.batch) nofun
   obtain ⟨message, key, resource, failure⟩ := denial
   change Handler.reason s.failure = _ at failure
-  rcases pre with ⟨_, s', ⟨_, said⟩, e⟩ | ⟨_, ⟨_, s', ⟨_, _, _, bad⟩, e⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, rest⟩⟩⟩
+  rcases pre with ⟨_, s', ⟨_, said⟩, e⟩ | ⟨_, ⟨_, s', ⟨_, _, _, bad⟩, e⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, s', bad, e⟩ | ⟨_, rest⟩⟩⟩⟩
   · cases e
     change (if p.verdict.refused then p.verdict.first.map (·.denial) else none) = _ at said
     split at said
     · rw [settled] at said; cases said; rfl
     · cases said
   · cases e
-    rcases bad with ⟨_, said⟩ | ⟨_, bad⟩
-    · change p.verdict.first.map (·.denial) = _ at said
-      rw [settled] at said; cases said; rfl
-    · exact absurd (bad.symm.trans single.batch) nofun
+    exact batch bad
   · cases bad
+  · cases e
+    exact batch bad
   · rcases rest with ⟨_, e⟩ | ⟨_, ⟨_, ⟨_, s', ⟨_, e', _⟩, e⟩ | ⟨_, ⟨_, e⟩ | ⟨_, e⟩⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨_, first⟩⟩⟩
     · cases e; cases failure
     · cases e; rw [e'] at failure; cases failure

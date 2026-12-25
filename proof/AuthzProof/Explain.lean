@@ -31,7 +31,7 @@ theorem denied_slot (s : Option server.Status) : Tests (is_denial s) (DeniedSlot
 
 def VerdictOf (p : Pending) : Option Std.Usize → Verdict
   | none => p.verdict
-  | some i => (p.verdicts.val[i.val]?).getD ⟨false, none⟩
+  | some i => (p.verdicts.val[i.val]?).getD NoVerdict
 
 /-- In partial mode a refused item shows its denial. -/
 def Shown (p : Pending) (i : Std.Usize) : Pending :=
@@ -54,6 +54,64 @@ def Deferring (p : Pending) : Option Std.Usize → Pending
 
 def RefuseNow (p : Pending) (item : Option Std.Usize) : Pending :=
   WithVerdict (Deferring p item) {VerdictOf p item with refused := true} item
+
+/-- What was found may refuse the call or the item now. -/
+def Decided (p : Pending) (v : Verdict) (item : Option Std.Usize) : Pending :=
+  WithVerdict (if v.refused then Deferring p item else p) v item
+
+def MissNow (p : Pending) (item : Option Std.Usize) : Pending := Decided p (VerdictOf p item).missed item
+def ConcealNow (p : Pending) (item : Option Std.Usize) : Pending := Decided p (VerdictOf p item).veiled item
+
+theorem shown_verdict (p : Pending) (i : Std.Usize) (item) : VerdictOf (Shown p i) item = VerdictOf p item := by
+  unfold Shown; split <;> cases item <;> rfl
+
+theorem deferring_verdict (p item x) : VerdictOf (Deferring p item) x = VerdictOf p x := by
+  unfold Deferring; split
+  · rfl
+  · split <;> cases x <;> rfl
+
+/-- Changing the verdict of one item leaves every other as it was. -/
+theorem with_verdict_of (p : Pending) (v : Verdict) (item x) :
+    VerdictOf (WithVerdict p v item) x = VerdictOf p x ∨ x = item ∧ VerdictOf (WithVerdict p v item) x = v := by
+  cases item with
+  | none => cases x with
+    | none => exact .inr ⟨rfl, rfl⟩
+    | some j => exact .inl rfl
+  | some i =>
+    unfold WithVerdict
+    dsimp only
+    rw [shown_verdict]
+    cases x with
+    | none => exact .inl rfl
+    | some j =>
+      by_cases same : i = j
+      · subst same
+        unfold VerdictOf
+        dsimp only
+        rw [Slice.set_val]
+        by_cases lt : i.val < p.verdicts.val.length
+        · right; rw [List.getElem?_set_self lt]; exact ⟨rfl, rfl⟩
+        · left; rw [List.set_eq_of_length_le (Nat.le_of_not_lt lt)]
+      · left
+        unfold VerdictOf
+        dsimp only
+        rw [Slice.set_val, List.getElem?_set_ne (fun e => same (UScalar.val_inj e))]
+
+theorem decided_of (p : Pending) (v : Verdict) (item x) :
+    VerdictOf (Decided p v item) x = VerdictOf p x ∨ x = item ∧ VerdictOf (Decided p v item) x = v := by
+  unfold Decided
+  have := with_verdict_of (if v.refused then Deferring p item else p) v item x
+  have same : VerdictOf (if v.refused then Deferring p item else p) x = VerdictOf p x := by
+    split
+    · exact deferring_verdict ..
+    · rfl
+  rwa [same] at this
+
+theorem decided_call (p : Pending) (v : Verdict) : Decided p v none = {p with verdict := v} := by
+  unfold Decided
+  by_cases h : v.refused = true
+  · rw [ite_eq_left h]; rfl
+  · rw [ite_eq_right h]; rfl
 
 /-- What a call changes while it explains and refuses. -/
 structure Judged (p q : Pending) : Prop where
@@ -79,11 +137,18 @@ theorem with_verdict_judged (p : Pending) (v : Verdict) (item : Option Std.Usize
 theorem explained_judged (p item group order denial) : Judged p (Explained p item group order denial) :=
   with_verdict_judged ..
 
-theorem refused_judged (p item) : Judged p (RefuseNow p item) := by
-  refine Judged.trans ?_ (with_verdict_judged ..)
+theorem deferring_judged (p item) : Judged p (Deferring p item) := by
   cases item with
   | none => exact .refl p
   | some i => unfold Deferring; dsimp only; split <;> exact ⟨rfl, rfl, rfl⟩
+
+theorem refused_judged (p item) : Judged p (RefuseNow p item) := (deferring_judged ..).trans (with_verdict_judged ..)
+
+theorem decided_judged (p v item) : Judged p (Decided p v item) := by
+  refine Judged.trans ?_ (with_verdict_judged ..)
+  split
+  · exact deferring_judged ..
+  · exact .refl p
 
 /-- An item has a verdict and a status in its own slot. -/
 structure Placed (p : Pending) (item : Option Std.Usize) : Prop where
@@ -126,15 +191,49 @@ theorem explain_if {p : Pending} {item} (at_ : Placed p item) (applies : Bool) (
   · rfl
   · exact explain at_ ..
 
+private theorem settle {p : Pending} {i : Std.Usize} (at_ : Placed p (some i)) (v : Verdict) :
+    Pending.settle {p with verdicts := p.verdicts.set i v} i = .ok (Decided p v (some i)) := by
+  have lt := at_.verdict i rfl
+  have there (after) : Placed {p with verdicts := p.verdicts.set i v, refuse_after := after} (some i) :=
+    ⟨fun j h => by simpa using at_.verdict j h, at_.status⟩
+  have now : Slice.index_usize (p.verdicts.set i v) i = .ok v := by
+    rw [Slice.index_usize_of_lt _ i (by simpa using lt)]
+    simp
+  have after : Pending.settle {p with verdicts := p.verdicts.set i v} i = Pending.publish {p with
+      verdicts := p.verdicts.set i v
+      refuse_after := if p.partial = true then p.refuse_after else if v.refused = true then some p.outer else p.refuse_after} i := by
+    unfold Pending.settle
+    cases p.partial <;> cases refuses : v.refused <;>
+      simp only [refuses, Bool.false_eq_true, ite_true, ite_false, Vec.index_usize_eq, Vec.deref_eq, now, bind_ok, verdict_is_refused]
+  rw [after, publish (there _)]
+  unfold Decided WithVerdict Deferring
+  cases part : p.partial <;> cases v.refused <;> simp [part]
+
 theorem refuse {p : Pending} {item} (at_ : Placed p item) : Pending.refuse p item = .ok (RefuseNow p item) := by
   cases item with
   | none => simp [Pending.refuse, verdict_refuse, RefuseNow, Deferring, WithVerdict, VerdictOf]
   | some i =>
     have lt := at_.verdict i rfl
-    simp only [Pending.refuse, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.verdicts i lt,
-      bind_ok, verdict_refuse, RefuseNow, Deferring, WithVerdict, VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some]
-    cases part : p.partial <;> simp only [part, Bool.false_eq_true, ite_false, ite_true] <;>
-      exact publish ⟨fun j h => by simpa using at_.verdict j h, at_.status⟩
+    have := settle at_ {VerdictOf p (some i) with refused := true}
+    simp only [VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some] at this
+    simp only [Pending.refuse, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.verdicts i lt, bind_ok, verdict_refuse, this]
+    simp [Decided, RefuseNow, VerdictOf, List.getElem?_eq_getElem lt]
+
+theorem mark_absent {p : Pending} {item} (at_ : Placed p item) : Pending.mark_absent p item = .ok (MissNow p item) := by
+  cases item with
+  | none => simp only [Pending.mark_absent, verdict_mark_absent, bind_ok, MissNow, decided_call, VerdictOf]
+  | some i =>
+    have lt := at_.verdict i rfl
+    simp only [Pending.mark_absent, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.verdicts i lt, bind_ok, verdict_mark_absent,
+      settle at_, MissNow, VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some]
+
+theorem conceal {p : Pending} {item} (at_ : Placed p item) : Pending.conceal p item = .ok (ConcealNow p item) := by
+  cases item with
+  | none => simp only [Pending.conceal, verdict_conceal, bind_ok, ConcealNow, decided_call, VerdictOf]
+  | some i =>
+    have lt := at_.verdict i rfl
+    simp only [Pending.conceal, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.verdicts i lt, bind_ok, verdict_conceal,
+      settle at_, ConcealNow, VerdictOf, List.getElem?_eq_getElem lt, Option.getD_some]
 
 theorem undisclosed {p : Pending} {item} (at_ : Placed p item) :
     Tests (Pending.is_undisclosed p item) (Undisclosed (VerdictOf p item)) := by
@@ -164,10 +263,10 @@ def AbsentAt (p : Pending) (addressed : Bool) : Option Std.Usize → Pending →
   | none => AbsentCall p addressed
 
 /-- **An absence is one fact.** If any requirement on the addressed row keeps it from the caller, no other
-    requirement discloses it. -/
+    requirement discloses it. An absence that may be told is not told beside a concealed name: that refuses. -/
 def Loses (p : Pending) (item : Option Std.Usize) (addressed : Bool) : Pending → Prop :=
   Gives.Pick (addressed = true ∧ Undisclosed (VerdictOf p item)) (· = RefuseNow p item)
-    (AbsentAt p addressed item)
+    (AbsentAt (MissNow p item) addressed item)
 
 private theorem record_item {p : Pending} {i : Std.Usize} (lt : i.val < p.statuses.val.length) :
     Gives Eq (do
@@ -199,64 +298,51 @@ theorem delete_test (k : server.ReadKind) :
     Tests (server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq k .Delete) (k = .Delete) := by
   cases k <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨false, rfl, by simp⟩
 
+private theorem absent_call (p : Pending) (addressed : Bool) : Gives Eq (if addressed then (do
+      let b ← server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq p.kind .Delete
+      if b then
+        if p.allow_missing then
+          let i := Vec.len p.effects
+          if i = (⟨1, by decide⟩ : Std.Usize) then do
+            let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) p.effects ⟨0, by decide⟩
+            Result.ok {p with effects := back .NoChange}
+          else Result.ok {p with missing := true}
+        else Result.ok {p with missing := true}
+      else Result.ok {p with missing := true})
+    else Result.ok {p with missing := true}) (AbsentCall p addressed) := by
+  obtain ⟨d, isDelete, deleting⟩ := delete_test p.kind
+  by_cases one : p.effects.val.length = 1
+  · have eq : Vec.len p.effects = (⟨1, by decide⟩ : Std.Usize) := UScalar.val_inj (by simpa)
+    have lt : FirstSlot.val < p.effects.val.length := by simp [one]
+    cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
+      simp only [isDelete, bind_ok, eq, ite_true, ite_false, Bool.false_eq_true, Vec.index_mut_usize_eq, Vec.deref_eq,
+        Slice.index_mut_usize_of_lt p.effects FirstSlot lt] <;>
+      exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, ← deleting, one, allow]
+  · have ne : Vec.len p.effects ≠ (⟨1, by decide⟩ : Std.Usize) := fun h => one (by simpa using congrArg UScalar.val h)
+    cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
+      simp only [isDelete, bind_ok, ne, ite_true, ite_false, Bool.false_eq_true] <;>
+      exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, one, allow]
+
 theorem lose {p : Pending} {item} (at_ : Placed p item) (addressed : Bool) :
     Gives Eq (Pending.lose p item addressed) (Loses p item addressed) := by
-  obtain ⟨u, test, means⟩ := undisclosed at_
-  obtain ⟨d, isDelete, deleting⟩ := delete_test p.kind
-  have rest (applies : Bool) (h : applies = true → u = false) : ∀ {x : Result Pending}, (addressed = applies) →
-      Gives Eq x (AbsentAt p addressed item) →
-      Gives Eq x (Loses p item addressed) := by
-    intro x same law
-    refine law.same fun out => ?_
-    have no : ¬ (addressed = true ∧ Undisclosed (VerdictOf p item)) := by
-      rintro ⟨yes, hidden⟩
-      have := h (same ▸ yes)
-      rw [means.mpr hidden] at this; cases this
-    simp [Loses, Gives.Pick, no]
-  have call (x : Bool) (is : addressed = x) : Gives Eq (if x then (do
-        let b ← server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq p.kind .Delete
-        if b then
-          if p.allow_missing then
-            let i := Vec.len p.effects
-            if i = (⟨1, by decide⟩ : Std.Usize) then do
-              let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) p.effects ⟨0, by decide⟩
-              Result.ok {p with effects := back .NoChange}
-            else Result.ok {p with missing := true}
-          else Result.ok {p with missing := true}
-        else Result.ok {p with missing := true})
-      else Result.ok {p with missing := true}) (AbsentCall p addressed) := by
-    subst is
-    by_cases one : p.effects.val.length = 1
-    · have eq : Vec.len p.effects = (⟨1, by decide⟩ : Std.Usize) := UScalar.val_inj (by simpa)
-      have lt : FirstSlot.val < p.effects.val.length := by simp [one]
-      cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
-        simp only [isDelete, bind_ok, eq, ite_true, ite_false, Bool.false_eq_true, Vec.index_mut_usize_eq, Vec.deref_eq,
-          Slice.index_mut_usize_of_lt p.effects FirstSlot lt] <;>
-        exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, ← deleting, one, allow]
-    · have ne : Vec.len p.effects ≠ (⟨1, by decide⟩ : Std.Usize) := fun h => one (by simpa using congrArg UScalar.val h)
-      cases addressed <;> cases d <;> cases allow : p.allow_missing <;>
-        simp only [isDelete, bind_ok, ne, ite_true, ite_false, Bool.false_eq_true] <;>
-        exact (Gives.ret rfl).same fun out => by simp [AbsentCall, Gives.Pick, one, allow]
-  unfold Pending.lose
+  have marked := (decided_judged p (VerdictOf p item).missed item).placed at_
+  unfold Pending.lose Loses
   cases addressed with
   | false =>
-    simp only [Bool.false_eq_true, ite_false]
-    refine rest false (by simp) rfl ?_
+    rw [Gives.pick_false (fun h => Bool.noConfusion h.1)]
+    simp only [Bool.false_eq_true, ite_false, mark_absent at_, bind_ok]
     cases item with
-    | none => simpa [AbsentAt] using call false rfl
-    | some i => exact record_item (at_.status i rfl)
+    | none => simpa [AbsentAt] using absent_call (MissNow p none) false
+    | some i => exact record_item (marked.status i rfl)
   | true =>
-    simp only [ite_true, test, bind_ok]
-    cases u with
-    | true =>
-      rw [ite_eq_left rfl, refuse at_]
-      exact (Gives.ret rfl).same fun out => by simp [Loses, Gives.Pick, means.mp rfl]
-    | false =>
-      simp only [Bool.false_eq_true, ite_false]
-      refine rest true (fun _ => rfl) rfl ?_
+    obtain ⟨u, test, means⟩ := undisclosed at_
+    simp only [ite_true, test, bind_ok, true_and]
+    refine Gives.pick_iff means (fun _ => ?_) (fun _ => ?_)
+    · rw [refuse at_]; exact Gives.ret rfl
+    · simp only [mark_absent at_, bind_ok]
       cases item with
-      | none => simpa [AbsentAt] using call true rfl
-      | some i => exact record_item (at_.status i rfl)
+      | none => simpa [AbsentAt] using absent_call (MissNow p none) true
+      | some i => exact record_item (marked.status i rfl)
 
 /-! ## Giving up on a demand -/
 

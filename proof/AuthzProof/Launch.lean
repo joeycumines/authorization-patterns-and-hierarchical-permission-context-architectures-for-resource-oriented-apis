@@ -50,10 +50,7 @@ theorem Launch.resumable {s a p next} (h : Launch s a p (.Ok (.Pending next))) (
 def MissingTarget (plan : request.Plan) := ∃ ps, plan.target = some (.Missing ps)
 
 theorem missing_target (plan : request.Plan) : Tests (server.flow.is_missing plan.target) (MissingTarget plan) := by
-  unfold server.flow.is_missing MissingTarget
-  cases plan.target with
-  | none => exact ⟨false,rfl,by simp⟩
-  | some a => cases a <;> first | exact ⟨true,rfl,by simp⟩ | exact ⟨false,rfl,by simp⟩
+  exact is_missing plan.target
 
 /-- The call names a row that does not exist. Only a delete can ask for that to be no failure. -/
 def MissedTarget (p : Pending) : Pending → Prop :=

@@ -323,6 +323,80 @@ fn json_containers_reach_their_guards() {
     }
 }
 
+/// An omitted mask writes the populated leaves (§4.5), and JSON text names none
+/// of those inside a dynamic value. They are the same as in the binary form.
+#[test]
+fn json_dynamic_values_write_the_leaves_of_their_binary_form() {
+    let rpc = "wellknown.v1.WidgetService/CreateWidget";
+    let catalog = Catalog::interpret(
+        include_bytes!("../fixtures/wellknown.pb"),
+        "wellknown.v1.WidgetService",
+    )
+    .unwrap();
+    let everything = Selector::class(
+        "widgets.example/Widget",
+        authz::descriptor::AccessClass::Update,
+    );
+    let creating = Selector::operation("widgets.example/Widget", "create");
+    let server = server_with(
+        catalog,
+        handful(permit(Name::root(), vec![everything, creating])),
+    );
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let written = |request: authz::request::EncodedCall| {
+        let Step::Pending(pending) = pin.authorize(request.as_call()).unwrap() else {
+            panic!("a create reads its parent");
+        };
+        let writes = pending.plan().unwrap().writes();
+        writes[0].populated().unwrap().to_vec()
+    };
+    let url = "type.googleapis.com/google.protobuf.Duration";
+    let typed = format!(r#""extra":{{"@type":"{url}"}}"#);
+    let filled = format!(r#""extra":{{"@type":"{url}","value":"1s"}}"#);
+    let (named, second) = (bytes_field(1, url.as_bytes()), bytes_field(2, b"\x08\x01"));
+    let entry = message_field(1, &bytes_field(1, b"k"));
+    for (text, field, value, leaves) in [
+        (&typed[..], 15, named.clone(), &["extra.type_url"][..]),
+        (
+            &filled,
+            15,
+            concat(&[named, second]),
+            &["extra.type_url", "extra.value"],
+        ),
+        (
+            r#""anything":[null]"#,
+            12,
+            message_field(6, &message_field(1, b"")),
+            &["anything.list_value.values"],
+        ),
+        (
+            r#""anything":{"k":null}"#,
+            12,
+            message_field(5, &entry),
+            &["anything.struct_value.fields"],
+        ),
+        // An empty member of a oneof is still the one selected.
+        (
+            r#""anything":[]"#,
+            12,
+            message_field(6, b""),
+            &["anything.list_value"],
+        ),
+        (
+            r#""anything":{}"#,
+            12,
+            message_field(5, b""),
+            &["anything.struct_value"],
+        ),
+    ] {
+        let json = format!(r#"{{"parent":"teams/a","widget":{{{text}}}}}"#);
+        assert_eq!(written(json_call(rpc, &json)), leaves, "{text}");
+        let widget = message_field(2, &message_field(field, &value));
+        let body = concat(&[bytes_field(1, b"teams/a"), widget]);
+        assert_eq!(written(call(rpc, body)), leaves, "{text} in binary");
+    }
+}
+
 #[test]
 fn batch_get_checks_every_item_atomically() {
     let requests = batch_get_body(&[CHILD, OTHER]);

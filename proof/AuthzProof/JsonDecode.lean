@@ -88,15 +88,51 @@ theorem write_one (good : Site.Good s) {rows : alloc.vec.Vec request.Row} {work 
 
 theorem write_two (good : Site.Good s) {rows : alloc.vec.Vec request.Row} {work : List request.json.Task} {k : Nat}
     {t : request.json.Task} (room : Room s d rows.val work (k + due s t)) (ok : Task.Ok s rows.val.length t)
-    {i j : Nat} {m n : Mut} (h : Borrow rows.val i m) {o w} (new : Filled m.1 o 3 [.Word w])
-    (h' : Borrow (m.2 o).val j n) {o' w'} (new' : Filled n.1 o' 3 [.Word w']) :
+    {i j : Nat} {m n : Mut} (h : Borrow rows.val i m) {o x} (new : Filled m.1 o 3 [x])
+    (h' : Borrow (m.2 o).val j n) {o' w'} (new' : Filled n.1 o' 3 [.Word w']) (slim : Slim s.most x) :
     Room s d (n.2 o').val work k ∧ rows.val.length ≤ (n.2 o').val.length := by
   have := weight_pos good.grounded ok.node
-  have r := (room.drop (j := k + 3 + 3) (by unfold due; omega)).write h.1 new (by simp; exact slim_word _ _)
+  have r := (room.drop (j := k + 3 + 3) (by unfold due; omega)).write h.1 new (by simpa using slim)
   rw [← h.2] at r
   have r := Room.write (k := k) (c := 3) r h'.1 new' (by simp; exact slim_word _ _)
   rw [← h'.2] at r
   exact ⟨r, by rw [h'.2]; simp; rw [h.2]; simp⟩
+
+/-- The row of a list or a struct within a dynamic value. -/
+@[local spec] theorem container_row_spec (name : Str) (some : Bool) :
+    ⦃⌜True⌝⦄ request.json.container_row name some ⦃⇓ o => ⌜∃ w, Filled ⟨alloc.vec.Vec.new _, false⟩ o 3 [.Word w]⌝⦄ := by
+  unfold request.json.container_row request.json.push_container_field
+  mvcgen
+  rename_i pushed _
+  exact fun new => ⟨_, one_word new pushed⟩
+
+/-- A dynamic value that holds a list or a struct: a new row, and a field that points at it. -/
+theorem write_held (good : Site.Good s) {rows : alloc.vec.Vec request.Row} {work : List request.json.Task} {k : Nat}
+    {t : request.json.Task} (room : Room s d rows.val work (k + due s t)) (ok : Task.Ok s rows.val.length t)
+    {child : request.Row} (fresh : ∃ w, Filled ⟨alloc.vec.Vec.new _, false⟩ child 3 [.Word w]) {grown : alloc.vec.Vec request.Row}
+    (g : grown.val = rows.val ++ [child]) {i : Nat} {m : Mut} (h : Borrow grown.val i m) {o c} (new : Filled m.1 o 3 [.Message c]) :
+    Room s d (m.2 o).val work k ∧ rows.val.length ≤ (m.2 o).val.length := by
+  obtain ⟨w, fresh⟩ := fresh
+  have := weight_pos good.grounded ok.node
+  have r := (room.drop (j := k + 3 + 3 + 1) (by unfold due; omega)).row (r := ⟨alloc.vec.Vec.new _, false⟩) rfl
+  have r := r.write (c := 3) (i := rows.val.length) (by simp) fresh (by simp; exact slim_word _ _)
+  rw [List.set_append_right _ _ (Nat.le_refl _), Nat.sub_self, List.set_cons_zero, ← g] at r
+  have r := r.write h.1 new (by simp [Slim])
+  rw [← h.2] at r
+  exact ⟨r, by rw [h.2, List.length_set, g]; simp⟩
+
+theorem Low.held {b : Nat} {l a : List request.Row} {child} (g : a = l ++ [child]) (fresh : ∃ w, Filled ⟨alloc.vec.Vec.new _, false⟩ child 3 [.Word w])
+    (low : Low b l) : Low (b + 5) a := by
+  subst g
+  intro i r at_
+  rcases List.mem_append.mp (List.mem_of_getElem? at_) with mem | mem
+  · obtain ⟨j, lt, e⟩ := List.getElem_of_mem mem
+    exact Nat.lt_add_right 5 (low j r (by rw [List.getElem?_eq_getElem lt, e]))
+  · obtain ⟨w, fresh⟩ := fresh
+    cases List.mem_singleton.mp mem
+    have := fresh.light
+    simp [rowWeight] at this ⊢
+    omega
 
 theorem write_mask (good : Site.Good s) {rows : alloc.vec.Vec request.Row} {work : List request.json.Task} {k : Nat}
     {t : request.json.Task} (room : Room s d rows.val work (k + due s t)) (ok : Task.Ok s rows.val.length t)
@@ -174,7 +210,11 @@ theorem task_spec (good : Site.Good s) (schema : descriptor.schema.Schema) [Name
     | (refine members_room good nodes room ok ?_
        grind)
     | (exact fun e h => members_belong good nodes n (by grind) e h)
-    | (exact fun _ => write_two good room ok (by with_reducible assumption) (one_word (by with_reducible assumption) (by with_reducible assumption)) (by with_reducible assumption) (one_word (by with_reducible assumption) (by with_reducible assumption)))
+    | (refine fun _ => write_two good room ok (by with_reducible assumption) (one_word (by with_reducible assumption) (by with_reducible assumption)) (by with_reducible assumption) (one_word (by with_reducible assumption) (by with_reducible assumption)) ?_
+       first | exact slim_word _ _ | (apply slim_bytes; grind))
+    | (exact fun _ => write_held good room ok (by with_reducible assumption) (by with_reducible assumption) (by with_reducible assumption)
+        (one_word (by with_reducible assumption) (by with_reducible assumption)))
+    | (light (Low.held (by with_reducible assumption) (by with_reducible assumption) light))
     | (refine fun _ => write_one good room ok (by with_reducible assumption) (one_word (by with_reducible assumption) (by with_reducible assumption)) ?_
        first | exact slim_word _ _ | (apply slim_bytes; grind))
     | (refine fun _ => write_one good room ok (by with_reducible assumption) (by with_reducible assumption) ?_

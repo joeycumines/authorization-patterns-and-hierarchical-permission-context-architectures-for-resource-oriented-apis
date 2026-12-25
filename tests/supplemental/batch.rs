@@ -383,7 +383,13 @@ fn registration_with_handlers_refuses_what_no_handler_serves() {
 const API: &str = "etag.v1.WidgetService";
 
 /// A one-method API. `streaming` is the server-streaming flag of its RPC.
-fn api(rpc: &str, authz: Vec<u8>, output: &str, streaming: bool, messages: &[Vec<u8>]) -> Catalog {
+pub fn api(
+    rpc: &str,
+    authz: Vec<u8>,
+    output: &str,
+    streaming: bool,
+    messages: &[Vec<u8>],
+) -> Catalog {
     api_over(widget_message(), rpc, authz, output, streaming, messages)
 }
 

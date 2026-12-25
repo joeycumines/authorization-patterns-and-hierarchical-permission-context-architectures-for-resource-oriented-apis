@@ -97,6 +97,23 @@ theorem Says.refused (p item) (of : item ≠ none → p.batch_denial ≠ none) :
       · exact ⟨rfl, rfl, Nat.le_refl _, fun h => ⟨h.first, h.batch, fun o e => by cases e; exact ⟨rfl, of nofun⟩, h.needs, h.primary⟩, id⟩
     exact wait.trans (recorded _ _ i)
 
+/-- What the call would say is the same. An item's refusal waits, as any other does. -/
+theorem Says.decided (p) {v : Verdict} (item) (same : v.first = (VerdictOf p item).first) (of : item ≠ none → p.batch_denial ≠ none) : Says p (Decided p v item) := by
+  cases item with
+  | none =>
+    rw [decided_call]
+    exact ⟨rfl, rfl, Nat.le_refl _, fun h => ⟨fun c e => h.first c (same.symm.trans e), h.batch, h.after, h.needs, h.primary⟩, id⟩
+  | some i =>
+    have wait : Says p (if v.refused then Deferring p (some i) else p) := by
+      split
+      · unfold Deferring
+        dsimp only
+        split
+        · exact .refl p
+        · exact ⟨rfl, rfl, Nat.le_refl _, fun h => ⟨h.first, h.batch, fun o e => by cases e; exact ⟨rfl, of nofun⟩, h.needs, h.primary⟩, id⟩
+      · exact .refl p
+    exact wait.trans (recorded _ _ i)
+
 theorem Says.denied (p item group order) {d} (ok : IsDenial (some d)) (of : item ≠ none → p.batch_denial ≠ none) :
     Says p (RefuseNow (Explained p item group order d) item) :=
   have first := Says.explained p item group order ok
@@ -157,7 +174,8 @@ theorem one_says {s a m c item i cs place p out} (h : ScheduleOne s a m c item i
       · exact .explained_if p _ _ _ ok _
       · split
         · exact .denied p _ _ _ ok of
-        · exact .explained p _ _ _ ok
+        · have first := Says.explained p item (if addressed then UNDISCLOSED else INDEPENDENT) i ok
+          exact first.trans (.decided _ _ rfl fun ne => by rw [first.batch]; exact of ne)
     case Concrete parent =>
       rcases first with ⟨_, ⟨_, _, _, row⟩ | ⟨_, rfl⟩⟩ | ⟨_, rfl⟩
       · exact .read_row row ok of
@@ -196,7 +214,13 @@ theorem one_says {s a m c item i cs place p out} (h : ScheduleOne s a m c item i
     all_goals cases work; exact .refl r
 
 theorem scheduled_says {s a m target cs item p out} (h : Scheduled s a m target cs item p out) (of : item ≠ none → p.batch_denial ≠ none) : Says p out.2 := by
-  obtain ⟨place, _, h⟩ := h
+  obtain ⟨place, _, q, marks, h⟩ := h
+  have first : Says p q := by
+    rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact .decided _ _ rfl of
+    · exact .refl _
+  refine first.trans ?_
+  replace of : item ≠ none → q.batch_denial ≠ none := fun ne => by rw [first.batch]; exact of ne
   suffices go : ∀ {n xs r out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs r out → (item ≠ none → r.batch_denial ≠ none) → Says r out.2 from go h of
   intro n xs r out walk
   induction walk with
@@ -209,6 +233,8 @@ theorem scheduled_says {s a m target cs item p out} (h : Scheduled s a m target 
 theorem lost_says {p item addressed q} (h : Loses p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
   · exact .refused _ _ of
+  refine Says.trans (q := MissNow p item) (.decided p item rfl of) ?_
+  generalize MissNow p item = r at h
   cases item with
   | none => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact .same rfl rfl rfl rfl rfl
   | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact .same rfl rfl rfl rfl rfl
@@ -220,7 +246,8 @@ theorem need_says {row absent n p q} (h : ObservesNeed row absent n p q) (ok : I
   · have first := Says.explained_if p n.item n.group n.order ok (n.addressed = false ∧ n.group = INDEPENDENT)
     exact first.trans (lost_says h fun ne => by rw [first.batch]; exact of ne)
   · unfold Denies; split
-    · exact .explained p _ _ _ ok
+    · have first := Says.explained p n.item n.group n.order ok
+      exact first.trans (.decided _ _ rfl fun ne => by rw [first.batch]; exact of ne)
     · exact .denied p _ _ _ ok of
 
 theorem walk_says {row absent k ns p q} (h : Through (fun _ => ObservesNeed row absent) k ns p q)
@@ -589,7 +616,7 @@ theorem singular_order {p cat m plan out} (h : Singular p cat m plan out) (o : O
 
 /-- An error of the scheduling itself is a denial, or the server's own fault. -/
 theorem scheduled_error {s a m target cs item p e q} (h : Scheduled s a m target cs item p (.Err e,q)) : IsDenial (some e) := by
-  obtain ⟨place, _, h⟩ := h
+  obtain ⟨place, _, _, _, h⟩ := h
   suffices go : ∀ {n xs r out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs r out → (.Err e,q) = out → IsDenial (some e) from go h rfl
   intro n xs r out h eq
   induction h with

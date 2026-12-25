@@ -83,15 +83,19 @@ structure Sound (p : Pending) (t : server.flow.Task) (n : Need) : Prop where
   place : Placed p n.item
   outer : n.item ≠ none → OuterFirst p
   excuse : (∃ key range, t.work = .Resolve key range) → n.addressed = true → n.disclose = false → Caused p n.item
-/-- **A refusal always says why.** -/
-def Reasoned (p : Pending) : Prop := (p.verdict.refused = true → Caused p none) ∧ ∀ t ∈ p.tasks.val, ∀ n ∈ t.needs.val, Sound p t n
+/-- **A refusal always says why.** So does the one that a missing row causes beside a concealed name. -/
+structure Reasoned (p : Pending) : Prop where
+  refused : p.verdict.refused = true → Caused p none
+  veiled : ∀ item, (VerdictOf p item).concealed = true → Caused p item
+  needs : ∀ t ∈ p.tasks.val, ∀ n ∈ t.needs.val, Sound p t n
 
 theorem Reasoned.moved {p q : Pending} (h : Reasoned p) (tasks : q.tasks = p.tasks) (outer : q.outer = p.outer) (verdict : q.verdict = p.verdict)
     (verdicts : q.verdicts = p.verdicts) (slots : q.statuses.val.length = p.statuses.val.length) : Reasoned q := by
   have same : ∀ item, VerdictOf q item = VerdictOf p item := fun item => by cases item <;> simp only [VerdictOf, verdict, verdicts]
-  refine ⟨fun yes => ?_, fun t mt n mn => ?_⟩
-  · unfold Caused; rw [same]; exact h.1 (verdict ▸ yes)
-  · obtain ⟨place, first, excuse⟩ := h.2 t (tasks ▸ mt) n mn
+  refine ⟨fun yes => ?_, fun item yes => ?_, fun t mt n mn => ?_⟩
+  · unfold Caused; rw [same]; exact h.refused (verdict ▸ yes)
+  · unfold Caused; rw [same] at yes ⊢; exact h.veiled item yes
+  · obtain ⟨place, first, excuse⟩ := h.needs t (tasks ▸ mt) n mn
     exact ⟨⟨by rw [verdicts]; exact place.verdict, by rw [slots]; exact place.status⟩, fun ne => by unfold OuterFirst; rw [outer, tasks]; exact first ne,
       fun a b c => by unfold Caused; rw [same]; exact excuse a b c⟩
 
@@ -159,20 +163,23 @@ theorem verdict_spares (p : Pending) (v : server.verdict.Verdict) (item) : Spare
   | none => exact .same rfl rfl rfl
   | some i => exact .trans (q := {p with verdicts := p.verdicts.set i v}) (.same rfl rfl rfl) (shown_spares _ i)
 theorem explained_spares (p item group order denial) : Spares p (Explained p item group order denial) := verdict_spares ..
-theorem refused_spares (p item) : Spares p (RefuseNow p item) :=
-  .trans (q := Deferring p item) (by
-    unfold Deferring; split
+theorem deferring_spares (p item) : Spares p (Deferring p item) := by
+  unfold Deferring; split
+  · exact .refl p
+  · split
     · exact .refl p
-    · split
-      · exact .refl p
-      · exact .same rfl rfl rfl) (verdict_spares ..)
-
-theorem shown_verdict (p : Pending) (i : Std.Usize) (item) : VerdictOf (Shown p i) item = VerdictOf p item := by
-  unfold Shown; split <;> cases item <;> rfl
+    · exact .same rfl rfl rfl
+theorem refused_spares (p item) : Spares p (RefuseNow p item) := (deferring_spares ..).trans (verdict_spares ..)
+theorem decided_spares (p v item) : Spares p (Decided p v item) := by
+  refine .trans ?_ (verdict_spares ..)
+  split
+  · exact deferring_spares ..
+  · exact .refl p
 
 /-- Changing one verdict to another that keeps its cause takes nothing back. -/
 theorem firm_verdict {p : Pending} {v : server.verdict.Verdict} {item} (cause : Caused p item → v.first ≠ none)
-    (refused : item = none → (p.verdict.refused = true → v.refused = true) ∧ (Reasoned p → v.refused = true → v.first ≠ none)) : Firm p (WithVerdict p v item) := by
+    (refused : item = none → (p.verdict.refused = true → v.refused = true) ∧ (Reasoned p → v.refused = true → v.first ≠ none))
+    (veiled : Reasoned p → v.concealed = true → v.first ≠ none) : Firm p (WithVerdict p v item) := by
   have same := (with_verdict_judged p v item).same
   have caused : ∀ x, Caused p x → Caused (WithVerdict p v item) x := fun x h => by
     cases item with
@@ -197,7 +204,7 @@ theorem firm_verdict {p : Pending} {v : server.verdict.Verdict} {item} (cause : 
         · rw [List.getElem?_set_ne e]; exact h
   have tasks : (WithVerdict p v item).tasks = p.tasks := by rw [same]
   refine ⟨by rw [same], by rw [same], by rw [same], (with_verdict_judged p v item).statuses, (with_verdict_judged p v item).verdicts, by rw [same],
-    by rw [tasks]; exact Nat.le_refl _, ?_, fun _ => ?_, ?_, caused, fun h => ⟨?_, ?_⟩⟩
+    by rw [tasks]; exact Nat.le_refl _, ?_, fun _ => ?_, ?_, caused, fun h => ⟨?_, ?_, ?_⟩⟩
   · intro j h
     cases item with
     | none => exact h
@@ -215,10 +222,14 @@ theorem firm_verdict {p : Pending} {v : server.verdict.Verdict} {item} (cause : 
     cases item with
     | none => exact (refused rfl).2 h yes
     | some i =>
-      exact caused none (h.1 (by change (Shown {p with verdicts := p.verdicts.set i v} i).verdict.refused = true at yes; rw [(shown_same _ i).2] at yes; exact yes))
+      exact caused none (h.refused (by change (Shown {p with verdicts := p.verdicts.set i v} i).verdict.refused = true at yes; rw [(shown_same _ i).2] at yes; exact yes))
+  · intro x yes
+    rcases with_verdict_of p v item x with e | ⟨rfl, e⟩
+    · exact caused x (h.veiled x (by rw [← e]; exact yes))
+    · unfold Caused; rw [e] at yes ⊢; exact veiled h yes
   · rw [tasks]
     intro t mt n mn
-    obtain ⟨place, outer, excuse⟩ := h.2 t mt n mn
+    obtain ⟨place, outer, excuse⟩ := h.needs t mt n mn
     exact ⟨(with_verdict_judged p v item).placed place, fun ne => by unfold OuterFirst; rw [same]; exact outer ne, fun a b c => caused _ (excuse a b c)⟩
 
 theorem with_caused (v : server.verdict.Verdict) (group order denial) : (v.with group order denial).first ≠ none := by
@@ -230,7 +241,8 @@ theorem with_refused (v : server.verdict.Verdict) (group order denial) : (v.with
   unfold server.verdict.Verdict.with; split <;> rfl
 
 theorem explained_firm (p item group order denial) : Firm p (Explained p item group order denial) :=
-  firm_verdict (fun _ => with_caused _ _ _ _) fun e => by cases e; exact ⟨fun h => (with_refused ..).trans h, fun _ _ => with_caused _ _ _ _⟩
+  firm_verdict (fun _ => with_caused _ _ _ _) (fun e => by cases e; exact ⟨fun h => (with_refused ..).trans h, fun _ _ => with_caused _ _ _ _⟩)
+    fun _ _ => with_caused _ _ _ _
 
 theorem explained_caused {p item} (at_ : Placed p item) (group order denial) : Caused (Explained p item group order denial) item := by
   unfold Caused Explained WithVerdict
@@ -252,13 +264,31 @@ theorem deferring_firm (p item) : Firm p (Deferring p item) := by
     · exact .refl p
     · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun o _ => ⟨p.outer, rfl, o⟩, id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩
 
-theorem deferring_verdict (p item x) : VerdictOf (Deferring p item) x = VerdictOf p x := by
-  unfold Deferring; split
-  · rfl
-  · split <;> cases x <;> rfl
-
 theorem refuse_firm {p item} (cause : Caused p item) : Firm p (RefuseNow p item) :=
-  (deferring_firm p item).trans (firm_verdict (fun _ => cause) fun _ => ⟨fun _ => rfl, fun _ _ => cause⟩)
+  (deferring_firm p item).trans (firm_verdict (fun _ => cause) (fun _ => ⟨fun _ => rfl, fun _ _ => cause⟩) fun _ _ => cause)
+
+/-- A missing row takes nothing back, and if it refuses the call, a concealed name has given the cause. -/
+theorem missed_firm (p item) : Firm p (MissNow p item) := by
+  have step {q : Pending} (same : VerdictOf q item = VerdictOf p item) : Firm q (WithVerdict q (VerdictOf p item).missed item) := by
+    rw [← same]
+    have because (r : Reasoned q) (yes : (VerdictOf q item).concealed = true) : (VerdictOf q item).missed.first ≠ none := r.veiled item yes
+    refine firm_verdict id (fun e => ⟨fun h => ?_, fun r h => ?_⟩) because <;> subst e
+    · change (q.verdict.refused || q.verdict.concealed) = true; rw [h]; rfl
+    · exact ((Bool.or_eq_true ..).mp h).elim r.refused (because r)
+  unfold MissNow Decided
+  split
+  · exact (deferring_firm p item).trans (step (deferring_verdict ..))
+  · exact step rfl
+
+theorem concealed_firm {p item} (cause : Caused p item) : Firm p (ConcealNow p item) := by
+  have step {q : Pending} (same : VerdictOf q item = VerdictOf p item) : Firm q (WithVerdict q (VerdictOf p item).veiled item) := by
+    refine firm_verdict (fun _ => cause) (fun e => ⟨fun h => ?_, fun _ _ => cause⟩) fun _ _ => cause
+    subst e
+    change (p.verdict.refused || p.verdict.absent) = true; rw [← show q.verdict = p.verdict from same, h]; rfl
+  unfold ConcealNow Decided
+  split
+  · exact (deferring_firm p item).trans (step (deferring_verdict ..))
+  · exact step rfl
 
 theorem refuse_turned {p item} (cause : Caused p item) (at_ : Placed p item) (o : item ≠ none → OuterFirst p) : Turned (RefuseNow p item) item := by
   cases item with
@@ -360,6 +390,10 @@ theorem Adds.explained {m cs} (p item group order denial) : Adds m cs p (Explain
 theorem Adds.denied {m cs p item} (at_ : Placed p item) (o : item ≠ none → OuterFirst p) (group order denial) :
     Adds m cs p (RefuseNow (Explained p item group order denial) item) :=
   .of_firm ((explained_judged ..).trans (refused_judged ..)) (Released.denied at_ o group order denial).1 ((explained_spares ..).trans (refused_spares ..))
+theorem Adds.missed {m cs} (p item) : Adds m cs p (MissNow p item) := .of_firm (decided_judged ..) (missed_firm ..) (decided_spares ..)
+theorem Adds.concealed {m cs p item} (at_ : Placed p item) (group order denial) : Adds m cs p (ConcealNow (Explained p item group order denial) item) :=
+  .of_firm ((explained_judged ..).trans (decided_judged ..)) ((explained_firm ..).trans (concealed_firm (explained_caused at_ group order denial)))
+    ((explained_spares ..).trans (decided_spares ..))
 theorem Adds.trans {m cs} {p q r : Pending} (a : Adds m cs p q) (b : Adds m cs q r) : Adds m cs p r :=
   ⟨⟨by rw [b.judged.same, a.judged.same], b.judged.verdicts.trans a.judged.verdicts, b.judged.statuses.trans a.judged.statuses⟩, a.grown.trans b.grown,
     fun t mt => (b.fresh t mt).elim (a.fresh t) .inr, a.firm.trans b.firm, a.spares.trans b.spares⟩
@@ -384,8 +418,8 @@ theorem appended {P : server.flow.Task → Prop} {ts us : Tasks} {t} (e : us.val
 theorem Firm.queued {p : Pending} {ts : Tasks} (le : p.tasks.val.length ≤ ts.val.length)
     (new : Reasoned p → ∀ t ∈ ts.val, t ∈ p.tasks.val ∨ ∀ n ∈ t.needs.val, Sound p t n) : Firm p {p with tasks := ts} :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, le, fun _ => id, fun _ ⟨o, at_, small⟩ => ⟨o, at_, Nat.le_trans small le⟩, id, fun _ => id,
-    fun h => ⟨h.1, fun t mt n mn => by
-      obtain ⟨place, outer, excuse⟩ := (new h t mt).elim (fun old => h.2 t old n mn) (· n mn)
+    fun h => ⟨h.refused, h.veiled, fun t mt n mn => by
+      obtain ⟨place, outer, excuse⟩ := (new h t mt).elim (fun old => h.needs t old n mn) (· n mn)
       exact ⟨⟨place.verdict, place.status⟩, fun ne => Nat.le_trans (outer ne) le, excuse⟩⟩⟩
 
 theorem Firm.pushed {p : Pending} {ts : Tasks} {t} (e : ts.val = p.tasks.val ++ [t]) (new : ∀ n ∈ t.needs.val, Sound p t n) : Firm p {p with tasks := ts} :=
@@ -434,7 +468,7 @@ theorem read_row {a m cs n need p q} (h : ReadRow a n need p q) (at_ : Placed p 
     change x ∈ needs.val at mx
     rw [add] at mx
     rcases List.mem_append.mp mx with mx | mx
-    · have := old.2 t (List.mem_of_getElem? there) x mx; exact ⟨this.place, this.outer⟩
+    · have := old.needs t (List.mem_of_getElem? there) x mx; exact ⟨this.place, this.outer⟩
     · cases List.mem_singleton.mp mx; exact ⟨first.firm.placed at_, fun ne => first.firm.ordered (o ne)⟩
   · rw [target]
     obtain ⟨t', d', at', w, path⟩ := place.read
@@ -461,7 +495,7 @@ theorem absence {addressed} (h : ExplainsAbsence s a c item i addressed p q) (at
       · rw [ite_eq_left plain]
         have refused := denied at_ o (if addressed then server.verdict.UNDISCLOSED else server.verdict.INDEPENDENT) i d
         exact ⟨.denied at_ o _ _ _, fun _ _ _ => .inr refused.2⟩
-      · rw [ite_eq_right plain]; exact ⟨noted _, fun yes => (plain yes).elim⟩
+      · rw [ite_eq_right plain]; exact ⟨.concealed at_ .., fun yes => (plain yes).elim⟩
   all_goals
     refine ⟨?_, fun plain ps e => by rw [Absent.plain plain, e] at away; cases away⟩
   case Concrete parent =>
@@ -553,7 +587,16 @@ theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : Addres
 /-- **Every check is settled or asked.** -/
 theorem all_asked {out} (h : Scheduled s a m target cs item p out) (at_ : Placed p item) (o : item ≠ none → OuterFirst p) : Adds m cs p out.2 ∧
     (out.1 = .Ok () → ∀ c ∈ cs.val, Settled s a m target cs item p.errors c out.2) := by
-  obtain ⟨place, here, h⟩ := h
+  obtain ⟨place, here, q, marks, h⟩ := h
+  have first : Adds m cs p q := by
+    rcases marks with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact .missed ..
+    · exact .refl _
+  suffices rest : Adds m cs q out.2 ∧ (out.1 = .Ok () → ∀ c ∈ cs.val, Settled s a m target cs item q.errors c out.2) by
+    refine ⟨first.trans rest.1, ?_⟩
+    rw [show q.errors = p.errors by rw [first.judged.same]] at rest; exact rest.2
+  have at_ := first.firm.placed at_
+  have o := fun ne => first.firm.ordered (o ne)
   suffices go : ∀ {n xs p out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs p out → (∀ x ∈ xs, x ∈ cs.val) → Placed p item →
       (item ≠ none → OuterFirst p) → Adds m cs p out.2 ∧ (out.1 = .Ok () → ∀ c ∈ xs, Settled s a m target cs item p.errors c out.2) from
     go h (fun _ => id) at_ o

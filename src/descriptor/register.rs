@@ -1281,8 +1281,16 @@ impl Schema {
         if service_root {
             let resource_type = service_root_type(api_service, resources, stated_type)?;
             Ok((resource_type, String::new(), 0))
-        } else if !target_field.is_empty() {
-            let (resolved, repeated_count) = self.resolve_field_path(input, &target_field)?;
+        } else {
+            let path = if target_field.is_empty() {
+                match default_target(input, resources) {
+                    Some(path) => path,
+                    None => return Err(Error::InvalidMethodShape),
+                }
+            } else {
+                target_field
+            };
+            let (resolved, repeated_count) = self.resolve_field_path(input, &path)?;
             // A repeated field resolves only through `[]`, which names its items.
             if repeated_count > 1 || resolved.field.kind != 9 {
                 return Err(Error::InvalidMethodShape);
@@ -1309,13 +1317,7 @@ impl Schema {
                 }
                 required_plural_type(resources, stated_type)?
             };
-            Ok((resource_type, target_field, repeated_count))
-        } else {
-            let (resource_type, path) = self.default_target(input, stated_type, resources)?;
-            if parent_target && is_parent_reference(self, input, &path)? {
-                return Err(Error::InvalidMethodShape);
-            }
-            Ok((resource_type, path, 0))
+            Ok((resource_type, path, repeated_count))
         }
     }
 
@@ -1443,75 +1445,6 @@ impl Schema {
         })
     }
 
-    fn default_target(
-        &self,
-        input: &Message,
-        stated_type: &String,
-        resources: &[Resource],
-    ) -> Result<(String, String), Error> {
-        if input.named(b"name").is_some() {
-            let field = input.string_field(&String::from("name"))?;
-            let found = self.reference_text(input.file, field, false)?;
-            let resource_type = if stated_type.is_empty() {
-                match found {
-                    Some(v) => v,
-                    None => return Err(Error::InvalidReference),
-                }
-            } else {
-                if let Some(reference) = found {
-                    if reference != *stated_type {
-                        return Err(Error::InvalidReference);
-                    }
-                }
-                required_plural_type(resources, stated_type)?
-            };
-            return Ok((resource_type, String::from("name")));
-        }
-        if input.named(b"parent").is_some() {
-            let field = input.string_field(&String::from("parent"))?;
-            let found = self.reference_text(input.file, field, true)?;
-            let resource_type = if stated_type.is_empty() {
-                match found {
-                    Some(v) => v,
-                    None => return Err(Error::InvalidReference),
-                }
-            } else {
-                if let Some(reference) = found {
-                    if reference != *stated_type {
-                        return Err(Error::InvalidReference);
-                    }
-                }
-                required_plural_type(resources, stated_type)?
-            };
-            return Ok((resource_type, String::from("parent")));
-        }
-        let mut i = 0;
-        while i < input.fields.len() {
-            let field = &input.fields[i];
-            if field.kind == 11
-                && !field.repeated
-                && let Some(name) = &field.type_name
-                && let Some(resource) = resource_for_message(resources, name)
-            {
-                let resource_type = required_plural_type(resources, &resource.resource_type)?;
-                let path = super::qualified(&field.name, &resource.name_field);
-                let (resolved, repeated) = self.resolve_field_path(input, &path)?;
-                if repeated > 0 || resolved.field.kind != 9 || resolved.field.repeated {
-                    return Err(Error::InvalidMethodShape);
-                }
-                return Ok((resource_type, path));
-            }
-            i += 1;
-        }
-        if !stated_type.is_empty() {
-            return Ok((
-                required_plural_type(resources, stated_type)?,
-                String::from("name"),
-            ));
-        }
-        Err(Error::InvalidMethodShape)
-    }
-
     fn resolve_field_path(
         &self,
         input: &Message,
@@ -1579,23 +1512,6 @@ impl Schema {
             return Ok(Some((direct, false)));
         }
         Ok(Some((child, true)))
-    }
-
-    fn reference_text(
-        &self,
-        file: usize,
-        field: &Column,
-        parent: bool,
-    ) -> Result<Option<String>, Error> {
-        match self.reference_info(file, field)? {
-            None => Ok(None),
-            Some((value, is_child)) => {
-                if is_child != parent {
-                    return Err(Error::InvalidReference);
-                }
-                Ok(Some(value))
-            }
-        }
     }
 
     fn reference(
@@ -2146,6 +2062,27 @@ struct ResolvedField {
     /// The message that declares the field.
     message: String,
     file: usize,
+}
+
+/// The field a requirement targets when it names none (§4.2): `name`, then
+/// `parent`, then the name of the first resource the request carries.
+fn default_target(input: &Message, resources: &[Resource]) -> Option<String> {
+    if input.named(b"name").is_some() {
+        return Some(String::from("name"));
+    }
+    if input.named(b"parent").is_some() {
+        return Some(String::from("parent"));
+    }
+    for field in input.fields.iter() {
+        if field.kind == 11
+            && !field.repeated
+            && let Some(name) = &field.type_name
+            && let Some(resource) = resource_for_message(resources, name)
+        {
+            return Some(super::qualified(&field.name, &resource.name_field));
+        }
+    }
+    None
 }
 
 /// A resource message's own name field supplies its type (§4.2).

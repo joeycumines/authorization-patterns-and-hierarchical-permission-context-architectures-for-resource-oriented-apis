@@ -550,7 +550,9 @@ impl Pending {
         let witness = need.witness;
         let denial = need.denial.clone();
         self.explain(item, group, order, &denial);
-        if !witness {
+        if witness {
+            self.conceal(item);
+        } else {
             self.refuse(item);
         }
     }
@@ -676,15 +678,40 @@ impl Pending {
             None => self.verdict.refuse(),
             Some(index) => {
                 self.verdicts[index].refuse();
-                if !self.partial {
-                    // The evidence may have been requested for an outer
-                    // permission too. Finish the outer phase before reporting
-                    // a refusal due to any item sharing this physical row.
-                    self.refuse_after = Some(self.outer);
-                }
-                self.publish(index);
+                self.settle(index);
             }
         }
+    }
+
+    fn mark_absent(&mut self, item: Option<usize>) {
+        match item {
+            None => self.verdict.mark_absent(),
+            Some(index) => {
+                self.verdicts[index].mark_absent();
+                self.settle(index);
+            }
+        }
+    }
+
+    fn conceal(&mut self, item: Option<usize>) {
+        match item {
+            None => self.verdict.conceal(),
+            Some(index) => {
+                self.verdicts[index].conceal();
+                self.settle(index);
+            }
+        }
+    }
+
+    /// The verdict on an item changed, and may refuse it now.
+    fn settle(&mut self, index: usize) {
+        if !self.partial && self.verdicts[index].is_refused() {
+            // The evidence may have been requested for an outer permission
+            // too. Finish the outer phase before reporting a refusal due to
+            // any item sharing this physical row.
+            self.refuse_after = Some(self.outer);
+        }
+        self.publish(index);
     }
 
     /// An atomic batch never names an item.
@@ -711,6 +738,7 @@ impl Pending {
             self.refuse(item);
             return;
         }
+        self.mark_absent(item);
         if let Some(index) = item {
             record_item(&mut self.statuses, index, Status::not_found(&self.domain));
             return;
@@ -1296,6 +1324,9 @@ impl Pending {
         item: Option<usize>,
     ) -> Result<(), Status> {
         let place = addressed_row(target, method, checks);
+        if is_missing(target) || super::has_missing(checks) {
+            self.mark_absent(item);
+        }
         let mut order = 0;
         while order < checks.len() {
             self.consider(server, auth, method, checks, &place, item, order)?;
@@ -1350,12 +1381,14 @@ impl Pending {
         match check.absent() {
             Address::Missing(ranges) => {
                 let disclose = server.may_disclose_zero(auth, check, ranges);
-                let missing = check.hidden.is_none();
-                if !disclose || (missing && !addressed) {
-                    self.explain(item, group, order, &status);
+                self.explain_if(!disclose || !addressed, item, group, order, &status);
+                if disclose {
+                    return;
                 }
-                if !disclose && missing {
+                if check.hidden.is_none() {
                     self.refuse(item);
+                } else {
+                    self.conceal(item);
                 }
             }
             Address::Concrete(parent) if moved(check) => {
@@ -1924,6 +1957,11 @@ impl Pending {
         if self.awaiting_policy() {
             return Ok(());
         }
+        if self.conceals_absence()
+            && let Some(denial) = self.batch_refusal()
+        {
+            return Err(denial.clone());
+        }
         self.validate()
     }
 
@@ -1935,9 +1973,7 @@ impl Pending {
         self.verdict.refusal()
     }
 
-    /// An atomic batch refuses for its items after its outer requirements. If
-    /// one of those is on a name whose target the caller may not see, the
-    /// batch refuses as if that name led nowhere.
+    /// An atomic batch refuses for its items after its outer requirements.
     fn deferred_refusal(&self) -> Option<&Status> {
         let Some(outer) = self.refuse_after else {
             return None;
@@ -1945,7 +1981,13 @@ impl Pending {
         if self.cursor < outer {
             return None;
         }
-        if self.hides_target()
+        self.batch_refusal()
+    }
+
+    /// If an outer requirement is on a name whose target the caller may not
+    /// see, the batch refuses as if that name led nowhere.
+    fn batch_refusal(&self) -> Option<&Status> {
+        if self.verdict.is_concealed()
             && let Some(denial) = self.verdict.cause()
         {
             return Some(denial);
@@ -1953,11 +1995,19 @@ impl Pending {
         self.batch_denial.as_ref()
     }
 
-    fn hides_target(&self) -> bool {
-        match &self.plan {
-            Some(plan) => super::has_hidden(&plan.operation),
-            None => false,
+    /// Whether one request of an atomic batch lacks its row while another uses
+    /// a concealed name. The batch has one answer for them all.
+    fn conceals_absence(&self) -> bool {
+        if self.partial {
+            return false;
         }
+        let mut absent = self.verdict.is_absent();
+        let mut concealed = self.verdict.is_concealed();
+        for verdict in self.verdicts.iter() {
+            absent = absent || verdict.is_absent();
+            concealed = concealed || verdict.is_concealed();
+        }
+        absent && concealed
     }
 
     fn validate(&self) -> Result<(), Status> {

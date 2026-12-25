@@ -8,7 +8,7 @@ import AuthzProof.ComputationAudit
     values and Empty each have their own JSON form. A create is bound from
     JSON text, and what it writes is read back. A wrapped default and an empty container are
     empty messages, which write nothing (§4.5). A null field is absent, except
-    in a Value, where null is a value. -/
+    in a Value, where null is a value. The binary form of a Value or an Any fills the same fields. -/
 open Aeneas.Bounded authz
 set_option Elab.async false
 set_option maxRecDepth 200000
@@ -42,12 +42,17 @@ def written (widgets : List (Slice Std.U8)) : Result (Option (List (core.result.
 kernel_reduction special_forms : written [
   b%"{\"archived\":true,\"total\":\"-9223372036854775808\",\"small\":4294967295,\"ratio\":\"NaN\",\"note\":\"n\",\"blob\":\"-_8\",\"ttl\":\"-1.5s\",\"seen\":\"1972-01-01T10:00:20.021Z\",\"watched\":\"ownerName,parent.id\",\"labels\":{\"k\":[null,1,{}]},\"anything\":true,\"rows\":[null],\"marker\":{}}",
   b%"{\"archived\":false,\"total\":\"0\",\"small\":0,\"ratio\":0,\"note\":\"\",\"blob\":\"\",\"ttl\":\"0s\",\"seen\":\"1970-01-01T00:00:00Z\",\"watched\":\"\",\"labels\":{},\"anything\":[],\"rows\":[],\"marker\":{}}",
-  b%"{\"archived\":null,\"total\":null,\"small\":null,\"ratio\":null,\"note\":null,\"blob\":null,\"ttl\":null,\"seen\":null,\"watched\":null,\"labels\":null,\"anything\":null,\"rows\":null,\"marker\":null}"] =
+  b%"{\"archived\":null,\"total\":null,\"small\":null,\"ratio\":null,\"note\":null,\"blob\":null,\"ttl\":null,\"seen\":null,\"watched\":null,\"labels\":null,\"anything\":null,\"rows\":null,\"marker\":null}",
+  b%"{\"anything\":[null],\"extra\":{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"1s\"}}",
+  b%"{\"anything\":{\"k\":[]},\"extra\":{\"@type\":\"type.googleapis.com/google.protobuf.Empty\"}}",b%"{\"anything\":{}}"] =
   .ok (some [
     .Ok [[t%"archived.value",t%"total.value",t%"small.value",t%"ratio.value",t%"note.value",t%"blob.value",
       t%"ttl.seconds",t%"ttl.nanos",t%"seen.seconds",t%"seen.nanos",t%"watched.paths",t%"labels.fields",t%"anything.bool_value",t%"rows.values"]],
     .Ok [[t%"anything.list_value"]],
-    .Ok [[t%"anything.null_value"]]])
+    .Ok [[t%"anything.null_value"]],
+    .Ok [[t%"anything.list_value.values",t%"extra.type_url",t%"extra.value"]],
+    .Ok [[t%"anything.struct_value.fields",t%"extra.type_url"]],
+    .Ok [[t%"anything.struct_value"]]])
 
 /-- The permissions that creating each widget needs. -/
 def needs (calls : List (request.Encoding × Slice Std.U8)) : Result (Option (List (Option (List Str)))) := do

@@ -92,6 +92,8 @@ theorem Judged.steady {p q : Pending} (h : Judged p q) : Steady p q := by
 theorem Loses.steady {p item addressed q} (h : Loses p item addressed q) : Steady p q := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
   · exact (refused_judged ..).steady
+  refine .trans (decided_judged ..).steady (?_ : Steady (MissNow p item) q)
+  generalize MissNow p item = r at h
   cases item <;> rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩
 
 private theorem need_steady {row absent n p q} (h : ObservesNeed row absent n p q) : Steady p q := by

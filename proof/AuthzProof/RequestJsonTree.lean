@@ -33,16 +33,24 @@ theorem plain_back {rows : alloc.vec.Vec request.Row} (once : Once rows.val) {i 
     (le : ∀ x, inRow s x ≤ inRow m.1 x + refers v x) (plain : Plain v) : Once (m.2 s).val :=
   (keep_back once h fun x => by have := le x; rw [plain x] at this; exact this).1
 
+/-- A row that points at no other, linked to its parent. -/
+theorem held_row {rows : alloc.vec.Vec request.Row} (once : Once rows.val) {r : request.Row}
+    (none : ∀ x, inRow r x = 0) {grown : alloc.vec.Vec request.Row} (g : grown.val = rows.val ++ [r])
+    {i : Nat} {m : request.Row × (request.Row → alloc.vec.Vec request.Row)}
+    (h : grown.val[i]? = some m.1 ∧ ∀ y, (m.2 y).val = grown.val.set i y)
+    {s : request.Row} {c : Std.Usize} (new : c = rows.len)
+    (le : ∀ x, inRow s x ≤ inRow m.1 x + refers (.Message c) x) : Once (m.2 s).val := by
+  subst new
+  have ⟨o, f, _⟩ := add_back once none g
+  exact (refer_back o f h le).1
+
 /-- A child row, linked to its parent. -/
 theorem child_row {rows : alloc.vec.Vec request.Row} (once : Once rows.val) {r : request.Row}
     (none : r.fields.val = []) {grown : alloc.vec.Vec request.Row} (g : grown.val = rows.val ++ [r])
     {i : Nat} {m : request.Row × (request.Row → alloc.vec.Vec request.Row)}
     (h : grown.val[i]? = some m.1 ∧ ∀ y, (m.2 y).val = grown.val.set i y)
     {s : request.Row} {c : Std.Usize} (new : c = rows.len)
-    (le : ∀ x, inRow s x ≤ inRow m.1 x + refers (.Message c) x) : Once (m.2 s).val := by
-  subst new
-  have ⟨o, f, _⟩ := make_back once none g
-  exact (refer_back o f h le).1
+    (le : ∀ x, inRow s x ≤ inRow m.1 x + refers (.Message c) x) : Once (m.2 s).val := held_row once (inRow_empty none) g h new le
 
 set_option maxHeartbeats 0 in
 @[local spec] theorem object_fields_spec (s m d) (rows : alloc.vec.Vec request.Row) (w i r es)
@@ -91,6 +99,11 @@ set_option maxHeartbeats 0 in
       returned <;> grind)
     (iter, vs) plain
 
+@[local spec] theorem container_row_spec (n p) :
+    ⦃⌜True⌝⦄ request.json.container_row n p ⦃⇓? o => ⌜∀ x, inRow o x = 0⌝⦄ := by
+  unfold request.json.container_row request.json.push_container_field
+  returned <;> grind [Plain]
+
 set_option maxHeartbeats 4000000 in
 @[local spec] theorem task_spec (s m d) (rows : alloc.vec.Vec request.Row) (w t)
     (once : Once rows.val) : ⦃⌜True⌝⦄ request.json.decode_task s m d rows w t
@@ -102,6 +115,16 @@ set_option maxHeartbeats 4000000 in
   returned
   all_goals first
     | assumption
+    | (apply held_row once
+       case h => with_reducible assumption
+       case g => with_reducible assumption
+       case none => with_reducible assumption
+       case new => rfl
+       case le => apply_assumption; simp [*])
+    | (apply plain_back once
+       case h => with_reducible assumption
+       case plain => exact plain_word _
+       case le => apply_assumption; simp [*])
     | grind [Plain]
 
 /-- **Invariant.** Every message the JSON decoder accepts is a tree. -/

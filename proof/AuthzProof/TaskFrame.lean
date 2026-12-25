@@ -63,7 +63,7 @@ theorem ExplainsAbsence.checks_only {s a c item i addressed p q} (h : ExplainsAb
     · exact either_checks_only (explained_judged ..) old
     · split
       · exact ((explained_judged ..).trans (refused_judged ..)).checks_only old
-      · exact (explained_judged ..).checks_only old
+      · exact ((explained_judged ..).trans (decided_judged ..)).checks_only old
   all_goals exact h ▸ old
 
 theorem ObligationFor.checks_only {s a m c item i cs place p out} (h : ObligationFor s a m c item i cs place p out)
@@ -96,7 +96,11 @@ theorem ScheduleOne.checks_only {s a m c item i cs place p out} (h : ScheduleOne
 
 theorem Scheduled.checks_only {s a m target cs item p out} (done : Scheduled s a m target cs item p out)
     (old : ChecksOnly p.tasks) : ChecksOnly out.2.tasks := by
-  obtain ⟨place,_,done⟩ := done
+  obtain ⟨place,_,q,marks,done⟩ := done
+  have old : ChecksOnly q.tasks := by
+    rcases marks with ⟨_,rfl⟩ | ⟨_,rfl⟩
+    · exact (decided_judged ..).checks_only old
+    · exact old
   suffices aux : ∀ {n xs p out}, Walk (fun i c => ScheduleOne s a m c item i cs place) n xs p out →
       ChecksOnly p.tasks → ChecksOnly out.2.tasks from aux done old
   intro n xs p out h

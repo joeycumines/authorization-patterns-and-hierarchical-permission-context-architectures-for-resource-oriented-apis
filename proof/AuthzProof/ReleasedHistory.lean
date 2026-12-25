@@ -74,12 +74,19 @@ theorem Later.alerted (p : Pending) (alerts) : Later p {p with alerts := alerts}
 theorem Later.explained (p item group order denial) : Later p (Explained p item group order denial) := .of_firm (explained_firm ..) (explained_spares ..) (explained_judged ..)
 theorem Later.refuse {p item} (cause : Caused p item) : Later p (RefuseNow p item) := .of_firm (refuse_firm cause) (refused_spares ..) (refused_judged ..)
 
+theorem Later.missed (p item) : Later p (MissNow p item) := .of_firm (missed_firm ..) (decided_spares ..) (decided_judged ..)
+theorem Later.concealed {p item} (cause : Caused p item) : Later p (ConcealNow p item) := .of_firm (concealed_firm cause) (decided_spares ..) (decided_judged ..)
+
 /-! ## One piece of evidence -/
 
 /-- What a step that did not find a row leaves: the request it was for has failed, or the call reports the absence, or a delete may find nothing. -/
 def Lost (p q : Pending) (item : Option Std.Usize) (addressed : Bool) : Prop :=
   (∃ i, item = some i ∧ Failed q i.val) ∨
     item = none ∧ (q.missing = true ∨ addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧ (NoDestination p.tasks → Harmless q))
+
+theorem Lost.from {p r q item own} (h : Lost r q item own) (l : Later p r) : Lost p q item own :=
+  h.imp_right (.imp_right (.imp_right fun ⟨own, del, allow, quiet⟩ =>
+    ⟨own, l.kind.symm.trans del, l.allow.symm.trans allow, fun no => quiet (by rw [l.tasks]; exact no)⟩))
 
 /-- What an item says about the row it did not find. -/
 theorem absent_failed {p : Pending} {i : Std.Usize} {q} (h : AbsentItem p i q) (lt : i.val < p.statuses.val.length) : Later p q ∧ Failed q i.val := by
@@ -95,21 +102,21 @@ theorem lost {p item addressed q} (h : Loses p item addressed q) (at_ : Placed p
   rcases h with ⟨⟨_, c, first, _⟩, rfl⟩ | ⟨_, h⟩
   · have cause : Caused p item := by unfold Caused; rw [first]; nofun
     exact ⟨.refuse cause, .inl (refuse_turned cause at_ o)⟩
+  have first : Later p (MissNow p item) := .missed ..
+  suffices rest : Later (MissNow p item) q ∧ Lost (MissNow p item) q item addressed from ⟨first.trans rest.1, .inr (rest.2.from first)⟩
+  replace at_ := first.placed at_
+  generalize MissNow p item = p at h at_
   cases item with
-  | some i => have := absent_failed h (at_.status i rfl); exact ⟨this.1, .inr (.inl ⟨i, rfl, this.2⟩)⟩
+  | some i => have := absent_failed h (at_.status i rfl); exact ⟨this.1, .inl ⟨i, rfl, this.2⟩⟩
   | none =>
     rcases h with ⟨⟨own, delete, allow, one⟩, rfl⟩ | ⟨_, rfl⟩
-    · refine ⟨.effect _ _ _ fun _ => .inl rfl, .inr (.inr ⟨rfl, .inr ⟨own, delete, allow, fun _ e me => ?_⟩⟩)⟩
+    · refine ⟨.effect _ _ _ fun _ => .inl rfl, .inr ⟨rfl, .inr ⟨own, delete, allow, fun _ e me => ?_⟩⟩⟩
       change e ∈ (p.effects.set FirstSlot _).val at me
       rw [Slice.set_val] at me
       obtain ⟨x, only⟩ := List.length_eq_one_iff.mp one
       rw [only] at me
       exact .inl (List.mem_singleton.mp me)
-    · exact ⟨.absent p, .inr (.inr ⟨rfl, .inl rfl⟩)⟩
-
-theorem Lost.from {p r q item own} (h : Lost r q item own) (l : Later p r) : Lost p q item own :=
-  h.imp_right (.imp_right (.imp_right fun ⟨own, del, allow, quiet⟩ =>
-    ⟨own, l.kind.symm.trans del, l.allow.symm.trans allow, fun no => quiet (by rw [l.tasks]; exact no)⟩))
+    · exact ⟨.absent p, .inr ⟨rfl, .inl rfl⟩⟩
 
 /-- A requirement whose row was seen passed, or its call or request is refused, or the row was lost and the caller may know that. -/
 theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : Placed p n.item) (o : n.item ≠ none → OuterFirst p) :
@@ -128,7 +135,7 @@ theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : 
     exact ⟨first.trans later, .inr (.inr (ends.imp_right fun lost => ⟨gone, tell, lost.from first⟩))⟩
   · unfold Denies
     split
-    · exact ⟨noted, .inl ‹_›⟩
+    · exact ⟨noted.trans (.concealed (explained_caused at_ _ _ _)), .inl ‹_›⟩
     · have := Released.denied at_ o n.group n.order n.denial
       exact ⟨noted.trans (.refuse (explained_caused at_ _ _ _)), .inr (.inr (.inl this.2))⟩
 
@@ -263,7 +270,7 @@ theorem applied {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p.task
   cases work : t.work <;> cases e <;> simp only [work] at h
   case Read.Row d row =>
     rcases h with ⟨_, r, h, eq⟩ | ⟨_, h⟩
-    · cases eq; exact (row_seen h (reasoned.2 t here)).1
+    · cases eq; exact (row_seen h (reasoned.needs t here)).1
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
     rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩ <;> cases h; exact .refl p
@@ -271,7 +278,7 @@ theorem applied {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p.task
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · cases needs : t.needs.val with
       | nil => unfold ResolvesMatches at h; rw [needs] at h; cases h
-      | cons n ns => exact (searched h needs work (reasoned.2 t here n (by rw [needs]; exact List.mem_cons_self))).1
+      | cons n ns => exact (searched h needs work (reasoned.needs t here n (by rw [needs]; exact List.mem_cons_self))).1
     · cases h
   case FilterParents.Parents =>
     rcases h with ⟨_, h⟩ | ⟨_, h⟩

@@ -113,30 +113,65 @@ private theorem first_status (v : Slice (Option server.Status)) :
 def FinalRefusal (p : Pending) (s : server.Status) : Prop :=
   p.tasks.val.length ≤ p.cursor.val ∧ p.verdict.said = some s
 
-/-- One of the operation's own names leads to what the caller may not see. -/
-def Hides (p : Pending) : Prop := ∃ plan, p.plan = some plan ∧ HasHidden plan.operation.val
-
-/-- **What an atomic batch is refused with** for the sake of its items. Where a name leads to what the caller may not see, it is refused as if that
-    name led nowhere. The cause of that refusal is known by then. -/
+/-- **What an atomic batch is refused with** for the sake of its items. If an outer check is on a name whose target the caller may not see, the batch
+    is refused as if that name led nowhere, with the cause that such a check has by then. -/
 def BatchRefusal (p : Pending) (s : server.Status) : Prop :=
-  Pick (Hides p ∧ p.verdict.reason ≠ none) (fun o => p.verdict.reason = o) (fun o => p.batch_denial = o) (some s)
+  Pick (p.verdict.concealed = true ∧ p.verdict.reason ≠ none) (fun o => p.verdict.reason = o) (fun o => p.batch_denial = o) (some s)
 
 /-- An atomic batch refuses once the operation's own checks are done. -/
 def DeferredRefusal (p : Pending) (s : server.Status) : Prop :=
   ∃ outer, p.refuse_after = some outer ∧ outer.val ≤ p.cursor.val ∧ BatchRefusal p s
 
 theorem BatchRefusal.some {p : Pending} (batch : p.batch_denial ≠ none) : ∃ s, BatchRefusal p s := by
-  by_cases h : Hides p ∧ p.verdict.reason ≠ none
+  by_cases h : p.verdict.concealed = true ∧ p.verdict.reason ≠ none
   · obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp h.2
     exact ⟨s, .inl ⟨h, at_⟩⟩
   · obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp batch
     exact ⟨s, .inr ⟨h, at_⟩⟩
 
-private theorem hides_target (p : Pending) : Tests (Pending.hides_target p) (Hides p) := by
-  unfold Pending.hides_target Hides
-  cases p.plan with
-  | none => exact ⟨false, rfl, by simp⟩
-  | some plan => simpa using has_hidden plan.operation
+private theorem batch_refusal (p : Pending) : ∃ o, Pending.batch_refusal p = .ok o ∧ ∀ s, o = some s ↔ BatchRefusal p s := by
+  unfold Pending.batch_refusal BatchRefusal
+  by_cases h : p.verdict.concealed = true ∧ p.verdict.reason ≠ none
+  · refine ⟨p.verdict.reason, ?_, by simp only [pick_true h]; simp⟩
+    obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp h.2
+    simp [verdict_is_concealed, h.1, verdict_cause, at_]
+  · refine ⟨p.batch_denial, ?_, by simp only [pick_false h]; simp⟩
+    cases veiled : p.verdict.concealed
+    · simp [verdict_is_concealed, veiled, core.option.Option.as_ref]
+    · have none_ : p.verdict.reason = none := Classical.byContradiction fun ne => h ⟨veiled, ne⟩
+      simp [verdict_is_concealed, veiled, verdict_cause, none_, core.option.Option.as_ref]
+
+/-- An atomic batch has one answer for all its requests. Where one lacks its row and another uses a name whose target the caller may not see, that
+    answer must not be about the missing row: a name that leads nowhere would have refused the batch. -/
+def Conceals (p : Pending) : Prop :=
+  p.partial = false ∧ (p.verdict.absent = true ∨ ∃ v ∈ p.verdicts.val, v.absent = true) ∧
+    (p.verdict.concealed = true ∨ ∃ v ∈ p.verdicts.val, v.concealed = true)
+
+private theorem conceals_absence (p : Pending) : Tests (Pending.conceals_absence p) (Conceals p) := by
+  have walk : ∀ (vs : List server.verdict.Verdict) (absent concealed : Bool),
+      iterate (fun t : core.slice.iter.Iter server.verdict.Verdict × Bool × Bool => Pending.conceals_absence_loop.body t.1 t.2.1 t.2.2)
+        (vs.length + 1) (⟨vs⟩, absent, concealed) =
+      .ok (absent || vs.any (·.absent), concealed || vs.any (·.concealed)) := by
+    intro vs
+    induction vs with
+    | nil => intro absent concealed; rw [SchemaRules.iterate_done (y := (absent, concealed)) rfl]; simp
+    | cons v vs ih =>
+      intro absent concealed
+      rw [List.length_cons, SchemaRules.iterate_step (x' := (⟨vs⟩, absent || v.absent, concealed || v.concealed)) (by
+        cases absent <;> cases concealed <;> rfl), ih]
+      simp [Bool.or_assoc]
+  have seen : ∀ (b : Bool) (f : server.verdict.Verdict → Bool), (b || p.verdicts.val.any f) = true ↔ b = true ∨ ∃ v ∈ p.verdicts.val, f v = true := by simp
+  unfold Pending.conceals_absence Conceals
+  cases whole : p.partial with
+  | true => exact ⟨false, by simp, by simp⟩
+  | false =>
+    refine ⟨(p.verdict.absent || p.verdicts.val.any (·.absent)) && (p.verdict.concealed || p.verdicts.val.any (·.concealed)), ?_, ?_⟩
+    · have found : Pending.conceals_absence_loop ⟨p.verdicts.val⟩ p.verdict.absent p.verdict.concealed =
+          .ok (p.verdict.absent || p.verdicts.val.any (·.absent), p.verdict.concealed || p.verdicts.val.any (·.concealed)) :=
+        walk p.verdicts.val _ _
+      simp only [Bool.false_eq_true, ite_false, verdict_is_absent, verdict_is_concealed, Vec.deref_eq, core.slice.Slice.iter, bind_ok, found]
+      cases p.verdict.absent || p.verdicts.val.any (·.absent) <;> rfl
+    · rw [Bool.and_eq_true, seen, seen]; simp
 
 def AllFailedStatus (p : Pending) (s : server.Status) : Prop :=
   ∃ entries, s = ⟨.AllFailed p.all_failed entries, p.domain, Vec.new _⟩ ∧
@@ -167,7 +202,8 @@ def Validates (p : Pending) : PreflightReply → Prop :=
 def Preflights (p : Pending) : PreflightReply → Prop :=
   Pick (∃ s, FinalRefusal p s) (fun r => ∃ s, FinalRefusal p s ∧ r = .Err s)
     (Pick (∃ s, DeferredRefusal p s) (fun r => ∃ s, DeferredRefusal p s ∧ r = .Err s)
-      (Pick (AwaitingPolicy p) (· = .Ok ()) (Validates p)))
+      (Pick (AwaitingPolicy p) (· = .Ok ())
+        (Pick (Conceals p ∧ ∃ s, BatchRefusal p s) (fun r => ∃ s, BatchRefusal p s ∧ r = .Err s) (Validates p))))
 
 private theorem final_refusal (p : Pending) :
     ∃ o, Pending.final_refusal p = .ok o ∧ ∀ s, o = some s ↔ FinalRefusal p s := by
@@ -187,17 +223,8 @@ private theorem deferred_refusal (p : Pending) :
     by_cases lt : p.cursor < outer
     · exact ⟨none, by simp [lt], by simpa using fun s h => absurd (show p.cursor.val < outer.val from lt) (Nat.not_lt.mpr h)⟩
     · have there : outer.val ≤ p.cursor.val := Nat.le_of_not_gt lt
-      obtain ⟨b, hides, means⟩ := hides_target p
-      unfold BatchRefusal
-      by_cases h : Hides p ∧ p.verdict.reason ≠ none
-      · refine ⟨p.verdict.reason, ?_, by simp only [pick_true h]; simp [there]⟩
-        obtain ⟨s, at_⟩ := Option.ne_none_iff_exists'.mp h.2
-        simp [lt, hides, means.mpr h.1, verdict_cause, at_]
-      · refine ⟨p.batch_denial, ?_, by simp only [pick_false h]; simp [there]⟩
-        cases b
-        · simp [lt, hides, core.option.Option.as_ref]
-        · have none_ : p.verdict.reason = none := Classical.byContradiction fun ne => h ⟨means.mp rfl, ne⟩
-          simp [lt, hides, verdict_cause, none_, core.option.Option.as_ref]
+      obtain ⟨o, run, means⟩ := batch_refusal p
+      exact ⟨o, by simp [lt, run], by simpa [there] using means⟩
 
 private theorem validate (p : Pending) : Gives Eq (Pending.validate p) (Validates p) := by
   have invalid := (Handler.constructors p.domain).1
@@ -231,8 +258,17 @@ theorem preflight (p : Pending) : Gives Eq (Pending.preflight p) (Preflights p) 
   obtain ⟨o, first, isFirst⟩ := final_refusal p
   obtain ⟨o', next, isNext⟩ := deferred_refusal p
   obtain ⟨b, await, awaiting⟩ := awaiting_policy p
+  obtain ⟨c, conceals, veiled⟩ := conceals_absence p
+  obtain ⟨o'', last, isLast⟩ := batch_refusal p
   unfold Pending.preflight Preflights
-  simp only [first, next, await, bind_ok]
-  exact choose isFirst (fun _ => choose isNext (fun _ => pick_iff awaiting (fun _ => ret rfl) (fun _ => validate p)))
+  simp only [first, next, await, conceals, last, bind_ok]
+  refine choose isFirst (fun _ => choose isNext (fun _ => pick_iff awaiting (fun _ => ret rfl) (fun _ => ?_)))
+  cases c with
+  | false =>
+    have no : ¬ (Conceals p ∧ ∃ s, BatchRefusal p s) := fun h => Bool.noConfusion (veiled.mpr h.1)
+    rw [pick_false no]; exact validate p
+  | true =>
+    simp only [veiled.mp rfl, true_and]
+    exact choose isLast fun _ => validate p
 
 end AuthzProof.Enforcement

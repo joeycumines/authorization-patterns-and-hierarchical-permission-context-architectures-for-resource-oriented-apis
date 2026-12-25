@@ -891,6 +891,16 @@ fn push_container_field(row: &mut Row, name: &str, populated: bool) {
     push_synthetic_field(row, name, values, populated);
 }
 
+/// The row of a list or a struct that a dynamic value holds.
+fn container_row(name: &str, populated: bool) -> Row {
+    let mut row = Row {
+        fields: Vec::new(),
+        unknown: false,
+    };
+    push_container_field(&mut row, name, populated);
+    row
+}
+
 enum Wkt {
     Timestamp,
     Duration,
@@ -1010,6 +1020,12 @@ fn decode_task(
             let mut tv = Vec::new();
             tv.push(Value::Bytes(url.as_bytes().to_vec()));
             push_synthetic_field(&mut rows[task.row_idx], "type_url", tv, true);
+            // The contents are not read, so they count as written.
+            if entries.len() > 1 {
+                let mut cv = Vec::new();
+                cv.push(Value::Word(1));
+                push_synthetic_field(&mut rows[task.row_idx], "value", cv, true);
+            }
             Ok(())
         }
         Wkt::Value => {
@@ -1020,7 +1036,17 @@ fn decode_task(
             }
             let arm = value_arm_name(node);
             let mut v = Vec::new();
-            v.push(Value::Word(1));
+            match node {
+                JVal::Array(items) => {
+                    v.push(Value::Message(rows.len()));
+                    rows.push(container_row("values", !items.is_empty()));
+                }
+                JVal::Object(entries) => {
+                    v.push(Value::Message(rows.len()));
+                    rows.push(container_row("fields", !entries.is_empty()));
+                }
+                _ => v.push(Value::Word(1)),
+            }
             push_synthetic_text_field(&mut rows[task.row_idx], arm, v, true);
             Ok(())
         }

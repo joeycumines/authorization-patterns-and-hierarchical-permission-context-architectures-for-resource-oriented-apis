@@ -36,6 +36,15 @@ inductive ValueArm : json.Value → Str → Prop
   | struct (entries) :
       ValueArm (.Object entries) (Str.ofBytes [115, 116, 114, 117, 99, 116, 95, 118, 97, 108, 117, 101])
 
+/-- The field in which a list or a struct keeps its members, and whether it has any. -/
+inductive Holds : json.Value → Str → Bool → Prop
+  | list (items : alloc.vec.Vec Std.Usize) : Holds (.Array items) (Str.ofBytes [118, 97, 108, 117, 101, 115]) (decide (items.val ≠ []))
+  | struct (entries : alloc.vec.Vec (Str × Std.Usize)) :
+      Holds (.Object entries) (Str.ofBytes [102, 105, 101, 108, 100, 115]) (decide (entries.val ≠ []))
+
+theorem Holds.unique {v a b n m} (h : Holds v a n) (h' : Holds v b m) : a = b ∧ n = m := by
+  cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
+
 theorem value_arm_iff (v : json.Value) (name : Str) :
     request.json.value_arm_name v = .ok name ↔ ValueArm v name := by
   constructor

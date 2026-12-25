@@ -29,23 +29,15 @@ def ExplicitPath (s : Schema) (input : Message) (path stated : Str) (parent : Bo
   Then (ReferenceInfo s field.file field.field) fun ann o =>
     ∃ ref, Referent rs field ann ref ∧ Supplied rs stated path parent n ref o
 
-/-- A default target is subject to the same rule as a stated one: with
-    `parent_target` it is a resource's own name, not a parent already. -/
-def DefaultPath (s : Schema) (input : Message) (stated : Str) (parent : Bool)
-    (rs : Vec Resource) : Ans ReqAddress → Prop :=
-  Then (DefaultTarget s input stated rs) fun (id,target) =>
-  let answer := Ok (id,target,⟨0,by decide⟩)
-  Pick (parent = true)
-    (Then (IsParent s input target) fun direct => Pick (direct = true) (Refuse .InvalidMethodShape) answer)
-    answer
-
+/-- A default target follows the same rules as a stated one. -/
 def RequirementTarget (s : Schema) (input : Message) (root : Bool) (path stated : Str)
     (parent : Bool) (rs : Vec Resource) (api : Option Str) : Ans ReqAddress → Prop :=
   Pick (root = true)
     (Then (AtService api rs stated) fun id => Ok (id,Str.ofBytes [],⟨0,by decide⟩))
-    (Pick (path.bytes.val = [])
-      (DefaultPath s input stated parent rs)
-      (ExplicitPath s input path stated parent rs))
+    (fun o => ∃ target, Pick (path.bytes.val = []) (DefaultTarget input rs) (· = some path) target ∧
+      match target with
+      | none => Refuse .InvalidMethodShape o
+      | some path => ExplicitPath s input path stated parent rs o)
 
 private theorem referent_gives (rs : Vec Resource) (f : ResolvedField) (ann : RefInfo) :
     Gives Eq (match ann with
@@ -55,22 +47,9 @@ private theorem referent_gives (rs : Vec Resource) (f : ResolvedField) (ann : Re
   · exact own_name_gives rs f
   · exact ret rfl
 
-set_option maxHeartbeats 1200000 in
-theorem target_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m ∈ s.messages.val)
-    (root : Bool) (path stated : Str) (parent : Bool) {rs} (sizes : SizedList rs) {api} (room : ApiRoom api) :
-    Gives Eq (descriptor.register.Schema.resolve_requirement_target s m root path stated parent rs api)
-      (RequirementTarget s m root path stated parent rs api) := by
-  have := inputs.linked.indexed
-  unfold descriptor.register.Schema.resolve_requirement_target RequirementTarget
-  refine pick (fun _ => ?_) (fun _ => ?_)
-  · exact tries (at_service room rs stated) (fun _ _ => ret rfl) (by passes)
-  refine known (textIsEmpty path) (pick_known (fun _ => ?_) (fun _ => ?_))
-  · exact tries (default_gives inputs.linked inputs.names mem stated sizes)
-      (fun p _ => by
-        obtain ⟨id,target⟩ := p
-        refine pick (fun _ => ?_) (fun _ => ret rfl)
-        exact tries (parent_gives inputs.linked m target)
-          (fun _ _ => pick (fun _ => ret rfl) (fun _ => ret rfl)) (by passes)) (by passes)
+set_option hygiene false in
+/-- One script for both branches: the generated code of a default path is that of a stated one. -/
+macro "explicit_path" : tactic => `(tactic| (
   refine tries (resolve_path_gives s m path) (fun pair read => ?_) (by passes)
   obtain ⟨field,n⟩ := pair
   refine pick_iff (Iff.rfl : n > (⟨1,by decide⟩ : Std.Usize) ↔ n.val > 1)
@@ -92,7 +71,29 @@ theorem target_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m ∈ s.m
     first
     | exact tries (required_type rs stated) (fun _ _ => ret rfl) (by passes)
     | exact known (ne_default _ _) (pick_known (fun _ => ret rfl) (fun _ =>
-        tries (required_type rs stated) (fun _ _ => ret rfl) (by passes)))
+        tries (required_type rs stated) (fun _ _ => ret rfl) (by passes)))))
+
+set_option maxHeartbeats 2400000 in
+theorem target_gives {s : Schema} (inputs : MethodInputs s) {m} (mem : m ∈ s.messages.val)
+    (root : Bool) (path stated : Str) (parent : Bool) {rs} (sizes : SizedList rs) {api} (room : ApiRoom api) :
+    Gives Eq (descriptor.register.Schema.resolve_requirement_target s m root path stated parent rs api)
+      (RequirementTarget s m root path stated parent rs api) := by
+  have := inputs.linked.indexed
+  unfold descriptor.register.Schema.resolve_requirement_target RequirementTarget
+  refine pick (fun _ => ?_) (fun _ => ?_)
+  · exact tries (at_service room rs stated) (fun _ _ => ret rfl) (by passes)
+  refine known (textIsEmpty path) ?_
+  by_cases empty : path.bytes.val = []
+  · rw [ite_eq_left (by simpa using empty)]
+    conv => arg 3; ext; simp only [pick_true empty]
+    refine bind_fact (default_gives inputs.names mem sizes) (fun target _ => ?_)
+    cases target with
+    | none => exact ret rfl
+    | some path => dsimp (config := { zeta := false, zetaHave := false }) only; unfold ExplicitPath; explicit_path
+  · rw [ite_eq_right (by simpa using empty)]
+    conv => arg 3; ext; simp only [pick_false empty, exists_eq_left]
+    unfold ExplicitPath
+    explicit_path
 
 #print axioms target_gives
 end AuthzProof.SchemaRules

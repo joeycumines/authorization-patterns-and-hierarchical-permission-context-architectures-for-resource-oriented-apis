@@ -26,12 +26,12 @@ theorem granted_within {c} {cs : List request.Check} {P : request.Check → Prop
 theorem policy_answered {domain id work denial E ready rest} (kind : work = .HandlerPolicy id ∨ work = .DeploymentPolicy id)
     (consumed : Consume Resumes E (.Ok (PolicyWork a domain work denial)) (.Ok (.Ready ready)) rest) : ∃ used, E = used ++ rest ∧ Evidence.Policy id a.revision true ∈ used := by
   obtain ⟨used, split, consumed⟩ := history_used consumed
-  obtain ⟨f, _, final, all⟩ := through consumed ⟨nofun, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
+  obtain ⟨f, _, final, all⟩ := through consumed ⟨nofun, fun item yes => by cases item <;> exact Bool.noConfusion yes, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
   refine ⟨used, split, ?_⟩
   rcases all 0 _ (Nat.zero_le 0) rfl with ⟨q, before, after, skip⟩ | ⟨e, me, q, q', before, _, h⟩
   · by_cases no : q.verdict.refused = true
-    · have reasoned := before.sound ⟨nofun, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
-      exact (final.granted ⟨after.refused no, after.caused none (reasoned.1 no)⟩).elim
+    · have reasoned := before.sound ⟨nofun, fun item yes => by cases item <;> exact Bool.noConfusion yes, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
+      exact (final.granted ⟨after.refused no, after.caused none (reasoned.refused no)⟩).elim
     · unfold Skippable at skip
       rw [ite_eq_right no] at skip
       rcases kind with rfl | rfl <;> exact (skip.1 rfl).elim

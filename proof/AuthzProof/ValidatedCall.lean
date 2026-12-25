@@ -19,14 +19,16 @@ variable {s : server.Server} {a : server.Authority} {m : descriptor.Method} {pla
 
 /-- Nothing has been found so far, and nothing is held back. -/
 def Unmarked (p : Pending) : Prop :=
-  p.verdict.said = none ∧ p.refuse_after = none ∧ p.missing = false ∧ p.partial = false ∧ p.invalid = false ∧ p.statuses.val = []
+  p.verdict = NoVerdict ∧ p.verdicts.val = [] ∧ p.refuse_after = none ∧ p.missing = false ∧ p.partial = false ∧ p.invalid = false ∧ p.statuses.val = []
 
 theorem Unmarked.passes {p : Pending} (u : Unmarked p) {st} : ¬ Preflights p (.Err st) := by
-  obtain ⟨said, later, missing, partial_, invalid, slots⟩ := u
-  rintro (⟨⟨_, _, e⟩, _⟩ | ⟨_, ⟨⟨_, _, e, _⟩, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, h⟩⟩⟩)
+  obtain ⟨said, bare, later, missing, partial_, invalid, slots⟩ := u
+  rintro (⟨⟨_, _, e⟩, _⟩ | ⟨_, ⟨⟨_, _, e, _⟩, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, ⟨⟨⟨_, gone, _⟩, _⟩, _⟩ | ⟨_, h⟩⟩⟩⟩)
   · rw [said] at e; cases e
   · rw [later] at e; cases e
   · cases e
+  · rw [said, bare] at gone
+    rcases gone with e | ⟨_, m, _⟩ <;> [cases e; cases m]
   unfold Validates at h
   rw [missing, partial_, invalid] at h
   rcases h with ⟨e, _⟩ | ⟨_, ⟨e, _⟩ | ⟨_, ⟨e, _⟩ | ⟨_, h⟩⟩⟩
@@ -68,7 +70,7 @@ theorem policy_silent {domain id work denial E st rest} (kind : work = .HandlerP
   cases step with
   | Ready _ => cases eq
   | Pending p =>
-    have ⟨u, one, here⟩ : Unmarked p ∧ p.tasks.val = [TaskFor work denial] ∧ p.cursor.val = 0 := by cases eq; exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+    have ⟨u, one, here⟩ : Unmarked p ∧ p.tasks.val = [TaskFor work denial] ∧ p.cursor.val = 0 := by cases eq; exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
     generalize out : (.Err st : Reply) = reply at consumed
     cases (show Histories p E reply rest from consumed) with
     | waiting | released => cases out

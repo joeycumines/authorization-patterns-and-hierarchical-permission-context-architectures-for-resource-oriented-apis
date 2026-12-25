@@ -72,10 +72,11 @@ theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) :
   obtain ⟨final, deferred, stop⟩ : (¬ ∃ s, FinalRefusal f s) ∧ (¬ ∃ s, DeferredRefusal f s) ∧
       (f.tasks.val.length ≤ f.cursor.val ∨ ∃ t, f.tasks.val[f.cursor.val]? = some t ∧ ¬ Asking t ∧ ¬ Skippable f t) := by
     rcases ends with ⟨s, pre, rfl, stop⟩ | ⟨waits, t, e, s, q, at_, h, rfl⟩
-    · rcases pre with ⟨_, d, said, e⟩ | ⟨final, ⟨_, d, ⟨_, _, _, batch⟩, e⟩ | ⟨deferred, ⟨_, e⟩ | ⟨free, _⟩⟩⟩
+    · rcases pre with ⟨_, d, said, e⟩ | ⟨final, ⟨_, d, ⟨_, _, _, batch⟩, e⟩ | ⟨deferred, ⟨_, e⟩ | ⟨free, ⟨_, d, batch, e⟩ | ⟨_, _⟩⟩⟩⟩
       · cases e; exact (allowed ⟨_, .inl ⟨_, said, rfl⟩, rfl⟩).elim
       · cases e; exact (allowed ⟨_, .inr batch, rfl⟩).elim
       · cases e
+      · cases e; exact (allowed ⟨_, .inr batch, rfl⟩).elim
       · refine ⟨final, deferred, stop.imp_right fun ⟨t, at_, live⟩ => ⟨t, at_, fun asking => free ⟨t, at_, ?_⟩, live⟩⟩
         unfold Asking at asking
         unfold PolicyWorkKind
