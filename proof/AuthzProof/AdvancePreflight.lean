@@ -153,7 +153,7 @@ private theorem final_refusal (p : Pending) :
   by_cases lt : p.cursor.val < p.tasks.val.length
   · have more : p.cursor < Vec.len p.tasks := by change p.cursor.val < _; simpa
     exact ⟨none, by simp [more], by simp; omega⟩
-  · have stop : ¬ p.cursor < Vec.len p.tasks := by change ¬ p.cursor.val < _; simpa
+  · have stop : ¬ p.cursor < Vec.len p.tasks := by change ¬ p.cursor.val < _; simpa using lt
     exact ⟨p.verdict.said, by simp [stop, verdict_refusal], by simp [Nat.le_of_not_gt lt]⟩
 
 private theorem deferred_refusal (p : Pending) :
@@ -177,7 +177,7 @@ private theorem validate (p : Pending) : Gives Eq (Pending.validate p) (Validate
     obtain ⟨b, run, means⟩ := every_item_failed_exact p.statuses
     simp only [Vec.deref_eq, run, bind_ok]
     refine pick_iff means (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => ret rfl))
-    · exact known rfl (known rfl (bind_fact (all_failed_exact p) (fun _ _ => ret rfl)))
+    · exact known rfl (known rfl (SchemaRules.bind_fact (all_failed_exact p) (fun _ _ => ret rfl)))
     · exact known rfl (known invalid (ret rfl))
   · exact known rfl (known invalid (ret rfl))
 

@@ -13,7 +13,7 @@ def SettledNeed (p : Pending) (need : Need) : Prop :=
     ¬ Yields (VerdictOf p (some i)) need.group need.order
 
 /-- A refused operation still looks for the cause it has to name. -/
-def Improves (v : verdict.Verdict) (t : Task) : Prop :=
+def Improves (v : server.verdict.Verdict) (t : Task) : Prop :=
   ∃ need ∈ t.needs.val, need.item = none ∧ Yields v need.group need.order
 
 /-- A read is omitted if nothing it finds can affect the result (§4.3). -/
@@ -40,7 +40,7 @@ theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val
     · exact ⟨false, rfl, by simp⟩
     · exact ⟨!c, rfl, by simp⟩
 
-theorem improves (v : verdict.Verdict) (t : Task) : Tests (server.flow.improves v t) (Improves v t) := by
+theorem improves (v : server.verdict.Verdict) (t : Task) : Tests (server.flow.improves v t) (Improves v t) := by
   unfold server.flow.improves Improves
   simp only [Vec.deref_eq, core.slice.Slice.iter, bind_ok]
   refine Scan.any (fun it => improves_loop.body v it) (fun n : Need => n.item = none ∧ Yields v n.group n.order) rfl
@@ -49,7 +49,7 @@ theorem improves (v : verdict.Verdict) (t : Task) : Tests (server.flow.improves 
   cases h : n.item <;> cases b <;> simp [improves_loop.body, core.slice.iter.IteratorSliceIter.next_cons, h,
     core.option.Option.is_none, yields, ← means]
 
-private theorem settles {p : Pending} (aligned : Aligned p) (t : Task)
+private theorem settles_task {p : Pending} (aligned : Aligned p) (t : Task)
     (slots : ∀ need ∈ t.needs.val, InSlot p.statuses.val.length need.item) :
     Tests (Pending.settles p t) (t.needs.val ≠ [] ∧ ∀ need ∈ t.needs.val, SettledNeed p need) := by
   unfold Pending.settles
@@ -70,14 +70,14 @@ private theorem settles {p : Pending} (aligned : Aligned p) (t : Task)
         simp [Pending.settles_loop.body, core.slice.iter.IteratorSliceIter.next_cons, run])]
       exact ⟨false, rfl, by simp [← means]⟩
     | true =>
-      rw [List.length_cons, SchemaRules.iterate_step (y := ⟨xs⟩) (by
+      rw [List.length_cons, SchemaRules.iterate_step (x' := ⟨xs⟩) (by
         simp [Pending.settles_loop.body, core.slice.iter.IteratorSliceIter.next_cons, run])]
       exact (ih fun n mem => slots n (.tail _ mem)).same (by simp [means.mp rfl])
 
 theorem skip {p : Pending} (aligned : Aligned p) (t : Task) (mem : t ∈ p.tasks.val) :
     Tests (Pending.skip p t) (Skippable p t) := by
   have slots := aligned.tasks t mem
-  have needs := settles aligned t slots.needs
+  have needs := settles_task aligned t slots.needs
   unfold Pending.skip Skippable
   simp only [verdict_is_refused, bind_ok]
   cases p.verdict.refused with
