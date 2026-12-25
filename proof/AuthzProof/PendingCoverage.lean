@@ -81,18 +81,18 @@ def RealParents : Evidence → Prop
   | _ => True
 
 /-- The policy and the chosen parents are untouched. -/
-def Steady (p q : Pending) : Prop := q.rules = p.rules ∧ q.parents = p.parents
+def Steady (p q : Pending) : Prop := q.rules = p.rules ∧ q.parents = p.parents ∧ q.selected = p.selected
 
-theorem Steady.refl (p : Pending) : Steady p p := ⟨rfl, rfl⟩
-theorem Steady.trans {p q r : Pending} (a : Steady p q) (b : Steady q r) : Steady p r := ⟨b.1.trans a.1, b.2.trans a.2⟩
+theorem Steady.refl (p : Pending) : Steady p p := ⟨rfl, rfl, rfl⟩
+theorem Steady.trans {p q r : Pending} (a : Steady p q) (b : Steady q r) : Steady p r := ⟨b.1.trans a.1, b.2.1.trans a.2.1, b.2.2.trans a.2.2⟩
 theorem Judged.steady {p q : Pending} (h : Judged p q) : Steady p q := by
   have same := h.same
-  exact ⟨by rw [same], by rw [same]⟩
+  exact ⟨by rw [same], by rw [same], by rw [same]⟩
 
 theorem Loses.steady {p item addressed q} (h : Loses p item addressed q) : Steady p q := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
   · exact (refused_judged ..).steady
-  cases item <;> rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl⟩
+  cases item <;> rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩
 
 private theorem need_steady {row absent n p q} (h : ObservesNeed row absent n p q) : Steady p q := by
   rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, ⟨_, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩
@@ -136,14 +136,14 @@ private theorem match_steady {t p key range rows q} (h : ResolvesMatches t p key
         · exact first ▸ .refl _
       refine first.trans ?_
       rcases h with ⟨_, ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq
-      · exact ⟨rfl, rfl⟩
+      · exact ⟨rfl, rfl, rfl⟩
       · exact .refl _
       · exact ((explained_judged ..).trans (refused_judged ..)).steady
     | _ :: _ :: _, h =>
       rcases h with ⟨_, r, ⟨alerts, _, h⟩, eq⟩ | ⟨_, bad⟩
       case inr => cases bad
       cases eq
-      have start : Steady p {p with alerts} := ⟨rfl, rfl⟩
+      have start : Steady p {p with alerts} := ⟨rfl, rfl, rfl⟩
       split at h
       · obtain ⟨r, seen, rfl⟩ := h
         exact start.trans ((seen.rel Steady.refl .trans fun h => h.judged.steady).trans
@@ -158,14 +158,14 @@ private theorem destination_steady {t p parent id ranges item row q} (h : Destin
       obtain ⟨s, _, updated⟩ := h
       cases item
       · cases updated
-      · rcases updated with ⟨_, e⟩ | ⟨_, e⟩ <;> cases e; exact ⟨rfl, rfl⟩
+      · rcases updated with ⟨_, e⟩ | ⟨_, e⟩ <;> cases e; exact ⟨rfl, rfl, rfl⟩
     all_goals
       obtain ⟨_, result, _, _, eq⟩ := h
-      cases result <;> cases eq; exact ⟨rfl, rfl⟩
+      cases result <;> cases eq; exact ⟨rfl, rfl, rfl⟩
   · cases err
 
 private theorem policy_steady {p t expected supplied revision allowed q} (h : PolicyReport p t expected supplied revision allowed (.Ok (), q)) : Steady p q := by
-  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq; exact ⟨rfl, rfl⟩
+  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq; exact ⟨rfl, rfl, rfl⟩
 
 private theorem selected_from {valid visible xs ns} (h : SelectedRows valid visible xs ns) : ∀ n ∈ ns, ∃ row ∈ xs, n = row.name := by
   induction h with
@@ -177,32 +177,43 @@ private theorem selected_from {valid visible xs ns} (h : SelectedRows valid visi
     · obtain ⟨row, mr, e⟩ := ih n m; exact ⟨row, List.mem_cons_of_mem _ mr, e⟩
   | dropped _ _ _ ih => intro n m; obtain ⟨row, mr, e⟩ := ih n m; exact ⟨row, List.mem_cons_of_mem _ mr, e⟩
 
-/-- A report changes no policy, and brings in no parent but one it names. -/
-theorem AppliesEvidence.truthful {p evidence q} (law : AppliesEvidence p evidence (.Ok (), q)) (real : RealParents evidence) (t : Truthful p) : Truthful q := by
-  have keep {q} (s : Steady p q) : Truthful q := ⟨s.1 ▸ t.rules, by rw [s.2]; exact t.parents⟩
-  obtain ⟨task, _, h⟩ := law
-  cases work : task.work <;> cases evidence <;> simp only [AppliesFor, work] at h <;>
-    first | (solve | cases h) | exact keep (policy_steady h) | exact keep (destination_steady h) | skip
+/-- Only the two listing questions change what is listed. -/
+theorem AppliesFor.lists {p t e q} (h : AppliesFor p t e (.Ok (), q)) : (Steady p q ∧ ∀ k r, t.work ≠ .FilterParents k r) ∨
+    (∃ key range rows names, t.work = .FilterParents key range ∧ e = .Parents p.revision rows ∧
+      SelectedRows (ParentCandidate p range) (Passes p key) rows.val names.val ∧ q = {p with parents := some names}) ∨
+    ∃ key ranges rows names, t.work = .FilterItems key ranges ∧ e = .Items p.revision rows ∧
+      SelectedRows (ItemCandidate p ranges) (VisibleItem p key) rows.val names.val ∧ q = {p with selected := names} := by
+  cases work : t.work <;> cases e <;> simp only [AppliesFor, work] at h <;>
+    first | (solve | cases h) | exact .inl ⟨policy_steady h, nofun⟩ | exact .inl ⟨destination_steady h, nofun⟩ | skip
   all_goals
-    rcases h with ⟨_, h⟩ | ⟨_, h⟩
+    rcases h with ⟨same, h⟩ | ⟨_, h⟩
   all_goals first
     | (solve | cases h)
-    | (obtain ⟨_, seen, eq⟩ := h; cases eq; exact keep (row_steady seen))
-    | exact keep (match_steady h)
+    | (obtain ⟨_, seen, eq⟩ := h; cases eq; exact .inl ⟨row_steady seen, nofun⟩)
+    | exact .inl ⟨match_steady h, nofun⟩
     | obtain ⟨r, statuses, _, eq⟩ := h
       cases eq
-      exact keep ⟨rfl, rfl⟩
+      exact .inl ⟨⟨rfl, rfl, rfl⟩, nofun⟩
     | obtain ⟨r, picked, eq⟩ := h
+      cases same
       cases r with
       | Err _ => cases eq
       | Ok names =>
         cases eq
         first
-          | exact keep ⟨rfl, rfl⟩
-          | refine ⟨t.rules, fun ns e n m => ?_⟩
-            cases e
-            obtain ⟨row, mr, rfl⟩ := selected_from picked n m
-            exact real row mr
+          | exact .inr (.inl ⟨_, _, _, names, rfl, rfl, picked, rfl⟩)
+          | exact .inr (.inr ⟨_, _, _, names, rfl, rfl, picked, rfl⟩)
+
+/-- A report changes no policy, and brings in no parent but one it names. -/
+theorem AppliesEvidence.truthful {p evidence q} (law : AppliesEvidence p evidence (.Ok (), q)) (real : RealParents evidence) (t : Truthful p) : Truthful q := by
+  obtain ⟨_, _, h⟩ := law
+  rcases h.lists with ⟨same, _⟩ | ⟨_, _, _, _, _, rfl, picked, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩
+  · exact ⟨same.1 ▸ t.rules, by rw [same.2.1]; exact t.parents⟩
+  · refine ⟨t.rules, fun ns e n m => ?_⟩
+    cases e
+    obtain ⟨row, mr, rfl⟩ := selected_from picked n m
+    exact real row mr
+  · exact ⟨t.rules, t.parents⟩
 
 theorem Resumes.truthful {p evidence next} (law : Resumes p evidence (.Ok (.Pending next))) (real : RealParents evidence) (t : Truthful p) : Truthful next := by
   obtain ⟨⟨r, current⟩, applied, continuation⟩ := law
