@@ -266,7 +266,7 @@ def Asks (s : server.Server) (a : server.Authority) (m : descriptor.Method) (tar
       (ResourceTarget c.target ∧ t.work = .Resolve c.permission.key q ∧ ∃ need, t.needs.val = [need] ∧ need.item = item ∧
         (need.disclose = true → DisclosesZero s.store.catalog a.rules.val (Boundaries s) s.errors c.permission.key (singleton q)) ∧
         (need.addressed = true → Enforcement.Addressed m c cs)) ∨
-      (¬ ResourceTarget c.target ∧ t.work = .FilterParents c.permission.key q ∧ t.needs.val = [])
+      (SearchCheck m c ∧ t.work = .FilterParents c.permission.key q ∧ t.needs.val = [])
   | _ => False
 
 theorem Asks.kept {s a m target cs item c t u} (h : Asks s a m target cs item c t) (e : Extends t u) : Asks s a m target cs item c u := by
@@ -313,8 +313,8 @@ theorem Adds.refl {m cs} (p : Pending) : Adds m cs p p := .of_firm (.refl p) (.r
 theorem Adds.trans {m cs} {p q r : Pending} (a : Adds m cs p q) (b : Adds m cs q r) : Adds m cs p r :=
   ⟨⟨by rw [b.judged.same, a.judged.same], b.judged.verdicts.trans a.judged.verdicts, b.judged.statuses.trans a.judged.statuses⟩, a.grown.trans b.grown,
     fun t mt => (b.fresh t mt).elim (a.fresh t) .inr, a.firm.trans b.firm⟩
-theorem Settled.kept {s a m target cs item errors c p q} (h : Settled s a m target cs item errors c p) (g : Adds m cs p q) (o : item ≠ none → OuterFirst p) :
-    Settled s a m target cs item errors c q := h.imp_right fun h => h.imp (·.kept g.grown) (·.imp_left (g.firm.turned o))
+theorem Settled.kept {s a m target cs item errors c p q} (h : Settled s a m target cs item errors c p) (g : Grown p.tasks q.tasks) (f : Firm p q)
+    (o : item ≠ none → OuterFirst p) : Settled s a m target cs item errors c q := h.imp_right fun h => h.imp (·.kept g) (·.imp_left (f.turned o))
 
 /-- No task proposes a new resource. -/
 def NoDestination (ts : Tasks) : Prop := ∀ t ∈ ts.val, ∀ a b c d, t.work ≠ .Destination a b c d
@@ -483,7 +483,7 @@ theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : Addres
       obtain ⟨more, ends⟩ := read_concrete (m := m) (cs := cs) reads addr own here at' o'
       exact ⟨adds.trans more, fun _ => .inr (ends.imp_right .inl)⟩
     case Wildcard range =>
-      rcases work with ⟨res, disclose, visible, primary, _, r, add, rfl⟩ | ⟨no, ⟨search, r, add, rfl⟩ | ⟨_, rfl⟩⟩
+      rcases work with ⟨res, disclose, visible, primary, _, r, add, rfl⟩ | ⟨_, ⟨search, r, add, rfl⟩ | ⟨_, rfl⟩⟩
       · obtain ⟨more, j, there⟩ := ranged (m := m) (cs := cs) add at' o'
         refine ⟨adds.trans more, fun _ => .inr (.inl ⟨j, _, there, ?_⟩)⟩
         unfold Asks; rw [addr]
@@ -491,7 +491,7 @@ theorem one {out} (h : ScheduleOne s a m c item i cs place p out) (here : Addres
       · obtain ⟨more, j, there⟩ := add_task (m := m) (cs := cs) add ⟨rfl, c, mc, search, addr, rfl⟩ fun _ m => absurd m List.not_mem_nil
         refine ⟨adds.trans more, fun _ => .inr (.inl ⟨j, _, there, ?_⟩)⟩
         unfold Asks; rw [addr]
-        exact .inr ⟨no, rfl, rfl⟩
+        exact .inr ⟨search, rfl, rfl⟩
       · exact ⟨adds, nofun⟩
     all_goals subst work; exact ⟨adds, nofun⟩
 
@@ -512,7 +512,7 @@ theorem all_asked {out} (h : Scheduled s a m target cs item p out) (at_ : Placed
     refine ⟨adds.trans more, fun ok c mem => ?_⟩
     have same : t.errors = p.errors := by have := adds.judged.same; dsimp only at this; rw [this]
     rcases List.mem_cons.mp mem with rfl | mem
-    · exact (first rfl).kept more fun ne => adds.firm.ordered (o ne)
+    · exact (first rfl).kept more.grown more.firm fun ne => adds.firm.ordered (o ne)
     · exact same ▸ rest ok c mem
   | stop _ head => exact fun mine at_ o => ⟨(one head here (mine _ List.mem_cons_self) at_ o).1, nofun⟩
 end
