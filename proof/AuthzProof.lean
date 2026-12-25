@@ -145,6 +145,7 @@ public import AuthzProof.GuardsEnforced
 public import AuthzProof.ReleasedSchedule
 public import AuthzProof.ReleasedHistory
 public import AuthzProof.Released
+public import AuthzProof.SettledCall
 public import AuthzProof.ReleasedListing
 public import AuthzProof.PlanRequires
 public import AuthzProof.ReleasedCall
