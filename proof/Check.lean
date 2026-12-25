@@ -53,6 +53,7 @@ import all AuthzProof.BinderItemValues
 import all AuthzProof.BinderItems
 import all AuthzProof.BinderMessageExact
 import all AuthzProof.BinderPaths
+import all AuthzProof.BinderPossible
 import all AuthzProof.BinderReports
 import all AuthzProof.BinderRequirements
 import all AuthzProof.BinderSingle
@@ -109,6 +110,7 @@ import all AuthzProof.ContextWireFields
 import all AuthzProof.ContextWireFraming
 import all AuthzProof.ContextWireLists
 import all AuthzProof.Cover
+import all AuthzProof.CreatingMethods
 import all AuthzProof.Decision
 import all AuthzProof.DeclaredVars
 import all AuthzProof.DecodedSound
@@ -128,12 +130,14 @@ import all AuthzProof.Dispatch
 import all AuthzProof.Effective
 import all AuthzProof.Etag
 import all AuthzProof.EtagAppend
+import all AuthzProof.EtagHeader
 import all AuthzProof.EtagRecords
 import all AuthzProof.EtagStorage
 import all AuthzProof.EtagWriter
 import all AuthzProof.Evidence
 import all AuthzProof.Execution
 import all AuthzProof.Expansion
+import all AuthzProof.Explain
 import all AuthzProof.ExplicitMethods
 import all AuthzProof.ExtensionFamily
 import all AuthzProof.ExtensionRole
@@ -169,6 +173,7 @@ import all AuthzProof.GrantVisibility
 import all AuthzProof.GuardBounds
 import all AuthzProof.GuardCycles
 import all AuthzProof.GuardDefinitions
+import all AuthzProof.GuardedResource
 import all AuthzProof.GuardList
 import all AuthzProof.GuardReads
 import all AuthzProof.GuardRules
@@ -188,9 +193,11 @@ import all AuthzProof.HandlerScan
 import all AuthzProof.Hierarchy
 import all AuthzProof.History
 import all AuthzProof.Hoisting
+import all AuthzProof.Identify
 import all AuthzProof.IdField
 import all AuthzProof.ImplementedReads
 import all AuthzProof.ImportCompleteness
+import all AuthzProof.ImportResources
 import all AuthzProof.ImportRoster
 import all AuthzProof.ImportedSymbol
 import all AuthzProof.IndexedReads
@@ -200,6 +207,7 @@ import all AuthzProof.InterpretBounds
 import all AuthzProof.InterpretReads
 import all AuthzProof.ItemDestination
 import all AuthzProof.ItemMessage
+import all AuthzProof.ItemPlaces
 import all AuthzProof.ItemSchedule
 import all AuthzProof.Json
 import all AuthzProof.JsonDecimal
@@ -388,6 +396,7 @@ import all AuthzProof.ServiceCharge
 import all AuthzProof.ServiceIndex
 import all AuthzProof.ServiceSelection
 import all AuthzProof.SessionStep
+import all AuthzProof.SettledCall
 import all AuthzProof.ShapeBound
 import all AuthzProof.ShapeEdges
 import all AuthzProof.ShapeReads
@@ -414,9 +423,13 @@ import all AuthzProof.Text
 import all AuthzProof.Time
 import all AuthzProof.Triple
 import all AuthzProof.Utf8
+import all AuthzProof.Validated
+import all AuthzProof.ValidatedCall
 import all AuthzProof.Varint
+import all AuthzProof.Verdict
 import all AuthzProof.VisibleStep
 import all AuthzProof.Wildcards
+import all AuthzProof.Worded
 import all AuthzProof.WritableReads
 import all AuthzProof.WriteFieldReads
 import all AuthzProof.WriterChecksState
@@ -547,6 +560,9 @@ private def foundation (n : Name) : Bool :=
 
 run_cmd do
   let env ← getEnv
+  -- A module without `all` would hide its private lemmas from this review.
+  for m in env.header.modules do
+    if (`AuthzProof).isPrefixOf m.module && !m.importAll then throwError "{m.module} is not imported with `all`"
   let mut roots : Array Name := #[]
   let mut theorems : Nat := 0
   let mut inspected : Nat := 0
