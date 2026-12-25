@@ -94,7 +94,7 @@ def toZ := b%"\x0a\x13companies/Z/teams/B"
 def teams : domain.Pattern :=
   ⟨⟨[.Literal t%"companies",.Literal t%"A",.Literal t%"teams",.Id t%"team"],by decide⟩⟩
 def plan (supplied : Str) (address : request.Address) : request.Plan :=
-  ⟨one ⟨Suite.listKey,.Parent t%"parent",t%"widgets.list",supplied,false,address⟩,nil,t%"",nil,none,
+  ⟨one ⟨Suite.listKey,.Parent t%"parent",t%"widgets.list",supplied,false,address,none⟩,nil,t%"",nil,none,none,
     some address,none,false,false,false,false⟩
 def lists (supplied : Str) (address : request.Address) (effect : server.Effect) : Enforced :=
   .Ok (.Ready ⟨one effect,nil,nil,some (plan supplied address),nil⟩)

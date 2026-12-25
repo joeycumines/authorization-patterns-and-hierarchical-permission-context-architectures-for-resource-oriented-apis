@@ -81,16 +81,16 @@ def denial : server.Status :=
     t%"widgets.example", ⟨[], by decide⟩⟩
 def check : request.Check :=
   ⟨⟨permission,t%"widgets.example/Widget",t%"get",.Read,false⟩, .Resource t%"name",
-    permission,t%"companies/A/teams/B/widgets/w1",false,.Concrete child⟩
+    permission,t%"companies/A/teams/B/widgets/w1",false,.Concrete child,none⟩
 def plan : request.Plan :=
-  ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,some (.Concrete child),
+  ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),
     none,false,false,false,false⟩
 def task : server.flow.Task :=
-  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, false, .CheckOnly, ⟨[],by decide⟩⟩
+  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, .CheckOnly, ⟨[],by decide⟩⟩
 def gate : server.flow.Step :=
   .Pending ⟨t%"r42", t%"alice/session-1", t%"widgets.example", ⟨[], by decide⟩,
     ⟨[rule], by decide⟩, ⟨[], by decide⟩, .FailClosed, some plan, ⟨[task], by decide⟩, ⟨0, by decide⟩,
-    ⟨[.Read child], by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, none, ⟨0,by decide⟩, none, false, false, t%"", false, false, .Read,
+    ⟨[.Read child], by decide⟩, ⟨[], by decide⟩, ⟨false, none⟩, ⟨[], by decide⟩, none, ⟨0,by decide⟩, none, false, false, t%"", false, false, .Read,
     none, ⟨[], by decide⟩⟩
 
 kernel_reduction from_wire :
