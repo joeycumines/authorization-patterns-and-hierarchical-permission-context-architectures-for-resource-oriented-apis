@@ -53,10 +53,10 @@ theorem same_list {α : Type} {xs ys : List α} (h : List.Forall₂ (fun x y => 
 /-! ## Copying checks -/
 
 theorem check_clone (c : request.Check) : request.Check.Insts.CoreCloneClone.clone c = .ok c := by
-  obtain ⟨p, t, rep, sup, ind, a⟩ := c
+  obtain ⟨p, t, rep, sup, ind, a, hidden⟩ := c
   have hp : descriptor.Permission.Insts.CoreCloneClone.clone p = .ok p := by cases p with | mk k r o a e => cases a <;> rfl
   have ht : descriptor.Target.Insts.CoreCloneClone.clone t = .ok t := by cases t <;> rfl
-  have ha : request.Address.Insts.CoreCloneClone.clone a = .ok a := by
+  have ha (a : request.Address) : request.Address.Insts.CoreCloneClone.clone a = .ok a := by
     cases a with
     | Missing ps =>
       have : alloc.vec.CloneVec.clone domain.Pattern.Insts.CoreCloneClone ps = .ok ps :=
@@ -66,7 +66,9 @@ theorem check_clone (c : request.Check) : request.Check.Insts.CoreCloneClone.clo
     | Wildcard q => simp only [request.Address.Insts.CoreCloneClone.clone, Alternation.pattern_same, bind_ok]
     | _ => rfl
   simp only [request.Check.Insts.CoreCloneClone.clone, hp, ht, ha, textClone, bind_ok]
-  rfl
+  cases hidden with
+  | none => rfl
+  | some absent => simp only [lift, core.clone.impls.CloneBool.clone, core.option.Option.clone, ha, bind_ok, pure]
 
 theorem push_checks (out : Vec request.Check) (cs : Slice request.Check) (room : out.val.length + cs.val.length < UScalarTy.Usize.size) :
     ∃ r, client.push_checks out cs (⟨0, by decide⟩ : Std.Usize) = .ok r ∧ r.val = out.val ++ cs.val := by
@@ -451,9 +453,9 @@ theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described 
   obtain ⟨⟨_, _, _, _, _, desc⟩, live⟩ := known
   have facts := (SchemaRules.catalog_facts desc).2.2.2
   obtain ⟨paths, named⟩ := catalog_method_inputs desc d mem
-  obtain ⟨m, reads, base, hbase, hfin⟩ := made
-  obtain ⟨opEq, itEq⟩ := finalized_preserves_shape hfin
-  obtain ⟨few, count, _, total⟩ := full_plan_counts facts live mem (reads_body_sound (fun _ _ r => json_sound r) reads) targets paths named hbase
+  obtain ⟨m, reads, base, made, hfin⟩ := made
+  obtain ⟨opEq, itEq, sumEq⟩ := Enforcement.finalized_counts hfin
+  obtain ⟨few, count, _, total⟩ := full_plan_counts facts live mem (reads_body_sound (fun _ _ r => json_sound r) reads) targets paths named made
   have reqs := (facts.methods d mem).1
   have guards : WriterGuards d ≤ 16777216 := by
     unfold WriterGuards
@@ -465,7 +467,7 @@ theorem plan_count {c : descriptor.Catalog} {d call under p} (known : Described 
   have sum : (p.items.val.flatMap (·.checks.val)).length = Enforcement.CheckCount p.items.val := by
     unfold Enforcement.CheckCount; rw [List.length_flatMap]
   unfold AllChecks
-  rw [List.length_append, sum, opEq, itEq]
+  rw [List.length_append, sum, opEq, sumEq]
   have : 16777216 + 2 * 16777216 + 268435456 * (6 * 16777216) < UScalarTy.Usize.size := by decide
   omega
 
