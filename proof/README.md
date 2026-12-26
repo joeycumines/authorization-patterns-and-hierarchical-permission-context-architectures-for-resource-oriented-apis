@@ -133,6 +133,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Pin::authorize`, `authorize_with_aliases` | §4.3 | `Authorization.authorize_exact` | `Authorization` | `GetWidget`, `ListWidgetsCheck`, `ServerFlowCheck` |
 | `Pending::resume`, `Step::require_ready` | §4.3 | `Enforcement.resume_pending`, `Enforcement.require_ready_after_history` | `Resume`, `ResumeHistory` | `ServerFlowCheck`, `SuiteReadCheck`, `RefusalsCheck` |
 | `Pin::authorize_with_aliases`, then `Pending::resume` to the end, on a name whose absence the caller may not learn | §4.3 | `Released.unseen_call`: resume one call on one resource with two histories of evidence, each of which leaves a permission of the call ungranted. The two replies are the same, except in the notices for the operator. So a call that finds nothing, one that finds several rows and one that finds a row which refuses the caller at the first or a later requirement all read the same. See [what the theorems assume](#what-the-theorems-assume) | `UnseenCall` | `ServerFlowCheck` |
+| `Pin::authorize_with_aliases`, then `Pending::resume` to the end, on an alias whose target the caller may not see | §4.3 | `Released.hidden_call`: send one call on one resource twice, once with aliases under which the names lead nowhere and once with aliases under which they lead to targets that the caller may not see. The two replies are the same, except in the notices for the operator, unless the evidence grants every permission of the second call. `Released.swapped_unseen` says which two lists of aliases are such a pair. See [what the theorems assume](#what-the-theorems-assume) | `HiddenCall` | `ServerFlowCheck` |
 | `Pending::resume` on a row the caller may not see | §4.3 | `Enforcement.unseen_row`: where some requirement keeps absence from the caller, a missing row, a row outside the addressed collection and a row that refuses the caller all give the same step. `Enforcement.refused_row` says so of an upsert, `Enforcement.unmatched_row` and `Enforcement.crowded_row` of a lookup that finds nothing, a row it refuses, or several. See [what the theorems assume](#what-the-theorems-assume) | `HiddenRow` | `ServerFlowCheck` |
 | `Ready::effect_of`, `failed_requests` | §4.3 | `Enforcement.effect_of_exact`, `Enforcement.failures_exact` | `EffectOf` | `ServerFlowCheck` |
 | `Pin::authorize_with_aliases`, then `Pending::resume` to a release | §4.3 | `Released.release_proven`: a call is released only when each permission its method declares for that request was granted, on the rules alone or on evidence given for this call, and so was each guard and each name to be listed. `Released.life_proven` says the same of every call in a service's life, under the policy current when it arrived. `PlanRequires.plan_requires` is the step from a declared permission to a check. See [what the theorems assume](#what-the-theorems-assume) | `ReleasedCall`, `ReleasedRun`, `PlanRequires` | `ServerFlowCheck`, `SuiteReadCheck`, `PartialBatchCheck` |
@@ -210,14 +211,18 @@ of all three targets.
 - `unseen_call` is about a call on one resource. It takes the first requirement that keeps from the caller that the
   addressed name is missing, and assumes that none before it is on a parent derived from the name. It allows a
   different reply only where the host gave an answer that the question does not allow, such as a row of another name.
+- `hidden_call` makes the same assumptions, of the call through the unknown name. `swapped_unseen` takes two lists that
+  differ in this: the first has `Alias::Missing` where the second has a target with `Visibility::Hidden`. It also takes
+  each alias to be spelled as the caller wrote it, not under the target of another alias.
 - `unseen_row`, `refused_row`, `unmatched_row` and `crowded_row` each compare two pieces of evidence at one step. They
   also hold for the requests of a batch, about which there is no law over two whole calls.
   `tests/supplemental/disclosure.rs` checks those answers for every order of three requirements, each held in one of
   five ways, over each kind of lookup.
 - `finding_examined` speaks of the operation's own permissions in a partial batch, and of each request that is not
   reported as failed. Each permission was granted, or what it is about is not there and the caller may learn that. A name
-  that led where the caller may not see counts as not there. That a refused call through such a name reads the same as one
-  through an unknown name is tested (`tests/supplemental/hidden.rs`), not proved.
+  that led where the caller may not see counts as not there. That a call through such a name reads the same as one
+  through an unknown name is proved by `hidden_call` where the caller may not learn that the name is unknown. Where the
+  caller may learn it, and for batches, it is tested (`tests/supplemental/hidden.rs`), not proved.
 - `private_unseen` needs answers without an operator notice because of one case. A
   private forbid can take a name from a caller. A grant the caller supplies at that
   name is then hidden, and if no boundary covers it, its permission is withheld above

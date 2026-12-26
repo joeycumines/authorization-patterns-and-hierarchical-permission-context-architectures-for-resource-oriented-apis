@@ -170,15 +170,15 @@ theorem answered {s a m plan p f E target cs item c t} (l : Launched s a m plan 
     (permits : Selectors.Permits a.credential c.permission) :
     Granted s a m E c ∨ (∃ i, item = some i ∧ f.partial = true ∧ Failed f i.val) ∨
       Vanished s a E c ∧ ((∃ i, item = some i ∧ Failed f i.val) ∨
-        item = none ∧ (f.missing = true ∨ Idempotent m plan ∧ Kind m plan.operation .Delete ∧ Harmless f ∧ Owned m target cs c)) := by
+        item = none ∧ f.verdict.absent = true ∧ (f.missing = true ∨ Idempotent m plan ∧ Kind m plan.operation .Delete ∧ Harmless f ∧ Owned m target cs c)) := by
   have some_ : p.tasks.val ≠ [] := List.ne_nil_of_mem mem
   have held {q} (before : Later p q) (after : Later q f) (h : Turned q item) : ∃ i, item = some i ∧ f.partial = true ∧ Failed f i.val :=
     fin.held (after.turned (fun ne => before.ordered (batch ne).1) h)
   -- A lost row is reported, unless the call is a delete that may find nothing.
   have away {q} {own : Bool} (later : Later p q) {r} (after : Later q r) (end_ : Later r f) (mine : own = true → Owned m target cs c) (h : Lost q r item own) :
       (∃ i, item = some i ∧ Failed f i.val) ∨
-        item = none ∧ (f.missing = true ∨ Idempotent m plan ∧ Kind m plan.operation .Delete ∧ Harmless f ∧ Owned m target cs c) := by
-    refine h.imp (fun ⟨i, e, bad⟩ => ⟨i, e, end_.failed _ bad⟩) (.imp_right (.imp end_.missing fun ⟨own, delete, allow, quiet⟩ => ?_))
+        item = none ∧ f.verdict.absent = true ∧ (f.missing = true ∨ Idempotent m plan ∧ Kind m plan.operation .Delete ∧ Harmless f ∧ Owned m target cs c) := by
+    refine h.imp (fun ⟨i, e, bad⟩ => ⟨i, e, end_.failed _ bad⟩) (.imp_right fun ⟨gone, how⟩ => ⟨(end_.astray True ⟨gone, .inr trivial⟩).1, how.imp end_.missing fun ⟨own, delete, allow, quiet⟩ => ?_⟩)
     have delete' := later.kind.symm.trans delete
     have allow' := later.allow.symm.trans allow
     obtain ⟨still, few⟩ := l.quiet allow' delete'
@@ -281,33 +281,34 @@ structure Same (p q : Pending) : Prop where
   grown : Grown p.tasks q.tasks
   verdict : Turned p none → Turned q none
   lost : ∀ own, Astray p own → Astray q own
+  shy : Veiled p.verdict → Veiled q.verdict
 
 /-- Nor has anything decided been taken back. -/
 structure Follows (p q : Pending) : Prop extends Same p q, Firm p q where
   plain : NoItems p.tasks → NoItems q.tasks
 
-theorem Same.refl (p : Pending) : Same p p := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩
+theorem Same.refl (p : Pending) : Same p p := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩
 theorem Same.trans {p q r : Pending} (a : Same p q) (b : Same q r) : Same p r :=
   ⟨b.start.trans a.start, b.errors.trans a.errors, b.subject.trans a.subject, b.revision.trans a.revision, b.kind.trans a.kind, b.allow.trans a.allow,
-    b.selected.trans a.selected, a.grown.trans b.grown, fun h => b.verdict (a.verdict h), fun o h => b.lost o (a.lost o h)⟩
+    b.selected.trans a.selected, a.grown.trans b.grown, fun h => b.verdict (a.verdict h), fun o h => b.lost o (a.lost o h), fun h => b.shy (a.shy h)⟩
 theorem Follows.refl (p : Pending) : Follows p p := ⟨.refl p, .refl p, id⟩
 theorem Follows.trans {p q r : Pending} (a : Follows p q) (b : Follows q r) : Follows p r :=
   ⟨a.toSame.trans b.toSame, a.toFirm.trans b.toFirm, fun h => b.plain (a.plain h)⟩
 theorem Follows.append {p : Pending} {ts : Tasks} {t} (e : ts.val = p.tasks.val ++ [t]) (no : ∀ a b, t.work ≠ .FilterItems a b) (free : t.needs.val = []) :
     Follows p {p with tasks := ts} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .append e, id, fun _ => id⟩, .pushed e fun _ m => (List.not_mem_nil (free ▸ m)).elim,
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .append e, id, fun _ => id, id⟩, .pushed e fun _ m => (List.not_mem_nil (free ▸ m)).elim,
     fun old x mx => (appended (P := fun t => ∀ a b, t.work ≠ .FilterItems a b) e no x mx).elim (old x) id⟩
 theorem Adds.follows {m cs} {p q : Pending} (h : Adds m cs p q) : Follows p q := by
   have same := h.reported.same
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, h.grown, h.firm.turned nofun, h.firm.astray⟩, h.firm, h.no_items⟩ <;> rw [same]
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, h.grown, h.firm.turned nofun, h.firm.astray, h.firm.veiled⟩, h.firm, h.no_items⟩ <;> rw [same]
 theorem Follows.mark (p : Pending) (i : Std.Usize) (e : server.Status) : Follows p (MarkItem p i e) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩, failed_firm p i e, id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩, failed_firm p i e, id⟩
 theorem Follows.effect (p : Pending) (i : Std.Usize) (e : server.Effect) : Follows p (WithEffect p i e) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩,
-    ⟨rfl, rfl, rfl, rfl, rfl, by simp [WithEffect], Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩,
+    ⟨rfl, rfl, rfl, rfl, rfl, by simp [WithEffect], Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩
 theorem Follows.deferred (b : BatchSetup) {p : Pending} (le : b.initial.tasks.val.length ≤ p.tasks.val.length) : Follows p (b.deferred p) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id,
-    fun _ _ => ⟨_, rfl, by rw [alloc.vec.Vec.len_val]; exact le⟩, id, fun _ => id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id,
+    fun _ _ => ⟨_, rfl, by rw [alloc.vec.Vec.len_val]; exact le⟩, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩
 
 /-! ### Proposing new resources adds tasks, and never drops one -/
 
@@ -612,7 +613,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
   obtain ⟨key, _, denial, _, mode, apart, region, within, h⟩ := h
   dsimp only at h
   generalize setup : (⟨p, s, a, m, plan, key, denial, region, mode⟩ : BatchSetup) = b at h
-  have framed (v) : Same p (b.frame v) := by subst setup; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩
+  have framed (v) : Same p (b.frame v) := by subst setup; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩
   have reasoned (v) (clean : Unjudged v) (old : Reasoned p) : Reasoned (b.frame v) := by subst setup; exact old.bare order rfl rfl clean
   have same (v) : (b.frame v).tasks = p.tasks := by subst setup; rfl
   have start : Unjudged b.start := fun x mx => by subst setup; change x ∈ p.verdicts.val at mx; rw [order] at mx; cases mx
@@ -626,8 +627,8 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
     cases at_ : b.plan.blank <;> rw [at_] at h <;> dsimp only at h
     · rw [h]; exact with_ (through start deferred) (.inr (.stopped (.refl _)))
     · rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [h]
-      · exact with_ (through (v := b.start) start (r := {b.frame b.start with invalid := true}) ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩,
-          ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩) (.inl ⟨none_, rfl⟩)
+      · exact with_ (through (v := b.start) start (r := {b.frame b.start with invalid := true}) ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩,
+          ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩) (.inl ⟨none_, rfl⟩)
       · exact with_ (through start deferred) (.inr (.stopped (.refl _)))
   · have plan_ : b.plan = plan := by subst setup; rfl
     unfold BatchSetup.NonemptyBatch at h
@@ -722,7 +723,7 @@ def Lists (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Pla
 theorem singled {p cat m plan out} (h : Singular p cat m plan out) (asks : ∀ t ∈ p.tasks.val, Ordinary m plan.operation t) :
     Same p out.2 ∧ (Reasoned p → Reasoned out.2) ∧ (Shaped m .Update ∨ Shaped m .Delete → NoDestination out.2.tasks) ∧ Lists cat m plan out.2 ∧
       (p.effects.val = [] → out.2.effects.val.length ≤ 1) := by
-  have sole (e) : Same p (Sole p e) := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩
+  have sole (e) : Same p (Sole p e) := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩
   have none_ {q : Pending} (same : q.effects = p.effects) (e : p.effects.val = []) : q.effects.val.length ≤ 1 := by rw [same, e]; exact Nat.zero_le _
   have sound (e) (h : Reasoned p) : Reasoned (Sole p e) := h.moved rfl rfl rfl rfl rfl
   have still : NoDestination p.tasks := fun t mt => (asks t mt).keeps.1
@@ -737,7 +738,7 @@ theorem singled {p cat m plan out} (h : Singular p cat m plan out) (asks : ∀ t
     | none => cases h; exact ⟨.refl _, id, fun _ => still, .inl plain, none_ rfl⟩
     | some k =>
       obtain ⟨ts, e, rfl⟩ := h
-      refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .append e, id, fun _ => id⟩, fun h => ((Firm.pushed e fun _ m => (List.not_mem_nil m).elim).sound h).moved rfl rfl rfl rfl rfl, fun _ x mx => ?_, .inr ⟨filter, k, first, _, diag, listing, known, first_, e, asks, rfl⟩, fun _ => Nat.le_refl _⟩
+      refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .append e, id, fun _ => id, id⟩, fun h => ((Firm.pushed e fun _ m => (List.not_mem_nil m).elim).sound h).moved rfl rfl rfl rfl rfl, fun _ x mx => ?_, .inr ⟨filter, k, first, _, diag, listing, known, first_, e, asks, rfl⟩, fun _ => Nat.le_refl _⟩
       exact (appended (P := fun t => ∀ a b c d, t.work ≠ .Destination a b c d) e nofun x mx).elim (still x) id
   | none =>
     rw [listing] at h
@@ -756,7 +757,7 @@ theorem singled {p cat m plan out} (h : Singular p cat m plan out) (asks : ∀ t
       exact ⟨((sole _).trans next.follows.toSame).trans (destined h).toSame, fun h' => (destined h).sound (next.firm.sound (sound _ h')), fun op => by rw [undestined h op]; exact next.no_destination still,
         .inl ((destined h).plain (next.no_items plain)), fun _ => by rw [(destined h).proposals, next.firm.proposals]; exact Nat.le_refl _⟩
     case Wildcard => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h <;> exact ⟨sole _, sound _, fun _ => still, .inl plain, fun _ => Nat.le_refl _⟩
-    all_goals cases h; exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id⟩, fun h => h.moved rfl rfl rfl rfl rfl, fun _ => still, .inl plain, none_ rfl⟩
+    all_goals cases h; exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩, fun h => h.moved rfl rfl rfl rfl rfl, fun _ => still, .inl plain, none_ rfl⟩
 
 /-! ### The launched call -/
 
@@ -767,13 +768,30 @@ def Reports (m : descriptor.Method) (p : Pending) (c : request.Check) : Prop :=
 /-- How a check of the call itself stands when the call is launched: the rules grant it, the host is asked, the call is refused, or what it names is
     missing and the caller may know that. -/
 def Stands (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (p : Pending) (c : request.Check) : Prop :=
-  (∀ E, Granted s a m E c) ∨ Asked s a m plan.target plan.operation none c p.tasks ∨ Turned p none ∨ (∀ E, Vanished s a E c) ∧ Reports m p c
+  (∀ E, Granted s a m E c) ∨ Asked s a m plan.target plan.operation none c p.tasks ∨ Turned p none ∨ (∀ E, Vanished s a E c) ∧ p.verdict.absent = true ∧ Reports m p c
+
+/-- A call that the screening let through, once its checks are scheduled and it is known what it is about. -/
+def Begun (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Prop :=
+  Screening s m plan.operation a (Domain s) false none ∧ ∃ k invalid allow q r rules predicates,
+    Scheduled s a m plan.target plan.hidden plan.operation none (Outer s a k invalid allow) (.Ok (),q) ∧ Aim s a m plan q (.Ok (),r) ∧
+      p = {r with rules, predicates, plan := some plan}
+
+/-- How a call ends before it is launched: no requirement applies, the screening refuses it, it cannot be scheduled, or no revision is pinned
+    to read at. -/
+def Early (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (st : server.Status) : Prop :=
+  (¬ IsBatch m plan ∧ plan.operation.val = []) ∨ Screening s m plan.operation a (Domain s) false (some st) ∨
+    Screening s m plan.operation a (Domain s) false none ∧ ∃ k invalid allow q,
+      Scheduled s a m plan.target plan.hidden plan.operation none (Outer s a k invalid allow) (.Err st,q) ∨
+      Scheduled s a m plan.target plan.hidden plan.operation none (Outer s a k invalid allow) (.Ok (),q) ∧ ∃ r,
+        Aim s a m plan q (.Err st,r) ∨ Aim s a m plan q (.Ok (),r) ∧ a.revision.bytes.val = []
 
 /-- A call about to be released or to wait for evidence, with everything its plan still has to pass. -/
 structure Arranged (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Prop where
   launched : Launched s a m plan p
+  begun : Begun s a m plan p
   clear : ∀ c ∈ plan.operation.val, ¬ CheckBlocked s m a false c
   operation : ∀ c ∈ plan.operation.val, Stands s a m plan p c
+  veiled : ∀ c ∈ plan.operation.val, Hides s a c → Veiled p.verdict
   items : ¬ IsBatch m plan ∨ (plan.items.val = [] ∧ p.invalid = true) ∨ Itemized s a m plan s.errors p
   selected : p.selected.val = []
   lists : Lists s.store.catalog m plan p
@@ -796,13 +814,14 @@ def Silent (reply : Reply) : Prop := ∃ st, reply = .Err st ∧ ¬ Finding st
 theorem denied_silent {st : server.Status} (h : IsDenial (some st)) : Silent (.Err st) := ⟨st, rfl, fun f => f.allowed h⟩
 
 theorem launch {s : server.Server} {a : server.Authority} {p reply} (h : Launch s a p reply) (worded : Worded p) :
-    Silent reply ∨ ∃ rules predicates, (p.tasks.val = [] ∨ rules = a.rules) ∧ Advances {p with rules, predicates} reply := by
-  rcases h with ⟨none_, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩
+    Silent reply ∧ p.revision.bytes.val = [] ∨ ∃ rules predicates, (p.tasks.val = [] ∨ rules = a.rules) ∧ Advances {p with rules, predicates} reply := by
+  rcases h with ⟨none_, h⟩ | ⟨_, ⟨unpinned, h⟩ | ⟨_, h⟩⟩
   · exact .inr ⟨_, _, .inl none_, h⟩
   · subst h
+    refine .inl ⟨?_, unpinned⟩
     cases at_ : p.verdict.said with
-    | none => exact .inl ⟨_, rfl, id⟩
-    | some c => exact .inl (denied_silent (worded.said at_))
+    | none => exact ⟨_, rfl, id⟩
+    | some c => exact denied_silent (worded.said at_)
   · exact .inr ⟨_, _, .inr rfl, h⟩
 
 /-- **What scheduling and screening leave of a check**: it is granted by the rules, asked of the host, refused, or about something that is missing
@@ -833,19 +852,23 @@ theorem settled {s m a target cs outer item c q} (h : Settled s a m target cs it
   · exact .inr (.inr (.inr ⟨fun _ => ⟨permits, .inl veiled⟩, .inr stray⟩))
 
 /-- A call is launched as its plan says, or refused at once in words that say nothing about the request or its resources. -/
-theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) (marked : MarkedPlan plan) : Silent reply ∨ ∃ p, Arranged s a m plan p ∧ Advances p reply := by
-  obtain ⟨k, kind, invalid, _, allow, allowed, ⟨_, _, _, _, denial, eq⟩ | ⟨_, refusal, screen, h⟩⟩ := h
-  · subst eq; exact .inl (denied_silent (issued_denial denial))
+theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) (marked : MarkedPlan plan) :
+    (∃ st, reply = .Err st ∧ ¬ Finding st ∧ Early s a m plan st) ∨ ∃ p, Arranged s a m plan p ∧ Advances p reply := by
+  have silent {st} (h : Silent (.Err st)) (e : Early s a m plan st) : (∃ x, (.Err st : Reply) = .Err x ∧ ¬ Finding x ∧ Early s a m plan x) := by
+    obtain ⟨_, same, quiet⟩ := h; cases same; exact ⟨st, rfl, quiet, e⟩
+  obtain ⟨k, kind, invalid, _, allow, allowed, ⟨none_, _, _, _, denial, eq⟩ | ⟨_, refusal, screen, h⟩⟩ := h
+  · subst eq; exact .inl (silent (denied_silent (issued_denial denial)) (.inl none_))
   cases refusal with
-  | some e => obtain ⟨_, _, denial⟩ := screen; cases h; exact .inl (denied_silent (check_denial denial))
+  | some e => have ⟨_, _, denial⟩ := screen; cases h; exact .inl (silent (denied_silent (check_denial denial)) (.inr (.inl screen)))
   | none =>
     dsimp only at h
     obtain ⟨⟨u, p⟩, sch, h⟩ := h
     cases u with
-    | Err e => cases h; exact .inl (denied_silent (scheduled_error sch nofun))
-    | Ok _ =>
+    | Err e => cases h; exact .inl (silent (denied_silent (scheduled_error sch nofun)) (.inr (.inr ⟨screen, _, _, _, _, .inl sch⟩)))
+    | Ok u =>
+      cases u
       dsimp only at h
-      obtain ⟨adds, asked, noted⟩ := all_asked sch (unplaced _) nofun
+      obtain ⟨adds, asked, noted, veils⟩ := all_asked sch (unplaced _) nofun
       have base := adds.follows
       have reasoned : Reasoned p := base.sound (.mk nofun (fun item yes => by cases item <;> exact Bool.noConfusion yes) fun _ mt => (List.not_mem_nil mt).elim)
       have asks : ∀ t ∈ p.tasks.val, Ordinary m plan.operation t := fun t mt => (adds.fresh t mt).resolve_left List.not_mem_nil
@@ -866,22 +889,23 @@ theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) (marked :
           exact ⟨noted rfl (.inr ⟨c, mc, gone⟩), .inl gone⟩
         · exact ⟨h.1, .inr h.2⟩
       -- Whatever happens next keeps the tasks of the outer checks.
-      have go {q : Pending} (same : Same p q) (sound : Reasoned p → Reasoned q) (quiet : allow = true → k = .Delete → NoDestination q.tasks ∧ q.effects.val.length ≤ 1)
+      have go {q : Pending} (aim : Aim s a m plan p (.Ok (),q)) (same : Same p q) (sound : Reasoned p → Reasoned q) (quiet : allow = true → k = .Delete → NoDestination q.tasks ∧ q.effects.val.length ≤ 1)
           (items : ¬ IsBatch m plan ∨ (plan.items.val = [] ∧ q.invalid = true) ∨ Itemized s a m plan s.errors q)
           (missing : p.verdict.absent = true → q.missing = true ∨ q.allow_missing = true ∧ q.kind = .Delete ∧ Harmless q ∧ p.missing ≠ true ∧ ¬ MissesAnother m plan.operation.val)
           (lists : Lists s.store.catalog m plan q) (present : NoItems q.tasks ∨ p.verdict.absent ≠ true)
           (ordered : Worded q ∧ InOrder q) (empty : IsBatch m plan → plan.items.val = [] → Stopped q ∨ EmptyTold s a m plan) (h : Launch s a {q with plan := some plan} reply) :
-          Silent reply ∨ ∃ p, Arranged s a m plan p ∧ Advances p reply := by
-        refine (launch h ⟨ordered.1.first, ordered.1.batch, ordered.1.after, ordered.1.needs, ordered.1.primary⟩).imp_right fun ⟨rules, predicates, ruled, adv⟩ => ?_
+          (∃ st, reply = .Err st ∧ ¬ Finding st ∧ Early s a m plan st) ∨ ∃ p, Arranged s a m plan p ∧ Advances p reply := by
+        refine (launch h ⟨ordered.1.first, ordered.1.batch, ordered.1.after, ordered.1.needs, ordered.1.primary⟩).imp (fun ⟨⟨st, e, quiet⟩, unpinned⟩ =>
+          ⟨st, e, quiet, .inr (.inr ⟨screen, _, _, _, _, .inr ⟨sch, _, .inr ⟨aim, by rw [← show q.revision = a.revision from same.revision.trans base.revision]; exact unpinned⟩⟩⟩)⟩) fun ⟨rules, predicates, ruled, adv⟩ => ?_
         have allow_ : q.allow_missing = allow := same.allow.trans base.allow
         have kind_ : q.kind = k := same.kind.trans base.kind
         refine ⟨{q with rules, predicates, plan := some plan}, ⟨⟨?_, ruled, same.errors.trans base.errors, same.subject.trans base.subject, same.revision.trans base.revision, kind_ ▸ kind,
-          fun yes => allowed.mp (allow_ ▸ yes), fun yes delete => quiet (allow_ ▸ yes) (kind_ ▸ delete), (sound reasoned).moved rfl rfl rfl rfl rfl⟩, screen,
-          fun c mc => ?_, items, ?_, lists, present.imp_right fun present live c mc search => ?_, ⟨ordered.1.first, ordered.1.batch, ordered.1.after, ordered.1.needs, ordered.1.primary⟩, ordered.2, empty⟩, adv⟩
+          fun yes => allowed.mp (allow_ ▸ yes), fun yes delete => quiet (allow_ ▸ yes) (kind_ ▸ delete), (sound reasoned).moved rfl rfl rfl rfl rfl⟩, ⟨screen, _, _, _, _, _, _, _, sch, aim, rfl⟩, screen,
+          fun c mc => ?_, fun c mc v => same.shy (veils rfl rfl c mc v), items, ?_, lists, present.imp_right fun present live c mc search => ?_, ⟨ordered.1.first, ordered.1.batch, ordered.1.after, ordered.1.needs, ordered.1.primary⟩, ordered.2, empty⟩, adv⟩
         · change q.cursor.val = 0; rw [same.start, base.start]; rfl
         · refine (stands c mc).imp_right (.imp (·.kept same.grown) (.imp same.verdict fun ⟨gone, h⟩ => ⟨gone, ?_⟩))
           obtain ⟨absent, own⟩ := stray c mc h
-          refine (missing absent).imp_right fun ⟨allows, delete, still, sure, no⟩ => ⟨allows, delete, still, ?_⟩
+          refine ⟨(same.lost True ⟨absent, .inr trivial⟩).1, (missing absent).imp_right fun ⟨allows, delete, still, sure, no⟩ => ⟨allows, delete, still, ?_⟩⟩
           rcases own with gone | bad | own
           · exact Classical.byContradiction fun other => no ⟨c, mc, gone, other⟩
           · exact (sure bad).elim
@@ -902,18 +926,19 @@ theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) (marked :
           · exact (present stray.1).elim
       have first : Outermost p := (outermost_start rfl rfl rfl rfl rfl).says (scheduled_says sch fun no => (no rfl).elim)
       obtain ⟨⟨u, q⟩, aim, h⟩ := h
+      have aimed := aim
       rcases aim with ⟨is, r, batch, e⟩ | ⟨single, ⟨absent, missing, told, e⟩ | ⟨here, one⟩⟩
       · cases e
-        have turn : Follows p {p with missing := p.verdict.absent} := ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ h => ⟨h.1, .inl h.1⟩⟩,
-          ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ h => ⟨h.1, .inl h.1⟩, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩
+        have turn : Follows p {p with missing := p.verdict.absent} := ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ h => ⟨h.1, .inl h.1⟩, id⟩,
+          ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ h => ⟨h.1, .inl h.1⟩, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, id⟩
         obtain ⟨same, sound, more, items⟩ := batched batch (fun t mt => (asks t mt).plain) empty.1 empty.2.1 empty.2.2 marked.items
         rw [show ({p with missing := p.verdict.absent} : Pending).errors = p.errors from rfl, base.errors] at items
         have ordered := batch_order batch (first.says (.same rfl rfl rfl rfl rfl))
-        exact go (turn.toSame.trans same) (sound ∘ turn.sound) (fun yes _ => ((allowed.mp yes).1 is).elim) (.inr items)
+        exact go aimed (turn.toSame.trans same) (sound ∘ turn.sound) (fun yes _ => ((allowed.mp yes).1 is).elim) (.inr items)
           (fun gone => .inl ((same.lost False ⟨gone, .inl gone⟩).2.resolve_right id)) (.inl (more plain)) (.inl (more plain)) ⟨ordered.1, ordered.2.1⟩ (fun _ none_ => ordered.2.2 none_) h
       · cases e
         have o := first.says (q := {Sole p .NoChange with missing}) (.same rfl rfl rfl rfl rfl)
-        refine go (q := {Sole p .NoChange with missing}) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ h => ⟨h.1, h.2.imp_left fun yes => told.mpr (.inl yes)⟩⟩ (fun h => h.moved rfl rfl rfl rfl rfl)
+        refine go (q := {Sole p .NoChange with missing}) aimed ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ h => ⟨h.1, h.2.imp_left fun yes => told.mpr (.inl yes)⟩, id⟩ (fun h => h.moved rfl rfl rfl rfl rfl)
           (fun _ _ => ⟨nothing, Nat.le_refl _⟩) (.inl single) (fun _ => ?_) (.inl plain) (.inl plain) ⟨o.worded, o.order⟩ (fun is => (single is).elim) h
         by_cases yes : missing = true
         · exact .inl yes
@@ -923,11 +948,12 @@ theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) (marked :
       · cases u with
         | Err e =>
           cases h
-          refine .inl ((singular_error one).elim denied_silent fun e => ?_)
+          refine .inl (silent ((singular_error one).elim denied_silent fun e => ?_) (.inr (.inr ⟨screen, _, _, _, _, .inr ⟨sch, _, .inl aimed⟩⟩)))
           rw [e]; exact ⟨_, rfl, id⟩
-        | Ok _ =>
+        | Ok u =>
+          cases u
           obtain ⟨same, sound, quiet, lists, few⟩ := singled one asks
-          exact go same sound (fun yes delete => ⟨quiet (by
+          exact go aimed same sound (fun yes delete => ⟨quiet (by
             have ⟨_, idem⟩ := allowed.mp yes
             split at idem
             · -- A custom upsert's own action is an update.
@@ -1005,11 +1031,11 @@ theorem Asks.asking {s a m target cs item c t} (h : Asks s a m target cs item c 
     that. The call then reports the absence, or it is a delete that may find nothing. -/
 theorem operation_passes {s : server.Server} {a : server.Authority} {m plan p f E} (arr : Arranged s a m plan p) (later : Later p f) (clear : Unrefused f none)
     (visited : ∀ (j : Nat) t, p.tasks.val[j]? = some t → Asking t → Visited p f E t) :
-    ∀ c ∈ plan.operation.val, Granted s a m E c ∨ Vanished s a E c ∧
+    ∀ c ∈ plan.operation.val, Granted s a m E c ∨ Vanished s a E c ∧ f.verdict.absent = true ∧
       (f.missing = true ∨ Idempotent m plan ∧ Kind m plan.operation .Delete ∧ Harmless f ∧ Owned m plan.target plan.operation c) := fun c mc => by
   have l := arr.launched
   have permits : Selectors.Permits a.credential c.permission := Classical.byContradiction fun no => arr.clear c mc (.inl no)
-  rcases arr.operation c mc with yes | ⟨j, t, at_, asks⟩ | turned | ⟨away, rest⟩
+  rcases arr.operation c mc with yes | ⟨j, t, at_, asks⟩ | turned | ⟨away, gone, rest⟩
   · exact .inl (yes E)
   · rcases answered l (List.mem_of_getElem? at_) asks (visited j t at_ asks.asking) clear (fun h => (h rfl).elim) permits with
       yes | ⟨_, bad, _⟩ | ⟨away, ⟨_, bad, _⟩ | ⟨_, rest⟩⟩
@@ -1018,7 +1044,7 @@ theorem operation_passes {s : server.Server} {a : server.Authority} {m plan p f 
     · cases bad
     · exact .inr ⟨away, rest⟩
   · exact (clear.granted (later.turned nofun turned)).elim
-  · refine .inr ⟨away E, rest.imp later.missing fun ⟨allow, delete, still, own⟩ => ?_⟩
+  · refine .inr ⟨away E, (later.astray True ⟨gone, .inr trivial⟩).1, rest.imp later.missing fun ⟨allow, delete, still, own⟩ => ?_⟩
     exact ⟨l.allow allow, delete ▸ l.kind, later.harmless (l.quiet allow delete).1 still, .addressed own⟩
 
 /-- **So was each check of every item**, except where the item has failed: with partial results alone, and in any other batch because the resource is
@@ -1088,7 +1114,7 @@ theorem released {s : server.Server} {a : server.Authority} {m plan reply E read
     · exact (fin.going (by rw [later.batch]; exact denial) (later.stopped outer stopped)).elim
     · exact ⟨some_, by rw [later.batch]; exact denial⟩
   refine ⟨used, split, fun is => (batched is).1, fun c mc => ?_, fun i it at_ fine c mc => ?_⟩
-  · refine (operation_passes arr later (fin.unrefused nofun) asked c mc).imp_right fun ⟨away, rest⟩ => ?_
+  · refine (operation_passes arr later (fin.unrefused nofun) asked c mc).imp_right fun ⟨away, _, rest⟩ => ?_
     obtain ⟨idem, kind, still, own⟩ := rest.resolve_left fin.present
     exact ⟨quiet still, idem, kind, own, away⟩
   · have is : IsBatch m plan := .inl (List.ne_nil_of_mem (List.mem_of_getElem? at_))

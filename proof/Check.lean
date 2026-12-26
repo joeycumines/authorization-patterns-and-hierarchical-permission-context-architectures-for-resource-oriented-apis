@@ -428,6 +428,8 @@ import all AuthzProof.Utf8
 import all AuthzProof.Validated
 import all AuthzProof.ValidatedCall
 import all AuthzProof.UnseenCall
+import all AuthzProof.AliasVeils
+import all AuthzProof.HiddenCall
 import all AuthzProof.Varint
 import all AuthzProof.Verdict
 import all AuthzProof.VisibleStep

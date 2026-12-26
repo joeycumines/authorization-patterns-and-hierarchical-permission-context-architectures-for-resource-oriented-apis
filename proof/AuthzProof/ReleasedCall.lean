@@ -86,10 +86,10 @@ theorem bound_marked {bytes service tags advisory lite cat m call aliases plan} 
     (mm : m ∈ cat.methods.val) (h : Bound cat m call aliases (some plan)) : MarkedPlan plan := by
   obtain ⟨msg, _, base, made, fin⟩ := h
   obtain ⟨_, items, _, rfl, kept⟩ := AdviceAgreed.final_shape fin
-  have views : PlanPairs.Views (fun _ _ _ _ => True) (fun _ => True) (.Verified aliases) (.Verified aliases) :=
-    ⟨fun _ => trivial, fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial⟩
+  have views : PlanPairs.Views False (fun _ _ _ _ => True) (fun _ => True) (.Verified aliases) (.Verified aliases) :=
+    ⟨nofun, fun _ => trivial, fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial⟩
   have pair := PlanPairs.plan_pair views ⟨fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial⟩ ((catalog_facts known).2.2.2.methods m mm) made made
-  have each {cs : List request.Check} (h : List.Forall₂ (PlanPairs.Alike fun _ _ _ _ => True) cs cs) : Marked cs := fun c mc => (List.forall₂_same.mp h c mc).marked
+  have each {cs : List request.Check} (h : List.Forall₂ (PlanPairs.Alike False fun _ _ _ _ => True) cs cs) : Marked cs := fun c mc => (List.forall₂_same.mp h c mc).marked
   refine ⟨each pair.operation, fun it mt => ?_⟩
   obtain ⟨j, lt, eq⟩ := List.getElem_of_mem mt
   have lt' : j < base.items.val.length := by rw [kept.length_eq]; exact lt

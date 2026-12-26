@@ -1068,8 +1068,8 @@ theorem Shows.lost {b : descriptor.Binding} {cs x y v w} (h : ∀ w', Targeted b
 
 /-- **The two sides' views of every name a call may supply.** -/
 theorem views {hints : Slice alias.AliasHint} {aliases : Slice alias.Alias} (mine : Targets (.Advisory hints)) (theirs : Targets (.Verified aliases)) :
-    PlanPairs.Views Near (fun s => Utf8Valid s.bytes.val ∧ Agreeing hints aliases s) (.Advisory hints) (.Verified aliases) := by
-  refine ⟨fun _ => .shown ⟨trivial, nofun⟩, fun _ h only => ⟨⟨rfl, nofun⟩, fun a e => ?_⟩, ?_⟩
+    PlanPairs.Views False Near (fun s => Utf8Valid s.bytes.val ∧ Agreeing hints aliases s) (.Advisory hints) (.Verified aliases) := by
+  refine ⟨nofun, fun _ => .shown ⟨trivial, nofun⟩, fun _ h only => ⟨⟨rfl, nofun⟩, fun a e => ?_⟩, ?_⟩
   · cases only a e; exact ⟨nofun, rfl, nofun⟩
   rintro b small s ⟨valid, agree⟩ x y hx hy v w h tv tw th
   have exact_ {bytes} (lx : PlanPlaces.Located b bytes x.address) (ly : PlanPlaces.Located b bytes y.address) : Over s v w := by

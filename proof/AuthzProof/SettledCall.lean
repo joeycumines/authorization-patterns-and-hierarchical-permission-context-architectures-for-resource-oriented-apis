@@ -863,39 +863,21 @@ private theorem aims {p cat m plan out} (h : Singular p cat m plan out) : Quiet 
 /-- **A refusal is settled by the request and the rules.** Of a call on one resource, take the first requirement that keeps from the caller that the addressed name
 is missing, where none before it is on a derived parent. Its denial names what the caller wrote and the requirement's own key. It is already the call's
 cause when the host is first asked for a row, so by `settled_refusal` and `settled_denial` no row can change what a refusal says. -/
-theorem prepared_settles {s a m plan p} (h : Prepare s a m plan (.Ok (.Pending p))) (single : ¬ IsBatch m plan) {k : Std.Usize} {c : request.Check}
+theorem begun_settles {s a m plan p} (h : Released.Begun s a m plan p) (single : ¬ IsBatch m plan) {k : Std.Usize} {c : request.Check}
     (at_ : plan.operation.val[k.val]? = some c) (kept : Concealed s a m s.errors c)
     (sole : ∀ (j : Nat) x, j < k.val → plan.operation.val[j]? = some x → ¬ Concealed s a m s.errors x ∧ ¬ Derived x) :
     ∃ d, Denial.ForCheck (Domain s) c d ∧ Settled p ⟨UNDISCLOSED, k, d⟩ ∧ Single p := by
-  obtain ⟨kind, _, invalid, _, allow, _, ⟨_, _, _, _, _, bad⟩ | ⟨_, refusal, _, h⟩⟩ := h
-  · cases bad
-  cases refusal with
-  | some e => cases h
-  | none =>
-    obtain ⟨⟨u, q⟩, sch, h⟩ := h
-    cases u with
-    | Err e => cases h
-    | Ok u =>
-      cases u
-      obtain ⟨d, denial, settled⟩ := scheduled_settles sch rfl rfl at_ kept sole
-      refine ⟨d, denial, ?_⟩
-      obtain ⟨⟨u, r⟩, aim, h⟩ := h
-      cases u with
-      | Err e => cases h
-      | Ok u =>
-        dsimp only at h
-        have quiet : Quiet q r := by
-          rcases aim with ⟨batch, _⟩ | ⟨_, ⟨_, _, _, e⟩ | ⟨_, one⟩⟩
-          · exact (single batch).elim
-          · cases e; exact ⟨rfl, fun _ => .inl, rfl, rfl⟩
-          · exact aims one
-        have firm := (Released.all_asked sch (Released.unplaced _) nofun).1.firm
-        have alone : Single r := quiet.single ⟨firm.batch, List.eq_nil_of_length_eq_zero firm.slots⟩
-        have there := quiet.settled settled
-        rcases h with ⟨_, i, _, _, _, rfl⟩ | ⟨_, ⟨_, e⟩ | ⟨_, i, _, _, _, rfl⟩⟩
-        · exact ⟨⟨there.first, there.own, there.ahead⟩, alone.batch, alone.slots⟩
-        · cases e
-        · exact ⟨⟨there.first, there.own, there.ahead⟩, alone.batch, alone.slots⟩
+  obtain ⟨_, _, _, _, q, r, _, _, sch, aim, rfl⟩ := h
+  obtain ⟨d, denial, settled⟩ := scheduled_settles sch rfl rfl at_ kept sole
+  have quiet : Quiet q r := by
+    rcases aim with ⟨batch, _⟩ | ⟨_, ⟨_, _, _, e⟩ | ⟨_, one⟩⟩
+    · exact (single batch).elim
+    · cases e; exact ⟨rfl, fun _ => .inl, rfl, rfl⟩
+    · exact aims one
+  have firm := (Released.all_asked sch (Released.unplaced _) nofun).1.firm
+  have alone : Single r := quiet.single ⟨firm.batch, List.eq_nil_of_length_eq_zero firm.slots⟩
+  have there := quiet.settled settled
+  exact ⟨d, denial, ⟨there.first, there.own, there.ahead⟩, alone.batch, alone.slots⟩
 
 /-- **What a name led to is no part of its denial.** An unknown alias and one whose target the caller may not see are refused in the same words. -/
 theorem denial_of_name {domain : Str} {c : request.Check} {d : server.Status} (address : request.Address) (hidden : Option request.Address) :
@@ -904,5 +886,5 @@ theorem denial_of_name {domain : Str} {c : request.Check} {d : server.Status} (a
 #print axioms settled_refusal
 #print axioms scheduled_settles
 #print axioms settled_denial
-#print axioms prepared_settles
+#print axioms begun_settles
 end AuthzProof.Enforcement

@@ -27,17 +27,21 @@ def Shielded (s : server.Server) (a : server.Authority) (m : descriptor.Method) 
 def Withheld (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (E : List Evidence) : Prop :=
   ∃ c ∈ plan.operation.val, ¬ Granted s a m E c ∧ ¬ Vanished s a E c
 
+/-- More evidence takes no permission away. -/
+theorem Granted.more {E E' : List Evidence} {c} (h : Granted s a m E c) (sub : ∀ e ∈ E, e ∈ E') : Granted s a m E' c := by
+  obtain ⟨permits, h⟩ := h
+  refine ⟨permits, ?_⟩
+  cases addr : c.address <;> rw [addr] at h <;> dsimp only at h ⊢
+  case Concrete => exact h.imp_right fun ⟨row, me, rest⟩ => ⟨row, sub _ me, rest⟩
+  case Wildcard => exact h.imp_right (·.imp (fun ⟨r, rows, row, me, rest⟩ => ⟨r, rows, row, sub _ me, rest⟩) fun ⟨r, rows, me⟩ => ⟨r, rows, sub _ me⟩)
+
 theorem Withheld.sub {E E' : List Evidence} (h : Withheld s a m plan E') (sub : ∀ e ∈ E, e ∈ E') : Withheld s a m plan E := by
   obtain ⟨c, mc, ungranted, untold⟩ := h
-  refine ⟨c, mc, fun ⟨permits, h⟩ => ungranted ⟨permits, ?_⟩, fun ⟨permits, h⟩ => untold ⟨permits, ?_⟩⟩
-  · cases addr : c.address <;> rw [addr] at h <;> dsimp only at h ⊢
-    case Concrete => exact h.imp_right fun ⟨row, me, rest⟩ => ⟨row, sub _ me, rest⟩
-    case Wildcard => exact h.imp_right (·.imp (fun ⟨r, rows, row, me, rest⟩ => ⟨r, rows, row, sub _ me, rest⟩) fun ⟨r, rows, me⟩ => ⟨r, rows, sub _ me⟩)
-  · refine h.imp_right fun h => ?_
-    cases addr : c.address <;> rw [addr] at h <;> dsimp only at h ⊢
-    case Concrete => exact ⟨h.1, h.2.imp fun row ⟨me, rest⟩ => ⟨sub _ me, rest⟩⟩
-    case Wildcard => exact ⟨h.1, h.2.1, h.2.2.imp fun rows ⟨me, rest⟩ => ⟨sub _ me, rest⟩⟩
-    case Missing => exact h
+  refine ⟨c, mc, fun h => ungranted (h.more sub), fun ⟨permits, h⟩ => untold ⟨permits, h.imp_right fun h => ?_⟩⟩
+  cases addr : c.address <;> rw [addr] at h <;> dsimp only at h ⊢
+  case Concrete => exact ⟨h.1, h.2.imp fun row ⟨me, rest⟩ => ⟨sub _ me, rest⟩⟩
+  case Wildcard => exact ⟨h.1, h.2.1, h.2.2.imp fun rows ⟨me, rest⟩ => ⟨sub _ me, rest⟩⟩
+  case Missing => exact h
 
 /-- The call is not waiting for evidence. -/
 def Over : Reply → Prop
@@ -47,48 +51,51 @@ def Over : Reply → Prop
 /-- The host gave an answer that its question does not allow, such as a row of another name. -/
 def Faulty (out : Reply) : Prop := ∃ domain alerts, out = .Err {Handler.unavailable domain with alerts}
 
+/-- How a shielded call ends: in the denial `d`, by the host's own fault, or with nothing that refuses it and every question about permission answered. -/
+theorem shielded_ends {p k d reply E out} (arr : Arranged s a m plan p) (adv : Advances p reply) (settled : Enforcement.Settled p ⟨UNDISCLOSED, k, d⟩)
+    (alone : Single p) (consumed : Consume Resumes E reply out []) (over : Over out) : (∃ alerts, out = .Err {d with alerts}) ∨ Faulty out ∨
+      ∃ f, Later p f ∧ Unrefused f none ∧ f.verdict.first ≠ none ∧ ∀ (j : Nat) t, p.tasks.val[j]? = some t → Asking t → Visited p f E t := by
+  have l := arr.launched
+  obtain ⟨f, later, ends, ⟨⟨ordered, settled⟩, single'⟩, all⟩ := carried (I := fun q => (Ordered q ∧ Enforcement.Settled q ⟨UNDISCLOSED, k, d⟩) ∧ Single q)
+    (fun here h ⟨⟨o, z⟩, one⟩ => have keeps := applied_keeps h here z; ⟨⟨o.keep here h, z.keeps keeps⟩, one.keeps keeps⟩)
+    (fun i ⟨⟨o, z⟩, one⟩ => ⟨⟨o.move i, z.first, z.own, z.ahead⟩, one.batch, one.slots⟩) adv l.reasoned l.start
+    ⟨⟨⟨l.reasoned, arr.worded, arr.order⟩, settled⟩, alone⟩ consumed
+  have there {j : Nat} {t} (at_ : p.tasks.val[j]? = some t) : f.tasks.val[j]? = some t := by rw [later.tasks]; exact at_
+  rcases out with (ready | next) | st
+  case Ok.Pending => exact over.elim
+  case Ok.Ready =>
+    have fin : Final f ready := ends
+    exact .inr (.inr ⟨f, later, fin.unrefused nofun, by rw [settled.first]; exact nofun, fun j t at_ _ => all j t (Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp (there at_)).1 fin.over) at_⟩)
+  rcases past ordered ends with ⟨_, ⟨_, ⟨_, said⟩, rfl⟩ | batch, rfl⟩ | ⟨domain, alerts, rfl⟩ | ⟨clear, behind⟩
+  · refine .inl ⟨f.alerts, ?_⟩
+    unfold server.verdict.Verdict.said server.verdict.Verdict.reason at said
+    rw [settled.first] at said
+    split at said
+    · cases said; rfl
+    · cases said
+  · rcases batch with ⟨_, said⟩ | ⟨_, batch⟩
+    · refine .inl ⟨f.alerts, ?_⟩
+      unfold server.verdict.Verdict.reason at said
+      rw [settled.first] at said
+      cases said; rfl
+    · rw [single'.batch] at batch; cases batch
+  · exact .inr (.inl ⟨_, _, rfl⟩)
+  · exact .inr (.inr ⟨f, later, clear none, by rw [settled.first]; exact nofun, fun j t at_ asking => all j t (behind j t (there at_) asking) at_⟩)
+
 /-- **What is withheld is refused in words fixed beforehand.** The denial `d` names what the caller wrote and the requirement's own key. It depends on the
     request and the rules, and on no evidence. -/
 theorem one_refusal {p k c} (marked : MarkedPlan plan) (prep : Prepare s a m plan (.Ok (.Pending p))) (shielded : Shielded s a m plan k c) : ∃ d, Denial.ForCheck (Domain s) c d ∧
     ∀ {E out rest}, Consume Resumes E (.Ok (.Pending p)) out rest → Over out → Withheld s a m plan E → Faulty out ∨ ∃ alerts, out = .Err {d with alerts} := by
   obtain ⟨single, at_, kept, sole⟩ := shielded
-  obtain ⟨d, denial, firm, alone⟩ := prepared_settles prep single at_ kept sole
+  obtain ⟨p₀, arr, adv⟩ := (arranged_any prep marked).resolve_left fun ⟨_, e, _⟩ => by cases e
+  obtain ⟨d, denial, firm, alone⟩ := begun_settles arr.begun single at_ kept sole
   refine ⟨d, denial, fun {E out rest} consumed over held => ?_⟩
   obtain ⟨used, split, consumed⟩ := consumed_used consumed
-  have held : Withheld s a m plan used := held.sub fun e me => by rw [split]; exact List.mem_append_left _ me
-  obtain ⟨x, mx, ungranted, untold⟩ := held
-  rcases out with (ready | next) | st
-  case Ok.Pending => exact over.elim
-  case Ok.Ready =>
-    obtain ⟨used', split', _, ops, _⟩ := released prep marked consumed
-    rw [List.append_nil] at split'
-    subst split'
-    exact ((ops x mx).elim ungranted fun gone => untold gone.2.2.2.2).elim
-  case Err =>
-    obtain ⟨p₀, arr, adv⟩ := (arranged_any prep marked).resolve_left fun ⟨_, e, _⟩ => by cases e
-    have l := arr.launched
-    have ⟨i, _, _, _, eq⟩ := adv
-    have start : (Ordered p₀ ∧ Enforcement.Settled p₀ ⟨UNDISCLOSED, k, d⟩) ∧ Single p₀ := by
-      subst eq; exact ⟨⟨⟨l.reasoned, arr.worded, arr.order⟩, firm.first, firm.own, firm.ahead⟩, alone.batch, alone.slots⟩
-    obtain ⟨f, later, ends, ⟨⟨ordered, settled⟩, single'⟩, all⟩ := carried (I := fun q => (Ordered q ∧ Enforcement.Settled q ⟨UNDISCLOSED, k, d⟩) ∧ Single q)
-      (fun here h ⟨⟨o, z⟩, one⟩ => have keeps := applied_keeps h here z; ⟨⟨o.keep here h, z.keeps keeps⟩, one.keeps keeps⟩)
-      (fun i ⟨⟨o, z⟩, one⟩ => ⟨⟨o.move i, z.first, z.own, z.ahead⟩, one.batch, one.slots⟩) adv l.reasoned l.start start consumed
-    rcases past ordered ends with ⟨_, ⟨_, ⟨_, said⟩, rfl⟩ | batch, rfl⟩ | ⟨domain, alerts, rfl⟩ | ⟨clear, behind⟩
-    · refine .inr ⟨f.alerts, ?_⟩
-      unfold server.verdict.Verdict.said server.verdict.Verdict.reason at said
-      rw [settled.first] at said
-      split at said
-      · cases said; rfl
-      · cases said
-    · rcases batch with ⟨_, said⟩ | ⟨_, batch⟩
-      · refine .inr ⟨f.alerts, ?_⟩
-        unfold server.verdict.Verdict.reason at said
-        rw [settled.first] at said
-        cases said; rfl
-      · rw [single'.batch] at batch; cases batch
-    · exact .inl ⟨_, _, rfl⟩
-    · exact ((operation_passes arr later (clear none) (fun j t at_ asking => all j t (behind j t (by rw [later.tasks]; exact at_) asking) at_) x mx).elim
-        ungranted fun h => untold h.1).elim
+  obtain ⟨x, mx, ungranted, untold⟩ : Withheld s a m plan used := held.sub fun e me => by rw [split]; exact List.mem_append_left _ me
+  rcases shielded_ends arr adv firm alone consumed over with said | bad | ⟨f, later, clear, _, visited⟩
+  · exact .inr said
+  · exact .inl bad
+  · exact ((operation_passes arr later clear visited x mx).elim ungranted fun h => untold h.1).elim
 
 /-- The same reply, but for the notices that only the operator gets. -/
 def Alike (x y : Reply) : Prop := x = y ∨ ∃ st alerts, x = .Err st ∧ y = .Err {st with alerts}

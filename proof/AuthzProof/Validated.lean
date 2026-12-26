@@ -116,7 +116,7 @@ theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st 
     (IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
     (¬ IsPartial m plan → (∀ it ∈ plan.items.val, Sited s.store.catalog m it) → ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val,
       Granted s a m used c ∨ Vanished s a used c ∨ c.address = .Unbound ∧ Told s a m plan it) := by
-  obtain ⟨p, arr, adv⟩ := (arranged_any prep marked).resolve_left fun ⟨_, e, silent⟩ => by subst e; cases consumed.1; exact silent found
+  obtain ⟨p, arr, adv⟩ := (arranged_any prep marked).resolve_left fun ⟨_, e, silent⟩ => by subst e; cases consumed.1; exact silent.1 found
   obtain ⟨used, split, consumed⟩ := consumed_used consumed
   have l := arr.launched
   obtain ⟨f, later, ends, ordered, all⟩ := carried Ordered.keep Ordered.move adv l.reasoned l.start ⟨l.reasoned, arr.worded, arr.order⟩ consumed

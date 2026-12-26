@@ -157,6 +157,8 @@ public import AuthzProof.ItemPlaces
 public import AuthzProof.ReleasedCall
 public import AuthzProof.ValidatedCall
 public import AuthzProof.UnseenCall
+public import AuthzProof.AliasVeils
+public import AuthzProof.HiddenCall
 public import AuthzProof.ReleasedRun
 public import AuthzProof.PrivateUnseen
 public import AuthzProof.PrivateChange

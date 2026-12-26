@@ -759,7 +759,7 @@ private theorem resolution_ext {x y : alias.Resolution} (segs : x.segments = y.s
     (known : x.known = y.known) (gaps : x.open = y.open) : x = y := by
   cases x; cases y; cases segs; cases indirect; cases visible; cases missing; cases unknown; cases known; cases gaps; rfl
 
-private theorem Gap.unique {prior : Vec Std.Usize} {parts : Vec Str} {x y : Vec Std.Usize}
+theorem Gap.unique {prior : Vec Std.Usize} {parts : Vec Str} {x y : Vec Std.Usize}
     (a : Gap prior parts x) (b : Gap prior parts y) : x = y :=
   Slice.val_inj ((List.map_inj_right (fun _ _ => UScalar.val_inj)).mp (a.trans b.symm))
 
@@ -832,7 +832,7 @@ theorem Step.unique {aliases written before x y}
       obtain rfl := first.unique first'
       exact effect.unique effect'
 
-private theorem resolved_empty {aliases s} (h : Resolved aliases [] s) : s = Initial := by
+theorem resolved_empty {aliases s} (h : Resolved aliases [] s) : s = Initial := by
   generalize eq : ([] : List Str) = parts at h
   cases h with
   | initial => rfl

@@ -243,14 +243,14 @@ theorem cleared_over {b : Basis} {credential} (perm : c.permission = k.permissio
 
 /-- **A check the client was allowed clears the server's check of the same place**, and what is left of it where the
     caller may not learn that the name led there. -/
-theorem cleared_across {s : server.Server} {a : server.Authority} (al : Alike Near c k) (g : Granted (Of s a) c) (direct : Direct m c)
+theorem cleared_across {s : server.Server} {a : server.Authority} (al : Alike False Near c k) (g : Granted (Of s a) c) (direct : Direct m c)
     (within : Selectors.Permits a.credential c.permission) : Clears s m a k :=
   ⟨cleared_over al.permission al.target al.supplied al.address.1 g direct within, fun v e =>
     ⟨(al.address.2 v e).1, cleared_over (k := {k with address := v, hidden := none}) al.permission al.target al.supplied (al.address.2 v e).2 g direct within⟩⟩
 
 /-- **A check the client was refused is refused at the server's check of the same place**, even where the caller may not
     learn that the name led there. -/
-theorem refused_across {b : Basis} (al : Alike Near c k) (r : AdviceTruth.Refused b c) (direct : Direct m c) :
+theorem refused_across {b : Basis} (al : Alike False Near c k) (r : AdviceTruth.Refused b c) (direct : Direct m c) :
     AdviceTruth.Refused b (Unseen k) ∧ Direct m (Unseen k) := by
   have cover : AliasViews.Covers c.address (Absent k) := by
     unfold Absent
@@ -280,7 +280,7 @@ def Consistent (cat : descriptor.Catalog) (call : request.Call) (hints : Slice a
 
 /-- The client's plan and the server's ask the same questions of the same places. -/
 def Judged (cat : descriptor.Catalog) (call : request.Call) (under : alias.Aliases) (aliases : Mappings) : Prop :=
-  ∀ m ∈ cat.methods.val, m.rpc = call.rpc → ∀ p q, FullBodyUnder JsonBody cat m call under (some p) → FullBody JsonBody cat m call aliases (some q) → Paired Near p q
+  ∀ m ∈ cat.methods.val, m.rpc = call.rpc → ∀ p q, FullBodyUnder JsonBody cat m call under (some p) → FullBody JsonBody cat m call aliases (some q) → Paired False Near p q
 
 theorem reads_one {cat : descriptor.Catalog} [NameTables.Indexed cat.schema] {d call x y} (hx : ReadsBody JsonBody cat.schema d call x) (hy : ReadsBody JsonBody cat.schema d call y) : x = y := by
   unfold ReadsBody at hx hy
@@ -309,9 +309,9 @@ theorem final_shape {cat : descriptor.Catalog} {d msg base p} (h : Finalized Roo
   · exact ⟨base.chosen_id, base.items, base.invalid, e, still⟩
 
 /-- Two views of one body ask the same questions. -/
-theorem bodies_pair {N Spoken A B} (views : PlanPairs.Views N Spoken A B) {cat : descriptor.Catalog} (known : Described cat) {d} (mem : d ∈ cat.methods.val) {call p q}
+theorem bodies_pair {E N Spoken A B} (views : PlanPairs.Views E N Spoken A B) {cat : descriptor.Catalog} (known : Described cat) {d} (mem : d ∈ cat.methods.val) {call p q}
     (speaks : ∀ msg, ReadsBody JsonBody cat.schema d call msg → Speaks Spoken msg d)
-    (x : FullBodyUnder JsonBody cat d call A (some p)) (y : FullBodyUnder JsonBody cat d call B (some q)) : Paired N p q := by
+    (x : FullBodyUnder JsonBody cat d call A (some p)) (y : FullBodyUnder JsonBody cat d call B (some q)) : Paired E N p q := by
   have := known.indexed
   obtain ⟨msg, reads, base, made, fin⟩ := x
   obtain ⟨msg', reads', base', made', fin'⟩ := y
@@ -320,7 +320,7 @@ theorem bodies_pair {N Spoken A B} (views : PlanPairs.Views N Spoken A B) {cat :
   have pair := PlanPairs.plan_pair views (speaks msg reads) ((catalog_facts desc).2.2.2.methods d mem) made made'
   obtain ⟨_, _, _, rfl, left⟩ := final_shape fin
   obtain ⟨_, _, _, rfl, right⟩ := final_shape fin'
-  have items : PlanPairs.Slots N _ _ := PlanPairs.each_of (left.length_eq.symm.trans (pair.items.length_eq.trans right.length_eq)) fun i u v hu hv => by
+  have items : PlanPairs.Slots E N _ _ := PlanPairs.each_of (left.length_eq.symm.trans (pair.items.length_eq.trans right.length_eq)) fun i u v hu hv => by
     have iu := (List.getElem?_eq_some_iff.mp hu).1
     have iv := (List.getElem?_eq_some_iff.mp hv).1
     have hx := List.getElem?_eq_getElem (l := base.items.val) (i := i) (by rw [left.length_eq]; exact iu)
@@ -372,8 +372,8 @@ theorem plain_same {cat : descriptor.Catalog} (known : Described cat) {m} (mem :
     (x : FullBodyUnder JsonBody cat m call Hintless.Plainly (some p)) (y : FullBody JsonBody cat m call (Vec.new _) (some q)) :
     p = q ∧ ∀ it ∈ p.items.val, Known it := by
   have := known.indexed
-  have plain : PlanPairs.Views (fun _ v _ _ => Direct v) (fun s => Utf8Valid s.bytes.val) Hintless.Plainly Hintless.Plainly := by
-    refine ⟨fun _ => trivial, fun _ _ _ => trivial, fun b small s _ x _ hx _ v _ _ tv _ _ => ?_⟩
+  have plain : PlanPairs.Views False (fun _ v _ _ => Direct v) (fun s => Utf8Valid s.bytes.val) Hintless.Plainly Hintless.Plainly := by
+    refine ⟨nofun, fun _ => trivial, fun _ _ _ => trivial, fun b small s _ x _ hx _ v _ _ tv _ _ => ?_⟩
     change RequestAddress.ResolvedName b s.bytes.val _ x at hx
     unfold RequestAddress.ResolvedName at hx
     rw [ite_eq_left (.inl rfl)] at hx
@@ -412,7 +412,7 @@ theorem called_mem {cat call m} (called : Called cat call m) : m ∈ cat.methods
 variable {world : World} {c : client.Advice} {s : server.Server} {a : server.Authority} {call : request.Call} {m : descriptor.Method} {p q : request.Plan}
   {under : alias.Aliases} {aliases : Mappings}
 
-theorem permitted_cleared {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ k ∈ ks, ∃ x ∈ cs, Alike Near x k)
+theorem permitted_cleared {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ k ∈ ks, ∃ x ∈ cs, Alike False Near x k)
     (h : Permitted world c m a.credential cs) : ∀ k ∈ ks, Clears s m a k := by
   obtain ⟨within, t, proof⟩ := h
   have granted := proves_here same proof
@@ -420,25 +420,25 @@ theorem permitted_cleared {cs ks : List request.Check} (same : Unchanged world c
   obtain ⟨x, mx, al⟩ := rel k mk
   exact cleared_across al (granted x mx) (within x mx).2.1 (within x mx).1
 
-theorem rejected_blocked {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ x ∈ cs, ∃ k ∈ ks, Alike Near x k)
+theorem rejected_blocked {cs ks : List request.Check} (same : Unchanged world c s a) (rel : ∀ x ∈ cs, ∃ k ∈ ks, Alike False Near x k)
     (h : Rejected world c m cs) : ∃ k ∈ ks, ∀ item, CheckBlocked s m a item k := by
   obtain ⟨x, mx, direct, t, proof⟩ := h
   obtain ⟨k, mk, al⟩ := rel x mx
   obtain ⟨r, d⟩ := refused_across al (proves_here same proof) direct
   exact ⟨k, mk, fun _ => refused_blocked r d⟩
 
-theorem beyond_blocked {cs ks : List request.Check} (rel : ∀ x ∈ cs, ∃ k ∈ ks, Alike Near x k) (h : Beyond a.credential cs) : ∃ k ∈ ks, ∀ item, CheckBlocked s m a item k := by
+theorem beyond_blocked {cs ks : List request.Check} (rel : ∀ x ∈ cs, ∃ k ∈ ks, Alike False Near x k) (h : Beyond a.credential cs) : ∃ k ∈ ks, ∀ item, CheckBlocked s m a item k := by
   obtain ⟨x, mx, no⟩ := h
   obtain ⟨k, mk, al⟩ := rel x mx
   exact ⟨k, mk, fun _ => .inl (al.permission ▸ no)⟩
 
-theorem item_across {it jt : request.Item} (pair : Paired Near p q) (slot : PlanPairs.Slot Near it jt) :
-    (∀ x ∈ p.operation.val ++ it.checks.val, ∃ k ∈ q.operation.val ++ jt.checks.val, Alike Near x k) ∧ ∀ k ∈ q.operation.val ++ jt.checks.val, ∃ x ∈ p.operation.val ++ it.checks.val, Alike Near x k := by
+theorem item_across {it jt : request.Item} (pair : Paired False Near p q) (slot : PlanPairs.Slot False Near it jt) :
+    (∀ x ∈ p.operation.val ++ it.checks.val, ∃ k ∈ q.operation.val ++ jt.checks.val, Alike False Near x k) ∧ ∀ k ∈ q.operation.val ++ jt.checks.val, ∃ x ∈ p.operation.val ++ it.checks.val, Alike False Near x k := by
   have both := PlanPairs.each_append pair.operation slot.checks
   exact ⟨paired both, ProjectionServer.behind both⟩
 
-theorem all_across (pair : Paired Near p q) :
-    (∀ x ∈ AllChecks p, ∃ k ∈ AllChecks q, Alike Near x k) ∧ ∀ k ∈ AllChecks q, ∃ x ∈ AllChecks p, Alike Near x k := by
+theorem all_across (pair : Paired False Near p q) :
+    (∀ x ∈ AllChecks p, ∃ k ∈ AllChecks q, Alike False Near x k) ∧ ∀ k ∈ AllChecks q, ∃ x ∈ AllChecks p, Alike False Near x k := by
   constructor <;> intro x mx <;> rcases List.mem_append.mp mx with mx | mx
   · obtain ⟨k, mk, al⟩ := paired pair.operation x mx; exact ⟨k, List.mem_append_left _ mk, al⟩
   · obtain ⟨it, mi, mx⟩ := List.mem_flatMap.mp mx
@@ -452,7 +452,7 @@ theorem all_across (pair : Paired Near p q) :
     exact ⟨k, List.mem_append_right _ (List.mem_flatMap.mpr ⟨jt, mj, mk⟩), al⟩
 
 /-- An item whose own name the client could place is one the server can place. -/
-theorem named_across {it jt : request.Item} (slot : PlanPairs.Slot Near it jt) (named : ¬ Unnamed it) (known : Known it) : ¬ Unnamed jt := fun e => by
+theorem named_across {it jt : request.Item} (slot : PlanPairs.Slot False Near it jt) (named : ¬ Unnamed it) (known : Known it) : ¬ Unnamed jt := fun e => by
   have near := slot.address
   unfold PlanPairs.Near at near
   unfold Unnamed at named e
@@ -515,7 +515,7 @@ theorem apart_partial (bound : FullBodyUnder JsonBody c.catalog m call under (so
   | none => simp
   | some cfg => cases part : cfg.partial <;> simp [part]
 
-theorem apart_across (pair : Paired Near p q) : AdviceOffer.Apart m p ↔ AdviceOffer.Apart m q := by
+theorem apart_across (pair : Paired False Near p q) : AdviceOffer.Apart m p ↔ AdviceOffer.Apart m q := by
   unfold AdviceOffer.Apart; rw [pair.apart]
 
 /-- What the server's work looks like once the whole call was allowed: no policy question is open and nothing is refused.
@@ -620,7 +620,7 @@ theorem refused_answer {v out} (known : Described c.catalog) (same : Unchanged w
     ∃ m q r, Called c.catalog call m ∧ FullBody JsonBody c.catalog m call aliases (some q) ∧
       (out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts}) ∧ Barred s a m q r := by
   have go {m p} (called : Called c.catalog call m) (bound : FullBodyUnder JsonBody c.catalog m call under (some p)) (apart : ¬ AdviceOffer.Apart m p)
-      (stuck : ∀ q, Paired Near p q → ∃ k ∈ AllChecks q, ∀ item, CheckBlocked s m a item k) :
+      (stuck : ∀ q, Paired False Near p q → ∃ k ∈ AllChecks q, ∀ item, CheckBlocked s m a item k) :
       ∃ m q r, Called c.catalog call m ∧ FullBody JsonBody c.catalog m call aliases (some q) ∧
         (out = match r with | .Ok _ => r | .Err e => .Err {e with alerts := a.alerts}) ∧ Barred s a m q r := by
     obtain ⟨q, r, bound', prep, eq⟩ := same_call known same.1 valid called bound h
