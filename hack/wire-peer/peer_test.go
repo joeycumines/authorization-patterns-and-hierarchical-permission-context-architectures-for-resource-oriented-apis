@@ -127,6 +127,7 @@ func TestReplies(t *testing.T) {
 		{"a good one is not dropped", read + `\"contexts\":[{\"anchor\":{\"serviceRoot\":{}}}]}"`, reply + `[] 1))`, false},
 		{"keys are in order", read + `\"keySets\":[{\"id\":1,\"keys\":[\"b\",\"a\"]}]}"`, `(Err MalformedWire)`, true},
 		{"and good ones are taken", read + `\"keySets\":[{\"id\":1,\"keys\":[\"a\",\"b\"]}]}"`, `(Err MalformedWire)`, false},
+		{"an exponent needs digits", read + `\"keySets\":[{\"id\":1E,\"keys\":[\"a\"]}]}"`, `(Err MalformedWire)`, true},
 	})
 }
 

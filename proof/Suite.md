@@ -70,53 +70,56 @@ those of [README.md](README.md#what-the-theorems-assume).
 ## Cost
 
 One run of `gmake proof.checks` on each kernel, one check at a time, on an M2 Pro
-with 32 GB (aarch64-apple-darwin), at commit c429e3a. The times include
-elaboration, the axiom and computation audits and printing normal forms. Memory is
-the maximum resident set that `time -l` reports. Read both as an order of
-magnitude. The logs of your own run are in `proof/.lake/checks/<kernel>/logs/`.
+with 32 GB (aarch64-apple-darwin), for the current `src/` (`Generated.lean` sha256
+`8b3dc4f14a664cc309e484532568881b05afb2bce78f815bcf9a55485655ceef`, commit
+`e2fe723`). The times include elaboration, the axiom and computation audits and
+printing normal forms. Memory is the maximum resident set that `time -l` reports.
+Read both as an order of magnitude. The logs of your own run are in
+`proof/.lake/checks/<kernel>/logs/`.
 
 | Check | Released kernel, s | GB | `evaluator`, s | GB |
 | --- | ---: | ---: | ---: | ---: |
-| `RefusalsCheck` | 169 | 4.9 | 106 | 4.1 |
-| `ProjectionCheck` | 138 | 5.2 | 82 | 3.6 |
-| `NameBoundaryCheck` | 127 | 12.2 | 12 | 1.9 |
-| `WalkthroughCheck` | 111 | 9.0 | 75 | 8.5 |
-| `ServerFlowCheck` | 108 | 4.8 | 63 | 3.2 |
-| `PolicyPartsCheck` | 99 | 5.2 | 39 | 4.4 |
-| `SuiteEtagCheck` | 94 | 10.4 | 57 | 5.3 |
-| `ReuseCheck` | 92 | 7.1 | 61 | 6.1 |
-| `SuiteReadCheck` | 90 | 10.2 | 53 | 5.3 |
-| `OfferCheck` | 89 | 5.8 | 51 | 3.6 |
-| `ClientDescriptorsCheck` | 88 | 7.5 | 67 | 5.9 |
-| `DescriptorCheck` | 84 | 8.6 | 84 | 8.6 |
-| `WellKnownCheck` | 80 | 6.4 | 8 | 1.5 |
-| `SuiteCatalogCheck` | 62 | 7.2 | 38 | 3.7 |
-| `ArchetypeOpsCheck` | 59 | 8.0 | 38 | 6.1 |
-| `PublicSurfaceCheck` | 58 | 6.5 | 40 | 5.8 |
-| `ListWidgets` | 55 | 6.7 | 35 | 3.5 |
-| `GatewayCheck` | 43 | 4.8 | 26 | 3.2 |
-| `RootCheck` | 42 | 5.3 | 27 | 3.7 |
-| `ArchetypeBatchCheck` | 35 | 5.3 | 21 | 4.1 |
-| `GetWidget` | 34 | 4.9 | 21 | 2.7 |
-| `ArchetypeCoreCheck` | 34 | 5.2 | 22 | 4.0 |
-| `ListWidgetsCheck` | 34 | 5.0 | 20 | 2.8 |
-| `ArchetypeCustomCheck` | 33 | 5.2 | 21 | 4.0 |
-| `PublicValuesCheck` | 33 | 7.6 | 9 | 1.5 |
-| `PartialBatchCheck` | 33 | 8.2 | 6 | 1.6 |
-| `ReplyCheck` | 14 | 2.1 | 3 | 1.3 |
-| `PublicationCheck` | 14 | 1.7 | 14 | 1.8 |
-| `GroupStackCheck` | 8 | 1.7 | 5 | 1.5 |
-| `ContextWireCheck` | 4 | 1.5 | 3 | 1.4 |
-| `JsonCheck` | 3 | 1.5 | 2 | 1.3 |
-| `EvolutionCheck` | 2 | 1.3 | 2 | 1.3 |
-| `RejectedReplyCheck` | 1 | 1.3 | 1 | 1.3 |
-| `ClientHistoryCheck` | 1 | 1.3 | 1 | 1.3 |
+| `NameBoundaryCheck` | 503 | 11.7 | 17 | 1.9 |
+| `RefusalsCheck` | 245 | 4.9 | 247 | 4.1 |
+| `ProjectionCheck` | 221 | 5.1 | 127 | 3.7 |
+| `WalkthroughCheck` | 193 | 8.0 | 121 | 7.2 |
+| `ServerFlowCheck` | 160 | 4.7 | 92 | 3.2 |
+| `SuiteEtagCheck` | 157 | 9.9 | 89 | 5.3 |
+| `SuiteReadCheck` | 154 | 9.7 | 83 | 5.3 |
+| `ReuseCheck` | 149 | 6.8 | 102 | 5.3 |
+| `DescriptorCheck` | 146 | 7.0 | 135 | 7.4 |
+| `ClientDescriptorsCheck` | 144 | 7.2 | 94 | 5.9 |
+| `OfferCheck` | 127 | 5.8 | 76 | 3.6 |
+| `WellKnownCheck` | 126 | 6.7 | 18 | 1.5 |
+| `PolicyPartsCheck` | 114 | 5.1 | 68 | 4.4 |
+| `PublicSurfaceCheck` | 102 | 5.2 | 63 | 5.8 |
+| `ArchetypeOpsCheck` | 101 | 7.8 | 59 | 6.1 |
+| `SuiteCatalogCheck` | 96 | 7.1 | 57 | 3.7 |
+| `PublicValuesCheck` | 83 | 7.5 | 16 | 1.6 |
+| `ListWidgets` | 78 | 6.7 | 56 | 3.6 |
+| `GatewayCheck` | 70 | 4.9 | 39 | 3.2 |
+| `RootCheck` | 65 | 5.3 | 39 | 3.7 |
+| `ArchetypeCoreCheck` | 55 | 5.3 | 35 | 4.0 |
+| `ArchetypeCustomCheck` | 55 | 5.2 | 33 | 4.0 |
+| `PartialBatchCheck` | 55 | 8.2 | 11 | 1.6 |
+| `GetWidget` | 54 | 4.9 | 33 | 2.8 |
+| `ArchetypeBatchCheck` | 53 | 5.4 | 33 | 4.1 |
+| `ListWidgetsCheck` | 53 | 5.0 | 34 | 2.8 |
+| `ReplyCheck` | 22 | 2.1 | 4 | 1.4 |
+| `PublicationCheck` | 21 | 1.8 | 22 | 1.8 |
+| `GroupStackCheck` | 14 | 1.7 | 8 | 1.5 |
+| `JsonCheck` | 7 | 1.5 | 2 | 1.3 |
+| `ContextWireCheck` | 6 | 1.5 | 4 | 1.4 |
+| `EvolutionCheck` | 3 | 1.3 | 3 | 1.3 |
+| `ClientHistoryCheck` | 2 | 1.3 | 2 | 1.3 |
+| `RejectedReplyCheck` | 2 | 1.3 | 2 | 1.3 |
 
 ### Larger inputs
 
 `gmake proof.sizes` reduces one input of a chosen size through an entry point
 and prints what it took. `Sizes.lean` states each answer on both sides of the
-limit, so a size over the limit has to be refused.
+limit, so a size over the limit has to be refused. The measurements below were
+recorded at commit `c429e3a`.
 
 The released kernel substitutes and caches the terms it meets, so memory or time
 runs out below most limits. The table gives the largest size that finished on it and

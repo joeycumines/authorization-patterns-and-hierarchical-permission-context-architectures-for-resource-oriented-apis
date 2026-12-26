@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -184,6 +185,8 @@ func (c contexts) decoded(name protoreflect.FullName, form string, body []byte, 
 	switch {
 	case shortHour.Match(body):
 		return refused(said, "an hour of one digit (RFC 3339)")
+	case form == formJSON && !json.Valid(body) && said.is("Err"):
+		return refused(said, "invalid JSON (RFC 8259)")
 	case said.is("Err"):
 		strict := c.empty(name)
 		if c.schema.read(form, body, strict, false) == nil && !suspicious.faulty(strict) && !trusting.faulty(strict) {
