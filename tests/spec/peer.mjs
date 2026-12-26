@@ -124,9 +124,11 @@ function advice({ descriptors, model }, frames, at, call, limit, said) {
   // An invalid request gives DEFER (§4.4). The model's offer does not look for
   // what makes a request invalid after it binds, but its batch status does.
   let refused;
+  const itemFields = [...new Set([m.batchItemBinding, m.writerBinding, ...m.requirements].filter((r) => r?.perItem).map((r) => r.field))];
+  const emptyBatch = !offer.partial && itemFields.length > 0 && itemFields.every((f) => !(request[f]?.length));
   const judged = (one, told) => {
     if (one.con === 'DenyCeiling' || told?.con !== 'Defer') return one;
-    refused ??= !plainMasks(descriptors, m, body) || ![request.id, ...(request['requests[].id'] ?? [])].every((id) => !id || M.segmentOk(id))
+    refused ??= emptyBatch || !plainMasks(descriptors, m, body) || ![request.id, ...(request['requests[].id'] ?? [])].every((id) => !id || M.segmentOk(id))
       || invalid(model, rpc, request, offer.partial && offer.items);
     return refused ? ANY : one;
   };
