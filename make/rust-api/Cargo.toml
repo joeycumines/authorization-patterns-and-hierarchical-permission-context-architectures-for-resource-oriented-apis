@@ -1,0 +1,11 @@
+[package]
+name = "rust-api-outline"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rustdoc-types = "0.61"
+serde_json = "1"

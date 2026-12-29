@@ -54,7 +54,10 @@
 # distclean           Also remove metadata, vendor output and configured files
 # maintainer-clean    Also remove configured regenerable maintainer files
 # html, doc           Build rustdoc HTML
-# doc-text, doc-all   Render textual/Markdown API docs via ferritin (go doc)
+# api, api-all        Documented public Rust outline for default or all libraries
+#   make api.<slug> RUST_API_MODULE=module::submodule > api.txt
+#   Keep the rust-api renderer directory alongside this file.
+# doc-text, doc-all   Browse docs via ferritin
 # doc-search          Search textual API docs via ferritin
 # doc-json            Emit nightly rustdoc JSON under RUST_DOC_JSON_DIR
 # public-api          Export public signatures with parameter names and all impls
@@ -178,6 +181,7 @@ _r_standalone_default := yes
 endif
 endif
 
+_r_api_dir := $(dir $(lastword $(MAKEFILE_LIST)))
 # includes, for optionally-configurable, standalone use
 # N.B. The file extension .mk is somewhat standard. The file extension .mak is
 # supported for historical reasons, applicable to a specific project.
@@ -264,6 +268,8 @@ RUST_BENCH_NAME ?=
 RUST_BENCH_NO_RUN ?= false
 RUST_EXAMPLE_NAME ?=
 # Textual/agentic doc lookup parameters (ferritin) and rustdoc JSON flags.
+RUST_API_MANIFEST ?= $(_r_api_dir)rust-api/Cargo.toml
+RUST_API_MODULE ?=
 RUST_DOC_ITEM ?=
 RUST_DOC_QUERY ?=
 RUST_DOC_CRATE ?=
@@ -1212,8 +1218,8 @@ $(eval $(call _r_rules,ctest,CTEST,LIB,,pre))
 
 # Give direct misspellings a useful diagnostic without adding broad implicit
 # rules that could interfere with pattern rules in other included files.
-_r_verbs := all build check cargo-check test fmt format lint lint-format clippy doc doc-json doc-text doc-all doc-search public-api bench bin-run example example-run update fetch vendor package publish generate fix cover stage export native-static-libs install uninstall install-strip installcheck cbuild cinstall ctest miri mutants expand hack udeps msrv semver-checks audit deny lock-check
-_r_catalog := $(_r_verbs) run run-example html dist installdirs clean mostlyclean distclean maintainer-clean metadata lock-update print-crates print-target-dir print-package-name print-artifact-path print-native-static-libs toolchain-show toolchain-install toolchain-install-doc toolchain-update tools debug-vars rustc rustc-test
+_r_verbs := all build check cargo-check test fmt format lint lint-format clippy doc api doc-json doc-text doc-all doc-search public-api bench bin-run example example-run update fetch vendor package publish generate fix cover stage export native-static-libs install uninstall install-strip installcheck cbuild cinstall ctest miri mutants expand hack udeps msrv semver-checks audit deny lock-check
+_r_catalog := $(_r_verbs) api-all run run-example html dist installdirs clean mostlyclean distclean maintainer-clean metadata lock-update print-crates print-target-dir print-package-name print-artifact-path print-native-static-libs toolchain-show toolchain-install toolchain-install-doc toolchain-update tools debug-vars rustc rustc-test
 _r_suffix = $(patsubst $1.%,%,$(filter $1.%,$(_r_goals)))
 _r_known := $(RUST_CRATE_SLUGS) $(foreach f,$(RUST_PROFILES),$(addsuffix .$f,$(RUST_CRATE_SLUGS)))
 $(foreach v,$(_r_verbs),$(foreach s,$(filter-out $(_r_known),$(call _r_suffix,$v)),$(if $(call _r_valid,$s),)))
@@ -1450,6 +1456,19 @@ $(call _r_list,doc-json,$(RUST_CRATE_SLUGS)): $(_r_p)doc-json.%:
 	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_DOC_JSON,$*,$(call _r_target,$*)))
 	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(call rust_copy_if_changed,$(call _r_doc_json_emitted,$*),$(call rust_doc_json_path,$*)))
 endif
+
+# Render once after all selected crates finish so parallel builds cannot
+# interleave their output. Only JSON produced by this invocation is read.
+_r_api_libs := $(filter-out $(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC),$(RUST_CRATE_SLUGS))
+_r_api_order := $(_r_doc_libs) $(filter-out $(_r_doc_libs),$(_r_api_libs))
+_r_api_inputs = $(patsubst $(_r_p)doc-json.%,%,$(filter $(_r_p)doc-json.%,$^))
+.PHONY: $(_r_p)api $(_r_p)api-all $(call _r_list,api,$(_r_api_libs))
+$(RUST_TARGET_PREFIX)api: $(_r_require) $(call _r_list,doc-json,$(_r_doc_libs)) ## Print documented public Rust declarations. Select a module with RUST_API_MODULE=path.
+$(RUST_TARGET_PREFIX)api-all: $(_r_require) $(call _r_list,doc-json,$(_r_api_order)) ## Print documented public declarations for every project library.
+##+ $(RUST_TARGET_PREFIX)api.<slug>: Print one library's public declarations and docs, optionally limited to RUST_API_MODULE.
+$(foreach s,$(_r_api_libs),$(eval $(_r_p)api.$s: $(_r_p)doc-json.$s))
+$(_r_p)api $(_r_p)api-all $(call _r_list,api,$(_r_api_libs)):
+	@$(if $(_r_api_inputs),,$(error No documentable Rust library for $@))$(_r_tool_cargo) run --quiet --locked $(if $(_r_offline_tool),--offline) --manifest-path $(call _r_q,$(RUST_API_MANIFEST)) --target-dir $(call _r_q,$(RUST_OUT_DIR)/doc-cache/outline) -- $(if $(RUST_API_MODULE),--module $(call _r_q,$(RUST_API_MODULE))) $(foreach s,$(_r_api_inputs),$(call _r_q,$(call rust_doc_json_path,$s)))
 
 .PHONY: $(_r_p)doc-text $(_r_p)doc-all $(call _r_list,doc-text,$(RUST_CRATE_SLUGS)) $(call _r_list,doc-all,$(RUST_CRATE_SLUGS))
 $(RUST_TARGET_PREFIX)doc-text: ## Render textual/Markdown docs via ferritin (go doc equivalent). Accepts .<slug> and RUST_DOC_ITEM.

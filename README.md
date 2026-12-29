@@ -108,6 +108,27 @@ With today's AI models, I've found reliable success in turning my intuition re: 
 
 Nevertheless, I caution any reader to heed the following: The AI went ham, above and beyond the core patterns, ideas, and understanding, which I personally provided, and your mileage may vary. If this approach kicks your dog, breaks your favorite mug, or otherwise causes you harm, please seek help from an... appropriately-qualified professional.
 
+## Export the public Rust API
+
+For a code review or an AI prompt, export a Rust outline with documentation
+beside each declaration. It follows public re-exports, includes fields,
+variants and method signatures, and leaves out private fields and bodies.
+Simple trait implementations appear next to the type. The outline omits
+compiler-generated auto traits and blanket implementations.
+
+```sh
+gmake api > authz.txt
+gmake api RUST_API_MODULE=server > server.txt
+gmake api.root RUST_API_MODULE=server::cache > cache.txt
+gmake api-all > project.txt
+```
+
+A module includes its public children. Here the default library is `authz`.
+The project export also includes the fuzz library. Use `gmake api.fuzz` to
+read that library alone. The renderer in `make/rust-api` is a separate Rust
+workspace with its own lockfile. It expects rustdoc JSON format 61. Select
+a compatible nightly with `RUST_DOC_TOOLCHAIN`.
+
 ## Development verification
 
 Adopters need only Rust; Lean is never a runtime dependency. The library in
