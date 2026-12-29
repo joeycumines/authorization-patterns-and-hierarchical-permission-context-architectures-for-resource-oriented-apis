@@ -11,7 +11,7 @@ PROOF_GENERATED ?= $(PROOF_TRANSLATION)/Generated.lean
 LEAN ?= lake
 PROOF_CARGO_OFFLINE ?= true
 
-PROOF_RUST_SOURCES := $(shell find "$(PROJECT_ROOT)/src" -type f -name '*.rs' | sort)
+PROOF_RUST_SOURCES := $(sort $(if $(filter undefined,$(origin rwildcard)),$(shell find "$(PROJECT_ROOT)/src" -type f -name '*.rs'),$(call rwildcard,$(PROJECT_ROOT)/src/,*.rs)))
 PROOF_EXTRACT_INPUTS := \
 	$(PROJECT_ROOT)/Cargo.toml $(PROJECT_ROOT)/Cargo.lock \
 	$(PROOF_RUST_SOURCES) \

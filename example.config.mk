@@ -1,9 +1,8 @@
 # Copy to config.mk and adapt. config.mk is gitignored and may be deleted
-# at any time. Keep durable build rules in project.mk and reusable host
+# at any time. Keep durable build rules in the Makefile and reusable host
 # settings or launcher targets here in example.config.mk.
 #
-# If the project declares file targets in project.mk, pass RUST_OUT_DIR
-# before including it, e.g. from the environment or the root Makefile.
+# Set RUST_OUT_DIR before the Makefile includes modules that declare file targets.
 
 RUST_LOCAL_CACHE ?= $(HOME)/.cache/$(notdir $(PROJECT_ROOT))/rust
 RUST_OUT_DIR ?= $(RUST_LOCAL_CACHE)/out

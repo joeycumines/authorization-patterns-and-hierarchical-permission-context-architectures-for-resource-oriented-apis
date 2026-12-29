@@ -54,6 +54,11 @@
 # distclean           Also remove metadata, vendor output and configured files
 # maintainer-clean    Also remove configured regenerable maintainer files
 # html, doc           Build rustdoc HTML
+# doc-text, doc-all   Render textual/Markdown API docs via ferritin (go doc)
+# doc-search          Search textual API docs via ferritin
+# doc-json            Emit nightly rustdoc JSON under RUST_DOC_JSON_DIR
+# public-api          Print or diff canonical public API via cargo-public-api
+# toolchain-install-doc  Install nightly doc toolchain and rust-docs-json
 # dist, package       Prepare publishable .crate archives
 # Cargo has no corresponding info, dvi, pdf, ps, install-info, install-dvi,
 # install-pdf, install-ps or TAGS output. These targets are omitted.
@@ -255,13 +260,20 @@ RUST_TEST_FILTER ?=
 RUST_BENCH_NAME ?=
 RUST_BENCH_NO_RUN ?= false
 RUST_EXAMPLE_NAME ?=
+# Textual/agentic doc lookup parameters (ferritin) and rustdoc JSON flags.
+RUST_DOC_ITEM ?=
+RUST_DOC_QUERY ?=
+RUST_DOC_CRATE ?=
+RUST_DOC_ALL ?= false
+RUST_DOC_LOCAL ?= false
+RUST_DOC_PRIVATE ?= false
 # Only the literal false enables a real publish. Dirty trees require opt-in.
 RUST_PUBLISH_DRY_RUN ?= true
 RUST_ALLOW_DIRTY ?= false
 # Explicitly authorize source fixes. Cargo's own VCS checks still apply.
 RUST_ALLOW_FIX ?= false
 # Only defined variables in this list appear in debug-vars.
-$(eval $(_r_v)DEBUG_VARS ?= ROOT_MAKEFILE PROJECT_ROOT PROJECT_NAME IS_WINDOWS RUST_TARGET_PREFIX RUST_MK_VAR_PREFIX MAKEFILE_TARGET_PREFIXES $$(MAKEFILE_TARGET_PREFIXES) RUST_DISCOVERY_BACKEND RUST_WORKSPACE_ROOTS RUST_EXTRA_CRATE_PATHS RUST_CRATE_PATHS_EXCLUDE_PATTERNS RUST_CRATE_PATHS RUST_CRATE_SLUGS RUST_DEFAULT_SLUGS RUST_OUT_DIR RUST_TARGET_DIR RUST_STAGE_DIR RUST_TARGET_TRIPLE RUST_TARGET_TRIPLES RUST_PROFILE RUST_BATCH $$(foreach k,$$(_r_exclusions),$$(addsuffix $$k,RUST_CRATE_SLUGS_NO_ RUST_CRATE_SLUGS_EXCL_NO_ RUST_CRATE_SLUGS_INCL_NO_)) $$(foreach v,CLEAN_PATHS ALL_TARGETS BUILD_TARGETS TEST_TARGETS LINT_TARGETS FMT_TARGETS COVER_TARGETS,$$(_r_v)$$v))
+$(eval $(_r_v)DEBUG_VARS ?= ROOT_MAKEFILE PROJECT_ROOT PROJECT_NAME IS_WINDOWS RUST_TARGET_PREFIX RUST_MK_VAR_PREFIX MAKEFILE_TARGET_PREFIXES $$(MAKEFILE_TARGET_PREFIXES) RUST_DISCOVERY_BACKEND RUST_WORKSPACE_ROOTS RUST_EXTRA_CRATE_PATHS RUST_CRATE_PATHS_EXCLUDE_PATTERNS RUST_CRATE_PATHS RUST_CRATE_SLUGS RUST_DEFAULT_SLUGS RUST_OUT_DIR RUST_TARGET_DIR RUST_STAGE_DIR RUST_DOC_TOOLCHAIN RUST_DOC_JSON_DIR RUST_TARGET_TRIPLE RUST_TARGET_TRIPLES RUST_PROFILE RUST_BATCH $$(foreach k,$$(_r_exclusions),$$(addsuffix $$k,RUST_CRATE_SLUGS_NO_ RUST_CRATE_SLUGS_EXCL_NO_ RUST_CRATE_SLUGS_INCL_NO_)) $$(foreach v,CLEAN_PATHS ALL_TARGETS BUILD_TARGETS TEST_TARGETS LINT_TARGETS FMT_TARGETS COVER_TARGETS,$$(_r_v)$$v))
 
 # ---
 
@@ -276,8 +288,10 @@ MAKEFILE_TARGET_PREFIXES ?=
 CARGO ?= cargo
 RUSTC ?= rustc
 RUSTUP ?= rustup
+FERRITIN ?= ferritin
 RUST_CARGO_CMD ?= $(call _r_q,$(call _r_norm,$(CARGO)))
 RUST_RUSTC_CMD ?= $(call _r_q,$(call _r_norm,$(RUSTC)))
+RUST_FERRITIN_CMD ?= $(call _r_q,$(call _r_norm,$(FERRITIN)))
 # Discovery and raw metadata use Cargo even if the build driver changes.
 RUST_METADATA_CMD ?= $(call _r_q,$(call _r_norm,$(CARGO)))
 # Keep Cargo's default target directory unless O or a custom output root is set.
@@ -293,6 +307,12 @@ RUST_METADATA_FILE ?=
 RUST_VENDOR_DIR ?= $(RUST_OUT_DIR)/vendor
 RUST_COVERAGE_DIR ?= $(RUST_OUT_DIR)/coverage
 RUST_COVERAGE_ALL_CRATES_FILE ?= $(RUST_COVERAGE_DIR)/all.lcov
+RUST_DOC_JSON_DIR ?= $(RUST_OUT_DIR)/doc-json
+# Pinned optional CLI tools installed via cargo install --root (never mutates PATH or ~/.cargo/bin).
+RUST_TOOLS_DIR ?= $(RUST_OUT_DIR)/tools
+RUST_TOOL_TOOLCHAIN ?=
+RUST_FERRITIN_VERSION ?=
+RUST_PUBLIC_API_VERSION ?=
 # Single wildcard (%) patterns apply at each directory before descent.
 RUST_CRATE_PATHS_EXCLUDE_PATTERNS_DEFAULT ?= %/.git %/target %/vendor %/node_modules %/build %/dist %/.build %/.rust-out %/third_party %/toolchain %/submodules
 RUST_CRATE_PATHS_EXCLUDE_PATTERNS ?= $(RUST_CRATE_PATHS_EXCLUDE_PATTERNS_DEFAULT)
@@ -338,6 +358,15 @@ RUST_JUNIT_DIR ?=
 RUST_DENY_WARNINGS ?= false
 # Documentation is headless by default.
 RUST_DOC_OPEN ?= false
+# Separate nightly toolchain and components for rustdoc JSON and textual API docs.
+# Note: ferritin invokes `rustup run nightly` directly and ignores RUST_DOC_TOOLCHAIN.
+RUST_DOC_TOOLCHAIN ?= nightly
+RUST_DOC_COMPONENTS ?= rust-docs-json
+# ferritin format (empty auto-detects agent/tty/plain), prose level (full, brief, none), and item kinds.
+RUST_DOC_FORMAT ?=
+RUST_DOC_DOCS ?=
+RUST_DOC_KIND ?=
+RUST_FERRITIN_HOME ?=
 # Common flags and extra arguments to each corresponding Cargo subcommand.
 RUST_FLAGS ?=
 RUST_BUILD_FLAGS ?=
@@ -348,6 +377,11 @@ RUST_RUN_FLAGS ?=
 RUST_FMT_FLAGS ?=
 RUST_CLIPPY_FLAGS ?= --all-targets
 RUST_DOC_FLAGS ?=
+RUST_DOC_JSON_FLAGS ?=
+RUST_DOC_RUSTDOC_FLAGS ?=
+RUST_DOC_TEXT_FLAGS ?=
+RUST_DOC_SEARCH_FLAGS ?=
+RUST_PUBLIC_API_FLAGS ?= -sss
 RUST_FIX_FLAGS ?=
 RUST_COVER_FLAGS ?=
 RUST_PACKAGE_FLAGS ?=
@@ -365,6 +399,10 @@ RUST_RUN ?= $(call _r_op,$1,run,RUN,$2) --bin $(call _r_q,$(call _r_bin,$1)) $(c
 RUST_FMT ?= $(call _r_fmt,$1,$3)
 RUST_CLIPPY ?= $(call _r_op,$1,clippy,CLIPPY,$2,$3) $(if $(call _r_true,RUST_DENY_WARNINGS,$1),-- -D warnings)
 RUST_DOC ?= $(call _r_op,$1,doc,DOC,$2,$3) $(if $(call _r_true,RUST_DOC_OPEN,$1),--open)
+RUST_DOC_JSON ?= $(call _r_doc_json,$1,$2,$3)
+RUST_DOC_TEXT ?= $(call _r_doc_text,$1,$2)
+RUST_DOC_SEARCH ?= $(call _r_doc_search,$1,$2)
+RUST_PUBLIC_API ?= $(call _r_public_api,$1,$2)
 RUST_FIX ?= $(call _r_op,$1,clippy --fix,FIX,$2)
 RUST_COVER ?= $(call _r_op,$1,llvm-cov,COVER,$2)
 # Generation and staging hooks run from Make's working directory. File hooks
@@ -435,7 +473,7 @@ RUST_DENY_FLAGS ?=
 RUST_SEMVER_FLAGS ?=
 RUST_MUTANTS_FLAGS ?=
 # Executables to probe in addition to cargo, rustc and rustup.
-RUST_TOOLS ?= jq python3 python node rustfmt clippy-driver cargo-cbuild cargo-cinstall cargo-ctest cargo-nextest cargo-llvm-cov cargo-miri cargo-mutants cargo-audit cargo-deny cargo-expand cargo-hack cargo-semver-checks cargo-udeps cbindgen
+RUST_TOOLS ?= jq python3 python node rustfmt clippy-driver cargo-cbuild cargo-cinstall cargo-ctest cargo-nextest cargo-llvm-cov cargo-miri cargo-mutants cargo-audit cargo-deny cargo-expand cargo-hack cargo-semver-checks cargo-udeps cargo-public-api ferritin cbindgen
 
 # Opt in by path or by unit name with RUST_RUSTC_SOURCE.<unit>.
 RUST_SINGLE_FILE_SOURCES ?=
@@ -642,7 +680,7 @@ if($$x.reason -eq 'compiler-artifact' -and (path $$x.manifest_path) -eq $$m -and
 
 
 # Discover outer manifests first. Do not even descend into a nested Git checkout.
-_r_prune := $(RUST_CRATE_PATHS_EXCLUDE_PATTERNS) $(foreach d,$(call _r_enc,$(RUST_OUT_DIR)) $(call _r_enc,$(RUST_TARGET_DIR)) $(call _r_enc,$(RUST_STAGE_DIR)),$(call _r_rel,$(abspath $d)))
+_r_prune := $(RUST_CRATE_PATHS_EXCLUDE_PATTERNS) $(foreach d,$(call _r_enc,$(RUST_OUT_DIR)) $(call _r_enc,$(RUST_TARGET_DIR)) $(call _r_enc,$(RUST_STAGE_DIR)) $(call _r_enc,$(RUST_DOC_JSON_DIR)),$(call _r_rel,$(abspath $d)))
 _r_here = $(if $(filter .,$1),$(_r_base),$(if $(filter ./% ../%,$1),$(_r_base)/$(patsubst ./%,%,$1),$1))
 _r_dirs = $(filter-out $(_r_prune) $2,$(patsubst $(_r_base)/%/./,./%,$(wildcard $(call _r_file,$(call _r_here,$1))/*/./)))
 _r_search = $(if $(wildcard $(call _r_file,$(call _r_here,$1))/Cargo.toml),$1,$(foreach d,$(call _r_dirs,$1),$(if $(wildcard $(call _r_file,$(call _r_here,$d))/.git),,$(call _r_search,$d))))
@@ -821,8 +859,8 @@ _r_safe = $(if $(or $(if $(strip $1),,1),$(filter / %: %:/ $(_r_root) $(call _r_
 _r_delete = $(call _r_safe,$1)$(if $(_r_cmd),if exist "$(call _r_win,$1)\." (rmdir /s /q "$(call _r_win,$1)") else ($(call _r_rm,$1)),rm -rf -- $(call _r_q,$1))
 _r_remove_list = $(foreach f,$1,$(call _r_delete,$(call _r_dec,$f))$(_r_nl))
 _r_most = $(call _r_enc,$(RUST_COVERAGE_DIR)) $(call _r_enc,$(RUST_OUT_DIR)/logs)
-_r_clean = $(call _r_enc,$(RUST_OUT_DIR)/rustc) $(call _r_enc,$(RUST_OUT_DIR)/records) $(if $(filter $(call _r_enc,$(RUST_OUT_DIR)/stage),$(call _r_enc,$(RUST_STAGE_DIR))),$(call _r_enc,$(RUST_STAGE_DIR))) $(_r_generated) $($(_r_v)CLEAN_PATHS)
-_r_dist = $(call _r_enc,$(RUST_METADATA_FILE)) $(call _r_enc,$(RUST_METADATA_DIR)) $(call _r_enc,$(RUST_VENDOR_DIR)) $(RUST_DISTCLEAN_PATHS)
+_r_clean = $(call _r_enc,$(RUST_OUT_DIR)/rustc) $(call _r_enc,$(RUST_OUT_DIR)/records) $(call _r_enc,$(RUST_OUT_DIR)/doc-cache) $(if $(filter $(abspath $(call _r_enc,$(RUST_OUT_DIR)/doc-json)),$(abspath $(call _r_enc,$(RUST_DOC_JSON_DIR)))),$(call _r_enc,$(RUST_DOC_JSON_DIR))) $(if $(filter $(call _r_enc,$(RUST_OUT_DIR)/stage),$(call _r_enc,$(RUST_STAGE_DIR))),$(call _r_enc,$(RUST_STAGE_DIR))) $(_r_generated) $($(_r_v)CLEAN_PATHS)
+_r_dist = $(call _r_enc,$(RUST_METADATA_FILE)) $(call _r_enc,$(RUST_METADATA_DIR)) $(call _r_enc,$(RUST_VENDOR_DIR)) $(if $(filter $(abspath $(call _r_enc,$(RUST_OUT_DIR)/tools)),$(abspath $(call _r_enc,$(RUST_TOOLS_DIR)))),$(call _r_enc,$(RUST_TOOLS_DIR))) $(RUST_DISTCLEAN_PATHS)
 # Refuse a non-empty target directory with no evidence that Cargo owns it.
 _r_cache_guard = $(if $(and $(wildcard $1/*),$(if $(wildcard $1/.rustc_info.json $1/CACHEDIR.TAG $1/*/.cargo-lock $1/*/*/.cargo-lock $1/doc/.lock),,1)),$(error Refusing cargo clean in unrecognized nonempty directory $1))
 _r_clean_ws = $(call _r_safe,$(call _r_td,$1))$(call _r_cache_guard,$(call _r_file,$(call _r_enc,$(call _r_td,$1))))$(call _r_cd,$(call _r_ws,$1)) $(call _r_cargo,$1) clean $(call _r_cache,$1) $(call _r_args,$(OPTIONS))
@@ -1170,8 +1208,8 @@ $(eval $(call _r_rules,ctest,CTEST,LIB,,pre))
 
 # Give direct misspellings a useful diagnostic without adding broad implicit
 # rules that could interfere with pattern rules in other included files.
-_r_verbs := all build check cargo-check test fmt format lint lint-format clippy doc bench bin-run example example-run update fetch vendor package publish generate fix cover stage export native-static-libs install uninstall install-strip installcheck cbuild cinstall ctest miri mutants expand hack udeps msrv semver-checks audit deny lock-check
-_r_catalog := $(_r_verbs) run run-example html dist installdirs clean mostlyclean distclean maintainer-clean metadata lock-update print-crates print-target-dir print-package-name print-artifact-path print-native-static-libs toolchain-show toolchain-install toolchain-update tools debug-vars rustc rustc-test
+_r_verbs := all build check cargo-check test fmt format lint lint-format clippy doc doc-json doc-text doc-all doc-search public-api bench bin-run example example-run update fetch vendor package publish generate fix cover stage export native-static-libs install uninstall install-strip installcheck cbuild cinstall ctest miri mutants expand hack udeps msrv semver-checks audit deny lock-check
+_r_catalog := $(_r_verbs) run run-example html dist installdirs clean mostlyclean distclean maintainer-clean metadata lock-update print-crates print-target-dir print-package-name print-artifact-path print-native-static-libs toolchain-show toolchain-install toolchain-install-doc toolchain-update tools debug-vars rustc rustc-test
 _r_suffix = $(patsubst $1.%,%,$(filter $1.%,$(_r_goals)))
 _r_known := $(RUST_CRATE_SLUGS) $(foreach f,$(RUST_PROFILES),$(addsuffix .$f,$(RUST_CRATE_SLUGS)))
 $(foreach v,$(_r_verbs),$(foreach s,$(filter-out $(_r_known),$(call _r_suffix,$v)),$(if $(call _r_valid,$s),)))
@@ -1254,7 +1292,8 @@ $(foreach u,$(sort $(RUST_RUSTC_UNITS)),$(if $(and $(filter 1,$(words $(call _r_
 
 _r_up = $(call _r_q,$(RUSTUP))
 _r_project_up = $(call _r_need,$(RUSTUP),install rustup)$(call _r_cd,$(PROJECT_ROOT)) $(_r_up) $(if $(RUST_TOOLCHAIN),+$(RUST_TOOLCHAIN))
-.PHONY: $(_r_p)toolchain-show $(_r_p)toolchain-install $(_r_p)toolchain-update
+_r_doc_up = $(call _r_need,$(RUSTUP),install rustup)$(call _r_cd,$(PROJECT_ROOT)) $(_r_up) $(if $(RUST_DOC_TOOLCHAIN),+$(RUST_DOC_TOOLCHAIN))
+.PHONY: $(_r_p)toolchain-show $(_r_p)toolchain-install $(_r_p)toolchain-install-doc $(_r_p)toolchain-update
 $(RUST_TARGET_PREFIX)toolchain-show: ## Show the selected compiler and installed components.
 	@$(if $(call _r_which,$(RUSTUP)),$(_r_project_up) show,echo rustup absent)
 	@$(if $(call _r_which,$(RUSTUP)),$(_r_project_up) component list --installed)
@@ -1266,6 +1305,10 @@ $(RUST_TARGET_PREFIX)toolchain-show: ## Show the selected compiler and installed
 $(RUST_TARGET_PREFIX)toolchain-install: ## Install the selected project toolchain with recent rustup.
 	@$(_r_project_up) toolchain install --profile minimal --no-self-update --no-update
 	@$(if $(RUST_COMPONENTS),$(_r_project_up) component add $(call _r_args,$(RUST_COMPONENTS)))
+
+$(RUST_TARGET_PREFIX)toolchain-install-doc: ## Install the nightly doc toolchain and rust-docs-json via rustup.
+	@$(_r_doc_up) toolchain install --profile minimal --no-self-update --no-update
+	@$(if $(RUST_DOC_COMPONENTS),$(_r_doc_up) component add $(call _r_args,$(RUST_DOC_COMPONENTS)))
 
 _r_active = $(if $(_r_dry),$(or $(RUST_TOOLCHAIN),ACTIVE),$(firstword $(shell $(_r_project_up) show active-toolchain)))
 $(RUST_TARGET_PREFIX)toolchain-update: $(_r_p)toolchain-install ## Update only the active toolchain.
@@ -1330,6 +1373,124 @@ _r_opt_audit = $(call _r_need,cargo-audit,cargo install cargo-audit)$(call _r_cd
 ##+ $(RUST_TARGET_PREFIX)deny: Check workspace dependency policy. Accepts .<slug>.
 $(eval $(call _r_optional_rules,deny,$(_r_leaders)))
 _r_opt_deny = $(call _r_need,cargo-deny,cargo install cargo-deny)$(call _r_cd,$(call _r_ws,$*)) $(call _r_cargo,$*) deny $(if $(_r_offline_tool),--offline) $(if $(filter true,$(RUST_FROZEN) $(RUST_LOCKED)),--locked) check $(call _r_args,$(call _r_get,RUST_DENY_FLAGS,$*) $(OPTIONS))
+
+##@ [Rust] Textual Docs & Public API
+
+# Nightly rustdoc JSON, ferritin (go doc [-all]), and cargo-public-api use
+# isolated target caches under RUST_OUT_DIR/doc-cache (split per tool so
+# concurrent runs cannot overwrite doc/<lib>.json or mix private-item flags)
+# while keeping stable target/ and user-configured RUST_DOC_JSON_DIR clean.
+_r_doc_tc = $(addprefix +,$(call _r_get,RUST_DOC_TOOLCHAIN,$1))
+_r_doc_cargo = $(call _r_get,RUST_CARGO_CMD,$1) $(call _r_doc_tc,$1) $(_r_config)
+_r_doc_cache = $(call _r_absolute,$(RUST_OUT_DIR))/doc-cache/$(if $2,$2/,)$(call _r_wkey,$1)
+_r_doc_nightly_hint = $(or $(filter nightly%,$(call _r_get,RUST_DOC_TOOLCHAIN,$1)),nightly)
+_r_doc_nightly_check = $(if $(_r_dry),,$(if $(findstring nightly,$(shell $(call _r_cd,$(if $1,$(call _r_ws,$1),$(PROJECT_ROOT))) $(call _r_local_env,RUSTUP_AUTO_INSTALL,0) $(call _r_q,$(RUSTC)) $(call _r_doc_tc,$1) --version 2>$(_r_null))),,$(error $2 requires nightly (RUST_DOC_TOOLCHAIN='$(call _r_get,RUST_DOC_TOOLCHAIN,$1)'). Run $(notdir $(MAKE)) $(_r_p)toolchain-install-doc$(if $(filter nightly%,$(call _r_get,RUST_DOC_TOOLCHAIN,$1)),, RUST_DOC_TOOLCHAIN=nightly) or rustup +$(call _r_doc_nightly_hint,$1) toolchain install --profile minimal)))
+_r_doc_ferritin_tc_warn = $(if $(or $(_r_dry),$(filter nightly,$(call _r_get,RUST_DOC_TOOLCHAIN,$1))),,$(warning Note: ferritin invokes 'rustup run nightly' directly and ignores RUST_DOC_TOOLCHAIN='$(call _r_get,RUST_DOC_TOOLCHAIN,$1)'))
+_r_doc_libs := $(filter-out $(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC),$(RUST_DEFAULT_SLUGS))
+_r_lib_slug_map := $(foreach s,$(filter-out $(RUST_CRATE_SLUGS_NO_LIB),$(RUST_CRATE_SLUGS)),$(subst -,_,$(call rust_library_name,$s))$(MAP_SEPARATOR)$s)
+_r_doc_strip_root = $(patsubst ::%,%,$(strip $1))
+_r_doc_head = $(firstword $(subst ::, ,$(call _r_doc_strip_root,$1)))
+_r_doc_item_slug = $(firstword $(call map_value_by_key,$(_r_lib_slug_map),$(subst -,_,$(call _r_doc_head,$1))))
+_r_doc_path = $(if $(strip $2),$(if $(filter $1,$(subst -,_,$(call _r_doc_head,$2))),$(if $(filter $(call _r_doc_head,$2),$(call _r_doc_strip_root,$2)),$1,$1::$(patsubst $(call _r_doc_head,$2)::%,%,$(call _r_doc_strip_root,$2))),$1::$(call _r_doc_strip_root,$2)),$1)
+
+rust_doc_json_path = $(RUST_DOC_JSON_DIR)/$1.json
+_r_doc_json_emitted = $(call _r_doc_cache,$1,json)/$(if $(call _r_target,$1),$(call _r_triple,$(call _r_target,$1))/)doc/$(call rust_library_name,$1).json
+_r_doc_json = $(call _r_doc_cargo,$1) rustdoc $(call rust_cargo_flags,$1,DOC_JSON,$2,,$(or $3,$(call _r_doc_cache,$1,json))) --lib -- -Z unstable-options --output-format json $(if $(call _r_true,RUST_DOC_PRIVATE,$1),--document-private-items) $(call _r_args,$(call _r_get,RUST_DOC_RUSTDOC_FLAGS,$1))
+
+# Multi-platform pinned tool resolution (no global PATH, ~/.cargo/bin, or home-dir cache mutation).
+# Built tool binaries live under RUST_TOOLS_DIR (default $(RUST_OUT_DIR)/tools, removed by distclean),
+# reusing Cargo's standard CARGO_HOME/registry cache. Works on POSIX, MSYS2/Git Bash, and cmd.exe.
+_r_tool_dir = $(call _r_absolute,$(RUST_TOOLS_DIR))/$1-$2
+_r_tool_bin = $(call _r_tool_dir,$1,$2)/bin/$3$(_r_exe)
+_r_tool_tdir = $(call _r_absolute,$(RUST_TOOLS_DIR))/.target
+_r_tool_cargo = $(call _r_q,$(call _r_norm,$(CARGO))) $(addprefix +,$(RUST_TOOL_TOOLCHAIN))
+_r_tool_prepend_path = $(if $(_r_cmd),set "PATH=$(call _r_win,$1);%PATH%" &&,PATH=$(call _r_q,$1):"$$PATH")
+_r_tool_exists = $(wildcard $(call _r_file,$(call _r_enc,$1)))
+_r_tool_pinned = $(and $(strip $2),$(if $(filter-out $3,$4),,1))
+_r_tool_ver_ok = $(if $(_r_dry),,$(and $(call _r_which,$1),$(filter $2,$(word 2,$(shell $(call _r_q,$1) --version 2>$(_r_null))))))
+# Cargo without --force refuses to replace existing binaries. Never delete a
+# configured tool directory, even after a failed or concurrent installation.
+_r_tool_install = $(_r_tool_cargo) install --locked --no-track --root $(call _r_q,$(call _r_tool_dir,$1,$2)) --target-dir $(call _r_q,$(_r_tool_tdir)) --version $(call _r_q,=$2) $(if $(_r_offline_tool),--offline) $(call _r_q,$1)
+_r_tool_cached = $(call _r_tool_exists,$(call _r_tool_bin,$1,$2,$3))
+_r_tool_verify = $(if $(call _r_tool_ver_ok,$(call _r_tool_bin,$1,$2,$3),$2),1,$(error Expected executable $3 version $2 at $(call _r_tool_bin,$1,$2,$3)))
+_r_tool_use_cached = $(and $(call _r_tool_pinned,$1,$2,$3,$4),$(if $(_r_dry),1,$(if $(or $(call _r_tool_cached,$1,$2,$3),$(if $(call _r_tool_ver_ok,$3,$2),,1)),$(call _r_tool_verify,$1,$2,$3))))
+_r_tool_ensure = $(if $(_r_dry),,$(if $(call _r_tool_pinned,$1,$2,$3,$4),$(if $(or $(call _r_tool_cached,$1,$2,$3),$(call _r_tool_ver_ok,$3,$2)),,$(call _r_tool_install,$1,$2,$3)),$(call _r_need,$4,set $5=<ver> or install $1)))
+
+_r_ferritin_cmd_eff = $(if $(call _r_tool_use_cached,ferritin,$(RUST_FERRITIN_VERSION),ferritin,$(FERRITIN)),$(call _r_q,$(call _r_tool_bin,ferritin,$(RUST_FERRITIN_VERSION),ferritin)),$(call _r_get,RUST_FERRITIN_CMD,$1))
+_r_ferritin_env = $(if $(call _r_get,RUST_FERRITIN_HOME,$1),$(call _r_local_env,FERRITIN_HOME,$(call _r_absolute,$(call _r_get,RUST_FERRITIN_HOME,$1))))
+_r_doc_env = $(call _r_ferritin_env,$1) $(if $(_r_offline_tool),$(call _r_local_env,CARGO_NET_OFFLINE,true)) $(if $1,$(call _r_local_env,CARGO_TARGET_DIR,$(call _r_doc_cache,$1,ferritin)))
+_r_doc_all_eff = $(or $(_r_doc_all),$(call _r_true,RUST_DOC_ALL,$1))
+_r_doc_docs_eff = $(or $(call _r_get,RUST_DOC_DOCS,$1),$(if $(call _r_doc_all_eff,$1),full))
+_r_doc_fmt_flags = $(if $(call _r_get,RUST_DOC_FORMAT,$1),--format $(call _r_q,$(call _r_get,RUST_DOC_FORMAT,$1))) $(if $(call _r_get,RUST_DOC_KIND,$1),--kind $(call _r_q,$(call _r_get,RUST_DOC_KIND,$1)))
+_r_doc_get_flags = $(call _r_doc_fmt_flags,$1) $(if $(call _r_doc_all_eff,$1),--recursive) $(if $(call _r_doc_docs_eff,$1),--docs $(call _r_q,$(call _r_doc_docs_eff,$1))) $(call _r_args,$(call _r_get,RUST_DOC_TEXT_FLAGS,$1) $(OPTIONS))
+_r_doc_text = $(call _r_doc_env,$1) $(call _r_ferritin_cmd_eff,$1) $(if $1,-l) get $(call _r_q,$2) $(call _r_doc_get_flags,$1)
+_r_doc_search = $(call _r_doc_env,$1) $(call _r_ferritin_cmd_eff,$1) $(if $1,-l) search $(call _r_q,$2) $(call _r_args,$(RUST_DOC_QUERY)) $(call _r_doc_fmt_flags,$1) $(call _r_args,$(call _r_get,RUST_DOC_SEARCH_FLAGS,$1) $(OPTIONS))
+_r_public_api_env = $(if $(call _r_tool_use_cached,cargo-public-api,$(RUST_PUBLIC_API_VERSION),cargo-public-api,cargo-public-api),$(call _r_tool_prepend_path,$(call _r_tool_dir,cargo-public-api,$(RUST_PUBLIC_API_VERSION))/bin))
+_r_public_api = $(_r_public_api_env) $(if $(_r_offline_tool),$(call _r_local_env,CARGO_NET_OFFLINE,true)) $(call _r_local_env,CARGO_TARGET_DIR,$(call _r_doc_cache,$1,public-api)) $(call _r_doc_cargo,$1) public-api -p $(call _r_field,$1,4) $(call _r_features,$1,BUILD) $(if $(call _r_target,$1),--target $(call _r_q,$(if $(filter %.json,$(call _r_target,$1)),$(call _r_absolute,$(call _r_target,$1)),$(call _r_target,$1)))) $(call _r_args,$(call _r_get,RUST_PUBLIC_API_FLAGS,$1) $(OPTIONS))
+_r_doc_item_local = $(or $(call _r_doc_item_slug,$(RUST_DOC_ITEM)),$(if $(filter true,$(RUST_DOC_LOCAL)),$(call _r_valid,$(RUST_CRATE))))
+_r_doc_search_local = $(or $(call _r_doc_item_slug,$(RUST_DOC_CRATE)),$(if $(filter true,$(RUST_DOC_LOCAL)),$(call _r_valid,$(RUST_CRATE))))
+
+.PHONY: $(_r_p)_tool-ferritin $(_r_p)_tool-public-api
+$(_r_p)_tool-ferritin:
+	@$(call _r_tool_ensure,ferritin,$(RUST_FERRITIN_VERSION),ferritin,$(FERRITIN),RUST_FERRITIN_VERSION)
+$(_r_p)_tool-public-api:
+	@$(call _r_tool_ensure,cargo-public-api,$(RUST_PUBLIC_API_VERSION),cargo-public-api,cargo-public-api,RUST_PUBLIC_API_VERSION)
+
+.PHONY: $(_r_p)doc-json $(call _r_list,doc-json,$(RUST_CRATE_SLUGS))
+$(RUST_TARGET_PREFIX)doc-json: $(_r_require) $(call _r_list,doc-json,$(_r_doc_libs)) ## Emit nightly rustdoc JSON under RUST_DOC_JSON_DIR. Accepts .<slug>.
+$(foreach s,$(RUST_CRATE_SLUGS),$(eval $(_r_p)doc-json.$s: $(call _r_pre,$s) $(call _r_deps,$s))$(eval $(_r_p)doc-text.$s $(_r_p)doc-search.$s: $(call _r_pre,$s) $(if $(filter $s,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_p)_tool-ferritin))$(eval $(_r_p)public-api.$s: $(call _r_pre,$s) $(if $(filter $s,$(RUST_CRATE_SLUGS_NO_LIB)),,$(_r_p)_tool-public-api)))
+ifneq ($(strip $(RUST_CRATE_SLUGS)),)
+$(call _r_list,doc-json,$(RUST_CRATE_SLUGS)): $(_r_p)doc-json.%:
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-json,$*),$(_r_require_cargo)$(call _r_doc_nightly_check,$*,doc-json)$(call _r_mkdir,$(RUST_DOC_JSON_DIR)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(call _r_mkdir,$(call _r_doc_cache,$*,json)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_DOC_JSON,$*,$(call _r_target,$*)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(call rust_copy_if_changed,$(call _r_doc_json_emitted,$*),$(call rust_doc_json_path,$*)))
+endif
+
+.PHONY: $(_r_p)doc-text $(_r_p)doc-all $(call _r_list,doc-text,$(RUST_CRATE_SLUGS)) $(call _r_list,doc-all,$(RUST_CRATE_SLUGS))
+$(RUST_TARGET_PREFIX)doc-text: ## Render textual/Markdown docs via ferritin (go doc equivalent). Accepts .<slug> and RUST_DOC_ITEM.
+ifeq ($(strip $(RUST_DOC_ITEM)),)
+$(_r_p)doc-text: $(_r_require) $(call _r_list,doc-text,$(_r_doc_libs))
+else
+$(_r_p)doc-text: $(_r_p)_tool-ferritin $(if $(_r_doc_item_local),$(call _r_pre,$(_r_doc_item_local)))
+	@$(call _r_doc_ferritin_tc_warn,$(_r_doc_item_local))$(if $(_r_doc_item_local),$(call _r_doc_nightly_check,$(_r_doc_item_local),doc-text)$(call _r_mkdir,$(call _r_doc_cache,$(_r_doc_item_local),ferritin)))
+	@$(_r_plus)$(call _r_cd,$(if $(_r_doc_item_local),$(call _r_ws,$(_r_doc_item_local)),$(PROJECT_ROOT))) $(call _r_call,RUST_DOC_TEXT,$(_r_doc_item_local),$(if $(_r_doc_item_local),$(call _r_doc_path,$(call rust_library_name,$(_r_doc_item_local)),$(RUST_DOC_ITEM)),$(RUST_DOC_ITEM)))
+endif
+$(_r_p)doc-all: _r_doc_all := true
+$(RUST_TARGET_PREFIX)doc-all: $(_r_p)doc-text ## Render full recursive textual/Markdown docs via ferritin (go doc -all). Accepts .<slug>.
+##+ $(RUST_TARGET_PREFIX)doc-text.<slug>: Render textual/Markdown docs for one crate (RUST_DOC_ITEM, RUST_DOC_ALL=true).
+##+ $(RUST_TARGET_PREFIX)doc-all.<slug>: Render full recursive textual/Markdown docs for one crate.
+ifneq ($(strip $(RUST_CRATE_SLUGS)),)
+$(call _r_list,doc-text,$(RUST_CRATE_SLUGS)): $(_r_p)doc-text.%:
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-text,$*),$(call _r_doc_ferritin_tc_warn,$*)$(call _r_doc_nightly_check,$*,doc-text)$(call _r_mkdir,$(call _r_doc_cache,$*,ferritin)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_DOC_TEXT,$*,$(call _r_doc_path,$(call rust_library_name,$*),$(RUST_DOC_ITEM))))
+$(foreach s,$(RUST_CRATE_SLUGS),$(eval $(_r_p)doc-all.$s: _r_doc_all := true)$(eval $(_r_p)doc-all.$s: $(_r_p)doc-text.$s))
+endif
+
+.PHONY: $(_r_p)doc-search $(call _r_list,doc-search,$(RUST_CRATE_SLUGS))
+$(RUST_TARGET_PREFIX)doc-search: ## Search textual docs via ferritin for RUST_DOC_QUERY (optional RUST_DOC_CRATE or .<slug>).
+ifeq ($(strip $(RUST_DOC_CRATE)),)
+$(_r_p)doc-search: $(_r_require) $(call _r_list,doc-search,$(_r_doc_libs))
+else
+$(_r_p)doc-search: $(_r_p)_tool-ferritin $(if $(_r_doc_search_local),$(call _r_pre,$(_r_doc_search_local)))
+	@$(if $(strip $(RUST_DOC_QUERY)),,$(error Set RUST_DOC_QUERY=<query>))$(call _r_doc_ferritin_tc_warn,$(_r_doc_search_local))$(if $(_r_doc_search_local),$(call _r_doc_nightly_check,$(_r_doc_search_local),doc-search)$(call _r_mkdir,$(call _r_doc_cache,$(_r_doc_search_local),ferritin)))
+	@$(_r_plus)$(call _r_cd,$(if $(_r_doc_search_local),$(call _r_ws,$(_r_doc_search_local)),$(PROJECT_ROOT))) $(call _r_call,RUST_DOC_SEARCH,$(_r_doc_search_local),$(RUST_DOC_CRATE))
+endif
+##+ $(RUST_TARGET_PREFIX)doc-search.<slug>: Search one local crate for RUST_DOC_QUERY.
+ifneq ($(strip $(RUST_CRATE_SLUGS)),)
+$(call _r_list,doc-search,$(RUST_CRATE_SLUGS)): $(_r_p)doc-search.%:
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-search,$*),$(if $(strip $(RUST_DOC_QUERY)),,$(error Set RUST_DOC_QUERY=<query>))$(call _r_doc_ferritin_tc_warn,$*)$(call _r_doc_nightly_check,$*,doc-search)$(call _r_mkdir,$(call _r_doc_cache,$*,ferritin)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_DOC_SEARCH,$*,$(call rust_library_name,$*)))
+endif
+
+.PHONY: $(_r_p)public-api $(call _r_list,public-api,$(RUST_CRATE_SLUGS))
+$(RUST_TARGET_PREFIX)public-api: $(_r_require) $(call _r_list,public-api,$(filter-out $(RUST_CRATE_SLUGS_NO_LIB),$(RUST_DEFAULT_SLUGS))) ## Print or diff canonical public API signatures via cargo-public-api. Accepts .<slug>.
+##+ $(RUST_TARGET_PREFIX)public-api.<slug>: Print or diff one crate's public API (e.g. OPTIONS="diff latest").
+ifneq ($(strip $(RUST_CRATE_SLUGS)),)
+$(call _r_list,public-api,$(RUST_CRATE_SLUGS)): $(_r_p)public-api.%:
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB)),$(call _r_skip,public-api,$*),$(call _r_doc_nightly_check,$*,public-api)$(call _r_mkdir,$(call _r_doc_cache,$*,public-api)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_PUBLIC_API,$*))
+endif
 
 ##@ [Rust] Other Targets
 

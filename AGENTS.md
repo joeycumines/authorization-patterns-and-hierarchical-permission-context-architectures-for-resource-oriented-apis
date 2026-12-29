@@ -70,7 +70,7 @@
 - GNU Make 4.x (`gmake` on macOS) is the authoritative build, verification and
   release interface; run `gmake help` for the target catalog. `make` on macOS
   may be GNU Make 3.81 and is rejected. Put durable project configuration in
-  `project.mk` and machine-local overrides only in gitignored `config.mk`.
+  `Makefile` and machine-local overrides only in gitignored `config.mk`.
 - A Make target's prefix names the `make/*.mk` module that defines it.
   `rust.mk` keeps its configurable prefix.
 - Do not add ad hoc shell scripts for build, extraction, fixture generation or
