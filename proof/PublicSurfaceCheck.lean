@@ -331,7 +331,7 @@ kernel_reduction read_receipts : receipts = .ok [(false,u(0),.None),(false,u(0),
   (true,u(2),.RefreshDescriptors),(true,u(0),.None)]
 
 /-- A Scoped Claims reply that allows every read in a team except one widget. -/
-def frame : client.Frame := ⟨⟨api,Suite.expectedTag,t%"alice/1",t%"t1",⟨⟨100,by decide⟩,⟨0,by decide⟩⟩⟩,.ScopedClaims,
+def frame : client.Frame := ⟨u(0),⟨api,Suite.expectedTag,t%"alice/1",t%"t1",⟨⟨100,by decide⟩,⟨0,by decide⟩⟩⟩,.ScopedClaims,
   one ⟨team,one ⟨t%"widgets.get",.Allow,⟨team,one widget⟩⟩⟩⟩
 def offered (maximum : context.Profile) : Result (List (Str × List (Str × List domain.Region))) := do
   let advice : client.Advice := ⟨Suite.expected,one frame,⟨⟨1,by decide⟩,⟨0,by decide⟩⟩,.ScopedClaims⟩

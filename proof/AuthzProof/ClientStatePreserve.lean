@@ -8,6 +8,81 @@ open alloc.vec (Vec)
 namespace AuthzProof.Client
 open Gives ClientLaws Freshness
 
+def EraScoped (h : List client.Frame) : Prop :=
+  (∀ i (hi : i < h.length), h[i].slot.val ≤ i) ∧
+  (∀ i j (hi : i < h.length) (hj : j < h.length),
+    h[i].slot = h[j].slot → h[i].stamp.token = h[j].stamp.token)
+
+theorem EraScoped.nil : EraScoped [] := ⟨fun _ hi => by simp at hi, fun _ _ hi => by simp at hi⟩
+
+theorem EraScoped.push {h : List client.Frame} {slot : Std.Usize} {r : context.Response} {contexts : Vec client.Projected}
+    (era : EraScoped h) (hs : slot.val = SnapshotSlot h r.stamp.token) :
+    EraScoped (h ++ [StampedFrame slot r contexts]) := by
+  have bound : slot.val ≤ h.length := by
+    rw [hs]; unfold SnapshotSlot
+    cases eq : h.getLast? with
+    | none => simp
+    | some last =>
+      have idx : 0 < h.length := by
+        cases h with | nil => simp at eq | cons _ _ => simp
+      have lastEq : h[h.length - 1]'(by omega) = last := by
+        have := List.getLast?_eq_getElem? (l := h)
+        rw [eq, List.getElem?_eq_getElem (by omega)] at this
+        exact Option.some.inj this.symm
+      by_cases same : last.stamp.token = r.stamp.token
+      · simp only [same, ite_true]
+        have := era.1 (h.length - 1) (by omega)
+        rw [lastEq] at this; omega
+      · dsimp only; rw [ite_eq_right same]
+  have atNew {i : Nat} (hi : i < h.length) (eq : h[i].slot = slot) : h[i].stamp.token = r.stamp.token := by
+    have eqVal : h[i].slot.val = SnapshotSlot h r.stamp.token := by rw [← hs]; exact congrArg UScalar.val eq
+    unfold SnapshotSlot at eqVal
+    cases gl : h.getLast? with
+    | none =>
+      have : h = [] := List.getLast?_eq_none_iff.mp gl
+      subst this; simp at hi
+    | some last =>
+      rw [gl] at eqVal
+      have lastIdx : h.length - 1 < h.length := by omega
+      have lastEq : h[h.length - 1]'lastIdx = last := by
+        have := List.getLast?_eq_getElem? (l := h)
+        rw [gl, List.getElem?_eq_getElem lastIdx] at this
+        exact Option.some.inj this.symm
+      by_cases same : last.stamp.token = r.stamp.token
+      · simp only [same, ite_true] at eqVal
+        have e : h[i].slot = h[h.length - 1].slot := UScalar.val_inj (by rw [lastEq]; exact eqVal)
+        exact (era.2 i (h.length - 1) hi lastIdx e).trans (by rw [lastEq]; exact same)
+      · dsimp only at eqVal; rw [ite_eq_right same] at eqVal
+        have := era.1 i hi
+        omega
+  constructor
+  · intro i hi
+    simp only [List.length_append, List.length_singleton] at hi
+    by_cases lt : i < h.length
+    · rw [List.getElem_append_left lt]; exact era.1 i lt
+    · have : i = h.length := by omega
+      subst this
+      rw [List.getElem_append_right (Nat.le_refl _)]
+      simpa [StampedFrame] using bound
+  · intro i j hi hj eq
+    simp only [List.length_append, List.length_singleton] at hi hj
+    by_cases li : i < h.length <;> by_cases lj : j < h.length
+    · rw [List.getElem_append_left li, List.getElem_append_left lj] at eq ⊢
+      exact era.2 i j li lj eq
+    · have ej : j = h.length := by omega
+      subst ej
+      rw [List.getElem_append_left li, List.getElem_append_right (Nat.le_refl _)] at eq ⊢
+      simp only [Nat.sub_self, List.getElem_cons_zero, StampedFrame] at eq ⊢
+      exact atNew li eq
+    · have ei : i = h.length := by omega
+      subst ei
+      rw [List.getElem_append_right (Nat.le_refl _), List.getElem_append_left lj] at eq ⊢
+      simp only [Nat.sub_self, List.getElem_cons_zero, StampedFrame] at eq ⊢
+      exact (atNew lj eq.symm).symm
+    · have ei : i = h.length := by omega
+      have ej : j = h.length := by omega
+      subst ei; subst ej; rfl
+
 structure WellState (c : client.Client) : Prop where
   service : c.catalog.service ≠ none
   session : c.session.bytes.val ≠ []
@@ -18,6 +93,7 @@ structure WellState (c : client.Client) : Prop where
   frames : ∀ frame ∈ c.history.val,
     c.catalog.service = some frame.stamp.service ∧ c.subject = some frame.stamp.subject
   tip : ∀ frame, c.history.val.getLast? = some frame → c.floor = some frame.stamp.token
+  slots : EraScoped c.history.val
 
 structure EpochProgress (before after : client.Client) : Prop where
   issued : before.issued.val ≤ after.issued.val
@@ -36,11 +112,11 @@ theorem Initializes.well {cat session retention c}
   · cases bad
   · cases eq
     exact ⟨service,sessionOk,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
-      Iff.rfl,by simp [InitialState],by simp [InitialState]⟩
+      Iff.rfl,by simp [InitialState],by simp [InitialState],.nil⟩
 
 theorem WellState.cleared {c : client.Client} (h : WellState c) : WellState (Cleared c) :=
   ⟨h.service,h.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
-    h.identity,by simp [Cleared],by simp [Cleared]⟩
+    h.identity,by simp [Cleared],by simp [Cleared],.nil⟩
 
 theorem Clear.progress {c : client.Client} (h : WellState c) : EpochProgress c (Cleared c) :=
   ⟨Nat.le_refl _,h.epoch⟩
@@ -50,14 +126,14 @@ theorem SignsIn.preserves {c session out} (h : SignsIn c session out) (state : W
   rcases h with ⟨_,rfl⟩ | ⟨nonempty,rfl⟩
   · exact ⟨state,.refl _⟩
   · exact ⟨⟨state.service,nonempty,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
-      Iff.rfl,by simp [Cleared],by simp [Cleared]⟩,⟨Nat.le_refl _,state.epoch⟩⟩
+      Iff.rfl,by simp [Cleared],by simp [Cleared],.nil⟩,⟨Nat.le_refl _,state.epoch⟩⟩
 
 theorem Refreshes.preserves {c cat etag out} (h : Refreshes c cat etag out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 := by
   rcases h with ⟨_,rfl⟩ | ⟨_,⟨⟨service,_,same⟩,rfl⟩ | ⟨_,rfl⟩⟩
   · exact ⟨state,.refl _⟩
   · exact ⟨⟨by simp [same],state.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => Nat.zero_le _,
-      state.identity,by simp [Cleared],by simp [Cleared]⟩,⟨Nat.le_refl _,state.epoch⟩⟩
+      state.identity,by simp [Cleared],by simp [Cleared],.nil⟩,⟨Nat.le_refl _,state.epoch⟩⟩
   · exact ⟨state,.refl _⟩
 
 theorem WellState.deliveryBase {c : client.Client} (h : WellState c) : WellState (DeliveryBase c) := by
@@ -67,7 +143,7 @@ theorem WellState.deliveryBase {c : client.Client} (h : WellState c) : WellState
     unfold DeliveryBase
     rw [mode]
     exact ⟨h.service,h.session,Nat.le_refl _,fun _ => Nat.le_succ _,fun _ => h.singleHistory mode,
-      h.identity,h.frames,h.tip⟩
+      h.identity,h.frames,h.tip,h.slots⟩
 
 theorem deliveryBase_progress {c : client.Client} (h : WellState c) : EpochProgress c (DeliveryBase c) := by
   cases mode : c.retention
@@ -112,7 +188,7 @@ theorem Dispatches.preserves {c as p out} (h : Dispatches c as p out) (state : W
       · simpa [IssuedState,h] using state.epoch
       · simp [IssuedState,h]
     refine ⟨⟨state.service,state.session,issuedEpoch,?_,state.singleHistory,state.identity,
-      state.frames,state.tip⟩,⟨monotone,epoch⟩,rfl⟩
+      state.frames,state.tip,state.slots⟩,⟨monotone,epoch⟩,rfl⟩
     intro single
     change c.retention = .Single at single
     simp [IssuedState,single,generation]
@@ -123,7 +199,7 @@ private theorem refusal_mode (c : client.Client) (reason : client.Rejection) (st
   cases mode : c.retention
   · simp only [Refusal,mode]
     exact ⟨⟨state.service,state.session,state.epoch,fun _ => state.singlePending mode,fun _ => Nat.zero_le _,
-      state.identity,by simp,by simp⟩,trivial,trivial,Nat.zero_le _⟩
+      state.identity,by simp,by simp,.nil⟩,trivial,trivial,Nat.zero_le _⟩
   · simp only [Refusal,mode]
     exact ⟨state,trivial,trivial,Nat.le_refl _⟩
 
@@ -187,8 +263,8 @@ private theorem live_install {c r contexts discarded out} (h : Installs c r cont
     (one : c.retention = .Single → c.history.val = []) :
     WellState out.2 ∧ EpochProgress c out.2 ∧
       out.2.history.val.length = c.history.val.length+1 ∧ out.2.floor = some r.stamp.token := by
-  obtain ⟨history,contents,rfl⟩ := h
-  refine ⟨⟨before.service,before.session,before.epoch,before.singlePending,?_,by simp,?_,?_⟩,
+  obtain ⟨slot,history,slotEq,contents,rfl⟩ := h
+  refine ⟨⟨before.service,before.session,before.epoch,before.singlePending,?_,by simp,?_,?_,?_⟩,
     ⟨Nat.le_refl _,Nat.le_refl _⟩,by simp [contents],rfl⟩
   · intro single
     change history.val.length ≤ 1
@@ -203,6 +279,9 @@ private theorem live_install {c r contexts discarded out} (h : Installs c r cont
     change history.val.getLast? = some f at last
     simp [contents] at last
     subst f; rfl
+  · change EraScoped history.val
+    rw [contents]
+    exact before.slots.push slotEq
 
 theorem DeliveryEffect.preserves {c t r now out} (h : DeliveryEffect c t r now out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 ∧ out.2.history.val.length ≤ c.history.val.length + 1 := by
@@ -220,7 +299,7 @@ theorem DeliveryEffect.preserves {c t r now out} (h : DeliveryEffect c t r now o
       Nat.le_trans size (by rw [sameHistory]; exact Nat.le_succ _)⟩
   | incomplete _ single =>
     exact ⟨⟨base.service,base.session,base.epoch,base.singlePending,fun _ => Nat.zero_le _,
-      base.identity,by simp,by simp⟩,⟨advance.issued,advance.epoch⟩,Nat.zero_le _⟩
+      base.identity,by simp,by simp,.nil⟩,⟨advance.issued,advance.epoch⟩,Nat.zero_le _⟩
   | replaced valid service _ _ installed =>
     have service' : (Cleared (DeliveryBase c)).catalog.service = some r.stamp.service := by
       exact (congrArg descriptor.Catalog.service sameCatalog).trans (valid.2.2.2.2.trans (congrArg some service.symm))

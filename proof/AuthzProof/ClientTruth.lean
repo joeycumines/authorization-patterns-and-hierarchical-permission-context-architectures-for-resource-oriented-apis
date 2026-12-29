@@ -171,16 +171,16 @@ theorem step_frames {c i out} (h : ClientHistory.Law c i out) :
     · exact fun fr m => .inl (by have := refusal_history _ _ fr m; rwa [(base_history c).1] at this)
     rw [(base_history c).2] at listed
     have few : r.contexts.val.length ≤ ReceiptLimit := by have := env.bounds; omega
-    have leaves : Leaves c.catalog r (StampedFrame r contexts) := ⟨rfl, rfl, ⟨few, env.accepted.2.2.2.2.2⟩, listed⟩
+    have leaves (slot : Std.Usize) : Leaves c.catalog r (StampedFrame slot r contexts) := ⟨rfl, rfl, ⟨few, env.accepted.2.2.2.2.2⟩, listed⟩
     have added {b : client.Client} (installs : Installs b r contexts discarded d) (old : ∀ fr ∈ b.history.val, fr ∈ c.history.val) :
         ∀ fr ∈ d.2.history.val, fr ∈ c.history.val ∨ Brings c.catalog (.receive t r now) fr := by
-      obtain ⟨history, eq, rfl⟩ := installs
+      obtain ⟨slot, history, _, eq, rfl⟩ := installs
       intro fr m
       have m : fr ∈ history.val := m
       rw [eq] at m
       rcases List.mem_append.mp m with m | m
       · exact .inl (old fr m)
-      · cases List.mem_singleton.mp m; exact .inr ⟨t, r, now, rfl, leaves⟩
+      · cases List.mem_singleton.mp m; exact .inr ⟨t, r, now, rfl, leaves slot⟩
     rcases law with ⟨_, rfl⟩ | ⟨_, ⟨_, law⟩ | ⟨_, law⟩⟩
     · exact fun fr m => absurd m (none_ fr)
     · exact added law fun fr m => absurd m (none_ fr)

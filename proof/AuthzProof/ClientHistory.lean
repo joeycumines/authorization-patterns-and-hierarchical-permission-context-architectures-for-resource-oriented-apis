@@ -117,7 +117,7 @@ private theorem DeliveryEffect.charged {c t r now out}
     cases mode : c.retention <;> simp [Refusal,DeliveryBase,mode,Charged]
   | incomplete _ mode => simp [Charged]
   | replaced ticket _ _ _ installed =>
-    obtain ⟨_,len,eq⟩ := installed
+    obtain ⟨_,_,_,len,eq⟩ := installed
     subst out
     simp only [Charged,List.length_cons,List.length_nil,List.mem_singleton]
     constructor
@@ -125,7 +125,7 @@ private theorem DeliveryEffect.charged {c t r now out}
     · rintro g rfl
       exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,by simpa [Cleared,counts.2] using ticket.2.1⟩
   | appended ticket _ _ _ _ installed =>
-    obtain ⟨_,len,eq⟩ := installed
+    obtain ⟨_,_,_,len,eq⟩ := installed
     subst out
     simp only [Charged,List.length_cons,List.length_nil,List.mem_singleton]
     constructor

@@ -816,11 +816,12 @@ theorem evaluated_ceiling {cs now} (h : Evaluated s m cs ceiling now .DenyCeilin
   rcases h with ⟨beyond, _⟩ | ⟨_, ⟨_, bad⟩ | ⟨found, each, comb⟩⟩
   · exact beyond
   · cases bad
-  rcases comb with ⟨_, bad⟩ | ⟨_, ⟨_, f, first, eq⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, bad⟩⟩⟩⟩
+  rcases comb with ⟨_, bad⟩ | ⟨_, ⟨_, f, first, eq⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, bad⟩⟩⟩⟩⟩
   · cases bad
   · obtain ⟨fs, mfs, mf⟩ := List.mem_flatten.mp first.mem
     obtain ⟨c, _, law⟩ := ProjectionServer.behind each fs mfs
     exact (finds_rules law mf eq.symm).elim
+  · cases bad
   · cases bad
   · cases bad
   · cases bad

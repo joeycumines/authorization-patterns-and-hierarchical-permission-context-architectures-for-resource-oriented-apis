@@ -23,7 +23,7 @@ def time (nanos : Std.U32) : freshness.Timestamp := ⟨⟨1,by decide⟩,nanos�
 def before := time ⟨0,by decide⟩
 def expiry := time ⟨1,by decide⟩
 def n (k : Nat) : Std.Usize := UScalar.wrap .Usize k
-def frame : client.Frame := ⟨stamp,.GrantShaped,⟨[⟨root,⟨[],by decide⟩⟩],by decide⟩⟩
+def frame : client.Frame := ⟨⟨0,by decide⟩,stamp,.GrantShaped,⟨[⟨root,⟨[],by decide⟩⟩],by decide⟩⟩
 def holding (mode : client.Retention) : client.Client :=
   {catalog := catalog, session := t%"session", retention := mode
    issued := ⟨1,by decide⟩, invalid_through := ⟨0,by decide⟩

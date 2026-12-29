@@ -28,7 +28,7 @@ def Taken (cat : descriptor.Catalog) (r : context.Response) (etag : Option Str) 
   out.catalog = cat ∧ out.now = now ∧
     Pick (Accepts cat r now) (fun out => ∃ contexts : Vec client.Projected, ProjectedInOrder (ProjectsContext cat r.key_sets r.profile) r.contexts.val contexts.val ∧
         out.discarded.val = r.discarded.val + (r.contexts.val.length - contexts.val.length) ∧
-        Pick (CompleteRoot r contexts) (fun out => out.history.val = [StampedFrame r contexts] ∧ out.refresh = DescriptorAction etag r.stamp.descriptor_etag)
+        Pick (CompleteRoot r contexts) (fun out => out.history.val = [StampedFrame ⟨0, by decide⟩ r contexts] ∧ out.refresh = DescriptorAction etag r.stamp.descriptor_etag)
           (fun out => out.history.val = [] ∧ out.refresh = .None) out)
       (fun out => out.history.val = [] ∧ out.refresh = .None ∧ out.discarded.val = 0) out
 
@@ -68,22 +68,22 @@ theorem root_snapshot (cat : descriptor.Catalog) (r : context.Response) (etag : 
   cases whole with
   | false => exact ⟨_, rfl, rfl, rfl, .inl ⟨⟨service, svc, law⟩, contexts, kept, rfl, .inr ⟨fun h => Bool.noConfusion (is.mpr h), rfl, rfl⟩⟩⟩
   | true =>
-    have push := alloc.vec.Vec.push_of_lt (Vec.new client.Frame) (StampedFrame r contexts) (by simp [Vec.new]; decide)
+    have push := alloc.vec.Vec.push_of_lt (Vec.new client.Frame) (StampedFrame ⟨0, by decide⟩ r contexts) (by simp [Vec.new]; decide)
     cases etag with
     | none =>
       simp only [↓reduceIte, bind_ok, stamp]
-      exact ⟨_, by rw [show ({ stamp := r.stamp, profile := r.profile, contexts } : client.Frame) = StampedFrame r contexts from rfl, push]; rfl,
+      exact ⟨_, by rw [show ({ slot := ⟨0, by decide⟩, stamp := r.stamp, profile := r.profile, contexts } : client.Frame) = StampedFrame ⟨0, by decide⟩ r contexts from rfl, push]; rfl,
         rfl, rfl, .inl ⟨⟨service, svc, law⟩, contexts, kept, rfl, .inl ⟨is.mp rfl, rfl, rfl⟩⟩⟩
     | some tag =>
       have told : DescriptorAction (some tag) r.stamp.descriptor_etag = if (!decide (r.stamp.descriptor_etag = tag)) = true then .RefreshDescriptors else .None := by
         unfold DescriptorAction; by_cases e : r.stamp.descriptor_etag = tag
         · simp [e]
         · simp [e, Ne.symm e]
-      refine ⟨⟨cat, ⟨[StampedFrame r contexts], by change 1 < _; decide⟩, now, DescriptorAction (some tag) r.stamp.descriptor_etag, d⟩, ?_, rfl, rfl,
+      refine ⟨⟨cat, ⟨[StampedFrame ⟨0, by decide⟩ r contexts], by change 1 < _; decide⟩, now, DescriptorAction (some tag) r.stamp.descriptor_etag, d⟩, ?_, rfl, rfl,
         .inl ⟨⟨service, svc, law⟩, contexts, kept, rfl, .inl ⟨is.mp rfl, rfl, rfl⟩⟩⟩
       rw [told]
       simp only [↓reduceIte, alloc.string.String.as_str, bind_ok, str_ne]
-      split <;> (simp only [bind_ok, stamp]; rw [show ({ stamp := r.stamp, profile := r.profile, contexts } : client.Frame) = StampedFrame r contexts from rfl, push]; rfl)
+      split <;> (simp only [bind_ok, stamp]; rw [show ({ slot := ⟨0, by decide⟩, stamp := r.stamp, profile := r.profile, contexts } : client.Frame) = StampedFrame ⟨0, by decide⟩ r contexts from rfl, push]; rfl)
 
 /-- Every frame of the snapshot came with the reply. -/
 theorem Taken.leaves {cat r etag now out} (h : Taken cat r etag now out) : ∀ fr ∈ out.history.val, Leaves cat r fr := by
@@ -103,7 +103,7 @@ theorem Taken.informed {world : World} {cat r etag now out} (h : Taken cat r eta
   have leaves := h.leaves
   refine ⟨h.1.symm ▸ known, tidy_clean (fun fr m => leaves_tidy arrived (leaves fr m)) (Nat.le_trans h.short (by decide)) room,
     fun fr m => leaves_honest at_ served (leaves fr m), fun a ma b mb => ?_⟩
-  rw [(leaves a ma).1, (leaves b mb).1]; exact ⟨rfl, rfl⟩
+  rw [(leaves a ma).1, (leaves b mb).1]; exact ⟨rfl, rfl, fun _ => rfl⟩
 
 /-- **§4.4, one reply, from bytes to verdict.** Decode a reply the server posted and ask for advice with no client at all.
     `offer_from_root` returns; its offer is §4.4's from that reply alone; and while the caller's rules are the ones the

@@ -179,9 +179,9 @@ theorem Distinct.append {h P Q out} {items : Vec domain.Region} (clean : Clean h
 
 /-! ## The snapshots, newest first -/
 
-/-- The snapshot `t'` was still heard from after the last word of `t`. -/
-def Later (h : List client.Frame) (t' t : Str) : Prop :=
-  ∃ before fr after, h = before ++ fr :: after ∧ fr.stamp.token = t' ∧ ∀ g ∈ fr :: after, g.stamp.token ≠ t
+/-- The snapshot `t` was still heard from after the last word of `s`. -/
+def Later (h : List client.Frame) (t' t : Std.Usize) : Prop :=
+  ∃ before fr after, h = before ++ fr :: after ∧ fr.slot = t' ∧ ∀ g ∈ fr :: after, g.slot ≠ t
 
 theorem Later.irrefl {h t} : ¬ Later h t t := fun ⟨_, _, _, _, e, all⟩ => all _ List.mem_cons_self e
 
@@ -192,27 +192,27 @@ theorem Later.asymm {h t t'} (a : Later h t' t) (b : Later h t t') : False := by
   · exact all g (by rw [eq]; simp) tg
   · exact all' f (by rw [eq]; simp) tf
 
-/-- The distinct tokens held, each ahead of those heard from less recently. -/
-structure Recent (h : List client.Frame) (out : List Str) : Prop where
-  are : ∀ t, t ∈ out ↔ ∃ fr ∈ h, fr.stamp.token = t
+/-- The distinct slots held, each ahead of those heard from less recently. -/
+structure Recent (h : List client.Frame) (out : List Std.Usize) : Prop where
+  are : ∀ t, t ∈ out ↔ ∃ fr ∈ h, fr.slot = t
   order : out.Pairwise (Later h)
 
-theorem token_seen (ts : Slice Str) (t : Str) : Tests (client.token_seen ts t (⟨0, by decide⟩ : Std.Usize)) (t ∈ ts.val) := by
-  refine (index_any ts (client.token_seen_loop.body ts t) (fun x => x = t) (fun i h => by simp only [client.token_seen_loop.body, h, ↓reduceIte])
-    fun i x h _ at_ => ⟨decide (x = t), by simp, by simp only [client.token_seen_loop.body, h, ↓reduceIte, at_, bind_ok, Lookup.equal]⟩).same (by simp)
+theorem slot_seen (ts : Slice Std.Usize) (t : Std.Usize) : Tests (client.slot_seen ts t (⟨0, by decide⟩ : Std.Usize)) (t ∈ ts.val) := by
+  refine (index_any ts (client.slot_seen_loop.body ts t) (fun x => x = t) (fun i h => by simp only [client.slot_seen_loop.body, h, ↓reduceIte])
+    fun i x h _ at_ => ⟨decide (x = t), by simp, by simp only [client.slot_seen_loop.body, h, ↓reduceIte, at_, bind_ok]; by_cases e : x = t <;> simp [e]⟩).same (by simp)
 
-theorem collect_tokens (h : Slice client.Frame) (room : Holdable h.val) :
-    ∃ out, client.collect_tokens_back h (Vec.new Str) (Slice.len h) = .ok out ∧ Recent h.val out.val ∧ out.val.length ≤ h.val.length := by
-  unfold client.collect_tokens_back client.collect_tokens_back_loop
-  refine total (loop_total (body := fun s : Vec Str × Std.Usize => client.collect_tokens_back_loop.body h s.1 s.2)
-    (fun s => s.2.val ≤ h.val.length ∧ (∀ t, t ∈ s.1.val ↔ ∃ fr ∈ h.val.drop s.2.val, fr.stamp.token = t) ∧ s.1.val.Pairwise (Later h.val) ∧
+theorem collect_slots (h : Slice client.Frame) (room : Holdable h.val) :
+    ∃ out, client.collect_slots_back h (Vec.new Std.Usize) (Slice.len h) = .ok out ∧ Recent h.val out.val ∧ out.val.length ≤ h.val.length := by
+  unfold client.collect_slots_back client.collect_slots_back_loop
+  refine total (loop_total (body := fun s : Vec Std.Usize × Std.Usize => client.collect_slots_back_loop.body h s.1 s.2)
+    (fun s => s.2.val ≤ h.val.length ∧ (∀ t, t ∈ s.1.val ↔ ∃ fr ∈ h.val.drop s.2.val, fr.slot = t) ∧ s.1.val.Pairwise (Later h.val) ∧
       s.1.val.length + s.2.val ≤ h.val.length) (fun s => s.2.val)
-    (fun out => Recent h.val out.val ∧ out.val.length ≤ h.val.length) ?_ (Vec.new Str, Slice.len h) ⟨by simp, by simp [Vec.new], by simp [Vec.new], by simp [Vec.new]⟩
+    (fun out => Recent h.val out.val ∧ out.val.length ≤ h.val.length) ?_ (Vec.new Std.Usize, Slice.len h) ⟨by simp, by simp [Vec.new], by simp [Vec.new], by simp [Vec.new]⟩
     (by change (Slice.len h).val < UScalarTy.Usize.size - (Slice.len h).val; rw [Slice.len_val]; omega)) trivial
   rintro ⟨out, i⟩ ⟨le, are, order, size⟩
   dsimp only at le are order size
   refine total_iff.mpr fun _ => ?_
-  unfold client.collect_tokens_back_loop.body
+  unfold client.collect_slots_back_loop.body
   dsimp only
   by_cases pos : i > (⟨0, by decide⟩ : Std.Usize)
   case neg =>
@@ -223,7 +223,7 @@ theorem collect_tokens (h : Slice client.Frame) (room : Holdable h.val) :
   have sub : i - (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val - 1, by have := i.bound; omega⟩ := UScalar.sub_of_le i _ pos'
   have split : h.val.drop (i.val - 1) = h.val[i.val - 1] :: h.val.drop i.val := by
     rw [List.drop_eq_getElem_cons lt, show i.val - 1 + 1 = i.val by omega]
-  obtain ⟨b, run, law⟩ := token_seen out h.val[i.val - 1].stamp.token
+  obtain ⟨b, run, law⟩ := slot_seen out h.val[i.val - 1].slot
   rw [ite_eq_left pos, sub, bind_ok, Slice.index_usize_of_lt h ⟨i.val - 1, _⟩ lt, bind_ok]
   simp only [Vec.deref_eq, run, bind_ok]
   cases b with
@@ -238,8 +238,8 @@ theorem collect_tokens (h : Slice client.Frame) (room : Holdable h.val) :
       · exact (are t).mp (e ▸ law.mp rfl)
       · exact ⟨fr, m, e⟩
   | false =>
-    have fresh : h.val[i.val - 1].stamp.token ∉ out.val := fun m => Bool.noConfusion (law.mpr m)
-    simp only [Bool.false_eq_true, ↓reduceIte, textClone, bind_ok, alloc.vec.Vec.push_of_lt out h.val[i.val - 1].stamp.token (by omega)]
+    have fresh : h.val[i.val - 1].slot ∉ out.val := fun m => Bool.noConfusion (law.mpr m)
+    simp only [Bool.false_eq_true, ↓reduceIte, alloc.vec.Vec.push_of_lt out h.val[i.val - 1].slot (by omega)]
     refine ⟨_, rfl, ⟨by dsimp only; omega, fun t => ?_, ?_, by simp; omega⟩, by dsimp only; omega⟩
     · dsimp only
       rw [split, List.mem_append, are]
@@ -261,7 +261,7 @@ theorem collect_tokens (h : Slice client.Frame) (room : Holdable h.val) :
       · exact fresh ((are _).mpr ⟨g, by rw [eq]; exact List.mem_append_right _ mg, bad⟩)
 
 /-- An earlier place in the list is exactly a snapshot heard from later. -/
-theorem Recent.ahead {h out} (r : Recent h out) {i : Nat} {t t' : Str} (at_ : out[i]? = some t) :
+theorem Recent.ahead {h out} (r : Recent h out) {i : Nat} {t t' : Std.Usize} (at_ : out[i]? = some t) :
     (∃ j, j < i ∧ out[j]? = some t') ↔ Later h t' t := by
   obtain ⟨li, ei⟩ := List.getElem?_eq_some_iff.mp at_
   constructor
@@ -299,8 +299,8 @@ decreasing_by
 
 /-- A newer snapshot has a context that could speak for the claim: its anchor is where the key binds, and
     shares a legal target of the key with the claim's region. -/
-def Overtaken (h : List client.Frame) (t : Str) (ps : List domain.Pattern) (k : client.Claim) : Prop :=
-  ∃ t', Later h t' t ∧ ∃ fr ∈ h, fr.stamp.token = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps, Reaches p c.anchor) ∧
+def Overtaken (h : List client.Frame) (t : Std.Usize) (ps : List domain.Pattern) (k : client.Claim) : Prop :=
+  ∃ t', Later h t' t ∧ ∃ fr ∈ h, fr.slot = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps, Reaches p c.anchor) ∧
     Within ps k.region.scope k.region.holes.val c.anchor
 
 theorem key_reaches (ps : Slice domain.Pattern) (a : name.Name) : Tests (client.key_reaches_patterns ps a) (∃ p ∈ ps.val, Reaches p a) := by
@@ -311,7 +311,7 @@ theorem key_reaches (ps : Slice domain.Pattern) (a : name.Name) : Tests (client.
 theorem newer_context {h : Slice client.Frame} (clean : Clean h.val) {t} {latest : Slice (Std.Usize × Std.Usize)} (ps : Slice domain.Pattern) (k : client.Claim)
     (neat : Neat k.region) (found : ∀ a b : Std.Usize, (a, b) ∈ latest.val ↔ Newest h.val t .Any (a.val, b.val)) :
     Tests (client.newer_context_intersects_claim h latest ps k (⟨0, by decide⟩ : Std.Usize))
-      (∃ fr ∈ h.val, fr.stamp.token = t ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps.val, Reaches p c.anchor) ∧ Within ps.val k.region.scope k.region.holes.val c.anchor) := by
+      (∃ fr ∈ h.val, fr.slot = t ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps.val, Reaches p c.anchor) ∧ Within ps.val k.region.scope k.region.holes.val c.anchor) := by
   have few := neat.few
   let P (q : Std.Usize × Std.Usize) : Prop := ∃ fr c, h.val[q.1.val]? = some fr ∧ fr.contexts.val[q.2.val]? = some c ∧
     (∃ p ∈ ps.val, Reaches p c.anchor) ∧ Within ps.val k.region.scope k.region.holes.val c.anchor
@@ -352,12 +352,12 @@ theorem newer_context {h : Slice client.Frame} (clean : Clean h.val) {t} {latest
       have eq : c'.anchor = c.anchor := (nameEqualityTrue (canon (List.mem_of_getElem? e) (List.mem_of_getElem? e')) (canon mf mc)).mp (by rw [nameEquality, same]; simp)
       exact ⟨(⟨a, by omega⟩, ⟨b, by omega⟩), (found _ _).mpr new, fr', c', e, e', by rw [eq]; exact reach, by rw [eq]; exact within⟩
 
-theorem superseded {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Str} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
+theorem superseded {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Std.Usize} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
     (ps : Slice domain.Pattern) (k : client.Claim) (neat : Neat k.region) :
     Tests (client.root_claim_superseded h ts n ps k) (Overtaken h.val t ps.val k) := by
   have ln := (List.getElem?_eq_some_iff.mp at_).1
   have fits := ts.bound
-  let P (t' : Str) : Prop := ∃ fr ∈ h.val, fr.stamp.token = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps.val, Reaches p c.anchor) ∧
+  let P (t' : Std.Usize) : Prop := ∃ fr ∈ h.val, fr.slot = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps.val, Reaches p c.anchor) ∧
     Within ps.val k.region.scope k.region.holes.val c.anchor
   suffices Tests (client.root_claim_superseded h ts n ps k) (∃ j t', j < n.val ∧ ts.val[j]? = some t' ∧ P t') from
     this.same ⟨fun ⟨j, t', lt, e, p⟩ => ⟨t', (recent.ahead at_).mp ⟨j, lt, e⟩, p⟩,
@@ -391,13 +391,13 @@ theorem superseded {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice St
 
 /-- A claim the root listing shows: an ALLOW with a legal target, that no DENY of its snapshot contradicts
     and no newer snapshot may have replaced. -/
-def Shown (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (t : Str) (k : client.Claim) : Prop :=
+def Shown (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (t : Std.Usize) (k : client.Claim) : Prop :=
   k.kind = .Allow ∧ (∃ p ∈ ps, Region.Intersects k.region p) ∧
     (¬ ∃ l, Says (fun _ => True) h t .Any key l ∧ l.kind = .Deny ∧ Meet ps k.region l.region) ∧ ¬ Overtaken h t ps k
 
-theorem claim_selected {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Str} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
+theorem claim_selected {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Std.Usize} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
     {key} (ps : Slice domain.Pattern) {all : Slice client.Claim} (are : ∀ k, k ∈ all.val ↔ Says (fun _ => True) h.val t .Any key k) (k : client.Claim) (neat : Neat k.region) :
-    Tests (client.token_claim_selected h ts n ps all k) (Shown h.val key ps.val t k) := by
+    Tests (client.slot_claim_selected h ts n ps all k) (Shown h.val key ps.val t k) := by
   obtain ⟨a, ra, la⟩ := kind_is k.kind .Allow
   obtain ⟨b, rb, lb⟩ := region_has_name_patterns ps k.region.scope k.region.holes neat.scope neat.holes (by have := neat.few; omega)
   obtain ⟨c, rc, lc⟩ : Tests (client.claim_denied_in all k ps (⟨0, by decide⟩ : Std.Usize)) (∃ l ∈ all.val, l.kind = .Deny ∧ Meet ps.val k.region l.region) :=
@@ -408,7 +408,7 @@ theorem claim_selected {h : Slice client.Frame} (clean : Clean h.val) {ts : Slic
   obtain ⟨d, rd, ld⟩ := superseded clean recent n at_ ps k neat
   have lc : c = true ↔ ∃ l, Says (fun _ => True) h.val t .Any key l ∧ l.kind = .Deny ∧ Meet ps.val k.region l.region :=
     lc.trans (exists_congr fun l => and_congr_left fun _ => are l)
-  unfold client.token_claim_selected
+  unfold client.slot_claim_selected
   simp only [ra, Vec.deref_eq, rb, rc, rd, bind_ok]
   refine ⟨a && (b && (!c && !d)), by cases a <;> cases b <;> cases c <;> cases d <;> rfl, ?_⟩
   unfold Shown
@@ -421,23 +421,23 @@ theorem claim_selected {h : Slice client.Frame} (clean : Clean h.val) {ts : Slic
 def Proved (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (now : freshness.Timestamp) (maximum : context.Profile) (r : domain.Region) : Prop :=
   ∃ t k, Says (Live now maximum) h t .Any key k ∧ Shown h key ps t k ∧ k.region = r
 
-theorem token_regions (s : client.Advice) (clean : Clean s.history.val) (key : Str) (ps : Slice domain.Pattern) (now : freshness.Timestamp)
-    {ts : Slice Str} (recent : Recent s.history.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t) :
-    ∃ out, client.Advice.token_root_regions s key ps now ts n = .ok out ∧
+theorem slot_regions (s : client.Advice) (clean : Clean s.history.val) (key : Str) (ps : Slice domain.Pattern) (now : freshness.Timestamp)
+    {ts : Slice Std.Usize} (recent : Recent s.history.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t) :
+    ∃ out, client.Advice.slot_root_regions s key ps now ts n = .ok out ∧
       Distinct s.history.val (fun r => ∃ k, Says (Live now s.maximum) s.history.val t .Any key k ∧ Shown s.history.val key ps.val t k ∧ k.region = r) out := by
   have here : Slice.index_usize ts n = .ok t := by
     obtain ⟨l, rfl⟩ := List.getElem?_eq_some_iff.mp at_; exact Slice.index_usize_of_lt ts n l
   obtain ⟨latest, newest, size, found⟩ := latest_contexts s.history t .Any clean.replies (by have := clean.many; omega)
   obtain ⟨all, gather, are⟩ := claims_for_latest clean key size found
   obtain ⟨live, alive, lives⟩ := live_claims s clean key now s.maximum size found
-  unfold client.Advice.token_root_regions
+  unfold client.Advice.slot_root_regions
   simp only [here, newest, Vec.deref_eq, gather, alive, bind_ok]
-  obtain ⟨out, run, _, law⟩ := index_fold live (fun x => client.Advice.token_root_regions_loop.body s.history ps ts n all live x.1 x.2)
+  obtain ⟨out, run, _, law⟩ := index_fold live (fun x => client.Advice.slot_root_regions_loop.body s.history ps ts n all live x.1 x.2)
     (fun seen out => (∀ k ∈ seen, k ∈ live.val) ∧ Distinct s.history.val (fun r => ∃ k ∈ seen, Shown s.history.val key ps.val t k ∧ k.region = r) out) (Vec.new _)
     ⟨by simp, by simp [Vec.new], by simp [Vec.new], by simp⟩
     (fun i out no => by
       have no : ¬ i < Vec.len live := no
-      simp only [client.Advice.token_root_regions_loop.body, no, ↓reduceIte]) fun i k out lt here at_' ⟨from_, kept⟩ => by
+      simp only [client.Advice.slot_root_regions_loop.body, no, ↓reduceIte]) fun i k out lt here at_' ⟨from_, kept⟩ => by
       have lt : i < Vec.len live := lt
       have mk : k ∈ live.val := List.mem_of_getElem? here
       have voiced := (lives k).mp mk
@@ -446,7 +446,7 @@ theorem token_regions (s : client.Advice) (clean : Clean s.history.val) (key : S
       cases b with
       | true =>
         obtain ⟨out', run, next⟩ := kept.add clean voiced.region
-        refine ⟨out', by simp only [client.Advice.token_root_regions_loop.body, lt, ↓reduceIte, SchemaRules.index_known here, bind_ok, Vec.deref_eq, sel, region_clone, run],
+        refine ⟨out', by simp only [client.Advice.slot_root_regions_loop.body, lt, ↓reduceIte, SchemaRules.index_known here, bind_ok, Vec.deref_eq, sel, region_clone, run],
           wider, next.same fun r => ?_⟩
         constructor
         · rintro (⟨x, m, h⟩ | rfl)
@@ -457,7 +457,7 @@ theorem token_regions (s : client.Advice) (clean : Clean s.history.val) (key : S
           · exact .inl ⟨x, m, h⟩
           · cases List.mem_singleton.mp m; exact .inr h.2.symm
       | false =>
-        refine ⟨out, by simp only [client.Advice.token_root_regions_loop.body, lt, ↓reduceIte, SchemaRules.index_known here, bind_ok, Vec.deref_eq, sel, Bool.false_eq_true],
+        refine ⟨out, by simp only [client.Advice.slot_root_regions_loop.body, lt, ↓reduceIte, SchemaRules.index_known here, bind_ok, Vec.deref_eq, sel, Bool.false_eq_true],
           wider, kept.same fun r => ?_⟩
         constructor
         · rintro ⟨x, m, h⟩; exact ⟨x, List.mem_append_left _ m, h⟩
@@ -470,7 +470,7 @@ theorem token_regions (s : client.Advice) (clean : Clean s.history.val) (key : S
 /-- **The regions shown for a key**: each once, and exactly those of its shown claims. -/
 theorem key_regions (s : client.Advice) (clean : Clean s.history.val) (key : Str) (ps : Slice domain.Pattern) (now : freshness.Timestamp) :
     ∃ out, client.Advice.key_root_regions s key ps now = .ok out ∧ Distinct s.history.val (Proved s.history.val key ps.val now s.maximum) out := by
-  obtain ⟨ts, collect_, recent, _⟩ := collect_tokens s.history clean.replies
+  obtain ⟨ts, collect_, recent, _⟩ := collect_slots s.history clean.replies
   unfold client.Advice.key_root_regions
   simp only [collect_, bind_ok]
   obtain ⟨out, run, law⟩ := index_fold ts (fun x => client.Advice.key_root_regions_loop.body s.catalog s.history s.now s.maximum key ps now ts x.1 x.2)
@@ -480,7 +480,7 @@ theorem key_regions (s : client.Advice) (clean : Clean s.history.val) (key : Str
       have no : ¬ i < Vec.len ts := no
       simp only [client.Advice.key_root_regions_loop.body, no, ↓reduceIte]) fun i t out lt here _ kept => by
       have lt : i < Vec.len ts := lt
-      obtain ⟨extra, more, told⟩ := token_regions s clean key ps now recent i here
+      obtain ⟨extra, more, told⟩ := slot_regions s clean key ps now recent i here
       obtain ⟨out', run, next⟩ := kept.append clean told
       refine ⟨out', by simp only [client.Advice.key_root_regions_loop.body, lt, ↓reduceIte, Vec.deref_eq, more, run, bind_ok], next.same fun r => ?_⟩
       simp only [List.mem_append, List.mem_singleton, or_and_right, exists_or, exists_eq_left]

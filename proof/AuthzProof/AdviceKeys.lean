@@ -31,7 +31,7 @@ def KeyList (cat : descriptor.Catalog) (h : List client.Frame) (now : freshness.
 def At (target : name.Name) : client.AnchorFilter := if target.segments.val = [] then .Any else .Target (.Concrete target)
 
 /-- One of the snapshot's newest contexts near the name came in a reply still live. -/
-def Current (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (f : client.AnchorFilter) (t : Str) : Prop :=
+def Current (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (f : client.AnchorFilter) (t : Std.Usize) : Prop :=
   ∃ q fr, Newest h t f q ∧ h[q.1]? = some fr ∧ Live now maximum fr
 
 /-- §4.4: no answer where the name is no resource, no snapshot speaks, or nothing live is left to say no with. -/
@@ -100,7 +100,7 @@ theorem key_step (s : client.Advice) (clean : Clean s.history.val) (target : nam
     simp only [client.Advice.allowed_keys_loop0.body, IteratorSliceIter.next_cons, nameIsRoot, bind_ok, root, decide_true, ↓reduceIte, Vec.deref_eq, run, em]
     cases b <;> rfl
   · obtain ⟨x, rx, lx⟩ := Hierarchy.key_reaches e target
-    obtain ⟨o, run, law⟩ := scope_token s clean e.permission.key target ct e.patterns s.now
+    obtain ⟨o, run, law⟩ := scope_slot s clean e.permission.key target ct e.patterns s.now
     refine ⟨x && o.isSome, fun rest out => ?_, ?_⟩
     · simp only [client.Advice.allowed_keys_loop0.body, IteratorSliceIter.next_cons, nameIsRoot, bind_ok, root, decide_false, Bool.false_eq_true, ↓reduceIte, rx, Vec.deref_eq,
         client.Advice.scope_allowed, run]
@@ -167,7 +167,7 @@ theorem key_list (s : client.Advice) (clean : Clean s.history.val) (target : nam
 /-- **The keys proved at a name are exact.** -/
 theorem allowed_keys (s : client.Advice) (clean : Clean s.history.val) (target : name.Name) (ct : Canonical target) (room : s.catalog.keys.val.length + 1 < UScalarTy.Usize.size) :
     ∃ out, client.Advice.allowed_keys s target = .ok out ∧ Keys s.catalog s.history.val s.now s.maximum target out := by
-  obtain ⟨w, win, won⟩ := winning_token s (At target) clean.replies
+  obtain ⟨w, win, won⟩ := winning_slot s (At target) clean.replies
   obtain ⟨ks, list, exact_⟩ := key_list s clean target ct room
   obtain ⟨r, res, isRes⟩ := catalog_is_resource s.catalog target
   have finish : ∃ out, (match w with

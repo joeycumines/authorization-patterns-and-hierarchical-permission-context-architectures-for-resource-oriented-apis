@@ -71,9 +71,9 @@ theorem frame_has_anchor (fr : client.Frame) (f : client.AnchorFilter) : Tests (
   refine ⟨b, law, ?_⟩
   simp only [client.frame_has_anchor_loop.body, h, ↓reduceIte, alloc.vec.Vec.index_usize_eq, Vec.deref_eq, at_, bind_ok, run]
 
-/-- The token of the newest accepted reply that speaks about the place. -/
-def Winner (h : List client.Frame) (f : client.AnchorFilter) : Option Str → Prop
-  | some t => ∃ fr, Scan.First (Speaks f) h.reverse fr ∧ fr.stamp.token = t
+/-- The slot of the newest accepted reply that speaks about the place. -/
+def Winner (h : List client.Frame) (f : client.AnchorFilter) : Option Std.Usize → Prop
+  | some t => ∃ fr, Scan.First (Speaks f) h.reverse fr ∧ fr.slot = t
   | none => ∀ fr ∈ h, ¬ Speaks f fr
 
 theorem Winner.unique {h f a b} (ha : Winner h f a) (hb : Winner h f b) : a = b := by
@@ -88,16 +88,16 @@ theorem Winner.unique {h f a b} (ha : Winner h f a) (hb : Winner h f b) : a = b 
 /-- Half the index space is more replies than an address space can hold. -/
 abbrev Holdable (h : List client.Frame) : Prop := 2 * h.length + 2 < UScalarTy.Usize.size
 
-theorem winning_token (s : client.Advice) (f : client.AnchorFilter) (room : Holdable s.history.val) :
-    ∃ r, client.Advice.winning_token s f = .ok r ∧ Winner s.history.val f r := by
-  unfold client.Advice.winning_token client.Advice.winning_token_loop
-  refine total (loop_total (body := fun i => client.Advice.winning_token_loop.body s.history f i)
+theorem winning_slot (s : client.Advice) (f : client.AnchorFilter) (room : Holdable s.history.val) :
+    ∃ r, client.Advice.winning_slot s f = .ok r ∧ Winner s.history.val f r := by
+  unfold client.Advice.winning_slot client.Advice.winning_slot_loop
+  refine total (loop_total (body := fun i => client.Advice.winning_slot_loop.body s.history f i)
     (fun i => i.val ≤ s.history.val.length ∧ ∀ fr ∈ s.history.val.drop i.val, ¬ Speaks f fr) (fun i => i.val)
     (Winner s.history.val f) ?_ _ ⟨by simp, by simp⟩
     (by change (Slice.len s.history).val < UScalarTy.Usize.size - (Slice.len s.history).val; rw [Slice.len_val]; omega)) trivial
   rintro i ⟨le, clear⟩
   refine total_iff.mpr fun _ => ?_
-  unfold client.Advice.winning_token_loop.body
+  unfold client.Advice.winning_slot_loop.body
   by_cases pos : i > (⟨0, by decide⟩ : Std.Usize)
   case neg =>
     have zero : i.val = 0 := Nat.eq_zero_of_not_pos pos
@@ -126,8 +126,8 @@ theorem winning_token (s : client.Advice) (f : client.AnchorFilter) (room : Hold
 /-! ## The newest context at each anchor -/
 
 /-- The context at this position belongs to the snapshot, speaks about the place, and is anchored at `p`. -/
-def Sits (h : List client.Frame) (t : Str) (f : client.AnchorFilter) (q : Nat × Nat) (p : Str) : Prop :=
-  ∃ fr c, h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some c ∧ fr.stamp.token = t ∧ Near f c.anchor ∧ c.anchor.path = p
+def Sits (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (q : Nat × Nat) (p : Str) : Prop :=
+  ∃ fr c, h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some c ∧ fr.slot = t ∧ Near f c.anchor ∧ c.anchor.path = p
 
 theorem Sits.same {h t f q p p'} (a : Sits h t f q p) (b : Sits h t f q p') : p = p' := by
   obtain ⟨_, _, e1, e2, _, _, rfl⟩ := a; obtain ⟨_, _, g1, g2, _, _, rfl⟩ := b
@@ -139,7 +139,7 @@ def Ahead (q r : Nat × Nat) : Prop := r.1 < q.1 ∨ (r.1 = q.1 ∧ q.2 < r.2)
 theorem Ahead.asymm {q r} (a : Ahead q r) (b : Ahead r q) : False := by unfold Ahead at a b; omega
 
 /-- What the search holds once it has looked at the positions `S`. -/
-structure Gathered (h : List client.Frame) (t : Str) (f : client.AnchorFilter) (S : Nat × Nat → Prop)
+structure Gathered (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (S : Nat × Nat → Prop)
     (anchors : List name.Name) (out : List (Std.Usize × Std.Usize)) : Prop where
   names : ∀ p, p ∈ anchors.map (·.path) ↔ ∃ q, S q ∧ Sits h t f q p
   kept : ∀ a b : Std.Usize, (a, b) ∈ out ↔ S (a.val, b.val) ∧ ∃ p, Sits h t f (a.val, b.val) p ∧
@@ -227,7 +227,7 @@ abbrev Found := Vec name.Name × Vec (Std.Usize × Std.Usize)
 
 theorem maybe_add {h : List client.Frame} {t f S} {as : Vec name.Name} {out : Vec (Std.Usize × Std.Usize)} {i c : Std.Usize} {fr : client.Frame}
     {x : client.Projected} (g : Gathered h t f S as.val out.val) (room : (Contexts h).length + 1 < UScalarTy.Usize.size)
-    (last : ∀ q, S q → Ahead q (i.val, c.val)) (e1 : h[i.val]? = some fr) (tok : fr.stamp.token = t) (e2 : fr.contexts.val[c.val]? = some x) :
+    (last : ∀ q, S q → Ahead q (i.val, c.val)) (e1 : h[i.val]? = some fr) (tok : fr.slot = t) (e2 : fr.contexts.val[c.val]? = some x) :
     ∃ r : Found, client.maybe_add_latest i c x f as out = .ok r ∧
       Gathered h t f (fun q => S q ∨ q = (i.val, c.val)) r.1.val r.2.val := by
   obtain ⟨b, r1, l1⟩ := anchor_matches x.anchor f
@@ -253,13 +253,14 @@ theorem add_latest {h : List client.Frame} {t f S} {as : Vec name.Name} {out : V
     ∃ r : Found, client.add_latest_from_frame i fr t f as out (⟨0, by decide⟩ : Std.Usize) = .ok r ∧
       Gathered h t f (fun q => S q ∨ q.1 = i.val) r.1.val r.2.val := by
   unfold client.add_latest_from_frame
-  rw [stringNe, bind_ok]
-  by_cases tok : fr.stamp.token = t
+  by_cases tok : fr.slot = t
   case neg =>
-    refine ⟨(as, out), by simp [tok], g.congr fun q p k => ⟨.inl, fun m => m.elim id fun e => ?_⟩⟩
+    have ne : (fr.slot != t) = true := bne_iff_ne.mpr tok
+    refine ⟨(as, out), by simp [ne], g.congr fun q p k => ⟨.inl, fun m => m.elim id fun e => ?_⟩⟩
     obtain ⟨_, _, a, _, b, _⟩ := k
     rw [e, e1] at a; cases a; exact (tok b).elim
-  rw [ite_eq_right (by simp [tok])]
+  have eq : (fr.slot != t) = false := by simp [tok]
+  rw [eq, ite_eq_right Bool.false_ne_true]
   have bound := fr.contexts.bound
   refine total (loop_total (body := fun s : Vec name.Name × Vec (Std.Usize × Std.Usize) × Std.Usize =>
       client.add_latest_from_frame_loop.body i fr.contexts f s.1 s.2.1 s.2.2)
@@ -303,10 +304,10 @@ theorem add_latest {h : List client.Frame} {t f S} {as : Vec name.Name} {out : V
     have := (List.getElem?_eq_some_iff.mp b).1; omega
 
 /-- The newest context the snapshot holds at one anchor near the place. -/
-def Newest (h : List client.Frame) (t : Str) (f : client.AnchorFilter) (q : Nat × Nat) : Prop :=
+def Newest (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (q : Nat × Nat) : Prop :=
   ∃ p, Sits h t f q p ∧ ∀ r, Sits h t f r p → r = q ∨ Ahead q r
 
-theorem latest_contexts (h : Slice client.Frame) (t : Str) (f : client.AnchorFilter) (room : Holdable h.val)
+theorem latest_contexts (h : Slice client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (room : Holdable h.val)
     (many : (Contexts h.val).length + 1 < UScalarTy.Usize.size) :
     ∃ out, client.latest_contexts h t f = .ok out ∧ (out.val.length ≤ (Contexts h.val).length ∧ out.val.Nodup) ∧
       ∀ a b : Std.Usize, (a, b) ∈ out.val ↔ Newest h.val t f (a.val, b.val) := by
@@ -362,7 +363,7 @@ def Live (now : freshness.Timestamp) (maximum : context.Profile) (fr : client.Fr
   Freshness.EarlierInstant now fr.stamp.expires ∧ (maximum = .GrantShaped → fr.profile = .GrantShaped)
 
 /-- A claim about the key, made by one of the snapshot's newest contexts near the place, in a reply with `P`. -/
-def Says (P : client.Frame → Prop) (h : List client.Frame) (t : Str) (f : client.AnchorFilter) (key : Str) (k : client.Claim) : Prop :=
+def Says (P : client.Frame → Prop) (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (key : Str) (k : client.Claim) : Prop :=
   ∃ q fr c, Newest h t f q ∧ h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some c ∧ P fr ∧ k ∈ c.claims.val ∧ k.key = key
 
 theorem claimClone (k : client.Claim) : client.Claim.Insts.CoreCloneClone.clone k = .ok k := by

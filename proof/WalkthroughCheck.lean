@@ -116,8 +116,8 @@ def reply (token : Str) (publication : Std.U64) (sets : Slice context.KeySet) (c
   .Ok ⟨⟨stamp token,.ScopedClaims,sets,one c,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,publication⟩
 def claim (kind : context.Kind) (scope : name.Name) (holes : Slice name.Name) (key : Str) : client.Claim :=
   ⟨key,kind,⟨scope,holes⟩⟩
-def frame (token : Str) (anchor : name.Name) (claims : Slice client.Claim) : client.Frame :=
-  ⟨stamp token,.ScopedClaims,one ⟨anchor,claims⟩⟩
+def frame (slot : Nat) (token : Str) (anchor : name.Name) (claims : Slice client.Claim) (fits : slot < UScalarTy.Usize.size := by decide) : client.Frame :=
+  ⟨⟨slot,fits⟩,stamp token,.ScopedClaims,one ⟨anchor,claims⟩⟩
 
 def grantedReply : Reply := reply t%"t1" ⟨0,by decide⟩
   ⟨[⟨⟨1,by decide⟩,⟨held,by change 3 < UScalarTy.Usize.size; decide⟩⟩,
@@ -127,7 +127,7 @@ def grantedReply : Reply := reply t%"t1" ⟨0,by decide⟩
     ⟨.Root,⟨2,by decide⟩,.Deny,nil⟩],by change 3 < UScalarTy.Usize.size; decide⟩,false⟩
 def loaded : client.Client := {askedOnce with
   subject := some t%"alice/1", floor := some t%"t1", loaded_etag := some Suite.expectedTag
-  history := one (frame t%"t1" root
+  history := one (frame 0 t%"t1" root
     ⟨held.map (claim .Deny root (one team)) ++ held.map (claim .Allow team nil) ++ unheld.map (claim .Deny root nil),
       by change 17 < UScalarTy.Usize.size; decide⟩)}
 def usable (rpc key : Str) : client.UsableMethod := ⟨rpc,one ⟨key,one ⟨team,nil⟩⟩⟩
@@ -149,7 +149,7 @@ def narrowedReply : Reply := reply t%"t2" ⟨1,by decide⟩
     ⟨.Resource widget,⟨2,by decide⟩,.Deny,nil⟩],by change 2 < UScalarTy.Usize.size; decide⟩,false⟩
 def refreshed : client.Client := {askedAgain with
   floor := some t%"t2"
-  history := one (frame t%"t2" widget
+  history := one (frame 0 t%"t2" widget
     ⟨claim .Allow widget nil t%"widgets.get" :: lost.map (claim .Deny widget nil),
       by change 11 < UScalarTy.Usize.size; decide⟩)}
 def accepted : client.Receipt := .Accepted .None ⟨0,by decide⟩
@@ -307,8 +307,8 @@ def stampOf (token : Str) : context.Stamp := ⟨t%"widgets.example",tag,t%"alice
 def told (token : Str) (publication : Std.U64) (profile : context.Profile) (sets : Slice context.KeySet) (anchor : name.Name)
     (claims : Slice context.Group) : Reply :=
   .Ok ⟨⟨stampOf token,profile,sets,one ⟨anchor,one anchor,claims,false⟩,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,publication⟩
-def learned (token : Str) (profile : context.Profile) (anchor : name.Name) (claims : Slice client.Claim) : client.Frame :=
-  ⟨stampOf token,profile,one ⟨anchor,claims⟩⟩
+def learned (slot : Nat) (token : Str) (profile : context.Profile) (anchor : name.Name) (claims : Slice client.Claim) (fits : slot < UScalarTy.Usize.size := by decide) : client.Frame :=
+  ⟨⟨slot,fits⟩,stampOf token,profile,one ⟨anchor,claims⟩⟩
 def two {α : Type} (x y : α) : Slice α := ⟨[x,y],by change 2 < UScalarTy.Usize.size; decide⟩
 def claims (cs : List client.Claim) (fits : cs.length < 5 := by decide) : Slice client.Claim :=
   ⟨cs,Nat.lt_trans fits (by decide)⟩
@@ -322,10 +322,10 @@ def every : Slice Str := ⟨[t%"widgets.create",t%"widgets.get",t%"widgets.list"
   by change 4 < UScalarTy.Usize.size; decide⟩
 
 /-- Reads turn at team C, so a grant-shaped root shows only what team B may write. -/
-def frame1 := learned token1 .GrantShaped root (claims (writes.val.map (claim .Allow team nil)))
-def frame2 := learned token2 .ScopedClaims team (claims (every.val.map (claim .Allow team nil)))
-def frame3 := learned token3 .ScopedClaims teamC (claims (every.val.map (claim .Deny teamC nil)))
-def frame4 := learned token4 .ScopedClaims team
+def frame1 := learned 0 token1 .GrantShaped root (claims (writes.val.map (claim .Allow team nil)))
+def frame2 := learned 1 token2 .ScopedClaims team (claims (every.val.map (claim .Allow team nil)))
+def frame3 := learned 2 token3 .ScopedClaims teamC (claims (every.val.map (claim .Deny teamC nil)))
+def frame4 := learned 0 token4 .ScopedClaims team
   (claims (readKeys.val.map (claim .Allow team nil) ++ writes.val.map (claim .Deny team nil)))
 
 def fresh (n : Nat) : State := ⟨t%"session-1",.Multi,number n,number 0,none,none,none,nil⟩

@@ -47,7 +47,7 @@ section
 variable {world : World} {h : List client.Frame} {now : freshness.Timestamp} {maximum : context.Profile} (honest : ∀ fr ∈ h, Honest world fr)
 include honest
 
-theorem holds_open {key ps scope f t} (hold : Holds h key ps scope f now maximum t) : Proves world h now maximum t (Open · key scope) := by
+theorem holds_open {key ps scope f t} (hold : Holds h key ps scope f now maximum t) : ProvesSlot world h now maximum t (Open · key scope) := by
   obtain ⟨_, ⟨k, told, allow, en⟩, _⟩ := hold
   refine (says_true honest told).mono fun b ⟨all, open_⟩ => ⟨fun n under => ?_, k.region.scope, en.1, open_⟩
   rw [← allow]; exact all n (entire_in en under)
@@ -55,19 +55,19 @@ theorem holds_open {key ps scope f t} (hold : Holds h key ps scope f now maximum
 /-- **A listed method's unconditional requirements are all granted throughout the scope, by one snapshot's rules.** -/
 theorem listed_open {cat scope ceiling} {m : descriptor.Method} (coherent : Coherent world) (one : OneCaller h) (l : Listed cat h scope now maximum ceiling m) :
     ∃ t, Proves world h now maximum t fun b => ∀ r ∈ m.requirements.val, r.condition = none → Open b r.permission.key scope := by
-  obtain ⟨_, _, ⟨r, mr, free⟩, t, all⟩ := l
+  obtain ⟨_, _, ⟨r, mr, free⟩, s, all⟩ := l
   let rs := m.requirements.val.filter (·.condition.isNone)
   have mem : ∀ {x}, x ∈ rs ↔ x ∈ m.requirements.val ∧ x.condition = none := by simp [rs]
-  refine ⟨t, (all_rules coherent one (xs := rs) (Φ := fun r b => Open b r.permission.key scope) (List.ne_nil_of_mem (mem.mpr ⟨mr, free⟩)) fun x mx => ?_).mono
-    fun b p x mx fx => p x (mem.mpr ⟨mx, fx⟩)⟩
+  refine ((all_slot_rules (now := now) (maximum := maximum) (s := s) coherent one (xs := rs) (Φ := fun r b => Open b r.permission.key scope) (List.ne_nil_of_mem (mem.mpr ⟨mr, free⟩)) fun x mx => ?_).mono
+    fun b p x mx fx => p x (mem.mpr ⟨mx, fx⟩)).toProves
   obtain ⟨_, ps, _, _, hold⟩ := all x (mem.mp mx).1 (mem.mp mx).2
   exact holds_open honest hold
 
 /-- **A region shown for a key is allowed at every name in it.** -/
 theorem shown_region {key ps r} (p : Proved h key ps now maximum r) :
     ∃ t, Proves world h now maximum t fun b => (∀ n, Region.InRegion r n → CellVerdict b.rules key n .Allow) ∧ Disclosed b.boundaries key r.scope := by
-  obtain ⟨t, k, told, ⟨allow, _⟩, rfl⟩ := p
-  refine ⟨t, (says_true honest told).mono fun b all => ?_⟩
+  obtain ⟨s, k, told, ⟨allow, _⟩, rfl⟩ := p
+  refine ((says_true honest told).mono fun b all => ?_).toProves
   rw [allow] at all; exact all
 
 theorem coverage_true {cat r c} (v : Coverage cat h now maximum r c) : ∀ region ∈ c.regions.val,
@@ -95,7 +95,7 @@ theorem keys_true {cat target} {out : Option (Vec Str)} (k : Keys cat h now maxi
   rcases proved with ⟨root, r, p⟩ | ⟨some_, _, t, hold⟩
   · obtain ⟨t, p⟩ := shown_region honest p
     exact ⟨t, p.mono fun b all => by rw [ite_eq_left root]; exact ⟨r, all⟩⟩
-  · exact ⟨t, (holds_open honest hold).mono fun b o => by rw [ite_eq_right some_]; exact o⟩
+  · exact (holds_open honest hold).toProves |> fun ⟨t, p⟩ => ⟨t, p.mono fun b o => by rw [ite_eq_right some_]; exact o⟩
 
 end
 

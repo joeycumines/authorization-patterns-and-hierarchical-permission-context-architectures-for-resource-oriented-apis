@@ -26,35 +26,37 @@ def Settles (v : client.Verdict) : Prop := v = .DenyPolicy ∨ v = .DenyCeiling 
 /-- Every ALLOW was proved at one and the same snapshot. -/
 def Shared (fs : List Finding) : Prop := ∃ t, ∀ f ∈ fs, f.1 = .Allow → f.2 = some t
 
-/-- Refusals win in order; then a missing proof; then an open condition; ALLOW is what is left. -/
+/-- Refusals win in order; then a missing proof; then an open condition; ALLOW needs one shared snapshot. -/
 def Combined (fs : List Finding) (v : client.Verdict) : Prop :=
   Pick (fs = []) (· = .Defer) (Pick (∃ f ∈ fs, Settles f.1) (fun v => ∃ f, Scan.First (fun f => Settles f.1) fs f ∧ v = f.1)
-    (Pick ((∃ f ∈ fs, f.1 = .Unloaded) ∨ ¬ Shared fs) (· = .Unloaded)
-      (Pick (∃ f ∈ fs, f.1 = .Conditional) (· = .Conditional) (· = .Allow)))) v
+    (Pick (∃ f ∈ fs, f.1 = .Unloaded) (· = .Unloaded)
+      (Pick (∃ f ∈ fs, f.1 = .Conditional) (· = .Conditional)
+        (Pick (Shared fs) (· = .Allow) (· = .Unloaded))))) v
 
 /-- **ALLOW needs every target allowed, and all at one snapshot.** -/
 theorem Combined.allow {fs} (h : Combined fs .Allow) : fs ≠ [] ∧ ∃ t, ∀ f ∈ fs, f = (.Allow, some t) := by
-  rcases h with ⟨_, bad⟩ | ⟨some_, ⟨_, f, first, bad⟩ | ⟨calm, ⟨_, bad⟩ | ⟨fine, ⟨_, bad⟩ | ⟨sure, _⟩⟩⟩⟩
+  rcases h with ⟨_, bad⟩ | ⟨some_, ⟨_, f, first, bad⟩ | ⟨calm, ⟨_, bad⟩ | ⟨fine, ⟨_, bad⟩ | ⟨sure, ⟨⟨t, same⟩, _⟩ | ⟨_, bad⟩⟩⟩⟩⟩
   · cases bad
   · have this : Settles f.1 := first.1; rw [← bad] at this; rcases this with h | h | h <;> cases h
   · cases bad
   · cases bad
-  have all : ∀ f ∈ fs, f.1 = .Allow := fun f m => by
-    rcases e : f.1 with _ | _ | _ | _ | _ | _
-    · rfl
-    · exact (calm ⟨f, m, .inl e⟩).elim
-    · exact (calm ⟨f, m, .inr (.inl e)⟩).elim
-    · exact (sure ⟨f, m, e⟩).elim
-    · exact (fine (.inl ⟨f, m, e⟩)).elim
-    · exact (calm ⟨f, m, .inr (.inr e)⟩).elim
-  obtain ⟨t, same⟩ := Classical.not_not.mp fun h => fine (.inr h)
-  exact ⟨some_, t, fun f m => Prod.ext (all f m) (same f m (all f m))⟩
+  · have all : ∀ f ∈ fs, f.1 = .Allow := fun f m => by
+      rcases e : f.1 with _ | _ | _ | _ | _ | _
+      · rfl
+      · exact (calm ⟨f, m, .inl e⟩).elim
+      · exact (calm ⟨f, m, .inr (.inl e)⟩).elim
+      · exact (sure ⟨f, m, e⟩).elim
+      · exact (fine ⟨f, m, e⟩).elim
+      · exact (calm ⟨f, m, .inr (.inr e)⟩).elim
+    exact ⟨some_, t, fun f m => Prod.ext (all f m) (same f m (all f m))⟩
+  · cases bad
 
 /-- A policy refusal is some target's own. -/
 theorem Combined.deny {fs} (h : Combined fs .DenyPolicy) : ∃ f ∈ fs, f.1 = .DenyPolicy := by
-  rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, f, first, eq⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, bad⟩⟩⟩⟩
+  rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, f, first, eq⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, bad⟩⟩⟩⟩⟩
   · cases bad
   · exact ⟨f, first.mem, eq.symm⟩
+  · cases bad
   · cases bad
   · cases bad
   · cases bad
@@ -85,90 +87,94 @@ theorem shared_push {fs f} : Shared (fs ++ [f]) ↔ Shared fs ∧ (f.1 = .Allow 
       · exact h g m b
       · cases List.mem_singleton.mp m; exact (a b).elim
 
-/-- The scan's state after `fs`: the shared token, if every ALLOW so far carries the same one. -/
-structure Scanned (fs : List Finding) (token : Option Str) (unloaded conditional : Bool) : Prop where
+/-- The scan's state after `fs`: the shared slot, if every ALLOW so far carries the same one. -/
+structure Scanned (fs : List Finding) (slot : Option Std.Usize) (unloaded mismatched conditional : Bool) : Prop where
   open_ : conditional = true ↔ ∃ f ∈ fs, f.1 = .Conditional
-  missing : unloaded = true ↔ (∃ f ∈ fs, f.1 = .Unloaded) ∨ ¬ Shared fs
-  held : ∀ t, token = some t → ∃ f ∈ fs, f.1 = .Allow ∧ f.2 = some t
-  first : token = none → ∀ f ∈ fs, f.1 = .Allow → f.2 = none
+  missing : unloaded = true ↔ ∃ f ∈ fs, f.1 = .Unloaded
+  split : mismatched = true ↔ ¬ Shared fs
+  held : ∀ t, slot = some t → ∃ f ∈ fs, f.1 = .Allow ∧ f.2 = some t
+  first : slot = none → ∀ f ∈ fs, f.1 = .Allow → f.2 = none
 
-theorem Scanned.start : Scanned [] none false false :=
-  ⟨by simp, by simp [Shared]; exact ⟨⟨Vec.new _⟩⟩, nofun, by simp⟩
+theorem Scanned.start : Scanned [] none false false false :=
+  ⟨by simp, by simp, by simp [Shared]; exact ⟨⟨0, by decide⟩⟩, nofun, by simp⟩
 
-theorem Scanned.next {fs token u c} (s : Scanned fs token u c) (f : Finding) :
-    ∃ b token', (if f.1 = .Allow then (match f.2, token with
-        | none, _ => (true, token) | some x, none => (false, some x) | some x, some y => (!decide (y = x), token))
-      else (false, token)) = (b, token') ∧
-      Scanned (fs ++ [f]) token' (if f.1 = .Unloaded then true else if b then true else u) (if f.1 = .Conditional then true else c) := by
+theorem Scanned.next {fs slot u m c} (s : Scanned fs slot u m c) (f : Finding) :
+    ∃ b slot', (if f.1 = .Allow then (match f.2, slot with
+        | none, _ => (true, slot) | some x, none => (false, some x) | some x, some y => (!decide (y = x), slot))
+      else (false, slot)) = (b, slot') ∧
+      Scanned (fs ++ [f]) slot' (if f.1 = .Unloaded then true else u) (if b then true else m) (if f.1 = .Conditional then true else c) := by
   obtain ⟨v, t⟩ := f
   have cond : (if v = .Conditional then true else c) = true ↔ ∃ f ∈ fs ++ [(v, t)], f.1 = .Conditional := by
     by_cases e : v = .Conditional <;> simp [e, s.open_, or_and_right, exists_or]
+  have un : (if v = .Unloaded then true else u) = true ↔ ∃ f ∈ fs ++ [(v, t)], f.1 = .Unloaded := by
+    by_cases e : v = .Unloaded <;> simp [e, s.missing, or_and_right, exists_or]
   by_cases a : v = .Allow
   case neg =>
-    refine ⟨false, token, by simp [a], cond, ?_, fun t' e => ?_, fun e f m b => ?_⟩
+    refine ⟨false, slot, by simp [a], cond, un, ?_, fun t' e => ?_, fun e f mem b => ?_⟩
     · have : Shared (fs ++ [(v, t)]) ↔ Shared fs := by rw [shared_push]; simp [a]
-      rw [this]
-      by_cases e : v = .Unloaded <;> simp [e, s.missing, or_and_right, exists_or]
-    · obtain ⟨f, m, h⟩ := s.held t' e; exact ⟨f, List.mem_append_left _ m, h⟩
-    · rcases List.mem_append.mp m with m | m
-      · exact s.first e f m b
-      · cases List.mem_singleton.mp m; exact (a b).elim
+      simp [this, s.split]
+    · obtain ⟨f, mem, h⟩ := s.held t' e; exact ⟨f, List.mem_append_left _ mem, h⟩
+    · rcases List.mem_append.mp mem with mem | mem
+      · exact s.first e f mem b
+      · cases List.mem_singleton.mp mem; exact (a b).elim
   subst a
-  have un : (∃ f ∈ fs ++ [(client.Verdict.Allow, t)], f.1 = .Unloaded) ↔ ∃ f ∈ fs, f.1 = .Unloaded := by
-    simp [or_and_right, exists_or]
-  have keep : ∀ t', token = some t' → ∃ f ∈ fs ++ [(client.Verdict.Allow, t)], f.1 = .Allow ∧ f.2 = some t' := fun t' e => by
-    obtain ⟨f, m, h⟩ := s.held t' e; exact ⟨f, List.mem_append_left _ m, h⟩
+  have keep : ∀ t', slot = some t' → ∃ f ∈ fs ++ [(client.Verdict.Allow, t)], f.1 = .Allow ∧ f.2 = some t' := fun t' e => by
+    obtain ⟨f, mem, h⟩ := s.held t' e; exact ⟨f, List.mem_append_left _ mem, h⟩
   cases t with
   | none =>
-    refine ⟨true, token, rfl, cond, ?_, keep, fun e f m b => ?_⟩
+    refine ⟨true, slot, rfl, cond, un, ?_, keep, fun e f mem b => ?_⟩
     · have : ¬ Shared (fs ++ [(client.Verdict.Allow, none)]) := by rw [shared_push]; rintro ⟨_, h⟩; obtain ⟨_, bad, _⟩ := h rfl; cases bad
       simp [this]
-    · rcases List.mem_append.mp m with m | m
-      · exact s.first e f m b
-      · cases List.mem_singleton.mp m; rfl
+    · rcases List.mem_append.mp mem with mem | mem
+      · exact s.first e f mem b
+      · cases List.mem_singleton.mp mem; rfl
   | some x =>
-  cases token with
+  cases slot with
   | none =>
-    refine ⟨false, some x, rfl, cond, ?_, fun t' e => ⟨_, List.mem_append_right _ (List.mem_singleton.mpr rfl), rfl, e⟩, nofun⟩
+    refine ⟨false, some x, rfl, cond, un, ?_, fun t' e => ⟨_, List.mem_append_right _ (List.mem_singleton.mpr rfl), rfl, e⟩, nofun⟩
     have : Shared (fs ++ [(client.Verdict.Allow, some x)]) ↔ Shared fs := by
       rw [shared_push]
-      refine ⟨And.left, fun h => ⟨h, fun _ => ⟨x, rfl, fun g m b => ?_⟩⟩⟩
+      refine ⟨And.left, fun h => ⟨h, fun _ => ⟨x, rfl, fun g mem b => ?_⟩⟩⟩
       obtain ⟨t, all⟩ := h
-      have := all g m b; rw [s.first rfl g m b] at this; cases this
-    rw [this, un]; simpa using s.missing
+      have := all g mem b; rw [s.first rfl g mem b] at this; cases this
+    simp [this, s.split]
   | some y =>
-    refine ⟨!decide (y = x), some y, rfl, cond, ?_, keep, nofun⟩
+    refine ⟨!decide (y = x), some y, rfl, cond, un, ?_, keep, nofun⟩
     obtain ⟨g, mg, ag, tg⟩ := s.held y rfl
     have : Shared (fs ++ [(client.Verdict.Allow, some x)]) ↔ Shared fs ∧ y = x := by
       rw [shared_push]
-      refine and_congr_right fun ⟨t, all⟩ => ⟨fun h => ?_, fun e _ => ⟨x, rfl, fun g' m b => ?_⟩⟩
+      refine and_congr_right fun ⟨t, all⟩ => ⟨fun h => ?_, fun e _ => ⟨x, rfl, fun g' mem b => ?_⟩⟩
       · obtain ⟨t', e, each⟩ := h rfl
         have := each g mg ag; rw [tg] at this; cases this; cases e; rfl
-      · have h1 := all g mg ag; rw [tg] at h1; cases h1; rw [all g' m b, e]
-    rw [this, un, not_and_or]
-    by_cases e : y = x <;> simp [e, s.missing]
+      · have h1 := all g mg ag; rw [tg] at h1; cases h1; rw [all g' mem b, e]
+    rw [this, not_and_or]
+    by_cases e : y = x <;> simp [e, s.split]
 
-theorem target_allowed {fs : Slice Finding} {i : Std.Usize} {f : Finding} (at_ : Slice.index_usize fs i = .ok f) (token : Option Str) :
-    client.combine_target_allowed fs i token = .ok (if f.1 = .Allow then (match f.2, token with
-        | none, _ => (true, token) | some x, none => (false, some x) | some x, some y => (!decide (y = x), token))
-      else (false, token)) := by
+theorem target_allowed {fs : Slice Finding} {i : Std.Usize} {f : Finding} (at_ : Slice.index_usize fs i = .ok f) (slot : Option Std.Usize) :
+    client.combine_target_allowed fs i slot = .ok (if f.1 = .Allow then (match f.2, slot with
+        | none, _ => (true, slot) | some x, none => (false, some x) | some x, some y => (!decide (y = x), slot))
+      else (false, slot)) := by
   obtain ⟨v, t⟩ := f
   have ne : core.cmp.PartialEq.ne.trait_default client.Verdict.Insts.CoreCmpPartialEqVerdict v .Allow = .ok (!decide (v = .Allow)) := by
     cases v <;> rfl
   simp only [client.combine_target_allowed, at_, bind_ok, ne]
   by_cases a : v = .Allow
-  · cases t <;> cases token <;> simp [a, stringNe, textClone]
+  · cases t <;> cases slot <;> simp [a]
+    rename_i x y
+    by_cases e : y = x <;> simp [e]
   · simp [a]
 
 theorem scan_all (fs : Vec Finding) :
-    ∃ r, client.Advice.combine_targets_loop fs none false false (⟨0, by decide⟩ : Std.Usize) = .ok r ∧ Scanned fs.val r.1 r.2.1 r.2.2 := by
+    ∃ r, client.Advice.combine_targets_loop fs none false false false (⟨0, by decide⟩ : Std.Usize) = .ok r ∧ Scanned fs.val r.1 r.2.1 r.2.2.1 r.2.2.2 := by
   have fits := fs.bound
   unfold client.Advice.combine_targets_loop
-  refine total (loop_total (body := fun s : Option Str × Bool × Bool × Std.Usize => client.Advice.combine_targets_loop.body fs s.1 s.2.1 s.2.2.1 s.2.2.2)
-    (fun s => s.2.2.2.val ≤ fs.val.length ∧ Scanned (fs.val.take s.2.2.2.val) s.1 s.2.1 s.2.2.1)
-    (fun s => fs.val.length - s.2.2.2.val) (fun r => Scanned fs.val r.1 r.2.1 r.2.2) ?_ (none, false, false, ⟨0, by decide⟩)
+  refine total (loop_total (body := fun s : Option Std.Usize × Bool × Bool × Bool × Std.Usize =>
+      client.Advice.combine_targets_loop.body fs s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
+    (fun s => s.2.2.2.2.val ≤ fs.val.length ∧ Scanned (fs.val.take s.2.2.2.2.val) s.1 s.2.1 s.2.2.1 s.2.2.2.1)
+    (fun s => fs.val.length - s.2.2.2.2.val) (fun r => Scanned fs.val r.1 r.2.1 r.2.2.1 r.2.2.2) ?_
+    (none, false, false, false, ⟨0, by decide⟩)
     ⟨Nat.zero_le _, by simpa using Scanned.start⟩ (by change fs.val.length - 0 < UScalarTy.Usize.size - 0; omega)) trivial
-  rintro ⟨token, u, c, i⟩ ⟨le, s⟩
+  rintro ⟨slot, u, m, c, i⟩ ⟨le, s⟩
   dsimp only at le s
   refine total_iff.mpr fun _ => ?_
   unfold client.Advice.combine_targets_loop.body
@@ -176,15 +182,15 @@ theorem scan_all (fs : Vec Finding) :
   by_cases lt : i.val < fs.val.length
   case neg =>
     have h : ¬ i < alloc.vec.Vec.len fs := by change ¬ i.val < (alloc.vec.Vec.len fs).val; rwa [alloc.vec.Vec.len_val]
-    refine ⟨.done (token, u, c), by simp only [h, ↓reduceIte], ?_⟩
+    refine ⟨.done (slot, u, m, c), by simp only [h, ↓reduceIte], ?_⟩
     rw [List.take_of_length_le (by omega)] at s; exact s
   have h : i < alloc.vec.Vec.len fs := by change i.val < (alloc.vec.Vec.len fs).val; rwa [alloc.vec.Vec.len_val]
   have at_ : Vec.index (core.slice.index.SliceIndexUsizeSlice Finding) fs i = .ok fs.val[i.val] :=
     SchemaRules.index_known (List.getElem?_eq_getElem lt)
   have at' : Slice.index_usize (Vec.deref fs) i = .ok fs.val[i.val] := Slice.index_usize_of_lt fs i lt
-  obtain ⟨b, token', eq, s'⟩ := s.next fs.val[i.val]
+  obtain ⟨b, slot', eq, s'⟩ := s.next fs.val[i.val]
   have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok ⟨i.val + 1, by omega⟩ := UScalar.add_eq_ok_iff.mpr rfl
-  refine ⟨.cont (token', (if fs.val[i.val].1 = .Unloaded then true else if b then true else u),
+  refine ⟨.cont (slot', (if fs.val[i.val].1 = .Unloaded then true else u), (if b then true else m),
     (if fs.val[i.val].1 = .Conditional then true else c), ⟨i.val + 1, by omega⟩), ?_, ⟨by dsimp only; omega, ?_⟩, by dsimp only; omega⟩
   · simp only [h, ↓reduceIte, target_allowed at', eq, bind_ok, at_, verdict_is]
     cases b <;> cases fs.val[i.val].1 <;> simp [add]
@@ -205,30 +211,34 @@ theorem combine_targets (s : client.Advice) (fs : Vec Finding) : ∃ v, client.A
   simp only [b, bind_ok, Bool.false_eq_true, ↓reduceIte, Vec.deref_eq, run]
   rcases law with ⟨f, first, rfl⟩ | ⟨calm, rfl⟩
   · exact ⟨_, rfl, .inr ⟨e, .inl ⟨⟨f, first.mem, first.1⟩, f, first, rfl⟩⟩⟩
-  obtain ⟨⟨token, u, c⟩, run, s⟩ := scan_all fs
-  have calm : ¬ ∃ f ∈ fs.val, Settles f.1 := fun ⟨f, m, h⟩ => calm f m h
+  obtain ⟨⟨slot, u, m, c⟩, run, s⟩ := scan_all fs
+  have calm : ¬ ∃ f ∈ fs.val, Settles f.1 := fun ⟨f, mem, h⟩ => calm f mem h
   simp only [run, bind_ok]
   cases u with
   | true => exact ⟨_, rfl, .inr ⟨e, .inr ⟨calm, .inl ⟨s.missing.mp rfl, rfl⟩⟩⟩⟩
   | false =>
-  have fine : ¬ ((∃ f ∈ fs.val, f.1 = .Unloaded) ∨ ¬ Shared fs.val) := fun h => Bool.noConfusion (s.missing.mpr h)
+  have fine : ¬ ∃ f ∈ fs.val, f.1 = .Unloaded := fun h => Bool.noConfusion (s.missing.mpr h)
   cases c with
   | true => exact ⟨_, rfl, .inr ⟨e, .inr ⟨calm, .inr ⟨fine, .inl ⟨s.open_.mp rfl, rfl⟩⟩⟩⟩⟩
   | false =>
   have sure : ¬ ∃ f ∈ fs.val, f.1 = .Conditional := fun h => Bool.noConfusion (s.open_.mpr h)
-  cases token with
-  | some t => exact ⟨_, rfl, .inr ⟨e, .inr ⟨calm, .inr ⟨fine, .inr ⟨sure, rfl⟩⟩⟩⟩⟩
+  cases m with
+  | true => exact ⟨_, rfl, .inr ⟨e, .inr ⟨calm, .inr ⟨fine, .inr ⟨sure, .inr ⟨s.split.mp rfl, rfl⟩⟩⟩⟩⟩⟩
+  | false =>
+  have shared : Shared fs.val := Classical.not_not.mp fun h => Bool.noConfusion (s.split.mpr h)
+  cases slot with
+  | some t => exact ⟨_, rfl, .inr ⟨e, .inr ⟨calm, .inr ⟨fine, .inr ⟨sure, .inl ⟨shared, rfl⟩⟩⟩⟩⟩⟩
   | none =>
     exfalso
-    obtain ⟨t, same⟩ := Classical.not_not.mp fun h => fine (.inr h)
-    obtain ⟨f, m⟩ := List.exists_mem_of_ne_nil _ e
+    obtain ⟨t, same⟩ := shared
+    obtain ⟨f, mem⟩ := List.exists_mem_of_ne_nil _ e
     rcases v : f.1 with _ | _ | _ | _ | _ | _
-    · have := same f m v; rw [s.first rfl f m v] at this; cases this
-    · exact calm ⟨f, m, .inl v⟩
-    · exact calm ⟨f, m, .inr (.inl v)⟩
-    · exact sure ⟨f, m, v⟩
-    · exact fine (.inl ⟨f, m, v⟩)
-    · exact calm ⟨f, m, .inr (.inr v)⟩
+    · have := same f mem v; rw [s.first rfl f mem v] at this; cases this
+    · exact calm ⟨f, mem, .inl v⟩
+    · exact calm ⟨f, mem, .inr (.inl v)⟩
+    · exact sure ⟨f, mem, v⟩
+    · exact fine ⟨f, mem, v⟩
+    · exact calm ⟨f, mem, .inr (.inr v)⟩
 
 /-! ## What one check finds -/
 

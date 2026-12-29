@@ -78,7 +78,7 @@ def PointVerdict (A L : client.Claim → Prop) (n : name.Name) : client.Verdict 
   Pick (Has A .Allow n ∧ Has A .Deny n) (· = .Unloaded) <| Pick (Has L .Allow n) (· = .Allow) <|
     Pick (Has L .Deny n) (· = .DenyPolicy) <| Pick (Has L .Conditional n) (· = .Conditional) (· = .Unloaded)
 
-abbrev Finding := client.Verdict × Option Str
+abbrev Finding := client.Verdict × Option Std.Usize
 
 /-- §4.4 for a concrete name: outside the key's names, or where no snapshot speaks, nothing is loaded. -/
 def PointFinding (cat : descriptor.Catalog) (h : List client.Frame) (key : Str) (n : name.Name) (now : freshness.Timestamp)
@@ -97,7 +97,7 @@ theorem evaluate_point (s : client.Advice) (clean : Clean s.history.val) (key : 
       PointFinding s.catalog s.history.val key n now maximum out := by
   obtain ⟨ps, look, pats⟩ := target_patterns s.catalog key
   obtain ⟨b, inside, bind_⟩ := in_domain ps n
-  obtain ⟨w, win, won⟩ := winning_token s (.Target (.Concrete n)) clean.replies
+  obtain ⟨w, win, won⟩ := winning_slot s (.Target (.Concrete n)) clean.replies
   have clone : client.QueryTarget.Insts.CoreCloneClone.clone (.Concrete n) = .ok (.Concrete n) := by
     simp only [client.QueryTarget.Insts.CoreCloneClone.clone, nameClone, bind_ok]
   unfold client.Advice.evaluate_target
@@ -460,7 +460,7 @@ theorem evaluate_wildcard (s : client.Advice) (clean : Clean s.history.val) (key
       SweepFinding s.catalog s.history.val key q now maximum out := by
   obtain ⟨ps, look, pats⟩ := target_patterns s.catalog key
   obtain ⟨cs, narrow, cands⟩ := restrict_domain ps q
-  obtain ⟨w, win, won⟩ := winning_token s (.Target (.Wildcard q)) clean.replies
+  obtain ⟨w, win, won⟩ := winning_slot s (.Target (.Wildcard q)) clean.replies
   obtain ⟨fixed, fix_, fixedLaw⟩ := fixed_prefix q room
   have clone : client.QueryTarget.Insts.CoreCloneClone.clone (.Wildcard q) = .ok (.Wildcard q) := by
     simp only [client.QueryTarget.Insts.CoreCloneClone.clone, Alternation.pattern_same, bind_ok]

@@ -1686,6 +1686,151 @@ fn reply(subject: &str, token: &str, anchor: &str, kind: Kind) -> Response {
 }
 
 #[test]
+fn a_discarded_context_cannot_move_an_old_grant_ahead_of_a_newer_answer() {
+    let mut client = client_for(widgets_catalog(), Retention::Multi);
+    let now = ts(50, 0);
+    let first = start(&mut client, TEAM);
+    assert!(
+        client
+            .receive(first, &reply("s", "t1", TEAM, Kind::Allow), now)
+            .accepted()
+    );
+    let mut empty = reply("s", "t2", CHILD, Kind::Allow);
+    empty.contexts[0].claims.clear();
+    let second = start(&mut client, CHILD);
+    assert!(client.receive(second, &empty, now).accepted());
+
+    // List binds at a team, so this widget context must be discarded.
+    let mut invalid = reply("s", "t1", CHILD, Kind::Allow);
+    invalid.key_sets[0].keys.push(text("widgets.list"));
+    let third = start(&mut client, CHILD);
+    let receipt = client.receive(third, &invalid, now);
+    assert!(receipt.accepted());
+    assert_eq!(receipt.discarded_contexts(), 1);
+    let (query, _) = client.dispatch_root().unwrap();
+    assert_eq!(query.floor.as_deref(), Some("t1"));
+    let advice = client.at(now);
+    assert_eq!(advice.allowed_keys(&nm(CHILD)), Some(vec![]));
+    assert_eq!(advice.allowed_keys(&Name::root()), Some(vec![]));
+    assert!(advice.discover(&Ceiling::Unrestricted).is_empty());
+}
+
+#[test]
+fn a_short_grant_cannot_revive_an_earlier_snapshot_with_the_same_token() {
+    let mut client = client_for(widgets_catalog(), Retention::Multi);
+    let now = ts(50, 0);
+    for (token, anchor, kind, expires) in [
+        ("t1", TEAM, Kind::Allow, 200),
+        ("t2", CHILD, Kind::Deny, 200),
+        ("t1", CHILD, Kind::Allow, 100),
+    ] {
+        let ticket = start(&mut client, anchor);
+        let mut response = reply("s", token, anchor, kind);
+        response.stamp.expires = ts(expires, 0);
+        assert!(client.receive(ticket, &response, now).accepted());
+    }
+    let ceiling = Ceiling::Unrestricted;
+    let get = get_call(CHILD);
+    assert!(matches!(
+        client.at(now).offer(get.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+    let expired = client.at(ts(100, 0));
+    assert!(matches!(
+        expired.offer(get.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert_eq!(expired.allowed_keys(&nm(CHILD)), None);
+    assert!(expired.usable_methods_at(&nm(CHILD), &ceiling).is_empty());
+    assert!(expired.discover(&ceiling).is_empty());
+}
+
+#[test]
+fn a_batch_needs_one_snapshot_even_when_tokens_repeat() {
+    let mut client = client_for(suite_catalog(), Retention::Multi);
+    let now = ts(50, 0);
+    let batch = call(SUITE_BATCH_GET, batch_get_body(&[CHILD, OTHER]));
+    for (token, anchor) in [
+        ("t1", CHILD),
+        ("t2", "companies/A/teams/C/widgets/w1"),
+        ("t1", OTHER),
+    ] {
+        let ticket = start(&mut client, anchor);
+        assert!(
+            client
+                .receive(ticket, &reply("s", token, anchor, Kind::Allow), now)
+                .accepted()
+        );
+    }
+    let ceiling = Ceiling::Unrestricted;
+    for target in [CHILD, OTHER] {
+        assert_eq!(
+            client.at(now).allowed_keys(&nm(target)).unwrap(),
+            ["widgets.get"]
+        );
+    }
+    assert!(matches!(
+        client.at(now).offer(batch.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    let ticket = start(&mut client, CHILD);
+    assert!(
+        client
+            .receive(ticket, &reply("s", "t1", CHILD, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(matches!(
+        client.at(now).offer(batch.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+}
+
+#[test]
+fn conditional_precedes_mismatched_allow_snapshots() {
+    let mut client = client_for(suite_catalog(), Retention::Multi);
+    let now = ts(50, 0);
+    let third = "companies/A/teams/C/widgets/w1";
+    let batch = call(SUITE_BATCH_GET, batch_get_body(&[CHILD, OTHER, third]));
+    for (token, anchor, kind) in [
+        ("t1", CHILD, Kind::Allow),
+        ("t2", OTHER, Kind::Allow),
+        ("t2", third, Kind::Conditional),
+    ] {
+        let ticket = start(&mut client, anchor);
+        assert!(
+            client
+                .receive(ticket, &reply("s", token, anchor, kind), now)
+                .accepted()
+        );
+    }
+    assert!(matches!(
+        client
+            .at(now)
+            .offer(batch.as_call(), &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Conditional))
+    ));
+    let mut repeated = client_for(suite_catalog(), Retention::Multi);
+    for (token, anchor, kind) in [
+        ("t1", CHILD, Kind::Allow),
+        ("t2", OTHER, Kind::Conditional),
+        ("t1", third, Kind::Allow),
+    ] {
+        let ticket = start(&mut repeated, anchor);
+        assert!(
+            repeated
+                .receive(ticket, &reply("s", token, anchor, kind), now)
+                .accepted()
+        );
+    }
+    assert!(matches!(
+        repeated
+            .at(now)
+            .offer(batch.as_call(), &Ceiling::Unrestricted),
+        Ok(Offer::Atomic(Verdict::Conditional))
+    ));
+}
+
+#[test]
 fn multi_floor_reset_and_profile_downgrade_do_not_resurrect_a_grant() {
     use authz::client::{Receipt, Rejection};
     let mut client = client_for(widgets_catalog(), Retention::Multi);

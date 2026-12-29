@@ -8,8 +8,13 @@ open alloc.vec (Vec)
 namespace AuthzProof.Client
 open Gives Grants ClientLaws
 
-def StampedFrame (r : context.Response) (contexts : Vec client.Projected) : client.Frame :=
-  ⟨r.stamp,r.profile,contexts⟩
+def SnapshotSlot (h : List client.Frame) (token : Str) : Nat :=
+  match h.getLast? with
+  | some last => if last.stamp.token = token then last.slot.val else h.length
+  | none => 0
+
+def StampedFrame (slot : Std.Usize) (r : context.Response) (contexts : Vec client.Projected) : client.Frame :=
+  ⟨slot,r.stamp,r.profile,contexts⟩
 
 def DescriptorAction (loaded : Option Str) (replyTag : Str) : client.RefreshAction :=
   match loaded with
@@ -18,7 +23,8 @@ def DescriptorAction (loaded : Option Str) (replyTag : Str) : client.RefreshActi
 
 def Installs (c : client.Client) (r : context.Response) (contexts : Vec client.Projected)
     (discarded : Std.Usize) (out : Delivery) : Prop :=
-  ∃ history : Vec client.Frame, history.val = c.history.val ++ [StampedFrame r contexts] ∧
+  ∃ (slot : Std.Usize) (history : Vec client.Frame), slot.val = SnapshotSlot c.history.val r.stamp.token ∧
+    history.val = c.history.val ++ [StampedFrame slot r contexts] ∧
     out = (.Accepted (DescriptorAction c.loaded_etag r.stamp.descriptor_etag) discarded,
       { c with
         subject := some r.stamp.subject
@@ -26,23 +32,71 @@ def Installs (c : client.Client) (r : context.Response) (contexts : Vec client.P
         loaded_etag := some (c.loaded_etag.getD r.stamp.descriptor_etag)
         history := history })
 
+theorem snapshot_slot (c : client.Client) (token : Str) :
+    ∃ slot : Std.Usize, client.Client.snapshot_slot c token = .ok slot ∧ slot.val = SnapshotSlot c.history.val token := by
+  unfold client.Client.snapshot_slot SnapshotSlot
+  have bound := c.history.bound
+  cases eq : c.history.val with
+  | nil =>
+    have len : Vec.len c.history = (⟨0, by decide⟩ : Std.Usize) := UScalar.val_inj (by rw [Vec.len_val, eq]; rfl)
+    refine ⟨⟨0, by decide⟩, ?_, by simp⟩
+    rw [len]
+    rfl
+  | cons x xs =>
+    have lenVal : (Vec.len c.history).val = c.history.val.length := Vec.len_val c.history
+    have pos : Vec.len c.history > (⟨0, by decide⟩ : Std.Usize) := by
+      change 0 < (Vec.len c.history).val; rw [lenVal, eq]; simp
+    have idx : c.history.val.length - 1 < c.history.val.length := by rw [eq]; simp
+    let i : Std.Usize := ⟨c.history.val.length - 1, by omega⟩
+    have sub : Vec.len c.history - (⟨1, by decide⟩ : Std.Usize) = Result.ok i :=
+      UScalar.sub_eq_ok_iff.mpr (by rw [lenVal]; simp [i]; omega)
+    have lastEq : c.history.val.getLast? = some c.history.val[c.history.val.length - 1] :=
+      (List.getLast?_eq_getElem? (l := c.history.val)).trans (List.getElem?_eq_getElem idx)
+    have at_ : Vec.index (core.slice.index.SliceIndexUsizeSlice client.Frame) c.history i =
+        .ok c.history.val[c.history.val.length - 1] :=
+      SchemaRules.index_known (List.getElem?_eq_getElem idx)
+    rw [ite_eq_left pos, sub, bind_ok, at_, bind_ok, textEquality, bind_ok]
+    have getLast : (x :: xs).getLast? = some c.history.val[c.history.val.length - 1] := by rw [← eq]; exact lastEq
+    rw [getLast]
+    by_cases same : c.history.val[c.history.val.length - 1].stamp.token = token
+    · exact ⟨c.history.val[c.history.val.length - 1].slot, by simp [same], by simp [same]⟩
+    · refine ⟨Vec.len c.history, by simp [same], ?_⟩
+      dsimp only
+      rw [ite_eq_right same, lenVal, eq]
+
 theorem installs (c : client.Client) (r : context.Response) (contexts : Vec client.Projected)
     (discarded : Std.Usize) (room : c.history.val.length + 1 < UScalarTy.Usize.size) :
     Gives Eq (client.Client.install c r contexts discarded) (Installs c r contexts discarded) := by
-  let frames : Vec client.Frame := ⟨c.history.val ++ [StampedFrame r contexts],by simpa using room⟩
-  have push : Vec.push c.history (StampedFrame r contexts) = .ok frames := Vec.push_eq_ok_iff.mpr rfl
+  obtain ⟨slot, slotRun, slotVal⟩ := snapshot_slot { c with subject := some r.stamp.subject, floor := some r.stamp.token } r.stamp.token
+  have slotRun' : client.Client.snapshot_slot { c with subject := some r.stamp.subject, floor := some r.stamp.token } r.stamp.token = .ok slot := slotRun
+  have slotVal' : slot.val = SnapshotSlot c.history.val r.stamp.token := slotVal
+  let frames : Vec client.Frame := ⟨c.history.val ++ [StampedFrame slot r contexts],by simpa using room⟩
+  have push : Vec.push c.history (StampedFrame slot r contexts) = .ok frames := Vec.push_eq_ok_iff.mpr rfl
   have stamp : context.Stamp.Insts.CoreCloneClone.clone r.stamp = .ok r.stamp := by
     simp [context.Stamp.Insts.CoreCloneClone.clone,textClone,freshness.Timestamp.Insts.CoreCloneClone.clone]
-  have unique (w : Vec client.Frame) : w.val = c.history.val ++ [StampedFrame r contexts] ↔ w = frames :=
-    ⟨fun eq => Slice.val_inj (show w.val = frames.val from eq),fun eq => eq.symm ▸ rfl⟩
-  simp only [client.Client.install, textClone,bind_ok,stamp, show Vec.push c.history
-    {stamp := r.stamp, profile := r.profile, contexts := contexts} = .ok frames from push]
+  have unique (s : Std.Usize) (w : Vec client.Frame) :
+      (s.val = SnapshotSlot c.history.val r.stamp.token ∧ w.val = c.history.val ++ [StampedFrame s r contexts]) ↔
+      (s = slot ∧ w = frames) := by
+    constructor
+    · rintro ⟨hs, hw⟩
+      have es : s = slot := UScalar.val_inj (hs.trans slotVal'.symm)
+      subst es
+      exact ⟨rfl, Slice.val_inj (show w.val = frames.val from hw)⟩
+    · rintro ⟨rfl, rfl⟩; exact ⟨slotVal', rfl⟩
+  simp only [client.Client.install, textClone,bind_ok,slotRun',stamp, show Vec.push c.history
+    {slot := slot, stamp := r.stamp, profile := r.profile, contexts := contexts} = .ok frames from push]
   cases tag : c.loaded_etag with
   | none =>
-    exact (ret rfl).same (fun _ => by simp [Installs,unique,tag,DescriptorAction])
+    refine (ret rfl).same fun out => ?_
+    simp only [Installs, tag, DescriptorAction, Option.getD_none]
+    exact ⟨fun ⟨s, w, hs, hw, hx⟩ => by obtain ⟨rfl, rfl⟩ := (unique s w).mp ⟨hs, hw⟩; exact hx,
+      fun hx => ⟨slot, frames, slotVal', rfl, hx⟩⟩
   | some loaded =>
-    by_cases same : loaded = r.stamp.descriptor_etag <;> simp [stringNe,same] <;>
-      exact (ret rfl).same (fun _ => by simp [Installs,unique,tag,DescriptorAction,same])
+    by_cases same : loaded = r.stamp.descriptor_etag <;> simp [stringNe, same] <;>
+      refine (ret rfl).same fun out => ?_ <;>
+      simp only [Installs, tag, DescriptorAction, same, ite_true, ite_false, Option.getD_some] <;>
+      exact ⟨fun ⟨s, w, hs, hw, hx⟩ => by obtain ⟨rfl, rfl⟩ := (unique s w).mp ⟨hs, hw⟩; exact hx,
+        fun hx => ⟨slot, frames, slotVal', rfl, hx⟩⟩
 
 theorem replaces (c : client.Client) (r : context.Response) (contexts : Vec client.Projected) (discarded : Std.Usize) :
     Gives Eq (client.Client.replace_snapshot c r contexts discarded) (Installs (Cleared c) r contexts discarded) := by

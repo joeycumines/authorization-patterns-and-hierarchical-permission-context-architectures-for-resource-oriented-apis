@@ -242,6 +242,9 @@ pub enum Features {
 
 /// Evidence from a single delivery. Never store requested alias mappings.
 struct Frame {
+    // Index of the first delivery since the last token change. A reply
+    // without valid contexts can mark that boundary but proves nothing.
+    slot: usize,
     stamp: Stamp,
     profile: Profile,
     contexts: Vec<Projected>,
@@ -741,9 +744,9 @@ fn push_unique_region(regions: &mut Vec<Region>, candidate: &Region) {
     regions.push(candidate.clone());
 }
 
-fn token_claim_selected(
+fn slot_claim_selected(
     history: &[Frame],
-    tokens: &[String],
+    slots: &[usize],
     t: usize,
     domain: &[Pattern],
     all: &[Claim],
@@ -752,7 +755,7 @@ fn token_claim_selected(
     claim.kind == Kind::Allow
         && region_has_name_patterns(domain, &claim.region.scope, &claim.region.holes)
         && !claim_denied_in(all, claim, domain, 0)
-        && !root_claim_superseded(history, tokens, t, domain, claim)
+        && !root_claim_superseded(history, slots, t, domain, claim)
 }
 
 fn push_unique_regions(out: &mut Vec<Region>, items: &[Region]) {
@@ -1117,10 +1120,10 @@ fn anchor_matches_filter(anchor: &Name, filter: &AnchorFilter) -> bool {
     }
 }
 
-fn token_seen(tokens: &[String], token: &String, start: usize) -> bool {
+fn slot_seen(slots: &[usize], slot: usize, start: usize) -> bool {
     let mut t = start;
-    while t < tokens.len() {
-        if tokens[t] == *token {
+    while t < slots.len() {
+        if slots[t] == slot {
             return true;
         }
         t += 1;
@@ -1128,13 +1131,13 @@ fn token_seen(tokens: &[String], token: &String, start: usize) -> bool {
     false
 }
 
-fn collect_tokens_back(history: &[Frame], tokens: &mut Vec<String>, start: usize) {
+fn collect_slots_back(history: &[Frame], slots: &mut Vec<usize>, start: usize) {
     let mut i = start;
     while i > 0 {
         i -= 1;
-        let token = &history[i].stamp.token;
-        if !token_seen(tokens, token, 0) {
-            tokens.push(token.clone());
+        let slot = history[i].slot;
+        if !slot_seen(slots, slot, 0) {
+            slots.push(slot);
         }
     }
 }
@@ -1162,14 +1165,14 @@ fn newer_context_intersects_claim(
 
 fn root_claim_superseded(
     history: &[Frame],
-    tokens: &[String],
+    slots: &[usize],
     newer_index: usize,
     domain: &[Pattern],
     claim: &Claim,
 ) -> bool {
     let mut t = 0;
     while t < newer_index {
-        let newer = latest_contexts(history, &tokens[t], &AnchorFilter::Any);
+        let newer = latest_contexts(history, slots[t], &AnchorFilter::Any);
         if newer_context_intersects_claim(history, &newer, domain, claim, 0) {
             return true;
         }
@@ -1203,7 +1206,7 @@ fn claim_denied_in(all: &[Claim], claim: &Claim, domain: &[Pattern], start: usiz
 }
 
 fn combine_targets_immediate(
-    results: &[(Verdict, Option<String>)],
+    results: &[(Verdict, Option<usize>)],
     start: usize,
 ) -> Option<Verdict> {
     let mut i = start;
@@ -1220,9 +1223,9 @@ fn combine_targets_immediate(
 }
 
 fn combine_target_allowed(
-    results: &[(Verdict, Option<String>)],
+    results: &[(Verdict, Option<usize>)],
     index: usize,
-    token: &mut Option<String>,
+    slot: &mut Option<usize>,
 ) -> bool {
     if results[index].0 != Verdict::Allow {
         return false;
@@ -1230,9 +1233,9 @@ fn combine_target_allowed(
     let Some(current) = &results[index].1 else {
         return true;
     };
-    match token {
+    match slot {
         None => {
-            *token = Some(current.clone());
+            *slot = Some(*current);
             false
         }
         Some(prior) => *prior != *current,
@@ -1315,13 +1318,13 @@ fn maybe_add_latest(
 fn add_latest_from_frame(
     frame_index: usize,
     frame: &Frame,
-    token: &String,
+    slot: usize,
     filter: &AnchorFilter,
     anchors: &mut Vec<Name>,
     out: &mut Vec<(usize, usize)>,
     start: usize,
 ) {
-    if frame.stamp.token != *token {
+    if frame.slot != slot {
         return;
     }
     let mut c = start;
@@ -1331,17 +1334,13 @@ fn add_latest_from_frame(
     }
 }
 
-fn latest_contexts(
-    history: &[Frame],
-    token: &String,
-    filter: &AnchorFilter,
-) -> Vec<(usize, usize)> {
+fn latest_contexts(history: &[Frame], slot: usize, filter: &AnchorFilter) -> Vec<(usize, usize)> {
     let mut anchors: Vec<Name> = Vec::new();
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut i = history.len();
     while i > 0 {
         i -= 1;
-        add_latest_from_frame(i, &history[i], token, filter, &mut anchors, &mut out, 0);
+        add_latest_from_frame(i, &history[i], slot, filter, &mut anchors, &mut out, 0);
     }
     out
 }
@@ -1706,6 +1705,19 @@ impl Client {
         self.install(response, contexts, discarded)
     }
 
+    // Only consecutive deliveries may share evidence. A token can recur
+    // after a revocation, so looking it up in older frames is unsound.
+    fn snapshot_slot(&self, token: &String) -> usize {
+        let end = self.history.len();
+        if end > 0 {
+            let last = &self.history[end - 1];
+            if last.stamp.token == *token {
+                return last.slot;
+            }
+        }
+        end
+    }
+
     fn install(
         &mut self,
         response: &Response,
@@ -1715,7 +1727,9 @@ impl Client {
         let stamp = &response.stamp;
         self.subject = Some(stamp.subject.clone());
         self.floor = Some(stamp.token.clone());
+        let slot = self.snapshot_slot(&stamp.token);
         self.history.push(Frame {
+            slot,
             stamp: stamp.clone(),
             profile: response.profile,
             contexts,
@@ -1861,6 +1875,7 @@ impl Catalog {
                     refresh = RefreshAction::RefreshDescriptors;
                 }
                 history.push(Frame {
+                    slot: 0,
                     stamp: response.stamp.clone(),
                     profile: response.profile,
                     contexts,
@@ -1926,12 +1941,12 @@ impl Advice<'_> {
         self
     }
 
-    fn winning_token(self, filter: &AnchorFilter) -> Option<String> {
+    fn winning_slot(self, filter: &AnchorFilter) -> Option<usize> {
         let mut i = self.history.len();
         while i > 0 {
             i -= 1;
             if frame_has_anchor(&self.history[i], filter) {
-                return Some(self.history[i].stamp.token.clone());
+                return Some(self.history[i].slot);
             }
         }
         None
@@ -1943,7 +1958,7 @@ impl Advice<'_> {
         target: &Name,
         now: Timestamp,
         maximum: Profile,
-    ) -> (Verdict, Option<String>) {
+    ) -> (Verdict, Option<usize>) {
         self.evaluate_target(key, &QueryTarget::Concrete(target.clone()), now, maximum)
     }
 
@@ -1953,7 +1968,7 @@ impl Advice<'_> {
         target: &QueryTarget,
         now: Timestamp,
         maximum: Profile,
-    ) -> (Verdict, Option<String>) {
+    ) -> (Verdict, Option<usize>) {
         let domain = target_patterns(self.catalog, key);
         let candidates = match target {
             QueryTarget::Concrete(name) => {
@@ -1971,10 +1986,10 @@ impl Advice<'_> {
             }
         };
         let filter = AnchorFilter::Target(target.clone());
-        let Some(token) = self.winning_token(&filter) else {
+        let Some(slot) = self.winning_slot(&filter) else {
             return (Verdict::Unloaded, None);
         };
-        let latest = latest_contexts(self.history, &token, &filter);
+        let latest = latest_contexts(self.history, slot, &filter);
         // Expired and higher-profile claims can still contradict a live proof.
         let all = claims_for_latest(self.history, &latest, key);
         let conflict = match target {
@@ -1982,7 +1997,7 @@ impl Advice<'_> {
             QueryTarget::Wildcard(_) => claims_conflict(&candidates, &all),
         };
         if conflict {
-            return (Verdict::Unloaded, Some(token));
+            return (Verdict::Unloaded, Some(slot));
         }
         let live = self.live_claims(&latest, key, now, Some(maximum));
         let verdict = match target {
@@ -1998,7 +2013,7 @@ impl Advice<'_> {
                 }
             }
         };
-        (verdict, Some(token))
+        (verdict, Some(slot))
     }
 
     fn live_claims(
@@ -2020,20 +2035,21 @@ impl Advice<'_> {
         out
     }
 
-    fn combine_targets(self, results: Vec<(Verdict, Option<String>)>) -> Verdict {
+    fn combine_targets(self, results: Vec<(Verdict, Option<usize>)>) -> Verdict {
         if results.is_empty() {
             return Verdict::Defer;
         }
         if let Some(immediate) = combine_targets_immediate(&results, 0) {
             return immediate;
         }
-        let mut token: Option<String> = None;
+        let mut slot: Option<usize> = None;
         let mut unloaded = false;
+        let mut mismatched = false;
         let mut conditional = false;
         let mut i = 0;
         while i < results.len() {
-            if combine_target_allowed(&results, i, &mut token) {
-                unloaded = true;
+            if combine_target_allowed(&results, i, &mut slot) {
+                mismatched = true;
             }
             if results[i].0 == Verdict::Conditional {
                 conditional = true;
@@ -2049,7 +2065,7 @@ impl Advice<'_> {
         if conditional {
             return Verdict::Conditional;
         }
-        if token.is_some() {
+        if !mismatched && slot.is_some() {
             Verdict::Allow
         } else {
             Verdict::Unloaded
@@ -2071,15 +2087,15 @@ impl Advice<'_> {
         key: &String,
         ranges: &[Pattern],
         now: Timestamp,
-        results: &mut Vec<(Verdict, Option<String>)>,
+        results: &mut Vec<(Verdict, Option<usize>)>,
     ) {
         for range in ranges {
             let target = QueryTarget::Wildcard(range.clone());
-            let (verdict, token) = self.evaluate_target(key, &target, now, self.maximum);
+            let (verdict, slot) = self.evaluate_target(key, &target, now, self.maximum);
             if verdict == Verdict::Allow {
-                results.push((verdict, token));
+                results.push((verdict, slot));
             } else {
-                results.push((Verdict::Unloaded, token));
+                results.push((Verdict::Unloaded, slot));
             }
         }
     }
@@ -2094,7 +2110,7 @@ impl Advice<'_> {
         if ceiling_denies(checks, ceiling, 0) {
             return Verdict::DenyCeiling;
         }
-        let mut results: Vec<(Verdict, Option<String>)> = Vec::new();
+        let mut results: Vec<(Verdict, Option<usize>)> = Vec::new();
         let mut i = 0;
         while i < checks.len() {
             let check = &checks[i];
@@ -2315,7 +2331,7 @@ impl Advice<'_> {
     }
 
     fn method_usable_at_scope(self, method: &Method, scope: &Name, now: Timestamp) -> bool {
-        let mut shared: Option<String> = None;
+        let mut shared: Option<usize> = None;
         let mut checked = false;
         let mut i = 0;
         while i < method.requirements.len() {
@@ -2346,13 +2362,13 @@ impl Advice<'_> {
             if domain.is_empty() {
                 return false;
             }
-            let Some(token) = self.scope_token(key, scope, domain, now) else {
+            let Some(slot) = self.scope_slot(key, scope, domain, now) else {
                 return false;
             };
             match &shared {
-                None => shared = Some(token),
+                None => shared = Some(slot),
                 Some(prior) => {
-                    if *prior != token {
+                    if *prior != slot {
                         return false;
                     }
                 }
@@ -2363,33 +2379,33 @@ impl Advice<'_> {
 
     fn key_root_regions(self, key: &String, domain: &[Pattern], now: Timestamp) -> Vec<Region> {
         let mut out: Vec<Region> = Vec::new();
-        let mut tokens: Vec<String> = Vec::new();
-        collect_tokens_back(self.history, &mut tokens, self.history.len());
+        let mut slots: Vec<usize> = Vec::new();
+        collect_slots_back(self.history, &mut slots, self.history.len());
         let mut t = 0;
-        while t < tokens.len() {
-            let extra = self.token_root_regions(key, domain, now, &tokens, t);
+        while t < slots.len() {
+            let extra = self.slot_root_regions(key, domain, now, &slots, t);
             push_unique_regions(&mut out, &extra);
             t += 1;
         }
         out
     }
 
-    fn token_root_regions(
+    fn slot_root_regions(
         self,
         key: &String,
         domain: &[Pattern],
         now: Timestamp,
-        tokens: &[String],
+        slots: &[usize],
         t: usize,
     ) -> Vec<Region> {
         let mut out: Vec<Region> = Vec::new();
-        let latest = latest_contexts(self.history, &tokens[t], &AnchorFilter::Any);
+        let latest = latest_contexts(self.history, slots[t], &AnchorFilter::Any);
         let all = claims_for_latest(self.history, &latest, key);
         let live = self.live_claims(&latest, key, now, Some(self.maximum));
         let mut i = 0;
         while i < live.len() {
             let claim = &live[i];
-            if token_claim_selected(self.history, tokens, t, domain, &all, claim) {
+            if slot_claim_selected(self.history, slots, t, domain, &all, claim) {
                 let region = claim.region.clone();
                 push_unique_region(&mut out, &region);
             }
@@ -2445,10 +2461,10 @@ impl Advice<'_> {
         } else {
             AnchorFilter::Target(QueryTarget::Concrete(target.clone()))
         };
-        let Some(token) = self.winning_token(&filter) else {
+        let Some(slot) = self.winning_slot(&filter) else {
             return None;
         };
-        let latest = latest_contexts(self.history, &token, &filter);
+        let latest = latest_contexts(self.history, slot, &filter);
         let mut out = Vec::new();
         for entry in self.catalog.keys() {
             let key = &entry.permission.key;
@@ -2469,24 +2485,24 @@ impl Advice<'_> {
     }
 
     fn scope_allowed(self, key: &String, scope: &Name, domain: &[Pattern], now: Timestamp) -> bool {
-        self.scope_token(key, scope, domain, now).is_some()
+        self.scope_slot(key, scope, domain, now).is_some()
     }
 
-    fn scope_token(
+    fn scope_slot(
         self,
         key: &String,
         scope: &Name,
         domain: &[Pattern],
         now: Timestamp,
-    ) -> Option<String> {
+    ) -> Option<usize> {
         let filter = AnchorFilter::Scope {
             scope: scope.clone(),
             domain: domain.to_vec(),
         };
-        let Some(token) = self.winning_token(&filter) else {
+        let Some(slot) = self.winning_slot(&filter) else {
             return None;
         };
-        let latest = latest_contexts(self.history, &token, &filter);
+        let latest = latest_contexts(self.history, slot, &filter);
         let all = claims_for_latest(self.history, &latest, key);
         if scope_conflict(domain, scope, &all) {
             return None;
@@ -2495,7 +2511,7 @@ impl Advice<'_> {
         let mut i = 0;
         while i < live.len() {
             if live[i].kind == Kind::Allow && region_covers_scope(scope, &live[i]) {
-                return Some(token);
+                return Some(slot);
             }
             i += 1;
         }

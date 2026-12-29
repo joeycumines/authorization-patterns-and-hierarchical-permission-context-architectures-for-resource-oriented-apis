@@ -74,7 +74,7 @@ theorem step_catalog {c i out} (h : ClientHistory.Law c i out) :
     rcases law with ⟨_, rfl⟩ | ⟨_, contexts, discarded, _, _, law⟩
     · exact .inl ((refused _ _).trans (base_history c).2)
     have added {b : client.Client} (installs : Installs b r contexts discarded d) : d.2.catalog = b.catalog := by
-      obtain ⟨history, _, rfl⟩ := installs; rfl
+      obtain ⟨_, history, _, _, rfl⟩ := installs; rfl
     rcases law with ⟨_, rfl⟩ | ⟨_, ⟨_, law⟩ | ⟨_, law⟩⟩
     · exact .inl (base_history c).2
     · exact .inl ((added law).trans (base_history c).2)

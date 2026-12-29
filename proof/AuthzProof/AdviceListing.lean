@@ -40,7 +40,7 @@ theorem collect {α β : Type} (body : core.slice.iter.Iter α × Vec β → Res
 
 /-- One requirement holds over the whole scope: its key can bind there, and the snapshot proves it. -/
 def Meets (cat : descriptor.Catalog) (h : List client.Frame) (scope : name.Name) (now : freshness.Timestamp) (maximum : context.Profile)
-    (r : descriptor.Requirement) (t : Str) : Prop :=
+    (r : descriptor.Requirement) (t : Std.Usize) : Prop :=
   (∃ ps, Domains r.binding ps ∧ ∃ p ∈ ps.val, Reaches p scope) ∧
     ∃ ps : Slice domain.Pattern, Patterns cat r.permission.key ps.val ∧ ps.val ≠ [] ∧ Holds h r.permission.key ps.val scope (.Scope scope ps) now maximum t
 
@@ -66,7 +66,7 @@ theorem method_usable (s : client.Advice) (clean : Clean s.history.val) (m : des
   have fits := m.requirements.bound
   let M := Meets s.catalog s.history.val scope now s.maximum
   unfold client.Advice.method_usable_at_scope client.Advice.method_usable_at_scope_loop0
-  refine total (loop_total (body := fun x : Option Str × Bool × Std.Usize =>
+  refine total (loop_total (body := fun x : Option Std.Usize × Bool × Std.Usize =>
       client.Advice.method_usable_at_scope_loop0.body s.catalog s.history s.now s.maximum m scope now x.1 x.2.1 x.2.2)
     (fun x => x.2.2.val ≤ m.requirements.val.length ∧ (x.2.1 = true ↔ ∃ r ∈ m.requirements.val.take x.2.2.val, r.condition = none) ∧
       (∀ t, x.1 = some t → x.2.1 = true) ∧ ∀ r ∈ m.requirements.val.take x.2.2.val, r.condition = none → ∃ t, x.1 = some t ∧ M r t)
@@ -134,13 +134,13 @@ theorem method_usable (s : client.Advice) (clean : Clean s.history.val) (m : des
     rintro ⟨_, qs, hq, some_, _⟩
     exact some_ ((hq.unique pats).trans ne)
   have full : ps.val.isEmpty = false := by cases e : ps.val with | nil => exact (ne e).elim | cons => rfl
-  obtain ⟨out, go, token⟩ := scope_token s clean r.permission.key scope cs ps now
+  obtain ⟨out, go, token⟩ := scope_slot s clean r.permission.key scope cs ps now
   simp only [full, Bool.false_eq_true, ↓reduceIte, go, bind_ok]
   have proves (t) : M r t ↔ out = some t := by
     refine Iff.trans ⟨?_, ?_⟩ (token t).symm
     · rintro ⟨_, qs, hq, _, holds⟩; cases Slice.val_inj (hq.unique pats); exact holds
     · exact fun holds => ⟨⟨ts, (dom ts).mpr rfl, binds.mp rfl⟩, ps, pats, ne, holds⟩
-  have push (t : Str) (fits : shared = none ∨ shared = some t) (own : M r t) :
+  have push (t : Std.Usize) (fits : shared = none ∨ shared = some t) (own : M r t) :
       ∀ r' ∈ m.requirements.val.take (i.val + 1), r'.condition = none → ∃ t', some t = some t' ∧ M r' t' := by
     rw [next]; intro r' mr' free
     rcases List.mem_append.mp mr' with mr' | mr'
@@ -156,11 +156,11 @@ theorem method_usable (s : client.Advice) (clean : Clean s.history.val) (m : des
   cases shared with
   | none => exact ⟨.cont (some t, true, ⟨i.val + 1, by omega⟩), rfl, ⟨by dsimp only; omega, more, fun _ _ => rfl, push t (.inl rfl) own⟩, by dsimp only; omega⟩
   | some prior =>
-    simp only [stringNe, bind_ok]
     by_cases same : prior = t
     · subst same
       exact ⟨.cont (some prior, true, ⟨i.val + 1, by omega⟩), by simp, ⟨by dsimp only; omega, more, fun _ _ => rfl, push prior (.inr rfl) own⟩, by dsimp only; omega⟩
-    · refine ⟨.done false, by simp [same], no ?_⟩
+    · have ne : (prior != t) = true := bne_iff_ne.mpr same
+      refine ⟨.done false, by simp [ne], no ?_⟩
       rintro ⟨_, t', all⟩
       obtain ⟨r', mr', free⟩ := seen.mp (tied prior rfl)
       obtain ⟨t'', e, law⟩ := each r' mr' free

@@ -106,39 +106,54 @@ theorem spans_all {ps cs : List domain.Pattern} {q fixed k} (some_ : cs ≠ []) 
 
 /-! ## A verdict is the rules' own -/
 
-/-- Some live reply of this snapshot was computed from rules with `Φ`. -/
+/-- Some live reply of this snapshot token was computed from rules with `Φ`. -/
 def Proves (world : World) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (t : Str)
     (Φ : Basis → Prop) : Prop :=
   ∃ fr ∈ h, fr.stamp.token = t ∧ Live now maximum fr ∧ ∃ b, world fr.stamp b ∧ Φ b
+
+/-- Some live reply of this era-scoped snapshot slot was computed from rules with `Φ`. -/
+def ProvesSlot (world : World) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (s : Std.Usize)
+    (Φ : Basis → Prop) : Prop :=
+  ∃ fr ∈ h, fr.slot = s ∧ Live now maximum fr ∧ ∃ b, world fr.stamp b ∧ Φ b
 
 theorem Proves.mono {world h now maximum t} {Φ Ψ : Basis → Prop} (p : Proves world h now maximum t Φ) (imp : ∀ r, Φ r → Ψ r) :
     Proves world h now maximum t Ψ := by
   obtain ⟨fr, m, tok, live, rules, at_, law⟩ := p
   exact ⟨fr, m, tok, live, rules, at_, imp rules law⟩
 
-theorem says_true {world h now maximum t f key k} (honest : ∀ fr ∈ h, Honest world fr) (s : Says (Live now maximum) h t f key k) :
-    Proves world h now maximum t fun b => (∀ n, Region.InRegion k.region n → CellVerdict b.rules key n k.kind) ∧ Disclosed b.boundaries key k.region.scope := by
-  obtain ⟨q, fr, c, ⟨p, sits, _⟩, e, e', live, m, rfl⟩ := s
-  obtain ⟨fr', _, a, _, tok, _⟩ := sits
+theorem ProvesSlot.mono {world h now maximum s} {Φ Ψ : Basis → Prop} (p : ProvesSlot world h now maximum s Φ) (imp : ∀ r, Φ r → Ψ r) :
+    ProvesSlot world h now maximum s Ψ := by
+  obtain ⟨fr, m, slot, live, rules, at_, law⟩ := p
+  exact ⟨fr, m, slot, live, rules, at_, imp rules law⟩
+
+theorem ProvesSlot.toProves {world h now maximum s} {Φ : Basis → Prop} (p : ProvesSlot world h now maximum s Φ) :
+    ∃ t, Proves world h now maximum t Φ := by
+  obtain ⟨fr, m, _, live, rules, at_, law⟩ := p
+  exact ⟨fr.stamp.token, fr, m, rfl, live, rules, at_, law⟩
+
+theorem says_true {world h now maximum s f key k} (honest : ∀ fr ∈ h, Honest world fr) (said : Says (Live now maximum) h s f key k) :
+    ProvesSlot world h now maximum s fun b => (∀ n, Region.InRegion k.region n → CellVerdict b.rules key n k.kind) ∧ Disclosed b.boundaries key k.region.scope := by
+  obtain ⟨q, fr, c, ⟨p, sits, _⟩, e, e', live, m, rfl⟩ := said
+  obtain ⟨fr', _, a, _, slot, _⟩ := sits
   cases e.symm.trans a
   have mem := List.mem_of_getElem? e
   obtain ⟨rules, at_, all⟩ := honest fr mem
-  exact ⟨fr, mem, tok, live, rules, at_, all c (List.mem_of_getElem? e') k m⟩
+  exact ⟨fr, mem, slot, live, rules, at_, all c (List.mem_of_getElem? e') k m⟩
 
-theorem point_true {world cat h key n now maximum v tok} (honest : ∀ fr ∈ h, Honest world fr)
-    (f : PointFinding cat h key n now maximum (v, tok)) (kind : context.Kind)
+theorem point_true {world cat h key n now maximum v slot} (honest : ∀ fr ∈ h, Honest world fr)
+    (f : PointFinding cat h key n now maximum (v, slot)) (kind : context.Kind)
     (is : (v, kind) = (.Allow, .Allow) ∨ (v, kind) = (.DenyPolicy, .Deny) ∨ (v, kind) = (.Conditional, .Conditional)) :
-    ∃ t, tok = some t ∧ Proves world h now maximum t fun b => CellVerdict b.rules key n kind := by
+    ∃ s, slot = some s ∧ ProvesSlot world h now maximum s fun b => CellVerdict b.rules key n kind := by
   have un {P : Prop} (e : v = .Unloaded) : P := by rcases is with h | h | h <;> rw [e] at h <;> cases h
   obtain ⟨ps, w, _, _, ⟨_, law⟩ | ⟨_, bad⟩⟩ := f
   case inr => exact un (congrArg Prod.fst bad)
   cases w with
   | none => exact un (congrArg Prod.fst law)
-  | some t =>
+  | some s =>
   obtain ⟨tok, law⟩ := law
-  refine ⟨t, tok, ?_⟩
-  have found {k : context.Kind} (has : Has (Says (Live now maximum) h t (.Target (.Concrete n)) key) k n) :
-      Proves world h now maximum t fun b => CellVerdict b.rules key n k := by
+  refine ⟨s, tok, ?_⟩
+  have found {k : context.Kind} (has : Has (Says (Live now maximum) h s (.Target (.Concrete n)) key) k n) :
+      ProvesSlot world h now maximum s fun b => CellVerdict b.rules key n k := by
     obtain ⟨c, told, rfl, within⟩ := has
     exact (says_true honest told).mono fun _ all => all.1 n within
   rcases law with ⟨_, e⟩ | ⟨_, ⟨has, e⟩ | ⟨_, ⟨has, e⟩ | ⟨_, ⟨has, e⟩ | ⟨_, e⟩⟩⟩⟩
@@ -203,8 +218,8 @@ theorem disclosed_below {bs : Slice policy.document.Boundary} {key q} {scope : n
 /-- An ALLOW on a wildcard is every name's; a DENY is some name's. -/
 theorem sweep_true {world cat h key q now maximum v tok} (honest : ∀ fr ∈ h, Honest world fr)
     (f : SweepFinding cat h key q now maximum (v, tok)) :
-    (v = .Allow → ∃ t, tok = some t ∧ Proves world h now maximum t fun b => Throughout b key q) ∧
-    (v = .DenyPolicy → ∃ t, tok = some t ∧ Proves world h now maximum t fun b =>
+    (v = .Allow → ∃ s, tok = some s ∧ ProvesSlot world h now maximum s fun b => Throughout b key q) ∧
+    (v = .DenyPolicy → ∃ s, tok = some s ∧ ProvesSlot world h now maximum s fun b =>
       ∃ n, Realizes q (Region.namePath n) ∧ BoundedPath (Region.namePath n) ∧ CellVerdict b.rules key n .Deny) := by
   have un {P : Prop} (e : v = .Unloaded) : (v = .Allow → P) ∧ (v = .DenyPolicy → P) := by subst e; exact ⟨nofun, nofun⟩
   obtain ⟨ps, cs, w, fixed, _, cands, _, at_, ⟨_, bad⟩ | ⟨some_, law⟩⟩ := f
@@ -263,46 +278,49 @@ def Refused (b : Basis) (c : request.Check) : Prop :=
 def Coherent (world : World) : Prop :=
   ∀ a b, a.service = b.service → a.subject = b.subject → a.token = b.token → ∀ r s, world a r → world b s → r = s
 
-/-- Every frame was answered for one caller of one service, as a client's always are. -/
+/-- Every frame was answered for one caller of one service, and frames sharing a slot share a token. -/
 def OneCaller (h : List client.Frame) : Prop :=
-  ∀ a ∈ h, ∀ b ∈ h, a.stamp.service = b.stamp.service ∧ a.stamp.subject = b.stamp.subject
+  ∀ a ∈ h, ∀ b ∈ h, a.stamp.service = b.stamp.service ∧ a.stamp.subject = b.stamp.subject ∧ (a.slot = b.slot → a.stamp.token = b.stamp.token)
 
 theorem one_caller {c : client.Client} (state : Client.WellState c) : OneCaller c.history.val := fun a ma b mb => by
   have x := state.frames a ma; have y := state.frames b mb
-  exact ⟨Option.some.inj (x.1.symm.trans y.1), Option.some.inj (x.2.symm.trans y.2)⟩
+  refine ⟨Option.some.inj (x.1.symm.trans y.1), Option.some.inj (x.2.symm.trans y.2), fun eq => ?_⟩
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ma
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mb
+  exact state.slots.2 i j hi hj eq
 
-theorem one_rules {world h now maximum t} {Φ Ψ : Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
-    (a : Proves world h now maximum t Φ) (b : Proves world h now maximum t Ψ) : Proves world h now maximum t fun r => Φ r ∧ Ψ r := by
-  obtain ⟨fa, ma, ta, la, ra, wa, pa⟩ := a
-  obtain ⟨fb, mb, tb, _, rb, wb, pb⟩ := b
-  obtain ⟨svc, sub⟩ := one fa ma fb mb
-  cases coherent _ _ svc sub (ta.trans tb.symm) _ _ wa wb
-  exact ⟨fa, ma, ta, la, ra, wa, pa, pb⟩
+theorem one_slot_rules {world h now maximum s} {Φ Ψ : Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
+    (a : ProvesSlot world h now maximum s Φ) (b : ProvesSlot world h now maximum s Ψ) : ProvesSlot world h now maximum s fun r => Φ r ∧ Ψ r := by
+  obtain ⟨fa, ma, sa, la, ra, wa, pa⟩ := a
+  obtain ⟨fb, mb, sb, _, rb, wb, pb⟩ := b
+  obtain ⟨svc, sub, sameTok⟩ := one fa ma fb mb
+  cases coherent _ _ svc sub (sameTok (sa.trans sb.symm)) _ _ wa wb
+  exact ⟨fa, ma, sa, la, ra, wa, pa, pb⟩
 
-theorem all_rules {α : Type} {world h now maximum t} {Φ : α → Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
-    {xs : List α} (some_ : xs ≠ []) (each : ∀ x ∈ xs, Proves world h now maximum t (Φ x)) :
-    Proves world h now maximum t fun r => ∀ x ∈ xs, Φ x r := by
+theorem all_slot_rules {α : Type} {world h now maximum s} {Φ : α → Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
+    {xs : List α} (some_ : xs ≠ []) (each : ∀ x ∈ xs, ProvesSlot world h now maximum s (Φ x)) :
+    ProvesSlot world h now maximum s fun r => ∀ x ∈ xs, Φ x r := by
   induction xs with
   | nil => exact (some_ rfl).elim
   | cons x xs ih =>
     have here := each x List.mem_cons_self
     by_cases e : xs = []
     · subst e; exact here.mono fun r p y m => by cases List.mem_singleton.mp m; exact p
-    · refine (one_rules coherent one here (ih e fun y m => each y (List.mem_cons_of_mem _ m))).mono fun r p y m => ?_
+    · refine (one_slot_rules coherent one here (ih e fun y m => each y (List.mem_cons_of_mem _ m))).mono fun r p y m => ?_
       rcases List.mem_cons.mp m with rfl | m
       · exact p.1
       · exact p.2 y m
 
 /-- The same when some of them hold of any rules at all, once one snapshot is proved. -/
-theorem all_or_free {α : Type} {world h now maximum t} {Φ : α → Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
-    (base : Proves world h now maximum t fun _ => True) {xs : List α} (each : ∀ x ∈ xs, Proves world h now maximum t (Φ x) ∨ ∀ r, Φ x r) :
-    Proves world h now maximum t fun r => ∀ x ∈ xs, Φ x r := by
+theorem all_slot_or_free {α : Type} {world h now maximum s} {Φ : α → Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
+    (base : ProvesSlot world h now maximum s fun _ => True) {xs : List α} (each : ∀ x ∈ xs, ProvesSlot world h now maximum s (Φ x) ∨ ∀ r, Φ x r) :
+    ProvesSlot world h now maximum s fun r => ∀ x ∈ xs, Φ x r := by
   induction xs with
   | nil => exact base.mono fun _ _ _ m => absurd m List.not_mem_nil
   | cons x xs ih =>
     have rest := ih fun y m => each y (List.mem_cons_of_mem _ m)
     rcases each x List.mem_cons_self with here | free
-    · refine (one_rules coherent one here rest).mono fun r p y m => ?_
+    · refine (one_slot_rules coherent one here rest).mono fun r p y m => ?_
       rcases List.mem_cons.mp m with rfl | m
       · exact p.1
       · exact p.2 y m
@@ -327,7 +345,7 @@ include honest
 
 theorem finds_granted {c fs t} (coherent : Coherent world) (one : OneCaller s.history.val) (some_ : fs ≠ [])
     (f : Finds s m now c (some fs)) (all : ∀ f ∈ fs, f = (client.Verdict.Allow, some t)) :
-    Proves world s.history.val now s.maximum t (Granted · c) := by
+    ProvesSlot world s.history.val now s.maximum t (Granted · c) := by
   unfold Finds at f
   unfold Granted
   cases a : c.address <;> rw [a] at f <;> dsimp only at f ⊢
@@ -342,7 +360,7 @@ theorem finds_granted {c fs t} (coherent : Coherent world) (one : OneCaller s.hi
   · rcases f with ⟨_, bad⟩ | ⟨_, fs', each, eq⟩
     · cases bad
     cases eq
-    refine all_rules coherent one (fun none_ => some_ (by rw [none_] at each; cases each; rfl)) fun q mq => ?_
+    refine all_slot_rules coherent one (fun none_ => some_ (by rw [none_] at each; cases each; rfl)) fun q mq => ?_
     obtain ⟨f, mf, ⟨v, t'⟩, law, eq⟩ := paired each q mq
     rw [all f mf] at eq
     have ev : client.Verdict.Allow = if v = .Allow then .Allow else .Unloaded := congrArg Prod.fst eq
@@ -413,19 +431,19 @@ theorem allow_true (coherent : Coherent world) (one : OneCaller s.history.val)
   obtain ⟨some_, t, all⟩ := comb.allow
   have nonempty : checks ≠ [] := by rintro rfl; cases each; exact some_ rfl
   refine ⟨fun c mc => ⟨Classical.byContradiction fun no => free ⟨c, mc, no⟩, let ⟨_, mf, f⟩ := paired each c mc
-    ⟨finds_direct f, finds_patterned f fun g mg => all g (List.mem_flatten.mpr ⟨_, mf, mg⟩)⟩⟩, nonempty, t, ?_⟩
+    ⟨finds_direct f, finds_patterned f fun g mg => all g (List.mem_flatten.mpr ⟨_, mf, mg⟩)⟩⟩, nonempty, ?_⟩
   have settled {c fs} (mf : fs ∈ found) (some_ : fs ≠ []) (f : Finds s m now c (some fs)) :=
     finds_granted honest coherent one some_ f fun g mg => all g (List.mem_flatten.mpr ⟨fs, mf, mg⟩)
-  have base : Proves world s.history.val now s.maximum t fun _ => True := by
+  have base : ProvesSlot world s.history.val now s.maximum t fun _ => True := by
     obtain ⟨g, mg⟩ := List.exists_mem_of_ne_nil _ some_
     obtain ⟨fs, mf, mg⟩ := List.mem_flatten.mp mg
     obtain ⟨c, _, f⟩ := ProjectionServer.behind each fs mf
     exact (settled mf (List.ne_nil_of_mem mg) f).mono fun _ _ => trivial
-  refine all_or_free coherent one base fun c mc => ?_
-  obtain ⟨fs, mf, f⟩ := paired each c mc
-  by_cases e : fs = []
-  · subst e; exact .inr (finds_free f)
-  · exact .inl (settled mf e f)
+  exact (all_slot_or_free coherent one base fun c mc => by
+    obtain ⟨fs, mf, f⟩ := paired each c mc
+    by_cases e : fs = []
+    · subst e; exact .inr (finds_free f)
+    · exact .inl (settled mf e f)).toProves
 
 /-- **Client DENY.** The refusing check is one a live snapshot's own rules refuse. -/
 theorem deny_true (v : Evaluated s m checks ceiling now .DenyPolicy) :
@@ -444,12 +462,12 @@ theorem deny_true (v : Evaluated s m checks ceiling now .DenyPolicy) :
   · obtain ⟨⟨v, tok⟩, law, eq⟩ := f; cases eq
     cases List.mem_singleton.mp mg
     dsimp only at deny; subst deny
-    obtain ⟨t, _, p⟩ := point_true honest law .Deny (.inr (.inl rfl)); exact ⟨t, p⟩
+    obtain ⟨t, _, p⟩ := point_true honest law .Deny (.inr (.inl rfl)); exact p.toProves
   · rcases f with ⟨_, bad⟩ | ⟨_, ⟨v, tok⟩, law, eq⟩
     · cases bad
     cases eq; cases List.mem_singleton.mp mg
     dsimp only at deny; subst deny
-    obtain ⟨t, _, p⟩ := (sweep_true honest law).2 rfl; exact ⟨t, p⟩
+    obtain ⟨t, _, p⟩ := (sweep_true honest law).2 rfl; exact p.toProves
   · rcases f with ⟨_, bad⟩ | ⟨_, fs', ranged, eq⟩
     · cases bad
     cases eq

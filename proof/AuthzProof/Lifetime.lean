@@ -693,7 +693,8 @@ theorem asked_heard (ran : Ran i s seen last) {p : Post} (m : p ∈ Posts seen) 
     (fresh : Freshness.EarlierInstant now p.response.stamp.expires) (profile : maximum = .GrantShaped → p.response.profile = .GrantShaped)
     {k : descriptor.Key} {target : client.QueryTarget} {place : name.Name} (near : Near (.Target target) a)
     (states : AdviceInformed.States (Of p.state auth) budget p.response.profile a place k) :
-    AdviceInformed.Heard (Origin (Posts seen) c.catalog) (Of p.state auth) next.history.val now maximum p.response.stamp.token k target place := by
+    ∃ slot, (∃ fr ∈ next.history.val, fr.slot = slot ∧ fr.stamp.token = p.response.stamp.token) ∧
+      AdviceInformed.Heard (Origin (Posts seen) c.catalog) (Of p.state auth) next.history.val now maximum slot k target place := by
   have sound := ran.sound p m
   have cat : c.catalog = p.state.store.catalog := interpreted_unique desc sound.current.1
   rw [cat] at own lands ⊢
@@ -706,7 +707,8 @@ theorem asked_heard (ran : Ran i s seen last) {p : Post} (m : p ∈ Posts seen) 
   obtain ⟨fr, leaves, last_⟩ := AdviceInformed.accepted_last took
   rw [cat] at leaves
   obtain ⟨x, mx, rfl⟩ := AdviceInformed.asked_kept ground own answers leaves asked lands
-  exact ⟨fr, x, budget, last_ _ ⟨x, mx, near⟩, by rw [leaves.1], ⟨by rw [leaves.1]; exact fresh, fun e => leaves.2.1.trans (profile e)⟩,
+  refine ⟨fr.slot, ⟨fr, List.mem_reverse.mp (last_ _ ⟨x, mx, near⟩).mem, rfl, by rw [leaves.1]⟩,
+    fr, x, budget, last_ _ ⟨x, mx, near⟩, rfl, ⟨by rw [leaves.1]; exact fresh, fun e => leaves.2.1.trans (profile e)⟩,
     ⟨p, m, leaves, ⟨revision, auth, has, rfl⟩, projects⟩, mx, leaves.2.1 ▸ states⟩
 
 #print axioms asked_heard

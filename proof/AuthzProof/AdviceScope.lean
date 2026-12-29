@@ -327,7 +327,7 @@ theorem scope_conflict (ps : Slice domain.Pattern) (scope : name.Name) (all : Sl
 /-- The snapshot `t` is the newest that speaks about the scope for this key, one live ALLOW of it covers
     the whole scope, and none of its DENYs, live or not, reaches a legal target there. -/
 def Holds (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (scope : name.Name) (f : client.AnchorFilter)
-    (now : freshness.Timestamp) (maximum : context.Profile) (t : Str) : Prop :=
+    (now : freshness.Timestamp) (maximum : context.Profile) (t : Std.Usize) : Prop :=
   Winner h f (some t) ∧ (∃ k, Says (Live now maximum) h t f key k ∧ k.kind = .Allow ∧ Entire scope k) ∧
     ¬ ∃ k, Says (fun _ => True) h t f key k ∧ k.kind = .Deny ∧ Hits ps scope k
 
@@ -341,12 +341,12 @@ theorem Holds.unique {h key ps scope f now maximum t t'} (a : Holds h key ps sco
 theorem patterns_vec (ps : Slice domain.Pattern) : alloc.slice.Slice.to_vec domain.Pattern.Insts.CoreCloneClone ps = .ok ps :=
   SchemaRules.patterns_copy ps
 
-theorem scope_token (s : client.Advice) (clean : Clean s.history.val) (key : Str) (scope : name.Name) (cs : Canonical scope) (ps : Slice domain.Pattern)
+theorem scope_slot (s : client.Advice) (clean : Clean s.history.val) (key : Str) (scope : name.Name) (cs : Canonical scope) (ps : Slice domain.Pattern)
     (now : freshness.Timestamp) :
-    ∃ out, client.Advice.scope_token s key scope ps now = .ok out ∧
+    ∃ out, client.Advice.scope_slot s key scope ps now = .ok out ∧
       ∀ t, out = some t ↔ Holds s.history.val key ps.val scope (.Scope scope ps) now s.maximum t := by
-  obtain ⟨w, win, won⟩ := winning_token s (.Scope scope ps) clean.replies
-  unfold client.Advice.scope_token
+  obtain ⟨w, win, won⟩ := winning_slot s (.Scope scope ps) clean.replies
+  unfold client.Advice.scope_slot
   simp only [nameClone, patterns_vec, bind_ok, win]
   cases w with
   | none =>
@@ -357,17 +357,17 @@ theorem scope_token (s : client.Advice) (clean : Clean s.history.val) (key : Str
   obtain ⟨all, gather, are⟩ := claims_for_latest clean key size found
   obtain ⟨live, alive, lives⟩ := live_claims s clean key now s.maximum size found
   obtain ⟨b, clash, law⟩ := scope_conflict ps scope all cs fun k m => ((are k).mp m).neat clean
-  have walk : ∃ out, client.Advice.scope_token_loop scope t live (⟨0, by decide⟩ : Std.Usize) = .ok out ∧
+  have walk : ∃ out, client.Advice.scope_slot_loop scope t live (⟨0, by decide⟩ : Std.Usize) = .ok out ∧
       ∀ t', out = some t' ↔ t' = t ∧ ∃ k ∈ live.val, k.kind = .Allow ∧ Entire scope k := by
-    obtain ⟨r, run, meaning⟩ := index_scan live (client.Advice.scope_token_loop.body scope t live) (fun k => k.kind = .Allow ∧ Entire scope k)
+    obtain ⟨r, run, meaning⟩ := index_scan live (client.Advice.scope_slot_loop.body scope t live) (fun k => k.kind = .Allow ∧ Entire scope k)
       (fun _ => some t) none (fun i h => by
         have h : ¬ i < Vec.len live := h
-        simp only [client.Advice.scope_token_loop.body, h, ↓reduceIte]) fun i k h m at_ => by
+        simp only [client.Advice.scope_slot_loop.body, h, ↓reduceIte]) fun i k h m at_ => by
         have h : i < Vec.len live := h
         obtain ⟨x, rx, lx⟩ := kind_is k.kind .Allow
         obtain ⟨y, ry, ly⟩ := covers_scope scope k
         rw [← lx, ← ly]
-        simp only [client.Advice.scope_token_loop.body, h, ↓reduceIte, alloc.vec.Vec.index_usize_eq, Vec.deref_eq, at_, bind_ok, rx, ry]
+        simp only [client.Advice.scope_slot_loop.body, h, ↓reduceIte, alloc.vec.Vec.index_usize_eq, Vec.deref_eq, at_, bind_ok, rx, ry]
         cases x <;> cases y <;> simp
     refine ⟨r, run, fun t' => ?_⟩
     rcases meaning with ⟨k, first, rfl⟩ | ⟨none_, rfl⟩
@@ -392,5 +392,5 @@ theorem scope_token (s : client.Advice) (clean : Clean s.history.val) (key : Str
       cases w'.unique won
       exact ⟨rfl, k, (lives k).mpr told, h⟩
 
-#print axioms scope_token
+#print axioms scope_slot
 end AuthzProof.Advice

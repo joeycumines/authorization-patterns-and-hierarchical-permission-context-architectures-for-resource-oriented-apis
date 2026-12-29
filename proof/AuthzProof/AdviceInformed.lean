@@ -110,7 +110,7 @@ theorem leaves_full {cat : descriptor.Catalog} {b : Basis} {q : context.Query} {
 /-- The last answer that speaks about a place holds the newest context at each of its anchors near it. -/
 theorem newest_last {h : List client.Frame} {f : client.AnchorFilter} {fr : client.Frame} (last : Scan.First (Speaks f) h.reverse fr)
     (apart : (fr.contexts.val.map (·.anchor.path)).Nodup) {p : client.Projected} (mp : p ∈ fr.contexts.val) (near : Near f p.anchor) :
-    ∃ q, Newest h fr.stamp.token f q ∧ h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some p := by
+    ∃ q, Newest h fr.slot f q ∧ h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some p := by
   obtain ⟨_, newer, older, split, none_⟩ := last
   have split : h = older.reverse ++ fr :: newer.reverse := by
     have := congrArg List.reverse split; simpa using this
@@ -138,13 +138,13 @@ theorem newest_last {h : List client.Frame} {f : client.AnchorFilter} {fr : clie
 abbrev Source := client.Frame → Basis → Option Std.Usize → Prop
 
 variable {cat : descriptor.Catalog} {source : Source} {b : Basis} {h : List client.Frame} {now : freshness.Timestamp}
-  {maximum : context.Profile} {t : Str} {key : Str}
+  {maximum : context.Profile} {t : Std.Usize} {key : Str}
 
-/-- The last answer the client holds about a target is live, comes from the rules `b` at the snapshot `t`, and states the
+/-- The last answer the client holds about a target is live, comes from the rules `b` at the snapshot slot `t`, and states the
     key at the place and beneath it. -/
-def Heard (source : Source) (b : Basis) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (t : Str)
+def Heard (source : Source) (b : Basis) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (t : Std.Usize)
     (k : descriptor.Key) (target : client.QueryTarget) (place : name.Name) : Prop :=
-  ∃ fr p budget, Scan.First (Speaks (.Target target)) h.reverse fr ∧ fr.stamp.token = t ∧ Live now maximum fr ∧ source fr b budget ∧
+  ∃ fr p budget, Scan.First (Speaks (.Target target)) h.reverse fr ∧ fr.slot = t ∧ Live now maximum fr ∧ source fr b budget ∧
     p ∈ fr.contexts.val ∧ States b budget fr.profile p.anchor place k
 
 /-- What is behind a history: each frame holds all its answer states, claims nothing its rules do not give, and rules are fixed by the snapshot. -/
@@ -157,15 +157,15 @@ structure Behind (cat : descriptor.Catalog) (world : World) (source : Source) (h
 variable {world : World}
 
 /-- Every claim the client reads at a snapshot is a verdict of the snapshot's rules. -/
-theorem says_here (back : Behind cat world source h) {fr : client.Frame} (mf : fr ∈ h) (tok : fr.stamp.token = t) (at_ : world fr.stamp b)
-    {P : client.Frame → Prop} {f} {c : client.Claim} (s : Says P h t f key c) {n} (within : Region.InRegion c.region n) : CellVerdict b.rules key n c.kind := by
+theorem says_here (back : Behind cat world source h) {fr : client.Frame} (mf : fr ∈ h) (at_ : world fr.stamp b)
+    {P : client.Frame → Prop} {f} {c : client.Claim} (s : Says P h fr.slot f key c) {n} (within : Region.InRegion c.region n) : CellVerdict b.rules key n c.kind := by
   obtain ⟨q, fr', p, ⟨_, sits, _⟩, e, e', _, m, rfl⟩ := s
-  obtain ⟨_, _, a, _, tok', _⟩ := sits
+  obtain ⟨_, _, a, _, slot', _⟩ := sits
   cases e.symm.trans a
   have mem := List.mem_of_getElem? e
   obtain ⟨b', at', all⟩ := back.honest fr' mem
-  obtain ⟨svc, sub⟩ := back.one fr mf fr' mem
-  cases back.coherent _ _ svc sub (tok.trans tok'.symm) _ _ at_ at'
+  obtain ⟨svc, sub, sameTok⟩ := back.one fr mf fr' mem
+  cases back.coherent _ _ svc sub (sameTok slot'.symm) _ _ at_ at'
   exact (all p (List.mem_of_getElem? e') c m).1 n within
 
 /-- The rules allow the key at the place and at some name it can target there, so the client holds an ALLOW over the place. -/
@@ -173,15 +173,15 @@ theorem heard_allows (back : Behind cat world source h) {k : descriptor.Key} (mk
     (heard : Heard source b h now maximum t k target place) (near : ∀ a, Covers a place → Near (.Target target) a)
     (here : CellVerdict b.rules k.permission.key place .Allow) (cn : Canonical n) (under : Covers place n) (aims : Targets k n)
     (allowed : CellVerdict b.rules k.permission.key n .Allow) :
-    ∃ fr ∈ h, fr.stamp.token = t ∧ world fr.stamp b ∧ Winner h (.Target target) (some t) ∧
+    ∃ fr ∈ h, fr.slot = t ∧ world fr.stamp b ∧ Winner h (.Target target) (some t) ∧
       ∃ c, Says (Live now maximum) h t (.Target target) k.permission.key c ∧ c.kind = .Allow ∧ Covers c.region.scope place ∧
         ∀ x ∈ c.region.holes.val, ∀ n, Covers x n → ¬ CellVerdict b.rules k.permission.key n .Allow := by
-  obtain ⟨fr, p, budget, last, tok, live, src, mp, states⟩ := heard
+  obtain ⟨fr, p, budget, last, slot, live, src, mp, states⟩ := heard
   have mf := List.mem_reverse.mp last.mem
   obtain ⟨full, at_⟩ := back.full fr mf b budget src
   obtain ⟨c, mc, ek, kind, over, holes⟩ := full.tells p mp k mk place n states here cn under aims allowed
   obtain ⟨q, newest, e, e'⟩ := newest_last last full.apart mp (near _ states.over)
-  exact ⟨fr, mf, tok, at_, ⟨fr, last, tok⟩, c, ⟨q, fr, p, tok ▸ newest, e, e', live, mc, ek⟩, kind, over, holes⟩
+  exact ⟨fr, mf, slot, at_, ⟨fr, last, slot⟩, c, ⟨q, fr, p, slot ▸ newest, e, e', live, mc, ek⟩, kind, over, holes⟩
 
 /-! ## A concrete name -/
 
@@ -195,7 +195,7 @@ theorem key_patterns (distinct : (cat.keys.val.map (·.permission.key)).Nodup) {
 theorem point_informed (back : Behind cat world source h) (distinct : (cat.keys.val.map (·.permission.key)).Nodup) {k : descriptor.Key}
     (mk : k ∈ cat.keys.val) {n : name.Name} (cn : Canonical n) (aims : Targets k n) (heard : Heard source b h now maximum t k (.Concrete n) n)
     (allowed : CellVerdict b.rules k.permission.key n .Allow) {out} (found : PointFinding cat h k.permission.key n now maximum out) : out = (.Allow, some t) := by
-  obtain ⟨fr, mf, tok, at_, win, c, said, kind, over, holes⟩ := heard_allows back mk heard (fun _ h => h) allowed cn List.prefix_rfl aims allowed
+  obtain ⟨fr, mf, slot, at_, win, c, said, kind, over, holes⟩ := heard_allows back mk heard (fun _ h => h) allowed cn List.prefix_rfl aims allowed
   obtain ⟨ps, w, pats, won, law⟩ := found
   cases won.unique win
   rw [key_patterns distinct mk pats] at law
@@ -208,7 +208,7 @@ theorem point_informed (back : Behind cat world source h) (distinct : (cat.keys.
   obtain ⟨v, tk⟩ := out
   dsimp only at tok' law
   rcases law with ⟨⟨_, c', said', kind', within⟩, _⟩ | ⟨_, ⟨_, e⟩ | ⟨no, _⟩⟩
-  · have := (kind' ▸ says_here back mf tok at_ said' within : CellVerdict b.rules k.permission.key n .Deny).unique allowed
+  · have := (kind' ▸ says_here back mf at_ (slot ▸ said') within : CellVerdict b.rules k.permission.key n .Deny).unique allowed
     cases this
   · rw [e, tok']
   · exact (no has).elim
@@ -255,7 +255,7 @@ theorem fixed_one {q : domain.Pattern} {a b n : name.Name} (ha : Fixed q a) (hb 
   exact (NameBytes.components_equal ca cb).mp (ea.trans eb.symm)
 
 /-- The key can be used at names this wildcard stands for, and the last answer about it states the key at the prefix they share. -/
-def Ranges (source : Source) (b : Basis) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (t : Str)
+def Ranges (source : Source) (b : Basis) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (t : Std.Usize)
     (k : descriptor.Key) (q : domain.Pattern) : Prop :=
   (∃ n, Stands q n) ∧ (∃ p ∈ k.patterns.val, ∃ c, Narrows p q c) ∧ ∃ place, Fixed q place ∧ Heard source b h now maximum t k (.Wildcard q) place
 
@@ -271,7 +271,7 @@ theorem sweep_informed (back : Behind cat world source h) (distinct : (cat.keys.
     allow_between vf (show f.segments.val <+: place.segments.val by rw [segs]; exact short) under (allowed.1 n st)
   have near : ∀ a, Covers a place → Near (.Target (.Wildcard q)) a := fun a h =>
     AdviceEnforced.scope_reaches st.2 (path_bounded st.1) (h.trans under)
-  obtain ⟨fr, mf, tok, at', win, c, said, kind, over, holes⟩ :=
+  obtain ⟨fr, mf, slot, at', win, c, said, kind, over, holes⟩ :=
     heard_allows back mk heard near here st.1 under ⟨p, mp, narrow_aims narrow st⟩ (allowed.1 n st)
   obtain ⟨ps, cs, w, fixed, pats, cands, won, fix_, law⟩ := found
   cases won.unique win
@@ -290,8 +290,8 @@ theorem sweep_informed (back : Behind cat world source h) (distinct : (cat.keys.
   · obtain ⟨m, rfl⟩ := ContextExpands.path_name bounded
     have inside {c : client.Claim} (i : ClientExpand.Inside c.region (Region.namePath m)) : Region.InRegion c.region m :=
       ⟨name_path_mono.mpr i.1, fun h mh cov => i.2 h mh (name_path_mono.mp cov)⟩
-    have := (k1 ▸ says_here back mf tok at' s1 (inside i1) : CellVerdict b.rules k.permission.key m .Allow).unique
-      (k2 ▸ says_here back mf tok at' s2 (inside i2))
+    have := (k1 ▸ says_here back mf at' (slot ▸ s1) (inside i1) : CellVerdict b.rules k.permission.key m .Allow).unique
+      (k2 ▸ says_here back mf at' (slot ▸ s2) (inside i2))
     cases this
   · rw [e, tok']
   · exact (no ⟨c, said, kind, spans⟩).elim
@@ -301,7 +301,7 @@ theorem sweep_informed (back : Behind cat world source h) (distinct : (cat.keys.
 /-- §4.4. What the client needs to settle a check: the key can be used at each place the check could mean, and the
     last answer the client holds about each states the key there. -/
 def Informed (cat : descriptor.Catalog) (source : Source) (b : Basis) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile)
-    (t : Str) (c : request.Check) : Prop :=
+    (t : Std.Usize) (c : request.Check) : Prop :=
   ∃ k ∈ cat.keys.val, k.permission.key = c.permission.key ∧ match c.address with
     | .Concrete n => Canonical n ∧ Targets k n ∧ Heard source b h now maximum t k (.Concrete n) n
     | .Wildcard q => Ranges source b h now maximum t k q
@@ -310,7 +310,7 @@ def Informed (cat : descriptor.Catalog) (source : Source) (b : Basis) (h : List 
 
 /-- A check that nothing keeps the client from allowing: the credential covers it, the rules `b` allow it wherever it could apply,
     it is the client's to decide, and the client has been told. -/
-structure Free (source : Source) (b : Basis) (t : Str) (s : client.Advice) (m : descriptor.Method) (ceiling : policy.Ceiling) (c : request.Check) : Prop where
+structure Free (source : Source) (b : Basis) (t : Std.Usize) (s : client.Advice) (m : descriptor.Method) (ceiling : policy.Ceiling) (c : request.Check) : Prop where
   within : Selectors.Permits ceiling c.permission
   direct : Direct m c
   granted : Granted b c
@@ -366,13 +366,13 @@ theorem evaluated_informed (back : Behind s.catalog world source s.history.val) 
     obtain ⟨_, e', ne, _⟩ := finds_informed back distinct (free c mc) law
     cases e'; exact ne (List.flatten_eq_nil_iff.mp e fs mfs)
   have only {f} (mf : f ∈ found.flatten) {w : client.Verdict} (e : f.1 = w) : w = .Allow := by rw [all f mf] at e; exact e.symm
-  rcases comb with ⟨e, _⟩ | ⟨_, ⟨⟨f, mf, bad⟩, _⟩ | ⟨_, ⟨⟨f, mf, bad⟩ | bad, _⟩ | ⟨_, ⟨⟨f, mf, bad⟩, _⟩ | ⟨_, e⟩⟩⟩⟩
+  rcases comb with ⟨e, _⟩ | ⟨_, ⟨⟨f, mf, bad⟩, _⟩ | ⟨_, ⟨⟨f, mf, bad⟩, _⟩ | ⟨_, ⟨⟨f, mf, bad⟩, _⟩ | ⟨_, ⟨_, e⟩ | ⟨bad, _⟩⟩⟩⟩⟩
   · exact (filled e).elim
   · rcases bad with e | e | e <;> cases only mf e
   · cases only mf bad
-  · exact (bad ⟨t, fun f mf _ => by rw [all f mf]⟩).elim
   · cases only mf bad
   · exact e
+  · exact (bad ⟨_, fun f mf _ => by rw [all f mf]⟩).elim
 
 /-! ## The offer -/
 
@@ -403,7 +403,7 @@ theorem single_informed (back : Behind s.catalog world source s.history.val) (di
 
 /-- The offer the plan deserves when nothing stands against its checks: ALLOW for a call that succeeds or fails as one;
     ALLOW for every free item of a batch whose items do not. -/
-def Deserves (source : Source) (b : Basis) (t : Str) (s : client.Advice) (m : descriptor.Method) (p : request.Plan) (ceiling : policy.Ceiling) (o : client.Offer) : Prop :=
+def Deserves (source : Source) (b : Basis) (t : Std.Usize) (s : client.Advice) (m : descriptor.Method) (p : request.Plan) (ceiling : policy.Ceiling) (o : client.Offer) : Prop :=
   (¬ Apart m p → p.blank = none → (∀ it ∈ p.items.val, ¬ Unnamed it) → AllChecks p ≠ [] → (∀ c ∈ AllChecks p, Free source b t s m ceiling c) → o = .Atomic .Allow) ∧
   (Apart m p → p.items.val ≠ [] → (∀ c ∈ p.operation.val, Free source b t s m ceiling c) → ∃ vs, o = .Partial .Allow vs ∧ vs.val.length = p.items.val.length ∧
     ∀ (i : Nat) (it : request.Item), p.items.val[i]? = some it → it.invalid = false → ¬ Unnamed it → it.checks.val ≠ [] →
@@ -484,17 +484,17 @@ theorem accepted_last {c : client.Client} {ticket : client.Ticket} {r : context.
   rcases law with ⟨_, bad⟩ | ⟨_, contexts, dropped, listed, _, law⟩
   · exact (refused _ _ bad.symm).elim
   rw [(base_history c).2] at listed
-  refine ⟨StampedFrame r contexts, ⟨rfl, rfl, ⟨by have := env.bounds; omega, env.accepted.2.2.2.2.2⟩, listed⟩, fun f speaks => ?_⟩
-  have last {base : client.Client} (h : Installs base r contexts dropped (.Accepted action discarded, next)) :
-      Scan.First (Speaks f) next.history.val.reverse (StampedFrame r contexts) := by
-    obtain ⟨history, eq, e⟩ := h
+  have last {slot : Std.Usize} {base : client.Client} (h : Installs base r contexts dropped (.Accepted action discarded, next)) :
+      ∃ fr, Leaves c.catalog r fr ∧ ∀ f, Speaks f fr → Scan.First (Speaks f) next.history.val.reverse fr := by
+    obtain ⟨s, history, _, eq, e⟩ := h
     cases e
+    refine ⟨StampedFrame s r contexts, ⟨rfl, rfl, ⟨by have := env.bounds; omega, env.accepted.2.2.2.2.2⟩, listed⟩, fun f speaks => ?_⟩
     rw [eq, List.reverse_append]
     exact ⟨speaks, [], base.history.val.reverse, rfl, fun _ m => absurd m List.not_mem_nil⟩
   rcases law with ⟨_, bad⟩ | ⟨_, ⟨_, law⟩ | ⟨_, law⟩⟩
   · cases bad
-  · exact last law
-  · exact last law
+  · exact last (slot := ⟨0, by decide⟩) law
+  · exact last (slot := ⟨0, by decide⟩) law
 
 open ProjectionAnswer ProjectionAnchors ContextProjectionAnchors in
 /-- **Every anchor a client asks for is answered.** A client's own query names anchors its descriptors know; the frame its
