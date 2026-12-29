@@ -11,8 +11,13 @@ PROOF_GENERATED ?= $(PROOF_TRANSLATION)/Generated.lean
 LEAN ?= lake
 PROOF_CARGO_OFFLINE ?= true
 
-PROOF_RUST_SOURCES := $(sort $(if $(filter undefined,$(origin rwildcard)),$(shell find "$(PROJECT_ROOT)/src" -type f -name '*.rs'),$(call rwildcard,$(PROJECT_ROOT)/src/,*.rs)))
-PROOF_EXTRACT_INPUTS := \
+# Include dotfiles and hidden subtrees. Only descend through real directories,
+# since a symlink can lead back to an ancestor.
+_proof_rust_tree = $(foreach path,$(filter-out $1/. $1/..,$(wildcard $1/* $1/.*)),\
+	$(if $(filter $(path),$(realpath $(path))),\
+		$(if $(wildcard $(path)/.),$(call _proof_rust_tree,$(path)),$(filter %.rs,$(path)))))
+PROOF_RUST_SOURCES = $(sort $(call _proof_rust_tree,$(realpath $(PROJECT_ROOT))/src))
+PROOF_EXTRACT_INPUTS = \
 	$(PROJECT_ROOT)/Cargo.toml $(PROJECT_ROOT)/Cargo.lock \
 	$(PROOF_RUST_SOURCES) \
 	$(PROOF_DIR)/inputs.py $(PROOF_DIR)/layouts.rs \
@@ -22,7 +27,7 @@ PROOF_EXTRACT_INPUTS := \
 
 PROOF_LAKE_FLAGS ?= -R --no-cache --rehash --wfail
 PROOF_ENV ?= CI=1 MATHLIB_NO_CACHE_ON_UPDATE=1 LEAN_NUM_THREADS=1
-PROOF_ROOTS := $(sort $(basename $(notdir $(wildcard $(PROOF_DIR)/AuthzProof/*.lean))))
+PROOF_ROOTS = $(sort $(basename $(notdir $(wildcard $(PROOF_DIR)/AuthzProof/*.lean))))
 PROOF_TARGETS ?= Generated AuthzProof Suite Suite.Catalog Suite.Etag $(addprefix AuthzProof.,$(PROOF_ROOTS))
 
 PROOF_CHECK_DIR ?= $(PROOF_LAKE_DIR)/checks/$(KERNEL)
@@ -42,13 +47,17 @@ PROOF_CHECK_ENV = LEAN_PATH="$(PROOF_CHECK_DIR)/support:$$(lean --print-prefix)/
 	env -u DYLD_LIBRARY_PATH -u LD_LIBRARY_PATH
 # A check depends on what it can import, so editing one check or law does not
 # discard the others. Lake builds these modules before any check starts.
-PROOF_CHECK_DEPS := $(PROOF_DIR)/Suite.lean $(wildcard $(PROOF_DIR)/Suite/*.lean) \
+# Share one discovery pass across the support module and all check stamps.
+PROOF_CHECK_DEPS = $(eval PROOF_CHECK_DEPS := $(_proof_check_inputs))$(PROOF_CHECK_DEPS)
+_proof_check_inputs = $(PROOF_DIR)/Suite.lean $(wildcard $(PROOF_DIR)/Suite/*.lean) \
 	$(addprefix $(PROOF_DIR)/AuthzProof/,KernelReduction.lean ComputationAudit.lean ArchetypeSummary.lean) \
 	$(wildcard $(PROJECT_ROOT)/tests/fixtures/*.pb)
 
 ##@ Proof Targets
 
-$(PROOF_GENERATED): $(PROOF_EXTRACT_INPUTS) | toolchain.check
+# Defer discovery to the consuming target, including indirect dependencies.
+.SECONDEXPANSION:
+$(PROOF_GENERATED): $$(PROOF_EXTRACT_INPUTS) | toolchain.check
 	@set -euo pipefail; \
 	cd "$(PROJECT_ROOT)"; \
 	export RUSTUP_TOOLCHAIN="$(PROOF_RUST_TOOLCHAIN)" RUSTUP_AUTO_INSTALL=0 RUSTUP_NO_UPDATE_CHECK=1; \
@@ -115,13 +124,13 @@ proof.kernel: | $(KERNEL_READY) proof.build ## Show which Lean commit the checks
 		printf 'The %s program loaded the kernel of Lean commit %s\n' "$(KERNEL)" "$$loaded" >&2; exit 1; }; \
 	printf 'checks run on the %s kernel, Lean commit %s\n' "$(KERNEL)" "$$loaded"
 
-$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.kernel
+$(PROOF_CHECK_DIR)/support/ContextWireCheck.olean: $(PROOF_DIR)/ContextWireCheck.lean $$(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/support proof.kernel
 	cd "$(PROOF_DIR)" && $(PROOF_CHECK_ENV) "$(KERNEL_LEAN)" -o "$@" "ContextWireCheck.lean"
 
 $(PROOF_CHECK_DIR)/support $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs:
 	@mkdir -p "$@"
 
-$(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs proof.kernel
+$(PROOF_CHECK_DIR)/stamps/%.done: $(PROOF_DIR)/%.lean $(PROOF_SUPPORT_OLEANS) $(PROOF_GENERATED) $$(PROOF_CHECK_DEPS) | $(PROOF_CHECK_DIR)/stamps $(PROOF_CHECK_DIR)/logs proof.kernel
 	@set -euo pipefail; \
 	log="$(PROOF_CHECK_DIR)/logs/$*.out"; \
 	time_log="$(PROOF_CHECK_DIR)/logs/$*.time"; \
@@ -160,8 +169,9 @@ $(_proof_sizes): proof.size.%: $(PROOF_GENERATED) | $(PROOF_CHECK_DIR)/logs proo
 # The translation as a program, for modules that compare it with the crate. It
 # reads traces on standard input and needs no proof to build.
 PROOF_REPLAY ?= $(PROOF_LAKE_DIR)/build/bin/replay
+_proof_replay_inputs = $(wildcard $(PROOF_DIR)/Replay/*.lean $(TOOLCHAIN_AENEAS_DIR)/backends/lean/Aeneas/Bounded/*.lean)
 $(PROOF_REPLAY): $(PROOF_GENERATED) $(PROOF_DIR)/lakefile.lean $(PROOF_DIR)/Replay.lean \
-	$(wildcard $(PROOF_DIR)/Replay/*.lean $(TOOLCHAIN_AENEAS_DIR)/backends/lean/Aeneas/Bounded/*.lean)
+	$$(_proof_replay_inputs)
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) $(PROOF_LAKE_FLAGS) build replay
 	@touch "$@"
 
