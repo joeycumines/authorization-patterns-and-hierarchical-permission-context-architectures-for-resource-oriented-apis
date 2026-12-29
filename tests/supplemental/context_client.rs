@@ -1831,6 +1831,286 @@ fn conditional_precedes_mismatched_allow_snapshots() {
 }
 
 #[test]
+fn empty_and_discarded_replies_keep_repeated_tokens_distinct_without_storing_frames() {
+    let batch = call(SUITE_BATCH_GET, batch_get_body(&[CHILD, OTHER]));
+    let ceiling = Ceiling::Unrestricted;
+    let now = ts(50, 0);
+    for all_discarded in [false, true] {
+        let mut client = client_for(suite_catalog(), Retention::Multi);
+        let t1 = start(&mut client, CHILD);
+        assert!(
+            client
+                .receive(t1, &reply("s", "t1", CHILD, Kind::Allow), now)
+                .accepted()
+        );
+        let mut middle = reply("s", "t2", CHILD, Kind::Allow);
+        if all_discarded {
+            middle.key_sets[0].keys.push(text("widgets.list"));
+        } else {
+            middle.contexts.clear();
+        }
+        let t2 = start(&mut client, CHILD);
+        assert!(client.receive(t2, &middle, now).accepted());
+        let t3 = start(&mut client, OTHER);
+        assert!(
+            client
+                .receive(t3, &reply("s", "t1", OTHER, Kind::Allow), now)
+                .accepted()
+        );
+        assert!(matches!(
+            client.at(now).offer(batch.as_call(), &ceiling),
+            Ok(Offer::Atomic(Verdict::Unloaded))
+        ));
+        let t4 = start(&mut client, CHILD);
+        assert!(
+            client
+                .receive(t4, &reply("s", "t1", CHILD, Kind::Allow), now)
+                .accepted()
+        );
+        assert!(matches!(
+            client.at(now).offer(batch.as_call(), &ceiling),
+            Ok(Offer::Atomic(Verdict::Allow))
+        ));
+    }
+}
+
+#[test]
+fn consecutive_empty_replies_preserve_snapshot_eras() {
+    let batch = call(SUITE_BATCH_GET, batch_get_body(&[CHILD, OTHER]));
+    let ceiling = Ceiling::Unrestricted;
+    let now = ts(50, 0);
+
+    let mut client = client_for(suite_catalog(), Retention::Multi);
+    let t1 = start(&mut client, CHILD);
+    assert!(
+        client
+            .receive(t1, &reply("s", "t1", CHILD, Kind::Allow), now)
+            .accepted()
+    );
+    let mut empty_t2 = reply("s", "t2", CHILD, Kind::Allow);
+    empty_t2.contexts.clear();
+    let t2 = start(&mut client, CHILD);
+    assert!(client.receive(t2, &empty_t2, now).accepted());
+    let mut empty_t1 = reply("s", "t1", CHILD, Kind::Allow);
+    empty_t1.contexts.clear();
+    let t3 = start(&mut client, CHILD);
+    assert!(client.receive(t3, &empty_t1, now).accepted());
+    let t4 = start(&mut client, OTHER);
+    assert!(
+        client
+            .receive(t4, &reply("s", "t1", OTHER, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(matches!(
+        client.at(now).offer(batch.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    let t5 = start(&mut client, CHILD);
+    assert!(
+        client
+            .receive(t5, &reply("s", "t1", CHILD, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(matches!(
+        client.at(now).offer(batch.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+
+    // A same-token empty reply does not split the active slot.
+    let mut same = client_for(suite_catalog(), Retention::Multi);
+    let s1 = start(&mut same, CHILD);
+    assert!(
+        same.receive(s1, &reply("s", "t1", CHILD, Kind::Allow), now)
+            .accepted()
+    );
+    let s2 = start(&mut same, CHILD);
+    assert!(same.receive(s2, &empty_t1, now).accepted());
+    let s3 = start(&mut same, OTHER);
+    assert!(
+        same.receive(s3, &reply("s", "t1", OTHER, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(matches!(
+        same.at(now).offer(batch.as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+}
+
+#[test]
+fn evict_expired_drops_oldest_expired_slots_without_resurrection_or_split() {
+    let ceiling = Ceiling::Unrestricted;
+    let now = ts(50, 0);
+
+    // Expired newer revocation behind a live ancestor must stay retained.
+    let mut rev = client_for(widgets_catalog(), Retention::Multi);
+    for (token, anchor, kind, expires) in [
+        ("t1", TEAM, Kind::Allow, 500),
+        ("t2", CHILD, Kind::Deny, 100),
+    ] {
+        let ticket = start(&mut rev, anchor);
+        let mut r = reply("s", token, anchor, kind);
+        r.stamp.expires = ts(expires, 0);
+        assert!(rev.receive(ticket, &r, now).accepted());
+    }
+    assert_eq!(rev.evict_expired(ts(150, 0)), 0);
+    assert!(matches!(
+        rev.at(ts(150, 0))
+            .offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert_eq!(rev.evict_expired(ts(500, 0)), 2);
+    assert!(matches!(
+        rev.at(ts(500, 0))
+            .offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert_eq!(rev.at(ts(500, 0)).allowed_keys(&nm(TEAM)), None);
+
+    // Expired prefix drops while keeping newer live slot.
+    let mut prefix = client_for(widgets_catalog(), Retention::Multi);
+    for (token, anchor, expires) in [("t1", CHILD, 100), ("t2", OTHER, 500)] {
+        let ticket = start(&mut prefix, anchor);
+        let mut r = reply("s", token, anchor, Kind::Allow);
+        r.stamp.expires = ts(expires, 0);
+        assert!(prefix.receive(ticket, &r, now).accepted());
+    }
+    assert_eq!(prefix.evict_expired(ts(150, 0)), 1);
+    assert!(matches!(
+        prefix
+            .at(ts(150, 0))
+            .offer(get_call(OTHER).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+    assert!(matches!(
+        prefix
+            .at(ts(150, 0))
+            .offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+
+    // Same-slot conflict stays intact until the entire slot expires.
+    let mut conflict = client_for(widgets_catalog(), Retention::Multi);
+    for (anchor, kind, expires) in [(TEAM, Kind::Allow, 100), (CHILD, Kind::Deny, 500)] {
+        let ticket = start(&mut conflict, anchor);
+        let mut r = reply("s", "t1", anchor, kind);
+        r.stamp.expires = ts(expires, 0);
+        assert!(conflict.receive(ticket, &r, now).accepted());
+    }
+    assert_eq!(conflict.evict_expired(ts(150, 0)), 0);
+    assert!(matches!(
+        conflict
+            .at(ts(150, 0))
+            .offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert_eq!(conflict.evict_expired(ts(500, 0)), 2);
+
+    // Expired newer disjoint slot stays retained while an older slot is live.
+    let mut tail = client_for(widgets_catalog(), Retention::Multi);
+    for (token, anchor, kind, expires) in [
+        ("t1", TEAM, Kind::Deny, 500),
+        ("t2", "companies/A/teams/C", Kind::Allow, 100),
+    ] {
+        let ticket = start(&mut tail, anchor);
+        let mut r = reply("s", token, anchor, kind);
+        r.stamp.expires = ts(expires, 0);
+        assert!(tail.receive(ticket, &r, now).accepted());
+    }
+    assert_eq!(tail.evict_expired(ts(150, 0)), 0);
+    assert_eq!(tail.at(ts(150, 0)).allowed_keys(&Name::root()), None);
+}
+
+#[test]
+fn retain_slots_drops_oldest_whole_slots_and_keeps_floor_and_in_flight_tickets() {
+    let ceiling = Ceiling::Unrestricted;
+    let now = ts(50, 0);
+    let mut client = client_for(widgets_catalog(), Retention::Multi);
+    let third = "companies/A/teams/C/widgets/w1";
+    for (token, anchor, kind) in [
+        ("t1", CHILD, Kind::Allow),
+        ("t1", OTHER, Kind::Deny),
+        ("t2", third, Kind::Allow),
+    ] {
+        let ticket = start(&mut client, anchor);
+        assert!(
+            client
+                .receive(ticket, &reply("s", token, anchor, kind), now)
+                .accepted()
+        );
+    }
+    assert_eq!(client.retain_slots(2), 0);
+    assert_eq!(client.retain_slots(1), 2);
+    assert!(matches!(
+        client.at(now).offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert!(matches!(
+        client.at(now).offer(get_call(OTHER).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    assert!(matches!(
+        client.at(now).offer(get_call(third).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+
+    let in_flight = start(&mut client, CHILD);
+    assert_eq!(client.retain_slots(0), 1);
+    assert!(matches!(
+        client.at(now).offer(get_call(third).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Unloaded))
+    ));
+    let (query, _) = client.dispatch_root().unwrap();
+    assert_eq!(query.floor.as_deref(), Some("t2"));
+    assert!(
+        client
+            .receive(in_flight, &reply("s", "t3", CHILD, Kind::Allow), now)
+            .accepted()
+    );
+    assert!(matches!(
+        client.at(now).offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+}
+
+#[test]
+fn compaction_preserves_covering_ancestor_and_same_slot_shadowing() {
+    let ceiling = Ceiling::Unrestricted;
+    let now = ts(50, 0);
+    let mut client = client_for(widgets_catalog(), Retention::Multi);
+    for (token, anchor, kind, expires) in [
+        ("t1", TEAM, Kind::Allow, 200),
+        ("t2", CHILD, Kind::Deny, 200),
+        ("t3", TEAM, Kind::Allow, 200),
+    ] {
+        let ticket = start(&mut client, anchor);
+        let mut r = reply("s", token, anchor, kind);
+        r.stamp.expires = ts(expires, 0);
+        assert!(client.receive(ticket, &r, now).accepted());
+    }
+    assert!(matches!(
+        client.at(now).offer(get_call(CHILD).as_call(), &ceiling),
+        Ok(Offer::Atomic(Verdict::Allow))
+    ));
+    assert_eq!(
+        client.at(now).allowed_keys(&nm(TEAM)).unwrap(),
+        ["widgets.get"]
+    );
+
+    // A newer empty context at the same anchor shadows an older Allow permanently.
+    let mut empty = reply("s", "t3", TEAM, Kind::Allow);
+    empty.stamp.expires = ts(100, 0);
+    empty.contexts[0].claims.clear();
+    let ticket = start(&mut client, TEAM);
+    assert!(client.receive(ticket, &empty, now).accepted());
+    for at in [ts(50, 0), ts(150, 0)] {
+        assert!(matches!(
+            client.at(at).offer(get_call(CHILD).as_call(), &ceiling),
+            Ok(Offer::Atomic(Verdict::Unloaded))
+        ));
+    }
+}
+
+#[test]
 fn multi_floor_reset_and_profile_downgrade_do_not_resurrect_a_grant() {
     use authz::client::{Receipt, Rejection};
     let mut client = client_for(widgets_catalog(), Retention::Multi);

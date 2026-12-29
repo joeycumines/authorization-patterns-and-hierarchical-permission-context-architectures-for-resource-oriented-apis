@@ -327,7 +327,7 @@ theorem scope_conflict (ps : Slice domain.Pattern) (scope : name.Name) (all : Sl
 /-- The snapshot `t` is the newest that speaks about the scope for this key, one live ALLOW of it covers
     the whole scope, and none of its DENYs, live or not, reaches a legal target there. -/
 def Holds (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (scope : name.Name) (f : client.AnchorFilter)
-    (now : freshness.Timestamp) (maximum : context.Profile) (t : Std.Usize) : Prop :=
+    (now : freshness.Timestamp) (maximum : context.Profile) (t : Std.U64) : Prop :=
   Winner h f (some t) ∧ (∃ k, Says (Live now maximum) h t f key k ∧ k.kind = .Allow ∧ Entire scope k) ∧
     ¬ ∃ k, Says (fun _ => True) h t f key k ∧ k.kind = .Deny ∧ Hits ps scope k
 

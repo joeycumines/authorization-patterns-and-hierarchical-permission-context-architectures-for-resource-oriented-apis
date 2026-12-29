@@ -16,12 +16,15 @@ inductive Input where
   | receive (ticket : client.Ticket) (reply : context.Response) (now : freshness.Timestamp)
   | malformed (ticket : client.Ticket)
   | invalidate
+  | evictExpired (now : freshness.Timestamp)
+  | retainSlots (maxSlots : Std.Usize)
 
 inductive Output where
   | sent (result : SendReply)
   | updated (result : core.result.Result Unit client.ClientError)
   | delivered (receipt : client.Receipt)
   | invalidated
+  | evicted (removed : Std.Usize)
 
 abbrev Turn := Output × client.Client
 
@@ -36,6 +39,8 @@ def call (c : client.Client) : Input → Result Turn
   | .receive t r now => client.Client.receive c t r now >>= fun out => .ok (tag .delivered out)
   | .malformed t => client.Client.receive_malformed c t >>= fun out => .ok (tag .delivered out)
   | .invalidate => client.Client.invalidate c >>= fun next => .ok (.invalidated,next)
+  | .evictExpired now => client.Client.evict_expired c now >>= fun out => .ok (tag .evicted out)
+  | .retainSlots maxSlots => client.Client.retain_slots c maxSlots >>= fun out => .ok (tag .evicted out)
 
 def Reports {α : Type} (observe : α → Output) (law : α × client.Client → Prop) (out : Turn) : Prop :=
   ∃ result, law result ∧ out = tag observe result
@@ -48,6 +53,8 @@ def Law (c : client.Client) : Input → Turn → Prop
   | .receive t r now => Reports .delivered (Delivers c t r now)
   | .malformed t => Reports .delivered (ReceivesMalformed c t)
   | .invalidate => (· = (.invalidated,Cleared c))
+  | .evictExpired now => Reports .evicted (EvictsExpired c now)
+  | .retainSlots maxSlots => Reports .evicted (RetainsSlots c maxSlots)
 
 private theorem reports {α : Type} {x : Result (α × client.Client)} {law}
     (exactly : Gives Eq x law) (observe : α → Output) :
@@ -69,6 +76,8 @@ theorem step_exact (c : client.Client) (input : Input)
   | receive t r now => exact reports (receive c t r now fits.1 fits.2) .delivered
   | malformed t => exact reports (receive_malformed c t) .delivered
   | invalidate => exact known (invalidate c) (ret rfl)
+  | evictExpired now => exact reports (evict_expired c now) .evicted
+  | retainSlots maxSlots => exact reports (retain_slots c maxSlots) .evicted
 
 def Deliveries : Input → List Nat
   | .receive t _ _ | .malformed t => [t.generation.val]
@@ -78,16 +87,17 @@ def Charged : Input → Output → List Nat
   | .receive t _ _, .delivered (.Accepted ..) => [t.generation.val]
   | _, _ => []
 
-/-- Histories count admitted frames against consumed ticket generations.
-The charge is only a proof witness, independent of ordering of opaque tokens. -/
+/-- Histories count admitted frames and allocated slots against consumed ticket
+generations. The charge is only a proof witness, independent of token order. -/
 structure Accounted (c : client.Client) (used : List Nat) : Prop where
   distinct : used.Nodup
   issued : ∀ g ∈ used, 0 < g ∧ g ≤ c.issued.val
   frames : c.history.val.length ≤ used.length
+  slots : c.next_slot.val ≤ used.length
 
 theorem Accounted.receive_room {c t r now used} (accounted : Accounted c used)
     (fresh : t.generation.val ∉ used) : AppendRoom c t r now := by
-  intro current _ _ _ _
+  intro current _ _
   let g := t.generation.val
   have positive : 0 < g := Nat.lt_of_le_of_lt (Nat.zero_le _) current.1
   have different : (g::used).Nodup := List.nodup_cons.mpr ⟨fresh,accounted.distinct⟩
@@ -100,74 +110,123 @@ theorem Accounted.receive_room {c t r now used} (accounted : Accounted c used)
     exact List.mem_range'_1.mpr (by omega)
   have length := different.length_le_of_subset sub
   have frameCount := accounted.frames
+  have slotCount := accounted.slots
   have capacity := c.issued.bound
-  change c.history.val.length + 1 < UScalarTy.U64.size
+  have sizeEq : UScalarTy.Usize.size = UScalarTy.U64.size := by decide
   simp at length
-  omega
+  refine ⟨by omega, fun _ _ => by rw [sizeEq]; omega⟩
+
+private theorem installs_charged {c r contexts discarded out} (h : Installs c r contexts discarded out) :
+    out.2.history.val.length ≤ c.history.val.length + 1 ∧
+      out.2.next_slot.val ≤ c.next_slot.val + 1 := by
+  obtain ⟨slot, nextSlot, _, nextEq, body⟩ := h
+  have boundNext : nextSlot.val ≤ c.next_slot.val + 1 := by rw [nextEq]; unfold NextSlotAfter; split <;> omega
+  by_cases emptyC : contexts.val = []
+  · rw [ite_eq_left emptyC] at body; subst out; exact ⟨Nat.le_succ _, boundNext⟩
+  · rw [ite_eq_right emptyC] at body
+    obtain ⟨history, contents, rfl⟩ := body
+    refine ⟨?_, boundNext⟩
+    change history.val.length ≤ c.history.val.length + 1
+    rw [contents]; simp
+    exact CompactHistory.length_le ..
+
+private theorem installs_out {c r contexts discarded out} (h : Installs c r contexts discarded out) :
+    out.2.issued = c.issued ∧ ∃ a d, out.1 = .Accepted a d := by
+  obtain ⟨_, _, _, _, body⟩ := h
+  by_cases e : contexts.val = []
+  · rw [ite_eq_left e] at body; subst out; exact ⟨rfl, _, _, rfl⟩
+  · rw [ite_eq_right e] at body; obtain ⟨_, _, rfl⟩ := body; exact ⟨rfl, _, _, rfl⟩
 
 private theorem DeliveryEffect.charged {c t r now out}
     (h : DeliveryEffect c t r now out) :
     out.2.history.val.length ≤ c.history.val.length + (Charged (.receive t r now) (.delivered out.1)).length ∧
+      out.2.next_slot.val ≤ c.next_slot.val + (Charged (.receive t r now) (.delivered out.1)).length ∧
       ∀ g ∈ Charged (.receive t r now) (.delivered out.1), 0 < g ∧ g ≤ out.2.issued.val := by
-  have counts : (DeliveryBase c).history = c.history ∧ (DeliveryBase c).issued = c.issued := by
+  have counts : (DeliveryBase c).history = c.history ∧ (DeliveryBase c).issued = c.issued ∧
+      (DeliveryBase c).next_slot = c.next_slot := by
     cases mode : c.retention <;> simp [DeliveryBase,mode]
   cases h with
   | ignored _ => simp [Charged]
   | refused _ reason =>
     cases mode : c.retention <;> simp [Refusal,DeliveryBase,mode,Charged]
-  | incomplete _ mode => simp [Charged]
+  | incomplete _ mode =>
+    have : (DeliveryBase c).next_slot = c.next_slot := counts.2.2
+    simp [Charged,this]
   | replaced ticket _ _ _ installed =>
-    obtain ⟨_,_,_,len,eq⟩ := installed
-    subst out
+    obtain ⟨len, sn⟩ := installs_charged installed
+    obtain ⟨outIssued, a, d, eq1⟩ := installs_out installed
+    rw [eq1]
     simp only [Charged,List.length_cons,List.length_nil,List.mem_singleton]
-    constructor
-    · simp [len,Cleared]
-    · rintro g rfl
-      exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,by simpa [Cleared,counts.2] using ticket.2.1⟩
+    refine ⟨by simp [Cleared] at len; omega, by simp [Cleared,counts.2.2] at sn; exact sn, ?_⟩
+    rintro g rfl
+    exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,
+      by rw [outIssued]; simp [Cleared,counts.2.1]; exact ticket.2.1⟩
   | appended ticket _ _ _ _ installed =>
-    obtain ⟨_,_,_,len,eq⟩ := installed
-    subst out
+    obtain ⟨len, sn⟩ := installs_charged installed
+    obtain ⟨outIssued, a, d, eq1⟩ := installs_out installed
+    rw [eq1]
     simp only [Charged,List.length_cons,List.length_nil,List.mem_singleton]
-    constructor
-    · simp [len,counts.1]
-    · rintro g rfl
-      exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,by simpa [counts.2] using ticket.2.1⟩
+    refine ⟨by rwa [counts.1] at len, by rwa [counts.2.2] at sn, ?_⟩
+    rintro g rfl
+    exact ⟨Nat.lt_of_le_of_lt (Nat.zero_le _) ticket.1,
+      by rw [outIssued,counts.2.1]; exact ticket.2.1⟩
 
 theorem Law.preserves {c i out} (h : Law c i out) (state : WellState c) :
     WellState out.2 ∧ EpochProgress c out.2 ∧
       out.2.history.val.length ≤ c.history.val.length + (Charged i out.1).length ∧
+      out.2.next_slot.val ≤ c.next_slot.val + (Charged i out.1).length ∧
       ∀ g ∈ Charged i out.1, 0 < g ∧ g ≤ out.2.issued.val := by
   cases i with
   | invalidate =>
     subst out
-    exact ⟨state.cleared,Clear.progress state,Nat.zero_le _,by simp [Charged]⟩
+    exact ⟨state.cleared,Clear.progress state,Nat.zero_le _,by simp [Charged,Cleared],by simp [Charged]⟩
   | dispatch as p =>
     obtain ⟨r,law,rfl⟩ := h
     obtain ⟨well,epoch,same⟩ := Dispatches.preserves law state
-    exact ⟨well,epoch,by simp [tag,Charged,same],by simp [tag,Charged]⟩
+    have sameSlot : r.2.next_slot = c.next_slot := by
+      rcases law.effects with ⟨_,rfl⟩ | ⟨_,g,_,_,rfl,_⟩ <;> cases h : c.retention <;> simp [IssuedState,h]
+    exact ⟨well,epoch,by simp [tag,Charged,same],by simp [tag,Charged,sameSlot],by simp [tag,Charged]⟩
   | root =>
     obtain ⟨r,law,rfl⟩ := h
     obtain ⟨well,epoch,same⟩ := Dispatches.preserves law state
-    exact ⟨well,epoch,by simp [tag,Charged,same],by simp [tag,Charged]⟩
+    have sameSlot : r.2.next_slot = c.next_slot := by
+      rcases law.effects with ⟨_,rfl⟩ | ⟨_,g,_,_,rfl,_⟩ <;> cases h : c.retention <;> simp [IssuedState,h]
+    exact ⟨well,epoch,by simp [tag,Charged,same],by simp [tag,Charged,sameSlot],by simp [tag,Charged]⟩
   | signIn s =>
     obtain ⟨r,law,rfl⟩ := h
     obtain ⟨well,epoch⟩ := SignsIn.preserves law state
-    refine ⟨well,epoch,?_,by simp [tag,Charged]⟩
-    rcases law with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> simp [tag,Charged,Cleared]
+    refine ⟨well,epoch,?_,?_,by simp [tag,Charged]⟩
+    · rcases law with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> simp [tag,Charged,Cleared]
+    · rcases law with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> simp [tag,Charged,Cleared]
   | refresh cat etag =>
     obtain ⟨r,law,rfl⟩ := h
     obtain ⟨well,epoch⟩ := Refreshes.preserves law state
-    refine ⟨well,epoch,?_,by simp [tag,Charged]⟩
-    rcases law with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ <;> simp [tag,Charged,Cleared]
+    refine ⟨well,epoch,?_,?_,by simp [tag,Charged]⟩
+    · rcases law with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ <;> simp [tag,Charged,Cleared]
+    · rcases law with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ <;> simp [tag,Charged,Cleared]
   | receive t r now =>
     obtain ⟨⟨receipt,next⟩,law,rfl⟩ := h
-    obtain ⟨well,epoch,_⟩ := Delivers.preserves law state
-    obtain ⟨size,charged⟩ := DeliveryEffect.charged (Delivers.effect law)
-    exact ⟨well,epoch,size,charged⟩
+    obtain ⟨well,epoch,_,_⟩ := Delivers.preserves law state
+    obtain ⟨size,slotSize,charged⟩ := DeliveryEffect.charged (Delivers.effect law)
+    exact ⟨well,epoch,size,slotSize,charged⟩
   | malformed t =>
     obtain ⟨r,law,rfl⟩ := h
     obtain ⟨well,epoch,_,size⟩ := ReceivesMalformed.preserves law state
-    exact ⟨well,epoch,by simpa [tag,Charged] using size,by simp [tag,Charged]⟩
+    have sameSlot : r.2.next_slot = c.next_slot := by
+      rcases law with ⟨_,rfl⟩ | ⟨_,rfl⟩
+      · cases mode : c.retention <;> simp [Refusal,DeliveryBase,mode]
+      · rfl
+    exact ⟨well,epoch,by simpa [tag,Charged] using size,by simp [tag,Charged,sameSlot],by simp [tag,Charged]⟩
+  | evictExpired now =>
+    obtain ⟨r,law,rfl⟩ := h
+    obtain ⟨well,epoch,size⟩ := EvictsExpired.preserves law state
+    have sameSlot : r.2.next_slot = c.next_slot := by rw [law.2]
+    exact ⟨well,epoch,by simpa [tag,Charged] using size,by simp [tag,Charged,sameSlot],by simp [tag,Charged]⟩
+  | retainSlots maxSlots =>
+    obtain ⟨r,law,rfl⟩ := h
+    obtain ⟨well,epoch,size⟩ := RetainsSlots.preserves law state
+    have sameSlot : r.2.next_slot = c.next_slot := by rw [law.2]
+    exact ⟨well,epoch,by simpa [tag,Charged] using size,by simp [tag,Charged,sameSlot],by simp [tag,Charged]⟩
 
 theorem Charged.sublist (i : Input) (out : Output) : List.Sublist (Charged i out) (Deliveries i) := by
   cases i <;> cases out <;> try first | exact .slnil | exact .cons _ .slnil
@@ -200,21 +259,22 @@ theorem trace {c : client.Client} (state : WellState c) {used : List Nat} (accou
       | _ => trivial
     obtain ⟨o,_,run,rfl,spec⟩ := step_exact c i room
     have step := (spec o).mpr rfl
-    obtain ⟨valid,epoch,bound,charges⟩ := step.preserves state
+    obtain ⟨valid,epoch,bound,slotBound,charges⟩ := step.preserves state
     let nextUsed := used ++ Charged i o.1
     have sub : List.Sublist (nextUsed ++ Generations rest) (used ++ Generations (i::rest)) := by
       simpa only [nextUsed,Generations,List.flatMap_cons,List.append_assoc] using
         (List.Sublist.refl used).append ((Charged.sublist i o.1).append (List.Sublist.refl (Generations rest)))
     have future := linear.sublist sub
     have nextAccounting : Accounted o.2 nextUsed := by
-      refine ⟨(List.nodup_append.mp future).1,?_,?_⟩
-      case refine_2 =>
-        simp only [nextUsed,List.length_append]
+      refine ⟨(List.nodup_append.mp future).1,?_,?_,?_⟩
+      · intro g mem
+        rcases List.mem_append.mp mem with prior | new
+        · exact ⟨(accounting.issued g prior).1,Nat.le_trans (accounting.issued g prior).2 epoch.issued⟩
+        · exact charges g new
+      · simp only [nextUsed,List.length_append]
         exact Nat.le_trans bound (Nat.add_le_add_right accounting.frames _)
-      intro g mem
-      rcases List.mem_append.mp mem with prior | new
-      · exact ⟨(accounting.issued g prior).1,Nat.le_trans (accounting.issued g prior).2 epoch.issued⟩
-      · exact charges g new
+      · simp only [nextUsed,List.length_append]
+        exact Nat.le_trans slotBound (Nat.add_le_add_right accounting.slots _)
     obtain ⟨outputs,last,actual,well,exactly⟩ := ih valid nextAccounting (fun i m => arrived i (List.mem_cons_of_mem _ m)) future
     refine ⟨o::outputs,last,.cons run actual,well,fun os q => ?_⟩
     constructor
@@ -254,13 +314,13 @@ theorem client_history (cat : descriptor.Catalog) (session : Str) (retention : c
   cases initial with
   | Err e => trivial
   | Ok c =>
-    have empty : c.history.val = [] := by
+    have empty : c.history.val = [] ∧ c.next_slot.val = 0 := by
       rcases init with ⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨_,eq⟩⟩
       · cases bad
       · cases bad
-      · cases eq; rfl
+      · cases eq; exact ⟨rfl,rfl⟩
     exact trace init.well
-      (show Accounted c [] from ⟨by simp,by simp,by simp [empty]⟩) inputs arrived (by simpa using linear)
+      (show Accounted c [] from ⟨by simp,by simp,by simp [empty.1],by simp [empty.2]⟩) inputs arrived (by simpa using linear)
 
 theorem epoch_progress {c inputs outputs last}
     (trace : Trace Law c inputs outputs last) (state : WellState c) :
@@ -268,7 +328,7 @@ theorem epoch_progress {c inputs outputs last}
   induction trace with
   | nil => exact .refl _
   | cons first _ ih =>
-    obtain ⟨next,epoch,_⟩ := first.preserves state
+    obtain ⟨next,epoch,_,_⟩ := first.preserves state
     exact epoch.trans (ih next)
 
 theorem no_resurrection {c inputs outputs last} {ticket : client.Ticket}

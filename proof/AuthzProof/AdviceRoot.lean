@@ -180,7 +180,7 @@ theorem Distinct.append {h P Q out} {items : Vec domain.Region} (clean : Clean h
 /-! ## The snapshots, newest first -/
 
 /-- The snapshot `t` was still heard from after the last word of `s`. -/
-def Later (h : List client.Frame) (t' t : Std.Usize) : Prop :=
+def Later (h : List client.Frame) (t' t : Std.U64) : Prop :=
   ∃ before fr after, h = before ++ fr :: after ∧ fr.slot = t' ∧ ∀ g ∈ fr :: after, g.slot ≠ t
 
 theorem Later.irrefl {h t} : ¬ Later h t t := fun ⟨_, _, _, _, e, all⟩ => all _ List.mem_cons_self e
@@ -193,21 +193,21 @@ theorem Later.asymm {h t t'} (a : Later h t' t) (b : Later h t t') : False := by
   · exact all' f (by rw [eq]; simp) tf
 
 /-- The distinct slots held, each ahead of those heard from less recently. -/
-structure Recent (h : List client.Frame) (out : List Std.Usize) : Prop where
+structure Recent (h : List client.Frame) (out : List Std.U64) : Prop where
   are : ∀ t, t ∈ out ↔ ∃ fr ∈ h, fr.slot = t
   order : out.Pairwise (Later h)
 
-theorem slot_seen (ts : Slice Std.Usize) (t : Std.Usize) : Tests (client.slot_seen ts t (⟨0, by decide⟩ : Std.Usize)) (t ∈ ts.val) := by
+theorem slot_seen (ts : Slice Std.U64) (t : Std.U64) : Tests (client.slot_seen ts t (⟨0, by decide⟩ : Std.Usize)) (t ∈ ts.val) := by
   refine (index_any ts (client.slot_seen_loop.body ts t) (fun x => x = t) (fun i h => by simp only [client.slot_seen_loop.body, h, ↓reduceIte])
     fun i x h _ at_ => ⟨decide (x = t), by simp, by simp only [client.slot_seen_loop.body, h, ↓reduceIte, at_, bind_ok]; by_cases e : x = t <;> simp [e]⟩).same (by simp)
 
 theorem collect_slots (h : Slice client.Frame) (room : Holdable h.val) :
-    ∃ out, client.collect_slots_back h (Vec.new Std.Usize) (Slice.len h) = .ok out ∧ Recent h.val out.val ∧ out.val.length ≤ h.val.length := by
+    ∃ out, client.collect_slots_back h (Vec.new Std.U64) (Slice.len h) = .ok out ∧ Recent h.val out.val ∧ out.val.length ≤ h.val.length := by
   unfold client.collect_slots_back client.collect_slots_back_loop
-  refine total (loop_total (body := fun s : Vec Std.Usize × Std.Usize => client.collect_slots_back_loop.body h s.1 s.2)
+  refine total (loop_total (body := fun s : Vec Std.U64 × Std.Usize => client.collect_slots_back_loop.body h s.1 s.2)
     (fun s => s.2.val ≤ h.val.length ∧ (∀ t, t ∈ s.1.val ↔ ∃ fr ∈ h.val.drop s.2.val, fr.slot = t) ∧ s.1.val.Pairwise (Later h.val) ∧
       s.1.val.length + s.2.val ≤ h.val.length) (fun s => s.2.val)
-    (fun out => Recent h.val out.val ∧ out.val.length ≤ h.val.length) ?_ (Vec.new Std.Usize, Slice.len h) ⟨by simp, by simp [Vec.new], by simp [Vec.new], by simp [Vec.new]⟩
+    (fun out => Recent h.val out.val ∧ out.val.length ≤ h.val.length) ?_ (Vec.new Std.U64, Slice.len h) ⟨by simp, by simp [Vec.new], by simp [Vec.new], by simp [Vec.new]⟩
     (by change (Slice.len h).val < UScalarTy.Usize.size - (Slice.len h).val; rw [Slice.len_val]; omega)) trivial
   rintro ⟨out, i⟩ ⟨le, are, order, size⟩
   dsimp only at le are order size
@@ -261,7 +261,7 @@ theorem collect_slots (h : Slice client.Frame) (room : Holdable h.val) :
       · exact fresh ((are _).mpr ⟨g, by rw [eq]; exact List.mem_append_right _ mg, bad⟩)
 
 /-- An earlier place in the list is exactly a snapshot heard from later. -/
-theorem Recent.ahead {h out} (r : Recent h out) {i : Nat} {t t' : Std.Usize} (at_ : out[i]? = some t) :
+theorem Recent.ahead {h out} (r : Recent h out) {i : Nat} {t t' : Std.U64} (at_ : out[i]? = some t) :
     (∃ j, j < i ∧ out[j]? = some t') ↔ Later h t' t := by
   obtain ⟨li, ei⟩ := List.getElem?_eq_some_iff.mp at_
   constructor
@@ -299,7 +299,7 @@ decreasing_by
 
 /-- A newer snapshot has a context that could speak for the claim: its anchor is where the key binds, and
     shares a legal target of the key with the claim's region. -/
-def Overtaken (h : List client.Frame) (t : Std.Usize) (ps : List domain.Pattern) (k : client.Claim) : Prop :=
+def Overtaken (h : List client.Frame) (t : Std.U64) (ps : List domain.Pattern) (k : client.Claim) : Prop :=
   ∃ t', Later h t' t ∧ ∃ fr ∈ h, fr.slot = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps, Reaches p c.anchor) ∧
     Within ps k.region.scope k.region.holes.val c.anchor
 
@@ -352,12 +352,12 @@ theorem newer_context {h : Slice client.Frame} (clean : Clean h.val) {t} {latest
       have eq : c'.anchor = c.anchor := (nameEqualityTrue (canon (List.mem_of_getElem? e) (List.mem_of_getElem? e')) (canon mf mc)).mp (by rw [nameEquality, same]; simp)
       exact ⟨(⟨a, by omega⟩, ⟨b, by omega⟩), (found _ _).mpr new, fr', c', e, e', by rw [eq]; exact reach, by rw [eq]; exact within⟩
 
-theorem superseded {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Std.Usize} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
+theorem superseded {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Std.U64} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
     (ps : Slice domain.Pattern) (k : client.Claim) (neat : Neat k.region) :
     Tests (client.root_claim_superseded h ts n ps k) (Overtaken h.val t ps.val k) := by
   have ln := (List.getElem?_eq_some_iff.mp at_).1
   have fits := ts.bound
-  let P (t' : Std.Usize) : Prop := ∃ fr ∈ h.val, fr.slot = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps.val, Reaches p c.anchor) ∧
+  let P (t' : Std.U64) : Prop := ∃ fr ∈ h.val, fr.slot = t' ∧ ∃ c ∈ fr.contexts.val, (∃ p ∈ ps.val, Reaches p c.anchor) ∧
     Within ps.val k.region.scope k.region.holes.val c.anchor
   suffices Tests (client.root_claim_superseded h ts n ps k) (∃ j t', j < n.val ∧ ts.val[j]? = some t' ∧ P t') from
     this.same ⟨fun ⟨j, t', lt, e, p⟩ => ⟨t', (recent.ahead at_).mp ⟨j, lt, e⟩, p⟩,
@@ -391,11 +391,11 @@ theorem superseded {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice St
 
 /-- A claim the root listing shows: an ALLOW with a legal target, that no DENY of its snapshot contradicts
     and no newer snapshot may have replaced. -/
-def Shown (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (t : Std.Usize) (k : client.Claim) : Prop :=
+def Shown (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (t : Std.U64) (k : client.Claim) : Prop :=
   k.kind = .Allow ∧ (∃ p ∈ ps, Region.Intersects k.region p) ∧
     (¬ ∃ l, Says (fun _ => True) h t .Any key l ∧ l.kind = .Deny ∧ Meet ps k.region l.region) ∧ ¬ Overtaken h t ps k
 
-theorem claim_selected {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Std.Usize} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
+theorem claim_selected {h : Slice client.Frame} (clean : Clean h.val) {ts : Slice Std.U64} (recent : Recent h.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t)
     {key} (ps : Slice domain.Pattern) {all : Slice client.Claim} (are : ∀ k, k ∈ all.val ↔ Says (fun _ => True) h.val t .Any key k) (k : client.Claim) (neat : Neat k.region) :
     Tests (client.slot_claim_selected h ts n ps all k) (Shown h.val key ps.val t k) := by
   obtain ⟨a, ra, la⟩ := kind_is k.kind .Allow
@@ -422,7 +422,7 @@ def Proved (h : List client.Frame) (key : Str) (ps : List domain.Pattern) (now :
   ∃ t k, Says (Live now maximum) h t .Any key k ∧ Shown h key ps t k ∧ k.region = r
 
 theorem slot_regions (s : client.Advice) (clean : Clean s.history.val) (key : Str) (ps : Slice domain.Pattern) (now : freshness.Timestamp)
-    {ts : Slice Std.Usize} (recent : Recent s.history.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t) :
+    {ts : Slice Std.U64} (recent : Recent s.history.val ts.val) (n : Std.Usize) {t} (at_ : ts.val[n.val]? = some t) :
     ∃ out, client.Advice.slot_root_regions s key ps now ts n = .ok out ∧
       Distinct s.history.val (fun r => ∃ k, Says (Live now s.maximum) s.history.val t .Any key k ∧ Shown s.history.val key ps.val t k ∧ k.region = r) out := by
   have here : Slice.index_usize ts n = .ok t := by

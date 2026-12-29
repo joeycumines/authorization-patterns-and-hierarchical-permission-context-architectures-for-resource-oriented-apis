@@ -28,7 +28,7 @@ theorem clone_optional_text (value : Option Str) :
   core.option.Option.clone_eq_self_iff.mpr (fun a _ => textClone a)
 
 def InitialState (cat : descriptor.Catalog) (session : Str) (retention : client.Retention) : client.Client :=
-  ⟨cat,session,retention,⟨0,by decide⟩,⟨0,by decide⟩,none,none,none,Vec.new _⟩
+  ⟨cat,session,retention,⟨0,by decide⟩,⟨0,by decide⟩,⟨0,by decide⟩,none,none,none,Vec.new _⟩
 
 def Initializes (cat : descriptor.Catalog) (session : Str) (retention : client.Retention) : InitReply → Prop :=
   Pick (cat.service = none) (· = .Err .NoService)

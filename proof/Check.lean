@@ -81,6 +81,7 @@ import all AuthzProof.CatalogRegisterMethodsKeys
 import all AuthzProof.Ceiling
 import all AuthzProof.Client
 import all AuthzProof.ClientHistory
+import all AuthzProof.ClientEra
 import all AuthzProof.ClientLaws
 import all AuthzProof.ClientReceive
 import all AuthzProof.ClientReceiveCollision

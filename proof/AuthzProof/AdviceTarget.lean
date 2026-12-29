@@ -78,7 +78,7 @@ def PointVerdict (A L : client.Claim → Prop) (n : name.Name) : client.Verdict 
   Pick (Has A .Allow n ∧ Has A .Deny n) (· = .Unloaded) <| Pick (Has L .Allow n) (· = .Allow) <|
     Pick (Has L .Deny n) (· = .DenyPolicy) <| Pick (Has L .Conditional n) (· = .Conditional) (· = .Unloaded)
 
-abbrev Finding := client.Verdict × Option Std.Usize
+abbrev Finding := client.Verdict × Option Std.U64
 
 /-- §4.4 for a concrete name: outside the key's names, or where no snapshot speaks, nothing is loaded. -/
 def PointFinding (cat : descriptor.Catalog) (h : List client.Frame) (key : Str) (n : name.Name) (now : freshness.Timestamp)

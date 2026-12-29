@@ -72,7 +72,7 @@ theorem frame_has_anchor (fr : client.Frame) (f : client.AnchorFilter) : Tests (
   simp only [client.frame_has_anchor_loop.body, h, ↓reduceIte, alloc.vec.Vec.index_usize_eq, Vec.deref_eq, at_, bind_ok, run]
 
 /-- The slot of the newest accepted reply that speaks about the place. -/
-def Winner (h : List client.Frame) (f : client.AnchorFilter) : Option Std.Usize → Prop
+def Winner (h : List client.Frame) (f : client.AnchorFilter) : Option Std.U64 → Prop
   | some t => ∃ fr, Scan.First (Speaks f) h.reverse fr ∧ fr.slot = t
   | none => ∀ fr ∈ h, ¬ Speaks f fr
 
@@ -126,7 +126,7 @@ theorem winning_slot (s : client.Advice) (f : client.AnchorFilter) (room : Holda
 /-! ## The newest context at each anchor -/
 
 /-- The context at this position belongs to the snapshot, speaks about the place, and is anchored at `p`. -/
-def Sits (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (q : Nat × Nat) (p : Str) : Prop :=
+def Sits (h : List client.Frame) (t : Std.U64) (f : client.AnchorFilter) (q : Nat × Nat) (p : Str) : Prop :=
   ∃ fr c, h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some c ∧ fr.slot = t ∧ Near f c.anchor ∧ c.anchor.path = p
 
 theorem Sits.same {h t f q p p'} (a : Sits h t f q p) (b : Sits h t f q p') : p = p' := by
@@ -139,7 +139,7 @@ def Ahead (q r : Nat × Nat) : Prop := r.1 < q.1 ∨ (r.1 = q.1 ∧ q.2 < r.2)
 theorem Ahead.asymm {q r} (a : Ahead q r) (b : Ahead r q) : False := by unfold Ahead at a b; omega
 
 /-- What the search holds once it has looked at the positions `S`. -/
-structure Gathered (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (S : Nat × Nat → Prop)
+structure Gathered (h : List client.Frame) (t : Std.U64) (f : client.AnchorFilter) (S : Nat × Nat → Prop)
     (anchors : List name.Name) (out : List (Std.Usize × Std.Usize)) : Prop where
   names : ∀ p, p ∈ anchors.map (·.path) ↔ ∃ q, S q ∧ Sits h t f q p
   kept : ∀ a b : Std.Usize, (a, b) ∈ out ↔ S (a.val, b.val) ∧ ∃ p, Sits h t f (a.val, b.val) p ∧
@@ -304,10 +304,10 @@ theorem add_latest {h : List client.Frame} {t f S} {as : Vec name.Name} {out : V
     have := (List.getElem?_eq_some_iff.mp b).1; omega
 
 /-- The newest context the snapshot holds at one anchor near the place. -/
-def Newest (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (q : Nat × Nat) : Prop :=
+def Newest (h : List client.Frame) (t : Std.U64) (f : client.AnchorFilter) (q : Nat × Nat) : Prop :=
   ∃ p, Sits h t f q p ∧ ∀ r, Sits h t f r p → r = q ∨ Ahead q r
 
-theorem latest_contexts (h : Slice client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (room : Holdable h.val)
+theorem latest_contexts (h : Slice client.Frame) (t : Std.U64) (f : client.AnchorFilter) (room : Holdable h.val)
     (many : (Contexts h.val).length + 1 < UScalarTy.Usize.size) :
     ∃ out, client.latest_contexts h t f = .ok out ∧ (out.val.length ≤ (Contexts h.val).length ∧ out.val.Nodup) ∧
       ∀ a b : Std.Usize, (a, b) ∈ out.val ↔ Newest h.val t f (a.val, b.val) := by
@@ -363,7 +363,7 @@ def Live (now : freshness.Timestamp) (maximum : context.Profile) (fr : client.Fr
   Freshness.EarlierInstant now fr.stamp.expires ∧ (maximum = .GrantShaped → fr.profile = .GrantShaped)
 
 /-- A claim about the key, made by one of the snapshot's newest contexts near the place, in a reply with `P`. -/
-def Says (P : client.Frame → Prop) (h : List client.Frame) (t : Std.Usize) (f : client.AnchorFilter) (key : Str) (k : client.Claim) : Prop :=
+def Says (P : client.Frame → Prop) (h : List client.Frame) (t : Std.U64) (f : client.AnchorFilter) (key : Str) (k : client.Claim) : Prop :=
   ∃ q fr c, Newest h t f q ∧ h[q.1]? = some fr ∧ fr.contexts.val[q.2]? = some c ∧ P fr ∧ k ∈ c.claims.val ∧ k.key = key
 
 theorem claimClone (k : client.Claim) : client.Claim.Insts.CoreCloneClone.clone k = .ok k := by

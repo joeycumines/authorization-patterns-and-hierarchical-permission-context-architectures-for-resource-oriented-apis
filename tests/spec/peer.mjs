@@ -513,6 +513,28 @@ const CALLS = {
     return heard.reason === 'SUPERSEDED' ? con('Ignored') : con('Cleared', con('Malformed'));
   },
   'client::Client::invalidate': ([at]) => { const one = live(at); one.state = dropped(one); return con('unit'); },
+  'client::Client::evict_expired': ([at, when]) => {
+    const one = live(at), [now] = clock(when);
+    if (one.many) {
+      const { evicted, state } = M.evictExpiredSnapshots(one.state, { domains: one.known.model.domains, now });
+      one.state = state;
+      return BigInt(evicted);
+    }
+    if (!one.state.active || M.acceptExpireTime(one.state.active.expireTime, now)) return 0n;
+    one.state = { ...one.state, active: null };
+    return 1n;
+  },
+  'client::Client::retain_slots': ([at, maxSlots]) => {
+    const one = live(at), limit = Number(maxSlots);
+    if (one.many) {
+      const { evicted, state } = M.retainSnapshotSlots(one.state, limit, { domains: one.known.model.domains });
+      one.state = state;
+      return BigInt(evicted);
+    }
+    if (!one.state.active || limit > 0) return 0n;
+    one.state = { ...one.state, active: null };
+    return 1n;
+  },
   'client::Client::sign_in': ([at, session]) => {
     const one = live(at);
     if (!session.length) return err(con('EmptySession'));

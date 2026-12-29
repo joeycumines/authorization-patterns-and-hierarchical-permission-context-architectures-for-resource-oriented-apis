@@ -192,6 +192,7 @@ const CLIENT: Transitions = Transitions {
         concat!("offer/{Atomic,Partial}/{", verdicts!(), "}"),
         "offer/Err/{Unimplemented,Ceiling,Effect}",
         "wait/{same,fewer}",
+        "{evict_expired,retain_slots}/{none,some}",
     ],
     never: &[
         (

@@ -31,7 +31,7 @@ def KeyList (cat : descriptor.Catalog) (h : List client.Frame) (now : freshness.
 def At (target : name.Name) : client.AnchorFilter := if target.segments.val = [] then .Any else .Target (.Concrete target)
 
 /-- One of the snapshot's newest contexts near the name came in a reply still live. -/
-def Current (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (f : client.AnchorFilter) (t : Std.Usize) : Prop :=
+def Current (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (f : client.AnchorFilter) (t : Std.U64) : Prop :=
   ∃ q fr, Newest h t f q ∧ h[q.1]? = some fr ∧ Live now maximum fr
 
 /-- §4.4: no answer where the name is no resource, no snapshot speaks, or nothing live is left to say no with. -/

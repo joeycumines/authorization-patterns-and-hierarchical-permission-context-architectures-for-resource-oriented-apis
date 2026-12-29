@@ -46,6 +46,8 @@ theorem step_catalog {c i out} (h : ClientHistory.Law c i out) :
     unfold Refusal; cases c.retention <;> rfl
   cases i with
   | invalidate => subst h; exact .inl rfl
+  | evictExpired now => obtain ⟨r, law, rfl⟩ := h; exact .inl (by simp [tag, law.2])
+  | retainSlots maxSlots => obtain ⟨r, law, rfl⟩ := h; exact .inl (by simp [tag, law.2])
   | dispatch anchors p =>
     obtain ⟨r, law, rfl⟩ := h
     rcases law.effects with ⟨_, rfl⟩ | ⟨_, g, _, _, rfl, _⟩ <;> exact .inl rfl
@@ -74,7 +76,10 @@ theorem step_catalog {c i out} (h : ClientHistory.Law c i out) :
     rcases law with ⟨_, rfl⟩ | ⟨_, contexts, discarded, _, _, law⟩
     · exact .inl ((refused _ _).trans (base_history c).2)
     have added {b : client.Client} (installs : Installs b r contexts discarded d) : d.2.catalog = b.catalog := by
-      obtain ⟨_, history, _, _, rfl⟩ := installs; rfl
+      obtain ⟨_, _, _, _, body⟩ := installs
+      by_cases e : contexts.val = []
+      · rw [ite_eq_left e] at body; subst d; rfl
+      · rw [ite_eq_right e] at body; obtain ⟨_, _, rfl⟩ := body; rfl
     rcases law with ⟨_, rfl⟩ | ⟨_, ⟨_, law⟩ | ⟨_, law⟩⟩
     · exact .inl (base_history c).2
     · exact .inl ((added law).trans (base_history c).2)
@@ -91,15 +96,19 @@ theorem catalog_kept {P : descriptor.Catalog → Prop} {c inputs outputs last} (
     · rw [same]; exact first
     · rw [same]; exact later cat etag List.mem_cons_self
 
-/-- Every frame held came with a reply among these inputs, read with descriptors the client held then. -/
+/-- Every frame held came with a reply among these inputs (possibly compacted),
+    read with descriptors the client held then. -/
 theorem held_by {Q : descriptor.Catalog → Prop} {P : client.Frame → Prop} {c inputs outputs last} (trace : Trace ClientHistory.Law c inputs outputs last)
+    (compact : ∀ fr fr', P fr → CompactsFrame fr fr' → P fr')
     (first : ∀ fr ∈ c.history.val, P fr) (starts : Q c.catalog) (refreshed : ∀ cat etag, .refresh cat etag ∈ inputs → Q cat)
     (later : ∀ i ∈ inputs, ∀ cat fr, Q cat → Brings cat i fr → P fr) : ∀ fr ∈ last.history.val, P fr := by
   induction trace with
   | nil => exact first
   | cons step _ ih =>
-    refine ih (fun fr m => ?_) ?_ (fun cat etag m => refreshed cat etag (List.mem_cons_of_mem _ m)) fun i m => later i (List.mem_cons_of_mem _ m)
-    · exact (step_frames step fr m).elim (first fr) (later _ List.mem_cons_self _ fr starts)
+    refine ih (fun fr' m => ?_) ?_ (fun cat etag m => refreshed cat etag (List.mem_cons_of_mem _ m)) fun i m => later i (List.mem_cons_of_mem _ m)
+    · rcases step_frames step fr' m with ⟨orig, om, cmp⟩ | brought
+      · exact compact orig fr' (first orig om) cmp
+      · exact later _ List.mem_cons_self _ fr' starts brought
     · rcases step_catalog step with same | ⟨cat, etag, rfl, same⟩
       · rw [same]; exact starts
       · rw [same]; exact refreshed cat etag List.mem_cons_self
@@ -139,7 +148,7 @@ theorem delivered_from {world : World} (cat : descriptor.Catalog) (session : Str
       Initializes cat session retention initial ∧
       ∀ start, initial = .Ok start → ∃ outputs last, Trace (Executes call) start inputs outputs last ∧ Trace Law start inputs outputs last ∧ Informed world last ∧
         ∀ Q : descriptor.Catalog → Prop, Q cat → (∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) → Q last.catalog ∧
-          ∀ fr ∈ last.history.val, ∃ t e wire now r c, .bytes t e wire now ∈ events ∧ e.read wire = .ok (.Ok r) ∧ Q c ∧ Leaves c r fr := by
+          ∀ fr ∈ last.history.val, ∃ t e wire now r c, .bytes t e wire now ∈ events ∧ e.read wire = .ok (.Ok r) ∧ Q c ∧ FromReply c r fr := by
   obtain ⟨inputs, initial, read, run, init, rest⟩ := wire_history cat session retention events faithful.once
   refine ⟨inputs, initial, read, run, init, ?_⟩
   rintro start rfl
@@ -174,16 +183,18 @@ theorem delivered_from {world : World} (cat : descriptor.Catalog) (session : Str
   have kept (Q : descriptor.Catalog → Prop) (first : Q cat) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) : Q last.catalog :=
     catalog_kept (P := Q) law (cat0 ▸ first) (given Q later)
   have origins (Q : descriptor.Catalog → Prop) (first : Q cat) (later : ∀ c etag own, .local (.refresh c etag) own ∈ events → Q c) :
-      ∀ fr ∈ last.history.val, ∃ t e wire now r c, .bytes t e wire now ∈ events ∧ e.read wire = .ok (.Ok r) ∧ Q c ∧ Leaves c r fr := by
-    refine held_by (Q := Q) law (by simp [empty]) (cat0 ▸ first) (given Q later) ?_
-    rintro i m c fr good ⟨t, r, now, rfl, leaves⟩
+      ∀ fr ∈ last.history.val, ∃ t e wire now r c, .bytes t e wire now ∈ events ∧ e.read wire = .ok (.Ok r) ∧ Q c ∧ FromReply c r fr := by
+    refine held_by (Q := Q) law (fun fr fr' ⟨t, e, wire, now, r, c, me, go, good, fromR⟩ cmp =>
+      ⟨t, e, wire, now, r, c, me, go, good, from_reply_compact fromR cmp⟩)
+      (by simp [empty]) (cat0 ▸ first) (given Q later) ?_
+    rintro i m c fr good ⟨t, r, now, rfl, fromR⟩
     obtain ⟨e, me, d⟩ := came _ m
     cases e with
     | «local» input own => cases d; exact (own t r now rfl).elim
     | bytes t' e wire now' =>
       obtain ⟨answer, go, eq⟩ := d
       cases answer <;> cases eq
-      exact ⟨_, e, wire, _, _, c, me, go, good, leaves⟩
+      exact ⟨_, e, wire, _, _, c, me, go, good, fromR⟩
   exact ⟨outputs, last, trace, law, ⟨kept _ faithful.catalog faithful.refreshed, fun held => history_clean law (Initializes.well init) empty arrived (by rw [← read.length_eq]; exact faithful.few) held,
     history_honest law empty sincere, one_caller final⟩, fun Q first later => ⟨kept Q first later, origins Q first later⟩⟩
 

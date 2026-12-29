@@ -242,9 +242,9 @@ pub enum Features {
 
 /// Evidence from a single delivery. Never store requested alias mappings.
 struct Frame {
-    // Index of the first delivery since the last token change. A reply
-    // without valid contexts can mark that boundary but proves nothing.
-    slot: usize,
+    // Monotonic era assigned at delivery. A reply without valid contexts
+    // advances the floor without storing a frame.
+    slot: u64,
     stamp: Stamp,
     profile: Profile,
     contexts: Vec<Projected>,
@@ -272,6 +272,7 @@ pub struct Client {
     retention: Retention,
     issued: u64,
     invalid_through: u64,
+    next_slot: u64,
     subject: Option<String>,
     floor: Option<String>,
     loaded_etag: Option<String>,
@@ -746,7 +747,7 @@ fn push_unique_region(regions: &mut Vec<Region>, candidate: &Region) {
 
 fn slot_claim_selected(
     history: &[Frame],
-    slots: &[usize],
+    slots: &[u64],
     t: usize,
     domain: &[Pattern],
     all: &[Claim],
@@ -1120,7 +1121,7 @@ fn anchor_matches_filter(anchor: &Name, filter: &AnchorFilter) -> bool {
     }
 }
 
-fn slot_seen(slots: &[usize], slot: usize, start: usize) -> bool {
+fn slot_seen(slots: &[u64], slot: u64, start: usize) -> bool {
     let mut t = start;
     while t < slots.len() {
         if slots[t] == slot {
@@ -1131,7 +1132,7 @@ fn slot_seen(slots: &[usize], slot: usize, start: usize) -> bool {
     false
 }
 
-fn collect_slots_back(history: &[Frame], slots: &mut Vec<usize>, start: usize) {
+fn collect_slots_back(history: &[Frame], slots: &mut Vec<u64>, start: usize) {
     let mut i = start;
     while i > 0 {
         i -= 1;
@@ -1165,7 +1166,7 @@ fn newer_context_intersects_claim(
 
 fn root_claim_superseded(
     history: &[Frame],
-    slots: &[usize],
+    slots: &[u64],
     newer_index: usize,
     domain: &[Pattern],
     claim: &Claim,
@@ -1205,10 +1206,7 @@ fn claim_denied_in(all: &[Claim], claim: &Claim, domain: &[Pattern], start: usiz
     false
 }
 
-fn combine_targets_immediate(
-    results: &[(Verdict, Option<usize>)],
-    start: usize,
-) -> Option<Verdict> {
+fn combine_targets_immediate(results: &[(Verdict, Option<u64>)], start: usize) -> Option<Verdict> {
     let mut i = start;
     while i < results.len() {
         match results[i].0 {
@@ -1223,9 +1221,9 @@ fn combine_targets_immediate(
 }
 
 fn combine_target_allowed(
-    results: &[(Verdict, Option<usize>)],
+    results: &[(Verdict, Option<u64>)],
     index: usize,
-    slot: &mut Option<usize>,
+    slot: &mut Option<u64>,
 ) -> bool {
     if results[index].0 != Verdict::Allow {
         return false;
@@ -1318,7 +1316,7 @@ fn maybe_add_latest(
 fn add_latest_from_frame(
     frame_index: usize,
     frame: &Frame,
-    slot: usize,
+    slot: u64,
     filter: &AnchorFilter,
     anchors: &mut Vec<Name>,
     out: &mut Vec<(usize, usize)>,
@@ -1334,7 +1332,7 @@ fn add_latest_from_frame(
     }
 }
 
-fn latest_contexts(history: &[Frame], slot: usize, filter: &AnchorFilter) -> Vec<(usize, usize)> {
+fn latest_contexts(history: &[Frame], slot: u64, filter: &AnchorFilter) -> Vec<(usize, usize)> {
     let mut anchors: Vec<Name> = Vec::new();
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut i = history.len();
@@ -1428,6 +1426,7 @@ impl Client {
             retention,
             issued: 0,
             invalid_through: 0,
+            next_slot: 0,
             subject: None,
             floor: None,
             loaded_etag: None,
@@ -1554,6 +1553,58 @@ impl Client {
     pub fn invalidate(&mut self) {
         self.invalid_through = self.issued;
         self.history = Vec::new();
+    }
+
+    /// Drop the oldest whole snapshot slots whose frames have all expired at
+    /// `now`, stopping at the first slot with a live frame. Retains the floor,
+    /// subject, descriptor ETag, dispatch counter and monotonic slot counter
+    /// so an expired revocation or newer slot cannot revive older evidence.
+    /// Returns the number of frames removed.
+    pub fn evict_expired(&mut self, now: Timestamp) -> usize {
+        let count = expired_prefix(&self.history, now);
+        self.drop_prefix(count)
+    }
+
+    /// Drop the oldest whole snapshot slots until at most `max_slots` distinct
+    /// slots remain. Passing `0` clears cached frames without cancelling
+    /// in-flight fetches. Retains the floor, subject, descriptor ETag,
+    /// dispatch counter and monotonic slot counter. Returns the number of
+    /// frames removed.
+    pub fn retain_slots(&mut self, max_slots: usize) -> usize {
+        let count = retain_slots_prefix(&self.history, max_slots);
+        self.drop_prefix(count)
+    }
+
+    fn drop_prefix(&mut self, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        let total = self.history.len();
+        if count >= total {
+            self.history = Vec::new();
+            return total;
+        }
+        let keep = total - count;
+        let mut kept_rev: Vec<Frame> = Vec::new();
+        let mut i = 0;
+        while i < keep {
+            let Some(frame) = self.history.pop() else {
+                break;
+            };
+            kept_rev.push(frame);
+            i += 1;
+        }
+        let mut kept: Vec<Frame> = Vec::new();
+        let mut j = 0;
+        while j < keep {
+            let Some(frame) = kept_rev.pop() else {
+                break;
+            };
+            kept.push(frame);
+            j += 1;
+        }
+        self.history = kept;
+        count
     }
 
     /// Switch sign-in. Only descriptor tracking survives.
@@ -1705,17 +1756,26 @@ impl Client {
         self.install(response, contexts, discarded)
     }
 
-    // Only consecutive deliveries may share evidence. A token can recur
-    // after a revocation, so looking it up in older frames is unsound.
-    fn snapshot_slot(&self, token: &String) -> usize {
-        let end = self.history.len();
-        if end > 0 {
-            let last = &self.history[end - 1];
-            if last.stamp.token == *token {
-                return last.slot;
+    // Only consecutive deliveries with the same token may share a slot.
+    // Check the prior floor before overwriting it and require the last stored
+    // frame to belong to the active slot so empty replies still separate
+    // repeated tokens across an intervening era.
+    fn snapshot_slot(&mut self, token: &String) -> u64 {
+        if let Some(floor) = &self.floor
+            && *floor == *token
+            && self.next_slot > 0
+        {
+            let end = self.history.len();
+            if end > 0 {
+                let last = &self.history[end - 1];
+                if last.slot == self.next_slot - 1 && last.stamp.token == *token {
+                    return last.slot;
+                }
             }
         }
-        end
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
     }
 
     fn install(
@@ -1725,15 +1785,18 @@ impl Client {
         discarded: usize,
     ) -> Receipt {
         let stamp = &response.stamp;
+        let slot = self.snapshot_slot(&stamp.token);
         self.subject = Some(stamp.subject.clone());
         self.floor = Some(stamp.token.clone());
-        let slot = self.snapshot_slot(&stamp.token);
-        self.history.push(Frame {
-            slot,
-            stamp: stamp.clone(),
-            profile: response.profile,
-            contexts,
-        });
+        if !contexts.is_empty() {
+            compact_history(&mut self.history, slot, &contexts);
+            self.history.push(Frame {
+                slot,
+                stamp: stamp.clone(),
+                profile: response.profile,
+                contexts,
+            });
+        }
         let refresh = match &self.loaded_etag {
             None => {
                 self.loaded_etag = Some(stamp.descriptor_etag.clone());
@@ -1755,6 +1818,137 @@ impl Client {
             maximum: Profile::ScopedClaims,
         }
     }
+}
+
+fn context_superseded(
+    anchor: &Name,
+    same_slot: bool,
+    incoming: &[Projected],
+    start: usize,
+) -> bool {
+    let mut i = start;
+    while i < incoming.len() {
+        let candidate = &incoming[i].anchor;
+        if same_slot {
+            if *candidate == *anchor {
+                return true;
+            }
+        } else if candidate.covers(anchor) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn compact_contexts(
+    mut contexts: Vec<Projected>,
+    same_slot: bool,
+    incoming: &[Projected],
+) -> Vec<Projected> {
+    let total = contexts.len();
+    let mut kept_rev: Vec<Projected> = Vec::new();
+    let mut i = 0;
+    while i < total {
+        let Some(context) = contexts.pop() else {
+            break;
+        };
+        if !context_superseded(&context.anchor, same_slot, incoming, 0) {
+            kept_rev.push(context);
+        }
+        i += 1;
+    }
+    let kept_len = kept_rev.len();
+    let mut kept: Vec<Projected> = Vec::new();
+    let mut j = 0;
+    while j < kept_len {
+        let Some(context) = kept_rev.pop() else {
+            break;
+        };
+        kept.push(context);
+        j += 1;
+    }
+    kept
+}
+
+fn compact_history(history: &mut Vec<Frame>, slot: u64, incoming: &[Projected]) {
+    let total = history.len();
+    if total == 0 {
+        return;
+    }
+    let mut kept_rev: Vec<Frame> = Vec::new();
+    let mut i = 0;
+    while i < total {
+        let Some(frame) = history.pop() else {
+            break;
+        };
+        let same_slot = frame.slot == slot;
+        let contexts = compact_contexts(frame.contexts, same_slot, incoming);
+        if !contexts.is_empty() {
+            kept_rev.push(Frame {
+                slot: frame.slot,
+                stamp: frame.stamp,
+                profile: frame.profile,
+                contexts,
+            });
+        }
+        i += 1;
+    }
+    let kept_len = kept_rev.len();
+    let mut j = 0;
+    while j < kept_len {
+        let Some(frame) = kept_rev.pop() else {
+            break;
+        };
+        history.push(frame);
+        j += 1;
+    }
+}
+
+fn expired_prefix(history: &[Frame], now: Timestamp) -> usize {
+    if history.is_empty() || !history[0].stamp.expires.is_expired_at(now) {
+        return 0;
+    }
+    let mut slot_start = 0;
+    let mut i = 1;
+    while i < history.len() {
+        let next_start = if history[i].slot != history[i - 1].slot {
+            i
+        } else {
+            slot_start
+        };
+        if !history[i].stamp.expires.is_expired_at(now) {
+            return next_start;
+        }
+        slot_start = next_start;
+        i += 1;
+    }
+    history.len()
+}
+
+fn retain_slots_prefix(history: &[Frame], max_slots: usize) -> usize {
+    if max_slots == 0 {
+        return history.len();
+    }
+    let mut distinct = 0;
+    let mut last_slot: Option<u64> = None;
+    let mut i = history.len();
+    while i > 0 {
+        i -= 1;
+        let slot = history[i].slot;
+        let changed = match last_slot {
+            None => true,
+            Some(prev) => prev != slot,
+        };
+        if changed {
+            if distinct == max_slots {
+                return i + 1;
+            }
+            last_slot = Some(slot);
+            distinct += 1;
+        }
+    }
+    0
 }
 
 fn envelope(
@@ -1941,7 +2135,7 @@ impl Advice<'_> {
         self
     }
 
-    fn winning_slot(self, filter: &AnchorFilter) -> Option<usize> {
+    fn winning_slot(self, filter: &AnchorFilter) -> Option<u64> {
         let mut i = self.history.len();
         while i > 0 {
             i -= 1;
@@ -1958,7 +2152,7 @@ impl Advice<'_> {
         target: &Name,
         now: Timestamp,
         maximum: Profile,
-    ) -> (Verdict, Option<usize>) {
+    ) -> (Verdict, Option<u64>) {
         self.evaluate_target(key, &QueryTarget::Concrete(target.clone()), now, maximum)
     }
 
@@ -1968,7 +2162,7 @@ impl Advice<'_> {
         target: &QueryTarget,
         now: Timestamp,
         maximum: Profile,
-    ) -> (Verdict, Option<usize>) {
+    ) -> (Verdict, Option<u64>) {
         let domain = target_patterns(self.catalog, key);
         let candidates = match target {
             QueryTarget::Concrete(name) => {
@@ -2035,14 +2229,14 @@ impl Advice<'_> {
         out
     }
 
-    fn combine_targets(self, results: Vec<(Verdict, Option<usize>)>) -> Verdict {
+    fn combine_targets(self, results: Vec<(Verdict, Option<u64>)>) -> Verdict {
         if results.is_empty() {
             return Verdict::Defer;
         }
         if let Some(immediate) = combine_targets_immediate(&results, 0) {
             return immediate;
         }
-        let mut slot: Option<usize> = None;
+        let mut slot: Option<u64> = None;
         let mut unloaded = false;
         let mut mismatched = false;
         let mut conditional = false;
@@ -2087,7 +2281,7 @@ impl Advice<'_> {
         key: &String,
         ranges: &[Pattern],
         now: Timestamp,
-        results: &mut Vec<(Verdict, Option<usize>)>,
+        results: &mut Vec<(Verdict, Option<u64>)>,
     ) {
         for range in ranges {
             let target = QueryTarget::Wildcard(range.clone());
@@ -2110,7 +2304,7 @@ impl Advice<'_> {
         if ceiling_denies(checks, ceiling, 0) {
             return Verdict::DenyCeiling;
         }
-        let mut results: Vec<(Verdict, Option<usize>)> = Vec::new();
+        let mut results: Vec<(Verdict, Option<u64>)> = Vec::new();
         let mut i = 0;
         while i < checks.len() {
             let check = &checks[i];
@@ -2331,7 +2525,7 @@ impl Advice<'_> {
     }
 
     fn method_usable_at_scope(self, method: &Method, scope: &Name, now: Timestamp) -> bool {
-        let mut shared: Option<usize> = None;
+        let mut shared: Option<u64> = None;
         let mut checked = false;
         let mut i = 0;
         while i < method.requirements.len() {
@@ -2379,7 +2573,7 @@ impl Advice<'_> {
 
     fn key_root_regions(self, key: &String, domain: &[Pattern], now: Timestamp) -> Vec<Region> {
         let mut out: Vec<Region> = Vec::new();
-        let mut slots: Vec<usize> = Vec::new();
+        let mut slots: Vec<u64> = Vec::new();
         collect_slots_back(self.history, &mut slots, self.history.len());
         let mut t = 0;
         while t < slots.len() {
@@ -2395,7 +2589,7 @@ impl Advice<'_> {
         key: &String,
         domain: &[Pattern],
         now: Timestamp,
-        slots: &[usize],
+        slots: &[u64],
         t: usize,
     ) -> Vec<Region> {
         let mut out: Vec<Region> = Vec::new();
@@ -2494,7 +2688,7 @@ impl Advice<'_> {
         scope: &Name,
         domain: &[Pattern],
         now: Timestamp,
-    ) -> Option<usize> {
+    ) -> Option<u64> {
         let filter = AnchorFilter::Scope {
             scope: scope.clone(),
             domain: domain.to_vec(),
@@ -3488,5 +3682,138 @@ mod tests {
             z += 1;
         }
         assert!(!found);
+    }
+
+    #[test]
+    fn compaction_bounds_history_and_next_slot_stays_monotonic() {
+        let mut client = Client::new(catalog(), "s1", Retention::Multi).unwrap();
+        let team = name("companies/A/teams/B");
+        let other = name("companies/A/teams/B2");
+        let company = name("companies/A");
+        let mut i = 0;
+        while i < 100 {
+            let token = format!("tok-{i}");
+            let (_, ticket) = client
+                .dispatch(vec![team.clone()], Profile::GrantShaped)
+                .unwrap();
+            let resp = response(
+                stamp("alice", &token, "e1", 2_000),
+                Profile::GrantShaped,
+                vec![team_context(
+                    "companies/A/teams/B",
+                    Kind::Allow,
+                    "widgets.get",
+                )],
+            );
+            assert!(client.receive(ticket, &resp, now()).accepted());
+            i += 1;
+        }
+        assert_eq!(client.history.len(), 1);
+        assert_eq!(client.next_slot, 100);
+        assert_eq!(client.history[0].slot, 99);
+
+        // An empty reply advances floor without adding a frame, and a repeated token opens a new slot.
+        let (_, empty_ticket) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
+        let empty = response(
+            stamp("alice", "gap", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![],
+        );
+        assert!(client.receive(empty_ticket, &empty, now()).accepted());
+        assert_eq!(client.history.len(), 1);
+        assert_eq!(client.floor.as_deref(), Some("gap"));
+
+        let (_, repeated_ticket) = client
+            .dispatch(vec![other.clone()], Profile::GrantShaped)
+            .unwrap();
+        let repeated = response(
+            stamp("alice", "tok-99", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![team_context(
+                "companies/A/teams/B2",
+                Kind::Allow,
+                "widgets.get",
+            )],
+        );
+        assert!(client.receive(repeated_ticket, &repeated, now()).accepted());
+        assert_eq!(client.history.len(), 2);
+        assert_eq!(client.history[0].slot, 99);
+        assert_eq!(client.history[1].slot, 101);
+        assert_eq!(client.next_slot, 102);
+
+        // A covering anchor in a newer slot drops both older frames.
+        let (_, cov_ticket) = client
+            .dispatch(vec![company.clone()], Profile::GrantShaped)
+            .unwrap();
+        let covering = response(
+            stamp("alice", "cov", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![team_context("companies/A", Kind::Allow, "widgets.get")],
+        );
+        assert!(client.receive(cov_ticket, &covering, now()).accepted());
+        assert_eq!(client.history.len(), 1);
+        assert_eq!(client.history[0].slot, 102);
+        assert_eq!(client.next_slot, 103);
+
+        // Same-slot multi-anchor compaction drops shadowed contexts and emptied frames.
+        let (_, pair_ticket) = client
+            .dispatch(vec![team.clone(), other.clone()], Profile::GrantShaped)
+            .unwrap();
+        let pair = response(
+            stamp("alice", "pair", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![
+                team_context("companies/A/teams/B", Kind::Allow, "widgets.get"),
+                team_context("companies/A/teams/B2", Kind::Allow, "widgets.get"),
+            ],
+        );
+        assert!(client.receive(pair_ticket, &pair, now()).accepted());
+        assert_eq!(client.history.len(), 2);
+        let (_, refresh_b) = client
+            .dispatch(vec![team.clone()], Profile::GrantShaped)
+            .unwrap();
+        let r_b = response(
+            stamp("alice", "pair", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![team_context(
+                "companies/A/teams/B",
+                Kind::Allow,
+                "widgets.get",
+            )],
+        );
+        assert!(client.receive(refresh_b, &r_b, now()).accepted());
+        assert_eq!(client.history.len(), 3);
+        assert_eq!(client.history[1].contexts.len(), 1);
+        let (_, refresh_b2) = client
+            .dispatch(vec![other.clone()], Profile::GrantShaped)
+            .unwrap();
+        let r_b2 = response(
+            stamp("alice", "pair", "e1", 2_000),
+            Profile::GrantShaped,
+            vec![team_context(
+                "companies/A/teams/B2",
+                Kind::Allow,
+                "widgets.get",
+            )],
+        );
+        assert!(client.receive(refresh_b2, &r_b2, now()).accepted());
+        assert_eq!(client.history.len(), 3);
+        assert_eq!(client.history[1].slot, 103);
+        assert_eq!(client.history[2].slot, 103);
+        assert_eq!(client.next_slot, 104);
+
+        // Eviction preserves floor, subject, loaded_etag, issued, invalid_through, and next_slot.
+        let before_issued = client.issued;
+        let before_invalid = client.invalid_through;
+        assert_eq!(client.retain_slots(1), 1);
+        assert_eq!(client.history.len(), 2);
+        assert_eq!(client.next_slot, 104);
+        assert_eq!(client.floor.as_deref(), Some("pair"));
+        assert_eq!(client.subject_context(), Some("alice"));
+        assert_eq!(client.loaded_etag(), Some("e1"));
+        assert_eq!(client.issued, before_issued);
+        assert_eq!(client.invalid_through, before_invalid);
     }
 }

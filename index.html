@@ -3262,7 +3262,7 @@ combine(results, op_results = []):
             <li>If the reply's <code>snapshot_token</code> equals the client's current <code>snapshot_token</code>, merge its valid contexts into that snapshot. A newer context replaces the earlier one at the same anchor and retains its own <code>expire_time</code>; an unreadable cached expiry counts as expired while still superseding older answers.</li>
             <li>If the reply's <code>snapshot_token</code> differs from the client's current <code>snapshot_token</code>, accept it and advance the client's current token <em>only if</em> the <code>min_snapshot_token</code> sent with that request still equals the client's current token (or the client still holds no token when the reply arrives). Otherwise a newer reply already landed while this request was in flight, and this late reply is discarded.</li>
           </ul>
-          <p>Each accepted token change starts a new snapshot, even if the token appeared earlier. In <code>T1 &rarr; T2 &rarr; T1</code>, the two <code>T1</code> snapshots stay separate. An accepted reply with no valid contexts still updates the floor but supplies no evidence. A valid context with no claims does count: it supersedes earlier coverage at its anchor. If a short-lived grant in the last snapshot expires, an older grant cannot answer for that target.</p>
+          <p>Each accepted token change starts a new snapshot with a monotonic slot counter, even if the token appeared earlier. In <code>T1 &rarr; T2 &rarr; T1</code>, the two <code>T1</code> snapshots stay separate. An accepted reply with no valid contexts still advances the slot counter on token transitions and updates the floor without storing a frame; requiring the last stored frame to belong to the active slot keeps repeated tokens in separate slots even across consecutive empty replies. A valid context with no claims does count: it supersedes earlier coverage at its anchor. When a new frame is stored, earlier contexts superseded by it can be dropped: within the same slot, a newer context replaces an older context at the same anchor; from an older slot, a newer context replaces any older context whose anchor it covers. Frames whose contexts are all dropped are removed. To bound history across distinct anchors, a client may evict whole oldest snapshot slots once every frame in the slot has expired, or retain only the newest <em>N</em> whole slots, keeping the floor and monotonic slot counter intact. Do not split a slot (which could drop an expired conflict) and do not drop a newer expired slot while an older live slot remains (which could fall back to an older grant or denial). If a short-lived grant in the last snapshot expires, an older grant cannot answer for that target.</p>
           <p>The client accepts a later snapshot in a lower profile and uses only the claims it contains. If <code>descriptor_etag</code> differs from the ETag of the client's loaded descriptors (browser HTTP <code>ETag</code> or reflection client's last recorded value), the client continues to evaluate requests under §3.7's drift rules and schedules a background descriptor refresh without resetting the snapshot state (a host that gates user consent on declared effect refreshes descriptors before sending further calls, §3.7).</p>
 
           <h4>Validating a context</h4>
@@ -6559,13 +6559,20 @@ function storedFrames(snapshots, opts, domains) {
     if (frame.service !== first.service || frame.subjectContextId !== first.subjectContextId || serials.has(frame.seq)) return [];
     serials.add(frame.seq);
   }
-  // Assign identity before filtering by anchor, expiry or profile. Even an
-  // empty delivery can separate two snapshots that carry the same token.
+  // Assign identity before filtering by anchor, expiry or profile. Frames from
+  // acceptNextSnapshot carry monotonic slot IDs so dropped empty replies and
+  // evicted prefixes cannot merge repeated tokens; fixtures omit slot.
   let previous, start;
   return frames.sort((a, b) => a.seq - b.seq).map(frame => {
-    if (!frame.snapshotToken || previous !== frame.snapshotToken) start = frame.seq;
-    previous = frame.snapshotToken;
-    const snapshot = JSON.stringify([frame.service, frame.subjectContextId, frame.snapshotToken, start]);
+    let id;
+    if (Number.isSafeInteger(frame.slot) && frame.slot >= 0) {
+      id = frame.slot;
+    } else {
+      if (!frame.snapshotToken || previous !== frame.snapshotToken) start = frame.seq;
+      previous = frame.snapshotToken;
+      id = start;
+    }
+    const snapshot = JSON.stringify([frame.service, frame.subjectContextId, frame.snapshotToken, id]);
     return { ...frame, snapshot };
   });
 }
@@ -6620,17 +6627,114 @@ function validSnapshotStore(state, domains) {
   const frames = state.snapshots === undefined ? [] : state.snapshots;
   if (!Array.isArray(frames) || (state.seq !== undefined && (!Number.isSafeInteger(state.seq) ||
       state.seq < 0 || state.seq === Number.MAX_SAFE_INTEGER))) return false;
+  if (state.nextSlot !== undefined && (!Number.isSafeInteger(state.nextSlot) ||
+      state.nextSlot < 0 || state.nextSlot === Number.MAX_SAFE_INTEGER)) return false;
   if (!frames.length) return true;
+  const hasSlots = frames.some(f => f && typeof f === 'object' && f.slot !== undefined);
+  if (hasSlots !== frames.every(f => f && typeof f === 'object' && f.slot !== undefined)) return false;
+  if (!hasSlots && state.nextSlot !== undefined) return false;
+  const slotOk = (f, i) => {
+    if (!hasSlots) return true;
+    if (!Number.isSafeInteger(f.slot) || f.slot < 0) return false;
+    if (state.nextSlot !== undefined && f.slot >= state.nextSlot) return false;
+    if (i) {
+      if (f.slot < frames[i - 1].slot) return false;
+      if (f.slot === frames[i - 1].slot && f.snapshotToken !== frames[i - 1].snapshotToken) return false;
+    }
+    return true;
+  };
+  const last = frames[frames.length - 1];
   return present(state.service) && present(state.sessionId) && frames.every((f, i) => validSnapshotEnvelope(decodeResponse(f, domains), state.service) &&
-    f.subjectContextId === state.subjectContextId && Number.isSafeInteger(f.seq) && f.seq > (i ? frames[i - 1].seq : 0)) &&
-    frames[frames.length - 1].seq === state.seq && frames[frames.length - 1].snapshotToken === state.currentToken;
+    f.subjectContextId === state.subjectContextId && Number.isSafeInteger(f.seq) && f.seq > (i ? frames[i - 1].seq : 0) && slotOk(f, i)) &&
+    last.seq <= state.seq && (last.seq < state.seq || last.snapshotToken === state.currentToken);
+}
+function normalizeSnapshotHistory(state, domains) {
+  const raw = state?.snapshots || [];
+  const normalized = [];
+  let prevToken, slot = -1;
+  for (const entry of raw) {
+    const frame = decodeResponse(entry, domains);
+    if (Number.isSafeInteger(entry.slot) && entry.slot >= 0) {
+      slot = entry.slot;
+    } else if (!frame.snapshotToken || prevToken !== frame.snapshotToken || slot < 0) {
+      slot += 1;
+    }
+    prevToken = frame.snapshotToken;
+    normalized.push({ ...frame, seq: entry.seq, slot, contexts: frame.contexts || [] });
+  }
+  const last = normalized[normalized.length - 1];
+  let nextSlot;
+  if (state && Number.isSafeInteger(state.nextSlot)) {
+    nextSlot = state.nextSlot;
+  } else if (last) {
+    const gap = Number.isSafeInteger(state?.seq) && state.seq > last.seq ? state.seq - last.seq : 0;
+    nextSlot = last.slot + 1 + gap;
+  } else {
+    nextSlot = 0;
+  }
+  return { frames: normalized, nextSlot };
+}
+function compactSnapshots(frames, slot, incoming) {
+  const out = [];
+  for (const frame of frames) {
+    const sameSlot = frame.slot === slot;
+    const contexts = frame.contexts.filter((ctx) => !incoming.some((next) =>
+      sameSlot ? sameName(next.anchor, ctx.anchor) : prefix(next.anchor, ctx.anchor)));
+    if (contexts.length) out.push({ ...frame, contexts });
+  }
+  return out;
+}
+function evictSnapshotPrefix(state, count) {
+  const frames = state.snapshots || [];
+  if (count <= 0 || !frames.length) return { evicted: 0, state };
+  const removed = Math.min(count, frames.length);
+  return { evicted: removed, state: { ...state, snapshots: frames.slice(removed) } };
+}
+/* Drop oldest whole slots whose frames have all expired at now, keeping floor and nextSlot. */
+function evictExpiredSnapshots(state, opts = {}) {
+  if (!state || typeof state !== 'object') return { evicted: 0, state };
+  const now = snapshotClock(opts), raw = state.snapshots || [];
+  if (now === null || !raw.length) return { evicted: 0, state };
+  const legacy = raw.some(f => !f || typeof f !== 'object' || !Number.isSafeInteger(f.slot));
+  const frames = legacy ? normalizeSnapshotHistory(state, opts.domains).frames : raw;
+  let i = 0;
+  while (i < frames.length) {
+    if (acceptExpireTime(frames[i].expireTime, now)) {
+      const liveSlot = frames[i].slot;
+      let start = i;
+      while (start > 0 && frames[start - 1].slot === liveSlot) start--;
+      return evictSnapshotPrefix(state, start);
+    }
+    i++;
+  }
+  return evictSnapshotPrefix(state, frames.length);
+}
+/* Drop oldest whole slots until at most maxSlots distinct slots remain, keeping floor and nextSlot. */
+function retainSnapshotSlots(state, maxSlots, opts = {}) {
+  if (!state || typeof state !== 'object') return { evicted: 0, state };
+  const raw = state.snapshots || [];
+  if (!Number.isSafeInteger(maxSlots) || maxSlots < 0 || !raw.length) return { evicted: 0, state };
+  if (maxSlots === 0) return evictSnapshotPrefix(state, raw.length);
+  const legacy = raw.some(f => !f || typeof f !== 'object' || !Number.isSafeInteger(f.slot));
+  const frames = legacy ? normalizeSnapshotHistory(state, opts.domains).frames : raw;
+  let distinct = 0, lastSlot = null;
+  for (let i = frames.length - 1; i >= 0; i--) {
+    const slot = frames[i].slot;
+    if (lastSlot === null || lastSlot !== slot) {
+      if (distinct === maxSlots) return evictSnapshotPrefix(state, i + 1);
+      lastSlot = slot;
+      distinct++;
+    }
+  }
+  return { evicted: 0, state };
 }
 /* Client-side concurrent in-flight snapshot acceptance (§3.8, §4.4):
    - Different service or invalid response: discard without touching state.
    - Bind each request to the local session and subject-reset generation at dispatch; reject a stale tag.
    - Changed established subjectContextId: clear cached snapshots and advance resetGeneration. A cold-start reply cannot change an established subject.
-   - Same snapshotToken: merge into current snapshot.
+   - Same snapshotToken: merge into current snapshot when the prior floor and last frame share it.
    - Different snapshotToken: advance ONLY if sentMinToken still equals state.currentToken (or state had no token yet).
+   - Empty replies update floor and seq without storing a frame; new frames compact shadowed older contexts.
    - Changed descriptorEtag: continue evaluating requests and flag refreshDescriptors: true. */
 function acceptNextSnapshot(state, resp, sentMinToken, opts = {}) {
   const safeOpts = opts && typeof opts === 'object' ? opts : {};
@@ -6659,20 +6763,32 @@ function acceptNextSnapshot(state, resp, sentMinToken, opts = {}) {
   const loadedEtag = state && state.loadedDescriptorEtag;
   const refreshDescriptors = !!(loadedEtag && loadedEtag !== resp.descriptorEtag);
   const seq = ((state && state.seq) || 0) + 1;
-  const stamped = { ...resp, seq };
+  const prior = normalizeSnapshotHistory(state, safeOpts.domains);
+  const install = (priorFrames, priorToken, nextSlot) => {
+    const last = priorFrames[priorFrames.length - 1];
+    const reuse = priorToken === resp.snapshotToken && last && last.snapshotToken === resp.snapshotToken &&
+      nextSlot > 0 && last.slot === nextSlot - 1;
+    const slot = reuse ? last.slot : nextSlot;
+    const next = reuse ? nextSlot : slot + 1;
+    if (!resp.contexts.length) return { nextSlot: next, snapshots: priorFrames };
+    return { nextSlot: next, snapshots: [...compactSnapshots(priorFrames, slot, resp.contexts), { ...resp, seq, slot }] };
+  };
   if (!state || !state.subjectContextId || resp.subjectContextId !== state.subjectContextId) {
+    const installed = install([], null, prior.nextSlot);
     return { accepted: true, action: 'RESET', refreshDescriptors,
       state: { service: resp.service, sessionId: safeOpts.sessionId,
         subjectContextId: resp.subjectContextId, currentToken: resp.snapshotToken, loadedDescriptorEtag: loadedEtag || resp.descriptorEtag,
-        lastDescriptorEtag: resp.descriptorEtag, resetGeneration: changesSubject ? generation + 1 : generation, seq, snapshots: [stamped] } };
+        lastDescriptorEtag: resp.descriptorEtag, resetGeneration: changesSubject ? generation + 1 : generation, seq, ...installed } };
   }
   if (resp.snapshotToken === state.currentToken) {
+    const installed = install(prior.frames, state.currentToken, prior.nextSlot);
     return { accepted: true, action: 'MERGE', refreshDescriptors,
-      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: [...(state.snapshots || []), stamped] } };
+      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, lastDescriptorEtag: resp.descriptorEtag, seq, ...installed } };
   }
   if (!state.currentToken || sentMinToken === state.currentToken) {
+    const installed = install(prior.frames, state.currentToken, prior.nextSlot);
     return { accepted: true, action: 'ADVANCE', refreshDescriptors,
-      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, currentToken: resp.snapshotToken, lastDescriptorEtag: resp.descriptorEtag, seq, snapshots: [...(state.snapshots || []), stamped] } };
+      state: { ...state, service: resp.service, sessionId: safeOpts.sessionId, currentToken: resp.snapshotToken, lastDescriptorEtag: resp.descriptorEtag, seq, ...installed } };
   }
   return { accepted: false, reason: 'STALE_IN_FLIGHT', refreshDescriptors: false, state };
 }
@@ -6767,7 +6883,7 @@ const MODEL = { segmentOk, nameSegmentsOk, prefix, strictPrefix, sameName, inReg
   methodAvailable, offer, offerDetailed, effectiveMask, derivedDenialTarget, widenName, evaluateFloatingAlias, errorPayload, queryAnchors, queryPermissionContexts, decodeResponse, decodeProtoJsonResponse, cacheKey, stamp, parseExpireTime, acceptExpireTime, acceptSnapshot,
   encodeSnapshotToken, decodeSnapshotToken, serveWithMinSnapshot, snapshotRequestTag, acceptNextSnapshot, effectDiff, capabilityDiff,
   narrowGrant, directGrants, additiveRule, directClaims, projectDirectContext, directSnapshotToken, rootSnapshotState, rootSnapshotDispatch, acceptRootSnapshot,
-  evictRootSnapshot, rootSnapshotSignIn, rootSnapshotFrames, itemContainers, requestItemCount };
+  evictRootSnapshot, rootSnapshotSignIn, rootSnapshotFrames, evictExpiredSnapshots, retainSnapshotSlots, itemContainers, requestItemCount };
 
 /* ---------- Neutral fixture: a descriptor-like description of one service ---------- */
 const P = { company: ['companies', '*'], team: ['companies', '*', 'teams', '*'], widget: ['companies', '*', 'teams', '*', 'widgets', '*'], settings: ['companies', '*', 'teams', '*', 'settings'] };
@@ -8909,14 +9025,54 @@ function checks(M) {
   expect('[Fresh] An imported history must belong to its service and subject and follow receipt order', () => {
     const cold = scopedTag(null, 'client'), first = M.acceptNextSnapshot(null, longLived, '', cold).state;
     const firstTag = scopedTag(first);
-    const state = M.acceptNextSnapshot(first, { ...longLived, snapshotToken: tok2 }, firstTag.sentMinToken, firstTag).state;
-    const sent = scopedTag(state), merge = s => M.acceptNextSnapshot(s, { ...longLived, snapshotToken: tok2 }, sent.sentMinToken, sent);
+    const second = { ...longLived, snapshotToken: tok2, contexts: [{ anchor: d, claims: [cl('ALLOW', d)] }] };
+    const state = M.acceptNextSnapshot(first, second, firstTag.sentMinToken, firstTag).state;
+    const sent = scopedTag(state), merge = s => M.acceptNextSnapshot(s, { ...second, snapshotToken: tok2 }, sent.sentMinToken, sent);
     const altered = fields => [{ ...state.snapshots[0], ...fields }, state.snapshots[1]];
     const invalid = [{ ...state, snapshots: null }, { ...state, snapshots: [...state.snapshots].reverse() },
-      ...[{ descriptorEtag: '' }, { service: 'other.example' }, { subjectContextId: 'bob' }, { seq: 2 }]
-        .map(fields => ({ ...state, snapshots: altered(fields) })), { ...state, currentToken: tok3 }];
-    return [merge(state).action, invalid.every(s => { const r = merge(s); return !r.accepted && r.state === s; })];
-  }, ['MERGE', true]);
+      ...[{ descriptorEtag: '' }, { service: 'other.example' }, { subjectContextId: 'bob' }, { seq: 2 }, { slot: state.snapshots[1].slot }]
+        .map(fields => ({ ...state, snapshots: altered(fields) })),
+      { ...state, currentToken: tok3 }, { ...state, nextSlot: state.snapshots[1].slot },
+      { ...state, snapshots: [{ ...state.snapshots[0], slot: undefined }, state.snapshots[1]] }];
+    const legacy = {
+      service: 'widgets.example', sessionId: 'client', subjectContextId: 'u1',
+      currentToken: tok1, loadedDescriptorEtag: etagI, seq: 1,
+      snapshots: [{ service: 'widgets.example', descriptorEtag: etagI, subjectContextId: 'u1',
+        snapshotToken: tok1, expireTime: 500, profile: 'SCOPED_CLAIMS', seq: 1,
+        contexts: [{ anchor: b, claims: [cl('ALLOW', b)] }] }]
+    };
+    const legacyTag = scopedTag(legacy, 'client');
+    const legacyConflict = M.acceptNextSnapshot(legacy,
+      { ...longLived, snapshotToken: tok1, contexts: [{ anchor: w, claims: [cl('DENY', w)] }] },
+      legacyTag.sentMinToken, legacyTag);
+    const omitted = {
+      ...legacy, seq: 2, currentToken: tok2,
+      snapshots: [
+        { service: 'widgets.example', descriptorEtag: etagI, subjectContextId: 'u1',
+          snapshotToken: tok1, expireTime: 500, profile: 'SCOPED_CLAIMS', seq: 1 },
+        { service: 'widgets.example', descriptorEtag: etagI, subjectContextId: 'u1',
+          snapshotToken: tok2, expireTime: 500, profile: 'SCOPED_CLAIMS', seq: 2,
+          contexts: [{ anchor: d, claims: [cl('ALLOW', d)] }] }
+      ]
+    };
+    const omittedTag = scopedTag(omitted, 'client');
+    const omittedMerged = M.acceptNextSnapshot(omitted,
+      { ...second, snapshotToken: tok2, contexts: [{ anchor: d, claims: [cl('ALLOW', d)] }] },
+      omittedTag.sentMinToken, omittedTag);
+    const legacyTwoToken = {
+      ...legacy, seq: 2, currentToken: tok2,
+      snapshots: [
+        { ...legacy.snapshots[0], expireTime: 100 },
+        { ...legacy.snapshots[0], snapshotToken: tok2, seq: 2, expireTime: 500, contexts: [{ anchor: d, claims: [cl('ALLOW', d)] }] }
+      ]
+    };
+    return [merge(state).action, invalid.every(s => { const r = merge(s); return !r.accepted && r.state === s; }),
+      legacyConflict.accepted,
+      legacyConflict.accepted && M.evaluate(legacyConflict.state.snapshots, CAT, key, w, { now: 100 }).result,
+      omittedMerged.accepted && omittedMerged.state.snapshots.length === 1,
+      M.retainSnapshotSlots(legacyTwoToken, 1, { domains: CAT }).evicted,
+      M.evictExpiredSnapshots(legacyTwoToken, { now: 150, domains: CAT }).evicted];
+  }, ['MERGE', true, true, 'UNLOADED', true, 1, 1]);
   expect('[Snapshot] Consecutive replies with the same token merge coverage and replace each refreshed anchor', () => {
     const base = { service: 'widgets.example', descriptorEtag: etagI, subjectContextId: 'u1', snapshotToken: tok1, expireTime: 500, profile: 'SCOPED_CLAIMS' };
     const snaps = [{ ...base, seq: 1, contexts: [{ anchor: b, claims: [cl('ALLOW', b)] }] }, { ...base, seq: 2, contexts: [{ anchor: d, claims: [cl('ALLOW', d)] }] }, { ...base, seq: 3, contexts: [{ anchor: a, claims: [] }] }];
@@ -8953,12 +9109,51 @@ function checks(M) {
         if (!step.accepted) return ['REJECTED'];
         state = step.state;
       }
-      return [state.snapshots.length, state.snapshots[1].contexts.length, ...check(state.snapshots)];
+      return [state.snapshots.length, state.snapshots[0].slot !== state.snapshots[1].slot, ...check(state.snapshots)];
     };
     return [check(frames),
       receive({ ...base, snapshotToken: tok2, contexts: [] }),
       receive({ ...base, snapshotToken: tok2, contexts: [{ anchor: b, claims: [cl('ALLOW', d)] }] })];
-  }, [['ALLOW', 'ALLOW', 'UNLOADED'], [3, 0, 'ALLOW', 'ALLOW', 'UNLOADED'], [3, 0, 'ALLOW', 'ALLOW', 'UNLOADED']]);
+  }, [['ALLOW', 'ALLOW', 'UNLOADED'], [2, true, 'ALLOW', 'ALLOW', 'UNLOADED'], [2, true, 'ALLOW', 'ALLOW', 'UNLOADED']]);
+  expect('[Snapshot] Compaction and whole-slot prefix eviction preserve era separation, conflicts, floor, and monotonic slots', () => {
+    const base = { service: 'widgets.example', descriptorEtag: etagI, subjectContextId: 'u1', profile: 'SCOPED_CLAIMS' };
+    const push = (state, token, expireTime, contexts, now = 50) => {
+      const tag = M.snapshotRequestTag(state, 's', { service: base.service, maxProfile: 'SCOPED_CLAIMS' });
+      const r = M.acceptNextSnapshot(state, { ...base, snapshotToken: token, expireTime, contexts }, tag.sentMinToken, { ...tag, now, domains: CAT });
+      return r.state;
+    };
+    let rev = push(null, tok1, 500, [{ anchor: b, claims: [cl('ALLOW', b)] }]);
+    rev = push(rev, tok2, 100, [{ anchor: w, claims: [cl('DENY', w)] }]);
+    const keepRev = M.evictExpiredSnapshots(rev, { now: 150 });
+    const dropRev = M.evictExpiredSnapshots(keepRev.state, { now: 500 });
+    let conflict = push(null, tok1, 100, [{ anchor: b, claims: [cl('ALLOW', b)] }]);
+    conflict = push(conflict, tok1, 500, [{ anchor: w, claims: [cl('DENY', w)] }]);
+    const keepConflict = M.evictExpiredSnapshots(conflict, { now: 150 });
+    let capped = push(null, tok1, 500, [{ anchor: b, claims: [cl('ALLOW', b)] }]);
+    capped = push(capped, tok2, 500, [{ anchor: d, claims: [cl('ALLOW', d)] }]);
+    const afterKeep1 = M.retainSnapshotSlots(capped, 1);
+    const afterKeep0 = M.retainSnapshotSlots(afterKeep1.state, 0);
+    const afterCover = push(push(capped, tok3, 500, [{ anchor: a, claims: [cl('ALLOW', a)] }]), tok3, 500, [{ anchor: a, claims: [] }]);
+    let emptyGap = push(null, tok1, 500, [{ anchor: b, claims: [cl('ALLOW', b)] }]);
+    emptyGap = push(emptyGap, tok2, 500, []);
+    emptyGap = push(emptyGap, tok1, 500, []);
+    emptyGap = push(emptyGap, tok1, 500, [{ anchor: d, claims: [cl('ALLOW', d)] }]);
+    const gapTargets = [w, [...d, 'widgets', 'w2']].map(target => {
+      const { snapshot, result } = M.evaluate(emptyGap.snapshots, CAT, key, target, { now: 50 });
+      return { rev: snapshot, result };
+    });
+    const sameGap = push(push(push(null, tok1, 500, [{ anchor: b, claims: [cl('ALLOW', b)] }]), tok1, 500, []),
+      tok1, 500, [{ anchor: d, claims: [cl('ALLOW', d)] }]);
+    const sameTargets = [w, [...d, 'widgets', 'w2']].map(target => {
+      const { snapshot, result } = M.evaluate(sameGap.snapshots, CAT, key, target, { now: 50 });
+      return { rev: snapshot, result };
+    });
+    return [keepRev.evicted, M.evaluate(keepRev.state.snapshots, CAT, key, w, { now: 150 }).result, dropRev.evicted,
+      keepConflict.evicted, M.evaluate(keepConflict.state.snapshots, CAT, key, w, { now: 150 }).result,
+      afterKeep1.evicted, afterKeep1.state.snapshots[0].slot, afterKeep0.evicted, afterKeep0.state.currentToken, afterKeep0.state.nextSlot,
+      afterCover.snapshots.length, M.evaluate(afterCover.snapshots, CAT, key, w, { now: 50 }).result,
+      M.fold([{ targets: gapTargets }]), M.fold([{ targets: sameTargets }])];
+  }, [0, 'UNLOADED', 2, 0, 'UNLOADED', 1, 1, 1, tok2, 2, 1, 'UNLOADED', 'UNLOADED', 'ALLOW']);
   expect('[Cache] Server-side proof cache keys include descriptor_etag, authority, epoch, root anchor, and fail closed on missing fields', () => {
     const store = new Map([[M.cacheKey(ck), 'ALLOW']]);
     let missingRejected = false;
@@ -8984,7 +9179,7 @@ function checks(M) {
     M.serveWithMinSnapshot({ authority: 'auth', epoch: 1, seq: 50 }, 'v1:auth:0:1')
   ], ['UNAVAILABLE', 'OK', 'OK', 'UNAVAILABLE', 'OK', 'UNAVAILABLE', 'INVALID_ARGUMENT', 'INVALID_ARGUMENT']);
   expect('[Fresh] Client concurrent in-flight rule merges same token, advances only when sent min_snapshot_token matches current, resets on subject change, rejects stale sessions, and flags descriptor_etag refresh', () => {
-    const deliver = (state, sent, fields) => M.acceptNextSnapshot(state, { ...snapResp, ...fields }, sent.sentMinToken, { ...sent, now: 100 });
+    const deliver = (state, sent, fields) => M.acceptNextSnapshot(state, { ...snapResp, contexts: [{ anchor: b, claims: [] }], ...fields }, sent.sentMinToken, { ...sent, now: 100 });
     const r1 = deliver(null, scopedTag(null, 's1'), { snapshotToken: tok1 });
     const pending = scopedTag(r1.state);
     const rSame = deliver(r1.state, pending, { snapshotToken: tok1 });

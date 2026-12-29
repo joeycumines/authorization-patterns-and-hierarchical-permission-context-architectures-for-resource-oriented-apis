@@ -112,7 +112,7 @@ def Proves (world : World) (h : List client.Frame) (now : freshness.Timestamp) (
   ∃ fr ∈ h, fr.stamp.token = t ∧ Live now maximum fr ∧ ∃ b, world fr.stamp b ∧ Φ b
 
 /-- Some live reply of this era-scoped snapshot slot was computed from rules with `Φ`. -/
-def ProvesSlot (world : World) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (s : Std.Usize)
+def ProvesSlot (world : World) (h : List client.Frame) (now : freshness.Timestamp) (maximum : context.Profile) (s : Std.U64)
     (Φ : Basis → Prop) : Prop :=
   ∃ fr ∈ h, fr.slot = s ∧ Live now maximum fr ∧ ∃ b, world fr.stamp b ∧ Φ b
 
@@ -287,7 +287,7 @@ theorem one_caller {c : client.Client} (state : Client.WellState c) : OneCaller 
   refine ⟨Option.some.inj (x.1.symm.trans y.1), Option.some.inj (x.2.symm.trans y.2), fun eq => ?_⟩
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ma
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mb
-  exact state.slots.2 i j hi hj eq
+  exact state.slots.2.2 i j hi hj eq
 
 theorem one_slot_rules {world h now maximum s} {Φ Ψ : Basis → Prop} (coherent : Coherent world) (one : OneCaller h)
     (a : ProvesSlot world h now maximum s Φ) (b : ProvesSlot world h now maximum s Ψ) : ProvesSlot world h now maximum s fun r => Φ r ∧ Ψ r := by

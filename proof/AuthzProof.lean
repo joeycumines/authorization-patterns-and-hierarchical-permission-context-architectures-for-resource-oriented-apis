@@ -16,6 +16,7 @@ public import AuthzProof.CatalogMethodInputs
 public import AuthzProof.CreatingMethods
 public import AuthzProof.WritersMatched
 public import AuthzProof.ClientHistory
+public import AuthzProof.ClientEra
 public import AuthzProof.Collect
 public import AuthzProof.ContextCodecOrdering
 public import AuthzProof.ContextProjectionAnchors

@@ -517,6 +517,12 @@ calls! {
             client.dispatch(anchors, maximum)
         };
         "client::Client::invalidate" (client: Client) => client.invalidate();
+        "client::Client::evict_expired" (client: Client, now: Own Timestamp) => {
+            client.evict_expired(now)
+        };
+        "client::Client::retain_slots" (client: Client, max_slots: Own usize) => {
+            client.retain_slots(max_slots)
+        };
         "client::Client::sign_in" (client: Client, session: Own Text) => client.sign_in(&session);
         "client::Client::refresh_catalog" (client: Client, catalog: Own Catalog, etag: Own Text) => {
             client.refresh_catalog(catalog, &etag)

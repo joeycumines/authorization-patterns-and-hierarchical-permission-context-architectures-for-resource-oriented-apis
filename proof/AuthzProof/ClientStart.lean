@@ -14,7 +14,7 @@ abbrev Reply := core.result.Result client.Client client.ClientError
 def Initial (c : descriptor.Catalog) (session : Str) (retention : client.Retention) : Reply → Prop :=
   Pick (c.service = none) (· = .Err .NoService) <|
   Pick (session.bytes.val = []) (· = .Err .EmptySession)
-    (· = .Ok ⟨c,session,retention,⟨0,by decide⟩,⟨0,by decide⟩,none,none,none,alloc.vec.Vec.new _⟩)
+    (· = .Ok ⟨c,session,retention,⟨0,by decide⟩,⟨0,by decide⟩,⟨0,by decide⟩,none,none,none,alloc.vec.Vec.new _⟩)
 
 def Advisory (bytes : Slice Std.U8) (service : Str) (tags : descriptor.extensions.AuthzExtensions)
     (features : client.Features) (session : Str) (retention : client.Retention) (out : Reply) : Prop :=

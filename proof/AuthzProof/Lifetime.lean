@@ -625,7 +625,7 @@ theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (liv
               Initializes cat session retention initial ∧
               ∀ c0, initial = .Ok c0 → ∃ outputs c, Trace (Executes ClientHistory.call) c0 inputs outputs c ∧ Trace ClientHistory.Law c0 inputs outputs c ∧
                 c.catalog = last.store.catalog ∧
-                (∀ fr ∈ c.history.val, ∃ p ∈ Posts seen, Leaves c.catalog p.response fr) ∧
+                (∀ fr ∈ c.history.val, ∃ p ∈ Posts seen, FromReply c.catalog p.response fr) ∧
                 (Advice.InMemory c.history.val → ∀ now maximum call ceiling hints aliases, Question i c.catalog call hints aliases →
                   ∃ offer, client.Advice.offer_with_aliases ⟨c.catalog, c.history, now, maximum⟩ call ceiling hints = .ok offer ∧
                     OfferedUnder (.Advisory hints) ⟨c.catalog, c.history, now, maximum⟩ call ceiling offer ∧
@@ -643,7 +643,7 @@ theorem deployment_exact {i : Installation} (policy : PolicyInput i.policy) (liv
   refine ⟨inputs, initial, read, begun, init, fun c0 eq => ?_⟩
   obtain ⟨outputs, c, trace, law, held, kept⟩ := rest c0 eq
   obtain ⟨desc, origins⟩ := kept (fun c => Interpreted i (.Ok c)) hears.catalog hears.refreshed
-  have own : ∀ fr ∈ c.history.val, ∃ p ∈ Posts seen, Leaves c.catalog p.response fr := fun fr mf => by
+  have own : ∀ fr ∈ c.history.val, ∃ p ∈ Posts seen, FromReply c.catalog p.response fr := fun fr mf => by
     obtain ⟨t, e, wire, now, r, d, me, back, own, leaves⟩ := origins fr mf
     rcases hears.replies t e wire now me with ⟨p, m, sent, fits⟩ | ⟨_, bad⟩
     · cases Result.ok.inj ((ran.read_back m sent fits).symm.trans back)

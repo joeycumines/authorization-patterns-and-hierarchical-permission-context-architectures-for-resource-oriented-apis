@@ -26,7 +26,7 @@ def n (k : Nat) : Std.Usize := UScalar.wrap .Usize k
 def frame : client.Frame := ⟨⟨0,by decide⟩,stamp,.GrantShaped,⟨[⟨root,⟨[],by decide⟩⟩],by decide⟩⟩
 def holding (mode : client.Retention) : client.Client :=
   {catalog := catalog, session := t%"session", retention := mode
-   issued := ⟨1,by decide⟩, invalid_through := ⟨0,by decide⟩
+   issued := ⟨1,by decide⟩, invalid_through := ⟨0,by decide⟩, next_slot := ⟨1,by decide⟩
    subject := some t%"a", floor := some t%"t", loaded_etag := some t%"\"d\"", history := ⟨[frame],by decide⟩}
 
 def cx : context.Context := ⟨root,roots,⟨[],by decide⟩,false⟩
@@ -56,7 +56,7 @@ def deliver (mode : client.Retention) (reply : context.Response × freshness.Tim
 
 def waiting (mode : client.Retention) := {holding mode with issued := ⟨2,by decide⟩}
 def dropped := {waiting .Single with invalid_through := ⟨2,by decide⟩,history := ⟨[],by decide⟩}
-def both := {waiting .Multi with history := ⟨[frame,frame],by decide⟩}
+def both := waiting .Multi
 
 kernel_reduction single_drops : unusable.mapM (deliver .Single) =
   .ok (reasons.map fun why => some (.Cleared why,dropped))
@@ -71,7 +71,8 @@ kernel_reduction multi_takes_part : partialReplies.mapM (deliver .Multi) =
 def bob := {stamp with subject := t%"b"}
 def switched := deliver .Multi ({response with stamp := bob},before)
 kernel_reduction subject_switched : switched = .ok (some (.Accepted .None (n 0),{waiting .Multi with
-  invalid_through := ⟨2,by decide⟩, subject := some t%"b", history := ⟨[{frame with stamp := bob}],by decide⟩}))
+  invalid_through := ⟨2,by decide⟩, next_slot := ⟨2,by decide⟩, subject := some t%"b",
+  history := ⟨[{frame with slot := ⟨1,by decide⟩, stamp := bob}],by decide⟩}))
 
 /-- A changed tag is reported only for a reply that is used. -/
 def read (reply : context.Response × freshness.Timestamp) :=

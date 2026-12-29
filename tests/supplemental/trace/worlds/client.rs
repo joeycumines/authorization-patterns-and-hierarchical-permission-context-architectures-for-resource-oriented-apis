@@ -377,7 +377,7 @@ fn act(choices: &mut Choices<'_>, session: &mut Session, peer: &mut Peer, open: 
     // something for it to disturb.
     let turn = match choices.below(16) {
         turn @ 0..12 => turn,
-        12 => 12 + choices.below(4),
+        12 => 12 + choices.below(6),
         _ => return,
     };
     match turn {
@@ -509,6 +509,26 @@ fn act(choices: &mut Choices<'_>, session: &mut Session, peer: &mut Peer, open: 
             ]);
             let made = session.call("client::Client::refresh_descriptors", args);
             refreshed(peer, &made);
+        }
+        16 => {
+            let now = val(now(choices));
+            let removed = session.call("client::Client::evict_expired", [client, now]);
+            let changed = if matches!(removed, Val::Num(0)) {
+                "none"
+            } else {
+                "some"
+            };
+            session.saw(format!("evict_expired/{changed}"));
+        }
+        17 => {
+            let max_slots = val(choices.below(4));
+            let removed = session.call("client::Client::retain_slots", [client, max_slots]);
+            let changed = if matches!(removed, Val::Num(0)) {
+                "none"
+            } else {
+                "some"
+            };
+            session.saw(format!("retain_slots/{changed}"));
         }
         _ => {}
     }

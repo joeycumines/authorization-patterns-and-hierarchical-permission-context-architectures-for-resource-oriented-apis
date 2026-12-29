@@ -88,7 +88,7 @@ theorem shared_push {fs f} : Shared (fs ++ [f]) ↔ Shared fs ∧ (f.1 = .Allow 
       · cases List.mem_singleton.mp m; exact (a b).elim
 
 /-- The scan's state after `fs`: the shared slot, if every ALLOW so far carries the same one. -/
-structure Scanned (fs : List Finding) (slot : Option Std.Usize) (unloaded mismatched conditional : Bool) : Prop where
+structure Scanned (fs : List Finding) (slot : Option Std.U64) (unloaded mismatched conditional : Bool) : Prop where
   open_ : conditional = true ↔ ∃ f ∈ fs, f.1 = .Conditional
   missing : unloaded = true ↔ ∃ f ∈ fs, f.1 = .Unloaded
   split : mismatched = true ↔ ¬ Shared fs
@@ -150,7 +150,7 @@ theorem Scanned.next {fs slot u m c} (s : Scanned fs slot u m c) (f : Finding) :
     rw [this, not_and_or]
     by_cases e : y = x <;> simp [e, s.split]
 
-theorem target_allowed {fs : Slice Finding} {i : Std.Usize} {f : Finding} (at_ : Slice.index_usize fs i = .ok f) (slot : Option Std.Usize) :
+theorem target_allowed {fs : Slice Finding} {i : Std.Usize} {f : Finding} (at_ : Slice.index_usize fs i = .ok f) (slot : Option Std.U64) :
     client.combine_target_allowed fs i slot = .ok (if f.1 = .Allow then (match f.2, slot with
         | none, _ => (true, slot) | some x, none => (false, some x) | some x, some y => (!decide (y = x), slot))
       else (false, slot)) := by
@@ -168,7 +168,7 @@ theorem scan_all (fs : Vec Finding) :
     ∃ r, client.Advice.combine_targets_loop fs none false false false (⟨0, by decide⟩ : Std.Usize) = .ok r ∧ Scanned fs.val r.1 r.2.1 r.2.2.1 r.2.2.2 := by
   have fits := fs.bound
   unfold client.Advice.combine_targets_loop
-  refine total (loop_total (body := fun s : Option Std.Usize × Bool × Bool × Bool × Std.Usize =>
+  refine total (loop_total (body := fun s : Option Std.U64 × Bool × Bool × Bool × Std.Usize =>
       client.Advice.combine_targets_loop.body fs s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
     (fun s => s.2.2.2.2.val ≤ fs.val.length ∧ Scanned (fs.val.take s.2.2.2.2.val) s.1 s.2.1 s.2.2.1 s.2.2.2.1)
     (fun s => fs.val.length - s.2.2.2.2.val) (fun r => Scanned fs.val r.1 r.2.1 r.2.2.1 r.2.2.2) ?_
