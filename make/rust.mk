@@ -300,6 +300,7 @@ RUSTUP ?= rustup
 FERRITIN ?= ferritin
 RUST_CARGO_CMD ?= $(call _r_q,$(call _r_norm,$(CARGO)))
 RUST_RUSTC_CMD ?= $(call _r_q,$(call _r_norm,$(RUSTC)))
+_r_default_ferritin := $(filter undefined,$(origin RUST_FERRITIN_CMD))
 RUST_FERRITIN_CMD ?= $(call _r_q,$(call _r_norm,$(FERRITIN)))
 # Discovery and raw metadata use Cargo even if the build driver changes.
 RUST_METADATA_CMD ?= $(call _r_q,$(call _r_norm,$(CARGO)))
@@ -1395,6 +1396,7 @@ _r_doc_cargo = $(call _r_get,RUST_CARGO_CMD,$1) $(call _r_doc_tc,$1) $(_r_config
 _r_doc_cache = $(call _r_absolute,$(RUST_OUT_DIR))/doc-cache/$(if $2,$2/,)$(call _r_wkey,$1)
 _r_doc_nightly_hint = $(or $(filter nightly%,$(call _r_get,RUST_DOC_TOOLCHAIN,$1)),nightly)
 _r_doc_nightly_check = $(if $(_r_dry),,$(if $(findstring nightly,$(shell $(call _r_cd,$(if $1,$(call _r_ws,$1),$(PROJECT_ROOT))) $(call _r_local_env,RUSTUP_AUTO_INSTALL,0) $(call _r_q,$(RUSTC)) $(call _r_doc_tc,$1) --version 2>$(_r_null))),,$(error $2 requires nightly (RUST_DOC_TOOLCHAIN='$(call _r_get,RUST_DOC_TOOLCHAIN,$1)'). Run $(notdir $(MAKE)) $(_r_p)toolchain-install-doc$(if $(filter nightly%,$(call _r_get,RUST_DOC_TOOLCHAIN,$1)),, RUST_DOC_TOOLCHAIN=nightly) or rustup +$(call _r_doc_nightly_hint,$1) toolchain install --profile minimal)))
+_r_doc_ferritin_check = $(call _r_doc_ferritin_tc_warn,$1)$(if $(_r_dry),,$(if $(findstring nightly,$(shell $(call _r_cd,$(call _r_ws,$1)) $(call _r_local_env,RUSTUP_AUTO_INSTALL,0) rustup run nightly rustc --version 2>$(_r_null))),,$(error $2 requires nightly. Run rustup toolchain install nightly --profile minimal)))
 _r_doc_ferritin_tc_warn = $(if $(or $(_r_dry),$(filter nightly,$(call _r_get,RUST_DOC_TOOLCHAIN,$1))),,$(warning Note: ferritin invokes 'rustup run nightly' directly and ignores RUST_DOC_TOOLCHAIN='$(call _r_get,RUST_DOC_TOOLCHAIN,$1)'))
 _r_doc_libs := $(filter-out $(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC),$(RUST_DEFAULT_SLUGS))
 _r_lib_slug_map := $(foreach s,$(filter-out $(RUST_CRATE_SLUGS_NO_LIB),$(RUST_CRATE_SLUGS)),$(subst -,_,$(call rust_library_name,$s))$(MAP_SEPARATOR)$s)
@@ -1414,9 +1416,11 @@ _r_tool_dir = $(call _r_absolute,$(RUST_TOOLS_DIR))/$1-$2
 _r_tool_bin = $(call _r_tool_dir,$1,$2)/bin/$3$(_r_exe)
 _r_tool_tdir = $(call _r_absolute,$(RUST_TOOLS_DIR))/.target
 _r_tool_cargo = $(call _r_q,$(call _r_norm,$(CARGO))) $(addprefix +,$(RUST_TOOL_TOOLCHAIN))
-_r_tool_prepend_path = $(if $(_r_cmd),set "PATH=$(call _r_win,$1);%PATH%" &&,PATH=$(call _r_q,$1):"$$PATH")
+_r_cargo_home = $(or $(call _r_norm,$(CARGO_HOME)),$(if $(_r_cmd),$(USERPROFILE),$(HOME))/.cargo)
+_r_cargo_home_bin = $(if $(or $(filter /%,$(_r_cargo_home)),$(findstring :/,$(_r_cargo_home))),,$(call _r_ws,$1)/)$(_r_cargo_home)/bin
+_r_tool_path = $(if $(_r_cmd),set "PATH=$(if $1,$(call _r_win,$1);)%PATH%;$(call _r_win,$2);$(call _r_win,$(call _r_absolute,$2))" &&,PATH=$(if $1,$(call _r_q,$1):)"$$PATH":$(call _r_q,$2):$(call _r_q,$(call _r_absolute,$2)))
 _r_tool_exists = $(wildcard $(call _r_file,$(call _r_enc,$1)))
-_r_tool_pinned = $(and $(strip $2),$(if $(filter-out $3,$4),,1))
+_r_tool_pinned = $(and $(strip $2),$(filter $3,$4),$(if $(word 2,$4),,1))
 _r_tool_ver_ok = $(if $(_r_dry),,$(and $(call _r_which,$1),$(filter $2,$(word 2,$(shell $(call _r_q,$1) --version 2>$(_r_null))))))
 # Cargo without --force refuses to replace existing binaries. Never delete a
 # configured tool directory, even after a failed or concurrent installation.
@@ -1426,7 +1430,9 @@ _r_tool_verify = $(if $(call _r_tool_ver_ok,$(call _r_tool_bin,$1,$2,$3),$2),1,$
 _r_tool_use_cached = $(and $(call _r_tool_pinned,$1,$2,$3,$4),$(if $(_r_dry),1,$(if $(or $(call _r_tool_cached,$1,$2,$3),$(if $(call _r_tool_ver_ok,$3,$2),,1)),$(call _r_tool_verify,$1,$2,$3))))
 _r_tool_ensure = $(if $(_r_dry),,$(if $(call _r_tool_pinned,$1,$2,$3,$4),$(if $(or $(call _r_tool_cached,$1,$2,$3),$(call _r_tool_ver_ok,$3,$2)),,$(call _r_tool_install,$1,$2,$3)),$(call _r_need,$4,set $5=<ver> or install $1)))
 
-_r_ferritin_cmd_eff = $(if $(call _r_tool_use_cached,ferritin,$(RUST_FERRITIN_VERSION),ferritin,$(FERRITIN)),$(call _r_q,$(call _r_tool_bin,ferritin,$(RUST_FERRITIN_VERSION),ferritin)),$(call _r_get,RUST_FERRITIN_CMD,$1))
+_r_ferritin_default = $(and $(_r_default_ferritin),$(filter undefined,$(origin RUST_FERRITIN_CMD.$1)))
+_r_ferritin_dep = $(if $(call _r_ferritin_default,$1),$(_r_p)_tool-ferritin)
+_r_ferritin_cmd_eff = $(if $(and $(call _r_ferritin_default,$1),$(call _r_tool_use_cached,ferritin,$(RUST_FERRITIN_VERSION),ferritin,$(FERRITIN))),$(call _r_q,$(call _r_tool_bin,ferritin,$(RUST_FERRITIN_VERSION),ferritin)),$(or $(call _r_get,RUST_FERRITIN_CMD,$1),$(error Missing RUST_FERRITIN_CMD$(if $1, for $1))))
 _r_ferritin_env = $(if $(call _r_get,RUST_FERRITIN_HOME,$1),$(call _r_local_env,FERRITIN_HOME,$(call _r_absolute,$(call _r_get,RUST_FERRITIN_HOME,$1))))
 _r_doc_env = $(call _r_ferritin_env,$1) $(if $(_r_offline_tool),$(call _r_local_env,CARGO_NET_OFFLINE,true)) $(if $1,$(call _r_local_env,CARGO_TARGET_DIR,$(call _r_doc_cache,$1,ferritin)))
 _r_doc_all_eff = $(or $(_r_doc_all),$(call _r_true,RUST_DOC_ALL,$1))
@@ -1434,21 +1440,21 @@ _r_doc_docs_eff = $(or $(call _r_get,RUST_DOC_DOCS,$1),$(if $(call _r_doc_all_ef
 _r_doc_fmt_flags = $(if $(call _r_get,RUST_DOC_FORMAT,$1),--format $(call _r_q,$(call _r_get,RUST_DOC_FORMAT,$1))) $(if $(call _r_get,RUST_DOC_KIND,$1),--kind $(call _r_q,$(call _r_get,RUST_DOC_KIND,$1)))
 _r_doc_get_flags = $(call _r_doc_fmt_flags,$1) $(if $(call _r_doc_all_eff,$1),--recursive) $(if $(call _r_doc_docs_eff,$1),--docs $(call _r_q,$(call _r_doc_docs_eff,$1))) $(call _r_args,$(call _r_get,RUST_DOC_TEXT_FLAGS,$1) $(OPTIONS))
 _r_doc_text = $(call _r_doc_env,$1) $(call _r_ferritin_cmd_eff,$1) $(if $1,-l) get $(call _r_q,$2) $(call _r_doc_get_flags,$1)
-_r_doc_search = $(call _r_doc_env,$1) $(call _r_ferritin_cmd_eff,$1) $(if $1,-l) search $(call _r_q,$2) $(call _r_args,$(RUST_DOC_QUERY)) $(call _r_doc_fmt_flags,$1) $(call _r_args,$(call _r_get,RUST_DOC_SEARCH_FLAGS,$1) $(OPTIONS))
-_r_public_api_env = $(if $(call _r_tool_use_cached,cargo-public-api,$(RUST_PUBLIC_API_VERSION),cargo-public-api,cargo-public-api),$(call _r_tool_prepend_path,$(call _r_tool_dir,cargo-public-api,$(RUST_PUBLIC_API_VERSION))/bin))
+_r_doc_search = $(call _r_doc_env,$1) $(call _r_ferritin_cmd_eff,$1) $(if $1,-l) search $(call _r_doc_fmt_flags,$1) $(call _r_args,$(call _r_get,RUST_DOC_SEARCH_FLAGS,$1) $(OPTIONS)) $(call _r_q,$2) $(call _r_args,$(RUST_DOC_QUERY))
+_r_public_api_env = $(if $(strip $(RUST_PUBLIC_API_VERSION)),$(call _r_tool_path,$(if $(call _r_tool_use_cached,cargo-public-api,$(RUST_PUBLIC_API_VERSION),cargo-public-api,cargo-public-api),$(call _r_tool_dir,cargo-public-api,$(RUST_PUBLIC_API_VERSION))/bin),$(call _r_cargo_home_bin,$1)))
 _r_public_api = $(_r_public_api_env) $(if $(_r_offline_tool),$(call _r_local_env,CARGO_NET_OFFLINE,true)) $(call _r_local_env,CARGO_TARGET_DIR,$(call _r_doc_cache,$1,public-api)) $(call _r_doc_cargo,$1) public-api -p $(call _r_field,$1,4) $(call _r_features,$1,BUILD) $(if $(call _r_target,$1),--target $(call _r_q,$(if $(filter %.json,$(call _r_target,$1)),$(call _r_absolute,$(call _r_target,$1)),$(call _r_target,$1)))) $(call _r_args,$(call _r_get,RUST_PUBLIC_API_FLAGS,$1) $(OPTIONS))
 _r_doc_item_local = $(or $(call _r_doc_item_slug,$(RUST_DOC_ITEM)),$(if $(filter true,$(RUST_DOC_LOCAL)),$(call _r_valid,$(RUST_CRATE))))
 _r_doc_search_local = $(or $(call _r_doc_item_slug,$(RUST_DOC_CRATE)),$(if $(filter true,$(RUST_DOC_LOCAL)),$(call _r_valid,$(RUST_CRATE))))
 
 .PHONY: $(_r_p)_tool-ferritin $(_r_p)_tool-public-api
 $(_r_p)_tool-ferritin:
-	@$(call _r_tool_ensure,ferritin,$(RUST_FERRITIN_VERSION),ferritin,$(FERRITIN),RUST_FERRITIN_VERSION)
+	@$(_r_plus)$(if $(strip $(FERRITIN)),,$(error Missing FERRITIN))$(call _r_tool_ensure,ferritin,$(RUST_FERRITIN_VERSION),ferritin,$(FERRITIN),RUST_FERRITIN_VERSION)
 $(_r_p)_tool-public-api:
-	@$(call _r_tool_ensure,cargo-public-api,$(RUST_PUBLIC_API_VERSION),cargo-public-api,cargo-public-api,RUST_PUBLIC_API_VERSION)
+	@$(_r_plus)$(call _r_tool_ensure,cargo-public-api,$(RUST_PUBLIC_API_VERSION),cargo-public-api,cargo-public-api,RUST_PUBLIC_API_VERSION)
 
 .PHONY: $(_r_p)doc-json $(call _r_list,doc-json,$(RUST_CRATE_SLUGS))
 $(RUST_TARGET_PREFIX)doc-json: $(_r_require) $(call _r_list,doc-json,$(_r_doc_libs)) ## Emit nightly rustdoc JSON under RUST_DOC_JSON_DIR. Accepts .<slug>.
-$(foreach s,$(RUST_CRATE_SLUGS),$(eval $(_r_p)doc-json.$s: $(call _r_pre,$s) $(call _r_deps,$s))$(eval $(_r_p)doc-text.$s $(_r_p)doc-search.$s: $(call _r_pre,$s) $(if $(filter $s,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_p)_tool-ferritin))$(eval $(_r_p)public-api.$s: $(call _r_pre,$s) $(if $(filter $s,$(RUST_CRATE_SLUGS_NO_LIB)),,$(_r_p)_tool-public-api)))
+$(foreach s,$(RUST_CRATE_SLUGS),$(eval $(_r_p)doc-json.$s: $(call _r_pre,$s) $(call _r_deps,$s))$(eval $(_r_p)doc-text.$s $(_r_p)doc-search.$s: $(call _r_pre,$s) $(if $(filter $s,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(call _r_ferritin_dep,$s)))$(eval $(_r_p)public-api.$s: $(call _r_pre,$s) $(if $(filter $s,$(RUST_CRATE_SLUGS_NO_LIB)),,$(_r_p)_tool-public-api)))
 ifneq ($(strip $(RUST_CRATE_SLUGS)),)
 $(call _r_list,doc-json,$(RUST_CRATE_SLUGS)): $(_r_p)doc-json.%:
 	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-json,$*),$(_r_require_cargo)$(call _r_doc_nightly_check,$*,doc-json)$(call _r_mkdir,$(RUST_DOC_JSON_DIR)))
@@ -1475,9 +1481,9 @@ $(RUST_TARGET_PREFIX)doc-text: ## Render textual/Markdown docs via ferritin (go 
 ifeq ($(strip $(RUST_DOC_ITEM)),)
 $(_r_p)doc-text: $(_r_require) $(call _r_list,doc-text,$(_r_doc_libs))
 else
-$(_r_p)doc-text: $(_r_p)_tool-ferritin $(if $(_r_doc_item_local),$(call _r_pre,$(_r_doc_item_local)))
-	@$(call _r_doc_ferritin_tc_warn,$(_r_doc_item_local))$(if $(_r_doc_item_local),$(call _r_doc_nightly_check,$(_r_doc_item_local),doc-text)$(call _r_mkdir,$(call _r_doc_cache,$(_r_doc_item_local),ferritin)))
-	@$(_r_plus)$(call _r_cd,$(if $(_r_doc_item_local),$(call _r_ws,$(_r_doc_item_local)),$(PROJECT_ROOT))) $(call _r_call,RUST_DOC_TEXT,$(_r_doc_item_local),$(if $(_r_doc_item_local),$(call _r_doc_path,$(call rust_library_name,$(_r_doc_item_local)),$(RUST_DOC_ITEM)),$(RUST_DOC_ITEM)))
+$(_r_p)doc-text: $(call _r_ferritin_dep,$(_r_doc_item_local)) $(if $(_r_doc_item_local),$(call _r_pre,$(_r_doc_item_local)))
+	@$(if $(_r_doc_item_local),$(call _r_doc_ferritin_check,$(_r_doc_item_local),doc-text)$(call _r_mkdir,$(call _r_doc_cache,$(_r_doc_item_local),ferritin)))
+	@$(_r_plus)$(call _r_cd,$(if $(_r_doc_item_local),$(call _r_ws,$(_r_doc_item_local)),$(PROJECT_ROOT))) $(call _r_call,RUST_DOC_TEXT,$(_r_doc_item_local),$(if $(_r_doc_item_local),$(call _r_doc_path,$(call rust_library_name,$(_r_doc_item_local)),$(RUST_DOC_ITEM)),$(call _r_doc_strip_root,$(RUST_DOC_ITEM))))
 endif
 $(_r_p)doc-all: _r_doc_all := true
 $(RUST_TARGET_PREFIX)doc-all: $(_r_p)doc-text ## Render full recursive textual/Markdown docs via ferritin (go doc -all). Accepts .<slug>.
@@ -1485,7 +1491,7 @@ $(RUST_TARGET_PREFIX)doc-all: $(_r_p)doc-text ## Render full recursive textual/M
 ##+ $(RUST_TARGET_PREFIX)doc-all.<slug>: Render full recursive textual/Markdown docs for one crate.
 ifneq ($(strip $(RUST_CRATE_SLUGS)),)
 $(call _r_list,doc-text,$(RUST_CRATE_SLUGS)): $(_r_p)doc-text.%:
-	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-text,$*),$(call _r_doc_ferritin_tc_warn,$*)$(call _r_doc_nightly_check,$*,doc-text)$(call _r_mkdir,$(call _r_doc_cache,$*,ferritin)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-text,$*),$(call _r_doc_ferritin_check,$*,doc-text)$(call _r_mkdir,$(call _r_doc_cache,$*,ferritin)))
 	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_DOC_TEXT,$*,$(call _r_doc_path,$(call rust_library_name,$*),$(RUST_DOC_ITEM))))
 $(foreach s,$(RUST_CRATE_SLUGS),$(eval $(_r_p)doc-all.$s: _r_doc_all := true)$(eval $(_r_p)doc-all.$s: $(_r_p)doc-text.$s))
 endif
@@ -1495,14 +1501,14 @@ $(RUST_TARGET_PREFIX)doc-search: ## Search textual docs via ferritin for RUST_DO
 ifeq ($(strip $(RUST_DOC_CRATE)),)
 $(_r_p)doc-search: $(_r_require) $(call _r_list,doc-search,$(_r_doc_libs))
 else
-$(_r_p)doc-search: $(_r_p)_tool-ferritin $(if $(_r_doc_search_local),$(call _r_pre,$(_r_doc_search_local)))
-	@$(if $(strip $(RUST_DOC_QUERY)),,$(error Set RUST_DOC_QUERY=<query>))$(call _r_doc_ferritin_tc_warn,$(_r_doc_search_local))$(if $(_r_doc_search_local),$(call _r_doc_nightly_check,$(_r_doc_search_local),doc-search)$(call _r_mkdir,$(call _r_doc_cache,$(_r_doc_search_local),ferritin)))
-	@$(_r_plus)$(call _r_cd,$(if $(_r_doc_search_local),$(call _r_ws,$(_r_doc_search_local)),$(PROJECT_ROOT))) $(call _r_call,RUST_DOC_SEARCH,$(_r_doc_search_local),$(RUST_DOC_CRATE))
+$(_r_p)doc-search: $(call _r_ferritin_dep,$(_r_doc_search_local)) $(if $(_r_doc_search_local),$(call _r_pre,$(_r_doc_search_local)))
+	@$(if $(strip $(RUST_DOC_QUERY)),,$(error Set RUST_DOC_QUERY=<query>))$(if $(_r_doc_search_local),$(call _r_doc_ferritin_check,$(_r_doc_search_local),doc-search)$(call _r_mkdir,$(call _r_doc_cache,$(_r_doc_search_local),ferritin)))
+	@$(_r_plus)$(call _r_cd,$(if $(_r_doc_search_local),$(call _r_ws,$(_r_doc_search_local)),$(PROJECT_ROOT))) $(call _r_call,RUST_DOC_SEARCH,$(_r_doc_search_local),$(call _r_doc_strip_root,$(RUST_DOC_CRATE)))
 endif
 ##+ $(RUST_TARGET_PREFIX)doc-search.<slug>: Search one local crate for RUST_DOC_QUERY.
 ifneq ($(strip $(RUST_CRATE_SLUGS)),)
 $(call _r_list,doc-search,$(RUST_CRATE_SLUGS)): $(_r_p)doc-search.%:
-	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-search,$*),$(if $(strip $(RUST_DOC_QUERY)),,$(error Set RUST_DOC_QUERY=<query>))$(call _r_doc_ferritin_tc_warn,$*)$(call _r_doc_nightly_check,$*,doc-search)$(call _r_mkdir,$(call _r_doc_cache,$*,ferritin)))
+	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),$(call _r_skip,doc-search,$*),$(if $(strip $(RUST_DOC_QUERY)),,$(error Set RUST_DOC_QUERY=<query>))$(call _r_doc_ferritin_check,$*,doc-search)$(call _r_mkdir,$(call _r_doc_cache,$*,ferritin)))
 	@$(if $(filter $*,$(RUST_CRATE_SLUGS_NO_LIB) $(RUST_CRATE_SLUGS_NO_DOC)),,$(_r_plus)$(call _r_cd,$(call _r_ws,$*)) $(call _r_call,RUST_DOC_SEARCH,$*,$(call rust_library_name,$*)))
 endif
 
