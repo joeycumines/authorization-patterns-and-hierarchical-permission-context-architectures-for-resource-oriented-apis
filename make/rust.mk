@@ -57,7 +57,10 @@
 # doc-text, doc-all   Render textual/Markdown API docs via ferritin (go doc)
 # doc-search          Search textual API docs via ferritin
 # doc-json            Emit nightly rustdoc JSON under RUST_DOC_JSON_DIR
-# public-api          Print or diff canonical public API via cargo-public-api
+# public-api          Export public signatures with parameter names and all impls
+#   make public-api.<slug> > api.txt
+#   make doc-all.<slug> > docs.txt
+#   Use RUST_PUBLIC_API_FLAGS=-sss for a compact signature list.
 # toolchain-install-doc  Install nightly doc toolchain and rust-docs-json
 # dist, package       Prepare publishable .crate archives
 # Cargo has no corresponding info, dvi, pdf, ps, install-info, install-dvi,
@@ -381,7 +384,8 @@ RUST_DOC_JSON_FLAGS ?=
 RUST_DOC_RUSTDOC_FLAGS ?=
 RUST_DOC_TEXT_FLAGS ?=
 RUST_DOC_SEARCH_FLAGS ?=
-RUST_PUBLIC_API_FLAGS ?= -sss
+# Keep diffs compact and insensitive to parameter renames.
+RUST_PUBLIC_API_FLAGS ?= $(if $(filter diff,$(firstword $(OPTIONS))),-sss,-v)
 RUST_FIX_FLAGS ?=
 RUST_COVER_FLAGS ?=
 RUST_PACKAGE_FLAGS ?=
@@ -1484,7 +1488,7 @@ $(call _r_list,doc-search,$(RUST_CRATE_SLUGS)): $(_r_p)doc-search.%:
 endif
 
 .PHONY: $(_r_p)public-api $(call _r_list,public-api,$(RUST_CRATE_SLUGS))
-$(RUST_TARGET_PREFIX)public-api: $(_r_require) $(call _r_list,public-api,$(filter-out $(RUST_CRATE_SLUGS_NO_LIB),$(RUST_DEFAULT_SLUGS))) ## Print or diff canonical public API signatures via cargo-public-api. Accepts .<slug>.
+$(RUST_TARGET_PREFIX)public-api: $(_r_require) $(call _r_list,public-api,$(filter-out $(RUST_CRATE_SLUGS_NO_LIB),$(RUST_DEFAULT_SLUGS))) ## Export all public signatures, parameter names and impls. Accepts .<slug>. Use RUST_PUBLIC_API_FLAGS=-sss for compact output.
 ##+ $(RUST_TARGET_PREFIX)public-api.<slug>: Print or diff one crate's public API (e.g. OPTIONS="diff latest").
 ifneq ($(strip $(RUST_CRATE_SLUGS)),)
 $(call _r_list,public-api,$(RUST_CRATE_SLUGS)): $(_r_p)public-api.%:
