@@ -20,18 +20,25 @@ const SECOND: &str = "companies/A/teams/B/widgets/w2";
 const TWIN: &str = "companies/A/teams/C/widgets/w1";
 const ROWS: [&str; 5] = [TEAM, OTHER_TEAM, FIRST, SECOND, TWIN];
 
-/// Each alias, and what it can lead to.
-const ALIASES: [(&str, &[&str]); 4] = [
-    ("companies/A/teams/B/widgets/latest", &[FIRST, SECOND, TWIN]),
-    ("companies/A/teams/B/widgets/newest", &[FIRST, SECOND, TWIN]),
-    ("companies/A/teams/now", &[TEAM, OTHER_TEAM]),
-    ("companies/mine", &["companies/A"]),
+const MINE: &str = "companies/mine";
+const NOW: &str = "companies/A/teams/now";
+const NEWEST: &str = "companies/A/teams/B/widgets/newest";
+/// The latest widget of each team.
+const LATEST: [&str; 2] = [
+    "companies/A/teams/B/widgets/latest",
+    "companies/A/teams/C/widgets/latest",
 ];
+/// Prefixes below one that is indirect too, as a caller writes them.
+const MINE_NOW: &str = "companies/mine/teams/now";
+const NOW_LATEST: &str = "companies/A/teams/now/widgets/latest";
+const MINE_NOW_LATEST: &str = "companies/mine/teams/now/widgets/latest";
 
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 10] = [
     "companies/A/teams/B/widgets/latest",
     "companies/A/teams/B/widgets/newest",
     "companies/A/teams/now/widgets/w1",
+    NOW_LATEST,
+    MINE_NOW_LATEST,
     "companies/mine/teams/-/widgets/w1",
     "companies/A/teams/-/widgets/w1",
     FIRST,
@@ -58,11 +65,12 @@ impl Draw {
     }
 }
 
-const RPCS: [&str; 5] = [
+const RPCS: [&str; 6] = [
     "ActOnWidgets",
     "GetWidget",
     "DeleteWidget",
     "RunWidgets",
+    "UpdateWidget",
     "BatchUpdateWidgets",
 ];
 const KEYS: [&str; 4] = ["use", "enter", "copy", "move"];
@@ -108,7 +116,9 @@ fn requested(draw: &mut Draw, rpc: &str) -> (Vec<u8>, usize) {
 fn messages(rpc: &str) -> Vec<Vec<u8>> {
     let request = |fields: &[Vec<u8>]| message_def(&format!("{rpc}Request"), fields, &[]);
     let partial = field_def("return_partial_success", 4, 8, &[]);
+    let upsert = field_def("allow_missing", 4, 8, &[]);
     let of = |message| [str_field(6, message)];
+    let widget = field_def("widget", 1, 11, &of(".etag.v1.Widget"));
     match rpc {
         "RunWidgets" => {
             let runs = repeated_field_def("runs", 1, 11, &of(".etag.v1.Run"));
@@ -119,7 +129,6 @@ fn messages(rpc: &str) -> Vec<Vec<u8>> {
         }
         "BatchUpdateWidgets" => {
             let one = ".etag.v1.UpdateWidgetRequest";
-            let widget = field_def("widget", 1, 11, &of(".etag.v1.Widget"));
             vec![
                 message_def("UpdateWidgetRequest", &[widget], &[]),
                 request(&[
@@ -129,27 +138,31 @@ fn messages(rpc: &str) -> Vec<Vec<u8>> {
                 ]),
             ]
         }
+        "UpdateWidget" => vec![request(&[widget, upsert])],
         _ => vec![request(&[
             named("name", 1),
             named("other", 2),
             named("third", 3),
-            field_def("allow_missing", 4, 8, &[]),
+            upsert,
         ])],
     }
 }
 
 /// A server of one method, for a caller with some of its permissions.
 fn server(draw: &mut Draw, rpc: &str) -> Option<Server> {
-    let (authz, keys) = if rpc == "BatchUpdateWidgets" {
-        (standard(&[]), vec!["update"])
-    } else {
-        let (authz, count) = requested(draw, rpc);
-        (authz, KEYS[..count].to_vec())
+    let (authz, keys) = match rpc {
+        "BatchUpdateWidgets" => (standard(&[]), vec!["update"]),
+        // An upsert also needs to create under the parent of the name.
+        "UpdateWidget" => (standard(&[]), vec!["update", "create"]),
+        _ => {
+            let (authz, count) = requested(draw, rpc);
+            (authz, KEYS[..count].to_vec())
+        }
     };
     let mut messages = messages(rpc);
     messages.push(message_def("Done", &[], &[]));
     let output = match rpc {
-        "GetWidget" => ".etag.v1.Widget",
+        "GetWidget" | "UpdateWidget" => ".etag.v1.Widget",
         "RunWidgets" | "BatchUpdateWidgets" => ".google.longrunning.Operation",
         _ => ".etag.v1.Done",
     };
@@ -220,6 +233,7 @@ fn body(draw: &mut Draw, rpc: &str) -> Vec<u8> {
                 parts.push(rec(2, &rec(1, &str_field(1, name(draw)))));
             }
         }
+        "UpdateWidget" => parts.push(rec(1, &str_field(1, name(draw)))),
         _ => parts.extend([1, 2, 3].map(|number| str_field(number, name(draw)))),
     }
     parts.push(num(4, draw.below(2) as u64));
@@ -324,17 +338,57 @@ fn end(server: &Server, call: &EncodedCall, aliases: &[Alias], rows: &Rows) -> E
     }
 }
 
-/// What the host found for each alias.
+fn lookup(supplied: &str, target: Option<&str>) -> Alias {
+    match target {
+        Some(target) => found(supplied, target),
+        None => unknown(supplied),
+    }
+}
+
+/// What the host found for each prefix. One below another that is indirect too
+/// is listed under the parent found there, or as the caller wrote it, or both.
+/// Below a parent that was not found it is as the caller wrote it, and missing.
 fn lookups(draw: &mut Draw) -> Vec<Alias> {
-    let mut lookups = Vec::new();
-    for (supplied, targets) in ALIASES {
-        lookups.push(if draw.one_in(4) {
-            unknown(supplied)
-        } else {
-            found(supplied, draw.pick(targets))
-        });
+    let leads =
+        |draw: &mut Draw, targets: &[&'static str]| (!draw.one_in(4)).then(|| draw.pick(targets));
+    let widgets = [FIRST, SECOND, TWIN];
+    let company = leads(draw, &["companies/A"]);
+    let team = leads(draw, &[TEAM, OTHER_TEAM]);
+    let latest = LATEST.map(|_| leads(draw, &widgets));
+    let latest_there = team.and_then(|team| latest[usize::from(team == OTHER_TEAM)]);
+    let mut lookups = vec![
+        lookup(MINE, company),
+        lookup(NOW, team),
+        lookup(NEWEST, leads(draw, &widgets)),
+        lookup(LATEST[0], latest[0]),
+        lookup(LATEST[1], latest[1]),
+    ];
+    for (written, parent, target) in [
+        (MINE_NOW, company, team),
+        (NOW_LATEST, team, latest_there),
+        (MINE_NOW_LATEST, company.and(team), latest_there),
+    ] {
+        if parent.is_none() {
+            lookups.push(unknown(written));
+        } else if draw.one_in(2) {
+            lookups.push(lookup(written, target));
+        }
     }
     lookups
+}
+
+/// The same prefixes, when the host finds none of them.
+fn nothing() -> Vec<Alias> {
+    let written = [
+        MINE,
+        NOW,
+        NEWEST,
+        LATEST[0],
+        MINE_NOW,
+        NOW_LATEST,
+        MINE_NOW_LATEST,
+    ];
+    written.map(unknown).into()
 }
 
 fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
@@ -349,8 +403,7 @@ fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
             let body = body(&mut draw, rpc);
             let call = call(&format!("etag.v1.WidgetService/{rpc}"), body.clone());
             let rows = ROWS.map(|_| draw.pick(&[None, Some(false), Some(true)]));
-            let nothing = ALIASES.map(|(supplied, _)| unknown(supplied));
-            let blank = end(&server, &call, &nothing, &rows);
+            let blank = end(&server, &call, &nothing(), &rows);
             let aliases = lookups(&mut draw);
             let seen = end(&server, &call, &aliases, &rows);
             assert!(
