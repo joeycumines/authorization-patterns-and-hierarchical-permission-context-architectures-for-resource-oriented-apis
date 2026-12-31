@@ -117,14 +117,14 @@ Simple trait implementations appear next to the type. The outline omits
 compiler-generated auto traits and blanket implementations.
 
 ```sh
-gmake api > authz.txt
-gmake api RUST_API_MODULE=server > server.txt
-gmake api.root RUST_API_MODULE=server::cache > cache.txt
-gmake api-all > project.txt
+gmake rust.api > authz.txt
+gmake rust.api RUST_API_MODULE=server > server.txt
+gmake rust.api.root RUST_API_MODULE=server::cache > cache.txt
+gmake rust.api-all > project.txt
 ```
 
 A module includes its public children. Here the default library is `authz`.
-The project export also includes the fuzz library. Use `gmake api.fuzz` to
+The project export also includes the fuzz library. Use `gmake rust.api.fuzz` to
 read that library alone. The renderer in `make/rust-api` is a separate Rust
 workspace with its own lockfile. It expects rustdoc JSON format 61. Select
 a compatible nightly with `RUST_DOC_TOOLCHAIN`.
@@ -138,7 +138,7 @@ interface is GNU Make 4.x (`gmake` on macOS):
 ```sh
 gmake help       # complete target catalog
 gmake adopter    # build and run the outside-consumer example
-gmake test       # locked, offline Rust tests
+gmake rust.test  # locked, offline Rust tests
 gmake check      # Rust, Buf/api-linter, Playwright spec checks and proof build
 gmake release    # check, closed kernel reductions, and the crate against its compiled translation
 ```

@@ -23,7 +23,7 @@ PROJECT_ROOT := $(patsubst %/,%,$(dir $(ROOT_MAKEFILE)))
 SHELL := /bin/bash
 
 GO_TARGET_PREFIX := go.
-RUST_TARGET_PREFIX :=
+RUST_TARGET_PREFIX := rust.
 MAKEFILE_TARGET_PREFIXES := RUST_TARGET_PREFIX
 
 PROJECT_NAME ?= authz
@@ -100,15 +100,20 @@ include $(PROJECT_ROOT)/make/proof.mk
 include $(PROJECT_ROOT)/make/spec.mk
 include $(PROJECT_ROOT)/make/fuzz.mk
 
+# The library is the default crate. The others are not part of it, so rust.mk
+# leaves them out of rust.all and its relatives. Its clean targets include them.
+_extra_crates := $(foreach p,$(RUST_EXTRA_CRATE_PATHS),$(call rust_crate_path_to_slug,$p))
+_every_crate = $(RUST_TARGET_PREFIX)$1 $(addprefix $(RUST_TARGET_PREFIX)$1.,$(_extra_crates))
+
 ##@ Project Targets
 
 .PHONY: all check release adopter fmt lint clean mostlyclean distclean
-all: go.all proto-lint spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
+all: $(call _every_crate,all) go.all proto-lint spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
 check: all proof ## Complete uninstalled verification, including the Lake proof build.
 release: check toolchain.test proof.checks fuzz.limits fuzz.check ## Run all checks plus backend tests, closed kernel-reduction checks and the comparison with the compiled translation.
-adopter: bin-run.tests.adopter ## Build and run the outside adopter example.
-fmt: go.fmt buf.format ## Format Go tooling and protobuf schemas (Rust fmt is included).
-lint: go.lint proto-lint ## Run Go and Rust lint checks plus Buf/api-linter (Rust clippy is included).
-clean: go.clean proof.clean spec.clean fixtures.clean fuzz.clean ## Remove build outputs while retaining package caches.
-mostlyclean: go.mostlyclean proof.mostlyclean spec.clean fuzz.mostlyclean ## Remove local reports and temporary proof/check outputs.
-distclean: go.distclean proof.distclean spec.distclean fixtures.clean fuzz.distclean ## Remove all generated state and downloaded dependencies.
+adopter: rust.bin-run.tests.adopter ## Build and run the outside adopter example.
+fmt: $(call _every_crate,fmt) go.fmt buf.format ## Format Rust, Go and protobuf sources.
+lint: $(call _every_crate,lint) go.lint proto-lint ## Run Rust and Go lint checks plus Buf/api-linter.
+clean: rust.clean go.clean proof.clean spec.clean fixtures.clean fuzz.clean ## Remove build outputs while retaining package caches.
+mostlyclean: rust.mostlyclean go.clean proof.mostlyclean spec.clean fuzz.mostlyclean ## Remove local reports and temporary proof/check outputs.
+distclean: rust.distclean go.clean proof.distclean spec.distclean fixtures.clean fuzz.distclean ## Remove all generated state and downloaded dependencies.

@@ -38,6 +38,6 @@ make-all-in-container: ## Fetch pinned dependencies and run the complete suite o
 		-e CARGO_HOME=/cache/cargo -e RUSTUP_TOOLCHAIN="$$channel"); \
 	flags=(RUST_OUT_DIR=/cache/out RUST_TARGET_DIR=/cache/target RUST_LOCKED=true); \
 	docker run "$${opts[@]}" "$(RUST_CI_IMAGE)" sh -ec \
-		'rustup toolchain install "$$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt -c clippy && make fetch RUST_OFFLINE=false "$$@"' sh "$${flags[@]}"; \
-	docker run "$${opts[@]}" --network=none "$(RUST_CI_IMAGE)" make all RUST_OFFLINE=true "$${flags[@]}"
+		'rustup toolchain install "$$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt -c clippy && make $(RUST_TARGET_PREFIX)fetch RUST_OFFLINE=false "$$@"' sh "$${flags[@]}"; \
+	docker run "$${opts[@]}" --network=none "$(RUST_CI_IMAGE)" make $(RUST_TARGET_PREFIX)all RUST_OFFLINE=true "$${flags[@]}"
 endif
