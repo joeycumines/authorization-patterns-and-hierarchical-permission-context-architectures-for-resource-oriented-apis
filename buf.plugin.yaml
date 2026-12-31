@@ -1,0 +1,13 @@
+# The repository's schemas, checked by its own plugin. It is not in buf.yaml,
+# because Buf needs the built program to run any command there.
+version: v2
+modules:
+  - path: proto
+  - path: tests/fixtures
+deps:
+  - buf.build/googleapis/googleapis
+lint:
+  use:
+    - AUTHZ
+plugins:
+  - plugin: buf-plugin-authz

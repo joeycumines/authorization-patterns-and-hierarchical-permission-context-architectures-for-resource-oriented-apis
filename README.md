@@ -83,6 +83,9 @@ each role gains and loses: keys, and the RPCs they open. Run it in CI, so that
 adding `ListWidgets` shows who gets it. It also lists every method, permission
 and resource type whose declaration changed. When descriptors are refused,
 `Catalog::diagnose` gives each fault with the file and source path it is at.
+If you use Buf, [buf-plugin-authz](buf-plugin-authz) does both: it reports
+invalid and breaking declarations in `buf lint` and `buf breaking`, and prints
+what a release changes for your roles.
 
 For a frontend, `Server::query_permission_contexts` answers with what a caller
 may do, and `client::Client` keeps the answer and says which methods to offer

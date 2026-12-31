@@ -28,6 +28,13 @@ BUF_CURL_METHOD ?=
 BUF_CURL_SERVER ?=
 BUF_AGENT_FLAGS ?= --bind 127.0.0.1 --port 8080
 
+# The check plugin of this repository, and what it checks: whole modules, and
+# files that are linted alone because they repeat each other's packages.
+BUF_PLUGIN_CRATE ?= buf-plugin-authz
+BUF_PLUGIN_CONFIG ?= buf.plugin.yaml
+BUF_PLUGIN_MODULES ?= proto
+BUF_PLUGIN_FILES ?= $(patsubst $(PROJECT_ROOT)/%,%,$(wildcard $(PROJECT_ROOT)/tests/fixtures/*.proto))
+
 ##@ Buf Targets
 
 .PHONY: buf.format buf.fmt
@@ -39,6 +46,15 @@ buf.fmt: buf.format ## Alias for buf.format.
 .PHONY: buf.lint
 buf.lint: ## Lint protobuf files using 'buf lint'.
 	$(BUF) $(BUF_FLAGS) --error-format=$(BUF_ERROR_FORMAT) lint $(BUF_LINT_FLAGS) $(BUF_INPUT)
+
+.PHONY: buf.plugin-check
+buf.plugin-check: $(RUST_TARGET_PREFIX)build.$(BUF_PLUGIN_CRATE) ## Lint the schemas and fixtures with this repository's plugin.
+	@set -euo pipefail; \
+	export PATH="$(dir $(call rust_artifact_path,$(BUF_PLUGIN_CRATE),bin)):$$PATH"; \
+	lint() { $(BUF) $(BUF_FLAGS) --error-format=$(BUF_ERROR_FORMAT) lint --config "$(BUF_PLUGIN_CONFIG)" "$$@"; }; \
+	for module in $(BUF_PLUGIN_MODULES); do lint "$$module"; done; \
+	for file in $(BUF_PLUGIN_FILES); do lint --path "$$file"; done; \
+	printf 'The plugin accepts %s modules and %s files\n' "$(words $(BUF_PLUGIN_MODULES))" "$(words $(BUF_PLUGIN_FILES))"
 
 .PHONY: buf.breaking
 buf.breaking: ## Check for breaking changes (requires BUF_BREAKING_AGAINST to be set).

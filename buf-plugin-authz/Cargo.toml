@@ -1,0 +1,22 @@
+[package]
+name = "buf-plugin-authz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Buf check plugin for authorization annotations: lint, breaking changes and role review"
+repository = "https://github.com/joeycumines/authorization-patterns-and-hierarchical-permission-context-architectures-for-resource-oriented-apis"
+
+# Its own workspace: nothing here is a dependency of the library.
+[workspace]
+
+[dependencies]
+authz = { path = "..", version = "0.1.0" }
+prost = "0.14.4"
+prost-types = "0.14.4"
+# Reads the roles to review.
+serde_json = "1"
+
+[[test]]
+name = "plugin"
+path = "tests/plugin/main.rs"

@@ -36,7 +36,7 @@ RUST_DENY_WARNINGS ?= true
 RUST_CLIPPY_FLAGS ?= --all-targets
 RUST_TEST_RUNNER ?= cargo
 RUST_WORKSPACE_ROOTS ?= .
-RUST_EXTRA_CRATE_PATHS ?= $(patsubst $(PROJECT_ROOT)/%/Cargo.toml,./%,$(wildcard $(PROJECT_ROOT)/tests/adopter/Cargo.toml $(PROJECT_ROOT)/fuzz/Cargo.toml))
+RUST_EXTRA_CRATE_PATHS ?= $(patsubst $(PROJECT_ROOT)/%/Cargo.toml,./%,$(wildcard $(addprefix $(PROJECT_ROOT)/,$(addsuffix /Cargo.toml,tests/adopter fuzz buf-plugin-authz))))
 RUST_CRATE_PATHS_EXCLUDE_PATTERNS ?= $(RUST_CRATE_PATHS_EXCLUDE_PATTERNS_DEFAULT)
 RUST_TARGET_DIR ?= $(RUST_OUT_DIR)/target
 RUST_FERRITIN_VERSION ?= 0.17.0
@@ -108,7 +108,7 @@ _every_crate = $(RUST_TARGET_PREFIX)$1 $(addprefix $(RUST_TARGET_PREFIX)$1.,$(_e
 ##@ Project Targets
 
 .PHONY: all check release adopter fmt lint clean mostlyclean distclean
-all: $(call _every_crate,all) go.all proto-lint spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
+all: $(call _every_crate,all) go.all proto-lint buf.plugin-check spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
 check: all proof ## Complete uninstalled verification, including the Lake proof build.
 release: check toolchain.test proof.checks fuzz.limits fuzz.check ## Run all checks plus backend tests, closed kernel-reduction checks and the comparison with the compiled translation.
 adopter: rust.bin-run.tests.adopter ## Build and run the outside adopter example.
