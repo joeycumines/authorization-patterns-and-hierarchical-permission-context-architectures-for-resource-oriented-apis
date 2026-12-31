@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::capability_diff #0 none []
+= (CapabilityDiff (some (ServiceChange none (some "widgets.example"))) [] [] [(MethodChange "widgets.v1.WidgetService/GetWidget" Added []) (MethodChange "widgets.v1.WidgetService/ListWidgets" Added []) (MethodChange "widgets.v1.WidgetService/SearchWidgets" Added []) (MethodChange "widgets.v1.WidgetService/CreateWidget" Added []) (MethodChange "widgets.v1.WidgetService/UpdateWidget" Added []) (MethodChange "widgets.v1.WidgetService/ExpungeWidget" Added []) (MethodChange "widgets.v1.WidgetService/MoveWidget" Added []) (MethodChange "widgets.v1.WidgetService/BatchUpdateWidgets" Added []) (MethodChange "widgets.v1.WidgetService/InspectAccessPolicy" Added []) (MethodChange "widgets.v1.WidgetService/ExportAuditLog" Added []) (MethodChange "google.longrunning.Operations/GetOperation" Added [])] [(KeyChange "widgets.get" Added []) (KeyChange "widgets.list" Added []) (KeyChange "widgets.search" Added []) (KeyChange "widgets.create" Added []) (KeyChange "widgets.setOwner" Added []) (KeyChange "widgets.update" Added []) (KeyChange "widgets.expunge" Added []) (KeyChange "widgets.delete" Added []) (KeyChange "teams.inspectAccessPolicy" Added []) (KeyChange "service.exportAuditLog" Added [])] [(ResourceChange "widgets.example/Team" Added []) (ResourceChange "widgets.example/Widget" Added [])])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])

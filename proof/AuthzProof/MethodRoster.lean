@@ -2,6 +2,8 @@ module
 public import AuthzProof.ImportCompleteness
 public import AuthzProof.ResolveImports
 public import AuthzProof.ImportResources
+public import AuthzProof.GuardedTypes
+public import AuthzProof.NameTables
 
 /-! §4.2, service-wide registration. The fallback for a package without a
     service name requires a real handler. An empty service or a service
@@ -64,9 +66,51 @@ def ReadImportsWith (family : ReaderFamily) (p : Selection) (own available : Vec
   unguarded svc rpc := Within p.schema svc.file fun f =>
     Then (ImportResources p.schema f.package rpc own) ((family p.schema available p.logical).unguarded svc rpc)
 
+/-- The method is one that the schema declares, by its full name. -/
+def Spelled (s : Schema) (m : descriptor.Method) : Prop :=
+  ∃ svc ∈ s.services.val, ∃ rpc ∈ svc.methods.val, RpcPath svc.name rpc.name m.rpc
+
+/-- An RPC has one declaration. Its own service gives it, so an import cannot
+    name an RPC of the same API. -/
+def DeclaredOnce (methods : MethodList) : Ans Unit → Prop :=
+  Pick (NameTables.spellings (·.rpc) methods.val).Nodup (Ok ()) (Refuse .DuplicateOption)
+
+theorem once_gives (methods : MethodList) (few : 2 * methods.val.length < UScalarTy.Usize.size)
+    (short : ∀ m ∈ methods.val, Table.Short m.rpc.bytes.val) :
+    Gives Eq (descriptor.register.check_declared_once methods) (DeclaredOnce methods) := by
+  obtain ⟨t,e,h⟩ := NameTables.nothing
+  have run : _ ∨ _ := NameTables.numbering (·.rpc) .DuplicateOption
+    (fun x => descriptor.register.check_declared_once_loop.body x.1 x.2) (fun _ => .Ok ()) (fun _ => .Err .DuplicateOption)
+    (fun _ => rfl) (fun x xs t t' run => by
+      unfold descriptor.register.check_declared_once_loop.body descriptor.register.declare_once
+      refine (bind_ok ..).trans ?_
+      dsimp only
+      rw [run]; rfl) (fun x xs t t' run => by
+      unfold descriptor.register.check_declared_once_loop.body descriptor.register.declare_once
+      refine (bind_ok ..).trans ?_
+      dsimp only
+      rw [run]; rfl) methods.val h (by simpa using few) short
+  unfold descriptor.register.check_declared_once DeclaredOnce
+  refine known e (known rfl ?_)
+  rcases run with ⟨_,run,all⟩ | ⟨_,run,bad⟩
+  · rw [pick_true (by simpa using all.distinct)]
+    exact becomes run (ret rfl)
+  · rw [pick_false (by simpa using bad)]
+    exact becomes run (ret rfl)
+
 def Served (p : Selection) (methods : MethodList) : Ans MethodList → Prop :=
+  Then (DeclaredOnce methods) fun _ =>
   Pick (p.logical = none) (Pick (Pure methods.val) (Ok methods) (Refuse .InvalidServiceName))
     (Ok methods)
+
+theorem Served.once {p methods out} (h : Served p methods (.Ok out)) :
+    out = methods ∧ (NameTables.spellings (·.rpc) methods.val).Nodup := by
+  obtain ⟨_,⟨once,_⟩ | ⟨_,bad⟩,h⟩ := Then.ok h
+  case inr => cases bad
+  rcases h with ⟨_,⟨_,eq⟩ | ⟨_,bad⟩⟩ | ⟨_,eq⟩
+  · cases eq; exact ⟨rfl,once⟩
+  · cases bad
+  · cases eq; exact ⟨rfl,once⟩
 
 def ImportedRoster (family : ReaderFamily) (p : Selection) (ms : Slice Member)
     (own available : Vec Resource) (advisory : Bool) (localResult : LocalAnswer) : Ans MethodList → Prop :=
@@ -81,6 +125,26 @@ def MethodRoster (family : ReaderFamily) (p : Selection) (ms : Slice Member)
   Then (MethodsOf p.schema ms advisory (family p.schema available p.logical))
     (ImportedRoster family p ms own available advisory)
 
+/-- The local methods and the imports that make up a roster. -/
+theorem roster_source {family p ms own available advisory methods}
+    (roster : MethodRoster family p ms own available advisory (.Ok methods)) :
+    ∃ b locals entries, MethodsOf p.schema ms advisory (family p.schema available p.logical)
+      (.Ok (b,locals,entries)) ∧
+      Resolve p.schema (ReadImportsWith family p own available) advisory locals entries (.Ok methods) ∧
+      (NameTables.spellings (·.rpc) methods.val).Nodup := by
+  obtain ⟨⟨b,locals,entries⟩,read,imports⟩ := Then.ok roster
+  refine ⟨b,locals,entries,read,?_⟩
+  simp only [ImportedRoster] at imports
+  obtain ⟨_,_,_,_,h⟩ := Then.ok imports
+  rcases h with ⟨_,h⟩ | ⟨_,h⟩
+  · obtain ⟨_,_,h⟩ := Then.ok h
+    obtain ⟨_,read,served⟩ := Then.ok h
+    obtain ⟨rfl,once⟩ := served.once
+    exact ⟨read,once⟩
+  obtain ⟨_,read,served⟩ := Then.ok h
+  obtain ⟨rfl,once⟩ := served.once
+  exact ⟨read,once⟩
+
 structure ReadyForMethods (p : Selection) (ms : Vec Member) (own available : Vec Resource) : Prop where
   linked : Ready p.schema
   fits : FitsPackage p.schema
@@ -88,13 +152,17 @@ structure ReadyForMethods (p : Selection) (ms : Vec Member) (own available : Vec
   count : ms.val.length ≤ p.schema.services.val.length
   entries : MemberFacts p.schema ms.val
   combined : Combined ms (.Ok own)
-  references : AvailableResources p.schema own (.Ok available)
+  references : ∃ a, AvailableResources p.schema own (.Ok a) ∧ a.resources = available
 
 structure ReaderLaws (family : ReaderFamily) (p : Selection) (ms : Vec Member)
     (own available : Vec Resource) : Prop where
   locals : MethodLaws p.schema available p.logical (family p.schema available p.logical)
   imports : ∀ entry, SoundEntry entry → ImportLaw p.schema own available p.logical
     (ReadImportsWith family p own available) entry
+  spelled : ∀ advisory b locals entries methods,
+    MethodsOf p.schema ms advisory (family p.schema available p.logical) (.Ok (b,locals,entries)) →
+    Resolve p.schema (ReadImportsWith family p own available) advisory locals entries (.Ok methods) →
+    ∀ m ∈ methods.val, Spelled p.schema m
 
 private theorem from_result {α β γ : Type} {x : Result γ} {P : Ans α → Prop}
     {Q : α → Ans β → Prop} {g : γ → Result (Ans descriptor.Catalog)} {V : γ → Ans α → Prop}

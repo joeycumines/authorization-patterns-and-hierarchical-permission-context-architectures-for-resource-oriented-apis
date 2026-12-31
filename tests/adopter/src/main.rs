@@ -221,7 +221,7 @@ fn main() -> Result<(), Status> {
         "viewer",
         vec![Selector::class("widgets.example/Widget", AccessClass::Read)],
     );
-    let diff = catalog.capability_diff(&previous, std::slice::from_ref(&viewer));
+    let diff = catalog.capability_diff(Some(&previous), std::slice::from_ref(&viewer));
     assert_eq!(diff.roles[0].gained.len(), 1);
     assert_eq!(diff.roles[0].gained[0].as_bytes(), b"widgets.list");
 

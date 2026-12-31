@@ -26,6 +26,12 @@ theorem nothing : ∃ t, schema.table.Table.new = .ok t ∧ Numbers t [] :=
 /-- What the names of a list of declarations spell. -/
 abbrev spellings {α : Type} (name : α → Str) (xs : List α) : List Bytes := xs.map fun x => (name x).bytes.val
 
+/-- A list whose names a table can number: no two alike, each short, and not too many. -/
+structure Named {α : Type} (key : α → Str) (xs : List α) : Prop where
+  apart : (spellings key xs).Nodup
+  short : ∀ x ∈ xs, Short (key x).bytes.val
+  few : 2 * xs.length < UScalarTy.Usize.size
+
 theorem insert_known {t ks} (h : Numbers t ks) (k : Slice Std.U8) (old : k.val ∈ ks) :
     ∃ i, schema.table.Table.insert t k = .ok ((i, false), t) := by
   obtain ⟨holds, rfl⟩ := h

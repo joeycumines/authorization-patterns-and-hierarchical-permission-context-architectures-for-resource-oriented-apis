@@ -1,2 +1,0 @@
-descriptor::RegistrationError::Display::fmt InvalidField []
-= (pair (Ok unit) ["invalid field declaration"])

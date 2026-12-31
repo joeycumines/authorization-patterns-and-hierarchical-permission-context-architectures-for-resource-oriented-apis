@@ -10,6 +10,9 @@ PROOF_TRANSLATION ?= $(PROOF_LAKE_DIR)/translation
 PROOF_GENERATED ?= $(PROOF_TRANSLATION)/Generated.lean
 LEAN ?= lake
 PROOF_CARGO_OFFLINE ?= true
+# A string literal is a list of its bytes, and Lean descends once for each. The
+# longest one holds the names of all variants of the largest derived `Debug`.
+PROOF_RECURSION_DEPTH ?= 4096
 
 # Include dotfiles and hidden subtrees. Only descend through real directories,
 # since a symlink can lead back to an ancestor.
@@ -90,7 +93,7 @@ $(PROOF_GENERATED): $$(PROOF_EXTRACT_INPUTS) | toolchain.check
 		--locked --offline --lib --target "$(PROOF_TARGET)" --profile dev -v; \
 	jq -e --arg target "$(PROOF_TARGET)" '.has_errors == false and .charon_version == "$(CHARON_VERSION)" and .translated.crate_name == "authz" and .translated.preset == "Aeneas" and [.translated.target_information[].key] == [$$target] and (.translated.target_information[0].value | .target_pointer_size == 8 and .is_little_endian and .panic_strategy == "Unwind") and .translated.runtime_checks == {overflow_checks: true, ub_checks: true, contract_checks: false}' "$$tmp/authz.llbc" >/dev/null || { printf 'Incomplete or mismatched LLBC\n' >&2; exit 1; }; \
 	"$(AENEAS)" -backend lean -lean-bounded -sequential -emit-json -print-error-emitters \
-		-warnings-as-errors -dest "$$tmp" "$$tmp/authz.llbc"; \
+		-max-recdepth $(PROOF_RECURSION_DEPTH) -warnings-as-errors -dest "$$tmp" "$$tmp/authz.llbc"; \
 	test -s "$$tmp/Authz.lean"; \
 	if awk '/^[[:space:]]*(axiom|opaque|sorry|noncomputable section|partial_fixpoint)([[:space:]]|$$)/ {print; bad=1} END {exit bad}' "$$tmp/Authz.lean"; then :; else \
 		printf 'Unresolved definitions in translation\n' >&2; exit 1; \

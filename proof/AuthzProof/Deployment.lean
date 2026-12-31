@@ -77,15 +77,22 @@ theorem deployable (s : server.Server) :
       then .ok (.Ok ()) else .ok (.Err .MissingHandler) :=
   roster s.handlers s.store.catalog.methods.val
 
+/-- Errors name the API's service, or no domain if the API has none. -/
+def UsualDomain (c : descriptor.Catalog) : Str := c.service.getD (Str.ofBytes [])
+
+theorem usual_domain (c : descriptor.Catalog) : server.usual_domain c = .ok (UsualDomain c) := by
+  unfold server.usual_domain UsualDomain
+  cases c.service <;> rfl
+
 theorem register (s : store.Store) (h : server.Handlers) (errors : policy.ErrorPolicy) :
     server.Server.register s h errors = (do
       let tag ← server.etag.descriptor_etag s.catalog
-      if Ready s h then .ok (.Ok ⟨tag,s,h,errors⟩) else .ok (.Err .MissingHandler)) := by
+      if Ready s h then .ok (.Ok ⟨tag,UsualDomain s.catalog,s,h,errors⟩) else .ok (.Err .MissingHandler)) := by
   rw [server.Server.register,store.Store.impl.catalog,bind_ok]
   cases server.etag.descriptor_etag s.catalog with
   | fail | exhausted => rfl
   | ok tag =>
-    rw [bind_ok,bind_ok,deployable]
+    rw [bind_ok,bind_ok,usual_domain,bind_ok,deployable]
     by_cases methods : ∀ m ∈ s.catalog.methods.val, Handles h m
     · rw [ite_eq_left methods,bind_ok,core.result.Result.Insts.CoreOpsTry.branch,bind_ok,StoreLaws.predicates]
       by_cases all : ∀ a ∈ s.policy.bindings.val, StoreLaws.Covered h a
@@ -93,6 +100,10 @@ theorem register (s : store.Store) (h : server.Handlers) (errors : policy.ErrorP
       · rw [ite_eq_right all,ite_eq_right (show ¬ Ready s h from fun r => all r.2)]; rfl
     · rw [ite_eq_right methods,ite_eq_right (fun all => methods all.1)]
       rfl
+
+/-- A host may name another domain for its errors. Nothing else changes. -/
+theorem with_error_domain (s : server.Server) (d : Str) :
+    server.Server.with_error_domain s d = .ok {s with domain := d} := rfl
 
 #print axioms deployable
 #print axioms register

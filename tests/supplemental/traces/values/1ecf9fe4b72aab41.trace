@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic TooManyFields (Place "a" []))
+= (Diagnostic TooManyFields (Place "a" []))

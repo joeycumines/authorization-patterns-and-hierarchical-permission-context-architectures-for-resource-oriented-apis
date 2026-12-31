@@ -15,13 +15,10 @@ theorem batch_denial (domain : Str) (plan : request.Plan) (key : Str)
     (keySize : key.bytes.val.length ≤ Storage.userEnd)
     (parent : ∀ c, plan.parent = some c → CheckInput c) :
     Gives Eq (server.batch_denial domain plan key) (Denial.Issued domain key (Denial.BatchName plan)) := by
-  apply Denial.batch domain key plan _ keySize _
-  · cases eq : plan.parent with
-    | none => rw [Denial.BatchName, eq]; exact .nil
-    | some c => simpa only [Denial.BatchName, eq] using (parent c eq).text
-  · cases eq : plan.parent with
-    | none => rw [Denial.BatchName, eq]; exact Nat.zero_le _
-    | some c => simpa only [Denial.BatchName, eq] using (parent c eq).bytes
+  refine Denial.batch domain key plan ?_ keySize
+  cases eq : plan.parent with
+  | none => rw [Denial.BatchName, eq]; exact .nil
+  | some c => simpa only [Denial.BatchName, eq] using (parent c eq).text
 
 def UnbindableDenial (domain key : Str) (checks : List request.Check) (status : server.Status) : Prop :=
   (∃ c, Scan.First CheckUnbound checks c ∧ Denial.ForCheck domain c status) ∨
@@ -33,7 +30,7 @@ private theorem unbindable_denial (domain key : Str) (cs : List request.Check)
   let body := server.item_status_loop.body domain key
   induction cs with
   | nil =>
-    obtain ⟨st, _, run, rfl, only⟩ := Denial.denied domain key pb%"" .nil keySize (Nat.zero_le _)
+    obtain ⟨st, _, run, rfl, only⟩ := Denial.denied domain key pb%"" .nil keySize
     have stop : body ⟨[]⟩ = .ok (.done st) := by
       simp [body, server.item_status_loop.body, alloc.string.String.deref, alloc.string.String.as_str, run]
     change Gives Eq (iterate body 1 ⟨[]⟩) _

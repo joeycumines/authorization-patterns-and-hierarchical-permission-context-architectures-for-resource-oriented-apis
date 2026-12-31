@@ -1,2 +1,0 @@
-domain::PatternError::Display::fmt InvalidSegment [false true true]
-= (pair (Err unit) ["expected alternating literals and {id} segments"])

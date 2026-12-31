@@ -445,7 +445,7 @@ fn capability_diff_reports_gains_losses_issues_and_effect_changes() {
         Role::new("broken", vec![operation_selector("retired")]),
         Role::new("empty", vec![]),
     ];
-    let forward = next.capability_diff(&first, &roles);
+    let forward = next.capability_diff(Some(&first), &roles);
     assert!(forward.effects.is_empty());
     assert_eq!(forward.roles.len(), 4);
     assert_eq!(forward.roles[0].role.as_bytes(), b"viewer");
@@ -464,7 +464,7 @@ fn capability_diff_reports_gains_losses_issues_and_effect_changes() {
     assert_eq!(forward.roles[2].issues.len(), 1);
     assert_eq!(forward.roles[3].issues.len(), 1);
 
-    let back = first.capability_diff(&next, &roles);
+    let back = first.capability_diff(Some(&next), &roles);
     assert_eq!(
         back.roles[0]
             .lost

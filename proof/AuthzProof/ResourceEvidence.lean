@@ -113,36 +113,78 @@ theorem combined_sizes {p ms own} (sources : RosterSources p ms)
     · exact local_sizes decl
   have keep := Goes.through insert SizedList prior (fun x mem _ _ good turn => ?_)
   · obtain ⟨_,good,eq⟩ := keep; cases eq;exact good
-  obtain ⟨_,_,add⟩ := Then.ok turn
+  obtain ⟨_,_,add⟩ := turn.ok
   exact added_size good (sized _ mem) add
 
-private theorem offer_size {message v r w} (prior : SizedList v)
-    (fit : Fit r) (offer : Offer message v r (.Ok w)) : SizedList w := by
+/-- A repeated definition mixes the fields of two. What holds of both, and of every such mix, holds of all that is known. -/
+theorem DefinedAs.all {P : Resource → Prop} (named : ∀ q r, P q → P r → P {q with plural := r.plural})
+    (shaped : ∀ q r, P q → P r → P {q with patterns := r.patterns}) {a r w}
+    (prior : ∀ q ∈ a.resources.val, P q) (one : P r) (h : DefinedAs a r w) : ∀ q ∈ w.resources.val, P q := by
+  obtain ⟨_ | f,look,h⟩ := h
+  · intro x mem
+    rw [h.2.2] at mem
+    rcases List.mem_append.mp mem with old | last
+    · exact prior x old
+    cases List.mem_singleton.mp last;exact one
+  have first := prior f (Scan.First.mem (P := OfType r.resource_type) look)
+  intro x mem
+  rw [h.resources] at mem
+  rcases List.mem_append.mp mem with old | last
+  · obtain ⟨q,mq,rfl⟩ := List.mem_map.mp old
+    split
+    · exact named q r (prior q mq) one
+    · exact prior q mq
+  split at last
+  · cases List.mem_singleton.mp last
+    have mixed := shaped r f one first
+    split
+    · exact mixed
+    · exact named _ f mixed first
+  · cases last
+
+theorem Offer.all {P : Resource → Prop} (named : ∀ q r, P q → P r → P {q with plural := r.plural})
+    (shaped : ∀ q r, P q → P r → P {q with patterns := r.patterns}) {message a option w}
+    (prior : ∀ q ∈ a.resources.val, P q) (one : ∀ r, ResourceDecl message option false (.Ok r) → P r)
+    (offer : Offer message a option (.Ok w)) : ∀ q ∈ w.resources.val, P q := by
   obtain ⟨answer,read,offer⟩ := offer
   cases answer with
-  | Err _ => cases offer;exact prior
+  | Err _ =>
+    obtain ⟨name,_,offer⟩ := offer
+    cases name with
+    | Err _ => cases offer;exact prior
+    | Ok _ =>
+      obtain ⟨_,disputed,same⟩ := offer
+      cases same
+      rw [disputed.resources];exact prior
   | Ok resource =>
-    rcases offer with ⟨_,same⟩ | ⟨_,added⟩
-    · cases same;exact prior
-    exact added_size prior (resource_sized fit read) added
+    obtain ⟨_,defined,same⟩ := offer
+    cases same
+    exact defined.all named shaped prior (one resource read)
 
-theorem available_sizes {s own available} (linked : Ready s) (sizes : SizedList own)
-    (read : AvailableResources s own (.Ok available)) : SizedList available := by
+/-- What every definition keeps true, all the resources that can be named have. -/
+theorem Gathers.keeps {s own a} (P : KnownTypes → Prop) (start : P (OwnTypes own)) (linked : Ready s) (read : Gathers s own (.Ok a))
+    (one : ∀ message option b w, Fit option → P b → Offer message b option (.Ok w) → P w) : P a := by
   obtain ⟨_,messages,files⟩ := Then.ok read
-  have initial := Goes.through messages SizedList sizes (fun _ _ _ _ prior step => ?_)
+  have initial := Goes.through messages P start (fun _ _ _ _ prior step => ?_)
   · obtain ⟨_,ok,same⟩ := initial
     cases same
-    have final := Goes.through files SizedList ok (fun file hf _ _ prior step => ?_)
+    have final := Goes.through files P ok (fun file hf _ _ prior step => ?_)
     · obtain ⟨_,done,last⟩ := final;cases last;exact done
     obtain ⟨_,defs,offers⟩ := Then.ok step
-    obtain ⟨_,done,last⟩ := Goes.through offers SizedList prior
-      (fun _ mem _ _ prev one => offer_size prev (definitions_fit (linked.sound file hf) defs _ mem) one)
+    obtain ⟨_,done,last⟩ := Goes.through offers P prior
+      (fun _ mem _ _ prev step => one _ _ _ _ (definitions_fit (linked.sound file hf) defs _ mem) prev step)
     cases last; exact done
   obtain ⟨_,_,step⟩ := step
   obtain ⟨option,ann,step⟩ := Then.ok step
   cases option with
   | none => cases step;exact prior
-  | some _ => exact offer_size prior (annotation_fit ann) step
+  | some _ => exact one _ _ _ _ (annotation_fit ann) prior step
+
+theorem available_sizes {s own a} (linked : Ready s) (sizes : SizedList own)
+    (read : Gathers s own (.Ok a)) : SizedList a.resources :=
+  read.keeps (fun a => SizedList a.resources) sizes linked fun _ _ _ _ fit prior step => step.all
+    (fun _ _ q r => ⟨q.1,q.2.1,r.2.2.1,q.2.2.2⟩) (fun _ _ q r => ⟨q.1,q.2.1,q.2.2.1,q.2.2.2.1,r.2.2.2.2.1,q.2.2.2.2.2⟩)
+    prior fun _ read => resource_sized fit read
 
 theorem all_shapes {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (package : Str)
     (lite : Bool) (a : descriptor.extensions.Annotators) {p ms own available}
@@ -151,7 +193,8 @@ theorem all_shapes {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (pack
     (ready : ReadyForMethods p ms own available) :
     ∀ r ∈ available.val, Gives Eq (descriptor.field_guards.shape p.schema r) (WriterShape p.schema r) := by
   have combined := combined_sizes (member_sources selected ready.members) ready.combined
-  have sizes := available_sizes ready.linked combined ready.references
+  obtain ⟨a,references,rfl⟩ := ready.references
+  have sizes := available_sizes ready.linked combined references.gathers
   intro r hr
   refine shape_gives ⟨ready.linked,ready.fits,(sizes r hr).2.2.1,?_⟩
   rw [schema]

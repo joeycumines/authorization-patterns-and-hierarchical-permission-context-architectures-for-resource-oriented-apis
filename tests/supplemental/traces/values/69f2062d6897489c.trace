@@ -1,0 +1,2 @@
+policy::evolution::KeyPart::PartialEq::eq ResourceType ResourceType
+= true

@@ -1,0 +1,2 @@
+policy::evolution::ResourcePart::Debug::fmt Plural []
+= (pair (Ok unit) ["Plural"])

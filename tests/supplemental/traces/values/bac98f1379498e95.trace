@@ -1,0 +1,6 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic ConflictingResource (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "files define a referenced resource type differently"])

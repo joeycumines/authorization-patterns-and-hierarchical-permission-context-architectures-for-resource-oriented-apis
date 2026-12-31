@@ -3,8 +3,16 @@ use super::{add_name, local, type_name};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Defaults for the two accepted revisions differ in scalar presence.
-/// Message and field overrides affect descendants, never siblings.
+/// What a file is written in. It sets the defaults of [`Features`].
+#[derive(Clone, Copy)]
+pub(super) enum Revision {
+    Proto2,
+    Proto3,
+    Edition,
+}
+
+/// How values are read. A message or field overrides what its file says, for
+/// itself and what it contains.
 #[derive(Clone, Copy)]
 pub(super) struct Features {
     explicit: bool,
@@ -23,11 +31,13 @@ fn setting(record: &Record, field: u32, yes: u64, no: u64, inherited: bool) -> R
 }
 
 impl Features {
-    pub(super) fn file(options: &Record, proto3: bool) -> Result<Self, Error> {
+    pub(super) fn file(options: &Record, revision: Revision) -> Result<Self, Error> {
+        // `FeatureSet.edition_defaults` of each feature in descriptor.proto.
+        let proto2 = matches!(revision, Revision::Proto2);
         Self {
-            explicit: !proto3,
-            closed: false,
-            verify_utf8: true,
+            explicit: !matches!(revision, Revision::Proto3),
+            closed: proto2,
+            verify_utf8: !proto2,
             delimited: false,
         }
         .inherit(options, 50)

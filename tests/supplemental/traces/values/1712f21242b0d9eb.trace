@@ -1,2 +1,0 @@
-request::gateway::GatewayError::Debug::fmt UnknownMethod [false true]
-= (pair (Err unit) ["UnknownMethod"])

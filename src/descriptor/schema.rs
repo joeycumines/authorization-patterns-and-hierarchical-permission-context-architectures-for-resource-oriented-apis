@@ -10,7 +10,7 @@ mod fields;
 mod files;
 pub(super) mod imports;
 mod table;
-pub(super) use table::Table;
+pub(crate) use table::Table;
 
 pub(crate) struct Schema {
     pub(super) extension_package: String,
@@ -112,7 +112,7 @@ pub(crate) struct Enum {
 }
 
 /// Numbers names in order. Each may occur once.
-fn add_name(names: &mut Table, name: &String, duplicate: Error) -> Result<(), Error> {
+pub(super) fn add_name(names: &mut Table, name: &String, duplicate: Error) -> Result<(), Error> {
     let (_, new) = names.insert(name.as_bytes());
     if new { Ok(()) } else { Err(duplicate) }
 }
@@ -139,9 +139,8 @@ fn name_enums(names: &mut Table, enums: &[Enum]) -> Result<(), Error> {
 }
 
 impl Schema {
-    pub(super) fn decode(bytes: &[u8], tags: super::AuthzExtensions) -> Result<Self, Error> {
-        let set = Record::parse(bytes)?;
-        let mut schema = Self {
+    pub(super) fn empty(tags: super::AuthzExtensions) -> Self {
+        Self {
             extension_package: String::new(),
             tags,
             core_client: false,
@@ -152,9 +151,14 @@ impl Schema {
             extensions: Vec::new(),
             file_names: Table::new(),
             symbols: Table::new(),
-            links: imports::Links::none(),
+            links: imports::Links::empty(),
             annotators: super::extensions::Annotators::none(),
-        };
+        }
+    }
+
+    pub(super) fn decode(bytes: &[u8], tags: super::AuthzExtensions) -> Result<Self, Error> {
+        let set = Record::parse(bytes)?;
+        let mut schema = Self::empty(tags);
         for field in set.fields.iter() {
             if field.payload(1) {
                 schema.read_file(super::record::bytes(field)?)?;
@@ -191,6 +195,17 @@ impl Schema {
             Some(index) if index < self.messages.len() => Some(index),
             _ => None,
         }
+    }
+
+    /// The positions of the messages in order of their full names.
+    pub fn messages_by_name(&self) -> Vec<usize> {
+        let mut order = Vec::new();
+        for &index in self.symbols.sorted().iter() {
+            if index < self.messages.len() {
+                order.push(index);
+            }
+        }
+        order
     }
 
     pub fn message(&self, name: &str) -> Option<&Message> {

@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "bob" "bob/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] GrantShaped none) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))] (Dependencies (Revision "a" 1 1) "same")
+= (some "proof/1:0:12:shop.example66:\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"8:v1:a:1:15:alice4:same0:grant")
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0)) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))]
+= (Ok (new #4 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["service.browseCatalog" "widgets.preview"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::QueryOutput::shared_proof #4 (Dependencies (Revision "a" 1 1) "same")
+= (some (new #5 (SharedProof "proof/1:0:12:shop.example66:\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"8:v1:a:1:15:alice4:same0:grant" (Timestamp 200 0))))
+server::QueryOutput::into_parts #4
+= (pair (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["service.browseCatalog" "widgets.preview"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0) [])

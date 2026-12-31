@@ -3,6 +3,7 @@ public import AuthzProof.Pattern
 public import AuthzProof.Assignments
 public import AuthzProof.CatalogFacts
 public import AuthzProof.NameBytes
+public import AuthzProof.SameList
 
 /-! §§3.3–3.6. A rule may be strictly below a boundary, at or
     above it, or in a different branch. As-written restrictions include
@@ -13,29 +14,6 @@ namespace AuthzProof.Grants
 open Hierarchy
 
 theorem reach : Expansion.Reachability := key_reaches
-
-def Tests (x : Result Bool) (P : Prop) := ∃ b, x = .ok b ∧ (b = true ↔ P)
-
-theorem Tests.same {x P Q} (t : Tests x P) (iff : P ↔ Q) : Tests x Q := by
-  obtain ⟨b,run,spec⟩ := t;exact ⟨b,run,spec.trans iff⟩
-
-theorem Tests.iff {x P} (t : Tests x P) : x = .ok true ↔ P := by
-  obtain ⟨b,run,spec⟩ := t;rw [run,Result.ok.injEq,spec]
-
-theorem Tests.pass {x P} (t : Tests x P) (h : P) : x = .ok true := t.iff.mpr h
-
-theorem Tests.reject {x P} (t : Tests x P) (h : ¬ P) : x = .ok false := by
-  obtain ⟨b,run,spec⟩ := t;rw [run,Bool.eq_false_iff.mpr (mt spec.mp h)]
-
-theorem Tests.step {α : Type} {P : Prop} {x : Result Bool} {xs : List α} (t : Tests x P) :
-    (P ∧ (x >>= fun b => if b then Result.ok (ControlFlow.done true)
-      else Result.ok (ControlFlow.cont (⟨xs⟩ : core.slice.iter.Iter α))) = .ok (.done true)) ∨
-    (¬ P ∧ (x >>= fun b => if b then Result.ok (ControlFlow.done true)
-      else Result.ok (ControlFlow.cont (⟨xs⟩ : core.slice.iter.Iter α))) = .ok (.cont ⟨xs⟩)) := by
-  obtain ⟨b,run,spec⟩ := t
-  cases b
-  · exact .inr ⟨mt spec.mpr Bool.false_ne_true,by rw [run];rfl⟩
-  · exact .inl ⟨spec.mp rfl,by rw [run];rfl⟩
 
 theorem in_domain (ps : Slice domain.Pattern) (s : name.Name) :
     Tests (domain.in_domain ps s) (∃ p ∈ ps.val, Binds p s) := by

@@ -2,10 +2,12 @@
 //! moved, dropped or repeated, and with bytes changed.
 
 use super::api::{fixtures, wire};
-use super::evolution::show;
+use super::evolution::{blame, show};
 use crate::trace::Session;
 use crate::trace::choices::Choices;
+use crate::trace::codec::val;
 use crate::trace::val::{Val, fixture, text};
+use authz::descriptor::AuthzExtensions;
 
 /// Change one field somewhere below `body`, which stays well formed.
 fn change(choices: &mut Choices<'_>, body: &[u8], depth: usize) -> Vec<u8> {
@@ -87,10 +89,11 @@ pub fn run(choices: &mut Choices<'_>, session: &mut Session) {
                 body = change(choices, &body, 0);
             }
         }
-        let made = session.call(
-            "descriptor::Catalog::interpret",
-            [Val::Bytes(body), text(&service)],
-        );
+        let descriptors = Val::Bytes(body);
+        let args = [descriptors.clone(), text(&service)];
+        let made = session.call("descriptor::Catalog::interpret", args);
+        let with = val(AuthzExtensions::REFERENCE);
+        blame(session, &made, &descriptors, &service, with);
         if let Some(slot) = made.slot() {
             show(session, &Val::Slot(slot));
             session.call("server::etag::descriptor_etag", [Val::Slot(slot)]);

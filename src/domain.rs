@@ -132,9 +132,50 @@ impl Pattern {
         Ok(result)
     }
 
+    /// The pattern as a descriptor writes it. That of the service root is empty.
+    pub(crate) fn spelling(&self) -> String {
+        let mut text = String::new();
+        let mut i = 0;
+        while i < self.atoms.len() {
+            if i > 0 {
+                text.push_str("/");
+            }
+            match &self.atoms[i] {
+                Atom::Literal(segment) => text.push_str(segment),
+                Atom::Id(variable) => {
+                    text.push_str("{");
+                    text.push_str(variable);
+                    text.push_str("}");
+                }
+            }
+            i += 1;
+        }
+        text
+    }
+
     /// The segments in order. A root binding has no segments.
     pub fn atoms(&self) -> &[Atom] {
         &self.atoms
+    }
+
+    /// Whether two patterns are written alike, down to their variables.
+    pub(crate) fn is_same(&self, other: &Pattern) -> bool {
+        if self.atoms.len() != other.atoms.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < self.atoms.len() {
+            let same = match (&self.atoms[i], &other.atoms[i]) {
+                (Atom::Literal(a), Atom::Literal(b)) => a == b,
+                (Atom::Id(a), Atom::Id(b)) => a == b,
+                _ => false,
+            };
+            if !same {
+                return false;
+            }
+            i += 1;
+        }
+        true
     }
 
     pub(crate) fn declares(&self, variable: &str) -> bool {
@@ -284,6 +325,20 @@ pub(crate) fn parents(patterns: &[Pattern]) -> Vec<Pattern> {
         }
     }
     out
+}
+
+pub(crate) fn same_patterns(left: &[Pattern], right: &[Pattern]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !left[i].is_same(&right[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 pub(crate) fn overlaps_any(patterns: &[Pattern], candidate: &Pattern) -> bool {

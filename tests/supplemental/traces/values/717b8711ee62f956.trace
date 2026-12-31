@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic MissingDeclaration (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "a required RPC declaration is missing"])

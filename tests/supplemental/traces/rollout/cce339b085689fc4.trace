@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #2
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #3)
+client::Client::new #3 "alice/s1" Single
+= (Ok #4)
+client::Client::with_etag #4 "\"2b1ea160fb16d8c4a55173fb49b301a3a14142993253672b3c79e15a91d589f2\""
+= (Ok #5)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #6)
+client::Client::new #6 "alice/s1" Single
+= (Ok #7)
+client::Client::with_etag #7 "\"2b1ea160fb16d8c4a55173fb49b301a3a14142993253672b3c79e15a91d589f2\""
+= (Ok #8)
+server::Server::replace_policy !1 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Ok 1)

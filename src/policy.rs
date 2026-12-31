@@ -9,7 +9,10 @@ mod document;
 mod evolution;
 mod expand;
 pub use document::{Assignment, Boundary, Membership, Policy, Recipient, Role, VisibleParent};
-pub use evolution::{CapabilityDiff, EffectChange, RoleChange, SelectorIssue};
+pub use evolution::{
+    CapabilityDiff, Change, EffectChange, KeyChange, KeyPart, MethodChange, MethodPart,
+    ResourceChange, ResourcePart, RoleChange, SelectorIssue, ServiceChange,
+};
 pub use expand::PolicyError;
 pub(crate) use expand::{effective_grants, private_below, validate};
 
@@ -23,9 +26,13 @@ pub struct Alert {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AlertKind {
     PrivateRule,
     NonUniqueResource,
+    /// A permit reaches a resource whose ceiling withholds one of its keys, so
+    /// every call of its holder fails (§3.3).
+    BroaderThanCeiling,
 }
 
 impl Alert {
@@ -40,7 +47,7 @@ impl Alert {
             kind: AlertKind::NonUniqueResource,
         }
     }
-    /// The permission affected by the undeclared or unsafe private rule.
+    /// The permission that the rule or the row is about.
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -56,6 +63,7 @@ impl core::fmt::Display for Alert {
         f.write_str(match self.kind {
             AlertKind::PrivateRule => "private rule outside the disclosure policy",
             AlertKind::NonUniqueResource => "resource ID is not unique across parents",
+            AlertKind::BroaderThanCeiling => "a permit crosses a narrower descendant ceiling",
         })
     }
 }

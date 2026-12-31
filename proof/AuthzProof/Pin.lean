@@ -20,11 +20,9 @@ def SelectedPolicy (s : server.Server) (caller : server.Caller) :=
   | .Replace _ => Detached s.store.policy
   | .Supplement _ => s.store.policy
 
-def Domain (s : server.Server) := s.store.catalog.service.getD (Str.ofBytes [])
+def Domain (s : server.Server) := s.domain
 
-theorem server_domain (s : server.Server) : server.Server.domain s = .ok (Domain s) := by
-  rw [server.Server.domain,ClientStart.api_service,bind_ok,Domain]
-  cases s.store.catalog.service <;> rfl
+theorem server_domain (s : server.Server) : server.Server.impl.domain s = .ok (Domain s) := rfl
 
 theorem copy_ceiling (cred : policy.Ceiling) : policy.Ceiling.Insts.CoreCloneClone.clone cred = .ok cred := by
   cases cred with

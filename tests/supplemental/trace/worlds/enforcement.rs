@@ -899,7 +899,13 @@ fn concrete(plan: &Plan) -> Option<Vec<(String, Name)>> {
 
 fn create<'a>(choices: &mut Choices<'_>, session: &mut Session, api: &'a Api) -> Option<World<'a>> {
     let style = choices.pick(&[Style::Full, Style::Full, Style::Additive]);
-    let server = server(choices, session, api, style)?;
+    let mut server = server(choices, session, api, style)?;
+    if style == Style::Additive {
+        let args = [Val::Slot(server), text("errors.example")];
+        let made = session.call("server::Server::with_error_domain", args);
+        server = made.slot()?;
+    }
+    session.call("server::Server::domain", [Val::Slot(server)]);
     session.call("server::Server::descriptor_etag", [Val::Slot(server)]);
     let callers = callers(choices, session, api, style);
     let mut rows = Rows(Vec::new());

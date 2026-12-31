@@ -1,8 +1,7 @@
 import Suite.Etag
 
-/-! Check the complete quoted tag. Its literal
-    segments follow the v1 length-prefixed grammar, in declaration order.
-    None of the fixture strings require a percent escape. -/
+/-! From descriptor bytes to the complete quoted tag: reading the API, spelling
+    its canonical form and hashing it. -/
 open Aeneas.Bounded authz
 namespace Suite
 set_option Elab.async false

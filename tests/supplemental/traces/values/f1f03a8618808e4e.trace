@@ -1,0 +1,2 @@
+policy::Fault::Debug::fmt Succeeded [false]
+= (pair (Err unit) ["Succeeded"])

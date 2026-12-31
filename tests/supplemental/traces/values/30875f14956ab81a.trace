@@ -1,2 +1,0 @@
-descriptor::RegistrationError::Display::fmt AmbiguousDeclaration []
-= (pair (Ok unit) ["expected exactly one authorization form"])

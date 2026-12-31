@@ -65,6 +65,17 @@ pub(crate) fn varint(input: &[u8]) -> Result<(usize, u64), Error> {
     Err(Error::Truncated)
 }
 
+/// Append the shortest spelling of `value`.
+pub(crate) fn put_varint(out: &mut Vec<u8>, mut value: u64) {
+    let mut steps = 0usize;
+    while value >= 128 && steps < 12 {
+        out.push((value % 128) as u8 + 128);
+        value /= 128;
+        steps += 1;
+    }
+    out.push(value as u8);
+}
+
 pub(crate) fn fixed(input: &[u8], width: usize) -> Result<u64, Error> {
     if width > input.len() {
         return Err(Error::Truncated);

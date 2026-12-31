@@ -43,7 +43,7 @@ def upgrade : Result Release := do
     match ← descriptor.register.Catalog.interpret second service with
     | .Err e => return .invalidAfter e
     | .Ok after =>
-      let report ← policy.evolution.Catalog.capability_diff after before grants.roles
+      let report ← policy.evolution.Catalog.capability_diff after (some before) grants.roles
       match ← server.Server.new after grants with
       | .Err e => return .invalidPolicy report e
       | .Ok api =>
@@ -53,13 +53,15 @@ def upgrade : Result Release := do
           let call ← request.Call.protobuf t%"widgets.v1.WidgetService/ListWidgets" b%"\x0a\x13companies/A/teams/B"
           return .deployed report (← server.Server.authorize api alice call)
 
+def listing := t%"widgets.v1.WidgetService/ListWidgets"
 def change : policy.evolution.RoleChange :=
-  ⟨t%"viewer",⟨[t%"widgets.list"],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩
+  ⟨t%"viewer",⟨[t%"widgets.list"],by decide⟩,⟨[],by decide⟩,⟨[listing],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩⟩
 def plan : request.Plan :=
   ⟨⟨[⟨⟨t%"widgets.list",widgetType,t%"list",.Read,false⟩,.Parent t%"parent",t%"widgets.list",team.path,false,false,
       .Concrete team,none⟩],by decide⟩,
     ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete team),false,none,false,false,false,false⟩
-def expected : Release := .deployed ⟨⟨[change],by decide⟩,⟨[],by decide⟩⟩
+def expected : Release := .deployed
+  ⟨none,⟨[change],by decide⟩,⟨[],by decide⟩,⟨[⟨listing,.Added,⟨[],by decide⟩⟩],by decide⟩,⟨[⟨t%"widgets.list",.Added,⟨[],by decide⟩⟩],by decide⟩,⟨[],by decide⟩⟩
   (.Ok (.Ready ⟨⟨[.List team],by decide⟩,⟨[],by decide⟩,⟨[],by decide⟩,some plan,⟨[],by decide⟩⟩))
 
 kernel_reduction one_annotation : upgrade = .ok expected

@@ -1,0 +1,4 @@
+client::ClientError::Display::fmt (Descriptors TooLarge) [true true]
+= (pair (Ok unit) ["cannot interpret client descriptors"])
+descriptor::RegistrationError::Display::fmt UnsupportedProto2 []
+= (pair (Ok unit) ["required fields, groups and default values are not supported"])

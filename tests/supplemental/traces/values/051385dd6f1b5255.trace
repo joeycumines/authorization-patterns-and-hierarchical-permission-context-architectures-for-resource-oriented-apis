@@ -1,0 +1,4 @@
+request::gateway::GatewayError::Display::fmt InvalidBodyMapping []
+= (pair (Ok unit) ["invalid HTTP body mapping"])
+domain::PatternError::Display::fmt TooLong [false true true]
+= (pair (Err unit) ["pattern exceeds the resource name limits"])

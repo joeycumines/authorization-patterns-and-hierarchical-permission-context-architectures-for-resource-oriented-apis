@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic ConflictingPatterns (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "overlapping resource patterns or singleton and collection"])

@@ -42,7 +42,7 @@ private theorem session_slots {p c who cred direct stored grants final}
       obtain ⟨len,growth⟩ := grows step
       have cap : next.1.val.length ≤ Storage.userEnd + Storage.userEnd := by
         obtain ⟨_,_,h⟩ := checkpoint_ok step
-        obtain ⟨rule,expanded,hidden,_,notes,report,gate⟩ := checkpoint_ok h
+        obtain ⟨rule,expanded,hidden,_,notes,report,gate⟩ := expands_ok h
         have same := (established gate).1
         have marked := Storage.key_count expanded.2.1
         have size := report_bound report
@@ -58,8 +58,7 @@ theorem resolution_fits {s caller} {a : server.Authority} (ready : Serving s) (i
   case Err => cases same
   simp only [ToOutput,Prod.mk.injEq,core.result.Result.Ok.injEq] at same
   obtain ⟨rfl,rfl⟩ := same
-  obtain ⟨_,_,rest⟩ := checkpoint_ok read
-  obtain ⟨prior,assigned,dynamic⟩ := checkpoint_ok rest
+  obtain ⟨_, prior, assigned, dynamic⟩ := read.ok
   have small : (SelectedPolicy s caller).bindings.val.length ≤ 262144 := by
     unfold SelectedPolicy
     cases caller.grants with

@@ -1,0 +1,4 @@
+alias::Visibility::PartialEq::eq Readable Readable
+= true
+name::NameError::Display::fmt TooLong [false]
+= (pair (Err unit) ["name exceeds 65536 bytes"])

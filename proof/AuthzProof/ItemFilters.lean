@@ -1,6 +1,7 @@
 module
 public import AuthzProof.WritersMatched
 public import AuthzProof.KeyPatterns
+public import Mathlib.Data.List.Nodup
 
 /-! §4.2. **The permission that an item filter names can be decided for every item.** Registration compares patterns: each pattern of
     the items' type has to overlap one of the permission's own. Collections and IDs take turns in every pattern, so two patterns that
@@ -19,7 +20,7 @@ theorem overlap_binds {p q : domain.Pattern} {n} (rp : Regular p) (rq : Regular 
   have done (atoms : List domain.Atom) : Hierarchy.CompletionCost atoms atoms.length = 0 := by
     unfold Hierarchy.CompletionCost
     rw [List.drop_length]
-    split <;> simp <;> omega
+    split <;> simp; omega
   refine ⟨⟨rq.short, short, ⟨Nat.le_of_eq same, fun i hs hq v e => ?_⟩, ?_⟩, same⟩
   · have hp : i < p.atoms.val.length := over.1 ▸ hq
     have a := rp.turns i _ (List.getElem?_eq_getElem hp)
@@ -32,98 +33,78 @@ theorem overlap_binds {p q : domain.Pattern} {n} (rp : Regular p) (rq : Regular 
       rw [e] at e'; cases e'
   · rw [same, done]; rwa [len, done] at cost
 
-/-- Read from a `google.api.resource` option. -/
-def Optioned (r : Resource) : Prop := ∃ message v, ResourceDecl message v false (.Ok r)
+/-- The type that a `google.api.resource` option gives. -/
+def Optioned (type : Str) : Prop := ∃ message v r, ResourceDecl message v false (.Ok r) ∧ r.resource_type = type
 
-/-- The resources that a catalog can name: each was read from an option, no two share a type, and the service's own are among them. -/
-structure Gathered (own v : List Resource) : Prop where
-  read : ∀ r ∈ v, Optioned r
-  once : ∀ a ∈ v, ∀ b ∈ v, a.resource_type = b.resource_type → a = b
-  mine : ∀ r ∈ own, r ∈ v
+/-- The first resource of a type. A later definition of the type can add its plural to it and nothing else. -/
+def Known (rs : List Resource) (r : Resource) : Prop :=
+  ∃ q, Scan.First (OfType r.resource_type) rs q ∧ q.patterns = r.patterns
 
-theorem Gathered.more {own v : List Resource} {r} (h : Gathered own v) (here : Optioned r) (fresh : ∀ q ∈ v, q.resource_type ≠ r.resource_type) :
-    Gathered own (v ++ [r]) := by
-  refine ⟨fun q m => ?_, fun a ma b mb same => ?_, fun q m => List.mem_append_left _ (h.mine q m)⟩
-  · rcases List.mem_append.mp m with m | m
-    · exact h.read q m
-    · cases List.mem_singleton.mp m; exact here
-  · rcases List.mem_append.mp ma with ma | ma <;> rcases List.mem_append.mp mb with mb | mb
-    · exact h.once a ma b mb same
-    · cases List.mem_singleton.mp mb; exact (fresh a ma same).elim
-    · cases List.mem_singleton.mp ma; exact (fresh b mb same.symm).elim
-    · cases List.mem_singleton.mp ma; cases List.mem_singleton.mp mb; rfl
+/-- The types that a catalog can name: each comes from an option, and the first of each of the service's own is its own. -/
+structure CanName (own : List Resource) (known : KnownTypes) : Prop where
+  read : ∀ r ∈ known.resources.val, Optioned r.resource_type
+  mine : ∀ r ∈ own, Known known.resources.val r
 
-private theorem distinct {r : Resource} {rs} (h : DistinctFrom r rs (.Ok ())) : ∀ q ∈ rs, q.resource_type ≠ r.resource_type := fun q m same => by
-  obtain ⟨_, all⟩ := kept_on (R := fun _ _ => True) (fun _ => trivial) (fun _ _ => trivial) (fun _ => trivial) h
-  obtain ⟨_, _, step, _⟩ := all q m
-  rcases step with ⟨_, bad⟩ | ⟨no, _⟩
-  · cases bad
-  · exact no same.symm
+private theorem first_append {α : Type} {P : α → Prop} {xs ys : List α} {x} (h : Scan.First P xs x) : Scan.First P (xs ++ ys) x := by
+  obtain ⟨here, before, after, eq, no⟩ := h
+  exact ⟨here, before, after ++ ys, by simp [eq], no⟩
 
-private theorem own_once {ms own} (h : Combined ms (.Ok own)) : ∀ a ∈ own.val, ∀ b ∈ own.val, a.resource_type = b.resource_type → a = b := by
-  let Once (v : Vec Resource) : Prop := ∀ a ∈ v.val, ∀ b ∈ v.val, a.resource_type = b.resource_type → a = b
-  obtain ⟨_, good, same⟩ := Goes.through h (fun st => Once st.1) (by simp [Once]) fun m _ v w good step => by
-    rcases step with ⟨_, same⟩ | ⟨_, _, _, h⟩
-    · cases same; exact good
-    obtain ⟨_, insert, same⟩ := Then.ok h
-    cases same
-    obtain ⟨_, good, same⟩ := Goes.through insert Once good fun r _ v w good turn => by
-      obtain ⟨_, apart, _, eq, e⟩ := Then.ok turn
-      cases e
-      intro a ma b mb same
-      rw [eq] at ma mb
-      rcases List.mem_append.mp ma with ma | ma <;> rcases List.mem_append.mp mb with mb | mb
-      · exact good a ma b mb same
-      · cases List.mem_singleton.mp mb; exact (distinct apart a ma same).elim
-      · cases List.mem_singleton.mp ma; exact (distinct apart b mb same.symm).elim
-      · cases List.mem_singleton.mp ma; cases List.mem_singleton.mp mb; rfl
-    cases same; exact good
-  cases same; exact good
+private theorem first_map {α : Type} {P : α → Prop} {f : α → α} (same : ∀ x, P (f x) ↔ P x) {xs : List α} {x} (h : Scan.First P xs x) :
+    Scan.First P (xs.map f) (f x) := by
+  obtain ⟨here, before, after, eq, no⟩ := h
+  refine ⟨(same x).mpr here, before.map f, after.map f, by simp [eq], fun y my => ?_⟩
+  obtain ⟨z, mz, rfl⟩ := List.mem_map.mp my
+  exact mt (same z).mp (no z mz)
 
-private theorem offered {own message} {v : Vec Resource} {r w} (h : Gathered own v.val) (offer : Offer message v r (.Ok w)) : Gathered own w.val := by
-  obtain ⟨answer, read, offer⟩ := offer
-  cases answer with
-  | Err _ => cases offer; exact h
-  | Ok q =>
-    rcases offer with ⟨_, same⟩ | ⟨fresh, _, eq, same⟩
-    · cases same; exact h
-    · cases same; rw [eq]
-      exact h.more ⟨message, r, read⟩ fun x mx same => fresh ⟨x, mx, same⟩
+open Classical in
+private theorem DefinedAs.known {a r w} (h : DefinedAs a r w) {q} (k : Known a.resources.val q) : Known w.resources.val q := by
+  obtain ⟨x, first, shape⟩ := k
+  obtain ⟨_ | f, _, h⟩ := h
+  · exact ⟨x, by rw [h.2.2]; exact first_append first, shape⟩
+  have moved := first_map (f := fun y => if NamesPlural a f r ∧ OfType r.resource_type y then {y with plural := r.plural} else y)
+    (fun y => by split <;> rfl) first
+  refine ⟨_, by rw [h.resources]; exact first_append moved, ?_⟩
+  split <;> exact shape
 
-theorem available_gathered {s} {own : Vec Resource} {available} (start : Gathered own.val own.val) (h : AvailableResources s own (.Ok available)) :
-    Gathered own.val available.val := by
-  obtain ⟨_, messages, files⟩ := Then.ok h
-  obtain ⟨_, mid, same⟩ := Goes.through messages (fun v => Gathered own.val v.val) start fun m _ v w good step => by
-    obtain ⟨f, _, step⟩ := step
-    obtain ⟨option, _, step⟩ := Then.ok step
-    cases option with
-    | none => cases step; exact good
-    | some _ => exact offered good step
-  cases same
-  obtain ⟨_, last, same⟩ := Goes.through files (fun v => Gathered own.val v.val) mid fun f _ v w good step => by
-    obtain ⟨_, _, step⟩ := Then.ok step
-    obtain ⟨_, last, same⟩ := Goes.through step (fun v => Gathered own.val v.val) good fun _ _ _ _ good step => offered good step
-    cases same; exact last
-  cases same; exact last
+private theorem distinct_known {rs : Vec Resource} (apart : TypesApart rs) {r} (m : r ∈ rs.val) : Known rs.val r := by
+  obtain ⟨before, after, eq⟩ := List.append_of_mem m
+  refine ⟨r, ⟨rfl, before, after, eq, fun x mx same => ?_⟩, rfl⟩
+  rw [TypesApart, eq, NameTables.spellings, List.map_append, List.nodup_append] at apart
+  exact apart.2.2 _ (List.mem_map_of_mem mx) _ (List.mem_map_of_mem List.mem_cons_self) (congrArg (·.bytes.val) same)
 
-/-- What a catalog refers to is among what it can name. -/
-private theorem referred {available reserved} {own : Vec Resource} {names : List Str} {out} (mine : ∀ r ∈ own.val, r ∈ available.val)
-    (h : Goes (Reference available reserved) Ok own names (.Ok out)) : ∀ r ∈ out.val, r ∈ available.val := by
-  obtain ⟨_, good, same⟩ := Goes.through h (fun v => ∀ r ∈ v.val, r ∈ available.val) mine fun id _ v w good step => by
-    rcases step with ⟨_, e⟩ | ⟨_, _ | r, found, step⟩
-    · cases e; exact good
-    · cases step
-    rcases step with ⟨_, e⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, step⟩⟩
-    · cases e; exact good
-    · cases bad
-    · obtain ⟨_, _, _, eq, e⟩ := Then.ok step
-      cases e
-      intro q m
-      rw [eq] at m
-      rcases List.mem_append.mp m with m | m
-      · exact good q m
-      · cases List.mem_singleton.mp m
-        exact Scan.First.mem (P := fun r : Resource => r.resource_type = id) found
+theorem available_listed {s} {own : Vec Resource} {known : KnownTypes} (linked : Ready s) (start : CanName own.val (OwnTypes own))
+    (h : Gathers s own (.Ok known)) : CanName own.val known :=
+  h.keeps (CanName own.val) start linked fun message option a w _ prior step => by
+    refine ⟨step.all (fun _ _ q _ => q) (fun _ _ q _ => q) prior.read fun r read => ⟨message, option, r, read, rfl⟩, fun q m => ?_⟩
+    obtain ⟨answer, _, step⟩ := step
+    cases answer with
+    | Err _ =>
+      obtain ⟨_ | _, _, step⟩ := step
+      · obtain ⟨_, disputed, same⟩ := step
+        cases same
+        rw [disputed.resources]; exact prior.mine q m
+      · cases step; exact prior.mine q m
+    | Ok r =>
+      obtain ⟨_, defined, same⟩ := step
+      cases same
+      exact defined.known (prior.mine q m)
+
+/-- What a catalog refers to is what it can name first of that type. -/
+private theorem referred {known : KnownTypes} {reserved} {own : Vec Resource} {names : List Str} {out}
+    (mine : ∀ r ∈ own.val, Known known.resources.val r) (h : Goes (Reference known reserved) Ok own names (.Ok out)) :
+    ∀ r ∈ out.val, Known known.resources.val r := by
+  obtain ⟨_, good, same⟩ := Goes.through h (fun v => ∀ r ∈ v.val, Known known.resources.val r) mine fun id _ v w good step => by
+    rcases step.ok with rfl | ⟨r, first, _, step⟩
+    · exact good
+    obtain ⟨_, _, _, eq, e⟩ := step.ok
+    cases e
+    intro q m
+    rw [eq] at m
+    rcases List.mem_append.mp m with m | m
+    · exact good q m
+    · cases List.mem_singleton.mp m
+      have type : r.resource_type = id := first.1
+      exact ⟨r, by rw [type]; exact first, rfl⟩
   cases same; exact good
 
 theorem filter_mentioned {ms : MethodList} {names} (h : ReferenceNames ms (.Ok names)) {m} (mm : m ∈ ms.val) {f} (at_ : m.item_filter = some f) :
@@ -160,8 +141,8 @@ private theorem last_part {α : Type} {sep : α} {a b x y : List α} (hx : sep �
       | exact (hy (e.2 ▸ List.mem_append_right _ List.mem_cons_self)).elim
 
 /-- A resource's type is not the name that stands for the service itself. -/
-theorem type_unreserved {r : Resource} (h : Optioned r) (api : Str) : ¬ RpcPath api pb%"service" r.resource_type := by
-  obtain ⟨_, _, h⟩ := h
+theorem type_unreserved {type : Str} (h : Optioned type) (api : Str) : ¬ RpcPath api pb%"service" type := by
+  obtain ⟨_, _, _, h, rfl⟩ := h
   obtain ⟨type, _, parts, split_, h⟩ := Then.ok h
   match parts, split_, h with
   | [], _, h => cases h
@@ -203,15 +184,12 @@ theorem catalog_filters {bytes service tags advisory lite c} (h : CatalogMeaning
       ∃ r ∈ c.resources.val, r.resource_type = f.resource_type ∧ (∀ q ∈ c.resources.val, q.resource_type = f.resource_type → q = r) ∧
         ∀ n, (∃ p ∈ r.patterns.val, Hierarchy.Binds p n) → ∃ q ∈ k.patterns.val, Hierarchy.Binds q n := by
   have facts := (catalog_facts h).2.2.2
-  obtain ⟨⟨p, own, available, methods⟩, interpret, final⟩ := Then.ok h
+  obtain ⟨⟨p, own, known, methods⟩, interpret, final⟩ := Then.ok h
   obtain ⟨⟨_, ms, _, _⟩, guarded, interpret⟩ := Then.ok interpret
   obtain ⟨_, _, eq⟩ := Then.ok interpret
   cases eq
   obtain ⟨_, loc, members, combined, supplied⟩ := unpack_guarded guarded
   have declared := roster_declared (member_sources loc members) combined
-  have start : Gathered own.val own.val := ⟨fun r m => by
-    obtain ⟨_, m, _, v, _, _, _, _, read⟩ := declared r m; exact ⟨m.name, v, read⟩, own_once combined, fun _ m => m⟩
-  have all := available_gathered start supplied
   obtain ⟨keys, _, final⟩ := Then.ok final
   obtain ⟨_, ⟨valid, _⟩ | ⟨_, bad⟩, final⟩ := Then.ok final
   case inr => cases bad
@@ -220,16 +198,18 @@ theorem catalog_filters {bytes service tags advisory lite c} (h : CatalogMeaning
   obtain ⟨_, ⟨_, _⟩ | ⟨_, bad⟩, eq⟩ := Then.ok final
   case inr => cases bad
   cases eq
-  have ready : Ready p.schema := facts.schema.linked
-  have sizes := available_sizes ready (combined_sizes (member_sources loc members) combined) supplied
+  have linked : Ready p.schema := facts.schema.linked
+  have start : CanName own.val (OwnTypes own) := ⟨fun r m => by
+    obtain ⟨_, m, _, v, _, _, _, _, read⟩ := declared r m; exact ⟨m.name, v, r, read, rfl⟩, fun _ => distinct_known (combined_apart combined)⟩
+  have all := available_listed linked start supplied.gathers
+  have sizes := available_sizes linked (combined_sizes (member_sources loc members) combined) supplied.gathers
   intro m mm f at_
   obtain ⟨r, first, k, key, binds⟩ := valid m mm f at_
-  have mr : r ∈ available.val := Scan.First.mem (P := fun r : Resource => r.resource_type = f.resource_type) first
+  have mr : r ∈ known.resources.val := Scan.First.mem (P := fun r : Resource => r.resource_type = f.resource_type) first
   have type : r.resource_type = f.resource_type := first.1
-  obtain ⟨names, named, reserved, own_, known⟩ := Then.ok refs
-  have inside := referred all.mine known
-  have here : r ∈ resources.val := by
-    rcases referenced_known known (filter_mentioned named mm at_) with yes | ⟨q, mq, same⟩
+  obtain ⟨names, named, reserved, own_, referring⟩ := Then.ok refs
+  have here : ∃ q ∈ resources.val, q.resource_type = f.resource_type := by
+    rcases referenced_known referring (filter_mentioned named mm at_) with yes | here
     · unfold ReservedType at own_
       split at own_
       · rw [own_] at yes; cases yes
@@ -237,11 +217,16 @@ theorem catalog_filters {bytes service tags advisory lite c} (h : CatalogMeaning
         rw [e] at yes; cases yes
         rw [← type] at path
         exact (type_unreserved (all.read r mr) _ path).elim
-    · rw [all.once r mr q (inside q mq) (type.trans same.symm)]; exact mq
+    · exact here
+  obtain ⟨q, mq, same⟩ := here
+  obtain ⟨x, front, shape⟩ := referred all.mine referring q mq
+  rw [same] at front
+  cases front.unique first
   have mk : k ∈ keys.val := Scan.First.mem (P := FilterKey f) key
-  refine ⟨k, mk, key.1, r, here, type, fun q mq same => all.once q (inside q mq) r mr (same.trans type.symm), fun n ⟨p, mp, reach, len⟩ => ?_⟩
+  refine ⟨k, mk, key.1, q, mq, same, fun y my e => List.inj_on_of_nodup_map facts.types.apart my mq (congrArg (·.bytes.val) (e.trans same.symm)), fun n ⟨p, mp, reach, len⟩ => ?_⟩
+  rw [← shape] at mp
   obtain ⟨q, mq, over⟩ := binds p mp
-  exact ⟨q, mq, overlap_binds ((sizes r mr).2.2.2.2.1.2 p mp) (facts.regular k mk q mq) over ⟨reach, len⟩⟩
+  exact ⟨q, mq, overlap_binds ((sizes _ mr).2.2.2.2.1.2 p mp) (facts.regular k mk q mq) over ⟨reach, len⟩⟩
 
 #print axioms catalog_filters
 end AuthzProof.SchemaRules

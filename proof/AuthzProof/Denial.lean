@@ -12,24 +12,38 @@ open Aeneas.Bounded authz
 namespace AuthzProof.Denial
 open Gives
 
+/-- The sentence of AIP-211. A refusal that no single key explains names none. -/
 def Message (key resource : Str) :=
-  (pb%"Permission '").bytes.val ++ key.bytes.val ++
-    if resource.bytes.val = [] then (pb%"' denied (or the resource might not exist).").bytes.val
-    else (pb%"' denied on resource '").bytes.val ++ resource.bytes.val ++
-      (pb%"' (or it might not exist).").bytes.val
+  (pb%"Permission ").bytes.val ++
+    (if key.bytes.val = [] then [] else (pb%"'").bytes.val ++ key.bytes.val ++ (pb%"' ").bytes.val) ++
+    (pb%"denied ").bytes.val ++
+    if resource.bytes.val = [] then (pb%"(or the resource might not exist).").bytes.val
+    else (pb%"on resource '").bytes.val ++ resource.bytes.val ++ (pb%"' (or it might not exist).").bytes.val
 
 def Formatted (domain key resource : Str) (s : server.Status) :=
   ∃ text, text.bytes.val = Message key resource ∧
     s = ⟨.Single (.Denied text key resource),domain,alloc.vec.Vec.new _⟩
 
 def Issued (domain key supplied : Str) (s : server.Status) :=
-  ∃ resource, Diagnostic.Render 0 supplied.bytes.val resource.bytes.val ∧ Formatted domain key resource s
+  ∃ resource, Diagnostic.Echo supplied.bytes.val resource.bytes.val ∧ Formatted domain key resource s
+
+/-- What is left once the message names the key. -/
+private def ending (domain key resource stem : Str) : Result server.Status := do
+  let head ← alloc.string.String.push_str stem pb%"denied "
+  let root ← core.str.Str.is_empty resource
+  let message ←
+    if root then alloc.string.String.push_str head pb%"(or the resource might not exist)."
+    else do
+      let a ← alloc.string.String.push_str head pb%"on resource '"
+      let b ← alloc.string.String.push_str a resource
+      alloc.string.String.push_str b pb%"' (or it might not exist)."
+  let key ← alloc.string.String.from_str key
+  let resource ← alloc.string.String.from_str resource
+  server.Status.error domain (.Denied message key resource)
 
 private theorem format (domain key resource : Str)
     (room : 60 + key.bytes.val.length + resource.bytes.val.length < UScalarTy.Usize.size) :
     Gives Eq (server.Status.denied_diagnostic domain key resource) (Formatted domain key resource) := by
-  have introLen : (pb%"Permission '").bytes.val.length = 12 := rfl
-  obtain ⟨stem,beginning,eq⟩ := Text.append pb%"Permission '" key (by omega)
   suffices h : ∃ text, server.Status.denied_diagnostic domain key resource =
       .ok ⟨.Single (.Denied text key resource),domain,alloc.vec.Vec.new _⟩ ∧
       text.bytes.val = Message key resource by
@@ -37,33 +51,51 @@ private theorem format (domain key resource : Str)
     refine ⟨_,_,run,rfl,fun s => ⟨?_,fun same => ⟨text,word,same⟩⟩⟩
     rintro ⟨other,h,rfl⟩
     rw [show other = text from NameParse.str_ext (h.trans word.symm)]
-  have len : stem.bytes.val.length = 12 + key.bytes.val.length := by
-    rw [eq,List.length_append,introLen]
-  unfold server.Status.denied_diagnostic
-  have test : core.str.Str.is_empty resource = .ok (decide (resource.bytes.val = [])) := textIsEmpty _
-  simp only [alloc.string.String.from_str,bind_ok,beginning,test]
+  have test (t : Str) : core.str.Str.is_empty t = .ok (decide (t.bytes.val = [])) := textIsEmpty t
+  have first : (pb%"Permission ").bytes.val.length = 11 := rfl
+  have open_ : (pb%"'").bytes.val.length = 1 := rfl
+  have close : (pb%"' ").bytes.val.length = 2 := rfl
+  have verb : (pb%"denied ").bytes.val.length = 7 := rfl
+  have named : ∃ stem, stem.bytes.val = (pb%"Permission ").bytes.val ++
+        (if key.bytes.val = [] then [] else (pb%"'").bytes.val ++ key.bytes.val ++ (pb%"' ").bytes.val) ∧
+      server.Status.denied_diagnostic domain key resource = ending domain key resource stem := by
+    unfold server.Status.denied_diagnostic
+    simp only [alloc.string.String.from_str,bind_ok,test key]
+    by_cases empty : key.bytes.val = []
+    · exact ⟨_,by rw [ite_eq_left empty,List.append_nil],by simp only [empty,decide_true,ite_true]; rfl⟩
+    · obtain ⟨a,h1,b1⟩ := Text.append (pb%"Permission ") pb%"'" (by omega)
+      obtain ⟨b,h2,b2⟩ := Text.append a key (by rw [b1,List.length_append];omega)
+      obtain ⟨c,h3,b3⟩ := Text.append b pb%"' " (by rw [b2,b1,List.length_append,List.length_append];omega)
+      refine ⟨c,by rw [b3,b2,b1,ite_eq_right empty]; simp only [List.append_assoc],?_⟩
+      simp only [empty,decide_false,Bool.false_eq_true,ite_false,h1,h2,h3,bind_ok]; rfl
+  obtain ⟨stem,eq,run⟩ := named
+  have len : stem.bytes.val.length ≤ 14 + key.bytes.val.length := by
+    rw [eq,List.length_append]; split <;> simp only [List.length_append,List.length_nil] <;> omega
+  obtain ⟨head,h1,b1⟩ := Text.append stem pb%"denied " (by omega)
+  have grown : head.bytes.val.length = stem.bytes.val.length + 7 := by rw [b1,List.length_append,verb]
+  rw [run]
+  unfold ending
+  simp only [h1,bind_ok,test resource]
   by_cases empty : resource.bytes.val = []
-  · have last : (pb%"' denied (or the resource might not exist).").bytes.val.length = 43 := rfl
-    obtain ⟨msg,run,bytes⟩ := Text.append stem pb%"' denied (or the resource might not exist)." (by omega)
-    exact ⟨msg,by simp only [empty,decide_true,ite_true,run,bind_ok];rfl,
-      by rw [bytes,eq,Message,ite_eq_left empty]⟩
-  have separator : (pb%"' denied on resource '").bytes.val.length = 22 := rfl
+  · have rest : (pb%"(or the resource might not exist).").bytes.val.length = 34 := rfl
+    obtain ⟨msg,done,bytes⟩ := Text.append head pb%"(or the resource might not exist)." (by omega)
+    exact ⟨msg,by simp only [empty,decide_true,ite_true,done,bind_ok];rfl,
+      by simp only [bytes,b1,eq,Message,ite_eq_left empty]⟩
+  have on_ : (pb%"on resource '").bytes.val.length = 13 := rfl
   have last : (pb%"' (or it might not exist).").bytes.val.length = 26 := rfl
-  obtain ⟨head,h1,b1⟩ := Text.append stem pb%"' denied on resource '" (by omega)
-  obtain ⟨mid,h2,b2⟩ := Text.append head resource (by rw [b1,List.length_append];omega)
-  obtain ⟨msg,h3,b3⟩ := Text.append mid pb%"' (or it might not exist)."
-    (by rw [b2,b1,List.length_append,List.length_append];omega)
-  refine ⟨msg,?_,?_⟩
-  · simp only [empty,decide_false,Bool.false_eq_true,ite_false,h1,h2,h3,bind_ok];rfl
-  · simp only [Message,ite_eq_right empty,b3,b2,b1,eq,List.append_assoc]
+  obtain ⟨a,h2,b2⟩ := Text.append head pb%"on resource '" (by omega)
+  obtain ⟨b,h3,b3⟩ := Text.append a resource (by rw [b2,List.length_append];omega)
+  obtain ⟨msg,h4,b4⟩ := Text.append b pb%"' (or it might not exist)."
+    (by rw [b3,b2,List.length_append,List.length_append];omega)
+  exact ⟨msg,by simp only [empty,decide_false,Bool.false_eq_true,ite_false,h2,h3,h4,bind_ok];rfl,
+    by simp only [Message,ite_eq_right empty,b4,b3,b2,b1,eq,List.append_assoc]⟩
 
 theorem denied (domain key supplied : Str) (valid : Utf8Valid supplied.bytes.val)
-    (keySize : key.bytes.val.length ≤ Storage.userEnd)
-    (live : supplied.bytes.val.length ≤ Storage.userEnd) :
+    (keySize : key.bytes.val.length ≤ Storage.userEnd) :
     Gives Eq (server.Status.denied domain key supplied) (Issued domain key supplied) := by
-  have cap : 60 + Storage.userEnd + 2 * Storage.userEnd < UScalarTy.Usize.size := by decide
-  obtain ⟨resource,_,run,rfl,only⟩ := Diagnostic.diagnostic supplied valid (by omega)
-  have size := Diagnostic.Render.bound ((only resource).mpr rfl)
+  have cap : 60 + Storage.userEnd + 1024 < UScalarTy.Usize.size := by decide
+  obtain ⟨resource,_,run,rfl,only⟩ := Diagnostic.diagnostic supplied valid
+  have size := Diagnostic.Echo.bound ((only resource).mpr rfl)
   unfold server.Status.denied
   refine known run (known rfl ?_)
   exact (format domain key resource (by omega)).same (by intro; simp only [Issued,only,exists_eq_left])
@@ -74,10 +106,9 @@ def BatchName (plan : request.Plan) : Str :=
   | some check => check.supplied
 
 theorem batch (domain key : Str) (plan : request.Plan)
-    (valid : Utf8Valid (BatchName plan).bytes.val) (keySize : key.bytes.val.length ≤ Storage.userEnd)
-    (live : (BatchName plan).bytes.val.length ≤ Storage.userEnd) :
+    (valid : Utf8Valid (BatchName plan).bytes.val) (keySize : key.bytes.val.length ≤ Storage.userEnd) :
     Gives Eq (server.batch_denial domain plan key) (Issued domain key (BatchName plan)) := by
-  have give := denied domain key _ valid keySize live
+  have give := denied domain key _ valid keySize
   unfold server.batch_denial
   cases h : plan.parent <;> rw [BatchName,h] at give ⊢ <;> exact give
 
@@ -123,12 +154,11 @@ def ForCheck (domain : Str) (check : request.Check) (s : server.Status) :=
 
 theorem for_check (domain : Str) (check : request.Check)
     (valid : Utf8Valid check.supplied.bytes.val)
-    (keySize : check.reported.bytes.val.length ≤ Storage.userEnd)
-    (live : check.supplied.bytes.val.length ≤ Storage.userEnd) :
+    (keySize : check.reported.bytes.val.length ≤ Storage.userEnd) :
     Gives Eq (server.check_denial domain check) (ForCheck domain check) := by
-  obtain ⟨word,call,only,text,len⟩ := public_name domain check valid
+  obtain ⟨word,call,only,text,_⟩ := public_name domain check valid
   rw [call]
-  exact (denied domain _ word text keySize (Nat.le_trans len (Nat.max_le.mpr ⟨live,by decide⟩))).same
+  exact (denied domain _ word text keySize).same
     (by intro; simp only [ForCheck,only,exists_eq_left])
 
 #print axioms denied

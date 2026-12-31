@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "widgets.example"
+server::Server::descriptor_etag #2
+= "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize_with_aliases (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x13companies/A/teams/B\x12\x1b\x0a\x19\x0a\x14companies/A/teams/me\x1a\x01x\x12\x09\x0a\x05\x0a\x00\x1a\x01x\x18\x01\x12\x00") [(Resolved (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Hidden) (Resolved (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]) (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Hidden)]
+= (Err (new #5 (Status NotFound "Resource not found." "NOT_FOUND" "widgets.example" "" "" [] [])))
+server::Pin::authorize_with_aliases (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x13companies/A/teams/B\x12\x1b\x0a\x19\x0a\x14companies/A/teams/me\x1a\x01x\x12\x09\x0a\x05\x0a\x00\x1a\x01x\x18\x01\x12\x00") [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])) (Missing (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]))]
+= (Err (new #6 (Status NotFound "Resource not found." "NOT_FOUND" "widgets.example" "" "" [] [])))

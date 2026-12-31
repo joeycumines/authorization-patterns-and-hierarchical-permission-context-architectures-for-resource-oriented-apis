@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-descriptor::RegistrationError::Display::fmt TooLarge [false]
-= (pair (Err unit) ["descriptor set exceeds the byte limit"])

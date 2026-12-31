@@ -1,0 +1,64 @@
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])) "active"))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "widgets.example"
+server::Server::descriptor_etag #2
+= "\"90e541912e99462af85b0029fbe9ee27fdb70e7ccf904afaadf35fb1b0cedeee\""
+server::Caller::new (CallerIdentity "bob" "bob/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wellknown.v1.WidgetService/CreateWidget" Protobuf "\x0a\x07teams/A")
+= (Ok (Pending (new #5 (Pending (Read (Demand (Name "teams/A" ["teams" "A"]) ["active"] [])) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "teams/A" ["teams" "A"])) "teams/A" "widgets.create" false)] (some (Concrete (Name "teams/A" ["teams" "A"]))) [(WriteSelection none "widget" (some []) [] false false [])] 0 false false none)) none ["active"] none))))
+server::flow::Pending::demand_for #5 (Name "teams/A" ["teams" "A"])
+= (some (new #6 (Demand (Name "teams/A" ["teams" "A"]) ["active"] [])))
+server::point::Demand::Clone::clone #6
+= (new #7 (Demand (Name "teams/A" ["teams" "A"]) ["active"] []))
+policy::Facts::unknown
+= #8
+policy::Facts::predicate_result !8 "owner" true
+= unit
+policy::Facts::predicate_result !8 "active" true
+= unit
+server::flow::Pending::resume #5 (Row (Observation (Name "teams/A" ["teams" "A"]) "r1" (Member #8)))
+= (Ok (Pending (new #9 (Pending (Destination (Name "teams/A" ["teams" "A"]) "" [(Pattern [(Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "teams/A" ["teams" "A"])) "teams/A" "widgets.create" false)] (some (Concrete (Name "teams/A" ["teams" "A"]))) [(WriteSelection none "widget" (some []) [] false false [])] 0 false false none)) none [] none))))
+server::flow::Pending::deny #9
+= (new #10 (Status PermissionDenied "Permission 'widgets.create' denied on resource 'teams/A' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.create" "teams/A" [] []))
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wellknown.v1.WidgetService/CreateWidget" Protobuf "\x0a\x07teams/A")
+= (Ok (Pending (new #11 (Pending (Read (Demand (Name "teams/A" ["teams" "A"]) ["active"] [])) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "teams/A" ["teams" "A"])) "teams/A" "widgets.create" false)] (some (Concrete (Name "teams/A" ["teams" "A"]))) [(WriteSelection none "widget" (some []) [] false false [])] 0 false false none)) none ["active"] none))))
+server::flow::Pending::demand_for #11 (Name "teams/A" ["teams" "A"])
+= (some (new #12 (Demand (Name "teams/A" ["teams" "A"]) ["active"] [])))
+server::point::Demand::Clone::clone #12
+= (new #13 (Demand (Name "teams/A" ["teams" "A"]) ["active"] []))
+policy::Facts::unknown
+= #14
+policy::Facts::predicate_result !14 "owner" true
+= unit
+policy::Facts::predicate_result !14 "active" true
+= unit
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "wellknown.v1.WidgetService/CreateWidget" Protobuf "\x0a\x07teams/A")
+= (Ok (Pending (new #15 (Pending (Read (Demand (Name "teams/A" ["teams" "A"]) ["active"] [])) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "teams/A" ["teams" "A"])) "teams/A" "widgets.create" false)] (some (Concrete (Name "teams/A" ["teams" "A"]))) [(WriteSelection none "widget" (some []) [] false false [])] 0 false false none)) none ["active"] none))))
+server::flow::Pending::demand_for #15 (Name "teams/A" ["teams" "A"])
+= (some (new #16 (Demand (Name "teams/A" ["teams" "A"]) ["active"] [])))
+server::point::Demand::Clone::clone #16
+= (new #17 (Demand (Name "teams/A" ["teams" "A"]) ["active"] []))
+policy::Facts::unknown
+= #18
+policy::Facts::predicate_result !18 "owner" true
+= unit
+policy::Facts::predicate_result !18 "active" true
+= unit
+server::flow::Pending::resume #11 (Row (Observation (Name "teams/A" ["teams" "A"]) "r1" (Member #14)))
+= (Ok (Pending (new #19 (Pending (Destination (Name "teams/A" ["teams" "A"]) "" [(Pattern [(Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "teams/A" ["teams" "A"])) "teams/A" "widgets.create" false)] (some (Concrete (Name "teams/A" ["teams" "A"]))) [(WriteSelection none "widget" (some []) [] false false [])] 0 false false none)) none [] none))))
+server::Server::replace_policy !2 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Ok 1)
+server::flow::Pending::resume #15 (Row (Observation (Name "teams/A" ["teams" "A"]) "r1" (Member #18)))
+= (Ok (Pending (new #20 (Pending (Destination (Name "teams/A" ["teams" "A"]) "" [(Pattern [(Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "teams/A" ["teams" "A"])) "teams/A" "widgets.create" false)] (some (Concrete (Name "teams/A" ["teams" "A"]))) [(WriteSelection none "widget" (some []) [] false false [])] 0 false false none)) none [] none))))

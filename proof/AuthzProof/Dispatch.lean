@@ -164,7 +164,7 @@ theorem named (a : server.Authority) (domain : Str) (work : server.Obligation)
     Gives Eq (Pending.policy a domain work) (Named a domain work) := by
   unfold Pending.policy Named
   refine known (start _ _ _ _) (SchemaRules.bind_fact
-    (Denial.denied _ _ _ .nil (by decide) (by decide)) (fun status _ => ?_))
+    (Denial.denied _ _ _ .nil (by decide)) (fun status _ => ?_))
   obtain ⟨id,rfl | rfl⟩ := kind <;> exact ret rfl
 
 def Refused (domain key : Str) (o : Reply) :=
@@ -175,7 +175,7 @@ theorem refused (domain key : Str) (size : key.bytes.val.length ≤ Storage.user
       let s ← server.Status.denied domain key (Str.ofBytes [])
       Result.ok (core.result.Result.Err s : Reply)) (Refused domain key) := by
   unfold Refused
-  exact SchemaRules.bind_fact (Denial.denied domain key _ .nil size (by decide)) (fun _ _ => ret rfl)
+  exact SchemaRules.bind_fact (Denial.denied domain key _ .nil size) (fun _ _ => ret rfl)
 
 def Route (a : server.Authority) (d : Str) (declared : descriptor.Method → Str → Reply → Prop)
     (m : descriptor.Method) : Reply → Prop :=

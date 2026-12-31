@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "shop.example"
+server::Server::descriptor_etag #2
+= "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Server::authorize #2 #3 (Call "shop.v1.Shop/BrowseCatalog" Protobuf "")
+= (Ok (Ready (new #5 (Ready [(Read (Name "" []))] [] [] (some (Plan [(Check (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) Root (Concrete (Name "" [])) "" "service.browseCatalog" false)] none [] 0 false false none)) [] none))))
+&request::Plan::item_checks (server::flow::Ready::plan #5) 0
+= none
+&request::Plan::item_target (server::flow::Ready::plan #5) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Ready::plan #5)) 0)
+= (Check (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) Root (Concrete (Name "" [])) "" "service.browseCatalog" false)
+server::flow::Ready::effect_of #5 0
+= (some (Read (Name "" [])))
+server::flow::Ready::effect_of #5 1
+= none

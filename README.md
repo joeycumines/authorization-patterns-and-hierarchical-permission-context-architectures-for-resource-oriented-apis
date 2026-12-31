@@ -79,11 +79,15 @@ field unset, but prost and protobuf-go keep the number. So the crate runs the
 field's guard, as for any written field, and otherwise treats it as unset.
 
 `Catalog::capability_diff` compares the old and new descriptors and lists what
-each role gains and loses. Run it in CI, so that adding `ListWidgets` shows who
-gets it. For a frontend, `Server::query_permission_contexts` answers with what a
-caller may do, and `client::Client` keeps the answer and says which methods to
-offer without another round trip. That is advice only: the server still decides
-every call.
+each role gains and loses: keys, and the RPCs they open. Run it in CI, so that
+adding `ListWidgets` shows who gets it. It also lists every method, permission
+and resource type whose declaration changed. When descriptors are refused,
+`Catalog::diagnose` gives each fault with the file and source path it is at.
+
+For a frontend, `Server::query_permission_contexts` answers with what a caller
+may do, and `client::Client` keeps the answer and says which methods to offer
+without another round trip. That is advice only: the server still decides every
+call.
 
 [tests/adopter](tests/adopter) is a service that does all of this: a role that
 gains a method, an update, an upsert, a batch, a revocation and a refresh.

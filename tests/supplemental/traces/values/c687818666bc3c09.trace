@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic ConflictingPatterns (Place "a" []))
+= (Diagnostic ConflictingPatterns (Place "a" []))

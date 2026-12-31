@@ -1,0 +1,2 @@
+request::gateway::GatewayError::Debug::fmt UnknownField []
+= (pair (Ok unit) ["UnknownField"])

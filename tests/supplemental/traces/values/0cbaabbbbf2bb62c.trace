@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+policy::Selector::Clone::clone (Selector (Exact "a") (Class Admin))
+= (Selector (Exact "a") (Class Admin))

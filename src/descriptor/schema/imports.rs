@@ -15,7 +15,7 @@ pub(super) struct Links {
 }
 
 impl Links {
-    pub(super) fn none() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             imports: Vec::new(),
             order: Vec::new(),

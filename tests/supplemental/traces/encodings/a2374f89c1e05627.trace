@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Group "team") (policy::Grant::when (policy::Grant::permit (Name "" []) (Roles ["viewer"])) "owner"))] [(Membership "team" "alice") (Membership "team" "bob")] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::descriptor_etag #2
+= "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "shop.v1.Shop/BrowseCatalog" Protobuf "")
+= (Ok (Pending (new #5 (Pending (Read (Demand (Name "" []) ["owner"] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) Root (Concrete (Name "" [])) "" "service.browseCatalog" false)] none [] 0 false false none)) none ["owner"] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "shop.v1.Shop/BrowseCatalog" ProtoJson "{}")
+= (Ok (Pending (new #6 (Pending (Read (Demand (Name "" []) ["owner"] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "service.browseCatalog" "shop.example/service" "browseCatalog" Read false) Root (Concrete (Name "" [])) "" "service.browseCatalog" false)] none [] 0 false false none)) none ["owner"] none))))

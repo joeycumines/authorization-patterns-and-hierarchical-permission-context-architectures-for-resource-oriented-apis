@@ -1,2 +1,0 @@
-server::QueryError::Debug::fmt (QueryError Disabled []) [false true true]
-= (pair (Err unit) ["Disabled"])

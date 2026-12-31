@@ -70,9 +70,12 @@ import all AuthzProof.BindingReads
 import all AuthzProof.Boundaries
 import all AuthzProof.BoundaryPattern
 import all AuthzProof.CallHistory
+import all AuthzProof.Canonical
+import all AuthzProof.CanonicalExact
+import all AuthzProof.CanonicalReads
+import all AuthzProof.CanonicalSize
+import all AuthzProof.CanonicalWrites
 import all AuthzProof.CatalogCapacity
-import all AuthzProof.CatalogEtagNested
-import all AuthzProof.CatalogExtraLaws
 import all AuthzProof.CatalogFacts
 import all AuthzProof.CatalogFinish
 import all AuthzProof.CatalogMethodInputs
@@ -96,6 +99,7 @@ import all AuthzProof.CollectReads
 import all AuthzProof.CollectRules
 import all AuthzProof.Collision
 import all AuthzProof.CombineReads
+import all AuthzProof.Comparison
 import all AuthzProof.Composition
 import all AuthzProof.ComputationAudit
 import all AuthzProof.Construction
@@ -128,14 +132,11 @@ import all AuthzProof.DescriptorMembership
 import all AuthzProof.DescriptorSize
 import all AuthzProof.Destination
 import all AuthzProof.Diagnostic
+import all AuthzProof.Digest
 import all AuthzProof.Dispatch
 import all AuthzProof.Effective
-import all AuthzProof.Etag
-import all AuthzProof.EtagAppend
 import all AuthzProof.EtagHeader
-import all AuthzProof.EtagRecords
 import all AuthzProof.EtagStorage
-import all AuthzProof.EtagWriter
 import all AuthzProof.Evidence
 import all AuthzProof.Execution
 import all AuthzProof.Expansion
@@ -176,6 +177,7 @@ import all AuthzProof.GuardBounds
 import all AuthzProof.GuardCycles
 import all AuthzProof.GuardDefinitions
 import all AuthzProof.GuardedResource
+import all AuthzProof.GuardedTypes
 import all AuthzProof.GuardList
 import all AuthzProof.GuardReads
 import all AuthzProof.GuardRules
@@ -202,6 +204,7 @@ import all AuthzProof.ImplementedReads
 import all AuthzProof.ImportCompleteness
 import all AuthzProof.ImportResources
 import all AuthzProof.ImportRoster
+import all AuthzProof.ImportedTypes
 import all AuthzProof.ImportedSymbol
 import all AuthzProof.IndexedReads
 import all AuthzProof.Install
@@ -231,6 +234,7 @@ import all AuthzProof.JsonScanBound
 import all AuthzProof.JsonScanNumber
 import all AuthzProof.JsonText
 import all AuthzProof.JsonTime
+import all AuthzProof.Kept
 import all AuthzProof.KernelReduction
 import all AuthzProof.KeyContributions
 import all AuthzProof.KeyIdentity
@@ -329,6 +333,7 @@ import all AuthzProof.Reduction
 import all AuthzProof.ReferenceNames
 import all AuthzProof.ReferencedResources
 import all AuthzProof.Region
+import all AuthzProof.ReleaseChanges
 import all AuthzProof.RequestAddress
 import all AuthzProof.RequestBinaryBound
 import all AuthzProof.RequestBinaryTree
@@ -366,6 +371,7 @@ import all AuthzProof.ResumeState
 import all AuthzProof.Roles
 import all AuthzProof.RowPlacement
 import all AuthzProof.RpcReads
+import all AuthzProof.SameList
 import all AuthzProof.Scan
 import all AuthzProof.Schedule
 import all AuthzProof.SchemaDecodeColumnExact
@@ -400,6 +406,7 @@ import all AuthzProof.ServiceIndex
 import all AuthzProof.ServiceSelection
 import all AuthzProof.SessionStep
 import all AuthzProof.SettledCall
+import all AuthzProof.Sha256
 import all AuthzProof.ShapeBound
 import all AuthzProof.ShapeEdges
 import all AuthzProof.ShapeReads
@@ -432,6 +439,7 @@ import all AuthzProof.UnseenCall
 import all AuthzProof.AliasVeils
 import all AuthzProof.HiddenCall
 import all AuthzProof.Varint
+import all AuthzProof.VarintWriter
 import all AuthzProof.Verdict
 import all AuthzProof.VisibleStep
 import all AuthzProof.Wildcards
@@ -546,6 +554,7 @@ import all AuthzProof.NameTables
 import all AuthzProof.PublicViews
 import all AuthzProof.RuleSites
 import all AuthzProof.Table
+import all AuthzProof.TableOrder
 import all AuthzProof.TableShape
 import all AuthzProof.Visibility
 

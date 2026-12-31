@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+domain::RegionError::Display::fmt InvalidHole [false true true]
+= (pair (Err unit) ["region holes must be strict descendants of the scope"])

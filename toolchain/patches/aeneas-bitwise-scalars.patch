@@ -1,0 +1,189 @@
+From 83f973b0d68d4c9421fdba22a1f3c7d216bc78d4 Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Thu, 31 Dec 2026 20:04:43 +1000
+Subject: [PATCH] Give bounded scalars the bitwise operators
+
+A program that used `&`, `|` or `^` on integers was translated, but the
+library had no instance for the result. The operators are total. Unsigned
+ones are those of `Nat`, which the kernel evaluates on literals, and signed
+ones combine the two's complement bits.
+
+The laws state each result in terms of `BitVec`.
+---
+ backends/lean/Aeneas/Bounded/Scalar.lean     | 17 ++++++++++
+ backends/lean/Aeneas/Bounded/ScalarLaws.lean | 34 ++++++++++++++++++++
+ tests/lean/Bounded/Bounded.lean              | 23 +++++++++++++
+ tests/lean/Bounded/Properties.lean           | 18 +++++++++++
+ tests/src/bounded.rs                         | 17 ++++++++++
+ 5 files changed, 109 insertions(+)
+
+diff --git a/backends/lean/Aeneas/Bounded/Scalar.lean b/backends/lean/Aeneas/Bounded/Scalar.lean
+index 90d6153fee189714e32c7e9dba3647f7b019d09b..5743c59d202dab5a688977f73824ee19a75ae418 100644
+--- a/backends/lean/Aeneas/Bounded/Scalar.lean
++++ b/backends/lean/Aeneas/Bounded/Scalar.lean
+@@ -132,6 +132,23 @@ def IScalar.cast (t : IScalarTy) (x : IScalar s) := IScalar.wrap t x.val
+ def IScalar.hcast (t : UScalarTy) (x : IScalar s) :=
+   UScalar.wrap t (x.val % (t.size : Int)).toNat
+ 
++-- The bitwise operators cannot fail. On unsigned values they are those of
++-- `Nat`, which the kernel evaluates on literals.
++instance : HAnd (UScalar t) (UScalar t) (UScalar t) :=
++  ⟨fun a b => ⟨a.val &&& b.val, Nat.and_lt_two_pow a.val b.bound⟩⟩
++instance : HOr (UScalar t) (UScalar t) (UScalar t) :=
++  ⟨fun a b => ⟨a.val ||| b.val, Nat.or_lt_two_pow a.bound b.bound⟩⟩
++instance : HXor (UScalar t) (UScalar t) (UScalar t) :=
++  ⟨fun a b => ⟨a.val ^^^ b.val, Nat.xor_lt_two_pow a.bound b.bound⟩⟩
++
++/-- Combine the bits of two signed values in two's complement. -/
++def IScalar.bitwise (op : Nat → Nat → Nat) (a b : IScalar t) : IScalar t :=
++  IScalar.wrap t (op (a.val % (2 ^ t.bits : Nat)).toNat (b.val % (2 ^ t.bits : Nat)).toNat)
++
++instance : HAnd (IScalar t) (IScalar t) (IScalar t) := ⟨IScalar.bitwise (· &&& ·)⟩
++instance : HOr (IScalar t) (IScalar t) (IScalar t) := ⟨IScalar.bitwise (· ||| ·)⟩
++instance : HXor (IScalar t) (IScalar t) (IScalar t) := ⟨IScalar.bitwise (· ^^^ ·)⟩
++
+ -- Rust's boolean-to-integer cast is a zero extension, including for
+ -- signed destinations. It is total at every supported width.
+ def UScalar.cast_fromBool (t : UScalarTy) (x : Bool) : UScalar t :=
+diff --git a/backends/lean/Aeneas/Bounded/ScalarLaws.lean b/backends/lean/Aeneas/Bounded/ScalarLaws.lean
+index 6375f5c78795527e74344377232fc9b9dd01e23f..55af08517ac29c89cc754087338fb14d66be1d9e 100644
+--- a/backends/lean/Aeneas/Bounded/ScalarLaws.lean
++++ b/backends/lean/Aeneas/Bounded/ScalarLaws.lean
+@@ -429,6 +429,40 @@ theorem IScalar.wrap_val_toInt (t : IScalarTy) (n : Int) :
+ 
+ namespace UScalar
+ 
++@[simp] theorem and_val (a b : UScalar t) : (a &&& b).val = a.val &&& b.val := rfl
++@[simp] theorem or_val (a b : UScalar t) : (a ||| b).val = a.val ||| b.val := rfl
++@[simp] theorem xor_val (a b : UScalar t) : (a ^^^ b).val = a.val ^^^ b.val := rfl
++
++end UScalar
++
++namespace IScalar
++
++private theorem toNat_ofInt (n : Int) :
++    (BitVec.ofInt w n).toNat = (n % (2 ^ w : Nat)).toNat := BitVec.toNat_ofInt ..
++
++/-- The bits of a signed result are those of its operands, combined. -/
++private theorem bitwise_val {op : Nat → Nat → Nat} {bv : BitVec t.bits → BitVec t.bits → BitVec t.bits}
++    (h : ∀ x y, (bv x y).toNat = op x.toNat y.toNat) (a b : IScalar t) :
++    (bitwise op a b).val = (bv (BitVec.ofInt t.bits a.val) (BitVec.ofInt t.bits b.val)).toInt := by
++  rw [bitwise, wrap_val_toInt, ← toNat_ofInt, ← toNat_ofInt, ← h, BitVec.ofInt_natCast,
++    BitVec.ofNat_toNat, BitVec.setWidth_eq]
++
++theorem and_val (a b : IScalar t) :
++    (a &&& b).val = (BitVec.ofInt t.bits a.val &&& BitVec.ofInt t.bits b.val).toInt :=
++  bitwise_val (fun _ _ => BitVec.toNat_and ..) a b
++
++theorem or_val (a b : IScalar t) :
++    (a ||| b).val = (BitVec.ofInt t.bits a.val ||| BitVec.ofInt t.bits b.val).toInt :=
++  bitwise_val (fun _ _ => BitVec.toNat_or ..) a b
++
++theorem xor_val (a b : IScalar t) :
++    (a ^^^ b).val = (BitVec.ofInt t.bits a.val ^^^ BitVec.ofInt t.bits b.val).toInt :=
++  bitwise_val (fun _ _ => BitVec.toNat_xor ..) a b
++
++end IScalar
++
++namespace UScalar
++
+ private theorem toNat_of_width (x : UScalar s) : (BitVec.ofNat s.bits x.val).toNat = x.val :=
+   (BitVec.toNat_ofNat ..).trans (Nat.mod_eq_of_lt x.bound)
+ 
+diff --git a/tests/lean/Bounded/Bounded.lean b/tests/lean/Bounded/Bounded.lean
+index 98446fff68b472d51e74ccaa4cfce231680f2753..ee9e62fb4c51872df96becf13513c0383db0e539 100644
+--- a/tests/lean/Bounded/Bounded.lean
++++ b/tests/lean/Bounded/Bounded.lean
+@@ -82,4 +82,27 @@ def widen (flag : Bool) : Result (Std.I8 × Std.U64 × Std.U64) := do
+   let i3 ← core.num.U64.MAX - i2
+   ok (i, i1, i3)
+ 
++/-- [bounded::choose]:
++    Source: 'tests/src/bounded.rs', lines 45:0-47:1
++    Visibility: public -/
++def choose (mask : Std.U32) (yes : Std.U32) (no : Std.U32) : Result Std.U32 := do
++  let i ← lift (yes ^^^ no)
++  let i1 ← lift (mask &&& i)
++  ok (no ^^^ i1)
++
++/-- [bounded::combine_signed]:
++    Source: 'tests/src/bounded.rs', lines 49:0-51:1
++    Visibility: public -/
++def combine_signed (a : Std.I8) (b : Std.I8) : Result (Std.I8 × Std.I8 × Std.I8) := do
++  let i ← lift (a &&& b)
++  let i1 ← lift (a ||| b)
++  let i2 ← lift (a ^^^ b)
++  ok (i, i1, i2)
++
++/-- [bounded::either]:
++    Source: 'tests/src/bounded.rs', lines 53:0-55:1
++    Visibility: public -/
++def either (a : Std.U8) (b : Std.U8) : Result Std.U8 := do
++  ok (a ||| b)
++
+ end bounded
+diff --git a/tests/lean/Bounded/Properties.lean b/tests/lean/Bounded/Properties.lean
+index 84a789f7cc47628bab55270843bd7ff2af1647cb..5217c84bca0ead59584e2771341946dfd5da8738 100644
+--- a/tests/lean/Bounded/Properties.lean
++++ b/tests/lean/Bounded/Properties.lean
+@@ -82,7 +82,25 @@ theorem combine_spec (flags : Slice Std.U8) :
+   rw [combine_loop_spec]
+   simp
+ 
++theorem choose_spec (mask yes no : Std.U32) :
++    ∃ z, choose mask yes no = .ok z ∧
++      z.val = no.val ^^^ (mask.val &&& (yes.val ^^^ no.val)) := ⟨_, rfl, rfl⟩
++
++theorem combine_signed_spec (a b : Std.I8) :
++    ∃ and or xor, combine_signed a b = .ok (and, or, xor) ∧
++      and.val = (BitVec.ofInt 8 a.val &&& BitVec.ofInt 8 b.val).toInt ∧
++      or.val = (BitVec.ofInt 8 a.val ||| BitVec.ofInt 8 b.val).toInt ∧
++      xor.val = (BitVec.ofInt 8 a.val ^^^ BitVec.ofInt 8 b.val).toInt :=
++  ⟨_, _, _, rfl, IScalar.and_val a b, IScalar.or_val a b, IScalar.xor_val a b⟩
++
+ -- Check full results by definitional equality, independently of the laws.
++example : choose ⟨0xff0000ff, by decide⟩ ⟨0x12345678, by decide⟩ ⟨0x9abcdef0, by decide⟩ =
++    .ok ⟨0x12bcde78, by decide⟩ := rfl
++example : either ⟨0xa0, by decide⟩ ⟨0x0f, by decide⟩ = .ok ⟨0xaf, by decide⟩ := rfl
++example : combine_signed ⟨-128, by decide⟩ ⟨127, by decide⟩ =
++    .ok (⟨0, by decide⟩, ⟨-1, by decide⟩, ⟨-1, by decide⟩) := rfl
++example : combine_signed ⟨-86, by decide⟩ ⟨-52, by decide⟩ =
++    .ok (⟨-120, by decide⟩, ⟨-18, by decide⟩, ⟨102, by decide⟩) := rfl
+ example : checked (.Ok ⟨2, by decide⟩) ⟨3, by decide⟩ = .ok (.Ok ⟨5, by decide⟩) := rfl
+ example : checked (.Err ⟨8, by decide⟩) ⟨255, by decide⟩ = .ok (.Err ⟨8, by decide⟩) := rfl
+ example : checked (.Ok permit) ⟨255, by decide⟩ = .fail .integerOverflow := rfl
+diff --git a/tests/src/bounded.rs b/tests/src/bounded.rs
+index 0b5f4f1bf96fbe5dc49edb1cfb13672901884595..2151a0fe0c9de78e62654daa4ce3736a1e2ad123 100644
+--- a/tests/src/bounded.rs
++++ b/tests/src/bounded.rs
+@@ -42,6 +42,18 @@ pub fn widen(flag: bool) -> (i8, u64, u64) {
+     (flag as i8, flag as u64, u64::MAX - flag as u64)
+ }
+ 
++pub fn choose(mask: u32, yes: u32, no: u32) -> u32 {
++    no ^ (mask & (yes ^ no))
++}
++
++pub fn combine_signed(a: i8, b: i8) -> (i8, i8, i8) {
++    (a & b, a | b, a ^ b)
++}
++
++pub fn either(a: u8, b: u8) -> u8 {
++    a | b
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -59,6 +71,11 @@ mod tests {
+         assert!(combine(&[1, 0]));
+         assert!(!combine(&[1, 0, 2]));
+         assert!(!combine(&[2, 0, 1]));
++        assert_eq!(choose(0xff00_00ff, 0x1234_5678, 0x9abc_def0), 0x12bc_de78);
++        assert_eq!(choose(u32::MAX, 7, 9), 7);
++        assert_eq!(combine_signed(-128, 127), (0, -1, -1));
++        assert_eq!(combine_signed(-86, -52), (-120, -18, 102));
++        assert_eq!(either(0xa0, 0x0f), 0xaf);
+     }
+ 
+     #[test]

@@ -87,7 +87,8 @@
 //! the client, on both branches of the result.
 //!
 //! [`descriptor::Catalog::capability_diff`] shows which roles gained the new
-//! method. For advice, [`client::Client::dispatch_root`] fetches one complete
+//! method, and [`descriptor::Catalog::diagnose`] where refused descriptors are
+//! at fault. For advice, [`client::Client::dispatch_root`] fetches one complete
 //! Grant-Shaped snapshot. `tests/adopter` follows §4.6 through an update,
 //! revocation and refresh.
 //!

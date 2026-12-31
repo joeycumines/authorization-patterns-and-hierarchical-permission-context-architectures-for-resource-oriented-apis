@@ -233,7 +233,10 @@ fn collect_resource_messages(resources: &[Resource]) -> Vec<String> {
     reachable
 }
 
-fn writable_messages(schema: &Schema, resources: &[Resource]) -> Result<Vec<String>, Error> {
+pub(super) fn writable_messages(
+    schema: &Schema,
+    resources: &[Resource],
+) -> Result<Vec<String>, Error> {
     let mut reachable = collect_resource_messages(resources);
     let mut at = 0;
     while at < reachable.len() {
@@ -247,7 +250,7 @@ fn writable_messages(schema: &Schema, resources: &[Resource]) -> Result<Vec<Stri
     Ok(reachable)
 }
 
-fn validate_guard_column(
+pub(super) fn validate_guard_column(
     schema: &Schema,
     message: &Message,
     column: &Column,

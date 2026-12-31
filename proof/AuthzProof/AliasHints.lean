@@ -106,14 +106,13 @@ section
 variable {hints : Slice alias.AliasHint} {aliases : Slice alias.Alias}
 
 theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified aliases)) {w : List Str} {s : Str} {c r c' r' : alias.Resolution} {xs ys kc ks : Vec Str}
-    (st : Same aliases w c r) (known : c.unknown = false) (hx : xs.val = c.segments.val ++ [s]) (hy : ys.val = r.segments.val ++ [s])
+    (st : Same aliases w c r) (hx : xs.val = c.segments.val ++ [s]) (hy : ys.val = r.segments.val ++ [s])
     (hk : ks.val = r.known.val ++ [s])
     (sc : Step (.Advisory hints) (w ++ [s]) { c with segments := xs, known := kc } c')
     (sr : Step (.Verified aliases) (w ++ [s]) { r with segments := ys, known := ks } r') :
     c'.unknown = true ∨ Same aliases (w ++ [s]) c' r' ∨ ∃ i, Open aliases (w ++ [s]) c' r' i := by
   unfold Step at sc sr
   dsimp only at sc sr
-  rw [ite_eq_right (by rw [known]; exact Bool.noConfusion)] at sc
   obtain ⟨x, lx, ex⟩ := sc
   obtain ⟨y, ly, ey⟩ := sr
   have both : ys.val = xs.val := by rw [hx, hy, st.text]
@@ -173,8 +172,8 @@ theorem step_same (mirror : Mirrors hints aliases) (targets : Targets (.Verified
       · have lost := ey.missing
         rw [ite_eq_left st.theirs] at lost
         rw [show r'.missing.val.map UScalar.val = _ from lost, st.theirs] at m
-        change j ∈ [ys.val.length - 1] at m
-        rw [List.mem_singleton.mp m, both, wide]; rfl
+        change j ∈ [ks.val.length - 1] at m
+        rw [List.mem_singleton.mp m, told, wide]; rfl
       · rw [ex.1] at e; cases (inside wide).symm.trans e; exact seg
       · rw [ey.segments] at e; change ys.val[_]? = _ at e; rw [both] at e; cases (inside wide).symm.trans e; exact seg
       · have gap : r'.open.val.map UScalar.val = _ := ey.gap
@@ -237,8 +236,6 @@ theorem step_open (mirror : Mirrors hints aliases) {w : List Str} {s : Str} {c r
   have ly : ys.val.length = w.length + 1 := by rw [hy, List.length_append, st.lenR]; rfl
   have ec : c' = { c with segments := xs, known := kc } := by
     unfold Step at sc; dsimp only at sc
-    split at sc
-    · exact sc
     obtain ⟨x, look, eff⟩ := sc
     cases x with
     | none => exact eff
@@ -263,8 +260,14 @@ theorem step_open (mirror : Mirrors hints aliases) {w : List Str} {s : Str} {c r
   · change ys.val[i]? = _ at e; rw [hy, g.2.1] at e; exact e
 
 /-- Once unknown, a name stays unknown. -/
-theorem unknown_stays {c c' : alias.Resolution} {w} (h : Step (.Advisory hints) w c c') (e : c.unknown = true) : c' = c := by
-  unfold Step at h; dsimp only at h; rwa [ite_eq_left e] at h
+theorem unknown_stays {c c' : alias.Resolution} {w} (h : Step (.Advisory hints) w c c') (e : c.unknown = true) : c'.unknown = true := by
+  obtain ⟨_ | a, _, effect⟩ := h
+  · rw [effect]; exact e
+  · obtain ⟨core, _⟩ := effect
+    cases a with
+    | Resolved _ _ => exact core.2.2.2.1.trans e
+    | InPlace _ => exact core.2.2.2.1.trans e
+    | Unknown _ => exact core.2.2.2.1
 
 theorem alike (mirror : Mirrors hints aliases) (targets : Targets (.Verified aliases)) {parts c} (hc : Resolved (.Advisory hints) parts c) :
     ∀ {r}, Resolved (.Verified aliases) parts r → c.unknown = true ∨ Same aliases parts c r ∨ ∃ i, Open aliases parts c r i := by
@@ -277,11 +280,11 @@ theorem alike (mirror : Mirrors hints aliases) (targets : Targets (.Verified ali
     intro r hr
     obtain ⟨before, ys, ks, hr', hy, hk, step'⟩ := resolved_more hr
     cases u : prior.unknown with
-    | true => rw [unknown_stays step u]; exact .inl u
+    | true => exact .inl (unknown_stays step u)
     | false =>
       rcases ih hr' with bad | same | ⟨i, open_⟩
       · rw [u] at bad; cases bad
-      · exact step_same mirror targets same u hx hy hk step step'
+      · exact step_same mirror targets same hx hy hk step step'
       · exact .inr (.inr ⟨i, step_open mirror open_ hx hy hk step step'⟩)
 
 /-- Neither reading of a name is longer than the text it began from and the longest target. -/

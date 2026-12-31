@@ -5,7 +5,7 @@ use super::geometry::service_name;
 use super::record::Annotation;
 use super::record::Record;
 use super::schema::imports::annotation;
-use super::schema::{Column, Message, Rpc, Schema, Service, identifier};
+use super::schema::{Column, Message, Rpc, Schema, Service, Table, add_name, identifier};
 use super::{
     AccessClass, Address, Batch, Binding, Catalog, Disposition, Key, Method, MethodEffect,
     PartialSuccess, Permission, RegistrationError as Error, Requirement, Resource, Standard,
@@ -14,9 +14,14 @@ use super::{
 use super::{field_guards, push_unique_text};
 use crate::Pattern;
 use crate::descriptor::{Write, Writer};
-use crate::domain::parents;
+use crate::domain::{parents, same_patterns};
 use alloc::string::String;
 use alloc::vec::Vec;
+
+mod diagnose;
+mod module;
+pub use diagnose::{Diagnostic, Place};
+pub use module::{Api, Idempotency, Module, ModuleRpc};
 
 #[derive(Clone)]
 struct ServiceOptions {
@@ -66,17 +71,92 @@ fn same_record_fields(left: &Record, right: &Record) -> bool {
     true
 }
 
-fn same_imported_entry(left: &ImportedEntry, right: &ImportedEntry) -> bool {
+pub(crate) fn same_texts(left: &[String], right: &[String]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if left[i] != right[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether two requirements have the same fields once decoded. How they are
+/// encoded, such as a default value that is written out, does not count.
+fn same_requirement(left: &Record, right: &Record) -> Result<bool, Error> {
+    let kind = Annotation::Requirement;
+    let (Ok(()), Ok(())) = (kind.check(left), kind.check(right)) else {
+        return Ok(false);
+    };
+    if left.has_bytes(3) != right.has_bytes(3) || left.has_bytes(4) != right.has_bytes(4) {
+        return Ok(false);
+    }
+    let (left_root, right_root) = (left.merged(4)?, right.merged(4)?);
+    if !left_root.fields.is_empty() || !right_root.fields.is_empty() {
+        return Ok(false);
+    }
+    Ok(left.number(1) == right.number(1)
+        && left.string(2)? == right.string(2)?
+        && left.string(3)? == right.string(3)?
+        && left.string(5)? == right.string(5)?
+        && left.string(6)? == right.string(6)?
+        && (left.number(7) != 0) == (right.number(7) != 0)
+        && same_texts(&left.strings(8)?, &right.strings(8)?)
+        && (left.number(9) != 0) == (right.number(9) != 0))
+}
+
+fn same_requirements(left: &[Record], right: &[Record]) -> Result<bool, Error> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !same_requirement(&left[i], &right[i])? {
+            return Ok(false);
+        }
+        i += 1;
+    }
+    Ok(true)
+}
+
+/// Whether two siblings declare the same for an imported RPC (§4.2). What this
+/// version cannot read is the same only if every byte of it is.
+fn same_declaration(left: &Record, right: &Record) -> Result<bool, Error> {
+    if same_record_fields(left, right) {
+        return Ok(true);
+    }
+    let kind = Annotation::Method;
+    let (Ok(()), Ok(())) = (kind.check(left), kind.check(right)) else {
+        return Ok(false);
+    };
+    // An imported RPC cannot have the standard form.
+    if left.has_bytes(1) || right.has_bytes(1) || left.has_bytes(2) != right.has_bytes(2) {
+        return Ok(false);
+    }
+    if left.string(2)? != right.string(2)?
+        || left.string(4)? != right.string(4)?
+        || left.number(5) != right.number(5)
+    {
+        return Ok(false);
+    }
+    same_requirements(&left.messages(3)?, &right.messages(3)?)
+}
+
+fn same_imported_entry(left: &ImportedEntry, right: &ImportedEntry) -> Result<bool, Error> {
     if left.method != right.method
         || left.no_side_effects != right.no_side_effects
         || left.unimplemented != right.unimplemented
     {
-        return false;
+        return Ok(false);
     }
     match (&left.authz, &right.authz) {
-        (None, None) => true,
-        (Some(a), Some(b)) => same_record_fields(a, b),
-        _ => false,
+        (None, None) => Ok(true),
+        (Some(a), Some(b)) => same_declaration(a, b),
+        _ => Ok(false),
     }
 }
 
@@ -103,6 +183,105 @@ fn split_imported_method(method: &str) -> Result<(String, String), Error> {
         i += 1;
     }
     Err(Error::InvalidReference)
+}
+
+/// The most resource types that one API can bind.
+const MAX_RESOURCES: usize = 2048;
+
+/// Every resource that a declaration can refer to: first those of the API's own
+/// packages, then the imported ones.
+struct Available {
+    /// One for each message that defines a type, all with the same patterns and
+    /// plural, and one for a type that only a file defines.
+    resources: Vec<Resource>,
+    local: usize,
+    /// The imported types whose definitions do not agree, or are of no use.
+    disputed: Vec<String>,
+}
+
+impl Available {
+    /// Adds what a message or a file says about a type. A type that no
+    /// declaration refers to need not be one this API can bind. Another
+    /// definition cannot agree with one that is of no use here.
+    fn add(&mut self, message: &String, option: &Record) {
+        match Resource::read_optional(message, option, false) {
+            Ok(resource) => self.define(resource),
+            Err(_) => self.dispute(option),
+        }
+    }
+
+    fn dispute(&mut self, option: &Record) {
+        let Ok(name) = option.string(1) else {
+            return;
+        };
+        let mut i = 0;
+        while i < self.local {
+            if self.resources[i].resource_type == name {
+                return;
+            }
+            i += 1;
+        }
+        push_unique_text(&mut self.disputed, &name);
+    }
+
+    /// Adds a definition from outside the API's own packages. Those packages
+    /// decide what their types are. Another type can be defined again, for
+    /// example by the next version of its package, but only in the same way:
+    /// the order of the files must not decide what a name means (§4.2).
+    fn define(&mut self, mut resource: Resource) {
+        let mut first = None;
+        let mut listed = false;
+        let mut i = 0;
+        while i < self.resources.len() {
+            if self.resources[i].resource_type == resource.resource_type {
+                if first.is_none() {
+                    first = Some(i);
+                }
+                if self.resources[i].message == resource.message {
+                    listed = true;
+                }
+            }
+            i += 1;
+        }
+        let Some(first) = first else {
+            self.resources.push(resource);
+            return;
+        };
+        if first >= self.local {
+            self.compare(first, &resource);
+        }
+        if !listed && !resource.message.is_empty() {
+            resource.plural = self.resources[first].plural.clone();
+            resource.patterns = self.resources[first].patterns.clone();
+            self.resources.push(resource);
+        }
+    }
+
+    /// Only an unreferenced type can do without a plural (§4.2). A definition
+    /// without one does not contradict another that has it.
+    fn compare(&mut self, first: usize, resource: &Resource) {
+        if contradicts(&self.resources[first], resource) {
+            push_unique_text(&mut self.disputed, &resource.resource_type);
+        }
+        if self.resources[first].plural.is_empty() && !resource.plural.is_empty() {
+            self.name_plural(first, resource);
+        }
+    }
+
+    fn name_plural(&mut self, first: usize, resource: &Resource) {
+        let mut i = first;
+        while i < self.resources.len() {
+            if self.resources[i].resource_type == resource.resource_type {
+                self.resources[i].plural = resource.plural.clone();
+            }
+            i += 1;
+        }
+    }
+}
+
+fn contradicts(known: &Resource, other: &Resource) -> bool {
+    !same_patterns(&known.patterns, &other.patterns)
+        || !known.plural.is_empty() && !other.plural.is_empty() && known.plural != other.plural
 }
 
 impl Schema {
@@ -173,7 +352,7 @@ impl Schema {
                 1053,
                 &self.annotators.resource,
             )? {
-                if resources.len() == 2048 {
+                if resources.len() == MAX_RESOURCES {
                     return Err(Error::TooManyResources);
                 }
                 let resource = Resource::read(&message.name, &option)?;
@@ -192,7 +371,7 @@ impl Schema {
         self.files[file].options.messages(1053)
     }
 
-    fn add_message_resources(&self, available: &mut Vec<Resource>) -> Result<(), Error> {
+    fn add_message_resources(&self, available: &mut Available) -> Result<(), Error> {
         for message in self.messages.iter() {
             let Some(option) = annotation(
                 message.file,
@@ -203,36 +382,21 @@ impl Schema {
             else {
                 continue;
             };
-            // Names no declaration refers to need not be ones this API can bind.
-            let Ok(resource) = Resource::read_optional(&message.name, &option, false) else {
-                continue;
-            };
-            if !has_resource_type(available, &resource.resource_type) {
-                available.push(resource);
-            }
+            available.add(&message.name, &option);
         }
         Ok(())
     }
 
-    fn add_file_resources_at(
-        &self,
-        index: usize,
-        available: &mut Vec<Resource>,
-    ) -> Result<(), Error> {
+    fn add_file_resources_at(&self, index: usize, available: &mut Available) -> Result<(), Error> {
         let defs = self.file_resource_definitions(index)?;
         let empty = String::new();
         for option in defs.iter() {
-            let Ok(resource) = Resource::read_optional(&empty, option, false) else {
-                continue;
-            };
-            if !has_resource_type(available, &resource.resource_type) {
-                available.push(resource);
-            }
+            available.add(&empty, option);
         }
         Ok(())
     }
 
-    fn add_file_resources(&self, available: &mut Vec<Resource>) -> Result<(), Error> {
+    fn add_file_resources(&self, available: &mut Available) -> Result<(), Error> {
         let mut index = 0;
         while index < self.files.len() {
             self.add_file_resources_at(index, available)?;
@@ -241,14 +405,28 @@ impl Schema {
         Ok(())
     }
 
-    fn available_resources(&self, local: &[Resource]) -> Result<Vec<Resource>, Error> {
-        let mut available = Vec::new();
-        for resource in local.iter() {
-            available.push(resource.clone());
-        }
+    fn available_resources(&self, local: &[Resource]) -> Result<Available, Error> {
+        let mut available = Available {
+            resources: local.to_vec(),
+            local: local.len(),
+            disputed: Vec::new(),
+        };
         self.add_message_resources(&mut available)?;
         self.add_file_resources(&mut available)?;
+        self.check_guarded_types(&available)?;
         Ok(available)
+    }
+
+    /// A field guard refers to the type whose message has the field.
+    fn check_guarded_types(&self, available: &Available) -> Result<(), Error> {
+        for resource in available.resources.iter() {
+            if available.disputed.contains(&resource.resource_type)
+                && field_guards::guarded(self, resource)?
+            {
+                return Err(Error::ConflictingResource);
+            }
+        }
+        Ok(())
     }
 
     fn method(
@@ -1949,15 +2127,6 @@ fn validate_wildcards(resource: &Resource, variables: &[String]) -> Result<(), E
     Ok(())
 }
 
-fn has_resource_type(resources: &[Resource], name: &String) -> bool {
-    for resource in resources {
-        if resource.resource_type == *name {
-            return true;
-        }
-    }
-    false
-}
-
 fn is_resource_message(resources: &[Resource], name: &String) -> bool {
     for resource in resources {
         if resource.message == *name {
@@ -2608,6 +2777,9 @@ fn add_member_resources(member: &Member, resources: &mut Vec<Resource>) -> Resul
     let mut j = 0;
     while j < member.3.len() {
         let resource = &member.3[j];
+        if resources.len() == MAX_RESOURCES {
+            return Err(Error::TooManyResources);
+        }
         resource.check_distinct(resources)?;
         resources.push(resource.clone());
         j += 1;
@@ -2678,7 +2850,7 @@ fn merge_service_import(
 ) -> Result<(), Error> {
     match find_entry(imported, entry) {
         Some(prior) => {
-            if !same_imported_entry(&imported[prior], entry) {
+            if !same_imported_entry(&imported[prior], entry)? {
                 return Err(Error::DuplicateOption);
             }
         }
@@ -2729,6 +2901,20 @@ fn collect_local_methods(
         m += 1;
     }
     Ok(required_any)
+}
+
+/// Each RPC is declared once. Its own service does that with a method option,
+/// so `imported_methods` cannot name an RPC of the same API (§4.2).
+fn declare_once(names: &mut Table, method: &Method) -> Result<(), Error> {
+    add_name(names, &method.rpc, Error::DuplicateOption)
+}
+
+fn check_declared_once(methods: &[Method]) -> Result<(), Error> {
+    let mut names = Table::new();
+    for method in methods.iter() {
+        declare_once(&mut names, method)?;
+    }
+    Ok(())
 }
 
 fn add_implemented_entries(
@@ -2870,7 +3056,7 @@ fn binds_all(bound: &[Pattern], names: &[Pattern]) -> bool {
 /// must recognize the very same imported types that supplied the keys.
 fn referenced_resources(
     local: &[Resource],
-    available: &[Resource],
+    available: &Available,
     methods: &[Method],
     api_service: &Option<String>,
 ) -> Result<Vec<Resource>, Error> {
@@ -2913,9 +3099,12 @@ fn referenced_resources(
                 continue;
             }
         }
-        let Some(resource) = find_resource(available, name) else {
+        let Some(resource) = find_resource(&available.resources, name) else {
             return Err(Error::InvalidReference);
         };
+        if available.disputed.contains(name) {
+            return Err(Error::ConflictingResource);
+        }
         let mut already = false;
         let mut j = 0;
         while j < known.len() {
@@ -2929,6 +3118,9 @@ fn referenced_resources(
             // `read_optional` checked the spelling of nonempty plurals.
             if resource.plural.is_empty() {
                 return Err(Error::ConflictingPlural);
+            }
+            if known.len() == MAX_RESOURCES {
+                return Err(Error::TooManyResources);
             }
             resource.check_distinct(&known)?;
             known.push(resource.clone());
@@ -2986,9 +3178,7 @@ impl Catalog {
             return Err(Error::MissingService);
         };
         schema.core_client = core_client;
-        schema.extension_package = schema.annotation_package()?;
-        schema.check_extensions()?;
-        schema.annotators = schema.find_annotators();
+        schema.configure()?;
         let selected_package = schema.files[schema.services[selected].file].package.clone();
         let selected_options = schema.service_options(&schema.services[selected])?;
         let selected_resources = schema.local_resources(&selected_package)?;
@@ -3003,13 +3193,13 @@ impl Catalog {
         )?;
         let resources = combine_resources(&members)?;
         let available = schema.available_resources(&resources)?;
-        field_guards::validate(&schema, &available)?;
+        field_guards::validate(&schema, &available.resources)?;
         let mut methods: Vec<Method> = Vec::new();
         let mut imported_entries: Vec<ImportedEntry> = Vec::new();
         let required_any = collect_local_methods(
             &schema,
             &members,
-            &available,
+            &available.resources,
             &logical,
             &mut methods,
             &mut imported_entries,
@@ -3025,18 +3215,19 @@ impl Catalog {
             &schema,
             &imported_entries,
             &resources,
-            &available,
+            &available.resources,
             &logical,
             &mut methods,
             advisory,
         )?;
+        check_declared_once(&methods)?;
         if logical.is_none() && !pure_handler(&methods) {
             return Err(Error::InvalidServiceName);
         }
         let keys = collect_keys(&methods)?;
-        validate_item_filters(&methods, &keys, &available)?;
+        validate_item_filters(&methods, &keys, &available.resources)?;
         let resources = referenced_resources(&resources, &available, &methods, &logical)?;
-        let guard_definitions = field_guards::definitions(&schema, &available)?;
+        let guard_definitions = field_guards::definitions(&schema, &available.resources)?;
         field_guards::check_against_keys(&guard_definitions, &keys)?;
         Ok(Self {
             selected: selected_name,

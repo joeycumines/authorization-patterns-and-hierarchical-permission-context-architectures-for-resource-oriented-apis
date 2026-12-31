@@ -1,0 +1,30 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] ["suite.v1.WidgetService/SearchWidgets"] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "widgets.example/Widget") Read) (Limit (Exact "widgets.example/Widget") Update)])
+= #4
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #5)
+client::Client::new #5 "alice/s1" Single
+= (Ok #6)
+client::Client::with_etag #6 "\"f9d18ad17810bda0b145dd7a024ee017e60fa77fc50ed8ca92a672ecbb75a2a1\""
+= (Ok #7)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #8)
+client::Client::new #8 "alice/s1" Single
+= (Ok #9)
+client::Client::with_etag #9 "\"f9d18ad17810bda0b145dd7a024ee017e60fa77fc50ed8ca92a672ecbb75a2a1\""
+= (Ok #10)
+client::Advice::offer (client::Client::at #7 (Timestamp 60 0)) (Call "suite.v1.WidgetService/UpdateWidget" Protobuf "\x0a\x17\x0a\x00\x12\x01x\x1a\x01x\"\x01xB\x03\x0a\x01xJ\x05\x0a\x03\x0a\x01x\x12\x00\x18\x01") (Restricted [(Limit (Exact "widgets.example/Widget") Read) (Limit (Exact "widgets.example/Widget") Update)])
+= (Ok (Atomic DenyCeiling))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "suite.v1.WidgetService/UpdateWidget" Protobuf "\x0a\x17\x0a\x00\x12\x01x\x1a\x01x\"\x01xB\x03\x0a\x01xJ\x05\x0a\x03\x0a\x01x\x12\x00\x18\x01")
+= (Err (new #11 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))

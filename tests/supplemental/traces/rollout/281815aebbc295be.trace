@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #4)
+client::Client::new #4 "alice/s1" Single
+= (Ok #5)
+client::Client::with_etag #5 "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+= (Ok #6)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #7)
+client::Client::new #7 "alice/s1" Single
+= (Ok #8)
+client::Client::with_etag #8 "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+= (Ok #9)
+client::Client::invalidate !6
+= unit

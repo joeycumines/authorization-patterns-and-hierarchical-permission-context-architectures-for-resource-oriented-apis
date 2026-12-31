@@ -2,7 +2,8 @@ import Suite.Catalog
 
 /-! §3.7 and §3.8. Reviewing a release against the roles in use, and fencing a
     replica by revision. The next release retires `compare`, adds `export`,
-    and lets InspectWidget change state. -/
+    and lets InspectWidget change state. A viewer can no longer call it. The first
+    release is compared with nothing. -/
 open Aeneas.Bounded authz
 namespace EvolutionCheck
 set_option Elab.async false
@@ -27,14 +28,23 @@ def retired : policy.document.Role := ⟨t%"retired",⟨[⟨.Exact Suite.widgetT
 def empty : policy.document.Role := ⟨t%"empty",nil⟩
 def roles : Slice policy.document.Role := ⟨[viewer,comparer,retired,empty],by change 4 < UScalarTy.Usize.size; decide⟩
 
-def diff := policy.evolution.Catalog.capability_diff next Suite.expected roles
+def diff := policy.evolution.Catalog.capability_diff next (some Suite.expected) roles
 /-- A type that is gone voids its whole role on both sides, so nothing moved. -/
-def changes : policy.evolution.CapabilityDiff := ⟨⟨[
-    ⟨t%"viewer",one t%"widgets.export",one t%"widgets.compare",nil⟩,
-    ⟨t%"comparer",nil,one t%"widgets.compare",one (.Invalid ⟨0,by decide⟩ .InvalidOperation)⟩,
-    ⟨t%"retired",nil,nil,one (.Invalid ⟨1,by decide⟩ .InvalidResourceType)⟩,
-    ⟨t%"empty",nil,nil,one .EmptySelection⟩],by change 4 < UScalarTy.Usize.size; decide⟩,
-  one ⟨inspect,.ReadOnly,.Mutating⟩⟩
+def changes : policy.evolution.CapabilityDiff := ⟨none,⟨[
+    ⟨t%"viewer",one t%"widgets.export",one t%"widgets.compare",nil,one inspect,nil⟩,
+    ⟨t%"comparer",nil,one t%"widgets.compare",nil,nil,one (.Invalid ⟨0,by decide⟩ .InvalidOperation)⟩,
+    ⟨t%"retired",nil,nil,nil,nil,one (.Invalid ⟨1,by decide⟩ .InvalidResourceType)⟩,
+    ⟨t%"empty",nil,nil,nil,nil,one .EmptySelection⟩],by change 4 < UScalarTy.Usize.size; decide⟩,
+  one ⟨inspect,.ReadOnly,.Mutating⟩,nil,
+  ⟨[⟨t%"widgets.compare",.Removed,nil⟩,⟨t%"widgets.export",.Added,nil⟩],by change 2 < UScalarTy.Usize.size; decide⟩,nil⟩
+
+def launch := policy.evolution.Catalog.capability_diff Suite.expected none (one viewer)
+def launched : policy.evolution.CapabilityDiff := ⟨some ⟨none,some t%"widgets.example"⟩,
+  one ⟨t%"viewer",⟨[t%"widgets.get",t%"widgets.list",t%"widgets.inspect",t%"widgets.compare",t%"widgets.search"],by change 5 < UScalarTy.Usize.size; decide⟩,nil,
+    ⟨[t%"suite.v1.WidgetService/GetWidget",t%"suite.v1.WidgetService/ListWidgets",inspect,
+      t%"suite.v1.WidgetService/SearchWidgets",t%"suite.v1.WidgetService/BatchGetWidgets"],by change 5 < UScalarTy.Usize.size; decide⟩,nil,nil⟩,
+  nil,⟨Suite.methods.val.map fun m => ⟨m.rpc,.Added,nil⟩,by decide⟩,⟨Suite.keys.val.map fun k => ⟨k.permission.key,.Added,nil⟩,by decide⟩,
+  one ⟨Suite.widgetType,.Added,nil⟩⟩
 
 def expand := policy.evolution.Catalog.expand_role
 def expansions : Result (List (core.result.Result (Slice Str) policy.expand.PolicyError)) := do
@@ -79,6 +89,7 @@ def fences := do
 def held : core.result.Result SnapshotToken FenceError := .Ok t%"v1:auth:2:7"
 
 kernel_reduction review : diff = .ok changes
+kernel_reduction first_release : launch = .ok launched
 kernel_reduction role_keys : expansions = .ok expanded
 kernel_reduction revision_codec : revisions = .ok [.Ok (rev 2 7),.Ok (rev 2 7),.Ok (rev 1 9007199254740991),
   .Err .InvalidRevision,.Err .InvalidRevision,.Err .InvalidRevision,.Err .InvalidRevision,.Err .InvalidRevision,.Err .InvalidRevision]
@@ -88,11 +99,13 @@ kernel_reduction fencing : fences = .ok [
   .Ok [.Ok t%"opaque"],.Err .EmptyToken]
 
 #print axioms review
+#print axioms first_release
 #print axioms role_keys
 #print axioms revision_codec
 #print axioms fencing
-run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``diff,``expansions,``revisions,``fences])
+run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations #[``diff,``launch,``expansions,``revisions,``fences])
 #reduce (implicits := true) diff
+#reduce (implicits := true) launch
 #reduce (implicits := true) expansions
 #reduce (implicits := true) revisions
 #reduce (implicits := true) fences

@@ -1,0 +1,6 @@
+server::Effect::Clone::clone (Write (Name "" []))
+= (Write (Name "" []))
+policy::Grant::permit (Name "" []) (Roles [])
+= (new #0 (Grant (Name "" []) Permit (Roles [])))
+policy::Grant::Clone::clone #0
+= (new #1 (Grant (Name "" []) Permit (Roles [])))

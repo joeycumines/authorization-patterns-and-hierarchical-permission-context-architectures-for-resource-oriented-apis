@@ -179,7 +179,7 @@ fn follow(entry: &Alias, state: &mut Resolution) {
         Alias::Missing { .. } => {
             state.open.push(last);
             if state.missing.is_empty() {
-                state.missing.push(state.segments.len() - 1);
+                state.missing.push(last);
             }
         }
     }
@@ -228,8 +228,7 @@ pub(crate) fn resolve(aliases: Aliases<'_>, supplied: &[String]) -> Resolution {
         state.known.push(supplied[i].clone());
         match aliases {
             Aliases::Verified(entries) => verified(entries, &written, &mut state),
-            Aliases::Advisory(hints) if !state.unknown => advisory(hints, &written, &mut state),
-            _ => {}
+            Aliases::Advisory(hints) => advisory(hints, &written, &mut state),
         }
         i += 1;
     }

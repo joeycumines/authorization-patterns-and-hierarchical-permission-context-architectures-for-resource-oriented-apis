@@ -1,0 +1,4 @@
+context::Kind::PartialEq::eq Deny Deny
+= true
+descriptor::AccessClass::PartialEq::eq Admin Read
+= false

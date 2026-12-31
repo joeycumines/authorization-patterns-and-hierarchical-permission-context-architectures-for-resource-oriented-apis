@@ -5,7 +5,7 @@ use super::{
 };
 use crate::json::scalar::{parse_integer, parse_timestamp};
 use crate::json::{self, push_json_string};
-use crate::wire::{self, Field, Value as WValue};
+use crate::wire::{self, Field, Value as WValue, put_varint};
 use crate::{Name, freshness::Timestamp};
 use alloc::{string::String, vec::Vec};
 
@@ -159,16 +159,6 @@ fn profile_literal(profile: Profile) -> &'static [u8] {
         Profile::GrantShaped => b"\"PROFILE_GRANT_SHAPED\"",
         Profile::ScopedClaims => b"\"PROFILE_SCOPED_CLAIMS\"",
     }
-}
-
-fn put_varint(out: &mut Vec<u8>, mut value: u64) {
-    let mut steps = 0usize;
-    while value >= 128 && steps < 12 {
-        out.push((value % 128) as u8 + 128);
-        value /= 128;
-        steps += 1;
-    }
-    out.push(value as u8);
 }
 
 fn put_tag(out: &mut Vec<u8>, number: u32, wire_type: u8) {

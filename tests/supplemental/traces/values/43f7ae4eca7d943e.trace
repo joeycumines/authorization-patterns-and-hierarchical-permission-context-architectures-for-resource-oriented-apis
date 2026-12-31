@@ -1,0 +1,2 @@
+policy::Decision::Debug::fmt Allow [false]
+= (pair (Err unit) ["Allow"])

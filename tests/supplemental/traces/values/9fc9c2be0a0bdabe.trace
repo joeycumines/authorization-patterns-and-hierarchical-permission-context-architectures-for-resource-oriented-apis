@@ -1,0 +1,2 @@
+freshness::FenceError::Debug::fmt Unavailable []
+= (pair (Ok unit) ["Unavailable"])

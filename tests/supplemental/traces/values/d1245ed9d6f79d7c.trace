@@ -1,2 +1,0 @@
-server::Code::Debug::fmt Unimplemented [false true]
-= (pair (Err unit) ["Unimplemented"])

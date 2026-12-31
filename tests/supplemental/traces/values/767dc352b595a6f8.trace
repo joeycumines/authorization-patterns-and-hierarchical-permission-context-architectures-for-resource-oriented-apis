@@ -1,0 +1,2 @@
+policy::Decision::Debug::fmt Deny []
+= (pair (Ok unit) ["Deny"])

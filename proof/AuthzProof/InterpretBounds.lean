@@ -27,19 +27,17 @@ theorem traversal_bound {σ α β : Type} {step : σ → α → Ans σ → Prop}
       rw [List.length_cons, Nat.succ_mul]
       omega
 
-theorem available_room {s : Schema} {own available : Vec Resource} (linked : Ready s)
-    (small : own.val.length ≤ 2048 * 1099511627776)
-    (h : AvailableResources s own (.Ok available)) :
-    available.val.length + s.messages.val.length + 1 < UScalarTy.Usize.size := by
+theorem gathered_room {s : Schema} {own : Vec Resource} {a : KnownTypes} (linked : Ready s)
+    (small : own.val.length ≤ 2048 * 1099511627776) (h : Gathers s own (.Ok a)) :
+    a.resources.val.length + s.messages.val.length + 1 < UScalarTy.Usize.size := by
   obtain ⟨rs, messages, files⟩ := Then.ok h
-  have count := messages_length rs messages
-  have limit := traversal_bound files (fun v => v.val.length) 16777216 available.val.length
-    (fun _ eq => by cases eq; exact Nat.le_refl _)
-    (fun f hf _ _ step => file_resource_length (linked.sound f hf) step _ rfl)
+  have count := (messages_grown messages).resources
+  have limit := (goes_grown 16777216 (fun f hf _ _ step => file_grown (linked.sound f hf) step) files).resources
   have := linked.wide.messages
   have few := linked.few
   have big : 2048 * 1099511627776 + 2 * 1099511627776 + 16777216 * 16777216 + 1 <
       UScalarTy.Usize.size := by decide
+  dsimp only [OwnTypes] at count
   omega
 
 theorem service_import_bound {s svc opts} (decl : ServiceDeclares s svc (.Ok opts)) :
@@ -83,5 +81,5 @@ theorem members_valid {s : Schema} {ms : Vec Member}
   exact ⟨lt, service_import_bound opts⟩
 
 end AuthzProof.SchemaRules
-#print axioms AuthzProof.SchemaRules.available_room
+#print axioms AuthzProof.SchemaRules.gathered_room
 #print axioms AuthzProof.SchemaRules.service_import_bound

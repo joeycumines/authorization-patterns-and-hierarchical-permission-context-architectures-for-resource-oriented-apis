@@ -1,2 +1,0 @@
-policy::Selector::operation "a" "a"
-= (Selector (Exact "a") (Operation "a"))

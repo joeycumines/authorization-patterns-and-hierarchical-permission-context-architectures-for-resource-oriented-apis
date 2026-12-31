@@ -248,29 +248,65 @@ fn escape(byte: u8) -> Option<&'static str> {
     }
 }
 
-// A denial may echo an invalid spelling. Keep it on one line and avoid
-// breaking a UTF-8 scalar at the diagnostic length limit.
+/// The most bytes of a supplied name that a diagnostic repeats. A status goes
+/// into HTTP/2 trailers, which many proxies limit to 8 KiB in all.
+const DIAGNOSTIC: usize = 1024;
+
+fn width(byte: u8) -> usize {
+    match escape(byte) {
+        Some(escaped) => escaped.len(),
+        None => 1,
+    }
+}
+
+/// How many bytes from the front take at most `limit` bytes once escaped.
+fn reach(bytes: &[u8], limit: usize) -> usize {
+    let mut size = 0;
+    let mut i = 0;
+    while i < bytes.len() && size + width(bytes[i]) <= limit {
+        size += width(bytes[i]);
+        i += 1;
+    }
+    i
+}
+
+/// How much of a spelling fits, in whole UTF-8 scalars: all of it, or as much
+/// as leaves room for an ellipsis.
+fn fitting(value: &str) -> usize {
+    let bytes = value.as_bytes();
+    if reach(bytes, DIAGNOSTIC) == bytes.len() {
+        return bytes.len();
+    }
+    let mut end = reach(bytes, DIAGNOSTIC - 3);
+    while end > 0 && bytes[end] >= 128 && bytes[end] < 192 {
+        end -= 1;
+    }
+    end
+}
+
+/// A denial may echo an invalid spelling. Keep it short and on one line, and
+/// let no quote in it end the name (§4.3).
 pub(crate) fn diagnostic(value: &str) -> String {
+    let (kept, omitted) = value.split_at(fitting(value));
     let mut out = String::new();
     let mut start = 0;
     let mut end = 0;
-    for &b in value.as_bytes() {
-        if out.len() + (end - start) >= 65_536 && (b < 128 || b >= 192) {
-            break;
-        }
+    for &b in kept.as_bytes() {
         let Some(escaped) = escape(b) else {
             end += 1;
             continue;
         };
-        let (_, tail) = value.split_at(start);
+        let (_, tail) = kept.split_at(start);
         let (run, _) = tail.split_at(end - start);
         out.push_str(run);
         out.push_str(escaped);
         end += 1;
         start = end;
     }
-    let (_, tail) = value.split_at(start);
-    let (run, _) = tail.split_at(end - start);
-    out.push_str(run);
+    let (_, tail) = kept.split_at(start);
+    out.push_str(tail);
+    if !omitted.is_empty() {
+        out.push_str("...");
+    }
     out
 }

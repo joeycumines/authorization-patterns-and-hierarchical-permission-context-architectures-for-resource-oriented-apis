@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "alice") (policy::Grant::when (policy::Grant::forbid (Name "" []) (Selectors [(Selector Any (Class Read))])) "owner"))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Server::descriptor_etag #3
+= "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "widgets.v1.WidgetService/CreateWidget" Protobuf "\x0a\x13companies/A/teams/B\x12\x1b\x0a\x13companies/A/teams/B\x12\x01x\x1a\x01x\x1a\x02w1")
+= (Ok (Pending (new #6 (Pending (Destination (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "w1" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.create" false) (Check (Permission "widgets.setOwner" "widgets.example/Widget" "setOwner" Admin false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.setOwner" false)] (some (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))) [(WriteSelection none "widget" (some ["display_name" "owner"]) [] false false [(pair 0 1) (pair 0 2)])] 0 false false none)) none ["owner"] none))))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "widgets.v1.WidgetService/CreateWidget" ProtoJson "{\"parent\":\"companies/A/teams/B\",\"widget\":{\"name\":\"companies/A/teams/B\",\"displayName\":\"x\",\"owner\":\"x\"},\"widgetId\":\"w1\"}")
+= (Ok (Pending (new #7 (Pending (Destination (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "w1" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])] none) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.create" "widgets.example/Widget" "create" Create false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.create" false) (Check (Permission "widgets.setOwner" "widgets.example/Widget" "setOwner" Admin false) (Parent "parent") (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) "companies/A/teams/B" "widgets.setOwner" false)] (some (Concrete (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))) [(WriteSelection none "widget" (some ["display_name" "owner"]) [] false false [(pair 0 1) (pair 0 2)])] 0 false false none)) none ["owner"] none))))

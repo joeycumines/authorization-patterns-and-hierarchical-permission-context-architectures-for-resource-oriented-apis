@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic TooManyPatterns (Place "a" []))
+= (Diagnostic TooManyPatterns (Place "a" []))

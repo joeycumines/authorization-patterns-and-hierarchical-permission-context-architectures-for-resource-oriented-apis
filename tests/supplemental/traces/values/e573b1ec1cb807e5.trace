@@ -1,0 +1,4 @@
+request::gateway::GatewayError::Clone::clone InvalidBodyMapping
+= InvalidBodyMapping
+request::gateway::GatewayError::Clone::clone NoRoute
+= NoRoute

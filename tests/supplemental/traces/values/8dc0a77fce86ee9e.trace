@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-policy::Limit::Clone::clone (Limit Any Delete)
-= (Limit Any Delete)

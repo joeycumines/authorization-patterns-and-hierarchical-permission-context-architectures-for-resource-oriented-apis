@@ -1,0 +1,12 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+context::Group::Clone::clone (Group Root 1 Conditional [(Resource (Name "" [])) (Resource (Name "" []))])
+= (Group Root 1 Conditional [(Resource (Name "" [])) (Resource (Name "" []))])
+context::Group::Clone::clone (Group (Resource (Name "other/x" ["other" "x"])) 1 Allow [Root (Resource (Name "" []))])
+= (Group (Resource (Name "other/x" ["other" "x"])) 1 Allow [Root (Resource (Name "" []))])

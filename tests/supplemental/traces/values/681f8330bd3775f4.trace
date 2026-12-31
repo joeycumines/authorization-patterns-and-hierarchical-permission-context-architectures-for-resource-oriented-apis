@@ -1,0 +1,2 @@
+client::RefreshAction::Debug::fmt None [false true true]
+= (pair (Err unit) ["None"])

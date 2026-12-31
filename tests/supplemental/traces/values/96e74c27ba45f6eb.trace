@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic ConflictingPermission (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "inconsistent definitions of a permission key"])

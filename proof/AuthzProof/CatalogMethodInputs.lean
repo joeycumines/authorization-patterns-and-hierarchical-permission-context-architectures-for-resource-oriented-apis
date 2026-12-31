@@ -341,8 +341,7 @@ theorem combined_resources_all {P : Resource → Prop} (declared : ∀ {m v requ
   · obtain ⟨_, good, eq⟩ := keep
     cases eq
     exact good
-  obtain ⟨_, _, add⟩ := Then.ok turn
-  exact added_resource good (valid _ mem) add
+  exact added_resource good (valid _ mem) turn.ok.2.2
 
 private theorem local_resource_names {s pkg rs} (h : LocalResources s pkg (.Ok rs)) : ValidResourceNames rs :=
   local_resources_all resource_name_valid h
@@ -351,36 +350,10 @@ private theorem combined_resource_names {p ms own} (sources : RosterSources p ms
     (combined : Combined ms (.Ok own)) : ValidResourceNames own :=
   combined_resources_all resource_name_valid sources combined
 
-private theorem offer_resource_names {message v r w} (prior : ValidResourceNames v)
-    (offer : Offer message v r (.Ok w)) : ValidResourceNames w := by
-  obtain ⟨answer, read, offer⟩ := offer
-  cases answer with
-  | Err _ => cases offer; exact prior
-  | Ok resource =>
-    rcases offer with ⟨_, same⟩ | ⟨_, added⟩
-    · cases same; exact prior
-    · exact added_resource prior (resource_name_valid read) added
-
-private theorem available_resource_names {s own available} (ownOk : ValidResourceNames own)
-    (read : AvailableResources s own (.Ok available)) : ValidResourceNames available := by
-  obtain ⟨_, messages, files⟩ := Then.ok read
-  have initial := Goes.through messages ValidResourceNames ownOk (fun _ _ _ _ prior step => ?_)
-  · obtain ⟨_, ok, same⟩ := initial
-    cases same
-    have final := Goes.through files ValidResourceNames ok (fun _ _ _ _ prior step => ?_)
-    · obtain ⟨_, done, last⟩ := final
-      cases last
-      exact done
-    obtain ⟨_, _, offers⟩ := Then.ok step
-    obtain ⟨_, done, last⟩ := Goes.through offers ValidResourceNames prior
-      (fun _ _ _ _ prev one => offer_resource_names prev one)
-    cases last
-    exact done
-  obtain ⟨_, _, step⟩ := step
-  obtain ⟨option, _, step⟩ := Then.ok step
-  cases option with
-  | none => cases step; exact prior
-  | some _ => exact offer_resource_names prior step
+private theorem available_resource_names {s own} {known : KnownTypes} (linked : Ready s) (ownOk : ValidResourceNames own)
+    (read : Gathers s own (.Ok known)) : ValidResourceNames known.resources :=
+  read.keeps (fun a => ValidResourceNames a.resources) ownOk linked fun _ _ _ _ _ prior step => step.all
+    (fun _ _ q r => ⟨q.1, r.2⟩) (fun _ _ q _ => q) prior fun _ read => resource_name_valid read
 
 /-! ## Writer shape field names are bounded (`BindingReads.Named`), and its guards are spoken -/
 
@@ -1090,39 +1063,14 @@ private theorem imported_method_inputs {p own available advisory e m}
     exact explicit_inputs cols names (roster.all ownNames fun _ _ _ _ _ read => resource_name_valid read) availNames done
   · cases bad
 
-theorem unpack_roster {p ms own available advisory methods}
-    (roster : MethodRoster MethodReaders p ms own available advisory (.Ok methods)) :
-    ∃ b locals entries,
-      MethodsOf p.schema ms advisory (MethodReaders p.schema available p.logical)
-        (.Ok (b, locals, entries)) ∧
-      Resolve p.schema (ReadImportsWith MethodReaders p own available) advisory locals entries
-        (.Ok methods) := by
-  obtain ⟨⟨b, locals, entries⟩, read, imports⟩ := Then.ok roster
-  refine ⟨b, locals, entries, read, ?_⟩
-  simp only [ImportedRoster] at imports
-  obtain ⟨_, _, _, _, h⟩ := Then.ok imports
-  have done {xs} (served : Served p xs (.Ok methods)) : methods = xs := by
-    rcases served with ⟨_, ⟨_, eq⟩ | ⟨_, bad⟩⟩ | ⟨_, eq⟩
-    · cases eq; rfl
-    · cases bad
-    · cases eq; rfl
-  rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · obtain ⟨_, _, h⟩ := Then.ok h
-    obtain ⟨_, read, served⟩ := Then.ok h
-    rw [done served]
-    exact read
-  · obtain ⟨_, read, served⟩ := Then.ok h
-    rw [done served]
-    exact read
-
-theorem unpack_guarded {bytes service tags lite p ms own available}
-    (h : Guarded bytes service tags lite (.Ok (p, ms, own, available))) :
+theorem unpack_guarded {bytes service tags lite p ms own known}
+    (h : Guarded bytes service tags lite (.Ok (p, ms, own, known))) :
     (∃ raw package a, Declares bytes tags (.Ok raw) ∧
       p.schema = { raw with extension_package := package, core_client := lite, annotators := a }) ∧
     LocalResources p.schema p.package (.Ok p.resources) ∧
     Members p (.Ok ms) ∧
     Combined ms (.Ok own) ∧
-    AvailableResources p.schema own (.Ok available) := by
+    AvailableResources p.schema own (.Ok known) := by
   obtain ⟨⟨_, _, _, _⟩, supply, h⟩ := Then.ok h
   obtain ⟨⟨⟩, _, same⟩ := Then.ok h
   cases same
@@ -1156,12 +1104,12 @@ theorem catalog_method_inputs {bytes service tags advisory lite c}
     (h : SchemaRules.CatalogMeaning SchemaRules.MethodReaders bytes service tags advisory lite (.Ok c)) :
     ∀ d ∈ c.methods.val, MethodPaths d ∧ MethodNamed d := by
   have ⟨_, _, _, facts⟩ := catalog_facts h
-  obtain ⟨⟨p, own, available, methods⟩, interpret, final⟩ := Then.ok h
+  obtain ⟨⟨p, own, known, methods⟩, interpret, final⟩ := Then.ok h
   obtain ⟨⟨_, ms, _, _⟩, guarded, interpret⟩ := Then.ok interpret
   obtain ⟨_, roster, eq⟩ := Then.ok interpret
   cases eq
   obtain ⟨⟨raw, package, _, decl, config⟩, loc, members, combined, refsAvail⟩ := unpack_guarded guarded
-  obtain ⟨_, _, entries, localRead, resolved⟩ := unpack_roster roster
+  obtain ⟨_, _, entries, localRead, resolved, _⟩ := roster_source roster
   obtain ⟨_, _, final⟩ := Then.ok final
   obtain ⟨_, ⟨_, _⟩ | ⟨_, bad⟩, final⟩ := Then.ok final
   case inr => cases bad
@@ -1178,9 +1126,9 @@ theorem catalog_method_inputs {bytes service tags advisory lite c}
   have names : FieldsKnown p.schema := facts.schema.names
   have ownNames : ValidResourceNames own :=
     combined_resource_names (member_sources loc members) combined
-  have availNames : ValidResourceNames available :=
-    available_resource_names ownNames refsAvail
-  exact all_methods (P := fun d => MethodPaths d ∧ MethodNamed d) (fun _ => methodPaths_unknown) localRead resolved
+  have availNames : ValidResourceNames known.resources :=
+    available_resource_names facts.schema.linked ownNames refsAvail.gathers
+  exact all_methods (P := fun d => MethodPaths d ∧ MethodNamed d) (fun _ _ _ rpc _ path _ => methodPaths_unknown rpc path) localRead resolved
     (fun _ _ _ _ _ ownLocal locLocal _ _ _ hr =>
       local_method_inputs cols names (local_resource_names locLocal) availNames hr)
     (fun _ _ _ hr =>

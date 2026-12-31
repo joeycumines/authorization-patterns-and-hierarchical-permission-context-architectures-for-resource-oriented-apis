@@ -14,22 +14,17 @@ option java_package = "io.github.joeycumines.authz.v1";
 
 // Advisory permission contexts for the authenticated caller.
 service PermissionContextService {
-  option (authz.v1.service) = {
-    required: true
-  };
+  option (authz.v1.service) = {required: true};
 
   // Returns advisory claims about what the authenticated caller holds
   // within each requested anchor. Never a credential.
-  rpc QueryPermissionContexts(QueryPermissionContextsRequest)
-      returns (QueryPermissionContextsResponse) {
+  rpc QueryPermissionContexts(QueryPermissionContextsRequest) returns (QueryPermissionContextsResponse) {
     option (google.api.http) = {
       post: "/v1:queryPermissionContexts"
       body: "*"
     };
     option idempotency_level = NO_SIDE_EFFECTS;
-    option (authz.v1.method) = {
-      handler_policy: "authenticated_subject_disclosure"
-    };
+    option (authz.v1.method) = {handler_policy: "authenticated_subject_disclosure"};
   }
 }
 
@@ -95,9 +90,7 @@ message Anchor {
     ServiceRoot service_root = 1;
 
     // A relative resource name, such as "companies/A/teams/B".
-    string resource = 2 [(google.api.resource_reference) = {
-      type: "*"
-    }];
+    string resource = 2 [(google.api.resource_reference) = {type: "*"}];
   }
 }
 
@@ -109,9 +102,7 @@ message Scope {
     ServiceRoot service_root = 1;
 
     // A relative resource name, such as "companies/A/teams/B".
-    string resource = 2 [(google.api.resource_reference) = {
-      type: "*"
-    }];
+    string resource = 2 [(google.api.resource_reference) = {type: "*"}];
 
     // A collection, written as its relative path, such as
     // "companies/A/teams": every resource in it.

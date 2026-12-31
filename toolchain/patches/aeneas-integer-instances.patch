@@ -1,0 +1,256 @@
+From 643488fff868df640404eb7ba4c8db259c62d938 Mon Sep 17 00:00:00 2001
+From: Joseph Cumines <joeycumines@gmail.com>
+Date: Thu, 31 Dec 2026 21:55:46 +1000
+Subject: [PATCH] Clone and compare every bounded integer type
+
+The bounded library had an instance of `Clone` for `u8` and instances of
+`PartialEq` for `usize` and `u32` only. A derived implementation on a type
+with any other integer in it was translated to names that did not exist.
+
+The unbounded library already has both for all twelve types. Name them the
+same way here, along with the functions that a derived `eq` calls.
+---
+ backends/lean/Aeneas/Bounded.lean             | 17 +++-
+ backends/lean/Aeneas/Bounded/Collections.lean | 19 ++--
+ tests/lean/Bounded/Bounded.lean               | 92 +++++++++++++++++++
+ tests/lean/Bounded/Properties.lean            | 12 +++
+ tests/src/bounded.rs                          | 29 ++++++
+ 5 files changed, 159 insertions(+), 10 deletions(-)
+
+diff --git a/backends/lean/Aeneas/Bounded.lean b/backends/lean/Aeneas/Bounded.lean
+index 68695bbe24caf01b06bcdc25d8c99913f13e4203..3470af3653c3f3ef88d294266891f180102890ef 100644
+--- a/backends/lean/Aeneas/Bounded.lean
++++ b/backends/lean/Aeneas/Bounded.lean
+@@ -29,11 +29,20 @@ def core.slice.containsFrom (cmp : core.cmp.PartialEq α α) (x : α) : List α
+ def core.slice.Slice.contains (cmp : core.cmp.PartialEq α α) (s : Slice α) (x : α) : Result Bool :=
+   core.slice.containsFrom cmp x s.val
+ 
+-def core.cmp.PartialEqUsize : core.cmp.PartialEq Std.Usize Std.Usize :=
+-  { eq := fun a b => .ok (decide (a = b)) }
++open Lean in
++/-- Integers are compared by value, which cannot fail. -/
++local macro "integer_equality " types:ident* : command => do
++  let defs ← types.mapM fun type => do
++    let name := Name.mkSimple s!"PartialEq{type.getId}"
++    let value := mkIdent (`Std ++ type.getId)
++    let impl := `core.cmp.impls ++ name
++    `(def $(mkIdent (impl ++ `eq)) (a b : $value) : Bool := decide (a = b)
++      def $(mkIdent (impl ++ `ne)) (a b : $value) : Bool := !decide (a = b)
++      def $(mkIdent (`core.cmp ++ name)) : core.cmp.PartialEq $value $value :=
++        { eq := fun a b => .ok (decide (a = b)) })
++  return ⟨mkNullNode defs⟩
+ 
+-def core.cmp.PartialEqU32 : core.cmp.PartialEq Std.U32 Std.U32 :=
+-  { eq := fun a b => .ok (decide (a = b)) }
++integer_equality U8 U16 U32 U64 U128 Usize I8 I16 I32 I64 I128 Isize
+ 
+ def core.str.traits.PartialEqStr : core.cmp.PartialEq Str Str := ⟨Str.eq, Str.ne⟩
+ def alloc.string.PartialEqString : core.cmp.PartialEq alloc.string.String alloc.string.String :=
+diff --git a/backends/lean/Aeneas/Bounded/Collections.lean b/backends/lean/Aeneas/Bounded/Collections.lean
+index 091e8347e0658725c659c8e7533da4cc8379d341..cb2eb1026c7812d3964e1ef1d23bb7ad982393d6 100644
+--- a/backends/lean/Aeneas/Bounded/Collections.lean
++++ b/backends/lean/Aeneas/Bounded/Collections.lean
+@@ -16,12 +16,19 @@ structure core.marker.Copy (α : Type u) where
+ structure core.marker.StructuralPartialEq (α : Type u) where
+ 
+ def core.clone.impls.CloneBool.clone (x : Bool) := x
+-def core.clone.impls.CloneU8.clone (x : Std.U8) := x
+-def core.clone.impls.CloneU32.clone (x : Std.U32) := x
+-def core.clone.impls.CloneI32.clone (x : Std.I32) := x
+-def core.clone.impls.CloneUsize.clone (x : Std.Usize) := x
+-def core.clone.impls.CloneU64.clone (x : Std.U64) := x
+-def core.clone.CloneU8 : core.clone.Clone Std.U8 := ⟨.ok, some ⟨fun _ => rfl⟩⟩
++def core.clone.CloneBool : core.clone.Clone Bool := ⟨.ok, some ⟨fun _ => rfl⟩⟩
++
++open Lean in
++/-- A clone of an integer is the integer. -/
++local macro "integer_clones " types:ident* : command => do
++  let defs ← types.mapM fun type => do
++    let name := Name.mkSimple s!"Clone{type.getId}"
++    let value := mkIdent (`Std ++ type.getId)
++    `(def $(mkIdent (`core.clone.impls ++ name ++ `clone)) (x : $value) := x
++      def $(mkIdent (`core.clone ++ name)) : core.clone.Clone $value := ⟨.ok, some ⟨fun _ => rfl⟩⟩)
++  return ⟨mkNullNode defs⟩
++
++integer_clones U8 U16 U32 U64 U128 Usize I8 I16 I32 I64 I128 Isize
+ 
+ inductive core.result.Result (α : Type u) (ε : Type v) where
+   | Ok (value : α)
+diff --git a/tests/lean/Bounded/Bounded.lean b/tests/lean/Bounded/Bounded.lean
+index ee9e62fb4c51872df96becf13513c0383db0e539..60081aa336a874dc60e6fc8f7683b4cf52dd47aa 100644
+--- a/tests/lean/Bounded/Bounded.lean
++++ b/tests/lean/Bounded/Bounded.lean
+@@ -105,4 +105,96 @@ def combine_signed (a : Std.I8) (b : Std.I8) : Result (Std.I8 × Std.I8 × Std.I
+ def either (a : Std.U8) (b : Std.U8) : Result Std.U8 := do
+   ok (a ||| b)
+ 
++/-- [bounded::Level]
++    Source: 'tests/src/bounded.rs', lines 58:0-61:1
++    Visibility: public -/
++@[bounded_discriminant Isize]
++inductive Level where
++| Low : Level
++| Other : Std.U64 → Level
++
++/-- [bounded::{impl core::clone::Clone for bounded::Level}::clone]:
++    Source: 'tests/src/bounded.rs', lines 57:9-57:14
++    Visibility: public -/
++def Level.Insts.CoreCloneClone.clone (self : Level) : Result Level := do
++  ok self
++
++/-- Trait implementation: [bounded::{impl core::clone::Clone for bounded::Level}]
++    Source: 'tests/src/bounded.rs', lines 57:9-57:14 -/
++@[reducible]
++def Level.Insts.CoreCloneClone : core.clone.Clone Level := {
++  clone := Level.Insts.CoreCloneClone.clone
++}
++
++/-- Trait implementation: [bounded::{impl core::marker::Copy for bounded::Level}]
++    Source: 'tests/src/bounded.rs', lines 57:16-57:20 -/
++@[reducible]
++def Level.Insts.CoreMarkerCopy : core.marker.Copy Level := {
++  cloneInst := Level.Insts.CoreCloneClone
++}
++
++/-- [bounded::{impl core::cmp::PartialEq<bounded::Level> for bounded::Level}::eq]:
++    Source: 'tests/src/bounded.rs', lines 57:22-57:31
++    Visibility: public -/
++def Level.Insts.CoreCmpPartialEqLevel.eq (self : Level) (other : Level) : Result Bool := do
++  let self1 := read_discriminant self
++  let other1 := read_discriminant other
++  if self1 = other1
++  then
++    match self with
++    | Level.Low => ok true
++    | Level.Other __self_0 => match other with
++                              | Level.Low => ok true
++                              | Level.Other __arg1_0 => lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
++  else ok false
++
++/-- Trait implementation: [bounded::{impl core::cmp::PartialEq<bounded::Level> for bounded::Level}]
++    Source: 'tests/src/bounded.rs', lines 57:22-57:31 -/
++@[reducible]
++def Level.Insts.CoreCmpPartialEqLevel : core.cmp.PartialEq Level Level := {
++  eq := Level.Insts.CoreCmpPartialEqLevel.eq
++}
++
++/-- Trait implementation: [bounded::{impl core::marker::StructuralPartialEq for bounded::Level}]
++    Source: 'tests/src/bounded.rs', lines 57:22-57:31 -/
++@[reducible]
++def Level.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq Level := {
++}
++
++/-- [bounded::same_level]:
++    Source: 'tests/src/bounded.rs', lines 63:0-65:1
++    Visibility: public -/
++def same_level (a : Level) (b : Level) : Result Bool := do
++  Level.Insts.CoreCmpPartialEqLevel.eq a b
++
++/-- [bounded::Route]
++    Source: 'tests/src/bounded.rs', lines 68:0-71:1
++    Visibility: public -/
++structure Route where
++  level : Level
++  steps : alloc.vec.Vec Std.I32
++
++/-- [bounded::{impl core::clone::Clone for bounded::Route}::clone]:
++    Source: 'tests/src/bounded.rs', lines 67:9-67:14
++    Visibility: public -/
++def Route.Insts.CoreCloneClone.clone (self : Route) : Result Route := do
++  let l ← Level.Insts.CoreCloneClone.clone self.level
++  let v ← alloc.vec.CloneVec.clone core.clone.CloneI32 self.steps
++  ok { level := l, steps := v }
++
++/-- Trait implementation: [bounded::{impl core::clone::Clone for bounded::Route}]
++    Source: 'tests/src/bounded.rs', lines 67:9-67:14 -/
++@[reducible]
++def Route.Insts.CoreCloneClone : core.clone.Clone Route := {
++  clone := Route.Insts.CoreCloneClone.clone
++}
++
++/-- [bounded::extend]:
++    Source: 'tests/src/bounded.rs', lines 73:0-77:1
++    Visibility: public -/
++def extend (route : Route) (step : Std.I32) : Result Route := do
++  let copy ← Route.Insts.CoreCloneClone.clone route
++  let v ← alloc.vec.Vec.push copy.steps step
++  ok { copy with steps := v }
++
+ end bounded
+diff --git a/tests/lean/Bounded/Properties.lean b/tests/lean/Bounded/Properties.lean
+index 5217c84bca0ead59584e2771341946dfd5da8738..436ed8e0993ae1c0518e09b8a654cb55e21eb0e3 100644
+--- a/tests/lean/Bounded/Properties.lean
++++ b/tests/lean/Bounded/Properties.lean
+@@ -93,6 +93,12 @@ theorem combine_signed_spec (a b : Std.I8) :
+       xor.val = (BitVec.ofInt 8 a.val ^^^ BitVec.ofInt 8 b.val).toInt :=
+   ⟨_, _, _, rfl, IScalar.and_val a b, IScalar.or_val a b, IScalar.xor_val a b⟩
+ 
++theorem same_level_spec (a b : Level) :
++    ∃ same, same_level a b = .ok same ∧ (same = true ↔ a = b) := by
++  cases a <;> cases b <;>
++    simp [same_level, Level.Insts.CoreCmpPartialEqLevel.eq, Level.read_discriminant,
++      core.cmp.impls.PartialEqU64.eq, lift]
++
+ -- Check full results by definitional equality, independently of the laws.
+ example : choose ⟨0xff0000ff, by decide⟩ ⟨0x12345678, by decide⟩ ⟨0x9abcdef0, by decide⟩ =
+     .ok ⟨0x12bcde78, by decide⟩ := rfl
+@@ -106,6 +112,12 @@ example : checked (.Err ⟨8, by decide⟩) ⟨255, by decide⟩ = .ok (.Err ⟨
+ example : checked (.Ok permit) ⟨255, by decide⟩ = .fail .integerOverflow := rfl
+ example : increment ⟨10, by decide⟩ ⟨12, by decide⟩ =
+     .ok (⟨10, by decide⟩, ⟨22, by decide⟩) := rfl
++example : same_level .Low .Low = .ok true := rfl
++example : same_level .Low (.Other ⟨0, by decide⟩) = .ok false := rfl
++example : same_level (.Other ⟨7, by decide⟩) (.Other ⟨7, by decide⟩) = .ok true := rfl
++example : same_level (.Other ⟨7, by decide⟩) (.Other ⟨8, by decide⟩) = .ok false := rfl
++example : extend ⟨.Low, ⟨[⟨-1, by decide⟩], by decide⟩⟩ ⟨2, by decide⟩ =
++    .ok ⟨.Low, ⟨[⟨-1, by decide⟩, ⟨2, by decide⟩], by decide⟩⟩ := rfl
+ example : combine ⟨[], by decide⟩ = .ok false := rfl
+ example : combine ⟨[permit, ⟨0, by decide⟩], by decide⟩ = .ok true := rfl
+ example : combine ⟨[permit, ⟨0, by decide⟩, forbid], by decide⟩ = .ok false := rfl
+diff --git a/tests/src/bounded.rs b/tests/src/bounded.rs
+index 2151a0fe0c9de78e62654daa4ce3736a1e2ad123..3b36f35420b8f18edb634fbbab9db80923b2dc3c 100644
+--- a/tests/src/bounded.rs
++++ b/tests/src/bounded.rs
+@@ -54,6 +54,28 @@ pub fn either(a: u8, b: u8) -> u8 {
+     a | b
+ }
+ 
++#[derive(Clone, Copy, PartialEq)]
++pub enum Level {
++    Low,
++    Other(u64),
++}
++
++pub fn same_level(a: Level, b: Level) -> bool {
++    a == b
++}
++
++#[derive(Clone)]
++pub struct Route {
++    pub level: Level,
++    pub steps: Vec<i32>,
++}
++
++pub fn extend(route: &Route, step: i32) -> Route {
++    let mut copy = route.clone();
++    copy.steps.push(step);
++    copy
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -76,6 +98,13 @@ mod tests {
+         assert_eq!(combine_signed(-128, 127), (0, -1, -1));
+         assert_eq!(combine_signed(-86, -52), (-120, -18, 102));
+         assert_eq!(either(0xa0, 0x0f), 0xaf);
++        assert!(same_level(Level::Low, Level::Low));
++        assert!(same_level(Level::Other(7), Level::Other(7)));
++        assert!(!same_level(Level::Other(7), Level::Other(8)));
++        assert!(!same_level(Level::Low, Level::Other(0)));
++        let route = Route { level: Level::Low, steps: vec![-1] };
++        assert_eq!(extend(&route, 2).steps, [-1, 2]);
++        assert_eq!(route.steps, [-1]);
+     }
+ 
+     #[test]

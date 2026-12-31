@@ -1,2 +1,0 @@
-descriptor::RegistrationError::PartialEq::eq AmbiguousDeclaration TooLarge
-= false

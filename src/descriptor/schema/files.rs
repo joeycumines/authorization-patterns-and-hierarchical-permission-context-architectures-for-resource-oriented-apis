@@ -1,27 +1,26 @@
-use super::fields::Features;
+use super::fields::{Features, Revision};
 use super::{Error, File, Record, Rpc, Schema, Service, Table};
 use super::{add_name, identifier, local, type_name};
 use crate::wire::{self, Value};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-fn revision(r: &Record) -> Result<bool, Error> {
+fn revision(r: &Record) -> Result<Revision, Error> {
     let syntax = r.string(12)?;
-    let edition = r.integer(14);
-    if syntax.as_str() == "proto2"
-        || (syntax.is_empty() && edition.is_none())
-        || matches!(edition, Some(900 | 998))
-    {
-        return Err(Error::UnsupportedProto2);
+    match r.integer(14) {
+        None => {
+            if syntax.is_empty() || syntax.as_str() == "proto2" {
+                Ok(Revision::Proto2)
+            } else if syntax.as_str() == "proto3" {
+                Ok(Revision::Proto3)
+            } else {
+                Err(Error::UnsupportedEdition)
+            }
+        }
+        // The released Editions in descriptor.proto at protoc 37.0.
+        Some(1000..=1002) if syntax.as_str() == "editions" => Ok(Revision::Edition),
+        Some(_) => Err(Error::UnsupportedEdition),
     }
-    if syntax.as_str() == "proto3" && edition.is_none() {
-        return Ok(true);
-    }
-    // The released Editions in descriptor.proto at protoc 37.0.
-    if syntax.as_str() == "editions" && matches!(edition, Some(1000..=1002)) {
-        return Ok(false);
-    }
-    Err(Error::UnsupportedEdition)
 }
 
 fn index(n: u64, count: usize) -> Result<usize, Error> {
@@ -133,7 +132,7 @@ fn methods(record: &Record) -> Result<Vec<Rpc>, Error> {
 }
 
 impl Schema {
-    pub(super) fn read_file(&mut self, bytes: &[u8]) -> Result<(), Error> {
+    pub(in crate::descriptor) fn read_file(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let r = Record::parse(bytes)?;
         let file = File::read(&r)?;
         // descriptor.proto is the metamodel. Never install any of its
@@ -141,8 +140,9 @@ impl Schema {
         if matches!(file.name.as_str(), "google/protobuf/descriptor.proto") {
             file.check_metamodel(&r)?;
         } else {
-            let proto3 = revision(&r)?;
-            let base = Features::file(&file.options, proto3)?;
+            let revision = revision(&r)?;
+            let base = Features::file(&file.options, revision)?;
+            let proto3 = matches!(revision, Revision::Proto3);
             let id = self.files.len();
             self.read_types(id, &file.package, &r, base, proto3)?;
             self.read_services(id, &file.package, &r)?;
@@ -200,22 +200,13 @@ mod tests {
     }
 
     #[test]
-    fn reject_legacy_default_and_truncated_nested_message() {
-        assert_eq!(
-            Schema::decode(
-                &[10, 3, 10, 1, b'x'],
-                crate::descriptor::AuthzExtensions::REFERENCE
-            )
-            .err(),
-            Some(Error::UnsupportedProto2)
-        );
-        assert_eq!(
-            Schema::decode(
-                &[10, 2, 10, 1],
-                crate::descriptor::AuthzExtensions::REFERENCE
-            )
-            .err(),
-            Some(Error::MalformedDescriptor)
-        );
+    fn a_file_without_a_syntax_is_proto2() {
+        let decode =
+            |set: &[u8]| Schema::decode(set, crate::descriptor::AuthzExtensions::REFERENCE);
+        assert!(decode(&[10, 3, 10, 1, b'x']).is_ok());
+        let unknown = decode(&[10, 6, 10, 1, b'x', 98, 1, b'y']);
+        assert_eq!(unknown.err(), Some(Error::UnsupportedEdition));
+        let truncated = decode(&[10, 2, 10, 1]);
+        assert_eq!(truncated.err(), Some(Error::MalformedDescriptor));
     }
 }

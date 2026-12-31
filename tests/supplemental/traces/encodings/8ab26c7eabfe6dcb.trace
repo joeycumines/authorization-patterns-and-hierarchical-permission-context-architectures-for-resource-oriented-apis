@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::descriptor_etag #2
+= "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\""
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "shop.example/Widget") Read)])
+= #3
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "shop.example" "" "" [] []))

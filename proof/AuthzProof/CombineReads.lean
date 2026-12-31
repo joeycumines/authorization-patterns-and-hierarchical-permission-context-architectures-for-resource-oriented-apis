@@ -8,8 +8,25 @@ open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives
 
+theorem iterate_step {σ : Type u} {γ : Type v} {body : σ → Result (ControlFlow σ γ)} {x x' : σ} {n : Nat}
+    (h : body x = .ok (.cont x')) : iterate body (n + 1) x = iterate body n x' := by
+  rw [iterate, h]
+
+theorem iterate_done {σ : Type u} {γ : Type v} {body : σ → Result (ControlFlow σ γ)} {x : σ} {y : γ} {n : Nat}
+    (h : body x = .ok (.done y)) : iterate body (n + 1) x = .ok y := by
+  rw [iterate, h]
+
+/-- An API has at most 2,048 resources, whatever the number of its services. -/
 def InsertResource (rs : Vec Resource) (r : Resource) : Ans (Vec Resource) → Prop :=
+  Pick (rs.val.length = 2048) (Refuse .TooManyResources) <|
   Then (DistinctFrom r rs.val) fun _ => Adds rs r Ok
+
+theorem InsertResource.ok {rs r w} (h : InsertResource rs r (.Ok w)) :
+    rs.val.length ≠ 2048 ∧ DistinctFrom r rs.val (.Ok ()) ∧ Adds rs r Ok (.Ok w) := by
+  rcases h with ⟨_, bad⟩ | ⟨room, h⟩
+  · cases bad
+  obtain ⟨_, apart, added⟩ := Then.ok h
+  exact ⟨room, apart, added⟩
 
 def InsertAll (rs : Vec Resource) (m : Member) :=
   Goes InsertResource Ok rs m.2.2.2.val
@@ -21,9 +38,9 @@ theorem advance_known (i j : Std.Usize) (h : j.val = i.val + 1) :
   subst n
   exact UScalar.add_of_lt i (⟨1, by decide⟩ : Std.Usize) b
 
-private theorem insert_length {rs r w} (h : InsertResource rs r (.Ok w)) :
+theorem insert_length {rs r w} (h : InsertResource rs r (.Ok w)) :
     w.val.length = rs.val.length + 1 := by
-  obtain ⟨_, _, _, eq, e⟩ := Then.ok h
+  obtain ⟨_, _, _, eq, e⟩ := h.ok
   cases e
   simp [eq]
 
@@ -50,7 +67,10 @@ theorem insert_all (m : Member) (rs : Vec Resource)
     unfold descriptor.register.add_member_resources_loop.body
     simp only [ite_eq_left yes]
     simp only [List.length_cons] at inv
-    refine known (index_known here) (tries (distinct_gives _ _) (fun _ _ => ?_) (fun _ => ⟨_, rfl, .err .err⟩))
+    have full : alloc.vec.Vec.len v = descriptor.register.MAX_RESOURCES ↔ v.val.length = 2048 := by
+      unfold descriptor.register.MAX_RESOURCES; exact (usize_is _ _ _).trans (by simp)
+    refine known (index_known here) (pick_iff full (fun _ => ⟨_, _, rfl, .err .err, fun _ => Iff.rfl⟩) fun _ => ?_)
+    refine (tries (distinct_gives _ _) (fun _ _ => ?_) (fun _ => ⟨_, rfl, .err .err⟩))
     exact known (CatalogReady.resource_same r) (push_gives (by omega) fun _ _ =>
       known (advance_known i j next) (ret .on))
   · intro w st

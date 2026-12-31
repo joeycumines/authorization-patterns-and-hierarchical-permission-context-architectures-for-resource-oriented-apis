@@ -1,0 +1,2 @@
+descriptor::register::module::Module::Clone::clone (Module [(Api none [])] [(Place "a" [])] [(ModuleRpc "a" true (Other 3) (Place "a" []))])
+= (Module [(Api none [])] [(Place "a" [])] [(ModuleRpc "a" true (Other 3) (Place "a" []))])

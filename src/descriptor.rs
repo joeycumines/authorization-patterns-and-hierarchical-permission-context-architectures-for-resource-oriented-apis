@@ -13,6 +13,8 @@ pub(crate) mod geometry;
 mod record;
 mod register;
 pub(crate) use register::id_field_name;
+pub(crate) use register::same_texts;
+pub use register::{Api, Diagnostic, Idempotency, Module, ModuleRpc, Place};
 pub(crate) mod schema;
 pub(crate) use schema::Schema;
 
@@ -51,6 +53,7 @@ pub enum RegistrationError {
     MalformedDescriptor,
     InvalidUtf8,
     InvalidMetamodel,
+    /// A required field, a group or a default value.
     UnsupportedProto2,
     UnsupportedEdition,
     InvalidFeature,
@@ -65,6 +68,8 @@ pub enum RegistrationError {
     InvalidResource,
     InvalidPattern,
     ConflictingPatterns,
+    /// Two files define a referenced type differently.
+    ConflictingResource,
     ConflictingPlural,
     MissingDeclaration,
     AmbiguousDeclaration,
@@ -86,7 +91,9 @@ impl core::fmt::Display for RegistrationError {
             Self::MalformedDescriptor => "malformed protobuf descriptor",
             Self::InvalidUtf8 => "descriptor string is not UTF-8",
             Self::InvalidMetamodel => "invalid google/protobuf/descriptor.proto",
-            Self::UnsupportedProto2 => "proto2 declarations are not supported",
+            Self::UnsupportedProto2 => {
+                "required fields, groups and default values are not supported"
+            }
             Self::UnsupportedEdition => "unsupported protobuf syntax or edition",
             Self::InvalidFeature => "unsupported protobuf feature setting",
             Self::InvalidIdentifier => "invalid protobuf identifier",
@@ -102,6 +109,7 @@ impl core::fmt::Display for RegistrationError {
             Self::ConflictingPatterns => {
                 "overlapping resource patterns or singleton and collection"
             }
+            Self::ConflictingResource => "files define a referenced resource type differently",
             Self::ConflictingPlural => "missing, reserved or conflicting resource plural",
             Self::MissingDeclaration => "a required RPC declaration is missing",
             Self::AmbiguousDeclaration => "expected exactly one authorization form",

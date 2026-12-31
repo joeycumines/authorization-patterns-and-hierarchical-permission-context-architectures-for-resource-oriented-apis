@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic TooLarge (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "descriptor set exceeds the byte limit"])

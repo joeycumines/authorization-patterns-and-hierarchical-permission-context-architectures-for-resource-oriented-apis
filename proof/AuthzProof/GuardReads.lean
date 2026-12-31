@@ -387,15 +387,6 @@ theorem iterate_same_of_le {body : σ → Result (ControlFlow σ γ)} {k x r}
   obtain ⟨n, hn, run⟩ := Aeneas.Bounded.iterate_sound h notEx
   exact run.iterate_eq (by omega)
 
-theorem iterate_step {body : σ → Result (ControlFlow σ γ)} {x x' : σ} {n : Nat}
-    (h : body x = .ok (.cont x')) : iterate body (n + 1) x = iterate body n x' := by
-  rw [iterate, h]
-
-theorem iterate_done {body : σ → Result (ControlFlow σ γ)} {x : σ} {y : γ} {n : Nat}
-    (h : body x = .ok (.done y)) : iterate body (n + 1) x = .ok y := by
-  rw [iterate, h]
-
-
 /-- One varint field of `behaviors` that carries the behavior option: the
 loop pushes its value and moves to the next field. -/
 theorem Finishes.unique {bytes : Slice Std.U8} {out : Vec Std.U64} {offset : Std.Usize}

@@ -43,6 +43,6 @@ structure Aligned (p : Pending) : Prop where
 
 theorem CheckInput.denial {c} (input : CheckInput c) (domain : Str) :
     Gives Eq (server.check_denial domain c) (Denial.ForCheck domain c) :=
-  Denial.for_check _ _ input.text input.key input.bytes
+  Denial.for_check _ _ input.text input.key
 
 end AuthzProof.Enforcement

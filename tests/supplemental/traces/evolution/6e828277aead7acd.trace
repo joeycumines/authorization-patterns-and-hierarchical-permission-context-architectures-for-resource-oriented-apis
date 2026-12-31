@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::capability_diff #0 (some #0) [(Role "viewer" [])]
+= (CapabilityDiff none [(RoleChange "viewer" [] [] [] [] [EmptySelection])] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])

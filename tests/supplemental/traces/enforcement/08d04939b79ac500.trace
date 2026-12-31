@@ -1,0 +1,34 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])) "owner"))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "widgets.example"
+server::Server::descriptor_etag #2
+= "\"f77caffb2af7e3ed32a70575470e206db0b63ab51cf6f040c4129b995c6c73eb\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "bob" "bob/s1")
+= (Ok #4)
+&server::Server::pin #2 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #4 "r1") (Call "partials.v1.WidgetService/RetireWidgets" Protobuf "\x0a\x07teams/A\x12\x12teams/A/widgets/B2\x12\x11teams/A/widgets/B")
+= (Ok (Pending (new #5 (Pending (Read (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) ["owner"] [])) "r1" "bob/s1" [] (some (Plan [] none [] 2 false false none)) none ["owner"] none))))
+server::flow::Pending::demand_for #5 (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"])
+= (some (new #6 (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) ["owner"] [])))
+server::point::Demand::Clone::clone #6
+= (new #7 (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) ["owner"] []))
+server::Pin::authorize (server::Server::pin #2 #4 "r1") (Call "partials.v1.WidgetService/RetireWidgets" Protobuf "\x0a\x07teams/A\x12\x12teams/A/widgets/B2\x12\x11teams/A/widgets/B")
+= (Ok (Pending (new #8 (Pending (Read (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) ["owner"] [])) "r1" "bob/s1" [] (some (Plan [] none [] 2 false false none)) none ["owner"] none))))
+server::flow::Pending::demand_for #8 (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"])
+= (some (new #9 (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) ["owner"] [])))
+server::point::Demand::Clone::clone #9
+= (new #10 (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) ["owner"] []))
+server::flow::Pending::resume #5 (Row (Observation (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) "r1" NonMember))
+= (Err (new #11 (Status PermissionDenied "Permission 'widgets.retire' denied on resource 'teams/A' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.retire" "teams/A" [] [])))
+server::Server::replace_policy !2 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Ok 1)
+server::flow::Pending::resume #8 (Row (Observation (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) "r1" NonMember))
+= (Err (new #12 (Status PermissionDenied "Permission 'widgets.retire' denied on resource 'teams/A' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.retire" "teams/A" [] [])))

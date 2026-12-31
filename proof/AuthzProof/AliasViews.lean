@@ -852,12 +852,9 @@ theorem step_effect {aliases written prior out} (h : PlanNames.Step aliases writ
     · exact .inl effect
     · exact .inr ⟨a, Scan.First.mem (P := fun a => PlanNames.Matches (Alias.Spelling a) written prior.segments.val) first, effect⟩
   | Advisory hints =>
-    dsimp only at h ⊢
-    split at h
-    · exact .inl h
-    · obtain ⟨_ | a, first, effect⟩ := h
-      · exact .inl effect
-      · exact .inr ⟨a, Scan.First.mem (P := fun h => PlanNames.Matches (PlanNames.HintName h) written prior.segments.val) first, effect⟩
+    obtain ⟨_ | a, first, effect⟩ := h
+    · exact .inl effect
+    · exact .inr ⟨a, Scan.First.mem (P := fun h => PlanNames.Matches (PlanNames.HintName h) written prior.segments.val) first, effect⟩
 
 /-- No alias puts a `-` in a name that was written without one. -/
 theorem resolved_dash {aliases parts r} (targets : Targets aliases) (h : Resolved aliases parts r) (m : Dash ∈ r.segments.val) : Dash ∈ parts := by

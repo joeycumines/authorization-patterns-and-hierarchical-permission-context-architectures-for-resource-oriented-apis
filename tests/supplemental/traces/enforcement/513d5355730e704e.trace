@@ -1,0 +1,44 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) SkipErrors
+= (Ok #2)
+server::Server::domain #2
+= "widgets.example"
+server::Server::descriptor_etag #2
+= "\"f77caffb2af7e3ed32a70575470e206db0b63ab51cf6f040c4129b995c6c73eb\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Supplement [(policy::Grant::fallible (policy::Grant::forbid (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Update))])))])
+= #4
+server::Server::authorize #2 #3 (Call "partials.v1.WidgetService/BatchDeleteWidgets" Protobuf "\x0a\x07teams/A")
+= (Err (new #5 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])))
+server::Status::Clone::clone #5
+= (new #6 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] []))
+server::Status::Debug::fmt #5 []
+= (pair (Ok unit) ["InvalidArgument"])
+server::Status::Display::fmt #5 []
+= (pair (Ok unit) ["Invalid argument."])
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/BatchDeleteWidgets" Protobuf "\x0a\x07teams/A\x12\x11teams/A/widgets/B\x12\x00\x12\x11teams/A/widgets/B")
+= (Err (new #7 (Status Aborted "None of the requests succeeded, refer to the BatchMetadata.failed_requests for individual error details" "ABORTED" "widgets.example" "" "" [] [(pair 0 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])) (pair 1 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] [])) (pair 2 (Status InvalidArgument "Invalid argument." "INVALID_ARGUMENT" "widgets.example" "" "" [] []))])))
+&server::Server::pin #2 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::check (server::Server::pin #2 #4 "r1") "widgets.retire" (some (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]))
+= (NeedsFacts (new #8 (PointRead (Demand (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) [] [(Evaluation (Name "" []) none Forbid ["widgets.publish" "widgets.retire" "widgets.renew"])]) "r1")))
+&server::point::Point::alerts (server::Pin::check (server::Server::pin #2 #4 "r1") "widgets.retire" (some (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"])))
+= []
+policy::Facts::unknown
+= #9
+policy::Facts::predicate_result !9 "owner" true
+= unit
+policy::Facts::predicate_result !9 "active" true
+= unit
+policy::Evaluation::Clone::clone (at (server::point::Demand::evaluations (server::point::PointRead::demand #8)) 0)
+= (Evaluation (Name "" []) none Forbid ["widgets.publish" "widgets.retire" "widgets.renew"])
+policy::Facts::evaluation_result !9 (at (server::point::Demand::evaluations (server::point::PointRead::demand #8)) 0) Failed
+= unit
+server::point::PointRead::finish #8 (Observation (Name "teams/A/widgets/B2" ["teams" "A" "widgets" "B2"]) "r1" (Member #9))
+= (Ok (Allowed []))

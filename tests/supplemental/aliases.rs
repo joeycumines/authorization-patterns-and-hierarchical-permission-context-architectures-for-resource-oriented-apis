@@ -544,6 +544,40 @@ fn a_client_never_advises_an_unresolved_alias_from_its_spelling() {
     ));
 }
 
+/// An application can keep one list of hints for all of its calls.
+#[test]
+fn a_hint_says_nothing_about_another_name() {
+    use authz::client::{AliasHint, Offer, Verdict};
+    let mut policy = viewer_policy(Name::root());
+    let other = "companies/A/teams/B/widgets/w2";
+    policy.assign_subject("alice", forbid(nm(other), vec![operation_selector("get")]));
+    let client = client_with_root_snapshot(&indexed(policy));
+    let latest = || nm("companies/A/teams/B/widgets/latest");
+    let resolved = AliasHint::Resolved {
+        supplied: latest(),
+        target: nm(other),
+    };
+    for (hint, own) in [
+        (AliasHint::Unknown(latest()), Verdict::Unloaded),
+        (AliasHint::InPlace(latest()), Verdict::Unloaded),
+        (resolved, Verdict::DenyPolicy),
+    ] {
+        let hints = [hint];
+        for (name, expected) in [(latest(), own), (nm(WIDGET), Verdict::Allow)] {
+            let request = call(SUITE_GET, bytes_field(1, name.as_str().as_bytes()));
+            let offer = client.at(ts(1_000, 0)).offer_with_aliases(
+                request.as_call(),
+                &Ceiling::Unrestricted,
+                &hints,
+            );
+            let Ok(Offer::Atomic(verdict)) = offer else {
+                panic!("a Get is one check");
+            };
+            assert_eq!(verdict, expected, "{name}");
+        }
+    }
+}
+
 /// A client holding the server's own root snapshot.
 fn client_with_root_snapshot(server: &Server) -> authz::client::Client {
     let mut client = client_for(suite_catalog(), authz::client::Retention::Multi);

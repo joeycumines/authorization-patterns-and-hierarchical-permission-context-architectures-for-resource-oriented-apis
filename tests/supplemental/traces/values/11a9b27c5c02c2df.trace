@@ -1,0 +1,2 @@
+policy::expand::PolicyError::Display::fmt InvalidPredicate []
+= (pair (Ok unit) ["empty predicate"])

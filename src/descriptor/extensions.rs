@@ -39,6 +39,26 @@ impl AuthzExtensions {
         service: 51002,
         field: Some(51003),
     };
+
+    /// The numbers that a descriptor set gives the options of a package, such
+    /// as `authz.v1`, for a copy that is registered under numbers of its own.
+    /// None if the set does not define them. Without a `field` option, the
+    /// service has no Field Guards.
+    pub fn find(descriptors: &[u8], package: &str) -> Result<Option<Self>, Error> {
+        let schema = Schema::decode(descriptors, Self::REFERENCE)?;
+        let method = schema.option_number(&qualified(package, "method"));
+        let service = schema.option_number(&qualified(package, "service"));
+        let field = schema.option_number(&qualified(package, "field"));
+        match (method, service) {
+            (Some(method), Some(service)) => Ok(Some(Self {
+                method,
+                service,
+                field,
+            })),
+            (None, None) => Ok(None),
+            _ => Err(Error::InvalidExtension),
+        }
+    }
 }
 
 /// The files that can set each option read here, as marks by position.
@@ -75,7 +95,7 @@ fn require(ok: bool) -> Result<(), Error> {
 }
 
 impl Schema {
-    pub(super) fn find_annotators(&self) -> Annotators {
+    fn find_annotators(&self) -> Annotators {
         let package = &self.extension_package;
         Annotators {
             service: self.annotators(
@@ -121,12 +141,29 @@ impl Schema {
         }
     }
 
+    fn option_number(&self, symbol: &str) -> Option<u32> {
+        for ext in self.extensions.iter() {
+            if ext.symbol == symbol {
+                return Some(ext.field.number);
+            }
+        }
+        None
+    }
+
     /// Whether application types in one file can use those of another.
     fn sees(&self, file: usize, other: Option<usize>) -> bool {
         self.users(self.only(other), false)[file]
     }
 
-    pub(super) fn annotation_package(&self) -> Result<String, Error> {
+    /// Find the declarations of the options and check them.
+    pub(super) fn configure(&mut self) -> Result<(), Error> {
+        self.extension_package = self.annotation_package()?;
+        self.check_extensions()?;
+        self.annotators = self.find_annotators();
+        Ok(())
+    }
+
+    fn annotation_package(&self) -> Result<String, Error> {
         for ext in self.extensions.iter() {
             if ext.field.number == self.tags.method
                 && matches!(ext.target.as_str(), "google.protobuf.MethodOptions")
@@ -299,7 +336,7 @@ impl Schema {
         self.variant(class, 2, "ADMIN")
     }
 
-    pub(super) fn check_extensions(&self) -> Result<(), Error> {
+    fn check_extensions(&self) -> Result<(), Error> {
         require(!self.extension_package.is_empty())?;
         self.role(
             "method",

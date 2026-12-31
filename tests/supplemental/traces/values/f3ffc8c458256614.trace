@@ -1,0 +1,6 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+descriptor::RegistrationError::Clone::clone AmbiguousDeclaration
+= AmbiguousDeclaration
+descriptor::RegistrationError::Clone::clone MissingService
+= MissingService

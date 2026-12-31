@@ -590,6 +590,22 @@ impl<'a, T: Look<'a>> Param<'a> for Ref<T> {
     }
 }
 
+/// An object that stays where it is, if there is one.
+pub struct RefOption<T>(pub Option<T>);
+impl<'a, T: Look<'a>> Param<'a> for RefOption<T> {
+    type Taken = Val;
+    fn take(value: &Val, _: &mut Objects) -> Result<Val, String> {
+        Ok(value.clone())
+    }
+    fn borrow(value: Val, objects: &'a Objects) -> Result<Self, String> {
+        match (value.args("some"), value.args("none")) {
+            (Some([held]), _) => Ok(Self(Some(T::look(held, objects)?))),
+            (_, Some([])) => Ok(Self(None)),
+            _ => unexpected("an option", &value),
+        }
+    }
+}
+
 impl From<Body> for Vec<u8> {
     fn from(body: Body) -> Self {
         body.0

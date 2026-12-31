@@ -1,4 +1,0 @@
-context::Profile::negotiate GrantShaped GrantShaped
-= GrantShaped
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

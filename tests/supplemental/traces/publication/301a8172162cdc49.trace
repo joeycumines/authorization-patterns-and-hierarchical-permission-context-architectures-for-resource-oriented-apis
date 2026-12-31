@@ -1,0 +1,38 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] []) (Indexed ScopedClaims none)
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Supplement [(policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])) (policy::Grant::when (policy::Grant::forbid (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector Any (Class Read))])) "owner")])
+= #4
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #2 #3 "r1") (Query "" [(Name "" [])] ScopedClaims none) [] (Dependencies (Revision "a" 1 1) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= none
+server::Pin::query_with_aliases (server::Server::pin #2 #3 "r1") (Query "" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0)) []
+= (Err (QueryError InvalidQuery []))
+server::Pin::query_permission_contexts (server::Server::pin #2 #3 "r1") (Query "" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Err (QueryError InvalidQuery []))
+server::Server::query_permission_contexts #2 #3 (Query "" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Err (QueryError InvalidQuery []))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+&server::Server::pin #2 #4 "r1"
+= (Ok (Pin [(Alert PrivateRule "widgets.get" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.list" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.search" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))] "r1"))
+server::Pin::cache_key (server::Server::pin #2 #4 "r1") (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] GrantShaped none) [] (Dependencies (Revision "a" 1 1) "(server::Caller::with_grants (server::Caller::new (CallerIdentity \"alice\" \"alice\")) (Supplement [(policy::Grant::permit (Name \"companies/A/teams/B\" [\"companies\" \"A\" \"teams\" \"B\"]) (Selectors [(Selector (Exact \"widgets.example/Team\") (Class Read))])) (policy::Grant::when (policy::Grant::forbid (Name \"companies/A/teams/B\" [\"companies\" \"A\" \"teams\" \"B\"]) (Selectors [(Selector Any (Class Read))])) \"owner\")]))")
+= none
+server::Pin::query_with_aliases (server::Server::pin #2 #4 "r1") (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #5 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [] false)] 0) [(Alert PrivateRule "widgets.get" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.list" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.search" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))])))
+server::Pin::query_permission_contexts (server::Server::pin #2 #4 "r1") (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #6 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [] false)] 0) [(Alert PrivateRule "widgets.get" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.list" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.search" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))])))
+server::Server::query_permission_contexts #2 #4 (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #7 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [] false)] 0) [(Alert PrivateRule "widgets.get" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.list" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.search" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))])))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::QueryOutput::shared_proof #5 (Dependencies (Revision "a" 1 1) "(server::Caller::with_grants (server::Caller::new (CallerIdentity \"alice\" \"alice\")) (Supplement [(policy::Grant::permit (Name \"companies/A/teams/B\" [\"companies\" \"A\" \"teams\" \"B\"]) (Selectors [(Selector (Exact \"widgets.example/Team\") (Class Read))])) (policy::Grant::when (policy::Grant::forbid (Name \"companies/A/teams/B\" [\"companies\" \"A\" \"teams\" \"B\"]) (Selectors [(Selector Any (Class Read))])) \"owner\")]))")
+= none
+server::QueryOutput::into_parts #5
+= (pair (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [] false)] 0) [(Alert PrivateRule "widgets.get" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.list" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) (Alert PrivateRule "widgets.search" (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]))])

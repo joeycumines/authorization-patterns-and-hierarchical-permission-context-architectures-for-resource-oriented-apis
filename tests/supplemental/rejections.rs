@@ -335,6 +335,14 @@ fn imported_methods_are_spelled_listed_and_declared_exactly_once() {
             ],
         ),
         (
+            "an rpc of the service itself",
+            vec![
+                (get, policy(), false, false),
+                (wait, None, false, true),
+                ("etag.v1.WidgetService/GetWidget", policy(), false, false),
+            ],
+        ),
+        (
             "a mutation without side effects",
             vec![
                 (

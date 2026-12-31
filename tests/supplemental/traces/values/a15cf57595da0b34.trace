@@ -1,4 +1,0 @@
-policy::document::Policy::new
-= (Policy [] [] [] [] [] [] [])
-descriptor::RegistrationError::Display::fmt InvalidImport []
-= (pair (Ok unit) ["duplicate, missing or cyclic import"])

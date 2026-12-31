@@ -1,0 +1,2 @@
+policy::expand::PolicyError::Display::fmt BroaderThanCeiling [false true]
+= (pair (Err unit) ["a permit crosses a narrower descendant ceiling"])

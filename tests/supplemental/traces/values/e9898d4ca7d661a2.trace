@@ -1,2 +1,0 @@
-context::Stamp::Clone::clone (Stamp "" "" "alice" "t1" (Timestamp 100 0))
-= (Stamp "" "" "alice" "t1" (Timestamp 100 0))

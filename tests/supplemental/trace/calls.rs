@@ -1,14 +1,14 @@
 //! Every public function of the crate, by the path its translation has.
 
 use super::codec::{Body, Dec, Enc, unexpected};
-use super::objects::{Fresh, Look, Objects, Own, Param, Ref, plain};
+use super::objects::{Fresh, Look, Objects, Own, Param, Ref, RefOption, plain};
 use super::traits;
 use super::val::{Val, con};
 use authz::client::{
     Advice, AliasHint, Client, Features, Receipt, Retention, RootSnapshot, Ticket,
 };
 use authz::context::{Profile, Projection, Query, Response, Snapshot};
-use authz::descriptor::{AccessClass, AuthzExtensions, Catalog, Key, Method, Permission};
+use authz::descriptor::{AccessClass, AuthzExtensions, Catalog, Key, Method, Module, Permission};
 use authz::freshness::{ReplicaState, Revision, SnapshotToken, Source, Timestamp};
 use authz::policy::{
     Ceiling, Effect, ErrorPolicy, Evaluation, Facts, Fault, Grant, Policy, Role, Selection,
@@ -139,22 +139,23 @@ macro_rules! calls {
             fresh: &mut Fresh,
         ) -> Result<Val, String> {
             let count = || format!("{name} does not take {} arguments", args.len());
+            // A closure keeps what one call holds out of the frame of all others.
             match name {
-                $($name => {
+                $($name => (|| {
                     let [$($arg),*] = args else { return Err(count()) };
                     $(let $arg = <$kind<$type> as Param>::take($arg, objects)?;)*
                     let _objects = &*objects;
                     $(let $kind($arg) = <$kind<$type> as Param>::borrow($arg, _objects)?;)*
                     Ok(Enc::enc($value, fresh))
-                })*
-                $($look => {
+                })(),)*
+                $($look => (|| {
                     let [$($from),*] = args else { return Err(count()) };
                     $(let $from = <$lkind<$of> as Param>::take($from, objects)?;)*
                     let _objects = &*objects;
                     $(let $lkind($from) = <$lkind<$of> as Param>::borrow($from, _objects)?;)*
                     Ok(Enc::enc($part, fresh))
-                })*
-                $($update => {
+                })(),)*
+                $($update => (|| {
                     let [slot, $($input),*] = args else { return Err(count()) };
                     let mut $self = objects.take::<$object>(slot)?;
                     // An input that cannot be read leaves the object as it was.
@@ -164,12 +165,12 @@ macro_rules! calls {
                     let value = Enc::enc($change, fresh);
                     objects.put(slot, $self)?;
                     Ok(value)
-                })*
-                $($advise => {
+                })(),)*
+                $($advise => (|| {
                     let [source, $($extra),*] = args else { return Err(count()) };
                     $(let $extra = plain::<$etype>($extra)?;)*
                     with_advice(source, objects, &mut |$advice| Enc::enc($advised, fresh))
-                })*
+                })(),)*
                 _ => traits::invoke(name, args, objects, fresh),
             }
         }
@@ -289,6 +290,15 @@ calls! {
         "descriptor::Catalog::interpret_with" (
             descriptors: Own Bytes, service: Own Text, extensions: Own AuthzExtensions
         ) => Catalog::interpret_with(&descriptors.0, &service, extensions);
+        "descriptor::Catalog::diagnose" (
+            descriptors: Own Bytes, service: Own Text, extensions: Own AuthzExtensions
+        ) => Catalog::diagnose(&descriptors.0, &service, extensions);
+        "descriptor::register::module::Module::read" (
+            descriptors: Own Bytes, extensions: Own Option<AuthzExtensions>, files: Own Vec<Text>
+        ) => Module::read(&descriptors.0, extensions, &files);
+        "descriptor::extensions::AuthzExtensions::find" (
+            descriptors: Own Bytes, package: Own Text
+        ) => AuthzExtensions::find(&descriptors.0, &package);
         "descriptor::Catalog::is_resource" (catalog: Ref &Catalog, name: Own Name) => {
             catalog.is_resource(&name)
         };
@@ -302,7 +312,7 @@ calls! {
             catalog.expand_role(&role)
         };
         "descriptor::Catalog::capability_diff" (
-            catalog: Ref &Catalog, previous: Ref &Catalog, roles: Own Vec<Role>
+            catalog: Ref &Catalog, previous: RefOption &Catalog, roles: Own Vec<Role>
         ) => catalog.capability_diff(previous, &roles);
         "descriptor::Catalog::offer_from_root" (
             catalog: Ref &Catalog, response: Own Response, call: Own Request,
@@ -386,6 +396,10 @@ calls! {
         "server::Server::register" (
             store: Own Store, handlers: Own Handlers, errors: Own ErrorPolicy
         ) => Server::register(store, handlers, errors);
+        "server::Server::with_error_domain" (server: Own Server, domain: Own Text) => {
+            server.with_error_domain(&domain)
+        };
+        "server::Server::domain" (server: Ref &Server) => server.domain();
         "server::Server::descriptor_etag" (server: Ref &Server) => server.descriptor_etag();
         "server::Server::authorize" (
             server: Ref &Server, caller: Ref &Caller, call: Own Request

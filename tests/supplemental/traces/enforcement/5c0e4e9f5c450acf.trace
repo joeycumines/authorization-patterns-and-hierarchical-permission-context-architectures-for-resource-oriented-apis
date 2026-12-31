@@ -1,0 +1,36 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "widgets.example"
+server::Server::descriptor_etag #2
+= "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Supplement [(policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])) (policy::Grant::forbid (Name "companies/A" ["companies" "A"]) (Selectors [(Selector Any (Class Read))]))])
+= #3
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [(Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.list" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.search" (Name "companies/A" ["companies" "A"]))] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x00")
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [(Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.list" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.search" (Name "companies/A" ["companies" "A"]))] [])))
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [(Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.list" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.search" (Name "companies/A" ["companies" "A"]))] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x00")
+= (Err (new #6 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [(Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.list" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.search" (Name "companies/A" ["companies" "A"]))] [])))
+server::Server::authorize #2 #3 (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Err (new #7 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "companies/A/teams/B/widgets/w1" [(Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.list" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.search" (Name "companies/A" ["companies" "A"]))] [])))
+server::Status::Clone::clone #7
+= (new #8 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "companies/A/teams/B/widgets/w1" [(Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.list" (Name "companies/A" ["companies" "A"])) (Alert PrivateRule "widgets.search" (Name "companies/A" ["companies" "A"]))] []))
+server::Status::Debug::fmt #7 [false true]
+= (pair (Err unit) ["PermissionDenied"])
+server::Status::Display::fmt #7 [false true]
+= (pair (Err unit) ["Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."])
+policy::Alert::Clone::clone (at (server::Status::alerts #7) 0)
+= (Alert PrivateRule "widgets.get" (Name "companies/A" ["companies" "A"]))
+policy::Alert::Debug::fmt (at (server::Status::alerts #7) 0) [false true]
+= (pair (Err unit) ["PrivateRule"])
+policy::Alert::Display::fmt (at (server::Status::alerts #7) 0) [false true]
+= (pair (Err unit) ["private rule outside the disclosure policy"])

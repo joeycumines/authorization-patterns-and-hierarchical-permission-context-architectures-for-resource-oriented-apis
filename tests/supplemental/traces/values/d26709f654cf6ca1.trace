@@ -1,2 +1,0 @@
-descriptor::RegistrationError::Display::fmt InvalidMethodShape []
-= (pair (Ok unit) ["authorization does not match the RPC shape"])

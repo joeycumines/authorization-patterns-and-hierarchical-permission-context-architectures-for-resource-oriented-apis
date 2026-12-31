@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])
+descriptor::Catalog::capability_diff #0 none [(Role "viewer" [(Selector Any (Class Read)) (Selector (Exact "shop.example/Widget") (Class Read)) (Selector Any (Class Read))])]
+= (CapabilityDiff (some (ServiceChange none (some "shop.example"))) [(RoleChange "viewer" ["service.browseCatalog" "widgets.preview"] [] ["shop.v1.Shop/BrowseCatalog" "shop.v1.Shop/Preview"] [] [])] [] [(MethodChange "shop.v1.Shop/BrowseCatalog" Added []) (MethodChange "shop.v1.Shop/Preview" Added []) (MethodChange "shop.v1.Shop/Relabel" Added [])] [(KeyChange "service.browseCatalog" Added []) (KeyChange "widgets.preview" Added []) (KeyChange "widgets.relabel" Added [])] [(ResourceChange "shop.example/Widget" Added [])])
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])

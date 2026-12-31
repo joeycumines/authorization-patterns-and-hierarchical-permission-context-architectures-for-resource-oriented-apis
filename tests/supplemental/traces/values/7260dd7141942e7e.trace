@@ -1,0 +1,4 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic AmbiguousDeclaration (Place "a" []))
+= (Diagnostic AmbiguousDeclaration (Place "a" []))
+descriptor::RegistrationError::Display::fmt AmbiguousDeclaration []
+= (pair (Ok unit) ["expected exactly one authorization form"])

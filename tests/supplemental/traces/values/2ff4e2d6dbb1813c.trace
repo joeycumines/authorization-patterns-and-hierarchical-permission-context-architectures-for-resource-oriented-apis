@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-policy::expand::PolicyError::Display::fmt InvalidResourceType [false true]
-= (pair (Err unit) ["invalid resource type"])

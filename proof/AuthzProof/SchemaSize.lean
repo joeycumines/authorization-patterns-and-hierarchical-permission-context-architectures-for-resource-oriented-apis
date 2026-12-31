@@ -197,8 +197,12 @@ theorem decode_spec (b tags) : ⦃⌜True⌝⦄ descriptor.schema.Schema.decode 
       dsimp only at ok ⊢
       unfold descriptor.schema.Schema.decode_loop.body
       returned <;> first | (rintro _ ⟨⟩; exact ok.same rfl rfl) | grind) (iter, s) ok
+  have empty_ : ⦃⌜True⌝⦄ descriptor.schema.Schema.empty tags ⦃⇓? s => ⌜Modest s⌝⦄ := by
+    unfold descriptor.schema.Schema.empty
+    returned
+    all_goals exact ⟨by simp, by simp⟩
   unfold descriptor.schema.Schema.decode
-  returned [walk]
+  returned [walk, empty_]
   all_goals first
     | exact ⟨by simp, by simp⟩
     | grind

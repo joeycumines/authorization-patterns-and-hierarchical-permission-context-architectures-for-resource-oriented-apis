@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+client::ClientError::Clone::clone (Descriptors InvalidUtf8)
+= (Descriptors InvalidUtf8)

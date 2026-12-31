@@ -1,2 +1,0 @@
-context::ContextError::Debug::fmt Disabled [false true true]
-= (pair (Err unit) ["Disabled"])

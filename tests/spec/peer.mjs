@@ -461,11 +461,12 @@ const CALLS = {
       ...[...undeclared].map((name) => method([name, { disposition: 'UNDECLARED', effect: 'UNKNOWN', requirements: [] }], undefined, resources))], said, id);
   },
   'descriptor::Catalog::capability_diff': ([now, before, roles], said) => {
-    const [{ model: next }, { model: last }] = [catalog(now), catalog(before)];
+    const [next, last] = [catalog(now).model, before.con === 'some' ? catalog(before.args[0]).model : { methods: {}, keys: {} }];
     const diff = M.capabilityDiff(last, next, Object.fromEntries(roles.map(({ args: [, selectors] }, i) => [i, selectors.map(selector)])));
-    const change = ({ args: [name] }, i) => con('RoleChange', name, ...['gained', 'lost'].map((side, j) => ordered(diff.roles[i][side].map(bytes), said.args[0][i].args[j + 1])), ANY);
-    return con('CapabilityDiff', roles.map(change),
-      diff.effectChanges.map((c) => con('EffectChange', bytes(c.method), effect({ effect: c.from }), effect({ effect: c.to }))));
+    const change = ({ args: [name] }, i) => con('RoleChange', name, ...['gained', 'lost', 'opened', 'closed'].map((side, j) => ordered(diff.roles[i][side].map(bytes), said.args[1][i].args[j + 1])), ANY);
+    const [name, renamed] = [last, next].map(({ apiService }) => (apiService ? some(bytes(apiService)) : none));
+    return con('CapabilityDiff', (last.apiService || '') === (next.apiService || '') ? none : some(con('ServiceChange', name, renamed)), roles.map(change),
+      diff.effectChanges.map((c) => con('EffectChange', bytes(c.method), effect({ effect: c.from }), effect({ effect: c.to }))), ANY, ANY, ANY);
   },
   'descriptor::Catalog::expand_role': ([at, { args: [name, selectors] }], said) => {
     const { model } = catalog(at), role = selectors.map(selector);
@@ -481,6 +482,7 @@ const CALLS = {
   'store::Store::replace': replace,
   'server::Server::replace_policy': replace,
   'server::Server::register': ([at, , errors], said) => { remember(said, Object.assign(live(at), { errors: errors.con })); return ANY; },
+  'server::Server::with_error_domain': ([at], said) => { slots.set(said.slot, live(at)); return ANY; },
   'server::Caller::new': ([identity], said) => { remember(said, caller(con('server::Caller::new', identity))); return ANY; },
   'server::Caller::with_ceiling': ([at, limit], said) => { slots.set(said.slot, caller(con('server::Caller::with_ceiling', at, limit))); return ANY; },
   'server::Caller::with_grants': ([at, grants], said) => { slots.set(said.slot, caller(con('server::Caller::with_grants', at, grants))); return ANY; },

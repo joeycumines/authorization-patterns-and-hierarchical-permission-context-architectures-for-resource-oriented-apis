@@ -1,0 +1,6 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+client::Receipt::Clone::clone (Rejected WrongService)
+= (Rejected WrongService)

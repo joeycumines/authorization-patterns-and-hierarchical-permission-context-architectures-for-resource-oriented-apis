@@ -1,0 +1,30 @@
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #2
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #3)
+client::Client::new #3 "alice/s1" Multi
+= (Ok #4)
+client::Client::with_etag #4 "\"2b1ea160fb16d8c4a55173fb49b301a3a14142993253672b3c79e15a91d589f2\""
+= (Ok #5)
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #6)
+client::Client::new #6 "alice/s1" Single
+= (Ok #7)
+client::Client::with_etag #7 "\"2b1ea160fb16d8c4a55173fb49b301a3a14142993253672b3c79e15a91d589f2\""
+= (Ok #8)
+client::Client::dispatch !5 [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims
+= (Ok (pair (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none) #9))
+context::Query::encode_protojson (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none)
+= "{\"service\":\"widgets.example\",\"anchors\":[{\"resource\":\"companies/A/teams/B\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAIMS\"}"
+context::Query::decode_protojson "{\"service\":\"widgets.example\",\"anchors\":[{\"resource\":\"companies/A/teams/B\"}],\"maxProfile\":\"PROFILE_SCOPED_CLAMS\"}"
+= (Err UnknownProfile)
+client::Advice::offer (client::Client::at #5 (Timestamp 60 0)) (Call "widgets.v1.WidgetService/GetWidget" Protobuf "") Unrestricted
+= (Ok (Atomic Defer))
+server::Pin::authorize (server::Server::pin #1 #2 "r1") (Call "widgets.v1.WidgetService/GetWidget" Protobuf "")
+= (Err (new #10 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [] [])))

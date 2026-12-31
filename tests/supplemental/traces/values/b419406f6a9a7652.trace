@@ -1,0 +1,2 @@
+context::Stamp::Clone::clone (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0))
+= (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0))

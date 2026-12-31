@@ -1,0 +1,2 @@
+descriptor::RegistrationError::Display::fmt TooLarge []
+= (pair (Ok unit) ["descriptor set exceeds the byte limit"])

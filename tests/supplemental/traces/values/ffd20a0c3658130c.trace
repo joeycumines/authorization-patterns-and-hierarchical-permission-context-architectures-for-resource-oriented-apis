@@ -1,0 +1,10 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+policy::Action::Clone::clone (Class Create)
+= (Class Create)

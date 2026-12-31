@@ -16,8 +16,21 @@ def Effective (p : Policy) (c : descriptor.Catalog) (who : Str) (cred : policy.C
     (grants : List policy.Grant) (direct : Bool) :=
   let start : Alerts := alloc.vec.Vec.new _
   Checkpoint start (Ceiling.Meaning cred) fun _ =>
-  Checkpoint start (Stored p c who cred) fun stored =>
-  Session p c who cred direct (start,stored) grants
+  fun out => ∃ stored, Assigned p c who cred (start,alloc.vec.Vec.new _) p.bindings.val stored ∧
+    match stored with
+    | .Ok state => Session p c who cred direct state grants out
+    | .Err fault => out = .Err fault
+
+/-- Rules are given out only if every stored grant expands, and nothing has been reported by then. -/
+theorem Effective.ok {p c who cred grants direct final} (h : Effective p c who cred grants direct (.Ok final)) :
+    Ceiling.Meaning cred (.Ok ()) ∧ ∃ stored, Stored p c who cred (.Ok stored) ∧
+      Session p c who cred direct (alloc.vec.Vec.new _,stored) grants (.Ok final) := by
+  unfold Effective at h
+  obtain ⟨_,valid,⟨notes,stored⟩ | _,assigned,h⟩ := checkpoint_ok h
+  · obtain ⟨same,stored⟩ := assigned_ok assigned
+    cases same
+    exact ⟨valid,_,stored,h⟩
+  · cases h
 
 def ToOutput : Outcome → Output
   | .Ok (alerts,rules) => (.Ok rules,alerts)
@@ -99,8 +112,17 @@ theorem effective_gives {p} (valid : ScopeNames p) {c} (fit : Authoring.ServiceB
       (Effective p c who cred grants.val direct) := by
     unfold policy.expand.effective_grants Effective
     refine checking (Ceiling.validate cred strings) (fun _ _ => ?_) (fun _ => ⟨_,rfl,.failure⟩)
-    exact checking (assigned_gives valid c who cred) (fun _ found => known rfl
-      (session_gives valid fit physical types found)) (fun _ => ⟨_,rfl,.failure⟩)
+    have keys := physical.catalog.count
+    have cap : Storage.userEnd < UScalarTy.Usize.size := by decide
+    obtain ⟨_,answer,run,view,only⟩ := assigned_gives valid c who cred (alloc.vec.Vec.new _) (by simp;omega)
+    rw [run,bind_ok]
+    conv => arg 3;ext;simp only [only,exists_eq_left]
+    cases view with
+    | success =>
+      obtain ⟨same,found⟩ := assigned_ok ((only _).mpr rfl)
+      cases same
+      exact known rfl (session_gives valid fit physical types found)
+    | failure => exact ret .failure
   obtain ⟨reply,answer,run,view,only⟩ := audited
   refine ⟨reply,_,run,rfl,fun o => ?_⟩
   rw [EffectiveOutput,observed view]

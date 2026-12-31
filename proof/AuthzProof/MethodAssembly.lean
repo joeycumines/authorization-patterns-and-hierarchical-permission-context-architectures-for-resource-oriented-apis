@@ -217,8 +217,10 @@ theorem methods_of {bytes tags raw} (decl : Declares bytes tags (.Ok raw)) (pack
     have big : 67108864 < UScalarTy.Usize.size := by decide
     omega
   refine local_methods_give linked ms available logical advisory (members_valid few count entries)
-    (fun svc mem => (sizes svc mem).1) (RpcMeaning s readers) MergeImport paths ?_
-    merge_service_import_gives (fun _ _ _ h => merge_import_length h)
+    (fun svc mem => (sizes svc mem).1) (RpcMeaning s readers) (Good := FitEntry) (merge := MergeImport) (fun m mem e he => ?_) paths ?_
+    ⟨fun v e all one room => merge_service_import_gives v e all one room, fun _ _ _ h => merge_import_length h, fun _ _ _ => merge_import_fit⟩
+  · obtain ⟨_,svc,_,opts⟩ := entries m mem
+    exact (entry_sound opts e he).2.2
   intro svc mem req f here own localDecl rpc atRpc
   unfold RpcMeaning
   refine rpc_gives linked fits svc mem req (paths svc mem) rpc atRpc own available logical _ _ _ ?_ ?_

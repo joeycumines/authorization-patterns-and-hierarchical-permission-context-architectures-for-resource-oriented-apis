@@ -1,0 +1,4 @@
+alias::Visibility::Clone::clone OwnResource
+= OwnResource
+server::Code::Debug::fmt PermissionDenied [false]
+= (pair (Err unit) ["PermissionDenied"])

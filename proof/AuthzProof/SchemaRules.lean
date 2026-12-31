@@ -9,7 +9,7 @@ The first thing wrong, in the order given here, is what registration reports. -/
 
 @[expose] public section
 open Aeneas.Bounded authz
-open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning FeaturesFileMeaning FileMeaning RevisionMeaning)
+open AuthzProof.SchemaDecodeExact (Qualified InheritMeaning FileMeaning)
 open AuthzProof.SchemaDecodeFieldsExact (integerVal numberVal SyntheticMeaning)
 open AuthzProof.MetamodelNames (CheckMetamodelNamesMeaning)
 
@@ -226,11 +226,37 @@ def Types (file : Std.Usize) (package : Str) (r : Record) (base : Features) (pro
 
 /-! ## Files -/
 
+/-- `proto2`, `proto3` and `editions`. -/
+def syntaxes : List Std.U8 × List Std.U8 × List Std.U8 :=
+  ((Str.ofBytes [112, 114, 111, 116, 111, 50]).bytes.val, (Str.ofBytes [112, 114, 111, 116, 111, 51]).bytes.val,
+    (Str.ofBytes [101, 100, 105, 116, 105, 111, 110, 115]).bytes.val)
+
+/-- What a file is written in: proto2 unless it says something else. The released editions are numbered 1000 to 1002. -/
+def Language (r : Record) : Ans descriptor.schema.fields.Revision → Prop :=
+  Then (Record.StringMeaning r (tag 12)) fun word => match integerVal r (tag 14) with
+  | none =>
+    Pick (word.bytes.val = [] ∨ word.bytes.val = syntaxes.1) (Ok .Proto2) <|
+    Pick (word.bytes.val = syntaxes.2.1) (Ok .Proto3) (Refuse .UnsupportedEdition)
+  | some edition =>
+    Pick ((1000 ≤ edition.val ∧ edition.val ≤ 1002) ∧ word.bytes.val = syntaxes.2.2) (Ok .Edition) (Refuse .UnsupportedEdition)
+
+/-- What holds in a file that sets no feature: the defaults that protobuf gives each language. -/
+def defaults : descriptor.schema.fields.Revision → Features
+  | .Proto2 => { explicit := true, closed := true, verify_utf8 := false, delimited := false }
+  | .Proto3 => { explicit := false, closed := false, verify_utf8 := true, delimited := false }
+  | .Edition => { explicit := true, closed := false, verify_utf8 := true, delimited := false }
+
+def isProto3 : descriptor.schema.fields.Revision → Bool
+  | .Proto3 => true
+  | _ => false
+
 /-- The package protobuf's own descriptor file declares: `google.protobuf`. -/
 def protobuf : List Std.U8 := (Str.ofBytes [103, 111, 111, 103, 108, 101, 46, 112, 114, 111, 116, 111, 98, 117, 102]).bytes.val
 
 /-- The name of that file: `google/protobuf/descriptor.proto`. -/
-def descriptorProto : List Std.U8 := SchemaDecodeExact.descriptorProtoText.bytes.val
+def descriptorProto : List Std.U8 :=
+  (Str.ofBytes [103, 111, 111, 103, 108, 101, 47, 112, 114, 111, 116, 111, 98, 117, 102, 47, 100, 101, 115, 99, 114, 105, 112, 116, 111,
+    114, 46, 112, 114, 111, 116, 111]).bytes.val
 
 /-- That file may stand in a descriptor set, but it declares nothing to applications. It imports nothing, has no services or
 extensions, and declares the messages it is known for, each once. -/
@@ -246,9 +272,9 @@ def FileDecl (s : Schema) (bytes : Slice Std.U8) : Ans Schema → Prop :=
   Then (DescriptorFrames.RecordParse.Meaning bytes) fun r =>
   Then (FileMeaning r) fun f =>
   Pick (f.name.bytes.val = descriptorProto) (Then (Metamodel f r) fun _ => Adds s.files f fun v => Ok { s with files := v }) <|
-  Then (RevisionMeaning r) fun proto3 =>
-  Then (FeaturesFileMeaning f.options proto3) fun base =>
-  Then (Types (alloc.vec.Vec.len s.files) f.package r base proto3 s) fun s' =>
+  Then (Language r) fun language =>
+  Then (InheritMeaning (defaults language) f.options (tag 50)) fun base =>
+  Then (Types (alloc.vec.Vec.len s.files) f.package r base (isProto3 language) s) fun s' =>
   Then (Services (alloc.vec.Vec.len s.files) f.package r s') fun s' =>
   Adds s'.files f fun v => Ok { s' with files := v }
 

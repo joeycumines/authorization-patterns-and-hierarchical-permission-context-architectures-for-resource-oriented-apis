@@ -78,6 +78,36 @@ theorem configure_linked {s : Schema} (h : Linked s) (p : Str) (advice : Bool) (
     h.complete,h.sound,⟨h.placed.messages,h.placed.services,h.placed.extensions,h.placed.enums⟩,
     ⟨h.indexed.files,h.indexed.symbols⟩,h.linking⟩
 
+/-- `Schema.configure` spelled out in place, where the reader passes on its refusal. -/
+theorem configured {β : Type} (s : Schema) (k : Ans Unit × Schema → Result (Ans β)) (off : ∀ e s', k (.Err e, s') = .ok (.Err e)) :
+    (extensions.Schema.configure s >>= k) = (do
+      let r ← extensions.Schema.annotation_package s
+      match ← core.result.Result.Insts.CoreOpsTry.branch r with
+      | .Continue p =>
+        let r ← extensions.Schema.check_extensions { s with extension_package := p }
+        match ← core.result.Result.Insts.CoreOpsTry.branch r with
+        | .Continue _ =>
+          let a ← extensions.Schema.find_annotators { s with extension_package := p }
+          k (.Ok (), { s with extension_package := p, annotators := a })
+        | .Break (.Err e) => .ok (.Err e)
+        | .Break (.Ok n) => nomatch n
+      | .Break (.Err e) => .ok (.Err e)
+      | .Break (.Ok n) => nomatch n) := by
+  unfold extensions.Schema.configure
+  cases extensions.Schema.annotation_package s with
+  | fail _ | exhausted => rfl
+  | ok r =>
+    cases r with
+    | Err e => exact off e _
+    | Ok p =>
+      simp only [bind_ok, core.result.Result.Insts.CoreOpsTry.branch]
+      cases extensions.Schema.check_extensions { s with extension_package := p } with
+      | fail _ | exhausted => rfl
+      | ok r =>
+        cases r with
+        | Err e => exact off e _
+        | Ok _ => cases extensions.Schema.find_annotators { s with extension_package := p } <;> rfl
+
 /-- Service selection precedes tag resolution even for an invalid family.
 The captured index names the first exact protobuf-symbol match. -/
 def Located (bytes : Slice Std.U8) (service : Str) (tags : extensions.AuthzExtensions) (coreClient : Bool) :
@@ -122,6 +152,8 @@ theorem read_located (bytes service tags advisory coreClient) :
   | some j =>
     have owner : Gives Eq (extensions.Schema.annotation_package {s with core_client := coreClient})
         (Owner s s.extensions.val) := owner_gives (s := s) linked
+    dsimp only
+    rw [configured _ _ fun _ _ => rfl]
     refine prefix_then owner (fun p _ => ?_) (fun _ => rfl)
     exact ⟨_,fun _ => Iff.rfl,fun _ h => by cases h⟩
 

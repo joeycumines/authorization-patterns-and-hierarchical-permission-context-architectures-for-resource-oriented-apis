@@ -12,11 +12,11 @@ namespace AuthzProof.SchemaRules
 open Gives
 
 def CatalogFields (selected : Str) (p : Selection)
-    (own available : Vec Resource) (methods : MethodList) : Ans descriptor.Catalog → Prop :=
+    (own : Vec Resource) (known : KnownTypes) (methods : MethodList) : Ans descriptor.Catalog → Prop :=
   Then (CollectedKeys methods) fun keys =>
-  Then (Checked (FiltersValid available methods keys) .InvalidReference) fun _ =>
-  Then (Referenced own available methods p.logical) fun resources =>
-  Then (Definitions (WriterShape p.schema) available) fun guards =>
+  Then (Checked (FiltersValid known.resources methods keys) .InvalidReference) fun _ =>
+  Then (Referenced own known methods p.logical) fun resources =>
+  Then (Definitions (WriterShape p.schema) known.resources) fun guards =>
   Then (Checked (GuardsAgree guards keys) .ConflictingPermission) fun _ =>
   Ok ⟨selected,p.logical,resources,methods,keys,p.schema⟩
 

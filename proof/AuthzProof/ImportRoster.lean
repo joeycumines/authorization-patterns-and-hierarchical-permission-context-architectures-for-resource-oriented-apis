@@ -9,56 +9,6 @@ open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
 open Gives
 
-theorem Goes.through {α σ β : Type} {step : σ → α → Ans σ → Prop} {stop : σ → Ans β → Prop}
-    {s xs b} (h : Goes step stop s xs (.Ok b)) (P : σ → Prop) (start : P s)
-    (turn : ∀ a ∈ xs, ∀ v w, P v → step v a (.Ok w) → P w) :
-    ∃ v, P v ∧ stop v (.Ok b) := by
-  induction xs generalizing s with
-  | nil => cases h with | nil done => exact ⟨_,start,done⟩
-  | cons a xs ih =>
-    cases h with
-    | on st rest =>
-      exact ih rest (turn a List.mem_cons_self _ _ start st)
-        (fun x hx => turn x (List.mem_cons_of_mem _ hx))
-
-def SoundEntry (e : ImportedEntry) : Prop :=
-  Utf8Valid e.method.bytes.val ∧ (∃ service rpc, CatalogInterpret.SplitWitness e.method service rpc) ∧
-  ∀ option, e.authz = some option → Fit option
-
-theorem entry_sound {s svc opts} (decl : ServiceDeclares s svc (.Ok opts)) :
-    ∀ e ∈ opts.imported.val, SoundEntry e := by
-  obtain ⟨_,_,_,_,h⟩ := decl
-  obtain ⟨option,_,h⟩ := Then.ok h
-  cases option with
-  | none => cases h; simp
-  | some option =>
-    obtain ⟨_,_,h⟩ := Then.ok h
-    obtain ⟨_,_,run⟩ := Then.ok h
-    have inv := Goes.through run (fun v => ∀ e ∈ v.val, SoundEntry e) (by simp)
-      (fun x _ v w prior st => ?_)
-    · obtain ⟨es,ok,stop⟩ := inv
-      obtain ⟨_,_,same⟩ := Then.ok stop
-      cases same
-      exact ok
-    obtain ⟨_,_,st⟩ := Then.ok st
-    obtain ⟨path,read,st⟩ := Then.ok st
-    obtain ⟨payload,ann,st⟩ := Then.ok st
-    rcases st with ⟨_,bad⟩ | ⟨_,⟨_,bad⟩ | ⟨_,st⟩⟩
-    · cases bad
-    · cases bad
-    obtain ⟨⟨svc,rpc⟩,split,⟨_,bad⟩ | ⟨_,_,eq,same⟩⟩ := Then.ok st
-    · cases bad
-    cases same
-    rw [eq]
-    intro e mem
-    rcases List.mem_append.mp mem with old | last
-    · exact prior e old
-    cases List.mem_singleton.mp last
-    refine ⟨Record.StringMeaning.valid read,⟨svc,rpc,split⟩,?_⟩
-    intro r eq
-    change payload = some r at eq
-    exact option_fit (eq ▸ ann)
-
 private theorem merge_sound {es e out} (step : MergeImport es e (.Ok out))
     (prior : ∀ x ∈ es.val, SoundEntry x) (new : SoundEntry e) :
     ∀ x ∈ out.val, SoundEntry x := by
@@ -68,7 +18,7 @@ private theorem merge_sound {es e out} (step : MergeImport es e (.Ok out))
     cases same
     simp only [eq,List.mem_append,List.mem_singleton]
     exact fun x h => h.elim (prior x) (fun same => same.symm ▸ new)
-  · rcases step with ⟨_,same⟩ | ⟨_,bad⟩
+  · obtain ⟨_,_,⟨_,same⟩ | ⟨_,bad⟩⟩ := Then.ok step
     · cases same; exact prior
     · cases bad
 

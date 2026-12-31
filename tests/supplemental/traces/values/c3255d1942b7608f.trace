@@ -1,0 +1,2 @@
+policy::Effect::Debug::fmt Permit [false]
+= (pair (Err unit) ["Permit"])

@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] ["suite.v1.WidgetService/SearchWidgets"] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Server::domain #3
+= "widgets.example"
+server::Server::descriptor_etag #3
+= "\"f9d18ad17810bda0b145dd7a024ee017e60fa77fc50ed8ca92a672ecbb75a2a1\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+server::Server::authorize #3 #4 (Call "suite.v1.WidgetService/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1R\x01x\x92\x01\x00")
+= (Err (new #6 (Status FailedPrecondition "Failed precondition." "FAILED_PRECONDITION" "widgets.example" "" "" [] [])))
+server::Status::Clone::clone #6
+= (new #7 (Status FailedPrecondition "Failed precondition." "FAILED_PRECONDITION" "widgets.example" "" "" [] []))
+server::Status::Debug::fmt #6 []
+= (pair (Ok unit) ["FailedPrecondition"])
+server::Status::Display::fmt #6 []
+= (pair (Ok unit) ["Failed precondition."])

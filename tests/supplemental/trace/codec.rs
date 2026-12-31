@@ -13,14 +13,15 @@ use authz::context::{
     Snapshot, Stamp,
 };
 use authz::descriptor::{
-    AccessClass, AuthzExtensions, Disposition, MethodEffect, PartialSuccess, RegistrationError,
-    Standard, Target,
+    AccessClass, Api, AuthzExtensions, Diagnostic, Disposition, Idempotency, MethodEffect, Module,
+    ModuleRpc, PartialSuccess, Place, RegistrationError, Standard, Target,
 };
 use authz::freshness::{FenceError, ReplicaState, Revision, SnapshotToken, SourceError, Timestamp};
 use authz::policy::{
-    Action, AlertKind, Assignment, Boundary, CapabilityDiff, Ceiling, Decision, EffectChange,
-    ErrorPolicy, Fault, Limit, Membership, Policy, PolicyError, Recipient, ResourceType, Role,
-    RoleChange, ScopedCeiling, Selection, Selector, SelectorIssue, VisibleParent,
+    Action, AlertKind, Assignment, Boundary, CapabilityDiff, Ceiling, Change, Decision,
+    EffectChange, ErrorPolicy, Fault, KeyChange, KeyPart, Limit, Membership, MethodChange,
+    MethodPart, Policy, PolicyError, Recipient, ResourceChange, ResourcePart, ResourceType, Role,
+    RoleChange, ScopedCeiling, Selection, Selector, SelectorIssue, ServiceChange, VisibleParent,
 };
 use authz::request::{Address, EncodedCall, Encoding, GatewayError, GatewayRequest, HttpMethod};
 use authz::server::{
@@ -377,8 +378,17 @@ values! {
         RegistrationError::AmbiguousDeclaration {}, RegistrationError::InvalidMethodShape {},
         RegistrationError::InvalidReference {}, RegistrationError::InvalidExtension {},
         RegistrationError::InvalidWildcard {}, RegistrationError::ConflictingPermission {},
-        RegistrationError::TooManyResources {},
-        RegistrationError::TooManyPatterns {},
+        RegistrationError::TooManyResources {}, RegistrationError::TooManyPatterns {},
+        RegistrationError::ConflictingResource {},
+    }
+    Place { Place { file: a, path: b } }
+    Diagnostic { Diagnostic { error: a, place: b } }
+    Module { Module { apis: a, orphans: b, rpcs: c } }
+    Api { Api { api_service: a, services: b } }
+    ModuleRpc { ModuleRpc { rpc: a, declared: b, idempotency: c, place: d } }
+    Idempotency {
+        Idempotency::Unknown {}, Idempotency::NoSideEffects {}, Idempotency::Idempotent {},
+        Idempotency::Other { 0: a },
     }
 
     Profile { Profile::GrantShaped {}, Profile::ScopedClaims {} }
@@ -436,7 +446,10 @@ values! {
     Retention { Retention::Single {}, Retention::Multi {} }
     Features { Features::Core {}, Features::FieldGuards {} }
 
-    AlertKind { AlertKind::PrivateRule {}, AlertKind::NonUniqueResource {} }
+    AlertKind {
+        AlertKind::PrivateRule {}, AlertKind::NonUniqueResource {},
+        AlertKind::BroaderThanCeiling {},
+    }
     ErrorPolicy { ErrorPolicy::FailClosed {}, ErrorPolicy::SkipErrors {} }
     authz_policy_Effect {
         authz::policy::Effect::Permit {}, authz::policy::Effect::Forbid {},
@@ -473,9 +486,31 @@ values! {
     SelectorIssue {
         SelectorIssue::EmptySelection {}, SelectorIssue::Invalid { index: a, reason: b },
     }
-    RoleChange { RoleChange { role: a, gained: b, lost: c, issues: d } }
+    RoleChange {
+        RoleChange { role: a, gained: b, lost: c, opened: d, closed: e, issues: f },
+    }
     EffectChange { EffectChange { rpc: a, before: b, after: c } }
-    CapabilityDiff { CapabilityDiff { roles: a, effects: b } }
+    CapabilityDiff {
+        CapabilityDiff {
+            service: a, roles: b, effects: c, methods: d, keys: e, resources: f
+        },
+    }
+    ServiceChange { ServiceChange { before: a, after: b } }
+    MethodChange { MethodChange { rpc: a, change: b, parts: c } }
+    KeyChange { KeyChange { key: a, change: b, parts: c } }
+    ResourceChange { ResourceChange { resource_type: a, change: b, parts: c } }
+    Change { Change::Added {}, Change::Removed {}, Change::Edited {} }
+    MethodPart {
+        MethodPart::Disposition {}, MethodPart::Signature {}, MethodPart::Shape {},
+        MethodPart::Permissions {}, MethodPart::Targets {}, MethodPart::Patterns {},
+        MethodPart::Conditions {}, MethodPart::Wildcards {}, MethodPart::ItemFilter {},
+        MethodPart::Batch {}, MethodPart::Guards {},
+    }
+    KeyPart {
+        KeyPart::ResourceType {}, KeyPart::Class {}, KeyPart::ExplicitGrantOnly {},
+        KeyPart::Patterns {},
+    }
+    ResourcePart { ResourcePart::Plural {}, ResourcePart::Patterns {} }
 
     Encoding { Encoding::Protobuf {}, Encoding::ProtoJson {} }
     #[output]

@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "bob" "bob/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "bob" "bob/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #1 #2 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) [] (Dependencies (Revision "a" 1 1) "same")
+= (some "proof/1:0:12:wire.example66:\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"8:v1:a:1:13:bob4:same0:grant")
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #4 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "bob/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::Pin::query_permission_contexts (server::Server::pin #1 #2 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #5 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "bob/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::Server::query_permission_contexts #1 #2 (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #6 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "bob/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::QueryOutput::shared_proof #4 (Dependencies (Revision "a" 1 1) "same")
+= (some (new #7 (SharedProof "proof/1:0:12:wire.example66:\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"8:v1:a:1:13:bob4:same0:grant" (Timestamp 200 0))))
+server::QueryOutput::into_parts #4
+= (pair (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "bob/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])

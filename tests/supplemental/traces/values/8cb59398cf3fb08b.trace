@@ -1,0 +1,2 @@
+server::Code::PartialEq::eq NotFound PermissionDenied
+= false

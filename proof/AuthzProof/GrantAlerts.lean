@@ -75,44 +75,6 @@ theorem report_private (p : Policy) (r : policy.Rule) (before : Alerts)
     obtain ⟨out,run,eq⟩ := ih v (by omega)
     exact ⟨out,(SchemaRules.iterate_step go).trans run,by simp [eq,warn]⟩
 
-abbrev Acc := Alerts × Rules
-abbrev Output := Checked Rules × Alerts
-abbrev Outcome := core.result.Result Acc (Fault × Alerts)
-
-inductive Observed : Output → Outcome → Prop
-  | success {rules notes} : Observed (.Ok rules,notes) (.Ok (notes,rules))
-  | failure {err notes} : Observed (.Err err,notes) (.Err (err,notes))
-
-def Checkpoint (notes : Alerts) (test : Checked α → Prop) (next : α → Outcome → Prop)
-    (out : Outcome) :=
-  ∃ checked, test checked ∧
-    match checked with
-    | .Ok value => next value out
-    | .Err err => out = .Err (err,notes)
-
-theorem checkpoint_ok {notes test} {next : α → Outcome → Prop} {final}
-    (h : Checkpoint notes test next (.Ok final)) :
-    ∃ x, test (.Ok x) ∧ next x (.Ok final) := by
-  obtain ⟨_ | _,checked,h⟩ := h
-  · exact ⟨_,checked,h⟩
-  cases h
-
-theorem checking {x : Result (Checked α)} {test : Checked α → Prop} {notes : Alerts}
-    {next : α → Outcome → Prop} {V : β → Outcome → Prop} {g : Checked α → Result β}
-    (run : Gives Eq x test)
-    (on : ∀ v, test (.Ok v) → Gives V (g (.Ok v)) (next v))
-    (off : ∀ e, ∃ c, g (.Err e) = .ok c ∧ V c (.Err (e,notes))) :
-    Gives V (x >>= g) (Checkpoint notes test next) := by
-  refine SchemaRules.bind_fact run (fun r h => ?_)
-  cases r with
-  | Ok v => exact on v h
-  | Err e =>
-    obtain ⟨_,exec,view⟩ := off e
-    rw [exec];exact ret view
-
-def RecordRule (v : Rules) (r : policy.Rule) (alerts : Alerts) (out : Outcome) :=
-  ∃ w : Rules, w.val = v.val ++ [r] ∧ out = .Ok (alerts,w)
-
 def Stop (err : Fault) (alerts : Alerts) (out : Outcome) := out = .Err (err,alerts)
 
 def SessionGate (c : descriptor.Catalog) (p : Policy) (who : Str) (direct : Bool)
@@ -125,21 +87,10 @@ def SessionGate (c : descriptor.Catalog) (p : Policy) (who : Str) (direct : Bool
 def SessionStep (p : Policy) (c : descriptor.Catalog) (who : Str) (cred : policy.Ceiling) (direct : Bool)
     (state : Acc) (g : policy.Grant) :=
   Checkpoint state.1 (GrantCheck c p g false false) fun _ =>
-  Checkpoint state.1 (Expansion.Meaning p g cred c state.2.len) fun rule out =>
+  Expands p c g cred state fun rule out =>
     ∃ hidden, Marks p c who g true hidden ∧
       let r := {rule with hidden}
       ∃ notes, Report p r state.1 notes ∧ SessionGate c p who direct g state.2 r notes out
-
-theorem recorded {v : Rules} {r : policy.Rule} {alerts : Alerts} {rest : List policy.Grant}
-    {g : Rules → Result (ControlFlow (core.slice.iter.Iter policy.Grant × Acc) Output)}
-    (room : v.val.length + 1 < UScalarTy.Usize.size)
-    (next : ∀ w, g w = .ok (.cont (⟨rest⟩,alerts,w))) :
-    Gives (Turned Observed rest) (alloc.vec.Vec.push v r >>= g) (RecordRule v r alerts) := by
-  let w : Rules := ⟨v.val ++ [r],by simpa using room⟩
-  have push : alloc.vec.Vec.push v r = .ok w := alloc.vec.Vec.push_eq_ok_iff.mpr rfl
-  refine ⟨_,_,by rw [push];exact next w,Turned.on,fun o => ⟨?_,fun e => ⟨w,rfl,e⟩⟩⟩
-  rintro ⟨t,eq,same⟩
-  rw [show t = w from Slice.val_inj eq] at same;exact same
 
 #print axioms report_private
 end AuthzProof.Grants

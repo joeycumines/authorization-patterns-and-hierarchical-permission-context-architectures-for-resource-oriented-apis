@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic ConflictingPlural (Place "a" []))
+= (Diagnostic ConflictingPlural (Place "a" []))

@@ -1,2 +1,0 @@
-context::ContextError::Display::fmt Disabled [false true true]
-= (pair (Err unit) ["permission contexts are disabled"])

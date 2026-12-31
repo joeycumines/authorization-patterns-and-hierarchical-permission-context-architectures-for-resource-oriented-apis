@@ -1,0 +1,54 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) (Indexed ScopedClaims (some 0))
+= (Ok #2)
+server::Server::register #2 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none) [] (Dependencies (Revision "a" 1 1) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= (some "proof/1:0:15:widgets.example66:\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"8:v1:a:1:15:alice54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))19:companies/A/teams/Bscoped")
+server::Pin::query_with_aliases (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #6 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.get" "widgets.list" "widgets.search" "widgets.setOwner" "widgets.update"])] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [(Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Deny [])] false)] 0) [])))
+server::Pin::query_permission_contexts (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #7 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.get" "widgets.list" "widgets.search" "widgets.setOwner" "widgets.update"])] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [(Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Deny [])] false)] 0) [])))
+server::Server::query_permission_contexts #3 #4 (Query "widgets.example" [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #8 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.get" "widgets.list" "widgets.search" "widgets.setOwner" "widgets.update"])] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [(Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Deny [])] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::QueryOutput::shared_proof #6 (Dependencies (Revision "a" 1 1) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= (some (new #9 (SharedProof "proof/1:0:15:widgets.example66:\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"8:v1:a:1:15:alice54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))19:companies/A/teams/Bscoped" (Timestamp 200 0))))
+server::QueryOutput::into_parts #6
+= (pair (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.get" "widgets.list" "widgets.search" "widgets.setOwner" "widgets.update"])] [(Context (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"])] [(Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Deny [])] false)] 0) [])
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #10)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #11)
+server::Server::replace_policy !3 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A" ["companies" "A"]) (Roles ["viewer"]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Roles ["viewer"])))] [] [] [] [] [])
+= (Ok 1)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_key (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) [] (Dependencies (Revision "a" 1 2) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= (some "proof/1:1:15:widgets.example66:\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"8:v1:a:1:25:alice54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))0:scoped")
+server::Pin::query_with_aliases (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:2") (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #12 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["service.exportAuditLog" "teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.setOwner" "widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Deny [])] true)] 0) [])))
+server::Pin::query_permission_contexts (server::Server::pin #3 #4 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:2") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #13 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["service.exportAuditLog" "teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.setOwner" "widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Deny [])] true)] 0) [])))
+server::Server::query_permission_contexts #3 #4 (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current "v1:a:1:2") (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #14 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["service.exportAuditLog" "teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.setOwner" "widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Deny [])] true)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current "v1:a:1:2") (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::restamp (server::Server::pin #3 #4 "r1") #9 (Query "widgets.example" [(Name "" [])] ScopedClaims none) [] (Snapshot (freshness::Source::current "v1:a:1:2") (Timestamp 200 0) (Timestamp 300 0)) (Dependencies (Revision "a" 1 2) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))") (Timestamp 50 0)
+= (Ok none)
+server::QueryOutput::shared_proof #12 (Dependencies (Revision "a" 1 2) "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))")
+= none
+server::QueryOutput::into_parts #12
+= (pair (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) ScopedClaims [(KeySet 1 ["service.exportAuditLog" "teams.inspectAccessPolicy" "widgets.create" "widgets.delete" "widgets.expunge" "widgets.setOwner" "widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Deny [])] true)] 0) [])

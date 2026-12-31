@@ -376,10 +376,11 @@ theorem referenced_known {available reserved own} {names : List Str} {out} (h : 
     · cases e; exact ⟨fun _ m => m, .inl yes⟩
     · cases h
     have type : r.resource_type = x := found.1
-    rcases h with ⟨⟨y, my, same⟩, e⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, h⟩⟩
+    rcases h with ⟨_, bad⟩ | ⟨_, ⟨⟨y, my, same⟩, e⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, h⟩⟩⟩
+    · cases bad
     · cases e; exact ⟨fun _ m => m, .inr ⟨y, my, same.trans type⟩⟩
     · cases bad
-    · obtain ⟨_, _, _, eq, e⟩ := Then.ok h
+    · obtain ⟨_, _, _, eq, e⟩ := h.ok
       cases e
       rw [show R v w = ∀ y ∈ v.val, y ∈ w.val from rfl, eq]
       exact ⟨fun _ => List.mem_append_left _, .inr ⟨r, List.mem_append_right _ List.mem_cons_self, type⟩⟩
@@ -391,12 +392,12 @@ theorem referenced_known {available reserved own} {names : List Str} {out} (h : 
 theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning MethodReaders bytes service tags advisory lite (.Ok c)) :
     ∀ d ∈ c.methods.val, Creates d ∧ ∀ a, d.address = some a → a.operation = .Create ∨ a.operation = .BatchCreate →
       ∃ r ∈ c.resources.val, r.resource_type = a.resource_type := by
-  obtain ⟨⟨p, own, available, methods⟩, interpret, final⟩ := Then.ok h
+  obtain ⟨⟨p, own, known, methods⟩, interpret, final⟩ := Then.ok h
   obtain ⟨⟨_, ms, _, _⟩, guarded, interpret⟩ := Then.ok interpret
   obtain ⟨_, roster, eq⟩ := Then.ok interpret
   cases eq
   obtain ⟨_, loc, members, combined, _⟩ := unpack_guarded guarded
-  obtain ⟨_, _, entries, localRead, resolved⟩ := unpack_roster roster
+  obtain ⟨_, _, entries, localRead, resolved, _⟩ := roster_source roster
   obtain ⟨_, _, final⟩ := Then.ok final
   obtain ⟨_, ⟨_, _⟩ | ⟨_, bad⟩, final⟩ := Then.ok final
   case inr => cases bad
@@ -406,7 +407,7 @@ theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning
   case inr => cases bad
   cases eq
   have types : ∀ r ∈ own.val, ResourceType r.resource_type := combined_resources_all declared_type (member_sources loc members) combined
-  have all : ∀ d ∈ methods.val, Creates d := all_methods (fun _ _ _ => .bare rfl) localRead resolved
+  have all : ∀ d ∈ methods.val, Creates d := all_methods (fun _ _ _ _ _ _ _ => .bare rfl) localRead resolved
     (fun _ _ _ _ _ _ loc _ _ _ read => by
       obtain ⟨_, _, _, _, _, _, read⟩ := read
       obtain ⟨opt, _, read⟩ := Then.ok read

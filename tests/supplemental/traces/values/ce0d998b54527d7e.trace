@@ -1,0 +1,2 @@
+client::Rejection::Debug::fmt Malformed [false]
+= (pair (Err unit) ["Malformed"])

@@ -1,7 +1,7 @@
 //! Generators of traces. A world runs live against the crate, so a later
 //! call can use what an earlier one returned.
 
-mod api;
+pub mod api;
 mod authoring;
 mod catalog;
 mod client;

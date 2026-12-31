@@ -1,0 +1,2 @@
+request::gateway::GatewayError::Display::fmt InvalidQuery []
+= (pair (Ok unit) ["malformed HTTP query"])

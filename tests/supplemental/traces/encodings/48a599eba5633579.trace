@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Operation "browseCatalog"))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] []) Direct
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Server::descriptor_etag #3
+= "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "shop.v1.Shop/BrowseCatalog" Protobuf "")
+= (Err (new #6 (Status PermissionDenied "Permission 'service.browseCatalog' denied (or the resource might not exist)." "PERMISSION_DENIED" "shop.example" "service.browseCatalog" "" [] [])))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "shop.v1.Shop/BrowseCatalog" ProtoJson "{}")
+= (Err (new #7 (Status PermissionDenied "Permission 'service.browseCatalog' denied (or the resource might not exist)." "PERMISSION_DENIED" "shop.example" "service.browseCatalog" "" [] [])))

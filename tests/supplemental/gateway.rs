@@ -121,7 +121,6 @@ fn an_issued_etag_is_one_header_value() {
     let catalog = Catalog::interpret(bytes, "partials.v1.WidgetService").unwrap();
     let rpc = "partials.v1.WidgetService/BatchDeleteWidgets";
     let etag = authz::server::descriptor_etag(&catalog);
-    assert!(etag.contains("%2c"), "this catalog has text with a comma");
     let gateway = Gateway::new(&catalog, rpc, Post, "/v1/widgets:batchDelete", Some("*")).unwrap();
     let headers = gateway_pairs(&[("descriptor-etag", &etag)]);
     let request = gateway

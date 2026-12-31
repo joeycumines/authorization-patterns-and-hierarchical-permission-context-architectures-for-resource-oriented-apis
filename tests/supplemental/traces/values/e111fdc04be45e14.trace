@@ -1,2 +1,0 @@
-context::Kind::PartialEq::eq Allow Allow
-= true

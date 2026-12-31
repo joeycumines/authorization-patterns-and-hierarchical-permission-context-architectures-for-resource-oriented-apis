@@ -834,6 +834,55 @@ fn imported_resource_plurals_must_be_unique_when_referenced() {
     );
 }
 
+/// Proto2 differs from an edition only in what editions do not have either, or
+/// what this library reads in neither.
+#[test]
+fn proto2_files_are_read_unless_they_need_a_required_field_a_group_or_a_default() {
+    let proto2 = |field: Vec<u8>| {
+        let request = message_def("GetWidgetRequest", &[name_request_field(), field], &[]);
+        let rpc = rpc_def(
+            "GetWidget",
+            ".etag.v1.GetWidgetRequest",
+            ".etag.v1.Widget",
+            &[rec(4, &method_options(standard(&[])))],
+            &[],
+        );
+        let options = rec(3, &service_options(DOMAIN, true));
+        let mut files = base_files();
+        files.push(msg(&[
+            str_field(1, "api.proto"),
+            str_field(2, "etag.v1"),
+            str_field(3, "authz/v1/annotations.proto"),
+            str_field(3, "google/api/resource.proto"),
+            rec(4, &widget_message()),
+            rec(4, &request),
+            rec(6, &service_def("WidgetService", &[options], &[rpc])),
+            str_field(12, "proto2"),
+        ]));
+        interpret(&file_set(&files))
+    };
+    let catalog = proto2(field_def("note", 2, 9, &[])).unwrap();
+    assert_eq!(catalog.methods().len(), 1);
+    for (what, field) in [
+        ("a required field", field_def("note", 2, 9, &[num(4, 2)])),
+        (
+            "a group",
+            field_def("note", 2, 10, &[str_field(6, ".etag.v1.Widget")]),
+        ),
+        (
+            "a default",
+            field_def("note", 2, 9, &[str_field(7, "none")]),
+        ),
+    ] {
+        let refused = proto2(field).err();
+        assert_eq!(
+            refused,
+            Some(RegistrationError::UnsupportedProto2),
+            "{what}"
+        );
+    }
+}
+
 #[test]
 fn malformed_and_unsupported_descriptor_frames_are_refused() {
     assert_eq!(
@@ -850,39 +899,6 @@ fn malformed_and_unsupported_descriptor_frames_are_refused() {
     );
     let base = base_api();
     assert!(Catalog::interpret(&base[..base.len() - 1], "etag.v1.WidgetService").is_err());
-
-    let proto2 = {
-        let mut files = base_files();
-        let widget = widget_message();
-        let request = message_def("GetWidgetRequest", &[name_request_field()], &[]);
-        let service = service_def(
-            "WidgetService",
-            &[rec(3, &service_options(DOMAIN, true))],
-            &[rpc_def(
-                "GetWidget",
-                ".etag.v1.GetWidgetRequest",
-                ".etag.v1.Widget",
-                &[rec(4, &method_options(standard(&[])))],
-                &[],
-            )],
-        );
-        let file = msg(&[
-            str_field(1, "api.proto"),
-            str_field(2, "etag.v1"),
-            str_field(3, "authz/v1/annotations.proto"),
-            str_field(3, "google/api/resource.proto"),
-            rec(4, &widget),
-            rec(4, &request),
-            rec(6, &service),
-            str_field(12, "proto2"),
-        ]);
-        files.push(file);
-        file_set(&files)
-    };
-    assert_eq!(
-        interpret(&proto2).err(),
-        Some(RegistrationError::UnsupportedProto2)
-    );
 
     let bad_edition = {
         let mut files = base_files();

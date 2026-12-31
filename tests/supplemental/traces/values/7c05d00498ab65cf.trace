@@ -1,0 +1,4 @@
+policy::evolution::KeyPart::Debug::fmt Patterns [false]
+= (pair (Err unit) ["Patterns"])
+freshness::ReplicaState::PartialEq::eq Retired Active
+= false

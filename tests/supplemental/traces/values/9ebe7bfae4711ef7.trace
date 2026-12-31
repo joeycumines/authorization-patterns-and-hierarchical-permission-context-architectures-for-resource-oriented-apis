@@ -1,0 +1,2 @@
+descriptor::register::module::ModuleRpc::Clone::clone (ModuleRpc "a" true Unknown (Place "a" []))
+= (ModuleRpc "a" true Unknown (Place "a" []))

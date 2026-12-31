@@ -15,6 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub mod cache;
+mod digest;
 mod etag;
 pub use etag::descriptor_etag;
 
@@ -97,6 +98,7 @@ impl Handlers {
 
 pub struct Server {
     descriptor_etag: String,
+    domain: String,
     store: crate::store::Store,
     handlers: Handlers,
     errors: ErrorPolicy,
@@ -363,7 +365,7 @@ impl Status {
         }
     }
 
-    /// Logical API name for `google.rpc.ErrorInfo.domain`.
+    /// The value of `google.rpc.ErrorInfo.domain`. See [`Server::domain`].
     pub fn domain(&self) -> &str {
         &self.domain
     }
@@ -376,8 +378,9 @@ impl Status {
         }
     }
 
-    /// Supplied name or prefix. Send the empty value too, so metadata keys
-    /// stay stable across root and resource denials.
+    /// Supplied name or prefix, as it is in the message: escaped, and at most
+    /// 1,024 bytes. Send the empty value too, so metadata keys stay stable
+    /// across root and resource denials.
     pub fn resource(&self) -> &str {
         match self.refusal() {
             Refusal::Denied { resource, .. } => resource,
@@ -471,12 +474,17 @@ impl Status {
     }
 
     fn denied_diagnostic(domain: &str, key: &str, resource: &str) -> Self {
-        let mut message = String::from("Permission '");
-        message.push_str(key);
+        let mut message = String::from("Permission ");
+        if !key.is_empty() {
+            message.push_str("'");
+            message.push_str(key);
+            message.push_str("' ");
+        }
+        message.push_str("denied ");
         if resource.is_empty() {
-            message.push_str("' denied (or the resource might not exist).");
+            message.push_str("(or the resource might not exist).");
         } else {
-            message.push_str("' denied on resource '");
+            message.push_str("on resource '");
             message.push_str(resource);
             message.push_str("' (or it might not exist).");
         }
@@ -1073,6 +1081,13 @@ fn wildcard_get(method: &Method) -> bool {
     false
 }
 
+fn usual_domain(catalog: &Catalog) -> String {
+    match &catalog.service {
+        Some(name) => name.clone(),
+        None => String::new(),
+    }
+}
+
 impl Server {
     /// One current policy, direct additive projection, no custom handlers.
     pub fn new(catalog: Catalog, policy: Policy) -> Result<Self, PolicyError> {
@@ -1088,6 +1103,7 @@ impl Server {
     ) -> Result<Self, PolicyError> {
         let server = Self {
             descriptor_etag: descriptor_etag(store.catalog()),
+            domain: usual_domain(store.catalog()),
             store,
             handlers,
             errors,
@@ -1188,11 +1204,18 @@ impl Server {
         }
     }
 
-    fn domain(&self) -> &str {
-        match self.store.catalog.api_service() {
-            Some(name) => name,
-            None => "",
-        }
+    /// Report errors under this domain. AIP-193 asks for one that is globally
+    /// unique. The default is the API service name, which a service of nothing
+    /// but handler policies does not need to have.
+    #[must_use]
+    pub fn with_error_domain(mut self, domain: &str) -> Self {
+        self.domain = String::from(domain);
+        self
+    }
+
+    /// The `google.rpc.ErrorInfo.domain` of every status of this server.
+    pub fn domain(&self) -> &str {
+        &self.domain
     }
 
     /// Compile effective grants once for enforcement, named policies and

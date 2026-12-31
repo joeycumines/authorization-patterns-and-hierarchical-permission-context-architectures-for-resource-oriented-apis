@@ -46,11 +46,10 @@ def Answer (pin : server.Pin) (key : Str) (target : Option name.Name) (o : Point
           (AtName pin k.permission.key n) (Unbound pin k.permission.key) o
 
 theorem refusal (pin : server.Pin) (k word : Str)
-    (key : k.bytes.val.length ≤ Storage.userEnd)
-    (size : word.bytes.val.length ≤ Storage.userEnd) (text : Utf8Valid word.bytes.val) :
+    (key : k.bytes.val.length ≤ Storage.userEnd) (text : Utf8Valid word.bytes.val) :
     Gives Eq (Pin.refusal pin k word) (Refusal pin k word) := by
   unfold Pin.refusal Refusal
-  refine known (server_domain _) (SchemaRules.bind_fact (Denial.denied _ _ _ text key size)
+  refine known (server_domain _) (SchemaRules.bind_fact (Denial.denied _ _ _ text key)
     (fun _ _ => ?_))
   exact known (Handler.alerts_clone _) (ret rfl)
 
@@ -96,17 +95,17 @@ theorem check (pin : server.Pin) (key : Str) (target : Option name.Name)
         let e ← Pin.refusal pin s (Str.ofBytes [])
         pure (Point.Denied e)) (Unbound pin k.permission.key) := by
       unfold Unbound
-      exact known rfl (SchemaRules.bind_fact (refusal pin _ _ size (by decide) .nil)
+      exact known rfl (SchemaRules.bind_fact (refusal pin _ _ size .nil)
         (fun _ _ => ret rfl))
     cases target with
     | none => exact unbound
     | some n =>
-      obtain ⟨limit,valid,_⟩ := NameBytes.limits (canonical n rfl)
+      obtain ⟨_,valid,_⟩ := NameBytes.limits (canonical n rfl)
       obtain ⟨inside,test,domain⟩ := in_domain k.patterns n
       refine known test (pick_iff domain (fun _ => ?_) (fun _ => unbound))
       unfold AtName
       refine known rfl (known (NameBytes.views n).1 (SchemaRules.bind_fact
-        (refusal pin _ _ size (Nat.le_trans limit (by decide)) valid) (fun s _ => ?_)))
+        (refusal pin _ _ size valid) (fun s _ => ?_)))
       obtain ⟨v,run,deny,allow,_⟩ := Decision.screening pin.authority.rules k.permission.key n pin.server.errors
       refine known run ?_
       cases v with

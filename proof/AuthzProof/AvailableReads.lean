@@ -1,143 +1,103 @@
 module
-public import AuthzProof.CombineReads
+public import AuthzProof.ImportedTypes
 
+/-! §4.2. Every resource that a requirement can name: the API's own, then those on messages, then those that files define. -/
 @[expose] public section
 open Aeneas.Bounded authz
 open core.slice.iter (Iter)
 namespace AuthzProof.SchemaRules
 open Gives DescriptorSize
 
-theorem has_type (rs : Vec Resource) (t : Str) :
-    ∃ b, descriptor.register.has_resource_type rs t = .ok b ∧
-      (b = true ↔ ∃ r ∈ rs.val, r.resource_type = t) := by
-  refine Scan.any (descriptor.register.has_resource_type_loop.body t)
-    (fun r => r.resource_type = t) rfl (fun r _ => ?_) rs.val
-  by_cases h : r.resource_type = t
-  · exact .inl ⟨h, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, textEquality _ _, ite_eq_left (decide_eq_true h)⟩⟩⟩
-  · exact .inr ⟨h, on_ok.mpr ⟨_, rfl, on_ok.mpr ⟨_, textEquality _ _, ite_eq_right (mt of_decide_eq_true h)⟩⟩⟩
+/-- A resource that can be read defines its type. If it cannot be read, no other definition of that type agrees with it. -/
+def Offer (message : Str) (a : KnownTypes) (v : Record) (o : Ans KnownTypes) : Prop :=
+  ∃ d, ResourceDecl message v false d ∧ match d with
+    | .Ok r => ∃ w, DefinedAs a r w ∧ Ok w o
+    | .Err _ => ∃ name, Record.StringMeaning v (tag 1) name ∧ match name with
+      | .Ok t => ∃ w, DisputedAs a t w ∧ Ok w o
+      | .Err _ => Ok a o
 
-theorem offer_length {t rs v w} (h : Offer t rs v (.Ok w)) :
-    w.val.length ≤ rs.val.length + 1 := by
-  obtain ⟨a, _, h⟩ := h
-  cases a with
-  | Err => cases h; omega
-  | Ok =>
-    rcases h with ⟨_, e⟩ | ⟨_, _, eq, e⟩
-    · cases e; omega
-    · cases e; simp [eq]
+def MessageResource (s : Schema) (a : KnownTypes) (m : Message) : Ans KnownTypes → Prop :=
+  Within s m.file fun f => Then (ResourceOption s m f) fun
+    | none => Ok a
+    | some v => Offer m.name a v
 
-/-- Optional declarations can fail to parse without invalidating the API.
-Both message options and file definitions keep the first readable type. -/
-theorem offer_turn {α γ : Type} {V : γ → Ans (Vec Resource) → Prop} {xs : List α}
-    (t : Str) (rs : Vec Resource) {v : Record} (fit : Fit v)
-    (room : rs.val.length + 1 < UScalarTy.Usize.size) :
-    Gives (Turned V xs) (do
-      let r ← descriptor.geometry.Resource.read_optional t v false
-      match r with
-      | .Ok resource =>
-        let b ← descriptor.register.has_resource_type rs resource.resource_type
-        if b then .ok (.cont (⟨xs⟩, rs))
-        else
-          let w ← alloc.vec.Vec.push rs resource
-          .ok (.cont (⟨xs⟩, w))
-      | .Err _ => .ok (.cont (⟨xs⟩, rs))) (Offer t rs v) := by
-  obtain ⟨a, _, run, rfl, uniq⟩ := resource_gives t fit false
-  unfold Offer
-  conv => arg 3; ext; simp only [uniq, exists_eq_left]
-  rw [run, bind_ok]
-  cases a with
-  | Err => exact ret .on
-  | Ok r =>
-    exact pick_test (has_type rs r.resource_type) (fun _ => ret .on)
-      (fun _ => push_gives room fun _ _ => ret .on)
+/-- The resources a file defines by option, if it can see the extension. -/
+def FileDefinitions (s : Schema) (f : descriptor.schema.File) : Ans (Vec Record) → Prop :=
+  Pick (Described s (tag 1053) pb%"google.protobuf.FileOptions" pb%"google.api.ResourceDescriptor" true f) (Kids f.options (tag 1053)) (Ok (alloc.vec.Vec.new _))
 
-theorem message_length {s rs m w} (h : MessageResource s rs m (.Ok w)) :
-    w.val.length ≤ rs.val.length + 1 := by
+def FileResource (s : Schema) (a : KnownTypes) (f : descriptor.schema.File) : Ans KnownTypes → Prop :=
+  Then (FileDefinitions s f) fun defs => Goes (Offer (Str.ofBytes [])) Ok a defs.val
+
+def OwnTypes (own : Vec Resource) : KnownTypes := ⟨own, Slice.len own, alloc.vec.Vec.new _⟩
+
+def Gathers (s : Schema) (own : Vec Resource) : Ans KnownTypes → Prop :=
+  Then (Goes (MessageResource s) Ok (OwnTypes own) s.messages.val) fun a => Goes (FileResource s) Ok a s.files.val
+
+/-! ## Sizes -/
+
+structure Grown (a : KnownTypes) (k : Nat) (w : KnownTypes) : Prop where
+  own : w.local = a.local
+  kept : a.resources.val.length ≤ w.resources.val.length
+  resources : w.resources.val.length ≤ a.resources.val.length + k
+  disputed : w.disputed.val.length ≤ a.disputed.val.length + k
+
+/-- `k` more definitions can be added, and the API's own types are all there. -/
+structure Roomy (a : KnownTypes) (k : Nat) : Prop where
+  own : a.local.val ≤ a.resources.val.length
+  resources : a.resources.val.length + k < UScalarTy.Usize.size
+  disputed : a.disputed.val.length + k < UScalarTy.Usize.size
+
+theorem Grown.refl {a k} : Grown a k a := ⟨rfl, Nat.le_refl _, Nat.le_add_right _ _, Nat.le_add_right _ _⟩
+
+theorem Roomy.less {a k n} (h : Roomy a n) (le : k ≤ n) : Roomy a k :=
+  ⟨h.own, Nat.lt_of_le_of_lt (Nat.add_le_add_left le _) h.resources, Nat.lt_of_le_of_lt (Nat.add_le_add_left le _) h.disputed⟩
+
+theorem Roomy.after {a w k n} (h : Roomy a (k + n)) (g : Grown a k w) : Roomy w n := by
+  obtain ⟨l, h, h'⟩ := h; obtain ⟨e, k, g, g'⟩ := g
+  exact ⟨by rw [e]; omega, by omega, by omega⟩
+
+theorem DefinedAs.grown {a r w} (h : DefinedAs a r w) : Grown a 1 w := by
+  obtain ⟨_ | f, _, h⟩ := h
+  · obtain ⟨l, d, q⟩ := h; exact ⟨l, by rw [q]; simp, by rw [q]; simp, by rw [d]; omega⟩
+  · refine ⟨h.own, ?_, ?_, ?_⟩
+    · rw [h.resources, List.length_append, List.length_map]; omega
+    · rw [h.resources, List.length_append, List.length_map]; split <;> simp
+    · rw [h.disputed]; split <;> simp
+
+theorem DisputedAs.grown {a t w} (h : DisputedAs a t w) : Grown a 1 w := by
+  refine ⟨h.own, by rw [h.resources]; exact Nat.le_refl _, by rw [h.resources]; omega, ?_⟩
+  rw [h.disputed]; split <;> simp
+
+theorem offer_grown {t a v w} (h : Offer t a v (.Ok w)) : Grown a 1 w := by
+  obtain ⟨_ | _, _, h⟩ := h
+  · obtain ⟨_, h, same⟩ := h; cases same; exact h.grown
+  · obtain ⟨_ | _, _, h⟩ := h
+    · obtain ⟨_, h, same⟩ := h; cases same; exact h.grown
+    · cases h; exact .refl
+
+theorem message_grown {s a m w} (h : MessageResource s a m (.Ok w)) : Grown a 1 w := by
   obtain ⟨_, _, h⟩ := h
-  obtain ⟨v, _, h⟩ := Then.ok h
-  cases v with
-  | none => cases h; omega
-  | some => exact offer_length h
+  obtain ⟨_ | v, _, h⟩ := Then.ok h
+  · cases h; exact .refl
+  · exact offer_grown h
 
-theorem messages_give {s : Schema} (linked : Ready s) (own : Vec Resource)
-    (room : own.val.length + s.messages.val.length < UScalarTy.Usize.size) :
-    Gives Settled (descriptor.register.Schema.add_message_resources s own)
-      (Goes (MessageResource s) Ok own s.messages.val) := by
-  refine known rfl (each (body := fun x => descriptor.register.Schema.add_message_resources_loop.body s.annotators x.1 x.2)
-    (fun xs rs => (∀ m ∈ xs, m.file.val < s.files.val.length) ∧
-      rs.val.length + xs.length < UScalarTy.Usize.size)
-    (fun _ _ => known rfl (ret (.done .ok))) (fun m ms rs inv => ⟨?_, ?_⟩)
-    s.messages.val _ ⟨linked.message_file, room⟩)
-  · have placed := inv.1 m (by simp)
-    have here := List.getElem?_eq_getElem placed
-    refine within_gives here ?_
-    unfold ResourceOption
-    refine known rfl (tries (annotation_gives here _ _ linked.resource) (fun v hv => ?_) (fun _ => ⟨_, rfl, .err .err⟩))
-    cases v with
-    | none => exact ret .on
-    | some => exact offer_turn m.name rs (annotation_fit hv) (by have := inv.2; simp only [List.length_cons] at this; omega)
-  · intro w st
-    have := message_length st
-    simp only [List.length_cons] at inv
-    exact ⟨fun a ha => inv.1 a (by simp [ha]), by omega⟩
+theorem goes_grown {α : Type} {step : KnownTypes → α → Ans KnownTypes → Prop} (k : Nat) {a : KnownTypes} {xs : List α} {w}
+    (one : ∀ x ∈ xs, ∀ a w, step a x (.Ok w) → Grown a k w) (h : Goes step Ok a xs (.Ok w)) : Grown a (xs.length * k) w := by
+  induction xs generalizing a with
+  | nil => cases h with | nil h => cases h; exact .refl
+  | cons x xs ih =>
+    cases h with
+    | on st tail =>
+      obtain ⟨l, u, g, g'⟩ := one x List.mem_cons_self _ _ st
+      obtain ⟨l', u', t, t'⟩ := ih (fun x m => one x (List.mem_cons_of_mem _ m)) tail
+      rw [List.length_cons, Nat.succ_mul]
+      exact ⟨l'.trans l, by omega, by omega, by omega⟩
 
-theorem definitions_give {s : Schema} {f : descriptor.schema.File} (linked : Ready s) {i : Std.Usize} (here : s.files.val[i.val]? = some f) :
-    Gives Eq (descriptor.register.Schema.file_resource_definitions s i) (FileDefinitions s f) := by
-  obtain ⟨len, marks⟩ := linked.definitions
-  have lt : i.val < s.annotators.definitions.val.length := len ▸ (List.getElem?_eq_some_iff.mp here).1
-  refine known (ShapeBound.index_eq _ _ lt) (pick_iff ?_ (fun _ => known (index_known here) (kids_gives _ _)) fun _ => is_ok rfl)
-  exact Iff.trans (by simp [Flagged, List.getElem?_eq_getElem lt]) (marks _ f here)
+theorem messages_grown {s a ms w} (h : Goes (MessageResource s) Ok a ms (.Ok w)) : Grown a ms.length w := by
+  simpa using goes_grown 1 (fun _ _ _ _ => message_grown) h
 
-
-theorem offer_ok {t rs v o} (h : Offer t rs v o) :
-    ∃ s, o = .Ok s ∧ (s = rs ∨ ∃ r, s.val = rs.val ++ [r]) := by
-  obtain ⟨a, _, h⟩ := h
-  cases a with
-  | Err =>
-    refine ⟨_, h, .inl rfl⟩
-  | Ok r =>
-    rcases h with ⟨_, h⟩ | ⟨_, rest⟩
-    · exact ⟨_, h, .inl rfl⟩
-    · rcases rest with ⟨w, rest⟩
-      rcases rest with ⟨hw, h⟩
-      exact ⟨w, h, .inr ⟨r, hw⟩⟩
-
-theorem goes_ok {step : σ → α → Ans σ → Prop} {s xs o}
-    (st : ∀ s x o, step s x o → ∃ s', o = .Ok s')
-    (h : Goes step Ok s xs o) : ∃ t, o = .Ok t := by
-  induction h with
-  | nil h => exact ⟨_, h⟩
-  | err h => obtain ⟨_, e⟩ := st _ _ _ h; cases e
-  | on _ _ ih => exact ih
-
-theorem offers_give (empty : Str) (rs : Vec Resource) (xs : List Record)
-    (fit : ∀ x ∈ xs, Fit x) (room : rs.val.length + xs.length < UScalarTy.Usize.size) :
-    Gives (fun c r => r = .Ok c)
-      (iterate (fun x : Iter Record × Vec Resource =>
-        descriptor.register.Schema.add_file_resources_at_loop.body empty x.1 x.2)
-        (xs.length + 1) (⟨xs⟩, rs)) (Goes (Offer empty) Ok rs xs) := by
-  refine each (body := fun x => descriptor.register.Schema.add_file_resources_at_loop.body empty x.1 x.2)
-    (fun xs rs => (∀ x ∈ xs, Fit x) ∧ rs.val.length + xs.length < UScalarTy.Usize.size)
-    (fun _ _ => known rfl (ret (.done rfl))) (fun x xs rs inv => ⟨?_, ?_⟩) xs rs ⟨fit, room⟩
-  · exact known rfl (offer_turn empty rs (inv.1 x (by simp)) (by simp only [List.length_cons] at inv; omega))
-  · intro s' st
-    have len : s'.val.length ≤ rs.val.length + 1 := by
-      obtain ⟨w, e, h⟩ := offer_ok st
-      cases e
-      rcases h with rfl | ⟨r, hw⟩
-      · omega
-      · rw [hw]; simp
-    constructor
-    · intro y hy; exact inv.1 y (by simp [hy])
-    · simp only [List.length_cons] at inv; omega
-
-theorem then_of_unique {P : Ans α → Prop} {Q : α → Ans β → Prop} {a} (h : ∀ r, P r ↔ r = .Ok a) :
-    Then P Q = Q a := by
-  funext o; apply propext; constructor
-  · rintro (⟨a', p, q⟩ | ⟨e, p, h'⟩)
-    · cases (h _).mp p; exact q
-    · cases (h _).mp p
-  · intro q; exact .inl ⟨a, (h _).mpr rfl, q⟩
+theorem offers_grown {t a xs w} (h : Goes (Offer t) Ok a xs (.Ok w)) : Grown a xs.length w := by
+  simpa using goes_grown 1 (fun _ _ _ _ => offer_grown) h
 
 theorem definitions_fit {s : Schema} {f : descriptor.schema.File} {defs}
     (sound : Sound f) (h : FileDefinitions s f (.Ok defs)) : ∀ d ∈ defs.val, Fit d := by
@@ -153,223 +113,21 @@ theorem definitions_count {s : Schema} {f : descriptor.schema.File} {defs}
   · exact Nat.le_trans (kids_count h) (Nat.le_trans (SchemaTotalBound.allCostAt_le_allCost _ _) sound.2.2.1)
   · cases h; simp [alloc.vec.Vec.new]
 
-theorem file_resources_at_gives {s : Schema} (linked : Ready s) {i : Std.Usize}
-    {f : descriptor.schema.File} (here : s.files.val[i.val]? = some f) (available : Vec Resource)
-    (room : available.val.length + 16777216 < UScalarTy.Usize.size) :
-    Gives Settled (descriptor.register.Schema.add_file_resources_at s i available)
-      (FileResource s available f) := by
-  unfold descriptor.register.Schema.add_file_resources_at FileResource
-  obtain ⟨defs, run⟩ := Gives.total (definitions_give linked here)
-  have spec : ∀ r, descriptor.register.Schema.file_resource_definitions s i = .ok r ↔
-      FileDefinitions s f r := (definitions_give linked here).iff
-  have hf := List.mem_of_getElem? here
-  rw [run]
-  cases defs with
-  | Ok records =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-    have unique : ∀ r, FileDefinitions s f r ↔ r = .Ok records := by
-      intro r
-      rw [← spec r, run]
-      exact ⟨fun h => (Result.ok.inj h).symm, fun h => by rw [h]⟩
-    have declared : FileDefinitions s f (.Ok records) := (unique _).mpr rfl
-    rw [then_of_unique unique]
-    refine known (show alloc.string.String.new = .ok (Str.ofBytes []) from rfl) (known rfl ?_)
-    obtain ⟨c, b, e, v, q⟩ := offers_give (Str.ofBytes []) available records.val
-      (definitions_fit (linked.sound f hf) declared)
-      (by
-        have := definitions_count (linked.sound f hf) declared
-        omega)
-    refine known e ?_
-    cases v
-    exact ⟨(.Ok (), c), .Ok c, rfl, .ok, q⟩
-  | Err e =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-    have one : ∀ r, FileDefinitions s f r ↔ r = .Err e := by
-      intro r
-      rw [← spec r, run]
-      exact ⟨fun h => (Result.ok.inj h).symm, fun h => by rw [h]⟩
-    rw [show Then (FileDefinitions s f) (fun d => Goes (Offer (Str.ofBytes [])) Ok available d.val) =
-        fun o => o = .Err e from ?_]
-    · exact ret (Settled.err (s := available))
-    · funext o; apply propext; constructor
-      · rintro (⟨a, p, q⟩ | ⟨e', p, h⟩)
-        · exact absurd ((one _).mp p) (by simp)
-        · have := (one _).mp p
-          cases this
-          exact h
-      · intro h; exact .inr ⟨e, (one _).mpr rfl, h⟩
+theorem file_grown {s : Schema} {f : descriptor.schema.File} {a w} (sound : Sound f) (h : FileResource s a f (.Ok w)) : Grown a 16777216 w := by
+  obtain ⟨defs, declared, run⟩ := Then.ok h
+  have count := definitions_count sound declared
+  obtain ⟨l, u, g, g'⟩ := offers_grown run
+  exact ⟨l, u, by omega, by omega⟩
 
-theorem offer_growth {t rs v w} (h : Offer t rs v (.Ok w)) : w.val.length ≤ rs.val.length + 1 := by
-  obtain ⟨s, e, h⟩ := offer_ok h
-  cases e
-  rcases h with rfl | ⟨r, hw⟩
-  · omega
-  · rw [hw]; simp
+/-! ## Reading them -/
 
-theorem offers_length {t rs xs} :
-    ∀ w, Goes (Offer t) Ok rs xs (.Ok w) → w.val.length ≤ rs.val.length + xs.length := by
-  induction xs generalizing rs with
-  | nil =>
-    intro w h
-    cases h with
-    | nil h => cases h; simp
-  | cons x xs ih =>
-    intro w h
-    cases h with
-    | on h hrest =>
-      have one := offer_growth h
-      have rest := ih _ hrest
-      simp only [List.length_cons]
-      omega
-
-theorem file_resource_length {s : Schema} {f : descriptor.schema.File} {rs o} (sound : Sound f)
-    (h : FileResource s rs f o) : ∀ w, o = .Ok w → w.val.length ≤ rs.val.length + 16777216 := by
-  intro w e
-  have h' : Then (FileDefinitions s f) (fun d => Goes (Offer (Str.ofBytes [])) Ok rs d.val) (.Ok w) := e ▸ h
-  rcases h' with ⟨defs, declared, run⟩ | ⟨err, p, bad⟩
-  · have count := definitions_count sound declared
-    have len := offers_length w run
-    omega
-  · cases bad
-
-theorem room_shrink {a b d k S : Nat} (h : a + d * k < S) (hb : b ≤ a + k) (hd : 1 ≤ d) :
-    b + (d - 1) * k < S := by
-  have e : (d - 1) * k + k = d * k := by
-    have h' : (d - 1) + 1 = d := Nat.sub_add_cancel hd
-    calc (d - 1) * k + k = (d - 1) * k + 1 * k := by rw [Nat.one_mul]
-      _ = ((d - 1) + 1) * k := (Nat.add_mul _ _ _).symm
-      _ = d * k := by rw [h']
-  omega
-
-theorem files_scan {s : Schema} (linked : Ready s) (fuel : Nat) (i : Std.Usize) (available : Vec Resource)
-    (le : i.val ≤ s.files.val.length)
-    (room : available.val.length + (s.files.val.length - i.val) * 16777216 < UScalarTy.Usize.size)
-    (budget : s.files.val.length - i.val < fuel) :
-    Gives Settled (iterate (fun x : Vec Resource × Std.Usize =>
-      descriptor.register.Schema.add_file_resources_loop.body s x.1 x.2) fuel (available, i))
-      (Goes (FileResource s) Ok available (s.files.val.drop i.val)) := by
-  induction fuel generalizing i available with
-  | zero => omega
-  | succ n ih =>
-    rw [iterate]
-    by_cases lt : i.val < s.files.val.length
-    · have test : i < alloc.vec.Vec.len s.files := ShapeBound.below.mpr lt
-      have here : s.files.val[i.val]? = some s.files.val[i.val] := List.getElem?_eq_getElem lt
-      have room' : available.val.length + 16777216 < UScalarTy.Usize.size := by
-        have h1 : 1 ≤ s.files.val.length - i.val := by omega
-        have h2 : 16777216 ≤ (s.files.val.length - i.val) * 16777216 := Nat.le_mul_of_pos_left _ h1
-        omega
-      obtain ⟨c, b, ev, v, q⟩ := file_resources_at_gives linked here available room'
-      let j : Std.Usize := ⟨i.val + 1, by have := linked.few; omega⟩
-      have add : i + (⟨1, by decide⟩ : Std.Usize) = Result.ok j := advance_known i j rfl
-      have drop : s.files.val.drop i.val = s.files.val[i.val] :: s.files.val.drop j.val := by
-        rw [List.drop_eq_getElem_cons lt]
-      unfold descriptor.register.Schema.add_file_resources_loop.body
-      simp only [ite_eq_left test]
-      rw [ev]
-      simp only [bind_ok]
-      cases c with
-      | mk r available1 =>
-        cases r with
-        | Ok u =>
-          cases u
-          cases v with
-          | ok =>
-            have len := file_resource_length (linked.sound _ (List.getElem_mem lt)) ((q _).mpr rfl)
-            obtain ⟨b2, out, run2, v2, uq2⟩ := ih j available1 (by dsimp [j]; omega) (by
-              have h1 : s.files.val.length - j.val = s.files.val.length - i.val - 1 := by dsimp [j]; omega
-              have hd : 1 ≤ s.files.val.length - i.val := by omega
-              have step := room_shrink (S := UScalarTy.Usize.size) room (k := 16777216) (len available1 rfl) hd
-              omega) (by dsimp [j]; omega)
-            refine ⟨b2, out, ?_, v2, fun o => ⟨fun h => ?_, fun h => ?_⟩⟩
-            · simp only [add]; exact run2
-            · rw [drop] at h
-              cases h with
-              | err hstep => cases ((q _).mp hstep)
-              | on hstep hrest =>
-                have same : _ = available1 := core.result.Result.Ok.inj ((q _).mp hstep)
-                cases same
-                exact (uq2 o).mp hrest
-            · rw [drop]
-              exact Goes.on ((q _).mpr rfl) ((uq2 o).mpr h)
-        | Err e =>
-          cases v with
-          | err =>
-            refine ⟨(.Err e, available1), .Err e, ?_, Settled.err, fun o => ⟨fun h => ?_, fun h => ?_⟩⟩
-            · simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-                core.convert.FromSame, core.result.Result.Insts.CoreOpsTry.branch, bind_ok, Pure.pure]
-            · rw [drop] at h
-              cases h with
-              | err hstep => cases ((q _).mp hstep); rfl
-              | on hstep hrest => cases ((q _).mp hstep)
-            · rw [drop, h]
-              exact Goes.err ((q _).mpr rfl)
-    · have test : ¬ i < alloc.vec.Vec.len s.files := mt ShapeBound.below.mp lt
-      have eq : i.val = s.files.val.length := by omega
-      have drop : s.files.val.drop i.val = [] := by rw [List.drop_eq_nil_iff]; omega
-      unfold descriptor.register.Schema.add_file_resources_loop.body
-      simp only [ite_eq_right test]
-      rw [drop]
-      refine (ret (Settled.ok (s := available))).same fun o => ⟨?_, fun h => ?_⟩
-      · intro h; cases h with | nil h => exact h
-      · exact Goes.nil (step := FileResource s) (stop := Ok) (s := available) (r := o) h
-
-def CloneAll (own : Vec Resource) : Ans (Vec Resource) → Prop :=
-  fun o => ∃ w, o = .Ok w ∧ w.val = own.val
-
-def CloneStep (s : Vec Resource) (x : Resource) : Ans (Vec Resource) → Prop :=
-  fun o => ∃ w, w.val = s.val ++ [x] ∧ o = .Ok w
-
-theorem goes_clone {s xs o} (h : Goes CloneStep Ok s xs o) :
-    ∃ w, o = .Ok w ∧ w.val = s.val ++ xs := by
-  have ok : ∀ (s : Vec Resource) (x : Resource) (o : Ans (Vec Resource)), CloneStep s x o → ∃ s', o = .Ok s' :=
-    fun s x o h => ⟨h.choose, h.choose_spec.2⟩
-  obtain ⟨t, e⟩ := goes_ok ok h
-  have keep := Goes.keeps (Inv := fun ys st => st.val ++ ys = s.val ++ xs)
-    (fun x ys st st' inv h => by
-      obtain ⟨w, hw, e⟩ := h
-      have sw : st' = w := core.result.Result.Ok.inj e
-      rw [sw, hw, List.append_assoc]
-      simpa using inv)
-    (xs := xs) (s := s) (by rfl) (e ▸ h)
-  exact ⟨t, e, by simpa using keep⟩
-
-theorem clones_give (own : Vec Resource) (cap : own.val.length + 1 < UScalarTy.Usize.size) :
-    Gives (fun c r => r = .Ok c)
-      (descriptor.register.Schema.available_resources_loop ⟨own.val⟩ (alloc.vec.Vec.new Resource))
-      (CloneAll own) := by
-  have run : Gives (fun c r => r = .Ok c)
-      (loop (fun x => descriptor.register.Schema.available_resources_loop.body x.1 x.2)
-        (⟨own.val⟩, alloc.vec.Vec.new Resource))
-      (Goes CloneStep Ok (alloc.vec.Vec.new Resource) own.val) := by
-    refine each (body := fun x => descriptor.register.Schema.available_resources_loop.body x.1 x.2)
-      (fun xs s => s.val ++ xs = own.val)
-      (fun s h => ?_) (fun x xs s inv => ⟨?_, ?_⟩) own.val (alloc.vec.Vec.new Resource) (by simp)
-    · exact ret (Ended.done rfl)
-    · have le : s.val.length ≤ own.val.length := by rw [← inv]; simp
-      have room : s.val.length + 1 < UScalarTy.Usize.size := by omega
-      exact known rfl (known (CatalogReady.resource_same x)
-        (push_gives room fun w _ => ret (Turned.on (V := fun c r => r = .Ok c) (xs := xs) (s := w))))
-    · intro s' st
-      obtain ⟨w, hw, e⟩ := st
-      have sw : s' = w := core.result.Result.Ok.inj e
-      rw [sw, hw, List.append_assoc]
-      simpa using inv
-  obtain ⟨c, b, e, v, q⟩ := run
-  have cval : c.val = own.val := by
-    obtain ⟨w, e', hw⟩ := goes_clone ((q _).mpr rfl)
-    have wc : w = c := core.result.Result.Ok.inj (e'.symm.trans v)
-    rw [← wc]
-    simpa using hw
-  refine ⟨c, b, e, v, fun b' => ⟨?_, ?_⟩⟩
-  · rintro ⟨w, e', hw⟩
-    cases e'
-    rw [show w = c from Slice.val_inj (by rw [hw, cval])]
-    exact v.symm
-  · intro h
-    subst h
-    cases v
-    exact ⟨c, rfl, cval⟩
+theorem then_of_unique {P : Ans α → Prop} {Q : α → Ans β → Prop} {a} (h : ∀ r, P r ↔ r = .Ok a) :
+    Then P Q = Q a := by
+  funext o; apply propext; constructor
+  · rintro (⟨a', p, q⟩ | ⟨e, p, h'⟩)
+    · cases (h _).mp p; exact q
+    · cases (h _).mp p
+  · intro q; exact .inl ⟨a, (h _).mpr rfl, q⟩
 
 theorem then_ok_state {P : Ans α → Prop} : Then P (fun a => Ok a) = P := by
   funext o; apply propext
@@ -377,87 +135,102 @@ theorem then_ok_state {P : Ans α → Prop} : Then P (fun a => Ok a) = P := by
   | Ok a => simp [Then, Ok]
   | Err e => simp [Then, Ok]
 
-theorem messages_length {s rs ms} :
-    ∀ w, Goes (MessageResource s) Ok rs ms (.Ok w) → w.val.length ≤ rs.val.length + ms.length := by
-  induction ms generalizing rs with
-  | nil =>
-    intro w h
-    cases h with
-    | nil h => cases h; simp
-  | cons m ms ih =>
-    intro w h
-    cases h with
-    | on h hrest =>
-      have one := message_length h
-      have rest := ih _ hrest
-      simp only [List.length_cons]
-      omega
+/-- A declaration can be of no use here without invalidating the API. -/
+theorem offer_gives (t : Str) (a : KnownTypes) {v : Record} (fit : Fit v) (room : Roomy a 1) :
+    ∃ w, descriptor.register.Available.add a t v = .ok w ∧ ∀ o, Offer t a v o ↔ Ok w o := by
+  obtain ⟨d, _, run, rfl, uniq⟩ := resource_gives t fit false
+  unfold Offer descriptor.register.Available.add
+  simp only [uniq, exists_eq_left, run, bind_ok]
+  cases d with
+  | Ok r =>
+    obtain ⟨w, run, law⟩ := define_exact a r room.resources room.disputed
+    exact ⟨w, run, fun o => ⟨fun ⟨w', h, e⟩ => h.unique law ▸ e, fun e => ⟨w, law, e⟩⟩⟩
+  | Err _ =>
+    obtain ⟨name, _, read, rfl, uniq⟩ := string_gives v (tag 1)
+    simp only [descriptor.register.Available.dispute, uniq, exists_eq_left]
+    rw [show descriptor.record.Record.string v ⟨1, by decide⟩ = _ from read, bind_ok]
+    cases name with
+    | Err _ => exact ⟨a, rfl, fun _ => Iff.rfl⟩
+    | Ok name =>
+      obtain ⟨w, run, law⟩ := dispute_exact a name room.own room.disputed
+      exact ⟨w, by simp only [run, bind_ok], fun o => ⟨fun ⟨w', h, e⟩ => h.unique law ▸ e, fun e => ⟨w, law, e⟩⟩⟩
 
-theorem files_give {s : Schema} (linked : Ready s) (available : Vec Resource)
-    (room : available.val.length + s.files.val.length * 16777216 < UScalarTy.Usize.size) :
-    Gives Settled (descriptor.register.Schema.add_file_resources s available)
-      (Goes (FileResource s) Ok available s.files.val) := by
-  unfold descriptor.register.Schema.add_file_resources
-  have budget : s.files.val.length - (⟨0, by decide⟩ : Std.Usize).val <
-      UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val := by
-    have big : 16777216 < UScalarTy.Usize.size := by decide
-    have := linked.few
-    show s.files.val.length - 0 < UScalarTy.Usize.size - 0
-    omega
-  have run := files_scan linked (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val)
-    (⟨0, by decide⟩ : Std.Usize) available (by simp) ?_ budget
-  · show Gives Settled (iterate (fun x : Vec Resource × Std.Usize =>
-      descriptor.register.Schema.add_file_resources_loop.body s x.1 x.2)
-      (UScalarTy.Usize.size - (⟨0, by decide⟩ : Std.Usize).val) (available, ⟨0, by decide⟩))
-      (Goes (FileResource s) Ok available s.files.val)
-    simpa using run
-  · simpa using room
+theorem offer_turn {V : γ → Ans KnownTypes → Prop} {xs : List α} (t : Str) (a : KnownTypes) {v : Record} (fit : Fit v) (room : Roomy a 1) :
+    Gives (Turned V xs) (do
+      let w ← descriptor.register.Available.add a t v
+      .ok (.cont (⟨xs⟩, w))) (Offer t a v) := by
+  obtain ⟨w, run, law⟩ := offer_gives t a fit room
+  exact known run ((ret .on).same law)
 
-theorem available_gives {s : Schema} (linked : Ready s) (own : Vec Resource)
-    (small : own.val.length ≤ 2048 * 1099511627776) :
-    Gives Eq (descriptor.register.Schema.available_resources s (alloc.vec.Vec.deref own))
-      (AvailableResources s own) := by
-  unfold descriptor.register.Schema.available_resources AvailableResources
-  have cap : own.val.length + 1 < UScalarTy.Usize.size :=
-    Nat.lt_of_le_of_lt (Nat.succ_le_succ small) (by decide)
-  obtain ⟨c, b, run, v, q⟩ := clones_give own cap
-  have cval : c.val = own.val := by
-    obtain ⟨w, e', hw⟩ := (q _).mpr rfl
-    have wc : w = c := core.result.Result.Ok.inj (e'.symm.trans v)
-    rw [← wc]
-    exact hw
-  have ceq : c = own := Slice.val_inj cval
-  rw [ceq] at run
-  simp only [core.slice.iter.iter_eq_ok, alloc.vec.Vec.deref_eq, bind_ok]
-  rw [run]
-  simp only [bind_ok]
-  have mroom : own.val.length + s.messages.val.length < UScalarTy.Usize.size := by
-    have big : 2048 * 1099511627776 + 1099511627776 < UScalarTy.Usize.size := by decide
-    have := linked.wide.messages
-    omega
-  refine tries_state (V := Eq) (messages_give linked own mroom) (fun rs hmsg => ?_) (fun e st => ?_)
-  · simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-    have froom : rs.val.length + s.files.val.length * 16777216 < UScalarTy.Usize.size := by
-      have big : (2048 * 1099511627776 + 1099511627776) + 16777216 * 16777216 < UScalarTy.Usize.size := by decide
-      have mlen := messages_length rs hmsg
-      have few := linked.few
-      have wide := linked.wide.messages
-      omega
-    rw [← then_ok_state (P := Goes (FileResource s) Ok rs s.files.val)]
-    refine tries_state (V := Eq) (files_give linked rs froom) (fun rs' hfile => ?_) (fun e st => ?_)
-    · exact known rfl (ret rfl)
-    · exact ⟨.Err e, by simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-        core.convert.FromSame, bind_ok, Pure.pure], rfl⟩
-  · exact ⟨.Err e, by simp only [core.result.Result.Insts.CoreOpsTry.branch,
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-      core.convert.FromSame, bind_ok, Pure.pure], rfl⟩
+theorem messages_give {s : Schema} (linked : Ready s) (a : KnownTypes) (room : Roomy a s.messages.val.length) :
+    Gives Settled (descriptor.register.Schema.add_message_resources s a) (Goes (MessageResource s) Ok a s.messages.val) := by
+  refine known rfl (each (body := fun x => descriptor.register.Schema.add_message_resources_loop.body s.annotators x.1 x.2)
+    (fun xs a => (∀ m ∈ xs, m.file.val < s.files.val.length) ∧ Roomy a xs.length)
+    (fun _ _ => known rfl (ret (.done .ok))) (fun m ms a inv => ⟨?_, ?_⟩)
+    s.messages.val _ ⟨linked.message_file, room⟩)
+  · have placed := inv.1 m (by simp)
+    have here := List.getElem?_eq_getElem placed
+    have one : Roomy a 1 := inv.2.less (by simp)
+    refine within_gives here ?_
+    unfold ResourceOption
+    refine known rfl (tries (annotation_gives here _ _ linked.resource) (fun v hv => ?_) (fun _ => ⟨_, rfl, .err .err⟩))
+    cases v with
+    | none => exact ret .on
+    | some => exact offer_turn m.name a (annotation_fit hv) one
+  · intro w st
+    refine ⟨fun a ha => inv.1 a (by simp [ha]), Roomy.after (k := 1) ?_ (message_grown st)⟩
+    have := inv.2; rwa [List.length_cons, Nat.add_comm] at this
 
+theorem definitions_give {s : Schema} {f : descriptor.schema.File} (linked : Ready s) {i : Std.Usize} (here : s.files.val[i.val]? = some f) :
+    Gives Eq (descriptor.register.Schema.file_resource_definitions s i) (FileDefinitions s f) := by
+  obtain ⟨len, marks⟩ := linked.definitions
+  have lt : i.val < s.annotators.definitions.val.length := len ▸ (List.getElem?_eq_some_iff.mp here).1
+  refine known (ShapeBound.index_eq _ _ lt) (pick_iff ?_ (fun _ => known (index_known here) (kids_gives _ _)) fun _ => is_ok rfl)
+  exact Iff.trans (by simp [Flagged, List.getElem?_eq_getElem lt]) (marks _ f here)
+
+theorem file_give {s : Schema} (linked : Ready s) {i : Std.Usize} {f : descriptor.schema.File} (here : s.files.val[i.val]? = some f)
+    (a : KnownTypes) (room : Roomy a 16777216) :
+    Gives Settled (descriptor.register.Schema.add_file_resources_at s i a) (FileResource s a f) := by
+  have sound := linked.sound f (List.mem_of_getElem? here)
+  refine tries (definitions_give linked here) (fun defs declared => ?_) (fun _ => ⟨_, rfl, .err⟩)
+  have count := definitions_count sound declared
+  refine known rfl (known rfl ?_)
+  have run : Gives (fun c o => o = .Ok c) (descriptor.register.Schema.add_file_resources_at_loop ⟨defs.val⟩ a (Str.ofBytes []))
+      (Goes (Offer (Str.ofBytes [])) Ok a defs.val) :=
+    each (body := fun x => descriptor.register.Schema.add_file_resources_at_loop.body (Str.ofBytes []) x.1 x.2)
+      (fun xs a => (∀ x ∈ xs, Fit x) ∧ Roomy a xs.length) (fun _ _ => known rfl (ret (.done rfl)))
+      (fun x xs a inv => by
+        have all := inv.2
+        rw [List.length_cons, Nat.add_comm] at all
+        exact ⟨known rfl (offer_turn _ a (inv.1 x (by simp)) (all.less (Nat.le_add_right _ _))),
+          fun w st => ⟨fun y hy => inv.1 y (by simp [hy]), all.after (offer_grown st)⟩⟩)
+      defs.val a ⟨definitions_fit sound declared, room.less count⟩
+  obtain ⟨c, _, e, rfl, only⟩ := run
+  exact known e ⟨_, _, rfl, .ok, only⟩
+
+theorem files_give {s : Schema} (linked : Ready s) (a : KnownTypes) (room : Roomy a (s.files.val.length * 16777216)) :
+    Gives Settled (descriptor.register.Schema.add_file_resources s a) (Goes (FileResource s) Ok a s.files.val) := by
+  refine indexed (body := fun x => descriptor.register.Schema.add_file_resources_loop.body s x.1 x.2)
+    (V := Settled) (step := FileResource s) (stop := Ok) s.files Prod.mk
+    (fun xs a => (∀ f ∈ xs, Sound f) ∧ Roomy a (xs.length * 16777216))
+    (fun i eq a _ => ?_) (fun i j f xs a lt here next inv => ⟨?_, ?_⟩) a ⟨linked.sound, room⟩
+  · have no : ¬ i < alloc.vec.Vec.len s.files := mt ShapeBound.below.mp (by omega)
+    unfold descriptor.register.Schema.add_file_resources_loop.body
+    simp only [ite_eq_right no]
+    exact ret (.done .ok)
+  · have yes : i < alloc.vec.Vec.len s.files := ShapeBound.below.mpr lt
+    have all := inv.2
+    rw [List.length_cons, Nat.succ_mul] at all
+    unfold descriptor.register.Schema.add_file_resources_loop.body
+    simp only [ite_eq_left yes]
+    rw [← then_ok_state (P := FileResource s a f)]
+    exact tries_state (file_give linked here a (all.less (Nat.le_add_left _ _)))
+      (fun w _ => known rfl (known (advance_known i j next) (ret .on))) (fun e _ => ⟨_, rfl, .err .err⟩)
+  · intro w st
+    have all := inv.2
+    rw [List.length_cons, Nat.succ_mul, Nat.add_comm] at all
+    exact ⟨fun g m => inv.1 g (List.mem_cons_of_mem _ m), all.after (file_grown (inv.1 f List.mem_cons_self) st)⟩
 
 #print axioms messages_give
-#print axioms definitions_give
-#print axioms file_resources_at_gives
 #print axioms files_give
-#print axioms offers_give
-#print axioms clones_give
-#print axioms available_gives
 end AuthzProof.SchemaRules

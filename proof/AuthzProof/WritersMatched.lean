@@ -161,7 +161,7 @@ theorem roster_declared {p ms own} (sources : RosterSources p ms) (h : Combined 
     · exact fun r mr => ⟨_, local_declared decl r mr⟩
   have keep := Goes.through insert (fun v => ∀ r ∈ v.val, ∃ package, DeclaredIn p.schema package r) good (fun x mem _ _ good turn => ?_)
   · obtain ⟨_, good, eq⟩ := keep; cases eq; exact good
-  obtain ⟨_, _, _, eq, e⟩ := Then.ok turn
+  obtain ⟨_, _, _, eq, e⟩ := turn.ok
   cases e
   intro y my
   rw [eq] at my
@@ -432,12 +432,12 @@ theorem imported_watched {p own available advisory entry m} (ready : Ready p.sch
 theorem catalog_watched {bytes service tags advisory lite c} (h : CatalogMeaning MethodReaders bytes service tags advisory lite (.Ok c)) :
     ∀ d ∈ c.methods.val, d.disposition ≠ .Unimplemented → (advisory = true → d.disposition ≠ .Undeclared) → Watched c.schema d := by
   have ready : Ready c.schema := (catalog_facts h).2.2.2.schema.linked
-  obtain ⟨⟨p, own, available, methods⟩, interpret, final⟩ := Then.ok h
+  obtain ⟨⟨p, own, known, methods⟩, interpret, final⟩ := Then.ok h
   obtain ⟨⟨_, ms, _, _⟩, guarded, interpret⟩ := Then.ok interpret
   obtain ⟨_, roster, eq⟩ := Then.ok interpret
   cases eq
   obtain ⟨_, loc, members, combined, _⟩ := unpack_guarded guarded
-  obtain ⟨_, _, entries, localRead, resolved⟩ := unpack_roster roster
+  obtain ⟨_, _, entries, localRead, resolved, _⟩ := roster_source roster
   obtain ⟨_, _, final⟩ := Then.ok final
   obtain ⟨_, ⟨_, _⟩ | ⟨_, bad⟩, final⟩ := Then.ok final
   case inr => cases bad
@@ -447,7 +447,7 @@ theorem catalog_watched {bytes service tags advisory lite c} (h : CatalogMeaning
   case inr => cases bad
   cases eq
   have ready : Ready p.schema := ready
-  exact all_methods (fun adv _ _ _ known => (known adv rfl).elim) localRead resolved
+  exact all_methods (fun adv _ _ _ _ _ _ _ known => (known adv rfl).elim) localRead resolved
     (fun _ hs _ _ here _ loc _ hr _ read _ _ => local_watched ready hs here loc hr read)
     (fun _ _ _ read => imported_watched ready (roster_declared (member_sources loc members) combined) read)
 

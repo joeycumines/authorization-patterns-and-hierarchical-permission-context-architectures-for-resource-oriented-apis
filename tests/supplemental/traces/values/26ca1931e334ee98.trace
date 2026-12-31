@@ -1,0 +1,4 @@
+context::Profile::negotiate GrantShaped ScopedClaims
+= GrantShaped
+descriptor::register::module::Api::Clone::clone (Api none ["a" "a"])
+= (Api none ["a" "a"])

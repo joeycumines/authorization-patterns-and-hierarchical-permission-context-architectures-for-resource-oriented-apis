@@ -172,18 +172,23 @@ theorem add_service_methods_gives {s : Schema} (linked : Ready s) (svc : Service
 
 abbrev MergeRule := ImportList → descriptor.register.ImportedEntry → Ans ImportList → Prop
 
-theorem add_service_imports_gives (es st : ImportList) (merge : MergeRule)
-    (law : ∀ v e, v.val.length + 1 < UScalarTy.Usize.size →
-      Gives Settled (descriptor.register.merge_service_import v e) (merge v e))
-    (grow : ∀ v e w, merge v e (.Ok w) → w.val.length ≤ v.val.length + 1)
+/-- `Good` is what the comparison of two entries needs to know of each. -/
+structure MergeLaw (Good : descriptor.register.ImportedEntry → Prop) (merge : MergeRule) : Prop where
+  gives : ∀ v e, (∀ x ∈ v.val, Good x) → Good e → v.val.length + 1 < UScalarTy.Usize.size →
+    Gives Settled (descriptor.register.merge_service_import v e) (merge v e)
+  grow : ∀ v e w, merge v e (.Ok w) → w.val.length ≤ v.val.length + 1
+  keep : ∀ v e w, (∀ x ∈ v.val, Good x) → Good e → merge v e (.Ok w) → ∀ x ∈ w.val, Good x
+
+theorem add_service_imports_gives (es st : ImportList) {Good} {merge : MergeRule} (law : MergeLaw Good merge)
+    (new : ∀ e ∈ es.val, Good e) (old : ∀ e ∈ st.val, Good e)
     (room : st.val.length + es.val.length < UScalarTy.Usize.size) :
     Gives Settled (descriptor.register.add_service_imports (alloc.vec.Vec.deref es) st)
       (Goes merge Ok st es.val) := by
   refine indexed (body := fun x : ImportList × Std.Usize =>
     descriptor.register.add_service_imports_loop.body (alloc.vec.Vec.deref es) x.1 x.2)
     (V := Settled) (step := merge) (stop := Ok) es Prod.mk
-    (fun xs v => v.val.length + xs.length < UScalarTy.Usize.size)
-    (fun i eq v _ => ?_) (fun i j e xs v lt here next h => ⟨?_, ?_⟩) st room
+    (fun xs v => v.val.length + xs.length < UScalarTy.Usize.size ∧ (∀ e ∈ xs, Good e) ∧ ∀ e ∈ v.val, Good e)
+    (fun i eq v _ => ?_) (fun i j e xs v lt here next h => ⟨?_, ?_⟩) st ⟨room, new, old⟩
   · have no : ¬ i < Slice.len es := mt ShapeBound.below.mp (by omega)
     unfold descriptor.register.add_service_imports_loop.body
     rw [alloc.vec.Vec.deref_eq, ite_eq_right no]
@@ -194,7 +199,7 @@ theorem add_service_imports_gives (es st : ImportList) (merge : MergeRule)
     rw [alloc.vec.Vec.deref_eq, ite_eq_left (show i < Slice.len es from ShapeBound.below.mpr lt)]
     simp only [List.length_cons] at h
     refine known idx ?_
-    obtain ⟨_, _, run, v', spec⟩ := law v e (by omega)
+    obtain ⟨_, _, run, v', spec⟩ := law.gives v e h.2.2 (h.2.1 e List.mem_cons_self) (by omega)
     rw [run]
     cases v' with
     | err => exact ⟨_, _, rfl, .err .err, spec⟩
@@ -202,9 +207,9 @@ theorem add_service_imports_gives (es st : ImportList) (merge : MergeRule)
       rw [advance_known i j next]
       exact ⟨_, _, rfl, .on, spec⟩
   · intro w step
-    have := grow _ _ _ step
+    have := law.grow _ _ _ step
     simp only [List.length_cons] at h
-    omega
+    exact ⟨by omega, fun e m => h.2.1 e (List.mem_cons_of_mem _ m), law.keep _ _ _ h.2.2 (h.2.1 e List.mem_cons_self) step⟩
 
 private theorem growth {α β : Type} {step : Vec α → β → Ans (Vec α) → Prop}
     (grow : ∀ v e w, step v e (.Ok w) → w.val.length ≤ v.val.length + 1)
@@ -229,27 +234,26 @@ theorem local_methods_give {s : Schema} (linked : Ready s) (members : Slice Memb
     (valid : members.val.length ≤ 16777216 ∧ ∀ m ∈ members.val,
       m.1.val < s.services.val.length ∧ m.2.1.imported.val.length ≤ 16777216)
     (sizes : ∀ svc ∈ s.services.val, svc.methods.val.length ≤ 16777216)
-    (rule : ServiceRule) (merge : MergeRule)
+    (rule : ServiceRule) {Good : descriptor.register.ImportedEntry → Prop} {merge : MergeRule}
+    (new : ∀ m ∈ members.val, ∀ e ∈ m.2.1.imported.val, Good e)
     (paths : ∀ svc ∈ s.services.val, PathRoom svc)
     (law : ∀ svc ∈ s.services.val, ∀ req f, s.files.val[svc.file.val]? = some f →
       ∀ own, LocalResources s f.package (.Ok own) → ∀ rpc ∈ svc.methods.val,
       Gives Eq (descriptor.register.Schema.method s svc rpc req own available logical)
         (rule svc req own rpc))
-    (mergeLaw : ∀ v e, v.val.length + 1 < UScalarTy.Usize.size →
-      Gives Settled (descriptor.register.merge_service_import v e) (merge v e))
-    (grow : ∀ v e w, merge v e (.Ok w) → w.val.length ≤ v.val.length + 1) :
+    (mergeLaw : MergeLaw Good merge) :
     Gives LocalResult (descriptor.register.collect_local_methods s members available logical
       (alloc.vec.Vec.new _) (alloc.vec.Vec.new _) advisory)
       (LocalMethods s members (ServiceMethods s advisory rule) (ServiceImports merge)) := by
   refine collect_local_methods_gives s members available logical advisory _ _
     (fun xs st => (∀ m ∈ xs, m ∈ members.val) ∧
       st.1.val.length + xs.length * 16777216 < UScalarTy.Usize.size ∧
-      st.2.1.val.length + xs.length * 16777216 < UScalarTy.Usize.size)
+      st.2.1.val.length + xs.length * 16777216 < UScalarTy.Usize.size ∧ ∀ e ∈ st.2.1.val, Good e)
     ?_ ?_ ?_ ?_ ?_
   · have big : (16777216 : Nat) * 16777216 < UScalarTy.Usize.size := by decide
     have := valid.1
     have room := Nat.lt_of_le_of_lt (Nat.mul_le_mul_right 16777216 valid.1) big
-    exact ⟨fun _ h => h, by simpa only [alloc.vec.Vec.new, List.length_nil, Nat.zero_add] using room, by simpa only [alloc.vec.Vec.new, List.length_nil, Nat.zero_add] using room⟩
+    exact ⟨fun _ h => h, by simpa only [alloc.vec.Vec.new, List.length_nil, Nat.zero_add] using room, by simpa only [alloc.vec.Vec.new, List.length_nil, Nat.zero_add] using room, by simp⟩
   · intro m xs st h
     exact (valid.2 m (h.1 m (by simp))).1
   · intro m xs st h svc here
@@ -260,9 +264,9 @@ theorem local_methods_give {s : Schema} (linked : Ready s) (members : Slice Memb
     exact add_service_methods_gives linked svc mem _ advisory available logical _ rule (law svc mem _) (paths svc mem) (by omega)
   · intro m xs st h
     have size := (valid.2 m (h.1 m (by simp))).2
-    have bound := h.2.2
+    have bound := h.2.2.1
     rw [List.length_cons, Nat.add_mul] at bound
-    exact add_service_imports_gives _ _ merge mergeLaw grow (by omega)
+    exact add_service_imports_gives _ _ mergeLaw (new m (h.1 m (by simp))) h.2.2.2 (by omega)
   · intro m xs st h w step
     obtain ⟨svc, here, step⟩ := step
     obtain ⟨ms, add, after⟩ := Then.ok step
@@ -272,12 +276,16 @@ theorem local_methods_give {s : Schema} (linked : Ready s) (members : Slice Memb
     obtain ⟨own,_,add⟩ := Then.ok add
     have mgrow := growth (step := AppendRpc svc advisory (rule svc m.2.1.required own))
       (fun _ _ _ step => Nat.le_of_eq (appended_length step)) add
-    have egrow := growth grow merged
+    have egrow := growth mergeLaw.grow merged
     have size := sizes svc (List.mem_of_getElem? here)
     have count := (valid.2 m (h.1 m (by simp))).2
-    have bounds := h.2
+    have fits := new m (h.1 m (by simp))
+    have good := (Goes.keeps (Inv := fun xs v => (∀ e ∈ xs, Good e) ∧ ∀ e ∈ v.val, Good e)
+      (fun e xs v v' inv st => ⟨fun x mx => inv.1 x (List.mem_cons_of_mem _ mx), mergeLaw.keep _ _ _ inv.2 (inv.1 e List.mem_cons_self) st⟩)
+      ⟨fits, h.2.2.2⟩ merged).2
+    have bounds := And.intro h.2.1 h.2.2.1
     simp only [List.length_cons, Nat.add_mul, Nat.one_mul] at bounds
-    exact ⟨fun x hx => h.1 x (List.mem_cons_of_mem _ hx), by dsimp; omega, by dsimp; omega⟩
+    exact ⟨fun x hx => h.1 x (List.mem_cons_of_mem _ hx), by dsimp; omega, by dsimp; omega, good⟩
 
 end AuthzProof.SchemaRules
 #print axioms AuthzProof.SchemaRules.local_methods_give

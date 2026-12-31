@@ -101,6 +101,7 @@ impl core::error::Error for SourceError {}
 
 /// A replica cannot serve this request. A current source ignores floors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FenceError {
     /// The request supplied a malformed reference token.
     InvalidFloor,

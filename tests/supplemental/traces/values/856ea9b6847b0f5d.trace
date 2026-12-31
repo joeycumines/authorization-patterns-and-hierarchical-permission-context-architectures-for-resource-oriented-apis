@@ -1,0 +1,4 @@
+alias::Visibility::Debug::fmt OwnResource [true true]
+= (pair (Ok unit) ["OwnResource"])
+server::Code::Clone::clone Unavailable
+= Unavailable

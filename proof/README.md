@@ -20,7 +20,7 @@ patch in `toolchain/patches`, listed in order in `make/toolchain.mk`:
 
 | Tool | Upstream | Local commits |
 |---|---|---|
-| Aeneas `f6de6316` | `ab0f2177` | the `-lean-bounded` mode; shared suffixes and prefixes; stack pops from a shared reverse view; bounded strings, membership and skew-list storage; constant-cost pushes; an index of a slice's elements, and its tests; a compiled layout that keeps a slice's parts as thunks |
+| Aeneas `643488ff` | `ab0f2177` | the `-lean-bounded` mode; shared suffixes and prefixes; stack pops from a shared reverse view; bounded strings, membership and skew-list storage; constant-cost pushes; an index of a slice's elements, and its tests; a compiled layout that keeps a slice's parts as thunks; the bitwise operators on bounded scalars; `Clone` and `PartialEq` for every bounded integer type |
 | Charon `a844f686` | `a6031c2cc` | borrowed constant arrays become globals (`e9543fedb`); expected test output, without a patch |
 
 `gmake toolchain.check` compares every patch byte-for-byte with its commit
@@ -150,7 +150,7 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck`, `RejectedReplyCheck` |
 | `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck`, `RefusalsCheck` |
 | `root_snapshot`, `discover`, `usable_methods_at`, `allowed_keys` | §4.4 | `AdviceSnapshot.root_snapshot`, `AdviceSnapshot.informed_listings` | `AdviceSnapshot` | `RootCheck`, `RejectedReplyCheck` |
-| `descriptor_etag` | §3.7 | `CatalogEtagNested.descriptor_etag_iff` | `CatalogEtagNested` | `SuiteEtagCheck` |
+| `descriptor_etag` | §3.7, §4.2 | `Etag.exact_tag`: the tag is the quoted SHA-256 digest of the catalog's canonical spelling. `Etag.same_tag`: catalogs that say the same have the same tag. See [what the theorems assume](#what-the-theorems-assume) | `Install`, `CanonicalExact`, `Canonical`, `Sha256` | `SuiteEtagCheck` |
 | `capability_diff`, `expand_role` | §3.7 | `Evolution.release_exact`, `Evolution.expand_exact` | `Evolution` | `EvolutionCheck`, `ListWidgets` |
 | `Source`, `Revision`, `SnapshotToken` | §3.8 | `FreshnessComplete.source_fence`, `FreshnessLaws.non_repeating_exact` | `Fencing`, `FreshnessLaws` | `EvolutionCheck`, `RefusalsCheck` |
 | `Name`, `Pattern`, `Region` | §3.1, §3.4 | `NameParse.exact_result`, `Hierarchy.pattern_reaches_iff_realizes`, `Region.covers_true_iff` | `NameParse`, `Pattern`, `Region` | `NameBoundaryCheck`, `PublicValuesCheck` |
@@ -230,8 +230,11 @@ of all three targets.
 - `catalog_watched` is about the resources of the package that declares the RPC. An RPC that
   writes a resource of another package is a custom method (§4.2). It gets no writer, and §4.5
   makes its author list the guard's operation among its requirements.
-- `descriptor_etag_iff` covers what the interpreter reads. A descriptor change
-  the interpreter ignores leaves the tag alone.
+- `same_tag` compares what `Canonical.Same` lists: the service, the resources, the
+  methods and the types that a request can hold. A descriptor change that leaves
+  all of these alone leaves the tag alone. Catalogs that differ in one of them have
+  different tags unless their spellings collide under SHA-256. That nobody can find
+  such a collision is an assumption, not a theorem.
 - An accepted or refused JSON body is characterized exactly; which refusal label
   the decoder reports is not. Enforcement answers every such refusal alike.
 - The contents of a `google.protobuf.Any` are not read, in either encoding, so a body
@@ -285,8 +288,9 @@ compiler binary, deployed native binary or host. Separately:
   borrowed constant arrays (patch `toolchain/patches/charon-e9543fedb-borrowed-arrays.patch`).
   Risk: local delta not in a public upstream release; verified by exact patch
   bytes and binary build comparison; rerun extraction after any rebase.
-- Aeneas `f6de6316` adds bounded strings, collection sharing, a reverse view
-  for stack pops and lazily built slice parts in compiled code to upstream `ab0f2177`. `Vec.pop_eq` and `Slice.rest_val` prove
+- Aeneas `643488ff` adds bounded strings, collection sharing, a reverse view
+  for stack pops, lazily built slice parts in compiled code and the bitwise, `Clone` and `PartialEq`
+  operations of bounded integers to upstream `ab0f2177`. `Vec.pop_eq` and `Slice.rest_val` prove
   the shared forms equal to the plain list definitions. Risk: the local changes
   are in no public release. A change there needs a rebuilt binary and library,
   a clean extraction and every proof that imports it.

@@ -106,13 +106,25 @@ theorem method_charge_limit {m} (small : SmallMethod m) :
       have := binding.1; unfold GuardCost;omega
   unfold MethodCost;omega
 
+/-- Methods name few keys. -/
+theorem key_limit {methods : MethodList} (count : methods.val.length ≤ 2 * 16777216)
+    (bound : ∀ m ∈ methods.val, SmallMethod m) : (methods.val.map MethodCost).sum ≤ 2 * 16777216 * (16777216 * 195) :=
+  Nat.le_trans (rate fun m h => method_charge_limit (bound m h)) (Nat.mul_le_mul_right _ count)
+
+/-- The resources that methods name, and those of the API, are few. -/
+theorem reference_limit {own : Vec Resource} {methods : MethodList}
+    (resources : own.val.length ≤ 2048 * 16777216)
+    (count : methods.val.length ≤ 2 * 16777216)
+    (bound : ∀ m ∈ methods.val, SmallMethod m) :
+    own.val.length + (methods.val.map ReferenceCost).sum ≤ 2048 * 16777216 + 2 * 16777216 * (16777216+2) :=
+  Nat.add_le_add resources (Nat.le_trans (rate fun m h => Nat.add_le_add_right (bound m h).1 2) (Nat.mul_le_mul_right _ count))
+
 theorem catalog_room {own : Vec Resource} {methods : MethodList}
     (resources : own.val.length ≤ 2048 * 16777216)
     (count : methods.val.length ≤ 2 * 16777216)
     (bound : ∀ m ∈ methods.val, SmallMethod m) : CatalogRoom own methods := by
-  have keys := rate (cost := MethodCost) (fun m h => method_charge_limit (bound m h))
-  have refs : (methods.val.map ReferenceCost).sum ≤ methods.val.length * (16777216+2) :=
-    rate fun m h => Nat.add_le_add_right (bound m h).1 2
+  have keys := key_limit count bound
+  have refs := reference_limit resources count bound
   have cap : 2 * 16777216 * (16777216 * 195) < UScalarTy.Usize.size := by decide
   exact ⟨by omega,by omega⟩
 
@@ -126,7 +138,8 @@ theorem shape_guard_limit {s r sh} (fields : SchemaTotalBound.schemaFields s ≤
 /-- What every local and imported method satisfies, every method of the roster does. A catalog that only advises also holds unreadable
     ones. -/
 theorem all_methods {P : descriptor.Method → Prop} {s ms advisory readers required locals entries explicit methods}
-    (unknown : advisory = true → ∀ rpc path, P (UnknownMethod rpc path))
+    (unknown : advisory = true → ∀ svc ∈ s.services.val, ∀ rpc ∈ svc.methods.val, ∀ path,
+      RpcPath svc.name rpc.name path → P (UnknownMethod rpc path))
     (localRead : MethodsOf s ms advisory readers (.Ok (required,locals,entries)))
     (resolved : Resolve s explicit advisory locals entries (.Ok methods))
     (localBound : ∀ svc ∈ s.services.val, ∀ req f, s.files.val[svc.file.val]? = some f →
@@ -166,8 +179,8 @@ theorem all_methods {P : descriptor.Method → Prop} {s ms advisory readers requ
     cases advisory with
     | false => cases append
     | true =>
-      obtain ⟨_,_,added⟩ := append
-      exact extend good (unknown rfl _ _) added
+      obtain ⟨_,path,added⟩ := append
+      exact extend good (unknown rfl svc (List.mem_of_getElem? here) rpc atRpc _ path) added
 
 theorem all_small {s ms advisory readers required locals entries explicit methods}
     (localRead : MethodsOf s ms advisory readers (.Ok (required,locals,entries)))
@@ -177,7 +190,7 @@ theorem all_small {s ms advisory readers required locals entries explicit method
         RpcMeaning s readers svc req own rpc (.Ok m) → SmallMethod m)
     (importedBound : ∀ e ∈ entries.val, ∀ m, ImportedMethod s explicit advisory e (.Ok m) → SmallMethod m) :
     ∀ m ∈ methods.val, SmallMethod m :=
-  all_methods (fun _ _ _ => by simp [UnknownMethod,SmallMethod]) localRead resolved localBound importedBound
+  all_methods (fun _ _ _ _ _ _ _ => by simp [UnknownMethod,SmallMethod]) localRead resolved localBound importedBound
 
 #print axioms methods_limit
 #print axioms catalog_room

@@ -1,0 +1,8 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+descriptor::Catalog::validate_selectors #0 []
+= (Err EmptySelection)
+descriptor::Method::availability (at (descriptor::Catalog::methods #0) 0) Unrestricted
+= (Ok unit)
+descriptor::Catalog::capability_diff #0 (some #0) []
+= (CapabilityDiff none [] [] [] [] [])

@@ -1,2 +1,0 @@
-name::NameError::Debug::fmt TooLong [false true true]
-= (pair (Err unit) ["TooLong"])

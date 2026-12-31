@@ -26,6 +26,58 @@ pub fn show(session: &mut Session, catalog: &Val) {
     }
 }
 
+/// Whether a comparison lists no change. It has every role, changed or not.
+fn quiet(diff: &Val) -> Option<bool> {
+    let [service, Val::List(roles), rest @ ..] = diff.args("CapabilityDiff")? else {
+        return None;
+    };
+    let empty = |list: &Val| matches!(list, Val::List(items) if items.is_empty());
+    // The name, the four lists of what moved, and the issues, which stay.
+    let still = |role: &Val| match role.args("RoleChange") {
+        Some([_, moved @ .., _]) => moved.iter().all(empty),
+        _ => false,
+    };
+    Some(service.args("none").is_some() && roles.iter().all(still) && rest.iter().all(empty))
+}
+
+/// Ask what is wrong with descriptors that were refused. It is what they were
+/// refused for, whatever else there is.
+pub fn blame(session: &mut Session, refused: &Val, descriptors: &Val, service: &str, with: Val) {
+    let Some([error]) = refused.args("Err") else {
+        return;
+    };
+    let args = [descriptors.clone(), text(service), with];
+    let found = session.call("descriptor::Catalog::diagnose", args);
+    let faults = match found.args("Err") {
+        Some([Val::List(faults)]) => faults.iter(),
+        _ => panic!("refused descriptors have a catalog"),
+    };
+    let errors = faults.map(|fault| &fault.args("Diagnostic").expect("a fault")[0]);
+    assert!(
+        errors.clone().any(|found| found == error),
+        "the refusal is not listed"
+    );
+    session.saw(format!("diagnose/{}", errors.count().min(3)));
+}
+
+/// What some of the files declare, and under which numbers.
+pub fn survey(choices: &mut Choices<'_>, session: &mut Session, descriptors: Val, files: &[&str]) {
+    let package = choices.pick(&["authz.v1", "missing"]);
+    let found = session.call(
+        "descriptor::extensions::AuthzExtensions::find",
+        [descriptors.clone(), text(package)],
+    );
+    let Some([extensions]) = found.args("Ok") else {
+        return;
+    };
+    let files = files.iter().filter(|_| !choices.rarely(4));
+    let files = Val::List(files.map(|file| text(file)).collect());
+    let args = [descriptors, extensions.clone(), files];
+    session.call("descriptor::register::module::Module::read", args);
+    let known = extensions.args("some").map_or("none", |_| "some");
+    session.saw(format!("survey/{known}"));
+}
+
 /// Copies of the parts of a catalog, and its parts by name.
 fn parts(choices: &mut Choices<'_>, session: &mut Session, slot: usize) {
     let catalog = Val::Slot(slot);
@@ -137,15 +189,19 @@ fn ask(choices: &mut Choices<'_>, session: &mut Session, api: &Api, now: usize, 
                 let name = choices.pick(&["viewer", "editor", ""]);
                 Role::new(name, selectors(choices, api))
             });
-            let args = [catalog, Val::Slot(before), val(&roles)];
+            let first = choices.rarely(8);
+            let previous = if first {
+                con("none", [])
+            } else {
+                con("some", [Val::Slot(before)])
+            };
+            let args = [catalog, previous, val(&roles)];
             let diff = session.call("descriptor::Catalog::capability_diff", args);
-            let same = now == before;
-            let quiet = matches!(diff.args("CapabilityDiff"), Some([Val::List(roles), Val::List(effects)])
-            if effects.is_empty() && roles.iter().all(|role| {
-                matches!(role.args("RoleChange"), Some([_, Val::List(gained), Val::List(lost), _])
-                    if gained.is_empty() && lost.is_empty())
-            }));
-            assert!(!same || quiet, "a catalog differs from itself");
+            let quiet = quiet(&diff).expect("a comparison");
+            assert!(
+                first || now != before || quiet,
+                "a catalog differs from itself"
+            );
             session.saw(format!("diff/{quiet}"));
         }
         1 => {
@@ -223,15 +279,22 @@ pub fn run(choices: &mut Choices<'_>, session: &mut Session) {
     for _ in 0..10 {
         if choices.rarely(2) {
             let descriptors = next(choices, &mut seed);
-            let made = if choices.rarely(4) {
-                let args = [descriptors, text(schema::SERVICE), val(extensions(choices))];
-                session.call("descriptor::Catalog::interpret_with", args)
-            } else {
-                session.call(
-                    "descriptor::Catalog::interpret",
-                    [descriptors, text(schema::SERVICE)],
+            let (made, with) = if choices.rarely(4) {
+                let with = val(extensions(choices));
+                let args = [descriptors.clone(), text(schema::SERVICE), with.clone()];
+                (
+                    session.call("descriptor::Catalog::interpret_with", args),
+                    with,
                 )
+            } else {
+                let args = [descriptors.clone(), text(schema::SERVICE)];
+                let made = session.call("descriptor::Catalog::interpret", args);
+                (made, val(AuthzExtensions::REFERENCE))
             };
+            blame(session, &made, &descriptors, schema::SERVICE, with);
+            if choices.rarely(4) {
+                survey(choices, session, descriptors, &["gen.proto"]);
+            }
             session.saw(format!("interpret/{}", made.outcome()));
             if let Some(slot) = made.slot() {
                 show(session, &Val::Slot(slot));

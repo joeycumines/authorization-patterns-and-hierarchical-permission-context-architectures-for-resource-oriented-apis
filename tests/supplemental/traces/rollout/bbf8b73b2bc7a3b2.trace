@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #2
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #3)
+client::Client::new #3 "alice/s1" Single
+= (Ok #4)
+client::Client::with_etag #4 "\"7c60b04d3394bfff4664fc528460cbd768bb84e83d3bd8acb81af31428924046\""
+= (Ok #5)
+descriptor::Catalog::interpret @"get.pb" "widgets.v1.WidgetService"
+= (Ok #6)
+client::Client::new #6 "alice/s1" Single
+= (Ok #7)
+client::Client::with_etag #7 "\"7c60b04d3394bfff4664fc528460cbd768bb84e83d3bd8acb81af31428924046\""
+= (Ok #8)
+client::Advice::offer (client::Client::at #5 (Timestamp 60 0)) (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x00") Unrestricted
+= (Ok (Atomic Defer))
+server::Pin::authorize (server::Server::pin #1 #2 "r1") (Call "widgets.v1.WidgetService/GetWidget" Protobuf "\x0a\x00")
+= (Err (new #9 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.get" "" [] [])))
+server::Server::replace_policy !1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])) "active")) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)

@@ -1,0 +1,2 @@
+descriptor::MethodEffect::Debug::fmt Unknown []
+= (pair (Ok unit) ["Unknown"])

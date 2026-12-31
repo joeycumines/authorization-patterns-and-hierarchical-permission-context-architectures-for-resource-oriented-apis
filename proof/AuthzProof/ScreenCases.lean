@@ -31,7 +31,7 @@ private def catalog : descriptor.Catalog :=
       ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩⟩⟩
 
 private def srv : server.Server :=
-  ⟨pb%"etag", ⟨catalog, ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩,
+  ⟨pb%"etag", domain, ⟨catalog, ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩,
     ⟨1, by decide⟩, .Direct⟩, ⟨emptyVec, emptyVec, emptyVec, emptyVec, emptyVec, emptyVec⟩, .FailClosed⟩
 
 private def parentCheck : request.Check := ⟨listKey, .Root, listKey.key, pb%"", false, false, .Concrete root, none⟩

@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-policy::Effect::Debug::fmt Permit [false true true]
-= (pair (Err unit) ["Permit"])

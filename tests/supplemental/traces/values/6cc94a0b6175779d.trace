@@ -1,0 +1,4 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))
+context::Group::Clone::clone (Group (Resource (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"])) 1 Allow [(Collection (Name "" [])) (Resource (Name "" []))])
+= (Group (Resource (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"])) 1 Allow [(Collection (Name "" [])) (Resource (Name "" []))])

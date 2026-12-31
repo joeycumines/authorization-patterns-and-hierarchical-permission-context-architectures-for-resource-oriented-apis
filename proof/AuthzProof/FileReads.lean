@@ -5,7 +5,8 @@ public import AuthzProof.ImportLinks
 
 @[expose] public section
 open Aeneas.Bounded authz
-open AuthzProof.SchemaDecodeExact (FileMeaning RevisionMeaning FeaturesFileMeaning)
+open AuthzProof.SchemaDecodeExact (FileMeaning InheritMeaning)
+open AuthzProof.SchemaDecodeFieldsExact (integerVal)
 open AuthzProof.SchemaTotalBound (allCost allCostAt)
 open AuthzProof.MetamodelNames (CheckMetamodelNamesMeaning)
 
@@ -36,15 +37,29 @@ theorem header_fit {r : Record} {f} (fit : Fit r) (h : FileMeaning r (.Ok f)) : 
   | success m1 m2 valid m3 m10 m11 m15 m8 =>
     exact ⟨Nat.le_succ_of_le (string_fact (((string_gives r _).iff _).mpr m2) fit.small), merged_fit fit m8⟩
 
-theorem revision_gives (r : Record) : Gives Eq (descriptor.schema.files.revision r) (RevisionMeaning r) :=
-  of_iff ((SchemaDecodeExact.revision_total r).imp fun _ h => h.1) (SchemaDecodeExact.revision_exact r)
-
-theorem base_gives {o : Record} (p3) (fit : Fit o) : Gives Eq (descriptor.schema.fields.Features.file o p3) (FeaturesFileMeaning o p3) :=
-  of_iff ((SchemaDecodeExact.features_file_total o p3 fit.room).imp fun _ h => h.1) (SchemaDecodeExact.features_file_exact o p3 fit.room)
+theorem base_gives {o : Record} (language) (fit : Fit o) :
+    Gives Eq (descriptor.schema.fields.Features.file o language) (InheritMeaning (defaults language) o (tag 50)) := by
+  cases language <;>
+    exact of_iff ((SchemaDecodeExact.inherit_total _ o _ fit.room).imp fun _ h => h.1) (SchemaDecodeExact.inherit_exact _ o _ fit.room)
 
 theorem string_test (s t : Str) :
     Str.eq s t = .ok (decide (s.bytes.val = t.bytes.val)) := by
   by_cases h : s.bytes.val = t.bytes.val <;> simp [Str.eq,h]
+
+theorem language_gives (r : Record) : Gives Eq (descriptor.schema.files.revision r) (Language r) := by
+  refine tries (string_gives r _) (fun word _ => known (integer_known r _) ?_) (by passes)
+  cases integerVal r (tag 14) with
+  | none =>
+    refine becomes ?_ (pick (fun _ => ret rfl) fun _ => pick (fun _ => ret rfl) fun _ => refuses _)
+    simp only [textIsEmpty, string_test, alloc.string.String.as_str, Aeneas.Bounded.bind_ok]
+    by_cases empty : word.bytes.val = [] <;> by_cases two : word.bytes.val = syntaxes.1 <;>
+      simp [empty, two] <;> simp_all [syntaxes] <;> rfl
+  | some edition =>
+    have low : (⟨1000, by decide⟩ : Std.U64) ≤ edition ↔ 1000 ≤ edition.val := Iff.rfl
+    have high : edition ≤ (⟨1002, by decide⟩ : Std.U64) ↔ edition.val ≤ 1002 := Iff.rfl
+    refine becomes ?_ (pick (fun _ => ret rfl) fun _ => refuses _)
+    simp only [low, high, string_test, alloc.string.String.as_str, Aeneas.Bounded.bind_ok]
+    by_cases a : 1000 ≤ edition.val <;> by_cases b : edition.val ≤ 1002 <;> simp [a, b, syntaxes]
 
 theorem matched (b : Bool) (k : Bool → Result γ) :
     (if b then Result.ok true >>= k else Result.ok false >>= k) = k b := by cases b <;> rfl
@@ -102,9 +117,13 @@ theorem file_gives {s : Schema} {bytes : Slice Std.U8} (w : Wide s (bytes.val.le
   refine pick_iff (by rw [decide_eq_true_iff]; exact Iff.rfl) (fun _ => ?_) fun _ => ?_
   · refine tries (metamodel_gives f fit) (fun _ _ => push_gives ?_ fun v _ => ret .ok) (by passes)
     have := w.files; exact room (by omega)
-  · refine tries (revision_gives r) (fun p3 _ => ?_) (by passes)
-    refine tries (base_gives p3 ho) (fun base _ => ?_) (by passes)
-    refine tries_state (types_gives _ base p3 hp fit (w.less (by omega))) (fun s1 h1 => ?_) (by passes)
+  · refine tries (language_gives r) (fun language _ => ?_) (by passes)
+    refine tries (base_gives language ho) (fun base _ => ?_) (by passes)
+    dsimp -zeta only
+    open_join rest
+    refine becomes (y := rest (isProto3 language)) (by cases language <;> rfl) ?_
+    unfold rest
+    refine tries_state (types_gives _ base _ hp fit (w.less (by omega))) (fun s1 h1 => ?_) (by passes)
     have w1 := types_wide (k := allCostAt (tag 6) r.fields.val + 1) h1 hp fit (w.less (by omega))
     refine tries_state (services_gives _ (by omega) fit (w1.less (by omega))) (fun s2 h2 => ?_) (by passes)
     have w2 := services_wide (k := 1) h2 w1

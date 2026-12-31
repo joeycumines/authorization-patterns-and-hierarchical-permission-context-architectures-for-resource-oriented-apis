@@ -198,9 +198,8 @@ structure Supplied (caller : server.Caller) (q : context.Query) (snapshot : cont
   proof : Time.Valid snapshot.proof_expiry
   session : Time.Valid snapshot.session_expiry
 
-theorem tag_text {c : descriptor.Catalog} {t : Str} (h : Etag.Tag c t) : Utf8Valid t.bytes.val := by
-  rw [show t.bytes.val = _ from h, CatalogExtraLaws.etagSpec]
-  exact Utf8Valid.of_ascii (CatalogExtraLaws.escapeBytes_ascii _)
+theorem tag_text {c : descriptor.Catalog} {t : Str} (h : Etag.Tag c t) : Utf8Valid t.bytes.val :=
+  Utf8Valid.of_ascii fun x mem => by have := h.ascii x mem; omega
 
 /-- §4.4. **The client reads what the server answered.** Encode any answer to a
     context query in either encoding, and if it fits one message its decoder

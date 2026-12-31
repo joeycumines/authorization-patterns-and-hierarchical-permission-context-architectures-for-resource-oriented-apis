@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidWildcard (Place "a" []))
+= (Diagnostic InvalidWildcard (Place "a" []))

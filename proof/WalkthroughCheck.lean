@@ -286,20 +286,9 @@ def story : Result Story := do
     fourth (← within c4 team) (← offer c4 update)
 
 /-! What the descriptors and policies above entail. -/
-/-- §3.8's length-prefixed grammar, read off `walkthrough.proto`. -/
-def tag : Str := ⟨⟨literalBytes%[
-  "\"v1S15:widgets.example;R1[22:widgets.example/Widget;7:widgets;15:suite.v1.Widget;15:widgets.example;6:Widget;4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]]",
-  "K4[",
-  "11:widgets.get;22:widgets.example/Widget;3:get;r01[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]",
-  "12:widgets.list;22:widgets.example/Widget;4:list;r01[4(L9:companies;V7:company;L5:teams;V4:team;)]",
-  "14:widgets.update;22:widgets.example/Widget;6:update;u01[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]",
-  "14:widgets.create;22:widgets.example/Widget;6:create;c01[4(L9:companies;V7:company;L5:teams;V4:team;)]",
-  "]M3[",
-  "32:suite.v1.WidgetService/GetWidget;25:suite.v1.GetWidgetRequest;QRU1[11:widgets.get;22:widgets.example/Widget;3:get;r0X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-]--Ag22:widgets.example/Widget;X4:name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-",
-  "34:suite.v1.WidgetService/ListWidgets;27:suite.v1.ListWidgetsRequest;QRU1[12:widgets.list;22:widgets.example/Widget;4:list;r0P6:parent;1[4(L9:companies;V7:company;L5:teams;V4:team;)]01(4:team;)-]--Al22:widgets.example/Widget;P6:parent;1[4(L9:companies;V7:company;L5:teams;V4:team;)]01(4:team;)-",
-  "35:suite.v1.WidgetService/UpdateWidget;28:suite.v1.UpdateWidgetRequest;QWU2[14:widgets.update;22:widgets.example/Widget;6:update;u0X11:widget.name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()-14:widgets.create;22:widgets.example/Widget;6:create;c0Q11:widget.name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()C13:allow_missing;]--Au22:widgets.example/Widget;X11:widget.name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()U16:widget;X11:widget.name;1[6(L9:companies;V7:company;L5:teams;V4:team;L7:widgets;V6:widget;)]00()",
-  "12{4:name;1os0-12:display_name;1ws0-}",
-  "]\""],by decide +kernel⟩⟩
+/-- §3.8's digest of `walkthrough.proto`. Like the suite's, it was taken with another implementation of SHA-256,
+    from the bytes that `AuthzProof.Canonical` spells. -/
+def tag : Str := t%"\"980ae754bc812c2804034e523b9c5a4654193a157444e10fab58e906718a0b84\""
 
 def number (n : Nat) : Std.U64 := UScalar.wrap .U64 n
 def sent (anchor : name.Name) (profile : context.Profile) (floor : Option Str) (n : Nat) : context.Query × client.Ticket :=
@@ -374,8 +363,9 @@ def rootQuery : context.Query := ⟨t%"widgets.example",one root,.ScopedClaims,n
 def nameless : Result (List (Except policy.expand.PolicyError Reply)) := do
   return [← asked none ⟨t%"",nil,.GrantShaped,none⟩,← asked none rootQuery]
 def ungranted := asked (some t%"widgets.example") rootQuery
+/-- The digest is of the service name and three empty lists: `01 00 0f widgets.example 00 00 00`. -/
 def ungrantedReply : Reply := .Ok
-  ⟨⟨⟨t%"widgets.example",t%"\"v1S15:widgets.example;R0[]K0[]M0[]\"",t%"alice/session-1",t%"t",now⟩,
+  ⟨⟨⟨t%"widgets.example",t%"\"e2715baabf5c73958866dd43ffdbcaa49a6342d1703968dd2297698e62c3f593\"",t%"alice/session-1",t%"t",now⟩,
     .GrantShaped,nil,one ⟨root,one root,nil,false⟩,⟨0,by decide⟩⟩,nil,t%"alice",now,⟨0,by decide⟩⟩
 
 kernel_reduction walkthrough : execution = .ok expected

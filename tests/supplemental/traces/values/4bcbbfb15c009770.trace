@@ -1,0 +1,4 @@
+policy::Selector::operation "" ""
+= (Selector (Exact "") (Operation ""))
+client::Verdict::PartialEq::eq Allow Allow
+= true

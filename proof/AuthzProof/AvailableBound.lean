@@ -75,9 +75,9 @@ theorem descriptor_file_space {bytes tags s} (decl : Declares bytes tags (.Ok s)
         · cases same; omega
       | _ => cases step; omega
 
-private theorem from_files {s v files out} (run : Goes (FileResource s) Ok v files (.Ok out)) :
-    out.val.length ≤ v.val.length + fileSpace files := by
-  induction files generalizing v with
+private theorem from_files {s a files w} (run : Goes (FileResource s) Ok a files (.Ok w)) :
+    w.resources.val.length ≤ a.resources.val.length + fileSpace files := by
+  induction files generalizing a with
   | nil => cases run with | nil eq => cases eq; simp [fileSpace]
   | cons f fs ih =>
     cases run with
@@ -87,24 +87,24 @@ private theorem from_files {s v files out} (run : Goes (FileResource s) Ok v fil
         rcases read with ⟨_,kids⟩ | ⟨_,empty⟩
         · exact Nat.le_trans (kids_count kids) (SchemaTotalBound.allCostAt_le_allCost _ _)
         · cases empty; simp
-      have := offers_length _ offer
+      have := (offers_grown offer).resources
       have := ih tail
       simp only [fileSpace,List.map_cons,List.sum_cons] at *
       omega
 
-theorem available_bound {bytes tags raw} (decl : Declares bytes tags (.Ok raw))
-    (package : Str) (lite : Bool) (a : descriptor.extensions.Annotators) {own available}
+theorem gathered_bound {bytes tags raw} (decl : Declares bytes tags (.Ok raw))
+    (package : Str) (lite : Bool) (a : descriptor.extensions.Annotators) {own w}
     (size : own.val.length ≤ 2048 * 16777216)
-    (run : AvailableResources {raw with extension_package := package, core_client := lite, annotators := a} own (.Ok available)) :
-    available.val.length ≤ 2050 * 16777216 := by
+    (run : Gathers {raw with extension_package := package, core_client := lite, annotators := a} own (.Ok w)) :
+    w.resources.val.length ≤ 2050 * 16777216 := by
   obtain ⟨v,fromMessages,fromFiles⟩ := Then.ok run
-  have msgs := messages_length v fromMessages
+  have msgs := (messages_grown fromMessages).resources
   have files := from_files fromFiles
   have bound := descriptor_file_space decl
   have ⟨_,_,_,limit,used⟩ := SchemaTotalBound.declared_budget decl
   unfold SchemaTotalBound.schemaBudget at used
-  dsimp only at msgs files
+  dsimp only [OwnTypes] at msgs files
   omega
 
-#print axioms available_bound
+#print axioms gathered_bound
 end AuthzProof.SchemaRules

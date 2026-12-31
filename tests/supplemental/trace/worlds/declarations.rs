@@ -3,11 +3,13 @@
 //! everything around it stays as it was.
 
 use super::api::wire;
-use super::evolution::show;
+use super::evolution::{blame, show, survey};
 use super::schema;
 use crate::trace::Session;
 use crate::trace::choices::Choices;
+use crate::trace::codec::val;
 use crate::trace::val::{Val, con, fixture, text};
+use authz::descriptor::AuthzExtensions;
 use std::sync::OnceLock;
 
 /// It holds everything that these services import.
@@ -255,6 +257,52 @@ fn edit(choices: &mut Choices<'_>, set: &mut Vec<Part>) {
     }
 }
 
+/// Two files of other packages define a type instead of the service, and they
+/// can disagree about it.
+fn define_elsewhere(choices: &mut Choices<'_>, set: &mut Vec<Part>) {
+    let mut all = Vec::new();
+    places(Kind::Set, set, &mut Vec::new(), &mut all);
+    all.retain(|place| inside(place.of, place.number) == Some(Kind::Resource));
+    if all.is_empty() {
+        return;
+    }
+    let place = choices.pick(&all);
+    let (&at, above) = place.path.split_last().expect("a part has a position");
+    let one = declaration(set, above).remove(at);
+    let text = |number, value: &str| Part {
+        number,
+        value: Value::Bytes(value.into()),
+    };
+    let mut other = one.clone();
+    if let Value::Declares(_, parts) = &mut other.value {
+        match choices.below(3) {
+            0 => {}
+            1 => parts.push(text(2, "elsewhere/{id}")),
+            _ => parts.retain(|part| part.number != 2),
+        }
+    }
+    for (name, package, resource) in [
+        ("elsewhere/a.proto", "elsewhere.a", one),
+        ("elsewhere/b.proto", "elsewhere.b", other),
+    ] {
+        let options = Part {
+            number: 8,
+            value: Value::Declares(Kind::FileOptions, vec![resource]),
+        };
+        let file = vec![
+            text(1, name),
+            text(2, package),
+            text(3, "google/api/resource.proto"),
+            options,
+            text(12, "proto3"),
+        ];
+        set.push(Part {
+            number: 1,
+            value: Value::Declares(Kind::File, file),
+        });
+    }
+}
+
 /// The files of the services themselves.
 fn sources() -> &'static [(&'static str, Vec<Part>)] {
     static SOURCES: OnceLock<Vec<(&str, Vec<Part>)>> = OnceLock::new();
@@ -291,17 +339,28 @@ pub fn run(choices: &mut Choices<'_>, session: &mut Session) {
             let (_, other) = choices.pick(sources);
             set.extend(other);
         }
-        for _ in 0..1 + choices.below(3) {
-            edit(choices, &mut set);
+        if choices.rarely(6) {
+            define_elsewhere(choices, &mut set);
+        } else {
+            for _ in 0..1 + choices.below(3) {
+                edit(choices, &mut set);
+            }
         }
         if choices.rarely(8) {
             service = choices.pick(&["widgets.example", "gen.example", "missing", ""]);
         }
-        let descriptors = con("cat", [Val::File(IMPORTS), Val::Bytes(write(&set))]);
-        let made = session.call(
-            "descriptor::Catalog::interpret",
-            [descriptors, text(service)],
-        );
+        let own = write(&set);
+        let descriptors = con("cat", [Val::File(IMPORTS), Val::Bytes(own.clone())]);
+        let args = [descriptors.clone(), text(service)];
+        let made = session.call("descriptor::Catalog::interpret", args);
+        let with = val(AuthzExtensions::REFERENCE);
+        blame(session, &made, &descriptors, service, with);
+        if choices.rarely(4) {
+            let files: Vec<_> = wire::chunks(&own, 1)
+                .map(|file| wire::text(file, 1))
+                .collect();
+            survey(choices, session, descriptors, &files);
+        }
         if let Some(slot) = made.slot() {
             show(session, &Val::Slot(slot));
             session.call("server::etag::descriptor_etag", [Val::Slot(slot)]);

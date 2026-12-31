@@ -1,0 +1,2 @@
+server::QueryError::Display::fmt (QueryError Unavailable []) []
+= (pair (Ok unit) ["snapshot unavailable"])

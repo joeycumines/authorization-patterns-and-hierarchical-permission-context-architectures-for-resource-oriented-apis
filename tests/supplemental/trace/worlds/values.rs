@@ -24,6 +24,18 @@ fn word(choices: &mut Choices<'_>) -> Val {
     ]))
 }
 
+fn optional(choices: &mut Choices<'_>, item: fn(&mut Choices<'_>) -> Val) -> Val {
+    if choices.rarely(2) {
+        con("none", [])
+    } else {
+        con("some", [item(choices)])
+    }
+}
+
+fn steps(choices: &mut Choices<'_>) -> Val {
+    list(choices, |choices| Val::Num(choices.pick(&[0, 4, 51_001])))
+}
+
 fn some_name(choices: &mut Choices<'_>) -> Name {
     if choices.rarely(3) {
         let odd = [
@@ -124,7 +136,24 @@ fn value(choices: &mut Choices<'_>, path: &str) -> Option<Val> {
             "ConflictingPermission",
             "TooManyResources",
             "TooManyPatterns",
+            "ConflictingResource",
         ],
+        "Change" => &["Added", "Removed", "Edited"],
+        "KeyPart" => &["ResourceType", "Class", "ExplicitGrantOnly", "Patterns"],
+        "MethodPart" => &[
+            "Disposition",
+            "Signature",
+            "Shape",
+            "Permissions",
+            "Targets",
+            "Patterns",
+            "Conditions",
+            "Wildcards",
+            "ItemFilter",
+            "Batch",
+            "Guards",
+        ],
+        "ResourcePart" => &["Plural", "Patterns"],
         "PatternError" => &["InvalidSegment", "RepeatedVariable", "TooLong"],
         "RegionError" => &["InvalidHole"],
         "NameError" => &[
@@ -136,7 +165,7 @@ fn value(choices: &mut Choices<'_>, path: &str) -> Option<Val> {
         "FenceError" => &["InvalidFloor", "Unavailable"],
         "ReplicaState" => &["Active", "FloorUnplaceable", "Retired"],
         "SourceError" => &["EmptyToken", "InvalidRevision", "InvalidEpoch"],
-        "AlertKind" => &["PrivateRule", "NonUniqueResource"],
+        "AlertKind" => &["PrivateRule", "NonUniqueResource", "BroaderThanCeiling"],
         "Decision" => &["Allow", "Deny"],
         "ErrorPolicy" => &["FailClosed", "SkipErrors"],
         "Fault" => &["Succeeded", "Failed"],
@@ -244,6 +273,31 @@ fn value(choices: &mut Choices<'_>, path: &str) -> Option<Val> {
                 [word(choices)],
             ),
         },
+        "Place" => con("Place", [word(choices), steps(choices)]),
+        "Diagnostic" => {
+            let error = part("RegistrationError", choices)?;
+            con("Diagnostic", [error, part("Place", choices)?])
+        }
+        "Idempotency" => match choices.below(4) {
+            0 => con("Other", [Val::Num(3)]),
+            other => con(["Unknown", "NoSideEffects", "Idempotent"][other - 1], []),
+        },
+        "Api" => con("Api", [optional(choices, word), list(choices, word)]),
+        "ModuleRpc" => {
+            let declared = con(choices.pick(&["true", "false"]), []);
+            let level = part("Idempotency", choices)?;
+            con(
+                "ModuleRpc",
+                [word(choices), declared, level, part("Place", choices)?],
+            )
+        }
+        "Module" => {
+            let made =
+                |kind| move |choices: &mut Choices<'_>| value(choices, kind).expect("a value");
+            let apis = list(choices, made("Api"));
+            let orphans = list(choices, made("Place"));
+            con("Module", [apis, orphans, list(choices, made("ModuleRpc"))])
+        }
         "AuthzExtensions" => {
             let field = if choices.rarely(2) {
                 con("none", [])

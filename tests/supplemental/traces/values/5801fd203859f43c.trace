@@ -1,2 +1,0 @@
-freshness::FenceError::Debug::fmt InvalidFloor []
-= (pair (Ok unit) ["InvalidFloor"])

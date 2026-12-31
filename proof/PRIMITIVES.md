@@ -37,6 +37,9 @@ Inline (non-`external.tsv`) primitives audited separately:
   `.fail .integerOverflow/.divisionByZero`, whereas Rust normally panics under
   the pinned dev profile. Rust tests and this audit treat panic/overflow as a
   panic-freedom obligation on the reachable domain, not as a library `Err`.
+- **`&` and `^` on `u64`**, in SHA-256 only: total. `ScalarLaws.lean`
+  `UScalar.and_val` and `UScalar.xor_val` say that the result is the bitwise
+  operation on the two values, which the kernel computes on literals.
 - **Index intrinsics** (`core::slice::index::_::index`, `index_mut`) lower to
   `Slice.index_usize`/`Slice.index_mut_usize` (`ExtractBase.ml:1276-1279`);
   `index_mut` is used only with scalar `usize` indices (checked in

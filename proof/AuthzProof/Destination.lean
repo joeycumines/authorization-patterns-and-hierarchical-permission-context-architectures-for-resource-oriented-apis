@@ -60,7 +60,7 @@ theorem creation_diagnostic (domain : Str) {m : descriptor.Method} (size : KeyFi
   unfold server.flow.creation_denial CreationDiagnostic
   refine bind_fact (primary m) (fun k key => ?_)
   refine first_or _ _ _ _ (server.flow.creation_denial_loop.body domain k) ?_ ?_ ?_
-  · obtain ⟨s,_,run,rfl,unique⟩ := Denial.denied domain k pb%"" .nil (size _ key) (by decide)
+  · obtain ⟨s,_,run,rfl,unique⟩ := Denial.denied domain k pb%"" .nil (size _ key)
     exact ⟨s,by simp [server.flow.creation_denial_loop.body,alloc.string.String.deref,
       alloc.string.String.as_str,run],unique⟩
   · intro c rest skip
@@ -340,7 +340,7 @@ theorem destination (p : Pending) (catalog : descriptor.Catalog) (m : descriptor
       cases v <;> exact ⟨_,_,rfl,rfl,spec⟩
     all_goals
       exact known rfl (bind_fact (primary m) (fun k key => known rfl
-        (bind_fact (Denial.denied p.domain k pb%"" .nil (size k key) (by decide)) (fun _ _ => ret rfl))))
+        (bind_fact (Denial.denied p.domain k pb%"" .nil (size k key)) (fun _ _ => ret rfl))))
 
 /-- The step queues at most one check and may restate the effect in its slot. -/
 def Held (a : server.Authority) (slots cost : Nat) (p r : Pending) :=

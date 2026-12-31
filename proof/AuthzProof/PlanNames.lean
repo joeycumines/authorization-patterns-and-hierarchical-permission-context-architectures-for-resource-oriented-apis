@@ -95,13 +95,13 @@ structure Follows (prior out : alias.Resolution) (target : name.Name) (visibilit
     else out.segments = prior.segments ∧ out.visible = prior.visible
   shows_ : Shows prior out target visibility
 
-/-- A prefix found nothing. The first miss widens the last segment of that prefix. -/
+/-- A prefix found nothing. The first miss is kept. The caller sees only that there was one. -/
 structure Misses (prior out : alias.Resolution) : Prop where
   indirect : out.indirect = true
   unknown : out.unknown = prior.unknown
   segments : out.segments = prior.segments
   visible : out.visible = prior.visible
-  missing : if prior.missing.val = [] then Gap prior.missing prior.segments out.missing else out.missing = prior.missing
+  missing : if prior.missing.val = [] then Gap prior.missing prior.known out.missing else out.missing = prior.missing
   known : out.known = prior.known
   gap : Gap prior.open prior.known out.open
 
@@ -151,7 +151,6 @@ theorem is_empty {α : Type} (v : Vec α) : Vec.is_empty v = .ok (decide (v.val 
 
 /-- There is a prefix to widen, and room to say so. -/
 structure Roomy (state : alias.Resolution) : Prop where
-  segments : state.segments.val ≠ []
   known : state.known.val ≠ []
   missing : state.missing.val.length + 1 < UScalarTy.Usize.size
   gaps : state.open.val.length + 1 < UScalarTy.Usize.size
@@ -160,7 +159,8 @@ set_option linter.unusedSimpArgs false in
 private theorem follow_exact (entry : alias.Alias) {state : alias.Resolution} (h : Roomy state) :
     ∃ out, alias.follow entry {state with indirect := true} = .ok out ∧ VerifiedEffect state out (some entry) := by
   obtain ⟨last,wide,sub,push,gap⟩ := append_gap state.open state.known h.known h.gaps
-  obtain ⟨back,missed,subM,pushM,gapM⟩ := append_gap state.missing state.segments h.segments h.missing
+  obtain ⟨back,missed,subM,pushM,gapM⟩ := append_gap state.missing state.known h.known h.missing
+  cases Result.ok.inj (subM.symm.trans sub)
   have opens := is_empty state.open
   have misses := is_empty state.missing
   unfold alias.follow
@@ -169,7 +169,7 @@ private theorem follow_exact (entry : alias.Alias) {state : alias.Resolution} (h
   | Missing supplied =>
     by_cases first : state.missing.val = []
     · exact ⟨{state with indirect := true,missing := missed,«open» := wide},
-        by simp [push,misses,first,subM,pushM],⟨rfl,rfl,rfl,rfl,by simpa [first] using gapM,rfl,gap⟩⟩
+        by simp [push,misses,first,pushM],⟨rfl,rfl,rfl,rfl,by simpa [first] using gapM,rfl,gap⟩⟩
     · exact ⟨{state with indirect := true,«open» := wide},
         by simp [push,misses,first],⟨rfl,rfl,rfl,rfl,by simp [first],rfl,gap⟩⟩
   | Resolved supplied target visibility =>
@@ -421,12 +421,17 @@ structure Ranged (processed : List Str) (parts : Vec Str) (gaps : Vec Std.Usize)
   weight_le : weight parts.val ≤ 65537 + weight processed
   gaps_le : gaps.val.length ≤ processed.length
   ordered : (gaps.val.map UScalar.val).Pairwise (· < ·)
-  inside : ∀ i ∈ gaps.val.map UScalar.val, i < parts.val.length
   utf8 : ∀ s ∈ parts.val, Utf8Valid s.bytes.val
 
+/-- The open places are places of the name. -/
+def Within (parts : Vec Str) (gaps : Vec Std.Usize) : Prop := ∀ i ∈ gaps.val.map UScalar.val, i < parts.val.length
+
+/-- A lookup that missed is a place of the name as the caller may know it, which is all the caller gets to see. -/
 structure BoundedState (processed : List Str) (r : alias.Resolution) : Prop where
   found : Ranged processed r.segments r.missing
   shown : Ranged processed r.known r.open
+  placed : r.open.val = [] → Within r.segments r.missing
+  inside : Within r.known r.open
 
 def Initial : alias.Resolution := ⟨Vec.new _,false,true,Vec.new _,false,Vec.new _,Vec.new _⟩
 
@@ -436,9 +441,8 @@ def Step (aliases : alias.Aliases) (written : List Str) (prior out : alias.Resol
     ∃ picked, Scan.Lookup (fun a => Matches (Alias.Spelling a) written prior.segments.val)
       entries.val picked ∧ VerifiedEffect prior out picked
   | .Advisory hints =>
-    if prior.unknown then out = prior else
-      ∃ picked, Scan.Lookup (fun h => Matches (HintName h) written prior.segments.val)
-        hints.val picked ∧ AdvisoryEffect prior out picked
+    ∃ picked, Scan.Lookup (fun h => Matches (HintName h) written prior.segments.val)
+      hints.val picked ∧ AdvisoryEffect prior out picked
 
 /-- Resolving more than one prefix retains the original spelling as a second
     lookup key, even after replacing a prefix. -/
@@ -457,12 +461,9 @@ theorem advisory_shown {hints parts r} (h : Resolved (.Advisory hints) parts r) 
   | initial => rfl
   | next _ _ _ step ih =>
     unfold Step at step
-    dsimp only at step
-    split at step
-    · rw [step]; exact ih
-    · obtain ⟨_ | _, _, effect⟩ := step
-      · rw [effect]; exact ih
-      · rw [effect.2.2]; exact ih
+    obtain ⟨_ | _, _, effect⟩ := step
+    · rw [effect]; exact ih
+    · rw [effect.2.2]; exact ih
 
 /-- The literal segments a pattern opens with, up to its first variable. -/
 def leading : List domain.Atom → List Str
@@ -551,119 +552,143 @@ theorem weight_take_le (parts : List Str) (i : Nat) : weight (parts.take i) ≤ 
 private theorem Ranged.append {parts out : Vec Str} {gaps : Vec Std.Usize} {written : List Str} {s : Str}
     (bound : Ranged written parts gaps) (eq : out.val = parts.val ++ [s]) (utf8 : Utf8Valid s.bytes.val) :
     Ranged (written ++ [s]) out gaps := by
-  refine ⟨?_,by simpa using Nat.le_succ_of_le bound.gaps_le,bound.ordered,?_,?_⟩
+  refine ⟨?_,by simpa using Nat.le_succ_of_le bound.gaps_le,bound.ordered,?_⟩
   · have h := bound.weight_le
     simp only [eq,weight_append]
     omega
-  · intro i mem
-    have lt := bound.inside i mem
-    rw [eq]; simp; omega
   · intro t mem
     rw [eq] at mem
     rcases List.mem_append.mp mem with earlier | last
     · exact bound.utf8 t earlier
     · exact List.mem_singleton.mp last ▸ utf8
 
+private theorem Within.append {parts out : Vec Str} {gaps : Vec Std.Usize} {s : Str} (h : Within parts gaps)
+    (eq : out.val = parts.val ++ [s]) : Within out gaps := fun i mem => by
+  have := h i mem
+  rw [eq]; simp; omega
+
+private theorem Within.gap {parts out : Vec Str} {gaps more : Vec Std.Usize} {s : Str} (h : Within parts gaps)
+    (eq : out.val = parts.val ++ [s]) (gap : Gap gaps out more) : Within out more := fun i mem => by
+  rw [show more.val.map UScalar.val = _ from gap] at mem
+  rcases List.mem_append.mp mem with mem | mem
+  · exact h.append eq i mem
+  · cases List.mem_singleton.mp mem; rw [eq]; simp
+
+private theorem Within.none {parts : Vec Str} {gaps : Vec Std.Usize} (empty : gaps.val = []) : Within parts gaps := by
+  simp [Within,empty]
+
 private theorem Ranged.canonical {written : List Str} {n : name.Name} {gaps : Vec Std.Usize}
     (canonical : Canonical n) (empty : gaps.val = []) : Ranged written n.segments gaps := by
   have w := canonical_weight canonical
   have parts := (NameBytes.limits canonical).2.2.2
-  exact ⟨by omega,by simp [empty],by simp [empty],by simp [empty],fun t ht => (parts t ht).2⟩
+  exact ⟨by omega,by simp [empty],by simp [empty],fun t ht => (parts t ht).2⟩
 
-private theorem Ranged.gap {parts out : Vec Str} {gaps more : Vec Std.Usize} {written : List Str} {s : Str}
-    (bound : Ranged written parts gaps) (eq : out.val = parts.val ++ [s]) (utf8 : Utf8Valid s.bytes.val)
-    (gap : Gap gaps out more) : Ranged (written ++ [s]) out more := by
+/-- Opening the last ID keeps the places in order if each was a place of the name before. -/
+private theorem Ranged.gap {parts out other base : Vec Str} {gaps more : Vec Std.Usize} {written : List Str} {s : Str}
+    (bound : Ranged written parts gaps) (inside : Within base gaps) (eq : out.val = parts.val ++ [s])
+    (ends : other.val = base.val ++ [s]) (utf8 : Utf8Valid s.bytes.val) (gap : Gap gaps other more) :
+    Ranged (written ++ [s]) out more := by
   have initial := bound.append eq utf8
   have count := congrArg List.length gap
   simp only [List.length_map,List.length_append,List.length_singleton] at count
-  refine ⟨initial.weight_le,?_,?_,?_,initial.utf8⟩
+  refine ⟨initial.weight_le,?_,?_,initial.utf8⟩
   · have w := bound.gaps_le
     simp; omega
   · rw [gap,List.pairwise_append]
     refine ⟨bound.ordered,by simp,fun i hi j hj => ?_⟩
     obtain rfl := List.mem_singleton.mp hj
-    have lt := bound.inside i hi
-    rw [eq]; simp; exact lt
-  · simp only [Gap] at gap
-    simp only [gap,List.mem_append,List.mem_singleton]
-    intro i hi
-    rcases hi with hi | rfl
-    · exact initial.inside i hi
-    · rw [eq]; simp
+    have lt := inside i hi
+    rw [ends]; simp; exact lt
 
 private theorem step_bound {aliases : alias.Aliases} (targets : Targets aliases)
     {written : List Str} {s : Str} {prior out : alias.Resolution} {appended known : Vec Str}
-    (bound : BoundedState written prior) (app : appended.val = prior.segments.val ++ [s])
+    (bound : BoundedState written prior) (quiet : ∀ hints, aliases = .Advisory hints → prior.open.val = [])
+    (app : appended.val = prior.segments.val ++ [s])
     (kept : known.val = prior.known.val ++ [s]) (utf8 : Utf8Valid s.bytes.val)
     (step : Step aliases (written ++ [s]) { prior with segments := appended, known } out) :
     BoundedState (written ++ [s]) out := by
   have found := bound.found.append app utf8
   have shown := bound.shown.append kept utf8
-  have base : BoundedState (written ++ [s]) { prior with segments := appended, known } := ⟨found,shown⟩
+  have base : BoundedState (written ++ [s]) { prior with segments := appended, known } :=
+    ⟨found,shown,fun shut => (bound.placed shut).append app,bound.inside.append kept⟩
   cases aliases with
   | Verified entries =>
     obtain ⟨chosen,first,effect⟩ := step
     cases chosen with
     | none => exact effect.symm ▸ base
     | some a =>
+      have closed {v : Vec Std.Usize} (gap : Gap prior.open known v) (shut : v.val = []) : False := by
+        have := congrArg List.length gap
+        simp [shut] at this
       cases a with
       | Missing _ =>
         have effect : Misses _ out := effect
-        constructor
+        refine ⟨?_,?_,fun shut => (closed effect.gap shut).elim,?_⟩
         · have gap := effect.missing
           rw [effect.segments]
           split at gap
-          · exact bound.found.gap app utf8 gap
+          · rename_i empty
+            exact bound.found.gap (.none empty) app kept utf8 gap
           · rw [gap]; exact found
-        · rw [effect.known]; exact bound.shown.gap kept utf8 effect.gap
+        · rw [effect.known]; exact bound.shown.gap bound.inside kept kept utf8 effect.gap
+        · rw [effect.known]; exact bound.inside.gap kept effect.gap
       | Resolved _ target visibility =>
         have effect : Follows _ out target visibility := effect
         simp only [Scan.Lookup] at first
         have good : Canonical target := targets _ target _ first.mem
-        constructor
-        · have path := effect.path
-          rw [effect.missing]
+        have shows_ := effect.shows_
+        unfold Shows at shows_
+        have path := effect.path
+        refine ⟨?_,?_,fun shut => ?_,?_⟩
+        · rw [effect.missing]
           split at path
           case isTrue none_ => rw [path.1]; exact .canonical good none_
           case isFalse => rw [path.1]; exact found
-        · have shows_ := effect.shows_
-          unfold Shows at shows_
-          split at shows_
+        · split at shows_
           case isTrue both => rw [shows_.1,shows_.2]; exact .canonical good both.2
-          case isFalse => rw [shows_.1]; exact bound.shown.gap kept utf8 shows_.2
+          case isFalse => rw [shows_.1]; exact bound.shown.gap bound.inside kept kept utf8 shows_.2
+        · split at shows_
+          case isTrue both =>
+            rw [effect.missing]
+            split at path
+            case isTrue none_ => exact .none none_
+            case isFalse => rw [path.1]; exact (bound.placed both.2).append app
+          case isFalse => exact (closed shows_.2 shut).elim
+        · split at shows_
+          case isTrue both => rw [shows_.2]; exact .none both.2
+          case isFalse => rw [shows_.1]; exact bound.inside.gap kept shows_.2
   | Advisory hints =>
-    simp only [Step] at step
-    split at step
-    · exact step.symm ▸ base
+    have shut := quiet hints rfl
     obtain ⟨chosen,first,effect⟩ := step
     cases chosen with
     | none => exact effect.symm ▸ base
     | some a =>
       obtain ⟨core,same,opens⟩ := effect
-      refine ⟨?_,by rw [same,opens]; exact shown⟩
-      cases a with
-      | InPlace _ => rw [core.1]; exact bound.found.gap app utf8 core.2.2.2.2
-      | Resolved _ target =>
-        simp only [Scan.Lookup] at first
-        rw [core.1]; exact .canonical (targets _ target first.mem) core.2.2.2.2
-      | Unknown _ => rw [core.1,core.2.2.2.2]; exact found
+      refine ⟨?_,by rw [same,opens]; exact shown,fun _ => ?_,by rw [opens]; exact .none shut⟩
+      · cases a with
+        | InPlace _ => rw [core.1]; exact bound.found.gap (bound.placed shut) app app utf8 core.2.2.2.2
+        | Resolved _ target =>
+          simp only [Scan.Lookup] at first
+          rw [core.1]; exact .canonical (targets _ target first.mem) core.2.2.2.2
+        | Unknown _ => rw [core.1,core.2.2.2.2]; exact found
+      · cases a with
+        | InPlace _ => rw [core.1]; exact (bound.placed shut).gap app core.2.2.2.2
+        | Resolved _ target => exact .none core.2.2.2.2
+        | Unknown _ => rw [core.1,core.2.2.2.2]; exact (bound.placed shut).append app
 
-private theorem apply_step (aliases : alias.Aliases) (written : Vec Str) (prior : alias.Resolution) (roomy : Roomy prior) :
+private theorem apply_step (aliases : alias.Aliases) (written : Vec Str) (prior : alias.Resolution) (roomy : Roomy prior)
+    (segments : prior.segments.val ≠ []) :
     ∃ out, (match aliases with
       | .Verified entries => alias.verified entries written prior
-      | .Advisory hints => if prior.unknown then .ok prior else alias.advisory hints written prior) = .ok out ∧
+      | .Advisory hints => alias.advisory hints written prior) = .ok out ∧
       Step aliases written.val prior out := by
   cases aliases with
   | Verified entries =>
     obtain ⟨out,chosen,run,first,changed⟩ := verified_exact entries written prior roomy
     exact ⟨out,run,chosen,first,changed⟩
   | Advisory hints =>
-    cases flag : prior.unknown
-    · obtain ⟨out,chosen,run,first,changed⟩ := advisory_exact hints written prior roomy.segments roomy.missing
-      refine ⟨out,by simp [run],?_⟩
-      simp only [Step,flag,Bool.false_eq_true,ite_false]
-      exact ⟨chosen,first,changed⟩
-    · exact ⟨prior,by simp [Step,flag]⟩
+    obtain ⟨out,chosen,run,first,changed⟩ := advisory_exact hints written prior segments roomy.missing
+    exact ⟨out,run,chosen,first,changed⟩
 
 private theorem resolve_runs (aliases : alias.Aliases) (targets : Targets aliases)
     (supplied : Slice Str) (small : weight supplied.val ≤ 65537)
@@ -713,9 +738,10 @@ private theorem resolve_runs (aliases : alias.Aliases) (targets : Targets aliase
     have push : prior.segments.push s = .ok appended := Vec.push_of_lt _ _ (segFit priorBound.found)
     have pushShown : prior.known.push s = .ok shown := Vec.push_of_lt _ _ (segFit priorBound.shown)
     obtain ⟨out,call,law⟩ := apply_step aliases wrote {prior with segments := appended,known := shown}
-      ⟨by simp [appended],by simp [shown],gapFit priorBound.found,gapFit priorBound.shown⟩
+      ⟨by simp [shown],gapFit priorBound.found,gapFit priorBound.shown⟩ (by simp [appended])
     have utf8 := valid s (List.mem_of_getElem? here)
-    have nextBound : BoundedState wrote.val out := step_bound targets priorBound rfl rfl utf8 law
+    have nextBound : BoundedState wrote.val out := step_bound targets priorBound
+      (fun _ same => advisory_shown (same ▸ resolved)) rfl rfl utf8 law
     have resolvedNext : Resolved aliases wrote.val out := resolved.next rfl rfl law
     have tail : supplied.val.drop next.val = rest := by
       change supplied.val.drop (i.val + 1) = rest
@@ -732,11 +758,8 @@ private theorem resolve_runs (aliases : alias.Aliases) (targets : Targets aliase
       simp only at call
       simp [inc,Vec.deref_eq,call]
     | Advisory hints =>
-      cases flag : prior.unknown
-      · simp only [flag,Bool.false_eq_true,ite_false] at call
-        simp [inc,Vec.deref_eq,call]
-      · simp only [flag,ite_true,Result.ok.injEq] at call
-        simp [inc,call]
+      simp only at call
+      simp [inc,Vec.deref_eq,call]
 
 theorem resolve_exact (aliases : alias.Aliases) (targets : Targets aliases)
     (supplied : Slice Str) (small : weight supplied.val ≤ 65537)
@@ -745,8 +768,8 @@ theorem resolve_exact (aliases : alias.Aliases) (targets : Targets aliases)
       Resolved aliases supplied.val out ∧ BoundedState supplied.val out := by
   obtain ⟨k,out,bound,steps,resolved,ranges⟩ := resolve_runs aliases targets supplied small depth valid
     supplied.val ⟨0,by decide⟩ (Vec.new _) Initial (Nat.zero_le _) rfl rfl .initial
-    ⟨⟨by decide,by decide,by simp [Initial],by simp [Initial],by simp [Initial]⟩,
-      ⟨by decide,by decide,by simp [Initial],by simp [Initial],by simp [Initial]⟩⟩
+    ⟨⟨by decide,by decide,by simp [Initial],by simp [Initial]⟩,
+      ⟨by decide,by decide,by simp [Initial],by simp [Initial]⟩,fun _ => .none rfl,.none rfl⟩
   have fits : k ≤ LoopBound.steps (Initial,Vec.new Str,(⟨0,by decide⟩ : Std.Usize)) := by
     change k ≤ UScalarTy.Usize.size - 0
     have := supplied.bound
@@ -823,14 +846,10 @@ theorem Step.unique {aliases written before x y}
     obtain rfl := first.unique first'
     exact effect.unique effect'
   case Advisory hints =>
-    by_cases unknown : before.unknown = true
-    · simp only [Step,ite_eq_left unknown] at hx hy
-      exact hx.trans hy.symm
-    · simp only [Step,ite_eq_right unknown] at hx hy
-      obtain ⟨a,first,effect⟩ := hx
-      obtain ⟨a',first',effect'⟩ := hy
-      obtain rfl := first.unique first'
-      exact effect.unique effect'
+    obtain ⟨a,first,effect⟩ := hx
+    obtain ⟨a',first',effect'⟩ := hy
+    obtain rfl := first.unique first'
+    exact effect.unique effect'
 
 theorem resolved_empty {aliases s} (h : Resolved aliases [] s) : s = Initial := by
   generalize eq : ([] : List Str) = parts at h

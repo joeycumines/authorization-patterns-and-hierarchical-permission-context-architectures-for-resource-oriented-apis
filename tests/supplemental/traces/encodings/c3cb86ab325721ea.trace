@@ -1,0 +1,14 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::forbid (Name "" []) (Roles ["viewer"])))] [] [] [] [(ScopedCeiling (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) (Restricted [(Limit (Exact "widgets.example/Widget") Delete) (Limit Any Delete) (Limit (Exact "widgets.example/Widget") Update)])) (ScopedCeiling (Name "" []) Unrestricted)] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] ["suite.v1.WidgetService/SearchWidgets"] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::descriptor_etag #2
+= "\"f9d18ad17810bda0b145dd7a024ee017e60fa77fc50ed8ca92a672ecbb75a2a1\""
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Supplement [(policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])) (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))]))])
+= #3
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "widgets.example" "" "" [(Alert BroaderThanCeiling "widgets.get" (Name "" [])) (Alert BroaderThanCeiling "widgets.inspect" (Name "" [])) (Alert BroaderThanCeiling "widgets.compare" (Name "" []))] []))

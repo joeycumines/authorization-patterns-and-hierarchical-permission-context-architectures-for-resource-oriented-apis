@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::PartialEq::eq (Diagnostic TooLarge (Place "" [])) (Diagnostic TooLarge (Place "a" []))
+= false

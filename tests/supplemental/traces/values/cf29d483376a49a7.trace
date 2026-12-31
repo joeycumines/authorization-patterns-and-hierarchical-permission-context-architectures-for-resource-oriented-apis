@@ -1,0 +1,2 @@
+descriptor::register::module::Idempotency::Debug::fmt (Other 3) []
+= (pair (Ok unit) ["Other"])

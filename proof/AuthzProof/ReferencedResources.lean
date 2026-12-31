@@ -2,8 +2,8 @@ module
 public import AuthzProof.ReferenceNames
 
 /-! Imported resources retained by §4.2. Resolve each reference, except
-the reserved service-root type, against the available declarations. Only
-a new type needs a plural and a fresh domain. -/
+the reserved service-root type, against the available declarations, which
+have to agree on it. Only a new type needs a plural and a fresh domain. -/
 @[expose] public section
 open Aeneas.Bounded authz
 namespace AuthzProof.SchemaRules
@@ -84,31 +84,38 @@ private theorem local_copy (rs : Slice Resource) :
       rw [iterate_step step]
       exact ih j next n (by simp [j,next,len]) (by simpa [next] using all) (by simpa using cap)
 
-def Reference (available : Slice Resource) (reserved : Option Str) (v : Vec Resource) (id : Str) :
+def Reference (available : KnownTypes) (reserved : Option Str) (v : Vec Resource) (id : Str) :
     Ans (Vec Resource) → Prop :=
   Pick (reserved = some id) (Ok v) fun o =>
-  ∃ found, Scan.Lookup (fun r => r.resource_type = id) available.val found ∧
+  ∃ found, Scan.Lookup (fun r => r.resource_type = id) available.resources.val found ∧
     (match found with
       | none => Refuse .InvalidReference
       | some r =>
+        Pick (id ∈ available.disputed.val) (Refuse .ConflictingResource) <|
         Pick (∃ x ∈ v.val, x.resource_type = r.resource_type) (Ok v) <|
         Pick (r.plural.bytes.val = []) (Refuse .ConflictingPlural) <|
-        Then (DistinctFrom r v.val) fun _ => Adds v r Ok) o
+        InsertResource v r) o
+
+/-- A reference adds nothing, or the first definition of its type. -/
+theorem Reference.ok {available reserved v id w} (h : Reference available reserved v id (.Ok w)) :
+    v = w ∨ ∃ r, Scan.First (fun r => r.resource_type = id) available.resources.val r ∧
+      (∀ x ∈ v.val, x.resource_type ≠ r.resource_type) ∧ InsertResource v r (.Ok w) := by
+  rcases h with ⟨_,same⟩ | ⟨_,_ | r,look,h⟩
+  · cases same;exact .inl rfl
+  · cases h
+  rcases h with ⟨_,bad⟩ | ⟨_,⟨_,same⟩ | ⟨new,⟨_,bad⟩ | ⟨_,h⟩⟩⟩
+  · cases bad
+  · cases same;exact .inl rfl
+  · cases bad
+  exact .inr ⟨r,look,fun x mx same => new ⟨x,mx,same⟩,h⟩
 
 private theorem growth {available reserved v x w} (h : Reference available reserved v x (.Ok w)) :
     w.val.length ≤ v.val.length+1 := by
-  rcases h with ⟨_,same⟩ | ⟨_,r,_,h⟩
-  · cases same;omega
-  cases r with
-  | none => cases h
-  | some r =>
-    rcases h with ⟨_,same⟩ | ⟨_,⟨_,bad⟩ | ⟨_,h⟩⟩
-    · cases same;omega
-    · cases bad
-    obtain ⟨_,_,_,eq,same⟩ := Then.ok h
-    cases same; simp [eq]
+  rcases h.ok with rfl | ⟨_,_,_,h⟩
+  · omega
+  · rw [insert_length h];omega
 
-private theorem referenced (available : Slice Resource) (names : Vec Str) (reserved : Option Str)
+private theorem referenced (available : KnownTypes) (names : Vec Str) (reserved : Option Str)
     (own : Vec Resource) (room : own.val.length + names.val.length < UScalarTy.Usize.size) :
     Gives Eq (referenced_resources_loop2 available names reserved own ⟨0,by decide⟩)
       (Goes (Reference available reserved) Ok own names.val) := by
@@ -120,11 +127,11 @@ private theorem referenced (available : Slice Resource) (names : Vec Str) (reser
   · have stop : ¬ i < alloc.vec.Vec.len names := mt ShapeBound.below.mp (by omega)
     simp only [referenced_resources_loop2.body,stop,ite_false]
     exact ret (.done rfl)
-  · obtain ⟨found,run,spec⟩ := find_type available id
-    have unique (w) : Scan.Lookup (fun r => r.resource_type = id) available.val w ↔ w = found :=
+  · obtain ⟨found,run,spec⟩ := find_type available.resources id
+    have unique (w) : Scan.Lookup (fun r => r.resource_type = id) available.resources.val w ↔ w = found :=
       ⟨fun h => h.unique spec,fun e => e.symm ▸ spec⟩
     simp only [referenced_resources_loop2.body,ite_eq_left (show i < alloc.vec.Vec.len names from ShapeBound.below.mpr lt),
-      index_known here,bind_ok,Lookup.equal,run,advance_known i j next]
+      index_known here,bind_ok,Lookup.equal,run,advance_known i j next,alloc.vec.Vec.deref_eq]
     unfold Reference
     cases reserved
     case' none => rw [pick_false (by simp)]
@@ -136,10 +143,14 @@ private theorem referenced (available : Slice Resource) (names : Vec Str) (reser
       cases found with
       | none => exact ret (.err rfl)
       | some r =>
+        refine known (containsString _ _) (pick_known (fun _ => ret (.err rfl)) fun _ => ?_)
         obtain ⟨b,left,right,seen⟩ := already v r
         first | refine known left ?_ | refine known right ?_
         refine pick_iff seen (fun _ => ret .on) (fun _ => ?_)
         refine known (textIsEmpty _) (pick_known (fun _ => ret (.err rfl)) (fun _ => ?_))
+        have full : alloc.vec.Vec.len v = descriptor.register.MAX_RESOURCES ↔ v.val.length = 2048 := by
+          unfold descriptor.register.MAX_RESOURCES; exact (usize_is _ _ _).trans (by simp)
+        refine pick_iff full (fun _ => ret (.err rfl)) (fun _ => ?_)
         refine tries (distinct_gives _ _) (fun _ _ => known (CatalogReady.resource_same r) ?_) (by passes)
         rw [List.length_cons] at cap
         exact push_gives (by omega) fun _ _ => ret .on
@@ -151,12 +162,12 @@ def ReservedType : Option Str → Option Str → Prop
   | none, out => out = none
   | some name, out => ∃ t, RpcPath name pb%"service" t ∧ out = some t
 
-def Referenced (own available : Vec Resource) (ms : MethodList) (api : Option Str)
+def Referenced (own : Vec Resource) (available : KnownTypes) (ms : MethodList) (api : Option Str)
     (o : Ans (Vec Resource)) : Prop :=
   Then (ReferenceNames ms) (fun names o =>
     ∃ reserved, ReservedType api reserved ∧ Goes (Reference available reserved) Ok own names.val o) o
 
-theorem references_give (own available : Vec Resource) (ms : MethodList) (api : Option Str)
+theorem references_give (own : Vec Resource) (available : KnownTypes) (ms : MethodList) (api : Option Str)
     (short : ∀ t, api = some t → t.bytes.val.length + 8 < UScalarTy.Usize.size)
     (room : own.val.length + (ms.val.map ReferenceCost).sum < UScalarTy.Usize.size) :
     Gives Eq (referenced_resources own available ms api) (Referenced own available ms api) := by

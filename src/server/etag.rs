@@ -1,371 +1,376 @@
 //! The server, never the client, assigns descriptor versions (§4.2).
+//!
+//! The tag is a digest of all that a server reads from a catalog: the
+//! interpretation, and the types its requests are decoded with. The order in
+//! which files, sibling services and their methods are listed is no part of
+//! it. Neither are the permission keys, which follow from the methods.
 
+use super::digest;
 use crate::Pattern;
+use crate::descriptor::schema::{Column, Enum, Message, Schema, Table};
 use crate::descriptor::{
-    AccessClass, Address, Batch, Binding, Catalog, Disposition, Key, Method, MethodEffect,
+    AccessClass, Address, Batch, Binding, Catalog, Disposition, Method, MethodEffect,
     PartialSuccess, Permission, Requirement, Resource, Standard, Target, Write, WriteField, Writer,
 };
+use crate::wire::put_varint;
 use alloc::{string::String, vec::Vec};
 
-/// Opaque RFC 7232 ETag over the interpreted catalog's semantic content.
-/// Every semantic edit to service, resources, keys, methods, bindings,
-/// requirements, dispositions, effects, filters, batches or guards
-/// changes the quoted entity-tag.
+/// Opaque RFC 7232 entity tag of a catalog: a quoted SHA-256 digest, 66 bytes
+/// for an API of any size. An edit that can change how a request is read,
+/// checked or answered changes the tag. Listing files, sibling services or
+/// their methods in another order does not.
 pub fn descriptor_etag(catalog: &Catalog) -> String {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"v1");
-    match &catalog.service {
-        Some(service) => {
-            out.push(b'S');
-            push_len_prefixed(&mut out, service.as_bytes());
-        }
-        None => out.push(b'-'),
-    }
-    push_etag_resources(&mut out, &catalog.resources);
-    push_etag_keys(&mut out, &catalog.keys);
-    push_etag_methods(&mut out, &catalog.methods);
-    quoted_etag(&out)
+    let mut out = Canonical::new();
+    out.option(&catalog.service);
+    out.resources(&catalog.resources);
+    out.methods(&catalog.methods);
+    out.types(&catalog.schema);
+    digest::quoted(&out.bytes)
 }
 
-fn hex_digit(value: u8) -> u8 {
-    if value < 10 {
-        b'0' + value
-    } else {
-        b'a' + (value - 10)
-    }
+/// An unambiguous spelling of a catalog. Everything is written as a number or
+/// a text, and a list follows its length.
+struct Canonical {
+    bytes: Vec<u8>,
+    /// The texts so far. A text that occurs again is written as its number.
+    texts: Table,
+    /// The names of the types that a request can hold, each once.
+    reached: Table,
+    types: Vec<String>,
 }
 
-fn quoted_etag(canonical: &[u8]) -> String {
-    let mut out = Vec::new();
-    out.push(b'"');
-    let mut i = 0;
-    while i < canonical.len() {
-        let b = canonical[i];
-        if b >= 0x21 && b <= 0x7e && b != b'"' && b != b'%' && b != b',' {
-            out.push(b);
-        } else {
-            out.push(b'%');
-            out.push(hex_digit(b / 16));
-            out.push(hex_digit(b % 16));
-        }
-        i += 1;
-    }
-    out.push(b'"');
-    match String::from_utf8(out) {
-        Ok(value) => value,
-        Err(_) => String::from("\"v1\""),
-    }
-}
-
-fn push_usize_dec(out: &mut Vec<u8>, mut value: usize) {
-    if value == 0 {
-        out.push(b'0');
-        return;
-    }
-    let mut digits = Vec::new();
-    let mut steps = 0usize;
-    while value > 0 && steps < 24 {
-        digits.push(b'0' + (value % 10) as u8);
-        value /= 10;
-        steps += 1;
-    }
-    let mut i = digits.len();
-    while i > 0 {
-        i -= 1;
-        out.push(digits[i]);
-    }
-}
-
-fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
-    push_usize_dec(out, bytes.len());
-    out.push(b':');
-    out.extend_from_slice(bytes);
-    out.push(b';');
-}
-
-fn push_etag_class(out: &mut Vec<u8>, class: AccessClass) {
-    out.push(match class {
-        AccessClass::Read => b'r',
-        AccessClass::Create => b'c',
-        AccessClass::Update => b'u',
-        AccessClass::Delete => b'd',
-        AccessClass::Admin => b'a',
-        AccessClass::Execute => b'x',
-    });
-}
-
-fn push_etag_permission(out: &mut Vec<u8>, permission: &Permission) {
-    push_len_prefixed(out, permission.key.as_bytes());
-    push_len_prefixed(out, permission.resource_type.as_bytes());
-    push_len_prefixed(out, permission.operation.as_bytes());
-    push_etag_class(out, permission.class);
-    out.push(if permission.explicit_only { b'1' } else { b'0' });
-}
-
-fn push_etag_binding(out: &mut Vec<u8>, binding: &Binding) {
-    match &binding.target {
-        Target::Root => out.push(b'R'),
-        Target::Resource(path) => {
-            out.push(b'X');
-            push_len_prefixed(out, path.as_bytes());
-        }
-        Target::Parent(path) => {
-            out.push(b'P');
-            push_len_prefixed(out, path.as_bytes());
-        }
-        Target::ParentOf(path) => {
-            out.push(b'Q');
-            push_len_prefixed(out, path.as_bytes());
+impl Canonical {
+    fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            texts: Table::new(),
+            reached: Table::new(),
+            types: Vec::new(),
         }
     }
-    push_etag_patterns(out, &binding.patterns);
-    out.push(if binding.per_item { b'1' } else { b'0' });
-    push_usize_dec(out, binding.wildcard_variables.len());
-    out.push(b'(');
-    let mut i = 0;
-    while i < binding.wildcard_variables.len() {
-        push_len_prefixed(out, binding.wildcard_variables[i].as_bytes());
-        i += 1;
-    }
-    out.push(b')');
-}
 
-fn push_etag_pattern(out: &mut Vec<u8>, pattern: &Pattern) {
-    push_usize_dec(out, pattern.atoms.len());
-    out.push(b'(');
-    let mut i = 0;
-    while i < pattern.atoms.len() {
-        match &pattern.atoms[i] {
-            crate::Atom::Literal(seg) => {
-                out.push(b'L');
-                push_len_prefixed(out, seg.as_bytes());
+    fn number(&mut self, value: usize) {
+        put_varint(&mut self.bytes, value as u64);
+    }
+
+    fn flag(&mut self, value: bool) {
+        self.number(value as usize);
+    }
+
+    fn flags(&mut self, first: bool, second: bool, third: bool, fourth: bool) {
+        self.number(
+            first as usize * 8 + second as usize * 4 + third as usize * 2 + fourth as usize,
+        );
+    }
+
+    fn text(&mut self, text: &[u8]) {
+        let (number, new) = self.texts.insert(text);
+        self.number(number);
+        if new {
+            self.number(text.len());
+            self.bytes.extend_from_slice(text);
+        }
+    }
+
+    /// A name whose qualifier others share: a symbol, type, method or key.
+    fn name(&mut self, name: &String) {
+        let bytes = name.as_bytes();
+        let mut end = bytes.len();
+        while end > 0 && bytes[end - 1] != b'.' && bytes[end - 1] != b'/' {
+            end -= 1;
+        }
+        let (qualifier, last) = bytes.split_at(end);
+        self.text(qualifier);
+        self.text(last);
+    }
+
+    fn option(&mut self, name: &Option<String>) {
+        match name {
+            Some(name) => {
+                self.number(1);
+                self.text(name.as_bytes());
             }
-            crate::Atom::Id(var) => {
-                out.push(b'V');
-                push_len_prefixed(out, var.as_bytes());
-            }
+            None => self.number(0),
         }
-        i += 1;
     }
-    out.push(b')');
-}
 
-fn push_etag_patterns(out: &mut Vec<u8>, patterns: &[Pattern]) {
-    push_usize_dec(out, patterns.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < patterns.len() {
-        push_etag_pattern(out, &patterns[i]);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_resources(out: &mut Vec<u8>, resources: &[Resource]) {
-    out.push(b'R');
-    push_usize_dec(out, resources.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < resources.len() {
-        let r = &resources[i];
-        push_len_prefixed(out, r.resource_type.as_bytes());
-        push_len_prefixed(out, r.plural.as_bytes());
-        push_len_prefixed(out, r.message.as_bytes());
-        push_len_prefixed(out, r.service.as_bytes());
-        push_len_prefixed(out, r.noun.as_bytes());
-        push_len_prefixed(out, r.name_field.as_bytes());
-        push_etag_patterns(out, &r.patterns);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_requirements(out: &mut Vec<u8>, reqs: &[Requirement]) {
-    push_usize_dec(out, reqs.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < reqs.len() {
-        let req = &reqs[i];
-        push_etag_permission(out, &req.permission);
-        push_etag_binding(out, &req.binding);
-        match &req.condition {
-            Some(condition) => {
-                out.push(b'C');
-                push_len_prefixed(out, condition.as_bytes());
-            }
-            None => out.push(b'-'),
+    fn list(&mut self, texts: &[String]) {
+        self.number(texts.len());
+        for text in texts.iter() {
+            self.text(text.as_bytes());
         }
-        i += 1;
     }
-    out.push(b']');
-}
 
-fn push_etag_keys(out: &mut Vec<u8>, keys: &[Key]) {
-    out.push(b'K');
-    push_usize_dec(out, keys.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < keys.len() {
-        let key = &keys[i];
-        push_etag_permission(out, &key.permission);
-        push_etag_patterns(out, &key.patterns);
-        i += 1;
-    }
-    out.push(b']');
-}
-
-fn push_etag_writer(out: &mut Vec<u8>, writer: &Option<Writer>) {
-    let Some(writer) = writer else {
-        out.push(b'-');
-        return;
-    };
-    out.push(match writer.operation {
-        Write::Create => b'C',
-        Write::Update => b'U',
-        Write::Replace => b'R',
-    });
-    out.push(if writer.upsert_declared { b'1' } else { b'0' });
-    push_len_prefixed(out, writer.body.as_bytes());
-    push_etag_binding(out, &writer.binding);
-    push_usize_dec(out, writer.shape.messages.len());
-    for message in writer.shape.messages.iter() {
-        push_usize_dec(out, message.len());
-        out.push(b'{');
-        for member in message.iter() {
-            push_etag_member(out, member);
+    fn reach(&mut self, name: &String) {
+        let (_, new) = self.reached.insert(name.as_bytes());
+        if new {
+            self.types.push(name.clone());
         }
-        out.push(b'}');
     }
-}
 
-fn push_etag_member(out: &mut Vec<u8>, member: &WriteField) {
-    push_len_prefixed(out, member.name.as_bytes());
-    out.push(if member.collection { b'c' } else { b'1' });
-    out.push(if member.excluded { b'o' } else { b'w' });
-    if let Some(child) = member.child {
-        out.push(b'm');
-        push_usize_dec(out, child);
-        out.push(b';');
-    } else {
-        out.push(b's');
-    }
-    if let Some(oneof) = &member.oneof {
-        out.push(b'1');
-        push_len_prefixed(out, oneof.as_bytes());
-    } else {
-        out.push(b'0');
-    }
-    if let Some(guard) = &member.guard {
-        out.push(b'g');
-        push_etag_permission(out, guard);
-    } else {
-        out.push(b'-');
-    }
-}
-
-fn push_etag_disposition(out: &mut Vec<u8>, disposition: &Disposition) {
-    match disposition {
-        Disposition::Requirements => out.push(b'Q'),
-        Disposition::HandlerPolicy(name) => {
-            out.push(b'H');
-            push_len_prefixed(out, name.as_bytes());
+    fn patterns(&mut self, patterns: &[Pattern]) {
+        self.number(patterns.len());
+        for pattern in patterns.iter() {
+            self.text(pattern.spelling().as_bytes());
         }
-        Disposition::Unimplemented => out.push(b'I'),
-        Disposition::Undeclared => out.push(b'U'),
     }
-}
 
-fn push_etag_item_filter(out: &mut Vec<u8>, filter: &Option<Permission>) {
-    match filter {
-        Some(permission) => {
-            out.push(b'F');
-            push_etag_permission(out, permission);
+    fn resources(&mut self, resources: &[Resource]) {
+        let mut names = Table::new();
+        for resource in resources.iter() {
+            names.insert(resource.resource_type.as_bytes());
         }
-        None => out.push(b'-'),
-    }
-}
-
-fn push_etag_batch(out: &mut Vec<u8>, batch: &Option<Batch>) {
-    let Some(batch) = batch else {
-        out.push(b'-');
-        return;
-    };
-    out.push(b'B');
-    push_len_prefixed(out, batch.items.as_bytes());
-    match &batch.parent {
-        Some(binding) => {
-            out.push(b'P');
-            push_etag_binding(out, binding);
+        self.number(resources.len());
+        for &index in names.sorted().iter() {
+            let resource = &resources[index];
+            self.name(&resource.resource_type);
+            self.text(resource.plural.as_bytes());
+            self.patterns(&resource.patterns);
         }
-        None => out.push(b'-'),
     }
-    push_usize_dec(out, batch.hoisted.len());
-    out.push(b'(');
-    let mut i = 0;
-    while i < batch.hoisted.len() {
-        push_len_prefixed(out, batch.hoisted[i].as_bytes());
-        i += 1;
-    }
-    out.push(b')');
-    out.push(match batch.partial {
-        PartialSuccess::Never => b'N',
-        PartialSuccess::Always => b'A',
-        PartialSuccess::RequestSelected => b'Q',
-    });
-    match &batch.item_id {
-        Some(name) => {
-            out.push(b'I');
-            push_len_prefixed(out, name.as_bytes());
-        }
-        None => out.push(b'-'),
-    }
-    push_len_prefixed(out, batch.all_failed.as_bytes());
-}
 
-fn push_etag_address(out: &mut Vec<u8>, address: &Option<Address>) {
-    let Some(address) = address else {
-        out.push(b'-');
-        return;
-    };
-    out.push(b'A');
-    out.push(match address.operation {
-        Standard::Get => b'g',
-        Standard::List => b'l',
-        Standard::Create => b'c',
-        Standard::Update => b'u',
-        Standard::Delete => b'd',
-        Standard::BatchGet => b'G',
-        Standard::BatchCreate => b'C',
-        Standard::BatchUpdate => b'U',
-        Standard::BatchDelete => b'D',
-    });
-    push_len_prefixed(out, address.resource_type.as_bytes());
-    push_etag_binding(out, &address.binding);
-}
-
-fn push_etag_methods(out: &mut Vec<u8>, methods: &[Method]) {
-    out.push(b'M');
-    push_usize_dec(out, methods.len());
-    out.push(b'[');
-    let mut i = 0;
-    while i < methods.len() {
-        let m = &methods[i];
-        push_len_prefixed(out, m.rpc.as_bytes());
-        push_len_prefixed(out, m.input.as_bytes());
-        push_etag_disposition(out, &m.disposition);
-        out.push(match m.effect {
-            MethodEffect::ReadOnly => b'R',
-            MethodEffect::Mutating => b'W',
-            MethodEffect::Destructive => b'D',
-            MethodEffect::Unknown => b'U',
+    fn permission(&mut self, permission: &Permission) {
+        self.name(&permission.key);
+        self.name(&permission.resource_type);
+        self.text(permission.operation.as_bytes());
+        self.number(match permission.class {
+            AccessClass::Read => 0,
+            AccessClass::Create => 1,
+            AccessClass::Update => 2,
+            AccessClass::Delete => 3,
+            AccessClass::Admin => 4,
+            AccessClass::Execute => 5,
         });
-        out.push(if m.server_streaming { b'S' } else { b'U' });
-        push_etag_requirements(out, &m.requirements);
-        push_etag_item_filter(out, &m.item_filter);
-        push_etag_batch(out, &m.batch);
-        push_etag_address(out, &m.address);
-        push_etag_writer(out, &m.writer);
-        i += 1;
+        self.flag(permission.explicit_only);
     }
-    out.push(b']');
+
+    fn optional_permission(&mut self, permission: &Option<Permission>) {
+        match permission {
+            Some(permission) => {
+                self.number(1);
+                self.permission(permission);
+            }
+            None => self.number(0),
+        }
+    }
+
+    fn binding(&mut self, binding: &Binding) {
+        match &binding.target {
+            Target::Root => self.number(0),
+            Target::Resource(path) => {
+                self.number(1);
+                self.text(path.as_bytes());
+            }
+            Target::Parent(path) => {
+                self.number(2);
+                self.text(path.as_bytes());
+            }
+            Target::ParentOf(path) => {
+                self.number(3);
+                self.text(path.as_bytes());
+            }
+        }
+        self.patterns(&binding.patterns);
+        self.flag(binding.per_item);
+        self.list(&binding.wildcard_variables);
+    }
+
+    fn requirements(&mut self, requirements: &[Requirement]) {
+        self.number(requirements.len());
+        for requirement in requirements.iter() {
+            self.permission(&requirement.permission);
+            self.binding(&requirement.binding);
+            self.option(&requirement.condition);
+        }
+    }
+
+    fn disposition(&mut self, disposition: &Disposition) {
+        match disposition {
+            Disposition::Requirements => self.number(0),
+            Disposition::HandlerPolicy(name) => {
+                self.number(1);
+                self.text(name.as_bytes());
+            }
+            Disposition::Unimplemented => self.number(2),
+            Disposition::Undeclared => self.number(3),
+        }
+    }
+
+    fn batch(&mut self, batch: &Option<Batch>) {
+        let Some(batch) = batch else {
+            self.number(0);
+            return;
+        };
+        self.number(match batch.partial {
+            PartialSuccess::Never => 1,
+            PartialSuccess::Always => 2,
+            PartialSuccess::RequestSelected => 3,
+        });
+        self.text(batch.items.as_bytes());
+        match &batch.parent {
+            Some(binding) => {
+                self.number(1);
+                self.binding(binding);
+            }
+            None => self.number(0),
+        }
+        self.list(&batch.hoisted);
+        self.option(&batch.item_id);
+        self.text(batch.all_failed.as_bytes());
+    }
+
+    fn address(&mut self, address: &Option<Address>) {
+        let Some(address) = address else {
+            self.number(0);
+            return;
+        };
+        self.number(match address.operation {
+            Standard::Get => 1,
+            Standard::List => 2,
+            Standard::Create => 3,
+            Standard::Update => 4,
+            Standard::Delete => 5,
+            Standard::BatchGet => 6,
+            Standard::BatchCreate => 7,
+            Standard::BatchUpdate => 8,
+            Standard::BatchDelete => 9,
+        });
+        self.name(&address.resource_type);
+        self.binding(&address.binding);
+    }
+
+    fn member(&mut self, member: &WriteField) {
+        self.text(member.name.as_bytes());
+        self.number(match member.child {
+            Some(child) => child + 1,
+            None => 0,
+        });
+        self.flag(member.collection);
+        self.flag(member.excluded);
+        self.option(&member.oneof);
+        self.optional_permission(&member.guard);
+    }
+
+    fn writer(&mut self, writer: &Option<Writer>) {
+        let Some(writer) = writer else {
+            self.number(0);
+            return;
+        };
+        self.number(match writer.operation {
+            Write::Create => 1,
+            Write::Update => 2,
+            Write::Replace => 3,
+        });
+        self.flag(writer.upsert_declared);
+        self.text(writer.body.as_bytes());
+        self.binding(&writer.binding);
+        self.number(writer.shape.messages.len());
+        for message in writer.shape.messages.iter() {
+            self.number(message.len());
+            for member in message.iter() {
+                self.member(member);
+            }
+        }
+    }
+
+    fn methods(&mut self, methods: &[Method]) {
+        let mut names = Table::new();
+        for method in methods.iter() {
+            names.insert(method.rpc.as_bytes());
+        }
+        self.number(methods.len());
+        for &index in names.sorted().iter() {
+            self.method(&methods[index]);
+        }
+    }
+
+    fn method(&mut self, method: &Method) {
+        self.name(&method.rpc);
+        self.name(&method.input);
+        self.reach(&method.input);
+        self.disposition(&method.disposition);
+        self.number(match method.effect {
+            MethodEffect::ReadOnly => 0,
+            MethodEffect::Mutating => 1,
+            MethodEffect::Destructive => 2,
+            MethodEffect::Unknown => 3,
+        });
+        self.flag(method.server_streaming);
+        self.requirements(&method.requirements);
+        self.optional_permission(&method.item_filter);
+        self.batch(&method.batch);
+        self.address(&method.address);
+        self.writer(&method.writer);
+    }
+
+    /// Write the types reached so far and those they lead to. In ProtoJSON an
+    /// `Any` can name every message there is.
+    fn types(&mut self, schema: &Schema) {
+        let mut i = 0;
+        while i < self.types.len() {
+            let name = self.types[i].clone();
+            self.definition(schema, &name);
+            i += 1;
+        }
+        self.number(0);
+        if self.reached.find(b"google.protobuf.Any").is_some() {
+            let messages = schema.messages_by_name();
+            self.number(messages.len());
+            for &index in messages.iter() {
+                self.name(&schema.messages[index].name);
+            }
+        }
+    }
+
+    fn definition(&mut self, schema: &Schema, name: &String) {
+        if let Some(message) = schema.message(name) {
+            self.number(if message.map_entry { 2 } else { 1 });
+            self.name(name);
+            self.message(message);
+        } else if let Some(enumeration) = schema.enumeration(name) {
+            self.number(if enumeration.closed { 4 } else { 3 });
+            self.name(name);
+            self.enumeration(enumeration);
+        } else {
+            self.number(5);
+            self.name(name);
+        }
+    }
+
+    fn message(&mut self, message: &Message) {
+        self.number(message.fields.len());
+        for column in message.fields.iter() {
+            self.column(column);
+        }
+    }
+
+    fn column(&mut self, column: &Column) {
+        self.text(column.name.as_bytes());
+        self.text(column.json_name.as_bytes());
+        self.number(column.number as usize);
+        self.number(column.kind as usize);
+        self.flags(
+            column.repeated,
+            column.explicit,
+            column.verify_utf8,
+            column.delimited,
+        );
+        self.option(&column.real_oneof);
+        match &column.type_name {
+            Some(name) => {
+                self.number(1);
+                self.name(name);
+                self.reach(name);
+            }
+            None => self.number(0),
+        }
+    }
+
+    fn enumeration(&mut self, enumeration: &Enum) {
+        self.number(enumeration.values.len());
+        for value in enumeration.values.iter() {
+            self.text(value.0.as_bytes());
+            self.number(value.1 as u32 as usize);
+        }
+    }
 }

@@ -47,6 +47,7 @@ theorem interpret_selection (bytes : Slice Std.U8) (service : Str) (tags advisor
   simp only [then_then]
   have resolving : Gives Eq (descriptor.extensions.Schema.annotation_package {raw with core_client := lite})
       (Owner raw raw.extensions.val) := owner_gives (s := raw) initial
+  rw [configured _ _ fun _ _ => rfl]
   refine prefix_then resolving (fun package hpkg => ?_) (fun _ => rfl)
   have plain : Linked {raw with extension_package := package, core_client := lite} := configure_linked initial package lite raw.annotators
   have fits : FitsPackage {raw with extension_package := package, core_client := lite} := owner_size initial hpkg

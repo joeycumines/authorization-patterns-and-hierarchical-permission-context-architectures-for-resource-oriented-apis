@@ -34,7 +34,7 @@ theorem grows {p c who cred direct state g out}
     out.2.val.length = state.2.val.length + 1 ∧
       out.1.val.length + KeyCells state.2 ≤ state.1.val.length + KeyCells out.2 := by
   obtain ⟨_,_,h⟩ := checkpoint_ok h
-  obtain ⟨r,_,hidden,_,notes,report,gate⟩ := checkpoint_ok h
+  obtain ⟨r,_,hidden,_,notes,report,gate⟩ := expands_ok h
   obtain ⟨eq,add⟩ := established gate
   have n := report_bound report
   change notes.val.length ≤ state.1.val.length + r.keys.val.length at n
@@ -60,7 +60,7 @@ theorem session_step {p} (valid : ScopeNames p) {c} (fit : Authoring.ServiceBoun
   unfold sessionBody policy.expand.effective_grants_loop.body SessionStep
   refine known rfl (checking (check_grant fit p g supplied.2 false false)
     (fun _ _ => ?_) (fun _ => ⟨_,rfl,.err .failure⟩))
-  refine checking (expand_gives p c g cred _) (fun rule expanded => ?_) (fun _ => ⟨_,rfl,.err .failure⟩)
+  refine expanding space (fun rule expanded => ?_) (fun _ _ => ⟨_,rfl,.err .failure⟩)
   refine SchemaRules.bind_fact (marks valid c who g supplied.1 true) (fun mark told => ?_)
   have limit := Storage.key_count expanded.2.1
   refine SchemaRules.bind_fact (report_private p {rule with hidden := mark} state.1

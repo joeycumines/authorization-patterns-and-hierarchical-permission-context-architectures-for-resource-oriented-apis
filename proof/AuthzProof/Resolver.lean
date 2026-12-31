@@ -133,7 +133,7 @@ private theorem provided {p c who cred direct xs v w}
       obtain ⟨sources,more,numbered,compiled,eq⟩ := ih rest
       rw [(grows step).1] at numbered
       obtain ⟨_,_,go⟩ := checkpoint_ok step
-      obtain ⟨r,exp,_,_,_,_,gate⟩ := checkpoint_ok go
+      obtain ⟨r,exp,_,_,_,_,gate⟩ := expands_ok go
       refine ⟨_,_,.cons (origin := v.2.len) (by simp) numbered,.cons exp compiled,?_⟩
       simp [eq,(established gate).2,restore exp]
 
@@ -144,8 +144,7 @@ theorem compilation {s caller rs notes} (h : Resolution s caller (.Ok rs,notes))
   obtain ⟨⟨_,_⟩ | _,read,same⟩ := h
   case Err => cases same
   cases same
-  obtain ⟨_,_,rest⟩ := checkpoint_ok read
-  obtain ⟨prior,assigned,dynamic⟩ := checkpoint_ok rest
+  obtain ⟨_, prior, assigned, dynamic⟩ := read.ok
   obtain ⟨xs,front,roster,first,one⟩ := stored assigned
   obtain ⟨ys,back,numbered,last,two⟩ := provided dynamic
   have line : prior.val.map unmarked = front := one

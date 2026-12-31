@@ -75,26 +75,4 @@ def LocalResource (s : Schema) (package : Str) (rs : Vec Resource) (m : Message)
 
 def LocalResources (s : Schema) (package : Str) : Ans (Vec Resource) → Prop := Goes (LocalResource s package) Ok (alloc.vec.Vec.new _) s.messages.val
 
-/-- A resource is taken up if it can be read and its type is new. One that cannot be read is left out. -/
-def Offer (message : Str) (rs : Vec Resource) (v : Record) (o : Ans (Vec Resource)) : Prop :=
-  ∃ a, ResourceDecl message v false a ∧ match a with
-    | .Err _ => Ok rs o
-    | .Ok r => Pick (∃ q ∈ rs.val, q.resource_type = r.resource_type) (Ok rs) (Adds rs r Ok) o
-
-def MessageResource (s : Schema) (rs : Vec Resource) (m : Message) : Ans (Vec Resource) → Prop :=
-  Within s m.file fun f => Then (ResourceOption s m f) fun
-    | none => Ok rs
-    | some v => Offer m.name rs v
-
-/-- The resources a file defines by option, if it can see the extension. -/
-def FileDefinitions (s : Schema) (f : descriptor.schema.File) : Ans (Vec Record) → Prop :=
-  Pick (Described s (tag 1053) pb%"google.protobuf.FileOptions" pb%"google.api.ResourceDescriptor" true f) (Kids f.options (tag 1053)) (Ok (alloc.vec.Vec.new _))
-
-def FileResource (s : Schema) (rs : Vec Resource) (f : descriptor.schema.File) : Ans (Vec Resource) → Prop :=
-  Then (FileDefinitions s f) fun defs => Goes (Offer (Str.ofBytes [])) Ok rs defs.val
-
-/-- Every resource a requirement can name: the service's own, then those on messages, then those files define. -/
-def AvailableResources (s : Schema) (own : Vec Resource) : Ans (Vec Resource) → Prop :=
-  Then (Goes (MessageResource s) Ok own s.messages.val) fun rs => Goes (FileResource s) Ok rs s.files.val
-
 end AuthzProof.SchemaRules

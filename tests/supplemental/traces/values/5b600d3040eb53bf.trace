@@ -1,0 +1,4 @@
+policy::Selector::class "a" Create
+= (Selector (Exact "a") (Class Create))
+alias::Visibility::Clone::clone OwnResource
+= OwnResource

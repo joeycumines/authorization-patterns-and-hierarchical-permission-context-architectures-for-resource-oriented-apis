@@ -3,6 +3,7 @@ public import AuthzProof.FromDescriptors
 public import AuthzProof.CatalogFacts
 public import AuthzProof.DescriptorMembership
 public import AuthzProof.PlanPairs
+public import AuthzProof.ReleaseChanges
 
 /-! §3.7. What a role selects in a catalog, and what a release changes for the
     roles in use. Each list is stated by which entries of its source it keeps. -/
@@ -15,81 +16,6 @@ namespace AuthzProof.Evolution
 open SchemaRules Authoring FromDescriptors Gives
 open AuthzProof.Selectors (Selects)
 open policy.evolution
-
-/-- `ys` holds, in order, what `R` gives for the entries of `xs`. An entry for
-    which `R` gives nothing is left out. -/
-inductive Kept {α β : Type} (R : α → β → Prop) : List α → List β → Prop
-  | nil : Kept R [] []
-  | keep {x y xs ys} : R x y → Kept R xs ys → Kept R (x :: xs) (y :: ys)
-  | skip {x xs ys} : (∀ y, ¬ R x y) → Kept R xs ys → Kept R (x :: xs) ys
-
-theorem Kept.unique {α β : Type} {R : α → β → Prop} (one : ∀ {x a b}, R x a → R x b → a = b) {xs ys zs} (h : Kept R xs ys) (k : Kept R xs zs) : ys = zs := by
-  induction h generalizing zs with
-  | nil => cases k; rfl
-  | keep r _ ih => cases k with
-    | keep r' k => rw [one r r', ih k]
-    | skip no => exact (no _ r).elim
-  | skip no _ ih => cases k with
-    | keep r => exact (no _ r).elim
-    | skip _ k => exact ih k
-
-theorem Kept.length {α β : Type} {R : α → β → Prop} {xs ys} (h : Kept R xs ys) : ys.length ≤ xs.length := by
-  induction h with
-  | nil => exact Nat.le_refl _
-  | keep _ _ ih => simp; omega
-  | skip _ _ ih => simp; omega
-
-/-- An entry is in the result exactly when some source entry gives it. -/
-theorem Kept.mem {α β : Type} {R : α → β → Prop} (one : ∀ {x a b}, R x a → R x b → a = b) {xs ys} (h : Kept R xs ys) (y : β) : y ∈ ys ↔ ∃ x ∈ xs, R x y := by
-  induction h with
-  | nil => simp
-  | @keep x z _ _ r _ ih =>
-    simp only [List.mem_cons, ih, exists_eq_or_imp]
-    exact or_congr ⟨fun e => e ▸ r, fun r' => one r' r⟩ Iff.rfl
-  | skip no _ ih => simp only [ih, List.mem_cons, exists_eq_or_imp, no, false_or]
-
-theorem Kept.plain {α β : Type} {R : α → β → Prop} : ∀ {xs : List α} {n : Nat} {ys}, Kept (fun p : α × Nat => R p.1) (xs.zipIdx n) ys → Kept R xs ys
-  | [], _, _, h => by cases h; exact .nil
-  | _ :: xs, _, _, h => by
-    rw [List.zipIdx_cons] at h
-    cases h with
-    | keep r h => exact .keep r h.plain
-    | skip no h => exact .skip no h.plain
-
-theorem Kept.all {α β : Type} {R : α → β → Prop} {xs ys} (h : Kept R xs ys) (some_ : ∀ x ∈ xs, ∃ y, R x y) : List.Forall₂ R xs ys := by
-  induction h with
-  | nil => exact .nil
-  | keep r _ ih => exact .cons r (ih fun x m => some_ x (by simp [m]))
-  | skip no _ _ => obtain ⟨y, r⟩ := some_ _ (List.mem_cons_self ..); exact (no y r).elim
-
-/-- A loop that visits every entry with its position and keeps some of them.
-    `St` ties the loop state to the position and the results so far. -/
-theorem keeps {α β σ : Type} {R : α × Nat → β → Prop} {body : Iter α × σ → Result (ControlFlow (Iter α × σ) (alloc.vec.Vec β))}
-    (St : Nat → List β → σ → Prop)
-    (stop : ∀ {i ys s}, St i ys s → ∃ out, body (⟨[]⟩, s) = .ok (.done out) ∧ out.val = ys)
-    (step : ∀ {i ys s x} xs, St i ys s → i + 1 < UScalarTy.Usize.size → ys.length ≤ i → ∃ s', body (⟨x :: xs⟩, s) = .ok (.cont (⟨xs⟩, s')) ∧
-      ((∃ y, R (x, i) y ∧ St (i + 1) (ys ++ [y]) s') ∨ (∀ y, ¬ R (x, i) y) ∧ St (i + 1) ys s')) :
-    ∀ xs i ys s, St i ys s → i + xs.length < UScalarTy.Usize.size → ys.length ≤ i →
-      ∃ n out more, n ≤ xs.length + 1 ∧ Runs body (⟨xs⟩, s) n (.ok out) ∧ out.val = ys ++ more ∧ Kept R (xs.zipIdx i) more := by
-  intro xs
-  induction xs with
-  | nil =>
-    intro i ys s h _ _
-    obtain ⟨out, e, same⟩ := stop h
-    exact ⟨1, out, [], Nat.le_refl _, .done e, by simpa using same, .nil⟩
-  | cons x xs ih =>
-    intro i ys s h room few
-    simp only [List.length_cons] at room
-    obtain ⟨s', e, next⟩ := step xs h (by omega) few
-    rw [List.zipIdx_cons]
-    rcases next with ⟨y, r, h⟩ | ⟨no, h⟩
-    · obtain ⟨n, out, more, le, run, same, kept⟩ := ih _ _ _ h (by omega) (by simp; omega)
-      exact ⟨n + 1, out, y :: more, by simp; omega, .cont e run, by simpa using same, .keep r kept⟩
-    · obtain ⟨n, out, more, le, run, same, kept⟩ := ih _ _ _ h (by omega) (by omega)
-      exact ⟨n + 1, out, more, by simp; omega, .cont e run, same, .skip no kept⟩
-
-theorem grown {β : Type} (v : alloc.vec.Vec β) (x : β) (room : v.val.length + 1 < UScalarTy.Usize.size) : ∃ t, alloc.vec.Vec.push v x = .ok t ∧ t.val = v.val ++ [x] :=
-  ⟨_, alloc.vec.Vec.push_of_lt v x room, rfl⟩
 
 /-! ## The keys of a role -/
 
@@ -256,111 +182,197 @@ theorem issues (c : descriptor.Catalog) (bound : ServiceBound c) (role : policy.
   refine ⟨out, run.iterate_eq le, fun e => (empty e).elim, fun _ => ?_⟩
   rw [same]; exact kept
 
-/-- A method that both releases implement and whose effect changed. -/
-def EffectChanged (next : descriptor.Catalog) (before : descriptor.Method) (change : EffectChange) : Prop :=
-  ∃ after, Scan.First (fun m => m.rpc = before.rpc) next.methods.val after ∧ before.disposition ≠ .Unimplemented ∧
-    after.disposition ≠ .Unimplemented ∧ before.effect ≠ after.effect ∧ change = ⟨before.rpc, before.effect, after.effect⟩
+/-- The keys that a role had in the previous release. The first release has none before it. -/
+def PreviousKeys : Option descriptor.Catalog → policy.document.Role → List Str → Prop
+  | none, _, keys => keys = []
+  | some c, role, keys => RoleKeys c role keys
 
-theorem effect_changes (next previous : descriptor.Catalog) :
-    ∃ out, Catalog.effect_changes next previous = .ok out ∧ Kept (EffectChanged next) previous.methods.val out.val := by
-  obtain ⟨n, out, more, le, run, same, kept⟩ := keeps (body := fun p => Catalog.effect_changes_loop.body next p.1 p.2)
-    (R := fun (p : descriptor.Method × Nat) y => EffectChanged next p.1 y)
-    (fun _ ys s => s.val = ys) (fun h => ⟨_, rfl, h⟩) (fun {i ys s x} xs h room few => by
-      subst h
-      obtain ⟨found, hit, spec⟩ := Lookup.rpc next x.rpc
-      simp only [Catalog.effect_changes_loop.body, IteratorSliceIter.next_cons, bind_ok, show alloc.string.String.deref x.rpc = .ok x.rpc from rfl, hit]
-      cases found with
-      | none => exact ⟨s, rfl, .inr ⟨fun y ⟨a, first, _⟩ => spec a first.mem first.1, rfl⟩⟩
-      | some after =>
-        have first : Scan.First (fun m => m.rpc = x.rpc) next.methods.val after := spec
-        have skip (no : x.disposition = .Unimplemented ∨ after.disposition = .Unimplemented ∨ x.effect = after.effect) : ∀ y, ¬ EffectChanged next x y := by
-          rintro y ⟨a, f, h₁, h₂, h₃, _⟩
-          cases f.unique first
-          exact no.elim h₁ (Or.rec h₂ h₃)
-        by_cases h₁ : x.disposition = .Unimplemented
-        · dsimp only; rw [h₁]; exact ⟨s, rfl, .inr ⟨skip (.inl h₁), rfl⟩⟩
-        by_cases h₂ : after.disposition = .Unimplemented
-        · refine ⟨s, ?_, .inr ⟨skip (.inr (.inl h₂)), rfl⟩⟩
-          dsimp only; rw [h₂]; cases x.disposition <;> rfl
-        by_cases h₃ : x.effect = after.effect
-        · refine ⟨s, ?_, .inr ⟨skip (.inr (.inr h₃)), rfl⟩⟩
-          dsimp only; rw [h₃]
-          cases e : x.disposition <;> cases f : after.disposition <;> first | exact (h₁ e).elim | exact (h₂ f).elim | (cases after.effect <;> rfl)
-        obtain ⟨t, push, more⟩ := grown s ⟨x.rpc, x.effect, after.effect⟩ (by omega)
-        refine ⟨t, ?_, .inl ⟨_, ⟨after, first, h₁, h₂, h₃, rfl⟩, more⟩⟩
-        have ne : core.cmp.PartialEq.ne.trait_default descriptor.MethodEffect.Insts.CoreCmpPartialEqMethodEffect x.effect after.effect = .ok true := by
-          generalize x.effect = a at h₃; generalize after.effect = b at h₃
-          cases a <;> cases b <;> first | rfl | exact (h₃ rfl).elim
-        dsimp only
-        cases e : x.disposition <;> cases f : after.disposition <;> first | exact (h₁ e).elim | exact (h₂ f).elim |
-          simp only [bind_ok, Bool.false_eq_true, ite_false, ne, ite_true, textClone, push])
-    previous.methods.val 0 [] (alloc.vec.Vec.new _) rfl (by simpa using previous.methods.bound) (by simp)
-  refine ⟨out, run.iterate_eq le, ?_⟩
-  rw [same]; exact kept.plain
+theorem PreviousKeys.unique {c role a b} (h : PreviousKeys c role a) (k : PreviousKeys c role b) : a = b := by
+  cases c with
+  | none => exact h.trans (Eq.symm k)
+  | some c => exact RoleKeys.unique h k
 
-/-- What the release does to one role. -/
-def RoleChanged (next previous : descriptor.Catalog) (role : policy.document.Role) (change : RoleChange) : Prop :=
-  change.role = role.name ∧ ∃ before after, RoleKeys previous role before ∧ RoleKeys next role after ∧
-    Without after before change.gained.val ∧ Without before after change.lost.val ∧ Issues next role change.issues.val
+def PreviousMethods (previous : Option descriptor.Catalog) : List descriptor.Method := (previous.map (·.methods.val)).getD []
+
+/-- What the release does to one role: the keys and the RPCs that it gains and
+    loses, and everything that is wrong with its entries now. -/
+def RoleChanged (next : descriptor.Catalog) (previous : Option descriptor.Catalog) (role : policy.document.Role) (change : RoleChange) : Prop :=
+  change.role = role.name ∧ ∃ before after was now, PreviousKeys previous role before ∧ RoleKeys next role after ∧
+    Without after before change.gained.val ∧ Without before after change.lost.val ∧
+    Kept (Open before) (PreviousMethods previous) was ∧ Kept (Open after) next.methods.val now ∧
+    Without now was change.opened.val ∧ Without was now change.closed.val ∧ Issues next role change.issues.val
+
+theorem Open.unique {keys m a b} (h : Open keys m a) (k : Open keys m b) : a = b := h.2.2.trans k.2.2.symm
 
 theorem RoleChanged.unique {next previous role a b} (h : RoleChanged next previous role a) (k : RoleChanged next previous role b) : a = b := by
-  obtain ⟨n, _, _, b₁, a₁, g₁, l₁, i₁⟩ := h; obtain ⟨m, _, _, b₂, a₂, g₂, l₂, i₂⟩ := k
+  obtain ⟨n, _, _, _, _, b₁, a₁, g₁, l₁, w₁, x₁, o₁, c₁, i₁⟩ := h; obtain ⟨m, _, _, _, _, b₂, a₂, g₂, l₂, w₂, x₂, o₂, c₂, i₂⟩ := k
   cases b₁.unique b₂; cases a₁.unique a₂
-  obtain ⟨_, _, _, _⟩ := a; obtain ⟨_, _, _, _⟩ := b
+  cases Kept.unique (R := Open _) (fun h k => h.unique k) w₁ w₂; cases Kept.unique (R := Open _) (fun h k => h.unique k) x₁ x₂
+  obtain ⟨_, _, _, _, _, _⟩ := a; obtain ⟨_, _, _, _, _, _⟩ := b
   cases n; cases m
   cases Slice.val_inj (g₁.unique g₂); cases Slice.val_inj (l₁.unique l₂); cases Slice.val_inj (i₁.unique i₂)
+  cases Slice.val_inj (o₁.unique o₂); cases Slice.val_inj (c₁.unique c₂)
   rfl
+
+theorem Kept.all {α β : Type} {R : α → β → Prop} {xs ys} (h : Kept R xs ys) (some_ : ∀ x ∈ xs, ∃ y, R x y) : List.Forall₂ R xs ys := by
+  induction h with
+  | nil => exact .nil
+  | keep r _ ih => exact .cons r (ih fun x m => some_ x (by simp [m]))
+  | skip no _ _ => obtain ⟨y, r⟩ := some_ _ (List.mem_cons_self ..); exact (no y r).elim
 
 theorem forall₂_unique {α β : Type} {R : α → β → Prop} (one : ∀ {x a b}, R x a → R x b → a = b) {xs ys zs} (h : List.Forall₂ R xs ys) (k : List.Forall₂ R xs zs) : ys = zs := by
   induction h generalizing zs with
   | nil => cases k; rfl
   | cons r _ ih => cases k with | cons r' k => rw [one r r', ih k]
 
-/-- **`capability_diff`.** One entry for each role, in order, and one for each
-    method whose effect changed. -/
-def Released (next previous : descriptor.Catalog) (roles : List policy.document.Role) (d : CapabilityDiff) : Prop :=
-  List.Forall₂ (RoleChanged next previous) roles d.roles.val ∧ Kept (EffectChanged next) previous.methods.val d.effects.val
+/-- The name of the API, if the release changed it. -/
+def ServiceChanged (previous : Option descriptor.Catalog) (next : descriptor.Catalog) (change : Option ServiceChange) : Prop :=
+  let before := previous.bind (·.service)
+  (before = next.service → change = none) ∧ (before ≠ next.service → change = some ⟨before, next.service⟩)
+
+theorem service_change (previous : Option descriptor.Catalog) (next : descriptor.Catalog) :
+    ∃ out, policy.evolution.service_change previous next = .ok out ∧ ServiceChanged previous next out := by
+  have copy (t : Option Str) : core.option.Option.clone alloc.string.CloneString t = .ok t := by cases t <;> rfl
+  have before : (match previous with | none => .ok none | some c => core.option.Option.clone alloc.string.CloneString c.service) = Result.ok (previous.bind (·.service)) := by
+    cases previous <;> simp [copy]
+  obtain ⟨b, run, law⟩ := Comparison.same_text (previous.bind (·.service)) next.service
+  refine ⟨if b then none else some ⟨previous.bind (·.service), next.service⟩, ?_, ?_⟩
+  · cases previous <;> simp only [policy.evolution.service_change, bind_ok, copy, Option.bind] at run ⊢ <;> rw [run, bind_ok] <;> cases b <;> rfl
+  · cases b with
+    | true => exact ⟨fun _ => rfl, fun no => (no (law.mp rfl)).elim⟩
+    | false => exact ⟨fun e => (Bool.false_ne_true (law.mpr e)).elim, fun _ => rfl⟩
+
+/-- **`capability_diff`.** The change of the API's name, one entry for each
+    role, in order, one for each method whose effect changed, and what was
+    removed, edited and added among methods, keys and types. -/
+structure Released (next : descriptor.Catalog) (previous : Option descriptor.Catalog) (roles : List policy.document.Role) (d : CapabilityDiff) : Prop where
+  service : ServiceChanged previous next d.service
+  roles : List.Forall₂ (RoleChanged next previous) roles d.roles.val
+  effects : Kept (EffectChanged next.methods.val) (PreviousMethods previous) d.effects.val
+  methods : methodKind.Changes (PreviousMethods previous) next.methods.val (d.methods.val.map methodEntry)
+  keys : keyKind.Changes ((previous.map (·.keys.val)).getD []) next.keys.val (d.keys.val.map keyEntry)
+  types : typeKind.Changes ((previous.map (·.resources.val)).getD []) next.resources.val (d.resources.val.map typeEntry)
+
+private theorem read_inj {γ β : Type} {read : γ → β} (inj : ∀ a b, read a = read b → a = b) : ∀ {xs ys : List γ}, xs.map read = ys.map read → xs = ys
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, h => by
+    obtain ⟨e, h⟩ := List.cons.inj h
+    rw [inj x y e, read_inj inj h]
 
 theorem Released.unique {next previous roles a b} (h : Released next previous roles a) (k : Released next previous roles b) : a = b := by
-  have same : a.roles = b.roles := Slice.val_inj (forall₂_unique (R := RoleChanged next previous) (fun h k => RoleChanged.unique h k) h.1 k.1)
-  have also : a.effects = b.effects := Slice.val_inj (h.2.unique (fun {x a b} h k => by
-    obtain ⟨_, f, _, _, _, rfl⟩ := h; obtain ⟨_, g, _, _, _, rfl⟩ := k
-    cases f.unique g; rfl) k.2)
-  obtain ⟨_, _⟩ := a; obtain ⟨_, _⟩ := b
-  cases same; cases also; rfl
+  have e₁ : a.service = b.service := by
+    by_cases e : previous.bind (·.service) = next.service
+    · rw [h.service.1 e, k.service.1 e]
+    · rw [h.service.2 e, k.service.2 e]
+  have e₂ : a.roles = b.roles := Slice.val_inj (forall₂_unique (R := RoleChanged next previous) (fun h k => RoleChanged.unique h k) h.roles k.roles)
+  have e₃ : a.effects = b.effects := Slice.val_inj (Kept.unique (R := EffectChanged _) (fun h k => h.unique k) h.effects k.effects)
+  have e₄ : a.methods = b.methods := Slice.val_inj (read_inj (read := methodEntry) (fun x y e => by
+    obtain ⟨_, _, _⟩ := x; obtain ⟨_, _, _⟩ := y
+    simp only [methodEntry, Prod.mk.injEq] at e; obtain ⟨rfl, rfl, e⟩ := e; cases Slice.val_inj e; rfl) (h.methods.unique k.methods))
+  have e₅ : a.keys = b.keys := Slice.val_inj (read_inj (read := keyEntry) (fun x y e => by
+    obtain ⟨_, _, _⟩ := x; obtain ⟨_, _, _⟩ := y
+    simp only [keyEntry, Prod.mk.injEq] at e; obtain ⟨rfl, rfl, e⟩ := e; cases Slice.val_inj e; rfl) (h.keys.unique k.keys))
+  have e₆ : a.resources = b.resources := Slice.val_inj (read_inj (read := typeEntry) (fun x y e => by
+    obtain ⟨_, _, _⟩ := x; obtain ⟨_, _, _⟩ := y
+    simp only [typeEntry, Prod.mk.injEq] at e; obtain ⟨rfl, rfl, e⟩ := e; cases Slice.val_inj e; rfl) (h.types.unique k.types))
+  obtain ⟨_, _, _, _, _, _⟩ := a; obtain ⟨_, _, _, _, _, _⟩ := b
+  cases e₁; cases e₂; cases e₃; cases e₄; cases e₅; cases e₆; rfl
 
-theorem capability_diff (next previous : descriptor.Catalog) (new : ServiceBound next) (old : ServiceBound previous) (roles : Slice policy.document.Role) :
+/-- What the comparison needs of a catalog. Every one that registration accepts has it. -/
+structure Comparable (c : descriptor.Catalog) : Prop where
+  service : ServiceBound c
+  guards : ∀ m ∈ c.methods.val, Comparison.GuardRoom m.writer
+  methods : c.methods.val.length < 2 ^ 63
+  keys : c.keys.val.length < 2 ^ 63
+  types : c.resources.val.length < 2 ^ 63
+
+theorem comparable {c : descriptor.Catalog} (h : CatalogFacts c) : Comparable c where
+  service := h.logical
+  guards m hm w hw := Nat.lt_of_le_of_lt ((h.methods m hm).2.2.1 w hw).2.1 (by decide)
+  methods := Nat.lt_of_le_of_lt h.count (by decide)
+  keys := Nat.lt_of_le_of_lt (Nat.le_trans (collected_keys_bound h.keys).1 (key_limit h.count h.methods)) (by decide)
+  types := by have := h.types.few; have : UScalarTy.Usize.size = 2 * 2 ^ 63 := by decide
+              omega
+
+theorem role_changes (next : descriptor.Catalog) (previous : Option descriptor.Catalog) (new : ServiceBound next) (old : ∀ c, previous = some c → ServiceBound c)
+    (roles : Slice policy.document.Role) :
+    ∃ out, policy.evolution.role_changes previous next roles = .ok out ∧ List.Forall₂ (RoleChanged next previous) roles.val out.val := by
+  have prior (role) : ∃ out, (match previous with | none => .ok (alloc.vec.Vec.new Str) | some c => Catalog.role_keys c role) = Result.ok out ∧ PreviousKeys previous role out.val := by
+    cases previous with
+    | none => exact ⟨_, rfl, rfl⟩
+    | some c => exact role_keys c (old c rfl) role
+  have before : ∃ s : Slice descriptor.Method, policy.evolution.methods previous = .ok s ∧ s.val = PreviousMethods previous := by
+    cases previous <;> exact ⟨_, rfl, rfl⟩
+  obtain ⟨methods, r₀, same₀⟩ := before
+  have entry (x : policy.document.Role) (rest) (v : alloc.vec.Vec RoleChange) : ∃ change, RoleChanged next previous x change ∧
+      role_changes_loop.body previous next ⟨x :: rest⟩ v = (alloc.vec.Vec.push v change >>= fun w => .ok (.cont (⟨rest⟩, w))) := by
+    obtain ⟨before, r₁, l₁⟩ := prior x
+    obtain ⟨after, r₂, l₂⟩ := role_keys next new x
+    obtain ⟨was, r₃, l₃⟩ := opened methods before
+    obtain ⟨now, r₄, l₄⟩ := opened next.methods after
+    obtain ⟨gained, r₅, l₅⟩ := difference after before
+    obtain ⟨lost, r₆, l₆⟩ := difference before after
+    obtain ⟨opens, r₇, l₇⟩ := difference now was
+    obtain ⟨closes, r₈, l₈⟩ := difference was now
+    obtain ⟨found, r₉, l₉⟩ := issues next new x
+    rw [same₀] at l₃
+    refine ⟨⟨x.name, gained, lost, opens, closes, found⟩, ⟨rfl, _, _, _, _, l₁, l₂, l₅, l₆, l₃, l₄, l₇, l₈, l₉⟩, ?_⟩
+    cases previous with
+    | none =>
+      cases r₁
+      simp only [role_changes_loop.body, IteratorSliceIter.next_cons, bind_ok, alloc.vec.Vec.deref_eq, textClone, r₀, r₂, r₃, r₄, r₅, r₆, r₇, r₈, r₉]
+    | some c =>
+      dsimp only at r₁
+      simp only [role_changes_loop.body, IteratorSliceIter.next_cons, bind_ok, alloc.vec.Vec.deref_eq, textClone, r₁, r₀, r₂, r₃, r₄, r₅, r₆, r₇, r₈, r₉]
+  obtain ⟨v, more, run, same, _, kept⟩ := collect (R := RoleChanged next previous) id (body := fun p => role_changes_loop.body previous next p.1 p.2) (fun _ => rfl)
+    roles.val (alloc.vec.Vec.new _) (fun x _ rest v => by
+      obtain ⟨change, law, run⟩ := entry x rest v
+      exact ⟨some change, fun y => ⟨fun h => congrArg some (law.unique h), fun h => Option.some.inj h ▸ law⟩, run⟩) (by simpa using roles.bound)
+  refine ⟨v, run, ?_⟩
+  rw [same]
+  refine Kept.all (by simpa using kept) fun x _ => ?_
+  obtain ⟨change, law, _⟩ := entry x [] (alloc.vec.Vec.new _)
+  exact ⟨change, law⟩
+
+theorem capability_diff (next : descriptor.Catalog) (previous : Option descriptor.Catalog) (new : Comparable next) (old : ∀ c, previous = some c → Comparable c)
+    (roles : Slice policy.document.Role) :
     ∃ d, Catalog.capability_diff next previous roles = .ok d ∧ ∀ e, Released next previous roles.val e ↔ e = d := by
-  obtain ⟨n, out, more, le, run, same, kept⟩ := keeps (body := fun p => Catalog.capability_diff_loop.body next previous p.1 p.2)
-    (R := fun (p : policy.document.Role × Nat) y => RoleChanged next previous p.1 y)
-    (fun _ ys s => s.val = ys) (fun h => ⟨_, rfl, h⟩) (fun {i ys s x} xs h room few => by
-      subst h
-      obtain ⟨before, r₁, l₁⟩ := role_keys previous old x
-      obtain ⟨after, r₂, l₂⟩ := role_keys next new x
-      obtain ⟨gained, r₃, l₃⟩ := difference after before
-      obtain ⟨lost, r₄, l₄⟩ := difference before after
-      obtain ⟨found, r₅, l₅⟩ := issues next new x
-      obtain ⟨t, push, more⟩ := grown s ⟨x.name, gained, lost, found⟩ (by omega)
-      simp only [Catalog.capability_diff_loop.body, IteratorSliceIter.next_cons, bind_ok, r₁, r₂, textClone, alloc.vec.Vec.deref_eq, r₃, r₄, r₅, push]
-      exact ⟨t, rfl, .inl ⟨_, ⟨rfl, _, _, l₁, l₂, l₃, l₄, l₅⟩, more⟩⟩)
-    roles.val 0 [] (alloc.vec.Vec.new _) rfl (by simpa using roles.bound) (by simp)
-  obtain ⟨effects, run', changed⟩ := effect_changes next previous
-  have loop : Catalog.capability_diff_loop ⟨roles.val⟩ next previous (alloc.vec.Vec.new _) = .ok out := run.iterate_eq le
-  have released : Released next previous roles.val ⟨out, effects⟩ := by
-    refine ⟨?_, changed⟩
-    change List.Forall₂ _ _ out.val
-    rw [same]
-    refine kept.plain.all fun x _ => ?_
-    obtain ⟨before, _, l₁⟩ := role_keys previous old x
-    obtain ⟨after, _, l₂⟩ := role_keys next new x
-    obtain ⟨gained, _, l₃⟩ := difference after before
-    obtain ⟨lost, _, l₄⟩ := difference before after
-    obtain ⟨found, _, l₅⟩ := issues next new x
-    exact ⟨⟨x.name, gained, lost, found⟩, rfl, _, _, l₁, l₂, l₃, l₄, l₅⟩
-  refine ⟨⟨out, effects⟩, ?_, fun e => ⟨fun h => h.unique released, fun h => h ▸ released⟩⟩
-  unfold Catalog.capability_diff
-  change (do let changes ← Catalog.capability_diff_loop ⟨roles.val⟩ next previous (alloc.vec.Vec.new _); _) = _
-  rw [loop, bind_ok, run']; rfl
+  have half {a b : Nat} (h : a < 2 ^ 63) (k : b < 2 ^ 63) : a + b < UScalarTy.Usize.size := Nat.lt_of_lt_of_le (Nat.add_lt_add h k) (by decide)
+  have none_ {α : Type} : ([] : List α).length < 2 ^ 63 := Nat.two_pow_pos 63
+  have before : ∃ ms : Slice descriptor.Method, policy.evolution.methods previous = .ok ms ∧ ms.val = PreviousMethods previous := by
+    cases previous <;> exact ⟨_, rfl, rfl⟩
+  have known : ∃ ks : Slice descriptor.Key, policy.evolution.keys previous = .ok ks ∧ ks.val = (previous.map (·.keys.val)).getD [] := by
+    cases previous <;> exact ⟨_, rfl, rfl⟩
+  have typed : ∃ rs : Slice descriptor.Resource, policy.evolution.resources previous = .ok rs ∧ rs.val = (previous.map (·.resources.val)).getD [] := by
+    cases previous <;> exact ⟨_, rfl, rfl⟩
+  obtain ⟨ms, m₁, m₂⟩ := before
+  obtain ⟨ks, k₁, k₂⟩ := known
+  obtain ⟨rs, t₁, t₂⟩ := typed
+  have guards : ∀ m ∈ ms.val, Comparison.GuardRoom m.writer := by
+    rw [m₂]; cases previous with
+    | none => exact fun _ h => (List.not_mem_nil h).elim
+    | some c => exact (old c rfl).guards
+  have m₃ : ms.val.length < 2 ^ 63 := by
+    rw [m₂]; cases previous with
+    | none => exact none_
+    | some c => exact (old c rfl).methods
+  have k₃ : ks.val.length < 2 ^ 63 := by
+    rw [k₂]; cases previous with
+    | none => exact none_
+    | some c => exact (old c rfl).keys
+  have t₃ : rs.val.length < 2 ^ 63 := by
+    rw [t₂]; cases previous with
+    | none => exact none_
+    | some c => exact (old c rfl).types
+  obtain ⟨service, r₁, l₁⟩ := service_change previous next
+  obtain ⟨changes, r₂, l₂⟩ := role_changes next previous new.service (fun c e => (old c e).service) roles
+  obtain ⟨effects, r₃, l₃⟩ := effect_changes ms next.methods
+  obtain ⟨methods, r₄, l₄⟩ := method_changes ms next.methods guards new.guards (half m₃ new.methods)
+  obtain ⟨keys, r₅, l₅⟩ := key_changes ks next.keys (half k₃ new.keys)
+  obtain ⟨types, r₆, l₆⟩ := resource_changes rs next.resources (half t₃ new.types)
+  have released : Released next previous roles.val ⟨service, changes, effects, methods, keys, types⟩ := ⟨l₁, l₂, m₂ ▸ l₃, m₂ ▸ l₄, k₂ ▸ l₅, t₂ ▸ l₆⟩
+  refine ⟨_, ?_, fun e => ⟨fun h => h.unique released, fun h => h ▸ released⟩⟩
+  simp only [Catalog.capability_diff, r₁, r₂, m₁, k₁, t₁, r₃, r₄, r₅, r₆, alloc.vec.Vec.deref_eq, bind_ok]
 
 /-! ## In terms of permissions -/
 
@@ -374,22 +386,31 @@ theorem RoleKeys.mem {c role keys} (h : RoleKeys c role keys) (id : Str) : id �
     exact ⟨fun ⟨k, m, s, e⟩ => ⟨u, k, m, e.symm, s⟩, fun ⟨_, k, m, e, s⟩ => ⟨k, m, s, e.symm⟩⟩
   · rw [h.2 u]; exact ⟨fun m => (by cases m), fun h => (u h.1).elim⟩
 
+/-- The previous release, if there is one, permits the key. -/
+def PermittedBefore (previous : Option descriptor.Catalog) (role : policy.document.Role) (id : Str) : Prop := ∃ c, previous = some c ∧ Permitted c role id
+
 /-- A review misses nothing and invents nothing: a key is gained when only the
     new release permits it, and lost when only the old one did. -/
 theorem RoleChanged.keys {next previous role change} (h : RoleChanged next previous role change) (id : Str) :
-    (id ∈ change.gained.val ↔ Permitted next role id ∧ ¬ Permitted previous role id) ∧
-    (id ∈ change.lost.val ↔ Permitted previous role id ∧ ¬ Permitted next role id) := by
-  obtain ⟨_, _, _, b, a, g, l, _⟩ := h
+    (id ∈ change.gained.val ↔ Permitted next role id ∧ ¬ PermittedBefore previous role id) ∧
+    (id ∈ change.lost.val ↔ PermittedBefore previous role id ∧ ¬ Permitted next role id) := by
+  obtain ⟨_, before, _, _, _, b, a, g, l, _⟩ := h
   have side {left right ys : List Str} (w : Without left right ys) : id ∈ ys ↔ id ∈ left ∧ id ∉ right := by
     rw [w.mem fun h k => h.2.trans k.2.symm]
     exact ⟨fun ⟨_, m, no, e⟩ => e ▸ ⟨m, no⟩, fun ⟨m, no⟩ => ⟨id, m, no, rfl⟩⟩
-  rw [side g, side l, b.mem, a.mem]; exact ⟨Iff.rfl, Iff.rfl⟩
+  have was : id ∈ before ↔ PermittedBefore previous role id := by
+    cases previous with
+    | none => rw [show before = [] from b]; exact ⟨fun m => (List.not_mem_nil m).elim, fun ⟨_, e, _⟩ => by cases e⟩
+    | some c => exact (RoleKeys.mem b id).trans ⟨fun h => ⟨c, rfl, h⟩, fun ⟨_, e, h⟩ => by cases e; exact h⟩
+  rw [side g, side l, was, a.mem]; exact ⟨Iff.rfl, Iff.rfl⟩
 
-/-- **From descriptor bytes.** Two releases that registration accepts are
-    compared in one way, with no further condition on them or on the roles. -/
-theorem release_exact {new old : Installation} {next previous} (n : Interpreted new (.Ok next)) (p : Interpreted old (.Ok previous)) (roles : Slice policy.document.Role) :
+/-- **From descriptor bytes.** A release that registration accepts is compared
+    in one way with the one before it, if any, with no further condition on
+    them or on the roles. -/
+theorem release_exact {new : Installation} {next} (n : Interpreted new (.Ok next)) {previous : Option descriptor.Catalog}
+    (p : ∀ c, previous = some c → ∃ old : Installation, Interpreted old (.Ok c)) (roles : Slice policy.document.Role) :
     ∃ d, Catalog.capability_diff next previous roles = .ok d ∧ ∀ e, Released next previous roles.val e ↔ e = d :=
-  capability_diff next previous (catalog_facts n).2.2.2.logical (catalog_facts p).2.2.2.logical roles
+  capability_diff next previous (comparable (catalog_facts n).2.2.2) (fun c e => (p c e).elim fun _ h => comparable (catalog_facts h).2.2.2) roles
 
 theorem expand_exact {i : Installation} {c} (h : Interpreted i (.Ok c)) (role : policy.document.Role) :
     Gives Eq (Catalog.expand_role c role) (Expanded c role) := expand_role c (catalog_facts h).2.2.2.logical role

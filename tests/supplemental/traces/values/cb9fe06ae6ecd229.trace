@@ -1,0 +1,4 @@
+context::Kind::PartialEq::eq Deny Deny
+= true
+freshness::FenceError::Debug::fmt Unavailable [false true true]
+= (pair (Err unit) ["Unavailable"])

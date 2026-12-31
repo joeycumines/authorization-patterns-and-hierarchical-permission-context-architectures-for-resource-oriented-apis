@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PolicyError {
     MissingHandler,
     Capacity,
@@ -929,16 +930,52 @@ fn is_final(grant: &Grant) -> bool {
     grant.effect == Effect::Forbid && grant.predicate.is_none() && !grant.may_error
 }
 
+/// Expand a grant for a caller, and tell the operator which permit reaches
+/// over a ceiling.
+fn expanded(
+    catalog: &Catalog,
+    policy: &Policy,
+    grant: &Grant,
+    credential: &Ceiling,
+    origin: usize,
+    alerts: &mut Vec<super::Alert>,
+) -> Checked<Rule> {
+    let result = policy.expand(catalog, grant, credential, origin);
+    if let Err(_) = &result {
+        for key in catalog.keys() {
+            if key.reaches(&grant.scope)
+                && policy.matches(grant, &key.permission)
+                && let Err(_) = policy.permitted(grant, key, credential)
+            {
+                alerts.push(super::Alert {
+                    kind: super::AlertKind::BroaderThanCeiling,
+                    key: key.permission.key.clone(),
+                    scope: grant.scope.clone(),
+                });
+            }
+        }
+    }
+    result
+}
+
 fn assigned(
     catalog: &Catalog,
     policy: &Policy,
     principal: &String,
     credential: &Ceiling,
+    alerts: &mut Vec<super::Alert>,
 ) -> Checked<Vec<Rule>> {
     let mut rules = Vec::new();
     for assignment in policy.bindings.iter() {
         if policy.subject_member(principal, &assignment.recipient) {
-            let mut rule = policy.expand(catalog, &assignment.grant, credential, rules.len())?;
+            let mut rule = expanded(
+                catalog,
+                policy,
+                &assignment.grant,
+                credential,
+                rules.len(),
+                alerts,
+            )?;
             let direct = matches!(assignment.recipient, Recipient::Subject(_));
             rule.hidden =
                 policy.is_private_for_subject(catalog, principal, &assignment.grant, direct);
@@ -958,10 +995,10 @@ pub(crate) fn effective_grants(
     alerts: &mut Vec<super::Alert>,
 ) -> Checked<Vec<Rule>> {
     credential.validate()?;
-    let mut rules = assigned(catalog, policy, principal, credential)?;
+    let mut rules = assigned(catalog, policy, principal, credential, alerts)?;
     for grant in grants.iter() {
         check_grant(catalog, policy, grant, false, false)?;
-        let mut rule = policy.expand(catalog, grant, credential, rules.len())?;
+        let mut rule = expanded(catalog, policy, grant, credential, rules.len(), alerts)?;
         rule.hidden = policy.is_private_for_subject(catalog, principal, grant, true);
         // Session grants are not durable policy writes. Keep every forbid
         // in the decision, withhold unsafe claims, and report the problem

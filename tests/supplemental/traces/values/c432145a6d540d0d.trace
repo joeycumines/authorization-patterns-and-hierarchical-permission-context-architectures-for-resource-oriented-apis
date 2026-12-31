@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic DuplicateSymbol (Place "a" []))
+= (Diagnostic DuplicateSymbol (Place "a" []))

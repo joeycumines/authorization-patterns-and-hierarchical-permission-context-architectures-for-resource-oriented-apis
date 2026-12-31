@@ -1,0 +1,2 @@
+descriptor::register::module::Idempotency::Clone::clone NoSideEffects
+= NoSideEffects

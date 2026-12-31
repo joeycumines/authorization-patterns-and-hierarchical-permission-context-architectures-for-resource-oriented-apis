@@ -50,7 +50,7 @@ theorem session_scopes {p : policy.document.Policy} {c who cred direct grants st
     | on step tail =>
       refine ih (fun g m => supplied g (List.mem_cons_of_mem _ m)) ?_ tail
       obtain ⟨_, _, h⟩ := checkpoint_ok step
-      obtain ⟨rule, made, _, _, _, _, gate⟩ := checkpoint_ok h
+      obtain ⟨rule, made, _, _, _, _, gate⟩ := expands_ok h
       have made : Expansion.Expanded _ _ _ _ _ rule := made
       intro r m
       rw [(established gate).2] at m
@@ -70,8 +70,7 @@ theorem resolution_usable {s caller} {a : server.Authority} (ready : Serving s) 
   obtain ⟨⟨notes, rules⟩ | _, read, same⟩ := checked
   case Err => cases same
   simp only [ToOutput, Prod.mk.injEq, core.result.Result.Ok.injEq] at same
-  obtain ⟨_, _, rest⟩ := checkpoint_ok read
-  obtain ⟨prior, assigned, dynamic⟩ := checkpoint_ok rest
+  obtain ⟨_, prior, assigned, dynamic⟩ := read.ok
   rw [same.1]
   exact session_scopes inv.grants (stored_scopes (selected_names ready caller) assigned) dynamic
 

@@ -99,7 +99,7 @@ macro_rules! registration {
         InvalidServiceName,InvalidResource,InvalidPattern,ConflictingPatterns,ConflictingPlural,\
         MissingDeclaration,AmbiguousDeclaration,InvalidMethodShape,InvalidReference,\
         InvalidExtension,InvalidWildcard,ConflictingPermission,TooManyResources,\
-        TooManyPatterns"
+        TooManyPatterns,ConflictingResource"
     };
 }
 macro_rules! policy_errors {
@@ -154,19 +154,29 @@ const AUTHORING: Transitions = Transitions {
 };
 
 const CATALOG: Transitions = Transitions {
-    all: &[concat!("interpret/{Ok,", registration!(), "}")],
+    all: &[
+        concat!("interpret/{Ok,", registration!(), "}"),
+        "diagnose/{1,2,3}",
+    ],
     never: &[(
         "interpret/{TooLarge,TooManyFields,TooDeep,TooManyResources,TooManyPatterns}",
         LIMIT,
     )],
-    optional: &[(
-        "interpret/{ConflictingPatterns,ConflictingPermission,InvalidWildcard}",
-        "`evolution` makes it",
-    )],
+    optional: &[
+        (
+            "interpret/{ConflictingPatterns,ConflictingPermission,InvalidWildcard}",
+            "`evolution` makes it",
+        ),
+        ("interpret/ConflictingResource", "`declarations` makes it"),
+    ],
 };
 
 const DECLARATIONS: Transitions = Transitions {
-    all: CATALOG.all,
+    all: &[
+        concat!("interpret/{Ok,", registration!(), "}"),
+        "diagnose/{1,2,3}",
+        "survey/{some,none}",
+    ],
     never: CATALOG.never,
     optional: &[("interpret/InvalidMetamodel", "`catalog` makes it")],
 };
@@ -174,13 +184,18 @@ const DECLARATIONS: Transitions = Transitions {
 const EVOLUTION: Transitions = Transitions {
     all: &[
         concat!("interpret/{Ok,", registration!(), "}"),
+        "diagnose/{1,2,3}",
         "{diff,expand}/{true,false}",
+        "survey/{some,none}",
     ],
     never: CATALOG.never,
-    optional: &[(
-        "interpret/{DuplicateOption,InvalidFeature,InvalidMetamodel}",
-        "`catalog` makes it",
-    )],
+    optional: &[
+        (
+            "interpret/{DuplicateOption,InvalidFeature,InvalidMetamodel}",
+            "`catalog` makes it",
+        ),
+        ("interpret/ConflictingResource", "`declarations` makes it"),
+    ],
 };
 
 const CLIENT: Transitions = Transitions {

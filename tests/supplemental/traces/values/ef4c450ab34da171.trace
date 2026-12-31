@@ -1,4 +1,0 @@
-policy::Action::Clone::clone (Class Create)
-= (Class Create)
-context::Group::Clone::clone (Group (Resource (Name "other/x" ["other" "x"])) 1 Conditional [])
-= (Group (Resource (Name "other/x" ["other" "x"])) 1 Conditional [])

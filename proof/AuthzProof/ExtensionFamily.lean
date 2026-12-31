@@ -102,7 +102,8 @@ theorem read_configured (bytes service tags advisory coreClient) :
   | some j =>
     have owner : Gives Eq (extensions.Schema.annotation_package {s with core_client := coreClient})
         (Owner s s.extensions.val) := owner_gives (s := s) linked
-    rw [then_then]
+    dsimp only
+    rw [then_then, configured _ _ fun _ _ => rfl]
     refine prefix_then owner (fun p h => ?_) (fun _ => rfl)
     rw [then_ok']
     refine prefix_then (family_gives (configure_linked linked p coreClient s.annotators) (owner_size linked h))

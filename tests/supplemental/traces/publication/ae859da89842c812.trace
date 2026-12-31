@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read)) (Selector (Exact "widgets.example/Team") (Operation "get")) (Selector (Exact "widgets.example/Team") (Class Read)) (Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) Direct
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Operation "get"))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) Direct
+= (Err InvalidOperation)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #2)
+server::Server::new #2 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [(Membership "team" "alice") (Membership "team" "alice")] [] [(VisibleParent "alice" (Name "companies/A" ["companies" "A"])) (VisibleParent "alice" (Name "companies/A" ["companies" "A"]))] [(ScopedCeiling (Name "companies/A" ["companies" "A"]) (Restricted [(Limit (Exact "widgets.example/Team") Read) (Limit (Exact "widgets.example/Team") Read) (Limit (Exact "widgets.example/Team") Read)])) (ScopedCeiling (Name "" []) Unrestricted)] [])
+= (Err BroaderThanCeiling)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #3)
+store::Store::new #3 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #4)
+server::Server::register #4 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #5)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #6)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #7)
+server::Server::replace_policy !5 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Team") (Class Read))])))] [] [] [] [] [])
+= (Ok 1)
+server::Server::replace_policy !5 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Team") (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [] [] [(ScopedCeiling (Name "companies/A" ["companies" "A"]) (Restricted [])) (ScopedCeiling (Name "" []) Unrestricted)] [])
+= (Err BroaderThanCeiling)

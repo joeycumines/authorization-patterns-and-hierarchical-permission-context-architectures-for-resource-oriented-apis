@@ -85,7 +85,7 @@ private theorem withheld_exact (b : descriptor.Binding) {r : alias.Resolution} {
     ∃ out, request.withheld b r = .ok out ∧ Withheld b r out ∧ Honest out := by
   have word : 131074 < UScalarTy.Usize.size := by decide
   have inside : ∀ i ∈ r.open.val, i.val < r.known.val.length := fun i hi =>
-    bounds.shown.inside i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
+    bounds.inside i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
   obtain ⟨absent,candidate,spec⟩ := candidates_exact b r.known r.open false inside bounds.shown.ordered
     bounds.shown.utf8 (by have := bounds.shown.weight_le; omega) (by have := bounds.shown.gaps_le; omega)
   have realAbsent : Real absent := Candidate.real spec
@@ -170,7 +170,7 @@ theorem resolve_name_exact (b : descriptor.Binding) (s : Str) (aliases : alias.A
       exact ⟨⟨a,none,r.indirect,!decide (r.missing.val = [])⟩,by simp [unknown,gaps,join,loc],
         publish _ (by simpa [Routed,unknown,gaps,← spelled] using law),PlanAddress.Located.real law,nofun,fun ps h => (PlanAddress.Located.present law ps h).elim⟩
     · have inside : ∀ i ∈ r.missing.val, i.val < r.segments.val.length := fun i hi =>
-        bounds.found.inside i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
+        bounds.placed shut i.val (List.mem_map.mpr ⟨i,hi,rfl⟩)
       have room : b.wildcard_variables.val.length + r.missing.val.length < UScalarTy.Usize.size := by
         have := bounds.found.gaps_le
         omega

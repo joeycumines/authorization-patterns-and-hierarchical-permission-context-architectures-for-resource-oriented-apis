@@ -325,13 +325,13 @@ theorem reading_start {tags} {fs : List wire.Field} (most : allCost fs ≤ 16777
   refine ⟨?_, by simp [blank]; omega, by simp [blank], ⟨by simp [blank], by simp [blank], by simp [blank], by simp [blank]⟩⟩
   constructor <;> simp [blank] <;> omega
 
-theorem blank_starts : descriptor.schema.table.Table.new = .ok noNames := rfl
+theorem blank_starts (tags : descriptor.extensions.AuthzExtensions) : descriptor.schema.Schema.empty tags = .ok (blank tags) := rfl
 
 /-- Whatever bytes are given, decoding returns the schema they declare, or the first thing wrong with them. -/
 theorem decode_gives (bytes : Slice Std.U8) (tags : descriptor.extensions.AuthzExtensions) : Gives Eq (descriptor.schema.Schema.decode bytes tags) (Declares bytes tags) := by
   refine tries (parse_gives bytes) (fun set hset => ?_) (by passes)
   have ⟨most, cost⟩ := parse_cost hset
-  refine known rfl (known blank_starts (known rfl (known rfl (known rfl ?_))))
+  refine known (blank_starts tags) (known rfl ?_)
   refine each (body := fun x => descriptor.schema.Schema.decode_loop.body x.1 x.2) Reading (fun s r => ?_)
     (fun f fs s r => ⟨?_, fun s' h => r.keep h⟩) set.fields.val (blank tags) (reading_start (Nat.le_trans cost most))
   · obtain ⟨o, run, rule, _⟩ := settle_total r.read

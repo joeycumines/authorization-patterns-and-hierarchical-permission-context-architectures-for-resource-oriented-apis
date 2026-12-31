@@ -68,6 +68,30 @@ impl Table {
         (new, true)
     }
 
+    /// The positions of the keys, in byte order of the keys.
+    pub fn sorted(&self) -> Vec<usize> {
+        let mut order = Vec::new();
+        let mut pending = Vec::new();
+        if !self.nodes.is_empty() {
+            pending.push(0);
+        }
+        let mut visited = 0;
+        while visited < self.nodes.len() {
+            let Some(index) = pending.pop() else {
+                break;
+            };
+            match self.nodes[index] {
+                Node::Key(position) => order.push(position),
+                Node::Fork { zero, one, .. } => {
+                    pending.push(one);
+                    pending.push(zero);
+                }
+            }
+            visited += 1;
+        }
+        order
+    }
+
     /// Puts a fork at `bit` above the keys that agree with `key` before it, with
     /// `key` itself, at position `new`, on the other side.
     fn attach(&mut self, key: &[u8], bit: usize, new: usize) {
@@ -199,6 +223,9 @@ mod tests {
         for key in keys.iter().chain(absent) {
             assert_eq!(table.find(key), list.iter().position(|other| other == key));
         }
+        let mut order: Vec<usize> = (0..list.len()).collect();
+        order.sort_by_key(|&index| &list[index]);
+        assert_eq!(table.sorted(), order);
     }
 
     /// A repeatable sequence of pseudorandom words.
@@ -216,6 +243,7 @@ mod tests {
         let table = Table::new();
         assert_eq!(table.find(b""), None);
         assert_eq!(table.find(b"a"), None);
+        assert_eq!(table.sorted(), Vec::<usize>::new());
     }
 
     #[test]

@@ -1,2 +1,0 @@
-freshness::ReplicaState::PartialEq::eq Retired Active
-= false

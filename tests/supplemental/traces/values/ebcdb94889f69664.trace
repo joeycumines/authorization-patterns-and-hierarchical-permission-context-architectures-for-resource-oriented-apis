@@ -1,0 +1,2 @@
+client::ClientError::Display::fmt EmptyEtag []
+= (pair (Ok unit) ["empty descriptor ETag"])

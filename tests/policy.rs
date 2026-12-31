@@ -475,7 +475,7 @@ fn review_the_list_annotation_before_deployment() {
         ],
     ));
     roles.push(Role::new("empty", vec![]));
-    let diff = with_list.capability_diff(&get, &roles);
+    let diff = with_list.capability_diff(Some(&get), &roles);
     assert!(diff.effects.is_empty());
     assert_eq!(diff.roles.len(), 5);
     assert!(diff.roles.iter().all(|r| r.lost.is_empty()));
@@ -504,7 +504,7 @@ fn review_the_list_annotation_before_deployment() {
         &*diff.roles[4].issues,
         [SelectorIssue::EmptySelection]
     ));
-    let rollback = get.capability_diff(&with_list, &roles);
+    let rollback = get.capability_diff(Some(&with_list), &roles);
     assert!(matches!(&*rollback.roles[0].lost, [key] if key.as_bytes() == b"widgets.list"));
     assert_eq!(rollback.roles[2].issues.len(), 2);
     assert_eq!(
@@ -712,7 +712,7 @@ fn alice_end_to_end_walkthrough_from_descriptors_to_revocation() {
         authz::server::descriptor_etag(&v2).as_bytes()
     );
     let policy = viewer(name(TEAM));
-    let diff = v2.capability_diff(&v1, &policy.roles);
+    let diff = v2.capability_diff(Some(&v1), &policy.roles);
     assert_eq!(diff.roles.len(), 1);
     assert_eq!(diff.roles[0].gained.len(), 1);
     assert_eq!(diff.roles[0].gained[0].as_bytes(), b"widgets.list");

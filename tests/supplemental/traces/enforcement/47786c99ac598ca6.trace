@@ -1,0 +1,42 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\x87\x08\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\xa8\x01\x0a\x06Widget\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:[\xeaAX\x0a\x12gen.example/Widget\x121companies/{company}/teams/{team}/widgets/{widget}*\x07widgets2\x06widget\"\xac\x01\x0a\x04Part\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x03(\x0b2\x0e.gen.v1.DetailB\x00:a\xeaA^\x0a\x10gen.example/Part\x12 companies/{company}/parts/{part}\x12\x1bthings/{thing}/parts/{part}*\x05parts2\x04part\"U\x0a\x0eCreatePartItem\x12%\x0a\x06parent\x18\x01 \x01(\x09B\x15\xfaA\x12\x12\x10gen.example/Part\x12\x1c\x0a\x04part\x18\x02 \x01(\x0b2\x0c.gen.v1.PartB\x00\"9\x0a\x18BatchCreatePartsResponse\x12\x1d\x0a\x05parts\x18\x01 \x03(\x0b2\x0c.gen.v1.PartB\x00\"l\x0a\x17BatchCreatePartsRequest\x12%\x0a\x06parent\x18\x01 \x01(\x09B\x15\xfaA\x12\x12\x10gen.example/Part\x12*\x0a\x08requests\x18\x02 \x03(\x0b2\x16.gen.v1.CreatePartItemB\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002\x7f\x0a\x07Service\x12n\x0a\x10BatchCreateParts\x12\x1f.gen.v1.BatchCreatePartsRequest\x1a\x1d.google.longrunning.Operation\"\x1a\xca\xf3\x18\x02\x0a\x00\xcaA\x11\x0a\x05Plain\x12\x08Progress\x1a\x04\xd2\xf3\x18\x00b\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "alice") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector Any (Class Read))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] ["gen.v1.Service/BatchCreateParts"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::with_error_domain #2 "errors.example"
+= #3
+server::Server::domain #3
+= "errors.example"
+server::Server::descriptor_etag #3
+= "\"e0790057f37787e9279928d377d7e459f51c0dd0013404b8aad6c66f00dd2b23\""
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "gen.v1.Service/BatchCreateParts" Protobuf "\x0a\x0bcompanies/A\x12/\x0a\x0bcompanies/A\x12 \x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Ok (Pending (new #6 (Pending (Destination (Name "companies/A" ["companies" "A"]) "" [(Pattern [(Literal "companies") (Id "company") (Literal "parts") (Id "part")]) (Pattern [(Literal "things") (Id "thing") (Literal "parts") (Id "part")])] (some 0)) "r1" "alice/s1" [] (some (Plan [] none [(WriteSelection (some 0) "requests[].part" (some []) [] false false [])] 1 false false none)) none [] none))))
+&request::Plan::item_checks (server::flow::Pending::plan #6) 0
+= (some [(Check (Permission "parts.create" "gen.example/Part" "create" Create false) (Parent "requests[].parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "parts.create" false)])
+&request::Plan::item_target (server::flow::Pending::plan #6) 0
+= (some (Concrete (Name "companies/A" ["companies" "A"])))
+&request::Plan::item_checks (server::flow::Pending::plan #6) 1
+= none
+&request::Plan::item_target (server::flow::Pending::plan #6) 1
+= none
+server::flow::Pending::demand_for #6 (Name "companies/A/parts/w9" ["companies" "A" "parts" "w9"])
+= (some (new #7 (Demand (Name "companies/A/parts/w9" ["companies" "A" "parts" "w9"]) [] [])))
+server::point::Demand::Clone::clone #7
+= (new #8 (Demand (Name "companies/A/parts/w9" ["companies" "A" "parts" "w9"]) [] []))
+server::flow::Pending::resume #6 (Destination (Observation (Name "companies/A/parts/w9" ["companies" "A" "parts" "w9"]) "r1" Absent))
+= (Ok (Pending (new #9 (Pending PartialBatch "r1" "alice/s1" [] (some (Plan [] none [(WriteSelection (some 0) "requests[].part" (some []) [] false false [])] 1 false false none)) none [] (some [none])))))
+&request::Plan::item_checks (server::flow::Pending::plan #9) 0
+= (some [(Check (Permission "parts.create" "gen.example/Part" "create" Create false) (Parent "requests[].parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "parts.create" false)])
+&request::Plan::item_target (server::flow::Pending::plan #9) 0
+= (some (Concrete (Name "companies/A" ["companies" "A"])))
+&request::Plan::item_checks (server::flow::Pending::plan #9) 1
+= none
+&request::Plan::item_target (server::flow::Pending::plan #9) 1
+= none

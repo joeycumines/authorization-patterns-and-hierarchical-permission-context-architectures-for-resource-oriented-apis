@@ -104,7 +104,7 @@ theorem alerts_empty {p c who cred direct grants mid final} (quiet : final.1.val
     cases h with
     | on step tail =>
       obtain ⟨_, _, h⟩ := checkpoint_ok step
-      obtain ⟨_, _, _, _, _, told, gate⟩ := checkpoint_ok h
+      obtain ⟨_, _, _, _, _, told, gate⟩ := expands_ok h
       have e := ih tail
       rw [(established gate).1, told] at e
       exact (List.append_eq_nil_iff.mp e).1
@@ -121,7 +121,7 @@ theorem session_bounded {p c who cred direct grants start final} (held : Bounded
       have silent := alerts_empty quiet tail
       refine ih ?_ tail
       obtain ⟨_, _, h⟩ := checkpoint_ok step
-      obtain ⟨rule, _, hidden, _, notes, told, gate⟩ := checkpoint_ok h
+      obtain ⟨rule, _, hidden, _, notes, told, gate⟩ := expands_ok h
       obtain ⟨en, er⟩ := established gate
       rw [en, told] at silent
       have none_ := List.map_eq_nil_iff.mp (List.append_eq_nil_iff.mp silent).2
@@ -152,8 +152,7 @@ theorem resolution_bounded {s caller} {rules alerts} (ready : Serving s) (h : Re
   case Err => cases eq
   simp only [ToOutput, Prod.mk.injEq, core.result.Result.Ok.injEq] at eq
   obtain ⟨rfl, rfl⟩ := eq
-  obtain ⟨_, _, rest⟩ := checkpoint_ok read
-  obtain ⟨prior, assigned, dynamic⟩ := checkpoint_ok rest
+  obtain ⟨_, prior, assigned, dynamic⟩ := read.ok
   rw [same]
   refine session_bounded (stored_bounded ?_ assigned) quiet dynamic
   unfold SelectedPolicy
@@ -167,6 +166,7 @@ theorem resolution_bounded {s caller} {rules alerts} (ready : Serving s) (h : Re
 structure Beside (s t : server.Server) : Prop where
   catalog : t.store.catalog = s.store.catalog
   etag : t.descriptor_etag = s.descriptor_etag
+  domain : t.domain = s.domain
   projection : t.store.projection = s.store.projection
   policy : t.store.policy = { s.store.policy with bindings := t.store.policy.bindings }
 
@@ -266,7 +266,7 @@ theorem rule_to {s caller rules alerts} (h : Resolution s caller (.Ok rules, ale
   exact ⟨id, r, m, e⟩
 
 theorem Beside.symm {s t} (h : Beside s t) : Beside t s :=
-  ⟨h.catalog.symm, h.etag.symm, h.projection.symm, by rw [h.policy]⟩
+  ⟨h.catalog.symm, h.etag.symm, h.domain.symm, h.projection.symm, by rw [h.policy]⟩
 
 theorem Beside.limits {s t} (h : Beside s t) : Limits t = Limits s := by
   unfold Limits; rw [h.projection, h.policy]
@@ -465,8 +465,9 @@ theorem stored_only {s caller reply} (ready : Serving s) (none_ : (Storage.suppl
     obtain ⟨stored, compiled, read⟩ := read
     cases stored with
     | Ok rules =>
+      have quiet := (assigned_ok compiled).1
       dsimp only at read
-      cases read with | nil eq => cases eq; exact ⟨rfl, ⟨fun _ => ok, fun _ => ⟨_, rfl⟩⟩⟩
+      cases read with | nil eq => cases eq; exact ⟨congrArg Slice.val quiet, ⟨fun _ => ok, fun _ => ⟨_, rfl⟩⟩⟩
     | Err e =>
       exfalso
       have clean : ∀ a ∈ (SelectedPolicy s caller).bindings.val,
@@ -476,7 +477,7 @@ theorem stored_only {s caller reply} (ready : Serving s) (none_ : (Storage.suppl
         | Replace _ => intro a m; simp [Detached] at m
         | Supplement _ => exact fun a m => (sound ready.store.valid a m).1
       have never : ∀ {xs v}, xs ⊆ (SelectedPolicy s caller).bindings.val →
-          ¬ Goes (StoredStep (SelectedPolicy s caller) s.store.catalog caller.principal caller.credential) Accept v xs (.Err e) := by
+          ¬ Goes (StoredStep (SelectedPolicy s caller) s.store.catalog caller.principal caller.credential) Accept v xs (.Err e.1) := by
         intro xs
         induction xs with
         | nil => intro v _ h; cases h with | nil eq => cases eq
@@ -489,7 +490,7 @@ theorem stored_only {s caller reply} (ready : Serving s) (none_ : (Storage.suppl
             · cases bad
             · exact clean a (sub List.mem_cons_self) ⟨k, mk, unsafe_open no⟩
             · cases bad
-      exact never (fun _ m => m) compiled
+      exact never (fun _ m => m) (assigned_err compiled)
 
 /-- **The same for every caller whose rules are all stored**, whatever the reply: a refusal is the same refusal. -/
 theorem stored_unseen {s t : server.Server} (rs : Serving s) (rt : Serving t) (beside : Beside s t) {caller : server.Caller}
