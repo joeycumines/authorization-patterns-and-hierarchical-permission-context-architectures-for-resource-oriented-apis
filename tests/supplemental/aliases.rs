@@ -271,41 +271,53 @@ fn an_upsert_through_an_alias_names_only_the_update() {
     assert_eq!(status.resource().as_bytes(), TEAM.as_bytes());
 }
 
+/// §3.4: an anchor is answered under its canonical name, and only when the
+/// caller may see what each prefix led to. One visible step hides nothing.
 #[test]
 fn an_anchor_below_an_alias_is_canonical_and_needs_every_step_visible() {
     let server = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
-    let supplied = "companies/A/teams/mine/widgets/w1";
-    let ask = |own_resource| {
-        let team = Alias::Resolved {
-            supplied: nm("companies/A/teams/mine"),
-            target: nm(TEAM),
-            visibility: if own_resource {
-                Visibility::OwnResource
-            } else {
-                Visibility::Hidden
-            },
+    let ask = |supplied: &str, [team, widget]: [Visibility; 2]| {
+        let led = |supplied, target, visibility| Alias::Resolved {
+            supplied: nm(supplied),
+            target: nm(target),
+            visibility,
         };
-        server
+        let contexts = server
             .pin(&caller(), "r1")
             .unwrap()
             .query_with_aliases(
                 &query_for(&[supplied], Profile::GrantShaped),
                 &snapshot_current("v1:auth:1:1", 100),
-                &[team],
+                &[
+                    led("companies/A/teams/mine", TEAM, team),
+                    led("companies/A/teams/B/widgets/latest", WIDGET, widget),
+                ],
             )
             .expect("the query is valid")
             .into_parts()
             .0
-            .contexts
+            .contexts;
+        contexts.first().map(|context| {
+            assert_eq!(context.requested_anchors[0].as_str(), supplied);
+            context.anchor.as_str().to_owned()
+        })
     };
-    let contexts = ask(true);
-    assert_eq!(contexts.len(), 1);
-    assert_eq!(contexts[0].anchor.as_str(), WIDGET);
-    assert_eq!(
-        contexts[0].requested_anchors[0].as_str().as_bytes(),
-        supplied.as_bytes()
-    );
-    assert!(ask(false).is_empty());
+    let below = "companies/A/teams/mine/widgets/w1";
+    let nested = "companies/A/teams/mine/widgets/latest";
+    let shown = [Visibility::OwnResource, Visibility::Readable];
+    for team in shown {
+        assert_eq!(
+            ask(below, [team, Visibility::Hidden]).as_deref(),
+            Some(WIDGET)
+        );
+        for widget in shown {
+            assert_eq!(ask(nested, [team, widget]).as_deref(), Some(WIDGET));
+        }
+        assert_eq!(ask(nested, [team, Visibility::Hidden]), None);
+        assert_eq!(ask(nested, [Visibility::Hidden, team]), None);
+        assert_eq!(ask(below, [Visibility::Hidden, team]), None);
+    }
+    assert_eq!(ask(nested, [Visibility::Hidden; 2]), None);
 }
 
 #[test]
