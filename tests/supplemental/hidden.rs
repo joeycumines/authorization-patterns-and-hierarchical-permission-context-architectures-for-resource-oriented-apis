@@ -148,8 +148,9 @@ fn messages(rpc: &str) -> Vec<Vec<u8>> {
     }
 }
 
-/// A server of one method, for a caller with some of its permissions.
-fn server(draw: &mut Draw, rpc: &str) -> Option<Server> {
+/// A server of one method, for a caller with some of its permissions, who may
+/// be able to list teams or widgets where `lists` is set.
+fn server(draw: &mut Draw, rpc: &str, lists: bool) -> Option<Server> {
     let (authz, keys) = match rpc {
         "BatchUpdateWidgets" => (standard(&[]), vec!["update"]),
         // An upsert also needs to create under the parent of the name.
@@ -182,7 +183,7 @@ fn server(draw: &mut Draw, rpc: &str) -> Option<Server> {
         policy.assign_subject("alice", grant);
     };
     for kind in [TEAM_TYPE, TYPE] {
-        if !draw.one_in(3) {
+        if lists && !draw.one_in(3) {
             grant(Name::root(), Selector::operation(kind, "list"), false);
         }
     }
@@ -396,7 +397,7 @@ fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
     for number in servers {
         let mut draw = Draw(number);
         let rpc = draw.pick(&RPCS);
-        let Some(server) = server(&mut draw, rpc) else {
+        let Some(server) = server(&mut draw, rpc, true) else {
             continue;
         };
         for _ in 0..20 {
@@ -425,4 +426,46 @@ fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
 fn no_refusal_shows_that_an_alias_led_somewhere() {
     let [passed, refused] = compare(0..500);
     assert!(passed > 1000 && refused > 1000, "{passed} {refused}");
+}
+
+/// §4.3: a row that keeps a call from a caller who can list nothing ends it as
+/// a missing row does, and so for each item of a partial batch.
+#[test]
+fn no_refusal_shows_that_a_hidden_row_is_there() {
+    let (mut denied, mut items) = (0, 0);
+    for number in 0..500 {
+        let mut draw = Draw(number);
+        let rpc = draw.pick(&RPCS);
+        let Some(server) = server(&mut draw, rpc, false) else {
+            continue;
+        };
+        for _ in 0..20 {
+            let body = body(&mut draw, rpc);
+            // The match of a wildcard decides which grants apply, so the caller
+            // may use what it would not have found to be missing.
+            if body.windows(3).any(|part| part == b"/-/") {
+                continue;
+            }
+            let call = call(&format!("etag.v1.WidgetService/{rpc}"), body.clone());
+            // The caller gets nothing from a row of somebody else that it would
+            // not have without the row, and it owns the others.
+            let there = ROWS.map(|_| draw.pick(&[None, Some(false), Some(true)]));
+            let gone = there.map(|row| row.filter(|owned| *owned));
+            let seen = end(&server, &call, &nothing(), &there);
+            let blank = end(&server, &call, &nothing(), &gone);
+            assert!(
+                !seen.shows(&blank),
+                "server {number}, {rpc}, {:?}, {there:?}: {:#?}, not {:#?}",
+                String::from_utf8_lossy(&body),
+                seen.told(),
+                blank.told()
+            );
+            let failed = seen.statuses().iter().flatten().count();
+            denied += failed;
+            if matches!(seen, End::Items(_)) {
+                items += failed;
+            }
+        }
+    }
+    assert!(denied > 1000 && items > 100, "{denied} {items}");
 }
