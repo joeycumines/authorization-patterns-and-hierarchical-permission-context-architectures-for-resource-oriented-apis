@@ -1,0 +1,2 @@
+context::Group::Clone::clone (Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Conditional [(Resource (Name "" [])) (Resource (Name "" []))])
+= (Group (Resource (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])) 1 Conditional [(Resource (Name "" [])) (Resource (Name "" []))])
