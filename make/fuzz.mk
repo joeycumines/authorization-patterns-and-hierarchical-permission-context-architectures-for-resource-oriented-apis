@@ -52,7 +52,7 @@
 #
 #   gmake fuzz.behavior
 #   gmake fuzz.behavior.server.go FUZZ_SECONDS=600 FUZZ_SEED=1000
-#   gmake fuzz.behavior.both.go.ts
+#   gmake fuzz.behavior.both.rust.ts
 #   gmake fuzz.behavior.client.ts FUZZ_CASES=<file>
 #
 # What fuzz/src/behavior/peer.rs says of the exchange is what a further server
@@ -171,7 +171,9 @@ FUZZ_PEER_CMD.go ?= "$(_fuzz_wire_peer)" "$(BUF_DESCRIPTOR_SET)" "$(PROJECT_ROOT
 FUZZ_PEER_DEPS.go ?= $(_fuzz_wire_peer) buf.descriptor-set
 FUZZ_PEER_WORLDS.go ?= context_wire encodings fields gateway request_binary request_json
 
-FUZZ_SERVERS ?= go
+FUZZ_SERVERS ?= rust go
+FUZZ_SERVER_CMD.rust ?= "$(FUZZ_OUT_DIR)/examples/release/examples/library-peer"
+FUZZ_SERVER_DEPS.rust ?= fuzz.server-rust
 FUZZ_SERVER_CMD.go ?= "$(FUZZ_OUT_DIR)/library-peer"
 FUZZ_SERVER_DEPS.go ?= fuzz.server-go
 FUZZ_CLIENTS ?= ts
@@ -275,7 +277,10 @@ $(foreach s,$(FUZZ_SERVERS),$(eval $(call _fuzz_behavior_rule,fuzz.behavior.serv
 $(foreach c,$(FUZZ_CLIENTS),$(eval $(call _fuzz_behavior_rule,fuzz.behavior.client.$(c),client,$(FUZZ_CLIENT_DEPS.$(c)),$(FUZZ_CLIENT_CMD.$(c)))))
 $(foreach s,$(FUZZ_SERVERS),$(foreach c,$(FUZZ_CLIENTS),$(eval $(call _fuzz_behavior_rule,fuzz.behavior.both.$(s).$(c),both,$(FUZZ_SERVER_DEPS.$(s)) $(FUZZ_CLIENT_DEPS.$(c)),$(FUZZ_SERVER_CMD.$(s)) -- $(FUZZ_CLIENT_CMD.$(c))))))
 
-.PHONY: fuzz.server-go
+.PHONY: fuzz.server-rust fuzz.server-go
+fuzz.server-rust: $(_examples_rust)
+	@CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/examples" $(FUZZ_CARGO) build --release --quiet $(FUZZ_CARGO_FLAGS) \
+		--manifest-path "$(EXAMPLES_DIR)/rust-server/Cargo.toml" --example library-peer
 fuzz.server-go: $(_examples_go)/internal/gen/.stamp
 	@$(GO) build -C "$(_examples_go)" -o "$(FUZZ_OUT_DIR)/library-peer" ./cmd/library-peer
 

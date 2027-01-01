@@ -97,7 +97,7 @@ gains a method, an update, an upsert, a batch, a revocation and a refresh.
 
 ## Larger examples
 
-Two libraries under [examples](examples) do what every service and every
+Three libraries under [examples](examples) do what every service and every
 application would otherwise write for itself. Each has an application on top of
 it, and all of those share one API
 ([library.proto](tests/fixtures/library.proto)): a library with its branches,
@@ -105,10 +105,11 @@ shelves and books.
 
 | Library | Application |
 | --- | --- |
-| [go-authz](examples/go-authz) puts an engine in Go, written from the specification, in front of every handler of a gRPC and HTTP server | [go-server](examples/go-server) |
+| [rust-tonic](examples/rust-tonic) puts this crate in front of every handler of a gRPC and HTTP server | [rust-server](examples/rust-server) |
+| [go-authz](examples/go-authz) does the same in Go, with an engine of its own | [go-server](examples/go-server) |
 | [ts-authz](examples/ts-authz) tells a web page which calls its user can make, and keeps that current | [ts-client](examples/ts-client) |
 
-The server begins with a sign-in. One function turns what the identity provider
+Both servers begin with a sign-in. One function turns what the identity provider
 has verified, such as a role in a branch, the plan that the branch pays for, a
 second factor or the scopes of an agent, into the grants and ceilings of that
 caller. Calls and permission queries both use it.

@@ -1,0 +1,45 @@
+[package]
+name = "library-server"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "The example library served by gRPC and by HTTP, with the authz crate in front of it"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+authz = { path = "../.." }
+authz-tonic = { path = "../rust-tonic" }
+base64 = "0.22"
+getrandom = "0.3"
+jsonwebtoken = { version = "10.4", default-features = false, features = ["rust_crypto"] }
+prost = "0.14.6"
+prost-types = "0.14.6"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+tokio = { version = "1.52", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# For the generated messages and clients.
+tonic = "0.14.11"
+tonic-prost = "0.14.11"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
+
+[dev-dependencies]
+bytes = "1.12"
+http = "1.4"
+http-body-util = "0.1.3"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+prost-reflect = "0.16.5"
+tokio-stream = "0.1.18"
+tonic-reflection = "0.14.11"
+tonic-types = "0.14.11"
+
+[build-dependencies]
+prost = "0.14.6"
+prost-types = "0.14.6"
+tonic-prost-build = "0.14.11"

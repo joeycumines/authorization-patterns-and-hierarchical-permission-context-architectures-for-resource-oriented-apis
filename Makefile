@@ -36,7 +36,11 @@ RUST_DENY_WARNINGS ?= true
 RUST_CLIPPY_FLAGS ?= --all-targets
 RUST_TEST_RUNNER ?= cargo
 RUST_WORKSPACE_ROOTS ?= .
-RUST_EXTRA_CRATE_PATHS ?= $(patsubst $(PROJECT_ROOT)/%/Cargo.toml,./%,$(wildcard $(addprefix $(PROJECT_ROOT)/,$(addsuffix /Cargo.toml,tests/adopter fuzz buf-plugin-authz))))
+RUST_EXTRA_CRATE_PATHS ?= $(patsubst $(PROJECT_ROOT)/%/Cargo.toml,./%,$(wildcard $(addprefix $(PROJECT_ROOT)/,$(addsuffix /Cargo.toml,tests/adopter fuzz buf-plugin-authz examples/rust-tonic examples/rust-server))))
+# What make/examples.mk makes for the crates there. The tests of the library use
+# the API of the program.
+RUST_PRE_BUILD_DEPS.examples.rust-server ?= $(PROJECT_ROOT)/examples/rust-server/api.pb
+RUST_PRE_BUILD_DEPS.examples.rust-tonic ?= $(PROJECT_ROOT)/examples/rust-server/api.pb
 RUST_CRATE_PATHS_EXCLUDE_PATTERNS ?= $(RUST_CRATE_PATHS_EXCLUDE_PATTERNS_DEFAULT)
 RUST_TARGET_DIR ?= $(RUST_OUT_DIR)/target
 RUST_FERRITIN_VERSION ?= 0.17.0

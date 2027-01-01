@@ -14,6 +14,7 @@ tests/spec/playwright-report/
 .rust-out/fixtures/
 /examples/go-authz/authzv1/
 /examples/go-server/internal/gen/
+/examples/rust-server/api.pb
 /examples/ts-authz/src/gen/
 /examples/ts-authz/dist/
 /examples/ts-client/src/gen/
