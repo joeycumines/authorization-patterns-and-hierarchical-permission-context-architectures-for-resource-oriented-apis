@@ -1,4 +1,6 @@
-//! Work on traces outside a fuzzing engine.
+//! Work outside a fuzzing engine.
+
+mod behave;
 
 use authz_fuzz::edges::hash;
 use authz_fuzz::peer::{Agreement, Mismatch, Peer};
@@ -28,7 +30,9 @@ usage: authz-fuzz worlds
        authz-fuzz roster <rustdoc json> [--random <count>] [<corpus directory>] -- <peer command>...
        authz-fuzz traces <directory> <most bytes> -- <peer command>...
        authz-fuzz limits -- <peer command>...
-       authz-fuzz compare <world> [--random <count>] [<input file or directory>]... -- <peer command>...";
+       authz-fuzz compare <world> [--random <count>] [<input file or directory>]... -- <peer command>...
+       authz-fuzz behave server|client <descriptors> <directory> [--seed <first>] [--seconds <count>] [<case file>]... -- <peer command>...
+       authz-fuzz behave both <descriptors> <directory> [--seed <first>] [--seconds <count>] [<case file>]... -- <server command>... -- <client command>...";
 
 type Failure = Box<dyn error::Error>;
 
@@ -53,6 +57,9 @@ fn main() -> ExitCode {
         ["traces", directory, most, rest @ ..] => traces(Path::new(directory), most, rest),
         ["limits", rest @ ..] => limits(rest),
         ["compare", world, rest @ ..] => compare(world, rest),
+        ["behave", who, descriptors, directory, rest @ ..] => {
+            behave::behave(who, Path::new(descriptors), Path::new(directory), rest)
+        }
         _ => Err(USAGE.into()),
     };
     match done {
@@ -672,7 +679,7 @@ fn limits(args: &[&str]) -> Result<bool, Failure> {
             let crate_time = start.elapsed();
             // Each has a process of its own, so none waits for another's memory.
             let mut peer = Peer::start(&command)?;
-            peer.patience = Duration::from_secs(600);
+            peer.wait_for(Duration::from_secs(600));
             let start = Instant::now();
             let compared = peer.compare(&session);
             println!(

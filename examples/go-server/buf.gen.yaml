@@ -1,0 +1,29 @@
+# Run by `gmake examples.generate`, in the root of the repository.
+version: v2
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: example.com/library/internal/gen
+    - file_option: go_package
+      path: library.proto
+      value: example.com/library/internal/gen/library/v1;libraryv1
+    - file_option: go_package
+      path: library_options.proto
+      value: example.com/library/internal/gen/library/options/v1;optionsv1
+  disable:
+    - module: buf.build/googleapis/googleapis
+      file_option: go_package
+plugins:
+  - local: [go, -C, examples/go-server, tool, protoc-gen-go]
+    out: internal/gen
+    opt: [module=example.com/library/internal/gen]
+  - local: [go, -C, examples/go-server, tool, protoc-gen-go-grpc]
+    out: internal/gen
+    opt: [module=example.com/library/internal/gen]
+  # Without allow_patch_feature=false it would add a mask to a PATCH that has
+  # none, with fields that the same call by gRPC does not write.
+  - local: [go, -C, examples/go-server, tool, protoc-gen-grpc-gateway]
+    out: internal/gen
+    opt: [module=example.com/library/internal/gen, allow_patch_feature=false]

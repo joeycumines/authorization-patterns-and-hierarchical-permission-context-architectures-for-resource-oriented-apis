@@ -1,0 +1,197 @@
+{
+  "service": "library.v1.LibraryService",
+  "optionPackage": "library.options.v1",
+  "roles": {
+    "reader": ["books.get", "books.list", "books.search"],
+    "editor": ["books.create", "books.get", "books.list", "books.move", "books.search", "books.setLending", "books.update"],
+    "librarian": ["books.create", "books.delete", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"]
+  },
+  "ceilings": {
+    "read": [{"resourceType": "library.example/Book", "accessClass": "READ"}],
+    "update": [{"resourceType": "library.example/Book", "accessClass": "UPDATE"}],
+    "nothing": []
+  },
+  "views": [
+    {
+      "about": "a role on a branch, with an exception that this profile cannot show",
+      "subject": "ada",
+      "reply": {
+        "profile": "PROFILE_GRANT_SHAPED",
+        "keySets": [{"id": 1, "keys": ["books.create", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"]}],
+        "contexts": [{
+          "anchor": {"serviceRoot": {}},
+          "requestedAnchors": [{"serviceRoot": {}}],
+          "claims": [{"scope": {"resource": "branches/north"}, "keySet": 1, "kind": "ALLOW"}]
+        }]
+      },
+      "allowedKeys": {
+        "branches/north": ["books.create", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"],
+        "branches/south": []
+      },
+      "discover": ["GetBook", "ListBooks", "CreateBook", "UpdateBook", "BatchGetBooks", "BatchUpdateBooks", "SearchBooks", "MoveBook", "WatchBook", "LendBooks"],
+      "offers": [
+        {"rpc": "GetBook", "request": {"name": "branches/north/shelves/fiction/books/dune"}, "is": "ALLOW"},
+        {"rpc": "GetBook", "request": {"name": "branches/south/shelves/fiction/books/emma"}, "is": "UNLOADED"},
+        {"rpc": "GetBook", "request": {"name": "branches/north/shelves/fiction/books/du%6Ee"}, "is": "DEFER"},
+        {"rpc": "GetBook", "request": {"title": "Dune"}, "is": "DEFER"},
+        {"rpc": "WatchBook", "request": {"name": "branches/north/shelves/fiction/books/dune"}, "is": "ALLOW"},
+        {"rpc": "DeleteBook", "request": {"name": "branches/north/shelves/fiction/books/dune"}, "is": "UNLOADED"},
+        {"rpc": "ListBooks", "request": {"parent": "branches/north/shelves/-"}, "is": "ALLOW"},
+        {"rpc": "ListBooks", "request": {"parent": "branches/-/shelves/-"}, "is": "DEFER"},
+        {"rpc": "SearchBooks", "request": {"parent": "branches/north/shelves/fiction", "query": "d"}, "is": "ALLOW"},
+        {"rpc": "SearchBooks", "request": {"parent": "branches/north/shelves/-", "query": "d"}, "is": "DEFER"},
+        {"rpc": "MoveBook", "request": {"name": "branches/north/shelves/fiction/books/dune", "destinationParent": "branches/north/shelves/rare"}, "is": "ALLOW"},
+        {"rpc": "MoveBook", "request": {"name": "branches/north/shelves/fiction/books/dune", "destinationParent": "branches/south/shelves/fiction"}, "is": "UNLOADED"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "owner": ""}}, "is": "ALLOW"},
+        {"rpc": "LendBooks", "request": {"names": ["branches/north/shelves/fiction/books/dune", "branches/south/shelves/fiction/books/emma"]}, "is": "UNLOADED"},
+        {"rpc": "LendBooks", "request": {"names": ["branches/north/shelves/fiction/books/dune", "branches/south/shelves/fiction/books/emma"], "returnPartialSuccess": true}, "is": "ALLOW", "items": ["ALLOW", "UNLOADED"]},
+        {"rpc": "ImportBooks", "request": {}, "is": "DEFER"},
+        {"rpc": "GetAuthor", "request": {"name": "authors/ann%40press.example"}, "is": "DEFER"},
+        {"rpc": "google.longrunning.Operations/GetOperation", "request": {"name": "operations/1"}, "is": "DEFER"},
+        {"rpc": "google.longrunning.Operations/WaitOperation", "request": {"name": "operations/1"}, "is": "UNIMPLEMENTED"},
+        {"rpc": "GetBook", "ceiling": "read", "request": {"name": "branches/north/shelves/fiction/books/dune"}, "is": "ALLOW"},
+        {"rpc": "UpdateBook", "ceiling": "read", "request": {}, "is": "CEILING"},
+        {"rpc": "ImportBooks", "ceiling": "read", "request": {}, "is": "EFFECT"},
+        {"rpc": "GetAuthor", "ceiling": "read", "request": {"name": "authors/ann%40press.example"}, "is": "DEFER"},
+        {"rpc": "GetBook", "ceiling": "update", "request": {}, "is": "CEILING"},
+        {"rpc": "UpdateBook", "ceiling": "update", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "title": "Dune"}}, "is": "ALLOW"},
+        {"rpc": "UpdateBook", "ceiling": "update", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "owner": "users/ben"}}, "is": "DENY_CEILING"},
+        {"rpc": "UpdateBook", "ceiling": "update", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "title": "Dune"}, "allowMissing": true}, "is": "DENY_CEILING"},
+        {"rpc": "GetBook", "ceiling": "nothing", "request": {}, "is": "CEILING"},
+        {"rpc": "GetAuthor", "ceiling": "nothing", "request": {"name": "authors/ann%40press.example"}, "is": "DEFER"}
+      ]
+    },
+    {
+      "about": "the same role with its exception",
+      "subject": "ada",
+      "reply": {
+        "profile": "PROFILE_SCOPED_CLAIMS",
+        "keySets": [
+          {"id": 1, "keys": ["books.create", "books.delete", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"]},
+          {"id": 2, "keys": ["books.create", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"]},
+          {"id": 3, "keys": ["books.delete"]}
+        ],
+        "contexts": [{
+          "anchor": {"serviceRoot": {}},
+          "requestedAnchors": [{"serviceRoot": {}}],
+          "claims": [
+            {"scope": {"serviceRoot": {}}, "keySet": 1, "kind": "DENY", "holes": [{"resource": "branches/north"}]},
+            {"scope": {"resource": "branches/north"}, "keySet": 2, "kind": "ALLOW"},
+            {"scope": {"resource": "branches/north"}, "keySet": 3, "kind": "ALLOW", "holes": [{"resource": "branches/north/shelves/rare"}]},
+            {"scope": {"resource": "branches/north/shelves/rare"}, "keySet": 3, "kind": "DENY"}
+          ]
+        }]
+      },
+      "allowedKeys": {
+        "branches/north/shelves/fiction": ["books.create", "books.delete", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"],
+        "branches/north/shelves/rare": ["books.create", "books.get", "books.lend", "books.list", "books.move", "books.search", "books.setLending", "books.setOwner", "books.update"]
+      },
+      "discover": ["GetBook", "ListBooks", "CreateBook", "UpdateBook", "DeleteBook", "BatchGetBooks", "BatchUpdateBooks", "SearchBooks", "MoveBook", "WatchBook", "LendBooks"],
+      "offers": [
+        {"rpc": "DeleteBook", "request": {"name": "branches/north/shelves/fiction/books/dune"}, "is": "ALLOW"},
+        {"rpc": "DeleteBook", "request": {"name": "branches/north/shelves/rare/books/folio"}, "is": "DENY_POLICY"},
+        {"rpc": "DeleteBook", "request": {"name": "branches/south/shelves/fiction/books/emma"}, "is": "DENY_POLICY"}
+      ]
+    },
+    {
+      "about": "a role on everything",
+      "subject": "ben",
+      "reply": {
+        "profile": "PROFILE_GRANT_SHAPED",
+        "keySets": [{"id": 1, "keys": ["books.get", "books.list", "books.search"]}],
+        "contexts": [{
+          "anchor": {"serviceRoot": {}},
+          "requestedAnchors": [{"serviceRoot": {}}],
+          "claims": [{"scope": {"serviceRoot": {}}, "keySet": 1, "kind": "ALLOW"}]
+        }]
+      },
+      "allowedKeys": {"": ["books.get", "books.list", "books.search"], "branches/south/shelves/fiction": ["books.get", "books.list", "books.search"]},
+      "discover": ["GetBook", "ListBooks", "BatchGetBooks", "SearchBooks", "WatchBook"],
+      "offers": [
+        {"rpc": "GetBook", "request": {"name": "branches/south/shelves/fiction/books/emma"}, "is": "ALLOW"},
+        {"rpc": "BatchGetBooks", "request": {"names": ["branches/north/shelves/fiction/books/dune", "branches/south/shelves/fiction/books/emma"]}, "is": "ALLOW"},
+        {"rpc": "BatchGetBooks", "request": {"names": []}, "is": "DEFER"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/south/shelves/fiction/books/emma", "title": "Emma"}}, "is": "UNLOADED"}
+      ]
+    },
+    {
+      "about": "two roles, where one shelf has more than its branch",
+      "subject": "cleo",
+      "reply": {
+        "profile": "PROFILE_GRANT_SHAPED",
+        "keySets": [
+          {"id": 1, "keys": ["books.get", "books.list", "books.search"]},
+          {"id": 2, "keys": ["books.create", "books.move", "books.setLending", "books.update"]}
+        ],
+        "contexts": [{
+          "anchor": {"serviceRoot": {}},
+          "requestedAnchors": [{"serviceRoot": {}}],
+          "claims": [
+            {"scope": {"resource": "branches/north"}, "keySet": 1, "kind": "ALLOW"},
+            {"scope": {"resource": "branches/north/shelves/fiction"}, "keySet": 2, "kind": "ALLOW"}
+          ]
+        }]
+      },
+      "allowedKeys": {
+        "branches/north": ["books.get", "books.list", "books.search"],
+        "branches/north/shelves/fiction": ["books.create", "books.get", "books.list", "books.move", "books.search", "books.setLending", "books.update"]
+      },
+      "discover": ["GetBook", "ListBooks", "CreateBook", "UpdateBook", "BatchGetBooks", "BatchUpdateBooks", "SearchBooks", "MoveBook", "WatchBook"],
+      "offers": [
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "title": "Dune"}}, "is": "ALLOW"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/history/books/annals", "title": "Annals"}}, "is": "UNLOADED"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "title": "", "lending": "LOAN"}}, "is": "ALLOW"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "owner": ""}}, "is": "UNLOADED"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune", "owner": ""}, "updateMask": "title"}, "is": "ALLOW"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/north/shelves/fiction/books/dune"}, "updateMask": "*"}, "is": "UNLOADED"},
+        {"rpc": "CreateBook", "request": {"parent": "branches/north/shelves/fiction", "bookId": "ubik", "book": {"title": "Ubik"}}, "is": "ALLOW"},
+        {"rpc": "BatchUpdateBooks", "request": {"parent": "branches/north/shelves/-", "requests": [
+          {"book": {"name": "branches/north/shelves/fiction/books/dune", "title": "Dune"}},
+          {"book": {"name": "branches/north/shelves/history/books/annals", "title": "Annals"}}
+        ]}, "is": "UNLOADED"},
+        {"rpc": "MoveBook", "request": {"name": "branches/north/shelves/fiction/books/dune", "destinationParent": "branches/north/shelves/rare"}, "is": "UNLOADED"}
+      ]
+    },
+    {
+      "about": "a role that depends on the book",
+      "subject": "dan",
+      "reply": {
+        "profile": "PROFILE_SCOPED_CLAIMS",
+        "keySets": [
+          {"id": 1, "keys": ["books.create", "books.get", "books.list", "books.move", "books.search", "books.setLending", "books.update"]},
+          {"id": 2, "keys": ["books.get", "books.list", "books.search"]},
+          {"id": 3, "keys": ["books.create", "books.move", "books.setLending", "books.update"]},
+          {"id": 4, "keys": ["books.delete", "books.lend", "books.setOwner"]}
+        ],
+        "contexts": [{
+          "anchor": {"serviceRoot": {}},
+          "requestedAnchors": [{"serviceRoot": {}}],
+          "claims": [
+            {"scope": {"serviceRoot": {}}, "keySet": 1, "kind": "DENY", "holes": [{"resource": "branches/south"}]},
+            {"scope": {"resource": "branches/south"}, "keySet": 2, "kind": "ALLOW"},
+            {"scope": {"resource": "branches/south"}, "keySet": 3, "kind": "CONDITIONAL"},
+            {"scope": {"serviceRoot": {}}, "keySet": 4, "kind": "DENY"}
+          ]
+        }]
+      },
+      "allowedKeys": {"branches/south": ["books.get", "books.list", "books.search"]},
+      "discover": ["GetBook", "ListBooks", "BatchGetBooks", "SearchBooks", "WatchBook"],
+      "offers": [
+        {"rpc": "GetBook", "request": {"name": "branches/south/shelves/fiction/books/emma"}, "is": "ALLOW"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/south/shelves/fiction/books/emma", "title": "Emma"}}, "is": "CONDITIONAL"},
+        {"rpc": "UpdateBook", "request": {"book": {"name": "branches/south/shelves/fiction/books/emma", "owner": "users/ada"}}, "is": "DENY_POLICY"}
+      ]
+    },
+    {
+      "about": "no role",
+      "subject": "eve",
+      "reply": {"profile": "PROFILE_GRANT_SHAPED", "contexts": [{"anchor": {"serviceRoot": {}}, "requestedAnchors": [{"serviceRoot": {}}]}]},
+      "allowedKeys": {"": [], "branches/north": []},
+      "discover": [],
+      "offers": [
+        {"rpc": "GetBook", "request": {"name": "branches/north/shelves/fiction/books/dune"}, "is": "UNLOADED"},
+        {"rpc": "GetAuthor", "request": {"name": "authors/ann%40press.example"}, "is": "DEFER"}
+      ]
+    }
+  ]
+}

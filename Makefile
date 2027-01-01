@@ -48,9 +48,11 @@ RUST_EXAMPLE ?=
 # packages. The root has no Go module to pin the other tools, so they are here.
 GO_MODULE_SLUGS_NO_PACKAGES ?= hack.google-api-linter
 GO_MODULE_SLUGS_NO_UPDATE ?= hack.google-api-linter
+# Libraries, which have nothing to put there.
+GO_MODULE_SLUGS_NO_MAIN ?= examples.go-authz
 # Programs go with the other build products instead of next to their sources.
 GO_BUILD ?= $(GO) -C $(call go_module_slug_to_path,$1) build $(GO_FLAGS) \
-	$(if $(filter $1,$(GO_MODULE_SLUGS_NO_PACKAGES)),,-o "$(PROJECT_ROOT)/.rust-out/go/")
+	$(if $(filter $1,$(GO_MODULE_SLUGS_NO_PACKAGES) $(GO_MODULE_SLUGS_NO_MAIN)),,-o "$(PROJECT_ROOT)/.rust-out/go/")
 STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@v0.8.2
 BETTERALIGN ?= $(GO) run github.com/dkorunic/betteralign/cmd/betteralign@v0.16.3
 GO_MODULE_PATHS_EXCLUDE_PATTERNS ?= %/.build %/target %/toolchain %/.rust-out %/.lake
@@ -99,6 +101,7 @@ include $(PROJECT_ROOT)/make/toolchain.mk
 include $(PROJECT_ROOT)/make/kernel.mk
 include $(PROJECT_ROOT)/make/proof.mk
 include $(PROJECT_ROOT)/make/spec.mk
+include $(PROJECT_ROOT)/make/examples.mk
 include $(PROJECT_ROOT)/make/fuzz.mk
 
 # The library is the default crate. The others are not part of it, so rust.mk
@@ -111,10 +114,10 @@ _every_crate = $(RUST_TARGET_PREFIX)$1 $(addprefix $(RUST_TARGET_PREFIX)$1.,$(_e
 .PHONY: all check release adopter fmt lint clean mostlyclean distclean
 all: $(call _every_crate,all) go.all proto-lint buf.plugin-check spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
 check: all proof ## Complete uninstalled verification, including the Lake proof build.
-release: check toolchain.test proof.checks fuzz.limits fuzz.check ## Run all checks plus backend tests, closed kernel-reduction checks and the comparison with the compiled translation.
+release: check toolchain.test proof.checks fuzz.limits fuzz.check fuzz.behavior ## Run all checks plus backend tests, closed kernel-reduction checks and the comparisons with the compiled translation and the other implementations.
 adopter: rust.bin-run.tests.adopter ## Build and run the outside adopter example.
 fmt: $(call _every_crate,fmt) go.fmt buf.format ## Format Rust, Go and protobuf sources.
 lint: $(call _every_crate,lint) go.lint proto-lint ## Run Rust and Go lint checks plus Buf/api-linter.
-clean: rust.clean go.clean proof.clean spec.clean fixtures.clean fuzz.clean ## Remove build outputs while retaining package caches.
+clean: rust.clean go.clean proof.clean spec.clean fixtures.clean fuzz.clean examples.clean ## Remove build outputs while retaining package caches.
 mostlyclean: rust.mostlyclean go.clean proof.mostlyclean spec.clean fuzz.mostlyclean ## Remove local reports and temporary proof/check outputs.
-distclean: rust.distclean go.clean proof.distclean spec.distclean fixtures.clean fuzz.distclean ## Remove all generated state and downloaded dependencies.
+distclean: rust.distclean go.clean proof.distclean spec.distclean fixtures.clean fuzz.distclean examples.clean ## Remove all generated state and downloaded dependencies.

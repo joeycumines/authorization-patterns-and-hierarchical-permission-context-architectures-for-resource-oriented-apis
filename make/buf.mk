@@ -33,7 +33,9 @@ BUF_AGENT_FLAGS ?= --bind 127.0.0.1 --port 8080
 BUF_PLUGIN_CRATE ?= buf-plugin-authz
 BUF_PLUGIN_CONFIG ?= buf.plugin.yaml
 BUF_PLUGIN_MODULES ?= proto
-BUF_PLUGIN_FILES ?= $(patsubst $(PROJECT_ROOT)/%,%,$(wildcard $(PROJECT_ROOT)/tests/fixtures/*.proto))
+BUF_PLUGIN_FILES ?= $(filter-out $(BUF_PLUGIN_LIBRARY),$(patsubst $(PROJECT_ROOT)/%,%,$(wildcard $(PROJECT_ROOT)/tests/fixtures/*.proto)))
+# These have options of their own, which buf.library.yaml names.
+BUF_PLUGIN_LIBRARY ?= tests/fixtures/library.proto tests/fixtures/library_options.proto
 
 ##@ Buf Targets
 
@@ -51,10 +53,11 @@ buf.lint: ## Lint protobuf files using 'buf lint'.
 buf.plugin-check: $(RUST_TARGET_PREFIX)build.$(BUF_PLUGIN_CRATE) ## Lint the schemas and fixtures with this repository's plugin.
 	@set -euo pipefail; \
 	export PATH="$(dir $(call rust_artifact_path,$(BUF_PLUGIN_CRATE),bin)):$$PATH"; \
-	lint() { $(BUF) $(BUF_FLAGS) --error-format=$(BUF_ERROR_FORMAT) lint --config "$(BUF_PLUGIN_CONFIG)" "$$@"; }; \
+	lint() { $(BUF) $(BUF_FLAGS) --error-format=$(BUF_ERROR_FORMAT) lint --config "$${config:-$(BUF_PLUGIN_CONFIG)}" "$$@"; }; \
 	for module in $(BUF_PLUGIN_MODULES); do lint "$$module"; done; \
 	for file in $(BUF_PLUGIN_FILES); do lint --path "$$file"; done; \
-	printf 'The plugin accepts %s modules and %s files\n' "$(words $(BUF_PLUGIN_MODULES))" "$(words $(BUF_PLUGIN_FILES))"
+	config=buf.library.yaml lint $(BUF_PLUGIN_LIBRARY:%=--path %); \
+	printf 'The plugin accepts %s modules and %s files\n' "$(words $(BUF_PLUGIN_MODULES))" "$(words $(BUF_PLUGIN_FILES) $(BUF_PLUGIN_LIBRARY))"
 
 .PHONY: buf.breaking
 buf.breaking: ## Check for breaking changes (requires BUF_BREAKING_AGAINST to be set).

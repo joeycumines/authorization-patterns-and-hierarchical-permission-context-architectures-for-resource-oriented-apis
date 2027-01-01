@@ -1,0 +1,21 @@
+# Run by `gmake examples.generate`, in the root of the repository.
+version: v2
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package
+      value: example.com/authz/authzv1;authzv1
+  disable:
+    - module: buf.build/googleapis/googleapis
+      file_option: go_package
+plugins:
+  - local: [go, -C, examples/go-authz, tool, protoc-gen-go]
+    out: authzv1
+    opt: [module=example.com/authz/authzv1]
+  - local: [go, -C, examples/go-authz, tool, protoc-gen-go-grpc]
+    out: authzv1
+    opt: [module=example.com/authz/authzv1]
+  - local: [go, -C, examples/go-authz, tool, protoc-gen-grpc-gateway]
+    out: authzv1
+    opt: [module=example.com/authz/authzv1, allow_patch_feature=false]

@@ -1,0 +1,96 @@
+// The options of an organization that keeps its own copy: the messages of
+// authz/v1/annotations.proto and authz/v1/field_guards.proto, in a package and
+// with extension numbers of its own.
+syntax = "proto3";
+
+package library.options.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  MethodAuthz method = 50301;
+}
+
+extend google.protobuf.ServiceOptions {
+  ServiceAuthz service = 50302;
+}
+
+message ServiceAuthz {
+  string api_service = 1;
+  bool required = 2;
+  repeated ImportedMethod imported_methods = 3;
+}
+
+message ImportedMethod {
+  string method = 1;
+  MethodAuthz authz = 2;
+  bool no_side_effects = 3;
+  bool unimplemented = 4;
+}
+
+message MethodAuthz {
+  oneof form {
+    Standard standard = 1;
+    string handler_policy = 2;
+  }
+
+  repeated Requirement requirements = 3;
+  string item_filter = 4;
+
+  enum PartialSuccess {
+    PARTIAL_SUCCESS_UNSPECIFIED = 0;
+    NEVER = 1;
+    ALWAYS = 2;
+    REQUEST_SELECTED = 3;
+  }
+
+  PartialSuccess partial_success = 5;
+}
+
+message Requirement {
+  enum AccessClass {
+    ACCESS_CLASS_UNSPECIFIED = 0;
+    READ = 1;
+    CREATE = 2;
+    UPDATE = 3;
+    DELETE = 4;
+    ADMIN = 5;
+    EXECUTE = 6;
+  }
+
+  AccessClass access_class = 1;
+  string operation = 2;
+
+  oneof target {
+    string target_field = 3;
+    ServiceRoot service_root = 4;
+  }
+
+  string resource_type = 5;
+  string condition = 6;
+  bool explicit_grant_only = 7;
+  repeated string wildcard_variables = 8;
+  bool parent_target = 9;
+}
+
+message Standard {
+  repeated string wildcard_variables = 1;
+}
+
+message ServiceRoot {}
+
+extend google.protobuf.FieldOptions {
+  FieldAuthz field = 50303;
+}
+
+message FieldAuthz {
+  enum AccessClass {
+    ACCESS_CLASS_UNSPECIFIED = 0;
+    UPDATE = 1;
+    ADMIN = 2;
+  }
+
+  AccessClass access_class = 1;
+  string operation = 2;
+  bool explicit_grant_only = 3;
+}

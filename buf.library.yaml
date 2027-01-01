@@ -1,0 +1,15 @@
+# The API of the programs under examples/, checked by this repository's plugin.
+# It declares its options in a package of its own, which the plugin is told.
+version: v2
+modules:
+  - path: proto
+  - path: tests/fixtures
+deps:
+  - buf.build/googleapis/googleapis
+lint:
+  use:
+    - AUTHZ
+plugins:
+  - plugin: buf-plugin-authz
+    options:
+      option_package: library.options.v1

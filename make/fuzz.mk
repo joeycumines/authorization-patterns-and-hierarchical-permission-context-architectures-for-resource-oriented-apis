@@ -45,6 +45,19 @@
 #   FUZZ_PEER_DEPS.<name>     the files to build before it runs
 #   FUZZ_PEER_WORLDS.<name>   the targets it implements, by default all
 #
+# The programs under examples/ are tried by what they do. Each of FUZZ_SERVERS
+# and FUZZ_CLIENTS gets the raw inputs of a deployment, and nobody tells it what
+# is expected. An answer passes if the specification permits it, so it need not
+# be the crate's. Then each client advises on calls to each server:
+#
+#   gmake fuzz.behavior
+#   gmake fuzz.behavior.server.go FUZZ_SECONDS=600 FUZZ_SEED=1000
+#   gmake fuzz.behavior.server.go FUZZ_CASES=<file>
+#
+# What fuzz/src/behavior/peer.rs says of the exchange is what a further server
+# or client has to do. Name it here with FUZZ_SERVER_CMD.<name> and
+# FUZZ_SERVER_DEPS.<name>, or FUZZ_CLIENT_CMD.<name> and FUZZ_CLIENT_DEPS.<name>.
+#
 # A finding is an input under FUZZ_OUT_DIR/findings, and fuzz.run fails until
 # it is moved away. To make one smaller, with the peer it differs on unless it
 # panics:
@@ -157,6 +170,15 @@ FUZZ_PEER_CMD.go ?= "$(_fuzz_wire_peer)" "$(BUF_DESCRIPTOR_SET)" "$(PROJECT_ROOT
 FUZZ_PEER_DEPS.go ?= $(_fuzz_wire_peer) buf.descriptor-set
 FUZZ_PEER_WORLDS.go ?= context_wire encodings fields gateway request_binary request_json
 
+FUZZ_SERVERS ?= go
+FUZZ_SERVER_CMD.go ?= "$(FUZZ_OUT_DIR)/library-peer"
+FUZZ_SERVER_DEPS.go ?= fuzz.server-go
+FUZZ_CLIENTS ?=
+FUZZ_API ?= $(PROJECT_ROOT)/tests/fixtures/library.pb
+# The first random case, or the files of the cases to try instead.
+FUZZ_SEED ?= 1
+FUZZ_CASES ?=
+
 # A setting, or its value for one target.
 _fuzz_get = $(or $($(1).$(2)),$($(1)))
 _fuzz_peer_targets = $(or $(FUZZ_PEER_WORLDS.$(1)),$(FUZZ_TARGETS))
@@ -231,6 +253,28 @@ fuzz.roster: fuzz.cli $(FUZZ_PEER_DEPS.lean) | $(addprefix $(FUZZ_CORPUS_DIR)/,$
 	@CARGO_TARGET_DIR="$(FUZZ_OUT_DIR)/api" $(FUZZ_CARGO) +$(FUZZ_TOOLCHAIN) rustdoc --quiet --lib $(FUZZ_CARGO_FLAGS) \
 		--manifest-path "$(PROJECT_ROOT)/Cargo.toml" -- -Zunstable-options --output-format json
 	@"$(_fuzz_tool)" roster "$(_fuzz_api)" --random $(FUZZ_RANDOM) "$(FUZZ_CORPUS_DIR)" -- $(FUZZ_PEER_CMD.lean)
+
+_fuzz_servers = $(FUZZ_SERVERS:%=fuzz.behavior.server.%)
+_fuzz_clients = $(FUZZ_CLIENTS:%=fuzz.behavior.client.%)
+_fuzz_pairs = $(foreach s,$(FUZZ_SERVERS),$(FUZZ_CLIENTS:%=fuzz.behavior.both.$(s).%))
+_fuzz_behave = "$(_fuzz_tool)" behave $(1) "$(FUZZ_API)" "$(FUZZ_OUT_DIR)/behavior/$(2)" \
+	--seed $(FUZZ_SEED) --seconds $(FUZZ_SECONDS) $(FUZZ_CASES) --
+
+.PHONY: fuzz.behavior $(_fuzz_servers) $(_fuzz_clients) $(_fuzz_pairs)
+fuzz.behavior: $(_fuzz_servers) $(_fuzz_clients) $(_fuzz_pairs) ## Try the servers and clients under examples/ by what they do. Accepts .server.<name>, .client.<name> and .both.<server>.<client>.
+
+# $(1) is the goal, $(2) what it tries, $(3) what to build and $(4) what to run.
+define _fuzz_behavior_rule
+$(1): $(3) | fuzz.cli
+	@$(call _fuzz_behave,$(2),$(1:fuzz.behavior.%=%)) $(4)
+endef
+$(foreach s,$(FUZZ_SERVERS),$(eval $(call _fuzz_behavior_rule,fuzz.behavior.server.$(s),server,$(FUZZ_SERVER_DEPS.$(s)),$(FUZZ_SERVER_CMD.$(s)))))
+$(foreach c,$(FUZZ_CLIENTS),$(eval $(call _fuzz_behavior_rule,fuzz.behavior.client.$(c),client,$(FUZZ_CLIENT_DEPS.$(c)),$(FUZZ_CLIENT_CMD.$(c)))))
+$(foreach s,$(FUZZ_SERVERS),$(foreach c,$(FUZZ_CLIENTS),$(eval $(call _fuzz_behavior_rule,fuzz.behavior.both.$(s).$(c),both,$(FUZZ_SERVER_DEPS.$(s)) $(FUZZ_CLIENT_DEPS.$(c)),$(FUZZ_SERVER_CMD.$(s)) -- $(FUZZ_CLIENT_CMD.$(c))))))
+
+.PHONY: fuzz.server-go
+fuzz.server-go: $(_examples_go)/internal/gen/.stamp
+	@$(GO) build -C "$(_examples_go)" -o "$(FUZZ_OUT_DIR)/library-peer" ./cmd/library-peer
 
 .PHONY: fuzz.check fuzz.traces fuzz.faults
 fuzz.check: fuzz.roster fuzz.states fuzz.traces fuzz.faults ## Require traces that reach everything, agree on all sides and show faults.

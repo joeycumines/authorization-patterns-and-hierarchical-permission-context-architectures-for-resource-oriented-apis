@@ -3,21 +3,15 @@
 //! `! reason`. A peer that covers less than the crate writes `_` for each part
 //! that it does not state.
 
+use crate::process::Process;
 use crate::trace::Session;
 use crate::trace::val::{Val, parse};
 use std::collections::BTreeSet;
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::thread;
+use std::io;
 use std::time::{Duration, Instant};
 
 pub struct Peer {
-    child: Child,
-    lines: Sender<String>,
-    answers: Receiver<io::Result<String>>,
-    /// The longest that one call may take.
-    pub patience: Duration,
+    process: Process,
 }
 
 /// The first call on which the two sides differ.
@@ -51,74 +45,36 @@ fn agrees(ours: &Val, theirs: &Val) -> bool {
     }
 }
 
-fn feed(input: ChildStdin, lines: Receiver<String>) {
-    let mut input = BufWriter::new(input);
-    // The peer answers a call before it reads the next, so a full pipe in one
-    // direction must not stop the other.
-    while let Ok(line) = lines.recv() {
-        if writeln!(input, "{line}")
-            .and_then(|()| input.flush())
-            .is_err()
-        {
-            return;
-        }
-    }
-}
-
 impl Peer {
     pub fn start(command: &[String]) -> io::Result<Self> {
-        let (program, args) = command.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let input = child.stdin.take().expect("piped");
-        let output = child.stdout.take().expect("piped");
-        let (lines, receiver) = channel();
-        thread::spawn(move || feed(input, receiver));
-        let (sender, answers) = channel();
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                if sender.send(line).is_err() {
-                    return;
-                }
-            }
-        });
-        Ok(Self {
-            child,
-            lines,
-            answers,
-            patience: Duration::from_secs(60),
-        })
+        let process = Process::start(command)?;
+        Ok(Self { process })
+    }
+
+    /// The longest that one call may take.
+    pub fn wait_for(&mut self, patience: Duration) {
+        self.process.patience = patience;
     }
 
     fn answer(&mut self) -> String {
-        match self.answers.recv_timeout(self.patience) {
-            Ok(Ok(line)) => line,
-            Ok(Err(error)) => format!("! {error}"),
-            Err(RecvTimeoutError::Timeout) => format!("! no answer in {:?}", self.patience),
-            Err(RecvTimeoutError::Disconnected) => match self.child.wait() {
-                Ok(status) => format!("! the peer stopped: {status}"),
-                Err(error) => format!("! {error}"),
-            },
-        }
+        self.process
+            .answer()
+            .unwrap_or_else(|why| format!("! {why}"))
     }
 
     /// The functions that the peer can run.
     pub fn roster(&mut self) -> BTreeSet<String> {
-        let _ = self.lines.send("roster".into());
+        self.process.send("roster".into());
         self.answer().split(' ').map(String::from).collect()
     }
 
     /// Run a trace on the peer and compare every value.
     pub fn compare(&mut self, session: &Session) -> Result<Agreement, Mismatch> {
         let mut found = Agreement::default();
-        // A write only fails once the peer has stopped, which `answer` reports.
-        let _ = self.lines.send("reset".into());
+        self.process.send("reset".into());
         for step in &session.steps {
-            let _ = self.lines.send(step.call.clone());
-            let _ = self.lines.send(format!("= {}", step.value));
+            self.process.send(step.call.clone());
+            self.process.send(format!("= {}", step.value));
         }
         for (index, step) in session.steps.iter().enumerate() {
             let start = Instant::now();
@@ -148,13 +104,6 @@ impl Peer {
             }
         }
         Ok(found)
-    }
-}
-
-impl Drop for Peer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

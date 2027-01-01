@@ -1,0 +1,235 @@
+{
+  "description": "What the library server makes of its callers. Each case has the facts that authentication has verified, and the caller that they come to under these bindings or those of its own, in the form of library.policy.json. The order of a list says nothing. With a fault there is no caller, and every call fails. What is ignored is counted, for the operator.",
+  "bindings": {
+    "teams": [
+      {"team": "inspectors", "role": "reader", "scope": ""},
+      {"team": "fiction-desk", "role": "editor", "scope": "branches/north/shelves/fiction"}
+    ]
+  },
+  "signIns": {
+    "session-ada": {"kind": "signed", "subject": "ada", "session": "1", "secondFactor": true, "memberships": [{"branch": "north", "role": "manager", "plan": "full"}]},
+    "session-ada-by-password": {"kind": "signed", "subject": "ada", "session": "2", "memberships": [{"branch": "north", "role": "manager", "plan": "full"}]},
+    "session-ada-on-basic": {"kind": "signed", "subject": "ada", "session": "3", "secondFactor": true, "memberships": [{"branch": "north", "role": "manager", "plan": "basic"}]},
+    "session-ben": {"kind": "signed", "subject": "ben", "session": "4", "secondFactor": true, "teams": ["inspectors"]},
+    "session-cleo": {"kind": "signed", "subject": "cleo", "session": "5", "secondFactor": true, "memberships": [{"branch": "north", "role": "member", "plan": "full"}], "teams": ["fiction-desk"]},
+    "session-dan": {"kind": "signed", "subject": "dan", "session": "6", "secondFactor": true, "memberships": [{"branch": "south", "role": "volunteer", "plan": "full"}]},
+    "session-eve": {"kind": "signed", "subject": "eve", "session": "7", "secondFactor": true},
+    "session-finn": {"kind": "signed", "subject": "finn", "session": "8", "secondFactor": true},
+    "former-ann": {"kind": "former", "name": "ann", "session": "9", "branch": "south", "isStaff": true}
+  },
+  "cases": [
+    {
+      "about": "a manager",
+      "facts": {"kind": "signed", "subject": "ada", "session": "1", "secondFactor": true, "memberships": [{"branch": "north", "role": "manager", "plan": "full"}]},
+      "caller": {
+        "subject": "ada",
+        "grants": [
+          {"scope": "branches/north", "roles": ["librarian"]},
+          {"scope": "branches/north/shelves/rare", "forbid": true, "selectors": [{"resourceType": "library.example/Book", "accessClass": "DELETE"}]}
+        ]
+      }
+    },
+    {
+      "about": "a manager without a second factor",
+      "facts": {"kind": "signed", "subject": "ada", "session": "1", "memberships": [{"branch": "north", "role": "manager", "plan": "full"}]},
+      "caller": {
+        "subject": "ada",
+        "ceiling": [
+          {"resourceType": "*", "accessClass": "READ"}, {"resourceType": "*", "accessClass": "CREATE"},
+          {"resourceType": "*", "accessClass": "UPDATE"}, {"resourceType": "*", "accessClass": "EXECUTE"}
+        ],
+        "grants": [
+          {"scope": "branches/north", "roles": ["librarian"]},
+          {"scope": "branches/north/shelves/rare", "forbid": true, "selectors": [{"resourceType": "library.example/Book", "accessClass": "DELETE"}]}
+        ]
+      }
+    },
+    {
+      "about": "a manager of a branch without lending",
+      "facts": {"kind": "signed", "subject": "ada", "session": "1", "secondFactor": true, "memberships": [{"branch": "north", "role": "manager", "plan": "basic"}]},
+      "caller": {
+        "subject": "ada",
+        "scopedCeilings": [{"scope": "branches/north", "ceiling": [
+          {"resourceType": "*", "accessClass": "READ"}, {"resourceType": "*", "accessClass": "CREATE"}, {"resourceType": "*", "accessClass": "UPDATE"},
+          {"resourceType": "*", "accessClass": "DELETE"}, {"resourceType": "*", "accessClass": "ADMIN"}
+        ]}],
+        "grants": [
+          {"scope": "branches/north", "roles": ["librarian"]},
+          {"scope": "branches/north/shelves/rare", "forbid": true, "selectors": [{"resourceType": "library.example/Book", "accessClass": "DELETE"}]}
+        ]
+      }
+    },
+    {
+      "about": "a team for the whole library",
+      "facts": {"kind": "signed", "subject": "ben", "session": "1", "secondFactor": true, "teams": ["inspectors"]},
+      "caller": {"subject": "ben", "grants": [{"scope": "", "roles": ["reader"]}]}
+    },
+    {
+      "about": "a member of a branch in a team for one of its shelves",
+      "facts": {"kind": "signed", "subject": "cleo", "session": "1", "secondFactor": true, "teams": ["fiction-desk"], "memberships": [{"branch": "north", "role": "member", "plan": "full"}]},
+      "caller": {
+        "subject": "cleo",
+        "grants": [{"scope": "branches/north", "roles": ["reader"]}, {"scope": "branches/north/shelves/fiction", "roles": ["editor"]}]
+      }
+    },
+    {
+      "about": "the same team without the branch",
+      "facts": {"kind": "signed", "subject": "cleo", "session": "1", "secondFactor": true, "teams": ["fiction-desk"], "memberships": [{"branch": "south", "role": "member", "plan": "full"}]},
+      "caller": {"subject": "cleo", "grants": [{"scope": "branches/south", "roles": ["reader"]}]}
+    },
+    {
+      "about": "a team that is bound to nothing any more",
+      "bindings": {"teams": []},
+      "facts": {"kind": "signed", "subject": "cleo", "session": "1", "secondFactor": true, "teams": ["fiction-desk"], "memberships": [{"branch": "north", "role": "member", "plan": "full"}]},
+      "caller": {"subject": "cleo", "grants": [{"scope": "branches/north", "roles": ["reader"]}]}
+    },
+    {
+      "about": "a volunteer",
+      "facts": {"kind": "signed", "subject": "dan", "session": "1", "secondFactor": true, "memberships": [{"branch": "south", "role": "volunteer", "plan": "full"}]},
+      "caller": {
+        "subject": "dan",
+        "grants": [{"scope": "branches/south", "roles": ["reader"]}, {"scope": "branches/south", "roles": ["editor"], "when": "book_owner"}]
+      }
+    },
+    {
+      "about": "somebody who belongs nowhere",
+      "facts": {"kind": "signed", "subject": "eve", "session": "1", "secondFactor": true},
+      "caller": {"subject": "eve"}
+    },
+    {
+      "about": "two branches with two plans",
+      "facts": {"kind": "signed", "subject": "ada", "session": "1", "secondFactor": true, "memberships": [
+        {"branch": "north", "role": "member", "plan": "basic"}, {"branch": "south", "role": "member", "plan": "full"}
+      ]},
+      "caller": {
+        "subject": "ada",
+        "scopedCeilings": [{"scope": "branches/north", "ceiling": [
+          {"resourceType": "*", "accessClass": "READ"}, {"resourceType": "*", "accessClass": "CREATE"}, {"resourceType": "*", "accessClass": "UPDATE"},
+          {"resourceType": "*", "accessClass": "DELETE"}, {"resourceType": "*", "accessClass": "ADMIN"}
+        ]}],
+        "grants": [{"scope": "branches/north", "roles": ["reader"]}, {"scope": "branches/south", "roles": ["reader"]}]
+      }
+    },
+    {
+      "about": "a role that is not known here, beside one that is",
+      "facts": {"kind": "signed", "subject": "eve", "session": "1", "secondFactor": true, "memberships": [
+        {"branch": "north", "role": "patron-saint", "plan": "full"}, {"branch": "south", "role": "member", "plan": "full"}
+      ]},
+      "caller": {"subject": "eve", "grants": [{"scope": "branches/south", "roles": ["reader"]}]},
+      "ignored": 1
+    },
+    {
+      "about": "a branch that would be another resource",
+      "facts": {"kind": "signed", "subject": "eve", "session": "1", "secondFactor": true, "memberships": [
+        {"branch": "north/shelves/rare", "role": "manager", "plan": "full"}, {"branch": "", "role": "manager", "plan": "full"}, {"branch": "-", "role": "manager", "plan": "full"}
+      ]},
+      "caller": {"subject": "eve"},
+      "ignored": 3
+    },
+    {
+      "about": "a plan that is not known",
+      "facts": {"kind": "signed", "subject": "ada", "session": "1", "secondFactor": true, "memberships": [
+        {"branch": "north", "role": "member", "plan": "gold"}, {"branch": "south", "role": "member", "plan": "full"}
+      ]},
+      "fault": true
+    },
+    {
+      "about": "a membership without a plan",
+      "facts": {"kind": "signed", "subject": "ada", "session": "1", "secondFactor": true, "memberships": [{"branch": "north", "role": "member"}]},
+      "fault": true
+    },
+    {
+      "about": "a person with the name of a machine",
+      "facts": {"kind": "signed", "subject": "machines/north", "session": "1", "secondFactor": true},
+      "fault": true
+    },
+    {
+      "about": "an agent that may read",
+      "facts": {"kind": "delegated", "subject": "ada", "agent": "helper", "consent": "7", "secondFactor": true, "scopes": ["books.read"], "memberships": [{"branch": "north", "role": "manager", "plan": "full"}]},
+      "caller": {
+        "subject": "ada", "agent": "helper",
+        "ceiling": [{"resourceType": "*", "accessClass": "READ"}],
+        "grants": [
+          {"scope": "branches/north", "roles": ["librarian"]},
+          {"scope": "branches/north/shelves/rare", "forbid": true, "selectors": [{"resourceType": "library.example/Book", "accessClass": "DELETE"}]}
+        ]
+      }
+    },
+    {
+      "about": "an agent that may write, for somebody who has signed in by password alone",
+      "facts": {"kind": "delegated", "subject": "cleo", "agent": "helper", "consent": "7", "scopes": ["books.write"], "memberships": [{"branch": "north", "role": "member", "plan": "full"}]},
+      "caller": {
+        "subject": "cleo", "agent": "helper",
+        "ceiling": [{"resourceType": "*", "accessClass": "CREATE"}, {"resourceType": "*", "accessClass": "UPDATE"}, {"resourceType": "*", "accessClass": "EXECUTE"}],
+        "grants": [{"scope": "branches/north", "roles": ["reader"]}]
+      }
+    },
+    {
+      "about": "an agent with a consent to something else",
+      "facts": {"kind": "delegated", "subject": "cleo", "agent": "helper", "consent": "7", "secondFactor": true, "scopes": ["profile"], "memberships": [{"branch": "north", "role": "member", "plan": "full"}]},
+      "caller": {"subject": "cleo", "agent": "helper", "ceiling": [], "grants": [{"scope": "branches/north", "roles": ["reader"]}]},
+      "ignored": 1
+    },
+    {
+      "about": "an agent that is not named",
+      "facts": {"kind": "delegated", "subject": "cleo", "consent": "7", "secondFactor": true, "scopes": ["books.read"]},
+      "fault": true
+    },
+    {
+      "about": "a machine",
+      "facts": {"kind": "machine", "branch": "north", "key": "k"},
+      "caller": {"subject": "machines/north", "grants": [{"scope": "branches/north", "roles": ["reader"]}]}
+    },
+    {
+      "about": "a machine of no branch",
+      "facts": {"kind": "machine", "branch": "north/shelves/rare", "key": "k"},
+      "fault": true
+    },
+    {
+      "about": "staff of the former catalogue",
+      "facts": {"kind": "former", "name": "ann", "session": "1", "branch": "south", "isStaff": true},
+      "caller": {
+        "subject": "former/ann",
+        "ceiling": [
+          {"resourceType": "*", "accessClass": "READ"}, {"resourceType": "*", "accessClass": "CREATE"},
+          {"resourceType": "*", "accessClass": "UPDATE"}, {"resourceType": "*", "accessClass": "EXECUTE"}
+        ],
+        "grants": [{"scope": "branches/south", "roles": ["editor"]}]
+      }
+    },
+    {
+      "about": "a reader of the former catalogue",
+      "facts": {"kind": "former", "name": "ann", "session": "1", "branch": "south"},
+      "caller": {
+        "subject": "former/ann",
+        "ceiling": [
+          {"resourceType": "*", "accessClass": "READ"}, {"resourceType": "*", "accessClass": "CREATE"},
+          {"resourceType": "*", "accessClass": "UPDATE"}, {"resourceType": "*", "accessClass": "EXECUTE"}
+        ],
+        "grants": [{"scope": "branches/south", "roles": ["reader"]}]
+      }
+    },
+    {
+      "about": "the former catalogue, with a branch that is none",
+      "facts": {"kind": "former", "name": "ann", "session": "1", "branch": "", "isStaff": true},
+      "caller": {
+        "subject": "former/ann",
+        "ceiling": [
+          {"resourceType": "*", "accessClass": "READ"}, {"resourceType": "*", "accessClass": "CREATE"},
+          {"resourceType": "*", "accessClass": "UPDATE"}, {"resourceType": "*", "accessClass": "EXECUTE"}
+        ]
+      },
+      "ignored": 1
+    },
+    {
+      "about": "a sign-in that cannot be told from another",
+      "facts": {"kind": "signed", "subject": "ada", "secondFactor": true},
+      "fault": true
+    },
+    {
+      "about": "the operator of a local server",
+      "facts": {"kind": "local"},
+      "caller": {"subject": "local/operator", "grants": [{"scope": "", "roles": ["librarian"]}]}
+    }
+  ]
+}

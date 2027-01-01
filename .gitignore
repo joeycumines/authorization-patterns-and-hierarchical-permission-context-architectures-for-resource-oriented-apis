@@ -12,3 +12,5 @@ node_modules/
 tests/spec/test-results/
 tests/spec/playwright-report/
 .rust-out/fixtures/
+/examples/go-authz/authzv1/
+/examples/go-server/internal/gen/

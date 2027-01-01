@@ -8,8 +8,10 @@
 #[path = "../../tests/supplemental/trace/mod.rs"]
 pub mod trace;
 
+pub mod behavior;
 pub mod edges;
 pub mod peer;
+pub mod process;
 pub mod reach;
 pub mod roster;
 pub mod shrink;

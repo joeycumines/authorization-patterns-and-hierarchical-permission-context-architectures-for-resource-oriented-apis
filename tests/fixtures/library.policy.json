@@ -1,0 +1,32 @@
+{
+  "roles": {
+    "reader": [
+      {"resourceType": "library.example/Book", "accessClass": "READ"}
+    ],
+    "editor": [
+      {"resourceType": "library.example/Book", "accessClass": "READ"},
+      {"resourceType": "library.example/Book", "accessClass": "CREATE"},
+      {"resourceType": "library.example/Book", "accessClass": "UPDATE"}
+    ],
+    "librarian": [
+      {"resourceType": "library.example/Book", "accessClass": "READ"},
+      {"resourceType": "library.example/Book", "accessClass": "CREATE"},
+      {"resourceType": "library.example/Book", "accessClass": "UPDATE"},
+      {"resourceType": "library.example/Book", "accessClass": "DELETE"},
+      {"resourceType": "library.example/Book", "accessClass": "ADMIN"},
+      {"resourceType": "library.example/Book", "accessClass": "EXECUTE"}
+    ]
+  },
+  "grants": [
+    {"subject": "ada", "scope": "branches/north", "roles": ["librarian"]},
+    {"subject": "ada", "scope": "branches/north/shelves/rare", "forbid": true, "selectors": [{"resourceType": "library.example/Book", "accessClass": "DELETE"}]},
+    {"subject": "ben", "scope": "", "roles": ["reader"]},
+    {"subject": "cleo", "scope": "branches/north", "roles": ["reader"]},
+    {"subject": "cleo", "scope": "branches/north/shelves/fiction", "roles": ["editor"]},
+    {"subject": "dan", "scope": "branches/south", "roles": ["reader"]},
+    {"subject": "dan", "scope": "branches/south", "roles": ["editor"], "when": "book_owner"}
+  ],
+  "visibleParents": [
+    {"subject": "ada", "scope": "branches/north/shelves/rare"}
+  ]
+}

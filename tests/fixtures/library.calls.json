@@ -1,0 +1,338 @@
+{
+  "description": "Calls of the library server with its demo contents and library.policy.json. Each answer is the same on both ports.",
+  "calls": [
+    {
+      "about": "an unknown operation",
+      "rpc": "google.longrunning.Operations/GetOperation",
+      "caller": "ada",
+      "request": {"name": "operations/none"},
+      "http": {"method": "GET", "path": "/v1/operations/none"},
+      "error": {"code": "PERMISSION_DENIED", "resource": "operations/none"}
+    },
+    {
+      "about": "all operations",
+      "rpc": "google.longrunning.Operations/ListOperations",
+      "caller": "ada",
+      "request": {"name": "operations"},
+      "error": {"code": "UNIMPLEMENTED"}
+    },
+    {
+      "about": "a book given twice",
+      "rpc": "library.v1.LibraryService/BatchGetBooks",
+      "caller": "ben",
+      "request": {"parent": "branches/north/shelves/fiction", "names": ["branches/north/shelves/fiction/books/emma", "branches/north/shelves/fiction/books/emma"]},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books:batchGet?names=branches/north/shelves/fiction/books/emma&names=branches/north/shelves/fiction/books/emma"},
+      "error": {"code": "INVALID_ARGUMENT"}
+    },
+    {
+      "about": "a missing book beside one given twice",
+      "rpc": "library.v1.LibraryService/BatchGetBooks",
+      "caller": "ben",
+      "request": {"parent": "branches/north/shelves/fiction", "names": ["branches/north/shelves/fiction/books/none", "branches/north/shelves/fiction/books/none"]},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books:batchGet?names=branches/north/shelves/fiction/books/none&names=branches/north/shelves/fiction/books/none"},
+      "error": {"code": "NOT_FOUND"}
+    },
+    {
+      "about": "one of two books of others",
+      "rpc": "library.v1.LibraryService/BatchGetBooks",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/-", "names": ["branches/north/shelves/fiction/books/emma", "branches/south/shelves/fiction/books/emma"]},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/-/books:batchGet?names=branches/north/shelves/fiction/books/emma&names=branches/south/shelves/fiction/books/emma"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.get", "resource": "branches/north/shelves/-"}
+    },
+    {
+      "about": "two books",
+      "rpc": "library.v1.LibraryService/BatchGetBooks",
+      "caller": "cleo",
+      "request": {"names": ["branches/north/shelves/fiction/books/ulysses", "branches/north/shelves/rare/books/folio"]},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/-/books:batchGet?names=branches/north/shelves/fiction/books/ulysses&names=branches/north/shelves/rare/books/folio"},
+      "reply": {"books": [{"name": "branches/north/shelves/fiction/books/ulysses", "title": "Ulysses", "author": "James Joyce", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z", "owner": "users/cleo"}, {"name": "branches/north/shelves/rare/books/folio", "title": "First Folio", "author": "William Shakespeare", "lending": "REFERENCE_ONLY", "createTime": "1970-01-01T00:00:00Z", "owner": "users/ada"}]}
+    },
+    {
+      "about": "a mask that nobody can write beside a missing book",
+      "rpc": "library.v1.LibraryService/BatchUpdateBooks",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/fiction", "requests": [{"book": {"name": "branches/north/shelves/fiction/books/emma", "title": "A"}, "updateMask": "title.x"}, {"book": {"name": "branches/north/shelves/fiction/books/none", "title": "B"}}]},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/fiction/books:batchUpdate", "body": "{\"requests\":[{\"book\":{\"name\":\"branches/north/shelves/fiction/books/emma\",\"title\":\"A\"},\"updateMask\":\"title.x\"},{\"book\":{\"name\":\"branches/north/shelves/fiction/books/none\",\"title\":\"B\"}}]}"},
+      "error": {"code": "NOT_FOUND"}
+    },
+    {
+      "about": "two changes of which one is denied",
+      "rpc": "library.v1.LibraryService/BatchUpdateBooks",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/-", "requests": [{"book": {"name": "branches/north/shelves/fiction/books/emma", "title": "A"}}, {"book": {"name": "branches/north/shelves/rare/books/folio", "title": "B"}}]},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/-/books:batchUpdate", "body": "{\"requests\":[{\"book\":{\"name\":\"branches/north/shelves/fiction/books/emma\",\"title\":\"A\"}},{\"book\":{\"name\":\"branches/north/shelves/rare/books/folio\",\"title\":\"B\"}}]}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.update", "resource": "branches/north/shelves/-"}
+    },
+    {
+      "about": "an unknown method",
+      "rpc": "library.v1.LibraryService/BurnBook",
+      "caller": "ada",
+      "request": {},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/fiction/books/emma:burn"},
+      "error": {"code": "PERMISSION_DENIED"}
+    },
+    {
+      "about": "a new book with an owner",
+      "rpc": "library.v1.LibraryService/CreateBook",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/fiction", "bookId": "it", "book": {"owner": "users/cleo"}},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/fiction/books?book_id=it", "body": "{\"owner\":\"users/cleo\"}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.setOwner", "resource": "branches/north/shelves/fiction"}
+    },
+    {
+      "about": "a new book without a book",
+      "rpc": "library.v1.LibraryService/CreateBook",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/fiction", "bookId": "it"},
+      "error": {"code": "INVALID_ARGUMENT"}
+    },
+    {
+      "about": "a taken name",
+      "rpc": "library.v1.LibraryService/CreateBook",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/fiction", "bookId": "emma", "book": {}},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/fiction/books?bookId=emma", "body": "{}"},
+      "error": {"code": "ALREADY_EXISTS"}
+    },
+    {
+      "about": "a book that must stay",
+      "rpc": "library.v1.LibraryService/DeleteBook",
+      "caller": "ada",
+      "request": {"name": "branches/north/shelves/rare/books/folio"},
+      "http": {"method": "DELETE", "path": "/v1/branches/north/shelves/rare/books/folio"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.delete", "resource": "branches/north/shelves/rare/books/folio"}
+    },
+    {
+      "about": "no book to delete",
+      "rpc": "library.v1.LibraryService/DeleteBook",
+      "caller": "ada",
+      "request": {"name": "branches/north/shelves/fiction/books/none"},
+      "http": {"method": "DELETE", "path": "/v1/branches/north/shelves/fiction/books/none"},
+      "error": {"code": "NOT_FOUND"}
+    },
+    {
+      "about": "no book to delete, which is fine",
+      "rpc": "library.v1.LibraryService/DeleteBook",
+      "caller": "ada",
+      "request": {"name": "branches/north/shelves/fiction/books/none", "allowMissing": true},
+      "http": {"method": "DELETE", "path": "/v1/branches/north/shelves/fiction/books/none?allowMissing=true"},
+      "reply": {}
+    },
+    {
+      "about": "an author with a percent sign",
+      "rpc": "library.v1.LibraryService/GetAuthor",
+      "caller": "finn",
+      "request": {"name": "authors/100%real"},
+      "http": {"method": "GET", "path": "/v1/authors/100%25real"},
+      "reply": {"name": "authors/100%real", "displayName": "Finn"}
+    },
+    {
+      "about": "an author, by a reader",
+      "rpc": "library.v1.LibraryService/GetAuthor",
+      "caller": "ben",
+      "request": {"name": "authors/eve@example.com"},
+      "http": {"method": "GET", "path": "/v1/authors/eve@example.com"},
+      "error": {"code": "PERMISSION_DENIED", "resource": "authors/eve@example.com"}
+    },
+    {
+      "about": "an author, by herself",
+      "rpc": "library.v1.LibraryService/GetAuthor",
+      "caller": "eve",
+      "request": {"name": "authors/eve@example.com"},
+      "http": {"method": "GET", "path": "/v1/authors/eve%40example.com"},
+      "reply": {"name": "authors/eve@example.com", "displayName": "Eve"}
+    },
+    {
+      "about": "a book",
+      "rpc": "library.v1.LibraryService/GetBook",
+      "caller": "ada",
+      "request": {"name": "branches/north/shelves/fiction/books/emma"},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books/emma"},
+      "reply": {"name": "branches/north/shelves/fiction/books/emma", "title": "Emma", "author": "Jane Austen", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z"}
+    },
+    {
+      "about": "a book of another branch",
+      "rpc": "library.v1.LibraryService/GetBook",
+      "caller": "cleo",
+      "request": {"name": "branches/south/shelves/fiction/books/emma"},
+      "http": {"method": "GET", "path": "/v1/branches/south/shelves/fiction/books/emma"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.get", "resource": "branches/south/shelves/fiction/books/emma"}
+    },
+    {
+      "about": "a percent sign in a book",
+      "rpc": "library.v1.LibraryService/GetBook",
+      "caller": "ben",
+      "request": {"name": "branches/north/shelves/fiction/books/100%real"},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books/100%25real"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.get", "resource": "branches/north/shelves/fiction/books/100%real"}
+    },
+    {
+      "about": "no book in another branch",
+      "rpc": "library.v1.LibraryService/GetBook",
+      "caller": "cleo",
+      "request": {"name": "branches/south/shelves/fiction/books/none"},
+      "http": {"method": "GET", "path": "/v1/branches/south/shelves/fiction/books/none"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.get", "resource": "branches/south/shelves/fiction/books/none"}
+    },
+    {
+      "about": "no book where the caller can read",
+      "rpc": "library.v1.LibraryService/GetBook",
+      "caller": "ben",
+      "request": {"name": "branches/south/shelves/fiction/books/none"},
+      "http": {"method": "GET", "path": "/v1/branches/south/shelves/fiction/books/none"},
+      "error": {"code": "NOT_FOUND"}
+    },
+    {
+      "about": "nobody",
+      "rpc": "library.v1.LibraryService/GetBook",
+      "request": {"name": "branches/north/shelves/fiction/books/emma"},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books/emma"},
+      "error": {"code": "UNAUTHENTICATED"}
+    },
+    {
+      "about": "a negative page",
+      "rpc": "library.v1.LibraryService/ListBooks",
+      "caller": "ben",
+      "request": {"parent": "branches/north/shelves/fiction", "pageSize": -1},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books?page_size=-1"},
+      "error": {"code": "INVALID_ARGUMENT"}
+    },
+    {
+      "about": "a negative page of another branch",
+      "rpc": "library.v1.LibraryService/ListBooks",
+      "caller": "cleo",
+      "request": {"parent": "branches/south/shelves/fiction", "pageSize": -1},
+      "http": {"method": "GET", "path": "/v1/branches/south/shelves/fiction/books?page_size=-1"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.list", "resource": "branches/south/shelves/fiction"}
+    },
+    {
+      "about": "a page of a branch",
+      "rpc": "library.v1.LibraryService/ListBooks",
+      "caller": "ada",
+      "request": {"parent": "branches/north/shelves/-", "pageSize": 3},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/-/books?pageSize=3"},
+      "reply": {"books": [{"name": "branches/north/shelves/fiction/books/emma", "title": "Emma", "author": "Jane Austen", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z"}, {"name": "branches/north/shelves/fiction/books/ulysses", "title": "Ulysses", "author": "James Joyce", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z", "owner": "users/cleo"}, {"name": "branches/north/shelves/rare/books/folio", "title": "First Folio", "author": "William Shakespeare", "lending": "REFERENCE_ONLY", "createTime": "1970-01-01T00:00:00Z", "owner": "users/ada"}]}
+    },
+    {
+      "about": "no such shelf",
+      "rpc": "library.v1.LibraryService/ListBooks",
+      "caller": "ben",
+      "request": {"parent": "branches/north/shelves/none"},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/none/books"},
+      "error": {"code": "NOT_FOUND"}
+    },
+    {
+      "about": "the books of a shelf",
+      "rpc": "library.v1.LibraryService/ListBooks",
+      "caller": "cleo",
+      "request": {"parent": "branches/north/shelves/fiction"},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/fiction/books"},
+      "reply": {"books": [{"name": "branches/north/shelves/fiction/books/emma", "title": "Emma", "author": "Jane Austen", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z"}, {"name": "branches/north/shelves/fiction/books/ulysses", "title": "Ulysses", "author": "James Joyce", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z", "owner": "users/cleo"}]}
+    },
+    {
+      "about": "a move of what cannot be changed",
+      "rpc": "library.v1.LibraryService/MoveBook",
+      "caller": "cleo",
+      "request": {"name": "branches/north/shelves/rare/books/folio", "destinationParent": "branches/north/shelves/fiction"},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/rare/books/folio:move", "body": "{\"destinationParent\":\"branches/north/shelves/fiction\"}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.move", "resource": "branches/north/shelves/rare/books/folio"}
+    },
+    {
+      "about": "a move to where nothing can be created",
+      "rpc": "library.v1.LibraryService/MoveBook",
+      "caller": "cleo",
+      "request": {"name": "branches/north/shelves/fiction/books/emma", "destinationParent": "branches/north/shelves/rare"},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/fiction/books/emma:move", "body": "{\"destinationParent\":\"branches/north/shelves/rare\"}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.create", "resource": "branches/north/shelves/rare"}
+    },
+    {
+      "about": "a move to where the book is",
+      "rpc": "library.v1.LibraryService/MoveBook",
+      "caller": "ada",
+      "request": {"name": "branches/north/shelves/fiction/books/emma", "destinationParent": "branches/north/shelves/fiction"},
+      "http": {"method": "POST", "path": "/v1/branches/north/shelves/fiction/books/emma:move", "body": "{\"destinationParent\":\"branches/north/shelves/fiction\"}"},
+      "error": {"code": "ALREADY_EXISTS"}
+    },
+    {
+      "about": "all books of a title",
+      "rpc": "library.v1.LibraryService/SearchBooks",
+      "caller": "ben",
+      "request": {"parent": "branches/north/shelves/-", "query": "FOLIO"},
+      "http": {"method": "GET", "path": "/v1/branches/north/shelves/-/books:search?query=FOLIO"},
+      "reply": {"books": [{"name": "branches/north/shelves/rare/books/folio", "title": "First Folio", "author": "William Shakespeare", "lending": "REFERENCE_ONLY", "createTime": "1970-01-01T00:00:00Z", "owner": "users/ada"}], "totalSize": 1}
+    },
+    {
+      "about": "a default that is not written",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "cleo",
+      "request": {"book": {"name": "branches/north/shelves/fiction/books/emma", "title": "Emma", "lending": "LENDING_UNSPECIFIED"}, "validateOnly": true},
+      "http": {"method": "PATCH", "path": "/v1/branches/north/shelves/fiction/books/emma?validateOnly=true", "body": "{\"title\":\"Emma\",\"lending\":\"LENDING_UNSPECIFIED\"}"},
+      "reply": {"name": "branches/north/shelves/fiction/books/emma", "title": "Emma", "author": "Jane Austen", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z"}
+    },
+    {
+      "about": "a mask of nothing that there is",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "ada",
+      "request": {"book": {"name": "branches/north/shelves/fiction/books/emma"}, "updateMask": "cover"},
+      "http": {"method": "PATCH", "path": "/v1/branches/north/shelves/fiction/books/emma?updateMask=cover", "body": "{}"},
+      "error": {"code": "INVALID_ARGUMENT"}
+    },
+    {
+      "about": "another owner",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "cleo",
+      "request": {"book": {"name": "branches/north/shelves/fiction/books/emma", "owner": "users/cleo"}},
+      "http": {"method": "PATCH", "path": "/v1/branches/north/shelves/fiction/books/emma", "body": "{\"owner\":\"users/cleo\"}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.setOwner", "resource": "branches/north/shelves/fiction/books/emma"}
+    },
+    {
+      "about": "no owner any more",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "cleo",
+      "request": {"book": {"name": "branches/north/shelves/fiction/books/ulysses", "owner": ""}},
+      "http": {"method": "PATCH", "path": "/v1/branches/north/shelves/fiction/books/ulysses", "body": "{\"owner\":\"\"}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.setOwner", "resource": "branches/north/shelves/fiction/books/ulysses"}
+    },
+    {
+      "about": "no owner by a mask",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "cleo",
+      "request": {"book": {"name": "branches/north/shelves/fiction/books/ulysses"}, "updateMask": "owner"},
+      "http": {"method": "PATCH", "path": "/v1/branches/north/shelves/fiction/books/ulysses?updateMask=owner", "body": "{}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.setOwner", "resource": "branches/north/shelves/fiction/books/ulysses"}
+    },
+    {
+      "about": "one's own book",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "dan",
+      "request": {"book": {"name": "branches/south/shelves/fiction/books/emma", "title": "Emma"}, "validateOnly": true},
+      "http": {"method": "PATCH", "path": "/v1/branches/south/shelves/fiction/books/emma?validateOnly=true", "body": "{\"title\":\"Emma\"}"},
+      "reply": {"name": "branches/south/shelves/fiction/books/emma", "title": "Emma", "author": "Jane Austen", "lending": "LOAN", "createTime": "1970-01-01T00:00:00Z", "owner": "users/dan"}
+    },
+    {
+      "about": "the book of somebody else",
+      "rpc": "library.v1.LibraryService/UpdateBook",
+      "caller": "dan",
+      "request": {"book": {"name": "branches/south/shelves/fiction/books/dracula", "title": "Mine"}},
+      "http": {"method": "PATCH", "path": "/v1/branches/south/shelves/fiction/books/dracula", "body": "{\"title\":\"Mine\"}"},
+      "error": {"code": "PERMISSION_DENIED", "permission": "books.update", "resource": "branches/south/shelves/fiction/books/dracula"}
+    },
+    {
+      "about": "an unknown service",
+      "rpc": "library.v1.Nothing/At",
+      "caller": "ada",
+      "request": {},
+      "http": {"method": "GET", "path": "/v1/nothing"},
+      "error": {"code": "PERMISSION_DENIED"}
+    },
+    {
+      "about": "a report by a person",
+      "rpc": "library.v1.StockService/ReportStock",
+      "caller": "ada",
+      "request": {"branch": "branches/north", "bookCount": 1},
+      "http": {"method": "POST", "path": "/v1/branches/north:reportStock", "body": "{\"bookCount\":1}"},
+      "error": {"code": "PERMISSION_DENIED", "resource": "branches/north"}
+    }
+  ]
+}
