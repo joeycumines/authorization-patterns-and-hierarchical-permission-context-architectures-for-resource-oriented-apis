@@ -152,7 +152,7 @@ def permission : descriptor.Permission := ⟨t%"widgets.renew",widget,t%"renew",
 /-- An item of the batch: what its name was, and the widget that this is. A name through an alias
     whose target is hidden also keeps what it would mean if that alias were unknown. -/
 def item (supplied : Str) (through : Bool) (name : name.Name) (unknown : Option request.Address := none) : request.Item :=
-  ⟨t%"",one ⟨permission,.Resource t%"names[]",t%"widgets.renew",supplied,through,false,.Concrete name,unknown⟩,none,false,false⟩
+  ⟨t%"",one ⟨permission,.Resource t%"names[]",t%"widgets.renew",supplied,through,false,.Concrete name,unknown⟩,none,false,false,false⟩
 /-- `w2` in any team. -/
 def anywhere : domain.Pattern := ⟨⟨[.Literal t%"teams",.Id t%"team",.Literal t%"widgets",.Literal t%"w2"],by decide⟩⟩
 /-- Both widgets may be written. No alias needs a row, since the permit has no condition. -/
